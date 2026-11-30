@@ -3644,20 +3644,28 @@ static void BuffPotions() {
             Check(w.buffTypeWeightShare == 0.15f && BuffWeightCap(300.0f, w) == 45.0f && BuffWeightCap(300.0f, off) < 0.0f && BuffWeightCap(0.0f, w) < 0.0f,
                   "weight cap (N7): 15% of his carry weight (placeholder), none with the rule off or an unknown carry weight");
             LootInv cp; cp.melee = true; cp.capacity = 300.0f; cp.carried = 100.0f; cp.buffAim = BuffLootAim(w); cp.buffRoles.melee = true;
-            cp.buffWeightCap = BuffWeightCap(cp.capacity, w);
+            cp.buffWeightCap = BuffWeightCap(cp.capacity, w); FillBuffRanks(cp, w);
             cp.buff[rf] = 12; cp.types.kind[rf] = 12;
-            cp.buffWeight = 30.0f;
-            const LootVerdict roomy = ScoreConsumable(rp, 8, cp);
-            cp.buffWeight = 44.0f;
-            const LootVerdict two = ScoreConsumable(rp, 8, cp);
-            cp.buffWeight = 44.8f;
-            const LootVerdict none = ScoreConsumable(rp, 8, cp);
-            std::printf("   N7: resist fire 12/20 (0.5 each), cap 45: at 30 takes %d, at 44 takes %d, at 44.8 take %d\n", roomy.takeCount, two.takeCount, none.take ? 1 : 0);
-            Check(roomy.take && roomy.takeCount == 8 && two.take && two.takeCount == 2 && !none.take, "weight cap (N7): the aim takes only what fits under the cap, nothing over it");
+            // the load: resist FROST potions of the same rank and strength as the offered resist fire (ranked level with it, so all of it counts above)
+            Consumable frostLoad = rp; frostLoad.fx = { { BuffKind::ResistFrost, 50, 60, -1 } };
+            const auto load = [&](float a_w) { LootInv v = cp; v.buffHeld.clear(); Consumable c = frostLoad; c.weight = 0.4f;
+                BuffHeldAdd(v, c, static_cast<int>(std::lround(a_w / 0.4f)), 1); BuffHeldFinish(v, DefaultLootTuning()); return v; };
+            const LootVerdict roomy = ScoreConsumable(rp, 8, load(30.0f));
+            const LootVerdict two = ScoreConsumable(rp, 8, load(44.0f));
+            const LootVerdict none = ScoreConsumable(rp, 8, load(44.8f));
+            std::printf("   N7: resist fire 12/20 (0.5 each), cap 45, a level-ranked load: at 30 takes %d, at 44 takes %d, at 44.8 take %d\n", roomy.takeCount, two.takeCount, none.take ? 1 : 0);
+            Check(load(44.0f).buffWeight > 43.9f && load(44.0f).buffWeight < 44.1f, "weight cap (N7): buffWeight is the held pool's weight (BuffHeldFinish)");
+            Check(roomy.take && roomy.takeCount == 8 && two.take && two.takeCount == 2 && !none.take, "weight cap (N7): the aim takes only what fits under the cap above a level-ranked load, nothing over it");
             cp.buff[rf] = 1; cp.types.kind[rf] = 1;
-            const LootVerdict tbl = ScoreConsumable(rp, 8, cp);
+            const LootVerdict tbl = ScoreConsumable(rp, 8, load(44.8f));
             Check(tbl.take && !tbl.buffAim && tbl.takeCount == 1, "weight cap (N7): over the cap the table's own target (resistTarget 2) still takes 1, as before the rule");
-            Check(!ScoreLootKind(LootKind::Potions, LootInv{ cp }, DefaultLootTuning()).buffAim, "weight cap (N7): over the cap the category is not armed by the aim");
+            Check(BuffAimRoomRanked(true, 0.0f, BuffRankKey{ BuffRankRow(BuffKind::ResistFire, w), 3.0e38f }, load(44.8f)) > 0,
+                  "ranked keep: over the cap the category keeps room for a stronger or better-ranked potion (the item judge decides)");
+            {   // a cap filled by PINNED potions (each useful type's table target) leaves no room for any kind: the category is not armed by the aim
+                LootInv pin = cp; pin.buffHeld.clear(); pin.buff[rf] = 2; pin.types.kind[rf] = 2; pin.buffWeightCap = 1.0f;
+                Consumable heavy = rp; heavy.weight = 0.5f; BuffHeldAdd(pin, heavy, 2, 2); BuffHeldFinish(pin, DefaultLootTuning());
+                Check(!ScoreLootKind(LootKind::Potions, pin, DefaultLootTuning()).buffAim, "ranked keep: a cap already filled by pinned potions arms no aim");
+            }
             LootInv pr; pr.melee = true; pr.capacity = 300.0f; pr.buffAim = BuffLootAim(w); pr.buffRoles.melee = true; pr.buffWeightCap = BuffWeightCap(pr.capacity, w);
             const auto ff = static_cast<std::size_t>(BuffKind::ResistFrost);
             pr.buff[rf] = 2; pr.types.kind[rf] = 2; pr.buff[ff] = 15; pr.types.kind[ff] = 15;
@@ -3814,6 +3822,86 @@ static void ConsumablesWorth() {
 
 namespace {
     // IAUS LOOTING (ClickUp 1dfcuabd18f): the pure scores LootNeed.cpp feeds. Placeholder weights; these check the SHAPE of the rulings.
+    // THE RANKED KEEP (marth 11-30, "Rank + sell displaced": "Rank types by usefulness like arrows, take a better type at the cap, and sell the displaced
+    // potions at a vendor") and STEAL FOLLOWS LOOT (marth 11-30: "stealing has the same rules as looting"; "stealing will acquire any items set as
+    // looting targets"). Placeholder rank rows; these pin the SHAPE.
+    void RankedKeepAndStealRows() {
+        std::printf("\n=== the ranked buff-potion keep + steal follows loot (marth 11-30) ===\n");
+        const WorthTable& w = DefaultTuning().worth;
+        WorthTable off = w; off.buffTypeRule = 0.0f;
+        // the rank rows: fortify health > resists > attack > a fight skill > stamina / magicka > regen > invisibility; no fight use = 0
+        Check(BuffRankRow(BuffKind::FortifyHealth, w) > BuffRankRow(BuffKind::ResistFire, w) && BuffRankRow(BuffKind::ResistFire, w) == BuffRankRow(BuffKind::ResistMagic, w) &&
+              BuffRankRow(BuffKind::ResistFire, w) > BuffRankRow(BuffKind::FortifyAttack, w) && BuffRankRow(BuffKind::FortifyAttack, w) > BuffRankRow(BuffKind::FortifySkill, w) &&
+              BuffRankRow(BuffKind::FortifySkill, w) > BuffRankRow(BuffKind::FortifyStamina, w) && BuffRankRow(BuffKind::FortifyStamina, w) > BuffRankRow(BuffKind::RegenHealth, w) &&
+              BuffRankRow(BuffKind::RegenHealth, w) > BuffRankRow(BuffKind::Invisibility, w) && BuffRankRow(BuffKind::WaterBreathing, w) == 0.0f && BuffRankRow(BuffKind::CurePoison, w) == 0.0f,
+              "ranked keep: the rank rows order the useful types (placeholders); water breathing and the cures rank 0");
+        WorthTable knob = w; std::string why;
+        Check(SetWorthKnob(knob, "buffRankRegen", 2.0f, &why) && knob.buffRankRegen == 2.0f && !SetWorthKnob(knob, "buffRankRegen", -1.0f, &why),
+              "ranked keep: every rank row is a potions.txt worth knob (>= 0)");
+        const auto mk = [](BuffKind k, float mag, float wt, int av = -1) { Consumable c; c.value = 40.0f; c.weight = wt; c.fx = { { k, mag, 60.0f, av } }; return c; };
+        const Consumable frost = mk(BuffKind::ResistFrost, 50.0f, 0.5f), fh = mk(BuffKind::FortifyHealth, 50.0f, 0.5f), weakFire = mk(BuffKind::ResistFire, 25.0f, 0.5f);
+        const Consumable regen = mk(BuffKind::RegenHealth, 50.0f, 0.5f), smith = mk(BuffKind::FortifySkill, 50.0f, 0.5f, 10);
+        LootInv k; k.melee = true; k.buffRoles.melee = true; k.capacity = 300.0f; k.carried = 120.0f; k.buffAim = BuffLootAim(w);
+        k.buffWeightCap = BuffWeightCap(k.capacity, w); FillBuffRanks(k, w);
+        const auto rf = static_cast<std::size_t>(BuffKind::ResistFire), ff = static_cast<std::size_t>(BuffKind::ResistFrost), fhk = static_cast<std::size_t>(BuffKind::FortifyHealth);
+        Check(BuffPotionRank(smith.fx, k).worth == 0.0f && BuffPotionRank(fh.fx, k).worth > BuffPotionRank(frost.fx, k).worth &&
+              BuffPotionRank(frost.fx, k).strength > BuffPotionRank(weakFire.fx, k).strength, "ranked keep: a potion ranks by its best USEFUL type, then strength (fortify smithing: 0)");
+        // AT THE CAP (45 = 15% of 300): 90 resist frost held. A better type (fortify health) is taken; a lower one (a weaker resist, its table target met) is not.
+        LootInv full = k; full.buff[ff] = 90; full.types.kind[ff] = 90; full.buff[rf] = 5; full.types.kind[rf] = 5; full.buff[fhk] = 1; full.types.kind[fhk] = 1;
+        BuffHeldAdd(full, frost, 90, 0xF0); BuffHeldFinish(full, DefaultLootTuning());
+        const LootVerdict better = ScoreConsumable(fh, 5, full), lower = ScoreConsumable(weakFire, 5, full);
+        std::printf("   rank: 90 resist frost fill the cap 45; fortify health x5 take %d n=%d (%s); weaker resist fire x5 take %d\n", better.take ? 1 : 0, better.takeCount,
+                    better.why.c_str(), lower.take ? 1 : 0);
+        Check(better.take && better.buffAim && better.takeCount == 5, "ranked keep: at the weight cap a BETTER type is still taken (it lands inside the kept set)");
+        Check(!lower.take, "ranked keep: at the cap a lower-ranked potion is not taken (it would be obsolete the moment it landed)");
+        Check(BuffObsolete(full) == std::vector<int>{ 0 }, "ranked keep: exactly at the cap nothing is obsolete");
+        // ...after the 5 fortify health land: the 5 lowest-ranked potions (resist frost) are OBSOLETE, the fortify health and frost's table target are kept
+        LootInv after = full; after.buffHeld.clear(); after.buff[fhk] = 5; after.types.kind[fhk] = 5;
+        BuffHeldAdd(after, frost, 90, 0xF0); BuffHeldAdd(after, fh, 5, 0xF1); BuffHeldFinish(after, DefaultLootTuning());
+        const std::vector<int> obs = BuffObsolete(after);
+        std::printf("   rank: after the take, obsolete frost %d, fortify health %d\n", obs[0], obs[1]);
+        Check(obs.size() == 2 && obs[0] == 5 && obs[1] == 0, "ranked keep: the better take displaces exactly the 5 lowest-ranked potions (OBSOLETE: sold at the next vendor)");
+        Check(!ScoreConsumable(frost, 3, after).take, "ranked keep: an obsolete-ranked potion is never taken back while the better ones stand (no churn)");
+        // a strict cut: everything ranked below the first potion that does not fit is obsolete, even if a lighter one would fit
+        LootInv cut = k; cut.buffWeightCap = 4.0f;
+        Consumable heavyRegen = regen; heavyRegen.weight = 0.1f;
+        BuffHeldAdd(cut, fh, 6, 1); BuffHeldAdd(cut, mk(BuffKind::ResistShock, 50.0f, 1.0f), 3, 2); BuffHeldAdd(cut, heavyRegen, 4, 3); BuffHeldFinish(cut, DefaultLootTuning());
+        const std::vector<int> oc = BuffObsolete(cut);
+        std::printf("   rank: strict cut, cap 4: fortify health %d / resist shock %d / regen %d obsolete\n", oc[0], oc[1], oc[2]);
+        Check(oc[0] == 3 && oc[1] == 1 && oc[2] == 3, "ranked keep: a strict cut (table targets pinned: 1 fortify health, 2 resist shock, 1 regen; the rest below the first misfit goes)");
+        // pins: a potion that also restores, an engine-side pin; and no cap = nothing obsolete
+        LootInv pins = k; pins.buffWeightCap = 0.0f;
+        Consumable mixed = frost; mixed.restoreMag[kRestoreHealth] = 40.0f;
+        BuffHeldAdd(pins, mixed, 7, 1); BuffHeldAdd(pins, smith, 4, 2, /*a_pin*/ true); BuffHeldAdd(pins, smith, 3, 3); BuffHeldFinish(pins, DefaultLootTuning());
+        const std::vector<int> op = BuffObsolete(pins);
+        Check(op[0] == 0 && op[1] == 0 && op[2] == 3, "ranked keep: a restore potion and an engine pin are never obsolete; a useless type over the cap is");
+        LootInv noCap = pins; noCap.buffWeightCap = BuffWeightCap(300.0f, off);
+        Check(BuffObsolete(noCap) == std::vector<int>(3, 0) && BuffAimRoomRanked(true, 0.5f, BuffRankKey{}, noCap) == kBuffAimRoomMax, "ranked keep: the rule off = no cap: nothing obsolete, unbounded room");
+        Check(BuffAimRoomRanked(false, 0.5f, BuffRankKey{ 9.0f, 9.0f }, full) == 0, "ranked keep: only a buff POTION is ever taken for the aim");
+
+        // STEAL FOLLOWS LOOT: the steal road follows every kind looting takes, for each need kind, and none looting leaves.
+        Check(std::all_of(kStealFollowsLoot.begin(), kStealFollowsLoot.end(), [](bool b) { return b; }), "steal follows loot: every loot kind is a steal road row (valuables, jewellery, coin included)");
+        const auto steals = [](const LootInv& v, LootKind kk) { for (const auto& [sc, x] : StealLootKinds(v)) if (x == kk) return true; return false; };
+        LootInv th; th.melee = true; th.ranged = true; th.buffRoles.melee = true; th.buffRoles.ranged = true; th.capacity = 300.0f; th.carried = 100.0f;
+        th.usesArrows = true; th.arrowTarget = 20; th.arrows = 5; th.lockpicks = 2; th.weaponChargeFrac = 0.2f; th.soulGems = 0; th.restore = { 1, 4, 0 };
+        th.buffAim = BuffLootAim(w); th.buffWeightCap = BuffWeightCap(th.capacity, w); FillBuffRanks(th, w);
+        for (const LootKind kk : { LootKind::Arrows, LootKind::Potions, LootKind::Lockpicks, LootKind::SoulGems, LootKind::Equipment, LootKind::Valuables, LootKind::Gold })
+            Check(ScoreLootKind(kk, th).take && steals(th, kk), (std::string("steal follows loot: looting takes ") + LootKindName(kk) + " -> the steal road follows it").c_str());
+        LootInv rn = th; rn.restore = { 5, 4, 0 }; rn.buffAim = 0; for (std::size_t q = 0; q < kBuffKinds; ++q) rn.buff[q] = 20;
+        const LootVerdict restoreNeed = ScoreLootKind(LootKind::Potions, rn);
+        Check(restoreNeed.take && restoreNeed.score < DefaultLootTuning().stealNeedMin && steals(rn, LootKind::Potions),
+              "steal follows loot: a restore need under the old stealNeedMin is stolen now (no need-minus-risk)");
+        LootInv stocked = th; stocked.arrows = 20; stocked.lockpicks = 10; stocked.weaponChargeFrac = 1.0f; stocked.restore = { 6, 4, 0 }; stocked.usesBolts = false;
+        for (std::size_t q = 0; q < kBuffKinds; ++q) { stocked.buff[q] = 20; stocked.types.kind[q] = 20; }
+        for (const LootKind kk : { LootKind::Arrows, LootKind::Bolts, LootKind::Potions, LootKind::Lockpicks, LootKind::SoulGems, LootKind::Ingredients })
+            Check(!ScoreLootKind(kk, stocked).take && !steals(stocked, kk), (std::string("steal follows loot: looting leaves ") + LootKindName(kk) + " -> so does the steal road").c_str());
+        LootInv buffOnly = stocked; buffOnly.buff[rf] = 3; buffOnly.types.kind[rf] = 3;
+        Check(ScoreConsumable(mk(BuffKind::ResistFire, 50.0f, 0.5f), 4, buffOnly).take && steals(buffOnly, LootKind::Potions),
+              "steal follows loot: a useful buff type under its aim arms the steal road as it arms looting");
+        const auto order = StealLootKinds(th);
+        Check(!order.empty() && std::is_sorted(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first > b.first; }), "steal follows loot: kinds best score first (the loot plan's order)");
+    }
+
     void LootNeedScores() {
         std::printf("\n=== IAUS looting scores ===\n");
         LootInv archer;
@@ -4369,6 +4457,7 @@ int main() {
     BuffPotions();
     ConsumablesWorth();
     LootNeedScores();
+    RankedKeepAndStealRows();
     GemWorthRows();
     SeatRowRules();
     FireOnceAndPartyGapRules();

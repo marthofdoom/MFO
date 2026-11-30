@@ -74,11 +74,19 @@ namespace MFO::Iaus {
         // same need as looting (marth 11-30: "stealing has the same rules as looting"; iaus/LootNeed.h ScoreStealNeed).
         // THE WEIGHT CAP (marth 11-30: "Cap potion weight to a reasonable percentage of carry weight, and implement a similar system to arrows where the
         // most useful potions have priority"): the aim takes a buff potion only while his buff potions weigh less than buffTypeWeightShare of his carry
-        // weight, and only as many as fit under it (iaus/LootNeed.h BuffAimRoom); one visit takes the most useful first (the loot score, best first, as
-        // the arrow road takes its best first). Over the cap the aim takes nothing; nothing he holds is dropped or sold (no ALCH sell road exists).
+        // weight, and only as many as fit under it ABOVE potions of a lower rank (iaus/LootNeed.h BuffAimRoomRanked, THE RANKED KEEP below).
+        // THE RANKED KEEP (marth 11-30, his pick "Rank + sell displaced": "Rank types by usefulness like arrows, take a better type at the cap, and sell
+        // the displaced potions at a vendor"): every buff potion he holds ranks by the buffRank* row of the best type in it that is USEFUL to him (BuffUseful),
+        // then by its strength; best-first, what fits under the cap is kept, the rest is OBSOLETE and offered at the next vendor (logistics/Economy.cpp);
+        // a better type is taken at the cap and pushes the lowest out (iaus/LootNeed.h BuffObsolete / BuffAimRoomRanked).
         float buffTypeReserve = 3.0f;    // RULING (marth 11-30: "above 3 of one type unlocks that type"), NOT a placeholder, NOT searched: his reserve per type
         float buffTypeBuyBelow = 10.0f;  // RULING (marth 11-30: "only buy them if under 10"), NOT searched: buy a useful type only while he holds fewer
         float buffTypeAim = 20.0f;       // RULING (marth 11-30: "Aiming for 10-20 loosely"), NOT searched: the loose upper aim per type, the loot keep bound
+        // THE RANK ROWS of the ranked keep, one per family of useful buff types (iaus/LootNeed.h BuffRankRow maps a kind to its row). Higher = kept
+        // longer. ALL PLACEHOLDERS (no number given; loot side, no fight reads them, NOT searched): fortify health first (raw survival), then the
+        // resists, the weapon damage kind, a fight skill, the stamina / magicka fortify, the regen kinds, invisibility last (a sneak class only).
+        float buffRankFortifyHealth = 1.0f, buffRankResist = 0.9f, buffRankAttack = 0.85f, buffRankSkill = 0.8f, buffRankPool = 0.7f, buffRankRegen = 0.6f,
+              buffRankInvisibility = 0.5f;
         float buffTypeWeightShare = 0.15f;   // PLACEHOLDER (marth 11-30 "a reasonable percentage of carry weight"; no number given), NOT searched (loot side, no fight reads it): the most his buff potions may weigh, as a share of his carry weight, for the aim to take more
         // The rule's switch: 1 = on, 0 = off: no unlock, no loot aim, no weight cap (the sim's --utility v1). The usefulness filter on the loot's own
         // carry targets (BuffTarget via BuffUseful: pickpocket / lockpicking / crafting lines keep no target) is NOT part of the switch (review N5). Not searched
@@ -103,6 +111,10 @@ namespace MFO::Iaus {
             { "buffTypeReserve", &WorthTable::buffTypeReserve, 0.0f, false, kInf }, { "buffTypeBuyBelow", &WorthTable::buffTypeBuyBelow, 0.0f, false, kInf },
             { "buffTypeAim", &WorthTable::buffTypeAim, 0.0f, false, kInf }, { "buffTypeRule", &WorthTable::buffTypeRule, 0.0f, false, 1.0f },
             { "buffTypeWeightShare", &WorthTable::buffTypeWeightShare, 0.0f, false, 1.0f },
+            { "buffRankFortifyHealth", &WorthTable::buffRankFortifyHealth, 0.0f, false, kInf }, { "buffRankResist", &WorthTable::buffRankResist, 0.0f, false, kInf },
+            { "buffRankAttack", &WorthTable::buffRankAttack, 0.0f, false, kInf }, { "buffRankSkill", &WorthTable::buffRankSkill, 0.0f, false, kInf },
+            { "buffRankPool", &WorthTable::buffRankPool, 0.0f, false, kInf }, { "buffRankRegen", &WorthTable::buffRankRegen, 0.0f, false, kInf },
+            { "buffRankInvisibility", &WorthTable::buffRankInvisibility, 0.0f, false, kInf },
         };
         if (!std::isfinite(a_v)) { if (a_why) *a_why = "not a finite number"; return false; }
         for (const Knob& k : kKnobs) if (a_name == k.name) {

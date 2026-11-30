@@ -242,8 +242,12 @@ namespace MFO::Logistics {
             EquipmentContext equipCtx;
             // The ammo keep target for the Arrows / Bolts loose branch (86e3f9pkg), built
             // lazily once per scan exactly as LootAmmo computes it (-1 = not yet).
-            int              ammoTarget = -1;
-            std::vector<AmmoStack> ammoHeld;   // HeldAmmo, read with ammoTarget (once per scan)
+            // Per kind (0 arrows, 1 bolts): the IAUS steal scan may test both kinds in one scan (STEAL FOLLOWS LOOT).
+            int              ammoTarget[2] = { -1, -1 };
+            std::vector<AmmoStack> ammoHeld[2];   // HeldAmmo, read with ammoTarget (once per scan and kind)
+            // STEAL FOLLOWS LOOT (marth 11-30, iaus/LootNeed.h StealLootKinds): the loot categories the IAUS steal scan follows, once per scan.
+            const std::vector<Category> stealCats = (a_cat == Category::Steal && g_iausStealScan && g_svc)
+                ? IausStealLootCats(a_follower, *g_svc) : std::vector<Category>{};
 
             auto scanOne =
                 [&](RE::TESObjectREFR* a_ref) {
@@ -302,7 +306,10 @@ namespace MFO::Logistics {
                         if (!lootable) {
                             constexpr RE::FormID kGold001Ref  = 0x0000000F;   // see LootGold
                             constexpr RE::FormID kLockpickRef = 0x0000000A;   // see LootLockpicks
-                            switch (a_cat) {
+                            // One category's loose test (sets lootable / loose). A lambda so the IAUS steal scan (below the switch) can run the
+                            // SAME test of every loot category it follows (STEAL FOLLOWS LOOT); every other scan runs it once for a_cat.
+                            const auto looseFor = [&](Category a_c) {
+                            switch (a_c) {
                             case Category::Arrows:
                             case Category::Bolts:
                                 // + THE SWAP-UP RULE (86e3f9pkg): a loose stack is
@@ -310,15 +317,16 @@ namespace MFO::Logistics {
                                 // of a body (LooseAmmoQualifies, SwapUp.cpp); the
                                 // keep target is computed once per scan, as LootAmmo does.
                                 if (auto* ammo = base->As<RE::TESAmmo>();
-                                    ammo && AmmoIsBolt(ammo) == (a_cat == Category::Bolts)) {
-                                    const bool wantBolt = a_cat == Category::Bolts;
-                                    if (ammoTarget < 0) {
+                                    ammo && AmmoIsBolt(ammo) == (a_c == Category::Bolts)) {
+                                    const bool wantBolt = a_c == Category::Bolts;
+                                    const int  ak = wantBolt ? 1 : 0;
+                                    if (ammoTarget[ak] < 0) {
                                         const bool uses = g_svc && UsesAmmoKind(
                                             g_svc, ComputeWeaponRoles(a_follower, *g_svc), wantBolt);
-                                        ammoTarget = AmmoKeepTarget(g_svc, wantBolt, uses);
-                                        ammoHeld   = HeldAmmo(a_follower, wantBolt);   // once per scan
+                                        ammoTarget[ak] = AmmoKeepTarget(g_svc, wantBolt, uses);
+                                        ammoHeld[ak]   = HeldAmmo(a_follower, wantBolt);   // once per scan
                                     }
-                                    if (LooseAmmoQualifies(a_follower, ref, ammo, wantBolt, ammoTarget, ammoHeld))
+                                    if (LooseAmmoQualifies(a_follower, ref, ammo, wantBolt, ammoTarget[ak], ammoHeld[ak]))
                                         lootable = loose = true;
                                 }
                                 break;
@@ -439,8 +447,7 @@ namespace MFO::Logistics {
                                 // follower only (the pre-check needs it anyway; this saves the walk). The owner bars are replaced by
                                 // Steal::LooseBarred + the witness pre-check at arrival and at the write.
                                 if (!a_follower->IsSneaking()) break;
-                                // IAUS thief-need pass (LootNeed.cpp): only an owned item he NEEDS, scored; the act.steal ROW keeps the superset.
-                                if (g_iausStealScan && !IausNeedStealWants(a_follower, ref, base)) break;
+                                // (the IAUS steal scan never reaches here: it follows looting's own tests, below the switch)
                                 if (base->GetFormID() == kGold001Ref || IsCoinLoot(base) || IsCoinPurseFlora(ref, base) ||
                                     base->GetFormID() == kLockpickRef) {
                                     lootable = loose = true;
@@ -463,6 +470,19 @@ namespace MFO::Logistics {
                                     lootable = loose = true;
                                 break;
                             default: break;
+                            }
+                            };
+                            if (a_cat == Category::Steal && g_iausStealScan) {
+                                // STEAL FOLLOWS LOOT (marth 11-30: "stealing has the same rules as looting"): an OWNED loose item is a candidate iff a
+                                // loot category the steal road follows (stealCats, best first) takes it by its OWN loose test. Sneaking only (the
+                                // steal road's pre-check needs it). The witness / source bars of the Steal road below are unchanged.
+                                if (a_follower->IsSneaking() && !stealCats.empty())
+                                    IausNeedStealWants(a_follower, ref, base, stealCats, [&](Category a_c) {
+                                        looseFor(a_c);
+                                        return loose;
+                                    });
+                            } else {
+                                looseFor(a_cat);
                             }
                         }
                     }
