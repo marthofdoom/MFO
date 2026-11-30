@@ -403,15 +403,24 @@ namespace MFO::ProgAllocator {
 
     // ── the backend verbs (main thread; named [prog] reject lines) ──────────
     bool Enroll(RE::Actor* a_actor);
+    // marth 11-30 (review F1, "auto-enroll on class pick"): a Classes add-on class pick enrolls the follower in
+    // Progression through Enroll above (every refusal and side effect unchanged), so anyone with a class gets auto
+    // skill points. Already enrolled = nothing to do (true). Add-on absent = an info line, false (the documented
+    // degrade: no Progression, no auto skill points). Any other refusal = a WARN naming the class (Enroll's own line
+    // above it says why), false, never masked. The level-match on-ramp then runs on the next Progression poll
+    // (Poll.cpp, HasGrantClass): the same once-only level match a first Progression tab pick gives. MAIN THREAD
+    // (g_prog); the board's worker-side class equip posts here (Board_Classes.cpp ApplyClassEdit).
+    bool EnrollOnClassPick(RE::Actor* a_actor, std::string_view a_className);
     // a_classId = a declared ClassDef's id (§18.6). Auto-scales skills.
     bool SetClass(RE::Actor* a_actor, RE::FormID a_classId);
     // §5 double gate (prereq perk(s)/rank order + perkConditions.IsTrue on
     // the follower at apply time). a_nodePerkID = the catalog node's rank-1
     // form; takes the NEXT untaken rank.
     bool AllocatePerk(RE::Actor* a_actor, RE::FormID a_nodePerkID);
-    // Deterministic auto-pick: ESL class-perk list first, then the highest-
-    // weight class skill's tree in catalog (BFS/depth) order. Used by the
-    // harness now, the board's auto-spend later.
+    // Deterministic auto-pick: the ESL class-perk list first (classes-off list
+    // path only), then the trees in the auto skill GRANT's weight order
+    // (iaus/SkillGrant.h via GrantWeightsFor), catalog (BFS/depth) order inside a
+    // tree. Callers: the dev harness (cmd 4) and AutoSpendPerks (bAutoPerks, default OFF).
     bool AllocateNextEligible(RE::Actor* a_actor);
     bool Respec(RE::Actor* a_actor);                      // refunds points, −500 rapport
     // True while this enrolled follower's ONE free post-migration respec is

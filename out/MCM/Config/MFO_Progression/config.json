@@ -122,6 +122,16 @@
 						"sourceType": "ModSettingBool",
 						"defaultValue": 1
 					}
+				},
+				{
+					"id": "bAutoPerks:Economy",
+					"text": "Auto perk picks",
+					"type": "toggle",
+					"help": "OFF (default): you pick every follower perk on the board. ON: followers spend their own perk points each level, picked by the same class, mastered class and usage reading that places their auto skill points. Perks are limited and a pick only comes back with a respec, so careful decision making is recommended. Leave this OFF to choose yourself.",
+					"valueOptions": {
+						"sourceType": "ModSettingBool",
+						"defaultValue": 0
+					}
 				}
 			]
 		}

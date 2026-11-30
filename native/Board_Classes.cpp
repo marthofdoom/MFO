@@ -14,6 +14,9 @@
 #include "Board_internal.h"
 #include "classes/Classes.h"
 #include "iaus/SpellBook.h"   // CastingClass: the Teach Spells page is for casting classes
+#include "progression/ProgAllocator.h"   // EnrollOnClassPick (marth 11-30, review F1)
+#include "MainThread.h"
+#include "Followers.h"
 
 namespace MFO::Board {
 
@@ -154,6 +157,27 @@ namespace MFO::Board {
                          r == Classes::EquipResult::Refused ? "refused" :
                          r == Classes::EquipResult::Restored ? "restored" :
                          r == Classes::EquipResult::Defaults ? "defaults" : "kept");
+            // marth 11-30 (review F1, "auto-enroll on class pick"): a class pick enrolls him in Progression so anyone with a
+            // class gets auto skill points. Enroll is MAIN-THREAD (g_prog, engine perk strip); this is the worker, so post it,
+            // with the board add-on verbs' revert/reload generation guard (Board.cpp AddonAction).
+            if (r != Classes::EquipResult::Refused) {
+                const RE::FormID fid = a_cmd.fid;
+                const std::string cls(Classes::Get(static_cast<Id>(ord)).name);
+                const int gen = ProgAllocator::PollGeneration();
+                MainThread::Post([fid, cls, gen]() {
+                    if (ProgAllocator::PollGeneration() != gen) {
+                        spdlog::info("[prog] class-pick enroll dropped: superseded by revert/reload (actor {:08X})", fid);
+                        return;
+                    }
+                    auto* actor = RE::TESForm::LookupByID<RE::Actor>(fid);
+                    if (!actor) {
+                        spdlog::warn("[prog] class-pick enroll dropped: actor {:08X} unresolvable", fid);
+                        return;
+                    }
+                    Followers::BoardEditScope boardEditGuard;   // same tripwire as the board's add-on verbs
+                    if (ProgAllocator::EnrollOnClassPick(actor, cls)) ProgAllocator::PublishBoardViews();
+                });
+            }
             break; }
         case ClassVerb::Unequip:
             spdlog::info("[classes] board unequip {:08X}: {}", a_cmd.fid,

@@ -2041,6 +2041,19 @@ PROG_MCM_TOGGLES = [
      "earns at your rate. OFF: every enrolled follower matches your level "
      "outright, no catch-up cost.",
      1),
+    # marth 2026-11-30 ("remove auto perks, but lets do option 2. Have a warning on
+    # the mcm toggle that perks are limited and careful decision making is
+    # recommended"): auto perk picks, DEFAULT OFF, picked by the auto skill grant's
+    # IAUS scorer (native/iaus/SkillGrant.h). Read by ApplyEconomyOverride (key
+    # tail "AutoPerks"), same path as above. NEW key: never rename (MCM Helper
+    # persistence identity).
+    ("bAutoPerks", "Auto perk picks",
+     "OFF (default): you pick every follower perk on the board. ON: followers "
+     "spend their own perk points each level, picked by the same class, mastered "
+     "class and usage reading that places their auto skill points. Perks are "
+     "limited and a pick only comes back with a respec, so careful decision "
+     "making is recommended. Leave this OFF to choose yourself.",
+     0),
 ]
 
 
