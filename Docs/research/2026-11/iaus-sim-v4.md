@@ -1816,7 +1816,7 @@ TERRAIN door      narrowest     24  height    0  water  0.0%  doors 2.0   is wha
   measured otherwise player    1008: 2
 ```
 
-HOLES: none of the 4,200 five-way cells is empty. What the set lacks: real water fighting (the shore is walkable), a moving bridge or platform, a foe that can swim or climb, light as an axis (S4's own rows have it), more than one other follower. Extracted places are extra terrain (`--env-set Tuxborn`, not in git), measured the same way, averages of 24 layouts:
+(The table above is a BUILD CHECK, not what was fought. The fought column is 24.4.) HOLES: none of the 4,200 five-way cells is empty. What the set lacks: real water fighting (the shore is walkable), a moving bridge or platform, a foe that can swim or climb, light as an axis (S4's own rows have it), more than one other follower. Extracted places are extra terrain (`--env-set Tuxborn`, not in git), measured the same way, averages of 24 layouts:
 
 ```
 PLACE i_EasierRidersDungeonPackS-01FE96 int narrowest 251 height 7 water 0.0% doors 0.0
@@ -2020,3 +2020,193 @@ A window's share in `ORCORDER`: `the pass goes on` is the default, the mode shar
 **The measurement** (`_tuning/s5-c3`, unit `s5c3-main`, reader `read.py`). Verdict stated before it ran: ORDERS HELP = on less off AND on less rank over 2 standard errors on ALL with no class under -2; NO HARM = on less off, less 2 standard errors, over -0.5; a claim about a class needs 2 standard errors there. Standard errors by fight (a fight = its mean over its 8 luck reruns). The action rule (`best` against `on`, `offbest` against `off`) is read from the same 96 fights. No claim that orders help is made before it has run.
 
 Proof on the last commit of round 2 (`_tuning/s5-c3/final.sha`; the measurement binary is 9ffa1b51, spot rows are the only code since): road off v2 v3 v4 at 1 and 8 threads, point and pinned, byte identical with a8f9c24b. Road-off oracle and point oracle with `--oracle-orders off` print the lines they printed before S5-C. Strict IAUS fights at 1 = 8 threads = before S5-C. 69 spot scenarios at seeds 1 4 913 6161, harness 0 failed, golden untouched (gcc and MSVC), CLI-CHECKS pass, MSVC build exit 0, driver tests pass. Mutations of the default (fight and rollout), the incumbent's report, the aversion window and round 1's rules all fail a `race-*` row.
+
+## 24. The scenario generator and the modes' acceptance (s5-plan.md package S5-D, branch `feat/s5-d`, 2026-11-25)
+
+Built: everything that does not depend on the S5-C verdict. NOT run: the oracle pilot, the held-out acceptance. Files: `ModeGen.h` (generator, calibration, strata), `ModeAccept.h` (`--mode-accept`, `--mode-unit`), `mode_accept.py` (the judge), `test_mode_accept.py`, `envs/make_fixtures.py GEN`. NO native change. No game data in git.
+
+### 24.1 The generator (`kModeGenVersion` g2.2)
+
+A scenario is drawn from (family, seed, k) by a Latin hypercube of 23 axes in blocks of 120: every seed fights new cells, and scenario k does not depend on how many are asked for. Foe speed is continuous (a third under kiteSpeed, a third 0.4 to 1, a third to 1.5 of his run), 1 to 10 foes (25 / 30 / 25 / 20 percent), 12 kinds and 6 mixed groups whose kinds each have a speed, reach 0.75 to 1.8, level 10 / 25 / 45, 11 terrains (a corner is new) of three fixtures each (23 new, drawn by width, length, height, mirrored or turned, entries at both ends so the sides change), start distance 300 to 2,500 cut to the place, a second group in 15 percent (by time or at half dead: `Spawn::halfOf`), party alone / tank / healer / two shooters / a deciding mate / four, the healer behind a corner in half, player near / at the leash / leaving / hurt and in melee / at range / a mage / passive, light in four levels, who is hunted. Where the plan said light is S4's, marth's ruling makes it an axis.
+
+`kModeRows`, 25 percent of the draws, are fights built FOR a mode or AGAINST one: a hold or a choke beats free (doorway and funnel and bridge against many, archers and bolts with cover, a healer's line, a dead end at his back), free beats a hold (one weak blade, a caster line, a fast pack, a charger, contact, a stream). Rows for a kite or a disengage are drawn only where `--move-caps` serves it. What wins is measured, a row is not a label. `--mode-against stand` draws half of the scenarios from the rows against it (5.4).
+
+Extracted places (`--env-set all`): each is measured over 16 layouts (median narrowest passage, height, doors), put in one of 27 strata, up to three a stratum, then one more of each in turn to 60. On this machine: 71 of 75 have a way, 60 drawn, 6 strata empty (printed). No place is chosen by name.
+
+### 24.2 Difficulty
+
+Plan 5.2 asked for a table a cell. A cell's median left single scenarios always won or always lost, so the bisection is per (scenario, class), on 48 fights at most nine times, IAUS with the road off, for a target of 43, 50 or 57 percent wins (a row can fix its own, "one weak blade" 65), and the win rate that counts is a check on 64 OTHER lucks. `MODECELL` prints the medians a cell for the record. It costs 2 to 3 CPU seconds a scenario and class.
+
+### 24.3 The acceptance
+
+`--mode-accept` plays, per (scenario, class, luck), IAUS and the subject-only oracle on the same luck, and at every order race of the oracle's `Oracle.h modeLines` re-estimates what each mode is worth on fresh streams: the best of a mode's three longest-standing rows by `--mode-k` streams, then half A (names the owner, is the test) and half B (is the value: nothing selected it). The rollouts are extra, the race, its picks and its lines are what they were. `the pass goes on` counts as the mode of the pass's own order. `--mode-refuse <mode>` is the leave-one-out arm: whoever orders it, the subject may not be in that mode (a refused Free stands where he is, anything else is Free).
+
+The judge, with the rulings of review T2 and the S5-C acceptance number: a decision is owned at a lead over 2 standard errors AND 0.3 U (the race's own tie width, where the plan wrote 0.10), else a tie; a scenario needs a mode at a mean need over 0.25 U with its lower bound over zero, over 8 lucks or more (16 at most), tied is a class of its own; 40 resolved a class and set; 10 percent and 60 percent lines on lower bounds, the lower of Wilson's and a bootstrap over scenarios (over PLACES in the extracted set); 80 percent of the scenarios at 30 to 70 percent wins; leave-one-out sign agreement; ANY class may be ONE-MODE by the four proofs (marth 11-29, below). A mode the caps do not serve has no line. Only a held-out family of this generator version can pass.
+
+**ONE-MODE, any class (marth 11-29: one tactic may pass for any class, "But strategically and situationally").** Plan 5.4 as written, with review F2's floor: proof 2 asks for at least 20 resolved scenarios of the rows built against the dominant mode, and the Wilson UPPER bound of every minor mode's share on them under 10 percent. With no row needing the minor mode that bound is under 10 percent from 35 rows on (3.84 / (n + 3.84)), so 35 is the working floor; one row of 40 needing it (13 percent upper) fails. Proof 3 is the leave-one-out arm without the minor modes on EVERY scenario of the class. `--mode-against` may draw any class.
+
+**THE WIN AND THE SCORE (marth 11-29, second ruling: "Self survival is still important. But the team winning the fight or keeping the player alive is the most important").** For EVERY class the win is the team's: the fight won (every foe down) AND the player alive (`ModeGen.h GenWon`, one predicate, no class argument). It is what the calibration bisects and checks (the contest) and what `winI` / `winO` and the base check read. His own survival and the other followers' downs are WEIGHTED terms, in the ruled order, of the fight's score (`ModeGen.h GenScore`, one table `kGenWin`): `team 0.60 x win + self 0.25 / (1 + his downs) + ally 0.15 / (1 + the allies' downs)`. The weights are PLACEHOLDERS, only their order is ruled, and a `static_assert` holds it: team > self + ally (no survival buys back a lost fight or a dead player) and self > ally. The calibration prints the score of its check fights (`MODECAL ... score=`), the acceptance prints `downsI/O scoreI/O` per fight, the judge prints the class's score, oracle less IAUS, beside its U, and refuses a line without a score (a binary before g2.2). The decisions' values are still U (`Oracle.h Utility`, the running tune's objective, not changed here); U gets the same order in the tune's follow-up round (24.7). g2.1 tables (a protector's win then needed every ally standing) are refused by version.
+
+**PROTECTORS (marth 11-29: "for certain classes the goal is to protect others and win. So running knight or a support class in a solo sim gives false results").** A protector is the class table's own mark, `Flag::kShortLeash` (the wall classes) or `Flag::kNearPlayer` (the healers), read by ONE reader (`ModeGen.h GenProtects`; of the eight mode classes: knight and healer). Since the second ruling its win and score are every class's; what stays its own is that it is judged in a party only. No generated fight is solo: the player is a body of every fight (no draw takes him out, `ModePlayer` only places him or walks him off for 10 s), party "alone" means no OTHER follower, and the lines carry `role=protect allies=<n>`. The judge refuses a protector fight with no ally, a class judged under two roles, and a line without a role (a binary before g2.1). "Alone" is kept for protectors on purpose: the player and one follower is the commonest party there is.
+
+**Nothing pays for leaving a fight.** `Utility` (Oracle.h) has no term for a mode or for distance; a fight the subject leaves goes on without him and ends only won (every foe and every late group down), lost (the player dead, or the whole party down) or at its time (`World.h` end of tick). A disengage that loses the fight scores as the loss it is: the player dead caps U at 10 x the share of foe health removed, against 50 x that share + 15 for a quick win + the party's health and downs. Disengage has no line in this tune. For a non-protector, keeping the party alive by leaving a fight it cannot win is scored by what happens to the party, which is marth's "otherwise fleeing is always best"; that fight is no win for any class (the team did not win), and what it saved is the score's self and ally terms.
+
+**Notes on the lines (review F7, F8).** need(m) is a SUM of per-window leads, each a rest-of-fight U, so their horizons overlap: SCEN_MARGIN 0.25 is a quarter U of summed leads, not "a quarter U of the fight's loss", and a long fight with many asked windows clears it more easily. Plan 5.3 defines it as a sum; the leave-one-out arm (uO with and without the mode) is the fight-level check of the same thing. The habit line fails only when the LOWER bound of "needs only m" reaches 60 percent: lenient by design (a 65 percent observed habit at 40 resolved passes), literal to plan 5.3.
+
+A melee kite is out of this tune. Its recorder exists (`World.h Tally` kite*, `ACCEPTKITE`: the share of the damage dealt in it, the longest stretch without an attack, episodes that never struck, the longest episode), and a blade's kite need is counted only in fights whose strike windows hold (`MELEE_KITE`, PLACEHOLDER numbers). A blade has no kite line until it is ruled on.
+
+### 24.4 What was FOUGHT
+
+Read back from the fight as BUILT and PLAYED (`GENFOUGHT` lines, `mode_accept.py --fought`). Review F3: bodies, mesh, party, allies and the start are read at t = 0 of the check's first luck; wins, duration and strikes are from the check's played fights; the columns that only the DRAW knows are labelled: `second group (asked)` (a chain at 90 s or at half dead may never arrive), `player style (asked)`, `he is hunted (asked)`, `terrain asked`, and the player's state `(at the start)`. Design family, seed 1, caps `strict`, binary of `d719b792`. Generated: 120 scenarios (one hypercube block) x 8 classes. Extracted: 60 places drawn from the 27 strata x 8 classes, 16 calibration fights and 24 check fights a pair (cheaper than the default 48 / 64). "Terrain asked" names the terrain of the fixture (`kGenTerrain`), a fixture's own name is not its terrain.
+
+| Axis | Band | Generated, fought | Extracted, fought |
+|---|---|---|---|
+| made of | mixed | 256 (27%) | 120 (25%) |
+|  | beasts | 192 (20%) | 120 (25%) |
+|  | mages | 184 (19%) | 56 (12%) |
+|  | boss | 136 (14%) | 72 (15%) |
+|  | blades | 128 (13%) | 56 (12%) |
+|  | shooters | 64 (7%) | 56 (12%) |
+| terrain asked | corner | 230 (24%) | 0 |
+|  | open | 158 (16%) | 0 |
+|  | dead-end | 102 (11%) | 0 |
+|  | doorway | 83 (9%) | 0 |
+|  | corridor | 77 (8%) | 0 |
+|  | slope | 69 (7%) | 0 |
+|  | stairs | 59 (6%) | 0 |
+|  | water | 54 (6%) | 0 |
+|  | pillars | 53 (6%) | 0 |
+|  | bridge | 38 (4%) | 0 |
+|  | door | 37 (4%) | 0 |
+|  | extracted | 0 | 480 (100%) |
+| row | - | 720 (75%) | 344 (72%) |
+|  | healer-line | 32 (3%) | 24 (5%) |
+|  | doorway-vs-many | 32 (3%) | 32 (7%) |
+|  | dead-end-shooter | 32 (3%) | 8 (2%) |
+|  | caster-line | 24 (2%) | 16 (3%) |
+|  | dead-end-back | 24 (2%) | 16 (3%) |
+|  | funnel-vs-blades | 24 (2%) | 8 (2%) |
+|  | stream-on-him | 16 (2%) | 8 (2%) |
+|  | contact | 16 (2%) | 8 (2%) |
+|  | charger-600 | 8 (1%) | 8 (2%) |
+|  | archers-behind | 8 (1%) | 8 (2%) |
+|  | bridge-vs-many | 8 (1%) | 0 |
+|  | fast-pack-open | 8 (1%) | 0 |
+|  | bolts-at-a-corner | 8 (1%) | 0 |
+| second group | no | 856 (89%) | 432 (90%) |
+|  | yes | 104 (11%) | 48 (10%) |
+| player style | mage | 240 (25%) | 128 (27%) |
+|  | range | 240 (25%) | 120 (25%) |
+|  | melee | 240 (25%) | 144 (30%) |
+|  | passive | 240 (25%) | 88 (18%) |
+| a healer beside him | no | 553 (58%) | 298 (62%) |
+|  | yes | 407 (42%) | 182 (38%) |
+| player leaving | no | 720 (75%) | 336 (70%) |
+|  | yes | 240 (25%) | 144 (30%) |
+| he is hunted | him | 376 (39%) | 192 (40%) |
+|  | player | 296 (31%) | 136 (28%) |
+|  | nobody | 288 (30%) | 152 (32%) |
+| foes | 2-3 | 392 (41%) | 208 (43%) |
+|  | 4-6 | 272 (28%) | 128 (27%) |
+|  | 7-10 | 168 (18%) | 88 (18%) |
+|  | 1 | 128 (13%) | 56 (12%) |
+| slowest foe | 0.40-1 | 368 (38%) | 224 (47%) |
+|  | over 1 | 304 (32%) | 184 (38%) |
+|  | under 0.40 | 288 (30%) | 72 (15%) |
+| fastest foe | over 1 | 432 (45%) | 248 (52%) |
+|  | 0.40-1 | 312 (32%) | 176 (37%) |
+|  | under 0.40 | 216 (22%) | 56 (12%) |
+| reach over his | no melee foe | 288 (30%) | 128 (27%) |
+|  | alike | 264 (28%) | 144 (30%) |
+|  | shorter | 232 (24%) | 136 (28%) |
+|  | longer | 176 (18%) | 72 (15%) |
+| level | 10 | 320 (33%) | 168 (35%) |
+|  | 45 | 320 (33%) | 144 (30%) |
+|  | 25 | 320 (33%) | 168 (35%) |
+| start u | 500-1000 | 307 (32%) | 164 (34%) |
+|  | over 1500 | 233 (24%) | 86 (18%) |
+|  | under 500 | 212 (22%) | 110 (23%) |
+|  | 1000-1500 | 208 (22%) | 120 (25%) |
+| narrowest u | over 400 | 531 (55%) | 57 (12%) |
+|  | 150-400 | 243 (25%) | 168 (35%) |
+|  | under 150 | 186 (19%) | 255 (53%) |
+| height u | flat | 892 (93%) | 212 (44%) |
+|  | over 200 | 47 (5%) | 163 (34%) |
+|  | 64-200 | 21 (2%) | 105 (22%) |
+| doors | none | 923 (96%) | 208 (43%) |
+|  | 1-5 | 37 (4%) | 144 (30%) |
+|  | 6+ | 0 | 128 (27%) |
+| water % | none | 906 (94%) | 406 (85%) |
+|  | much | 54 (6%) | 18 (4%) |
+|  | some | 0 | 56 (12%) |
+| party | two | 504 (52%) | 264 (55%) |
+|  | alone | 160 (17%) | 104 (22%) |
+|  | three | 152 (16%) | 56 (12%) |
+|  | four | 144 (15%) | 56 (12%) |
+| player health | whole | 720 (75%) | 344 (72%) |
+|  | hurt | 240 (25%) | 136 (28%) |
+| player far | near | 753 (78%) | 413 (86%) |
+|  | far | 207 (22%) | 67 (14%) |
+| light | light | 240 (25%) | 88 (18%) |
+|  | dark | 240 (25%) | 160 (33%) |
+|  | dim | 240 (25%) | 96 (20%) |
+|  | day | 240 (25%) | 136 (28%) |
+| wins | 30-70% | 890 (93%) | 353 (74%) |
+|  | over 70% | 37 (4%) | 64 (13%) |
+|  | under 30% | 28 (3%) | 63 (13%) |
+|  | always | 5 (1%) | 0 |
+
+Generated: FOUGHT 960 (scenario, class) pairs. PAIRWISE 1815 cells of 20 axes, 66 holes.
+Extracted: FOUGHT 480 (scenario, class) pairs. PAIRWISE 1936 cells of 20 axes, 68 holes.
+
+What the fought sample says, and what it does not cover:
+- Height is thin in the generated set: 7 percent of fights have the groups 64 u or more apart in height (only stairs and slope give height, and the foes are placed by path distance, so on half of those both groups stand on one level). Doors: 4 percent (the door terrain). The extracted set carries both (height 56 percent, doors 57 percent): judge the two sets apart, as 5.3 says, and do not read the generated set as covering height.
+- Six of the 27 strata have no place on this machine (under 150 / over 200 / 6+ doors, and five of the over-400 strata with doors or height). They are printed by every run.
+- The 66 and 68 pairwise holes are listed by `--fought`. Most are by construction (a shooter group has no melee reach, a mixed group is never one foe, a group of 7 to 10 shooters is not drawn).
+- Base win (the calibration's own check): generated 90 to 96 percent of scenarios inside 30 to 70 percent for every class (line: 80). Extracted, at the cheaper 16 / 24 fights: 65 to 78 percent, UNDER the line for every class. READ (review F4, 11-29): at the default 48 / 64 (`_tuning/s5-d/calib/real.txt`, 128 scenarios x 8 classes, g2.0 binary) the extracted set is 90.6 to 93.8 percent inside for every class (outside: 39 low, 44 high of 1,024; 15 not calibrated within 0.15; none at the ratio range's edge), so the shortfall was the cheap settings' noise and no refinement pass is needed. Generated at 48 / 64: 88.8 to 96.2 percent. These tables are g2.0 (a protector's win was the foes dead): they are refused by g2.1 and g2.2 and are remade by the pilot's binary.
+
+### 24.5 Proof
+
+On the final code SHA `d719b792` (merge of main `0bd3fee1` into the branch; later commits are docs and the `--fought` label fix in `mode_accept.py`, after which its rows and mutants were rerun: 55 / 0, 44 / 0). gcc -O2, cores 0 to 3, nice 19, while the T1/T2 round ran on the rest. Logs: `_tuning/s5-d/` (not in git).
+- Road off, v2 / v3 / v4 baselines byte identical with main at 1 and 8 threads (17,429 / 17,429 / 20,302 lines). Point, pinned and strict roads identical with main at 1 and 8. The order race on the strict road (`ORC*` / `GAP*`, 108 lines) identical with main.
+- `--mode-test` and `--mode-cover` identical with main and 1 = 8 threads; `--mode-test --mode-source gen` 1 = 8.
+- `--mode-calib` 1 = 4 threads, `--mode-accept` 1 = 4 = 8 threads (232 lines, the same file).
+- `--mode-unit` 17 rows, 0 failed; C++ mutants (half B as value, the sign of the owner pick, B picking, the refusal map, the kept stand, the bisection direction, the strata stop) 7 of 7 caught.
+- `test_mode_accept.py`: 55 rows, 0 failed; 44 mutants of the judge, 0 survived (the decision sign, the margins, the scenario bounds, the caps, the blade kite, the strike windows, leave-one-out sign and share, ONE-MODE proofs, family and generator refusal).
+- `make_fixtures.py --check` clean (the 23 generator fixtures rebuild byte for byte). Spot tests 69 scenarios, 138 checks, 0 failed. Harness 0 failed. CLI-CHECKS PASS (field logs present).
+- End to end smoke: calib, three accept arms (none, refuse free, refuse stand), judge: runs and prints every line, "pilot, NOT AN ACCEPTANCE", kite "not served by the caps: not required".
+- No native change against main (MSVC not needed).
+
+**Fix round 11-29 (review of `3271c7de`, marth's ruling 11-29), proof on code SHA `7f2f2037` (main `bb8b3ff5` merged; main since `0bd3fee1` is docs only).** Logs: `_tuning/s5-d/fix/` (not in git). Road off v2 / v3 / v4 identical with main at 1 and 8 threads (17,429 / 17,429 / 20,302 lines); point, pinned, strict roads identical at 1 and 8; the order race (108 lines) identical; `--mode-test` / `--mode-cover` identical with main and 1 = 8; `--mode-test --mode-source gen` 1 = 8; `--mode-calib` 1 = 4, `--mode-accept` 1 = 4 = 8 (232 lines). `--mode-unit` 20 rows, 0 failed; C++ mutants 10 of 10 caught (the seven before, plus the protector's ally-down clause, the near-player half of the protector reader, the curve digest). Judge: 64 rows, 0 failed; 48 mutants, 0 survived (new: proof 2's upper bound and share, proof 1 with clean rows, the solo refusal, two roles, no role, the ident check, the Wilson upper bound). Fixtures `--check` clean; spots 69 / 138 / 0 failed; harness 0 failed; CLI-CHECKS PASS. A g2.0 table is refused with its header and the wanted one. With the party's win the protectors calibrate like the others: generated (48 / 64) knight 94.2, healer 91.7 percent inside (all classes 90.0 to 95.8); extracted at the cheap 16 / 24, knight 78.3, healer 70.0 (all 70.0 to 78.3, the cheap settings' noise of F4). Every protector fight has an ally: 17 percent the player alone, 83 percent the player and followers (`allies`, `--fought`).
+
+**Win ruling 11-29 (marth: the team's win and the player alive first, own survival second, the allies third), proof on code SHA `181378c9`.** Logs: `_tuning/s5-d/win/` (not in git); base binary = the fix round's `simfix` (`4e74f150`). Road off v2 / v3 / v4 identical at 1 and 8 threads (17,429 / 17,429 / 20,302 lines); point, pinned, strict identical at 1 and 8; the order race (108 lines) identical; `--mode-test` / `--mode-cover` identical with the base and 1 = 8; `--mode-test --mode-source gen` 1 = 8; `--mode-calib` 1 = 4, `--mode-accept` 1 = 4 = 8 (232 lines). `--mode-unit` 23 rows, 0 failed; C++ mutants 13 of 13 caught (new: a dead player counted as a win, the own-down term dropped, the ally term dropped, the own term weighted as an ally's). Judge: 67 rows, 0 failed; 50 mutants, 0 survived (new: no-score refusal, the score's sign). Fixtures `--check` clean; spots 69 / 138 / 0 failed; harness 0 failed; CLI-CHECKS PASS.
+
+### 24.6 Differences from the plan, and limits
+
+- RULING (marth, 11-25): the tune runs caps `strict`: Stand (chokes and funnels included, they are places of a Stand) and Free. Kite, ranged and melee, is a later delta stage. The acceptance requires no mode the caps do not serve (`served()`; a row test holds it, and `kite` is printed "not served: not required"). A melee kite will need strike windows: only the recorder and the metric exist (`ACCEPTKITE`, `MELEE_KITE` placeholders), a blade has no kite line.
+- ONE-MODE is open to every class (marth 11-29), with the proof-2 floor of review F2 (24.3).
+- The win is the team's and the player's for every class, his own and the allies' downs are score terms (marth 11-29, second ruling, 24.3). The weights are placeholders; U (the decisions' values) gets the same order only in the follow-up round (24.7).
+- A calibration table names what it was made with (review F1): `bin=` (FNV-64 of the running binary: its compiled defaults are the tuning a road-off IAUS plays, so a tune that lands changes it), `tune=` (the --set / --curve overrides, the potion-worth table, the sneak profile), `world=` (the list). `--mode-accept` and `--mode-test --mode-source gen` refuse a table whose header differs; the judge refuses arms of two binaries. Tables made before g2.1 are refused by version.
+- The light axis is live (review F9): every mode run turns the light model on (`V4::Defaults`), and no terrain fixture and no extracted place has a light layer, so `LightOn` returns the drawn level. `GenSetup` refuses a run with the light model off or a terrain fixture that has a layer.
+- The generated set's height (7 percent) and doors (4 percent) are thin (review F5): cite the extracted set for both.
+- The decision margin is 0.3 U, difficulty is a scenario's own, light is an axis, sequential growth starts at 8 lucks (the plan's 2 cannot judge), and by `mode_accept.py --open` between runs.
+- The need's "best option of any other mode" is the second mode on half A, so its B value is unbiased but the A test is a maximum over at most two leads.
+- The lab carries Stand, GoTo and Kite at one place alike, so under `strict,kite` a mode is the place's own row (S5-C note). Under `strict` the question does not arise.
+- Windows the oracle is not asked at (a committed leg, an order of its own that stands) have no decision. A need is a sum over the windows that were asked.
+- A passive player is a player whose blows count for nothing. A flyer group is three at most. A chained group stands where the first did.
+- `mode_accept.py` cannot see a mode the generator never makes good: that is what the rows and the fought table are for.
+
+### 24.7 The tune's FOLLOW-UP round (design note, NOT built; marth 11-29)
+
+Written read-only on `feat/s5-d` @ `181378c9` while the T1/T2 round (`_tuning/t1t2-1125`, binary `t1t2-src` @ `0bd3fee1`) runs. That round's binary and `Utility` stay as they are; everything here goes in the follow-up branch, after that round's summary.
+
+**1. U in marth's order (team win / player alive first, his own survival second, the other followers third).** Today `Oracle.h Utility` (line ~66) is class-blind and party-blind in the wrong way: a dead player caps U at `10 x removed`; else `50 x removed + 15 x (1 - now / maxSec)` for a win (a TIME bonus, no flat win term) `+ 15 x player hp + 10 x (1 - partyDowns / nf) + 5 x partyHp / nf + resTerm`. `partyDowns` counts his own downs and every ally's alike (World.h `Down`: `++t.partyDowns` for any follower), so a follower's own down weighs exactly an ally's, and nothing pays for the win beyond the foe health removed and the time bonus.
+- Change, in ONE table in `Oracle.h` (new `struct UtilityWeights` / `inline UtilityWeights g_util`, every term a named knob the tune can `--set`): `util.removed` 50, `util.winFlat` (new, a flat term for a won fight with the player alive), `util.winTime` 15, `util.playerHp` 15, `util.selfUp` (his own downs: `t.downs`, the subject's, `x.ctl == 0`), `util.allyUp` (the other followers: `t.allyDowns`, already on the branch's `World.h`), `util.partyHp` 5, `util.res` 5, `util.deadCap` 10 (the dead-player cap's factor). Order held by checks at load and unit rows: (a) a won fight with the player alive scores over every lost one, whatever the downs and health (the win term over the sum of the survival and health terms, as `kGenWin` does with team > self + ally); (b) a dead player scores under every won fight (`deadCap < winFlat`); (c) one own down costs more than one ally down (`selfUp > allyUp` per down). The split of the 10 points of `partyDowns` into `selfUp` 6 / `allyUp` 4 is the starting value; the numbers are PLACEHOLDERS to be searched, the order is the ruling.
+- ONE reader of the win: `ModeGen.h GenWon` (`t.won && !t.playerDied`) and Utility's `win` (`foeHp <= 0`, late groups included) must become one predicate (move it to `World.h` beside `Tally`, `GenWon` calls it) so the acceptance's win and the tune's are the same thing; `GenScore`'s weights (`kGenWin`) then read the same table or are retired for U.
+- `sim.cpp Objective` / `ObjectiveClass` (lines ~321-355) need no new structure: they already average `Utility(F)` over `HeadlineScenarios` and `RandomFight` (the player in every fight, 0 to 2 T1 mates, so `allyUp` has allies to weigh). Two knobs to name there: the scenario / natural blend (`0.5 / 0.5`, and `0.35 / 0.65` in ObjectiveClass) stays; a switch `--utility v1|team` (default `team` in the follow-up, `v1` kept for comparisons with old numbers like `g_potLegacy`) so the old J is reproducible. The oracle (`Oracle.h` rollouts, line ~523, and the mode leads) scores with the same `Utility`, so oracle and tune move together.
+- Proof: a unit row per order clause and C++ mutants (drop the self term, swap self / ally, let a dead player's U pass a won fight's) as for `GenScore`; `--utility v1` byte identical with the old binary on the road-off baselines.
+
+**2. Any-class potion kits (`Setup.h FillConsumables`, line ~245).** Today the kit draws only FortifyHealth, FortifyStamina (weapon users), FortifyMagicka (casters), FortifySkill (weapon users, his weapon line only) and one of ResistFire / Frost / Shock. Change: ANY class may carry ANY kind: drop the `weapon` / `caster` gates and draw every `BuffKind` that IAUS reads (`Generate.cpp` DrinkBuff, ~525): ResistFire, ResistFrost, ResistShock, ResistPoison, ResistMagic; FortifyHealth, FortifyStamina, FortifyMagicka, FortifySkill (any skill line: melee, ranged, every magic school, sneak), FortifyAttack; RegenHealth, RegenStamina, RegenMagicka; Invisibility. Not drawn: WaterBreathing, CurePoison, CureDisease (catalogued only, no family reads them). IAUS's own `useful` filter (weapon / casts / drawn posture / school / sneaking) then decides, which is the point: a Knight with a magicka potion must learn to leave it. Knobs (one table, `struct KitDraws` in Setup.h): the stock share per kind (today 0.6), the count range (1 to 2), the magnitude tiers, the durations and baseCost (MODEL values, sourced as today's comment says), one resist or several. TWO SIM GAPS first: `World.h` Drink (line ~1230) gives Regen* and Invisibility NO effect (only resist, fortify pools, skill / attack), so before they are stocked the sim must apply a regen as a per-second restore for its duration (as `potDur` does) and an invisibility as the sneak model's undetected state until an attack; else the tune learns they are worthless. The draws keep their own stream (seed x slot), so `--consumables off` stays main's kit draw for draw.
+
+**3. Which stages rerun, and the cost.** A changed `Utility` or kit changes every combat fight and the binary's identity, which is part of every cache key (`tune_driver.py ident`), so nothing is served from the old cache. Rerun: `prep` (the potion-worth tables are measured with U), `rejudge`, `classes`, `edge`, `follow` (oracle gap = oracle U less IAUS U), `spells` (regret = paired oracle U leads), `worth` (the kits are its input), `joint`, `gap`, `globals`, `consts`, `floor`, `recalib`, `loot` (its uses.txt comes from the combat world with consumables on). Not needed: `logistics` (the loot world, its own objective; 3 s anyway), `rating` (strength rating only; 35 s, rerun for free). The S5-D calibration and acceptance tables are remade by the follow-up binary anyway (`bin=` refuses older ones). Estimate from the running round's own stage times (16 jobs, idle priority, 37 to 69 percent served from the round's cache): prep 1.2 h, classes 14.8 h, edge 0.7 h, follow 14.3 h, spells 4.9 h, worth 2.1 h, joint 0.8 + 1.5 h, gap 61.8 h, globals 1.3 h, consts 0.2 h, recalib 1.1 h, loot 0.5 h: about 105 h wall, the round that started 11-25 12:15 and reached loot 11-29 21:37. `gap` is 60 percent of it; a follow-up that changes only U and the kits could run `gap` at the round's `--cells 15` but with the accepted values as the start, which does not shorten it (its cost is the oracle fights). Plan for about 4.5 days wall at idle priority on the same 16 jobs.
+
