@@ -203,7 +203,7 @@ class CurrentTab(QWidget):
             bits.append("at " + str(rs["updated"]))
         return "  ".join(bits)
 
-    def _prio_levels(self):
+    def _prio_levels(self, d=None):
         """-> priority module (its ORDER fills the drop-down), or None with the reason in prio_note."""
         try:
             m = prio.load(self.ctx.s)
@@ -217,7 +217,7 @@ class CurrentTab(QWidget):
         if [self.prio.itemText(i) for i in range(self.prio.count())] != list(m.ORDER):
             self.prio.clear()
             self.prio.addItems(list(m.ORDER))
-        want = ["All"] + [str(i) for i in range(1, m.nproc() + 1)]
+        want = ["All"] + [str(i) for i in range(1, m.nproc(d) + 1)]   # the round's own CPU count (its launch set: a taskset round has fewer)
         if [self.cores.itemText(i) for i in range(self.cores.count())] != want:
             self.cores.clear()
             self.cores.addItems(want)
@@ -229,7 +229,7 @@ class CurrentTab(QWidget):
         plain reason beside it, when the unit is not this round's, the run has no unit, or it is not running."""
         if self.prio.view().isVisible() or self.cores.view().isVisible() or self._prio_busy:
             return                                   # the user is choosing / a change is being applied: do not pull the list from under the pointer
-        m = self._prio_levels()
+        m = self._prio_levels(d)
         if not m:
             return
         self._prio_seq += 1
@@ -263,8 +263,8 @@ class CurrentTab(QWidget):
             self.prio.setEnabled(ok)
             paused = bool(st.get("paused"))
             self._paused[d] = paused
-            cl = m.count_cpus((st.get("live") or {}).get("AllowedCPUs", "")) if st["active"] else None
-            cshow = ("All" if cl == m.nproc() else str(cl)) if cl is not None else ("All" if st["cores"] == "all" else str(st["cores"]))
+            cl = m.count_cpus((st.get("live") or {}).get("AllowedCPUs", ""), st["nproc"]) if st["active"] else None
+            cshow = ("All" if cl == st["nproc"] else str(cl)) if cl is not None else ("All" if st["cores"] == "all" else str(st["cores"]))
             self.cores.blockSignals(True)
             self.cores.setCurrentIndex(max(0, self.cores.findText(cshow)))
             self.cores.blockSignals(False)
@@ -283,7 +283,7 @@ class CurrentTab(QWidget):
 
     def change_priority(self, *_):
         d = self.sel
-        m = self._prio_levels() if d else None
+        m = self._prio_levels(d) if d else None
         if not m:
             return
         level = self.prio.currentText()
@@ -295,6 +295,8 @@ class CurrentTab(QWidget):
             self._prio_pending -= 1
             if err is not None:                      # ValueError / RuntimeError / OSError / SubprocessError (a hung systemctl): shown, never swallowed
                 QMessageBox.critical(self, "Priority not changed", "%s: %s" % (type(err).__name__, err))
+            elif st.get("pending_resume"):
+                QMessageBox.information(self, "Priority applies on resume", "The run is paused, so nothing was changed yet. The level %s is remembered and applies when you resume it." % level)
             elif not st.get("applied"):
                 QMessageBox.warning(self, "Priority remembered only", "The run is not running, so nothing was changed live. The level %s is remembered for its next start." % level)
             if d == self.sel:
@@ -314,7 +316,7 @@ class CurrentTab(QWidget):
         """Run fn(m, d) off the GUI thread for the selected run, behind the same guard as the priority change: the unit recorded for the run must be
         the one run_round.py names for it. Errors are shown in a box (never swallowed), and the unit is read again afterwards."""
         d = self.sel
-        m = self._prio_levels() if d else None
+        m = self._prio_levels(d) if d else None
         if not m:
             return
         self._prio_busy = True
@@ -325,6 +327,8 @@ class CurrentTab(QWidget):
             self._prio_pending -= 1
             if err is not None:
                 QMessageBox.critical(self, title, "%s: %s" % (type(err).__name__, err))
+            elif isinstance(st, dict) and st.get("pending_resume"):
+                QMessageBox.information(self, title + ": applies on resume", "The run is paused, so nothing was changed yet. The setting is remembered and applies when you resume it.")
             elif isinstance(st, dict) and st.get("applied") is False:
                 QMessageBox.warning(self, title + ": remembered only", "The run is not running, so nothing was changed live. The setting is remembered for its next start.")
             if d == self.sel:
@@ -391,11 +395,11 @@ class CurrentTab(QWidget):
                                QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel) != QMessageBox.Yes:
             return
         try:
-            if self._paused.get(self.sel):              # a frozen round cannot act on SIGTERM (and systemd refuses to stop it): thaw it first
-                m = prio.load(self.ctx.s)
+            m = prio.load(self.ctx.s)                   # a frozen round cannot act on SIGTERM (and systemd refuses to stop it): thaw it first. Always: the cached
+            if m.unit_of(self.sel) not in ("", "none"):  # _paused can be stale (a CLI pause since the last read), and thaw() itself checks FreezerState
                 if prio.unit_name(self.ctx.s, self.sel) == m.unit_of(self.sel):
                     m.thaw(m.unit_of(self.sel))
-                else:
+                elif self._paused.get(self.sel):
                     raise RuntimeError("the unit recorded for this run is not the one run_round.py names for it: it was not thawed")
             for g in pg:
                 procs.stop_group(g)

@@ -200,12 +200,13 @@ def main(argv):
     # MFO_LIVE_TEST_DRIVER: test_live.py's stand-in for the driver (the lock, stop and bookkeeping tests need no simulator)
     cmd = [sys.executable, os.environ.get("MFO_LIVE_TEST_DRIVER") or os.path.join(SIM_DIR, "tune_driver.py"), "--bin", binary, "--out", out] + drv
     use_systemd = P.have_systemd()
+    P.record_launch_cpus(out)      # the CPU set this round starts with (a taskset shows here): the cores setting chooses from it
     if use_systemd:
         with open(os.path.join(out, "unit"), "w") as f:
             f.write(unit + "\n")
         P.set_level(out, level)   # remembered; the unit is not up yet, the -p flags below apply it
         full = ["systemd-run", "--user", "--scope", "--quiet", "--collect", "--unit=" + unit, "--description=MFO tune round " + out]
-        for p in P.props(level) + P.cores_props(P.read_cores(out)):   # the remembered cores, like the level (a resume re-applies both)
+        for p in P.props(level) + P.cores_props(P.read_cores(out), out):   # the remembered cores, like the level (a resume re-applies both)
             full += ["-p", p]
         full += cmd
         child = subprocess.Popen(full)

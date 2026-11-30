@@ -4,7 +4,7 @@ should be the default. But there should be a drop down to change the current pri
 
 usage: priority.py <out>                 print the round's level, cores, paused state, its unit and what the unit has now
        priority.py <out> <level>         set the level: remembered in <out>/priority, applied to the running unit at once
-       priority.py <out> --cores N|all   set how many CPU cores the round may use (1..nproc, or all): remembered in <out>/cores, applied live
+       priority.py <out> --cores N|all   set how many CPU cores the round may use (1..the round's CPU count, or all): remembered in <out>/cores, applied live
        priority.py <out> --pause         freeze every process of the round (cgroup freezer); --resume thaws it
        priority.py <out> --resume
        priority.py --levels              print the level table
@@ -13,7 +13,8 @@ A round (run_round.py) runs the driver and every simulator it starts inside ONE 
 that scope, so a change reaches every process of the round, live, with no restart. Nothing here sets nice, chrt or ionice on a process.
 
 CORES (marth 2026-11-30: "adjust the number of cores live in the tuner, as well as a pause/resume"): the same scope's cpuset (AllowedCPUs), taken
-from the TOP of the CPU list (cpu_list() below, the one place that chooses), so the low cores stay free for the game and the desktop. The
+from the TOP of the round's LAUNCH CPU set (cpu_list() below, the one place that chooses; run_round.py records the set it was launched with in <out>/launch_cpus,
+so a taskset-launched round has cores 1..len(set) and gets exactly the number chosen, and a round without the file uses all CPUs), so the low cores stay free for the game and the desktop. The
 driver's --jobs is part of the round's frozen arguments and does not change: the jobs just share fewer cores. PAUSE is the scope's cgroup
 freezer (`systemctl --user freeze`): nothing of the round runs, memory stays. A frozen unit REFUSES `systemctl stop`, so every stop path
 here thaws first (thaw()). A pause is not remembered: a restarted round starts running.
@@ -100,21 +101,70 @@ def is_paused(live):
 
 # ---- cores -------------------------------------------------------------------------------------------------------------------------------------
 
-def nproc():
-    return os.cpu_count() or 1
+def nproc(out=None):
+    """The number of CPUs the cores setting chooses from: the round's launch set (<out>/launch_cpus) when `out` has one, else every CPU of the machine."""
+    return len(launch_cpus(out)) if out else (os.cpu_count() or 1)
 
 
-def cpu_list(n, total=None):
-    """THE ONE PLACE THAT CHOOSES which CPUs a round of `n` cores gets: the top n of `total`, as a systemd AllowedCPUs range ("8-15" for 8 of 16, "15"
-    for 1), so cores 0.. stay free for the game and the desktop. "all" (or n >= total) = "" = no limit. Change the policy here only."""
-    total = total or nproc()
-    if n == "all" or n >= total:
+def parse_ranges(rng):
+    """A systemd CPU range ("0-7", "0,2-3") -> sorted list of ints. ValueError when malformed."""
+    cpus = set()
+    for part in str(rng).split(","):
+        a, _, b = part.strip().partition("-")
+        lo, hi = int(a), int(b or a)
+        if lo > hi or lo < 0:
+            raise ValueError("bad CPU range %r" % rng)
+        cpus.update(range(lo, hi + 1))
+    return sorted(cpus)
+
+
+def fmt_ranges(cpus):
+    """Sorted list of ints -> systemd range text ("8-15", "2,4-5", "15")."""
+    cpus, parts, i = sorted(cpus), [], 0
+    while i < len(cpus):
+        j = i
+        while j + 1 < len(cpus) and cpus[j + 1] == cpus[j] + 1:
+            j += 1
+        parts.append(str(cpus[i]) if i == j else "%d-%d" % (cpus[i], cpus[j]))
+        i = j + 1
+    return ",".join(parts)
+
+
+def record_launch_cpus(out):
+    """Called by run_round.py at launch: remember the CPU set this process (so the round) was started with (a taskset shows up here)."""
+    _atomic_write(out, "launch_cpus", fmt_ranges(sorted(os.sched_getaffinity(0))))
+
+
+def launch_cpus(out=None):
+    """The CPUs the round may be given, sorted: <out>/launch_cpus when it exists and is readable, else every CPU of the machine (a round without the file,
+    e.g. started by an older run_round)."""
+    allc = list(range(os.cpu_count() or 1))
+    v = read_file(out, "launch_cpus") if out else ""
+    if not v:
+        return allc
+    try:
+        cpus = parse_ranges(v)
+    except ValueError:
+        return allc
+    return cpus or allc
+
+
+def cpu_list(n, cpus=None):
+    """THE ONE PLACE THAT CHOOSES which CPUs a round of `n` cores gets: the top n of `cpus` (a list of CPU numbers, or an int total = 0..total-1; default every
+    CPU), as a systemd AllowedCPUs range ("8-15" for 8 of 16, "15" for 1), so the low cores stay free for the game and the desktop. "all" (or n >= len) = "" = no
+    limit. Change the policy here only."""
+    if cpus is None:
+        cpus = os.cpu_count() or 1
+    if isinstance(cpus, int):
+        cpus = list(range(cpus))
+    cpus = sorted(cpus)
+    if n == "all" or n >= len(cpus):
         return ""
-    return "%d-%d" % (total - n, total - 1) if n > 1 else str(total - 1)
+    return fmt_ranges(cpus[-n:])
 
 
 def parse_cores(v, total=None):
-    """"all" -> "all"; "1".."nproc" -> that int. ValueError otherwise (never clamped silently)."""
+    """"all" -> "all"; "1".."total" -> that int (total = nproc(), the whole machine, unless the caller passes the round's count). ValueError otherwise."""
     total = total or nproc()
     if str(v).strip().lower() == "all":
         return "all"
@@ -127,39 +177,36 @@ def parse_cores(v, total=None):
     return n
 
 
-def count_cpus(rng):
-    """How many CPUs a systemd range ("8-15", "0,2-3", "") names. "" = no limit = nproc()."""
+def count_cpus(rng, total=None):
+    """How many CPUs a systemd range ("8-15", "0,2-3", "") names. "" = no limit = `total` (default nproc())."""
     if not rng:
-        return nproc()
-    n = 0
-    for part in rng.split(","):
-        a, _, b = part.partition("-")
-        n += (int(b) - int(a) + 1) if b else 1
-    return n
+        return total or nproc()
+    return len(parse_ranges(rng))
 
 
-def cores_props(cores):
-    """The systemd properties of a cores setting, as `-p` values: ["AllowedCPUs=8-15"] (empty value = no limit)."""
-    return ["AllowedCPUs=%s" % cpu_list(parse_cores(cores))]
+def cores_props(cores, out=None):
+    """The systemd properties of a cores setting, as `-p` values: ["AllowedCPUs=8-15"] (empty value = no limit). `out` = the round dir whose launch set is chosen from."""
+    cpus = launch_cpus(out)
+    return ["AllowedCPUs=%s" % cpu_list(parse_cores(cores, len(cpus)), cpus)]
 
 
 def read_cores(out):
-    """The cores setting remembered in <out>/cores: "all" or an int ("all" when none, or unreadable / out of range for this machine)."""
+    """The cores setting remembered in <out>/cores: "all" or an int ("all" when none, or unreadable / out of range for the round's CPU set)."""
     v = read_file(out, "cores")
     try:
-        return parse_cores(v)
+        return parse_cores(v, nproc(out))
     except ValueError:
         return "all"
 
 
 def get(out):
-    """{"level", "cores", "nproc", "paused", "unit", "active", "live", "can_change"}: the remembered level (DEFAULT when none was ever set), the
+    """{"level", "cores", "nproc" (the round's CPU count: its launch set), "paused", "unit", "active", "live", "can_change"}: the remembered level (DEFAULT when none was ever set), the
     remembered cores ("all" or n), whether the unit is frozen, and the unit's state."""
     level = read_file(out, "priority")
     unit = unit_of(out)
     active = unit_active(unit)
     live = live_weights(unit) if active else {}
-    return {"level": level if level in LEVELS else DEFAULT, "cores": read_cores(out), "nproc": nproc(), "paused": is_paused(live), "unit": unit, "active": active,
+    return {"level": level if level in LEVELS else DEFAULT, "cores": read_cores(out), "nproc": nproc(out), "paused": is_paused(live), "unit": unit, "active": active,
             "live": live, "can_change": unit != "none"}
 
 
@@ -172,14 +219,17 @@ def set_level(out, level):
     with open(tmp, "w") as f:
         f.write(level + "\n")
     os.replace(tmp, os.path.join(out, "priority"))
-    unit, applied = unit_of(out), False
+    unit, applied, pending = unit_of(out), False, False
     if unit_active(unit):
-        r = subprocess.run(["systemctl", "--user", "set-property", "--runtime", unit] + p, capture_output=True, text=True, timeout=20)
-        if r.returncode != 0:
-            raise RuntimeError("systemctl set-property %s %s failed: %s" % (unit, " ".join(p), (r.stderr or r.stdout).strip()))
-        applied = True
+        if freezer_state(unit) in ("frozen", "freezing"):
+            pending = True      # systemd records a set-property on a frozen unit but the cgroup does not take it: resume() applies it after the thaw
+        else:
+            r = subprocess.run(["systemctl", "--user", "set-property", "--runtime", unit] + p, capture_output=True, text=True, timeout=20)
+            if r.returncode != 0:
+                raise RuntimeError("systemctl set-property %s %s failed: %s" % (unit, " ".join(p), (r.stderr or r.stdout).strip()))
+            applied = True
     st = get(out)
-    st["applied"] = applied
+    st["applied"], st["pending_resume"] = applied, pending
     return st
 
 
@@ -199,16 +249,19 @@ def _systemctl(args, what):
 
 def set_cores(out, cores):
     """Remember the core count in <out>/cores (the next start or resume uses it) and apply it to the running unit (AllowedCPUs). cores = "all" or 1..nproc.
-    -> get(out) plus "applied". ValueError on a bad value, RuntimeError when systemd refuses. The driver's --jobs is unchanged."""
-    c = parse_cores(cores)
-    p = cores_props(c)
+    -> get(out) plus "applied" (and "pending_resume": True while the round is paused: remembered, applied on resume). ValueError on a bad value, RuntimeError when systemd refuses. The driver's --jobs is unchanged."""
+    c = parse_cores(cores, nproc(out))
+    p = cores_props(c, out)
     _atomic_write(out, "cores", str(c))
-    unit, applied = unit_of(out), False
+    unit, applied, pending = unit_of(out), False, False
     if unit_active(unit):
-        _systemctl(["set-property", "--runtime", unit] + p, "cores")
-        applied = True
+        if freezer_state(unit) in ("frozen", "freezing"):
+            pending = True      # see set_level: a frozen cgroup does not take it; resume() applies it after the thaw
+        else:
+            _systemctl(["set-property", "--runtime", unit] + p, "cores")
+            applied = True
     st = get(out)
-    st["applied"] = applied
+    st["applied"], st["pending_resume"] = applied, pending
     return st
 
 
@@ -248,8 +301,30 @@ def resume(out):
         raise RuntimeError("this round has no systemd unit: it cannot be paused or resumed")
     if not unit_active(unit):
         raise RuntimeError("the round is not running (unit %s)" % unit)
-    thaw(unit)
+    if thaw(unit):
+        _reapply(out, unit)      # a set-property made while frozen is recorded by systemd but never reaches the cgroup: apply the remembered level + cores now
     return get(out)
+
+
+def _reapply(out, unit):
+    """After a thaw: set-property the remembered level and cores, then check the cgroup took the cores (EffectiveCPUs). RuntimeError when it did not."""
+    level = read_file(out, "priority")
+    cores = read_cores(out)
+    want = cores_props(cores, out)
+    _systemctl(["set-property", "--runtime", unit] + props(level if level in LEVELS else DEFAULT) + want, "re-apply after resume")
+    allowed = want[0].split("=", 1)[1]
+    need = set(parse_ranges(allowed)) if allowed else set(launch_cpus(out))
+    eff = ""
+    for _ in range(30):
+        eff = live_weights(unit).get("EffectiveCPUs", "")
+        try:
+            got = set(parse_ranges(eff)) if eff else set()
+        except ValueError:
+            got = set()
+        if (got == need) if allowed else (need <= got):
+            return
+        time.sleep(0.1)
+    raise RuntimeError("resumed, but the cgroup did not take AllowedCPUs=%s (EffectiveCPUs=%s)" % (allowed, eff))
 
 
 def main(argv):
@@ -262,7 +337,7 @@ def main(argv):
     cores = None
     if "--cores" in argv:
         i = argv.index("--cores")
-        if i + 1 >= len(argv):
+        if i + 1 >= len(argv) or argv[i + 1].startswith("--"):
             print(__doc__)
             return 2
         cores = argv[i + 1]

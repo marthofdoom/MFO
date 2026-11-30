@@ -4299,3 +4299,13 @@ Raised against `cd978c55` (`feat/tune-followup`, merged to main at `80355ac0`), 
   Reasoning: the se-based terms rescale with team U; on a scale ~1.4x wider the absolute floors (0.05 J in `worse()`, the 0.5 / 0.25 J bands of 31.11) are relatively SMALLER, so those two gates bind a little more readily than under v1 (stricter, never looser): a cost in values refused, not a defect that lets a bad value through. Rescale or record as a decision in the drain, BEFORE the round is launched (the round's judge exercises it).
 - **F8, SEV-5 (verbatim):** onAllies only retargets even-numbered foes (ti 2, 4, ...): a one-foe protector fight still has no foe on an ally, and wave/late groups never get onAllies. Fine as a model, worth a doc line.
   Reasoning: a modelling note (the protector fights still have foes on allies in every fight with two or more foes); a doc line in 25.2 at the drain.
+
+
+### TUNER-CORES-PAUSE: review on 1df5ed6b (Opus, F1-F5 fixed on `feat/tuner-cores-pause`, F6-F7 here)
+
+Raised against `1df5ed6b` (`feat/tuner-cores-pause`), reviewer log `_agentlogs/mfo/review-tuner-cores-pause.md`.
+
+- **F6, SEV-5 (verbatim):** cores/pause disabled when not running (spot 3): app cannot pre-set cores for a next start; CLI can. Matches priority dropdown; fine.
+  Reasoning for deferring: the cores and priority drop-downs share one rule (live change only on a running unit), the CLI covers the pre-set case, and no field need has been named.
+- **F7, SEV-5 (verbatim):** paused time counts in wall-clock (driver wall_s, app ETA); cosmetic.
+  Reasoning for deferring: only the displayed elapsed time and ETA are affected, not any result or timeout (the driver has no sim timeouts); fixing it needs pause bookkeeping in the status file for a cosmetic gain.

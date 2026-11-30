@@ -329,6 +329,61 @@ class CoresAndPause(unittest.TestCase):
             subprocess.run(["systemctl", "--user", "stop", unit], capture_output=True)
             p.wait(timeout=20)
 
+    def test_cpu_list_from_a_launch_set(self):
+        self.assertEqual(P.cpu_list(2, [0, 1, 2, 3, 4, 5, 6, 7]), "6-7")
+        self.assertEqual(P.cpu_list(3, [0, 2, 3, 6, 7]), "3,6-7")
+        self.assertEqual(P.cpu_list(8, list(range(8))), "")
+        self.assertEqual(P.parse_ranges("0,2-3"), [0, 2, 3])
+        self.assertEqual(P.fmt_ranges([0, 2, 3]), "0,2-3")
+        d = tempfile.mkdtemp(dir=BASE.name)
+        self.assertEqual(P.nproc(d), os.cpu_count())                        # no launch_cpus file: every CPU
+        open(os.path.join(d, "launch_cpus"), "w").write("0-3\n")
+        self.assertEqual((P.nproc(d), P.cores_props(2, d), P.get(d)["nproc"]), (4, ["AllowedCPUs=2-3"], 4))
+        with self.assertRaises(ValueError):
+            P.set_cores(d, "5")
+        P.record_launch_cpus(d)
+        self.assertEqual(P.launch_cpus(d), sorted(os.sched_getaffinity(0)))
+
+    def test_cli_cores_without_a_value_prints_usage(self):
+        d = tempfile.mkdtemp(dir=BASE.name)
+        r = subprocess.run([sys.executable, os.path.join(HERE, "priority.py"), d, "--cores", "--pause"], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 2)
+        self.assertNotIn("Traceback", r.stderr)
+        self.assertIn("usage", r.stdout)
+
+    @unittest.skipUnless(P.have_systemd() and (os.cpu_count() or 1) >= 4, "no systemd user manager / fewer than 4 CPUs")
+    def test_live_changes_while_paused_apply_on_resume_and_taskset_launch(self):
+        d = tempfile.mkdtemp(dir=BASE.name)
+        unit = "tunerctl-test2-%d-%d.scope" % (os.getpid(), int(time.time()))
+        open(os.path.join(d, "launch_cpus"), "w").write("0-3\n")
+        p = subprocess.Popen(["taskset", "-c", "0-3", "systemd-run", "--user", "--scope", "--quiet", "--unit=" + unit, "sleep", "600"])
+        try:
+            for _ in range(50):
+                if P.unit_active(unit):
+                    break
+                time.sleep(0.1)
+            open(os.path.join(d, "unit"), "w").write(unit + "\n")
+            st = P.set_cores(d, "2")                                         # F2: top 2 OF the launch set, exactly 2 cores
+            self.assertEqual(st["live"]["AllowedCPUs"], "2-3")
+            self.assertEqual(os.sched_getaffinity(p.pid), {2, 3})
+            self.assertEqual(st["nproc"], 4)
+            P.set_cores(d, "all")
+            self.assertEqual(os.sched_getaffinity(p.pid), {0, 1, 2, 3})
+            P.pause(d)                                                       # F1: a change while frozen is remembered, reported as pending, applied on resume
+            st = P.set_cores(d, "1")
+            self.assertEqual((st["applied"], st["pending_resume"]), (False, True))
+            st = P.set_level(d, "low")
+            self.assertEqual((st["applied"], st["pending_resume"]), (False, True))
+            st = P.resume(d)
+            self.assertFalse(st["paused"])
+            self.assertEqual(st["live"]["EffectiveCPUs"], "3")
+            self.assertEqual(st["live"]["CPUWeight"], "20")
+            self.assertEqual(os.sched_getaffinity(p.pid), {3})
+        finally:
+            subprocess.run(["systemctl", "--user", "thaw", unit], capture_output=True)
+            subprocess.run(["systemctl", "--user", "stop", unit], capture_output=True)
+            p.wait(timeout=20)
+
     def test_watch_shows_paused_never_stalled(self):
         import watch as W
         d = tempfile.mkdtemp(dir=BASE.name)
@@ -351,7 +406,7 @@ class CoresAndPause(unittest.TestCase):
 
     def test_the_runner_applies_the_remembered_cores_and_thaws_before_stopping(self):
         src = open(os.path.join(HERE, "run_round.py")).read()
-        self.assertIn("P.cores_props(P.read_cores(out))", src)
+        self.assertIn("P.cores_props(P.read_cores(out), out)", src)
         self.assertLess(src.index("P.thaw(unit)"), src.index('["systemctl", "--user", "stop", unit]'))
 
 
