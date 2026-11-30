@@ -1115,6 +1115,7 @@ static int RealMain(int argc, char** argv) {
         if (spotTest) return RunSpotTests(D, allClasses, seed, threads);
         modeOpts.real = !envSet.empty() || !envFile.empty();
         if (modeCover) return RunModeCover(D, allClasses, seed, modeOpts.real);
+        g_genIdent = GenIdentOf(D.name, sets + "|pot=" + potWorthPath + "|sneak=" + sneakProfile, curveSpecs);   // review F1: what a calibration table was made with (ModeGen.h)
         gen.g.seed = seed; gen.n = std::max(1, modeOpts.n); gen.real = modeOpts.real; gen.cls = modeOpts.cls; 
         std::vector<GenPlace> genPlaces;   // --mode-test --mode-source gen: the forced arms on the generator's scenarios (the residue arms of s5-plan.md 9, DESIGN seeds). Difficulty from --mode-cal, else 1.1
         if (modeTest && modeOpts.gen) { if (!GenSetup(D, allClasses, t1, gen, genPlaces, "--mode-test")) return 2; auto cal = std::make_shared<CalTable>(); std::string err; if (!gen.cal.empty() && !GenLoadCal(gen, *cal, err)) { std::fprintf(stderr, "--mode-test: %s\n", err.c_str()); return 2; }

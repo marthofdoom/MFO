@@ -207,7 +207,7 @@ namespace Sim {
         double dSum = 0, dMax = 0; long dN = 0;
         // absolute outcomes
         bool   won = false, lost = false, playerDied = false; double dur = 0, firstKill = -1; long foesFaced = 0;
-        long   downs = 0, partyDowns = 0;
+        long   downs = 0, partyDowns = 0, allyDowns = 0;   // allyDowns: a follower of the party who is not the subject went down (S5-D: a protector's win is the party's, ModeGen.h GenWon)
         double dmgDone = 0, dmgTaken = 0, partyDmgTaken = 0, playerDmgTaken = 0, healDone = 0;
         double mpSum = 0, hpSum = 0, spSum = 0; long resN = 0; double mpDrySec = 0;
         // intelligence counters
@@ -791,7 +791,7 @@ namespace Sim {
             else {
                 if (g_v3.delivery && x.ctl == 0 && x.act == Act::Cast && x.actIaus && x.hitAt >= 0) ++t.castLost;
                 if (x.stream.live) { x.stream.live = false; if (x.ctl == 0 && x.stream.iaus) ++t.castLost; } x.reDrawUntil = 0;
-                x.c.downed = true; x.downUntil = now + TM::downSec; x.c.hp = 0; x.act = Act::None; x.hitAt = -1; x.actEnd = now; ++t.partyDowns;
+                x.c.downed = true; x.downUntil = now + TM::downSec; x.c.hp = 0; x.act = Act::None; x.hitAt = -1; x.actEnd = now; ++t.partyDowns; if (x.ctl != 0) ++t.allyDowns;
                 if (g_followerDeath) { x.alive = false; x.downUntil = 1e18; t.partyDowns += 2; }   // dead for good: three downs' worth in Utility
                 if (x.ctl == 0) { ++t.downs; if (now - lastTauntBy0 < 8.0) ++t.tauntThenDown;
                     if (ctl[0].book.kit.potionsHealth > 0) ++t.downsWithPotH;

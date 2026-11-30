@@ -15,6 +15,13 @@ THE RULES
              every mode's upper bound is under SCEN_MARGIN. Both ask MIN_LUCK lucks. Else OPEN until MAX_LUCK, then unresolved.
   class      each set (generated, extracted) apart: RESOLVED scenarios need at least one mode. Shares are of the resolved ones. Bounds: the lower of Wilson's
              and a bootstrap over scenarios (over places in the extracted set).
+  ONE-MODE   any class (marth 11-29: one tactic may pass for ANY class, strategically and situationally) by the four proofs of 5.4. Proof 2 asks for at least
+             MIN_AGAINST resolved scenarios of the rows built against the dominant mode, and the Wilson UPPER bound of every minor mode's share on them under
+             MIN_SHARE (with no scenario needing it, that holds from 35 on). Proof 3 is the leave-one-out arm without the minor modes on EVERY scenario of the class.
+  PROTECTOR  a class whose job is protecting others (ModeGen.h GenProtects: the class table's short leash or near-player flag) is judged on the party: its win
+             is the party's (the foes dead, the player alive, no other follower down: GenWon), every fight of it must have an ally (role=protect, allies>=1), and
+             its U is the one objective (Oracle.h Utility: the player's health and life, the party's downs and health). Nothing pays for leaving a fight: the
+             fight goes on without him and is won, lost or timed out.
 A mode that --move-caps does not serve has no line and is not required. GoTo is a column, Disengage likewise, until they are served and ruled on.
 A MELEE class's kite is not in this tune. When it is served its need counts only in fights whose strike windows hold (MELEE_KITE): a blade that backs off for ever and never
 strikes is no kite. The recorder is World.h Tally / ACCEPTKITE."""
@@ -26,7 +33,7 @@ MIN_RESOLVED, MIN_SHARE, MAX_ONLY = 40, 0.10, 0.60
 BASE_LO, BASE_HI, BASE_SHARE = 0.30, 0.70, 0.80
 LOO_AGREE, LOO_SHARE, LOO_MIN = 0.80, 0.10, 5
 AGAINST_SHARE = 0.30
-ONE_MODE = ('archer',)                       # who may pass as ONE-MODE by the four proofs (5.4)
+MIN_AGAINST = 20                              # ONE-MODE proof 2: resolved scenarios of the rows against the dominant mode (review F2)
 MELEE = ('warrior', 'knight', 'mercenary', 'thief')
 MODES = ('free', 'stand', 'goto', 'kite', 'disengage')
 LINED = ('free', 'stand', 'kite')            # the modes that can have a line
@@ -54,6 +61,10 @@ def wilson_low(k, n, z=1.96):
     if not n: return 0.0
     p = k / n
     return (p + z * z / (2 * n) - z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n))) / (1 + z * z / n)
+def wilson_high(k, n, z=1.96):
+    if not n: return 1.0
+    p = k / n
+    return (p + z * z / (2 * n) + z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n))) / (1 + z * z / n)
 def boot(clusters, stat, q):   # clusters: lists of items. stat over the drawn items
     if not clusters: return 0.0
     r = random.Random(20261125); out = []
@@ -88,7 +99,7 @@ def parse(paths):
             if t[0] == 'ACCEPTRUN':
                 if not done: raise ValueError('%s: a run that did not finish' % p)
                 h = kv(t[1:]); done = False
-                for k in ('gen', 'family', 'caps', 'k'):
+                for k in ('gen', 'family', 'caps', 'k', 'bin', 'tune', 'world'):
                     if same.setdefault(k, h[k]) != h[k]: raise ValueError('%s: %s %s, not %s' % (p, k, h[k], same[k]))
                 for k in ('seed', 'places', 'drawn'):
                     if same.setdefault((h['set'], k), h[k]) != h[k]: raise ValueError('%s: two runs of set %s with different %s' % (p, h['set'], k))
@@ -98,7 +109,10 @@ def parse(paths):
                 if key in cur.fight: raise ValueError('%s: fight %r twice' % (p, key))
                 cur.fight[key] = kv(t[4:])
                 if same.setdefault((cur.head['set'], t[2], 'against'), cur.head['against']) != cur.head['against']: raise ValueError('%s: %s in two draws (--mode-against)' % (p, t[2]))
-                if cur.head['against'] != '-' and t[2] not in ONE_MODE: raise ValueError('%s: %s may not be drawn against a mode (5.4)' % (p, t[2]))
+                f = cur.fight[key]
+                if 'role' not in f: raise ValueError('%s: fight %r has no role (a binary before g2.1)' % (p, key))
+                if same.setdefault(('role', t[2]), f['role']) != f['role']: raise ValueError('%s: %s judged as %s and as %s' % (p, t[2], same[('role', t[2])], f['role']))
+                if f['role'] == 'protect' and int(f.get('allies', 0)) < 1: raise ValueError('%s: protector %s fought solo in fight %r: it is judged in a party only' % (p, t[2], key))
             elif t[0] == 'ACCEPTKITE': cur.kite[(t[2], int(t[1]), int(t[3]))] = kv(t[4:])
             elif t[0] == 'ACCEPTDEC':
                 d = kv(t[4:]); own = d['own']
@@ -155,6 +169,7 @@ def judge_class(runs, st, cls, out):
     for k in ids: by[cl(k)].append(gain(run, cls, sc[k]))
     g = mean([x for v in by.values() for x in v]); lo, hi = (boot(list(by.values()), mean, q) for q in (0.025, 0.975))
     inside = sum(base_in(run.fight[sc[k].keys[0]]) for k in ids); wI = [mean([float(run.fight[x]['winI']) for x in sc[k].keys]) for k in ids]; inI = sum(BASE_LO <= w <= BASE_HI for w in wI)
+    if run.fight[sc[ids[0]].keys[0]]['role'] == 'protect': out.append('%s %s: A PROTECTOR, judged on the party (its win: the foes dead, the player alive, no other follower down)' % (st.upper(), cls))
     out.append('%s %s: %d scenarios, %d to %d lucks, resolved %d tied %d open %d unresolved %d, oracle less IAUS %+.2f U [%+.2f, %+.2f], IAUS on the road wins inside 30-70%% in %d' % (
         st.upper(), cls, len(ids), min(len(s.keys) for s in sc.values()), max(len(s.keys) for s in sc.values()), len(res), cnt['tied'], cnt['open'], cnt['unresolved'], g, lo, hi, inI))
     few = [k for k in ids if len(sc[k].keys) < MIN_LUCK]
@@ -172,23 +187,22 @@ def judge_class(runs, st, cls, out):
     one = None
     if ok and (fails or fails2):
         dom = max(lines, key=lambda m: sum(need[m])); minor = [m for m in lines if m != dom]; mask = sum(BIT[m] for m in minor)
-        if cls in ONE_MODE:
-            rows = [k for k in ids if run.fight[sc[k].keys[0]].get('against') == dom]; rr = [k for k in rows if sc[k].state == 'resolved']
-            p1 = len(rows) >= AGAINST_SHARE * len(ids)
-            p2 = bool(rr) and not any(sum(m in sc[k].needed for k in rr) >= MIN_SHARE * len(rr) for m in minor)
-            ls = [loss(run, runs.get((st, mask)), sc[k]) for k in ids]; whole = bool(ls) and all(x is not None for x in ls); up = None
-            if whole:
-                q = collections.defaultdict(list)
-                for k, x in zip(ids, ls): q[cl(k)].append(mean(x))
-                up = boot(list(q.values()), mean, 0.975)
-            p3 = whole and up < SCEN_MARGIN
-            dec = [d for k in res for x in sc[k].keys for d in run.dec.get(x, [])]
-            p4 = len(res) >= MIN_RESOLVED and any({o, *q} >= {dom, 'free' if dom != 'free' else 'stand'} for o, q, _ in dec) and any(o == dom and sp >= 2 for o, q, sp in dec)
-            P(p1, 'one-mode 1', '%d of %d scenarios are rows built against %s, at least %.0f%%' % (len(rows), len(ids), dom, 100 * AGAINST_SHARE))
-            P(p2, 'one-mode 2', 'on those rows (%d resolved) no other mode reaches %.0f%%' % (len(rr), 100 * MIN_SHARE))
-            P(p3, 'one-mode 3', 'the oracle without %s loses under %.2f U (%s)' % (','.join(minor), SCEN_MARGIN, 'arm refuse=%d is not complete' % mask if not whole else 'upper bound %.2f' % up))
-            P(p4, 'one-mode 4', 'the resolved ones include %s against %s and places of %s' % (dom, 'free' if dom != 'free' else 'stand', dom))
-            if p1 and p2 and p3 and p4: one = dom; out.append('  ONE-MODE(%s): the weights of %s are not searched (the oracle does not need them: loss under the margin)' % (dom, ','.join(minor)))
+        rows = [k for k in ids if run.fight[sc[k].keys[0]].get('against') == dom]; rr = [k for k in rows if sc[k].state == 'resolved']
+        p1 = len(rows) >= AGAINST_SHARE * len(ids)
+        p2 = len(rr) >= MIN_AGAINST and all(wilson_high(sum(m in sc[k].needed for k in rr), len(rr)) < MIN_SHARE for m in minor)
+        ls = [loss(run, runs.get((st, mask)), sc[k]) for k in ids]; whole = bool(ls) and all(x is not None for x in ls); up = None
+        if whole:
+            q = collections.defaultdict(list)
+            for k, x in zip(ids, ls): q[cl(k)].append(mean(x))
+            up = boot(list(q.values()), mean, 0.975)
+        p3 = whole and up < SCEN_MARGIN
+        dec = [d for k in res for x in sc[k].keys for d in run.dec.get(x, [])]
+        p4 = len(res) >= MIN_RESOLVED and any({o, *q} >= {dom, 'free' if dom != 'free' else 'stand'} for o, q, _ in dec) and any(o == dom and sp >= 2 for o, q, sp in dec)
+        P(p1, 'one-mode 1', '%d of %d scenarios are rows built against %s, at least %.0f%%' % (len(rows), len(ids), dom, 100 * AGAINST_SHARE))
+        P(p2, 'one-mode 2', 'on those rows (%d resolved, at least %d) no other mode reaches %.0f%% (upper bound %s)' % (len(rr), MIN_AGAINST, 100 * MIN_SHARE, ', '.join('%s %.2f' % (m, wilson_high(sum(m in sc[k].needed for k in rr), len(rr))) for m in minor)))
+        P(p3, 'one-mode 3', 'the oracle without %s loses under %.2f U (%s)' % (','.join(minor), SCEN_MARGIN, 'arm refuse=%d is not complete' % mask if not whole else 'upper bound %.2f' % up))
+        P(p4, 'one-mode 4', 'the resolved ones include %s against %s and places of %s' % (dom, 'free' if dom != 'free' else 'stand', dom))
+        if p1 and p2 and p3 and p4: one = dom; out.append('  ONE-MODE(%s): the weights of %s are not searched (the oracle does not need them: loss under the margin)' % (dom, ','.join(minor)))
     if one is None: ok = ok and not fails and not fails2
     # the true leave-one-out arms against need(m)
     agree = tot = cover = 0
@@ -244,7 +258,7 @@ def open_list(paths):
 BANDS = [('foes', 'n', [(1, '1'), (3, '2-3'), (6, '4-6'), (99, '7-10')]), ('slowest foe', 'runLo', [(0.40, 'under 0.40'), (1.0, '0.40-1'), (9, 'over 1')]), ('fastest foe', 'runHi', [(0.40, 'under 0.40'), (1.0, '0.40-1'), (9, 'over 1')]),
          ('reach over his', 'reach', [(0.001, 'no melee foe'), (0.9, 'shorter'), (1.15, 'alike'), (9, 'longer')]), ('level', 'level', [(17, '10'), (35, '25'), (99, '45')]), ('start u', 'start', [(500, 'under 500'), (1000, '500-1000'), (1500, '1000-1500'), (9999, 'over 1500')]),
          ('narrowest u', 'width', [(-0.5, 'no way'), (150, 'under 150'), (400, '150-400'), (1e9, 'over 400')]), ('height u', 'dz', [(64, 'flat'), (200, '64-200'), (1e9, 'over 200')]), ('doors', 'doors', [(0.5, 'none'), (5, '1-5'), (1e9, '6+')]), ('water %', 'water', [(0.5, 'none'), (20, 'some'), (101, 'much')]),
-         ('party', 'party', [(1, 'alone'), (2, 'two'), (3, 'three'), (9, 'four')]), ('player health', 'playerHp', [(0.41, 'hurt'), (2, 'whole')]), ('player far', 'playerDist', [(500, 'near'), (1e9, 'far')]), ('light', 'light', [(0.2, 'dark'), (0.5, 'dim'), (0.8, 'light'), (2, 'day')]), ('wins', 'win', [(0.0, 'never'), (0.299, 'under 30%'), (0.70, '30-70%'), (0.9999, 'over 70%'), (1, 'always')])]
+         ('party', 'party', [(1, 'alone'), (2, 'two'), (3, 'three'), (9, 'four')]), ('player health', 'playerHp', [(0.41, 'hurt'), (2, 'whole')]), ('player far (at the start)', 'playerDist', [(500, 'near'), (1e9, 'far')]), ('allies', 'allies', [(0.5, 'none'), (1, 'the player'), (99, 'player and followers')]), ('light', 'light', [(0.2, 'dark'), (0.5, 'dim'), (0.8, 'light'), (2, 'day')]), ('wins', 'win', [(0.0, 'never'), (0.299, 'under 30%'), (0.70, '30-70%'), (0.9999, 'over 70%'), (1, 'always')])]
 def terrain_of():   # fixture -> its terrain, from ModeGen.h kGenTerrain (a fixture's name is not its terrain: "narrow" is a corridor, "doorway" a door)
     src = open(os.path.join(HERE, 'ModeGen.h')).read()
     return {f: t for t, *fs in re.findall(r'\{ "([a-z-]+)", \{ "([^"]+)", "([^"]+)", "([^"]+)" \} \}', src) for f in fs}
@@ -253,12 +267,16 @@ def makeup(d):
     k = [n for n, v in (('shooters', s), ('mages', c), ('blades', b), ('beasts', a)) if v]
     return 'boss' if boss else 'mixed' if len(k) > 1 else k[0] if k else 'none'
 def fought(paths):
+    """WHAT A COLUMN IS (review F3). The bodies, the mesh, the party and the start are read from the fight as BUILT (GenRead at t=0, the calibration's check luck 0):
+    foes, kinds, speeds, reach, level, start distance, width, height, doors, water, party, healer, player health, light, allies. Played (the check's fights): wins
+    (and dur / strikes on the line). Marked '(asked)': what the draw ASKED for and the fight may not show (a second group at 90 s or at half dead may never come, the
+    player's style, who the foes are put on). Marked '(at the start)': the player's state at t=0."""
     rows = []
     for p in paths:
         for raw in open(p):
             if not raw.startswith('GENFOUGHT '): continue
-            a, b, c = raw.split(' | '); d = kv(b.split()); d.update(kv(c.split())); q = kv(a.split()); r = {'made of': makeup(d), 'terrain asked': terrain_of().get(q['terrain'], q['terrain']), 'class': a.split()[2], 'row': q['row'], 'second group': 'yes' if q['chain'] != '0' else 'no', 'player style': q['style'], 'a healer beside him': 'yes' if int(d['heal']) else 'no', 'player leaving': 'yes' if d['leaving'] == '1' else 'no', 'he is hunted': q['on']}
-            for name, f, bands in BANDS: v = float(d[f]); r[name] = next(n for top, n in bands if v <= top)
+            a, b, c = raw.split(' | '); d = kv(b.split()); d.update(kv(c.split())); q = kv(a.split()); r = {'made of': makeup(d), 'terrain asked': terrain_of().get(q['terrain'], q['terrain']), 'class': a.split()[2], 'row': q['row'], 'second group (asked)': 'yes' if q['chain'] != '0' else 'no', 'player style (asked)': q['style'], 'a healer beside him': 'yes' if int(d['heal']) else 'no', 'player leaving (at the start)': 'yes' if d['leaving'] == '1' else 'no', 'he is hunted (asked)': q['on']}
+            for name, f, bands in BANDS: r[name] = next(n for top, n in bands if float(d[f]) <= top) if f in d else 'not read (g2.0)'
             rows.append(r)
     if not rows: return ['no GENFOUGHT line']
     out = ['FOUGHT %d (scenario, class) pairs' % len(rows)]; axes = [k for k in rows[0]]

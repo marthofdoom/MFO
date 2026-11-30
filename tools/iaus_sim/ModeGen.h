@@ -14,10 +14,12 @@
 // TO ADD: an axis = a kModeAxes row + its use in GenDraw. A mixed group = a kModeGroups row. A fight built for or against a mode = a kModeRows row. A terrain = a kGenTerrain row
 // with its fixtures (envs/make_fixtures.py GEN). ANY of these changes kModeGenVersion.
 #include "iaus_sim/ModeSet.h"
+#include <fstream>
+#include <iterator>
 
 namespace Sim {
 
-    inline constexpr const char* kModeGenVersion = "g2.0";
+    inline constexpr const char* kModeGenVersion = "g2.1";   // g2.1: a protector's win is the party's (GenWon), the header names the binary, the tuning and the world
     enum class Ax : std::uint8_t { Speed = 0, Speed2, Count, Kind, Mix, Reach, Level, Target, Terrain, Fixture, Dist, Open, Chain, ChainAt, Party, Corner, Player, Hurt, Style, Light, On, Row, RowPick, kCount };
     inline constexpr const char* kModeAxes[] = { "speed", "speed2", "count", "kind", "mix", "reach", "level", "target", "terrain", "fixture", "dist", "open", "chain", "chainAt", "party", "corner", "player", "hurt", "style", "light", "on", "row", "rowPick" };
     static_assert(std::size(kModeAxes) == static_cast<std::size_t>(Ax::kCount));
@@ -84,6 +86,15 @@ namespace Sim {
     inline constexpr const char* kGenPlayer[] = { "near", "at-leash", "leaving", "hurt" };
     inline constexpr const char* kGenStyle[] = { "melee", "range", "mage", "passive" };
     inline constexpr const char* kGenOn[] = { "him", "player", "nobody" };
+    // THE ONE READER of a class whose job is protecting others (marth 11-29: "for certain classes the goal is to protect others and win"): the class table's
+    // Flag::kShortLeash (the wall classes: Knight, Great Knight, Ebony Warrior) or Flag::kNearPlayer (the healers), as RealClasses.cpp copies them. To add a class,
+    // give it one of those flags in native/classes/ClassTable.cpp. Nothing here names a class.
+    [[nodiscard]] inline bool GenProtects(const SimClass& c) { return c.shortLeash || c.nearPlayer; }
+    // Who he has to protect: the player (always a body of the fight, never taken out by a draw) and every other follower of the party.
+    [[nodiscard]] inline int GenAllies(const Fight& F) { int n = 0; for (const Body& x : F.b) n += x.Party() && x.role != Role::Summon && x.ctl != 0 && (x.role == Role::Player || x.ctl > 0); return n; }
+    // A WIN. Anyone: the foes are dead (Utility pays the rest). A protector: the party's win, the foes dead with the player alive and no other follower down.
+    // A fight he leaves is no win for anyone: the fight goes on without him and ends only won, lost (the player or the whole party down) or at its time (World.h).
+    [[nodiscard]] inline bool GenWon(const Fight& F, bool protector) { return F.t.won && (!protector || (!F.t.playerDied && F.t.allyDowns == 0)); }
     [[nodiscard]] inline std::uint64_t GenSalt(int family, std::uint64_t seed, std::uint64_t x) { return Fight::Mix64(Fight::Mix64(seed * 0x9E3779B97F4A7C15ULL + static_cast<std::uint64_t>(family + 1) * 0xD1B54A32D192ED03ULL) ^ Fight::Mix64(x)); }
     // The hypercube: in a block every axis visits its kGenBlock strata once each.
     [[nodiscard]] inline float GenU(int family, std::uint64_t seed, int k, Ax a) {
@@ -165,8 +176,8 @@ namespace Sim {
         for (const Body& o : F.b) if (o.role == Role::Foe) { ++n; run.push_back(o.spec->run / std::max(1.0f, s.spec->run)); lvl += static_cast<float>(o.spec->level); near = std::min(near, Fight::Dist(o, s)); const bool sp = [&] { for (int i : o.spec->spells) if (F.D->foeSpells[static_cast<std::size_t>(i)].e.nature == Prune::Nature::Offense) return true; return false; }();
             if (o.tag == "boss") ++boss; if (sp) ++cast; else if (o.spec->ranged.Has()) ++shoot; else { (o.spec->animal || o.spec->creature ? beast : blade)++; reach = std::max(reach, F.Reach(o)); } if (o.spec->shield) ++shield; }
         std::sort(run.begin(), run.end()); const std::vector<std::string> names{ "x" }; const Measured m = ModeMeasure(F, names); int heal = 0; for (std::size_t i = 1; i < F.ctl.size(); ++i) { bool h = false; for (const SimSpell& q : F.ctl[i].build->spells) h = h || q.healOther; heal += h; }
-        char b[640]; std::snprintf(b, sizeof b, "n=%d late=%zu shoot=%d cast=%d blade=%d beast=%d boss=%d shield=%d runLo=%.2f runHi=%.2f reach=%.2f foeLevel=%.0f level=%d start=%.0f way=%d width=%.0f dz=%.0f water=%.0f doors=%.0f int=%d party=%zu heal=%d playerHp=%.2f playerDist=%.0f leaving=%d light=%.2f", n, F.late.size(), shoot, cast, blade, beast, boss, shield, run.empty() ? 0.0f : run.front(), run.empty() ? 0.0f : run.back(), reach / std::max(1.0f, hisReach), n ? lvl / static_cast<float>(n) : 0.0f,
-            s.spec->level, near, m.open > 0 ? 0 : 1, m.width > 1e8f ? -1.0f : m.width, m.dz, m.water, m.doors, int(F.env && F.env->interior), F.ctl.size(), heal, F.b[0].c.hp / std::max(1.0f, F.b[0].c.hpMax), Fight::Dist(s, F.b[0]), int(F.now < F.b[0].retreatUntil), F.light);
+        char b[640]; std::snprintf(b, sizeof b, "n=%d late=%zu shoot=%d cast=%d blade=%d beast=%d boss=%d shield=%d runLo=%.2f runHi=%.2f reach=%.2f foeLevel=%.0f level=%d start=%.0f way=%d width=%.0f dz=%.0f water=%.0f doors=%.0f int=%d party=%zu heal=%d playerHp=%.2f playerDist=%.0f leaving=%d light=%.2f allies=%d", n, F.late.size(), shoot, cast, blade, beast, boss, shield, run.empty() ? 0.0f : run.front(), run.empty() ? 0.0f : run.back(), reach / std::max(1.0f, hisReach), n ? lvl / static_cast<float>(n) : 0.0f,
+            s.spec->level, near, m.open > 0 ? 0 : 1, m.width > 1e8f ? -1.0f : m.width, m.dz, m.water, m.doors, int(F.env && F.env->interior), F.ctl.size(), heal, F.b[0].c.hp / std::max(1.0f, F.b[0].c.hpMax), Fight::Dist(s, F.b[0]), int(F.now < F.b[0].retreatUntil), F.light, GenAllies(F));
         return b; }
     [[nodiscard]] inline std::string GenAsked(const GenScen& s, const char* terrain) { char b[320]; std::snprintf(b, sizeof b, "row=%s kind=%s group=%s count=%d speed=%.2f speed2=%.2f reach=%.2f level=%d target=%.2f terrain=%s dist=%.0f chain=%d party=%s player=%s style=%s light=%.2f on=%s", s.row >= 0 ? kModeRows[s.row].name : "-", s.group < 0 ? kModeKinds[s.kind] : "-", s.group >= 0 ? kModeGroups[s.group].name : "-", s.count, s.speed, s.speed2, s.reach, s.level, s.target, terrain, s.dist, s.chain, kGenParty[s.party], kGenPlayer[s.player], kGenStyle[s.style], s.light, kGenOn[s.on]); return b; }
 
@@ -183,11 +194,23 @@ namespace Sim {
         std::vector<GenJob> j; std::vector<int> ks = o.scen; if (ks.empty()) for (int k = 0; k < o.n; ++k) ks.push_back(k);
         for (const int k : ks) for (std::size_t c = 0; c < std::size(kModeClasses); ++c) { if (!o.cls.empty() && ("," + o.cls + ",").find(std::string(",") + kModeClasses[c] + ",") == std::string::npos) continue; GenJob q; q.k = k; q.ci = c; q.s = GenDraw(o.g, k); if (o.real) q.place = places[static_cast<std::size_t>(k) % places.size()].env; j.push_back(q); }
         return j; }
-    [[nodiscard]] inline std::string GenHeader(const GenRun& o, const char* what, std::uint64_t seed) { char b[320]; std::snprintf(b, sizeof b, "%s gen=%s family=%s seed=%llu set=%s caps=strict%s%s against=%s places=%08llx/%zu", what, kModeGenVersion, kGenFamilies[o.g.family], static_cast<unsigned long long>(seed), o.real ? "real" : "gen", g_moveCaps.kite ? ",kite" : "", g_moveCaps.disengage ? ",disengage" : "", o.g.against < 0 ? "-" : kModeNames[o.g.against], static_cast<unsigned long long>((o.real ? g_envPool.Hash() : 0) & 0xFFFFFFFFull), o.real ? o.places : std::size_t(0)); return b; }
+    // WHAT A TABLE WAS MADE WITH (review F1): the binary (its compiled defaults are the tuning a calibration's road-off IAUS plays: a tune that lands changes them), the
+    // --set / --curve overrides with the potion-worth table and the sneak profile, and the world (--list). sim.cpp sets it before any mode run. A table of another binary, tuning or world is refused (GenLoadCal).
+    inline std::string g_genIdent = "bin=- tune=- world=-";
+    [[nodiscard]] inline std::uint64_t GenFnv(std::string_view s, std::uint64_t h = 1469598103934665603ULL) { for (const char c : s) h = (h ^ static_cast<unsigned char>(c)) * 1099511628211ULL; return h; }
+    [[nodiscard]] inline std::string GenIdentOf(const std::string& world, const std::string& over, const std::vector<std::string>& curves) {
+        std::uint64_t bin = 0; { std::ifstream in("/proc/self/exe", std::ios::binary); if (in) { std::string all((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()); bin = GenFnv(all); } }
+        std::uint64_t tune = GenFnv(over); for (const std::string& c : curves) tune = GenFnv(c, GenFnv("|", tune)); std::string w = world.empty() ? "-" : world; for (char& c : w) if (c == ' ' || c == '\t') c = '_';
+        char b[160]; std::snprintf(b, sizeof b, "bin=%016llx tune=%016llx world=%s", static_cast<unsigned long long>(bin), static_cast<unsigned long long>(tune), w.c_str()); return b; }
+    [[nodiscard]] inline std::string GenHeader(const GenRun& o, const char* what, std::uint64_t seed) { char b[320]; std::snprintf(b, sizeof b, "%s gen=%s family=%s seed=%llu set=%s caps=strict%s%s against=%s places=%08llx/%zu", what, kModeGenVersion, kGenFamilies[o.g.family], static_cast<unsigned long long>(seed), o.real ? "real" : "gen", g_moveCaps.kite ? ",kite" : "", g_moveCaps.disengage ? ",disengage" : "", o.g.against < 0 ? "-" : kModeNames[o.g.against], static_cast<unsigned long long>((o.real ? g_envPool.Hash() : 0) & 0xFFFFFFFFull), o.real ? o.places : std::size_t(0)); return std::string(b) + " " + g_genIdent; }
     template <class Fn> inline void GenParallel(std::size_t n, int threads, const Fn& fn) { std::atomic<std::size_t> next{ 0 }; std::vector<std::thread> th; for (int i = 0; i < std::max(1, threads); ++i) th.emplace_back([&] { for (;;) { const std::size_t j = next.fetch_add(1); if (j >= n) return; fn(j); } }); for (auto& t : th) t.join(); }
     [[nodiscard]] inline bool GenSetup(const Data& D, const std::vector<SimClass>& classes, const std::vector<SimClass>& t1, const GenRun& o, std::vector<GenPlace>& places, const char* cmd) {
         if (!LoadGenFixtures(g_envPool)) { std::fprintf(stderr, "%s: cannot load the generator's fixtures (make_fixtures.py)\n", cmd); return false; }
         for (const GenTerrain& t : kGenTerrain) for (const char* f : t.fixture) if (!g_envPool.ByName(f)) { std::fprintf(stderr, "%s: no fixture %s\n", cmd, f); return false; }
+        // THE LIGHT AXIS (review F9): with g_v4.light on (every mode run: V4::Defaults) a place's light layer replaces the fight's level (World.h LightOn), so a terrain
+        // fixture with a layer would make the drawn light dead there. None has one (extracted places have none either): one that gets one is refused, never ignored.
+        if (!g_v4.light) { std::fprintf(stderr, "%s: the light model is off, the light axis would be dead\n", cmd); return false; }
+        for (const GenTerrain& t : kGenTerrain) for (const char* f : t.fixture) if (!g_envPool.ByName(f)->light.empty()) { std::fprintf(stderr, "%s: fixture %s has a light layer: the drawn light would be dead on it\n", cmd, f); return false; }
         if (!o.real) return true;
         const std::vector<GenPlace> all = GenMeasurePlaces(D, classes, t1); places = GenPlaces(all, o.g, o.places); if (places.empty()) { std::fprintf(stderr, "%s: no extracted place with a way\n", cmd); return false; }
         std::array<int, kGenStrata> have{}, took{}; for (const GenPlace& p : all) ++have[static_cast<std::size_t>(p.stratum)]; for (const GenPlace& p : places) ++took[static_cast<std::size_t>(p.stratum)];
@@ -210,11 +233,11 @@ namespace Sim {
     inline int RunModeCalib(const Data& D, const std::vector<SimClass>& classes, int threads, const GenRun& o) {
         const std::vector<SimClass> t1(classes.begin(), classes.begin() + 3); std::vector<GenPlace> places; if (!GenSetup(D, classes, t1, o, places, "--mode-calib")) return 2;
         g_road = Road::Off; const std::vector<GenJob> jobs = GenJobs(o, places); struct Res { float ratio = 1, win = 0; bool ok = false, way = true; int played = 0; double dur = 0, strikes = 0; std::string read, terrain; }; std::vector<Res> res(jobs.size());
-        GenParallel(jobs.size(), threads, [&](std::size_t j) { const GenJob& q = jobs[j]; Res& r = res[j]; const auto play = [&](float ratio, int f, std::uint64_t salt, bool read) { const FightSpec fs = GenSpec(D, classes, kModeClasses[q.ci], q.s, ratio, q.place); Fight F = GenBuild(D, fs, q.s, t1); if (read) { r.read = GenRead(F); r.terrain = q.place ? "extracted" : F.env->name; r.way = r.read.find(" way=1") != std::string::npos; } GenLuck(F, fs.seed, f, salt); IausPolicy P; P.T = ActiveTuning(); RunFight(F, P); ++r.played; r.dur += F.now; r.strikes += double(F.t.strikes); return F.t.won; };
+        GenParallel(jobs.size(), threads, [&](std::size_t j) { const GenJob& q = jobs[j]; Res& r = res[j]; const bool prot = GenProtects(*ClassBySlug(classes, kModeClasses[q.ci])); const auto play = [&](float ratio, int f, std::uint64_t salt, bool read) { const FightSpec fs = GenSpec(D, classes, kModeClasses[q.ci], q.s, ratio, q.place); Fight F = GenBuild(D, fs, q.s, t1); if (read) { r.read = GenRead(F); r.terrain = q.place ? "extracted" : F.env->name; r.way = r.read.find(" way=1") != std::string::npos; } GenLuck(F, fs.seed, f, salt); IausPolicy P; P.T = ActiveTuning(); RunFight(F, P); ++r.played; r.dur += F.now; r.strikes += double(F.t.strikes); return GenWon(F, prot); };
             r.ratio = GenBisect(q.s.target, o.steps, [&](float ratio) { int w = 0; for (int f = 0; f < o.fights; ++f) w += play(ratio, f, kCalSalt, false); return static_cast<float>(w) / static_cast<float>(o.fights); }, r.ok);
             int w = 0; for (int f = 0; f < o.check; ++f) w += play(r.ratio, f, kCheckSalt, f == 0); r.win = static_cast<float>(w) / static_cast<float>(std::max(1, o.check)); });
         std::printf("%s fights=%d check=%d steps=%d\n", GenHeader(o, "MODECALRUN", o.g.seed).c_str(), o.fights, o.check, o.steps); std::map<std::string, std::vector<float>> cell; std::map<std::string, std::array<long, 2>> in;
-        for (std::size_t j = 0; j < jobs.size(); ++j) { const GenJob& q = jobs[j]; const Res& r = res[j]; std::printf("MODECAL %d %s ratio=%.4f target=%.2f win=%.3f n=%d ok=%d way=%d\n", q.k, kModeClasses[q.ci], r.ratio, q.s.target, r.win, o.check, int(r.ok), int(r.way));
+        for (std::size_t j = 0; j < jobs.size(); ++j) { const GenJob& q = jobs[j]; const Res& r = res[j]; std::printf("MODECAL %d %s ratio=%.4f target=%.2f win=%.3f n=%d ok=%d way=%d role=%s\n", q.k, kModeClasses[q.ci], r.ratio, q.s.target, r.win, o.check, int(r.ok), int(r.way), GenProtects(*ClassBySlug(classes, kModeClasses[q.ci])) ? "protect" : "win");
             std::printf("GENFOUGHT %d %s %s | %s | fights=%d dur=%.1f strikes=%.1f win=%.3f\n", q.k, kModeClasses[q.ci], GenAsked(q.s, r.terrain.c_str()).c_str(), r.read.c_str(), r.played, r.dur / std::max(1, r.played), r.strikes / std::max(1, r.played), r.win);
             if (r.ok) cell[std::string(kModeClasses[q.ci]) + " " + GenKindGroup(q.s) + " " + kGenBands[GenBand(q.s.count)] + " " + std::to_string(q.s.level)].push_back(r.ratio); auto& a = in[kModeClasses[q.ci]]; ++a[1]; a[0] += r.way && r.win >= 0.30f && r.win <= 0.70f; }
         for (auto& [k, v] : cell) { std::sort(v.begin(), v.end()); std::printf("MODECELL %s n=%zu ratio=%.3f lo=%.3f hi=%.3f\n", k.c_str(), v.size(), v[v.size() / 2], v.front(), v.back()); }
