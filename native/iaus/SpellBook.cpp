@@ -198,6 +198,19 @@ namespace MFO::Iaus::SpellBook {
                 b.restoreMask = restoreMask;
                 b.name        = name;
             }
+            // FortifySkill PER SKILL LINE (review N2; Kit::skillBuff): the same count and best-potion rule as `buff`, once per line it holds.
+            std::array<bool, kSkillLines> seenLine{};
+            for (const auto& fx : c.fx) {
+                if (fx.kind != BuffKind::FortifySkill) continue;
+                const int q = SkillLineOf(fx.av);
+                if (q < 0) continue;
+                PotionBuff& b = a_kit.skillBuff[static_cast<std::size_t>(q)];
+                if (!seenLine[static_cast<std::size_t>(q)]) { b.count += a_count; seenLine[static_cast<std::size_t>(q)] = true; }
+                const bool better = b.form == 0 || fx.magnitude > b.magnitude || (fx.magnitude == b.magnitude && fx.duration > b.duration);
+                if (!better) continue;
+                b.form = a_alc->GetFormID(); b.magnitude = fx.magnitude; b.duration = fx.duration; b.av = fx.av; b.value = c.value;
+                b.kindMask = kindMask; b.restoreMask = restoreMask; b.name = name;
+            }
         }
 
         // MAIN THREAD. One spell or scroll record -> its entry. The NATURE is cast/'s classifiers' answer fed to
@@ -626,6 +639,7 @@ namespace MFO::Iaus::SpellBook {
             {
                 const auto live = LiveBuffKinds(a_actor);
                 for (std::size_t i = 0; i < kBuffKinds; ++i) book->kit.buff[i].active = live[i];
+                for (auto& line : book->kit.skillBuff) line.active = live[static_cast<std::size_t>(BuffKind::FortifySkill)];   // the live read is per kind (any line)
             }
             for (auto& e : scrolls) book->entries.push_back(std::move(e));
             for (auto& e : staves) book->entries.push_back(std::move(e));

@@ -121,8 +121,9 @@ namespace MFO::Iaus {
     }
 
     // WHAT IS USEFUL TO HIS CLASS (marth 2026-11-30, his pick: "Fight buffs useful to his class"): THE ONE judgement of whether a buff type is any use to
-    // a follower of his roles. The per-type unlock (Snapshot.h BuffTypeOpen: the IAUS side, roles from his ClassGate) and the loot scorer's keep targets
-    // (iaus/LootNeed.h BuffTarget: roles from LootInv) both call it, so a type is looted for exactly the reason it may be drunk. Rules: every resist,
+    // a follower of his roles. The per-type unlock (Snapshot.h BuffTypeOpen) and the loot scorer's keep targets and aim (iaus/LootNeed.h BuffTarget /
+    // BuffAimTarget) both call it, with the SAME roles (Snapshot.h BuffRolesFor, review N1: his class when classes are on, his loadout when off), so a
+    // type is looted for exactly the reason it may be drunk. Rules: every resist,
     // fortify health and regen health are useful to all; stamina / attack kinds to a weapon user; magicka kinds to a caster; FortifySkill by its skill
     // line: the melee lines to a melee user, archery to a ranged one, the five schools to a caster, SNEAK to a class that sneaks; pickpocket,
     // lockpicking and the crafting / barter lines (smithing, alchemy, speech, enchanting) never (nothing a fight uses); invisibility to a class that
@@ -200,5 +201,14 @@ namespace MFO::Iaus {
         std::string   name;
     };
     using BuffStock = std::array<PotionBuff, kBuffKinds>;
+    // FortifySkill PER SKILL LINE (review N2 of bdad70d2): the same record as BuffStock, one per base skill line (index = base skill av - 6). count = potions
+    // holding that line, form / magnitude / ... = the BEST of them. BuffStock[FortifySkill] stays the kind's total (any line); the drink side offers one
+    // candidate per line (Generate.cpp BuffPotions), so fortify one-handed is never hidden behind a stronger fortify smithing.
+    using BuffSkillStock = std::array<PotionBuff, kSkillLines>;
+    // The line index of a skill av (vanilla's PowerModifier av maps to its base line), -1 when it is no skill.
+    [[nodiscard]] inline int SkillLineOf(int a_av) {
+        const int av = BaseSkillAv(a_av);
+        return av >= 6 && av < 6 + static_cast<int>(kSkillLines) ? av - 6 : -1;
+    }
 
 }

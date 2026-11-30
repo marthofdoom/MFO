@@ -522,15 +522,17 @@ namespace MFO::Iaus {
                 casts = true;
                 if (e.school >= 0 && static_cast<std::size_t>(e.school) < kSchools) school[static_cast<std::size_t>(e.school)] = true;
             }
-            for (std::size_t i = 0; i < kBuffKinds; ++i) {
-                const PotionBuff& p = k.buff[i];
-                if (p.count <= 0 || p.form == 0) continue;   // P2: no stock, no candidate
+            // One candidate per carried kind, and per SKILL LINE for FortifySkill (review N2 of bdad70d2: Kit::skillBuff; the kind's single best potion
+            // could be a fortify smithing that hides 20 fortify one-handed). Lines in skill order, at the kind's place, so a kit with one line generates
+            // exactly what the per-kind record did.
+            const auto one = [&](const PotionBuff& p, std::size_t i) {
+                if (p.count <= 0 || p.form == 0) return;   // P2: no stock, no candidate
                 const auto kind = static_cast<BuffKind>(i);
                 // THE PER-TYPE UNLOCK (marth 2026-11-30: "above 3 of one type unlocks that type"; WorthTable "BUFF TYPES", Snapshot.h BuffTypeOpen): a type
-                // useful to his class that he holds more than the reserve of may be drunk whenever it is useful: its need is 1, so the worth-the-gold
-                // gate opens at any price. At the reserve or under, today's emergency rule (the fight's pressure) exactly. Every other gate below stays.
-                // Invisibility has no need (n/a) and is not touched.
-                const bool open = BuffTypeOpen(k, kind, p.av, x.g, x.t.worth);
+                // useful to what his class uses (Snapshot::buffRoles, the ONE roles reader) that he holds more than the reserve of may be drunk whenever
+                // it is useful: its need is 1, so the worth-the-gold gate opens at any price. At the reserve or under, today's emergency rule (the fight's
+                // pressure) exactly. Every other gate below stays. Invisibility has no need (n/a) and is not touched.
+                const bool open = BuffTypeOpen(k, kind, p.av, s.buffRoles, x.t.worth);
                 const auto buffNeed = [open](float a_need) { return open && a_need >= 0.0f ? 1.0f : a_need; };
                 Candidate c = x.Make(Family::DrinkBuff, nullptr);
                 c.form = p.form;
@@ -549,7 +551,7 @@ namespace MFO::Iaus {
                     case BuffKind::FortifyMagicka: useful = casts; break;
                     case BuffKind::FortifyAttack: useful = weapon; break;
                     case BuffKind::FortifySkill:
-                        switch (SkillGroupOf(p.av)) {
+                        switch (SkillGroupOf(BaseSkillAv(p.av))) {
                         case SkillGroup::Melee:   useful = s.drawn == PostureKind::Melee || s.drawn == PostureKind::Silver; break;
                         case SkillGroup::Ranged:  useful = s.drawn == PostureKind::Bow; break;
                         case SkillGroup::Magic: {
@@ -557,7 +559,8 @@ namespace MFO::Iaus {
                             useful = sc >= 0 && school[static_cast<std::size_t>(sc)];
                             break;
                         }
-                        case SkillGroup::Stealth: useful = s.selfSneaking; break;
+                        // Sneak only (review N6): pickpocket and lockpicking help no fight (PotionBuff.h BuffUseful says the same).
+                        case SkillGroup::Stealth: useful = BaseSkillAv(p.av) == 15 && s.selfSneaking; break;
                         case SkillGroup::Other:   break;
                         }
                         break;
@@ -566,21 +569,25 @@ namespace MFO::Iaus {
                     case BuffKind::RegenMagicka: useful = casts; pct = x.selfMp; break;
                     default: break;
                     }
-                    if (!useful) continue;
+                    if (!useful) return;
                     if (IsFortify(kind)) {
                         SetWorth(x, c, buffNeed(ItemNeed(x, p.kindMask | (1u << i), p.restoreMask)), p.value, p.count, p.restoreMask != 0);
-                        if (c.f.consumableWorth < x.t.worth.floor) continue;
+                        if (c.f.consumableWorth < x.t.worth.floor) return;
                     }
                     if (IsRegen(kind)) c.f.buffRegenPct = pct;
                     else               c.f.buffOpener = true;
                 } else if (kind == BuffKind::Invisibility) {
-                    if (!s.selfSneaking) continue;   // review F1/F2: stealth intent = he sneaks NOW (a sneak class alone would drink it in open melee)
+                    if (!s.selfSneaking) return;   // review F1/F2: stealth intent = he sneaks NOW (a sneak class alone would drink it in open melee)
                     c.f.buffStealth = Tri::Yes;
                 } else {
-                    continue;   // water breathing and the cures: catalogued only
+                    return;   // water breathing and the cures: catalogued only
                 }
                 if (c.f.consumableWorth < 0.0f) SetWorth(x, c, buffNeed(ItemNeed(x, p.kindMask | (1u << i), p.restoreMask)), p.value, p.count, p.restoreMask != 0);   // resist, regen (fortify set it above); invisibility has no need: n/a
                 x.Push(std::move(c));
+            };
+            for (std::size_t i = 0; i < kBuffKinds; ++i) {
+                if (static_cast<BuffKind>(i) != BuffKind::FortifySkill) { one(k.buff[i], i); continue; }
+                for (const PotionBuff& line : k.skillBuff) one(line, i);
             }
         }
 

@@ -53,7 +53,7 @@ namespace MFO::Scheduler {
             const std::size_t ki = a_c.f.buffKind;
             if (ki >= Iaus::kBuffKinds) return;
             const auto kind = static_cast<Iaus::BuffKind>(ki);
-            const Iaus::PotionBuff& p = a_kit.buff[ki];
+            const Iaus::PotionBuff& p = Iaus::KitBuffOf(a_kit, ki, a_c.form);   // a FortifySkill candidate is one skill line's (review N2)
             std::string why;
             if (Iaus::IsResist(kind)) why = std::format("{:.0f}% of the foes (a foe on him counts double) hit with the element it resists", a_c.f.buffThreat * 100.0f);
             else if (Iaus::IsRegen(kind)) why = std::format("the resource is at {:.0f}%", a_c.f.buffRegenPct * 100.0f);

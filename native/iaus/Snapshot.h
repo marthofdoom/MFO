@@ -146,6 +146,10 @@ struct SpellEntry {
         // skill line. Filled in the game by SpellBook.cpp NoteConsumable (main thread, Measure), in the sim by Setup.h FillConsumables (and lowered by its
         // drink). Read through BuffTypeStock::Of; the rule is BuffTypeOpen below.
         BuffTypeStock buffTypes;
+        // FortifySkill PER SKILL LINE (review N2 of bdad70d2; PotionBuff.h BuffSkillStock): the best potion and the count per line, food included as in
+        // `buff`. Filled beside `buff` (SpellBook.cpp NoteConsumable; the sim's Setup.h FillConsumables); `buff[FortifySkill]` stays the kind's total. The
+        // drink side reads this, one candidate per line (Generate.cpp BuffPotions); KitBuffOf finds the record a candidate's form came from.
+        BuffSkillStock skillBuff;
         // feat/consumables (marth 2026-11-13: potions AND food / drink, every effect, worth its gold). Per restore family (0 health, 1 stamina,
         // 2 magicka): the gold value of the strongest restore POTION he carries (what DrinkBest drinks in a fight), and the best restore FOOD
         // or drink (an ALCH with the food flag; PotionBuff reused: form, count, best magnitude, value, masks, name). gold < 0 = unknown.
@@ -252,19 +256,35 @@ struct SpellEntry {
         float touchSpentSec = 3.0f;                 // Candidates.cpp: how long after a touch cast he is "backing out"
     };
 
-    // HIS CLASS'S ROLES FOR THE BUFF RULE (marth 2026-11-30: "Fight buffs useful to his class"), read from the ONE class reader IAUS has (ClassGate,
-    // SpellBook::GateFor): melee / bow or crossbow from the class weapon set, caster = a casting class, sneaks = a class that sneaks. With the class
-    // tree OFF every weapon and casting flag is open and no class sneaks (ClassGate's own contract). No class logic here: the flags are the gate's.
-    [[nodiscard]] inline BuffRoles BuffRolesOf(const ClassGate& a_g) {
+    // WHAT HIS CLASS USES, FOR THE BUFF RULE (marth 2026-11-30: "Fight buffs useful to his class"; review N1 of bdad70d2: ONE roles reader). THE pick
+    // both the IAUS unlock (BuffTypeOpen, via Snapshot::buffRoles) and the loot aim (iaus/LootNeed.h, via LootInv::buffRoles) read; the game fills both
+    // from Logistics::BuffRolesFor (logistics/LootNeed.cpp), the sim from its own loadout (Policy.h SimBuffRoles, Logistics.h LootInvOf).
+    //   CLASSES ON for him (ClassGate treeOn and resolved): HIS CLASS decides (marth's words are "useful to his class"): melee / bow or crossbow from the
+    //     class weapon set, caster = a casting class, sneaks = a class that sneaks (sneakClass or darkClass). A non-casting class with a cast gambit
+    //     is no caster here, an act.sneak row on a class that does not sneak is no sneaker.
+    //   CLASSES OFF (or not resolved yet): ClassGate restricts nothing BY CONTRACT (marth Q63: every weapon and casting flag open, no class sneaks), so it
+    //     says nothing about what he uses; a_loadout does: the loot side's own read of him (a carried / gambit-chosen weapon, a magic loadout with a cast
+    //     gambit, an act.sneak row in his tables). That was the loot side's answer before, and it is what the table leaves him today.
+    [[nodiscard]] inline BuffRoles BuffRolesOfClass(const ClassGate& a_g) {
         BuffRoles r;
         r.melee = a_g.weaponMelee; r.ranged = a_g.weaponBow || a_g.weaponCrossbow; r.caster = a_g.spellsOnClass; r.sneaks = a_g.sneakClass || a_g.darkClass;
         return r;
     }
+    [[nodiscard]] inline BuffRoles BuffRolesFor(const ClassGate& a_g, const BuffRoles& a_loadout) {
+        return a_g.treeOn && a_g.resolved ? BuffRolesOfClass(a_g) : a_loadout;
+    }
     // THE PER-TYPE UNLOCK (WorthTable "BUFF TYPES"; marth 11-30: "above 3 of one type unlocks that type"): the buff type of a kind (FortifySkill: of
-    // a_skillAv's line) is open when it is useful to his class (PotionBuff.h BuffUseful) and he holds more potions of it than the reserve
-    // (ConsumableWorth.h BuffTypeUnlocked). Generate.cpp BuffPotions and the sim's drink split call this, nothing else decides it.
-    [[nodiscard]] inline bool BuffTypeOpen(const Kit& a_kit, BuffKind a_k, int a_skillAv, const ClassGate& a_g, const WorthTable& a_t) {
-        return BuffUseful(a_k, a_skillAv, BuffRolesOf(a_g)) && BuffTypeUnlocked(a_kit.buffTypes.Of(a_k, a_skillAv), a_t);
+    // a_skillAv's line) is open when it is useful to what his class uses (PotionBuff.h BuffUseful over BuffRolesFor's answer) and he holds more potions
+    // of it than the reserve (ConsumableWorth.h BuffTypeUnlocked). Generate.cpp BuffPotions and the sim's drink split call this, nothing else decides it.
+    [[nodiscard]] inline bool BuffTypeOpen(const Kit& a_kit, BuffKind a_k, int a_skillAv, const BuffRoles& a_roles, const WorthTable& a_t) {
+        return BuffUseful(a_k, a_skillAv, a_roles) && BuffTypeUnlocked(a_kit.buffTypes.Of(a_k, a_skillAv), a_t);
+    }
+    // The kit record a DrinkBuff candidate's potion came from (review N2): a FortifySkill candidate is per skill line (Kit::skillBuff), every other kind
+    // is Kit::buff. Falls back to the kind's record when no line holds the form.
+    [[nodiscard]] inline const PotionBuff& KitBuffOf(const Kit& a_kit, std::size_t a_kind, std::uint32_t a_form) {
+        if (a_kind == static_cast<std::size_t>(BuffKind::FortifySkill) && a_form != 0)
+            for (const PotionBuff& p : a_kit.skillBuff) if (p.form == a_form && p.count > 0) return p;
+        return a_kit.buff[a_kind < kBuffKinds ? a_kind : 0];
     }
 
     // The chase cap waiver (marth 2026-10-19 / 11-13), the ONE reader of its rule: Candidates.cpp keeps a foe past the cap in the snapshot
@@ -387,6 +407,9 @@ struct SpellEntry {
 
         bool hasBook = false;       // false: no fresh SpellBook yet -- no cast, drink or posture candidates
         Book book;
+        // What his class uses, for the buff rule (BuffRolesFor's answer; review N1): the game's Candidates.cpp Build fills it from Logistics::BuffRolesFor,
+        // the sim's MakeSnapshot from Policy.h SimBuffRoles. Default: no role (only the kinds useful to everyone count).
+        BuffRoles buffRoles;
 
         PostureKind drawn = PostureKind::None;   // the weapon category in his hands now
         PerkRead perks;                          // what his perks multiply, by effect (iaus/PerkEffects.h in the game; a group whose read flag is false is not known)

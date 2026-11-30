@@ -17,6 +17,7 @@
 #include "PotionFx.h"
 #include "classes/Classes.h"   // THIEF STEALS BY NEED: Classes::Active(), GetEquipped(), Get().gambits (does his class ship act.steal?)
 #include "iaus/Core.h"       // marth 11-30: DefaultTuning().worth (the per-type buff loot aim)
+#include "iaus/SpellBook.h"  // review N1: SpellBook::GateFor (the class side of the ONE buff roles reader)
 #include "iaus/LootNeed.h"
 
 #include <cstring>
@@ -181,6 +182,18 @@ namespace MFO::Logistics {
             return low;
         }
 
+        // HIS LOADOUT, as the loot side has always read his roles (review N1: the classes-OFF half of the ONE buff roles reader, Snapshot.h BuffRolesFor):
+        // a melee weapon class and a ranged role from ComputeWeaponRoles, a caster = IsCasterFollower (magic loadout + a cast gambit), sneaks = an
+        // act.sneak row in either table. ReadLootInv's role flags and BuffRolesFor's loadout both come from here.
+        Iaus::BuffRoles LoadoutRoles(const WeaponRoles& a_roles, const FollowerState& a_state) {
+            Iaus::BuffRoles r;
+            r.melee  = a_roles.melee != WepClass::Other;
+            r.ranged = a_roles.doRanged;
+            r.caster = IsCasterFollower(a_state);
+            r.sneaks = TableHasAction(a_state.logistics(), Vocab::kActSneak) || TableHasAction(a_state.combat(), Vocab::kActSneak);
+            return r;
+        }
+
         Iaus::LootInv ReadLootInv(RE::Actor* a_actor, const FollowerState& a_state) {
             Iaus::LootInv inv;
             const WeaponRoles roles = ComputeWeaponRoles(a_actor, a_state);
@@ -190,10 +203,12 @@ namespace MFO::Logistics {
             inv.boltTarget  = AmmoKeepTarget(&a_state, true, inv.usesBolts);
             inv.arrows      = AmmoCount(a_actor, false);
             inv.bolts       = AmmoCount(a_actor, true);
-            inv.melee       = roles.melee != WepClass::Other;
-            inv.ranged      = roles.doRanged;
-            inv.caster      = IsCasterFollower(a_state);
-            inv.sneaks      = TableHasAction(a_state.logistics(), Vocab::kActSneak) || TableHasAction(a_state.combat(), Vocab::kActSneak);
+            const Iaus::BuffRoles lo = LoadoutRoles(roles, a_state);
+            inv.melee       = lo.melee;
+            inv.ranged      = lo.ranged;
+            inv.caster      = lo.caster;
+            inv.sneaks      = lo.sneaks;
+            inv.buffRoles   = Iaus::BuffRolesFor(Iaus::SpellBook::GateFor(a_actor->GetFormID(), false), lo);   // review N1: the SAME pick the IAUS unlock reads (Logistics::BuffRolesFor)
             for (auto& [obj, data] : InvSnap::Items(a_actor)) {
                 if (!obj || data.first <= 0) continue;
                 if (obj->GetFormID() == kLockpick) { inv.lockpicks += data.first; continue; }
@@ -219,10 +234,12 @@ namespace MFO::Logistics {
                     inv.buff[i] += data.first;
                 }
                 if (!c.food) inv.types.Note(c.fx, data.first);   // HIS STOCK PER BUFF TYPE: the same count IAUS's unlock reads (SpellBook.cpp NoteConsumable)
+                if (Iaus::IsBuffPotion(c)) inv.buffWeight += c.weight * static_cast<float>(data.first);   // the weight cap's load (marth 11-30)
             }
             if (auto* avo = a_actor->AsActorValueOwner()) inv.capacity = avo->GetActorValue(AV::kCarryWeight);
             inv.carried = a_actor->GetWeightInContainer();
             inv.buffAim = Iaus::BuffLootAim(Iaus::DefaultTuning().worth);   // marth 11-30 "they'll always loot them if available": the live WorthTable (worker, like its writer)
+            inv.buffWeightCap = Iaus::BuffWeightCap(inv.capacity, Iaus::DefaultTuning().worth);   // marth 11-30 "Cap potion weight to a reasonable percentage of carry weight"
             return inv;
         }
 
@@ -243,6 +260,12 @@ namespace MFO::Logistics {
     }
 
     Iaus::Consumable ReadConsumable(RE::AlchemyItem* a_alc) { return a_alc ? ReadConsumableImpl(a_alc) : Iaus::Consumable{}; }
+
+    Iaus::BuffRoles BuffRolesFor(RE::Actor* a_follower, const FollowerState& a_state, const Iaus::ClassGate& a_gate) {
+        Iaus::BuffRoles loadout;
+        if (a_follower && !(a_gate.treeOn && a_gate.resolved)) loadout = LoadoutRoles(ComputeWeaponRoles(a_follower, a_state), a_state);   // read only when classes are OFF for him
+        return Iaus::BuffRolesFor(a_gate, loadout);
+    }
 
     void IausLootInvDirty() { g_invCache.valid = false; }
 
@@ -320,7 +343,8 @@ namespace MFO::Logistics {
             const Iaus::LootTuning st = StealTuning();
             for (const LootKind k : { LootKind::Potions, LootKind::Lockpicks, LootKind::SoulGems }) {
                 const auto v = Iaus::ScoreLootKind(k, inv, st);
-                if (v.score < st.stealNeedMin) continue;
+                // A useful buff type under its loot aim arms the road whenever looting would take it (marth 11-30: "stealing has the same rules as looting").
+                if (v.score < st.stealNeedMin && !(v.buffAim && v.take)) continue;
                 if (LogDue(fid, 0xFFFE0000u | static_cast<std::uint32_t>(k)))
                     spdlog::info("[loot] {:08X} thief-need plan: steal road armed for {} (need {:.2f} >= min {:.2f}; {})", fid, Iaus::LootKindName(k),
                                  static_cast<double>(v.score), static_cast<double>(st.stealNeedMin), v.why);
