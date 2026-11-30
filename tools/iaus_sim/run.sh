@@ -31,6 +31,8 @@
 #        [--mode-test [--mode-n N] [--mode-fights N] [--mode-class <slug>] [--mode-null] [--mode-oracle]] (forced arms: which order mode is best where. --env-set adds extracted places)
 #        S5-D, the generator (ModeGen.h): [--mode-gen | --mode-calib | --mode-accept] [--mode-source cells|gen] [--mode-family design|train|heldout] [--mode-against free|stand]
 #        [--mode-cal <table>] [--mode-luck <from>:<to>] [--mode-scen k,k] [--mode-refuse <mode>] [--mode-k N] [--mode-check N] [--mode-places N] [--mode-iaus-only]; judge: mode_accept.py
+#        The tune's follow-up round (iaus-sim-v4.md 25): [--utility v1|team] (U in marth's order, default team; v1 = the J before it, with --kits v1 and
+#        --protector-fights off unless named) [--kits any|v1] (Setup.h KitDraws) [--protector-fights on|off] [--set util.<name>=<v>|kit.<knob>=<v>] [--util-test]
 #   <sim.json> comes from tools/list_balance (extract_world.py -> compile_world.py), default dir ~/.cache/mfo-list-balance/,
 #   never committed. Without --list the built-in fixture set runs (no game data).
 # SIM_CLITEST=1 runs the command-line assertions (backlog MFO-B710..B714, B755..B757) instead of a run and prints CLI-CHECKS PASS|FAIL.

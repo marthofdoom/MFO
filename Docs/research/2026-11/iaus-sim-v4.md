@@ -2196,7 +2196,7 @@ On the final code SHA `d719b792` (merge of main `0bd3fee1` into the branch; late
 - A passive player is a player whose blows count for nothing. A flyer group is three at most. A chained group stands where the first did.
 - `mode_accept.py` cannot see a mode the generator never makes good: that is what the rows and the fought table are for.
 
-### 24.7 The tune's FOLLOW-UP round (design note, NOT built; marth 11-29)
+### 24.7 The tune's FOLLOW-UP round (design note; BUILT on `feat/tune-followup`, section 25)
 
 Written read-only on `feat/s5-d` @ `181378c9` while the T1/T2 round (`_tuning/t1t2-1125`, binary `t1t2-src` @ `0bd3fee1`) runs. That round's binary and `Utility` stay as they are; everything here goes in the follow-up branch, after that round's summary.
 
@@ -2210,3 +2210,72 @@ Written read-only on `feat/s5-d` @ `181378c9` while the T1/T2 round (`_tuning/t1
 
 **3. Which stages rerun, and the cost.** A changed `Utility` or kit changes every combat fight and the binary's identity, which is part of every cache key (`tune_driver.py ident`), so nothing is served from the old cache. Rerun: `prep` (the potion-worth tables are measured with U), `rejudge`, `classes`, `edge`, `follow` (oracle gap = oracle U less IAUS U), `spells` (regret = paired oracle U leads), `worth` (the kits are its input), `joint`, `gap`, `globals`, `consts`, `floor`, `recalib`, `loot` (its uses.txt comes from the combat world with consumables on). Not needed: `logistics` (the loot world, its own objective; 3 s anyway), `rating` (strength rating only; 35 s, rerun for free). The S5-D calibration and acceptance tables are remade by the follow-up binary anyway (`bin=` refuses older ones). Estimate from the running round's own stage times (16 jobs, idle priority, 37 to 69 percent served from the round's cache): prep 1.2 h, classes 14.8 h, edge 0.7 h, follow 14.3 h, spells 4.9 h, worth 2.1 h, joint 0.8 + 1.5 h, gap 61.8 h, globals 1.3 h, consts 0.2 h, recalib 1.1 h, loot 0.5 h: about 105 h wall, the round that started 11-25 12:15 and reached loot 11-29 21:37. `gap` is 60 percent of it; a follow-up that changes only U and the kits could run `gap` at the round's `--cells 15` but with the accepted values as the start, which does not shorten it (its cost is the oracle fights). Plan for about 4.5 days wall at idle priority on the same 16 jobs.
 
+## 25. The tune's follow-up round, as built (branch `feat/tune-followup`, 2026-11-30)
+
+The design note is 24.7. marth's rulings (11-29, verbatim): "I wanted to make sure every class knows it can use any potion and the options are weighed", "Self survival is still important. But the team winning the fight or keeping the player alive is the most important", and earlier, a protector's goal is to protect others and win, so "running knight or a support class in a solo sim gives false results". Nothing native changed: no DLL, co-save, ABI, address id, hook seat, INI or ESP change. The follow-up round itself is NOT started.
+
+### 25.1 U in marth's order (`Oracle.h UtilityTeam`, `--utility v1|team`, default team)
+
+One table, `Oracle.h UtilityWeights g_util`, every term a knob by name (`--set util.<name>=<v>`, `--list-params`):
+
+| knob | default | term |
+|---|---|---|
+| `util.removed` | 50 | x the share of foe health removed (late groups included) |
+| `util.winFlat` | 40 | a won fight with the player alive (NEW) |
+| `util.winTime` | 15 | x (1 - time / maxSec) on a win |
+| `util.playerHp` | 15 | x the player's health share |
+| `util.selfUp` | 6 | x (1 - min(1, his own downs)) |
+| `util.allyUp` | 4 | x (1 - min(1, the other followers' downs / their count)), paid in full with no other follower |
+| `util.partyHp` | 5 | x the followers' mean health share |
+| `util.res` | 5 | x (half magicka left, half the bag), less the potions and consumables used up |
+| `util.deadCap` | 10 | the player dead: U = deadCap x removed |
+
+A down for good (`--follower-death`) is three downs, as v1 counts it (`Tally::selfDeaths` / `allyDeaths`). selfUp 6 / allyUp 4 is v1's 10 points of party downs split as the note says. Every number is a PLACEHOLDER, only the ORDER is ruled. `UtilityOrderOk` holds it: a `static_assert` on the defaults, the same check on every `--set util.*` table at load (a table out of order is REFUSED, exit 2), and unit rows:
+
+- (a) a won fight with the player alive scores over every lost one, whatever the downs, health and resources: `winFlat > playerHp + selfUp + allyUp + partyHp + res` (35 at the defaults, so winFlat starts at 40). The worst win (player at 1 percent, every follower down, out of time) beats the best loss (a sliver of foe health left, nobody hurt).
+- (b) a dead player scores under every won fight: `deadCap < winFlat`. Also under a living player's lost fight that removed as much: `deadCap <= removed` (my addition, from "keeping the player alive is the most important").
+- (c) one own down costs more than one ally down: `selfUp > allyUp` (the allies' term is divided by their count, so an ally down never costs more than allyUp).
+
+The potion charge stays OUTSIDE the order: it is the price of what was drunk, so (a) is about outcomes, not about a fight that drank its way to a win against one that drank nothing.
+
+ONE WIN PREDICATE: `World.h TeamWon` (the player alive, no foe up, no late group). `ModeGen.h GenWon` calls it and `UtilityTeam` reads it. It reads the fight's STATE, because a rollout is cut at its horizon (Oracle.h) and the loot world goes on after a fight and keeps `t.won` from the first one (LootLab.h). At a fight's end it is the world's verdict (`t.won && !t.playerDied`) but for a last foe that falls on the very tick the clock runs out (the world: a timeout, TeamWon: won). That is a change of the acceptance's win, so the generator is `g2.3` and refuses every older table. `GenScore` / `kGenWin` (the acceptance's own score) are kept as they are. Retiring them for U is open.
+
+`--utility v1` is the J before this round, byte for byte: `UtilityV1` is the old function verbatim, and naming v1 also turns `--kits v1` and `--protector-fights off` on unless they are named. Nothing new is printed under v1. Under team the mode string (`t2=`, HEADLINE, the baseline's #meta) carries `+utility=team`, `+kits=any` (with consumables on) and `+protect`.
+
+Loot episodes (`LootLab.h EndFight`) charge each fight its OWN downs (the four counters are differenced per fight, as partyDowns already was).
+
+### 25.2 Protector fights and the party gate
+
+`GenProtects` (the class table's kShortLeash or kNearPlayer) moved to `Setup.h`, still the ONE reader. `--protector-fights on|off` (default on): a protector's natural fight (`RandomFight`) always has another follower (a T1 mate from a stream of its own when the party draw gave none, so every draw of the fight's stream is main's) and every second foe opens on an ally (the other followers first, then the player) for 8 s (`FightSpec::onAllies`). A non-protector's natural fight is main's, draw for draw (a unit row). The headline scenarios are unchanged.
+
+THE PARTY GATE (`tune_driver.py PARTY_GATE`, `party_rows`): under `--utility team` every objective seed also prints `PARTY <seed> <allyDn/f> <pdead/f> <teamWin/f> <fights>`. The driver caches the first two with J, and `judge` adds per gated cell and config a row `steps.party`: a value is REFUSED when it raises the other followers' downs or the player's deaths per fight beyond noise (2 se, 2.5 over many cells) and beyond a floor (0.02 ally downs, 0.01 player deaths per fight). A rule, not a knob. No PARTY lines (v1, an older binary) = no party rows.
+
+### 25.3 Any-class kits and what the potions do (`Setup.h KitDraws`, `World.h Drink / Regen`, `--kits any|v1`)
+
+Every class may carry every BuffKind that `Generate.cpp DrinkBuff` reads: the five resists, FortifyHealth / Stamina / Magicka / Skill / Attack, Regenerate Health / Stamina / Magicka, Invisibility. Not WaterBreathing or the cures. IAUS's own `useful` filter decides (a Knight with a magicka potion must learn to leave it). ONE table `KitDraws` (rows: kind, three magnitude tiers, duration, baseCost. Knobs `kit.share` 0.6, `kit.countLo` 1, `kit.countHi` 2, `kit.resists` 2 of 5, a range check at load). FortifySkill names one skill line drawn evenly from `kKitSkills` (one-handed, two-handed, archery, the five schools, sneak). The resist, fortify-pool and fortify-skill rows keep the v1 numbers. FortifyAttack, the regenerations and invisibility are MODEL rows (Setup.h comment). The draw has its own stream (seed x slot), so `--consumables off` is main's kit draw for draw and `--kits v1` is main's draw verbatim (`FillConsumablesV1`).
+
+What a drunk potion does (all new effects only under `--kits any`):
+- Regenerate Health / Magicka / Stamina: the pool's OWN regeneration rate x (1 + magnitude / 100) for the duration (effect 8, the engine's HealRateMult / MagickaRateMult / StaminaRateMult). The note said "a per-second restore as potDur does", which is a Restore potion's effect, not a Regenerate one's: the rate multiplier is what the engine does, so the tune learns what they are really worth (small in a fight, since combat regeneration is slow).
+- Invisibility: `Body::invisUntil`. No foe group has him (`GroupHas` / `GroupDetects` false), a foe on him drops him at its next target pass, a sneaker's group record loses him at once (as the H10 cloak), his sneak attack applies. His next attack (swing, power, bash, shot) or cast ends it, as the engine dispels it. For a body outside the stealth model (not a sneak class) the foes have him again the moment it ends (there is no detection record to search with). IAUS only drinks it while sneaking anyway.
+- FortifySkill now works on its OWN line: one- or two-handed blows (by the weapon in hand), archery shots, a school's spell cost less by its percent (release and stream beats), sneak skill points in the detection formula. Under v1 it still raises every weapon's damage, as main did.
+
+A SIM BUG FOUND: a drink's action code was 10 + kind for a buff potion and 20 + family for a food, so from RegenHealth (kind 10) on a buff potion was eaten as a FOOD (and read `restoreFood` past its three rows). Main's kits never held those kinds, so nothing it measured moves. The food code is now `World.h kFoodAct` = 40.
+
+### 25.4 The driver (`tune_driver.py --followup`) and the cost
+
+`--followup` sets `--stages FOLLOWUP_STAGES` (unless `--stages` is given): prep, rejudge, classes, edge, follow, spells, worth, joint, gap, globals, consts, floor, rating, recalib, loot, summary (logistics is left out: the loot world's own objective, not U), and adds `--utility team --kits any --protector-fights on --consumables on` to `--sim-flags` (a contrary one in `--sim-flags` is refused). The binary's identity is in every cache key, so nothing comes from the old round's cache. A start, as the running round was started (NOT run here):
+
+`python3 tools/iaus_sim/live/run_round.py --out <dir> --priority idle --label "follow-up: U in marth's order, any-class kits" -- --followup --cells 15 --worlds builtin,LoreRim,Tuxborn,Vanilla --loot-places Tuxborn --jobs 16`
+
+COST_PLACEHOLDER
+
+### 25.5 Proof
+
+PROOF_PLACEHOLDER
+
+### 25.6 Open, and for marth
+
+- The U weights cannot be searched by maximising U itself (the objective would tune its own scale). They are knobs so a ruling or a separate criterion can set them. The driver does not search them.
+- The driver's potion gate (`card_potion_gate`: "non-restore potions, % of action time (emergency only)", may not rise) predates the any-potion ruling. Both sides of every comparison carry the new kits, so it only refuses a value that makes him drink MORE buff potions than his start table, but its "emergency only" reading may be at odds with "the options are weighed". Not changed here.
+- The block and armor skill lines are not drawn: the lab has no block-skill or armor-skill model for a fortify potion to work on.
+- `kGenWin` / `GenScore` (the acceptance's score) are not yet the same table as U.

@@ -95,6 +95,15 @@ import time
 INF = float("inf")
 # G2 (review of 7e883a9a): gap runs before the stages that describe the final table, because its (a) search can move the table
 DEFAULT_STAGES = "prep,rejudge,classes,edge,follow,spells,worth,joint,gap,globals,consts,floor,rating,recalib,logistics,loot,summary"
+# THE FOLLOW-UP ROUND (iaus-sim-v4.md 25; marth 11-29): U in marth's order (sim --utility team), any-class kits (--kits any, needs --consumables on), protector
+# fights. Every stage whose numbers are U or read the kits reruns; logistics is the loot world's own objective (not U, its kits are the bags) and is left out;
+# rating reruns for free. --followup sets these stages and adds the sim switches below to --sim-flags (a binary without them fails its first run, loudly).
+FOLLOWUP_STAGES = "prep,rejudge,classes,edge,follow,spells,worth,joint,gap,globals,consts,floor,rating,recalib,loot,summary"
+FOLLOWUP_FLAGS = ["--utility", "team", "--kits", "any", "--protector-fights", "on", "--consumables", "on"]
+# THE PARTY GATE (marth 11-29: "the team winning the fight or keeping the player alive is the most important"): per gated cell, a value may not raise the other
+# followers' downs or the player's deaths per fight beyond noise (2 se, 2.5 se over many cells) AND beyond the floor here. Read from the sim's PARTY lines
+# (--utility team); a run without them (an older binary, --utility v1) has no party rows. A rule, not a knob.
+PARTY_GATE = {"allyDn/f": (3, 0.02), "pdead/f": (4, 0.01)}   # metric -> (index in the cached tuple, floor per fight)
 FOR_CLASS_STAGES = "prep,classes,edge,follow,joint,gap,floor,summary"
 CONFIGS = {"g3": [], "off": ["--stealth", "off"], "shipped": ["--stealth", "off", "--no-fill-swing", "--no-estimates"]}
 BETA1_TREE = "melee,ranged,mage,knight,warrior,mercenary,archer,thief,evoker,conjurer,healer,warlock".split(",")
@@ -363,12 +372,13 @@ def run_chunk(k, cmd, seeds):
         raise RuntimeError("the simulator failed (exit %d): %s\n%s\n%s" % (rc, " ".join(cmd), out[-400:], err[-400:]))
     js = {int(m.group(1)): float(m.group(2)) for m in re.finditer(r"^SEED (\d+)  J=([-0-9.]+)", out, re.M)}
     sw = {int(m.group(1)): (float(m.group(2)), float(m.group(3))) for m in re.finditer(r"^SWITCH (\d+) (\d+) ([0-9.]+)", out, re.M)}
+    pa = {int(m.group(1)): (float(m.group(2)), float(m.group(3))) for m in re.finditer(r"^PARTY (\d+) ([0-9.]+) ([0-9.]+) [0-9.]+ \d+", out, re.M)}   # --utility team: allyDn/f, pdead/f
     if set(js) != set(seeds) or set(sw) != set(seeds):
         raise RuntimeError("sim gave seeds %s for %s: %s\n%s" % (sorted(js), seeds, " ".join(cmd), out[-600:]))
     with LOCK:
         with open(os.path.join(A.out, "cache.jsonl"), "a") as f:
             for s in seeds:
-                v = (js[s], sw.get(s, (0.0, 0.0))[0], sw.get(s, (0.0, 0.0))[1])
+                v = (js[s], sw.get(s, (0.0, 0.0))[0], sw.get(s, (0.0, 0.0))[1]) + (pa[s] if s in pa else ())
                 CACHE[(k, s)] = v
                 f.write(json.dumps({"k": k, "s": s, "v": v}) + "\n")
 
@@ -445,6 +455,20 @@ def sw_rate(a):
 def worse(d, se, many=False):
     """Q-gate-rule: a drop counts only beyond noise."""
     return d < -(2.5 if many else 2.0) * se and d < -0.05
+
+
+def party_rows(a, b, many=False):
+    """THE PARTY GATE (PARTY_GATE): per metric, (rise, se, worse) of b over a, paired per seed; {} when either run has no PARTY lines."""
+    out = {}
+    for name, (i, floor) in PARTY_GATE.items():
+        if not a or not b or any(len(x) <= i for x in a) or any(len(y) <= i for y in b):
+            return {}
+        d = [y[i] - x[i] for x, y in zip(a, b)]
+        n = len(d)
+        m = sum(d) / n
+        se = math.sqrt(sum((x - m) ** 2 for x in d) / (n - 1) / n) if n > 1 else 0.0
+        out[name] = (m, se, m > (2.5 if many else 2.0) * se and m > floor)
+    return out
 
 
 def band(cls):
@@ -860,13 +884,19 @@ def judge(cls, kept, spec, train_d=None, forced=False, fresh0=4001, sets=None, b
     cfgs = ("g3", "off", "shipped") if len(gated) > 1 else ("off", "shipped")
     reqs = [req("builtin", c, g, kept if x == 0 else cur, seeds, base_sets if x == 0 else sets) for c in gated for g in cfgs for x in (0, 1)]
     res = jmany(reqs)
-    gate = {}
+    gate, party = {}, {}
     for i, (c, g) in enumerate([(c, g) for c in gated for g in cfgs]):
         d, se = paired(res[2 * i], res[2 * i + 1])
         gate["%s/%s" % (c, g)] = [round(d, 3), round(se, 3)]
         if worse(d, se, len(gated) > 1) or out_of_band(c, d, se):
             fails.append("gate: %s gets worse at %s (%+.2f, se %.2f)" % (c, g, d, se))
+        for name, (pd, pse, bad) in party_rows(res[2 * i], res[2 * i + 1], len(gated) > 1).items():   # the party gate: the other followers' downs, the player's deaths
+            party.setdefault("%s/%s" % (c, g), {})[name] = [round(pd, 4), round(pse, 4)]
+            if bad:
+                fails.append("party gate: %s raises %s at %s (%+.3f, se %.3f)" % (c, name, g, pd, pse))
     row["steps"]["gates"] = gate
+    if party:
+        row["steps"]["party"] = party
     if fails and not forced:
         row["why"] = fails[0]
         return row
@@ -3095,6 +3125,22 @@ def check_start(a):
         loot_table(a.loot_places)   # a missing <set>.loot.json stops here, not hours in
 
 
+def followup_args(a, default_stages):
+    """--followup: the follow-up round's stages (unless --stages was given) and its sim switches in --sim-flags (one of each; a contrary one is refused)."""
+    flags = a.sim_flags.split()
+    for k in range(0, len(FOLLOWUP_FLAGS), 2):
+        sw, v = FOLLOWUP_FLAGS[k], FOLLOWUP_FLAGS[k + 1]
+        if sw in flags:
+            i = flags.index(sw)
+            if i + 1 >= len(flags) or flags[i + 1] != v:
+                raise SystemExit("--followup: --sim-flags names %s %s, the follow-up round is %s %s" % (sw, flags[i + 1] if i + 1 < len(flags) else "", sw, v))
+        else:
+            flags += [sw, v]
+    a.sim_flags = " ".join(flags)
+    if a.stages == default_stages:
+        a.stages = FOLLOWUP_STAGES
+
+
 def main():
     global A, CFG, POOL
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -3107,6 +3153,7 @@ def main():
     ap.add_argument("--classes", help="comma list; default every cell of the run (--cells), the furthest from the oracle first")
     ap.add_argument("--worlds", default="builtin,LoreRim,Tuxborn,Vanilla")
     ap.add_argument("--stages", default=DEFAULT_STAGES)
+    ap.add_argument("--followup", action="store_true", help="THE FOLLOW-UP ROUND (iaus-sim-v4.md 25): --stages %s (unless given) and the sim switches %s added to --sim-flags; refuses --utility v1 / --kits v1 / --consumables off in --sim-flags" % (FOLLOWUP_STAGES, " ".join(FOLLOWUP_FLAGS)))
     ap.add_argument("--rejudge", default="warrior:6.32.b=0.15", help="space-separated --curve specs to re-judge under RULE")
     ap.add_argument("--builtin-worth", help="a potion-worth table for the built-in world instead of PotionWorth.h")
     ap.add_argument("--no-worker", action="store_true", help="one simulator process per chunk instead of the persistent `sim --serve` workers")
@@ -3130,6 +3177,8 @@ def main():
         if A.classes or A.stages != ap.get_default("stages"):
             raise SystemExit("--for-class sets --classes and --stages itself: give neither")
         A.classes, A.stages = A.for_class, FOR_CLASS_STAGES
+    if A.followup:
+        followup_args(A, ap.get_default("stages"))
     check_start(A)
     A.worlds = A.worlds.split(",")
     if A.cells == "all":
