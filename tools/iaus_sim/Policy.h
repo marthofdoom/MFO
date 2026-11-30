@@ -113,6 +113,14 @@ namespace Sim {
         return g;
     }
 
+    // WHAT HIS CLASS USES, FOR THE BUFF RULE (review N1 of bdad70d2; the game: Logistics::BuffRolesFor): the ONE pick (Snapshot.h BuffRolesFor) over his gate
+    // and his loadout. The lab's loadout is the kit's own (Setup.h FillConsumablesV1): a weapon user unless a mage, ranged for the ranged family, a caster for a
+    // mage or a casting class; no lab body sneaks by its loadout (a sneak class does, through the gate). MakeSnapshot and the drink split both read this.
+    [[nodiscard]] inline MFO::Iaus::BuffRoles SimBuffRoles(const Ctl& c) {
+        MFO::Iaus::BuffRoles lo; lo.melee = c.fam != Cls::Mage; lo.ranged = c.fam == Cls::Ranged; lo.caster = c.fam == Cls::Mage || c.gate.spellsOnClass;
+        return MFO::Iaus::BuffRolesFor(c.gate, lo);
+    }
+
     // a_t: the tuning the gather reads (the game's gather reads DefaultTuning().bowWeaponRange, iaus/Candidates.cpp; the lab reads the searched copy so
     // `t.bowRange` moves the gather and the generator together).
     inline void MakeSnapshot(const Fight& F, int ci, Snapshot& sn, const Tuning& a_t = *ActiveTuning()) {
@@ -189,7 +197,7 @@ namespace Sim {
             sn.decastRoad = g_decastRoad; }
         sn.moveAsk = F.move && !g_moveFault->noMoveHeal;   // the movement pass pairs his ranking with places
         sn.playerId = pl.c.id; sn.currentTargetId = sn.self.targetId; sn.playerTargetId = pl.alive ? pl.c.targetId : 0;
-        sn.hasBook = true; sn.book = c.book;
+        sn.hasBook = true; sn.book = c.book; sn.buffRoles = SimBuffRoles(c);
         for (std::size_t i = 0; i < sn.book.entries.size(); ++i) {
             SpellEntry& e = sn.book.entries[i]; e.activeOn.clear();
             for (const auto& pr : c.active[i]) if (pr.second > F.now) e.activeOn.push_back(pr.first);
@@ -366,7 +374,8 @@ namespace Sim {
 
     // What firing a candidate does to the world. Declined = transparent (the walk goes on); Invalid = IAUS offered
     // something the world cannot do at all (a defect, counted).
-    inline Fired FireRaw(Fight& F, int ci, const Candidate& k) {
+    // a_worth: the tuning the drink split classifies with (review N8): the deciding policy's own (IausPolicy passes its T), else the active one.
+    inline Fired FireRaw(Fight& F, int ci, const Candidate& k, const MFO::Iaus::WorthTable* a_worth = nullptr) {
         Ctl& c = F.ctl[static_cast<std::size_t>(ci)]; Body& x = F.b[static_cast<std::size_t>(c.body)]; Tally& t = F.t; const bool subj = ci == 0;
         const Family fam = k.family; Body* tg = k.target ? F.Find(k.target) : nullptr;
         const bool hostile = fam == Family::Attack || fam == Family::PowerAttack || fam == Family::Taunt || fam == Family::CastOffense || fam == Family::CastControl || (fam == Family::Scroll && k.scrollOf == Family::CastOffense);
@@ -439,13 +448,16 @@ namespace Sim {
             c.goalX = tg->c.x - 110.0f; c.goalY = tg->c.y + (x.c.y > tg->c.y ? 100.0f : -100.0f); c.moveUntil = F.now + 4.0; c.sprint = false; c.moveFight = true; if (subj) ++t.regroups; return Fired::Yes; }
         case Family::DrinkBuff: {   // --consumables: the best potion of a kind (Generate.cpp BuffPotions sets the key's form)
             Kit& kit = c.book.kit; int bk = -1; for (std::size_t i = 0; i < kit.buff.size(); ++i) if (kit.buff[i].form != 0 && kit.buff[i].form == k.form) bk = static_cast<int>(i);
-            if (bk < 0 || kit.buff[static_cast<std::size_t>(bk)].count <= 0) return Fired::Invalid;
+            int line = -1; for (std::size_t q = 0; q < kit.skillBuff.size(); ++q) if (kit.skillBuff[q].form != 0 && kit.skillBuff[q].form == k.form) { line = static_cast<int>(q); bk = static_cast<int>(MFO::Iaus::BuffKind::FortifySkill); }   // review N2: a FortifySkill candidate is one line's
+            if (bk < 0 || kit.buff[static_cast<std::size_t>(bk)].count <= 0 || (line >= 0 && kit.skillBuff[static_cast<std::size_t>(line)].count <= 0)) return Fired::Invalid;
             if (bodyHeld) return Fired::Declined;
             PotionBuff& p = kit.buff[static_cast<std::size_t>(bk)]; const auto kind = static_cast<MFO::Iaus::BuffKind>(bk);
-            const bool open = MFO::Iaus::BuffTypeOpen(kit, kind, p.av, c.gate, ActiveTuning()->worth);   // marth 11-30: was the type unlocked when he drank (the drink split, sim.cpp btype.*)
-            --p.count; c.consumedGold += p.value; ++c.buffUses[static_cast<std::size_t>(bk)];
+            const PotionBuff& drunk = line >= 0 ? kit.skillBuff[static_cast<std::size_t>(line)] : p;
+            const bool open = MFO::Iaus::BuffTypeOpen(kit, kind, drunk.av, SimBuffRoles(c), a_worth ? *a_worth : ActiveTuning()->worth);   // marth 11-30: was the type unlocked when he drank (the drink split, sim.cpp btype.*); N8: the policy's tuning
+            if (line >= 0) --kit.skillBuff[static_cast<std::size_t>(line)].count;
+            --p.count; c.consumedGold += drunk.value; ++c.buffUses[static_cast<std::size_t>(bk)];
             { auto& tk = kit.buffTypes.kind[static_cast<std::size_t>(bk)]; if (tk > 0) --tk;   // his stock per buff type drops with the drink (one kind per lab potion)
-              if (kind == MFO::Iaus::BuffKind::FortifySkill) { const int av = MFO::Iaus::BaseSkillAv(p.av); if (av >= 0 && kit.buffTypes.skill[static_cast<std::size_t>(av - 6)] > 0) --kit.buffTypes.skill[static_cast<std::size_t>(av - 6)]; } }
+              if (kind == MFO::Iaus::BuffKind::FortifySkill) { const int av = MFO::Iaus::BaseSkillAv(drunk.av); if (av >= 0 && kit.buffTypes.skill[static_cast<std::size_t>(av - 6)] > 0) --kit.buffTypes.skill[static_cast<std::size_t>(av - 6)]; } }
             take(Act::Drink, TM::drink, TM::drinkAt); x.actSpell = 10 + bk; if (subj && open) t.buffOpenSec += std::max(0.0, x.actEnd - F.now); return Fired::Yes; }
         case Family::DrinkHealth: case Family::DrinkStamina: case Family::DrinkMagicka:
             if (k.form != 0) {   // --consumables: a restore FOOD of that family (Generate.cpp Drinks: offered only with no restore potion of it)
@@ -512,8 +524,8 @@ namespace Sim {
         }
     }
 
-    inline Fired Fire(Fight& F, int ci, const Candidate& k) {
-        const Fired r = FireRaw(F, ci, k);
+    inline Fired Fire(Fight& F, int ci, const Candidate& k, const MFO::Iaus::WorthTable* a_worth = nullptr) {
+        const Fired r = FireRaw(F, ci, k, a_worth);
         if (r == Fired::Yes) switch (k.family) {   // scheduler/IausSource.cpp NoteBlow: the pick that fired is the blow, the hide hold's stance claim is released
         case Family::Attack: case Family::PowerAttack: case Family::CastOffense: case Family::CastControl: case Family::Bash: {
             Ctl& c = F.ctl[static_cast<std::size_t>(ci)];
@@ -588,7 +600,7 @@ namespace Sim {
                 for (std::size_t s = 0; s < tries && !fired; ++s) {
                     const Step& st = d.order[s]; if (st.idx >= acts.size()) { if (subj) ++t.invalid; continue; }
                     const Candidate& k = acts[st.idx];
-                    const Fired r = Fire(F, ci, k);
+                    const Fired r = Fire(F, ci, k, &T->worth);   // review N8: the drink split classifies with this policy's tuning
                     if (r == Fired::Invalid) { if (subj) ++t.invalid; continue; }
                     if (r == Fired::Declined) continue;
                     fired = true; OnFired(c.mind, k, st, F.now); c.firedAt[CooldownId(KeyOf(k))] = F.now;

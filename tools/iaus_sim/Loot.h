@@ -412,7 +412,8 @@ namespace Sim::Loot {
         void DoorEvent(const EQ::Vec3& at) { for (std::size_t g = 0; g < gates.size();) if (D3(gates[g].block, at) <= R.readmitEventU || D3(gates[g].tpos, at) <= R.readmitEventU) Readmit(g, "door / lever event near it"); else ++g; }
 
         // ── what a category would take from a source now (the peek, LootTake.cpp HasLoot), and the take (LootHere) ──
-        [[nodiscard]] MFO::Iaus::LootInv InvOf(const FState& f) const { MFO::Iaus::LootInv v = Logi::LootInvOf(f.inv, f.who); v.capacity = R.carryCap; v.lockpicks = f.inv.Count(Kind::Lockpick); v.sneaks = f.thief; return v; }
+        [[nodiscard]] MFO::Iaus::LootInv InvOf(const FState& f) const { MFO::Iaus::LootInv v = Logi::LootInvOf(f.inv, f.who); v.capacity = R.carryCap; v.lockpicks = f.inv.Count(Kind::Lockpick); v.sneaks = f.thief;
+            v.buffRoles.sneaks = f.thief; v.buffWeightCap = MFO::Iaus::BuffWeightCap(v.capacity, Tune().t.worth); return v; }   // review N1 / N7: the roles and the cap follow the two fields set here
         [[nodiscard]] bool Fits(const FState& f, const ItemDef& d, int n) const { return d.kind == Kind::Gold || d.kind == Kind::Lockpick || f.inv.Weight() + d.weight * float(n) <= R.carryCap; }   // LootTake.cpp FitsCarryWeight: the whole stack. Coin and picks are not weighed
         // The stacks category c would move from these items, best first: (index, count). weigh: apply the carry check (peek and take both weigh the planned stack: N4, WeighPeek below).
         std::vector<std::pair<int, int>> Picks(const FState& f, const std::vector<Stack>& items, Cat c, bool weigh) const {

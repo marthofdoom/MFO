@@ -1295,6 +1295,16 @@ class FollowUp(unittest.TestCase):   # the tune's follow-up round (iaus-sim-v4.m
         e = types.SimpleNamespace(sim_flags="", stages=T.DEFAULT_STAGES, out=d, builtin_worth="/x/potworth.txt")   # a hand-named table: any units
         with self.assertRaises(SystemExit):
             T.followup_args(e, T.DEFAULT_STAGES)
+        # review N4: the mixed-stock kits (1..20 per type) are added by name, an equal --set is kept once, a contrary one refused, other --set left alone
+        sets = [f[i + 1] for i in range(len(f) - 1) if f[i] == "--set"]
+        self.assertIn("kit.countLo=1", sets); self.assertIn("kit.countHi=20", sets)
+        g = types.SimpleNamespace(sim_flags="--set kit.countHi=20 --set t.foo=1", stages=T.DEFAULT_STAGES, out=d, builtin_worth=None)
+        T.followup_args(g, T.DEFAULT_STAGES)
+        gf = g.sim_flags.split()
+        self.assertEqual(gf.count("kit.countHi=20"), 1); self.assertIn("t.foo=1", gf); self.assertIn("kit.countLo=1", gf)
+        h = types.SimpleNamespace(sim_flags="--set kit.countHi=2", stages=T.DEFAULT_STAGES, out=d, builtin_worth=None)
+        with self.assertRaises(SystemExit):
+            T.followup_args(h, T.DEFAULT_STAGES)
 
     def test_prep_measures_the_builtin_worth_under_followup(self):   # review F1 of cd978c55 (24.7 item 3)
         d = tempfile.mkdtemp()
@@ -1382,7 +1392,7 @@ class FollowUp(unittest.TestCase):   # the tune's follow-up round (iaus-sim-v4.m
         self.assertEqual(T.BUFF_STOCK["reserve"], int(T.native_default("ConsumableWorth.h", "WorthTable", "buffTypeReserve")))
         self.assertEqual(T.BUFF_STOCK["reserve"], 3)
         searched = [n for n, _, _ in T.WORTH_KNOBS]
-        for n in ("worth.buffTypeReserve", "worth.buffTypeBuyBelow", "worth.buffTypeAim", "worth.buffTypeRule"):
+        for n in ("worth.buffTypeReserve", "worth.buffTypeBuyBelow", "worth.buffTypeAim", "worth.buffTypeRule", "worth.buffTypeWeightShare"):
             self.assertIn(n, T.WORTH_NOT_SEARCHED)
             self.assertNotIn(n, searched)
         self.assertFalse(any("buffStock" in n for n in searched + list(T.WORTH_NOT_SEARCHED)))   # the total-stock ramp is gone
@@ -1407,7 +1417,7 @@ class FollowUp(unittest.TestCase):   # the tune's follow-up round (iaus-sim-v4.m
 
     def test_locked_types_may_not_rise_unlocked_may_rise_to_the_cap(self):
         T.A = types.SimpleNamespace(followup=True)
-        base = {"contact%": (80.0, 0.1), "buffLo%": (0.5, 0.01), "buffHi%": (2.0, 0.01)}
+        base = {"contact%": (80.0, 0.1), "buffLo%": (0.5, 0.01), "buffHi%": (2.0, 0.01), "btype.open%": (40.0, 1.0)}
         lo_up = dict(base, **{"buffLo%": (0.9, 0.01)})
         g = self.gate(base, lo_up)
         self.assertTrue(any("a locked type" in f for f in g["fails"]), g["fails"])       # a locked type: emergency only, may not rise
@@ -1418,6 +1428,19 @@ class FollowUp(unittest.TestCase):   # the tune's follow-up round (iaus-sim-v4.m
         g = self.gate(base, hi_over)
         self.assertTrue(any("an unlocked type" in f for f in g["fails"]), g["fails"])    # ... to the cap
         self.assertFalse(any(r.get("metric", "").startswith("non-restore potions, %") for r in g["potion"]))   # the split replaces the one row
+
+    def test_followup_refuses_a_run_with_no_unlocked_type(self):   # review N4: the type gate is never graded vacuously
+        T.A = types.SimpleNamespace(followup=True)
+        base = {"contact%": (80.0, 0.1), "buffLo%": (0.5, 0.01), "buffHi%": (0.0, 0.0), "btype.open%": (0.0, 0.0)}
+        with self.assertRaises(RuntimeError):
+            self.gate(base, base)
+        nob = {k: v for k, v in base.items() if k != "btype.open%"}   # an older binary: no btype.open%
+        with self.assertRaises(RuntimeError):
+            self.gate(nob, nob)
+        ok = dict(base, **{"btype.open%": (12.0, 1.0)})
+        self.gate(ok, ok)   # some fight had one: graded as usual
+        T.A = types.SimpleNamespace(followup=False)
+        self.gate(base, base)   # without --followup: no such refusal
 
     def test_no_type_split_under_followup_is_fatal_else_the_old_row(self):
         base = {"contact%": (80.0, 0.1), "a.drink_buff": (0.5, 0.01)}

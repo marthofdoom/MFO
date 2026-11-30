@@ -47,13 +47,13 @@ namespace {
         // marth 11-30 ("above 3 of one type unlocks that type"): his action seconds and his drink_buff seconds split by whether the type was UNLOCKED when he
         // drank it (Tally::buffOpenSec, Snapshot.h BuffTypeOpen). Printed (btype.*) only under --utility team with --consumables on and the rule on
         // (worth.buffTypeRule > 0), so a run with the rule off prints exactly main's lines; tune_driver.py buff_stock_shares reads them (BUFF_STOCK).
-        long btF = 0; double btAct = 0, btLo = 0, btHi = 0;
+        long btF = 0, btOpenF = 0; double btAct = 0, btLo = 0, btHi = 0;   // btOpenF: fights whose subject held an unlocked type at the start (review N4)
         void Add(const Tally& t, bool forcedBracket) {
             ++fights; wins += t.won; losses += t.lost; playerDeaths += t.playerDied; forced += forcedBracket; timeouts += !t.won && !t.lost; durSum += t.dur;
             if (t.firstKill >= 0) { firstKillSum += t.firstKill; ++firstKillN; }
             fightsWithDown += t.downs > 0; foes += t.foesFaced;
             if (t.buffStock0 >= 0) { const auto b = static_cast<std::size_t>(std::min(t.buffStock0, kStockBins - 1)); ++bsF[b]; for (std::size_t i = 0; i < kFamilies; ++i) bsAct[b] += t.actSec[i]; bsBuff[b] += t.actSec[static_cast<std::size_t>(Family::DrinkBuff)]; }
-            if (t.buffStock0 >= 0) { ++btF; for (std::size_t i = 0; i < kFamilies; ++i) btAct += t.actSec[i]; btHi += t.buffOpenSec; btLo += t.actSec[static_cast<std::size_t>(Family::DrinkBuff)] - t.buffOpenSec; }
+            if (t.buffStock0 >= 0) { ++btF; btOpenF += t.typeOpen0; for (std::size_t i = 0; i < kFamilies; ++i) btAct += t.actSec[i]; btHi += t.buffOpenSec; btLo += t.actSec[static_cast<std::size_t>(Family::DrinkBuff)] - t.buffOpenSec; }
             pMinSum += t.playerMinHp; if (t.mpAtLate >= 0) { mpLateSum += t.mpAtLate; ++mpLateN; }
 #define S(f) s.f += t.f
             S(ticks); S(idle); S(hold); S(act); S(fired); S(switches); S(badFacts); S(invalid); S(postureSwaps);
@@ -152,7 +152,7 @@ namespace {
         if (g_utilMode == UtilMode::Team && g_consumables) for (std::size_t b = 0; b < static_cast<std::size_t>(Agg::kStockBins); ++b) if (a.bsF[b]) {   // review F3: per start-stock bin (Agg)
             const std::string k = "bstk." + std::to_string(b); m[k + ".f%"] = 100.0 * double(a.bsF[b]) / n; m[k + ".act"] = a.bsAct[b] / n; m[k + ".buff"] = a.bsBuff[b] / n; }
         if (g_utilMode == UtilMode::Team && g_consumables && Tune().t.worth.buffTypeRule > 0.0f && a.btF) {   // marth 11-30: the per-type split (Agg btype)
-            m["btype.act"] = a.btAct / n; m["btype.lo"] = a.btLo / n; m["btype.hi"] = a.btHi / n; }
+            m["btype.act"] = a.btAct / n; m["btype.lo"] = a.btLo / n; m["btype.hi"] = a.btHi / n; m["btype.open%"] = 100.0 * double(a.btOpenF) / double(a.btF); }
         m["drinkH/f"] = double(s.drinksH) / n; m["drinkAt%"] = s.drinksH ? 100.0 * s.drinkAtSum / double(s.drinksH) : -1; m["potWaste%"] = pct(s.potWaste, s.potHeal); m["dnPot/f"] = double(s.downsWithPotH) / n; m["dnMidDrink/f"] = double(s.downsMidDrink) / n;
         // SIM V3 (iaus-sim-v3.md): what became of the casts his decisions fired, the chase cap, the guard by direction, the weapon hand, the areas.
         // fired% = released / picked. landed% = released at a target he could see / picked. Each cause is a share of the picks.

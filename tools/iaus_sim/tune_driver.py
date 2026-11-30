@@ -105,6 +105,10 @@ DEFAULT_STAGES = "prep,rejudge,classes,edge,follow,spells,worth,joint,gap,global
 # rating reruns for free. --followup sets these stages and adds the sim switches below to --sim-flags (a binary without them fails its first run, loudly).
 FOLLOWUP_STAGES = "prep,rejudge,classes,edge,follow,spells,worth,joint,gap,globals,consts,floor,rating,recalib,loot,summary"
 FOLLOWUP_FLAGS = ["--utility", "team", "--kits", "any", "--protector-fights", "on", "--consumables", "on"]
+# MIXED STOCK (review N4 of bdad70d2; marth 11-30 "Mixed stock"): the follow-up round's kits draw 1 to about 20 potions PER TYPE (Setup.h KitDraws countLo /
+# countHi, drawn per kind), so the per-type rule's unlocked range (more than WorthTable::buffTypeReserve of a type) is really played. `--set <name>=<v>` pairs,
+# matched by name (followup_args): a contrary --set of the same name is refused.
+FOLLOWUP_SETS = ["kit.countLo=1", "kit.countHi=20"]
 # THE PARTY GATE (marth 11-29: "the team winning the fight or keeping the player alive is the most important"; marth 11-30 on review F2 of cd978c55: "Only
 # when nothing better"): per gated cell, a value that raises the player's deaths per fight beyond noise (2 se, 2.5 se over many cells) AND beyond its floor is
 # ALWAYS refused (no floor: marth 11-30 "Noise only, no floor"). A value that raises the other followers' downs beyond noise and floor is refused ONLY when nothing better came of it: the team's win rate did
@@ -773,6 +777,10 @@ def card_potion_gate(cls, anchor, new, new_sets=None):
         rv = BUFF_STOCK["reserve"]
         checks[-1:] = [("non-restore potions of a locked type (%d or fewer of it, or not useful to his class), %% of action time (emergency only)" % rv, pm_get(a, "buffLo%"), pm_get(n, "buffLo%"), BUFF_STOCK["low_cap"], True),
                        ("non-restore potions of an unlocked type (more than %d of it), %% of action time (may rise to the cap)" % rv, pm_get(a, "buffHi%"), pm_get(n, "buffHi%"), BUFF_STOCK["high_cap"], False)]
+        if getattr(A, "followup", False):   # review N4: the split must have SEEN an unlocked type, else the type gate passes vacuously (a silently-off gate)
+            op = [pm_get(m, "btype.open%") for m in (a, n)]
+            if any(o is None for o in op) or all(o[0] <= 0.0 for o in op):
+                raise RuntimeError("--followup: no fight of the card runs of %s had an unlocked buff type at its start (btype.open%% %s): the type gate (BUFF_STOCK) would pass vacuously, refused (the round's kits are FOLLOWUP_SETS %s)" % (cls, ["-" if o is None else round(o[0], 2) for o in op], " ".join(FOLLOWUP_SETS)))
     elif getattr(A, "followup", False):
         raise RuntimeError("--followup: the card runs of %s have no per-type buff split (btype.*, --utility team with --consumables on and worth.buffTypeRule on): the type gate (BUFF_STOCK) cannot be read, refused (never a silently stricter or looser gate)" % cls)
     for name, x, y, cap, strict in checks:
@@ -2470,7 +2478,8 @@ WORTH_KNOBS = [("worth.ratioCap", 2.0, [1.0, 1.5, 3.0, 4.0]), ("worth.pressureFu
 WORTH_NOT_SEARCHED = {"worth.buffTypeReserve": "marth's ruling 11-30 (\"above 3 of one type unlocks that type\"): a number he gave, never a knob",
                       "worth.buffTypeBuyBelow": "marth's ruling 11-30 (\"only buy them if under 10\"): a number he gave, never a knob",
                       "worth.buffTypeAim": "marth's ruling 11-30 (\"Aiming for 10-20 loosely\"): a number he gave, never a knob",
-                      "worth.buffTypeRule": "the per-type rule's on / off switch (0 = today's behaviour, --utility v1), not a tuning value"}
+                      "worth.buffTypeRule": "the per-type rule's on / off switch (0 = today's behaviour, --utility v1), not a tuning value",
+                      "worth.buffTypeWeightShare": "the loot side's buff-potion weight cap (marth 11-30 \"a reasonable percentage of carry weight\"): no fight reads it, so the fight search cannot move it (a loot-stage knob when the loot search takes WorthTable rows)"}
 LOOT_KNOBS = [("loot.takeThreshold", 0.5, [0.25, 0.375, 0.667, 0.8]), ("loot.needBase", 0.55, [0.275, 0.41, 0.73, 0.9]),
               ("loot.needSlope", 0.45, [0.225, 0.34, 0.6, 0.9]), ("loot.roomKnee", 0.25, [0.125, 0.1875, 0.333, 0.5]),
               ("loot.gold", 1.0, [0.5, 0.75]), ("loot.equipment", 0.8, [0.4, 0.6, 1.0]), ("loot.valuables", 0.75, [0.375, 0.56, 1.0]),
@@ -3264,6 +3273,13 @@ def followup_args(a, default_stages):
                 raise SystemExit("--followup: --sim-flags names %s %s, the follow-up round is %s %s" % (sw, flags[i + 1] if i + 1 < len(flags) else "", sw, v))
         else:
             flags += [sw, v]
+    for kv in FOLLOWUP_SETS:   # review N4: the mixed-stock kits, matched by the knob's name
+        name = kv.split("=", 1)[0]
+        given = [flags[i + 1] for i in range(len(flags) - 1) if flags[i] == "--set" and flags[i + 1].split("=", 1)[0] == name]
+        if any(g != kv for g in given):
+            raise SystemExit("--followup: --sim-flags names --set %s, the follow-up round is --set %s" % (" ".join(given), kv))
+        if not given:
+            flags += ["--set", kv]
     a.sim_flags = " ".join(flags)
     if a.stages == default_stages:
         a.stages = FOLLOWUP_STAGES
