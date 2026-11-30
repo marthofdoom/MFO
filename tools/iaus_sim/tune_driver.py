@@ -1200,7 +1200,7 @@ def search_class(cls, knobs):
         n = text_run("metrics1:" + cls + ":" + " ".join(base + kept), cmd, "builtin")
         pick = lambda t: {m.group(1): float(m.group(2)) for m in re.finditer(r"^%s\|natural\|([^=]+)=([-0-9.e]+)" % re.escape(cls), t, re.M)}
         ob, nb = pick(b), pick(n)
-        ch = sorted(((abs(nb[k] - ob[k]) / (abs(ob[k]) + 1.0), k, ob[k], nb[k]) for k in ob if k in nb and abs(nb[k] - ob[k]) > 1e-9), reverse=True)[:12]
+        ch = sorted(((abs(nb[k] - ob[k]) / (abs(ob[k]) + 1.0), k, ob[k], nb[k]) for k in ob if k in nb and abs(nb[k] - ob[k]) > 1e-9 and not k.startswith("bstk.")), reverse=True)[:12]   # bstk.*: the stock bins (BUFF_STOCK's input), not a play metric
         out["play_changes_natural"] = [[k, o, w] for _, k, o, w in ch]
         if A.decisions == "ask":
             open_decision("class card read for %s" % cls, "accepted %s; the largest changes in his play are in summary.json stages.classes.%s.play_changes_natural: confirm none leaves his class card before writing" % (" ".join(kept), cls), cls=cls)
