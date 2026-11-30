@@ -153,6 +153,11 @@ namespace MFO::MEOBridge {
         std::uint32_t skills = 0;       // skill bits on the follower's direction (see above)
         std::uint8_t  known  = 0;       // GemDirGroup bits that HAVE a direction
         std::uint8_t  skillRanks[18]{}; // owned perk ranks per skill (StyleVotes::skillRanks, clamped): the weight
+        // GAMBIT READS (fix/gem-picker, marth 11-30), worker-filled like the rest; internal, by value into the posted pass, never
+        // saved and not MEO_API. favoriteElement: his ONE favorite damage element (Iaus::kGemElement*, -1 none) from his enabled cast
+        // rows' damage element and cond.foe_weak_<element> rows; huntsUnholy: an enabled act.equip_silver or cond.foe_is_unholy row.
+        std::int8_t   favoriteElement = -1;
+        bool          huntsUnholy = false;
     };
 
     // ── GEM THEME (MEO ABI v4, F3 relevance round) ──────────────────────────
