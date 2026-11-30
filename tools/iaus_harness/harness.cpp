@@ -20,6 +20,7 @@
 #include "apmf/CastGuardBits.h"   // MFO-B872 11: the ch.25 guard bits
 #include "cast/SeatRows.h"   // ABI v46 adoption: the seated-row rule, the need of a target, the zero-effect reading rules
 #include "iaus/LootNeed.h"    // IAUS looting: category + consumable scores (ClickUp 1dfcuabd18f)
+#include "iaus/GemWorth.h"    // IAUS gem choice (fix/gem-picker)
 
 #include <limits>
 #include <optional>
@@ -3887,6 +3888,152 @@ namespace {
         capped.soulGems = LootTuning{}.soulGemTarget;
         Check(!ScoreLootKind(LootKind::SoulGems, capped).take && ScoreLootKind(LootKind::SoulGems, capped).score == 0.0f, "soul gems: need drops to 0 at the cap");
     }
+
+    // IAUS gem choice (iaus/GemWorth.h, fix/gem-picker): the armor-skill fix, row-gap invariant, elemental over drain, the favorite element tally,
+    // the undead-context holy lean, swap margin (small wobbles only).
+    void GemWorthRows() {
+        std::printf("\n=== IAUS gem choice (GemWorth) ===\n");
+        const GemTuning& t = DefaultGemTuning();
+        auto gem = [](const char* gid, const char* name, std::uint8_t theme, std::uint8_t cls, std::uint8_t elements, bool armor, std::uint8_t level = 3) {
+            return MakeGemFacts(gid, name, level, armor, false, true, theme, cls, elements, true);
+        };
+        // Sven: heavy armor + 2H, warrior. Auri: light armor + archery.
+        GemOwner sven; sven.skills = GemSkillBit(1) | GemSkillBit(kGemSkillHeavyArmor); sven.skillRanks[1] = 3; sven.skillRanks[5] = 2;
+        GemOwner auri; auri.skills = GemSkillBit(2) | GemSkillBit(kGemSkillLightArmor); auri.skillRanks[2] = 3;
+
+        // B: Requiem / LoreRim reuse the vanilla Fortify Heavy / Light Armor records (MEO relabels the gem from the live record).
+        const auto reusedHeavy = gem("fortifyheavyarmor", "Fortify Armor Rating", GemTheme::Martial, GemClass::Skill, 0, true);
+        const auto reusedLight = gem("fortifylightarmor", "Fortify Armor Penetration", GemTheme::Roguish, GemClass::Skill, 0, true);
+        const auto vanillaHeavy = gem("fortifyheavyarmor", "Fortify Heavy Armor", GemTheme::Martial, GemClass::Skill, 0, true);
+        const auto twoHanded = gem("fortifytwohanded", "Fortify Two Handed", GemTheme::Martial, GemClass::Skill, 0, true);
+        const auto archery = gem("fortifyarchery", "Fortify Archery", GemTheme::Martial, GemClass::Skill, 0, true);
+        const auto stamina = gem("fortifystamina", "Fortify Stamina", GemTheme::Martial, GemClass::Linear, 0, true);
+        Check(reusedHeavy.reusedSkill && reusedLight.reusedSkill && !vanillaHeavy.reusedSkill && vanillaHeavy.skill == kGemSkillHeavyArmor,
+              "reused armor-skill record detected from gid vs live name (no list table); the vanilla name still reads as the skill");
+        const float rh = ScoreGem(reusedHeavy, sven, false).score, r2h = ScoreGem(twoHanded, sven, false).score;
+        const float rl = ScoreGem(reusedLight, auri, false).score, rArch = ScoreGem(archery, auri, false).score;
+        std::printf("  sven: reused 'Armor Rating' %.2f, Two Handed %.2f, Stamina %.2f; auri: reused 'Armor Penetration' %.2f, Archery %.2f\n",
+                    static_cast<double>(rh), static_cast<double>(r2h), static_cast<double>(ScoreGem(stamina, sven, false).score),
+                    static_cast<double>(rl), static_cast<double>(rArch));
+        Check(rh < r2h && rl < rArch, "armor-gem no longer dominant: a reused armor-skill gem ranks below his used combat skill");
+        Check(rh < ScoreGem(stamina, sven, false).score, "a reused record ranks below an own-theme attribute gem by default");
+        Check(ScoreGem(vanillaHeavy, sven, false).score < r2h, "a genuine armor-skill gem sits below a used combat skill (armorSkill row)");
+        // F1 (review on 121edc4c): lopsided perk ranks never lift a row. Heavy Armor 9 ranks vs his used Two-Handed 0 ranks: the combat skill
+        // still wins (the in-row spread 9 x subStep + 4 x levelStep stays below the smallest row gap).
+        GemOwner lopsided = sven; lopsided.skillRanks[1] = 0; lopsided.skillRanks[5] = 9;
+        const auto vanillaHeavy5 = gem("fortifyheavyarmor", "Fortify Heavy Armor", GemTheme::Martial, GemClass::Skill, 0, true, 5);
+        const auto twoHanded1    = gem("fortifytwohanded", "Fortify Two Handed", GemTheme::Martial, GemClass::Skill, 0, true, 1);
+        std::printf("  lopsided ranks (HA 9 / 2H 0): Heavy Armor L5 %.3f, Two Handed L1 %.3f\n",
+                    static_cast<double>(ScoreGem(vanillaHeavy5, lopsided, false).score), static_cast<double>(ScoreGem(twoHanded1, lopsided, false).score));
+        Check(ScoreGem(twoHanded1, lopsided, false).score > ScoreGem(vanillaHeavy5, lopsided, false).score,
+              "lopsided ranks: Heavy Armor 9 ranks L5 stays below his used Two-Handed 0 ranks L1 (combat skill wins)");
+        {
+            const float rows[] = { t.firstHealth, t.combatSkill, t.armorSkill, t.lowTierSkill, t.offDirection, t.reusedSkill, t.weaponElemental,
+                                   t.weaponLinear, t.absorb, t.armorOwnTheme, t.casterMartial, t.armorOther, t.nonCasterArcane, t.resist,
+                                   t.stagger, t.control, t.otherClass, t.unknownFamily };
+            float minGap = 1.0e9f;
+            for (float a : rows) for (float b : rows) if (a > b && a - b < minGap) minGap = a - b;
+            const float spread = 9.0f * t.subStep + 4.0f * t.levelStep;
+            std::printf("  in-row spread %.3f vs smallest row gap %.3f\n", static_cast<double>(spread), static_cast<double>(minGap));
+            Check(spread < minGap, "tuning invariant: 9 x subStep + 4 x levelStep < the smallest gap between two class rows");
+            Check(t.subStep > 4.0f * t.levelStep, "tuning invariant: one sub-order step outranks the whole level span inside a row");
+        }
+        GemOwner svenLight = sven; svenLight.skills = GemSkillBit(1) | GemSkillBit(kGemSkillLightArmor);
+        Check(ScoreGem(reusedHeavy, sven, false).score == ScoreGem(reusedHeavy, svenLight, false).score,
+              "a reused record is direction-free: an armor-class flip does not move it (the 10-17 ping-pong input)");
+        GemOwner mage; mage.caster = true; mage.skills = GemSkillBit(14);
+        const auto magicka = gem("fortifymagicka", "Fortify Magicka", GemTheme::Arcane, GemClass::Linear, 0, true);
+        Check(ScoreGem(reusedHeavy, mage, false).score < ScoreGem(magicka, mage, false).score, "a caster's Magicka beats a reused armor record");
+        const auto health = gem("fortifyhealth", "Fortify Health", GemTheme::Martial, GemClass::Linear, 0, true);
+        Check(ScoreGem(health, sven, true).score > r2h && ScoreGem(health, sven, false).score < r2h, "first Health above a used skill; a second one is not (ruling 3 kept)");
+
+        // B: elemental damage above drain / absorb / plain on weapons.
+        const auto fire  = gem("firedamage", "Fire", GemTheme::Fire, GemClass::Linear, 1, false);
+        const auto frost = gem("frost", "Frost", GemTheme::Frost, GemClass::Linear, 2, false);
+        const auto shock = gem("shockdamage", "Shock", GemTheme::Shock, GemClass::Linear, 4, false);
+        const auto drain = gem("magickadamage", "Magicka", GemTheme::Drain, GemClass::Linear, 0, false);
+        const auto absorb = gem("absorbhealth", "Absorb Health", GemTheme::Drain, GemClass::Absorb, 0, false);
+        const auto sun   = gem("sundamage", "Sun", GemTheme::Holy, GemClass::Linear, 0, false);
+        const float fF = ScoreGem(fire, sven, false).score;
+        std::printf("  weapon: fire %.2f drain %.2f absorb %.2f sun %.2f\n", static_cast<double>(fF), static_cast<double>(ScoreGem(drain, sven, false).score),
+                    static_cast<double>(ScoreGem(absorb, sven, false).score), static_cast<double>(ScoreGem(sun, sven, false).score));
+        Check(fF > ScoreGem(drain, sven, false).score && fF > ScoreGem(absorb, sven, false).score && fF > ScoreGem(sun, sven, false).score,
+              "elemental beats drain / absorb / plain on weapons");
+        const auto drain5 = gem("magickadamage", "Magicka", GemTheme::Drain, GemClass::Linear, 0, false, 5);
+        const auto fire1  = gem("firedamage", "Fire", GemTheme::Fire, GemClass::Linear, 1, false, 1);
+        Check(ScoreGem(fire1, sven, false).score > ScoreGem(drain5, sven, false).score, "a level-1 elemental still beats a level-5 drain (row, not level)");
+
+        // C: the favorite element (marth 11-30): a fire mage keeps fire on his knife; no favorite -> the elements tie on level.
+        GemOwner fireMage = mage; fireMage.favoriteElement = kGemElementFire;
+        const float mf = ScoreGem(fire, fireMage, false).score, mfr = ScoreGem(frost, fireMage, false).score;
+        std::printf("  fire mage: fire %.2f frost %.2f shock %.2f\n", static_cast<double>(mf), static_cast<double>(mfr), static_cast<double>(ScoreGem(shock, fireMage, false).score));
+        Check(mf > mfr && mf > ScoreGem(shock, fireMage, false).score, "gambit element lean: his favorite element wins the empty-socket pick");
+        Check(GemSwapWins(mf, 10.0f, mfr, 10.0f, false, t), "the favorite clears the swap margin: frost on his knife is swapped for fire");
+        const auto frost5 = gem("frost", "Frost", GemTheme::Frost, GemClass::Linear, 2, false, 5);
+        Check(ScoreGem(fire1, fireMage, false).score > ScoreGem(frost5, fireMage, false).score, "the favorite is not 'highest damage wins': fire L1 > frost L5");
+        Check(ScoreGem(fire, sven, false).score == ScoreGem(frost, sven, false).score, "no favorite: the elements tie (level / magnitude decide)");
+        const auto chaos = gem("chaos", "Chaos", GemTheme::Arcane, GemClass::Linear, 7, false);
+        Check(ScoreGem(chaos, fireMage, false).lean > 0.0f, "Chaos carries his element too");
+        const auto resistFire = gem("resistfire", "Resist Fire", GemTheme::Fire, GemClass::Resist, 1, true);
+        Check(ScoreGem(resistFire, fireMage, false).lean == 0.0f, "the favorite never leans an ARMOR resist gem");
+
+        // F2 (review on 121edc4c): the favorite comes from his MAIN cast line; a cond.foe_weak_<element> row counts its condition's element
+        // only, at a lower weight (no double count with its spell).
+        {
+            const GemElementRow battlemage[] = { { kGemElementFrost, kGemElementNone },   // Grand Battlemage: foe beyond 400 -> Destruction (frost)
+                                                 { kGemElementFire, kGemElementFire } };   // foe weak to fire -> Fire
+            Check(FavoriteElementOf(battlemage, std::size(battlemage), t) == kGemElementFrost,
+                  "favorite element: Grand Battlemage frost main line + a foe_weak_fire row -> frost");
+            const GemElementRow wizard[] = { { kGemElementFire, kGemElementFire },          // Wizard / Destruction line: foe weak to fire -> Fire
+                                             { kGemElementShock, kGemElementNone } };       // foe any -> Destruction (shock)
+            Check(FavoriteElementOf(wizard, std::size(wizard), t) == kGemElementShock, "favorite element: Destruction shock main line + a foe_weak_fire row -> shock");
+            const GemElementRow twoWeak[] = { { kGemElementFire, kGemElementFire }, { kGemElementNone, kGemElementFire },
+                                              { kGemElementFrost, kGemElementNone } };
+            Check(FavoriteElementOf(twoWeak, std::size(twoWeak), t) == kGemElementFrost, "favorite element: two weakness rows still lose to one main row");
+            const GemElementRow fireLine[] = { { kGemElementFire, kGemElementNone }, { kGemElementFire, kGemElementFire } };
+            Check(FavoriteElementOf(fireLine, std::size(fireLine), t) == kGemElementFire, "favorite element: a fire main line stays fire");
+            const GemElementRow tie[] = { { kGemElementShock, kGemElementNone }, { kGemElementFrost, kGemElementNone } };
+            Check(FavoriteElementOf(tie, std::size(tie), t) == kGemElementFrost, "favorite element: a tie keeps the fire / frost / shock order");
+            Check(FavoriteElementOf(nullptr, 0, t) == kGemElementNone, "favorite element: no rows -> no favorite");
+            Check(t.favMainRowW > t.favWeakRowW, "tuning invariant: a main cast row weighs more than a weakness-exploit row");
+        }
+
+        // F4 (marth 11-30 "Undead location or recent fight"): the holy lean holds only in the undead context.
+        Check(UndeadContext(true, 1.0e9f, t), "undead context: in an undead lair");
+        Check(UndeadContext(false, 10.0f, t) && UndeadContext(false, t.holyAfterUndeadS, t), "undead context: inside the window after an undead fight");
+        Check(!UndeadContext(false, t.holyAfterUndeadS + 1.0f, t) && !UndeadContext(false, 1.0e9f, t),
+              "undead context ends: out of the lair and past the window (never fought undead = no lean)");
+        GemOwner hunter = fireMage; hunter.holyLean = UndeadContext(true, 1.0e9f, t) ? 1.0f : 0.0f;
+        const float hs = ScoreGem(sun, hunter, false).score, hf = ScoreGem(fire, hunter, false).score;
+        std::printf("  undead context (fire favorite): sun %.3f fire %.3f\n", static_cast<double>(hs), static_cast<double>(hf));
+        Check(hs > hf && GemSwapWins(hs, 10.0f, hf, 10.0f, false, t), "undead context: Sun beats (and swaps out) his favorite fire");
+        GemOwner leftCrypt = fireMage; leftCrypt.holyLean = UndeadContext(false, t.holyAfterUndeadS + 1.0f, t) ? 1.0f : 0.0f;
+        Check(ScoreGem(sun, leftCrypt, false).score < mf && GemSwapWins(mf, 10.0f, ScoreGem(sun, leftCrypt, false).score, 10.0f, false, t),
+              "after the undead context ends his favorite fire wins back (and swaps the Sun out)");
+        // F8: the holy lean clears the favorite at the level extremes (Sun L1 vs favorite fire L5).
+        const auto sun1 = gem("sundamage", "Sun", GemTheme::Holy, GemClass::Linear, 0, false, 1);
+        const auto fire5 = gem("firedamage", "Fire", GemTheme::Fire, GemClass::Linear, 1, false, 5);
+        Check(GemSwapWins(ScoreGem(sun1, hunter, false).score, 10.0f, ScoreGem(fire5, hunter, false).score, 10.0f, false, t),
+              "undead context: Sun L1 still swaps out a favorite fire L5");
+
+        // Swap margin: a SMALL input wobble (one sub-order step, one perk rank) does not swap a gem out and back. It does not cover a change
+        // of ROW (review F7, backlog): a genuine armor-skill gem whose armor direction flips is swapped out (checked below as the known gap).
+        const auto stamRate = gem("fortifystaminarate", "Fortify Stamina Rate", GemTheme::Martial, GemClass::Linear, 0, true);
+        const float inc = ScoreGem(stamRate, sven, false).score, cand = ScoreGem(stamina, sven, false).score;   // one sub-order step apart
+        Check(cand > inc && !GemSwapWins(cand, 30.0f, inc, 20.0f, false, t), "swap margin holds: one sub-order step does not evict a socketed gem");
+        GemOwner rankDrop = sven; rankDrop.skillRanks[1] = 2;   // a one-tick perk-rank wobble on his used skill
+        // The socketed Two Handed drops one rank for a tick; a loose gem of another family that scored level with it before must not evict it.
+        Check(!GemSwapWins(ScoreGem(twoHanded, sven, false).score, 10.0f, ScoreGem(twoHanded, rankDrop, false).score, 10.0f, false, t),
+              "swap margin holds against a one-perk-rank wobble");
+        Check(ScoreGem(vanillaHeavy, sven, false).score - ScoreGem(vanillaHeavy, svenLight, false).score > t.swapMargin,
+              "KNOWN GAP (backlog F7): a genuine armor-skill gem's direction flip is a row change the margin does not cover");
+        const auto two4 = gem("fortifytwohanded", "Fortify Two Handed", GemTheme::Martial, GemClass::Skill, 0, true, 4);
+        Check(GemSwapWins(ScoreGem(two4, sven, false).score, 20.0f, r2h, 15.0f, true, t), "the same family still upgrades on level with no margin");
+        Check(!GemSwapWins(r2h, 15.0f, r2h, 15.0f, true, t), "an identical gem never swaps");
+        Check(t.favoriteW > t.swapMargin &&
+              t.weaponLinear + t.holyLeanW + 1.0f * t.levelStep > t.weaponElemental + t.favoriteW + 5.0f * t.levelStep + t.swapMargin,
+              "tuning invariants: the favorite clears the margin; the holy lean clears the favorite across the level span (L1 vs L5)");
+    }
 }
 
 // field 11-17f (Jesper, "spell stuttering"): the cast-delivery bounds are rows of the one tuning table. The bounds themselves live in the cast layer
@@ -4033,6 +4180,7 @@ int main() {
     BuffPotions();
     ConsumablesWorth();
     LootNeedScores();
+    GemWorthRows();
     SeatRowRules();
     FireOnceAndPartyGapRules();
     g_failed += MoveRows(MOVE_GOLDEN, false);

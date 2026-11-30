@@ -1,6 +1,7 @@
 #include "MEOBridge.h"
 #include "MEO_API.h"
 #include "MainThread.h"   // Build A: main-thread refresh of the carried-gem cache
+#include "iaus/GemWorth.h"   // the IAUS gem choice (fix/gem-picker)
 #include "logistics/InvSnapshot.h"   // INVARIANTS #84: inventory reads by value
 
 #include <algorithm>
@@ -367,7 +368,7 @@ namespace MFO::MEOBridge {
             }
         }
 
-        // LEGACY (MEO < v4 only; v4 uses RelevanceV4 below, F3). Class-preference bonus for a gem (effect-aware tier only). HEURISTIC on the
+        // LEGACY (MEO < v4 only; otherwise the IAUS gem choice below, iaus/GemWorth.h). Class-preference bonus for a gem (effect-aware tier only). HEURISTIC on the
         // gem's gid/name text: MEO's gem catalog is not shared with MFO, so this is a
         // soft ranking and MAGNITUDE is the tie-break. Bigger = more wanted. (Flagged
         // for tuning against MEO's real gid set -- see the build report.)
@@ -424,90 +425,40 @@ namespace MFO::MEOBridge {
             return false;   // conduit (see above) or an unknown support
         }
 
-        // ── F3 RELEVANCE (MEO ABI v4, marth 2026-10-12; REVIEW-BACKLOG MFO-B203 F3) ──
-        // With MEO v4 the gem's catalog classification (GemThemeOf) replaces the text
-        // heuristic above (GemBonus / IsElementalGid / LinkWorks, which now run ONLY on an
-        // older MEO). The heuristic missed frost, the weapon-skill fortifies, rated Fortify
-        // Magicka Rate above Fortify One-Handed for a warrior, put Fortify Health at 0 for a
-        // caster, and read "magickadamage" (a Drain weapon gem) and "unarmed" as magic.
-        //
-        // SCORE = relevance x 100 + sub-order x 10 + level (1..5). Relevance is the class
-        // preference; the sub-order ranks gems INSIDE one relevance tier (marth 2026-10-12, so
-        // inventory order never decides); the level is the cross-family value scale (raw
-        // magnitudes are not comparable across families: Weakness 10..50 vs Fire 8.5..29.8);
-        // magnitude stays the last tie-break. A support gem scores 0 of its own and earns one
-        // relevance step (kLinkV4) only through a working Focus/Echo link (F2). An INACTIVE gem
-        // (its effect record did not resolve) scores kInertRel.
-        //
-        // Relevance by MEO's gem class:
-        //   Skill   4 (1 for Alchemy / Smithing / Enchanting / Speech / Pickpocket / Lockpicking,
-        //           marth Q2) when the skill it fortifies is on the follower's PERK DIRECTION (GemRoles:
-        //           the equip side's weapon class / off-hand / armor class, every other skill by
-        //           its owned perk ranks, a caster's invested + cast schools; the worn gear only
-        //           where an equip-side group has no direction), else 0. The theme is NOT used
-        //           (marth: "light armor could be on anyone depending on meo config. But thats perk
-        //           weighted"). Sub-order = owned perk ranks in that skill (capped at 9). KNOWN
-        //           LIMIT: GemTheme carries no skill id, so WHICH skill is read from the gem's
-        //           gid/name through kGemSkillWords (gated to kGemClass_Skill).
-        //   Linear  weapon domain (on-hit damage / weakness, any theme) 3. Armor domain: own theme
-        //           (Arcane for a caster, Martial otherwise) 3, a caster's Martial 2, a non-caster's
-        //           Arcane 0, other 1; sub-order Health > Stamina > Stamina Rate > Heal Rate > Carry
-        //           and Magicka > Magicka Rate (marth 2026-10-12, catalog gids). FIRST HEALTH: while
-        //           the follower has no OTHER Fortify Health gem socketed, Fortify Health is 5, above
-        //           a used skill (marth: "if at least one health gem skill wins").
-        //   Absorb 3, Resist 2, Stagger 2, Control 1; Binary, SoulTrap, Other, unknown 0.
-        constexpr int kInertRel = -10;
-        constexpr int kLinkV4   = 100;   // one relevance step, the v4 scale's "+1"
+        // ── IAUS GEM CHOICE (MEO ABI v4; fix/gem-picker 2026-11-30, replaces the F3 RelevanceV4 / ScoreV4 tiers) ──
+        // marth 2026-11-30: "Any decision making like gems or equipment ... can be made via iaus even with sentient AI off". The value of
+        // a gem is iaus/GemWorth.h ScoreGem: a class row picked by MEO's catalog class / theme / domain / element bits and the follower's
+        // perk direction (the F3 rules: perk direction marth 10-12, the low-tier skills Q2, first Health ruling 3, own theme), plus the
+        // sub-order, the level and the gambit leans (GemReconcilePrefs). The swap-up verdict is GemSwapWins (GemTuning::swapMargin).
+        // Gated on MEO v4 ONLY (review F3, coordinator 11-30): ScoreGem is pure and needs no IAUS runtime, so neither bIausAvailable nor
+        // the per-follower Sentient AI bit gates it. Below MEO v4 the GemBonus heuristic above runs (its integer value, the old strict
+        // swap-up). Conduit stays refused in `fits` on every road.
+        // To retune: GemTuning (iaus/GemWorth.h). To add a gem kind: a GemTuning row + its branch in GemClassRow.
+        static_assert(Iaus::GemTheme::Fire == MEO_API::kTheme_Fire && Iaus::GemTheme::Frost == MEO_API::kTheme_Frost &&
+                      Iaus::GemTheme::Shock == MEO_API::kTheme_Shock && Iaus::GemTheme::Arcane == MEO_API::kTheme_Arcane &&
+                      Iaus::GemTheme::Drain == MEO_API::kTheme_Drain && Iaus::GemTheme::Martial == MEO_API::kTheme_Martial &&
+                      Iaus::GemTheme::Roguish == MEO_API::kTheme_Roguish && Iaus::GemTheme::Holy == MEO_API::kTheme_Holy &&
+                      Iaus::GemTheme::Utility == MEO_API::kTheme_Utility, "GemWorth.h themes out of step with MEO_API");
+        static_assert(Iaus::GemClass::Skill == MEO_API::kGemClass_Skill && Iaus::GemClass::Linear == MEO_API::kGemClass_Linear &&
+                      Iaus::GemClass::Resist == MEO_API::kGemClass_Resist && Iaus::GemClass::Binary == MEO_API::kGemClass_Binary &&
+                      Iaus::GemClass::Absorb == MEO_API::kGemClass_Absorb && Iaus::GemClass::Control == MEO_API::kGemClass_Control &&
+                      Iaus::GemClass::Stagger == MEO_API::kGemClass_Stagger && Iaus::GemClass::SoulTrap == MEO_API::kGemClass_SoulTrap &&
+                      Iaus::GemClass::Support == MEO_API::kGemClass_Support && Iaus::GemClass::Other == MEO_API::kGemClass_Other,
+                      "GemWorth.h classes out of step with MEO_API");
+        static_assert(MEO_API::kElement_Fire == 1u && MEO_API::kElement_Frost == 2u && MEO_API::kElement_Shock == 4u,
+                      "GemWorth.h lean index = element bit");
+        static_assert(Iaus::kGemSkillBitUnarmed == kGemSkillUnarmed, "GemWorth.h Unarmed bit out of step with MEOBridge.h");
 
-        // The skill a Skill-class gem fortifies, matched case-insensitively on its gid OR name.
-        // bit = 1 << (RE::ActorValue - kOneHanded) (GemReconcilePrefs), or kGemSkillUnarmed.
-        // lowTier (marth 2026-10-12 Q2): crafting / social / thief-utility skills, relevance 1.
-        struct GemSkillWords { std::uint32_t bit; const char* words[3]; bool lowTier; };
-        constexpr GemSkillWords kGemSkillWords[] = {
-            { 1u << 0,  { "onehanded", "one handed", "one-handed" }, false },
-            { 1u << 1,  { "twohanded", "two handed", "two-handed" }, false },
-            { 1u << 2,  { "archery", "marksman", nullptr },          false },
-            { 1u << 3,  { "block", nullptr, nullptr },               false },
-            { 1u << 4,  { "smithing", nullptr, nullptr },            true  },
-            { 1u << 5,  { "heavyarmor", "heavy armor", nullptr },    false },
-            { 1u << 6,  { "lightarmor", "light armor", nullptr },    false },
-            { 1u << 7,  { "pickpocket", nullptr, nullptr },          true  },
-            { 1u << 8,  { "lockpicking", nullptr, nullptr },         true  },
-            { 1u << 9,  { "sneak", nullptr, nullptr },               false },
-            { 1u << 10, { "alchemy", nullptr, nullptr },             true  },
-            { 1u << 11, { "speech", "persuasion", "articulation" },  true  },
-            { 1u << 12, { "alteration", nullptr, nullptr },          false },
-            { 1u << 13, { "conjuration", nullptr, nullptr },         false },
-            { 1u << 14, { "destruction", nullptr, nullptr },         false },
-            { 1u << 15, { "illusion", nullptr, nullptr },            false },
-            { 1u << 16, { "restoration", nullptr, nullptr },         false },
-            { 1u << 17, { "enchanting", nullptr, nullptr },          true  },
-            { kGemSkillUnarmed, { "unarmed", "pugilist", nullptr },  false },
-        };
-        // Index into kGemSkillWords of the skill this gem fortifies, or -1.
-        int GemSkillIndex(const char* a_gid, const char* a_name) {
-            for (int s = 0; s < static_cast<int>(std::size(kGemSkillWords)); ++s)
-                for (const char* w : kGemSkillWords[s].words)
-                    if (w && (ContainsCI(a_gid, w) || ContainsCI(a_name, w))) return s;
-            return -1;
-        }
-        // The catalog's Fortify Health family (ruling 3) and the Linear sub-order (ruling 1).
-        bool IsHealthGid(const char* a_gid) { return a_gid && std::strcmp(a_gid, "fortifyhealth") == 0; }
-        int LinearSubOrder(const char* a_gid) {
-            static constexpr struct { const char* gid; int sub; } kOrder[] = {
-                { "fortifyhealth", 4 }, { "fortifystamina", 3 }, { "fortifystaminarate", 2 },
-                { "fortifyhealrate", 1 }, { "fortifycarry", 0 },
-                { "fortifymagicka", 1 }, { "fortifymagickarate", 0 } };
-            if (!a_gid) return 0;
-            for (const auto& o : kOrder) if (std::strcmp(a_gid, o.gid) == 0) return o.sub;
-            return 0;
+        // The catalog's Fortify Health family (ruling 3), the one reader (GemWorth.h).
+        bool IsHealthGid(const char* a_gid) { return Iaus::IsHealthGemGid(a_gid); }
+
+        // The facts of one gem: MEO v4's catalog answer (GemThemeOf) + the gid / live-name reads of GemWorth.h. Unknown gid -> known=false.
+        Iaus::GemFacts GemFactsOf(const char* a_gid, const char* a_name, std::uint8_t a_level, bool a_isArmor, bool a_isSupport) {
+            MEO_API::GemTheme t{};
+            const bool known = GemThemeOf(a_gid, t);
+            return Iaus::MakeGemFacts(a_gid, a_name, a_level, a_isArmor, a_isSupport, known, t.theme, t.gemClass, t.elements, t.active);
         }
 
-        struct GemRoles {
-            bool          caster = false;
-            std::uint32_t skills = 0;          // skill bits on the direction (incl. the worn fallback)
-            std::uint8_t  skillRanks[18]{};    // owned perk ranks per skill (the weight)
-        };
         // Followers whose perk-direction fallback (worn gear) was already logged. MAIN THREAD ONLY,
         // like g_stuck (the pass runs there; VR runs it inline on the worker). Cleared on revert.
         std::unordered_set<RE::FormID> g_gemDirFallbackLogged;
@@ -518,11 +469,14 @@ namespace MFO::MEOBridge {
         // armor class), and that fallback is logged once per follower. Empty hands are NO signal
         // (review SEV-4: the unequip -> equip window); Unarmed comes only from the perk direction.
         // MAIN THREAD (the pass): GetEquippedObject / GetWornArmor.
-        GemRoles BuildGemRoles(RE::Actor* a_actor, const GemReconcilePrefs& a_p) {
-            GemRoles r;
+        // The gambit reads (favorite element, holy lean) ride along unchanged (worker answers, GemReconcilePrefsFor).
+        Iaus::GemOwner BuildGemOwner(RE::Actor* a_actor, const GemReconcilePrefs& a_p) {
+            Iaus::GemOwner r;
             r.caster = a_p.caster;
             r.skills = a_p.skills;
-            std::copy(std::begin(a_p.skillRanks), std::end(a_p.skillRanks), std::begin(r.skillRanks));
+            std::copy(std::begin(a_p.skillRanks), std::end(a_p.skillRanks), r.skillRanks.begin());
+            r.favoriteElement = a_p.favoriteElement;
+            r.holyLean        = a_p.undeadContext ? 1.0f : 0.0f;
             static constexpr std::uint32_t k1H = 1u << 0, k2H = 1u << 1, kArch = 1u << 2, kBlock = 1u << 3,
                                     kHeavy = 1u << 5, kLight = 1u << 6;
             std::uint32_t missing = 0;
@@ -560,43 +514,6 @@ namespace MFO::MEOBridge {
             return r;
         }
 
-        // a_firstHealth: the follower has no OTHER Fortify Health gem socketed (ruling 3).
-        // a_sub receives the sub-order inside the returned tier.
-        int RelevanceV4(const MEO_API::GemTheme& a_t, const char* a_gid, const char* a_name, const GemRoles& a_r,
-                        bool a_firstHealth, int& a_sub) {
-            a_sub = 0;
-            if (a_t.isSupport) return 0;
-            if (!a_t.active)   return kInertRel;
-            const std::uint8_t ownTheme = a_r.caster ? MEO_API::kTheme_Arcane : MEO_API::kTheme_Martial;
-            switch (a_t.gemClass) {
-            case MEO_API::kGemClass_Skill: {
-                const int s = GemSkillIndex(a_gid, a_name);
-                if (s < 0 || !(a_r.skills & kGemSkillWords[s].bit)) return 0;
-                if (s < 18) a_sub = std::min<int>(a_r.skillRanks[s], 9);
-                // marth 2026-10-12 Q2: crafting / social / thief-utility skills stay perk-weighted
-                // but sit one tier BELOW combat, armor and Sneak (5 Alchemy ranks never beat
-                // One-Handed or a second Health gem).
-                return kGemSkillWords[s].lowTier ? 1 : 4;
-            }
-            case MEO_API::kGemClass_Linear:
-                if (!a_t.isArmor)              return 3;
-                a_sub = LinearSubOrder(a_gid);
-                // marth 2026-10-12 Q4 confirmed: the first Health gem outranks a caster's Magicka too.
-                if (a_firstHealth && IsHealthGid(a_gid)) return 5;
-                if (a_t.theme == ownTheme)     return 3;
-                if (a_r.caster && a_t.theme == MEO_API::kTheme_Martial) return 2;
-                if (!a_r.caster && a_t.theme == MEO_API::kTheme_Arcane) return 0;
-                return 1;
-            case MEO_API::kGemClass_Absorb:  return 3;
-            case MEO_API::kGemClass_Resist:  return 2;
-            case MEO_API::kGemClass_Stagger: return 2;
-            case MEO_API::kGemClass_Control: return 1;
-            default:                         return 0;   // Binary, SoulTrap, Other, any value this build does not know
-            }
-        }
-        int ScoreV4(int a_rel, int a_sub, std::uint8_t a_level) {
-            return a_rel * 100 + std::clamp(a_sub, 0, 9) * 10 + std::clamp<int>(a_level, 1, 5);
-        }
         // LinkWorks from MEO's own classification (MEO RebuildInstanceEnchant: Focus lifts a
         // linked elemental gem, Echo on a weapon an elemental gem and on armor any linked gem).
         // A Conduit is never a working link for MFO (marth 2026-10-12: "They won't use conduit").
@@ -746,12 +663,17 @@ namespace MFO::MEOBridge {
 
             // F3: MEO v4's gem classification, or the gid heuristic on an older MEO (said once).
             const bool themed = GemThemeSupported();
+            // IAUS GEM CHOICE: MEO v4 alone (pure scorer; not bIausAvailable, not the Sentient AI bit: review F3). Logged on every change.
+            const bool iausGems = themed;
             {
-                static bool s_modeLogged = false;   // main thread (VR: the worker's inline pass), like g_stuck
-                if (!s_modeLogged) {
-                    s_modeLogged = true;
-                    if (themed)
-                        spdlog::info("[meo] gem choice uses MEO's gem theme (ABI {}): class relevance on the perk direction", g_meo->Version());
+                static int s_modeLogged = -1;   // main thread (VR: the worker's inline pass), like g_stuck
+                const int mode = iausGems ? 2 : 0;
+                if (s_modeLogged != mode) {
+                    s_modeLogged = mode;
+                    if (mode == 2)
+                        spdlog::info("[meo] gem choice: IAUS (iaus/GemWorth.h) on MEO's gem theme (ABI {}): class rows on the perk direction, "
+                                     "favorite element, undead-context holy lean, swap margin {:.2f}", g_meo->Version(),
+                                     Iaus::DefaultGemTuning().swapMargin);
                     else
                         spdlog::info("[meo] gem theme API absent (MEO ABI {}, needs 4) -- gem choice FALLS BACK to the gid heuristic (tier 2)",
                                      g_meo->Version());
@@ -765,8 +687,9 @@ namespace MFO::MEOBridge {
                 lconduit[i] = loose[i].isSupport &&
                               (lknown[i] ? lth[i].supportType == MEO_API::kSupport_Conduit : ContainsCI(loose[i].gid, "conduit"));
             }
-            const bool v4Choice = themed && a_effectAware;
-            const GemRoles roles = v4Choice ? BuildGemRoles(a_actor, a_prefs) : GemRoles{};
+            const bool v4Choice = iausGems && a_effectAware;
+            const Iaus::GemOwner owner = v4Choice ? BuildGemOwner(a_actor, a_prefs) : Iaus::GemOwner{};
+            const Iaus::GemTuning& gemT = Iaus::DefaultGemTuning();
             // FIRST HEALTH (marth 2026-10-12, ruling 3): Fortify Health gems socketed on his worn gear,
             // counted at the start of the pass (GetActorGems: MAIN THREAD, v1) and kept current as
             // this pass issues sockets / swap-outs of one.
@@ -777,19 +700,25 @@ namespace MFO::MEOBridge {
                 const std::uint32_t nWorn = std::min(g_meo->GetActorGems(a_actor, worn, kMaxWorn), kMaxWorn);
                 for (std::uint32_t w = 0; w < nWorn; ++w) if (IsHealthGid(worn[w].gid)) ++healthSocketed;
             }
-            // The gem-choice value of loose gem i (it only ever fits its own domain): GemBonus on an
-            // older MEO, the v4 score otherwise. a_healthOthers = Fortify Health gems that stay
-            // socketed if this one goes in (the swap-up excludes its evictee). Its link bonus (F2)
+            // The gem-choice value of loose gem i (it only ever fits its own domain): GemBonus (the
+            // heuristic), or the IAUS score (Iaus::ScoreGem). a_healthOthers = Fortify Health gems that
+            // stay socketed if this one goes in (the swap-up excludes its evictee). Its link bonus (F2)
             // is added by the caller (linkValue).
-            auto looseValue = [&](std::uint32_t i, int a_healthOthers) -> int {
-                if (!themed) return GemBonus(loose[i].gid, loose[i].name, loose[i].isArmor, loose[i].isSupport, a_prefs);
-                if (loose[i].isSupport) return 0;
-                int sub = 0;
-                if (!lknown[i]) return ScoreV4(0, 0, loose[i].level);
-                const int rel = RelevanceV4(lth[i], loose[i].gid, loose[i].name, roles, a_healthOthers <= 0, sub);
-                return ScoreV4(rel, sub, loose[i].level);
+            auto looseValue = [&](std::uint32_t i, int a_healthOthers) -> float {
+                if (!iausGems) return static_cast<float>(GemBonus(loose[i].gid, loose[i].name, loose[i].isArmor, loose[i].isSupport, a_prefs));
+                const auto f = Iaus::MakeGemFacts(loose[i].gid, loose[i].name, loose[i].level, loose[i].isArmor, loose[i].isSupport,
+                                                  lknown[i], lth[i].theme, lth[i].gemClass, lth[i].elements, lth[i].active);
+                return Iaus::ScoreGem(f, owner, a_healthOthers <= 0, gemT).score;
             };
-            const int linkValue = themed ? kLinkV4 : 1;
+            const float linkValue = iausGems ? gemT.linkStep : 1.0f;
+            // The socket line's " [row score]" (IAUS only): which GemTuning row decided, for the field check.
+            auto whyLoose = [&](std::uint32_t i, int a_healthOthers) -> std::string {
+                if (!iausGems || !a_effectAware) return {};
+                const auto f = Iaus::MakeGemFacts(loose[i].gid, loose[i].name, loose[i].level, loose[i].isArmor, loose[i].isSupport,
+                                                  lknown[i], lth[i].theme, lth[i].gemClass, lth[i].elements, lth[i].active);
+                const auto w = Iaus::ScoreGem(f, owner, a_healthOthers <= 0, gemT);
+                return std::format(" [{} {:.2f}]", w.rowName, static_cast<double>(w.score));
+            };
             auto linkWorks = [&](const char* a_sup, const char* a_norm, bool a_itemIsArmor) {
                 return themed ? LinkWorksV4(a_sup, a_norm, a_itemIsArmor) : LinkWorks(a_sup, a_norm, a_itemIsArmor);
             };
@@ -1028,14 +957,14 @@ namespace MFO::MEOBridge {
                     } else {
                         // tier 2 effect-aware: best by (class value, base magnitude); the v4
                         // value already carries the level (F3).
-                        int bestB = std::numeric_limits<int>::min(); float bestM = -1.0f;
+                        float bestB = std::numeric_limits<float>::lowest(); float bestM = -1.0f;
                         for (std::uint32_t i = 0; i < nLoose; ++i) {
                             if (avail[i] == 0 || excluded.contains(i) || !fits(i, rec.fitNow)) continue;
                             // F2: a support is worth one step only when it would LINK with the item's one normal gem
                             // (normalGids: socketed + issued this pass) and that link works.
-                            const int bo = looseValue(i, healthSocketed) +
+                            const float bo = looseValue(i, healthSocketed) +
                                            (loose[i].isSupport && normalGids.size() == 1 && !rec.fitNow.hasSupport &&
-                                            linkWorks(loose[i].gid, normalGids[0], item.isArmor) ? linkValue : 0);
+                                            linkWorks(loose[i].gid, normalGids[0], item.isArmor) ? linkValue : 0.0f);
                             if (bo > bestB || (bo == bestB && loose[i].magnitude > bestM)) {
                                 bestB = bo; bestM = loose[i].magnitude; pick = static_cast<int>(i);
                             }
@@ -1062,6 +991,7 @@ namespace MFO::MEOBridge {
                     }
                     if (pick < 0) break;   // nothing left for this item -> next item
 
+                    const std::string why = whyLoose(static_cast<std::uint32_t>(pick), healthSocketed);
                     const bool queued = g_meo->SocketGem(a_actor, item.base, item.uid, static_cast<std::uint8_t>(slot),
                                                          loose[pick].gemBase, loose[pick].gemUid);
                     if (queued) {
@@ -1073,8 +1003,8 @@ namespace MFO::MEOBridge {
                         if (!loose[pick].isSupport) normalGids.push_back(loose[pick].gid);
                         if (loose[pick].isSupport) rec.fitNow.hasSupport = true;   // one support per item (MEO :9272); never a Conduit (fits)
                         if (IsHealthGid(loose[pick].gid)) ++healthSocketed;       // ruling 3: it is no longer the first
-                        spdlog::info("[meo] reconcile socket '{}' -> {:08X}/{} slot {} on {:08X} (queued{})",
-                                     loose[pick].name, item.base, item.uid, slot, a_actor->GetFormID(),
+                        spdlog::info("[meo] reconcile socket '{}'{} -> {:08X}/{} slot {} on {:08X} (queued{})",
+                                     loose[pick].name, why, item.base, item.uid, slot, a_actor->GetFormID(),
                                      passOf(key) > 1 ? std::format(", pass {}", passOf(key)) : std::string{});
                     } else {
                         spdlog::warn("[meo] reconcile socket '{}' -> {:08X}/{} slot {} on {:08X} REFUSED by MEO (SocketGem returned false) -- see MEO.log",
@@ -1121,23 +1051,19 @@ namespace MFO::MEOBridge {
                     // The gem-choice value of socketed gem i (GemBonus below v4); same formula as the
                     // loose value, with the Fortify Health count excluding itself (ruling 3). Only ever
                     // called for an in-domain normal gem or a non-Conduit support (protectedGem).
-                    auto detValue = [&](std::uint32_t i) -> int {
-                        if (!themed) return GemBonus(det[i].gid, det[i].name, det[i].isArmor, det[i].isSupport, a_prefs);
-                        if (det[i].isSupport) return 0;
-                        MEO_API::GemTheme t{};
-                        if (!GemThemeOf(det[i].gid, t)) return ScoreV4(0, 0, det[i].level);
-                        int sub = 0;
+                    auto detValue = [&](std::uint32_t i) -> float {
+                        if (!iausGems) return static_cast<float>(GemBonus(det[i].gid, det[i].name, det[i].isArmor, det[i].isSupport, a_prefs));
                         const int healthOthers = healthSocketed - (IsHealthGid(det[i].gid) ? 1 : 0);
-                        const int rel = RelevanceV4(t, det[i].gid, det[i].name, roles, healthOthers <= 0, sub);
-                        return ScoreV4(rel, sub, det[i].level);
+                        return Iaus::ScoreGem(GemFactsOf(det[i].gid, det[i].name, det[i].level, det[i].isArmor, det[i].isSupport),
+                                              owner, healthOthers <= 0, gemT).score;
                     };
                     bool          haveWeak = false;
                     std::uint32_t weakIdx = 0;
-                    int   weakB = std::numeric_limits<int>::max();
+                    float weakB = std::numeric_limits<float>::max();
                     float weakM = std::numeric_limits<float>::max();
                     for (std::uint32_t i = 0; i < nDet; ++i) {
                         if (protectedGem(i)) continue;   // protected (see above)
-                        const int bo = detValue(i);
+                        const float bo = detValue(i);
                         // F9: like with like, the socketed gem's BASE magnitude against the
                         // loose gem's base magnitude (effectiveMagnitude carries a Focus boost).
                         if (bo < weakB || (bo == weakB && det[i].baseMagnitude < weakM)) {
@@ -1156,7 +1082,7 @@ namespace MFO::MEOBridge {
                     // Ruling 3 for the candidate: the Fortify Health gems that stay if weakIdx goes.
                     const int healthOthers = healthSocketed - (IsHealthGid(det[weakIdx].gid) ? 1 : 0);
                     int   loot = -1;
-                    int   lootB = std::numeric_limits<int>::min();
+                    float lootB = std::numeric_limits<float>::lowest();
                     float lootM = -1.0f;
                     for (std::uint32_t i = 0; i < nLoose; ++i) {
                         if (avail[i] == 0 || !fits(i, sansEvictee)) continue;
@@ -1167,14 +1093,22 @@ namespace MFO::MEOBridge {
                         // Replacing the partner of a WORKING Focus/Echo must keep that link working.
                         if (linkWorksNow && weakIdx == normIdx && !linkWorks(det[supIdx].gid, loose[i].gid, item.isArmor)) continue;
                         // A loose support is worth one step only if it would link with the gem that stays.
-                        const int bo = looseValue(i, healthOthers) +
-                                       (loose[i].isSupport && stayGid && !stayIsSupport &&
-                                        linkWorks(loose[i].gid, stayGid, item.isArmor) ? linkValue : 0);
+                        const float bo = looseValue(i, healthOthers) +
+                                         (loose[i].isSupport && stayGid && !stayIsSupport &&
+                                          linkWorks(loose[i].gid, stayGid, item.isArmor) ? linkValue : 0.0f);
+                        // Does it replace the weakest? IAUS: Iaus::GemSwapWins (another family must clear
+                        // GemTuning::swapMargin, the same gid upgrades on score then magnitude: no ping-pong on a
+                        // small wobble). Heuristic: the old strict rule. The best WINNER is taken (for the strict
+                        // rule that is the old "best, then test" exactly).
+                        const bool wins = iausGems
+                            ? Iaus::GemSwapWins(bo, loose[i].magnitude, weakB, weakM, std::strcmp(loose[i].gid, det[weakIdx].gid) == 0, gemT)
+                            : (bo > weakB || (bo == weakB && loose[i].magnitude > weakM));
+                        if (!wins) continue;
                         if (bo > lootB || (bo == lootB && loose[i].magnitude > lootM)) {
                             lootB = bo; lootM = loose[i].magnitude; loot = static_cast<int>(i);
                         }
                     }
-                    if (loot >= 0 && (lootB > weakB || (lootB == weakB && lootM > weakM))) {
+                    if (loot >= 0) {
                         // Same stall gate as the socket (op 1; GemDetail carries no gem
                         // base, so 0): an accepted-then-failed unsocket would otherwise
                         // re-issue every pass with a "(queued)" line -- the 192x class.
@@ -1190,8 +1124,9 @@ namespace MFO::MEOBridge {
                             --avail[static_cast<std::uint32_t>(loot)];
                             if (IsHealthGid(det[weakIdx].gid)) --healthSocketed;   // ruling 3: one fewer stays
                             if (IsHealthGid(loose[loot].gid))  ++healthSocketed;   // ... and the reserved one counts now
-                            spdlog::info("[meo] reconcile swap-out '{}' (slot {}) on {:08X} -- '{}' will re-fill (queued{})",
-                                         det[weakIdx].name, det[weakIdx].slot, a_actor->GetFormID(), loose[loot].name,
+                            spdlog::info("[meo] reconcile swap-out '{}' ({:.2f}, slot {}) on {:08X} -- '{}' ({:.2f}) will re-fill (queued{})",
+                                         det[weakIdx].name, static_cast<double>(weakB), det[weakIdx].slot, a_actor->GetFormID(), loose[loot].name,
+                                         static_cast<double>(lootB),
                                          passOf(ukey) > 1 ? std::format(", pass {}", passOf(ukey)) : std::string{});
                         } else
                             spdlog::warn("[meo] reconcile swap-out '{}' (slot {}) on {:08X} REFUSED by MEO (UnsocketGem returned false) -- see MEO.log",

@@ -180,6 +180,10 @@ namespace MFO::Followers {
     // fight, so a follower who fought the whole battle reads IsInCombat()==false
     // at the only moment we get to ask (#51).
     float SecondsSinceCombat(RE::FormID a_actorID);
+    // Seconds since the follower was last SEEN fighting an unholy foe (his combat target read Logistics::IsUnholy on the sweep), or a
+    // huge value if never this session. Same domain as SecondsSinceCombat (the sweep's worker). Session-only, never saved. Read by the
+    // IAUS gem choice's undead context (logistics/Gear.cpp GemReconcilePrefsFor, iaus/GemWorth.h UndeadContext).
+    float SecondsSinceUndeadFight(RE::FormID a_actorID);
 
     // ── General follower-mutation API (v1.1 add-on-architecture SEED) ────────
     //

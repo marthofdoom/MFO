@@ -153,6 +153,12 @@ namespace MFO::MEOBridge {
         std::uint32_t skills = 0;       // skill bits on the follower's direction (see above)
         std::uint8_t  known  = 0;       // GemDirGroup bits that HAVE a direction
         std::uint8_t  skillRanks[18]{}; // owned perk ranks per skill (StyleVotes::skillRanks, clamped): the weight
+        // GAMBIT READS (fix/gem-picker, marth 11-30), worker-filled like the rest; internal, by value into the posted pass, never
+        // saved and not MEO_API. favoriteElement: his ONE favorite damage element (Iaus::kGemElement*, -1 none) from his enabled gambit
+        // rows (Iaus::FavoriteElementOf: his main cast line); undeadContext: he stands in an undead lair or fought undead within
+        // GemTuning::holyAfterUndeadS (Iaus::UndeadContext, marth 11-30), the only time the holy lean applies.
+        std::int8_t   favoriteElement = -1;
+        bool          undeadContext = false;
     };
 
     // ── GEM THEME (MEO ABI v4, F3 relevance round) ──────────────────────────
