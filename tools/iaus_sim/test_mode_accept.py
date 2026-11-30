@@ -9,7 +9,7 @@ import mode_accept as M
 M.BOOT = 200
 
 
-def run_text(scens, set_='gen', family='heldout', caps='strict', refuse=0, against='-', lucks=8, gen=None, loss=0.0, cls='archer', drawn=0, only=None, win='0.50', luck0=0, done=True, row_against='-', kite=None, seed=3, role='win', allies=1, bin_='b1'):
+def run_text(scens, set_='gen', family='heldout', caps='strict', refuse=0, against='-', lucks=8, gen=None, loss=0.0, cls='archer', drawn=0, only=None, win='0.50', luck0=0, done=True, row_against='-', kite=None, seed=3, role='win', allies=1, bin_='b1', score=0.70):
     """scens: a list over scenarios of {mode: need per fight} (the planted truth). One decision a planted mode: it owns it by the need on both halves, plus noise. A tie besides."""
     r = random.Random(5); o = ['ACCEPTRUN gen=%s family=%s seed=%d set=%s caps=%s against=%s places=0 bin=%s tune=t1 world=builtin luck=0:%d refuse=%d k=16 drawn=%d' % (gen or M.gen_version(), family, seed, set_, caps, against, bin_, lucks, refuse, drawn)]
     for k, need in enumerate(scens):
@@ -17,7 +17,7 @@ def run_text(scens, set_='gen', family='heldout', caps='strict', refuse=0, again
         for f in range(luck0, luck0 + lucks):
             uO = 50 + 0.1 * r.random() - (loss if not callable(loss) else loss(k, need)); w = win(k) if callable(win) else win
             ra = row_against(k) if callable(row_against) else row_against
-            o.append('ACCEPTFIGHT %d %s %d row=x against=%s target=0.50 win=%s n=24 ok=1 way=1 uI=49.0000 uO=%.4f winI=%d winO=1 durI=1 durO=1 role=%s allies=%d' % (k, cls, f, ra, w, uO, f % 2, role(k) if callable(role) else role, allies))
+            o.append('ACCEPTFIGHT %d %s %d row=x against=%s target=0.50 win=%s n=24 ok=1 way=1 uI=49.0000 uO=%.4f winI=%d winO=1 durI=1 durO=1 role=%s allies=%d downsI=0 downsO=0 scoreI=0.6000 scoreO=%.4f' % (k, cls, f, ra, w, uO, f % 2, role(k) if callable(role) else role, allies, score))
             for m, v in need.items():
                 x = v + 0.02 * r.random(); others = [z for z in ('free', 'stand') + (('kite',) if 'kite' in caps else ()) if z != m]
                 o.append('ACCEPTDEC %d %s %d t=1.00 pass=0 spots=3 own=%s %s' % (k, cls, f, m, ' '.join('%s=%.4f/0.0500/%.4f' % (z, x, x) for z in others)))
@@ -46,7 +46,7 @@ GOOD = mix(30, 25, 5, 10)
 def scen_state(needs_per_luck):   # one scenario, planted fights -> (state, needed)
     o = ['ACCEPTRUN gen=%s family=heldout seed=3 set=gen caps=strict against=- places=0 bin=b1 tune=t1 world=builtin luck=0:8 refuse=0 k=16 drawn=0' % M.gen_version()]
     for f, decs in enumerate(needs_per_luck):
-        o.append('ACCEPTFIGHT 0 archer %d row=x against=- win=0.5 ok=1 way=1 uI=1 uO=1 winI=1 winO=1 role=win allies=1' % f)
+        o.append('ACCEPTFIGHT 0 archer %d row=x against=- win=0.5 ok=1 way=1 uI=1 uO=1 winI=1 winO=1 role=win allies=1 scoreI=1 scoreO=1' % f)
         for own, a, se, b in decs: o.append('ACCEPTDEC 0 archer %d t=1 pass=0 spots=1 own=%s %s=%.4f/%.4f/%.4f' % (f, own, 'stand' if own == 'free' else 'free', a, se, b))
     runs, _ = M.parse([write('\n'.join(o) + '\nACCEPTDONE x=1\n')]); s = M.scenarios(runs[('gen', 0)], 'archer')[0]; return s.state, s.needed
 
@@ -118,6 +118,10 @@ def rows():
     add('a protector is said to be judged on the party', any('A PROTECTOR' in x for x in judge(*full(GOOD, cls='healer', role='protect'))[1]) and not any('A PROTECTOR' in x for x in judge(*full(GOOD))[1]))
     add('a class judged as two roles is refused', judge(run_text(GOOD, cls='knight', role=lambda q: 'protect' if q % 2 else 'win'))[0] == 9)
     rc, o = judge(run_text(GOOD).replace(' role=win allies=1', '')); add('a fight without a role is refused, and said so (a binary before g2.1)', rc == 9 and 'has no role' in o[0])
+    # THE WIN AND THE SCORE (marth 11-29: the team's win and the player alive first, his survival second, the allies third: ModeGen.h GenScore)
+    rc, o = judge(re.sub(r' scoreI=\S+ scoreO=\S+', '', run_text(GOOD))); add('a fight without a score is refused, and said so (a binary before g2.2)', rc == 9 and 'has no score' in o[0])
+    add('the score, oracle less IAUS, is said per class', any('score +0.100' in x for x in judge(*full(GOOD))[1]) and any('score -0.200' in x for x in judge(*full(GOOD, score=0.40))[1]))
+    add('a protector is judged on the same score as any class', any('score +0.100' in x for x in judge(*full(GOOD, cls='knight', role='protect'))[1]))
     add('two binaries in one judgement are refused', judge(run_text(GOOD), run_text(GOOD, refuse=1, bin_='b2'))[0] == 9)
     add('a run that did not finish is refused', judge(run_text(GOOD, done=False))[0] == 9)
     add('a fight twice is refused', judge(run_text(GOOD), run_text(GOOD))[0] == 9)
@@ -137,7 +141,7 @@ MUT = [('margin', 'a <= DEC_MARGIN or', 'False or'), ('se', 'or a <= DEC_SE * se
        ('forty', 'len(res) >= MIN_RESOLVED; P', 'len(res) >= 30; P'), ('point share', 'min(wilson_low(sum(hits), len(hits)), boot', 'max(sum(hits) / len(hits), 0 * boot'), ('no cluster', 'for h, c in zip(hits, cluster): by[c].append(h)', 'for i, (h, c) in enumerate(zip(hits, cluster)): by[i].append(h)'), ('habit', '>= MAX_ONLY for m', '>= 2 for m'), ('base', 'b = inside >= BASE_SHARE * len(ids)', 'b = True'), ('few', 'P(False, \'luck\', \'%d scenarios have under %d lucks\' % (len(few), MIN_LUCK)); ok = False', 'pass'),
        ('caps', "+ (['kite'] if 'kite' in c else [])", "+ ['kite']"), ('never kite', "+ (['kite'] if 'kite' in c else [])", '+ []'), ('blade line', "if not (m == 'kite' and cls in MELEE)]", ']'), ('strikes', "and not (key in run.kite and strikes_ok(run.kite[key]))", 'and False'), ('strike gap', "and float(k['gap']) <= MELEE_KITE['gap']", ''), ('strike share', "float(k['dmgShare']) >= MELEE_KITE['dmgShare'] and", ''), ('strike end', "and float(k['longest']) <= MELEE_KITE['longest']", ''), ('strike dead', "and int(k['dead']) / ep <= MELEE_KITE['deadShare']", ''), ('strikes all', "if own == 'kite' and key[0] in MELEE and", "if own == 'kite' and"),
        ('loo sign', 'agree += mean(x) > 0.0', 'agree += 1'), ('loo flip', 'agree += mean(x) > 0.0', 'agree += mean(x) < 0.0'), ('loo strict', 'agree >= LOO_AGREE * tot\n', 'agree >= tot\n'), ('loo none', 'tot >= LOO_MIN and agree >=', 'agree >='), ('loo drop', 'return ok and b, one', 'return ok, one'),
-       ('one rows', 'p1 = len(rows) >=', 'p1 = True or len(rows) >='), ('one share', 'p2 = len(rr) >= MIN_AGAINST and all(', 'p2 = len(rr) >= MIN_AGAINST or all('), ('one upper', 'all(wilson_high(sum(m in sc[k].needed for k in rr), len(rr)) < MIN_SHARE', 'all(sum(m in sc[k].needed for k in rr) < MIN_SHARE * len(rr)'), ('one loss', 'p3 = whole and up < SCEN_MARGIN', 'p3 = whole'), ('one part', 'whole = bool(ls) and all(', 'whole = bool(ls) and any('), ('solo', "if f['role'] == 'protect' and int(f.get('allies', 0)) < 1", 'if False'), ('two roles', "if same.setdefault(('role', t[2]), f['role']) != f['role']", 'if False'), ('no role', "if 'role' not in f: raise", 'if False: raise'), ('ident', "'k', 'bin', 'tune', 'world'):", "'k'):"), ('wilson up', '+ z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n))) / (1 + z * z / n)\ndef boot', '- z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n))) / (1 + z * z / n)\ndef boot'),
+       ('one rows', 'p1 = len(rows) >=', 'p1 = True or len(rows) >='), ('one share', 'p2 = len(rr) >= MIN_AGAINST and all(', 'p2 = len(rr) >= MIN_AGAINST or all('), ('one upper', 'all(wilson_high(sum(m in sc[k].needed for k in rr), len(rr)) < MIN_SHARE', 'all(sum(m in sc[k].needed for k in rr) < MIN_SHARE * len(rr)'), ('one loss', 'p3 = whole and up < SCEN_MARGIN', 'p3 = whole'), ('one part', 'whole = bool(ls) and all(', 'whole = bool(ls) and any('), ('no score', "if 'scoreO' not in f: raise", "if False: raise"), ('score sign', "float(run.fight[k]['scoreO']) - float(run.fight[k]['scoreI'])", "float(run.fight[k]['scoreI']) - float(run.fight[k]['scoreO'])"), ('solo', "if f['role'] == 'protect' and int(f.get('allies', 0)) < 1", 'if False'), ('two roles', "if same.setdefault(('role', t[2]), f['role']) != f['role']", 'if False'), ('no role', "if 'role' not in f: raise", 'if False: raise'), ('ident', "'k', 'bin', 'tune', 'world'):", "'k'):"), ('wilson up', '+ z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n))) / (1 + z * z / n)\ndef boot', '- z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n))) / (1 + z * z / n)\ndef boot'),
        ('family', "if same['family'] != 'heldout': out.append('VERDICT pilot", "if False: out.append('VERDICT pilot"), ('gen', "if same['gen'] != gen_version()", 'if False'), ('sets', "out.append('SET %s: not played' % st); ok = False", "out.append('SET %s: not played' % st)"), ('unfinished', "if not done: raise ValueError('%s: a run that did not finish' % p)\n    return", 'return'), ('twice', 'if key in cur.fight: raise', 'if False: raise'), ('seeds', "for k in ('seed', 'places', 'drawn'):", "for k in ('places', 'drawn'):")]
 
 

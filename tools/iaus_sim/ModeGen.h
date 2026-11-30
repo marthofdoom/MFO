@@ -19,7 +19,7 @@
 
 namespace Sim {
 
-    inline constexpr const char* kModeGenVersion = "g2.1";   // g2.1: a protector's win is the party's (GenWon), the header names the binary, the tuning and the world
+    inline constexpr const char* kModeGenVersion = "g2.2";   // g2.2 (marth 11-29): every class's win is the team's (GenWon: foes dead, player alive), own survival and ally downs are GenScore terms. g2.1: the header names the binary, the tuning and the world
     enum class Ax : std::uint8_t { Speed = 0, Speed2, Count, Kind, Mix, Reach, Level, Target, Terrain, Fixture, Dist, Open, Chain, ChainAt, Party, Corner, Player, Hurt, Style, Light, On, Row, RowPick, kCount };
     inline constexpr const char* kModeAxes[] = { "speed", "speed2", "count", "kind", "mix", "reach", "level", "target", "terrain", "fixture", "dist", "open", "chain", "chainAt", "party", "corner", "player", "hurt", "style", "light", "on", "row", "rowPick" };
     static_assert(std::size(kModeAxes) == static_cast<std::size_t>(Ax::kCount));
@@ -92,9 +92,16 @@ namespace Sim {
     [[nodiscard]] inline bool GenProtects(const SimClass& c) { return c.shortLeash || c.nearPlayer; }
     // Who he has to protect: the player (always a body of the fight, never taken out by a draw) and every other follower of the party.
     [[nodiscard]] inline int GenAllies(const Fight& F) { int n = 0; for (const Body& x : F.b) n += x.Party() && x.role != Role::Summon && x.ctl != 0 && (x.role == Role::Player || x.ctl > 0); return n; }
-    // A WIN. Anyone: the foes are dead (Utility pays the rest). A protector: the party's win, the foes dead with the player alive and no other follower down.
-    // A fight he leaves is no win for anyone: the fight goes on without him and ends only won, lost (the player or the whole party down) or at its time (World.h).
-    [[nodiscard]] inline bool GenWon(const Fight& F, bool protector) { return F.t.won && (!protector || (!F.t.playerDied && F.t.allyDowns == 0)); }
+    // A WIN, for EVERY class (marth 11-29: "Self survival is still important. But the team winning the fight or keeping the player alive is the most important"):
+    // the team won the fight (the foes dead) AND the player is alive. A fight he leaves is no win for anyone: the fight goes on without him and ends only won,
+    // lost (the player or the whole party down) or at its time (World.h). The calibration bisects on this share; it is the contest.
+    [[nodiscard]] inline bool GenWon(const Fight& F) { return F.t.won && !F.t.playerDied; }
+    // THE SCORE of one fight, in marth's order: the win (team + player) first, his own survival second, the other followers' downs third. One table, the weights
+    // PLACEHOLDERS (only their order is ruled). team > self + ally, so no survival buys back a lost fight, and self > ally. 1 / (1 + downs) per term.
+    struct GenWinWeights { double team = 0.60, self = 0.25, ally = 0.15; };
+    inline constexpr GenWinWeights kGenWin;
+    static_assert(kGenWin.team > kGenWin.self + kGenWin.ally && kGenWin.self > kGenWin.ally && kGenWin.ally > 0.0, "marth 11-29: team win / player alive > own survival > other allies");
+    [[nodiscard]] inline double GenScore(const Fight& F) { return kGenWin.team * double(GenWon(F)) + kGenWin.self / (1.0 + double(F.t.downs)) + kGenWin.ally / (1.0 + double(F.t.allyDowns)); }
     [[nodiscard]] inline std::uint64_t GenSalt(int family, std::uint64_t seed, std::uint64_t x) { return Fight::Mix64(Fight::Mix64(seed * 0x9E3779B97F4A7C15ULL + static_cast<std::uint64_t>(family + 1) * 0xD1B54A32D192ED03ULL) ^ Fight::Mix64(x)); }
     // The hypercube: in a block every axis visits its kGenBlock strata once each.
     [[nodiscard]] inline float GenU(int family, std::uint64_t seed, int k, Ax a) {
@@ -232,12 +239,12 @@ namespace Sim {
         ok = bestErr <= 0.15f; return std::exp(best); }
     inline int RunModeCalib(const Data& D, const std::vector<SimClass>& classes, int threads, const GenRun& o) {
         const std::vector<SimClass> t1(classes.begin(), classes.begin() + 3); std::vector<GenPlace> places; if (!GenSetup(D, classes, t1, o, places, "--mode-calib")) return 2;
-        g_road = Road::Off; const std::vector<GenJob> jobs = GenJobs(o, places); struct Res { float ratio = 1, win = 0; bool ok = false, way = true; int played = 0; double dur = 0, strikes = 0; std::string read, terrain; }; std::vector<Res> res(jobs.size());
-        GenParallel(jobs.size(), threads, [&](std::size_t j) { const GenJob& q = jobs[j]; Res& r = res[j]; const bool prot = GenProtects(*ClassBySlug(classes, kModeClasses[q.ci])); const auto play = [&](float ratio, int f, std::uint64_t salt, bool read) { const FightSpec fs = GenSpec(D, classes, kModeClasses[q.ci], q.s, ratio, q.place); Fight F = GenBuild(D, fs, q.s, t1); if (read) { r.read = GenRead(F); r.terrain = q.place ? "extracted" : F.env->name; r.way = r.read.find(" way=1") != std::string::npos; } GenLuck(F, fs.seed, f, salt); IausPolicy P; P.T = ActiveTuning(); RunFight(F, P); ++r.played; r.dur += F.now; r.strikes += double(F.t.strikes); return GenWon(F, prot); };
+        g_road = Road::Off; const std::vector<GenJob> jobs = GenJobs(o, places); struct Res { float ratio = 1, win = 0; bool ok = false, way = true; int played = 0; double dur = 0, strikes = 0, score = 0; std::string read, terrain; }; std::vector<Res> res(jobs.size());
+        GenParallel(jobs.size(), threads, [&](std::size_t j) { const GenJob& q = jobs[j]; Res& r = res[j]; const auto play = [&](float ratio, int f, std::uint64_t salt, bool read) { const FightSpec fs = GenSpec(D, classes, kModeClasses[q.ci], q.s, ratio, q.place); Fight F = GenBuild(D, fs, q.s, t1); if (read) { r.read = GenRead(F); r.terrain = q.place ? "extracted" : F.env->name; r.way = r.read.find(" way=1") != std::string::npos; } GenLuck(F, fs.seed, f, salt); IausPolicy P; P.T = ActiveTuning(); RunFight(F, P); ++r.played; r.dur += F.now; r.strikes += double(F.t.strikes); if (salt == kCheckSalt) r.score += GenScore(F); return GenWon(F); };
             r.ratio = GenBisect(q.s.target, o.steps, [&](float ratio) { int w = 0; for (int f = 0; f < o.fights; ++f) w += play(ratio, f, kCalSalt, false); return static_cast<float>(w) / static_cast<float>(o.fights); }, r.ok);
             int w = 0; for (int f = 0; f < o.check; ++f) w += play(r.ratio, f, kCheckSalt, f == 0); r.win = static_cast<float>(w) / static_cast<float>(std::max(1, o.check)); });
         std::printf("%s fights=%d check=%d steps=%d\n", GenHeader(o, "MODECALRUN", o.g.seed).c_str(), o.fights, o.check, o.steps); std::map<std::string, std::vector<float>> cell; std::map<std::string, std::array<long, 2>> in;
-        for (std::size_t j = 0; j < jobs.size(); ++j) { const GenJob& q = jobs[j]; const Res& r = res[j]; std::printf("MODECAL %d %s ratio=%.4f target=%.2f win=%.3f n=%d ok=%d way=%d role=%s\n", q.k, kModeClasses[q.ci], r.ratio, q.s.target, r.win, o.check, int(r.ok), int(r.way), GenProtects(*ClassBySlug(classes, kModeClasses[q.ci])) ? "protect" : "win");
+        for (std::size_t j = 0; j < jobs.size(); ++j) { const GenJob& q = jobs[j]; const Res& r = res[j]; std::printf("MODECAL %d %s ratio=%.4f target=%.2f win=%.3f score=%.3f n=%d ok=%d way=%d role=%s\n", q.k, kModeClasses[q.ci], r.ratio, q.s.target, r.win, r.score / std::max(1, o.check), o.check, int(r.ok), int(r.way), GenProtects(*ClassBySlug(classes, kModeClasses[q.ci])) ? "protect" : "win");
             std::printf("GENFOUGHT %d %s %s | %s | fights=%d dur=%.1f strikes=%.1f win=%.3f\n", q.k, kModeClasses[q.ci], GenAsked(q.s, r.terrain.c_str()).c_str(), r.read.c_str(), r.played, r.dur / std::max(1, r.played), r.strikes / std::max(1, r.played), r.win);
             if (r.ok) cell[std::string(kModeClasses[q.ci]) + " " + GenKindGroup(q.s) + " " + kGenBands[GenBand(q.s.count)] + " " + std::to_string(q.s.level)].push_back(r.ratio); auto& a = in[kModeClasses[q.ci]]; ++a[1]; a[0] += r.way && r.win >= 0.30f && r.win <= 0.70f; }
         for (auto& [k, v] : cell) { std::sort(v.begin(), v.end()); std::printf("MODECELL %s n=%zu ratio=%.3f lo=%.3f hi=%.3f\n", k.c_str(), v.size(), v[v.size() / 2], v.front(), v.back()); }

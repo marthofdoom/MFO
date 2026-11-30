@@ -18,9 +18,13 @@ THE RULES
   ONE-MODE   any class (marth 11-29: one tactic may pass for ANY class, strategically and situationally) by the four proofs of 5.4. Proof 2 asks for at least
              MIN_AGAINST resolved scenarios of the rows built against the dominant mode, and the Wilson UPPER bound of every minor mode's share on them under
              MIN_SHARE (with no scenario needing it, that holds from 35 on). Proof 3 is the leave-one-out arm without the minor modes on EVERY scenario of the class.
-  PROTECTOR  a class whose job is protecting others (ModeGen.h GenProtects: the class table's short leash or near-player flag) is judged on the party: its win
-             is the party's (the foes dead, the player alive, no other follower down: GenWon), every fight of it must have an ally (role=protect, allies>=1), and
-             its U is the one objective (Oracle.h Utility: the player's health and life, the party's downs and health). Nothing pays for leaving a fight: the
+  WIN        every class (marth 11-29: "Self survival is still important. But the team winning the fight or keeping the player alive is the most important"):
+             the team won the fight AND the player is alive (ModeGen.h GenWon; the calibration's contest, the win of the base check). His own survival and the
+             other followers' downs are weighted terms of the SCORE (ModeGen.h GenScore, kGenWin: team > own > allies), printed per fight (scoreI/scoreO) and
+             per class (score, oracle less IAUS). The decisions' values are U (Oracle.h Utility, the tune's objective); the tune's follow-up round gives U
+             the same order (iaus-sim-v4.md 24 "follow-up round").
+  PROTECTOR  a class whose job is protecting others (ModeGen.h GenProtects: the class table's short leash or near-player flag) fights in a party only: every
+             fight of it must have an ally (role=protect, allies>=1). Its win and score are every class's. Nothing pays for leaving a fight: the
              fight goes on without him and is won, lost or timed out.
 A mode that --move-caps does not serve has no line and is not required. GoTo is a column, Disengage likewise, until they are served and ruled on.
 A MELEE class's kite is not in this tune. When it is served its need counts only in fights whose strike windows hold (MELEE_KITE): a blade that backs off for ever and never
@@ -111,6 +115,7 @@ def parse(paths):
                 if same.setdefault((cur.head['set'], t[2], 'against'), cur.head['against']) != cur.head['against']: raise ValueError('%s: %s in two draws (--mode-against)' % (p, t[2]))
                 f = cur.fight[key]
                 if 'role' not in f: raise ValueError('%s: fight %r has no role (a binary before g2.1)' % (p, key))
+                if 'scoreO' not in f: raise ValueError('%s: fight %r has no score (a binary before g2.2)' % (p, key))
                 if same.setdefault(('role', t[2]), f['role']) != f['role']: raise ValueError('%s: %s judged as %s and as %s' % (p, t[2], same[('role', t[2])], f['role']))
                 if f['role'] == 'protect' and int(f.get('allies', 0)) < 1: raise ValueError('%s: protector %s fought solo in fight %r: it is judged in a party only' % (p, t[2], key))
             elif t[0] == 'ACCEPTKITE': cur.kite[(t[2], int(t[1]), int(t[3]))] = kv(t[4:])
@@ -155,6 +160,7 @@ def scenarios(run, cls):
     return out
 def base_in(f): return f.get('way') == '1' and BASE_LO <= float(f['win']) <= BASE_HI
 def gain(run, cls, s): return mean([float(run.fight[k]['uO']) - float(run.fight[k]['uI']) for k in s.keys])
+def score_gain(run, s): return mean([float(run.fight[k]['scoreO']) - float(run.fight[k]['scoreI']) for k in s.keys])   # GenScore: the win first, his survival, the allies
 def loss(run, other, s):   # the paired loss of a leave-one-out arm, or None where it did not play every luck of the scenario
     if other is None or any(k not in other.fight for k in s.keys): return None
     return [float(run.fight[k]['uO']) - float(other.fight[k]['uO']) for k in s.keys]
@@ -169,9 +175,10 @@ def judge_class(runs, st, cls, out):
     for k in ids: by[cl(k)].append(gain(run, cls, sc[k]))
     g = mean([x for v in by.values() for x in v]); lo, hi = (boot(list(by.values()), mean, q) for q in (0.025, 0.975))
     inside = sum(base_in(run.fight[sc[k].keys[0]]) for k in ids); wI = [mean([float(run.fight[x]['winI']) for x in sc[k].keys]) for k in ids]; inI = sum(BASE_LO <= w <= BASE_HI for w in wI)
-    if run.fight[sc[ids[0]].keys[0]]['role'] == 'protect': out.append('%s %s: A PROTECTOR, judged on the party (its win: the foes dead, the player alive, no other follower down)' % (st.upper(), cls))
-    out.append('%s %s: %d scenarios, %d to %d lucks, resolved %d tied %d open %d unresolved %d, oracle less IAUS %+.2f U [%+.2f, %+.2f], IAUS on the road wins inside 30-70%% in %d' % (
-        st.upper(), cls, len(ids), min(len(s.keys) for s in sc.values()), max(len(s.keys) for s in sc.values()), len(res), cnt['tied'], cnt['open'], cnt['unresolved'], g, lo, hi, inI))
+    if run.fight[sc[ids[0]].keys[0]]['role'] == 'protect': out.append('%s %s: A PROTECTOR, judged in a party only (its win is every class\'s: the team won, the player alive)' % (st.upper(), cls))
+    sg = mean([score_gain(run, sc[k]) for k in ids])
+    out.append('%s %s: %d scenarios, %d to %d lucks, resolved %d tied %d open %d unresolved %d, oracle less IAUS %+.2f U [%+.2f, %+.2f] score %+.3f, IAUS on the road wins inside 30-70%% in %d' % (
+        st.upper(), cls, len(ids), min(len(s.keys) for s in sc.values()), max(len(s.keys) for s in sc.values()), len(res), cnt['tied'], cnt['open'], cnt['unresolved'], g, lo, hi, sg, inI))
     few = [k for k in ids if len(sc[k].keys) < MIN_LUCK]
     b = inside >= BASE_SHARE * len(ids); P(b, 'base win', '%d of %d inside 30-70%% (road off, the calibration\'s check)%s' % (inside, len(ids), '' if b else ': the class is not judged')); ok &= b
     if few: P(False, 'luck', '%d scenarios have under %d lucks' % (len(few), MIN_LUCK)); ok = False
