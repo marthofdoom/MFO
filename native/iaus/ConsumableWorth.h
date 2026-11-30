@@ -70,7 +70,7 @@ namespace MFO::Iaus {
         // buffStockFrom is the split the tune's potion gate bins by, tools/iaus_sim/tune_driver.py BUFF_STOCK reads it from here, so it is not searched).
         // The tune bounds the OUTCOME too: a value whose high-stock fights spend more than BUFF_STOCK high_cap (8 %) of his action time drinking buffs is refused.
         float buffStockFrom = 10.0f;   // potions in stock from which the stock loosens (>= 1)
-        float buffStockFull = 20.0f;   // potions in stock at which the loosening reaches its cap (>= 1; at or under buffStockFrom = the cap at once)
+        float buffStockFull = 15.0f;   // potions in stock at which the loosening reaches its cap (>= 1; at or under buffStockFrom = the cap at once). 15 = the top of the any-class kit's usual range (the sim's last stock bin)
         float buffStockNeed = 0.5f;    // THE CAP: the most need the stock lends a buff kind (0..1; 0 = the rule off, today's behaviour at every stock)
     };
 

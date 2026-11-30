@@ -104,7 +104,7 @@ namespace MFO::SelfTest {
 
 
         // ── buffpotion.stock_loosens ──
-        constexpr std::int32_t kStockFixture = 20;   // = WorthTable{}.buffStockFull: the stock's full loosening (checked in the step)
+        constexpr std::int32_t kStockFixture = 20;   // >= WorthTable{}.buffStockFull (15): the stock's full loosening
 
         void StockFix(Ctx& c, FixtureRequest& r) { r.items.push_back({ c.s->set[0][0], kStockFixture }); }
 

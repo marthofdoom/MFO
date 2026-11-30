@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Unit tests of tune_driver.py's pure helpers (no simulator needed). Run: python3 -I tools/iaus_sim/test_tune_driver.py"""
+import json
+import math
 import re
 import os
 import sys
@@ -594,7 +596,11 @@ class NewTables(unittest.TestCase):   # tune 2.11.1: one knob = one native membe
         return out
 
     def test_worth_knobs_cover_worthtable(self):
-        self.assertEqual({n.split(".", 1)[1] for n, _, _ in T.WORTH_KNOBS}, self.fields("ConsumableWorth.h", "WorthTable"))
+        names = [n.split(".", 1)[1] for n, _, _ in T.WORTH_KNOBS] + [n.split(".", 1)[1] for n in T.WORTH_NOT_SEARCHED]
+        self.assertEqual(len(names), len(set(names)))
+        self.assertEqual(set(names), self.fields("ConsumableWorth.h", "WorthTable"))
+        for n, sh, _ in T.WORTH_KNOBS:   # every searched worth knob starts from the game's own shipped value (one source of truth)
+            self.assertAlmostEqual(sh, T.native_default("ConsumableWorth.h", "WorthTable", n.split(".", 1)[1]), places=4, msg=n)
 
     def test_loot_knobs_cover_loottuning(self):
         names = {n.split(".", 1)[1] for n, _, _ in T.LOOT_KNOBS + T.LOOT_EPISODE_KNOBS} | {n.split(".", 1)[1] for n in T.LOOT_NOT_SEARCHED}
@@ -707,7 +713,7 @@ class NewTables(unittest.TestCase):   # tune 2.11.1: one knob = one native membe
             T.open_decision = saved
 
     def test_values_in_range(self):
-        shares = {"dangerSpan", "magickaWinLine", "staminaWinLine", "winNeed", "wealthFrac", "restoreCostScale", "restoreUseWeight", "floor", "foodMinGain",
+        shares = {"dangerSpan", "magickaWinLine", "staminaWinLine", "winNeed", "wealthFrac", "restoreCostScale", "restoreUseWeight", "floor", "foodMinGain", "buffStockNeed",
                   "takeThreshold", "needBase", "needSlope", "roomKnee", "buffScale", "foodScale"}
         for n, sh, vals in T.WORTH_KNOBS + T.LOOT_KNOBS:
             f = n.split(".", 1)[1]
@@ -1206,12 +1212,23 @@ class FollowUp(unittest.TestCase):   # the tune's follow-up round (iaus-sim-v4.m
         self.assertFalse(r["pdead/f"][2])
         self.assertFalse(r["teamWin/f"][2])
 
-    def test_party_gate_passes_noise_and_a_rise_under_the_floor(self):
+    def test_party_gate_passes_noise_and_an_ally_rise_under_its_floor(self):
         a = [(50.0, 0, 1, 0.10, 0.02, 0.5)] * 8
-        b = [(50.0, 0, 1, 0.115, 0.025, 0.5)] * 8   # se 0: beyond noise, but under each floor (0.02, 0.01)
+        b = [(50.0, 0, 1, 0.115, 0.02, 0.5)] * 8   # se 0: an ally-downs rise beyond noise, but under its floor (0.02)
         self.assertFalse(any(x[2] for x in T.party_rows(a, b).values()))
-        c = [(50.0, 0, 1, 0.10 + (0.3 if i % 2 else -0.3), 0.02, 0.5) for i in range(8)]
-        self.assertFalse(T.party_rows(a, c)["allyDn/f"][2])
+        c = [(50.0, 0, 1, 0.10 + (0.3 if i % 2 else -0.3), 0.02 + (0.3 if i % 2 else -0.3), 0.5) for i in range(8)]   # both inside their noise
+        r = T.party_rows(a, c)
+        self.assertFalse(r["allyDn/f"][2] or r["pdead/f"][2])
+
+    def test_player_deaths_have_no_floor(self):   # G1 (review of c7da0250), marth 11-30: "Noise only, no floor"
+        self.assertEqual(T.PARTY_GATE["pdead/f"][1], 0.0)
+        self.assertEqual(T.PARTY_GATE["allyDn/f"][1], 0.02)                       # the ally-downs floor stays
+        a = [(50.0, 0, 1, 0.10, 0.02, 0.5)] * 8
+        b = [(50.0, 0, 1, 0.10, 0.025, 0.5)] * 8                                  # se 0: half a point of deaths per hundred fights, beyond noise
+        self.assertTrue(T.party_rows(a, b)["pdead/f"][2])
+        n = [(50.0, 0, 1, 0.10, 0.025 + (0.01 if i % 2 else -0.01), 0.5) for i in range(8)]   # the same mean rise inside its noise
+        self.assertFalse(T.party_rows(a, n)["pdead/f"][2])
+        self.assertFalse(T.party_rows(a, a)["pdead/f"][2])                          # no rise, nothing refused
 
     def test_ally_rise_is_excused_only_when_something_better_came_of_it(self):   # marth 11-30 on F2: "Only when nothing better"
         a = [(50.0, 0, 1, 0.10, 0.10, 0.50 + 0.01 * (i % 2)) for i in range(8)]
@@ -1290,6 +1307,7 @@ class FollowUp(unittest.TestCase):   # the tune's follow-up round (iaus-sim-v4.m
             def mw(t, w, seeds, curves=()):
                 calls.append((t, w, seeds))
                 open(t, "w").write("x\n")
+                open(t + ".inputs", "w").write(json.dumps(["bin:" + T.sha(T.A.bin), seeds]))   # measure_worth's stamp (G2 reads its first item)
             T.measure_worth = mw
             T.text_run = lambda key, cmd, world=None, check=None: "T2 mercenary x light\nT2 warrior x heavy\nT2 archer x light\nT2 thief x light\n"
             T.SUMMARY["stages"] = {}
@@ -1318,7 +1336,57 @@ class FollowUp(unittest.TestCase):   # the tune's follow-up round (iaus-sim-v4.m
         open(w2, "w").write("#!/bin/sh\nexec sim --utility v1\n")
         self.assertNotEqual(T.sha(w1), T.sha(w2))
 
+    def test_builtin_worth_stamp_must_name_this_binary(self):   # G2 (review of c7da0250)
+        d = tempfile.mkdtemp()
+        tab = os.path.join(d, "potworth-builtin.txt")
+        w1, w2 = os.path.join(d, "w1.sh"), os.path.join(d, "w2.sh")
+        open(w1, "w").write("#!/bin/sh\nexec sim --utility team\n")
+        open(w2, "w").write("#!/bin/sh\nexec sim2 --utility team\n")
+        T.A = types.SimpleNamespace(followup=True, builtin_worth=tab, bin=w1, out=d)
+        open(tab, "w").write("x\n")
+        with self.assertRaises(SystemExit):   # no stamp
+            T.check_world("builtin")
+        open(tab + ".inputs", "w").write(json.dumps(["bin:" + T.sha(w2), 4]))
+        with self.assertRaises(SystemExit):   # measured by another binary / other flags
+            T.check_world("builtin")
+        open(tab + ".inputs", "w").write("not json")
+        with self.assertRaises(SystemExit):
+            T.check_world("builtin")
+        open(tab + ".inputs", "w").write(json.dumps(["bin:" + T.sha(w1), 4]))
+        T.check_world("builtin")              # this binary: fine
+        self.assertEqual(T.world_args("builtin"), ["--potion-worth", tab])
+        T.check_world("builtin", need_worth=False)   # prep itself measures it
+        T.A = types.SimpleNamespace(followup=False, builtin_worth=None, bin=w1, out=d)
+        T.check_world("builtin")              # without --followup: PotionWorth.h, no stamp needed
+
+    def test_u_scale_follows_the_util_table(self):   # F7 (review of cd978c55), marth 11-30: "Rescale to new range"
+        w = T.util_weights()
+        self.assertAlmostEqual(T.u_scale(""), sum(w[k] for k in T.U_TERMS) / T.V1_U_MAX)
+        self.assertAlmostEqual(T.u_scale("--utility team"), 1.4)                     # at the defaults: 140 / 100
+        self.assertEqual(T.u_scale("--consumables on --utility v1"), 1.0)            # v1: unchanged
+        self.assertAlmostEqual(T.u_scale("--utility team --set util.winFlat=60,util.removed=40"), 1.5)   # a --set util.* in --sim-flags moves it
+        self.assertNotIn("deadCap", T.U_TERMS)
+        saved = T.U_SCALE
+        try:
+            T.U_SCALE = 1.0
+            self.assertTrue(T.worse(-0.06, 0.0)); self.assertAlmostEqual(T.band("knight"), 0.5)
+            self.assertTrue(T.out_of_band("knight", -0.6, 0.0))
+            T.U_SCALE = 1.4
+            self.assertFalse(T.worse(-0.06, 0.0)); self.assertTrue(T.worse(-0.071, 0.0))
+            self.assertAlmostEqual(T.band("knight"), 0.7); self.assertAlmostEqual(T.band(next(iter(T.TIGHT))), 0.35)
+            self.assertFalse(T.out_of_band("knight", -0.6, 0.0)); self.assertTrue(T.out_of_band("knight", -0.71, 0.0))
+        finally:
+            T.U_SCALE = saved
+
     # ── the buff-potion gate by stock (marth 11-30 on F3: "Depends on number in stock. A high volume loosens to a cap.") ──
+    def test_stock_split_is_the_games(self):   # one source of truth: the gate's high_from IS native WorthTable::buffStockFrom
+        self.assertEqual(T.BUFF_STOCK["high_from"], math.ceil(T.native_default("ConsumableWorth.h", "WorthTable", "buffStockFrom")))
+        self.assertIn("worth.buffStockFrom", T.WORTH_NOT_SEARCHED)
+        self.assertNotIn("worth.buffStockFrom", [n for n, _, _ in T.WORTH_KNOBS])
+        self.assertIn("worth.buffStockNeed", [n for n, _, _ in T.WORTH_KNOBS])
+        with self.assertRaises(RuntimeError):
+            T.native_default("ConsumableWorth.h", "WorthTable", "noSuchMember")
+
     def test_stock_reader_splits_by_the_table(self):
         hf = T.BUFF_STOCK["high_from"]
         run = {"bstk.%d.act" % (hf - 1): 10.0, "bstk.%d.buff" % (hf - 1): 0.1, "bstk.%d.act" % hf: 10.0, "bstk.%d.buff" % hf: 1.0, "bstk.15.act": 10.0, "bstk.15.buff": 2.0, "a.drink_buff": 5.0}

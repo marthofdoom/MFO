@@ -106,10 +106,11 @@ FOLLOWUP_STAGES = "prep,rejudge,classes,edge,follow,spells,worth,joint,gap,globa
 FOLLOWUP_FLAGS = ["--utility", "team", "--kits", "any", "--protector-fights", "on", "--consumables", "on"]
 # THE PARTY GATE (marth 11-29: "the team winning the fight or keeping the player alive is the most important"; marth 11-30 on review F2 of cd978c55: "Only
 # when nothing better"): per gated cell, a value that raises the player's deaths per fight beyond noise (2 se, 2.5 se over many cells) AND beyond its floor is
-# ALWAYS refused. A value that raises the other followers' downs beyond noise and floor is refused ONLY when nothing better came of it: the team's win rate did
+# ALWAYS refused (no floor: marth 11-30 "Noise only, no floor"). A value that raises the other followers' downs beyond noise and floor is refused ONLY when nothing better came of it: the team's win rate did
 # not rise beyond noise AND the player's deaths did not fall beyond noise. Read from the sim's PARTY lines (--utility team); a run without them (an older
 # binary, --utility v1) has no party rows, and under --followup that is FATAL (never a silently-off gate). A rule, not a knob.
-PARTY_GATE = {"allyDn/f": (3, 0.02), "pdead/f": (4, 0.01)}   # metric -> (index in the cached tuple, floor per fight)
+# G1 (review of c7da0250; marth 11-30 verbatim: "Noise only, no floor"): the player's deaths have NO floor, any rise beyond noise is refused. The ally-downs floor stays.
+PARTY_GATE = {"allyDn/f": (3, 0.02), "pdead/f": (4, 0.0)}   # metric -> (index in the cached tuple, floor per fight; 0 = noise only)
 PARTY_WIN = ("teamWin/f", 5)                                  # the team's win rate per fight: (name, index in the cached tuple); it excuses an ally rise, never refuses
 FOR_CLASS_STAGES = "prep,classes,edge,follow,joint,gap,floor,summary"
 CONFIGS = {"g3": [], "off": ["--stealth", "off"], "shipped": ["--stealth", "off", "--no-fill-swing", "--no-estimates"]}
@@ -233,6 +234,9 @@ def check_world(world, need_worth=True):
     if world == "builtin":
         if need_worth and getattr(A, "followup", False) and not os.path.exists(A.builtin_worth):   # review F1 of cd978c55: never PotionWorth.h's v1 units under the round's U
             raise SystemExit("missing %s: --followup measures the built-in world's potion worth under the round's flags in the prep stage; run prep on this --out first" % A.builtin_worth)
+        if need_worth and getattr(A, "followup", False) and not worth_stamp_names_bin(A.builtin_worth):   # G2 (review of c7da0250): measured by THIS binary + flags
+            raise SystemExit("%s was measured by another binary or other round flags (its .inputs stamp does not name bin:%s, the round's wrapper): run the prep stage on this --out again "
+                             "(it re-measures it), never price the round with a stale table" % (A.builtin_worth, sha(A.bin)))
         return
     for f in (CACHE_DIR + world + ".sim.json", CACHE_DIR + world + ".combatmods.json"):
         if not os.path.exists(f):
@@ -243,6 +247,16 @@ def check_world(world, need_worth=True):
         raise SystemExit("%s was compiled before placed-spells L1 (no placedSchema): the lab's books would not be the game's. Run extract.py, extract_world.py and compile_world.py again" % (CACHE_DIR + world + ".sim.json"))
     if need_worth and not os.path.exists(os.path.join(A.out, "potworth-%s.txt" % world)):
         raise SystemExit("missing %s: run the prep stage on this --out first (it measures each list's potion worth)" % os.path.join(A.out, "potworth-%s.txt" % world))
+
+
+def worth_stamp_names_bin(tab):
+    """G2: the potion-worth table's stamp (measure_worth writes <tab>.inputs, a JSON list whose first item is "bin:" + sha(A.bin)) names THIS run's
+    binary (A.bin = the wrapper: the simulator's sha256 and the round's flags). False when the stamp is missing, unreadable or names another."""
+    try:
+        st = json.loads(open(tab + ".inputs").read())
+    except (OSError, ValueError):
+        return False
+    return isinstance(st, list) and bool(st) and st[0] == "bin:" + sha(A.bin)
 
 
 def world_args(world):
@@ -462,14 +476,54 @@ def sw_rate(a):
     return sum(x[1] for x in a) / mins if mins > 0 else 0.0
 
 
+# F7 (review of cd978c55; marth 11-30 verbatim: "Rescale to new range"): the driver's FIXED J thresholds (worse()'s floor, out_of_band's 31.11 bands) were set
+# on the v1 J (UtilityV1, at most V1_U_MAX). Under --utility team (the sim's default; the follow-up round) J is U in marth's order, whose range is the sum of
+# its living terms in Oracle.h UtilityWeights (140 at the defaults: removed 50 + winFlat 40 + winTime 15 + playerHp 15 + selfUp 6 + allyUp 4 + partyHp 5 +
+# res 5), so every fixed threshold is multiplied by U_SCALE = that sum / V1_U_MAX, derived from the table (and any util.* in --sim-flags' --set), never
+# hard-coded. Under --utility v1 U_SCALE is 1 (unchanged). se-based terms need no rescale (se is in J's own units). main() sets it.
+V1_U_MAX = 100.0   # UtilityV1's living maximum (Oracle.h, verbatim): 50 removed + 15 time + 15 player health + 10 party downs + 5 party health + 5 resources
+U_TERMS = ("removed", "winFlat", "winTime", "playerHp", "selfUp", "allyUp", "partyHp", "res")   # UtilityTeam's living terms (deadCap is the dead branch's)
+U_SCALE = 1.0
+
+
+def util_weights(sim_flags=""):
+    """Oracle.h UtilityWeights as the round's sim runs it: the struct's defaults, then any `util.<name>=<v>` of a --set in sim_flags (the last one stands)."""
+    txt = open(os.path.join(HERE, "Oracle.h")).read()
+    m = re.search(r"struct UtilityWeights \{([^}]*)\}", txt)
+    if not m:
+        raise RuntimeError("tools/iaus_sim/Oracle.h: struct UtilityWeights not found (F7's U range is read from it)")
+    w = {k: float(v) for k, v in re.findall(r"(\w+)\s*=\s*([-0-9.]+)", m.group(1))}
+    toks = (sim_flags or "").split()
+    for i, t in enumerate(toks):
+        if t == "--set" and i + 1 < len(toks):
+            for kv in toks[i + 1].split(","):
+                k, _, v = kv.partition("=")
+                if k.startswith("util.") and k[5:] in w:
+                    w[k[5:]] = float(v)
+    missing = [k for k in U_TERMS + ("deadCap",) if k not in w]
+    if missing:
+        raise RuntimeError("tools/iaus_sim/Oracle.h UtilityWeights has no %s (F7's U range)" % ", ".join(missing))
+    return w
+
+
+def u_scale(sim_flags=""):
+    """F7: the factor the fixed J thresholds take. 1 under --utility v1 (the sim's switch in sim_flags); else (team, the sim's default) the team U's living
+    range over v1's: sum(U_TERMS) / V1_U_MAX."""
+    toks = (sim_flags or "").split()
+    if "--utility" in toks and toks.index("--utility") + 1 < len(toks) and toks[toks.index("--utility") + 1] == "v1":
+        return 1.0
+    w = util_weights(sim_flags)
+    return sum(w[k] for k in U_TERMS) / V1_U_MAX
+
+
 def worse(d, se, many=False):
-    """Q-gate-rule: a drop counts only beyond noise."""
-    return d < -(2.5 if many else 2.0) * se and d < -0.05
+    """Q-gate-rule: a drop counts only beyond noise (and beyond 0.05 J of v1's scale, x U_SCALE under --utility team: F7)."""
+    return d < -(2.5 if many else 2.0) * se and d < -0.05 * U_SCALE
 
 
 def party_rows(a, b, many=False):
-    """THE PARTY GATE (PARTY_GATE, PARTY_WIN): per metric, (rise, se, refused) of b over a, paired per seed. pdead/f: refused on a rise beyond noise and
-    floor, always. allyDn/f: refused on a rise beyond noise and floor only when teamWin/f did not rise beyond noise AND pdead/f did not fall beyond noise
+    """THE PARTY GATE (PARTY_GATE, PARTY_WIN): per metric, (rise, se, refused) of b over a, paired per seed. pdead/f: refused on a rise beyond noise,
+    always (its floor is 0: marth 11-30 "Noise only, no floor"). allyDn/f: refused on a rise beyond noise and floor only when teamWin/f did not rise beyond noise AND pdead/f did not fall beyond noise
     (marth 11-30 "Only when nothing better"). teamWin/f never refuses. {} when either run has no PARTY values; under --followup that is FATAL."""
     need = max([i for i, _ in PARTY_GATE.values()] + [PARTY_WIN[1]])
     if not a or not b or any(len(x) <= need for x in a) or any(len(y) <= need for y in b):
@@ -493,11 +547,11 @@ def party_rows(a, b, many=False):
 
 
 def band(cls):
-    return 0.25 if cls in TIGHT else 0.5
+    return (0.25 if cls in TIGHT else 0.5) * U_SCALE   # F7: the 31.11 bands are in v1's J; x U_SCALE under --utility team
 
 
 def out_of_band(cls, d, se, k=1.0):
-    """The hard band of 31.11 (0.5 J; Thief and Mercenary 0.25), held to Q-gate-rule too: the drop must itself be outside one se."""
+    """The hard band of 31.11 (0.5 J; Thief and Mercenary 0.25; x U_SCALE under --utility team, F7), held to Q-gate-rule too: the drop must itself be outside one se."""
     return d < -k * band(cls) and d < -se
 
 
@@ -546,12 +600,32 @@ CARD_SLACK = 0.05        # PLACEHOLDER (no marth number): a band may end this mu
 DRINK_MIN_CAP = 8.0      # marth 11-13: "Per fight is too strict already, spam is drinking like 8 per minute, I'd say emergencies would override that limit anyway": HEALTH drinks per MINUTE (drinkH/f over dur.s; magicka / stamina drinks are covered only by DRINK_SHARE_CAP; the emergency split is by the MEAN drinkAt%, so a class whose mean is at or under EMERGENCY_HP_PCT is not capped; sim counters drinkM/f, drinkS/f, buffDrinkAt% would make it exact)
 DRINK_SHARE_CAP = 8.0    # PLACEHOLDER: % of the follower's action time spent drinking, all potions (a.drink_*)
 BUFF_SHARE_CAP = 1.0     # PLACEHOLDER: % of action time on a non-restore potion (a.drink_buff): emergency only, so rare by construction. The LOW-stock cap of BUFF_STOCK
+
+
+def native_default(header, struct, member):
+    """The shipped default of one float member of a native table (`float <member> = <v>f;` inside `struct <struct> {` of native/iaus/<header>): the ONE
+    source of a number the game and the driver both use. Exactly one such line, else the driver stops (a renamed or moved member is never silently a stale copy)."""
+    txt = open(os.path.join(HERE, "..", "..", "native", "iaus", header)).read()
+    body = txt[txt.index("struct %s {" % struct):]
+    body = body[:body.index("\n    };")]
+    hits = re.findall(r"^\s*float\s+%s\s*=\s*([-0-9.]+)f\s*;" % re.escape(member), body, re.M)
+    if len(hits) != 1:
+        raise RuntimeError("native/iaus/%s %s::%s: expected exactly one `float %s = <v>f;`, found %d" % (header, struct, member, member, len(hits)))
+    return float(hits[0])
+
+
 # THE BUFF-POTION GATE BY STOCK (marth 11-30 on review F3 of cd978c55, verbatim: "Depends on number in stock. A high volume loosens to a cap."). ONE table, ONE
-# reader (buff_stock_shares). Every number is a PLACEHOLDER (no marth number; hand values are placeholders the sim derives later).
+# reader (buff_stock_shares). The IN-GAME rule is native (iaus/ConsumableWorth.h WorthTable "BUFF STOCK", BuffStockNeed; Generate.cpp BuffPotions): from
+# buffStockFrom potions on his stock lends every buff kind a need of its own, capped at buffStockNeed (searched: WORTH_KNOBS). This gate bounds that lever's
+# OUTCOME: high_from IS the game's buffStockFrom (read from the header, one source of truth; WORTH_NOT_SEARCHED keeps it out of the search, so the split the
+# gate bins by is the one the game loosens at), high_cap the most of his action time a high-stock fight may spend on buff potions. low_cap / high_cap are
+# PLACEHOLDERS (no marth number; hand values are placeholders the sim derives later).
 BUFF_STOCK = {
     "low_cap": BUFF_SHARE_CAP,   # LOW stock: % of action time on a non-restore potion; emergency only, the share may not rise (the gate before the ruling)
-    "high_from": 10,             # PLACEHOLDER: buff potions in stock at the fight's start from which a fight is HIGH stock (about the any-class kit's
-                                 # median: 11 drawable kinds x 0.6 x 1.5 potions). The sim's last bin is 15 or more, so 1..15.
+    "high_from": int(math.ceil(native_default("ConsumableWorth.h", "WorthTable", "buffStockFrom"))),   # the game's WorthTable::buffStockFrom (10): buff potions
+                                 # in stock at the fight's start from which a fight is HIGH stock (about the any-class kit's median: 11 drawable kinds x 0.6 x
+                                 # 1.5 potions). A count is whole, so a fractional value acts as the next whole number (BuffStockNeed). The sim's last bin is 15
+                                 # or more, so 1..15.
     "high_cap": 8.0,             # PLACEHOLDER: HIGH stock: the share may rise up to this % of his action time (DRINK_SHARE_CAP's size, all potions)
 }
 EMERGENCY_HP_PCT = 50.0  # PLACEHOLDER: an emergency drink happens at or under this health %; read from buffDrinkAt% when the simulator reports it (it does not yet)
@@ -2404,7 +2478,14 @@ WORTH_KNOBS = [("worth.ratioCap", 2.0, [1.0, 1.5, 3.0, 4.0]), ("worth.pressureFu
                ("worth.wealthFrac", 0.25, [0.125, 0.1875, 0.333, 0.5]), ("worth.wealthFloor", 100.0, [50.0, 75.0, 133.0, 200.0]),
                ("worth.costWeight", 1.0, [0.5, 0.75, 1.33, 2.0]), ("worth.scarcityRate", 0.5, [0.25, 0.375, 0.667, 1.0]),
                ("worth.restoreCostScale", 0.25, [0.125, 0.1875, 0.333, 0.5]), ("worth.restoreUseWeight", 0.5, [0.25, 0.375, 0.667, 1.0]),
-               ("worth.floor", 0.2, [0.1, 0.15, 0.267, 0.4]), ("worth.foodMinGain", 0.05, [0.025, 0.0375, 0.0667, 0.1])]
+               ("worth.floor", 0.2, [0.1, 0.15, 0.267, 0.4]), ("worth.foodMinGain", 0.05, [0.025, 0.0375, 0.0667, 0.1]),
+               # the buff-stock rule (marth 11-30; WorthTable "BUFF STOCK"): how much need a high stock lends a buff kind (the cap) and the stock that lends it all.
+               # The tune gate's BUFF_STOCK high_cap bounds what a value does (a high-stock fight over 8 % of action time on buffs is refused). The sim runs the
+               # rule under --utility team only (--utility v1 = buffStockNeed 0 unless --set names it), so search it in the follow-up round.
+               ("worth.buffStockNeed", 0.5, [0.25, 0.375, 0.667, 1.0]), ("worth.buffStockFull", 15.0, [7.5, 11.25, 20.0, 30.0])]
+# WorthTable members the search leaves alone, and why (test_tune_driver.py: WORTH_KNOBS + WORTH_NOT_SEARCHED = every WorthTable member).
+WORTH_NOT_SEARCHED = {"worth.buffStockFrom": "the split the potion gate bins by (BUFF_STOCK high_from reads it from the header): searching it would move the line between "
+                                             "the gate's low-stock fights (may not rise) and the high ones (may rise to a cap) under the gate's own feet"}
 LOOT_KNOBS = [("loot.takeThreshold", 0.5, [0.25, 0.375, 0.667, 0.8]), ("loot.needBase", 0.55, [0.275, 0.41, 0.73, 0.9]),
               ("loot.needSlope", 0.45, [0.225, 0.34, 0.6, 0.9]), ("loot.roomKnee", 0.25, [0.125, 0.1875, 0.333, 0.5]),
               ("loot.gold", 1.0, [0.5, 0.75]), ("loot.equipment", 0.8, [0.4, 0.6, 1.0]), ("loot.valuables", 0.75, [0.375, 0.56, 1.0]),
@@ -3246,6 +3327,8 @@ def main():
         A.classes, A.stages = A.for_class, FOR_CLASS_STAGES
     if A.followup:
         followup_args(A, ap.get_default("stages"))
+    global U_SCALE
+    U_SCALE = u_scale(A.sim_flags)   # F7: the fixed J thresholds in the round's U units (1 under --utility v1)
     check_start(A)
     A.worlds = A.worlds.split(",")
     if A.cells == "all":
