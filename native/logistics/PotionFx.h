@@ -2,8 +2,10 @@
 // logistics/PotionFx.h -- THE BENEFICIAL, NON-RESTORE EFFECTS OF A POTION, AND DRINKING ONE NAMED POTION (feat/buff-potions,
 // ClickUp 1dfcuabd18f). The kinds and the one rule are in iaus/PotionBuff.h; this file is their engine side.
 #include "PCH.h"
+#include "State.h"            // FollowerState (BuffRolesFor)
 #include "iaus/LootNeed.h"
 #include "iaus/PotionBuff.h"
+#include "iaus/Snapshot.h"     // ClassGate, BuffRolesFor (the pick)
 
 #include <vector>
 
@@ -26,6 +28,12 @@ namespace MFO::Logistics {
     // (DrinkPotionForm) all read an item through this and nothing else. To classify a new kind of consumable edit it (or the catalog row /
     // ClassifyRuntime behind ConsumableBuffs). Any thread (form data only).
     Iaus::Consumable ReadConsumable(RE::AlchemyItem* a_alc);
+
+    // WHAT HIS CLASS USES, FOR THE BUFF RULE (review N1 of bdad70d2: ONE roles reader). Both the IAUS unlock (iaus/Candidates.cpp Build ->
+    // Snapshot::buffRoles) and the loot aim (ReadLootInv -> LootInv::buffRoles) call this and nothing else. a_gate = his SpellBook::GateFor. Classes ON for
+    // him: his class (Snapshot.h BuffRolesFor); OFF: his loadout as the loot side reads it (ComputeWeaponRoles' melee / ranged, IsCasterFollower,
+    // an act.sneak row in his tables), read only then. Worker (the logistics service / the IAUS pass): reads his FollowerState and InvSnap.
+    Iaus::BuffRoles BuffRolesFor(RE::Actor* a_follower, const FollowerState& a_state, const Iaus::ClassGate& a_gate);
 
     // Drink the carried potion a_potion (FormID) NOW: ActorEquipManager::EquipObject, the same road DrinkBest takes (the AlchemyItem equip
     // path is the vanilla "drink"; v8 equip authority governs only ARMO / WEAP / AMMO / LIGH, and MFO files no ch.30 potion allowance, so

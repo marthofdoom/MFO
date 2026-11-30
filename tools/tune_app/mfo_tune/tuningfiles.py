@@ -46,7 +46,9 @@ INF = 3.0e38
 WORTH = {"ratioCap": (0, True, INF), "pressureFull": (0, True, INF), "dangerSpan": (0, True, INF), "hurtWeight": (0, False, INF), "magickaWinLine": (0, False, 1),
          "staminaWinLine": (0, False, 1), "winNeed": (0, False, 1), "ttlFloorSec": (0, False, INF), "ttlSpanSec": (0, True, INF), "wealthFrac": (0, False, INF),
          "wealthFloor": (0, True, INF), "costWeight": (0, False, INF), "scarcityRate": (0, False, INF), "restoreCostScale": (0, False, INF),
-         "restoreUseWeight": (0, False, INF), "floor": (0, False, 1), "foodMinGain": (0, False, 1)}
+         "restoreUseWeight": (0, False, INF), "floor": (0, False, 1), "foodMinGain": (0, False, 1),
+         "buffTypeReserve": (0, False, INF), "buffTypeBuyBelow": (0, False, INF), "buffTypeAim": (0, False, INF), "buffTypeRule": (0, False, 1),
+         "buffTypeWeightShare": (0, False, 1)}   # marth 11-30 rulings + the switch; the buff-potion weight cap (placeholder)
 # loot.* floats (LootNeed.h SetLootKnob): name -> (open, hi); ints: whole 0..1e6; consumableSellRoad 0 or 1
 LOOT_F = {"takeThreshold": (False, 1), "needBase": (False, INF), "needSlope": (False, INF), "roomKnee": (True, 1), "saleGoldPerWeight": (True, INF),
           "saleWeight": (False, INF), "gold": (False, INF), "equipment": (False, INF), "valuables": (False, INF), "jewelry": (False, INF),

@@ -89,6 +89,19 @@ namespace Sim {
             bool all = true; for (int av : kKitSkills) all = all && lines[static_cast<std::size_t>(av)] > 0;
             row("FortifySkill reaches every skill line of kKitSkills (one-, two-handed, archery, five schools, sneak)", all);
             row("the draw is a function of (seed, slot): the same kit twice", same);
+            { bool stockOk = true; for (int any = 1; any >= 0; --any) { g_kitsAny = any != 0;   // marth 11-30 per-type rule: the per-type stock agrees with the kit, any and v1 kits
+                for (std::uint64_t sd = 1; sd <= 300; ++sd) { const Ctl c = fill(c0, sd); const MFO::Iaus::Kit& kk = c.book.kit;
+                    for (std::size_t q = 0; q < MFO::Iaus::kBuffKinds; ++q) { const MFO::Iaus::PotionBuff& p = kk.buff[q];
+                        stockOk = stockOk && kk.buffTypes.kind[q] == p.count && (p.count <= 0 || kk.buffTypes.Of(static_cast<BuffKind>(q), p.av) == p.count); } } }
+              g_kitsAny = true; row("his stock per buff type (Kit::buffTypes) is the kit's count of each kind, FortifySkill on its own skill line, any and v1 kits", stockOk); }
+            { bool lineOk = true; for (int any = 1; any >= 0; --any) { g_kitsAny = any != 0;   // review N2: the per-line record the drink side reads is the kit's FortifySkill, on its line only
+                for (std::uint64_t sd = 1; sd <= 300; ++sd) { const Ctl c = fill(c0, sd); const MFO::Iaus::Kit& kk = c.book.kit; const MFO::Iaus::PotionBuff& fs = kk.buff[static_cast<std::size_t>(BuffKind::FortifySkill)];
+                    for (std::size_t q = 0; q < kk.skillBuff.size(); ++q) { const MFO::Iaus::PotionBuff& ln = kk.skillBuff[q]; const bool mine = fs.count > 0 && MFO::Iaus::SkillLineOf(fs.av) == static_cast<int>(q);
+                        lineOk = lineOk && (mine ? ln.form == fs.form && ln.count == fs.count && ln.av == fs.av && ln.value == fs.value : ln.count == 0 && ln.form == 0); } } }
+              g_kitsAny = true; row("the per-line FortifySkill record (Kit::skillBuff) is the kit's FortifySkill on its own line, nothing on another, any and v1 kits", lineOk); }
+            { const KitDraws keep = g_kitDraws; g_kitDraws.countHi = 20; bool reach = false, hi = true;   // review N4: the follow-up round's kit (FOLLOWUP_FLAGS kit.countHi=20) reaches unlocked stocks
+                for (std::uint64_t sd = 1; sd <= 200; ++sd) { const Ctl c = fill(c0, sd); for (std::size_t q = 0; q < MFO::Iaus::kBuffKinds; ++q) { const int n = c.book.kit.buff[q].count; reach = reach || n > 3; hi = hi && n <= 20; } }
+              g_kitDraws = keep; row("kit.countHi=20 (the follow-up round's mixed stock, 1..20 per type) draws stocks past the reserve, none past 20", reach && hi); }
             g_kitsAny = false; bool v1mag = false, v1regen = false; for (std::uint64_t sd = 1; sd <= 300; ++sd) { const Ctl c = fill(c0, sd); v1mag = v1mag || c.book.kit.buff[static_cast<std::size_t>(BuffKind::FortifyMagicka)].count > 0; v1regen = v1regen || c.book.kit.buff[static_cast<std::size_t>(BuffKind::RegenHealth)].count > 0; }
             g_kitsAny = true; row("--kits v1 is main's draw: a Knight never gets a magicka or a regeneration potion", !v1mag && !v1regen); }
         { KitDraws k; row("the kit table's range check", KitDrawsOk(k) && !KitDrawsOk([] { KitDraws q; q.countHi = 0; return q; }()) && !KitDrawsOk([] { KitDraws q; q.share = 1.5f; return q; }()) && !KitDrawsOk([] { KitDraws q; q.resists = 6; return q; }())); }

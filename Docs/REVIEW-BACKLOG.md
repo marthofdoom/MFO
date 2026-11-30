@@ -4309,3 +4309,17 @@ Raised against `1df5ed6b` (`feat/tuner-cores-pause`), reviewer log `_agentlogs/m
   Reasoning for deferring: the cores and priority drop-downs share one rule (live change only on a running unit), the CLI covers the pre-set case, and no field need has been named.
 - **F7, SEV-5 (verbatim):** paused time counts in wall-clock (driver wall_s, app ETA); cosmetic.
   Reasoning for deferring: only the displayed elapsed time and ETA are affected, not any result or timeout (the driver has no sim timeouts); fixing it needs pause bookkeeping in the status file for a cosmetic gain.
+
+### BUFF-STOCK: review on 4a9e7b2f (Opus, code 797662b3); F1, F3, F4 fixed on `feat/buff-stock` (fix round, per-type rule), F2 superseded by marth's 11-30 rulings, F5 here
+
+Raised against `4a9e7b2f` (`feat/buff-stock`), reviewer log `_agentlogs/mfo/review-buff-stock.md`. F2 (the total-stock ramp was a gate-opener, not a cap) went away with the ramp: marth's 11-30 rulings replaced it with the per-type unlock (4+ of a type opens its gate at any price, the last 3 are the reserve).
+
+- **F5, SEV-5 (verbatim):** u_scale ignores --utility-no-resources (U range 135 not 140; diagnostic only, never a gate). Module docstring line 58 still says "d < -0.05 J" unscaled.
+  Reasoning (reviewer): diagnostic only, never a gate; the scale differs by 5 points of 140 under a flag the tune does not use by default, and the docstring line is wording. Drain with the next driver round.
+
+### BUFF-STOCK: review 2 on bdad70d2 (Opus, native 40af5d06); N1-N8 fixed on `feat/buff-stock` (fix round 2), N9 here
+
+Raised against `bdad70d2` (`feat/buff-stock`), reviewer log `_agentlogs/mfo/review-buff-stock-2.md`.
+
+- **N9, SEV-5 (verbatim):** count edges: ReadLootInv counts a hostile non-poison drug into LootInv::types (only c.poison is skipped) while NoteConsumable drops every hostile item, so "the same count IAUS reads" is not exact for drugs; Kit::buff[k] best item may be a FOOD while the unlock counts potions only (an unlocked type can make the food the drunk item). Cosmetic.
+  Reasoning: the reviewer graded it cosmetic. Author's note (fix round 2): a drug has no buff fx after `ReadConsumable` (it returns before `ConsumableBuffs` for a hostile item, `logistics/LootNeed.cpp ReadConsumableImpl`), so the first edge counts nothing today; the second only picks which item of an already-unlocked type is drunk. Drain with the next buff-potion round.

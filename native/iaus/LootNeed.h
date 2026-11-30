@@ -55,6 +55,18 @@ namespace MFO::Iaus {
         bool  melee = false, ranged = false, caster = false, sneaks = false;
         std::array<int, kRestoreFamilies> restore{};   // restore potions carried per family (CountPotions)
         std::array<int, kBuffKinds>       buff{};      // consumables carried that hold each buff kind
+        // HIS STOCK PER BUFF TYPE (marth 2026-11-30: "useful types are looted"; "they'll always loot them if available"): POTIONS per type, FortifySkill
+        // per skill line (PotionBuff.h BuffTypeStock, the count IAUS's unlock reads on Kit::buffTypes), and how many of a useful type he keeps
+        // (ConsumableWorth.h BuffLootAim of the live WorthTable, the loose aim 20; 0 = the rule is off). BuffCarryNeed reads both.
+        BuffTypeStock types;
+        int   buffAim = 0;
+        // WHAT HIS CLASS USES, for the buff rule (review N1 of bdad70d2): Snapshot.h BuffRolesFor's answer, the SAME the IAUS unlock reads (the game:
+        // Logistics::BuffRolesFor in ReadLootInv; the sim: LootInvOf). BuffTarget / BuffAimTarget read only this, never the role flags above.
+        BuffRoles buffRoles;
+        // THE WEIGHT CAP (marth 11-30: "Cap potion weight to a reasonable percentage of carry weight"; WorthTable::buffTypeWeightShare): what his buff
+        // POTIONS weigh now (each potion that holds a buff kind, food and hostile items excluded) and the most they may weigh for the aim to take more
+        // (ConsumableWorth.h BuffWeightCap; < 0 = no cap). BuffAimRoom reads both.
+        float buffWeight = 0.0f, buffWeightCap = -1.0f;
         int   poisons = 0;                             // poisons carried (ALCH with the poison flag)
         // SOUL GEMS' USE (marth 2026-11-13: "cap em, but better is a weapon charge check a weapon with a charge below 50% triggers the
         // looting of gems"): the LOWEST charge, as a fraction of its maximum, over every copy of every enchanted weapon he carries (runtime
@@ -236,6 +248,7 @@ namespace MFO::Iaus {
         float       score = 0.0f;
         bool        take = false;
         int         takeCount = 0;   // consumables only: how many of the stack (need shortfall, or all for a sale take)
+        bool        buffAim = false; // the score is a useful buff type's LOOT AIM need (BuffCarryNeed aim): a thief steals it by the loot rule (ScoreStealNeed)
         std::string why;
     };
 
@@ -270,32 +283,59 @@ namespace MFO::Iaus {
         }
     }
 
-    // How many of a buff kind he wants carried: the kinds IAUS drinks (Generate.cpp buff block), mirrored by role. Water breathing and the
-    // cures are catalogued only (nothing drinks them yet): target 0, so they are worth their sale gold only. a_skillAv: FortifySkill's skill.
+    // His roles as the buff rule reads them: LootInv::buffRoles, the ONE roles reader's answer (Snapshot.h BuffRolesFor; review N1).
+    [[nodiscard]] inline const BuffRoles& BuffRolesOf(const LootInv& a_inv) { return a_inv.buffRoles; }
+    // How many of a buff kind he wants carried (the table's carry targets): only a kind useful to him (PotionBuff.h BuffUseful, THE one judgement the
+    // IAUS unlock also calls), so water breathing, the cures, the crafting skills, pickpocket and lockpicking are worth their sale gold only.
+    // a_skillAv: FortifySkill's skill (-1 = none: no FortifySkill target).
     [[nodiscard]] inline int BuffTarget(BuffKind a_k, int a_skillAv, const LootInv& a_inv, const LootTuning& a_t) {
-        const bool weapon = a_inv.melee || a_inv.ranged;
+        if (!BuffUseful(a_k, a_skillAv, BuffRolesOf(a_inv))) return 0;
         if (IsResist(a_k)) return a_t.resistTarget;
-        switch (a_k) {
-        case BuffKind::FortifyHealth:  return a_t.fortifyTarget;
-        case BuffKind::FortifyStamina: return weapon ? a_t.fortifyTarget : 0;
-        case BuffKind::FortifyMagicka: return a_inv.caster ? a_t.fortifyTarget : 0;
-        case BuffKind::FortifyAttack:  return weapon ? a_t.fortifyTarget : 0;
-        case BuffKind::FortifySkill:
-            switch (SkillGroupOf(a_skillAv)) {
-            case SkillGroup::Melee:   return a_inv.melee ? a_t.fortifyTarget : 0;
-            case SkillGroup::Ranged:  return a_inv.ranged ? a_t.fortifyTarget : 0;
-            case SkillGroup::Magic:   return a_inv.caster ? a_t.fortifyTarget : 0;
-            case SkillGroup::Stealth: return a_inv.sneaks ? a_t.fortifyTarget : 0;
-            case SkillGroup::Other:   return 0;
-            }
-            return 0;
-        case BuffKind::RegenHealth:  return a_t.regenTarget;
-        case BuffKind::RegenStamina: return weapon ? a_t.regenTarget : 0;
-        case BuffKind::RegenMagicka: return a_inv.caster ? a_t.regenTarget : 0;
-        case BuffKind::Invisibility: return a_inv.sneaks ? a_t.invisTarget : 0;
-        default:                     return 0;
-        }
+        if (IsFortify(a_k)) return a_t.fortifyTarget;
+        if (IsRegen(a_k)) return a_t.regenTarget;
+        return a_k == BuffKind::Invisibility ? a_t.invisTarget : 0;
     }
+    // THE LOOT AIM (marth 2026-11-30: "Aiming for 10-20 loosely, they'll always loot them if available"): a type useful to him is looted whenever one
+    // is there, up to the loose aim (LootInv::buffAim, WorthTable::buffTypeAim): the need score's only upper bound. 0 = not useful, or the rule is off.
+    [[nodiscard]] inline int BuffAimTarget(BuffKind a_k, int a_skillAv, const LootInv& a_inv) {
+        return a_inv.buffAim > 0 && BuffUseful(a_k, a_skillAv, BuffRolesOf(a_inv)) ? a_inv.buffAim : 0;
+    }
+    // ONE buff type's carry need: the table target over every consumable of the kind (LootInv::buff, food included) and, for a POTION, the loot aim
+    // over his potions of that type (LootInv::types: a food never moves the per-type stock, so it is never taken for it). The larger wins. Under
+    // the aim a useful potion scores at least needBase x buffScale (0.52 at the placeholders, over takeThreshold 0.5): it is taken whenever it is
+    // there, while the carry room and the crime pre-checks allow.
+    // a_aimRoom: how many potions the aim may still take under the WEIGHT CAP (BuffAimRoom; 0 = none: the aim drops out, the table target stands). An aim
+    // need's shortfall (target - have) is bounded by it, so a take never carries his buff potions past the cap.
+    struct BuffCarry { float score = 0.0f; int have = 0, target = 0; bool aim = false; };
+    [[nodiscard]] inline BuffCarry BuffCarryNeed(BuffKind a_k, int a_skillAv, int a_aimRoom, const LootInv& a_inv, const LootTuning& a_t) {
+        BuffCarry c;
+        const auto i = static_cast<std::size_t>(a_k);
+        if (i >= kBuffKinds) return c;
+        c.have = a_inv.buff[i]; c.target = BuffTarget(a_k, a_skillAv, a_inv, a_t);
+        c.score = NeedScore(c.have, c.target, a_t) * a_t.buffScale;
+        if (a_aimRoom > 0) {
+            const int th = a_inv.types.Of(a_k, a_skillAv), tt = BuffAimTarget(a_k, a_skillAv, a_inv);
+            const float u = NeedScore(th, tt, a_t) * a_t.buffScale;
+            if (u > c.score) { c.score = u; c.have = th; c.target = (std::min)(tt, th + a_aimRoom); c.aim = true; }
+        }
+        return c;
+    }
+    // THE WEIGHT CAP's room (marth 11-30: "Cap potion weight to a reasonable percentage of carry weight, and implement a similar system to arrows where
+    // the most useful potions have priority"; WorthTable::buffTypeWeightShare): how many potions of a_weight each the aim may still take. Only a buff
+    // POTION (not a food, not hostile, at least one buff kind) is ever taken for the aim: anything else has room 0. No cap (< 0) or a weightless potion:
+    // unbounded. The ARROW ROAD's shape (logistics/SwapUp.cpp SwapUpAmmoTakeSet): a bound on what is carried, the best taken first (LootConsumablesNeed
+    // sorts one visit's items by this same loot score and re-judges after each take), and what would land past the bound is not taken. Unlike ammo,
+    // nothing he already holds is ever shed: there is no ALCH sell road (LootTuning::consumableSellRoad).
+    inline constexpr int kBuffAimRoomMax = 1000000;
+    [[nodiscard]] inline int BuffAimRoom(bool a_buffPotion, float a_weight, const LootInv& a_inv) {
+        if (!a_buffPotion) return 0;
+        if (!(a_inv.buffWeightCap >= 0.0f)) return kBuffAimRoomMax;
+        const float left = a_inv.buffWeightCap - a_inv.buffWeight;
+        if (!(left > 0.0f)) return 0;
+        if (!(a_weight > 0.0f) || !std::isfinite(a_weight)) return kBuffAimRoomMax;
+        return static_cast<int>((std::min)(std::floor(left / a_weight), static_cast<float>(kBuffAimRoomMax)));
+    }
+    [[nodiscard]] inline bool IsBuffPotion(const Consumable& a_c) { return !a_c.food && !a_c.hostile && !a_c.fx.empty(); }
 
     // One loot CATEGORY: is it worth a trip / a strip right now? Consumables (Potions) score their best family need here; the item filter
     // (ScoreConsumable) then picks the items. Equipment / valuables / jewellery / soul gems / ingredients keep their own per-item rules
@@ -326,22 +366,24 @@ namespace MFO::Iaus {
                 const float s = NeedScore(a_inv.restore[static_cast<std::size_t>(f)], RestoreTarget(f, a_inv, a_t), a_t);
                 if (s > best) { best = s; bestFam = f; }
             }
-            int bestBuff = -1;
+            int bestBuff = -1; BuffCarry bestCarry;
+            const int aimRoom = BuffAimRoom(true, 0.0f, a_inv);   // the category: is there ANY room under the weight cap (the item judge bounds the count)
             for (std::size_t i = 0; i < kBuffKinds; ++i) {
                 const auto k = static_cast<BuffKind>(i);
                 if (k == BuffKind::FortifySkill) continue;   // per-skill: judged per item only
-                const float s = NeedScore(a_inv.buff[i], BuffTarget(k, -1, a_inv, a_t), a_t) * a_t.buffScale;
-                if (s > best) { best = s; bestFam = -1; bestBuff = static_cast<int>(i); }
+                const BuffCarry bc = BuffCarryNeed(k, -1, aimRoom, a_inv, a_t);
+                if (bc.score > best) { best = bc.score; bestFam = -1; bestBuff = static_cast<int>(i); bestCarry = bc; }
             }
             // NEED only: no ALCH sell road exists (review F2), so a stocked follower leaves potions, food and drink alone.
             v.score = best;
+            v.buffAim = bestBuff >= 0 && bestCarry.aim;
             constexpr const char* fam[] = { "health", "stamina", "magicka" };
             if (bestFam >= 0)
                 std::snprintf(buf, sizeof buf, "need restore %s %d/%d", fam[bestFam], a_inv.restore[static_cast<std::size_t>(bestFam)],
                               RestoreTarget(bestFam, a_inv, a_t));
             else if (bestBuff >= 0)
-                std::snprintf(buf, sizeof buf, "need buff %s %d", std::string(BuffName(static_cast<BuffKind>(bestBuff))).c_str(),
-                              a_inv.buff[static_cast<std::size_t>(bestBuff)]);
+                std::snprintf(buf, sizeof buf, "need buff %s %d/%d%s", std::string(BuffName(static_cast<BuffKind>(bestBuff))).c_str(),
+                              bestCarry.have, bestCarry.target, bestCarry.aim ? " (the type's loot aim)" : "");
             else
                 std::snprintf(buf, sizeof buf, "stocked, no sell road for consumables");
             break;
@@ -378,8 +420,16 @@ namespace MFO::Iaus {
     // of what would be taken. Only a NEED-driven score may steal (the caller passes potions, lockpicks, soul gems; never a sale-value kind such
     // as valuables, equipment or jewellery). risk = stealRiskWeight * clamp01(value * stealBountyPerGold / stealBountyRef); TAKE iff
     // need - risk >= stealNeedMin. The witness pre-check (Steal::Check) is separate and decides whether the take really happens.
+    // A USEFUL BUFF TYPE UNDER ITS LOOT AIM (a_need.buffAim; marth 2026-11-30, verbatim: "With current rules (never steal if get caught, making getting
+    // caught impossible) stealing has the same rules as looting"): the steal takes exactly when looting would (a_need.take, the same need, the same count),
+    // no risk term and no stealNeedMin. Every crime pre-check (the witness check, TheftGate) stays as it is and still decides the real take.
     [[nodiscard]] inline LootVerdict ScoreStealNeed(const LootVerdict& a_need, float a_value, const LootTuning& a_t = DefaultLootTuning()) {
         LootVerdict v;
+        if (a_need.buffAim) {
+            v.score = a_need.score; v.takeCount = a_need.takeCount; v.take = a_need.take; v.buffAim = true;
+            v.why = "a useful buff type under its loot aim: steals as it would loot (marth 11-30); " + a_need.why;
+            return v;
+        }
         const float bounty = std::max(a_value, 0.0f) * a_t.stealBountyPerGold;
         const float risk = a_t.stealRiskWeight * (a_t.stealBountyRef > 0.0f ? LootClamp01(bounty / a_t.stealBountyRef) : 1.0f);
         v.score = a_need.score - risk;
@@ -416,8 +466,9 @@ namespace MFO::Iaus {
         LootVerdict v;
         if (a_count <= 0) { v.why = "empty"; return v; }
         const float room = CarryRoom(a_inv, a_t);
-        float need = 0.0f; int needShort = 0;
+        float need = 0.0f; int needShort = 0; bool needAim = false;
         std::string needWhy;
+        const int aimRoom = BuffAimRoom(IsBuffPotion(a_c), a_c.weight, a_inv);   // the weight cap (marth 11-30): how many the aim may still take
         if (!a_c.hostile) {
             constexpr const char* fam[] = { "health", "stamina", "magicka" };
             // A FOOD never creates a restore need (review F1): the stock count (CountPotions / PotionRestores) excludes food, so the need
@@ -426,16 +477,15 @@ namespace MFO::Iaus {
                 if (a_c.restoreMag[static_cast<std::size_t>(f)] <= 0.0f) continue;
                 const int have = a_inv.restore[static_cast<std::size_t>(f)], tgt = RestoreTarget(f, a_inv, a_t);
                 const float s = NeedScore(have, tgt, a_t);
-                if (s > need) { need = s; needWhy = std::string("restore ") + fam[f] + " " + std::to_string(have) + "/" + std::to_string(tgt); }
+                if (s > need) { need = s; needAim = false; needWhy = std::string("restore ") + fam[f] + " " + std::to_string(have) + "/" + std::to_string(tgt); }
                 if (s > 0.0f) needShort = std::max(needShort, tgt - have);
             }
             for (const auto& fx : a_c.fx) {
                 const auto i = static_cast<std::size_t>(fx.kind);
                 if (i >= kBuffKinds) continue;
-                const int have = a_inv.buff[i], tgt = BuffTarget(fx.kind, fx.av, a_inv, a_t);
-                const float s = NeedScore(have, tgt, a_t) * a_t.buffScale;
-                if (s > need) { need = s; needWhy = std::string(BuffName(fx.kind)) + " " + std::to_string(have) + "/" + std::to_string(tgt); }
-                if (s > 0.0f) needShort = std::max(needShort, tgt - have);
+                const BuffCarry bc = BuffCarryNeed(fx.kind, fx.av, aimRoom, a_inv, a_t);
+                if (bc.score > need) { need = bc.score; needAim = bc.aim; needWhy = std::string(BuffName(fx.kind)) + " " + std::to_string(bc.have) + "/" + std::to_string(bc.target) + (bc.aim ? " (the type's loot aim)" : ""); }
+                if (bc.score > 0.0f) needShort = std::max(needShort, bc.target - bc.have);
             }
             if (a_c.food) need *= a_t.foodScale;
         } else {
@@ -447,6 +497,7 @@ namespace MFO::Iaus {
         char buf[96];
         if (need >= sale) {
             v.score = need;
+            v.buffAim = needAim;
             v.takeCount = std::min(a_count, needShort);
             v.why = (a_c.food ? "food need " : "need ") + (needWhy.empty() ? std::string("none") : needWhy);
         } else {

@@ -73,6 +73,10 @@ namespace Sim {
         { "worth.wealthFrac", &MFO::Iaus::WorthTable::wealthFrac }, { "worth.wealthFloor", &MFO::Iaus::WorthTable::wealthFloor }, { "worth.costWeight", &MFO::Iaus::WorthTable::costWeight },
         { "worth.scarcityRate", &MFO::Iaus::WorthTable::scarcityRate }, { "worth.restoreCostScale", &MFO::Iaus::WorthTable::restoreCostScale }, { "worth.restoreUseWeight", &MFO::Iaus::WorthTable::restoreUseWeight },
         { "worth.floor", &MFO::Iaus::WorthTable::floor }, { "worth.foodMinGain", &MFO::Iaus::WorthTable::foodMinGain },
+        // the per-type buff rule (marth 11-30, WorthTable "BUFF TYPES": rulings, never searched); --utility v1 sets buffTypeRule 0 (the rule off) unless --set names it (sim.cpp)
+        { "worth.buffTypeReserve", &MFO::Iaus::WorthTable::buffTypeReserve }, { "worth.buffTypeBuyBelow", &MFO::Iaus::WorthTable::buffTypeBuyBelow },
+        { "worth.buffTypeAim", &MFO::Iaus::WorthTable::buffTypeAim }, { "worth.buffTypeRule", &MFO::Iaus::WorthTable::buffTypeRule },
+        { "worth.buffTypeWeightShare", &MFO::Iaus::WorthTable::buffTypeWeightShare },   // the loot side's buff-potion weight cap (placeholder; Logistics.h FillBuffTypes)
     };
     struct LootKnobF { const char* name; float MFO::Iaus::LootTuning::* m; };
     struct LootKnobI { const char* name; int MFO::Iaus::LootTuning::* m; };

@@ -25,6 +25,7 @@
 #include "iaus/Reposition.h"   // batch I: H4, the back-off, the hidden step
 #include "iaus/SpellBook.h"
 #include "logistics/Logistics.h"
+#include "logistics/PotionFx.h"   // review N1: Logistics::BuffRolesFor (what his class uses, for the buff rule)
 
 #include <algorithm>
 #include <chrono>
@@ -594,6 +595,11 @@ namespace MFO::Iaus::Candidates {
         a_out.gen = Generated{};
         if (!Gather(a_follower, a_out.snap)) return false;
         a_out.gate = SpellBook::GateFor(a_out.snap.self.id);
+        // What his class uses, for the buff rule (review N1: the ONE roles reader the loot aim reads too). Read only while he carries a buff item (the drink
+        // side's only reader); worker, like the logistics service that reads it for looting.
+        if (a_out.snap.hasBook && std::any_of(a_out.snap.book.kit.buff.begin(), a_out.snap.book.kit.buff.end(), [](const PotionBuff& p) { return p.count > 0; }))
+            if (const auto it = g_followers.find(a_out.snap.self.id); it != g_followers.end())
+                a_out.snap.buffRoles = Logistics::BuffRolesFor(a_follower, it->second, a_out.gate);
         // Per-class curves: the class's own touch window (the default row = Reposition::kTouchSpentSec, so unchanged until a row differs).
         if (a_out.snap.touchAgo >= 0.0) a_out.snap.touchSpent = a_out.snap.touchAgo <= static_cast<double>(a_out.gate.touchSpentSec);
         // Card G3: the disengage exists only while its road does, and a point is asked for only when the generator could use

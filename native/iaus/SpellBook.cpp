@@ -180,6 +180,7 @@ namespace MFO::Iaus::SpellBook {
                 b.form = a_alc->GetFormID(); b.magnitude = c.foodRestoreMag[f]; b.value = c.value;
                 b.kindMask = kindMask; b.restoreMask = restoreMask; b.name = name;
             }
+            if (!c.food) a_kit.buffTypes.Note(c.fx, a_count);   // HIS STOCK PER BUFF TYPE (Snapshot.h Kit::buffTypes): potions only, each potion once per type
             std::array<bool, kBuffKinds> seen{};
             for (const auto& fx : c.fx) {
                 const auto i = static_cast<std::size_t>(fx.kind);
@@ -196,6 +197,19 @@ namespace MFO::Iaus::SpellBook {
                 b.kindMask    = kindMask;
                 b.restoreMask = restoreMask;
                 b.name        = name;
+            }
+            // FortifySkill PER SKILL LINE (review N2; Kit::skillBuff): the same count and best-potion rule as `buff`, once per line it holds.
+            std::array<bool, kSkillLines> seenLine{};
+            for (const auto& fx : c.fx) {
+                if (fx.kind != BuffKind::FortifySkill) continue;
+                const int q = SkillLineOf(fx.av);
+                if (q < 0) continue;
+                PotionBuff& b = a_kit.skillBuff[static_cast<std::size_t>(q)];
+                if (!seenLine[static_cast<std::size_t>(q)]) { b.count += a_count; seenLine[static_cast<std::size_t>(q)] = true; }
+                const bool better = b.form == 0 || fx.magnitude > b.magnitude || (fx.magnitude == b.magnitude && fx.duration > b.duration);
+                if (!better) continue;
+                b.form = a_alc->GetFormID(); b.magnitude = fx.magnitude; b.duration = fx.duration; b.av = fx.av; b.value = c.value;
+                b.kindMask = kindMask; b.restoreMask = restoreMask; b.name = name;
             }
         }
 
@@ -515,6 +529,8 @@ namespace MFO::Iaus::SpellBook {
                 if (k.buff[i].count > 0)
                     buffs += std::format("{}{}={}{}", buffs.empty() ? " | buff-potions " : " ", BuffName(static_cast<BuffKind>(i)), k.buff[i].count,
                                          k.buff[i].active ? "(live)" : "");
+            for (std::size_t q = 0; q < kSkillLines; ++q)   // his FortifySkill potions per skill line (Kit::buffTypes: the per-type stock reads these)
+                if (k.buffTypes.skill[q] > 0) buffs += std::format(" skill{}={}", q + 6, k.buffTypes.skill[q]);
             return std::format("spells offense={} control={} heal={} buff={} summon={} ward={} not-candidates={} | "
                                "scrolls={} staves={}{} | potions H{} S{} M{} | carries melee={} silver={} bow={} "
                                "crossbow={} arrows={} bolts={}{}",
@@ -623,6 +639,7 @@ namespace MFO::Iaus::SpellBook {
             {
                 const auto live = LiveBuffKinds(a_actor);
                 for (std::size_t i = 0; i < kBuffKinds; ++i) book->kit.buff[i].active = live[i];
+                for (auto& line : book->kit.skillBuff) line.active = live[static_cast<std::size_t>(BuffKind::FortifySkill)];   // the live read is per kind (any line)
             }
             for (auto& e : scrolls) book->entries.push_back(std::move(e));
             for (auto& e : staves) book->entries.push_back(std::move(e));

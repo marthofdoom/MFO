@@ -61,6 +61,28 @@ namespace MFO::Iaus {
         // FOOD: a restore food is offered only while he carries no restore POTION of that resource, and only if it restores at least this share
         // of the resource's maximum (an apple is not a heal).
         float foodMinGain = 0.05f;
+        // BUFF TYPES (marth 2026-11-30, verbatim: "above 3 of one type unlocks that type, useful types are looted and bought"; and "Aiming for 10-20
+        // loosely, they'll always loot them if available, only buy them if under 10"). His stock is read PER BUFF TYPE: a BuffKind, and FortifySkill
+        // per skill line (PotionBuff.h BuffTypeStock, Kit::buffTypes, counted per potion, never food). A type he holds MORE than buffTypeReserve
+        // potions of is UNLOCKED: he may drink it whenever it is useful (Generate.cpp BuffPotions gives it need 1, so the worth-the-gold gate opens at
+        // any price). At buffTypeReserve or fewer nothing changes: today's emergency rule (the fight's pressure decides). So the last buffTypeReserve
+        // of each type are his reserve, and drinking that type stops loosening when he is down to them. Only a type USEFUL TO HIS CLASS unlocks
+        // (PotionBuff.h BuffUseful over Snapshot.h BuffRolesFor, the ONE roles reader); every other gate stays (the kind must be useful in this fight, a
+        // resist must answer an incoming element, the kind not already live). A useful type is LOOTED whenever one is there, up to the loose aim
+        // buffTypeAim (iaus/LootNeed.h BuffCarryNeed; the carry room, take threshold and crime pre-checks stay), and BOUGHT only while he holds fewer
+        // than buffTypeBuyBelow (no buy road for buff potions exists yet: that row is read by nothing until one does). A THIEF steals a useful type by the
+        // same need as looting (marth 11-30: "stealing has the same rules as looting"; iaus/LootNeed.h ScoreStealNeed).
+        // THE WEIGHT CAP (marth 11-30: "Cap potion weight to a reasonable percentage of carry weight, and implement a similar system to arrows where the
+        // most useful potions have priority"): the aim takes a buff potion only while his buff potions weigh less than buffTypeWeightShare of his carry
+        // weight, and only as many as fit under it (iaus/LootNeed.h BuffAimRoom); one visit takes the most useful first (the loot score, best first, as
+        // the arrow road takes its best first). Over the cap the aim takes nothing; nothing he holds is dropped or sold (no ALCH sell road exists).
+        float buffTypeReserve = 3.0f;    // RULING (marth 11-30: "above 3 of one type unlocks that type"), NOT a placeholder, NOT searched: his reserve per type
+        float buffTypeBuyBelow = 10.0f;  // RULING (marth 11-30: "only buy them if under 10"), NOT searched: buy a useful type only while he holds fewer
+        float buffTypeAim = 20.0f;       // RULING (marth 11-30: "Aiming for 10-20 loosely"), NOT searched: the loose upper aim per type, the loot keep bound
+        float buffTypeWeightShare = 0.15f;   // PLACEHOLDER (marth 11-30 "a reasonable percentage of carry weight"; no number given), NOT searched (loot side, no fight reads it): the most his buff potions may weigh, as a share of his carry weight, for the aim to take more
+        // The rule's switch: 1 = on, 0 = off: no unlock, no loot aim, no weight cap (the sim's --utility v1). The usefulness filter on the loot's own
+        // carry targets (BuffTarget via BuffUseful: pickpocket / lockpicking / crafting lines keep no target) is NOT part of the switch (review N5). Not searched
+        float buffTypeRule = 1.0f;
     };
 
     // The by-name edit surface of the table above (MFO_Tuning/potions.txt: `worth.<name>=<v>`; iaus/TuningFile.cpp). ONE list, next to the table: add a
@@ -78,6 +100,9 @@ namespace MFO::Iaus {
             { "costWeight", &WorthTable::costWeight, 0.0f, false, kInf }, { "scarcityRate", &WorthTable::scarcityRate, 0.0f, false, kInf },
             { "restoreCostScale", &WorthTable::restoreCostScale, 0.0f, false, kInf }, { "restoreUseWeight", &WorthTable::restoreUseWeight, 0.0f, false, kInf },
             { "floor", &WorthTable::floor, 0.0f, false, 1.0f }, { "foodMinGain", &WorthTable::foodMinGain, 0.0f, false, 1.0f },
+            { "buffTypeReserve", &WorthTable::buffTypeReserve, 0.0f, false, kInf }, { "buffTypeBuyBelow", &WorthTable::buffTypeBuyBelow, 0.0f, false, kInf },
+            { "buffTypeAim", &WorthTable::buffTypeAim, 0.0f, false, kInf }, { "buffTypeRule", &WorthTable::buffTypeRule, 0.0f, false, 1.0f },
+            { "buffTypeWeightShare", &WorthTable::buffTypeWeightShare, 0.0f, false, 1.0f },
         };
         if (!std::isfinite(a_v)) { if (a_why) *a_why = "not a finite number"; return false; }
         for (const Knob& k : kKnobs) if (a_name == k.name) {
@@ -127,6 +152,25 @@ namespace MFO::Iaus {
         const float ref = std::max(a_gold * a_t.wealthFrac, a_t.wealthFloor);
         const float scarcity = 1.0f / (1.0f + std::max(0.0f, a_t.scarcityRate) * static_cast<float>(std::max(a_count, 1) - 1));
         return WorthUnit(a_value / ref * a_t.costWeight * scarcity * (a_restore ? WorthUnit(a_t.restoreCostScale) : 1.0f));
+    }
+
+    // THE PER-TYPE BUFF RULE (WorthTable "BUFF TYPES"): a type with a_typeStock potions is unlocked when the rule is on and he holds MORE than
+    // buffTypeReserve of it. BuffLootAim = how many of a useful type the loot scorer keeps (the loose aim; 0 = the rule is off). Both read the
+    // table, so the drink side and the loot side can never disagree on a number.
+    inline constexpr float kBuffCountMax = 1.0e6f;   // a row past this reads as this (no float -> int overflow)
+    [[nodiscard]] inline bool BuffTypeUnlocked(int a_typeStock, const WorthTable& a_t) {
+        if (!(a_t.buffTypeRule > 0.0f) || !(a_t.buffTypeReserve >= 0.0f)) return false;   // off, or a NaN / negative reserve: today's rule
+        return static_cast<float>(a_typeStock) > (std::min)(a_t.buffTypeReserve, kBuffCountMax);
+    }
+    [[nodiscard]] inline int BuffLootAim(const WorthTable& a_t) {
+        if (!(a_t.buffTypeRule > 0.0f) || !(a_t.buffTypeAim >= 0.0f)) return 0;
+        return static_cast<int>(std::floor((std::min)(a_t.buffTypeAim, kBuffCountMax)));
+    }
+    // THE WEIGHT CAP (WorthTable "BUFF TYPES"): the most his buff potions may weigh for the loot aim to take more, from his carry weight. < 0 = no cap
+    // (the rule off, an unknown carry weight or a non-finite share).
+    [[nodiscard]] inline float BuffWeightCap(float a_capacity, const WorthTable& a_t) {
+        if (!(a_t.buffTypeRule > 0.0f) || !(a_capacity > 0.0f) || !std::isfinite(a_capacity) || !(a_t.buffTypeWeightShare >= 0.0f)) return -1.0f;
+        return (std::min)(a_t.buffTypeWeightShare, 1.0f) * a_capacity;
     }
 
     [[nodiscard]] inline float Worth(float a_need, float a_costShare) {

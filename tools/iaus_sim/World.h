@@ -271,6 +271,8 @@ namespace Sim {
         long   decCross[10] = {}, decDownAfter[10] = {};
         long   drinksH = 0, downsWithPotH = 0, downsMidDrink = 0, potFracN = 0; double drinkAtSum = 0, potHeal = 0, potWaste = 0, potFracSum = 0;
         int    buffStock0 = -1;   // the tune's follow-up round (review F3 of cd978c55, marth 11-30 "Depends on number in stock"): his buff potions in stock at the fight's start (-1 = --consumables off); sim.cpp Agg bins his action time by it
+        bool   typeOpen0 = false;   // review N4: the subject held an UNLOCKED buff type at the fight's start (Setup.h; sim.cpp Agg btype.open%)
+        double buffOpenSec = 0;   // marth 11-30 per-type rule: his drink_buff seconds on a type that was UNLOCKED when he drank it (Snapshot.h BuffTypeOpen; Policy.h DrinkBuff); sim.cpp Agg btype.*
         // ── SIM V3 tallies of the subject (iaus-sim-v3.md section 4, 5, 6) ──
         // DELIVERY: casts his decisions fired (castPick) and what became of each: released (castFired), released at a target he could not
         // see (castNoLos, a subset of fired), held by the line of fire at least once (castLofHeld) and for how long (castLofSec), given up
@@ -1255,7 +1257,8 @@ namespace Sim {
                     else if (g_kitsAny && MFO::Iaus::IsRegen(K)) x.fx.push_back({ 8, m, K == MFO::Iaus::BuffKind::RegenHealth ? 0 : K == MFO::Iaus::BuffKind::RegenMagicka ? 1 : 2, until, x.c.id, bk });
                     else if (g_kitsAny && K == MFO::Iaus::BuffKind::Invisibility) { x.invisUntil = std::max(x.invisUntil, until); x.fx.push_back({ 9, 0.0f, -1, until, x.c.id, bk });
                         if (x.stealthy) { x.rec.lost = true; x.rec.lostAt = now; x.rec.level = -1; x.pairLvl.clear(); } }   // the group loses him at once, as the cloak (H10) does
-                    c.book.kit.buff[static_cast<std::size_t>(bk)].active = true; }
+                    c.book.kit.buff[static_cast<std::size_t>(bk)].active = true;
+                    if (K == MFO::Iaus::BuffKind::FortifySkill) for (auto& ln : c.book.kit.skillBuff) ln.active = true; }   // review N2: the live read is per kind, every line follows it (SpellBook.cpp)
             } else if (kind == Act::Drink && x.ctl >= 0) {
                 const Ctl& c = ctl[static_cast<std::size_t>(x.ctl)];
                 // A potion with a duration restores its magnitude PER SECOND for that long (the record's ValueModifier effect); without one, at once.
@@ -1828,7 +1831,8 @@ namespace Sim {
                 if (e.until <= now) {
                     if (e.kind == 6) { float& mx = e.av == 0 ? x.c.hpMax : e.av == 1 ? x.c.mpMax : x.c.spMax; float& cur = e.av == 0 ? x.c.hp : e.av == 1 ? x.c.mp : x.c.sp; mx -= e.v; cur = std::min(cur, mx); }
                     if (e.buff >= 0 && x.ctl >= 0) { const int bk = e.buff; bool still = false; for (const Effect& o : x.fx) still = still || (&o != &e && o.buff == bk && o.until > now);
-                        ctl[static_cast<std::size_t>(x.ctl)].book.kit.buff[static_cast<std::size_t>(bk)].active = still; }
+                        ctl[static_cast<std::size_t>(x.ctl)].book.kit.buff[static_cast<std::size_t>(bk)].active = still;
+                        if (bk == static_cast<int>(MFO::Iaus::BuffKind::FortifySkill)) for (auto& ln : ctl[static_cast<std::size_t>(x.ctl)].book.kit.skillBuff) ln.active = still; }   // review N2: every line follows the kind
                     x.fx[i] = x.fx.back(); x.fx.pop_back(); continue; }
                 if (e.kind == 0) Hurt(x, e.v * TM::dt, Find(e.src)); else if (e.kind == 1) Heal(x, e.v * TM::dt, nullptr, false); else if (e.kind == 4) x.c.mp = std::min(x.c.mpMax, x.c.mp + e.v * TM::dt); else if (e.kind == 5) x.c.sp = std::min(x.c.spMax, x.c.sp + e.v * TM::dt); else if (e.kind == 2) x.armorBuff = std::max(x.armorBuff, e.v);
                 ++i;

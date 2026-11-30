@@ -255,7 +255,7 @@ namespace Sim {
     }
     inline void FillConsumablesV1(Ctl& c, std::uint64_t seed) {   // --kits v1: main's draw, VERBATIM
         using MFO::Iaus::BuffKind; Rng C; C.g.seed(seed * 0x9E3779B97F4A7C15ULL + 0x5C0A5ULL + static_cast<std::uint64_t>(c.body) * 7919ULL);
-        Kit& k = c.book.kit; k.gold = static_cast<float>(C.I(50, 1500));
+        Kit& k = c.book.kit; k.gold = static_cast<float>(C.I(50, 1500)); k.buffTypes = {}; k.skillBuff = {};
         const float bc[3] = { 0.5f, 0.6f, 0.6f }, mag[3] = { c.potH, c.potS, c.potM };   // families: 0 health, 1 stamina, 2 magicka
         for (int f = 0; f < 3; ++f) { k.restoreBestMag[static_cast<std::size_t>(f)] = mag[f]; k.restoreValue[static_cast<std::size_t>(f)] = AutoCalcValue(bc[f], mag[f], c.potDur[f == 0 ? 0 : f == 1 ? 2 : 1]); }
         const bool weapon = c.fam != Cls::Mage, caster = c.fam == Cls::Mage || c.gate.spellsOnClass;
@@ -263,6 +263,8 @@ namespace Sim {
             const auto i = static_cast<std::size_t>(kind); const bool has = C.P(0.6f); const int n = C.I(1, 2); if (!has) return;
             MFO::Iaus::PotionBuff& p = k.buff[i]; p.form = 0xFB000000u + static_cast<std::uint32_t>(i); p.count = n; p.magnitude = m; p.duration = dur; p.av = av;
             p.value = AutoCalcValue(bcost, m, dur); p.kindMask = 1u << i; p.restoreMask = 0; p.name = std::string(MFO::Iaus::BuffName(kind));
+            k.buffTypes.Note(std::array{ MFO::Iaus::PotionFx{ kind, m, dur, av } }, n);   // his stock per buff type (Snapshot.h Kit::buffTypes): one kind per lab potion
+            if (kind == BuffKind::FortifySkill && MFO::Iaus::SkillLineOf(av) >= 0) k.skillBuff[static_cast<std::size_t>(MFO::Iaus::SkillLineOf(av))] = p;   // review N2: the per-line record (one line per lab kit)
             c.buffMag[i] = m; c.buffDur[i] = dur; };
         const float tier[3] = { 20.0f, 40.0f, 60.0f };
         give(BuffKind::FortifyHealth, tier[C.I(0, 2)], 60.0f, 0.35f, 24);
@@ -314,7 +316,7 @@ namespace Sim {
     inline void FillConsumables(Ctl& c, std::uint64_t seed) {
         if (!g_kitsAny) { FillConsumablesV1(c, seed); return; }
         using MFO::Iaus::BuffKind; const KitDraws& K = g_kitDraws; Rng C; C.g.seed(seed * 0x9E3779B97F4A7C15ULL + 0x5C0A5ULL + static_cast<std::uint64_t>(c.body) * 7919ULL);
-        Kit& k = c.book.kit; k.gold = static_cast<float>(C.I(50, 1500));
+        Kit& k = c.book.kit; k.gold = static_cast<float>(C.I(50, 1500)); k.buffTypes = {}; k.skillBuff = {};
         const float bc[3] = { 0.5f, 0.6f, 0.6f }, mag[3] = { c.potH, c.potS, c.potM };   // families: 0 health, 1 stamina, 2 magicka
         for (int f = 0; f < 3; ++f) { k.restoreBestMag[static_cast<std::size_t>(f)] = mag[f]; k.restoreValue[static_cast<std::size_t>(f)] = AutoCalcValue(bc[f], mag[f], c.potDur[f == 0 ? 0 : f == 1 ? 2 : 1]); }
         bool resist[5] = {}; { int order[5] = { 0, 1, 2, 3, 4 }; for (int i = 4; i > 0; --i) std::swap(order[i], order[C.I(0, i)]); for (int i = 0; i < std::min(5, K.resists); ++i) resist[order[i]] = true; }
@@ -327,6 +329,8 @@ namespace Sim {
             const auto i = static_cast<std::size_t>(r.kind); const bool invis = r.kind == BuffKind::Invisibility; const float dur = invis ? m : r.dur, mg = invis ? 0.0f : m;
             MFO::Iaus::PotionBuff& p = k.buff[i]; p.form = 0xFB000000u + static_cast<std::uint32_t>(i); p.count = n; p.magnitude = mg; p.duration = dur; p.av = av;
             p.value = AutoCalcValue(r.baseCost, mg, dur); p.kindMask = 1u << i; p.restoreMask = 0; p.name = std::string(MFO::Iaus::BuffName(r.kind));
+            k.buffTypes.Note(std::array{ MFO::Iaus::PotionFx{ r.kind, mg, dur, av } }, n);   // his stock per buff type (Snapshot.h Kit::buffTypes), the counts KitDraws drew
+            if (r.kind == BuffKind::FortifySkill && MFO::Iaus::SkillLineOf(av) >= 0) k.skillBuff[static_cast<std::size_t>(MFO::Iaus::SkillLineOf(av))] = p;   // review N2: the per-line record (one line per lab kit)
             c.buffMag[i] = mg; c.buffDur[i] = dur; }
         auto food = [&](int f, std::uint32_t form, float m, float value, const char* name) {
             const bool has = C.P(0.5f); const int n = C.I(1, 3); if (!has) return;
@@ -412,7 +416,14 @@ namespace Sim {
           if (fs.subjectPotionsM >= 0) F.ctl[0].book.kit.potionsMagicka = fs.subjectPotionsM; if (fs.subjectPotionsS >= 0) F.ctl[0].book.kit.potionsStamina = fs.subjectPotionsS; if (fs.subjectArrows >= 0 && s0.arrows > 0) s0.arrows = fs.subjectArrows; }
         { Kit& k0 = F.ctl[0].book.kit; if (g_forcePot[0] >= 0) k0.potionsHealth = g_forcePot[0]; if (g_forcePot[1] >= 0) k0.potionsMagicka = g_forcePot[1]; if (g_forcePot[2] >= 0) k0.potionsStamina = g_forcePot[2]; }   // --potion-calib
         if (g_consumables) for (Ctl& c : F.ctl) FillConsumables(c, fs.seed);
-        if (g_consumables) { int n = 0; for (const auto& p : F.ctl[0].book.kit.buff) n += std::max(0, p.count); F.t.buffStock0 = n; }   // review F3: the subject's buff stock at the start (read only by sim.cpp Agg)
+        if (g_consumables) { int n = 0; for (const auto& p : F.ctl[0].book.kit.buff) n += std::max(0, p.count); F.t.buffStock0 = n;   // review F3: the subject's buff stock at the start (read only by sim.cpp Agg)
+            // review N4: did he hold an UNLOCKED type at the start (Snapshot.h BuffTypeOpen over every kind and FortifySkill line he carries)? sim.cpp Agg btype.open%:
+            // the follow-up round refuses a run where no fight had one (tune_driver.py), so the per-type gate is never graded vacuously.
+            const Ctl& s0 = F.ctl[0]; const Kit& k0 = s0.book.kit; const MFO::Iaus::BuffRoles r0 = SimBuffRoles(s0); bool open0 = false;
+            for (std::size_t i = 0; i < k0.buff.size() && !open0; ++i) { if (k0.buff[i].count <= 0) continue; const auto kind = static_cast<MFO::Iaus::BuffKind>(i);
+                if (kind != MFO::Iaus::BuffKind::FortifySkill) { open0 = MFO::Iaus::BuffTypeOpen(k0, kind, k0.buff[i].av, r0, ActiveTuning()->worth); continue; }
+                for (const PotionBuff& ln : k0.skillBuff) if (ln.count > 0 && MFO::Iaus::BuffTypeOpen(k0, kind, ln.av, r0, ActiveTuning()->worth)) { open0 = true; break; } }
+            F.t.typeOpen0 = open0; }
         for (Ctl& c : F.ctl) { c.potions0 = c.book.kit.potionsHealth + c.book.kit.potionsMagicka + c.book.kit.potionsStamina; c.pot0[0] = c.book.kit.potionsHealth; c.pot0[1] = c.book.kit.potionsMagicka; c.pot0[2] = c.book.kit.potionsStamina; }
         F.interior = fs.interior; F.entryRoad = fs.engageOnSight || g_engageOnSight;
         if (g_stealth > 0) {   // drawn from a stream of their own, so a fight is the same fight in every stealth mode (and mode 0 is main's, draw for draw)

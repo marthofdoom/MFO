@@ -371,6 +371,7 @@ namespace Sim::Logi {
     // the stack, ApplyLootFloor: a restore below the weak-potion floor carries no restore), Equipment = loot_equipment's road, Gold = all
     // coin, Jewelry = every ring, SoulGems = every soul gem (LootSoulGems), Valuables = MISC at value / weight >= fValuablesRatio. The town
     // errand is today's (its buy list is the rows' needs, 34.6) in every arm. The IAUS arm replaces the rows: they never run on top of it.
+    inline void FillBuffTypes(MFO::Iaus::LootInv& a_inv, const Inv& v);
     inline MFO::Iaus::LootInv LootInvOf(const Inv& v, const Who& w) {
         MFO::Iaus::LootInv inv; using namespace MFO::Iaus;
         inv.usesArrows = w.Bow() && v.Count(Kind::Bow) > 0; inv.usesBolts = false;   // no crossbow in the fixture
@@ -381,6 +382,7 @@ namespace Sim::Logi {
         inv.restore[kRestoreHealth] = v.Count(Kind::PotionH); inv.restore[kRestoreStamina] = v.Count(Kind::PotionS); inv.restore[kRestoreMagicka] = v.Count(Kind::PotionM);
         for (const Stack& x : v.s) { const ItemDef& d = Items()[static_cast<std::size_t>(x.item)]; if (d.kind == Kind::Buff && d.bk >= 0) inv.buff[static_cast<std::size_t>(d.bk)] += x.count; }
         inv.poisons = v.Count(Kind::Poison); inv.soulGems = v.Count(Kind::SoulGem); inv.weaponChargeFrac = v.charge;
+        FillBuffTypes(inv, v);
         return inv;
     }
     [[nodiscard]] inline bool IsAlch(Kind k) { return k == Kind::PotionH || k == Kind::PotionM || k == Kind::PotionS || k == Kind::Buff || k == Kind::Food || k == Kind::Poison; }
@@ -394,6 +396,19 @@ namespace Sim::Logi {
         if (f >= 0) c.restoreMag[static_cast<std::size_t>(f)] = (d.power > 1.0f && d.power < PotionFloor()) ? 0.0f : d.power;   // ApplyLootFloor
         if (d.kind == Kind::Buff) { PotionFx fx; fx.kind = static_cast<BuffKind>(d.bk); fx.av = d.bk == static_cast<int>(BuffKind::FortifySkill) ? d.av : -1; fx.magnitude = d.power; fx.duration = d.dur; c.fx.push_back(fx); }
         return c;
+    }
+    // THE PER-TYPE BUFF STOCK, THE LOOT AIM AND THE WEIGHT CAP on the loot side (review N4 of bdad70d2; native logistics/LootNeed.cpp ReadLootInv): his POTIONS per
+    // buff type from each stack's record (ConsOf, the reader the item judge uses; food never counts), the aim BuffLootAim(Tune().t.worth) (0 under --utility v1:
+    // the rule is off, so v1 scores today's loot exactly), his buff potions' weight and the cap (ConsumableWorth.h BuffWeightCap of his capacity; re-read by a
+    // caller that changes the capacity), and the roles both sides read (the fixture has no class tree: his loadout, the role flags above; review N1).
+    inline void FillBuffTypes(MFO::Iaus::LootInv& a_inv, const Inv& v) {
+        using namespace MFO::Iaus;
+        for (const Stack& x : v.s) { const ItemDef& d = Items()[static_cast<std::size_t>(x.item)]; if (!IsAlch(d.kind) || x.count <= 0) continue;
+            const Consumable c = ConsOf(d); if (c.food || c.hostile) continue;
+            a_inv.types.Note(c.fx, x.count); if (IsBuffPotion(c)) a_inv.buffWeight += c.weight * static_cast<float>(x.count); }
+        a_inv.buffAim = BuffLootAim(Tune().t.worth);
+        a_inv.buffWeightCap = BuffWeightCap(a_inv.capacity, Tune().t.worth);
+        a_inv.buffRoles.melee = a_inv.melee; a_inv.buffRoles.ranged = a_inv.ranged; a_inv.buffRoles.caster = a_inv.caster; a_inv.buffRoles.sneaks = a_inv.sneaks;
     }
     struct IausTally { long takes = 0, carryBreaks = 0; std::array<long, static_cast<std::size_t>(Kind::kCount)> byKind{}; };
     inline void IausSource(Inv& v, const Who& w, std::vector<Stack> items, IausTally* t) {

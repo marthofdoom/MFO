@@ -3329,6 +3329,7 @@ namespace {
         s.hasBook = true;
         PotionBuff& b = s.book.kit.buff[static_cast<std::size_t>(a_kind)];
         b.form = 0x3EAE9; b.count = 1; b.magnitude = a_mag; b.duration = a_dur; b.av = a_av; b.name = "Potion";
+        if (a_kind == BuffKind::FortifySkill && SkillLineOf(a_av) >= 0) s.book.kit.skillBuff[static_cast<std::size_t>(SkillLineOf(a_av))] = b;   // review N2: the per-line record the drink side reads
         return s;
     }
     // The score of the first DrinkBuff candidate of that kind, -1 when none is generated.
@@ -3433,6 +3434,237 @@ static void BuffPotions() {
         Check(SkillGroupOf(8) == SkillGroup::Ranged && SkillGroupOf(6) == SkillGroup::Melee && SkillGroupOf(20) == SkillGroup::Magic &&
               SkillGroupOf(15) == SkillGroup::Stealth && SkillGroupOf(10) == SkillGroup::Other && SkillSchoolOf(20) == kDestruction &&
               SkillSchoolOf(19) == kConjuration && SkillSchoolOf(8) == -1, "skill groups and schools");
+    }
+    {
+        // BUFF TYPES (feat/buff-stock fix round, marth 2026-11-30: "above 3 of one type unlocks that type, useful types are looted and bought"; "Aiming for
+        // 10-20 loosely, they'll always loot them if available, only buy them if under 10"; his pick "Fight buffs useful to his class"). WorthTable
+        // "BUFF TYPES" rows (rulings), ConsumableWorth.h BuffTypeUnlocked / BuffLootAim, PotionBuff.h BuffUseful / BuffTypeStock, Snapshot.h BuffTypeOpen.
+        const WorthTable& w = t.worth;
+        Check(w.buffTypeReserve == 3.0f && w.buffTypeBuyBelow == 10.0f && w.buffTypeAim == 20.0f && w.buffTypeRule == 1.0f, "buff types: marth's numbers ship (reserve 3, buy under 10, aim 20, rule on)");
+        bool under = true, over = true;
+        for (int n = 0; n <= 3; ++n) under = under && !BuffTypeUnlocked(n, w);
+        for (int n = 4; n <= 60; ++n) over = over && BuffTypeUnlocked(n, w);
+        Check(under && over, "buff types: 3 or fewer of a type = today's rule (the reserve), 4 or more unlocks it");
+        WorthTable off = w; off.buffTypeRule = 0.0f;
+        Check(!BuffTypeUnlocked(60, off) && BuffLootAim(off) == 0 && BuffLootAim(w) == 20, "buff types: the rule off unlocks nothing and keeps no loot aim; on, the loot aim is 20");
+        WorthTable frac = w; frac.buffTypeReserve = 3.5f;
+        Check(!BuffTypeUnlocked(3, frac) && BuffTypeUnlocked(4, frac), "buff types: a fractional reserve acts as the whole count above it");
+        std::string why;
+        Check(!SetWorthKnob(off, "buffTypeReserve", -1.0f, &why) && !SetWorthKnob(off, "buffTypeRule", 1.5f) && SetWorthKnob(off, "buffTypeAim", 30.0f) && off.buffTypeAim == 30.0f &&
+              SetWorthKnob(off, "buffTypeBuyBelow", 12.0f) && off.buffTypeBuyBelow == 12.0f, "buff types: the rows are potions.txt knobs (worth.buffType*) with their ranges");
+
+        // The per-type count: each potion once per type, FortifySkill per skill line (vanilla's PowerModifier av maps to the base line).
+        BuffTypeStock st;
+        st.Note(std::vector<PotionFx>{ { BuffKind::ResistFire, 50, 60, -1 }, { BuffKind::ResistFire, 20, 60, -1 }, { BuffKind::FortifyHealth, 20, 60, -1 } }, 2);
+        st.Note(std::vector<PotionFx>{ { BuffKind::FortifySkill, 20, 60, 10 } }, 12);          // fortify smithing
+        st.Note(std::vector<PotionFx>{ { BuffKind::FortifySkill, 20, 60, 6 + 129 } }, 2);      // fortify one-handed, as vanilla names it
+        Check(st.Of(BuffKind::ResistFire, -1) == 2 && st.Of(BuffKind::FortifyHealth, -1) == 2, "buff types: a mixed potion counts once under each type it holds");
+        Check(st.Of(BuffKind::FortifySkill, 10) == 12 && st.Of(BuffKind::FortifySkill, 6) == 2 && st.Of(BuffKind::FortifySkill, 135) == 2 && st.Of(BuffKind::FortifySkill, -1) == 0,
+              "buff types: FortifySkill is a type per skill line (12 smithing do not make one-handed 12)");
+
+        // REVIEW F1 pin: what counts is a type USEFUL TO HIS CLASS (PotionBuff.h BuffUseful, the ONE judgement both sides call).
+        BuffRoles knight; knight.melee = true;
+        BuffRoles thief = knight; thief.sneaks = true;
+        BuffRoles mage; mage.caster = true;
+        bool crafting = true;
+        for (int av : { 10, 16, 17, 23 }) crafting = crafting && !BuffUseful(BuffKind::FortifySkill, av, thief) && !BuffUseful(BuffKind::FortifySkill, av, mage);
+        Check(crafting, "buff types: fortify smithing / alchemy / speech / enchanting are useful to no class");
+        Check(!BuffUseful(BuffKind::FortifySkill, 13, thief) && !BuffUseful(BuffKind::FortifySkill, 14, thief), "buff types: pickpocket and lockpicking are useful to no class, a sneak class included");
+        Check(BuffUseful(BuffKind::FortifySkill, 15, thief) && !BuffUseful(BuffKind::FortifySkill, 15, knight), "buff types: fortify sneak counts only for a class that sneaks");
+        Check(!BuffUseful(BuffKind::FortifyMagicka, -1, knight) && BuffUseful(BuffKind::FortifyMagicka, -1, mage) && !BuffUseful(BuffKind::FortifyStamina, -1, mage) &&
+              BuffUseful(BuffKind::ResistFire, -1, mage) && !BuffUseful(BuffKind::WaterBreathing, -1, thief) && !BuffUseful(BuffKind::CurePoison, -1, thief) &&
+              BuffUseful(BuffKind::Invisibility, -1, thief) && !BuffUseful(BuffKind::Invisibility, -1, knight), "buff types: a kind his class cannot use is skipped (fortify magicka on a non-caster ...)");
+        Kit k; k.buffTypes.kind[static_cast<std::size_t>(BuffKind::FortifyMagicka)] = 10;
+        ClassGate noCast; noCast.treeOn = true; noCast.resolved = true; noCast.spellsOnClass = false;
+        BuffRoles anyLoadout; anyLoadout.melee = anyLoadout.ranged = anyLoadout.caster = true;
+        Check(!BuffTypeOpen(k, BuffKind::FortifyMagicka, -1, BuffRolesFor(noCast, anyLoadout), w) && BuffTypeOpen(k, BuffKind::FortifyMagicka, -1, mage, w), "buff types: 10 fortify magicka unlock nothing for a non-casting class");
+        ClassGate sneaky; sneaky.treeOn = true; sneaky.resolved = true; sneaky.sneakClass = true;
+        k.buffTypes.skill[13 - 6] = 10;
+        Check(!BuffTypeOpen(k, BuffKind::FortifySkill, 13, BuffRolesFor(sneaky, BuffRoles{}), w), "buff types: 10 fortify pickpocket unlock nothing, even for a sneak class");
+
+        // REVIEW N1 pin: ONE roles reader (Snapshot.h BuffRolesFor) feeds the unlock (Snapshot::buffRoles) AND the loot aim (LootInv::buffRoles). The two OLD
+        // reads differed for a non-casting class with a cast gambit (gate: no caster; loot: IsCasterFollower) and for an act.sneak row on a class that does
+        // not sneak: 20 fortify magicka / fortify sneak were looted and never unlocked. Now both read the class when classes are on, the loadout when off.
+        {
+            ClassGate knightOn = noCast; knightOn.weaponMelee = true; knightOn.weaponBow = knightOn.weaponCrossbow = false;
+            BuffRoles castGambitSneakRow; castGambitSneakRow.melee = true; castGambitSneakRow.caster = true; castGambitSneakRow.sneaks = true;   // his loadout (the old loot read)
+            const BuffRoles on = BuffRolesFor(knightOn, castGambitSneakRow);
+            Kit kk; kk.buffTypes.kind[static_cast<std::size_t>(BuffKind::FortifyMagicka)] = 10; kk.buffTypes.kind[static_cast<std::size_t>(BuffKind::FortifySkill)] = 10; kk.buffTypes.skill[15 - 6] = 10;
+            LootInv lv; lv.melee = lv.caster = lv.sneaks = true; lv.buffAim = BuffLootAim(w); lv.buffRoles = on;
+            const bool unlockMag = BuffTypeOpen(kk, BuffKind::FortifyMagicka, -1, on, w), unlockSneak = BuffTypeOpen(kk, BuffKind::FortifySkill, 15, on, w);
+            const int aimMag = BuffAimTarget(BuffKind::FortifyMagicka, -1, lv), aimSneak = BuffAimTarget(BuffKind::FortifySkill, 15, lv);
+            Check(!on.caster && !on.sneaks && !unlockMag && !unlockSneak && aimMag == 0 && aimSneak == 0,
+                  "buff roles (N1): classes ON, a Knight with a cast gambit and an act.sneak row: fortify magicka / sneak neither unlock nor keep a loot aim");
+            ClassGate off;   // classes OFF: the gate restricts nothing by contract, the loadout decides on both sides
+            off.resolved = true;
+            const BuffRoles offR = BuffRolesFor(off, castGambitSneakRow);
+            lv.buffRoles = offR;
+            Check(offR.caster && offR.sneaks && !offR.ranged && BuffTypeOpen(kk, BuffKind::FortifySkill, 15, offR, w) && BuffAimTarget(BuffKind::FortifySkill, 15, lv) == 20 &&
+                  BuffTypeOpen(kk, BuffKind::FortifyMagicka, -1, offR, w) && BuffAimTarget(BuffKind::FortifyMagicka, -1, lv) == 20,
+                  "buff roles (N1): classes OFF, the same loadout: fortify sneak / magicka unlock AND keep the aim (one answer both sides)");
+            ClassGate unresolved; unresolved.treeOn = true;   // tree on, class not resolved yet: nothing class-gated, the loadout decides
+            Check(BuffRolesFor(unresolved, castGambitSneakRow).caster, "buff roles (N1): an unresolved class reads the loadout");
+        }
+
+        // In the generator: a fortify against a mudcrab (pressure far too low today) is NOT offered at 3 of the type and IS at 4, at any price.
+        Snapshot s = BuffFight(BuffKind::FortifyHealth);
+        s.foes[0].level = 3;
+        s.book.kit.buff[static_cast<std::size_t>(BuffKind::FortifyHealth)].value = 100000.0f;   // dearer than his whole purse
+        const Generated g0 = Generate(s, ClassGate{}, t);
+        const auto fh = static_cast<std::size_t>(BuffKind::FortifyHealth);
+        s.book.kit.buffTypes.kind[fh] = 3;
+        const Generated gRes = Generate(s, ClassGate{}, t);
+        bool same = g0.actions.size() == gRes.actions.size();
+        for (std::size_t i = 0; same && i < g0.actions.size(); ++i)
+            same = g0.actions[i].family == gRes.actions[i].family && g0.actions[i].f.consumableWorth == gRes.actions[i].f.consumableWorth;
+        Check(same && BuffScore(s, BuffKind::FortifyHealth) < 0.0f, "buff types: 3 of the type generates exactly what 0 does (no fortify against a mudcrab)");
+        s.book.kit.buffTypes.kind[fh] = 4;
+        float w4 = -9.0f;
+        for (const auto& c : Generate(s, ClassGate{}, t).actions) if (c.family == Family::DrinkBuff && c.f.buffKind == static_cast<std::uint8_t>(BuffKind::FortifyHealth)) w4 = c.f.consumableWorth;
+        const float hi = BuffScore(s, BuffKind::FortifyHealth);
+        std::printf("   fortify health vs a mudcrab at 4 of the type, priced over his purse: worth %.3f, score %.3f (act floor %.2f)\n", w4, hi, t.actFloor);
+        Check(w4 == 1.0f && hi > t.actFloor, "buff types: at 4 of the type the same fortify IS offered, its worth gate open at any price");
+        Tuning tOff = t; tOff.worth.buffTypeRule = 0.0f;
+        bool offNone = true;
+        for (const auto& c : Generate(s, ClassGate{}, tOff).actions) offNone = offNone && !(c.family == Family::DrinkBuff && c.f.buffKind == static_cast<std::uint8_t>(BuffKind::FortifyHealth));
+        Check(offNone, "buff types: ...and with the rule off (buffTypeRule 0) it is not, whatever the stock");
+        // REVIEW F1: 12 fortify smithing and ONE resist fire do not loosen the resist (the stock is per type, a crafting type unlocks nothing).
+        Snapshot r = BuffFight(BuffKind::ResistFire);
+        r.foes[0].level = 3;
+        const auto rf = static_cast<std::size_t>(BuffKind::ResistFire);
+        r.book.kit.buffTypes.kind[rf] = 1;
+        float wr0 = -9.0f, wr1 = -9.0f;
+        for (const auto& c : Generate(r, ClassGate{}, t).actions) if (c.family == Family::DrinkBuff) wr0 = c.f.consumableWorth;
+        r.book.kit.buffTypes.kind[static_cast<std::size_t>(BuffKind::FortifySkill)] = 12; r.book.kit.buffTypes.skill[10 - 6] = 12;
+        PotionBuff& sm = r.book.kit.buff[static_cast<std::size_t>(BuffKind::FortifySkill)];
+        sm.form = 0x3EB00; sm.count = 12; sm.magnitude = 20; sm.duration = 60; sm.av = 10; sm.name = "Fortify Smithing";
+        r.book.kit.skillBuff[10 - 6] = sm;   // review N2: the per-line record the drink side reads
+        bool smithOffered = false;
+        for (const auto& c : Generate(r, ClassGate{}, t).actions) {
+            if (c.family != Family::DrinkBuff) continue;
+            if (c.f.buffKind == static_cast<std::uint8_t>(BuffKind::ResistFire)) wr1 = c.f.consumableWorth;
+            if (c.f.buffKind == static_cast<std::uint8_t>(BuffKind::FortifySkill)) smithOffered = true;
+        }
+        Check(wr0 >= 0.0f && wr0 < 1.0f && wr1 == wr0 && !smithOffered, "buff types: 12 fortify smithing + 1 resist fire: the resist keeps today's worth, smithing is never offered (review F1)");
+        // It only RAISES a need to 1: in a hard fight the unlocked type's worth is 1 too (never lower than the locked one).
+        Snapshot h = BuffFight(BuffKind::ResistFire);
+        h.foes[0].level = 30; h.foes.push_back(h.foes[0]); h.foes.back().id = 0x3B601;
+        float wLow = -9.0f, wHigh = -9.0f;
+        for (const auto& c : Generate(h, ClassGate{}, t).actions) if (c.family == Family::DrinkBuff) wLow = c.f.consumableWorth;
+        h.book.kit.buffTypes.kind[rf] = 8;
+        for (const auto& c : Generate(h, ClassGate{}, t).actions) if (c.family == Family::DrinkBuff) wHigh = c.f.consumableWorth;
+        Check(wLow >= 0.0f && wHigh == 1.0f && wHigh >= wLow, "buff types: unlocked, a kind the fight already needs is worth 1 (never lower than locked)");
+
+        // LOOT (marth 11-30: "they'll always loot them if available", aim 20): a useful POTION type is taken whenever it is there, up to the aim.
+        LootInv li; li.melee = true; li.capacity = 300.0f; li.carried = 100.0f; li.buffAim = BuffLootAim(w);
+        Consumable rp; rp.value = 30.0f; rp.weight = 0.5f; rp.fx = { { BuffKind::ResistFire, 50, 60, -1 } };
+        li.buff[rf] = 12; li.types.kind[rf] = 12;
+        const auto v12 = ScoreConsumable(rp, 3, li);
+        li.buff[rf] = 20; li.types.kind[rf] = 20;
+        const bool at20 = ScoreConsumable(rp, 3, li).take;
+        std::printf("   loot: resist fire at 12 of the type: take %d (%s), at 20: take %d\n", v12.take ? 1 : 0, v12.why.c_str(), at20 ? 1 : 0);
+        Check(v12.take && !at20, "loot: a useful buff potion is taken while he holds fewer than the aim (20), not past it");
+        LootInv liOff = li; liOff.buffAim = 0; liOff.buff[rf] = 12; liOff.types.kind[rf] = 12;
+        Check(!ScoreConsumable(rp, 3, liOff).take, "loot: with the rule off (aim 0) the table's own target (resistTarget) is the only one, as before");
+        Consumable smith; smith.value = 30.0f; smith.weight = 0.5f; smith.fx = { { BuffKind::FortifySkill, 20, 60, 10 } };
+        Consumable pick = smith; pick.fx = { { BuffKind::FortifySkill, 20, 60, 14 } };
+        LootInv sneakInv = li; sneakInv.sneaks = true; sneakInv.buffRoles.sneaks = true;
+        Check(!ScoreConsumable(smith, 3, sneakInv).take && !ScoreConsumable(pick, 3, sneakInv).take, "loot: fortify smithing / lockpicking are not taken for a need (sale only, no ALCH sell road)");
+        Consumable fd = rp; fd.food = true;
+        LootInv fedInv = li; fedInv.buff[rf] = 12; fedInv.types.kind[rf] = 12;
+        Check(!ScoreConsumable(fd, 3, fedInv).take, "loot: a FOOD with the kind never counts for the type's aim (the per-type stock is potions)");
+
+        // REVIEW N2 pin: FortifySkill is offered PER USEFUL LINE. 20 fortify one-handed + 1 STRONGER fortify smithing (the kind's single best potion was the
+        // smithing one, so on bdad70d2 one-handed was never offered): one-handed is offered, unlocked (worth 1 against a mudcrab), smithing is not.
+        {
+            Snapshot n2 = BuffFight(BuffKind::ResistFire);
+            n2.foes[0].level = 3;
+            n2.buffRoles.melee = true;
+            Kit& kk = n2.book.kit;
+            const auto fs = static_cast<std::size_t>(BuffKind::FortifySkill);
+            PotionBuff oneH; oneH.form = 0x3EB01; oneH.count = 20; oneH.magnitude = 20; oneH.duration = 60; oneH.av = 6 + 129; oneH.value = 60; oneH.name = "Fortify One-Handed";
+            PotionBuff smithy; smithy.form = 0x3EB02; smithy.count = 1; smithy.magnitude = 40; smithy.duration = 60; smithy.av = 10; smithy.value = 80; smithy.name = "Fortify Smithing";
+            kk.buff[fs] = smithy; kk.buff[fs].count = 21;   // the kind's record: the strongest potion of any line
+            kk.skillBuff[0] = oneH; kk.skillBuff[10 - 6] = smithy;
+            kk.buffTypes.kind[fs] = 21; kk.buffTypes.skill[0] = 20; kk.buffTypes.skill[10 - 6] = 1;
+            float oneHWorth = -9.0f; bool smithOff = false;
+            for (const auto& c : Generate(n2, ClassGate{}, t).actions) {
+                if (c.family != Family::DrinkBuff || c.f.buffKind != static_cast<std::uint8_t>(BuffKind::FortifySkill)) continue;
+                if (c.form == oneH.form) oneHWorth = c.f.consumableWorth;
+                if (c.form == smithy.form) smithOff = true;
+            }
+            std::printf("   N2: 20 fortify one-handed + 1 stronger fortify smithing, melee drawn vs a mudcrab: one-handed worth %.3f, smithing offered %d\n", oneHWorth, smithOff ? 1 : 0);
+            Check(oneHWorth == 1.0f && !smithOff, "buff types (N2): 20 fortify one-handed + 1 stronger fortify smithing: one-handed is offered and unlocked, smithing is not");
+            Check(&KitBuffOf(kk, fs, oneH.form) == &kk.skillBuff[0] && &KitBuffOf(kk, fs, 0x999) == &kk.buff[fs], "buff types (N2): KitBuffOf finds a FortifySkill candidate's own line");
+        }
+        // REVIEW N6 pin: sneaking in a fight, a fortify pickpocket / lockpicking is never offered (no fight uses them); a fortify sneak is.
+        {
+            Snapshot pp = BuffFight(BuffKind::FortifySkill, 20.0f, 60.0f, 13);
+            pp.selfSneaking = true;
+            Snapshot lp = BuffFight(BuffKind::FortifySkill, 20.0f, 60.0f, 14);
+            lp.selfSneaking = true;
+            Snapshot sn = BuffFight(BuffKind::FortifySkill, 20.0f, 60.0f, 15);
+            sn.selfSneaking = true; sn.foes[0].level = 30;
+            Check(BuffScore(pp, BuffKind::FortifySkill) < 0.0f && BuffScore(lp, BuffKind::FortifySkill) < 0.0f, "buff (N6): sneaking in a fight, fortify pickpocket / lockpicking are not candidates");
+            bool sneakCand = false;
+            for (const auto& c : Generate(sn, ClassGate{}, t).actions) sneakCand = sneakCand || (c.family == Family::DrinkBuff && c.f.buffKind == static_cast<std::uint8_t>(BuffKind::FortifySkill));
+            Check(sneakCand, "buff (N6): ...a fortify sneak is");
+        }
+        // REVIEW N3 pin (marth 11-30, verbatim: "With current rules (never steal if get caught, making getting caught impossible) stealing has the same rules
+        // as looting"): a thief steals a useful buff type whenever looting would take it (the same need, aim 20); the witness / TheftGate pre-checks are the
+        // engine side's and untouched. A non-aim need keeps the steal rule (need - risk >= stealNeedMin).
+        {
+            LootInv th; th.melee = true; th.capacity = 300.0f; th.carried = 100.0f; th.buffAim = BuffLootAim(w); th.buffRoles.melee = true;
+            th.buff[rf] = 10; th.types.kind[rf] = 10;
+            LootTuning st = DefaultLootTuning(); st.consumableSellRoad = false;   // logistics/LootNeed.cpp StealTuning
+            const LootVerdict lootV = ScoreConsumable(rp, 3, th, st);
+            const LootVerdict stealV = ScoreStealNeed(lootV, rp.value * 3.0f, st);
+            LootVerdict oldShape = lootV; oldShape.buffAim = false;   // what bdad70d2 decided: need - risk vs stealNeedMin
+            const bool oldSteal = ScoreStealNeed(oldShape, rp.value * 3.0f, st).take;
+            std::printf("   N3: resist fire 10/20, loot take %d score %.3f -> steal take %d (bdad70d2: %d)\n", lootV.take ? 1 : 0, lootV.score, stealV.take ? 1 : 0, oldSteal ? 1 : 0);
+            Check(lootV.take && lootV.buffAim && stealV.take && stealV.takeCount == lootV.takeCount && !oldSteal, "steal (N3): a useful buff type under its aim is stolen whenever looting would take it");
+            th.buff[rf] = 20; th.types.kind[rf] = 20;
+            const LootVerdict full = ScoreConsumable(rp, 3, th, st);
+            Check(!full.take && !ScoreStealNeed(full, rp.value * 3.0f, st).take, "steal (N3): ...and not past the aim, exactly like looting");
+            LootInv hp = th; hp.restore[kRestoreHealth] = 5;
+            Consumable heal; heal.value = 30.0f; heal.weight = 0.5f; heal.restoreMag[kRestoreHealth] = 50.0f;
+            const LootVerdict hv = ScoreConsumable(heal, 3, hp, st);
+            Check(hv.take && !hv.buffAim && !ScoreStealNeed(hv, heal.value * 3.0f, st).take, "steal (N3): a restore need keeps the steal rule (need - risk under stealNeedMin: no theft)");
+            LootInv pl = th; pl.restore = { 6, 4, 0 };   // restores and every table target stocked, 10 of every type: the buff aim is the category's best need
+            for (std::size_t q = 0; q < kBuffKinds; ++q) { pl.buff[q] = 10; pl.types.kind[q] = 10; }
+            const LootVerdict kindV = ScoreLootKind(LootKind::Potions, pl, st);
+            Check(kindV.take && kindV.buffAim && kindV.score < st.stealNeedMin, "steal (N3): the category verdict carries the aim (IausLootPlan arms the steal road under stealNeedMin)");
+        }
+        // N7 pin (marth 11-30, verbatim: "Cap potion weight to a reasonable percentage of carry weight, and implement a similar system to arrows where the most
+        // useful potions have priority"): the aim takes a buff potion only under buffTypeWeightShare of his carry weight, only as many as fit, and one visit's
+        // items rank by the same loot score (the type he is shortest of first); the table's own small targets are not the aim and stay.
+        {
+            Check(w.buffTypeWeightShare == 0.15f && BuffWeightCap(300.0f, w) == 45.0f && BuffWeightCap(300.0f, off) < 0.0f && BuffWeightCap(0.0f, w) < 0.0f,
+                  "weight cap (N7): 15% of his carry weight (placeholder), none with the rule off or an unknown carry weight");
+            LootInv cp; cp.melee = true; cp.capacity = 300.0f; cp.carried = 100.0f; cp.buffAim = BuffLootAim(w); cp.buffRoles.melee = true;
+            cp.buffWeightCap = BuffWeightCap(cp.capacity, w);
+            cp.buff[rf] = 12; cp.types.kind[rf] = 12;
+            cp.buffWeight = 30.0f;
+            const LootVerdict roomy = ScoreConsumable(rp, 8, cp);
+            cp.buffWeight = 44.0f;
+            const LootVerdict two = ScoreConsumable(rp, 8, cp);
+            cp.buffWeight = 44.8f;
+            const LootVerdict none = ScoreConsumable(rp, 8, cp);
+            std::printf("   N7: resist fire 12/20 (0.5 each), cap 45: at 30 takes %d, at 44 takes %d, at 44.8 take %d\n", roomy.takeCount, two.takeCount, none.take ? 1 : 0);
+            Check(roomy.take && roomy.takeCount == 8 && two.take && two.takeCount == 2 && !none.take, "weight cap (N7): the aim takes only what fits under the cap, nothing over it");
+            cp.buff[rf] = 1; cp.types.kind[rf] = 1;
+            const LootVerdict tbl = ScoreConsumable(rp, 8, cp);
+            Check(tbl.take && !tbl.buffAim && tbl.takeCount == 1, "weight cap (N7): over the cap the table's own target (resistTarget 2) still takes 1, as before the rule");
+            Check(!ScoreLootKind(LootKind::Potions, LootInv{ cp }, DefaultLootTuning()).buffAim, "weight cap (N7): over the cap the category is not armed by the aim");
+            LootInv pr; pr.melee = true; pr.capacity = 300.0f; pr.buffAim = BuffLootAim(w); pr.buffRoles.melee = true; pr.buffWeightCap = BuffWeightCap(pr.capacity, w);
+            const auto ff = static_cast<std::size_t>(BuffKind::ResistFrost);
+            pr.buff[rf] = 2; pr.types.kind[rf] = 2; pr.buff[ff] = 15; pr.types.kind[ff] = 15;
+            Consumable frost = rp; frost.fx = { { BuffKind::ResistFrost, 50, 60, -1 } };
+            const float sFire = ScoreConsumable(rp, 3, pr).score, sFrost = ScoreConsumable(frost, 3, pr).score;
+            Check(sFire > sFrost && sFrost >= DefaultLootTuning().takeThreshold, "weight cap (N7): one visit takes the type he is shortest of first (resist fire 2/20 before resist frost 15/20)");
+            LootInv offInv = cp; offInv.buffAim = 0; offInv.buffWeightCap = BuffWeightCap(300.0f, off); offInv.buff[rf] = 12; offInv.types.kind[rf] = 12;
+            Check(!ScoreConsumable(rp, 8, offInv).take, "weight cap (N7): the rule off: no aim, no cap");
+        }
     }
 }
 
