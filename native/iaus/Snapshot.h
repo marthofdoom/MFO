@@ -142,11 +142,10 @@ struct SpellEntry {
         std::int32_t potionsStamina = 0;
         std::int32_t potionsMagicka = 0;
         BuffStock    buff;           // every other beneficial potion effect he carries, by kind (iaus/PotionBuff.h; counts, best potion, live)
-        // THE BUFF STOCK (marth 2026-11-30: "Depends on number in stock"): how many POTIONS he carries that hold at least one kind a fight drinks for
-        // (PotionBuff.h IsFightBuff), each potion ONCE however many such kinds it holds (Kit::buff counts a mixed potion once per kind). Not food. Filled in
-        // the game by SpellBook.cpp NoteConsumable (main thread, Measure), in the sim by Setup.h FillConsumables (and lowered by its drink). Read ONLY
-        // through BuffStockOf below (WorthTable "BUFF STOCK", ConsumableWorth.h BuffStockNeed).
-        std::int32_t buffPotions = 0;
+        // HIS STOCK PER BUFF TYPE (marth 2026-11-30: "above 3 of one type unlocks that type"; PotionBuff.h BuffTypeStock): potions only, FortifySkill per
+        // skill line. Filled in the game by SpellBook.cpp NoteConsumable (main thread, Measure), in the sim by Setup.h FillConsumables (and lowered by its
+        // drink). Read through BuffTypeStock::Of; the rule is BuffTypeOpen below.
+        BuffTypeStock buffTypes;
         // feat/consumables (marth 2026-11-13: potions AND food / drink, every effect, worth its gold). Per restore family (0 health, 1 stamina,
         // 2 magicka): the gold value of the strongest restore POTION he carries (what DrinkBest drinks in a fight), and the best restore FOOD
         // or drink (an ALCH with the food flag; PotionBuff reused: form, count, best magnitude, value, masks, name). gold < 0 = unknown.
@@ -168,9 +167,6 @@ struct SpellEntry {
         // (Docs/research/2026-11/iaus-i6.md "Precision reach").
         float precisionWeaponLength = 0.0f;
     };
-
-    // THE ONE READER of his buff stock (Kit::buffPotions): every consumer (Generate.cpp BuffPotions, the sim's start-stock bins) calls this.
-    [[nodiscard]] inline std::int32_t BuffStockOf(const Kit& a_kit) { return a_kit.buffPotions > 0 ? a_kit.buffPotions : 0; }
 
     // WHAT HIS PERKS DO, read "like potions" by EFFECT (batch 3 part C, marth 11-12: "Perks are just one more thing that needs a weight"; the
     // follow-up ClickUp 1dfcuabd2pk extends it to spell choice and armor / weapon pick). A small GENERAL reader keyed by entry point and effect,
@@ -255,6 +251,21 @@ struct SpellEntry {
         float drinkHealthLine = kDrinkHealthLine;   // Generate.cpp: below it with a health potion in stock the Knight guard line is off
         float touchSpentSec = 3.0f;                 // Candidates.cpp: how long after a touch cast he is "backing out"
     };
+
+    // HIS CLASS'S ROLES FOR THE BUFF RULE (marth 2026-11-30: "Fight buffs useful to his class"), read from the ONE class reader IAUS has (ClassGate,
+    // SpellBook::GateFor): melee / bow or crossbow from the class weapon set, caster = a casting class, sneaks = a class that sneaks. With the class
+    // tree OFF every weapon and casting flag is open and no class sneaks (ClassGate's own contract). No class logic here: the flags are the gate's.
+    [[nodiscard]] inline BuffRoles BuffRolesOf(const ClassGate& a_g) {
+        BuffRoles r;
+        r.melee = a_g.weaponMelee; r.ranged = a_g.weaponBow || a_g.weaponCrossbow; r.caster = a_g.spellsOnClass; r.sneaks = a_g.sneakClass || a_g.darkClass;
+        return r;
+    }
+    // THE PER-TYPE UNLOCK (WorthTable "BUFF TYPES"; marth 11-30: "above 3 of one type unlocks that type"): the buff type of a kind (FortifySkill: of
+    // a_skillAv's line) is open when it is useful to his class (PotionBuff.h BuffUseful) and he holds more potions of it than the reserve
+    // (ConsumableWorth.h BuffTypeUnlocked). Generate.cpp BuffPotions and the sim's drink split call this, nothing else decides it.
+    [[nodiscard]] inline bool BuffTypeOpen(const Kit& a_kit, BuffKind a_k, int a_skillAv, const ClassGate& a_g, const WorthTable& a_t) {
+        return BuffUseful(a_k, a_skillAv, BuffRolesOf(a_g)) && BuffTypeUnlocked(a_kit.buffTypes.Of(a_k, a_skillAv), a_t);
+    }
 
     // The chase cap waiver (marth 2026-10-19 / 11-13), the ONE reader of its rule: Candidates.cpp keeps a foe past the cap in the snapshot
     // by it and marks Combatant::chaseWaived from it; the range inputs (Catalogue.cpp ChaseX) read only that mark. a_heldId / a_entryId are

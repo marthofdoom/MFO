@@ -61,17 +61,20 @@ namespace MFO::Iaus {
         // FOOD: a restore food is offered only while he carries no restore POTION of that resource, and only if it restores at least this share
         // of the resource's maximum (an apple is not a heal).
         float foodMinGain = 0.05f;
-        // BUFF STOCK (marth 2026-11-30: "Depends on number in stock. A high volume loosens to a cap."): his TOTAL buff-potion stock (BuffStockOf, Snapshot.h, the
-        // ONE reader) decides how freely he drinks a buff potion. Under buffStockFrom potions nothing changes: a buff is drunk only when the fight NEEDS it (its
-        // pressure, above), today's emergency rule. From buffStockFrom on, the stock LENDS a buff kind a need of its own (BuffStockNeed below), so a well-stocked
-        // follower also drinks when it would only help. It grows with the stock and is CAPPED: buffStockNeed at buffStockFull potions and above. It only ever
-        // RAISES a kind's need (never lowers it), and every other gate stays (the kind must be useful to him, a resist must answer an incoming element, the worth
-        // floor, the kind not already live, the hard cooldown). PLACEHOLDERS, NOT SEARCHED YET (the follow-up tune searches buffStockNeed / buffStockFull;
-        // buffStockFrom is the split the tune's potion gate bins by, tools/iaus_sim/tune_driver.py BUFF_STOCK reads it from here, so it is not searched).
-        // The tune bounds the OUTCOME too: a value whose high-stock fights spend more than BUFF_STOCK high_cap (8 %) of his action time drinking buffs is refused.
-        float buffStockFrom = 10.0f;   // potions in stock from which the stock loosens (>= 1)
-        float buffStockFull = 15.0f;   // potions in stock at which the loosening reaches its cap (>= 1; at or under buffStockFrom = the cap at once). 15 = the top of the any-class kit's usual range (the sim's last stock bin)
-        float buffStockNeed = 0.5f;    // THE CAP: the most need the stock lends a buff kind (0..1; 0 = the rule off, today's behaviour at every stock)
+        // BUFF TYPES (marth 2026-11-30, verbatim: "above 3 of one type unlocks that type, useful types are looted and bought"; and "Aiming for 10-20
+        // loosely, they'll always loot them if available, only buy them if under 10"). His stock is read PER BUFF TYPE: a BuffKind, and FortifySkill
+        // per skill line (PotionBuff.h BuffTypeStock, Kit::buffTypes, counted per potion, never food). A type he holds MORE than buffTypeReserve
+        // potions of is UNLOCKED: he may drink it whenever it is useful (Generate.cpp BuffPotions gives it need 1, so the worth-the-gold gate opens at
+        // any price). At buffTypeReserve or fewer nothing changes: today's emergency rule (the fight's pressure decides). So the last buffTypeReserve
+        // of each type are his reserve, and drinking that type stops loosening when he is down to them. Only a type USEFUL TO HIS CLASS unlocks
+        // (PotionBuff.h BuffUseful over Snapshot.h BuffRolesOf(ClassGate)); every other gate stays (the kind must be useful in this fight, a resist
+        // must answer an incoming element, the kind not already live). A useful type is LOOTED whenever one is there, up to the loose aim
+        // buffTypeAim (iaus/LootNeed.h BuffCarryNeed; the carry room, take threshold and crime pre-checks stay), and BOUGHT only while he holds fewer
+        // than buffTypeBuyBelow (no buy road for buff potions exists yet: that row is read by nothing until one does).
+        float buffTypeReserve = 3.0f;    // RULING (marth 11-30: "above 3 of one type unlocks that type"), NOT a placeholder, NOT searched: his reserve per type
+        float buffTypeBuyBelow = 10.0f;  // RULING (marth 11-30: "only buy them if under 10"), NOT searched: buy a useful type only while he holds fewer
+        float buffTypeAim = 20.0f;       // RULING (marth 11-30: "Aiming for 10-20 loosely"), NOT searched: the loose upper aim per type, the loot keep bound
+        float buffTypeRule = 1.0f;       // the rule's switch (drink unlock + loot aim): 1 = on, 0 = off (today's behaviour; the sim's --utility v1). Not searched
     };
 
     // The by-name edit surface of the table above (MFO_Tuning/potions.txt: `worth.<name>=<v>`; iaus/TuningFile.cpp). ONE list, next to the table: add a
@@ -89,13 +92,13 @@ namespace MFO::Iaus {
             { "costWeight", &WorthTable::costWeight, 0.0f, false, kInf }, { "scarcityRate", &WorthTable::scarcityRate, 0.0f, false, kInf },
             { "restoreCostScale", &WorthTable::restoreCostScale, 0.0f, false, kInf }, { "restoreUseWeight", &WorthTable::restoreUseWeight, 0.0f, false, kInf },
             { "floor", &WorthTable::floor, 0.0f, false, 1.0f }, { "foodMinGain", &WorthTable::foodMinGain, 0.0f, false, 1.0f },
-            { "buffStockFrom", &WorthTable::buffStockFrom, 1.0f, false, kInf }, { "buffStockFull", &WorthTable::buffStockFull, 1.0f, false, kInf },
-            { "buffStockNeed", &WorthTable::buffStockNeed, 0.0f, false, 1.0f },
+            { "buffTypeReserve", &WorthTable::buffTypeReserve, 0.0f, false, kInf }, { "buffTypeBuyBelow", &WorthTable::buffTypeBuyBelow, 0.0f, false, kInf },
+            { "buffTypeAim", &WorthTable::buffTypeAim, 0.0f, false, kInf }, { "buffTypeRule", &WorthTable::buffTypeRule, 0.0f, false, 1.0f },
         };
         if (!std::isfinite(a_v)) { if (a_why) *a_why = "not a finite number"; return false; }
         for (const Knob& k : kKnobs) if (a_name == k.name) {
             if (a_v < k.lo || (k.loOpen && a_v <= k.lo) || a_v > k.hi) {
-                if (a_why) *a_why = std::string("out of range: must be ") + (k.loOpen ? "> " : ">= ") + (k.lo == 1.0f ? "1" : "0") + (k.hi < kInf ? " and <= 1" : "");   // every lo is 0 or 1
+                if (a_why) *a_why = std::string("out of range: must be ") + (k.loOpen ? "> 0" : ">= 0") + (k.hi < kInf ? " and <= 1" : "");
                 return false;
             }
             a_t.*(k.m) = a_v; return true;
@@ -142,16 +145,17 @@ namespace MFO::Iaus {
         return WorthUnit(a_value / ref * a_t.costWeight * scarcity * (a_restore ? WorthUnit(a_t.restoreCostScale) : 1.0f));
     }
 
-    // THE BUFF-STOCK RULE (WorthTable "BUFF STOCK"): the need a stock of a_stock buff potions lends a buff kind. 0 under buffStockFrom (today's rule),
-    // then buffStockNeed x (a_stock - from + 1) / (full - from + 1), capped at buffStockNeed from buffStockFull on. Generate.cpp BuffPotions lifts each
-    // buff kind's need to at least this (never lowers it). A count is whole, so a fractional from / full acts as the next whole number.
-    [[nodiscard]] inline float BuffStockNeed(int a_stock, const WorthTable& a_t) {
-        const float cap = WorthUnit(a_t.buffStockNeed);
-        if (!(cap > 0.0f) || !std::isfinite(a_t.buffStockFrom) || !std::isfinite(a_t.buffStockFull)) return 0.0f;
-        const float from = std::ceil(std::max(1.0f, a_t.buffStockFrom)), full = std::max(from, std::ceil(a_t.buffStockFull));
-        const float stock = static_cast<float>(a_stock);
-        if (stock < from) return 0.0f;
-        return cap * std::min(1.0f, (stock - from + 1.0f) / (full - from + 1.0f));
+    // THE PER-TYPE BUFF RULE (WorthTable "BUFF TYPES"): a type with a_typeStock potions is unlocked when the rule is on and he holds MORE than
+    // buffTypeReserve of it. BuffLootAim = how many of a useful type the loot scorer keeps (the loose aim; 0 = the rule is off). Both read the
+    // table, so the drink side and the loot side can never disagree on a number.
+    inline constexpr float kBuffCountMax = 1.0e6f;   // a row past this reads as this (no float -> int overflow)
+    [[nodiscard]] inline bool BuffTypeUnlocked(int a_typeStock, const WorthTable& a_t) {
+        if (!(a_t.buffTypeRule > 0.0f) || !(a_t.buffTypeReserve >= 0.0f)) return false;   // off, or a NaN / negative reserve: today's rule
+        return static_cast<float>(a_typeStock) > (std::min)(a_t.buffTypeReserve, kBuffCountMax);
+    }
+    [[nodiscard]] inline int BuffLootAim(const WorthTable& a_t) {
+        if (!(a_t.buffTypeRule > 0.0f) || !(a_t.buffTypeAim >= 0.0f)) return 0;
+        return static_cast<int>(std::floor((std::min)(a_t.buffTypeAim, kBuffCountMax)));
     }
 
     [[nodiscard]] inline float Worth(float a_need, float a_costShare) {

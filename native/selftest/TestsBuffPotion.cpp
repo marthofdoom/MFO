@@ -10,13 +10,14 @@
 //   The potion is never drunk and no foe is spawned: what is judged is the family's scoring of the real kit, not the drink road (the road is the
 //   restore potions' own EquipObject road, MAP.md "DRINK ROAD").
 //
-//   buffpotion.stock_loosens (marth 2026-11-30: "Depends on number in stock. A high volume loosens to a cap."): the follower is given kStockFixture
-//   Potions of Resist Fire. The test waits until the real SpellBook measure counts them in his BUFF STOCK (Kit::buffPotions, read through BuffStockOf,
-//   each potion once), then runs the REAL generator on a WEAK fire foe (far below his level: today's rule barely needs the potion) with the SHIPPED
-//   WorthTable buff-stock rows (a potions.txt edit is logged, not tested):
-//     (a) BuffStockOf counts at least the fixture potions;
-//     (b) the Resist Fire candidate's worth with his real stock is HIGHER than with the same book at stock 0 (the stock lends the kind a need);
-//     (c) with buffStockNeed 0 (the rule off) the worth at his real stock is exactly the stock-0 worth (low stock / off = today's rule).
+//   buffpotion.type_unlocks (marth 2026-11-30: "above 3 of one type unlocks that type"): the follower is given kStockFixture Potions of Resist Fire.
+//   The test waits until the real SpellBook measure counts them in his PER-TYPE stock (Kit::buffTypes, BuffTypeStock::Of), then runs the REAL
+//   generator on a WEAK fire foe (far below his level: today's rule barely needs the potion) with the SHIPPED WorthTable buff-type rows (a
+//   potions.txt edit is logged, not tested):
+//     (a) his Resist Fire type stock counts at least the fixture potions;
+//     (b) at his stock the type is unlocked: the Resist Fire candidate's worth is 1 (the gate open at any price), HIGHER than with the same book
+//         at the reserve (3 of the type: today's emergency rule);
+//     (c) with buffTypeRule 0 (the rule off) the worth at his real stock is exactly the at-reserve worth.
 
 #include "selftest/SelfTest_internal.h"
 #include "iaus/Generate.h"
@@ -103,8 +104,8 @@ namespace MFO::SelfTest {
         }
 
 
-        // ── buffpotion.stock_loosens ──
-        constexpr std::int32_t kStockFixture = 20;   // >= WorthTable{}.buffStockFull (15): the stock's full loosening
+        // ── buffpotion.type_unlocks ──
+        constexpr std::int32_t kStockFixture = 20;   // well above WorthTable{}.buffTypeReserve (3): the type is unlocked
 
         void StockFix(Ctx& c, FixtureRequest& r) { r.items.push_back({ c.s->set[0][0], kStockFixture }); }
 
@@ -130,10 +131,10 @@ namespace MFO::SelfTest {
                                                   book ? book->kit.buff[fi].count : -1));
                 return Step::Continue();
             }
-            const std::int32_t stock = Iaus::BuffStockOf(book->kit);
+            const std::int32_t stock = book->kit.buffTypes.Of(Iaus::BuffKind::ResistFire, -1);
             Iaus::Tuning t = Iaus::DefaultTuning();
             const Iaus::WorthTable live = t.worth, shipped{};
-            t.worth.buffStockFrom = shipped.buffStockFrom; t.worth.buffStockFull = shipped.buffStockFull; t.worth.buffStockNeed = shipped.buffStockNeed;
+            t.worth.buffTypeReserve = shipped.buffTypeReserve; t.worth.buffTypeRule = shipped.buffTypeRule;
 
             Iaus::Snapshot s;
             s.hasBook = true;
@@ -150,19 +151,18 @@ namespace MFO::SelfTest {
             s.foes.push_back(foe);
 
             const float high = ResistFireWorth(s, t);
-            Iaus::Snapshot zero = s;
-            zero.book.kit.buffPotions = 0;
-            const float none = ResistFireWorth(zero, t);
+            Iaus::Snapshot reserve = s;
+            reserve.book.kit.buffTypes.kind[fi] = static_cast<std::int32_t>(shipped.buffTypeReserve);
+            const float atReserve = ResistFireWorth(reserve, t);
             Iaus::Tuning off = t;
-            off.worth.buffStockNeed = 0.0f;
+            off.worth.buffTypeRule = 0.0f;
             const float offHigh = ResistFireWorth(s, off);
-            const std::string ev = std::format("buff stock {} (fixture {}, shipped from {:.0f} full {:.0f} need {:.2f}; live {:.0f} / {:.0f} / {:.2f}); Resist Fire worth vs a weak fire foe: "
-                                               "at his stock {:.3f}, at stock 0 {:.3f}, rule off {:.3f} (lent need {:.3f})",
-                                               stock, kStockFixture, shipped.buffStockFrom, shipped.buffStockFull, shipped.buffStockNeed, live.buffStockFrom, live.buffStockFull,
-                                               live.buffStockNeed, high, none, offHigh, Iaus::BuffStockNeed(stock, t.worth));
-            if (stock < kStockFixture) return Step::Fail("BuffStockOf does not count the fixture potions: " + ev);
-            if (!(high > none)) return Step::Fail("a high stock does not raise the buff potion's worth: " + ev);
-            if (offHigh != none) return Step::Fail("with the rule off the worth at a high stock is not today's: " + ev);
+            const std::string ev = std::format("Resist Fire type stock {} (fixture {}, shipped reserve {:.0f} rule {:.0f}; live {:.0f} / {:.0f}); Resist Fire worth vs a weak fire foe: "
+                                               "at his stock {:.3f}, at the reserve {:.3f}, rule off {:.3f}",
+                                               stock, kStockFixture, shipped.buffTypeReserve, shipped.buffTypeRule, live.buffTypeReserve, live.buffTypeRule, high, atReserve, offHigh);
+            if (stock < kStockFixture) return Step::Fail("his per-type stock does not count the fixture potions: " + ev);
+            if (!(high == 1.0f && high > atReserve)) return Step::Fail("an unlocked type's worth is not 1 above the at-reserve worth: " + ev);
+            if (offHigh != atReserve) return Step::Fail("with the rule off the worth at a high stock is not today's: " + ev);
             return Step::Pass(ev);
         }
 
@@ -172,9 +172,9 @@ namespace MFO::SelfTest {
         Register({ "buffpotion.resist_scores", "1dfcuabd18f",
                    "(self-setup) one Potion of Resist Fire is added to his pack; the real SpellBook measure + Generate + ScoreOne run on a synthetic fire foe (no spawn, nothing is drunk)",
                    60.0f, BuffPre, BuffFix, BuffStep, nullptr });
-        Register({ "buffpotion.stock_loosens", "1dfcuabd18f",
-                   "(self-setup) 20 Potions of Resist Fire are added to his pack; the real SpellBook measure counts his buff stock, Generate runs on a weak synthetic fire foe "
-                   "with the shipped buff-stock rows (marth 11-30: a high stock loosens buff drinking, capped; no spawn, nothing is drunk)",
+        Register({ "buffpotion.type_unlocks", "1dfcuabd18f",
+                   "(self-setup) 20 Potions of Resist Fire are added to his pack; the real SpellBook measure counts his per-type stock, Generate runs on a weak synthetic fire foe "
+                   "with the shipped buff-type rows (marth 11-30: above 3 of one type unlocks that type; no spawn, nothing is drunk)",
                    60.0f, BuffPre, StockFix, StockStep, nullptr });
     }
 

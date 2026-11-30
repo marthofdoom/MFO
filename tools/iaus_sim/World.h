@@ -271,6 +271,7 @@ namespace Sim {
         long   decCross[10] = {}, decDownAfter[10] = {};
         long   drinksH = 0, downsWithPotH = 0, downsMidDrink = 0, potFracN = 0; double drinkAtSum = 0, potHeal = 0, potWaste = 0, potFracSum = 0;
         int    buffStock0 = -1;   // the tune's follow-up round (review F3 of cd978c55, marth 11-30 "Depends on number in stock"): his buff potions in stock at the fight's start (-1 = --consumables off); sim.cpp Agg bins his action time by it
+        double buffOpenSec = 0;   // marth 11-30 per-type rule: his drink_buff seconds on a type that was UNLOCKED when he drank it (Snapshot.h BuffTypeOpen; Policy.h DrinkBuff); sim.cpp Agg btype.*
         // ── SIM V3 tallies of the subject (iaus-sim-v3.md section 4, 5, 6) ──
         // DELIVERY: casts his decisions fired (castPick) and what became of each: released (castFired), released at a target he could not
         // see (castNoLos, a subset of fired), held by the line of fire at least once (castLofHeld) and for how long (castLofSec), given up

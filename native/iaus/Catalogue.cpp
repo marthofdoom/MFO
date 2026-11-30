@@ -626,7 +626,9 @@ namespace MFO::Iaus {
             };
             // feat/buff-potions: ONE family, one candidate per carried buff kind (Facts::buffKind); a consideration that does not apply to the kind
             // is not applicable (Input returns Off), so a resist potion is scored by buff_threat alone, a fortify by fight_start, a regen by need,
-            // an invisibility by buff_stealth. already_active, stock and the hard cooldown apply to all.
+            // an invisibility by buff_stealth. already_active and stock apply to all. cooldown_hard is listed but NO DrinkBuff candidate declares a
+            // hard cooldown (Generate.cpp BuffPotions sets none), so it reads not-applicable: a buff kind is paced by already_active (drunk again only
+            // once its effect has ended) and by its stock, nothing else (review F4 of 4a9e7b2f).
             constexpr U kDrinkBuff[] = {
                 { Cons::BuffThreat, 1 }, { Cons::FightStart, 1 }, { Cons::BuffStealth, 1 }, { Cons::DrinkNeed, 1 },
                 { Cons::AlreadyActive, 1 }, { Cons::Stock, 1 }, { Cons::CooldownHard, 1 }, { Cons::ConsumableWorth, 1 },

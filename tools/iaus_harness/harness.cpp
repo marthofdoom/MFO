@@ -3435,57 +3435,117 @@ static void BuffPotions() {
               SkillSchoolOf(19) == kConjuration && SkillSchoolOf(8) == -1, "skill groups and schools");
     }
     {
-        // THE BUFF STOCK (feat/buff-stock, marth 2026-11-30: "Depends on number in stock. A high volume loosens to a cap."). WorthTable "BUFF STOCK" rows,
-        // ConsumableWorth.h BuffStockNeed, Snapshot.h BuffStockOf. The values are labelled placeholders; what is pinned is the SHAPE.
+        // BUFF TYPES (feat/buff-stock fix round, marth 2026-11-30: "above 3 of one type unlocks that type, useful types are looted and bought"; "Aiming for
+        // 10-20 loosely, they'll always loot them if available, only buy them if under 10"; his pick "Fight buffs useful to his class"). WorthTable
+        // "BUFF TYPES" rows (rulings), ConsumableWorth.h BuffTypeUnlocked / BuffLootAim, PotionBuff.h BuffUseful / BuffTypeStock, Snapshot.h BuffTypeOpen.
         const WorthTable& w = t.worth;
-        const int from = static_cast<int>(std::ceil(w.buffStockFrom)), full = static_cast<int>(std::ceil(w.buffStockFull));
-        bool under = true, mono = true; float prev = 0.0f;
-        for (int n = 0; n < from; ++n) under = under && BuffStockNeed(n, w) == 0.0f;
-        for (int n = from; n <= full + 5; ++n) { const float v = BuffStockNeed(n, w); mono = mono && v >= prev && v > 0.0f && v <= w.buffStockNeed; prev = v; }
-        std::printf("   buff stock: from %d, full %d, cap %.2f; lent need at from %.3f, at full %.3f\n", from, full, w.buffStockNeed, BuffStockNeed(from, w), BuffStockNeed(full, w));
-        Check(under, "buff stock: under buffStockFrom the stock lends no need (today's rule)");
-        Check(mono && BuffStockNeed(full, w) == w.buffStockNeed && BuffStockNeed(full + 50, w) == w.buffStockNeed, "buff stock: from buffStockFrom on it grows with the stock and holds at the cap from buffStockFull on");
-        WorthTable off = w; off.buffStockNeed = 0.0f;
-        Check(BuffStockNeed(full + 50, off) == 0.0f, "buff stock: buffStockNeed 0 turns the rule off at every stock");
-        WorthTable flip = w; flip.buffStockFull = 1.0f;
-        Check(BuffStockNeed(from, flip) == w.buffStockNeed && BuffStockNeed(from - 1, flip) == 0.0f, "buff stock: full at or under from = the cap at once (no division by zero)");
+        Check(w.buffTypeReserve == 3.0f && w.buffTypeBuyBelow == 10.0f && w.buffTypeAim == 20.0f && w.buffTypeRule == 1.0f, "buff types: marth's numbers ship (reserve 3, buy under 10, aim 20, rule on)");
+        bool under = true, over = true;
+        for (int n = 0; n <= 3; ++n) under = under && !BuffTypeUnlocked(n, w);
+        for (int n = 4; n <= 60; ++n) over = over && BuffTypeUnlocked(n, w);
+        Check(under && over, "buff types: 3 or fewer of a type = today's rule (the reserve), 4 or more unlocks it");
+        WorthTable off = w; off.buffTypeRule = 0.0f;
+        Check(!BuffTypeUnlocked(60, off) && BuffLootAim(off) == 0 && BuffLootAim(w) == 20, "buff types: the rule off unlocks nothing and keeps no loot aim; on, the loot aim is 20");
+        WorthTable frac = w; frac.buffTypeReserve = 3.5f;
+        Check(!BuffTypeUnlocked(3, frac) && BuffTypeUnlocked(4, frac), "buff types: a fractional reserve acts as the whole count above it");
         std::string why;
-        Check(!SetWorthKnob(off, "buffStockFrom", 0.0f, &why) && why.find(">= 1") != std::string::npos && !SetWorthKnob(off, "buffStockNeed", 1.5f) && SetWorthKnob(off, "buffStockFull", 30.0f) &&
-              off.buffStockFull == 30.0f, "buff stock: the rows are potions.txt knobs (worth.buffStock*) with their ranges");
-        Kit k; k.buffPotions = -3;
-        Check(BuffStockOf(k) == 0 && (k.buffPotions = 12, BuffStockOf(k) == 12), "buff stock: BuffStockOf reads Kit::buffPotions, never below 0");
-        Check(IsFightBuff(BuffKind::ResistFire) && IsFightBuff(BuffKind::Invisibility) && IsFightBuff(BuffKind::RegenMagicka) && !IsFightBuff(BuffKind::WaterBreathing) &&
-              !IsFightBuff(BuffKind::CurePoison) && !IsFightBuff(BuffKind::CureDisease), "buff stock: counts the kinds a fight drinks for, not water breathing or the cures");
+        Check(!SetWorthKnob(off, "buffTypeReserve", -1.0f, &why) && !SetWorthKnob(off, "buffTypeRule", 1.5f) && SetWorthKnob(off, "buffTypeAim", 30.0f) && off.buffTypeAim == 30.0f &&
+              SetWorthKnob(off, "buffTypeBuyBelow", 12.0f) && off.buffTypeBuyBelow == 12.0f, "buff types: the rows are potions.txt knobs (worth.buffType*) with their ranges");
 
-        // In the generator: a fortify against a mudcrab (pressure far too low today) is NOT offered at a low stock and IS at a high one.
+        // The per-type count: each potion once per type, FortifySkill per skill line (vanilla's PowerModifier av maps to the base line).
+        BuffTypeStock st;
+        st.Note(std::vector<PotionFx>{ { BuffKind::ResistFire, 50, 60, -1 }, { BuffKind::ResistFire, 20, 60, -1 }, { BuffKind::FortifyHealth, 20, 60, -1 } }, 2);
+        st.Note(std::vector<PotionFx>{ { BuffKind::FortifySkill, 20, 60, 10 } }, 12);          // fortify smithing
+        st.Note(std::vector<PotionFx>{ { BuffKind::FortifySkill, 20, 60, 6 + 129 } }, 2);      // fortify one-handed, as vanilla names it
+        Check(st.Of(BuffKind::ResistFire, -1) == 2 && st.Of(BuffKind::FortifyHealth, -1) == 2, "buff types: a mixed potion counts once under each type it holds");
+        Check(st.Of(BuffKind::FortifySkill, 10) == 12 && st.Of(BuffKind::FortifySkill, 6) == 2 && st.Of(BuffKind::FortifySkill, 135) == 2 && st.Of(BuffKind::FortifySkill, -1) == 0,
+              "buff types: FortifySkill is a type per skill line (12 smithing do not make one-handed 12)");
+
+        // REVIEW F1 pin: what counts is a type USEFUL TO HIS CLASS (PotionBuff.h BuffUseful, the ONE judgement both sides call).
+        BuffRoles knight; knight.melee = true;
+        BuffRoles thief = knight; thief.sneaks = true;
+        BuffRoles mage; mage.caster = true;
+        bool crafting = true;
+        for (int av : { 10, 16, 17, 23 }) crafting = crafting && !BuffUseful(BuffKind::FortifySkill, av, thief) && !BuffUseful(BuffKind::FortifySkill, av, mage);
+        Check(crafting, "buff types: fortify smithing / alchemy / speech / enchanting are useful to no class");
+        Check(!BuffUseful(BuffKind::FortifySkill, 13, thief) && !BuffUseful(BuffKind::FortifySkill, 14, thief), "buff types: pickpocket and lockpicking are useful to no class, a sneak class included");
+        Check(BuffUseful(BuffKind::FortifySkill, 15, thief) && !BuffUseful(BuffKind::FortifySkill, 15, knight), "buff types: fortify sneak counts only for a class that sneaks");
+        Check(!BuffUseful(BuffKind::FortifyMagicka, -1, knight) && BuffUseful(BuffKind::FortifyMagicka, -1, mage) && !BuffUseful(BuffKind::FortifyStamina, -1, mage) &&
+              BuffUseful(BuffKind::ResistFire, -1, mage) && !BuffUseful(BuffKind::WaterBreathing, -1, thief) && !BuffUseful(BuffKind::CurePoison, -1, thief) &&
+              BuffUseful(BuffKind::Invisibility, -1, thief) && !BuffUseful(BuffKind::Invisibility, -1, knight), "buff types: a kind his class cannot use is skipped (fortify magicka on a non-caster ...)");
+        Kit k; k.buffTypes.kind[static_cast<std::size_t>(BuffKind::FortifyMagicka)] = 10;
+        ClassGate noCast; noCast.spellsOnClass = false;
+        Check(!BuffTypeOpen(k, BuffKind::FortifyMagicka, -1, noCast, w) && BuffTypeOpen(k, BuffKind::FortifyMagicka, -1, ClassGate{}, w), "buff types: 10 fortify magicka unlock nothing for a non-casting class");
+        ClassGate sneaky; sneaky.sneakClass = true;
+        k.buffTypes.skill[13 - 6] = 10;
+        Check(!BuffTypeOpen(k, BuffKind::FortifySkill, 13, sneaky, w), "buff types: 10 fortify pickpocket unlock nothing, even for a sneak class");
+
+        // In the generator: a fortify against a mudcrab (pressure far too low today) is NOT offered at 3 of the type and IS at 4, at any price.
         Snapshot s = BuffFight(BuffKind::FortifyHealth);
         s.foes[0].level = 3;
+        s.book.kit.buff[static_cast<std::size_t>(BuffKind::FortifyHealth)].value = 100000.0f;   // dearer than his whole purse
         const Generated g0 = Generate(s, ClassGate{}, t);
-        s.book.kit.buffPotions = from - 1;
-        const Generated gLow = Generate(s, ClassGate{}, t);
-        bool same = g0.actions.size() == gLow.actions.size();
+        const auto fh = static_cast<std::size_t>(BuffKind::FortifyHealth);
+        s.book.kit.buffTypes.kind[fh] = 3;
+        const Generated gRes = Generate(s, ClassGate{}, t);
+        bool same = g0.actions.size() == gRes.actions.size();
         for (std::size_t i = 0; same && i < g0.actions.size(); ++i)
-            same = g0.actions[i].family == gLow.actions[i].family && g0.actions[i].f.consumableWorth == gLow.actions[i].f.consumableWorth;
-        Check(same && BuffScore(s, BuffKind::FortifyHealth) < 0.0f, "buff stock: one under buffStockFrom generates exactly what stock 0 does (no fortify against a mudcrab)");
-        s.book.kit.buffPotions = full;
+            same = g0.actions[i].family == gRes.actions[i].family && g0.actions[i].f.consumableWorth == gRes.actions[i].f.consumableWorth;
+        Check(same && BuffScore(s, BuffKind::FortifyHealth) < 0.0f, "buff types: 3 of the type generates exactly what 0 does (no fortify against a mudcrab)");
+        s.book.kit.buffTypes.kind[fh] = 4;
+        float w4 = -9.0f;
+        for (const auto& c : Generate(s, ClassGate{}, t).actions) if (c.family == Family::DrinkBuff && c.f.buffKind == static_cast<std::uint8_t>(BuffKind::FortifyHealth)) w4 = c.f.consumableWorth;
         const float hi = BuffScore(s, BuffKind::FortifyHealth);
-        std::printf("   fortify health vs a mudcrab at a full stock (%d): %.3f (act floor %.2f)\n", full, hi, t.actFloor);
-        Check(hi > t.actFloor, "buff stock: at a full stock the same fortify IS offered and scores above the act floor (the stock lends it a need)");
-        Tuning tOff = t; tOff.worth.buffStockNeed = 0.0f;
-        const Generated gOff = Generate(s, ClassGate{}, tOff);
+        std::printf("   fortify health vs a mudcrab at 4 of the type, priced over his purse: worth %.3f, score %.3f (act floor %.2f)\n", w4, hi, t.actFloor);
+        Check(w4 == 1.0f && hi > t.actFloor, "buff types: at 4 of the type the same fortify IS offered, its worth gate open at any price");
+        Tuning tOff = t; tOff.worth.buffTypeRule = 0.0f;
         bool offNone = true;
-        for (const auto& c : gOff.actions) offNone = offNone && !(c.family == Family::DrinkBuff && c.f.buffKind == static_cast<std::uint8_t>(BuffKind::FortifyHealth));
-        Check(offNone, "buff stock: ...and with the rule off (buffStockNeed 0) it is not, whatever the stock");
-        // It only RAISES a need: in a hard fight (need over the lent one) the stock changes nothing.
+        for (const auto& c : Generate(s, ClassGate{}, tOff).actions) offNone = offNone && !(c.family == Family::DrinkBuff && c.f.buffKind == static_cast<std::uint8_t>(BuffKind::FortifyHealth));
+        Check(offNone, "buff types: ...and with the rule off (buffTypeRule 0) it is not, whatever the stock");
+        // REVIEW F1: 12 fortify smithing and ONE resist fire do not loosen the resist (the stock is per type, a crafting type unlocks nothing).
+        Snapshot r = BuffFight(BuffKind::ResistFire);
+        r.foes[0].level = 3;
+        const auto rf = static_cast<std::size_t>(BuffKind::ResistFire);
+        r.book.kit.buffTypes.kind[rf] = 1;
+        float wr0 = -9.0f, wr1 = -9.0f;
+        for (const auto& c : Generate(r, ClassGate{}, t).actions) if (c.family == Family::DrinkBuff) wr0 = c.f.consumableWorth;
+        r.book.kit.buffTypes.kind[static_cast<std::size_t>(BuffKind::FortifySkill)] = 12; r.book.kit.buffTypes.skill[10 - 6] = 12;
+        PotionBuff& sm = r.book.kit.buff[static_cast<std::size_t>(BuffKind::FortifySkill)];
+        sm.form = 0x3EB00; sm.count = 12; sm.magnitude = 20; sm.duration = 60; sm.av = 10; sm.name = "Fortify Smithing";
+        bool smithOffered = false;
+        for (const auto& c : Generate(r, ClassGate{}, t).actions) {
+            if (c.family != Family::DrinkBuff) continue;
+            if (c.f.buffKind == static_cast<std::uint8_t>(BuffKind::ResistFire)) wr1 = c.f.consumableWorth;
+            if (c.f.buffKind == static_cast<std::uint8_t>(BuffKind::FortifySkill)) smithOffered = true;
+        }
+        Check(wr0 >= 0.0f && wr0 < 1.0f && wr1 == wr0 && !smithOffered, "buff types: 12 fortify smithing + 1 resist fire: the resist keeps today's worth, smithing is never offered (review F1)");
+        // It only RAISES a need to 1: in a hard fight the unlocked type's worth is 1 too (never lower than the locked one).
         Snapshot h = BuffFight(BuffKind::ResistFire);
         h.foes[0].level = 30; h.foes.push_back(h.foes[0]); h.foes.back().id = 0x3B601;
-        const Generated hLow = Generate(h, ClassGate{}, t);
-        h.book.kit.buffPotions = full + 10;
-        const Generated hHigh = Generate(h, ClassGate{}, t);
         float wLow = -9.0f, wHigh = -9.0f;
-        for (const auto& c : hLow.actions) if (c.family == Family::DrinkBuff) wLow = c.f.consumableWorth;
-        for (const auto& c : hHigh.actions) if (c.family == Family::DrinkBuff) wHigh = c.f.consumableWorth;
-        Check(wLow >= w.buffStockNeed && wLow == wHigh, "buff stock: a kind the fight already needs more than the stock lends is worth the same at any stock (it only raises)");
+        for (const auto& c : Generate(h, ClassGate{}, t).actions) if (c.family == Family::DrinkBuff) wLow = c.f.consumableWorth;
+        h.book.kit.buffTypes.kind[rf] = 8;
+        for (const auto& c : Generate(h, ClassGate{}, t).actions) if (c.family == Family::DrinkBuff) wHigh = c.f.consumableWorth;
+        Check(wLow >= 0.0f && wHigh == 1.0f && wHigh >= wLow, "buff types: unlocked, a kind the fight already needs is worth 1 (never lower than locked)");
+
+        // LOOT (marth 11-30: "they'll always loot them if available", aim 20): a useful POTION type is taken whenever it is there, up to the aim.
+        LootInv li; li.melee = true; li.capacity = 300.0f; li.carried = 100.0f; li.buffAim = BuffLootAim(w);
+        Consumable rp; rp.value = 30.0f; rp.weight = 0.5f; rp.fx = { { BuffKind::ResistFire, 50, 60, -1 } };
+        li.buff[rf] = 12; li.types.kind[rf] = 12;
+        const auto v12 = ScoreConsumable(rp, 3, li);
+        li.buff[rf] = 20; li.types.kind[rf] = 20;
+        const bool at20 = ScoreConsumable(rp, 3, li).take;
+        std::printf("   loot: resist fire at 12 of the type: take %d (%s), at 20: take %d\n", v12.take ? 1 : 0, v12.why.c_str(), at20 ? 1 : 0);
+        Check(v12.take && !at20, "loot: a useful buff potion is taken while he holds fewer than the aim (20), not past it");
+        LootInv liOff = li; liOff.buffAim = 0; liOff.buff[rf] = 12; liOff.types.kind[rf] = 12;
+        Check(!ScoreConsumable(rp, 3, liOff).take, "loot: with the rule off (aim 0) the table's own target (resistTarget) is the only one, as before");
+        Consumable smith; smith.value = 30.0f; smith.weight = 0.5f; smith.fx = { { BuffKind::FortifySkill, 20, 60, 10 } };
+        Consumable pick = smith; pick.fx = { { BuffKind::FortifySkill, 20, 60, 14 } };
+        LootInv sneakInv = li; sneakInv.sneaks = true;
+        Check(!ScoreConsumable(smith, 3, sneakInv).take && !ScoreConsumable(pick, 3, sneakInv).take, "loot: fortify smithing / lockpicking are not taken for a need (sale only, no ALCH sell road)");
+        Consumable fd = rp; fd.food = true;
+        LootInv fedInv = li; fedInv.buff[rf] = 12; fedInv.types.kind[rf] = 12;
+        Check(!ScoreConsumable(fd, 3, fedInv).take, "loot: a FOOD with the kind never counts for the type's aim (the per-type stock is potions)");
     }
 }
 

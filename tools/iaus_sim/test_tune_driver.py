@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Unit tests of tune_driver.py's pure helpers (no simulator needed). Run: python3 -I tools/iaus_sim/test_tune_driver.py"""
 import json
-import math
 import re
 import os
 import sys
@@ -713,7 +712,7 @@ class NewTables(unittest.TestCase):   # tune 2.11.1: one knob = one native membe
             T.open_decision = saved
 
     def test_values_in_range(self):
-        shares = {"dangerSpan", "magickaWinLine", "staminaWinLine", "winNeed", "wealthFrac", "restoreCostScale", "restoreUseWeight", "floor", "foodMinGain", "buffStockNeed",
+        shares = {"dangerSpan", "magickaWinLine", "staminaWinLine", "winNeed", "wealthFrac", "restoreCostScale", "restoreUseWeight", "floor", "foodMinGain",
                   "takeThreshold", "needBase", "needSlope", "roomKnee", "buffScale", "foodScale"}
         for n, sh, vals in T.WORTH_KNOBS + T.LOOT_KNOBS:
             f = n.split(".", 1)[1]
@@ -1378,24 +1377,25 @@ class FollowUp(unittest.TestCase):   # the tune's follow-up round (iaus-sim-v4.m
         finally:
             T.U_SCALE = saved
 
-    # ── the buff-potion gate by stock (marth 11-30 on F3: "Depends on number in stock. A high volume loosens to a cap.") ──
-    def test_stock_split_is_the_games(self):   # one source of truth: the gate's high_from IS native WorthTable::buffStockFrom
-        self.assertEqual(T.BUFF_STOCK["high_from"], math.ceil(T.native_default("ConsumableWorth.h", "WorthTable", "buffStockFrom")))
-        self.assertIn("worth.buffStockFrom", T.WORTH_NOT_SEARCHED)
-        self.assertNotIn("worth.buffStockFrom", [n for n, _, _ in T.WORTH_KNOBS])
-        self.assertIn("worth.buffStockNeed", [n for n, _, _ in T.WORTH_KNOBS])
+    # ── the buff-potion gate by type (marth 11-30: "above 3 of one type unlocks that type") ──
+    def test_type_threshold_is_the_games(self):   # one source of truth: the gate's reserve IS native WorthTable::buffTypeReserve; marth's rows are never searched
+        self.assertEqual(T.BUFF_STOCK["reserve"], int(T.native_default("ConsumableWorth.h", "WorthTable", "buffTypeReserve")))
+        self.assertEqual(T.BUFF_STOCK["reserve"], 3)
+        searched = [n for n, _, _ in T.WORTH_KNOBS]
+        for n in ("worth.buffTypeReserve", "worth.buffTypeBuyBelow", "worth.buffTypeAim", "worth.buffTypeRule"):
+            self.assertIn(n, T.WORTH_NOT_SEARCHED)
+            self.assertNotIn(n, searched)
+        self.assertFalse(any("buffStock" in n for n in searched + list(T.WORTH_NOT_SEARCHED)))   # the total-stock ramp is gone
         with self.assertRaises(RuntimeError):
             T.native_default("ConsumableWorth.h", "WorthTable", "noSuchMember")
 
-    def test_stock_reader_splits_by_the_table(self):
-        hf = T.BUFF_STOCK["high_from"]
-        run = {"bstk.%d.act" % (hf - 1): 10.0, "bstk.%d.buff" % (hf - 1): 0.1, "bstk.%d.act" % hf: 10.0, "bstk.%d.buff" % hf: 1.0, "bstk.15.act": 10.0, "bstk.15.buff": 2.0, "a.drink_buff": 5.0}
-        r = T.buff_stock_shares(run)
+    def test_type_reader_splits_locked_and_unlocked(self):
+        r = T.buff_stock_shares({"btype.act": 20.0, "btype.lo": 0.2, "btype.hi": 3.0, "bstk.3.act": 10.0, "bstk.3.buff": 9.0, "a.drink_buff": 5.0})
         self.assertAlmostEqual(r["buffLo%"], 1.0)
         self.assertAlmostEqual(r["buffHi%"], 15.0)
-        self.assertEqual(T.buff_stock_shares({"a.drink_buff": 5.0}), {})            # no bins: v1, consumables off, an older binary
-        self.assertNotIn("buffHi%", T.buff_stock_shares({"bstk.1.act": 3.0, "bstk.1.buff": 0.0}))
-        self.assertTrue(set(T.BUFF_STOCK) == {"low_cap", "high_from", "high_cap"} and T.BUFF_STOCK["low_cap"] == T.BUFF_SHARE_CAP)
+        self.assertEqual(T.buff_stock_shares({"a.drink_buff": 5.0, "bstk.3.act": 10.0, "bstk.3.buff": 1.0}), {})   # no split: v1, consumables off, rule off, an older binary
+        self.assertEqual(T.buff_stock_shares({"btype.act": 0.0, "btype.lo": 0.0, "btype.hi": 0.0}), {})
+        self.assertTrue(set(T.BUFF_STOCK) == {"low_cap", "reserve", "high_cap"} and T.BUFF_STOCK["low_cap"] == T.BUFF_SHARE_CAP)
 
     def gate(self, start, new):
         saved = T.play_metrics
@@ -1405,21 +1405,21 @@ class FollowUp(unittest.TestCase):   # the tune's follow-up round (iaus-sim-v4.m
         finally:
             T.play_metrics = saved
 
-    def test_low_stock_may_not_rise_high_stock_may_rise_to_the_cap(self):
+    def test_locked_types_may_not_rise_unlocked_may_rise_to_the_cap(self):
         T.A = types.SimpleNamespace(followup=True)
         base = {"contact%": (80.0, 0.1), "buffLo%": (0.5, 0.01), "buffHi%": (2.0, 0.01)}
         lo_up = dict(base, **{"buffLo%": (0.9, 0.01)})
         g = self.gate(base, lo_up)
-        self.assertTrue(any("low stock" in f for f in g["fails"]), g["fails"])           # low stock: emergency only, may not rise
+        self.assertTrue(any("a locked type" in f for f in g["fails"]), g["fails"])       # a locked type: emergency only, may not rise
         hi_up = dict(base, **{"buffHi%": (T.BUFF_STOCK["high_cap"] - 1.0, 0.01)})
         g = self.gate(base, hi_up)
-        self.assertFalse(any("stock" in f for f in g["fails"]), g["fails"])                # high stock: may rise, under the cap
+        self.assertFalse(any("type" in f for f in g["fails"]), g["fails"])                 # an unlocked type: may rise, under the cap
         hi_over = dict(base, **{"buffHi%": (T.BUFF_STOCK["high_cap"] + 1.0, 0.01)})
         g = self.gate(base, hi_over)
-        self.assertTrue(any("high stock" in f for f in g["fails"]), g["fails"])          # ... to the cap
+        self.assertTrue(any("an unlocked type" in f for f in g["fails"]), g["fails"])    # ... to the cap
         self.assertFalse(any(r.get("metric", "").startswith("non-restore potions, %") for r in g["potion"]))   # the split replaces the one row
 
-    def test_no_stock_bins_under_followup_is_fatal_else_the_old_row(self):
+    def test_no_type_split_under_followup_is_fatal_else_the_old_row(self):
         base = {"contact%": (80.0, 0.1), "a.drink_buff": (0.5, 0.01)}
         T.A = types.SimpleNamespace(followup=True)
         with self.assertRaises(RuntimeError):

@@ -16,6 +16,7 @@
 #include "TheftGate.h"
 #include "PotionFx.h"
 #include "classes/Classes.h"   // THIEF STEALS BY NEED: Classes::Active(), GetEquipped(), Get().gambits (does his class ship act.steal?)
+#include "iaus/Core.h"       // marth 11-30: DefaultTuning().worth (the per-type buff loot aim)
 #include "iaus/LootNeed.h"
 
 #include <cstring>
@@ -217,9 +218,11 @@ namespace MFO::Logistics {
                     seen[i] = true;
                     inv.buff[i] += data.first;
                 }
+                if (!c.food) inv.types.Note(c.fx, data.first);   // HIS STOCK PER BUFF TYPE: the same count IAUS's unlock reads (SpellBook.cpp NoteConsumable)
             }
             if (auto* avo = a_actor->AsActorValueOwner()) inv.capacity = avo->GetActorValue(AV::kCarryWeight);
             inv.carried = a_actor->GetWeightInContainer();
+            inv.buffAim = Iaus::BuffLootAim(Iaus::DefaultTuning().worth);   // marth 11-30 "they'll always loot them if available": the live WorthTable (worker, like its writer)
             return inv;
         }
 

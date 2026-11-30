@@ -522,15 +522,16 @@ namespace MFO::Iaus {
                 casts = true;
                 if (e.school >= 0 && static_cast<std::size_t>(e.school) < kSchools) school[static_cast<std::size_t>(e.school)] = true;
             }
-            // THE BUFF STOCK (marth 2026-11-30: "Depends on number in stock. A high volume loosens to a cap."; WorthTable "BUFF STOCK"): from
-            // buffStockFrom potions on, his stock lends every buff kind a need of its own, capped (ConsumableWorth.h BuffStockNeed). It only RAISES a
-            // kind's need; under buffStockFrom it is 0 and nothing changes (today's emergency rule). Invisibility has no need (n/a) and is not touched.
-            const float stockNeed = BuffStockNeed(BuffStockOf(k), x.t.worth);
-            const auto buffNeed = [stockNeed](float a_need) { return stockNeed > 0.0f && a_need >= 0.0f ? (std::max)(a_need, stockNeed) : a_need; };
             for (std::size_t i = 0; i < kBuffKinds; ++i) {
                 const PotionBuff& p = k.buff[i];
                 if (p.count <= 0 || p.form == 0) continue;   // P2: no stock, no candidate
                 const auto kind = static_cast<BuffKind>(i);
+                // THE PER-TYPE UNLOCK (marth 2026-11-30: "above 3 of one type unlocks that type"; WorthTable "BUFF TYPES", Snapshot.h BuffTypeOpen): a type
+                // useful to his class that he holds more than the reserve of may be drunk whenever it is useful: its need is 1, so the worth-the-gold
+                // gate opens at any price. At the reserve or under, today's emergency rule (the fight's pressure) exactly. Every other gate below stays.
+                // Invisibility has no need (n/a) and is not touched.
+                const bool open = BuffTypeOpen(k, kind, p.av, x.g, x.t.worth);
+                const auto buffNeed = [open](float a_need) { return open && a_need >= 0.0f ? 1.0f : a_need; };
                 Candidate c = x.Make(Family::DrinkBuff, nullptr);
                 c.form = p.form;
                 c.formName = p.name;

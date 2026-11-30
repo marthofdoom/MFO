@@ -44,11 +44,16 @@ namespace {
         // his buff potions in stock at the start (Tally::buffStock0; the last bin is that many or more): fights, his action seconds, his drink_buff seconds.
         // Printed (Metrics, bstk.<n>.*) only under --utility team with --consumables on; tune_driver.py play_metrics splits the buff share by BUFF_STOCK.
         static constexpr int kStockBins = 16; long bsF[kStockBins] = {}; double bsAct[kStockBins] = {}, bsBuff[kStockBins] = {};
+        // marth 11-30 ("above 3 of one type unlocks that type"): his action seconds and his drink_buff seconds split by whether the type was UNLOCKED when he
+        // drank it (Tally::buffOpenSec, Snapshot.h BuffTypeOpen). Printed (btype.*) only under --utility team with --consumables on and the rule on
+        // (worth.buffTypeRule > 0), so a run with the rule off prints exactly main's lines; tune_driver.py buff_stock_shares reads them (BUFF_STOCK).
+        long btF = 0; double btAct = 0, btLo = 0, btHi = 0;
         void Add(const Tally& t, bool forcedBracket) {
             ++fights; wins += t.won; losses += t.lost; playerDeaths += t.playerDied; forced += forcedBracket; timeouts += !t.won && !t.lost; durSum += t.dur;
             if (t.firstKill >= 0) { firstKillSum += t.firstKill; ++firstKillN; }
             fightsWithDown += t.downs > 0; foes += t.foesFaced;
             if (t.buffStock0 >= 0) { const auto b = static_cast<std::size_t>(std::min(t.buffStock0, kStockBins - 1)); ++bsF[b]; for (std::size_t i = 0; i < kFamilies; ++i) bsAct[b] += t.actSec[i]; bsBuff[b] += t.actSec[static_cast<std::size_t>(Family::DrinkBuff)]; }
+            if (t.buffStock0 >= 0) { ++btF; for (std::size_t i = 0; i < kFamilies; ++i) btAct += t.actSec[i]; btHi += t.buffOpenSec; btLo += t.actSec[static_cast<std::size_t>(Family::DrinkBuff)] - t.buffOpenSec; }
             pMinSum += t.playerMinHp; if (t.mpAtLate >= 0) { mpLateSum += t.mpAtLate; ++mpLateN; }
 #define S(f) s.f += t.f
             S(ticks); S(idle); S(hold); S(act); S(fired); S(switches); S(badFacts); S(invalid); S(postureSwaps);
@@ -146,6 +151,8 @@ namespace {
         // sim batch (section 32): the drink record (the full decline curve is the --decline report)
         if (g_utilMode == UtilMode::Team && g_consumables) for (std::size_t b = 0; b < static_cast<std::size_t>(Agg::kStockBins); ++b) if (a.bsF[b]) {   // review F3: per start-stock bin (Agg)
             const std::string k = "bstk." + std::to_string(b); m[k + ".f%"] = 100.0 * double(a.bsF[b]) / n; m[k + ".act"] = a.bsAct[b] / n; m[k + ".buff"] = a.bsBuff[b] / n; }
+        if (g_utilMode == UtilMode::Team && g_consumables && Tune().t.worth.buffTypeRule > 0.0f && a.btF) {   // marth 11-30: the per-type split (Agg btype)
+            m["btype.act"] = a.btAct / n; m["btype.lo"] = a.btLo / n; m["btype.hi"] = a.btHi / n; }
         m["drinkH/f"] = double(s.drinksH) / n; m["drinkAt%"] = s.drinksH ? 100.0 * s.drinkAtSum / double(s.drinksH) : -1; m["potWaste%"] = pct(s.potWaste, s.potHeal); m["dnPot/f"] = double(s.downsWithPotH) / n; m["dnMidDrink/f"] = double(s.downsMidDrink) / n;
         // SIM V3 (iaus-sim-v3.md): what became of the casts his decisions fired, the chase cap, the guard by direction, the weapon hand, the areas.
         // fired% = released / picked. landed% = released at a target he could see / picked. Each cause is a share of the picks.
@@ -1078,7 +1085,7 @@ static int RealMain(int argc, char** argv) {
         for (std::size_t f = 0; f < kFamilies; ++f) std::printf("FAMILY %zu %s %g\n", f, std::string(Name(static_cast<Family>(f))).c_str(), static_cast<double>(t0.actionWeight[f]));
         return 0; }
     ActiveTuning() = &Tune().t; ProfileHook() = &ApplyWeights; PackageHook() = &ApplyPackage;
-    if (utilGiven && g_utilMode == UtilMode::V1) { if (!kitsGiven) g_kitsAny = false; if (!protGiven) g_protectorFights = false; Tune().t.worth.buffStockNeed = 0.0f; }   // --utility v1 = today's J: main's kits, Drink and natural fights too, and IAUS without the buff-stock rule (iaus/ConsumableWorth.h BuffStockNeed; a --set worth.buffStockNeed below still names it)
+    if (utilGiven && g_utilMode == UtilMode::V1) { if (!kitsGiven) g_kitsAny = false; if (!protGiven) g_protectorFights = false; Tune().t.worth.buffTypeRule = 0.0f; }   // --utility v1 = today's J: main's kits, Drink and natural fights too, and IAUS without the per-type buff rule (iaus/ConsumableWorth.h WorthTable "BUFF TYPES"; a --set worth.buffTypeRule below still names it)
     if (!sets.empty() && !ParseSets(sets.c_str())) return 2;
     if (g_utilMode == UtilMode::Team && !UtilityOrderOk(g_util)) { std::fprintf(stderr, "REFUSED: a --set util.* table out of marth's order (Oracle.h UtilityOrderOk: winFlat > playerHp + selfUp + allyUp + partyHp + res, deadCap > 0, deadCap < winFlat, deadCap <= removed, selfUp > allyUp, all >= 0)\n"); return 2; }
     if (!KitDrawsOk(g_kitDraws)) { std::fprintf(stderr, "REFUSED: a --set kit.* table out of range (Setup.h KitDrawsOk: 0 <= share <= 1, 1 <= countLo <= countHi, 0 <= resists <= 5)\n"); return 2; }

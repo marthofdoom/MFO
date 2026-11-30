@@ -441,8 +441,12 @@ namespace Sim {
             Kit& kit = c.book.kit; int bk = -1; for (std::size_t i = 0; i < kit.buff.size(); ++i) if (kit.buff[i].form != 0 && kit.buff[i].form == k.form) bk = static_cast<int>(i);
             if (bk < 0 || kit.buff[static_cast<std::size_t>(bk)].count <= 0) return Fired::Invalid;
             if (bodyHeld) return Fired::Declined;
-            PotionBuff& p = kit.buff[static_cast<std::size_t>(bk)]; --p.count; if (kit.buffPotions > 0) --kit.buffPotions; c.consumedGold += p.value; ++c.buffUses[static_cast<std::size_t>(bk)];
-            take(Act::Drink, TM::drink, TM::drinkAt); x.actSpell = 10 + bk; return Fired::Yes; }
+            PotionBuff& p = kit.buff[static_cast<std::size_t>(bk)]; const auto kind = static_cast<MFO::Iaus::BuffKind>(bk);
+            const bool open = MFO::Iaus::BuffTypeOpen(kit, kind, p.av, c.gate, ActiveTuning()->worth);   // marth 11-30: was the type unlocked when he drank (the drink split, sim.cpp btype.*)
+            --p.count; c.consumedGold += p.value; ++c.buffUses[static_cast<std::size_t>(bk)];
+            { auto& tk = kit.buffTypes.kind[static_cast<std::size_t>(bk)]; if (tk > 0) --tk;   // his stock per buff type drops with the drink (one kind per lab potion)
+              if (kind == MFO::Iaus::BuffKind::FortifySkill) { const int av = MFO::Iaus::BaseSkillAv(p.av); if (av >= 0 && kit.buffTypes.skill[static_cast<std::size_t>(av - 6)] > 0) --kit.buffTypes.skill[static_cast<std::size_t>(av - 6)]; } }
+            take(Act::Drink, TM::drink, TM::drinkAt); x.actSpell = 10 + bk; if (subj && open) t.buffOpenSec += std::max(0.0, x.actEnd - F.now); return Fired::Yes; }
         case Family::DrinkHealth: case Family::DrinkStamina: case Family::DrinkMagicka:
             if (k.form != 0) {   // --consumables: a restore FOOD of that family (Generate.cpp Drinks: offered only with no restore potion of it)
                 Kit& kit = c.book.kit; const int rf = fam == Family::DrinkHealth ? 0 : fam == Family::DrinkStamina ? 1 : 2; PotionBuff& fd = kit.restoreFood[static_cast<std::size_t>(rf)];

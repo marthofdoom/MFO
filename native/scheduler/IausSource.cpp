@@ -59,8 +59,8 @@ namespace MFO::Scheduler {
             else if (Iaus::IsRegen(kind)) why = std::format("the resource is at {:.0f}%", a_c.f.buffRegenPct * 100.0f);
             else if (Iaus::IsFortify(kind)) why = std::format("fight opener, {:.1f} s into the fight", a_c.f.combatSec);
             else if (kind == Iaus::BuffKind::Invisibility) why = "stealth intent (he sneaks or his class sneaks)";
-            spdlog::info("[iaus] buff-potion {:08X} drinks '{}' ({:08X}) for {}: magnitude {:.0f} for {:.0f} s, {} carried (buff stock {}), why: {} -> {}{}{}",
-                         a_actor, p.name.empty() ? "?" : p.name, a_c.form, Iaus::BuffName(kind), p.magnitude, p.duration, p.count, Iaus::BuffStockOf(a_kit), why,
+            spdlog::info("[iaus] buff-potion {:08X} drinks '{}' ({:08X}) for {}: magnitude {:.0f} for {:.0f} s, {} carried ({} potions of that type), why: {} -> {}{}{}",
+                         a_actor, p.name.empty() ? "?" : p.name, a_c.form, Iaus::BuffName(kind), p.magnitude, p.duration, p.count, a_kit.buffTypes.Of(kind, p.av), why,
                          a_out.result == Actuation::Result::Fired ? "drink issued" : "not drunk", a_out.reason.empty() ? "" : ": ", a_out.reason);
         }
 

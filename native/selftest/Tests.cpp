@@ -652,7 +652,7 @@ namespace MFO::SelfTest {
                    "the party",
                    60.0f, PerkPre, nullptr, PerkStep, PerkTimeout });
         RegisterT2();   // TestsT2.cpp: the T2 field-session tests (quick, no spawn except t2.block_hands)
-        RegisterBuffPotion();   // TestsBuffPotion.cpp: buffpotion.resist_scores (feat/buff-potions), buffpotion.stock_loosens (feat/buff-stock)
+        RegisterBuffPotion();   // TestsBuffPotion.cpp: buffpotion.resist_scores (feat/buff-potions), buffpotion.type_unlocks (feat/buff-stock)
         RegisterStorage();      // TestsStorage.cpp: storage.* (feat/offclass-storage, pure + one INFO)
         RegisterPerkEffects();  // TestsPerkEffects.cpp: perk.effects_table (1dfcuabd2pk, read-only)
     }

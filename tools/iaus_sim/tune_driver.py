@@ -76,10 +76,11 @@ RULE (fixed before any result of this driver was read; a number is ACCEPTED only
                magicka / stamina drinks: no per-minute count of those exists); each only when it ends over the cap and rose, unless the start
                table already was over (then it may not rise). Non-restore potions may not rise at all (BUFF_SHARE_CAP is not checked on its
                own). Sim counters drinkM/f, drinkS/f and buffDrinkAt% would make the per-minute cap exact for every potion.
-               BY STOCK (marth 11-30, review F3 of cd978c55: "Depends on number in stock. A high volume loosens to a cap."): when the simulator
-               bins his fights by the buff potions he starts with (bstk.*, --utility team with --consumables on), the non-restore check is split
-               by BUFF_STOCK: in a LOW-stock fight as above (emergency only, may not rise), in a HIGH-stock fight the share may rise up to
-               BUFF_STOCK high_cap (then as a restore: refused only when it rose and ends over the cap). Under --followup the bins are required.
+               BY BUFF TYPE (marth 11-30: "above 3 of one type unlocks that type"): when the simulator splits his drink_buff time by whether
+               the type was UNLOCKED when he drank it (btype.*, --utility team with --consumables on and the rule on), the non-restore check
+               is split by BUFF_STOCK: drinks of a LOCKED type (his stock of it at the reserve or under, or not useful to his class) as above
+               (emergency only, may not rise); drinks of an UNLOCKED type may rise up to BUFF_STOCK high_cap (then as a restore: refused only
+               when it rose and ends over the cap). Under --followup the split is required.
   fixed        marth's School Circle (floor 0.35, shape 1.5, mastery bump 0.15, order, home schools) is never a knob. Pure 0 / 1
                gates and Step vetoes are rules, never knobs. A knob never moves outside its valid range (no negative offset, floor
                or level; a boost never under 1; a Piece point at 0 stays a veto and no other point may reach 0).
@@ -614,19 +615,16 @@ def native_default(header, struct, member):
     return float(hits[0])
 
 
-# THE BUFF-POTION GATE BY STOCK (marth 11-30 on review F3 of cd978c55, verbatim: "Depends on number in stock. A high volume loosens to a cap."). ONE table, ONE
-# reader (buff_stock_shares). The IN-GAME rule is native (iaus/ConsumableWorth.h WorthTable "BUFF STOCK", BuffStockNeed; Generate.cpp BuffPotions): from
-# buffStockFrom potions on his stock lends every buff kind a need of its own, capped at buffStockNeed (searched: WORTH_KNOBS). This gate bounds that lever's
-# OUTCOME: high_from IS the game's buffStockFrom (read from the header, one source of truth; WORTH_NOT_SEARCHED keeps it out of the search, so the split the
-# gate bins by is the one the game loosens at), high_cap the most of his action time a high-stock fight may spend on buff potions. low_cap / high_cap are
-# PLACEHOLDERS (no marth number; hand values are placeholders the sim derives later).
+# THE BUFF-POTION GATE BY TYPE (marth 11-30, verbatim: "above 3 of one type unlocks that type"). ONE table, ONE reader (buff_stock_shares). The IN-GAME
+# rule is native (iaus/ConsumableWorth.h WorthTable "BUFF TYPES", Snapshot.h BuffTypeOpen; Generate.cpp BuffPotions): a type useful to his class that he
+# holds MORE than buffTypeReserve potions of is unlocked (drunk whenever useful); at the reserve or under, today's emergency rule. The simulator classifies
+# every buff drink with that same native function (Policy.h DrinkBuff -> btype.lo / btype.hi), so the split the gate grades by IS the game's, and the
+# threshold has one source (the header row, read here for the labels only; it is marth's ruling, never searched: WORTH_NOT_SEARCHED). low_cap / high_cap
+# are PLACEHOLDERS (no marth number; hand values are placeholders the sim derives later).
 BUFF_STOCK = {
-    "low_cap": BUFF_SHARE_CAP,   # LOW stock: % of action time on a non-restore potion; emergency only, the share may not rise (the gate before the ruling)
-    "high_from": int(math.ceil(native_default("ConsumableWorth.h", "WorthTable", "buffStockFrom"))),   # the game's WorthTable::buffStockFrom (10): buff potions
-                                 # in stock at the fight's start from which a fight is HIGH stock (about the any-class kit's median: 11 drawable kinds x 0.6 x
-                                 # 1.5 potions). A count is whole, so a fractional value acts as the next whole number (BuffStockNeed). The sim's last bin is 15
-                                 # or more, so 1..15.
-    "high_cap": 8.0,             # PLACEHOLDER: HIGH stock: the share may rise up to this % of his action time (DRINK_SHARE_CAP's size, all potions)
+    "low_cap": BUFF_SHARE_CAP,   # LOCKED types: % of action time on their drinks; emergency only, the share may not rise (the gate before the ruling)
+    "reserve": int(native_default("ConsumableWorth.h", "WorthTable", "buffTypeReserve")),   # the game's WorthTable::buffTypeReserve (3): MORE than this unlocks a type
+    "high_cap": 8.0,             # PLACEHOLDER: UNLOCKED types: the share may rise up to this % of his action time (DRINK_SHARE_CAP's size, all potions)
 }
 EMERGENCY_HP_PCT = 50.0  # PLACEHOLDER: an emergency drink happens at or under this health %; read from buffDrinkAt% when the simulator reports it (it does not yet)
 EDGE_ROUNDS = 3          # the edge stage: the first widening and at most two more past each newly accepted value
@@ -705,25 +703,14 @@ def play_metrics(cls, curves, sets=None):
 
 
 def buff_stock_shares(run):
-    """THE ONE READER of the buff stock (BUFF_STOCK; marth 11-30 "Depends on number in stock"): from one run's per start-stock bins (the sim's
-    bstk.<n>.act / .buff, his action and drink_buff seconds per fight in the fights he began with n buff potions, the last bin n or more), the % of his
-    action time on a non-restore potion in LOW-stock fights (fewer than high_from: buffLo%) and HIGH-stock ones (buffHi%), each absent when no such
-    fight had action time. {} when the run has no bins (--utility v1, --consumables off, an older binary)."""
-    hf = BUFF_STOCK["high_from"]
-    if not 1 <= hf <= 15:
-        raise RuntimeError("BUFF_STOCK high_from %r: the simulator bins 0..14 and 15-or-more (sim.cpp Agg::kStockBins), so 1..15" % hf)
-    lo, hi, seen = [0.0, 0.0], [0.0, 0.0], False
-    for k, v in run.items():
-        m = re.match(r"bstk\.(\d+)\.(act|buff)$", k)
-        if m:
-            seen = True
-            (hi if int(m.group(1)) >= hf else lo)[0 if m.group(2) == "act" else 1] += v
-    out = {}
-    if seen and lo[0] > 0:
-        out["buffLo%"] = 100.0 * lo[1] / lo[0]
-    if seen and hi[0] > 0:
-        out["buffHi%"] = 100.0 * hi[1] / hi[0]
-    return out
+    """THE ONE READER of the per-type buff split (BUFF_STOCK; marth 11-30 "above 3 of one type unlocks that type"): from one run's btype.act / .lo / .hi
+    (the sim's action seconds per fight, and his drink_buff seconds per fight on a LOCKED type and on an UNLOCKED one, classified by the game's own
+    Snapshot.h BuffTypeOpen when he drank), the % of his action time on locked-type drinks (buffLo%) and unlocked-type drinks (buffHi%). {} when the
+    run has no split (--utility v1, --consumables off, the rule off, an older binary)."""
+    act = run.get("btype.act")
+    if act is None or "btype.lo" not in run or "btype.hi" not in run or act <= 0:
+        return {}
+    return {"buffLo%": 100.0 * run["btype.lo"] / act, "buffHi%": 100.0 * run["btype.hi"] / act}
 
 
 def pm_get(m, raw):
@@ -782,12 +769,12 @@ def card_potion_gate(cls, anchor, new, new_sets=None):
     checks = [("non-emergency health drinks per minute", drink_rate(a), drink_rate(n), DRINK_MIN_CAP, False),
               ("all potions, % of action time", drink_total(a), drink_total(n), DRINK_SHARE_CAP, False),
               ("non-restore potions, % of action time (emergency only)", pm_get(a, "a.drink_buff"), pm_get(n, "a.drink_buff"), BUFF_SHARE_CAP, True)]
-    if any(k in m for m in (a, n) for k in ("buffLo%", "buffHi%")):   # BY STOCK (BUFF_STOCK, marth 11-30): the non-restore row splits by his start stock
-        hf = BUFF_STOCK["high_from"]
-        checks[-1:] = [("non-restore potions, low stock (under %d at the start), %% of action time (emergency only)" % hf, pm_get(a, "buffLo%"), pm_get(n, "buffLo%"), BUFF_STOCK["low_cap"], True),
-                       ("non-restore potions, high stock (%d or more at the start), %% of action time (may rise to the cap)" % hf, pm_get(a, "buffHi%"), pm_get(n, "buffHi%"), BUFF_STOCK["high_cap"], False)]
+    if any(k in m for m in (a, n) for k in ("buffLo%", "buffHi%")):   # BY TYPE (BUFF_STOCK, marth 11-30): the non-restore row splits by locked / unlocked type
+        rv = BUFF_STOCK["reserve"]
+        checks[-1:] = [("non-restore potions of a locked type (%d or fewer of it, or not useful to his class), %% of action time (emergency only)" % rv, pm_get(a, "buffLo%"), pm_get(n, "buffLo%"), BUFF_STOCK["low_cap"], True),
+                       ("non-restore potions of an unlocked type (more than %d of it), %% of action time (may rise to the cap)" % rv, pm_get(a, "buffHi%"), pm_get(n, "buffHi%"), BUFF_STOCK["high_cap"], False)]
     elif getattr(A, "followup", False):
-        raise RuntimeError("--followup: the card runs of %s have no buff-stock bins (bstk.*, --utility team with --consumables on): the stock gate (BUFF_STOCK) cannot be read, refused (never a silently stricter or looser gate)" % cls)
+        raise RuntimeError("--followup: the card runs of %s have no per-type buff split (btype.*, --utility team with --consumables on and worth.buffTypeRule on): the type gate (BUFF_STOCK) cannot be read, refused (never a silently stricter or looser gate)" % cls)
     for name, x, y, cap, strict in checks:
         if x is None and y is None:
             prow.append({"metric": name, "verdict": "no sample"})
@@ -1274,7 +1261,7 @@ def search_class(cls, knobs):
         n = text_run("metrics1:" + cls + ":" + " ".join(base + kept), cmd, "builtin")
         pick = lambda t: {m.group(1): float(m.group(2)) for m in re.finditer(r"^%s\|natural\|([^=]+)=([-0-9.e]+)" % re.escape(cls), t, re.M)}
         ob, nb = pick(b), pick(n)
-        ch = sorted(((abs(nb[k] - ob[k]) / (abs(ob[k]) + 1.0), k, ob[k], nb[k]) for k in ob if k in nb and abs(nb[k] - ob[k]) > 1e-9 and not k.startswith("bstk.")), reverse=True)[:12]   # bstk.*: the stock bins (BUFF_STOCK's input), not a play metric
+        ch = sorted(((abs(nb[k] - ob[k]) / (abs(ob[k]) + 1.0), k, ob[k], nb[k]) for k in ob if k in nb and abs(nb[k] - ob[k]) > 1e-9 and not k.startswith(("bstk.", "btype."))), reverse=True)[:12]   # bstk.* / btype.*: the stock bins and the per-type split (BUFF_STOCK's input), not play metrics
         out["play_changes_natural"] = [[k, o, w] for _, k, o, w in ch]
         if A.decisions == "ask":
             open_decision("class card read for %s" % cls, "accepted %s; the largest changes in his play are in summary.json stages.classes.%s.play_changes_natural: confirm none leaves his class card before writing" % (" ".join(kept), cls), cls=cls)
@@ -2478,14 +2465,12 @@ WORTH_KNOBS = [("worth.ratioCap", 2.0, [1.0, 1.5, 3.0, 4.0]), ("worth.pressureFu
                ("worth.wealthFrac", 0.25, [0.125, 0.1875, 0.333, 0.5]), ("worth.wealthFloor", 100.0, [50.0, 75.0, 133.0, 200.0]),
                ("worth.costWeight", 1.0, [0.5, 0.75, 1.33, 2.0]), ("worth.scarcityRate", 0.5, [0.25, 0.375, 0.667, 1.0]),
                ("worth.restoreCostScale", 0.25, [0.125, 0.1875, 0.333, 0.5]), ("worth.restoreUseWeight", 0.5, [0.25, 0.375, 0.667, 1.0]),
-               ("worth.floor", 0.2, [0.1, 0.15, 0.267, 0.4]), ("worth.foodMinGain", 0.05, [0.025, 0.0375, 0.0667, 0.1]),
-               # the buff-stock rule (marth 11-30; WorthTable "BUFF STOCK"): how much need a high stock lends a buff kind (the cap) and the stock that lends it all.
-               # The tune gate's BUFF_STOCK high_cap bounds what a value does (a high-stock fight over 8 % of action time on buffs is refused). The sim runs the
-               # rule under --utility team only (--utility v1 = buffStockNeed 0 unless --set names it), so search it in the follow-up round.
-               ("worth.buffStockNeed", 0.5, [0.25, 0.375, 0.667, 1.0]), ("worth.buffStockFull", 15.0, [7.5, 11.25, 20.0, 30.0])]
+               ("worth.floor", 0.2, [0.1, 0.15, 0.267, 0.4]), ("worth.foodMinGain", 0.05, [0.025, 0.0375, 0.0667, 0.1])]
 # WorthTable members the search leaves alone, and why (test_tune_driver.py: WORTH_KNOBS + WORTH_NOT_SEARCHED = every WorthTable member).
-WORTH_NOT_SEARCHED = {"worth.buffStockFrom": "the split the potion gate bins by (BUFF_STOCK high_from reads it from the header): searching it would move the line between "
-                                             "the gate's low-stock fights (may not rise) and the high ones (may rise to a cap) under the gate's own feet"}
+WORTH_NOT_SEARCHED = {"worth.buffTypeReserve": "marth's ruling 11-30 (\"above 3 of one type unlocks that type\"): a number he gave, never a knob",
+                      "worth.buffTypeBuyBelow": "marth's ruling 11-30 (\"only buy them if under 10\"): a number he gave, never a knob",
+                      "worth.buffTypeAim": "marth's ruling 11-30 (\"Aiming for 10-20 loosely\"): a number he gave, never a knob",
+                      "worth.buffTypeRule": "the per-type rule's on / off switch (0 = today's behaviour, --utility v1), not a tuning value"}
 LOOT_KNOBS = [("loot.takeThreshold", 0.5, [0.25, 0.375, 0.667, 0.8]), ("loot.needBase", 0.55, [0.275, 0.41, 0.73, 0.9]),
               ("loot.needSlope", 0.45, [0.225, 0.34, 0.6, 0.9]), ("loot.roomKnee", 0.25, [0.125, 0.1875, 0.333, 0.5]),
               ("loot.gold", 1.0, [0.5, 0.75]), ("loot.equipment", 0.8, [0.4, 0.6, 1.0]), ("loot.valuables", 0.75, [0.375, 0.56, 1.0]),
