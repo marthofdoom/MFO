@@ -2267,11 +2267,25 @@ A SIM BUG FOUND: a drink's action code was 10 + kind for a buff potion and 20 + 
 
 `python3 tools/iaus_sim/live/run_round.py --out <dir> --priority idle --label "follow-up: U in marth's order, any-class kits" -- --followup --cells 15 --worlds builtin,LoreRim,Tuxborn,Vanilla --loot-places Tuxborn --jobs 16`
 
-COST_PLACEHOLDER
+THE COST, measured on a small sample (`_tuning/followup/cost3.sh`, 2026-11-30, cores 0-7 at nice 19 while the T1/T2 round ran at idle, and the two arms of a pair ran side by side, so both saw the same load). The round's two kinds of run, main's binary against the follow-up default (team, any kits, protector fights, consumables on, the v4 train places, field books):
+
+| run | knight | healer | archer | mage | all |
+|---|---|---|---|---|---|
+| J run (`--fights 48`, 24 seeds), main / follow-up, s | 12.1 / 12.3 | 21.8 / 21.5 | 10.1 / 10.0 | 4.4 / 4.2 | 48.4 / 48.1 (0.99) |
+| gap oracle run (`--class-oracle 4 --gap-scenarios 1`, the cuts, 2 seeds), s | 499 / 477 | 1364 / 809 | 125 / 108 | 465 / 715 | 2453 / 2110 (0.86) |
+
+The J runs cost the same. The oracle runs are 0.86 of main's over the four classes, but per class they spread from 0.59 (healer) to 1.54 (mage: the any-class kit gives a mage potions to race that he never had) on two seeds, so that is noise around 1, not a saving to plan on. ESTIMATE: the T1/T2 round's 105 h (24.7 item 3) x (0.6 gap and oracle stages x 0.86 + 0.4 the rest x 0.99) = about 96 h, with the per-class spread read as 85 to 120 h. Plan for 4 to 5 days wall at idle priority on the same 16 jobs. Nothing is served from the old round's cache (a new binary), and the round's own reuse between stages is as before.
 
 ### 25.5 Proof
 
-PROOF_PLACEHOLDER
+On the code of `d86012fe` (the C++ is unchanged since, later commits are docs, the driver and run.sh), binary built from the worktree, main built from `7ac7c3ad` (`simbase`), logs in `_tuning/followup/proof/`:
+
+- `--util-test` 36 rows / 0 failed (the order clauses, the refusals, the knobs, TeamWon on states, the kits, the potion effects, the protector fights), `--mode-unit` 23 / 0, `test_mode_accept.py` 67 rows / 0 and 50 mutants / 0 survived, `test_tune_driver.py` 84 / 0 (four new: the party gate and `--followup`), `envs/make_fixtures.py --check` ok.
+- 27 C++ mutants (`_tuning/followup/mutants.sh`, -O0, sim.cpp and RealClasses.cpp rebuilt), every one caught by a row: the self term dropped, self and ally swapped, a dead player's U passing a win, the flat win term dropped, the order check without (c), a death counted once, TeamWon without the player or the late groups, GenWon back on the end flags, a class gate back in the kit, all five resists, `--kits v1` lost, one skill line, water breathing drawn, regeneration dropped / never ending / under v1, invisibility not ended by an attack / not hiding him / not losing the sneaker's record, the food code back at 20, a skill potion on every weapon, no school discount, protector fights off / with no foe on an ally / for every class, the protector reader without the healers.
+- `--utility v1` against main, byte for byte, at 1 and 8 threads: baselines on v2, v3, v4 (beta1), v4 with consumables on, the point, pinned and strict roads, the tune's J run shape with consumables on (knight, healer), the oracle's order race (108 lines), `--mode-test`, a loot report.
+- team (the default) at 1 and 8 threads: the v4 consumables baseline, the J run with its PARTY lines, `--mode-calib` 1 = 4, `--mode-accept` 1 = 8 (231 lines), `--mode-test --mode-source gen`. It differs from v1, as it must.
+- `--spot-test` 69 scenarios, 138 checks, 0 failed. `tools/iaus_harness/run.sh` 0 failed. CLI-CHECKS: see the handoff (`proof/cli3.log`). The checks that pin an old J, a committed baseline or the old headline text now run with `--utility v1` (they are main's numbers), the headline-road checks expect the new tags, and one new check covers the follow-up switches and refusals.
+- No native file changed, so no MSVC build.
 
 ### 25.6 Open, and for marth
 
@@ -2279,3 +2293,4 @@ PROOF_PLACEHOLDER
 - The driver's potion gate (`card_potion_gate`: "non-restore potions, % of action time (emergency only)", may not rise) predates the any-potion ruling. Both sides of every comparison carry the new kits, so it only refuses a value that makes him drink MORE buff potions than his start table, but its "emergency only" reading may be at odds with "the options are weighed". Not changed here.
 - The block and armor skill lines are not drawn: the lab has no block-skill or armor-skill model for a fortify potion to work on.
 - `kGenWin` / `GenScore` (the acceptance's score) are not yet the same table as U.
+- A datum from the cost sample (24 seeds of the J run, start tables, the PARTY lines): the player dies in 28 percent of the Knight's objective fights and 24 percent of the Mage's (healer 4, archer 3), the other followers go down 0.05 times a Knight fight. Most of the Knight's are his headline scenarios (foes on the player): with `--protector-fights off` it is the same 28 percent, so it is not this branch's fights. It is what the party gate now watches and what U's order now prices first.
