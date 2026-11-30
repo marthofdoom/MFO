@@ -304,7 +304,9 @@ namespace MFO::SelfTest {
                     const float lent  = f.added / 10.0f;
                     const float floor = static_cast<float>(f.before - kLendBeforeBias) / 10.0f;
                     const float tmp   = actor->GetActorValueModifier(RE::ACTOR_VALUE_MODIFIER::kTemporary, RE::ActorValue::kMagicka);
-                    const float take  = std::clamp(tmp - floor, 0.0f, lent);
+                    // Live run (token set): take back EXACTLY what was lent, so a boost of his own that ended mid-test cannot leave part
+                    // of the lend with him for good (review M1). The floor is kept only for an orphan loaded from a save.
+                    const float take  = f.token != 0 ? lent : std::clamp(tmp - floor, 0.0f, lent);
                     if (take > 0.0f)
                         EngineOps::ModActorValueModifier(actor, RE::ACTOR_VALUE_MODIFIER::kTemporary, RE::ActorValue::kMagicka, -take,
                                                          "selftest magicka lend back");
