@@ -20,6 +20,7 @@
 #include "apmf/CastGuardBits.h"   // MFO-B872 11: the ch.25 guard bits
 #include "cast/SeatRows.h"   // ABI v46 adoption: the seated-row rule, the need of a target, the zero-effect reading rules
 #include "iaus/LootNeed.h"    // IAUS looting: category + consumable scores (ClickUp 1dfcuabd18f)
+#include "iaus/SkillGrant.h"  // progression auto skill points + auto perk order (fix/progression-auto-skill, marth 11-30)
 
 #include <limits>
 #include <optional>
@@ -4001,6 +4002,142 @@ static void FireOnceAndPartyGapRules() {
     Check(!Holds(true, true, true, OnlyGate(false, true, true)),   "party gap: concentration with his own controller: unchanged, not held");
 }
 
+    // ── SKILL GRANT (iaus/SkillGrant.h, fix/progression-auto-skill, marth 2026-11-30) ──────────────────────────────────────────────
+    // Class rows hand-built from classes/ClassTable.cpp (weapon sets, flags, declared cast-row roles -> school), the simulator's way.
+    namespace SG = MFO::Iaus::SkillGrant;
+    SG::ClassRow SgRow(SG::Line a_line, SG::Root a_root, std::uint16_t a_w, std::array<std::uint8_t, 5> a_own = {}, std::array<std::uint8_t, 5> a_parent = {}) {
+        SG::ClassRow r; r.valid = true; r.line = a_line; r.root = a_root; r.weapons = a_w; r.ownSchoolRows = a_own; r.parentSchoolRows = a_parent; return r;
+    }
+    // schools: Alteration, Conjuration, Destruction, Illusion, Restoration
+    constexpr std::uint16_t kSgArcherSet = SG::Wpn::kOneHand | SG::Wpn::kBow | SG::Wpn::kCrossbow;
+    constexpr std::uint16_t kSgThiefSet = SG::Wpn::kDagger | SG::Wpn::kBow;
+    constexpr std::uint16_t kSgMelee1H2H = SG::Wpn::kOneHand | SG::Wpn::kTwoHand;
+    SG::ClassRow SgWitchhunter() { return SgRow(SG::Line::Hybrid, SG::Root::Ranged, kSgArcherSet, { 1, 0, 0, 0, 0 }, { 2, 0, 1, 1, 0 }); }   // own Paralyze; parent Warlock
+    SG::ClassRow SgScout()       { return SgRow(SG::Line::Hybrid, SG::Root::Ranged, kSgArcherSet, { 0, 0, 0, 0, 2 }, { 0, 0, 0, 0, 3 }); }   // own Heal x2; parent Healer
+    SG::ClassRow SgThief() { auto r = SgRow(SG::Line::Ranged, SG::Root::Ranged, kSgThiefSet); r.sneaks = true; r.dark = true; r.steals = true; r.picksLocks = true; return r; }
+    SG::ClassRow SgWarrior()     { return SgRow(SG::Line::Melee, SG::Root::Melee, kSgMelee1H2H); }
+    SG::ClassRow SgEvoker()      { return SgRow(SG::Line::Mage, SG::Root::Mage, SG::Wpn::kDagger | SG::Wpn::kStaff, { 0, 0, 2, 0, 0 }); }
+    SG::GrantIn SgOn(const SG::ClassRow& a_c) { SG::GrantIn in; in.classesOn = true; in.equipped = a_c; in.skill.fill(20.0f); return in; }
+    float SgMagic(const SG::Vec& a_w) { float t = 0.0f; for (std::size_t s = 0; s < SG::kGrantSchools; ++s) t += a_w[SG::SchoolSkill(s)]; return t; }
+    void SgShow(const char* a_title, const SG::GrantOut& a_o) { std::printf("  [grant] %s: %s\n", a_title, SG::Explain(a_o, 10).c_str()); }
+
+    void SkillGrantRows() {
+        std::printf("\n=== SKILL GRANT (iaus/SkillGrant.h: class base, mastered pull + true path, usage, crafting, perk order) ===\n");
+        using S = SG::Skill;
+        auto W = [](const SG::GrantOut& o, S s) { return o.w[SG::I(s)]; };
+        {   // hybrids: magic + archery, never heavy armor
+            const auto wh = SG::Grant(SgOn(SgWitchhunter())); SgShow("Witchhunter", wh);
+            const auto sc = SG::Grant(SgOn(SgScout()));       SgShow("Scout", sc);
+            Check(wh.any && W(wh, S::Archery) > 0.15f && SgMagic(wh.w) >= 0.25f && W(wh, S::Alteration) > 0.0f,
+                  "SkillGrant: a Witchhunter gets Archery and its magic schools (Alteration from its rows + the Warlock parent)");
+            Check(W(wh, S::HeavyArmor) == 0.0f && W(sc, S::HeavyArmor) == 0.0f && W(wh, S::LightArmor) > 0.0f,
+                  "SkillGrant: the archer-set hybrids (Ranged root, backup 1H) get Light armor, never Heavy");
+            Check(W(wh, S::OneHanded) < W(wh, S::Archery) * 0.5f, "SkillGrant: the archer set's 1H is a backup weight, well under Archery");
+            Check(sc.any && W(sc, S::Restoration) > 0.15f && W(sc, S::Archery) > 0.15f, "SkillGrant: a Scout gets Restoration and Archery");
+            const float wt = SG::FitOf(SgWitchhunter())[SG::I(S::Archery)];
+            SG::ClassRow few = SgRow(SG::Line::Hybrid, SG::Root::Melee, kSgMelee1H2H, { 0, 0, 1, 0, 0 });
+            const auto fit = SG::FitOf(few); float tot = 0.0f; for (float x : fit) tot += x;
+            Check(wt > 0.0f && fit[SG::I(S::Destruction)] / tot >= SG::kGrantTuning.hybridMagicFloor - 1e-4f,
+                  "SkillGrant: a hybrid with one declared cast row still holds the hybrid magic floor");
+        }
+        {   // thief skills
+            const auto th = SG::Grant(SgOn(SgThief())); SgShow("Thief", th);
+            Check(W(th, S::Sneak) > 0.05f && W(th, S::Pickpocket) > 0.04f && W(th, S::Lockpicking) > 0.04f,
+                  "SkillGrant: a sneak class gets Sneak, Pickpocket and Lockpicking");
+            const auto wa = SG::Grant(SgOn(SgWarrior()));
+            Check(W(wa, S::Sneak) == 0.0f && W(wa, S::Pickpocket) == 0.0f, "SkillGrant: a Warrior gets no thief skills");
+            SG::ClassRow nb = SgRow(SG::Line::Hybrid, SG::Root::Melee, kSgMelee1H2H, { 2, 0, 1, 1, 0 }); nb.dark = true;
+            const auto n = SG::Grant(SgOn(nb));
+            Check(W(n, S::Sneak) > 0.0f && W(n, S::Pickpocket) == 0.0f, "SkillGrant: a dark (light-only) class sneaks, no pickpocket");
+        }
+        {   // crafting for everyone, minor, under the ceiling
+            bool all = true;
+            for (const auto& c : { SgWitchhunter(), SgThief(), SgWarrior(), SgEvoker() }) {
+                const auto o = SG::Grant(SgOn(c));
+                const float craft = W(o, S::Smithing) + W(o, S::Enchanting) + W(o, S::Alchemy);
+                all = all && craft > 0.0f && craft <= SG::kGrantTuning.craftShare + 1e-4f && W(o, S::Smithing) > 0.0f && W(o, S::Alchemy) > 0.0f;
+            }
+            Check(all, "SkillGrant: every class gets a minor crafting share (Smithing, Enchanting, Alchemy), at most craftShare");
+            auto in = SgOn(SgWarrior()); in.skill[SG::I(S::Smithing)] = 60.0f;
+            const auto o = SG::Grant(in);
+            Check(W(o, S::Smithing) == 0.0f && W(o, S::Alchemy) > 0.0f, "SkillGrant: a crafting skill at the ceiling takes no crafting share");
+            auto offIn = SG::GrantIn{}; offIn.skill.fill(20.0f); offIn.list[SG::I(S::OneHanded)] = 0.5f; offIn.list[SG::I(S::HeavyArmor)] = 0.5f;
+            const auto off = SG::Grant(offIn);
+            Check(W(off, S::Alchemy) > 0.0f, "SkillGrant: crafting rides the classes-off path too");
+        }
+        {   // mastered: a minor pull + the true path
+            auto in = SgOn(SgWarrior());
+            const auto plain = SG::Grant(in);
+            in.mastered = { SgEvoker() };
+            const auto m = SG::Grant(in); SgShow("Warrior, mastered Evoker", m);
+            Check(W(plain, S::Destruction) == 0.0f && W(m, S::Destruction) > 0.0f && W(m, S::Destruction) <= SG::kGrantTuning.masteredShare + 1e-4f,
+                  "SkillGrant: a mastered class pulls a minor share (no more than masteredShare)");
+            Check(m.baseShare > 0.5f && W(m, S::OneHanded) + W(m, S::TwoHanded) > W(m, S::Destruction),
+                  "SkillGrant: the equipped class keeps the majority");
+            Check(m.path[SG::I(S::Destruction)] >= 1.0f, "SkillGrant: the true path reads his mastered direction (Destruction)");
+            // the lean: a Spellsword-like hybrid with Destruction AND Illusion rows, mastered Evoker -> Destruction leans above Illusion
+            SG::ClassRow h = SgRow(SG::Line::Hybrid, SG::Root::Melee, kSgMelee1H2H, { 0, 0, 1, 1, 0 });
+            auto hi = SgOn(h); const auto h0 = SG::Grant(hi);
+            hi.mastered = { SgEvoker() }; const auto h1 = SG::Grant(hi);
+            Check(std::abs(W(h0, S::Destruction) - W(h0, S::Illusion)) < 1e-5f && W(h1, S::Destruction) > W(h1, S::Illusion) * 1.2f,
+                  "SkillGrant: the true path leans the equipped class's own schools toward his mastered direction");
+            // sibling near-tie broken by the true path: a Warrior (1H / 2H) with mastered Knight-like 1H class
+            auto wi = SgOn(SgWarrior()); wi.skill[SG::I(S::TwoHanded)] = 22.0f;   // 2H 2 points ahead
+            const auto w0 = SG::Grant(wi);
+            wi.mastered = { SgRow(SG::Line::Melee, SG::Root::Melee, SG::Wpn::kOneHand | SG::Wpn::kShield) };
+            const auto w1 = SG::Grant(wi);
+            Check(W(w0, S::TwoHanded) > 0.0f && W(w0, S::OneHanded) == 0.0f && W(w1, S::OneHanded) > 0.0f && W(w1, S::TwoHanded) == 0.0f,
+                  "SkillGrant: his true path breaks a near-tie between sibling weapons");
+        }
+        {   // usage pushes a used school, never adds an unfitted one
+            auto in = SgOn(SgWitchhunter());
+            const auto a = SG::Grant(in);
+            in.use.spellsKnown[2] = 4;   // Destruction x4
+            const auto b = SG::Grant(in);
+            Check(W(b, S::Destruction) > W(a, S::Destruction) * 1.5f, "SkillGrant: usage pushes a school he uses (Destruction known)");
+            auto wi = SgOn(SgWarrior()); wi.use.spellsKnown[4] = 6;   // a Warrior who knows Restoration
+            Check(W(SG::Grant(wi), S::Restoration) == 0.0f, "SkillGrant: usage never adds a skill his class does not fit");
+            auto ar = SgOn(SgWarrior()); ar.skill[SG::I(S::HeavyArmor)] = 25.0f; ar.use.lightWorn = 4;   // heavy 5 ahead, wears light
+            const auto o = SG::Grant(ar);
+            Check(W(o, S::LightArmor) > 0.0f && W(o, S::HeavyArmor) == 0.0f, "SkillGrant: the armor he wears wins the sibling pick within siblingUseBonus");
+            auto ev = SgOn(SgRow(SG::Line::Mage, SG::Root::Mage, SG::Wpn::kUnrestricted)); ev.use.spellsKnown[1] = 4;   // T1 Mage, conjurer by use
+            const auto t1 = SG::Grant(ev);
+            Check(W(t1, S::Conjuration) > W(t1, S::Alteration) * 1.5f, "SkillGrant: a T1 Mage (no declared school) grows the school he uses");
+        }
+        {   // the base: a class with no Progression list still gets points; classes off uses the list
+            const auto c = SG::Grant(SgOn(SgThief()));
+            Check(c.any && c.fromClass, "SkillGrant: an equipped class with NO Progression-tab list still grants");
+            SG::GrantIn off; off.skill.fill(20.0f);
+            off.list[SG::I(S::OneHanded)] = 0.5f; off.list[SG::I(S::Block)] = 0.3f; off.list[SG::I(S::HeavyArmor)] = 0.2f;
+            const auto o = SG::Grant(off); SgShow("classes off, list 1H/Block/Heavy", o);
+            float other = 0.0f;
+            for (std::size_t s = 0; s < SG::kSkills; ++s)
+                if (s != SG::I(S::OneHanded) && s != SG::I(S::Block) && s != SG::I(S::HeavyArmor) && s != SG::I(S::Smithing) && s != SG::I(S::Enchanting) && s != SG::I(S::Alchemy)) other += o.w[s];
+            Check(o.any && !o.fromClass && other == 0.0f && W(o, S::OneHanded) > W(o, S::Block) && W(o, S::Block) > W(o, S::HeavyArmor),
+                  "SkillGrant: classes off, the Progression list is the base (its order kept) plus crafting");
+            off.mastered = { SgEvoker() };   // ignored with classes off
+            Check(W(SG::Grant(off), S::Destruction) == 0.0f, "SkillGrant: classes off, mastered classes are not read");
+            SG::GrantIn none; none.skill.fill(20.0f);
+            Check(!SG::Grant(none).any, "SkillGrant: no class and no list = no grant");
+        }
+        {   // perks: the same weights rank the trees
+            const auto wh = SG::Grant(SgOn(SgWitchhunter()));
+            const auto order = SG::PerkTreeOrder(wh.w);
+            const bool heavy = std::find(order.begin(), order.end(), SG::I(S::HeavyArmor)) != order.end();
+            Check(!order.empty() && (order[0] == SG::I(S::Archery) || order[0] == SG::I(S::Alteration)) && !heavy,
+                  "SkillGrant perks: a Witchhunter's first perk tree is Archery or Alteration, never Heavy Armor");
+            const auto th = SG::PerkTreeOrder(SG::Grant(SgOn(SgThief())).w);
+            auto has = [&](S s) { return std::find(th.begin(), th.end(), SG::I(s)) != th.end(); };
+            Check(has(S::Sneak) && has(S::Pickpocket) && has(S::Lockpicking) && has(S::Smithing), "SkillGrant perks: a Thief's trees include Sneak, Pickpocket, Lockpicking and crafting");
+            auto pos = [&](S s) { return static_cast<std::size_t>(std::find(th.begin(), th.end(), SG::I(s)) - th.begin()); };
+            Check(pos(S::Archery) < pos(S::Smithing), "SkillGrant perks: crafting trees rank below the class trees");
+            SG::Vec tie{}; tie[3] = 0.5f; tie[1] = 0.5f;
+            const auto t = SG::PerkTreeOrder(tie);
+            Check(t.size() == 2 && t[0] == 1 && t[1] == 3, "SkillGrant perks: a tie goes to the lower skill index (deterministic)");
+        }
+    }
+
+
 int main() {
     std::printf("IAUS core harness (card I2). Curves and weights = DefaultTuning() (native/iaus/Catalogue.cpp).\n");
     MageLowMagickaFireWeak();
@@ -4035,6 +4172,7 @@ int main() {
     LootNeedScores();
     SeatRowRules();
     FireOnceAndPartyGapRules();
+    SkillGrantRows();
     g_failed += MoveRows(MOVE_GOLDEN, false);
     std::printf("\n%d check(s) failed\n", g_failed);
     return g_failed;

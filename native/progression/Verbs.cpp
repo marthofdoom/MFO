@@ -175,6 +175,7 @@ namespace MFO::ProgAllocator {
         // only ever clobbered the user's correct Gambit pick with Auto. Mirror removed.
 
         RecomputeSkills(a_actor, st, /*log*/ true);
+        AutoSpendPerks(a_actor, st);   // bAutoPerks (default OFF): the level-matched pool
         spdlog::info("[prog] {} class {} -> \"{}\" ({:08X}) — pending auto levels granted to level {} "
                      "({} skill(s) allocated; placed points never move, the new class steers "
                      "future levels), perk allocation unlocked",
@@ -221,18 +222,24 @@ namespace MFO::ProgAllocator {
         auto* base = a_actor->GetActorBase();
         if (!base) return false;
         auto it = g_prog.find(a_actor->GetFormID());
-        const ClassDef* def = (it != g_prog.end() && it->second.enrolled)
-                                  ? FindClassDef(it->second.clsId) : nullptr;
-        if (!def) {
+        if (it == g_prog.end() || !it->second.enrolled || !HasGrantClass(a_actor->GetFormID(), it->second)) {
             spdlog::info("[prog] auto-pick refused {}: not enrolled or no class", NameOf(a_actor));
             return false;
         }
         auto& st = it->second;
+        const ClassDef* def = FindClassDef(st.clsId);   // the Progression tab class; null with only an add-on class
         std::string whyNot;
+        // ONE SCORER (marth 11-30 "have it trained by the same metrics as the skills via iaus"): the trees in the auto GRANT's weight
+        // order (iaus/SkillGrant.h through GrantWeightsFor: class base, mastered true path, usage, crafting minor, sneak classes).
+        bool fromClass = false;
+        std::string note;
+        const auto weights = GrantWeightsFor(a_actor, def, &note, &fromClass);
 
-        // 1) the addon-declared perk priority for this class, in list order.
+        // 1) the addon-declared perk priority for the Progression tab class, in list order, ONLY on the list path (classes off for
+        // him): with classes on, his equipped class is the base and the tab class's list is not read (marth 11-30).
         // An entry may be any rank form of a node — match either way.
-        for (const auto fid : def->perkPriority) {
+        static const std::vector<RE::FormID> kNoPriority;
+        for (const auto fid : (def && !fromClass) ? def->perkPriority : kNoPriority) {
             for (const auto& tree : Progression::Get().skills) {
                 for (const auto& node : tree.nodes) {
                     const bool match = node.perkFormID == fid ||
@@ -246,11 +253,10 @@ namespace MFO::ProgAllocator {
             }
         }
 
-        // 2) name-agnostic fallback (§6): walk this class's skills in weight
-        // order; within a tree, nodes in catalog (BFS ≈ depth) order —
+        // 2) name-agnostic fallback (§6): walk the GRANT weights' trees, highest
+        // first; within a tree, nodes in catalog (BFS ≈ depth) order —
         // deterministic under any overhaul, no EDIDs anywhere. Effective
         // ranks first; marginal only when nothing effective is takeable.
-        const auto weights = WeightsFor(a_actor, *def);
         for (const bool wantEffective : { true, false }) {
             for (const auto& [av, w] : weights) {
                 const auto* tree = FindTree(av);
@@ -271,9 +277,26 @@ namespace MFO::ProgAllocator {
             }
         }
         spdlog::info("[prog] auto-pick {}: no eligible perk right now ({} point(s) available, {} craft point(s)) — "
-                     "gates (skill reqs / prereqs) block everything reachable",
-                     NameOf(a_actor), PerkPointsAvailable(st), CraftPerkPointsAvailable(st));
+                     "gates (skill reqs / prereqs) block everything reachable [by {}]",
+                     NameOf(a_actor), PerkPointsAvailable(st), CraftPerkPointsAvailable(st), note);
         return false;
+    }
+
+    // bAutoPerks (the Progression add-on's MCM, default OFF; marth 11-30 "remove auto perks, but lets do option 2"): spend every perk
+    // point he has, one AllocateNextEligible at a time, until the pools are empty or nothing is takeable. MAIN thread (Poll level-up,
+    // the on-ramps). Bounded: each grant spends a point, so the loop ends; kMax is a belt.
+    int AutoSpendPerks(RE::Actor* a_actor, ProgState& a_st) {
+        if (!g_econ.autoPerks || !a_actor) return 0;
+        constexpr int kMax = 64;
+        int n = 0;
+        while (n < kMax && (PerkPointsAvailable(a_st) > 0 || CraftPerkPointsAvailable(a_st) > 0)) {
+            if (!AllocateNextEligible(a_actor)) break;
+            ++n;
+        }
+        if (n > 0)
+            spdlog::info("[prog] auto perks {}: {} perk(s) picked (bAutoPerks); {} point(s) and {} craft point(s) left",
+                         NameOf(a_actor), n, PerkPointsAvailable(a_st), CraftPerkPointsAvailable(a_st));
+        return n;
     }
 
     bool Respec(RE::Actor* a_actor) {

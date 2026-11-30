@@ -13,7 +13,7 @@
 #include "PCH.h"
 #include "ProgAllocator.h"
 #include "Progression.h"
-#include "classes/Classes.h"   // ClassWeights.cpp: the equipped class row (public header)
+#include "classes/Classes.h"   // SkillScale.cpp GrantWeightsFor: the equipped / mastered class rows (public header)
 #include "Followers.h"   // wave-1 split: IsActiveFollower (below) reads Followers::IsTrackedFast
 #include <mutex>          // g_hmsFireMx (worker-thread fire mirror)
 #include <array>          // HmsFireCounts
@@ -81,6 +81,9 @@ namespace MFO::ProgAllocator {
             // PRGN touch). Delete the add-on → this default (true) stands; NO
             // progression Config line remains in the DLL.
             bool  sharedGrowthEnabled   = true;
+            // bAutoPerks (marth 2026-11-30, the add-on's MCM, default OFF): spend perk points automatically, picked by the auto skill
+            // grant's scorer (iaus/SkillGrant.h). Same live INI path as sharedGrowthEnabled (ApplyEconomyOverride), no GLOB, no PRGN.
+            bool  autoPerks             = false;
             // §HMS class-redistribution knobs live on the MAIN MFO MCM, NOT here:
             // Config::g_hmsRedistribute (master switch) + Config::g_hmsSkewMaxFrac
             // (skew ceiling). RecomputeHMS reads those directly.
@@ -312,20 +315,17 @@ namespace MFO::ProgAllocator {
         // Skill points (progression/SkillScale.cpp):
         std::vector<std::pair<RE::ActorValue, float>> WeightsFor(RE::Actor* a_actor,
                                                                  const ClassDef& a_def);
-        // Class-weighted auto skill points (progression/ClassWeights.cpp): the tunables (ONE table) and the two pure pieces.
-        struct ClassWeightTuning {
-            float classShare;        // fraction of the grant that follows the equipped class's profile
-            float craftShare;        // TOTAL fraction into Smithing / Enchanting / Alchemy (0 = off)
-            float craftCeiling;      // a crafting skill at or above this base takes no share
-            float weaponUnit, backupWeaponUnit, shieldUnit, armorUnit, schoolUnitPerRow;   // profile building units
-        };
-        extern const ClassWeightTuning kClassWeightTuning;
-        std::vector<std::pair<RE::ActorValue, float>> ClassProfile(const Classes::ClassDef& a_def);
-        std::vector<std::pair<RE::ActorValue, float>> BlendGrantWeights(const std::vector<std::pair<RE::ActorValue, float>>& a_base,
-                                                                        const std::vector<std::pair<RE::ActorValue, float>>& a_profile,
-                                                                        const std::vector<RE::ActorValue>& a_craftUnder);
-        // The weights the auto GRANT uses (class-weighted + crafting share, SkillScale.cpp); WeightsFor stays the Progression list's own.
-        std::vector<std::pair<RE::ActorValue, float>> GrantWeightsFor(RE::Actor* a_actor, const ClassDef& a_def, std::string* a_note);
+        // THE AUTO GRANT (fix/progression-auto-skill, marth 2026-11-30): the pure IAUS scorer iaus/SkillGrant.h, filled here from the actor
+        // and the class table (SkillScale.cpp, MAIN thread). Classes ON for him = his EQUIPPED class is the base; classes OFF = a_def's list
+        // (WeightsFor). a_def may be null (an add-on class and no Progression tab class). Empty = no grant. a_note = the log line, or null.
+        // Also the auto perk pick's tree order (Verbs.cpp AllocateNextEligible, bAutoPerks): ONE scorer for both.
+        std::vector<std::pair<RE::ActorValue, float>> GrantWeightsFor(RE::Actor* a_actor, const ClassDef* a_def, std::string* a_note,
+                                                                      bool* a_fromClass = nullptr);
+        // The §15 gate, widened (marth 11-30 "anyone with a class gets points"): a resolvable Progression tab class OR, with the Classes
+        // add-on active, an equipped add-on class. Main thread (Classes::GetEquipped locks its own leaf).
+        bool HasGrantClass(RE::FormID a_id, const ProgState& a_st);
+        // bAutoPerks (default OFF): spend his perk points by AllocateNextEligible (the grant scorer's tree order). Verbs.cpp, MAIN thread.
+        int AutoSpendPerks(RE::Actor* a_actor, ProgState& a_st);
         void RecomputeSkills(RE::Actor* a_actor, ProgState& a_st, bool a_log);
         void HoldUnledgeredSkills(RE::Actor* a_actor, const ProgState& a_st);
         // Roster removal (ClickUp 86e3eewaf): every ledgered skill back to its

@@ -18,6 +18,8 @@
 #include "MainThread.h"
 #include "Serialization.h"
 #include "State.h"
+#include "Vocabulary.h"        // GrantClassRow: act.steal / act.pick_locks rows
+#include "iaus/SkillGrant.h"   // the pure grant scorer (fix/progression-auto-skill)
 
 namespace MFO::ProgAllocator {
 
@@ -186,45 +188,175 @@ namespace MFO::ProgAllocator {
             return out;
         }
 
-        // The weights the auto GRANT uses (ClickUp 1dfcuabd3tr): WeightsFor (the Progression list's own) blended with the EQUIPPED Classes
-        // add-on class's profile (classes ACTIVE + a class equipped; else the profile is empty and this is WeightsFor as it was) and a very
-        // small capped crafting share for every follower (ClassWeights.cpp holds the tunables). Sibling skills the profile adds (One/Two-
-        // handed, Heavy/Light) are pruned to the follower's dominant one, the same rule WeightsFor applies. a_note = what to log, or null.
-        std::vector<std::pair<RE::ActorValue, float>> GrantWeightsFor(RE::Actor* a_actor, const ClassDef& a_def, std::string* a_note) {
-            auto base = WeightsFor(a_actor, a_def);
-            if (base.empty()) return base;
-            std::vector<std::pair<RE::ActorValue, float>> profile;
-            std::string clsName;
-            if (Classes::Active()) {
-                const std::uint8_t eq = Classes::GetEquipped(a_actor->GetFormID());
-                if (eq < Classes::kClassCount) {
-                    const auto& row = Classes::Get(static_cast<Classes::Id>(eq));
-                    profile = ClassProfile(row);
-                    clsName = std::string(row.name);
+        // ── THE AUTO GRANT FILLER (fix/progression-auto-skill, marth 2026-11-30) ─────────────────────────────────────────────────────
+        // iaus/SkillGrant.h scores; this fills its inputs from the class table and the live actor. MAIN thread (RecomputeSkills' callers,
+        // AllocateNextEligible): the actor reads below are main-thread reads; Classes::GetEquipped / GetMastered lock their own leaf.
+        // NOT SpellBook::Read (worker only): the spells are read off the actor here. NOTE (marth 11-19 "add-ons own their code"): the
+        // class-row read (GrantClassRow) is class add-on logic living in MFO.dll, like the rest of classes/; it moves with it.
+        namespace {
+            namespace SG = Iaus::SkillGrant;
+            static_assert(SG::Wpn::kDagger == Classes::Weapon::kDagger && SG::Wpn::kOneHand == Classes::Weapon::kOneHand &&
+                          SG::Wpn::kTwoHand == Classes::Weapon::kTwoHand && SG::Wpn::kBow == Classes::Weapon::kBow &&
+                          SG::Wpn::kCrossbow == Classes::Weapon::kCrossbow && SG::Wpn::kStaff == Classes::Weapon::kStaff &&
+                          SG::Wpn::kShield == Classes::Weapon::kShield && SG::Wpn::kUnrestricted == Classes::Weapon::kUnrestricted,
+                          "SkillGrant::Wpn mirrors Classes::Weapon");
+            static_assert(static_cast<int>(SG::Line::Melee) == static_cast<int>(Classes::Line::Melee) &&
+                          static_cast<int>(SG::Line::Ranged) == static_cast<int>(Classes::Line::Ranged) &&
+                          static_cast<int>(SG::Line::Mage) == static_cast<int>(Classes::Line::Mage) &&
+                          static_cast<int>(SG::Line::Hybrid) == static_cast<int>(Classes::Line::Hybrid), "SkillGrant::Line mirrors Classes::Line");
+            static_assert(static_cast<int>(RE::ActorValue::kOneHanded) == SG::kFirstSkillAv &&
+                          static_cast<int>(RE::ActorValue::kEnchanting) == SG::kFirstSkillAv + 17 &&
+                          static_cast<int>(RE::ActorValue::kAlteration) == SG::kFirstSkillAv + static_cast<int>(SG::Skill::Alteration) &&
+                          static_cast<int>(RE::ActorValue::kRestoration) == SG::kFirstSkillAv + static_cast<int>(SG::Skill::Restoration),
+                          "SkillGrant::Skill is the ActorValue skill order");
+
+            // A declared cast row's school (the old ClassWeights SchoolOf, same mapping): -1 = none (None / Attack).
+            int SchoolOfRole(Classes::SpellRole a_role) {
+                using R = Classes::SpellRole;
+                switch (a_role) {
+                case R::Armor: case R::Paralyze:                                               return 0;   // Alteration
+                case R::Summon: case R::BoundWeapon: case R::Reanimate:                        return 1;   // Conjuration
+                case R::Destruction: case R::Fire: case R::Frost: case R::Shock: case R::Area: return 2;   // Destruction
+                case R::Fear: case R::Calm:                                                    return 3;   // Illusion
+                case R::Heal: case R::TurnUndead: case R::Ward:                                return 4;   // Restoration
+                default:                                                                       return -1;
                 }
             }
-            auto has = [&](RE::ActorValue a) {
-                return std::any_of(profile.begin(), profile.end(), [a](const auto& e) { return e.first == a; });
-            };
-            auto drop = [&](RE::ActorValue a) {
-                profile.erase(std::remove_if(profile.begin(), profile.end(), [a](const auto& e) { return e.first == a; }), profile.end());
-            };
-            if (has(RE::ActorValue::kOneHanded) && has(RE::ActorValue::kTwoHanded))
-                drop(DominantWeaponSkill(a_actor) == RE::ActorValue::kOneHanded ? RE::ActorValue::kTwoHanded : RE::ActorValue::kOneHanded);
-            if (has(RE::ActorValue::kHeavyArmor) && has(RE::ActorValue::kLightArmor))
-                drop(DominantArmorSkill(a_actor) == RE::ActorValue::kHeavyArmor ? RE::ActorValue::kLightArmor : RE::ActorValue::kHeavyArmor);
-            float t = 0.0f;
-            for (const auto& e : profile) t += e.second;
-            if (t > 0.0f) for (auto& e : profile) e.second /= t; else profile.clear();
+            void CountSchools(const Classes::ClassDef& a_def, std::array<std::uint8_t, SG::kGrantSchools>& a_out) {
+                for (std::uint8_t i = 0; a_def.gambits && i < a_def.gambitCount; ++i) {
+                    const auto& g = a_def.gambits[i];
+                    if (g.pendingRuling) continue;   // a T1 row (kept as data only); a todo row still declares its role
+                    const int s = SchoolOfRole(g.role);
+                    if (s >= 0 && a_out[static_cast<std::size_t>(s)] < 0xFF) ++a_out[static_cast<std::size_t>(s)];
+                }
+            }
+            bool CastingLine(const Classes::ClassDef& a_d) { return a_d.line == Classes::Line::Mage || a_d.line == Classes::Line::Hybrid; }
+            // Every CASTING class this one is built from, recursively (a hybrid's school parent; Grand Battlemage -> Spellsword -> Evoker).
+            void CollectCastingParents(const Classes::ClassDef& a_def, Classes::Mask& a_seen, std::array<std::uint8_t, SG::kGrantSchools>& a_out) {
+                for (std::size_t i = 0; i < Classes::kClassCount; ++i) {
+                    const auto id = static_cast<Classes::Id>(i);
+                    if ((a_def.parentMask & Classes::Bit(id)) == 0 || (a_seen & Classes::Bit(id)) != 0) continue;
+                    a_seen |= Classes::Bit(id);
+                    const auto& p = Classes::Get(id);
+                    if (!CastingLine(p)) continue;
+                    CountSchools(p, a_out);
+                    CollectCastingParents(p, a_seen, a_out);
+                }
+            }
+            SG::ClassRow GrantClassRow(Classes::Id a_id) {
+                const auto& d = Classes::Get(a_id);
+                SG::ClassRow r;
+                r.valid = true;
+                r.line = static_cast<SG::Line>(d.line);
+                r.root = static_cast<SG::Root>(d.rootT1 <= 3 ? d.rootT1 : 0);
+                r.weapons = d.weapons;
+                r.sneaks = (d.flags & Classes::Flag::kSneakAlways) != 0;
+                r.dark = Classes::WantsDark(d.flags);
+                for (std::uint8_t i = 0; d.gambits && i < d.gambitCount; ++i) {
+                    const auto& g = d.gambits[i];
+                    if (g.pendingRuling || !g.act) continue;
+                    const std::string_view act(g.act);
+                    if (act == Vocab::kActSteal) r.steals = true;
+                    else if (act == Vocab::kActPickLocks) r.picksLocks = true;
+                }
+                CountSchools(d, r.ownSchoolRows);
+                if (CastingLine(d)) {
+                    Classes::Mask seen = Classes::Bit(a_id);
+                    CollectCastingParents(d, seen, r.parentSchoolRows);
+                }
+                return r;
+            }
 
-            std::vector<RE::ActorValue> craftUnder;
-            if (auto* avo = a_actor->AsActorValueOwner())
-                for (const auto av : { RE::ActorValue::kSmithing, RE::ActorValue::kEnchanting, RE::ActorValue::kAlchemy })
-                    if (avo->GetBaseActorValue(av) < kClassWeightTuning.craftCeiling) craftUnder.push_back(av);
-            auto out = BlendGrantWeights(base, profile, craftUnder);
+            // "what he uses": hands, carried weapons, worn armor, known spells per school.
+            SG::UseFacts ReadUse(RE::Actor* a_actor) {
+                SG::UseFacts u;
+                auto kindOf = [](const RE::TESObjectWEAP* w) -> int {
+                    if (!w) return -1;
+                    if (w->IsBow() || w->IsCrossbow()) return 2;
+                    if (w->IsOneHandedSword() || w->IsOneHandedDagger() || w->IsOneHandedAxe() || w->IsOneHandedMace()) return 0;
+                    if (w->IsTwoHandedSword() || w->IsTwoHandedAxe()) return 1;
+                    return -1;   // staff, hand-to-hand: no weapon skill
+                };
+                for (const bool left : { false, true }) {
+                    auto* obj = a_actor->GetEquippedObject(left);
+                    if (!obj) continue;
+                    if (auto* sh = obj->As<RE::TESObjectARMO>(); sh && sh->IsShield()) { u.equipped[3] = true; continue; }
+                    if (const int k = kindOf(obj->As<RE::TESObjectWEAP>()); k >= 0) u.equipped[static_cast<std::size_t>(k)] = true;
+                }
+                const auto inv = a_actor->GetInventory([](RE::TESBoundObject& a_x) { return a_x.IsWeapon() || a_x.IsArmor(); });
+                for (const auto& [obj, data] : inv) {
+                    if (!obj || data.first <= 0) continue;
+                    if (auto* w = obj->As<RE::TESObjectWEAP>()) {
+                        if (const int k = kindOf(w); k >= 0) u.carried[static_cast<std::size_t>(k)] = true;
+                    } else if (auto* a = obj->As<RE::TESObjectARMO>(); a && a->IsShield()) {
+                        u.carried[3] = true;
+                    }
+                }
+                std::array<const RE::TESObjectARMO*, 4> seen{};
+                std::size_t n = 0;
+                using Slot = RE::BGSBipedObjectForm::BipedObjectSlot;
+                for (const auto slot : { Slot::kBody, Slot::kHands, Slot::kFeet, Slot::kHead }) {
+                    const auto* a = a_actor->GetWornArmor(slot);
+                    if (!a || std::find(seen.begin(), seen.begin() + n, a) != seen.begin() + n) continue;
+                    seen[n++] = a;
+                    if (a->IsHeavyArmor()) ++u.heavyWorn;
+                    else if (a->IsLightArmor()) ++u.lightWorn;
+                }
+                auto addSpell = [&](const RE::SpellItem* a_s) {
+                    if (!a_s || a_s->GetSpellType() != RE::MagicSystem::SpellType::kSpell) return;
+                    const int av = static_cast<int>(a_s->GetAssociatedSkill());   // vfunc 0x66, the engine's own school getter (CostParity.cpp)
+                    const int s = av - static_cast<int>(RE::ActorValue::kAlteration);
+                    if (s >= 0 && s < static_cast<int>(SG::kGrantSchools) && u.spellsKnown[static_cast<std::size_t>(s)] < 0xFF)
+                        ++u.spellsKnown[static_cast<std::size_t>(s)];
+                };
+                if (auto* npc = a_actor->GetActorBase())
+                    if (auto* sl = npc->GetSpellList())
+                        for (std::uint32_t i = 0; sl->spells && i < sl->numSpells; ++i) addSpell(sl->spells[i]);
+                for (auto* sp : a_actor->GetActorRuntimeData().addedSpells) addSpell(sp);
+                return u;
+            }
+        }
+
+        bool HasGrantClass(RE::FormID a_id, const ProgState& a_st) {
+            if (a_st.clsId != 0 && FindClassDef(a_st.clsId) != nullptr) return true;
+            return Classes::Active() && Classes::GetEquipped(a_id) < Classes::kClassCount;
+        }
+
+        std::vector<std::pair<RE::ActorValue, float>> GrantWeightsFor(RE::Actor* a_actor, const ClassDef* a_def, std::string* a_note,
+                                                                      bool* a_fromClass) {
+            std::vector<std::pair<RE::ActorValue, float>> out;
+            auto* avo = a_actor ? a_actor->AsActorValueOwner() : nullptr;
+            if (!avo) return out;
+            const auto id = a_actor->GetFormID();
+            SG::GrantIn in;
+            const std::uint8_t eq = Classes::Active() ? Classes::GetEquipped(id) : Classes::kNoClass;
+            std::string clsName;
+            if (eq < Classes::kClassCount) {   // classes ON for him: the equipped class is the base (the Progression list is not read)
+                in.classesOn = true;
+                in.equipped = GrantClassRow(static_cast<Classes::Id>(eq));
+                clsName = std::string(Classes::Get(static_cast<Classes::Id>(eq)).name);
+                const Classes::Mask mastered = Classes::GetMastered(id);
+                for (std::size_t i = 0; i < Classes::kClassCount; ++i)
+                    if (i != eq && (mastered & Classes::Bit(static_cast<Classes::Id>(i))) != 0)
+                        in.mastered.push_back(GrantClassRow(static_cast<Classes::Id>(i)));
+            } else if (a_def) {                // classes OFF for him: the Progression tab class's list
+                for (const auto& [av, w] : WeightsFor(a_actor, *a_def)) {
+                    const int i = static_cast<int>(av) - SG::kFirstSkillAv;
+                    if (i >= 0 && i < static_cast<int>(SG::kSkills)) in.list[static_cast<std::size_t>(i)] += w;
+                }
+                clsName = a_def->name;
+            }
+            for (std::size_t i = 0; i < SG::kSkills; ++i)
+                in.skill[i] = avo->GetBaseActorValue(static_cast<RE::ActorValue>(SG::kFirstSkillAv + static_cast<int>(i)));
+            in.use = ReadUse(a_actor);
+            const auto g = SG::Grant(in);
+            if (a_fromClass) *a_fromClass = g.fromClass;
             if (a_note)
-                *a_note = std::format("class-profile {}{} crafting {}/{} under {:g}", clsName.empty() ? "none" : clsName,
-                                      profile.empty() ? " (empty)" : "", craftUnder.size(), 3, kClassWeightTuning.craftCeiling);
+                *a_note = std::format("{} \"{}\", {} mastered: {}", g.fromClass ? "class" : "progression list", clsName.empty() ? "none" : clsName,
+                                      in.mastered.size(), SG::Explain(g, 18));
+            if (!g.any) return out;
+            for (const auto s : SG::PerkTreeOrder(g.w))   // highest first: the perk pick walks this order
+                out.emplace_back(static_cast<RE::ActorValue>(SG::kFirstSkillAv + static_cast<int>(s)), g.w[s]);
             return out;
         }
 
@@ -235,8 +367,8 @@ namespace MFO::ProgAllocator {
         // never read or moved. 2) HOLD natural + auto + manual through the single
         // ReconcileSkill. Respec zeroes both ledgers; this step re-grants (A″).
         void RecomputeSkills(RE::Actor* a_actor, ProgState& a_st, bool a_log) {
-            const ClassDef* def = FindClassDef(a_st.clsId);
-            if (!def) return;   // no class picked, or the declaring addon left
+            const ClassDef* def = FindClassDef(a_st.clsId);   // the Progression tab class; null = none (an add-on class may still grant)
+            if (!HasGrantClass(a_actor->GetFormID(), a_st)) return;   // no class of either kind (marth 11-30: "anyone with a class gets points")
             auto* avo = a_actor->AsActorValueOwner();
             if (!avo) {
                 spdlog::warn("[prog] {:08X}: no ActorValueOwner — skill auto-scale skipped",
@@ -262,7 +394,7 @@ namespace MFO::ProgAllocator {
             if (pending > 0) {
                 const float pts = g_econ.skillPointsPerLevel * static_cast<float>(pending);
                 std::string note;
-                const auto weights = GrantWeightsFor(a_actor, *def, &note);
+                const auto weights = GrantWeightsFor(a_actor, def, &note);
                 if (pts > 0.0f && !weights.empty()) {
                     std::string diag;
                     for (const auto& [av, w] : weights) {
@@ -278,9 +410,12 @@ namespace MFO::ProgAllocator {
                         diag += std::format("{}{}+{:.2f}={:.2f}", diag.empty() ? "" : " ", AvName(av), share, e->autoPoints);
                     }
                     if (a_log)
-                        spdlog::info("[prog] {:08X}: GRANT {} auto level(s) = {:g} point(s) by class \"{}\" [{}]: {} "
+                        spdlog::info("[prog] {:08X}: GRANT {} auto level(s) = {:g} point(s) by {}: {} "
                                      "(granted levels {} -> {}; placed points never move)",
-                                     id, pending, pts, def->name, note, diag, a_st.autoLevelsGranted, targetGranted);
+                                     id, pending, pts, note, diag, a_st.autoLevelsGranted, targetGranted);
+                } else if (a_log && pts > 0.0f) {
+                    spdlog::warn("[prog] {:08X}: GRANT {} auto level(s) = {:g} point(s) NOT PLACED: the scorer gave no weights ({}); "
+                                 "the levels count as granted", id, pending, pts, note);
                 }
                 a_st.autoLevelsGranted = static_cast<std::uint16_t>(std::min(targetGranted, 0xFFFF));
             }

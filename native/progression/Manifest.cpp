@@ -195,6 +195,8 @@ namespace MFO::ProgAllocator {
                         g_econ.cancelEngineAwards = (v != 0.0f);        // §4.2 revert vs adopt
                     else if (KeyEndsWith(key, "SharedGrowth"))          // AFTER *Divisor above
                         g_econ.sharedGrowthEnabled = (v != 0.0f);       // §15 master toggle
+                    else if (KeyEndsWith(key, "AutoPerks"))
+                        g_econ.autoPerks = (v != 0.0f);                 // bAutoPerks (marth 11-30), default OFF
                     else
                         continue;
                     ++applied;
@@ -202,11 +204,11 @@ namespace MFO::ProgAllocator {
                 if (applied)
                     spdlog::info("[prog] economy override from {}.ini: {} knob(s) — perk 1/{} lvl (craft 1/{}), "
                                  "skill/lvl {:g}, manual/lvl {}, sharedDiv {}, respec {:g}, cap {:g}, "
-                                 "cancelEngineAwards {}",
+                                 "cancelEngineAwards {}, autoPerks {}",
                                  mod, applied, g_econ.levelsPerPerkPoint, g_econ.levelsPerCraftPerkPoint,
                                  g_econ.skillPointsPerLevel,
                                  g_econ.manualSkillPtsPerLevel, g_econ.sharedGrowthDivisor,
-                                 g_econ.respecRapportCost, g_econ.skillCap, g_econ.cancelEngineAwards);
+                                 g_econ.respecRapportCost, g_econ.skillCap, g_econ.cancelEngineAwards, g_econ.autoPerks);
             }
         }
 

@@ -136,7 +136,19 @@ namespace MFO::ProgAllocator {
                 // for an ENROLLED record with the add-on present. HMS runs for all.
                 const bool prog = g_ready && st.enrolled;
 
-                if (prog && st.clsId != 0) {
+                // marth 11-30 "anyone with a class gets points": a Progression tab class OR an equipped add-on class opens the
+                // level ledger (HasGrantClass, SkillScale.cpp). The on-ramp SetClass gives a first Progression pick (level-match to
+                // the player, once) is given to a follower whose first class is an ADD-ON class, the first poll that sees it.
+                const bool classed = prog && HasGrantClass(id, st);
+                if (classed && st.clsId == 0 && !st.veteranConsumed) {
+                    st.progressionLevel = pl;
+                    st.veteranConsumed  = true;
+                    spdlog::info("[prog] {:08X} level-matched to player level {} on his add-on class (no Progression tab class): "
+                                 "auto skill points follow the class from here", id, pl);
+                    if (actor && managed) RecomputeSkills(actor, st, /*log*/ true);
+                    if (actor && managed && g_econ.autoPerks) AutoSpendPerks(actor, st);   // bAutoPerks: the level-matched pool
+                }
+                if (classed) {
                     // IN THE PARTY for leveling (ClickUp 1dfcuabc4dq, marth "Errand = in party"):
                     // on the roster, OR away on a town errand (the errand drops him off the
                     // roster while he trades / rests off screen), OR held through a transient
@@ -183,6 +195,7 @@ namespace MFO::ProgAllocator {
                                      : !active       ? " [benched: banked at the Shared Growth rate]"
                                                      : "");
                         if (actor && managed) RecomputeSkills(actor, st, /*log*/ true);
+                        if (actor && managed && g_econ.autoPerks) AutoSpendPerks(actor, st);   // bAutoPerks (default OFF), Verbs.cpp
                         if (actor && managed) RecomputeHMS(actor, st, /*log*/ true);   // §HMS
                     }
                 }
@@ -208,7 +221,7 @@ namespace MFO::ProgAllocator {
                             // (level-up autocalc, another mod's write) is adopted
                             // and re-topped by the reconcile. Writes only on
                             // divergence, so the steady state is pure reads.
-                            if (st.clsId != 0) RecomputeSkills(actor, st, /*log*/ true);
+                            if (HasGrantClass(id, st)) RecomputeSkills(actor, st, /*log*/ true);
                             HoldUnledgeredSkills(actor, st);   // engine auto-calc drift on the other skills
                             hmsTurn = true;   // HMS no longer waits for an add-on class
                         }
