@@ -4299,3 +4299,10 @@ Raised against `cd978c55` (`feat/tune-followup`, merged to main at `80355ac0`), 
   Reasoning: the se-based terms rescale with team U; on a scale ~1.4x wider the absolute floors (0.05 J in `worse()`, the 0.5 / 0.25 J bands of 31.11) are relatively SMALLER, so those two gates bind a little more readily than under v1 (stricter, never looser): a cost in values refused, not a defect that lets a bad value through. Rescale or record as a decision in the drain, BEFORE the round is launched (the round's judge exercises it).
 - **F8, SEV-5 (verbatim):** onAllies only retargets even-numbered foes (ti 2, 4, ...): a one-foe protector fight still has no foe on an ally, and wave/late groups never get onAllies. Fine as a model, worth a doc line.
   Reasoning: a modelling note (the protector fights still have foes on allies in every fight with two or more foes); a doc line in 25.2 at the drain.
+
+### BUFF-STOCK: review on 4a9e7b2f (Opus, code 797662b3); F1, F3, F4 fixed on `feat/buff-stock` (fix round, per-type rule), F2 superseded by marth's 11-30 rulings, F5 here
+
+Raised against `4a9e7b2f` (`feat/buff-stock`), reviewer log `_agentlogs/mfo/review-buff-stock.md`. F2 (the total-stock ramp was a gate-opener, not a cap) went away with the ramp: marth's 11-30 rulings replaced it with the per-type unlock (4+ of a type opens its gate at any price, the last 3 are the reserve).
+
+- **F5, SEV-5 (verbatim):** u_scale ignores --utility-no-resources (U range 135 not 140; diagnostic only, never a gate). Module docstring line 58 still says "d < -0.05 J" unscaled.
+  Reasoning (reviewer): diagnostic only, never a gate; the scale differs by 5 points of 140 under a flag the tune does not use by default, and the docstring line is wording. Drain with the next driver round.

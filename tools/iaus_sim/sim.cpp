@@ -42,7 +42,7 @@ namespace {
         double minTgtSum = 0; long minTgtN = 0;   // sim v3: the nearest the subject came to his target, per fight
         // the tune's follow-up round (review F3 of cd978c55, marth 11-30 "Depends on number in stock. A high volume loosens to a cap."): his fights binned by
         // his buff potions in stock at the start (Tally::buffStock0; the last bin is that many or more): fights, his action seconds, his drink_buff seconds.
-        // Printed (Metrics, bstk.<n>.*) only under --utility team with --consumables on; tune_driver.py play_metrics splits the buff share by BUFF_STOCK.
+        // Printed (Metrics, bstk.<n>.*) only under --utility team with --consumables on; a diagnostic since the per-type rule (tune_driver.py reads btype.* below).
         static constexpr int kStockBins = 16; long bsF[kStockBins] = {}; double bsAct[kStockBins] = {}, bsBuff[kStockBins] = {};
         // marth 11-30 ("above 3 of one type unlocks that type"): his action seconds and his drink_buff seconds split by whether the type was UNLOCKED when he
         // drank it (Tally::buffOpenSec, Snapshot.h BuffTypeOpen). Printed (btype.*) only under --utility team with --consumables on and the rule on
