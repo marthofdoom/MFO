@@ -1063,7 +1063,7 @@ namespace MFO::SelfTest {
             for (const auto id : sc.rituals) {
                 auto* sp = RE::TESForm::LookupByID<RE::SpellItem>(id);
                 if (!sp || EffectUp(c.follower, sp) || (Actuation::IsSummonSpell(sp) && AnySummon(c.follower))) continue;
-                if (SkillGate(c.follower, sp)) { if (!gated) gated = id; continue; }
+                if (!SkillGate(c.follower, sp).empty()) { if (!gated) gated = id; continue; }
                 s.set[0] = { id };
                 LogPick(c, sp, "skill clean");
                 return nullptr;
