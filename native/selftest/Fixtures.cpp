@@ -170,20 +170,20 @@ namespace MFO::SelfTest {
                     did.push_back(std::format("taught '{}'", FormName(sid)));
                 }
             }
-            if (failed.empty() && req.magickaLend > 0.0f) {   // the sized magicka lend: a TEMPORARY modifier, read back, recorded with what landed
-                const float tmpBefore = actor->GetActorValueModifier(RE::ACTOR_VALUE_MODIFIER::kTemporary, RE::ActorValue::kMagicka);
-                const bool  ran       = EngineOps::ModActorValueModifier(actor, RE::ACTOR_VALUE_MODIFIER::kTemporary, RE::ActorValue::kMagicka,
+            if (failed.empty() && req.magickaLend > 0.0f) {   // the sized magicka lend: a PERMANENT modifier (the engine's combat-item admission reads GetPermanentActorValue: base + permanent, never the temporary one; 12-01 disasm), read back, recorded with what landed
+                const float permBefore = actor->GetActorValueModifier(RE::ACTOR_VALUE_MODIFIER::kPermanent, RE::ActorValue::kMagicka);
+                const bool  ran       = EngineOps::ModActorValueModifier(actor, RE::ACTOR_VALUE_MODIFIER::kPermanent, RE::ActorValue::kMagicka,
                                                                          req.magickaLend, "selftest magicka lend");
-                const float tmpAfter  = actor->GetActorValueModifier(RE::ACTOR_VALUE_MODIFIER::kTemporary, RE::ActorValue::kMagicka);
-                const float landed    = tmpAfter - tmpBefore;
+                const float permAfter  = actor->GetActorValueModifier(RE::ACTOR_VALUE_MODIFIER::kPermanent, RE::ActorValue::kMagicka);
+                const float landed    = permAfter - permBefore;
                 if (landed > 0.05f)
                     rec.push_back({ a_token, testId, a_follower, FixtureKind::Lend, 0, static_cast<std::int32_t>(landed * 10.0f + 0.5f),
-                                    static_cast<std::int32_t>(std::lround(tmpBefore * 10.0f)) + kLendBeforeBias });
+                                    static_cast<std::int32_t>(std::lround(permBefore * 10.0f)) + kLendBeforeBias });
                 if (!ran || std::abs(landed - req.magickaLend) > 0.5f)   // never mask: the lend did not land as asked
-                    failed = std::format("magicka lend of {:.0f} did not land (ran in place {}, temporary modifier {:.1f} -> {:.1f})", req.magickaLend,
-                                         ran ? "yes" : "no", tmpBefore, tmpAfter);
+                    failed = std::format("magicka lend of {:.0f} did not land (ran in place {}, permanent modifier {:.1f} -> {:.1f})", req.magickaLend,
+                                         ran ? "yes" : "no", permBefore, permAfter);
                 else
-                    did.push_back(std::format("magicka lent +{:.0f} (temporary modifier {:.1f} -> {:.1f})", landed, tmpBefore, tmpAfter));
+                    did.push_back(std::format("magicka lent +{:.0f} (permanent modifier {:.1f} -> {:.1f})", landed, permBefore, permAfter));
             }
             if (failed.empty() && req.fillMagicka) {
                 if (auto* avo = actor->AsActorValueOwner()) {
@@ -299,24 +299,24 @@ namespace MFO::SelfTest {
                                       why, FormName(f.form), after, remove, cur);
                     doneIdx.push_back(i);
                 } else if (f.kind == FixtureKind::Lend) {
-                    // Take back what was lent, never below his own temporary modifier from before the lend (a fortify that came or went
+                    // Take back what was lent, never below his own permanent modifier from before the lend (a fortify that came or went
                     // during the run, or a save that did not keep the lend, is SAID, never covered by taking his own value).
                     const float lent  = f.added / 10.0f;
                     const float floor = static_cast<float>(f.before - kLendBeforeBias) / 10.0f;
-                    const float tmp   = actor->GetActorValueModifier(RE::ACTOR_VALUE_MODIFIER::kTemporary, RE::ActorValue::kMagicka);
+                    const float tmp   = actor->GetActorValueModifier(RE::ACTOR_VALUE_MODIFIER::kPermanent, RE::ActorValue::kMagicka);
                     // Live run (token set): take back EXACTLY what was lent, so a boost of his own that ended mid-test cannot leave part
                     // of the lend with him for good (review M1). The floor is kept only for an orphan loaded from a save.
                     const float take  = f.token != 0 ? lent : std::clamp(tmp - floor, 0.0f, lent);
                     if (take > 0.0f)
-                        EngineOps::ModActorValueModifier(actor, RE::ACTOR_VALUE_MODIFIER::kTemporary, RE::ActorValue::kMagicka, -take,
+                        EngineOps::ModActorValueModifier(actor, RE::ACTOR_VALUE_MODIFIER::kPermanent, RE::ActorValue::kMagicka, -take,
                                                          "selftest magicka lend back");
-                    const float after = actor->GetActorValueModifier(RE::ACTOR_VALUE_MODIFIER::kTemporary, RE::ActorValue::kMagicka);
+                    const float after = actor->GetActorValueModifier(RE::ACTOR_VALUE_MODIFIER::kPermanent, RE::ActorValue::kMagicka);
                     if (take + 0.5f < lent)
-                        spdlog::error("[selftest] fixture cleanup ({}): {:08X} magicka lend: took back only {:.1f} of {:.1f} (temporary modifier {:.1f} -> {:.1f}, "
+                        spdlog::error("[selftest] fixture cleanup ({}): {:08X} magicka lend: took back only {:.1f} of {:.1f} (permanent modifier {:.1f} -> {:.1f}, "
                                       "{:.1f} before the lend): something else changed it, or the save did not keep the lend; never taken below his own value",
                                       why, f.follower, take, lent, tmp, after, floor);
                     else
-                        spdlog::info("[selftest] fixture removed ({}): {:08X} magicka lend of {:.1f} taken back (temporary modifier {:.1f} -> {:.1f}, his own {:.1f})",
+                        spdlog::info("[selftest] fixture removed ({}): {:08X} magicka lend of {:.1f} taken back (permanent modifier {:.1f} -> {:.1f}, his own {:.1f})",
                                      why, f.follower, take, tmp, after, floor);
                     doneIdx.push_back(i);
                 } else if (f.kind == FixtureKind::Hurt) {

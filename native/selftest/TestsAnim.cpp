@@ -1045,6 +1045,12 @@ namespace MFO::SelfTest {
             }
             return {};
         }
+        float PermanentMagicka(RE::Actor* a) { auto* avo = a ? a->AsActorValueOwner() : nullptr; return avo ? avo->GetPermanentActorValue(RE::ActorValue::kMagicka) : 0.0f; }
+        // The engine builds a combat item only when his PERMANENT magicka (base + permanent modifier) >= the spell's cost (12-01 disasm); logged at the pick.
+        void LogPick(Ctx& c, RE::SpellItem* sp, const char* a_why) {
+            spdlog::info("[anim] ritual pick {:08X} '{}' ({}): cost {:.0f} vs permanent magicka {:.0f} (the lend is a permanent modifier, added before the fight)",
+                         sp->GetFormID(), sp->GetName() ? sp->GetName() : "?", a_why, Cost(sp, c.follower), PermanentMagicka(c.follower));
+        }
         const char* RitualPre(Ctx& c) {
             if (const char* r = Ready(c)) return r;
             auto& s = *c.s;
@@ -1059,9 +1065,10 @@ namespace MFO::SelfTest {
                 if (!sp || EffectUp(c.follower, sp) || (Actuation::IsSummonSpell(sp) && AnySummon(c.follower))) continue;
                 if (SkillGate(c.follower, sp)) { if (!gated) gated = id; continue; }
                 s.set[0] = { id };
+                LogPick(c, sp, "skill clean");
                 return nullptr;
             }
-            if (gated) { s.set[0] = { gated }; return nullptr; }
+            if (gated) { s.set[0] = { gated }; LogPick(c, RE::TESForm::LookupByID<RE::SpellItem>(gated), "skill-gated, none clean"); return nullptr; }
             s.note = sc.rituals.empty() ? "no both-hands spell a tome teaches that the claim road serves in this load order"
                                         : "every both-hands spell is already on him (or his summon slot is taken)";
             return nullptr;
@@ -1114,10 +1121,10 @@ namespace MFO::SelfTest {
             const std::string skill = gate.empty() ? "skill clean" : "skill-gated (" + gate + ")";
             return std::format("{}; dual road entered {} time(s) in {:.0f} s of combat (his LEFT caster's dual bit rising, sampled every 0.5 s, {} samples); both hands "
                                "held it {} time(s); {}: claims {}, cast {}; caster row {}, slot {}; magicka lend +{:.0f} (his cost {:.0f} x dual {:.2f} + margin = {:.0f}), "
-                               "pool {:.0f}; UNANIMATED {}; see Harbinger's [carrier P3] lines ([Probe] bCarrierProbe=1)",
+                               "pool {:.0f}, permanent magicka {:.0f}; UNANIMATED {}; see Harbinger's [carrier P3] lines ([Probe] bCarrierProbe=1)",
                                skill, g.dualEntries, g.combatSecs, g.samples, g.bothEntries, QuotedName(c), Claims(c), Fires(c),
                                Actuation::EngineRowName(CasterRow(a)), sp ? StartShape(sp) : std::string("?"), g.lend, sp ? Cost(sp, c.follower) : 0.0f, g.mult,
-                               g.need, Pool(c.follower), un.empty() ? std::string("none") : un);
+                               g.need, Pool(c.follower), PermanentMagicka(c.follower), un.empty() ? std::string("none") : un);
         }
         // claimed but never cast: the test must not close it as "the fight ended first" (that masked a missing combat item on 11-30).
         Step RitualVerdict(Ctx& c, const std::string& a_prefix, const std::string& a_note) {

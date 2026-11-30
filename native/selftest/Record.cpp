@@ -18,7 +18,7 @@
 //                 n x { u32 xp, u8 level }, u64 mastered, u64 unlocked, u16 thief, u16 masterThief }
 //   a "spawn" fixture's `form` is the spawned REF's runtime FormID, kept RAW (a 0xFF id has no load-order mapping); on load the first
 //   tick deletes it if it still resolves. A "hurt" fixture's `added` is the Health damage x10 and `form` is 0.
-//   A "lend" fixture (2026-11-30, same v2 layout, one more kind string) is a magicka lend: `added` = the temporary magicka modifier it
+//   A "lend" fixture (2026-11-30, same v2 layout, one more kind string) is a magicka lend: `added` = the permanent magicka modifier it
 //   added x10, `before` = that modifier before the lend x10 + kLendBeforeBias, `form` 0; on load the first tick takes it back. A v2
 //   reader older than it refuses the kind by name (logged, that one entry dropped).
 // Strings, never ordinals (#10). Every count bounded and a short read aborts THIS record only (#11). Every
