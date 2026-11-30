@@ -34,6 +34,16 @@ namespace Sim {
         int   aimBudget = -1;                       // apmf/AimClaims.cpp: the ch.29 miss budget of a ranged class (Archer 5)
         int   csDisengage = -1;                     // the class STYLE's kDisengage offset (class_csty_params): -1 = as gate.disengage (a table class: the flag is both), 0 = none (a tree-OFF base cell: the gate opens Retreat, but there is no class and so no class style)
     };
+    // THE ONE READER of a class whose job is protecting others (marth 11-29: "for certain classes the goal is to protect others and win"): the class table's
+    // Flag::kShortLeash (the wall classes: Knight, Great Knight, Ebony Warrior) or Flag::kNearPlayer (the healers), as RealClasses.cpp copies them. To add a class,
+    // give it one of those flags in native/classes/ClassTable.cpp. Nothing here names a class. Read by ModeGen.h (the acceptance's roles) and RandomFight below.
+    [[nodiscard]] inline bool GenProtects(const SimClass& c) { return c.shortLeash || c.nearPlayer; }
+    // --protector-fights on|off (the tune's follow-up round, iaus-sim-v4.md 25; default on, --utility v1 turns it off unless named): a protector's NATURAL fight
+    // (RandomFight) always has someone to protect whom the foes go for: one other follower at least (a T1 mate, drawn from a stream of its own when the party draw
+    // gave none), and every second foe opens on an ally (the other followers first, then the player) for 8 s. marth: "running knight or a support class in a
+    // solo sim gives false results". off = main's natural fights, draw for draw.
+    inline bool g_protectorFights = true;
+
     // --teach <token>: card "Teach Spells" (Board_Classes.cpp, batch I item 7). MODEL of its effect only: the subject of a casting class
     // also knows one spell of that token, drawn from the pool IAUS would weigh (an unweighable spell is never in the pool, so it cannot be taught).
     inline std::vector<std::string> g_teach;
@@ -138,6 +148,7 @@ namespace Sim {
         // perch >= 0: that custom foe stands on a ledge perchZ units up (height switch; not airborne, so the game's OutOfMeleeReach is false for it).
         float ring = 0; int perch = -1; float perchZ = 350;
         bool  engageOnSight = false;   // the fight models Harbinger's ch.21 entry (Fight::entryRoad): his first engine target is his Standing entry foe
+        bool  onAllies = false;    // every second foe (the 2nd, 4th, ...) starts on an ally of the subject, the other followers first, then the player, for 8 s (g_protectorFights)
         int   onSubjectN = 0;      // the first N foes start on the subject and stay on him 8 s (the others follow foesOnPlayer): a fight on two fronts
         bool  perchPath = false;   // the ledge has a way up (a tower's stair): a blade that files the 128 approach on it paths there (World.h Brain, the climb MODEL)
         // SIM V4 (V4::env): the place. null = drawn from the run's pool by the fight's seed. envExact = the party stands at the place's first entry and the
@@ -242,7 +253,7 @@ namespace Sim {
     inline float AutoCalcValue(float bc, float mag, float dur) {
         return std::round(bc * std::pow(std::max(mag, 1.0f), 1.1f) * (dur > 0.0f ? std::pow(dur / 10.0f, 1.1f) : 1.0f));
     }
-    inline void FillConsumables(Ctl& c, std::uint64_t seed) {
+    inline void FillConsumablesV1(Ctl& c, std::uint64_t seed) {   // --kits v1: main's draw, VERBATIM
         using MFO::Iaus::BuffKind; Rng C; C.g.seed(seed * 0x9E3779B97F4A7C15ULL + 0x5C0A5ULL + static_cast<std::uint64_t>(c.body) * 7919ULL);
         Kit& k = c.book.kit; k.gold = static_cast<float>(C.I(50, 1500));
         const float bc[3] = { 0.5f, 0.6f, 0.6f }, mag[3] = { c.potH, c.potS, c.potM };   // families: 0 health, 1 stamina, 2 magicka
@@ -260,6 +271,63 @@ namespace Sim {
         if (weapon) give(BuffKind::FortifySkill, 20.0f + 10.0f * float(C.I(0, 2)), 60.0f, 0.5f, c.fam == Cls::Ranged ? 8 : 6);
         { const BuffKind el[3] = { BuffKind::ResistFire, BuffKind::ResistFrost, BuffKind::ResistShock }; const BuffKind e = el[C.I(0, 2)];
           give(e, 20.0f + 10.0f * float(C.I(0, 2)), 60.0f, 0.5f, MFO::Iaus::ResistAvOf(e)); }
+        auto food = [&](int f, std::uint32_t form, float m, float value, const char* name) {
+            const bool has = C.P(0.5f); const int n = C.I(1, 3); if (!has) return;
+            MFO::Iaus::PotionBuff& p = k.restoreFood[static_cast<std::size_t>(f)]; p.form = form; p.count = n; p.magnitude = m; p.value = value; p.restoreMask = static_cast<std::uint8_t>(1u << f); p.kindMask = 0; p.name = name; };
+        food(0, 0xFC000001u, 15.0f, 10.0f, "FoodCheeseWheel01A");
+        food(1, 0xFC000002u, 15.0f, 8.0f, "FoodVenisonStew");
+    }
+    // --kits any (the tune's follow-up round, iaus-sim-v4.md 25; marth 11-29: "I wanted to make sure every class knows it can use any potion and the options
+    // are weighed"): ANY class may carry ANY buff kind IAUS reads (Generate.cpp DrinkBuff); IAUS's own `useful` filter (weapon, casts, drawn posture, school,
+    // sneaking) decides, which is the point: a Knight with a magicka potion must learn to leave it. Not drawn: WaterBreathing and the cures (catalogued only,
+    // no family reads them). ONE table: to change what a kit holds, edit a row or a knob here (--set kit.<knob>=<v>).
+    //   values      the engine's ALCH auto-calc price (AutoCalcValue) from each row's baseCost, magnitude and duration.
+    //   rows        FortifyHealth / Magicka / Stamina and the resists keep the v1 kit's numbers (sourced above). MODEL (no extract has them): FortifyAttack 20..40 %
+    //               60 s at baseCost 0.5 (as a skill potion); Regenerate Health / Magicka / Stamina 20 / 30 / 50 % faster for 300 s at baseCost 0.1 (the alchemy
+    //               effects' base cost and duration; the magnitudes are a crafted potion's); Invisibility 10 / 15 / 20 s at baseCost 100 (the alchemy effect's).
+    //   skill line  FortifySkill names ONE skill a fight can use, drawn evenly from kKitSkills: one- / two-handed, archery, the five schools, sneak.
+    //   resists     `resists` of the five resist kinds, drawn without repeat (the v1 kit had one of fire / frost / shock).
+    struct KitRow { MFO::Iaus::BuffKind kind; float mag[3]; float dur; float baseCost; };
+    inline constexpr int kKitSkills[] = { 6, 7, 8, 18, 19, 20, 21, 22, 15 };
+    struct KitDraws {
+        float share = 0.6f;          // the chance a kit holds a row's kind (v1: 0.6)
+        int   countLo = 1, countHi = 2;   // potions of a held kind
+        int   resists = 2;           // resist kinds a kit may hold, of the five
+        KitRow rows[14] = {
+            { MFO::Iaus::BuffKind::ResistFire,     { 20, 30, 40 }, 60, 0.5f }, { MFO::Iaus::BuffKind::ResistFrost,  { 20, 30, 40 }, 60, 0.5f },
+            { MFO::Iaus::BuffKind::ResistShock,    { 20, 30, 40 }, 60, 0.5f }, { MFO::Iaus::BuffKind::ResistPoison, { 20, 30, 40 }, 60, 0.5f },
+            { MFO::Iaus::BuffKind::ResistMagic,    { 20, 30, 40 }, 60, 0.5f },
+            { MFO::Iaus::BuffKind::FortifyHealth,  { 20, 40, 60 }, 60, 0.35f }, { MFO::Iaus::BuffKind::FortifyStamina, { 20, 40, 60 }, 300, 0.3f },
+            { MFO::Iaus::BuffKind::FortifyMagicka, { 20, 40, 60 }, 60, 0.3f }, { MFO::Iaus::BuffKind::FortifySkill,   { 20, 30, 40 }, 60, 0.5f },
+            { MFO::Iaus::BuffKind::FortifyAttack,  { 20, 30, 40 }, 60, 0.5f },
+            { MFO::Iaus::BuffKind::RegenHealth,    { 20, 30, 50 }, 300, 0.1f }, { MFO::Iaus::BuffKind::RegenMagicka, { 20, 30, 50 }, 300, 0.1f },
+            { MFO::Iaus::BuffKind::RegenStamina,   { 20, 30, 50 }, 300, 0.1f },
+            { MFO::Iaus::BuffKind::Invisibility,   { 10, 15, 20 }, 0, 100.0f },   // mag[] = its DURATION in seconds (the effect has no magnitude)
+        };
+    };
+    inline KitDraws g_kitDraws;
+    struct KitKnob { const char* name; float KitDraws::* f; int KitDraws::* i; };
+    inline constexpr KitKnob kKitKnobs[] = { { "kit.share", &KitDraws::share, nullptr }, { "kit.countLo", nullptr, &KitDraws::countLo }, { "kit.countHi", nullptr, &KitDraws::countHi }, { "kit.resists", nullptr, &KitDraws::resists } };
+    [[nodiscard]] inline bool KitDrawsOk(const KitDraws& k) { return k.share >= 0.0f && k.share <= 1.0f && k.countLo >= 1 && k.countHi >= k.countLo && k.resists >= 0 && k.resists <= 5; }
+    // Which kinds the any-class kit may hold: every BuffKind but WaterBreathing and the cures. ONE reader (the unit rows check it against IAUS's own list).
+    [[nodiscard]] inline bool KitDrawn(MFO::Iaus::BuffKind k) { return k != MFO::Iaus::BuffKind::WaterBreathing && k != MFO::Iaus::BuffKind::CurePoison && k != MFO::Iaus::BuffKind::CureDisease && k != MFO::Iaus::BuffKind::kCount; }
+    inline void FillConsumables(Ctl& c, std::uint64_t seed) {
+        if (!g_kitsAny) { FillConsumablesV1(c, seed); return; }
+        using MFO::Iaus::BuffKind; const KitDraws& K = g_kitDraws; Rng C; C.g.seed(seed * 0x9E3779B97F4A7C15ULL + 0x5C0A5ULL + static_cast<std::uint64_t>(c.body) * 7919ULL);
+        Kit& k = c.book.kit; k.gold = static_cast<float>(C.I(50, 1500));
+        const float bc[3] = { 0.5f, 0.6f, 0.6f }, mag[3] = { c.potH, c.potS, c.potM };   // families: 0 health, 1 stamina, 2 magicka
+        for (int f = 0; f < 3; ++f) { k.restoreBestMag[static_cast<std::size_t>(f)] = mag[f]; k.restoreValue[static_cast<std::size_t>(f)] = AutoCalcValue(bc[f], mag[f], c.potDur[f == 0 ? 0 : f == 1 ? 2 : 1]); }
+        bool resist[5] = {}; { int order[5] = { 0, 1, 2, 3, 4 }; for (int i = 4; i > 0; --i) std::swap(order[i], order[C.I(0, i)]); for (int i = 0; i < std::min(5, K.resists); ++i) resist[order[i]] = true; }
+        for (const KitRow& r : K.rows) {
+            if (!KitDrawn(r.kind)) continue;
+            const bool isRes = MFO::Iaus::IsResist(r.kind); const int ri = isRes ? static_cast<int>(r.kind) - static_cast<int>(BuffKind::ResistFire) : -1;
+            const bool has = C.P(K.share); const int n = C.I(K.countLo, K.countHi); const float m = r.mag[C.I(0, 2)];
+            const int av = r.kind == BuffKind::FortifySkill ? kKitSkills[C.I(0, static_cast<int>(std::size(kKitSkills)) - 1)] : -1;
+            if (!has || (isRes && !resist[ri])) continue;
+            const auto i = static_cast<std::size_t>(r.kind); const bool invis = r.kind == BuffKind::Invisibility; const float dur = invis ? m : r.dur, mg = invis ? 0.0f : m;
+            MFO::Iaus::PotionBuff& p = k.buff[i]; p.form = 0xFB000000u + static_cast<std::uint32_t>(i); p.count = n; p.magnitude = mg; p.duration = dur; p.av = av;
+            p.value = AutoCalcValue(r.baseCost, mg, dur); p.kindMask = 1u << i; p.restoreMask = 0; p.name = std::string(MFO::Iaus::BuffName(r.kind));
+            c.buffMag[i] = mg; c.buffDur[i] = dur; }
         auto food = [&](int f, std::uint32_t form, float m, float value, const char* name) {
             const bool has = C.P(0.5f); const int n = C.I(1, 3); if (!has) return;
             MFO::Iaus::PotionBuff& p = k.restoreFood[static_cast<std::size_t>(f)]; p.form = form; p.count = n; p.magnitude = m; p.value = value; p.restoreMask = static_cast<std::uint8_t>(1u << f); p.kindMask = 0; p.name = name; };
@@ -315,6 +383,8 @@ namespace Sim {
             TagFoe(D, f); if (ti < fs.foeTags.size() && !fs.foeTags[ti].empty()) f.tag = fs.foeTags[ti]; ++ti;
             if (fs.foesOnPlayer) { f.c.targetId = 2; f.retargetAt = 6.0; }
             if (ti <= static_cast<std::size_t>(fs.onSubjectN)) { f.c.targetId = F.b[static_cast<std::size_t>(F.ctl[0].body)].c.id; f.retargetAt = 8.0; }   // ti was advanced above: foe number ti (1-based)
+            if (fs.onAllies && ti % 2 == 0) { std::vector<std::uint32_t> al; for (const Body& o : F.b) if (o.role == Role::Follower && o.ctl > 0) al.push_back(o.c.id); al.push_back(F.b[0].c.id);
+                f.c.targetId = al[(ti / 2 - 1) % al.size()]; f.retargetAt = 8.0; }   // ti was advanced above: foe number ti (1-based), so 2, 4, ... go for an ally
             if (fs.onSubject) { Body& s0 = F.b[static_cast<std::size_t>(F.ctl[0].body)]; f.c.targetId = s0.c.id; f.retargetAt = 8.0;
                 if (s0.stealthy) { s0.rec.level = 100; s0.rec.sp = 0.0f; s0.rec.known = true; s0.rec.lost = false; s0.rec.lastKnown = 0.0; s0.rec.lx = s0.c.x; s0.rec.ly = s0.c.y; } }   // "they are on him": their group has found him
             Body& nf = F.b.back(); const Body* ft = F.Find(nf.c.targetId); Fight::Face(nf, ft ? ft->c.x : 0.0f, ft ? ft->c.y : 0.0f);   // a foe starts facing its target, else the party
@@ -380,6 +450,8 @@ namespace Sim {
         if (g_classKit) fs.ensure = cls.ensure;
         fs.playerFam = static_cast<Cls>(R.I(0, 2));
         for (int i = R.I(0, 2); i > 0; --i) fs.others.push_back(&t1[static_cast<std::size_t>(R.I(0, 2))]);
+        if (g_protectorFights && GenProtects(cls)) { fs.onAllies = true;   // a stream of its own (the fight's seed), so every draw of R below is main's
+            if (fs.others.empty()) { Rng P; P.g.seed(fs.seed * 0xBF58476D1CE4E5B9ULL + 0x94D049BB133111EBULL); fs.others.push_back(&t1[static_cast<std::size_t>(P.I(0, 2))]); } }
         fs.worn = R.I(0, 3) == 0 ? 0.45f : 0.0f; fs.foeDist = R.U(900, 2200);
         int bk = 0; for (std::size_t i = 0; i < D.buckets.size(); ++i) if (std::abs(D.buckets[i] - fs.level) < std::abs(D.buckets[static_cast<std::size_t>(bk)] - fs.level)) bk = static_cast<int>(i);
         Fight best; float bestErr = 1e9f; bool ok = false;

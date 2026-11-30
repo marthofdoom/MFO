@@ -85,6 +85,14 @@ namespace Sim {
     // MODEL, UNPROVEN: a calmed foe that the party damages fights again (the common in-game reading: one free blow, then he is
     // back). false = the first model (a Calm holds for its whole duration whatever happens), kept for comparison (--calm-holds).
     inline bool g_consumables = false;   // --consumables on (tune 2.11.1, Setup.h FillConsumables): gold, item values, buff potions and food in every IAUS kit
+    // --kits any|v1 (the tune's follow-up round, iaus-sim-v4.md 25; default any): ANY class may carry ANY buff kind IAUS reads (Setup.h KitDraws), and a drunk
+    // regeneration or invisibility potion does what the engine's does (Drink below), a fortify-skill potion works on its own skill line only. v1 = main's
+    // kit draw and main's Drink, draw for draw (--utility v1 implies it unless --kits is given).
+    inline bool g_kitsAny = true;
+    // A drink's action code (Body::actSpell under Act::Drink): 0..2 a restore potion, 10 + BuffKind a buff potion (10..26), kFoodAct + family a restore food.
+    // The food code was 20 + family until the follow-up round, which COLLIDED with the buff kinds from RegenHealth (10) on: a Regenerate or Invisibility potion
+    // was eaten as a food (and read restoreFood past its 3 rows). Main's kits never held those kinds, so nothing it measured moves.
+    inline constexpr int kFoodAct = 40;
     inline bool g_calmBreaks = true;
     // FOLLOWER DEATH (marth 2026-11-10: "Lorerim by default has follower death. I personally have mine turned off"). false (the
     // default, his setup and the one the field calibration comes from): a follower at 0 health goes down and stands up after
@@ -119,7 +127,9 @@ namespace Sim {
     enum class Role : std::uint8_t { Player = 0, Follower, Summon, Foe };
 
     struct Effect { int kind = 0; float v = 0; int av = -1; double until = 0; std::uint32_t src = 0; int buff = -1; };   // 0 dot, 1 hot, 2 armor, 3 resist, 4 magicka per second, 5 stamina per second (a restore-over-time potion),
-    // 6 fortify a pool (av 0 health, 1 magicka, 2 stamina: max and current up by v while it lasts), 7 fortify weapon damage (v percent). buff >= 0: a
+    // 6 fortify a pool (av 0 health, 1 magicka, 2 stamina: max and current up by v while it lasts), 7 fortify weapon damage (v percent; av -1 = every weapon, the
+    // v1 kit and FortifyAttack; else a FortifySkill potion's skill AV: 6 / 7 one- / two-handed, 8 archery, 15 sneak (detection), 18..22 that school's spell cost),
+    // 8 regenerate a pool (av 0 health, 1 magicka, 2 stamina: the pool's regeneration rate x (1 + v / 100), the engine's HealRateMult & co), 9 invisible (Body::invisUntil). buff >= 0: a
     // buff POTION's effect (--consumables, iaus/PotionBuff.h BuffKind), so Kit::buff[kind].active follows it.
     struct Shot { double at = 0; std::uint32_t src = 0, tgt = 0; float dmg = 0; int spell = -1; bool power = false, fromIaus = false; float x = 0, y = 0; float mag = 1; bool corrected = false, dodged = false; };
 
@@ -167,6 +177,7 @@ namespace Sim {
         struct Rec { int level = -1000; float sp = 100.0f; bool known = false, lost = false; double lastKnown = -1e9, lostAt = -1e9; float lx = 0, ly = 0; } rec;
         std::vector<std::pair<std::uint32_t, int>> pairLvl;   // foe id -> the last level the detection pass computed for (that foe, him): what the sneak attack test reads
         double movedAt = -1, cloakUntil = 0, cloakReady = 0, holdUntil = 0, standUntil = 0, noiseUntil = 0;
+        double invisUntil = 0;          // --kits any: an Invisibility potion (Drink): no foe group has him until then, his first attack or cast ends it
         float  noise = 0;               // his actionValue while now < noiseUntil: the sound of a swing, a shot, a cast (MODEL, Detect.h In::action)
         bool   ranLast = false;         // his last step was at the run speed (Detect.h In::running)
         double dndUntil = 0;            // --disengage-dnd: no foe may pick him until then while another valid target stands (MODEL of a variant that is not built)
@@ -207,7 +218,7 @@ namespace Sim {
         double dSum = 0, dMax = 0; long dN = 0;
         // absolute outcomes
         bool   won = false, lost = false, playerDied = false; double dur = 0, firstKill = -1; long foesFaced = 0;
-        long   downs = 0, partyDowns = 0, allyDowns = 0;   // allyDowns: a follower of the party who is not the subject went down (S5-D: a protector's win is the party's, ModeGen.h GenWon)
+        long   downs = 0, partyDowns = 0, allyDowns = 0, selfDeaths = 0, allyDeaths = 0;   // *Deaths: dead for good (--follower-death), Oracle.h UtilityTeam counts each three downs as v1 does   // allyDowns: a follower of the party who is not the subject went down (S5-D: a protector's win is the party's, ModeGen.h GenWon)
         double dmgDone = 0, dmgTaken = 0, partyDmgTaken = 0, playerDmgTaken = 0, healDone = 0;
         double mpSum = 0, hpSum = 0, spSum = 0; long resN = 0; double mpDrySec = 0;
         // intelligence counters
@@ -519,7 +530,11 @@ namespace Sim {
         [[nodiscard]] bool Controlled(const Body& x) const { return now < x.ctrlUntil || now < x.fleeUntil; }
         [[nodiscard]] float ArmorOf(const Body& x) const { return x.spec->ar + x.armorBuff; }
         // --consumables: a fortify-skill / fortify-attack potion raises his weapon damage by its percent while it lasts (1 = none, exactly).
-        [[nodiscard]] static float FortifyDmg(const Body& x) { float p = 0.0f; for (const Effect& e : x.fx) if (e.kind == 7) p += e.v; return p > 0.0f ? 1.0f + p / 100.0f : 1.0f; }
+        [[nodiscard]] static float FortifyDmg(const Body& x, bool bow, bool twoHand) { float p = 0.0f; for (const Effect& e : x.fx) if (e.kind == 7 && (e.av < 0 || (bow ? e.av == 8 : e.av == (twoHand ? 7 : 6)))) p += e.v; return p > 0.0f ? 1.0f + p / 100.0f : 1.0f; }
+        // --kits any: a FortifySkill potion of a skill line that is not a weapon's: its percent (sneak: skill points; a school: spell cost less by that percent)
+        [[nodiscard]] static float FortifyOn(const Body& x, int av) { float p = 0.0f; for (const Effect& e : x.fx) if (e.kind == 7 && e.av == av) p += e.v; return p; }
+        [[nodiscard]] static float SchoolCostMult(const Body& x, int school) { if (school < 18 || school > 22) return 1.0f; const float p = FortifyOn(x, school); return p > 0.0f ? std::max(0.0f, 1.0f - p / 100.0f) : 1.0f; }
+        void EndInvis(Body& x) const { if (x.invisUntil > now) x.invisUntil = now; }   // an attack or a cast ends an Invisibility potion (the engine dispels it on either)
         [[nodiscard]] float ResistOf(const Body& x, int av) const {
             float r = x.spec->Resist(av);
             for (const Effect& e : x.fx) if (e.kind == 3 && e.av == av && e.until > now) r += e.v;
@@ -550,7 +565,7 @@ namespace Sim {
             Detect::In in; in.dist = Dist(o, x); in.angleDeg = AngleDeg(o, x); in.losGeom = Sees(o, x); in.exterior = !interior; in.flying = o.c.outOfMeleeReach || x.c.outOfMeleeReach;   // STAND-IN (MFO-B788): 'out of melee reach' is read as flying, which triples the range against an actor on a ledge too. It errs against the follower
             const Body* ot = Find(o.c.targetId); in.inCombatO = true; in.oHasTarget = ot && Up(*ot); in.targetIsOsTarget = ot == &x;
             const Ctl* c = x.ctl >= 0 ? &ctl[static_cast<std::size_t>(x.ctl)] : nullptr;
-            in.skillO = o.spec->Skill(15); in.skillT = x.spec->Skill(15) + StealthCombine(D->sneakSkillRows, *x.spec, false);   // perk entry 57 (the list's rows add)
+            in.skillO = o.spec->Skill(15); in.skillT = x.spec->Skill(15) + StealthCombine(D->sneakSkillRows, *x.spec, false); if (const float fs = FortifyOn(x, 15); fs > 0.0f) in.skillT += fs;   // perk entry 57 (the list's rows add)
             in.sneakingT = x.sneaking; in.moving = now - x.movedAt < 0.2; in.running = in.moving && x.ranLast;
             in.noiseMult = c && x.sneaking ? c->noiseClass : 1.0f;                                   // the class passive (W Thief: sneaking 30% quieter)
             in.moveMod = StealthCombine(D->sneakNoiseRows, *x.spec, true, true);                     // perk entry 48
@@ -560,9 +575,9 @@ namespace Sim {
         }
         [[nodiscard]] int PairLevel(const Body& o, const Body& x) const { for (const auto& k : x.pairLvl) if (k.first == o.c.id) return k.second; return -1000; }
         // Does the foe group still hold him as a target (known and not lost)? This is what the engine's target selector admits.
-        [[nodiscard]] bool GroupHas(const Body& x) const { if (!x.stealthy) return true; if (now < x.cloakUntil) return false; return x.rec.known && !x.rec.lost; }
+        [[nodiscard]] bool GroupHas(const Body& x) const { if (now < x.invisUntil) return false; if (!x.stealthy) return true; if (now < x.cloakUntil) return false; return x.rec.known && !x.rec.lost; }
         // MFO's read of the same record (native/iaus/Hide.cpp Verdict): Yes only for a record that is not lost and holds a positive level.
-        [[nodiscard]] bool GroupDetects(const Body& x) const { if (!x.stealthy) return true; if (now < x.cloakUntil) return false; return !x.rec.lost && x.rec.level > 0; }
+        [[nodiscard]] bool GroupDetects(const Body& x) const { if (now < x.invisUntil) return false; if (!x.stealthy) return true; if (now < x.cloakUntil) return false; return !x.rec.lost && x.rec.level > 0; }
         [[nodiscard]] bool Unseen(const Body& x) const { return x.stealthy && x.sneaking && !GroupDetects(x); }
         // The engine's ForceDetect (AE 37765; a hit is one of its 9 callers): the victim's side now has him at level 100. The next
         // detection pass scores the pair again by the formula, so a blow from the dark at range can be lost again at once.
@@ -578,7 +593,7 @@ namespace Sim {
         void DetectPass() {
             for (Body& x : b) { if (!x.stealthy || !Up(x)) continue;
                 Ctl& c = ctl[static_cast<std::size_t>(x.ctl)]; Body::Rec& r = x.rec;
-                if (now < x.cloakUntil) { x.pairLvl.clear(); continue; }   // card C13 / H10: nobody has him until his first blow / for the cloak's 3 s
+                if (now < x.cloakUntil || now < x.invisUntil) { x.pairLvl.clear(); continue; }   // card C13 / H10: nobody has him until his first blow / for the cloak's 3 s
                 int maxLvl = -100000; bool coneFail = false, nearLast = false, any = false; x.pairLvl.clear();
                 for (const Body& o : b) { if (o.role != Role::Foe || !Up(o)) continue;
                     const Detect::Out d = Level(o, x); x.pairLvl.push_back({ o.c.id, d.level }); any = true; maxLvl = std::max(maxLvl, d.level);
@@ -792,7 +807,7 @@ namespace Sim {
                 if (g_v3.delivery && x.ctl == 0 && x.act == Act::Cast && x.actIaus && x.hitAt >= 0) ++t.castLost;
                 if (x.stream.live) { x.stream.live = false; if (x.ctl == 0 && x.stream.iaus) ++t.castLost; } x.reDrawUntil = 0;
                 x.c.downed = true; x.downUntil = now + TM::downSec; x.c.hp = 0; x.act = Act::None; x.hitAt = -1; x.actEnd = now; ++t.partyDowns; if (x.ctl != 0) ++t.allyDowns;
-                if (g_followerDeath) { x.alive = false; x.downUntil = 1e18; t.partyDowns += 2; }   // dead for good: three downs' worth in Utility
+                if (g_followerDeath) { x.alive = false; x.downUntil = 1e18; t.partyDowns += 2; ++(x.ctl == 0 ? t.selfDeaths : t.allyDeaths); }   // dead for good: three downs' worth in Utility
                 if (x.ctl == 0) { ++t.downs; if (now - lastTauntBy0 < 8.0) ++t.tauntThenDown;
                     if (ctl[0].book.kit.potionsHealth > 0) ++t.downsWithPotH;
                     if (!decDowned) { decDowned = true; for (int k = 1; k < 10; ++k) if (decCrossAt[k] >= 0) { ++t.decDownAfter[k]; t.decToDownSec[k] += now - decCrossAt[k]; } } }
@@ -925,7 +940,7 @@ namespace Sim {
                 const Ctl& ac = ctl[static_cast<std::size_t>(a.ctl)];
                 const float sm = SneakAttackMult(*D, *a.spec, ranged ? a.spec->ranged : a.spec->melee) * ac.sneakAtkClass;
                 const bool groupUnaware = a.sneaking && !GroupDetects(a);   // what MFO read when it named this blow (Facts::foeUnaware)
-                if (a.sneaking && (now < a.cloakUntil || PairLevel(d, a) <= 0)) { dmg *= sm; sneakAtk = true; }
+                if (a.sneaking && (now < a.cloakUntil || now < a.invisUntil || PairLevel(d, a) <= 0)) { dmg *= sm; sneakAtk = true; }
                 else if (ac.flank && g_stealth >= 2) { const Body* dt = Find(d.c.targetId); if (dt && dt != &a && dt->Party()) { dmg *= 1.0f + 0.5f * (sm - 1.0f); flankAtk = true; } }   // G4: half the bonus on a foe engaged with an ally
                 if (a.ctl == 0 && groupUnaware) { ++t.stealthTry; if (!sneakAtk) ++t.stealthMiss; }   // the group record said unaware, the pair level refused the multiplier
                 if (a.cloakUntil > now) a.cloakUntil = now;   // the blow ends the free entry / the cloak
@@ -1196,6 +1211,7 @@ namespace Sim {
         // Releases the pending action of x at its hit frame.
         void Resolve(Body& x) {
             const Act kind = x.act; x.hitAt = -1;
+            if (kind == Act::Swing || kind == Act::Power || kind == Act::Bash || kind == Act::Shoot) EndInvis(x);
             Body* tg = Find(x.actTarget);
             if (kind == Act::Swing || kind == Act::Power || kind == Act::Bash) {
                 const bool whiff = tg && Up(*tg) && (Dist(x, *tg) > Reach(x) * 1.2f || tg->c.outOfMeleeReach || (env && !EnvMeleeClear(*this, x, *tg)));   // SIM V4: no blow lands through a wall or a closed door
@@ -1203,11 +1219,11 @@ namespace Sim {
                 if (whiff && x.ctl == 0 && kind == Act::Power && x.actIaus) ++t.powerWhiffs;
                 if (!tg || !Up(*tg) || whiff) return;   // whiff
                 if (kind == Act::Bash) { NoteHit(*tg, x); Hurt(*tg, 3.0f, &x); if (D->poise.on) PoiseHit(x, *tg, PoiseDamage(x, *tg, 0.0f, false, false, true, 0.0f)); else Stagger(*tg, TM::bashStagger, &x); return; }
-                Physical(x, *tg, WeaponDamage(D->rules, *x.spec, x.spec->melee, kind == Act::Power) * FortifyDmg(x), kind == Act::Power, false, x.actIaus);
+                Physical(x, *tg, WeaponDamage(D->rules, *x.spec, x.spec->melee, kind == Act::Power) * FortifyDmg(x, false, TwoHandWeapon(x)), kind == Act::Power, false, x.actIaus);
             } else if (kind == Act::Shoot) {
                 if (!tg) return;
                 --x.arrows; if (x.ctl == 0) ++t.arrowsShot;
-                float shotDmg = WeaponDamage(D->rules, *x.spec, x.spec->ranged, false) * FortifyDmg(x);
+                float shotDmg = WeaponDamage(D->rules, *x.spec, x.spec->ranged, false) * FortifyDmg(x, true, false);
                 // --ranged-perks (FACT: a ModAttackDamage entry is conditioned on the weapon it fires for, Overdraw on a bow, Armsman on a
                 // one-hander; the lab applied the MELEE weapon's chain to every shot): the shot carries the bow skill's chain instead.
                 if (g_rangedPerks && x.spec->rangedAtkMult > 0.0f && x.spec->atkMult > 0.0f) shotDmg = shotDmg / x.spec->atkMult * x.spec->rangedAtkMult;
@@ -1223,9 +1239,9 @@ namespace Sim {
             } else if (kind == Act::Cast) {
                 if (HoldCast(x, tg)) return;   // SIM V3 (lof): held, or given up
                 ReleaseCast(x, tg);
-            } else if (kind == Act::Drink && x.ctl >= 0 && x.actSpell >= 10) {   // --consumables: a buff potion (10 + kind) or a restore food (20 + family)
+            } else if (kind == Act::Drink && x.ctl >= 0 && x.actSpell >= 10) {   // --consumables: a buff potion (10 + kind) or a restore food (kFoodAct + family)
                 Ctl& c = ctl[static_cast<std::size_t>(x.ctl)];
-                if (x.actSpell >= 20) { const int fam = x.actSpell - 20; const float m = c.book.kit.restoreFood[static_cast<std::size_t>(fam)].magnitude;
+                if (x.actSpell >= kFoodAct) { const int fam = x.actSpell - kFoodAct; const float m = c.book.kit.restoreFood[static_cast<std::size_t>(fam)].magnitude;
                     if (fam == 0) Heal(x, m, nullptr, false); else if (fam == 1) x.c.sp = std::min(x.c.spMax, x.c.sp + m); else x.c.mp = std::min(x.c.mpMax, x.c.mp + m); }
                 else { const int bk = x.actSpell - 10; const auto K = static_cast<MFO::Iaus::BuffKind>(bk); const float m = c.buffMag[static_cast<std::size_t>(bk)];
                     const double until = now + static_cast<double>(std::max(1.0f, c.buffDur[static_cast<std::size_t>(bk)]));
@@ -1234,7 +1250,10 @@ namespace Sim {
                         const int pool = K == MFO::Iaus::BuffKind::FortifyHealth ? 0 : K == MFO::Iaus::BuffKind::FortifyMagicka ? 1 : 2;
                         float& mx = pool == 0 ? x.c.hpMax : pool == 1 ? x.c.mpMax : x.c.spMax; float& cur = pool == 0 ? x.c.hp : pool == 1 ? x.c.mp : x.c.sp;
                         mx += m; cur += m; x.fx.push_back({ 6, m, pool, until, x.c.id, bk }); }
-                    else if (K == MFO::Iaus::BuffKind::FortifySkill || K == MFO::Iaus::BuffKind::FortifyAttack) x.fx.push_back({ 7, m, -1, until, x.c.id, bk });
+                    else if (K == MFO::Iaus::BuffKind::FortifySkill || K == MFO::Iaus::BuffKind::FortifyAttack) x.fx.push_back({ 7, m, g_kitsAny && K == MFO::Iaus::BuffKind::FortifySkill ? c.book.kit.buff[static_cast<std::size_t>(bk)].av : -1, until, x.c.id, bk });
+                    else if (g_kitsAny && MFO::Iaus::IsRegen(K)) x.fx.push_back({ 8, m, K == MFO::Iaus::BuffKind::RegenHealth ? 0 : K == MFO::Iaus::BuffKind::RegenMagicka ? 1 : 2, until, x.c.id, bk });
+                    else if (g_kitsAny && K == MFO::Iaus::BuffKind::Invisibility) { x.invisUntil = std::max(x.invisUntil, until); x.fx.push_back({ 9, 0.0f, -1, until, x.c.id, bk });
+                        if (x.stealthy) { x.rec.lost = true; x.rec.lostAt = now; x.rec.level = -1; x.pairLvl.clear(); } }   // the group loses him at once, as the cloak (H10) does
                     c.book.kit.buff[static_cast<std::size_t>(bk)].active = true; }
             } else if (kind == Act::Drink && x.ctl >= 0) {
                 const Ctl& c = ctl[static_cast<std::size_t>(x.ctl)];
@@ -1307,7 +1326,8 @@ namespace Sim {
             if (!x.stream.beats || now < x.stream.nextBeat) return;
             x.stream.nextBeat += 1.0;
             const SimSpell* s = SpellOf(x, x.stream.spell); Ctl& c = ctl[static_cast<std::size_t>(x.ctl)]; if (!s) { EndStream(x, false); return; }
-            const float cost = 0.5f * c.book.entries[static_cast<std::size_t>(x.stream.spell)].cost;   // the lab's entry is a 2 s lump (Data.h): one beat is half of it
+            float cost = 0.5f * c.book.entries[static_cast<std::size_t>(x.stream.spell)].cost;   // the lab's entry is a 2 s lump (Data.h): one beat is half of it
+            if (const float m = SchoolCostMult(x, c.book.entries[static_cast<std::size_t>(x.stream.spell)].school); m != 1.0f) cost *= m;   // --kits any: a fortify-school potion
             if (cost > x.c.mp) { EndStream(x, false); return; }
             const bool subj = x.ctl == 0 && x.stream.iaus;
             Body* tg = Find(x.stream.target);
@@ -1408,6 +1428,7 @@ namespace Sim {
         }
         void ReleaseCast(Body& x, Body* tg) {
             const SimSpell* s = SpellOf(x, x.actSpell); if (!s) return;
+            EndInvis(x);
             if (x.ctl == 0 && x.actIaus) { ++t.castFired; t.claimSec += now - x.claimAt; }
             if (g_v4.caststart && x.ctl >= 0 && x.actIaus) { Ctl& rc = ctl[static_cast<std::size_t>(x.ctl)]; std::erase(rc.csOnce, (static_cast<std::uint64_t>(s->e.form) << 32) | x.actTarget); }   // it started: the pair's failure count ends
             if (x.ctl >= 0 && x.actIaus) { Ctl& rc = ctl[static_cast<std::size_t>(x.ctl)]; rc.lastFireForm = s->e.form; rc.lastFireTarget = x.actTarget; rc.lastFireAt = now; }   // the claim that stands (Data.h Delivery: repeat)
@@ -1419,7 +1440,7 @@ namespace Sim {
             if (x.ctl >= 0) { Ctl& c = ctl[static_cast<std::size_t>(x.ctl)]; SpellEntry& e = c.book.entries[static_cast<std::size_t>(x.actSpell)];
                 if (e.source == SpellSource::Staff) { e.charge -= 1.0f; e.charged = e.charge > 0.5f; c.book.kit.staffCharged = e.charged; }
                 else if (e.source == SpellSource::Scroll) { e.count = std::max(0, e.count - 1); if (x.ctl == 0) ++t.scrollsUsed; }
-                else { x.c.mp = std::max(0.0f, x.c.mp - x.actCost); x.regenAt[1] = now + D->rules.delayMp; } }
+                else { float cost = x.actCost; if (const float m = SchoolCostMult(x, e.school); m != 1.0f) cost *= m; x.c.mp = std::max(0.0f, x.c.mp - cost); x.regenAt[1] = now + D->rules.delayMp; } }
             else { x.c.mp = std::max(0.0f, x.c.mp - x.actCost); x.regenAt[1] = now + D->rules.delayMp; }
             const bool iaus = x.actIaus; const Prune::Nature na = s->e.nature;
             if (stream) StartStream(x, x.c.id, x.actSpell, iaus, false, false);   // a concentration buff / utility: its effect below, then the hand is held for the stream (field 11-12, Auri)
@@ -1788,9 +1809,17 @@ namespace Sim {
         // ── one 30 Hz step of the world (the followers' decision layer is served by the caller's policy) ──
         void Regen(Body& x) {
             const Rules& r = D->rules;
-            if (now >= x.regenAt[0]) x.c.hp = std::min(x.c.hpMax, x.c.hp + x.c.hpMax * x.spec->hpR / 100.0f * r.combatHp * TM::dt);
-            if (now >= x.regenAt[1]) x.c.mp = std::min(x.c.mpMax, x.c.mp + x.c.mpMax * x.spec->mpR / 100.0f * r.combatMp * TM::dt);
-            if (now >= x.regenAt[2]) x.c.sp = std::min(x.c.spMax, x.c.sp + x.c.spMax * x.spec->spR / 100.0f * r.combatSp * TM::dt);
+            float rm[3] = { 1.0f, 1.0f, 1.0f }; bool boosted = false;   // --kits any: a Regenerate potion multiplies the pool's own rate (effect 8), the engine's HealRateMult / MagickaRateMult / StaminaRateMult
+            for (const Effect& e : x.fx) if (e.kind == 8 && e.until > now && e.av >= 0 && e.av < 3) { rm[e.av] += e.v / 100.0f; boosted = true; }
+            if (!boosted) {   // main's arithmetic, untouched
+                if (now >= x.regenAt[0]) x.c.hp = std::min(x.c.hpMax, x.c.hp + x.c.hpMax * x.spec->hpR / 100.0f * r.combatHp * TM::dt);
+                if (now >= x.regenAt[1]) x.c.mp = std::min(x.c.mpMax, x.c.mp + x.c.mpMax * x.spec->mpR / 100.0f * r.combatMp * TM::dt);
+                if (now >= x.regenAt[2]) x.c.sp = std::min(x.c.spMax, x.c.sp + x.c.spMax * x.spec->spR / 100.0f * r.combatSp * TM::dt);
+            } else {
+                if (now >= x.regenAt[0]) x.c.hp = std::min(x.c.hpMax, x.c.hp + x.c.hpMax * x.spec->hpR / 100.0f * r.combatHp * TM::dt * rm[0]);
+                if (now >= x.regenAt[1]) x.c.mp = std::min(x.c.mpMax, x.c.mp + x.c.mpMax * x.spec->mpR / 100.0f * r.combatMp * TM::dt * rm[1]);
+                if (now >= x.regenAt[2]) x.c.sp = std::min(x.c.spMax, x.c.sp + x.c.spMax * x.spec->spR / 100.0f * r.combatSp * TM::dt * rm[2]);
+            }
             if (x.poiseMax > 0.0f && now >= x.staggerUntil) x.poise = std::min(x.poiseMax, x.poise + x.poiseMax * D->poise.regen * TM::dt);
             x.recentDmg *= 1.0f - TM::dt / 2.0f; x.armorBuff = 0;
             for (std::size_t i = 0; i < x.fx.size();) {
@@ -1938,6 +1967,17 @@ namespace Sim {
             if (over) t.dur = now;
         }
     };
+
+    // THE TEAM'S WIN (marth 11-29: "the team winning the fight or keeping the player alive is the most important"), ONE predicate: the player alive and no foe
+    // standing, the late groups included. Read by ModeGen.h GenWon (the acceptance's win) and Oracle.h UtilityTeam (the tune's), so the two are one thing.
+    // It reads the fight's STATE, not its end flags, so a rollout cut at its horizon (Oracle.h) and a loot episode's fight (LootLab.h, whose world goes on
+    // after a fight ends and keeps t.won from the first one) read it too. At a fight's end it is the world's own verdict (t.won && !t.playerDied), but
+    // for a last foe that falls on the very tick the clock runs out, which the world calls a timeout and this calls won.
+    [[nodiscard]] inline bool TeamWon(const Fight& F) {
+        if (F.b.empty() || F.b[0].role != Role::Player || !F.b[0].alive) return false;
+        for (const Body& x : F.b) if (x.role == Role::Foe && Fight::Up(x)) return false;
+        return F.late.empty();
+    }
 
 }
 

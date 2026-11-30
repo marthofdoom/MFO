@@ -19,7 +19,7 @@
 
 namespace Sim {
 
-    inline constexpr const char* kModeGenVersion = "g2.2";   // g2.2 (marth 11-29): every class's win is the team's (GenWon: foes dead, player alive), own survival and ally downs are GenScore terms. g2.1: the header names the binary, the tuning and the world
+    inline constexpr const char* kModeGenVersion = "g2.3";   // g2.3 (the tune's follow-up round): GenWon is World.h TeamWon, the state predicate the tune's U reads too (a last foe falling on the clock's last tick is a win), U is in marth's order (Oracle.h UtilityTeam), the kits are any-class (Setup.h KitDraws). g2.2 (marth 11-29): every class's win is the team's (GenWon: foes dead, player alive), own survival and ally downs are GenScore terms. g2.1: the header names the binary, the tuning and the world
     enum class Ax : std::uint8_t { Speed = 0, Speed2, Count, Kind, Mix, Reach, Level, Target, Terrain, Fixture, Dist, Open, Chain, ChainAt, Party, Corner, Player, Hurt, Style, Light, On, Row, RowPick, kCount };
     inline constexpr const char* kModeAxes[] = { "speed", "speed2", "count", "kind", "mix", "reach", "level", "target", "terrain", "fixture", "dist", "open", "chain", "chainAt", "party", "corner", "player", "hurt", "style", "light", "on", "row", "rowPick" };
     static_assert(std::size(kModeAxes) == static_cast<std::size_t>(Ax::kCount));
@@ -86,16 +86,13 @@ namespace Sim {
     inline constexpr const char* kGenPlayer[] = { "near", "at-leash", "leaving", "hurt" };
     inline constexpr const char* kGenStyle[] = { "melee", "range", "mage", "passive" };
     inline constexpr const char* kGenOn[] = { "him", "player", "nobody" };
-    // THE ONE READER of a class whose job is protecting others (marth 11-29: "for certain classes the goal is to protect others and win"): the class table's
-    // Flag::kShortLeash (the wall classes: Knight, Great Knight, Ebony Warrior) or Flag::kNearPlayer (the healers), as RealClasses.cpp copies them. To add a class,
-    // give it one of those flags in native/classes/ClassTable.cpp. Nothing here names a class.
-    [[nodiscard]] inline bool GenProtects(const SimClass& c) { return c.shortLeash || c.nearPlayer; }
+    // GenProtects, THE ONE READER of a class whose job is protecting others, is in Setup.h (the tune's natural fights read it too: RandomFight).
     // Who he has to protect: the player (always a body of the fight, never taken out by a draw) and every other follower of the party.
     [[nodiscard]] inline int GenAllies(const Fight& F) { int n = 0; for (const Body& x : F.b) n += x.Party() && x.role != Role::Summon && x.ctl != 0 && (x.role == Role::Player || x.ctl > 0); return n; }
     // A WIN, for EVERY class (marth 11-29: "Self survival is still important. But the team winning the fight or keeping the player alive is the most important"):
     // the team won the fight (the foes dead) AND the player is alive. A fight he leaves is no win for anyone: the fight goes on without him and ends only won,
     // lost (the player or the whole party down) or at its time (World.h). The calibration bisects on this share; it is the contest.
-    [[nodiscard]] inline bool GenWon(const Fight& F) { return F.t.won && !F.t.playerDied; }
+    [[nodiscard]] inline bool GenWon(const Fight& F) { return TeamWon(F); }   // World.h: ONE predicate with the tune's U (Oracle.h UtilityTeam)
     // THE SCORE of one fight, in marth's order: the win (team + player) first, his own survival second, the other followers' downs third. One table, the weights
     // PLACEHOLDERS (only their order is ruled). team > self + ally, so no survival buys back a lost fight, and self > ally. 1 / (1 + downs) per term.
     struct GenWinWeights { double team = 0.60, self = 0.25, ally = 0.15; };
