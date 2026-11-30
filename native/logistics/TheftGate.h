@@ -10,7 +10,8 @@
 //   2. NO LOOTING IN FRONT OF GUARDS (marth 2026-11-11, interim until the culprit is found): no take of any kind while a
 //      live guard can see the follower or the item. One function, GuardInterim, so it is easy to find and to remove.
 //   3. (doors / furniture are the Errand code's: ErrandRest.cpp DoorLocked, ErrandSmith.cpp FindStations.)
-// Data-only reads: no new engine address id (the ids IsAnOwner / IsOffLimits-by-actor are NOT used here).
+// Data-only reads on the worker; the main-thread write test (PickupCrime) calls the engine's own IsAnOwner / IsCrimeToActivate
+// through CommonLib (ids 19805/20210 and 19400/19827, mapped for 1.7.104 in the fork's id table; no new MFO seat row).
 //
 // Threads: Take / Takeable / TakeBarred run on whichever thread the take road runs on (the worker, as the loot code does);
 // GuardInterim answers from a cache and posts the main-thread guard scan (highActorHandles + the sightline are main-thread
@@ -130,10 +131,23 @@ namespace MFO::Logistics::TheftGate {
     void ClearTransfers();
 
     // LOOSE REF: LooseRefBarred (any owner, off-limits, ...), and at ARRIVAL (a_arrival) the guard gate too. nullptr = may be taken.
-    // a_road Loose or Flora. Any owner is barred, which is stricter than the engine's own pickup test (IsAnOwner needs a new
-    // address id, so it is not bound: tier A).
+    // a_road Loose or Flora. Any owner is barred, which is stricter than the engine's own pickup test; the engine's test itself is
+    // re-asked on the main thread at the write (PickupCrime).
     const char* LooseBarred(RE::Actor* a_follower, RE::TESObjectREFR* a_ref, Road a_road, bool a_arrival, bool* a_pending = nullptr);
     // a_pending (arrival): set when the only reason is a guard answer not back yet; the caller skips the tick and must NOT travel-fail.
+
+    // THE WRITE-TIME CRIME TEST (ClickUp 1dfcuabczbg, 2026-11-30): MAIN THREAD ONLY, called immediately before a follower's
+    // ActivateRef of a loose item or a coin purse (the only MFO take that reaches the engine's StealAlarm: Character::PickUpObject
+    // and TESFlora::Activate; RemoveItem / AddObjectToContainer never do, RE note section 2). It re-asks, at the write, the
+    // ENGINE'S OWN tests the activation is about to run, through CommonLib's bindings of the engine functions (no new id):
+    //   IsAnOwner(ref, follower, useFaction=1, requiresOwner=0)  -- PickUpObject's test (1.6.1170 0x678809, disassembled 11-30)
+    //   IsAnOwner(ref, player, 1, 0)                              -- TESFlora's harvest test, and the player the crime is charged to
+    //   IsCrimeToActivate()                                       -- the engine's activate test (what IsOffLimits calls)
+    // plus MFO's stricter policy bars that need no worker-only state (any GetOwner, an owned parent cell), so a ref the scan
+    // passed cannot become a crime between the worker's verdict and the main-thread write. nullptr = no crime, may be taken.
+    // A refusal logs the rate-limited [theft-gate] proof line (via=write) and a ring entry. NOT for the steal road (a_road Steal):
+    // a deliberate steal passes only Steal::CheckNow's witness pre-check (marth 11-30: "stealing has the same rules as looting").
+    const char* PickupCrime(RE::Actor* a_follower, RE::TESObjectREFR* a_ref, Road a_road);
 
     // The proof line for an OWNED copy that moved on the steal road (Steal::TakeOwnedContents), not through Take: `via=steal-road`.
     void LogOwnedCopy(RE::Actor* a_follower, RE::TESObjectREFR* a_src, RE::TESBoundObject* a_obj, std::int32_t a_count, const char* a_how);

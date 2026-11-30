@@ -122,3 +122,29 @@ user report on v2.8.1, 5 g bounties in Whiterun, guards attack, stops with looti
 - Not inspected: Doorbell bytecode, SCG ESP trigger conditions, other BSAs, compressed records, MCM settings.
 - Conclusion: vanilla engine trespass via the teammate-to-player redirect on a loot/errand route (section 1 ranking 1) remains the best fit. The fix's door/furniture gate and the BOUNTY UP world-action ring are what close and prove it.
 - marth 11-11: "we dont care about the gold amount, itd be nice to reconcile, but its irrelevant. A crime is the issue". The 5 g figure does NOT rule out LoreRim or any list; LoreRim's leads above (Doorbells trespass on shop-door activation, Suspicious City Guards, Pick Up Radius) stay live. The goal is to find and gate whatever raises the crime.
+
+## 8. Re-diagnosis on main 45d37ba6 (2026-11-30, `fix/town-theft-bounty`; no log, code + disassembly only)
+
+- marth 11-30: "With current rules (never steal if get caught, making getting caught impossible) stealing has the same rules as
+  looting". The target is: no take may produce a DETECTED crime. act.steal passes only `Steal::CheckNow`; every other road must refuse
+  anything the engine would charge.
+- Verified: `IsAnOwner` 1.6.1170 0x2FA6F0 takes (rcx ref, rdx actor, r8b useFaction, r9b requiresOwner) and returns al; PickUpObject
+  calls it at 0x678809 as (itemRef, picker, 1, 0) and only on false reaches StealAlarm. 1.5.97 0x2A6EE0 has the same shape and calls
+  GetOwner (0x2A6670) first: the owner chain IS GetOwner's, so `LooseRefBarred`'s "any GetOwner" bar is a strict superset.
+- 38626 (1.6.1170 0x6BA1D0), listed in section 4 as "furniture/bed-shaped": its head is an actor-vs-actor handler (this = an actor, the
+  second argument another actor, compared against the player); its owner branch reads GetOwner of the FIRST actor and calls
+  TrespassAlarm(second actor, first actor, owner, -1). Reading (NOT proven, the caller condition is untraced): an act by one actor on an
+  OWNED actor (livestock, a pet) is a trespass, 5 g in vanilla. Not a loot road;
+  a follower hitting a town chicken or dog in a fight would fit the card's numbers too (not proven; the passive `[crime-probe] FRIENDLY
+  HIT` sink already logs such hits when `bCrimeGoldProbe = 1`).
+- Roads on main and their crime exposure:
+  - Loose item / coin purse: `ActivateRef(follower)` on main = the ONLY MFO take that reaches StealAlarm. Gated on the worker (scan +
+    arrival, `LooseRefBarred` + guard). HOLE closed now: the posted write re-ran nothing; `TheftGate::PickupCrime` re-asks the engine's
+    own tests on main immediately before the activation.
+  - Container, corpse, swap-up, gear, gem, LOTD deposit, storage, steal-road chest: `RemoveItem` / `AddObjectToContainer` (no alarm,
+    section 2); per-copy `TakeBarred` at the plan and again at the main-thread write (`RunTransfer` re-runs `Analyse`).
+  - Doors (stuck-at-origin, errand routes), smithing stations, beds: `IsOffLimits` / owner bars; lockpick = the direct Unlock (no alarm).
+  - LOTD crate activation: `TakeBarred` + guard on main.
+- Card's setup (v2.8.1, pre theft gate): with no log, the item roads are ruled out by construction (loose any-owner bar since 09-27;
+  RemoveItem raises nothing). The trespass ranking of section 1 stands (doors / furniture on errand and loot routes, closed 11-11), plus the
+  owned-actor hit above as a road outside the loot code. Proof needs a field run with `bCrimeGoldProbe = 1` (BOUNTY UP + the action ring).

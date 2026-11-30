@@ -4561,7 +4561,15 @@ module. Module layout:
   destinations (unchanged). Log: `[theft-gate] F= road= src= item= owner= via= locked= verdict=` (30 s per follower/src/verdict) and the 3-deep
   action ring printed after `[crime-probe] BOUNTY UP` (`CrimeProbe.cpp`). Depended-on-by: every take road above, CrimeProbe. What breaks if you change
   it: a take road that bypasses `Take` is a theft hole; `Take`'s fast path must stay the one plain RemoveItem (other behaviour is unchanged);
-  `IsAnOwner` (new address id) is deliberately NOT bound (tier A). Open findings: REVIEW-BACKLOG MFO-B790..
+  the worker's ownership reads stay data-only. **WRITE-TIME CRIME TEST (2026-11-30, `fix/town-theft-bounty`, same card):** `TheftGate::PickupCrime(follower, ref, road)`
+  (MAIN THREAD only, fail closed elsewhere) is the ONE reader a loose / coin-purse take asks immediately before the follower's `ActivateRef`
+  (`Service.cpp` doActivate, every leg but act.steal, which keeps `Steal::CheckNow`): the engine's own `IsAnOwner(ref, follower, 1, 0)`
+  (Character::PickUpObject's steal test, disassembled at 1.6.1170 0x678809), `IsAnOwner(ref, player, 1, 0)` (TESFlora's), `IsCrimeToActivate`,
+  then MFO's policy bars that need no worker-only state (any `GetOwner`, an owned parent cell). CommonLib's own bindings (ids 19805/20210,
+  19400/19827, 1.7.104 MAPPED in the fork's id table), the same class as `GetOwner`: no MFO seat row. Refused = `[acquire] ... take REFUSED
+  at the write` + `[theft-gate] ... via=write verdict=BARRED:` + a ring entry; the readback sees a no-op. To add an activation take road: call
+  `PickupCrime` on main right before its `ActivateRef`. DEV self-test `t2.theft_gate` step f stages an owned lockpick. Container / corpse
+  copies keep `TakeBarred` (RemoveItem raises no crime; the per-copy owner bar is the "never marked stolen" rule). Open findings: REVIEW-BACKLOG MFO-B790..
 - **STEAL / PICK LOCKS / OFF-CLASS WEAPON (batch L, 2026-11-12, `feat/batch-l`; cards G13, G14, G16; NO co-save, ABI or address change):**
   `logistics/Steal.{h,cpp}` (new) is THE witness pre-check. `Steal::Check` (any thread, cached 1.5 s, posts the main-thread evaluation like `TheftGate::GuardCheck`) /
   `CheckNow` (main): Take only when the follower is sneaking, `TheftGate::GuardCheck` is Clear, every loaded live non-teammate actor (animals included) within GMST

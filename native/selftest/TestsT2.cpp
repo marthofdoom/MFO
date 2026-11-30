@@ -252,6 +252,7 @@ namespace MFO::SelfTest {
         //      is Clear / Seen / Pending (a stale answer re-asks: the evidence says which, it is not judged).
         //   d. Steal::CheckNow while he is NOT sneaking = Refused "the follower is not sneaking" (card G13). A sneak-always follower (Thief line) or one with no 3D
         //      cannot be judged: the test then ends INFO with a-c's results. NOTE: CheckNow logs a '[steal] F=.. item=00000007' line (the player ref is the stand-in item) - MFO-B836.
+        //   f. TheftGate::PickupCrime (the write-time crime test) on a staged owned lockpick = refused, and on the same item unowned = may be taken.
         Step TheftStep(Ctx& c) {
             const std::string key = std::format("theft:{:08X}", c.id);
             auto&             s   = *c.s;
@@ -315,6 +316,41 @@ namespace MFO::SelfTest {
                         } else if (v != Steal::Verdict::Refused || why.find("not sneaking") == std::string::npos) {
                             r.fail = true;
                             r.text += "(WRONG: must be Refused 'the follower is not sneaking'); ";
+                        }
+                    }
+                    // f. (ClickUp 1dfcuabczbg, 2026-11-30) the WRITE-TIME crime test on a STAGED owned loose item: a lockpick placed at his
+                    //    feet and owned by a faction neither he nor the player is in. The engine's own pickup test must call it not his and
+                    //    TheftGate::PickupCrime must refuse it. Then the owner is cleared: PickupCrime must pass it unless the cell is owned
+                    //    or the engine calls it a crime to activate (then INFO, said). NOTHING IS EVER ACTIVATED (a gate failure must not
+                    //    commit a theft on the tester's save); the staged ref is disabled and deleted.
+                    {
+                        auto*           pick  = RE::TESForm::LookupByID<RE::TESBoundObject>(0x0000000A);   // Lockpick (Skyrim.esm)
+                        RE::TESFaction* other = nullptr;
+                        if (auto* dh = RE::TESDataHandler::GetSingleton()) {
+                            for (auto* fac : dh->GetFormArray<RE::TESFaction>()) {
+                                if (fac && !fac->IsDynamicForm() && !f->IsInFaction(fac) && !pc->IsInFaction(fac)) { other = fac; break; }
+                            }
+                        }
+                        auto staged = (pick && other) ? f->PlaceObjectAtMe(pick, false) : RE::NiPointer<RE::TESObjectREFR>{};
+                        if (!staged) {
+                            r.info = true;
+                            r.text += std::format("f: NOT judged, no staged item (lockpick {}, an outside faction {}); ", pick ? "ok" : "missing", other ? "found" : "none");
+                        } else {
+                            staged->extraList.SetOwner(other);
+                            const bool  engineMine = staged->IsAnOwner(f, true, false);
+                            const char* owned      = TheftGate::PickupCrime(f, staged.get(), TheftGate::Road::Loose);
+                            r.text += std::format("f: staged {:08X} owned by {:08X}: engine IsAnOwner(him)={}, PickupCrime -> {}; ",
+                                                  staged->GetFormID(), other->GetFormID(), engineMine, owned ? owned : "TAKE");
+                            if (engineMine || !owned) { r.fail = true; r.text += "(WRONG: an item owned by an outside faction must be refused at the write); "; }
+                            staged->extraList.SetOwner(nullptr);
+                            const char* clean     = TheftGate::PickupCrime(f, staged.get(), TheftGate::Road::Loose);
+                            auto*       cell      = staged->GetParentCell();
+                            const bool  cellOwned = cell && cell->GetOwner();
+                            r.text += std::format("unowned -> {}{}; ", clean ? clean : "may be taken", cellOwned ? " (the cell is owned)" : "");
+                            if (clean && !cellOwned && !staged->IsCrimeToActivate()) { r.fail = true; r.text += "(WRONG: an unowned item in an unowned cell must pass); "; }
+                            else if (clean) r.info = true;
+                            staged->Disable();
+                            staged->SetDelete(true);
                         }
                     }
                     r.done = true;
@@ -591,7 +627,7 @@ namespace MFO::SelfTest {
                    "(self-setup) a spawned fight so he draws his weapon; BlockHandsReason is compared with the 24m/24n hand rule for the loadout he carries",
                    60.0f, AlwaysPre, BlockFix, BlockStep, nullptr });
         Register({ "t2.theft_gate", "Theft gate 1-4, Batch L 4",
-                   "(self-setup) nothing: TakeBarred on a player-pack copy and on owned references of his cell, the main-thread guard scan, Steal::CheckNow while he is not sneaking (INFO, not judged, for a sneak-always class)",
+                   "(self-setup) a lockpick staged at his feet (owned by an outside faction, then unowned; never activated, disabled and deleted by the test): TakeBarred on a player-pack copy and on owned references of his cell, the main-thread guard scan, Steal::CheckNow while he is not sneaking (INFO, not judged, for a sneak-always class), PickupCrime on the staged item",
                    30.0f, AlwaysPre, nullptr, TheftStep, TheftTimeout });
         Register({ "t2.spell_weighing", "T2 batch I 7 / 8",
                    "(self-setup) nothing: every script-only spell record of the load order must be un-weighable, Healing must weigh",
