@@ -2047,14 +2047,130 @@ A melee kite is out of this tune. Its recorder exists (`World.h Tally` kite*, `A
 
 ### 24.4 What was FOUGHT
 
-@@FOUGHT@@
+Read back from the fights the calibration PLAYED (`GENFOUGHT` lines, `mode_accept.py --fought`), never from what the draw asked for. Design family, seed 1, caps `strict`, binary of `d719b792`. Generated: 120 scenarios (one hypercube block) x 8 classes. Extracted: 60 places drawn from the 27 strata x 8 classes, 16 calibration fights and 24 check fights a pair (cheaper than the default 48 / 64). "Terrain asked" names the terrain of the fixture (`kGenTerrain`), a fixture's own name is not its terrain.
+
+| Axis | Band | Generated, fought | Extracted, fought |
+|---|---|---|---|
+| made of | mixed | 256 (27%) | 120 (25%) |
+|  | beasts | 192 (20%) | 120 (25%) |
+|  | mages | 184 (19%) | 56 (12%) |
+|  | boss | 136 (14%) | 72 (15%) |
+|  | blades | 128 (13%) | 56 (12%) |
+|  | shooters | 64 (7%) | 56 (12%) |
+| terrain asked | corner | 230 (24%) | 0 |
+|  | open | 158 (16%) | 0 |
+|  | dead-end | 102 (11%) | 0 |
+|  | doorway | 83 (9%) | 0 |
+|  | corridor | 77 (8%) | 0 |
+|  | slope | 69 (7%) | 0 |
+|  | stairs | 59 (6%) | 0 |
+|  | water | 54 (6%) | 0 |
+|  | pillars | 53 (6%) | 0 |
+|  | bridge | 38 (4%) | 0 |
+|  | door | 37 (4%) | 0 |
+|  | extracted | 0 | 480 (100%) |
+| row | - | 720 (75%) | 344 (72%) |
+|  | healer-line | 32 (3%) | 24 (5%) |
+|  | doorway-vs-many | 32 (3%) | 32 (7%) |
+|  | dead-end-shooter | 32 (3%) | 8 (2%) |
+|  | caster-line | 24 (2%) | 16 (3%) |
+|  | dead-end-back | 24 (2%) | 16 (3%) |
+|  | funnel-vs-blades | 24 (2%) | 8 (2%) |
+|  | stream-on-him | 16 (2%) | 8 (2%) |
+|  | contact | 16 (2%) | 8 (2%) |
+|  | charger-600 | 8 (1%) | 8 (2%) |
+|  | archers-behind | 8 (1%) | 8 (2%) |
+|  | bridge-vs-many | 8 (1%) | 0 |
+|  | fast-pack-open | 8 (1%) | 0 |
+|  | bolts-at-a-corner | 8 (1%) | 0 |
+| second group | no | 856 (89%) | 432 (90%) |
+|  | yes | 104 (11%) | 48 (10%) |
+| player style | mage | 240 (25%) | 128 (27%) |
+|  | range | 240 (25%) | 120 (25%) |
+|  | melee | 240 (25%) | 144 (30%) |
+|  | passive | 240 (25%) | 88 (18%) |
+| a healer beside him | no | 553 (58%) | 298 (62%) |
+|  | yes | 407 (42%) | 182 (38%) |
+| player leaving | no | 720 (75%) | 336 (70%) |
+|  | yes | 240 (25%) | 144 (30%) |
+| he is hunted | him | 376 (39%) | 192 (40%) |
+|  | player | 296 (31%) | 136 (28%) |
+|  | nobody | 288 (30%) | 152 (32%) |
+| foes | 2-3 | 392 (41%) | 208 (43%) |
+|  | 4-6 | 272 (28%) | 128 (27%) |
+|  | 7-10 | 168 (18%) | 88 (18%) |
+|  | 1 | 128 (13%) | 56 (12%) |
+| slowest foe | 0.40-1 | 368 (38%) | 224 (47%) |
+|  | over 1 | 304 (32%) | 184 (38%) |
+|  | under 0.40 | 288 (30%) | 72 (15%) |
+| fastest foe | over 1 | 432 (45%) | 248 (52%) |
+|  | 0.40-1 | 312 (32%) | 176 (37%) |
+|  | under 0.40 | 216 (22%) | 56 (12%) |
+| reach over his | no melee foe | 288 (30%) | 128 (27%) |
+|  | alike | 264 (28%) | 144 (30%) |
+|  | shorter | 232 (24%) | 136 (28%) |
+|  | longer | 176 (18%) | 72 (15%) |
+| level | 10 | 320 (33%) | 168 (35%) |
+|  | 45 | 320 (33%) | 144 (30%) |
+|  | 25 | 320 (33%) | 168 (35%) |
+| start u | 500-1000 | 307 (32%) | 164 (34%) |
+|  | over 1500 | 233 (24%) | 86 (18%) |
+|  | under 500 | 212 (22%) | 110 (23%) |
+|  | 1000-1500 | 208 (22%) | 120 (25%) |
+| narrowest u | over 400 | 531 (55%) | 57 (12%) |
+|  | 150-400 | 243 (25%) | 168 (35%) |
+|  | under 150 | 186 (19%) | 255 (53%) |
+| height u | flat | 892 (93%) | 212 (44%) |
+|  | over 200 | 47 (5%) | 163 (34%) |
+|  | 64-200 | 21 (2%) | 105 (22%) |
+| doors | none | 923 (96%) | 208 (43%) |
+|  | 1-5 | 37 (4%) | 144 (30%) |
+|  | 6+ | 0 | 128 (27%) |
+| water % | none | 906 (94%) | 406 (85%) |
+|  | much | 54 (6%) | 18 (4%) |
+|  | some | 0 | 56 (12%) |
+| party | two | 504 (52%) | 264 (55%) |
+|  | alone | 160 (17%) | 104 (22%) |
+|  | three | 152 (16%) | 56 (12%) |
+|  | four | 144 (15%) | 56 (12%) |
+| player health | whole | 720 (75%) | 344 (72%) |
+|  | hurt | 240 (25%) | 136 (28%) |
+| player far | near | 753 (78%) | 413 (86%) |
+|  | far | 207 (22%) | 67 (14%) |
+| light | light | 240 (25%) | 88 (18%) |
+|  | dark | 240 (25%) | 160 (33%) |
+|  | dim | 240 (25%) | 96 (20%) |
+|  | day | 240 (25%) | 136 (28%) |
+| wins | 30-70% | 890 (93%) | 353 (74%) |
+|  | over 70% | 37 (4%) | 64 (13%) |
+|  | under 30% | 28 (3%) | 63 (13%) |
+|  | always | 5 (1%) | 0 |
+
+Generated: FOUGHT 960 (scenario, class) pairs. PAIRWISE 1815 cells of 20 axes, 66 holes.
+Extracted: FOUGHT 480 (scenario, class) pairs. PAIRWISE 1936 cells of 20 axes, 68 holes.
+
+What the fought sample says, and what it does not cover:
+- Height is thin in the generated set: 7 percent of fights have the groups 64 u or more apart in height (only stairs and slope give height, and the foes are placed by path distance, so on half of those both groups stand on one level). Doors: 4 percent (the door terrain). The extracted set carries both (height 56 percent, doors 57 percent): judge the two sets apart, as 5.3 says, and do not read the generated set as covering height.
+- Six of the 27 strata have no place on this machine (under 150 / over 200 / 6+ doors, and five of the over-400 strata with doors or height). They are printed by every run.
+- The 66 and 68 pairwise holes are listed by `--fought`. Most are by construction (a shooter group has no melee reach, a mixed group is never one foe, a group of 7 to 10 shooters is not drawn).
+- Base win (the calibration's own check): generated 90 to 96 percent of scenarios inside 30 to 70 percent for every class (line: 80). Extracted, at the cheaper 16 / 24 fights: 65 to 78 percent, UNDER the line for every class. The default 48 / 64 of `calib_all.sh` is the first thing to read; if it stays under 80, the extracted calibration needs more bisection steps or a wider ratio range before the acceptance.
 
 ### 24.5 Proof
 
-@@PROOF@@
+On the final code SHA `d719b792` (merge of main `0bd3fee1` into the branch; later commits are docs and the `--fought` label fix in `mode_accept.py`, after which its rows and mutants were rerun: 55 / 0, 44 / 0). gcc -O2, cores 0 to 3, nice 19, while the T1/T2 round ran on the rest. Logs: `_tuning/s5-d/` (not in git).
+- Road off, v2 / v3 / v4 baselines byte identical with main at 1 and 8 threads (17,429 / 17,429 / 20,302 lines). Point, pinned and strict roads identical with main at 1 and 8. The order race on the strict road (`ORC*` / `GAP*`, 108 lines) identical with main.
+- `--mode-test` and `--mode-cover` identical with main and 1 = 8 threads; `--mode-test --mode-source gen` 1 = 8.
+- `--mode-calib` 1 = 4 threads, `--mode-accept` 1 = 4 = 8 threads (232 lines, the same file).
+- `--mode-unit` 17 rows, 0 failed; C++ mutants (half B as value, the sign of the owner pick, B picking, the refusal map, the kept stand, the bisection direction, the strata stop) 7 of 7 caught.
+- `test_mode_accept.py`: 55 rows, 0 failed; 44 mutants of the judge, 0 survived (the decision sign, the margins, the scenario bounds, the caps, the blade kite, the strike windows, leave-one-out sign and share, ONE-MODE proofs, family and generator refusal).
+- `make_fixtures.py --check` clean (the 23 generator fixtures rebuild byte for byte). Spot tests 69 scenarios, 138 checks, 0 failed. Harness 0 failed. CLI-CHECKS PASS (field logs present).
+- End to end smoke: calib, three accept arms (none, refuse free, refuse stand), judge: runs and prints every line, "pilot, NOT AN ACCEPTANCE", kite "not served by the caps: not required".
+- No native change against main (MSVC not needed).
 
 ### 24.6 Differences from the plan, and limits
 
+- RULING (marth, 11-25): the tune runs caps `strict`: Stand (chokes and funnels included, they are places of a Stand) and Free. Kite, ranged and melee, is a later delta stage. The acceptance requires no mode the caps do not serve (`served()`; a row test holds it, and `kite` is printed "not served: not required"). A melee kite will need strike windows: only the recorder and the metric exist (`ACCEPTKITE`, `MELEE_KITE` placeholders), a blade has no kite line.
+- ONE-MODE is open to the archer alone (`ONE_MODE`), stricter than plan 5.4 (any class by the four proofs). Widening it is one tuple, a ruling for marth if another class comes out one-sided.
 - The decision margin is 0.3 U, difficulty is a scenario's own, light is an axis, sequential growth starts at 8 lucks (the plan's 2 cannot judge), and by `mode_accept.py --open` between runs.
 - The need's "best option of any other mode" is the second mode on half A, so its B value is unbiased but the A test is a maximum over at most two leads.
 - The lab carries Stand, GoTo and Kite at one place alike, so under `strict,kite` a mode is the place's own row (S5-C note). Under `strict` the question does not arise.

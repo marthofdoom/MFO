@@ -4126,6 +4126,8 @@ Off sim seed 991 fights 2 threads 8 beta1 + nightblade,healer,thief,wizard, v3 v
 - CLOSED: SIM-STRICT F8 (variety is what was fought: `GENFOUGHT`, iaus-sim-v4.md 24.4), T2's acceptance mechanics. OPEN until the S5-C verdict: the oracle pilot (`_tuning/s5-d/pilot.sh`), the held-out families, the acceptance itself.
 - OPEN (later delta stage with kite): the `MELEE_KITE` numbers are placeholders, the rows `slow-heavy-open` / `slow-blades-open` / `boss-contact` are drawn only when their mode is served, and Stand against Kite at one place is a place's row, not an executor difference (S5-C note).
 - OPEN (S5-E2): the driver's manifest of families (design, train, heldout) and the cache key of a calibration table.
+- OPEN (before the acceptance, S5-D finishing round 11-29): the extracted set's calibration at 16 / 24 fights puts only 65 to 78 percent of scenarios inside 30 to 70 percent wins (line 80, every class under it). Read `_tuning/s5-d/calib/real.txt` (default 48 / 64); if still under, more bisection steps or a wider ratio range for extracted places.
+- OPEN (variety, SEV-4): the generated set has height between the groups in 7 percent of fights and doors in 4 percent (iaus-sim-v4.md 24.4). The extracted set carries both. A height-forcing draw on stairs / slope (foes on the other level) or a ledge terrain is the fix if the generated set alone must teach height.
 - OPEN (SEV-5): one seed's light, level and terrain reach the fight, but the light only reaches the stealth model and places with no light layer.
 
 ### SIM-STRICT: review findings on d252f39d (Opus, nothing above SEV-3). F1 to F3 and T1 to T3 are in S5 (plan: Fable), the rest is this entry (what `feat/s5-ab` closed is in its own block above)

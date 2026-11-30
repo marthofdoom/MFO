@@ -245,6 +245,9 @@ BANDS = [('foes', 'n', [(1, '1'), (3, '2-3'), (6, '4-6'), (99, '7-10')]), ('slow
          ('reach over his', 'reach', [(0.001, 'no melee foe'), (0.9, 'shorter'), (1.15, 'alike'), (9, 'longer')]), ('level', 'level', [(17, '10'), (35, '25'), (99, '45')]), ('start u', 'start', [(500, 'under 500'), (1000, '500-1000'), (1500, '1000-1500'), (9999, 'over 1500')]),
          ('narrowest u', 'width', [(-0.5, 'no way'), (150, 'under 150'), (400, '150-400'), (1e9, 'over 400')]), ('height u', 'dz', [(64, 'flat'), (200, '64-200'), (1e9, 'over 200')]), ('doors', 'doors', [(0.5, 'none'), (5, '1-5'), (1e9, '6+')]), ('water %', 'water', [(0.5, 'none'), (20, 'some'), (101, 'much')]),
          ('party', 'party', [(1, 'alone'), (2, 'two'), (3, 'three'), (9, 'four')]), ('player health', 'playerHp', [(0.41, 'hurt'), (2, 'whole')]), ('player far', 'playerDist', [(500, 'near'), (1e9, 'far')]), ('light', 'light', [(0.2, 'dark'), (0.5, 'dim'), (0.8, 'light'), (2, 'day')]), ('wins', 'win', [(0.0, 'never'), (0.299, 'under 30%'), (0.70, '30-70%'), (0.9999, 'over 70%'), (1, 'always')])]
+def terrain_of():   # fixture -> its terrain, from ModeGen.h kGenTerrain (a fixture's name is not its terrain: "narrow" is a corridor, "doorway" a door)
+    src = open(os.path.join(HERE, 'ModeGen.h')).read()
+    return {f: t for t, *fs in re.findall(r'\{ "([a-z-]+)", \{ "([^"]+)", "([^"]+)", "([^"]+)" \} \}', src) for f in fs}
 def makeup(d):
     s, c, b, a, boss = (int(d[k]) for k in ('shoot', 'cast', 'blade', 'beast', 'boss'))
     k = [n for n, v in (('shooters', s), ('mages', c), ('blades', b), ('beasts', a)) if v]
@@ -254,7 +257,7 @@ def fought(paths):
     for p in paths:
         for raw in open(p):
             if not raw.startswith('GENFOUGHT '): continue
-            a, b, c = raw.split(' | '); d = kv(b.split()); d.update(kv(c.split())); q = kv(a.split()); r = {'made of': makeup(d), 'terrain asked': re.sub(r'^(gen-|mode-)|-[abc]$', '', q['terrain']), 'class': a.split()[2], 'row': q['row'], 'second group': 'yes' if q['chain'] != '0' else 'no', 'player style': q['style'], 'a healer beside him': 'yes' if int(d['heal']) else 'no', 'player leaving': 'yes' if d['leaving'] == '1' else 'no', 'he is hunted': q['on']}
+            a, b, c = raw.split(' | '); d = kv(b.split()); d.update(kv(c.split())); q = kv(a.split()); r = {'made of': makeup(d), 'terrain asked': terrain_of().get(q['terrain'], q['terrain']), 'class': a.split()[2], 'row': q['row'], 'second group': 'yes' if q['chain'] != '0' else 'no', 'player style': q['style'], 'a healer beside him': 'yes' if int(d['heal']) else 'no', 'player leaving': 'yes' if d['leaving'] == '1' else 'no', 'he is hunted': q['on']}
             for name, f, bands in BANDS: v = float(d[f]); r[name] = next(n for top, n in bands if v <= top)
             rows.append(r)
     if not rows: return ['no GENFOUGHT line']
