@@ -63,7 +63,7 @@ namespace Sim {
         for (const SpellEntry& e : c.book.entries) if (e.source == SpellSource::Spell && e.cost > 0.0f) return true;
         return false;
     }
-    inline double Utility(const Fight& F, bool chargePotions = true) {
+    inline double UtilityV1(const Fight& F, bool chargePotions = true) {   // --utility v1: the objective before the follow-up round, kept VERBATIM (old numbers stay reproducible)
         double foeHp = 0; for (const Body& x : F.b) if (x.role == Role::Foe && x.alive && x.airUntil >= 0) foeHp += std::max(0.0f, x.c.hp);
         for (const Spawn& s : F.late) foeHp += s.spec->hp;
         const double removed = F.foeHpTotal > 0 ? std::clamp(1.0 - foeHp / F.foeHpTotal, 0.0, 1.0) : 1.0;
@@ -80,6 +80,60 @@ namespace Sim {
         return 50.0 * removed + (win ? 15.0 * (1.0 - std::min(1.0, F.now / F.maxSec)) : 0.0) + 15.0 * pl.c.hp / std::max(1.0f, pl.c.hpMax)
              + 10.0 * (1.0 - std::min(1.0, double(F.t.partyDowns) / nf)) + 5.0 * partyHp / nf + resTerm;
     }
+
+
+    // ── U IN MARTH'S ORDER (marth 11-29: "Self survival is still important. But the team winning the fight or keeping the player alive is the most important") ──
+    // --utility team (the default since the tune's follow-up round, iaus-sim-v4.md 25): ONE table, every term a named knob (--set util.<name>=<v>, --list-params).
+    //   U = deadCap x removed                                                                  the player is dead
+    //     = removed x removed share + (TeamWon ? winFlat + winTime x (1 - t / maxSec) : 0)     else
+    //       + playerHp x his health share + selfUp x (1 - min(1, his own downs)) + allyUp x (1 - min(1, the allies' downs / allies))
+    //       + partyHp x the followers' mean health share + res x (magicka left, the bag) - the potions and consumables used up
+    // A down for good (--follower-death) counts three downs, as v1 counts it. With no other follower, allyUp is paid in full (nobody of his was lost).
+    // The numbers are PLACEHOLDERS for the tune to search (selfUp 6 / allyUp 4 is v1's 10 points of party downs split); only the ORDER is ruled, held by
+    // UtilityOrderOk (a static_assert on the defaults, the same check on every --set table at load, unit rows in --util-test):
+    //   (a) a won fight with the player alive scores over every lost one, whatever the downs, health and resources:  winFlat > playerHp + selfUp + allyUp + partyHp + res
+    //   (b) a dead player scores under every won fight, and under a living player's fight that removed as much:       deadCap < winFlat and deadCap <= removed
+    //   (c) one own down costs more than one ally down:                                                                selfUp > allyUp
+    // The potion charge (what was drunk, priced in J) is the price of an action and stays outside the order: (a) holds for the fights' outcomes, not for a
+    // fight that drank its way to a win against one that drank nothing.
+    struct UtilityWeights { double removed = 50.0, winFlat = 40.0, winTime = 15.0, playerHp = 15.0, selfUp = 6.0, allyUp = 4.0, partyHp = 5.0, res = 5.0, deadCap = 10.0; };
+    [[nodiscard]] constexpr bool UtilityOrderOk(const UtilityWeights& w) {
+        const bool pos = w.removed >= 0 && w.winFlat >= 0 && w.winTime >= 0 && w.playerHp >= 0 && w.selfUp >= 0 && w.allyUp >= 0 && w.partyHp >= 0 && w.res >= 0 && w.deadCap >= 0;
+        return pos && w.winFlat > w.playerHp + w.selfUp + w.allyUp + w.partyHp + w.res && w.deadCap < w.winFlat && w.deadCap <= w.removed && w.selfUp > w.allyUp;
+    }
+    static_assert(UtilityOrderOk(UtilityWeights{}), "marth 11-29: team win / player alive > own survival > the other followers");
+    inline UtilityWeights g_util;
+    enum class UtilMode : std::uint8_t { V1, Team };
+    inline UtilMode g_utilMode = UtilMode::Team;   // --utility v1|team
+    struct UtilKnob { const char* name; double UtilityWeights::* m; };
+    inline constexpr UtilKnob kUtilKnobs[] = { { "util.removed", &UtilityWeights::removed }, { "util.winFlat", &UtilityWeights::winFlat }, { "util.winTime", &UtilityWeights::winTime },
+        { "util.playerHp", &UtilityWeights::playerHp }, { "util.selfUp", &UtilityWeights::selfUp }, { "util.allyUp", &UtilityWeights::allyUp }, { "util.partyHp", &UtilityWeights::partyHp },
+        { "util.res", &UtilityWeights::res }, { "util.deadCap", &UtilityWeights::deadCap } };
+    // His own downs and the other followers', a down for good three downs' worth (World.h Down), and how many other followers there are.
+    struct PartyDowns { double self = 0, ally = 0; int allies = 0; };
+    [[nodiscard]] inline PartyDowns DownsOf(const Fight& F) {
+        PartyDowns d; d.self = double(F.t.downs) + 2.0 * double(F.t.selfDeaths); d.ally = double(F.t.allyDowns) + 2.0 * double(F.t.allyDeaths);
+        d.allies = std::max(0, static_cast<int>(F.ctl.size()) - 1); return d;
+    }
+    inline double UtilityTeam(const Fight& F, bool chargePotions, const UtilityWeights& w) {
+        double foeHp = 0; for (const Body& x : F.b) if (x.role == Role::Foe && x.alive && x.airUntil >= 0) foeHp += std::max(0.0f, x.c.hp);
+        for (const Spawn& s : F.late) foeHp += s.spec->hp;
+        const double removed = F.foeHpTotal > 0 ? std::clamp(1.0 - foeHp / F.foeHpTotal, 0.0, 1.0) : 1.0;
+        if (F.b.empty() || !F.b[0].alive) return w.deadCap * removed;
+        const Body& pl = F.b[0];
+        double partyHp = 0, res = 0, mp = 0, cost = 0; const double nf = std::max<double>(1, double(F.ctl.size()));
+        for (const Ctl& c : F.ctl) { const Body& x = F.b[static_cast<std::size_t>(c.body)];
+            partyHp += Fight::Up(x) ? x.c.hp / std::max(1.0f, x.c.hpMax) : 0.0;
+            const int pots = c.book.kit.potionsHealth + c.book.kit.potionsMagicka + c.book.kit.potionsStamina;
+            mp += x.c.mpMax > 0 && Casts(c) ? x.c.mp / x.c.mpMax : 1.0; if (chargePotions) { cost += PotionCost(c); if (g_consumables) cost += GoldJOf(c.worth) * c.consumedGold; }
+            res += 0.5 * (x.c.mpMax > 0 ? x.c.mp / x.c.mpMax : 1.0) + 0.5 * (c.potions0 > 0 ? double(pots) / c.potions0 : 1.0); }
+        const double resTerm = !g_utilResources ? w.res : g_potLegacy ? w.res * res / nf : w.res * (0.5 * mp / nf + 0.5) - cost;   // v1's 2.5 x magicka + 2.5 at res 5
+        const PartyDowns d = DownsOf(F);
+        const double self = w.selfUp * (1.0 - std::min(1.0, d.self)), ally = d.allies > 0 ? w.allyUp * (1.0 - std::min(1.0, d.ally / d.allies)) : w.allyUp;
+        return w.removed * removed + (TeamWon(F) ? w.winFlat + w.winTime * (1.0 - std::min(1.0, F.now / F.maxSec)) : 0.0) + w.playerHp * pl.c.hp / std::max(1.0f, pl.c.hpMax)
+             + self + ally + w.partyHp * partyHp / nf + resTerm;
+    }
+    inline double Utility(const Fight& F, bool chargePotions = true) { return g_utilMode == UtilMode::V1 ? UtilityV1(F, chargePotions) : UtilityTeam(F, chargePotions, g_util); }
 
     // ── the extended action set ─────────────────────────────────────────────────────────────────────────
     enum class Ext : std::uint8_t { None = 0, StepBack, SprintBack, ToPlayer, ToHealer, GetSight, Block, Bash, Scroll, Hide, Flee, ClearLine, kCount };

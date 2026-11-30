@@ -181,7 +181,7 @@ namespace Sim {
             if (capLive > 0) { ++vt.capLaps; vt.capSum += sn.chaseCap; if (capDropped > 0) ++vt.capDropLaps; if (capDropped == capLive) ++vt.capStarveLaps; vt.capWaived += capWaived; vt.capKept += capKept; } }
         if (g_v4.light) {   // S4 (iaus/Light.h): what the native fillers will read in G6
             const auto fill = [&](Combatant& k, const Body& o) {
-                k.sneaking = o.sneaking; k.hideRun = F.WantsDarkNow(o) && !o.sneaking && F.now >= o.cloakUntil; k.invisible = F.now < o.cloakUntil; k.sneakClass = o.ctl >= 0 && F.ctl[static_cast<std::size_t>(o.ctl)].gate.darkClass;
+                k.sneaking = o.sneaking; k.hideRun = F.WantsDarkNow(o) && !o.sneaking && F.now >= o.cloakUntil; k.invisible = F.now < o.cloakUntil || F.now < o.invisUntil; k.sneakClass = o.ctl >= 0 && F.ctl[static_cast<std::size_t>(o.ctl)].gate.darkClass;
                 k.darkAgoSec = o.darkAt > -1e8 ? static_cast<float>(F.now - o.darkAt) : MFO::Iaus::kInf; k.light = g_lightScale * F.LightOn({ o.c.x, o.c.y, o.c.z }, o.nav.tri);
                 k.inPlayerView = &o == &pl ? Tri::Yes : F.Sees(pl, o) && Fight::AngleDeg(pl, o) < 60.0f ? Tri::Yes : Tri::No; k.lights.clear(); for (const Body::Lit& q : o.lit) if (q.until > F.now) k.lights.push_back({ q.spell, q.caster, false });
                 if (g_moveFault->noVeto) { k.sneaking = k.hideRun = k.invisible = k.sneakClass = false; k.darkAgoSec = MFO::Iaus::kInf; } if (g_moveFault->noNeed) { k.light = -1.0f; k.inPlayerView = Tri::Unknown; k.isPlayer = false; } };
@@ -449,7 +449,7 @@ namespace Sim {
                 if (fd.form != k.form || fd.count <= 0) return Fired::Invalid;
                 if (bodyHeld) return Fired::Declined;
                 --fd.count; c.consumedGold += fd.value; ++c.foodUses[static_cast<std::size_t>(rf)];
-                take(Act::Drink, TM::drink, TM::drinkAt); x.actSpell = 20 + rf; return Fired::Yes;
+                take(Act::Drink, TM::drink, TM::drinkAt); x.actSpell = kFoodAct + rf; return Fired::Yes;
             }
             {
             Kit& kit = c.book.kit; std::int32_t& n = fam == Family::DrinkHealth ? kit.potionsHealth : fam == Family::DrinkStamina ? kit.potionsStamina : kit.potionsMagicka;

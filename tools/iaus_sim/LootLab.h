@@ -31,7 +31,7 @@ namespace Sim::Loot {
     struct Episode {
         Fight F; World W; EpSpec sp; Rng R;
         int pstage = 0; double pAt = 0, lootStart = 0, phaseStart = 0, quietSince = -1, combatStart = -1, tWave = -1; EnvPoint pGoal; int pSrc = -1; bool waved = false;
-        std::vector<std::uint32_t> corpsed; double downs0 = 0; int fights = 0; bool stopAfterFight = false, lostFight = false; double doorOpenAt = -1;   // doorOpenAt: the player unlocks and opens every locked door then (a scenario)
+        std::vector<std::uint32_t> corpsed; double downs0 = 0; long dn0[4] = {}; int fights = 0; bool stopAfterFight = false, lostFight = false; double doorOpenAt = -1;   // doorOpenAt: the player unlocks and opens every locked door then (a scenario)
         std::vector<signed char> forced; int decisions = 0;   // the loot oracle's forced options, by decision number (beyond the list: the game decides)
         std::function<void(Episode&, double)> playerScript;   // a SCENARIO's own player (Scenarios(): the pass rows). It sets his place each step with PutPlayer, whatever the mesh says, and replaces the plan. Never set by an ordinary episode
         std::vector<std::pair<int, int>> skipSrc;             // (follower, source) the oracle told him not to walk to
@@ -39,7 +39,7 @@ namespace Sim::Loot {
         Episode() = default;
         Episode(const Episode& o) { *this = o; }
         Episode& operator=(const Episode& o) { F = o.F; W = o.W; sp = o.sp; R = o.R; pstage = o.pstage; pAt = o.pAt; lootStart = o.lootStart; phaseStart = o.phaseStart; quietSince = o.quietSince; combatStart = o.combatStart; tWave = o.tWave; pGoal = o.pGoal; pSrc = o.pSrc; waved = o.waved;
-            corpsed = o.corpsed; downs0 = o.downs0; fights = o.fights; stopAfterFight = o.stopAfterFight; lostFight = o.lostFight; doorOpenAt = o.doorOpenAt; forced = o.forced; decisions = o.decisions; skipSrc = o.skipSrc; playerScript = o.playerScript; Fix(); return *this; }
+            corpsed = o.corpsed; downs0 = o.downs0; std::copy(std::begin(o.dn0), std::end(o.dn0), std::begin(dn0)); fights = o.fights; stopAfterFight = o.stopAfterFight; lostFight = o.lostFight; doorOpenAt = o.doorOpenAt; forced = o.forced; decisions = o.decisions; skipSrc = o.skipSrc; playerScript = o.playerScript; Fix(); return *this; }
         void Fix() { W.Fp = &F; W.force = nullptr; if (sp.wide) W.force = [this](int fi, int si, Cat c) { (void)fi; (void)si; (void)c; const int n = decisions++; return n < static_cast<int>(forced.size()) ? static_cast<int>(forced[Z(n)]) : -1; }; }
 
         [[nodiscard]] const SimEnv& E() const { return *F.env; }
@@ -101,7 +101,9 @@ namespace Sim::Loot {
         [[nodiscard]] bool AnyFoe() const { for (const Body& x : F.b) if (x.role == Role::Foe && Fight::Up(x)) return true; return !F.late.empty(); }
         void EndFight(double t0) {
             const double now = F.now; const double downs = F.t.partyDowns; F.now = now - t0; F.t.partyDowns -= static_cast<decltype(F.t.partyDowns)>(downs0);
-            W.t.uFights += Utility(F, false); F.now = now; F.t.partyDowns = static_cast<decltype(F.t.partyDowns)>(downs); downs0 = downs; ++fights;
+            long* const dn[4] = { &F.t.downs, &F.t.allyDowns, &F.t.selfDeaths, &F.t.allyDeaths }; long keep[4];   // the follow-up round's U reads these (Oracle.h UtilityTeam): this fight's own, as partyDowns
+            for (int i = 0; i < 4; ++i) { keep[i] = *dn[i]; *dn[i] -= dn0[i]; }
+            W.t.uFights += Utility(F, false); F.now = now; F.t.partyDowns = static_cast<decltype(F.t.partyDowns)>(downs); downs0 = downs; for (int i = 0; i < 4; ++i) { *dn[i] = keep[i]; dn0[i] = keep[i]; } ++fights;
             SyncFromKit(); if (sp.looting) AddCorpses(); W.lastCombatEnd = F.now; W.combat = false; F.over = false;
         }
         void Wave() {   // MODEL: the second group is up to three of the first fight's foes again, at a spawn point (else a triangle) 1200 to 2600 path units from the player

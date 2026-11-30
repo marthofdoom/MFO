@@ -1190,5 +1190,42 @@ class CellsText(unittest.TestCase):   # review of f26dac4a: "15 cells" text unde
         self.assertIn("38 under --cells all", T.__doc__)
 
 
+class FollowUp(unittest.TestCase):   # the tune's follow-up round (iaus-sim-v4.md 25)
+    def test_party_gate_refuses_a_rise_beyond_noise_and_floor(self):
+        a = [(50.0, 0, 1, 0.10, 0.02)] * 4 + [(50.0, 0, 1, 0.12, 0.02)] * 4
+        b = [(50.0, 0, 1, 0.20, 0.02)] * 4 + [(50.0, 0, 1, 0.22, 0.02)] * 4
+        r = T.party_rows(a, b)
+        self.assertTrue(r["allyDn/f"][2])
+        self.assertFalse(r["pdead/f"][2])
+
+    def test_party_gate_passes_noise_and_a_rise_under_the_floor(self):
+        a = [(50.0, 0, 1, 0.10, 0.02)] * 8
+        b = [(50.0, 0, 1, 0.115, 0.025)] * 8   # se 0: beyond noise, but under each floor (0.02, 0.01)
+        self.assertFalse(any(x[2] for x in T.party_rows(a, b).values()))
+        c = [(50.0, 0, 1, 0.10 + (0.3 if i % 2 else -0.3), 0.02) for i in range(8)]
+        self.assertFalse(T.party_rows(a, c)["allyDn/f"][2])
+
+    def test_party_gate_needs_party_lines_on_both_sides(self):
+        self.assertEqual(T.party_rows([(50.0, 0, 1)] * 4, [(50.0, 0, 1, 0.2, 0.1)] * 4), {})
+
+    def test_followup_args(self):
+        a = types.SimpleNamespace(sim_flags="--consumables on", stages=T.DEFAULT_STAGES)
+        T.followup_args(a, T.DEFAULT_STAGES)
+        self.assertEqual(a.stages, T.FOLLOWUP_STAGES)
+        self.assertNotIn("logistics", a.stages.split(","))
+        for st in ("prep", "rejudge", "classes", "edge", "follow", "spells", "worth", "joint", "gap", "globals", "consts", "floor", "recalib", "loot"):
+            self.assertIn(st, a.stages.split(","))
+        f = a.sim_flags.split()
+        self.assertEqual(f.count("--consumables"), 1)
+        self.assertEqual(f[f.index("--utility") + 1], "team")
+        self.assertEqual(f[f.index("--kits") + 1], "any")
+        b = types.SimpleNamespace(sim_flags="--utility v1", stages=T.DEFAULT_STAGES)
+        with self.assertRaises(SystemExit):
+            T.followup_args(b, T.DEFAULT_STAGES)
+        c = types.SimpleNamespace(sim_flags="", stages="prep,gap")
+        T.followup_args(c, T.DEFAULT_STAGES)
+        self.assertEqual(c.stages, "prep,gap")
+
+
 if __name__ == "__main__":
     unittest.main()

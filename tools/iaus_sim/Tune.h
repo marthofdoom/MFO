@@ -8,11 +8,15 @@
 //       c.<cons>.a | .b | .floor     the consideration's curve parameters (Core.h Curve)
 //       t.<name>              a Tuning scalar (kTuneScalars below: momentum, preempt, actFloor, the cooldowns and holds, the heal lines; --list-params prints them)
 //       sw.<field>            the spell-worth table (native/iaus/SpellWorthTable.h); read only while sw.live > 0
+//       util.<name>           a term of U in marth's order (Oracle.h UtilityWeights; --utility team only; a table out of the ruled order is refused at load)
+//       kit.<knob>            the any-class kit draw (Setup.h KitDraws: share, countLo, countHi, resists; --kits any only)
+//     util.* and kit.* are WORLD knobs: they are not part of an alternative table (--regret-alt refuses them).
 //     <family> / <cons> are INDEXES (--list-params prints them: several considerations share a display name).
 //   --opt <param>[,<param>...] [--opt-passes N] [--opt-fights N]
 //       coordinate search: each parameter in turn is tried at x0.5, x0.75, x1.33, x2 of its value (and +-0.15 for a
 //       value near 0), the best mean utility is kept. Objective = mean U over the scenarios and the natural bracket.
 #include "iaus_sim/Setup.h"
+#include "iaus_sim/Oracle.h"   // the follow-up round: util.<name> (Oracle.h UtilityWeights)
 #include "iaus/LootNeed.h"
 
 #include <cstring>
@@ -119,6 +123,8 @@ namespace Sim {
             return true; }
         for (const LootKnobF& k : kLootKnobsF) if (name == k.name) { s.loot.*(k.m) = f; return true; }
         for (const LootKnobI& k : kLootKnobsI) if (name == k.name) { s.loot.*(k.m) = static_cast<int>(std::lround(v)); return true; }
+        for (const UtilKnob& k : kUtilKnobs) if (name == k.name) { g_util.*(k.m) = v; return true; }
+        for (const KitKnob& k : kKitKnobs) if (name == k.name) { if (k.f) g_kitDraws.*(k.f) = f; else g_kitDraws.*(k.i) = static_cast<int>(std::lround(v)); return true; }
         return false;
     }
     inline double GetParam(const std::string& name, double unset = 1.0) {
@@ -136,6 +142,8 @@ namespace Sim {
         for (const WorthKnob& k : kWorthKnobs) if (name == k.name) return s.t.worth.*(k.m);
         for (const LootKnobF& k : kLootKnobsF) if (name == k.name) return s.loot.*(k.m);
         for (const LootKnobI& k : kLootKnobsI) if (name == k.name) return s.loot.*(k.m);
+        for (const UtilKnob& k : kUtilKnobs) if (name == k.name) return g_util.*(k.m);
+        for (const KitKnob& k : kKitKnobs) if (name == k.name) return k.f ? double(g_kitDraws.*(k.f)) : double(g_kitDraws.*(k.i));
         return unset;
     }
     // The package overrides onto a follower (st.<0 melee|1 ranged|2 cast>.<off|def|avoid|fallback|circle|powBlock|powStag|bash>, pk.power, pk.leash).
@@ -160,7 +168,7 @@ namespace Sim {
         std::printf("\nconsiderations:"); for (std::size_t i = 0; i < kCons; ++i) std::printf(" %zu=%s", i, std::string(Name(static_cast<Cons>(i))).c_str());
         std::printf("\nparams: w.<family>.<cons>  aw.<family>  c.<cons>.a|b|floor  spot.<kind>  spot.hold.<cons> "); for (const TuneScalar& k : kTuneScalars) std::printf(" %s", k.name);
         for (std::size_t i = 0; !MFO::Iaus::SpellWorthKnobName(i).empty(); ++i) std::printf(" %s", std::string(MFO::Iaus::SpellWorthKnobName(i)).c_str());
-        for (const WorthKnob& k : kWorthKnobs) std::printf(" %s", k.name); for (const LootKnobF& k : kLootKnobsF) std::printf(" %s", k.name); for (const LootKnobI& k : kLootKnobsI) std::printf(" %s", k.name); std::printf("\n");
+        for (const WorthKnob& k : kWorthKnobs) std::printf(" %s", k.name); for (const LootKnobF& k : kLootKnobsF) std::printf(" %s", k.name); for (const LootKnobI& k : kLootKnobsI) std::printf(" %s", k.name); for (const UtilKnob& k : kUtilKnobs) std::printf(" %s", k.name); for (const KitKnob& k : kKitKnobs) std::printf(" %s", k.name); std::printf("\n");
     }
 
 }

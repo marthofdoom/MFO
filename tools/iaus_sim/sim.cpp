@@ -15,6 +15,7 @@
 #include "iaus_sim/ModeAccept.h"  // --mode-cover, --mode-test, --mode-gen, --mode-calib, --mode-accept
 #include "iaus_sim/SpotTest.h"    // S2: --spot-test
 #include "iaus_sim/LootCli.h"     // SIM V4 batch L: looting in the fight world (--loot-*)
+#include "iaus_sim/UtilTest.h"    // the tune's follow-up round: --util-test
 #include "iaus/Iaus_internal.h"   // detail::SetFor: which considerations a family reads (--list-uses, for the per-class curve search)
 
 #include <atomic>
@@ -301,13 +302,16 @@ namespace {
             if (o.empty()) o = "all"; else o.pop_back(); }
         if (g_t2.dnd) o += "+dnd"; if (g_aimMiss != 0.12f) o += "+aim-miss"; if (g_aimScatter > 0.0f) o += "+aim-scatter"; if (g_dodgeFlight != 0.2f) o += "+dodge-flight"; if (!g_teach.empty()) o += "+teach"; if (!g_fillSwing) o += "+no-fill-swing"; if (g_mixPartial) o += "+mix-partial"; if (!g_utilResources) o += "+utility-no-resources"; if (g_potionOver > 0.0f) o += "+potion-over";
         o += g_potTag;   // "" = the built-in potion-worth table; "+potworth=<file>" / "+potworth=legacy" otherwise
+        if (g_utilMode == UtilMode::Team) o += "+utility=team"; if (g_consumables && g_kitsAny) o += "+kits=any"; if (g_protectorFights) o += "+protect";   // the follow-up round (nothing under --utility v1: today's text)
         return o;
     }
     bool g_printSwitch = false; std::atomic<long> g_swCount{ 0 }; std::atomic<long> g_swMs{ 0 };   // --print-switch: the subject's decision switches and fight time of the objective's fights
     // --print-consume (tune 2.11.1, needs --consumables on): the subject's buff-potion and food uses per objective fight, per kind (the
     // logistics world's use counts: what a carried buff potion or food is worth there, Logistics.h ConsumeUses).
     bool g_printConsume = false; std::atomic<long> g_conFights{ 0 }; std::array<std::atomic<long>, MFO::Iaus::kBuffKinds + 3> g_conUses{};
-    inline void NoteSwitch(const Fight& F) { if (g_printSwitch) { g_swCount += F.t.switches; g_swMs += static_cast<long>(F.now * 1000.0); }
+    // the follow-up round (--utility team, --print-switch): per objective seed, the other followers' downs and the player's deaths per fight (PARTY lines; tune_driver.py's per-cell party gate)
+    std::atomic<long> g_paAlly{ 0 }, g_paDead{ 0 }, g_paWon{ 0 }, g_paFights{ 0 };
+    inline void NoteSwitch(const Fight& F) { if (g_printSwitch) { g_swCount += F.t.switches; g_swMs += static_cast<long>(F.now * 1000.0); g_paAlly += F.t.allyDowns + 2 * F.t.allyDeaths; g_paDead += !F.b.empty() && !F.b[0].alive; g_paWon += TeamWon(F); ++g_paFights; }
         if (g_printConsume && !F.ctl.empty()) { ++g_conFights; for (std::size_t i = 0; i < MFO::Iaus::kBuffKinds; ++i) g_conUses[i] += F.ctl[0].buffUses[i]; for (std::size_t i = 0; i < 3; ++i) g_conUses[MFO::Iaus::kBuffKinds + i] += F.ctl[0].foodUses[i]; } }
     // --potion-worth <file>: lines "<class> <kind 0|1|2> <m1> <m2> <m3> <m4>" (# comments). PotionWorth.h is the same for the built-in world.
     bool LoadPotWorth(const char* path) { std::FILE* f = std::fopen(path, "r"); if (!f) return false; char line[512]; g_potWorth.clear();
@@ -832,7 +836,7 @@ static int RealMain(int argc, char** argv) {
     std::string envFile, envSet, envClass; bool envTest = false, spotTest = false, modeCover = false, modeTest = false; ModeOpts modeOpts; int modeRun = 0; GenRun gen; bool envList = false, pathGate = false; int pathReport = 0, pathOracle = 0, soloWalk = 0;   // SIM V4
     std::vector<std::string> curveSpecs;
     int potCalibN = 0; std::string potWorthPath;
-    const char* listPath = nullptr; const char* cmp = nullptr; const char* outBase = nullptr; std::uint64_t seed = 1; int fights = 8, threads = 8; bool optPrefix = false; bool tauntVisible = true, engineCasts = true, estimates = true, scrollRoad = false, g10Sticky = false, legacy = false, mech = false, printClasses = false, oracle = false; std::string only, scenario; OracleCfg oc; int trace = -1; std::string jsonPath, label, sets, opt, rowsText, printRows, sneakProfile; bool noJson = false, listParams = false, listUses = false, optRows = false; bool fightsGiven = false; bool noClassRulings = false; int optFights = 0, optPasses = 2, rowCap = 5, rowEvals = 500, headlineOracle = 0, classOracle = -1, gapScen = 2, gapLuck = 1, ratingN = -1; bool ratingOnly = false, gapDump = false, spellRegret = false, gapIausOnly = false; std::vector<std::string> altSets; int logiN = 0, logiK = 8; std::string logiPolicy = "baseline"; std::string logiUses; bool logiScore = false; int declineN = 0, damageN = 0;
+    const char* listPath = nullptr; const char* cmp = nullptr; const char* outBase = nullptr; std::uint64_t seed = 1; int fights = 8, threads = 8; bool optPrefix = false; bool tauntVisible = true, engineCasts = true, estimates = true, scrollRoad = false, g10Sticky = false, legacy = false, mech = false, printClasses = false, oracle = false; std::string only, scenario; OracleCfg oc; int trace = -1; std::string jsonPath, label, sets, opt, rowsText, printRows, sneakProfile; bool noJson = false, listParams = false, listUses = false, optRows = false; bool utilGiven = false, kitsGiven = false, protGiven = false, utilTest = false; bool fightsGiven = false; bool noClassRulings = false; int optFights = 0, optPasses = 2, rowCap = 5, rowEvals = 500, headlineOracle = 0, classOracle = -1, gapScen = 2, gapLuck = 1, ratingN = -1; bool ratingOnly = false, gapDump = false, spellRegret = false, gapIausOnly = false; std::vector<std::string> altSets; int logiN = 0, logiK = 8; std::string logiPolicy = "baseline"; std::string logiUses; bool logiScore = false; int declineN = 0, damageN = 0;
     for (int i = 1; i < argc; ++i) {
         // T2 batch S (section 31): `--<road> off|on` per road, `--t2 off` = every road off and the feet stop (the lab of section 30)
         bool t2Arg = false;
@@ -997,6 +1001,10 @@ static int RealMain(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--consumables") && i + 1 < argc) { const std::string v = argv[++i]; if (v != "on" && v != "off") { std::fprintf(stderr, "--consumables on|off\n"); return 2; } g_consumables = v == "on"; }   // tune 2.11.1: gold, values, buff potions, food in the kits (Setup.h FillConsumables)
         else if (!std::strcmp(argv[i], "--logi-consumables")) Logi::g_logiConsumables = true;                            // tune 2.11.1: the logistics fixture's buff potions, food, poisons and soul gems (Logistics.h)
         else if (!std::strcmp(argv[i], "--logi-uses") && i + 1 < argc) logiUses = argv[++i];                              // tune 2.11.1: per class, the combat world's uses per fight of each buff kind and food (CONSUSE lines)                                             // after every SEED line: SWITCH <seed> <decision switches of the subject> <fight minutes>
+        else if (!std::strcmp(argv[i], "--utility") && i + 1 < argc) { const std::string v = argv[++i]; if (v != "v1" && v != "team") { std::fprintf(stderr, "--utility v1|team\n"); return 2; } g_utilMode = v == "v1" ? UtilMode::V1 : UtilMode::Team; utilGiven = true; }   // the follow-up round (Oracle.h): team = U in marth's order (default); v1 = the J before it, with main's kits, Drink and natural fights unless --kits / --protector-fights are named
+        else if (!std::strcmp(argv[i], "--kits") && i + 1 < argc) { const std::string v = argv[++i]; if (v != "v1" && v != "any") { std::fprintf(stderr, "--kits v1|any\n"); return 2; } g_kitsAny = v == "any"; kitsGiven = true; }   // Setup.h KitDraws (needs --consumables on to draw anything)
+        else if (!std::strcmp(argv[i], "--protector-fights") && i + 1 < argc) { const std::string v = argv[++i]; if (v != "on" && v != "off") { std::fprintf(stderr, "--protector-fights on|off\n"); return 2; } g_protectorFights = v == "on"; protGiven = true; }   // Setup.h RandomFight
+        else if (!std::strcmp(argv[i], "--util-test")) utilTest = true;   // UtilTest.h: U's order, the kit draws, the potion effects, the protector fights (rows; exit 1 on a failed row)
         else if (!std::strcmp(argv[i], "--utility-no-resources")) g_utilResources = false;                              // DIAGNOSTIC: Utility without its "resources left" term (Oracle.h); never a gate, never a baseline
         else if (!std::strcmp(argv[i], "--potion-over") && i + 1 < argc) g_potionOver = static_cast<float>(std::atof(argv[++i]));   // EXPERIMENT: at-once potions are delivered over S seconds (Load.h g_potionOver)
         else if (!std::strcmp(argv[i], "--rating-only")) ratingOnly = true;                                               // print the rating table of --classes (over --seeds) and stop: no class cells, no results file
@@ -1062,7 +1070,11 @@ static int RealMain(int argc, char** argv) {
         for (std::size_t f = 0; f < kFamilies; ++f) std::printf("FAMILY %zu %s %g\n", f, std::string(Name(static_cast<Family>(f))).c_str(), static_cast<double>(t0.actionWeight[f]));
         return 0; }
     ActiveTuning() = &Tune().t; ProfileHook() = &ApplyWeights; PackageHook() = &ApplyPackage;
+    if (utilGiven && g_utilMode == UtilMode::V1) { if (!kitsGiven) g_kitsAny = false; if (!protGiven) g_protectorFights = false; }   // --utility v1 = today's J: main's kits, Drink and natural fights too
     if (!sets.empty() && !ParseSets(sets.c_str())) return 2;
+    if (g_utilMode == UtilMode::Team && !UtilityOrderOk(g_util)) { std::fprintf(stderr, "REFUSED: a --set util.* table out of marth's order (Oracle.h UtilityOrderOk: winFlat > playerHp + selfUp + allyUp + partyHp + res, deadCap < winFlat, deadCap <= removed, selfUp > allyUp, all >= 0)\n"); return 2; }
+    if (!KitDrawsOk(g_kitDraws)) { std::fprintf(stderr, "REFUSED: a --set kit.* table out of range (Setup.h KitDrawsOk: 0 <= share <= 1, 1 <= countLo <= countHi, 0 <= resists <= 5)\n"); return 2; }
+    for (const std::string& a : altSets) if (a.find("util.") != std::string::npos || a.find("kit.") != std::string::npos) { std::fprintf(stderr, "--regret-alt: util.* and kit.* are world knobs, not part of an alternative table\n"); return 2; }
     if (!curveSpecs.empty()) { std::string err; if (legacy) err = "--curve needs the real class table (not --classes legacy)"; if (!err.empty() || !ApplyCurveSpecs(curveSpecs, Tune().t, err)) { std::fprintf(stderr, "%s\n", err.c_str()); return 2; }
         // A per-class override is a COPY of the shared curve taken when the spec is applied: a search over the shared curve of the same
         // consideration would not move that class, and its result would read as if it had. Refused, never silently half-applied.
@@ -1094,6 +1106,7 @@ static int RealMain(int argc, char** argv) {
     if (!printRows.empty()) { for (const SimClass& c : allClasses) if (c.name == printRows) { std::vector<GRow> cur; bool any = false; for (const GRow& r : c.rows) any |= r.applied; for (const GRow& r : c.rows) if (r.applied || !any) cur.push_back(r); std::printf("%s\n", RowsText(cur).c_str()); } return 0; }
     const std::vector<SimClass> t1(allClasses.begin(), allClasses.begin() + 3);
     if (printClasses) { PrintClassTable(allClasses); return 0; }
+    if (utilTest) return RunUtilTest(D, allClasses);   // UtilTest.h
     // SIM V4: the places of this run. The fixtures are always loaded (the scenarios name them). --env / --env-set replace what an ordinary fight draws from.
     const bool lootRun = lootOpts.report || lootOpts.oracle || lootOpts.cost || lootOpts.test || !lootOpts.scenario.empty();
     if (lootRun && !g_v4.env) g_v4.Defaults();
@@ -1169,7 +1182,8 @@ static int RealMain(int argc, char** argv) {
     // --fights says (that flag sizes the class cells), so two archived full runs never differ in J because of their cell size.
     const int hf = !g_seeds.empty() && fightsGiven ? fights : 24;
     if (!g_seeds.empty()) {   // J per seed, mean and standard error; no full tables
-        std::vector<double> js; for (std::uint64_t sd : g_seeds) { double a = 0, b = 0; js.push_back(Objective(D, allClasses, sd, hf, threads, &a, &b)); std::printf("SEED %llu  J=%.2f (scenarios %.2f, natural %.2f)\n", (unsigned long long)sd, js.back(), a, b); if (g_printSwitch) { std::printf("SWITCH %llu %ld %.3f\n", (unsigned long long)sd, g_swCount.exchange(0), double(g_swMs.exchange(0)) / 60000.0); }
+        std::vector<double> js; for (std::uint64_t sd : g_seeds) { double a = 0, b = 0; js.push_back(Objective(D, allClasses, sd, hf, threads, &a, &b)); std::printf("SEED %llu  J=%.2f (scenarios %.2f, natural %.2f)\n", (unsigned long long)sd, js.back(), a, b); if (g_printSwitch) { std::printf("SWITCH %llu %ld %.3f\n", (unsigned long long)sd, g_swCount.exchange(0), double(g_swMs.exchange(0)) / 60000.0);
+            const long pf = g_paFights.exchange(0), pa = g_paAlly.exchange(0), pd = g_paDead.exchange(0), pw = g_paWon.exchange(0); if (g_utilMode == UtilMode::Team) std::printf("PARTY %llu %.4f %.4f %.4f %ld\n", (unsigned long long)sd, double(pa) / std::max(1L, pf), double(pd) / std::max(1L, pf), double(pw) / std::max(1L, pf), pf); }
             if (g_printConsume) { std::printf("CONSUSE %llu %ld", (unsigned long long)sd, g_conFights.exchange(0)); for (auto& u : g_conUses) std::printf(" %ld", u.exchange(0)); std::printf("\n"); } }
         double m = 0; for (double x : js) m += x; m /= double(js.size()); double v = 0; for (double x : js) v += (x - m) * (x - m);
         const double se = js.size() > 1 ? std::sqrt(v / double(js.size() - 1) / double(js.size())) : -1.0;   // n=1 has no spread: print n/a
