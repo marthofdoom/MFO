@@ -5,7 +5,7 @@ usage: watch.py <round dir> [--interval S (default 30)] [--once] [--stall-min M 
 
 One block per look: the round's state and unit, its priority level and what the unit has now, the stage it is in, per class how many
 knobs were judged and how many values were accepted in its last search, the last progress lines, how many results the cache holds, and
-how long ago the log last moved. STALLED is printed when the unit is running and the log has not moved for --stall-min minutes (a long
+how long ago the log last moved. A round that was paused (priority.py --pause, or the tune app) shows PAUSED, never STALLED. STALLED is printed when the unit is running and the log has not moved for --stall-min minutes (a long
 oracle pass at idle priority on a busy machine can be quiet that long: it is a prompt to look, not a verdict). It ends when the round
 is done, failed, refused or stopped, with exit code 0 / 1 / 2 / 3.
 """
@@ -36,8 +36,11 @@ def look(out, stall_min):
     state = st.get("state", "never started")
     if state == "running" and not pr["active"] and pr["unit"] != "none":
         state = "running per round-status.json, but its unit is gone (killed without a signal to run_round.py?): resume with the same command"
-    lines.append("ROUND %s  state: %s  unit: %s  priority: %s%s" % (out, state, pr["unit"] or "-", pr["level"],
-                 ("  live: CPUWeight=%s IOWeight=%s" % (pr["live"].get("CPUWeight", "?"), pr["live"].get("IOWeight", "?"))) if pr["live"] else "  (LIVE CHANGE OFF: no systemd)" if pr["unit"] == "none" else ""))
+    if state == "running" and pr["paused"]:
+        state = "PAUSED (frozen: nothing runs until `priority.py <out> --resume`)"
+    lines.append("ROUND %s  state: %s  unit: %s  priority: %s%s%s" % (out, state, pr["unit"] or "-", pr["level"],
+                 ("  live: CPUWeight=%s IOWeight=%s" % (pr["live"].get("CPUWeight", "?"), pr["live"].get("IOWeight", "?"))) if pr["live"] else "  (LIVE CHANGE OFF: no systemd)" if pr["unit"] == "none" else "",
+                 "  cores: %s%s" % (pr["cores"], ("  (cpus %s)" % (pr["live"].get("EffectiveCPUs") or "?")) if pr["live"] else "")))
     start = max([i for i, ln in enumerate(log) if "  START" in ln] or [0])
     seg = log[start:]
     stage_done = [m.group(1) for ln in seg for m in [re.search(r"  STAGE (\S+) done", ln)] if m]
@@ -59,7 +62,7 @@ def look(out, stall_min):
     if os.path.exists(cp):
         lines.append("cache: %.1f MB of finished results" % (os.path.getsize(cp) / 1e6))
     if age is not None:
-        lines.append("progress.log last moved %.0f min ago%s" % (age / 60.0, "   STALLED? (no line for over %d min while the unit runs)" % stall_min if pr["active"] and age > stall_min * 60 else ""))
+        lines.append("progress.log last moved %.0f min ago%s" % (age / 60.0, "   STALLED? (no line for over %d min while the unit runs)" % stall_min if pr["active"] and not pr["paused"] and age > stall_min * 60 else ""))
     lines += ["  | " + ln[:200] for ln in log[-4:]]
     code = {"done": 0, "failed": 1, "refused": 2, "stopped": 3}.get(st.get("state"))
     return "\n".join(lines), code

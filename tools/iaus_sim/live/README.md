@@ -5,7 +5,7 @@ Host-only. Nothing here is in the DLL. Four small programs around `tools/iaus_si
 | File | What it does |
 |---|---|
 | `run_round.py` | starts or resumes one tune round, inside one systemd user scope, and writes the tuning files when it ends |
-| `priority.py` | the priority level table, and get / set of a round's level while it runs |
+| `priority.py` | the priority level table, and get / set of a round's level, cores and pause while it runs |
 | `gen_class_files.py` | a finished round's `summary.json` to per-class `MFO_Tuning/<class>.txt` files |
 | `watch.py` | prints what a round is doing. Read-only |
 | `test_live.py` | the tests of all four |
@@ -57,6 +57,31 @@ No process gets `nice`, `chrt` or `ionice`.
 Checked on this machine (systemd 257): the cpu and io controllers are delegated to the user manager, a round starts with `cpu.idle = 1`,
 and `priority.py <out> normal` shows `CPUWeight=100 IOWeight=100` on the running unit, then `idle` again.
 
+## Cores and pause
+
+marth, 2026-11-30: "I also need to be able to adjust the number of cores live in the tuner, as well as a pause/resume". Both live in `priority.py`, on the same scope.
+
+- **Cores.** `priority.py <out> --cores N` (1..nproc) or `--cores all`. It writes `<out>/cores` and calls `systemctl --user set-property --runtime <unit> AllowedCPUs=<range>`.
+  The CPUs come from the TOP of the list (`cpu_list()` in `priority.py` is the one place that chooses): 8 cores on 16 is `8-15`, 1 core is `15`, so cores 0.. stay free for
+  the game and the desktop. `all` sets `AllowedCPUs=` (no limit). A start or resume applies the remembered `<out>/cores`, like the level.
+  The driver's `--jobs` is part of the round's frozen arguments and does not change: the same jobs just share fewer cores (a round with `--jobs 16` on 4 cores is slower per job, not
+  different). `run_round.py` records the CPU set it was launched with in `<out>/launch_cpus` (a `taskset -c 0-7 run_round.py` shows up there), and the cores setting chooses the top N FROM that
+  set: the range is 1..len(set) and N means exactly N cores (a bare AllowedCPUs would intersect with the taskset and give fewer, or replace it when disjoint). A round without the
+  file (started by an older run_round) uses all CPUs. The app's drop-down and `priority.py` show that real count.
+- **Changes while paused.** A level or cores change made on a frozen round is remembered and reported as `pending_resume` (not `applied`); `--resume` thaws, re-applies the remembered
+  level and cores, and checks the cgroup took them (EffectiveCPUs). systemd records a set-property on a frozen unit but the cgroup does not take it, so this is not optional.
+- **Pause / resume.** `priority.py <out> --pause` runs `systemctl --user freeze <unit>`: the cgroup freezer stops every process of the round (driver and simulators), memory stays, and
+  `--resume` (`thaw`) continues exactly where it was. No driver or simulator call uses a wall-clock timeout, so a pause does not time anything out. A pause is not remembered:
+  a round started or resumed later runs. `priority.py <out>` shows `paused`, `cores` and the live `AllowedCPUs` / `EffectiveCPUs` / `FreezerState` in its JSON.
+- **watch.py** shows `PAUSED` for a frozen round (never `STALLED?`), and the cores.
+- **Stopping a paused round.** systemd REFUSES `systemctl stop` on a frozen unit ("Cannot perform operation on frozen unit"), and a SIGTERM to a frozen process waits. So `run_round.py`'s
+  stop handler and the tune app's Stop thaw first (`priority.thaw(unit)`). A stop typed by hand on a paused round fails with that message: `priority.py <out> --resume` first.
+  A round started by an OLDER run_round.py (no thaw in its stop handler) must be resumed before it is stopped: stopping it while paused leaves the wrapper hanging and the scope frozen.
+- Python: `priority.get(out)`, `set_cores(out, n|"all")`, `pause(out)`, `resume(out)`, `thaw(unit)`, `parse_cores`, `cpu_list`, `nproc`.
+
+Checked on this machine (systemd 257, 16 CPUs, cpuset delegated): `AllowedCPUs=8-15` shows `EffectiveCPUs=8-15` on a running scope, `AllowedCPUs=` returns `0-15`, `freeze` gives
+`FreezerState=frozen`, `stop` on it is refused, `thaw` then `stop` works. `test_live.py` proves each on a throwaway scope.
+
 ## The tuning files
 
 `run_round.py` runs `gen_class_files.py --out <out>` when the driver ends with 0. By hand:
@@ -98,7 +123,7 @@ coordinator (`summary.md`), and `MANIFEST.json` names every accepted shared valu
 tools/iaus_sim/live/watch.py <round dir> [--interval 30] [--once]
 ```
 
-State, unit, level and live weights, the stage, per class the knobs judged and values accepted, the last log lines, and how long ago the
+State (`PAUSED` when frozen), unit, level, cores and live weights, the stage, per class the knobs judged and values accepted, the last log lines, and how long ago the
 log moved. It prints `STALLED?` when the unit runs and the log has been quiet for 45 minutes (`--stall-min`). A long oracle pass at idle
 priority on a busy machine can be that quiet, so it is a prompt to look. It exits when the round is done (0), failed (1), refused (2) or stopped (3).
 
