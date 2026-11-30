@@ -77,6 +77,8 @@ namespace Sim {
         { "worth.buffTypeReserve", &MFO::Iaus::WorthTable::buffTypeReserve }, { "worth.buffTypeBuyBelow", &MFO::Iaus::WorthTable::buffTypeBuyBelow },
         { "worth.buffTypeAim", &MFO::Iaus::WorthTable::buffTypeAim }, { "worth.buffTypeRule", &MFO::Iaus::WorthTable::buffTypeRule },
         { "worth.buffTypeWeightShare", &MFO::Iaus::WorthTable::buffTypeWeightShare },   // the loot side's buff-potion weight cap (placeholder; Logistics.h FillBuffTypes)
+        // THE RANKED KEEP's rank rows (loot side, placeholders; iaus/LootNeed.h BuffRankRow, Logistics.h FillBuffTypes)
+        { "worth.buffRankFortifyHealth", &MFO::Iaus::WorthTable::buffRankFortifyHealth }, { "worth.buffRankResist", &MFO::Iaus::WorthTable::buffRankResist }, { "worth.buffRankAttack", &MFO::Iaus::WorthTable::buffRankAttack }, { "worth.buffRankSkill", &MFO::Iaus::WorthTable::buffRankSkill }, { "worth.buffRankPool", &MFO::Iaus::WorthTable::buffRankPool }, { "worth.buffRankRegen", &MFO::Iaus::WorthTable::buffRankRegen }, { "worth.buffRankInvisibility", &MFO::Iaus::WorthTable::buffRankInvisibility },
     };
     struct LootKnobF { const char* name; float MFO::Iaus::LootTuning::* m; };
     struct LootKnobI { const char* name; int MFO::Iaus::LootTuning::* m; };

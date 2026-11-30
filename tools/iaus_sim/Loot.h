@@ -69,6 +69,7 @@ namespace Sim::Loot {
         float carryCap = Logi::kCarryCap;
         // THE RULES OF OLDER BUILDS, for the scenarios that must fail on them:
         float museumGold = 250.0f;     // ASSUMPTION (review S5): what a museum piece taken is worth, in gold, whatever it sells for (a display has no price; the errand never sells it). One knob, reported apart (dMuseumJ)
+        float stealLoot = 1.0f;        // STEAL FOLLOWS LOOT (marth 11-30, native iaus/LootNeed.h StealLootKinds): an owned loose item is stolen iff a loot kind looting takes takes it. 0 = the builds before it (the thief-need rule, ScoreStealNeed: potions / lockpicks / soul gems, need - risk >= stealNeedMin)
         float stealRecheck = 1.0f;     // Steal.cpp: the witness check is run AGAIN at the write (Service.cpp:1019). 0 = the cached verdict alone (scenario thief-no-recheck: must commit a crime)
         // MARTH'S RULINGS OF 11-24, IN NATIVE SINCE efd097dc. The default is native; 0 = the builds before it (--loot-rule dibsNear=0 / gateEvents=0):
         float dibsNearEnough = 1.0f;   // coin dibs "Near is enough": the fair chance accrues while the player is within chanceRadius, facing or not (6 s near releases; LootTake.cpp TierReleased). 0 = the builds before efd097dc (near AND facing, finding N1)
@@ -88,7 +89,7 @@ namespace Sim::Loot {
             { "departRadius", &Rules::departRadius }, { "lotd", &Rules::lotd }, { "releaseMul", &Rules::releaseMul }, { "departRelease", &Rules::departRelease }, { "grab", &Rules::grab }, { "arriveRadius", &Rules::arriveRadius },
             { "noProgressSec", &Rules::noProgressSec }, { "blockedGateSec", &Rules::blockedGateSec }, { "transientSec", &Rules::transientSec }, { "stickySec", &Rules::stickySec }, { "deadlineMax", &Rules::deadlineMax },
             { "deadlineSpeed", &Rules::deadlineSpeed }, { "stuckWindowSec", &Rules::stuckWindowSec }, { "stuckHits", &Rules::stuckHits }, { "guardRangeU", &Rules::guardRangeU }, { "maxSlots", &Rules::maxSlots },
-            { "candCap", &Rules::candCap }, { "followU", &Rules::followU }, { "carryCap", &Rules::carryCap }, { "idleTicks", &Rules::idleTicks }, { "gate", &Rules::gateOld1117 }, { "corpseBar", &Rules::corpseBar }, { "dibsNear", &Rules::dibsNearEnough }, { "gateEvents", &Rules::gateEventsOnly }, { "native1124", &Rules::native1124 }, { "gateIdle", &Rules::gateIdleLift }, { "passMaxGapSec", &Rules::passMaxGapSec }, { "passSlackU", &Rules::passSlackU }, { "stealRecheck", &Rules::stealRecheck }, { "museumGold", &Rules::museumGold }, { "driftShare", &Rules::driftShare }, { "guardWarmSec", &Rules::guardWarmSec } };
+            { "candCap", &Rules::candCap }, { "followU", &Rules::followU }, { "carryCap", &Rules::carryCap }, { "idleTicks", &Rules::idleTicks }, { "gate", &Rules::gateOld1117 }, { "corpseBar", &Rules::corpseBar }, { "dibsNear", &Rules::dibsNearEnough }, { "gateEvents", &Rules::gateEventsOnly }, { "native1124", &Rules::native1124 }, { "gateIdle", &Rules::gateIdleLift }, { "passMaxGapSec", &Rules::passMaxGapSec }, { "passSlackU", &Rules::passSlackU }, { "stealRecheck", &Rules::stealRecheck }, { "stealLoot", &Rules::stealLoot }, { "museumGold", &Rules::museumGold }, { "driftShare", &Rules::driftShare }, { "guardWarmSec", &Rules::guardWarmSec } };
         for (const F& f : k) if (name == f.n) { r.*(f.m) = v; return true; }
         return false;
     }
@@ -413,7 +414,8 @@ namespace Sim::Loot {
 
         // ── what a category would take from a source now (the peek, LootTake.cpp HasLoot), and the take (LootHere) ──
         [[nodiscard]] MFO::Iaus::LootInv InvOf(const FState& f) const { MFO::Iaus::LootInv v = Logi::LootInvOf(f.inv, f.who); v.capacity = R.carryCap; v.lockpicks = f.inv.Count(Kind::Lockpick); v.sneaks = f.thief;
-            v.buffRoles.sneaks = f.thief; v.buffWeightCap = MFO::Iaus::BuffWeightCap(v.capacity, Tune().t.worth); return v; }   // review N1 / N7: the roles and the cap follow the two fields set here
+            v.buffRoles.sneaks = f.thief; v.buffWeightCap = MFO::Iaus::BuffWeightCap(v.capacity, Tune().t.worth);
+            MFO::Iaus::BuffHeldFinish(v, *T); return v; }   // review N1 / N7: the roles and the cap follow the two fields set here; the ranked keep re-keyed with them (a sneak class ranks invisibility)
         [[nodiscard]] bool Fits(const FState& f, const ItemDef& d, int n) const { return d.kind == Kind::Gold || d.kind == Kind::Lockpick || f.inv.Weight() + d.weight * float(n) <= R.carryCap; }   // LootTake.cpp FitsCarryWeight: the whole stack. Coin and picks are not weighed
         // The stacks category c would move from these items, best first: (index, count). weigh: apply the carry check (peek and take both weigh the planned stack: N4, WeighPeek below).
         std::vector<std::pair<int, int>> Picks(const FState& f, const std::vector<Stack>& items, Cat c, bool weigh) const {
@@ -462,9 +464,16 @@ namespace Sim::Loot {
             if (f.thief) out.push_back(Cat::Steal);
             return out;
         }
-        // LootNeed.cpp IausNeedStealWants: an owned loose potion, lockpick or soul gem whose need clears stealNeedMin after the risk term.
+        // LootNeed.cpp IausNeedStealWants + LootScan.cpp's Steal case (STEAL FOLLOWS LOOT, marth 11-30): an owned loose item is stolen iff a loot kind looting
+        // takes (Plan's free-loot kinds, the kStealFollowsLoot rows) takes it by its own pick (the category's loose test, unweighed like the scan's). Rules::stealLoot 0 =
+        // the builds before it: an owned loose potion, lockpick or soul gem whose need clears stealNeedMin after the risk term (ScoreStealNeed).
         [[nodiscard]] bool StealWants(const FState& f, const Src& s) const {
-            using namespace MFO::Iaus; if (!f.thief || s.kind != SrcKind::Loose || !s.owned || s.items.empty() || s.items[0].count <= 0) return false; const ItemDef& d = Items()[Z(s.items[0].item)]; const LootInv inv = InvOf(f); LootVerdict need;
+            using namespace MFO::Iaus; if (!f.thief || s.kind != SrcKind::Loose || !s.owned || s.items.empty() || s.items[0].count <= 0) return false;
+            if (R.stealLoot > 0.0f) {
+                for (const Cat c : Plan(f, 1)) { const auto i = static_cast<std::size_t>(c); if (i >= kLootKinds || !kStealFollowsLoot[i]) continue; if (!Picks(f, s.items, c, false).empty()) return true; }
+                return false;
+            }
+            const ItemDef& d = Items()[Z(s.items[0].item)]; const LootInv inv = InvOf(f); LootVerdict need;
             if (Logi::IsAlch(d.kind)) need = ScoreConsumable(Logi::ConsOf(d), s.items[0].count, inv, *T); else if (d.kind == Kind::Lockpick) need = ScoreLootKind(LootKind::Lockpicks, inv, *T); else if (d.kind == Kind::SoulGem) need = ScoreLootKind(LootKind::SoulGems, inv, *T); else return false;
             return ScoreStealNeed(need, static_cast<float>(d.value), *T).take;
         }
