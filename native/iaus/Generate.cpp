@@ -522,6 +522,11 @@ namespace MFO::Iaus {
                 casts = true;
                 if (e.school >= 0 && static_cast<std::size_t>(e.school) < kSchools) school[static_cast<std::size_t>(e.school)] = true;
             }
+            // THE BUFF STOCK (marth 2026-11-30: "Depends on number in stock. A high volume loosens to a cap."; WorthTable "BUFF STOCK"): from
+            // buffStockFrom potions on, his stock lends every buff kind a need of its own, capped (ConsumableWorth.h BuffStockNeed). It only RAISES a
+            // kind's need; under buffStockFrom it is 0 and nothing changes (today's emergency rule). Invisibility has no need (n/a) and is not touched.
+            const float stockNeed = BuffStockNeed(BuffStockOf(k), x.t.worth);
+            const auto buffNeed = [stockNeed](float a_need) { return stockNeed > 0.0f && a_need >= 0.0f ? (std::max)(a_need, stockNeed) : a_need; };
             for (std::size_t i = 0; i < kBuffKinds; ++i) {
                 const PotionBuff& p = k.buff[i];
                 if (p.count <= 0 || p.form == 0) continue;   // P2: no stock, no candidate
@@ -562,7 +567,7 @@ namespace MFO::Iaus {
                     }
                     if (!useful) continue;
                     if (IsFortify(kind)) {
-                        SetWorth(x, c, ItemNeed(x, p.kindMask | (1u << i), p.restoreMask), p.value, p.count, p.restoreMask != 0);
+                        SetWorth(x, c, buffNeed(ItemNeed(x, p.kindMask | (1u << i), p.restoreMask)), p.value, p.count, p.restoreMask != 0);
                         if (c.f.consumableWorth < x.t.worth.floor) continue;
                     }
                     if (IsRegen(kind)) c.f.buffRegenPct = pct;
@@ -573,7 +578,7 @@ namespace MFO::Iaus {
                 } else {
                     continue;   // water breathing and the cures: catalogued only
                 }
-                if (c.f.consumableWorth < 0.0f) SetWorth(x, c, ItemNeed(x, p.kindMask | (1u << i), p.restoreMask), p.value, p.count, p.restoreMask != 0);   // resist, regen (fortify set it above); invisibility has no need: n/a
+                if (c.f.consumableWorth < 0.0f) SetWorth(x, c, buffNeed(ItemNeed(x, p.kindMask | (1u << i), p.restoreMask)), p.value, p.count, p.restoreMask != 0);   // resist, regen (fortify set it above); invisibility has no need: n/a
                 x.Push(std::move(c));
             }
         }

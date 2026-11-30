@@ -89,6 +89,15 @@ namespace MFO::Iaus {
         return a_k == BuffKind::RegenHealth || a_k == BuffKind::RegenStamina || a_k == BuffKind::RegenMagicka;
     }
 
+    // A kind a fight can drink for (Generate.cpp BuffPotions offers it): every resist, fortify and regen kind, and invisibility. Not water breathing
+    // or the cures (catalogued only). The buff STOCK (Snapshot.h Kit::buffPotions, BuffStockOf) counts the potions that hold at least one such kind.
+    [[nodiscard]] inline bool IsFightBuff(BuffKind a_k) { return IsResist(a_k) || IsFortify(a_k) || IsRegen(a_k) || a_k == BuffKind::Invisibility; }
+    [[nodiscard]] inline std::uint32_t FightBuffMask() {
+        std::uint32_t m = 0;
+        for (std::size_t i = 0; i < kBuffKinds; ++i) if (IsFightBuff(static_cast<BuffKind>(i))) m |= 1u << i;
+        return m;
+    }
+
     // The BASE skill number 6..23 of a skill actor value as a potion's effect names it: the base value itself, the PowerModifier value (135..152, base + 129,
     // what vanilla fortify-skill potions use) or the *Modifier value (96..113, base + 90). -1 = not a skill. The patcher (Catalog.cs) and KindOf write the same rule.
     [[nodiscard]] inline int BaseSkillAv(int a_av) {

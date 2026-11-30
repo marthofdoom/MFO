@@ -1078,7 +1078,7 @@ static int RealMain(int argc, char** argv) {
         for (std::size_t f = 0; f < kFamilies; ++f) std::printf("FAMILY %zu %s %g\n", f, std::string(Name(static_cast<Family>(f))).c_str(), static_cast<double>(t0.actionWeight[f]));
         return 0; }
     ActiveTuning() = &Tune().t; ProfileHook() = &ApplyWeights; PackageHook() = &ApplyPackage;
-    if (utilGiven && g_utilMode == UtilMode::V1) { if (!kitsGiven) g_kitsAny = false; if (!protGiven) g_protectorFights = false; }   // --utility v1 = today's J: main's kits, Drink and natural fights too
+    if (utilGiven && g_utilMode == UtilMode::V1) { if (!kitsGiven) g_kitsAny = false; if (!protGiven) g_protectorFights = false; Tune().t.worth.buffStockNeed = 0.0f; }   // --utility v1 = today's J: main's kits, Drink and natural fights too, and IAUS without the buff-stock rule (iaus/ConsumableWorth.h BuffStockNeed; a --set worth.buffStockNeed below still names it)
     if (!sets.empty() && !ParseSets(sets.c_str())) return 2;
     if (g_utilMode == UtilMode::Team && !UtilityOrderOk(g_util)) { std::fprintf(stderr, "REFUSED: a --set util.* table out of marth's order (Oracle.h UtilityOrderOk: winFlat > playerHp + selfUp + allyUp + partyHp + res, deadCap > 0, deadCap < winFlat, deadCap <= removed, selfUp > allyUp, all >= 0)\n"); return 2; }
     if (!KitDrawsOk(g_kitDraws)) { std::fprintf(stderr, "REFUSED: a --set kit.* table out of range (Setup.h KitDrawsOk: 0 <= share <= 1, 1 <= countLo <= countHi, 0 <= resists <= 5)\n"); return 2; }

@@ -180,6 +180,7 @@ namespace MFO::Iaus::SpellBook {
                 b.form = a_alc->GetFormID(); b.magnitude = c.foodRestoreMag[f]; b.value = c.value;
                 b.kindMask = kindMask; b.restoreMask = restoreMask; b.name = name;
             }
+            if (!c.food && (kindMask & FightBuffMask())) a_kit.buffPotions += a_count;   // THE BUFF STOCK (Snapshot.h Kit::buffPotions): each potion once
             std::array<bool, kBuffKinds> seen{};
             for (const auto& fx : c.fx) {
                 const auto i = static_cast<std::size_t>(fx.kind);
@@ -515,6 +516,7 @@ namespace MFO::Iaus::SpellBook {
                 if (k.buff[i].count > 0)
                     buffs += std::format("{}{}={}{}", buffs.empty() ? " | buff-potions " : " ", BuffName(static_cast<BuffKind>(i)), k.buff[i].count,
                                          k.buff[i].active ? "(live)" : "");
+            if (!buffs.empty()) buffs += std::format(" stock={}", BuffStockOf(k));   // the buff stock (Kit::buffPotions): each potion once
             return std::format("spells offense={} control={} heal={} buff={} summon={} ward={} not-candidates={} | "
                                "scrolls={} staves={}{} | potions H{} S{} M{} | carries melee={} silver={} bow={} "
                                "crossbow={} arrows={} bolts={}{}",

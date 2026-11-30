@@ -73,6 +73,8 @@ namespace Sim {
         { "worth.wealthFrac", &MFO::Iaus::WorthTable::wealthFrac }, { "worth.wealthFloor", &MFO::Iaus::WorthTable::wealthFloor }, { "worth.costWeight", &MFO::Iaus::WorthTable::costWeight },
         { "worth.scarcityRate", &MFO::Iaus::WorthTable::scarcityRate }, { "worth.restoreCostScale", &MFO::Iaus::WorthTable::restoreCostScale }, { "worth.restoreUseWeight", &MFO::Iaus::WorthTable::restoreUseWeight },
         { "worth.floor", &MFO::Iaus::WorthTable::floor }, { "worth.foodMinGain", &MFO::Iaus::WorthTable::foodMinGain },
+        // the buff-stock rule (marth 11-30, ConsumableWorth.h BuffStockNeed); --utility v1 sets buffStockNeed 0 (the rule off) unless --set names it (sim.cpp)
+        { "worth.buffStockFrom", &MFO::Iaus::WorthTable::buffStockFrom }, { "worth.buffStockFull", &MFO::Iaus::WorthTable::buffStockFull }, { "worth.buffStockNeed", &MFO::Iaus::WorthTable::buffStockNeed },
     };
     struct LootKnobF { const char* name; float MFO::Iaus::LootTuning::* m; };
     struct LootKnobI { const char* name; int MFO::Iaus::LootTuning::* m; };

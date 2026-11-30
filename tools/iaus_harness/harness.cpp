@@ -3434,6 +3434,59 @@ static void BuffPotions() {
               SkillGroupOf(15) == SkillGroup::Stealth && SkillGroupOf(10) == SkillGroup::Other && SkillSchoolOf(20) == kDestruction &&
               SkillSchoolOf(19) == kConjuration && SkillSchoolOf(8) == -1, "skill groups and schools");
     }
+    {
+        // THE BUFF STOCK (feat/buff-stock, marth 2026-11-30: "Depends on number in stock. A high volume loosens to a cap."). WorthTable "BUFF STOCK" rows,
+        // ConsumableWorth.h BuffStockNeed, Snapshot.h BuffStockOf. The values are labelled placeholders; what is pinned is the SHAPE.
+        const WorthTable& w = t.worth;
+        const int from = static_cast<int>(std::ceil(w.buffStockFrom)), full = static_cast<int>(std::ceil(w.buffStockFull));
+        bool under = true, mono = true; float prev = 0.0f;
+        for (int n = 0; n < from; ++n) under = under && BuffStockNeed(n, w) == 0.0f;
+        for (int n = from; n <= full + 5; ++n) { const float v = BuffStockNeed(n, w); mono = mono && v >= prev && v > 0.0f && v <= w.buffStockNeed; prev = v; }
+        std::printf("   buff stock: from %d, full %d, cap %.2f; lent need at from %.3f, at full %.3f\n", from, full, w.buffStockNeed, BuffStockNeed(from, w), BuffStockNeed(full, w));
+        Check(under, "buff stock: under buffStockFrom the stock lends no need (today's rule)");
+        Check(mono && BuffStockNeed(full, w) == w.buffStockNeed && BuffStockNeed(full + 50, w) == w.buffStockNeed, "buff stock: from buffStockFrom on it grows with the stock and holds at the cap from buffStockFull on");
+        WorthTable off = w; off.buffStockNeed = 0.0f;
+        Check(BuffStockNeed(full + 50, off) == 0.0f, "buff stock: buffStockNeed 0 turns the rule off at every stock");
+        WorthTable flip = w; flip.buffStockFull = 1.0f;
+        Check(BuffStockNeed(from, flip) == w.buffStockNeed && BuffStockNeed(from - 1, flip) == 0.0f, "buff stock: full at or under from = the cap at once (no division by zero)");
+        std::string why;
+        Check(!SetWorthKnob(off, "buffStockFrom", 0.0f, &why) && why.find(">= 1") != std::string::npos && !SetWorthKnob(off, "buffStockNeed", 1.5f) && SetWorthKnob(off, "buffStockFull", 30.0f) &&
+              off.buffStockFull == 30.0f, "buff stock: the rows are potions.txt knobs (worth.buffStock*) with their ranges");
+        Kit k; k.buffPotions = -3;
+        Check(BuffStockOf(k) == 0 && (k.buffPotions = 12, BuffStockOf(k) == 12), "buff stock: BuffStockOf reads Kit::buffPotions, never below 0");
+        Check(IsFightBuff(BuffKind::ResistFire) && IsFightBuff(BuffKind::Invisibility) && IsFightBuff(BuffKind::RegenMagicka) && !IsFightBuff(BuffKind::WaterBreathing) &&
+              !IsFightBuff(BuffKind::CurePoison) && !IsFightBuff(BuffKind::CureDisease), "buff stock: counts the kinds a fight drinks for, not water breathing or the cures");
+
+        // In the generator: a fortify against a mudcrab (pressure far too low today) is NOT offered at a low stock and IS at a high one.
+        Snapshot s = BuffFight(BuffKind::FortifyHealth);
+        s.foes[0].level = 3;
+        const Generated g0 = Generate(s, ClassGate{}, t);
+        s.book.kit.buffPotions = from - 1;
+        const Generated gLow = Generate(s, ClassGate{}, t);
+        bool same = g0.actions.size() == gLow.actions.size();
+        for (std::size_t i = 0; same && i < g0.actions.size(); ++i)
+            same = g0.actions[i].family == gLow.actions[i].family && g0.actions[i].f.consumableWorth == gLow.actions[i].f.consumableWorth;
+        Check(same && BuffScore(s, BuffKind::FortifyHealth) < 0.0f, "buff stock: one under buffStockFrom generates exactly what stock 0 does (no fortify against a mudcrab)");
+        s.book.kit.buffPotions = full;
+        const float hi = BuffScore(s, BuffKind::FortifyHealth);
+        std::printf("   fortify health vs a mudcrab at a full stock (%d): %.3f (act floor %.2f)\n", full, hi, t.actFloor);
+        Check(hi > t.actFloor, "buff stock: at a full stock the same fortify IS offered and scores above the act floor (the stock lends it a need)");
+        Tuning tOff = t; tOff.worth.buffStockNeed = 0.0f;
+        const Generated gOff = Generate(s, ClassGate{}, tOff);
+        bool offNone = true;
+        for (const auto& c : gOff.actions) offNone = offNone && !(c.family == Family::DrinkBuff && c.f.buffKind == static_cast<std::uint8_t>(BuffKind::FortifyHealth));
+        Check(offNone, "buff stock: ...and with the rule off (buffStockNeed 0) it is not, whatever the stock");
+        // It only RAISES a need: in a hard fight (need over the lent one) the stock changes nothing.
+        Snapshot h = BuffFight(BuffKind::ResistFire);
+        h.foes[0].level = 30; h.foes.push_back(h.foes[0]); h.foes.back().id = 0x3B601;
+        const Generated hLow = Generate(h, ClassGate{}, t);
+        h.book.kit.buffPotions = full + 10;
+        const Generated hHigh = Generate(h, ClassGate{}, t);
+        float wLow = -9.0f, wHigh = -9.0f;
+        for (const auto& c : hLow.actions) if (c.family == Family::DrinkBuff) wLow = c.f.consumableWorth;
+        for (const auto& c : hHigh.actions) if (c.family == Family::DrinkBuff) wHigh = c.f.consumableWorth;
+        Check(wLow >= w.buffStockNeed && wLow == wHigh, "buff stock: a kind the fight already needs more than the stock lends is worth the same at any stock (it only raises)");
+    }
 }
 
 // ── feat/consumables (ClickUp 1dfcuabd2t0 / 1dfcuabd334): food and drink as candidates, and the worth-the-gold gate. The values are labelled placeholders

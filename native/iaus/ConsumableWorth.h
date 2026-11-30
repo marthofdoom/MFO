@@ -61,6 +61,17 @@ namespace MFO::Iaus {
         // FOOD: a restore food is offered only while he carries no restore POTION of that resource, and only if it restores at least this share
         // of the resource's maximum (an apple is not a heal).
         float foodMinGain = 0.05f;
+        // BUFF STOCK (marth 2026-11-30: "Depends on number in stock. A high volume loosens to a cap."): his TOTAL buff-potion stock (BuffStockOf, Snapshot.h, the
+        // ONE reader) decides how freely he drinks a buff potion. Under buffStockFrom potions nothing changes: a buff is drunk only when the fight NEEDS it (its
+        // pressure, above), today's emergency rule. From buffStockFrom on, the stock LENDS a buff kind a need of its own (BuffStockNeed below), so a well-stocked
+        // follower also drinks when it would only help. It grows with the stock and is CAPPED: buffStockNeed at buffStockFull potions and above. It only ever
+        // RAISES a kind's need (never lowers it), and every other gate stays (the kind must be useful to him, a resist must answer an incoming element, the worth
+        // floor, the kind not already live, the hard cooldown). PLACEHOLDERS, NOT SEARCHED YET (the follow-up tune searches buffStockNeed / buffStockFull;
+        // buffStockFrom is the split the tune's potion gate bins by, tools/iaus_sim/tune_driver.py BUFF_STOCK reads it from here, so it is not searched).
+        // The tune bounds the OUTCOME too: a value whose high-stock fights spend more than BUFF_STOCK high_cap (8 %) of his action time drinking buffs is refused.
+        float buffStockFrom = 10.0f;   // potions in stock from which the stock loosens (>= 1)
+        float buffStockFull = 20.0f;   // potions in stock at which the loosening reaches its cap (>= 1; at or under buffStockFrom = the cap at once)
+        float buffStockNeed = 0.5f;    // THE CAP: the most need the stock lends a buff kind (0..1; 0 = the rule off, today's behaviour at every stock)
     };
 
     // The by-name edit surface of the table above (MFO_Tuning/potions.txt: `worth.<name>=<v>`; iaus/TuningFile.cpp). ONE list, next to the table: add a
@@ -78,11 +89,13 @@ namespace MFO::Iaus {
             { "costWeight", &WorthTable::costWeight, 0.0f, false, kInf }, { "scarcityRate", &WorthTable::scarcityRate, 0.0f, false, kInf },
             { "restoreCostScale", &WorthTable::restoreCostScale, 0.0f, false, kInf }, { "restoreUseWeight", &WorthTable::restoreUseWeight, 0.0f, false, kInf },
             { "floor", &WorthTable::floor, 0.0f, false, 1.0f }, { "foodMinGain", &WorthTable::foodMinGain, 0.0f, false, 1.0f },
+            { "buffStockFrom", &WorthTable::buffStockFrom, 1.0f, false, kInf }, { "buffStockFull", &WorthTable::buffStockFull, 1.0f, false, kInf },
+            { "buffStockNeed", &WorthTable::buffStockNeed, 0.0f, false, 1.0f },
         };
         if (!std::isfinite(a_v)) { if (a_why) *a_why = "not a finite number"; return false; }
         for (const Knob& k : kKnobs) if (a_name == k.name) {
             if (a_v < k.lo || (k.loOpen && a_v <= k.lo) || a_v > k.hi) {
-                if (a_why) *a_why = std::string("out of range: must be ") + (k.loOpen ? "> 0" : ">= 0") + (k.hi < kInf ? " and <= 1" : "");
+                if (a_why) *a_why = std::string("out of range: must be ") + (k.loOpen ? "> " : ">= ") + (k.lo == 1.0f ? "1" : "0") + (k.hi < kInf ? " and <= 1" : "");   // every lo is 0 or 1
                 return false;
             }
             a_t.*(k.m) = a_v; return true;
@@ -127,6 +140,18 @@ namespace MFO::Iaus {
         const float ref = std::max(a_gold * a_t.wealthFrac, a_t.wealthFloor);
         const float scarcity = 1.0f / (1.0f + std::max(0.0f, a_t.scarcityRate) * static_cast<float>(std::max(a_count, 1) - 1));
         return WorthUnit(a_value / ref * a_t.costWeight * scarcity * (a_restore ? WorthUnit(a_t.restoreCostScale) : 1.0f));
+    }
+
+    // THE BUFF-STOCK RULE (WorthTable "BUFF STOCK"): the need a stock of a_stock buff potions lends a buff kind. 0 under buffStockFrom (today's rule),
+    // then buffStockNeed x (a_stock - from + 1) / (full - from + 1), capped at buffStockNeed from buffStockFull on. Generate.cpp BuffPotions lifts each
+    // buff kind's need to at least this (never lowers it). A count is whole, so a fractional from / full acts as the next whole number.
+    [[nodiscard]] inline float BuffStockNeed(int a_stock, const WorthTable& a_t) {
+        const float cap = WorthUnit(a_t.buffStockNeed);
+        if (!(cap > 0.0f) || !std::isfinite(a_t.buffStockFrom) || !std::isfinite(a_t.buffStockFull)) return 0.0f;
+        const float from = std::ceil(std::max(1.0f, a_t.buffStockFrom)), full = std::max(from, std::ceil(a_t.buffStockFull));
+        const float stock = static_cast<float>(a_stock);
+        if (stock < from) return 0.0f;
+        return cap * std::min(1.0f, (stock - from + 1.0f) / (full - from + 1.0f));
     }
 
     [[nodiscard]] inline float Worth(float a_need, float a_costShare) {

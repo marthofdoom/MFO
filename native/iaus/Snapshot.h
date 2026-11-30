@@ -142,6 +142,11 @@ struct SpellEntry {
         std::int32_t potionsStamina = 0;
         std::int32_t potionsMagicka = 0;
         BuffStock    buff;           // every other beneficial potion effect he carries, by kind (iaus/PotionBuff.h; counts, best potion, live)
+        // THE BUFF STOCK (marth 2026-11-30: "Depends on number in stock"): how many POTIONS he carries that hold at least one kind a fight drinks for
+        // (PotionBuff.h IsFightBuff), each potion ONCE however many such kinds it holds (Kit::buff counts a mixed potion once per kind). Not food. Filled in
+        // the game by SpellBook.cpp NoteConsumable (main thread, Measure), in the sim by Setup.h FillConsumables (and lowered by its drink). Read ONLY
+        // through BuffStockOf below (WorthTable "BUFF STOCK", ConsumableWorth.h BuffStockNeed).
+        std::int32_t buffPotions = 0;
         // feat/consumables (marth 2026-11-13: potions AND food / drink, every effect, worth its gold). Per restore family (0 health, 1 stamina,
         // 2 magicka): the gold value of the strongest restore POTION he carries (what DrinkBest drinks in a fight), and the best restore FOOD
         // or drink (an ALCH with the food flag; PotionBuff reused: form, count, best magnitude, value, masks, name). gold < 0 = unknown.
@@ -163,6 +168,9 @@ struct SpellEntry {
         // (Docs/research/2026-11/iaus-i6.md "Precision reach").
         float precisionWeaponLength = 0.0f;
     };
+
+    // THE ONE READER of his buff stock (Kit::buffPotions): every consumer (Generate.cpp BuffPotions, the sim's start-stock bins) calls this.
+    [[nodiscard]] inline std::int32_t BuffStockOf(const Kit& a_kit) { return a_kit.buffPotions > 0 ? a_kit.buffPotions : 0; }
 
     // WHAT HIS PERKS DO, read "like potions" by EFFECT (batch 3 part C, marth 11-12: "Perks are just one more thing that needs a weight"; the
     // follow-up ClickUp 1dfcuabd2pk extends it to spell choice and armor / weapon pick). A small GENERAL reader keyed by entry point and effect,

@@ -441,7 +441,7 @@ namespace Sim {
             Kit& kit = c.book.kit; int bk = -1; for (std::size_t i = 0; i < kit.buff.size(); ++i) if (kit.buff[i].form != 0 && kit.buff[i].form == k.form) bk = static_cast<int>(i);
             if (bk < 0 || kit.buff[static_cast<std::size_t>(bk)].count <= 0) return Fired::Invalid;
             if (bodyHeld) return Fired::Declined;
-            PotionBuff& p = kit.buff[static_cast<std::size_t>(bk)]; --p.count; c.consumedGold += p.value; ++c.buffUses[static_cast<std::size_t>(bk)];
+            PotionBuff& p = kit.buff[static_cast<std::size_t>(bk)]; --p.count; if (kit.buffPotions > 0) --kit.buffPotions; c.consumedGold += p.value; ++c.buffUses[static_cast<std::size_t>(bk)];
             take(Act::Drink, TM::drink, TM::drinkAt); x.actSpell = 10 + bk; return Fired::Yes; }
         case Family::DrinkHealth: case Family::DrinkStamina: case Family::DrinkMagicka:
             if (k.form != 0) {   // --consumables: a restore FOOD of that family (Generate.cpp Drinks: offered only with no restore potion of it)
