@@ -51,6 +51,13 @@ namespace MFO::EngineOps {
     // (Actuation::CannotActReason) and still hold one, else it is said and nothing is drunk. a_road names the caller in the log.
     void Drink(RE::Actor* a_actor, RE::AlchemyItem* a_potion, const char* a_road);
 
+#ifdef MFO_DEV_SELFTEST
+    // DEV BUILDS ONLY (the self-test's sized magicka lend, selftest/Fixtures.cpp): ActorValueOwner::RestoreActorValue(a_modifier, a_av,
+    // a_delta), which ADDS a_delta to that modifier (the call the fixtures already make with kDamage). TRUE = it ran in place (the caller
+    // may read the result now); posted otherwise (re-resolved, said when the actor is gone), FALSE.
+    bool ModActorValueModifier(RE::Actor* a_actor, RE::ACTOR_VALUE_MODIFIER a_modifier, RE::ActorValue a_av, float a_delta, const char* a_road);
+#endif
+
     // How many a_object a_ref holds, read from the LIVE inventory. MAIN THREAD (it names itself: MainThread::NoteLiveRead).
     std::int32_t LiveCountOnMain(RE::TESObjectREFR* a_ref, RE::TESBoundObject* a_object);
 

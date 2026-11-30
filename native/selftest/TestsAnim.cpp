@@ -25,6 +25,7 @@
 
 #include <spdlog/sinks/base_sink.h>
 
+#include <cmath>
 #include <deque>
 #include <unordered_set>
 
@@ -44,6 +45,13 @@ namespace MFO::SelfTest {
             float animWait     = 30.0f;   // own controller -> claim + effect
             int   blastLaps    = 30;
             float summonWait   = 150.0f;  // wait for a standing summon of his to end, then run anyway
+            float pairCooldown = 12.0f;   // carrier_pairs: each pair row's own cooldown, so the two rows take turns
+            float pairWait     = 60.0f;   // carrier_pairs: combat seconds for both spells to cast
+            float ritualWatch  = 60.0f;   // ritual_dual: combat seconds measured
+            float ritualMinFight = 10.0f; // ritual_dual: a fight shorter than this is a RETRY, longer an INFO of what it saw
+            float lendMarginPct = 0.10f;  // ritual_dual: the lend covers cost x dual mult x (1 + this) ...
+            float lendMarginMin = 30.0f;  // ... and at least this much over it
+            float lendMax      = 9000.0f; // ritual_dual: a lend above this is refused (the ledger keeps x10 in 100000)
         };
         constexpr Tuning kT{};
         // Skyrim.esm local ids, read in the master 2026-11-24.
@@ -208,6 +216,11 @@ namespace MFO::SelfTest {
             std::vector<RE::FormID> areaBlasts;                  // M4: Self hostile-area blasts IAUS offers (Drop::Keep), smallest guard first
             std::map<RE::FormID, std::pair<float, float>> radii; // areaBlasts: { guard units, foe units } from the record (the book's own numbers are read later)
             const char* unservedWhy = nullptr;                   // a blast shape the claim road cannot serve (BlastClaimUnservedWhy), when no one is
+            // anim.carrier_pairs: two Self buffs of ONE start shape (delivery, casting type, equip slot, ward effect: the fields the start animation is
+            // modelled on, double-proxy-plan 2.3) whose engine caster types differ; pairs with the Script row first. pairShape = the shape's text.
+            std::vector<std::pair<RE::FormID, RE::FormID>> pairs;
+            std::vector<std::string>                       pairShape;
+            std::vector<RE::FormID>                        rituals;   // anim.ritual_dual: both-hands spells the claim road serves (buff, summon, offense)
         };
         Pools g_pools;   // WORKER-ONLY
         float Cost(RE::SpellItem* sp, RE::Actor* a) { return sp->CalculateMagickaCost(a); }
@@ -248,6 +261,61 @@ namespace MFO::SelfTest {
             g_pools.areaBlasts.push_back(sp->GetFormID());
             g_pools.radii[sp->GetFormID()] = { std::max(Iaus::Prune::AreaUnits(widestFeet), foe), foe };
         }
+        // ── shape readers for anim.carrier_pairs / anim.ritual_dual (form data only, never a name) ──
+        // The caster type a claim runs for the spell: its predicted engine row; a rowless spell is served the Script row by Harbinger's seat 0
+        // (ServeRowless), so NoRow counts as Script.
+        Actuation::EngineRow CasterRow(const Actuation::SpellArchetype& a_a) {
+            return a_a.row == Actuation::EngineRow::NoRow ? Actuation::EngineRow::Script : a_a.row;
+        }
+        bool WardEffect(RE::SpellItem* sp) {
+            for (auto* e : sp->effects)
+                if (e && e->baseEffect && e->baseEffect->data.primaryAV == RE::ActorValue::kWardPower) return true;
+            return false;
+        }
+        std::string StartShape(RE::SpellItem* sp) {
+            auto* slot = static_cast<RE::BGSEquipType*>(sp)->equipSlot;   // the member, not the vfunc
+            return std::format("delivery {} casting {} slot {:08X} ward {}", static_cast<int>(sp->GetDelivery()), static_cast<int>(sp->GetCastingType()),
+                               slot ? slot->GetFormID() : 0u, WardEffect(sp) ? "yes" : "no");
+        }
+        using PairGroups = std::map<std::string, std::map<Actuation::EngineRow, std::vector<std::pair<float, RE::FormID>>>>;
+        void PairCandidate(RE::SpellItem* sp, PairGroups& a_groups) {
+            if (sp->GetDelivery() != RE::MagicSystem::Delivery::kSelf || CasterConsent::ClassifySpell(sp) != CasterConsent::SpellKind::Buff) return;
+            if (Actuation::CastRoadUnsupported(sp) || Actuation::IsSummonSpell(sp) || Duration(sp) < 2.0f) return;
+            const auto a = Actuation::ClassifyArchetype(sp);
+            if (a.anyHostile || a.twoHanded || a.spawnHazard || a.rowApprox || a.row == Actuation::EngineRow::Unknown) return;
+            if (a.shape == Actuation::SpellShape::Reanimate || a.shape == Actuation::SpellShape::BoundWeapon || a.shape == Actuation::SpellShape::SelfHazard) return;
+            a_groups[StartShape(sp)][CasterRow(a)].emplace_back(Duration(sp), sp->GetFormID());
+        }
+        void PairsFrom(PairGroups& a_groups) {
+            std::vector<std::tuple<int, std::string, RE::FormID, RE::FormID>> out;
+            for (auto& [key, rows] : a_groups) {
+                if (rows.size() < 2) continue;
+                for (auto& [row, ids] : rows) std::sort(ids.begin(), ids.end());   // the shortest buff of each row first
+                const auto script = rows.find(Actuation::EngineRow::Script);
+                auto       first  = script != rows.end() ? script : rows.begin();
+                auto       second = rows.begin();
+                if (second == first) ++second;
+                out.emplace_back(script != rows.end() ? 0 : 1, std::format("{}: {} vs {}", key, Actuation::EngineRowName(first->first),
+                                                                         Actuation::EngineRowName(second->first)),
+                                 first->second.front().second, second->second.front().second);
+            }
+            std::sort(out.begin(), out.end());
+            for (const auto& [rank, text, a, b] : out) {
+                g_pools.pairs.emplace_back(a, b);
+                g_pools.pairShape.push_back(text);
+            }
+        }
+        void RitualCandidate(RE::SpellItem* sp, std::vector<std::pair<int, RE::FormID>>& a_out) {
+            const auto a = Actuation::ClassifyArchetype(sp);
+            if (!a.twoHanded || a.spawnHazard || a.shape == Actuation::SpellShape::Reanimate || a.shape == Actuation::SpellShape::SelfHazard) return;
+            if (sp->GetDelivery() == RE::MagicSystem::Delivery::kSelf && a.anyHostile) return;   // a self area blast: the party guard's (anim.self_blast)
+            if (Actuation::CastRoadUnsupported(sp)) return;
+            const bool summon = Actuation::IsSummonSpell(sp);
+            if (summon && Actuation::SummonClaimUnservedWhy(sp, a)) return;
+            const auto kind = CasterConsent::ClassifySpell(sp);
+            a_out.emplace_back(summon ? 1 : kind == CasterConsent::SpellKind::Buff ? 0 : kind == CasterConsent::SpellKind::Offense ? 2 : 3, sp->GetFormID());
+        }
+
         const Pools& Scan() {
             if (g_pools.done) return g_pools;
             g_pools.done = true;
@@ -259,6 +327,8 @@ namespace MFO::SelfTest {
             const auto bit = [](Actuation::EngineRow r) { return 1u << static_cast<std::uint32_t>(r); };
             const std::uint32_t wantRows = bit(Actuation::EngineRow::Script) | bit(Actuation::EngineRow::Restore);
             std::vector<std::pair<float, RE::FormID>> fire;
+            PairGroups                                groups;
+            std::vector<std::pair<int, RE::FormID>>   rits;
             for (const RE::FormID id : taught) {
                 auto* sp = RE::TESForm::LookupByID<RE::SpellItem>(id);
                 if (!sp || sp->data.spellType != RE::MagicSystem::SpellType::kSpell || sp->effects.empty() || !Vocab::IsCastableSpell(sp)) continue;
@@ -267,6 +337,8 @@ namespace MFO::SelfTest {
                 if (drop == Iaus::Prune::Drop::SelfBlast) g_pools.blasts.push_back(id);
                 BlastShape(sp, drop);
                 if (SummonOk(sp)) g_pools.summons.push_back(id);
+                PairCandidate(sp, groups);
+                RitualCandidate(sp, rits);
                 if (sp->GetDelivery() != RE::MagicSystem::Delivery::kSelf || sp->GetCastingType() == RE::MagicSystem::CastingType::kConcentration) continue;
                 if (CasterConsent::ClassifySpell(sp) != CasterConsent::SpellKind::Buff || Actuation::CastRoadUnsupported(sp)) continue;
                 const auto a = Actuation::ClassifyArchetype(sp);
@@ -278,15 +350,20 @@ namespace MFO::SelfTest {
             }
             std::sort(fire.begin(), fire.end());
             for (const auto& f : fire) g_pools.fireOnce.push_back(f.second);
+            PairsFrom(groups);
+            std::sort(rits.begin(), rits.end());
+            for (const auto& r : rits) g_pools.rituals.push_back(r.second);
             std::sort(g_pools.summons.begin(), g_pools.summons.end());
             std::sort(g_pools.blasts.begin(), g_pools.blasts.end());
             std::sort(g_pools.areaBlasts.begin(), g_pools.areaBlasts.end(), [](RE::FormID a, RE::FormID b) {
                 const auto ra = g_pools.radii[a].first, rb = g_pools.radii[b].first;
                 return ra != rb ? ra < rb : a < b;
             });
-            spdlog::info("[anim] spell scan: {} taught spell(s): {} location summon(s), {} fire-once buff(s), {} self hazard(s) kept out, {} self area blast(s) offered{}", taught.size(),
+            spdlog::info("[anim] spell scan: {} taught spell(s): {} location summon(s), {} fire-once buff(s), {} self hazard(s) kept out, {} self area blast(s) offered{}, "
+                         "{} carrier pair(s) (one start shape, two caster types), {} both-hands ritual(s)", taught.size(),
                          g_pools.summons.size(), g_pools.fireOnce.size(), g_pools.blasts.size(), g_pools.areaBlasts.size(),
-                         g_pools.areaBlasts.empty() && g_pools.unservedWhy ? std::format(" (none served: {})", g_pools.unservedWhy) : std::string{});
+                         g_pools.areaBlasts.empty() && g_pools.unservedWhy ? std::format(" (none served: {})", g_pools.unservedWhy) : std::string{},
+                         g_pools.pairs.size(), g_pools.rituals.size());
             return g_pools;
         }
         // The first affordable one (the lent magicka ability adds 50), else 0.
@@ -766,6 +843,232 @@ namespace MFO::SelfTest {
             return End(Step::Pass(g.leg1Note + "; " + g.leg2Note + "; leg 3 not judged: the party never stood clear again; " + c.s->note));
         }
 
+        // ── anim.carrier_pairs ──────────────────────────────────────────────────────────────────
+        // For Harbinger's [Probe] bCarrierProbe P2 (double-proxy-plan 2.3 / 8: "two spells of one shape on different caster types"): a pair picked at
+        // runtime by the shape readers (Scan().pairs, never by name), both lent, each on its own Always cast-self row with a cooldown so the rows take
+        // turns, a spawned fight. PASS = both cast through their own claims with no UNANIMATED line; the start-tag comparison itself is the Harbinger
+        // log's ([carrier P2] start ... caster type ... start tag ...), named in the line.
+        // set[0] = { A, B }; n[2] claims of A at start (Lend), n[4] claims of B at start, n[5] combat seconds; s.note starts as the pair's shape.
+        int FiresOf(Ctx& c, RE::FormID a_spell) {
+            std::lock_guard lk(g_fireMx);
+            int n = 0;
+            for (const auto& f : g_fires) if (f.caster == c.id && f.ms >= c.s->n[1] && f.spell == a_spell) ++n;
+            return n;
+        }
+        std::string NameOf(RE::FormID a_id) {
+            auto* sp = RE::TESForm::LookupByID<RE::SpellItem>(a_id);
+            return sp && sp->GetName() && *sp->GetName() ? sp->GetName() : "?";
+        }
+        std::string UnanimatedOf(Ctx& c, RE::FormID a_spell) {
+            const auto v = Lines(Since(c), "[cast] ", Hex(c.id) + ": UNANIMATED", "'" + NameOf(a_spell) + "'");
+            return v.empty() ? std::string{} : v.back().substr(0, 260);
+        }
+        const char* PairsPre(Ctx& c) {
+            if (const char* r = Ready(c)) return r;
+            auto& s = *c.s;
+            s.set[0].clear();
+            s.note.clear();
+            const auto& sc = Scan();
+            if (sc.pairs.empty()) { s.note = "no two self buffs a tome teaches share one start shape on different caster types in this load order"; return nullptr; }
+            for (std::size_t i = 0; i < sc.pairs.size(); ++i) {
+                auto* a = RE::TESForm::LookupByID<RE::SpellItem>(sc.pairs[i].first);
+                auto* b = RE::TESForm::LookupByID<RE::SpellItem>(sc.pairs[i].second);
+                if (!a || !b || EffectUp(c.follower, a) || EffectUp(c.follower, b)) continue;
+                if (std::max(Cost(a, c.follower), Cost(b, c.follower)) > MaxPool(c.follower) + 45.0f) continue;   // the lent ability adds 50
+                s.set[0] = { sc.pairs[i].first, sc.pairs[i].second };
+                s.note   = sc.pairShape[i];
+                return nullptr;
+            }
+            s.note = std::format("{} pair(s) of one start shape, none he could pay for (or one of them is already on him)", sc.pairs.size());
+            return nullptr;
+        }
+        void PairsFix(Ctx& c, FixtureRequest& r) {
+            auto& s = *c.s;
+            if (s.set[0].size() < 2 || NoLog() || NoHarbinger()) return;
+            const RE::FormID a = s.set[0][0], b = s.set[0][1];
+            Lend(c, r, 1.0f);   // A, the baselines n[0..3], the refill
+            s.n[4] = Actuation::DevBuffClaimCount(b);
+            r.spells.push_back(b);
+            auto* sa = RE::TESForm::LookupByID<RE::SpellItem>(a);
+            auto* sb = RE::TESForm::LookupByID<RE::SpellItem>(b);
+            const auto ab = VanillaForm(kAbMagicka);
+            if (sa && sb && ab && Cost(sa, c.follower) + Cost(sb, c.follower) > MaxPool(c.follower) &&
+                std::find(r.spells.begin(), r.spells.end(), ab) == r.spells.end())
+                r.spells.push_back(ab);
+            Foe(r);
+            for (const RE::FormID id : { a, b }) {
+                TempRow t = CastRow(id);
+                t.cooldownTenths = static_cast<std::uint16_t>(kT.pairCooldown * 10.0f);
+                r.rows.push_back(t);
+            }
+            r.rows.push_back(AttackRow());
+        }
+        Step PairsStep(Ctx& c) {
+            auto& s = *c.s;
+            if (const char* why = NoLog()) return Step::Skip(why);
+            if (const char* why = NoHarbinger()) return Step::Skip(why);
+            if (s.set[0].size() < 2) return Step::Skip(s.note.empty() ? "no carrier pair to lend" : s.note);
+            if (!s.b[0]) {
+                Begin(c);
+                s.n[5] = 0;   // combat seconds
+                s.n[6] = 0;   // elapsed when both had cast
+                s.note = "pair " + s.note;
+                return Step::Continue();
+            }
+            const RE::FormID a = s.set[0][0], b = s.set[0][1];
+            const auto       ca = Actuation::DevBuffClaimCount(a) - static_cast<std::uint32_t>(s.n[2]);
+            const auto       cb = Actuation::DevBuffClaimCount(b) - static_cast<std::uint32_t>(s.n[4]);
+            const int        fa = FiresOf(c, a), fb = FiresOf(c, b);
+            auto*            sa = RE::TESForm::LookupByID<RE::SpellItem>(a);
+            auto*            sb = RE::TESForm::LookupByID<RE::SpellItem>(b);
+            const auto       row = [](RE::SpellItem* sp) { return sp ? Actuation::EngineRowName(CasterRow(Actuation::ClassifyArchetype(sp))) : "?"; };
+            const std::string shape = s.note.substr(0, s.note.find(" | "));
+            s.note = std::format("{} | A '{}' ({:08X}, caster {}): claims {}, cast {}; B '{}' ({:08X}, caster {}): claims {}, cast {}; pool {:.0f}; compare the two "
+                                 "[carrier P2] start lines (Harbinger log, [Probe] bCarrierProbe=1)",
+                                 shape, NameOf(a), a, row(sa), ca, fa, NameOf(b), b, row(sb), cb, fb, Pool(c.follower));
+            for (const RE::FormID id : { a, b })
+                if (const auto bad = UnanimatedOf(c, id); !bad.empty()) return End(Step::Fail("cast UNANIMATED: " + bad + "; " + s.note));
+            if (c.inCombat) s.n[5] += 0.5;
+            if (fa > 0 && fb > 0) {
+                if (s.n[6] == 0) s.n[6] = c.elapsed;
+                if (c.elapsed - static_cast<float>(s.n[6]) < kT.settle) return Step::Continue();
+                if (ca == 0 || cb == 0)
+                    return End(Step::Info("both cast, but not both through MFO's claim (the vanilla AI cast one): the caster type is not the claim's; " + s.note));
+                return End(Step::Pass("both spells of the shape cast through their own claims, animated, no UNANIMATED line; " + s.note));
+            }
+            if (!c.inCombat) return Step::Retry("the fight ended before both were cast; " + s.note);
+            if (s.n[5] >= kT.pairWait)
+                return End(Step::Fail(std::format("not both cast in {:.0f} s of combat; {} | last [buff]: {}", kT.pairWait, s.note,
+                                                  Last(Lines(Since(c), "[buff] " + Hex(c.id), Hex(fa == 0 ? a : b))))));
+            return Step::Continue();
+        }
+
+        // ── anim.ritual_dual ────────────────────────────────────────────────────────────────────
+        // For Harbinger's P3 (the AI's dual road under a claim): a both-hands ritual a tome teaches (Scan().rituals: picked by the shape readers, the
+        // claim road serving it, a self area blast left to anim.self_blast), lent with a MAGICKA LEND sized from his own cost of it x the dual cost
+        // multiplier (GMST fMagicDualCastingCostMult) + a margin, a TEMPORARY modifier (FixtureRequest::magickaLend: EngineOps on the main thread, in
+        // the ledger, taken back at the end and swept on load). The spell's cost is never changed: the item the probe measures stays the engine's.
+        // INFO, never PASS / FAIL: "dual road entered k times in N s" = rising edges of his LEFT caster's dual bit (the dual start runs the left caster),
+        // sampled every 0.5 s, with how often both hands held it, the casts and the claims. The AI's dual chance is random (0.33 x its cast chance).
+        // Per run state (WORKER-ONLY), keyed by the follower; cleared by ClearAnimState and at Begin.
+        struct RitualRun {
+            float combatSecs = 0, lastElapsed = 0, lend = 0, need = 0, mult = 0;
+            int   dualEntries = 0, bothEntries = 0, samples = 0;
+            bool  lastDual = false, lastBoth = false;
+        };
+        std::unordered_map<RE::FormID, RitualRun> g_ritual;   // WORKER-ONLY
+        float DualCostMult() {
+            auto* gsc = RE::GameSettingCollection::GetSingleton();
+            auto* set = gsc ? gsc->GetSetting("fMagicDualCastingCostMult") : nullptr;
+            return set ? set->GetFloat() : 0.0f;
+        }
+        const char* RitualPre(Ctx& c) {
+            if (const char* r = Ready(c)) return r;
+            auto& s = *c.s;
+            s.set[0].clear();
+            s.note.clear();
+            const auto& sc = Scan();
+            for (const auto id : sc.rituals) {
+                auto* sp = RE::TESForm::LookupByID<RE::SpellItem>(id);
+                if (!sp || EffectUp(c.follower, sp) || (Actuation::IsSummonSpell(sp) && AnySummon(c.follower))) continue;
+                s.set[0] = { id };
+                return nullptr;
+            }
+            s.note = sc.rituals.empty() ? "no both-hands spell a tome teaches that the claim road serves in this load order"
+                                        : "every both-hands spell is already on him (or his summon slot is taken)";
+            return nullptr;
+        }
+        void RitualFix(Ctx& c, FixtureRequest& r) {
+            auto& s = *c.s;
+            auto* sp = SpellForm(c);
+            if (!sp || NoLog() || NoHarbinger()) return;
+            auto& g = g_ritual[c.id];
+            g = {};
+            g.mult = DualCostMult();
+            if (!(g.mult > 0.0f)) {
+                s.set[0].clear();
+                s.note = "the GMST fMagicDualCastingCostMult does not read, so the lend cannot be sized";
+                return;
+            }
+            const float dual = Cost(sp, c.follower) * g.mult;
+            g.need = dual + std::max(kT.lendMarginMin, dual * kT.lendMarginPct);
+            g.lend = std::max(0.0f, std::ceil(g.need - MaxPool(c.follower)));
+            if (g.lend > kT.lendMax) {
+                s.set[0].clear();
+                s.note = std::format("'{}' costs him {:.0f} dual ({:.0f} x {:.2f}); a lend of {:.0f} is over the {:.0f} cap", sp->GetName() ? sp->GetName() : "?", dual,
+                                     Cost(sp, c.follower), g.mult, g.lend, kT.lendMax);
+                return;
+            }
+            s.n[0] = static_cast<double>(Seq());   // the baselines, as Lend() takes them
+            s.n[1] = NowMs();
+            s.n[2] = Actuation::DevBuffClaimCount(Spell(c));
+            s.n[3] = Actuation::DevBuffFiredEndCount(Spell(c));
+            r.spells.push_back(Spell(c));
+            r.fillMagicka = true;
+            r.magickaLend = g.lend;
+            Foe(r);
+            if (CasterConsent::ClassifySpell(sp) == CasterConsent::SpellKind::Offense && !Actuation::IsSummonSpell(sp))
+                r.rows.push_back({ Table::Combat, Vocab::kCondFoeAny, Vocab::kActCastTarget, 0.0f, Spell(c), 0 });
+            else
+                r.rows.push_back(CastRow(Spell(c)));
+            r.rows.push_back(AttackRow());
+        }
+        bool OursOn(Ctx& c, RE::MagicItem* a_m) {
+            if (!a_m) return false;
+            const auto id = a_m->GetFormID();
+            return id == Spell(c) || std::find(c.s->set[1].begin(), c.s->set[1].end(), id) != c.s->set[1].end();
+        }
+        std::string RitualReport(Ctx& c, const RitualRun& g) {
+            auto* sp = SpellForm(c);
+            const auto a = sp ? Actuation::ClassifyArchetype(sp) : Actuation::SpellArchetype{};
+            const auto un = Unanimated(c);
+            return std::format("dual road entered {} time(s) in {:.0f} s of combat (his LEFT caster's dual bit rising, sampled every 0.5 s, {} samples); both hands "
+                               "held it {} time(s); {}: claims {}, cast {}; caster row {}, slot {}; magicka lend +{:.0f} (his cost {:.0f} x dual {:.2f} + margin = {:.0f}), "
+                               "pool {:.0f}; UNANIMATED {}; see Harbinger's [carrier P3] lines ([Probe] bCarrierProbe=1)",
+                               g.dualEntries, g.combatSecs, g.samples, g.bothEntries, QuotedName(c), Claims(c), Fires(c),
+                               Actuation::EngineRowName(CasterRow(a)), sp ? StartShape(sp) : std::string("?"), g.lend, sp ? Cost(sp, c.follower) : 0.0f, g.mult,
+                               g.need, Pool(c.follower), un.empty() ? std::string("none") : un);
+        }
+        Step RitualStep(Ctx& c) {
+            auto& s = *c.s;
+            if (const char* why = NoLog()) return Step::Skip(why);
+            if (const char* why = NoHarbinger()) return Step::Skip(why);
+            if (!Spell(c)) return Step::Skip(s.note.empty() ? "no both-hands ritual to lend" : s.note);
+            if (!s.b[0]) {
+                Begin(c);
+                g_ritual[c.id].lastElapsed = c.elapsed;
+                return Step::Continue();
+            }
+            auto& g = g_ritual[c.id];
+            NoteProxy(c);
+            const float dt = std::max(0.0f, c.elapsed - g.lastElapsed);
+            g.lastElapsed  = c.elapsed;
+            if (c.inCombat) g.combatSecs += dt;
+            // WORKER read of his two hand casters (a flag and a pointer compare, no call).
+            auto* l = c.follower->GetActorRuntimeData().magicCasters[RE::Actor::SlotTypes::kLeftHand];
+            auto* rt = c.follower->GetActorRuntimeData().magicCasters[RE::Actor::SlotTypes::kRightHand];
+            const bool dual = l && l->flags.any(RE::ActorMagicCaster::Flags::kDualCasting);
+            const bool both = l && rt && OursOn(c, l->currentSpell) && OursOn(c, rt->currentSpell);
+            ++g.samples;
+            if (dual && !g.lastDual) ++g.dualEntries;
+            if (both && !g.lastBoth) ++g.bothEntries;
+            g.lastDual = dual;
+            g.lastBoth = both;
+            s.note = RitualReport(c, g);
+            if (g.combatSecs >= kT.ritualWatch) return End(Step::Info(s.note));
+            if (!c.inCombat) {
+                if (g.combatSecs >= kT.ritualMinFight) return End(Step::Info("the fight ended first; " + s.note));
+                return Step::Retry("the fight ended before " + std::format("{:.0f}", kT.ritualMinFight) + " s of combat; " + s.note);
+            }
+            return Step::Continue();
+        }
+        Step RitualTimeout(Ctx& c) {
+            if (!c.s->b[0]) return Step::Retry("never began");
+            const auto it = g_ritual.find(c.id);
+            if (it == g_ritual.end() || it->second.combatSecs < kT.ritualMinFight) return Step::Retry("too little combat in the window; " + c.s->note);
+            return End(Step::Info("the window ended; " + c.s->note));
+        }
+
         // ── anim.session ────────────────────────────────────────────────────────────────────────
         const char* SessionPre(Ctx&) { return OnlyBlockedLeft("anim.session") ? nullptr : "the other tests finished (or blocked) first"; }
         Step SessionStep(Ctx&) {
@@ -795,6 +1098,7 @@ namespace MFO::SelfTest {
 
     void ClearAnimState() {
         g_summonWait.clear();
+        g_ritual.clear();
         g_selfBlast.clear();
         g_selfBlastWait.clear();
         g_pools = {};
@@ -810,6 +1114,8 @@ namespace MFO::SelfTest {
         Register({ "anim.party_gap_conc", ref, "(any follower) the same with Lesser Ward (concentration) against a spell-casting foe", 80.0f, GapConcPre, GapConcFix, GapStep, AnyTimeout, true });
         Register({ "anim.blocked_blast", ref, "(any follower) a lent self hazard spell (the arm M4 keeps out), Sentient AI on", 70.0f, BlastPre, BlastFix, BlastStep, BlastTimeout, true });
         Register({ "anim.self_blast", ref, "(any follower, outside an inhabited place) a lent self hostile area blast, a foe inside its radius, the party outside its pad, then inside it", 240.0f, SelfBlastPre, SelfBlastFix, SelfBlastStep, SelfBlastTimeout, true });
+        Register({ "anim.carrier_pairs", ref, "(any follower) two lent self buffs of one start shape (delivery, casting, equip slot, ward) on different engine caster types, picked at runtime (feeds Harbinger's [carrier P2])", 150.0f, PairsPre, PairsFix, PairsStep, AnyTimeout, true });
+        Register({ "anim.ritual_dual", ref, "(any follower) a lent both-hands ritual with a magicka lend sized for a dual cast; INFO: how often the AI's dual road is entered (feeds Harbinger's [carrier P3])", 150.0f, RitualPre, RitualFix, RitualStep, RitualTimeout, true });
         Register({ "anim.summon_gambit", ref, "(any follower) the summon through a gambit row (after the first creature is gone)", 120.0f, SummonPre, SummonFixGambit, SummonGambit, AnyTimeout, true });
     }
     void RegisterAnimSession() {

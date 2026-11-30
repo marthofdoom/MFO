@@ -178,6 +178,31 @@ namespace MFO::EngineOps {
             });
     }
 
+#ifdef MFO_DEV_SELFTEST
+    bool ModActorValueModifier(RE::Actor* a_actor, RE::ACTOR_VALUE_MODIFIER a_modifier, RE::ActorValue a_av, float a_delta, const char* a_road) {
+        if (!a_actor || a_delta == 0.0f) return false;
+        const auto now = [](RE::Actor* a_a, RE::ACTOR_VALUE_MODIFIER a_m, RE::ActorValue a_v, float a_d) {
+            auto* avo = a_a->AsActorValueOwner();
+            if (!avo) return false;
+            MainThread::NoteEngineWrite("EngineOps::ModActorValueModifier");
+            avo->RestoreActorValue(a_m, a_v, a_d);
+            return true;
+        };
+        if (MainThread::EngineWritesAllowed()) {
+            g_inPlace.fetch_add(1, std::memory_order_relaxed);
+            return now(a_actor, a_modifier, a_av, a_delta);
+        }
+        g_posted.fetch_add(1, std::memory_order_relaxed);
+        const RE::FormID aid = a_actor->GetFormID();
+        MainThread::Post([=] {
+            auto* actor = RE::TESForm::LookupByID<RE::Actor>(aid);
+            if (!actor) { Skipped(aid, 0, a_road, "the actor no longer resolves"); return; }
+            now(actor, a_modifier, a_av, a_delta);
+        });
+        return false;
+    }
+#endif
+
     void Drink(RE::Actor* a_actor, RE::AlchemyItem* a_potion, const char* a_road) {
         if (!a_actor || !a_potion) return;
         const auto now = [](RE::Actor* a_a, RE::AlchemyItem* a_p) {

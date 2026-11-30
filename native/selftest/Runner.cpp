@@ -428,6 +428,8 @@ namespace MFO::SelfTest {
         // 11-25 (self blasts M4): anim.blocked_blast now judges the HAZARD arm only (the area arm is offered), so its old result is stale.
         constexpr const char*      kRetestMarker3 = "_retest.1125m4";
         constexpr std::string_view kRetestIds3[]  = { "anim.blocked_blast" };
+        constexpr const char*      kRetestMarker4 = "_retest.1130cp";
+        constexpr std::string_view kRetestIds4[]  = { "anim.carrier_pairs", "anim.ritual_dual" };
         // A strict.* test closed as SKIP because Harbinger did not serve strict orders runs again on a load where it does. (Asked before g_mx: a leaf.)
         void ApplyCodeRetest() {
             const bool strictAbi = APMFBridge::DevAbi() >= 48;
@@ -459,6 +461,16 @@ namespace MFO::SelfTest {
             g_results[kRetestMarker3] = { true, 0, "anim.blocked_blast was cleared once: since M4 it judges the self hazard arm only", true };
             spdlog::info("[selftest] code retest {}: cleared {} stale result(s) of {} listed test(s); they run again on this load", kRetestMarker3, cleared,
                          std::size(kRetestIds3));
+        }
+
+        void ApplyCodeRetest4() {
+            std::lock_guard lk(g_mx);
+            if (g_results.contains(kRetestMarker4)) return;
+            std::size_t cleared = 0;
+            for (const auto id : kRetestIds4) cleared += g_results.erase(std::string(id));
+            g_results[kRetestMarker4] = { true, 0, "anim.carrier_pairs and anim.ritual_dual (the carrier probes' drivers, 11-30) were cleared once", true };
+            spdlog::info("[selftest] code retest {}: cleared {} stale result(s) of {} listed test(s); they run again on this load", kRetestMarker4, cleared,
+                         std::size(kRetestIds4));
         }
 
         // One end for every way a run stops. a_complete = PASS / FAIL / INFO (persisted); else RETRY / ABORT.
@@ -593,7 +605,8 @@ namespace MFO::SelfTest {
                                  req.cls.snapshot ? "yes" : "no", req.spawn.on ? "yes" : "no",
                                  req.spawn.hurtPct > 0 ? std::format(" (follower hurt {:.0f}%)", req.spawn.hurtPct) : std::string{}, req.probes);
                     r.req = req;
-                    if (req.items.empty() && req.spells.empty() && !req.fillMagicka && !req.spawn.on && req.spawn.hurtPct <= 0.0f) {
+                    if (req.items.empty() && req.spells.empty() && !req.fillMagicka && req.magickaLend <= 0.0f && !req.spawn.on &&
+                        req.spawn.hurtPct <= 0.0f) {
                         r.fixturesReady = true;
                         SetupApply(a_id, a_st, r.token, r.req, r.setup);
                         r.setupApplied = true;
@@ -793,6 +806,7 @@ namespace MFO::SelfTest {
             ApplyCodeRetest();
             ApplyCodeRetest2();
             ApplyCodeRetest3();
+            ApplyCodeRetest4();
             LogPending("after load", true);
         }
         if (postOrphans) {

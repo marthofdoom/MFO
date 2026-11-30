@@ -90,6 +90,9 @@ namespace MFO::SelfTest {
         // Put back at the end; a mid-run save writes his own value (SavedIaus).
         int                     iaus = -1;
         bool                    fillMagicka = false;   // his magicka pool is refilled once (main thread)
+        // > 0: his magicka is raised by this much as a TEMPORARY actor-value modifier for the run (EngineOps::ModActorValueModifier,
+        // main thread), recorded in the ledger (kind "lend"), taken back at the end and swept on load. Applied before fillMagicka.
+        float                   magickaLend = 0.0f;
     };
 
     // Everything a test reads. Built by the runner on the WORKER each call (re-found, #2). Pure reads
@@ -190,7 +193,10 @@ namespace MFO::SelfTest {
         bool        info = false;
     };
 
-    enum class FixtureKind : std::uint8_t { Item, Spell, Spawn, Hurt };
+    enum class FixtureKind : std::uint8_t { Item, Spell, Spawn, Hurt, Lend };
+    // A "lend" fixture: `added` = the magicka the lend raised his temporary modifier by, x10; `before` = his temporary magicka modifier
+    // BEFORE the lend, x10, plus this bias (the ledger's `before` must stay >= 0). The take-back never lowers the modifier below that value.
+    inline constexpr std::int32_t kLendBeforeBias = 500000;
     struct Fixture {
         std::uint32_t token = 0;      // the run that added it; 0 = loaded from a save (an orphan)
         std::string   testId;
