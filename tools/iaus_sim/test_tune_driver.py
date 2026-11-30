@@ -1190,26 +1190,76 @@ class CellsText(unittest.TestCase):   # review of f26dac4a: "15 cells" text unde
         self.assertIn("38 under --cells all", T.__doc__)
 
 
-class FollowUp(unittest.TestCase):   # the tune's follow-up round (iaus-sim-v4.md 25)
+class FollowUp(unittest.TestCase):   # the tune's follow-up round (iaus-sim-v4.md 25); review F1-F3 of cd978c55 (fix/tune-followup)
+    # a cached tuple: (J, switches, minutes, allyDn/f, pdead/f, teamWin/f)
+    def setUp(self):
+        self.A0 = T.A
+
+    def tearDown(self):
+        T.A = self.A0
+
     def test_party_gate_refuses_a_rise_beyond_noise_and_floor(self):
-        a = [(50.0, 0, 1, 0.10, 0.02)] * 4 + [(50.0, 0, 1, 0.12, 0.02)] * 4
-        b = [(50.0, 0, 1, 0.20, 0.02)] * 4 + [(50.0, 0, 1, 0.22, 0.02)] * 4
+        a = [(50.0, 0, 1, 0.10, 0.02, 0.5)] * 4 + [(50.0, 0, 1, 0.12, 0.02, 0.5)] * 4
+        b = [(50.0, 0, 1, 0.20, 0.02, 0.5)] * 4 + [(50.0, 0, 1, 0.22, 0.02, 0.5)] * 4
         r = T.party_rows(a, b)
         self.assertTrue(r["allyDn/f"][2])
         self.assertFalse(r["pdead/f"][2])
+        self.assertFalse(r["teamWin/f"][2])
 
     def test_party_gate_passes_noise_and_a_rise_under_the_floor(self):
-        a = [(50.0, 0, 1, 0.10, 0.02)] * 8
-        b = [(50.0, 0, 1, 0.115, 0.025)] * 8   # se 0: beyond noise, but under each floor (0.02, 0.01)
+        a = [(50.0, 0, 1, 0.10, 0.02, 0.5)] * 8
+        b = [(50.0, 0, 1, 0.115, 0.025, 0.5)] * 8   # se 0: beyond noise, but under each floor (0.02, 0.01)
         self.assertFalse(any(x[2] for x in T.party_rows(a, b).values()))
-        c = [(50.0, 0, 1, 0.10 + (0.3 if i % 2 else -0.3), 0.02) for i in range(8)]
+        c = [(50.0, 0, 1, 0.10 + (0.3 if i % 2 else -0.3), 0.02, 0.5) for i in range(8)]
         self.assertFalse(T.party_rows(a, c)["allyDn/f"][2])
 
-    def test_party_gate_needs_party_lines_on_both_sides(self):
-        self.assertEqual(T.party_rows([(50.0, 0, 1)] * 4, [(50.0, 0, 1, 0.2, 0.1)] * 4), {})
+    def test_ally_rise_is_excused_only_when_something_better_came_of_it(self):   # marth 11-30 on F2: "Only when nothing better"
+        a = [(50.0, 0, 1, 0.10, 0.10, 0.50 + 0.01 * (i % 2)) for i in range(8)]
+        up = [(50.0, 0, 1, 0.30, 0.10, 0.60 + 0.01 * (i % 2)) for i in range(8)]       # more ally downs, the team wins more beyond noise
+        self.assertFalse(T.party_rows(a, up)["allyDn/f"][2])
+        fewer = [(50.0, 0, 1, 0.30, 0.05, 0.50 + 0.01 * (i % 2)) for i in range(8)]    # more ally downs, the player dies less beyond noise
+        self.assertFalse(T.party_rows(a, fewer)["allyDn/f"][2])
+        flat = [(50.0, 0, 1, 0.30, 0.10, 0.50 + 0.01 * (i % 2)) for i in range(8)]     # more ally downs, nothing better
+        self.assertTrue(T.party_rows(a, flat)["allyDn/f"][2])
+        noisy = [(50.0, 0, 1, 0.30, 0.10, 0.50 + (0.4 if i % 2 else -0.3)) for i in range(8)]   # a win "rise" inside its noise excuses nothing
+        self.assertTrue(T.party_rows(a, noisy)["allyDn/f"][2])
+        worse = [(50.0, 0, 1, 0.30, 0.10, 0.45 + 0.01 * (i % 2)) for i in range(8)]    # fewer wins: refused
+        self.assertTrue(T.party_rows(a, worse)["allyDn/f"][2])
+
+    def test_a_rise_in_player_deaths_is_always_refused(self):
+        a = [(50.0, 0, 1, 0.10, 0.10, 0.50 + 0.01 * (i % 2)) for i in range(8)]
+        b = [(50.0, 0, 1, 0.10, 0.20, 0.70 + 0.01 * (i % 2)) for i in range(8)]       # the team wins far more, the player dies more: refused
+        r = T.party_rows(a, b)
+        self.assertTrue(r["pdead/f"][2])
+        self.assertFalse(r["allyDn/f"][2])
+
+    def test_party_gate_needs_party_values_on_both_sides(self):
+        T.A = types.SimpleNamespace(followup=False)
+        self.assertEqual(T.party_rows([(50.0, 0, 1)] * 4, [(50.0, 0, 1, 0.2, 0.1, 0.5)] * 4), {})
+        self.assertEqual(T.party_rows([(50.0, 0, 1, 0.2, 0.1)] * 4, [(50.0, 0, 1, 0.2, 0.1, 0.5)] * 4), {})   # no win rate (the merged branch's cache shape)
+
+    def test_missing_party_values_under_followup_are_fatal(self):
+        T.A = types.SimpleNamespace(followup=True)
+        for a, b in (([(50.0, 0, 1)] * 4, [(50.0, 0, 1, 0.2, 0.1, 0.5)] * 4), ([(50.0, 0, 1, 0.2, 0.1)] * 4, [(50.0, 0, 1, 0.2, 0.1)] * 4), ([], [])):
+            with self.assertRaises(SystemExit):
+                T.party_rows(a, b)
+
+    def test_the_party_line_is_read_with_its_win_rate(self):
+        d = tempfile.mkdtemp()
+        T.A = types.SimpleNamespace(no_worker=True, out=d)
+        out = "SEED 3  J=55.10 (scenarios 1, natural 2)\nSWITCH 3 4 1.500\nPARTY 3 0.0500 0.2800 0.6100 96\n"
+        saved = T.subprocess.run
+        try:
+            T.subprocess.run = lambda cmd, **kw: types.SimpleNamespace(returncode=0, stdout=out, stderr="")
+            T.run_chunk("k1", ["sim"], [3])
+        finally:
+            T.subprocess.run = saved
+        self.assertEqual(T.CACHE[("k1", 3)], (55.1, 4.0, 1.5, 0.05, 0.28, 0.61))
+        T.CACHE.pop(("k1", 3))
 
     def test_followup_args(self):
-        a = types.SimpleNamespace(sim_flags="--consumables on", stages=T.DEFAULT_STAGES)
+        d = tempfile.mkdtemp()
+        a = types.SimpleNamespace(sim_flags="--consumables on", stages=T.DEFAULT_STAGES, out=d, builtin_worth=None)
         T.followup_args(a, T.DEFAULT_STAGES)
         self.assertEqual(a.stages, T.FOLLOWUP_STAGES)
         self.assertNotIn("logistics", a.stages.split(","))
@@ -1219,12 +1269,96 @@ class FollowUp(unittest.TestCase):   # the tune's follow-up round (iaus-sim-v4.m
         self.assertEqual(f.count("--consumables"), 1)
         self.assertEqual(f[f.index("--utility") + 1], "team")
         self.assertEqual(f[f.index("--kits") + 1], "any")
-        b = types.SimpleNamespace(sim_flags="--utility v1", stages=T.DEFAULT_STAGES)
+        self.assertEqual(a.builtin_worth, os.path.join(os.path.abspath(d), "potworth-builtin.txt"))   # review F1: the round's own built-in table
+        b = types.SimpleNamespace(sim_flags="--utility v1", stages=T.DEFAULT_STAGES, out=d, builtin_worth=None)
         with self.assertRaises(SystemExit):
             T.followup_args(b, T.DEFAULT_STAGES)
-        c = types.SimpleNamespace(sim_flags="", stages="prep,gap")
+        c = types.SimpleNamespace(sim_flags="", stages="prep,gap", out=d, builtin_worth=None)
         T.followup_args(c, T.DEFAULT_STAGES)
         self.assertEqual(c.stages, "prep,gap")
+        e = types.SimpleNamespace(sim_flags="", stages=T.DEFAULT_STAGES, out=d, builtin_worth="/x/potworth.txt")   # a hand-named table: any units
+        with self.assertRaises(SystemExit):
+            T.followup_args(e, T.DEFAULT_STAGES)
+
+    def test_prep_measures_the_builtin_worth_under_followup(self):   # review F1 of cd978c55 (24.7 item 3)
+        d = tempfile.mkdtemp()
+        tab = os.path.join(d, "potworth-builtin.txt")
+        T.CFG = dict(T.SMOKE)
+        calls = []
+        saved = (T.measure_worth, T.text_run, T.SUMMARY.get("stages"))
+        try:
+            def mw(t, w, seeds, curves=()):
+                calls.append((t, w, seeds))
+                open(t, "w").write("x\n")
+            T.measure_worth = mw
+            T.text_run = lambda key, cmd, world=None, check=None: "T2 mercenary x light\nT2 warrior x heavy\nT2 archer x light\nT2 thief x light\n"
+            T.SUMMARY["stages"] = {}
+            T.A = types.SimpleNamespace(followup=True, worlds=["builtin"], builtin_worth=tab, bin="/bin/true", out=d, world="v3", loot_places="")
+            with self.assertRaises(SystemExit):   # before prep: nothing may be keyed on the missing table, and no run gets PotionWorth.h instead
+                T.world_args("builtin")
+            T.stage_prep()
+            self.assertEqual(calls, [(tab, "builtin", T.CFG["calib_seeds"])])
+            self.assertEqual(T.SUMMARY["stages"]["prep"]["worlds"]["builtin"], tab)
+            self.assertEqual(T.world_args("builtin"), ["--potion-worth", tab])
+            self.assertIn("worth:", T.ident("builtin"))
+            calls.clear()
+            T.A.followup = False
+            T.A.builtin_worth = None
+            T.stage_prep()
+            self.assertEqual(calls, [])   # without --followup: PotionWorth.h, as before
+            self.assertEqual(T.world_args("builtin"), [])
+        finally:
+            T.measure_worth, T.text_run = saved[0], saved[1]
+            T.SUMMARY["stages"] = saved[2] if saved[2] is not None else {}
+
+    def test_the_worth_stamp_keys_on_the_wrapper(self):   # the round's flags live in the wrapper's text, the stamp hashes A.bin (the wrapper)
+        d = tempfile.mkdtemp()
+        w1, w2 = os.path.join(d, "w1.sh"), os.path.join(d, "w2.sh")
+        open(w1, "w").write("#!/bin/sh\nexec sim --utility team\n")
+        open(w2, "w").write("#!/bin/sh\nexec sim --utility v1\n")
+        self.assertNotEqual(T.sha(w1), T.sha(w2))
+
+    # ── the buff-potion gate by stock (marth 11-30 on F3: "Depends on number in stock. A high volume loosens to a cap.") ──
+    def test_stock_reader_splits_by_the_table(self):
+        hf = T.BUFF_STOCK["high_from"]
+        run = {"bstk.%d.act" % (hf - 1): 10.0, "bstk.%d.buff" % (hf - 1): 0.1, "bstk.%d.act" % hf: 10.0, "bstk.%d.buff" % hf: 1.0, "bstk.15.act": 10.0, "bstk.15.buff": 2.0, "a.drink_buff": 5.0}
+        r = T.buff_stock_shares(run)
+        self.assertAlmostEqual(r["buffLo%"], 1.0)
+        self.assertAlmostEqual(r["buffHi%"], 15.0)
+        self.assertEqual(T.buff_stock_shares({"a.drink_buff": 5.0}), {})            # no bins: v1, consumables off, an older binary
+        self.assertNotIn("buffHi%", T.buff_stock_shares({"bstk.1.act": 3.0, "bstk.1.buff": 0.0}))
+        self.assertTrue(set(T.BUFF_STOCK) == {"low_cap", "high_from", "high_cap"} and T.BUFF_STOCK["low_cap"] == T.BUFF_SHARE_CAP)
+
+    def gate(self, start, new):
+        saved = T.play_metrics
+        try:
+            T.play_metrics = lambda cls, curves, sets=None: dict(start if curves == ["a"] else new)
+            return T.card_potion_gate("knight", ["a"], ["b"])
+        finally:
+            T.play_metrics = saved
+
+    def test_low_stock_may_not_rise_high_stock_may_rise_to_the_cap(self):
+        T.A = types.SimpleNamespace(followup=True)
+        base = {"contact%": (80.0, 0.1), "buffLo%": (0.5, 0.01), "buffHi%": (2.0, 0.01)}
+        lo_up = dict(base, **{"buffLo%": (0.9, 0.01)})
+        g = self.gate(base, lo_up)
+        self.assertTrue(any("low stock" in f for f in g["fails"]), g["fails"])           # low stock: emergency only, may not rise
+        hi_up = dict(base, **{"buffHi%": (T.BUFF_STOCK["high_cap"] - 1.0, 0.01)})
+        g = self.gate(base, hi_up)
+        self.assertFalse(any("stock" in f for f in g["fails"]), g["fails"])                # high stock: may rise, under the cap
+        hi_over = dict(base, **{"buffHi%": (T.BUFF_STOCK["high_cap"] + 1.0, 0.01)})
+        g = self.gate(base, hi_over)
+        self.assertTrue(any("high stock" in f for f in g["fails"]), g["fails"])          # ... to the cap
+        self.assertFalse(any(r.get("metric", "").startswith("non-restore potions, %") for r in g["potion"]))   # the split replaces the one row
+
+    def test_no_stock_bins_under_followup_is_fatal_else_the_old_row(self):
+        base = {"contact%": (80.0, 0.1), "a.drink_buff": (0.5, 0.01)}
+        T.A = types.SimpleNamespace(followup=True)
+        with self.assertRaises(RuntimeError):
+            self.gate(base, base)
+        T.A = types.SimpleNamespace(followup=False)
+        g = self.gate(base, dict(base, **{"a.drink_buff": (0.9, 0.01)}))
+        self.assertTrue(any("emergency only" in f and "may not rise" in f for f in g["fails"]), g["fails"])   # today's gate, unchanged
 
 
 if __name__ == "__main__":

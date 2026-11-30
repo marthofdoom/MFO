@@ -40,10 +40,15 @@ namespace {
         Tally s; long fights = 0, wins = 0, losses = 0, playerDeaths = 0, forced = 0, timeouts = 0;
         double durSum = 0, firstKillSum = 0; long firstKillN = 0; double uSum = 0, pMinSum = 0, mpLateSum = 0; long mpLateN = 0, fightsWithDown = 0, foes = 0;
         double minTgtSum = 0; long minTgtN = 0;   // sim v3: the nearest the subject came to his target, per fight
+        // the tune's follow-up round (review F3 of cd978c55, marth 11-30 "Depends on number in stock. A high volume loosens to a cap."): his fights binned by
+        // his buff potions in stock at the start (Tally::buffStock0; the last bin is that many or more): fights, his action seconds, his drink_buff seconds.
+        // Printed (Metrics, bstk.<n>.*) only under --utility team with --consumables on; tune_driver.py play_metrics splits the buff share by BUFF_STOCK.
+        static constexpr int kStockBins = 16; long bsF[kStockBins] = {}; double bsAct[kStockBins] = {}, bsBuff[kStockBins] = {};
         void Add(const Tally& t, bool forcedBracket) {
             ++fights; wins += t.won; losses += t.lost; playerDeaths += t.playerDied; forced += forcedBracket; timeouts += !t.won && !t.lost; durSum += t.dur;
             if (t.firstKill >= 0) { firstKillSum += t.firstKill; ++firstKillN; }
             fightsWithDown += t.downs > 0; foes += t.foesFaced;
+            if (t.buffStock0 >= 0) { const auto b = static_cast<std::size_t>(std::min(t.buffStock0, kStockBins - 1)); ++bsF[b]; for (std::size_t i = 0; i < kFamilies; ++i) bsAct[b] += t.actSec[i]; bsBuff[b] += t.actSec[static_cast<std::size_t>(Family::DrinkBuff)]; }
             pMinSum += t.playerMinHp; if (t.mpAtLate >= 0) { mpLateSum += t.mpAtLate; ++mpLateN; }
 #define S(f) s.f += t.f
             S(ticks); S(idle); S(hold); S(act); S(fired); S(switches); S(badFacts); S(invalid); S(postureSwaps);
@@ -139,6 +144,8 @@ namespace {
           m["miss%"] = s.arrowsShot >= 5 ? 100.0 * double(s.arrowsShot - s.arrowsHit) / double(s.arrowsShot) : -1; m["powShare%"] = s.bodySec[static_cast<std::size_t>(Act::Swing)] + s.bodySec[static_cast<std::size_t>(Act::Power)] > 1.0 ? 100.0 * s.bodySec[static_cast<std::size_t>(Act::Power)] / (s.bodySec[static_cast<std::size_t>(Act::Swing)] + s.bodySec[static_cast<std::size_t>(Act::Power)]) : -1;
           m["goInBad%"] = 100.0 * s.goInBadSec / up; m["summonUp%"] = 100.0 * s.summonSec / up; m["healAt%"] = s.healAtN ? 100.0 * s.healAtSum / double(s.healAtN) : -1; m["healLate%"] = s.healAtN ? 100.0 * double(s.healLateN) / double(s.healAtN) : -1; m["selfHealAt%"] = s.selfHealN ? 100.0 * s.selfHealAtSum / double(s.selfHealN) : -1; m["selfHealLow%"] = s.selfHealN ? 100.0 * double(s.selfHealLowN) / double(s.selfHealN) : -1; m["undeadDmg%"] = pct(s.undeadDmg, s.dmgDone); }
         // sim batch (section 32): the drink record (the full decline curve is the --decline report)
+        if (g_utilMode == UtilMode::Team && g_consumables) for (std::size_t b = 0; b < static_cast<std::size_t>(Agg::kStockBins); ++b) if (a.bsF[b]) {   // review F3: per start-stock bin (Agg)
+            const std::string k = "bstk." + std::to_string(b); m[k + ".f%"] = 100.0 * double(a.bsF[b]) / n; m[k + ".act"] = a.bsAct[b] / n; m[k + ".buff"] = a.bsBuff[b] / n; }
         m["drinkH/f"] = double(s.drinksH) / n; m["drinkAt%"] = s.drinksH ? 100.0 * s.drinkAtSum / double(s.drinksH) : -1; m["potWaste%"] = pct(s.potWaste, s.potHeal); m["dnPot/f"] = double(s.downsWithPotH) / n; m["dnMidDrink/f"] = double(s.downsMidDrink) / n;
         // SIM V3 (iaus-sim-v3.md): what became of the casts his decisions fired, the chase cap, the guard by direction, the weapon hand, the areas.
         // fired% = released / picked. landed% = released at a target he could see / picked. Each cause is a share of the picks.
@@ -663,6 +670,7 @@ namespace {
 
     int Optimise(const Data& D, const std::vector<SimClass>& classes, const std::string& params, std::uint64_t seed, int fights, int threads, int passes) {
         std::vector<std::string> ps; { std::size_t p = 0; while (p <= params.size()) { const auto q = params.find(',', p); ps.push_back(params.substr(p, q == std::string::npos ? std::string::npos : q - p)); if (q == std::string::npos) break; p = q + 1; } }
+        for (const std::string& p : ps) if (p.rfind("util.", 0) == 0 || p.rfind("kit.", 0) == 0) { std::fprintf(stderr, "--opt: util.* and kit.* are world knobs, never searched by the objective they set (U would tune its own scale; iaus-sim-v4.md 25.6, review F9 of cd978c55): '%s'\n", p.c_str()); return 2; }
         for (const std::string& p : ps) if (!SetParam(p, GetParam(p))) { std::fprintf(stderr, "unknown parameter '%s' (see --list-params)\n", p.c_str()); return 2; }
         double sU = 0, nU = 0; double best = ObjectiveMulti(D, classes, seed, fights, threads, &sU, &nU);
         std::printf("OPTIMISE list=%s  %zu parameter(s), %d pass(es), %d fights per scenario\n", D.name.c_str(), ps.size(), passes, fights);
@@ -1072,7 +1080,7 @@ static int RealMain(int argc, char** argv) {
     ActiveTuning() = &Tune().t; ProfileHook() = &ApplyWeights; PackageHook() = &ApplyPackage;
     if (utilGiven && g_utilMode == UtilMode::V1) { if (!kitsGiven) g_kitsAny = false; if (!protGiven) g_protectorFights = false; }   // --utility v1 = today's J: main's kits, Drink and natural fights too
     if (!sets.empty() && !ParseSets(sets.c_str())) return 2;
-    if (g_utilMode == UtilMode::Team && !UtilityOrderOk(g_util)) { std::fprintf(stderr, "REFUSED: a --set util.* table out of marth's order (Oracle.h UtilityOrderOk: winFlat > playerHp + selfUp + allyUp + partyHp + res, deadCap < winFlat, deadCap <= removed, selfUp > allyUp, all >= 0)\n"); return 2; }
+    if (g_utilMode == UtilMode::Team && !UtilityOrderOk(g_util)) { std::fprintf(stderr, "REFUSED: a --set util.* table out of marth's order (Oracle.h UtilityOrderOk: winFlat > playerHp + selfUp + allyUp + partyHp + res, deadCap > 0, deadCap < winFlat, deadCap <= removed, selfUp > allyUp, all >= 0)\n"); return 2; }
     if (!KitDrawsOk(g_kitDraws)) { std::fprintf(stderr, "REFUSED: a --set kit.* table out of range (Setup.h KitDrawsOk: 0 <= share <= 1, 1 <= countLo <= countHi, 0 <= resists <= 5)\n"); return 2; }
     for (const std::string& a : altSets) if (a.find("util.") != std::string::npos || a.find("kit.") != std::string::npos) { std::fprintf(stderr, "--regret-alt: util.* and kit.* are world knobs, not part of an alternative table\n"); return 2; }
     if (!curveSpecs.empty()) { std::string err; if (legacy) err = "--curve needs the real class table (not --classes legacy)"; if (!err.empty() || !ApplyCurveSpecs(curveSpecs, Tune().t, err)) { std::fprintf(stderr, "%s\n", err.c_str()); return 2; }

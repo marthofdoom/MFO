@@ -34,7 +34,16 @@ namespace Sim {
         { UF a = bestLoss; a.allies = 3; UF b = worstWin; b.allies = 3; row("(a) ... with three other followers too", U(b) > U(a)); }
         { UF dead; dead.playerAlive = false; row("(b) a dead player scores under every won fight, every foe removed", U(dead) < U(worstWin));
           UF live = bestLoss; live.foeLeft = 0.5f; live.playerHp = 0.01f; live.partyHp = 0; live.self = 9; live.ally = 9; UF deadHalf = dead; deadHalf.foeLeft = 0.5f;
-          row("(b) ... and under a living player's lost fight that removed as much", U(deadHalf) < U(live)); }
+          row("(b) ... and under a living player's lost fight that removed as much", U(deadHalf) < U(live));
+          // review F4 of cd978c55: under EVERY living outcome. The worst living one: nothing removed, the player at 1 %, every follower down with no
+          // health and no magicka, out of time; the best dead one: every foe removed. At the defaults and at the most a --set table may give the dead
+          // branch (deadCap just under winFlat and at removed) with the least the living one may have (every other term 0 but winFlat).
+          UF worstLive; worstLive.foeLeft = 1; worstLive.playerHp = 0.01f; worstLive.partyHp = 0; worstLive.self = 9; worstLive.ally = 9; worstLive.now = 150;
+          const auto Unomp = [&](const UF& u) { Fight F = make(u); for (Body& x : F.b) if (x.role == Role::Follower) x.c.mp = 0; return Utility(F); };
+          const bool atDefaults = Unomp(dead) < Unomp(worstLive) && Unomp(dead) < 0.0;
+          const UtilityWeights keep = g_util; g_util = UtilityWeights{}; g_util.removed = 39; g_util.deadCap = 39; g_util.winFlat = 40; g_util.winTime = 0; g_util.playerHp = 0; g_util.selfUp = 0.001; g_util.allyUp = 0; g_util.partyHp = 0; g_util.res = 0;
+          const bool tableOk = UtilityOrderOk(g_util), atExtreme = Unomp(dead) < Unomp(worstLive); g_util = keep;
+          row("(b) a dead player scores under EVERY living outcome: every foe removed, dead, under nothing removed, alive at 1 %, everyone down, no magicka (defaults, and the extreme table)", atDefaults && tableOk && atExtreme); }
         { UF own; own.self = 1; UF al; al.ally = 1; row("(c) one own down costs more than one ally down (one ally)", U(own) < U(al));
           own.allies = al.allies = 2; row("(c) ... and with two allies", U(own) < U(al));
           UF none; row("an own down and an ally down each cost something", U(none) > U(own) && U(none) > U(al)); }
@@ -50,7 +59,8 @@ namespace Sim {
           a = {}; a.deadCap = a.removed + 1; a.winFlat = a.deadCap + 1; const bool c2b = !UtilityOrderOk(a);
           a = {}; a.allyUp = a.selfUp; const bool c3 = !UtilityOrderOk(a);
           a = {}; a.partyHp = -1; const bool c4 = !UtilityOrderOk(a);
-          row("a table out of the order is refused: (a) win not over the rest, (b) dead cap at the win or over removed, (c) self not over ally, a negative term", c1 && c2 && c2b && c3 && c4); }
+          a = {}; a.deadCap = 0; const bool c2c = !UtilityOrderOk(a);
+          row("a table out of the order is refused: (a) win not over the rest, (b) dead cap at the win, over removed or 0, (c) self not over ally, a negative term", c1 && c2 && c2b && c2c && c3 && c4); }
         { const bool s = SetParam("util.winFlat", 41.5) && g_util.winFlat == 41.5 && GetParam("util.winFlat") == 41.5 && SetParam("util.allyUp", 3) && g_util.allyUp == 3 && !SetParam("util.nothing", 1); g_util = UtilityWeights{};
           row("every term is a knob by name (--set util.<name>)", s && std::size(kUtilKnobs) == 9); }
         { Fight F = make(worstWin); g_utilMode = UtilMode::V1; const double v1 = Utility(F); g_utilMode = UtilMode::Team; row("--utility v1 is the v1 objective (another number on the same fight)", std::abs(v1 - UtilityV1(F)) < 1e-12 && std::abs(v1 - Utility(F)) > 1e-6); }
