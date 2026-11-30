@@ -5,7 +5,7 @@ usage: run_round.py --out <round dir> [--priority idle|low|normal|high] [--bin <
                     [--unshipped] [--accept-log-mismatch] [--smoke-ok] [--new-args] [--new-bin] [--] <tune_driver.py arguments, without --bin and --out>
 
   example   run_round.py --out /mnt/.../tune-rounds/r3 -- --cells 15 --worlds builtin,LoreRim,Tuxborn,Vanilla
-  STOP      SIGTERM or Ctrl-C to this process (or `systemctl --user stop $(cat <out>/unit)`): the whole round stops, the simulators too.
+  STOP      SIGTERM or Ctrl-C to this process (or `systemctl --user stop $(cat <out>/unit)`, after `priority.py <out> --resume` if the round is paused): the whole round stops, the simulators too.
   RESUME    run THE SAME COMMAND again. Every simulator result the stopped round finished is in <out>/cache.jsonl and is not run again;
             the result is the one an uninterrupted round gives (test_live.py proves it on a small round).
 
@@ -23,7 +23,9 @@ WHAT IT DOES, IN ORDER
   4. The driver and every simulator it starts run inside ONE systemd user scope, `mfo-tune-<out name>-<6 hex of its path>`, whose name is
      written to <out>/unit. Its priority is a LEVEL of priority.py (the one table): chosen by --priority, else the level remembered in
      <out>/priority, else idle. It can be changed while the round runs: `priority.py <out> <level>` (the tune app's drop-down calls the
-     same function). Nothing sets nice, chrt or ionice.
+     same function). Nothing sets nice, chrt or ionice. The same scope carries the CORES the round may use (<out>/cores, "all" when none: top CPUs
+     first, priority.cpu_list) and can be PAUSED (cgroup freezer): `priority.py <out> --cores N|all | --pause | --resume`. A resume applies the
+     remembered cores. A paused round is thawed before it is stopped (systemd refuses to stop a frozen unit).
      NO SYSTEMD USER MANAGER: the round runs at nice 19 in its own process group and says loudly that live change is off (<out>/unit = none).
   5. When the driver ends with 0: gen_class_files.py writes <dest> (default <out>/MFO_Tuning). Its refusals are this command's exit code 2.
   6. <out>/round-status.json: state (running / stopped / failed / done / refused), the unit, the level, times, the driver's exit code.
@@ -203,11 +205,11 @@ def main(argv):
             f.write(unit + "\n")
         P.set_level(out, level)   # remembered; the unit is not up yet, the -p flags below apply it
         full = ["systemd-run", "--user", "--scope", "--quiet", "--collect", "--unit=" + unit, "--description=MFO tune round " + out]
-        for p in P.props(level):
+        for p in P.props(level) + P.cores_props(P.read_cores(out)):   # the remembered cores, like the level (a resume re-applies both)
             full += ["-p", p]
         full += cmd
         child = subprocess.Popen(full)
-        say("round %s: unit %s, priority %s (%s); change it live with: %s %s <%s>" % (out, unit, level, " ".join(P.props(level)), os.path.join(HERE, "priority.py"), out, "|".join(P.ORDER)))
+        say("round %s: unit %s, priority %s (%s); cores %s; change it live with: %s %s <%s> | --cores N|all | --pause | --resume" % (out, unit, level, " ".join(P.props(level)), P.read_cores(out), os.path.join(HERE, "priority.py"), out, "|".join(P.ORDER)))
     else:
         with open(os.path.join(out, "unit"), "w") as f:
             f.write("none\n")
@@ -227,6 +229,11 @@ def main(argv):
         stopped["sig"] = sig
         say("signal %d: stopping the round (every simulator of it)" % sig)
         if use_systemd:
+            try:
+                if P.thaw(unit):   # a PAUSED round refuses `systemctl stop`: thaw it first
+                    say("the round was paused: thawed it to stop it")
+            except (RuntimeError, OSError, subprocess.SubprocessError) as e:
+                say("COULD NOT THAW the paused round (%s): the stop below may be refused; run: systemctl --user thaw %s" % (e, unit))
             subprocess.run(["systemctl", "--user", "stop", unit], capture_output=True)
         else:
             try:

@@ -251,6 +251,110 @@ class Priority(unittest.TestCase):
         self.assertEqual(src.count("os.nice(19)"), 1)                       # the no-systemd fallback only
 
 
+class CoresAndPause(unittest.TestCase):
+    """Cores (AllowedCPUs from the top) and pause (cgroup freezer). The unit is a throwaway scope of this test (a sleep), never a real round's."""
+
+    def test_cpu_list_takes_the_top_cores(self):
+        self.assertEqual(P.cpu_list(8, 16), "8-15")
+        self.assertEqual(P.cpu_list(1, 16), "15")
+        self.assertEqual(P.cpu_list(2, 16), "14-15")
+        self.assertEqual(P.cpu_list(16, 16), "")
+        self.assertEqual(P.cpu_list("all", 16), "")
+        self.assertEqual(P.cores_props("all"), ["AllowedCPUs="])
+
+    def test_parse_cores(self):
+        self.assertEqual(P.parse_cores("all"), "all")
+        self.assertEqual(P.parse_cores("3"), 3)
+        for bad in ("0", "-1", str(P.nproc() + 1), "x", ""):
+            with self.assertRaises(ValueError):
+                P.parse_cores(bad)
+
+    def test_remembered_without_a_running_round(self):
+        d = tempfile.mkdtemp(dir=BASE.name)
+        self.assertEqual(P.get(d)["cores"], "all")
+        st = P.set_cores(d, "1")
+        self.assertEqual((st["cores"], st["applied"], st["paused"]), (1, False, False))
+        self.assertEqual(open(os.path.join(d, "cores")).read().strip(), "1")
+        with self.assertRaises(ValueError):
+            P.set_cores(d, "0")
+        self.assertEqual(P.get(d)["cores"], 1)                              # a refused value changes nothing
+        P.set_cores(d, "all")
+        self.assertEqual(P.get(d)["cores"], "all")
+        for fn in (P.pause, P.resume):
+            with self.assertRaises(RuntimeError):                           # no unit: said plainly, not swallowed
+                fn(d)
+
+    def test_cli(self):
+        d = tempfile.mkdtemp(dir=BASE.name)
+        cli = [sys.executable, os.path.join(HERE, "priority.py"), d]
+        r = subprocess.run(cli + ["--cores", "1"], capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(json.loads(r.stdout)["cores"], 1)
+        self.assertEqual(subprocess.run(cli + ["--cores", "99999"], capture_output=True, text=True).returncode, 2)
+        self.assertEqual(subprocess.run(cli + ["--pause"], capture_output=True, text=True).returncode, 2)      # no unit
+        self.assertEqual(subprocess.run(cli + ["--pause", "--resume"], capture_output=True, text=True).returncode, 2)
+        self.assertEqual(subprocess.run(cli + ["low"], capture_output=True, text=True).returncode, 0)          # the old form still works
+        self.assertEqual(subprocess.run(cli + ["low", "--cores", "2"], capture_output=True, text=True).returncode, 2)
+
+    @unittest.skipUnless(P.have_systemd(), "no systemd user manager")
+    def test_live_cores_pause_and_stop_of_a_paused_unit(self):
+        d = tempfile.mkdtemp(dir=BASE.name)
+        unit = "tunerctl-test-%d-%d.scope" % (os.getpid(), int(time.time()))
+        p = subprocess.Popen(["systemd-run", "--user", "--scope", "--quiet", "--unit=" + unit, "sleep", "600"])
+        try:
+            for _ in range(50):
+                if P.unit_active(unit):
+                    break
+                time.sleep(0.1)
+            open(os.path.join(d, "unit"), "w").write(unit + "\n")
+            n = P.nproc()
+            st = P.set_cores(d, "1")
+            self.assertTrue(st["applied"])
+            self.assertEqual(st["live"]["AllowedCPUs"], str(n - 1))
+            self.assertEqual(st["live"]["EffectiveCPUs"], str(n - 1))
+            st = P.set_cores(d, "all")
+            self.assertEqual(st["live"]["AllowedCPUs"], "")
+            st = P.pause(d)
+            self.assertTrue(st["paused"])
+            self.assertEqual(P.freezer_state(unit), "frozen")
+            r = subprocess.run(["systemctl", "--user", "stop", unit], capture_output=True, text=True, timeout=30)
+            self.assertNotEqual(r.returncode, 0)                            # systemd refuses to stop a frozen unit: that is why thaw() exists
+            self.assertTrue(P.thaw(unit))
+            self.assertFalse(P.thaw(unit))                                  # already running: nothing to do
+            self.assertFalse(P.get(d)["paused"])
+            P.pause(d)
+            self.assertFalse(P.resume(d)["paused"])
+        finally:
+            subprocess.run(["systemctl", "--user", "thaw", unit], capture_output=True)
+            subprocess.run(["systemctl", "--user", "stop", unit], capture_output=True)
+            p.wait(timeout=20)
+
+    def test_watch_shows_paused_never_stalled(self):
+        import watch as W
+        d = tempfile.mkdtemp(dir=BASE.name)
+        open(os.path.join(d, "progress.log"), "w").write("2026-01-01 00:00:00  START\n")
+        os.utime(os.path.join(d, "progress.log"), (1, 1))
+        json.dump({"state": "running"}, open(os.path.join(d, "round-status.json"), "w"))
+        fake = {"level": "idle", "cores": 4, "nproc": 16, "paused": True, "unit": "u.scope", "active": True,
+                "live": {"CPUWeight": "idle", "IOWeight": "1", "FreezerState": "frozen", "EffectiveCPUs": "12-15"}, "can_change": True}
+        real = W.P.get
+        W.P.get = lambda out: fake
+        try:
+            text, _ = W.look(d, 45)
+            self.assertIn("PAUSED", text)
+            self.assertNotIn("STALLED", text)
+            fake["paused"] = False
+            text, _ = W.look(d, 45)
+            self.assertIn("STALLED", text)
+        finally:
+            W.P.get = real
+
+    def test_the_runner_applies_the_remembered_cores_and_thaws_before_stopping(self):
+        src = open(os.path.join(HERE, "run_round.py")).read()
+        self.assertIn("P.cores_props(P.read_cores(out))", src)
+        self.assertLess(src.index("P.thaw(unit)"), src.index('["systemctl", "--user", "stop", unit]'))
+
+
 class Runner(unittest.TestCase):
     def test_split_args(self):
         self.assertEqual(R.split_args(["--out", "x", "--priority", "low", "--", "--cells", "all"]), (["--out", "x", "--priority", "low"], ["--cells", "all"]))
@@ -323,6 +427,29 @@ class Runner(unittest.TestCase):
         st = json.load(open(os.path.join(out, "round-status.json")))
         self.assertEqual(st["state"], "stopped")
         self.assertIn("outside", st["stopped_by"])
+
+    @unittest.skipUnless(P.have_systemd(), "no systemd user manager")
+    def test_a_paused_round_can_be_stopped_and_resumed_with_its_cores(self):
+        out, binary, env, cmd = self.fake_round()
+        open(os.path.join(out, "cores"), "w").write("2\n")
+        p = subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        try:
+            self.assertTrue(self.wait_state(out, "running"))
+            unit = P.unit_of(out)
+            for _ in range(50):
+                if P.unit_active(unit):
+                    break
+                time.sleep(0.1)
+            self.assertEqual(P.get(out)["live"]["AllowedCPUs"], P.cpu_list(2))            # the remembered cores were applied at start
+            self.assertTrue(P.pause(out)["paused"])
+            p.send_signal(signal.SIGTERM)                                                  # stop while paused
+            self.assertEqual(p.wait(timeout=30), 128 + signal.SIGTERM)
+        finally:
+            if p.poll() is None:
+                P.thaw(P.unit_of(out))
+                p.kill()
+        self.assertEqual(json.load(open(os.path.join(out, "round-status.json")))["state"], "stopped")
+        self.assertFalse(P.unit_active(P.unit_of(out)))
 
     def test_the_original_arguments_and_the_binary_are_kept_and_compared(self):
         out, binary, env, cmd = self.fake_round("import sys\nsys.exit(0)\n")
