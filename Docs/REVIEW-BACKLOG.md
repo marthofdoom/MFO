@@ -4306,3 +4306,10 @@ Raised against `4a9e7b2f` (`feat/buff-stock`), reviewer log `_agentlogs/mfo/revi
 
 - **F5, SEV-5 (verbatim):** u_scale ignores --utility-no-resources (U range 135 not 140; diagnostic only, never a gate). Module docstring line 58 still says "d < -0.05 J" unscaled.
   Reasoning (reviewer): diagnostic only, never a gate; the scale differs by 5 points of 140 under a flag the tune does not use by default, and the docstring line is wording. Drain with the next driver round.
+
+### BUFF-STOCK: review 2 on bdad70d2 (Opus, native 40af5d06); N1-N8 fixed on `feat/buff-stock` (fix round 2), N9 here
+
+Raised against `bdad70d2` (`feat/buff-stock`), reviewer log `_agentlogs/mfo/review-buff-stock-2.md`.
+
+- **N9, SEV-5 (verbatim):** count edges: ReadLootInv counts a hostile non-poison drug into LootInv::types (only c.poison is skipped) while NoteConsumable drops every hostile item, so "the same count IAUS reads" is not exact for drugs; Kit::buff[k] best item may be a FOOD while the unlock counts potions only (an unlocked type can make the food the drunk item). Cosmetic.
+  Reasoning: the reviewer graded it cosmetic. Author's note (fix round 2): a drug has no buff fx after `ReadConsumable` (it returns before `ConsumableBuffs` for a hostile item, `logistics/LootNeed.cpp ReadConsumableImpl`), so the first edge counts nothing today; the second only picks which item of an already-unlocked type is drunk. Drain with the next buff-potion round.
