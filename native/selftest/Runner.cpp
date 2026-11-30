@@ -430,6 +430,8 @@ namespace MFO::SelfTest {
         constexpr std::string_view kRetestIds3[]  = { "anim.blocked_blast" };
         constexpr const char*      kRetestMarker4 = "_retest.1130cp";
         constexpr std::string_view kRetestIds4[]  = { "anim.carrier_pairs", "anim.ritual_dual" };
+        constexpr const char*      kRetestMarker5 = "_retest.1201cp";
+        constexpr std::string_view kRetestIds5[]  = { "anim.carrier_pairs", "anim.ritual_dual" };
         // A strict.* test closed as SKIP because Harbinger did not serve strict orders runs again on a load where it does. (Asked before g_mx: a leaf.)
         void ApplyCodeRetest() {
             const bool strictAbi = APMFBridge::DevAbi() >= 48;
@@ -471,6 +473,16 @@ namespace MFO::SelfTest {
             g_results[kRetestMarker4] = { true, 0, "anim.carrier_pairs and anim.ritual_dual (the carrier probes' drivers, 11-30) were cleared once", true };
             spdlog::info("[selftest] code retest {}: cleared {} stale result(s) of {} listed test(s); they run again on this load", kRetestMarker4, cleared,
                          std::size(kRetestIds4));
+        }
+
+        void ApplyCodeRetest5() {
+            std::lock_guard lk(g_mx);
+            if (g_results.contains(kRetestMarker5)) return;
+            std::size_t cleared = 0;
+            for (const auto id : kRetestIds5) cleared += g_results.erase(std::string(id));
+            g_results[kRetestMarker5] = { true, 0, "anim.carrier_pairs and anim.ritual_dual (lend + skill-clean pick + no-item verdict, 12-01) were cleared once", true };
+            spdlog::info("[selftest] code retest {}: cleared {} stale result(s) of {} listed test(s); they run again on this load", kRetestMarker5, cleared,
+                         std::size(kRetestIds5));
         }
 
         // One end for every way a run stops. a_complete = PASS / FAIL / INFO (persisted); else RETRY / ABORT.
@@ -807,6 +819,7 @@ namespace MFO::SelfTest {
             ApplyCodeRetest2();
             ApplyCodeRetest3();
             ApplyCodeRetest4();
+            ApplyCodeRetest5();
             LogPending("after load", true);
         }
         if (postOrphans) {

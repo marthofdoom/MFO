@@ -55,6 +55,9 @@ namespace MFO::SelfTest {
         };
         constexpr Tuning kT{};
         // Skyrim.esm local ids, read in the master 2026-11-24.
+        // The census spells of Harbinger's [Probe] bCasterTypeCensus / P2 (double-proxy-plan 8: "Oakflesh (Armor row), Muffle (served Script), Flames, a ward,
+        // Detect Life"). Skyrim.esm local ids, read in the master 2026-12-01 (tools/esp_inspect.py: Flames 00012FCD, Muffle 0008F3EB, DetectLife 000211EE).
+        constexpr RE::FormID kFlames = 0x00012FCD, kMuffle = 0x0008F3EB, kDetectLife = 0x000211EE;
         constexpr RE::FormID kFlameAtronach = 0x000204C3, kFamiliar = 0x000640B6, kOakflesh = 0x0005AD5C, kCandlelight = 0x00043324,
                              kWardLesser = 0x00013018, kAbMagicka = 0x00105F16;   // AbHighElfMagicka (constant ability)
         // A spell-casting foe for the ward (field 11-24c: a melee mudcrab is no threat, so the engine's own Ward item said NO and no ward ever fired).
@@ -216,10 +219,11 @@ namespace MFO::SelfTest {
             std::vector<RE::FormID> areaBlasts;                  // M4: Self hostile-area blasts IAUS offers (Drop::Keep), smallest guard first
             std::map<RE::FormID, std::pair<float, float>> radii; // areaBlasts: { guard units, foe units } from the record (the book's own numbers are read later)
             const char* unservedWhy = nullptr;                   // a blast shape the claim road cannot serve (BlastClaimUnservedWhy), when no one is
-            // anim.carrier_pairs: two Self buffs of ONE start shape (delivery, casting type, equip slot, ward effect: the fields the start animation is
-            // modelled on, double-proxy-plan 2.3) whose engine caster types differ; pairs with the Script row first. pairShape = the shape's text.
-            std::vector<std::pair<RE::FormID, RE::FormID>> pairs;
-            std::vector<std::string>                       pairShape;
+            // anim.carrier_pairs: Self buffs of ONE start shape (delivery, casting type, equip slot, ward effect: the fields the start animation is
+            // modelled on, double-proxy-plan 2.3) with members on two or more engine caster types; every member of every row is kept (the test picks
+            // the pair at run time, by cost and by what is already on him); groups with a Script row first.
+            struct PairGroup { std::string key; bool script = false; std::map<Actuation::EngineRow, std::vector<std::pair<float, RE::FormID>>> rows; };
+            std::vector<PairGroup>                         pairGroups;
             std::vector<RE::FormID>                        rituals;   // anim.ritual_dual: both-hands spells the claim road serves (buff, summon, offense)
         };
         Pools g_pools;   // WORKER-ONLY
@@ -287,23 +291,12 @@ namespace MFO::SelfTest {
             a_groups[StartShape(sp)][CasterRow(a)].emplace_back(Duration(sp), sp->GetFormID());
         }
         void PairsFrom(PairGroups& a_groups) {
-            std::vector<std::tuple<int, std::string, RE::FormID, RE::FormID>> out;
             for (auto& [key, rows] : a_groups) {
                 if (rows.size() < 2) continue;
                 for (auto& [row, ids] : rows) std::sort(ids.begin(), ids.end());   // the shortest buff of each row first
-                const auto script = rows.find(Actuation::EngineRow::Script);
-                auto       first  = script != rows.end() ? script : rows.begin();
-                auto       second = rows.begin();
-                if (second == first) ++second;
-                out.emplace_back(script != rows.end() ? 0 : 1, std::format("{}: {} vs {}", key, Actuation::EngineRowName(first->first),
-                                                                         Actuation::EngineRowName(second->first)),
-                                 first->second.front().second, second->second.front().second);
+                g_pools.pairGroups.push_back({ key, rows.contains(Actuation::EngineRow::Script), rows });
             }
-            std::sort(out.begin(), out.end());
-            for (const auto& [rank, text, a, b] : out) {
-                g_pools.pairs.emplace_back(a, b);
-                g_pools.pairShape.push_back(text);
-            }
+            std::stable_sort(g_pools.pairGroups.begin(), g_pools.pairGroups.end(), [](const auto& x, const auto& y) { return x.script && !y.script; });
         }
         void RitualCandidate(RE::SpellItem* sp, std::vector<std::pair<int, RE::FormID>>& a_out) {
             const auto a = Actuation::ClassifyArchetype(sp);
@@ -360,10 +353,10 @@ namespace MFO::SelfTest {
                 return ra != rb ? ra < rb : a < b;
             });
             spdlog::info("[anim] spell scan: {} taught spell(s): {} location summon(s), {} fire-once buff(s), {} self hazard(s) kept out, {} self area blast(s) offered{}, "
-                         "{} carrier pair(s) (one start shape, two caster types), {} both-hands ritual(s)", taught.size(),
+                         "{} carrier group(s) (one start shape, two or more caster types), {} both-hands ritual(s)", taught.size(),
                          g_pools.summons.size(), g_pools.fireOnce.size(), g_pools.blasts.size(), g_pools.areaBlasts.size(),
                          g_pools.areaBlasts.empty() && g_pools.unservedWhy ? std::format(" (none served: {})", g_pools.unservedWhy) : std::string{},
-                         g_pools.pairs.size(), g_pools.rituals.size());
+                         g_pools.pairGroups.size(), g_pools.rituals.size());
             return g_pools;
         }
         // The first affordable one (the lent magicka ability adds 50), else 0.
@@ -863,38 +856,109 @@ namespace MFO::SelfTest {
             const auto v = Lines(Since(c), "[cast] ", Hex(c.id) + ": UNANIMATED", "'" + NameOf(a_spell) + "'");
             return v.empty() ? std::string{} : v.back().substr(0, 260);
         }
+        // Per run state (WORKER-ONLY), keyed by the follower; cleared by ClearAnimState.
+        struct PairRun { float lend = 0, need = 0, costA = 0, costB = 0, durA = 0, durB = 0, tactical = 0; };
+        std::unordered_map<RE::FormID, PairRun> g_pairRun;
+        float TacticalDuration() {   // the GMST an item's category is cut at (a Script item lasting at least this lands in list 4)
+            auto* gsc = RE::GameSettingCollection::GetSingleton();
+            auto* set = gsc ? gsc->GetSetting("fCombatMagicTacticalDuration") : nullptr;
+            return set ? set->GetFloat() : 0.0f;
+        }
+        // The magicka a pair needs: both costs + the margin; the lend is what his pool lacks.
+        void PairNeed(RE::Actor* a_f, RE::SpellItem* a, RE::SpellItem* b, float& a_need, float& a_lend) {
+            const float sum = Cost(a, a_f) + Cost(b, a_f);
+            a_need = sum + std::max(kT.lendMarginMin, sum * kT.lendMarginPct);
+            a_lend = std::max(0.0f, std::ceil(a_need - MaxPool(a_f)));
+        }
         const char* PairsPre(Ctx& c) {
             if (const char* r = Ready(c)) return r;
             auto& s = *c.s;
             s.set[0].clear();
             s.note.clear();
             const auto& sc = Scan();
-            if (sc.pairs.empty()) { s.note = "no two self buffs a tome teaches share one start shape on different caster types in this load order"; return nullptr; }
-            for (std::size_t i = 0; i < sc.pairs.size(); ++i) {
-                auto* a = RE::TESForm::LookupByID<RE::SpellItem>(sc.pairs[i].first);
-                auto* b = RE::TESForm::LookupByID<RE::SpellItem>(sc.pairs[i].second);
-                if (!a || !b || EffectUp(c.follower, a) || EffectUp(c.follower, b)) continue;
-                if (std::max(Cost(a, c.follower), Cost(b, c.follower)) > MaxPool(c.follower) + 45.0f) continue;   // the lent ability adds 50
-                s.set[0] = { sc.pairs[i].first, sc.pairs[i].second };
-                s.note   = sc.pairShape[i];
+            if (sc.pairGroups.empty()) { s.note = "no two self buffs a tome teaches share one start shape on different caster types in this load order"; return nullptr; }
+            struct Cand { int noScript, shortScript; float cost; RE::FormID a, b; std::string key; Actuation::EngineRow ra, rb; };
+            std::vector<Cand> cands;
+            std::vector<std::string> passed;   // the candidates passed over, with why
+            std::size_t passedN = 0;
+            const float tactical = TacticalDuration();
+            const auto  pass = [&](RE::SpellItem* sp, Actuation::EngineRow row, const char* why) {
+                ++passedN;
+                if (passed.size() < 8)
+                    passed.push_back(std::format("'{}' {:08X} {} cost {:.0f}: {}", NameOf(sp->GetFormID()), sp->GetFormID(), Actuation::EngineRowName(row), Cost(sp, c.follower), why));
+            };
+            for (const auto& g : sc.pairGroups) {
+                const auto script = g.rows.find(Actuation::EngineRow::Script);
+                // a Script group pairs each Script member with a member of another row; a group without one pairs the members of any two rows
+                for (auto x = g.rows.begin(); x != g.rows.end(); ++x) {
+                    if (g.script && x != script) continue;
+                    for (auto y = g.rows.begin(); y != g.rows.end(); ++y) {
+                        if (y == x || (!g.script && y->first < x->first)) continue;
+                        for (const auto& [dx, ia] : x->second) {
+                            auto* a = RE::TESForm::LookupByID<RE::SpellItem>(ia);
+                            if (!a) continue;
+                            if (EffectUp(c.follower, a)) { pass(a, x->first, "up (already on him)"); continue; }
+                            for (const auto& [dy, ib] : y->second) {
+                                auto* b = RE::TESForm::LookupByID<RE::SpellItem>(ib);
+                                if (!b) continue;
+                                if (EffectUp(c.follower, b)) { pass(b, y->first, "up (already on him)"); continue; }
+                                float need = 0, lend = 0;
+                                PairNeed(c.follower, a, b, need, lend);
+                                if (lend > kT.lendMax) { pass(b, y->first, std::format("pair with '{}' needs a lend of {:.0f}, over the {:.0f} cap", NameOf(ia), lend, kT.lendMax).c_str()); continue; }
+                                cands.push_back({ g.script ? 0 : 1, g.script && !(dx >= tactical) ? 1 : 0, Cost(a, c.follower) + Cost(b, c.follower), ia, ib, g.key, x->first, y->first });
+                            }
+                        }
+                    }
+                }
+            }
+            if (cands.empty()) {
+                std::string list;
+                for (const auto& p : passed) list += (list.empty() ? "" : "; ") + p;
+                s.note = std::format("{} group(s) of one start shape, no pair he could take ({} candidate(s) passed over{}{})", sc.pairGroups.size(), passedN,
+                                     list.empty() ? "" : ": ", list);
                 return nullptr;
             }
-            s.note = std::format("{} pair(s) of one start shape, none he could pay for (or one of them is already on him)", sc.pairs.size());
+            std::sort(cands.begin(), cands.end(), [](const Cand& x, const Cand& y) {
+                return std::tie(x.noScript, x.shortScript, x.cost, x.a, x.b) < std::tie(y.noScript, y.shortScript, y.cost, y.a, y.b);
+            });
+            const auto& k  = cands.front();
+            auto*       a  = RE::TESForm::LookupByID<RE::SpellItem>(k.a);
+            auto*       b  = RE::TESForm::LookupByID<RE::SpellItem>(k.b);
+            auto&       pr = g_pairRun[c.id];
+            pr = {};
+            pr.tactical = tactical;
+            pr.costA = Cost(a, c.follower);
+            pr.costB = Cost(b, c.follower);
+            pr.durA  = Duration(a);
+            pr.durB  = Duration(b);
+            PairNeed(c.follower, a, b, pr.need, pr.lend);
+            s.set[0] = { k.a, k.b };
+            s.note   = std::format("{}: {} vs {}", k.key, Actuation::EngineRowName(k.ra), Actuation::EngineRowName(k.rb));
             return nullptr;
         }
         void PairsFix(Ctx& c, FixtureRequest& r) {
             auto& s = *c.s;
             if (s.set[0].size() < 2 || NoLog() || NoHarbinger()) return;
             const RE::FormID a = s.set[0][0], b = s.set[0][1];
-            Lend(c, r, 1.0f);   // A, the baselines n[0..3], the refill
-            s.n[4] = Actuation::DevBuffClaimCount(b);
-            r.spells.push_back(b);
             auto* sa = RE::TESForm::LookupByID<RE::SpellItem>(a);
             auto* sb = RE::TESForm::LookupByID<RE::SpellItem>(b);
-            const auto ab = VanillaForm(kAbMagicka);
-            if (sa && sb && ab && Cost(sa, c.follower) + Cost(sb, c.follower) > MaxPool(c.follower) &&
-                std::find(r.spells.begin(), r.spells.end(), ab) == r.spells.end())
-                r.spells.push_back(ab);
+            if (!sa || !sb) { s.set[0].clear(); s.note = "a pair member no longer resolves"; return; }
+            auto& pr = g_pairRun[c.id];   // re-sized here with his pool as it is now (the lend is exact, like RitualFix)
+            PairNeed(c.follower, sa, sb, pr.need, pr.lend);
+            if (pr.lend > kT.lendMax) {
+                s.set[0].clear();
+                s.note = std::format("the pair '{}' + '{}' needs a magicka lend of {:.0f}, over the {:.0f} cap", NameOf(a), NameOf(b), pr.lend, kT.lendMax);
+                return;
+            }
+            s.n[0] = static_cast<double>(Seq());   // the baselines, as Lend() takes them
+            s.n[1] = NowMs();
+            s.n[2] = Actuation::DevBuffClaimCount(a);
+            s.n[3] = Actuation::DevBuffFiredEndCount(a);
+            s.n[4] = Actuation::DevBuffClaimCount(b);
+            r.spells.push_back(a);
+            r.spells.push_back(b);
+            r.fillMagicka = true;
+            r.magickaLend = pr.lend;
             Foe(r);
             for (const RE::FormID id : { a, b }) {
                 TempRow t = CastRow(id);
@@ -912,7 +976,9 @@ namespace MFO::SelfTest {
                 Begin(c);
                 s.n[5] = 0;   // combat seconds
                 s.n[6] = 0;   // elapsed when both had cast
-                s.note = "pair " + s.note;
+                const auto& pr = g_pairRun[c.id];
+                s.note = std::format("pair {} | A {:08X} cost {:.0f} dur {:.0f} s, B {:08X} cost {:.0f} dur {:.0f} s, magicka lend +{:.0f} (need {:.0f}), tactical {:.0f} s",
+                                     s.note, s.set[0][0], pr.costA, pr.durA, s.set[0][1], pr.costB, pr.durB, pr.lend, pr.need, pr.tactical);
                 return Step::Continue();
             }
             const RE::FormID a = s.set[0][0], b = s.set[0][1];
@@ -923,9 +989,10 @@ namespace MFO::SelfTest {
             auto*            sb = RE::TESForm::LookupByID<RE::SpellItem>(b);
             const auto       row = [](RE::SpellItem* sp) { return sp ? Actuation::EngineRowName(CasterRow(Actuation::ClassifyArchetype(sp))) : "?"; };
             const std::string shape = s.note.substr(0, s.note.find(" | "));
-            s.note = std::format("{} | A '{}' ({:08X}, caster {}): claims {}, cast {}; B '{}' ({:08X}, caster {}): claims {}, cast {}; pool {:.0f}; compare the two "
-                                 "[carrier P2] start lines (Harbinger log, [Probe] bCarrierProbe=1)",
-                                 shape, NameOf(a), a, row(sa), ca, fa, NameOf(b), b, row(sb), cb, fb, Pool(c.follower));
+            const auto&       pr    = g_pairRun[c.id];
+            s.note = std::format("{} | A '{}' ({:08X}, caster {}, cost {:.0f}, dur {:.0f} s): claims {}, cast {}; B '{}' ({:08X}, caster {}, cost {:.0f}, dur {:.0f} s): claims {}, "
+                                 "cast {}; magicka lend +{:.0f}, pool {:.0f}; compare the two [carrier P2] start lines (Harbinger log, [Probe] bCarrierProbe=1)",
+                                 shape, NameOf(a), a, row(sa), pr.costA, pr.durA, ca, fa, NameOf(b), b, row(sb), pr.costB, pr.durB, cb, fb, pr.lend, Pool(c.follower));
             for (const RE::FormID id : { a, b })
                 if (const auto bad = UnanimatedOf(c, id); !bad.empty()) return End(Step::Fail("cast UNANIMATED: " + bad + "; " + s.note));
             if (c.inCombat) s.n[5] += 0.5;
@@ -962,18 +1029,39 @@ namespace MFO::SelfTest {
             auto* set = gsc ? gsc->GetSetting("fMagicDualCastingCostMult") : nullptr;
             return set ? set->GetFloat() : 0.0f;
         }
+        // The minimum-skill test of the engine's add-item, from form data, the same read as Harbinger's SkillGateRefuses (per effect, an effect with no
+        // associated skill is skipped): empty when he passes, else "AV n need x has y".
+        std::string SkillGate(RE::Actor* a_f, RE::SpellItem* sp) {
+            auto* avo = a_f ? a_f->AsActorValueOwner() : nullptr;
+            if (!avo || !sp) return {};
+            for (const auto* eff : sp->effects) {
+                if (!eff || !eff->baseEffect) continue;
+                const auto av = eff->baseEffect->data.associatedSkill;
+                if (av == RE::ActorValue::kNone) continue;
+                const float have = avo->GetActorValue(av);
+                const auto  need = eff->baseEffect->data.minimumSkill;
+                if (have >= static_cast<float>(need)) continue;
+                return std::format("AV {} need {} has {:.0f}", static_cast<int>(av), need, have);
+            }
+            return {};
+        }
         const char* RitualPre(Ctx& c) {
             if (const char* r = Ready(c)) return r;
             auto& s = *c.s;
             s.set[0].clear();
             s.note.clear();
             const auto& sc = Scan();
+            // A ritual he meets the skill for first: the add-item test refuses a spell whose effect needs more skill than he has (every vanilla ritual is a
+            // master spell), which would leave no combat item and make the dual road unreachable. Only when none is clean is the first one taken, and said.
+            RE::FormID gated = 0;
             for (const auto id : sc.rituals) {
                 auto* sp = RE::TESForm::LookupByID<RE::SpellItem>(id);
                 if (!sp || EffectUp(c.follower, sp) || (Actuation::IsSummonSpell(sp) && AnySummon(c.follower))) continue;
+                if (SkillGate(c.follower, sp)) { if (!gated) gated = id; continue; }
                 s.set[0] = { id };
                 return nullptr;
             }
+            if (gated) { s.set[0] = { gated }; return nullptr; }
             s.note = sc.rituals.empty() ? "no both-hands spell a tome teaches that the claim road serves in this load order"
                                         : "every both-hands spell is already on him (or his summon slot is taken)";
             return nullptr;
@@ -1022,12 +1110,21 @@ namespace MFO::SelfTest {
             auto* sp = SpellForm(c);
             const auto a = sp ? Actuation::ClassifyArchetype(sp) : Actuation::SpellArchetype{};
             const auto un = Unanimated(c);
-            return std::format("dual road entered {} time(s) in {:.0f} s of combat (his LEFT caster's dual bit rising, sampled every 0.5 s, {} samples); both hands "
+            const auto gate = sp ? SkillGate(c.follower, sp) : std::string{};
+            const std::string skill = gate.empty() ? "skill clean" : "skill-gated (" + gate + ")";
+            return std::format("{}; dual road entered {} time(s) in {:.0f} s of combat (his LEFT caster's dual bit rising, sampled every 0.5 s, {} samples); both hands "
                                "held it {} time(s); {}: claims {}, cast {}; caster row {}, slot {}; magicka lend +{:.0f} (his cost {:.0f} x dual {:.2f} + margin = {:.0f}), "
                                "pool {:.0f}; UNANIMATED {}; see Harbinger's [carrier P3] lines ([Probe] bCarrierProbe=1)",
-                               g.dualEntries, g.combatSecs, g.samples, g.bothEntries, QuotedName(c), Claims(c), Fires(c),
+                               skill, g.dualEntries, g.combatSecs, g.samples, g.bothEntries, QuotedName(c), Claims(c), Fires(c),
                                Actuation::EngineRowName(CasterRow(a)), sp ? StartShape(sp) : std::string("?"), g.lend, sp ? Cost(sp, c.follower) : 0.0f, g.mult,
                                g.need, Pool(c.follower), un.empty() ? std::string("none") : un);
+        }
+        // claimed but never cast: the test must not close it as "the fight ended first" (that masked a missing combat item on 11-30).
+        Step RitualVerdict(Ctx& c, const std::string& a_prefix, const std::string& a_note) {
+            if (Claims(c) > 0 && Fires(c) == 0)
+                return Step::Fail(std::format("claimed {} time(s), never cast: no combat item reached the AI for this BothHands spell (Harbinger: [ctcensus] VERDICT NOT BUILT, "
+                                              "no [t2a seat 0x0F] line for the form); the dual road could not be entered; {}{}", Claims(c), a_prefix, a_note));
+            return Step::Info(a_prefix + a_note);
         }
         Step RitualStep(Ctx& c) {
             auto& s = *c.s;
@@ -1055,9 +1152,9 @@ namespace MFO::SelfTest {
             g.lastDual = dual;
             g.lastBoth = both;
             s.note = RitualReport(c, g);
-            if (g.combatSecs >= kT.ritualWatch) return End(Step::Info(s.note));
+            if (g.combatSecs >= kT.ritualWatch) return End(RitualVerdict(c, "", s.note));
             if (!c.inCombat) {
-                if (g.combatSecs >= kT.ritualMinFight) return End(Step::Info("the fight ended first; " + s.note));
+                if (g.combatSecs >= kT.ritualMinFight) return End(RitualVerdict(c, "the fight ended first; ", s.note));
                 return Step::Retry("the fight ended before " + std::format("{:.0f}", kT.ritualMinFight) + " s of combat; " + s.note);
             }
             return Step::Continue();
@@ -1066,6 +1163,99 @@ namespace MFO::SelfTest {
             if (!c.s->b[0]) return Step::Retry("never began");
             const auto it = g_ritual.find(c.id);
             if (it == g_ritual.end() || it->second.combatSecs < kT.ritualMinFight) return Step::Retry("too little combat in the window; " + c.s->note);
+            return End(RitualVerdict(c, "the window ended; ", c.s->note));
+        }
+
+        // ── anim.census_spells ──────────────────────────────────────────────────────────────────
+        // The MFO step of the double-proxy plan's package P: lends the five census spells (Oakflesh, Muffle, Flames, a ward, Detect Life: vanilla Skyrim.esm
+        // forms by local id, VanillaForm) so Harbinger's census / P2 see each of them claimed once. Each rides its own cast row with a cooldown so the rows
+        // take turns (Flames, an offense spell, a cast-at-foe row), a spawned fight, a magicka lend sized for two casts of all five. PASS = all five cast;
+        // INFO = some did not (named); FAIL = an UNANIMATED line. The table itself is the Harbinger log's ([ctcensus], [carrier P2] start).
+        // set[0] = the spells that resolved; n[1] start ms (FiresOf); per run state below.
+        struct CensusRun { float combatSecs = 0, lastElapsed = 0, lend = 0, need = 0; std::map<RE::FormID, std::uint32_t> base; std::string missing; };
+        std::unordered_map<RE::FormID, CensusRun> g_census;   // WORKER-ONLY
+        constexpr float kCensusWatch = 45.0f, kCensusMinFight = 10.0f, kCensusCooldown = 8.0f;
+        const char* CensusPre(Ctx& c) {
+            if (const char* r = Ready(c)) return r;
+            auto& s = *c.s;
+            s.set[0].clear();
+            s.note.clear();
+            auto& g = g_census[c.id];
+            g = {};
+            for (const RE::FormID local : { kOakflesh, kMuffle, kFlames, kWardLesser, kDetectLife }) {
+                const auto id = VanillaForm(local);
+                auto*      sp = id ? RE::TESForm::LookupByID<RE::SpellItem>(id) : nullptr;
+                if (!sp || EffectUp(c.follower, sp)) { g.missing += std::format(" {:08X}({})", local, sp ? "up" : "absent"); continue; }
+                s.set[0].push_back(id);
+            }
+            if (s.set[0].empty()) s.note = "none of the census spells is free to lend:" + g.missing;
+            return nullptr;
+        }
+        void CensusFix(Ctx& c, FixtureRequest& r) {
+            auto& s = *c.s;
+            if (s.set[0].empty() || NoLog() || NoHarbinger()) return;
+            auto& g = g_census[c.id];
+            float sum = 0.0f;
+            for (const auto id : s.set[0]) if (auto* sp = RE::TESForm::LookupByID<RE::SpellItem>(id)) sum += Cost(sp, c.follower) * 2.0f;
+            g.need = sum + std::max(kT.lendMarginMin, sum * kT.lendMarginPct);
+            g.lend = std::max(0.0f, std::ceil(g.need - MaxPool(c.follower)));
+            if (g.lend > kT.lendMax) {
+                s.set[0].clear();
+                s.note = std::format("the census spells need a magicka lend of {:.0f}, over the {:.0f} cap", g.lend, kT.lendMax);
+                return;
+            }
+            s.n[0] = static_cast<double>(Seq());
+            s.n[1] = NowMs();
+            for (const auto id : s.set[0]) {
+                g.base[id] = Actuation::DevBuffClaimCount(id);
+                r.spells.push_back(id);
+            }
+            r.fillMagicka = true;
+            r.magickaLend = g.lend;
+            Foe(r);
+            for (const auto id : s.set[0]) {
+                auto* sp = RE::TESForm::LookupByID<RE::SpellItem>(id);
+                TempRow t = sp && CasterConsent::ClassifySpell(sp) == CasterConsent::SpellKind::Offense && !Actuation::IsSummonSpell(sp)
+                                ? TempRow{ Table::Combat, Vocab::kCondFoeAny, Vocab::kActCastTarget, 0.0f, id, 0 }
+                                : CastRow(id);
+                t.cooldownTenths = static_cast<std::uint16_t>(kCensusCooldown * 10.0f);
+                r.rows.push_back(t);
+            }
+            r.rows.push_back(AttackRow());
+        }
+        Step CensusStep(Ctx& c) {
+            auto& s = *c.s;
+            if (const char* why = NoLog()) return Step::Skip(why);
+            if (const char* why = NoHarbinger()) return Step::Skip(why);
+            if (s.set[0].empty()) return Step::Skip(s.note.empty() ? "no census spell to lend" : s.note);
+            auto& g = g_census[c.id];
+            if (!s.b[0]) { Begin(c); g.lastElapsed = c.elapsed; return Step::Continue(); }
+            const float dt = std::max(0.0f, c.elapsed - g.lastElapsed);
+            g.lastElapsed  = c.elapsed;
+            if (c.inCombat) g.combatSecs += dt;
+            int         cast = 0;
+            std::string facts, notCast;
+            for (const auto id : s.set[0]) {
+                const int  n  = FiresOf(c, id);
+                const auto cl = Actuation::DevBuffClaimCount(id) - g.base[id];
+                facts += std::format(" '{}' {:08X}: claims {}, cast {};", NameOf(id), id, cl, n);
+                if (n > 0) ++cast; else notCast += (notCast.empty() ? "" : ", ") + NameOf(id);
+                if (const auto bad = UnanimatedOf(c, id); !bad.empty()) return End(Step::Fail("cast UNANIMATED: " + bad));
+            }
+            s.note = std::format("{} of {} census spell(s) cast;{} magicka lend +{:.0f}, pool {:.0f}; not lent:{}; the table is Harbinger's [ctcensus] / [carrier P2] lines",
+                                 cast, s.set[0].size(), facts, g.lend, Pool(c.follower), g.missing.empty() ? " none" : g.missing);
+            if (cast == static_cast<int>(s.set[0].size())) return End(Step::Pass(s.note));
+            if (g.combatSecs >= kCensusWatch) return End(Step::Info("not cast in " + std::format("{:.0f}", kCensusWatch) + " s of combat: " + notCast + "; " + s.note));
+            if (!c.inCombat) {
+                if (g.combatSecs >= kCensusMinFight) return End(Step::Info("the fight ended first, not cast: " + notCast + "; " + s.note));
+                return Step::Retry("the fight ended before " + std::format("{:.0f}", kCensusMinFight) + " s of combat; " + s.note);
+            }
+            return Step::Continue();
+        }
+        Step CensusTimeout(Ctx& c) {
+            if (!c.s->b[0]) return Step::Retry("never began");
+            const auto it = g_census.find(c.id);
+            if (it == g_census.end() || it->second.combatSecs < kCensusMinFight) return Step::Retry("too little combat in the window; " + c.s->note);
             return End(Step::Info("the window ended; " + c.s->note));
         }
 
@@ -1099,6 +1289,8 @@ namespace MFO::SelfTest {
     void ClearAnimState() {
         g_summonWait.clear();
         g_ritual.clear();
+        g_pairRun.clear();
+        g_census.clear();
         g_selfBlast.clear();
         g_selfBlastWait.clear();
         g_pools = {};
@@ -1116,6 +1308,7 @@ namespace MFO::SelfTest {
         Register({ "anim.self_blast", ref, "(any follower, outside an inhabited place) a lent self hostile area blast, a foe inside its radius, the party outside its pad, then inside it", 240.0f, SelfBlastPre, SelfBlastFix, SelfBlastStep, SelfBlastTimeout, true });
         Register({ "anim.carrier_pairs", ref, "(any follower) two lent self buffs of one start shape (delivery, casting, equip slot, ward) on different engine caster types, picked at runtime (feeds Harbinger's [carrier P2])", 150.0f, PairsPre, PairsFix, PairsStep, AnyTimeout, true });
         Register({ "anim.ritual_dual", ref, "(any follower) a lent both-hands ritual with a magicka lend sized for a dual cast; INFO: how often the AI's dual road is entered (feeds Harbinger's [carrier P3])", 150.0f, RitualPre, RitualFix, RitualStep, RitualTimeout, true });
+        Register({ "anim.census_spells", ref, "(any follower) the five census spells lent (Oakflesh, Muffle, Flames, a ward, Detect Life) so Harbinger's census sees each claimed (feeds [ctcensus] / [carrier P2])", 150.0f, CensusPre, CensusFix, CensusStep, CensusTimeout, true });
         Register({ "anim.summon_gambit", ref, "(any follower) the summon through a gambit row (after the first creature is gone)", 120.0f, SummonPre, SummonFixGambit, SummonGambit, AnyTimeout, true });
     }
     void RegisterAnimSession() {
