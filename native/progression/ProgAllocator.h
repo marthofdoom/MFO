@@ -409,9 +409,10 @@ namespace MFO::ProgAllocator {
     // the follower at apply time). a_nodePerkID = the catalog node's rank-1
     // form; takes the NEXT untaken rank.
     bool AllocatePerk(RE::Actor* a_actor, RE::FormID a_nodePerkID);
-    // Deterministic auto-pick: ESL class-perk list first, then the highest-
-    // weight class skill's tree in catalog (BFS/depth) order. Used by the
-    // harness now, the board's auto-spend later.
+    // Deterministic auto-pick: the ESL class-perk list first (classes-off list
+    // path only), then the trees in the auto skill GRANT's weight order
+    // (iaus/SkillGrant.h via GrantWeightsFor), catalog (BFS/depth) order inside a
+    // tree. Callers: the dev harness (cmd 4) and AutoSpendPerks (bAutoPerks, default OFF).
     bool AllocateNextEligible(RE::Actor* a_actor);
     bool Respec(RE::Actor* a_actor);                      // refunds points, −500 rapport
     // True while this enrolled follower's ONE free post-migration respec is
