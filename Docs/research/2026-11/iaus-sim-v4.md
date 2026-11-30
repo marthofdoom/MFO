@@ -2313,6 +2313,8 @@ The review of `cd978c55` (`_agentlogs/mfo/review-tune-followup.md`) found nothin
 
 ### 25.8 The buff stock in game, and the driver's three rulings (branch `feat/buff-stock`, 2026-11-30)
 
+> **SUPERSEDED IN PART by 25.8.1 (the fix round, same branch).** The TOTAL-stock ramp below (`buffStockFrom / Full / Need`, `BuffStockNeed`, `Kit::buffPotions`, `BuffStockOf`, `IsFightBuff`, the `high_from` gate) is REMOVED: marth ruled the rule PER BUFF TYPE. Sections 3 to 5 (G1, F7, G2) stand.
+
 marth's rulings, 11-30 (verbatim): the buff-potion gate "Depends on number in stock. A high volume loosens to a cap." (he chose to build it IN GAME before the round, so the tune searches a lever the game has); review G1, the player-deaths veto: "Noise only, no floor"; review F7, the driver's fixed J thresholds: "Rescale to new range". G2 (review of `c7da0250`) fixed with them. The follow-up round is still NOT started.
 
 **1. The in-game rule (native, tier B by shape; NO co-save, ABI, address id, hook seat, INI or ESP change).** 25.7 found that IAUS read a buff potion's stock only as "has one" (`Cons::Stock`) and as a per-ITEM scarcity in the worth-the-gold rule, so the tune's stock gate had no lever in the policy it searches. Now:
@@ -2354,3 +2356,27 @@ A bin under the threshold keeps today's share (the small moves under it, 0.01 to
 - Team: the consumables baseline 1 = 8, the J with PARTY lines 1 = 8, calib 1 = 4, accept 1 = 8 (231), mode-test gen 1 = 8. Team with the rule OFF (`--set worth.buffStockNeed=0`) is main's team byte for byte at 1 and 8 threads: the rule is the only behaviour change.
 - Mutants: C++ (harness): the stock need REPLACING the need (so it can lower it), the rule never applied, no cap: each caught; "applies from one under From" is equivalent (the formula is 0 there). Python: the player-deaths floor back, worse / band unscaled, a hard-coded 1.4, v1 scaled, deadCap counted as a living term, the G2 check removed, any stamp accepted: each caught; a hard-coded `high_from` 10 is equivalent while the header says 10.
 - Native: local MSVC build (msvc-wine) green, release and DEV self-test configurations, on the final SHA; GitHub CI on the branch.
+
+#### 25.8.1 Fix round: the rule per buff type (marth 11-30), review F1 / F3 / F4
+
+marth's rulings, 11-30 (verbatim): "above 3 of one type unlocks that type, useful types are looted and bought"; his pick for what counts: "Fight buffs useful to his class"; and "Aiming for 10-20 loosely, they'll always loot them if available, only buy them if under 10". They replace the total-stock ramp of 25.8 (review F2's "gate-opener, not a cap" went with it).
+
+**1. The rule.** A TYPE is a `BuffKind`, and Fortify Skill per skill line. His stock of a type counts POTIONS only, each potion once per type (`PotionBuff.h BuffTypeStock`, `Kit::buffTypes`). A type useful to his class that he holds MORE than 3 of is UNLOCKED: `Generate.cpp` gives its candidate need 1, so the worth-the-gold gate opens at any price, and he drinks it whenever the other gates say it is useful (the fight's useful switch, buff_threat, already_active). At 3 or fewer it is today's emergency rule exactly. So the last 3 are his reserve. Table: `WorthTable` "BUFF TYPES": `buffTypeReserve` 3, `buffTypeBuyBelow` 10, `buffTypeAim` 20 (marth's rulings: not placeholders, never searched) and `buffTypeRule` (the switch, 0 under `--utility v1`).
+
+**2. Useful to his class (review F1).** ONE judgement, `PotionBuff.h BuffUseful(kind, skill, roles)`: every resist, fortify / regen health: all; stamina and attack kinds: a weapon user; magicka kinds: a caster; Fortify Skill by line: the melee lines to a melee user, archery to a ranged one, the schools to a caster, SNEAK to a class that sneaks, pickpocket, lockpicking, smithing, alchemy, speech, enchanting: never; invisibility: a class that sneaks. IAUS feeds it from the class reader it already has (`ClassGate`, `Snapshot.h BuffRolesOf`: class weapon set, casting class, sneak / dark class); the loot scorer feeds it from its own role read (`LootInv`). No class logic was added to MFO.dll: both role reads existed. Because the stock is per type, 12 Fortify Smithing and 1 Resist Fire no longer loosen the resist (a harness row pins it).
+
+**3. Loot and buy.** LOOT: the existing IAUS loot road (`iaus/LootNeed.h`) had a per-kind filter (`BuffTarget`); it now calls `BuffUseful`, and `BuffCarryNeed` wants a useful POTION type up to the loose aim 20 (`BuffLootAim`, read live from `DefaultTuning().worth` on the worker in `ReadLootInv`). Under the aim a useful potion scores at least needBase x buffScale (0.52 at the placeholders, over the take threshold 0.5), so he takes it whenever one is there; carry room, the theft gate and the crime pre-checks are unchanged. BUY: no road buys buff potions (`TradeBridge.h NeedCat` supply kinds are the three restore families, arrows, bolts and food; vendor stock evidence and the potion cap are per those kinds). Buying under 10 needs a new mechanism and is NOT built here (the report gives its shape); `buffTypeBuyBelow` is read by nothing yet.
+
+**4. The sim and the tune's gate.** The sim compiles the rule. Its kits fill `Kit::buffTypes` through `BuffTypeStock::Note` (the counts `KitDraws` drew) and the drink lowers it. Every buff drink is classified by the same `Snapshot.h BuffTypeOpen` at the moment he drinks: `Tally::buffOpenSec`, printed as `btype.act / lo / hi` only under team with consumables on AND the rule on, so a rule-off run prints main's lines. `tune_driver.py BUFF_STOCK` now grades drinks of a LOCKED type (may not rise, low_cap) and of an UNLOCKED type (may rise to high_cap 8 %, a placeholder); its `reserve` is read from the header for the labels. The four rows are in `WORTH_NOT_SEARCHED`. CAUTION: the default `KitDraws` draws 1 to 2 potions of a kind, so NO type ever unlocks in a default sim run; a round meant to see the rule needs `--set kit.countHi=` above 3 (an open choice for the coordinator / marth).
+
+**5. A spot: drinking unlocks at 4 of a type** (`_tuning/buffstock/spot2/run.sh`: v4, team, consumables on, seed 3, 16 fights a bracket; every drawn kind at exactly N potions, `kit.countLo = kit.countHi = N`; % of his action time on buff potions, split locked / unlocked; balanced bracket):
+
+| class | N=2 | N=3 | N=4 | N=5 | N=8 | N=4 rule off | N=8 rule off | default kits |
+|---|---|---|---|---|---|---|---|---|
+| knight | 4.57 / 0 | 4.57 / 0 | 0 / 4.91 | 0 / 4.91 | 0 / 4.91 | 4.57 | 4.57 | 4.54 / 0 |
+| mage | 0.32 / 0 | 0.32 / 0 | 0 / 0.64 | 0 / 0.64 | 0 / 0.64 | 0.32 | 0.32 | 0.28 / 0 |
+| archer | 6.44 / 0 | 6.44 / 0 | 0 / 6.45 | 0 / 6.45 | 0 / 6.45 | 6.44 | 6.44 | 6.44 / 0 |
+| thief | 9.11 / 0 | 9.11 / 0 | 0.67 / 8.39 | 0 / 9.06 | 0 / 9.06 | 9.11 | 9.11 | 8.14 / 0 |
+
+(locked / unlocked). At 3 of every type nothing is unlocked and the share is today's; at 4 every drink is of an unlocked type and the share rises where today's rule was holding him back (knight 4.57 to 4.91, mage 0.32 to 0.64); the archer's `useful` filter already let most kinds through. The thief's locked share at N=4 is a second drink of a type he had just taken down to 3. Rule off at 4 or 8 = N=3's numbers.
+
