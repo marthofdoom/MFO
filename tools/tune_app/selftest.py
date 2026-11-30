@@ -297,6 +297,38 @@ def main():
         C.change_priority()
         wait_prio()
         check("Current tab: back to idle on the unit", pm.live_weights(unit).get("CPUWeight") == "idle", pm.live_weights(unit))
+        # cores + pause (marth 2026-11-30)
+        n = pm.nproc()
+        check("Current tab: cores drop-down is All + 1..nproc, shows All, enabled", [C.cores.itemText(i) for i in range(C.cores.count())] == ["All"] + [str(i) for i in range(1, n + 1)]
+              and C.cores.currentText() == "All" and C.cores.isEnabled() and C.pause.isEnabled() and C.pause.text() == "Pause", (C.cores.currentText(), C.prio_note.text()))
+        C.cores.setCurrentIndex(C.cores.findText("1"))
+        C.change_cores()
+        wait_prio()
+        check("Current tab: cores change applied LIVE (top CPU only) and remembered", pm.live_weights(unit).get("AllowedCPUs") == str(n - 1)
+              and open(os.path.join(scope_out, "cores")).read().strip() == "1" and C.cores.currentText() == "1", (pm.live_weights(unit), C.cores.currentText()))
+        C.cores.setCurrentIndex(C.cores.findText("All"))
+        C.change_cores()
+        wait_prio()
+        check("Current tab: All clears the limit", pm.live_weights(unit).get("AllowedCPUs") == "" and C.cores.currentText() == "All", pm.live_weights(unit))
+        C.toggle_pause()
+        wait_prio()
+        check("Current tab: Pause freezes the unit, button says Resume, note says PAUSED", pm.freezer_state(unit) == "frozen" and C.pause.text() == "Resume" and "PAUSED" in C.prio_note.text()
+              and C._paused.get(scope_out), (pm.freezer_state(unit), C.pause.text(), C.prio_note.text()))
+        w.ctx.refresh()
+        check("Current tab: the runs table does not call a paused run RUNNING or idle", all(C.runs.item(r, 1).text() in ("PAUSED", "idle") for r in range(C.runs.rowCount()) if C.runs.item(r, 8).text() == scope_out))
+        C.toggle_pause()
+        wait_prio()
+        check("Current tab: Resume thaws the unit", pm.freezer_state(unit) == "running" and C.pause.text() == "Pause" and not C._paused.get(scope_out), (pm.freezer_state(unit), C.pause.text()))
+        # a failed apply is shown, not swallowed: pause on a unit that is not up
+        real_pause = pm.pause
+        def boom(out):
+            raise RuntimeError("systemctl --user freeze failed: test")
+        pm.pause = boom
+        boxes.clear()
+        C.toggle_pause()
+        wait_prio()
+        pm.pause = real_pause
+        check("Current tab: a failed pause is shown plainly", boxes and boxes[0][0] == "critical" and "freeze failed" in boxes[0][2], boxes[:1])
         # item 4: a unit file naming a scope that is not this out dir's own is never changed
         alien = tempfile.mkdtemp(prefix="mfo-selftest-alien-")
         open(os.path.join(alien, "unit"), "w").write(unit + "\n")
@@ -314,6 +346,16 @@ def main():
         wait_prio()
         check("item 4: a forced change on it is refused and the foreign unit keeps its weights", pm.live_weights(unit).get("CPUWeight") == "idle" and boxes and boxes[0][0] == "critical"
               and not os.path.exists(os.path.join(alien, "priority")), (pm.live_weights(unit), boxes[:1]))
+        C.cores.setEnabled(True)
+        C.pause.setEnabled(True)
+        C.cores.setCurrentIndex(C.cores.findText("1"))
+        boxes.clear()
+        C.change_cores()
+        wait_prio()
+        C.toggle_pause()
+        wait_prio()
+        check("item 4: forced cores / pause on the foreign unit are refused, it stays running with all cores", pm.freezer_state(unit) == "running" and pm.live_weights(unit).get("AllowedCPUs") == ""
+              and len(boxes) == 2 and all(b[0] == "critical" for b in boxes) and not os.path.exists(os.path.join(alien, "cores")), (boxes, pm.live_weights(unit)))
         shutil.rmtree(alien, ignore_errors=True)
         w.ctx.s["extra_run_roots"] = [scope_out]
         w.ctx.refresh()

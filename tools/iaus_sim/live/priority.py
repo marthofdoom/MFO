@@ -127,6 +127,17 @@ def parse_cores(v, total=None):
     return n
 
 
+def count_cpus(rng):
+    """How many CPUs a systemd range ("8-15", "0,2-3", "") names. "" = no limit = nproc()."""
+    if not rng:
+        return nproc()
+    n = 0
+    for part in rng.split(","):
+        a, _, b = part.partition("-")
+        n += (int(b) - int(a) + 1) if b else 1
+    return n
+
+
 def cores_props(cores):
     """The systemd properties of a cores setting, as `-p` values: ["AllowedCPUs=8-15"] (empty value = no limit)."""
     return ["AllowedCPUs=%s" % cpu_list(parse_cores(cores))]
