@@ -174,6 +174,17 @@ namespace MFO::SelfTest {
                              a->GetActorValueModifier(RE::ACTOR_VALUE_MODIFIER::kTemporary, RE::ActorValue::kMagicka)
                        : 0.0f;
         }
+        // His PERMANENT magicka (base + permanent modifier): what the engine's combat-item admission reads (12-01 disasm, review F1). A fortify he carries
+        // is a TEMPORARY modifier: it counts in MaxPool but never here.
+        float PermanentMagicka(RE::Actor* a) {
+            auto* avo = a ? a->AsActorValueOwner() : nullptr;
+            return avo ? avo->GetPermanentActorValue(RE::ActorValue::kMagicka) : 0.0f;
+        }
+        // The lend (a permanent modifier): enough that his pool holds `need`, and that his PERMANENT magicka clears the dearest single cost + margin.
+        float LendFor(RE::Actor* a, float need, float maxCost) {
+            const float gate = maxCost + std::max(kT.lendMarginMin, maxCost * kT.lendMarginPct);
+            return std::max({ 0.0f, std::ceil(need - MaxPool(a)), std::ceil(gate - PermanentMagicka(a)) });
+        }
         bool EffectUp(RE::Actor* a, RE::SpellItem* sp) {
             const auto fx = a && sp ? EffectMirror::Get(a) : nullptr;
             if (!fx) return false;
@@ -857,7 +868,7 @@ namespace MFO::SelfTest {
             return v.empty() ? std::string{} : v.back().substr(0, 260);
         }
         // Per run state (WORKER-ONLY), keyed by the follower; cleared by ClearAnimState.
-        struct PairRun { float lend = 0, need = 0, costA = 0, costB = 0, durA = 0, durB = 0, tactical = 0; };
+        struct PairRun { float perm = 0, lend = 0, need = 0, costA = 0, costB = 0, durA = 0, durB = 0, tactical = 0; };
         std::unordered_map<RE::FormID, PairRun> g_pairRun;
         float TacticalDuration() {   // the GMST an item's category is cut at (a Script item lasting at least this lands in list 4)
             auto* gsc = RE::GameSettingCollection::GetSingleton();
@@ -868,7 +879,7 @@ namespace MFO::SelfTest {
         void PairNeed(RE::Actor* a_f, RE::SpellItem* a, RE::SpellItem* b, float& a_need, float& a_lend) {
             const float sum = Cost(a, a_f) + Cost(b, a_f);
             a_need = sum + std::max(kT.lendMarginMin, sum * kT.lendMarginPct);
-            a_lend = std::max(0.0f, std::ceil(a_need - MaxPool(a_f)));
+            a_lend = LendFor(a_f, a_need, std::max(Cost(a, a_f), Cost(b, a_f)));
         }
         const char* PairsPre(Ctx& c) {
             if (const char* r = Ready(c)) return r;
@@ -932,6 +943,7 @@ namespace MFO::SelfTest {
             pr.durA  = Duration(a);
             pr.durB  = Duration(b);
             PairNeed(c.follower, a, b, pr.need, pr.lend);
+            pr.perm = PermanentMagicka(c.follower);
             s.set[0] = { k.a, k.b };
             s.note   = std::format("{}: {} vs {}", k.key, Actuation::EngineRowName(k.ra), Actuation::EngineRowName(k.rb));
             return nullptr;
@@ -945,6 +957,7 @@ namespace MFO::SelfTest {
             if (!sa || !sb) { s.set[0].clear(); s.note = "a pair member no longer resolves"; return; }
             auto& pr = g_pairRun[c.id];   // re-sized here with his pool as it is now (the lend is exact, like RitualFix)
             PairNeed(c.follower, sa, sb, pr.need, pr.lend);
+            pr.perm = PermanentMagicka(c.follower);
             if (pr.lend > kT.lendMax) {
                 s.set[0].clear();
                 s.note = std::format("the pair '{}' + '{}' needs a magicka lend of {:.0f}, over the {:.0f} cap", NameOf(a), NameOf(b), pr.lend, kT.lendMax);
@@ -977,8 +990,8 @@ namespace MFO::SelfTest {
                 s.n[5] = 0;   // combat seconds
                 s.n[6] = 0;   // elapsed when both had cast
                 const auto& pr = g_pairRun[c.id];
-                s.note = std::format("pair {} | A {:08X} cost {:.0f} dur {:.0f} s, B {:08X} cost {:.0f} dur {:.0f} s, magicka lend +{:.0f} (need {:.0f}), tactical {:.0f} s",
-                                     s.note, s.set[0][0], pr.costA, pr.durA, s.set[0][1], pr.costB, pr.durB, pr.lend, pr.need, pr.tactical);
+                s.note = std::format("pair {} | A {:08X} cost {:.0f} dur {:.0f} s, B {:08X} cost {:.0f} dur {:.0f} s, magicka lend +{:.0f} (permanent; need {:.0f}, permanent magicka before {:.0f}), tactical {:.0f} s",
+                                     s.note, s.set[0][0], pr.costA, pr.durA, s.set[0][1], pr.costB, pr.durB, pr.lend, pr.need, pr.perm, pr.tactical);
                 return Step::Continue();
             }
             const RE::FormID a = s.set[0][0], b = s.set[0][1];
@@ -991,8 +1004,8 @@ namespace MFO::SelfTest {
             const std::string shape = s.note.substr(0, s.note.find(" | "));
             const auto&       pr    = g_pairRun[c.id];
             s.note = std::format("{} | A '{}' ({:08X}, caster {}, cost {:.0f}, dur {:.0f} s): claims {}, cast {}; B '{}' ({:08X}, caster {}, cost {:.0f}, dur {:.0f} s): claims {}, "
-                                 "cast {}; magicka lend +{:.0f}, pool {:.0f}; compare the two [carrier P2] start lines (Harbinger log, [Probe] bCarrierProbe=1)",
-                                 shape, NameOf(a), a, row(sa), pr.costA, pr.durA, ca, fa, NameOf(b), b, row(sb), pr.costB, pr.durB, cb, fb, pr.lend, Pool(c.follower));
+                                 "cast {}; magicka lend +{:.0f} (permanent, permanent magicka before {:.0f}), pool {:.0f}; compare the two [carrier P2] start lines (Harbinger log, [Probe] bCarrierProbe=1)",
+                                 shape, NameOf(a), a, row(sa), pr.costA, pr.durA, ca, fa, NameOf(b), b, row(sb), pr.costB, pr.durB, cb, fb, pr.lend, pr.perm, Pool(c.follower));
             for (const RE::FormID id : { a, b })
                 if (const auto bad = UnanimatedOf(c, id); !bad.empty()) return End(Step::Fail("cast UNANIMATED: " + bad + "; " + s.note));
             if (c.inCombat) s.n[5] += 0.5;
@@ -1045,7 +1058,6 @@ namespace MFO::SelfTest {
             }
             return {};
         }
-        float PermanentMagicka(RE::Actor* a) { auto* avo = a ? a->AsActorValueOwner() : nullptr; return avo ? avo->GetPermanentActorValue(RE::ActorValue::kMagicka) : 0.0f; }
         // The engine builds a combat item only when his PERMANENT magicka (base + permanent modifier) >= the spell's cost (12-01 disasm); logged at the pick.
         void LogPick(Ctx& c, RE::SpellItem* sp, const char* a_why) {
             spdlog::info("[anim] ritual pick {:08X} '{}' ({}): cost {:.0f} vs permanent magicka {:.0f} (the lend is a permanent modifier, added before the fight)",
@@ -1087,7 +1099,7 @@ namespace MFO::SelfTest {
             }
             const float dual = Cost(sp, c.follower) * g.mult;
             g.need = dual + std::max(kT.lendMarginMin, dual * kT.lendMarginPct);
-            g.lend = std::max(0.0f, std::ceil(g.need - MaxPool(c.follower)));
+            g.lend = LendFor(c.follower, g.need, dual);
             if (g.lend > kT.lendMax) {
                 s.set[0].clear();
                 s.note = std::format("'{}' costs him {:.0f} dual ({:.0f} x {:.2f}); a lend of {:.0f} is over the {:.0f} cap", sp->GetName() ? sp->GetName() : "?", dual,
@@ -1179,7 +1191,7 @@ namespace MFO::SelfTest {
         // take turns (Flames, an offense spell, a cast-at-foe row), a spawned fight, a magicka lend sized for two casts of all five. PASS = all five cast;
         // INFO = some did not (named); FAIL = an UNANIMATED line. The table itself is the Harbinger log's ([ctcensus], [carrier P2] start).
         // set[0] = the spells that resolved; n[1] start ms (FiresOf); per run state below.
-        struct CensusRun { float combatSecs = 0, lastElapsed = 0, lend = 0, need = 0; std::map<RE::FormID, std::uint32_t> base; std::string missing; };
+        struct CensusRun { float combatSecs = 0, lastElapsed = 0, lend = 0, need = 0; std::map<RE::FormID, std::uint32_t> base; std::string missing, costs; };
         std::unordered_map<RE::FormID, CensusRun> g_census;   // WORKER-ONLY
         constexpr float kCensusWatch = 45.0f, kCensusMinFight = 10.0f, kCensusCooldown = 8.0f;
         const char* CensusPre(Ctx& c) {
@@ -1193,6 +1205,10 @@ namespace MFO::SelfTest {
                 const auto id = VanillaForm(local);
                 auto*      sp = id ? RE::TESForm::LookupByID<RE::SpellItem>(id) : nullptr;
                 if (!sp || EffectUp(c.follower, sp)) { g.missing += std::format(" {:08X}({})", local, sp ? "up" : "absent"); continue; }
+                if (local == kWardLesser) {   // the ward needs a spell-casting foe to have a reason to cast: none resolvable = it is left out
+                    const auto foe = VanillaForm(kCasterFoe);
+                    if (!foe || !RE::TESForm::LookupByID<RE::TESNPC>(foe)) { g.missing += std::format(" {:08X}(no caster foe)", local); continue; }
+                }
                 s.set[0].push_back(id);
             }
             if (s.set[0].empty()) s.note = "none of the census spells is free to lend:" + g.missing;
@@ -1202,10 +1218,18 @@ namespace MFO::SelfTest {
             auto& s = *c.s;
             if (s.set[0].empty() || NoLog() || NoHarbinger()) return;
             auto& g = g_census[c.id];
-            float sum = 0.0f;
-            for (const auto id : s.set[0]) if (auto* sp = RE::TESForm::LookupByID<RE::SpellItem>(id)) sum += Cost(sp, c.follower) * 2.0f;
+            float sum = 0.0f, maxCost = 0.0f;
+            std::string costs;
+            for (const auto id : s.set[0])
+                if (auto* sp = RE::TESForm::LookupByID<RE::SpellItem>(id)) {
+                    const float cst = Cost(sp, c.follower);
+                    sum += cst * 2.0f;
+                    maxCost = std::max(maxCost, cst);
+                    costs += std::format(" {:08X} cost {:.0f};", id, cst);
+                }
             g.need = sum + std::max(kT.lendMarginMin, sum * kT.lendMarginPct);
-            g.lend = std::max(0.0f, std::ceil(g.need - MaxPool(c.follower)));
+            g.lend = LendFor(c.follower, g.need, maxCost);
+            g.costs = std::format("permanent magicka {:.0f} (max pool {:.0f}) before the lend;{}", PermanentMagicka(c.follower), MaxPool(c.follower), costs);
             if (g.lend > kT.lendMax) {
                 s.set[0].clear();
                 s.note = std::format("the census spells need a magicka lend of {:.0f}, over the {:.0f} cap", g.lend, kT.lendMax);
@@ -1220,6 +1244,7 @@ namespace MFO::SelfTest {
             r.fillMagicka = true;
             r.magickaLend = g.lend;
             Foe(r);
+            if (r.spawn.on) r.spawn.baseLocal = kCasterFoe;   // the ward needs a spell-casting foe (see GapConcFix); CensusPre keeps the ward out when none resolves
             for (const auto id : s.set[0]) {
                 auto* sp = RE::TESForm::LookupByID<RE::SpellItem>(id);
                 TempRow t = sp && CasterConsent::ClassifySpell(sp) == CasterConsent::SpellKind::Offense && !Actuation::IsSummonSpell(sp)
@@ -1249,8 +1274,8 @@ namespace MFO::SelfTest {
                 if (n > 0) ++cast; else notCast += (notCast.empty() ? "" : ", ") + NameOf(id);
                 if (const auto bad = UnanimatedOf(c, id); !bad.empty()) return End(Step::Fail("cast UNANIMATED: " + bad));
             }
-            s.note = std::format("{} of {} census spell(s) cast;{} magicka lend +{:.0f}, pool {:.0f}; not lent:{}; the table is Harbinger's [ctcensus] / [carrier P2] lines",
-                                 cast, s.set[0].size(), facts, g.lend, Pool(c.follower), g.missing.empty() ? " none" : g.missing);
+            s.note = std::format("{} of {} census spell(s) cast;{} magicka lend +{:.0f} (permanent), pool {:.0f}; {}; not lent:{}; the table is Harbinger's [ctcensus] / [carrier P2] lines",
+                                 cast, s.set[0].size(), facts, g.lend, Pool(c.follower), g.costs, g.missing.empty() ? " none" : g.missing);
             if (cast == static_cast<int>(s.set[0].size())) return End(Step::Pass(s.note));
             if (g.combatSecs >= kCensusWatch) return End(Step::Info("not cast in " + std::format("{:.0f}", kCensusWatch) + " s of combat: " + notCast + "; " + s.note));
             if (!c.inCombat) {

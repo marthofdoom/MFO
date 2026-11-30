@@ -4258,3 +4258,10 @@ R2-5 SEV-5 a Harbinger hold past kHoldLastSeenCapMs while MFO's census reads ope
 R2-6 SEV-5 StandingSelfBlast has no IsIaus test (SelfBlastGuardStands has); only a live table->IAUS switch reaches it.
 CLEARED: Apply loop (two passes max, LineOfFire kept); Want/Strike/BlastStands pure with rows; guard before claim, overlap safe side; ServiceCastGuard runs before retreat / hide returns; header blob 0a4b461b = Harbinger e2fcfe0 = origin/main (local Harbinger main c0a720e stale); no co-save; merge-tree clean.
 TESTS: harness 0 failed on b3608541; Strike-drop mutation caught; two more mutations were still running. Local DLL 11:09 after merge commit 11:03, exit 0.
+
+## feat/anim-test-carrier2 (Opus review @32f6d409, 2026-11-30, F4 and F6 deferred; verbatim)
+F4 SEV-4 backlog: a save made mid-test and loaded by a release DLL (MFST skipped) keeps +N permanent magicka for good. Same class as the temporary lend. Personal dev saves only; document it.
+- Raised against: 32f6d409. Reviewer's reasoning: same downgrade class as the item / spawn / hurt fixtures (an older or release DLL cannot clean a ledger entry it does not know); dev saves only. Deferred under rule 9.
+
+F6 SEV-4 backlog (outside the diff): the kAbMagicka push in Lend() (other tests) lands in kTemporary for an NPC, so it never helps admission.
+- Raised against: 32f6d409. Reviewer's reasoning: the engine's value-modifier effect writes kTemporary for a non-player target (disasm ValueModifierEffect AE 0x5D8A70), while item admission reads only permanent magicka; Lend() in the older anim.* tests therefore does not help admission. Those tests were not in this diff. Fix shape: size their lend as a permanent modifier too (LendFor in TestsAnim.cpp).

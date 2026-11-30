@@ -177,7 +177,7 @@ namespace MFO::SelfTest {
                 const float permAfter  = actor->GetActorValueModifier(RE::ACTOR_VALUE_MODIFIER::kPermanent, RE::ActorValue::kMagicka);
                 const float landed    = permAfter - permBefore;
                 if (landed > 0.05f)
-                    rec.push_back({ a_token, testId, a_follower, FixtureKind::Lend, 0, static_cast<std::int32_t>(landed * 10.0f + 0.5f),
+                    rec.push_back({ a_token, testId, a_follower, FixtureKind::LendP, 0, static_cast<std::int32_t>(landed * 10.0f + 0.5f),
                                     static_cast<std::int32_t>(std::lround(permBefore * 10.0f)) + kLendBeforeBias });
                 if (!ran || std::abs(landed - req.magickaLend) > 0.5f)   // never mask: the lend did not land as asked
                     failed = std::format("magicka lend of {:.0f} did not land (ran in place {}, permanent modifier {:.1f} -> {:.1f})", req.magickaLend,
@@ -298,19 +298,21 @@ namespace MFO::SelfTest {
                         spdlog::error("[selftest] fixture cleanup ({}): '{}' count is {} after removing {} from {}",
                                       why, FormName(f.form), after, remove, cur);
                     doneIdx.push_back(i);
-                } else if (f.kind == FixtureKind::Lend) {
+                } else if (f.kind == FixtureKind::Lend || f.kind == FixtureKind::LendP) {
+                    // "lendp" was lent as a permanent modifier; an old "lend" orphan was lent as a temporary one and is given back from there
+                    const auto mod = f.kind == FixtureKind::LendP ? RE::ACTOR_VALUE_MODIFIER::kPermanent : RE::ACTOR_VALUE_MODIFIER::kTemporary;
                     // Take back what was lent, never below his own permanent modifier from before the lend (a fortify that came or went
                     // during the run, or a save that did not keep the lend, is SAID, never covered by taking his own value).
                     const float lent  = f.added / 10.0f;
                     const float floor = static_cast<float>(f.before - kLendBeforeBias) / 10.0f;
-                    const float tmp   = actor->GetActorValueModifier(RE::ACTOR_VALUE_MODIFIER::kPermanent, RE::ActorValue::kMagicka);
+                    const float tmp   = actor->GetActorValueModifier(mod, RE::ActorValue::kMagicka);
                     // Live run (token set): take back EXACTLY what was lent, so a boost of his own that ended mid-test cannot leave part
                     // of the lend with him for good (review M1). The floor is kept only for an orphan loaded from a save.
                     const float take  = f.token != 0 ? lent : std::clamp(tmp - floor, 0.0f, lent);
                     if (take > 0.0f)
-                        EngineOps::ModActorValueModifier(actor, RE::ACTOR_VALUE_MODIFIER::kPermanent, RE::ActorValue::kMagicka, -take,
+                        EngineOps::ModActorValueModifier(actor, mod, RE::ActorValue::kMagicka, -take,
                                                          "selftest magicka lend back");
-                    const float after = actor->GetActorValueModifier(RE::ACTOR_VALUE_MODIFIER::kPermanent, RE::ActorValue::kMagicka);
+                    const float after = actor->GetActorValueModifier(mod, RE::ActorValue::kMagicka);
                     if (take + 0.5f < lent)
                         spdlog::error("[selftest] fixture cleanup ({}): {:08X} magicka lend: took back only {:.1f} of {:.1f} (permanent modifier {:.1f} -> {:.1f}, "
                                       "{:.1f} before the lend): something else changed it, or the save did not keep the lend; never taken below his own value",

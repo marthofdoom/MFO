@@ -91,7 +91,7 @@ namespace MFO::SelfTest {
         int                     iaus = -1;
         bool                    fillMagicka = false;   // his magicka pool is refilled once (main thread)
         // > 0: his magicka is raised by this much as a PERMANENT actor-value modifier (the engine builds a combat item only when GetPermanentActorValue(Magicka) >= the spell's cost) for the run (EngineOps::ModActorValueModifier,
-        // main thread), recorded in the ledger (kind "lend"), taken back at the end and swept on load. Applied before fillMagicka.
+        // main thread), recorded in the ledger (kind "lendp"), taken back at the end and swept on load. Applied before fillMagicka.
         float                   magickaLend = 0.0f;
     };
 
@@ -193,9 +193,10 @@ namespace MFO::SelfTest {
         bool        info = false;
     };
 
-    enum class FixtureKind : std::uint8_t { Item, Spell, Spawn, Hurt, Lend };
-    // A "lend" fixture: `added` = the magicka the lend raised his temporary modifier by, x10; `before` = his permanent magicka modifier
+    enum class FixtureKind : std::uint8_t { Item, Spell, Spawn, Hurt, Lend, LendP };
+    // A "lendp" fixture (the lend since 2026-11-30): `added` = the magicka the lend raised his PERMANENT modifier by, x10; `before` = that modifier
     // BEFORE the lend, x10, plus this bias (the ledger's `before` must stay >= 0). The take-back never lowers the modifier below that value.
+    // An older "lend" (same fields) was lent as a TEMPORARY modifier: an orphan of it is given back from kTemporary.
     inline constexpr std::int32_t kLendBeforeBias = 500000;
     struct Fixture {
         std::uint32_t token = 0;      // the run that added it; 0 = loaded from a save (an orphan)
