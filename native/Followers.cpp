@@ -77,6 +77,10 @@ namespace MFO::Followers {
         // Last time each follower was SEEN fighting. Sampled on the sweep, not
         // read at death time -- see SecondsSinceCombat's note (#51).
         std::unordered_map<RE::FormID, std::chrono::steady_clock::time_point> g_lastCombat;
+        // Last time each follower was SEEN fighting an UNHOLY foe (his current combat target reads Logistics::IsUnholy), sampled on the
+        // same sweep, same domain and same lifetime as g_lastCombat (session-only, cleared with it, never saved). The IAUS gem choice's
+        // undead context (iaus/GemWorth.h UndeadContext, marth 2026-11-30 "Undead location or recent fight").
+        std::unordered_map<RE::FormID, std::chrono::steady_clock::time_point> g_lastUndeadFight;
 
         // Consecutive sweeps a follower may be missing before we believe it.
         // FIELD-FOUND 2026-07-21: the log showed `- id` then `+ id` 117ms apart,
@@ -271,6 +275,7 @@ namespace MFO::Followers {
         g_lastRefreshAt = {}; g_transitionAt = {}; g_transitionNs.store(0, std::memory_order_relaxed); g_lastPlaceKey = nullptr; g_havePcPos = false;
         FollowerCatchUp::Reset();   // no pre-transition sample across a load
         g_lastCombat.clear();
+        g_lastUndeadFight.clear();
         g_stateSample.clear();   // [follower] state-line sample (position + time)
         g_activeIds.clear();
         CostParity::Reset();   // direct-bill dedupe + open animated channels are per session
@@ -283,6 +288,12 @@ namespace MFO::Followers {
     float SecondsSinceCombat(RE::FormID a_actorID) {
         const auto it = g_lastCombat.find(a_actorID);
         if (it == g_lastCombat.end()) return 1.0e9f;
+        return std::chrono::duration<float>(std::chrono::steady_clock::now() - it->second).count();
+    }
+
+    float SecondsSinceUndeadFight(RE::FormID a_actorID) {
+        const auto it = g_lastUndeadFight.find(a_actorID);
+        if (it == g_lastUndeadFight.end()) return 1.0e9f;
         return std::chrono::duration<float>(std::chrono::steady_clock::now() - it->second).count();
     }
 
@@ -630,6 +641,7 @@ namespace MFO::Followers {
             g_followers.erase(v.id);
             g_missStreak.erase(v.id);
             g_lastCombat.erase(v.id);
+            g_lastUndeadFight.erase(v.id);
             g_stateSample.erase(v.id);
             Logistics::ForgetStockGear(v.id);
             PlayerGiven::Forget(v.id);
@@ -703,7 +715,13 @@ namespace MFO::Followers {
             if (!a) continue;
             const auto id = a->GetFormID();
             g_missStreak.erase(id);   // seen -- reset any streak
-            if (APMFBridge::InCombat(a)) g_lastCombat[id] = std::chrono::steady_clock::now();   // not a substrate (v26)
+            if (APMFBridge::InCombat(a)) {   // not a substrate (v26)
+                const auto seen = std::chrono::steady_clock::now();
+                g_lastCombat[id] = seen;
+                // His current combat target, the read Evaluator / EquipSilver make on this worker; IsUnholy is any-thread (Silver.cpp).
+                auto tp = a->GetActorRuntimeData().currentCombatTarget.get();
+                if (auto* tgt = tp.get(); tgt && !tgt->IsDead() && Logistics::IsUnholy(tgt)) g_lastUndeadFight[id] = seen;
+            }
             if (std::find(before.begin(), before.end(), id) == before.end()) {
                 const bool isSummon    = a->IsCommandedActor();
                 const bool persistable = IsPersistableID(id);

@@ -1,7 +1,6 @@
 #include "MEOBridge.h"
 #include "MEO_API.h"
 #include "MainThread.h"   // Build A: main-thread refresh of the carried-gem cache
-#include "Config.h"       // bIausAvailable: the IAUS gem choice gate
 #include "iaus/GemWorth.h"   // the IAUS gem choice (fix/gem-picker)
 #include "logistics/InvSnapshot.h"   // INVARIANTS #84: inventory reads by value
 
@@ -369,7 +368,7 @@ namespace MFO::MEOBridge {
             }
         }
 
-        // LEGACY (MEO < v4, or bIausAvailable off; otherwise the IAUS gem choice below, iaus/GemWorth.h). Class-preference bonus for a gem (effect-aware tier only). HEURISTIC on the
+        // LEGACY (MEO < v4 only; otherwise the IAUS gem choice below, iaus/GemWorth.h). Class-preference bonus for a gem (effect-aware tier only). HEURISTIC on the
         // gem's gid/name text: MEO's gem catalog is not shared with MFO, so this is a
         // soft ranking and MAGNITUDE is the tie-break. Bigger = more wanted. (Flagged
         // for tuning against MEO's real gid set -- see the build report.)
@@ -426,13 +425,14 @@ namespace MFO::MEOBridge {
             return false;   // conduit (see above) or an unknown support
         }
 
-        // ── IAUS GEM CHOICE (MEO ABI v4 + bIausAvailable; fix/gem-picker 2026-11-30, replaces the F3 RelevanceV4 / ScoreV4 tiers) ──
+        // ── IAUS GEM CHOICE (MEO ABI v4; fix/gem-picker 2026-11-30, replaces the F3 RelevanceV4 / ScoreV4 tiers) ──
         // marth 2026-11-30: "Any decision making like gems or equipment ... can be made via iaus even with sentient AI off". The value of
         // a gem is iaus/GemWorth.h ScoreGem: a class row picked by MEO's catalog class / theme / domain / element bits and the follower's
         // perk direction (the F3 rules: perk direction marth 10-12, the low-tier skills Q2, first Health ruling 3, own theme), plus the
         // sub-order, the level and the gambit leans (GemReconcilePrefs). The swap-up verdict is GemSwapWins (GemTuning::swapMargin).
-        // Gated on bIausAvailable ONLY, never on the per-follower Sentient AI bit. With bIausAvailable off, or MEO < v4, the GemBonus
-        // heuristic above runs (its integer value, the old strict swap-up). Conduit stays refused in `fits` on every road.
+        // Gated on MEO v4 ONLY (review F3, coordinator 11-30): ScoreGem is pure and needs no IAUS runtime, so neither bIausAvailable nor
+        // the per-follower Sentient AI bit gates it. Below MEO v4 the GemBonus heuristic above runs (its integer value, the old strict
+        // swap-up). Conduit stays refused in `fits` on every road.
         // To retune: GemTuning (iaus/GemWorth.h). To add a gem kind: a GemTuning row + its branch in GemClassRow.
         static_assert(Iaus::GemTheme::Fire == MEO_API::kTheme_Fire && Iaus::GemTheme::Frost == MEO_API::kTheme_Frost &&
                       Iaus::GemTheme::Shock == MEO_API::kTheme_Shock && Iaus::GemTheme::Arcane == MEO_API::kTheme_Arcane &&
@@ -476,7 +476,7 @@ namespace MFO::MEOBridge {
             r.skills = a_p.skills;
             std::copy(std::begin(a_p.skillRanks), std::end(a_p.skillRanks), r.skillRanks.begin());
             r.favoriteElement = a_p.favoriteElement;
-            r.holyLean        = a_p.huntsUnholy ? 1.0f : 0.0f;
+            r.holyLean        = a_p.undeadContext ? 1.0f : 0.0f;
             static constexpr std::uint32_t k1H = 1u << 0, k2H = 1u << 1, kArch = 1u << 2, kBlock = 1u << 3,
                                     kHeavy = 1u << 5, kLight = 1u << 6;
             std::uint32_t missing = 0;
@@ -663,18 +663,17 @@ namespace MFO::MEOBridge {
 
             // F3: MEO v4's gem classification, or the gid heuristic on an older MEO (said once).
             const bool themed = GemThemeSupported();
-            // IAUS GEM CHOICE: MEO v4 AND bIausAvailable (never the per-follower Sentient AI bit, marth 11-30). Logged on every change.
-            const bool iausGems = themed && Config::g_iausAvailable.load();
+            // IAUS GEM CHOICE: MEO v4 alone (pure scorer; not bIausAvailable, not the Sentient AI bit: review F3). Logged on every change.
+            const bool iausGems = themed;
             {
                 static int s_modeLogged = -1;   // main thread (VR: the worker's inline pass), like g_stuck
-                const int mode = !themed ? 0 : (iausGems ? 2 : 1);
+                const int mode = iausGems ? 2 : 0;
                 if (s_modeLogged != mode) {
                     s_modeLogged = mode;
                     if (mode == 2)
                         spdlog::info("[meo] gem choice: IAUS (iaus/GemWorth.h) on MEO's gem theme (ABI {}): class rows on the perk direction, "
-                                     "favorite element, holy lean, swap margin {:.2f}", g_meo->Version(), Iaus::DefaultGemTuning().swapMargin);
-                    else if (mode == 1)
-                        spdlog::info("[meo] gem choice: bIausAvailable is OFF -- the gid heuristic (tier 2) decides");
+                                     "favorite element, undead-context holy lean, swap margin {:.2f}", g_meo->Version(),
+                                     Iaus::DefaultGemTuning().swapMargin);
                     else
                         spdlog::info("[meo] gem theme API absent (MEO ABI {}, needs 4) -- gem choice FALLS BACK to the gid heuristic (tier 2)",
                                      g_meo->Version());

@@ -173,6 +173,32 @@ namespace MFO::LocationTypes {
     inline bool IsInn(const RE::BGSLocation* a_loc)    { return HasKeywordInChainBefore(a_loc, 0x0001CB87); }   // LocTypeInn
     inline bool IsTemple(const RE::BGSLocation* a_loc) { return HasKeywordInChainBefore(a_loc, 0x0001CD56); }   // LocTypeTemple
 
+    // An UNDEAD LAIR: the location, or one it sits in (parent chain, guard 8), carries a Skyrim.esm location type whose residents are
+    // undead -- LocTypeDraugrCrypt, LocTypeDragonPriestLair, LocTypeVampireLair (FormIDs read from Skyrim.esm's KYWD records,
+    // 2026-11-30). The IAUS gem choice's undead context (iaus/GemWorth.h UndeadContext, marth 11-30 "Undead location or recent fight").
+    // Resolved once by FormID like Classify (a keyword that does not resolve is simply absent). Pure reads; callable from the job worker.
+    inline bool IsUndeadLair(const RE::BGSLocation* a_loc) {
+        static const std::vector<const RE::BGSKeyword*> s_kws = [] {
+            constexpr RE::FormID kList[] = {
+                0x000130E2,   // LocTypeDraugrCrypt
+                0x000130E1,   // LocTypeDragonPriestLair
+                0x000130EB,   // LocTypeVampireLair
+            };
+            std::vector<const RE::BGSKeyword*> v;
+            auto* dh = RE::TESDataHandler::GetSingleton();
+            for (const auto id : kList)
+                if (auto* kw = dh ? dh->LookupForm<RE::BGSKeyword>(id & 0x00FFFFFF, "Skyrim.esm") : nullptr) v.push_back(kw);
+            spdlog::info("[location-types] {} of {} Skyrim.esm undead-lair location keywords resolved (the gem choice's undead context)",
+                         v.size(), std::size(kList));
+            return v;
+        }();
+        int guard = 0;
+        for (auto* loc = a_loc; loc && guard < 8; loc = loc->parentLoc, ++guard)
+            for (auto* kw : s_kws)
+                if (loc->HasKeyword(kw)) return true;
+        return false;
+    }
+
     // The first inn / temple location under a town anchor (a_town == TownAnchor(...) of the player), or null. A scan of the
     // Location form array (a few hundred forms), so callers cache per town. Names the place for logs and the Board; the
     // errand's walk itself goes to the interior CELL found through the town's load doors (logistics/ErrandRest.cpp).

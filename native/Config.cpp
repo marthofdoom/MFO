@@ -593,7 +593,7 @@ namespace MFO::Config {
             g_mageWearRobes      = true;    // #21 mage clothing/jewelry dress-up -- ON (loot + buy)
             g_wearHelmets        = true;    // 86e3phy41 "Wear helmets" -- ON (per-follower board override wins)
             g_mageApparelStrictSchool = false;  // #21 strict top-2-school apparel filter -- OFF (value-driven default)
-            g_meoAwareGems       = false;   // effect-aware gem optimization -- OFF (conservation still always runs)
+            g_meoAwareGems       = true;    // effect-aware gem optimization -- ON (features ship on; conservation always runs)
             g_autoRetreat        = false;   // OFF while retreat is reworked (marth 2026-10-06; ClickUp 86e3m5feu)
             g_engageOnSight      = false;   // hidden OOC gambit "nearest visible enemy" -- OFF by default
             g_joinPartyFights    = true;    // join a fight the party is in (not the on-sight road) -- ON
@@ -677,7 +677,7 @@ namespace MFO::Config {
             { "bHmsRedistribute", "1" },       { "fHmsSkewMax", "20.000000" },
             { "bMageWearRobes", "1" },         { "bMageApparelStrictSchool", "0" },
             { "bWearHelmets", "1" },
-            { "bMeoAwareGems", "0" },
+            { "bMeoAwareGems", "1" },
             { "bMagicLoadout", "1" },          { "bMageDaggersOnly", "1" },
             { "bBeastHeadFix", "1" },
             { "bRapportToasts", "1" },         { "iTravelGait", "2" },    { "iErrandGait", "2" },

@@ -10,6 +10,8 @@
 #include "PlayerGiven.h"      // IsPlayerEquipped: ... unless the PLAYER put it on him
 #include "apmf/APMFBridge.h"   // ROAD 2 (A/B): ch.19 kIntent_Travel loot travel
 #include "iaus/PerkEffects.h"   // 1dfcuabd2pk: the engine's answer for what his perks do to armor rating / weapon damage
+#include "iaus/GemWorth.h"      // fix/gem-picker: FavoriteElementOf / UndeadContext (the pure gem-choice reads)
+#include "LocationTypes.h"      // IsUndeadLair: the gem choice's undead context
 
 namespace MFO::Logistics {
 
@@ -1024,36 +1026,43 @@ namespace MFO::Logistics {
             // GAMBIT READS (fix/gem-picker, marth 2026-11-30: "a follower can pick a favorite, for example a mage who specializes in fire
             // may want a fire on his knife as well ... But we would only want it to change for undead, or immunities"). His FAVORITE
             // ELEMENT comes from his own enabled rows (an equipped class writes its rows into this table, so his class's magic line is
-            // read here): each cast row's damage element (the spell's COSTLIEST hostile effect's resist AV, the iaus/SpellBook.cpp element
-            // rule) counts 2, each cond.foe_weak_<element> row 1; the most counted wins, a tie keeps the first of fire / frost / shock, so
-            // the answer moves only when his rows do. An immunity input is NOT read (no out-of-combat foe memory; see the branch report).
-            // huntsUnholy: an enabled act.equip_silver or cond.foe_is_unholy row (the Holy lean: Sun / Turn Undead gems).
+            // read here): each row becomes one Iaus::GemElementRow (its cast spell's damage element = the spell's COSTLIEST hostile
+            // effect's resist AV, the iaus/SpellBook.cpp element rule; its cond.foe_weak_<element>) and Iaus::FavoriteElementOf decides
+            // (his MAIN cast line, never the weakness-exploit rows: review F2). An immunity input is NOT read (no out-of-combat foe
+            // memory; Docs/REVIEW-BACKLOG.md).
             // Form-data reads only (LookupByID + the spell's effect list), the TargetMagicSchool reads: worker-safe.
-            int elemTally[3] = {};
+            std::vector<Iaus::GemElementRow> elemRows;
+            elemRows.reserve(a_state.combat().size());
             for (const auto& g : a_state.combat()) {
                 if (!g.enabled) continue;
-                if (g.actionOpcode == Vocab::kActEquipSilver || g.conditionOpcode == Vocab::kCondFoeIsUnholy) p.huntsUnholy = true;
-                if (g.conditionOpcode == Vocab::kCondFoeWeakFire)  elemTally[0] += 1;
-                if (g.conditionOpcode == Vocab::kCondFoeWeakFrost) elemTally[1] += 1;
-                if (g.conditionOpcode == Vocab::kCondFoeWeakShock) elemTally[2] += 1;
-                if (g.actionOpcode != Vocab::kActCastSelf && g.actionOpcode != Vocab::kActCastTarget &&
-                    g.actionOpcode != Vocab::kActCastPlayer) continue;
-                const auto* spell = g.actionParamForm ? RE::TESForm::LookupByID<RE::SpellItem>(g.actionParamForm) : nullptr;
-                if (!spell) continue;
-                float best = -1.0f;
-                RE::ActorValue rv = RE::ActorValue::kNone;
-                for (const auto* eff : spell->effects) {
-                    const auto* base = eff ? eff->baseEffect : nullptr;
-                    if (!base || !(base->IsHostile() || base->IsDetrimental()) || !(eff->cost > best)) continue;
-                    best = eff->cost;
-                    rv = base->data.resistVariable;
+                Iaus::GemElementRow row;
+                if (g.conditionOpcode == Vocab::kCondFoeWeakFire)       row.weakFor = Iaus::kGemElementFire;
+                else if (g.conditionOpcode == Vocab::kCondFoeWeakFrost) row.weakFor = Iaus::kGemElementFrost;
+                else if (g.conditionOpcode == Vocab::kCondFoeWeakShock) row.weakFor = Iaus::kGemElementShock;
+                if (g.actionOpcode == Vocab::kActCastSelf || g.actionOpcode == Vocab::kActCastTarget || g.actionOpcode == Vocab::kActCastPlayer) {
+                    if (const auto* spell = g.actionParamForm ? RE::TESForm::LookupByID<RE::SpellItem>(g.actionParamForm) : nullptr) {
+                        float best = -1.0f;
+                        RE::ActorValue rv = RE::ActorValue::kNone;
+                        for (const auto* eff : spell->effects) {
+                            const auto* base = eff ? eff->baseEffect : nullptr;
+                            if (!base || !(base->IsHostile() || base->IsDetrimental()) || !(eff->cost > best)) continue;
+                            best = eff->cost;
+                            rv = base->data.resistVariable;
+                        }
+                        if (rv == RE::ActorValue::kResistFire)       row.castElement = Iaus::kGemElementFire;
+                        else if (rv == RE::ActorValue::kResistFrost) row.castElement = Iaus::kGemElementFrost;
+                        else if (rv == RE::ActorValue::kResistShock) row.castElement = Iaus::kGemElementShock;
+                    }
                 }
-                if (rv == RE::ActorValue::kResistFire)       elemTally[0] += 2;
-                else if (rv == RE::ActorValue::kResistFrost) elemTally[1] += 2;
-                else if (rv == RE::ActorValue::kResistShock) elemTally[2] += 2;
+                if (row.weakFor != Iaus::kGemElementNone || row.castElement != Iaus::kGemElementNone) elemRows.push_back(row);
             }
-            for (int e = 0, bestN = 0; e < 3; ++e)
-                if (elemTally[e] > bestN) { bestN = elemTally[e]; p.favoriteElement = static_cast<std::int8_t>(e); }
+            p.favoriteElement = Iaus::FavoriteElementOf(elemRows.data(), elemRows.size());
+            // UNDEAD CONTEXT (review F4, marth 2026-11-30 "Undead location or recent fight"): the holy lean (Sun / Turn Undead gems)
+            // holds only while he stands in an undead-lair location (LocationTypes::IsUndeadLair: the location's own Skyrim.esm
+            // location-type keywords) or for GemTuning::holyAfterUndeadS after the sweep last saw him fight an unholy foe
+            // (Followers::SecondsSinceUndeadFight, session-only). Same worker domain as the sweep; GetCurrentLocation is a pure read.
+            p.undeadContext = Iaus::UndeadContext(LocationTypes::IsUndeadLair(a_follower->GetCurrentLocation()),
+                                                  Followers::SecondsSinceUndeadFight(a_follower->GetFormID()));
             return p;
         }
 }

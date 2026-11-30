@@ -9,9 +9,11 @@
 // equipped. But we would only want it to change for undead, or immunities. We dont expect them to carry a gem catalog, but to loot and keep
 // the best options equipped long term". So damage gems follow ONE stable FAVORITE ELEMENT (GemOwner::favoriteElement, from his own gambit
 // rows, the equipped class's rows included), not foe weaknesses and not "highest damage wins"; only the holy lean (undead) moves him off
-// it. An IMMUNITY input is not built (no out-of-combat foe memory exists; fix/gem-picker report). So this is an IAUS scorer gated on bIausAvailable ONLY (never on the per-follower Sentient AI
-// bit), called by BOTH roads of MEOBridge.cpp ReconcileLooseGems (the empty-socket pick and the swap-up). Below MEO ABI v4 (no gem theme),
-// or with bIausAvailable off, the pass keeps the old text heuristic (MEOBridge.cpp GemBonus).
+// it, and only while the undead context holds (an undead-lair location or a recent undead fight, marth 11-30). An IMMUNITY input is not
+// built (no out-of-combat foe memory exists; Docs/REVIEW-BACKLOG.md). This is an IAUS scorer that needs no IAUS runtime: it runs whenever
+// MEO answers ABI v4 (review F3, coordinator 11-30: not gated on bIausAvailable, never on the per-follower Sentient AI bit), called by BOTH
+// roads of MEOBridge.cpp ReconcileLooseGems (the empty-socket pick and the swap-up). Below MEO ABI v4 (no gem theme) the pass keeps the
+// old text heuristic (MEOBridge.cpp GemBonus).
 //
 // PURE: standard headers only, no RE:: type (the iaus/Core.h rule), so tools/iaus_harness builds it with the host compiler. MEOBridge.cpp
 // fills GemFacts from MEO's catalog answer (GetGemTheme through GemThemeOf) and GemOwner from GemReconcilePrefs (the worker's answers).
@@ -20,7 +22,8 @@
 //   class row    the gem family's utility for this owner (GemTuning rows below; the direction / theme considerations pick the row);
 //   + sub-order  x subStep (perk ranks of a skill gem, Health > Stamina > ... of an armor attribute gem; clamp 0..9);
 //   + level      x levelStep (1..5, the cross-family value scale; raw magnitudes are not comparable across families);
-//   + leans      weapon-domain gems only: his favorite element, the holy lean (he hunts the unholy).
+//   + leans      weapon-domain gems only: his favorite element, the holy lean (only in the undead context: an undead-lair location or a
+//                recent fight with undead, UndeadContext).
 // A support gem scores 0 of its own (its link value is the caller's, GemTuning::linkStep). An inactive gem scores `inert`.
 //
 // EVERY NUMBER IN GemTuning IS A LABELLED PLACEHOLDER (the sim does not model gems; nothing here is sim-derived). To retune, edit the row;
@@ -77,19 +80,36 @@ namespace MFO::Iaus {
         float otherClass      = 0.0f;   // Binary, SoulTrap, Other, any class this build does not know
         float unknownFamily   = 0.0f;   // MEO could not classify the gid (catalog not built / unknown): level only
         float inert           = -10.0f; // the gem's effect record did not resolve in this load order
-        // ORDER INSIDE A ROW (PLACEHOLDERS).
-        float subStep         = 0.1f;   // per sub-order step (0..9)
-        float levelStep       = 0.01f;  // per gem level (1..5)
+        // ORDER INSIDE A ROW (PLACEHOLDERS). INVARIANT (review F1 on 121edc4c, harness-checked): the WHOLE in-row spread,
+        // 9 x subStep + 4 x levelStep, stays below the smallest gap between two distinct class rows (today combatSkill - armorSkill
+        // = 0.2), so a perk-rank / sub-order / level difference never lifts a gem over the next row (an armor-skill gem with 9 ranks
+        // still sits below a used combat skill with 0); and subStep > 4 x levelStep, so the sub-order outranks the level inside a row
+        // (Health L1 above Stamina L5).
+        float subStep         = 0.02f;  // per sub-order step (0..9): spread 0.18
+        float levelStep       = 0.002f; // per gem level (1..5): spread 0.008
         // LINK (F2): a support gem is worth this only through a working Focus / Echo link (the caller adds it).
         float linkStep        = 1.0f;
         // LEANS (PLACEHOLDERS), weapon-domain gems only. Must stay above swapMargin, or a favorite never swaps in for another element.
         float favoriteW       = 0.4f;   // a damage gem of his FAVORITE element (Chaos carries every element, so it counts too)
-        float holyLeanW       = 1.2f;   // he hunts the unholy (act.equip_silver / cond.foe_is_unholy): Holy theme gems (Sun, Turn Undead);
-                                        // weaponLinear + holyLeanW > weaponElemental + favoriteW + swapMargin, so undead is the one thing
-                                        // that moves him off his favorite (marth 11-30)
+        float holyLeanW       = 1.2f;   // UNDEAD CONTEXT (UndeadContext below): Holy theme gems (Sun, Turn Undead). With the level spread,
+                                        // weaponLinear + holyLeanW + levelStep > weaponElemental + favoriteW + 5 x levelStep + swapMargin,
+                                        // so undead is the one thing that moves him off his favorite (marth 11-30)
+        // UNDEAD CONTEXT (marth 2026-11-30: "Undead location or recent fight"): the holy lean is NOT a standing identity. It holds while
+        // he stands in an undead-lair location, or for this many seconds after he last fought an undead foe; then he goes back to his
+        // favorite element on the next reconcile.
+        float holyAfterUndeadS = 300.0f;
+        // FAVORITE ELEMENT TALLY (FavoriteElementOf, review F2 on 121edc4c). His MAIN cast line decides: a cast row under any condition
+        // but cond.foe_weak_<element> counts favMainRowW for its spell's damage element. A weakness-exploit row (cond.foe_weak_<e>)
+        // counts favWeakRowW for <e> and NOTHING for its spell (one row, one vote: no double count), so an opportunistic
+        // "foe weak to fire -> cast fire" row never outvotes a frost main line.
+        float favMainRowW     = 2.0f;
+        float favWeakRowW     = 0.5f;
         // SWAP-UP HYSTERESIS: a loose gem of ANOTHER family replaces a socketed one only when it scores more than this above it, so a small
         // input wobble (a lean, a perk rank, a sub-order step) never swaps a gem out and back. The same family upgrades on level / magnitude
-        // with no margin (a level never goes down, so that cannot ping-pong).
+        // with no margin (a level never goes down, so that cannot ping-pong). It does NOT cover a change of ROW (review F7 on 121edc4c,
+        // Docs/REVIEW-BACKLOG.md): a GENUINE Heavy / Light Armor skill gem whose armor direction flips falls armorSkill -> offDirection and
+        // is swapped out on that tick; the 10-17 LoreRim ping-pong is gone because those gems read as reused records (direction-free), not
+        // because of this margin. The undead context entering / leaving moves Holy gems on purpose (marth 11-30).
         float swapMargin      = 0.25f;
     };
     [[nodiscard]] inline const GemTuning& DefaultGemTuning() { static const GemTuning t; return t; }
@@ -116,10 +136,10 @@ namespace MFO::Iaus {
         bool          caster = false;
         std::uint32_t skills = 0;                       // skill bits on his direction
         std::array<std::uint8_t, 18> skillRanks{};      // owned perk ranks per skill: a skill gem's sub-order
-        // His FAVORITE element (kGemElement*; None = no favorite), from his own gambit rows (Logistics::GemReconcilePrefsFor: cast rows'
-        // damage element, cond.foe_weak_<element> rows). Stable: it changes only when his rows change (a class equip writes rows).
+        // His FAVORITE element (kGemElement*; None = no favorite), from his own gambit rows (FavoriteElementOf over the rows
+        // Logistics::GemReconcilePrefsFor reads). Stable: it changes only when his rows change (a class equip writes rows).
         std::int8_t   favoriteElement = kGemElementNone;
-        float         holyLean = 0.0f;                  // 0..1: he hunts the unholy (silver / unholy rows)
+        float         holyLean = 0.0f;                  // 0..1: the undead context holds (UndeadContext)
     };
 
     // ── the one reader of a gem's skill identity (gid / live name) ─────────────────────────────────────────────────────────────────
@@ -204,6 +224,39 @@ namespace MFO::Iaus {
         f.linearSub = GemWorthDetail::LinearSubOrder(a_gid);
         if (f.gemClass == GemClass::Skill) ReadGemSkill(a_gid, a_name, f);
         return f;
+    }
+
+    // ── the favorite element: ONE pure tally (review F2) ──────────────────────────────────────────────────────────────────────────
+    // One enabled gambit row as the tally sees it. castElement: the damage element of the row's cast spell (kGemElement*; None = not a
+    // cast row, or a spell without a fire / frost / shock damage effect). weakFor: the element of its cond.foe_weak_<element> condition
+    // (None = any other condition).
+    struct GemElementRow {
+        std::int8_t castElement = kGemElementNone;
+        std::int8_t weakFor     = kGemElementNone;
+    };
+    // His favorite element from his rows (see GemTuning::favMainRowW / favWeakRowW). The most counted wins; a tie keeps the first of
+    // fire / frost / shock, so the answer moves only when his rows do. Nothing counted -> None.
+    [[nodiscard]] inline std::int8_t FavoriteElementOf(const GemElementRow* a_rows, std::size_t a_n, const GemTuning& a_t = DefaultGemTuning()) {
+        float tally[kGemElements] = {};
+        auto valid = [](std::int8_t e) { return e >= 0 && e < kGemElements; };
+        for (std::size_t i = 0; i < a_n; ++i) {
+            const GemElementRow& r = a_rows[i];
+            if (valid(r.weakFor))          tally[r.weakFor] += a_t.favWeakRowW;       // a weakness-exploit row: its condition's element only
+            else if (valid(r.castElement)) tally[r.castElement] += a_t.favMainRowW;   // his main line
+        }
+        std::int8_t best = kGemElementNone;
+        float       bestN = 0.0f;
+        for (int e = 0; e < kGemElements; ++e)
+            if (tally[e] > bestN) { bestN = tally[e]; best = static_cast<std::int8_t>(e); }
+        return best;
+    }
+
+    // ── the undead context: when the holy lean applies (review F4, marth 11-30 "Undead location or recent fight") ─────────────────
+    // a_inUndeadLair: his current location (or one it sits in) carries an undead-lair location type (LocationTypes::IsUndeadLair).
+    // a_secondsSinceUndeadFight: seconds since he was last SEEN fighting an unholy foe this session (Followers::SecondsSinceUndeadFight;
+    // a huge value = never). Pure, so the harness tests the window edges.
+    [[nodiscard]] inline bool UndeadContext(bool a_inUndeadLair, float a_secondsSinceUndeadFight, const GemTuning& a_t = DefaultGemTuning()) {
+        return a_inUndeadLair || (a_secondsSinceUndeadFight >= 0.0f && a_secondsSinceUndeadFight <= a_t.holyAfterUndeadS);
     }
 
     struct GemWorthOut {
