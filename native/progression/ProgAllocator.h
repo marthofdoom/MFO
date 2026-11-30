@@ -403,6 +403,14 @@ namespace MFO::ProgAllocator {
 
     // ── the backend verbs (main thread; named [prog] reject lines) ──────────
     bool Enroll(RE::Actor* a_actor);
+    // marth 11-30 (review F1, "auto-enroll on class pick"): a Classes add-on class pick enrolls the follower in
+    // Progression through Enroll above (every refusal and side effect unchanged), so anyone with a class gets auto
+    // skill points. Already enrolled = nothing to do (true). Add-on absent = an info line, false (the documented
+    // degrade: no Progression, no auto skill points). Any other refusal = a WARN naming the class (Enroll's own line
+    // above it says why), false, never masked. The level-match on-ramp then runs on the next Progression poll
+    // (Poll.cpp, HasGrantClass): the same once-only level match a first Progression tab pick gives. MAIN THREAD
+    // (g_prog); the board's worker-side class equip posts here (Board_Classes.cpp ApplyClassEdit).
+    bool EnrollOnClassPick(RE::Actor* a_actor, std::string_view a_className);
     // a_classId = a declared ClassDef's id (§18.6). Auto-scales skills.
     bool SetClass(RE::Actor* a_actor, RE::FormID a_classId);
     // §5 double gate (prereq perk(s)/rank order + perkConditions.IsTrue on

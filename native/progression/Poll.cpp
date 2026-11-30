@@ -137,8 +137,9 @@ namespace MFO::ProgAllocator {
                 const bool prog = g_ready && st.enrolled;
 
                 // marth 11-30 "anyone with a class gets points": a Progression tab class OR an equipped add-on class opens the
-                // level ledger (HasGrantClass, SkillScale.cpp). The on-ramp SetClass gives a first Progression pick (level-match to
-                // the player, once) is given to a follower whose first class is an ADD-ON class, the first poll that sees it.
+                // level ledger (HasGrantClass, SkillScale.cpp). An add-on class pick ENROLLS him (EnrollOnClassPick, Verbs.cpp,
+                // posted by the board's class equip, review F1) with no Progression tab class, so this is his on-ramp: the same
+                // once-only level match to the player a first tab pick gives (SetClass), on the first poll that sees him enrolled.
                 const bool classed = prog && HasGrantClass(id, st);
                 if (classed && st.clsId == 0 && !st.veteranConsumed) {
                     st.progressionLevel = pl;

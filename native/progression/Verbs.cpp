@@ -19,6 +19,7 @@
 #include "MainThread.h"
 #include "Serialization.h"
 #include "State.h"
+#include "iaus/SkillGrant.h"   // CraftPerkTail: the craft-point perk tail (review F3)
 
 namespace MFO::ProgAllocator {
 
@@ -127,6 +128,24 @@ namespace MFO::ProgAllocator {
                      st.wasInPotentialFollowerFaction ? "yes" : "NO",
                      st.baseline.size(), strippedN, st.nativeTreePerksAtEnroll);
         return true;
+    }
+
+    bool EnrollOnClassPick(RE::Actor* a_actor, std::string_view a_className) {
+        if (!a_actor) return false;
+        if (!g_ready) {
+            spdlog::info("[prog] class pick \"{}\" on {}: Progression add-on absent, no enroll (no auto skill points)",
+                         a_className, NameOf(a_actor));
+            return false;
+        }
+        if (auto it = g_prog.find(a_actor->GetFormID()); it != g_prog.end() && it->second.enrolled) return true;
+        if (Enroll(a_actor)) {
+            spdlog::info("[prog] {} ENROLLED by his class pick \"{}\" (marth 11-30): the level match and auto skill "
+                         "points follow on the next Progression poll", NameOf(a_actor), a_className);
+            return true;
+        }
+        spdlog::warn("[prog] class pick \"{}\" did NOT enroll {} ({:08X}): see the enroll refusal line above; he gets no "
+                     "auto skill points until he can enroll", a_className, NameOf(a_actor), a_actor->GetFormID());
+        return false;
     }
 
     bool SetClass(RE::Actor* a_actor, RE::FormID a_classId) {
@@ -257,8 +276,20 @@ namespace MFO::ProgAllocator {
         // first; within a tree, nodes in catalog (BFS ≈ depth) order —
         // deterministic under any overhaul, no EDIDs anywhere. Effective
         // ranks first; marginal only when nothing effective is takeable.
+        // Review F3: then the CRAFT-POINT TAIL (iaus/SkillGrant.h CraftPerkTail): the crafting trees the weights leave out (at or over
+        // craftCeiling), walked ONLY while a craft point is available, so craft points are SPENT on the craft trees, never stranded.
+        namespace SG = Iaus::SkillGrant;
+        std::vector<std::pair<RE::ActorValue, bool>> trees;   // (tree, craft-point-only)
+        SG::Vec wv{};
+        for (const auto& [av, w] : weights) {
+            trees.emplace_back(av, false);
+            const int i = static_cast<int>(av) - SG::kFirstSkillAv;
+            if (i >= 0 && i < static_cast<int>(SG::kSkills)) wv[static_cast<std::size_t>(i)] = w;
+        }
+        for (const auto s : SG::CraftPerkTail(wv)) trees.emplace_back(static_cast<RE::ActorValue>(SG::kFirstSkillAv + static_cast<int>(s)), true);
         for (const bool wantEffective : { true, false }) {
-            for (const auto& [av, w] : weights) {
+            for (const auto& [av, craftOnly] : trees) {
+                if (craftOnly && CraftPerkPointsAvailable(st) <= 0) continue;
                 const auto* tree = FindTree(av);
                 if (!tree) continue;
                 for (const auto& node : tree->nodes) {

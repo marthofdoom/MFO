@@ -260,7 +260,11 @@ namespace MFO::ProgAllocator {
                     else if (act == Vocab::kActPickLocks) r.picksLocks = true;
                 }
                 CountSchools(d, r.ownSchoolRows);
-                if (CastingLine(d)) {
+                for (std::size_t i = 0; i < Classes::kClassCount; ++i)   // review F2: built from a hybrid = inherits casting (FitOf)
+                    if ((d.parentMask & Classes::Bit(static_cast<Classes::Id>(i))) != 0 &&
+                        Classes::Get(static_cast<Classes::Id>(i)).line == Classes::Line::Hybrid)
+                        r.hybridParent = true;
+                if (CastingLine(d) || r.hybridParent) {
                     Classes::Mask seen = Classes::Bit(a_id);
                     CollectCastingParents(d, seen, r.parentSchoolRows);
                 }

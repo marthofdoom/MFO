@@ -85,6 +85,7 @@ namespace MFO::Iaus::SkillGrant {
         bool          picksLocks = false;   // a default act.pick_locks row
         std::array<std::uint8_t, kGrantSchools> ownSchoolRows{};      // its declared cast rows per school (pendingRuling rows skipped)
         std::array<std::uint8_t, kGrantSchools> parentSchoolRows{};   // the same over the CASTING classes it is built from (a hybrid's school parent)
+        bool          hybridParent = false;   // built from a HYBRID-line class (a direct parent): it inherits casting (FitOf, review F2)
     };
 
     // What he actually uses (the filler reads it on the main thread at grant time). Weapon kinds: 0 OneHanded, 1 TwoHanded, 2 Archery, 3 Block.
@@ -112,6 +113,8 @@ namespace MFO::Iaus::SkillGrant {
         float parentSchoolUnitPerRow = 0.5f;   // PLACEHOLDER each cast row of a casting parent (a hybrid's school side)
         float casterFallbackSchoolUnit = 0.4f; // PLACEHOLDER a casting class with no declared school (T1 Mage, Dragonborn): each school, usage decides
         float hybridMagicFloor = 0.30f;    // PLACEHOLDER a Hybrid-line class's schools hold at least this share of its fit ("hybrids need relevant magic")
+        float inheritedMagicShare = 0.25f; // PLACEHOLDER a NON-casting class built from hybrids (Jaqspur, Nightingale, Listener, Ebony Warrior): its
+                                           // inherited schools hold exactly this share of its fit, so the weapon side stays its line (review F2)
         float sneakUnit = 1.0f;            // PLACEHOLDER Sneak for a sneak class
         float thiefSkillUnit = 0.75f;      // PLACEHOLDER Pickpocket and Lockpicking for a sneak class (and a steal / pick-locks row)
         float darkSneakUnit = 0.5f;        // PLACEHOLDER Sneak for a dark (light-only) class: the Nightblade
@@ -147,7 +150,10 @@ namespace MFO::Iaus::SkillGrant {
     [[nodiscard]] inline Vec FitOf(const ClassRow& a_c, const GrantTuning& a_t = kGrantTuning) {
         Vec v{};
         if (!a_c.valid) return v;
-        const bool casting = a_c.line == Line::Mage || a_c.line == Line::Hybrid;
+        // A casting class casts; so does a class BUILT FROM a hybrid (marth 11-30, review F2 "Yes, hybrids": Jaqspur and Nightingale, and
+        // by the same rule Listener and Ebony Warrior, take their hybrid parents' schools in the base). The filler collects those parents'
+        // rows into parentSchoolRows for any such class; the hybrid magic FLOOR stays a Hybrid-line rule.
+        const bool casting = a_c.line == Line::Mage || a_c.line == Line::Hybrid || a_c.hybridParent;
         bool melee = false, light = false;
         if (a_c.weapons & Wpn::kUnrestricted) {
             switch (a_c.line) {
@@ -193,11 +199,15 @@ namespace MFO::Iaus::SkillGrant {
             if (a_c.picksLocks) v[I(Skill::Lockpicking)] += a_t.thiefSkillUnit;
         }
 
-        // "hybrids need relevant magic skill points": the schools hold at least hybridMagicFloor of a Hybrid-line fit.
-        if (a_c.line == Line::Hybrid && magic > 0.0f) {
-            const float total = detail::Sum(v), rest = total - magic, floor = detail::Clamp01(a_t.hybridMagicFloor);
-            if (rest > 0.0f && floor < 1.0f && magic / total < floor) {
-                const float k = floor * rest / ((1.0f - floor) * magic);   // magic' / (rest + magic') = floor
+        // "hybrids need relevant magic skill points": the schools hold at least hybridMagicFloor of a Hybrid-line fit. A class that only
+        // INHERITS casting from hybrid parents (review F2) holds exactly inheritedMagicShare: its parents' rows add up over two or three
+        // parents (an N-of unlock lists every candidate), so the raw sum would outweigh its own weapon side.
+        const bool inheritedOnly = a_c.hybridParent && a_c.line != Line::Mage && a_c.line != Line::Hybrid;
+        if ((a_c.line == Line::Hybrid || inheritedOnly) && magic > 0.0f) {
+            const float total = detail::Sum(v), rest = total - magic;
+            const float share = detail::Clamp01(inheritedOnly ? a_t.inheritedMagicShare : a_t.hybridMagicFloor);
+            if (rest > 0.0f && share < 1.0f && (inheritedOnly || magic / total < share)) {   // inherited: 0 = none
+                const float k = share * rest / ((1.0f - share) * magic);   // magic' / (rest + magic') = share
                 for (std::size_t s = 0; s < kGrantSchools; ++s) v[SchoolSkill(s)] *= k;
             }
         }
@@ -219,6 +229,9 @@ namespace MFO::Iaus::SkillGrant {
         for (std::size_t s = 0; s < kGrantSchools; ++s) u[SchoolSkill(s)] = detail::Clamp01(static_cast<float>(a_u.spellsKnown[s]) / full);
         return u;
     }
+
+    // The crafting skills in the scorer's crafting order (the craft share's walk, and the craft-point perk tail below).
+    inline constexpr std::array<std::size_t, 3> kCraftSkills = { I(Skill::Smithing), I(Skill::Enchanting), I(Skill::Alchemy) };
 
     struct GrantIn {
         bool                  classesOn = false;   // his class tree is on (the add-on active AND a class equipped on him)
@@ -295,15 +308,14 @@ namespace MFO::Iaus::SkillGrant {
         o.base = base;
 
         // SHARES: a block with nothing in it hands its share to the base.
-        constexpr std::size_t kCraft[3] = { I(Skill::Smithing), I(Skill::Enchanting), I(Skill::Alchemy) };
-        for (const auto s : kCraft) if (a_in.skill[s] < a_t.craftCeiling) ++o.craftUnder;
+        for (const auto s : kCraftSkills) if (a_in.skill[s] < a_t.craftCeiling) ++o.craftUnder;
         o.craftShare    = o.craftUnder > 0 ? (std::min)(0.5f, detail::Clamp01(a_t.craftShare)) : 0.0f;
         o.masteredShare = detail::Sum(masteredFit) > 0.0f ? (std::min)(0.45f, detail::Clamp01(a_t.masteredShare)) : 0.0f;
         o.baseShare     = 1.0f - o.craftShare - o.masteredShare;   // the table keeps it the majority ("the majority of the points go into what he is trying to be")
 
         for (std::size_t s = 0; s < kSkills; ++s) o.w[s] = base[s] * o.baseShare + masteredFit[s] * o.masteredShare;
         if (o.craftUnder > 0)
-            for (const auto s : kCraft) if (a_in.skill[s] < a_t.craftCeiling) o.w[s] += o.craftShare / static_cast<float>(o.craftUnder);
+            for (const auto s : kCraftSkills) if (a_in.skill[s] < a_t.craftCeiling) o.w[s] += o.craftShare / static_cast<float>(o.craftUnder);
         detail::Normalize(o.w);
         o.any = detail::Sum(o.w) > 0.0f;
         return o;
@@ -315,6 +327,16 @@ namespace MFO::Iaus::SkillGrant {
         std::vector<std::size_t> out;
         for (std::size_t s = 0; s < kSkills; ++s) if (a_w[s] > 0.0f) out.push_back(s);
         std::stable_sort(out.begin(), out.end(), [&](std::size_t a, std::size_t b) { return a_w[a] > a_w[b]; });
+        return out;
+    }
+
+    // THE CRAFT-POINT TAIL (review F3): the crafting trees the weights do NOT list (every one at or over craftCeiling takes no crafting
+    // share, so PerkTreeOrder leaves it out), in kCraftSkills order. The perk pick walks it AFTER PerkTreeOrder and ONLY to spend a CRAFT
+    // point (Verbs.cpp AllocateNextEligible): a craft point is SPENT on a crafting tree even when every crafting skill is at the
+    // ceiling, never stranded; a general point never goes here (it waits for the trees the grant weighs).
+    [[nodiscard]] inline std::vector<std::size_t> CraftPerkTail(const Vec& a_w) {
+        std::vector<std::size_t> out;
+        for (const auto s : kCraftSkills) if (!(a_w[s] > 0.0f)) out.push_back(s);
         return out;
     }
 

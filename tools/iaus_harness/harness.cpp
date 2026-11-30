@@ -4014,6 +4014,14 @@ static void FireOnceAndPartyGapRules() {
     constexpr std::uint16_t kSgMelee1H2H = SG::Wpn::kOneHand | SG::Wpn::kTwoHand;
     SG::ClassRow SgWitchhunter() { return SgRow(SG::Line::Hybrid, SG::Root::Ranged, kSgArcherSet, { 1, 0, 0, 0, 0 }, { 2, 0, 1, 1, 0 }); }   // own Paralyze; parent Warlock
     SG::ClassRow SgScout()       { return SgRow(SG::Line::Hybrid, SG::Root::Ranged, kSgArcherSet, { 0, 0, 0, 0, 2 }, { 0, 0, 0, 0, 3 }); }   // own Heal x2; parent Healer
+    // review F2: Ranged T4s built from hybrids (ClassTable.cpp: Jaqspur 2 of Ranger / Scout / Witchhunter, Nightingale Master Thief + Witchhunter;
+    // no own cast rows). parentSchoolRows = what GrantClassRow's CollectCastingParents sums: Scout own Heal x2 + its Healer parent (Resto x3),
+    // Witchhunter own Paralyze + its Warlock parent {2,0,1,1,0}.
+    SG::ClassRow SgJaqspur() { auto r = SgRow(SG::Line::Ranged, SG::Root::Ranged, kSgArcherSet, {}, { 3, 0, 1, 1, 5 }); r.hybridParent = true; return r; }
+    SG::ClassRow SgNightingale() {
+        auto r = SgRow(SG::Line::Ranged, SG::Root::Ranged, kSgThiefSet, {}, { 3, 0, 1, 1, 0 });
+        r.hybridParent = true; r.sneaks = true; return r;
+    }
     SG::ClassRow SgThief() { auto r = SgRow(SG::Line::Ranged, SG::Root::Ranged, kSgThiefSet); r.sneaks = true; r.dark = true; r.steals = true; r.picksLocks = true; return r; }
     SG::ClassRow SgWarrior()     { return SgRow(SG::Line::Melee, SG::Root::Melee, kSgMelee1H2H); }
     SG::ClassRow SgEvoker()      { return SgRow(SG::Line::Mage, SG::Root::Mage, SG::Wpn::kDagger | SG::Wpn::kStaff, { 0, 0, 2, 0, 0 }); }
@@ -4134,6 +4142,50 @@ static void FireOnceAndPartyGapRules() {
             SG::Vec tie{}; tie[3] = 0.5f; tie[1] = 0.5f;
             const auto t = SG::PerkTreeOrder(tie);
             Check(t.size() == 2 && t[0] == 1 && t[1] == 3, "SkillGrant perks: a tie goes to the lower skill index (deterministic)");
+        }
+        {   // review F1 (marth 11-30 "auto-enroll on class pick"): a class-only follower (an add-on class, NO Progression tab class / list) gets
+            // weights from every kind of class row. The enroll itself is engine-side (Verbs.cpp EnrollOnClassPick, posted by the board's
+            // class equip); this proves the grant it opens is never empty for a picked class.
+            bool all = true;
+            for (const auto& c : { SgWitchhunter(), SgScout(), SgThief(), SgWarrior(), SgEvoker(), SgJaqspur(), SgNightingale(),
+                                   SgRow(SG::Line::Mage, SG::Root::Mage, SG::Wpn::kUnrestricted) }) {
+                const auto o = SG::Grant(SgOn(c));
+                float sum = 0.0f; for (float x : o.w) sum += x;
+                all = all && o.any && o.fromClass && std::abs(sum - 1.0f) < 1e-4f;
+            }
+            Check(all, "SkillGrant F1: a class-only follower (no Progression tab list) gets a full grant from his picked class");
+        }
+        {   // review F2 (marth 11-30 "Yes, hybrids"): a class BUILT FROM hybrids inherits their casting, held at inheritedMagicShare
+            const auto jq = SG::Grant(SgOn(SgJaqspur())); SgShow("Jaqspur", jq);
+            const auto ng = SG::Grant(SgOn(SgNightingale())); SgShow("Nightingale", ng);
+            const auto jf = SG::FitOf(SgJaqspur()); float jt = 0.0f; for (float x : jf) jt += x;
+            float jm = 0.0f; for (std::size_t s = 0; s < SG::kGrantSchools; ++s) jm += jf[SG::SchoolSkill(s)];
+            Check(std::abs(jm / jt - SG::kGrantTuning.inheritedMagicShare) < 1e-4f && W(jq, S::Restoration) > 0.0f && W(jq, S::Alteration) > 0.0f,
+                  "SkillGrant F2: Jaqspur (Ranged T4 from Scout / Witchhunter) takes their schools at exactly inheritedMagicShare of its fit");
+            Check(W(jq, S::Archery) > W(jq, S::Restoration) && W(jq, S::HeavyArmor) == 0.0f,
+                  "SkillGrant F2: Jaqspur's weapon side stays its line (Archery above any school, no Heavy armor)");
+            Check(SgMagic(ng.w) > 0.0f && W(ng, S::Alteration) > 0.0f && W(ng, S::Restoration) == 0.0f && W(ng, S::Sneak) > 0.0f,
+                  "SkillGrant F2: Nightingale (from Master Thief / Witchhunter) takes the Witchhunter side's schools and keeps Sneak");
+            auto noFlag = SgJaqspur(); noFlag.hybridParent = false;
+            Check(SgMagic(SG::Grant(SgOn(noFlag)).w) == 0.0f,
+                  "SkillGrant F2: the inherited casting comes from the hybrid-parent fact, not a class name (no flag = no schools)");
+            const auto ranger = SG::Grant(SgOn(SgRow(SG::Line::Ranged, SG::Root::Ranged, kSgArcherSet)));
+            Check(SgMagic(ranger.w) == 0.0f, "SkillGrant F2: a Ranged class with no hybrid parent (Ranger) still gets no schools");
+        }
+        {   // review F3: bAutoPerks never strands craft points at the crafting ceiling
+            auto in = SgOn(SgWarrior());
+            const auto low = SG::Grant(in);
+            Check(SG::CraftPerkTail(low.w).empty(), "SkillGrant F3: crafting under the ceiling = the crafting trees are in the weights, no tail");
+            in.skill[SG::I(S::Smithing)] = 60.0f; in.skill[SG::I(S::Enchanting)] = 50.0f; in.skill[SG::I(S::Alchemy)] = 75.0f;
+            const auto hi = SG::Grant(in);
+            const auto tail = SG::CraftPerkTail(hi.w);
+            const auto order = SG::PerkTreeOrder(hi.w);
+            bool none = true; for (const auto s : SG::kCraftSkills) none = none && std::find(order.begin(), order.end(), s) == order.end();
+            Check(none && tail.size() == 3 && tail[0] == SG::I(S::Smithing) && tail[1] == SG::I(S::Enchanting) && tail[2] == SG::I(S::Alchemy),
+                  "SkillGrant F3: every crafting skill at the ceiling = all three crafting trees in the craft-point tail, in the scorer's crafting order");
+            in.skill[SG::I(S::Enchanting)] = 20.0f; in.skill[SG::I(S::Alchemy)] = 20.0f;
+            const auto one = SG::CraftPerkTail(SG::Grant(in).w);
+            Check(one.size() == 1 && one[0] == SG::I(S::Smithing), "SkillGrant F3: only the crafting trees the weights leave out join the tail");
         }
     }
 
