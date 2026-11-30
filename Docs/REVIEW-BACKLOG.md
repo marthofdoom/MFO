@@ -3168,6 +3168,11 @@ Over-barring is the point (marth 2026-11-11, interim), but a town with many guar
 `IsAnOwner(ref, actor, useFaction, requiresOwner)` (AE id 20210, the engine's own pickup/steal test) is NOT bound: it is a new address id
 (tier A, needs a VerifiedAddresses row). The gate reads ExtraOwnership / `GetOwner()` data instead and bars ANY non-follower-side owner,
 which is stricter than the engine's test (the faction-rank rule is approximated by membership). Bind it only with a seat row.
+UPDATE 2026-11-30 (`fix/town-theft-bounty`): the premise was wrong in one respect: `IsAnOwner` is CommonLib's own binding
+(`RELOCATION_ID(19805, 20210)`, 1.7.104 MAPPED at 0x300CF0 in the fork's `data/idmap-1.7.104-fork-full.csv`), the same class as
+`GetOwner` / `IsCrimeToActivate`, which MFO already calls with no MFO seat row; its 4-argument shape was disassembled on 1.6.1170
+(0x2FA6F0, called by PickUpObject at 0x678809) and 1.5.97 (0x2A6EE0). It is now called on the MAIN thread at the loose-take write
+(`TheftGate::PickupCrime`). The worker's per-copy bar (`TakeBarred`) stays data-only and stricter; this entry stays OPEN for that half only.
 
 ### MFO-B792 (SEV-5, OPEN, logistics/TheftGate.cpp Take, against the theft-gate round, author's note)
 A plain (extra-list-free) copy that shares a stack with a barred copy is never taken (RemoveItem cannot choose the copy), so one stolen

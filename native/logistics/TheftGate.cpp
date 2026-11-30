@@ -855,4 +855,37 @@ namespace MFO::Logistics::TheftGate {
         NoteAction(a_follower->GetFormID(), a_road, a_ref->GetFormID(), "take");
         return nullptr;
     }
+
+    // The write-time crime test (TheftGate.h). Main thread only: IsAnOwner / IsCrimeToActivate are the engine's own functions and the
+    // activation that follows is a main-thread write. Fail closed anywhere else (a caller on the worker is a bug: said loudly, never taken).
+    const char* PickupCrime(RE::Actor* a_follower, RE::TESObjectREFR* a_ref, Road a_road) {
+        if (!a_follower || !a_ref) return "no follower / ref";
+        auto* base = a_ref->GetBaseObject();
+        auto* pc   = RE::PlayerCharacter::GetSingleton();
+        const char* why = nullptr;
+        RE::TESForm* owner = a_ref->GetOwner();
+        if (!MainThread::EngineWritesAllowed()) {
+            spdlog::error("[theft-gate] F={:08X} ref={:08X}: PickupCrime called off the main thread -- refused (fail closed)",
+                          a_follower->GetFormID(), a_ref->GetFormID());
+            why = "the write-time test ran off the main thread (refused, fail closed)";
+        } else if (!pc) {
+            why = "no player (refused, fail closed)";
+        } else if (!a_ref->IsAnOwner(a_follower, true, false)) {
+            why = "the engine's pickup test: he is not an owner (PickUpObject would raise a steal alarm, charged to the player)";
+        } else if (!a_ref->IsAnOwner(pc, true, false)) {
+            why = "the engine's harvest test: the player is not an owner (a steal alarm charged to the player)";
+        } else if (a_ref->IsCrimeToActivate()) {
+            why = "the engine's activate test: a crime to activate";
+        } else if (owner) {
+            why = "owned (never steal)";   // MFO policy, the scan's LooseRefBarred bar re-read at the write (any owner, the player's included)
+        } else if (auto* cell = a_ref->GetParentCell(); cell && cell->GetOwner()) {
+            owner = cell->GetOwner();
+            why   = "the cell is owned";
+        }
+        if (why) {
+            Say(a_follower, a_road, a_ref, base, 1, owner, "write (main thread, before the activation)", why);
+            NoteAction(a_follower->GetFormID(), a_road, a_ref->GetFormID(), "barred at the write");
+        }
+        return why;
+    }
 }

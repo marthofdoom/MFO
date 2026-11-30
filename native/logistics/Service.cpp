@@ -1034,6 +1034,15 @@ namespace MFO::Logistics {
                                     return;
                                 }
                                 TheftGate::NoteAction(folID, TheftGate::Road::Steal, refID, "take (owned item)");
+                            } else if (r && f) {
+                                // ClickUp 1dfcuabczbg: every other loose take re-asks the ENGINE'S OWN crime tests here, on the main thread,
+                                // immediately before the activation (TheftGate::PickupCrime), so nothing that changed since the worker's
+                                // arrival verdict can make this pickup a theft charged to the player. Refused = no activation; the readback
+                                // next tick sees a no-op and ends the leg as it does for any no-op.
+                                if (const char* why = TheftGate::PickupCrime(f, r, flora ? TheftGate::Road::Flora : TheftGate::Road::Loose)) {
+                                    spdlog::info("[acquire] F={:08X} ref={:08X}: take REFUSED at the write -- {}", folID, refID, why);
+                                    return;
+                                }
                             }
                             if (r && f) {
                                 // 86e3haxqx: the engine's pickup sound for THIS activation plays at the
