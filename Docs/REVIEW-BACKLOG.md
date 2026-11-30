@@ -4328,3 +4328,7 @@ Raised against `bdad70d2` (`feat/buff-stock`), reviewer log `_agentlogs/mfo/revi
 
 - **N9, SEV-5 (verbatim):** count edges: ReadLootInv counts a hostile non-poison drug into LootInv::types (only c.poison is skipped) while NoteConsumable drops every hostile item, so "the same count IAUS reads" is not exact for drugs; Kit::buff[k] best item may be a FOOD while the unlock counts potions only (an unlocked type can make the food the drunk item). Cosmetic.
   Reasoning: the reviewer graded it cosmetic. Author's note (fix round 2): a drug has no buff fx after `ReadConsumable` (it returns before `ConsumableBuffs` for a hostile item, `logistics/LootNeed.cpp ReadConsumableImpl`), so the first edge counts nothing today; the second only picks which item of an already-unlocked type is drunk. Drain with the next buff-potion round.
+
+### TOWN-THEFT: review on 65af58b7 (Opus, tier B, verdict merge); F1-F4 SEV-5 deferred
+
+Raised against `65af58b7` (`fix/town-theft-bounty`). Full verbatim findings and reasoning: `_agentlogs/mfo/review-town-theft.md` (end). Summary: F1 refused coin purse logs a misleading 'NOT credited' WARN and goes sticky (only on a one-frame ownership change); F2 'steal alarm, charged to the player' wording for player/follower-owned refs barred by MFO's any-owner policy; F3 the DEV step f refusal lands in the crime-probe action ring and [theft-gate] log; F4 policy: IsAnOwner called through CommonLib's own id with no VerifiedAddresses row (coordinator accepted 11-30: same as GetOwner, signature + ids verified on 1.6/1.5/1.7).
