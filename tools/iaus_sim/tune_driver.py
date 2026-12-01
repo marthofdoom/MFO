@@ -1577,21 +1577,8 @@ def search_class(cls, knobs):
     done_cls = SUMMARY["stages"].get("classes", {})
     base = [k for t in sorted(T1) if t != cls and done_cls.get(t, {}).get("complete") for k in done_cls[t]["kept"]]
     # LIVENESS: the two outermost values of every knob on a few seeds; a knob that changes no seed's J is dead for this class
-    reqs = [req("builtin", cls, "g3", base, probe)]
-    for name, tmpl, shared, vals in kn:
-        for v in (vals[0], vals[-1]):
-            reqs.append(req("builtin", cls, "g3", base + [tmpl.format(c=cls, v=v)], probe))
-    res = jmany(reqs)
-    base_j, live, dead = res[0], [], []
-    for i, (name, tmpl, shared, vals) in enumerate(kn):
-        best = 0.0
-        for r in (res[1 + 2 * i], res[2 + 2 * i]):
-            d = [y[0] - x[0] for x, y in zip(base_j, r)]
-            if any(abs(x) > 1e-9 for x in d):
-                best = max(best, abs(sum(d) / len(d)), 1e-6)
-        (live if best > CFG["min_probe"] else dead).append((best, name, tmpl, shared, vals))
-    live.sort(key=lambda x: -x[0])
-    log("classes %s: %d knobs, %d live, %d dead" % (cls, len(kn), len(live), len(dead)))
+    live, dead, carried = liveness(cls, kn, base, probe)
+    log("classes %s: %d knobs, %d live, %d dead%s" % (cls, len(kn), len(live), len(dead), carried))
     # a value the rejudge stage accepted for this class is the starting table, and its knob is not searched again
     kept, rows, done = [r["spec"] for r in SUMMARY["stages"].get("rejudge", []) if r.get("accepted") and r["class"] == cls], [], set()
     for ps in range(CFG["passes"]):
@@ -1671,6 +1658,71 @@ def search_class(cls, knobs):
     SUMMARY["stages"].setdefault("classes", {})[cls] = out
     save_summary()
     return out
+
+
+# THE CARRY OF ORDER (sim-plan-1130 S1a item 5, cut 9). The liveness screen of a class (which knobs move his J at all, and how much) is
+# written to the store by (class, behaviour id, context). A later round reads it as ORDER only: every gate still measures on its own binary.
+#   same behaviour id AND same context (the base table, the probe seeds, the world's identity less the binary): a knob dead there is not
+#     probed again (the same inputs on the same behaviour give the same J); the live ones are probed as always (their order is measured).
+#   otherwise (another behaviour id, another base): CARRY["sample"] of the carried dead list (at least 1, chosen by name) is probed with the
+#     live ones; if ANY of them is live, every carried dead knob is probed. A knob the carry has never seen is always probed.
+CARRY = {"sample": 0.10}
+
+
+def liveness_ctx(cls, base, probe):
+    """What a liveness screen depends on besides the binary: the base table, the probe seeds, the min_probe bar, the built-in world's identity."""
+    wid = ident("builtin").split("|", 1)
+    return hashlib.sha256(json.dumps([cls, sorted(base), list(probe), CFG["min_probe"], wid[1] if len(wid) > 1 else ""]).encode()).hexdigest()[:16]
+
+
+def liveness(cls, kn, base, probe):
+    """-> (live [(sensitivity, name, tmpl, shared, vals)] most sensitive first, dead [...], a note for the log)."""
+    bid = REUSER.bid(sha(A.bin), A.bin, cls, "j") if REUSER else None
+    ctx = liveness_ctx(cls, base, probe)
+    names = {k[0] for k in kn}
+    rec = STORE.carry(cls) if bid else []
+    same = next((r for r in rec if r[0] == bid and r[1] == ctx), None)
+    prev = same or (rec[0] if rec else None)
+    carried_dead = sorted(set(prev[2]["dead"]) & names) if prev else []
+    if same:
+        skip, note = set(carried_dead), "; %d dead knob(s) carried (same behaviour id and context), not probed" % len(carried_dead)
+    elif prev:
+        pick = {n for n in carried_dead if int(hashlib.sha256(n.encode()).hexdigest()[:8], 16) % max(1, int(round(1.0 / CARRY["sample"]))) == 0} or set(carried_dead[:1])
+        skip, note = set(carried_dead) - pick, "; carried dead list of behaviour id %s: %d of %d probed again" % (prev[0], len(pick), len(carried_dead))
+    else:
+        skip, note = set(), ""
+
+    def probe_knobs(sub):
+        reqs = [req("builtin", cls, "g3", base, probe)]
+        for name, tmpl, shared, vals in sub:
+            for v in (vals[0], vals[-1]):
+                reqs.append(req("builtin", cls, "g3", base + [tmpl.format(c=cls, v=v)], probe))
+        res = jmany(reqs)
+        out = []
+        for i, (name, tmpl, shared, vals) in enumerate(sub):
+            best = 0.0
+            for r in (res[1 + 2 * i], res[2 + 2 * i]):
+                d = [y[0] - x[0] for x, y in zip(res[0], r)]
+                if any(abs(x) > 1e-9 for x in d):
+                    best = max(best, abs(sum(d) / len(d)), 1e-6)
+            out.append((best, name, tmpl, shared, vals))
+        return out
+
+    got = probe_knobs([k for k in kn if k[0] not in skip])
+    woke = [n for b, n, *_ in got if n in set(carried_dead) - skip and b > CFG["min_probe"]]
+    if woke and not same:
+        got += probe_knobs([k for k in kn if k[0] in skip])
+        note += "; %s came alive: every carried dead knob probed again" % ",".join(woke)
+        skip = set()
+    by = {g[1]: g for g in got}
+    live, dead = [], []
+    for name, tmpl, shared, vals in kn:
+        g = by.get(name, (0.0, name, tmpl, shared, vals))
+        (live if g[0] > CFG["min_probe"] else dead).append(g)
+    live.sort(key=lambda x: -x[0])
+    if bid:
+        STORE.put_carry(cls, bid, ctx, {"live": [[n, round(x, 6)] for x, n, *_ in live], "dead": [n for _, n, *_ in dead], "probed": len(by), "skipped": sorted(skip)})
+    return live, dead, note
 
 
 def stage_classes():

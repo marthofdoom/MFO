@@ -1914,5 +1914,65 @@ class GapSampleRule(unittest.TestCase):   # sim-plan-1130 S1a item 4; marth 11-3
             T.follow_oracle, T.final_curves, T.A = saved
 
 
+class OrderCarry(unittest.TestCase):   # sim-plan-1130 S1a item 5: the liveness screen is carried as ORDER only
+    def setUp(self):
+        import store as S
+        self.d = tempfile.mkdtemp()
+        self.saved = (T.STORE, T.REUSER, T.A, T.CFG, T.jmany)
+        sim = os.path.join(self.d, "sim")
+        open(sim, "w").write("x")
+        T.A = types.SimpleNamespace(bin=sim, world="v2", builtin_worth=None)
+        T.STORE = S.Store(":memory:")
+        T.CFG = dict(T.FULL)
+        self.bid = "b1"
+        T.REUSER = types.SimpleNamespace(bid=lambda b, p, c, lv: self.bid)
+        self.alive = {"k0", "k1"}   # knobs that move J
+        self.probed = []
+
+        def jmany(reqs):
+            out = []
+            for w, c, g, curves, sets, b, seeds in reqs:
+                names = [cv.split(":")[1].split("=")[0] for cv in curves]
+                self.probed += names
+                out.append([(50.0 + sum(1.0 for n in names if n in self.alive), 0, 0)] * len(seeds))
+            return out
+        T.jmany = jmany
+        self.kn = [("k%d" % i, "{c}:k%d={v}" % i, 1.0, [0.5, 2.0]) for i in range(40)]
+
+    def tearDown(self):
+        T.STORE, T.REUSER, T.A, T.CFG, T.jmany = self.saved
+
+    def run_(self, base=()):
+        del self.probed[:]
+        live, dead, note = T.liveness("knight", self.kn, list(base), range(1, 7))
+        return [n for _, n, *_ in live], [n for _, n, *_ in dead], note, set(self.probed)
+
+    def test_first_round_probes_all_and_a_same_behaviour_round_skips_the_dead(self):
+        live, dead, note, pr = self.run_()
+        self.assertEqual((sorted(live), len(dead), len(pr)), (["k0", "k1"], 38, 40))
+        live2, dead2, note2, pr2 = self.run_()
+        self.assertEqual((live2, dead2), (live, dead))
+        self.assertEqual(pr2, {"k0", "k1"})                       # the 38 dead knobs are not probed again
+        self.assertIn("38 dead knob(s) carried", note2)
+        live3, _, _, pr3 = self.run_(base=["melee:x=1"])            # another context (base table): the sample only
+        self.assertLess(len(pr3), 40)
+        self.assertGreater(len(pr3), 2)
+        self.assertEqual(sorted(live3), ["k0", "k1"])
+
+    def test_another_behaviour_samples_the_dead_and_reprobes_all_if_one_woke(self):
+        self.run_()
+        self.bid = "b2"
+        pick = [n for n in ("k%d" % i for i in range(2, 40)) if int(__import__("hashlib").sha256(n.encode()).hexdigest()[:8], 16) % 10 == 0]
+        self.assertTrue(pick)
+        live, dead, note, pr = self.run_()
+        self.assertEqual(pr, {"k0", "k1"} | set(pick))              # 10% of the carried dead list
+        self.alive.add(pick[0])
+        self.bid = "b3"
+        live, dead, note, pr = self.run_()
+        self.assertEqual(len(pr), 40)                               # one came alive: every carried dead knob probed
+        self.assertIn(pick[0], live)
+        self.assertIn("came alive", note)
+
+
 if __name__ == "__main__":
     unittest.main()
