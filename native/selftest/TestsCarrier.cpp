@@ -253,7 +253,9 @@ namespace MFO::SelfTest {
             const auto d   = Delta(c, w);
             const double now = NowMs();
             if (w.filedMs == 0 && (w.carry ? d.filed : d.plain) > 0) w.filedMs = now;
-            if (const auto p = APMFBridge::GetOffenseCastProxy(c.id, APMFBridge::kApmfHandLeft); p && p != w.spell && !w.proxy) w.proxy = p;
+            // the proxy is adopted only when it is a copy of THIS window's spell (review F1 of 1c254fcc: with two windows on the one LEFT claim, the
+            // first-nonzero proxy could be the other window's copy)
+            if (const auto p = APMFBridge::GetOffenseCastProxy(c.id, APMFBridge::kApmfHandLeft); p && !w.proxy && CopyOf(p, src)) w.proxy = p;
             w.srcCasts = w.copyCasts = 0;
             for (const auto& f : FiresSince(c.id, w.startMs)) {
                 if (f.spell == w.spell) { ++w.srcCasts; if (!w.firstSrcMs) w.firstSrcMs = f.ms; }
@@ -296,14 +298,19 @@ namespace MFO::SelfTest {
         }
         std::string Facts(Ctx& c, const Win& w) {
             const auto d = Delta(c, w);
-            return std::format("{} {}: claims filed WITH the bit {} (refused {}), WITHOUT {}; proxy {}; engine casts: source {}, copy {}{}; effect {} (via the copy {}, "
+            return std::format("{} {}: claims filed WITH the bit {} (refused {}), WITHOUT {}; copy form matched (CopyOf this spell) via the proxy {}; engine casts: source {}, copy {}{}; effect {} (via the copy {}, "
                                "longest up {:.1f} s); attempts {}",
                                Name(w.spell), w.carry ? "CARRIED" : "native (no bit)", d.filed, d.refused, d.plain, w.proxy ? Hex(w.proxy) : "none seen",
                                w.srcCasts, w.copyCasts, w.copySeen ? " (" + Hex(w.copySeen) + ")" : std::string{}, w.upEver ? "UP" : "never up",
                                w.upViaCopy ? "yes" : "no", w.longestUpMs / 1000.0, w.attempts);
         }
         // The window's own verdict once it fired or was exhausted: nullopt = keep going.
-        enum class WV { Running, Ok, NoFire, WrongRoad, Refused };
+        // NeverUp: it fired and the settle time passed, but its effect was never seen up (review F2 of 1c254fcc)
+        enum class WV { Running, Ok, NoFire, WrongRoad, Refused, NeverUp };
+        bool IsWard(RE::FormID a_spell) {
+            auto* sp = Sp(a_spell);
+            return sp && Actuation::ClassifyArchetype(sp).row == Actuation::EngineRow::Ward;
+        }
         WV Judge(Ctx& c, Win& w) {
             Observe(c, w);
             const auto d = Delta(c, w);
@@ -311,8 +318,19 @@ namespace MFO::SelfTest {
             if (w.carry && w.srcCasts > 0 && w.copyCasts == 0 && d.filed > 0) return WV::WrongRoad;   // the SOURCE cast while the carrier claim stood
             if (!w.carry && d.filed > 0) return WV::WrongRoad;                                          // a native window filed with the bit
             if (HasFired(w) && w.upEver && NowMs() - (w.carry ? w.firstCopyMs : w.firstSrcMs) >= kT.settle * 1000.0) return WV::Ok;
+            if (HasFired(w) && !w.upEver && NowMs() - (w.carry ? w.firstCopyMs : w.firstSrcMs) >= kT.settle * 1000.0) return WV::NeverUp;
             if (Attempt(c, w) == Att::Exhausted) return WV::NoFire;
             return WV::Running;
+        }
+
+        // The verdict of a window that fired but whose effect was never seen up. A ward is never "up" in the effect mirror (the plan says so),
+        // so for a ward that is INFO: the cast is proven, the effect is not observable. Any other spell's purpose needs the effect: FAIL.
+        Step NeverUpStep(const Win& w, const std::string& a_facts, const std::string& a_prefix = {}) {
+            const int casts = w.carry ? w.copyCasts : w.srcCasts;
+            const auto what = std::format("{}fired {} time(s) through {} {}, the effect was NEVER observed up (settle {:.0f} s elapsed): {}", a_prefix, casts,
+                                          w.carry ? "its copy" : "the source", w.carry && w.copySeen ? Hex(w.copySeen) : Hex(w.spell), kT.settle, a_facts);
+            return IsWard(w.spell) ? Step::Info("a ward, whose effect the mirror cannot show up, so the cast is the proof and the effect is not judged: " + what)
+                                   : Step::Fail("the effect is what this test needs and it was never seen: " + what);
         }
 
         // ── per-run state (worker only; a follower runs one test at a time) ──────────────────────────
@@ -421,6 +439,7 @@ namespace MFO::SelfTest {
             case WV::NoFire:
                 return Done(c, a_id, Step::Fail(std::format("NOT FIRED in {} attempt(s) of {:.0f} s each: {}. APMF.log: {}", w.attempts, kT.fireWait, s.note,
                                                             a_harbingerLines)));
+            case WV::NeverUp: return Done(c, a_id, NeverUpStep(w, s.note + ". APMF.log: " + a_harbingerLines));
             default: break;
             }
             if (!c.inCombat && c.elapsed > 15.0f) return Step::Retry("the fight ended first; " + s.note);
@@ -476,6 +495,7 @@ namespace MFO::SelfTest {
             if (v == WV::NoFire)
                 return Done(c, kId, Step::Info(std::format("NOT FIRED natively in {} attempt(s) (the 11-30c Oakflesh NO shape, not the carrier's: no bit was set): {}. "
                                                            "APMF.log: {}", w.attempts, s.note, kLook)));
+            if (v == WV::NeverUp) return Done(c, kId, NeverUpStep(w, s.note + ". APMF.log: " + kLook));
             if (!c.inCombat && c.elapsed > 15.0f) return Step::Retry("the fight ended first; " + s.note);
             return Step::Continue();
         }
@@ -505,10 +525,10 @@ namespace MFO::SelfTest {
                 const auto v = Judge(c, a);
                 s.note       = "native: " + Facts(c, a);
                 if (v == WV::WrongRoad) return Done(c, kId, Step::Fail("the native half carried the bit (the dev wish leaked): " + s.note));
-                if (v == WV::Ok || v == WV::NoFire) {
+                if (v == WV::Ok || v == WV::NoFire || v == WV::NeverUp) {
                     run.phase   = 1;
                     run.phaseMs = NowMs();
-                    run.note    = s.note + (v == WV::NoFire ? " (NOT FIRED natively)" : "");
+                    run.note    = s.note + (v == WV::NoFire ? " (NOT FIRED natively)" : v == WV::NeverUp ? " (fired natively, effect never seen up)" : "");
                 }
                 if (!c.inCombat && c.elapsed > 15.0f) return Step::Retry("the fight ended first; " + s.note);
                 return Step::Continue();
@@ -530,6 +550,7 @@ namespace MFO::SelfTest {
             case WV::Refused: return Done(c, kId, Step::Fail("Harbinger REFUSED the carrier claim: " + s.note));
             case WV::WrongRoad: return Done(c, kId, Step::Fail("the SOURCE was cast while the carrier claim stood: " + s.note));
             case WV::NoFire: return Done(c, kId, Step::Fail("the CARRIED cast NEVER FIRED: " + s.note + ". APMF.log: " + kLook));
+            case WV::NeverUp: return Done(c, kId, NeverUpStep(b, s.note + ". APMF.log: " + kLook));
             default: break;
             }
             if (!c.inCombat && c.elapsed > 15.0f) return Step::Retry("the fight ended first; " + s.note);
@@ -569,19 +590,27 @@ namespace MFO::SelfTest {
                 for (auto& w : run.w) Open(c, w, true);
             }
             std::string facts;
-            int ok = 0, bad = 0;
-            std::string badWhy;
+            int ok = 0, bad = 0, info = 0;
+            std::string badWhy, infoWhy;
             for (auto& w : run.w) {
                 const auto v = Judge(c, w);
                 facts += (facts.empty() ? "" : " | ") + Facts(c, w);
                 if (v == WV::Ok) ++ok;
-                else if (v != WV::Running) { ++bad; badWhy += std::format("{} {}; ", Name(w.spell), v == WV::NoFire ? "NEVER FIRED" : v == WV::Refused ? "REFUSED" : "cast the SOURCE"); }
+                else if (v == WV::NeverUp && IsWard(w.spell)) {
+                    ++info;
+                    infoWhy += std::format("{} fired {} time(s) through the copy {}, its effect was never observed up (a ward never is; the cast is the proof); ", Name(w.spell),
+                                           w.copyCasts, Hex(w.copySeen));
+                } else if (v != WV::Running) {
+                    ++bad;
+                    badWhy += std::format("{} {}; ", Name(w.spell), v == WV::NoFire ? "NEVER FIRED" : v == WV::Refused ? "REFUSED" : v == WV::NeverUp ? "fired but its effect was NEVER seen up" : "cast the SOURCE");
+                }
             }
             s.note = facts + (run.note.empty() ? "" : " | " + run.note);
             constexpr const char* kLook = "'[ch.8b seat 0] ... carrier' per copy, '[t2a carrier equip]' Script 0x06 YES, a SpellFire tag; the ward: the Ward item's NO "
                                           "(753 of 753 on 11-30c) must not matter for the carried copy";
-            if (ok + bad == static_cast<int>(run.w.size())) {
+            if (ok + bad + info == static_cast<int>(run.w.size())) {
                 if (bad) return Done(c, kId, Step::Fail(badWhy + s.note + ". APMF.log: " + kLook));
+                if (info) return Done(c, kId, Step::Info(infoWhy + std::format("{} other window(s) fired and landed: ", ok) + s.note + ". APMF.log: " + kLook));
                 return Done(c, kId, Step::Pass("every carried buff fired through its copy and landed: " + s.note + ". APMF.log: " + kLook));
             }
             if (!c.inCombat && c.elapsed > 15.0f) return Step::Retry("the fight ended first; " + s.note);
@@ -741,6 +770,7 @@ namespace MFO::SelfTest {
             const auto v = Judge(c, w);
             s.note       = run.note + " | half 2 (permanent " + std::format("{:.0f}", Perm(c.follower)) + "): " + Facts(c, w);
             switch (v) {
+            case WV::NeverUp:   // the half-2 question is that the copy fired once the capacity cleared the cost; the effect is not what it asks (the facts say "never up")
             case WV::Ok:
                 return Done(c, kId, Step::Pass("half 1: filed, no item, no cast below permanent capacity; half 2: the same spell, permanent lend, the copy fired: " +
                                                s.note + ". APMF.log half 1: " + kLook1 + "; half 2: the carrier line without the WARN, '[ctcensus] FIRED via Script'"));
@@ -773,12 +803,19 @@ namespace MFO::SelfTest {
             auto& w = run.w[0];
             constexpr const char* kLook = "'[castproxy]' unref line for the copy, any '[t2a carrier]' 0x0F on the copy answers NO";
             if (run.phase == 0) {   // the carried cast fires and lands: the buff road then releases the claim (the cast landed)
+                // the release time is stamped at the release itself, the first step after the copy's first cast that finds the claim gone
+                // (review F4 of 1c254fcc: stamping after the 2 s settle made the after-release cast count start late)
+                Observe(c, w);
+                if (run.releaseMs == 0 && w.firstCopyMs > 0 &&
+                    !(APMFBridge::IsOwnedCastActiveOnHand(c.id, APMFBridge::kApmfHandLeft) &&
+                      APMFBridge::GetOffenseCastProxy(c.id, APMFBridge::kApmfHandLeft) != 0))
+                    run.releaseMs = NowMs();
                 const auto v = Judge(c, w);
                 s.note       = Facts(c, w);
                 if (v == WV::Refused) return Done(c, kId, Step::Fail("Harbinger REFUSED the carrier claim: " + s.note));
                 if (v == WV::WrongRoad) return Done(c, kId, Step::Fail("the SOURCE was cast while the carrier claim stood: " + s.note));
                 if (v == WV::NoFire) return Done(c, kId, Step::Fail("the carried cast NEVER FIRED, so no claim end to watch: " + s.note));
-                if (v != WV::Ok) {
+                if (v != WV::Ok && v != WV::NeverUp) {   // the question is the copy's life after the claim, not the effect (the facts say "never up")
                     if (!c.inCombat && c.elapsed > 15.0f) return Step::Retry("the fight ended first; " + s.note);
                     return Step::Continue();
                 }
@@ -788,7 +825,7 @@ namespace MFO::SelfTest {
                 if (APMFBridge::IsOwnedCastActiveOnHand(c.id, APMFBridge::kApmfHandLeft) &&
                     APMFBridge::GetOffenseCastProxy(c.id, APMFBridge::kApmfHandLeft) != 0)
                     return Step::Continue();
-                run.releaseMs = NowMs();
+                if (run.releaseMs == 0) run.releaseMs = NowMs();   // normally stamped at the release itself (phase 0 below), this is the fallback
                 run.phase     = 2;
                 // the wish goes too, so a later re-claim (the buff expired) would be native: a copy cast after this is a leftover
                 APMFBridge::DevSetCarrier(c.id, w.spell, false);
