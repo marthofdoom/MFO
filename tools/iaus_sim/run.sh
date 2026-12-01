@@ -70,7 +70,28 @@ if [[ -z "${SIM_NOBUILD:-}" ]]; then
         _ZN3MFO4Iaus6DecideERKNS0_4MindESt4spanIKNS0_9CandidateELm18446744073709551615EERKNS0_7ProfileERKNS0_6TuningERKNS0_6TickInE; do PROF+=("-Wl,--wrap=$s"); done; fi
     # SIM_VERIFY_GEOM=1 (iaus_sim/RayMemo.h): every memo hit is computed again and compared bit for bit; a difference aborts the run.
     [[ -n "${SIM_VERIFY_GEOM:-}" ]] && PROF+=(-DSIM_VERIFY_GEOM)
-    "${CXX:-g++}" -std=c++23 -O2 -pthread -Wall -Wextra -Wno-misleading-indentation -Wno-parentheses "${PROF[@]}" ${SIM_CXXFLAGS:-} \
+    # THE BUILD FLAGS (sim-plan-1130 S1b cut 8). NEVER fast-math or anything that lets the compiler change a float result: every build is
+    # -ffp-contract=off (no fused multiply-add: GCC fuses by default on arm64, so without it x86-64 and arm64 compute different bits).
+    #   SIM_OPT unset : -O2, the build every number so far was made with.
+    #   SIM_OPT=fast  : -O3 -fno-math-errno and the target's own ISA (x86-64-v3 / cortex-a57, from the compiler's target). Proven the same
+    #                   bits as the default build on the proof battery (proof.sh) before a tune may use it.
+    #   SIM_PGO=gen   : instrumented build (profile data under ${SIM_OUT}.pgo); run the training (the proof battery's J and gap shapes), then
+    #   SIM_PGO=use   : the same SIM_OUT built with that profile. PGO, like -O3, only reorders work, never float expressions.
+    OPT=(-O2 -ffp-contract=off)
+    case "${SIM_OPT:-}" in
+        "") ;;
+        fast) OPT=(-O3 -ffp-contract=off -fno-math-errno)
+              case "$("${CXX:-g++}" -dumpmachine)" in x86_64*) OPT+=(-march=x86-64-v3);; aarch64*) OPT+=(-mcpu=cortex-a57);; esac ;;
+        *) echo "run.sh: SIM_OPT is unset or fast" >&2; exit 2;;
+    esac
+    case "${SIM_PGO:-}" in
+        "") ;;
+        gen) rm -rf "${OUT}.pgo"; OPT+=(-fprofile-generate="${OUT}.pgo" -fprofile-update=atomic);;
+        use) [[ -d "${OUT}.pgo" ]] || { echo "run.sh: SIM_PGO=use needs ${OUT}.pgo (a SIM_PGO=gen build of the same SIM_OUT, then its training)" >&2; exit 2; }
+             OPT+=(-fprofile-use="${OUT}.pgo" -fprofile-partial-training -Wno-missing-profile);;
+        *) echo "run.sh: SIM_PGO is unset, gen or use" >&2; exit 2;;
+    esac
+    "${CXX:-g++}" -std=c++23 "${OPT[@]}" -pthread -Wall -Wextra -Wno-misleading-indentation -Wno-parentheses "${PROF[@]}" ${SIM_CXXFLAGS:-} \
         -DSIM_ENV_DIR="\"${SIM_ENV_DIR:-$ROOT/tools/iaus_sim/envs}\"" -include "$GEN/simknobs.h" -I "$P" -I "$GEN" -I "$ROOT/tools/iaus_sim/stub" -I "$ROOT/native" -I "$ROOT/tools" \
         "$P/iaus/Curves.cpp" "$P/iaus/Catalogue.cpp" "$P/iaus/ClassCurves.cpp" "$P/iaus/Score.cpp" \
         "$P/iaus/Decide.cpp" "$P/iaus/Explain.cpp" "$P/iaus/Generate.cpp" "$P/iaus/EnvQuery.cpp" "$P/iaus/PathSearch.cpp" "$P/iaus/EnvTrust.cpp" "$P/iaus/SpellWorth.cpp" "$P/iaus/Spots.cpp" "$P/iaus/MovePass.cpp" \
