@@ -1638,5 +1638,154 @@ class ResultStore(unittest.TestCase):   # sim-plan-1130 S1a item 2: one SQLite s
             T.STORE, T.A = saved
 
 
+FAKE_SIM = """#!/usr/bin/env python3
+# variant %(tag)s
+import sys
+a = sys.argv[1:]
+BUMP, FROM = %(bump)r, %(frm)r
+cur = 1.0 if "--curve" in a else 0.0
+if "--seeds" in a:
+    for s in [int(x) for x in a[a.index("--seeds") + 1].split(",")]:
+        j = 50.0 + 0.5 * s + cur + (BUMP if s >= FROM else 0.0)
+        print("SEED %%d  J=%%.2f (scenarios 0, natural 0)" %% (s, j))
+        print("SWITCH %%d 4 1.500" %% s)
+else:
+    print("TEXT " + " ".join(x for x in a if not x.startswith("/")) + (" bumped" if BUMP and "--seed" in a and int(a[a.index("--seed") + 1]) >= FROM else ""))
+"""
+
+
+class VerifiedReuse(unittest.TestCase):   # sim-plan-1130 S1a item 3: equal behaviour id -> reuse, re-checked, a mismatch poisons and stops
+    def setUp(self):
+        import store as S
+        import concurrent.futures as cf
+        self.S = S
+        self.d = tempfile.mkdtemp()
+        self.saved = (T.STORE, T.REUSER, T.A, T.POOL, T.CFG, T.log)
+        T.STORE = S.Store(os.path.join(self.d, "s.sqlite"))
+        T.POOL = cf.ThreadPoolExecutor(4)
+        T.CFG = dict(T.FULL)
+        self.logs = []
+        T.log = self.logs.append
+        T.SUMMARY.pop("cache_stats", None)
+        self.y = self.fake("y", 0.0, 10 ** 9)
+
+    def tearDown(self):
+        T.STORE, T.REUSER, T.A, T.POOL, T.CFG, T.log = self.saved
+
+    def fake(self, tag, bump, frm):
+        p = os.path.join(self.d, "sim-" + tag)
+        open(p, "w").write(FAKE_SIM % {"tag": tag, "bump": bump, "frm": frm})
+        os.chmod(p, 0o755)
+        return p
+
+    def use(self, binary):
+        T.A = types.SimpleNamespace(bin=binary, world="v2", builtin_worth=None, no_worker=True, out=self.d, store_only=False, worlds=["builtin"])
+        T.REUSER = T.Reuser(T.STORE, T.log)
+
+    def measure(self, binary, seeds, cls="knight"):
+        self.use(binary)
+        return T.jmany([T.req("builtin", cls, "g3", [], seeds)])[0]
+
+    def test_behaviour_id_equal_for_a_no_op_rebuild_and_not_after_a_change(self):
+        a, b, c = self.fake("a", 0.0, 10 ** 9), self.fake("b", 0.0, 10 ** 9), self.fake("c", 0.25, 3)
+        self.assertNotEqual(T.sha(a), T.sha(b))                               # two different files ...
+        self.assertEqual(T.behaviour_id(a, "knight", "j"), T.behaviour_id(b, "knight", "j"))   # ... one behaviour
+        self.assertNotEqual(T.behaviour_id(a, "knight", "j"), T.behaviour_id(c, "knight", "j"))  # a change the witness seeds see
+        self.assertNotEqual(T.behaviour_id(a, "knight", "j"), T.behaviour_id(a, "knight", "oracle"))
+        self.assertEqual(len(T.witness_cmds(a, "knight", "oracle")), 3)
+
+    def test_an_equal_behaviour_reads_the_old_rows_and_checks_8_then_2_percent(self):
+        seeds = list(range(1, 65))
+        old = self.measure(self.y, seeds)
+        x = self.fake("x", 0.0, 10 ** 9)                                       # a rebuild that changed nothing this cell does
+        ran = []
+        rc = T.run_chunk
+        T.run_chunk = lambda k, cmd, s: (ran.extend(s), rc(k, cmd, s))[1]
+        try:
+            new = self.measure(x, seeds)
+        finally:
+            T.run_chunk = rc
+        self.assertEqual(new, old)
+        n_sample = sum(1 for s in seeds if int(__import__("hashlib").sha256(("%s|%s" % (T.key_of("builtin", "knight", "g3", (), None, x), s)).encode()).hexdigest()[:8], 16) % 50 == 0)
+        self.assertEqual(len(ran), max(8, n_sample))   # the 2% sample, topped up to the first 8 of the pair
+        bx, by = T.sha(x), T.sha(self.y)
+        self.assertEqual(T.STORE.reuse_row(bx, by, "knight", "j")["checked"], len(ran))
+        self.assertEqual(T.STORE.reuse_row(bx, by, "knight", "j")["state"], "ok")
+        cs = T.SUMMARY["cache_stats"]["-"]
+        self.assertEqual(cs["reused"] + cs["reuse_checked"], 64)
+        ran2 = []
+        T.run_chunk = lambda k, cmd, s: (ran2.extend(s), rc(k, cmd, s))[1]
+        try:
+            self.measure(x, list(range(101, 201)))                              # unseen seeds: measured on x itself, nothing to reuse
+            self.measure(self.y, list(range(201, 301)))
+            self.measure(x, list(range(201, 301)))                              # after 8 checks: only the 2% sample is re-run
+        finally:
+            T.run_chunk = rc
+        self.assertLess(len([s for s in ran2 if s > 200 and s <= 300]), 100 + 20)
+        self.assertGreater(sum(1 for s in ran2 if 200 < s <= 300), 100)          # y's own 100 ...
+        self.assertLess(sum(1 for s in ran2 if 200 < s <= 300) - 100, 12)        # ... and only the sample of x's
+
+    def test_a_mismatch_poisons_the_pair_and_stops_the_run(self):
+        seeds = list(range(10, 30))
+        self.measure(self.y, seeds)
+        z = self.fake("z", 0.25, 10)                                           # equal on the witness seeds 1..4, different from seed 10 on
+        self.assertEqual(T.behaviour_id(z, "knight", "j"), T.behaviour_id(self.y, "knight", "j"))
+        with self.assertRaises(RuntimeError) as e:
+            self.measure(z, seeds)
+        self.assertIn("REUSE POISONED", str(e.exception))
+        self.assertTrue(any("REUSE POISONED" in m for m in self.logs))
+        self.assertEqual(T.STORE.reuse_row(T.sha(z), T.sha(self.y), "knight", "j")["state"], "poisoned")
+        got = self.measure(z, seeds)                                           # the resume: y is closed, z measures the cell itself
+        self.assertEqual(got[0][0], 50.0 + 0.5 * 10 + 0.25)
+        self.assertEqual(self.measure(z, seeds), got)                           # and its own rows are what it reads
+
+    def test_a_source_rebuilt_in_place_is_never_measured_for_its_old_rows(self):
+        self.measure(self.y, [1, 2, 3])
+        by = T.sha(self.y)
+        open(self.y, "a").write("# rebuilt in place\n")                         # the path now holds another binary
+        self.assertFalse(T.bin_live(self.y, by))
+        x = self.fake("x", 0.0, 10 ** 9)
+        self.use(x)
+        T.STORE.db.execute("DELETE FROM behaviour WHERE bin=?", (by,))            # as if it had never been recorded
+        self.assertEqual(T.REUSER.sources(T.sha(x), x, "knight", "j"), [])
+        w = os.path.join(self.d, "sim-wrap.sh")                                   # a wrapper whose binary changed under it
+        open(w, "w").write("#!/bin/sh\n# tune_driver --sim-flags wrapper: binary sha256 %s\nexec %s --x \"$@\"\n" % (by, self.y))
+        self.assertFalse(T.bin_live(w, T.sha(w)))
+
+    def test_a_text_run_is_reused_and_checked(self):
+        self.use(self.y)
+        cmd = [self.y, "--seed", "6001", "--classes", "mage"]
+        t = T.text_run("gap:" + json.dumps(cmd[1:]), cmd, "builtin")
+        x = self.fake("x", 0.0, 10 ** 9)
+        self.use(x)
+        cmd = [x, "--seed", "6001", "--classes", "mage"]
+        self.assertEqual(T.text_run("gap:" + json.dumps(cmd[1:]), cmd, "builtin"), t)   # the first ones are re-run and compared
+        self.assertEqual(T.STORE.reuse_row(T.sha(x), T.sha(self.y), "mage", "oracle")["checked"], 1)
+        z = self.fake("z", 0.25, 6000)
+        self.use(z)
+        T.STORE.put_bid(T.sha(z), "mage", "oracle", T.STORE.bid(T.sha(self.y), "mage", "oracle"))   # a planted equal id
+        cmd = [z, "--seed", "6001", "--classes", "mage"]
+        with self.assertRaises(RuntimeError):
+            T.text_run("gap:" + json.dumps(cmd[1:]), cmd, "builtin")
+
+    def test_carry_over_needs_every_cell_equal(self):
+        self.use(self.y)
+        for c in ("knight", "thief"):
+            T.REUSER.bid(T.sha(self.y), self.y, c, "j")
+        old = {"config": {"bin_sha": "aaaa", "bin": self.y, "cell_list": ["knight", "thief"]}, "stages": {"classes": {"knight": {}}}}
+        x = self.fake("x", 0.0, 10 ** 9)
+        self.use(x)
+        lines = T.carry_over(old, "15", "bbbb", T.same_behaviour)
+        self.assertIn("carried over", lines[0])
+        self.assertEqual(T.SUMMARY["stages"], {"classes": {"knight": {}}})
+        z = self.fake("z", 0.25, 2)
+        self.use(z)
+        T.SUMMARY["stages"] = {}
+        lines = T.carry_over(old, "15", "cccc", T.same_behaviour)
+        self.assertIn("NOTHING is carried over", lines[0])
+        self.assertIn("knight/j differs", lines[0])
+        self.assertEqual(T.SUMMARY["stages"], {})
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -479,26 +479,34 @@ def run_chunk(k, cmd, seeds):
 def jmany(reqs):
     """reqs: list of (world, classes, cfg, curves, sets, binary, seeds). Runs what the cache lacks, all at once; returns per-request
     lists of (J, switches, minutes), in seed order."""
-    futs = []
+    futs, served = [], []
     for world, classes, cfg, curves, sets, binary, seeds in reqs:
         k = key_of(world, classes, cfg, curves, sets, binary)
         have = STORE.rows(k, seeds)
         miss = [s for s in seeds if s not in have]
+        reused, checks = (REUSER.rows(k, miss, binary or A.bin) if miss and REUSER else ({}, []))   # S1a item 3: another binary's rows of the same behaviour
+        run = [s for s in miss if s not in reused] + checks                                      # ... and the ones re-run to check them
         with LOCK:   # marth 11-13 "productive sims as fuel": how much of each stage was served from the cache (earlier runs of this --out)
             cs = SUMMARY.setdefault("cache_stats", {}).setdefault(STAGE[0], {"seed_runs": 0, "from_cache": 0})
             cs["seed_runs"] += len(seeds)
             cs["from_cache"] += len(seeds) - len(miss)
+            if reused:
+                cs["reused"] = cs.get("reused", 0) + len(reused) - len(checks)
+                cs["reuse_checked"] = cs.get("reuse_checked", 0) + len(checks)
         cmd = sim_cmd(world, classes, cfg, curves, sets, binary)
-        if miss and getattr(A, "store_only", False):
-            raise RuntimeError("--store-only: %d seed(s) of %s are not in the store" % (len(miss), k[:300]))
-        for i in range(0, len(miss), 8):
-            futs.append(POOL.submit(run_chunk, k, cmd, miss[i:i + 8]))
+        if run and getattr(A, "store_only", False):
+            raise RuntimeError("--store-only: %d seed(s) of %s are not in the store" % (len(run), k[:300]))
+        for i in range(0, len(run), 8):
+            futs.append(POOL.submit(run_chunk, k, cmd, sorted(run[i:i + 8])))
+        served.append((k, seeds, reused, checks))
     for f in futs:
         f.result()
     out = []
-    for w, c, g, cv, st, b, seeds in reqs:
-        got = STORE.rows(key_of(w, c, g, cv, st, b), seeds)
-        out.append([got[s] for s in seeds])
+    for k, seeds, reused, checks in served:
+        got = STORE.rows(k, seeds)
+        if checks:
+            REUSER.confirm(k, {s: (reused[s][0], reused[s][1], got[s]) for s in checks})   # exact equality, or the pair is poisoned and the run STOPS
+        out.append([got[s] if s in got else reused[s][1] for s in seeds])
     return out
 
 
@@ -511,17 +519,236 @@ def text_run(key, cmd, world=None, check=None):
     never read as an empty result: it stops the driver with the command and the simulator's own message."""
     key = storemod.norm_text_key(key) + "#" + ident(world, cmd[0], loot=key.startswith("lootrep:"))   # cmd[0] is always the simulator binary that runs; the paths of the key are made path-free (their files' sha256 are in ident)
     got = STORE.text(key)
-    if got is None and getattr(A, "store_only", False):
+    if got is not None:
+        return got
+    alias = REUSER.text(key, cmd[0]) if REUSER else None   # S1a item 3: the same run on another binary of the same behaviour: (src, text, check it?)
+    if alias and not alias[2]:
+        STAGE_STAT("text_reused")
+        return alias[1]
+    if getattr(A, "store_only", False):
         raise RuntimeError("--store-only: the text run %s is not in the store" % key[:300])
-    if got is None:
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode != 0:
+        raise RuntimeError("the simulator failed (exit %d): %s\n%s\n%s" % (r.returncode, " ".join(cmd), r.stdout[-400:], r.stderr[-400:]))
+    got = r.stdout
+    if check:
+        check(got)   # an output its reader rejects raises HERE, before it is cached: a bad output is never replayed
+    STORE.put_text(key, got, storemod.tag_of_text(key))
+    if alias:
+        STAGE_STAT("text_reuse_checked")
+        REUSER.confirm_text(key, alias[0], alias[1], got)
+    return got
+
+
+def STAGE_STAT(name, n=1):
+    with LOCK:
+        cs = SUMMARY.setdefault("cache_stats", {}).setdefault(STAGE[0], {"seed_runs": 0, "from_cache": 0})
+        cs[name] = cs.get(name, 0) + n
+
+
+# ── VERIFIED REUSE ACROSS BINARIES (sim-plan-1130 S1a item 3: "lean on cached results when they will not change much", made explicit) ──
+# A result is stored under the binary (or --sim-flags wrapper) that measured it: the `bin:` of its key. A rebuild is a new key, and before
+# S1a every rebuild emptied the cache. Now a result of binary Y may be SERVED to binary X for the same key when the cell's BEHAVIOUR ID is
+# equal on both: the sha256 of a fixed witness battery's outputs for that cell (behaviour_id). It is never copied under X's key: it is read
+# through the alias each time, so a source found wrong leaves nothing behind.
+# VERIFIED: of the results served from Y to X for a (cell, level), the first REUSE["min_checked"] and then 1 in REUSE["sample_every"] (chosen
+# by the sha256 of the key and seed, so the same ones on a resume) are run again on X and must be EXACTLY equal. One difference POISONS the
+# pair (X, Y, cell, level) in the store, is logged loudly and STOPS the run: a value already served from Y may have fed a decision, so the
+# round is resumed (the same command) and measures that cell on X itself. Never averaged, never retried, never masked.
+# NEVER ACROSS DIFFERENT BEHAVIOUR IDS: no number of another behaviour is ever served (the order carry of item 5 reads ORDER only).
+# A source binary's behaviour id is computed only while its file still hashes to its sha and, for a wrapper, the binary it runs still
+# hashes to the sha stamped in it (a path rebuilt in place must not vouch for the old binary's rows).
+REUSE = {"sample_every": 50,                 # 2% of the served results are re-run on the current binary ...
+         "min_checked": 8,                   # ... and at least the first 8 of every (binary, source, cell, level) pair
+         "witness_seeds": "1,2,3,4",          # the J witness: the cell's J shape on these seeds, the shipped table ...
+         "witness_curve": "{c}:family.0=1.25",   # ... and one fixed perturbed table (the Attack family's weight, every class row has it)
+         "witness_gap": ["--seed", "6001", "--fights", "1", "--rating", "0", "--class-oracle", "1", "--gap-scenarios", "0", "--gap-dump",
+                         "--oracle-subject-only", "--spell-regret"]}   # the "oracle" level adds one natural gap fight with the oracle
+REUSER = None   # main() makes it (on unless --no-reuse)
+
+
+def bin_live(path, b):
+    """True when `path` still is binary `b`: the file hashes to b and, for a tune_driver wrapper, the binary it execs hashes to its stamp."""
+    try:
+        if not os.path.exists(path) or sha(path) != b:
+            return False
+        t = open(path, errors="replace").read(4096)
+    except OSError:
+        return False
+    m = re.search(r"^# tune_driver [^\n]*binary sha256 ([0-9a-f]{16})\nexec (\S+) ", t, re.M)
+    if not m:
+        return True
+    try:
+        return sha(m.group(2)) == m.group(1)
+    except OSError:
+        return False
+
+
+def witness_cmds(path, cell, level):
+    """The witness battery of a cell on a binary (REUSE): every command whose stdout makes its behaviour id."""
+    base = [path, "--no-json", "--threads", "1", "--print-switch", "--classes", cell, "--fights", "48", "--seeds", REUSE["witness_seeds"]]
+    cmds = [base, base + ["--curve", REUSE["witness_curve"].format(c=cell)]]
+    if level == "oracle":
+        cmds.append([path, "--no-json", "--threads", "1", "--classes", cell] + REUSE["witness_gap"] + ORACLE_CUTS.split())
+    return cmds
+
+
+def behaviour_id(path, cell, level):
+    """sha256 (16 hex) of the witness battery's stdout. A failed witness run is an error (never an id)."""
+    hh = hashlib.sha256(level.encode())
+    for cmd in witness_cmds(path, cell, level):
         r = subprocess.run(cmd, capture_output=True, text=True)
         if r.returncode != 0:
-            raise RuntimeError("the simulator failed (exit %d): %s\n%s\n%s" % (r.returncode, " ".join(cmd), r.stdout[-400:], r.stderr[-400:]))
-        got = r.stdout
-        if check:
-            check(got)   # an output its reader rejects raises HERE, before it is cached: a bad output is never replayed
-        STORE.put_text(key, got, storemod.tag_of_text(key))
-    return got
+            raise RuntimeError("the behaviour witness failed (exit %d): %s\n%s" % (r.returncode, " ".join(cmd), (r.stdout + r.stderr)[-400:]))
+        hh.update(b"\0" + r.stdout.encode())
+    return hh.hexdigest()[:16]
+
+
+def cell_members(cell):
+    """The class cells a J row's `classes` holds: one cell, a comma list, or the sim's `beta1` pool (its 15 cells). None: unknown pool."""
+    if cell == "beta1":
+        return list(CELLS15)
+    if "," in cell:
+        return cell.split(",")
+    return None if cell in ("beta1-tree", "real", "legacy") else [cell]
+
+
+class Reuser:
+    def __init__(self, store, say=None, bid_fn=None):
+        self.st, self.say = store, say or (lambda m: None)
+        self.bid_fn = bid_fn or behaviour_id
+        self.lock, self.locks = threading.Lock(), {}
+        self.src = {}       # (cur, cell, level) -> [source bins of the same behaviour]
+        self.planned = {}   # (cur, src, cell, level) -> checks planned in this process, not yet confirmed
+
+    def bid(self, b, path, cell, level):
+        """The behaviour id of a cell on binary b (stored, else measured while b is live; a pool's = the sha of its members'). None: unknown."""
+        got = self.st.bid(b, cell, level)
+        if got:
+            return got
+        members = cell_members(cell)
+        if members is None:
+            return None
+        if len(members) > 1:
+            ids = [self.bid(b, path, m, level) for m in members]
+            if None in ids:
+                return None
+            got = hashlib.sha256("|".join(ids).encode()).hexdigest()[:16]
+            self.st.put_bid(b, cell, level, got)
+            return got
+        with self.lock:
+            lk = self.locks.setdefault((b, cell, level), threading.Lock())
+        with lk:
+            got = self.st.bid(b, cell, level)
+            if got:
+                return got
+            path = path or self.st.bin_path(b)
+            if not path or not bin_live(path, b):
+                return None
+            got = self.bid_fn(path, cell, level)
+            self.st.put_bid(b, cell, level, got)
+            self.say("REUSE: behaviour id of %s (%s) on bin:%s = %s" % (cell, level, b, got))
+            return got
+
+    def sources(self, cur, path, cell, level):
+        k = (cur, cell, level)
+        with self.lock:
+            if k in self.src:
+                return self.src[k]
+        self.st.note_bin(cur, path)
+        out = []
+        cands = self.st.sources(cell, level, cur)
+        mine = self.bid(cur, path, cell, level)   # ALWAYS, while this binary is live: a later binary can only reuse what this one recorded
+        if cands:
+            for y in cands:
+                if mine and self.st.reuse_row(cur, y, cell, level)["state"] != "poisoned" and self.bid(y, None, cell, level) == mine:
+                    out.append(y)
+        with self.lock:
+            self.src[k] = out
+        if out:
+            self.say("REUSE: %s (%s) on bin:%s may read the results of bin:%s (equal behaviour id, verified %d + 1 in %d)" % (cell, level, cur, ",".join(out), REUSE["min_checked"], REUSE["sample_every"]))
+        return out
+
+    def _plan(self, pair, items):
+        """Which of the served items (key, seed) are re-run: the sample, and the first ones until the pair has min_checked."""
+        with self.lock:
+            done = self.st.reuse_row(*pair)["checked"] + self.planned.get(pair, 0)
+            pick = [it for it in items if int(hashlib.sha256(("%s|%s" % it).encode()).hexdigest()[:8], 16) % REUSE["sample_every"] == 0]
+            rest = [it for it in items if it not in pick]
+            pick += rest[:max(0, REUSE["min_checked"] - done - len(pick))]
+            self.planned[pair] = self.planned.get(pair, 0) + len(pick)
+            return pick
+
+    def rows(self, k, seeds, path):
+        """-> ({seed: (src, v)} served from another binary, [seeds of them to re-run now])."""
+        tag = storemod.tag_of_key(k)
+        if not tag:
+            return {}, []
+        cur, cell, level = tag
+        got, left = {}, list(seeds)
+        for y in self.sources(cur, path, cell, level):
+            ka = storemod.swap_bin(k, cur, y)
+            if ka is None:
+                continue
+            for s, v in self.st.rows(ka, left).items():
+                got[s] = (y, v)
+            left = [s for s in left if s not in got]
+            if not left:
+                break
+        checks = []
+        for y in sorted({y for y, _ in got.values()}):
+            checks += [s for _, s in self._plan((cur, y, cell, level), [(k, s) for s in sorted(got) if got[s][0] == y])]
+        return got, checks
+
+    def text(self, key, path):
+        """-> (src, text, re-run it?) or None."""
+        tag = storemod.tag_of_text(key)
+        if not tag:
+            return None
+        cur, cell, level = tag
+        for y in self.sources(cur, path, cell, level):
+            ka = storemod.swap_bin(key, cur, y)
+            t = self.st.text(ka) if ka else None
+            if t is not None:
+                return y, t, bool(self._plan((cur, y, cell, level), [(key, 0)]))
+        return None
+
+    def confirm(self, k, checks):
+        """checks: {seed: (src, served value, value measured now)}. Exact equality, else poison + stop."""
+        cur, cell, level = storemod.tag_of_key(k)
+        by = {}
+        for s, (y, a, b) in checks.items():
+            if a != b:
+                self.poison((cur, y, cell, level), "%s seed %d: served %s, measured now %s" % (k[:200], s, list(a), list(b)))
+            by[y] = by.get(y, 0) + 1
+        for y, n in by.items():
+            self._count((cur, y, cell, level), n)
+
+    def confirm_text(self, key, y, served, now):
+        cur, cell, level = storemod.tag_of_text(key)
+        if served != now:
+            import difflib
+            d = "".join(list(difflib.unified_diff(served.splitlines(True), now.splitlines(True), "served", "now", n=0))[:12])
+            self.poison((cur, y, cell, level), "%s: the text differs\n%s" % (key[:200], d))
+        self._count((cur, y, cell, level), 1)
+
+    def _count(self, pair, n):
+        with self.lock:
+            r = self.st.reuse_row(*pair)
+            self.planned[pair] = max(0, self.planned.get(pair, 0) - n)
+            self.st.put_reuse(*pair, r["checked"] + n, "ok" if r["state"] != "poisoned" else "poisoned", r["why"])
+
+    def poison(self, pair, why):
+        cur, y, cell, level = pair
+        r = self.st.reuse_row(*pair)
+        self.st.put_reuse(cur, y, cell, level, r["checked"], "poisoned", why)
+        with self.lock:
+            self.src = {k: [b for b in v if not (k[0] == cur and k[1] == cell and k[2] == level and b == y)] for k, v in self.src.items()}
+        msg = ("REUSE POISONED: %s (%s) on bin:%s read results of bin:%s that its own run does NOT reproduce: %s. That source is closed for this cell "
+               "in the store; this run STOPS (a served value may have fed a decision). Resume with the same command: the cell is measured on bin:%s itself."
+               % (cell, level, cur, y, why, cur))
+        self.say(msg)
+        raise RuntimeError(msg)
 
 
 def load_cache():
@@ -3389,10 +3616,32 @@ def rerun_after(name, done, rest):
     return [], ""
 
 
-def carry_over(old, cells_now, bin_sha_now=None):
+def same_behaviour(old):
+    """S1a item 3 (the trap of carry_over): is the binary that made an old summary the same BEHAVIOUR as this one on every cell of that
+    summary? Its --sim-flags wrapper (config.bin, in --out) names it; its behaviour ids must be IN THE STORE (recorded while it was live:
+    a path rebuilt since is never measured again for it), and equal to this binary's, at the j level on every cell and, when the summary
+    holds an oracle stage (gap, follow, spells), at the oracle level too. -> (True | False, why)."""
+    if not REUSER:
+        return False, "--no-reuse"
+    ow = old.get("config", {}).get("bin")
+    if not ow or not os.path.exists(ow):
+        return False, "its wrapper %s is gone" % ow
+    ob, nb = sha(ow), sha(A.bin)
+    levels = ["j"] + (["oracle"] if set(old.get("stages", {})) & {"gap", "follow", "spells"} else [])
+    differ = []
+    for c in old.get("config", {}).get("cell_list") or list(CELLS):
+        for lv in levels:
+            was, now = STORE.bid(ob, c, lv), REUSER.bid(nb, A.bin, c, lv)
+            if was is None or was != now:
+                differ.append("%s/%s %s" % (c, lv, "not recorded for the old binary" if was is None else "differs"))
+    return (not differ), ("; ".join(differ[:6]) + (" ..." if len(differ) > 6 else "")) if differ else "behaviour ids equal on every cell (%s)" % "+".join(levels)
+
+
+def carry_over(old, cells_now, bin_sha_now=None, behaviour=None):
     """What a resumed or one-stage run takes from the summary.json already in --out: every stage's result, the decisions, the withheld
     list. NOTHING when that summary was made by ANOTHER SIMULATOR BINARY (config.bin_sha, recorded since sim v4 slice 1): every number in
-    it is another world's, and the cache (keyed by the binary's hash) replays none of it, so the round starts clean and says so. A
+    it is another world's, and the cache (keyed by the binary's hash) replays none of it, so the round starts clean and says so; UNLESS
+    `behaviour` (same_behaviour, S1a item 3) proves the old binary's behaviour id equal to this one's on every cell, when it is carried. A
     summary with no recorded hash (an older driver) is carried with a warning. EXCEPT also when that summary is of a run with ANOTHER CELL SET (--cells 15 against all; a summary from before the driver recorded
     its cells counts as 15): its joint and recalib stages graded a table of other classes, so both are dropped with the withheld list,
     and this run decides them again. (Round 2 of 11-19: a summary seeded from a 15-cell round carried recalib rows of 15 classes into a
@@ -3400,7 +3649,10 @@ def carry_over(old, cells_now, bin_sha_now=None):
     lines = []
     was_bin = old.get("config", {}).get("bin_sha")
     if bin_sha_now and was_bin and was_bin != bin_sha_now:
-        return ["RESUME: the summary in --out was made by another simulator binary (sha256 %s, now %s): NOTHING is carried over, every stage of this run decides again (its cached results belong to the other binary too)" % (was_bin[:12], bin_sha_now[:12])]
+        same, why = behaviour(old) if behaviour else (False, "no behaviour check")
+        if not same:
+            return ["RESUME: the summary in --out was made by another simulator binary (sha256 %s, now %s) whose behaviour is not proven equal (%s): NOTHING is carried over, every stage of this run decides again" % (was_bin[:12], bin_sha_now[:12], why)]
+        lines.append("RESUME: the summary in --out was made by another simulator binary (sha256 %s, now %s), but %s: carried over (its results are served through verified reuse)" % (was_bin[:12], bin_sha_now[:12], why))
     if bin_sha_now and not was_bin:
         lines.append("RESUME: the summary in --out records no simulator hash (an older driver): carried over, UNCHECKED against this binary")
     SUMMARY["stages"], SUMMARY["open_decisions"] = old.get("stages", {}), [d for d in old.get("open_decisions", []) if d.get("stage")]
@@ -3485,6 +3737,7 @@ def main():
     ap.add_argument("--decisions", choices=("auto", "ask"), default="auto", help="auto (default): every former open decision is decided by a rule (class card + potion gates, tuner-auto-decisions.md) or is a report-only note, all in summary.json auto_decisions; ask: the old open decisions, no card / potion gate")
     ap.add_argument("--replay", help="replay the open_decisions of an earlier summary.json through the automatic rules, offline (no simulator), and print the table")
     ap.add_argument("--store", help="the result store (store.py, SQLite): default $MFO_TUNE_STORE, else <parent of --out>/store/results.sqlite, shared by every round of this machine")
+    ap.add_argument("--no-reuse", dest="reuse", action="store_false", help="never serve a result of another binary, even of an equal behaviour id (S1a item 3)")
     ap.add_argument("--store-only", action="store_true", help="read the store only (a replay proof or an audit): any result it lacks stops the run instead of running the simulator")
     ap.add_argument("--no-emit-runs", dest="emit_runs", action="store_false", help="do not write one dashboard results file per finished sweep")
     ap.add_argument("--emit-redo", action="store_true", help="render again the dashboard files of sweeps whose render was dropped or failed (or, from a driver before S1a, only submitted)")
@@ -3533,6 +3786,8 @@ def main():
     global EMIT, STORE
     A.store = os.path.abspath(A.store or storemod.default_path(A.out))
     STORE = storemod.Store(A.store)
+    global REUSER
+    REUSER = Reuser(STORE, log) if A.reuse else None
     EMIT = Emitter(emit_mark)
     load_cache()
     prev = os.path.join(A.out, "summary.json")
@@ -3540,7 +3795,7 @@ def main():
         try:
             old = json.load(open(prev))
             if old.get("config", {}).get("smoke") == A.smoke:
-                for line in carry_over(old, A.cells, bin_sha):
+                for line in carry_over(old, A.cells, bin_sha, same_behaviour):
                     log(line)
         except ValueError:
             pass   # cut off by a kill: every stage it held replays from the cache
