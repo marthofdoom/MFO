@@ -293,15 +293,10 @@ namespace MFO::SelfTest {
                     if (a->GetMountedBy(rider) && rider && isParty(rider.get())) return RE::BSContainer::ForEachResult::kContinue;
                 }
                 if (a->GetPosition().GetSquaredDistance(a_follower->GetPosition()) > kNear2) return RE::BSContainer::ForEachResult::kContinue;
-                if (a->IsEssential() || a->IsProtected()) {
-                    s_why = std::format("an essential / protected NPC is within 3500 units: '{}' {:08X} ({})", nameOf(a), a->GetFormID(), detail(a));
-                    blocked = true;
-                    return RE::BSContainer::ForEachResult::kStop;
-                }
                 // DEV-only (marth 2026-12-01 "For our testing? I dont care"): an UNNAMED, non-hostile actor that is inert (running an
                 // IgnoreCombat package, or aggression 0) is a stray third-party carrier (an '(unnamed)' ESL-space form that trails the player
                 // across cells), not a bystander in an inhabited area. Skip it, log once per actor. Named / essential / protected NPCs
-                // still refuse exactly as before (the essential check above runs first).
+                // still refuse exactly as before. This skip runs BEFORE the essential check: the field actor FE588807 is itself flagged essential/protected (12-01 Deck).
                 if (const char* dn = a->GetName(); !(dn && *dn) && !a->IsHostileToActor(player)) {
                     const auto* pkg = a->GetCurrentPackage();
                     const bool ignoreCombat = pkg && pkg->packData.packFlags.any(RE::PACKAGE_DATA::GeneralFlag::kIgnoreCombat);
@@ -320,6 +315,11 @@ namespace MFO::SelfTest {
                         }
                         return RE::BSContainer::ForEachResult::kContinue;
                     }
+                }
+                if (a->IsEssential() || a->IsProtected()) {
+                    s_why = std::format("an essential / protected NPC is within 3500 units: '{}' {:08X} ({})", nameOf(a), a->GetFormID(), detail(a));
+                    blocked = true;
+                    return RE::BSContainer::ForEachResult::kStop;
                 }
                 if (!a->IsHostileToActor(player)) {
                     s_why = std::format("a non-hostile NPC is within 3500 units (inhabited area): '{}' {:08X} ({})", nameOf(a), a->GetFormID(), detail(a));
