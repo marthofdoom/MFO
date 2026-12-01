@@ -547,6 +547,7 @@ namespace Sim {
                 c.healerThreat = Estimate::IncomingOn(sv.sn, sv.sn.self) > 0.0f;
             }
             FillCooldowns(c, sv.g.actions, F.now, *T); FillCooldowns(c, sv.g.postures, F.now, *T);
+            CauseNoteRow(F, ci, sv.g.actions);   // S2a: an observer (CauseTally.h), read by nothing a decision uses
             TickIn in; in.now = F.now; in.rapportRank = c.rank; in.seed = c.seed; in.commitWindowSec = c.window;
             if (F.move && F.move->claim[static_cast<std::size_t>(ci)].on) { const auto& a = F.move->claim[static_cast<std::size_t>(ci)].act; in.hasSpotAction = true; in.spotAction = Key{ a.family, PostureKind::None, a.form, a.target }; }   // 8.1: flat at t.spotActionMomentum 1
             sv.d = Decide(c.mind, sv.g.actions, c.profile, *T, in);

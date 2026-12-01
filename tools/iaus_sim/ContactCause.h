@@ -16,6 +16,9 @@
 // kContactRows row (it is then a `--set cause.<name>=` knob by itself). Every number here is a labelled PLACEHOLDER until a sim search or a field
 // session sets it.
 #include "iaus/EnvQuery.h"
+#ifndef CAUSE_MUTANT
+#define CAUSE_MUTANT 0   // tools/iaus_sim/rejudge/cause_test.sh builds the unit rows with 1..6: each must fail a row
+#endif
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -78,13 +81,25 @@ namespace MFO::Iaus::Contact {
     namespace Detail {
         [[nodiscard]] inline float D3(const Env::Vec3& a, const Env::Vec3& b) { return std::hypot(a.x - b.x, a.y - b.y, a.z - b.z); }
         [[nodiscard]] inline bool OpenTo(const Env::View& v, const Env::Tri& n, const Env::Walker& w) {   // the walker's own test (Spots.cpp OpenTo)
+#if CAUSE_MUTANT == 1
+            return true;   // MUTANT 1: doors (and their state) ignored
+#endif
             if (w.large && (n.flags & Env::kTriNoLarge)) return false;
             if (n.door < 0 || static_cast<std::size_t>(n.door) >= v.doors.size()) return true;
             const auto s = v.doors[static_cast<std::size_t>(n.door)].state;
             return s == Env::DoorState::Open || (w.opensDoors && (s == Env::DoorState::Closed || w.unlocks));
         }
         [[nodiscard]] inline bool Walks(const Env::View& v, Env::Edge e) { return e == Env::Edge::Walk || (e == Env::Edge::Portal && v.portalsOpen); }
-        // Dijkstra over triangle centroids from (me, tri), path length <= radius. blocked(tri) = never entered. Calls a_visit(tri, centroid, d).
+        [[nodiscard]] inline float SegDist(const Env::Vec3& a, const Env::Vec3& b, const Env::Vec3& p) {   // the nearest the leg a -> b comes to p
+            const float dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z, l2 = dx * dx + dy * dy + dz * dz;
+            const float t = l2 > 0.0f ? std::clamp(((p.x - a.x) * dx + (p.y - a.y) * dy + (p.z - a.z) * dz) / l2, 0.0f, 1.0f) : 0.0f;
+            return D3({ a.x + dx * t, a.y + dy * t, a.z + dz * t }, p);
+        }
+        [[nodiscard]] inline int Octant(const Env::Vec3& from, const Env::Vec3& to) {
+            const float a = std::atan2(to.y - from.y, to.x - from.x);
+            return static_cast<int>(std::floor((a + 3.14159265f) / (2.0f * 3.14159265f) * 8.0f)) & 7;
+        }
+        // Dijkstra over triangle centroids from (me, tri), path length <= radius. blocked(from, to) = that leg is never walked. Calls a_visit(tri, centroid, d).
         template <class Blocked, class Visit>
         inline void Flood(const Env::View& v, const Env::Vec3& me, std::int32_t tri, const Env::Walker& who, float radius, int maxTris, Blocked&& blocked, Visit&& visit) {
             if (tri < 0 || static_cast<std::size_t>(tri) >= v.tris.size()) return;
@@ -110,7 +125,7 @@ namespace MFO::Iaus::Contact {
                     if (nb < 0 || static_cast<std::size_t>(nb) >= v.tris.size() || !Walks(v, T.kind[k]) || best[static_cast<std::size_t>(nb)] < 0.0f) continue;
                     if (!OpenTo(v, v.tris[static_cast<std::size_t>(nb)], who)) continue;
                     const Env::Vec3 c = Env::Centroid(v, nb);
-                    if (blocked(c)) continue;
+                    if (blocked(here, c)) continue;   // the leg here -> c, not only its end: no stepping over a foe's zone
                     const float nd = d + D3(here, c);
                     if (nd > radius || nd >= best[static_cast<std::size_t>(nb)]) continue;
                     if (best[static_cast<std::size_t>(nb)] >= 1e29f) touched.push_back(nb);
@@ -122,16 +137,20 @@ namespace MFO::Iaus::Contact {
 
     // Is there a way out? Two floods from his triangle: (1) avoiding every point nearer a foe than min(contactR + margin, max(passMin, his own
     // distance to it)), so he may back away from a foe beside him but never pass one; an escape point = a reached centroid at least holdDist from
-    // every foe on him (inside the leash when he has one). (2) when there is none, the same flood without the foes, for the geometry sub-reason:
-    // no point beyond frontierFrac x escapeRadius = small_room; the ways out in one bearing group (of 8 octants) = dead_end, in several = corridor,
-    // in five or more octants (open ground) = surrounded.
+    // every foe on him (inside the leash when he has one). (2) when there is none, the same flood without the foes, for the geometry sub-reason, read
+    // from the WAYS OUT (the points beyond frontierFrac x escapeRadius of path) by their bearing from him, in 8 octants: none = small_room; five or
+    // more octants = surrounded (open ground); two or more separate groups = corridor (ways out on both sides, each past a foe); one = dead_end.
     [[nodiscard]] inline EscapeOut FindEscape(const EscapeIn& in, const ContactTuning& T = g_contactT) {
         EscapeOut out;
         if (!in.v || in.tri < 0) { out.any = out.inLeash = true; return out; }   // no mesh under him: the plane, nothing confines
         const Env::View& v = *in.v;
         std::array<float, 32> keep{}; const std::size_t nf = std::min<std::size_t>(in.foes.size(), keep.size());
         for (std::size_t i = 0; i < nf; ++i) keep[i] = std::min(T.contactR + T.margin, std::max(T.passMin, Detail::D3(in.me, in.foes[i].p)));
-        auto blocked = [&](const Env::Vec3& c) { for (std::size_t i = 0; i < nf; ++i) if (Detail::D3(c, in.foes[i].p) < keep[i]) return true; return false; };
+        auto blocked = [&](const Env::Vec3& a, const Env::Vec3& c) {
+#if CAUSE_MUTANT == 5
+            (void)a; (void)c; return false;   // MUTANT 5: the foes block no path
+#endif
+            for (std::size_t i = 0; i < nf; ++i) if (Detail::SegDist(a, c, in.foes[i].p) < keep[i]) return true; return false; };
         bool anyOnMe = false; for (std::size_t i = 0; i < nf; ++i) anyOnMe |= in.foes[i].onMe;
         Detail::Flood(v, in.me, in.tri, in.who, T.escapeRadius, static_cast<int>(T.maxTris), blocked, [&](std::int32_t, const Env::Vec3& c, float) {
             if (out.inLeash) return;
@@ -141,15 +160,30 @@ namespace MFO::Iaus::Contact {
             if (!in.leash || std::hypot(c.x - in.player.x, c.y - in.player.y) <= in.leashR) out.inLeash = true; });
         if (out.any) return out;
         std::uint8_t oct = 0;
-        Detail::Flood(v, in.me, in.tri, in.who, T.escapeRadius, static_cast<int>(T.maxTris), [](const Env::Vec3&) { return false; }, [&](std::int32_t, const Env::Vec3& c, float d) {
-            if (d < T.frontierFrac * T.escapeRadius) return;
-            const float a = std::atan2(c.y - in.me.y, c.x - in.me.x);
-            const int k = static_cast<int>(std::floor((a + 3.14159265f) / (2.0f * 3.14159265f) * 8.0f)) & 7;
-            oct = static_cast<std::uint8_t>(oct | (1u << k)); });
+        Detail::Flood(v, in.me, in.tri, in.who, T.escapeRadius, static_cast<int>(T.maxTris), [](const Env::Vec3&, const Env::Vec3&) { return false; }, [&](std::int32_t, const Env::Vec3& c, float d) {
+            if (d >= T.frontierFrac * T.escapeRadius) oct = static_cast<std::uint8_t>(oct | (1u << Detail::Octant(in.me, c))); });
         int open = 0, groups = 0; for (int k = 0; k < 8; ++k) { const bool on = oct & (1u << k), prev = oct & (1u << ((k + 7) & 7)); open += on; groups += on && !prev; }
         if (open == 8) groups = 1;
         out.geom = oct == 0 ? Why::SmallRoom : open >= 5 ? Why::Surrounded : groups <= 1 ? Why::DeadEnd : Why::Corridor;
         return out;
+    }
+
+    // The speed test of RUSHED:outrun: a foe outruns him when it is faster than his away speed (his run with the back turned if his class may
+    // disengage, else the backpedal: Move.h Residue::kiteSpeed).
+    [[nodiscard]] inline bool Outruns(float a_foeRun, float a_hisRun, bool a_mayDisengage, float a_kiteSpeed) {
+#if CAUSE_MUTANT == 2
+        return a_foeRun < (a_mayDisengage ? a_hisRun : a_kiteSpeed);   // MUTANT 2: the speed test swapped
+#else
+        return a_foeRun > (a_mayDisengage ? a_hisRun : a_kiteSpeed);
+#endif
+    }
+    // The grace an episode is given before staying counts as his choice: react + the time to walk out of the contact radius.
+    [[nodiscard]] inline double GraceOf(float a_hisRun, const ContactTuning& T = g_contactT) {
+#if CAUSE_MUTANT == 3
+        (void)a_hisRun; (void)T; return 0.0;   // MUTANT 3: no grace
+#else
+        return static_cast<double>(T.react + T.contactR / std::max(1.0f, a_hisRun));
+#endif
     }
 
     // ── the episode ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -170,6 +204,9 @@ namespace MFO::Iaus::Contact {
     // The label at the episode's start. Order (the reviewer's question: a chosen tick may never be read as rushed by the lookback, so CLOSED is
     // tested first): closed, confined (no escape / leash), ruling, held, ambush, outrun, else the foe came to him: reacting, then stayed.
     [[nodiscard]] inline Why Classify(const StartFacts& s, const EscapeOut& e) {
+#if CAUSE_MUTANT == 4
+        if (s.outrun) return Why::Outrun;   // MUTANT 4: the lookback's "closed" read after outrun
+#endif
         if (s.closed) return Why::Closed;
         if (!e.any) return e.geom;
         if (!e.inLeash) return Why::Leash;
@@ -197,7 +234,11 @@ namespace MFO::Iaus::Contact {
     [[nodiscard]] inline Why Advance(Episode& ep, double now, const TickFacts& t, const EscapeOut* esc, const ContactTuning& T = g_contactT) {
         if (CauseOf(ep.why) != Cause::Chosen) {
             const int h = ReasonHolds(ep, now, t, esc, T);
-            if (h == 1) ep.reasonEnd = -1.0;
+#if CAUSE_MUTANT == 6
+            if (h == 1) ep.reasonEnd = -1.0;   // MUTANT 6: a hold re-arms
+#else
+            if (h == 1 && !(ep.why == Why::Held && ep.reasonEnd >= 0.0)) ep.reasonEnd = -1.0;   // "not free when the episode began or since": once free, a hold never re-arms
+#endif   // "not free when the episode began or since": once free, a hold never re-arms
             else if (h == 0 && ep.reasonEnd < 0.0) ep.reasonEnd = ep.why == Why::Reacting ? ep.start : now;
             if (ep.reasonEnd >= 0.0 && now - ep.reasonEnd >= ep.grace) { ep.why = Why::Stayed; ep.reasonEnd = -1.0; }
         } else if (ep.why == Why::Stayed) {
@@ -206,6 +247,16 @@ namespace MFO::Iaus::Contact {
             else if (t.outrun) ep.why = Why::Outrun;
         }
         return ep.why;
+    }
+
+    // ── S2a.2: the warrior's power share by availability (marth 11-30 Q5: "Share when PA was available") ─────────────────────────────────
+    // A blow he BEGINS is sorted once: 0 a power attack while one was available, 1 a plain blow while one was available, else why none was:
+    // 2 held (his body not free), 3 stamina (under the power cost), 4 cooldown (the IAUS power row offered but cooling, and the engine's own draw
+    // shut for him), 5 ineligible (no road offered one). Available = body free, stamina pays, and the engine draw is open or the IAUS row is ready.
+    enum class Blow : std::uint8_t { PowerAvail = 0, PlainAvail, Held, Stamina, Cooldown, Ineligible, kCount };
+    [[nodiscard]] inline Blow BlowClass(bool a_power, bool a_held, bool a_stamina, bool a_engineOpen, std::uint8_t a_row /* 0 none, 1 cooling, 2 ready */) {
+        const bool avail = !a_held && !a_stamina && (a_engineOpen || a_row == 2);
+        return avail ? (a_power ? Blow::PowerAvail : Blow::PlainAvail) : a_held ? Blow::Held : a_stamina ? Blow::Stamina : a_row == 1 ? Blow::Cooldown : Blow::Ineligible;
     }
 
     // ── the observer's own state, one per fight (the caller's tally glue fills it; nothing a decision reads) ───────────────────────────────

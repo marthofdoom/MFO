@@ -66,6 +66,7 @@ namespace {
             S(castPick); S(castFired); S(castNoLos); S(castLofHeld); S(castLofExpired); S(castNotBuilt); S(castDirect); S(castThrash); S(castLost); S(beats); S(beatLof); S(beatNoLos); S(streams); S(castLofSec); S(claimSec); S(streamSec);
             S(capLaps); S(capDropLaps); S(capStarveLaps); S(capWaived); S(capSum); S(inc); S(incGuard); S(incArc); S(incDown); S(handLostSec); S(handLostDmg); S(reDraws);
             S(castUnfired); S(castRepeat); S(castDeferred); S(healFullExit); S(unfiredSec); S(capKept); S(selfHealN); S(selfHealLowN); S(healLateN); S(selfHealAtSum); S(healYield); S(firstHitN); S(firstHitSum); S(offPickN); S(offPickDmg); S(offPickCost); S(healPickN); S(healPickSize); S(healPickConc); S(healPickSelf);   // sim mirror batch 11-17
+            for (std::size_t i = 0; i < MFO::Iaus::Contact::kWhyCount; ++i) S(contactWhySec[i]); S(contactEpisodes); for (int k = 0; k < 6; ++k) { S(powBlowSec[k]); S(powBlowN[k]); } S(powRowReadySec); S(powAcctBad);   // S2a
             S(areaUpSec); S(areaFoeSec); S(areaAllySec); S(areaOutSec); S(areaRecast); S(areaOwnCasts); S(strafes);
             if (t.minTgtDist < 1e8) { minTgtSum += t.minTgtDist; ++minTgtN; }
             // sim v4
@@ -167,6 +168,16 @@ namespace {
           m["hold%"] = 100.0 * s.pathHoldSec / up; m["repeat/f"] = double(s.pathRepeat) / n; m["away%"] = 100.0 * s.pathAwaySec / up; m["cornered%"] = 100.0 * s.pathCorneredSec / up; m["cs.heldTurns/f"] = double(s.castHeldTurns) / n;
           m["doors/f"] = double(s.pathDoors) / n; m["drops/f"] = double(s.pathDrops) / n; m["walked/f"] = s.pathWalked / n; m["env.bad"] = double(s.envBad); m["env.stuckForever"] = double(s.envStuckForever);
           m["cs.unseated/f"] = double(s.castUnseated) / n; m["cs.neverShort/f"] = double(s.castNeverShort) / n; m["cs.neverLong/f"] = double(s.castNeverLong) / n; m["cs.heldOff/f"] = double(s.castHeldOff) / n; m["cs.zeroFire/f"] = double(s.castZeroFires) / n; m["cs.zeroHeld/f"] = double(s.castZeroHeld) / n; m["cs.never.s/f"] = s.neverSec / n;
+          {   // S2a (sim-plan-1130): contact by cause (shares of up time: chosen + rushed + confined = contact%), the blows by power availability
+            namespace C = MFO::Iaus::Contact; double by[3] = {};
+            for (std::size_t i = 0; i < C::kWhyCount; ++i) { by[static_cast<std::size_t>(C::CauseOf(static_cast<C::Why>(i)))] += s.contactWhySec[i]; m[std::string("cc.") + C::kWhyNames[i] + "%"] = 100.0 * s.contactWhySec[i] / up; }
+            m["contactChosen%"] = 100.0 * by[0] / up; m["contactRushed%"] = 100.0 * by[1] / up; m["contactConfined%"] = 100.0 * by[2] / up; m["contactEpisodes/f"] = double(s.contactEpisodes) / n;
+            const double av = s.powBlowSec[0] + s.powBlowSec[1], all = av + s.powBlowSec[2] + s.powBlowSec[3] + s.powBlowSec[4] + s.powBlowSec[5];
+            m["powTaken%"] = av > 1.0 ? 100.0 * s.powBlowSec[0] / av : -1; m["powAvail%"] = all > 1.0 ? 100.0 * av / all : -1;
+            static const char* kNo[4] = { "powNo.held%", "powNo.stamina%", "powNo.cooldown%", "powNo.ineligible%" };
+            for (int k = 0; k < 4; ++k) m[kNo[k]] = all > 1.0 ? 100.0 * s.powBlowSec[2 + k] / all : -1;
+            m["powRowReady%"] = all > 1.0 ? 100.0 * s.powRowReadySec / all : -1;
+            long bn = 0; for (int k = 0; k < 6; ++k) bn += s.powBlowN[k]; m["blows/f"] = double(bn) / n; m["powAcct.bad"] = double(s.powAcctBad); m["powAcct.n"] = double(bn); m["powAcct.power"] = double(s.powerAttacks); }
           m["cs.intr/f"] = double(s.castInterrupted) / n; m["cs.foeIntr/f"] = double(s.foeCastInterrupted) / n; m["cs.occRel/f"] = double(s.castOccRelease) / n; m["appr.drop/f"] = double(s.apprDrops) / n; m["appr.block/f"] = double(s.apprBlocked) / n; }
         // S2 (the movement pass): the places, the cover, the refusals. Only when a --position-road was named, so every other run's metric set is what it was.
         if (g_road != Road::Off || g_spotMeter) { const double up = std::max(1e-9, s.upSec);

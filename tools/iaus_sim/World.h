@@ -252,7 +252,7 @@ namespace Sim {
         // S2a (sim-plan-1130, iaus_sim/CauseTally.h): contact seconds by cause (ContactCause.h Why), and the blows he BEGAN by power availability
         // (time-weighted by each blow's nominal length, as powShare% is): 0 power + available, 1 plain + available, 2 held, 3 stamina, 4 cooldown, 5 ineligible.
         double contactWhySec[MFO::Iaus::Contact::kWhyCount] = {}; long contactEpisodes = 0;
-        double powBlowSec[6] = {}; long powBlowN[6] = {}; double powRowReadySec = 0;
+        double powBlowSec[6] = {}; long powBlowN[6] = {}; double powRowReadySec = 0; long powAcctBad = 0;
         // card G3's usefulness (section 31.9): per run of the subject, the damage he took on it and how long until no foe stood within 400 units of him
         long   runsBegun = 0, runsSafe = 0; double runDmg = 0, runSafeSec = 0, runLenSec = 0, runDmgAfter5 = 0;
         // SIM BATCH (section 32): THE SUBJECT'S HEALTH-DECLINE RECORD. Band k = his health in [k/10, (k+1)/10) of his maximum.

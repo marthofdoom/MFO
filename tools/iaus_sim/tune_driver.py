@@ -504,6 +504,7 @@ BUFF_SHARE_CAP = 1.0     # PLACEHOLDER: % of action time on a non-restore potion
 EMERGENCY_HP_PCT = 50.0  # PLACEHOLDER: an emergency drink happens at or under this health %; read from buffDrinkAt% when the simulator reports it (it does not yet)
 EDGE_ROUNDS = 3          # the edge stage: the first widening and at most two more past each newly accepted value
 RULES = {   # kind -> the rule that replaces asking marth (the text is also in Docs/research/2026-11/tuner-auto-decisions.md)
+    "attrib": "S2a (sim-plan-1130): while a cell's card / potion gate fails, withhold the cell value with the largest reduction of the failing bands' distance outside per U of pooled g3 J given up (none given up = first); stop when it passes; a value whose removal fails another band is put back and skipped",
     "class card": "an accepted value stays only if the class's bands (Playstyles.h) and the potion limits hold against the class's start table; else it is rejected",
     "edge": "a widened value is accepted only through the normal judge and the card + potion gates; it replaces the accepted value; up to EDGE_ROUNDS widenings",
     "gap far": "a value past the range tried is accepted only through the normal judge and the card + potion gates",
@@ -558,7 +559,7 @@ def band_scale(lo, hi):
 def play_metrics(cls, curves, sets=None):
     """{metric: (mean, se)} of the class's natural bracket in the built-in world over CFG card_seeds single-seed runs (-1 = no sample, skipped)."""
     def one(sd):
-        cmd = [A.bin, "--no-json", "--threads", "2", "--classes", cls, "--seed", str(sd), "--fights", str(CFG["card_fights"]), "--rating", "0", "--baseline", "/dev/stdout"] + world_args("builtin")
+        cmd = [getattr(A, "card_wrap", None) or A.bin, "--no-json", "--threads", "2", "--classes", cls, "--seed", str(sd), "--fights", str(CFG["card_fights"]), "--rating", "0", "--baseline", "/dev/stdout"] + world_args("builtin")   # S2a: --card-bin plays both arms of every card comparison on the observer binary (its wrapper's hash is in the key)
         for c in curves:
             cmd += ["--curve", c]
         if sets:
@@ -596,6 +597,20 @@ def drink_rate(m, d=None, dur=None, at=None):
     return (d[0] * k, d[1] * k)
 
 
+# S2a (sim-plan-1130, marth 11-30): THE CAUSE GATES. ONE table: (card metric, band side) -> the counter the gate reads instead, only with
+# --cause-gates (and so only on the card binary, which prints them). contact% caps read CHOSEN contact (marth Q1: "Chosen contact only"; the bounds
+# stay the cards' own numbers, labelled placeholders, oracle-relative later); powShare% floors read the share of blows begun while a power attack
+# was AVAILABLE (marth Q5: "Share when PA was available"). Every other band (the contact% floors of the front line, the powShare% caps) is unchanged.
+CAUSE_GATES = {("contact%", "max"): "contactChosen%", ("powShare%", "min"): "powTaken%"}
+
+
+def cause_raw(metric, lo, hi, raw):
+    if not getattr(A, "cause_gates", False):
+        return raw
+    side = "max" if hi < INF and lo == -INF else "min" if lo > -INF and hi == INF else ""
+    return CAUSE_GATES.get((metric, side), raw)
+
+
 def card_potion_gate(cls, anchor, new, new_sets=None):
     """The two gates every automatic acceptance passes: CLASS IDENTITY (the class's bands, measured on `new`, may not end further outside
     their bounds than on `anchor`, the class's start table) and POTIONS (no spam; non-restore potions emergency only). Returns
@@ -606,7 +621,7 @@ def card_potion_gate(cls, anchor, new, new_sets=None):
         raise RuntimeError("card_potion_gate: class %s (%s) has no row in Playstyles.h: its identity cannot be gated" % (cls, CARD_ALIAS.get(cls, cls)))
     fails, crow, prow = [], [], []
     for metric, lo, hi, ln in card["bands"]:
-        raw = SCHEMA_RAW.get(metric, metric)
+        raw = cause_raw(metric, lo, hi, SCHEMA_RAW.get(metric, metric))
         x, y = pm_get(a, raw), pm_get(n, raw)
         if x is None and y is None:
             crow.append({"metric": metric, "line": ln, "verdict": "no sample"})
@@ -622,9 +637,9 @@ def card_potion_gate(cls, anchor, new, new_sets=None):
         vn = band_viol(y[0], lo, hi)
         tol = max(CARD_SLACK * band_scale(lo, hi), 2.0 * math.sqrt(x[1] ** 2 + y[1] ** 2))
         bad = vn > va + tol
-        crow.append({"metric": metric, "line": ln, "band": [None if lo == -INF else lo, None if hi == INF else hi], "start": None if x[0] != x[0] else round(x[0], 3), "new": round(y[0], 3), "outside_start": round(va, 3), "outside_new": round(vn, 3), "tol": round(tol, 3), "ok": not bad})
+        crow.append({"metric": metric, "read": raw, "line": ln, "band": [None if lo == -INF else lo, None if hi == INF else hi], "start": None if x[0] != x[0] else round(x[0], 3), "new": round(y[0], 3), "outside_start": round(va, 3), "outside_new": round(vn, 3), "tol": round(tol, 3), "ok": not bad})
         if bad:
-            fails.append("card %s: %s %.2f -> %.2f (band %s, %.2f outside, was %.2f, tolerance %.2f)" % (CARD_ALIAS.get(cls, cls), metric, x[0], y[0], "[%s, %s]" % ("-" if lo == -INF else lo, "-" if hi == INF else hi), vn, va, tol))
+            fails.append("card %s: %s %.2f -> %.2f (band %s, %.2f outside, was %.2f, tolerance %.2f)" % (CARD_ALIAS.get(cls, cls), metric if raw == SCHEMA_RAW.get(metric, metric) else "%s as %s" % (metric, raw), x[0], y[0], "[%s, %s]" % ("-" if lo == -INF else lo, "-" if hi == INF else hi), vn, va, tol))
     def drink_total(m):
         parts = [pm_get(m, k) for k in ("a.drink_health", "a.drink_stamina", "a.drink_magicka", "a.drink_buff")]
         return (sum(p[0] for p in parts), math.sqrt(sum(p[1] ** 2 for p in parts)))
@@ -1200,6 +1215,10 @@ def final_curves(with_withheld=False):
             if k.split("=")[0] not in have:
                 out.append(k)
                 have.add(k.split("=")[0])
+    # S2a: a value withheld BY HAND or by the attrib stage (summary.json withheld_manual, --withhold) is never part of the table, not even in
+    # recalib's own view; recalib clears only its own list (withheld) and never this one.
+    man = set(SUMMARY.get("withheld_manual", []))
+    out = [k for k in out if k not in man]
     if not with_withheld:
         wh = set(SUMMARY.get("withheld", []))
         out = [k for k in out if k not in wh]
@@ -1219,7 +1238,7 @@ def ship_state():
         "recalib withheld %d value(s) after the joint gate graded the larger table: re-run the joint stage on the table without them" % len(wh) if wh and set(jt.get("table", [])) == set(fin) | set(wh) else
         "the joint gate graded a different table than the final one (%d vs %d values): re-run the joint stage" % (len(jt.get("table", [])), len(fin)) if jt.get("table") != fin else
         "the joint gate graded other shared values (%s) than the accepted ones (%s): re-run the joint stage" % (jt.get("sets") or "none", fs or "none"))
-    return {"table": fin if not need else [], "withheld": wh, "joint": j or "not run", "needs_joint_rerun": need, "sets": (fs or "").split(",") if fs and not need else [],
+    return {"table": fin if not need else [], "withheld": wh, "withheld_manual": SUMMARY.get("withheld_manual", []), "joint": j or "not run", "needs_joint_rerun": need, "sets": (fs or "").split(",") if fs and not need else [],
             "note": "ship.table and ship.sets (the shared spells / worth values) are non-empty only when the joint gate PASSED on exactly this table (the accepted values less the withheld ones) with exactly these shared values; otherwise both are empty and needs_joint_rerun says why"}
 
 
@@ -2827,10 +2846,114 @@ def stage_recalib():
     SUMMARY["stages"]["recalib"] = st
 
 
+ATTRIB_METRICS = ("contact%", "contactChosen%", "contactRushed%", "contactConfined%", "powShare%", "powTaken%", "powAvail%", "powNo.held%", "powNo.stamina%",
+                  "powNo.cooldown%", "powNo.ineligible%", "pow/min")   # S2a: the cause split printed for every attributed value (besides the failing metrics)
+
+
+def stage_attrib():
+    """S2a (sim-plan-1130 S2a.3): WHICH VALUES MAKE A CARD FAIL. For each cell whose card or potion gate fails on the final table (the stored joint's
+    failures and today's gate with --cause-gates / --card-seeds), and each value of that cell's slice of the table plus each shared value: the card
+    metrics of the full table, of the full table without the value, and of the start table plus the value (on the card binary, CFG card_seeds
+    seeds). With the J the value buys: a T1 value's stored joint leave_one_out (pooled g3), a T2 value's leave-one-out on its own cell (the round
+    binary, train + holdout seeds, divided by the cell count so both are on the pooled scale).
+    THE WITHHOLD RULE (written before any result was read, sim-plan-1130 S2a.3): while a cell's gate fails, withhold the cell value with the largest
+    reduction of the failing metrics' distance outside their bands per U of pooled g3 J given up (a value that gives up no J goes first); stop
+    when the gate passes; a value whose removal makes another band of the cell fail is put back and skipped. Shared values are attributed, never
+    withheld here (their gate is every cell's). Each choice is an AUTO DECISION; the result is summary.json withheld_manual."""
+    curves, fsets = final_curves(), final_sets()
+    st = {"table": curves, "sets": fsets, "card_seeds": CFG["card_seeds"], "cause_gates": bool(getattr(A, "cause_gates", False)), "cells": {}}
+    stored = SUMMARY["stages"].get("joint", {}).get("card_potion", {})
+    loo = {r["spec"]: r["contribution"]["g3"] for r in SUMMARY["stages"].get("joint", {}).get("leave_one_out", [])}
+    seeds = list(range(1, CFG["train"] + 1)) + list(range(1001, 1001 + CFG["hold"]))
+    now = {c: card_potion_gate(c, [], curves, fsets) for c in cells()}
+    todo = [c for c in cells() if not now[c]["ok"] or (c in stored and not stored[c].get("ok", True))]
+    log("attrib: card gate on the final table (%d card seeds%s): failing now %s; failing in the stored joint %s" % (CFG["card_seeds"], ", cause gates" if st["cause_gates"] else "",
+        ",".join(c for c in cells() if not now[c]["ok"]) or "none", ",".join(c for c in stored if not stored[c].get("ok", True)) or "none"))
+    st["gate_now"] = {c: {"ok": g["ok"], "fails": g["fails"]} for c, g in now.items()}
+    withheld = list(SUMMARY.get("withheld_manual", []))
+    for cls in todo:
+        g0 = now[cls]
+        failing = [r for r in g0["card"] if r.get("ok") is False]
+        watch = list(dict.fromkeys([r["read"] for r in failing] + list(ATTRIB_METRICS)))
+        mine = [k for k in curves if k.split(":")[0] == cls]
+        shared = [x for x in (fsets or "").split(",") if x]
+        full, start = play_metrics(cls, curves, fsets), play_metrics(cls, [])
+        def pick(m):
+            return {k: [round(m[k][0], 3), round(m[k][1], 3)] for k in watch if k in m}
+        def viol(m):   # the failing bands' distance outside their bound on this table
+            out = 0.0
+            for r in failing:
+                v = pm_get(m, r["read"])
+                if v is not None:
+                    b = r.get("band", [None, None])
+                    out += band_viol(v[0], b[0] if b[0] is not None else -INF, b[1] if b[1] is not None else INF)
+            return out
+        rows = []
+        for v in mine + shared:
+            is_set = v in shared
+            wo = play_metrics(cls, curves, ",".join(x for x in shared if x != v) or None) if is_set else play_metrics(cls, [k for k in curves if k != v], fsets)
+            sv = play_metrics(cls, [], v) if is_set else play_metrics(cls, [v])
+            row = {"spec": v, "shared": is_set, "full": pick(full), "without": pick(wo), "start_plus": pick(sv), "start": pick(start),
+                   "effect": {k: round(full[k][0] - wo[k][0], 3) for k in watch if k in full and k in wo},
+                   "effect_from_start": {k: round(sv[k][0] - start[k][0], 3) for k in watch if k in sv and k in start},
+                   "reduction": round(viol(full) - viol(wo), 3)}
+            if not is_set:
+                if cls in T1 and v in loo:
+                    row["j_pooled_g3"] = loo[v]; row["j_from"] = "joint leave_one_out (15 cells)"
+                else:
+                    res = jmany([req("builtin", cls, g, x, seeds, sets=fsets) for g in CONFIGS for x in ([k for k in curves if k != v], curves)])
+                    row["j_cell"] = {g: [round(a, 3), round(b, 3)] for g, (a, b) in zip(CONFIGS, [paired(res[2 * i], res[2 * i + 1]) for i in range(len(CONFIGS))])}
+                    d, se = row["j_cell"]["g3"]
+                    row["j_pooled_g3"] = [round(d / len(cells()), 4), round(se / len(cells()), 4)]; row["j_from"] = "leave-one-out on the %s cell / %d cells" % (cls, len(cells()))
+            rows.append(row)
+            log("attrib %s %s: failing-band reduction %+.2f; %s; J %s" % (cls, v, row["reduction"], " ".join("%s %+.2f" % (k, x) for k, x in row["effect"].items() if k in [r["read"] for r in failing] or k.startswith("contact")),
+                row.get("j_pooled_g3", "shared (not withheld here)")))
+        # THE WITHHOLD RULE
+        cand = [r for r in rows if not r["shared"] and r["reduction"] > 0]
+        cand.sort(key=lambda r: (r["j_pooled_g3"][0] > 0, -(r["reduction"] / r["j_pooled_g3"][0]) if r["j_pooled_g3"][0] > 0 else -r["reduction"]))
+        g, steps, skipped, mine_out = g0, [], [], []
+        base_fail = {r["metric"] for r in failing}
+        for r in cand:
+            if g["ok"]:
+                break
+            trial = [k for k in curves if k not in withheld + mine_out + [r["spec"]]]
+            gt = card_potion_gate(cls, [], trial, fsets)
+            new_fail = {x["metric"] for x in gt["card"] if x.get("ok") is False} - base_fail
+            if new_fail or any(f.startswith("potions") for f in gt["fails"]) and not any(f.startswith("potions") for f in g["fails"]):
+                skipped.append({"spec": r["spec"], "why": "its removal makes another gate fail: %s" % "; ".join(gt["fails"])})
+                auto_decision("attrib", "withhold %s (%s)" % (r["spec"], cls), "skipped", "removal fails another gate: %s" % "; ".join(gt["fails"]), cls=cls)
+                continue
+            mine_out.append(r["spec"]); g = gt
+            steps.append({"spec": r["spec"], "reduction": r["reduction"], "j_pooled_g3": r["j_pooled_g3"], "gate_after": {"ok": gt["ok"], "fails": gt["fails"]}})
+            auto_decision("attrib", "withhold %s (%s)" % (r["spec"], cls), "withheld", "failing-band reduction %+.2f for pooled g3 J %+.4f; gate after: %s" % (r["reduction"], r["j_pooled_g3"][0], "PASS" if gt["ok"] else "; ".join(gt["fails"])), cls=cls)
+        withheld += mine_out
+        st["cells"][cls] = {"gate_before": {"ok": g0["ok"], "fails": g0["fails"], "card": g0["card"]}, "values": rows, "withheld": mine_out, "skipped": skipped, "steps": steps,
+                            "gate_after": {"ok": g["ok"], "fails": g["fails"]}, "passes": g["ok"]}
+        if not g["ok"]:
+            open_decision("attrib: %s still fails its card / potion gate after the withhold rule" % cls, "; ".join(g["fails"]), cls=cls, kind="attrib", verdict="rejected")
+    SUMMARY["withheld_manual"] = sorted(set(withheld))
+    st["withheld_manual"] = SUMMARY["withheld_manual"]
+    SUMMARY["stages"]["attrib"] = st
+
+
+def render_attrib(a):
+    L = ["## Card attribution (S2a re-judge)", "", "Card seeds %d, cause gates %s. Withheld: %s." % (a["card_seeds"], "ON" if a["cause_gates"] else "off", ", ".join("`%s`" % x for x in a.get("withheld_manual", [])) or "none"), ""]
+    for cls, r in a["cells"].items():
+        L += ["### %s: gate before %s, after %s" % (cls, "PASS" if r["gate_before"]["ok"] else "FAIL", "PASS" if r["passes"] else "FAIL"), ""]
+        L += ["Before: %s" % ("; ".join(r["gate_before"]["fails"]) or "pass"), "", "| Value | Reduction | J pooled g3 | Effect in the full table (full - without) | Effect from the start table |", "|---|---|---|---|---|"]
+        for v in r["values"]:
+            L.append("| `%s`%s | %+.2f | %s | %s | %s |" % (v["spec"], " (shared)" if v["shared"] else "", v["reduction"], "%+.4f (se %.4f)" % tuple(v["j_pooled_g3"]) if "j_pooled_g3" in v else "-",
+                     " ".join("%s %+.2f" % kv for kv in v["effect"].items()), " ".join("%s %+.2f" % kv for kv in v["effect_from_start"].items())))
+        L += ["", "Withheld: %s. Skipped: %s. After: %s" % (", ".join("`%s`" % x for x in r["withheld"]) or "none", "; ".join("`%s` (%s)" % (x["spec"], x["why"]) for x in r["skipped"]) or "none", "; ".join(r["gate_after"]["fails"]) or "pass"), ""]
+    return L
+
+
 def render_md():
     s = SUMMARY["stages"]
     L = ["# IAUS per-class tuning: summary (%s%s)" % (time.strftime("%Y-%m-%d %H:%M"), ", SMOKE RUN: no number here is a result" if CFG["force"] else ""), "",
          "Worlds: %s. Rule: tune_driver.py docstring (RULE) and iaus-sim-v2.md section 33." % ", ".join(A.worlds), ""]
+    if "attrib" in s:
+        L += render_attrib(s["attrib"])
     if "rejudge" in s:
         L += ["## Re-judged values", "", "| Spec | Train | Verdict |", "|---|---|---|"]
         L += ["| `%s` | %+.2f (se %.2f) | %s |" % (r["spec"], r.get("train", [0, 0])[0], r.get("train", [0, 0])[1], r["why"]) for r in s["rejudge"]] + [""]
@@ -3070,6 +3193,7 @@ def carry_over(old, cells_now, bin_sha_now=None):
         lines.append("RESUME: the summary in --out records no simulator hash (an older driver): carried over, UNCHECKED against this binary")
     SUMMARY["stages"], SUMMARY["open_decisions"] = old.get("stages", {}), [d for d in old.get("open_decisions", []) if d.get("stage")]
     SUMMARY["auto_decisions"], SUMMARY["withheld"] = [d for d in old.get("auto_decisions", []) if d.get("stage")], old.get("withheld", [])
+    SUMMARY["withheld_manual"] = list(old.get("withheld_manual", []))   # S2a
     was = old.get("config", {}).get("cells", "15")
     if was == cells_now:
         return lines
@@ -3121,6 +3245,10 @@ def main():
     ap.add_argument("--decisions", choices=("auto", "ask"), default="auto", help="auto (default): every former open decision is decided by a rule (class card + potion gates, tuner-auto-decisions.md) or is a report-only note, all in summary.json auto_decisions; ask: the old open decisions, no card / potion gate")
     ap.add_argument("--replay", help="replay the open_decisions of an earlier summary.json through the automatic rules, offline (no simulator), and print the table")
     ap.add_argument("--no-emit-runs", dest="emit_runs", action="store_false", help="do not write one dashboard results file per finished sweep")
+    ap.add_argument("--card-bin", help="S2a: the simulator the CARD runs use (the observer binary that prints the cause counters); both arms of every card comparison run on it, through a wrapper with the same --sim-flags whose hash keys them")
+    ap.add_argument("--card-seeds", type=int, help="S2a: seeds per card measurement (default: the config's card_seeds, 3)")
+    ap.add_argument("--cause-gates", action="store_true", help="S2a: the card gates read the cause counters of CAUSE_GATES (contact%% caps -> contactChosen%%, powShare%% floors -> powTaken%%); needs --card-bin")
+    ap.add_argument("--withhold", default="", help="S2a: comma list of --curve specs kept out of the table (summary.json withheld_manual; recalib never clears it)")
     A = ap.parse_args()
     global ALLOW_SIGHT_KNOBS
     ALLOW_SIGHT_KNOBS = bool(A.sight_knobs)
@@ -3142,7 +3270,11 @@ def main():
     if A.world == "v4" and not os.path.exists(env_index()):
         raise SystemExit("--world v4 needs the library of places: %s is missing (tools/envextract builds it; MFO_ENV_CACHE points elsewhere). --world v3 is the plane." % env_index())
     bin_sha = sha(A.bin)   # of the simulator itself, before any --sim-flags wrapper
-    CFG = SMOKE if A.smoke else FULL
+    CFG = dict(SMOKE if A.smoke else FULL)
+    if A.card_seeds:
+        CFG["card_seeds"] = A.card_seeds
+    if A.cause_gates and not A.card_bin:
+        raise SystemExit("--cause-gates reads counters only the --card-bin binary prints")
     os.makedirs(A.out, exist_ok=True)
     sim_flags = world_flags(A.world, A.sim_flags)   # sim v3: the world is ALWAYS said (the binary's own default is v3)
     if sim_flags:   # batch 3: one wrapper per (binary, flags); its text carries the binary's sha256, so ident() (sha of A.bin) keys on both
@@ -3158,6 +3290,15 @@ def main():
                     f.write(text)
                 os.chmod(wrap, 0o755)
             setattr(A, which, wrap)
+        if A.card_bin:   # S2a: the card binary's own wrapper, the same switches
+            A.card_bin = os.path.abspath(A.card_bin)
+            cbody = "#!/bin/sh\n# tune_driver card wrapper: binary sha256 %s\nexec %s %s \"$@\"\n" % (sha(A.card_bin), A.card_bin, " ".join(flags))
+            wrap = os.path.join(A.out, "simcard-%s.sh" % hashlib.sha256(cbody.encode()).hexdigest()[:12])
+            if not os.path.exists(wrap) or open(wrap).read() != cbody:
+                with open(wrap, "w") as f:
+                    f.write(cbody)
+                os.chmod(wrap, 0o755)
+            A.card_wrap = wrap
     POOL = cf.ThreadPoolExecutor(max_workers=A.jobs)
     load_cache()
     prev = os.path.join(A.out, "summary.json")
@@ -3169,9 +3310,12 @@ def main():
                     log(line)
         except ValueError:
             pass   # cut off by a kill: every stage it held replays from the cache
-    SUMMARY["config"] = dict(CFG, smoke=A.smoke, worlds=A.worlds, bin=A.bin, sim_flags=A.sim_flags, world=A.world, knobs=A.knobs, cells=A.cells, cell_list=list(CELLS), bin_sha=bin_sha, classes=A.classes, stages=A.stages)
+    if A.withhold:
+        SUMMARY["withheld_manual"] = sorted(set(SUMMARY.get("withheld_manual", [])) | {w for w in A.withhold.split(",") if w})
+        log("withheld by hand: %s" % ", ".join(SUMMARY["withheld_manual"]))
+    SUMMARY["config"] = dict(CFG, smoke=A.smoke, card_bin=A.card_bin, cause_gates=A.cause_gates, worlds=A.worlds, bin=A.bin, sim_flags=A.sim_flags, world=A.world, knobs=A.knobs, cells=A.cells, cell_list=list(CELLS), bin_sha=bin_sha, classes=A.classes, stages=A.stages)
     log("START%s stages=%s worlds=%s cache=%d results" % (" (SMOKE)" if A.smoke else "", A.stages, ",".join(A.worlds), len(CACHE)))
-    stages = {"prep": stage_prep, "rejudge": stage_rejudge, "classes": stage_classes, "joint": stage_joint, "edge": stage_edge, "globals": stage_globals, "consts": stage_consts, "floor": stage_floor, "rating": stage_rating, "recalib": stage_recalib, "gap": stage_gap, "follow": stage_follow, "spells": stage_spells, "logistics": stage_logistics, "worth": stage_worth, "loot": stage_loot}
+    stages = {"prep": stage_prep, "rejudge": stage_rejudge, "classes": stage_classes, "joint": stage_joint, "edge": stage_edge, "globals": stage_globals, "consts": stage_consts, "floor": stage_floor, "rating": stage_rating, "recalib": stage_recalib, "attrib": stage_attrib, "gap": stage_gap, "follow": stage_follow, "spells": stage_spells, "logistics": stage_logistics, "worth": stage_worth, "loot": stage_loot}
     order = A.stages.split(",")
     done = []
     i = 0
@@ -3200,7 +3344,10 @@ def main():
             order[i:i] = again
     SUMMARY["ship"] = ship_state()
     save_summary()
-    EMIT.shutdown(wait=True)
+    pend = EMIT._work_queue.qsize()
+    if pend:
+        log("stages done; dropping %d pending dashboard render(s)" % pend)
+    EMIT.shutdown(wait=False, cancel_futures=True)   # S2a (diag-tune-stall-1130): dashboard renders never hold DONE, the generator or the deploy
     log("DONE: %s/summary.md, %d open decision(s), %d automatic decision(s)" % (A.out, len(SUMMARY["open_decisions"]), len(SUMMARY["auto_decisions"])))
     return 0
 

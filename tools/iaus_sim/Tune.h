@@ -100,6 +100,7 @@ namespace Sim {
         if (name.rfind("w.", 0) == 0) { const auto dot = name.find('.', 2); if (dot == std::string::npos) return false; const std::size_t fi = idx(2), ci = idx(dot + 1); if (fi >= kFamilies || ci >= kCons) return false;
             for (auto& o : s.weights) if (o.family == static_cast<Family>(fi) && o.cons == static_cast<Cons>(ci)) { o.w = f; return true; }
             s.weights.push_back({ static_cast<Family>(fi), static_cast<Cons>(ci), f }); return true; }
+        if (name.rfind("cause.", 0) == 0) return MFO::Iaus::Contact::SetTuning(std::string_view(name).substr(6), f);   // S2a: the contact-cause observer (ContactCause.h ContactTuning); moves no fight
         if (name.rfind("spot.hold.", 0) == 0) { const std::size_t k = HoldIndex(std::string_view(name).substr(10)); if (k >= MFO::Iaus::kHoldCons || !(f >= 0.0f)) return false; s.hold[k] = f; return true; }
         if (name.rfind("spot.", 0) == 0) { for (const MV::SpotKindRow& r : MV::kSpotKinds) if (name.substr(5) == r.name && f >= 0.0f) { s.spot[static_cast<std::size_t>(r.kind)] = f; return true; } return false; }
         if (name.rfind("aw.", 0) == 0) { const std::size_t fi = idx(3); if (fi >= kFamilies) return false; s.t.actionWeight[fi] = f; return true; }
