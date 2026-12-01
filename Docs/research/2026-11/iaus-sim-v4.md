@@ -2439,3 +2439,15 @@ The simulator's stdout carries one MEASURED column (DECISIONS `dec.us`, host tim
 ### 26.6 Text runs on the serve workers (item 6)
 
 `text_run` sends every text run (card, metrics1, gap, gapi, floor, rating, logi, uses, lootrep, ...) to a persistent `sim --serve` worker like the J chunks (`run_worker`; `--no-worker` keeps the direct run), so the lists are parsed once per worker. A worker joins the child's stderr to stdout; `worker_stdout` drops the stderr lines a normal run writes (`STDERR_LINES`: today only `ENV SKIPPED`, written before any stdout). TO ADD a new non-fatal stderr line of a normal run: a row in `STDERR_LINES`, else it would be stored in the text. Proof (`s1a-work/scripts/worker_text_proof.py`, main's sim, the tune's flags): card, metrics1, gap builtin, gap LoreRim, gapi LoreRim, rating, floor-like all equal to the direct run under `norm_output`. Test rows: `TextOnWorkers`.
+
+### 26.7 End to end, measured (2026-12-01, `s1a-work/scripts/smoke.sh`)
+
+One `--smoke` round (knight and mage, builtin and LoreRim, `--sim-flags "--consumables on" --loot-places Tuxborn --jobs 8`, cores 0 to 7 at nice 10, another round sharing the host), three times in a row on one host:
+
+| run | wall | RSS | note |
+|---|---|---|---|
+| main's driver (`10c9942c`), sim-main | 1:35:39 | 257 MB | the stages done at 39:50; DONE then waited on its 9 queued dashboard renders (one a 15-class oracle run) until the last one was killed by hand at 1:35:39 |
+| S1a driver, sim-main, fresh store | 37:09 | 257 MB | DONE at once after the stages (1 waiting render dropped). Includes the behaviour-id witnesses of both wrappers (a once-per-binary cost: the joint stage's 438 s is mostly the 13 other cells of the pooled `beta1`) |
+| S1a driver, sim-main REBUILT elsewhere (another sha), the same store | 18:12 | 257 MB | 6,556 rows and 82 texts served by verified reuse, 214 rows and 84 texts re-run and compared exactly, 0 poisoned; what remains is the new binary's witnesses and the oracle texts' re-checks |
+
+Results: the S1a run and main's run agree on every stage but follow and gap (the gap sample rule: a cell settles at its first look, the knight's follow sample LOOKED BAD, per-fight sd 56 U, and got a map seed refresh) and the out dir's path; ship, open decisions and withheld are equal, and the automatic decisions differ only in the gap stage's report-only oracle ledger rows (38 against 37), which read the gap sample. The reuse run's `summary.json` equals the S1a run's on every stage (the out dir's path aside).
