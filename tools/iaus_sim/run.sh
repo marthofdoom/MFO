@@ -60,7 +60,14 @@ if [[ -z "${SIM_NOBUILD:-}" ]]; then
         echo "inline float SimKnob_${N} = ${V};" >> "$GEN/simknobs.h"
         sed -i -E "s/(inline )?constexpr float ${N} = [-0-9.]+f;/\1const float\& ${N} = SimKnob_${N};/" "$P/iaus/$F"
     done
-    "${CXX:-g++}" -std=c++23 -O2 -pthread -Wall -Wextra -Wno-misleading-indentation -Wno-parentheses ${SIM_CXXFLAGS:-} \
+    # SIM_PROF=1 (sim-plan-1130 S1b.1, iaus_sim/Prof.h): the profile build. The native geometry, Generate and Decide are timed through the
+    # linker's --wrap (native/ is never edited). Every symbol must be one Prof.h wraps.
+    PROF=()
+    if [[ -n "${SIM_PROF:-}" ]]; then PROF=(-DSIM_PROF); for s in _ZN3MFO4Iaus3Env10NearestTriERKNS1_4ViewENS1_4Vec3EfRS5_ _ZN3MFO4Iaus3Env5TriAtERKNS1_4ViewENS1_4Vec3E \
+        _ZN3MFO4Iaus3Env8WalkLineERKNS1_4ViewEiNS1_4Vec3ES5_RKNS1_6WalkerE _ZN3MFO4Iaus3Env7CastRayERKNS1_4ViewENS1_4Vec3ES5_RNS1_7ScratchERKNS1_11SightTuningEf \
+        _ZN3MFO4Iaus3Env8FindPathERKNS1_4ViewERKNS1_9PathQueryERNS1_7ScratchERNS1_4PathERKNS1_10PathTuningE _ZN3MFO4Iaus8GenerateERKNS0_8SnapshotERKNS0_9ClassGateERKNS0_6TuningE \
+        _ZN3MFO4Iaus6DecideERKNS0_4MindESt4spanIKNS0_9CandidateELm18446744073709551615EERKNS0_7ProfileERKNS0_6TuningERKNS0_6TickInE; do PROF+=("-Wl,--wrap=$s"); done; fi
+    "${CXX:-g++}" -std=c++23 -O2 -pthread -Wall -Wextra -Wno-misleading-indentation -Wno-parentheses "${PROF[@]}" ${SIM_CXXFLAGS:-} \
         -DSIM_ENV_DIR="\"${SIM_ENV_DIR:-$ROOT/tools/iaus_sim/envs}\"" -include "$GEN/simknobs.h" -I "$P" -I "$GEN" -I "$ROOT/tools/iaus_sim/stub" -I "$ROOT/native" -I "$ROOT/tools" \
         "$P/iaus/Curves.cpp" "$P/iaus/Catalogue.cpp" "$P/iaus/ClassCurves.cpp" "$P/iaus/Score.cpp" \
         "$P/iaus/Decide.cpp" "$P/iaus/Explain.cpp" "$P/iaus/Generate.cpp" "$P/iaus/EnvQuery.cpp" "$P/iaus/PathSearch.cpp" "$P/iaus/EnvTrust.cpp" "$P/iaus/SpellWorth.cpp" "$P/iaus/Spots.cpp" "$P/iaus/MovePass.cpp" \

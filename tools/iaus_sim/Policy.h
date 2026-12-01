@@ -123,7 +123,7 @@ namespace Sim {
 
     // a_t: the tuning the gather reads (the game's gather reads DefaultTuning().bowWeaponRange, iaus/Candidates.cpp; the lab reads the searched copy so
     // `t.bowRange` moves the gather and the generator together).
-    inline void MakeSnapshot(const Fight& F, int ci, Snapshot& sn, const Tuning& a_t = *ActiveTuning()) {
+    inline void MakeSnapshot(const Fight& F, int ci, Snapshot& sn, const Tuning& a_t = *ActiveTuning()) { SIM_PROF_SCOPE(MakeSnapshot);
         const Ctl& c = F.ctl[static_cast<std::size_t>(ci)]; const Body& self = F.b[static_cast<std::size_t>(c.body)];
         sn.self = self.c; sn.self.dist = 0; sn.self.targetId = c.steer ? c.steer : self.c.targetId;
         sn.drawn = c.drawn;   // before the foes: Reposition::InWeaponRange reads it (iaus/Candidates.cpp fills the posture first too)

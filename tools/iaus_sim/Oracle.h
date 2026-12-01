@@ -501,7 +501,7 @@ namespace Sim {
         long subjDec = 0;                                      // --gap-dump: the oracle's decisions for the subject
         RegretLog* reg = nullptr;                              // --spell-regret: the subject's spell regret (RegretLog above)
 
-        static void RunFor(Fight& G, Policy& P, double until) {   // until < 0: to the fight's end
+        static void RunFor(Fight& G, Policy& P, double until) { SIM_PROF_SCOPE(Rollout);   // until < 0: to the fight's end
             while (!G.over && (until < 0 || G.now < until)) {
                 if (G.now >= G.nextPump && !G.ctl.empty()) { G.nextPump += TM::pump; P.Serve(G, G.rr); G.rr = (G.rr + 1) % static_cast<int>(G.ctl.size()); }
                 G.StepWorld();
@@ -564,7 +564,7 @@ namespace Sim {
         [[nodiscard]] static std::uint64_t RaceSeed(Fight& F, std::size_t N, int ci, bool order) { if (g_road != Road::Strict) return F.R.g(); return Fight::Mix64(F.raceSeed ^ Fight::Mix64(static_cast<std::uint64_t>(F.now * 1000.0 + 0.5) * 31 + N * 7) ^ Fight::Mix64(static_cast<std::uint64_t>(ci * 2 + (order ? 1 : 0)) + 0xC2B2AE3D27D4EB4FULL)); }
         struct Race { std::vector<std::vector<double>> U; std::vector<char> alive; std::vector<double> u; std::size_t best = 0, live = 0; int n = 0, ceil = 0; long retired = 0; std::uint64_t s0 = 0; };
         [[nodiscard]] double until(const Fight& F) const { return cfg.H >= F.maxSec ? -1.0 : F.now + cfg.H; }
-        [[nodiscard]] Fight Stream(const Fight& F, std::uint64_t s0, int k) const { Fight G = F; G.trace = nullptr; G.R.g.seed(s0 + 7919ULL * static_cast<std::uint64_t>(k)); if (g_road == Road::Strict && !g_moveFault->oracleAv) { if (const std::int64_t w = Fight::AvWindow(F.now); G.avHoldWin != w) { G.avHoldWin = w; G.avHold = F.avSeed; } /* the aversion draws of the window he is in are made: the foes have them */ G.avSeed = Fight::Mix64(s0 + 13ULL * static_cast<std::uint64_t>(k)); G.V.g.seed(Fight::Mix64(G.avSeed + 1)); StrictRedraw(G); } if (cfg.split) { G.split = true; G.splitSeed = s0 + 7919ULL * static_cast<std::uint64_t>(k); G.xs.clear(); } return G; }
+        [[nodiscard]] Fight Stream(const Fight& F, std::uint64_t s0, int k) const { SIM_PROF_ADD(RolloutCopy, 1); Fight G = F; G.trace = nullptr; G.R.g.seed(s0 + 7919ULL * static_cast<std::uint64_t>(k)); if (g_road == Road::Strict && !g_moveFault->oracleAv) { if (const std::int64_t w = Fight::AvWindow(F.now); G.avHoldWin != w) { G.avHoldWin = w; G.avHold = F.avSeed; } /* the aversion draws of the window he is in are made: the foes have them */ G.avSeed = Fight::Mix64(s0 + 13ULL * static_cast<std::uint64_t>(k)); G.V.g.seed(Fight::Mix64(G.avSeed + 1)); StrictRedraw(G); } if (cfg.split) { G.split = true; G.splitSeed = s0 + 7919ULL * static_cast<std::uint64_t>(k); G.xs.clear(); } return G; }
         static double Lead(const std::vector<std::vector<double>>& U, std::size_t a, std::size_t b, double* sd) {   // the mean and the sample deviation of U[a] - U[b] over the streams both ran
             const std::size_t m = std::min(U[a].size(), U[b].size()); if (!m) { if (sd) *sd = 0; return 0.0; }
             double sum = 0, sq = 0; for (std::size_t k = 0; k < m; ++k) { const double d = U[a][k] - U[b][k]; sum += d; sq += d * d; }

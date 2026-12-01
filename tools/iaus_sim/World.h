@@ -21,6 +21,7 @@
 #include "iaus/Reposition.h"   // batch I: the spell range, the back-off need, the hidden step (the game's own pure functions)
 #include <unordered_map>
 #include "iaus_sim/Playstyles.h"
+#include "iaus_sim/Prof.h"      // S1b: the profile switch (SIM_PROF); nothing when off
 
 namespace Sim {
 
@@ -825,7 +826,7 @@ namespace Sim {
             const float est = ae.hitIsMagic ? ae.hit * (std::max)(0.0f, 1.0f - xe.magicResist / 100.0f) : ae.hit * (1.0f - xe.armor);
             ++x.burstN; if (std::isfinite(est) && est > 0.0f) x.burstFloor += est;
         }
-        void SampleBursts() {
+        void SampleBursts() { SIM_PROF_SCOPE(SampleBursts);
             const Tuning& lt = *ActiveTuning();
             const double gw = std::min(kBurstKeepSec, lt.grossWindowSec > 0.0f ? double(lt.grossWindowSec) : 4.0), mw = std::min(kBurstKeepSec, lt.maxHitWindowSec > 0.0f ? double(lt.maxHitWindowSec) : 8.0);
             const double bw = lt.burstWindowSec > 0.0f ? double(lt.burstWindowSec) : 0.5;
@@ -1856,7 +1857,7 @@ namespace Sim {
             }
         }
         // Where the subject stands and what state he is in, once per step (the class playstyle metrics).
-        void PlaystyleTally(const Ctl& c, const Body& x) {
+        void PlaystyleTally(const Ctl& c, const Body& x) { SIM_PROF_SCOPE(PlaystyleTally);
             ++t.posN; t.playerDistSum += Dist(x, b[0]);
             bool contact = false; for (const Body& o : b) if (o.role == Role::Foe && Up(o) && Dist(x, o) < 260.0f) { contact = true; break; }
             if (contact) { t.contactSec += TM::dt; if ((c.goIn != kGoNone || (c.partyPct > 0 && c.fam == Cls::Ranged)) && !GoInOk(c, x)) t.goInBadSec += TM::dt; }
@@ -1882,7 +1883,7 @@ namespace Sim {
         // review F1: a body placed or moved outside the room (a late spawn, a dodge step) is put back inside it (a late spawn at the starting
         // ring, a dodge step stops at the wall like every other move). No room = nothing.
         void IntoRoom(Body& o, float r) { if (!(arenaR > 0.0f)) return; const float ox = o.c.x - arenaX, oy = o.c.y - arenaY, od = std::hypot(ox, oy); if (od > r) { o.c.x = arenaX + ox * r / od; o.c.y = arenaY + oy * r / od; } }
-        void StepWorld() {
+        void StepWorld() { SIM_PROF_SCOPE(StepWorld);
             SetArena();
             if (!commanded.empty()) CommandedStep();
             if (env && (g_road != Road::Off || g_spotMeter)) MoveStep(*this);   // S2
