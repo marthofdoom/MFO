@@ -145,7 +145,7 @@ namespace Sim {
     }
 
     // One step toward (qx, qy) on the TRUE mesh: the straight walk, one slide along what stopped it, the door, the bodies.
-    inline bool EnvTryStep(Fight& F, Body& x, float qx, float qy, float step) {
+    inline bool EnvTryStep(Fight& F, Body& x, float qx, float qy, float step) { SIM_PROF_SCOPE(EnvTryStep);
         Nav& n = x.nav; const EnvTuning& T = g_envT; const EQ::View v = EnvViewOf(F); const EQ::Walker who = WalkerOf(x);
         const float dx = qx - x.c.x, dy = qy - x.c.y, d = std::hypot(dx, dy); if (d < 1e-3f) return false;
         const float k = std::min(step, d) / d; const EQ::Vec3 from{ x.c.x, x.c.y, x.c.z }, to{ from.x + dx * k, from.y + dy * k, from.z };
@@ -202,11 +202,17 @@ namespace Sim {
     // another storey is on that storey), an explicit mesh point, or neither, which means a point of HIS OWN storey. Nothing is guessed from who
     // happens to stand near the x, y.
     inline std::int32_t EnvGoal(const Fight& F, const Body& x, float tx, float ty, const Body* to, const EnvPoint* point, EQ::Vec3& gp) {
-        if (point) { gp = point->p; return point->tri; }
+        if (point) { SIM_PROF_ADD(GoalPoint, 1); gp = point->p; return point->tri; }
         const EQ::View v = EnvViewOf(F, true); const float z = to && to->nav.tri >= 0 ? to->c.z : x.c.z;
-        if (to && to->nav.tri >= 0 && std::fabs(to->c.x - tx) < 0.5f && std::fabs(to->c.y - ty) < 0.5f) { gp = { to->c.x, to->c.y, to->c.z }; return to->nav.tri; }
+        if (to && to->nav.tri >= 0 && std::fabs(to->c.x - tx) < 0.5f && std::fabs(to->c.y - ty) < 0.5f) { SIM_PROF_ADD(GoalBody, 1); gp = { to->c.x, to->c.y, to->c.z }; return to->nav.tri; }
         const std::int32_t t = EQ::TriAt(v, { tx, ty, z });
-        if (t >= 0) { gp = { tx, ty, EQ::HeightAt(v, t, tx, ty) }; if (std::fabs(gp.z - z) <= g_envT.storeyU) return t; }
+        if (t >= 0) { gp = { tx, ty, EQ::HeightAt(v, t, tx, ty) }; if (std::fabs(gp.z - z) <= g_envT.storeyU) { SIM_PROF_ADD(GoalTriAtHit, 1); return t; } SIM_PROF_ADD(GoalTriAtStorey, 1); } else SIM_PROF_ADD(GoalTriAtMiss, 1);
+#ifdef SIM_PROF
+        { const std::int32_t r = EQ::NearestTri(v, { tx, ty, z }, g_envT.snapU, gp); const std::int32_t o = x.nav.tri;
+          if (r < 0) SIM_PROF_ADD(GoalNearNone, 1); else if (r == o) SIM_PROF_ADD(GoalNearOwn, 1);
+          else if (o >= 0 && (v.tris[static_cast<std::size_t>(o)].nb[0] == r || v.tris[static_cast<std::size_t>(o)].nb[1] == r || v.tris[static_cast<std::size_t>(o)].nb[2] == r)) SIM_PROF_ADD(GoalNearNb, 1); else SIM_PROF_ADD(GoalNearOther, 1);
+          return r; }
+#endif
         return EQ::NearestTri(v, { tx, ty, z }, g_envT.snapU, gp);
     }
 
@@ -235,7 +241,7 @@ namespace Sim {
         if (subj) { ++F.t.pathLegs; if (!reach) ++F.t.pathUnreach; }
     }
 
-    inline void EnvPlan(Fight& F, Body& x, std::int32_t gt, const EQ::Vec3& gp, bool idleBefore) {
+    inline void EnvPlan(Fight& F, Body& x, std::int32_t gt, const EQ::Vec3& gp, bool idleBefore) { SIM_PROF_SCOPE(EnvPlan);
         Nav& n = x.nav; const EnvTuning& T = g_envT; const bool subj = x.ctl == 0;
         n.pathAt = F.now; n.stamp = F.doorStamp; n.goalTri = gt; n.goal = gp; n.i = n.n = 0; n.cut = n.blocked = false; n.reach = false; n.away = false;
         const EQ::Vec3 pos{ x.c.x, x.c.y, x.c.z }; float len = 0.0f;
@@ -278,7 +284,7 @@ namespace Sim {
         return have;
     }
 
-    inline void EnvMove(Fight& F, Body& x, float tx, float ty, float speed, bool away, const Body* to, const EnvPoint* point) {
+    inline void EnvMove(Fight& F, Body& x, float tx, float ty, float speed, bool away, const Body* to, const EnvPoint* point) { SIM_PROF_SCOPE(EnvMove);
         Nav& n = x.nav; const EnvTuning& T = g_envT; const bool subj = x.ctl == 0;
         if (n.tri < 0) { EnvAdopt(F, x); if (n.tri < 0) return; }
         if (F.now < n.dropUntil) return;   // falling
