@@ -558,29 +558,45 @@ namespace MFO::Iaus {
     // STEAL FOLLOWS LOOT (marth 2026-11-30, verbatim: "With current rules (never steal if get caught, making getting caught impossible) stealing has
     // the same rules as looting"; "stealing will acquire any items set as looting targets through stealing, alongside the regular looting, preferred over
     // buying in most cases"; pickpocketing is NOT part of this). A Thief-line follower's steal road takes an OWNED loose item exactly when looting would take
-    // an unowned copy of it: the steal road is armed when looting takes ANY of these kinds (StealLootKinds), and a candidate is the item a planned kind's OWN
-    // loose test takes (logistics/LootScan.cpp, the Steal case under IausStealScope). No need-minus-risk, no stealNeedMin. Every crime pre-check stays the
-    // steal road's (sneaking, Steal::LooseBarred, the witness Steal::Check at arrival and Steal::CheckNow at the write). One row per loot kind; set a row
-    // false to keep that kind off the steal road (it is then looted only). Valuables, jewellery and coin ARE loot targets under IAUS looting, so they
-    // follow too (decided 11-30; marth: "any items set as looting targets").
-    inline constexpr std::array<bool, kLootKinds> kStealFollowsLoot = {
-        true,    // Arrows
-        true,    // Bolts
-        true,    // Potions (restores, buff types, food, poisons: the item judge ScoreConsumable)
-        true,    // Equipment (the keep-logic upgrades)
-        true,    // Gold
-        true,    // Jewelry
-        true,    // SoulGems
-        true,    // Lockpicks
-        true,    // Ingredients
-        true,    // Valuables
+    // an unowned copy of it: the steal road is armed when looting takes ANY kind he may steal (StealLootKinds), and a candidate is the item a planned kind's
+    // OWN loose test takes (logistics/LootScan.cpp, the Steal case under IausStealScope). No need-minus-risk, no stealNeedMin. Every crime pre-check stays
+    // the steal road's (sneaking, Steal::LooseBarred, the witness Steal::Check at arrival and Steal::CheckNow at the write).
+    //
+    // WHO MAY STEAL WHICH KIND (marth 2026-11-30, verbatim: "Only t3 and up thieving classes will steal valuables and coin"; jewellery counts as a
+    // valuable: "Yes, T3+ only"; with the class system OFF: "Whatever the gambit says to steal, the follower will try"). kStealMinTier is the ONE table:
+    // the lowest tier of a THIEVING class (his equipped class ships an act.steal default row) that may steal the kind; 0 = any follower on a steal road.
+    // MayStealKind is the ONE reader, and every steal road asks it (the IAUS steal scan via StealLootKinds, the act.steal row's loose superset in
+    // logistics/LootScan.cpp, the owned-chest take in logistics/Steal.cpp). Its tier argument is logistics' StealClassTier (LootNeed.cpp):
+    //   kStealNoClassGate  the class system is off, or no class is equipped: NO tier gate, a player-written steal row steals whatever it targets;
+    //   0                  a class is equipped but it is not a thieving class: only the kinds whose row is 0;
+    //   N >= 1             the tier of his equipped thieving class.
+    // To move a kind to another tier, or keep it off every steal road (a tier above 5), edit its row here.
+    inline constexpr int kStealNoClassGate = -1;
+    inline constexpr std::array<std::uint8_t, kLootKinds> kStealMinTier = {
+        0,    // Arrows
+        0,    // Bolts
+        0,    // Potions (restores, buff types, food, poisons: the item judge ScoreConsumable)
+        0,    // Equipment (the keep-logic upgrades)
+        3,    // Gold (coin, coin items, purses): T3+ thieving classes only (marth 11-30)
+        3,    // Jewelry: a valuable, T3+ only (marth 11-30)
+        0,    // SoulGems
+        0,    // Lockpicks
+        0,    // Ingredients
+        3,    // Valuables: T3+ thieving classes only (marth 11-30)
     };
-    // The kinds the steal road may take for: looting's TAKE kinds (ScoreLootKind), best score first, minus a row set false above. Empty = the steal
-    // road is not armed. The same verdicts IausLootPlan's free-loot categories come from.
-    [[nodiscard]] inline std::vector<std::pair<float, LootKind>> StealLootKinds(const LootInv& a_inv, const LootTuning& a_t = DefaultLootTuning()) {
+    [[nodiscard]] inline bool MayStealKind(LootKind a_k, int a_stealTier) {
+        const auto i = static_cast<std::size_t>(a_k);
+        if (i >= kLootKinds) return false;
+        if (a_stealTier == kStealNoClassGate) return true;   // classes off / no class: the gambit decides
+        return kStealMinTier[i] == 0 || a_stealTier >= static_cast<int>(kStealMinTier[i]);
+    }
+    // The kinds the steal road may take for: looting's TAKE kinds (ScoreLootKind), best score first, minus the kinds MayStealKind refuses for his
+    // tier. Empty = the steal road is not armed. The same verdicts IausLootPlan's free-loot categories come from.
+    [[nodiscard]] inline std::vector<std::pair<float, LootKind>> StealLootKinds(const LootInv& a_inv, int a_stealTier,
+                                                                                 const LootTuning& a_t = DefaultLootTuning()) {
         std::vector<std::pair<float, LootKind>> out;
         for (std::size_t i = 0; i < kLootKinds; ++i) {
-            if (!kStealFollowsLoot[i]) continue;
+            if (!MayStealKind(static_cast<LootKind>(i), a_stealTier)) continue;
             const LootVerdict v = ScoreLootKind(static_cast<LootKind>(i), a_inv, a_t);
             if (v.take) out.emplace_back(v.score, static_cast<LootKind>(i));
         }

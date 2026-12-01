@@ -229,6 +229,7 @@ namespace Sim::Loot {
     struct Hit { EQ::Vec3 p; double at = 0; int target = -1; };
     struct FState {
         int ci = -1; Inv inv, inv0; Who who; Slot slot; double nextLogi = 0; bool thief = false;
+        int stealTier = MFO::Iaus::kStealNoClassGate;   // LootNeed.cpp StealClassTier: his class tier (the sim's thieves ship act.steal), read by MayStealKind
         std::map<int, GuardAns> guard;                      // key: source index, -1 = the follower-level answer
         int deferItem = -1; std::uint32_t deferBlocker = 0; EQ::Vec3 deferPos; bool hasDefer = false; double deferAt = -1e9;   // g_actorDefer
         std::vector<Hit> run; bool stuck = false; EQ::Vec3 stuckAt;   // StuckAtOrigin.cpp: the run of blocked ends, the open episode
@@ -465,12 +466,12 @@ namespace Sim::Loot {
             return out;
         }
         // LootNeed.cpp IausNeedStealWants + LootScan.cpp's Steal case (STEAL FOLLOWS LOOT, marth 11-30): an owned loose item is stolen iff a loot kind looting
-        // takes (Plan's free-loot kinds, the kStealFollowsLoot rows) takes it by its own pick (the category's loose test, unweighed like the scan's). Rules::stealLoot 0 =
+        // takes (Plan's free-loot kinds he MayStealKind at his tier: coin / valuables / jewellery T3+, marth 11-30) takes it by its own pick (the category's loose test, unweighed like the scan's). Rules::stealLoot 0 =
         // the builds before it: an owned loose potion, lockpick or soul gem whose need clears stealNeedMin after the risk term (ScoreStealNeed).
         [[nodiscard]] bool StealWants(const FState& f, const Src& s) const {
             using namespace MFO::Iaus; if (!f.thief || s.kind != SrcKind::Loose || !s.owned || s.items.empty() || s.items[0].count <= 0) return false;
             if (R.stealLoot > 0.0f) {
-                for (const Cat c : Plan(f, 1)) { const auto i = static_cast<std::size_t>(c); if (i >= kLootKinds || !kStealFollowsLoot[i]) continue; if (!Picks(f, s.items, c, false).empty()) return true; }
+                for (const Cat c : Plan(f, 1)) { const auto i = static_cast<std::size_t>(c); if (i >= kLootKinds || !MayStealKind(static_cast<LootKind>(i), f.stealTier)) continue; if (!Picks(f, s.items, c, false).empty()) return true; }
                 return false;
             }
             const ItemDef& d = Items()[Z(s.items[0].item)]; const LootInv inv = InvOf(f); LootVerdict need;

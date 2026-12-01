@@ -19,6 +19,8 @@
 #include "iaus/Core.h"       // marth 11-30: DefaultTuning().worth (the per-type buff loot aim)
 #include "iaus/SpellBook.h"  // review N1: SpellBook::GateFor (the class side of the ONE buff roles reader)
 #include "iaus/LootNeed.h"
+#include "Lotd.h"          // review F2: HoldFromSale (a museum relic he covers is never obsolete)
+#include "PlayerGiven.h"   // review F2: IsPlayerGiven (a relic the player gave him is never obsolete)
 
 #include <cstring>
 #include <unordered_map>
@@ -61,16 +63,21 @@ namespace MFO::Logistics {
 
         // THIEF STEALS BY NEED: a "Thief-line" follower = his EQUIPPED class ships an applied act.steal default row (Thief, Master Thief,
         // Nightingale, Listener today; read from the class table, never a list of ids). Classes OFF / no class equipped: false.
+        // A THIEVING class = it ships an applied act.steal default row (read from the class table, never a list of ids). The one test
+        // IsThiefLine and StealClassTier share.
+        bool ShipsSteal(const Classes::ClassDef& a_def) {
+            for (std::size_t i = 0; i < a_def.gambitCount; ++i) {
+                const Classes::DefaultGambit& d = a_def.gambits[i];
+                if (d.IsApplied() && !d.pendingRuling && d.act && std::strcmp(d.act, Vocab::kActSteal) == 0) return true;
+            }
+            return false;
+        }
+
         bool IsThiefLine(RE::FormID a_fid) {
             if (!a_fid || !Config::g_iausThiefNeedSteal.load() || !Classes::Active()) return false;   // bIausThiefNeedSteal OFF: no need-steal at all
             const std::uint8_t eq = Classes::GetEquipped(a_fid);
             if (eq >= Classes::kClassCount) return false;
-            const Classes::ClassDef& def = Classes::Get(static_cast<Classes::Id>(eq));
-            for (std::size_t i = 0; i < def.gambitCount; ++i) {
-                const Classes::DefaultGambit& d = def.gambits[i];
-                if (d.IsApplied() && !d.pendingRuling && d.act && std::strcmp(d.act, Vocab::kActSteal) == 0) return true;
-            }
-            return false;
+            return ShipsSteal(Classes::Get(static_cast<Classes::Id>(eq)));
         }
 
         Category CatOf(LootKind a_k) {
@@ -229,8 +236,11 @@ namespace MFO::Logistics {
                 }
                 if (!c.food) inv.types.Note(c.fx, data.first);   // HIS STOCK PER BUFF TYPE: the same count IAUS's unlock reads (SpellBook.cpp NoteConsumable)
                 // THE RANKED KEEP's pool (and the weight cap's load): every buff potion stack. A quest instance or a catalog exclusion is pinned (never obsolete).
+                // A relic this follower covers for the museum and a relic the player gave him are pinned too (review F2: the sale's own head guards).
                 if (Iaus::IsBuffPotion(c))
-                    Iaus::BuffHeldAdd(inv, c, data.first, obj->GetFormID(), IsQuestObjectInstance(data.second.get()) || Catalog::IsExcluded(obj->GetFormID()));
+                    Iaus::BuffHeldAdd(inv, c, data.first, obj->GetFormID(),
+                                      IsQuestObjectInstance(data.second.get()) || Catalog::IsExcluded(obj->GetFormID()) ||
+                                      Lotd::HoldFromSale(a_actor->GetFormID(), obj) || PlayerGiven::IsPlayerGiven(a_actor->GetFormID(), obj->GetFormID()));
             }
             if (auto* avo = a_actor->AsActorValueOwner()) inv.capacity = avo->GetActorValue(AV::kCarryWeight);
             inv.carried = a_actor->GetWeightInContainer();
@@ -278,10 +288,18 @@ namespace MFO::Logistics {
         return Iaus::ScoreConsumable(c, 1, CachedLootInv(a_follower, *g_svc)).take;   // a peek: no log
     }
 
+    int StealClassTier(RE::FormID a_follower) {
+        if (!Classes::Active()) return Iaus::kStealNoClassGate;   // marth 11-30: classes OFF, "Whatever the gambit says to steal, the follower will try"
+        const std::uint8_t eq = Classes::GetEquipped(a_follower);
+        if (eq >= Classes::kClassCount) return Iaus::kStealNoClassGate;   // no class equipped: the class rule has nothing to read, the gambit decides
+        const Classes::ClassDef& def = Classes::Get(static_cast<Classes::Id>(eq));
+        return ShipsSteal(def) ? static_cast<int>(def.tier) : 0;
+    }
+
     std::vector<Category> IausStealLootCats(RE::Actor* a_follower, const FollowerState& a_state) {
         std::vector<Category> out;
         if (!a_follower) return out;
-        for (const auto& [score, k] : Iaus::StealLootKinds(CachedLootInv(a_follower, a_state))) out.push_back(CatOf(k));
+        for (const auto& [score, k] : Iaus::StealLootKinds(CachedLootInv(a_follower, a_state), StealClassTier(a_follower->GetFormID()))) out.push_back(CatOf(k));
         return out;
     }
 
@@ -330,7 +348,7 @@ namespace MFO::Logistics {
         // STEAL FOLLOWS LOOT (marth 11-30: "stealing has the same rules as looting"): after every free-loot category, a Thief-line follower also arms
         // the steal road when looting takes ANY kind the steal road follows (iaus/LootNeed.h StealLootKinds). Per-item and witness gates follow.
         if (a_follower->IsSneaking() && IsThiefLine(fid)) {   // the steal road only runs sneaking: do not arm it standing
-            const auto kinds = Iaus::StealLootKinds(inv);
+            const auto kinds = Iaus::StealLootKinds(inv, StealClassTier(fid));   // marth 11-30: coin / valuables / jewellery T3+ only
             if (!kinds.empty()) {
                 if (LogDue(fid, 0xFFFE0000u))
                     spdlog::info("[loot] {:08X} thief-need plan: steal road armed, it follows looting's {} kind(s) (best {} {:.2f})", fid, kinds.size(),

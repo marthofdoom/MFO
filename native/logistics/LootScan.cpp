@@ -248,6 +248,8 @@ namespace MFO::Logistics {
             // STEAL FOLLOWS LOOT (marth 11-30, iaus/LootNeed.h StealLootKinds): the loot categories the IAUS steal scan follows, once per scan.
             const std::vector<Category> stealCats = (a_cat == Category::Steal && g_iausStealScan && g_svc)
                 ? IausStealLootCats(a_follower, *g_svc) : std::vector<Category>{};
+            // WHO MAY STEAL WHICH KIND (marth 11-30): the act.steal row's superset asks MayStealKind per kind with this tier, read once per scan.
+            const int stealTier = a_cat == Category::Steal ? StealClassTier(a_follower->GetFormID()) : Iaus::kStealNoClassGate;
 
             auto scanOne =
                 [&](RE::TESObjectREFR* a_ref) {
@@ -448,17 +450,22 @@ namespace MFO::Logistics {
                                 // Steal::LooseBarred + the witness pre-check at arrival and at the write.
                                 if (!a_follower->IsSneaking()) break;
                                 // (the IAUS steal scan never reaches here: it follows looting's own tests, below the switch)
-                                if (base->GetFormID() == kGold001Ref || IsCoinLoot(base) || IsCoinPurseFlora(ref, base) ||
-                                    base->GetFormID() == kLockpickRef) {
-                                    lootable = loose = true;
+                                // WHO MAY STEAL WHICH KIND (marth 11-30, iaus/LootNeed.h kStealMinTier / MayStealKind): each predicate names its loot
+                                // kind and the one reader decides (coin, valuables, jewellery: T3+ thieving classes; classes off: the row's own target).
+                                if (base->GetFormID() == kGold001Ref || IsCoinLoot(base) || IsCoinPurseFlora(ref, base)) {
+                                    if (Iaus::MayStealKind(Iaus::LootKind::Gold, stealTier)) lootable = loose = true;
+                                } else if (base->GetFormID() == kLockpickRef) {
+                                    if (Iaus::MayStealKind(Iaus::LootKind::Lockpicks, stealTier)) lootable = loose = true;
                                 } else if ((IsValuableMisc(base) || IsSoulGemItem(base) || IsIngredientItem(base)) &&
                                            !LooseSpecialItemBlocked(ref, base->GetFormID())) {
-                                    lootable = loose = true;
+                                    const Iaus::LootKind k = IsSoulGemItem(base) ? Iaus::LootKind::SoulGems
+                                                           : IsIngredientItem(base) ? Iaus::LootKind::Ingredients : Iaus::LootKind::Valuables;
+                                    if (Iaus::MayStealKind(k, stealTier)) lootable = loose = true;
                                 } else if (auto* armo = base->As<RE::TESObjectARMO>();
                                            armo && IsJewelryPiece(armo) && !LooseSpecialItemBlocked(ref, armo->GetFormID())) {
-                                    lootable = loose = true;
+                                    if (Iaus::MayStealKind(Iaus::LootKind::Jewelry, stealTier)) lootable = loose = true;
                                 } else if (auto* alc = base->As<RE::AlchemyItem>(); alc && IsDrinkablePotion(alc)) {
-                                    lootable = loose = true;
+                                    if (Iaus::MayStealKind(Iaus::LootKind::Potions, stealTier)) lootable = loose = true;
                                 }
                                 break;
                             case Category::Museum:

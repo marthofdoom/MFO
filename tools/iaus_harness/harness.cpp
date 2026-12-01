@@ -3875,13 +3875,28 @@ namespace {
         BuffHeldAdd(pins, mixed, 7, 1); BuffHeldAdd(pins, smith, 4, 2, /*a_pin*/ true); BuffHeldAdd(pins, smith, 3, 3); BuffHeldFinish(pins, DefaultLootTuning());
         const std::vector<int> op = BuffObsolete(pins);
         Check(op[0] == 0 && op[1] == 0 && op[2] == 3, "ranked keep: a restore potion and an engine pin are never obsolete; a useless type over the cap is");
+        // review F2: a museum relic he covers / a player-given relic (LootNeed.cpp ReadLootInv pins them: Lotd::HoldFromSale, PlayerGiven::IsPlayerGiven)
+        // is never on the obsolete sell list, even as the lowest-ranked, useless potion far over the cap
+        LootInv relic = k; relic.buffWeightCap = 0.0f;
+        BuffHeldAdd(relic, smith, 9, 1, /*a_pin: a relic*/ true); BuffHeldAdd(relic, fh, 2, 2); BuffHeldFinish(relic, DefaultLootTuning());
+        Check(BuffObsolete(relic)[0] == 0, "ranked keep: a relic potion (museum / player-given pin) is never on the sell list");
         LootInv noCap = pins; noCap.buffWeightCap = BuffWeightCap(300.0f, off);
         Check(BuffObsolete(noCap) == std::vector<int>(3, 0) && BuffAimRoomRanked(true, 0.5f, BuffRankKey{}, noCap) == kBuffAimRoomMax, "ranked keep: the rule off = no cap: nothing obsolete, unbounded room");
         Check(BuffAimRoomRanked(false, 0.5f, BuffRankKey{ 9.0f, 9.0f }, full) == 0, "ranked keep: only a buff POTION is ever taken for the aim");
 
         // STEAL FOLLOWS LOOT: the steal road follows every kind looting takes, for each need kind, and none looting leaves.
-        Check(std::all_of(kStealFollowsLoot.begin(), kStealFollowsLoot.end(), [](bool b) { return b; }), "steal follows loot: every loot kind is a steal road row (valuables, jewellery, coin included)");
-        const auto steals = [](const LootInv& v, LootKind kk) { for (const auto& [sc, x] : StealLootKinds(v)) if (x == kk) return true; return false; };
+        // WHO MAY STEAL WHICH KIND (marth 11-30: "Only t3 and up thieving classes will steal valuables and coin"; jewellery "Yes, T3+ only"; classes OFF:
+        // "Whatever the gambit says to steal, the follower will try"). Tiers: 2 = Thief, 3 = Master Thief, 4 = Nightingale / Listener (ClassTable.cpp).
+        for (const LootKind kk : { LootKind::Gold, LootKind::Valuables, LootKind::Jewelry }) {
+            const std::string n = LootKindName(kk);
+            Check(!MayStealKind(kk, 2) && !MayStealKind(kk, 1) && !MayStealKind(kk, 0), ("steal tier: a T2 thief (and a non-thieving class) never steals " + n).c_str());
+            Check(MayStealKind(kk, 3) && MayStealKind(kk, 4), ("steal tier: a T3 / T4 thieving class steals " + n).c_str());
+            Check(MayStealKind(kk, kStealNoClassGate), ("steal tier: classes OFF, the steal row steals " + n + " as it targets").c_str());
+        }
+        for (const LootKind kk : { LootKind::Arrows, LootKind::Bolts, LootKind::Potions, LootKind::Equipment, LootKind::SoulGems, LootKind::Lockpicks, LootKind::Ingredients })
+            Check(MayStealKind(kk, 2) && MayStealKind(kk, kStealNoClassGate), (std::string("steal tier: any thief steals ") + LootKindName(kk)).c_str());
+        const auto stealsAt = [](const LootInv& v, LootKind kk, int tier) { for (const auto& [sc, x] : StealLootKinds(v, tier)) if (x == kk) return true; return false; };
+        const auto steals = [&](const LootInv& v, LootKind kk) { return stealsAt(v, kk, 4); };
         LootInv th; th.melee = true; th.ranged = true; th.buffRoles.melee = true; th.buffRoles.ranged = true; th.capacity = 300.0f; th.carried = 100.0f;
         th.usesArrows = true; th.arrowTarget = 20; th.arrows = 5; th.lockpicks = 2; th.weaponChargeFrac = 0.2f; th.soulGems = 0; th.restore = { 1, 4, 0 };
         th.buffAim = BuffLootAim(w); th.buffWeightCap = BuffWeightCap(th.capacity, w); FillBuffRanks(th, w);
@@ -3898,8 +3913,18 @@ namespace {
         LootInv buffOnly = stocked; buffOnly.buff[rf] = 3; buffOnly.types.kind[rf] = 3;
         Check(ScoreConsumable(mk(BuffKind::ResistFire, 50.0f, 0.5f), 4, buffOnly).take && steals(buffOnly, LootKind::Potions),
               "steal follows loot: a useful buff type under its aim arms the steal road as it arms looting");
-        const auto order = StealLootKinds(th);
+        const auto order = StealLootKinds(th, 4);
         Check(!order.empty() && std::is_sorted(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first > b.first; }), "steal follows loot: kinds best score first (the loot plan's order)");
+        // the tier gate on the IAUS steal road: looting takes coin and valuables, a T2 Thief's steal road leaves them, a T3 Master Thief's takes them
+        Check(!stealsAt(th, LootKind::Jewelry, 2) && stealsAt(th, LootKind::Jewelry, 3) == ScoreLootKind(LootKind::Jewelry, th).take,
+              "steal tier: jewellery, never a T2 Thief's, a T3's exactly when looting takes it");
+        for (const LootKind kk : { LootKind::Gold, LootKind::Valuables }) {
+            const std::string n = LootKindName(kk);
+            Check(ScoreLootKind(kk, th).take && !stealsAt(th, kk, 2), ("steal tier: looting takes " + n + ", a T2 Thief's steal road does not").c_str());
+            Check(stealsAt(th, kk, 3), ("steal tier: a T3 Master Thief's steal road takes " + n).c_str());
+            Check(stealsAt(th, kk, kStealNoClassGate), ("steal tier: classes OFF, the steal road follows looting's " + n).c_str());
+        }
+        Check(stealsAt(th, LootKind::Potions, 2) && stealsAt(th, LootKind::Arrows, 2), "steal tier: a T2 Thief still steals the kinds any thief may (potions, arrows)");
     }
 
     void LootNeedScores() {

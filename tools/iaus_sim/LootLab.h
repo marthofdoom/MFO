@@ -86,7 +86,7 @@ namespace Sim::Loot {
             Fix(); W.R = sp.rules ? *sp.rules : g_rules; W.T = sp.tuning ? sp.tuning : &Tune().loot; W.oracleWide = sp.wide; R.g.seed(sp.seed * 0x9E3779B97F4A7C15ULL + 0xB5297A4D3F84D5B5ULL);
             for (std::size_t ci = 0; ci < F.ctl.size(); ++ci) { FState f; f.ci = static_cast<int>(ci); const Ctl& c = F.ctl[ci]; const Body& x = F.b[Z(c.body)];
                 const SimClass* sc = nullptr; for (const SimClass& s : all) if (s.fam == c.fam && (!sc || s.name == x.c.name)) sc = &s;
-                f.who.fam = c.fam; f.who.cls = sc ? sc->name : "?"; f.who.worth = c.worth; f.thief = x.stealthy;
+                f.who.fam = c.fam; f.who.cls = sc ? sc->name : "?"; f.who.worth = c.worth; f.thief = x.stealthy; f.stealTier = sc ? sc->tier : MFO::Iaus::kStealNoClassGate;
                 f.inv = Logi::StartKit(f.who); f.inv.s.erase(std::remove_if(f.inv.s.begin(), f.inv.s.end(), [](const Stack& s) { const Kind k = Items()[Z(s.item)].kind; return k == Kind::PotionH || k == Kind::PotionM || k == Kind::PotionS; }), f.inv.s.end());
                 if (c.book.kit.potionsHealth > 0) f.inv.Add(Logi::ItemIdx("RestoreHealth02"), c.book.kit.potionsHealth); if (c.book.kit.potionsMagicka > 0) f.inv.Add(Logi::ItemIdx("RestoreMagicka02"), c.book.kit.potionsMagicka); if (c.book.kit.potionsStamina > 0) f.inv.Add(Logi::ItemIdx("RestoreStamina02"), c.book.kit.potionsStamina);
                 f.inv0 = f.inv; f.nextLogi = 0; W.fs.push_back(std::move(f)); }
@@ -228,7 +228,7 @@ namespace Sim::Loot {
             // WHAT IS WANTED IS FIXED (review S3): the SHIPPED table's verdict on the bag each follower BEGAN with. Judged by the table under search and
             // the bag he ends with, a table that takes nothing wants nothing and a full bag wants nothing, and leaving loot would read as a clean ledger.
             static const MFO::Iaus::LootTuning kShipped; const MFO::Iaus::LootTuning* liveT = W.T; const bool liveWide = W.oracleWide; W.T = &kShipped; W.oracleWide = false;
-            std::vector<FState> ref; for (const FState& f : W.fs) { FState g; g.ci = f.ci; g.who = f.who; g.thief = f.thief; g.inv = f.inv0; g.inv0 = f.inv0; ref.push_back(std::move(g)); }
+            std::vector<FState> ref; for (const FState& f : W.fs) { FState g; g.ci = f.ci; g.who = f.who; g.thief = f.thief; g.stealTier = f.stealTier; g.inv = f.inv0; g.inv0 = f.inv0; ref.push_back(std::move(g)); }
             std::vector<std::vector<Cat>> plans, wide; for (const FState& f : ref) plans.push_back(W.Plan(f, 1)); W.oracleWide = true; for (const FState& f : ref) wide.push_back(W.Plan(f, 1)); W.oracleWide = false;
             for (const Src& s : W.src) t.maxSrcLegs = std::max<long>(t.maxSrcLegs, s.dispatches);
             t.roadTaken += t.taken;

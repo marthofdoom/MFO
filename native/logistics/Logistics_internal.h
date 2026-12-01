@@ -914,7 +914,7 @@ namespace MFO::Logistics {
     bool IausLootOn(const FollowerState& a_state);
     // STEAL FOLLOWS LOOT (marth 2026-11-30: "With current rules (never steal if get caught, making getting caught impossible) stealing has the same rules
     //   as looting"; replaces the 11-13 thief-need rule): IausLootPlan appends Category::Steal for a sneaking Thief-line follower (his class ships an
-    //   act.steal default) whenever looting takes any kind the steal road follows (iaus/LootNeed.h StealLootKinds / kStealFollowsLoot). While
+    //   act.steal default) whenever looting takes any kind he may steal (iaus/LootNeed.h StealLootKinds / kStealMinTier). While
     //   g_iausStealScan is set (IausStealScope, the IAUS passes' LootNearby(Steal) calls) LootScan's Steal case runs, per OWNED loose ref, the loose
     //   test of each kind IausStealLootCats names (the SAME per-category test free looting runs) and IausNeedStealWants takes it iff one of them
     //   does; every verdict logs [loot] thief-need. The existing steal road does the rest (sneaking, Steal::LooseBarred, the witness pre-check at
@@ -927,6 +927,12 @@ namespace MFO::Logistics {
         IausStealScope(const IausStealScope&) = delete;
         IausStealScope& operator=(const IausStealScope&) = delete;
     };
+    // MAY HE STEAL KIND K (marth 11-30: "Only t3 and up thieving classes will steal valuables and coin"; jewellery too; classes OFF: "Whatever the
+    //   gambit says to steal, the follower will try"). StealClassTier: Iaus::kStealNoClassGate with the class system off or no class equipped, 0 for an
+    //   equipped class that does not ship act.steal, else that thieving class's tier. Every steal road feeds it to iaus/LootNeed.h MayStealKind, the
+    //   ONE reader (IausStealLootCats / IausLootPlan via StealLootKinds, LootScan.cpp's act.steal superset, Steal.cpp's owned-chest take). Any thread
+    //   (Classes reads lock inside).
+    int  StealClassTier(RE::FormID a_follower);
     std::vector<Category> IausStealLootCats(RE::Actor* a_follower, const FollowerState& a_state);
     bool IausNeedStealWants(RE::Actor* a_follower, RE::TESObjectREFR* a_ref, RE::TESBoundObject* a_base, const std::vector<Category>& a_cats,
                             const std::function<bool(Category)>& a_looseTakes);

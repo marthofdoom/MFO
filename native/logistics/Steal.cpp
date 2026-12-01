@@ -273,16 +273,22 @@ namespace MFO::Logistics::Steal {
 
         // The loot kinds act.steal takes from the floor (Q-L-1), judged on an INVENTORY item with the predicates the container loot
         // categories run (LootGold / Lockpicks / Valuables / SoulGems / Ingredients / Jewelry / Potions). Equipment and ammo are not here.
-        bool StealKind(RE::TESBoundObject* a_obj, const InvSnap::Entry* a_entry) {
+        // WHO MAY STEAL WHICH KIND (marth 11-30, iaus/LootNeed.h kStealMinTier / MayStealKind): a_stealTier is StealClassTier of the thief
+        // (coin, valuables, jewellery: T3+ thieving classes only; classes off: no gate).
+        bool StealKind(RE::TESBoundObject* a_obj, const InvSnap::Entry* a_entry, int a_stealTier) {
             constexpr RE::FormID kGold001 = 0x0000000F, kLockpick = 0x0000000A;
             if (!a_obj) return false;
             if (a_entry && IsQuestObjectInstance(a_entry)) return false;   // a quest item never moves, whatever the toggle
+            const auto may = [a_stealTier](Iaus::LootKind a_k) { return Iaus::MayStealKind(a_k, a_stealTier); };
             const RE::FormID id = a_obj->GetFormID();
-            if (id == kGold001 || id == kLockpick || IsCoinLoot(a_obj)) return true;
+            if (id == kGold001 || IsCoinLoot(a_obj)) return may(Iaus::LootKind::Gold);
+            if (id == kLockpick) return may(Iaus::LootKind::Lockpicks);
             const bool excluded = !Config::g_lootSpecialItems.load() && Catalog::IsExcluded(id);
-            if (IsValuableMisc(a_obj) || IsSoulGemItem(a_obj) || IsIngredientItem(a_obj)) return !excluded;
-            if (auto* armo = a_obj->As<RE::TESObjectARMO>(); armo && IsJewelryPiece(armo)) return !excluded;
-            if (auto* alc = a_obj->As<RE::AlchemyItem>(); alc && IsDrinkablePotion(alc)) return true;
+            if (IsSoulGemItem(a_obj)) return !excluded && may(Iaus::LootKind::SoulGems);
+            if (IsIngredientItem(a_obj)) return !excluded && may(Iaus::LootKind::Ingredients);
+            if (IsValuableMisc(a_obj)) return !excluded && may(Iaus::LootKind::Valuables);
+            if (auto* armo = a_obj->As<RE::TESObjectARMO>(); armo && IsJewelryPiece(armo)) return !excluded && may(Iaus::LootKind::Jewelry);
+            if (auto* alc = a_obj->As<RE::AlchemyItem>(); alc && IsDrinkablePotion(alc)) return may(Iaus::LootKind::Potions);
             return false;
         }
 
@@ -487,8 +493,9 @@ namespace MFO::Logistics::Steal {
             if (const char* bar = OwnedChestBarred(f, chest)) { Finish(a_fid, a_cid, OwnedTake::Cut, bar); return; }
             const bool cellOwnedOnly = chest->GetOwner() == nullptr && chest->IsOffLimits();
             std::vector<RE::TESBoundObject*> items;
+            const int stealTier = StealClassTier(a_fid);   // marth 11-30: coin / valuables / jewellery T3+ thieving classes only
             for (auto& [obj, data] : InvSnap::Items(chest))   // main thread: read live, in place (the value shape StealKind takes)
-                if (obj && data.first > 0 && StealKind(obj, data.second.get()) && NextOwned(f, chest, obj, cellOwnedOnly).found) items.push_back(obj);
+                if (obj && data.first > 0 && StealKind(obj, data.second.get(), stealTier) && NextOwned(f, chest, obj, cellOwnedOnly).found) items.push_back(obj);
             if (items.empty()) { Finish(a_fid, a_cid, OwnedTake::Nothing, {}); return; }
             // ONE proof for the whole take, on this thread, immediately before the first RemoveItem (the RemoveItems below run in this one
             // main-thread call, so nothing can change between the proof and the act)
