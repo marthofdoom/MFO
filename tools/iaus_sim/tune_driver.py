@@ -600,7 +600,7 @@ def behaviour_id(path, cell, level):
         r = subprocess.run(cmd, capture_output=True, text=True)
         if r.returncode != 0:
             raise RuntimeError("the behaviour witness failed (exit %d): %s\n%s" % (r.returncode, " ".join(cmd), (r.stdout + r.stderr)[-400:]))
-        hh.update(b"\0" + r.stdout.encode())
+        hh.update(b"\0" + storemod.norm_output(r.stdout).encode())   # the measured timings blanked (store.TIMING_COLUMNS)
     return hh.hexdigest()[:16]
 
 
@@ -726,7 +726,7 @@ class Reuser:
 
     def confirm_text(self, key, y, served, now):
         cur, cell, level = storemod.tag_of_text(key)
-        if served != now:
+        if storemod.norm_output(served) != storemod.norm_output(now):   # exact, but for the measured timings (store.TIMING_COLUMNS)
             import difflib
             d = "".join(list(difflib.unified_diff(served.splitlines(True), now.splitlines(True), "served", "now", n=0))[:12])
             self.poison((cur, y, cell, level), "%s: the text differs\n%s" % (key[:200], d))

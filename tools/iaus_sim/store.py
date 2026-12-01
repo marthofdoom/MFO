@@ -59,6 +59,34 @@ def norm_text_key(key):
     return key
 
 
+# TIMINGS IN A RUN'S TEXT. The simulator's stdout is a pure function of its arguments EXCEPT these measured wall-clock columns (sim.cpp
+# DECISIONS table: dec.us, the mean microseconds a decision took). A comparison of two outputs (verified reuse) and a behaviour id read the
+# text with them blanked; the stored text keeps them. A table: section header -> the column names that are timings.
+TIMING_COLUMNS = {"DECISIONS": ("dec.us",)}
+
+
+def norm_output(text):
+    """The text with every TIMING_COLUMNS column blanked to '-' (only for comparing and hashing; never stored)."""
+    out, cols, sec = [], None, None
+    for line in text.split("\n"):
+        st = line.strip()
+        if st in TIMING_COLUMNS:
+            sec, cols = st, None
+        elif sec and cols is None and st:
+            hdr = line.split()
+            cols = [hdr.index(c) for c in TIMING_COLUMNS[sec] if c in hdr]
+        elif sec and not st:
+            sec, cols = None, None
+        elif sec and cols:
+            tok = line.split()
+            for i in cols:
+                if i < len(tok):
+                    tok[i] = "-"
+            line = " ".join(tok)
+        out.append(line)
+    return "\n".join(out)
+
+
 def h(key):
     return hashlib.sha256(key.encode()).digest()
 

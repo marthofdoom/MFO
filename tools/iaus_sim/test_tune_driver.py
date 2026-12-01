@@ -1607,6 +1607,15 @@ class ResultStore(unittest.TestCase):   # sim-plan-1130 S1a item 2: one SQLite s
         self.assertEqual(self.st.sources("knight", "j", "x"), ["0123456789abcdef"])
         self.assertTrue(os.path.exists(os.path.join(out, "cache.jsonl")))   # never deleted
 
+    def test_the_measured_timings_are_blanked_for_comparing_only(self):
+        S = self.S
+        a = "x\n\nDECISIONS\nclass|bracket idle hold sw/m heal.s heal% noHC% holdL iC% iR% inv dec.us tnt/m tR% decisions\nknight|natural 0.0 0.0 28.8 -1.00 -1.0 -1 -1.0 0.0 0.0 0 7.4 3.3 0 attack=71\n\nGAPDEC knight 16 7.4\n"
+        b = a.replace(" 7.4 3.3", " 9.1 3.3")
+        self.assertNotEqual(a, b)
+        self.assertEqual(S.norm_output(a), S.norm_output(b))
+        self.assertNotEqual(S.norm_output(a), S.norm_output(a.replace("28.8", "28.9")))   # every other column still counts
+        self.assertIn("GAPDEC knight 16 7.4", S.norm_output(a))                              # outside the section: untouched
+
     def test_tags(self):
         S = self.S
         self.assertEqual(S.tag_of_key(self.key()), ("0123456789abcdef", "knight", "j"))
