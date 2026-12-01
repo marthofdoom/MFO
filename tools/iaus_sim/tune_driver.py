@@ -2479,7 +2479,14 @@ WORTH_NOT_SEARCHED = {"worth.buffTypeReserve": "marth's ruling 11-30 (\"above 3 
                       "worth.buffTypeBuyBelow": "marth's ruling 11-30 (\"only buy them if under 10\"): a number he gave, never a knob",
                       "worth.buffTypeAim": "marth's ruling 11-30 (\"Aiming for 10-20 loosely\"): a number he gave, never a knob",
                       "worth.buffTypeRule": "the per-type rule's on / off switch (0 = today's behaviour, --utility v1), not a tuning value",
-                      "worth.buffTypeWeightShare": "the loot side's buff-potion weight cap (marth 11-30 \"a reasonable percentage of carry weight\"): no fight reads it, so the fight search cannot move it (a loot-stage knob when the loot search takes WorthTable rows)"}
+                      "worth.buffTypeWeightShare": "the loot side's buff-potion weight cap (marth 11-30 \"a reasonable percentage of carry weight\"): no fight reads it, so the fight search cannot move it (a loot-stage knob when the loot search takes WorthTable rows)",
+                      "worth.buffRankFortifyHealth": "the ranked buff-potion keep's rank row (marth 11-30 \"Rank + sell displaced\"; iaus/LootNeed.h BuffRankRow): loot side, no fight reads it. PLACEHOLDER",
+                      "worth.buffRankResist": "the ranked buff-potion keep's rank row (marth 11-30 \"Rank + sell displaced\"; iaus/LootNeed.h BuffRankRow): loot side, no fight reads it. PLACEHOLDER",
+                      "worth.buffRankAttack": "the ranked buff-potion keep's rank row (marth 11-30 \"Rank + sell displaced\"; iaus/LootNeed.h BuffRankRow): loot side, no fight reads it. PLACEHOLDER",
+                      "worth.buffRankSkill": "the ranked buff-potion keep's rank row (marth 11-30 \"Rank + sell displaced\"; iaus/LootNeed.h BuffRankRow): loot side, no fight reads it. PLACEHOLDER",
+                      "worth.buffRankPool": "the ranked buff-potion keep's rank row (marth 11-30 \"Rank + sell displaced\"; iaus/LootNeed.h BuffRankRow): loot side, no fight reads it. PLACEHOLDER",
+                      "worth.buffRankRegen": "the ranked buff-potion keep's rank row (marth 11-30 \"Rank + sell displaced\"; iaus/LootNeed.h BuffRankRow): loot side, no fight reads it. PLACEHOLDER",
+                      "worth.buffRankInvisibility": "the ranked buff-potion keep's rank row (marth 11-30 \"Rank + sell displaced\"; iaus/LootNeed.h BuffRankRow): loot side, no fight reads it. PLACEHOLDER"}
 LOOT_KNOBS = [("loot.takeThreshold", 0.5, [0.25, 0.375, 0.667, 0.8]), ("loot.needBase", 0.55, [0.275, 0.41, 0.73, 0.9]),
               ("loot.needSlope", 0.45, [0.225, 0.34, 0.6, 0.9]), ("loot.roomKnee", 0.25, [0.125, 0.1875, 0.333, 0.5]),
               ("loot.gold", 1.0, [0.5, 0.75]), ("loot.equipment", 0.8, [0.4, 0.6, 1.0]), ("loot.valuables", 0.75, [0.375, 0.56, 1.0]),

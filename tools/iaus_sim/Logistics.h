@@ -405,10 +405,12 @@ namespace Sim::Logi {
         using namespace MFO::Iaus;
         for (const Stack& x : v.s) { const ItemDef& d = Items()[static_cast<std::size_t>(x.item)]; if (!IsAlch(d.kind) || x.count <= 0) continue;
             const Consumable c = ConsOf(d); if (c.food || c.hostile) continue;
-            a_inv.types.Note(c.fx, x.count); if (IsBuffPotion(c)) a_inv.buffWeight += c.weight * static_cast<float>(x.count); }
+            a_inv.types.Note(c.fx, x.count); BuffHeldAdd(a_inv, c, x.count, static_cast<std::uint32_t>(x.item)); }   // THE RANKED KEEP's pool (native ReadLootInv; the sim pins nothing engine-side)
         a_inv.buffAim = BuffLootAim(Tune().t.worth);
         a_inv.buffWeightCap = BuffWeightCap(a_inv.capacity, Tune().t.worth);
         a_inv.buffRoles.melee = a_inv.melee; a_inv.buffRoles.ranged = a_inv.ranged; a_inv.buffRoles.caster = a_inv.caster; a_inv.buffRoles.sneaks = a_inv.sneaks;
+        FillBuffRanks(a_inv, Tune().t.worth);
+        BuffHeldFinish(a_inv, Tune().loot);   // keys + pins + buffWeight (native ReadLootInv's order: roles, ranks and stacks first)
     }
     struct IausTally { long takes = 0, carryBreaks = 0; std::array<long, static_cast<std::size_t>(Kind::kCount)> byKind{}; };
     inline void IausSource(Inv& v, const Who& w, std::vector<Stack> items, IausTally* t) {

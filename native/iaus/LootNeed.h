@@ -14,6 +14,7 @@
 // EVERY NUMBER IN LootTuning IS A LABELLED PLACEHOLDER: the logistics world of tools/iaus_sim searches them later (sim is Fable-only;
 // nothing here is sim-derived yet).
 #include "iaus/PotionBuff.h"
+#include "iaus/ConsumableWorth.h"   // WorthTable: the ranked keep's buffRank* rows (BuffRankRow)
 
 #include <algorithm>
 #include <array>
@@ -42,6 +43,22 @@ namespace MFO::Iaus {
     // Restore families of a consumable, index into LootInv::restore.
     inline constexpr int kRestoreHealth = 0, kRestoreStamina = 1, kRestoreMagicka = 2, kRestoreFamilies = 3;
 
+    // THE RANKED KEEP's view of one buff POTION stack he holds (see "THE RANKED KEEP" below). Filled by BuffHeldAdd, keyed and pinned by BuffHeldFinish.
+    struct BuffRankKey { float worth = 0.0f, strength = 0.0f; };   // worth = the best useful type's buffRank* row (0 = no use to him), strength breaks a tie
+    [[nodiscard]] inline bool RankAtLeast(const BuffRankKey& a_a, const BuffRankKey& a_b) {
+        return a_a.worth > a_b.worth || (a_a.worth == a_b.worth && a_a.strength >= a_b.strength);
+    }
+    struct BuffHeld {
+        std::vector<PotionFx> fx;     // every buff effect of the potion (ReadConsumable)
+        bool          restores = false;   // it also restores a family: its restore stock is its own, never obsolete here
+        bool          pin = false;        // the engine side's own pin (a quest instance, a catalog exclusion): never obsolete
+        float         weight = 0.0f;      // one potion's weight
+        int           count = 0;
+        std::uint32_t id = 0;             // the base form (engine side), the fixture item (sim); the scorer never reads it
+        BuffRankKey   key;                // BuffHeldFinish
+        int           pinned = 0;         // BuffHeldFinish: how many of the stack are never obsolete (restores / pin / a useful type's table target)
+    };
+
     // What he carries and is, read on the worker right before a loot decision.
     struct LootInv {
         // Ammo NEED (marth 2026-11-12): his class uses ranged of the kind AND he carries a launcher of that kind (bow -> arrows,
@@ -65,8 +82,12 @@ namespace MFO::Iaus {
         BuffRoles buffRoles;
         // THE WEIGHT CAP (marth 11-30: "Cap potion weight to a reasonable percentage of carry weight"; WorthTable::buffTypeWeightShare): what his buff
         // POTIONS weigh now (each potion that holds a buff kind, food and hostile items excluded) and the most they may weigh for the aim to take more
-        // (ConsumableWorth.h BuffWeightCap; < 0 = no cap). BuffAimRoom reads both.
+        // (ConsumableWorth.h BuffWeightCap; < 0 = no cap). buffWeight is the sum over buffHeld (BuffHeldFinish writes it).
         float buffWeight = 0.0f, buffWeightCap = -1.0f;
+        // THE RANKED KEEP (marth 11-30 "Rank + sell displaced"): the rank row of each buff kind (BuffRankRow of the live WorthTable; FillBuffRanks) and
+        // every buff potion stack he holds (BuffHeldAdd, then BuffHeldFinish once his roles and the ranks are set). BuffAimRoomRanked / BuffObsolete read them.
+        std::array<float, kBuffKinds> buffRank{};
+        std::vector<BuffHeld>         buffHeld;
         int   poisons = 0;                             // poisons carried (ALCH with the poison flag)
         // SOUL GEMS' USE (marth 2026-11-13: "cap em, but better is a weapon charge check a weapon with a charge below 50% triggers the
         // looting of gems"): the LOWEST charge, as a fraction of its maximum, over every copy of every enchanted weapon he carries (runtime
@@ -121,13 +142,12 @@ namespace MFO::Iaus {
         // full need, a weaker one down to poisonWeakScale of it.
         int   poisonTarget = 3;
         float poisonPowerRef = 100.0f, poisonWeakScale = 0.8f;
-        // THIEF STEALS BY NEED (marth 2026-11-13: "A thief should consider stealing needed items depending on circumstances."). A Thief-line
-        // follower may take an OWNED loose item whose NEED score (the same score an unowned one gets) clears stealNeedMin AFTER the risk
-        // term, on top of the witness pre-check (Steal::Check) that decides every real take. ALL FOUR PLACEHOLDERS (sim-search later):
-        //   stealNeedMin       the need an owned item must keep after risk (above takeThreshold: free loot is cheaper than a crime).
-        //   stealRiskWeight    the most the risk term can subtract (at a bounty of stealBountyRef or more).
-        //   stealBountyPerGold the bounty a theft would cost per gold of the item's value (an estimate; the engine's own figure is not read).
-        //   stealBountyRef     the bounty at which the risk term reaches stealRiskWeight.
+        // RETIRED IN THE GAME (2026-11-30, STEAL FOLLOWS LOOT, see StealLootKinds): the old thief-need rule's four PLACEHOLDERS, read now only by the
+        // sim's old arm (`--loot-rule stealLoot=0`, ScoreStealNeed) and kept so tuning files that name them still parse. The game steals exactly what it loots.
+        //   stealNeedMin       the need an owned item had to keep after risk.
+        //   stealRiskWeight    the most the risk term could subtract (at a bounty of stealBountyRef or more).
+        //   stealBountyPerGold the bounty a theft would cost per gold of the item's value (an estimate).
+        //   stealBountyRef     the bounty at which the risk term reached stealRiskWeight.
         float stealNeedMin = 0.8f, stealRiskWeight = 0.3f, stealBountyPerGold = 1.0f, stealBountyRef = 500.0f;
         // GUARD-BARRED CORPSE (field 2026-11-17 L1, Raven Rock: four bodies, 19 BARRED:guard arrivals as three followers cycled A->C, B->A):
         // a corpse a guard barred is skipped by EVERY follower's candidate scan for at least this many seconds, then while a guard still
@@ -248,7 +268,7 @@ namespace MFO::Iaus {
         float       score = 0.0f;
         bool        take = false;
         int         takeCount = 0;   // consumables only: how many of the stack (need shortfall, or all for a sale take)
-        bool        buffAim = false; // the score is a useful buff type's LOOT AIM need (BuffCarryNeed aim): a thief steals it by the loot rule (ScoreStealNeed)
+        bool        buffAim = false; // the score is a useful buff type's LOOT AIM need (BuffCarryNeed aim); read by the log and the sim's old steal arm
         std::string why;
     };
 
@@ -304,8 +324,8 @@ namespace MFO::Iaus {
     // over his potions of that type (LootInv::types: a food never moves the per-type stock, so it is never taken for it). The larger wins. Under
     // the aim a useful potion scores at least needBase x buffScale (0.52 at the placeholders, over takeThreshold 0.5): it is taken whenever it is
     // there, while the carry room and the crime pre-checks allow.
-    // a_aimRoom: how many potions the aim may still take under the WEIGHT CAP (BuffAimRoom; 0 = none: the aim drops out, the table target stands). An aim
-    // need's shortfall (target - have) is bounded by it, so a take never carries his buff potions past the cap.
+    // a_aimRoom: how many potions the aim may still take under the WEIGHT CAP (BuffAimRoomRanked, THE RANKED KEEP; 0 = none: the aim drops out, the table target stands). An aim
+    // need's shortfall (target - have) is bounded by it, so an aim take always lands inside the kept set (a better type may push the lowest out).
     struct BuffCarry { float score = 0.0f; int have = 0, target = 0; bool aim = false; };
     [[nodiscard]] inline BuffCarry BuffCarryNeed(BuffKind a_k, int a_skillAv, int a_aimRoom, const LootInv& a_inv, const LootTuning& a_t) {
         BuffCarry c;
@@ -320,22 +340,139 @@ namespace MFO::Iaus {
         }
         return c;
     }
-    // THE WEIGHT CAP's room (marth 11-30: "Cap potion weight to a reasonable percentage of carry weight, and implement a similar system to arrows where
-    // the most useful potions have priority"; WorthTable::buffTypeWeightShare): how many potions of a_weight each the aim may still take. Only a buff
-    // POTION (not a food, not hostile, at least one buff kind) is ever taken for the aim: anything else has room 0. No cap (< 0) or a weightless potion:
-    // unbounded. The ARROW ROAD's shape (logistics/SwapUp.cpp SwapUpAmmoTakeSet): a bound on what is carried, the best taken first (LootConsumablesNeed
-    // sorts one visit's items by this same loot score and re-judges after each take), and what would land past the bound is not taken. Unlike ammo,
-    // nothing he already holds is ever shed: there is no ALCH sell road (LootTuning::consumableSellRoad).
     inline constexpr int kBuffAimRoomMax = 1000000;
-    [[nodiscard]] inline int BuffAimRoom(bool a_buffPotion, float a_weight, const LootInv& a_inv) {
+    [[nodiscard]] inline bool IsBuffPotion(const Consumable& a_c) { return !a_c.food && !a_c.hostile && !a_c.fx.empty(); }
+
+    // THE RANKED KEEP (marth 2026-11-30, his pick "Rank + sell displaced", verbatim: "Rank types by usefulness like arrows, take a better type at the cap,
+    // and sell the displaced potions at a vendor"; the weight cap: "Cap potion weight to a reasonable percentage of carry weight, and implement a similar
+    // system to arrows where the most useful potions have priority"). The ARROW ROAD's shape (logistics/SwapUp.cpp AmmoCutoff / SwapUpAmmoTakeSet /
+    // ObsoleteHeldAmmo, Economy.cpp's obsolete-ammo rows) on his buff POTIONS (IsBuffPotion: never food, never hostile):
+    //   RANK  a potion ranks by the WorthTable buffRank* row of the best type it holds that is USEFUL to him (PotionBuff.h BuffUseful over his roles, the
+    //         ONE judgement the unlock and the loot aim use), then by that effect's strength (magnitude x duration). A potion with no useful type ranks 0.
+    //   KEEP  best first, what fits under the weight cap (LootInv::buffWeightCap) is kept; the first potion that does not fit and EVERY potion ranked
+    //         below it is OBSOLETE (a strict cut, as AmmoCutoff: a lower potion is never kept while a higher one goes). Never obsolete (BuffHeld::pinned,
+    //         counted against the cap first): a potion that also restores (the restore stock is its own rule), an engine-side pin (quest instance, catalog
+    //         exclusion), and the best BuffTarget potions of each useful type (resistTarget 2, fortifyTarget 1 ...), because looting takes those right back.
+    //   TAKE  the loot aim takes a buff potion only as far as it lands INSIDE the kept set: the room left under the cap after the pinned potions and every
+    //         potion ranked at or above it (BuffAimRoomRanked). So a better type IS taken at the cap, and the lowest potions become obsolete.
+    //   SELL  the obsolete potions are offered at the next vendor (logistics/Economy.cpp, "SELL (obsolete buff potion)"; LootNeed.cpp ObsoleteBuffPotions).
+    // No cap (the rule off, buffTypeRule 0, or an unknown carry weight): unbounded room and nothing obsolete. TO RETUNE: a buffRank* row (ConsumableWorth.h);
+    // TO ADD a kind: its row in BuffRankRow (and BuffUseful).
+    [[nodiscard]] inline float BuffRankRow(BuffKind a_k, const WorthTable& a_w) {
+        if (IsResist(a_k)) return a_w.buffRankResist;
+        switch (a_k) {
+        case BuffKind::FortifyHealth:  return a_w.buffRankFortifyHealth;
+        case BuffKind::FortifyAttack:  return a_w.buffRankAttack;
+        case BuffKind::FortifySkill:   return a_w.buffRankSkill;
+        case BuffKind::FortifyStamina: case BuffKind::FortifyMagicka: return a_w.buffRankPool;
+        case BuffKind::RegenHealth: case BuffKind::RegenStamina: case BuffKind::RegenMagicka: return a_w.buffRankRegen;
+        case BuffKind::Invisibility:   return a_w.buffRankInvisibility;
+        default:                       return 0.0f;   // water breathing, the cures: no fight use (BuffUseful says never)
+        }
+    }
+    inline void FillBuffRanks(LootInv& a_inv, const WorthTable& a_w) {
+        for (std::size_t i = 0; i < kBuffKinds; ++i) a_inv.buffRank[i] = BuffRankRow(static_cast<BuffKind>(i), a_w);
+    }
+    // A potion's rank for him (non-finite rows and strengths read as 0).
+    [[nodiscard]] inline BuffRankKey BuffPotionRank(const std::vector<PotionFx>& a_fx, const LootInv& a_inv) {
+        BuffRankKey best;
+        for (const PotionFx& fx : a_fx) {
+            const auto i = static_cast<std::size_t>(fx.kind);
+            if (i >= kBuffKinds || !BuffUseful(fx.kind, fx.av, a_inv.buffRoles)) continue;
+            const float w = std::isfinite(a_inv.buffRank[i]) ? (std::max)(a_inv.buffRank[i], 0.0f) : 0.0f;
+            const float st = fx.magnitude * (std::max)(fx.duration, 1.0f);
+            const BuffRankKey k{ w, std::isfinite(st) ? (std::max)(st, 0.0f) : 0.0f };
+            if (k.worth > best.worth || (k.worth == best.worth && k.strength > best.strength)) best = k;
+        }
+        return best;
+    }
+    // One buff potion stack he holds (only an IsBuffPotion item; anything else is ignored). a_pin: the engine side's own pin.
+    inline void BuffHeldAdd(LootInv& a_inv, const Consumable& a_c, int a_count, std::uint32_t a_id, bool a_pin = false) {
+        if (!IsBuffPotion(a_c) || a_count <= 0) return;
+        BuffHeld h;
+        h.fx = a_c.fx; h.weight = a_c.weight; h.count = a_count; h.id = a_id; h.pin = a_pin;
+        h.restores = std::any_of(a_c.restoreMag.begin(), a_c.restoreMag.end(), [](float m) { return m > 0.0f; });
+        a_inv.buffHeld.push_back(std::move(h));
+    }
+    [[nodiscard]] inline float BuffUnitWeight(float a_w) { return std::isfinite(a_w) && a_w > 0.0f ? a_w : 0.0f; }
+    // Keys every held stack, pins it (see THE RANKED KEEP) and writes buffWeight. Call once his roles (buffRoles), the ranks (FillBuffRanks) and the stacks
+    // are set; again after any of them changes. a_t: the loot table whose BuffTarget the pins keep.
+    inline void BuffHeldFinish(LootInv& a_inv, const LootTuning& a_t) {
+        a_inv.buffWeight = 0.0f;
+        for (BuffHeld& h : a_inv.buffHeld) {
+            h.key = BuffPotionRank(h.fx, a_inv);
+            h.pinned = (h.restores || h.pin) ? h.count : 0;
+            a_inv.buffWeight += BuffUnitWeight(h.weight) * static_cast<float>(h.count);
+        }
+        // Each useful TYPE (a kind; FortifySkill per skill line) keeps its best BuffTarget potions: those stacks' units are pinned up to the target.
+        std::vector<std::pair<int, int>> types;   // (kind, base skill av or -1)
+        for (const BuffHeld& h : a_inv.buffHeld)
+            for (const PotionFx& fx : h.fx) {
+                if (static_cast<std::size_t>(fx.kind) >= kBuffKinds) continue;
+                const std::pair<int, int> ty{ static_cast<int>(fx.kind), fx.kind == BuffKind::FortifySkill ? BaseSkillAv(fx.av) : -1 };
+                if (std::find(types.begin(), types.end(), ty) == types.end()) types.push_back(ty);
+            }
+        std::vector<std::size_t> order(a_inv.buffHeld.size());
+        for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
+        std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
+            const BuffRankKey& ka = a_inv.buffHeld[a].key; const BuffRankKey& kb = a_inv.buffHeld[b].key;
+            return ka.worth > kb.worth || (ka.worth == kb.worth && ka.strength > kb.strength); });
+        for (const auto& [k, av] : types) {
+            const auto kind = static_cast<BuffKind>(k);
+            int left = BuffTarget(kind, av, a_inv, a_t);
+            for (std::size_t oi = 0; oi < order.size() && left > 0; ++oi) {
+                BuffHeld& h = a_inv.buffHeld[order[oi]];
+                const bool holds = std::any_of(h.fx.begin(), h.fx.end(), [&](const PotionFx& fx) {
+                    return fx.kind == kind && (kind != BuffKind::FortifySkill || BaseSkillAv(fx.av) == av); });
+                if (!holds) continue;
+                const int p = (std::min)(h.count, left);
+                h.pinned = (std::max)(h.pinned, p);
+                left -= p;
+            }
+        }
+    }
+    // TAKE: how many potions of a_weight with rank a_key the aim may still take so that they land inside the kept set. 0 = none (the aim drops out, the
+    // table target stands). Only a buff POTION is ever taken for the aim. No cap or a weightless potion: unbounded.
+    [[nodiscard]] inline int BuffAimRoomRanked(bool a_buffPotion, float a_weight, const BuffRankKey& a_key, const LootInv& a_inv) {
         if (!a_buffPotion) return 0;
         if (!(a_inv.buffWeightCap >= 0.0f)) return kBuffAimRoomMax;
-        const float left = a_inv.buffWeightCap - a_inv.buffWeight;
+        float above = 0.0f;
+        for (const BuffHeld& h : a_inv.buffHeld) {
+            const float w = BuffUnitWeight(h.weight);
+            above += w * static_cast<float>(h.pinned);
+            if (RankAtLeast(h.key, a_key)) above += w * static_cast<float>(h.count - h.pinned);
+        }
+        const float left = a_inv.buffWeightCap - above;
         if (!(left > 0.0f)) return 0;
         if (!(a_weight > 0.0f) || !std::isfinite(a_weight)) return kBuffAimRoomMax;
         return static_cast<int>((std::min)(std::floor(left / a_weight), static_cast<float>(kBuffAimRoomMax)));
     }
-    [[nodiscard]] inline bool IsBuffPotion(const Consumable& a_c) { return !a_c.food && !a_c.hostile && !a_c.fx.empty(); }
+    // KEEP / SELL: per held stack (the order of LootInv::buffHeld), how many potions are OBSOLETE. All zero with no cap.
+    [[nodiscard]] inline std::vector<int> BuffObsolete(const LootInv& a_inv) {
+        std::vector<int> out(a_inv.buffHeld.size(), 0);
+        if (!(a_inv.buffWeightCap >= 0.0f)) return out;
+        float used = 0.0f;
+        for (const BuffHeld& h : a_inv.buffHeld) used += BuffUnitWeight(h.weight) * static_cast<float>(h.pinned);
+        std::vector<std::size_t> order(a_inv.buffHeld.size());
+        for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
+        std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
+            const BuffRankKey& ka = a_inv.buffHeld[a].key; const BuffRankKey& kb = a_inv.buffHeld[b].key;
+            return ka.worth > kb.worth || (ka.worth == kb.worth && ka.strength > kb.strength); });
+        bool cut = false;
+        for (const std::size_t i : order) {
+            const BuffHeld& h = a_inv.buffHeld[i];
+            const int free = h.count - h.pinned;
+            if (free <= 0) continue;
+            if (cut) { out[i] = free; continue; }
+            const float w = BuffUnitWeight(h.weight);
+            if (w <= 0.0f) continue;   // weightless: costs the cap nothing, never obsolete
+            const float roomW = a_inv.buffWeightCap - used;
+            const int fit = roomW > 0.0f ? static_cast<int>((std::min)(std::floor(roomW / w), static_cast<float>(free))) : 0;
+            used += w * static_cast<float>(fit);
+            if (fit < free) { out[i] = free - fit; cut = true; }
+        }
+        return out;
+    }
 
     // One loot CATEGORY: is it worth a trip / a strip right now? Consumables (Potions) score their best family need here; the item filter
     // (ScoreConsumable) then picks the items. Equipment / valuables / jewellery / soul gems / ingredients keep their own per-item rules
@@ -367,10 +504,12 @@ namespace MFO::Iaus {
                 if (s > best) { best = s; bestFam = f; }
             }
             int bestBuff = -1; BuffCarry bestCarry;
-            const int aimRoom = BuffAimRoom(true, 0.0f, a_inv);   // the category: is there ANY room under the weight cap (the item judge bounds the count)
             for (std::size_t i = 0; i < kBuffKinds; ++i) {
                 const auto k = static_cast<BuffKind>(i);
                 if (k == BuffKind::FortifySkill) continue;   // per-skill: judged per item only
+                // the category: is there ANY room for the strongest potion of this kind in the ranked keep (the item judge bounds the count)
+                const BuffRankKey top{ BuffUseful(k, -1, a_inv.buffRoles) && std::isfinite(a_inv.buffRank[i]) ? (std::max)(a_inv.buffRank[i], 0.0f) : 0.0f, 3.0e38f };
+                const int aimRoom = BuffAimRoomRanked(true, 0.0f, top, a_inv);
                 const BuffCarry bc = BuffCarryNeed(k, -1, aimRoom, a_inv, a_t);
                 if (bc.score > best) { best = bc.score; bestFam = -1; bestBuff = static_cast<int>(i); bestCarry = bc; }
             }
@@ -416,13 +555,59 @@ namespace MFO::Iaus {
         return v;
     }
 
-    // THIEF STEALS BY NEED: a_need = the verdict an UNOWNED copy of the item would get (ScoreLootKind / ScoreConsumable), a_value = the gold value
-    // of what would be taken. Only a NEED-driven score may steal (the caller passes potions, lockpicks, soul gems; never a sale-value kind such
-    // as valuables, equipment or jewellery). risk = stealRiskWeight * clamp01(value * stealBountyPerGold / stealBountyRef); TAKE iff
-    // need - risk >= stealNeedMin. The witness pre-check (Steal::Check) is separate and decides whether the take really happens.
-    // A USEFUL BUFF TYPE UNDER ITS LOOT AIM (a_need.buffAim; marth 2026-11-30, verbatim: "With current rules (never steal if get caught, making getting
-    // caught impossible) stealing has the same rules as looting"): the steal takes exactly when looting would (a_need.take, the same need, the same count),
-    // no risk term and no stealNeedMin. Every crime pre-check (the witness check, TheftGate) stays as it is and still decides the real take.
+    // STEAL FOLLOWS LOOT (marth 2026-11-30, verbatim: "With current rules (never steal if get caught, making getting caught impossible) stealing has
+    // the same rules as looting"; "stealing will acquire any items set as looting targets through stealing, alongside the regular looting, preferred over
+    // buying in most cases"; pickpocketing is NOT part of this). A Thief-line follower's steal road takes an OWNED loose item exactly when looting would take
+    // an unowned copy of it: the steal road is armed when looting takes ANY kind he may steal (StealLootKinds), and a candidate is the item a planned kind's
+    // OWN loose test takes (logistics/LootScan.cpp, the Steal case under IausStealScope). No need-minus-risk, no stealNeedMin. Every crime pre-check stays
+    // the steal road's (sneaking, Steal::LooseBarred, the witness Steal::Check at arrival and Steal::CheckNow at the write).
+    //
+    // WHO MAY STEAL WHICH KIND (marth 2026-11-30, verbatim: "Only t3 and up thieving classes will steal valuables and coin"; jewellery counts as a
+    // valuable: "Yes, T3+ only"; with the class system OFF: "Whatever the gambit says to steal, the follower will try"). kStealMinTier is the ONE table:
+    // the lowest tier of a THIEVING class (his equipped class ships an act.steal default row) that may steal the kind; 0 = any follower on a steal road.
+    // MayStealKind is the ONE reader, and every steal road asks it (the IAUS steal scan via StealLootKinds, the act.steal row's loose superset in
+    // logistics/LootScan.cpp, the owned-chest take in logistics/Steal.cpp). Its tier argument is logistics' StealClassTier (LootNeed.cpp):
+    //   kStealNoClassGate  the class system is off, or no class is equipped: NO tier gate, a player-written steal row steals whatever it targets;
+    //   0                  a class is equipped but it is not a thieving class: only the kinds whose row is 0;
+    //   N >= 1             the tier of his equipped thieving class.
+    // To move a kind to another tier, or keep it off every steal road (a tier above 5), edit its row here.
+    inline constexpr int kStealNoClassGate = -1;
+    inline constexpr std::array<std::uint8_t, kLootKinds> kStealMinTier = {
+        0,    // Arrows
+        0,    // Bolts
+        0,    // Potions (restores, buff types, food, poisons: the item judge ScoreConsumable)
+        0,    // Equipment (the keep-logic upgrades)
+        3,    // Gold (coin, coin items, purses): T3+ thieving classes only (marth 11-30)
+        3,    // Jewelry: a valuable, T3+ only (marth 11-30)
+        0,    // SoulGems
+        0,    // Lockpicks
+        0,    // Ingredients
+        3,    // Valuables: T3+ thieving classes only (marth 11-30)
+    };
+    [[nodiscard]] inline bool MayStealKind(LootKind a_k, int a_stealTier) {
+        const auto i = static_cast<std::size_t>(a_k);
+        if (i >= kLootKinds) return false;
+        if (a_stealTier == kStealNoClassGate) return true;   // classes off / no class: the gambit decides
+        return kStealMinTier[i] == 0 || a_stealTier >= static_cast<int>(kStealMinTier[i]);
+    }
+    // The kinds the steal road may take for: looting's TAKE kinds (ScoreLootKind), best score first, minus the kinds MayStealKind refuses for his
+    // tier. Empty = the steal road is not armed. The same verdicts IausLootPlan's free-loot categories come from.
+    [[nodiscard]] inline std::vector<std::pair<float, LootKind>> StealLootKinds(const LootInv& a_inv, int a_stealTier,
+                                                                                 const LootTuning& a_t = DefaultLootTuning()) {
+        std::vector<std::pair<float, LootKind>> out;
+        for (std::size_t i = 0; i < kLootKinds; ++i) {
+            if (!MayStealKind(static_cast<LootKind>(i), a_stealTier)) continue;
+            const LootVerdict v = ScoreLootKind(static_cast<LootKind>(i), a_inv, a_t);
+            if (v.take) out.emplace_back(v.score, static_cast<LootKind>(i));
+        }
+        std::stable_sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+        return out;
+    }
+
+    // RETIRED IN THE GAME (STEAL FOLLOWS LOOT above replaced it on 2026-11-30): the old thief-need rule, kept ONLY for the sim's A/B arm (tools/iaus_sim
+    // Loot.h, `--loot-rule stealLoot=0`) and so tuning files naming loot.stealNeedMin / stealRiskWeight / stealBountyPerGold / stealBountyRef still parse.
+    // a_need = the verdict an unowned copy would get; risk = stealRiskWeight * clamp01(value * stealBountyPerGold / stealBountyRef); TAKE iff need - risk
+    // >= stealNeedMin, except a useful buff type under its loot aim (a_need.buffAim), which took exactly when looting would.
     [[nodiscard]] inline LootVerdict ScoreStealNeed(const LootVerdict& a_need, float a_value, const LootTuning& a_t = DefaultLootTuning()) {
         LootVerdict v;
         if (a_need.buffAim) {
@@ -468,7 +653,7 @@ namespace MFO::Iaus {
         const float room = CarryRoom(a_inv, a_t);
         float need = 0.0f; int needShort = 0; bool needAim = false;
         std::string needWhy;
-        const int aimRoom = BuffAimRoom(IsBuffPotion(a_c), a_c.weight, a_inv);   // the weight cap (marth 11-30): how many the aim may still take
+        const int aimRoom = BuffAimRoomRanked(IsBuffPotion(a_c), a_c.weight, BuffPotionRank(a_c.fx, a_inv), a_inv);   // THE RANKED KEEP: how many land inside the kept set
         if (!a_c.hostile) {
             constexpr const char* fam[] = { "health", "stamina", "magicka" };
             // A FOOD never creates a restore need (review F1): the stock count (CountPotions / PotionRestores) excludes food, so the need

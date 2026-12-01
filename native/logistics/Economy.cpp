@@ -987,6 +987,23 @@ namespace MFO::Logistics {
                         "SELL (obsolete ammo)", true });
                 }
             }
+            // OBSOLETE BUFF POTIONS -- THE RANKED KEEP's sell half (marth 2026-11-30, his pick "Rank + sell displaced": "Rank types by usefulness like
+            // arrows, take a better type at the cap, and sell the displaced potions at a vendor"; iaus/LootNeed.h BuffObsolete via LootNeed.cpp
+            // ObsoleteBuffPotions). The potions ranked below his buff-potion weight cap are offered here, exactly as obsolete ammo is above. Buff POTIONS
+            // only (never food, poison, a restore potion, a soul gem or a gem: "Gems should not be sold"); a quest instance, a catalog exclusion, a museum relic
+            // he covers (Lotd::HoldFromSale), a relic the player gave him (PlayerGiven::IsPlayerGiven) and each
+            // useful type's small carry target are pinned there and never offered. The vendor's keyword filter and the stolen split below apply as to
+            // any row. Empty unless IAUS looting is on for him (the aim and the cap are IAUS looting's).
+            // review F3: the fresh inventory read only when a vendor is in reach (no vendor = no sale this scan).
+            if (!living.empty())
+            for (const auto& ob : ObsoleteBuffPotions(a_follower, a_state)) {
+                if (!ob.obj || ob.count <= 0) continue;
+                auto* alc = ob.obj->As<RE::AlchemyItem>();
+                if (!alc) continue;
+                sellCandidates.push_back(SellCandidate{
+                    ob.obj, ob.count, std::max<std::int32_t>(alc->GetGoldValue(), 0), false, static_cast<RE::BGSKeywordForm*>(alc),
+                    "SELL (obsolete buff potion: ranked below his potion weight cap)" });
+            }
             // Highest-value first: the vendor's barter gold is limited (field log:
             // sale total often > vendor gold), so sell the most valuable junk first
             // to convert the most worth per visit. Papyrus caps at the chest's gold.
