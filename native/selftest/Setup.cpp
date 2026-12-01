@@ -16,6 +16,7 @@
 //     tick after the load restores it (RestoreOrphanClassSnaps) before any test starts.
 //   * SPAWN / HURT / FIXTURES: the fixture ledger in 'MFST' (Fixtures.cpp), orphan-cleaned the same way.
 
+#include <unordered_set>
 #include "selftest/SelfTest_internal.h"
 #include "Config.h"
 #include "Followers.h"
@@ -296,6 +297,29 @@ namespace MFO::SelfTest {
                     s_why = std::format("an essential / protected NPC is within 3500 units: '{}' {:08X} ({})", nameOf(a), a->GetFormID(), detail(a));
                     blocked = true;
                     return RE::BSContainer::ForEachResult::kStop;
+                }
+                // DEV-only (marth 2026-12-01 "For our testing? I dont care"): an UNNAMED, non-hostile actor that is inert (running an
+                // IgnoreCombat package, or aggression 0) is a stray third-party carrier (an '(unnamed)' ESL-space form that trails the player
+                // across cells), not a bystander in an inhabited area. Skip it, log once per actor. Named / essential / protected NPCs
+                // still refuse exactly as before (the essential check above runs first).
+                if (const char* dn = a->GetName(); !(dn && *dn) && !a->IsHostileToActor(player)) {
+                    const auto* pkg = a->GetCurrentPackage();
+                    const bool ignoreCombat = pkg && pkg->packData.packFlags.any(RE::PACKAGE_DATA::GeneralFlag::kIgnoreCombat);
+                    auto* avo = a->AsActorValueOwner();
+                    const float aggression = avo ? avo->GetActorValue(RE::ActorValue::kAggression) : 0.0f;
+                    if (ignoreCombat || aggression == 0.0f) {
+                        static std::unordered_set<RE::FormID> s_loggedSkips;   // MAIN THREAD only (both callers are MainThread::Post bodies)
+                        if (s_loggedSkips.insert(a->GetFormID()).second) {
+                            const auto* base = a->GetBaseObject();
+                            const auto* file = base ? base->GetFile(0) : nullptr;
+                            spdlog::info("[selftest] spawn gate SKIPPED unnamed actor {:08X}: base {:08X} plugin '{}', package {:08X} type {} target n/a (not decoded), "
+                                         "aggression {:.0f}, ignoreCombat={}; why: unnamed + not hostile to the player + {} (DEV third-party carrier, not a bystander)",
+                                         a->GetFormID(), base ? base->GetFormID() : 0u, file ? std::string(file->GetFilename()) : std::string("?"),
+                                         pkg ? pkg->GetFormID() : 0u, pkg ? static_cast<int>(pkg->packData.packType.get()) : -1, aggression, ignoreCombat,
+                                         ignoreCombat ? "IgnoreCombat package" : "aggression 0");
+                        }
+                        return RE::BSContainer::ForEachResult::kContinue;
+                    }
                 }
                 if (!a->IsHostileToActor(player)) {
                     s_why = std::format("a non-hostile NPC is within 3500 units (inhabited area): '{}' {:08X} ({})", nameOf(a), a->GetFormID(), detail(a));
