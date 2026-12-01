@@ -2177,13 +2177,132 @@ def class_gap(gap, rows):
     return out
 
 
+# THE GAP SAMPLE RULE (sim-plan-1130 S1a item 4, cut 1; marth 11-30 on Q2, verbatim: "Yes, cap. But if its looking bad get a map seed refresh").
+# The old rule grew a cell while se > max(0.5 U, |gap| / 4), a precision the gap fights never reach (1125: final se 1.2 to 2.0 U at 48 seeds,
+# 49 of the gap stage's 62 hours spent growing cells to the cap). Now a cell's SAMPLE of fights grows only while a DECISION read from it is
+# unsettled; the oracle inside each fight is untouched (unlimited tries, class-bound). One table, every number named:
+GAP_SAMPLE = {
+    "tune_z": 2.0,            # reader (i) settled: the paired tuning change (final - shipped) is clearly non-zero, |d| > 2 se ...
+    "tune_zero_u": 1.0,       # ... or clearly negligible: |d| + 2 se <= 1 U
+    "min_fights": 2,          # reader (iii): fewer fights than this have no se
+    "bad_top_frac": 0.10,     # PLACEHOLDER: LOOKING BAD = a few places rule the sample: the top 10% of the cell's fights (at least 1) by squared
+    "bad_top_share": 0.60,    # PLACEHOLDER  deviation from its mean gap carry over 60% of it (a normal sample's top 10% carry about 44%) ...
+    "bad_min_fights": 10,     #              ... judged on at least 10 fights; or a reader is still unsettled AT THE CAP
+    "refreshes": 1,           # PLACEHOLDER: map seed refreshes per cell (a fresh seed block replaces the sample; it never adds to it)
+    "refresh0": 6501,         # the fresh blocks: 6501.., 6601.., ... (6001.. is the first block; 7001.. the follow stage's fresh fights)
+    "refresh_step": 100,
+}
+
+
+def gap_settled(fights_now, fights_prev, tune=None):
+    """The gap sample rule's READERS for one sample. fights_now / fights_prev: gap_merge results of this look and of the look before
+    (at the first look, of its first half). tune: (d, se) of the paired tuning change, or None when the two tables are one. -> [the
+    readers still unsettled], empty = settled."""
+    g = GAP_SAMPLE
+    why = []
+    if len(fights_now["fights"]) < g["min_fights"]:
+        why.append("(iii) under %d fights" % g["min_fights"])
+    if tune is not None:
+        d, se = tune
+        if not (abs(d) > g["tune_z"] * se or abs(d) + g["tune_z"] * se <= g["tune_zero_u"]):
+            why.append("(i) tuning change %+.2f (se %.2f) neither beyond %g se nor inside +-%g U" % (d, se, g["tune_z"], g["tune_zero_u"]))
+    if fights_prev is not None:
+        fa, fb = a_families(fights_now)[0], a_families(fights_prev)[0]
+        if set(fa) != set(fb):
+            why.append("(ii) top (a) families moved: %s -> %s" % (",".join(fb) or "-", ",".join(fa) or "-"))
+    return why
+
+
+def gap_looks_bad(fights_now, unsettled, at_cap):
+    """LOOKING BAD (marth's "map seed refresh"): a reader is unsettled AND (the sample is at the cap, or a few fights carry most of its
+    variance). -> the reason, or None."""
+    if not unsettled:
+        return None
+    if at_cap:
+        return "still unsettled at the cap"
+    g = GAP_SAMPLE
+    d = [uo - ui for *_, ui, uo in fights_now["fights"]]
+    if len(d) < g["bad_min_fights"]:
+        return None
+    m = sum(d) / len(d)
+    sq = sorted(((x - m) ** 2 for x in d), reverse=True)
+    k = max(1, int(math.ceil(g["bad_top_frac"] * len(d))))
+    tot = sum(sq)
+    if tot > 0 and sum(sq[:k]) / tot > g["bad_top_share"]:
+        return "%d of %d fights carry %.0f%% of the variance" % (k, len(d), 100.0 * sum(sq[:k]) / tot)
+    return None
+
+
+def first_half(parts):
+    return gap_merge(parts[:max(1, len(parts) // 2)])
+
+
+def gap_sample(cells_, measure, tune_of, families_of=None):
+    """THE SAMPLE LOOP of the gap rule, for every (world, class) cell at once. measure(tasks) -> {(cell, seed): {"final": run, "shipped": run}}
+    for tasks [(cell, seed)]; tune_of(cell, seeds, data) -> (d, se) or None; families_of(cls, cells, seeds, data): class-pooled (now, prev)
+    for reader (ii) (None: per cell). Returns ({cell: {"seeds": [..], "block": start, "looks": [...], "refreshed": [...], "settled": bool}}, data)."""
+    g, step, cap = GAP_SAMPLE, CFG["gap_seeds"], CFG["gap_max_seeds"]
+    st = {c: {"block": GAP_SEEDS0, "n": step, "looks": [], "refreshed": [], "prev": None, "done": False} for c in cells_}
+    data = {}
+    while True:
+        tasks = [(c, s) for c, v in st.items() if not v["done"] for s in range(v["block"], v["block"] + v["n"]) if (c, s) not in data]
+        if tasks:
+            data.update(measure(tasks))
+        live = [c for c, v in st.items() if not v["done"]]
+        if not live:
+            break
+        fam = families_of(live, st, data) if families_of else {}
+        grow, fresh = [], []
+        for c in live:
+            v = st[c]
+            seeds = list(range(v["block"], v["block"] + v["n"]))
+            parts = [data[(c, s)]["final"] for s in seeds]
+            now = gap_merge(parts)
+            prev = v["prev"] if v["prev"] is not None else first_half(parts)
+            if c in fam:
+                now_f, prev_f = fam[c]
+            else:
+                now_f, prev_f = now, prev
+            why = gap_settled(now, None, tune_of(c, seeds, data))
+            why += [w for w in gap_settled(now_f, prev_f) if w.startswith("(ii)")]
+            bad = gap_looks_bad(now, why, v["n"] >= cap)
+            v["looks"].append({"block": v["block"], "seeds": v["n"], "unsettled": why, "looks_bad": bad})
+            v["prev"] = now
+            if not why:
+                v["done"], v["settled"] = True, True
+            elif bad and len(v["refreshed"]) < g["refreshes"]:
+                fresh.append((c, bad))
+            elif v["n"] < cap:
+                grow.append((c, why))
+            else:
+                v["done"], v["settled"] = True, False
+        for c, bad in fresh:   # a fresh seed block REPLACES the sample (fresh places and fights), at the first look's size
+            v = st[c]
+            v["refreshed"].append({"block": v["block"], "seeds": v["n"], "why": bad})
+            v["block"], v["n"], v["prev"] = g["refresh0"] + g["refresh_step"] * (len(v["refreshed"]) - 1), step, None
+        for c, _ in grow:
+            st[c]["n"] = min(cap, st[c]["n"] + step)
+        if grow:
+            log("gap: %d cell(s) get more seeds (a reader is unsettled): %s" % (len(grow), "; ".join("%s->%d (%s)" % ("/".join(c), st[c]["n"], " | ".join(w[:60] for w in why)) for c, why in grow)))
+        if fresh:
+            log("gap: %d cell(s) LOOK BAD: a map seed refresh (seeds %s): %s" % (len(fresh), ", ".join("%d.." % st[c]["block"] for c, _ in fresh), "; ".join("%s (%s)" % ("/".join(c), b) for c, b in fresh)))
+    out = {}
+    for c, v in st.items():
+        out[c] = {"seeds": list(range(v["block"], v["block"] + v["n"])), "block": v["block"], "looks": v["looks"], "refreshed": v["refreshed"], "settled": v.get("settled", False)}
+        if not v.get("settled"):
+            log("gap %s: UNSETTLED after the cap%s: %s" % ("/".join(c), " and %d map seed refresh(es)" % len(v["refreshed"]) if v["refreshed"] else "", " | ".join(v["looks"][-1]["unsettled"])))
+    return out, data
+
+
 def stage_gap():
     """THE FINAL ORACLE GAP (marth 11-12: "getting close to oracle should be a goal"; re-scope: the driver itself iterates through what
     needs it). Per class and world, on the shipped table and on the final table, the SAME fights (seeds 6001..) played by IAUS and by
     the class oracle planning for the subject only (--oracle-subject-only: his companions play IAUS in both arms, so the gap is his own).
     RULE of this stage (written before any of its results was read):
-      size     12 seeds x (4 natural + 1 of each of his own named scenarios); a cell with under 2 fights or whose final-table se > max(0.5 U, |gap| / 4) gets
-               12 more seeds, up to 48. The shipped table is measured on the same seeds, so the tuning's effect is a PAIRED difference.
+      size     12 seeds x (4 natural + 1 of each of his own named scenarios); a cell gets 12 more seeds, up to 48, only while a READER of it
+               is unsettled (GAP_SAMPLE, S1a item 4): (i) the paired tuning change, (ii) his top (a) families, (iii) under 2 fights. A cell
+               that LOOKS BAD (gap_looks_bad) gets a map seed refresh instead (a fresh block replaces the sample), at most GAP_SAMPLE refreshes.
+               The shipped table is measured on the same seeds, so the tuning's effect is a PAIRED difference.
       classes  every divergence cluster of the subject (Oracle.h SitRec) is classified by `classify` (a / b / c / d) with its cost
                (the oracle's dU summed per fight: an ordering, not an additive share of the gap).
       (a)      the families of the (a) clusters that carry the most dU (up to 3 per class) drive a BOUNDED extra search: the class's live
@@ -2200,31 +2319,41 @@ def stage_gap():
     tables = {"shipped": shipped, "final": final}
     moved = bool(final or fsets)
     st = {"rule": stage_gap.__doc__[stage_gap.__doc__.index("RULE"):], "tables": {"final": final, "final_sets": fsets}, "cells": keep("cells"), "clusters": keep("clusters"), "kept": keep("kept"), "search": keep("search")}
-    nseeds = {(w, c): CFG["gap_seeds"] for w in A.worlds for c in order}
-    data = {}
-    while True:   # measure; then grow only the cells whose se is too wide, up to the cap
-        tasks = [(w, c, tables[t], s, True, False, fsets if t == "final" else None) for (w, c), n in nseeds.items() for t in ("shipped", "final") for s in range(GAP_SEEDS0, GAP_SEEDS0 + n) if t == "final" or moved]
-        res = gap_runs(tasks)
-        for t, r in zip(tasks, res):
-            data[(t[0], t[1], "final" if t[2] is final else "shipped", t[3])] = r   # identity, not equality: with no class value both tables are [] and the two arms differ by fsets alone
-        grow = []
-        for (w, c), n in nseeds.items():
-            fin = gap_merge([data[(w, c, "final", s)] for s in range(GAP_SEEDS0, GAP_SEEDS0 + n)])
-            g, se = mse([uo - ui for _, _, _, ui, uo in fin["fights"]])
-            if (len(fin["fights"]) < 2 or se > max(0.5, abs(g) / 4.0)) and n < CFG["gap_max_seeds"]:   # one fight has no se: it is never "small enough"
-                grow.append((w, c))
-        if not grow:
-            break
-        for k in grow:
-            nseeds[k] = min(CFG["gap_max_seeds"], nseeds[k] + CFG["gap_seeds"])
-        log("gap: %d cell(s) get more seeds (se too wide): %s" % (len(grow), ", ".join("%s/%s->%d" % (w, c, nseeds[(w, c)]) for w, c in grow)))
+    def measure(tasks):   # both tables on the same seeds (the tuning change is PAIRED); the shipped arm only when the tables differ
+        tt = [(w, c, tables[t], sd, True, False, fsets if t == "final" else None) for (w, c), sd in tasks for t in ("shipped", "final") if t == "final" or moved]
+        res = gap_runs(tt)
+        out = {}
+        for t, r in zip(tt, res):
+            out.setdefault((t[0], t[1]), {}).setdefault(t[3], {})["final" if t[2] is final else "shipped"] = r   # identity, not equality: with no class value both tables are [] and the two arms differ by fsets alone
+        return {(c, sd): v for c, per in out.items() for sd, v in per.items()}
+
+    def tune_of(cell, seeds, dat):
+        if not moved:
+            return None
+        df = {(sd, j): uo - ui for sd, j, _, ui, uo in gap_merge([dat[(cell, sd)]["final"] for sd in seeds])["fights"]}
+        ds = {(sd, j): uo - ui for sd, j, _, ui, uo in gap_merge([dat[(cell, sd)]["shipped"] for sd in seeds])["fights"]}
+        return mse([df[k] - ds[k] for k in df if k in ds]) if df else None
+
+    def families_of(live, sts, dat):   # reader (ii) is the CLASS's top (a) families pooled over its worlds (what gap_search reads)
+        out = {}
+        for c in {cc for _, cc in live}:
+            mine = [cell for cell in sts if cell[1] == c]
+            now = gap_merge([dat[(cell, sd)]["final"] for cell in mine for sd in range(sts[cell]["block"], sts[cell]["block"] + sts[cell]["n"])])
+            prev = gap_merge([sts[cell]["prev"] if sts[cell]["prev"] is not None else first_half([dat[(cell, sd)]["final"] for sd in range(sts[cell]["block"], sts[cell]["block"] + sts[cell]["n"])]) for cell in mine])
+            for cell in mine:
+                out[cell] = (now, prev)
+        return out
+
+    sample, data0 = gap_sample([(w, c) for w in A.worlds for c in order], measure, tune_of, families_of)
+    data = {(cell[0], cell[1], arm, sd): r for (cell, sd), v in data0.items() for arm, r in v.items()}
+    nseeds = {cell: len(v["seeds"]) for cell, v in sample.items()}
     allf = gap_runs([("builtin", c, final, s, False, False, fsets) for c in order for s in range(GAP_SEEDS0, GAP_SEEDS0 + CFG["gap_seeds"])]) if "builtin" in A.worlds else []
     for c in order:
         pooled = []
         for w in A.worlds:
-            n = nseeds[(w, c)]
-            fin = gap_merge([data[(w, c, "final", s)] for s in range(GAP_SEEDS0, GAP_SEEDS0 + n)])
-            shp = gap_merge([data[(w, c, "shipped" if moved else "final", s)] for s in range(GAP_SEEDS0, GAP_SEEDS0 + n)])
+            n, sd = nseeds[(w, c)], sample[(w, c)]["seeds"]
+            fin = gap_merge([data[(w, c, "final", s)] for s in sd])
+            shp = gap_merge([data[(w, c, "shipped" if moved else "final", s)] for s in sd])
             df = {(s, j): uo - ui for s, j, _, ui, uo in fin["fights"]}
             ds = {(s, j): uo - ui for s, j, _, ui, uo in shp["fights"]}
             g, se = mse(list(df.values()))
@@ -2233,7 +2362,8 @@ def stage_gap():
             nat = mse([uo - ui for _, _, k, ui, uo in fin["fights"] if k == "nat"])
             cell = {"gap": round(g, 3), "se": round(se, 3), "fights": len(df), "seeds": n, "nat_gap": round(nat[0], 3), "shipped_gap": round(g0, 3), "shipped_se": round(se0, 3),
                     "tuning_change": [round(ch, 3), round(chse, 3)], "iaus_u": round(mse([ui for *_, ui, _ in fin["fights"]])[0], 2), "oracle_u": round(mse([uo for *_, uo in fin["fights"]])[0], 2),
-                    "decisions": fin["dec"]}
+                    "decisions": fin["dec"], "seed_block": sample[(w, c)]["block"], "settled": sample[(w, c)]["settled"],
+                    "looks": [[lk["seeds"], lk["block"], lk["unsettled"], lk["looks_bad"]] for lk in sample[(w, c)]["looks"]], "refreshed": sample[(w, c)]["refreshed"]}
             if w == "builtin" and allf:
                 af = gap_merge([r for r, cc in zip(allf, [c2 for c2 in order for _ in range(CFG["gap_seeds"])]) if cc == c])
                 cell["all_followers_gap"] = [round(x, 3) for x in mse([uo - ui for *_, ui, uo in af["fights"]])]
@@ -2393,9 +2523,10 @@ def stage_follow():
       score    G(C) = the mean over the class's gap fights of (oracle U - IAUS U), paired per fight: the gap stage's fights (seeds 6001..,
                4 natural + his own scenarios, the oracle held to the class's own abilities and rulings, planning for the subject only),
                on EVERY world of the run, the worlds weighted equally. The oracle's arm is paid ONCE per class, table and seed.
-      size     follow_seeds seeds, grown by as many while the pooled gap's se > max(0.5 U, |G| / 4), up to gap_max_seeds (cost cut 2: a
-               sequential test on the measurement, never on the oracle). A class whose gap is not above max(follow_min_gap, 2 se) is
-               not searched.
+      size     follow_seeds seeds, grown by as many while a READER of the sample is unsettled, up to gap_max_seeds (GAP_SAMPLE, S1a
+               item 4: (i) whether the gap is clearly above or under the search bar, (ii) his top (a) families, (iii) under 2 fights;
+               a sequential test on the measurement, never on the oracle). LOOKING BAD (gap_looks_bad) = a map seed refresh, not more
+               samples. A class whose gap is not above max(follow_min_gap, 2 se) is not searched.
       order    the T1 rows first (their values are every later class's companions), then the cells of the run.
       search   candidates = every value of his classes-stage sweeps that beat noise on train, and his live knobs of the families his (a)
                divergence clusters name, at the values the classes stage tries. Each costs the IAUS arm only (the same fights, the same
@@ -2425,16 +2556,37 @@ def stage_follow():
 
 def follow_class(cls, knobs, st):
     base = base0 = final_curves()
-    n = CFG["follow_seeds"]
-    while True:   # cost cut 2: stop a cell when its gap is measured well enough, not at a fixed count
-        seeds = list(range(GAP_SEEDS0, GAP_SEEDS0 + n))
+    gs, step, cap = GAP_SAMPLE, CFG["follow_seeds"], CFG["gap_max_seeds"]
+    block, n, prev, looks, refreshed, settled = GAP_SEEDS0, step, None, [], [], False
+    while True:   # THE GAP SAMPLE RULE (S1a item 4): grow while a decision read from the sample is unsettled; LOOKING BAD -> a map seed refresh
+        seeds = list(range(block, block + n))
         orc = follow_oracle(cls, base, seeds)
         _, g, se = world_delta(u_of(orc, 3), u_of(orc, 4))
-        if (sum(len(m["fights"]) for m in orc.values()) >= 2 and se <= max(0.5, abs(g) / 4.0)) or n >= CFG["gap_max_seeds"]:
+        now = gap_merge(list(orc.values()))
+        if prev is None:   # the first look's "look before" is its first half (cached runs: no new fight)
+            prev = gap_merge(list(follow_oracle(cls, base, seeds[:max(1, len(seeds) // 2)]).values()))
+        why = [w for w in gap_settled(now, prev) if not w.startswith("(i)")]
+        bar = CFG["follow_min_gap"]
+        if not (g - gs["tune_z"] * se > bar or g + gs["tune_z"] * se < bar):   # reader (i) here: is the class searched (gap clearly above the bar) or not
+            why.append("(i) gap %+.2f (se %.2f) not clearly above or under the search bar %g" % (g, se, bar))
+        bad = gap_looks_bad(now, why, n >= cap)
+        looks.append([n, block, why, bad])
+        prev = now
+        if not why:
+            settled = True
             break
-        n = min(CFG["gap_max_seeds"], n + CFG["follow_seeds"])
-    fams, share = a_families(gap_merge(list(orc.values())))
-    cell = {"gap": round(g, 3), "se": round(se, 3), "seeds": n, "a_share": round(share, 3), "closable_estimate": round(g * share, 3), "families": fams,
+        if bad and len(refreshed) < gs["refreshes"]:
+            refreshed.append({"block": block, "seeds": n, "why": bad, "gap": [round(g, 3), round(se, 3)]})
+            block, n, prev = gs["refresh0"] + gs["refresh_step"] * (len(refreshed) - 1), step, None
+            log("follow %s LOOKS BAD (%s): a map seed refresh, seeds %d.." % (cls, bad, block))
+            continue
+        if n >= cap:
+            log("follow %s: UNSETTLED after the cap: %s" % (cls, " | ".join(why)))
+            break
+        n = min(cap, n + step)
+    fams, share = a_families(now)
+    cell = {"gap": round(g, 3), "se": round(se, 3), "seeds": n, "seed_block": block, "settled": settled, "looks": looks, "refreshed": refreshed,
+            "a_share": round(share, 3), "closable_estimate": round(g * share, 3), "families": fams,
             "worlds": {w: [round(x, 3) for x in mse([f[4] - f[3] for f in m["fights"]])] for w, m in orc.items()}}
     st["cells"][cls], st["rows"][cls] = cell, []
     log("follow %s: gap %+.2f (se %.2f, %d seeds), (a) share %.0f%%, families %s" % (cls, g, se, n, 100 * share, ",".join(fams) or "-"))
@@ -2765,8 +2917,9 @@ def gap_search(st, order):
         final = final_curves()
         for c in sorted(set(changed)):
             for w in A.worlds:
-                n = st["cells"]["%s/%s" % (c, w)]["seeds"]
-                fin = gap_merge(gap_runs([(w, c, final, s, True) for s in range(GAP_SEEDS0, GAP_SEEDS0 + n)]))
+                cl = st["cells"]["%s/%s" % (c, w)]
+                n, b0 = cl["seeds"], cl.get("seed_block", GAP_SEEDS0)
+                fin = gap_merge(gap_runs([(w, c, final, s, True) for s in range(b0, b0 + n)]))
                 g, se = mse([uo - ui for *_, ui, uo in fin["fights"]])
                 st["cells"]["%s/%s" % (c, w)]["after_search"] = [round(g, 3), round(se, 3)]
                 log("gap %s on %s after the (a) search: %+.2f (se %.2f)" % (c, w, g, se))
