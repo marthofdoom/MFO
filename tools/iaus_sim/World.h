@@ -21,6 +21,7 @@
 #include "iaus/Reposition.h"   // batch I: the spell range, the back-off need, the hidden step (the game's own pure functions)
 #include <unordered_map>
 #include "iaus_sim/Playstyles.h"
+#include "iaus_sim/ContactCause.h"   // S2a (sim-plan-1130): why he is in contact, an OBSERVER (CauseTally.h)
 
 namespace Sim {
 
@@ -116,6 +117,9 @@ namespace Sim {
     // Hybrid / T4 go-in rules (native/classes/Classes.h GoIn, same order).
     enum : int { kGoNone = 0, kGoNever, kGoBias, kGoSummons, kGoParty, kGoControlled };
     enum class Act : std::uint8_t { None = 0, Swing, Power, Bash, Shoot, Cast, Drink, Swap, Taunt, Block };
+    struct Ctl;
+    inline void CauseTick(Fight& F, const Ctl& c, const Body& x, bool contact);              // S2a (iaus_sim/CauseTally.h): OBSERVERS only, no draw, no state a decision reads
+    inline void CauseBlow(Fight& F, const Body& x, Act kind, float dur);
     enum class Role : std::uint8_t { Player = 0, Follower, Summon, Foe };
 
     struct Effect { int kind = 0; float v = 0; int av = -1; double until = 0; std::uint32_t src = 0; int buff = -1; };   // 0 dot, 1 hot, 2 armor, 3 resist, 4 magicka per second, 5 stamina per second (a restore-over-time potion),
@@ -245,6 +249,10 @@ namespace Sim {
         long   dodgeTries = 0, dodges = 0, aimCorrected = 0, blockRenewals = 0, powRefused = 0, backOffs = 0, backOffArrived = 0, steps = 0, stepArrived = 0, stepRevealed = 0;
         long   averted = 0, avertKept = 0, raises = 0, mixPowerDenied = 0, mixNormalDenied = 0, mixFloorLifted = 0, leashTurns = 0, engPower = 0, dndRuns = 0;
         double guardSec = 0, feetSec = 0;
+        // S2a (sim-plan-1130, iaus_sim/CauseTally.h): contact seconds by cause (ContactCause.h Why), and the blows he BEGAN by power availability
+        // (time-weighted by each blow's nominal length, as powShare% is): 0 power + available, 1 plain + available, 2 held, 3 stamina, 4 cooldown, 5 ineligible.
+        double contactWhySec[MFO::Iaus::Contact::kWhyCount] = {}; long contactEpisodes = 0;
+        double powBlowSec[6] = {}; long powBlowN[6] = {}; double powRowReadySec = 0;
         // card G3's usefulness (section 31.9): per run of the subject, the damage he took on it and how long until no foe stood within 400 units of him
         long   runsBegun = 0, runsSafe = 0; double runDmg = 0, runSafeSec = 0, runLenSec = 0, runDmgAfter5 = 0;
         // SIM BATCH (section 32): THE SUBJECT'S HEALTH-DECLINE RECORD. Band k = his health in [k/10, (k+1)/10) of his maximum.
@@ -460,6 +468,7 @@ namespace Sim {
         [[nodiscard]] float VU(const Body& o, int site, float lo, float hi) { return split ? lo + (hi - lo) * Unit(o, site) : V.U(lo, hi); }
         [[nodiscard]] bool  VP(const Body& o, int site, float p) { return split ? Unit(o, site) < p : V.P(p); }
         std::vector<Spawn> late;
+        MFO::Iaus::Contact::Observer cobs;          // S2a: the cause observers' own state (CauseTally.h). Read by nothing else
         float foeHpTotal = 0;                      // every foe's full health, late ones included (Utility)
         double now = 0, nextPump = 0, maxSec = 150;
         double burstAt = 0;                        // SIM V3 `burst`: the next gross-damage sample of every actor (Body::burst)
@@ -1178,6 +1187,7 @@ namespace Sim {
             const Weapon& w = x.spec->melee; const bool power = kind == Act::Power;
             float base = !w.Has() ? TM::swingCreature : w.TwoH() ? TM::swing2H : TM::swing1H;
             float dur = base / std::max(0.3f, w.Has() ? w.speed : 1.0f), hf = TM::hitFrac;
+            if (x.ctl == 0 && kind != Act::Bash) CauseBlow(*this, x, kind, power ? dur * TM::powerMult : dur);   // S2a: before the stamina is paid (an observer)
             if (power) { dur *= TM::powerMult; hf = TM::powerHitFrac; x.c.sp = std::max(0.0f, x.c.sp - PowerStamina(D->rules, w)); x.regenAt[2] = now + D->rules.delaySp + dur; if (x.ctl == 0) ++t.powerAttacks; }
             if (kind == Act::Bash) { dur = TM::bash; hf = TM::bashHitFrac; x.c.sp = std::max(0.0f, x.c.sp - 20.0f); }
             x.act = kind; x.actTarget = tg.c.id; x.hitAt = now + dur * hf; x.actEnd = now + dur; x.actIaus = fromIaus; x.swingDist = Dist(x, tg);
@@ -1830,6 +1840,7 @@ namespace Sim {
             t.drawnSec[c.drawn == PostureKind::Bow ? 0 : (c.drawn == PostureKind::Melee || c.drawn == PostureKind::Silver) ? 1 : c.drawn == PostureKind::None ? 2 : 3] += TM::dt;
             { float nd = 1e9f; for (const Body& o : b) if (o.role == Role::Foe && Up(o) && o.c.targetId == x.c.id) nd = std::min(nd, Dist(x, o));
               t.nearOnMeSec[nd < 256.0f ? 0 : nd < 540.0f ? 1 : 2] += TM::dt; }
+            CauseTick(*this, c, x, contact);   // S2a: the contact cause (an observer)
         }
         // --space R: the enclosed fight's disc, set ONCE before the first decision (review F1 of ca46a3e2: it was set in the first StepWorld,
         // after the first Serve at now = 0, so the first decision saw open-space distances). RunFight calls it before its loop.
@@ -1937,3 +1948,4 @@ namespace Sim {
 
 #include "iaus_sim/EnvWorld.h"   // SIM V4: the definitions of the Env* functions declared at the top
 #include "iaus_sim/MoveWorld.h"  // S2: the movement pass in this world
+#include "iaus_sim/CauseTally.h" // S2a: the cause observers
