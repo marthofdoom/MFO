@@ -137,7 +137,7 @@ namespace Sim {
         for (; S.asked < due; ++S.asked) { const MV::RayAsk& a = S.asks[S.asked]; const Body* o = F.Find(a.viewer); if (!o || !Fight::Up(*o)) continue;
             const EQ::Vec3 eye{ o->c.x, o->c.y, o->c.z + T.eyeFrac * T.bodyH }; bool sees = !g_v4.los;
             for (const float h : { T.feetU, T.torsoFrac * T.bodyH, T.eyeFrac * T.bodyH }) { if (sees) break; const EQ::Vec3 to{ a.p.x, a.p.y, a.p.z + h };
-                sees = MV::Dist(eye, to) <= T.targetMargin || EQ::CastRay(v, eye, to, tl_envScratch, st, T.targetMargin).clear; }
+                sees = MV::Dist(eye, to) <= T.targetMargin || GeomMemo::CastRay(MemoGeom(F), v, eye, to, tl_envScratch, st, T.targetMargin).clear; }
             out.push_back({ a.spot, a.viewer, sees ? Tri::Yes : Tri::No, F.now, { o->c.x, o->c.y, o->c.z } }); }
         F.t.moveRays += static_cast<long>(out.size()); g_moveRays += static_cast<long long>(out.size());
         MP::Answer(S.pic, out, *ActiveTuning());

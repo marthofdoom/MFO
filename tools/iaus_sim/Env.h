@@ -146,6 +146,7 @@ namespace Sim {
         std::vector<LootRef> loot; std::vector<LootSpot> guards, bystanders, bodies; bool town = false, fixture = false;   // batch L (Loot.h)
         std::vector<float> light;   // S4: per triangle, 0 dark .. 1 daylight. Empty = the fight's one level (Setup.h)
         std::vector<float> triArea; float area0 = 0.0f; std::uint32_t tris0 = 0;   // walk component 0
+        std::uint32_t memoId = 0;   // RayMemo.h: set when the pool takes the place (it then lives, unedited, for the process). 0 = never memoized
         int defects = 0, plainDoors = 0;   // plainDoors: door triangles joined from REFS by geometry (no DOOR row)
 
         [[nodiscard]] EQ::View View(const std::vector<EQ::Door>& doors, std::uint64_t stamp, bool plan = false) const {
@@ -304,6 +305,7 @@ namespace Sim {
         return nullptr;
     }
 
+    inline std::atomic<std::uint32_t> g_envMemoIds{ 0 };   // RayMemo.h: one id per place the pool loads, unique in the process
     // THE POOL of this run: the fixtures (default), one file (--env), or a set of the extracted library (--env-set [--env-class]).
     struct EnvPool {
         std::vector<std::shared_ptr<SimEnv>> all;     // everything loaded, scenario-only fixtures included
@@ -316,7 +318,7 @@ namespace Sim {
         [[nodiscard]] const SimEnv* ByName(const std::string& n) const { for (const auto& e : all) if (e->name == n) return e.get(); return nullptr; }
         bool Add(const std::string& path, bool toDraw) { std::string err; auto E = LoadEnv(path, &err); if (!E) { skipped.push_back({ path, err }); return false; }
             if (const char* why = EnvUnusable(*E)) { skipped.push_back({ path, why }); return false; }
-            all.push_back(E); if (toDraw && E->pool) draw.push_back(E.get()); return true; }
+            E->memoId = ++g_envMemoIds; all.push_back(E); if (toDraw && E->pool) draw.push_back(E.get()); return true; }
     };
     inline EnvPool g_envPool;
     inline thread_local const std::vector<const SimEnv*>* tl_envDraw = nullptr;   // --path-report: the places of ONE environment class, for the fights this thread builds

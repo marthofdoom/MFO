@@ -67,6 +67,8 @@ if [[ -z "${SIM_NOBUILD:-}" ]]; then
         _ZN3MFO4Iaus3Env8WalkLineERKNS1_4ViewEiNS1_4Vec3ES5_RKNS1_6WalkerE _ZN3MFO4Iaus3Env7CastRayERKNS1_4ViewENS1_4Vec3ES5_RNS1_7ScratchERKNS1_11SightTuningEf \
         _ZN3MFO4Iaus3Env8FindPathERKNS1_4ViewERKNS1_9PathQueryERNS1_7ScratchERNS1_4PathERKNS1_10PathTuningE _ZN3MFO4Iaus8GenerateERKNS0_8SnapshotERKNS0_9ClassGateERKNS0_6TuningE \
         _ZN3MFO4Iaus6DecideERKNS0_4MindESt4spanIKNS0_9CandidateELm18446744073709551615EERKNS0_7ProfileERKNS0_6TuningERKNS0_6TickInE; do PROF+=("-Wl,--wrap=$s"); done; fi
+    # SIM_VERIFY_GEOM=1 (iaus_sim/RayMemo.h): every memo hit is computed again and compared bit for bit; a difference aborts the run.
+    [[ -n "${SIM_VERIFY_GEOM:-}" ]] && PROF+=(-DSIM_VERIFY_GEOM)
     "${CXX:-g++}" -std=c++23 -O2 -pthread -Wall -Wextra -Wno-misleading-indentation -Wno-parentheses "${PROF[@]}" ${SIM_CXXFLAGS:-} \
         -DSIM_ENV_DIR="\"${SIM_ENV_DIR:-$ROOT/tools/iaus_sim/envs}\"" -include "$GEN/simknobs.h" -I "$P" -I "$GEN" -I "$ROOT/tools/iaus_sim/stub" -I "$ROOT/native" -I "$ROOT/tools" \
         "$P/iaus/Curves.cpp" "$P/iaus/Catalogue.cpp" "$P/iaus/ClassCurves.cpp" "$P/iaus/Score.cpp" \

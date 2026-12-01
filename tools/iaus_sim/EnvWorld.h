@@ -17,6 +17,7 @@
 //
 // THE SIX ODD-PATHING TALLIES (2.5) are counted here, for the subject: Tally::path*.
 #include "iaus_sim/World.h"
+#include "iaus_sim/RayMemo.h"   // S1b: the exact memos of CastRay and NearestTri
 
 namespace Sim {
 
@@ -44,6 +45,12 @@ namespace Sim {
         e->stamp = SimEnv::Mix((F.meshEdit ? F.meshEdit->stamp : 0) + 1); F.meshEdit = std::move(e);
     }
     inline thread_local EQ::Scratch tl_envScratch;
+    // RayMemo.h: the id of the geometry a view of this fight reads (the truth, or with plan the planner's mesh). 0 = not memoized: a mesh
+    // edit (the truth of this fight is its own copy) or a place outside the pool.
+    [[nodiscard]] inline std::uint32_t MemoGeom(const Fight& F, bool plan = false) {
+        if (!F.env || !F.env->memoId || F.env->memoId >= 0x7FFFFFFFu || (F.meshEdit && !plan)) return 0;
+        return F.env->memoId * 2u + (plan ? 1u : 0u);
+    }
 
     // Put a body on the mesh near where it is (a spawn, a summon, a landing). Height is taken from the nearest other body.
     inline void EnvAdopt(Fight& F, Body& x) {
@@ -60,7 +67,7 @@ namespace Sim {
         for (const float h : { T.feetU, T.torsoFrac * T.bodyH, T.eyeFrac * T.bodyH }) {
             EQ::Vec3 to{ o.c.x, o.c.y, o.c.z + h }; const float dx = to.x - eye.x, dy = to.y - eye.y, dz = to.z - eye.z, len = std::sqrt(dx * dx + dy * dy + dz * dz);
             if (len <= T.targetMargin) return true;
-            if (EQ::CastRay(v, eye, to, tl_envScratch, g_sightT, T.targetMargin).clear) return true;
+            if (GeomMemo::CastRay(MemoGeom(F), v, eye, to, tl_envScratch, g_sightT, T.targetMargin).clear) return true;
         }
         return false;
     }
@@ -96,7 +103,7 @@ namespace Sim {
         if (!g_v4.los) return true;
         const float h = g_envT.torsoFrac * g_envT.bodyH; const EQ::Vec3 a{ cx, cy, cz + h }, b{ o.c.x, o.c.y, o.c.z + h };
         if (std::hypot(b.x - a.x, b.y - a.y, b.z - a.z) <= g_envT.targetMargin) return true;
-        return EQ::CastRay(EnvViewOf(F), a, b, tl_envScratch, g_sightT, g_envT.targetMargin).clear;
+        return GeomMemo::CastRay(MemoGeom(F), EnvViewOf(F), a, b, tl_envScratch, g_sightT, g_envT.targetMargin).clear;
     }
 
     // Does he hold the offense approach claim when he walks at a foe: a follower who walks in for SIGHT (a caster, a bow in his hands). A blade
@@ -208,12 +215,12 @@ namespace Sim {
         const std::int32_t t = EQ::TriAt(v, { tx, ty, z });
         if (t >= 0) { gp = { tx, ty, EQ::HeightAt(v, t, tx, ty) }; if (std::fabs(gp.z - z) <= g_envT.storeyU) { SIM_PROF_ADD(GoalTriAtHit, 1); return t; } SIM_PROF_ADD(GoalTriAtStorey, 1); } else SIM_PROF_ADD(GoalTriAtMiss, 1);
 #ifdef SIM_PROF
-        { const std::int32_t r = EQ::NearestTri(v, { tx, ty, z }, g_envT.snapU, gp); const std::int32_t o = x.nav.tri;
+        { const std::int32_t r = GeomMemo::NearestTri(MemoGeom(F, true), true, v, { tx, ty, z }, g_envT.snapU, gp); const std::int32_t o = x.nav.tri;
           if (r < 0) SIM_PROF_ADD(GoalNearNone, 1); else if (r == o) SIM_PROF_ADD(GoalNearOwn, 1);
           else if (o >= 0 && (v.tris[static_cast<std::size_t>(o)].nb[0] == r || v.tris[static_cast<std::size_t>(o)].nb[1] == r || v.tris[static_cast<std::size_t>(o)].nb[2] == r)) SIM_PROF_ADD(GoalNearNb, 1); else SIM_PROF_ADD(GoalNearOther, 1);
           return r; }
 #endif
-        return EQ::NearestTri(v, { tx, ty, z }, g_envT.snapU, gp);
+        return GeomMemo::NearestTri(MemoGeom(F, true), true, v, { tx, ty, z }, g_envT.snapU, gp);
     }
 
     // A leg is over. Its detour sample (2.5) is taken when he ARRIVED: what he walked over the length of the route he was given (FindPath's, or the
