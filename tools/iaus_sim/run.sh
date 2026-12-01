@@ -9,6 +9,7 @@
 #        Sim batch (iaus-sim-v2.md section 32): [--classes beta1 (12 classes + the 3 tree-OFF base cells) | beta1-tree (the 12)]
 #        [--rating N] (fights per cell of the rating battery, default 3; 0 = off) [--rating-only] (the Rating (Tx) table over --seeds, nothing else)
 #        [--class-oracle N] [--gap-scenarios N] (the per-class oracle gap; a run that writes a results file runs 4 + 2 by itself, 0 = off)
+#        [--step-hz N] (the step rate, World.h TM::dt; default 30. Any other rate is versioned: +hz=N in the world tag; sim-plan-1130 addendum)
 #        SIM V3 (iaus-sim-v3.md): [--world v2|v3] (default v3, the positional world; v2 = the lab before it, draw for draw)
 #        [--v3 height|chase|lof|delivery|hands|stance|sidestep|casterhold|blockdir|areas|perks|hittail|burst=on|off[,...]] [--waiver none|self|player] [--delivery main|old]
 #        [--deliver-sec <offense>,<heal>] (a FIXED claim-to-fire; default = the measured tables of Data.h Delivery) [--deliver-unfired <k>] [--mirror on|off] [--engage-on-sight] (ch.21 entry foe modelled; ships OFF) [--block-arc <degrees>] [--scenario field] (the field failures of ClickUp 1dfcuabd44c)

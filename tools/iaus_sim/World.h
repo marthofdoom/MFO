@@ -49,8 +49,12 @@ namespace Sim {
     inline bool EnvInBlast(const Fight& F, float cx, float cy, float cz, float r, const Body& o);
 
     // ── timing (seconds). MODEL values unless a source is named; every row is in the doc's model table ──
+    inline int g_stepHz = 30;   // TM::dt = 1 / g_stepHz (--step-hz)
     struct TM {
-        static constexpr float dt = 1.0f / 30.0f;
+        // THE STEP RATE (sim-plan-1130 addendum, marth 11-30 "I would suggest 18 fps sim instead of 30"): one named setting, VERSIONED. --step-hz N
+        // sets dt = 1 / N once at startup, before any fight (sim.cpp); every number moves with it, so a rate other than 30 is in the world tag
+        // (+hz=N: a baseline of another rate is refused) and in the command (the driver's cache key). Default 30 until a measured round adopts another.
+        static inline float dt = 1.0f / 30.0f;
         static constexpr float pump = 0.133f;          // PROVEN (code): Diagnostics kPumpMs
         static constexpr float swing1H = 1.00f;        // one-handed swing, start to recovered, at weapon speed 1.0
         static constexpr float swing2H = 1.40f;        // two-handed (the engine plays it x fWeaponTwoHandedAnimationSpeedMult)

@@ -299,13 +299,15 @@ namespace {
                                            { "light", &V4::light, true }, { "drops", &V4::drops, false }, { "foedrops", &V4::foedrops, false } };
     std::string g_envLabel = "fixtures", g_seats = "today", g_sightTag;
     std::string WorldTag(const char* lead) {
-        if (!g_v3.Any() && !g_v4.Any()) return "";
+        const std::string hz = g_stepHz != 30 ? "+hz=" + std::to_string(g_stepHz) : std::string();   // the step rate, when it is not 30 (World.h TM::dt)
+        if (!g_v3.Any() && !g_v4.Any()) return hz.empty() ? "" : std::string(lead) + "world=v2" + hz;
         std::string o = std::string(lead) + (g_v4.Any() ? "world=v4" : "world=v3");
         if (g_v4.Any()) { std::string d; for (const V4Flag& f : kV4Flags) if ((g_v4.*(f.m)) != f.def) d += std::string(d.empty() ? "" : ",") + f.name + (f.def ? "=off" : "=on");
             if (!d.empty()) o += "[" + d + "]"; if (g_v4.env) { char hx[24]; std::snprintf(hx, sizeof hx, "#%08llx", static_cast<unsigned long long>(g_envPool.Hash() & 0xFFFFFFFFull)); o += "+env=" + g_envLabel + hx; } if (g_seats != "today") o += "+seats=" + g_seats; if (g_seatImmunitySeen) o += "+immunity=seen"; o += g_sightTag; if (g_road != Road::Off) { o += g_road == Road::Point ? "+road=point" : g_road == Road::Pinned ? "+road=pinned" : "+road=strict"; if (g_road == Road::Strict) { if (!g_moveCaps.kite) o += "-kite"; if (!g_moveCaps.disengage) o += "-disengage"; const Residue d; for (const ResidueRow& r : kResidue) if (g_residue.*r.f != d.*r.f) { char rb[64]; std::snprintf(rb, sizeof rb, ",%s=%g", r.name, static_cast<double>(g_residue.*r.f)); o += rb; } } } else if (g_spotMeter) o += "+spotmeter"; if (g_spotsReplace) { o += "+replace="; bool first = true; for (const MV::SpotKindRow& r : MV::kSpotKinds) if (g_spotsReplace & MV::KindBit(r.kind)) { o += std::string(first ? "" : ",") + r.name; first = false; } } if (g_moveFault != &kMoveFaults[0]) o += std::string("+fault=") + g_moveFault->name; } std::string off; for (const V3Flag& f : kV3Flags) if (!(g_v3.*(f.m))) off += std::string(off.empty() ? "" : ",") + f.name + "=off";
         if (!off.empty()) o += "(" + off + ")";
         if (g_v3.chase && g_waiver != 2) o += g_waiver == 1 ? "+waiver=self" : "+waiver=none"; if (g_v3.delivery && g_deliveryOld) o += "+delivery=old";
         if (!g_mirror) o += "+mirror=off"; if (g_spellRules == 1) o += "+spell-rules=old"; else if (g_spellRules == 2) o += "+spell-rules=all"; if (g_books == 1) o += "+books=field"; else if (g_books == 2) o += "+books=heldout"; if (g_envHold == 1) o += "+places=train"; else if (g_envHold == 2) o += "+places=heldout"; if (g_v3.chase && g_engageOnSight) o += "+engage-on-sight"; if (g_v3.delivery && g_deliverSec[0] >= 0.0f) o += "+deliver-sec"; if (g_v3.delivery && g_deliverSec[0] < 0.0f && g_deliverUnfired != 1.0f) o += "+deliver-unfired"; if (g_v3.blockdir && g_blockArc != 180.0f) o += "+block-arc"; if (g_v3.sidestep && g_sideStep == 2) o += "+side-step=away"; if (g_casterPressure) o += "+caster-pressure";
+        o += hz;
         return o;
     }
     std::string g_potTag;
@@ -868,6 +870,7 @@ static int RealMain(int argc, char** argv) {
                 if (!known) { std::fprintf(stderr, "unknown --v4 switch '%s'. Known:", nm.c_str()); for (const V4Flag& f : kV4Flags) std::fprintf(stderr, " %s", f.name); std::fprintf(stderr, "\n"); return 2; }
                 if (q == std::string::npos) break; p0 = q + 1; } }
         // S2 (movement-plan.md): the movement pass in this world. --position-road off|point|pinned, --spots-replace <kind,...>, --move-fault <name>, --spot-test
+        else if (!std::strcmp(argv[i], "--step-hz") && i + 1 < argc) { const int hz = std::atoi(argv[++i]); if (hz < 6 || hz > 120) { std::fprintf(stderr, "--step-hz: 6 to 120 steps a second\n"); return 2; } g_stepHz = hz; TM::dt = 1.0f / static_cast<float>(hz); }   // the step rate (World.h TM::dt): versioned, in the world tag
         else if (!std::strcmp(argv[i], "--position-road") && i + 1 < argc) { const std::string v = argv[++i]; if (v == "off") g_road = Road::Off; else if (v == "point") g_road = Road::Point; else if (v == "pinned") g_road = Road::Pinned; else if (v == "strict") g_road = Road::Strict; else { std::fprintf(stderr, "--position-road off|point|pinned|strict\n"); return 2; } g_spotMeter = true; }
         else if (!std::strcmp(argv[i], "--spots-replace") && i + 1 < argc) { const std::string v = argv[++i]; std::size_t p0 = 0;
             while (p0 <= v.size()) { const std::size_t q = v.find(',', p0); const std::string tok = v.substr(p0, q == std::string::npos ? std::string::npos : q - p0); bool known = false;
