@@ -453,6 +453,7 @@ namespace Sim {
         std::vector<Ctl> ctl;
         std::vector<Occluder> occ;
         // SIM V4: the environment (null = the plane of v2 / v3), this fight's door states and their stamp (every route cache keys on it)
+        bool lean = false;   // S1b cut 7: an oracle rollout (OraclePolicy::Stream). Skips what only the results report reads (PlaystyleTally): nothing a decision or Utility reads
         std::shared_ptr<const MeshEdit> meshEdit; bool engineTrue = false;   // S3: the edited truth, and whose mesh the ENGINE routes on (false = the planner's own, as in every fight without a trust scenario: engine and plan read one navmesh, the body meets the truth)
         const SimEnv* env = nullptr; std::vector<EQ::Door> doors; std::uint64_t doorStamp = 0; double sanityAt = 0;
         void OpenDoor(std::int32_t i) { const std::uint32_t id = doors[static_cast<std::size_t>(i)].id; std::uint64_t h = 0x9E3779B97F4A7C15ULL;
@@ -1961,7 +1962,7 @@ namespace Sim {
                     bool near = false; for (const Body& o : b) if (o.role == Role::Foe && Up(o) && Dist(o, s0) < 400.0f) { near = true; break; }
                     if (!Up(s0) || now - c0.runStart > 20.0) c0.runMeasured = false;
                     else if (!near) { c0.runSafeAt = now; ++t.runsSafe; t.runSafeSec += now - c0.runStart; c0.runMeasured = false; } }
-                if (Up(s0)) PlaystyleTally(c0, s0);
+                if (Up(s0) && !lean) PlaystyleTally(c0, s0);
                 if (g_v3.hands && Up(s0) && TwoHandWeapon(s0) && (s0.stream.live || (s0.act == Act::Cast && now < s0.actEnd) || now < s0.reDrawUntil)) {   // the weapon hand lost (ClickUp 1dfcuabd22x)
                     const bool bow = c0.drawn == PostureKind::Bow; const Weapon& w = bow ? s0.spec->ranged : s0.spec->melee;
                     t.handLostSec += TM::dt; if (w.Has()) t.handLostDmg += TM::dt * WeaponDamage(D->rules, *s0.spec, w, false) * w.speed * static_cast<float>(bow ? D->G("fCombatDPSBowSpeedMult", 0.2) : D->G("fCombatDPSMeleeSpeedMult", 1.0)); }
