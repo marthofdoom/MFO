@@ -1190,5 +1190,111 @@ class CellsText(unittest.TestCase):   # review of f26dac4a: "15 cells" text unde
         self.assertIn("38 under --cells all", T.__doc__)
 
 
+class S2aRejudge(unittest.TestCase):   # sim-plan-1130 S2a.3: --withhold, the cause gates, --card-bin, the attrib stage's rule, the emit drain
+    def setUp(self):
+        self.saved = dict(T.SUMMARY); self.A = T.A; self.CFG = T.CFG
+        T.SUMMARY.clear()
+        T.SUMMARY.update({"stages": {"classes": {"ranged": {"kept": ["ranged:family.0=1.33", "ranged:0.1.b=1.36"]}, "warrior": {"kept": ["warrior:6.32.b=0.15"]}}}, "open_decisions": [], "auto_decisions": [], "withheld": []})
+        T.A = types.SimpleNamespace(cause_gates=False, decisions="auto", card_wrap=None, bin="/x/sim.sh", out=tempfile.mkdtemp(), emit_runs=False, smoke=False, builtin_worth=None)
+        T.CFG = dict(T.FULL)
+
+    def tearDown(self):
+        T.SUMMARY.clear(); T.SUMMARY.update(self.saved); T.A = self.A; T.CFG = self.CFG
+
+    def test_withhold_is_filtered_everywhere_and_survives_recalib(self):
+        T.SUMMARY["withheld_manual"] = ["ranged:0.1.b=1.36"]
+        self.assertEqual(T.final_curves(), ["ranged:family.0=1.33", "warrior:6.32.b=0.15"])
+        self.assertEqual(T.final_curves(with_withheld=True), ["ranged:family.0=1.33", "warrior:6.32.b=0.15"])   # recalib's own view too
+        T.SUMMARY["withheld"] = []                                                                                # recalib resets ITS list only
+        self.assertIn("ranged:0.1.b=1.36", T.SUMMARY["withheld_manual"])
+        T.SUMMARY["stages"]["joint"] = {"verdict": "PASS", "table": T.final_curves(), "sets": T.final_sets()}
+        sh = T.ship_state()
+        self.assertEqual(sh["table"], ["ranged:family.0=1.33", "warrior:6.32.b=0.15"]); self.assertEqual(sh["withheld_manual"], ["ranged:0.1.b=1.36"])
+        T.SUMMARY["stages"]["joint"] = {"verdict": "PASS", "table": ["ranged:family.0=1.33", "ranged:0.1.b=1.36", "warrior:6.32.b=0.15"], "sets": T.final_sets()}
+        self.assertEqual(T.ship_state()["table"], [])   # a joint that graded the table WITH the withheld value ships nothing
+
+    def test_carry_over_keeps_the_manual_list(self):
+        old = {"stages": {}, "withheld": ["a"], "withheld_manual": ["b"], "config": {"bin_sha": "s", "cells": "15"}}
+        T.carry_over(old, "15", "s")
+        self.assertEqual(T.SUMMARY["withheld_manual"], ["b"]); self.assertEqual(T.SUMMARY["withheld"], ["a"])
+
+    def test_cause_gate_mapping(self):
+        inf = T.INF
+        self.assertEqual(T.cause_raw("contact%", -inf, 25.0, "contact%"), "contact%")            # off: the raw metric
+        T.A.cause_gates = True
+        self.assertEqual(T.cause_raw("contact%", -inf, 25.0, "contact%"), "contactChosen%")      # a cap reads chosen contact
+        self.assertEqual(T.cause_raw("contact%", 55.0, inf, "contact%"), "contact%")             # a floor (front line) keeps the raw number
+        self.assertEqual(T.cause_raw("powShare%", 40.0, inf, "powShare%"), "powTaken%")          # the warrior's floor reads the available share
+        self.assertEqual(T.cause_raw("powShare%", -inf, 25.0, "powShare%"), "powShare%")         # the caps keep the raw share
+        self.assertEqual(T.cause_raw("b.shoot", 45.0, inf, "b.shoot"), "b.shoot")
+
+    def test_card_gate_reads_the_cause_counters(self):
+        saved = T.play_metrics
+        try:
+            # raw contact far over 25 on the new table, chosen contact under it: off -> FAIL, on -> PASS
+            T.play_metrics = lambda cls, curves, sets=None: ({"contact%": (28.0, 0.5), "contactChosen%": (15.0, 0.5), "b.shoot": (68.0, 1.0)} if not curves else
+                                                             {"contact%": (35.0, 0.5), "contactChosen%": (16.0, 0.5), "b.shoot": (69.0, 1.0)})
+            self.assertFalse(T.card_potion_gate("ranged", [], ["x"])["ok"])
+            T.A.cause_gates = True
+            g = T.card_potion_gate("ranged", [], ["x"])
+            self.assertTrue(g["ok"], g["fails"]); self.assertIn("contactChosen%", [r.get("read") for r in g["card"]])
+        finally:
+            T.play_metrics = saved
+
+    def test_card_bin_is_the_card_runs_binary(self):
+        seen = []
+        saved_tr, saved_pool = T.text_run, T.POOL
+        try:
+            T.text_run = lambda key, cmd, world=None, check=None: seen.append(cmd[0]) or "ranged|natural|contact%=1\n"
+            T.POOL = types.SimpleNamespace(map=lambda f, xs: [f(x) for x in xs])
+            T.A.world = "v4"; T.CFG["card_seeds"] = 2
+            T.play_metrics("ranged", [])
+            self.assertEqual(set(seen), {"/x/sim.sh"})
+            T.A.card_wrap = "/x/simcard.sh"; seen.clear()
+            T.play_metrics("ranged", [])
+            self.assertEqual(set(seen), {"/x/simcard.sh"}); self.assertEqual(len(seen), 2)   # --card-seeds: one run per seed
+        finally:
+            T.text_run, T.POOL = saved_tr, saved_pool
+
+    def test_attrib_rule_withholds_the_cheapest_cure_first_and_stops_when_it_passes(self):
+        T.SUMMARY["stages"]["classes"] = {"ranged": {"kept": ["ranged:a=1", "ranged:b=1", "ranged:c=1"]}}
+        T.SUMMARY["stages"]["joint"] = {"card_potion": {}, "leave_one_out": [{"spec": "ranged:a=1", "contribution": {"g3": [0.20, 0.02]}},
+                                        {"spec": "ranged:b=1", "contribution": {"g3": [0.01, 0.02]}}, {"spec": "ranged:c=1", "contribution": {"g3": [0.05, 0.02]}}]}
+        # contact: 20 at the start, each value adds its share; a=+6, b=+4, c=+3. The band is <= 25.
+        add = {"ranged:a=1": 6.0, "ranged:b=1": 4.0, "ranged:c=1": 3.0}
+        def pm(cls, curves, sets=None):
+            return {"contact%": (20.0 + sum(add.get(k, 0.0) for k in curves), 0.1), "b.shoot": (68.0, 0.5)}
+        saved = (T.play_metrics, T.cells, T.final_sets, T.log, T.jmany)
+        try:
+            T.play_metrics, T.cells, T.final_sets, T.log = pm, (lambda: ["ranged"]), (lambda: None), (lambda m: None)
+            T.jmany = lambda reqs: self.fail("a T1 value's J comes from the stored leave_one_out")
+            T.stage_attrib()
+            a = T.SUMMARY["stages"]["attrib"]["cells"]["ranged"]
+            # full 33 (8 over). b cures 4 for 0.01 U -> first; then 29 still over: c (3 / 0.05) before a (6 / 0.20); 26 still over; then a -> 20.
+            self.assertEqual(a["withheld"], ["ranged:b=1", "ranged:c=1", "ranged:a=1"])
+            self.assertTrue(a["passes"])
+            # now a cheap cure that breaks another band is put back and skipped
+            def pm2(cls, curves, sets=None):
+                m = pm(cls, curves, sets); m["b.shoot"] = (68.0 if "ranged:b=1" in curves or not curves else 30.0, 0.5); return m
+            T.play_metrics = pm2; T.SUMMARY["withheld_manual"] = []
+            T.stage_attrib()
+            a = T.SUMMARY["stages"]["attrib"]["cells"]["ranged"]
+            self.assertEqual([x["spec"] for x in a["skipped"]], ["ranged:b=1"]); self.assertNotIn("ranged:b=1", a["withheld"])
+        finally:
+            T.play_metrics, T.cells, T.final_sets, T.log, T.jmany = saved
+
+    def test_the_emit_drain_never_waits(self):
+        import concurrent.futures as cf, threading, time
+        ex, gate = cf.ThreadPoolExecutor(max_workers=1), threading.Event()
+        ex.submit(gate.wait); ex.submit(time.sleep, 30); ex.submit(time.sleep, 30)
+        saved = T.log; lines = []
+        try:
+            T.log = lines.append
+            t0 = time.time(); T.drain_emit(ex)
+            self.assertLess(time.time() - t0, 1.0); self.assertTrue(any("dropping 2 pending" in x for x in lines), lines)
+        finally:
+            gate.set(); T.log = saved
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -476,6 +476,15 @@ def emit_run(classes, label, curves=(), sets=None):
     EMIT.submit(subprocess.run, cmd, capture_output=True, text=True)   # one at a time (the run id is a timestamp), never in the search's way
 
 
+def drain_emit(ex):
+    """S2a (diag-tune-stall-1130): the dashboard renders never hold DONE, the generator or the deploy. The pending ones are dropped (logged), a
+    render already running is left to finish on its own (its emit: key was written at submit, as before)."""
+    pend = ex._work_queue.qsize()
+    if pend:
+        log("stages done; dropping %d pending dashboard render(s)" % pend)
+    ex.shutdown(wait=False, cancel_futures=True)
+
+
 def save_summary():
     SUMMARY["sight_skipped"] = [] if ALLOW_SIGHT_KNOBS else sorted(set(SIGHT_SKIPPED))   # review F11: what the skip list kept out of this run's search
     json.dump(SUMMARY, open(os.path.join(A.out, "summary.json"), "w"), indent=1)
@@ -3344,10 +3353,7 @@ def main():
             order[i:i] = again
     SUMMARY["ship"] = ship_state()
     save_summary()
-    pend = EMIT._work_queue.qsize()
-    if pend:
-        log("stages done; dropping %d pending dashboard render(s)" % pend)
-    EMIT.shutdown(wait=False, cancel_futures=True)   # S2a (diag-tune-stall-1130): dashboard renders never hold DONE, the generator or the deploy
+    drain_emit(EMIT)
     log("DONE: %s/summary.md, %d open decision(s), %d automatic decision(s)" % (A.out, len(SUMMARY["open_decisions"]), len(SUMMARY["auto_decisions"])))
     return 0
 
