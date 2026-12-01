@@ -1603,8 +1603,8 @@ class ResultStore(unittest.TestCase):   # sim-plan-1130 S1a item 2: one SQLite s
         self.assertEqual(self.st.emit_states(out), {"tune knight x": "submitted"})
         self.assertEqual(self.st.verify_jsonl(out), (4, []))
         self.assertIsNone(self.st.import_jsonl(out, say=lambda m: None))      # once per file version
-        self.assertEqual(self.st.sources("mage", "oracle", "x"), ["0123456789abcdef"])   # counted for the reuse sources
-        self.assertEqual(self.st.sources("knight", "j", "x"), ["0123456789abcdef"])
+        self.assertEqual(self.st.sources("mage@builtin/g3", "oracle", "x"), ["0123456789abcdef"])   # counted for the reuse sources
+        self.assertEqual(self.st.sources("knight@builtin/g3", "j", "x"), ["0123456789abcdef"])
         self.assertTrue(os.path.exists(os.path.join(out, "cache.jsonl")))   # never deleted
 
     def test_the_measured_timings_are_blanked_for_comparing_only(self):
@@ -1618,10 +1618,13 @@ class ResultStore(unittest.TestCase):   # sim-plan-1130 S1a item 2: one SQLite s
 
     def test_tags(self):
         S = self.S
-        self.assertEqual(S.tag_of_key(self.key()), ("0123456789abcdef", "knight", "j"))
+        self.assertEqual(S.tag_of_key(self.key()), ("0123456789abcdef", "knight@builtin/g3", "j"))   # review-s1a F2: the world and config are in the scope
+        self.assertEqual(S.tag_of_key(json.dumps(["LoreRim", "knight", "off", [], "", "bin:0123456789abcdef"])), ("0123456789abcdef", "knight@LoreRim/off", "j"))
+        self.assertEqual(S.parse_scope("a,b@LoreRim/shipped"), ("a,b", "LoreRim", "shipped"))
+        self.assertEqual(S.tag_of_text('gap:["--seed", "1", "--classes", "mage", "--list", "<lists>/LoreRim.sim.json"]#bin:0123456789abcdef|sim:x'), ("0123456789abcdef", "mage@LoreRim/g3", "oracle"))
         self.assertIsNone(S.tag_of_key(json.dumps(["builtin", "epi:knight", "g3", [], "", "bin:0123456789abcdef"])))   # the loot world: no cell
-        self.assertEqual(S.tag_of_text('gap:["--seed", "6001", "--classes", "mage", "--fights", "1"]#bin:0123456789abcdef|env:x'), ("0123456789abcdef", "mage", "oracle"))
-        self.assertEqual(S.tag_of_text("card:thief:3:48:#bin:0123456789abcdef"), ("0123456789abcdef", "thief", "j"))
+        self.assertEqual(S.tag_of_text('gap:["--seed", "6001", "--classes", "mage", "--fights", "1"]#bin:0123456789abcdef|env:x'), ("0123456789abcdef", "mage@builtin/g3", "oracle"))
+        self.assertEqual(S.tag_of_text("card:thief:3:48:#bin:0123456789abcdef"), ("0123456789abcdef", "thief@builtin/g3", "j"))
         self.assertIsNone(S.tag_of_text("floor:knight#bin:0123456789abcdef"))     # not in REUSE_KINDS: never reused
         self.assertEqual(S.swap_bin(self.key(), "0123456789abcdef", "fedcba9876543210"), self.key(b="fedcba9876543210"))
         self.assertIsNone(S.swap_bin(self.key(), "1111111111111111", "fedcba9876543210"))
@@ -1697,6 +1700,7 @@ class VerifiedReuse(unittest.TestCase):   # sim-plan-1130 S1a item 3: equal beha
 
     def test_behaviour_id_equal_for_a_no_op_rebuild_and_not_after_a_change(self):
         a, b, c = self.fake("a", 0.0, 10 ** 9), self.fake("b", 0.0, 10 ** 9), self.fake("c", 0.25, 3)
+        self.use(a)   # the witness plays the scope's world (world_args reads A)
         self.assertNotEqual(T.sha(a), T.sha(b))                               # two different files ...
         self.assertEqual(T.behaviour_id(a, "knight", "j"), T.behaviour_id(b, "knight", "j"))   # ... one behaviour
         self.assertNotEqual(T.behaviour_id(a, "knight", "j"), T.behaviour_id(c, "knight", "j"))  # a change the witness seeds see
@@ -1718,8 +1722,8 @@ class VerifiedReuse(unittest.TestCase):   # sim-plan-1130 S1a item 3: equal beha
         n_sample = sum(1 for s in seeds if int(__import__("hashlib").sha256(("%s|%s" % (T.key_of("builtin", "knight", "g3", (), None, x), s)).encode()).hexdigest()[:8], 16) % 50 == 0)
         self.assertEqual(len(ran), max(8, n_sample))   # the 2% sample, topped up to the first 8 of the pair
         bx, by = T.sha(x), T.sha(self.y)
-        self.assertEqual(T.STORE.reuse_row(bx, by, "knight", "j")["checked"], len(ran))
-        self.assertEqual(T.STORE.reuse_row(bx, by, "knight", "j")["state"], "ok")
+        self.assertEqual(T.STORE.reuse_row(bx, by, "knight@builtin/g3", "j")["checked"], len(ran))
+        self.assertEqual(T.STORE.reuse_row(bx, by, "knight@builtin/g3", "j")["state"], "ok")
         cs = T.SUMMARY["cache_stats"]["-"]
         self.assertEqual(cs["reused"] + cs["reuse_checked"], 64)
         ran2 = []
@@ -1739,14 +1743,52 @@ class VerifiedReuse(unittest.TestCase):   # sim-plan-1130 S1a item 3: equal beha
         self.measure(self.y, seeds)
         z = self.fake("z", 0.25, 10)                                           # equal on the witness seeds 1..4, different from seed 10 on
         self.assertEqual(T.behaviour_id(z, "knight", "j"), T.behaviour_id(self.y, "knight", "j"))
+        T.STORE.put_carry("knight", T.behaviour_id(z, "knight", "j"), "ctx", {"live": [], "dead": ["k1"]})   # a carry made under this id (as from y's rows)
+        T.STORE.put_carry("mage", "other", "ctx", {"live": [], "dead": []})
         with self.assertRaises(RuntimeError) as e:
             self.measure(z, seeds)
         self.assertIn("REUSE POISONED", str(e.exception))
         self.assertTrue(any("REUSE POISONED" in m for m in self.logs))
-        self.assertEqual(T.STORE.reuse_row(T.sha(z), T.sha(self.y), "knight", "j")["state"], "poisoned")
+        self.assertEqual(T.STORE.reuse_row(T.sha(z), T.sha(self.y), "knight@builtin/g3", "j")["state"], "poisoned")
+        self.assertEqual(T.STORE.carry("knight"), [])                           # review-s1a F3: the carry its rows may have fed is gone
+        self.assertEqual(T.STORE.carry("mage")[0][0], "other")                   # another class's carry stays
         got = self.measure(z, seeds)                                           # the resume: y is closed, z measures the cell itself
         self.assertEqual(got[0][0], 50.0 + 0.5 * 10 + 0.25)
         self.assertEqual(self.measure(z, seeds), got)                           # and its own rows are what it reads
+
+    def world(self, name):
+        """A list world for the fakes: its compiled files in a temp CACHE_DIR, its potion-worth table in --out."""
+        self.saved_cache = getattr(self, "saved_cache", T.CACHE_DIR)
+        T.CACHE_DIR = self.d + "/lists/"
+        os.makedirs(T.CACHE_DIR, exist_ok=True)
+        for f in (name + ".sim.json", name + ".combatmods.json"):
+            open(T.CACHE_DIR + f, "w").write("{}")
+        open(os.path.join(self.d, "potworth-%s.txt" % name), "w").write("x 1\n")
+        self.addCleanup(lambda: setattr(T, "CACHE_DIR", self.saved_cache))
+
+    def test_reuse_is_per_world_and_config_with_its_own_witness_and_checks(self):   # review-s1a F2
+        self.world("W")
+        seeds = list(range(1, 41))
+        for w, cfg in (("builtin", "g3"), ("W", "g3"), ("builtin", "off")):
+            self.use(self.y)
+            T.jmany([T.req(w, "knight", cfg, [], seeds)])
+        p = os.path.join(self.d, "sim-x")                                       # a change that only shows on a LIST world
+        open(p, "w").write((FAKE_SIM % {"tag": "x", "bump": 0.0, "frm": 10 ** 9}).replace('cur = 1.0 if "--curve" in a else 0.0', 'cur = (1.0 if "--curve" in a else 0.0) + (0.5 if "--list" in a else 0.0)'))
+        os.chmod(p, 0o755)
+        self.use(p)
+        self.assertEqual(T.behaviour_id(p, "knight@builtin/g3", "j"), T.behaviour_id(self.y, "knight@builtin/g3", "j"))
+        self.assertNotEqual(T.behaviour_id(p, "knight@W/g3", "j"), T.behaviour_id(self.y, "knight@W/g3", "j"))   # the witness plays the list
+        self.assertIn("--list", T.witness_cmds(p, "knight@W/g3", "oracle")[2])
+        self.assertIn("off", T.witness_cmds(p, "knight@builtin/off", "j")[0])
+        bx, by = T.sha(p), T.sha(self.y)
+        got = {}
+        for w, cfg in (("builtin", "g3"), ("W", "g3"), ("builtin", "off")):
+            got[(w, cfg)] = T.jmany([T.req(w, "knight", cfg, [], seeds)])[0]      # no poison: W is never served from y
+        self.assertEqual(got[("W", "g3")][0][0], 50.0 + 0.5 + 0.5)                # measured on x itself
+        self.assertEqual(T.STORE.reuse_row(bx, by, "knight@W/g3", "j")["checked"], 0)
+        for sc in ("knight@builtin/g3", "knight@builtin/off"):                      # every (world, config) pays its own first 8 checks
+            self.assertGreaterEqual(T.STORE.reuse_row(bx, by, sc, "j")["checked"], 8)
+            self.assertEqual(T.STORE.reuse_row(bx, by, sc, "j")["state"], "ok")
 
     def test_a_source_rebuilt_in_place_is_never_measured_for_its_old_rows(self):
         self.measure(self.y, [1, 2, 3])
@@ -1756,7 +1798,7 @@ class VerifiedReuse(unittest.TestCase):   # sim-plan-1130 S1a item 3: equal beha
         x = self.fake("x", 0.0, 10 ** 9)
         self.use(x)
         T.STORE.db.execute("DELETE FROM behaviour WHERE bin=?", (by,))            # as if it had never been recorded
-        self.assertEqual(T.REUSER.sources(T.sha(x), x, "knight", "j"), [])
+        self.assertEqual(T.REUSER.sources(T.sha(x), x, "knight@builtin/g3", "j"), [])
         w = os.path.join(self.d, "sim-wrap.sh")                                   # a wrapper whose binary changed under it
         open(w, "w").write("#!/bin/sh\n# tune_driver --sim-flags wrapper: binary sha256 %s\nexec %s --x \"$@\"\n" % (by, self.y))
         self.assertFalse(T.bin_live(w, T.sha(w)))
@@ -1769,10 +1811,10 @@ class VerifiedReuse(unittest.TestCase):   # sim-plan-1130 S1a item 3: equal beha
         self.use(x)
         cmd = [x, "--seed", "6001", "--classes", "mage"]
         self.assertEqual(T.text_run("gap:" + json.dumps(cmd[1:]), cmd, "builtin"), t)   # the first ones are re-run and compared
-        self.assertEqual(T.STORE.reuse_row(T.sha(x), T.sha(self.y), "mage", "oracle")["checked"], 1)
+        self.assertEqual(T.STORE.reuse_row(T.sha(x), T.sha(self.y), "mage@builtin/g3", "oracle")["checked"], 1)
         z = self.fake("z", 0.25, 6000)
         self.use(z)
-        T.STORE.put_bid(T.sha(z), "mage", "oracle", T.STORE.bid(T.sha(self.y), "mage", "oracle"))   # a planted equal id
+        T.STORE.put_bid(T.sha(z), "mage@builtin/g3", "oracle", T.STORE.bid(T.sha(self.y), "mage@builtin/g3", "oracle"))   # a planted equal id
         cmd = [z, "--seed", "6001", "--classes", "mage"]
         with self.assertRaises(RuntimeError):
             T.text_run("gap:" + json.dumps(cmd[1:]), cmd, "builtin")
@@ -1780,7 +1822,7 @@ class VerifiedReuse(unittest.TestCase):   # sim-plan-1130 S1a item 3: equal beha
     def test_carry_over_needs_every_cell_equal(self):
         self.use(self.y)
         for c in ("knight", "thief"):
-            T.REUSER.bid(T.sha(self.y), self.y, c, "j")
+            T.REUSER.bid(T.sha(self.y), self.y, c + "@builtin/g3", "j")
         old = {"config": {"bin_sha": "aaaa", "bin": self.y, "cell_list": ["knight", "thief"]}, "stages": {"classes": {"knight": {}}}}
         x = self.fake("x", 0.0, 10 ** 9)
         self.use(x)
@@ -1792,7 +1834,7 @@ class VerifiedReuse(unittest.TestCase):   # sim-plan-1130 S1a item 3: equal beha
         T.SUMMARY["stages"] = {}
         lines = T.carry_over(old, "15", "cccc", T.same_behaviour)
         self.assertIn("NOTHING is carried over", lines[0])
-        self.assertIn("knight/j differs", lines[0])
+        self.assertIn("knight@builtin/g3/j differs", lines[0])
         self.assertEqual(T.SUMMARY["stages"], {})
 
 
@@ -1817,14 +1859,12 @@ class GapSampleRule(unittest.TestCase):   # sim-plan-1130 S1a item 4; marth 11-3
         self.assertTrue(any(w.startswith("(iii)") for w in T.gap_settled(one, one)))
         many = T.gap_merge([P(s, [1.0, 2.0, 3.0]) for s in range(6)])
         self.assertEqual(T.gap_settled(many, many), [])
-        self.assertEqual(T.gap_settled(many, many, (1.5, 0.6)), [])               # reader (i) is a report: off by default
-        T.GAP_SAMPLE["tune_reader"] = True
-        try:
-            self.assertEqual(T.gap_settled(many, many, (3.0, 1.0)), [])           # clearly non-zero
-            self.assertEqual(T.gap_settled(many, many, (0.9, 0.6)), [])           # inside +-1 U
-            self.assertTrue(T.gap_settled(many, many, (1.5, 0.9))[0].startswith("(i)"))   # neither
-        finally:
-            T.GAP_SAMPLE["tune_reader"] = False
+        self.assertTrue(T.GAP_SAMPLE["tune_reader"])                               # marth 12-01 "Keep it precise" (review-s1a F7): reader (i) ON
+        self.assertEqual(T.gap_settled(many, many, (3.0, 1.0)), [])               # clearly non-zero
+        self.assertEqual(T.gap_settled(many, many, (0.9, 0.6)), [])               # inside +-1 U
+        self.assertTrue(T.gap_settled(many, many, (1.5, 0.9))[0].startswith("(i)"))   # neither
+        T.GAP_SAMPLE["tune_reader"] = False
+        self.assertEqual(T.gap_settled(many, many, (1.5, 0.9)), [])               # the switch: decisions only
         other = T.gap_merge([P(s, [1.0, 2.0], "flee") for s in range(6)])
         self.assertTrue(T.gap_settled(many, other)[0].startswith("(ii)"))          # the top (a) families moved
 
@@ -1869,13 +1909,12 @@ class GapSampleRule(unittest.TestCase):   # sim-plan-1130 S1a item 4; marth 11-3
         res, asked = self.run_rule({("builtin", "knight"): settled, ("builtin", "mage"): noisy})
         k, m = res[("builtin", "knight")], res[("builtin", "mage")]
         self.assertEqual((len(k["seeds"]), k["settled"], k["refreshed"]), (12, True, []))
-        self.assertLessEqual(max(lk["seeds"] for lk in m["looks"]), 48)                 # the cap, always
+        self.assertEqual([lk["seeds"] for lk in m["looks"]], [12, 24, 36, 48, 60])      # grown to the cap, then ONE fresh block on top
         self.assertFalse(m["settled"])
-        self.assertEqual(len(m["refreshed"]), T.GAP_SAMPLE["refreshes"])                  # bad at the cap: a refresh, then the cap again
-        self.assertEqual(m["refreshed"][0]["why"], "still unsettled at the cap")
-        self.assertEqual(m["block"], T.GAP_SAMPLE["refresh0"])
-        self.assertEqual(m["seeds"], list(range(6501, 6549)))                            # the fresh block REPLACES the sample, at most 48 seeds
-        self.assertEqual(sorted(sd for c, sd in asked if c == ("builtin", "mage")), list(range(6001, 6049)) + list(range(6501, 6549)))
+        self.assertEqual(len(m["refreshed"]), T.GAP_SAMPLE["refreshes"])                  # unsettled at the cap: a refresh, then stop
+        self.assertEqual(m["refreshed"][0], {"block": 6501, "seeds": 12, "after": 48, "why": "still unsettled at the cap"})
+        self.assertEqual(m["seeds"], list(range(6001, 6049)) + list(range(6501, 6513)))   # marth 12-01: ADDED on top, nothing replaced (60)
+        self.assertEqual(sorted(sd for c, sd in asked if c == ("builtin", "mage")), m["seeds"])   # every seed run is in the result
         self.assertTrue(any("UNSETTLED after the cap" in ln for ln in self.logs))
 
     def test_a_few_bad_places_get_a_refresh_before_the_cap(self):
@@ -1889,10 +1928,26 @@ class GapSampleRule(unittest.TestCase):   # sim-plan-1130 S1a item 4; marth 11-3
         a = res[("LoreRim", "archer")]
         self.assertEqual(len(a["refreshed"]), 1)
         self.assertIn("high variance", a["refreshed"][0]["why"])
-        self.assertEqual(a["refreshed"][0]["seeds"], 12)                                  # refreshed at the first look, not grown
+        self.assertEqual(a["refreshed"][0]["after"], 12)                                  # refreshed at the first look, not grown
         self.assertTrue(a["settled"])
-        self.assertEqual(a["seeds"], list(range(6501, 6513)))
+        self.assertEqual(a["seeds"], list(range(6001, 6013)) + list(range(6501, 6513)))   # the first 12 are KEPT and read with the fresh 12
         self.assertEqual(len(asked), 24)
+
+    def test_a_fresh_block_never_settles_a_cell_on_its_own(self):   # marth 12-01 "Add fresh maps on top" (review-s1a F1)
+        T.GAP_SAMPLE["tune_reader"] = True
+        def first_bad(sd):   # the first block: change +1.5 under heavy noise (unsettled, high variance); the fresh block alone: +1.5 exactly (se 0: settled ALONE)
+            if sd < 6500:
+                g = [10.0 + (60.0 if (sd + j) % 2 else -60.0) for j in range(4)]
+                return g, [x - 1.5 + (40.0 if (sd + j) % 3 else -80.0) for j, x in enumerate(g)], "taunt"
+            return [3.0, 3.0, 3.0, 3.0], [1.5, 1.5, 1.5, 1.5], "taunt"
+        res, asked = self.run_rule({("builtin", "mage"): first_bad})
+        m = res[("builtin", "mage")]
+        self.assertIn("high variance", m["refreshed"][0]["why"])
+        self.assertEqual(m["refreshed"][0]["after"], 12)
+        self.assertEqual([lk["seeds"] for lk in m["looks"]], [12, 24, 36, 48])           # read pooled: not settled at 24, grown to the cap
+        self.assertFalse(m["settled"])
+        self.assertEqual(m["seeds"], list(range(6001, 6037)) + list(range(6501, 6513)))   # the cap counts every seed run (refresh included until 60)
+        self.assertEqual(len(asked), 48)
 
     def test_the_follow_stage_reads_the_same_rule(self):
         saved = (T.follow_oracle, T.final_curves, T.A)
@@ -1909,16 +1964,17 @@ class GapSampleRule(unittest.TestCase):   # sim-plan-1130 S1a item 4; marth 11-3
             st = {"cells": {}, "rows": {}, "kept": {}, "changed": []}
             T.follow_class("knight", [], st)
             cell = st["cells"]["knight"]
-            self.assertEqual((cell["seed_block"], cell["seeds"], cell["settled"]), (6501, 2, True))
-            self.assertIn("high variance", cell["refreshed"][0]["why"])            # refreshed at the first look: no sample was added
-            self.assertEqual(cell["refreshed"][0]["seeds"], 2)
+            self.assertEqual((cell["seed_list"], cell["seeds"], cell["settled"]), ([6001, 6002, 6501, 6502], 4, False))   # the fresh block ADDED, read pooled
+            self.assertIn("high variance", cell["refreshed"][0]["why"])            # refreshed at the first look
+            self.assertEqual((cell["refreshed"][0]["block"], cell["refreshed"][0]["after"]), (6501, 2))
             T.GAP_SAMPLE["bad_sd_u"] = 1e9                                          # without the variance test: grown to the cap, then refreshed
             del seen[:]
             st = {"cells": {}, "rows": {}, "kept": {}, "changed": []}
             T.follow_class("knight", [], st)
             cell = st["cells"]["knight"]
-            self.assertEqual(cell["refreshed"][0], {"block": 6001, "seeds": 4, "why": "still unsettled at the cap", "gap": cell["refreshed"][0]["gap"]})
-            self.assertLessEqual(max(len(x) for x in seen), 4)
+            self.assertEqual(cell["refreshed"][0], {"block": 6501, "seeds": 2, "after": 4, "why": "still unsettled at the cap", "gap": cell["refreshed"][0]["gap"]})
+            self.assertEqual(cell["seed_list"], [6001, 6002, 6003, 6004, 6501, 6502])   # on top of the cap: 4 + 2
+            self.assertEqual(max(len(x) for x in seen), 6)
         finally:
             T.follow_oracle, T.final_curves, T.A = saved
 
@@ -1938,7 +1994,11 @@ class OrderCarry(unittest.TestCase):   # sim-plan-1130 S1a item 5: the liveness 
         self.alive = {"k0", "k1"}   # knobs that move J
         self.probed = []
 
+        self.fed = False
+
         def jmany(reqs):
+            if self.fed and getattr(T.REUSE_SEEN, "srcs", None) is not None:
+                T.REUSE_SEEN.srcs.add("ysrc")   # as the real jmany does for a row served by alias
             out = []
             for w, c, g, curves, sets, b, seeds in reqs:
                 names = [cv.split(":")[1].split("=")[0] for cv in curves]
@@ -1963,24 +2023,35 @@ class OrderCarry(unittest.TestCase):   # sim-plan-1130 S1a item 5: the liveness 
         self.assertEqual((live2, dead2), (live, dead))
         self.assertEqual(pr2, {"k0", "k1"})                       # the 38 dead knobs are not probed again
         self.assertIn("38 dead knob(s) carried", note2)
-        live3, _, _, pr3 = self.run_(base=["melee:x=1"])            # another context (base table): the sample only
-        self.assertLess(len(pr3), 40)
-        self.assertGreater(len(pr3), 2)
+        live3, _, _, pr3 = self.run_(base=["melee:x=1"])            # another context (base table): every knob probed (CARRY sample 1.0)
+        self.assertEqual(len(pr3 - {"x"}), 40)                 # (the base curve's own name is in every request)
         self.assertEqual(sorted(live3), ["k0", "k1"])
 
-    def test_another_behaviour_samples_the_dead_and_reprobes_all_if_one_woke(self):
+    def test_another_behaviour_probes_every_carried_dead_knob(self):   # coordinator 12-01 on review-s1a F5
         self.run_()
         self.bid = "b2"
-        pick = [n for n in ("k%d" % i for i in range(2, 40)) if int(__import__("hashlib").sha256(n.encode()).hexdigest()[:8], 16) % 10 == 0]
-        self.assertTrue(pick)
+        self.alive.add("k17")                                       # the change woke one knob of its mechanic
         live, dead, note, pr = self.run_()
-        self.assertEqual(pr, {"k0", "k1"} | set(pick))              # 10% of the carried dead list
-        self.alive.add(pick[0])
-        self.bid = "b3"
+        self.assertEqual(len(pr), 40)
+        self.assertIn("k17", live)
+
+    def test_a_knob_whose_definition_changed_is_probed_again(self):   # review-s1a F4: same id, same base, another range
+        self.run_()
+        self.alive.add("k5")                                         # alive only at its new outer value
+        self.kn[5] = ("k5", "{c}:k5={v}", 1.0, [0.1, 9.0])
         live, dead, note, pr = self.run_()
-        self.assertEqual(len(pr), 40)                               # one came alive: every carried dead knob probed
-        self.assertIn(pick[0], live)
-        self.assertIn("came alive", note)
+        self.assertEqual(len(pr), 40)
+        self.assertIn("k5", live)
+
+    def test_a_carry_fed_by_another_binary_is_never_same(self):     # review-s1a F3
+        self.fed = True
+        self.run_()
+        self.assertEqual(T.STORE.carry("knight")[0][2]["fed_by"], ["ysrc"])
+        self.fed = False
+        live, dead, note, pr = self.run_()
+        self.assertEqual(len(pr), 40)                               # not trusted as "same": every knob probed, on this binary's own rows
+        live, dead, note, pr = self.run_()
+        self.assertEqual(pr, {"k0", "k1"})                           # now carried from its own measurement
 
 
 FAKE_SERVE = """#!/usr/bin/env python3

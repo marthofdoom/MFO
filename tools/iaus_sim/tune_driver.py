@@ -497,6 +497,8 @@ def jmany(reqs):
         have = STORE.rows(k, seeds)
         miss = [s for s in seeds if s not in have]
         reused, checks = (REUSER.rows(k, miss, binary or A.bin) if miss and REUSER else ({}, []))   # S1a item 3: another binary's rows of the same behaviour
+        if reused and getattr(REUSE_SEEN, "srcs", None) is not None:
+            REUSE_SEEN.srcs.update(y for y, _ in reused.values())   # review-s1a F3: the liveness carry records what fed it
         run = [s for s in miss if s not in reused] + checks                                      # ... and the ones re-run to check them
         with LOCK:   # marth 11-13 "productive sims as fuel": how much of each stage was served from the cache (earlier runs of this --out)
             cs = SUMMARY.setdefault("cache_stats", {}).setdefault(STAGE[0], {"seed_runs": 0, "from_cache": 0})
@@ -600,19 +602,22 @@ def bin_live(path, b):
         return False
 
 
-def witness_cmds(path, cell, level):
-    """The witness battery of a cell on a binary (REUSE): every command whose stdout makes its behaviour id."""
-    base = [path, "--no-json", "--threads", "1", "--print-switch", "--classes", cell, "--fights", "48", "--seeds", REUSE["witness_seeds"]]
+def witness_cmds(path, scope, level):
+    """The witness battery of a SCOPE (store.scope_of: cell@world/cfg, review-s1a F2) on a binary (REUSE): every command whose stdout makes
+    its behaviour id, played in that world (world_args) and, for the J battery, under that config (CONFIGS). A bare class = builtin/g3."""
+    cell, world, cfg = storemod.parse_scope(scope)
+    wa = world_args(world or "builtin")
+    base = [path, "--no-json", "--threads", "1", "--print-switch", "--classes", cell, "--fights", "48", "--seeds", REUSE["witness_seeds"]] + wa + CONFIGS[cfg or "g3"]
     cmds = [base, base + ["--curve", REUSE["witness_curve"].format(c=cell)]]
     if level == "oracle":
-        cmds.append([path, "--no-json", "--threads", "1", "--classes", cell] + REUSE["witness_gap"] + ORACLE_CUTS.split())
+        cmds.append([path, "--no-json", "--threads", "1", "--classes", cell] + REUSE["witness_gap"] + ORACLE_CUTS.split() + wa)
     return cmds
 
 
-def behaviour_id(path, cell, level):
+def behaviour_id(path, scope, level):
     """sha256 (16 hex) of the witness battery's stdout. A failed witness run is an error (never an id)."""
     hh = hashlib.sha256(level.encode())
-    for cmd in witness_cmds(path, cell, level):
+    for cmd in witness_cmds(path, scope, level):
         r = subprocess.run(cmd, capture_output=True, text=True)
         if r.returncode != 0:
             raise RuntimeError("the behaviour witness failed (exit %d): %s\n%s" % (r.returncode, " ".join(cmd), (r.stdout + r.stderr)[-400:]))
@@ -620,13 +625,16 @@ def behaviour_id(path, cell, level):
     return hh.hexdigest()[:16]
 
 
-def cell_members(cell):
-    """The class cells a J row's `classes` holds: one cell, a comma list, or the sim's `beta1` pool (its 15 cells). None: unknown pool."""
+def cell_members(scope):
+    """The scopes of the class cells a J row's `classes` holds (in its world and config): one cell, a comma list, or the sim's `beta1`
+    pool (its 15 cells). None: unknown pool."""
+    cell, world, cfg = storemod.parse_scope(scope)
+    one = (lambda c: storemod.scope_of(c, world, cfg)) if world else (lambda c: c)
     if cell == "beta1":
-        return list(CELLS15)
+        return [one(c) for c in CELLS15]
     if "," in cell:
-        return cell.split(",")
-    return None if cell in ("beta1-tree", "real", "legacy") else [cell]
+        return [one(c) for c in cell.split(",")]
+    return None if cell in ("beta1-tree", "real", "legacy") else [scope]
 
 
 class Reuser:
@@ -758,6 +766,15 @@ class Reuser:
         cur, y, cell, level = pair
         r = self.st.reuse_row(*pair)
         self.st.put_reuse(cur, y, cell, level, r["checked"], "poisoned", why)
+        dropped = 0   # review-s1a F3: the order carry of the classes of this cell under either binary's id may have been read from the source's rows
+        for m in cell_members(cell) or []:
+            cls = storemod.parse_scope(m)[0]
+            for b in (cur, y):
+                bid = self.st.bid(b, liveness_scope(cls), "j")
+                if bid:
+                    dropped += self.st.del_carry(cls, bid)
+        if dropped:
+            why += " (%d carried liveness screen(s) of the class deleted)" % dropped
         with self.lock:
             self.src = {k: [b for b in v if not (k[0] == cur and k[1] == cell and k[2] == level and b == y)] for k, v in self.src.items()}
         msg = ("REUSE POISONED: %s (%s) on bin:%s read results of bin:%s that its own run does NOT reproduce: %s. That source is closed for this cell "
@@ -1680,24 +1697,36 @@ def search_class(cls, knobs):
 # written to the store by (class, behaviour id, context). A later round reads it as ORDER only: every gate still measures on its own binary.
 #   same behaviour id AND same context (the base table, the probe seeds, the world's identity less the binary): a knob dead there is not
 #     probed again (the same inputs on the same behaviour give the same J); the live ones are probed as always (their order is measured).
-#   otherwise (another behaviour id, another base): CARRY["sample"] of the carried dead list (at least 1, chosen by name) is probed with the
-#     live ones; if ANY of them is live, every carried dead knob is probed. A knob the carry has never seen is always probed.
-CARRY = {"sample": 0.10}
+#   otherwise (another behaviour id, another base, another knob definition, or a carry whose probes read ANY row served from another
+#     binary (fed_by, review-s1a F3: such a carry is never trusted as "same")): CARRY["sample"] of the carried dead list (at least 1, chosen
+#     by name) is probed with the live ones; if ANY of them is live, every carried dead knob is probed. A knob the carry has never seen is
+#     always probed. A POISONED reuse pair deletes the carry of its classes under both binaries' ids (Reuser.poison).
+CARRY = {"sample": 1.0}   # 1.0 = EVERY carried dead knob is probed when the behaviour id or the context differs (coordinator 12-01 on review-s1a
+                          # F5: a combat change wakes the few knobs of its mechanic, and a 10% sample missed each with p ~ 0.9). Lower it only with
+                          # a measured miss rate.
+REUSE_SEEN = threading.local()   # .srcs: a set jmany adds the source binaries of every row it served by alias to (None = not watched)
 
 
-def liveness_ctx(cls, base, probe):
-    """What a liveness screen depends on besides the binary: the base table, the probe seeds, the min_probe bar, the built-in world's identity."""
+def liveness_scope(cls):
+    """The reuse scope whose behaviour id keys a class's liveness screen: the probes play the built-in world, config g3."""
+    return storemod.scope_of(cls, "builtin", "g3")
+
+
+def liveness_ctx(cls, base, probe, kn=()):
+    """What a liveness screen depends on besides the binary: the base table, the probe seeds, the min_probe bar, the built-in world's identity,
+    and every knob's definition as probed (review-s1a F4: name, template, first and last value; --list-uses feeds them and is in no witness)."""
     wid = ident("builtin").split("|", 1)
-    return hashlib.sha256(json.dumps([cls, sorted(base), list(probe), CFG["min_probe"], wid[1] if len(wid) > 1 else ""]).encode()).hexdigest()[:16]
+    defs = sorted([k[0], k[1], k[3][0], k[3][-1]] for k in kn)
+    return hashlib.sha256(json.dumps([cls, sorted(base), list(probe), CFG["min_probe"], wid[1] if len(wid) > 1 else "", defs]).encode()).hexdigest()[:16]
 
 
 def liveness(cls, kn, base, probe):
     """-> (live [(sensitivity, name, tmpl, shared, vals)] most sensitive first, dead [...], a note for the log)."""
-    bid = REUSER.bid(sha(A.bin), A.bin, cls, "j") if REUSER else None
-    ctx = liveness_ctx(cls, base, probe)
+    bid = REUSER.bid(sha(A.bin), A.bin, liveness_scope(cls), "j") if REUSER else None
+    ctx = liveness_ctx(cls, base, probe, kn)
     names = {k[0] for k in kn}
     rec = STORE.carry(cls) if bid else []
-    same = next((r for r in rec if r[0] == bid and r[1] == ctx), None)
+    same = next((r for r in rec if r[0] == bid and r[1] == ctx and not r[2].get("fed_by")), None)
     prev = same or (rec[0] if rec else None)
     carried_dead = sorted(set(prev[2]["dead"]) & names) if prev else []
     if same:
@@ -1724,12 +1753,17 @@ def liveness(cls, kn, base, probe):
             out.append((best, name, tmpl, shared, vals))
         return out
 
-    got = probe_knobs([k for k in kn if k[0] not in skip])
-    woke = [n for b, n, *_ in got if n in set(carried_dead) - skip and b > CFG["min_probe"]]
-    if woke and not same:
-        got += probe_knobs([k for k in kn if k[0] in skip])
-        note += "; %s came alive: every carried dead knob probed again" % ",".join(woke)
-        skip = set()
+    REUSE_SEEN.srcs = set()
+    try:
+        got = probe_knobs([k for k in kn if k[0] not in skip])
+        woke = [n for b, n, *_ in got if n in set(carried_dead) - skip and b > CFG["min_probe"]]
+        if woke and not same:
+            got += probe_knobs([k for k in kn if k[0] in skip])
+            note += "; %s came alive: every carried dead knob probed again" % ",".join(woke)
+            skip = set()
+        fed = sorted(REUSE_SEEN.srcs)
+    finally:
+        REUSE_SEEN.srcs = None
     by = {g[1]: g for g in got}
     live, dead = [], []
     for name, tmpl, shared, vals in kn:
@@ -1737,7 +1771,7 @@ def liveness(cls, kn, base, probe):
         (live if g[0] > CFG["min_probe"] else dead).append(g)
     live.sort(key=lambda x: -x[0])
     if bid:
-        STORE.put_carry(cls, bid, ctx, {"live": [[n, round(x, 6)] for x, n, *_ in live], "dead": [n for _, n, *_ in dead], "probed": len(by), "skipped": sorted(skip)})
+        STORE.put_carry(cls, bid, ctx, {"live": [[n, round(x, 6)] for x, n, *_ in live], "dead": [n for _, n, *_ in dead], "probed": len(by), "skipped": sorted(skip), "fed_by": fed})
     return live, dead, note
 
 
@@ -2250,17 +2284,20 @@ def class_gap(gap, rows):
 # 49 of the gap stage's 62 hours spent growing cells to the cap). Now a cell's SAMPLE of fights grows only while a DECISION read from it is
 # unsettled; the oracle inside each fight is untouched (unlimited tries, class-bound). One table, every number named:
 GAP_SAMPLE = {
-    "tune_reader": False,     # reader (i), the paired tuning change (final - shipped), is a REPORT (summary tuning_change): no gate or search reads
-                              # it, and measured on 1125's own gap runs it settles 12 to 22 of 60 cells at 12 seeds (se 0.3 to 5.3 U), so as a
-                              # growth reader it grows the stage to 114% (|d| <= 1 U) or 134% (|d| + 2 se <= 1 U) of today's seeds; without it
-                              # (decisions only: (ii), (iii)) 64% or less. True = the plan's literal rule (sim-plan-1130 S1a 4 (i))
+    "tune_reader": True,      # reader (i), the paired tuning change (final - shipped): marth 12-01 "Keep it precise" (review-s1a F7): ON, so the gap
+                              # table's change column (summary tuning_change) is as precise as main's. It is a REPORT (no gate or search reads it),
+                              # and measured on 1125's own gap runs it grows the stage to 114% (|d| <= 1 U) or 134% (|d| + 2 se <= 1 U) of main's
+                              # seeds; False = decisions only ((ii), (iii)): 64% or less
     "tune_z": 2.0,            # reader (i) settled: clearly non-zero, |d| > 2 se ...
     "tune_zero_u": 1.0,       # ... or |d| <= 1 U
     "min_fights": 2,          # reader (iii): fewer fights than this have no se
     "bad_sd_u": 31.0,         # PLACEHOLDER: LOOKING BAD = high variance: the per-fight sd of the cell's gap over 31 U (about the 90th percentile of
                               # 1125's 60 cells at 12 seeds: p50 24, p90 31, max 40); or a reader is still unsettled AT THE CAP. (A top-10%-of-fights
                               # share of the variance was tried first: the gap is heavy-tailed everywhere and it flagged 56 of the 60 cells.)
-    "refreshes": 1,           # PLACEHOLDER: map seed refreshes per cell (a fresh seed block replaces the sample; it never adds to it)
+    "refreshes": 1,           # PLACEHOLDER: map seed refreshes per cell. marth 12-01 "Add fresh maps on top" (review-s1a F1): a refresh ADDS a fresh
+                              # block of first-look size to the seeds already run (a cell at the 48-seed cap ends with up to 48 + 12 = 60); the
+                              # sample is never replaced, every reader reads ALL the seeds run, and the look after a refresh is compared with the
+                              # look before it (all seeds), so the fresh block can never settle a cell on its own
     "refresh0": 6501,         # the fresh blocks: 6501.., 6601.., ... (6001.. is the first block; 7001.. the follow stage's fresh fights)
     "refresh_step": 100,
 }
@@ -2305,15 +2342,26 @@ def first_half(parts):
     return gap_merge(parts[:max(1, len(parts) // 2)])
 
 
+def refresh_block(i):
+    """The first seed of the i-th map seed refresh block (GAP_SAMPLE refresh0 + i x refresh_step)."""
+    return GAP_SAMPLE["refresh0"] + GAP_SAMPLE["refresh_step"] * i
+
+
+def sample_seeds(n, refreshed, step, first=GAP_SEEDS0):
+    """ALL the seeds of a gap sample (marth 12-01 "Add fresh maps on top"): the first block grown to n, then every refresh block added on
+    top (`step` seeds each). The one reader of a sample's seeds: gap_sample, follow_class, gap_search's re-measure."""
+    return list(range(first, first + n)) + [sd for r in refreshed for sd in range(r["block"], r["block"] + r.get("seeds", step))]
+
+
 def gap_sample(cells_, measure, tune_of, families_of=None):
     """THE SAMPLE LOOP of the gap rule, for every (world, class) cell at once. measure(tasks) -> {(cell, seed): {"final": run, "shipped": run}}
     for tasks [(cell, seed)]; tune_of(cell, seeds, data) -> (d, se) or None; families_of(cls, cells, seeds, data): class-pooled (now, prev)
     for reader (ii) (None: per cell). Returns ({cell: {"seeds": [..], "block": start, "looks": [...], "refreshed": [...], "settled": bool}}, data)."""
     g, step, cap = GAP_SAMPLE, CFG["gap_seeds"], CFG["gap_max_seeds"]
-    st = {c: {"block": GAP_SEEDS0, "n": step, "looks": [], "refreshed": [], "prev": None, "done": False} for c in cells_}
+    st = {c: {"n": step, "looks": [], "refreshed": [], "prev": None, "done": False} for c in cells_}
     data = {}
     while True:
-        tasks = [(c, s) for c, v in st.items() if not v["done"] for s in range(v["block"], v["block"] + v["n"]) if (c, s) not in data]
+        tasks = [(c, s) for c, v in st.items() if not v["done"] for s in sample_seeds(v["n"], v["refreshed"], step) if (c, s) not in data]
         if tasks:
             data.update(measure(tasks))
         live = [c for c, v in st.items() if not v["done"]]
@@ -2323,7 +2371,7 @@ def gap_sample(cells_, measure, tune_of, families_of=None):
         grow, fresh = [], []
         for c in live:
             v = st[c]
-            seeds = list(range(v["block"], v["block"] + v["n"]))
+            seeds = sample_seeds(v["n"], v["refreshed"], step)
             parts = [data[(c, s)]["final"] for s in seeds]
             now = gap_merge(parts)
             prev = v["prev"] if v["prev"] is not None else first_half(parts)
@@ -2333,30 +2381,30 @@ def gap_sample(cells_, measure, tune_of, families_of=None):
                 now_f, prev_f = now, prev
             why = gap_settled(now, None, tune_of(c, seeds, data))
             why += [w for w in gap_settled(now_f, prev_f) if w.startswith("(ii)")]
-            bad = gap_looks_bad(now, why, v["n"] >= cap)
-            v["looks"].append({"block": v["block"], "seeds": v["n"], "unsettled": why, "looks_bad": bad})
+            bad = gap_looks_bad(now, why, len(seeds) >= cap)
+            v["looks"].append({"block": GAP_SEEDS0, "seeds": len(seeds), "unsettled": why, "looks_bad": bad})
             v["prev"] = now
             if not why:
                 v["done"], v["settled"] = True, True
             elif bad and len(v["refreshed"]) < g["refreshes"]:
                 fresh.append((c, bad))
-            elif v["n"] < cap:
+            elif len(seeds) < cap:
                 grow.append((c, why))
             else:
                 v["done"], v["settled"] = True, False
-        for c, bad in fresh:   # a fresh seed block REPLACES the sample (fresh places and fights), at the first look's size
+        for c, bad in fresh:   # a fresh seed block is ADDED on top of the seeds run (fresh places and fights), at the first look's size
             v = st[c]
-            v["refreshed"].append({"block": v["block"], "seeds": v["n"], "why": bad})
-            v["block"], v["n"], v["prev"] = g["refresh0"] + g["refresh_step"] * (len(v["refreshed"]) - 1), step, None
+            v["refreshed"].append({"block": refresh_block(len(v["refreshed"])), "seeds": step, "after": len(sample_seeds(v["n"], v["refreshed"], step)), "why": bad})
         for c, _ in grow:
-            st[c]["n"] = min(cap, st[c]["n"] + step)
+            v = st[c]
+            v["n"] += min(step, cap - len(sample_seeds(v["n"], v["refreshed"], step)))
         if grow:
-            log("gap: %d cell(s) get more seeds (a reader is unsettled): %s" % (len(grow), "; ".join("%s->%d (%s)" % ("/".join(c), st[c]["n"], " | ".join(w[:60] for w in why)) for c, why in grow)))
+            log("gap: %d cell(s) get more seeds (a reader is unsettled): %s" % (len(grow), "; ".join("%s->%d (%s)" % ("/".join(c), len(sample_seeds(st[c]["n"], st[c]["refreshed"], step)), " | ".join(w[:60] for w in why)) for c, why in grow)))
         if fresh:
-            log("gap: %d cell(s) LOOK BAD: a map seed refresh (seeds %s): %s" % (len(fresh), ", ".join("%d.." % st[c]["block"] for c, _ in fresh), "; ".join("%s (%s)" % ("/".join(c), b) for c, b in fresh)))
+            log("gap: %d cell(s) LOOK BAD: a map seed refresh ADDED on top (seeds %s): %s" % (len(fresh), ", ".join("%d.." % st[c]["refreshed"][-1]["block"] for c, _ in fresh), "; ".join("%s (%s)" % ("/".join(c), b) for c, b in fresh)))
     out = {}
     for c, v in st.items():
-        out[c] = {"seeds": list(range(v["block"], v["block"] + v["n"])), "block": v["block"], "looks": v["looks"], "refreshed": v["refreshed"], "settled": v.get("settled", False)}
+        out[c] = {"seeds": sample_seeds(v["n"], v["refreshed"], step), "block": GAP_SEEDS0, "looks": v["looks"], "refreshed": v["refreshed"], "settled": v.get("settled", False)}
         if not v.get("settled"):
             log("gap %s: UNSETTLED after the cap%s: %s" % ("/".join(c), " and %d map seed refresh(es)" % len(v["refreshed"]) if v["refreshed"] else "", " | ".join(v["looks"][-1]["unsettled"])))
     return out, data
@@ -2369,8 +2417,9 @@ def stage_gap():
     RULE of this stage (written before any of its results was read):
       size     12 seeds x (4 natural + 1 of each of his own named scenarios); a cell gets 12 more seeds, up to 48, only while a READER of it
                is unsettled (GAP_SAMPLE, S1a item 4): (ii) his top (a) families (what the (a) search reads), (iii) under 2 fights, and
-               (i) the paired tuning change only with GAP_SAMPLE tune_reader (a report: off). A cell
-               that LOOKS BAD (gap_looks_bad) gets a map seed refresh instead (a fresh block replaces the sample), at most GAP_SAMPLE refreshes.
+               (i) the paired tuning change (GAP_SAMPLE tune_reader, on: marth 12-01 "Keep it precise"). A cell
+               that LOOKS BAD (gap_looks_bad, or still unsettled at the cap) gets a map seed refresh: a fresh 12-seed block ADDED on top of
+               the seeds run (marth 12-01; up to 60), read with them, at most GAP_SAMPLE refreshes.
                The shipped table is measured on the same seeds, so the tuning's effect is a PAIRED difference.
       classes  every divergence cluster of the subject (Oracle.h SitRec) is classified by `classify` (a / b / c / d) with its cost
                (the oracle's dU summed per fight: an ordering, not an additive share of the gap).
@@ -2407,8 +2456,9 @@ def stage_gap():
         out = {}
         for c in {cc for _, cc in live}:
             mine = [cell for cell in sts if cell[1] == c]
-            now = gap_merge([dat[(cell, sd)]["final"] for cell in mine for sd in range(sts[cell]["block"], sts[cell]["block"] + sts[cell]["n"])])
-            prev = gap_merge([sts[cell]["prev"] if sts[cell]["prev"] is not None else first_half([dat[(cell, sd)]["final"] for sd in range(sts[cell]["block"], sts[cell]["block"] + sts[cell]["n"])]) for cell in mine])
+            sd_of = lambda cell: sample_seeds(sts[cell]["n"], sts[cell]["refreshed"], CFG["gap_seeds"])
+            now = gap_merge([dat[(cell, sd)]["final"] for cell in mine for sd in sd_of(cell)])
+            prev = gap_merge([sts[cell]["prev"] if sts[cell]["prev"] is not None else first_half([dat[(cell, sd)]["final"] for sd in sd_of(cell)]) for cell in mine])
             for cell in mine:
                 out[cell] = (now, prev)
         return out
@@ -2431,7 +2481,7 @@ def stage_gap():
             nat = mse([uo - ui for _, _, k, ui, uo in fin["fights"] if k == "nat"])
             cell = {"gap": round(g, 3), "se": round(se, 3), "fights": len(df), "seeds": n, "nat_gap": round(nat[0], 3), "shipped_gap": round(g0, 3), "shipped_se": round(se0, 3),
                     "tuning_change": [round(ch, 3), round(chse, 3)], "iaus_u": round(mse([ui for *_, ui, _ in fin["fights"]])[0], 2), "oracle_u": round(mse([uo for *_, uo in fin["fights"]])[0], 2),
-                    "decisions": fin["dec"], "seed_block": sample[(w, c)]["block"], "settled": sample[(w, c)]["settled"],
+                    "decisions": fin["dec"], "seed_block": sample[(w, c)]["block"], "seed_list": sd, "settled": sample[(w, c)]["settled"],
                     "looks": [[lk["seeds"], lk["block"], lk["unsettled"], lk["looks_bad"]] for lk in sample[(w, c)]["looks"]], "refreshed": sample[(w, c)]["refreshed"]}
             if w == "builtin" and allf:
                 af = gap_merge([r for r, cc in zip(allf, [c2 for c2 in order for _ in range(CFG["gap_seeds"])]) if cc == c])
@@ -2594,8 +2644,8 @@ def stage_follow():
                on EVERY world of the run, the worlds weighted equally. The oracle's arm is paid ONCE per class, table and seed.
       size     follow_seeds seeds, grown by as many while a READER of the sample is unsettled, up to gap_max_seeds (GAP_SAMPLE, S1a
                item 4: (i) whether the gap is clearly above or under the search bar, (ii) his top (a) families, (iii) under 2 fights;
-               a sequential test on the measurement, never on the oracle). LOOKING BAD (gap_looks_bad) = a map seed refresh, not more
-               samples. A class whose gap is not above max(follow_min_gap, 2 se) is not searched.
+               a sequential test on the measurement, never on the oracle). LOOKING BAD (gap_looks_bad, or unsettled at the cap) = a map
+               seed refresh: a fresh block ADDED on top of the seeds run (marth 12-01; up to gap_max_seeds + follow_seeds). A class whose gap is not above max(follow_min_gap, 2 se) is not searched.
       order    the T1 rows first (their values are every later class's companions), then the cells of the run.
       search   candidates = every value of his classes-stage sweeps that beat noise on train, and his live knobs of the families his (a)
                divergence clusters name, at the values the classes stage tries. Each costs the IAUS arm only (the same fights, the same
@@ -2626,9 +2676,10 @@ def stage_follow():
 def follow_class(cls, knobs, st):
     base = base0 = final_curves()
     gs, step, cap = GAP_SAMPLE, CFG["follow_seeds"], CFG["gap_max_seeds"]
-    block, n, prev, looks, refreshed, settled = GAP_SEEDS0, step, None, [], [], False
-    while True:   # THE GAP SAMPLE RULE (S1a item 4): grow while a decision read from the sample is unsettled; LOOKING BAD -> a map seed refresh
-        seeds = list(range(block, block + n))
+    n0, prev, looks, refreshed, settled = step, None, [], [], False
+    while True:   # THE GAP SAMPLE RULE (S1a item 4): grow while a decision read from the sample is unsettled; LOOKING BAD -> a map seed refresh ADDED on top (marth 12-01)
+        seeds = sample_seeds(n0, refreshed, step)
+        n = len(seeds)
         orc = follow_oracle(cls, base, seeds)
         _, g, se = world_delta(u_of(orc, 3), u_of(orc, 4))
         now = gap_merge(list(orc.values()))
@@ -2639,22 +2690,21 @@ def follow_class(cls, knobs, st):
         if not (g - gs["tune_z"] * se > bar or g + gs["tune_z"] * se < bar):   # reader (i) here: is the class searched (gap clearly above the bar) or not
             why.append("(i) gap %+.2f (se %.2f) not clearly above or under the search bar %g" % (g, se, bar))
         bad = gap_looks_bad(now, why, n >= cap)
-        looks.append([n, block, why, bad])
-        prev = now
+        looks.append([n, GAP_SEEDS0, why, bad])
+        prev = now   # the next look (after a growth OR a refresh) is compared with this one: all seeds, never the fresh block alone
         if not why:
             settled = True
             break
         if bad and len(refreshed) < gs["refreshes"]:
-            refreshed.append({"block": block, "seeds": n, "why": bad, "gap": [round(g, 3), round(se, 3)]})
-            block, n, prev = gs["refresh0"] + gs["refresh_step"] * (len(refreshed) - 1), step, None
-            log("follow %s LOOKS BAD (%s): a map seed refresh, seeds %d.." % (cls, bad, block))
+            refreshed.append({"block": refresh_block(len(refreshed)), "seeds": step, "after": n, "why": bad, "gap": [round(g, 3), round(se, 3)]})
+            log("follow %s LOOKS BAD (%s): a map seed refresh ADDED on top, seeds %d.. (%d seeds then)" % (cls, bad, refreshed[-1]["block"], n + step))
             continue
         if n >= cap:
             log("follow %s: UNSETTLED after the cap: %s" % (cls, " | ".join(why)))
             break
-        n = min(cap, n + step)
+        n0 += min(step, cap - n)
     fams, share = a_families(now)
-    cell = {"gap": round(g, 3), "se": round(se, 3), "seeds": n, "seed_block": block, "settled": settled, "looks": looks, "refreshed": refreshed,
+    cell = {"gap": round(g, 3), "se": round(se, 3), "seeds": n, "seed_block": GAP_SEEDS0, "seed_list": seeds, "settled": settled, "looks": looks, "refreshed": refreshed,
             "a_share": round(share, 3), "closable_estimate": round(g * share, 3), "families": fams,
             "worlds": {w: [round(x, 3) for x in mse([f[4] - f[3] for f in m["fights"]])] for w, m in orc.items()}}
     st["cells"][cls], st["rows"][cls] = cell, []
@@ -2988,7 +3038,7 @@ def gap_search(st, order):
             for w in A.worlds:
                 cl = st["cells"]["%s/%s" % (c, w)]
                 n, b0 = cl["seeds"], cl.get("seed_block", GAP_SEEDS0)
-                fin = gap_merge(gap_runs([(w, c, final, s, True) for s in range(b0, b0 + n)]))
+                fin = gap_merge(gap_runs([(w, c, final, s, True) for s in cl.get("seed_list") or range(b0, b0 + n)]))   # every seed of the sample (with its refresh blocks)
                 g, se = mse([uo - ui for *_, ui, uo in fin["fights"]])
                 st["cells"]["%s/%s" % (c, w)]["after_search"] = [round(g, 3), round(se, 3)]
                 log("gap %s on %s after the (a) search: %+.2f (se %.2f)" % (c, w, g, se))
@@ -3851,11 +3901,17 @@ def same_behaviour(old):
     ob, nb = sha(ow), sha(A.bin)
     levels = ["j"] + (["oracle"] if set(old.get("stages", {})) & {"gap", "follow", "spells"} else [])
     differ = []
+    worlds = old.get("config", {}).get("worlds") or ["builtin"]
     for c in old.get("config", {}).get("cell_list") or list(CELLS):
-        for lv in levels:
-            was, now = STORE.bid(ob, c, lv), REUSER.bid(nb, A.bin, c, lv)
-            if was is None or was != now:
-                differ.append("%s/%s %s" % (c, lv, "not recorded for the old binary" if was is None else "differs"))
+        for lv in levels:   # review-s1a F2: per SCOPE: every world of the old run (config g3), and every other scope the old binary measured the cell in
+            for sc in sorted({storemod.scope_of(c, w) for w in worlds} | set(STORE.scopes_of(ob, c, lv))):
+                was = STORE.bid(ob, sc, lv)
+                try:
+                    now = REUSER.bid(nb, A.bin, sc, lv) if was else None
+                except SystemExit as e:   # a world this run cannot play (its list files are gone): not proven equal
+                    now, was = None, was and "unplayable: %s" % e
+                if was is None or was != now:
+                    differ.append("%s/%s %s" % (sc, lv, "not recorded for the old binary" if was is None else "differs"))
     return (not differ), ("; ".join(differ[:6]) + (" ..." if len(differ) > 6 else "")) if differ else "behaviour ids equal on every cell (%s)" % "+".join(levels)
 
 

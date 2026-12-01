@@ -13,7 +13,7 @@ KEYS     a J row's key is tune_driver.key_of's, byte for byte; a text key is the
 TABLES   keys(id, h = sha256 of the key text, k = the key text zlib)   rows(key_id, seed, v = the result tuple as JSON)
          texts(h = sha256 of the key text, kind, bytes, k zlib, t = the output zlib)   emits(out, label, state)   meta(k, v)
          bins(bin, path)        a simulator (or --sim-flags wrapper) by the sha16 the keys carry, and where it was run from
-         bincells(bin, cell, level, n)   how many results of a cell a binary has (who can be a reuse source)
+         bincells(bin, cell, level, n)   how many results of a SCOPE (cell@world/cfg, scope_of) a binary has (who can be a reuse source)
          behaviour(bin, cell, level, bid)   the behaviour id of a cell on a binary (tune_driver.behaviour_id)
          reuse(cur, src, cell, level, checked, state, why)   the verified-reuse ledger: rows re-run and compared, or POISONED
          carry(cls, bid, ctx, data, at)   the classes stage's liveness screen, carried as ORDER only (S1a item 5)
@@ -97,44 +97,76 @@ def bin_of_ident(ident):
     return m.group(1) if m else None
 
 
+# THE REUSE SCOPE (review-s1a F2). A behaviour id, a reuse pair's check count and a poison are per SCOPE, not per class: the class cell,
+# the WORLD it is played in and the J CONFIG (CONFIGS in tune_driver), written "<cell>@<world>/<cfg>". A change that only shows on a list
+# world (its spells, combat mods, potion worth) or only under the "off" / "shipped" config then gets its own witness (run with that world's
+# and config's arguments) and its own first min_checked checks. Text runs play the default config ("g3"); card and metrics1 runs play
+# the built-in world. One writer (scope_of), one reader (parse_scope).
+SCOPE_VERSION = "2"   # meta 'tagver': the bincells counts of a store tagged before scopes are counted again on open
+
+
+def scope_of(cell, world, cfg="g3"):
+    return "%s@%s/%s" % (cell, world, cfg)
+
+
+def parse_scope(scope):
+    """-> (cell, world, cfg); a bare class name (a store tagged before scopes) reads as (cell, None, None)."""
+    cell, at, rest = scope.rpartition("@")
+    if not at:
+        return scope, None, None
+    world, _, cfg = rest.partition("/")
+    return cell, world, cfg or "g3"
+
+
 def tag_of_key(key):
-    """(bin, cell, level) of a J row key (tune_driver.key_of: a JSON list [world, classes, cfg, curves, sets, ident, ...]), or None when
+    """(bin, scope, level) of a J row key (tune_driver.key_of: a JSON list [world, classes, cfg, curves, sets, ident, ...]), or None when
     the row is of no reusable kind."""
     try:
         k = json.loads(key)
     except ValueError:
         return None
-    if not isinstance(k, list) or len(k) < 6 or not isinstance(k[1], str) or not isinstance(k[5], str):
+    if not isinstance(k, list) or len(k) < 6 or not all(isinstance(k[i], str) for i in (0, 1, 2, 5)):
         return None
     b = bin_of_ident(k[5])
     if b is None or k[1].startswith(NOT_A_CELL):
         return None
-    return b, k[1], REUSE_KINDS["j"]
+    return b, scope_of(k[1], k[0], k[2]), REUSE_KINDS["j"]
+
+
+def world_of_args(args):
+    """The world a text run's arguments play: the list named by --list (<lists>/<world>.sim.json), else the built-in world."""
+    if "--list" in args and args.index("--list") + 1 < len(args):
+        name = os.path.basename(args[args.index("--list") + 1])
+        return name[:-len(".sim.json")] if name.endswith(".sim.json") else name
+    return "builtin"
 
 
 def cell_of_text(kind, body):
-    """The class cell a text run of `kind` plays: gap / gapi keys are the JSON of the command (its --classes), card and metrics1 keys
-    are '<cls>:...'. None = not a reusable kind."""
+    """(class cell, world) of a text run of `kind`: gap / gapi keys are the JSON of the command (its --classes and --list), card and
+    metrics1 keys are '<cls>:...' (always the built-in world). None = not a reusable kind."""
     if kind in ("gap", "gapi"):
         try:
             args = json.loads(body)
         except ValueError:
             return None
-        return args[args.index("--classes") + 1] if "--classes" in args and args.index("--classes") + 1 < len(args) else None
+        if not isinstance(args, list) or "--classes" not in args or args.index("--classes") + 1 >= len(args):
+            return None
+        return args[args.index("--classes") + 1], world_of_args(args)
     if kind in ("card", "metrics1"):
-        return body.split(":", 1)[0] or None
+        c = body.split(":", 1)[0]
+        return (c, "builtin") if c else None
     return None
 
 
 def tag_of_text(key):
-    """(bin, cell, level) of a text key '<kind>:<body>#<ident>', or None."""
+    """(bin, scope, level) of a text key '<kind>:<body>#<ident>', or None."""
     kind, _, rest = key.partition(":")
     if kind not in REUSE_KINDS or "#" not in rest:
         return None
     body, _, ident = rest.rpartition("#")
     b = bin_of_ident(ident)
-    cell = cell_of_text(kind, body)
-    return (b, cell, REUSE_KINDS[kind]) if b and cell else None
+    cw = cell_of_text(kind, body)
+    return (b, scope_of(cw[0], cw[1]), REUSE_KINDS[kind]) if b and cw else None
 
 
 def swap_bin(key, cur, src):
@@ -185,6 +217,10 @@ class Store:
                 c.execute("INSERT INTO meta VALUES('schema', ?)", (str(SCHEMA),))
             elif int(v[0]) != SCHEMA:
                 raise SystemExit("store %s has schema %s, this store.py reads %d" % (path, v[0], SCHEMA))
+        if self.meta("tagver") != SCOPE_VERSION:   # review-s1a F2: the source counts are per scope now (the old rows of behaviour / reuse
+            if self.db.execute("SELECT 1 FROM keys LIMIT 1").fetchone() or self.db.execute("SELECT 1 FROM texts LIMIT 1").fetchone():
+                self._recount()                    # / carry name bare classes: never read again, harmless)
+            self.meta("tagver", SCOPE_VERSION)
 
     # ── keys ──
     def _kid(self, key, create):
@@ -334,6 +370,17 @@ class Store:
         with self.lock:
             q = "SELECT bid, ctx, data, at FROM carry WHERE cls=?" + (" AND bid=?" if bid else "") + " ORDER BY at DESC"
             return [(b, c, json.loads(d), a) for b, c, d, a in self.db.execute(q, (cls, bid) if bid else (cls,))]
+
+    def del_carry(self, cls, bid):
+        """Every carried liveness screen of a class under a behaviour id (review-s1a F3: a poisoned pair's)."""
+        with self.lock:
+            return self.db.execute("DELETE FROM carry WHERE cls=? AND bid=?", (cls, bid)).rowcount
+
+    def scopes_of(self, b, cell, level):
+        """The scopes of `cell` binary b has a behaviour id for."""
+        with self.lock:
+            return [s for s, in self.db.execute("SELECT cell FROM behaviour WHERE bin=? AND level=? AND cell LIKE ?", (b, level, cell.replace("%", "") + "@%"))
+                    if parse_scope(s)[0] == cell]
 
     def put_carry(self, cls, bid, ctx, data):
         with self.lock:
