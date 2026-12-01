@@ -1789,13 +1789,14 @@ class VerifiedReuse(unittest.TestCase):   # sim-plan-1130 S1a item 3: equal beha
 
 class GapSampleRule(unittest.TestCase):   # sim-plan-1130 S1a item 4; marth 11-30 on Q2: "Yes, cap. But if its looking bad get a map seed refresh"
     def setUp(self):
-        self.saved = (T.CFG, T.log)
+        self.saved = (T.CFG, T.log, dict(T.GAP_SAMPLE))
         T.CFG = dict(T.FULL)
         self.logs = []
         T.log = self.logs.append
 
     def tearDown(self):
-        T.CFG, T.log = self.saved
+        T.CFG, T.log = self.saved[:2]
+        T.GAP_SAMPLE.clear(); T.GAP_SAMPLE.update(self.saved[2])
 
     @staticmethod
     def part(seed, gaps, fam="taunt"):
@@ -1807,9 +1808,14 @@ class GapSampleRule(unittest.TestCase):   # sim-plan-1130 S1a item 4; marth 11-3
         self.assertTrue(any(w.startswith("(iii)") for w in T.gap_settled(one, one)))
         many = T.gap_merge([P(s, [1.0, 2.0, 3.0]) for s in range(6)])
         self.assertEqual(T.gap_settled(many, many), [])
-        self.assertEqual(T.gap_settled(many, many, (3.0, 1.0)), [])               # clearly non-zero
-        self.assertEqual(T.gap_settled(many, many, (0.2, 0.3)), [])               # clearly inside +-1 U
-        self.assertTrue(T.gap_settled(many, many, (0.9, 0.6))[0].startswith("(i)"))   # neither
+        self.assertEqual(T.gap_settled(many, many, (1.5, 0.6)), [])               # reader (i) is a report: off by default
+        T.GAP_SAMPLE["tune_reader"] = True
+        try:
+            self.assertEqual(T.gap_settled(many, many, (3.0, 1.0)), [])           # clearly non-zero
+            self.assertEqual(T.gap_settled(many, many, (0.9, 0.6)), [])           # inside +-1 U
+            self.assertTrue(T.gap_settled(many, many, (1.5, 0.9))[0].startswith("(i)"))   # neither
+        finally:
+            T.GAP_SAMPLE["tune_reader"] = False
         other = T.gap_merge([P(s, [1.0, 2.0], "flee") for s in range(6)])
         self.assertTrue(T.gap_settled(many, other)[0].startswith("(ii)"))          # the top (a) families moved
 
@@ -1817,8 +1823,8 @@ class GapSampleRule(unittest.TestCase):   # sim-plan-1130 S1a item 4; marth 11-3
         P = self.part
         flat = T.gap_merge([P(s, [1.0, 2.0, 3.0, 2.0, 1.5]) for s in range(12)])
         spike = T.gap_merge([P(s, [1.0, 2.0, 3.0, 2.0, 1.5]) for s in range(11)] + [P(99, [400.0, 300.0, 1.0, 2.0, 1.0])])
-        self.assertIsNone(T.gap_looks_bad(flat, ["(i) x"], False))
-        self.assertIn("carry", T.gap_looks_bad(spike, ["(i) x"], False))
+        self.assertIsNone(T.gap_looks_bad(flat, ["(ii) x"], False))
+        self.assertIn("high variance", T.gap_looks_bad(spike, ["(ii) x"], False))
         self.assertIsNone(T.gap_looks_bad(spike, [], False))                      # settled: never bad
         self.assertEqual(T.gap_looks_bad(flat, ["(i) x"], True), "still unsettled at the cap")
 
@@ -1843,13 +1849,14 @@ class GapSampleRule(unittest.TestCase):   # sim-plan-1130 S1a item 4; marth 11-3
 
     def test_a_settled_cell_stops_at_the_first_look_and_an_unsettled_one_never_passes_the_cap(self):
         import random
+        T.GAP_SAMPLE["tune_reader"], T.GAP_SAMPLE["bad_sd_u"] = True, 1e9   # the machinery, driven by reader (i); no variance refresh
         settled = lambda sd: ([2.0, 3.0, 4.0, 3.0], [1.0, 2.0, 3.0, 2.0], "taunt")              # change +1.0 exactly: se 0, clearly non-zero
         rng = {}
 
-        def noisy(sd):   # the tuning change is noise around +0.9: never clearly non-zero nor inside +-1 U
+        def noisy(sd):   # the tuning change is noise around +1.5: never clearly non-zero nor inside +-1 U
             r = rng.setdefault(sd, random.Random(sd))
             f = [10.0 + r.gauss(0, 3) for _ in range(4)]
-            return f, [x - 0.9 + (40.0 if (sd + j) % 2 else -40.0) for j, x in enumerate(f)], "taunt"   # se of the change ~3 U at 48 seeds
+            return f, [x - 1.5 + (40.0 if (sd + j) % 2 else -40.0) for j, x in enumerate(f)], "taunt"   # +1.5 with an se of ~3 U at 48 seeds: never settled
         res, asked = self.run_rule({("builtin", "knight"): settled, ("builtin", "mage"): noisy})
         k, m = res[("builtin", "knight")], res[("builtin", "mage")]
         self.assertEqual((len(k["seeds"]), k["settled"], k["refreshed"]), (12, True, []))
@@ -1863,15 +1870,16 @@ class GapSampleRule(unittest.TestCase):   # sim-plan-1130 S1a item 4; marth 11-3
         self.assertTrue(any("UNSETTLED after the cap" in ln for ln in self.logs))
 
     def test_a_few_bad_places_get_a_refresh_before_the_cap(self):
+        T.GAP_SAMPLE["tune_reader"] = True
         def spiky(sd):   # one map in the first block rules the variance; the fresh block is calm and settles
             if sd < 6500:
                 g = [400.0, 1.0, 2.0, 1.0] if sd == 6003 else [1.0, 2.0, 1.5, 1.0]
-                return g, [x - 0.9 + (5.0 if (sd + j) % 2 else -5.0) for j, x in enumerate(g)], "taunt"   # the change: +0.9, se ~0.7 at 12 seeds: unsettled
+                return g, [x - 1.3 + (5.0 if (sd + j) % 2 else -5.0) for j, x in enumerate(g)], "taunt"   # the change: +1.3, se ~0.7 at 12 seeds: unsettled
             return [2.0, 3.0, 2.5, 2.0], [1.0, 2.0, 1.5, 1.0], "taunt"
         res, asked = self.run_rule({("LoreRim", "archer"): spiky})
         a = res[("LoreRim", "archer")]
         self.assertEqual(len(a["refreshed"]), 1)
-        self.assertIn("carry", a["refreshed"][0]["why"])
+        self.assertIn("high variance", a["refreshed"][0]["why"])
         self.assertEqual(a["refreshed"][0]["seeds"], 12)                                  # refreshed at the first look, not grown
         self.assertTrue(a["settled"])
         self.assertEqual(a["seeds"], list(range(6501, 6513)))
@@ -1893,7 +1901,14 @@ class GapSampleRule(unittest.TestCase):   # sim-plan-1130 S1a item 4; marth 11-3
             T.follow_class("knight", [], st)
             cell = st["cells"]["knight"]
             self.assertEqual((cell["seed_block"], cell["seeds"], cell["settled"]), (6501, 2, True))
-            self.assertEqual(cell["refreshed"][0]["why"], "still unsettled at the cap")
+            self.assertIn("high variance", cell["refreshed"][0]["why"])            # refreshed at the first look: no sample was added
+            self.assertEqual(cell["refreshed"][0]["seeds"], 2)
+            T.GAP_SAMPLE["bad_sd_u"] = 1e9                                          # without the variance test: grown to the cap, then refreshed
+            del seen[:]
+            st = {"cells": {}, "rows": {}, "kept": {}, "changed": []}
+            T.follow_class("knight", [], st)
+            cell = st["cells"]["knight"]
+            self.assertEqual(cell["refreshed"][0], {"block": 6001, "seeds": 4, "why": "still unsettled at the cap", "gap": cell["refreshed"][0]["gap"]})
             self.assertLessEqual(max(len(x) for x in seen), 4)
         finally:
             T.follow_oracle, T.final_curves, T.A = saved

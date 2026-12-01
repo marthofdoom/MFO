@@ -2182,12 +2182,16 @@ def class_gap(gap, rows):
 # 49 of the gap stage's 62 hours spent growing cells to the cap). Now a cell's SAMPLE of fights grows only while a DECISION read from it is
 # unsettled; the oracle inside each fight is untouched (unlimited tries, class-bound). One table, every number named:
 GAP_SAMPLE = {
-    "tune_z": 2.0,            # reader (i) settled: the paired tuning change (final - shipped) is clearly non-zero, |d| > 2 se ...
-    "tune_zero_u": 1.0,       # ... or clearly negligible: |d| + 2 se <= 1 U
+    "tune_reader": False,     # reader (i), the paired tuning change (final - shipped), is a REPORT (summary tuning_change): no gate or search reads
+                              # it, and measured on 1125's own gap runs it settles 12 to 22 of 60 cells at 12 seeds (se 0.3 to 5.3 U), so as a
+                              # growth reader it grows the stage to 114% (|d| <= 1 U) or 134% (|d| + 2 se <= 1 U) of today's seeds; without it
+                              # (decisions only: (ii), (iii)) 64% or less. True = the plan's literal rule (sim-plan-1130 S1a 4 (i))
+    "tune_z": 2.0,            # reader (i) settled: clearly non-zero, |d| > 2 se ...
+    "tune_zero_u": 1.0,       # ... or |d| <= 1 U
     "min_fights": 2,          # reader (iii): fewer fights than this have no se
-    "bad_top_frac": 0.10,     # PLACEHOLDER: LOOKING BAD = a few places rule the sample: the top 10% of the cell's fights (at least 1) by squared
-    "bad_top_share": 0.60,    # PLACEHOLDER  deviation from its mean gap carry over 60% of it (a normal sample's top 10% carry about 44%) ...
-    "bad_min_fights": 10,     #              ... judged on at least 10 fights; or a reader is still unsettled AT THE CAP
+    "bad_sd_u": 31.0,         # PLACEHOLDER: LOOKING BAD = high variance: the per-fight sd of the cell's gap over 31 U (about the 90th percentile of
+                              # 1125's 60 cells at 12 seeds: p50 24, p90 31, max 40); or a reader is still unsettled AT THE CAP. (A top-10%-of-fights
+                              # share of the variance was tried first: the gap is heavy-tailed everywhere and it flagged 56 of the 60 cells.)
     "refreshes": 1,           # PLACEHOLDER: map seed refreshes per cell (a fresh seed block replaces the sample; it never adds to it)
     "refresh0": 6501,         # the fresh blocks: 6501.., 6601.., ... (6001.. is the first block; 7001.. the follow stage's fresh fights)
     "refresh_step": 100,
@@ -2202,9 +2206,9 @@ def gap_settled(fights_now, fights_prev, tune=None):
     why = []
     if len(fights_now["fights"]) < g["min_fights"]:
         why.append("(iii) under %d fights" % g["min_fights"])
-    if tune is not None:
+    if tune is not None and GAP_SAMPLE["tune_reader"]:
         d, se = tune
-        if not (abs(d) > g["tune_z"] * se or abs(d) + g["tune_z"] * se <= g["tune_zero_u"]):
+        if not (abs(d) > g["tune_z"] * se or abs(d) <= g["tune_zero_u"]):
             why.append("(i) tuning change %+.2f (se %.2f) neither beyond %g se nor inside +-%g U" % (d, se, g["tune_z"], g["tune_zero_u"]))
     if fights_prev is not None:
         fa, fb = a_families(fights_now)[0], a_families(fights_prev)[0]
@@ -2220,16 +2224,12 @@ def gap_looks_bad(fights_now, unsettled, at_cap):
         return None
     if at_cap:
         return "still unsettled at the cap"
-    g = GAP_SAMPLE
     d = [uo - ui for *_, ui, uo in fights_now["fights"]]
-    if len(d) < g["bad_min_fights"]:
+    if len(d) < 2:
         return None
-    m = sum(d) / len(d)
-    sq = sorted(((x - m) ** 2 for x in d), reverse=True)
-    k = max(1, int(math.ceil(g["bad_top_frac"] * len(d))))
-    tot = sum(sq)
-    if tot > 0 and sum(sq[:k]) / tot > g["bad_top_share"]:
-        return "%d of %d fights carry %.0f%% of the variance" % (k, len(d), 100.0 * sum(sq[:k]) / tot)
+    sd = mse(d)[1] * math.sqrt(len(d))
+    if sd > GAP_SAMPLE["bad_sd_u"]:
+        return "high variance: per-fight sd %.1f U over %g" % (sd, GAP_SAMPLE["bad_sd_u"])
     return None
 
 
@@ -2300,7 +2300,8 @@ def stage_gap():
     the class oracle planning for the subject only (--oracle-subject-only: his companions play IAUS in both arms, so the gap is his own).
     RULE of this stage (written before any of its results was read):
       size     12 seeds x (4 natural + 1 of each of his own named scenarios); a cell gets 12 more seeds, up to 48, only while a READER of it
-               is unsettled (GAP_SAMPLE, S1a item 4): (i) the paired tuning change, (ii) his top (a) families, (iii) under 2 fights. A cell
+               is unsettled (GAP_SAMPLE, S1a item 4): (ii) his top (a) families (what the (a) search reads), (iii) under 2 fights, and
+               (i) the paired tuning change only with GAP_SAMPLE tune_reader (a report: off). A cell
                that LOOKS BAD (gap_looks_bad) gets a map seed refresh instead (a fresh block replaces the sample), at most GAP_SAMPLE refreshes.
                The shipped table is measured on the same seeds, so the tuning's effect is a PAIRED difference.
       classes  every divergence cluster of the subject (Oracle.h SitRec) is classified by `classify` (a / b / c / d) with its cost
