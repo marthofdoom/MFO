@@ -147,7 +147,7 @@ SMOKE = dict(probe_seeds=2, train=4, hold=4, confirm=4, max_knobs=4, passes=1, m
 A = None            # parsed arguments
 CFG = None          # FULL or SMOKE
 POOL = None
-EMIT = cf.ThreadPoolExecutor(max_workers=1)   # the dashboard files
+EMIT = None        # the dashboard renders (Emitter, made in main; S1a item 1)
 CACHE = {}          # (key, seed) -> (J, switches, minutes)
 STAGE = ["-"]       # the stage running now (cache_stats)
 TEXT = {}           # key -> stdout (rating / floor / list-uses runs)
@@ -464,7 +464,12 @@ def load_cache():
             if "k" in r:
                 CACHE[(r["k"], r["s"])] = tuple(r["v"])
             elif "t" in r:
-                TEXT[r["t"]] = r["v"]
+                if r["t"].startswith("emit:"):   # a driver before S1a item 1 wrote the emit key at SUBMIT: rendered or not is unknown, so never again unless --emit-redo
+                    EMIT_STATES.setdefault(r["t"][5:], "submitted")
+                else:
+                    TEXT[r["t"]] = r["v"]
+            elif "e" in r:
+                EMIT_STATES[r["e"]] = r["v"]
 
 
 def paired(a, b):
@@ -560,9 +565,96 @@ def out_of_band(cls, d, se, k=1.0):
     return d < -k * band(cls) and d < -se
 
 
+# THE DASHBOARD RENDERS (sim-plan-1130 S1a item 1; the 1125 round's DONE waited 4.5 days on an unbounded queue of them). One render at a time
+# on its own thread, at most EMIT_MAX waiting: a new sweep's render replaces the OLDEST waiting one (the dashboard wants the latest sweep,
+# not every sweep). A sweep's emit record is written when its render FINISHES (exit 0), never at submit. At the end of the run the
+# waiting renders are dropped and the running one is stopped: DONE never waits for a dashboard file. A resumed run renders a sweep again
+# only when it has no record at all, or with --emit-redo when its render was dropped or failed.
+EMIT_MAX = 4
+
+
+class Emitter:
+    """A bounded holder of dashboard renders. run(cmd) -> a Popen-like object with wait() and terminate() (tests pass a fake);
+    mark(label, state) records "done" / "dropped" / "failed". Thread-safe."""
+
+    def __init__(self, mark, cap=EMIT_MAX, run=None):
+        self.mark, self.cap = mark, cap
+        self.run = run or (lambda cmd: subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+        self.pending, self.cv = [], threading.Condition()
+        self.proc, self.label, self.closed, self.thread = None, None, False, None
+
+    def submit(self, label, cmd):
+        with self.cv:
+            if self.closed:
+                return
+            if any(l == label for l, _ in self.pending) or label == self.label:
+                return
+            if len(self.pending) >= self.cap:
+                old, _ = self.pending.pop(0)
+                self.mark(old, "dropped")
+            self.pending.append((label, cmd))
+            if self.thread is None:
+                self.thread = threading.Thread(target=self._loop, name="emit", daemon=True)
+                self.thread.start()
+            self.cv.notify()
+
+    def _loop(self):
+        while True:
+            with self.cv:
+                while not self.pending and not self.closed:
+                    self.cv.wait()
+                if self.closed:
+                    return
+                label, cmd = self.pending.pop(0)
+                try:
+                    proc = self.run(cmd)
+                except OSError:
+                    self.mark(label, "failed")
+                    continue
+                self.proc, self.label = proc, label
+            rc = proc.wait()
+            with self.cv:
+                self.proc, self.label = None, None
+                if not self.closed:
+                    self.mark(label, "done" if rc == 0 else "failed")
+
+    def close(self):
+        """Drop every waiting render and stop the running one. Returns how many were dropped (the running one included). Never waits
+        for a render: the running process is only signalled."""
+        with self.cv:
+            self.closed = True
+            dropped = [l for l, _ in self.pending] + ([self.label] if self.label is not None else [])
+            self.pending = []
+            if self.proc is not None:
+                try:
+                    self.proc.terminate()
+                except OSError:
+                    pass
+            for l in dropped:
+                self.mark(l, "dropped")
+            self.cv.notify_all()
+        return len(dropped)
+
+
+def emit_state(label):
+    """The emit record of a sweep's label: None (never rendered or queued), "done", "dropped", "failed"."""
+    return EMIT_STATES.get(label)
+
+
+EMIT_STATES = {}
+
+
+def emit_mark(label, state):
+    with LOCK:
+        EMIT_STATES[label] = state
+        with open(os.path.join(A.out, "cache.jsonl"), "a") as f:
+            f.write(json.dumps({"e": label, "v": state}) + "\n")
+
+
 def emit_run(classes, label, curves=(), sets=None):
-    """ONE normal results file per finished sweep, so the dashboard shows the search moving (small on purpose)."""
-    if not A.emit_runs:
+    """ONE normal results file per finished sweep, so the dashboard shows the search moving (small on purpose). Bounded and droppable
+    (Emitter): never in the search's way and never in DONE's."""
+    if not A.emit_runs or EMIT is None:
         return
     if A.smoke:
         label = "SMOKE TEST, NOT A RESULT: " + label
@@ -571,13 +663,20 @@ def emit_run(classes, label, curves=(), sets=None):
         cmd += ["--curve", c]
     if sets:
         cmd += ["--set", sets]
-    if "emit:" + label in TEXT:
-        return   # a resumed run replays its sweeps from the cache: the dashboard file of a sweep is written once
-    with LOCK:
-        TEXT["emit:" + label] = ""
-        with open(os.path.join(A.out, "cache.jsonl"), "a") as f:
-            f.write(json.dumps({"t": "emit:" + label, "v": ""}) + "\n")
-    EMIT.submit(subprocess.run, cmd, capture_output=True, text=True)   # one at a time (the run id is a timestamp), never in the search's way
+    was = emit_state(label)
+    if was == "done" or (was is not None and not getattr(A, "emit_redo", False)):
+        return   # a resumed run replays its sweeps from the cache: a sweep's dashboard file is written once, a dropped one again only with --emit-redo
+    EMIT.submit(label, cmd)
+
+
+def finish_emits():
+    """The end of the run: the waiting renders are dropped, the running one is stopped, and DONE follows at once."""
+    if EMIT is None:
+        return 0
+    n = EMIT.close()
+    if n:
+        log("stages done, draining %d dashboard run(s): dropped, not rendered (the files of the sweeps already rendered stay; --emit-redo renders them on a resume)" % n)
+    return n
 
 
 def save_summary():
@@ -3324,6 +3423,7 @@ def main():
     ap.add_argument("--decisions", choices=("auto", "ask"), default="auto", help="auto (default): every former open decision is decided by a rule (class card + potion gates, tuner-auto-decisions.md) or is a report-only note, all in summary.json auto_decisions; ask: the old open decisions, no card / potion gate")
     ap.add_argument("--replay", help="replay the open_decisions of an earlier summary.json through the automatic rules, offline (no simulator), and print the table")
     ap.add_argument("--no-emit-runs", dest="emit_runs", action="store_false", help="do not write one dashboard results file per finished sweep")
+    ap.add_argument("--emit-redo", action="store_true", help="render again the dashboard files of sweeps whose render was dropped or failed (or, from a driver before S1a, only submitted)")
     A = ap.parse_args()
     global ALLOW_SIGHT_KNOBS
     ALLOW_SIGHT_KNOBS = bool(A.sight_knobs)
@@ -3366,6 +3466,8 @@ def main():
                 os.chmod(wrap, 0o755)
             setattr(A, which, wrap)
     POOL = cf.ThreadPoolExecutor(max_workers=A.jobs)
+    global EMIT
+    EMIT = Emitter(emit_mark)
     load_cache()
     prev = os.path.join(A.out, "summary.json")
     if os.path.exists(prev):   # a resumed or one-stage run sees what the earlier stages decided (the accepted values feed the later stages)
@@ -3407,7 +3509,7 @@ def main():
             order[i:i] = again
     SUMMARY["ship"] = ship_state()
     save_summary()
-    EMIT.shutdown(wait=True)
+    finish_emits()
     log("DONE: %s/summary.md, %d open decision(s), %d automatic decision(s)" % (A.out, len(SUMMARY["open_decisions"]), len(SUMMARY["auto_decisions"])))
     return 0
 

@@ -1452,5 +1452,106 @@ class FollowUp(unittest.TestCase):   # the tune's follow-up round (iaus-sim-v4.m
         self.assertTrue(any("emergency only" in f and "may not rise" in f for f in g["fails"]), g["fails"])   # today's gate, unchanged
 
 
+class EmitBound(unittest.TestCase):   # sim-plan-1130 S1a item 1: the dashboard renders are bounded and never hold DONE
+    class Proc:
+        def __init__(self, gate):
+            self.gate, self.killed = gate, False
+
+        def wait(self):
+            self.gate.wait(30)
+            return 0 if not self.killed else -15
+
+        def terminate(self):
+            self.killed = True
+            self.gate.set()
+
+    def setUp(self):
+        import threading
+        self.threading = threading
+        self.marks, self.started, self.gates = [], [], {}
+
+    def fake_run(self, cmd):
+        g = self.threading.Event()
+        self.gates[cmd[0]] = g
+        self.started.append(cmd[0])
+        return self.Proc(g)
+
+    def wait_for(self, cond):
+        import time
+        for _ in range(300):
+            if cond():
+                return
+            time.sleep(0.01)
+        self.fail("timed out")
+
+    def test_at_most_cap_wait_and_a_new_one_replaces_the_oldest_waiting(self):
+        e = T.Emitter(lambda l, s: self.marks.append((l, s)), cap=2, run=self.fake_run)
+        e.submit("a", ["a"])
+        self.wait_for(lambda: self.started == ["a"])          # a renders, the queue is empty
+        for l in "bcd":
+            e.submit(l, [l])
+        self.assertEqual(self.marks, [("b", "dropped")])        # b was the oldest waiting: replaced by d
+        self.gates["a"].set()
+        self.wait_for(lambda: self.started == ["a", "c"])
+        self.assertIn(("a", "done"), self.marks)                # the record is written when the render FINISHES
+        self.assertEqual(e.close(), 2)                         # c rendering (stopped) + d waiting
+        self.assertIn(("c", "dropped"), self.marks)
+        self.assertIn(("d", "dropped"), self.marks)
+        self.assertNotIn(("c", "done"), self.marks)
+
+    def test_done_is_logged_with_a_blocked_render_pending(self):
+        import time
+        saved = (T.EMIT, T.A, T.log)
+        lines = []
+        try:
+            T.A = types.SimpleNamespace(out=tempfile.mkdtemp())
+            T.log = lines.append
+            T.EMIT = T.Emitter(lambda l, s: self.marks.append((l, s)), run=self.fake_run)
+            T.EMIT.submit("blocked", ["blocked"])
+            T.EMIT.submit("waiting", ["waiting"])
+            self.wait_for(lambda: self.started == ["blocked"])
+            t0 = time.time()
+            self.assertEqual(T.finish_emits(), 2)
+            self.assertLess(time.time() - t0, 1.0)              # never waits for the render (its fake blocks 30 s)
+            self.assertTrue(lines and lines[0].startswith("stages done, draining 2 dashboard run(s)"), lines)
+            self.assertEqual(sorted(self.marks), [("blocked", "dropped"), ("waiting", "dropped")])
+        finally:
+            T.EMIT, T.A, T.log = saved
+
+    def test_a_resumed_run_renders_a_dropped_sweep_again_only_if_asked(self):
+        saved = (T.EMIT, T.A, dict(T.EMIT_STATES))
+        subs = []
+        try:
+            T.EMIT = types.SimpleNamespace(submit=lambda l, c: subs.append(l))
+            T.A = types.SimpleNamespace(emit_runs=True, smoke=False, bin="sim", emit_redo=False)
+            T.EMIT_STATES.clear()
+            T.EMIT_STATES.update({"x done": "done", "x dropped": "dropped", "x old": "submitted"})
+            for l in ("x done", "x dropped", "x old", "x new"):
+                T.emit_run("knight", l)
+            self.assertEqual(subs, ["x new"])
+            T.A.emit_redo = True
+            del subs[:]
+            for l in ("x done", "x dropped", "x old", "x new"):
+                T.emit_run("knight", l)
+            self.assertEqual(subs, ["x dropped", "x old", "x new"])   # a rendered sweep is never rendered twice
+        finally:
+            T.EMIT, T.A = saved[0], saved[1]
+            T.EMIT_STATES.clear(); T.EMIT_STATES.update(saved[2])
+
+    def test_a_legacy_emit_key_reads_as_submitted(self):
+        saved = (T.A, dict(T.EMIT_STATES), dict(T.TEXT))
+        try:
+            d = tempfile.mkdtemp()
+            T.A = types.SimpleNamespace(out=d)
+            with open(os.path.join(d, "cache.jsonl"), "w") as f:
+                f.write(json.dumps({"t": "emit:old sweep", "v": ""}) + "\n" + json.dumps({"e": "new sweep", "v": "done"}) + "\n")
+            T.load_cache()
+            self.assertEqual((T.EMIT_STATES["old sweep"], T.EMIT_STATES["new sweep"]), ("submitted", "done"))
+            self.assertNotIn("emit:old sweep", T.TEXT)
+        finally:
+            T.A = saved[0]
+            T.EMIT_STATES.clear(); T.EMIT_STATES.update(saved[1]); T.TEXT.clear(); T.TEXT.update(saved[2])
+
+
 if __name__ == "__main__":
     unittest.main()
