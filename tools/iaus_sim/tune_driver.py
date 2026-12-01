@@ -12,8 +12,9 @@ DECISIONS (marth 11-13, Docs/research/2026-11/tuner-auto-decisions.md): with `--
           with the rule and the numbers, or is a report-only note that never blocks. `--decisions ask` is the old behaviour (open
           decisions, no card / potion gate). `--replay summary.json` replays an old round's open decisions through the new rules offline.
 
-RESUME    every simulator result is appended to <out>/cache.jsonl the moment it exists and every stage is a pure function of the
-          cache, so running the SAME command again continues where it died (finished work replays in seconds). <out>/progress.log
+RESUME    every simulator result is written to the RESULT STORE (store.py: one SQLite file per machine, --store, shared by every round) the
+          moment it exists and every stage is a pure function of the store, so running the SAME command again continues where it died
+          (finished work replays in seconds). A round directory of an older driver (<out>/cache.jsonl) is imported into the store once. <out>/progress.log
           has one line per finished step; <out>/summary.json and <out>/summary.md are rewritten after every stage.
 WORLDS    built-in (no list data) and the lists of ~/.cache/mfo-list-balance (test input only). Every world prices a potion with ITS
           OWN potion-worth table (potion_worth.py; the built-in one is tools/iaus_sim/PotionWorth.h).
@@ -97,6 +98,9 @@ import sys
 import threading
 import time
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import store as storemod  # noqa: E402  (tools/iaus_sim/store.py: the result store, S1a item 2)
+
 INF = float("inf")
 # G2 (review of 7e883a9a): gap runs before the stages that describe the final table, because its (a) search can move the table
 DEFAULT_STAGES = "prep,rejudge,classes,edge,follow,spells,worth,joint,gap,globals,consts,floor,rating,recalib,logistics,loot,summary"
@@ -148,9 +152,74 @@ A = None            # parsed arguments
 CFG = None          # FULL or SMOKE
 POOL = None
 EMIT = None        # the dashboard renders (Emitter, made in main; S1a item 1)
-CACHE = {}          # (key, seed) -> (J, switches, minutes)
+STORE = storemod.Store(":memory:")   # THE RESULT STORE (store.py; S1a item 2): main() opens the machine's file (--store). Nothing else holds results in RAM
+
+
+class RowView:
+    """CACHE[(key, seed)] -> (J, switches, minutes[, party...]): a view of the store's rows (no copy in RAM)."""
+
+    def __contains__(self, ks):
+        return ks[1] in STORE.rows(ks[0], [ks[1]])
+
+    def __getitem__(self, ks):
+        return STORE.rows(ks[0], [ks[1]])[ks[1]]
+
+    def __setitem__(self, ks, v):
+        STORE.put_rows(ks[0], {ks[1]: v})
+
+    def pop(self, ks, *dflt):
+        r = STORE.rows(ks[0], [ks[1]])
+        if ks[1] not in r:
+            if dflt:
+                return dflt[0]
+            raise KeyError(ks)
+        STORE.del_row(ks[0], ks[1])
+        return r[ks[1]]
+
+    def __len__(self):
+        return STORE.counts()["rows"]
+
+
+class TextView:
+    """TEXT[key] -> stdout of a cached text run: a view of the store's texts."""
+
+    def __contains__(self, key):
+        return STORE.text(key) is not None
+
+    def __getitem__(self, key):
+        t = STORE.text(key)
+        if t is None:
+            raise KeyError(key)
+        return t
+
+    def get(self, key, dflt=None):
+        t = STORE.text(key)
+        return dflt if t is None else t
+
+    def __setitem__(self, key, t):
+        STORE.put_text(key, t)
+
+    def keys(self):
+        return STORE.text_keys()
+
+    def __iter__(self):
+        return iter(self.keys())
+
+    def __len__(self):
+        return STORE.counts()["texts"]
+
+    def clear(self):
+        for k in self.keys():
+            STORE.del_text(k)
+
+    def update(self, d):
+        for k, t in d.items():
+            STORE.put_text(k, t)
+
+
+CACHE = RowView()
 STAGE = ["-"]       # the stage running now (cache_stats)
-TEXT = {}           # key -> stdout (rating / floor / list-uses runs)
+TEXT = TextView()
 LOCK = threading.Lock()
 SUMMARY = {"rule": __doc__[__doc__.index("RULE ("):].strip(), "open_decisions": [], "auto_decisions": [], "stages": {}}
 
@@ -404,12 +473,7 @@ def run_chunk(k, cmd, seeds):
     pa = {int(m.group(1)): (float(m.group(2)), float(m.group(3)), float(m.group(4))) for m in re.finditer(r"^PARTY (\d+) ([0-9.]+) ([0-9.]+) ([0-9.]+) \d+", out, re.M)}   # --utility team: allyDn/f, pdead/f, teamWin/f
     if set(js) != set(seeds) or set(sw) != set(seeds):
         raise RuntimeError("sim gave seeds %s for %s: %s\n%s" % (sorted(js), seeds, " ".join(cmd), out[-600:]))
-    with LOCK:
-        with open(os.path.join(A.out, "cache.jsonl"), "a") as f:
-            for s in seeds:
-                v = (js[s], sw.get(s, (0.0, 0.0))[0], sw.get(s, (0.0, 0.0))[1]) + (pa[s] if s in pa else ())
-                CACHE[(k, s)] = v
-                f.write(json.dumps({"k": k, "s": s, "v": v}) + "\n")
+    STORE.put_rows(k, {s: (js[s], sw.get(s, (0.0, 0.0))[0], sw.get(s, (0.0, 0.0))[1]) + (pa[s] if s in pa else ()) for s in seeds}, storemod.tag_of_key(k))   # one transaction per finished job
 
 
 def jmany(reqs):
@@ -418,17 +482,24 @@ def jmany(reqs):
     futs = []
     for world, classes, cfg, curves, sets, binary, seeds in reqs:
         k = key_of(world, classes, cfg, curves, sets, binary)
-        miss = [s for s in seeds if (k, s) not in CACHE]
+        have = STORE.rows(k, seeds)
+        miss = [s for s in seeds if s not in have]
         with LOCK:   # marth 11-13 "productive sims as fuel": how much of each stage was served from the cache (earlier runs of this --out)
             cs = SUMMARY.setdefault("cache_stats", {}).setdefault(STAGE[0], {"seed_runs": 0, "from_cache": 0})
             cs["seed_runs"] += len(seeds)
             cs["from_cache"] += len(seeds) - len(miss)
         cmd = sim_cmd(world, classes, cfg, curves, sets, binary)
+        if miss and getattr(A, "store_only", False):
+            raise RuntimeError("--store-only: %d seed(s) of %s are not in the store" % (len(miss), k[:300]))
         for i in range(0, len(miss), 8):
             futs.append(POOL.submit(run_chunk, k, cmd, miss[i:i + 8]))
     for f in futs:
         f.result()
-    return [[CACHE[(key_of(w, c, g, cv, st, b), s)] for s in seeds] for w, c, g, cv, st, b, seeds in reqs]
+    out = []
+    for w, c, g, cv, st, b, seeds in reqs:
+        got = STORE.rows(key_of(w, c, g, cv, st, b), seeds)
+        out.append([got[s] for s in seeds])
+    return out
 
 
 def req(world, classes, cfg, curves, seeds, sets=None, binary=None):
@@ -439,37 +510,29 @@ def text_run(key, cmd, world=None, check=None):
     """A cached text run. The key carries the identity of the binary and the world (ident). A run that fails is NEVER cached and
     never read as an empty result: it stops the driver with the command and the simulator's own message."""
     key = key + "#" + ident(world, cmd[0], loot=key.startswith("lootrep:"))   # cmd[0] is always the simulator binary that runs
-    if key not in TEXT:
+    got = STORE.text(key)
+    if got is None and getattr(A, "store_only", False):
+        raise RuntimeError("--store-only: the text run %s is not in the store" % key[:300])
+    if got is None:
         r = subprocess.run(cmd, capture_output=True, text=True)
         if r.returncode != 0:
             raise RuntimeError("the simulator failed (exit %d): %s\n%s\n%s" % (r.returncode, " ".join(cmd), r.stdout[-400:], r.stderr[-400:]))
-        out = r.stdout
+        got = r.stdout
         if check:
-            check(out)   # an output its reader rejects raises HERE, before it is cached: a bad output is never replayed
-        with LOCK:
-            TEXT[key] = out
-            with open(os.path.join(A.out, "cache.jsonl"), "a") as f:
-                f.write(json.dumps({"t": key, "v": out}) + "\n")
-    return TEXT[key]
+            check(got)   # an output its reader rejects raises HERE, before it is cached: a bad output is never replayed
+        STORE.put_text(key, got, storemod.tag_of_text(key))
+    return got
 
 
 def load_cache():
-    p = os.path.join(A.out, "cache.jsonl")
-    if os.path.exists(p):
-        for line in open(p):
-            try:
-                r = json.loads(line)
-            except ValueError:
-                continue   # a line cut off by a kill: that result is simply run again
-            if "k" in r:
-                CACHE[(r["k"], r["s"])] = tuple(r["v"])
-            elif "t" in r:
-                if r["t"].startswith("emit:"):   # a driver before S1a item 1 wrote the emit key at SUBMIT: rendered or not is unknown, so never again unless --emit-redo
-                    EMIT_STATES.setdefault(r["t"][5:], "submitted")
-                else:
-                    TEXT[r["t"]] = r["v"]
-            elif "e" in r:
-                EMIT_STATES[r["e"]] = r["v"]
+    """The round's results come from the store (main opens it). A round directory of the driver before S1a holds <out>/cache.jsonl: it is
+    imported into the store once (store.py import; the file is never deleted), its keys as they are. Then this round's dashboard records."""
+    n = STORE.import_jsonl(A.out, say=log)
+    if n:
+        log("STORE: imported %s/cache.jsonl into %s: %d rows, %d texts, %d dashboard records (%d cut-off lines skipped) in %.0f s"
+            % (A.out, STORE.path, n["rows"], n["texts"], n["emits"], n["bad_lines"], n["seconds"]))
+    EMIT_STATES.clear()
+    EMIT_STATES.update(STORE.emit_states(A.out))
 
 
 def paired(a, b):
@@ -647,8 +710,7 @@ EMIT_STATES = {}
 def emit_mark(label, state):
     with LOCK:
         EMIT_STATES[label] = state
-        with open(os.path.join(A.out, "cache.jsonl"), "a") as f:
-            f.write(json.dumps({"e": label, "v": state}) + "\n")
+    STORE.emit_mark(A.out, label, state)
 
 
 def emit_run(classes, label, curves=(), sets=None):
@@ -3400,7 +3462,7 @@ def main():
     global A, CFG, POOL
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--bin", required=True, help="the built simulator (SIM_OUT of tools/iaus_sim/run.sh)")
-    ap.add_argument("--out", required=True, help="the run's directory: cache.jsonl, progress.log, summary.json, summary.md")
+    ap.add_argument("--out", required=True, help="the run's directory: progress.log, summary.json, summary.md (the results are in the store, --store)")
     ap.add_argument("--sight-knobs", action="store_true", help="search the knobs that read sight too (SIGHT_GATED_*). OFF: the lab's sight is geometry whose error against the engine's rays is not measured")
     ap.add_argument("--smoke", action="store_true", help="a few seeds and knobs, every stage exercised; its numbers are NOT results")
     ap.add_argument("--for-class", help="THE NEW-CLASS WORKFLOW (iaus-sim-v2.md 34.4): one class (a new or changed row), on an --out that holds the earlier run: sets --classes to it and --stages to prep,classes,joint,edge,gap,floor,summary")
@@ -3422,6 +3484,8 @@ def main():
     ap.add_argument("--jobs", type=int, default=os.cpu_count() or 16)
     ap.add_argument("--decisions", choices=("auto", "ask"), default="auto", help="auto (default): every former open decision is decided by a rule (class card + potion gates, tuner-auto-decisions.md) or is a report-only note, all in summary.json auto_decisions; ask: the old open decisions, no card / potion gate")
     ap.add_argument("--replay", help="replay the open_decisions of an earlier summary.json through the automatic rules, offline (no simulator), and print the table")
+    ap.add_argument("--store", help="the result store (store.py, SQLite): default $MFO_TUNE_STORE, else <parent of --out>/store/results.sqlite, shared by every round of this machine")
+    ap.add_argument("--store-only", action="store_true", help="read the store only (a replay proof or an audit): any result it lacks stops the run instead of running the simulator")
     ap.add_argument("--no-emit-runs", dest="emit_runs", action="store_false", help="do not write one dashboard results file per finished sweep")
     ap.add_argument("--emit-redo", action="store_true", help="render again the dashboard files of sweeps whose render was dropped or failed (or, from a driver before S1a, only submitted)")
     A = ap.parse_args()
@@ -3466,7 +3530,9 @@ def main():
                 os.chmod(wrap, 0o755)
             setattr(A, which, wrap)
     POOL = cf.ThreadPoolExecutor(max_workers=A.jobs)
-    global EMIT
+    global EMIT, STORE
+    A.store = os.path.abspath(A.store or storemod.default_path(A.out))
+    STORE = storemod.Store(A.store)
     EMIT = Emitter(emit_mark)
     load_cache()
     prev = os.path.join(A.out, "summary.json")
@@ -3478,8 +3544,9 @@ def main():
                     log(line)
         except ValueError:
             pass   # cut off by a kill: every stage it held replays from the cache
-    SUMMARY["config"] = dict(CFG, smoke=A.smoke, worlds=A.worlds, bin=A.bin, sim_flags=A.sim_flags, world=A.world, knobs=A.knobs, cells=A.cells, cell_list=list(CELLS), bin_sha=bin_sha, classes=A.classes, stages=A.stages)
-    log("START%s stages=%s worlds=%s cache=%d results" % (" (SMOKE)" if A.smoke else "", A.stages, ",".join(A.worlds), len(CACHE)))
+    SUMMARY["config"] = dict(CFG, smoke=A.smoke, worlds=A.worlds, bin=A.bin, sim_flags=A.sim_flags, world=A.world, knobs=A.knobs, cells=A.cells, cell_list=list(CELLS), bin_sha=bin_sha, classes=A.classes, stages=A.stages, store=A.store)
+    c = STORE.counts()
+    log("START%s stages=%s worlds=%s store=%s (%d rows, %d texts)" % (" (SMOKE)" if A.smoke else "", A.stages, ",".join(A.worlds), A.store, c["rows"], c["texts"]))
     stages = {"prep": stage_prep, "rejudge": stage_rejudge, "classes": stage_classes, "joint": stage_joint, "edge": stage_edge, "globals": stage_globals, "consts": stage_consts, "floor": stage_floor, "rating": stage_rating, "recalib": stage_recalib, "gap": stage_gap, "follow": stage_follow, "spells": stage_spells, "logistics": stage_logistics, "worth": stage_worth, "loot": stage_loot}
     order = A.stages.split(",")
     done = []

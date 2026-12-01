@@ -1553,5 +1553,90 @@ class EmitBound(unittest.TestCase):   # sim-plan-1130 S1a item 1: the dashboard 
             T.EMIT_STATES.clear(); T.EMIT_STATES.update(saved[1]); T.TEXT.clear(); T.TEXT.update(saved[2])
 
 
+class ResultStore(unittest.TestCase):   # sim-plan-1130 S1a item 2: one SQLite store replaces cache.jsonl, the import of an old round is exact
+    def setUp(self):
+        import store as S
+        self.S = S
+        self.d = tempfile.mkdtemp()
+        self.st = S.Store(os.path.join(self.d, "store", "results.sqlite"))
+
+    def key(self, cls="knight", b="0123456789abcdef"):
+        return json.dumps(["builtin", cls, "g3", ["knight:family.0=1.25"], "", "bin:%s|env:9d9c94b6aa000000" % b], separators=(",", ":"))
+
+    def test_round_trip_is_exact(self):
+        k = self.key()
+        v = (106.93, 1146.0, 74.159, 0.0179, 0.2798, 0.7202, 1 / 3.0, 1e-17)
+        self.st.put_rows(k, {1: v, 2: (1.0, 2, 3)})
+        self.assertEqual(self.st.rows(k), {1: v, 2: (1.0, 2, 3)})          # float bits AND int-vs-float as written
+        self.assertEqual(self.st.rows(k, [2, 9]), {2: (1.0, 2, 3)})
+        t = "SEED 1 x\n" * 1000 + "é"
+        self.st.put_text("card:knight:1:48:#bin:0123456789abcdef", t)
+        st2 = self.S.Store(self.st.path)                                     # another connection (a resumed driver) reads it
+        self.assertEqual(st2.text("card:knight:1:48:#bin:0123456789abcdef"), t)
+        self.assertEqual(st2.rows(k)[1], v)
+        self.assertIsNone(st2.text("card:knight:2:48:#bin:0123456789abcdef"))
+
+    def test_the_default_path_is_beside_the_rounds(self):
+        saved = os.environ.pop("MFO_TUNE_STORE", None)
+        try:
+            self.assertEqual(self.S.default_path("/x/_tuning/t1t2-1125"), "/x/_tuning/store/results.sqlite")
+            os.environ["MFO_TUNE_STORE"] = "/y/s.sqlite"
+            self.assertEqual(self.S.default_path("/x/_tuning/t1t2-1125"), "/y/s.sqlite")
+        finally:
+            os.environ.pop("MFO_TUNE_STORE", None)
+            if saved is not None:
+                os.environ["MFO_TUNE_STORE"] = saved
+
+    def test_import_of_an_old_round_is_exact_and_once(self):
+        out = os.path.join(self.d, "round")
+        os.makedirs(out)
+        k1, k2 = self.key(), self.key("archer")
+        lines = [{"k": k1, "s": 1, "v": [1.5, 2.0, 3.25]}, {"k": k1, "s": 2, "v": [4.0, 5.0, 6.0, 0.1, 0.2, 0.3]},
+                 {"t": "gap:[\"--classes\", \"mage\"]#bin:0123456789abcdef|env:x", "v": "GAPFIGHT mage nat 0 1 2\n"},
+                 {"t": "emit:tune knight x", "v": ""}, {"k": k1, "s": 1, "v": [9.5, 2.0, 3.25]}, {"k": k2, "s": 7, "v": [7.0, 0.0, 0.0]}]
+        with open(os.path.join(out, "cache.jsonl"), "w") as f:
+            f.write("".join(json.dumps(r) + "\n" for r in lines) + '{"k": "cut off')
+        open(os.path.join(out, "sim-0123456789ab.sh"), "w").write("#!/bin/sh\n")
+        n = self.st.import_jsonl(out, say=lambda m: None)
+        self.assertEqual((n["rows"], n["texts"], n["emits"], n["bad_lines"]), (4, 1, 1, 1))
+        self.assertEqual(self.st.rows(k1), {1: (9.5, 2.0, 3.25), 2: (4.0, 5.0, 6.0, 0.1, 0.2, 0.3)})   # the later line wins, as load_cache did
+        self.assertEqual(self.st.emit_states(out), {"tune knight x": "submitted"})
+        self.assertEqual(self.st.verify_jsonl(out), (4, []))
+        self.assertIsNone(self.st.import_jsonl(out, say=lambda m: None))      # once per file version
+        self.assertEqual(self.st.sources("mage", "oracle", "x"), ["0123456789abcdef"])   # counted for the reuse sources
+        self.assertEqual(self.st.sources("knight", "j", "x"), ["0123456789abcdef"])
+        self.assertTrue(os.path.exists(os.path.join(out, "cache.jsonl")))   # never deleted
+
+    def test_tags(self):
+        S = self.S
+        self.assertEqual(S.tag_of_key(self.key()), ("0123456789abcdef", "knight", "j"))
+        self.assertIsNone(S.tag_of_key(json.dumps(["builtin", "epi:knight", "g3", [], "", "bin:0123456789abcdef"])))   # the loot world: no cell
+        self.assertEqual(S.tag_of_text('gap:["--seed", "6001", "--classes", "mage", "--fights", "1"]#bin:0123456789abcdef|env:x'), ("0123456789abcdef", "mage", "oracle"))
+        self.assertEqual(S.tag_of_text("card:thief:3:48:#bin:0123456789abcdef"), ("0123456789abcdef", "thief", "j"))
+        self.assertIsNone(S.tag_of_text("floor:knight#bin:0123456789abcdef"))     # not in REUSE_KINDS: never reused
+        self.assertEqual(S.swap_bin(self.key(), "0123456789abcdef", "fedcba9876543210"), self.key(b="fedcba9876543210"))
+        self.assertIsNone(S.swap_bin(self.key(), "1111111111111111", "fedcba9876543210"))
+
+    def test_the_driver_reads_and_writes_only_the_store(self):
+        saved = (T.STORE, T.A)
+        try:
+            sim = os.path.join(self.d, "sim")
+            open(sim, "w").write("#!/bin/sh\n")
+            T.STORE, T.A = self.st, types.SimpleNamespace(no_worker=True, out=self.d, bin=sim, builtin_worth=None)
+            out = "SEED 3  J=55.10 (scenarios 1, natural 2)\nSWITCH 3 4 1.500\n"
+            sr = T.subprocess.run
+            try:
+                T.subprocess.run = lambda cmd, **kw: types.SimpleNamespace(returncode=0, stdout=out, stderr="")
+                T.run_chunk(self.key(), [sim], [3])
+                self.assertEqual(T.text_run("card:knight:1", [sim], "builtin"), out)
+            finally:
+                T.subprocess.run = sr
+            self.assertEqual(self.st.rows(self.key()), {3: (55.1, 4.0, 1.5)})
+            self.assertEqual(self.st.text("card:knight:1#" + T.ident("builtin", sim)), out)
+            self.assertFalse(os.path.exists(os.path.join(self.d, "cache.jsonl")))
+        finally:
+            T.STORE, T.A = saved
+
+
 if __name__ == "__main__":
     unittest.main()
