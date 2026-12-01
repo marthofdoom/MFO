@@ -509,7 +509,7 @@ def req(world, classes, cfg, curves, seeds, sets=None, binary=None):
 def text_run(key, cmd, world=None, check=None):
     """A cached text run. The key carries the identity of the binary and the world (ident). A run that fails is NEVER cached and
     never read as an empty result: it stops the driver with the command and the simulator's own message."""
-    key = key + "#" + ident(world, cmd[0], loot=key.startswith("lootrep:"))   # cmd[0] is always the simulator binary that runs
+    key = storemod.norm_text_key(key) + "#" + ident(world, cmd[0], loot=key.startswith("lootrep:"))   # cmd[0] is always the simulator binary that runs; the paths of the key are made path-free (their files' sha256 are in ident)
     got = STORE.text(key)
     if got is None and getattr(A, "store_only", False):
         raise RuntimeError("--store-only: the text run %s is not in the store" % key[:300])

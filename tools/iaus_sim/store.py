@@ -9,6 +9,7 @@ beyond a small LRU of key ids and texts, so a round of 1.2 M rows runs in a smal
     tools/iaus_sim/store.py stats [--store <path>]              what the store holds
     tools/iaus_sim/store.py verify <out dir> [--store <path>]   every row and text of <out>/cache.jsonl is in the store, byte-equal
 
+KEYS     a J row's key is tune_driver.key_of's, byte for byte; a text key is the driver's with its file paths made path-free (norm_text_key).
 TABLES   keys(id, h = sha256 of the key text, k = the key text zlib)   rows(key_id, seed, v = the result tuple as JSON)
          texts(h = sha256 of the key text, kind, bytes, k zlib, t = the output zlib)   emits(out, label, state)   meta(k, v)
          bins(bin, path)        a simulator (or --sim-flags wrapper) by the sha16 the keys carry, and where it was run from
@@ -41,6 +42,21 @@ TEXT_LRU = 32
 # how its cell is read in cell_of_text).
 REUSE_KINDS = {"j": "j", "card": "j", "metrics1": "j", "gap": "oracle", "gapi": "oracle"}
 NOT_A_CELL = ("epi:", "logi:")   # a J row of the loot world or the logistics world: no class cell, never reused
+
+
+# PATH-FREE TEXT KEYS. A text key is "<kind>:<the command's arguments>#<ident>", and the arguments name files by their path: the round's own
+# potion-worth tables and use counts (<out>/potworth-*.txt, <out>/uses.txt) and the compiled lists (~/.cache/mfo-list-balance/*.json). The
+# CONTENT of each of those files is already in the key (ident: worth:, sim:, mods:, loot: and key_of's uses: are their sha256), so the path
+# only tied a result to one directory: a copy of a round, another round or another machine could never read it. Every text key is stored
+# with those paths replaced by <out>/<name> and <lists>/<name> (the import of an old round applies the same rewrite), one rule, one reader.
+KEY_PATHS = [(re.compile(r'"/[^"]*/((?:potworth-[^"/]*|uses)\.txt)"'), r'"<out>/\1"'),
+             (re.compile(r'"/[^"]*/([^"/]*\.(?:sim|combatmods|loot)\.json)"'), r'"<lists>/\1"')]
+
+
+def norm_text_key(key):
+    for rx, to in KEY_PATHS:
+        key = rx.sub(to, key)
+    return key
 
 
 def h(key):
@@ -352,7 +368,7 @@ class Store:
                         emits.append((r["t"][5:], "submitted"))
                         n["emits"] += 1
                     else:
-                        texts[r["t"]] = r["v"]
+                        texts[norm_text_key(r["t"])] = r["v"]
                         n["texts"] += 1
                 elif "e" in r:
                     emits.append((r["e"], r["v"]))
@@ -401,7 +417,7 @@ class Store:
             if "k" in r:
                 last_rows[(r["k"], r["s"])] = tuple(r["v"])
             elif "t" in r and not r["t"].startswith("emit:"):
-                last_texts[r["t"]] = r["v"]
+                last_texts[norm_text_key(r["t"])] = r["v"]
         bad, by_key = [], {}
         for (k, s), v in last_rows.items():
             by_key.setdefault(k, {})[s] = v
