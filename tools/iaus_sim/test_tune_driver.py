@@ -1452,5 +1452,667 @@ class FollowUp(unittest.TestCase):   # the tune's follow-up round (iaus-sim-v4.m
         self.assertTrue(any("emergency only" in f and "may not rise" in f for f in g["fails"]), g["fails"])   # today's gate, unchanged
 
 
+class EmitBound(unittest.TestCase):   # sim-plan-1130 S1a item 1: the dashboard renders are bounded and never hold DONE
+    class Proc:
+        def __init__(self, gate):
+            self.gate, self.killed = gate, False
+
+        def wait(self):
+            self.gate.wait(30)
+            return 0 if not self.killed else -15
+
+        def terminate(self):
+            self.killed = True
+            self.gate.set()
+
+    def setUp(self):
+        import threading
+        self.threading = threading
+        self.marks, self.started, self.gates = [], [], {}
+
+    def fake_run(self, cmd):
+        g = self.threading.Event()
+        self.gates[cmd[0]] = g
+        self.started.append(cmd[0])
+        return self.Proc(g)
+
+    def wait_for(self, cond):
+        import time
+        for _ in range(300):
+            if cond():
+                return
+            time.sleep(0.01)
+        self.fail("timed out")
+
+    def test_at_most_cap_wait_and_a_new_one_replaces_the_oldest_waiting(self):
+        e = T.Emitter(lambda l, s: self.marks.append((l, s)), cap=2, run=self.fake_run)
+        e.submit("a", ["a"])
+        self.wait_for(lambda: self.started == ["a"])          # a renders, the queue is empty
+        for l in "bcd":
+            e.submit(l, [l])
+        self.assertEqual(self.marks, [("b", "dropped")])        # b was the oldest waiting: replaced by d
+        self.gates["a"].set()
+        self.wait_for(lambda: self.started == ["a", "c"])
+        self.assertIn(("a", "done"), self.marks)                # the record is written when the render FINISHES
+        self.assertEqual(e.close(), 2)                         # c rendering (stopped) + d waiting
+        self.assertIn(("c", "dropped"), self.marks)
+        self.assertIn(("d", "dropped"), self.marks)
+        self.assertNotIn(("c", "done"), self.marks)
+
+    def test_done_is_logged_with_a_blocked_render_pending(self):
+        import time
+        saved = (T.EMIT, T.A, T.log)
+        lines = []
+        try:
+            T.A = types.SimpleNamespace(out=tempfile.mkdtemp())
+            T.log = lines.append
+            T.EMIT = T.Emitter(lambda l, s: self.marks.append((l, s)), run=self.fake_run)
+            T.EMIT.submit("blocked", ["blocked"])
+            T.EMIT.submit("waiting", ["waiting"])
+            self.wait_for(lambda: self.started == ["blocked"])
+            t0 = time.time()
+            self.assertEqual(T.finish_emits(), 2)
+            self.assertLess(time.time() - t0, 1.0)              # never waits for the render (its fake blocks 30 s)
+            self.assertTrue(lines and lines[0].startswith("stages done, draining 2 dashboard run(s)"), lines)
+            self.assertEqual(sorted(self.marks), [("blocked", "dropped"), ("waiting", "dropped")])
+        finally:
+            T.EMIT, T.A, T.log = saved
+
+    def test_a_resumed_run_renders_a_dropped_sweep_again_only_if_asked(self):
+        saved = (T.EMIT, T.A, dict(T.EMIT_STATES))
+        subs = []
+        try:
+            T.EMIT = types.SimpleNamespace(submit=lambda l, c: subs.append(l))
+            T.A = types.SimpleNamespace(emit_runs=True, smoke=False, bin="sim", emit_redo=False)
+            T.EMIT_STATES.clear()
+            T.EMIT_STATES.update({"x done": "done", "x dropped": "dropped", "x old": "submitted"})
+            for l in ("x done", "x dropped", "x old", "x new"):
+                T.emit_run("knight", l)
+            self.assertEqual(subs, ["x new"])
+            T.A.emit_redo = True
+            del subs[:]
+            for l in ("x done", "x dropped", "x old", "x new"):
+                T.emit_run("knight", l)
+            self.assertEqual(subs, ["x dropped", "x old", "x new"])   # a rendered sweep is never rendered twice
+        finally:
+            T.EMIT, T.A = saved[0], saved[1]
+            T.EMIT_STATES.clear(); T.EMIT_STATES.update(saved[2])
+
+    def test_a_legacy_emit_key_reads_as_submitted(self):
+        saved = (T.A, dict(T.EMIT_STATES), dict(T.TEXT))
+        try:
+            d = tempfile.mkdtemp()
+            T.A = types.SimpleNamespace(out=d)
+            with open(os.path.join(d, "cache.jsonl"), "w") as f:
+                f.write(json.dumps({"t": "emit:old sweep", "v": ""}) + "\n" + json.dumps({"e": "new sweep", "v": "done"}) + "\n")
+            T.load_cache()
+            self.assertEqual((T.EMIT_STATES["old sweep"], T.EMIT_STATES["new sweep"]), ("submitted", "done"))
+            self.assertNotIn("emit:old sweep", T.TEXT)
+        finally:
+            T.A = saved[0]
+            T.EMIT_STATES.clear(); T.EMIT_STATES.update(saved[1]); T.TEXT.clear(); T.TEXT.update(saved[2])
+
+
+class ResultStore(unittest.TestCase):   # sim-plan-1130 S1a item 2: one SQLite store replaces cache.jsonl, the import of an old round is exact
+    def setUp(self):
+        import store as S
+        self.S = S
+        self.d = tempfile.mkdtemp()
+        self.st = S.Store(os.path.join(self.d, "store", "results.sqlite"))
+
+    def key(self, cls="knight", b="0123456789abcdef"):
+        return json.dumps(["builtin", cls, "g3", ["knight:family.0=1.25"], "", "bin:%s|env:9d9c94b6aa000000" % b], separators=(",", ":"))
+
+    def test_round_trip_is_exact(self):
+        k = self.key()
+        v = (106.93, 1146.0, 74.159, 0.0179, 0.2798, 0.7202, 1 / 3.0, 1e-17)
+        self.st.put_rows(k, {1: v, 2: (1.0, 2, 3)})
+        self.assertEqual(self.st.rows(k), {1: v, 2: (1.0, 2, 3)})          # float bits AND int-vs-float as written
+        self.assertEqual(self.st.rows(k, [2, 9]), {2: (1.0, 2, 3)})
+        t = "SEED 1 x\n" * 1000 + "é"
+        self.st.put_text("card:knight:1:48:#bin:0123456789abcdef", t)
+        st2 = self.S.Store(self.st.path)                                     # another connection (a resumed driver) reads it
+        self.assertEqual(st2.text("card:knight:1:48:#bin:0123456789abcdef"), t)
+        self.assertEqual(st2.rows(k)[1], v)
+        self.assertIsNone(st2.text("card:knight:2:48:#bin:0123456789abcdef"))
+
+    def test_the_default_path_is_beside_the_rounds(self):
+        saved = os.environ.pop("MFO_TUNE_STORE", None)
+        try:
+            self.assertEqual(self.S.default_path("/x/_tuning/t1t2-1125"), "/x/_tuning/store/results.sqlite")
+            os.environ["MFO_TUNE_STORE"] = "/y/s.sqlite"
+            self.assertEqual(self.S.default_path("/x/_tuning/t1t2-1125"), "/y/s.sqlite")
+        finally:
+            os.environ.pop("MFO_TUNE_STORE", None)
+            if saved is not None:
+                os.environ["MFO_TUNE_STORE"] = saved
+
+    def test_import_of_an_old_round_is_exact_and_once(self):
+        out = os.path.join(self.d, "round")
+        os.makedirs(out)
+        k1, k2 = self.key(), self.key("archer")
+        lines = [{"k": k1, "s": 1, "v": [1.5, 2.0, 3.25]}, {"k": k1, "s": 2, "v": [4.0, 5.0, 6.0, 0.1, 0.2, 0.3]},
+                 {"t": "gap:[\"--classes\", \"mage\"]#bin:0123456789abcdef|env:x", "v": "GAPFIGHT mage nat 0 1 2\n"},
+                 {"t": "emit:tune knight x", "v": ""}, {"k": k1, "s": 1, "v": [9.5, 2.0, 3.25]}, {"k": k2, "s": 7, "v": [7.0, 0.0, 0.0]}]
+        with open(os.path.join(out, "cache.jsonl"), "w") as f:
+            f.write("".join(json.dumps(r) + "\n" for r in lines) + '{"k": "cut off')
+        open(os.path.join(out, "sim-0123456789ab.sh"), "w").write("#!/bin/sh\n")
+        n = self.st.import_jsonl(out, say=lambda m: None)
+        self.assertEqual((n["rows"], n["texts"], n["emits"], n["bad_lines"]), (4, 1, 1, 1))
+        self.assertEqual(self.st.rows(k1), {1: (9.5, 2.0, 3.25), 2: (4.0, 5.0, 6.0, 0.1, 0.2, 0.3)})   # the later line wins, as load_cache did
+        self.assertEqual(self.st.emit_states(out), {"tune knight x": "submitted"})
+        self.assertEqual(self.st.verify_jsonl(out), (4, []))
+        self.assertIsNone(self.st.import_jsonl(out, say=lambda m: None))      # once per file version
+        self.assertEqual(self.st.sources("mage@builtin/g3", "oracle", "x"), ["0123456789abcdef"])   # counted for the reuse sources
+        self.assertEqual(self.st.sources("knight@builtin/g3", "j", "x"), ["0123456789abcdef"])
+        self.assertTrue(os.path.exists(os.path.join(out, "cache.jsonl")))   # never deleted
+
+    def test_the_measured_timings_are_blanked_for_comparing_only(self):
+        S = self.S
+        a = "x\n\nDECISIONS\nclass|bracket idle hold sw/m heal.s heal% noHC% holdL iC% iR% inv dec.us tnt/m tR% decisions\nknight|natural 0.0 0.0 28.8 -1.00 -1.0 -1 -1.0 0.0 0.0 0 7.4 3.3 0 attack=71\n\nGAPDEC knight 16 7.4\n"
+        b = a.replace(" 7.4 3.3", " 9.1 3.3")
+        self.assertNotEqual(a, b)
+        self.assertEqual(S.norm_output(a), S.norm_output(b))
+        self.assertNotEqual(S.norm_output(a), S.norm_output(a.replace("28.8", "28.9")))   # every other column still counts
+        self.assertIn("GAPDEC knight 16 7.4", S.norm_output(a))                              # outside the section: untouched
+
+    def test_tags(self):
+        S = self.S
+        self.assertEqual(S.tag_of_key(self.key()), ("0123456789abcdef", "knight@builtin/g3", "j"))   # review-s1a F2: the world and config are in the scope
+        self.assertEqual(S.tag_of_key(json.dumps(["LoreRim", "knight", "off", [], "", "bin:0123456789abcdef"])), ("0123456789abcdef", "knight@LoreRim/off", "j"))
+        self.assertEqual(S.parse_scope("a,b@LoreRim/shipped"), ("a,b", "LoreRim", "shipped"))
+        self.assertEqual(S.tag_of_text('gap:["--seed", "1", "--classes", "mage", "--list", "<lists>/LoreRim.sim.json"]#bin:0123456789abcdef|sim:x'), ("0123456789abcdef", "mage@LoreRim/g3", "oracle"))
+        self.assertIsNone(S.tag_of_key(json.dumps(["builtin", "epi:knight", "g3", [], "", "bin:0123456789abcdef"])))   # the loot world: no cell
+        self.assertEqual(S.tag_of_text('gap:["--seed", "6001", "--classes", "mage", "--fights", "1"]#bin:0123456789abcdef|env:x'), ("0123456789abcdef", "mage@builtin/g3", "oracle"))
+        self.assertEqual(S.tag_of_text("card:thief:3:48:#bin:0123456789abcdef"), ("0123456789abcdef", "thief@builtin/g3", "j"))
+        self.assertIsNone(S.tag_of_text("floor:knight#bin:0123456789abcdef"))     # not in REUSE_KINDS: never reused
+        self.assertEqual(S.swap_bin(self.key(), "0123456789abcdef", "fedcba9876543210"), self.key(b="fedcba9876543210"))
+        self.assertIsNone(S.swap_bin(self.key(), "1111111111111111", "fedcba9876543210"))
+
+    def test_the_driver_reads_and_writes_only_the_store(self):
+        saved = (T.STORE, T.A)
+        try:
+            sim = os.path.join(self.d, "sim")
+            open(sim, "w").write("#!/bin/sh\n")
+            T.STORE, T.A = self.st, types.SimpleNamespace(no_worker=True, out=self.d, bin=sim, builtin_worth=None)
+            out = "SEED 3  J=55.10 (scenarios 1, natural 2)\nSWITCH 3 4 1.500\n"
+            sr = T.subprocess.run
+            try:
+                T.subprocess.run = lambda cmd, **kw: types.SimpleNamespace(returncode=0, stdout=out, stderr="")
+                T.run_chunk(self.key(), [sim], [3])
+                self.assertEqual(T.text_run("card:knight:1", [sim], "builtin"), out)
+            finally:
+                T.subprocess.run = sr
+            self.assertEqual(self.st.rows(self.key()), {3: (55.1, 4.0, 1.5)})
+            self.assertEqual(self.st.text("card:knight:1#" + T.ident("builtin", sim)), out)
+            self.assertFalse(os.path.exists(os.path.join(self.d, "cache.jsonl")))
+        finally:
+            T.STORE, T.A = saved
+
+
+FAKE_SIM = """#!/usr/bin/env python3
+# variant %(tag)s
+import sys
+a = sys.argv[1:]
+BUMP, FROM = %(bump)r, %(frm)r
+cur = 1.0 if "--curve" in a else 0.0
+if "--seeds" in a:
+    for s in [int(x) for x in a[a.index("--seeds") + 1].split(",")]:
+        j = 50.0 + 0.5 * s + cur + (BUMP if s >= FROM else 0.0)
+        print("SEED %%d  J=%%.2f (scenarios 0, natural 0)" %% (s, j))
+        print("SWITCH %%d 4 1.500" %% s)
+else:
+    print("TEXT " + " ".join(x for x in a if not x.startswith("/")) + (" bumped" if BUMP and "--seed" in a and int(a[a.index("--seed") + 1]) >= FROM else ""))
+"""
+
+
+class VerifiedReuse(unittest.TestCase):   # sim-plan-1130 S1a item 3: equal behaviour id -> reuse, re-checked, a mismatch poisons and stops
+    def setUp(self):
+        import store as S
+        import concurrent.futures as cf
+        self.S = S
+        self.d = tempfile.mkdtemp()
+        self.saved = (T.STORE, T.REUSER, T.A, T.POOL, T.CFG, T.log)
+        T.STORE = S.Store(os.path.join(self.d, "s.sqlite"))
+        T.POOL = cf.ThreadPoolExecutor(4)
+        T.CFG = dict(T.FULL)
+        self.logs = []
+        T.log = self.logs.append
+        T.SUMMARY.pop("cache_stats", None)
+        self.y = self.fake("y", 0.0, 10 ** 9)
+
+    def tearDown(self):
+        T.STORE, T.REUSER, T.A, T.POOL, T.CFG, T.log = self.saved
+
+    def fake(self, tag, bump, frm):
+        p = os.path.join(self.d, "sim-" + tag)
+        open(p, "w").write(FAKE_SIM % {"tag": tag, "bump": bump, "frm": frm})
+        os.chmod(p, 0o755)
+        return p
+
+    def use(self, binary):
+        T.A = types.SimpleNamespace(bin=binary, world="v2", builtin_worth=None, no_worker=True, out=self.d, store_only=False, worlds=["builtin"])
+        T.REUSER = T.Reuser(T.STORE, T.log)
+
+    def measure(self, binary, seeds, cls="knight"):
+        self.use(binary)
+        return T.jmany([T.req("builtin", cls, "g3", [], seeds)])[0]
+
+    def test_behaviour_id_equal_for_a_no_op_rebuild_and_not_after_a_change(self):
+        a, b, c = self.fake("a", 0.0, 10 ** 9), self.fake("b", 0.0, 10 ** 9), self.fake("c", 0.25, 3)
+        self.use(a)   # the witness plays the scope's world (world_args reads A)
+        self.assertNotEqual(T.sha(a), T.sha(b))                               # two different files ...
+        self.assertEqual(T.behaviour_id(a, "knight", "j"), T.behaviour_id(b, "knight", "j"))   # ... one behaviour
+        self.assertNotEqual(T.behaviour_id(a, "knight", "j"), T.behaviour_id(c, "knight", "j"))  # a change the witness seeds see
+        self.assertNotEqual(T.behaviour_id(a, "knight", "j"), T.behaviour_id(a, "knight", "oracle"))
+        self.assertEqual(len(T.witness_cmds(a, "knight", "oracle")), 3)
+
+    def test_an_equal_behaviour_reads_the_old_rows_and_checks_8_then_2_percent(self):
+        seeds = list(range(1, 65))
+        old = self.measure(self.y, seeds)
+        x = self.fake("x", 0.0, 10 ** 9)                                       # a rebuild that changed nothing this cell does
+        ran = []
+        rc = T.run_chunk
+        T.run_chunk = lambda k, cmd, s: (ran.extend(s), rc(k, cmd, s))[1]
+        try:
+            new = self.measure(x, seeds)
+        finally:
+            T.run_chunk = rc
+        self.assertEqual(new, old)
+        n_sample = sum(1 for s in seeds if int(__import__("hashlib").sha256(("%s|%s" % (T.key_of("builtin", "knight", "g3", (), None, x), s)).encode()).hexdigest()[:8], 16) % 50 == 0)
+        self.assertEqual(len(ran), max(8, n_sample))   # the 2% sample, topped up to the first 8 of the pair
+        bx, by = T.sha(x), T.sha(self.y)
+        self.assertEqual(T.STORE.reuse_row(bx, by, "knight@builtin/g3", "j")["checked"], len(ran))
+        self.assertEqual(T.STORE.reuse_row(bx, by, "knight@builtin/g3", "j")["state"], "ok")
+        cs = T.SUMMARY["cache_stats"]["-"]
+        self.assertEqual(cs["reused"] + cs["reuse_checked"], 64)
+        ran2 = []
+        T.run_chunk = lambda k, cmd, s: (ran2.extend(s), rc(k, cmd, s))[1]
+        try:
+            self.measure(x, list(range(101, 201)))                              # unseen seeds: measured on x itself, nothing to reuse
+            self.measure(self.y, list(range(201, 301)))
+            self.measure(x, list(range(201, 301)))                              # after 8 checks: only the 2% sample is re-run
+        finally:
+            T.run_chunk = rc
+        self.assertLess(len([s for s in ran2 if s > 200 and s <= 300]), 100 + 20)
+        self.assertGreater(sum(1 for s in ran2 if 200 < s <= 300), 100)          # y's own 100 ...
+        self.assertLess(sum(1 for s in ran2 if 200 < s <= 300) - 100, 12)        # ... and only the sample of x's
+
+    def test_a_mismatch_poisons_the_pair_and_stops_the_run(self):
+        seeds = list(range(10, 30))
+        self.measure(self.y, seeds)
+        z = self.fake("z", 0.25, 10)                                           # equal on the witness seeds 1..4, different from seed 10 on
+        self.assertEqual(T.behaviour_id(z, "knight", "j"), T.behaviour_id(self.y, "knight", "j"))
+        T.STORE.put_carry("knight", T.behaviour_id(z, "knight", "j"), "ctx", {"live": [], "dead": ["k1"]})   # a carry made under this id (as from y's rows)
+        T.STORE.put_carry("mage", "other", "ctx", {"live": [], "dead": []})
+        with self.assertRaises(RuntimeError) as e:
+            self.measure(z, seeds)
+        self.assertIn("REUSE POISONED", str(e.exception))
+        self.assertTrue(any("REUSE POISONED" in m for m in self.logs))
+        self.assertEqual(T.STORE.reuse_row(T.sha(z), T.sha(self.y), "knight@builtin/g3", "j")["state"], "poisoned")
+        self.assertEqual(T.STORE.carry("knight"), [])                           # review-s1a F3: the carry its rows may have fed is gone
+        self.assertEqual(T.STORE.carry("mage")[0][0], "other")                   # another class's carry stays
+        got = self.measure(z, seeds)                                           # the resume: y is closed, z measures the cell itself
+        self.assertEqual(got[0][0], 50.0 + 0.5 * 10 + 0.25)
+        self.assertEqual(self.measure(z, seeds), got)                           # and its own rows are what it reads
+
+    def world(self, name):
+        """A list world for the fakes: its compiled files in a temp CACHE_DIR, its potion-worth table in --out."""
+        self.saved_cache = getattr(self, "saved_cache", T.CACHE_DIR)
+        T.CACHE_DIR = self.d + "/lists/"
+        os.makedirs(T.CACHE_DIR, exist_ok=True)
+        for f in (name + ".sim.json", name + ".combatmods.json"):
+            open(T.CACHE_DIR + f, "w").write("{}")
+        open(os.path.join(self.d, "potworth-%s.txt" % name), "w").write("x 1\n")
+        self.addCleanup(lambda: setattr(T, "CACHE_DIR", self.saved_cache))
+
+    def test_reuse_is_per_world_and_config_with_its_own_witness_and_checks(self):   # review-s1a F2
+        self.world("W")
+        seeds = list(range(1, 41))
+        for w, cfg in (("builtin", "g3"), ("W", "g3"), ("builtin", "off")):
+            self.use(self.y)
+            T.jmany([T.req(w, "knight", cfg, [], seeds)])
+        p = os.path.join(self.d, "sim-x")                                       # a change that only shows on a LIST world
+        open(p, "w").write((FAKE_SIM % {"tag": "x", "bump": 0.0, "frm": 10 ** 9}).replace('cur = 1.0 if "--curve" in a else 0.0', 'cur = (1.0 if "--curve" in a else 0.0) + (0.5 if "--list" in a else 0.0)'))
+        os.chmod(p, 0o755)
+        self.use(p)
+        self.assertEqual(T.behaviour_id(p, "knight@builtin/g3", "j"), T.behaviour_id(self.y, "knight@builtin/g3", "j"))
+        self.assertNotEqual(T.behaviour_id(p, "knight@W/g3", "j"), T.behaviour_id(self.y, "knight@W/g3", "j"))   # the witness plays the list
+        self.assertIn("--list", T.witness_cmds(p, "knight@W/g3", "oracle")[2])
+        self.assertIn("off", T.witness_cmds(p, "knight@builtin/off", "j")[0])
+        bx, by = T.sha(p), T.sha(self.y)
+        got = {}
+        for w, cfg in (("builtin", "g3"), ("W", "g3"), ("builtin", "off")):
+            got[(w, cfg)] = T.jmany([T.req(w, "knight", cfg, [], seeds)])[0]      # no poison: W is never served from y
+        self.assertEqual(got[("W", "g3")][0][0], 50.0 + 0.5 + 0.5)                # measured on x itself
+        self.assertEqual(T.STORE.reuse_row(bx, by, "knight@W/g3", "j")["checked"], 0)
+        for sc in ("knight@builtin/g3", "knight@builtin/off"):                      # every (world, config) pays its own first 8 checks
+            self.assertGreaterEqual(T.STORE.reuse_row(bx, by, sc, "j")["checked"], 8)
+            self.assertEqual(T.STORE.reuse_row(bx, by, sc, "j")["state"], "ok")
+
+    def test_a_source_rebuilt_in_place_is_never_measured_for_its_old_rows(self):
+        self.measure(self.y, [1, 2, 3])
+        by = T.sha(self.y)
+        open(self.y, "a").write("# rebuilt in place\n")                         # the path now holds another binary
+        self.assertFalse(T.bin_live(self.y, by))
+        x = self.fake("x", 0.0, 10 ** 9)
+        self.use(x)
+        T.STORE.db.execute("DELETE FROM behaviour WHERE bin=?", (by,))            # as if it had never been recorded
+        self.assertEqual(T.REUSER.sources(T.sha(x), x, "knight@builtin/g3", "j"), [])
+        w = os.path.join(self.d, "sim-wrap.sh")                                   # a wrapper whose binary changed under it
+        open(w, "w").write("#!/bin/sh\n# tune_driver --sim-flags wrapper: binary sha256 %s\nexec %s --x \"$@\"\n" % (by, self.y))
+        self.assertFalse(T.bin_live(w, T.sha(w)))
+
+    def test_a_text_run_is_reused_and_checked(self):
+        self.use(self.y)
+        cmd = [self.y, "--seed", "6001", "--classes", "mage"]
+        t = T.text_run("gap:" + json.dumps(cmd[1:]), cmd, "builtin")
+        x = self.fake("x", 0.0, 10 ** 9)
+        self.use(x)
+        cmd = [x, "--seed", "6001", "--classes", "mage"]
+        self.assertEqual(T.text_run("gap:" + json.dumps(cmd[1:]), cmd, "builtin"), t)   # the first ones are re-run and compared
+        self.assertEqual(T.STORE.reuse_row(T.sha(x), T.sha(self.y), "mage@builtin/g3", "oracle")["checked"], 1)
+        z = self.fake("z", 0.25, 6000)
+        self.use(z)
+        T.STORE.put_bid(T.sha(z), "mage@builtin/g3", "oracle", T.STORE.bid(T.sha(self.y), "mage@builtin/g3", "oracle"))   # a planted equal id
+        cmd = [z, "--seed", "6001", "--classes", "mage"]
+        with self.assertRaises(RuntimeError):
+            T.text_run("gap:" + json.dumps(cmd[1:]), cmd, "builtin")
+
+    def test_carry_over_needs_every_cell_equal(self):
+        self.use(self.y)
+        for c in ("knight", "thief"):
+            T.REUSER.bid(T.sha(self.y), self.y, c + "@builtin/g3", "j")
+        old = {"config": {"bin_sha": "aaaa", "bin": self.y, "cell_list": ["knight", "thief"]}, "stages": {"classes": {"knight": {}}}}
+        x = self.fake("x", 0.0, 10 ** 9)
+        self.use(x)
+        lines = T.carry_over(old, "15", "bbbb", T.same_behaviour)
+        self.assertIn("carried over", lines[0])
+        self.assertEqual(T.SUMMARY["stages"], {"classes": {"knight": {}}})
+        z = self.fake("z", 0.25, 2)
+        self.use(z)
+        T.SUMMARY["stages"] = {}
+        lines = T.carry_over(old, "15", "cccc", T.same_behaviour)
+        self.assertIn("NOTHING is carried over", lines[0])
+        self.assertIn("knight@builtin/g3/j differs", lines[0])
+        self.assertEqual(T.SUMMARY["stages"], {})
+
+
+class GapSampleRule(unittest.TestCase):   # sim-plan-1130 S1a item 4; marth 11-30 on Q2: "Yes, cap. But if its looking bad get a map seed refresh"
+    def setUp(self):
+        self.saved = (T.CFG, T.log, dict(T.GAP_SAMPLE))
+        T.CFG = dict(T.FULL)
+        self.logs = []
+        T.log = self.logs.append
+
+    def tearDown(self):
+        T.CFG, T.log = self.saved[:2]
+        T.GAP_SAMPLE.clear(); T.GAP_SAMPLE.update(self.saved[2])
+
+    @staticmethod
+    def part(seed, gaps, fam="taunt"):
+        return {"fights": [(seed, j, "nat", 50.0, 50.0 + g) for j, g in enumerate(gaps)], "sit": {"attack|%s|ranked|x" % fam: (1, 1.0)}, "gen": {}, "dec": 1}
+
+    def test_the_three_readers(self):
+        P = self.part
+        one = T.gap_merge([P(1, [1.0])])
+        self.assertTrue(any(w.startswith("(iii)") for w in T.gap_settled(one, one)))
+        many = T.gap_merge([P(s, [1.0, 2.0, 3.0]) for s in range(6)])
+        self.assertEqual(T.gap_settled(many, many), [])
+        self.assertTrue(T.GAP_SAMPLE["tune_reader"])                               # marth 12-01 "Keep it precise" (review-s1a F7): reader (i) ON
+        self.assertEqual(T.gap_settled(many, many, (3.0, 1.0)), [])               # clearly non-zero
+        self.assertEqual(T.gap_settled(many, many, (0.9, 0.6)), [])               # inside +-1 U
+        self.assertTrue(T.gap_settled(many, many, (1.5, 0.9))[0].startswith("(i)"))   # neither
+        T.GAP_SAMPLE["tune_reader"] = False
+        self.assertEqual(T.gap_settled(many, many, (1.5, 0.9)), [])               # the switch: decisions only
+        other = T.gap_merge([P(s, [1.0, 2.0], "flee") for s in range(6)])
+        self.assertTrue(T.gap_settled(many, other)[0].startswith("(ii)"))          # the top (a) families moved
+
+    def test_looking_bad(self):
+        P = self.part
+        flat = T.gap_merge([P(s, [1.0, 2.0, 3.0, 2.0, 1.5]) for s in range(12)])
+        spike = T.gap_merge([P(s, [1.0, 2.0, 3.0, 2.0, 1.5]) for s in range(11)] + [P(99, [400.0, 300.0, 1.0, 2.0, 1.0])])
+        self.assertIsNone(T.gap_looks_bad(flat, ["(ii) x"], False))
+        self.assertIn("high variance", T.gap_looks_bad(spike, ["(ii) x"], False))
+        self.assertIsNone(T.gap_looks_bad(spike, [], False))                      # settled: never bad
+        self.assertEqual(T.gap_looks_bad(flat, ["(i) x"], True), "still unsettled at the cap")
+
+    def run_rule(self, per_cell):
+        """per_cell: cell -> fn(seed) -> (final gaps, shipped gaps, family)."""
+        asked = []
+
+        def measure(tasks):
+            asked.extend(tasks)
+            out = {}
+            for c, sd in tasks:
+                fg, sg, fam = per_cell[c](sd)
+                out[(c, sd)] = {"final": self.part(sd, fg, fam), "shipped": self.part(sd, sg, fam)}
+            return out
+
+        def tune_of(c, seeds, dat):
+            df = [uo - ui for sd in seeds for _, _, _, ui, uo in dat[(c, sd)]["final"]["fights"]]
+            ds = [uo - ui for sd in seeds for _, _, _, ui, uo in dat[(c, sd)]["shipped"]["fights"]]
+            return T.mse([a - b for a, b in zip(df, ds)])
+        res, _ = T.gap_sample(list(per_cell), measure, tune_of)
+        return res, asked
+
+    def test_a_settled_cell_stops_at_the_first_look_and_an_unsettled_one_never_passes_the_cap(self):
+        import random
+        T.GAP_SAMPLE["tune_reader"], T.GAP_SAMPLE["bad_sd_u"] = True, 1e9   # the machinery, driven by reader (i); no variance refresh
+        settled = lambda sd: ([2.0, 3.0, 4.0, 3.0], [1.0, 2.0, 3.0, 2.0], "taunt")              # change +1.0 exactly: se 0, clearly non-zero
+        rng = {}
+
+        def noisy(sd):   # the tuning change is noise around +1.5: never clearly non-zero nor inside +-1 U
+            r = rng.setdefault(sd, random.Random(sd))
+            f = [10.0 + r.gauss(0, 3) for _ in range(4)]
+            return f, [x - 1.5 + (40.0 if (sd + j) % 2 else -40.0) for j, x in enumerate(f)], "taunt"   # +1.5 with an se of ~3 U at 48 seeds: never settled
+        res, asked = self.run_rule({("builtin", "knight"): settled, ("builtin", "mage"): noisy})
+        k, m = res[("builtin", "knight")], res[("builtin", "mage")]
+        self.assertEqual((len(k["seeds"]), k["settled"], k["refreshed"]), (12, True, []))
+        self.assertEqual([lk["seeds"] for lk in m["looks"]], [12, 24, 36, 48, 60])      # grown to the cap, then ONE fresh block on top
+        self.assertFalse(m["settled"])
+        self.assertEqual(len(m["refreshed"]), T.GAP_SAMPLE["refreshes"])                  # unsettled at the cap: a refresh, then stop
+        self.assertEqual(m["refreshed"][0], {"block": 6501, "seeds": 12, "after": 48, "why": "still unsettled at the cap"})
+        self.assertEqual(m["seeds"], list(range(6001, 6049)) + list(range(6501, 6513)))   # marth 12-01: ADDED on top, nothing replaced (60)
+        self.assertEqual(sorted(sd for c, sd in asked if c == ("builtin", "mage")), m["seeds"])   # every seed run is in the result
+        self.assertTrue(any("UNSETTLED after the cap" in ln for ln in self.logs))
+
+    def test_a_few_bad_places_get_a_refresh_before_the_cap(self):
+        T.GAP_SAMPLE["tune_reader"] = True
+        def spiky(sd):   # one map in the first block rules the variance; the fresh block is calm and settles
+            if sd < 6500:
+                g = [400.0, 1.0, 2.0, 1.0] if sd == 6003 else [1.0, 2.0, 1.5, 1.0]
+                return g, [x - 1.3 + (5.0 if (sd + j) % 2 else -5.0) for j, x in enumerate(g)], "taunt"   # the change: +1.3, se ~0.7 at 12 seeds: unsettled
+            return [2.0, 3.0, 2.5, 2.0], [1.0, 2.0, 1.5, 1.0], "taunt"
+        res, asked = self.run_rule({("LoreRim", "archer"): spiky})
+        a = res[("LoreRim", "archer")]
+        self.assertEqual(len(a["refreshed"]), 1)
+        self.assertIn("high variance", a["refreshed"][0]["why"])
+        self.assertEqual(a["refreshed"][0]["after"], 12)                                  # refreshed at the first look, not grown
+        self.assertTrue(a["settled"])
+        self.assertEqual(a["seeds"], list(range(6001, 6013)) + list(range(6501, 6513)))   # the first 12 are KEPT and read with the fresh 12
+        self.assertEqual(len(asked), 24)
+
+    def test_a_fresh_block_never_settles_a_cell_on_its_own(self):   # marth 12-01 "Add fresh maps on top" (review-s1a F1)
+        T.GAP_SAMPLE["tune_reader"] = True
+        def first_bad(sd):   # the first block: change +1.5 under heavy noise (unsettled, high variance); the fresh block alone: +1.5 exactly (se 0: settled ALONE)
+            if sd < 6500:
+                g = [10.0 + (60.0 if (sd + j) % 2 else -60.0) for j in range(4)]
+                return g, [x - 1.5 + (40.0 if (sd + j) % 3 else -80.0) for j, x in enumerate(g)], "taunt"
+            return [3.0, 3.0, 3.0, 3.0], [1.5, 1.5, 1.5, 1.5], "taunt"
+        res, asked = self.run_rule({("builtin", "mage"): first_bad})
+        m = res[("builtin", "mage")]
+        self.assertIn("high variance", m["refreshed"][0]["why"])
+        self.assertEqual(m["refreshed"][0]["after"], 12)
+        self.assertEqual([lk["seeds"] for lk in m["looks"]], [12, 24, 36, 48])           # read pooled: not settled at 24, grown to the cap
+        self.assertFalse(m["settled"])
+        self.assertEqual(m["seeds"], list(range(6001, 6037)) + list(range(6501, 6513)))   # the cap counts every seed run (refresh included until 60)
+        self.assertEqual(len(asked), 48)
+
+    def test_the_follow_stage_reads_the_same_rule(self):
+        saved = (T.follow_oracle, T.final_curves, T.A)
+        seen = []
+        try:
+            T.CFG = dict(T.FULL, follow_seeds=2, gap_max_seeds=4)
+            T.A = types.SimpleNamespace(worlds=["builtin"], decisions="auto")
+            T.final_curves = lambda *a, **k: []
+
+            def orc(cls, base, seeds, hold=False):   # a gap of +0.5 +- 40 on the first block (on the search bar: unsettled), a calm +3 on the fresh one
+                seen.append(list(seeds))
+                return {"builtin": T.gap_merge([self.part(sd, [0.5 + (40.0 if (sd + j) % 2 else -40.0) for j in range(4)] if sd < 6500 else [3.0, 3.1, 2.9, 3.0]) for sd in seeds])}
+            T.follow_oracle = orc
+            st = {"cells": {}, "rows": {}, "kept": {}, "changed": []}
+            T.follow_class("knight", [], st)
+            cell = st["cells"]["knight"]
+            self.assertEqual((cell["seed_list"], cell["seeds"], cell["settled"]), ([6001, 6002, 6501, 6502], 4, False))   # the fresh block ADDED, read pooled
+            self.assertIn("high variance", cell["refreshed"][0]["why"])            # refreshed at the first look
+            self.assertEqual((cell["refreshed"][0]["block"], cell["refreshed"][0]["after"]), (6501, 2))
+            T.GAP_SAMPLE["bad_sd_u"] = 1e9                                          # without the variance test: grown to the cap, then refreshed
+            del seen[:]
+            st = {"cells": {}, "rows": {}, "kept": {}, "changed": []}
+            T.follow_class("knight", [], st)
+            cell = st["cells"]["knight"]
+            self.assertEqual(cell["refreshed"][0], {"block": 6501, "seeds": 2, "after": 4, "why": "still unsettled at the cap", "gap": cell["refreshed"][0]["gap"]})
+            self.assertEqual(cell["seed_list"], [6001, 6002, 6003, 6004, 6501, 6502])   # on top of the cap: 4 + 2
+            self.assertEqual(max(len(x) for x in seen), 6)
+        finally:
+            T.follow_oracle, T.final_curves, T.A = saved
+
+
+class OrderCarry(unittest.TestCase):   # sim-plan-1130 S1a item 5: the liveness screen is carried as ORDER only
+    def setUp(self):
+        import store as S
+        self.d = tempfile.mkdtemp()
+        self.saved = (T.STORE, T.REUSER, T.A, T.CFG, T.jmany)
+        sim = os.path.join(self.d, "sim")
+        open(sim, "w").write("x")
+        T.A = types.SimpleNamespace(bin=sim, world="v2", builtin_worth=None)
+        T.STORE = S.Store(":memory:")
+        T.CFG = dict(T.FULL)
+        self.bid = "b1"
+        T.REUSER = types.SimpleNamespace(bid=lambda b, p, c, lv: self.bid)
+        self.alive = {"k0", "k1"}   # knobs that move J
+        self.probed = []
+
+        self.fed = False
+
+        def jmany(reqs):
+            if self.fed and getattr(T.REUSE_SEEN, "srcs", None) is not None:
+                T.REUSE_SEEN.srcs.add("ysrc")   # as the real jmany does for a row served by alias
+            out = []
+            for w, c, g, curves, sets, b, seeds in reqs:
+                names = [cv.split(":")[1].split("=")[0] for cv in curves]
+                self.probed += names
+                out.append([(50.0 + sum(1.0 for n in names if n in self.alive), 0, 0)] * len(seeds))
+            return out
+        T.jmany = jmany
+        self.kn = [("k%d" % i, "{c}:k%d={v}" % i, 1.0, [0.5, 2.0]) for i in range(40)]
+
+    def tearDown(self):
+        T.STORE, T.REUSER, T.A, T.CFG, T.jmany = self.saved
+
+    def run_(self, base=()):
+        del self.probed[:]
+        live, dead, note = T.liveness("knight", self.kn, list(base), range(1, 7))
+        return [n for _, n, *_ in live], [n for _, n, *_ in dead], note, set(self.probed)
+
+    def test_first_round_probes_all_and_a_same_behaviour_round_skips_the_dead(self):
+        live, dead, note, pr = self.run_()
+        self.assertEqual((sorted(live), len(dead), len(pr)), (["k0", "k1"], 38, 40))
+        live2, dead2, note2, pr2 = self.run_()
+        self.assertEqual((live2, dead2), (live, dead))
+        self.assertEqual(pr2, {"k0", "k1"})                       # the 38 dead knobs are not probed again
+        self.assertIn("38 dead knob(s) carried", note2)
+        live3, _, _, pr3 = self.run_(base=["melee:x=1"])            # another context (base table): every knob probed (CARRY sample 1.0)
+        self.assertEqual(len(pr3 - {"x"}), 40)                 # (the base curve's own name is in every request)
+        self.assertEqual(sorted(live3), ["k0", "k1"])
+
+    def test_another_behaviour_probes_every_carried_dead_knob(self):   # coordinator 12-01 on review-s1a F5
+        self.run_()
+        self.bid = "b2"
+        self.alive.add("k17")                                       # the change woke one knob of its mechanic
+        live, dead, note, pr = self.run_()
+        self.assertEqual(len(pr), 40)
+        self.assertIn("k17", live)
+
+    def test_a_knob_whose_definition_changed_is_probed_again(self):   # review-s1a F4: same id, same base, another range
+        self.run_()
+        self.alive.add("k5")                                         # alive only at its new outer value
+        self.kn[5] = ("k5", "{c}:k5={v}", 1.0, [0.1, 9.0])
+        live, dead, note, pr = self.run_()
+        self.assertEqual(len(pr), 40)
+        self.assertIn("k5", live)
+
+    def test_a_carry_fed_by_another_binary_is_never_same(self):     # review-s1a F3
+        self.fed = True
+        self.run_()
+        self.assertEqual(T.STORE.carry("knight")[0][2]["fed_by"], ["ysrc"])
+        self.fed = False
+        live, dead, note, pr = self.run_()
+        self.assertEqual(len(pr), 40)                               # not trusted as "same": every knob probed, on this binary's own rows
+        live, dead, note, pr = self.run_()
+        self.assertEqual(pr, {"k0", "k1"})                           # now carried from its own measurement
+
+
+FAKE_SERVE = """#!/usr/bin/env python3
+import sys
+def job(args):   # what the simulator prints for one run: a stderr line first (sim.cpp ENV SKIPPED), then the text
+    return ("ENV SKIPPED 1 anomalous place(s): /x/a.mfoenv (largest walk component under 250000 square units)\\n",
+            "RUN %%s\\nROW 1 2 3\\n" %% " ".join(args), 3 if "--fail" in args else 0)
+if len(sys.argv) > 1 and sys.argv[1] == "--serve":
+    for line in sys.stdin:
+        err, out, rc = job(line.rstrip("\\n").split("\\t"))
+        sys.stdout.write(err + out + "@@END %%d\\n" %% rc); sys.stdout.flush()
+else:
+    err, out, rc = job(sys.argv[1:])
+    sys.stderr.write(err); sys.stdout.write(out); sys.exit(rc)
+"""
+
+
+class TextOnWorkers(unittest.TestCase):   # sim-plan-1130 S1a item 6: a text run on a `sim --serve` worker stores what the direct run stores
+    def setUp(self):
+        import store as S
+        self.S = S
+        self.d = tempfile.mkdtemp()
+        self.saved = (T.STORE, T.REUSER, T.A, T.WORKERS.copy())
+        T.REUSER = None
+        self.sim = os.path.join(self.d, "sim")
+        open(self.sim, "w").write(FAKE_SERVE % {})
+        os.chmod(self.sim, 0o755)
+
+    def tearDown(self):
+        for q in T.WORKERS.values():
+            while not q.empty():
+                w = q.get_nowait()
+                w.stdin.close()
+                w.stdout.close()
+                w.wait()
+        T.WORKERS.clear()
+        T.WORKERS.update(self.saved[3])
+        T.STORE, T.REUSER, T.A = self.saved[:3]
+
+    def run_text(self, no_worker, args):
+        T.A = types.SimpleNamespace(bin=self.sim, world="v2", builtin_worth=None, no_worker=no_worker, out=self.d, store_only=False, worlds=["builtin"])
+        T.STORE = self.S.Store(":memory:")
+        return T.text_run("card:x", [self.sim, "--no-json"] + args)
+
+    def test_worker_text_equals_the_direct_runs_stdout(self):
+        direct = self.run_text(True, ["--seed", "1"])
+        worker = self.run_text(False, ["--seed", "1"])
+        self.assertEqual(worker, direct)
+        self.assertNotIn("ENV SKIPPED", worker)
+        self.assertEqual(len(T.WORKERS[self.sim].queue), 1)   # the worker went back to its queue for the next job
+
+    def test_a_failed_worker_job_raises_and_is_never_stored(self):
+        with self.assertRaises(RuntimeError) as e:
+            self.run_text(False, ["--fail"])
+        self.assertIn("exit 3", str(e.exception))
+        self.assertEqual(T.STORE.text(self.S.norm_text_key("card:x") + "#" + T.ident(None, self.sim)), None)
+
+    def test_only_a_whole_listed_line_is_dropped(self):
+        self.assertEqual(T.worker_stdout("A\nENV SKIPPED 2 anomalous place(s): p (q)\nB\n"), "A\nB\n")
+        self.assertEqual(T.worker_stdout("A ENV SKIPPED 2 anomalous place(s): p\n"), "A ENV SKIPPED 2 anomalous place(s): p\n")
+
+
 if __name__ == "__main__":
     unittest.main()
