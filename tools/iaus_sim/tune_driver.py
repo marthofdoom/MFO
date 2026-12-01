@@ -458,6 +458,18 @@ def run_worker(cmd):
     return rc, "".join(out)
 
 
+# A worker's job joins the simulator's stderr to its stdout (sim.cpp main, --serve). A direct run's text is stdout only, so a text run on a
+# worker drops the lines the simulator writes to stderr in a normal run, and its text is the direct run's byte for byte (S1a item 6;
+# proven on every text kind, s1a-driver log). One table: a new stderr line of a normal run is a row here, else it would be stored.
+STDERR_LINES = (re.compile(r"^ENV SKIPPED \d+ anomalous place\(s\):.*\n", re.M),)
+
+
+def worker_stdout(out):
+    for rx in STDERR_LINES:
+        out = rx.sub("", out)
+    return out
+
+
 def run_chunk(k, cmd, seeds):
     full = cmd + ["--seeds", ",".join(str(s) for s in seeds)]
     if A.no_worker:
@@ -527,10 +539,14 @@ def text_run(key, cmd, world=None, check=None):
         return alias[1]
     if getattr(A, "store_only", False):
         raise RuntimeError("--store-only: the text run %s is not in the store" % key[:300])
-    r = subprocess.run(cmd, capture_output=True, text=True)
-    if r.returncode != 0:
-        raise RuntimeError("the simulator failed (exit %d): %s\n%s\n%s" % (r.returncode, " ".join(cmd), r.stdout[-400:], r.stderr[-400:]))
-    got = r.stdout
+    if getattr(A, "no_worker", True):
+        r = subprocess.run(cmd, capture_output=True, text=True)
+        rc, got, err = r.returncode, r.stdout, r.stderr
+    else:   # S1a item 6: on a persistent `sim --serve` worker like the J chunks (the lists are parsed once per worker, not once per run)
+        rc, got = run_worker(cmd)
+        got, err = worker_stdout(got), ""
+    if rc != 0:
+        raise RuntimeError("the simulator failed (exit %d): %s\n%s\n%s" % (rc, " ".join(cmd), got[-400:], err[-400:]))
     if check:
         check(got)   # an output its reader rejects raises HERE, before it is cached: a bad output is never replayed
     STORE.put_text(key, got, storemod.tag_of_text(key))
