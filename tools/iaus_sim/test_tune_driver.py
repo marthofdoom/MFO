@@ -1983,5 +1983,65 @@ class OrderCarry(unittest.TestCase):   # sim-plan-1130 S1a item 5: the liveness 
         self.assertIn("came alive", note)
 
 
+FAKE_SERVE = """#!/usr/bin/env python3
+import sys
+def job(args):   # what the simulator prints for one run: a stderr line first (sim.cpp ENV SKIPPED), then the text
+    return ("ENV SKIPPED 1 anomalous place(s): /x/a.mfoenv (largest walk component under 250000 square units)\\n",
+            "RUN %%s\\nROW 1 2 3\\n" %% " ".join(args), 3 if "--fail" in args else 0)
+if len(sys.argv) > 1 and sys.argv[1] == "--serve":
+    for line in sys.stdin:
+        err, out, rc = job(line.rstrip("\\n").split("\\t"))
+        sys.stdout.write(err + out + "@@END %%d\\n" %% rc); sys.stdout.flush()
+else:
+    err, out, rc = job(sys.argv[1:])
+    sys.stderr.write(err); sys.stdout.write(out); sys.exit(rc)
+"""
+
+
+class TextOnWorkers(unittest.TestCase):   # sim-plan-1130 S1a item 6: a text run on a `sim --serve` worker stores what the direct run stores
+    def setUp(self):
+        import store as S
+        self.S = S
+        self.d = tempfile.mkdtemp()
+        self.saved = (T.STORE, T.REUSER, T.A, T.WORKERS.copy())
+        T.REUSER = None
+        self.sim = os.path.join(self.d, "sim")
+        open(self.sim, "w").write(FAKE_SERVE % {})
+        os.chmod(self.sim, 0o755)
+
+    def tearDown(self):
+        for q in T.WORKERS.values():
+            while not q.empty():
+                w = q.get_nowait()
+                w.stdin.close()
+                w.stdout.close()
+                w.wait()
+        T.WORKERS.clear()
+        T.WORKERS.update(self.saved[3])
+        T.STORE, T.REUSER, T.A = self.saved[:3]
+
+    def run_text(self, no_worker, args):
+        T.A = types.SimpleNamespace(bin=self.sim, world="v2", builtin_worth=None, no_worker=no_worker, out=self.d, store_only=False, worlds=["builtin"])
+        T.STORE = self.S.Store(":memory:")
+        return T.text_run("card:x", [self.sim, "--no-json"] + args)
+
+    def test_worker_text_equals_the_direct_runs_stdout(self):
+        direct = self.run_text(True, ["--seed", "1"])
+        worker = self.run_text(False, ["--seed", "1"])
+        self.assertEqual(worker, direct)
+        self.assertNotIn("ENV SKIPPED", worker)
+        self.assertEqual(len(T.WORKERS[self.sim].queue), 1)   # the worker went back to its queue for the next job
+
+    def test_a_failed_worker_job_raises_and_is_never_stored(self):
+        with self.assertRaises(RuntimeError) as e:
+            self.run_text(False, ["--fail"])
+        self.assertIn("exit 3", str(e.exception))
+        self.assertEqual(T.STORE.text(self.S.norm_text_key("card:x") + "#" + T.ident(None, self.sim)), None)
+
+    def test_only_a_whole_listed_line_is_dropped(self):
+        self.assertEqual(T.worker_stdout("A\nENV SKIPPED 2 anomalous place(s): p (q)\nB\n"), "A\nB\n")
+        self.assertEqual(T.worker_stdout("A ENV SKIPPED 2 anomalous place(s): p\n"), "A ENV SKIPPED 2 anomalous place(s): p\n")
+
+
 if __name__ == "__main__":
     unittest.main()
