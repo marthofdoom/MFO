@@ -106,6 +106,11 @@ namespace MFO::APMFBridge {
             // identity like denyOnly: the flags are fixed at RequestCast and Repoint cannot add or clear the bit, so a change
             // is a release and a new claim, never an in-place update. False for every claim that predates the adoption.
             bool             fireOnce = false;
+#ifdef MFO_DEV_SELFTEST
+            // DEV BUILDS ONLY, M-C0: this claim was filed with kCastFlag_CarrierRow (the dev carrier wish, apmf/DevCarrier.cpp). Part of
+            // the identity like fireOnce (DevCarrierSame in Bridge.cpp): the flags are fixed at RequestCast.
+            bool             carrier = false;
+#endif
             // Who filed it (set where the handle is assigned): ReleaseClaimLocked has no follower, and a fire-once claim's Fired end
             // is read there before the release (deck-strict 11-25: the fire was never seen once the claim was gone).
             RE::FormID       owner = 0;
@@ -380,6 +385,17 @@ namespace MFO::APMFBridge {
         inline constexpr std::uint32_t kCorpseTargetAbi = 42;
         // ABI v47: kCastFlag_FireOnce + kCastSeat_FireOnce (cast/SeatRows.h kMinAbiFireOnce is the same fact, static_assert-ed in CastClaims.cpp).
         inline constexpr std::uint32_t kFireOnceAbi = 47;
+
+#ifdef MFO_DEV_SELFTEST
+        // DEV BUILDS ONLY, M-C0 (apmf/DevCarrier.cpp, the carrier driver). DevCarrierWish: should the RequestCast of a_spell by
+        // a_follower carry kCastFlag_CarrierRow now (a self-test's wish stands, Harbinger serves the bit, and the claim is a driving
+        // single-hand claim with no stop percent and no corpse target). The ONE reader: the request builder and both identity
+        // compares call it. DevNoteCarrierFiled: the outcome of a RequestCast of that (follower, spell), counted and logged.
+        // Any thread; a leaf lock (callers may hold g_mx).
+        bool DevCarrierWish(std::uint32_t a_abi, RE::FormID a_follower, RE::FormID a_spell, bool a_denyOnly, std::uint32_t a_stopPct,
+                            std::int32_t a_hand, bool a_corpse);
+        void DevNoteCarrierFiled(RE::FormID a_follower, RE::FormID a_spell, bool a_carrier, APMF_API::Handle a_handle);
+#endif
 
         // The shared claim helpers (defined in apmf/Bridge.cpp; see their doc comments
         // there). Caller holds g_mx for all of them.

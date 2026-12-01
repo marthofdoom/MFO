@@ -80,6 +80,14 @@ namespace MFO::SelfTest {
         ClassSpec               cls;
         SpawnSpec               spawn;
         unsigned                probes = 0;
+        // MAGICKA LENDS (M-C0; the same ledger kinds as feat/anim-test-carrier2's "lendp" / "lend"). > 0: his magicka is raised by this
+        // much for the run, read back, recorded in the ledger, taken back at the end and swept on load. magickaLend is a PERMANENT
+        // actor-value modifier (the engine builds a combat item only when GetPermanentActorValue(Magicka) >= the spell's real cost);
+        // magickaLendTemp is a TEMPORARY one (he can afford the cast, the engine's item admission does not count it). fillMagicka:
+        // his magicka damage is restored once, after the lends. All main thread.
+        float                   magickaLend = 0.0f;
+        float                   magickaLendTemp = 0.0f;
+        bool                    fillMagicka = false;
     };
 
     // Everything a test reads. Built by the runner on the WORKER each call (re-found, #2). Pure reads
@@ -99,6 +107,7 @@ namespace MFO::SelfTest {
         int                                   respawnsLeft = 0;
         bool                                  spawnRun = false;
         bool                                  everInCombat = false;
+        std::uint32_t                         token = 0;   // the run's fixture token (a mid-run fixture, PostMagickaLend, rides the run's ledger)
     };
 
     struct TestDef {
@@ -141,6 +150,10 @@ namespace MFO::SelfTest {
     void                         RegisterPerkEffects();// TestsPerkEffects.cpp: the perk-effect table test (1dfcuabd2pk; called from RegisterAll, after RegisterStorage)
     void                         ClearT2State();       // TestsT2.cpp: their main-thread result cache (called by ClearTestState)
     const std::vector<ManualItem>& T2ManualItems();    // TestsT2.cpp: the T2 steps a human must judge (appended to ManualItems())
+    void                         RegisterCarrier();    // TestsCarrier.cpp: M-C0, the Harbinger ABI v50 carrier row driver (called from RegisterAll, after RegisterPerkEffects)
+    void                         RegisterCarrierSinks();   // TestsCarrier.cpp: its TESSpellCastEvent sink (MAIN thread, from RegisterSinks' posted closure)
+    void                         ClearCarrierState();  // TestsCarrier.cpp: its session caches and every dev carrier wish (called by ClearTestState)
+    const std::vector<ManualItem>& CarrierManualItems();   // TestsCarrier.cpp: carrier.save (appended to ManualItems())
 
     // ── shared read helpers (Runner.cpp) ─────────────────────────────────────────────────────────
     // Count of a_form in a_actor's own inventory (any thread the codebase already walks inventories
@@ -160,7 +173,11 @@ namespace MFO::SelfTest {
         bool        info = false;
     };
 
-    enum class FixtureKind : std::uint8_t { Item, Spell, Spawn, Hurt };
+    enum class FixtureKind : std::uint8_t { Item, Spell, Spawn, Hurt, Lend, LendP };
+    // A magicka lend (M-C0): "lendp" = a PERMANENT modifier, "lend" = a TEMPORARY one (the 'MFST' kind strings feat/anim-test-carrier2
+    // uses, same meaning). `added` = the magicka the lend raised that modifier by, x10; `before` = that modifier BEFORE the lend, x10,
+    // plus this bias (the ledger's `before` must stay >= 0). An orphan's take-back never lowers the modifier below that value.
+    inline constexpr std::int32_t kLendBeforeBias = 500000;
     struct Fixture {
         std::uint32_t token = 0;      // the run that added it; 0 = loaded from a save (an orphan)
         std::string   testId;
@@ -206,6 +223,11 @@ namespace MFO::SelfTest {
     void PostFixtureCleanup(std::uint32_t a_token, const char* a_why);
     // Main thread, from the closure that spawned the first one: another hostile for the same run (the first died).
     void PostRespawn(std::uint32_t a_token, const std::string& a_testId, RE::FormID a_follower, const SpawnSpec& a_spec);
+    // M-C0: a MID-RUN magicka lend on the run's ledger (a_permanent: kPermanent, else kTemporary), main thread, read back; the
+    // outcome lands in g_lendAcks[a_token] (ok + what landed). Removed with the run's other fixtures.
+    void PostMagickaLend(std::uint32_t a_token, const std::string& a_testId, RE::FormID a_follower, float a_amount, bool a_permanent);
+    struct LendAck { bool done = false, ok = false; std::string note; };
+    inline std::unordered_map<std::uint32_t, LendAck> g_lendAcks;   // g_mx
 
     // ── Setup.cpp: rows / class state / probes / the safety check (WORKER unless noted) ─────────────────
     struct RunSetup {

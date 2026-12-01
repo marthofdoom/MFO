@@ -341,7 +341,24 @@ namespace MFO::APMFBridge {
             ownLos = !wantDenyOnly && !corpse && wantTarget != 0 && wantTarget != follower &&
                                 api->abiVersion >= 18 && LosSupported();
             if (ownLos) req.flags |= APMF_API::kCastFlag_OwnLineOfSight;
+#ifdef MFO_DEV_SELFTEST
+            // M-C0 (DEV BUILDS ONLY): a self-test's carrier wish (apmf/DevCarrier.cpp DevCarrierWish, the one reader).
+            if (DevCarrierWish(api->abiVersion, follower, wantSpell, wantDenyOnly, wantStopPct, wantHand, corpse))
+                req.flags |= APMF_API::kCastFlag_CarrierRow;
+#endif
             return req;
+        }
+
+        // M-C0: the dev carrier bit is part of a cast claim's identity (CastClaim::carrier). Always true in a release build.
+        bool DevCarrierSame([[maybe_unused]] const CastClaim& c, [[maybe_unused]] const APMF_API::APMF_API_v5* api,
+                            [[maybe_unused]] RE::FormID follower, [[maybe_unused]] RE::FormID spell, [[maybe_unused]] RE::FormID target,
+                            [[maybe_unused]] std::int32_t hand, [[maybe_unused]] std::uint32_t stopPct, [[maybe_unused]] bool denyOnly) {
+#ifdef MFO_DEV_SELFTEST
+            const bool corpse = !denyOnly && target != 0 && target != follower && api->abiVersion >= kCorpseTargetAbi && ReanimateSpell(spell);
+            return c.carrier == DevCarrierWish(api->abiVersion, follower, spell, denyOnly, stopPct, hand, corpse);
+#else
+            return true;
+#endif
         }
     }
 
@@ -390,7 +407,8 @@ namespace MFO::APMFBridge {
             if (c.handle != APMF_API::kInvalidHandle && c.spell == wantSpell &&
                 c.target == wantTarget && c.hand == wantHand &&
                 c.conc == wantConc && c.stopPct == wantStopPct &&
-                c.denyOnly == wantDenyOnly && c.fullFloor == wantFullFloor && c.fireOnce == wantFireOnce) {
+                c.denyOnly == wantDenyOnly && c.fullFloor == wantFullFloor && c.fireOnce == wantFireOnce &&
+                DevCarrierSame(c, api, follower, wantSpell, wantTarget, wantHand, wantStopPct, wantDenyOnly)) {
                 // ABI v6 (cast-claim observability, 2026-09-06): do NOT trust a
                 // stored handle blindly on the unchanged fast path -- APMF
                 // auto-expires a claim at its own TTL with no notice to the
@@ -645,6 +663,10 @@ namespace MFO::APMFBridge {
                 req.flags &= ~APMF_API::kCastFlag_OwnLineOfSight;
                 c.handle = api->RequestCast(follower, kOwnBasis, &req);
             }
+#ifdef MFO_DEV_SELFTEST
+            const bool devCarrier = (req.flags & APMF_API::kCastFlag_CarrierRow) != 0;   // M-C0: what was really filed
+            if (!wantDenyOnly) DevNoteCarrierFiled(follower, wantSpell, devCarrier, c.handle);
+#endif
             // [cfc] dual-cast ask vs. observed outcome (marth 2026-09-06): the flag is a
             // HINT (APMF_API.h) -- APMF may still only arm one hand, and never reports which.
             // This distinguishes "asked for dual, claim granted" (engine may still degrade to
@@ -669,6 +691,9 @@ namespace MFO::APMFBridge {
                 c.denyOnly = wantDenyOnly;
                 c.fullFloor = wantFullFloor;
                 c.fireOnce  = wantFireOnce;
+#ifdef MFO_DEV_SELFTEST
+                c.carrier   = devCarrier;
+#endif
                 c.owner     = follower;
                 if (wantFireOnce)   // a NEW claim at that target: its own fire counts
                     if (const auto fs = g_fireOnceSpent.find((static_cast<std::uint64_t>(follower) << 32) | wantSpell);
@@ -754,7 +779,8 @@ namespace MFO::APMFBridge {
             const CastClaim& c = a_heal ? it->second.heal[slot] : it->second.offense[slot];
             if (c.handle != APMF_API::kInvalidHandle && c.spell == a_spell && c.target == a_target &&
                 c.hand == hand && c.conc == a_concentration && c.stopPct == a_stopPct &&
-                !c.denyOnly && !c.fullFloor && c.fireOnce == (a_fireOnce && !a_heal))
+                !c.denyOnly && !c.fullFloor && c.fireOnce == (a_fireOnce && !a_heal) &&
+                DevCarrierSame(c, v5, a_follower, a_spell, a_target, hand, a_stopPct, /*denyOnly=*/false))
                 return ServeAnswer::Unknown;
         }
         bool ownLos = false;

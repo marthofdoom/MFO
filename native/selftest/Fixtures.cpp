@@ -68,6 +68,31 @@ namespace MFO::SelfTest {
             return true;
         }
 
+        // MAIN THREAD. One magicka lend (M-C0): raises his PERMANENT (a_permanent) or TEMPORARY magicka modifier by a_amount, reads it back
+        // and records what landed (kind "lendp" / "lend"). False + a_note when it did not land as asked (never masked); whatever did land is
+        // in a_rec so the run's cleanup takes it back.
+        bool LendMagicka(RE::Actor* a_actor, float a_amount, bool a_permanent, std::uint32_t a_token, const std::string& a_testId,
+                         std::vector<Fixture>& a_rec, std::string& a_note) {
+            const auto mod    = a_permanent ? RE::ACTOR_VALUE_MODIFIER::kPermanent : RE::ACTOR_VALUE_MODIFIER::kTemporary;
+            const char* which = a_permanent ? "permanent" : "temporary";
+            auto*       avo   = a_actor->AsActorValueOwner();
+            if (!avo) { a_note = std::format("magicka lend of {:.0f} ({}): no actor-value owner", a_amount, which); return false; }
+            const float before = a_actor->GetActorValueModifier(mod, RE::ActorValue::kMagicka);
+            avo->RestoreActorValue(mod, RE::ActorValue::kMagicka, a_amount);   // adds a_amount to that modifier (the call the hurt fixture makes with kDamage)
+            const float after  = a_actor->GetActorValueModifier(mod, RE::ActorValue::kMagicka);
+            const float landed = after - before;
+            if (landed > 0.05f)
+                a_rec.push_back({ a_token, a_testId, a_actor->GetFormID(), a_permanent ? FixtureKind::LendP : FixtureKind::Lend, 0,
+                                  static_cast<std::int32_t>(landed * 10.0f + 0.5f), static_cast<std::int32_t>(std::lround(before * 10.0f)) + kLendBeforeBias });
+            if (std::abs(landed - a_amount) > 0.5f) {
+                a_note = std::format("magicka lend of {:.0f} did not land ({} modifier {:.1f} -> {:.1f})", a_amount, which, before, after);
+                return false;
+            }
+            a_note = std::format("magicka lent +{:.0f} ({} modifier {:.1f} -> {:.1f}; permanent magicka now {:.0f})", landed, which, before, after,
+                                 avo->GetPermanentActorValue(RE::ActorValue::kMagicka));
+            return true;
+        }
+
         std::string Join(const std::vector<std::string>& a_parts) {
             std::string out;
             for (const auto& p : a_parts) out += (out.empty() ? "" : ", ") + p;
@@ -131,6 +156,19 @@ namespace MFO::SelfTest {
                     }
                     rec.push_back({ a_token, testId, a_follower, FixtureKind::Spell, sid, 1, 0 });
                     did.push_back(std::format("taught '{}'", FormName(sid)));
+                }
+            }
+            for (const auto& [amount, perm] : { std::pair{ req.magickaLend, true }, std::pair{ req.magickaLendTemp, false } }) {
+                if (!failed.empty() || !(amount > 0.0f)) continue;
+                std::string note;
+                if (LendMagicka(actor, amount, perm, a_token, testId, rec, note)) did.push_back(note);
+                else failed = note;
+            }
+            if (failed.empty() && req.fillMagicka) {
+                const float lost = std::max(0.0f, -actor->GetActorValueModifier(RE::ACTOR_VALUE_MODIFIER::kDamage, RE::ActorValue::kMagicka));
+                if (auto* avo = actor->AsActorValueOwner(); avo && lost > 0.0f) {
+                    avo->RestoreActorValue(RE::ACTOR_VALUE_MODIFIER::kDamage, RE::ActorValue::kMagicka, lost);
+                    did.push_back(std::format("magicka refilled by {:.0f}", lost));
                 }
             }
             if (failed.empty() && req.spawn.hurtPct > 0.0f) {
@@ -218,6 +256,25 @@ namespace MFO::SelfTest {
                         spdlog::error("[selftest] fixture cleanup ({}): '{}' count is {} after removing {} from {}",
                                       why, FormName(f.form), after, remove, cur);
                     doneIdx.push_back(i);
+                } else if (f.kind == FixtureKind::Lend || f.kind == FixtureKind::LendP) {
+                    // Take back what was lent ("lendp" from the permanent modifier, "lend" from the temporary one). A live run takes back
+                    // exactly the lend; an orphan loaded from a save never goes below his own modifier from before the lend.
+                    const auto  mod   = f.kind == FixtureKind::LendP ? RE::ACTOR_VALUE_MODIFIER::kPermanent : RE::ACTOR_VALUE_MODIFIER::kTemporary;
+                    const float lent  = f.added / 10.0f;
+                    const float floor = static_cast<float>(f.before - kLendBeforeBias) / 10.0f;
+                    const float cur   = actor->GetActorValueModifier(mod, RE::ActorValue::kMagicka);
+                    const float take  = f.token != 0 ? lent : std::clamp(cur - floor, 0.0f, lent);
+                    if (auto* avo = actor->AsActorValueOwner(); avo && take > 0.0f) avo->RestoreActorValue(mod, RE::ActorValue::kMagicka, -take);
+                    const float after = actor->GetActorValueModifier(mod, RE::ActorValue::kMagicka);
+                    const char* which = f.kind == FixtureKind::LendP ? "permanent" : "temporary";
+                    if (take + 0.5f < lent || std::abs((cur - after) - take) > 0.5f)
+                        spdlog::error("[selftest] fixture cleanup ({}): {:08X} magicka lend ({}): took back {:.1f} of {:.1f} (modifier {:.1f} -> {:.1f}, "
+                                      "{:.1f} before the lend): something else changed it, or the save did not keep the lend; never taken below his own value",
+                                      why, f.follower, which, cur - after, lent, cur, after, floor);
+                    else
+                        spdlog::info("[selftest] fixture removed ({}): {:08X} magicka lend ({}) of {:.1f} taken back (modifier {:.1f} -> {:.1f})",
+                                     why, f.follower, which, take, cur, after);
+                    doneIdx.push_back(i);
                 } else if (f.kind == FixtureKind::Hurt) {
                     auto* avo = actor->AsActorValueOwner();
                     const float want = f.added / 10.0f;
@@ -255,6 +312,24 @@ namespace MFO::SelfTest {
                     }
                 }
             }
+        });
+    }
+
+    void PostMagickaLend(std::uint32_t a_token, const std::string& a_testId, RE::FormID a_follower, float a_amount, bool a_permanent) {
+        {
+            std::lock_guard lk(g_mx);
+            g_lendAcks[a_token] = {};
+        }
+        MainThread::Post([a_token, testId = a_testId, a_follower, a_amount, a_permanent]() {
+            auto*                actor = RE::TESForm::LookupByID<RE::Actor>(a_follower);
+            std::vector<Fixture> rec;
+            std::string          note = std::format("follower {:08X} did not resolve", a_follower);
+            const bool           ok   = actor && LendMagicka(actor, a_amount, a_permanent, a_token, testId, rec, note);
+            if (ok) spdlog::info("[selftest] mid-run fixture for {} on {:08X}: {}", testId, a_follower, note);
+            else spdlog::error("[selftest] mid-run fixture for {} on {:08X} FAILED: {}", testId, a_follower, note);
+            std::lock_guard lk(g_mx);
+            for (auto& f : rec) g_ledger.push_back(std::move(f));
+            g_lendAcks[a_token] = { true, ok, note };
         });
     }
 

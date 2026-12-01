@@ -34,6 +34,7 @@
 #include "Config.h"
 #include "classes/Classes.h"
 #include "MainThread.h"
+#include "apmf/APMFBridge.h"   // DevClearCarriers (M-C0)
 
 #include <fstream>
 #include <optional>
@@ -400,6 +401,7 @@ namespace MFO::SelfTest {
                 auto rec = g_followers.find(a_id);
                 SetupTeardown(a_id, rec == g_followers.end() ? nullptr : &rec->second, a_run.token, a_run.setup, d->id);
             }
+            APMFBridge::DevClearCarriers(a_id);   // M-C0: a carrier wish never outlives its run (TestsCarrier.cpp)
             {
                 std::lock_guard lk(g_mx);
                 if (done) g_results[d->id] = { a_step.v != Verdict::Fail, a_id, a_step.evidence, a_step.v == Verdict::Info };
@@ -556,7 +558,7 @@ namespace MFO::SelfTest {
                 if (!inCombat && r.elapsed < r.graceUntil) inCombat = true;   // the hostile is still walking up: the fight has not begun, not ended
             }
             Ctx c{ a, a_id, &a_st, inCombat, r.elapsed, r.def->timeoutSec, r.startedAt, g_seen[a_id], &r.s,
-                   hostile, r.respawnsLeft, r.spawnRun, r.everInCombat };
+                   hostile, r.respawnsLeft, r.spawnRun, r.everInCombat, r.token };
             if (r.elapsed >= r.def->timeoutSec) {
                 Step s = r.def->onTimeout ? r.def->onTimeout(c) : Step{};
                 if (s.v == Verdict::Running)

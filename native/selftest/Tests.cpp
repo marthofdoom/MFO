@@ -581,6 +581,7 @@ namespace MFO::SelfTest {
             if (g_sinkLive.load()) return;
             if (auto* holder = RE::ScriptEventSourceHolder::GetSingleton()) {
                 holder->AddEventSink<RE::TESHitEvent>(ShotSink::GetSingleton());
+                RegisterCarrierSinks();   // M-C0: the TESSpellCastEvent sink of the carrier tests
                 g_sinkLive.store(true);
                 spdlog::info("[selftest] passive hit sink registered (bound_bow.fires shot signal)");
             }
@@ -598,6 +599,7 @@ namespace MFO::SelfTest {
         }
         ClearDrivenState();
         ClearT2State();
+        ClearCarrierState();
         std::lock_guard lk(g_hmsMx);
         g_hms.clear();
     }
@@ -625,6 +627,7 @@ namespace MFO::SelfTest {
             { "play.batch8", "86e3ednub", "a normal play session", "no regressions" },
         };
             for (const auto& m : T2ManualItems()) v.push_back(m);   // TestsT2.cpp: the T2 field-session steps
+            for (const auto& m : CarrierManualItems()) v.push_back(m);   // TestsCarrier.cpp: M-C0 carrier.save
             return v; }();
         return k;
     }
@@ -655,6 +658,7 @@ namespace MFO::SelfTest {
         RegisterBuffPotion();   // TestsBuffPotion.cpp: buffpotion.resist_scores (feat/buff-potions), buffpotion.type_unlocks (feat/buff-stock)
         RegisterStorage();      // TestsStorage.cpp: storage.* (feat/offclass-storage, pure + one INFO)
         RegisterPerkEffects();  // TestsPerkEffects.cpp: perk.effects_table (1dfcuabd2pk, read-only)
+        RegisterCarrier();      // TestsCarrier.cpp: M-C0, the carrier row driver (Harbinger ABI v50)
     }
 
 }

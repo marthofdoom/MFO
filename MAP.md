@@ -9464,7 +9464,7 @@ and removes only what it added, and logs which tests are still pending. User doc
 `Docs/SELFTEST.md`.
 
 **Build gate.** CMake `option(MFO_DEV_SELFTEST ... OFF)` (`native/CMakeLists.txt`) adds `selftest/Runner.cpp`,
-`Fixtures.cpp`, `Record.cpp`, `Tests.cpp`, `TestsDrive.cpp`, `TestsT2.cpp`, `Setup.cpp` (and the later test files, the newest `TestsPerkEffects.cpp`: `perk.effects_table`, ClickUp 1dfcuabd2pk, section 11 "PERK EFFECTS") and defines `MFO_DEV_SELFTEST`. CI job `build-dev`
+`Fixtures.cpp`, `Record.cpp`, `Tests.cpp`, `TestsDrive.cpp`, `TestsT2.cpp`, `Setup.cpp` (and the later test files, `TestsPerkEffects.cpp`: `perk.effects_table`, ClickUp 1dfcuabd2pk, section 11 "PERK EFFECTS"; the newest `TestsCarrier.cpp`: the M-C0 `carrier.*` driver of Harbinger's ABI v50 carrier row, with its one bridge hook `apmf/DevCarrier.cpp` (dev-only file: a self-test's carrier wish per (follower, spell); `Bridge.cpp` `BuildCastRequestLocked` ORs `kCastFlag_CarrierRow` from `DevCarrierWish`, `CastClaim::carrier` is part of the claim identity via `DevCarrierSame`, always true in a release build; the runner's `Finish` clears the wish; Docs/SELFTEST.md section 4 rows `carrier.*`)) and defines `MFO_DEV_SELFTEST`. CI job `build-dev`
 (`.github/workflows/native.yml`, every push + plain dispatch, skipped for the noinline / noopt proof builds)
 uploads `MFO-dll-DEV-SELFTEST`; the shipped `MFO-dll` is the normal job. With the option OFF: `SelfTest.h`
 gives empty inlines and every other touch point below sits in `#ifdef MFO_DEV_SELFTEST`, so a release DLL has
