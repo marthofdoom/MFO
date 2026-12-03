@@ -7,6 +7,7 @@
 #include "logistics/Pricing.h"     // the follower-own barter price model (town phase 2 R2)
 #include "logistics/Logistics.h"   // Logistics::PotionRestores -- the SAME classifier CountPotions uses
 #include "Vocabulary.h"  // Vocab::IsCastableSpell -- the tome-buy gate
+#include "compat/Quartermaster.h"   // the sell rows re-asked at the trade
 #include <mutex>
 
 namespace MFO::TradeBridge {
@@ -47,6 +48,7 @@ namespace MFO::TradeBridge {
             // lines the IGNORE-LOW-POWER floor dropped. Session-only: logged, and filed per chest as the stock evidence (g_chestStock).
             std::int32_t         kindLines[6] = {};
             std::int32_t         floorDropped = 0;
+            bool                 qmChecked = false;  // DropQuartermasterKept ran (once, at the first sell-row read)
             bool                 poorKind[5] = {};   // a supply line of this kind was skipped / clipped for lack of purse: a quota left over is the PURSE's, not the stock's
         };
 
@@ -107,6 +109,27 @@ namespace MFO::TradeBridge {
         TradeOrder* Find(std::int32_t a_token) {   // caller holds g_mtx
             auto it = g_orders.find(a_token);
             return it == g_orders.end() ? nullptr : &it->second;
+        }
+
+        // QUARTERMASTER AT THE TRADE (compat/Quartermaster.h; alasdairn 2026-11-28): the sell rows are picked when
+        // the errand is planned and sold minutes later. A piece that joined one of his Quartermaster sets in between
+        // (the player was still editing them in Quartermaster's window) is dropped here, once, before Papyrus reads
+        // the rows -- so the report's replay and "offered" list see the same rows Papyrus sold. Caller holds g_mtx.
+        void DropQuartermasterKept(TradeOrder& a_order) {
+            if (a_order.qmChecked) return;
+            a_order.qmChecked = true;
+            if (!QuartermasterCompat::Present()) return;
+            RE::FormID fid = a_order.followerId;
+            if (!fid) {
+                if (auto actor = a_order.follower.get()) fid = actor->GetFormID();
+            }
+            if (!fid) return;
+            std::erase_if(a_order.sell, [fid](const SellRow& a_row) {
+                if (!a_row.obj || !QuartermasterCompat::KeepsItem(fid, a_row.obj->GetFormID())) return false;
+                spdlog::info("[sell] {:08X} '{}' -> Quartermaster set (at the trade: dropped from the planned sale)", fid,
+                             a_row.obj->GetName() ? a_row.obj->GetName() : "?");
+                return true;
+            });
         }
 
         int BaseValue(RE::TESForm* a_form) {
@@ -238,19 +261,19 @@ namespace MFO::TradeBridge {
         std::vector<RE::TESForm*> GetSellForms(RE::StaticFunctionTag*, std::int32_t a_token) {
             std::scoped_lock lk(g_mtx);
             std::vector<RE::TESForm*> out;
-            if (auto* o = Find(a_token)) { out.reserve(o->sell.size()); for (auto& s : o->sell) out.push_back(s.obj); }
+            if (auto* o = Find(a_token)) { DropQuartermasterKept(*o); out.reserve(o->sell.size()); for (auto& s : o->sell) out.push_back(s.obj); }
             return out;
         }
         std::vector<std::int32_t> GetSellCounts(RE::StaticFunctionTag*, std::int32_t a_token) {
             std::scoped_lock lk(g_mtx);
             std::vector<std::int32_t> out;
-            if (auto* o = Find(a_token)) { out.reserve(o->sell.size()); for (auto& s : o->sell) out.push_back(s.count); }
+            if (auto* o = Find(a_token)) { DropQuartermasterKept(*o); out.reserve(o->sell.size()); for (auto& s : o->sell) out.push_back(s.count); }
             return out;
         }
         std::vector<std::int32_t> GetSellValues(RE::StaticFunctionTag*, std::int32_t a_token) {
             std::scoped_lock lk(g_mtx);
             std::vector<std::int32_t> out;
-            if (auto* o = Find(a_token)) { out.reserve(o->sell.size()); for (auto& s : o->sell) out.push_back(s.value); }
+            if (auto* o = Find(a_token)) { DropQuartermasterKept(*o); out.reserve(o->sell.size()); for (auto& s : o->sell) out.push_back(s.value); }
             return out;
         }
 
