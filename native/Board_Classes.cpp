@@ -424,4 +424,30 @@ namespace MFO::Board {
         ImGui::EndTabItem();
     }
 
+    // The combat HUD's class line (bClassInfo, card C11). TO ADD A CLASS FIELD to the HUD: extend this function (Board_Classes.cpp) and
+    // add its Cl_Hud* key; DrawHud (Board.cpp) only draws the string. Level and XP come from Classes::GetProgress, the next threshold
+    // from Classes::XpCurve (curve[i] = total XP to BE at level i+1, so the next level's threshold is curve[level]).
+    std::string ClassInfoLine(RE::FormID a_fid) {
+        if (!Config::g_classInfo.load() || !Classes::Active()) return {};
+        const std::uint8_t eq = Classes::GetEquipped(a_fid);
+        if (eq >= Classes::kClassCount) return {};   // kNoClass or anything out of range: no guessed value
+        const Id id = static_cast<Id>(eq);
+        std::string line(Classes::Get(id).name);
+        const std::uint8_t cap = Classes::LevelCap(id);
+        if (cap == 0) {   // Dragonborn: no level, no XP
+            line += "  "; line += Str::Get(Str::K::Cl_LevelNone);
+            return line;
+        }
+        const Classes::ClassProgress pr = Classes::GetProgress(a_fid, id);
+        const int lvl = std::clamp<int>(pr.level, 0, cap);
+        line += "  "; line += Str::Fmt(Str::K::Cl_Level, { lvl, static_cast<int>(cap) });
+        const auto curve = Classes::XpCurve(id);
+        if (lvl >= cap) {
+            line += "  "; line += Str::Get(Str::K::Cl_HudMastered);
+        } else if (static_cast<std::size_t>(lvl) < curve.size()) {
+            line += "  "; line += Str::Fmt(Str::K::Cl_HudXp, { static_cast<unsigned>(pr.xp), static_cast<unsigned>(curve[lvl]) });
+        }
+        return line;
+    }
+
 }

@@ -414,6 +414,9 @@ namespace MFO::Board {
     void DrawClassesTab(const Snapshot& snap, bool a_active, int a_tabIdx, ImGuiTabItemFlags a_tabSelFlags,
                         const MenuSkin& a_skin, bool a_r1Ready, int& s_tab, bool& a_pickerDrawn);
     void ApplyClassEdit(const EditCmd& a_cmd, FollowerState& a_st);
+    // ClassInfoLine: RENDER THREAD, read-only (the Classes:: accessors lock State.cpp's mutex). The combat HUD's class line for one follower
+    // ("Mage  Lv 7/15  1234/2100 XP"), drawn under his row by DrawHud. "" = draw nothing: bClassInfo off, classes inactive, or no class equipped.
+    [[nodiscard]] std::string ClassInfoLine(RE::FormID a_fid);
 
     // ── THE IAUS "THINKING" PANEL (IAUS card I7, Board_Iaus.cpp) ────────────────────────────────────────
     // Read-only: the follower's last IAUS decision and why (top candidates with scores and the consideration

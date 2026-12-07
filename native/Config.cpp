@@ -137,7 +137,7 @@ namespace MFO::Config {
 
             // CLASS ADD-ON MCM keys (cards C4 / C11): sequential ifs, not part of the else-if chains below (C1061).
             if (a_key == "fClassXpRate")      { setF(g_classXpRate,      0.0f, 10.0f);   return; }   // default 1.0; MCM (MFO_Classes)
-            if (a_key == "bClassInfo")        { setB(g_classInfo);                       return; }   // default ON; MCM; key only, the GUI is not built
+            if (a_key == "bClassInfo")        { setB(g_classInfo);                       return; }   // default ON; MCM; the combat HUD class line (Board_Classes.cpp ClassInfoLine)
             if (a_key == "fPriestSunPerSec")  { setF(g_priestSunPerSec,  0.0f, 1000.0f); return; }   // default 2/s
             if (a_key == "fSaintHealPerSec")  { setF(g_saintHealPerSec,  0.0f, 1000.0f); return; }   // default 30/s
             if (a_key == "fSaintUndeadPerSec") { setF(g_saintUndeadPerSec, 0.0f, 1000.0f); return; } // default 30/s
@@ -546,7 +546,7 @@ namespace MFO::Config {
             g_classTree          = true;    // class add-on tree -- ON (marth 2026-10-27); inert without MFO_Classes.esl
             g_classStrict        = true;    // strict adherence to the class -- ON with the tree (marth 2026-10-27)
             g_classXpRate        = 1.0f;    // class XP multiplier (card C4)
-            g_classInfo          = true;    // class-info combat-GUI toggle (card C11; key only)
+            g_classInfo          = true;    // class-info combat-GUI toggle (card C11)
             g_priestSunPerSec    = 2.0f;    // Priest sun damage /s (marth 2026-11-10 /s ruling)
             g_saintHealPerSec    = 30.0f;   // Saint aura heal /s to allies
             g_saintUndeadPerSec  = 30.0f;   // Saint aura damage /s to undead
