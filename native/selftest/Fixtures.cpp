@@ -31,6 +31,7 @@ namespace MFO::SelfTest {
     namespace {
         // Spawned-hostile teardown state, per spawned ref (main thread only: PostFixtureCleanup's closure). See PostFixtureCleanup.
         struct FoeTeardown { int pass = 0; int disabledSeenPass = 0; };
+        constexpr int kTeardownDeleteLag = 30;   // passes (~frames) between IsDisabled() first seen and SetDelete: the queued disable task sets the flag mid-way (12-06 crash diag), so leave it time to finish
         std::unordered_map<RE::FormID, FoeTeardown> g_foeTeardown;
         constexpr int kTeardownMaxPasses = 120;   // ~2 s of frames at 60 fps; then ERROR and leave the foe disabled-pending, undeleted
 
@@ -242,7 +243,7 @@ namespace MFO::SelfTest {
                         }
                         auto& st = it->second;
                         ++st.pass;
-                        if (st.disabledSeenPass != 0 && st.pass > st.disabledSeenPass) {
+                        if (st.disabledSeenPass != 0 && st.pass >= st.disabledSeenPass + kTeardownDeleteLag) {
                             foe->SetDelete(true);
                             spdlog::info("[selftest] fixture removed ({}): spawned hostile {:08X} '{}' marked for deletion on pass {} (IsDisabled seen true on pass {})",
                                          why, f.form, nm, st.pass, st.disabledSeenPass);
