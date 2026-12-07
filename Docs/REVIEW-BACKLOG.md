@@ -4393,3 +4393,10 @@ Raised against `1c254fcc` (`feat/mc0-carrier-driver`). Full verbatim findings: `
   Reasoning: dev-only, a few bytes per run.
 - **F8, SEV-5 (verbatim):** A save holding a live lend/lendp loaded by an OLDER dev DLL drops the entry (by name) and never takes the permanent lend back. Dev-only, downgrade-only.
   Reasoning: needs a downgrade of a dev DLL over a save with a live lend; the orphan floor covers saves loaded by this DLL.
+
+### SELFTEST-ROWORDER: review on e334c587 (Opus 5.5, tier B, DEV-only code); F6 deferred
+
+Raised against `e334c587` (`feat/mc0-carrier-driver`). Full verbatim findings: `_agentlogs/mfo/review-selftest-roworder-1207.md`. F1-F5 were fixed in the fix round on the same branch (`native/selftest/`, MAP.md EXCLUSIVE MODE).
+
+- **F6, SEV-5 (verbatim):** native_first PASS needs plain>0 but does not tie the cast to MFO's claim (an engine-native cast plus an unrelated later MFO claim in the window still PASSes). Acceptable for now; note only.
+  Reasoning: the reviewer accepted it for now; a PASS still needs MFO's own native claim filed in the window, and the engine cast and the claim landing together unrelated is a narrow overlap in a dev-only test.

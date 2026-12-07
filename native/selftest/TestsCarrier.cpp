@@ -36,6 +36,7 @@ namespace MFO::SelfTest {
         // ── tunables, one table ──────────────────────────────────────────────────────────────────
         struct Tuning {
             float fireWait      = 25.0f;    // the follower's OWN combat seconds (c.inCombat, summed per window; wall time spent out of combat does not count) after the claim is filed with no cast = that attempt did not fire
+            int   nativeNoClaimMax = 3;     // carrier.native_first: windows in which MFO's own row filed no claim at all, then the INFO (12-07 review F2)
             float noClaimWait   = 40.0f;    // a NATIVE window: his own combat seconds with no claim filed at all = NoFire (pairs then moves on to its carried half)
             int   attempts      = 2;        // a claim that never fired is retried once (MFO's never-fired hold-off is cleared), then judged
             float settle        = 2.0f;     // after a cast: the effect mirror may be a tick old
@@ -257,10 +258,11 @@ namespace MFO::SelfTest {
             s.filed -= w.runBase.filed; s.refused -= w.runBase.refused; s.plain -= w.runBase.plain;
             return s;
         }
-        // His own combat seconds (c.inCombat), summed per call; a gap longer than 2 s between calls counts as 2 s.
+        // His own combat seconds (the actor's IsInCombat(), NOT c.inCombat: that one includes the runner's spawn grace, Runner.cpp), summed per
+        // call; a gap longer than 2 s between calls counts as 2 s. Read on the worker like Runner.cpp:456 builds c.inCombat (same Ctx, same call).
         void TickCombat(Ctx& c, Win& w) {
             const double now = NowMs();
-            if (w.lastMs > 0 && c.inCombat) {
+            if (w.lastMs > 0 && c.follower && c.follower->IsInCombat()) {
                 const double dt = std::min(now - w.lastMs, 2000.0);
                 w.combatMs += dt;
                 if (w.filedMs != 0) w.combatFiledMs += dt;
@@ -376,6 +378,7 @@ namespace MFO::SelfTest {
             int    castsAfter = 0;
         };
         std::unordered_map<RE::FormID, Run> g_runs;   // WORKER-ONLY
+        std::unordered_map<RE::FormID, int> g_nativeNoClaim;   // WORKER-ONLY: native_first windows per follower with no claim filed by MFO; cleared with g_runs on load
         Run& R(Ctx& c) { return g_runs[c.id]; }
 
         Step Done(Ctx& c, const char* a_id, Step a_s, const char* a_word = nullptr) {
@@ -464,6 +467,8 @@ namespace MFO::SelfTest {
                 return Done(c, a_id, Step::Fail(std::string(w.carry ? "the SOURCE was cast while the carrier claim stood (not the copy): "
                                                                     : "a native window filed the carrier bit (the dev wish leaked): ") + s.note));
             case WV::NoFire:
+                if (RunDelta(c, w).plain + RunDelta(c, w).filed <= 0)
+                    return Done(c, a_id, Step::Fail(std::format("no claim filed in {:.0f} combat seconds: {}. APMF.log: {}", kT.noClaimWait, s.note, a_harbingerLines)));
                 return Done(c, a_id, Step::Fail(std::format("NOT FIRED in {} attempt(s) of {:.0f} s each: {}. APMF.log: {}", w.attempts, kT.fireWait, s.note,
                                                             a_harbingerLines)));
             case WV::NeverUp: return Done(c, a_id, NeverUpStep(w, s.note + ". APMF.log: " + a_harbingerLines));
@@ -504,6 +509,15 @@ namespace MFO::SelfTest {
         }
         // the caster foe (kCasterFoe, as the ward tests) outlasts the party where the Mudcrab died before the follower cast (12-06 Deck RETRY)
         void NativeFix(Ctx& c, FixtureRequest& r) { SpellFix(c, r, true, false); }
+        // A native window in which MFO filed no claim: RETRY, capped per follower (kT.nativeNoClaimMax) so a repeating race cannot spawn fights forever;
+        // at the cap the result is an INFO that says so.
+        Step NoClaim(Ctx& c, const Win& w, const std::string& why) {
+            const int n = ++g_nativeNoClaim[c.id];
+            if (n >= kT.nativeNoClaimMax)
+                return Done(c, "carrier.native_first",
+                            Step::Info(std::format("MFO's own row never filed a claim in {} windows (engine cast seen: {}): {}{}", n, w.srcCasts > 0 ? "yes" : "no", why, c.s->note)));
+            return Step::Retry(why + c.s->note);
+        }
         Step NativeStep(Ctx& c) {
             constexpr const char* kId = "carrier.native_first";
             auto& s = *c.s;
@@ -522,11 +536,12 @@ namespace MFO::SelfTest {
                 // plan 11.2: "no flag on the claim, the Armor seat answers as today" needs MFO's OWN native claim (plain > 0). An engine-only cast with
                 // no claim filed (the 12-07 reversed-row shape: Oakflesh cast by the engine AI alone) never exercised the road: RETRY, not PASS and
                 // not FAIL (nothing is wrong with the road; the subject was never run). The runner re-runs it after its backoff.
-                if (RunDelta(c, w).plain <= 0)
-                    return Step::Retry("the engine cast it with NO claim filed by MFO (claims WITHOUT the bit: 0), so the claim road was not exercised: " + s.note);
+                if (RunDelta(c, w).plain <= 0) return NoClaim(c, w, "the engine cast it with NO claim filed by MFO (claims WITHOUT the bit: 0), so the claim road was not exercised: ");
                 return Done(c, kId, Step::Pass(std::format("no bit on the claim, the Armor road fired as today: {}. APMF.log: {}", s.note, kLook)));
             }
             if (v == WV::WrongRoad) return Done(c, kId, Step::Fail("the native claim carried the bit (the dev wish leaked): " + s.note));
+            // no claim and no cast: MFO's own row never filed, which is what this test must prove it does (review F1): not the Oakflesh INFO
+            if (v == WV::NoFire && RunDelta(c, w).plain <= 0) return NoClaim(c, w, "no claim filed by MFO's own row in the window: ");
             if (v == WV::NoFire)
                 return Done(c, kId, Step::Info(std::format("NOT FIRED natively in {} attempt(s) (the 11-30c Oakflesh NO shape, not the carrier's: no bit was set): {}. "
                                                            "APMF.log: {}", w.attempts, s.note, kLook)));
@@ -999,6 +1014,7 @@ namespace MFO::SelfTest {
             g_lendAcks.clear();
         }
         g_runs.clear();
+        g_nativeNoClaim.clear();
         APMFBridge::DevClearCarriers(0);
     }
 

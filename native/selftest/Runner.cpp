@@ -393,7 +393,7 @@ namespace MFO::SelfTest {
         constexpr std::string_view kRetestIdsRowOrder[]  = {
             "b1.heal_left_offense_right", "skooma.not_drunk_by_ai", "bound_bow.fires", "costparity.fireforget", "costparity.concentration",
             "b1a.weapon_stays_right", "buff.animated_claim_road", "aim.h5_miss_budget",
-            "carrier.native_first", "carrier.pairs", "carrier.mixed_buff", "carrier.conc_rowless", "carrier.conc_self", "carrier.zero_lift",
+            "class.ally_buff_strength", "carrier.native_first", "carrier.pairs", "carrier.mixed_buff", "carrier.conc_rowless", "carrier.conc_self", "carrier.zero_lift",
             "carrier.capacity_neg", "carrier.deny_leftover", "carrier.attribution" };
         void ApplyCodeRetestRowOrder() {
             std::lock_guard lk(g_mx);
