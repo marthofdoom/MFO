@@ -67,8 +67,21 @@ namespace MFO::SelfTest {
         RE::FormID  baseLocal = 0x000E4010;   // Skyrim.esm NPC_ EncMudcrabMedium (verified in the master, 2026-11-10)
         float       hurtPct = 0.0f;
         int         respawns = 3;             // re-spawned when the hostile dies while the test still runs
-        float       holdAliveHealth = 1000000.0f;   // Q2 (12-07): temporary Health modifier lent to the spawned foe so the party cannot end the fight before the verdict; 0 = none. The foe is deleted at teardown, so nothing is taken back.
+        float       holdAliveHealth = 0.0f;   // Q2 (12-07): temporary Health modifier lent to the spawned foe so the party cannot end the fight before the verdict; 0 = none. SET BY THE RUNNER (HoldAliveHealthFor) for a run with temp rows, never by a test. The foe is deleted at teardown, so nothing is taken back.
     };
+    // FINITE health lend for the spawned foe (marth 2026-12-07, replaces the 1,000,000 lend). Sized to the test window: the party's damage
+    // against him over the whole timeout, with headroom, so he outlives the run but is not immortal. If he still dies, the runner's respawn
+    // path (Runner.cpp, SpawnSpec::respawns) brings another. Tunables, one place:
+    //   kHoldAliveDpsBudget  150 hp/s: a late-game player plus a follower in the field sustain roughly 60-100 hp/s on a lone foe; 150 is the
+    //                        headroom over that (a burst of spells or a dragonrend-class hit is absorbed by the floor below).
+    //   kHoldAliveFloor      5000 hp: a minimum so a short test window still survives a burst.
+    // Lent only when the run has temp rows (exclusive mode): a rows-less fight test (t2.block_hands) judges nothing about the foe and keeps
+    // its natural foe, which may die and respawn.
+    inline constexpr float kHoldAliveDpsBudget = 150.0f;
+    inline constexpr float kHoldAliveFloor     = 5000.0f;
+    inline float HoldAliveHealthFor(bool a_hasRows, float a_timeoutSec) {
+        return a_hasRows ? std::max(kHoldAliveFloor, kHoldAliveDpsBudget * a_timeoutSec) : 0.0f;
+    }
     // Log-only probe flags switched on IN MEMORY for the run (never the INI file) and put back.
     enum ProbeBit : unsigned { kProbeAim = 1u << 0, kProbeStorageMove = 1u << 1 };   // kProbeStorageMove: storage.chest_roundtrip (86e3t212u)
 

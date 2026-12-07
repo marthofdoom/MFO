@@ -932,14 +932,16 @@ namespace MFO::Eval {
         // EXCLUSIVE SELF-TEST (SelfTest.h ExclusiveActive): while a run with temp rows is active on him, only those rows are rows.
         // Indexes are the list's own, so a skipped row never shifts a rank.
         const bool exclusive = SelfTest::ExclusiveActive(a_follower->GetFormID());
+        const std::vector<std::uint32_t> runUids = exclusive ? SelfTest::RunRowUids(a_follower->GetFormID()) : std::vector<std::uint32_t>{};
+        bool gatedNoted = false;   // one NoteGated per call, not per row
 #endif
         for (int i = std::max(0, a_startIndex); i < static_cast<int>(list.size()); ++i) {
             const auto& g = list[i];
             if (!g.enabled) continue;
 #ifdef MFO_DEV_SELFTEST
             if (g.actionOpcode == Vocab::kActDevSelftest) continue;   // dev self-test marker: never a scan winner
-            if (exclusive && !SelfTest::IsRunRow(a_follower->GetFormID(), g.uid)) {
-                SelfTest::NoteGated(a_follower->GetFormID(), "his own gambit rows");
+            if (exclusive && std::find(runUids.begin(), runUids.end(), g.uid) == runUids.end()) {
+                if (!gatedNoted) { gatedNoted = true; SelfTest::NoteGated(a_follower->GetFormID(), "his own gambit rows"); }
                 continue;
             }
 #endif

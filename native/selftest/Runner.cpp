@@ -397,6 +397,23 @@ namespace MFO::SelfTest {
                                                                      : " | setup: " + a_run.fixtureNote);
             if (a_error) spdlog::error("{}", line);
             else spdlog::info("{}", line);
+            if (a_run.spawnRun && a_run.req.spawn.holdAliveHealth > 0.0f) {   // proof the lend held: the foe's health at the verdict (one line)
+                RE::FormID fid = 0;
+                {
+                    std::lock_guard lk(g_mx);
+                    if (auto k = g_spawnRef.find(a_run.token); k != g_spawnRef.end()) fid = k->second;
+                }
+                if (auto* h = fid ? RE::TESForm::LookupByID<RE::Actor>(fid) : nullptr; h && h->AsActorValueOwner()) {
+                    auto* avo = h->AsActorValueOwner();
+                    spdlog::info("[selftest] {} verdict: foe {:08X} health {:.0f} of {:.0f} (lent +{:.0f}, dead {})", d->id, fid,
+                                 avo->GetActorValue(RE::ActorValue::kHealth),
+                                 avo->GetPermanentActorValue(RE::ActorValue::kHealth) +
+                                     h->GetActorValueModifier(RE::ACTOR_VALUE_MODIFIER::kTemporary, RE::ActorValue::kHealth),
+                                 a_run.req.spawn.holdAliveHealth, h->IsDead() ? "yes" : "no");
+                } else {
+                    spdlog::info("[selftest] {} verdict: spawned foe {:08X} is gone (respawns used {})", d->id, fid, a_run.req.spawn.respawns - a_run.respawnsLeft);
+                }
+            }
             {
                 auto rec = g_followers.find(a_id);
                 SetupTeardown(a_id, rec == g_followers.end() ? nullptr : &rec->second, a_run.token, a_run.setup, d->id);
@@ -450,6 +467,7 @@ namespace MFO::SelfTest {
                     r.startedAt = now;
                     FixtureRequest req;
                     if (d.fixtures) d.fixtures(c, req);
+                    req.spawn.holdAliveHealth = HoldAliveHealthFor(!req.rows.empty(), d.timeoutSec);   // finite lend, only in exclusive mode
                     if (req.spawn.on) {   // ONE spawn-using run at a time, globally: a second waits (this test is tried again next pass)
                         bool other = false;
                         for (const auto& [fid, rr] : g_runs) other = other || rr.spawnRun;
@@ -710,7 +728,9 @@ namespace MFO::SelfTest {
         g_devWarnedWait     = false;
         g_devWarnedInactive = false;
         ClearTestState();
-        std::lock_guard lk(g_mx);
+        std::vector<RE::FormID> exclusiveEnded;   // F7: the OFF line for every follower whose exclusive episode this ends (logged after g_mx)
+        std::unique_lock lk(g_mx);
+        for (const auto& [fid, rows] : g_runRows) if (!rows.empty()) exclusiveEnded.push_back(fid);
         g_results.clear();
         g_ledger.clear();
         g_classSnaps.clear();
@@ -722,6 +742,9 @@ namespace MFO::SelfTest {
         g_resetGeneration       = 0;
         g_orphanCleanupInFlight = false;
         g_afterLoad             = true;
+        lk.unlock();
+        for (const auto fid : exclusiveEnded)
+            spdlog::info("[selftest] exclusive {:08X}: OFF (load/revert clear): his own rows, IAUS and logistics act again", fid);
     }
 
 }

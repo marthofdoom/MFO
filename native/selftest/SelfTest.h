@@ -52,6 +52,12 @@ namespace MFO::SelfTest {
     bool ExclusiveActive(RE::FormID a_follower);
     // A source was suppressed for an exclusive follower: logs one line per (follower, source) per exclusive episode. Any thread.
     void NoteGated(RE::FormID a_follower, const char* a_source);
+    // One info line per (follower, key) per exclusive episode, for a fact that is NOT a suppression (same registry as NoteGated). Any thread.
+    void NoteOnce(RE::FormID a_follower, const char* a_key, const char* a_message);
+    // A copy of the run-row uids registered for him (empty when none): a hot loop takes it ONCE and tests rows locally instead of a lock per row.
+    std::vector<std::uint32_t> RunRowUids(RE::FormID a_follower);
+    // Is this ref a foe a run spawned (g_spawnRef)? EngageOnSight lets an exclusive follower (re)engage the test's own foe: that IS a test action. Any thread.
+    bool IsRunSpawn(RE::FormID a_ref);
 
 #else
 

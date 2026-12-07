@@ -23,6 +23,7 @@
 #include "apmf/APMFBridge.h"   // IsSubstrateAnchor: Harbinger's ghost stand-in is not a bystander
 #include "LocationTypes.h"
 #include "classes/Classes.h"
+#include "logistics/Errand.h"   // F5: Active / End when exclusive mode begins
 #include "logistics/Storage.h"   // storage.chest_roundtrip: arm / disarm the DEV round trip (86e3t212u)
 
 namespace MFO::SelfTest {
@@ -80,6 +81,8 @@ namespace MFO::SelfTest {
     }
     bool ExclusiveActive(RE::FormID a_follower) { return HasRunRows(a_follower); }
     void NoteGated(RE::FormID a_follower, const char* a_source) {
+        // F6: one line per (follower, source) per episode. The common repeat call must be cheap, so the key is built and inserted under
+        // the leaf lock only (no per-call formatting of a log line).
         bool first = false;
         {
             std::lock_guard lk(g_mx);
@@ -88,6 +91,24 @@ namespace MFO::SelfTest {
         if (first)
             spdlog::info("[selftest] exclusive {:08X}: '{}' suppressed (only the test's temp rows act while a test runs); logged once per test",
                          a_follower, a_source);
+    }
+    void NoteOnce(RE::FormID a_follower, const char* a_key, const char* a_message) {
+        bool first = false;
+        {
+            std::lock_guard lk(g_mx);
+            first = g_gatedNoted.insert(std::format("{:08X}/{}", a_follower, a_key)).second;
+        }
+        if (first) spdlog::info("[selftest] exclusive {:08X}: {}", a_follower, a_message);
+    }
+    std::vector<std::uint32_t> RunRowUids(RE::FormID a_follower) {
+        std::lock_guard lk(g_mx);
+        const auto it = g_runRows.find(a_follower);
+        return it == g_runRows.end() ? std::vector<std::uint32_t>{} : it->second;
+    }
+    bool IsRunSpawn(RE::FormID a_ref) {
+        std::lock_guard lk(g_mx);
+        for (const auto& [tok, ref] : g_spawnRef) if (ref == a_ref) return true;
+        return false;
     }
     bool IsRunRow(RE::FormID a_follower, std::uint32_t a_uid) {
         std::lock_guard lk(g_mx);
@@ -133,6 +154,11 @@ namespace MFO::SelfTest {
                          "param {}, subject {})", a_follower, a_out.rowUids.back(), r.table == Table::Combat ? "combat" : "logistics",
                          r.cond, r.act, r.form, r.form ? FormName(r.form) : std::string("-"), r.condParam, static_cast<int>(r.subject));
         }
+        if (!a_out.rowUids.empty() && Logistics::Errand::Active(a_follower)) {
+            // F5: an errand armed before the run keeps his Harbinger travel claims while the planner is gated: end it now (worker, idempotent).
+            Logistics::Errand::End(a_follower, "self-test exclusive mode");
+            spdlog::info("[selftest] exclusive {:08X}: his town errand was active -- ended it (Errand::End) so nothing walks him away from the test", a_follower);
+        }
         if (!a_out.rowUids.empty())
             spdlog::info("[selftest] exclusive {:08X}: ON for the run ({} temp row(s)): IAUS, his own gambit rows, logistics and engage-on-sight "
                          "are off for him until teardown; only the test's rows act", a_follower, a_out.rowUids.size());
@@ -151,6 +177,7 @@ namespace MFO::SelfTest {
 
     void SetupTeardown(RE::FormID a_follower, FollowerState* a_st, std::uint32_t a_token, RunSetup& a_setup, const char* a_why) {
         // rows
+        bool exclusiveOff = false;   // the OFF line is logged after g_mx is released (F6)
         if (!a_setup.rowUids.empty()) {
             std::size_t removed = 0;
             if (a_st) {
@@ -184,9 +211,10 @@ namespace MFO::SelfTest {
             const bool left = g_runRows.find(a_follower) == g_runRows.end();
             if (left) std::erase_if(g_gatedNoted, [&](const std::string& k) { return k.compare(0, 8, std::format("{:08X}", a_follower)) == 0; });
             a_setup.rowUids.clear();
-            if (left)   // a log line only (no engine call), fine under the leaf lock
-                spdlog::info("[selftest] exclusive {:08X}: OFF ({}): his own rows, IAUS and logistics act again", a_follower, a_why);
+            exclusiveOff = left;
         }
+        if (exclusiveOff)
+            spdlog::info("[selftest] exclusive {:08X}: OFF ({}): his own rows, IAUS and logistics act again", a_follower, a_why);
         // class state
         if (a_setup.haveSnap) {
             if (RestoreClass(a_follower, a_setup.snap)) {
