@@ -67,6 +67,19 @@ namespace MFO::SelfTest {
             pos.x += std::sin(ang) * 700.0f;
             pos.y += std::cos(ang) * 700.0f;
             foe->SetPosition(pos, true);
+            if (a_spec.holdAliveHealth > 0.0f) {   // Q2: keep him alive until the verdict (the party killed the 12-07 foes in ~5 s); deleted at teardown, no take-back
+                if (auto* avo = foe->AsActorValueOwner()) {
+                    const float before = foe->GetActorValueModifier(RE::ACTOR_VALUE_MODIFIER::kTemporary, RE::ActorValue::kHealth);
+                    avo->RestoreActorValue(RE::ACTOR_VALUE_MODIFIER::kTemporary, RE::ActorValue::kHealth, a_spec.holdAliveHealth);
+                    const float after = foe->GetActorValueModifier(RE::ACTOR_VALUE_MODIFIER::kTemporary, RE::ActorValue::kHealth);
+                    if (after - before < a_spec.holdAliveHealth * 0.99f)
+                        spdlog::error("[selftest] spawn {:08X}: health lend of {:.0f} did NOT land (temporary modifier {:.1f} -> {:.1f}); the party may kill him before the verdict",
+                                      foe->GetFormID(), a_spec.holdAliveHealth, before, after);
+                    else
+                        spdlog::info("[selftest] spawn {:08X}: health lent +{:.0f} (temporary modifier {:.1f} -> {:.1f}; current health {:.0f}) so he outlives the run",
+                                     foe->GetFormID(), a_spec.holdAliveHealth, before, after, avo->GetActorValue(RE::ActorValue::kHealth));
+                }
+            }
             const bool engaged = StartCombatOn(foe, a_follower);
             a_note = std::format("spawned {:08X} '{}' (Skyrim.esm base {:06X}) ~700 units from the follower; StartCombat {}",
                                  foe->GetFormID(), foe->GetName() ? foe->GetName() : "?", a_spec.baseLocal,

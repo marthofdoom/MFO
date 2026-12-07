@@ -10,6 +10,7 @@
 #include "selftest/SelfTest.h"
 
 #include <map>
+#include <unordered_set>
 
 namespace MFO::SelfTest {
 
@@ -66,6 +67,7 @@ namespace MFO::SelfTest {
         RE::FormID  baseLocal = 0x000E4010;   // Skyrim.esm NPC_ EncMudcrabMedium (verified in the master, 2026-11-10)
         float       hurtPct = 0.0f;
         int         respawns = 3;             // re-spawned when the hostile dies while the test still runs
+        float       holdAliveHealth = 1000000.0f;   // Q2 (12-07): temporary Health modifier lent to the spawned foe so the party cannot end the fight before the verdict; 0 = none. The foe is deleted at teardown, so nothing is taken back.
     };
     // Log-only probe flags switched on IN MEMORY for the run (never the INI file) and put back.
     enum ProbeBit : unsigned { kProbeAim = 1u << 0, kProbeStorageMove = 1u << 1 };   // kProbeStorageMove: storage.chest_roundtrip (86e3t212u)
@@ -250,5 +252,8 @@ namespace MFO::SelfTest {
     const char* SpawnUnsafeReason(RE::Actor* a_follower);
     // The run-row registry the FLWR writer consults (SelfTest.h HasRunRows / IsRunRow).
     inline std::unordered_map<RE::FormID, std::vector<std::uint32_t>> g_runRows;   // g_mx
+    // Exclusive mode (SelfTest.h ExclusiveActive): "<follower hex>/<source>" keys already logged this episode. g_mx. Cleared per follower
+    // when his last run row goes (SetupTeardown) and by ClearAll.
+    inline std::unordered_set<std::string> g_gatedNoted;
 
 }

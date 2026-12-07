@@ -715,6 +715,7 @@ namespace MFO::SelfTest {
         g_ledger.clear();
         g_classSnaps.clear();
         g_runRows.clear();
+        g_gatedNoted.clear();
         g_spawnRef.clear();
         g_classOrphans.store(false);
         g_acks.clear();

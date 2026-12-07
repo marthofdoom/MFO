@@ -17,6 +17,9 @@
 #include "Taunt.h"        // IsPartyMember -- cond.foe_attacking_ally's party test
 #include "SelfStatus.h"   // Poisoned / HasSummon / CommandedLive -- the main-thread mirror (cond.self_poisoned, G5, G6)
 #include "Scheduler.h"   // ReachHoldSlack -- the reach hold's hysteresis line (review U3)
+#ifdef MFO_DEV_SELFTEST
+#include "selftest/SelfTest.h"   // dev builds only: ExclusiveActive / IsRunRow
+#endif
 
 namespace MFO::Eval {
 
@@ -925,11 +928,20 @@ namespace MFO::Eval {
 
         const auto& list = a_table == Table::Combat ? a_state.combat()
                                                      : a_state.logistics();
+#ifdef MFO_DEV_SELFTEST
+        // EXCLUSIVE SELF-TEST (SelfTest.h ExclusiveActive): while a run with temp rows is active on him, only those rows are rows.
+        // Indexes are the list's own, so a skipped row never shifts a rank.
+        const bool exclusive = SelfTest::ExclusiveActive(a_follower->GetFormID());
+#endif
         for (int i = std::max(0, a_startIndex); i < static_cast<int>(list.size()); ++i) {
             const auto& g = list[i];
             if (!g.enabled) continue;
 #ifdef MFO_DEV_SELFTEST
             if (g.actionOpcode == Vocab::kActDevSelftest) continue;   // dev self-test marker: never a scan winner
+            if (exclusive && !SelfTest::IsRunRow(a_follower->GetFormID(), g.uid)) {
+                SelfTest::NoteGated(a_follower->GetFormID(), "his own gambit rows");
+                continue;
+            }
 #endif
 
             RE::ActorHandle chosen;

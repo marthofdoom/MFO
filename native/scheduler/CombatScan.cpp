@@ -742,7 +742,17 @@ namespace MFO::Scheduler {
         // served by the IAUS source below instead of his gambit table; with the bit clear NOTHING here differs
         // from the table-only scan. The toggle EDGE (either direction, the MFO master switch included) stands the
         // running decision down first (bIausAvailable going 0 is the same edge), on this worker, so no lock, claim or latch of the old source survives it.
-        const bool iausOn = it->second.mfoEnabled && it->second.iausCombat && Config::g_iausAvailable.load();   // bIausAvailable: global gate, the bit is kept
+        const bool iausOn = it->second.mfoEnabled && it->second.iausCombat && Config::g_iausAvailable.load()   // bIausAvailable: global gate, the bit is kept
+#ifdef MFO_DEV_SELFTEST
+            // EXCLUSIVE SELF-TEST (SelfTest.h ExclusiveActive): a follower under a run with temp rows runs ONLY those rows, so the table
+            // source reads them (the IAUS source never reads a row). IausToggleEdge below stands the IAUS decision down on the way in and out.
+            && !SelfTest::ExclusiveActive(id)
+#endif
+            ;
+#ifdef MFO_DEV_SELFTEST
+        if (!iausOn && it->second.mfoEnabled && it->second.iausCombat && Config::g_iausAvailable.load())
+            SelfTest::NoteGated(id, "IAUS combat source");   // he is IAUS-on but exclusive (the only way iausOn is false here)
+#endif
         const std::uint8_t iausRapport = it->second.rank;
         IausToggleEdge(f, id, iausOn);
         if (!it->second.mfoEnabled) {
@@ -898,6 +908,10 @@ namespace MFO::Scheduler {
             {
                 const auto& rn = g_retreatNotes[id];
                 const bool cooling = rn.rearmLaps > 0 || now < rn.rearmAt;
+#ifdef MFO_DEV_SELFTEST
+                if (SelfTest::ExclusiveActive(id)) SelfTest::NoteGated(id, "engage-on-sight (out of combat)");   // only the test's rows act
+                else
+#endif
                 if (EngageOnSight::Service(f, id, cooling, kEngageConfidence)) {
                     g_lastTickMs = std::chrono::duration<double, std::milli>(
                                        std::chrono::steady_clock::now() - t0).count();
@@ -938,10 +952,17 @@ namespace MFO::Scheduler {
         if (!ownCombat && !Logistics::Errand::Active(id)) {
             const auto& rn = g_retreatNotes[id];
             if (rn.phase == RetreatPhase::None) {
+#ifdef MFO_DEV_SELFTEST
+              if (SelfTest::ExclusiveActive(id)) SelfTest::NoteGated(id, "engage-on-sight (in a party fight)");   // only the test's rows act
+              else {
+#endif
                 const bool cooling = rn.rearmLaps > 0 || now < rn.rearmAt;
                 // One follower is serviced per 133 ms pump tick (Diagnostics kPumpMs), so he is seen every N x 133 ms.
                 const float periodSecs = 0.133f * static_cast<float>(std::max<std::size_t>(1, Followers::g_activeIds.size()));
                 engagePending = EngageOnSight::ServiceInFight(f, id, cooling, kEngageConfidence, periodSecs);
+#ifdef MFO_DEV_SELFTEST
+              }
+#endif
             }
         }
 
@@ -1047,8 +1068,14 @@ namespace MFO::Scheduler {
         {
             std::vector<RE::FormID> gambits;
             if (Config::g_castControl.load() > 0 && Config::g_casterMode.load() != 0) {
+#ifdef MFO_DEV_SELFTEST
+                const bool exclusive = SelfTest::ExclusiveActive(id);   // only the test's rows name a spell for the filter
+#endif
                 for (const auto& g : it->second.combat()) {
                     const auto& op = g.actionOpcode;
+#ifdef MFO_DEV_SELFTEST
+                    if (exclusive && !SelfTest::IsRunRow(id, g.uid)) { SelfTest::NoteGated(id, "his own cast-control spell list"); continue; }
+#endif
                     if ((op == Vocab::kActCastSelf || op == Vocab::kActCastTarget ||
                          op == Vocab::kActCastPlayer) && g.actionParamForm != 0)
                         gambits.push_back(g.actionParamForm);

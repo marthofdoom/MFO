@@ -78,6 +78,17 @@ namespace MFO::SelfTest {
         const auto it = g_runRows.find(a_follower);
         return it != g_runRows.end() && !it->second.empty();
     }
+    bool ExclusiveActive(RE::FormID a_follower) { return HasRunRows(a_follower); }
+    void NoteGated(RE::FormID a_follower, const char* a_source) {
+        bool first = false;
+        {
+            std::lock_guard lk(g_mx);
+            first = g_gatedNoted.insert(std::format("{:08X}/{}", a_follower, a_source)).second;
+        }
+        if (first)
+            spdlog::info("[selftest] exclusive {:08X}: '{}' suppressed (only the test's temp rows act while a test runs); logged once per test",
+                         a_follower, a_source);
+    }
     bool IsRunRow(RE::FormID a_follower, std::uint32_t a_uid) {
         std::lock_guard lk(g_mx);
         const auto it = g_runRows.find(a_follower);
@@ -122,6 +133,9 @@ namespace MFO::SelfTest {
                          "param {}, subject {})", a_follower, a_out.rowUids.back(), r.table == Table::Combat ? "combat" : "logistics",
                          r.cond, r.act, r.form, r.form ? FormName(r.form) : std::string("-"), r.condParam, static_cast<int>(r.subject));
         }
+        if (!a_out.rowUids.empty())
+            spdlog::info("[selftest] exclusive {:08X}: ON for the run ({} temp row(s)): IAUS, his own gambit rows, logistics and engage-on-sight "
+                         "are off for him until teardown; only the test's rows act", a_follower, a_out.rowUids.size());
         // 3. probes (memory only)
         if (a_req.probes & kProbeAim) {
             a_out.probePrev[0] = Config::g_aimProbe.exchange(true);
@@ -167,7 +181,11 @@ namespace MFO::SelfTest {
                 });
                 if (it->second.empty()) g_runRows.erase(it);
             }
+            const bool left = g_runRows.find(a_follower) == g_runRows.end();
+            if (left) std::erase_if(g_gatedNoted, [&](const std::string& k) { return k.compare(0, 8, std::format("{:08X}", a_follower)) == 0; });
             a_setup.rowUids.clear();
+            if (left)   // a log line only (no engine call), fine under the leaf lock
+                spdlog::info("[selftest] exclusive {:08X}: OFF ({}): his own rows, IAUS and logistics act again", a_follower, a_why);
         }
         // class state
         if (a_setup.haveSnap) {

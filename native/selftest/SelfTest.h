@@ -43,6 +43,16 @@ namespace MFO::SelfTest {
     bool HasRunRows(RE::FormID a_follower);
     bool IsRunRow(RE::FormID a_follower, std::uint32_t a_uid);
 
+    // EXCLUSIVE MODE (marth 2026-12-07: "When tests are running only test actions run"). True while a run that inserted temp
+    // rows is active on this follower (exactly: the run-row registry holds a row for him). While it is true every autonomous action
+    // source must do nothing for him except the test's own temp rows: IAUS off (CombatScan), his own gambit rows skipped
+    // (Evaluator::Evaluate, the cast-control gambit list), the logistics service (loot / errands / potions / equip / storage) off,
+    // engage-on-sight off. THE ONE READER: a new gated source calls this and, when it suppresses, NoteGated. Any thread (a leaf
+    // lock, no engine call). Every call site is inside #ifdef MFO_DEV_SELFTEST: a release build has no symbol and no read.
+    bool ExclusiveActive(RE::FormID a_follower);
+    // A source was suppressed for an exclusive follower: logs one line per (follower, source) per exclusive episode. Any thread.
+    void NoteGated(RE::FormID a_follower, const char* a_source);
+
 #else
 
     inline void Tick() {}
