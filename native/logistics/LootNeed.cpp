@@ -168,16 +168,60 @@ namespace MFO::Logistics {
             return c;
         }
 
-        // The lowest charge fraction (1 = full or none) over every extra list of a weapon stack: ExtraCharge against the copy's own
-        // ExtraEnchantment maximum, else the base enchantment's (the same two sources InventoryEntryData::GetEnchantmentCharge reads).
-        float LowestChargeFrac(RE::TESObjectWEAP* a_w, const InvSnap::Entry* a_entry) {
+        // fid -> the last charge line's key (weapon, frac in 1/100, skipped), so the passive diagnostic logs only on a change. WORKER only.
+        struct ChargeLogKey { RE::FormID weap = 0; int pct = -1; bool skipped = false; };
+        std::unordered_map<RE::FormID, ChargeLogKey> g_chargeLogged;
+
+        // The lowest charge fraction (1 = full or none) over every extra list of a weapon stack. A copy that can never drain is SKIPPED
+        // (reads as full): its max-setting enchantment (the copy's own ExtraEnchantment when it carries a maximum, else the base's, the two
+        // sources InventoryEntryData::GetEnchantmentCharge reads) has the cost-override flag with a cost of 0 or less (an MEO socket mints
+        // those: its use costs nothing, so nothing ever drains and a re-mint rewrites ExtraEnchantment::charge but leaves ExtraCharge).
+        // A WORN copy's live charge is the hand actor value (kRightItemCharge / kLeftItemCharge, as SpellBook's StaffCharge reads a staff),
+        // not ExtraCharge; an unworn copy's is ExtraCharge, and one with none has never been used (full). The actor value read is the one
+        // ReadLootInv already makes on the worker (kCarryWeight); no engine write.
+        float LowestChargeFrac(RE::Actor* a_actor, RE::TESObjectWEAP* a_w, const InvSnap::Entry* a_entry) {
             float low = 1.0f;
+            auto* avo = a_actor->AsActorValueOwner();
+            const float avR = avo ? avo->GetActorValue(AV::kRightItemCharge) : 0.0f;
+            const float avL = avo ? avo->GetActorValue(AV::kLeftItemCharge) : 0.0f;
+            // The line is for the copy that decides the result (the lowest); with every copy skipped, the first skipped one.
+            std::string line;
+            bool lineSkipped = false;
+            int idx = 0;
+            const int n = static_cast<int>(a_entry->copies.size());
             for (const auto& c : a_entry->copies) {
-                if (!c.hasCharge) continue;   // no ExtraCharge on this copy: full
+                ++idx;
+                const bool worn = c.worn || c.wornLeft;
+                if (!c.hasCharge && !worn) continue;   // unworn with no ExtraCharge: full
+                RE::EnchantmentItem* ench = nullptr;
                 float max = 0.0f;
-                if (c.ench && c.enchCharge != 0) max = static_cast<float>(c.enchCharge);
-                else if (a_w->formEnchanting && a_w->amountofEnchantment != 0) max = static_cast<float>(a_w->amountofEnchantment);
-                if (max > 0.0f) low = std::min(low, c.charge / max);
+                const char* src = "none";
+                if (c.ench && c.enchCharge != 0) { ench = c.ench; max = static_cast<float>(c.enchCharge); src = "ExtraEnchantment"; }
+                else if (a_w->formEnchanting && a_w->amountofEnchantment != 0) { ench = a_w->formEnchanting; max = static_cast<float>(a_w->amountofEnchantment); src = "EAMT"; }
+                if (max <= 0.0f) continue;
+                const bool cannotDrain = ench && ench->data.flags.all(RE::EnchantmentItem::EnchantmentFlag::kCostOverride) && ench->data.costOverride <= 0;
+                const float hand = c.wornLeft ? avL : avR;
+                const float cur = worn ? hand : c.charge;
+                const float frac = cannotDrain ? 1.0f : cur / max;
+                if (!cannotDrain) low = std::min(low, frac);
+                if (cannotDrain ? line.empty() : (lineSkipped || line.empty() || frac <= low)) {
+                    lineSkipped = cannotDrain;
+                    line = std::format("copy {}/{} stack {} {} ExtraCharge {} max {:.0f} src {} ench {:08X} costOverride {} EAMT {} xEnchCharge {} handAV R{:.1f}/L{:.1f} -> {:.2f}{}",
+                                       idx, n, c.n, worn ? (c.wornLeft ? "worn-left" : "worn") : "unworn",
+                                       c.hasCharge ? std::format("{:.1f}", c.charge) : std::string("absent"), max, src,
+                                       ench ? ench->GetFormID() : 0u,
+                                       ench && ench->data.flags.all(RE::EnchantmentItem::EnchantmentFlag::kCostOverride) ? std::format("{}", ench->data.costOverride) : std::string("off"),
+                                       a_w->amountofEnchantment, c.enchCharge, avR, avL, frac,
+                                       cannotDrain ? " [skipped: cannot drain]" : "");
+                }
+            }
+            if (!line.empty()) {
+                const ChargeLogKey key{a_w->GetFormID(), static_cast<int>(low * 100.0f + 0.5f), lineSkipped};
+                auto& last = g_chargeLogged[a_actor->GetFormID()];
+                if (last.weap != key.weap || last.pct != key.pct || last.skipped != key.skipped) {
+                    last = key;
+                    spdlog::info("[iaus-loot] {:08X}: charge '{}' ({:08X}) {}", a_actor->GetFormID(), a_w->GetName() ? a_w->GetName() : "?", a_w->GetFormID(), line);
+                }
             }
             return low;
         }
@@ -216,9 +260,9 @@ namespace MFO::Logistics {
                 if (IsSoulGemItem(obj)) { inv.soulGems += data.first; continue; }   // filled or empty
                 if (auto* w = obj->As<RE::TESObjectWEAP>()) {
                     // SOUL GEMS' USE (marth 2026-11-13): the lowest charge over EVERY copy of an enchanted weapon (each extra list; review
-                    // R2-2: InventoryEntryData::GetEnchantmentCharge stops at the first list with a charge). Staves and bound weapons do not take gems.
+                    // R2-2: InventoryEntryData::GetEnchantmentCharge stops at the first list with a charge; a copy that cannot drain, a cost-override 0 socket, never counts; a worn copy reads its hand actor value). Staves and bound weapons do not take gems.
                     if (data.second && !w->IsStaff() && !w->IsBound())
-                        inv.weaponChargeFrac = std::min(inv.weaponChargeFrac, LowestChargeFrac(w, data.second.get()));
+                        inv.weaponChargeFrac = std::min(inv.weaponChargeFrac, LowestChargeFrac(a_actor, w, data.second.get()));
                     continue;
                 }
                 auto* alc = obj->As<RE::AlchemyItem>();
