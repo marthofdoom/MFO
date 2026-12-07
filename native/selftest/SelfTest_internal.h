@@ -72,12 +72,13 @@ namespace MFO::SelfTest {
     // FINITE health lend for the spawned foe (marth 2026-12-07, replaces the 1,000,000 lend). Sized to the test window: the party's damage
     // against him over the whole timeout, with headroom, so he outlives the run but is not immortal. If he still dies, the runner's respawn
     // path (Runner.cpp, SpawnSpec::respawns) brings another. Tunables, one place:
-    //   kHoldAliveDpsBudget  150 hp/s: a late-game player plus a follower in the field sustain roughly 60-100 hp/s on a lone foe; 150 is the
-    //                        headroom over that (a burst of spells or a dragonrend-class hit is absorbed by the floor below).
+    //   kHoldAliveDpsBudget  400 hp/s: the whole party (player + the other followers fight too; exclusive mode is per follower under test)
+    //                        MEASURED 186-257 hp/s on a lone Mudcrab on 2026-12-07 (Deck, three carrier.pairs runs); 400 is the headroom over
+    //                        that peak (a burst of spells or a dragonrend-class hit is absorbed by the floor below).
     //   kHoldAliveFloor      5000 hp: a minimum so a short test window still survives a burst.
     // Lent only when the run has temp rows (exclusive mode): a rows-less fight test (t2.block_hands) judges nothing about the foe and keeps
     // its natural foe, which may die and respawn.
-    inline constexpr float kHoldAliveDpsBudget = 150.0f;
+    inline constexpr float kHoldAliveDpsBudget = 400.0f;
     inline constexpr float kHoldAliveFloor     = 5000.0f;
     inline float HoldAliveHealthFor(bool a_hasRows, float a_timeoutSec) {
         return a_hasRows ? std::max(kHoldAliveFloor, kHoldAliveDpsBudget * a_timeoutSec) : 0.0f;

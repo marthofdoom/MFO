@@ -115,6 +115,7 @@ namespace MFO::SelfTest {
                 std::lock_guard lk(g_mx);
                 results = g_results;
             }
+            std::erase_if(results, [](const auto& kv) { return kv.first.starts_with('_'); });   // bookkeeping markers (ApplyCodeRetestRowOrder) are not results
             int pass = 0, fail = 0, info = 0;
             for (const auto& [id, r] : results) (r.info ? info : (r.pass ? pass : fail))++;
             std::string ids;
@@ -382,6 +383,26 @@ namespace MFO::SelfTest {
             spdlog::info("[selftest] {}: reset generation {} -> {}: cleared {} result(s) ({})", kIniPath,
                          g_resetGeneration, gen, cleared, only.empty() ? "all" : "sResetOnly");
             g_resetGeneration = gen;
+        }
+
+        // CODE RETEST (12-07 row-order fix): the stored results of every test that files two or more temp rows were judged with the rows
+        // REVERSED (SetupApply inserted each at the front, so the first requested row ended up last), so they are cleared ONCE and run again.
+        // To clear another set after a later test fix: add a marker + id list the same way and call it beside this one in the afterLoad block.
+        // The marker is a '_'-prefixed bookkeeping entry in g_results (persisted in MFST; LogPending skips '_' ids).
+        constexpr const char*      kRetestMarkerRowOrder = "_retest.1207ro";
+        constexpr std::string_view kRetestIdsRowOrder[]  = {
+            "b1.heal_left_offense_right", "skooma.not_drunk_by_ai", "bound_bow.fires", "costparity.fireforget", "costparity.concentration",
+            "b1a.weapon_stays_right", "buff.animated_claim_road", "aim.h5_miss_budget",
+            "carrier.native_first", "carrier.pairs", "carrier.mixed_buff", "carrier.conc_rowless", "carrier.conc_self", "carrier.zero_lift",
+            "carrier.capacity_neg", "carrier.deny_leftover", "carrier.attribution" };
+        void ApplyCodeRetestRowOrder() {
+            std::lock_guard lk(g_mx);
+            if (g_results.contains(kRetestMarkerRowOrder)) return;
+            std::size_t cleared = 0;
+            for (const auto id : kRetestIdsRowOrder) cleared += g_results.erase(std::string(id));
+            g_results[kRetestMarkerRowOrder] = { true, 0, "the multi-row tests were cleared once: their temp rows ran in reversed priority before 12-07", true };
+            spdlog::info("[selftest] code retest {}: cleared {} stale result(s) of {} listed test(s); they run again on this load",
+                         kRetestMarkerRowOrder, cleared, std::size(kRetestIdsRowOrder));
         }
 
         // One end for every way a run stops. a_complete = PASS / FAIL / INFO (persisted); else RETRY / ABORT.
@@ -668,6 +689,7 @@ namespace MFO::SelfTest {
         }
         if (afterLoad) {
             ApplyResetIni();
+            ApplyCodeRetestRowOrder();
             LogPending("after load", true);
         }
         if (postOrphans) {

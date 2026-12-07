@@ -35,7 +35,8 @@ namespace MFO::SelfTest {
     namespace {
         // ── tunables, one table ──────────────────────────────────────────────────────────────────
         struct Tuning {
-            float fireWait      = 25.0f;    // combat seconds after the claim is filed with no cast = that attempt did not fire
+            float fireWait      = 25.0f;    // the follower's OWN combat seconds (c.inCombat, summed per window; wall time spent out of combat does not count) after the claim is filed with no cast = that attempt did not fire
+            float noClaimWait   = 40.0f;    // a NATIVE window: his own combat seconds with no claim filed at all = NoFire (pairs then moves on to its carried half)
             int   attempts      = 2;        // a claim that never fired is retried once (MFO's never-fired hold-off is cleared), then judged
             float settle        = 2.0f;     // after a cast: the effect mirror may be a tick old
             float capWatch      = 15.0f;    // capacity_neg half 1: combat seconds the filed claim is watched for a cast (> the 6.5 s never-fired cap)
@@ -226,7 +227,9 @@ namespace MFO::SelfTest {
             RE::FormID copySeen = 0;       // the copy form the engine cast
             int        srcCasts = 0, copyCasts = 0, attempts = 0;
             bool       up = false, upEver = false, upViaCopy = false;
-            APMFBridge::DevCarrierStats base{};
+            APMFBridge::DevCarrierStats base{};      // rebased by Attempt() on a retry (the attempt's deltas)
+            APMFBridge::DevCarrierStats runBase{};   // the window's counts at Open, NEVER rebased: Facts() reports the whole window
+            double     lastMs = 0, combatMs = 0, combatFiledMs = 0;   // his own combat seconds: since the window opened / since the claim was filed
         };
         std::string Hex(RE::FormID a) { return std::format("{:08X}", a); }
         std::string Name(RE::FormID a) { return std::format("'{}' ({})", FormName(a), Hex(a)); }
@@ -238,6 +241,8 @@ namespace MFO::SelfTest {
             w.open    = true;
             w.startMs = NowMs();
             w.base    = a_first ? APMFBridge::DevCarrierStats{} : APMFBridge::DevReadCarrier(c.id, w.spell);
+            w.runBase = w.base;
+            w.lastMs  = w.startMs;
             w.attempts = 1;
             APMFBridge::DevSetCarrier(c.id, w.spell, w.carry);
         }
@@ -245,6 +250,22 @@ namespace MFO::SelfTest {
             auto s = APMFBridge::DevReadCarrier(c.id, w.spell);
             s.filed -= w.base.filed; s.refused -= w.base.refused; s.plain -= w.base.plain;
             return s;
+        }
+        // The whole-window counts (Facts): from the window's open, not from the last retry.
+        APMFBridge::DevCarrierStats RunDelta(Ctx& c, const Win& w) {
+            auto s = APMFBridge::DevReadCarrier(c.id, w.spell);
+            s.filed -= w.runBase.filed; s.refused -= w.runBase.refused; s.plain -= w.runBase.plain;
+            return s;
+        }
+        // His own combat seconds (c.inCombat), summed per call; a gap longer than 2 s between calls counts as 2 s.
+        void TickCombat(Ctx& c, Win& w) {
+            const double now = NowMs();
+            if (w.lastMs > 0 && c.inCombat) {
+                const double dt = std::min(now - w.lastMs, 2000.0);
+                w.combatMs += dt;
+                if (w.filedMs != 0) w.combatFiledMs += dt;
+            }
+            w.lastMs = now;
         }
         // Every 0.5 s while the window is open: the claim, the proxy, the casts and the effect.
         void Observe(Ctx& c, Win& w) {
@@ -285,11 +306,16 @@ namespace MFO::SelfTest {
         // (cast/BuffRoad.cpp, 6.5 s) is cleared so the rule files again (said in the facts); the second time the window is judged.
         enum class Att { Waiting, Retried, Exhausted };
         Att Attempt(Ctx& c, Win& w) {
-            if (HasFired(w) || w.filedMs == 0) return Att::Waiting;
-            if (NowMs() - w.filedMs < kT.fireWait * 1000.0) return Att::Waiting;
+            if (HasFired(w)) return Att::Waiting;
+            if (w.filedMs == 0) {   // a native window whose row never files must still end (12-07: it waited forever, the carried half never opened)
+                if (!w.carry && w.combatMs >= kT.noClaimWait * 1000.0) return Att::Exhausted;
+                return Att::Waiting;
+            }
+            if (w.combatFiledMs < kT.fireWait * 1000.0) return Att::Waiting;
             if (w.attempts >= kT.attempts) return Att::Exhausted;
             ++w.attempts;
             w.filedMs = 0;
+            w.combatMs = w.combatFiledMs = 0;
             w.base    = APMFBridge::DevReadCarrier(c.id, w.spell);
             Actuation::EndFightBuffBounds(c.id);
             spdlog::info("[carrier] {:08X} {}: attempt {} did not fire in {:.0f} s: MFO's never-fired hold-off cleared, attempt {} starts", c.id,
@@ -297,7 +323,7 @@ namespace MFO::SelfTest {
             return Att::Retried;
         }
         std::string Facts(Ctx& c, const Win& w) {
-            const auto d = Delta(c, w);
+            const auto d = RunDelta(c, w);   // the whole window's claim counts, not the last attempt's
             return std::format("{} {}: claims filed WITH the bit {} (refused {}), WITHOUT {}; copy form matched (CopyOf this spell) via the proxy {}; engine casts: source {}, copy {}{}; effect {} (via the copy {}, "
                                "longest up {:.1f} s); attempts {}",
                                Name(w.spell), w.carry ? "CARRIED" : "native (no bit)", d.filed, d.refused, d.plain, w.proxy ? Hex(w.proxy) : "none seen",
@@ -312,6 +338,7 @@ namespace MFO::SelfTest {
             return sp && Actuation::ClassifyArchetype(sp).row == Actuation::EngineRow::Ward;
         }
         WV Judge(Ctx& c, Win& w) {
+            TickCombat(c, w);
             Observe(c, w);
             const auto d = Delta(c, w);
             if (w.carry && d.refused > 0 && d.filed == 0) return WV::Refused;
@@ -491,7 +518,14 @@ namespace MFO::SelfTest {
             const auto v = Judge(c, w);
             s.note       = Facts(c, w);
             constexpr const char* kLook = "the Armor item's 0x0F tally: '[t2a row equip]' YES / NO lines for Oakflesh (11-30c: NO in 3 of 4 windows), '[ctcensus]'";
-            if (v == WV::Ok) return Done(c, kId, Step::Pass(std::format("no bit on the claim, the Armor road fired as today: {}. APMF.log: {}", s.note, kLook)));
+            if (v == WV::Ok) {
+                // plan 11.2: "no flag on the claim, the Armor seat answers as today" needs MFO's OWN native claim (plain > 0). An engine-only cast with
+                // no claim filed (the 12-07 reversed-row shape: Oakflesh cast by the engine AI alone) never exercised the road: RETRY, not PASS and
+                // not FAIL (nothing is wrong with the road; the subject was never run). The runner re-runs it after its backoff.
+                if (RunDelta(c, w).plain <= 0)
+                    return Step::Retry("the engine cast it with NO claim filed by MFO (claims WITHOUT the bit: 0), so the claim road was not exercised: " + s.note);
+                return Done(c, kId, Step::Pass(std::format("no bit on the claim, the Armor road fired as today: {}. APMF.log: {}", s.note, kLook)));
+            }
             if (v == WV::WrongRoad) return Done(c, kId, Step::Fail("the native claim carried the bit (the dev wish leaked): " + s.note));
             if (v == WV::NoFire)
                 return Done(c, kId, Step::Info(std::format("NOT FIRED natively in {} attempt(s) (the 11-30c Oakflesh NO shape, not the carrier's: no bit was set): {}. "
@@ -502,8 +536,22 @@ namespace MFO::SelfTest {
         }
 
         // ── carrier.pairs: one native-row self buff, cast natively, then carried ─────────────────────
+        // The pairs pick, in preference order, ONE table (12-07: Invisibility won the shortest-duration pick and the engine was never seen to build
+        // an Invisibility caster; Armor / Light are the rows it is observed to build). A row not listed is never picked. To add or reorder: edit this.
+        constexpr Actuation::EngineRow kPairsRowPreference[] = { Actuation::EngineRow::Armor, Actuation::EngineRow::Light, Actuation::EngineRow::Cloak };
         const char* PairsPre(Ctx& c) {
-            return PickPre(c, (ScanPools(), g_pools.native), true, kT.maxDuration, "no native-row (Armor / Cloak / Invisibility / Light) self buff of 5 to 60 s");
+            ScanPools();
+            const char* none = "no Armor / Light / Cloak native-row self buff of 5 to 60 s (Invisibility is excluded: the engine was never seen to build its caster)";
+            for (const auto row : kPairsRowPreference) {
+                std::vector<RE::FormID> pool;
+                for (const auto id : g_pools.native) if (auto* sp = Sp(id); sp && Actuation::ClassifyArchetype(sp).row == row) pool.push_back(id);
+                if (pool.empty()) continue;
+                if (const char* why = PickPre(c, pool, true, kT.maxDuration, none)) return why;   // waiting on the cost read
+                if (!c.s->set[0].empty()) return nullptr;                                           // picked in this row
+            }
+            c.s->set[0].clear();
+            c.s->note = none;
+            return nullptr;
         }
         void PairsFix(Ctx& c, FixtureRequest& r) { if (!c.s->set[0].empty()) SpellFix(c, r, false, false); }   // the native half first
         Step PairsStep(Ctx& c) {

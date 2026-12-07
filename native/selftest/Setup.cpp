@@ -133,7 +133,10 @@ namespace MFO::SelfTest {
             spdlog::info("[selftest] setup {:08X}: class snapshot taken (equipped {}, mastered mask {:X}, unlocked mask {:X}, record {})",
                          a_follower, ClassName(s.equipped), s.mastered, s.unlocked, s.hadRecord ? "existed" : "none");
         }
-        // 2. rows (front of the table = highest priority; the player's rows keep their order below)
+        // 2. rows (front of the table = highest priority; the player's rows keep their order below).
+        //    ROW ORDER RULE (12-07): the REQUESTED order is kept, the first requested row is rule 0 of its table (every test is written that
+        //    way). Each row goes in at the next free front slot of its own table, not always at begin() (that reversed the request).
+        std::size_t frontSlot[2] = {0, 0};   // rows already placed at the front, per table (Combat / Logistics)
         for (const auto& r : a_req.rows) {
             Gambit g;
             g.uid             = NextRuleUID();
@@ -148,8 +151,11 @@ namespace MFO::SelfTest {
                 std::lock_guard lk(g_mx);   // registered BEFORE the row exists: a save can never see an unregistered run row
                 g_runRows[a_follower].push_back(g.uid);
             }
-            tbl.insert(tbl.begin(), std::move(g));
-            a_out.rowUids.push_back(tbl.front().uid);
+            std::size_t& slot = frontSlot[r.table == Table::Combat ? 0 : 1];
+            const auto   at   = std::min(slot, tbl.size());
+            tbl.insert(tbl.begin() + static_cast<std::ptrdiff_t>(at), std::move(g));
+            ++slot;
+            a_out.rowUids.push_back(tbl[at].uid);
             spdlog::info("[selftest] setup {:08X}: TEMP ROW uid {} inserted at the front of the {} table: {} -> {} (form {:08X} '{}', "
                          "param {}, subject {})", a_follower, a_out.rowUids.back(), r.table == Table::Combat ? "combat" : "logistics",
                          r.cond, r.act, r.form, r.form ? FormName(r.form) : std::string("-"), r.condParam, static_cast<int>(r.subject));
