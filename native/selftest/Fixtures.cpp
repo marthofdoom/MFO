@@ -24,10 +24,15 @@
 #include "Runtime.h"
 
 #include <cmath>
+#include <unordered_map>
 
 namespace MFO::SelfTest {
 
     namespace {
+        // Spawned-hostile teardown state, per spawned ref (main thread only: PostFixtureCleanup's closure). See PostFixtureCleanup.
+        struct FoeTeardown { int pass = 0; int disabledSeenPass = 0; };
+        std::unordered_map<RE::FormID, FoeTeardown> g_foeTeardown;
+        constexpr int kTeardownMaxPasses = 120;   // ~2 s of frames at 60 fps; then ERROR and leave the foe disabled-pending, undeleted
 
         // The same relocation row Probe.cpp uses (Probe.StartCombat, ids 38561 / 37608); the project's seat self-check refuses a
         // build that does not match. a_foe starts a fight with a_target. MAIN THREAD.
@@ -207,6 +212,7 @@ namespace MFO::SelfTest {
             }
             if (mine.empty()) return;
 
+            bool                     pending = false;   // a spawned hostile is still mid-teardown: this cleanup reposts itself (next frame)
             std::vector<std::size_t> doneIdx;   // indices into `mine` that are settled (removed or moot)
             for (std::size_t i = 0; i < mine.size(); ++i) {
                 const auto& f     = mine[i];
@@ -216,13 +222,45 @@ namespace MFO::SelfTest {
                     if (!foe || !bo || bo->GetFormID() != static_cast<RE::FormID>(f.before)) {
                         spdlog::info("[selftest] fixture removed ({}): spawned hostile {:08X} is gone (or that id now holds something else: base {:08X}, "
                                      "expected {:08X}) -- nothing deleted", why, f.form, bo ? bo->GetFormID() : 0u, static_cast<RE::FormID>(f.before));
+                        g_foeTeardown.erase(f.form);
                     } else {
+                        // PHASED TEARDOWN (12-06 Deck crash, diag-carrier-crash-1206): Actor::Disable only QUEUES a task (BSTaskPool::QueueDisable)
+                        // that the job thread runs later; SetDelete in the same pass let the engine drop the actor first and the late disable built a
+                        // movement controller from formID 0. So: pass 0 StopCombat + Disable, then SetDelete only on a pass AFTER the one that saw
+                        // IsDisabled() true. The row stays in the ledger (and the cleanup reposts itself) until then.
                         const std::string nm = foe->GetName() ? foe->GetName() : "?";
-                        foe->StopCombat();
-                        foe->Disable();
-                        foe->SetDelete(true);
-                        spdlog::info("[selftest] fixture removed ({}): spawned hostile {:08X} '{}' stopped, disabled and marked for deletion (it was {})",
-                                     why, f.form, nm, foe->IsDead() ? "dead" : "alive");
+                        auto              it = g_foeTeardown.find(f.form);
+                        if (it == g_foeTeardown.end()) {
+                            foe->StopCombat();
+                            foe->Disable();
+                            g_foeTeardown[f.form] = {};
+                            spdlog::info("[selftest] fixture teardown ({}): spawned hostile {:08X} '{}' (it is {}) stopped, disable QUEUED (pass 0); "
+                                         "it is deleted on a later pass, once IsDisabled() has been seen true on an earlier one",
+                                         why, f.form, nm, foe->IsDead() ? "dead" : "alive");
+                            pending = true;
+                            continue;
+                        }
+                        auto& st = it->second;
+                        ++st.pass;
+                        if (st.disabledSeenPass != 0 && st.pass > st.disabledSeenPass) {
+                            foe->SetDelete(true);
+                            spdlog::info("[selftest] fixture removed ({}): spawned hostile {:08X} '{}' marked for deletion on pass {} (IsDisabled seen true on pass {})",
+                                         why, f.form, nm, st.pass, st.disabledSeenPass);
+                            g_foeTeardown.erase(it);
+                        } else if (st.disabledSeenPass == 0 && foe->IsDisabled()) {
+                            st.disabledSeenPass = st.pass;
+                            spdlog::info("[selftest] fixture teardown ({}): spawned hostile {:08X} '{}' IsDisabled seen true on pass {}; delete on a later pass",
+                                         why, f.form, nm, st.pass);
+                            pending = true;
+                            continue;
+                        } else if (st.pass >= kTeardownMaxPasses) {
+                            spdlog::error("[selftest] fixture teardown ({}): spawned hostile {:08X} '{}' was NOT disabled after {} passes -- left UNDELETED "
+                                          "(deleting it now could crash the engine)", why, f.form, nm, st.pass);
+                            g_foeTeardown.erase(it);
+                        } else {
+                            pending = true;
+                            continue;
+                        }
                     }
                     doneIdx.push_back(i);
                     continue;
@@ -301,17 +339,20 @@ namespace MFO::SelfTest {
                 }
             }
 
-            std::lock_guard lk(g_mx);
-            for (const auto i : doneIdx) {
-                const auto& d = mine[i];
-                for (auto it = g_ledger.begin(); it != g_ledger.end(); ++it) {
-                    if (it->token == d.token && it->follower == d.follower && it->kind == d.kind &&
-                        it->form == d.form && it->testId == d.testId) {
-                        g_ledger.erase(it);
-                        break;
+            {
+                std::lock_guard lk(g_mx);
+                for (const auto i : doneIdx) {
+                    const auto& d = mine[i];
+                    for (auto it = g_ledger.begin(); it != g_ledger.end(); ++it) {
+                        if (it->token == d.token && it->follower == d.follower && it->kind == d.kind &&
+                            it->form == d.form && it->testId == d.testId) {
+                            g_ledger.erase(it);
+                            break;
+                        }
                     }
                 }
             }
+            if (pending) PostFixtureCleanup(a_token, why.c_str());   // the drain is swap-then-run: this runs on a LATER frame
         });
     }
 

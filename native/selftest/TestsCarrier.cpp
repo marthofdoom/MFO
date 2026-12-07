@@ -475,7 +475,8 @@ namespace MFO::SelfTest {
             c.s->n[2]   = r.cost[o];
             return nullptr;
         }
-        void NativeFix(Ctx& c, FixtureRequest& r) { SpellFix(c, r, false, false); }
+        // the caster foe (kCasterFoe, as the ward tests) outlasts the party where the Mudcrab died before the follower cast (12-06 Deck RETRY)
+        void NativeFix(Ctx& c, FixtureRequest& r) { SpellFix(c, r, true, false); }
         Step NativeStep(Ctx& c) {
             constexpr const char* kId = "carrier.native_first";
             auto& s = *c.s;
