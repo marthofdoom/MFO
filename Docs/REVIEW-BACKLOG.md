@@ -4393,3 +4393,6 @@ Raised against `5b996007` (`feat/sim-s1a`). Full verbatim findings and the clear
   Reasoning: no live defect; a hardening for a future stderr line. OPEN.
 - **F12, SEV-5 (verbatim):** Minor items. summary.md's gap heading still says "seeds 6001.." while refreshed cells use 6501... Emitter.close can mark a render "dropped" that had just finished with rc 0 (harmless: --emit-redo renders it again). A second driver on the same store keeps its in-memory Reuser.src after another process poisoned the pair, until its own check fails. test_live lines() returns 0 while the store is locked, which can make n_stop 0.
   Reasoning: wording and edge cases with no wrong stored value. OPEN (the heading now also misses the ADDED refresh blocks: each gap cell records `seed_list`).
+
+### MFO-B873 (SEV-5) -- [iaus-loot] charge line's change map is not cleared on load
+Raised against 1b99bf27 (fix/soulgem-charge, Opus review 2026-12-07, verbatim): "`g_chargeLogged` is never cleared in `ResetAllState`. The map stays small (one entry per follower), and the only effect is that the first line after a load may be suppressed." Left in 64803f2f because clearing it needs a hook in `Logistics::ClearTransientState` (Logistics.h:238), outside LootNeed.cpp. Diagnostic only; nothing decides on it. Fix with the next LootNeed / ClearTransientState touch.
