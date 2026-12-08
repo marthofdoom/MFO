@@ -68,6 +68,13 @@ namespace MFO::SelfTest {
     void SetRapportRankOverride(RE::FormID a_follower, std::uint8_t a_rank);
     void ClearRapportRankOverride(RE::FormID a_follower);
 
+    // DEV IAUS SWITCH OVERRIDE (iaus.follower_toggle): the per-follower IAUS combat switch the combat scan (CombatScan.cpp, one #ifdef read) uses INSTEAD of
+    // FollowerState::iausCombat (FLWR bit 3, co-saved), so the check never writes the player's setting. Set/erased by the test, erased by its teardown and
+    // by ClearAll. Worker thread (leaf lock). LootNeed.cpp keeps reading the real field.
+    std::optional<bool> IausCombatOverride(RE::FormID a_follower);
+    void SetIausCombatOverride(RE::FormID a_follower, bool a_on);
+    void ClearIausCombatOverride(RE::FormID a_follower);
+
 #else
 
     inline void Tick() {}

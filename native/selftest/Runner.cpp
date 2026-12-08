@@ -463,7 +463,7 @@ namespace MFO::SelfTest {
                          kRetestMarker1207d, cleared, std::size(kRetestIds1207d));
         }
 
-        // CODE RETEST (12-08 sweep): bound_bow.fires (verdict text now reports whether his combat inventory was cold at claim time) and aim.h5_miss_budget
+        // CODE RETEST (12-08 sweep): bound_bow.fires (verdict text now reports his combat controller at claim time and points at APMF.log for the warm/cold evidence) and aim.h5_miss_budget
         // (the state-3 FAIL text points at APMF.log's '[ch.29] ... NOT installed' line) changed their evidence, and the three new sweep tests (a stored
         // result of a same-named older run, if any, must not hide them). Same shape as the markers above.
         constexpr const char*      kRetestMarker1208 = "_retest.1208";
@@ -855,10 +855,11 @@ namespace MFO::SelfTest {
         for (auto& [fid, r] : g_runs) {
             if (r.setup.probes & kProbeAim) Config::g_aimProbe.store(r.setup.probePrev[0]);
             // F2: a test's own teardown puts back what OUTLIVES a load (bRapportBias, bClassInfo, the rank override). The checks' teardowns only
-            // store atomics / erase a selftest map (idempotent, no g_followers, no engine call), so they are safe while the world is replaced.
+            // store atomics / erase a selftest map (idempotent, no g_followers, no engine call; none writes a co-saved field), so they are safe while the world is replaced.
             if (r.def && r.def->teardown) r.def->teardown(fid, r.s);
         }
         ClearRapportRankOverrides();
+        ClearIausCombatOverrides();
         IntruderForget(0);
         g_runs.clear();
         g_quietHoldUntil = {};

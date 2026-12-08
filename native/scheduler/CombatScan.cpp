@@ -742,7 +742,11 @@ namespace MFO::Scheduler {
         // served by the IAUS source below instead of his gambit table; with the bit clear NOTHING here differs
         // from the table-only scan. The toggle EDGE (either direction, the MFO master switch included) stands the
         // running decision down first (bIausAvailable going 0 is the same edge), on this worker, so no lock, claim or latch of the old source survives it.
-        const bool iausOn = it->second.mfoEnabled && it->second.iausCombat && Config::g_iausAvailable.load()   // bIausAvailable: global gate, the bit is kept
+        bool iausSwitch = it->second.iausCombat;
+#ifdef MFO_DEV_SELFTEST
+        if (const auto ov = SelfTest::IausCombatOverride(id)) iausSwitch = *ov;   // DEV self-test only (iaus.follower_toggle): the switch the scan sees, never the co-saved FollowerState::iausCombat
+#endif
+        const bool iausOn = it->second.mfoEnabled && iausSwitch && Config::g_iausAvailable.load()   // bIausAvailable: global gate, the bit is kept
 #ifdef MFO_DEV_SELFTEST
             // EXCLUSIVE SELF-TEST (SelfTest.h ExclusiveActive): a follower under a run with temp rows runs ONLY those rows, so the table
             // source reads them (the IAUS source never reads a row). IausToggleEdge below stands the IAUS decision down on the way in and out.
@@ -750,7 +754,7 @@ namespace MFO::Scheduler {
 #endif
             ;
 #ifdef MFO_DEV_SELFTEST
-        if (!iausOn && it->second.mfoEnabled && it->second.iausCombat && Config::g_iausAvailable.load())
+        if (!iausOn && it->second.mfoEnabled && iausSwitch && Config::g_iausAvailable.load())
             SelfTest::NoteGated(id, "IAUS combat source");   // he is IAUS-on but exclusive (the only way iausOn is false here)
 #endif
         const std::uint8_t iausRapport = it->second.rank;

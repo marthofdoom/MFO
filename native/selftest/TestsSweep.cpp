@@ -8,9 +8,11 @@
 //   csty.dual_wield_gate      (85195f26) MFO_MeleeStyle 0x833 allows dual wielding, the twin MFO_MeleeSingleStyle 0x916 does not, and the twin
 //                             differs from it in nothing else the AI scores by (same CSGD / CSME / CSCR / CSLR / CSFL). The follower's own vote
 //                             (CombatStyleFor offHand == 2) is evidence. Pure reads.
-//   iaus.follower_toggle      (I5 / I6) the per-follower IAUS combat switch (FollowerState::iausCombat, FLWR bit 3): in a spawned fight with the switch ON the
-//                             IAUS source publishes its readout every lap (fresh), with it OFF no new readout is published (the table source runs);
-//                             the FLWR byte codec carries the bit. The switch is put back at the end.
+//   iaus.follower_toggle      (I5 / I6) the per-follower IAUS combat switch: in a spawned fight with the switch ON the IAUS source publishes readouts
+//                             (the cadence is measured: 3 fresh publishes, max gap), with it OFF no new readout is published for longer than
+//                             max(4 s, 3 x that gap) while party combat stays live (the table source runs); the FLWR byte codec carries the bit.
+//                             The switch is a DEV OVERRIDE (SetIausCombatOverride, read at the one #ifdef in CombatScan.cpp), NEVER the co-saved
+//                             FollowerState::iausCombat: nothing a save could capture is written.
 //
 // MANUAL rows for what the DLL cannot judge: SweepManualItems().
 
@@ -20,11 +22,16 @@
 #include "FlwrEnabledByte.h"
 #include "Forms.h"
 #include "Followers.h"
+#include "Scheduler.h"
 #include "iaus/Engine.h"
 #include "logistics/Logistics.h"
 
 #include <cmath>
 #include <cstring>
+#include <mutex>
+#include <algorithm>
+#include <unordered_map>
+#include <unordered_set>
 
 namespace MFO::SelfTest {
 
@@ -45,20 +52,28 @@ namespace MFO::SelfTest {
             int fortN = 0, restN = 0, recoverN = 0, plainN = 0;
             std::string bad;
             auto addBad = [&](std::string t) { if (bad.size() < 600) bad += t + "; "; };
+            // Only effects a CASTABLE spell uses are judged (SpellItem of type spell): an ability / enchantment / disease effect a mod leaves without
+            // kRecover is data no cast ever reads.
+            std::unordered_set<const RE::EffectSetting*> castable;
+            for (auto* sp : dh->GetFormArray<RE::SpellItem>()) {
+                if (!sp || sp->GetSpellType() != RE::MagicSystem::SpellType::kSpell) continue;
+                for (auto* e : sp->effects) if (e && e->baseEffect) castable.insert(e->baseEffect);
+            }
             for (auto* m : dh->GetFormArray<RE::EffectSetting>()) {
-                if (!IsHealthBeneficial(m)) continue;
+                if (!IsHealthBeneficial(m) || !castable.count(m)) continue;
                 const bool restores = CasterConsent::EffectRestoresHealth(m);
                 if (HasRecover(m)) ++recoverN; else ++plainN;
-                // an independent oracle: the display name (vanilla English; a translated list simply finds none)
+                // the independent oracle: the display name (vanilla English; a translated list simply finds none)
                 const char* n = m->GetName();
                 if (StartsWith(n, "Fortify Health")) { ++fortN; if (restores) addBad(std::format("'{}' ({:08X}) is a Fortify Health effect read as a HEAL", n, m->GetFormID())); }
                 if (StartsWith(n, "Restore Health")) { ++restN; if (!restores) addBad(std::format("'{}' ({:08X}) is a Restore Health effect NOT read as a heal", n, m->GetFormID())); }
             }
-            // The spells: every single-effect spell on one of those effects must classify the way the reader says.
+            // The spells: ClassifySpell on a single beneficial Health effect reduces to the same reader, so its agreement here is by construction
+            // (a regression guard on the routing, not an independent check); the name oracle above is the independent half.
             int buffSp = 0, healSp = 0;
             std::string exB, exH;
             for (auto* sp : dh->GetFormArray<RE::SpellItem>()) {
-                if (!sp || sp->effects.size() != 1 || !sp->effects[0] || !IsHealthBeneficial(sp->effects[0]->baseEffect)) continue;
+                if (!sp || sp->GetSpellType() != RE::MagicSystem::SpellType::kSpell || sp->effects.size() != 1 || !sp->effects[0] || !IsHealthBeneficial(sp->effects[0]->baseEffect)) continue;
                 const auto* m = sp->effects[0]->baseEffect;
                 const auto  k = CasterConsent::ClassifySpell(sp);
                 const bool  wantHeal = CasterConsent::EffectRestoresHealth(m);
@@ -67,14 +82,13 @@ namespace MFO::SelfTest {
                 if ((k == CasterConsent::SpellKind::Heal) != wantHeal)
                     addBad(std::format("spell '{}' ({:08X}) classified {} but its effect {}", sp->GetName() ? sp->GetName() : "?", sp->GetFormID(),
                                        k == CasterConsent::SpellKind::Heal ? "Heal" : "not-Heal", wantHeal ? "restores health" : "is a fortify/buff"));
-                if (!wantHeal && k == CasterConsent::SpellKind::Heal) addBad("a Fortify spell waits for a hurt ally again");
             }
             if (!bad.empty()) return Step::Fail("the heal reader and the records disagree: " + bad);
             if (recoverN == 0 || plainN == 0)
                 return Step::Info(std::format("the loaded data has {} kRecover and {} plain Health effects: one side of the rule has no record to judge ({} 'Fortify Health', {} 'Restore Health' by name)",
                                               recoverN, plainN, fortN, restN));
-            return Step::Pass(std::format("{} beneficial Health effects: {} kRecover (buffs: {} named 'Fortify Health') all read as NOT a heal, {} plain (heals: {} named 'Restore Health') all read as a heal; "
-                                          "ClassifySpell agrees on {} single-effect buff spell(s) (e.g. {}) and {} single-effect heal spell(s) (e.g. {})",
+            return Step::Pass(std::format("{} beneficial Health effects used by castable spells: {} kRecover (buffs: {} named 'Fortify Health') all read as NOT a heal, {} plain (heals: {} named 'Restore Health') all read as a heal; "
+                                          "ClassifySpell agrees (by construction) on {} single-effect buff spell(s) (e.g. {}) and {} single-effect heal spell(s) (e.g. {})",
                                           recoverN + plainN, recoverN, fortN, plainN, restN, buffSp, exB.empty() ? "none" : exB, healSp, exH.empty() ? "none" : exH));
         }
 
@@ -112,14 +126,17 @@ namespace MFO::SelfTest {
         }
 
         // ═══ iaus.follower_toggle ════════════════════════════════════════════════════════════════
-        // Scratch: b[0] saved (teardown restores), b[1] the original iausCombat, n[0] phase (0 ON, 1 OFF), n[1] run s when the phase began,
-        // n[2] ON phase: the readout freshness seen; b[2] ON proven. note = evidence.
-        constexpr double kFreshSec = 2.0, kStaleSec = 4.0, kPhaseMaxSec = 25.0;
+        // The switch is a DEV OVERRIDE (SelfTest.h IausCombatOverride, read by CombatScan.cpp inside #ifdef MFO_DEV_SELFTEST), never
+        // FollowerState::iausCombat (FLWR bit 3, co-saved: a save during the run would persist "Sentient AI ON"). Nothing persists.
+        // Scratch: b[0] override set (teardown clears), n[0] phase (0 ON, 1 OFF), n[1] run s when the phase began, n[2] last observed
+        // publish (run s), n[3] max gap between observed publishes (s), n[4] publishes observed during ON. note = evidence.
+        constexpr double kFreshSec = 2.0, kStaleMinSec = 4.0, kStaleGapMul = 3.0, kPhaseMaxSec = 25.0;
+        constexpr int    kCadencePublishes = 3;
         void ToggleTeardown(RE::FormID a_id, Scratch& s) {
             if (!s.b[0]) return;
             s.b[0] = false;
-            if (auto it = g_followers.find(a_id); it != g_followers.end()) it->second.iausCombat = s.b[1];
-            spdlog::info("[selftest] iaus.follower_toggle {:08X}: restored iausCombat {}", a_id, s.b[1] ? "on" : "off");
+            ClearIausCombatOverride(a_id);
+            spdlog::info("[selftest] iaus.follower_toggle {:08X}: IAUS switch override cleared (the stored switch was never touched)", a_id);
         }
         const char* TogglePre(Ctx&) {
             if (!Config::g_iausAvailable.load()) return "bIausAvailable ON (the global IAUS gate)";
@@ -132,8 +149,8 @@ namespace MFO::SelfTest {
             if (it == g_followers.end()) return Step::RetryCant("the follower's record is not resolvable");
             if (!c.inCombat) return Step::Retry("combat ended first; " + s.note);
             if (!s.b[0]) {
-                s.b[0] = true; s.b[1] = it->second.iausCombat; s.n[0] = 0; s.n[1] = c.elapsed;
-                it->second.iausCombat = true;
+                s.b[0] = true; s.n[0] = 0; s.n[1] = c.elapsed; s.n[2] = -1.0; s.n[3] = 0.0; s.n[4] = 0.0;
+                SetIausCombatOverride(c.id, true);
                 // the FLWR byte codec carries the bit both ways and writes 0 for a disabled follower
                 using namespace FlwrEnabledByte;
                 const bool codec = Decode(Encode(true, 0, true)).iausCombat && !Decode(Encode(true, 0, false)).iausCombat &&
@@ -143,29 +160,69 @@ namespace MFO::SelfTest {
                 return Step::Continue();
             }
             const bool on = static_cast<int>(s.n[0]) == 0;
-            it->second.iausCombat = on;   // asserted every step (idempotent); the scan reads it on this same worker
+            SetIausCombatOverride(c.id, on);   // asserted every step (idempotent); the scan reads it on this same worker
             Iaus::Readout ro;
             double age = 0.0;
             const bool have = Iaus::Engine::ReadReadout(c.id, ro, &age);
             const double inPhase = c.elapsed - s.n[1];
             if (on) {
-                if (have && age < kFreshSec && inPhase > 0.5) {   // a readout newer than the toggle can only come from the IAUS source's lap
-                    s.note += std::format("ON: IAUS readout published {:.1f} s ago, pick '{}' verdict {}; ", age, ro.pick.empty() ? "(none)" : ro.pick, static_cast<int>(ro.verdict));
+                // Observe the cadence: each DISTINCT publish moment (run s) after the override went on. A step that misses one overstates the
+                // gap, which only makes the OFF window longer (conservative).
+                if (have && age < kFreshSec) {
+                    const double pub = c.elapsed - age;
+                    if (pub > s.n[1] + 0.25 && (s.n[2] < 0.0 || pub > s.n[2] + 0.05)) {
+                        if (s.n[2] >= 0.0) s.n[3] = std::max(s.n[3], pub - s.n[2]);
+                        s.n[2] = pub;
+                        s.n[4] += 1.0;
+                    }
+                }
+                if (static_cast<int>(s.n[4]) >= kCadencePublishes) {
+                    s.note += std::format("ON: {} IAUS readouts published after the override (max gap {:.1f} s), last pick '{}' verdict {}; ", static_cast<int>(s.n[4]), s.n[3],
+                                          ro.pick.empty() ? "(none)" : ro.pick, static_cast<int>(ro.verdict));
                     s.n[0] = 1; s.n[1] = c.elapsed;
                     return Step::Continue();
                 }
-                if (inPhase > kPhaseMaxSec) return Step::Fail(std::format("iausCombat ON for {:.0f} s in a fight and the IAUS source published no readout (have {}, age {:.1f} s): the switch does not route the scan; {}", inPhase, have, age, s.note));
+                if (inPhase > kPhaseMaxSec) {
+                    if (static_cast<int>(s.n[4]) == 0)
+                        return Step::Fail(std::format("the IAUS switch ON for {:.0f} s in a fight and the IAUS source published no readout (have {}, age {:.1f} s): the switch does not route the scan; {}", inPhase, have, age, s.note));
+                    return Step::Retry(std::format("only {} IAUS readout(s) in {:.0f} s: the publish cadence cannot be sized for the OFF verdict; {}", static_cast<int>(s.n[4]), inPhase, s.note));
+                }
                 return Step::Continue();
             }
-            // OFF: after kStaleSec with no new readout while he is still in combat, the table source is running
-            if (!have) return Step::Pass(s.note + "OFF: no readout at all (the table source ran)");
-            if (inPhase > kStaleSec && age > kStaleSec) return Step::Pass(std::format("{}OFF: no new readout for {:.1f} s while he stayed in combat (the table source ran)", s.note, age));
-            if (inPhase > kPhaseMaxSec) return Step::Fail(std::format("iausCombat OFF for {:.0f} s and the IAUS source is still publishing (last readout {:.1f} s ago): the switch is not honoured; {}", inPhase, age, s.note));
+            // OFF: silence must exceed 3x the observed max publish gap AND 4 s, and is judged only while party combat is live (a stall of the
+            // IAUS source for any other reason, e.g. the party combat dropping, must not look like the switch being honoured).
+            const double need = std::max(kStaleMinSec, kStaleGapMul * s.n[3]);
+            if (!Scheduler::PartyCombat()) {
+                if (inPhase > kPhaseMaxSec) return Step::Retry(std::format("party combat was not live long enough to judge the OFF silence; {}", s.note));
+                s.n[1] = c.elapsed;   // the silence clock restarts: only silence DURING live party combat counts
+                return Step::Continue();
+            }
+            if (have && age < inPhase && age <= need) {   // a publish after the override went OFF
+                if (inPhase > kPhaseMaxSec) return Step::Fail(std::format("the IAUS switch OFF for {:.0f} s and the IAUS source is still publishing (last readout {:.1f} s ago): the switch is not honoured; {}", inPhase, age, s.note));
+                return Step::Continue();
+            }
+            if (inPhase > need && (!have || age > need))
+                return Step::Pass(std::format("{}OFF: no readout for {:.1f} s (needed more than {:.1f} s = max(4 s, 3 x the {:.1f} s ON gap)) while party combat stayed live (the table source ran)", s.note, have ? age : inPhase, need, s.n[3]));
+            if (inPhase > kPhaseMaxSec) return Step::Retry(std::format("no verdict inside the OFF window; {}", s.note));
             return Step::Continue();
         }
         Step ToggleTimeout(Ctx& c) { return Step::Retry("the window ended before a verdict; " + c.s->note); }
 
     }
+
+    // DEV IAUS switch override (SelfTest.h): worker + leaf lock; the map is empty outside iaus.follower_toggle.
+    namespace {
+        std::mutex                           g_iausOvMx;
+        std::unordered_map<RE::FormID, bool> g_iausOv;
+    }
+    std::optional<bool> IausCombatOverride(RE::FormID a_follower) {
+        std::lock_guard lk(g_iausOvMx);
+        const auto it = g_iausOv.find(a_follower);
+        return it == g_iausOv.end() ? std::nullopt : std::optional<bool>(it->second);
+    }
+    void SetIausCombatOverride(RE::FormID a_follower, bool a_on) { std::lock_guard lk(g_iausOvMx); g_iausOv[a_follower] = a_on; }
+    void ClearIausCombatOverride(RE::FormID a_follower) { std::lock_guard lk(g_iausOvMx); g_iausOv.erase(a_follower); }
+    void ClearIausCombatOverrides() { std::lock_guard lk(g_iausOvMx); g_iausOv.clear(); }
 
     const std::vector<ManualItem>& SweepManualItems() {
         static const std::vector<ManualItem> k = {
@@ -190,7 +247,7 @@ namespace MFO::SelfTest {
                    "(self-setup, pure) MFO.esp's 0x833 / 0x916 combat styles: dual-wield bit, identical scoring blocks, the follower's own vote as evidence",
                    30.0f, CstyPre, nullptr, CstyStep });
         Register({ "iaus.follower_toggle", "1dfcuabcr1d (I5/I6)",
-                   "(self-setup) bIausAvailable on, a spawned fight; the per-follower IAUS switch is turned ON then OFF in memory and put back; judged on the IAUS readout's freshness",
+                   "(self-setup) bIausAvailable on, a spawned fight; the per-follower IAUS switch is a DEV override turned ON then OFF (the stored switch is never written); judged on the IAUS readout cadence",
                    90.0f, TogglePre, ToggleFix, ToggleStep, ToggleTimeout, ToggleTeardown });
     }
 

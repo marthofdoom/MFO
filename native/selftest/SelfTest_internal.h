@@ -184,6 +184,7 @@ namespace MFO::SelfTest {
     void                         ClearT2State();       // TestsT2.cpp: their main-thread result cache (called by ClearTestState)
     const std::vector<ManualItem>& T2ManualItems();    // TestsT2.cpp: the T2 steps a human must judge (appended to ManualItems())
     void                         ClearRapportRankOverrides();   // TestsChecks.cpp: every DEV rank override (ClearAll)
+    void                         ClearIausCombatOverrides();    // TestsSweep.cpp: every DEV IAUS switch override (ClearAll)
     void                         RegisterChecks();     // TestsChecks.cpp: the 1207 checks (substrate.ooc_quiet_window, rapport.bias_abilities, classinfo.hud_line); called FIRST from RegisterAll (its quiet test must be judged before the rest of a pick pass)
     void                         RegisterCarrier();    // TestsCarrier.cpp: M-C0, the Harbinger ABI v50 carrier row driver (called from RegisterAll, after RegisterPerkEffects)
     void                         RegisterCarrierSinks();   // TestsCarrier.cpp: its TESSpellCastEvent sink (MAIN thread, from RegisterSinks' posted closure)
