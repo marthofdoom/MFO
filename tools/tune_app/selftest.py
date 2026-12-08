@@ -12,7 +12,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from mfo_tune import catalog, commands, names, procs, runreader, settings, tuningfiles   # noqa: E402
+from mfo_tune import catalog, commands, names, procs, runreader, settings, specset, tuningfiles   # noqa: E402
 
 
 def main():
@@ -168,6 +168,34 @@ def main():
     for n in ("critical", "warning", "information"):
         setattr(QMessageBox, n, staticmethod(lambda parent, title, text, *a, _n=n, **k: boxes.append((_n, title, text)) or QMessageBox.Ok))
     QMessageBox.question = staticmethod(lambda parent, title, text, *a, **k: boxes.append(("question", title, text)) or QMessageBox.Yes)
+
+    # specialized / generalized rounds: argv, out dir, manifest, deploy guard
+    lists = specset.list_choices(catalog.WORLDS)
+    check("specset: list choices come from the Worlds checklist, no builtin", lists and "builtin" not in lists and all(x in catalog.WORLDS for x in lists), lists)
+    L.mode.setCurrentText("Generalized")
+    gen_out, gen_argv = L.out.text(), L.argv()
+    check("generalized: no --worlds, out dir unchanged (today's behaviour)", "--worlds" not in gen_argv and "-spec-" not in gen_out, commands.shell(gen_argv)[:200])
+    L.mode.setCurrentText("Specialized")
+    L.spec_list.setCurrentText(lists[0])
+    sa = L.argv()
+    check("specialized: --worlds <list> only, out dir <out>-spec-<list>", sa[sa.index("--worlds") + 1] == lists[0] and L.out.text() == gen_out + "-spec-" + lists[0], commands.shell(sa)[:200])
+    L.spec_builtin.setChecked(True)
+    sa = L.argv()
+    check("specialized + builtin: --worlds builtin,<list>", sa[sa.index("--worlds") + 1] == "builtin," + lists[0])
+    L.spec_builtin.setChecked(False)
+    mt = tempfile.mkdtemp(prefix="mfo-selftest-spec-")
+    m = specset.write_manifest(mt, specset.SPECIALIZED, lists[0], "gen-round", [lists[0]])
+    check("manifest round-trips", specset.read_manifest(mt) == m and m["list"] == lists[0] and m["source_round"] == "gen-round")
+    check("deploy guard: right list ok, wrong list / unmarked refused, generalized goes anywhere",
+          specset.deploy_refusal(m, lists[0]) is None and specset.deploy_refusal(m, "Other") and specset.deploy_refusal(m, "")
+          and specset.deploy_refusal(None, "") is None and specset.deploy_refusal({"mode": "generalized"}, "X") is None)
+    F = w.tabs.widget([w.tabs.tabText(i) for i in range(w.tabs.count())].index("Tuning files"))
+    F.ctx.s["lorerim_list"], F.ctx.s["deck_list"] = "Other", lists[0]
+    F.set_files({"shared.txt": "# x\n"}, m, "spec-run")
+    boxes.clear()
+    F.deploy(True, False)
+    check("Files tab refuses a specialized set on a target marked another list, writes nothing", boxes and boxes[0][1] == "Deploy refused", boxes[:1])
+    L.mode.setCurrentText("Generalized")
 
     def pick(level):
         L.prio.setCurrentIndex(L.prio.findText(level))

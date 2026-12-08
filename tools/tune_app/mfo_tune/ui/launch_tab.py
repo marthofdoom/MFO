@@ -6,7 +6,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPlainTextEdit,
                                QPushButton, QScrollArea, QSpinBox, QSplitter, QVBoxLayout, QWidget)
 
-from .. import catalog, commands, prio
+from .. import catalog, commands, prio, specset
 from . import bg, widgets
 
 
@@ -51,6 +51,23 @@ class LaunchTab(QWidget):
         self.worlds = widgets.checklist(catalog.WORLDS, catalog.WORLDS)
         self.worlds.setMaximumHeight(90)
         f.addRow("Worlds", self.worlds)
+        self.mode = QComboBox()
+        self.mode.addItems(["Generalized", "Specialized"])
+        self.mode.setToolTip("Generalized: the driver's worlds as chosen above (today's behaviour). Specialized: --worlds <list> only, out dir <out>-spec-<list>, "
+                             "and a manifest that lets the Tuning files tab deploy the set only to a target marked as that list.")
+        self.spec_list = QComboBox()
+        self.spec_list.addItems(specset.list_choices(catalog.WORLDS))   # the Worlds checklist's own entries, no list data here
+        self.spec_builtin = QCheckBox("also keep the builtin world (--worlds builtin,<list>)")
+        self.spec_src = QLineEdit()
+        self.spec_src.setPlaceholderText("generalized round this is compared against (optional, recorded in the manifest)")
+        mw = QWidget()
+        mh = QHBoxLayout(mw)
+        mh.setContentsMargins(0, 0, 0, 0)
+        mh.addWidget(self.mode)
+        mh.addWidget(self.spec_list)
+        mh.addWidget(self.spec_builtin, 1)
+        f.addRow("Mode", mw)
+        f.addRow("Compared against", self.spec_src)
         self.knobs = QLineEdit()
         self.knobs.setPlaceholderText(r"regex, e.g. ^equip\.  (classes / edge / gap search only matching knobs)")
         f.addRow("Knobs filter (--knobs)", self.knobs)
@@ -116,6 +133,10 @@ class LaunchTab(QWidget):
         sp.addWidget(right)
         sp.setSizes([620, 560])
 
+        self.mode.currentIndexChanged.connect(self._autoout)
+        self.spec_list.currentIndexChanged.connect(self._autoout)
+        self.spec_builtin.toggled.connect(self.update_preview)
+        self.spec_src.textChanged.connect(self.update_preview)
         for w in (self.name, self.out, self.bin, self.knobs, self.rej, self.sim_flags, self.bworth, self.taskset, self.extra):
             w.textChanged.connect(self.update_preview)
         for w in (self.smoke, self.no_race, self.no_emit, self.rej_on, self.new_args, self.new_bin):
@@ -210,7 +231,14 @@ class LaunchTab(QWidget):
         self.update_preview()
 
     def _autoout(self):
-        self.out.setText(os.path.join(self.ctx.s["runs_root"], self.name.text().strip() or "run"))
+        o = os.path.join(self.ctx.s["runs_root"], self.name.text().strip() or "run")
+        self.out.setText(specset.spec_out(o, self.spec_list.currentText()) if self._specialized() else o)
+        self.spec_list.setEnabled(self._specialized())
+        self.spec_builtin.setEnabled(self._specialized())
+        self.worlds.setEnabled(not self._specialized())
+
+    def _specialized(self):
+        return self.mode.currentText() == "Specialized" and self.spec_list.count() > 0
 
     def options(self):
         fc = self.for_class.currentIndex() > 0
@@ -218,7 +246,8 @@ class LaunchTab(QWidget):
             "out": self.out.text().strip(), "bin": self.bin.text().strip(), "smoke": self.smoke.isChecked(),
             "for_class": self.for_class.currentText() if fc else "", "classes": widgets.checked(self.classes),
             "stages": [x for x in widgets.checked(self.stages)] if not self._stages_default() else [],
-            "worlds": widgets.checked(self.worlds) if len(widgets.checked(self.worlds)) != len(catalog.WORLDS) else [],
+            "worlds": (specset.worlds_for(specset.SPECIALIZED, self.spec_list.currentText(), self.spec_builtin.isChecked()) if self._specialized() else
+                       widgets.checked(self.worlds) if len(widgets.checked(self.worlds)) != len(catalog.WORLDS) else []),
             "knobs": self.knobs.text().strip(), "no_race": self.no_race.isChecked() and self.no_race.isEnabled(), "no_emit_runs": self.no_emit.isChecked(),
             "rejudge": self.rej.text().strip(), "rejudge_set": self.rej_on.isChecked(), "sim_flags": self.sim_flags.text().strip(),
             "builtin_worth": self.bworth.text().strip(), "jobs": self.jobs.value(), "taskset": self.taskset.text().strip(),
@@ -311,6 +340,10 @@ class LaunchTab(QWidget):
         log = os.path.join(o["out"], "driver.out")
         try:
             os.makedirs(o["out"], exist_ok=True)
+            if self._specialized():
+                specset.write_manifest(o["out"], specset.SPECIALIZED, self.spec_list.currentText(), self.spec_src.text().strip(), o["worlds"])
+            elif not specset.read_manifest(o["out"]):
+                specset.write_manifest(o["out"], specset.GENERALIZED, "", "", o["worlds"] or list(catalog.WORLDS))
             with open(os.path.join(o["out"], "launch-command.txt"), "w") as fh:
                 fh.write(commands.shell(argv) + "\n")
             before = os.path.getsize(log) if os.path.exists(log) else 0

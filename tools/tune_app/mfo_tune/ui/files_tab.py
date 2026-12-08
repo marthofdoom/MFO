@@ -6,7 +6,7 @@ from PySide6.QtGui import QColor, QTextCharFormat, QTextCursor
 from PySide6.QtWidgets import (QComboBox, QHBoxLayout, QLabel, QListWidget, QMessageBox, QPlainTextEdit, QPushButton, QSplitter, QTextEdit,
                                QVBoxLayout, QWidget)
 
-from .. import runreader, tuningfiles
+from .. import runreader, specset, tuningfiles
 from . import bg, widgets
 
 
@@ -16,6 +16,8 @@ class FilesTab(QWidget):
         self.ctx = ctx
         self.files = {}          # filename -> text (the working set)
         self.cur = None
+        self.manifest = None     # specset manifest of the run the working set was generated from (None = generalized / hand-loaded)
+        self.set_run = ""
         lay = QVBoxLayout(self)
         top = QHBoxLayout()
         self.run = QComboBox()
@@ -56,6 +58,9 @@ class FilesTab(QWidget):
         self.status = QLabel("")
         self.status.setWordWrap(True)
         mv.addWidget(self.status)
+        self.setinfo = QLabel("")
+        self.setinfo.setWordWrap(True)
+        mv.addWidget(self.setinfo)
         db = QHBoxLayout()
         self.d_lore = QPushButton("Deploy to LoreRim")
         self.d_deck = QPushButton("Deploy to Deck")
@@ -87,6 +92,13 @@ class FilesTab(QWidget):
         sp.setSizes([180, 560, 460])
         ctx.changed.connect(self.reload_runs)
         self.reload_runs()
+        self._setinfo()
+
+    def _target_list(self, lore):
+        return (self.ctx.s.get("lorerim_list") if lore else self.ctx.s.get("deck_list")) or ""
+
+    def _setinfo(self):
+        self.setinfo.setText("Working set: %s. %s" % (specset.describe(self.manifest), specset.deployed_text()))
 
     def reload_runs(self):
         dirs = [d for d in self.ctx.run_dirs if os.path.exists(os.path.join(d, "summary.json"))]
@@ -100,8 +112,10 @@ class FilesTab(QWidget):
         if i >= 0:
             self.run.setCurrentIndex(i)
 
-    def set_files(self, files):
+    def set_files(self, files, manifest=None, run=""):
         self.files = dict(files)
+        self.manifest, self.set_run = manifest, run
+        self._setinfo()
         self.lst.clear()
         self.lst.addItems(sorted(self.files))
         if self.lst.count():
@@ -119,7 +133,7 @@ class FilesTab(QWidget):
         if not files:
             QMessageBox.information(self, "Nothing kept", "This run has no kept (accepted) values and no finished class.")
             return
-        self.set_files(files)
+        self.set_files(files, specset.read_manifest(d), os.path.basename(d))
         dropped = runreader.recalib_dropped(s)
         if dropped:
             self.out.appendPlainText("OPEN DECISIONS (not written: they do not hold under the re-measured potion worth):\n  " + "\n  ".join(dropped))
@@ -192,6 +206,11 @@ class FilesTab(QWidget):
         if errs:
             QMessageBox.warning(self, "Invalid files", "Fix these first:\n" + "\n".join(errs[:15]))
             return
+        why = [x for x in (specset.deploy_refusal(self.manifest, self._target_list(True)) if lore else None,
+                           specset.deploy_refusal(self.manifest, self._target_list(False)) if deck else None) if x]
+        if why:
+            QMessageBox.warning(self, "Deploy refused", "Nothing was written.\n\n" + "\n".join(why))
+            return
         tg = []
         if lore:
             tg.append("LoreRim: " + self.ctx.s["lorerim_tuning"])
@@ -202,6 +221,7 @@ class FilesTab(QWidget):
             return
         files = dict(self.files)
         s = self.ctx.s
+        man, runname = self.manifest, self.set_run or "(hand-edited set)"
 
         def work():
             r = {}
@@ -224,6 +244,8 @@ class FilesTab(QWidget):
                     if k == "Deck" and QMessageBox.question(self, "Deck unavailable", v + "\n\nRetry now?") == QMessageBox.Yes:
                         self.deploy(False, True)
                 else:
+                    specset.record_deploy(k, runname, man)
+                    self._setinfo()
                     for fn, st, bak in v:
                         self.out.appendPlainText("%s: %s %s%s" % (k, fn, st, " (backup %s)" % bak if bak else ""))
             self.refresh_logs()

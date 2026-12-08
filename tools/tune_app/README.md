@@ -26,6 +26,32 @@ Settings live in `~/.config/mfo-tune-app/settings.json` (`MFO_TUNE_CONF` overrid
 | Tuning files | Generates `<class>.txt`, `shared.txt`, `potions.txt` (`worth.*`), `looting.txt` (`loot.*`) from a run's kept values, edits them with line validation, backs up and deploys to LoreRim (local copy) and/or the Deck (ssh + scp; an asleep Deck is reported and a retry offered), then reads `[tuning]` lines from both MFO.log files. Backups are `name.bak-<time>` next to the file. |
 | Settings | Paths. |
 
+## Specialized rounds (generalized vs one list)
+
+Launch run > **Mode**. *Generalized* is the unchanged default (the Worlds checklist, out dir as named). *Specialized* + a list picked from the drop-down
+(the Worlds checklist's own entries, minus builtin) runs the driver with `--worlds <list>` only, into `<runs root>/<name>-spec-<list>`. The built-in
+world is dropped because it is not needed to price a list's potion worth (the prep stage measures each list's table, `tune_driver.py:1527`-`1536`, and
+`world_args` gives a list its own `potworth-<list>.txt`, `:338-341`); the optional "also keep the builtin world" box adds it back (`--worlds builtin,<list>`).
+Note the class stages still fight on the built-in fixtures either way (`req("builtin", ...)`), so a specialized round is a list-pooled cross-world and gap
+judgement, not a list-only one. Launch writes `spec-manifest.json` into the out dir: mode, list, the generalized round it is "Compared against" (type its
+name, optional) and the worlds used.
+
+Deploy guard (Tuning files tab): "Generate from run's kept values" reads the run's manifest. A specialized set deploys only to a target marked as that
+list: Settings has "LoreRim target is list" and "Deck target is list" (defaults LoreRim and Tuxborn, the names of the existing targets). Any other target
+is refused with the reason and nothing is written; a generalized set (or a run with no manifest) deploys as before. The tab shows the working set's mode
+and what this app last deployed to each target (`~/.config/mfo-tune-app/deployed.json`, never inside the game's MFO_Tuning). The guard follows the
+set loaded by "Generate"; a set loaded with "Load deployed" has no manifest and is not guarded.
+
+Compare by hand (generalized vs specialized, on that list), after both rounds have finished:
+
+1. Oracle / scenario runs tab, world = the list (the `--list` path of the list's `.sim.json`), classes = the classes you care about, `--oracle` on, and the
+   same fresh seeds for both arms (e.g. seeds `9001..9012`, never a seed the rounds trained or held out on; the driver's cross-world seeds start at 4001).
+2. Run it once per arm, with that arm's tuning applied through `--curve` / `--set` from its `<class>.txt` / `shared.txt` lines (paste them into the
+   curves / sets boxes), label the runs `gen` and `spec`. Same fights, rating and decline for both.
+3. Compare the two results (`simruns/<name>/result.json`) per class: the oracle gap and the J headline. The specialized set earns its place on that list
+   only if it beats the generalized one by more than the combined se on those fresh seeds; otherwise deploy the generalized set.
+4. Deploy the winner from the Tuning files tab (a specialized set only to the target marked as its list).
+
 ## Assumptions to check
 
 - The hot-swap file grammar is the one in the brief (lines are the sim's `--curve` / `--set` specs, one per line, `#` comments). The in-game loader is
