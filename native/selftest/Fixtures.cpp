@@ -177,7 +177,18 @@ namespace MFO::SelfTest {
                     did.push_back(std::format("taught '{}'", FormName(sid)));
                 }
             }
-            for (const auto& [amount, perm] : { std::pair{ req.magickaLend, true }, std::pair{ req.magickaLendTemp, false } }) {
+            float coverLend = 0.0f;   // magickaLendCover: permanent magicka up to the dearest listed spell's cost + margin (three casts at least)
+            if (failed.empty() && !req.magickaLendCover.empty()) {
+                float want = 0.0f;
+                for (const auto sid : req.magickaLendCover)
+                    if (auto* sp = RE::TESForm::LookupByID<RE::SpellItem>(sid)) {
+                        const float cost = sp->CalculateMagickaCost(actor);
+                        want = std::max(want, std::max(cost * 3.0f, cost + std::max(30.0f, cost * 0.10f)));
+                    }
+                auto* avo = actor->AsActorValueOwner();
+                coverLend = std::max(0.0f, std::ceil(want - (avo ? avo->GetPermanentActorValue(RE::ActorValue::kMagicka) : 0.0f)));
+            }
+            for (const auto& [amount, perm] : { std::pair{ std::max(req.magickaLend, coverLend), true }, std::pair{ req.magickaLendTemp, false } }) {
                 if (!failed.empty() || !(amount > 0.0f)) continue;
                 std::string note;
                 if (LendMagicka(actor, amount, perm, a_token, testId, rec, note)) did.push_back(note);

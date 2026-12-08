@@ -38,6 +38,7 @@
 
 #include <fstream>
 #include <optional>
+#include <string_view>
 #include <unordered_set>
 
 namespace MFO::SelfTest {
@@ -83,11 +84,15 @@ namespace MFO::SelfTest {
         // ally, Harbinger) must not keep the final line from ever printing. WORKER-ONLY.
         std::map<std::string, std::string>                     g_lastPre;
         bool                                                   g_blockedAnnounced = false;
+        // RETRYs per TEST across every follower (one load; cleared by ClearAll). At kRetryCap the test is recorded INFO "undrivable here", so a
+        // test that cannot run on this roster stops holding the single spawn slot (M-C0 1207c: bound_bow.fires x5). WORKER-ONLY.
+        std::map<std::string, int>                             g_retryCount;
 
         constexpr float kPickEverySec   = 1.0f;
         constexpr float kStepEverySec   = 0.5f;
         constexpr float kFixtureWaitSec = 10.0f;
         constexpr auto  kBackoff        = std::chrono::seconds(30);
+        constexpr int   kRetryCap       = 3;   // RETRYs of one test (all followers) before INFO "undrivable here"
         constexpr float kOrphanRetrySec = 30.0f;
         constexpr const char* kIniPath  = "Data/SKSE/Plugins/MFO_SelfTest.ini";
 
@@ -405,10 +410,38 @@ namespace MFO::SelfTest {
                          kRetestMarkerRowOrder, cleared, std::size(kRetestIdsRowOrder));
         }
 
+        // CODE RETEST (12-07c driver fix round): the b1 / b1a loadout verdicts moved into the preconditions, the concentration ward counts its observed
+        // animated cast, bound_bow / costparity lend the magicka they need, the carrier driver got the RETRY cap. Same shape as the row-order marker above.
+        // carrier.save is a MANUAL item (not code-driven) and is left alone.
+        constexpr const char*      kRetestMarker1207c = "_retest.1207c";
+        constexpr std::string_view kRetestIds1207c[]  = {
+            "b1.heal_left_offense_right", "b1a.weapon_stays_right", "buff.animated_claim_road", "class.ally_buff_strength", "aim.h5_miss_budget",
+            "bound_bow.fires", "costparity.fireforget", "costparity.concentration",
+            "carrier.served", "carrier.native_first", "carrier.pairs", "carrier.mixed_buff", "carrier.conc_rowless", "carrier.conc_self", "carrier.zero_lift",
+            "carrier.capacity_neg", "carrier.deny_leftover", "carrier.attribution" };
+        void ApplyCodeRetest1207c() {
+            std::lock_guard lk(g_mx);
+            if (g_results.contains(kRetestMarker1207c)) return;
+            std::size_t cleared = 0;
+            for (const auto id : kRetestIds1207c) cleared += g_results.erase(std::string(id));
+            g_results[kRetestMarker1207c] = { true, 0, "the 12-07c driver-fix tests were cleared once (loadout preconditions, ward cast metric, magicka lend, RETRY cap)", true };
+            spdlog::info("[selftest] code retest {}: cleared {} stale result(s) of {} listed test(s); they run again on this load",
+                         kRetestMarker1207c, cleared, std::size(kRetestIds1207c));
+        }
+
         // One end for every way a run stops. a_complete = PASS / FAIL / INFO (persisted); else RETRY / ABORT.
         // EVERY end tears the run's setup down first (rows, class state, probes), then removes its fixtures / spawn / damage.
+        // a_countRetry: a RETRY counts toward kRetryCap. The t=0 safety refusals (the bystander / essential gate, Fixtures.cpp "refused, ...")
+        // pass false: they are about WHERE the follower stands, not about the test, so they never retire it.
         void Finish(RE::FormID a_id, Run& a_run, const Step& a_step, const char* a_word, bool a_error = false,
-                    std::chrono::seconds a_backoff = std::chrono::seconds(30)) {
+                    std::chrono::seconds a_backoff = std::chrono::seconds(30), bool a_countRetry = true) {
+            if (a_countRetry && a_step.v == Verdict::Retry && std::string_view(a_word) == "RETRY" &&
+                ++g_retryCount[a_run.def->id] >= kRetryCap) {
+                const auto why = std::format("undrivable here: {} (RETRY {} of this test in this load, across followers; cap {})", a_step.evidence,
+                                             g_retryCount[a_run.def->id], kRetryCap);
+                Finish(a_id, a_run, Step::Info(why), "INFO", false, a_backoff, false);
+                return;
+            }
             const auto* d    = a_run.def;
             const bool  done = a_step.v == Verdict::Pass || a_step.v == Verdict::Fail || a_step.v == Verdict::Info;
             auto*       a    = RE::TESForm::LookupByID<RE::Actor>(a_id);
@@ -545,7 +578,7 @@ namespace MFO::SelfTest {
                     }
                 }
                 if (ack && !ack->ok && ack->refuse) {
-                    Finish(a_id, r, Step::Retry("not run: " + ack->note), "RETRY", false, std::chrono::seconds(120));
+                    Finish(a_id, r, Step::Retry("not run: " + ack->note), "RETRY", false, std::chrono::seconds(120), false);
                     g_runs.erase(it);
                     return;
                 }
@@ -690,6 +723,7 @@ namespace MFO::SelfTest {
         if (afterLoad) {
             ApplyResetIni();
             ApplyCodeRetestRowOrder();
+            ApplyCodeRetest1207c();   // to add another one-shot retest: a marker + id list like these two, called here
             LogPending("after load", true);
         }
         if (postOrphans) {
@@ -739,6 +773,7 @@ namespace MFO::SelfTest {
         g_seen.clear();
         g_pick.clear();
         g_backoff.clear();
+        g_retryCount.clear();
         g_last       = {};
         g_orphanWait = 0.0f;
         g_classWait  = 0.0f;

@@ -104,6 +104,10 @@ namespace MFO::SelfTest {
         float                   magickaLend = 0.0f;
         float                   magickaLendTemp = 0.0f;
         bool                    fillMagicka = false;
+        // magickaLendCover: spells his PERMANENT magicka must be able to pay. On the MAIN thread the runner reads each real cost
+        // (CalculateMagickaCost(him)) and lends permanent magicka up to three casts or cost + max(30, 10%) (the carrier tests' margin),
+        // whichever is more, minus what he has; taken back like any lend. For tests that cast a spell he can never afford on his own pool.
+        std::vector<RE::FormID> magickaLendCover;
     };
 
     // Everything a test reads. Built by the runner on the WORKER each call (re-found, #2). Pure reads
@@ -168,6 +172,8 @@ namespace MFO::SelfTest {
     const std::vector<ManualItem>& T2ManualItems();    // TestsT2.cpp: the T2 steps a human must judge (appended to ManualItems())
     void                         RegisterCarrier();    // TestsCarrier.cpp: M-C0, the Harbinger ABI v50 carrier row driver (called from RegisterAll, after RegisterPerkEffects)
     void                         RegisterCarrierSinks();   // TestsCarrier.cpp: its TESSpellCastEvent sink (MAIN thread, from RegisterSinks' posted closure)
+    // TestsCarrier.cpp: casts of a_spell by a_caster seen on the engine's TESSpellCastEvent since a_sinceMs (steady_clock ms, the NowMs() of the tests). Any thread.
+    std::uint32_t                CastsSince(RE::FormID a_caster, RE::FormID a_spell, double a_sinceMs);
     void                         ClearCarrierState();  // TestsCarrier.cpp: its session caches and every dev carrier wish (called by ClearTestState)
     const std::vector<ManualItem>& CarrierManualItems();   // TestsCarrier.cpp: carrier.save (appended to ManualItems())
 

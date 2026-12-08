@@ -66,6 +66,9 @@ namespace MFO::SelfTest {
             if (!h || !f) return "the Skyrim.esm Healing / Flames resolvable";
             c.s->set[0] = { h };
             c.s->set[1] = { f };
+            // A one-hander in the right hand cannot produce heal-left + offense-RIGHT: not runnable on THIS follower, the other one takes it
+            // (b1a.weapon_stays_right judges that loadout). A precondition, so the wrong follower files no INFO.
+            if (MeleeInRight(c.follower)) return "a follower with no one-hander in the right hand (b1a.weapon_stays_right judges the weapon loadout)";
             return nullptr;
         }
         void B1Fix(Ctx& c, FixtureRequest& r) {
@@ -78,12 +81,6 @@ namespace MFO::SelfTest {
         }
         Step B1Step(Ctx& c) {
             auto&            s  = *c.s;
-            if (!s.b[7]) {
-                s.b[7] = true;
-                if (MeleeInRight(c.follower))
-                    return Step::Info("not applicable to this follower: he wields a one-hander in the right hand, so heal-left + offense-RIGHT cannot arise "
-                                      "(b1a.weapon_stays_right judges that loadout)");
-            }
             const RE::FormID L  = HandForm(c.follower, true);
             const RE::FormID R  = HandForm(c.follower, false);
             const bool       hl = Has(s.set[0], L), orr = Has(s.set[1], R), ol = Has(s.set[1], L);
@@ -271,6 +268,8 @@ namespace MFO::SelfTest {
         }
         void BowFix(Ctx& c, FixtureRequest& r) {
             SpellsFixture(c, r, 0, -1);
+            r.magickaLendCover.push_back(c.s->set[0][0]);   // Bound Bow costs more than his permanent magicka on some followers ("needs 84", Cicero 64)
+            r.fillMagicka = true;
             r.rows.push_back({ Table::Combat, Vocab::kCondFoeAny, Vocab::kActCastSelf, 0.0f, c.s->set[0][0], 0 });
             r.rows.push_back({ Table::Combat, Vocab::kCondFoeAny, Vocab::kActAttack, 0.0f, 0, 0 });
             r.spawn.on = true;

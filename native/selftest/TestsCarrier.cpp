@@ -531,7 +531,7 @@ namespace MFO::SelfTest {
             auto&      w = run.w[0];
             const auto v = Judge(c, w);
             s.note       = Facts(c, w);
-            constexpr const char* kLook = "the Armor item's 0x0F tally: '[t2a row equip]' YES / NO lines for Oakflesh (11-30c: NO in 3 of 4 windows), '[ctcensus]'";
+            constexpr const char* kLook = "Armor 0x0F YES/NO numbers: not available to MFO (Harbinger keeps them, no API reads them), see APMF.log '[t2a row verdict]' (cumulative YES / NO) and '[t2a row equip]' for Oakflesh (11-30c: NO in 3 of 4 windows), '[ctcensus]'";
             if (v == WV::Ok) {
                 // plan 11.2: "no flag on the claim, the Armor seat answers as today" needs MFO's OWN native claim (plain > 0). An engine-only cast with
                 // no claim filed (the 12-07 reversed-row shape: Oakflesh cast by the engine AI alone) never exercised the road: RETRY, not PASS and
@@ -990,6 +990,13 @@ namespace MFO::SelfTest {
               "save while a carrier claim is live (during carrier.pairs' carried half), reload: APMF.log 'PreSaveSweep' CLEAN, tools/esscheck.py finds no pool "
               "form in the .ess, after the load the claim is gone and nothing is taught (no '[castproxy]' teach line before a new claim)" },
         };
+    }
+
+    std::uint32_t CastsSince(RE::FormID a_caster, RE::FormID a_spell, double a_sinceMs) {
+        std::uint32_t   n = 0;
+        std::lock_guard lk(g_fireMx);
+        for (const auto& f : g_fires) if (f.caster == a_caster && f.spell == a_spell && f.ms >= a_sinceMs) ++n;
+        return n;
     }
 
     void RegisterCarrierSinks() {
