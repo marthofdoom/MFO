@@ -2248,13 +2248,32 @@ class TrainWorld(unittest.TestCase):   # train-world plan S1 (card 1dfcuabd3kc):
         self.assertTrue(g["ok"])                                                       # the gate is the list's ...
         self.assertEqual(g["world"], "LoreRim")
         self.assertFalse(g["builtin_report"]["holds"])                                 # ... the built-in reading fails and is only reported
-        def boom(cls, curves, sets=None, world="builtin"):
-            if world == "builtin":
-                raise RuntimeError("no built-in table")
-            return self.bands(1.0)
-        T.play_metrics = boom
+        split = {"buffLo%": (0.0, 0.0), "buffHi%": (0.0, 0.0), "btype.open%": (50.0, 0.0)}   # --followup reads need the per-type buff split
+        T.play_metrics = lambda cls, curves, sets=None, world="builtin": dict(self.bands(1.0), **split)
+        T.A.followup = True                                                            # --followup: the built-in world needs the round's own table
+        T.A.builtin_worth = os.path.join(self.d, "potworth-builtin.txt")
+        g = T.card_potion_gate("knight", ["a"], ["b"])                                 # missing: reported, never a refusal
+        self.assertTrue(g["ok"] and "missing" in g["builtin_report"]["error"] and "holds" not in g["builtin_report"])
+        open(T.A.builtin_worth, "w").write("table")                                    # present, but no .inputs stamp naming this binary: stale
         g = T.card_potion_gate("knight", ["a"], ["b"])
-        self.assertTrue(g["ok"] and "no built-in table" in g["builtin_report"]["error"])   # never a refusal
+        self.assertTrue(g["ok"] and "another binary" in g["builtin_report"]["error"])
+        json.dump(["bin:" + T.sha(T.A.bin)], open(T.A.builtin_worth + ".inputs", "w"))   # stamped: measured
+        self.assertIn("holds", T.card_potion_gate("knight", ["a"], ["b"])["builtin_report"])
+        def boom(cls, curves, sets=None, world="builtin"):                             # review F1 of d6a8cef2: a read's own failure is never swallowed
+            if world == "builtin":
+                raise RuntimeError("REUSE POISONED: this run STOPS")
+            return dict(self.bands(1.0), **split)
+        T.play_metrics = boom
+        with self.assertRaises(RuntimeError) as e:
+            T.card_potion_gate("knight", ["a"], ["b"])
+        self.assertIn("REUSE POISONED", str(e.exception))
+        def crash(cls, curves, sets=None, world="builtin"):                            # nor a SystemExit raised past check_world
+            if world == "builtin":
+                raise SystemExit("simulator crashed")
+            return dict(self.bands(1.0), **split)
+        T.play_metrics = crash
+        with self.assertRaises(SystemExit):
+            T.card_potion_gate("knight", ["a"], ["b"])
 
     def test_a_list_card_read_with_no_sample_fails_closed(self):
         T.play_metrics = lambda cls, curves, sets=None, world="builtin": {}

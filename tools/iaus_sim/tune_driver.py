@@ -1220,12 +1220,17 @@ def card_potion_gate(cls, anchor, new, new_sets=None):
     g["world"] = w
     rw = SPEC_RULE["card_report"]
     if rw and rw != w:
-        try:   # REPORTED, never a refusal (marth D1 = D): whatever it reads, the gate above decides
-            r = card_potion_read(cls, play_metrics(cls, anchor, world=rw), play_metrics(cls, new, new_sets, world=rw))
-            g[rw + "_report"] = {"world": rw, "holds": r["ok"], "fails": r["fails"], "card": r["card"], "potion": r["potion"]}
-        except (RuntimeError, SystemExit) as e:
+        # REPORTED, never a refusal (marth D1 = D): its VERDICT never decides, the gate above does. Review F1 of d6a8cef2: the one failure caught
+        # is "this world cannot be measured", check_world's SystemExit (a missing or stale built-in potion table under --followup), checked here
+        # BEFORE the reads. Every failure of the reads themselves (REUSE POISONED, a --store-only miss, a simulator crash) propagates and stops the run.
+        try:
+            check_world(rw)
+        except SystemExit as e:
             log("card report on %s for %s NOT MEASURED (report only, the gate on %s stands): %s" % (rw, cls, w, e))
             g[rw + "_report"] = {"world": rw, "error": str(e)}
+            return g
+        r = card_potion_read(cls, play_metrics(cls, anchor, world=rw), play_metrics(cls, new, new_sets, world=rw))
+        g[rw + "_report"] = {"world": rw, "holds": r["ok"], "fails": r["fails"], "card": r["card"], "potion": r["potion"]}
     return g
 
 
