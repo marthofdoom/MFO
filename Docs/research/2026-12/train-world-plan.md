@@ -290,3 +290,9 @@ rounds, or it runs on the desktop at idle priority.
 - `tools/tune_app/mfo_tune/commands.py:11-35`, `ui/launch_tab.py:56-68, 240-250, 343-346`, `specset.py:27, 54, 60`, `ui/files_tab.py`
   (verdict line and guard, S2), `selftest.py`, `README.md` (the specialized section and the compare steps).
 - `Docs/research/2026-11/iaus-sim-v2.md` section 33 (the runbook): one paragraph pointing here.
+
+## marth's decisions (2026-12-07)
+- D1 cards and potion limits: **D, "On the list, built-in reported"** (gate on the list; measure built-in and print it in the summary, never a refusal).
+- D2 acceptance rule: **A, "List only"** (all gates on the list; the D3 compare protects shipping).
+- D3 ship bar: **A, "Beat it"** (d > 2.5 se pooled, no class worse beyond noise, player deaths not up, oracle gap not larger beyond noise; else the generalized table ships).
+- D4 places: **A now, C before the first full round** (list train places / hash held-out / 10 disjoint kept for the compare; bigger envextract before the first full round).
