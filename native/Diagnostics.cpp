@@ -3,6 +3,7 @@
 #include "cast/CostParity.h"
 #include "Followers.h"
 #include "Rapport.h"
+#include "RapportBias.h"
 #include "Config.h"
 #include "Forms.h"
 #include "State.h"
@@ -1229,6 +1230,7 @@ namespace MFO::Diagnostics {
                         // EVERY STAGE IS GUARDED (stability audit M5, MFO_TICK_STAGE above): a stage that throws is said and
                         // stopped; the rest of the body still runs.
                         if (diagTurn) MFO_TICK_STAGE("Followers::Refresh", Followers::Refresh());
+                        if (diagTurn) MFO_TICK_STAGE("RapportBias::Tick", RapportBias::Tick());   // rapport -> Aggression / Confidence / Assistance modifiers
                         // INVARIANTS #84: after Refresh (the party list), before any reader. A BeginTick or a gate that threw (now or
                         // earlier: a stopped stage does not run) leaves `ready` false, so the body is skipped: nothing is decided on
                         // a tick clock that did not advance or on an unread party.

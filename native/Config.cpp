@@ -346,6 +346,8 @@ namespace MFO::Config {
             else if (a_key == "bMageDaggersOnly")   setB(g_mageDaggersOnly);
             else if (a_key == "bBeastHeadFix")       setB(g_beastHeadFix);   // #62 default ON, debug kill-switch
             else if (a_key == "bRapportToasts")     setB(g_rapportToasts);
+            else if (a_key == "bRapportBias")         setB(g_rapportBias);                              // RapportBias.cpp, MCM, default ON
+            else if (a_key == "fRapportBiasStrength") setF(g_rapportBiasStrength, 0.0f, 2.0f);          // RapportBias.cpp, MCM, default 1.0
             else if (a_key == "iMinPotionMag")      setI(g_minPotionMag, 0, 500);   // 0 = auto floor
             else if (a_key == "fTravelRadius")       setF(g_travelRadius,   64.0f, 8192.0f);   // match the MCM slider max
             else if (a_key == "fLooseAcquireDist")   setF(g_looseAcquireDist, 64.0f, 2048.0f);   // loose gold/ammo pickup reach
@@ -602,6 +604,8 @@ namespace MFO::Config {
             g_magicLoadout       = true;
             g_mageDaggersOnly    = true;
             g_rapportToasts      = true;
+            g_rapportBias        = true;
+            g_rapportBiasStrength = 1.0f;
             g_minPotionMag       = 0;
             g_travelRadius       = 4096.0f;
             g_looseAcquireDist   = 300.0f;
@@ -680,7 +684,8 @@ namespace MFO::Config {
             { "bMeoAwareGems", "1" },
             { "bMagicLoadout", "1" },          { "bMageDaggersOnly", "1" },
             { "bBeastHeadFix", "1" },
-            { "bRapportToasts", "1" },         { "iTravelGait", "2" },    { "iErrandGait", "2" },
+            { "bRapportToasts", "1" },         { "bRapportBias", "1" },   { "fRapportBiasStrength", "1.000000" },
+            { "iTravelGait", "2" },    { "iErrandGait", "2" },
             { "iMinPotionMag", "0" },
             { "fTravelRadius", "4096.000000" },{ "fBatchLinger", "1.500000" },
             { "fLooseAcquireDist", "300.000000" },

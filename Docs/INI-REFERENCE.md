@@ -24,6 +24,8 @@ MFO seed defaults. MCM Helper's Data/MCM/Settings/MFO.ini is read AFTER this and
 - **`iRapportRank4`** (default `2500`).
 - **`iRapportRank5`** (default `5000`).
 - **`bRapportToasts`** (default `1`). One HUD line when a follower's rapport RANK rises ("Lydia fights beside you with new resolve."). Rank changes are rare by design, so this cannot spam.
+- **`bRapportBias`** (default `1`, MCM Gameplay > Rapport, `[General]` in the MCM store). Rapport bias (card 1dfcuabc4pq). `1` = a follower's rapport rank RAISES his own Aggression, Confidence and Assistance by a runtime modifier (`RapportBias.cpp`), so a trusted follower fights more readily, holds his ground and helps allies and friends. UP ONLY: rank I adds nothing, rank V adds +2, linear between (`RapportBiasTuning` in `RapportBias.h`), added on top of his own value and clamped to the engine range (Aggression 0 to 3, Confidence 0 to 4, Assistance 0 to 2). Applied as a temporary actor-value modifier, never the base data; removed on dismissal, when MFO is switched off for him, and when this key is `0`. `0` = no bias, and any modifier already applied is taken off.
+- **`fRapportBiasStrength`** (default `1.0`, range `0.0` to `2.0`, MCM slider). A multiplier on the whole bias curve (`2.0` doubles it, still clamped to the engine maximum; `0.0` is the same as `bRapportBias=0`).
 
 ## [Progression]
 

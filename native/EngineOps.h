@@ -40,6 +40,10 @@ namespace MFO::EngineOps {
     // Actor::DrawWeaponMagicHands.
     void DrawHands(RE::Actor* a_actor, bool a_draw);
 
+    // ActorValueOwner::RestoreActorValue(kTemporary, a_av, a_delta): ADDS a_delta (may be negative) to the actor's temporary modifier of
+    // a_av. The caller keeps its own ledger of what it added (RapportBias.cpp), so it can take exactly that back.
+    void AddTemporaryActorValueModifier(RE::Actor* a_actor, RE::ActorValue a_av, float a_delta);
+
     // Actor::EvaluatePackage(true, false). resetAI is ALWAYS false (CLAUDE.md "five things" 3: the combat group).
     void EvaluatePackage(RE::Actor* a_actor);
 

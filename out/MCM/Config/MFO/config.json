@@ -593,6 +593,29 @@
           }
         },
         {
+          "id": "bRapportBias:General",
+          "text": "Rapport bias",
+          "type": "toggle",
+          "help": "ON (default): the more a follower trusts you, the more readily he fights (Aggression), the better he holds his ground (Confidence) and the more he helps allies and friends (Assistance). It only ever raises his own values, up to +2 at the top rank, and never changes his base data. OFF: no bias.",
+          "valueOptions": {
+            "sourceType": "ModSettingBool",
+            "defaultValue": 1
+          }
+        },
+        {
+          "id": "fRapportBiasStrength:General",
+          "text": "Rapport bias strength",
+          "type": "slider",
+          "help": "Multiplier on the rapport bias. 1.0 (default) adds nothing at rank I and +2 at rank V. 2.0 doubles it (still capped at each value's engine maximum). 0 = off.",
+          "valueOptions": {
+            "min": 0.0,
+            "max": 2.0,
+            "step": 0.1,
+            "sourceType": "ModSettingFloat",
+            "defaultValue": 1.0
+          }
+        },
+        {
           "text": "Class Growth (HMS)",
           "type": "header"
         },

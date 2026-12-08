@@ -9174,6 +9174,19 @@ NOT scaled) main-thread; `Spend` external caller `progression/Verbs.cpp:328`. `R
 (`Rapport.cpp:435`) reads `g_rank2..g_rank5` atomics — the sole rapport→slot map. `ResetSessionCounters`
 (`Rapport.cpp:416`) ← `Serialization.cpp:619`.
 
+### RapportBias.cpp / RapportBias.h
+Rapport rank -> the follower's own Aggression / Confidence / Assistance (card 1dfcuabc4pq, marth 2026-12-07). OFFSET up only (rank I +0, rank V
++2 x `fRapportBiasStrength`, linear), clamped to each value's engine max, applied as a TEMPORARY actor-value modifier through
+`EngineOps::AddTemporaryActorValueModifier` (never the base data; no co-save). A per-follower ledger of what was added (worker-domain, no lock)
+lets it take back exactly that. `Tick` (worker, once per diag pump after `Followers::Refresh`, `Diagnostics.cpp`) recomputes only when rank /
+toggle / strength changed; first sight of a follower after a load adopts a modifier in (0, 4.01] as a stale one of ours and removes it.
+`Release` ← `ReleaseHeldStateImpl` full path (`Followers.cpp`: dismissal, MFO off, roster removal; NOT the transient load-window drop);
+`Reset` ← `ResetAllState`. **TO CHANGE THE CURVE edit `kRapportBiasRows` (peak per value + engine max) in `RapportBias.h`; the rank shape is
+`BiasFor`; the on/off + multiplier are `bRapportBias` / `fRapportBiasStrength` (`Config.h`, MCM Gameplay > Rapport).** What breaks: the ledger must
+stay in step with what was asked (a skipped posted write leaves a modifier on him; `[engine-op]` says so). `EngageOnSight.cpp` `AggressionOf` /
+`ConfidenceOf` and `classes/Xp.cpp`'s Aggression read look at CANDIDATE TARGETS / VICTIMS, never at a follower, so the bias does not reach them
+(and cannot inflate class XP).
+
 ### Evaluator.cpp / Evaluator.h
 Gambit condition/action evaluator: scan a table top-down, **first true wins, PURE
 READS (#23).** `Evaluate` (`:677`) ← `Scheduler.cpp:432` (combat) + `logistics/Service.cpp:985`
