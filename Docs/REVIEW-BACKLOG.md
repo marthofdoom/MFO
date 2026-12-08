@@ -4487,3 +4487,6 @@ Raised against 3ca86bc1 (verbatim): "the player is not in the actor sweep, so a 
 
 ### MFO-B903 (SEV-5) -- self-test intruder: a scan already running when Finish lands can still stop or restart the foe
 Raised against 3ca86bc1 (verbatim): "harmless, because cleanup is posted later on the same serial main thread."
+
+### MFO-B904 (SEV-5) -- csty.dual_wield_gate checks the ESP data, not the 85195f26 decision
+Raised against 4a565822 (feat/mc0-carrier-driver, Opus review 2026-12-08, verbatim): "csty.dual_wield_gate checks the ESP data, not the 85195f26 decision. The PASS text says so." The live fight (does the single style actually stop dual wielding) stays unproven.
