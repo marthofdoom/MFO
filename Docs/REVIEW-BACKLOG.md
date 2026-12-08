@@ -4435,3 +4435,12 @@ Raised against 871036f0 (verbatim): "a generalized launch now writes spec-manife
 
 ### MFO-B886 (SEV-5) -- Tuning Lab: Load deployed reads only the LoreRim deployed.json entry
 Raised by the author of 350ad2cf: "Load deployed only reads the LoreRim entry in deployed.json, not the Deck's"; old entries without a mode field load as unknown.
+
+### MFO-B887 (SEV-5) -- self-test: 20 s spawn grace also delays respawn (undocumented)
+Raised against a0755c72 (feat/mc0-carrier-driver, Opus review 2026-12-07, verbatim): "the 20 s grace changes no verdict ... One side effect is not documented: respawn reads the same grace, so a foe killed early now respawns at 20 s instead of 10 s."
+
+### MFO-B888 (SEV-5) -- self-test: g_gateRefused wording gaps
+Raised against a0755c72 (verbatim): "A test stays labelled \"refused by the spawn gate\" even if another precondition later blocks it. The \"every pending test is blocked\" check that runs while picking tests ignores the set, so the new \"nothing runnable here now\" line appears only after a verdict or after a load."
+
+### MFO-B889 (SEV-5) -- self-test: IsCopyOfSpell matches any SpellItem with an identical effect list
+Raised against a0755c72 (verbatim): "the carrier-copy check counts any SpellItem whose effect list is identical, including a scroll or an NPC duplicate of a vanilla spell. A false pass is unlikely because the parity requirement (animated bills present, no direct bills) still applies."
