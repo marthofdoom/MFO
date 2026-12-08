@@ -9175,15 +9175,22 @@ NOT scaled) main-thread; `Spend` external caller `progression/Verbs.cpp:328`. `R
 (`Rapport.cpp:416`) ← `Serialization.cpp:619`.
 
 ### RapportBias.cpp / RapportBias.h
-Rapport rank -> the follower's own Aggression / Confidence / Assistance (card 1dfcuabc4pq, marth 2026-12-07). OFFSET up only (rank I +0, rank V
-+2 x `fRapportBiasStrength`, linear), clamped to each value's engine max, applied as a TEMPORARY actor-value modifier through
-`EngineOps::AddTemporaryActorValueModifier` (never the base data; no co-save). A per-follower ledger of what was added (worker-domain, no lock)
-lets it take back exactly that. `Tick` (worker, once per diag pump after `Followers::Refresh`, `Diagnostics.cpp`) recomputes only when rank /
-toggle / strength changed; first sight of a follower after a load adopts a modifier in (0, 4.01] as a stale one of ours and removes it.
+Rapport rank -> the follower's own Confidence / Assistance (card 1dfcuabc4pq, marth 2026-12-07; Aggression is NOT biased). Whole steps up only:
+rank I/II +0, III/IV +1, V +2 (floor of `peak * (rank-1)/4 * fRapportBiasStrength`), clamped to the value's engine max minus his PERMANENT value
+(`GetPermanentActorValue`, so Courage and other temporary effects do not move it). MECHANISM = four generated `MFO.esp` ability SPELs (Confidence
++1/+2, Assistance +1/+2; ids `Forms.h kRapportAbilityBase` 0x91C-0x91F, MGEFs 0x91A/0x91B; `MFO_GenerateESP.py make_rapport_*`), added / removed
+through `EngineOps::AddSpell` / `RemoveSpell` (posted, #83; re-checked with HasSpell on main). The .ess keeps them, so NO ledger and NO co-save:
+at a follower's first sight each session `Tick` asks `HasSpell` for ITS OWN abilities, logs what it found, and corrects it (a bias ability he
+should not have is removed: toggle off, rank dropped, MFO off). `Tick` (worker, once per diag pump after `Followers::Refresh`, `Diagnostics.cpp`)
+also (a) reads the abilities and the value back the tick after a write (`[rapport] read-back`, WARN on mismatch), (b) retries a release whose
+actor did not resolve (`g_pending`), (c) sweeps once per session every `g_followers` member NOT in the party for leftover abilities.
 `Release` ← `ReleaseHeldStateImpl` full path (`Followers.cpp`: dismissal, MFO off, roster removal; NOT the transient load-window drop);
 `Reset` ← `ResetAllState`. **TO CHANGE THE CURVE edit `kRapportBiasRows` (peak per value + engine max) in `RapportBias.h`; the rank shape is
-`BiasFor`; the on/off + multiplier are `bRapportBias` / `fRapportBiasStrength` (`Config.h`, MCM Gameplay > Rapport).** What breaks: the ledger must
-stay in step with what was asked (a skipped posted write leaves a modifier on him; `[engine-op]` says so). `EngageOnSight.cpp` `AggressionOf` /
+`BiasStep`; a new step or value is a new ESP row (generator + Forms.h, append only) plus a table row; the on/off + multiplier are `bRapportBias` /
+`fRapportBiasStrength` (`Config.h`, MCM Gameplay > Rapport).** What breaks: the ability ids are a frozen Forms.h <-> generator contract (append
+only). A skipped posted write is said by `[engine-op]` and by the read-back WARN; the next load's first-sight reconcile fixes it. UNINSTALL: the
+abilities stay on followers in the save if MFO is removed (a missing plugin's forms are dropped by the engine on the next load; with the ESP kept
+and the DLL gone, console `<follower ref>.removespell <id>` for the four ids removes them). `EngageOnSight.cpp` `AggressionOf` /
 `ConfidenceOf` and `classes/Xp.cpp`'s Aggression read look at CANDIDATE TARGETS / VICTIMS, never at a follower, so the bias does not reach them
 (and cannot inflate class XP).
 

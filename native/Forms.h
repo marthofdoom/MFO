@@ -73,6 +73,13 @@ namespace MFO::Forms {
     // 0x918 is RETIRED (the first draft's new holding CELL, replaced by an override of Skyrim.esm 001052FD LoadScreenTesting so
     // MFO.esp defines no new CELL: the ESL new-cell load bug on pre-1.6.1130 runtimes); never reuse it.
     inline constexpr RE::FormID kStorageChestRef  = 0x919;
+    // RAPPORT BIAS (card 1dfcuabc4pq): the ability SPELs RapportBias.cpp adds / removes, one per whole step per biased value. Mirror
+    // MFO_GenerateESP.py FID_RAPPORT_*. 0x91A / 0x91B are their Value Modifier MGEFs (Confidence / Assistance, not looked up). The
+    // SPELs sit at kRapportAbilityBase + row * 2 + (step - 1): row 0 Confidence, row 1 Assistance, step 1..2 (0x91C Conf +1,
+    // 0x91D Conf +2, 0x91E Assist +1, 0x91F Assist +2). A miss (old ESP) = no bias, one error line per form at load.
+    inline constexpr RE::FormID kRapportAbilityBase = 0x91C;
+    inline constexpr int        kRapportRows        = 2;
+    inline constexpr int        kRapportSteps       = 2;
     // FORCED SELF-CAST (Docs/SPEC-self-cast-forced.md): the dedicated no-QNAM
     // targType-6 self package, delivered by MFO_CommandQuest's own alias 2.
     // §0.22 proved probe 6's t6+no-QNAM self-cast casts cleanly (REVOKED #67);
@@ -232,6 +239,7 @@ namespace MFO::Forms {
     // combat-thread apply only ever READS settled pointers. A miss disables
     // that one stance with a named log line -- never a crash.
     inline RE::TESCombatStyle* g_meleeStyle  = nullptr;         // 0x833, DATA 1|4: dual-wield-allowed melee
+    inline RE::SpellItem*      g_rapportAbility[kRapportRows][kRapportSteps] = {};   // [row][step - 1], see kRapportAbilityBase; null = not in the ESP
     inline RE::TESObjectREFR*  g_storageChest = nullptr;       // 0x919, the followers' storage chest (persistent); any thread after kDataLoaded
     inline RE::TESCombatStyle* g_meleeSingleStyle = nullptr;    // 0x916, DATA 1: the default melee stance
     inline RE::TESCombatStyle* g_rangedStyle = nullptr;

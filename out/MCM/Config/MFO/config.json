@@ -596,7 +596,7 @@
           "id": "bRapportBias:General",
           "text": "Rapport bias",
           "type": "toggle",
-          "help": "ON (default): the more a follower trusts you, the more readily he fights (Aggression), the better he holds his ground (Confidence) and the more he helps allies and friends (Assistance). It only ever raises his own values, up to +2 at the top rank, and never changes his base data. OFF: no bias.",
+          "help": "ON (default): the more a follower trusts you, the better he holds his ground (Confidence) and the more he helps allies and friends (Assistance). Rank III and IV give +1, rank V gives +2, never past the engine maximum, as an ability on the follower (his base data is not changed). OFF: no bias, and the abilities are taken off.",
           "valueOptions": {
             "sourceType": "ModSettingBool",
             "defaultValue": 1
@@ -606,7 +606,7 @@
           "id": "fRapportBiasStrength:General",
           "text": "Rapport bias strength",
           "type": "slider",
-          "help": "Multiplier on the rapport bias. 1.0 (default) adds nothing at rank I and +2 at rank V. 2.0 doubles it (still capped at each value's engine maximum). 0 = off.",
+          "help": "Multiplier on the rapport bias. 1.0 (default): rank I and II add nothing, rank III and IV +1, rank V +2 (whole steps, rounded down). 2.0 doubles it, still capped at +2 and at each value's engine maximum. 0 = off.",
           "valueOptions": {
             "min": 0.0,
             "max": 2.0,

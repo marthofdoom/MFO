@@ -47,8 +47,8 @@ namespace MFO::Config {
     // engine act on the follower. bRapportToasts.
     inline std::atomic<bool>  g_rapportToasts{ true };
 
-    // RAPPORT BIAS (card 1dfcuabc4pq, marth 2026-12-07): higher rapport RAISES a follower's own Aggression / Confidence / Assistance
-    // by a runtime modifier (RapportBias.cpp). bRapportBias = the master toggle (default ON; OFF removes every modifier it applied);
+    // RAPPORT BIAS (card 1dfcuabc4pq, marth 2026-12-07): higher rapport RAISES a follower's own Confidence / Assistance
+    // by whole steps, through generated ability spells (RapportBias.cpp). bRapportBias = the master toggle (default ON; OFF removes every ability it added);
     // fRapportBiasStrength = a multiplier on the whole curve (default 1.0, 0.0 to 2.0; 0 is the same as OFF).
     inline std::atomic<bool>  g_rapportBias{ true };
     inline std::atomic<float> g_rapportBiasStrength{ 1.0f };

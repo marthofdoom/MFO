@@ -146,20 +146,37 @@ namespace MFO::EngineOps {
             });
     }
 
-    void AddTemporaryActorValueModifier(RE::Actor* a_actor, RE::ActorValue a_av, float a_delta) {
-        if (!a_actor || a_delta == 0.0f) return;
-        const auto now = [](RE::Actor* a_a, RE::ActorValue a_v, float a_d) {
-            auto* avo = a_a->AsActorValueOwner();
-            if (!avo) return;
-            MainThread::NoteEngineWrite("EngineOps::AddTemporaryActorValueModifier");
-            avo->RestoreActorValue(RE::ACTOR_VALUE_MODIFIER::kTemporary, a_v, a_d);   // adds a_d to the temporary modifier (as Hms.cpp does for kDamage)
+    void AddSpell(RE::Actor* a_actor, RE::SpellItem* a_spell) {
+        if (!a_actor || !a_spell) return;
+        const auto now = [](RE::Actor* a_a, RE::SpellItem* a_s) {
+            if (a_a->HasSpell(a_s)) return;   // idempotent: the engine's AddSpell is not asked twice for one spell
+            MainThread::NoteEngineWrite("EngineOps::AddSpell");
+            a_a->AddSpell(a_s);
         };
-        const RE::FormID aid = a_actor->GetFormID();
-        Run([&] { now(a_actor, a_av, a_delta); },
+        const RE::FormID aid = a_actor->GetFormID(), spid = a_spell->GetFormID();
+        Run([&] { now(a_actor, a_spell); },
             [=] {
                 auto* actor = RE::TESForm::LookupByID<RE::Actor>(aid);
-                if (!actor) { Skipped(aid, 0, "actor value modifier", "the actor no longer resolves"); return; }
-                now(actor, a_av, a_delta);
+                auto* spell = RE::TESForm::LookupByID<RE::SpellItem>(spid);
+                if (!actor || !spell) { Skipped(aid, spid, "add spell", "the actor or the spell no longer resolves"); return; }
+                now(actor, spell);
+            });
+    }
+
+    void RemoveSpell(RE::Actor* a_actor, RE::SpellItem* a_spell) {
+        if (!a_actor || !a_spell) return;
+        const auto now = [](RE::Actor* a_a, RE::SpellItem* a_s) {
+            if (!a_a->HasSpell(a_s)) return;
+            MainThread::NoteEngineWrite("EngineOps::RemoveSpell");
+            a_a->RemoveSpell(a_s);
+        };
+        const RE::FormID aid = a_actor->GetFormID(), spid = a_spell->GetFormID();
+        Run([&] { now(a_actor, a_spell); },
+            [=] {
+                auto* actor = RE::TESForm::LookupByID<RE::Actor>(aid);
+                auto* spell = RE::TESForm::LookupByID<RE::SpellItem>(spid);
+                if (!actor || !spell) { Skipped(aid, spid, "remove spell", "the actor or the spell no longer resolves"); return; }
+                now(actor, spell);
             });
     }
 
