@@ -310,6 +310,12 @@ namespace MFO::Board {
                     ImGui::PopStyleColor();
                     ImGui::SameLine();
                     ImGui::TextDisabled("%.0f", r.distance);
+                    // Class line (bClassInfo): display only, read-only, empty = nothing drawn.
+                    const std::string clsLine = ClassInfoLine(r.id);
+                    if (!clsLine.empty()) {
+                        ImGui::SetCursorPosX(nameX + 8.0f);
+                        ImGui::TextDisabled("%s", clsLine.c_str());
+                    }
                 }
                 if (shown == 0) ImGui::TextDisabled("%s", Str::Get(Str::K::Hud_NoFollowers));
             }

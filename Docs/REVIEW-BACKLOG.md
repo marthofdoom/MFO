@@ -4426,3 +4426,15 @@ Raised against 64db19f8 (verbatim): "a modded effect using the Peak Value Modifi
 
 ### MFO-B876 (SEV-5) -- the restore-vs-fortify rule is copied in four other readers
 Raised against 64db19f8 (verbatim): "the restore-versus-fortify rule is still copied in the four other readers above (design principle 12)": iaus/Fills.cpp:246, logistics/LootNeed.cpp:159, apmf/SpellAllowList.cpp:164, logistics/PotionFx.cpp:91. Make them call CasterConsent::EffectRestoresHealth (or a sibling) in one drain round.
+
+### MFO-B877 (SEV-5) -- class HUD line shows "0/0 XP" for a class at level 0
+Raised against 6d42143e (feat/class-info-combat-gui, Opus review 2026-12-07, verbatim): "with a class equipped at level 0 (old or odd records only), the line shows \"0/0 XP\". The fix would be curve[std::max(lvl, 1)], or leaving the XP part out at level 0." Reasoning: equip sets level 1 and awards never go below 1, so only old or odd records hit it.
+
+### MFO-B878 (SEV-5) -- followers away on an errand get no class HUD line
+Raised against 6d42143e (verbatim): "followers who are away on an errand never get the class line, because the continue comes before it. That is probably intended since they are unloaded, but marth may want to decide."
+
+### MFO-B879 (SEV-5) -- rapport bias: stale comments and an uninstall wording mismatch
+Raised against fb3a0856 (feat/rapport-bias, Opus re-review 2026-12-07, verbatim): "Stale comments still say Aggression / modifiers / ledger: Followers.cpp:488, Diagnostics.cpp:1233, Serialization.cpp, the RapportBias line in ResetAllState. Wrong timing in a comment: kPendingGiveUp says \"~80 s\", but at the ~532 ms tick 600 ticks is about 5 minutes. Uninstall wording disagrees: the header says the engine drops the missing forms on the next load; the INI files say the abilities stay in the save. Comment at RapportBias.cpp:132: it should say why the permanent value is stable (our ability is in the temporary modifier), plus the player caveat (unresolved global AE id 401069 in ValueModifierEffect::ModifyActorValue: if it is the player, an ability there lands in the permanent modifier and reusing this for the player would loop)." Comment-only; drain with the next rapport touch.
+
+### MFO-B880 (SEV-5) -- RapportBias InLoadWindow hard-codes 60 s instead of Followers' kLoadWindowS
+Raised by the author of 83e8b352 (closing round, coordinator read 2026-12-07): kLoadWindowS lives in an anonymous namespace in Followers.cpp, so RapportBias.cpp InLoadWindow() duplicates 60.0f; a future change to one would not carry to the other. Fix: expose the window from Followers' public header and read it in both.

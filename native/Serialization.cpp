@@ -4,6 +4,7 @@
 #include "FlwrEnabledByte.h"   // card I5: the FLWR mfoEnabled byte's encode / decode
 #include "Followers.h"
 #include "Rapport.h"
+#include "RapportBias.h"
 #include "Diagnostics.h"
 #include "Scheduler.h"
 #include "Cooldowns.h"   // card G9: ResetAllState clears the per-rule last-fired store
@@ -1211,6 +1212,7 @@ namespace MFO {
         EffectMirror::Clear();   // ... and its active-effect mirrors
         AreaActors::Clear();     // ... and the bystander picture (M2)
         PerkEffects::Clear();    // ... and the perk-effect tables (1dfcuabd2pk)
+        RapportBias::Reset();    // ... and the rapport-bias ledger (a modifier an old save kept is swept at first sight)
         // IAUS card I6 (runtime only, never saved; after StopPump like every clear here): the Minds / readouts /
         // source notes, the spell-book mirror (its generation bump drops a refresh in flight) and the gather's
         // fight clocks and G10 want lists.

@@ -27,6 +27,11 @@ namespace MFO::Forms {
     bool Resolve() {
         g_fieldOrders = Look<RE::SpellItem>(kFieldOrdersSpell, "MFO_FieldOrdersPower");
         g_grantedKywd = Look<RE::BGSKeyword>(kGrantedKeyword, "MFO_GrantedSpell");
+        // Rapport bias abilities (RapportBias.cpp). A miss disables that one step, named by Look.
+        for (int r = 0; r < kRapportRows; ++r)
+            for (int st = 0; st < kRapportSteps; ++st)
+                g_rapportAbility[r][st] = Look<RE::SpellItem>(kRapportAbilityBase + r * kRapportSteps + st,
+                                                              std::format("MFO_Rapport{}{}", r == 0 ? "Confidence" : "Assistance", st + 1).c_str());
         // v1.1: the addon-manifest sentinel keyword is retired — add-ons self-
         // declare with their OWN keyword (Progression::Init, edid-suffix match).
 

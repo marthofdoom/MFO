@@ -36,7 +36,7 @@
 					"id": "bClassInfo:Classes",
 					"text": "Class info in combat",
 					"type": "toggle",
-					"help": "ON (default): show the follower's class and level in the combat display. OFF: hide it. (The setting is stored now; the display itself is not built yet.)",
+					"help": "ON (default): show the follower's class, level and XP to the next level under his row in the combat display. OFF: hide it.",
 					"valueOptions": {
 						"sourceType": "ModSettingBool",
 						"defaultValue": 1

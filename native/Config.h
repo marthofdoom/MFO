@@ -47,6 +47,12 @@ namespace MFO::Config {
     // engine act on the follower. bRapportToasts.
     inline std::atomic<bool>  g_rapportToasts{ true };
 
+    // RAPPORT BIAS (card 1dfcuabc4pq, marth 2026-12-07): higher rapport RAISES a follower's own Confidence / Assistance
+    // by whole steps, through generated ability spells (RapportBias.cpp). bRapportBias = the master toggle (default ON; OFF removes every ability it added);
+    // fRapportBiasStrength = a multiplier on the whole curve (default 1.0, 0.0 to 2.0; 0 is the same as OFF).
+    inline std::atomic<bool>  g_rapportBias{ true };
+    inline std::atomic<float> g_rapportBiasStrength{ 1.0f };
+
     // -- diagnostics ---------------------------------------------------------
     inline std::atomic<bool>  g_enableLogging{ true };
     // Board skin 0..3 (DESIGN §6.7a): Ebony & Brass / Dwemer Parchment /
@@ -922,7 +928,7 @@ namespace MFO::Config {
     //   fClassXpRate / bClassInfo / fPriestSunPerSec / fSaintHealPerSec / fSaintUndeadPerSec (class add-on MCM, card C4 / C11,
     //     marth 2026-11-11): the add-on's own MCM store (Data/MCM/Settings/MFO_Classes.ini, read by Read() after the MFO store) or
     //     the seed MFO.ini. fClassXpRate = multiplier on every class XP award (1.0 = the sized 3 h / 6 h / 10 h / 13 h pace; 0 = no
-    //     XP). bClassInfo = the class-info combat-GUI toggle (KEY ONLY: the display itself is not built). The three /s values are the
+    //     XP). bClassInfo = the class-info combat-GUI toggle (the combat HUD shows each follower's class, level and XP to the next level, Board_Classes.cpp ClassInfoLine). The three /s values are the
     //     Priest sun damage to undead / Daedra, the Saint aura heal to allies and the Saint aura damage to undead, all PER SECOND;
     //     classes/Auras.cpp scales them at runtime into the aura ability effects (never a per-list table).
     inline std::atomic<float> g_classXpRate{ 1.0f };

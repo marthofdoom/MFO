@@ -79,6 +79,8 @@ MFO_STR(Cl_ColState,        "State", 0)
 MFO_STR(Cl_Level,           "Lv {1}/{2}", 2)   // {1}=level, {2}=level cap
 MFO_STR(Cl_LevelNone,       "no level", 0)   // Dragonborn has no level
 MFO_STR(Cl_Xp,              "{1} XP", 1)   // {1}=class XP points
+MFO_STR(Cl_HudXp,          "{1}/{2} XP", 2)   // combat HUD class line: {1}=class XP points, {2}=points for the next level
+MFO_STR(Cl_HudMastered,    "mastered", 0)   // combat HUD class line: at the level cap
 MFO_STR(Cl_Equipped,        "Equipped", 0)
 MFO_STR(Cl_Mastered,        "Mastered", 0)
 MFO_STR(Cl_PassiveFull,     "passive: full", 0)

@@ -133,14 +133,25 @@ ERRAND_WORK_SLOTS     = 4
 FID_STORAGE_CHEST_CONT = OWN | 0x917   # CONT  MFO_StorageChest
 FID_STORAGE_CELL       = 0x001052FD    # CELL  Skyrim.esm LoadScreenTesting (interior), overridden unchanged; master index 00
 FID_STORAGE_CHEST_REF  = OWN | 0x919   # REFR  MFO_StorageChestRef (persistent, in that cell)
-NEXT_OBJECT_ID     = 0x91A         # first never-used local id (0x917 + 0x919 = the storage chest, 0x918 RETIRED never reused; 0x916 since R7: the sixteen work packages are always emitted;
+# RAPPORT BIAS (card 1dfcuabc4pq, marth 2026-12-07): ability SPELs MFO adds to / removes from a follower by rank (Docs/INI-REFERENCE.md
+# bRapportBias). One Peak Value Modifier MGEF per biased value (Confidence AV 1, Assistance AV 5; Aggression is NOT biased), one
+# constant-effect Ability SPEL per whole step per value. native/Forms.h kRapport* mirrors these ids; MAGNITUDE = the step.
+FID_RAPPORT_CONF_MGEF   = OWN | 0x91A  # MGEF  MFO_RapportConfidence (Value Modifier, Confidence)
+FID_RAPPORT_ASSIST_MGEF = OWN | 0x91B  # MGEF  MFO_RapportAssistance (Value Modifier, Assistance)
+FID_RAPPORT_CONF_1      = OWN | 0x91C  # SPEL  Confidence +1
+FID_RAPPORT_CONF_2      = OWN | 0x91D  # SPEL  Confidence +2
+FID_RAPPORT_ASSIST_1    = OWN | 0x91E  # SPEL  Assistance +1
+FID_RAPPORT_ASSIST_2    = OWN | 0x91F  # SPEL  Assistance +2
+AV_CONFIDENCE = 1                      # ActorValue index (RE::ActorValue::kConfidence)
+AV_ASSISTANCE = 5                      # ActorValue index (RE::ActorValue::kAssistance)
+NEXT_OBJECT_ID     = 0x920         # first never-used local id (0x91A-0x91F = the rapport bias abilities; 0x917 + 0x919 = the storage chest, 0x918 RETIRED never reused; 0x916 since R7: the sixteen work packages are always emitted;
                                    # was 0x904. 0x836-0x839 = APMF loot-travel packages,
                                    # 0x83A = APMF retreat package, 0x83B/0x83C = retired (see above),
                                    # 0x900-0x902 = P7 travel packages, 0x903 = MFO_LOTDDetected)
                                    # 0x904/0x905 are CLAIMED by the lockpick SNDRs (Forms.h) but only
                                    # emitted once LOCKPICK_SNDR_PENDING is complete; main() then writes
                                    # NEXT_OBJECT_ID_WITH_SNDR into the header.
-NEXT_OBJECT_ID_WITH_SNDR = 0x91A
+NEXT_OBJECT_ID_WITH_SNDR = 0x920
 
 # Vanilla refs
 FREF_EQUP_VOICE = 0x00025BEE       # EQUP "Voice" — required ETYP on a lesser power
@@ -350,12 +361,31 @@ def mgef_inert_self_data():
     return bytes(d)
 
 
+def make_rapport_mgefs():
+    """The two rapport-bias Value Modifier MGEFs (same bytes as the class add-on's cls_ability_mgef, defined further down)."""
+    return (cls_ability_mgef(FID_RAPPORT_CONF_MGEF, "MFO_RapportConfidence", AV_CONFIDENCE)
+            + cls_ability_mgef(FID_RAPPORT_ASSIST_MGEF, "MFO_RapportAssistance", AV_ASSISTANCE))
+
+
+def make_rapport_spels():
+    """The four rapport-bias Ability SPELs (constant effect, +1 / +2 on Confidence / Assistance), in FormID order."""
+    out = b''
+    for fid, edid, mg, step, what in (
+            (FID_RAPPORT_CONF_1,   "MFO_RapportConfidence1", FID_RAPPORT_CONF_MGEF,   1, "Confidence"),
+            (FID_RAPPORT_CONF_2,   "MFO_RapportConfidence2", FID_RAPPORT_CONF_MGEF,   2, "Confidence"),
+            (FID_RAPPORT_ASSIST_1, "MFO_RapportAssistance1", FID_RAPPORT_ASSIST_MGEF, 1, "Assistance"),
+            (FID_RAPPORT_ASSIST_2, "MFO_RapportAssistance2", FID_RAPPORT_ASSIST_MGEF, 2, "Assistance")):
+        out += cls_ability_spel(fid, edid, f"Rapport ({what} +{step})",
+                                f"A follower who trusts you: {what} +{step}. Added and removed by MFO.", [(mg, float(step))])
+    return out
+
+
 def make_mgef():
     body = subrec('EDID', zstr("MFO_FieldOrdersMGEF")) + subrec('FULL', zstr(""))
     body += subrec('MDOB', struct.pack('<I', 0))
     body += subrec('DATA', mgef_inert_self_data()) + subrec('SNDD', b'')
     body += subrec('DNAM', struct.pack('<I', 0))
-    return group('MGEF', record('MGEF', FID_ORDERS_MGEF, 0, body))
+    return group('MGEF', record('MGEF', FID_ORDERS_MGEF, 0, body) + make_rapport_mgefs())
 
 
 # ── SPEL ────────────────────────────────────────────────────────────────────
@@ -378,7 +408,7 @@ def make_spel():
     body += subrec('SPIT', spit_lesser_power())
     body += subrec('EFID', struct.pack('<I', FID_ORDERS_MGEF))
     body += subrec('EFIT', struct.pack('<fII', 0.0, 0, 0))
-    return group('SPEL', record('SPEL', FID_ORDERS_SPELL, 0, body))
+    return group('SPEL', record('SPEL', FID_ORDERS_SPELL, 0, body) + make_rapport_spels())
 
 
 # ── GLOB ────────────────────────────────────────────────────────────────────
@@ -2911,8 +2941,7 @@ CLS_MCM_TOGGLES = [
      "ON (default): a follower with a class equipped follows it strictly (his gambits, weapon and spell choices stay inside the "
      "class). OFF: the class only adds its passive. Only means anything while the class tree is ON.", 1),
     ("bClassInfo", "Class info in combat",
-     "ON (default): show the follower's class and level in the combat display. OFF: hide it. (The setting is stored now; the "
-     "display itself is not built yet.)", 1),
+     "ON (default): show the follower's class, level and XP to the next level under his row in the combat display. OFF: hide it.", 1),
 ]
 CLS_MCM_FLOATS = [
     ("fClassXpRate", "Class XP rate",

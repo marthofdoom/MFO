@@ -3,6 +3,7 @@
 #include "cast/CostParity.h"   // ClickUp 1dfcuabcr0c: animated-channel top-up tick + per-session memory
 #include "Loadout.h"
 #include "Targeting.h"
+#include "RapportBias.h"
 #include "EngageOnSight.h"   // ReleaseHeldState: forget the engage-on-sight entry
 #include "CasterConsent.h"   // v1.0.30: dismissal releases the cast latch too
 #include "CombatStyle.h"     // v1.0.33: dismissal drops weapon-stance ownership
@@ -484,6 +485,9 @@ namespace MFO::Followers {
         // The engage-on-sight gambit's ch.21 entry claim + its per-follower notes
         // (Release stops no fight: Harbinger's contract). Worker, like every call here.
         EngageOnSight::Forget(id);
+        // Rapport bias (RapportBias.cpp): his Aggression / Confidence / Assistance modifiers come off with the rest of what MFO held. Not on the
+        // movement-only (transient load-window) release: he is still ours there.
+        if (!a_movementOnly) RapportBias::Release(id);
         // The weapon-stance ownership -- an entry left behind keeps every
         // combatant paying the ApplyTick lookup and could re-swap a style we no
         // longer own. Idempotent erase-miss when unowned.

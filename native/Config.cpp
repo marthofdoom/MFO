@@ -137,7 +137,7 @@ namespace MFO::Config {
 
             // CLASS ADD-ON MCM keys (cards C4 / C11): sequential ifs, not part of the else-if chains below (C1061).
             if (a_key == "fClassXpRate")      { setF(g_classXpRate,      0.0f, 10.0f);   return; }   // default 1.0; MCM (MFO_Classes)
-            if (a_key == "bClassInfo")        { setB(g_classInfo);                       return; }   // default ON; MCM; key only, the GUI is not built
+            if (a_key == "bClassInfo")        { setB(g_classInfo);                       return; }   // default ON; MCM; the combat HUD class line (Board_Classes.cpp ClassInfoLine)
             if (a_key == "fPriestSunPerSec")  { setF(g_priestSunPerSec,  0.0f, 1000.0f); return; }   // default 2/s
             if (a_key == "fSaintHealPerSec")  { setF(g_saintHealPerSec,  0.0f, 1000.0f); return; }   // default 30/s
             if (a_key == "fSaintUndeadPerSec") { setF(g_saintUndeadPerSec, 0.0f, 1000.0f); return; } // default 30/s
@@ -346,6 +346,8 @@ namespace MFO::Config {
             else if (a_key == "bMageDaggersOnly")   setB(g_mageDaggersOnly);
             else if (a_key == "bBeastHeadFix")       setB(g_beastHeadFix);   // #62 default ON, debug kill-switch
             else if (a_key == "bRapportToasts")     setB(g_rapportToasts);
+            else if (a_key == "bRapportBias")         setB(g_rapportBias);                              // RapportBias.cpp, MCM, default ON
+            else if (a_key == "fRapportBiasStrength") setF(g_rapportBiasStrength, 0.0f, 2.0f);          // RapportBias.cpp, MCM, default 1.0
             else if (a_key == "iMinPotionMag")      setI(g_minPotionMag, 0, 500);   // 0 = auto floor
             else if (a_key == "fTravelRadius")       setF(g_travelRadius,   64.0f, 8192.0f);   // match the MCM slider max
             else if (a_key == "fLooseAcquireDist")   setF(g_looseAcquireDist, 64.0f, 2048.0f);   // loose gold/ammo pickup reach
@@ -546,7 +548,7 @@ namespace MFO::Config {
             g_classTree          = true;    // class add-on tree -- ON (marth 2026-10-27); inert without MFO_Classes.esl
             g_classStrict        = true;    // strict adherence to the class -- ON with the tree (marth 2026-10-27)
             g_classXpRate        = 1.0f;    // class XP multiplier (card C4)
-            g_classInfo          = true;    // class-info combat-GUI toggle (card C11; key only)
+            g_classInfo          = true;    // class-info combat-GUI toggle (card C11)
             g_priestSunPerSec    = 2.0f;    // Priest sun damage /s (marth 2026-11-10 /s ruling)
             g_saintHealPerSec    = 30.0f;   // Saint aura heal /s to allies
             g_saintUndeadPerSec  = 30.0f;   // Saint aura damage /s to undead
@@ -602,6 +604,8 @@ namespace MFO::Config {
             g_magicLoadout       = true;
             g_mageDaggersOnly    = true;
             g_rapportToasts      = true;
+            g_rapportBias        = true;
+            g_rapportBiasStrength = 1.0f;
             g_minPotionMag       = 0;
             g_travelRadius       = 4096.0f;
             g_looseAcquireDist   = 300.0f;
@@ -680,7 +684,8 @@ namespace MFO::Config {
             { "bMeoAwareGems", "1" },
             { "bMagicLoadout", "1" },          { "bMageDaggersOnly", "1" },
             { "bBeastHeadFix", "1" },
-            { "bRapportToasts", "1" },         { "iTravelGait", "2" },    { "iErrandGait", "2" },
+            { "bRapportToasts", "1" },         { "bRapportBias", "1" },   { "fRapportBiasStrength", "1.000000" },
+            { "iTravelGait", "2" },    { "iErrandGait", "2" },
             { "iMinPotionMag", "0" },
             { "fTravelRadius", "4096.000000" },{ "fBatchLinger", "1.500000" },
             { "fLooseAcquireDist", "300.000000" },

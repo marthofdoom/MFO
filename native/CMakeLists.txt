@@ -33,6 +33,7 @@ add_commonlibsse_plugin(${PROJECT_NAME} SOURCES
     cast/CostParity.cpp
     FollowerCatchUp.cpp
     Rapport.cpp
+    RapportBias.cpp
     Diagnostics.cpp
     CrimeProbe.cpp
     Board.cpp
