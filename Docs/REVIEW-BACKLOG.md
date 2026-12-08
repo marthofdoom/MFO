@@ -4417,3 +4417,12 @@ Raised against fb3a0856 (feat/rapport-bias, Opus re-review 2026-12-07, verbatim)
 
 ### MFO-B880 (SEV-5) -- RapportBias InLoadWindow hard-codes 60 s instead of Followers' kLoadWindowS
 Raised by the author of 83e8b352 (closing round, coordinator read 2026-12-07): kLoadWindowS lives in an anonymous namespace in Followers.cpp, so RapportBias.cpp InLoadWindow() duplicates 60.0f; a future change to one would not carry to the other. Fix: expose the window from Followers' public header and read it in both.
+
+### MFO-B881 (SEV-4) -- classinfo.hud_line's ExpectedLine copies Board::ClassInfoLine line for line
+Raised against c96a7490 (feat/mc0-carrier-driver, Opus review 2026-12-07, verbatim): "classinfo's ExpectedLine is a line-for-line copy of Board::ClassInfoLine (Board_Classes.cpp:430-451), so comparing them proves little. It should assert the known setup values (level 7 and its XP)."
+
+### MFO-B882 (SEV-4) -- substrate.ooc_quiet_window timeout fixed at registration
+Raised against c96a7490 (verbatim): "the substrate test's timeout is calculated once at registration from g_castCooldown, but its file window reads the current value."
+
+### MFO-B883 (SEV-5) -- substrate.ooc_quiet_window "cast LANDED" PASS is weaker evidence
+Raised against c96a7490 (verbatim): "the \"cast LANDED\" PASS is weaker evidence, but acceptable. With a pair pending, the out-of-combat table returns Skipped and never casts directly."
