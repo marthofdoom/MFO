@@ -30,9 +30,9 @@ namespace MFO::SelfTest {
     namespace {
 
         // Skyrim.esm local ids, verified against the master's own records with tools/esp_inspect.py (2026-11-10).
-        constexpr RE::FormID kHealing     = 0x00012FCC;   // SPEL Healing (self, fire-and-forget, Restoration)
+        constexpr RE::FormID kHealing     = 0x00012FCC;   // SPEL Healing (self heal, Restoration; the costparity.* tests read its casting type at runtime, they do not trust a label)
         constexpr RE::FormID kFlames      = 0x00012FCD;   // SPEL Flames (concentration, Destruction)
-        constexpr RE::FormID kFastHealing = 0x0002F3B8;   // SPEL FastHealing (concentration self heal, Restoration)
+        constexpr RE::FormID kFastHealing = 0x0002F3B8;   // SPEL FastHealing (self heal, Restoration; casting type read at runtime by costparity.*)
         constexpr RE::FormID kOakflesh    = 0x0005AD5C;   // SPEL Oakflesh (self Armor)
         constexpr RE::FormID kWardLesser  = 0x00013018;   // SPEL WardLesser (self Ward)
         constexpr RE::FormID kCourage     = 0x0004DEE8;   // SPEL Courage (aimed influence)
@@ -103,16 +103,24 @@ namespace MFO::SelfTest {
         // whichever road cast it. The follower is hurt and a temp row (self HP < 95% -> cast the heal on himself, highest priority) makes him
         // cast while the spawned hostile keeps him in combat. Judged from the CostParity billing events (the road, P, E of every bill) AND the
         // measured magicka drop: Fire-and-forget: drop == sum of P over the casts; concentration: drain rate == P per second.
-        const char* CostPre(Ctx& c, RE::FormID a_local) {
+        // The spell for a cost test is chosen by its RECORD's casting type (spell->GetCastingType()), not a hand label: of the two Skyrim.esm self
+        // heals (kHealing, kFastHealing) the one whose type matches a_type is used, so a swapped label can never make costparity.concentration unreadable.
+        const char* CostPre(Ctx& c, RE::MagicSystem::CastingType a_type) {
             if (!CostParity::Active()) return "bFollowerSpellCostParity on and the six cost GMSTs read ([costparity] ACTIVE at startup)";
             RE::FormID sp = 0;
-            if (!V(a_local, sp)) return "the Skyrim.esm heal spell resolvable";
+            for (const auto local : { kHealing, kFastHealing }) {
+                RE::FormID id = 0;
+                auto*      spell = V(local, id) ? RE::TESForm::LookupByID<RE::SpellItem>(id) : nullptr;
+                if (spell && spell->GetCastingType() == a_type) { sp = id; break; }
+            }
+            if (!sp) return a_type == RE::MagicSystem::CastingType::kConcentration ? "a Skyrim.esm self heal (Healing / Fast Healing) whose record is a concentration spell"
+                                                                                   : "a Skyrim.esm self heal (Healing / Fast Healing) whose record is fire-and-forget";
             if (c.inCombat) return "out of combat (the runner starts its own fight)";
             c.s->set[0] = { sp };
             return nullptr;
         }
-        const char* CostFFPre(Ctx& c) { return CostPre(c, kHealing); }
-        const char* CostConcPre(Ctx& c) { return CostPre(c, kFastHealing); }
+        const char* CostFFPre(Ctx& c) { return CostPre(c, RE::MagicSystem::CastingType::kFireAndForget); }
+        const char* CostConcPre(Ctx& c) { return CostPre(c, RE::MagicSystem::CastingType::kConcentration); }
         void CostFix(Ctx& c, FixtureRequest& r) {
             r.spells.push_back(c.s->set[0][0]);
             r.magickaLendCover.push_back(c.s->set[0][0]);   // permanent magicka up to the cost + margin (taken back at teardown), never a wait for a pool he cannot have
@@ -173,7 +181,7 @@ namespace MFO::SelfTest {
             const double drop = s.n[2] - pool;
             const double regen = 0.5 * (NowMs() - s.n[3]) / 1000.0;
             const double tol = 2.0 + 0.1 * sumP + regen;
-            if (s.n[2] < sumP + 2.0) return Step::Retry("the pool was too low to tell P from the clamp at 0; " + s.note);
+            if (s.n[2] < sumP + 2.0) return Step::RetryCant("the pool was too low to tell P from the clamp at 0; " + s.note);
             // the animated top-up is direct evidence: what the module billed must be P - E
             if (topDelta > 0.0 && std::fabs(topSpent - topDelta) > 1.0 + 0.1 * topDelta)
                 return Step::Fail(std::format("the animated top-up billed {:.2f} but P - E is {:.2f}; {}", topSpent, topDelta, s.note));
@@ -188,7 +196,7 @@ namespace MFO::SelfTest {
             return Step::Retry(std::format("magicka fell {:.1f}, matching neither P {:.1f} nor E {:.1f} (other magicka use, absorb, or a cast the events did not see); {}",
                                            drop, sumP, sumE, s.note));
         }
-        Step CostTimeout(Ctx& c) { return Step::Retry("no billing event in the window (the heal rule never cast); " + c.s->note); }
+        Step CostTimeout(Ctx& c) { return Step::RetryCant("no billing event in the window (the heal rule never cast); " + c.s->note); }
 
         std::vector<std::pair<double, double>> g_cs;   // concentration samples (ms, pool); WORKER-only, one run at a time per test
         // b[0] init, b[1] first event seen, n[1] max seq, n[2] index of the sample before the first event, n[4] last channel-open ms,
@@ -225,7 +233,7 @@ namespace MFO::SelfTest {
                 return Step::Info("parity does NOT apply to this follower and spell (the engine cost stands); " + s.note);
             const auto [t1, p1] = g_cs[static_cast<std::size_t>(s.n[2])];
             const double dt = (s.n[4] - t1) / 1000.0;
-            if (dt < 3.0) return Step::Retry(std::format("the channel lasted only {:.1f}s (needs >= 3 s to read a rate); {}", dt, s.note));
+            if (dt < 3.0) return Step::RetryCant(std::format("the channel lasted only {:.1f}s (needs >= 3 s to read a rate); {}", dt, s.note));
             const double rate = (p1 - s.n[5]) / dt;
             const double tol = std::max(1.0, 0.2 * parity) + 1.0;
             if (std::fabs(parity - engine) <= tol)
@@ -318,7 +326,7 @@ namespace MFO::SelfTest {
         // n[0], n[1] claim counts at the start (Oakflesh, Ward); n[2], n[3] landed at the start; n[4] the start (NowMs). b[0] init. b[1], b[2] spell done.
         // "Landed" for a CONCENTRATION spell (Lesser Ward) is the observed animated cast (the engine's TESSpellCastEvent, CastsSince): the road's own
         // landed counter (BuffRoad "buff is up") is never reached by a channelled ward. A fire-and-forget spell keeps the road's counter + the effect.
-        struct BuffFact { std::uint32_t claims = 0, landed = 0, casts = 0; bool up = false, conc = false, done = false; };
+        struct BuffFact { std::uint32_t claims = 0, landed = 0, casts = 0, animated = 0, direct = 0; bool up = false, conc = false, done = false; };
         BuffFact BuffFacts(Ctx& c, int i) {
             const RE::FormID id    = VanillaForm(i ? kWardLesser : kOakflesh);
             auto*            spell = RE::TESForm::LookupByID<RE::SpellItem>(id);
@@ -328,7 +336,10 @@ namespace MFO::SelfTest {
             f.casts  = CastsSince(c.id, id, c.s->n[4]);
             f.up     = EffectUp(c.follower, spell);
             f.conc   = spell && spell->GetCastingType() == RE::MagicSystem::CastingType::kConcentration;
-            f.done   = f.claims > 0 && (f.conc ? (f.casts > 0 || f.up) : (f.up || f.landed > 0));
+            if (CostParity::Active())   // the billing road per cast (TESSpellCastEvent cannot tell animated from direct): bills since the start
+                for (const auto& e : CostParity::DevEvents())
+                    if (e.caster == c.id && e.spell == id && e.atMs >= c.s->n[4]) (e.road == CostParity::DevRoad::Direct ? f.direct : f.animated)++;
+            f.done   = f.claims > 0 && (f.conc ? (f.casts > 0 || f.up) && (!CostParity::Active() || (f.animated > 0 && f.direct == 0)) : (f.up || f.landed > 0));
             return f;
         }
         Step BuffStep(Ctx& c) {
@@ -352,6 +363,10 @@ namespace MFO::SelfTest {
                                       f.conc ? f.casts : f.landed, f.conc ? " (animated casts observed; concentration)" : "", f.up ? "yes" : "no", Actuation::EngineRowName(arch.row));
             }
             s.note = detail;
+            if (const auto w = BuffFacts(c, 1); w.conc && CostParity::Active() && w.direct > 0)   // a direct bill means the DIRECT road cast the ward
+                return Step::Fail(std::format("the Lesser Ward was billed on the DIRECT road ({} direct, {} animated bill(s)): not the animated claim road; {}", w.direct, w.animated, detail));
+            if (s.b[1] && s.b[2] && !CostParity::Active() && BuffFacts(c, 1).conc)   // parity off: no event tells the animated cast from a direct one
+                return Step::Info("cannot prove the animated road (cost parity off): the Lesser Ward cast was observed, but only the cost-parity bills say which road cast it; " + detail);
             if (s.b[1] && s.b[2]) return Step::Pass("both buffs rode the animated claim road: " + detail + " (the caster the engine built is judged by the effect landing; [ctcensus] is log-only)");
             if (!c.inCombat && c.elapsed > 15.0f) return Step::Retry("the fight ended before both buffs landed; " + detail);
             return Step::Continue();
@@ -401,7 +416,7 @@ namespace MFO::SelfTest {
             if (i >= 5) return Step::Pass("all five scenarios read back as CarrierRanks() predicts; " + s.note);
             if (!s.b[0]) {
                 std::string why;
-                if (!ApplyScn(c, i, why)) return Step::Retry(std::format("scenario {} '{}' could not be applied: {}", i, kScn[i].name, why));
+                if (!ApplyScn(c, i, why)) return Step::RetryCant(std::format("scenario {} '{}' could not be applied: {}", i, kScn[i].name, why));
                 Classes::RefreshCarriers(c.id);
                 s.b[0] = true;
                 s.n[1] = c.elapsed;
@@ -414,8 +429,8 @@ namespace MFO::SelfTest {
             const auto notBefore = std::chrono::steady_clock::now() - std::chrono::milliseconds(static_cast<long long>(NowMs() - s.n[3]));
             if (!FreshCarrier(c.id, notBefore, v)) { RequestCarrier(c.id); return Step::Continue(); }
             const auto fc = Classes::GetFollower(c.id);
-            if (!fc) return Step::Retry("the follower has no class record");
-            if (!v.resolved) return Step::Retry("the carrier forms are not resolved / the follower is not loaded (the ESL carriers did not resolve: see [classes] carriers)");
+            if (!fc) return Step::RetryCant("the follower has no class record");
+            if (!v.resolved) return Step::RetryCant("the carrier forms are not resolved / the follower is not loaded (the ESL carriers did not resolve: see [classes] carriers)");
             const auto want = Classes::CarrierRanks(*fc);
             std::string diff;
             int topCapRanks = 0;
@@ -463,7 +478,7 @@ namespace MFO::SelfTest {
             if (!s.b[0]) {
                 s.n[0] = sp;
                 std::string why;
-                if (!ApplyClass(c.id, "scout", 20, true, why)) return Step::Retry("could not equip a mastered Scout: " + why);
+                if (!ApplyClass(c.id, "scout", 20, true, why)) return Step::RetryCant("could not equip a mastered Scout: " + why);
                 Classes::RefreshCarriers(c.id);
                 s.b[0] = true;
                 s.n[1] = c.elapsed;
@@ -536,7 +551,7 @@ namespace MFO::SelfTest {
                 Classes::SetMastered(c.id, 0);
                 if (ph == 0) { ok = Classes::ClearEquipped(c.id); Followers::RepublishActiveMirror(); }
                 else ok = ApplyClass(c.id, ph == 1 ? "warlock" : "nightblade", 99, true, why);
-                if (!ok) return Step::Retry(std::format("phase {} could not be set: {}", ph, why));
+                if (!ok) return Step::RetryCant(std::format("phase {} could not be set: {}", ph, why));
                 Classes::RefreshCarriers(c.id);
                 s.b[0] = true;
                 s.n[5] = c.elapsed;
@@ -578,7 +593,7 @@ namespace MFO::SelfTest {
             auto& s = *c.s;
             if (!s.b[0]) {
                 std::string why;
-                if (!ApplyClass(c.id, "archer", 5, false, why)) return Step::Retry("could not equip Archer: " + why);
+                if (!ApplyClass(c.id, "archer", 5, false, why)) return Step::RetryCant("could not equip Archer: " + why);
                 s.b[0] = true;
                 s.n[0] = c.elapsed;
                 return Step::Continue();
@@ -588,7 +603,7 @@ namespace MFO::SelfTest {
                                  a.state, a.budget, a.shots, a.corrected, a.hits, a.hitsOther, a.misses, a.pending, a.windowMisses, a.windowFill, a.uncorrectable,
                                  a.wouldCorrect, a.rankStood);
             if (a.state >= 1 && a.state <= 2) s.n[1] = 1;
-            if (a.state == 3) return Step::Fail("the ch.29 seat is NOT installed on this build ([ProjectileAim] bProjectileAim = 0 or an unsupported runtime): " + s.note);
+            if (a.state == 3) return Step::Fail("Harbinger refused the ch.29 AimSolve seat (state 3; MFO cannot see the refusal reason: see APMF.log 'ProjectileAim REFUSED', ClickUp 1dfcuabg82n): " + s.note);
             if (s.n[1] == 0 && c.elapsed - s.n[0] > 45.0f)
                 return Step::Fail("no ch.29 claim engaged 45 s after the Archer equip (the sweep files one per ranged class follower): " + s.note);
             if (a.windowFill >= 10) {
@@ -603,7 +618,7 @@ namespace MFO::SelfTest {
             }
             return Step::Continue();
         }
-        Step AimTimeout(Ctx& c) { return Step::Retry("fewer than 10 shots resolved in the window (the hostile died / no line of sight / he did not shoot); " + c.s->note); }
+        Step AimTimeout(Ctx& c) { return Step::RetryCant("fewer than 10 shots resolved in the window (the hostile died / no line of sight / he did not shoot); " + c.s->note); }
 
         // ── census.* (log-only features: counters present) ────────────────────────────────────────────
         Step ShapeCensusStep(Ctx&) {

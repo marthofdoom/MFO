@@ -31,6 +31,7 @@ namespace MFO::SelfTest {
     namespace {
         // Spawned-hostile teardown state, per spawned ref (main thread only: PostFixtureCleanup's closure). See PostFixtureCleanup.
         struct FoeTeardown { int pass = 0; int disabledSeenPass = 0; };
+        constexpr float kConcLendSeconds = 8.0f;   // magickaLendCover for a CONCENTRATION spell: seconds of channel the lend covers (its cost is per second)
         constexpr int kTeardownDeleteLag = 30;   // passes (~frames) between IsDisabled() first seen and SetDelete: the queued disable task sets the flag mid-way (12-06 crash diag), so leave it time to finish
         std::unordered_map<RE::FormID, FoeTeardown> g_foeTeardown;
         constexpr int kTeardownMaxPasses = 120;   // ~2 s of frames at 60 fps; then ERROR and leave the foe disabled-pending, undeleted
@@ -183,7 +184,9 @@ namespace MFO::SelfTest {
                 for (const auto sid : req.magickaLendCover)
                     if (auto* sp = RE::TESForm::LookupByID<RE::SpellItem>(sid)) {
                         const float cost = sp->CalculateMagickaCost(actor);
-                        want = std::max(want, std::max(cost * 3.0f, cost + std::max(30.0f, cost * 0.10f)));
+                        const bool conc = sp->GetCastingType() == RE::MagicSystem::CastingType::kConcentration;
+                        // a concentration spell's cost is PER SECOND: size the lend in seconds of channel, not casts
+                        want = std::max(want, conc ? cost * kConcLendSeconds : std::max(cost * 3.0f, cost + std::max(30.0f, cost * 0.10f)));
                     }
                 auto* avo = actor->AsActorValueOwner();
                 coverLend = std::max(0.0f, std::ceil(want - (avo ? avo->GetPermanentActorValue(RE::ActorValue::kMagicka) : 0.0f)));

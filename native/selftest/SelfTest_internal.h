@@ -30,10 +30,12 @@ namespace MFO::SelfTest {
     struct Step {
         Verdict     v = Verdict::Running;
         std::string evidence;
+        bool        cannotRun = false;   // Retry only: the test cannot run HERE (magicka unreachable, no qualifying loadout, never fired); only these count toward the runner's per-load cap
         static Step Continue() { return {}; }
         static Step Pass(std::string e) { return { Verdict::Pass, std::move(e) }; }
         static Step Fail(std::string e) { return { Verdict::Fail, std::move(e) }; }
         static Step Retry(std::string e) { return { Verdict::Retry, std::move(e) }; }
+        static Step RetryCant(std::string e) { Step s{ Verdict::Retry, std::move(e) }; s.cannotRun = true; return s; }
         static Step Info(std::string e) { return { Verdict::Info, std::move(e) }; }
     };
 

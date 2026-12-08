@@ -109,7 +109,7 @@ namespace MFO::SelfTest {
             if (c.s->n[1] > 0 && c.s->n[2] > 0)
                 return Step::Fail("a heal in the left and an offense spell in the right were each seen, but never "
                                   "together; " + c.s->note);
-            return Step::Retry("the fight never produced both halves (heal-left and offense-right) in the window; " +
+            return Step::RetryCant("the fight never produced both halves (heal-left and offense-right) in the window; " +
                                c.s->note);
         }
 
@@ -208,7 +208,7 @@ namespace MFO::SelfTest {
         }
         Step SkoomaTimeout(Ctx& c) {
             if (SkoomaPressure(*c.s)) return Step::Pass("Skooma kept through the whole window: " + c.s->note);
-            return Step::Retry("no drink pressure on a watched pool in the window: " + c.s->note);
+            return Step::RetryCant("no drink pressure on a watched pool in the window: " + c.s->note);
         }
 
         // ── 86e3t1gfx: bound bow cast + fired ───────────────────────────────────────────────────────
@@ -316,7 +316,7 @@ namespace MFO::SelfTest {
                                                   s.note));
                 }
                 if (c.elapsed - s.n[0] > 30.0f)
-                    return Step::Retry("a bound bow was in hand 30 s with no hit by it (missed, out of range, no line "
+                    return Step::RetryCant("a bound bow was in hand 30 s with no hit by it (missed, out of range, no line "
                                        "of sight, or a melee fight; a hit is the only shot signal this test trusts); " +
                                        s.note);
             }
@@ -326,7 +326,7 @@ namespace MFO::SelfTest {
             return Step::Continue();
         }
         Step BowTimeout(Ctx& c) {
-            if (!c.s->b[0]) return Step::Retry("the bound-bow rule never fired (its WHEN never held?); " + c.s->note);
+            if (!c.s->b[0]) return Step::RetryCant("the bound-bow rule never fired (its WHEN never held?); " + c.s->note);
             return Step::Retry("the window ended before a verdict; " + c.s->note);
         }
 
