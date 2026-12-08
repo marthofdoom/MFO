@@ -4445,3 +4445,9 @@ Raised against a0755c72 (verbatim): "A test stays labelled \"refused by the spaw
 
 ### MFO-B889 (SEV-5) -- self-test: IsCopyOfSpell matches any SpellItem with an identical effect list
 Raised against a0755c72 (verbatim): "the carrier-copy check counts any SpellItem whose effect list is identical, including a scroll or an NPC duplicate of a vanilla spell. A false pass is unlikely because the parity requirement (animated bills present, no direct bills) still applies."
+
+### MFO-B890 (SEV-5) -- BuffFireOnce tests the spell kind by comparing the kindName literal
+Coordinator read of dff76b0a (2026-12-07): BuffFireOnce uses std::strcmp(a_arch.kindName, "Buff") to mean ClassifySpell == Buff. Works (kindName is always a static literal, default "?"), but a typed enum field on the archetype would be the one shared reader (design principle 12). Raised by the author as uncertain spot 3.
+
+### MFO-B891 (SEV-4, field watch) -- the engine's Restore-row caster firing Fortify Health at a full-health ally is unobserved
+Raised against ff347b6e (Opus review 2026-12-07, verbatim): "Harbinger documents that a Restore-row caster arms the 15 s MagicRestoreRestrictionTimer (APMF CastClassify.cpp:341-344). That timer blocks the caster's own native self heals. Harbinger also logs a line each time a Restore caster meets the FireOnce bit (APMF_API.h:4006). Nobody has seen the engine's Restore caster fire a Fortify Health at an ally who is already at full health. If it doesn't, the result is a loud never-fired release and a fight-long hold-off, not an animated cast." The dev-gambit test class.ally_buff_strength exercises it; read its next field result.
