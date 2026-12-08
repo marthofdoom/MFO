@@ -7,12 +7,12 @@
 //                               same call the out-of-combat table makes) and judges what MFO sees: the pair FIRED (apmf/Substrate.cpp
 //                               NoteSubstrateCastFired, from the TESSpellCastEvent sink) = PASS; closed / aged out without a fire = FAIL.
 //   rapport.bias_abilities      RapportBias on a real follower: rank III, V, I (bias on), then V with the bias OFF; after each step he holds exactly
-//                               MFO's matching Confidence / Assistance abilities and his value is his permanent value + the step. Restored at teardown.
+//                               MFO's matching Confidence / Assistance abilities and his value is evidence only (one-sided). Restored at teardown (and on load).
 //   classinfo.hud_line          Board::ClassInfoLine (the text DrawHud draws; display-only) against the classes API, for a classless and a classed
 //                               follower, with bClassInfo on and off. The HUD LAYOUT (where / how it is drawn) is a human look, not judged here.
 //
 // TO ADD A CHECK LIKE THESE: write precondition / (fixtures) / step / (teardown) in the anonymous namespace below, one Register() in
-// RegisterChecks(). Anything the test changes outside the runner's ledger (a Config toggle, a stored rank) is saved in the Scratch on the
+// RegisterChecks(). Anything the test changes outside the runner's ledger (a Config toggle, a DEV override) is saved in the Scratch on the
 // first step and put back by the `teardown` callback, which the runner calls on every end. A test that needs the whole runner idle sets
 // `quiet = true`. Pure reads / worker-side state writes only (INVARIANTS #83: the engine writes here are the production roads' own).
 
@@ -31,6 +31,8 @@
 #include <chrono>
 #include <cmath>
 #include <format>
+#include <mutex>
+#include <unordered_map>
 
 namespace MFO::SelfTest {
 
@@ -86,9 +88,9 @@ namespace MFO::SelfTest {
             const bool realCombat = APMFBridge::InCombat(c.follower) || [] { auto* pc = RE::PlayerCharacter::GetSingleton(); return pc && pc->IsInCombat(); }();
 
             if (!s.b[0]) {
-                if (realCombat) return Step::Info("no quiet window: combat began before the pair was filed (nothing judged); " + s.note);
+                if (realCombat) return Step::RetryCant("no quiet window: combat began before the pair was filed (nothing judged); " + s.note);
                 if (c.elapsed > FileWindowSec())
-                    return Step::Info(std::format("no quiet window: the road did not file a pair within {:.1f} s ({} attempts; last: {}). Not a verdict: the world never allowed the open "
+                    return Step::RetryCant(std::format("no quiet window: the road did not file a pair within {:.1f} s ({} attempts; last: {}). Not a verdict: the world never allowed the open "
                                                   "(player sneaking, he cannot act, effect already up, pace floor, party combat...); the [substrate] lines in MFO.log name the refusal",
                                                   FileWindowSec(), static_cast<int>(s.n[3]), s.note.empty() ? "none" : s.note));
                 const double before = NowMs();
@@ -118,7 +120,7 @@ namespace MFO::SelfTest {
                                               "(PASS on the cast-landed evidence only)", seen, sinceMs));
             if (!APMFBridge::SubstrateCastPending(fid)) {
                 if (APMFBridge::SubstrateUnfiredWithin(fid, spell, tgt, static_cast<std::uint32_t>(sinceMs) + 1000))
-                    return realCombat ? Step::Info(std::format("the pair closed unfired after {:.0f} ms but real combat began meanwhile (a real fight drops the substrate); nothing judged", sinceMs))
+                    return realCombat ? Step::RetryCant(std::format("the pair closed unfired after {:.0f} ms but real combat began meanwhile (a real fight drops the substrate); nothing judged", sinceMs))
                                       : Step::Fail(std::format("the substrate OPENED and CLOSED without the cast firing ({:.0f} ms after the open, out of combat, in a quiet window): the "
                                                                "behaviour tree never ran or the claim was never taken; APMF.log '[substrate]' lines name the close reason", sinceMs));
                 if (++s.n[2] >= kClosedSettleSteps)
@@ -131,7 +133,7 @@ namespace MFO::SelfTest {
             return Step::Continue();
         }
         Step SubstrateTimeout(Ctx& c) {
-            if (!c.s->b[0]) return Step::Info(std::format("no quiet window: the run ended before a pair was filed ({} attempts; last: {})", static_cast<int>(c.s->n[3]), c.s->note.empty() ? "none" : c.s->note));
+            if (!c.s->b[0]) return Step::RetryCant(std::format("no quiet window: the run ended before a pair was filed ({} attempts; last: {})", static_cast<int>(c.s->n[3]), c.s->note.empty() ? "none" : c.s->note));
             return Step::Fail("the pair was filed and the test window ended with no fire and no close");
         }
 
@@ -143,15 +145,15 @@ namespace MFO::SelfTest {
         // is settled; 8 s = ~60 pumps is a floor (principle 9), not an expiry: it only decides when a still-wrong state becomes a FAIL.
         constexpr double kRapportSettleSec = 8.0;
 
-        // Scratch: n[0] his original rank; n[1] the stage index; n[2] run seconds when the stage began; n[3] consecutive matches;
+        // Scratch: n[0] his stored rank (evidence only, never written); n[1] the stage index; n[2] run seconds when the stage began; n[3] consecutive matches;
         // b[0] saved (teardown restores), b[1] the original bRapportBias, b[2] some stage expected a non-zero step (else the room was 0: nothing proven).
         // note = the per-stage results.
         void RapportTeardown(RE::FormID a_id, Scratch& s) {
             if (!s.b[0]) return;
             s.b[0] = false;
             Config::g_rapportBias.store(s.b[1]);
-            if (auto it = g_followers.find(a_id); it != g_followers.end()) it->second.rank = static_cast<std::uint8_t>(s.n[0]);
-            spdlog::info("[selftest] rapport.bias_abilities {:08X}: restored rank {} and bRapportBias {}", a_id, static_cast<int>(s.n[0]), s.b[1] ? "on" : "off");
+            ClearRapportRankOverride(a_id);   // his stored rank was never touched (the override is read only by RapportBias::Tick)
+            spdlog::info("[selftest] rapport.bias_abilities {:08X}: dropped the rank override and restored bRapportBias {}", a_id, s.b[1] ? "on" : "off");
         }
         const char* RapportPre(Ctx& c) {
             if (!Config::g_rapportBias.load()) return "bRapportBias ON";
@@ -168,14 +170,14 @@ namespace MFO::SelfTest {
             using namespace RapportBias;
             if (!s.b[0]) {   // first step: save, enter stage 0
                 s.b[0] = true; s.b[1] = Config::g_rapportBias.load(); s.n[0] = it->second.rank; s.n[1] = 0; s.n[2] = c.elapsed; s.n[3] = 0;
-                it->second.rank = kRStages[0].rank;
+                SetRapportRankOverride(c.id, kRStages[0].rank);
                 return Step::Continue();
             }
             int stage = static_cast<int>(s.n[1]);
             const auto& st  = kRStages[stage];
-            // the stage is entered here: rank and the toggle are (re)asserted each step (idempotent: a Tick or an Award cannot silently undo it)
+            // the stage is entered here: the rank override (never his stored rank) and the toggle are (re)asserted each step (idempotent)
             Config::g_rapportBias.store(st.biasOn);
-            if (it->second.rank != st.rank) { it->second.rank = st.rank; s.n[3] = 0; }
+            if (RapportRankOverride(c.id) != std::optional<std::uint8_t>(st.rank)) { SetRapportRankOverride(c.id, st.rank); s.n[3] = 0; }
 
             const float strength = std::clamp(Config::g_rapportBiasStrength.load(), 0.0f, 2.0f);
             std::string detail;
@@ -195,8 +197,11 @@ namespace MFO::SelfTest {
                     if (has) held += std::format("+{} ", stp);
                     if (has != (stp == want)) match = false;
                 }
-                if (std::fabs(cur - (perm + static_cast<float>(want))) > 0.05f) match = false;
-                detail += std::format("{} wants +{} holds [{}] value {:.2f} (permanent {:.2f}, room {}); ", row.name, want, held.empty() ? "none" : held.substr(0, held.size() - 1), cur, perm, room);
+                // the VALUE is evidence only (never a verdict), one-sided like RapportBias.cpp ReadBack: another effect (Courage, a list ability) may add to it,
+                // so only a value BELOW permanent + step is flagged; the verdict is the exact ability set above.
+                const bool low = want > 0 && cur + 0.05f < perm + static_cast<float>(want);
+                detail += std::format("{} wants +{} holds [{}] value {:.2f} (permanent {:.2f}, room {}{}); ", row.name, want, held.empty() ? "none" : held.substr(0, held.size() - 1), cur, perm, room,
+                                      low ? ", VALUE BELOW expected" : (cur > perm + static_cast<float>(want) + 0.05f ? ", value above expected (other effects)" : ""));
             }
             if (expectSum > 0) s.b[2] = true;
             if (!match) {
@@ -304,6 +309,20 @@ namespace MFO::SelfTest {
 
     }
 
+    // DEV rank override (SelfTest.h): worker + leaf lock; the map is empty outside the rapport check.
+    namespace {
+        std::mutex                                       g_rankOvMx;
+        std::unordered_map<RE::FormID, std::uint8_t>     g_rankOv;
+    }
+    std::optional<std::uint8_t> RapportRankOverride(RE::FormID a_follower) {
+        std::lock_guard lk(g_rankOvMx);
+        const auto it = g_rankOv.find(a_follower);
+        return it == g_rankOv.end() ? std::nullopt : std::optional<std::uint8_t>(it->second);
+    }
+    void SetRapportRankOverride(RE::FormID a_follower, std::uint8_t a_rank) { std::lock_guard lk(g_rankOvMx); g_rankOv[a_follower] = a_rank; }
+    void ClearRapportRankOverride(RE::FormID a_follower) { std::lock_guard lk(g_rankOvMx); g_rankOv.erase(a_follower); }
+    void ClearRapportRankOverrides() { std::lock_guard lk(g_rankOvMx); g_rankOv.clear(); }
+
     void RegisterChecks() {
         // The quiet test FIRST: it is judged before the rest of a pick pass (TestDef::quiet).
         TestDef q;
@@ -313,7 +332,7 @@ namespace MFO::SelfTest {
         q.precondition = SubstratePre; q.fixtures = SubstrateFix; q.step = SubstrateStep; q.onTimeout = SubstrateTimeout; q.quiet = true;
         Register(q);
         Register({ "rapport.bias_abilities", "card 1dfcuabc4pq (5945ef00)",
-                   "(self-setup) bRapportBias on, 5 s in the party; his rank is set III, V, I (bias on) then V (bias off) and put back",
+                   "(self-setup) bRapportBias on, 5 s in the party; the DEV rank override (his stored rank is never written) is III, V, I (bias on) then V (bias off), then dropped",
                    90.0f, RapportPre, nullptr, RapportStep, RapportTimeout, RapportTeardown });
         Register({ "classinfo.hud_line", "card C11 (c9f3ce4c)",
                    "(self-setup) the class add-on live and Writable; a classless follower, Warrior L7, Warrior mastered, Dragonborn; bClassInfo on and off",

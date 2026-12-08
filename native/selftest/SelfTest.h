@@ -18,6 +18,8 @@
 //                                                          record as an unknown type)
 //   ResetAllState / LoadCallback top -> SelfTest::ClearAll()
 
+#include <optional>
+
 namespace MFO::SelfTest {
 
 #ifdef MFO_DEV_SELFTEST
@@ -58,6 +60,13 @@ namespace MFO::SelfTest {
     std::vector<std::uint32_t> RunRowUids(RE::FormID a_follower);
     // Is this ref a foe a run spawned (g_spawnRef)? EngageOnSight lets an exclusive follower (re)engage the test's own foe: that IS a test action. Any thread.
     bool IsRunSpawn(RE::FormID a_ref);
+
+    // DEV RANK OVERRIDE (rapport.bias_abilities): the rank RapportBias::Tick uses for this follower INSTEAD of his stored rank, so the check
+    // never writes FollowerState::rank (it is serialized and drives slot clamps / OnRankUp). Set per stage by the test, erased by its teardown
+    // and by ClearAll. Worker thread (leaf lock). The one reader is RapportBias.cpp, inside #ifdef MFO_DEV_SELFTEST.
+    std::optional<std::uint8_t> RapportRankOverride(RE::FormID a_follower);
+    void SetRapportRankOverride(RE::FormID a_follower, std::uint8_t a_rank);
+    void ClearRapportRankOverride(RE::FormID a_follower);
 
 #else
 

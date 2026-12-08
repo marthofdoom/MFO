@@ -786,7 +786,11 @@ namespace MFO::SelfTest {
         // OUTLIVES a load is a probe flag switched on in memory: put it back before the runs are forgotten.
         for (auto& [fid, r] : g_runs) {
             if (r.setup.probes & kProbeAim) Config::g_aimProbe.store(r.setup.probePrev[0]);
+            // F2: a test's own teardown puts back what OUTLIVES a load (bRapportBias, bClassInfo, the rank override). The checks' teardowns only
+            // store atomics / erase a selftest map (idempotent, no g_followers, no engine call), so they are safe while the world is replaced.
+            if (r.def && r.def->teardown) r.def->teardown(fid, r.s);
         }
+        ClearRapportRankOverrides();
         g_runs.clear();
         g_quietHoldUntil = {};
         g_seen.clear();
