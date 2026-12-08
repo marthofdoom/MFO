@@ -314,8 +314,22 @@ namespace MFO::SelfTest {
         static std::string s_why;
         bool blocked = false;
         constexpr float kNear2 = 3500.0f * 3500.0f;
-        constexpr float kCreaturePad  = 1500.0f;   // a neutral creature (wildlife, giant, mammoth) blocks only this close to the follower / spawn point
-        constexpr float kCreaturePad2 = kCreaturePad * kCreaturePad;
+        // A neutral creature (wildlife, giant, mammoth) blocks only inside the pad, measured from the follower AND from the spawn point
+        // (SpawnPointFor, the same formula SpawnHostile places the foe with). Pad = kSpawnAhead + the engine's own sight horizon,
+        // GMST fSneakMaxDistance (1500) x fSneakExteriorDistanceMult (2) outdoors (Linux-Native-Tools/stealth-detection.md: "maxDist =
+        // 1500 * (exterior?2)": the farthest an NPC can notice anything), both read at runtime; the documented defaults apply only if a
+        // setting does not resolve. A creature beyond it cannot notice the party, so it cannot join the fight.
+        auto gmstOr = [](const char* a_name, float a_def) {
+            auto* gsc = RE::GameSettingCollection::GetSingleton();
+            auto* st  = gsc ? gsc->GetSetting(a_name) : nullptr;
+            return st ? st->GetFloat() : a_def;
+        };
+        const auto* parent = player->GetParentCell();
+        const float sight  = gmstOr("fSneakMaxDistance", 1500.0f) *
+                             (parent && parent->IsExteriorCell() ? gmstOr("fSneakExteriorDistanceMult", 2.0f) : 1.0f);
+        const float kCreaturePad  = kSpawnAhead + sight;
+        const float kCreaturePad2 = kCreaturePad * kCreaturePad;
+        const RE::NiPoint3 spawnPt = SpawnPointFor(a_follower);
         constexpr RE::FormID kCurrentFollowerFaction = 0x0005C84E;   // vanilla Skyrim.esm CurrentFollowerFaction
         auto* cff = RE::TESForm::LookupByID<RE::TESFaction>(kCurrentFollowerFaction);
         const auto playerMountPtr = player->QLastRiddenMount().get();
@@ -378,9 +392,10 @@ namespace MFO::SelfTest {
                 if (!a->IsHostileToActor(player)) {
                     // 12-07d Deck: a wandering giantess 2.9-3.4k units away refused every spawn for 13 minutes. Only a PERSON counts as a
                     // bystander out to the full radius (guard, crime-faction member, ActorTypeNPC); wildlife / giants / mammoths block
-                    // only inside the creature pad around the follower (the foe spawns beside him, so that is also the spawn point).
+                    // only inside the creature pad around the follower (measured from the follower AND from the spawn point, pad sized from the engine's sight horizon, see kCreaturePad).
                     const bool person = a->IsGuard() || a->GetCrimeFaction() != nullptr || a->HasKeywordString("ActorTypeNPC");
-                    const bool inPad  = a->GetPosition().GetSquaredDistance(a_follower->GetPosition()) <= kCreaturePad2;
+                    const bool inPad  = a->GetPosition().GetSquaredDistance(a_follower->GetPosition()) <= kCreaturePad2 ||
+                                        a->GetPosition().GetSquaredDistance(spawnPt) <= kCreaturePad2;
                     if (person) {
                         s_why = std::format("rule 'bystander NPC' (guard / crime faction / ActorTypeNPC) within 3500 units (inhabited area): '{}' {:08X} ({})", nameOf(a), a->GetFormID(), detail(a));
                         blocked = true;

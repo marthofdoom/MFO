@@ -87,10 +87,16 @@ namespace MFO::SelfTest {
             // 12-07d: Adelinda carried a Falmer sword + battleaxe + greatsword; the planner keeps a weapon hand's RIGHT for the weapon (MFO-B1a,
             // PlanCastHand -> Left), so a sample taken while a weapon owns the right hand can never show offense-right, by design. Such samples are
             // DISCARDED (counted in n[5], not judged): only samples with no weapon hand active can pass or fail this test.
-            if (APMFBridge::WeaponHandActive(c.follower)) {
+            // The discard reads the HANDS (a weapon form in the right hand), not the planner's own predicate: a falsely-true
+            // WeaponHandActive (a stale equip claim) must show up as a FAIL here, not as discarded samples.
+            auto* rightNow = c.follower ? c.follower->GetEquippedObject(false) : nullptr;
+            if (rightNow && rightNow->As<RE::TESObjectWEAP>()) {
                 s.n[5] += 1;
-                s.note = std::format("{:.0f} samples DISCARDED while a weapon hand was active (the weapon keeps the right by design, MFO-B1a); judged samples {:.0f}", s.n[5], s.n[0]);
-                if (!c.inCombat) return Step::Retry("combat ended before a weapon-free heal-left + offense-right sample; " + s.note);
+                s.note = std::format("{:.0f} samples DISCARDED while a weapon was in the right hand (the weapon keeps the right by design, MFO-B1a); judged samples {:.0f}", s.n[5], s.n[0]);
+                if (!c.inCombat) {
+                    const std::string why = "combat ended before a weapon-free heal-left + offense-right sample; " + s.note;
+                    return s.n[0] > 0 ? Step::Retry(why) : Step::RetryCant(why);   // zero judged samples = this follower cannot run it: counts toward the cap
+                }
                 return Step::Continue();
             }
             s.n[0] += 1;

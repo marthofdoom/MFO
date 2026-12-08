@@ -553,13 +553,17 @@ namespace MFO::SelfTest {
             const auto fx = ally ? EffectMirror::Get(ally) : nullptr;   // INVARIANTS #84: the main-built mirror
             if (!fx || !fx->hasList || !sp || sp->effects.empty() || !sp->effects[0]) return false;
             auto* want = sp->effects[0]->baseEffect;
+            // The YOUNGEST matching instance (smallest elapsed): a stale or duplicate one (an earlier cast, a carrier copy sharing the MGEF)
+            // must not stall the read.
+            const EffectMirror::Fx* youngest = nullptr;
             for (const auto& f : fx->fx) {
                 if (!f.base || f.base != want) continue;
-                a_mag = f.magnitude;
-                a_fresh = f.elapsed < a_sinceApply;
-                return true;
+                if (!youngest || f.elapsed < youngest->elapsed) youngest = &f;
             }
-            return false;
+            if (!youngest) return false;
+            a_mag = youngest->magnitude;
+            a_fresh = youngest->elapsed < a_sinceApply;
+            return true;
         }
         // n[0..2] magnitudes (none, Warlock, Nightblade), n[4] phase, b[0] phase applied, n[5] elapsed when applied.
         Step AllyStep(Ctx& c) {

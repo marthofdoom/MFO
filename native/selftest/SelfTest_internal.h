@@ -286,6 +286,10 @@ namespace MFO::SelfTest {
     bool ApplyClass(RE::FormID a_follower, const char* a_slug, std::uint8_t a_level, bool a_mastered, std::string& a_why);
     // true = the situation is safe for a spawned hostile; else a short reason. MAIN THREAD.
     const char* SpawnUnsafeReason(RE::Actor* a_follower);
+    // Where SpawnHostile puts the foe: kSpawnAhead units ahead of the follower along his heading. ONE formula for the placement
+    // (Fixtures.cpp) and for the bystander gate's pad (Setup.cpp), so the two cannot drift.
+    inline constexpr float kSpawnAhead = 700.0f;
+    RE::NiPoint3 SpawnPointFor(RE::Actor* a_follower);
     // The run-row registry the FLWR writer consults (SelfTest.h HasRunRows / IsRunRow).
     inline std::unordered_map<RE::FormID, std::vector<std::uint32_t>> g_runRows;   // g_mx
     // Exclusive mode (SelfTest.h ExclusiveActive): "<follower hex>/<source>" keys already logged this episode. g_mx. Cleared per follower

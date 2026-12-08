@@ -28,6 +28,14 @@
 
 namespace MFO::SelfTest {
 
+    RE::NiPoint3 SpawnPointFor(RE::Actor* a_follower) {
+        auto pos = a_follower->GetPosition();
+        const float ang = a_follower->GetAngleZ();
+        pos.x += std::sin(ang) * kSpawnAhead;
+        pos.y += std::cos(ang) * kSpawnAhead;
+        return pos;
+    }
+
     namespace {
         // Spawned-hostile teardown state, per spawned ref (main thread only: PostFixtureCleanup's closure). See PostFixtureCleanup.
         struct FoeTeardown { int pass = 0; int disabledSeenPass = 0; };
@@ -63,10 +71,7 @@ namespace MFO::SelfTest {
                                      static_cast<std::int32_t>(baseId) });   // `before` = the BASE form id: cleanup only deletes an actor that still has it
                 g_spawnRef[a_token] = foe->GetFormID();
             }
-            auto pos = a_follower->GetPosition();
-            const float ang = a_follower->GetAngleZ();
-            pos.x += std::sin(ang) * 700.0f;
-            pos.y += std::cos(ang) * 700.0f;
+            auto pos = SpawnPointFor(a_follower);
             foe->SetPosition(pos, true);
             if (a_spec.holdAliveHealth > 0.0f) {   // Q2: keep him alive until the verdict (the party killed the 12-07 foes in ~5 s); deleted at teardown, no take-back
                 if (auto* avo = foe->AsActorValueOwner()) {
