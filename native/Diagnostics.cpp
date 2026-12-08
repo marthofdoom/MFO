@@ -544,7 +544,13 @@ namespace MFO::Diagnostics {
                                 }
                             }
                             const bool expectingCfc = ComposedCast::ExpectingCast(casterID, spellID);
-                            ours = ours || expectingCfc;
+                            // A LIVE claim's delivery-flip proxy (the ward carrier copy, 2026-12-07 19:19): the watch may not know it yet, the claim does.
+                            // GetOffenseCastProxy re-reads Harbinger's GetCastProxy (throttled) for a claim whose copy was minted after filing.
+                            bool claimProxy = false;
+                            if (!ours && !expectingCfc && spellID != 0)
+                                for (const auto hand : { APMFBridge::kApmfHandLeft, APMFBridge::kApmfHandRight })
+                                    if (APMFBridge::GetOffenseCastProxy(casterID, hand) == spellID) claimProxy = true;
+                            ours = ours || expectingCfc || claimProxy;
 
                             spdlog::info("[cast] {:08X} {} CAST {} ({:08X}) formType={} -- AI-fired{}",
                                          casterID,

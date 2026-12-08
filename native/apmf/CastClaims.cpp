@@ -73,6 +73,9 @@ namespace MFO::APMFBridge {
                it->second.offense[OffenseSlot(a_hand)].handle != APMF_API::kInvalidHandle;
     }
 
+    // Re-read spacing for a claim whose proxy is still 0 (GetOffenseCastProxy). Sized from Harbinger's mint cadence: its Drain runs per frame.
+    static constexpr std::chrono::milliseconds kProxyReadGap{250};
+
     RE::FormID GetOffenseCastProxy(RE::FormID a_follower, std::int32_t a_hand) {
         auto* api = g_apmf.load(std::memory_order_relaxed);
         if (!api || a_follower == 0) return 0;
@@ -82,10 +85,19 @@ namespace MFO::APMFBridge {
         auto& c = it->second.offense[OffenseSlot(a_hand)];
         if (c.handle == APMF_API::kInvalidHandle) return 0;
         // The proxy is minted lazily in Harbinger's own Drain, so the value cached at file time can still be 0 (Bridge.cpp F4 reads it again only
-        // on the next claim call). Learn it here, so every watch / allow-list reader sees a freshly minted copy of a re-filed claim (the ward
-        // carrier copy FF000AA7, 2026-12-07: "their own spell, not ours" 1.2 s after the re-mint).
-        if (c.proxy == 0 && api->abiVersion >= 6)
-            c.proxy = reinterpret_cast<const APMF_API::APMF_API_v6*>(api)->GetCastProxy(c.handle);
+        // on the next claim call). Learn it here for the callers that ask (CastProxyOnHand: the watch arming, the in-flight checks, and the cast
+        // sink's attribution in Diagnostics.cpp, which asks per cast). This does NOT push anything to a watch or the allow-list by itself: the
+        // allow-list is rebuilt from g_owned on every NoteGambits lap and compares against its last list, so a learned proxy reaches it on the
+        // next lap with no dirty flag. THROTTLED per claim: ~20 CastProxyOnHand calls run per lap and GetCastProxy scans Harbinger's whole
+        // published map ("never the hot per-tick path"); the proxy is minted in Harbinger's Drain, which runs once per frame (APMF_API.h
+        // "applied at the next Drain"), so one re-read per kProxyReadGap (a handful of frames) cannot miss it for long.
+        if (c.proxy == 0 && api->abiVersion >= 6) {
+            const auto now = std::chrono::steady_clock::now();
+            if (now - c.proxyReadAt >= kProxyReadGap) {
+                c.proxyReadAt = now;
+                c.proxy = reinterpret_cast<const APMF_API::APMF_API_v6*>(api)->GetCastProxy(c.handle);
+            }
+        }
         return c.proxy;
     }
 

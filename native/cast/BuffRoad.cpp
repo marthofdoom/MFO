@@ -48,6 +48,7 @@
 #include "ComposedCast.h"
 #include "Loadout.h"
 #include "MainThread.h"
+#include <cstring>
 #include <unordered_set>
 #include "Runtime.h"
 #include "apmf/APMFBridge.h"
@@ -415,7 +416,8 @@ namespace MFO::Actuation {
     // (APMF_API.h kCastFlag_FireOnce): the claim casts AT MOST ONCE on any caster type, so the bound belongs to the CLAIM and
     // an ambiguous row (Mystic Wind: Script + Restore) no longer needs every candidate to be a bounded caster. Every reader
     // calls this: ChooseBuffRoad (the refusal), BuffClaim and the substrate open (set the bit), the dry run, the picker's
-    // SummonClaimUnservedWhy. True only for a claim that WOULD HAVE BEEN REFUSED above (so every claim the bounded set
+    // SummonClaimUnservedWhy. True only for a claim that WOULD HAVE BEEN REFUSED before the 2026-12-07 widening: an ambiguous row the bounded set
+    // refused, or (Buff-kind only) a single exact row outside BuffRowServed such as Restore (so every claim the bounded set
     // already served is filed byte for byte as before), and only when ALL hold:
     //   * a FIRE-AND-FORGET spell (a concentration counts its one cast at channel start: it is no bound for a stream);
     //   * the resolved Harbinger serves the flag (abi >= 47, castSeats carries kCastSeat_FireOnce, bApmfCast);
@@ -432,9 +434,13 @@ namespace MFO::Actuation {
                                         /*a_corpseClaim=*/false);
     }
     bool BuffFireOnce(const SpellArchetype& a_arch) {
-        // A row the bounded set serves keeps its own bound (filed as before); every other candidate is fire-once when its seat serves it:
-        // an ambiguous mask (AmbiguousUnbounded) or a single exact row outside the set (Fortify Health = Restore, field 2026-12-07).
-        if (!AmbiguousUnbounded(a_arch) && BuffRowServed(a_arch.row)) return false;
+        // An ambiguous mask the bounded set refused is fire-once when its seats serve it. A SINGLE exact row outside the set (Fortify Health =
+        // Restore, field 2026-12-07) is too, but ONLY for a Buff-kind spell: an Offense self blast that keys Restore through a beneficial side
+        // effect must keep the M4 gate (BlastServed -> BuffRowOk) exactly as it was (review F1). A row the set serves keeps its own bound.
+        if (!AmbiguousUnbounded(a_arch)) {
+            if (BuffRowServed(a_arch.row)) return false;
+            if (std::strcmp(a_arch.kindName, "Buff") != 0) return false;   // kindName: ClassifySpell's kind, set by ClassifyArchetype
+        }
         return FireOnceServes(a_arch);
     }
 
