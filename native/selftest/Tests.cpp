@@ -632,6 +632,7 @@ namespace MFO::SelfTest {
     }
 
     void RegisterAll() {
+        RegisterChecks();       // TestsChecks.cpp: FIRST (its quiet-window test must be judged before the rest of a pick pass)
         Register({ "b1.heal_left_offense_right", "MFO-B1",
                    "(self-setup) a caster loadout (no one-hander in the right hand); temp heal + offense rules and a spawned fight",
                    120.0f, B1Pre, B1Fix, B1Step, B1Timeout });

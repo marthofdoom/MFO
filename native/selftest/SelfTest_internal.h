@@ -146,6 +146,15 @@ namespace MFO::SelfTest {
         Step (*step)(Ctx&) = nullptr;
         // Optional: the verdict at timeout. nullptr = FAIL "timeout after N s".
         Step (*onTimeout)(Ctx&) = nullptr;
+        // Optional: undo whatever the test changed OUTSIDE the runner's fixture ledger (a runtime config toggle, a stored rank). Called by
+        // the runner on EVERY end of a run (PASS, FAIL, INFO, RETRY, ABORT, timeout), before the setup teardown, with the run's Scratch;
+        // it must be idempotent and must do nothing for a run that never got as far as changing anything (the Scratch starts zeroed).
+        // WORKER. (1207 self-test checks: rapport.bias_abilities, classinfo.hud_line.)
+        void (*teardown)(RE::FormID, Scratch&) = nullptr;
+        // QUIET WINDOW (substrate.ooc_quiet_window): the test starts only when NO other run exists on any follower, and while it runs
+        // no other test starts or spawns (runner-wide hold). While one is pending and eligible, new starts elsewhere are held back
+        // (kQuietHoldSec) so the running ones drain; register such a test FIRST so it is judged before the rest of the pass.
+        bool quiet = false;
     };
 
     // A test a HUMAN must judge (a look, a feel): listed in the pending log and counted in ALL DONE as MANUAL, never run.
@@ -172,6 +181,7 @@ namespace MFO::SelfTest {
     void                         RegisterPerkEffects();// TestsPerkEffects.cpp: the perk-effect table test (1dfcuabd2pk; called from RegisterAll, after RegisterStorage)
     void                         ClearT2State();       // TestsT2.cpp: their main-thread result cache (called by ClearTestState)
     const std::vector<ManualItem>& T2ManualItems();    // TestsT2.cpp: the T2 steps a human must judge (appended to ManualItems())
+    void                         RegisterChecks();     // TestsChecks.cpp: the 1207 checks (substrate.ooc_quiet_window, rapport.bias_abilities, classinfo.hud_line); called FIRST from RegisterAll (its quiet test must be judged before the rest of a pick pass)
     void                         RegisterCarrier();    // TestsCarrier.cpp: M-C0, the Harbinger ABI v50 carrier row driver (called from RegisterAll, after RegisterPerkEffects)
     void                         RegisterCarrierSinks();   // TestsCarrier.cpp: its TESSpellCastEvent sink (MAIN thread, from RegisterSinks' posted closure)
     // TestsCarrier.cpp: casts of a_spell by a_caster seen on the engine's TESSpellCastEvent since a_sinceMs (steady_clock ms, the NowMs() of the tests). Any thread.

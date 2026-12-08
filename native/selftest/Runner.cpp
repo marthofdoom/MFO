@@ -92,6 +92,11 @@ namespace MFO::SelfTest {
         std::set<std::string>                                  g_retired;
 
         constexpr float kPickEverySec   = 1.0f;
+        // TestDef::quiet. A pending quiet test whose precondition passes on an idle follower while other runs exist holds back every NEW start
+        // for this long (refreshed on each 1 s pick pass of that follower), so the running tests drain and the quiet one gets its window.
+        // 5 s = five pick passes: one missed pass never drops the hold. WORKER-only.
+        constexpr auto  kQuietHoldSec   = std::chrono::seconds(5);
+        Clock::time_point g_quietHoldUntil{};
         constexpr float kStepEverySec   = 0.5f;
         constexpr float kFixtureWaitSec = 10.0f;
         constexpr auto  kBackoff        = std::chrono::seconds(30);
@@ -476,6 +481,7 @@ namespace MFO::SelfTest {
                 auto rec = g_followers.find(a_id);
                 SetupTeardown(a_id, rec == g_followers.end() ? nullptr : &rec->second, a_run.token, a_run.setup, d->id);
             }
+            if (d->teardown) d->teardown(a_id, a_run.s);   // TestDef::teardown: what the test changed outside the ledger, on every end
             APMFBridge::DevClearCarriers(a_id);   // M-C0: a carrier wish never outlives its run (TestsCarrier.cpp)
             {
                 std::lock_guard lk(g_mx);
@@ -494,6 +500,8 @@ namespace MFO::SelfTest {
             auto       it       = g_runs.find(a_id);
             if (it == g_runs.end()) {
                 if (a_blockStarts) return;
+                for (const auto& [fid, rr] : g_runs)   // a QUIET run is active: nothing else starts or spawns until it ends
+                    if (rr.def->quiet) return;
                 auto& wait = g_pick[a_id];
                 wait -= a_dt;
                 if (wait > 0.0f) return;
@@ -514,6 +522,12 @@ namespace MFO::SelfTest {
                     }
                     Scratch s;
                     Ctx     c{ a, a_id, &a_st, inCombat, 0.0f, d.timeoutSec, now, g_seen[a_id], &s };
+                    if (d.quiet && !g_runs.empty()) {   // needs a runner with no other run: hold new starts while it would otherwise be ready
+                        if (!(d.precondition ? d.precondition(c) : nullptr)) g_quietHoldUntil = now + kQuietHoldSec;
+                        g_lastPre[d.id] = "waiting for the runner to be quiet (no other test running)";
+                        continue;
+                    }
+                    if (!d.quiet && now < g_quietHoldUntil) { g_lastPre[d.id] = "held: a quiet-window test is waiting for the runner to drain"; continue; }
                     const char* why = d.precondition ? d.precondition(c) : nullptr;
                     g_lastPre[d.id] = why ? why : "";
                     if (why) continue;
@@ -774,6 +788,7 @@ namespace MFO::SelfTest {
             if (r.setup.probes & kProbeAim) Config::g_aimProbe.store(r.setup.probePrev[0]);
         }
         g_runs.clear();
+        g_quietHoldUntil = {};
         g_seen.clear();
         g_pick.clear();
         g_backoff.clear();
