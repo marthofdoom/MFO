@@ -4411,3 +4411,6 @@ Raised against 6d42143e (feat/class-info-combat-gui, Opus review 2026-12-07, ver
 
 ### MFO-B878 (SEV-5) -- followers away on an errand get no class HUD line
 Raised against 6d42143e (verbatim): "followers who are away on an errand never get the class line, because the continue comes before it. That is probably intended since they are unloaded, but marth may want to decide."
+
+### MFO-B879 (SEV-5) -- rapport bias: stale comments and an uninstall wording mismatch
+Raised against fb3a0856 (feat/rapport-bias, Opus re-review 2026-12-07, verbatim): "Stale comments still say Aggression / modifiers / ledger: Followers.cpp:488, Diagnostics.cpp:1233, Serialization.cpp, the RapportBias line in ResetAllState. Wrong timing in a comment: kPendingGiveUp says \"~80 s\", but at the ~532 ms tick 600 ticks is about 5 minutes. Uninstall wording disagrees: the header says the engine drops the missing forms on the next load; the INI files say the abilities stay in the save. Comment at RapportBias.cpp:132: it should say why the permanent value is stable (our ability is in the temporary modifier), plus the player caveat (unresolved global AE id 401069 in ValueModifierEffect::ModifyActorValue: if it is the player, an ability there lands in the permanent modifier and reusing this for the player would loop)." Comment-only; drain with the next rapport touch.
