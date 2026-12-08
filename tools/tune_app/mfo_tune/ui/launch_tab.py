@@ -52,9 +52,11 @@ class LaunchTab(QWidget):
         self.worlds.setMaximumHeight(90)
         f.addRow("Worlds", self.worlds)
         self.mode = QComboBox()
-        self.mode.addItems(["Generalized", "Specialized"])
+        self.mode.addItems(["Generalized", "Specialized (list-vetoed)"])
         self.mode.setToolTip("Generalized: the driver's worlds as chosen above (today's behaviour). Specialized: --worlds <list> only, out dir <out>-spec-<list>, "
-                             "and a manifest that lets the Tuning files tab deploy the set only to a target marked as that list.")
+                             "and a manifest that lets the Tuning files tab deploy the set only to a target marked as that list. HONEST LABEL: this is list-VETOED, "
+                             "not list-trained. Only follow, gap and spells are scored on the list; classes, edge, joint, worth, globals and consts still train on "
+                             "the built-in world. A real list-trained mode is planned (train-world plan S1).")
         self.spec_list = QComboBox()
         self.spec_list.addItems(specset.list_choices(catalog.WORLDS))   # the Worlds checklist's own entries, no list data here
         self.spec_builtin = QCheckBox("also keep the builtin world (--worlds builtin,<list>)")
@@ -238,7 +240,7 @@ class LaunchTab(QWidget):
         self.worlds.setEnabled(not self._specialized())
 
     def _specialized(self):
-        return self.mode.currentText() == "Specialized" and self.spec_list.count() > 0
+        return self.mode.currentText().startswith("Specialized") and self.spec_list.count() > 0
 
     def options(self):
         fc = self.for_class.currentIndex() > 0

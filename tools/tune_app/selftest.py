@@ -175,7 +175,7 @@ def main():
     L.mode.setCurrentText("Generalized")
     gen_out, gen_argv = L.out.text(), L.argv()
     check("generalized: no --worlds, out dir unchanged (today's behaviour)", "--worlds" not in gen_argv and "-spec-" not in gen_out, commands.shell(gen_argv)[:200])
-    L.mode.setCurrentText("Specialized")
+    L.mode.setCurrentText("Specialized (list-vetoed)")
     L.spec_list.setCurrentText(lists[0])
     sa = L.argv()
     check("specialized: --worlds <list> only, out dir <out>-spec-<list>", sa[sa.index("--worlds") + 1] == lists[0] and L.out.text() == gen_out + "-spec-" + lists[0], commands.shell(sa)[:200])
@@ -195,6 +195,15 @@ def main():
     boxes.clear()
     F.deploy(True, False)
     check("Files tab refuses a specialized set on a target marked another list, writes nothing", boxes and boxes[0][1] == "Deploy refused", boxes[:1])
+    check("describe(None) is unknown, never generalized", specset.describe(None).startswith("unknown"))
+    r = specset.resolve({"mode": "generalized", "list": ""}, ["builtin", lists[0]])
+    check("resolve: single non-builtin world = specialized for it", r["mode"] == "specialized" and r["list"] == lists[0] and specset.deploy_refusal(r, "Other"))
+    check("resolve: full worlds stay generalized, none = unknown", specset.resolve({"mode": "generalized"}, ["builtin"] + lists)["mode"] == "generalized"
+          and specset.resolve(None, None)["mode"] == "unknown")
+    c = specset.resolve(m, ["builtin"] + lists)
+    check("resolve: manifest vs summary mismatch is refused on any target", c.get("conflict") and specset.deploy_refusal(c, lists[0]) and "CONFLICT" in specset.describe(c))
+    check("resolve: no manifest + single world derives specialized", specset.resolve(None, [lists[0]])["mode"] == "specialized")
+    check("summary_worlds reads config.worlds", specset.summary_worlds({"config": {"worlds": ["builtin", "X"]}}) == ["builtin", "X"] and specset.summary_worlds({}) is None)
     L.mode.setCurrentText("Generalized")
 
     def pick(level):
