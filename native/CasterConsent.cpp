@@ -42,6 +42,14 @@ namespace MFO::CasterConsent {
     // One classifier for everyone (board TARGET picker, AUTO, IAUS, the cast-control slider): so a control spell now
     // also counts as "harms a foe" for the slider and the hand arbitration, which is what it is. The target
     // conditions of the spell (undead only, level caps) are the will-work check's job, not this classifier's.
+    bool EffectRestoresHealth(const RE::EffectSetting* a_mgef) {
+        if (!a_mgef) return false;
+        if (a_mgef->data.primaryAV != RE::ActorValue::kHealth) return false;
+        if (a_mgef->IsDetrimental() || a_mgef->IsHostile()) return false;
+        // A Fortify Health carries kRecover (the value returns when the effect ends): a buff, not a heal.
+        return !a_mgef->data.flags.any(RE::EffectSetting::EffectSettingData::Flag::kRecover);
+    }
+
     SpellKind ClassifySpell(RE::MagicItem* a_mi) {
         if (!a_mi) return SpellKind::Offense;
         bool restoresHealth = false;
@@ -74,8 +82,8 @@ namespace MFO::CasterConsent {
             }
             default: break;
             }
-            if (base->data.primaryAV == RE::ActorValue::kHealth)
-                restoresHealth = true;       // beneficial health effect -> a heal
+            if (EffectRestoresHealth(base))
+                restoresHealth = true;       // beneficial restore-Health effect (not a Fortify) -> a heal
         }
         return restoresHealth ? SpellKind::Heal : SpellKind::Buff;
     }

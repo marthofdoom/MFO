@@ -32,6 +32,12 @@ namespace MFO::CasterConsent {
     enum class SpellKind : std::uint8_t { Offense, Buff, Heal };
     SpellKind ClassifySpell(RE::MagicItem* a_mi);
 
+    // THE ONE heal reader: does this effect RESTORE current Health? A beneficial effect whose
+    // primary AV is Health and that is NOT kRecover (kRecover = the value returns when the effect ends =
+    // a Fortify, a buff). Pure function of the record (safe on any thread). ClassifySpell's Heal kind and
+    // cast/Direct.cpp's IsHealEffect/SpellHealsHealth both call it. To change what counts as a heal, edit it.
+    bool EffectRestoresHealth(const RE::EffectSetting* a_mgef);
+
     // Install the CheckStartCast hook across the concrete caster vtables. Once,
     // at kDataLoaded. No-op when bCasterHook is off.
     void InstallHook();

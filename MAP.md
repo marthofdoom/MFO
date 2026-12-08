@@ -2301,6 +2301,10 @@ Cast{Self,Player,Target}→`CastOn` / Equip{Ranged,Melee} / Flee→`Packages::Re
   EFFECTS (`SpellHealsHealth`/`IsHealEffect`) **OR** `ClassifySpell==Heal`, so a
   restore-health spell the classifier does NOT tag Heal is still gated per target
   (field fix: a full-HP player was being healed because a different ally was hurt).
+  **What counts as a heal (2026-12-07):** ONE reader, `CasterConsent::EffectRestoresHealth` (`CasterConsent.h` /
+  `CasterConsent.cpp`, just above `ClassifySpell`): beneficial, primary AV Health, NOT `kRecover` (a Fortify
+  Health is a buff and no longer waits on a hurt ally). `ClassifySpell`'s Heal kind and `IsHealEffect` /
+  `SpellHealsHealth` both call it. To change what counts as a heal, edit it there.
   The player runs the SAME `consider` gate as followers — full-HP members are never
   in the fan. **Per-target apply guard `ShouldApplyTo` (`cast/Auto.cpp:154`):**
   **#5:** a CONCENTRATION spell (Healing Hands, streams) returns true immediately —
