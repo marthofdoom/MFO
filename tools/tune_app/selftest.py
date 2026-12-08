@@ -175,13 +175,15 @@ def main():
     L.mode.setCurrentText("Generalized")
     gen_out, gen_argv = L.out.text(), L.argv()
     check("generalized: no --worlds, out dir unchanged (today's behaviour)", "--worlds" not in gen_argv and "-spec-" not in gen_out, commands.shell(gen_argv)[:200])
-    L.mode.setCurrentText("Specialized (list-vetoed)")
+    check("generalized: no --train-world (the driver's default, builtin)", "--train-world" not in gen_argv)
+    L.mode.setCurrentText("Specialized (list-trained)")
     L.spec_list.setCurrentText(lists[0])
     sa = L.argv()
     check("specialized: --worlds <list> only, out dir <out>-spec-<list>", sa[sa.index("--worlds") + 1] == lists[0] and L.out.text() == gen_out + "-spec-" + lists[0], commands.shell(sa)[:200])
+    check("specialized: --train-world <list> (train-world plan S1)", "--train-world" in sa and sa[sa.index("--train-world") + 1] == lists[0], commands.shell(sa)[:240])
     L.spec_builtin.setChecked(True)
     sa = L.argv()
-    check("specialized + builtin: --worlds builtin,<list>", sa[sa.index("--worlds") + 1] == "builtin," + lists[0])
+    check("specialized: the builtin box is disabled until S3 and adds nothing", not L.spec_builtin.isEnabled() and sa[sa.index("--worlds") + 1] == lists[0])
     L.spec_builtin.setChecked(False)
     mt = tempfile.mkdtemp(prefix="mfo-selftest-spec-")
     m = specset.write_manifest(mt, specset.SPECIALIZED, lists[0], "gen-round", [lists[0]])
@@ -204,6 +206,20 @@ def main():
     check("resolve: manifest vs summary mismatch is refused on any target", c.get("conflict") and specset.deploy_refusal(c, lists[0]) and "CONFLICT" in specset.describe(c))
     check("resolve: no manifest + single world derives specialized", specset.resolve(None, [lists[0]])["mode"] == "specialized")
     check("summary_worlds reads config.worlds", specset.summary_worlds({"config": {"worlds": ["builtin", "X"]}}) == ["builtin", "X"] and specset.summary_worlds({}) is None)
+    check("summary_train_world: config.train_world, builtin when absent, None without a config",
+          specset.summary_train_world({"config": {"train_world": lists[0]}}) == lists[0] and specset.summary_train_world({"config": {}}) == "builtin"
+          and specset.summary_train_world({}) is None)
+    old_kind = specset.resolve(m, [lists[0]], "builtin")
+    check("a list round without --train-world reads list-scored, not specialized", old_kind["mode"] == "specialized" and specset.describe(old_kind).startswith("list-scored")
+          and "list-vetoed" not in specset.describe(old_kind), specset.describe(old_kind))
+    mt2 = tempfile.mkdtemp(prefix="mfo-selftest-spec2-")
+    m2 = specset.write_manifest(mt2, specset.SPECIALIZED, lists[0], "", [lists[0]], lists[0])
+    trained = specset.resolve(m2, [lists[0]], lists[0])
+    check("a --train-world run reads specialized (list-trained), from the summary", specset.describe(trained) == "specialized for %s (list-trained)" % lists[0]
+          and specset.deploy_refusal(trained, lists[0]) is None and specset.deploy_refusal(trained, "Other"), specset.describe(trained))
+    check("the manifest alone never makes a set list-trained", specset.describe(specset.resolve(m2, [lists[0]], "builtin")).startswith("list-scored")
+          and specset.describe(specset.resolve(m2, None, None)).startswith("list-scored"))
+    check("a summary trained on another list than the set is a conflict", specset.resolve(m2, [lists[0]], "Elsewhere").get("conflict"))
     L.mode.setCurrentText("Generalized")
 
     def pick(level):

@@ -133,7 +133,7 @@ class FilesTab(QWidget):
         if not files:
             QMessageBox.information(self, "Nothing kept", "This run has no kept (accepted) values and no finished class.")
             return
-        self.set_files(files, specset.resolve(specset.read_manifest(d), specset.summary_worlds(s)), os.path.basename(d))
+        self.set_files(files, specset.resolve(specset.read_manifest(d), specset.summary_worlds(s), specset.summary_train_world(s)), os.path.basename(d))
         dropped = runreader.recalib_dropped(s)
         if dropped:
             self.out.appendPlainText("OPEN DECISIONS (not written: they do not hold under the re-measured potion worth):\n  " + "\n  ".join(dropped))
