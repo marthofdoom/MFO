@@ -4469,3 +4469,6 @@ Raised against 949e733a (feat/mc0-carrier-driver, Opus review 2026-12-07, verbat
 
 ### MFO-B897 (SEV-5) -- self-test gate never checks creatures 3500-3700 from the follower
 Raised against 949e733a (verbatim): "a creature 3500-3700 from the follower is never checked, even when it is within 3000 of the spawn point. This band existed before, but the new pick reaches it slightly more often."
+
+### MFO-B898 (SEV-5) -- self-test PostPlacementCheck leaks its closure and reposts every frame
+Coordinator read of 46d4c1de (2026-12-07): the step lambda captures the shared_ptr that owns it (a reference cycle, never freed: a few bytes per spawn, DEV only), and it re-posts itself every frame for 2 s instead of one delayed post. Break the cycle (weak_ptr or reset on the last run) and use one timed post.
