@@ -20,6 +20,8 @@ DEFAULTS = {
     "extra_run_roots": ["/tmp/claude-1000/-mnt-gaming-modlists-Projects-marth-follower-overhaul/a935cdde-4a9b-4a50-983f-339ce7b41062/scratchpad/tune"],   # more directories scanned for run dirs (each dir with progress.log or summary.json)
     "lorerim_tuning": "/mnt/gaming/modlists/LoreRim/mods/MFO/SKSE/Plugins/MFO_Tuning",
     "lorerim_log": "/mnt/gaming/modlists/LoreRim/overwrite/SKSE/Plugins/MFO.log",
+    "lorerim_list": "LoreRim",   # which list each deploy target is: a specialized set deploys only to a target marked as its list (specset.py)
+    "deck_list": "Tuxborn",
     "deck_host": "deck@marthdeck",
     "deck_tuning": "/home/deck/Games/Tuxbornrc1/mods/MFO/SKSE/Plugins/MFO_Tuning",
     "deck_log": "/home/deck/Games/Tuxbornrc1/overwrite/SKSE/Plugins/MFO.log",

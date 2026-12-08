@@ -7,8 +7,8 @@ from .. import settings
 from . import widgets
 
 FIELDS = [("repo", "MFO repo (or worktree)", True), ("sim_bin", "Simulator binary", False), ("runs_root", "Runs root", True),
-          ("lorerim_tuning", "LoreRim MFO_Tuning dir", True), ("lorerim_log", "LoreRim MFO.log", False), ("deck_host", "Deck ssh host", None),
-          ("deck_tuning", "Deck MFO_Tuning dir", None), ("deck_log", "Deck MFO.log", None), ("taskset", "Default CPU cores (taskset)", None),
+          ("lorerim_tuning", "LoreRim MFO_Tuning dir", True), ("lorerim_list", "LoreRim target is list (name from Worlds)", None), ("lorerim_log", "LoreRim MFO.log", False), ("deck_host", "Deck ssh host", None),
+          ("deck_tuning", "Deck MFO_Tuning dir", None), ("deck_list", "Deck target is list (name from Worlds)", None), ("deck_log", "Deck MFO.log", None), ("taskset", "Default CPU cores (taskset)", None),
           ("scratch_files", "Working tuning files dir", True)]
 
 
