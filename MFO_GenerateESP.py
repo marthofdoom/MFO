@@ -2911,8 +2911,7 @@ CLS_MCM_TOGGLES = [
      "ON (default): a follower with a class equipped follows it strictly (his gambits, weapon and spell choices stay inside the "
      "class). OFF: the class only adds its passive. Only means anything while the class tree is ON.", 1),
     ("bClassInfo", "Class info in combat",
-     "ON (default): show the follower's class and level in the combat display. OFF: hide it. (The setting is stored now; the "
-     "display itself is not built yet.)", 1),
+     "ON (default): show the follower's class, level and XP to the next level under his row in the combat display. OFF: hide it.", 1),
 ]
 CLS_MCM_FLOATS = [
     ("fClassXpRate", "Class XP rate",
