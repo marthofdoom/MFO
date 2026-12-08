@@ -16,6 +16,7 @@
 
 #include "selftest/SelfTest_internal.h"
 #include "MainThread.h"
+#include "apmf/APMFBridge.h"   // review F1: IsSubstrateAnchor
 
 #include <chrono>
 #include <format>
@@ -42,6 +43,7 @@ namespace MFO::SelfTest {
             std::string   name;
             std::string   test;
             Clock::time_point heldSince{};
+            float         heldTotal = 0.0f;   // seconds of FINISHED holds this run token (review F2: the timeout is the total, not per hold)
         };
         std::mutex                           g_imx;
         std::unordered_map<RE::FormID, State> g_intr;   // g_imx
@@ -76,7 +78,10 @@ namespace MFO::SelfTest {
                 it->second.inFlight = false;
                 it->second.nextScan = Clock::now() + kIntruderScanSec;
                 it->second.held     = a_nowIsHeld;
-                if (a_resumed) it->second.resumed = true;
+                if (a_resumed) {
+                    it->second.resumed = true;
+                    it->second.heldTotal += std::chrono::duration<float>(Clock::now() - it->second.heldSince).count();
+                }
                 if (a_nowIsHeld) { it->second.intruder = a_nowHeld; it->second.name = a_name; }
             };
             if (!fol || !Live(fol)) { release(0, {}, false, false); return; }
@@ -86,7 +91,8 @@ namespace MFO::SelfTest {
                 auto cmd = x->GetCommandingActor();
                 return cmd && cmd.get() == foe;
             };
-            auto intended = [&](RE::Actor* x) { return x == fol || x == foe || IsPartyAligned(fol, x) || isCommandedByFoe(x); };
+            // review F1: Harbinger's substrate anchor is never an intruder (our own OOC cast target)
+            auto intended = [&](RE::Actor* x) { return x == fol || (x && APMFBridge::IsSubstrateAnchor(x->GetFormID())) || x == foe || IsPartyAligned(fol, x) || isCommandedByFoe(x); };
 
             std::vector<RE::Actor*> all;
             if (auto* pl = RE::ProcessLists::GetSingleton()) {
@@ -99,7 +105,8 @@ namespace MFO::SelfTest {
                 return x->GetPosition().GetDistance(fol->GetPosition()) < kIntruderClearUnits ||
                        (foe && x->GetPosition().GetDistance(foe->GetPosition()) < kIntruderClearUnits);
             };
-            auto targetOf = [](RE::Actor* x) { return x->GetActorRuntimeData().currentCombatTarget.get(); };
+            // review F3: a combat target only counts while the actor reading it is in combat (the handle can outlive StopCombat)
+            auto targetOf = [](RE::Actor* x) { return x->IsInCombat() ? x->GetActorRuntimeData().currentCombatTarget.get() : RE::NiPointer<RE::Actor>{}; };
 
             // Intruders: a non-intended live actor near the fight whose target is intended, or that an intended actor targets.
             std::vector<RE::Actor*> intruders;
@@ -161,12 +168,17 @@ namespace MFO::SelfTest {
                 const std::string name = NameOr(i);
                 spdlog::info("[selftest] INTRUDER {} {:08X} joined {}: combat stopped, test held until it is {:.0f}+ units away", name, i->GetFormID(), a_test,
                              kIntruderClearUnits);
-                stopAll();
-                {
+                {   // review F4: publish held BEFORE stopping combat, so the worker never sees "fight over" with held still false
                     std::lock_guard lk(g_imx);
                     auto it = g_intr.find(a_follower);
-                    if (it != g_intr.end() && it->second.token == a_token) it->second.heldSince = Clock::now();
+                    if (it != g_intr.end() && it->second.token == a_token) {
+                        it->second.heldSince = Clock::now();
+                        it->second.held      = true;
+                        it->second.intruder  = i->GetFormID();
+                        it->second.name      = name;
+                    }
                 }
+                stopAll();
                 release(i->GetFormID(), name, true, false);
                 return;
             }
@@ -190,7 +202,7 @@ namespace MFO::SelfTest {
         std::lock_guard lk(g_imx);
         auto it = g_intr.find(a_follower);
         if (it == g_intr.end() || it->second.token != a_token || !it->second.held) return false;
-        a_heldSec = std::chrono::duration<float>(Clock::now() - it->second.heldSince).count();
+        a_heldSec = it->second.heldTotal + std::chrono::duration<float>(Clock::now() - it->second.heldSince).count();
         return true;
     }
 
