@@ -4396,3 +4396,12 @@ Raised against `5b996007` (`feat/sim-s1a`). Full verbatim findings and the clear
 
 ### MFO-B873 (SEV-5) -- [iaus-loot] charge line's change map is not cleared on load
 Raised against 1b99bf27 (fix/soulgem-charge, Opus review 2026-12-07, verbatim): "`g_chargeLogged` is never cleared in `ResetAllState`. The map stays small (one entry per follower), and the only effect is that the first line after a load may be suppressed." Left in 64803f2f because clearing it needs a hook in `Logistics::ClearTransientState` (Logistics.h:238), outside LootNeed.cpp. Diagnostic only; nothing decides on it. Fix with the next LootNeed / ClearTransientState touch.
+
+### MFO-B874 (SEV-4) -- stale "restore/fortify Health" comments after the heal-reader fix
+Raised against 64db19f8 (fix/fortify-health-not-heal, Opus review 2026-12-07, verbatim): "the comment above IsHealEffect in Direct.cpp still says \"restore/fortify Health\". The header comment in CasterConsent.cpp is stale the same way." Comment-only; fix with the next touch of either file.
+
+### MFO-B875 (SEV-5) -- Peak Value Modifier archetype without kRecover still counts as a heal
+Raised against 64db19f8 (verbatim): "a modded effect using the Peak Value Modifier archetype without kRecover would still count as a heal. There is no vanilla case." Reasoning: no vanilla case; revisit if a list shows one.
+
+### MFO-B876 (SEV-5) -- the restore-vs-fortify rule is copied in four other readers
+Raised against 64db19f8 (verbatim): "the restore-versus-fortify rule is still copied in the four other readers above (design principle 12)": iaus/Fills.cpp:246, logistics/LootNeed.cpp:159, apmf/SpellAllowList.cpp:164, logistics/PotionFx.cpp:91. Make them call CasterConsent::EffectRestoresHealth (or a sibling) in one drain round.
