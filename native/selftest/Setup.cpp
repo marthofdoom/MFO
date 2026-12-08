@@ -314,6 +314,8 @@ namespace MFO::SelfTest {
         static std::string s_why;
         bool blocked = false;
         constexpr float kNear2 = 3500.0f * 3500.0f;
+        constexpr float kCreaturePad  = 1500.0f;   // a neutral creature (wildlife, giant, mammoth) blocks only this close to the follower / spawn point
+        constexpr float kCreaturePad2 = kCreaturePad * kCreaturePad;
         constexpr RE::FormID kCurrentFollowerFaction = 0x0005C84E;   // vanilla Skyrim.esm CurrentFollowerFaction
         auto* cff = RE::TESForm::LookupByID<RE::TESFaction>(kCurrentFollowerFaction);
         const auto playerMountPtr = player->QLastRiddenMount().get();
@@ -374,9 +376,21 @@ namespace MFO::SelfTest {
                     return RE::BSContainer::ForEachResult::kStop;
                 }
                 if (!a->IsHostileToActor(player)) {
-                    s_why = std::format("a non-hostile NPC is within 3500 units (inhabited area): '{}' {:08X} ({})", nameOf(a), a->GetFormID(), detail(a));
-                    blocked = true;
-                    return RE::BSContainer::ForEachResult::kStop;
+                    // 12-07d Deck: a wandering giantess 2.9-3.4k units away refused every spawn for 13 minutes. Only a PERSON counts as a
+                    // bystander out to the full radius (guard, crime-faction member, ActorTypeNPC); wildlife / giants / mammoths block
+                    // only inside the creature pad around the follower (the foe spawns beside him, so that is also the spawn point).
+                    const bool person = a->IsGuard() || a->GetCrimeFaction() != nullptr || a->HasKeywordString("ActorTypeNPC");
+                    const bool inPad  = a->GetPosition().GetSquaredDistance(a_follower->GetPosition()) <= kCreaturePad2;
+                    if (person) {
+                        s_why = std::format("rule 'bystander NPC' (guard / crime faction / ActorTypeNPC) within 3500 units (inhabited area): '{}' {:08X} ({})", nameOf(a), a->GetFormID(), detail(a));
+                        blocked = true;
+                        return RE::BSContainer::ForEachResult::kStop;
+                    }
+                    if (inPad) {
+                        s_why = std::format("rule 'neutral creature pad' ({:.0f} units): '{}' {:08X} ({})", kCreaturePad, nameOf(a), a->GetFormID(), detail(a));
+                        blocked = true;
+                        return RE::BSContainer::ForEachResult::kStop;
+                    }
                 }
                 return RE::BSContainer::ForEachResult::kContinue;
             });

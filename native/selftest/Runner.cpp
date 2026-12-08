@@ -84,6 +84,7 @@ namespace MFO::SelfTest {
         // The last precondition answer per test id ("" = it could start): a pending test whose input is missing (the class add-on, a second
         // ally, Harbinger) must not keep the final line from ever printing. WORKER-ONLY.
         std::map<std::string, std::string>                     g_lastPre;
+        std::set<std::string>                                  g_gateRefused;   // WORKER: tests whose last start was refused by the spawn gate (bystander / location); cleared when one starts or completes
         bool                                                   g_blockedAnnounced = false;
         // can't-run-here RETRYs (Step::RetryCant) per TEST across every follower (one load; cleared by ClearAll). At kRetryCap the test is retired
         // for THIS LOAD ONLY (g_retired, no persisted result), so a test that cannot run on this roster stops holding the single spawn slot
@@ -102,6 +103,10 @@ namespace MFO::SelfTest {
         constexpr auto  kBackoff        = std::chrono::seconds(30);
         constexpr int   kRetryCap       = 3;   // can't-run-here RETRYs of one test (all followers) before it is retired for this load
         constexpr float kOrphanRetrySec = 30.0f;
+        // Run seconds a spawn run counts as "in combat" while the hostile walks up. SOURCE: the Deck runs 1207c and 1207d saw the spawned foe's
+        // combat controller start 5.5 s and 10 s after the spawn (costparity.concentration RETRYd at t=10.4 s under the old 10 s grace); 20 s is
+        // twice the slowest observed start.
+        constexpr float kSpawnGraceSec  = 20.0f;
         constexpr const char* kIniPath  = "Data/SKSE/Plugins/MFO_SelfTest.ini";
 
         const char* WordOf(Verdict v) {
@@ -162,12 +167,17 @@ namespace MFO::SelfTest {
                 // every pending test is waiting on an input the runner cannot supply (its last precondition answer): say so, once
                 std::string blocked;
                 bool        all = true;
+                int gated = 0;
                 for (const auto* d : pending) {
                     const auto it = g_lastPre.find(d->id);
+                    if (g_gateRefused.contains(d->id)) { ++gated; blocked += (blocked.empty() ? "" : "; ") + std::string(d->id) + " (refused by the spawn gate)"; continue; }
                     if (it == g_lastPre.end() || it->second.empty()) { all = false; break; }
                     blocked += (blocked.empty() ? "" : "; ") + std::string(d->id) + " (needs " + it->second + ")";
                 }
-                if (all)
+                if (all && gated > 0)   // 12-07d: "ALL RUNNABLE DONE" read as finished while the spawn gate was holding tests back
+                    spdlog::info("[selftest] nothing runnable here now ({} refused by the gate): PASS {}, FAIL {}, MANUAL {} ({}), INFO {} | pending {}: {}", gated, pass, fail,
+                                 ManualItems().size(), manual.empty() ? "none" : manual, info, pending.size(), blocked);
+                else if (all)
                     spdlog::info("[selftest] ALL RUNNABLE DONE: PASS {}, FAIL {}, MANUAL {} ({}), INFO {} | BLOCKED {}: {}", pass, fail,
                                  ManualItems().size(), manual.empty() ? "none" : manual, info, pending.size(), blocked);
             }
@@ -437,6 +447,22 @@ namespace MFO::SelfTest {
                          kRetestMarker1207c, cleared, std::size(kRetestIds1207c));
         }
 
+        // CODE RETEST (12-07d self-test fix round): b1 / b1a (weapon-hand samples), buff.animated_claim_road (carrier copy), class.ally_buff_strength
+        // (target ally, phase freshness, magicka lend) and costparity.* (combat grace) were test defects. bound_bow.fires is a real Harbinger defect (1dfcuabcr7c) and stays.
+        constexpr const char*      kRetestMarker1207d = "_retest.1207d";
+        constexpr std::string_view kRetestIds1207d[]  = {
+            "b1.heal_left_offense_right", "b1a.weapon_stays_right", "buff.animated_claim_road", "class.ally_buff_strength",
+            "costparity.fireforget", "costparity.concentration" };
+        void ApplyCodeRetest1207d() {
+            std::lock_guard lk(g_mx);
+            if (g_results.contains(kRetestMarker1207d)) return;
+            std::size_t cleared = 0;
+            for (const auto id : kRetestIds1207d) cleared += g_results.erase(std::string(id));
+            g_results[kRetestMarker1207d] = { true, 0, "the 12-07d test-defect fixes were cleared once (weapon-hand samples, carrier copy, ally target, combat grace)", true };
+            spdlog::info("[selftest] code retest {}: cleared {} stale result(s) of {} listed test(s); they run again on this load",
+                         kRetestMarker1207d, cleared, std::size(kRetestIds1207d));
+        }
+
         // One end for every way a run stops. a_complete = PASS / FAIL / INFO (persisted); else RETRY / ABORT.
         // EVERY end tears the run's setup down first (rows, class state, probes), then removes its fixtures / spawn / damage.
         // a_countRetry: a RETRY counts toward kRetryCap. The t=0 safety refusals (the bystander / essential gate, Fixtures.cpp "refused, ...")
@@ -548,7 +574,7 @@ namespace MFO::SelfTest {
                     r.s = std::move(s);
                     r.spawnRun     = req.spawn.on;
                     r.respawnsLeft = req.spawn.on ? req.spawn.respawns : 0;
-                    r.graceUntil   = 10.0f;
+                    r.graceUntil   = kSpawnGraceSec;
                     spdlog::info("[selftest] START {} ({}) on {:08X} '{}': timeout {:.0f}s, setup asked: {} item(s), {} spell(s), {} temp row(s), "
                                  "class snapshot {}, hostile {}{}, probes {:#x}",
                                  d.id, d.ref, a_id, NameOf(a), d.timeoutSec, req.items.size(), req.spells.size(), req.rows.size(),
@@ -596,6 +622,7 @@ namespace MFO::SelfTest {
                     }
                 }
                 if (ack && !ack->ok && ack->refuse) {
+                    g_gateRefused.insert(r.def->id);
                     Finish(a_id, r, Step::Retry("not run: " + ack->note), "RETRY", false, std::chrono::seconds(120), false);
                     g_runs.erase(it);
                     return;
@@ -606,6 +633,7 @@ namespace MFO::SelfTest {
                     return;
                 }
                 if (ack) {
+                    g_gateRefused.erase(r.def->id);
                     r.fixturesReady = true;
                     r.fixtureNote   = ack->note;
                     r.startedAt     = Clock::now();
@@ -741,6 +769,7 @@ namespace MFO::SelfTest {
         if (afterLoad) {
             ApplyResetIni();
             ApplyCodeRetestRowOrder();
+            ApplyCodeRetest1207d();
             ApplyCodeRetest1207c();   // to add another one-shot retest: a marker + id list like these two, called here
             LogPending("after load", true);
         }
@@ -802,6 +831,7 @@ namespace MFO::SelfTest {
         g_orphanWait = 0.0f;
         g_classWait  = 0.0f;
         g_lastPre.clear();
+        g_gateRefused.clear();
         g_blockedAnnounced = false;
         g_devEntries.clear();   // card C5c: applied once per load
         g_devParsed         = false;

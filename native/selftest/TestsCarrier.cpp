@@ -999,6 +999,20 @@ namespace MFO::SelfTest {
         return n;
     }
 
+    // The carrier reader (CopyOf above) exported: a_id is a COPY of a_src (Harbinger's pool copy, FF000Axx: same base effects in order).
+    bool IsCopyOfSpell(RE::FormID a_id, RE::FormID a_src) {
+        return CopyOf(a_id, a_src ? RE::TESForm::LookupByID<RE::SpellItem>(a_src) : nullptr);
+    }
+    // CastsSince for the base form OR any carrier copy of it (a carrier-row claim has the engine fire the COPY, 12-07d).
+    std::uint32_t CastsSinceOrCopy(RE::FormID a_caster, RE::FormID a_spell, double a_sinceMs) {
+        auto* src = a_spell ? RE::TESForm::LookupByID<RE::SpellItem>(a_spell) : nullptr;
+        std::uint32_t   n = 0;
+        std::lock_guard lk(g_fireMx);
+        for (const auto& f : g_fires)
+            if (f.caster == a_caster && f.ms >= a_sinceMs && (f.spell == a_spell || CopyOf(f.spell, src))) ++n;
+        return n;
+    }
+
     void RegisterCarrierSinks() {
         if (auto* holder = RE::ScriptEventSourceHolder::GetSingleton()) {
             holder->AddEventSink<RE::TESSpellCastEvent>(CastSink::GetSingleton());

@@ -84,6 +84,15 @@ namespace MFO::SelfTest {
             const RE::FormID L  = HandForm(c.follower, true);
             const RE::FormID R  = HandForm(c.follower, false);
             const bool       hl = Has(s.set[0], L), orr = Has(s.set[1], R), ol = Has(s.set[1], L);
+            // 12-07d: Adelinda carried a Falmer sword + battleaxe + greatsword; the planner keeps a weapon hand's RIGHT for the weapon (MFO-B1a,
+            // PlanCastHand -> Left), so a sample taken while a weapon owns the right hand can never show offense-right, by design. Such samples are
+            // DISCARDED (counted in n[5], not judged): only samples with no weapon hand active can pass or fail this test.
+            if (APMFBridge::WeaponHandActive(c.follower)) {
+                s.n[5] += 1;
+                s.note = std::format("{:.0f} samples DISCARDED while a weapon hand was active (the weapon keeps the right by design, MFO-B1a); judged samples {:.0f}", s.n[5], s.n[0]);
+                if (!c.inCombat) return Step::Retry("combat ended before a weapon-free heal-left + offense-right sample; " + s.note);
+                return Step::Continue();
+            }
             s.n[0] += 1;
             if (hl) s.n[1] += 1;
             if (orr) s.n[2] += 1;
@@ -94,9 +103,9 @@ namespace MFO::SelfTest {
             if (hl && rf && rf->As<RE::TESObjectWEAP>()) s.n[4] += 1;
             s.note = std::format("samples {:.0f}: heal-left {:.0f}, offense-right {:.0f}, offense-LEFT {:.0f}, "
                                  "heal-left+weapon-right {:.0f} (MFO-B1a: the weapon must stay, no right claim); "
-                                 "last L '{}' R '{}'",
+                                 "last L '{}' R '{}'; {:.0f} samples discarded (weapon hand active)",
                                  s.n[0], s.n[1], s.n[2], s.n[3], s.n[4], L ? FormName(L) : "empty",
-                                 R ? FormName(R) : "empty");
+                                 R ? FormName(R) : "empty", s.n[5]);
             if (hl && orr)
                 return Step::Pass(std::format("left '{}' + right '{}' held together; {}", FormName(L), FormName(R),
                                               s.note));

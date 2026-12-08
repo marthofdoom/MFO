@@ -281,9 +281,16 @@ namespace MFO::SelfTest {
             if (L == h) s.n[1] += 1;
             if (R == s.set[0][0]) s.n[3] += 1;
             auto* rf = R ? RE::TESForm::LookupByID(R) : nullptr;
-            if (rf && rf->As<RE::SpellItem>()) s.n[2] += 1;
-            s.note = std::format("samples {:.0f}: heal-left {:.0f}, start weapon '{}' in the right {:.0f}, a SPELL in the right {:.0f} (Flames is '{}'); last L '{}' R '{}'",
-                                 s.n[0], s.n[1], FormName(s.set[0][0]), s.n[3], s.n[2], FormName(f), L ? FormName(L) : "empty", R ? FormName(R) : "empty");
+            // 12-07d: the verdict counts a right-hand SPELL only on samples where the heal holds the left (the displacement the test is about);
+            // 1207d filed a FAIL on 6 right-spell samples that predated the heal. n[4] = run time of the first such sample, set[1] = its form.
+            if (rf && rf->As<RE::SpellItem>() && L == h) {
+                s.n[2] += 1;
+                if (s.n[2] == 1) { s.n[4] = c.elapsed; s.set[1] = { R }; }
+            }
+            s.note = std::format("samples {:.0f}: heal-left {:.0f}, start weapon '{}' in the right {:.0f}, a SPELL in the right while heal-left {:.0f}{} (Flames is '{}'); last L '{}' R '{}'",
+                                 s.n[0], s.n[1], FormName(s.set[0][0]), s.n[3], s.n[2],
+                                 s.n[2] > 0 ? std::format(" (first at t={:.1f}s: '{}')", s.n[4], FormName(s.set[1][0])) : std::string(),
+                                 FormName(f), L ? FormName(L) : "empty", R ? FormName(R) : "empty");
             if (s.n[1] >= 2 && s.n[2] > 0)
                 return Step::Fail("a right claim displaced the weapon with a spell while the heal held the left hand; " + s.note);
             if (s.n[1] >= 3 && s.n[3] >= 3 && s.n[2] == 0 && c.elapsed >= 20.0f)
@@ -333,12 +340,12 @@ namespace MFO::SelfTest {
             BuffFact         f;
             f.claims = Actuation::DevBuffClaimCount(id) - static_cast<std::uint32_t>(c.s->n[i]);
             f.landed = Actuation::DevBuffLandedCount(id) - static_cast<std::uint32_t>(c.s->n[2 + i]);
-            f.casts  = CastsSince(c.id, id, c.s->n[4]);
+            f.casts  = CastsSinceOrCopy(c.id, id, c.s->n[4]);   // 12-07d: the carrier copy (FF000AA7) is what the engine fires
             f.up     = EffectUp(c.follower, spell);
             f.conc   = spell && spell->GetCastingType() == RE::MagicSystem::CastingType::kConcentration;
             if (CostParity::Active())   // the billing road per cast (TESSpellCastEvent cannot tell animated from direct): bills since the start
                 for (const auto& e : CostParity::DevEvents())
-                    if (e.caster == c.id && e.spell == id && e.atMs >= c.s->n[4]) (e.road == CostParity::DevRoad::Direct ? f.direct : f.animated)++;
+                    if (e.caster == c.id && (e.spell == id || IsCopyOfSpell(e.spell, id)) && e.atMs >= c.s->n[4]) (e.road == CostParity::DevRoad::Direct ? f.direct : f.animated)++;
             f.done   = f.claims > 0 && (f.conc ? (f.casts > 0 || f.up) && (!CostParity::Active() || (f.animated > 0 && f.direct == 0)) : (f.up || f.landed > 0));
             return f;
         }
@@ -519,12 +526,29 @@ namespace MFO::SelfTest {
             r.cls.snapshot = true;
             r.spells.push_back(k);
             r.rows.push_back(Row(Vocab::kCondAlways, Vocab::kActCastTarget, k, 0.0f, 2 /*NearestAlly*/));
+            r.magickaLendCover.push_back(k);   // 1207d: parity billed 75 against Cicero's permanent 64: starved for ~40 s after each cast (as bound_bow)
             AddFightRows(r);
             r.spawn.on = true;
         }
-        // reads the Courage effect on the other ally: fresh = just (re)cast
-        bool ReadCourage(Ctx& c, double& a_mag, bool& a_fresh) {
-            auto* ally = OtherAlly(c);
+        // The ally the row (subject 2 NearestAlly) really targets: the nearest other party follower to the caster. 1207d read the FIRST other
+        // follower (Jesper) while every cast landed on the nearer one (Adelinda).
+        RE::Actor* NearestAllyOf(Ctx& c) {
+            const auto snap = Followers::ActiveSnapshot();
+            RE::Actor* best = nullptr;
+            float bestD = 0.0f;
+            for (const RE::FormID f : *snap) {
+                if (f == c.id || f == 0x14) continue;
+                auto* a = RE::TESForm::LookupByID<RE::Actor>(f);
+                if (!a || a->IsDead() || a->IsDisabled() || !c.follower) continue;
+                const float d = a->GetPosition().GetSquaredDistance(c.follower->GetPosition());
+                if (!best || d < bestD) { best = a; bestD = d; }
+            }
+            return best;
+        }
+        // reads the Courage effect on the nearest ally. a_fresh = the effect STARTED after the phase was applied (its age is under the time
+        // since the apply, a_sinceApply), so a reading can never be an effect from the previous phase's cast.
+        bool ReadCourage(Ctx& c, float a_sinceApply, double& a_mag, bool& a_fresh) {
+            auto* ally = NearestAllyOf(c);
             auto* sp = RE::TESForm::LookupByID<RE::SpellItem>(VanillaForm(kCourage));
             const auto fx = ally ? EffectMirror::Get(ally) : nullptr;   // INVARIANTS #84: the main-built mirror
             if (!fx || !fx->hasList || !sp || sp->effects.empty() || !sp->effects[0]) return false;
@@ -532,7 +556,7 @@ namespace MFO::SelfTest {
             for (const auto& f : fx->fx) {
                 if (!f.base || f.base != want) continue;
                 a_mag = f.magnitude;
-                a_fresh = f.elapsed < 4.0f;
+                a_fresh = f.elapsed < a_sinceApply;
                 return true;
             }
             return false;
@@ -560,7 +584,7 @@ namespace MFO::SelfTest {
             if (c.elapsed - s.n[5] < 3.0f) return Step::Continue();   // let the carriers settle before the cast that is read
             double mag = 0;
             bool fresh = false;
-            if (ReadCourage(c, mag, fresh) && fresh) {
+            if (ReadCourage(c, static_cast<float>(c.elapsed - s.n[5]), mag, fresh) && fresh) {
                 s.n[ph] = mag;
                 s.n[4] += 1;
                 s.b[0] = false;

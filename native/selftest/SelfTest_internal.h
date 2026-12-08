@@ -187,6 +187,9 @@ namespace MFO::SelfTest {
     void                         RegisterCarrierSinks();   // TestsCarrier.cpp: its TESSpellCastEvent sink (MAIN thread, from RegisterSinks' posted closure)
     // TestsCarrier.cpp: casts of a_spell by a_caster seen on the engine's TESSpellCastEvent since a_sinceMs (steady_clock ms, the NowMs() of the tests). Any thread.
     std::uint32_t                CastsSince(RE::FormID a_caster, RE::FormID a_spell, double a_sinceMs);
+    // TestsCarrier.cpp: the carrier reader (a copy = another SpellItem with the same base effects in order) and CastsSince widened to the base form OR its copy.
+    bool                         IsCopyOfSpell(RE::FormID a_id, RE::FormID a_src);
+    std::uint32_t                CastsSinceOrCopy(RE::FormID a_caster, RE::FormID a_spell, double a_sinceMs);
     void                         ClearCarrierState();  // TestsCarrier.cpp: its session caches and every dev carrier wish (called by ClearTestState)
     const std::vector<ManualItem>& CarrierManualItems();   // TestsCarrier.cpp: carrier.save (appended to ManualItems())
 
