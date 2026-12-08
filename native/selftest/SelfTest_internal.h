@@ -286,10 +286,19 @@ namespace MFO::SelfTest {
     bool ApplyClass(RE::FormID a_follower, const char* a_slug, std::uint8_t a_level, bool a_mastered, std::string& a_why);
     // true = the situation is safe for a spawned hostile; else a short reason. MAIN THREAD.
     const char* SpawnUnsafeReason(RE::Actor* a_follower);
-    // Where SpawnHostile puts the foe: kSpawnAhead units ahead of the follower along his heading. ONE formula for the placement
-    // (Fixtures.cpp) and for the bystander gate's pad (Setup.cpp), so the two cannot drift.
+    // Where SpawnHostile puts the foe: kSpawnAhead units from the follower on the heading (kSpawnHeadings samples around him, his own
+    // first) whose point is FARTHEST from the nearest neutral creature (IsNeutralCreature); ties keep his heading. ONE function for the
+    // placement (Fixtures.cpp) and the bystander gate (Setup.cpp), so the two cannot drift. Optional out: that nearest creature's
+    // distance from the chosen point (+inf-like 1e9 when none) and the chosen heading's offset from his, in degrees. MAIN THREAD.
     inline constexpr float kSpawnAhead = 700.0f;
-    RE::NiPoint3 SpawnPointFor(RE::Actor* a_follower);
+    inline constexpr int   kSpawnHeadings = 8;
+    RE::NiPoint3 SpawnPointFor(RE::Actor* a_follower, float* a_nearestCreature = nullptr, float* a_headingDeg = nullptr);
+    // Shared by the gate and SpawnPointFor (Setup.cpp). MAIN THREAD.
+    bool  IsPartyAligned(RE::Actor* a_follower, RE::Actor* x);
+    bool  IsPersonActor(RE::Actor* x);
+    bool  IsNeutralCreature(RE::Actor* a_follower, RE::Actor* x);
+    float SightHorizon(bool a_exteriorMult);
+    void  NeutralCreaturePositions(RE::Actor* a_follower, std::vector<RE::NiPoint3>& a_out);
     // The run-row registry the FLWR writer consults (SelfTest.h HasRunRows / IsRunRow).
     inline std::unordered_map<RE::FormID, std::vector<std::uint32_t>> g_runRows;   // g_mx
     // Exclusive mode (SelfTest.h ExclusiveActive): "<follower hex>/<source>" keys already logged this episode. g_mx. Cleared per follower

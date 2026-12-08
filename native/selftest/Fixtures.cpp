@@ -23,17 +23,32 @@
 #include "MainThread.h"
 #include "Runtime.h"
 
+#include <algorithm>
 #include <cmath>
 #include <unordered_map>
 
 namespace MFO::SelfTest {
 
-    RE::NiPoint3 SpawnPointFor(RE::Actor* a_follower) {
-        auto pos = a_follower->GetPosition();
-        const float ang = a_follower->GetAngleZ();
-        pos.x += std::sin(ang) * kSpawnAhead;
-        pos.y += std::cos(ang) * kSpawnAhead;
-        return pos;
+    RE::NiPoint3 SpawnPointFor(RE::Actor* a_follower, float* a_nearestCreature, float* a_headingDeg) {
+        std::vector<RE::NiPoint3> creatures;
+        NeutralCreaturePositions(a_follower, creatures);
+        const auto  origin = a_follower->GetPosition();
+        const float base   = a_follower->GetAngleZ();
+        constexpr float kTwoPi = 6.28318530718f;
+        RE::NiPoint3 best = origin;
+        float bestNearest = -1.0f, bestOffset = 0.0f;
+        for (int i = 0; i < kSpawnHeadings; ++i) {   // i = 0 is his own heading: wins every tie (strictly greater to displace it)
+            const float off = kTwoPi * static_cast<float>(i) / static_cast<float>(kSpawnHeadings);
+            auto pos = origin;
+            pos.x += std::sin(base + off) * kSpawnAhead;
+            pos.y += std::cos(base + off) * kSpawnAhead;
+            float nearest = 1.0e9f;   // no creature loaded: every heading ties
+            for (const auto& c : creatures) nearest = std::min(nearest, c.GetDistance(pos));
+            if (nearest > bestNearest + 1.0f) { best = pos; bestNearest = nearest; bestOffset = off; }
+        }
+        if (a_nearestCreature) *a_nearestCreature = bestNearest;
+        if (a_headingDeg) *a_headingDeg = bestOffset * 180.0f / 3.14159265f;
+        return best;
     }
 
     namespace {
@@ -71,7 +86,8 @@ namespace MFO::SelfTest {
                                      static_cast<std::int32_t>(baseId) });   // `before` = the BASE form id: cleanup only deletes an actor that still has it
                 g_spawnRef[a_token] = foe->GetFormID();
             }
-            auto pos = SpawnPointFor(a_follower);
+            float nearestCreature = 0.0f, headingDeg = 0.0f;
+            auto  pos = SpawnPointFor(a_follower, &nearestCreature, &headingDeg);
             foe->SetPosition(pos, true);
             if (a_spec.holdAliveHealth > 0.0f) {   // Q2: keep him alive until the verdict (the party killed the 12-07 foes in ~5 s); deleted at teardown, no take-back
                 if (auto* avo = foe->AsActorValueOwner()) {
@@ -87,8 +103,8 @@ namespace MFO::SelfTest {
                 }
             }
             const bool engaged = StartCombatOn(foe, a_follower);
-            a_note = std::format("spawned {:08X} '{}' (Skyrim.esm base {:06X}) ~700 units from the follower; StartCombat {}",
-                                 foe->GetFormID(), foe->GetName() ? foe->GetName() : "?", a_spec.baseLocal,
+            a_note = std::format("spawned {:08X} '{}' (Skyrim.esm base {:06X}) ~700 units from the follower (heading {:.0f} deg from his, nearest neutral creature {:.0f} from the spawn point); StartCombat {}",
+                                 foe->GetFormID(), foe->GetName() ? foe->GetName() : "?", a_spec.baseLocal, headingDeg, nearestCreature,
                                  engaged ? "issued" : "NOT issued (runtime/seat refused: it fights only if it aggroes on its own)");
             return true;
         }

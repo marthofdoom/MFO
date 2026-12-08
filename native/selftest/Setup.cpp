@@ -302,6 +302,68 @@ namespace MFO::SelfTest {
         return true;
     }
 
+    // MAIN THREAD. The PARTY never blocks (followers are essential by design): the player, the test follower, tracked followers,
+    // teammates and CurrentFollowerFaction members; plus their summons and the mounts they ride. ONE definition for the bystander
+    // gate and for the spawn-direction pick (SpawnPointFor), so the two cannot disagree about who counts.
+    bool IsPartyAligned(RE::Actor* a_follower, RE::Actor* x) {
+        auto* player = RE::PlayerCharacter::GetSingleton();
+        constexpr RE::FormID kCurrentFollowerFaction = 0x0005C84E;   // vanilla Skyrim.esm CurrentFollowerFaction
+        auto* cff = RE::TESForm::LookupByID<RE::TESFaction>(kCurrentFollowerFaction);
+        auto isParty = [&](RE::Actor* y) {
+            return y == player || y == a_follower || Followers::IsTrackedFast(y->GetFormID()) || y->IsPlayerTeammate() ||
+                   (cff && y->IsInFaction(cff));
+        };
+        if (isParty(x)) return true;
+        if (auto cmd = x->GetCommandingActor(); cmd && isParty(cmd.get())) return true;   // summons / reanimated of the player or a party member
+        if (player) {
+            const auto playerMountPtr = player->QLastRiddenMount().get();
+            if (x == playerMountPtr.get()) return true;   // the horse the player last rode
+        }
+        if (x->IsAMount()) {   // any mount a party member sits on
+            RE::NiPointer<RE::Actor> rider;
+            if (x->GetMountedBy(rider) && rider && isParty(rider.get())) return true;
+        }
+        return false;
+    }
+
+    // MAIN THREAD. A PERSON is a bystander out to the full radius (guard, crime-faction member, ActorTypeNPC).
+    bool IsPersonActor(RE::Actor* x) { return x->IsGuard() || x->GetCrimeFaction() != nullptr || x->HasKeywordString("ActorTypeNPC"); }
+
+    // MAIN THREAD. The "neutral creature" definition the gate and SpawnPointFor share: alive, enabled, not party, not hostile to the
+    // player, not a person, not Harbinger's ghost stand-in (wildlife, giants, mammoths ...).
+    bool IsNeutralCreature(RE::Actor* a_follower, RE::Actor* x) {
+        auto* player = RE::PlayerCharacter::GetSingleton();
+        if (!x || !player || x->IsDead() || x->IsDisabled() || APMFBridge::IsSubstrateAnchor(x->GetFormID())) return false;
+        if (IsPartyAligned(a_follower, x) || x->IsHostileToActor(player) || IsPersonActor(x)) return false;
+        return true;
+    }
+
+    // MAIN THREAD. The engine's sight horizon: GMST fSneakMaxDistance (1500) x fSneakExteriorDistanceMult (2) outdoors
+    // (Linux-Native-Tools/stealth-detection.md: "maxDist = 1500 * (exterior?2)": the farthest an NPC can notice anything), both read at
+    // runtime; the documented defaults apply only if a setting does not resolve. A creature beyond it cannot notice the party, so it
+    // cannot join the fight. a_exteriorMult false = the bare fSneakMaxDistance (the close ring around the follower).
+    float SightHorizon(bool a_exteriorMult) {
+        auto gmstOr = [](const char* a_name, float a_def) {
+            auto* gsc = RE::GameSettingCollection::GetSingleton();
+            auto* st  = gsc ? gsc->GetSetting(a_name) : nullptr;
+            return st ? st->GetFloat() : a_def;
+        };
+        auto* player = RE::PlayerCharacter::GetSingleton();
+        const auto* parent = player ? player->GetParentCell() : nullptr;
+        return gmstOr("fSneakMaxDistance", 1500.0f) *
+               (a_exteriorMult && parent && parent->IsExteriorCell() ? gmstOr("fSneakExteriorDistanceMult", 2.0f) : 1.0f);
+    }
+
+    // MAIN THREAD. Positions of every neutral creature (IsNeutralCreature) in the loaded high-process set.
+    void NeutralCreaturePositions(RE::Actor* a_follower, std::vector<RE::NiPoint3>& a_out) {
+        if (auto* pl = RE::ProcessLists::GetSingleton()) {
+            pl->ForEachHighActor([&](RE::Actor* a) {
+                if (a && IsNeutralCreature(a_follower, a)) a_out.push_back(a->GetPosition());
+                return RE::BSContainer::ForEachResult::kContinue;
+            });
+        }
+    }
+
     // MAIN THREAD. The refusal reasons are the brief's: never in a town / inhabited cell, never near essential or non-hostile NPCs.
     const char* SpawnUnsafeReason(RE::Actor* a_follower) {
         auto* player = RE::PlayerCharacter::GetSingleton();
@@ -314,32 +376,17 @@ namespace MFO::SelfTest {
         static std::string s_why;
         bool blocked = false;
         constexpr float kNear2 = 3500.0f * 3500.0f;
-        // A neutral creature (wildlife, giant, mammoth) blocks only inside the pad, measured from the follower AND from the spawn point
-        // (SpawnPointFor, the same formula SpawnHostile places the foe with). Pad = kSpawnAhead + the engine's own sight horizon,
-        // GMST fSneakMaxDistance (1500) x fSneakExteriorDistanceMult (2) outdoors (Linux-Native-Tools/stealth-detection.md: "maxDist =
-        // 1500 * (exterior?2)": the farthest an NPC can notice anything), both read at runtime; the documented defaults apply only if a
-        // setting does not resolve. A creature beyond it cannot notice the party, so it cannot join the fight.
-        auto gmstOr = [](const char* a_name, float a_def) {
-            auto* gsc = RE::GameSettingCollection::GetSingleton();
-            auto* st  = gsc ? gsc->GetSetting(a_name) : nullptr;
-            return st ? st->GetFloat() : a_def;
-        };
-        const auto* parent = player->GetParentCell();
-        const float sight  = gmstOr("fSneakMaxDistance", 1500.0f) *
-                             (parent && parent->IsExteriorCell() ? gmstOr("fSneakExteriorDistanceMult", 2.0f) : 1.0f);
-        const float kCreaturePad  = kSpawnAhead + sight;
-        const float kCreaturePad2 = kCreaturePad * kCreaturePad;
-        const RE::NiPoint3 spawnPt = SpawnPointFor(a_follower);
-        constexpr RE::FormID kCurrentFollowerFaction = 0x0005C84E;   // vanilla Skyrim.esm CurrentFollowerFaction
-        auto* cff = RE::TESForm::LookupByID<RE::TESFaction>(kCurrentFollowerFaction);
-        const auto playerMountPtr = player->QLastRiddenMount().get();
-        RE::Actor* playerMount = playerMountPtr.get();   // the horse the player last rode
-        // The PARTY never blocks (followers are essential by design): the player, the test follower, tracked followers,
-        // teammates and CurrentFollowerFaction members.
-        auto isParty = [&](RE::Actor* x) {
-            return x == player || x == a_follower || Followers::IsTrackedFast(x->GetFormID()) || x->IsPlayerTeammate() ||
-                   (cff && x->IsInFaction(cff));
-        };
+        // A neutral creature (wildlife, giant, mammoth) blocks only inside the engine's sight horizon of the CHOSEN spawn point
+        // (SpawnPointFor picks the heading farthest from the nearest one, the same call SpawnHostile places the foe with), or inside the
+        // bare fSneakMaxDistance (no exterior multiplier) of the follower: beyond that it cannot notice the party, so it cannot join the fight.
+        const float kSightSpawn  = SightHorizon(true);
+        const float kSightClose  = SightHorizon(false);
+        const float kSightSpawn2 = kSightSpawn * kSightSpawn;
+        const float kSightClose2 = kSightClose * kSightClose;
+        float nearestCreature = 0.0f, headingDeg = 0.0f;
+        const RE::NiPoint3 spawnPt = SpawnPointFor(a_follower, &nearestCreature, &headingDeg);
+        // The PARTY never blocks: see IsPartyAligned.
+        auto isParty = [&](RE::Actor* x) { return IsPartyAligned(a_follower, x); };
         auto nameOf = [](RE::Actor* x) { const char* n = x->GetName(); return std::string(n && *n ? n : "(unnamed)"); };
         // Diagnosis detail for the refusal line (a blocker the player cannot see is the field suspect): base, 3D, teammate, tracked, distance, cell.
         auto detail = [&](RE::Actor* x) {
@@ -352,14 +399,6 @@ namespace MFO::SelfTest {
         if (auto* pl = RE::ProcessLists::GetSingleton()) {
             pl->ForEachHighActor([&](RE::Actor* a) {
                 if (!a || a->IsDead() || a->IsDisabled() || isParty(a) || APMFBridge::IsSubstrateAnchor(a->GetFormID())) return RE::BSContainer::ForEachResult::kContinue;
-                // summons / reanimated of the player or a party member
-                if (auto cmd = a->GetCommandingActor(); cmd && isParty(cmd.get())) return RE::BSContainer::ForEachResult::kContinue;
-                // the player's last-ridden mount, or any mount a party member sits on
-                if (a == playerMount) return RE::BSContainer::ForEachResult::kContinue;
-                if (a->IsAMount()) {
-                    RE::NiPointer<RE::Actor> rider;
-                    if (a->GetMountedBy(rider) && rider && isParty(rider.get())) return RE::BSContainer::ForEachResult::kContinue;
-                }
                 if (a->GetPosition().GetSquaredDistance(a_follower->GetPosition()) > kNear2) return RE::BSContainer::ForEachResult::kContinue;
                 // DEV-only (marth 2026-12-01 "For our testing? I dont care"): an UNNAMED, non-hostile actor that is inert (running an
                 // IgnoreCombat package, or aggression 0) is a stray third-party carrier (an '(unnamed)' ESL-space form that trails the player
@@ -391,18 +430,19 @@ namespace MFO::SelfTest {
                 }
                 if (!a->IsHostileToActor(player)) {
                     // 12-07d Deck: a wandering giantess 2.9-3.4k units away refused every spawn for 13 minutes. Only a PERSON counts as a
-                    // bystander out to the full radius (guard, crime-faction member, ActorTypeNPC); wildlife / giants / mammoths block
-                    // only inside the creature pad around the follower (measured from the follower AND from the spawn point, pad sized from the engine's sight horizon, see kCreaturePad).
-                    const bool person = a->IsGuard() || a->GetCrimeFaction() != nullptr || a->HasKeywordString("ActorTypeNPC");
-                    const bool inPad  = a->GetPosition().GetSquaredDistance(a_follower->GetPosition()) <= kCreaturePad2 ||
-                                        a->GetPosition().GetSquaredDistance(spawnPt) <= kCreaturePad2;
+                    // bystander out to the full radius; a neutral creature blocks only inside the sight horizon of the chosen spawn point
+                    // or the bare fSneakMaxDistance of the follower (SpawnPointFor already turned the fight away from the nearest one).
+                    const bool person = IsPersonActor(a);
+                    const bool inPad  = a->GetPosition().GetSquaredDistance(a_follower->GetPosition()) <= kSightClose2 ||
+                                        a->GetPosition().GetSquaredDistance(spawnPt) <= kSightSpawn2;
                     if (person) {
                         s_why = std::format("rule 'bystander NPC' (guard / crime faction / ActorTypeNPC) within 3500 units (inhabited area): '{}' {:08X} ({})", nameOf(a), a->GetFormID(), detail(a));
                         blocked = true;
                         return RE::BSContainer::ForEachResult::kStop;
                     }
                     if (inPad) {
-                        s_why = std::format("rule 'neutral creature pad' ({:.0f} units): '{}' {:08X} ({})", kCreaturePad, nameOf(a), a->GetFormID(), detail(a));
+                        s_why = std::format("rule 'neutral creature sight horizon' ({:.0f} units of the spawn point, {:.0f} of the follower): '{}' {:08X} ({}); spawn heading {:.0f} deg from his, nearest creature to the spawn point {:.0f}",
+                                    kSightSpawn, kSightClose, nameOf(a), a->GetFormID(), detail(a), headingDeg, nearestCreature);
                         blocked = true;
                         return RE::BSContainer::ForEachResult::kStop;
                     }
