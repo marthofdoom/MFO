@@ -2114,5 +2114,214 @@ class TextOnWorkers(unittest.TestCase):   # sim-plan-1130 S1a item 6: a text run
         self.assertEqual(T.worker_stdout("A ENV SKIPPED 2 anomalous place(s): p\n"), "A ENV SKIPPED 2 anomalous place(s): p\n")
 
 
+def fnv_held(i):   # the simulator's own split (Env.h EnvHeldOut), for building an index with a known number of held-out places
+    h = 2166136261
+    for ch in i.encode():
+        h = ((h ^ ch) * 16777619) & 0xFFFFFFFF
+    return (h >> 5) % 4 == 0
+
+
+class TrainWorld(unittest.TestCase):   # train-world plan S1 (card 1dfcuabd3kc): --train-world <list> makes a specialized round
+    def setUp(self):
+        self.saved = (T.A, T.CFG, T.CACHE_DIR, os.environ.get("MFO_ENV_CACHE"), dict(T.WORTH_FINAL), T.play_metrics, T.measure_worth, T.jmany, T.text_run,
+                      T.final_curves, T.final_sets, dict(T.SUMMARY["stages"]))
+        d = self.d = tempfile.mkdtemp()
+        T.CACHE_DIR = d + "/"
+        os.environ["MFO_ENV_CACHE"] = d
+        open(os.path.join(d, "LoreRim.sim.json"), "w").write('{"spells":[{"archetype":3,"placedSchema":2}]}')
+        open(os.path.join(d, "LoreRim.combatmods.json"), "w").write("{}")
+        open(os.path.join(d, "potworth-LoreRim.txt"), "w").write("table")
+        ids = ["place%d" % i for i in range(40)]
+        held, train = [i for i in ids if fnv_held(i)], [i for i in ids if not fnv_held(i)]
+        self.index({"LoreRim": train[:9] + held[:6], "Tuxborn": train[:11] + held[:4], "OnlyTrain": train[:5], "OnlyHeld": held[:3]})
+        T.A = types.SimpleNamespace(bin=os.path.join(d, "sim"), out=d, builtin_worth=None, loot_places="", world="v4", train_world="LoreRim", worlds=["LoreRim"],
+                                    stages=T.SPEC_STAGES, loot_world="episodes", followup=False, jobs=1, decisions="auto")
+        open(T.A.bin, "w").write("#!/bin/sh\necho out\n")
+        os.chmod(T.A.bin, 0o755)
+        T.CFG = dict(T.SMOKE)
+        T.WORTH_FINAL.clear()
+
+    def tearDown(self):
+        (T.A, T.CFG, T.CACHE_DIR, env, wf, T.play_metrics, T.measure_worth, T.jmany, T.text_run, T.final_curves, T.final_sets, st) = self.saved
+        os.environ.pop("MFO_ENV_CACHE")
+        if env is not None:
+            os.environ["MFO_ENV_CACHE"] = env
+        T.WORTH_FINAL.clear(); T.WORTH_FINAL.update(wf)
+        T.SUMMARY["stages"].clear(); T.SUMMARY["stages"].update(st)
+        T._ENV_IDENT.clear()
+
+    def index(self, sets):
+        json.dump({"formatVersion": 1, "sets": {k: {"envs": [{"id": i, "file": "%s/%s.mfoenv" % (k, i), "class": "x"} for i in v], "heldout": []} for k, v in sets.items()}},
+                  open(os.path.join(self.d, "index.json"), "w"))
+
+    def test_the_default_is_builtin_and_the_world_flags_are_unchanged(self):
+        self.assertEqual(T.TW(), "LoreRim")
+        T.A = types.SimpleNamespace()
+        self.assertEqual(T.TW(), "builtin")                      # an A without the argument (an older caller, every older test) is generalized
+        self.assertEqual(T.world_flags("v4", ""), ["--world", "v4"] + T.V4_TRAIN)
+        self.assertEqual(T.world_flags("v4", "", "all"), T.world_flags("v4", ""))
+        self.assertEqual(T.world_flags("v4", "--books lab", "LoreRim"), ["--world", "v4", "--env-set", "LoreRim", "--env-hold", "train", "--books", "field", "--books", "lab"])
+        self.assertEqual(T.world_flags("v3", "", "LoreRim"), ["--world", "v3"])   # the plane has no places
+        self.assertEqual(T.SPEC_STAGES.split(","), [x for x in T.DEFAULT_STAGES.split(",") if x not in ("logistics", "loot")])
+        self.assertEqual(set(T.FOLLOWUP_STAGES.split(",")) - set(T.SPEC_STAGES.split(",")), {"loot"})   # the follow-up round's default is covered too
+
+    def test_worth_path_builtin_list_and_the_recalib_override(self):
+        T.A.builtin_worth = None
+        self.assertIsNone(T.worth_path("builtin"))
+        T.A.builtin_worth = "/x/potworth-builtin.txt"
+        self.assertEqual(T.worth_path("builtin"), "/x/potworth-builtin.txt")
+        self.assertEqual(T.worth_path("LoreRim"), os.path.join(self.d, "potworth-LoreRim.txt"))
+        T.WORTH_FINAL["LoreRim"] = os.path.join(self.d, "potworth-LoreRim-final.txt")
+        self.assertEqual(T.worth_path("LoreRim"), os.path.join(self.d, "potworth-LoreRim-final.txt"))
+        self.assertEqual(T.worth_path("Tuxborn"), os.path.join(self.d, "potworth-Tuxborn.txt"))
+
+    def test_sim_cmd_of_the_train_world_carries_the_list_and_its_table(self):
+        cmd = T.sim_cmd(T.TW(), "knight", "g3", [], None, None)
+        self.assertEqual(cmd[cmd.index("--list") + 1], os.path.join(self.d, "LoreRim.sim.json"))
+        self.assertEqual(cmd[cmd.index("--potion-worth") + 1], os.path.join(self.d, "potworth-LoreRim.txt"))
+        k0 = T.key_of(T.TW(), "knight", "g3", [], None, None)
+        fin = os.path.join(self.d, "potworth-LoreRim-final.txt")
+        open(fin, "w").write("another table")
+        T.WORTH_FINAL["LoreRim"] = fin
+        cmd = T.sim_cmd(T.TW(), "knight", "g3", [], None, None)
+        self.assertEqual(cmd[cmd.index("--potion-worth") + 1], fin)
+        self.assertNotEqual(T.key_of(T.TW(), "knight", "g3", [], None, None), k0)   # ident hashes the table: the confirm runs have their own keys
+        self.assertNotIn("--list", T.sim_cmd("builtin", "epi:knight", "g3", [], None, None))   # the loot world stays built-in until S4
+
+    def test_liveness_is_keyed_in_the_train_worlds_scope(self):   # plan trap 3.1: a list screen keyed in the built-in scope could be served a built-in one
+        self.assertEqual(T.liveness_scope("knight"), "knight@LoreRim/g3")
+        c_list = T.liveness_ctx("knight", [], range(1, 3))
+        T.A.train_world = "builtin"
+        self.assertEqual(T.liveness_scope("knight"), "knight@builtin/g3")
+        self.assertNotEqual(T.liveness_ctx("knight", [], range(1, 3)), c_list)
+
+    def refused(self, why, **kw):
+        a = types.SimpleNamespace(**dict(vars(T.A), **kw))
+        with self.assertRaises(SystemExit) as e:
+            T.check_train_world(a)
+        self.assertIn(why, str(e.exception))
+
+    def test_the_start_refusals(self):
+        T.check_train_world(T.A)                                                       # LoreRim alone, the specialized stages, v4 with 9 + 6 places: runs
+        T.check_train_world(types.SimpleNamespace(**dict(vars(T.A), train_world="Tuxborn", worlds=["Tuxborn"])))   # 4 held-out places are enough
+        self.refused("is not in --worlds", worlds=["Tuxborn"])
+        self.refused("slice S3", worlds=["builtin", "LoreRim"])
+        self.refused("slice S3", worlds=["LoreRim", "Tuxborn"])
+        for st in ("logistics", "loot"):
+            self.refused("slice S4", stages="prep,classes,%s,summary" % st)
+        self.refused("--loot-world stops", loot_world="stops")
+        self.refused("0 hash-held-out", train_world="OnlyTrain", worlds=["OnlyTrain"])
+        self.refused("0 train place", train_world="OnlyHeld", worlds=["OnlyHeld"])
+        self.refused("not in the library", train_world="NoSet", worlds=["NoSet"])
+        T.check_train_world(types.SimpleNamespace(**dict(vars(T.A), train_world="NoSet", worlds=["NoSet"], world="v3")))   # the plane reads no places
+        T.check_train_world(types.SimpleNamespace(**dict(vars(T.A), train_world="builtin", worlds=["builtin", "LoreRim"], stages=T.DEFAULT_STAGES, loot_world="stops")))   # generalized: nothing
+        keep = dict(T.SPEC_RULE)
+        try:
+            T.SPEC_RULE["accept"] = "fence"
+            self.refused("slice S3")
+        finally:
+            T.SPEC_RULE.clear(); T.SPEC_RULE.update(keep)
+
+    def test_a_resume_across_a_train_world_change_is_refused(self):
+        p = os.path.join(self.d, "summary.json")
+        json.dump({"config": {"worlds": ["builtin", "LoreRim"]}}, open(p, "w"))       # an older summary: no train_world = built-in
+        self.refused("trained on builtin")
+        T.check_train_world(types.SimpleNamespace(**dict(vars(T.A), train_world="builtin", worlds=["builtin", "LoreRim"])))   # same world: resumes
+        json.dump({"config": {"train_world": "LoreRim"}}, open(p, "w"))
+        T.check_train_world(T.A)
+        self.refused("trained on LoreRim", train_world="builtin", worlds=["builtin", "LoreRim"])   # nor the other way
+        self.refused("trained on LoreRim", train_world="Tuxborn", worlds=["Tuxborn"])
+        open(p, "w").write('{"config": {"train_wo')                                    # cut off by a kill: nothing to carry, no refusal
+        T.check_train_world(T.A)
+
+    def bands(self, v):   # a play_metrics read in which every band of the knight's card has value v
+        return {T.SCHEMA_RAW.get(m, m): (v, 0.0) for m, lo, hi, ln in T.load_cards()["knight"]["bands"]}
+
+    def test_the_card_gates_on_the_list_and_reports_the_builtin_world(self):   # marth D1 = D
+        seen = []
+        def pm(cls, curves, sets=None, world="builtin"):
+            seen.append(world)
+            return self.bands(1.0) if world == "LoreRim" else self.bands(-1e9 if curves == ["b"] else 1.0)   # the built-in world: far out of every band
+        T.play_metrics = pm
+        g = T.card_potion_gate("knight", ["a"], ["b"])
+        self.assertEqual(sorted(set(seen)), ["LoreRim", "builtin"])
+        self.assertTrue(g["ok"])                                                       # the gate is the list's ...
+        self.assertEqual(g["world"], "LoreRim")
+        self.assertFalse(g["builtin_report"]["holds"])                                 # ... the built-in reading fails and is only reported
+        def boom(cls, curves, sets=None, world="builtin"):
+            if world == "builtin":
+                raise RuntimeError("no built-in table")
+            return self.bands(1.0)
+        T.play_metrics = boom
+        g = T.card_potion_gate("knight", ["a"], ["b"])
+        self.assertTrue(g["ok"] and "no built-in table" in g["builtin_report"]["error"])   # never a refusal
+
+    def test_a_list_card_read_with_no_sample_fails_closed(self):
+        T.play_metrics = lambda cls, curves, sets=None, world="builtin": {}
+        with self.assertRaises(RuntimeError) as e:
+            T.card_potion_gate("knight", ["a"], ["b"])
+        self.assertIn("never a pass", str(e.exception))
+        T.A.train_world = "builtin"
+        T.play_metrics = lambda cls, curves, sets=None: {}
+        self.assertIn("card", T.card_potion_gate("knight", ["a"], ["b"]))           # generalized: as before (no sample = no verdict, no error)
+
+    def test_prep_prices_the_train_world_with_the_built_in_seed_count(self):
+        got = []
+        T.measure_worth = lambda tab, world, seeds, curves=(): got.append((os.path.basename(tab), world, seeds))
+        T.text_run = lambda *a, **k: "T2 mercenary x light\nT2 warrior x heavy\nT2 archer x light\nT2 thief x light\n"
+        T.A.worlds = ["LoreRim", "Tuxborn"]   # (a two-list specialized round is refused at start; here only the seed count per world is read)
+        open(os.path.join(self.d, "Tuxborn.sim.json"), "w").write('{"placedSchema":2}')
+        open(os.path.join(self.d, "Tuxborn.combatmods.json"), "w").write("{}")
+        open(os.path.join(self.d, "potworth-Tuxborn.txt"), "w").write("t")
+        T.A.builtin_worth = "/x/pw.txt"   # PotionWorth.h need not be calibrated for this read
+        T.stage_prep()
+        self.assertEqual(got, [("potworth-LoreRim.txt", "LoreRim", T.CFG["calib_seeds"]), ("potworth-Tuxborn.txt", "Tuxborn", T.CFG["list_calib_seeds"])])
+
+    def test_recalib_swaps_the_list_table_in_and_always_out(self):
+        T.final_curves = lambda with_withheld=False: ["knight:x.y.w=2"]
+        T.final_sets = lambda: None
+        measured, during = [], []
+        T.measure_worth = lambda tab, world, seeds, curves=(): measured.append((os.path.basename(tab), world, seeds, list(curves)))
+        def jm(reqs):
+            during.append((T.worth_path("LoreRim"), [r[0] for r in reqs]))
+            return [[(1.0, 0, 0)] * T.CFG["confirm"], [(1.0, 0, 0)] * T.CFG["confirm"]]
+        T.jmany = jm
+        T.stage_recalib()
+        fin = os.path.join(self.d, "potworth-LoreRim-final.txt")
+        self.assertEqual(measured, [("potworth-LoreRim-final.txt", "LoreRim", T.CFG["calib_seeds"], ["knight:x.y.w=2"])])
+        self.assertEqual(during, [(fin, ["LoreRim", "LoreRim"])])                     # the confirm runs play the list with the new table
+        self.assertEqual(T.SUMMARY["stages"]["recalib"]["table"], fin)
+        self.assertEqual(T.WORTH_FINAL, {})                                            # ... and it is out again
+        T.jmany = lambda reqs: (_ for _ in ()).throw(RuntimeError("the simulator failed"))
+        with self.assertRaises(RuntimeError):
+            T.stage_recalib()
+        self.assertEqual(T.WORTH_FINAL, {})                                            # even when a confirm run fails (plan trap: the restore is in a finally)
+
+    def test_the_remaining_builtin_literals_are_pinned(self):
+        """Every "builtin" literal of tune_driver.py, per top-level function (train-world plan 3.2). A train site added later with a literal
+        "builtin" (instead of TW()) fails here: move it to TW(), or add it below with the reason it is not a train site."""
+        import ast
+        import collections
+        tree = ast.parse(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "tune_driver.py")).read())
+        got = collections.Counter()
+        for top in tree.body:
+            for n in ast.walk(top):
+                if isinstance(n, ast.Constant) and n.value == "builtin":
+                    got[top.name if isinstance(top, (ast.FunctionDef, ast.ClassDef)) else "<module>"] += 1
+        self.assertEqual(dict(got), {
+            "<module>": 1,            # SPEC_RULE card_report: the built-in reading of D1 = D
+            "TW": 1, "card_world": 1, "card_potion_gate": 1, "check_train_world": 3, "render_md": 1, "main": 5,   # the default / "is it generalized?" tests
+            "worth_path": 1, "ident": 1, "check_world": 1, "world_args": 1, "run_worker": 1, "measure_worth": 1,   # what the built-in world IS (3.2)
+            "witness_cmds": 1,        # a bare scope is a store row from before scopes: a built-in run (3.2)
+            "play_metrics": 2,        # its default world and the old text key (the card world is passed in)
+            "search_class": 1,        # the informational metrics1 read keeps its old key on the built-in card world
+            "stage_prep": 5,          # the built-in table branch, and the built-in table the card report needs under --followup
+            "stage_gap": 3,           # all_followers_gap: a built-in report, skipped when builtin is not a world (3.2)
+            "stage_spells": 2,        # the lists, else builtin
+            "stage_logistics": 2, "loot_judge": 5, "stage_loot": 2, "loot_report": 1, "loot_values": 1, "shared_search": 1,   # the loot world, built-in until S4 (3.2)
+            "stage_recalib": 3,       # the built-in branch, untouched (3.3)
+            "same_behaviour": 1,      # reads old summaries (3.2)
+        })
+
 if __name__ == "__main__":
     unittest.main()
