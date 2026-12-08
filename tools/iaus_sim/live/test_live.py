@@ -541,19 +541,26 @@ class Runner(unittest.TestCase):
     @unittest.skipUnless(os.environ.get("SIM_BIN"), "set SIM_BIN=<built simulator> for the stop / resume proof")
     def test_stop_and_resume_equals_an_uninterrupted_round(self):
         args = ["--", "--smoke", "--worlds", "builtin", "--stages", "prep,classes,joint,recalib,summary", "--classes", "thief", "--jobs", str(min(8, os.cpu_count() or 2)), "--no-emit-runs"]
-        run = lambda out: [sys.executable, os.path.join(HERE, "run_round.py"), "--out", out, "--bin", os.environ["SIM_BIN"], "--smoke-ok"] + args
+        run = lambda out: [sys.executable, os.path.join(HERE, "run_round.py"), "--out", out, "--bin", os.environ["SIM_BIN"], "--smoke-ok"] + args + ["--store", out + ".sqlite"]   # a store of its own: b may not be served from a's
         a, b = tempfile.mkdtemp(dir=BASE.name), tempfile.mkdtemp(dir=BASE.name)
         self.assertEqual(subprocess.run(run(a), capture_output=True).returncode, 0)
         p = subprocess.Popen(run(b), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         deadline = time.time() + 120
-        lines = lambda: sum(1 for _ in open(os.path.join(b, "cache.jsonl"))) if os.path.exists(os.path.join(b, "cache.jsonl")) else 0
+        sys.path.insert(0, os.path.dirname(HERE))
+        import store as S
+
+        def lines():
+            try:
+                return S.Store(b + ".sqlite").counts()["rows"] if os.path.exists(b + ".sqlite") else 0
+            except Exception:   # the driver holds a write: read again next time
+                return 0
         while time.time() < deadline and lines() < 300:
             time.sleep(0.5)                                                  # stop it INSIDE the classes stage, with results on disk
         p.send_signal(signal.SIGTERM)
         self.assertEqual(p.wait(timeout=60), 128 + signal.SIGTERM)
         self.assertEqual(json.load(open(os.path.join(b, "round-status.json")))["state"], "stopped")
         self.assertFalse(P.unit_active(P.unit_of(b)))                       # no simulator of the round is left running
-        n_stop = sum(1 for _ in open(os.path.join(b, "cache.jsonl")))
+        n_stop = lines()
         self.assertEqual(subprocess.run(run(b), capture_output=True).returncode, 0)   # THE SAME COMMAND
         self.assertEqual(P.get(b)["level"], "idle")
 
@@ -561,6 +568,7 @@ class Runner(unittest.TestCase):
             s = json.load(open(os.path.join(d, "summary.json")))
             s.pop("cache_stats", None)                                       # this invocation's cache hits and wall time
             s["config"].pop("bin", None)                                     # the wrapper's path is inside --out
+            s["config"].pop("store", None)                                   # each run has a store of its own here
             return s
         self.assertEqual(norm(a), norm(b))
         self.assertGreater(n_stop, 100)

@@ -58,9 +58,13 @@ def look(out, stall_min):
             cls[m.group(1)]["accepted"] += "  ACCEPTED" in ln
     if cls:
         lines.append("classes: " + "  ".join("%s %d/%d live, %d accepted" % (c, v["judged"], v["live"], v["accepted"]) for c, v in cls.items()))
-    cp = os.path.join(out, "cache.jsonl")
+    try:   # the result store (tune_driver --store, recorded in summary.json config.store); an older round's cache.jsonl
+        sp = json.load(open(os.path.join(out, "summary.json"))).get("config", {}).get("store")
+    except (OSError, ValueError):
+        sp = None
+    cp = sp if sp and os.path.exists(sp) else os.path.join(out, "cache.jsonl")
     if os.path.exists(cp):
-        lines.append("cache: %.1f MB of finished results" % (os.path.getsize(cp) / 1e6))
+        lines.append("%s: %.1f MB of finished results" % ("store " + cp if cp == sp else "cache", os.path.getsize(cp) / 1e6))
     if age is not None:
         lines.append("progress.log last moved %.0f min ago%s" % (age / 60.0, "   STALLED? (no line for over %d min while the unit runs)" % stall_min if pr["active"] and not pr["paused"] and age > stall_min * 60 else ""))
     lines += ["  | " + ln[:200] for ln in log[-4:]]

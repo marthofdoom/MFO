@@ -839,9 +839,8 @@ namespace MFO::Actuation {
         // because a DIFFERENT ally was hurt. Any spell carrying a heal effect is now
         // gated by each target's own HP.
         bool IsHealEffect(RE::EffectSetting* a_mgef) {
-            if (!a_mgef) return false;
-            if (a_mgef->data.primaryAV != RE::ActorValue::kHealth) return false;
-            return !a_mgef->IsDetrimental() && !a_mgef->IsHostile();
+            // The one shared reader (CasterConsent.h): beneficial Health restore, NOT a Fortify (kRecover).
+            return CasterConsent::EffectRestoresHealth(a_mgef);
         }
 
     }

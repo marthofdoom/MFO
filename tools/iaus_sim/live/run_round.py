@@ -6,7 +6,8 @@ usage: run_round.py --out <round dir> [--priority idle|low|normal|high] [--bin <
 
   example   run_round.py --out /mnt/.../tune-rounds/r3 -- --cells 15 --worlds builtin,LoreRim,Tuxborn,Vanilla
   STOP      SIGTERM or Ctrl-C to this process (or `systemctl --user stop $(cat <out>/unit)`, after `priority.py <out> --resume` if the round is paused): the whole round stops, the simulators too.
-  RESUME    run THE SAME COMMAND again. Every simulator result the stopped round finished is in <out>/cache.jsonl and is not run again;
+  RESUME    run THE SAME COMMAND again. Every simulator result the stopped round finished is in the machine's result store (tune_driver
+            --store, default <parent of --out>/store/results.sqlite; one transaction per finished job) and is not run again;
             the result is the one an uninterrupted round gives (test_live.py proves it on a small round).
 
 WHAT IT DOES, IN ORDER
@@ -16,10 +17,13 @@ WHAT IT DOES, IN ORDER
      force is refused (a round is one question): use a new --out, or --new-args to say the change is meant. The accepted arguments are then
      the ones in force ("driver_args_now": the same command resumes without the flag), the original stays in "driver_args", and every
      accepted change is a "history" row.
-     A resume with ANOTHER SIMULATOR BINARY is refused too (--new-bin to mean it): the driver's cache is keyed by the binary's hash, so
-     nothing of the stopped round would be reused, and the driver then carries nothing over from the old summary (tune_driver.carry_over).
+     A resume with ANOTHER SIMULATOR BINARY is refused too (--new-bin to mean it): the store's keys carry the binary's hash, so a result
+     of the stopped round is served to the new binary only through VERIFIED REUSE (a cell whose behaviour id is equal on both binaries,
+     its results re-run and compared on a sample; iaus-sim-v4.md 26), and the old summary is carried over only when every cell's
+     behaviour id is equal (tune_driver.carry_over).
   2. The simulator: --bin, or <out>/bin/sim, built ONCE by tools/iaus_sim/run.sh (delete <out>/bin to rebuild on purpose).
-  3. A cache.jsonl that a kill cut off mid-line gets its newline, so the next result does not join the broken line.
+  3. A cache.jsonl (a round of the driver before the result store) that a kill cut off mid-line gets its newline, so the import of it
+     into the store reads every whole line.
   4. The driver and every simulator it starts run inside ONE systemd user scope, `mfo-tune-<out name>-<6 hex of its path>`, whose name is
      written to <out>/unit. Its priority is a LEVEL of priority.py (the one table): chosen by --priority, else the level remembered in
      <out>/priority, else idle. It can be changed while the round runs: `priority.py <out> <level>` (the tune app's drop-down calls the

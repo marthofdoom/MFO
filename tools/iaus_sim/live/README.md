@@ -21,13 +21,13 @@ tools/iaus_sim/live/run_round.py --out /mnt/.../tune-rounds/r3 -- --cells 15 --w
 
 Everything after `--` goes to `tune_driver.py` unchanged. `--bin` and `--out` are the runner's own.
 
-- The simulator is built once into `<out>/bin/sim` (or pass `--bin`). The driver's cache is keyed by the binary's hash, so a round keeps one binary.
+- The simulator is built once into `<out>/bin/sim` (or pass `--bin`). The result store's keys carry the binary's hash, so a round keeps one binary.
 - Stop: SIGTERM or Ctrl-C to `run_round.py`, or `systemctl --user stop $(cat <out>/unit)`. Every simulator of the round stops with it.
-- Resume: run the same command again. Finished simulator results are in `<out>/cache.jsonl` and are not run again.
+- Resume: run the same command again. Finished simulator results are in the machine's result store (`tune_driver.py --store`, default `<parent of --out>/store/results.sqlite`) and are not run again. A round made before the store keeps its `<out>/cache.jsonl`: the driver imports it into the store once, with its keys as they were.
   The result is the one an uninterrupted round gives. `test_live.py` proves that on a small round (below).
 - One runner per round: `<out>/round.lock` is held for the runner's whole life. A second `run_round.py` on the same `--out` exits with code 3 and changes nothing, with or without systemd.
 - A resume with different driver arguments is refused. A round answers one question. Use a new `--out`, or `--new-args` when the change is meant. `<out>/round.json` keeps the ORIGINAL arguments and lists later ones under `history`.
-- A resume with another simulator binary is refused (`--new-bin` to mean it). The cache is keyed by the binary's hash, so nothing would be reused, and the driver carries nothing over from a summary another binary made.
+- A resume with another simulator binary is refused (`--new-bin` to mean it). A result of the old binary reaches the new one only through verified reuse (a cell whose behaviour id is equal on both, re-checked on a sample, `iaus-sim-v4.md` 26), and the driver carries an old summary over only when every cell's behaviour id is equal.
 - A round stopped from outside (`systemctl --user stop <unit>`, a kill of the driver) is recorded as `stopped`, like a signal to the runner.
 - `<out>/round-status.json` holds the state: `running`, `stopped`, `failed`, `done`, `refused`.
 

@@ -12,8 +12,9 @@ DECISIONS (marth 11-13, Docs/research/2026-11/tuner-auto-decisions.md): with `--
           with the rule and the numbers, or is a report-only note that never blocks. `--decisions ask` is the old behaviour (open
           decisions, no card / potion gate). `--replay summary.json` replays an old round's open decisions through the new rules offline.
 
-RESUME    every simulator result is appended to <out>/cache.jsonl the moment it exists and every stage is a pure function of the
-          cache, so running the SAME command again continues where it died (finished work replays in seconds). <out>/progress.log
+RESUME    every simulator result is written to the RESULT STORE (store.py: one SQLite file per machine, --store, shared by every round) the
+          moment it exists and every stage is a pure function of the store, so running the SAME command again continues where it died
+          (finished work replays in seconds). A round directory of an older driver (<out>/cache.jsonl) is imported into the store once. <out>/progress.log
           has one line per finished step; <out>/summary.json and <out>/summary.md are rewritten after every stage.
 WORLDS    built-in (no list data) and the lists of ~/.cache/mfo-list-balance (test input only). Every world prices a potion with ITS
           OWN potion-worth table (potion_worth.py; the built-in one is tools/iaus_sim/PotionWorth.h).
@@ -97,6 +98,9 @@ import sys
 import threading
 import time
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import store as storemod  # noqa: E402  (tools/iaus_sim/store.py: the result store, S1a item 2)
+
 INF = float("inf")
 # G2 (review of 7e883a9a): gap runs before the stages that describe the final table, because its (a) search can move the table
 DEFAULT_STAGES = "prep,rejudge,classes,edge,follow,spells,worth,joint,gap,globals,consts,floor,rating,recalib,logistics,loot,summary"
@@ -147,10 +151,75 @@ SMOKE = dict(probe_seeds=2, train=4, hold=4, confirm=4, max_knobs=4, passes=1, m
 A = None            # parsed arguments
 CFG = None          # FULL or SMOKE
 POOL = None
-EMIT = cf.ThreadPoolExecutor(max_workers=1)   # the dashboard files
-CACHE = {}          # (key, seed) -> (J, switches, minutes)
+EMIT = None        # the dashboard renders (Emitter, made in main; S1a item 1)
+STORE = storemod.Store(":memory:")   # THE RESULT STORE (store.py; S1a item 2): main() opens the machine's file (--store). Nothing else holds results in RAM
+
+
+class RowView:
+    """CACHE[(key, seed)] -> (J, switches, minutes[, party...]): a view of the store's rows (no copy in RAM)."""
+
+    def __contains__(self, ks):
+        return ks[1] in STORE.rows(ks[0], [ks[1]])
+
+    def __getitem__(self, ks):
+        return STORE.rows(ks[0], [ks[1]])[ks[1]]
+
+    def __setitem__(self, ks, v):
+        STORE.put_rows(ks[0], {ks[1]: v})
+
+    def pop(self, ks, *dflt):
+        r = STORE.rows(ks[0], [ks[1]])
+        if ks[1] not in r:
+            if dflt:
+                return dflt[0]
+            raise KeyError(ks)
+        STORE.del_row(ks[0], ks[1])
+        return r[ks[1]]
+
+    def __len__(self):
+        return STORE.counts()["rows"]
+
+
+class TextView:
+    """TEXT[key] -> stdout of a cached text run: a view of the store's texts."""
+
+    def __contains__(self, key):
+        return STORE.text(key) is not None
+
+    def __getitem__(self, key):
+        t = STORE.text(key)
+        if t is None:
+            raise KeyError(key)
+        return t
+
+    def get(self, key, dflt=None):
+        t = STORE.text(key)
+        return dflt if t is None else t
+
+    def __setitem__(self, key, t):
+        STORE.put_text(key, t)
+
+    def keys(self):
+        return STORE.text_keys()
+
+    def __iter__(self):
+        return iter(self.keys())
+
+    def __len__(self):
+        return STORE.counts()["texts"]
+
+    def clear(self):
+        for k in self.keys():
+            STORE.del_text(k)
+
+    def update(self, d):
+        for k, t in d.items():
+            STORE.put_text(k, t)
+
+
+CACHE = RowView()
 STAGE = ["-"]       # the stage running now (cache_stats)
-TEXT = {}           # key -> stdout (rating / floor / list-uses runs)
+TEXT = TextView()
 LOCK = threading.Lock()
 SUMMARY = {"rule": __doc__[__doc__.index("RULE ("):].strip(), "open_decisions": [], "auto_decisions": [], "stages": {}}
 
@@ -389,6 +458,18 @@ def run_worker(cmd):
     return rc, "".join(out)
 
 
+# A worker's job joins the simulator's stderr to its stdout (sim.cpp main, --serve). A direct run's text is stdout only, so a text run on a
+# worker drops the lines the simulator writes to stderr in a normal run, and its text is the direct run's byte for byte (S1a item 6;
+# proven on every text kind, s1a-driver log). One table: a new stderr line of a normal run is a row here, else it would be stored.
+STDERR_LINES = (re.compile(r"^ENV SKIPPED \d+ anomalous place\(s\):.*\n", re.M),)
+
+
+def worker_stdout(out):
+    for rx in STDERR_LINES:
+        out = rx.sub("", out)
+    return out
+
+
 def run_chunk(k, cmd, seeds):
     full = cmd + ["--seeds", ",".join(str(s) for s in seeds)]
     if A.no_worker:
@@ -404,31 +485,43 @@ def run_chunk(k, cmd, seeds):
     pa = {int(m.group(1)): (float(m.group(2)), float(m.group(3)), float(m.group(4))) for m in re.finditer(r"^PARTY (\d+) ([0-9.]+) ([0-9.]+) ([0-9.]+) \d+", out, re.M)}   # --utility team: allyDn/f, pdead/f, teamWin/f
     if set(js) != set(seeds) or set(sw) != set(seeds):
         raise RuntimeError("sim gave seeds %s for %s: %s\n%s" % (sorted(js), seeds, " ".join(cmd), out[-600:]))
-    with LOCK:
-        with open(os.path.join(A.out, "cache.jsonl"), "a") as f:
-            for s in seeds:
-                v = (js[s], sw.get(s, (0.0, 0.0))[0], sw.get(s, (0.0, 0.0))[1]) + (pa[s] if s in pa else ())
-                CACHE[(k, s)] = v
-                f.write(json.dumps({"k": k, "s": s, "v": v}) + "\n")
+    STORE.put_rows(k, {s: (js[s], sw.get(s, (0.0, 0.0))[0], sw.get(s, (0.0, 0.0))[1]) + (pa[s] if s in pa else ()) for s in seeds}, storemod.tag_of_key(k))   # one transaction per finished job
 
 
 def jmany(reqs):
     """reqs: list of (world, classes, cfg, curves, sets, binary, seeds). Runs what the cache lacks, all at once; returns per-request
     lists of (J, switches, minutes), in seed order."""
-    futs = []
+    futs, served = [], []
     for world, classes, cfg, curves, sets, binary, seeds in reqs:
         k = key_of(world, classes, cfg, curves, sets, binary)
-        miss = [s for s in seeds if (k, s) not in CACHE]
+        have = STORE.rows(k, seeds)
+        miss = [s for s in seeds if s not in have]
+        reused, checks = (REUSER.rows(k, miss, binary or A.bin) if miss and REUSER else ({}, []))   # S1a item 3: another binary's rows of the same behaviour
+        if reused and getattr(REUSE_SEEN, "srcs", None) is not None:
+            REUSE_SEEN.srcs.update(y for y, _ in reused.values())   # review-s1a F3: the liveness carry records what fed it
+        run = [s for s in miss if s not in reused] + checks                                      # ... and the ones re-run to check them
         with LOCK:   # marth 11-13 "productive sims as fuel": how much of each stage was served from the cache (earlier runs of this --out)
             cs = SUMMARY.setdefault("cache_stats", {}).setdefault(STAGE[0], {"seed_runs": 0, "from_cache": 0})
             cs["seed_runs"] += len(seeds)
             cs["from_cache"] += len(seeds) - len(miss)
+            if reused:
+                cs["reused"] = cs.get("reused", 0) + len(reused) - len(checks)
+                cs["reuse_checked"] = cs.get("reuse_checked", 0) + len(checks)
         cmd = sim_cmd(world, classes, cfg, curves, sets, binary)
-        for i in range(0, len(miss), 8):
-            futs.append(POOL.submit(run_chunk, k, cmd, miss[i:i + 8]))
+        if run and getattr(A, "store_only", False):
+            raise RuntimeError("--store-only: %d seed(s) of %s are not in the store" % (len(run), k[:300]))
+        for i in range(0, len(run), 8):
+            futs.append(POOL.submit(run_chunk, k, cmd, sorted(run[i:i + 8])))
+        served.append((k, seeds, reused, checks))
     for f in futs:
         f.result()
-    return [[CACHE[(key_of(w, c, g, cv, st, b), s)] for s in seeds] for w, c, g, cv, st, b, seeds in reqs]
+    out = []
+    for k, seeds, reused, checks in served:
+        got = STORE.rows(k, seeds)
+        if checks:
+            REUSER.confirm(k, {s: (reused[s][0], reused[s][1], got[s]) for s in checks})   # exact equality, or the pair is poisoned and the run STOPS
+        out.append([got[s] if s in got else reused[s][1] for s in seeds])
+    return out
 
 
 def req(world, classes, cfg, curves, seeds, sets=None, binary=None):
@@ -438,33 +531,268 @@ def req(world, classes, cfg, curves, seeds, sets=None, binary=None):
 def text_run(key, cmd, world=None, check=None):
     """A cached text run. The key carries the identity of the binary and the world (ident). A run that fails is NEVER cached and
     never read as an empty result: it stops the driver with the command and the simulator's own message."""
-    key = key + "#" + ident(world, cmd[0], loot=key.startswith("lootrep:"))   # cmd[0] is always the simulator binary that runs
-    if key not in TEXT:
+    key = storemod.norm_text_key(key) + "#" + ident(world, cmd[0], loot=key.startswith("lootrep:"))   # cmd[0] is always the simulator binary that runs; the paths of the key are made path-free (their files' sha256 are in ident)
+    got = STORE.text(key)
+    if got is not None:
+        return got
+    alias = REUSER.text(key, cmd[0]) if REUSER else None   # S1a item 3: the same run on another binary of the same behaviour: (src, text, check it?)
+    if alias and not alias[2]:
+        STAGE_STAT("text_reused")
+        return alias[1]
+    if getattr(A, "store_only", False):
+        raise RuntimeError("--store-only: the text run %s is not in the store" % key[:300])
+    if getattr(A, "no_worker", True):
+        r = subprocess.run(cmd, capture_output=True, text=True)
+        rc, got, err = r.returncode, r.stdout, r.stderr
+    else:   # S1a item 6: on a persistent `sim --serve` worker like the J chunks (the lists are parsed once per worker, not once per run)
+        rc, got = run_worker(cmd)
+        got, err = worker_stdout(got), ""
+    if rc != 0:
+        raise RuntimeError("the simulator failed (exit %d): %s\n%s\n%s" % (rc, " ".join(cmd), got[-400:], err[-400:]))
+    if check:
+        check(got)   # an output its reader rejects raises HERE, before it is cached: a bad output is never replayed
+    STORE.put_text(key, got, storemod.tag_of_text(key))
+    if alias:
+        STAGE_STAT("text_reuse_checked")
+        REUSER.confirm_text(key, alias[0], alias[1], got)
+    return got
+
+
+def STAGE_STAT(name, n=1):
+    with LOCK:
+        cs = SUMMARY.setdefault("cache_stats", {}).setdefault(STAGE[0], {"seed_runs": 0, "from_cache": 0})
+        cs[name] = cs.get(name, 0) + n
+
+
+# ── VERIFIED REUSE ACROSS BINARIES (sim-plan-1130 S1a item 3: "lean on cached results when they will not change much", made explicit) ──
+# A result is stored under the binary (or --sim-flags wrapper) that measured it: the `bin:` of its key. A rebuild is a new key, and before
+# S1a every rebuild emptied the cache. Now a result of binary Y may be SERVED to binary X for the same key when the cell's BEHAVIOUR ID is
+# equal on both: the sha256 of a fixed witness battery's outputs for that cell (behaviour_id). It is never copied under X's key: it is read
+# through the alias each time, so a source found wrong leaves nothing behind.
+# VERIFIED: of the results served from Y to X for a (cell, level), the first REUSE["min_checked"] and then 1 in REUSE["sample_every"] (chosen
+# by the sha256 of the key and seed, so the same ones on a resume) are run again on X and must be EXACTLY equal. One difference POISONS the
+# pair (X, Y, cell, level) in the store, is logged loudly and STOPS the run: a value already served from Y may have fed a decision, so the
+# round is resumed (the same command) and measures that cell on X itself. Never averaged, never retried, never masked.
+# NEVER ACROSS DIFFERENT BEHAVIOUR IDS: no number of another behaviour is ever served (the order carry of item 5 reads ORDER only).
+# A source binary's behaviour id is computed only while its file still hashes to its sha and, for a wrapper, the binary it runs still
+# hashes to the sha stamped in it (a path rebuilt in place must not vouch for the old binary's rows).
+REUSE = {"sample_every": 50,                 # 2% of the served results are re-run on the current binary ...
+         "min_checked": 8,                   # ... and at least the first 8 of every (binary, source, cell, level) pair
+         "witness_seeds": "1,2,3,4",          # the J witness: the cell's J shape on these seeds, the shipped table ...
+         "witness_curve": "{c}:family.0=1.25",   # ... and one fixed perturbed table (the Attack family's weight, every class row has it)
+         "witness_gap": ["--seed", "6001", "--fights", "1", "--rating", "0", "--class-oracle", "1", "--gap-scenarios", "0", "--gap-dump",
+                         "--oracle-subject-only", "--spell-regret"]}   # the "oracle" level adds one natural gap fight with the oracle
+REUSER = None   # main() makes it (on unless --no-reuse)
+
+
+def bin_live(path, b):
+    """True when `path` still is binary `b`: the file hashes to b and, for a tune_driver wrapper, the binary it execs hashes to its stamp."""
+    try:
+        if not os.path.exists(path) or sha(path) != b:
+            return False
+        t = open(path, errors="replace").read(4096)
+    except OSError:
+        return False
+    m = re.search(r"^# tune_driver [^\n]*binary sha256 ([0-9a-f]{16})\nexec (\S+) ", t, re.M)
+    if not m:
+        return True
+    try:
+        return sha(m.group(2)) == m.group(1)
+    except OSError:
+        return False
+
+
+def witness_cmds(path, scope, level):
+    """The witness battery of a SCOPE (store.scope_of: cell@world/cfg, review-s1a F2) on a binary (REUSE): every command whose stdout makes
+    its behaviour id, played in that world (world_args) and, for the J battery, under that config (CONFIGS). A bare class = builtin/g3."""
+    cell, world, cfg = storemod.parse_scope(scope)
+    wa = world_args(world or "builtin")
+    base = [path, "--no-json", "--threads", "1", "--print-switch", "--classes", cell, "--fights", "48", "--seeds", REUSE["witness_seeds"]] + wa + CONFIGS[cfg or "g3"]
+    cmds = [base, base + ["--curve", REUSE["witness_curve"].format(c=cell)]]
+    if level == "oracle":
+        cmds.append([path, "--no-json", "--threads", "1", "--classes", cell] + REUSE["witness_gap"] + ORACLE_CUTS.split() + wa)
+    return cmds
+
+
+def behaviour_id(path, scope, level):
+    """sha256 (16 hex) of the witness battery's stdout. A failed witness run is an error (never an id)."""
+    hh = hashlib.sha256(level.encode())
+    for cmd in witness_cmds(path, scope, level):
         r = subprocess.run(cmd, capture_output=True, text=True)
         if r.returncode != 0:
-            raise RuntimeError("the simulator failed (exit %d): %s\n%s\n%s" % (r.returncode, " ".join(cmd), r.stdout[-400:], r.stderr[-400:]))
-        out = r.stdout
-        if check:
-            check(out)   # an output its reader rejects raises HERE, before it is cached: a bad output is never replayed
-        with LOCK:
-            TEXT[key] = out
-            with open(os.path.join(A.out, "cache.jsonl"), "a") as f:
-                f.write(json.dumps({"t": key, "v": out}) + "\n")
-    return TEXT[key]
+            raise RuntimeError("the behaviour witness failed (exit %d): %s\n%s" % (r.returncode, " ".join(cmd), (r.stdout + r.stderr)[-400:]))
+        hh.update(b"\0" + storemod.norm_output(r.stdout).encode())   # the measured timings blanked (store.TIMING_COLUMNS)
+    return hh.hexdigest()[:16]
+
+
+def cell_members(scope):
+    """The scopes of the class cells a J row's `classes` holds (in its world and config): one cell, a comma list, or the sim's `beta1`
+    pool (its 15 cells). None: unknown pool."""
+    cell, world, cfg = storemod.parse_scope(scope)
+    one = (lambda c: storemod.scope_of(c, world, cfg)) if world else (lambda c: c)
+    if cell == "beta1":
+        return [one(c) for c in CELLS15]
+    if "," in cell:
+        return [one(c) for c in cell.split(",")]
+    return None if cell in ("beta1-tree", "real", "legacy") else [scope]
+
+
+class Reuser:
+    def __init__(self, store, say=None, bid_fn=None):
+        self.st, self.say = store, say or (lambda m: None)
+        self.bid_fn = bid_fn or behaviour_id
+        self.lock, self.locks = threading.Lock(), {}
+        self.src = {}       # (cur, cell, level) -> [source bins of the same behaviour]
+        self.planned = {}   # (cur, src, cell, level) -> checks planned in this process, not yet confirmed
+
+    def bid(self, b, path, cell, level):
+        """The behaviour id of a cell on binary b (stored, else measured while b is live; a pool's = the sha of its members'). None: unknown."""
+        got = self.st.bid(b, cell, level)
+        if got:
+            return got
+        members = cell_members(cell)
+        if members is None:
+            return None
+        if len(members) > 1:
+            ids = [self.bid(b, path, m, level) for m in members]
+            if None in ids:
+                return None
+            got = hashlib.sha256("|".join(ids).encode()).hexdigest()[:16]
+            self.st.put_bid(b, cell, level, got)
+            return got
+        with self.lock:
+            lk = self.locks.setdefault((b, cell, level), threading.Lock())
+        with lk:
+            got = self.st.bid(b, cell, level)
+            if got:
+                return got
+            path = path or self.st.bin_path(b)
+            if not path or not bin_live(path, b):
+                return None
+            got = self.bid_fn(path, cell, level)
+            self.st.put_bid(b, cell, level, got)
+            self.say("REUSE: behaviour id of %s (%s) on bin:%s = %s" % (cell, level, b, got))
+            return got
+
+    def sources(self, cur, path, cell, level):
+        k = (cur, cell, level)
+        with self.lock:
+            if k in self.src:
+                return self.src[k]
+        self.st.note_bin(cur, path)
+        out = []
+        cands = self.st.sources(cell, level, cur)
+        mine = self.bid(cur, path, cell, level)   # ALWAYS, while this binary is live: a later binary can only reuse what this one recorded
+        if cands:
+            for y in cands:
+                if mine and self.st.reuse_row(cur, y, cell, level)["state"] != "poisoned" and self.bid(y, None, cell, level) == mine:
+                    out.append(y)
+        with self.lock:
+            self.src[k] = out
+        if out:
+            self.say("REUSE: %s (%s) on bin:%s may read the results of bin:%s (equal behaviour id, verified %d + 1 in %d)" % (cell, level, cur, ",".join(out), REUSE["min_checked"], REUSE["sample_every"]))
+        return out
+
+    def _plan(self, pair, items):
+        """Which of the served items (key, seed) are re-run: the sample, and the first ones until the pair has min_checked."""
+        with self.lock:
+            done = self.st.reuse_row(*pair)["checked"] + self.planned.get(pair, 0)
+            pick = [it for it in items if int(hashlib.sha256(("%s|%s" % it).encode()).hexdigest()[:8], 16) % REUSE["sample_every"] == 0]
+            rest = [it for it in items if it not in pick]
+            pick += rest[:max(0, REUSE["min_checked"] - done - len(pick))]
+            self.planned[pair] = self.planned.get(pair, 0) + len(pick)
+            return pick
+
+    def rows(self, k, seeds, path):
+        """-> ({seed: (src, v)} served from another binary, [seeds of them to re-run now])."""
+        tag = storemod.tag_of_key(k)
+        if not tag:
+            return {}, []
+        cur, cell, level = tag
+        got, left = {}, list(seeds)
+        for y in self.sources(cur, path, cell, level):
+            ka = storemod.swap_bin(k, cur, y)
+            if ka is None:
+                continue
+            for s, v in self.st.rows(ka, left).items():
+                got[s] = (y, v)
+            left = [s for s in left if s not in got]
+            if not left:
+                break
+        checks = []
+        for y in sorted({y for y, _ in got.values()}):
+            checks += [s for _, s in self._plan((cur, y, cell, level), [(k, s) for s in sorted(got) if got[s][0] == y])]
+        return got, checks
+
+    def text(self, key, path):
+        """-> (src, text, re-run it?) or None."""
+        tag = storemod.tag_of_text(key)
+        if not tag:
+            return None
+        cur, cell, level = tag
+        for y in self.sources(cur, path, cell, level):
+            ka = storemod.swap_bin(key, cur, y)
+            t = self.st.text(ka) if ka else None
+            if t is not None:
+                return y, t, bool(self._plan((cur, y, cell, level), [(key, 0)]))
+        return None
+
+    def confirm(self, k, checks):
+        """checks: {seed: (src, served value, value measured now)}. Exact equality, else poison + stop."""
+        cur, cell, level = storemod.tag_of_key(k)
+        by = {}
+        for s, (y, a, b) in checks.items():
+            if a != b:
+                self.poison((cur, y, cell, level), "%s seed %d: served %s, measured now %s" % (k[:200], s, list(a), list(b)))
+            by[y] = by.get(y, 0) + 1
+        for y, n in by.items():
+            self._count((cur, y, cell, level), n)
+
+    def confirm_text(self, key, y, served, now):
+        cur, cell, level = storemod.tag_of_text(key)
+        if storemod.norm_output(served) != storemod.norm_output(now):   # exact, but for the measured timings (store.TIMING_COLUMNS)
+            import difflib
+            d = "".join(list(difflib.unified_diff(served.splitlines(True), now.splitlines(True), "served", "now", n=0))[:12])
+            self.poison((cur, y, cell, level), "%s: the text differs\n%s" % (key[:200], d))
+        self._count((cur, y, cell, level), 1)
+
+    def _count(self, pair, n):
+        with self.lock:
+            r = self.st.reuse_row(*pair)
+            self.planned[pair] = max(0, self.planned.get(pair, 0) - n)
+            self.st.put_reuse(*pair, r["checked"] + n, "ok" if r["state"] != "poisoned" else "poisoned", r["why"])
+
+    def poison(self, pair, why):
+        cur, y, cell, level = pair
+        r = self.st.reuse_row(*pair)
+        self.st.put_reuse(cur, y, cell, level, r["checked"], "poisoned", why)
+        dropped = 0   # review-s1a F3: the order carry of the classes of this cell under either binary's id may have been read from the source's rows
+        for m in cell_members(cell) or []:
+            cls = storemod.parse_scope(m)[0]
+            for b in (cur, y):
+                bid = self.st.bid(b, liveness_scope(cls), "j")
+                if bid:
+                    dropped += self.st.del_carry(cls, bid)
+        if dropped:
+            why += " (%d carried liveness screen(s) of the class deleted)" % dropped
+        with self.lock:
+            self.src = {k: [b for b in v if not (k[0] == cur and k[1] == cell and k[2] == level and b == y)] for k, v in self.src.items()}
+        msg = ("REUSE POISONED: %s (%s) on bin:%s read results of bin:%s that its own run does NOT reproduce: %s. That source is closed for this cell "
+               "in the store; this run STOPS (a served value may have fed a decision). Resume with the same command: the cell is measured on bin:%s itself."
+               % (cell, level, cur, y, why, cur))
+        self.say(msg)
+        raise RuntimeError(msg)
 
 
 def load_cache():
-    p = os.path.join(A.out, "cache.jsonl")
-    if os.path.exists(p):
-        for line in open(p):
-            try:
-                r = json.loads(line)
-            except ValueError:
-                continue   # a line cut off by a kill: that result is simply run again
-            if "k" in r:
-                CACHE[(r["k"], r["s"])] = tuple(r["v"])
-            elif "t" in r:
-                TEXT[r["t"]] = r["v"]
+    """The round's results come from the store (main opens it). A round directory of the driver before S1a holds <out>/cache.jsonl: it is
+    imported into the store once (store.py import; the file is never deleted), its keys as they are. Then this round's dashboard records."""
+    n = STORE.import_jsonl(A.out, say=log)
+    if n:
+        log("STORE: imported %s/cache.jsonl into %s: %d rows, %d texts, %d dashboard records (%d cut-off lines skipped) in %.0f s"
+            % (A.out, STORE.path, n["rows"], n["texts"], n["emits"], n["bad_lines"], n["seconds"]))
+    EMIT_STATES.clear()
+    EMIT_STATES.update(STORE.emit_states(A.out))
 
 
 def paired(a, b):
@@ -560,9 +888,95 @@ def out_of_band(cls, d, se, k=1.0):
     return d < -k * band(cls) and d < -se
 
 
+# THE DASHBOARD RENDERS (sim-plan-1130 S1a item 1; the 1125 round's DONE waited 4.5 days on an unbounded queue of them). One render at a time
+# on its own thread, at most EMIT_MAX waiting: a new sweep's render replaces the OLDEST waiting one (the dashboard wants the latest sweep,
+# not every sweep). A sweep's emit record is written when its render FINISHES (exit 0), never at submit. At the end of the run the
+# waiting renders are dropped and the running one is stopped: DONE never waits for a dashboard file. A resumed run renders a sweep again
+# only when it has no record at all, or with --emit-redo when its render was dropped or failed.
+EMIT_MAX = 4
+
+
+class Emitter:
+    """A bounded holder of dashboard renders. run(cmd) -> a Popen-like object with wait() and terminate() (tests pass a fake);
+    mark(label, state) records "done" / "dropped" / "failed". Thread-safe."""
+
+    def __init__(self, mark, cap=EMIT_MAX, run=None):
+        self.mark, self.cap = mark, cap
+        self.run = run or (lambda cmd: subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+        self.pending, self.cv = [], threading.Condition()
+        self.proc, self.label, self.closed, self.thread = None, None, False, None
+
+    def submit(self, label, cmd):
+        with self.cv:
+            if self.closed:
+                return
+            if any(l == label for l, _ in self.pending) or label == self.label:
+                return
+            if len(self.pending) >= self.cap:
+                old, _ = self.pending.pop(0)
+                self.mark(old, "dropped")
+            self.pending.append((label, cmd))
+            if self.thread is None:
+                self.thread = threading.Thread(target=self._loop, name="emit", daemon=True)
+                self.thread.start()
+            self.cv.notify()
+
+    def _loop(self):
+        while True:
+            with self.cv:
+                while not self.pending and not self.closed:
+                    self.cv.wait()
+                if self.closed:
+                    return
+                label, cmd = self.pending.pop(0)
+                try:
+                    proc = self.run(cmd)
+                except OSError:
+                    self.mark(label, "failed")
+                    continue
+                self.proc, self.label = proc, label
+            rc = proc.wait()
+            with self.cv:
+                self.proc, self.label = None, None
+                if not self.closed:
+                    self.mark(label, "done" if rc == 0 else "failed")
+
+    def close(self):
+        """Drop every waiting render and stop the running one. Returns how many were dropped (the running one included). Never waits
+        for a render: the running process is only signalled."""
+        with self.cv:
+            self.closed = True
+            dropped = [l for l, _ in self.pending] + ([self.label] if self.label is not None else [])
+            self.pending = []
+            if self.proc is not None:
+                try:
+                    self.proc.terminate()
+                except OSError:
+                    pass
+            for l in dropped:
+                self.mark(l, "dropped")
+            self.cv.notify_all()
+        return len(dropped)
+
+
+def emit_state(label):
+    """The emit record of a sweep's label: None (never rendered or queued), "done", "dropped", "failed"."""
+    return EMIT_STATES.get(label)
+
+
+EMIT_STATES = {}
+
+
+def emit_mark(label, state):
+    with LOCK:
+        EMIT_STATES[label] = state
+    STORE.emit_mark(A.out, label, state)
+
+
 def emit_run(classes, label, curves=(), sets=None):
-    """ONE normal results file per finished sweep, so the dashboard shows the search moving (small on purpose)."""
-    if not A.emit_runs:
+    """ONE normal results file per finished sweep, so the dashboard shows the search moving (small on purpose). Bounded and droppable
+    (Emitter): never in the search's way and never in DONE's."""
+    if not A.emit_runs or EMIT is None:
         return
     if A.smoke:
         label = "SMOKE TEST, NOT A RESULT: " + label
@@ -571,13 +985,20 @@ def emit_run(classes, label, curves=(), sets=None):
         cmd += ["--curve", c]
     if sets:
         cmd += ["--set", sets]
-    if "emit:" + label in TEXT:
-        return   # a resumed run replays its sweeps from the cache: the dashboard file of a sweep is written once
-    with LOCK:
-        TEXT["emit:" + label] = ""
-        with open(os.path.join(A.out, "cache.jsonl"), "a") as f:
-            f.write(json.dumps({"t": "emit:" + label, "v": ""}) + "\n")
-    EMIT.submit(subprocess.run, cmd, capture_output=True, text=True)   # one at a time (the run id is a timestamp), never in the search's way
+    was = emit_state(label)
+    if was == "done" or (was is not None and not getattr(A, "emit_redo", False)):
+        return   # a resumed run replays its sweeps from the cache: a sweep's dashboard file is written once, a dropped one again only with --emit-redo
+    EMIT.submit(label, cmd)
+
+
+def finish_emits():
+    """The end of the run: the waiting renders are dropped, the running one is stopped, and DONE follows at once."""
+    if EMIT is None:
+        return 0
+    n = EMIT.close()
+    if n:
+        log("stages done, draining %d dashboard run(s): dropped, not rendered (the files of the sweeps already rendered stay; --emit-redo renders them on a resume)" % n)
+    return n
 
 
 def save_summary():
@@ -1189,21 +1610,8 @@ def search_class(cls, knobs):
     done_cls = SUMMARY["stages"].get("classes", {})
     base = [k for t in sorted(T1) if t != cls and done_cls.get(t, {}).get("complete") for k in done_cls[t]["kept"]]
     # LIVENESS: the two outermost values of every knob on a few seeds; a knob that changes no seed's J is dead for this class
-    reqs = [req("builtin", cls, "g3", base, probe)]
-    for name, tmpl, shared, vals in kn:
-        for v in (vals[0], vals[-1]):
-            reqs.append(req("builtin", cls, "g3", base + [tmpl.format(c=cls, v=v)], probe))
-    res = jmany(reqs)
-    base_j, live, dead = res[0], [], []
-    for i, (name, tmpl, shared, vals) in enumerate(kn):
-        best = 0.0
-        for r in (res[1 + 2 * i], res[2 + 2 * i]):
-            d = [y[0] - x[0] for x, y in zip(base_j, r)]
-            if any(abs(x) > 1e-9 for x in d):
-                best = max(best, abs(sum(d) / len(d)), 1e-6)
-        (live if best > CFG["min_probe"] else dead).append((best, name, tmpl, shared, vals))
-    live.sort(key=lambda x: -x[0])
-    log("classes %s: %d knobs, %d live, %d dead" % (cls, len(kn), len(live), len(dead)))
+    live, dead, carried = liveness(cls, kn, base, probe)
+    log("classes %s: %d knobs, %d live, %d dead%s" % (cls, len(kn), len(live), len(dead), carried))
     # a value the rejudge stage accepted for this class is the starting table, and its knob is not searched again
     kept, rows, done = [r["spec"] for r in SUMMARY["stages"].get("rejudge", []) if r.get("accepted") and r["class"] == cls], [], set()
     for ps in range(CFG["passes"]):
@@ -1283,6 +1691,88 @@ def search_class(cls, knobs):
     SUMMARY["stages"].setdefault("classes", {})[cls] = out
     save_summary()
     return out
+
+
+# THE CARRY OF ORDER (sim-plan-1130 S1a item 5, cut 9). The liveness screen of a class (which knobs move his J at all, and how much) is
+# written to the store by (class, behaviour id, context). A later round reads it as ORDER only: every gate still measures on its own binary.
+#   same behaviour id AND same context (the base table, the probe seeds, the world's identity less the binary): a knob dead there is not
+#     probed again (the same inputs on the same behaviour give the same J); the live ones are probed as always (their order is measured).
+#   otherwise (another behaviour id, another base, another knob definition, or a carry whose probes read ANY row served from another
+#     binary (fed_by, review-s1a F3: such a carry is never trusted as "same")): CARRY["sample"] of the carried dead list (at least 1, chosen
+#     by name) is probed with the live ones; if ANY of them is live, every carried dead knob is probed. A knob the carry has never seen is
+#     always probed. A POISONED reuse pair deletes the carry of its classes under both binaries' ids (Reuser.poison).
+CARRY = {"sample": 1.0}   # 1.0 = EVERY carried dead knob is probed when the behaviour id or the context differs (coordinator 12-01 on review-s1a
+                          # F5: a combat change wakes the few knobs of its mechanic, and a 10% sample missed each with p ~ 0.9). Lower it only with
+                          # a measured miss rate.
+REUSE_SEEN = threading.local()   # .srcs: a set jmany adds the source binaries of every row it served by alias to (None = not watched)
+
+
+def liveness_scope(cls):
+    """The reuse scope whose behaviour id keys a class's liveness screen: the probes play the built-in world, config g3."""
+    return storemod.scope_of(cls, "builtin", "g3")
+
+
+def liveness_ctx(cls, base, probe, kn=()):
+    """What a liveness screen depends on besides the binary: the base table, the probe seeds, the min_probe bar, the built-in world's identity,
+    and every knob's definition as probed (review-s1a F4: name, template, first and last value; --list-uses feeds them and is in no witness)."""
+    wid = ident("builtin").split("|", 1)
+    defs = sorted([k[0], k[1], k[3][0], k[3][-1]] for k in kn)
+    return hashlib.sha256(json.dumps([cls, sorted(base), list(probe), CFG["min_probe"], wid[1] if len(wid) > 1 else "", defs]).encode()).hexdigest()[:16]
+
+
+def liveness(cls, kn, base, probe):
+    """-> (live [(sensitivity, name, tmpl, shared, vals)] most sensitive first, dead [...], a note for the log)."""
+    bid = REUSER.bid(sha(A.bin), A.bin, liveness_scope(cls), "j") if REUSER else None
+    ctx = liveness_ctx(cls, base, probe, kn)
+    names = {k[0] for k in kn}
+    rec = STORE.carry(cls) if bid else []
+    same = next((r for r in rec if r[0] == bid and r[1] == ctx and not r[2].get("fed_by")), None)
+    prev = same or (rec[0] if rec else None)
+    carried_dead = sorted(set(prev[2]["dead"]) & names) if prev else []
+    if same:
+        skip, note = set(carried_dead), "; %d dead knob(s) carried (same behaviour id and context), not probed" % len(carried_dead)
+    elif prev:
+        pick = {n for n in carried_dead if int(hashlib.sha256(n.encode()).hexdigest()[:8], 16) % max(1, int(round(1.0 / CARRY["sample"]))) == 0} or set(carried_dead[:1])
+        skip, note = set(carried_dead) - pick, "; carried dead list of behaviour id %s: %d of %d probed again" % (prev[0], len(pick), len(carried_dead))
+    else:
+        skip, note = set(), ""
+
+    def probe_knobs(sub):
+        reqs = [req("builtin", cls, "g3", base, probe)]
+        for name, tmpl, shared, vals in sub:
+            for v in (vals[0], vals[-1]):
+                reqs.append(req("builtin", cls, "g3", base + [tmpl.format(c=cls, v=v)], probe))
+        res = jmany(reqs)
+        out = []
+        for i, (name, tmpl, shared, vals) in enumerate(sub):
+            best = 0.0
+            for r in (res[1 + 2 * i], res[2 + 2 * i]):
+                d = [y[0] - x[0] for x, y in zip(res[0], r)]
+                if any(abs(x) > 1e-9 for x in d):
+                    best = max(best, abs(sum(d) / len(d)), 1e-6)
+            out.append((best, name, tmpl, shared, vals))
+        return out
+
+    REUSE_SEEN.srcs = set()
+    try:
+        got = probe_knobs([k for k in kn if k[0] not in skip])
+        woke = [n for b, n, *_ in got if n in set(carried_dead) - skip and b > CFG["min_probe"]]
+        if woke and not same:
+            got += probe_knobs([k for k in kn if k[0] in skip])
+            note += "; %s came alive: every carried dead knob probed again" % ",".join(woke)
+            skip = set()
+        fed = sorted(REUSE_SEEN.srcs)
+    finally:
+        REUSE_SEEN.srcs = None
+    by = {g[1]: g for g in got}
+    live, dead = [], []
+    for name, tmpl, shared, vals in kn:
+        g = by.get(name, (0.0, name, tmpl, shared, vals))
+        (live if g[0] > CFG["min_probe"] else dead).append(g)
+    live.sort(key=lambda x: -x[0])
+    if bid:
+        STORE.put_carry(cls, bid, ctx, {"live": [[n, round(x, 6)] for x, n, *_ in live], "dead": [n for _, n, *_ in dead], "probed": len(by), "skipped": sorted(skip), "fed_by": fed})
+    return live, dead, note
 
 
 def stage_classes():
@@ -1789,13 +2279,148 @@ def class_gap(gap, rows):
     return out
 
 
+# THE GAP SAMPLE RULE (sim-plan-1130 S1a item 4, cut 1; marth 11-30 on Q2, verbatim: "Yes, cap. But if its looking bad get a map seed refresh").
+# The old rule grew a cell while se > max(0.5 U, |gap| / 4), a precision the gap fights never reach (1125: final se 1.2 to 2.0 U at 48 seeds,
+# 49 of the gap stage's 62 hours spent growing cells to the cap). Now a cell's SAMPLE of fights grows only while a DECISION read from it is
+# unsettled; the oracle inside each fight is untouched (unlimited tries, class-bound). One table, every number named:
+GAP_SAMPLE = {
+    "tune_reader": True,      # reader (i), the paired tuning change (final - shipped): marth 12-01 "Keep it precise" (review-s1a F7): ON, so the gap
+                              # table's change column (summary tuning_change) is as precise as main's. It is a REPORT (no gate or search reads it),
+                              # and measured on 1125's own gap runs it grows the stage to 114% (|d| <= 1 U) or 134% (|d| + 2 se <= 1 U) of main's
+                              # seeds; False = decisions only ((ii), (iii)): 64% or less
+    "tune_z": 2.0,            # reader (i) settled: clearly non-zero, |d| > 2 se ...
+    "tune_zero_u": 1.0,       # ... or |d| <= 1 U
+    "min_fights": 2,          # reader (iii): fewer fights than this have no se
+    "bad_sd_u": 31.0,         # PLACEHOLDER: LOOKING BAD = high variance: the per-fight sd of the cell's gap over 31 U (about the 90th percentile of
+                              # 1125's 60 cells at 12 seeds: p50 24, p90 31, max 40); or a reader is still unsettled AT THE CAP. (A top-10%-of-fights
+                              # share of the variance was tried first: the gap is heavy-tailed everywhere and it flagged 56 of the 60 cells.)
+    "refreshes": 1,           # PLACEHOLDER: map seed refreshes per cell. marth 12-01 "Add fresh maps on top" (review-s1a F1): a refresh ADDS a fresh
+                              # block of first-look size to the seeds already run (a cell at the 48-seed cap ends with up to 48 + 12 = 60); the
+                              # sample is never replaced, every reader reads ALL the seeds run, and the look after a refresh is compared with the
+                              # look before it (all seeds), so the fresh block can never settle a cell on its own
+    "refresh0": 6501,         # the fresh blocks: 6501.., 6601.., ... (6001.. is the first block; 7001.. the follow stage's fresh fights)
+    "refresh_step": 100,
+}
+
+
+def gap_settled(fights_now, fights_prev, tune=None):
+    """The gap sample rule's READERS for one sample. fights_now / fights_prev: gap_merge results of this look and of the look before
+    (at the first look, of its first half). tune: (d, se) of the paired tuning change, or None when the two tables are one. -> [the
+    readers still unsettled], empty = settled."""
+    g = GAP_SAMPLE
+    why = []
+    if len(fights_now["fights"]) < g["min_fights"]:
+        why.append("(iii) under %d fights" % g["min_fights"])
+    if tune is not None and GAP_SAMPLE["tune_reader"]:
+        d, se = tune
+        if not (abs(d) > g["tune_z"] * se or abs(d) <= g["tune_zero_u"]):
+            why.append("(i) tuning change %+.2f (se %.2f) neither beyond %g se nor inside +-%g U" % (d, se, g["tune_z"], g["tune_zero_u"]))
+    if fights_prev is not None:
+        fa, fb = a_families(fights_now)[0], a_families(fights_prev)[0]
+        if set(fa) != set(fb):
+            why.append("(ii) top (a) families moved: %s -> %s" % (",".join(fb) or "-", ",".join(fa) or "-"))
+    return why
+
+
+def gap_looks_bad(fights_now, unsettled, at_cap):
+    """LOOKING BAD (marth's "map seed refresh"): a reader is unsettled AND (the sample is at the cap, or a few fights carry most of its
+    variance). -> the reason, or None."""
+    if not unsettled:
+        return None
+    if at_cap:
+        return "still unsettled at the cap"
+    d = [uo - ui for *_, ui, uo in fights_now["fights"]]
+    if len(d) < 2:
+        return None
+    sd = mse(d)[1] * math.sqrt(len(d))
+    if sd > GAP_SAMPLE["bad_sd_u"]:
+        return "high variance: per-fight sd %.1f U over %g" % (sd, GAP_SAMPLE["bad_sd_u"])
+    return None
+
+
+def first_half(parts):
+    return gap_merge(parts[:max(1, len(parts) // 2)])
+
+
+def refresh_block(i):
+    """The first seed of the i-th map seed refresh block (GAP_SAMPLE refresh0 + i x refresh_step)."""
+    return GAP_SAMPLE["refresh0"] + GAP_SAMPLE["refresh_step"] * i
+
+
+def sample_seeds(n, refreshed, step, first=GAP_SEEDS0):
+    """ALL the seeds of a gap sample (marth 12-01 "Add fresh maps on top"): the first block grown to n, then every refresh block added on
+    top (`step` seeds each). The one reader of a sample's seeds: gap_sample, follow_class, gap_search's re-measure."""
+    return list(range(first, first + n)) + [sd for r in refreshed for sd in range(r["block"], r["block"] + r.get("seeds", step))]
+
+
+def gap_sample(cells_, measure, tune_of, families_of=None):
+    """THE SAMPLE LOOP of the gap rule, for every (world, class) cell at once. measure(tasks) -> {(cell, seed): {"final": run, "shipped": run}}
+    for tasks [(cell, seed)]; tune_of(cell, seeds, data) -> (d, se) or None; families_of(cls, cells, seeds, data): class-pooled (now, prev)
+    for reader (ii) (None: per cell). Returns ({cell: {"seeds": [..], "block": start, "looks": [...], "refreshed": [...], "settled": bool}}, data)."""
+    g, step, cap = GAP_SAMPLE, CFG["gap_seeds"], CFG["gap_max_seeds"]
+    st = {c: {"n": step, "looks": [], "refreshed": [], "prev": None, "done": False} for c in cells_}
+    data = {}
+    while True:
+        tasks = [(c, s) for c, v in st.items() if not v["done"] for s in sample_seeds(v["n"], v["refreshed"], step) if (c, s) not in data]
+        if tasks:
+            data.update(measure(tasks))
+        live = [c for c, v in st.items() if not v["done"]]
+        if not live:
+            break
+        fam = families_of(live, st, data) if families_of else {}
+        grow, fresh = [], []
+        for c in live:
+            v = st[c]
+            seeds = sample_seeds(v["n"], v["refreshed"], step)
+            parts = [data[(c, s)]["final"] for s in seeds]
+            now = gap_merge(parts)
+            prev = v["prev"] if v["prev"] is not None else first_half(parts)
+            if c in fam:
+                now_f, prev_f = fam[c]
+            else:
+                now_f, prev_f = now, prev
+            why = gap_settled(now, None, tune_of(c, seeds, data))
+            why += [w for w in gap_settled(now_f, prev_f) if w.startswith("(ii)")]
+            bad = gap_looks_bad(now, why, len(seeds) >= cap)
+            v["looks"].append({"block": GAP_SEEDS0, "seeds": len(seeds), "unsettled": why, "looks_bad": bad})
+            v["prev"] = now
+            if not why:
+                v["done"], v["settled"] = True, True
+            elif bad and len(v["refreshed"]) < g["refreshes"]:
+                fresh.append((c, bad))
+            elif len(seeds) < cap:
+                grow.append((c, why))
+            else:
+                v["done"], v["settled"] = True, False
+        for c, bad in fresh:   # a fresh seed block is ADDED on top of the seeds run (fresh places and fights), at the first look's size
+            v = st[c]
+            v["refreshed"].append({"block": refresh_block(len(v["refreshed"])), "seeds": step, "after": len(sample_seeds(v["n"], v["refreshed"], step)), "why": bad})
+        for c, _ in grow:
+            v = st[c]
+            v["n"] += min(step, cap - len(sample_seeds(v["n"], v["refreshed"], step)))
+        if grow:
+            log("gap: %d cell(s) get more seeds (a reader is unsettled): %s" % (len(grow), "; ".join("%s->%d (%s)" % ("/".join(c), len(sample_seeds(st[c]["n"], st[c]["refreshed"], step)), " | ".join(w[:60] for w in why)) for c, why in grow)))
+        if fresh:
+            log("gap: %d cell(s) LOOK BAD: a map seed refresh ADDED on top (seeds %s): %s" % (len(fresh), ", ".join("%d.." % st[c]["refreshed"][-1]["block"] for c, _ in fresh), "; ".join("%s (%s)" % ("/".join(c), b) for c, b in fresh)))
+    out = {}
+    for c, v in st.items():
+        out[c] = {"seeds": sample_seeds(v["n"], v["refreshed"], step), "block": GAP_SEEDS0, "looks": v["looks"], "refreshed": v["refreshed"], "settled": v.get("settled", False)}
+        if not v.get("settled"):
+            log("gap %s: UNSETTLED after the cap%s: %s" % ("/".join(c), " and %d map seed refresh(es)" % len(v["refreshed"]) if v["refreshed"] else "", " | ".join(v["looks"][-1]["unsettled"])))
+    return out, data
+
+
 def stage_gap():
     """THE FINAL ORACLE GAP (marth 11-12: "getting close to oracle should be a goal"; re-scope: the driver itself iterates through what
     needs it). Per class and world, on the shipped table and on the final table, the SAME fights (seeds 6001..) played by IAUS and by
     the class oracle planning for the subject only (--oracle-subject-only: his companions play IAUS in both arms, so the gap is his own).
     RULE of this stage (written before any of its results was read):
-      size     12 seeds x (4 natural + 1 of each of his own named scenarios); a cell with under 2 fights or whose final-table se > max(0.5 U, |gap| / 4) gets
-               12 more seeds, up to 48. The shipped table is measured on the same seeds, so the tuning's effect is a PAIRED difference.
+      size     12 seeds x (4 natural + 1 of each of his own named scenarios); a cell gets 12 more seeds, up to 48, only while a READER of it
+               is unsettled (GAP_SAMPLE, S1a item 4): (ii) his top (a) families (what the (a) search reads), (iii) under 2 fights, and
+               (i) the paired tuning change (GAP_SAMPLE tune_reader, on: marth 12-01 "Keep it precise"). A cell
+               that LOOKS BAD (gap_looks_bad, or still unsettled at the cap) gets a map seed refresh: a fresh 12-seed block ADDED on top of
+               the seeds run (marth 12-01; up to 60), read with them, at most GAP_SAMPLE refreshes.
+               The shipped table is measured on the same seeds, so the tuning's effect is a PAIRED difference.
       classes  every divergence cluster of the subject (Oracle.h SitRec) is classified by `classify` (a / b / c / d) with its cost
                (the oracle's dU summed per fight: an ordering, not an additive share of the gap).
       (a)      the families of the (a) clusters that carry the most dU (up to 3 per class) drive a BOUNDED extra search: the class's live
@@ -1812,31 +2437,42 @@ def stage_gap():
     tables = {"shipped": shipped, "final": final}
     moved = bool(final or fsets)
     st = {"rule": stage_gap.__doc__[stage_gap.__doc__.index("RULE"):], "tables": {"final": final, "final_sets": fsets}, "cells": keep("cells"), "clusters": keep("clusters"), "kept": keep("kept"), "search": keep("search")}
-    nseeds = {(w, c): CFG["gap_seeds"] for w in A.worlds for c in order}
-    data = {}
-    while True:   # measure; then grow only the cells whose se is too wide, up to the cap
-        tasks = [(w, c, tables[t], s, True, False, fsets if t == "final" else None) for (w, c), n in nseeds.items() for t in ("shipped", "final") for s in range(GAP_SEEDS0, GAP_SEEDS0 + n) if t == "final" or moved]
-        res = gap_runs(tasks)
-        for t, r in zip(tasks, res):
-            data[(t[0], t[1], "final" if t[2] is final else "shipped", t[3])] = r   # identity, not equality: with no class value both tables are [] and the two arms differ by fsets alone
-        grow = []
-        for (w, c), n in nseeds.items():
-            fin = gap_merge([data[(w, c, "final", s)] for s in range(GAP_SEEDS0, GAP_SEEDS0 + n)])
-            g, se = mse([uo - ui for _, _, _, ui, uo in fin["fights"]])
-            if (len(fin["fights"]) < 2 or se > max(0.5, abs(g) / 4.0)) and n < CFG["gap_max_seeds"]:   # one fight has no se: it is never "small enough"
-                grow.append((w, c))
-        if not grow:
-            break
-        for k in grow:
-            nseeds[k] = min(CFG["gap_max_seeds"], nseeds[k] + CFG["gap_seeds"])
-        log("gap: %d cell(s) get more seeds (se too wide): %s" % (len(grow), ", ".join("%s/%s->%d" % (w, c, nseeds[(w, c)]) for w, c in grow)))
+    def measure(tasks):   # both tables on the same seeds (the tuning change is PAIRED); the shipped arm only when the tables differ
+        tt = [(w, c, tables[t], sd, True, False, fsets if t == "final" else None) for (w, c), sd in tasks for t in ("shipped", "final") if t == "final" or moved]
+        res = gap_runs(tt)
+        out = {}
+        for t, r in zip(tt, res):
+            out.setdefault((t[0], t[1]), {}).setdefault(t[3], {})["final" if t[2] is final else "shipped"] = r   # identity, not equality: with no class value both tables are [] and the two arms differ by fsets alone
+        return {(c, sd): v for c, per in out.items() for sd, v in per.items()}
+
+    def tune_of(cell, seeds, dat):
+        if not moved:
+            return None
+        df = {(sd, j): uo - ui for sd, j, _, ui, uo in gap_merge([dat[(cell, sd)]["final"] for sd in seeds])["fights"]}
+        ds = {(sd, j): uo - ui for sd, j, _, ui, uo in gap_merge([dat[(cell, sd)]["shipped"] for sd in seeds])["fights"]}
+        return mse([df[k] - ds[k] for k in df if k in ds]) if df else None
+
+    def families_of(live, sts, dat):   # reader (ii) is the CLASS's top (a) families pooled over its worlds (what gap_search reads)
+        out = {}
+        for c in {cc for _, cc in live}:
+            mine = [cell for cell in sts if cell[1] == c]
+            sd_of = lambda cell: sample_seeds(sts[cell]["n"], sts[cell]["refreshed"], CFG["gap_seeds"])
+            now = gap_merge([dat[(cell, sd)]["final"] for cell in mine for sd in sd_of(cell)])
+            prev = gap_merge([sts[cell]["prev"] if sts[cell]["prev"] is not None else first_half([dat[(cell, sd)]["final"] for sd in sd_of(cell)]) for cell in mine])
+            for cell in mine:
+                out[cell] = (now, prev)
+        return out
+
+    sample, data0 = gap_sample([(w, c) for w in A.worlds for c in order], measure, tune_of, families_of)
+    data = {(cell[0], cell[1], arm, sd): r for (cell, sd), v in data0.items() for arm, r in v.items()}
+    nseeds = {cell: len(v["seeds"]) for cell, v in sample.items()}
     allf = gap_runs([("builtin", c, final, s, False, False, fsets) for c in order for s in range(GAP_SEEDS0, GAP_SEEDS0 + CFG["gap_seeds"])]) if "builtin" in A.worlds else []
     for c in order:
         pooled = []
         for w in A.worlds:
-            n = nseeds[(w, c)]
-            fin = gap_merge([data[(w, c, "final", s)] for s in range(GAP_SEEDS0, GAP_SEEDS0 + n)])
-            shp = gap_merge([data[(w, c, "shipped" if moved else "final", s)] for s in range(GAP_SEEDS0, GAP_SEEDS0 + n)])
+            n, sd = nseeds[(w, c)], sample[(w, c)]["seeds"]
+            fin = gap_merge([data[(w, c, "final", s)] for s in sd])
+            shp = gap_merge([data[(w, c, "shipped" if moved else "final", s)] for s in sd])
             df = {(s, j): uo - ui for s, j, _, ui, uo in fin["fights"]}
             ds = {(s, j): uo - ui for s, j, _, ui, uo in shp["fights"]}
             g, se = mse(list(df.values()))
@@ -1845,7 +2481,8 @@ def stage_gap():
             nat = mse([uo - ui for _, _, k, ui, uo in fin["fights"] if k == "nat"])
             cell = {"gap": round(g, 3), "se": round(se, 3), "fights": len(df), "seeds": n, "nat_gap": round(nat[0], 3), "shipped_gap": round(g0, 3), "shipped_se": round(se0, 3),
                     "tuning_change": [round(ch, 3), round(chse, 3)], "iaus_u": round(mse([ui for *_, ui, _ in fin["fights"]])[0], 2), "oracle_u": round(mse([uo for *_, uo in fin["fights"]])[0], 2),
-                    "decisions": fin["dec"]}
+                    "decisions": fin["dec"], "seed_block": sample[(w, c)]["block"], "seed_list": sd, "settled": sample[(w, c)]["settled"],
+                    "looks": [[lk["seeds"], lk["block"], lk["unsettled"], lk["looks_bad"]] for lk in sample[(w, c)]["looks"]], "refreshed": sample[(w, c)]["refreshed"]}
             if w == "builtin" and allf:
                 af = gap_merge([r for r, cc in zip(allf, [c2 for c2 in order for _ in range(CFG["gap_seeds"])]) if cc == c])
                 cell["all_followers_gap"] = [round(x, 3) for x in mse([uo - ui for *_, ui, uo in af["fights"]])]
@@ -2005,9 +2642,10 @@ def stage_follow():
       score    G(C) = the mean over the class's gap fights of (oracle U - IAUS U), paired per fight: the gap stage's fights (seeds 6001..,
                4 natural + his own scenarios, the oracle held to the class's own abilities and rulings, planning for the subject only),
                on EVERY world of the run, the worlds weighted equally. The oracle's arm is paid ONCE per class, table and seed.
-      size     follow_seeds seeds, grown by as many while the pooled gap's se > max(0.5 U, |G| / 4), up to gap_max_seeds (cost cut 2: a
-               sequential test on the measurement, never on the oracle). A class whose gap is not above max(follow_min_gap, 2 se) is
-               not searched.
+      size     follow_seeds seeds, grown by as many while a READER of the sample is unsettled, up to gap_max_seeds (GAP_SAMPLE, S1a
+               item 4: (i) whether the gap is clearly above or under the search bar, (ii) his top (a) families, (iii) under 2 fights;
+               a sequential test on the measurement, never on the oracle). LOOKING BAD (gap_looks_bad, or unsettled at the cap) = a map
+               seed refresh: a fresh block ADDED on top of the seeds run (marth 12-01; up to gap_max_seeds + follow_seeds). A class whose gap is not above max(follow_min_gap, 2 se) is not searched.
       order    the T1 rows first (their values are every later class's companions), then the cells of the run.
       search   candidates = every value of his classes-stage sweeps that beat noise on train, and his live knobs of the families his (a)
                divergence clusters name, at the values the classes stage tries. Each costs the IAUS arm only (the same fights, the same
@@ -2037,16 +2675,37 @@ def stage_follow():
 
 def follow_class(cls, knobs, st):
     base = base0 = final_curves()
-    n = CFG["follow_seeds"]
-    while True:   # cost cut 2: stop a cell when its gap is measured well enough, not at a fixed count
-        seeds = list(range(GAP_SEEDS0, GAP_SEEDS0 + n))
+    gs, step, cap = GAP_SAMPLE, CFG["follow_seeds"], CFG["gap_max_seeds"]
+    n0, prev, looks, refreshed, settled = step, None, [], [], False
+    while True:   # THE GAP SAMPLE RULE (S1a item 4): grow while a decision read from the sample is unsettled; LOOKING BAD -> a map seed refresh ADDED on top (marth 12-01)
+        seeds = sample_seeds(n0, refreshed, step)
+        n = len(seeds)
         orc = follow_oracle(cls, base, seeds)
         _, g, se = world_delta(u_of(orc, 3), u_of(orc, 4))
-        if (sum(len(m["fights"]) for m in orc.values()) >= 2 and se <= max(0.5, abs(g) / 4.0)) or n >= CFG["gap_max_seeds"]:
+        now = gap_merge(list(orc.values()))
+        if prev is None:   # the first look's "look before" is its first half (cached runs: no new fight)
+            prev = gap_merge(list(follow_oracle(cls, base, seeds[:max(1, len(seeds) // 2)]).values()))
+        why = [w for w in gap_settled(now, prev) if not w.startswith("(i)")]
+        bar = CFG["follow_min_gap"]
+        if not (g - gs["tune_z"] * se > bar or g + gs["tune_z"] * se < bar):   # reader (i) here: is the class searched (gap clearly above the bar) or not
+            why.append("(i) gap %+.2f (se %.2f) not clearly above or under the search bar %g" % (g, se, bar))
+        bad = gap_looks_bad(now, why, n >= cap)
+        looks.append([n, GAP_SEEDS0, why, bad])
+        prev = now   # the next look (after a growth OR a refresh) is compared with this one: all seeds, never the fresh block alone
+        if not why:
+            settled = True
             break
-        n = min(CFG["gap_max_seeds"], n + CFG["follow_seeds"])
-    fams, share = a_families(gap_merge(list(orc.values())))
-    cell = {"gap": round(g, 3), "se": round(se, 3), "seeds": n, "a_share": round(share, 3), "closable_estimate": round(g * share, 3), "families": fams,
+        if bad and len(refreshed) < gs["refreshes"]:
+            refreshed.append({"block": refresh_block(len(refreshed)), "seeds": step, "after": n, "why": bad, "gap": [round(g, 3), round(se, 3)]})
+            log("follow %s LOOKS BAD (%s): a map seed refresh ADDED on top, seeds %d.. (%d seeds then)" % (cls, bad, refreshed[-1]["block"], n + step))
+            continue
+        if n >= cap:
+            log("follow %s: UNSETTLED after the cap: %s" % (cls, " | ".join(why)))
+            break
+        n0 += min(step, cap - n)
+    fams, share = a_families(now)
+    cell = {"gap": round(g, 3), "se": round(se, 3), "seeds": n, "seed_block": GAP_SEEDS0, "seed_list": seeds, "settled": settled, "looks": looks, "refreshed": refreshed,
+            "a_share": round(share, 3), "closable_estimate": round(g * share, 3), "families": fams,
             "worlds": {w: [round(x, 3) for x in mse([f[4] - f[3] for f in m["fights"]])] for w, m in orc.items()}}
     st["cells"][cls], st["rows"][cls] = cell, []
     log("follow %s: gap %+.2f (se %.2f, %d seeds), (a) share %.0f%%, families %s" % (cls, g, se, n, 100 * share, ",".join(fams) or "-"))
@@ -2377,8 +3036,9 @@ def gap_search(st, order):
         final = final_curves()
         for c in sorted(set(changed)):
             for w in A.worlds:
-                n = st["cells"]["%s/%s" % (c, w)]["seeds"]
-                fin = gap_merge(gap_runs([(w, c, final, s, True) for s in range(GAP_SEEDS0, GAP_SEEDS0 + n)]))
+                cl = st["cells"]["%s/%s" % (c, w)]
+                n, b0 = cl["seeds"], cl.get("seed_block", GAP_SEEDS0)
+                fin = gap_merge(gap_runs([(w, c, final, s, True) for s in cl.get("seed_list") or range(b0, b0 + n)]))   # every seed of the sample (with its refresh blocks)
                 g, se = mse([uo - ui for *_, ui, uo in fin["fights"]])
                 st["cells"]["%s/%s" % (c, w)]["after_search"] = [round(g, 3), round(se, 3)]
                 log("gap %s on %s after the (a) search: %+.2f (se %.2f)" % (c, w, g, se))
@@ -3228,10 +3888,38 @@ def rerun_after(name, done, rest):
     return [], ""
 
 
-def carry_over(old, cells_now, bin_sha_now=None):
+def same_behaviour(old):
+    """S1a item 3 (the trap of carry_over): is the binary that made an old summary the same BEHAVIOUR as this one on every cell of that
+    summary? Its --sim-flags wrapper (config.bin, in --out) names it; its behaviour ids must be IN THE STORE (recorded while it was live:
+    a path rebuilt since is never measured again for it), and equal to this binary's, at the j level on every cell and, when the summary
+    holds an oracle stage (gap, follow, spells), at the oracle level too. -> (True | False, why)."""
+    if not REUSER:
+        return False, "--no-reuse"
+    ow = old.get("config", {}).get("bin")
+    if not ow or not os.path.exists(ow):
+        return False, "its wrapper %s is gone" % ow
+    ob, nb = sha(ow), sha(A.bin)
+    levels = ["j"] + (["oracle"] if set(old.get("stages", {})) & {"gap", "follow", "spells"} else [])
+    differ = []
+    worlds = old.get("config", {}).get("worlds") or ["builtin"]
+    for c in old.get("config", {}).get("cell_list") or list(CELLS):
+        for lv in levels:   # review-s1a F2: per SCOPE: every world of the old run (config g3), and every other scope the old binary measured the cell in
+            for sc in sorted({storemod.scope_of(c, w) for w in worlds} | set(STORE.scopes_of(ob, c, lv))):
+                was = STORE.bid(ob, sc, lv)
+                try:
+                    now = REUSER.bid(nb, A.bin, sc, lv) if was else None
+                except SystemExit as e:   # a world this run cannot play (its list files are gone): not proven equal
+                    now, was = None, was and "unplayable: %s" % e
+                if was is None or was != now:
+                    differ.append("%s/%s %s" % (sc, lv, "not recorded for the old binary" if was is None else "differs"))
+    return (not differ), ("; ".join(differ[:6]) + (" ..." if len(differ) > 6 else "")) if differ else "behaviour ids equal on every cell (%s)" % "+".join(levels)
+
+
+def carry_over(old, cells_now, bin_sha_now=None, behaviour=None):
     """What a resumed or one-stage run takes from the summary.json already in --out: every stage's result, the decisions, the withheld
     list. NOTHING when that summary was made by ANOTHER SIMULATOR BINARY (config.bin_sha, recorded since sim v4 slice 1): every number in
-    it is another world's, and the cache (keyed by the binary's hash) replays none of it, so the round starts clean and says so. A
+    it is another world's, and the cache (keyed by the binary's hash) replays none of it, so the round starts clean and says so; UNLESS
+    `behaviour` (same_behaviour, S1a item 3) proves the old binary's behaviour id equal to this one's on every cell, when it is carried. A
     summary with no recorded hash (an older driver) is carried with a warning. EXCEPT also when that summary is of a run with ANOTHER CELL SET (--cells 15 against all; a summary from before the driver recorded
     its cells counts as 15): its joint and recalib stages graded a table of other classes, so both are dropped with the withheld list,
     and this run decides them again. (Round 2 of 11-19: a summary seeded from a 15-cell round carried recalib rows of 15 classes into a
@@ -3239,7 +3927,10 @@ def carry_over(old, cells_now, bin_sha_now=None):
     lines = []
     was_bin = old.get("config", {}).get("bin_sha")
     if bin_sha_now and was_bin and was_bin != bin_sha_now:
-        return ["RESUME: the summary in --out was made by another simulator binary (sha256 %s, now %s): NOTHING is carried over, every stage of this run decides again (its cached results belong to the other binary too)" % (was_bin[:12], bin_sha_now[:12])]
+        same, why = behaviour(old) if behaviour else (False, "no behaviour check")
+        if not same:
+            return ["RESUME: the summary in --out was made by another simulator binary (sha256 %s, now %s) whose behaviour is not proven equal (%s): NOTHING is carried over, every stage of this run decides again" % (was_bin[:12], bin_sha_now[:12], why)]
+        lines.append("RESUME: the summary in --out was made by another simulator binary (sha256 %s, now %s), but %s: carried over (its results are served through verified reuse)" % (was_bin[:12], bin_sha_now[:12], why))
     if bin_sha_now and not was_bin:
         lines.append("RESUME: the summary in --out records no simulator hash (an older driver): carried over, UNCHECKED against this binary")
     SUMMARY["stages"], SUMMARY["open_decisions"] = old.get("stages", {}), [d for d in old.get("open_decisions", []) if d.get("stage")]
@@ -3301,7 +3992,7 @@ def main():
     global A, CFG, POOL
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--bin", required=True, help="the built simulator (SIM_OUT of tools/iaus_sim/run.sh)")
-    ap.add_argument("--out", required=True, help="the run's directory: cache.jsonl, progress.log, summary.json, summary.md")
+    ap.add_argument("--out", required=True, help="the run's directory: progress.log, summary.json, summary.md (the results are in the store, --store)")
     ap.add_argument("--sight-knobs", action="store_true", help="search the knobs that read sight too (SIGHT_GATED_*). OFF: the lab's sight is geometry whose error against the engine's rays is not measured")
     ap.add_argument("--smoke", action="store_true", help="a few seeds and knobs, every stage exercised; its numbers are NOT results")
     ap.add_argument("--for-class", help="THE NEW-CLASS WORKFLOW (iaus-sim-v2.md 34.4): one class (a new or changed row), on an --out that holds the earlier run: sets --classes to it and --stages to prep,classes,joint,edge,gap,floor,summary")
@@ -3323,7 +4014,11 @@ def main():
     ap.add_argument("--jobs", type=int, default=os.cpu_count() or 16)
     ap.add_argument("--decisions", choices=("auto", "ask"), default="auto", help="auto (default): every former open decision is decided by a rule (class card + potion gates, tuner-auto-decisions.md) or is a report-only note, all in summary.json auto_decisions; ask: the old open decisions, no card / potion gate")
     ap.add_argument("--replay", help="replay the open_decisions of an earlier summary.json through the automatic rules, offline (no simulator), and print the table")
+    ap.add_argument("--store", help="the result store (store.py, SQLite): default $MFO_TUNE_STORE, else <parent of --out>/store/results.sqlite, shared by every round of this machine")
+    ap.add_argument("--no-reuse", dest="reuse", action="store_false", help="never serve a result of another binary, even of an equal behaviour id (S1a item 3)")
+    ap.add_argument("--store-only", action="store_true", help="read the store only (a replay proof or an audit): any result it lacks stops the run instead of running the simulator")
     ap.add_argument("--no-emit-runs", dest="emit_runs", action="store_false", help="do not write one dashboard results file per finished sweep")
+    ap.add_argument("--emit-redo", action="store_true", help="render again the dashboard files of sweeps whose render was dropped or failed (or, from a driver before S1a, only submitted)")
     A = ap.parse_args()
     global ALLOW_SIGHT_KNOBS
     ALLOW_SIGHT_KNOBS = bool(A.sight_knobs)
@@ -3366,18 +4061,25 @@ def main():
                 os.chmod(wrap, 0o755)
             setattr(A, which, wrap)
     POOL = cf.ThreadPoolExecutor(max_workers=A.jobs)
+    global EMIT, STORE
+    A.store = os.path.abspath(A.store or storemod.default_path(A.out))
+    STORE = storemod.Store(A.store)
+    global REUSER
+    REUSER = Reuser(STORE, log) if A.reuse else None
+    EMIT = Emitter(emit_mark)
     load_cache()
     prev = os.path.join(A.out, "summary.json")
     if os.path.exists(prev):   # a resumed or one-stage run sees what the earlier stages decided (the accepted values feed the later stages)
         try:
             old = json.load(open(prev))
             if old.get("config", {}).get("smoke") == A.smoke:
-                for line in carry_over(old, A.cells, bin_sha):
+                for line in carry_over(old, A.cells, bin_sha, same_behaviour):
                     log(line)
         except ValueError:
             pass   # cut off by a kill: every stage it held replays from the cache
-    SUMMARY["config"] = dict(CFG, smoke=A.smoke, worlds=A.worlds, bin=A.bin, sim_flags=A.sim_flags, world=A.world, knobs=A.knobs, cells=A.cells, cell_list=list(CELLS), bin_sha=bin_sha, classes=A.classes, stages=A.stages)
-    log("START%s stages=%s worlds=%s cache=%d results" % (" (SMOKE)" if A.smoke else "", A.stages, ",".join(A.worlds), len(CACHE)))
+    SUMMARY["config"] = dict(CFG, smoke=A.smoke, worlds=A.worlds, bin=A.bin, sim_flags=A.sim_flags, world=A.world, knobs=A.knobs, cells=A.cells, cell_list=list(CELLS), bin_sha=bin_sha, classes=A.classes, stages=A.stages, store=A.store)
+    c = STORE.counts()
+    log("START%s stages=%s worlds=%s store=%s (%d rows, %d texts)" % (" (SMOKE)" if A.smoke else "", A.stages, ",".join(A.worlds), A.store, c["rows"], c["texts"]))
     stages = {"prep": stage_prep, "rejudge": stage_rejudge, "classes": stage_classes, "joint": stage_joint, "edge": stage_edge, "globals": stage_globals, "consts": stage_consts, "floor": stage_floor, "rating": stage_rating, "recalib": stage_recalib, "gap": stage_gap, "follow": stage_follow, "spells": stage_spells, "logistics": stage_logistics, "worth": stage_worth, "loot": stage_loot}
     order = A.stages.split(",")
     done = []
@@ -3407,7 +4109,7 @@ def main():
             order[i:i] = again
     SUMMARY["ship"] = ship_state()
     save_summary()
-    EMIT.shutdown(wait=True)
+    finish_emits()
     log("DONE: %s/summary.md, %d open decision(s), %d automatic decision(s)" % (A.out, len(SUMMARY["open_decisions"]), len(SUMMARY["auto_decisions"])))
     return 0
 
