@@ -21,18 +21,24 @@ namespace MFO::RapportBias {
             std::uint8_t rank = 0;
             float        strength = -1.0f;
             bool         enabled = false;
-            bool         verify = false;   // a write was posted: read it back next tick
+            bool         verify = false;   // a write was posted: read it back once an unpaused tick has passed since the post
+            long         verifyDue = 0;    // g_unpausedTicks value at which the read-back may run
         };
         std::unordered_map<RE::FormID, Entry> g_entries;
 
         // Released but not yet confirmed gone: unresolved at release time (retried each tick), or removal posted (read back next tick).
-        struct Pending { bool posted = false; int tries = 0; };
+        struct Pending { bool posted = false; int tries = 0; long due = 0; };
         std::unordered_map<RE::FormID, Pending> g_pending;
         constexpr int kPendingGiveUp = 600;   // ticks (~80 s at the pump rate) before an actor that never resolves is given up on, said
 
         // The load sweep for followers MFO knows (g_followers) who are not in the active party: once per session each.
         std::unordered_map<RE::FormID, int> g_sweepTries;
         std::unordered_set<RE::FormID>      g_swept;
+
+        // Posts drain only in the player's per-frame Update, never under a pause (MainThread.h), so a read-back is due only after one
+        // UNPAUSED tick has run since the post (the engine had a frame to drain it). Counted per Tick call while the game is not paused.
+        long g_unpausedTicks = 0;
+        bool g_paused = false;
 
         RE::SpellItem* Ability(std::size_t a_row, int a_step) {
             if (a_row >= kRows || a_step < 1 || a_step > kMaxStep) return nullptr;
@@ -60,6 +66,15 @@ namespace MFO::RapportBias {
             return avo ? avo->GetActorValue(a_row.av) : 0.0f;
         }
 
+        // The world is loading or just changed: the process lists are mid-rebuild and every follower reads absent, so "not in the party"
+        // cannot be judged (Followers.cpp kLoadWindowS, the window the follower claim-through-load rule uses).
+        bool InLoadWindow() {
+            auto* ui = RE::UI::GetSingleton();
+            if (!ui || ui->IsMenuOpen(RE::LoadingMenu::MENU_NAME)) return true;
+            const float since = Followers::SecondsSinceTransition();
+            return since >= 0.0f && since <= 60.0f;
+        }
+
         // Post the removal of every one of our abilities (EngineOps re-checks HasSpell on the main thread, so a repeat is harmless).
         void PostRemoveAll(RE::Actor* a_actor) {
             for (std::size_t i = 0; i < kRows; ++i)
@@ -78,8 +93,10 @@ namespace MFO::RapportBias {
         }
 
         void ReadBack(RE::Actor* a_actor, RE::FormID a_id, const Entry& a_e) {
-            bool bad = false;
+            bool bad = false, valueKnown = true;
             float cur[kRows], perm[kRows];
+            // An actor out of the high process has no applied effects yet: his current value is not readable, which is not a failed write.
+            if (!a_actor->GetHighProcess()) valueKnown = false;
             int   held[kRows];
             for (std::size_t i = 0; i < kRows; ++i) {
                 bool many = false;
@@ -87,7 +104,7 @@ namespace MFO::RapportBias {
                 perm[i] = Permanent(a_actor, kRapportBiasRows[i]);
                 cur[i]  = Current(a_actor, kRapportBiasRows[i]);
                 if (many || held[i] != a_e.want[i]) bad = true;
-                else if (a_e.want[i] > 0 && cur[i] + 0.01f < perm[i] + static_cast<float>(a_e.want[i])) bad = true;   // below his own + our step
+                else if (valueKnown && a_e.want[i] > 0 && cur[i] + 0.01f < perm[i] + static_cast<float>(a_e.want[i])) bad = true;   // below his own + our step
             }
             const char* nm = a_actor->GetName() ? a_actor->GetName() : "?";
             const auto text = [&]() {
@@ -95,8 +112,11 @@ namespace MFO::RapportBias {
                                    a_e.want[0], held[0], cur[0], perm[0], a_e.want[1], held[1], cur[1], perm[1]);
             };
             if (bad)
-                spdlog::warn("[rapport] read-back {} {:08X}: NOT as written: {} -- the write was skipped or the value is lowered by another effect; "
-                             "left as is (the next load's reconcile corrects the abilities)", nm, a_id, text());
+                spdlog::warn("[rapport] read-back {} {:08X}: NOT as written: {} -- the abilities he holds differ, or the value is lowered by another effect "
+                             "(a write that did not land is named by EngineOps on the main thread); left as is (the next load's reconcile corrects the abilities)",
+                             nm, a_id, text());
+            else if (!valueKnown)
+                spdlog::info("[rapport] read-back {}: cannot read his value (not in the high process); abilities held: {}", nm, text());
             else
                 spdlog::info("[rapport] read-back {}: {}", nm, text());
         }
@@ -113,6 +133,11 @@ namespace MFO::RapportBias {
         const bool  on       = Config::g_rapportBias.load();
         const float strength = on ? std::clamp(Config::g_rapportBiasStrength.load(), 0.0f, 2.0f) : 0.0f;
         const bool  biasOn   = on && strength > 0.0f;
+        {
+            auto* ui = RE::UI::GetSingleton();
+            g_paused = !ui || ui->GameIsPaused();
+            if (!g_paused) ++g_unpausedTicks;
+        }
 
         for (const auto& h : Followers::g_active) {
             auto* actor = h.get().get();
@@ -127,7 +152,7 @@ namespace MFO::RapportBias {
             auto& e = it->second;
             if (first) { g_pending.erase(id); g_sweepTries.erase(id); }
 
-            if (e.verify) { e.verify = false; ReadBack(actor, id, e); }
+            if (e.verify && !g_paused && g_unpausedTicks >= e.verifyDue) { e.verify = false; ReadBack(actor, id, e); }
 
             // What he should have: the rank's step, never past his room (engine max minus his PERMANENT value; temporary effects such as
             // Courage do not shrink it, so it is stable).
@@ -160,14 +185,16 @@ namespace MFO::RapportBias {
                             spdlog::warn("[rapport] bias {} {:08X}: {} +{} ability is not in MFO.esp (old ESP?), nothing added", nm, id, kRapportBiasRows[i].name, s);
                         continue;
                     }
-                    if (s == want[i]) { if (!actor->HasSpell(sp)) EngineOps::AddSpell(actor, sp); }
-                    else if (actor->HasSpell(sp) || (!first && e.want[i] == s)) EngineOps::RemoveSpell(actor, sp);   // held, or posted-not-landed
+                    // No worker-side HasSpell filter: a removal may still be queued (a load sweep, a release), so the worker's read can lie.
+                    // EngineOps re-checks HasSpell on main and posts drain in order, so the LAST post wins.
+                    if (s == want[i]) EngineOps::AddSpell(actor, sp);
+                    else EngineOps::RemoveSpell(actor, sp);
                 }
             }
             spdlog::info("[rapport] bias {} {:08X} conf +{}->+{} (his permanent {:.2f}) assist +{}->+{} (his permanent {:.2f}) (rank {}, strength {:.2f}, {})",
                          nm, id, held[0], want[0], perm[0], held[1], want[1], perm[1], rank, strength, enabled ? "on" : "off");
             for (std::size_t i = 0; i < kRows; ++i) e.want[i] = want[i];
-            e.rank = rank; e.enabled = enabled; e.strength = strength; e.verify = true;
+            e.rank = rank; e.enabled = enabled; e.strength = strength; e.verify = true; e.verifyDue = g_unpausedTicks + 1;
         }
 
         // Released followers: retry the unresolved, then read back the removal.
@@ -184,10 +211,12 @@ namespace MFO::RapportBias {
             if (!it->second.posted) {
                 PostRemoveAll(actor);
                 it->second.posted = true;
+                it->second.due = g_unpausedTicks + 1;
                 spdlog::info("[rapport] bias {} {:08X}: released late (he resolves now), our abilities removed", actor->GetName() ? actor->GetName() : "?", it->first);
                 ++it;
                 continue;
             }
+            if (g_paused || g_unpausedTicks < it->second.due) { ++it; continue; }   // the removal cannot have drained yet
             if (HoldsAny(actor))
                 spdlog::warn("[rapport] read-back {} {:08X}: released, but he still holds one of our abilities (the removal was skipped); the next load's "
                              "reconcile removes it", actor->GetName() ? actor->GetName() : "?", it->first);
@@ -198,7 +227,9 @@ namespace MFO::RapportBias {
 
         // THE LOAD SWEEP for followers MFO knows but who are not in the party now (dismissed in an earlier session, or not recruited
         // yet this load): once each, remove any of OUR abilities he carries. Anyone else is never touched.
+        const bool loadWindow = InLoadWindow();
         for (const auto& [id, rec] : g_followers) {
+            if (loadWindow) break;   // absence from g_active is not a fact while the lists rebuild
             if (g_entries.count(id) || g_pending.count(id) || g_swept.count(id)) continue;
             auto* actor = RE::TESForm::LookupByID<RE::Actor>(id);
             if (!actor) {
@@ -208,12 +239,14 @@ namespace MFO::RapportBias {
                 }
                 continue;
             }
+            // Still a follower (eligible teammate, e.g. waiting in another cell, not yet in the process list): never swept; judged again later.
+            if (Followers::IsEligibleFollower(actor)) continue;
             g_swept.insert(id);
             if (HoldsAny(actor)) {
                 PostRemoveAll(actor);
                 spdlog::info("[rapport] sweep {} {:08X}: he is not in the party and carried our abilities from an earlier session, removed",
                              actor->GetName() ? actor->GetName() : "?", id);
-                g_pending[id].posted = true;   // read back next tick
+                g_pending[id] = Pending{ true, 0, g_unpausedTicks + 1 };   // read back after an unpaused tick
             }
         }
     }
@@ -233,7 +266,7 @@ namespace MFO::RapportBias {
         }
         if (!had && !HoldsAny(actor)) return;
         PostRemoveAll(actor);
-        g_pending[a_actorID] = Pending{ true, 0 };   // read back next tick
+        g_pending[a_actorID] = Pending{ true, 0, g_unpausedTicks + 1 };   // read back after an unpaused tick
         spdlog::info("[rapport] bias {} {:08X} released: our abilities removed", actor->GetName() ? actor->GetName() : "?", a_actorID);
     }
 

@@ -9182,8 +9182,8 @@ rank I/II +0, III/IV +1, V +2 (floor of `peak * (rank-1)/4 * fRapportBiasStrengt
 through `EngineOps::AddSpell` / `RemoveSpell` (posted, #83; re-checked with HasSpell on main). The .ess keeps them, so NO ledger and NO co-save:
 at a follower's first sight each session `Tick` asks `HasSpell` for ITS OWN abilities, logs what it found, and corrects it (a bias ability he
 should not have is removed: toggle off, rank dropped, MFO off). `Tick` (worker, once per diag pump after `Followers::Refresh`, `Diagnostics.cpp`)
-also (a) reads the abilities and the value back the tick after a write (`[rapport] read-back`, WARN on mismatch), (b) retries a release whose
-actor did not resolve (`g_pending`), (c) sweeps once per session every `g_followers` member NOT in the party for leftover abilities.
+also (a) reads the abilities and the value back after a write, deferred until an UNPAUSED tick has run since the post (posts never drain under a pause; an actor out of the high process is INFO "cannot read", not WARN; the exact HasSpell after-state is logged by `EngineOps::AddSpell/RemoveSpell` on main) (`[rapport] read-back`, WARN on mismatch), (b) retries a release whose
+actor did not resolve (`g_pending`), (c) sweeps once per session every `g_followers` member who is NOT an eligible follower (`Followers::IsEligibleFollower`) for leftover abilities, never while the LoadingMenu is open or within 60 s of `Followers::SecondsSinceTransition` (the `kLoadWindowS` window). Adds/removes are posted on first sight and on every change WITHOUT a worker-side HasSpell filter (the last post wins, in drain order).
 `Release` ← `ReleaseHeldStateImpl` full path (`Followers.cpp`: dismissal, MFO off, roster removal; NOT the transient load-window drop);
 `Reset` ← `ResetAllState`. **TO CHANGE THE CURVE edit `kRapportBiasRows` (peak per value + engine max) in `RapportBias.h`; the rank shape is
 `BiasStep`; a new step or value is a new ESP row (generator + Forms.h, append only) plus a table row; the on/off + multiplier are `bRapportBias` /
