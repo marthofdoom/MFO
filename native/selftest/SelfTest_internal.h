@@ -179,6 +179,8 @@ namespace MFO::SelfTest {
     void                         RegisterBuffPotion(); // TestsBuffPotion.cpp: the buff-potion scoring test (feat/buff-potions; called from RegisterAll, after RegisterT2)
     void                         RegisterStorage();    // TestsStorage.cpp: the off-class storage tests (feat/offclass-storage; called from RegisterAll, after RegisterBuffPotion)
     void                         RegisterPerkEffects();// TestsPerkEffects.cpp: the perk-effect table test (1dfcuabd2pk; called from RegisterAll, after RegisterStorage)
+    void                         RegisterSweep();      // TestsSweep.cpp: the 1208 sweep (fix.fortify_health_buff, csty.dual_wield_gate, iaus.follower_toggle); called from RegisterAll, last
+    const std::vector<ManualItem>& SweepManualItems();   // TestsSweep.cpp: soulgem.charge, apmf.weapon_admission, runtime.1_7_104 (appended to ManualItems())
     void                         ClearT2State();       // TestsT2.cpp: their main-thread result cache (called by ClearTestState)
     const std::vector<ManualItem>& T2ManualItems();    // TestsT2.cpp: the T2 steps a human must judge (appended to ManualItems())
     void                         ClearRapportRankOverrides();   // TestsChecks.cpp: every DEV rank override (ClearAll)

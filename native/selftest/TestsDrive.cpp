@@ -631,7 +631,7 @@ namespace MFO::SelfTest {
                                  a.state, a.budget, a.shots, a.corrected, a.hits, a.hitsOther, a.misses, a.pending, a.windowMisses, a.windowFill, a.uncorrectable,
                                  a.wouldCorrect, a.rankStood);
             if (a.state >= 1 && a.state <= 2) s.n[1] = 1;
-            if (a.state == 3) return Step::Fail("Harbinger refused the ch.29 AimSolve seat (state 3; MFO cannot see the refusal reason: see APMF.log 'ProjectileAim REFUSED', ClickUp 1dfcuabg82n): " + s.note);
+            if (a.state == 3) return Step::Fail("Harbinger refused the ch.29 AimSolve seat (state 3; MFO cannot see the reason): read APMF.log for the '[ch.29] ... NOT installed' line, which names why the seat was not installed (not an MFO INI or runtime fault by itself; ClickUp 1dfcuabg82n): " + s.note);
             if (s.n[1] == 0 && c.elapsed - s.n[0] > 45.0f)
                 return Step::Fail("no ch.29 claim engaged 45 s after the Archer equip (the sweep files one per ranged class follower): " + s.note);
             if (a.windowFill >= 10) {

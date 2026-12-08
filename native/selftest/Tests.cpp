@@ -273,6 +273,55 @@ namespace MFO::SelfTest {
             }
             return false;
         }
+        // COLD COMBAT INVENTORY (12-08): was there a combat item for the bound-bow spell in the follower's CombatInventory when the rule's claim fired?
+        // The engine builds its combat items from what he can afford and carry; a spell with no item there can never be "chosen" by his own AI. Read on
+        // the MAIN thread (a posted closure; the controller and its inventory are engine objects), cached under a leaf lock. CombatController::inventory
+        // is at +0x10 (below the +0x68 version split, TESCombatStyle at 0x38 is read the same way elsewhere); the seven inventoryItems arrays are
+        // CombatInventory +0x08 (fork RE/C/CombatInventory.h). Pure read; the verdict text only, never the verdict.
+        struct ColdRead { bool done = false, hadCc = false, hadInv = false, hasItem = false; int items = 0; };
+        std::mutex                           g_coldMx;   // leaf lock
+        std::unordered_map<RE::FormID, ColdRead> g_cold;
+        void RequestCold(RE::FormID a_id, RE::FormID a_spell) {
+            {
+                std::lock_guard lk(g_coldMx);
+                g_cold[a_id] = ColdRead{};
+            }
+            MainThread::Post([a_id, a_spell]() {
+                ColdRead r;
+                auto* a  = RE::TESForm::LookupByID<RE::Actor>(a_id);
+                auto* cc = a ? a->GetActorRuntimeData().combatController : nullptr;
+                r.hadCc  = cc != nullptr;
+                auto* inv = cc ? cc->inventory : nullptr;
+                r.hadInv = inv != nullptr;
+                if (inv) {
+                    for (auto& arr : inv->inventoryItems) {
+                        for (std::uint32_t i = 0; i < arr.size(); ++i) {
+                            auto* it = arr[i].get();
+                            if (!it) continue;
+                            ++r.items;
+                            if (it->item && it->item->GetFormID() == a_spell) r.hasItem = true;
+                        }
+                    }
+                }
+                r.done = true;
+                std::lock_guard lk(g_coldMx);
+                g_cold[a_id] = r;
+            });
+        }
+        std::string ColdText(RE::FormID a_id) {
+            ColdRead r;
+            {
+                std::lock_guard lk(g_coldMx);
+                auto it = g_cold.find(a_id);
+                if (it == g_cold.end()) return "combat inventory at claim time: not read";
+                r = it->second;
+            }
+            if (!r.done)    return "combat inventory at claim time: read pending";
+            if (!r.hadCc)   return "combat inventory at claim time: he had no combat controller";
+            if (!r.hadInv)  return "combat inventory at claim time: the controller had no inventory yet (COLD)";
+            if (!r.hasItem) return std::format("combat inventory at claim time: COLD for the spell (no combat item for it among {} item(s))", r.items);
+            return std::format("combat inventory at claim time: warm (a combat item for the spell exists among {} item(s))", r.items);
+        }
         const char* BowPre(Ctx& c) {
             if (!g_sinkLive.load()) return "the self-test hit sink registered (posted on the first tick)";
             const RE::FormID bb = VanillaForm(kBoundBowLocal);
@@ -307,6 +356,7 @@ namespace MFO::SelfTest {
                 if (g.enabled && Has(s.set[0], g.actionParamForm) && g.lastFiredAt >= c.startedAt && !s.b[0]) {
                     s.b[0] = true;
                     s.n[2] = c.elapsed;
+                    RequestCold(c.id, g.actionParamForm);   // the claim time: read once now (main thread), reported in every verdict text below
                 }
             auto* bow = BoundBowInHand(c.follower);
             if (bow && !s.b[1]) {
@@ -319,8 +369,8 @@ namespace MFO::SelfTest {
                 std::lock_guard lk(g_shotMx);
                 shots.assign(g_shots.begin(), g_shots.end());
             }
-            s.note = std::format("rule fired {}, bound bow in hand {}{}", s.b[0] ? "yes" : "no", s.b[1] ? "yes" : "no",
-                                 s.b[1] ? std::format(" (since t={:.1f}s)", s.n[0]) : "");
+            s.note = std::format("rule fired {}, bound bow in hand {}{}; {}", s.b[0] ? "yes" : "no", s.b[1] ? "yes" : "no",
+                                 s.b[1] ? std::format(" (since t={:.1f}s)", s.n[0]) : "", s.b[0] ? ColdText(c.id) : std::string("combat inventory: rule not fired yet"));
             if (s.b[1]) {
                 for (const auto& sh : shots) {
                     if (sh.cause != c.id || sh.atMs < s.n[1] || !IsBoundBowForm(sh.source)) continue;
@@ -614,6 +664,10 @@ namespace MFO::SelfTest {
         ClearDrivenState();
         ClearT2State();
         ClearCarrierState();
+        {
+            std::lock_guard lk(g_coldMx);
+            g_cold.clear();
+        }
         std::lock_guard lk(g_hmsMx);
         g_hms.clear();
     }
@@ -642,6 +696,7 @@ namespace MFO::SelfTest {
         };
             for (const auto& m : T2ManualItems()) v.push_back(m);   // TestsT2.cpp: the T2 field-session steps
             for (const auto& m : CarrierManualItems()) v.push_back(m);   // TestsCarrier.cpp: M-C0 carrier.save
+            for (const auto& m : SweepManualItems()) v.push_back(m);   // TestsSweep.cpp: the 1208 sweep's untestable items
             return v; }();
         return k;
     }
@@ -674,6 +729,7 @@ namespace MFO::SelfTest {
         RegisterStorage();      // TestsStorage.cpp: storage.* (feat/offclass-storage, pure + one INFO)
         RegisterPerkEffects();  // TestsPerkEffects.cpp: perk.effects_table (1dfcuabd2pk, read-only)
         RegisterCarrier();      // TestsCarrier.cpp: M-C0, the carrier row driver (Harbinger ABI v50)
+        RegisterSweep();        // TestsSweep.cpp: the 1208 sweep (fortify health, dual-wield gate, IAUS per-follower toggle)
     }
 
 }

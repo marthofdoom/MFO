@@ -463,6 +463,23 @@ namespace MFO::SelfTest {
                          kRetestMarker1207d, cleared, std::size(kRetestIds1207d));
         }
 
+        // CODE RETEST (12-08 sweep): bound_bow.fires (verdict text now reports whether his combat inventory was cold at claim time) and aim.h5_miss_budget
+        // (the state-3 FAIL text points at APMF.log's '[ch.29] ... NOT installed' line) changed their evidence, and the three new sweep tests (a stored
+        // result of a same-named older run, if any, must not hide them). Same shape as the markers above.
+        constexpr const char*      kRetestMarker1208 = "_retest.1208";
+        constexpr std::string_view kRetestIds1208[]  = {
+            "bound_bow.fires", "aim.h5_miss_budget",
+            "fix.fortify_health_buff", "csty.dual_wield_gate", "iaus.follower_toggle" };
+        void ApplyCodeRetest1208() {
+            std::lock_guard lk(g_mx);
+            if (g_results.contains(kRetestMarker1208)) return;
+            std::size_t cleared = 0;
+            for (const auto id : kRetestIds1208) cleared += g_results.erase(std::string(id));
+            g_results[kRetestMarker1208] = { true, 0, "the 12-08 sweep tests were cleared once (bound_bow / aim.h5 evidence text, fortify health, dual-wield gate, IAUS toggle)", true };
+            spdlog::info("[selftest] code retest {}: cleared {} stale result(s) of {} listed test(s); they run again on this load",
+                         kRetestMarker1208, cleared, std::size(kRetestIds1208));
+        }
+
         // One end for every way a run stops. a_complete = PASS / FAIL / INFO (persisted); else RETRY / ABORT.
         // EVERY end tears the run's setup down first (rows, class state, probes), then removes its fixtures / spawn / damage.
         // a_countRetry: a RETRY counts toward kRetryCap. The t=0 safety refusals (the bystander / essential gate, Fixtures.cpp "refused, ...")
@@ -791,6 +808,7 @@ namespace MFO::SelfTest {
             ApplyResetIni();
             ApplyCodeRetestRowOrder();
             ApplyCodeRetest1207d();
+            ApplyCodeRetest1208();
             ApplyCodeRetest1207c();   // to add another one-shot retest: a marker + id list like these two, called here
             LogPending("after load", true);
         }
