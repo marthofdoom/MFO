@@ -24,31 +24,49 @@
 #include "Runtime.h"
 
 #include <algorithm>
+#include <chrono>
+#include <functional>
+#include <memory>
 #include <cmath>
 #include <unordered_map>
 
 namespace MFO::SelfTest {
 
-    RE::NiPoint3 SpawnPointFor(RE::Actor* a_follower, float* a_nearestCreature, float* a_headingDeg) {
+    SpawnPick SpawnPointFor(RE::Actor* a_follower) {
         std::vector<RE::NiPoint3> creatures;
         NeutralCreaturePositions(a_follower, creatures);
         const auto  origin = a_follower->GetPosition();
         const float base   = a_follower->GetAngleZ();
         constexpr float kTwoPi = 6.28318530718f;
-        RE::NiPoint3 best = origin;
-        float bestNearest = -1.0f, bestOffset = 0.0f;
-        for (int i = 0; i < kSpawnHeadings; ++i) {   // i = 0 is his own heading: wins every tie (strictly greater to displace it)
-            const float off = kTwoPi * static_cast<float>(i) / static_cast<float>(kSpawnHeadings);
+        auto nearestAt = [&](const RE::NiPoint3& a_pt) {
+            float nearest = 1.0e9f;
+            for (const auto& c : creatures) nearest = std::min(nearest, c.GetDistance(a_pt));
+            return nearest;
+        };
+        auto pointAt = [&](float a_off) {
             auto pos = origin;
-            pos.x += std::sin(base + off) * kSpawnAhead;
-            pos.y += std::cos(base + off) * kSpawnAhead;
-            float nearest = 1.0e9f;   // no creature loaded: every heading ties
-            for (const auto& c : creatures) nearest = std::min(nearest, c.GetDistance(pos));
-            if (nearest > bestNearest + 1.0f) { best = pos; bestNearest = nearest; bestOffset = off; }
+            pos.x += std::sin(base + a_off) * kSpawnAhead;
+            pos.y += std::cos(base + a_off) * kSpawnAhead;
+            return pos;
+        };
+        SpawnPick pick;
+        pick.anyCreature = !creatures.empty();
+        pick.pt          = pointAt(0.0f);
+        pick.nearestCreature = nearestAt(pick.pt);
+        // His own heading whenever no creature is inside the sight horizon of that point (the gate passes there): today's behaviour.
+        if (!pick.anyCreature || pick.nearestCreature > SightHorizon(true)) return pick;
+        // Refused there: the heading FARTHEST from the nearest creature (strictly greater to displace the earlier one).
+        for (int i = 1; i < kSpawnHeadings; ++i) {
+            const float off = kTwoPi * static_cast<float>(i) / static_cast<float>(kSpawnHeadings);
+            const auto  pos = pointAt(off);
+            const float nearest = nearestAt(pos);
+            if (nearest > pick.nearestCreature + 1.0f) { pick.pt = pos; pick.nearestCreature = nearest; pick.headingDeg = off * 180.0f / 3.14159265f; }
         }
-        if (a_nearestCreature) *a_nearestCreature = bestNearest;
-        if (a_headingDeg) *a_headingDeg = bestOffset * 180.0f / 3.14159265f;
-        return best;
+        return pick;
+    }
+
+    std::string NearestCreatureText(const SpawnPick& a_pick) {
+        return a_pick.anyCreature ? std::format("{:.0f}", a_pick.nearestCreature) : std::string("none");
     }
 
     namespace {
@@ -70,10 +88,29 @@ namespace MFO::SelfTest {
             return func(a_foe, a_target, nullptr);
         }
 
+        // MAIN THREAD. A bad placement must be VISIBLE (SetPosition does no ground / navmesh snap): ~2 s after the spawn, one line with the
+        // foe's Z minus the follower's Z, whether it has 3D and sits in an attached cell. Reposts itself each frame until the deadline
+        // (dev only, a few frames long); a foe or follower that is gone by then says so.
+        void PostPlacementCheck(RE::FormID a_foe, RE::FormID a_follower, const std::string& a_testId) {
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+            auto step = std::make_shared<std::function<void()>>();
+            *step = [step, a_foe, a_follower, testId = a_testId, deadline]() {
+                if (std::chrono::steady_clock::now() < deadline) { MainThread::Post(*step); return; }
+                auto* foe = RE::TESForm::LookupByID<RE::Actor>(a_foe);
+                auto* fol = RE::TESForm::LookupByID<RE::Actor>(a_follower);
+                if (!foe || !fol) { spdlog::info("[selftest] spawn {:08X} placement check for {}: foe or follower no longer resolves", a_foe, testId); return; }
+                const auto* cell = foe->GetParentCell();
+                spdlog::info("[selftest] spawn {:08X} placement check for {} (~2 s after): foe Z - follower Z = {:.0f}, 3D loaded={}, cell {:08X} attached={}, distance {:.0f}, dead={}",
+                             a_foe, testId, foe->GetPosition().z - fol->GetPosition().z, foe->Is3DLoaded(), cell ? cell->GetFormID() : 0u,
+                             cell ? cell->IsAttached() : false, foe->GetPosition().GetDistance(fol->GetPosition()), foe->IsDead());
+            };
+            MainThread::Post(*step);
+        }
+
         // MAIN THREAD. Places one hostile in front of the follower at ~700 units, records it in the ledger (same closure) and sets it on
         // him. Returns false + a_note on failure; whatever landed is in the ledger.
-        bool SpawnHostile(RE::Actor* a_follower, const SpawnSpec& a_spec, std::uint32_t a_token, const std::string& a_testId,
-                          std::string& a_note) {
+        bool SpawnHostile(RE::Actor* a_follower, const SpawnSpec& a_spec, const SpawnPick& a_pick, std::uint32_t a_token,
+                          const std::string& a_testId, std::string& a_note) {
             const RE::FormID baseId = VanillaForm(a_spec.baseLocal);
             auto*            base   = baseId ? RE::TESForm::LookupByID<RE::TESBoundObject>(baseId) : nullptr;
             if (!base) { a_note = std::format("Skyrim.esm base {:06X} does not resolve", a_spec.baseLocal); return false; }
@@ -86,9 +123,7 @@ namespace MFO::SelfTest {
                                      static_cast<std::int32_t>(baseId) });   // `before` = the BASE form id: cleanup only deletes an actor that still has it
                 g_spawnRef[a_token] = foe->GetFormID();
             }
-            float nearestCreature = 0.0f, headingDeg = 0.0f;
-            auto  pos = SpawnPointFor(a_follower, &nearestCreature, &headingDeg);
-            foe->SetPosition(pos, true);
+            foe->SetPosition(a_pick.pt, true);
             if (a_spec.holdAliveHealth > 0.0f) {   // Q2: keep him alive until the verdict (the party killed the 12-07 foes in ~5 s); deleted at teardown, no take-back
                 if (auto* avo = foe->AsActorValueOwner()) {
                     const float before = foe->GetActorValueModifier(RE::ACTOR_VALUE_MODIFIER::kTemporary, RE::ActorValue::kHealth);
@@ -103,9 +138,10 @@ namespace MFO::SelfTest {
                 }
             }
             const bool engaged = StartCombatOn(foe, a_follower);
-            a_note = std::format("spawned {:08X} '{}' (Skyrim.esm base {:06X}) ~700 units from the follower (heading {:.0f} deg from his, nearest neutral creature {:.0f} from the spawn point); StartCombat {}",
-                                 foe->GetFormID(), foe->GetName() ? foe->GetName() : "?", a_spec.baseLocal, headingDeg, nearestCreature,
+            a_note = std::format("spawned {:08X} '{}' (Skyrim.esm base {:06X}) ~700 units from the follower (heading {:.0f} deg from his, nearest neutral creature {} from the spawn point); StartCombat {}",
+                                 foe->GetFormID(), foe->GetName() ? foe->GetName() : "?", a_spec.baseLocal, a_pick.headingDeg, NearestCreatureText(a_pick),
                                  engaged ? "issued" : "NOT issued (runtime/seat refused: it fights only if it aggroes on its own)");
+            PostPlacementCheck(foe->GetFormID(), a_follower->GetFormID(), a_testId);
             return true;
         }
 
@@ -156,8 +192,10 @@ namespace MFO::SelfTest {
                 g_acks[a_token] = { false, "refused, the follower is neither essential nor protected: hurting him for the run could kill him", true };
                 return;
             }
+            SpawnPick spawnPick;
             if (req.spawn.on) {   // SAFETY FIRST: nothing is added when a hostile may not be spawned here (RETRY, not an error)
-                if (const char* why = SpawnUnsafeReason(actor)) {
+                spawnPick = SpawnPointFor(actor);   // ONCE, before the foe exists; the gate and SpawnHostile share it
+                if (const char* why = SpawnUnsafeReason(actor, spawnPick)) {
                     std::lock_guard lk(g_mx);
                     g_acks[a_token] = { false, std::string("refused, ") + why, true };
                     return;
@@ -237,7 +275,7 @@ namespace MFO::SelfTest {
             }
             if (failed.empty() && req.spawn.on) {
                 std::string note;
-                if (!SpawnHostile(actor, req.spawn, a_token, testId, note)) failed = "spawn failed: " + note;
+                if (!SpawnHostile(actor, req.spawn, spawnPick, a_token, testId, note)) failed = "spawn failed: " + note;
                 else did.push_back(note);
             }
             {
@@ -427,12 +465,13 @@ namespace MFO::SelfTest {
         MainThread::Post([a_token, testId = a_testId, a_follower, spec = a_spec]() {
             auto* actor = RE::TESForm::LookupByID<RE::Actor>(a_follower);
             if (!actor) return;
-            if (const char* why = SpawnUnsafeReason(actor)) {
+            const SpawnPick pick = SpawnPointFor(actor);
+            if (const char* why = SpawnUnsafeReason(actor, pick)) {
                 spdlog::info("[selftest] respawn for {} refused: {}", testId, why);
                 return;
             }
             std::string note;
-            if (SpawnHostile(actor, spec, a_token, testId, note)) spdlog::info("[selftest] respawn for {}: {}", testId, note);
+            if (SpawnHostile(actor, spec, pick, a_token, testId, note)) spdlog::info("[selftest] respawn for {}: {}", testId, note);
             else spdlog::error("[selftest] respawn for {} FAILED: {}", testId, note);
         });
     }

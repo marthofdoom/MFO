@@ -365,7 +365,7 @@ namespace MFO::SelfTest {
     }
 
     // MAIN THREAD. The refusal reasons are the brief's: never in a town / inhabited cell, never near essential or non-hostile NPCs.
-    const char* SpawnUnsafeReason(RE::Actor* a_follower) {
+    const char* SpawnUnsafeReason(RE::Actor* a_follower, const SpawnPick& a_pick) {
         auto* player = RE::PlayerCharacter::GetSingleton();
         if (!player || !a_follower) return "no player / follower";
         if (player->IsInCombat()) return "the player is already in a fight";
@@ -377,14 +377,15 @@ namespace MFO::SelfTest {
         bool blocked = false;
         constexpr float kNear2 = 3500.0f * 3500.0f;
         // A neutral creature (wildlife, giant, mammoth) blocks only inside the engine's sight horizon of the CHOSEN spawn point
-        // (SpawnPointFor picks the heading farthest from the nearest one, the same call SpawnHostile places the foe with), or inside the
-        // bare fSneakMaxDistance (no exterior multiplier) of the follower: beyond that it cannot notice the party, so it cannot join the fight.
+        // (SpawnPointFor keeps his heading when that passes, else the heading farthest from the nearest creature; the caller passes the
+        // same pick to SpawnHostile), or inside the bare fSneakMaxDistance (no exterior multiplier) of the follower. The follower ring is a
+        // DELIBERATE CLOSE RING (a neutral creature right next to the party is the one that gets pulled in), a heuristic, NOT the limit of
+        // what can notice the party outdoors (that horizon is the larger SightHorizon(true)); a 3000 ring would refuse the field save.
         const float kSightSpawn  = SightHorizon(true);
         const float kSightClose  = SightHorizon(false);
         const float kSightSpawn2 = kSightSpawn * kSightSpawn;
         const float kSightClose2 = kSightClose * kSightClose;
-        float nearestCreature = 0.0f, headingDeg = 0.0f;
-        const RE::NiPoint3 spawnPt = SpawnPointFor(a_follower, &nearestCreature, &headingDeg);
+        const RE::NiPoint3& spawnPt = a_pick.pt;   // computed ONCE by the caller's Post body (SpawnPointFor), before the foe exists
         // The PARTY never blocks: see IsPartyAligned.
         auto isParty = [&](RE::Actor* x) { return IsPartyAligned(a_follower, x); };
         auto nameOf = [](RE::Actor* x) { const char* n = x->GetName(); return std::string(n && *n ? n : "(unnamed)"); };
@@ -441,8 +442,8 @@ namespace MFO::SelfTest {
                         return RE::BSContainer::ForEachResult::kStop;
                     }
                     if (inPad) {
-                        s_why = std::format("rule 'neutral creature sight horizon' ({:.0f} units of the spawn point, {:.0f} of the follower): '{}' {:08X} ({}); spawn heading {:.0f} deg from his, nearest creature to the spawn point {:.0f}",
-                                    kSightSpawn, kSightClose, nameOf(a), a->GetFormID(), detail(a), headingDeg, nearestCreature);
+                        s_why = std::format("rule 'neutral creature sight horizon' ({:.0f} units of the spawn point, {:.0f} of the follower): '{}' {:08X} ({}); spawn heading {:.0f} deg from his, nearest creature to the spawn point {}",
+                                    kSightSpawn, kSightClose, nameOf(a), a->GetFormID(), detail(a), a_pick.headingDeg, NearestCreatureText(a_pick));
                         blocked = true;
                         return RE::BSContainer::ForEachResult::kStop;
                     }

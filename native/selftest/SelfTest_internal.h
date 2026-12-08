@@ -284,15 +284,26 @@ namespace MFO::SelfTest {
     // Apply a class to the follower via the C5c writers (SetUnlocked / SetMastered / SetProgress / SetEquipped), EXACT level.
     // false + a_why when refused. Call only after the run's ClassSpec snapshot. WORKER.
     bool ApplyClass(RE::FormID a_follower, const char* a_slug, std::uint8_t a_level, bool a_mastered, std::string& a_why);
-    // true = the situation is safe for a spawned hostile; else a short reason. MAIN THREAD.
-    const char* SpawnUnsafeReason(RE::Actor* a_follower);
-    // Where SpawnHostile puts the foe: kSpawnAhead units from the follower on the heading (kSpawnHeadings samples around him, his own
-    // first) whose point is FARTHEST from the nearest neutral creature (IsNeutralCreature); ties keep his heading. ONE function for the
-    // placement (Fixtures.cpp) and the bystander gate (Setup.cpp), so the two cannot drift. Optional out: that nearest creature's
-    // distance from the chosen point (+inf-like 1e9 when none) and the chosen heading's offset from his, in degrees. MAIN THREAD.
+    // Where SpawnHostile puts the foe: kSpawnAhead units from the follower. His OWN heading is used whenever no neutral creature
+    // (IsNeutralCreature) lies inside the sight horizon of that point (today's behaviour, no surprise placement); only when his heading
+    // would be refused does it take the one of kSpawnHeadings samples around him whose point is FARTHEST from the nearest neutral
+    // creature (ties keep his heading). ONE function for the placement (Fixtures.cpp) and the bystander gate (Setup.cpp), and it is
+    // called ONCE per Post body, BEFORE the foe exists (the foe itself must never count as a creature): the Post body passes the
+    // result to both SpawnUnsafeReason and SpawnHostile. nearestCreature = that creature's distance from the chosen point, valid only
+    // when anyCreature; headingDeg = the chosen heading's offset from his, in degrees. MAIN THREAD.
     inline constexpr float kSpawnAhead = 700.0f;
     inline constexpr int   kSpawnHeadings = 8;
-    RE::NiPoint3 SpawnPointFor(RE::Actor* a_follower, float* a_nearestCreature = nullptr, float* a_headingDeg = nullptr);
+    struct SpawnPick {
+        RE::NiPoint3 pt{};
+        float        nearestCreature = 0.0f;
+        bool         anyCreature     = false;
+        float        headingDeg      = 0.0f;
+    };
+    SpawnPick SpawnPointFor(RE::Actor* a_follower);
+    // "none" when no neutral creature is loaded, else the distance (log text for the START note and the refusal line).
+    std::string NearestCreatureText(const SpawnPick& a_pick);
+    // true = the situation is safe for a spawned hostile; else a short reason. a_pick = SpawnPointFor of this same Post body. MAIN THREAD.
+    const char* SpawnUnsafeReason(RE::Actor* a_follower, const SpawnPick& a_pick);
     // Shared by the gate and SpawnPointFor (Setup.cpp). MAIN THREAD.
     bool  IsPartyAligned(RE::Actor* a_follower, RE::Actor* x);
     bool  IsPersonActor(RE::Actor* x);
