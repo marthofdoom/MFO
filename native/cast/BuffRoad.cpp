@@ -432,7 +432,9 @@ namespace MFO::Actuation {
                                         /*a_corpseClaim=*/false);
     }
     bool BuffFireOnce(const SpellArchetype& a_arch) {
-        if (!AmbiguousUnbounded(a_arch)) return false;
+        // A row the bounded set serves keeps its own bound (filed as before); every other candidate is fire-once when its seat serves it:
+        // an ambiguous mask (AmbiguousUnbounded) or a single exact row outside the set (Fortify Health = Restore, field 2026-12-07).
+        if (!AmbiguousUnbounded(a_arch) && BuffRowServed(a_arch.row)) return false;
         return FireOnceServes(a_arch);
     }
 

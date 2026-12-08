@@ -74,12 +74,19 @@ namespace MFO::APMFBridge {
     }
 
     RE::FormID GetOffenseCastProxy(RE::FormID a_follower, std::int32_t a_hand) {
-        if (!g_apmf.load(std::memory_order_relaxed) || a_follower == 0) return 0;
+        auto* api = g_apmf.load(std::memory_order_relaxed);
+        if (!api || a_follower == 0) return 0;
         std::scoped_lock lock(g_mx);
         const auto it = g_owned.find(a_follower);
         if (it == g_owned.end()) return 0;
-        const auto& c = it->second.offense[OffenseSlot(a_hand)];
-        return c.handle != APMF_API::kInvalidHandle ? c.proxy : 0;
+        auto& c = it->second.offense[OffenseSlot(a_hand)];
+        if (c.handle == APMF_API::kInvalidHandle) return 0;
+        // The proxy is minted lazily in Harbinger's own Drain, so the value cached at file time can still be 0 (Bridge.cpp F4 reads it again only
+        // on the next claim call). Learn it here, so every watch / allow-list reader sees a freshly minted copy of a re-filed claim (the ward
+        // carrier copy FF000AA7, 2026-12-07: "their own spell, not ours" 1.2 s after the re-mint).
+        if (c.proxy == 0 && api->abiVersion >= 6)
+            c.proxy = reinterpret_cast<const APMF_API::APMF_API_v6*>(api)->GetCastProxy(c.handle);
+        return c.proxy;
     }
 
     // ── offense-cast (per-cast, TTL-bounded, PER-HAND, ch.8b, kIntent_Cast/RequestCast) ──
