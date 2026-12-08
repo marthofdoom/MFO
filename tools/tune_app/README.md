@@ -28,30 +28,46 @@ Settings live in `~/.config/mfo-tune-app/settings.json` (`MFO_TUNE_CONF` overrid
 
 ## Specialized rounds (generalized vs one list)
 
-Launch run > **Mode**. *Generalized* is the unchanged default (the Worlds checklist, out dir as named). *Specialized* + a list picked from the drop-down
-(the Worlds checklist's own entries, minus builtin) runs the driver with `--worlds <list>` only, into `<runs root>/<name>-spec-<list>`. The built-in
-world is dropped because it is not needed to price a list's potion worth (the prep stage measures each list's table, `tune_driver.py:1527`-`1536`, and
-`world_args` gives a list its own `potworth-<list>.txt`, `:338-341`); the optional "also keep the builtin world" box adds it back (`--worlds builtin,<list>`).
-**Honest label: a "Specialized" round is list-VETOED, not list-trained.** Only the follow, gap and spells stages are scored on the list. The class,
-edge, joint, worth, globals and consts values (and the holdout, card and potion gates) still train and gate on the built-in world
-(`req("builtin", ...)` in the driver); the list acts as a cross-world mean over one world plus the Knight floor. A real list-trained mode is planned
-(train-world plan S1, `Docs/research/2026-12/train-world-plan.md`), which will add a `--train-world` option to the driver. Launch writes
-`spec-manifest.json` into the out dir: mode, list, the generalized round it is "Compared against" (type its name, optional), the worlds used and this note.
+Launch run > **Mode**. *Generalized* is the unchanged default (the Worlds checklist, out dir as named). *Specialized (list-trained)* + a list picked
+from the drop-down (the Worlds checklist's own entries, minus builtin) runs the driver with `--worlds <list> --train-world <list>`, into
+`<runs root>/<name>-spec-<list>`. The "also keep the builtin world" box is greyed: the driver refuses other worlds next to the train world until the
+fence worlds exist (train-world plan slice S3; marth's D2 = A is the list alone). Launch writes `spec-manifest.json` into the out dir: mode, list, the
+generalized round it is "Compared against" (type its name, optional), the worlds used, the train world and a note.
+
+### Specialized rounds (train-world plan S1, `Docs/research/2026-12/train-world-plan.md`)
+
+What `--train-world <list>` makes specialized: every value the driver proposes, trains or gates (rejudge, classes and their liveness screen, holdout,
+many-seed gates, joint, edge, gap search, worth, globals, consts, recalib) is fought in the list's world: its actors and spells (`--list`), its own
+potion-worth table (prep measures it with the built-in world's seed count; recalib re-measures it under the accepted values as
+`potworth-<list>-final.txt`), and in v4 its own places (`--env-set <list>`: the hash-split train places for every search, the hash-held-out places
+and held-out books for the held-out checks; the list's 10 disjoint places are read by no stage, they are kept for the compare). The class card and
+the potion limits gate on the list; the built-in world's reading is written beside it in summary.json (`builtin_report`) and never refuses. The
+rule is in summary.json `rule_specialized` and `config.train_world` names the list.
+
+What is NOT specialized yet: the logistics stage (the stops lab refuses a list) and the loot stage (its episodes still fight as the built-in world).
+The driver leaves both out of a specialized round's default stages and refuses them if named (slice S4). The fixed J sizes (0.15 J, the bands, the
+party floors) were sized on the built-in world and are placeholders on the list until a round measures its own spread.
+
+How a set is labelled (Tuning files tab): from the run's `summary.json`, never from the manifest. `config.train_world == <list>` reads "specialized for
+<list> (list-trained)". A list-only round without it (a round launched before S1, `--worlds <list>` alone) reads "list-scored for <list> (follow, gap,
+spells), trained on the built-in world": only the follow, gap and spells stages were scored on the list there; the other values were trained and gated
+on the built-in world and the list only vetoed them.
 
 Deploy guard (Tuning files tab): "Generate from run's kept values" reads the run's manifest and cross-checks it against the run's `summary.json`
-`config.worlds` (the driver's own record). A single non-builtin world counts as list-vetoed for that list even if the manifest says generalized, and a
-manifest that disagrees with the summary is refused with a message on every target. A set with no manifest and no summary worlds is shown as "unknown", never
-"generalized". A specialized set deploys only to a target marked as that list: Settings has "LoreRim target is list" and "Deck target is list" (defaults
-LoreRim and Tuxborn, the names of the existing targets). Any other target is refused with the reason and nothing is written; a generalized or unknown set
-deploys as before (unknown is recorded as unknown). The tab shows the working set's mode and what this app last deployed to each target
+`config.worlds` and `config.train_world` (the driver's own record). A single non-builtin world counts as a round for that list even if the manifest
+says generalized, a manifest that disagrees with the summary is refused with a message on every target, and so is a summary trained on another list
+than the set. A set with no manifest and no summary worlds is shown as "unknown", never "generalized". A specialized set (list-trained or list-scored)
+deploys only to a target marked as that list: Settings has "LoreRim target is list" and "Deck target is list" (defaults LoreRim and Tuxborn, the
+names of the existing targets). Any other target is refused with the reason and nothing is written; a generalized or unknown set deploys as before
+(unknown is recorded as unknown). The tab shows the working set's mode and what this app last deployed to each target
 (`~/.config/mfo-tune-app/deployed.json`, never inside the game's MFO_Tuning). "Load deployed" carries the deployed.json entry for LoreRim (a set recorded
-as specialized for X stays guarded for X; no entry = unknown, not guarded).
+as specialized for X stays guarded for X, with its list-trained or list-scored label; no entry = unknown, not guarded).
 
 Compare by hand (generalized vs specialized, on that list), after both rounds have finished. Both arms must use the same table and flags:
 
 1. Oracle / scenario runs tab, world = the list (the `--list` path of the list's `.sim.json`), classes = the classes you care about. A `--list` run is
    refused without a potion-worth table, so put in Other sim flags: `--potion-worth <round out>/potworth-<list>.txt` (the SAME file for both arms: take
-   one of the two rounds' tables and say which), `--world v4`, and the rounds' `--sim-flags` (both rounds must have used the same ones, for example
+   one of the two rounds' tables and say which), `--world v4 --env-set <list>/heldout --books heldout` (the list's disjoint places, which neither round read), and the rounds' `--sim-flags` (both rounds must have used the same ones, for example
    `--point-blank --buff-dur real --consumables on`), plus `--oracle-cuts` if the rounds used it. The sim's own default world is v3, not the one
    the tables were tuned in. Per-class gaps come by default (`--class-oracle`); `--oracle on` is optional. Use fresh seeds no stage names, e.g.
    `20001..20012` (the driver uses 4001.. and 9001..).

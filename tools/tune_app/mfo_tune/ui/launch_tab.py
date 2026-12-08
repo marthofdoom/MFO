@@ -52,14 +52,16 @@ class LaunchTab(QWidget):
         self.worlds.setMaximumHeight(90)
         f.addRow("Worlds", self.worlds)
         self.mode = QComboBox()
-        self.mode.addItems(["Generalized", "Specialized (list-vetoed)"])
-        self.mode.setToolTip("Generalized: the driver's worlds as chosen above (today's behaviour). Specialized: --worlds <list> only, out dir <out>-spec-<list>, "
-                             "and a manifest that lets the Tuning files tab deploy the set only to a target marked as that list. HONEST LABEL: this is list-VETOED, "
-                             "not list-trained. Only follow, gap and spells are scored on the list; classes, edge, joint, worth, globals and consts still train on "
-                             "the built-in world. A real list-trained mode is planned (train-world plan S1).")
+        self.mode.addItems(["Generalized", "Specialized (list-trained)"])
+        self.mode.setToolTip("Generalized: the driver's worlds as chosen above (today's behaviour). Specialized: --worlds <list> --train-world <list>, out dir "
+                             "<out>-spec-<list>, and a manifest that lets the Tuning files tab deploy the set only to a target marked as that list. Every value is "
+                             "trained and gated on the list, on its own places and potion table (train-world plan S1). NOT specialized yet: the logistics and loot "
+                             "stages (the driver leaves them out of a specialized round, slice S4).")
         self.spec_list = QComboBox()
         self.spec_list.addItems(specset.list_choices(catalog.WORLDS))   # the Worlds checklist's own entries, no list data here
         self.spec_builtin = QCheckBox("also keep the builtin world (--worlds builtin,<list>)")
+        self.spec_builtin.setEnabled(False)   # the driver refuses other worlds next to the train world until the fence worlds exist (train-world plan S3)
+        self.spec_builtin.setToolTip("Not available yet: a specialized round plays its list alone (marth D2 = A). The built-in world as a fence is train-world plan slice S3.")
         self.spec_src = QLineEdit()
         self.spec_src.setPlaceholderText("generalized round this is compared against (optional, recorded in the manifest)")
         mw = QWidget()
@@ -236,7 +238,7 @@ class LaunchTab(QWidget):
         o = os.path.join(self.ctx.s["runs_root"], self.name.text().strip() or "run")
         self.out.setText(specset.spec_out(o, self.spec_list.currentText()) if self._specialized() else o)
         self.spec_list.setEnabled(self._specialized())
-        self.spec_builtin.setEnabled(self._specialized())
+        self.spec_builtin.setEnabled(False)   # train-world plan S3 (fence worlds) is not built: the driver would refuse --worlds builtin,<list> --train-world <list>
         self.worlds.setEnabled(not self._specialized())
 
     def _specialized(self):
@@ -248,8 +250,9 @@ class LaunchTab(QWidget):
             "out": self.out.text().strip(), "bin": self.bin.text().strip(), "smoke": self.smoke.isChecked(),
             "for_class": self.for_class.currentText() if fc else "", "classes": widgets.checked(self.classes),
             "stages": [x for x in widgets.checked(self.stages)] if not self._stages_default() else [],
-            "worlds": (specset.worlds_for(specset.SPECIALIZED, self.spec_list.currentText(), self.spec_builtin.isChecked()) if self._specialized() else
+            "worlds": (specset.worlds_for(specset.SPECIALIZED, self.spec_list.currentText(), self.spec_builtin.isChecked() and self.spec_builtin.isEnabled()) if self._specialized() else
                        widgets.checked(self.worlds) if len(widgets.checked(self.worlds)) != len(catalog.WORLDS) else []),
+            "train_world": self.spec_list.currentText() if self._specialized() else "",
             "knobs": self.knobs.text().strip(), "no_race": self.no_race.isChecked() and self.no_race.isEnabled(), "no_emit_runs": self.no_emit.isChecked(),
             "rejudge": self.rej.text().strip(), "rejudge_set": self.rej_on.isChecked(), "sim_flags": self.sim_flags.text().strip(),
             "builtin_worth": self.bworth.text().strip(), "jobs": self.jobs.value(), "taskset": self.taskset.text().strip(),
@@ -343,7 +346,7 @@ class LaunchTab(QWidget):
         try:
             os.makedirs(o["out"], exist_ok=True)
             if self._specialized():
-                specset.write_manifest(o["out"], specset.SPECIALIZED, self.spec_list.currentText(), self.spec_src.text().strip(), o["worlds"])
+                specset.write_manifest(o["out"], specset.SPECIALIZED, self.spec_list.currentText(), self.spec_src.text().strip(), o["worlds"], o["train_world"])
             elif not specset.read_manifest(o["out"]):
                 specset.write_manifest(o["out"], specset.GENERALIZED, "", "", o["worlds"] or list(catalog.WORLDS))
             with open(os.path.join(o["out"], "launch-command.txt"), "w") as fh:

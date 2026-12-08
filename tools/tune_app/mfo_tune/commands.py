@@ -9,7 +9,7 @@ def shell(argv):
 
 
 def driver_argv(o, settings):
-    """o keys: out, bin, smoke, for_class, classes[], stages[], worlds[], knobs, no_race, no_emit_runs, rejudge, sim_flags, jobs, builtin_worth,
+    """o keys: out, bin, smoke, for_class, classes[], stages[], worlds[], train_world (a list = a specialized round, '' = generalized), knobs, no_race, no_emit_runs, rejudge, sim_flags, jobs, builtin_worth,
     extra (free text), taskset (str or ''), priority (a priority.py level, or '' = the round's remembered one), new_args / new_bin (run_round's
     "this resume changes it on purpose"), no_generate (a smoke round writes no tuning files). No nice."""
     # Rounds start through live/run_round.py (one systemd user scope per round, a live-changeable priority level, tuning files at the end).
@@ -33,6 +33,8 @@ def driver_argv(o, settings):
             a += ["--stages", ",".join(o["stages"])]
     if o.get("worlds"):
         a += ["--worlds", ",".join(o["worlds"])]
+    if o.get("train_world"):
+        a += ["--train-world", o["train_world"]]   # train-world plan S1: the round trains and gates on the list (a generalized round never names it)
     if o.get("knobs"):
         a += ["--knobs", o["knobs"]]
     if o.get("rejudge") is not None and o.get("rejudge_set"):

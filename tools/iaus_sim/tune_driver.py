@@ -3,6 +3,7 @@
 case numbers"; "If fable thinks it can save tokens by building a script that can tune, it should"). HOST-ONLY, standard library only.
 
     tools/iaus_sim/tune_driver.py --bin <sim binary> --out <dir> [--smoke] [--classes a,b] [--worlds builtin,LoreRim,Tuxborn,Vanilla]
+                                  [--train-world builtin|<list>]
                                   [--stages prep,rejudge,classes,edge,follow,spells,worth,joint,gap,globals,consts,floor,rating,recalib,logistics,loot,summary] [--jobs 12]
                                   [--decisions auto|ask] [--replay <summary.json>]
 
@@ -122,6 +123,29 @@ FOLLOWUP_SETS = ["kit.countLo=1", "kit.countHi=20"]
 PARTY_GATE = {"allyDn/f": (3, 0.02), "pdead/f": (4, 0.0)}   # metric -> (index in the cached tuple, floor per fight; 0 = noise only)
 PARTY_WIN = ("teamWin/f", 5)                                  # the team's win rate per fight: (name, index in the cached tuple); it excuses an ally rise, never refuses
 FOR_CLASS_STAGES = "prep,classes,edge,follow,joint,gap,floor,summary"
+# THE TRAIN WORLD (train-world plan S1, Docs/research/2026-12/train-world-plan.md; card 1dfcuabd3kc). --train-world <list> makes a SPECIALIZED round: every
+# site that proposes or trains a value plays that list (TW()), on the list's own places and potion table. Default builtin = the generalized round, byte for
+# byte. marth's decisions of 2026-12-07 are the rows of SPEC_RULE (a change of mind is a one-line edit; a value nothing implements yet is refused at start).
+SPEC_RULE = {
+    "card_gate": "train",      # D1 = D: the class card and the potion limits GATE on the train world (the list) ...
+    "card_report": "builtin",  # ... and are measured on the built-in world too, REPORTED in summary.json, never a refusal
+    "accept": "list",          # D2 = A: train, holdout, gates, confirm, Knight floor all on the list alone (B / C = fence worlds: slice S3, not built)
+    "places": "list",          # D4 = A: the list's train places, its hash-held-out places for the check; its 10 disjoint places are kept for the compare (S2)
+}
+# The default stages of a specialized round: logistics (the stops lab, sim.cpp refuses it with --list) and loot (the episodes' fighters are the built-in
+# world's until slice S4) are left out, and refused if named.
+SPEC_STAGES = ",".join(x for x in DEFAULT_STAGES.split(",") if x not in ("logistics", "loot"))
+# The RULE of a specialized round, written from marth's D1, D2 and D4 before any specialized result existed. Stored as summary.json rule_specialized ONLY
+# when specialized: the docstring's RULE block (summary.json rule) is never edited, so a generalized summary.json stays byte-identical.
+SPEC_RULE_TEXT = """SPECIALIZED RULE (train world L; fixed before any specialized result was read). Every line of RULE holds with "built-in world" read as L:
+  train, holdout, gates, joint, edge, worth, globals, consts and recalib are fought in L, on L's train places and field books, priced with
+  L's own potion table. cross-world is the fresh-seed confirm on L alone (4001.., d > 2 se, as shipped not worse and inside the band); the
+  sentence "a value that is best on one list only is never accepted" does not apply: this table is for L only and ships only to L.
+  card and potions are measured on L's natural bracket; the built-in reading is reported, never a refusal. The table ships on L only if the
+  compare stage says so (its RULE is its docstring). The fixed J sizes (0.15 J, the 0.5 / 0.25 J band, the party floors) were sized on the
+  built-in world and are PLACEHOLDERS on L until a round measures L's own J spread.
+  places (v4): L's train places (the hash split) for every search and gate, L's hash-held-out places and held-out books for the held-out
+  checks; L's disjoint held-out places (<L>/heldout) are read by no stage of this round."""
 CONFIGS = {"g3": [], "off": ["--stealth", "off"], "shipped": ["--stealth", "off", "--no-fill-swing", "--no-estimates"]}
 BETA1_TREE = "melee,ranged,mage,knight,warrior,mercenary,archer,thief,evoker,conjurer,healer,warlock".split(",")
 BASE = ["melee-off", "ranged-off", "mage-off"]
@@ -222,6 +246,20 @@ STAGE = ["-"]       # the stage running now (cache_stats)
 TEXT = TextView()
 LOCK = threading.Lock()
 SUMMARY = {"rule": __doc__[__doc__.index("RULE ("):].strip(), "open_decisions": [], "auto_decisions": [], "stages": {}}
+WORTH_FINAL = {}    # list -> the potion-worth table it is priced with instead of <out>/potworth-<list>.txt (the specialized recalib swaps it in, then out)
+
+
+def TW():
+    """The TRAIN WORLD (--train-world, train-world plan S1): where every value is proposed, trained and gated. builtin = the generalized round."""
+    return getattr(A, "train_world", None) or "builtin"
+
+
+def worth_path(world):
+    """THE ONE READER of a world's potion-worth table (ident, check_world and world_args call it). builtin: --builtin-worth (None = PotionWorth.h
+    compiled in). A list: the table the specialized recalib swapped in (WORTH_FINAL), else the one prep measured, <out>/potworth-<list>.txt."""
+    if world == "builtin":
+        return A.builtin_worth
+    return WORTH_FINAL.get(world) or os.path.join(A.out, "potworth-%s.txt" % world)
 
 
 # ── plumbing ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -263,7 +301,7 @@ def ident(world, binary=None, loot=False):
             out.append("worth:" + sha(A.builtin_worth))
     elif world is not None:
         check_world(world)
-        out += ["sim:" + sha(CACHE_DIR + world + ".sim.json"), "mods:" + sha(CACHE_DIR + world + ".combatmods.json"), "worth:" + sha(os.path.join(A.out, "potworth-%s.txt" % world))]
+        out += ["sim:" + sha(CACHE_DIR + world + ".sim.json"), "mods:" + sha(CACHE_DIR + world + ".combatmods.json"), "worth:" + sha(worth_path(world))]
     if places:
         out.append("loot:" + sha(loot_table(places)))
     return "|".join(out)
@@ -319,8 +357,8 @@ def check_world(world, need_worth=True):
         raise SystemExit("%s was compiled before sim bundle A: no Summon effect names its actor, every summon would silently be the generic creature. Run extract.py, extract_world.py and compile_world.py again" % (CACHE_DIR + world + ".sim.json"))
     if stale_placed(CACHE_DIR + world + ".sim.json"):
         raise SystemExit("%s was compiled before placed-spells L1 (no placedSchema): the lab's books would not be the game's. Run extract.py, extract_world.py and compile_world.py again" % (CACHE_DIR + world + ".sim.json"))
-    if need_worth and not os.path.exists(os.path.join(A.out, "potworth-%s.txt" % world)):
-        raise SystemExit("missing %s: run the prep stage on this --out first (it measures each list's potion worth)" % os.path.join(A.out, "potworth-%s.txt" % world))
+    if need_worth and not os.path.exists(worth_path(world)):
+        raise SystemExit("missing %s: run the prep stage on this --out first (it measures each list's potion worth)" % worth_path(world))
 
 
 def worth_stamp_names_bin(tab):
@@ -337,7 +375,7 @@ def world_args(world):
     check_world(world)
     if world == "builtin":
         return ["--potion-worth", A.builtin_worth] if A.builtin_worth else []
-    return ["--list", CACHE_DIR + world + ".sim.json", "--potion-worth", os.path.join(A.out, "potworth-%s.txt" % world)]
+    return ["--list", CACHE_DIR + world + ".sim.json", "--potion-worth", worth_path(world)]
 
 
 def pooled(classes):
@@ -382,13 +420,14 @@ def env_index():
     return os.path.join(os.environ.get("MFO_ENV_CACHE") or os.path.expanduser("~/.cache/mfo-env"), "index.json")
 
 
-def world_flags(world, sim_flags):
+def world_flags(world, sim_flags, env_set="all"):
     """The simulator switches of every run: `--world <v2|v3|v4>` first, then (v4) the library's TRAIN places and field-size books, then
-    --sim-flags (so `--sim-flags "--books lab"` or "--env-hold all" still wins). --sim-flags may not name the world itself."""
+    --sim-flags (so `--sim-flags "--books lab"` or "--env-hold all" still wins). --sim-flags may not name the world itself.
+    env_set: the set of places (v4). "all" = V4_TRAIN (the generalized round); a specialized round (D4 = A) plays its list's own set."""
     flags = (sim_flags or "").split()
     if "--world" in flags:
         raise SystemExit("--sim-flags may not carry --world: use the driver's own --world v2|v3|v4")
-    return ["--world", world] + (V4_TRAIN if world == "v4" else []) + flags
+    return ["--world", world] + ((["--env-set", env_set] + V4_TRAIN[2:]) if world == "v4" else []) + flags
 
 
 def hold_bin(binary=None):
@@ -1105,15 +1144,16 @@ def band_scale(lo, hi):
     return max(5.0, 0.5 * abs(lo if lo > -INF else hi))   # BandCredit: the credit falls to 0 at half the bound (or 5)
 
 
-def play_metrics(cls, curves, sets=None):
-    """{metric: (mean, se)} of the class's natural bracket in the built-in world over CFG card_seeds single-seed runs (-1 = no sample, skipped)."""
+def play_metrics(cls, curves, sets=None, world="builtin"):
+    """{metric: (mean, se)} of the class's natural bracket in `world` (the built-in one unless a specialized round's card world, card_world())
+    over CFG card_seeds single-seed runs (-1 = no sample, skipped). The text key names the world only when it is not the built-in one (old keys stand)."""
     def one(sd):
-        cmd = [A.bin, "--no-json", "--threads", "2", "--classes", cls, "--seed", str(sd), "--fights", str(CFG["card_fights"]), "--rating", "0", "--baseline", "/dev/stdout"] + world_args("builtin")
+        cmd = [A.bin, "--no-json", "--threads", "2", "--classes", cls, "--seed", str(sd), "--fights", str(CFG["card_fights"]), "--rating", "0", "--baseline", "/dev/stdout"] + world_args(world)
         for c in curves:
             cmd += ["--curve", c]
         if sets:
             cmd += ["--set", sets]
-        t = text_run("card:%s:%d:%d:%s%s" % (cls, sd, CFG["card_fights"], " ".join(curves), "|set:" + sets if sets else ""), cmd, "builtin")
+        t = text_run("card%s:%s:%d:%d:%s%s" % ("" if world == "builtin" else "@" + world, cls, sd, CFG["card_fights"], " ".join(curves), "|set:" + sets if sets else ""), cmd, world)
         return {m.group(1): float(m.group(2)) for m in re.finditer(r"^%s\|natural\|([^=]+)=([-0-9.e+]+)" % re.escape(cls), t, re.M)}
     runs = list(POOL.map(one, range(1, CFG["card_seeds"] + 1)))
     for r in runs:
@@ -1159,11 +1199,43 @@ def drink_rate(m, d=None, dur=None, at=None):
     return (d[0] * k, d[1] * k)
 
 
+def card_world():
+    """Where the class card and the potion limits GATE (SPEC_RULE card_gate, marth D1): the train world, the built-in one in a generalized round."""
+    return TW() if SPEC_RULE["card_gate"] == "train" else "builtin"
+
+
 def card_potion_gate(cls, anchor, new, new_sets=None):
     """The two gates every automatic acceptance passes: CLASS IDENTITY (the class's bands, measured on `new`, may not end further outside
     their bounds than on `anchor`, the class's start table) and POTIONS (no spam; non-restore potions emergency only). Returns
-    {"ok", "fails", "card", "potion", "card_line"}; every number is kept for summary.json."""
-    a, n = play_metrics(cls, anchor), play_metrics(cls, new, new_sets)   # new_sets: the shared --set table `new` is played with (the joint gate: the whole shipped table)
+    {"ok", "fails", "card", "potion", "card_line"}; every number is kept for summary.json.
+    Specialized (train-world plan S1, D1 = D): measured and gated on card_world() (the list), FAIL CLOSED when no band of the card had a sample
+    there; the same read on the built-in world is added as "builtin_report" (SPEC_RULE card_report) and never refuses."""
+    w = card_world()
+    if w == "builtin":   # the generalized round's call, as it always was
+        return card_potion_read(cls, play_metrics(cls, anchor), play_metrics(cls, new, new_sets))   # new_sets: the shared --set table `new` is played with (the joint gate: the whole shipped table)
+    g = card_potion_read(cls, play_metrics(cls, anchor, world=w), play_metrics(cls, new, new_sets, world=w))
+    if g["card"] and all(r.get("verdict") == "no sample" for r in g["card"]):
+        raise RuntimeError("card gate on %s: no band of %s's card had a sample in its natural bracket (%d seed(s) of %d fights): a specialized card read that sampled nothing is an error, never a pass"
+                           % (w, cls, CFG["card_seeds"], CFG["card_fights"]))
+    g["world"] = w
+    rw = SPEC_RULE["card_report"]
+    if rw and rw != w:
+        # REPORTED, never a refusal (marth D1 = D): its VERDICT never decides, the gate above does. Review F1 of d6a8cef2: the one failure caught
+        # is "this world cannot be measured", check_world's SystemExit (a missing or stale built-in potion table under --followup), checked here
+        # BEFORE the reads. Every failure of the reads themselves (REUSE POISONED, a --store-only miss, a simulator crash) propagates and stops the run.
+        try:
+            check_world(rw)
+        except SystemExit as e:
+            log("card report on %s for %s NOT MEASURED (report only, the gate on %s stands): %s" % (rw, cls, w, e))
+            g[rw + "_report"] = {"world": rw, "error": str(e)}
+            return g
+        r = card_potion_read(cls, play_metrics(cls, anchor, world=rw), play_metrics(cls, new, new_sets, world=rw))
+        g[rw + "_report"] = {"world": rw, "holds": r["ok"], "fails": r["fails"], "card": r["card"], "potion": r["potion"]}
+    return g
+
+
+def card_potion_read(cls, a, n):
+    """card_potion_gate's verdict from the two play_metrics reads: `a` of the start table, `n` of the new one (in the same world)."""
     card = load_cards().get(CARD_ALIAS.get(cls, cls))
     if card is None:   # a class with no card row would pass with nothing checked
         raise RuntimeError("card_potion_gate: class %s (%s) has no row in Playstyles.h: its identity cannot be gated" % (cls, CARD_ALIAS.get(cls, cls)))
@@ -1419,7 +1491,7 @@ def judge(cls, kept, spec, train_d=None, forced=False, fresh0=4001, sets=None, b
     row = {"class": cls, "spec": spec or sets, "accepted": False, "why": "", "steps": {}}
     fails = []
     hold = range(1001, 1001 + CFG["hold"])
-    b, v = jmany([req("builtin", cls, "g3", kept, hold, base_sets), req("builtin", cls, "g3", cur, hold, sets)])
+    b, v = jmany([req(TW(), cls, "g3", kept, hold, base_sets), req(TW(), cls, "g3", cur, hold, sets)])
     hd, hse = paired(b, v)
     row["steps"]["holdout"] = [round(hd, 3), round(hse, 3)]
     if (worse(hd, hse) if fence else not hd > 1.5 * hse):
@@ -1431,7 +1503,7 @@ def judge(cls, kept, spec, train_d=None, forced=False, fresh0=4001, sets=None, b
     seeds = list(range(1, CFG["train"] + 1)) + list(hold)
     gated = cells() if cls in T1 or cls == "beta1" else [cls]   # a T1 value moves every class it is a companion of, a new class too
     cfgs = ("g3", "off", "shipped") if len(gated) > 1 else ("off", "shipped")
-    reqs = [req("builtin", c, g, kept if x == 0 else cur, seeds, base_sets if x == 0 else sets) for c in gated for g in cfgs for x in (0, 1)]
+    reqs = [req(TW(), c, g, kept if x == 0 else cur, seeds, base_sets if x == 0 else sets) for c in gated for g in cfgs for x in (0, 1)]
     res = jmany(reqs)
     gate, party = {}, {}
     for i, (c, g) in enumerate([(c, g) for c in gated for g in cfgs]):
@@ -1532,8 +1604,12 @@ def stage_prep():
             continue
         check_world(w, need_worth=False)   # the table is measured just below
         tab = os.path.join(A.out, "potworth-%s.txt" % w)
-        measure_worth(tab, w, CFG["list_calib_seeds"])
+        measure_worth(tab, w, CFG["calib_seeds"] if w == TW() else CFG["list_calib_seeds"])   # the train world's table prices everything: the built-in world's seed count
         st["worlds"][w] = tab
+    if TW() != "builtin" and "builtin" not in A.worlds and getattr(A, "followup", False):
+        # D1 = D: the card is also READ on the built-in world (card_potion_gate's builtin_report); under --followup that world has no table until it is measured
+        measure_worth(A.builtin_worth, "builtin", CFG["calib_seeds"])
+        st["builtin_report_worth"] = A.builtin_worth
     chk = text_run("print-classes", [A.bin, "--print-classes"])
     st["school_circle_and_armor"] = {"mercenary_light": bool(re.search(r"T2 mercenary .* light", chk)), "warrior_heavy": bool(re.search(r"T2 warrior .* heavy", chk)),
                                      "archer_light": bool(re.search(r"T2 archer .* light", chk)), "thief_light": bool(re.search(r"T2 thief .* light", chk))}
@@ -1549,7 +1625,7 @@ def stage_rejudge():
     for spec in A.rejudge.split():
         cls = spec.split(":")[0]
         train = range(1, CFG["train"] + 1)
-        b, v = jmany([req("builtin", cls, "g3", [], train), req("builtin", cls, "g3", [spec], train)])
+        b, v = jmany([req(TW(), cls, "g3", [], train), req(TW(), cls, "g3", [spec], train)])
         d, se = paired(b, v)
         row = judge(cls, [], spec, train_d=[round(d, 3), round(se, 3)], forced=True, fresh0=8001)
         if not (d > 2.5 * se and d >= 0.15):
@@ -1619,7 +1695,7 @@ def search_class(cls, knobs):
         for sens, name, tmpl, shared, vals in live[:CFG["max_knobs"]]:
             if name in done or any(k.split("=")[0] == tmpl.format(c=cls, v=0).split("=")[0] for k in kept):
                 continue   # a knob that took a value is not searched twice
-            b0, rr = race(req("builtin", cls, "g3", base + kept, train), [req("builtin", cls, "g3", base + kept + [tmpl.format(c=cls, v=v)], train) for v in vals], train)
+            b0, rr = race(req(TW(), cls, "g3", base + kept, train), [req(TW(), cls, "g3", base + kept + [tmpl.format(c=cls, v=v)], train) for v in vals], train)
             raced = [(v, n) for (r, n), v in zip(rr, vals) if r is None]
             cands = sorted([(paired(b0, r) + (v,)) for (r, n), v in zip(rr, vals) if r is not None], key=lambda x: -x[0]) or [(-INF, 0.0, vals[0])]
             d, se, v = cands[0]
@@ -1668,13 +1744,15 @@ def search_class(cls, knobs):
     if kept:   # what the accepted values change in his play, for the class-card read (informational: the card gate above decides)
         # The simulator writes a --baseline file only in single-seed mode (a --seeds run prints SEED lines and nothing else), so this read
         # was ALWAYS empty before batch 3 (found 11-13: every play_changes_natural of every run was []). One seed, 48 fights per cell.
-        cmd = [A.bin, "--no-json", "--threads", "2", "--classes", cls, "--seed", "1", "--fights", "48", "--rating", "0", "--baseline", "/dev/stdout"] + world_args("builtin")
+        cw = card_world()   # the card's world (D1): the built-in one in a generalized round
+        tag = "metrics1:" if cw == "builtin" else "metrics1@%s:" % cw
+        cmd = [A.bin, "--no-json", "--threads", "2", "--classes", cls, "--seed", "1", "--fights", "48", "--rating", "0", "--baseline", "/dev/stdout"] + world_args(cw)
         for c in base:
             cmd += ["--curve", c]
-        b = text_run("metrics1:" + cls + ":" + " ".join(base), list(cmd), "builtin")
+        b = text_run(tag + cls + ":" + " ".join(base), list(cmd), cw)
         for c in kept:
             cmd += ["--curve", c]
-        n = text_run("metrics1:" + cls + ":" + " ".join(base + kept), cmd, "builtin")
+        n = text_run(tag + cls + ":" + " ".join(base + kept), cmd, cw)
         pick = lambda t: {m.group(1): float(m.group(2)) for m in re.finditer(r"^%s\|natural\|([^=]+)=([-0-9.e]+)" % re.escape(cls), t, re.M)}
         ob, nb = pick(b), pick(n)
         ch = sorted(((abs(nb[k] - ob[k]) / (abs(ob[k]) + 1.0), k, ob[k], nb[k]) for k in ob if k in nb and abs(nb[k] - ob[k]) > 1e-9 and not k.startswith(("bstk.", "btype."))), reverse=True)[:12]   # bstk.* / btype.*: the stock bins and the per-type split (BUFF_STOCK's input), not play metrics
@@ -1708,14 +1786,15 @@ REUSE_SEEN = threading.local()   # .srcs: a set jmany adds the source binaries o
 
 
 def liveness_scope(cls):
-    """The reuse scope whose behaviour id keys a class's liveness screen: the probes play the built-in world, config g3."""
-    return storemod.scope_of(cls, "builtin", "g3")
+    """The reuse scope whose behaviour id keys a class's liveness screen: the probes play the train world (TW, the built-in one in a generalized
+    round), config g3. Keyed on TW so a list screen is never keyed in, nor served from, the built-in scope (train-world plan 3.1)."""
+    return storemod.scope_of(cls, TW(), "g3")
 
 
 def liveness_ctx(cls, base, probe, kn=()):
-    """What a liveness screen depends on besides the binary: the base table, the probe seeds, the min_probe bar, the built-in world's identity,
+    """What a liveness screen depends on besides the binary: the base table, the probe seeds, the min_probe bar, the train world's identity,
     and every knob's definition as probed (review-s1a F4: name, template, first and last value; --list-uses feeds them and is in no witness)."""
-    wid = ident("builtin").split("|", 1)
+    wid = ident(TW()).split("|", 1)
     defs = sorted([k[0], k[1], k[3][0], k[3][-1]] for k in kn)
     return hashlib.sha256(json.dumps([cls, sorted(base), list(probe), CFG["min_probe"], wid[1] if len(wid) > 1 else "", defs]).encode()).hexdigest()[:16]
 
@@ -1738,10 +1817,10 @@ def liveness(cls, kn, base, probe):
         skip, note = set(), ""
 
     def probe_knobs(sub):
-        reqs = [req("builtin", cls, "g3", base, probe)]
+        reqs = [req(TW(), cls, "g3", base, probe)]
         for name, tmpl, shared, vals in sub:
             for v in (vals[0], vals[-1]):
-                reqs.append(req("builtin", cls, "g3", base + [tmpl.format(c=cls, v=v)], probe))
+                reqs.append(req(TW(), cls, "g3", base + [tmpl.format(c=cls, v=v)], probe))
         res = jmany(reqs)
         out = []
         for i, (name, tmpl, shared, vals) in enumerate(sub):
@@ -1886,7 +1965,7 @@ def stage_joint():
         fails = []
 
         def table_vs(a, b, a_sets=fsets):   # per cell and config, and pooled over the cells: b - a. b is always played with the accepted shared values
-            res = jmany([req("builtin", c, g, x, seeds, sets=xs) for c in cells() for g in CONFIGS for x, xs in ((a, a_sets), (b, fsets))])
+            res = jmany([req(TW(), c, g, x, seeds, sets=xs) for c in cells() for g in CONFIGS for x, xs in ((a, a_sets), (b, fsets))])
             per, pooled, i = {}, {}, 0
             for c in cells():
                 for g in CONFIGS:
@@ -2013,7 +2092,7 @@ def stage_edge():
                             e["verdict"] += "; the range's valid limit is reached"
                             break
                     base = r["base"] + r["kept"]
-                    res = jmany([req("builtin", cls, "g3", base, train)] + [req("builtin", cls, "g3", [k for k in base if k != row["spec"]] + [tmpl.format(c=cls, v=v)], train) for v in vals])
+                    res = jmany([req(TW(), cls, "g3", base, train)] + [req(TW(), cls, "g3", [k for k in base if k != row["spec"]] + [tmpl.format(c=cls, v=v)], train) for v in vals])
                     cands = sorted(((paired(res[0], x) + (v,)) for x, v in zip(res[1:], vals)), key=lambda c: -c[0])
                     e["sweep"] += [[c[2], round(c[0], 3), round(c[1], 3)] for c in sorted(cands, key=lambda c: c[2])]
                     d, se, v = cands[0]
@@ -2977,7 +3056,7 @@ def gap_search(st, order):
             if not vals:
                 continue
             base = final_curves()
-            res = jmany([req("builtin", c, "g3", base, train)] + [req("builtin", c, "g3", base + [tmpl.format(c=c, v=v)], train) for v in vals])
+            res = jmany([req(TW(), c, "g3", base, train)] + [req(TW(), c, "g3", base + [tmpl.format(c=c, v=v)], train) for v in vals])
             cands = sorted(((paired(res[0], x) + (v,)) for x, v in zip(res[1:], vals)), key=lambda x: -x[0])
             sweep = [[x[2], round(x[0], 3), round(x[1], 3)] for x in sorted(cands, key=lambda x: x[2])]
             # G1 (review of 7e883a9a): the best IN-RANGE value and the best WIDENED value are judged separately, so a far value that wins
@@ -3195,7 +3274,8 @@ def shared_search(stage, knobs, pooled, train, judge_one, base_sets=None):
     probe = range(train[0], train[0] + CFG["probe_seeds"])
     kn = knobs[:1] if CFG["force"] else knobs
     join = lambda xs: ",".join(([base_sets] if base_sets else []) + xs) or None
-    res = jmany([req("builtin", pooled, cfg, curves, probe, join([]))] + [req("builtin", pooled, cfg, curves, probe, join(["%s=%s" % (n, v)])) for n, _, vals in kn for v in (vals[0], vals[-1])])
+    w = "builtin" if pooled.startswith(("epi:", "logi:")) else TW()   # the loot world's runs keep the built-in label until slice S4 (their fight has no --list: sim_cmd)
+    res = jmany([req(w, pooled, cfg, curves, probe, join([]))] + [req(w, pooled, cfg, curves, probe, join(["%s=%s" % (n, v)])) for n, _, vals in kn for v in (vals[0], vals[-1])])
     live, dead = [], []
     for i, (n, sh, vals) in enumerate(kn):
         best = 0.0
@@ -3212,7 +3292,7 @@ def shared_search(stage, knobs, pooled, train, judge_one, base_sets=None):
         for sens, n, sh, vals in live:
             if n in done:
                 continue
-            b0, rr = race(req("builtin", pooled, cfg, curves, train, join(kept)), [req("builtin", pooled, cfg, curves, train, join(kept + ["%s=%s" % (n, v)])) for v in vals], train)
+            b0, rr = race(req(w, pooled, cfg, curves, train, join(kept)), [req(w, pooled, cfg, curves, train, join(kept + ["%s=%s" % (n, v)])) for v in vals], train)
             cands = sorted([(paired(b0, r) + (v,)) for (r, _), v in zip(rr, vals) if r is not None], key=lambda x: -x[0]) or [(-INF, 0.0, vals[0])]
             d, se, v = cands[0]
             spec = "%s=%s" % (n, v)
@@ -3500,7 +3580,7 @@ def stage_globals():
             continue
         for v in (vals[:1] if CFG["force"] else vals):
             st = "%s=%s" % (name, v)
-            res = jmany([req("builtin", c, g, curves, seeds, s) for c in CELLS for g in CONFIGS for s in (None, st)])
+            res = jmany([req(TW(), c, g, curves, seeds, s) for c in CELLS for g in CONFIGS for s in (None, st)])
             row = {"set": st, "shipped": shipped, "per_class": {}, "switch_per_min": {}, "verdict": ""}
             fails, i, pooled = [], 0, {}
             for c in CELLS:
@@ -3528,7 +3608,7 @@ def stage_globals():
                 row["verdict"] = "REJECTED: " + "; ".join(fails[:4])
             else:
                 lists = {}
-                for w in [w for w in A.worlds if w != "builtin"]:
+                for w in [w for w in A.worlds if w != TW()]:   # the other worlds (a generalized round: the lists; a specialized one: none, D2 = A)
                     ls = range(5001, 5001 + CFG["list_global_seeds"])
                     r2 = jmany([req(w, c, "g3", curves, ls, s) for c in CELLS for s in (None, st)])
                     per = [[y[0] - x[0] for x, y in zip(r2[2 * k], r2[2 * k + 1])] for k in range(len(CELLS))]
@@ -3575,7 +3655,7 @@ def stage_consts():
         for v in (vals[:1] if CFG["force"] else vals):
             # tune 2.11.1: a RUNTIME knob of the run.sh build (--set const.<name>, run.sh RUNTIME CONSTANTS), no rebuild; proven equal to the
             # const_probe.sh variant binaries (iaus-sim-v2.md 36). const_probe.sh stays for a constant run.sh does not expose.
-            res = jmany([req("builtin", c, g, curves, seeds, st) for c in CELLS for g in CONFIGS for st in (None, "const.%s=%s" % (name, v))])
+            res = jmany([req(TW(), c, g, curves, seeds, st) for c in CELLS for g in CONFIGS for st in (None, "const.%s=%s" % (name, v))])
             row, i, pooled, same = {"const": name, "was": shipped, "value": v}, 0, {}, True
             for c in CELLS:
                 for g in CONFIGS:
@@ -3639,16 +3719,12 @@ def stage_recalib():
     SUMMARY["withheld"] = []   # this stage judges EVERY accepted value again: an earlier pass's withheld list (or a seeded summary's) never carries over
     curves = final_curves(with_withheld=True)
     st = {"accepted": curves, "rows": []}
-    if curves:
-        tab = os.path.join(A.out, "potworth-builtin-final.txt")
-        measure_worth(tab, "builtin", CFG["calib_seeds"], curves)
-        old = A.builtin_worth
-        A.builtin_worth = tab
+    def confirm(world):
         seeds = range(9001, 9001 + CFG["confirm"])
         for spec in curves:
             cls = spec.split(":")[0]
             rest = [c for c in curves if c != spec]
-            b, v = jmany([req("builtin", cls, "g3", rest, seeds, sets=final_sets()), req("builtin", cls, "g3", curves, seeds, sets=final_sets())])   # both arms in the table that ships (choice review R2)
+            b, v = jmany([req(world, cls, "g3", rest, seeds, sets=final_sets()), req(world, cls, "g3", curves, seeds, sets=final_sets())])   # both arms in the table that ships (choice review R2)
             d, se = paired(b, v)
             ok = not worse(d, se)
             st["rows"].append({"spec": spec, "d": round(d, 3), "se": round(se, 3), "holds": ok})
@@ -3656,7 +3732,23 @@ def stage_recalib():
             if not ok:
                 SUMMARY.setdefault("withheld", []).append(spec)
                 open_decision("accepted value %s loses with the re-measured potion worth" % spec, "%+.2f (se %.2f) on fresh seeds: do not write it; report" % (d, se), kind="withheld", verdict="rejected")
+    if curves and TW() == "builtin":
+        tab = os.path.join(A.out, "potworth-builtin-final.txt")
+        measure_worth(tab, "builtin", CFG["calib_seeds"], curves)
+        old = A.builtin_worth
+        A.builtin_worth = tab
+        confirm("builtin")
         A.builtin_worth = old
+        st["table"] = tab
+    elif curves:   # specialized (train-world plan 3.3): the TRAIN world's table re-measured under the accepted values, the confirm runs priced with it
+        tw = TW()
+        tab = os.path.join(A.out, "potworth-%s-final.txt" % tw)
+        measure_worth(tab, tw, CFG["calib_seeds"], curves)
+        WORTH_FINAL[tw] = tab   # worth_path(tw) -> the new table: world_args and ident (the confirm runs' keys) follow it
+        try:
+            confirm(tw)
+        finally:   # never leave the swapped table live past this stage (a resumed or a later stage prices with prep's table again)
+            WORTH_FINAL.pop(tw, None)
         st["table"] = tab
     SUMMARY["stages"]["recalib"] = st
 
@@ -3665,6 +3757,9 @@ def render_md():
     s = SUMMARY["stages"]
     L = ["# IAUS per-class tuning: summary (%s%s)" % (time.strftime("%Y-%m-%d %H:%M"), ", SMOKE RUN: no number here is a result" if CFG["force"] else ""), "",
          "Worlds: %s. Rule: tune_driver.py docstring (RULE) and iaus-sim-v2.md section 33." % ", ".join(A.worlds), ""]
+    if TW() != "builtin":   # only a specialized round names it: a generalized summary.md is what it was
+        L[-1:-1] = ["", "SPECIALIZED for %s (--train-world %s): every value is trained and gated on %s, on its own places and potion table. Rule: summary.json rule_specialized "
+                        "(SPEC_RULE_TEXT, train-world plan S1). Not specialized yet: logistics and loot (slice S4). The table ships on %s only after the compare (slice S2)." % (TW(), TW(), TW(), TW())]
     if "rejudge" in s:
         L += ["## Re-judged values", "", "| Spec | Train | Verdict |", "|---|---|---|"]
         L += ["| `%s` | %+.2f (se %.2f) | %s |" % (r["spec"], r.get("train", [0, 0])[0], r.get("train", [0, 0])[1], r["why"]) for r in s["rejudge"]] + [""]
@@ -3946,6 +4041,61 @@ def carry_over(old, cells_now, bin_sha_now=None, behaviour=None):
             % (was, cells_now, " and ".join(dropped) or "no joint / recalib", len(wh))]
 
 
+def place_counts(set_name):
+    """(train places, hash-held-out places) of an extracted set in the library (index.json `envs`), split by the simulator's own hash (Env.h
+    EnvHeldOut: FNV-1a 32 of the place id, (h >> 5) % 4 == 0 is held out). None when the set is not in the library."""
+    try:
+        sets = json.load(open(env_index())).get("sets", {})
+    except (OSError, ValueError) as e:
+        raise SystemExit("--train-world: the library index %s cannot be read: %s" % (env_index(), e))
+    if set_name not in sets:
+        return None
+    held = 0
+    envs = sets[set_name].get("envs", [])
+    for e in envs:
+        h = 2166136261
+        for ch in e["id"].encode():
+            h = ((h ^ ch) * 16777619) & 0xFFFFFFFF
+        held += (h >> 5) % 4 == 0
+    return len(envs) - held, held
+
+
+def check_train_world(a):
+    """The refusals of a specialized round (train-world plan 3.5), all BEFORE any work. a.worlds is the parsed list. Generalized (builtin): only
+    the resume check (an --out trained on a list is never resumed as a generalized round either)."""
+    tw = getattr(a, "train_world", None) or "builtin"
+    prev = os.path.join(a.out, "summary.json")
+    if os.path.exists(prev):
+        try:
+            was = json.load(open(prev)).get("config", {}).get("train_world") or "builtin"
+        except ValueError:
+            was = None   # cut off by a kill: nothing of it is carried
+        if was is not None and was != tw:
+            raise SystemExit("--train-world %s on an --out whose summary.json was trained on %s: a value trained in one world is never carried into a round of "
+                             "another; use a new --out" % (tw, was))
+    if tw == "builtin":
+        return
+    if SPEC_RULE["accept"] != "list" or SPEC_RULE["places"] != "list":
+        raise SystemExit("SPEC_RULE asks for accept=%s places=%s: only list / list is built (fence worlds are slice S3, other places slice S5)" % (SPEC_RULE["accept"], SPEC_RULE["places"]))
+    if tw not in a.worlds:
+        raise SystemExit("--train-world %s is not in --worlds %s; refused before any work" % (tw, ",".join(a.worlds)))
+    if a.worlds != [tw]:
+        raise SystemExit("--train-world %s with other worlds (%s): a specialized round plays its list alone (marth D2 = A); fence worlds are slice S3, not built. Use --worlds %s"
+                         % (tw, ",".join(w for w in a.worlds if w != tw), tw))
+    bad = [x for x in ("logistics", "loot") if x in a.stages.split(",")]
+    if bad:
+        raise SystemExit("--train-world %s with --stages %s: those stages are not specialized (the stops lab refuses --list; the loot episodes fight as the built-in world) "
+                         "until slice S4; refused before any work. Leave --stages out (the specialized default is %s)" % (tw, ",".join(bad), SPEC_STAGES))
+    if getattr(a, "loot_world", "episodes") == "stops":
+        raise SystemExit("--train-world %s with --loot-world stops: the stops lab refuses a list world (sim.cpp); refused before any work" % tw)
+    if a.world == "v4":
+        n = place_counts(tw)
+        if n is None:
+            raise SystemExit("--train-world %s: the set %s is not in the library of places (%s); a specialized v4 round plays the list's own places (D4 = A)" % (tw, tw, env_index()))
+        if n[0] == 0 or n[1] == 0:
+            raise SystemExit("--train-world %s: the set has %d train place(s) and %d hash-held-out place(s); a specialized round needs both (tools/envextract)" % (tw, n[0], n[1]))
+
+
 def check_start(a):
     """What the stages to run need, said BEFORE any work (review E2 of 2d6948a4: worth and loot met these only at their own stage, after the long
     ones, and adding the flag then changes every cache key, so the whole run was lost): --sim-flags "--consumables on" for worth and loot (both read
@@ -3999,6 +4149,9 @@ def main():
     ap.add_argument("--cells", choices=("15", "all"), default="15", help="15 (default): the Beta 1 cells. all: + the 23 parked T3 / T4 / T5 classes (38 cells; adds the sim's --parked to every run; the pooled stages, rating and logistics cover all 38)")
     ap.add_argument("--classes", help="comma list; default every cell of the run (--cells), the furthest from the oracle first")
     ap.add_argument("--worlds", default="builtin,LoreRim,Tuxborn,Vanilla")
+    ap.add_argument("--train-world", default="builtin", help="where every value is proposed, trained and gated (train-world plan S1). builtin (default): the generalized round. "
+                    "<list>: a SPECIALIZED round for that list, with --worlds <list> alone (marth D2 = A), on the list's own places (v4) and potion table; the stages "
+                    "default to %s (logistics and loot refused until slice S4); summary.json records config.train_world and rule_specialized" % SPEC_STAGES)
     ap.add_argument("--stages", default=DEFAULT_STAGES)
     ap.add_argument("--followup", action="store_true", help="THE FOLLOW-UP ROUND (iaus-sim-v4.md 25): --stages %s (unless given) and the sim switches %s added to --sim-flags; refuses --utility v1 / --kits v1 / --consumables off in --sim-flags" % (FOLLOWUP_STAGES, " ".join(FOLLOWUP_FLAGS)))
     ap.add_argument("--rejudge", default="warrior:6.32.b=0.15", help="space-separated --curve specs to re-judge under RULE")
@@ -4028,12 +4181,16 @@ def main():
         if A.classes or A.stages != ap.get_default("stages"):
             raise SystemExit("--for-class sets --classes and --stages itself: give neither")
         A.classes, A.stages = A.for_class, FOR_CLASS_STAGES
+    spec_default = TW() != "builtin" and A.stages == ap.get_default("stages")
+    if spec_default:   # a specialized round leaves out the stages that are not specialized yet (SPEC_STAGES = the default less logistics and loot; --followup's too)
+        A.stages = SPEC_STAGES
     if A.followup:
         followup_args(A, ap.get_default("stages"))
     global U_SCALE
     U_SCALE = u_scale(A.sim_flags)   # F7: the fixed J thresholds in the round's U units (1 under --utility v1)
     check_start(A)
     A.worlds = A.worlds.split(",")
+    check_train_world(A)   # the specialized round's refusals (train-world plan 3.5), before any work
     if A.cells == "all":
         global CELLS
         CELLS = CELLS15 + NEW_CELLS
@@ -4046,7 +4203,7 @@ def main():
     bin_sha = sha(A.bin)   # of the simulator itself, before any --sim-flags wrapper
     CFG = SMOKE if A.smoke else FULL
     os.makedirs(A.out, exist_ok=True)
-    sim_flags = world_flags(A.world, A.sim_flags)   # sim v3: the world is ALWAYS said (the binary's own default is v3)
+    sim_flags = world_flags(A.world, A.sim_flags, "all" if TW() == "builtin" else TW())   # sim v3: the world is ALWAYS said (the binary's own default is v3); D4 = A: a specialized round plays its list's places
     if sim_flags:   # batch 3: one wrapper per (binary, flags); its text carries the binary's sha256, so ident() (sha of A.bin) keys on both
         flags = sim_flags
         if any(f in ("--list", "--potion-worth", "--classes", "--seed", "--seeds", "--curve") for f in flags):
@@ -4078,8 +4235,15 @@ def main():
         except ValueError:
             pass   # cut off by a kill: every stage it held replays from the cache
     SUMMARY["config"] = dict(CFG, smoke=A.smoke, worlds=A.worlds, bin=A.bin, sim_flags=A.sim_flags, world=A.world, knobs=A.knobs, cells=A.cells, cell_list=list(CELLS), bin_sha=bin_sha, classes=A.classes, stages=A.stages, store=A.store)
+    if TW() != "builtin":   # ONLY when specialized: a generalized summary.json keeps its keys byte for byte
+        SUMMARY["config"]["train_world"] = TW()
+        SUMMARY["config"]["spec_rule"] = dict(SPEC_RULE)
+        SUMMARY["rule_specialized"] = SPEC_RULE_TEXT
     c = STORE.counts()
     log("START%s stages=%s worlds=%s store=%s (%d rows, %d texts)" % (" (SMOKE)" if A.smoke else "", A.stages, ",".join(A.worlds), A.store, c["rows"], c["texts"]))
+    if TW() != "builtin":
+        log("SPECIALIZED round: --train-world %s (SPEC_RULE %s); %s; logistics and loot are not specialized until slice S4"
+            % (TW(), json.dumps(SPEC_RULE, sort_keys=True), "the stages are the specialized default %s" % SPEC_STAGES if spec_default else "the stages as given"))
     stages = {"prep": stage_prep, "rejudge": stage_rejudge, "classes": stage_classes, "joint": stage_joint, "edge": stage_edge, "globals": stage_globals, "consts": stage_consts, "floor": stage_floor, "rating": stage_rating, "recalib": stage_recalib, "gap": stage_gap, "follow": stage_follow, "spells": stage_spells, "logistics": stage_logistics, "worth": stage_worth, "loot": stage_loot}
     order = A.stages.split(",")
     done = []
