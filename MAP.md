@@ -9174,6 +9174,26 @@ NOT scaled) main-thread; `Spend` external caller `progression/Verbs.cpp:328`. `R
 (`Rapport.cpp:435`) reads `g_rank2..g_rank5` atomics — the sole rapport→slot map. `ResetSessionCounters`
 (`Rapport.cpp:416`) ← `Serialization.cpp:619`.
 
+### RapportBias.cpp / RapportBias.h
+Rapport rank -> the follower's own Confidence / Assistance (card 1dfcuabc4pq, marth 2026-12-07; Aggression is NOT biased). Whole steps up only:
+rank I/II +0, III/IV +1, V +2 (floor of `peak * (rank-1)/4 * fRapportBiasStrength`), clamped to the value's engine max minus his PERMANENT value
+(`GetPermanentActorValue`, so Courage and other temporary effects do not move it). MECHANISM = four generated `MFO.esp` ability SPELs (Confidence
++1/+2, Assistance +1/+2; ids `Forms.h kRapportAbilityBase` 0x91C-0x91F, MGEFs 0x91A/0x91B; `MFO_GenerateESP.py make_rapport_*`), added / removed
+through `EngineOps::AddSpell` / `RemoveSpell` (posted, #83; re-checked with HasSpell on main). The .ess keeps them, so NO ledger and NO co-save:
+at a follower's first sight each session `Tick` asks `HasSpell` for ITS OWN abilities, logs what it found, and corrects it (a bias ability he
+should not have is removed: toggle off, rank dropped, MFO off). `Tick` (worker, once per diag pump after `Followers::Refresh`, `Diagnostics.cpp`)
+also (a) reads the abilities and the value back after a write, deferred until an UNPAUSED tick has run since the post (posts never drain under a pause; an actor out of the high process is INFO "cannot read", not WARN; the exact HasSpell after-state is logged by `EngineOps::AddSpell/RemoveSpell` on main) (`[rapport] read-back`, WARN on mismatch), (b) retries a release whose
+actor did not resolve (`g_pending`), (c) sweeps once per session every `g_followers` member who is NOT an eligible follower (`Followers::IsEligibleFollower`) for leftover abilities, never while the LoadingMenu is open or within 60 s of `Followers::SecondsSinceTransition` (the `kLoadWindowS` window). Adds/removes are posted on first sight and on every change WITHOUT a worker-side HasSpell filter (the last post wins, in drain order).
+`Release` ← `ReleaseHeldStateImpl` full path (`Followers.cpp`: dismissal, MFO off, roster removal; NOT the transient load-window drop);
+`Reset` ← `ResetAllState`. **TO CHANGE THE CURVE edit `kRapportBiasRows` (peak per value + engine max) in `RapportBias.h`; the rank shape is
+`BiasStep`; a new step or value is a new ESP row (generator + Forms.h, append only) plus a table row; the on/off + multiplier are `bRapportBias` /
+`fRapportBiasStrength` (`Config.h`, MCM Gameplay > Rapport).** What breaks: the ability ids are a frozen Forms.h <-> generator contract (append
+only). A skipped posted write is said by `[engine-op]` and by the read-back WARN; the next load's first-sight reconcile fixes it. UNINSTALL: the
+abilities stay on followers in the save if MFO is removed (a missing plugin's forms are dropped by the engine on the next load; with the ESP kept
+and the DLL gone, console `<follower ref>.removespell <id>` for the four ids removes them). `EngageOnSight.cpp` `AggressionOf` /
+`ConfidenceOf` and `classes/Xp.cpp`'s Aggression read look at CANDIDATE TARGETS / VICTIMS, never at a follower, so the bias does not reach them
+(and cannot inflate class XP).
+
 ### Evaluator.cpp / Evaluator.h
 Gambit condition/action evaluator: scan a table top-down, **first true wins, PURE
 READS (#23).** `Evaluate` (`:677`) ← `Scheduler.cpp:432` (combat) + `logistics/Service.cpp:985`

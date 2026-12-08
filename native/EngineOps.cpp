@@ -146,6 +146,44 @@ namespace MFO::EngineOps {
             });
     }
 
+    void AddSpell(RE::Actor* a_actor, RE::SpellItem* a_spell) {
+        if (!a_actor || !a_spell) return;
+        const auto now = [](RE::Actor* a_a, RE::SpellItem* a_s) {
+            if (a_a->HasSpell(a_s)) return;   // idempotent: the engine's AddSpell is not asked twice for one spell
+            MainThread::NoteEngineWrite("EngineOps::AddSpell");
+            a_a->AddSpell(a_s);
+            if (!a_a->HasSpell(a_s))   // the exact after-state, read on main where the write ran: said, never masked
+                spdlog::warn("[engineops] add spell {:08X} on {:08X}: the actor does not hold it after AddSpell", a_s->GetFormID(), a_a->GetFormID());
+        };
+        const RE::FormID aid = a_actor->GetFormID(), spid = a_spell->GetFormID();
+        Run([&] { now(a_actor, a_spell); },
+            [=] {
+                auto* actor = RE::TESForm::LookupByID<RE::Actor>(aid);
+                auto* spell = RE::TESForm::LookupByID<RE::SpellItem>(spid);
+                if (!actor || !spell) { Skipped(aid, spid, "add spell", "the actor or the spell no longer resolves"); return; }
+                now(actor, spell);
+            });
+    }
+
+    void RemoveSpell(RE::Actor* a_actor, RE::SpellItem* a_spell) {
+        if (!a_actor || !a_spell) return;
+        const auto now = [](RE::Actor* a_a, RE::SpellItem* a_s) {
+            if (!a_a->HasSpell(a_s)) return;
+            MainThread::NoteEngineWrite("EngineOps::RemoveSpell");
+            a_a->RemoveSpell(a_s);
+            if (a_a->HasSpell(a_s))
+                spdlog::warn("[engineops] remove spell {:08X} on {:08X}: the actor still holds it after RemoveSpell", a_s->GetFormID(), a_a->GetFormID());
+        };
+        const RE::FormID aid = a_actor->GetFormID(), spid = a_spell->GetFormID();
+        Run([&] { now(a_actor, a_spell); },
+            [=] {
+                auto* actor = RE::TESForm::LookupByID<RE::Actor>(aid);
+                auto* spell = RE::TESForm::LookupByID<RE::SpellItem>(spid);
+                if (!actor || !spell) { Skipped(aid, spid, "remove spell", "the actor or the spell no longer resolves"); return; }
+                now(actor, spell);
+            });
+    }
+
     void EvaluatePackage(RE::Actor* a_actor) {
         if (!a_actor) return;
         const auto now = [](RE::Actor* a_a) {
