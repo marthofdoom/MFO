@@ -4426,3 +4426,12 @@ Raised against c96a7490 (verbatim): "the substrate test's timeout is calculated 
 
 ### MFO-B883 (SEV-5) -- substrate.ooc_quiet_window "cast LANDED" PASS is weaker evidence
 Raised against c96a7490 (verbatim): "the \"cast LANDED\" PASS is weaker evidence, but acceptable. With a pair pending, the out-of-combat table returns Skipped and never casts directly."
+
+### MFO-B884 (SEV-4) -- Tuning Lab: generated tuning files carry no "specialized for X" header
+Raised against 871036f0 (feat/tunelab-genspec, Opus review 2026-12-07, verbatim): "generated files carry no \"specialized for X\" header line, so once on disk (or in run_round's own <out>/MFO_Tuning) a set cannot be told apart."
+
+### MFO-B885 (SEV-5) -- Tuning Lab: a generalized launch now writes spec-manifest.json
+Raised against 871036f0 (verbatim): "a generalized launch now writes spec-manifest.json into out dirs that have none. Nothing globs it, so it is harmless."
+
+### MFO-B886 (SEV-5) -- Tuning Lab: Load deployed reads only the LoreRim deployed.json entry
+Raised by the author of 350ad2cf: "Load deployed only reads the LoreRim entry in deployed.json, not the Deck's"; old entries without a mode field load as unknown.
