@@ -4463,3 +4463,9 @@ Raised against d6a8cef2 (verbatim): "the fail-closed check fires only when every
 
 ### MFO-B895 (SEV-5) -- train-world acceptance criterion should name --list-uses; runbook pointer + generalized-rounds-don't-remeasure-list-tables note
 Raised against d6a8cef2: --list-uses (world-independent knob catalogue) is a legitimate list-less run; the coder also left the iaus-sim-v2 section 33 runbook pointer and a note that generalized rounds do not re-measure the lists' potion tables (outside its folders).
+
+### MFO-B896 (SEV-4) -- self-test spawn pick steers by actors the gate does not block on
+Raised against 949e733a (feat/mc0-carrier-driver, Opus review 2026-12-07, verbatim): "the actors that steer the spawn are not the actors the gate blocks on. The pick also counts creatures the gate ignores, so a nearby one of those can push the spawn toward a creature the gate then refuses, every retry. It is not live today ... Fix: steer only by actors the gate can block, or pick a heading the gate would pass."
+
+### MFO-B897 (SEV-5) -- self-test gate never checks creatures 3500-3700 from the follower
+Raised against 949e733a (verbatim): "a creature 3500-3700 from the follower is never checked, even when it is within 3000 of the spawn point. This band existed before, but the new pick reaches it slightly more often."
