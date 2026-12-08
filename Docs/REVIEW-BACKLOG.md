@@ -4451,3 +4451,15 @@ Coordinator read of dff76b0a (2026-12-07): BuffFireOnce uses std::strcmp(a_arch.
 
 ### MFO-B891 (SEV-4, field watch) -- the engine's Restore-row caster firing Fortify Health at a full-health ally is unobserved
 Raised against ff347b6e (Opus review 2026-12-07, verbatim): "Harbinger documents that a Restore-row caster arms the 15 s MagicRestoreRestrictionTimer (APMF CastClassify.cpp:341-344). That timer blocks the caster's own native self heals. Harbinger also logs a line each time a Restore caster meets the FireOnce bit (APMF_API.h:4006). Nobody has seen the engine's Restore caster fire a Fortify Health at an ally who is already at full health. If it doesn't, the result is a loud never-fired release and a fight-long hold-off, not an animated cast." The dev-gambit test class.ally_buff_strength exercises it; read its next field result.
+
+### MFO-B892 (SEV-4) -- train-world S1: the "built-in reading" plays LoreRim's places
+Raised against d6a8cef2 (feat/train-world-s1, Opus review 2026-12-07, verbatim): "the \"built-in reading\" is not the generalized round's built-in world. It runs through the round's wrapper, so it fights built-in actors in LoreRim's train places (--env-set LoreRim) where a generalized round uses --env-set all. It is labelled \"builtin\" in summary.json, the README, SPEC_RULE_TEXT and the Lab's note. It decides nothing, so the fix is a truthful label."
+
+### MFO-B893 (SEV-4, BEFORE THE FIRST FULL SPECIALIZED ROUND) -- train-world S1: recalib never ran end to end
+Raised against d6a8cef2 (verbatim): "neither the generalized replay nor the specialized smoke ran recalib end to end, because both accepted nothing ... The specialized branch is proven only by its unit test. Run one recalib with an accepted value and check the final table's stamp before the first full round."
+
+### MFO-B894 (SEV-4) -- card gate passes bands unsampled in both tables
+Raised against d6a8cef2 (verbatim): "the fail-closed check fires only when every card band is unsampled. A band unsampled in both the start and the new table passes ungated. Generalized rounds already work this way ... a list may leave more bands unsampled. Suggest counting the unsampled bands per gate in summary.json."
+
+### MFO-B895 (SEV-5) -- train-world acceptance criterion should name --list-uses; runbook pointer + generalized-rounds-don't-remeasure-list-tables note
+Raised against d6a8cef2: --list-uses (world-independent knob catalogue) is a legitimate list-less run; the coder also left the iaus-sim-v2 section 33 runbook pointer and a note that generalized rounds do not re-measure the lists' potion tables (outside its folders).
