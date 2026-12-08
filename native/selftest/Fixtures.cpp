@@ -54,7 +54,7 @@ namespace MFO::SelfTest {
         pick.pt          = pointAt(0.0f);
         pick.nearestCreature = nearestAt(pick.pt);
         // His own heading whenever no creature is inside the sight horizon of that point (the gate passes there): today's behaviour.
-        if (!pick.anyCreature || pick.nearestCreature > SightHorizon(true)) return pick;
+        if (!pick.anyCreature || pick.nearestCreature > SightHorizon(false)) return pick;   // same close ring as the gate (12-08)
         // Refused there: the heading FARTHEST from the nearest creature (strictly greater to displace the earlier one).
         for (int i = 1; i < kSpawnHeadings; ++i) {
             const float off = kTwoPi * static_cast<float>(i) / static_cast<float>(kSpawnHeadings);

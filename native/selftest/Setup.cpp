@@ -381,9 +381,7 @@ namespace MFO::SelfTest {
         // same pick to SpawnHostile), or inside the bare fSneakMaxDistance (no exterior multiplier) of the follower. The follower ring is a
         // DELIBERATE CLOSE RING (a neutral creature right next to the party is the one that gets pulled in), a heuristic, NOT the limit of
         // what can notice the party outdoors (that horizon is the larger SightHorizon(true)); a 3000 ring would refuse the field save.
-        const float kSightSpawn  = SightHorizon(true);
         const float kSightClose  = SightHorizon(false);
-        const float kSightSpawn2 = kSightSpawn * kSightSpawn;
         const float kSightClose2 = kSightClose * kSightClose;
         const RE::NiPoint3& spawnPt = a_pick.pt;   // computed ONCE by the caller's Post body (SpawnPointFor), before the foe exists
         // The PARTY never blocks: see IsPartyAligned.
@@ -435,7 +433,7 @@ namespace MFO::SelfTest {
                     // or the bare fSneakMaxDistance of the follower (SpawnPointFor already turned the fight away from the nearest one).
                     const bool person = IsPersonActor(a);
                     const bool inPad  = a->GetPosition().GetSquaredDistance(a_follower->GetPosition()) <= kSightClose2 ||
-                                        a->GetPosition().GetSquaredDistance(spawnPt) <= kSightSpawn2;
+                                        a->GetPosition().GetSquaredDistance(spawnPt) <= kSightClose2;   // 12-08 Deck: the exterior horizon (Tuxborn 2500 x 2.1 = 5250) refused every spawn; the fight happens at the follower, so both rings are the close ring
                     if (person) {
                         s_why = std::format("rule 'bystander NPC' (guard / crime faction / ActorTypeNPC) within 3500 units (inhabited area): '{}' {:08X} ({})", nameOf(a), a->GetFormID(), detail(a));
                         blocked = true;
@@ -443,7 +441,7 @@ namespace MFO::SelfTest {
                     }
                     if (inPad) {
                         s_why = std::format("rule 'neutral creature sight horizon' ({:.0f} units of the spawn point, {:.0f} of the follower): '{}' {:08X} ({}); spawn heading {:.0f} deg from his, nearest creature to the spawn point {}",
-                                    kSightSpawn, kSightClose, nameOf(a), a->GetFormID(), detail(a), a_pick.headingDeg, NearestCreatureText(a_pick));
+                                    kSightClose, kSightClose, nameOf(a), a->GetFormID(), detail(a), a_pick.headingDeg, NearestCreatureText(a_pick));
                         blocked = true;
                         return RE::BSContainer::ForEachResult::kStop;
                     }
