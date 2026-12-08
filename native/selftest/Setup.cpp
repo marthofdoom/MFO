@@ -329,43 +329,8 @@ namespace MFO::SelfTest {
     // MAIN THREAD. A PERSON is a bystander out to the full radius (guard, crime-faction member, ActorTypeNPC).
     bool IsPersonActor(RE::Actor* x) { return x->IsGuard() || x->GetCrimeFaction() != nullptr || x->HasKeywordString("ActorTypeNPC"); }
 
-    // MAIN THREAD. The "neutral creature" definition the gate and SpawnPointFor share: alive, enabled, not party, not hostile to the
-    // player, not a person, not Harbinger's ghost stand-in (wildlife, giants, mammoths ...).
-    bool IsNeutralCreature(RE::Actor* a_follower, RE::Actor* x) {
-        auto* player = RE::PlayerCharacter::GetSingleton();
-        if (!x || !player || x->IsDead() || x->IsDisabled() || APMFBridge::IsSubstrateAnchor(x->GetFormID())) return false;
-        if (IsPartyAligned(a_follower, x) || x->IsHostileToActor(player) || IsPersonActor(x)) return false;
-        return true;
-    }
-
-    // MAIN THREAD. The engine's sight horizon: GMST fSneakMaxDistance (1500) x fSneakExteriorDistanceMult (2) outdoors
-    // (Linux-Native-Tools/stealth-detection.md: "maxDist = 1500 * (exterior?2)": the farthest an NPC can notice anything), both read at
-    // runtime; the documented defaults apply only if a setting does not resolve. A creature beyond it cannot notice the party, so it
-    // cannot join the fight. a_exteriorMult false = the bare fSneakMaxDistance (the close ring around the follower).
-    float SightHorizon(bool a_exteriorMult) {
-        auto gmstOr = [](const char* a_name, float a_def) {
-            auto* gsc = RE::GameSettingCollection::GetSingleton();
-            auto* st  = gsc ? gsc->GetSetting(a_name) : nullptr;
-            return st ? st->GetFloat() : a_def;
-        };
-        auto* player = RE::PlayerCharacter::GetSingleton();
-        const auto* parent = player ? player->GetParentCell() : nullptr;
-        return gmstOr("fSneakMaxDistance", 1500.0f) *
-               (a_exteriorMult && parent && parent->IsExteriorCell() ? gmstOr("fSneakExteriorDistanceMult", 2.0f) : 1.0f);
-    }
-
-    // MAIN THREAD. Positions of every neutral creature (IsNeutralCreature) in the loaded high-process set.
-    void NeutralCreaturePositions(RE::Actor* a_follower, std::vector<RE::NiPoint3>& a_out) {
-        if (auto* pl = RE::ProcessLists::GetSingleton()) {
-            pl->ForEachHighActor([&](RE::Actor* a) {
-                if (a && IsNeutralCreature(a_follower, a)) a_out.push_back(a->GetPosition());
-                return RE::BSContainer::ForEachResult::kContinue;
-            });
-        }
-    }
-
     // MAIN THREAD. The refusal reasons are the brief's: never in a town / inhabited cell, never near essential or non-hostile NPCs.
-    const char* SpawnUnsafeReason(RE::Actor* a_follower, const SpawnPick& a_pick) {
+    const char* SpawnUnsafeReason(RE::Actor* a_follower) {
         auto* player = RE::PlayerCharacter::GetSingleton();
         if (!player || !a_follower) return "no player / follower";
         if (player->IsInCombat()) return "the player is already in a fight";
@@ -376,14 +341,6 @@ namespace MFO::SelfTest {
         static std::string s_why;
         bool blocked = false;
         constexpr float kNear2 = 3500.0f * 3500.0f;
-        // A neutral creature (wildlife, giant, mammoth) blocks only inside the engine's sight horizon of the CHOSEN spawn point
-        // (SpawnPointFor keeps his heading when that passes, else the heading farthest from the nearest creature; the caller passes the
-        // same pick to SpawnHostile), or inside the bare fSneakMaxDistance (no exterior multiplier) of the follower. The follower ring is a
-        // DELIBERATE CLOSE RING (a neutral creature right next to the party is the one that gets pulled in), a heuristic, NOT the limit of
-        // what can notice the party outdoors (that horizon is the larger SightHorizon(true)); a 3000 ring would refuse the field save.
-        const float kSightClose  = SightHorizon(false);
-        const float kSightClose2 = kSightClose * kSightClose;
-        const RE::NiPoint3& spawnPt = a_pick.pt;   // computed ONCE by the caller's Post body (SpawnPointFor), before the foe exists
         // The PARTY never blocks: see IsPartyAligned.
         auto isParty = [&](RE::Actor* x) { return IsPartyAligned(a_follower, x); };
         auto nameOf = [](RE::Actor* x) { const char* n = x->GetName(); return std::string(n && *n ? n : "(unnamed)"); };
@@ -427,24 +384,13 @@ namespace MFO::SelfTest {
                     blocked = true;
                     return RE::BSContainer::ForEachResult::kStop;
                 }
-                if (!a->IsHostileToActor(player)) {
-                    // 12-07d Deck: a wandering giantess 2.9-3.4k units away refused every spawn for 13 minutes. Only a PERSON counts as a
-                    // bystander out to the full radius; a neutral creature blocks only inside the sight horizon of the chosen spawn point
-                    // or the bare fSneakMaxDistance of the follower (SpawnPointFor already turned the fight away from the nearest one).
-                    const bool person = IsPersonActor(a);
-                    const bool inPad  = a->GetPosition().GetSquaredDistance(a_follower->GetPosition()) <= kSightClose2 ||
-                                        a->GetPosition().GetSquaredDistance(spawnPt) <= kSightClose2;   // 12-08 Deck: the exterior horizon (Tuxborn 2500 x 2.1 = 5250) refused every spawn; the fight happens at the follower, so both rings are the close ring
-                    if (person) {
-                        s_why = std::format("rule 'bystander NPC' (guard / crime faction / ActorTypeNPC) within 3500 units (inhabited area): '{}' {:08X} ({})", nameOf(a), a->GetFormID(), detail(a));
-                        blocked = true;
-                        return RE::BSContainer::ForEachResult::kStop;
-                    }
-                    if (inPad) {
-                        s_why = std::format("rule 'neutral creature sight horizon' ({:.0f} units of the spawn point, {:.0f} of the follower): '{}' {:08X} ({}); spawn heading {:.0f} deg from his, nearest creature to the spawn point {}",
-                                    kSightClose, kSightClose, nameOf(a), a->GetFormID(), detail(a), a_pick.headingDeg, NearestCreatureText(a_pick));
-                        blocked = true;
-                        return RE::BSContainer::ForEachResult::kStop;
-                    }
+                // marth 2026-12-08: "Honestly its a bad rule" (the neutral-creature sight-horizon refusal; Tuxborn's fSneakMaxDistance is 2500,
+                // x2.1 outdoors, so it refused every spawn). A neutral creature never blocks a spawn; if one joins the fight the runner's
+                // intruder watch (Intruder.cpp) ends the combat and holds the test. Only a PERSON is a bystander out to the full radius.
+                if (!a->IsHostileToActor(player) && IsPersonActor(a)) {
+                    s_why = std::format("rule 'bystander NPC' (guard / crime faction / ActorTypeNPC) within 3500 units (inhabited area): '{}' {:08X} ({})", nameOf(a), a->GetFormID(), detail(a));
+                    blocked = true;
+                    return RE::BSContainer::ForEachResult::kStop;
                 }
                 return RE::BSContainer::ForEachResult::kContinue;
             });

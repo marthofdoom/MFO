@@ -284,32 +284,27 @@ namespace MFO::SelfTest {
     // Apply a class to the follower via the C5c writers (SetUnlocked / SetMastered / SetProgress / SetEquipped), EXACT level.
     // false + a_why when refused. Call only after the run's ClassSpec snapshot. WORKER.
     bool ApplyClass(RE::FormID a_follower, const char* a_slug, std::uint8_t a_level, bool a_mastered, std::string& a_why);
-    // Where SpawnHostile puts the foe: kSpawnAhead units from the follower. His OWN heading is used whenever no neutral creature
-    // (IsNeutralCreature) lies inside the sight horizon of that point (today's behaviour, no surprise placement); only when his heading
-    // would be refused does it take the one of kSpawnHeadings samples around him whose point is FARTHEST from the nearest neutral
-    // creature (ties keep his heading). ONE function for the placement (Fixtures.cpp) and the bystander gate (Setup.cpp), and it is
-    // called ONCE per Post body, BEFORE the foe exists (the foe itself must never count as a creature): the Post body passes the
-    // result to both SpawnUnsafeReason and SpawnHostile. nearestCreature = that creature's distance from the chosen point, valid only
-    // when anyCreature; headingDeg = the chosen heading's offset from his, in degrees. MAIN THREAD.
+    // Where SpawnHostile puts the foe: kSpawnAhead units ahead of the follower, on his own heading. MAIN THREAD.
     inline constexpr float kSpawnAhead = 700.0f;
-    inline constexpr int   kSpawnHeadings = 8;
-    struct SpawnPick {
-        RE::NiPoint3 pt{};
-        float        nearestCreature = 0.0f;
-        bool         anyCreature     = false;
-        float        headingDeg      = 0.0f;
-    };
-    SpawnPick SpawnPointFor(RE::Actor* a_follower);
-    // "none" when no neutral creature is loaded, else the distance (log text for the START note and the refusal line).
-    std::string NearestCreatureText(const SpawnPick& a_pick);
-    // true = the situation is safe for a spawned hostile; else a short reason. a_pick = SpawnPointFor of this same Post body. MAIN THREAD.
-    const char* SpawnUnsafeReason(RE::Actor* a_follower, const SpawnPick& a_pick);
-    // Shared by the gate and SpawnPointFor (Setup.cpp). MAIN THREAD.
+    RE::NiPoint3 SpawnPointFor(RE::Actor* a_follower);
+    // true = the situation is safe for a spawned hostile; else a short reason. MAIN THREAD.
+    const char* SpawnUnsafeReason(RE::Actor* a_follower);
+    // Shared by the bystander gate (Setup.cpp) and the intruder watch (Intruder.cpp). MAIN THREAD.
     bool  IsPartyAligned(RE::Actor* a_follower, RE::Actor* x);
     bool  IsPersonActor(RE::Actor* x);
-    bool  IsNeutralCreature(RE::Actor* a_follower, RE::Actor* x);
-    float SightHorizon(bool a_exteriorMult);
-    void  NeutralCreaturePositions(RE::Actor* a_follower, std::vector<RE::NiPoint3>& a_out);
+    // The runner's own fight start (Fixtures.cpp StartCombatOn: the seat-verified Probe.StartCombat call). MAIN THREAD.
+    bool  StartFoeCombat(RE::Actor* a_foe, RE::Actor* a_target);
+    // INTRUDER WATCH (Intruder.cpp; marth 2026-12-08 ruling in that file's header).
+    // WORKER: once per tick of a spawn run whose fixtures are in; rate-limited, the work posts to the main thread.
+    void IntruderTick(RE::FormID a_follower, std::uint32_t a_token, RE::FormID a_foe, const char* a_testId);
+    // WORKER: true while the run is held; a_heldSec = seconds held so far.
+    bool IntruderHeld(RE::FormID a_follower, std::uint32_t a_token, float& a_heldSec);
+    // WORKER: true ONCE when a hold has just cleared (the foe was re-engaged on the main thread).
+    bool IntruderTakeResumed(RE::FormID a_follower, std::uint32_t a_token);
+    // WORKER: the held intruder's description for the RetryCant reason.
+    std::string IntruderNote(RE::FormID a_follower);
+    // WORKER: the run ended (Finish) / the world was replaced (ClearAll: a_follower 0 = all).
+    void IntruderForget(RE::FormID a_follower);
     // The run-row registry the FLWR writer consults (SelfTest.h HasRunRows / IsRunRow).
     inline std::unordered_map<RE::FormID, std::vector<std::uint32_t>> g_runRows;   // g_mx
     // Exclusive mode (SelfTest.h ExclusiveActive): "<follower hex>/<source>" keys already logged this episode. g_mx. Cleared per follower

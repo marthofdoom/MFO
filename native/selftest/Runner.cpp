@@ -508,6 +508,7 @@ namespace MFO::SelfTest {
                 SetupTeardown(a_id, rec == g_followers.end() ? nullptr : &rec->second, a_run.token, a_run.setup, d->id);
             }
             if (d->teardown) d->teardown(a_id, a_run.s);   // TestDef::teardown: what the test changed outside the ledger, on every end
+            IntruderForget(a_id);
             APMFBridge::DevClearCarriers(a_id);   // M-C0: a carrier wish never outlives its run (TestsCarrier.cpp)
             {
                 std::lock_guard lk(g_mx);
@@ -651,6 +652,26 @@ namespace MFO::SelfTest {
                 return;
             }
 
+            if (r.spawnRun) {   // INTRUDER WATCH (Intruder.cpp, marth 2026-12-08): another actor in the fight stops the fight and holds the run
+                RE::FormID foeId = 0;
+                {
+                    std::lock_guard lk(g_mx);
+                    if (auto k = g_spawnRef.find(r.token); k != g_spawnRef.end()) foeId = k->second;
+                }
+                IntruderTick(a_id, r.token, foeId, r.def->id);   // rate-limited; the work is posted to the main thread
+                if (IntruderTakeResumed(a_id, r.token)) r.graceUntil = r.elapsed + 8.0f;   // the main thread re-engaged the foe: a fresh walk-up grace
+                float heldSec = 0.0f;
+                if (IntruderHeld(a_id, r.token, heldSec)) {   // clock and steps paused
+                    if (heldSec >= r.def->timeoutSec) {
+                        Finish(a_id, r,
+                               Step::RetryCant(std::format("intruder {} held the test {:.0f} s (the test's own timeout): the fight was never clear of an unintended combatant",
+                                                           IntruderNote(a_id), heldSec)),
+                               "RETRY");
+                        g_runs.erase(it);
+                    }
+                    return;
+                }
+            }
             r.elapsed += a_dt;
             r.sinceStep += a_dt;
             RE::Actor* hostile = nullptr;
@@ -820,6 +841,7 @@ namespace MFO::SelfTest {
             if (r.def && r.def->teardown) r.def->teardown(fid, r.s);
         }
         ClearRapportRankOverrides();
+        IntruderForget(0);
         g_runs.clear();
         g_quietHoldUntil = {};
         g_seen.clear();

@@ -238,6 +238,7 @@ if(MFO_DEV_SELFTEST)
         selftest/TestsStorage.cpp
         selftest/TestsCarrier.cpp
         selftest/TestsChecks.cpp
+        selftest/Intruder.cpp
         selftest/Setup.cpp
         apmf/DevCarrier.cpp
     )
