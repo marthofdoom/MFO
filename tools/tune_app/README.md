@@ -26,6 +26,42 @@ Settings live in `~/.config/mfo-tune-app/settings.json` (`MFO_TUNE_CONF` overrid
 | Tuning files | Generates `<class>.txt`, `shared.txt`, `potions.txt` (`worth.*`), `looting.txt` (`loot.*`) from a run's kept values, edits them with line validation, backs up and deploys to LoreRim (local copy) and/or the Deck (ssh + scp; an asleep Deck is reported and a retry offered), then reads `[tuning]` lines from both MFO.log files. Backups are `name.bak-<time>` next to the file. |
 | Settings | Paths. |
 
+## Specialized rounds (generalized vs one list)
+
+Launch run > **Mode**. *Generalized* is the unchanged default (the Worlds checklist, out dir as named). *Specialized* + a list picked from the drop-down
+(the Worlds checklist's own entries, minus builtin) runs the driver with `--worlds <list>` only, into `<runs root>/<name>-spec-<list>`. The built-in
+world is dropped because it is not needed to price a list's potion worth (the prep stage measures each list's table, `tune_driver.py:1527`-`1536`, and
+`world_args` gives a list its own `potworth-<list>.txt`, `:338-341`); the optional "also keep the builtin world" box adds it back (`--worlds builtin,<list>`).
+**Honest label: a "Specialized" round is list-VETOED, not list-trained.** Only the follow, gap and spells stages are scored on the list. The class,
+edge, joint, worth, globals and consts values (and the holdout, card and potion gates) still train and gate on the built-in world
+(`req("builtin", ...)` in the driver); the list acts as a cross-world mean over one world plus the Knight floor. A real list-trained mode is planned
+(train-world plan S1, `Docs/research/2026-12/train-world-plan.md`), which will add a `--train-world` option to the driver. Launch writes
+`spec-manifest.json` into the out dir: mode, list, the generalized round it is "Compared against" (type its name, optional), the worlds used and this note.
+
+Deploy guard (Tuning files tab): "Generate from run's kept values" reads the run's manifest and cross-checks it against the run's `summary.json`
+`config.worlds` (the driver's own record). A single non-builtin world counts as list-vetoed for that list even if the manifest says generalized, and a
+manifest that disagrees with the summary is refused with a message on every target. A set with no manifest and no summary worlds is shown as "unknown", never
+"generalized". A specialized set deploys only to a target marked as that list: Settings has "LoreRim target is list" and "Deck target is list" (defaults
+LoreRim and Tuxborn, the names of the existing targets). Any other target is refused with the reason and nothing is written; a generalized or unknown set
+deploys as before (unknown is recorded as unknown). The tab shows the working set's mode and what this app last deployed to each target
+(`~/.config/mfo-tune-app/deployed.json`, never inside the game's MFO_Tuning). "Load deployed" carries the deployed.json entry for LoreRim (a set recorded
+as specialized for X stays guarded for X; no entry = unknown, not guarded).
+
+Compare by hand (generalized vs specialized, on that list), after both rounds have finished. Both arms must use the same table and flags:
+
+1. Oracle / scenario runs tab, world = the list (the `--list` path of the list's `.sim.json`), classes = the classes you care about. A `--list` run is
+   refused without a potion-worth table, so put in Other sim flags: `--potion-worth <round out>/potworth-<list>.txt` (the SAME file for both arms: take
+   one of the two rounds' tables and say which), `--world v4`, and the rounds' `--sim-flags` (both rounds must have used the same ones, for example
+   `--point-blank --buff-dur real --consumables on`), plus `--oracle-cuts` if the rounds used it. The sim's own default world is v3, not the one
+   the tables were tuned in. Per-class gaps come by default (`--class-oracle`); `--oracle on` is optional. Use fresh seeds no stage names, e.g.
+   `20001..20012` (the driver uses 4001.. and 9001..).
+2. Run it once per arm, with that arm's tuning applied through `--curve` / `--set` from its `<class>.txt` / `shared.txt` lines. `shared.txt` has one spec
+   per line; the sets box is comma-separated, so join them with commas. `potions.txt` (`worth.*`) and `looting.txt` (`loot.*`) are separate files: `worth.*`
+   only matters with `--consumables on`, so include it then, otherwise state it is excluded. Label the runs `gen` and `spec`. Same fights, rating and decline.
+3. Compare the two results (`simruns/<name>/result.json`) per class: the oracle gap and the J headline. The specialized set earns its place on that list
+   only if it beats the generalized one by more than the combined se on those fresh seeds; otherwise deploy the generalized set.
+4. Deploy the winner from the Tuning files tab (a specialized set only to the target marked as its list).
+
 ## Assumptions to check
 
 - The hot-swap file grammar is the one in the brief (lines are the sim's `--curve` / `--set` specs, one per line, `#` comments). The in-game loader is

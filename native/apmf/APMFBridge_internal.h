@@ -156,6 +156,8 @@ namespace MFO::APMFBridge {
             // recognise a cast of the PROXY, not just the original spell, as our
             // own claim actually firing (see ComposedCast.h/.cpp).
             RE::FormID       proxy  = 0;
+            // When GetOffenseCastProxy last re-read GetCastProxy for this claim while `proxy` was still 0 (throttle, kProxyReadGap in CastClaims.cpp).
+            std::chrono::steady_clock::time_point proxyReadAt{};
             // ── CAST-CLAIM HEARTBEAT STATE (F5-1, 2026-09-08) ──────────────
             // WHEN APMF'S OWN TTL WINDOW LAST STARTED for this handle -- set
             // where `created` is set (the mint), and moved forward by EVERY

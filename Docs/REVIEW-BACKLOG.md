@@ -3935,6 +3935,7 @@ Everything below matters only at `sw.live` > 0 (shipped 0).
 Author: the rate-limit table (follower, spell, site) -> time is not cleared on ResetAllState or dismissal, the same shape as MFO-B272 for `g_unanimatedLast`. Bounded by distinct triples and small. Clear it from the cast reset path with that one.
 ### MFO-B867 (SEV-4, OPEN, cast/BuffRoad.cpp) -- A2 adopts only the AMBIGUOUS-row refusal, not the single-row Restore / Offensive buff kinds (raised against feat/anim-a1a2)
 Author: the plan (section 2.2) also says the `kBuffRowElsewhere` default (L1: a Buff kind whose single row is Restore / Offensive) should claim fire-once. The brief names ambiguous rows only, and L1 has zero field lines, so `BuffRowOk` serves only a `BuffFireOnce` claim. To adopt L1: let `BuffFireOnce` answer true for a non-approx spell whose row is Restore or Offensive (same gate, same seat bit), nothing else changes.
+Note 2026-12-07 (fix/buff-fireonce-restore): the Restore case is ADOPTED. `BuffFireOnce` now also answers true for a Buff-kind (`kindName == "Buff"`) spell whose single exact row `BuffRowServed` refuses (Restore: Fortify Health / Restore Magicka at an ally), when the seats serve it. Offense/Heal kinds are excluded so the M4 self-blast gate is unchanged. Still open here: the single-row Offensive case is unreachable for a Buff kind (hostile is a stated condition of that row), so nothing remains to adopt unless that changes.
 ### MFO-B868 (SEV-5, OPEN, cast/BuffRoad.cpp) -- a Reanimate candidate in an ambiguous mask is never fire-once (raised against feat/anim-a1a2)
 Author: Harbinger serves a fire-once Reanimate spell only with kCastFlag_CorpseTarget, which the road chooser cannot promise (the corpse is chosen per rule). `SeatRows::FireOnceServed(..., a_corpseClaim=false)` therefore refuses it and the spell keeps the old refusal; `EnsureCastClaimLocked` also refuses a fire-once Reanimate claim without a corpse target (fail closed, warn once). A spell with a Reanimate effect AND a Restore / Offensive effect stays direct until the chooser knows the corpse.
 ### Review of feat/anim-a1a2 @ 11fc22ad (Opus 5.5, 2026-11-24): findings deferred, verbatim
@@ -4438,3 +4439,36 @@ Raised against fb3a0856 (feat/rapport-bias, Opus re-review 2026-12-07, verbatim)
 
 ### MFO-B880 (SEV-5) -- RapportBias InLoadWindow hard-codes 60 s instead of Followers' kLoadWindowS
 Raised by the author of 83e8b352 (closing round, coordinator read 2026-12-07): kLoadWindowS lives in an anonymous namespace in Followers.cpp, so RapportBias.cpp InLoadWindow() duplicates 60.0f; a future change to one would not carry to the other. Fix: expose the window from Followers' public header and read it in both.
+
+### MFO-B881 (SEV-4) -- classinfo.hud_line's ExpectedLine copies Board::ClassInfoLine line for line
+Raised against c96a7490 (feat/mc0-carrier-driver, Opus review 2026-12-07, verbatim): "classinfo's ExpectedLine is a line-for-line copy of Board::ClassInfoLine (Board_Classes.cpp:430-451), so comparing them proves little. It should assert the known setup values (level 7 and its XP)."
+
+### MFO-B882 (SEV-4) -- substrate.ooc_quiet_window timeout fixed at registration
+Raised against c96a7490 (verbatim): "the substrate test's timeout is calculated once at registration from g_castCooldown, but its file window reads the current value."
+
+### MFO-B883 (SEV-5) -- substrate.ooc_quiet_window "cast LANDED" PASS is weaker evidence
+Raised against c96a7490 (verbatim): "the \"cast LANDED\" PASS is weaker evidence, but acceptable. With a pair pending, the out-of-combat table returns Skipped and never casts directly."
+
+### MFO-B884 (SEV-4) -- Tuning Lab: generated tuning files carry no "specialized for X" header
+Raised against 871036f0 (feat/tunelab-genspec, Opus review 2026-12-07, verbatim): "generated files carry no \"specialized for X\" header line, so once on disk (or in run_round's own <out>/MFO_Tuning) a set cannot be told apart."
+
+### MFO-B885 (SEV-5) -- Tuning Lab: a generalized launch now writes spec-manifest.json
+Raised against 871036f0 (verbatim): "a generalized launch now writes spec-manifest.json into out dirs that have none. Nothing globs it, so it is harmless."
+
+### MFO-B886 (SEV-5) -- Tuning Lab: Load deployed reads only the LoreRim deployed.json entry
+Raised by the author of 350ad2cf: "Load deployed only reads the LoreRim entry in deployed.json, not the Deck's"; old entries without a mode field load as unknown.
+
+### MFO-B887 (SEV-5) -- self-test: 20 s spawn grace also delays respawn (undocumented)
+Raised against a0755c72 (feat/mc0-carrier-driver, Opus review 2026-12-07, verbatim): "the 20 s grace changes no verdict ... One side effect is not documented: respawn reads the same grace, so a foe killed early now respawns at 20 s instead of 10 s."
+
+### MFO-B888 (SEV-5) -- self-test: g_gateRefused wording gaps
+Raised against a0755c72 (verbatim): "A test stays labelled \"refused by the spawn gate\" even if another precondition later blocks it. The \"every pending test is blocked\" check that runs while picking tests ignores the set, so the new \"nothing runnable here now\" line appears only after a verdict or after a load."
+
+### MFO-B889 (SEV-5) -- self-test: IsCopyOfSpell matches any SpellItem with an identical effect list
+Raised against a0755c72 (verbatim): "the carrier-copy check counts any SpellItem whose effect list is identical, including a scroll or an NPC duplicate of a vanilla spell. A false pass is unlikely because the parity requirement (animated bills present, no direct bills) still applies."
+
+### MFO-B890 (SEV-5) -- BuffFireOnce tests the spell kind by comparing the kindName literal
+Coordinator read of dff76b0a (2026-12-07): BuffFireOnce uses std::strcmp(a_arch.kindName, "Buff") to mean ClassifySpell == Buff. Works (kindName is always a static literal, default "?"), but a typed enum field on the archetype would be the one shared reader (design principle 12). Raised by the author as uncertain spot 3.
+
+### MFO-B891 (SEV-4, field watch) -- the engine's Restore-row caster firing Fortify Health at a full-health ally is unobserved
+Raised against ff347b6e (Opus review 2026-12-07, verbatim): "Harbinger documents that a Restore-row caster arms the 15 s MagicRestoreRestrictionTimer (APMF CastClassify.cpp:341-344). That timer blocks the caster's own native self heals. Harbinger also logs a line each time a Restore caster meets the FireOnce bit (APMF_API.h:4006). Nobody has seen the engine's Restore caster fire a Fortify Health at an ally who is already at full health. If it doesn't, the result is a loud never-fired release and a fight-long hold-off, not an animated cast." The dev-gambit test class.ally_buff_strength exercises it; read its next field result.
