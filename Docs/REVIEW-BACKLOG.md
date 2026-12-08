@@ -4472,3 +4472,18 @@ Raised against 949e733a (verbatim): "a creature 3500-3700 from the follower is n
 
 ### MFO-B898 (SEV-5) -- self-test PostPlacementCheck leaks its closure and reposts every frame
 Coordinator read of 46d4c1de (2026-12-07): the step lambda captures the shared_ptr that owns it (a reference cycle, never freed: a few bytes per spawn, DEV only), and it re-posts itself every frame for 2 s instead of one delayed post. Break the cycle (weak_ptr or reset on the last run) and use one timed post.
+
+### MFO-B899 (SEV-4, design note) -- self-test intruder: a hostile intruder re-aggros after every StopCombat
+Raised against 3ca86bc1 (feat/mc0-carrier-driver, Opus review 2026-12-08, verbatim): "a hostile intruder re-aggros after every StopCombat and never walks away. In practice it ends the run RetryCant, unless the player kills it first, which clears the hold. Teammates pulled into the player's fight get stopped every 0.5 s and stand passive while attacked."
+
+### MFO-B900 (SEV-5) -- self-test intruder: a dropped post leaves inFlight true and the watch silently off
+Raised against 3ca86bc1 (verbatim): "if the post is dropped (MainThread dead, or Clear without ClearAll), inFlight stays true and the watch goes silently off for the rest of the run, with no log line."
+
+### MFO-B901 (SEV-5) -- self-test intruder: ScanBody finds the foe by FormID only
+Raised against 3ca86bc1 (verbatim): "ScanBody finds the foe by FormID only, without the runner's base-form identity check."
+
+### MFO-B902 (SEV-5) -- self-test intruder: the player is not in the actor sweep
+Raised against 3ca86bc1 (verbatim): "the player is not in the actor sweep, so a creature the player attacks that doesn't target back is not caught."
+
+### MFO-B903 (SEV-5) -- self-test intruder: a scan already running when Finish lands can still stop or restart the foe
+Raised against 3ca86bc1 (verbatim): "harmless, because cleanup is posted later on the same serial main thread."
