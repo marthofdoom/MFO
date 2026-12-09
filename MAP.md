@@ -888,6 +888,19 @@ per concern:
 - `cast/Summon.cpp` (383) = SUMMONS: `CasterHasLiveSummon` (`:33`), the one-shot
   `CastSummonOnce` (`:315`) and its main-thread `SummonOnMain` (`:171`); the verdict ledger
   `g_summonMx`/`g_summon`/`g_summonPosted` (`:68-69`, `:79`) is extern (ClearSelfCasts clears it).
+  **PER-GAMBIT SUMMON COUNT (86e3e89w7 slice S1, 2026-12-08, NOT field run; plan `Docs/research/2026-12/summon-count-plan.md`):**
+  the gate is `SummonFactsOf` (MAIN THREAD, the old SummonGate's engine reads, counted) + `SummonRule::Judge(facts, want)`
+  (`cast/SummonRule.h`, pure, std only, harness `SummonRuleRows`). **To change the count rule, edit `Judge`; to add a fact,
+  `SummonFacts` + `SummonFactsOf`.** `SummonGate(f, sp, a_want = 1)` wraps both (the claim road's `BuffUp` still asks want 1
+  until S3). The want: `Gambit::summonCount` (RUNTIME-ONLY in S1, the codec does not know it: S4a) -> `Eval::Choice::summonWant`
+  -> `CastSummonOnce(..., a_want)` (Fire.cpp, logistics Service.cpp) / `g_firingSummonWant` (worker-serial ambient beside
+  `g_firingRule`, reset by FiringScope; read by CastAuto's summon hand-off) -> `SummonOnMain` (captured by value). `SummonState`
+  keeps the FACTS with the verdict + `ownEffectsAtCast` (the cast floor); the worker re-judges a cached Live with its own want
+  (pure, under `g_summonMx`), the main closure re-reads the engine before any cast. `SummonLimitNow` (public, main) wraps
+  `SummonLimit`. Dev only: `DevReadSummon` (casts / Limit verdicts / facts). **What breaks:** caching a verdict for another row's
+  count (each row keeps its own count, marth Q1: cache facts); a want-1 answer that differs from the old gate (harness
+  `SummonRuleRows` enumerates 46080 cases against a transcription of it); an engine read in `Judge` or under `g_summonMx`;
+  sending a refused second summon down the one-shot as a decline fallback (plan trap 2); counting only live listed entries.
   Card G5 (`feat/gcards-batch1`): `LiveCommandedActors` (`:53`, decl `cast/Actuation.h` after `CasterHasLiveSummon`),
   MAIN THREAD ONLY: the FormIDs of the live (not dead, not deleted) entries of `middleHigh->commandedActors`. Called only
   by `SelfStatus.cpp`'s main-thread refresh. The worker reads the mirror. **What breaks:** calling it on the worker.
@@ -9488,7 +9501,7 @@ and removes only what it added, and logs which tests are still pending. User doc
 `Docs/SELFTEST.md`.
 
 **Build gate.** CMake `option(MFO_DEV_SELFTEST ... OFF)` (`native/CMakeLists.txt`) adds `selftest/Runner.cpp`,
-`Fixtures.cpp`, `Record.cpp`, `Tests.cpp`, `TestsDrive.cpp`, `TestsT2.cpp`, `Setup.cpp` (and the later test files, the newest `TestsPerkEffects.cpp`: `perk.effects_table`, ClickUp 1dfcuabd2pk, section 11 "PERK EFFECTS") and defines `MFO_DEV_SELFTEST`. CI job `build-dev`
+`Fixtures.cpp`, `Record.cpp`, `Tests.cpp`, `TestsDrive.cpp`, `TestsT2.cpp`, `Setup.cpp` (and the later test files, `TestsPerkEffects.cpp`: `perk.effects_table`, ClickUp 1dfcuabd2pk, section 11 "PERK EFFECTS"; the newest `TestsSummon.cpp`: `summon.count_one_holds` / `summon.count_two_oneshot` (observes engine fact F2) / `summon.count_capped`, ClickUp 86e3e89w7 S1, a temp LOGISTICS row with a summon count on the direct one-shot road; its run switches, all memory only and put back by the cleanup closure / `ClearAll`: `SummonSpec` (GMST `iMaxSummonedCreatures` lifted when the limit is below 2, one summon run at a time via `g_summonSlot`, Magicka damage restored every step, `bSubstrateCasts` off, the run's creatures dispelled in the closure that unteaches the spell); nothing in any co-save) and defines `MFO_DEV_SELFTEST`. CI job `build-dev`
 (`.github/workflows/native.yml`, every push + plain dispatch, skipped for the noinline / noopt proof builds)
 uploads `MFO-dll-DEV-SELFTEST`; the shipped `MFO-dll` is the normal job. With the option OFF: `SelfTest.h`
 gives empty inlines and every other touch point below sits in `#ifdef MFO_DEV_SELFTEST`, so a release DLL has
