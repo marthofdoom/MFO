@@ -1,0 +1,285 @@
+// THE SUMMON COUNT SELF-TESTS (dev builds only; ClickUp 86e3e89w7 slice S1, plan Docs/research/2026-12/summon-count-plan.md
+// section 5). They run the per-gambit summon count on the DIRECT ONE-SHOT road (the logistics table, out of combat), before any
+// board UI exists:
+//   summon.count_one_holds   count 1, limit lifted to 2: exactly one familiar, one cast, the same creature for 15 s (want 1 is
+//                            today's behaviour: the "23 Matrons" regression class would show here as a second cast).
+//   summon.count_two_oneshot count 2, limit 2: two familiars of the SAME spell alive at once, exactly two casts. This OBSERVES
+//                            engine fact F2 (principle 5: a path is observed running before anything is built on it): does the
+//                            engine keep two same-spell summons alive, or does the second dismiss the first? Its log answers that
+//                            whatever the verdict ("[selftest] summon F2 ..." lines + the evidence).
+//   summon.count_capped      count 2, the list's own limit 1 (no lift): one familiar, a Limit verdict seen, one cast, the first
+//                            familiar never replaced. INFO (complete, nothing judged) when the list's own limit is 2 or more.
+//
+// The spell is vanilla Conjure Familiar (Skyrim.esm SPEL 000640B6 "ConjureFamiliar", cost 107, fire-and-forget, effect MGEF
+// 000640B4 SummonFamiliar, 60 s; read from the master with tools/esp_inspect.py, 2026-12-08). Nothing list specific.
+//
+// What the runner changes for a run (SelfTest_internal.h SummonSpec), all memory only and all put back: a temp LOGISTICS row
+// "always -> cast Conjure Familiar on self" with the test's count (a run row: the FLWR writer skips it), the spell taught if he
+// lacks it, GMST iMaxSummonedCreatures lifted when his limit is below 2, Magicka kept full, bSubstrateCasts off. The cleanup
+// dispels the run's familiars. NOTHING is written to any co-save.
+//
+// Reads in step() are pure: the effect mirror (INVARIANTS #84; the commanded actor's FormID and liveness per effect), the summon
+// ledger's dev counters (Actuation::DevReadSummon, a copy under its leaf lock) and the summon slot (g_mx).
+
+#include "selftest/SelfTest_internal.h"
+#include "iaus/EffectMirror.h"   // INVARIANTS #84
+#include "Config.h"
+#include "Runtime.h"
+#include "Vocabulary.h"
+#include "cast/Actuation.h"
+#include "cast/SummonRule.h"
+
+#include <algorithm>
+
+namespace MFO::SelfTest {
+
+    namespace {
+
+        constexpr RE::FormID kConjureFamiliar = 0x000640B6;   // Skyrim.esm SPEL ConjureFamiliar (verified in the master, 2026-12-08)
+
+        // Scratch slots (Scratch::n / b), per run.
+        enum : int {
+            kFirstLiveAt = 0,   // run seconds the first familiar was seen live (0 = not yet)
+            kIdA         = 1,   // the first familiar's FormID
+            kIdB         = 2,   // the second familiar's FormID (count 2)
+            kTwoLiveAt   = 3,   // run seconds two were first seen live together (0 = never)
+            kMaxLive     = 4,   // the most live at once
+            kALostAt     = 5,   // run seconds the first familiar was first seen NOT live (0 = never)
+            kLimitsAtA   = 6,   // the ledger's Limit-verdict count when the first familiar was first seen live
+            kSecondCast  = 7,   // run seconds the second cast was first counted (0 = never)
+        };
+        enum : int { kF2Logged = 0, kTwoLogged = 1 };
+
+        struct Live {
+            std::vector<RE::FormID> ids;      // this spell's live commanded creatures
+            int                     effects = 0;   // this spell's summon effects on him, any state
+            bool                    read = false;
+        };
+        Live LiveFamiliars(RE::Actor* a_follower, RE::FormID a_spell) {
+            Live out;
+            const auto fx = EffectMirror::Get(a_follower);
+            if (!fx) return out;
+            out.read = true;
+            for (const auto& e : fx->fx) {
+                if (!e.spell || e.spell->GetFormID() != a_spell || !e.summon) continue;
+                ++out.effects;
+                if (e.commandedLive && e.commandedId) out.ids.push_back(e.commandedId);
+            }
+            return out;
+        }
+        bool Has(const Live& a_l, RE::FormID a_id) { return std::find(a_l.ids.begin(), a_l.ids.end(), a_id) != a_l.ids.end(); }
+        std::string Ids(const Live& a_l) {
+            std::string o;
+            for (const auto id : a_l.ids) o += std::format("{}{:08X}", o.empty() ? "" : " ", id);
+            return o.empty() ? std::string("none") : o;
+        }
+        SummonRunSlot Slot() {
+            std::lock_guard lk(g_mx);
+            return g_summonSlot;
+        }
+        const char* VerdictWord(int a_v) {
+            static constexpr const char* k[] = { "none", "cast", "live", "landing", "limit", "failed" };
+            return a_v >= 0 && a_v < 6 ? k[a_v] : "?";
+        }
+        // The common evidence tail: casts, verdicts, the facts behind the last verdict, the slot's limit, the live creatures.
+        std::string Facts(const Ctx& c, const Live& a_l) {
+            const RE::FormID sp = c.s->set[0].empty() ? 0 : c.s->set[0][0];
+            const auto       v  = Actuation::DevReadSummon(c.id, sp);
+            const auto       sl = Slot();
+            return std::format("casts {}, Limit verdicts {}, last verdict {} (facts: own live {}, own effects {}, listed {}, limit {}); "
+                               "limit at setup {} -> {}{}; live now {} ({} effect(s)); max live {:.0f}",
+                               v.casts, v.limitVerdicts, VerdictWord(v.lastVerdict), v.ownLive, v.ownEffects, v.listed, v.limit,
+                               sl.limitBefore, sl.limitAfter, sl.lifted ? std::format(" (GMST lifted {} -> {})", sl.gmstBefore, sl.gmstSet) : "",
+                               Ids(a_l), a_l.effects, c.s->n[kMaxLive]);
+        }
+
+        // ── shared precondition + fixtures ─────────────────────────────────────────────────────────────────────────────
+        const char* SummonPre(Ctx& c) {
+            if (c.inCombat) return "out of combat (the summon row is a logistics row)";
+            if (!Runtime::CastPathsVerified()) return "a runtime whose cast paths are verified (1.6.1170 / 1.5.97 / 1.7.104)";
+            const RE::FormID spID = VanillaForm(kConjureFamiliar);
+            auto*            sp   = spID ? RE::TESForm::LookupByID<RE::SpellItem>(spID) : nullptr;
+            if (!sp || !Actuation::IsSummonSpell(sp)) return "Skyrim.esm Conjure Familiar (000640B6) resolvable as a summon spell";
+            {
+                std::lock_guard lk(g_mx);
+                if (g_summonSlot.token != 0) return "no other summon run in flight (the summon slot is busy)";
+            }
+            const auto fx = EffectMirror::Get(c.follower);
+            if (!fx) return "his active effects readable (the effect mirror, next tick)";
+            for (const auto& e : fx->fx)
+                if (e.summon || e.reanimate) return "no summoned / reanimated creature of his own (wait for it to end)";
+            // Magicka: kept full for the run, so his MAXIMUM must pay one cast above the reserve (the gates CastSummonOnce applies).
+            auto* avo = c.follower->AsActorValueOwner();
+            if (!avo) return "an actor value owner";
+            const float cost    = sp->CalculateMagickaCost(c.follower);
+            const float mx      = avo->GetPermanentActorValue(RE::ActorValue::kMagicka) +
+                                  c.follower->GetActorValueModifier(RE::ACTOR_VALUE_MODIFIER::kTemporary, RE::ActorValue::kMagicka);
+            const float reserve = Config::g_magickaReserve.load();
+            if (mx < cost || (reserve > 0.0f && (mx - cost) < reserve * mx))
+                return "a follower whose maximum Magicka pays Conjure Familiar above the magicka reserve";
+            c.s->set[0] = { spID };
+            c.s->note   = std::format("Conjure Familiar cost {:.0f}, his max Magicka {:.0f}, reserve {:.2f}", cost, mx, reserve);
+            return nullptr;
+        }
+        void SummonFix(Ctx& c, FixtureRequest& r, std::uint8_t a_count, bool a_lift) {
+            const RE::FormID sp = c.s->set[0][0];
+            r.spells.push_back(sp);
+            TempRow row;
+            row.table       = Table::Logistics;
+            row.cond        = Vocab::kCondAlways;
+            row.act         = Vocab::kActCastSelf;
+            row.form        = sp;
+            row.summonCount = a_count;
+            r.rows.push_back(row);
+            r.summon.on           = true;
+            r.summon.spell        = sp;
+            r.summon.liftTo2      = a_lift;
+            r.summon.manaKeepFull = true;
+            r.summon.substrateOff = true;
+        }
+        void FixOne(Ctx& c, FixtureRequest& r) { SummonFix(c, r, 1, true); }
+        void FixTwo(Ctx& c, FixtureRequest& r) { SummonFix(c, r, 2, true); }
+        void FixCapped(Ctx& c, FixtureRequest& r) { SummonFix(c, r, 2, false); }
+
+        // Track the first familiar (A), the max live, when A was lost. Common to the three steps.
+        void Track(Ctx& c, const Live& a_l) {
+            auto& n = c.s->n;
+            n[kMaxLive] = std::max<double>(n[kMaxLive], static_cast<double>(a_l.ids.size()));
+            if (n[kIdA] == 0.0 && !a_l.ids.empty()) {
+                n[kIdA]         = a_l.ids.front();
+                n[kFirstLiveAt] = c.elapsed;
+                n[kLimitsAtA]   = Actuation::DevReadSummon(c.id, c.s->set[0][0]).limitVerdicts;
+            }
+            const auto a = static_cast<RE::FormID>(n[kIdA]);
+            if (a && n[kALostAt] == 0.0 && !Has(a_l, a)) n[kALostAt] = c.elapsed;
+        }
+
+        // ── summon.count_one_holds ────────────────────────────────────────────────────────────────────────────────────
+        Step OneStep(Ctx& c) {
+            if (c.inCombat) return Step::Retry("combat started (the logistics row stops)");
+            const auto l = LiveFamiliars(c.follower, c.s->set[0][0]);
+            if (!l.read) return Step::Continue();
+            Track(c, l);
+            const auto v = Actuation::DevReadSummon(c.id, c.s->set[0][0]);
+            const auto a = static_cast<RE::FormID>(c.s->n[kIdA]);
+            if (l.ids.size() >= 2 || v.casts >= 2)
+                return Step::Fail(std::format("count 1 made MORE than one: {}", Facts(c, l)));
+            if (a && c.s->n[kALostAt] != 0.0)
+                return Step::Retry(std::format("the familiar {:08X} ended before 15 s (t={:.1f}s): {}", a, c.s->n[kALostAt], Facts(c, l)));
+            if (a && v.casts == 1 && c.elapsed - c.s->n[kFirstLiveAt] >= 15.0)
+                return Step::Pass(std::format("one familiar {:08X} held {:.1f}s, one cast, with room for two: {}", a,
+                                              c.elapsed - c.s->n[kFirstLiveAt], Facts(c, l)));
+            return Step::Continue();
+        }
+        Step OneTimeout(Ctx& c) {
+            const auto l = LiveFamiliars(c.follower, c.s->set[0][0]);
+            const auto v = Actuation::DevReadSummon(c.id, c.s->set[0][0]);
+            if (v.casts == 0) return Step::Retry(std::format("the row never cast in 60 s (see the [summon] lines): {}", Facts(c, l)));
+            return Step::Fail(std::format("no familiar held 15 s: {}", Facts(c, l)));
+        }
+
+        // ── summon.count_two_oneshot (observes F2) ────────────────────────────────────────────────────────────────────
+        Step TwoStep(Ctx& c) {
+            if (c.inCombat) return Step::Retry("combat started (the logistics row stops)");
+            const RE::FormID sp = c.s->set[0][0];
+            const auto l = LiveFamiliars(c.follower, sp);
+            if (!l.read) return Step::Continue();
+            Track(c, l);
+            auto&      n = c.s->n;
+            const auto v = Actuation::DevReadSummon(c.id, sp);
+            const auto a = static_cast<RE::FormID>(n[kIdA]);
+            if (v.casts >= 2 && n[kSecondCast] == 0.0) n[kSecondCast] = c.elapsed;
+            if (v.casts >= 3)
+                return Step::Fail(std::format("a THIRD cast (count 2, limit 2): {}", Facts(c, l)));
+            // F2, NEGATIVE: the second cast landed and the first familiar is gone (the engine dismissed it).
+            if (a && n[kSecondCast] != 0.0 && n[kALostAt] >= n[kSecondCast] && !l.ids.empty() && !Has(l, a)) {
+                if (!c.s->b[kF2Logged]) {
+                    c.s->b[kF2Logged] = true;
+                    spdlog::warn("[selftest] summon F2 OBSERVED NEGATIVE on {:08X}: the first familiar {:08X} is gone {:.1f}s after the second "
+                                 "cast (t={:.1f}s), live now {} -- the engine does NOT keep two of the same spell here", c.id, a,
+                                 n[kALostAt] - n[kSecondCast], n[kSecondCast], Ids(l));
+                }
+                return Step::Fail(std::format("F2 NEGATIVE: the first familiar {:08X} was dismissed when the second landed: {}", a, Facts(c, l)));
+            }
+            if (l.ids.size() >= 2) {
+                if (n[kTwoLiveAt] == 0.0) {
+                    n[kTwoLiveAt] = c.elapsed;
+                    n[kIdB]       = (l.ids[0] == a) ? l.ids[1] : l.ids[0];
+                }
+                if (!c.s->b[kTwoLogged]) {
+                    c.s->b[kTwoLogged] = true;
+                    spdlog::info("[selftest] summon F2 OBSERVED on {:08X}: two familiars of '{}' alive at once ({}) at t={:.1f}s, the first "
+                                 "{:08X} {}", c.id, FormName(sp), Ids(l), c.elapsed, a, Has(l, a) ? "still among them" : "NOT among them");
+                }
+                if (a && Has(l, a) && v.casts == 2 && c.elapsed - n[kTwoLiveAt] >= 3.0)
+                    return Step::Pass(std::format("F2 POSITIVE: two familiars of the same spell alive together {:.1f}s ({:08X} first, "
+                                                  "{:08X} second), exactly two casts: {}",
+                                                  c.elapsed - n[kTwoLiveAt], a, static_cast<RE::FormID>(n[kIdB]), Facts(c, l)));
+            } else {
+                n[kTwoLiveAt] = 0.0;   // the pair must hold 3 s in a row
+            }
+            return Step::Continue();
+        }
+        Step TwoTimeout(Ctx& c) {
+            const RE::FormID sp = c.s->set[0][0];
+            const auto l = LiveFamiliars(c.follower, sp);
+            const auto v = Actuation::DevReadSummon(c.id, sp);
+            const auto a = static_cast<RE::FormID>(c.s->n[kIdA]);
+            if (v.casts == 0) return Step::Retry(std::format("the row never cast in 60 s (see the [summon] lines): {}", Facts(c, l)));
+            // The F2 answer, whatever the verdict: what happened after the second cast.
+            const std::string f2 = v.casts < 2 ? std::string("F2 NOT REACHED: no second cast (the gate held it; the last verdict and facts say why)")
+                                 : c.s->n[kMaxLive] >= 2.0 ? std::string("F2: two were alive together, but not for 3 s with the first among them")
+                                 : std::format("F2 NEGATIVE-SHAPED: a second cast was made at t={:.1f}s but two were never alive together; the "
+                                               "first {:08X} {}", c.s->n[kSecondCast], a, Has(l, a) ? "is still live" : "is gone");
+            spdlog::warn("[selftest] summon F2 on {:08X} at timeout: {}", c.id, f2);
+            return Step::Fail(std::format("{}: {}", f2, Facts(c, l)));
+        }
+
+        // ── summon.count_capped ───────────────────────────────────────────────────────────────────────────────────────
+        Step CappedStep(Ctx& c) {
+            if (c.inCombat) return Step::Retry("combat started (the logistics row stops)");
+            const auto sl = Slot();
+            if (sl.limitRead && sl.limitBefore >= 2)
+                return Step::Info(std::format("skipped: the list's own summon limit for him is {} (>= 2), so the cap cannot be shown "
+                                              "without lowering it (never lowered)", sl.limitBefore));
+            const RE::FormID sp = c.s->set[0][0];
+            const auto l = LiveFamiliars(c.follower, sp);
+            if (!l.read || !sl.limitRead) return Step::Continue();
+            Track(c, l);
+            const auto v = Actuation::DevReadSummon(c.id, sp);
+            const auto a = static_cast<RE::FormID>(c.s->n[kIdA]);
+            if (v.casts >= 2) return Step::Fail(std::format("a second cast into a full list (count 2, limit {}): {}", sl.limitBefore, Facts(c, l)));
+            if (l.ids.size() >= 2) return Step::Fail(std::format("two live with limit {}: {}", sl.limitBefore, Facts(c, l)));
+            if (a && c.s->n[kALostAt] != 0.0)
+                return Step::Retry(std::format("the familiar {:08X} ended (t={:.1f}s) before the cap was shown: {}", a, c.s->n[kALostAt], Facts(c, l)));
+            if (a && v.casts == 1 && v.limitVerdicts > static_cast<std::uint32_t>(c.s->n[kLimitsAtA]) &&
+                c.elapsed - c.s->n[kFirstLiveAt] >= 10.0)
+                return Step::Pass(std::format("count 2 capped by limit {}: one familiar {:08X} held {:.1f}s, a Limit verdict after it was "
+                                              "up, one cast: {}", sl.limitBefore, a, c.elapsed - c.s->n[kFirstLiveAt], Facts(c, l)));
+            return Step::Continue();
+        }
+        Step CappedTimeout(Ctx& c) {
+            const RE::FormID sp = c.s->set[0][0];
+            const auto l = LiveFamiliars(c.follower, sp);
+            const auto v = Actuation::DevReadSummon(c.id, sp);
+            if (v.casts == 0) return Step::Retry(std::format("the row never cast in 45 s (see the [summon] lines): {}", Facts(c, l)));
+            return Step::Fail(std::format("no Limit verdict with one familiar held 10 s: {}", Facts(c, l)));
+        }
+
+    }
+
+    void RegisterSummon() {
+        Register({ "summon.count_one_holds", "86e3e89w7",
+                   "(self-setup) out of combat, no creature of his own up, max Magicka pays Conjure Familiar: a count-1 logistics row with room for "
+                   "two holds exactly one familiar",
+                   60.0f, SummonPre, FixOne, OneStep, OneTimeout });
+        Register({ "summon.count_two_oneshot", "86e3e89w7",
+                   "(self-setup) as summon.count_one_holds: a count-2 row with limit 2 keeps two familiars of the same spell alive "
+                   "(observes engine fact F2)",
+                   60.0f, SummonPre, FixTwo, TwoStep, TwoTimeout });
+        Register({ "summon.count_capped", "86e3e89w7",
+                   "(self-setup) as summon.count_one_holds, and his own summon limit 1: a count-2 row is capped by the limit",
+                   45.0f, SummonPre, FixCapped, CappedStep, CappedTimeout });
+    }
+
+}

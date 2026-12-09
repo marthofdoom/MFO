@@ -109,6 +109,7 @@ namespace MFO::SelfTest {
             g.conditionParam  = r.condParam;
             g.actionParamForm = r.form;
             g.subjectSelector = r.subject;
+            g.summonCount     = r.summonCount;   // 86e3e89w7: runtime-only; a run row is never written to FLWR
             g.enabled         = true;
             auto& tbl         = a_st.tables[static_cast<std::size_t>(r.table)];
             {
@@ -118,8 +119,9 @@ namespace MFO::SelfTest {
             tbl.insert(tbl.begin(), std::move(g));
             a_out.rowUids.push_back(tbl.front().uid);
             spdlog::info("[selftest] setup {:08X}: TEMP ROW uid {} inserted at the front of the {} table: {} -> {} (form {:08X} '{}', "
-                         "param {}, subject {})", a_follower, a_out.rowUids.back(), r.table == Table::Combat ? "combat" : "logistics",
-                         r.cond, r.act, r.form, r.form ? FormName(r.form) : std::string("-"), r.condParam, static_cast<int>(r.subject));
+                         "param {}, subject {}{})", a_follower, a_out.rowUids.back(), r.table == Table::Combat ? "combat" : "logistics",
+                         r.cond, r.act, r.form, r.form ? FormName(r.form) : std::string("-"), r.condParam, static_cast<int>(r.subject),
+                         r.summonCount != 1 ? std::format(", summon count {}", static_cast<int>(r.summonCount)) : std::string{});
         }
         // 3. probes (memory only)
         if (a_req.probes & kProbeAim) {
@@ -131,6 +133,18 @@ namespace MFO::SelfTest {
         if (a_req.probes & kProbeStorageMove) {   // storage.chest_roundtrip: Storage::Tick moves one Iron Dagger to the MFO chest and back
             Logistics::Storage::DevArmRoundTrip(a_follower, VanillaForm(0x0001397E));
             a_out.probes |= kProbeStorageMove;
+        }
+        // 4. the summon run's worker-side switches (86e3e89w7 S1; SelfTest_internal.h SummonSpec). Memory only.
+        if (a_req.summon.on && a_req.summon.substrateOff) {
+            a_out.substratePrev = Config::g_substrateCasts.exchange(false);
+            a_out.substrateOff  = true;
+            spdlog::info("[selftest] setup {:08X}: bSubstrateCasts switched OFF in memory for the run (was {}; the INI is untouched), so the "
+                         "summon takes the direct one-shot road", a_follower, a_out.substratePrev ? "on" : "off");
+        }
+        if (a_req.summon.on && a_req.summon.manaKeepFull) {
+            a_out.manaKeepFull = true;
+            spdlog::info("[selftest] setup {:08X}: Magicka kept full for the run (its damage restored every step; nothing added to "
+                         "his maximum, nothing to take back)", a_follower);
         }
     }
 
@@ -195,6 +209,16 @@ namespace MFO::SelfTest {
             Logistics::Storage::DevDisarmRoundTrip(a_follower);
             spdlog::info("[selftest] teardown ({}) {:08X}: the storage round trip disarmed", a_why, a_follower);
             a_setup.probes &= ~kProbeStorageMove;
+        }
+        // summon run switches (86e3e89w7 S1). The GMST lift and the dispel are the fixture cleanup closure's (main thread).
+        if (a_setup.substrateOff) {
+            Config::g_substrateCasts.store(a_setup.substratePrev);
+            spdlog::info("[selftest] teardown ({}) {:08X}: bSubstrateCasts restored to {}", a_why, a_follower, a_setup.substratePrev ? "on" : "off");
+            a_setup.substrateOff = false;
+        }
+        if (a_setup.manaKeepFull) {
+            a_setup.manaKeepFull = false;
+            spdlog::info("[selftest] teardown ({}) {:08X}: Magicka no longer kept full", a_why, a_follower);
         }
     }
 

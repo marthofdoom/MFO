@@ -55,6 +55,7 @@ namespace MFO::SelfTest {
         float         condParam = 0.0f;
         RE::FormID    form = 0;            // the spell / item the action names
         std::uint8_t  subject = 0;         // Vocab::Subject ordinal
+        std::uint8_t  summonCount = 1;     // Gambit::summonCount (86e3e89w7). A run row is never written to FLWR (IsRunRow)
     };
     // TEMPORARY CLASS STATE: snapshot = copy the follower's whole MCLS state before the run and restore it exactly at the end.
     // A test applies a class itself with ApplyClass() (Setup.cpp) any time after the snapshot.
@@ -67,6 +68,35 @@ namespace MFO::SelfTest {
         float       hurtPct = 0.0f;
         int         respawns = 3;             // re-spawned when the hostile dies while the test still runs
     };
+    // THE SUMMON RUN (86e3e89w7 S1, the summon.count_* tests). ONE at a time, globally (the GMST lift is process wide): the fixture
+    // closure claims g_summonSlot and refuses (RETRY) while another run holds it. NOTHING here is persisted to any co-save:
+    //   * liftTo2: when SummonLimitNow(follower, spell) < 2, GMST iMaxSummonedCreatures is raised IN MEMORY by the missing amount
+    //     (main thread, the fixture closure), put back by the cleanup closure and by ClearAll (a load / revert). GMSTs are not in
+    //     the save. A restore that did not take logs at ERROR.
+    //   * manaKeepFull: the follower's Magicka DAMAGE is restored every step (main thread, posted). Nothing is added to his
+    //     maximum, so nothing has to be taken back (the precondition asks that his own maximum pays one cast above the reserve).
+    //   * substrateOff: bSubstrateCasts switched OFF in memory for the run (never the INI) and put back, so the logistics summon
+    //     takes the direct one-shot road under test (with it ON the follower's own AI casts through Harbinger, whose engine bound
+    //     refuses a second same-spell summon until slice S2). Process wide, like the probe flags.
+    //   * the cleanup closure DISPELS every effect of `spell` on the follower (the test's creatures) in the same closure that
+    //     removes the lent spell, so no test creature outlives the run.
+    struct SummonSpec {
+        bool       on = false;
+        RE::FormID spell = 0;
+        bool       liftTo2 = false;
+        bool       manaKeepFull = false;
+        bool       substrateOff = false;
+    };
+    struct SummonRunSlot {   // g_mx
+        std::uint32_t token = 0;          // 0 = free
+        RE::FormID    follower = 0, spell = 0;
+        bool          limitRead = false;
+        int           limitBefore = 0, limitAfter = 0;
+        bool          lifted = false;
+        std::int32_t  gmstBefore = 0, gmstSet = 0;
+    };
+    inline SummonRunSlot g_summonSlot;    // g_mx
+
     // Log-only probe flags switched on IN MEMORY for the run (never the INI file) and put back.
     enum ProbeBit : unsigned { kProbeAim = 1u << 0, kProbeStorageMove = 1u << 1 };   // kProbeStorageMove: storage.chest_roundtrip (86e3t212u)
 
@@ -80,6 +110,7 @@ namespace MFO::SelfTest {
         ClassSpec               cls;
         SpawnSpec               spawn;
         unsigned                probes = 0;
+        SummonSpec              summon;   // 86e3e89w7 S1
     };
 
     // Everything a test reads. Built by the runner on the WORKER each call (re-found, #2). Pure reads
@@ -139,6 +170,7 @@ namespace MFO::SelfTest {
     void                         RegisterBuffPotion(); // TestsBuffPotion.cpp: the buff-potion scoring test (feat/buff-potions; called from RegisterAll, after RegisterT2)
     void                         RegisterStorage();    // TestsStorage.cpp: the off-class storage tests (feat/offclass-storage; called from RegisterAll, after RegisterBuffPotion)
     void                         RegisterPerkEffects();// TestsPerkEffects.cpp: the perk-effect table test (1dfcuabd2pk; called from RegisterAll, after RegisterStorage)
+    void                         RegisterSummon();     // TestsSummon.cpp: the summon.count_* tests (86e3e89w7 S1; called from RegisterAll, after RegisterPerkEffects)
     void                         ClearT2State();       // TestsT2.cpp: their main-thread result cache (called by ClearTestState)
     const std::vector<ManualItem>& T2ManualItems();    // TestsT2.cpp: the T2 steps a human must judge (appended to ManualItems())
 
@@ -206,6 +238,10 @@ namespace MFO::SelfTest {
     void PostFixtureCleanup(std::uint32_t a_token, const char* a_why);
     // Main thread, from the closure that spawned the first one: another hostile for the same run (the first died).
     void PostRespawn(std::uint32_t a_token, const std::string& a_testId, RE::FormID a_follower, const SpawnSpec& a_spec);
+    // 86e3e89w7 S1: restore the follower's Magicka damage (a summon run's manaKeepFull, posted every step). Main-thread closure.
+    void PostManaTopUp(RE::FormID a_follower);
+    // 86e3e89w7 S1: put a summon run's GMST lift back and free the slot (ClearAll: MAIN thread, pump stopped).
+    void RestoreSummonSlotNow(const char* a_why);
 
     // ── Setup.cpp: rows / class state / probes / the safety check (WORKER unless noted) ─────────────────
     struct RunSetup {
@@ -214,6 +250,9 @@ namespace MFO::SelfTest {
         ClassSnap                  snap;
         unsigned                   probes = 0;
         bool                       probePrev[8]{};
+        bool                       substrateOff = false;    // 86e3e89w7 S1: bSubstrateCasts switched off in memory for the run
+        bool                       substratePrev = false;
+        bool                       manaKeepFull = false;    // 86e3e89w7 S1: the runner posts PostManaTopUp every step
     };
     // Insert the rows (front of their tables), snapshot the class state, switch the probes on. Logs every step at info.
     void SetupApply(RE::FormID a_follower, FollowerState& a_st, std::uint32_t a_token, const FixtureRequest& a_req, RunSetup& a_out);

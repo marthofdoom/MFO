@@ -45,6 +45,12 @@ namespace MFO {
         // 2026-11-09). The last-fired time it is measured from is NOT here: it is runtime-only, in Cooldowns.h
         // (the display-only lastFiredAt below is never read by any gate).
         std::uint16_t cooldownTenths = 0;
+        // 86e3e89w7 (per-gambit summon count): how many creatures of this row's summon spell it keeps up at once, 1..7, or
+        // 8 = SummonRule::kSummonCountMax ("as many as the list allows"). Read through Eval::Choice::summonWant by the summon
+        // roads only. SLICE S1: RUNTIME-ONLY, NOT SERIALIZED (the FLWR / MCLS row codec does not know it yet, so every saved
+        // and loaded row is 1 and only a self-test run row, which the FLWR writer skips, is ever anything else). Slice S4a puts
+        // it in bits 2-4 of the row's flags byte (plan Docs/research/2026-12/summon-count-plan.md 2.1).
+        std::uint8_t  summonCount = 1;
 
         // Runtime-only, never serialized (ARCHITECTURE.md §7): display state
         // for the board's per-rule outcome. The evaluator never reads it back

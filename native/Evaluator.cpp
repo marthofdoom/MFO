@@ -1016,6 +1016,7 @@ namespace MFO::Eval {
             out.target       = chosen;
             out.conditionOpcode = g.conditionOpcode;      // #2: for AUTO heal narrowing
             out.conditionParam  = g.conditionParam;
+            out.summonWant      = g.summonCount;          // 86e3e89w7: the row's summon count (1 = today)
             return out;
         }
         return out;   // rank == -1 -> caller does nothing

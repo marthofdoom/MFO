@@ -646,8 +646,31 @@ namespace MFO::Actuation {
     // main thread's [summon] line says whether it cast. WORKER only.
     // SUBSTRATE S3 (bSubstrateCasts ON, out-of-combat table only): the main thread files the substrate pair
     // (FileSubstrateCast below) instead of the direct cast; `road=substrate-claim` on its [summon] line.
+    // a_want (86e3e89w7 S1, per-gambit summon count): how many creatures of a_spell the asking ROW wants up at once, 1..7 or
+    // SummonRule::kSummonCountMax ("as many as the list allows" = the list's limit). The main thread skips while that many of
+    // THIS spell's creatures are alive (instead of "any"), and the list's limit still caps it (effective cap = min(row count,
+    // limit)). 1 = one per spell, the behaviour before the count, case by case (cast/SummonRule.h Judge). Required, so every
+    // caller decides: the combat Fire dispatch passes its Choice's count, the logistics service its Choice's, CastAuto the
+    // firing row's ambient (1 outside Fire()).
     Outcome CastSummonOnce(RE::Actor* a_follower, RE::SpellItem* a_spell, int a_rule,
-                           const char* a_table, std::string_view a_target);
+                           const char* a_table, std::string_view a_target, int a_want);
+
+    // 86e3e89w7: the caster's summon limit for a_spell right now, exactly as the engine computes it (iMaxSummonedCreatures +
+    // kModCommandedActorLimit perks, round half-up; cast/Summon.cpp SummonLimit). MAIN THREAD ONLY (a GMST + perk entry point
+    // read). 0 for a null actor / spell. Readers: the summon.count_* self-tests (limit lift); later the board snapshot (S4b).
+    int SummonLimitNow(RE::Actor* a_caster, RE::SpellItem* a_spell);
+
+#ifdef MFO_DEV_SELFTEST
+    // DEV BUILDS ONLY (the summon.count_* self-tests). A copy of the summon ledger's entry for (follower, spell): the direct
+    // one-shot casts made, the Limit verdicts decided, the last verdict (0 none, 1 cast, 2 live, 3 landing, 4 limit, 5 failed)
+    // and the facts behind it. Any thread: copied under the ledger's leaf lock, no engine read. Zeroed by ClearSelfCasts.
+    struct DevSummonView {
+        std::uint32_t casts = 0, limitVerdicts = 0;
+        int           lastVerdict = 0;
+        int           ownLive = -1, ownEffects = 0, listed = 0, limit = 0;
+    };
+    DevSummonView DevReadSummon(RE::FormID a_follower, RE::FormID a_spell);
+#endif
 
     // ── THE OUT-OF-COMBAT SUBSTRATE ROAD (substrate round R3 = slice S3; cast/SubstrateRoad.cpp) ──────────────
     // With Config::g_substrateCasts ON and Harbinger's substrate available (ABI >= 27, IsSubstrateAvailable), an

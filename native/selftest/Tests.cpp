@@ -655,6 +655,7 @@ namespace MFO::SelfTest {
         RegisterBuffPotion();   // TestsBuffPotion.cpp: buffpotion.resist_scores (feat/buff-potions), buffpotion.type_unlocks (feat/buff-stock)
         RegisterStorage();      // TestsStorage.cpp: storage.* (feat/offclass-storage, pure + one INFO)
         RegisterPerkEffects();  // TestsPerkEffects.cpp: perk.effects_table (1dfcuabd2pk, read-only)
+        RegisterSummon();       // TestsSummon.cpp: summon.count_* (86e3e89w7 S1, the per-gambit summon count on the one-shot road)
     }
 
 }

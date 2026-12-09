@@ -236,6 +236,7 @@ if(MFO_DEV_SELFTEST)
         selftest/TestsBuffPotion.cpp
         selftest/TestsPerkEffects.cpp
         selftest/TestsStorage.cpp
+        selftest/TestsSummon.cpp
         selftest/Setup.cpp
     )
     target_compile_definitions(${PROJECT_NAME} PRIVATE MFO_DEV_SELFTEST=1)

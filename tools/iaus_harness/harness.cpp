@@ -19,6 +19,7 @@
 #include "cast/PartyGap.h"   // anim-residue A1: the party-fight hold rule
 #include "apmf/CastGuardBits.h"   // MFO-B872 11: the ch.25 guard bits
 #include "cast/SeatRows.h"   // ABI v46 adoption: the seated-row rule, the need of a target, the zero-effect reading rules
+#include "cast/SummonRule.h" // 86e3e89w7 S1: the per-gambit summon count judge
 #include "iaus/LootNeed.h"    // IAUS looting: category + consumable scores (ClickUp 1dfcuabd18f)
 #include "iaus/GemWorth.h"    // IAUS gem choice (fix/gem-picker)
 #include "iaus/SkillGrant.h"  // progression auto skill points + auto perk order (fix/progression-auto-skill, marth 11-30)
@@ -4222,6 +4223,87 @@ static void SeatRowRules() {
     Check(!h.Held(1, 2, 3) && h.Size(1) == 0, "zero-effect: the hold ends with the fight (the follower's pairs)");
 }
 
+// 86e3e89w7 S1 (cast/SummonRule.h): THE WANT-1 EQUIVALENCE PROOF. OldGate is a literal transcription of cast/Summon.cpp
+// SummonGate at origin/main 108b8068 (:202-275), with its engine reads as inputs: (1) CasterHasLiveSummon (unread mirror = true,
+// else "any own summon/reanimate effect whose commanded actor is live"), (2) Landing = an own SummonCreatureEffect appearing, or
+// no own SummonCreatureEffect at all while our own cast is inside appear + 1 s, (3) Limit = !noCap && listed + pending >= limit.
+// Judge(facts, 1) must give the same verdict for EVERY combination below (counts 0..3, the cast-time count 0..3, both bools).
+namespace {
+    using SRVerdict = MFO::SummonRule::Verdict;
+    SRVerdict OldGate(bool a_read, bool a_anyOwnLive, bool a_ownAppearing, bool a_ownEffect, bool a_castYoung, int a_listed,
+                    int a_pending, int a_limit, bool a_noCap) {
+        if (!a_read || a_anyOwnLive) return SRVerdict::Live;                    // 1. CasterHasLiveSummon
+        if (a_ownAppearing || (!a_ownEffect && a_castYoung)) return SRVerdict::Landing;   // 2.
+        if (!a_noCap && a_listed + a_pending >= a_limit) return SRVerdict::Limit;          // 3.
+        return SRVerdict::Clear;
+    }
+}
+static void SummonRuleRows() {
+    using MFO::SummonRule::SummonFacts; using MFO::SummonRule::Judge; using MFO::SummonRule::VerdictName;
+    using MFO::SummonRule::EffectiveWant; using MFO::SummonRule::kSummonCountMax;
+    using Verdict = MFO::SummonRule::Verdict;
+    int cases = 0, diffs = 0;
+    for (int ownLive = -1; ownLive <= 3; ++ownLive)
+    for (int ownApp = 0; ownApp <= 2; ++ownApp)
+    for (int ownEff = 0; ownEff <= 3; ++ownEff)
+    for (int atCast = 0; atCast <= 3; ++atCast)
+    for (int young = 0; young <= 1; ++young)
+    for (int listed = 0; listed <= 3; ++listed)
+    for (int pending = 0; pending <= 2; ++pending)
+    for (int limit = 0; limit <= 3; ++limit)
+    for (int noCap = 0; noCap <= 1; ++noCap) {
+        SummonFacts f;
+        f.ownLive = ownLive; f.ownAppearing = ownApp; f.ownEffects = ownEff; f.ownEffectsAtCast = atCast; f.castYoung = young != 0;
+        f.listed = listed; f.otherPending = pending; f.limit = limit; f.noCap = noCap != 0;
+        const Verdict now = Judge(f, 1);
+        const Verdict old = OldGate(ownLive >= 0, ownLive > 0, ownApp > 0, ownEff > 0, young != 0, listed, pending, limit, noCap != 0);
+        ++cases;
+        if (now != old) {
+            if (++diffs <= 5)
+                std::printf("  WANT-1 DIFF: live %d app %d eff %d atCast %d young %d listed %d pending %d limit %d noCap %d: judge %s, old %s\n",
+                            ownLive, ownApp, ownEff, atCast, young, listed, pending, limit, noCap, VerdictName(now), VerdictName(old));
+        }
+        // A want of 0 or below is read as 1 (a corrupt count is never "zero creatures").
+        if (Judge(f, 0) != now || Judge(f, -3) != now) ++diffs;
+    }
+    std::printf("summon rule: want 1 vs the old gate over %d input combinations: %d difference(s)\n", cases, diffs);
+    Check(diffs == 0, "summon rule: Judge(facts, 1) == the old SummonGate in EVERY case (want 1 is today's behaviour)");
+
+    // The count itself.
+    SummonFacts f;
+    f.ownLive = 1; f.ownEffects = 1; f.ownEffectsAtCast = 0; f.listed = 1; f.limit = 2;
+    Check(Judge(f, 1) == Verdict::Live,  "summon rule: one live, count 1 -> Live (no second)");
+    Check(Judge(f, 2) == Verdict::Clear, "summon rule: one live, count 2, limit 2 -> Clear (cast the second)");
+    f.limit = 1;
+    Check(Judge(f, 2) == Verdict::Limit, "summon rule: one live, count 2, limit 1 -> Limit (effective cap = min(count, limit))");
+    f.limit = 2; f.ownLive = 2; f.ownEffects = 2; f.listed = 2;
+    Check(Judge(f, 2) == Verdict::Live,  "summon rule: two live, count 2 -> Live");
+    Check(Judge(f, kSummonCountMax) == Verdict::Live, "summon rule: two live, count max, limit 2 -> Live (max = the limit)");
+    f.limit = 3;
+    Check(Judge(f, kSummonCountMax) == Verdict::Clear, "summon rule: two live, count max, limit 3 -> Clear (max follows the limit)");
+    f.noCap = true; f.limit = 2;
+    Check(Judge(f, kSummonCountMax) == Verdict::Live, "summon rule: max under the engine's skip-cap flag stays the computed limit, never unbounded");
+    f.limit = 0; f.ownLive = 0; f.ownEffects = 0; f.listed = 0;
+    Check(Judge(f, kSummonCountMax) == Verdict::Clear, "summon rule: max with a limit of 0 and the cap skipped still wants one (never 'zero creatures')");
+    Check(EffectiveWant(9, 2) == 7 && EffectiveWant(7, 2) == 7 && EffectiveWant(kSummonCountMax, 5) == 5, "summon rule: explicit counts clamp to 1..7; max = the limit");
+
+    // THE CAST FLOOR (plan 3.1 / trap 4): at count 2 the first creature is up when the second is cast, so "no own effect" does not
+    // cover the gap; the own-effect count must have risen above the count at the cast.
+    SummonFacts g;
+    g.ownLive = 1; g.ownEffects = 1; g.ownEffectsAtCast = 1; g.castYoung = true; g.listed = 1; g.limit = 3;
+    Check(Judge(g, 3) == Verdict::Landing, "summon rule: count 3, cast two young and its effect not shown yet -> Landing (no third cast)");
+    g.ownEffects = 2;
+    Check(Judge(g, 3) == Verdict::Clear,   "summon rule: count 3, cast two's effect shown (and resolved) -> Clear for the third");
+    g.ownEffects = 1; g.castYoung = false;
+    Check(Judge(g, 3) == Verdict::Clear,   "summon rule: the floor ends with the appear window");
+    g.castYoung = true;
+    Check(Judge(g, 1) == Verdict::Live,    "summon rule: the count-2+ floor never changes a count-1 answer (Live first)");
+    SummonFacts h;   // count 1, a dead own effect lingering at the cast, the new one not shown: the OLD answer (no floor), kept
+    h.ownLive = 0; h.ownEffects = 1; h.ownEffectsAtCast = 1; h.castYoung = true; h.listed = 1; h.limit = 2;
+    Check(Judge(h, 1) == Verdict::Clear && Judge(h, 2) == Verdict::Landing,
+          "summon rule: the count floor applies from count 2; count 1 keeps the old 'no own effect' floor exactly");
+}
+
 // ABI v47 FIRE ONCE (cast/SeatRows.h FireOnceServed) and the A1 party-fight hold (cast/PartyGap.h Holds): the pure rules.
 static void FireOnceAndPartyGapRules() {
     using namespace MFO::SeatRows;
@@ -4486,6 +4568,7 @@ int main() {
     GemWorthRows();
     SeatRowRules();
     FireOnceAndPartyGapRules();
+    SummonRuleRows();
     SkillGrantRows();
     g_failed += MoveRows(MOVE_GOLDEN, false);
     std::printf("\n%d check(s) failed\n", g_failed);

@@ -22,8 +22,10 @@
 #include "selftest/SelfTest_internal.h"
 #include "MainThread.h"
 #include "Runtime.h"
+#include "cast/Actuation.h"   // SummonLimitNow (86e3e89w7 S1: the summon run's limit lift)
 
 #include <cmath>
+#include <optional>
 
 namespace MFO::SelfTest {
 
@@ -68,6 +70,61 @@ namespace MFO::SelfTest {
             return true;
         }
 
+        // ── THE SUMMON RUN (86e3e89w7 S1; SelfTest_internal.h SummonSpec). All MAIN THREAD. ─────────────────────────────
+        constexpr const char* kSummonGmst = "iMaxSummonedCreatures";
+
+        RE::Setting* SummonGmst() {
+            auto* gsc = RE::GameSettingCollection::GetSingleton();
+            auto* st  = gsc ? gsc->GetSetting(kSummonGmst) : nullptr;
+            return (st && st->GetType() == RE::Setting::Type::kSignedInteger) ? st : nullptr;
+        }
+
+        // Put a slot's GMST lift back (when it lifted) and dispel the run's creatures (a_dispel). Logs both. The slot itself is
+        // freed by the caller.
+        void UndoSummonSlot(const SummonRunSlot& a_slot, bool a_dispel, const char* a_why) {
+            if (a_dispel) {
+                auto* actor = RE::TESForm::LookupByID<RE::Actor>(a_slot.follower);
+                auto* mt    = actor ? actor->AsMagicTarget() : nullptr;
+                if (mt) MainThread::NoteLiveRead(__FUNCTION__);   // INVARIANTS #84: a live list, main thread only
+                auto* list  = mt ? mt->GetActiveEffectList() : nullptr;
+                std::vector<RE::ActiveEffect*> hits;
+                std::string                   who;
+                if (list) {
+                    for (auto* ae : *list) {   // collect first: Dispel changes the list (cast/Direct.cpp DispelSpellEffectsOn)
+                        if (!ae || !ae->spell || ae->spell->GetFormID() != a_slot.spell) continue;
+                        hits.push_back(ae);
+                        if (auto* se = skyrim_cast<RE::SummonCreatureEffect*>(ae)) {
+                            auto cmd = se->commandedActor.get();
+                            who += std::format("{}{:08X}", who.empty() ? "" : " ", cmd ? cmd->GetFormID() : 0u);
+                        }
+                    }
+                }
+                if (!hits.empty()) MainThread::NoteEngineWrite("selftest.summon-dispel");
+                for (auto* ae : hits) ae->Dispel(true);
+                spdlog::info("[selftest] fixture removed ({}): {:08X} dispelled {} effect(s) of '{}' (the run's creatures: {})", a_why,
+                             a_slot.follower, hits.size(), FormName(a_slot.spell), who.empty() ? std::string("none") : who);
+            }
+            if (a_slot.lifted) {
+                auto* st = SummonGmst();
+                if (!st) {
+                    spdlog::error("[selftest] fixture cleanup ({}): GMST {} not found as an integer -- the lift ({} -> {}) could NOT be put back",
+                                  a_why, kSummonGmst, a_slot.gmstBefore, a_slot.gmstSet);
+                    return;
+                }
+                const std::int32_t now = st->data.i;
+                if (now != a_slot.gmstSet)
+                    spdlog::warn("[selftest] fixture cleanup ({}): GMST {} is {}, not the {} the run set (something else changed it) -- "
+                                 "putting the run's starting value {} back anyway", a_why, kSummonGmst, now, a_slot.gmstSet, a_slot.gmstBefore);
+                st->data.i = a_slot.gmstBefore;
+                if (st->GetSInt() != a_slot.gmstBefore)
+                    spdlog::error("[selftest] fixture cleanup ({}): GMST {} restore did NOT take (reads {}, wanted {})", a_why, kSummonGmst,
+                                  st->GetSInt(), a_slot.gmstBefore);
+                else
+                    spdlog::info("[selftest] fixture removed ({}): GMST {} put back {} -> {} (in memory only; GMSTs are not in the save)",
+                                 a_why, kSummonGmst, now, a_slot.gmstBefore);
+            }
+        }
+
         std::string Join(const std::vector<std::string>& a_parts) {
             std::string out;
             for (const auto& p : a_parts) out += (out.empty() ? "" : ", ") + p;
@@ -89,6 +146,18 @@ namespace MFO::SelfTest {
                 std::lock_guard lk(g_mx);
                 g_acks[a_token] = { false, "refused, the follower is neither essential nor protected: hurting him for the run could kill him", true };
                 return;
+            }
+            if (req.summon.on) {   // 86e3e89w7 S1: ONE summon run at a time (the GMST lift is process wide); busy = RETRY, nothing added
+                std::lock_guard lk(g_mx);
+                if (g_summonSlot.token != 0 && g_summonSlot.token != a_token) {
+                    g_acks[a_token] = { false, std::format("refused, another summon run (token {}, follower {:08X}) holds the summon slot",
+                                                           g_summonSlot.token, g_summonSlot.follower), true };
+                    return;
+                }
+                g_summonSlot          = {};
+                g_summonSlot.token    = a_token;
+                g_summonSlot.follower = a_follower;
+                g_summonSlot.spell    = req.summon.spell;
             }
             if (req.spawn.on) {   // SAFETY FIRST: nothing is added when a hostile may not be spawned here (RETRY, not an error)
                 if (const char* why = SpawnUnsafeReason(actor)) {
@@ -143,6 +212,42 @@ namespace MFO::SelfTest {
                     }
                 }
             }
+            if (failed.empty() && req.summon.on) {   // 86e3e89w7 S1: the list's limit, lifted to 2 in memory when asked
+                auto* sp = RE::TESForm::LookupByID<RE::SpellItem>(req.summon.spell);
+                const int before = sp ? Actuation::SummonLimitNow(actor, sp) : 0;
+                int  after  = before;
+                bool lifted = false;
+                std::int32_t gmstBefore = 0, gmstSet = 0;
+                if (!sp) {
+                    failed = std::format("summon spell {:08X} does not resolve", req.summon.spell);
+                } else if (req.summon.liftTo2 && before < 2) {
+                    if (auto* st = SummonGmst(); !st) {
+                        failed = std::format("GMST {} not found as an integer: the limit cannot be lifted", kSummonGmst);
+                    } else {
+                        gmstBefore = st->data.i;
+                        gmstSet    = gmstBefore + (2 - before);
+                        MainThread::NoteEngineWrite("selftest.summon-lift");
+                        st->data.i = gmstSet;
+                        lifted     = true;
+                        after      = Actuation::SummonLimitNow(actor, sp);
+                        spdlog::info("[selftest] fixture {}: GMST {} raised {} -> {} IN MEMORY for the run (his summon limit for '{}' {} -> {})",
+                                     testId, kSummonGmst, gmstBefore, gmstSet, FormName(req.summon.spell), before, after);
+                        did.push_back(std::format("GMST {} {} -> {} (limit {} -> {})", kSummonGmst, gmstBefore, gmstSet, before, after));
+                        if (after < 2) failed = std::format("the lift did not raise his summon limit to 2 (reads {})", after);
+                    }
+                } else {
+                    did.push_back(std::format("summon limit {} (no lift)", before));
+                }
+                std::lock_guard lk(g_mx);   // recorded in the same closure as the write: the cleanup / ClearAll put it back
+                if (g_summonSlot.token == a_token) {
+                    g_summonSlot.limitRead   = sp != nullptr;
+                    g_summonSlot.limitBefore = before;
+                    g_summonSlot.limitAfter  = after;
+                    g_summonSlot.lifted      = lifted;
+                    g_summonSlot.gmstBefore  = gmstBefore;
+                    g_summonSlot.gmstSet     = gmstSet;
+                }
+            }
             if (failed.empty() && req.spawn.on) {
                 std::string note;
                 if (!SpawnHostile(actor, req.spawn, a_token, testId, note)) failed = "spawn failed: " + note;
@@ -160,6 +265,16 @@ namespace MFO::SelfTest {
 
     void PostFixtureCleanup(std::uint32_t a_token, const char* a_why) {
         MainThread::Post([a_token, why = std::string(a_why ? a_why : "")]() {
+            // 86e3e89w7 S1: the summon run's creatures and GMST lift, in the SAME closure that unteaches the lent spell (below).
+            std::optional<SummonRunSlot> slot;
+            {
+                std::lock_guard lk(g_mx);
+                if (a_token != 0 && g_summonSlot.token == a_token) {
+                    slot         = g_summonSlot;
+                    g_summonSlot = {};
+                }
+            }
+            if (slot) UndoSummonSlot(*slot, true, why.c_str());
             std::vector<Fixture> mine;
             {
                 std::lock_guard lk(g_mx);
@@ -270,6 +385,31 @@ namespace MFO::SelfTest {
             if (SpawnHostile(actor, spec, a_token, testId, note)) spdlog::info("[selftest] respawn for {}: {}", testId, note);
             else spdlog::error("[selftest] respawn for {} FAILED: {}", testId, note);
         });
+    }
+
+    void PostManaTopUp(RE::FormID a_follower) {
+        MainThread::Post([a_follower]() {
+            auto* actor = RE::TESForm::LookupByID<RE::Actor>(a_follower);
+            auto* avo   = actor ? actor->AsActorValueOwner() : nullptr;
+            if (!avo) return;
+            const float dmg = -actor->GetActorValueModifier(RE::ACTOR_VALUE_MODIFIER::kDamage, RE::ActorValue::kMagicka);
+            if (dmg <= 0.0f) return;
+            MainThread::NoteEngineWrite("selftest.mana-topup");
+            avo->RestoreActorValue(RE::ACTOR_VALUE_MODIFIER::kDamage, RE::ActorValue::kMagicka, dmg);
+        });
+    }
+
+    void RestoreSummonSlotNow(const char* a_why) {
+        std::optional<SummonRunSlot> slot;
+        {
+            std::lock_guard lk(g_mx);
+            if (g_summonSlot.token != 0) {
+                slot         = g_summonSlot;
+                g_summonSlot = {};
+            }
+        }
+        // No dispel here: the world is being replaced (load / revert); a creature in a save lasts the spell's own duration.
+        if (slot) UndoSummonSlot(*slot, false, a_why);
     }
 
 }

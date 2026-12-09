@@ -39,6 +39,11 @@ namespace MFO::Eval {
         // evaluator's per-tick output, not save state). Empty/0 when no rule matched.
         std::string conditionOpcode;
         float       conditionParam = 0.0f;
+
+        // 86e3e89w7 S1: the firing ROW's summon count (Gambit::summonCount: 1..7, or SummonRule::kSummonCountMax = as many as
+        // the list allows). Read only by the summon roads (CastSummonOnce's a_want, Fire's g_firingSummonWant). 1 = one per
+        // spell, the behaviour before the count. An IAUS choice leaves it 1 (marth 2026-12-08, Q4). Runtime-only.
+        std::uint8_t summonWant = 1;
     };
 
     // Scan ONE of a_follower's tables top-down; first true condition wins.

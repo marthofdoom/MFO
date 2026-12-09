@@ -463,7 +463,7 @@ namespace MFO::SelfTest {
                                  req.cls.snapshot ? "yes" : "no", req.spawn.on ? "yes" : "no",
                                  req.spawn.hurtPct > 0 ? std::format(" (follower hurt {:.0f}%)", req.spawn.hurtPct) : std::string{}, req.probes);
                     r.req = req;
-                    if (req.items.empty() && req.spells.empty() && !req.spawn.on && req.spawn.hurtPct <= 0.0f) {
+                    if (req.items.empty() && req.spells.empty() && !req.spawn.on && req.spawn.hurtPct <= 0.0f && !req.summon.on) {
                         r.fixturesReady = true;
                         SetupApply(a_id, a_st, r.token, r.req, r.setup);
                         r.setupApplied = true;
@@ -568,6 +568,7 @@ namespace MFO::SelfTest {
             }
             if (r.sinceStep < kStepEverySec) return;
             r.sinceStep = 0.0f;
+            if (r.setup.manaKeepFull) PostManaTopUp(a_id);   // 86e3e89w7 S1: a summon run's Magicka, kept full (main thread)
             const Step s = r.def->step(c);
             if (s.v == Verdict::Running) return;
             Finish(a_id, r, s, WordOf(s.v));
@@ -692,7 +693,12 @@ namespace MFO::SelfTest {
         // OUTLIVES a load is a probe flag switched on in memory: put it back before the runs are forgotten.
         for (auto& [fid, r] : g_runs) {
             if (r.setup.probes & kProbeAim) Config::g_aimProbe.store(r.setup.probePrev[0]);
+            if (r.setup.substrateOff) {   // 86e3e89w7 S1: a summon run's in-memory switch
+                Config::g_substrateCasts.store(r.setup.substratePrev);
+                spdlog::info("[selftest] load / revert: bSubstrateCasts restored to {} (a summon run was in flight)", r.setup.substratePrev ? "on" : "off");
+            }
         }
+        RestoreSummonSlotNow("load / revert");   // 86e3e89w7 S1: the process-wide GMST lift (GMSTs are not in the save)
         g_runs.clear();
         g_seen.clear();
         g_pick.clear();

@@ -194,14 +194,12 @@ namespace MFO::Actuation {
 
     }   // namespace (reopened below)
 
-    // MAIN THREAD ONLY. THE THREE QUESTIONS A SUMMON RULE ASKS BEFORE IT CASTS, without casting
-    // (feat/mfo-claim-road-summon-ally-rowless): is this spell's creature live, is it still
-    // LANDING, is the list at its summon LIMIT. SummonOnMain makes the direct cast on Clear; the
-    // animated claim road (cast/BuffRoad.cpp's main-thread up-read) uses the verdict as its "up"
-    // test. Reads only; the one write is none (g_summon is read under its leaf mutex).
-    SummonGateInfo SummonGate(RE::Actor* f, RE::SpellItem* sp) {
-        SummonGateInfo out;
-        if (!f || !sp) { out.v = SummonGateVerdict::Live; return out; }   // nothing to cast for: blocked
+    // MAIN THREAD ONLY. THE FACTS A SUMMON RULE NEEDS BEFORE IT CASTS (86e3e89w7 S1: split out of the old SummonGate, the same
+    // engine reads, counted instead of stopping at the first hit). Judged by SummonRule::Judge against the asking row's count.
+    // Reads only; the one lock is g_summonMx (leaf), taken to copy our own cast stamps, never across an engine call.
+    SummonRule::SummonFacts SummonFactsOf(RE::Actor* f, RE::SpellItem* sp) {
+        SummonRule::SummonFacts out;
+        if (!f || !sp) return out;   // ownLive -1: Judge answers Live (nothing to cast for)
         const auto  a_id      = f->GetFormID();
         const auto  a_spellID = sp->GetFormID();
         const auto  now       = SelfClock::now();
@@ -211,13 +209,19 @@ namespace MFO::Actuation {
             std::lock_guard lk(g_summonMx);
             if (const auto it = g_summon.find(RecastKey(a_id, a_spellID)); it != g_summon.end()) st = it->second;
         }
-        // 1. PER SPELL: a live creature from THIS spell blocks only this spell.
-        if (CasterHasLiveSummon(f, sp)) { out.v = SummonGateVerdict::Live; return out; }
-        // 2. LANDING: read the engine. An appearing effect of THIS spell on
-        //    the caster; else (no effect yet) the fallback floor after our
-        //    own last cast (appear time + margin).
-        bool ownEffect = false, ownAppearing = false;
-        int  otherAppearing = 0;
+        // 1. PER SPELL: this spell's live creatures, by the SAME test CasterHasLiveSummon makes (the effect mirror, read live
+        //    on the main thread; an unread caster is -1, "cast nothing"), counted.
+        if (const auto fx = EffectMirror::Get(f); !fx) {
+            out.ownLive = -1;
+        } else {
+            out.ownLive = 0;
+            for (const auto& e : fx->fx)
+                if (e.spell == sp && (e.summon || e.reanimate) && e.commandedLive) ++out.ownLive;
+        }
+        // 2. LANDING: read the engine. This spell's SummonCreatureEffects on the caster (any state), the ones still appearing,
+        //    and the other spells' appearing ones; the fallback floor after our own last cast (appear time + margin) is a fact
+        //    (castYoung + the own-effect count at that cast), judged in SummonRule::Judge step 4.
+        int otherAppearing = 0;
         std::vector<RE::FormID> otherSpellsWithEffect;
         if (auto* mt = f->AsMagicTarget()) {
             MainThread::NoteLiveRead(__FUNCTION__);   // INVARIANTS #84: a live list, main thread only (self-checked)
@@ -226,20 +230,21 @@ namespace MFO::Actuation {
                     if (!ae || !ae->spell) continue;
                     if (!skyrim_cast<RE::SummonCreatureEffect*>(ae)) continue;
                     const bool mine = ae->spell == sp;
-                    if (mine) ownEffect = true;
-                    else      otherSpellsWithEffect.push_back(ae->spell->GetFormID());
+                    if (mine) {
+                        ++out.ownEffects;
+                        out.youngestOwnAgeSec = std::min(out.youngestOwnAgeSec, ae->elapsedSeconds);
+                    } else {
+                        otherSpellsWithEffect.push_back(ae->spell->GetFormID());
+                    }
                     if (SummonAppearing(ae, appear)) {
-                        if (mine) ownAppearing = true;
+                        if (mine) ++out.ownAppearing;
                         else      ++otherAppearing;
                     }
                 }
             }
         }
-        if (ownAppearing ||
-            (!ownEffect && SecSince(st.lastCast, now) < appear + kSummonAppearMarginSec)) {
-            out.v = SummonGateVerdict::Landing;
-            return out;
-        }
+        out.castYoung        = SecSince(st.lastCast, now) < appear + kSummonAppearMarginSec;
+        out.ownEffectsAtCast = st.ownEffectsAtCast;
         // 3. THE LIST'S SUMMON LIMIT. listed = EVERY commandedActors entry,
         //    the raw count the engine itself compares (1.5.97 0x683E45 /
         //    1.6.1170 0x7178F5 read [middleHigh+0x110] and never check
@@ -250,9 +255,8 @@ namespace MFO::Actuation {
         //    effect), or whose effect does not exist yet but were cast inside
         //    the fallback floor. A lower-ranked summon already out keeps its
         //    slot until it dies -- that is the list's rule.
-        int live = 0;
         if (auto* proc = f->GetActorRuntimeData().currentProcess; proc && proc->middleHigh)
-            live = static_cast<int>(proc->middleHigh->commandedActors.size());
+            out.listed = static_cast<int>(proc->middleHigh->commandedActors.size());
         int pendingFloor = 0;
         {
             std::lock_guard lk(g_summonMx);
@@ -267,12 +271,32 @@ namespace MFO::Actuation {
                 ++pendingFloor;
             }
         }
-        const int  pending = otherAppearing + pendingFloor;
-        const int  limit   = SummonLimit(f, sp);
-        const bool noCap   = SummonCapSkipped();
-        out.live = live; out.pending = pending; out.limit = limit; out.noCap = noCap;
-        if (!noCap && live + pending >= limit) out.v = SummonGateVerdict::Limit;
+        out.otherPending = otherAppearing + pendingFloor;
+        out.limit        = SummonLimit(f, sp);
+        out.noCap        = SummonCapSkipped();
         return out;
+    }
+
+    // MAIN THREAD ONLY. THE THREE QUESTIONS A SUMMON RULE ASKS BEFORE IT CASTS, without casting
+    // (feat/mfo-claim-road-summon-ally-rowless): is this spell's creature live (86e3e89w7: are as many live as the row wants), is
+    // it still LANDING, is the list at its summon LIMIT. SummonOnMain makes the direct cast on Clear; the animated claim road
+    // (cast/BuffRoad.cpp's main-thread up-read, a_want 1 until slice S3) uses the verdict as its "up" test.
+    SummonGateInfo SummonGate(RE::Actor* f, RE::SpellItem* sp, int a_want) {
+        SummonGateInfo out;
+        out.facts = SummonFactsOf(f, sp);
+        switch (SummonRule::Judge(out.facts, a_want)) {
+        case SummonRule::Verdict::Live:    out.v = SummonGateVerdict::Live; break;
+        case SummonRule::Verdict::Landing: out.v = SummonGateVerdict::Landing; break;
+        case SummonRule::Verdict::Limit:   out.v = SummonGateVerdict::Limit; break;
+        case SummonRule::Verdict::Clear:   out.v = SummonGateVerdict::Clear; break;
+        }
+        out.live = out.facts.listed; out.pending = out.facts.otherPending; out.limit = out.facts.limit; out.noCap = out.facts.noCap;
+        return out;
+    }
+
+    int SummonLimitNow(RE::Actor* a_caster, RE::SpellItem* a_spell) {
+        if (!a_caster || !a_spell) return 0;
+        return SummonLimit(a_caster, a_spell);
     }
 
     namespace {
@@ -281,8 +305,9 @@ namespace MFO::Actuation {
         // a_substrate: the WORKER decided this summon takes the out-of-combat substrate road (SubstrateRoadFor,
         // cast/SubstrateRoad.cpp: bSubstrateCasts ON, the out-of-combat table, Harbinger's substrate available, the
         // buff claim road serves the summon). false = today's direct one-shot, unchanged.
+        // a_want (86e3e89w7 S1): the asking row's summon count, captured by value in the posted closure (1 = today).
         void SummonOnMain(RE::FormID a_id, RE::FormID a_spellID, int a_rule,
-                          const std::string& a_table, const std::string& a_target, bool a_substrate) {
+                          const std::string& a_table, const std::string& a_target, bool a_substrate, int a_want) {
             auto* f  = RE::TESForm::LookupByID<RE::Actor>(a_id);
             auto* sp = RE::TESForm::LookupByID<RE::SpellItem>(a_spellID);
             if (!f || !sp) return;
@@ -292,11 +317,15 @@ namespace MFO::Actuation {
             const char* fname  = f->GetName() ? f->GetName() : "?";
             const float appear = GmstFloat("fMagicSummonMaxAppearTime", 4.0f);
 
+            // The facts behind the verdict are stored WITH it (one lock), so a worker asking with another row's count re-judges
+            // exactly what this verdict saw. A cast also stamps the own-effect count at the cast (the cast floor, SummonRule.h).
+            SummonRule::SummonFacts facts{};
             auto setVerdict = [&](SummonVerdict a_v) {
                 std::lock_guard lk(g_summonMx);
                 auto& s = g_summon[key];
                 s.verdict = a_v; s.verdictAt = now;
-                if (a_v == SummonVerdict::Cast) s.lastCast = now;
+                s.facts   = facts;
+                if (a_v == SummonVerdict::Cast) { s.lastCast = now; s.ownEffectsAtCast = facts.ownEffects; }
             };
             SummonState st{};
             {
@@ -315,10 +344,16 @@ namespace MFO::Actuation {
 
             // 1-3. PER SPELL live / LANDING / THE LIST'S SUMMON LIMIT: SummonGate (the claim road's
             // up-read asks the SAME three questions without casting).
-            const auto gate = SummonGate(f, sp);
+            const auto gate = SummonGate(f, sp, a_want);
+            facts = gate.facts;
             if (gate.v == SummonGateVerdict::Live) {
                 setVerdict(SummonVerdict::Live);
-                skipLog("this spell's creature is still alive");
+                if (a_want <= 1) skipLog("this spell's creature is still alive");
+                else
+                    skipLog(std::format("this spell's creatures are up as the row wants ({} live, row count {}{})", facts.ownLive,
+                                        a_want == SummonRule::kSummonCountMax ? std::string("max") : std::to_string(a_want),
+                                        a_want == SummonRule::kSummonCountMax ? std::format(" = limit {}", facts.limit) : std::string{})
+                                .c_str());
                 return;
             }
             if (gate.v == SummonGateVerdict::Landing) {
@@ -330,6 +365,12 @@ namespace MFO::Actuation {
             const bool noCap = gate.noCap;
             if (gate.v == SummonGateVerdict::Limit) {
                 setVerdict(SummonVerdict::Limit);
+#ifdef MFO_DEV_SELFTEST
+                {
+                    std::lock_guard lk(g_summonMx);
+                    ++g_summon[key].devLimitVerdicts;
+                }
+#endif
                 if (SecSince(st.lastLimitLog, now) >= 10.0f) {
                     {
                         std::lock_guard lk(g_summonMx);
@@ -387,16 +428,26 @@ namespace MFO::Actuation {
             if (avo && spend > 0.0f)
                 avo->RestoreActorValue(RE::ACTOR_VALUE_MODIFIER::kDamage, RE::ActorValue::kMagicka, -spend);
             setVerdict(SummonVerdict::Cast);
+#ifdef MFO_DEV_SELFTEST
+            {
+                std::lock_guard lk(g_summonMx);
+                ++g_summon[key].devCasts;
+            }
+#endif
             ProbeSummonLanding(a_id, a_spellID, appear, std::move(preexisting));   // passive [summon-probe] (cast/SummonProbe.cpp)
             spdlog::info("[summon] {:08X} {} {} ({:08X}) rule {} ({}, target {}): road=direct, cast once "
-                         "(magicka -{:.0f}; summons listed {} + appearing {} of limit {}{})",
+                         "(magicka -{:.0f}; summons listed {} + appearing {} of limit {}{}{})",
                          a_id, fname, name, a_spellID, a_rule, a_table, a_target, spend,
-                         live, pending, limit, noCap ? ", cap skipped by the engine flag" : "");
+                         live, pending, limit, noCap ? ", cap skipped by the engine flag" : "",
+                         a_want <= 1 ? std::string{}
+                                     : std::format("; row count {}, this spell live {} before the cast",
+                                                   a_want == SummonRule::kSummonCountMax ? std::string("max") : std::to_string(a_want),
+                                                   facts.ownLive));
         }
     }
 
     Outcome CastSummonOnce(RE::Actor* a_follower, RE::SpellItem* a_spell, int a_rule,
-                           const char* a_table, std::string_view a_target) {
+                           const char* a_table, std::string_view a_target, int a_want) {
         if (!Runtime::CastPathsVerified())
             return { Result::FailedOther,
                      "cast control is verified on 1.6 and 1.5.97 only (this runtime uses the follower's own AI casting)", true };
@@ -417,12 +468,24 @@ namespace MFO::Actuation {
 
         // The main thread's last verdict for this (follower, spell). A fresh
         // Live / Landing / Limit answers without posting again.
+        // 86e3e89w7 S1: a cached LIVE is RE-JUDGED with THIS row's count (the facts are stored with the verdict; Judge is pure,
+        // no engine call, under the leaf lock): another row with a smaller count may have decided it. Clear = this row wants
+        // more than the facts show, so it asks the main thread, which reads the engine again and re-judges before any cast
+        // (no double cast: the closure's own facts decide). Want 1 on facts that judged Live at want 1 is Live again, exactly
+        // as before. Cast / Landing / Limit are kept as they are (none depends on the count's "enough" step).
         {
             std::lock_guard lk(g_summonMx);
             if (auto it = g_summon.find(key); it != g_summon.end() &&
                 SecSince(it->second.verdictAt, now) < kSummonVerdictFreshSec) {
                 switch (it->second.verdict) {
-                case SummonVerdict::Live:    return { Result::NoOp, "summon still live", true };
+                case SummonVerdict::Live:
+                    switch (SummonRule::Judge(it->second.facts, a_want)) {
+                    case SummonRule::Verdict::Live:    return { Result::NoOp, "summon still live", true };
+                    case SummonRule::Verdict::Landing: return { Result::NoOp, "summon appearing", true };
+                    case SummonRule::Verdict::Limit:   return { Result::NoOp, "summon limit reached", true };
+                    case SummonRule::Verdict::Clear:   break;   // this row wants more: ask the main thread below
+                    }
+                    break;
                 case SummonVerdict::Landing: return { Result::NoOp, "summon appearing", true };
                 case SummonVerdict::Limit:   return { Result::NoOp, "summon limit reached", true };
                 case SummonVerdict::Cast:    return { Result::NoOp, "summon cast", true };
@@ -472,12 +535,30 @@ namespace MFO::Actuation {
         if (held)   // party combat on or settling (worker-only state, read HERE, never on main): not cast this lap
             return { Result::NoOp, "summon held: party combat on or settling (substrate road)", true };
         MainThread::Post([id, spellID, a_rule, table = std::string(a_table ? a_table : "?"),
-                          target = std::string(a_target), substrate] {
-            SummonOnMain(id, spellID, a_rule, table, target, substrate);
+                          target = std::string(a_target), substrate, a_want] {
+            SummonOnMain(id, spellID, a_rule, table, target, substrate, a_want);
         });
         // Optimistic and TRANSPARENT on purpose (see the threading note above):
         // the main thread decides and logs whether this cast.
         return { Result::NoOp, "summon dispatched to the main thread", true };
     }
+
+#ifdef MFO_DEV_SELFTEST
+    DevSummonView DevReadSummon(RE::FormID a_follower, RE::FormID a_spell) {
+        DevSummonView v;
+        std::lock_guard lk(g_summonMx);   // leaf: a copy, nothing else under it
+        const auto it = g_summon.find(RecastKey(a_follower, a_spell));
+        if (it == g_summon.end()) return v;
+        const auto& s   = it->second;
+        v.casts         = s.devCasts;
+        v.limitVerdicts = s.devLimitVerdicts;
+        v.lastVerdict   = static_cast<int>(s.verdict);
+        v.ownLive       = s.facts.ownLive;
+        v.ownEffects    = s.facts.ownEffects;
+        v.listed        = s.facts.listed;
+        v.limit         = s.facts.limit;
+        return v;
+    }
+#endif
 
 }

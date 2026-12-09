@@ -1849,7 +1849,7 @@ namespace MFO::Logistics {
                 // transparent result (the cast itself is decided on the main thread),
                 // so the scan always continues to the next rule.
                 if (Actuation::IsSummonSpell(sp)) {
-                    if (Actuation::CastSummonOnce(a_follower, sp, choice.rank, "logistics", op)
+                    if (Actuation::CastSummonOnce(a_follower, sp, choice.rank, "logistics", op, choice.summonWant)
                             .result == Actuation::Result::Fired) {
                         acted = true;
                         break;
