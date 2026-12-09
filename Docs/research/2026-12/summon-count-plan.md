@@ -447,3 +447,12 @@ that every shipped DLL writes as 0 and masks on read. FLWR stays v6, the row sch
 and picks the field up through the shared codec. Old saves read as count 1. A newer save on an older DLL
 plays as count 1 and loses the count on that DLL's next save. Dev builds: `'MFST'` gains a fixture kind
 string, no layout change. Harbinger: ABI v50 to v51, append only.
+
+## marth's decisions (2026-12-08)
+
+- Q1 two rows, same summon, different counts: **each row keeps its own count** (recommended).
+- Q2 a "max" entry in the popup: **yes** (recommended).
+- Q3 default when a summon spell is picked: **1** (recommended).
+- Q4/Q5 scope: marth verbatim: "I guess summons will need to be tested in thier own runs, and likely have thier own sentient AI. Summoning the appropriatte summon is also of high importance, elemental abilities of the summon, as well as avoiding overkill, and tracking abilities that affect summon strength".
+  => THIS card = gambit-row counts only (S1-S5 as planned). IAUS followers stay one per spell here. Reanimate stays out.
+  => NEW follow-up card (filed same day): Summon Sentient AI: summons get their own sim runs and their own IAUS scoring: pick the appropriate summon (the summon's elemental abilities vs the foes, avoid overkill, track abilities/perks that change summon strength), and how many to keep up; reanimate thralls under the same rule.
