@@ -4490,3 +4490,12 @@ Raised against 3ca86bc1 (verbatim): "harmless, because cleanup is posted later o
 
 ### MFO-B904 (SEV-5) -- csty.dual_wield_gate checks the ESP data, not the 85195f26 decision
 Raised against 4a565822 (feat/mc0-carrier-driver, Opus review 2026-12-08, verbatim): "csty.dual_wield_gate checks the ESP data, not the 85195f26 decision. The PASS text says so." The live fight (does the single style actually stop dual wielding) stays unproven.
+
+### MFO-B905 (SEV-5) -- iaus.follower_toggle publish times mix two clocks
+Raised against 36ddbdc6 (feat/mc0-carrier-driver, Opus re-review 2026-12-08, verbatim): "The time of each publish is worked out from two different clocks: the run's own elapsed time minus the readout's age. If the service clock ever ran faster than wall time, one readout could be counted twice and the gap understated. The 4 s minimum still bounds that, and pauses only lengthen the window."
+
+### MFO-B906 (SEV-5) -- fix.fortify_health_buff leaves out power spell types
+Raised against 36ddbdc6 (verbatim): "The castable-only scope leaves out the power spell types (kLesserPower / kPower). That only narrows the check and cannot cause a wrong FAIL."
+
+### MFO-B907 (SEV-5) -- the Board shows the stored IAUS switch during iaus.follower_toggle, not the override
+Raised against 36ddbdc6 (verbatim): "During the test the Board shows the stored switch, not the override. That is cosmetic and by design."
