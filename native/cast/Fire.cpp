@@ -216,9 +216,10 @@ namespace MFO::Actuation {
         // failure mode of that mistake harmless instead: an unranked (kNoRule) lock,
         // which outranks nothing and is preemptable by anything.
         struct FiringScope {
-            ~FiringScope() { g_firingRule = kNoRule; g_firingAllyThreshold = -1.0f; g_firingIaus = false; }
+            ~FiringScope() { g_firingRule = kNoRule; g_firingAllyThreshold = -1.0f; g_firingIaus = false; g_firingSummonWant = 1; }
         } firingScope;
         g_firingRule = a_choice.rank;
+        g_firingSummonWant = a_choice.summonWant;   // 86e3e89w7 S1: the firing row's summon count (1 for an IAUS pick)
         g_firingIaus = a_choice.source == Eval::Source::Iaus;   // placed-spells M4: only an IAUS pick of a self blast takes the claim road
         // Only an ALLY selector's param is an ally-HP threshold. Every other
         // condition's param means something else entirely, so it must never be
@@ -402,7 +403,7 @@ namespace MFO::Actuation {
                 case Iaus::Prune::SummonGo::OneShot:
                     break;
                 }
-                return CastSummonOnce(a_follower, sp, a_choice.rank, "combat", op);
+                return CastSummonOnce(a_follower, sp, a_choice.rank, "combat", op, a_choice.summonWant);
             }
             if (auto* sp = RE::TESForm::LookupByID<RE::SpellItem>(a_choice.actionParam);
                 sp && CasterHasLiveSummon(a_follower, sp)) {

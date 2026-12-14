@@ -895,7 +895,7 @@ namespace MFO::Actuation {
                 if (g_firingRule != kNoRule && Config::g_castSelf.load() &&
                     ChooseBuffRoad(a_follower, spell, /*a_log=*/true) == BuffRoad::Claim)
                     return CastOn(a_follower, a_spellID, a_follower, /*a_rangeGate=*/false);
-                return CastSummonOnce(a_follower, spell, -1, "auto", "auto");
+                return CastSummonOnce(a_follower, spell, -1, "auto", "auto", g_firingSummonWant);   // 86e3e89w7: the firing row's count (1 outside Fire())
             }
 
             // ENUMERATE the inferred set (worker-safe reads, same context/precedent

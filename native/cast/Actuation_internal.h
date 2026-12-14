@@ -15,6 +15,7 @@
 #include "PCH.h"
 #include "iaus/Core.h"             // Iaus::DefaultTuning: the shared-radius margin, the occluded-claim release
 #include "iaus/EffectMirror.h"       // INVARIANTS #84: active-effect reads through the main-built mirror
+#include "cast/SummonRule.h"         // 86e3e89w7: the summon facts + the pure count judge
 #include "logistics/InvSnapshot.h"   // INVARIANTS #84: inventory reads through the main-built snapshot
 #include <map>
 #include <tuple>
@@ -256,6 +257,13 @@ namespace MFO::Actuation {
         // pick of a Self, fire-and-forget OFFENSE spell (a self blast: Frost Nova, Fire Storm, Harmony) takes the animated claim road of cast/BuffRoad.cpp, and an IAUS pick
         // that has no claim road this lap is held, never cast unanimated. A GAMBIT rule casting the same spell keeps its roads (CastSelfDirect's stream). Reset by Fire()'s scope.
         inline bool g_firingIaus = false;
+
+        // THE FIRING ROW'S SUMMON COUNT (86e3e89w7 S1, plan 3.3): how many creatures of its summon spell the firing gambit row
+        // wants up at once (1..7, or SummonRule::kSummonCountMax). Carried the way g_firingRule is, for the same reason (every
+        // reader is reached only from Fire()), WORKER-SERIAL, no lock (#4), reset to 1 by Fire()'s FiringScope. Callers OUTSIDE
+        // Fire() pass the count as a parameter instead (CastSummonOnce's a_want from the logistics service). 1 = one per spell,
+        // today's behaviour; an IAUS choice is always 1 (marth 2026-12-08, Q4). Reader today: CastAuto's summon hand-off.
+        inline std::uint8_t g_firingSummonWant = 1;
 
         struct CastLock {
             RE::FormID spell  = 0;
@@ -1009,14 +1017,32 @@ namespace MFO::Actuation {
             SelfClock::time_point lastCast{};     // main: the last CastSpellImmediate
             SelfClock::time_point lastSkipLog{};  // main: "still alive" / "landing" throttle
             SelfClock::time_point lastLimitLog{}; // main: "limit reached" throttle
+            // 86e3e89w7 S1: the FACTS behind the verdict (main-written with it, under g_summonMx), so a worker asking with a
+            // different row count re-judges them (SummonRule::Judge, pure) instead of trusting a verdict made for another count.
+            SummonRule::SummonFacts facts{};
+            // main: facts.ownEffects when lastCast was stamped (the cast floor, SummonRule::Judge step 4).
+            int ownEffectsAtCast = 0;
+#ifdef MFO_DEV_SELFTEST
+            std::uint32_t devCasts = 0;           // main: direct one-shot casts made (the summon.count_* self-tests)
+            std::uint32_t devLimitVerdicts = 0;   // main: Limit verdicts decided
+#endif
         };
         // SummonGate (cast/Summon.cpp, MAIN THREAD ONLY): the three questions a summon rule asks before
         // it casts -- Live (this spell's creature is up), Landing (still appearing), Limit (the
         // commanded-actor list is full) or Clear -- WITHOUT casting. SummonOnMain casts on Clear; the
         // animated claim road's up-read (cast/BuffRoad.cpp) treats a non-Clear verdict as "do not claim".
+        // 86e3e89w7 S1: the gate is SummonFactsOf (the engine reads) + SummonRule::Judge(facts, a_want) (pure). a_want = the asking
+        // row's count; 1 (the default, every caller but SummonOnMain today) is the old gate exactly. live / pending / limit /
+        // noCap are now filled on every verdict (they were 0 on Live / Landing; no reader read them there).
         enum class SummonGateVerdict : std::uint8_t { Clear, Live, Landing, Limit };
-        struct SummonGateInfo { SummonGateVerdict v = SummonGateVerdict::Clear; int live = 0, pending = 0, limit = 0; bool noCap = false; };
-        SummonGateInfo SummonGate(RE::Actor* a_caster, RE::SpellItem* a_spell);
+        struct SummonGateInfo {
+            SummonGateVerdict v = SummonGateVerdict::Clear; int live = 0, pending = 0, limit = 0; bool noCap = false;
+            SummonRule::SummonFacts facts{};
+        };
+        // MAIN THREAD ONLY. Every engine read a summon decision needs, as plain facts (SummonRule.h). Takes g_summonMx
+        // briefly (leaf, copies) for our own last cast; no engine call under it.
+        SummonRule::SummonFacts SummonFactsOf(RE::Actor* a_caster, RE::SpellItem* a_spell);
+        SummonGateInfo SummonGate(RE::Actor* a_caster, RE::SpellItem* a_spell, int a_want = 1);
         extern std::mutex                                     g_summonMx;
         extern std::unordered_map<std::uint64_t, SummonState> g_summon;
         extern std::unordered_map<std::uint64_t, SelfClock::time_point> g_summonPosted;
