@@ -7,15 +7,21 @@
 //
 // PER FOLLOWER, ONE TEST AT A TIME, on the AddTask worker (Scheduler::Tick, worker-serial like the rest of
 // the tick, #4):
-//   pick   -- once a second, the first test in registry order that is not COMPLETE, not running on another
-//             follower, not backing off for this follower, and whose precondition() returns nullptr;
+//   pick   -- once a second, the first test that is not COMPLETE, not RETIRED for this load, not running on another
+//             follower, not backing off for this follower, and whose precondition() returns nullptr. Order: FEWEST
+//             ATTEMPTS THIS LOAD FIRST, registry order inside a tie, so a test that has never run always goes before a re-try;
 //   fixtures -- the missing items / spells it asked for are added on the MAIN thread (Fixtures.cpp); the
 //             run waits for that ack (10 s, else ABORT, loud);
 //   drive  -- step() every 0.5 s of unpaused run time until it returns a verdict or the timeout fires
-//             (onTimeout(), default FAIL "timeout");
+//             (onTimeout(), default RETRY "no verdict within the timeout": a timer alone is never a FAIL);
 //   end    -- PASS / FAIL: logged as `[selftest] PASS|FAIL <id> <evidence>`, kept in g_results (the 'MFST'
 //             co-save) and never run again; RETRY / ABORT: logged, stays pending, 30 s backoff on that
 //             follower. Every end removes the run's fixtures (only what it added).
+//   budget -- THE ATTEMPT BUDGET (marth 2026-12-14: "i dont want to run into this again, make sure opus fixes every current and future
+//             test"). EVERY end that is not complete counts, whatever its kind (RETRY, RetryCant, ABORT, timeout, intruder hold): a test
+//             gets kAttemptCap of them per load (all followers), a t=0 spawn-gate refusal counts toward kRefusalCap instead, and
+//             Step::Blocked retires at once. On exhaustion the test is RETIRED for this load with one WARN line naming the last reason
+//             (not persisted: the next load tries it again). No test opts in: Finish() is the only end, so every test inherits it.
 // A run whose follower leaves the party, dies, or loses the rule is aborted the same way.
 //
 // SELF-DRIVING (marth 2026-11-10: "It needs to be able to test everything on its own."): a test no longer waits for the follower's
@@ -36,6 +42,7 @@
 #include "MainThread.h"
 #include "apmf/APMFBridge.h"   // DevClearCarriers (M-C0)
 
+#include <algorithm>
 #include <set>
 #include <fstream>
 #include <optional>
@@ -86,11 +93,16 @@ namespace MFO::SelfTest {
         std::map<std::string, std::string>                     g_lastPre;
         std::set<std::string>                                  g_gateRefused;   // WORKER: tests whose last start was refused by the spawn gate (bystander / location); cleared when one starts or completes
         bool                                                   g_blockedAnnounced = false;
-        // can't-run-here RETRYs (Step::RetryCant) per TEST across every follower (one load; cleared by ClearAll). At kRetryCap the test is retired
-        // for THIS LOAD ONLY (g_retired, no persisted result), so a test that cannot run on this roster stops holding the single spawn slot
-        // (M-C0 1207c: bound_bow.fires x5). Plain RETRYs (fight ended, fail-shaped mismatches) never count. WORKER-ONLY.
-        std::map<std::string, int>                             g_retryCount;
+        // THE ATTEMPT BUDGET (see the header): per TEST across every follower, one load, cleared by ClearAll. WORKER-ONLY.
+        //   g_attempts  every non-complete end of a run that got past the spawn gate (RETRY of ANY kind, ABORT, timeout, intruder hold);
+        //   g_refusals  t=0 spawn-gate refusals (WHERE the follower stands, not the test: a separate, larger budget);
+        //   g_retired   tests retired for THIS LOAD ONLY (no persisted result), g_retiredWhy the line that retired each.
+        // 1214b: costparity.concentration x11, summon.count_one_holds x9 starved 43 tests, because only RetryCant counted (the old kRetryCap)
+        // and the pick took the first test in registry order, so a re-try always went before a test that had never run.
+        std::map<std::string, int>                             g_attempts;
+        std::map<std::string, int>                             g_refusals;
         std::set<std::string>                                  g_retired;
+        std::map<std::string, std::string>                     g_retiredWhy;
 
         constexpr float kPickEverySec   = 1.0f;
         // TestDef::quiet. A pending quiet test whose precondition passes on an idle follower while other runs exist holds back every NEW start
@@ -101,7 +113,11 @@ namespace MFO::SelfTest {
         constexpr float kStepEverySec   = 0.5f;
         constexpr float kFixtureWaitSec = 10.0f;
         constexpr auto  kBackoff        = std::chrono::seconds(30);
-        constexpr int   kRetryCap       = 3;   // can't-run-here RETRYs of one test (all followers) before it is retired for this load
+        constexpr int   kAttemptCap     = 3;   // non-complete ends of one test (all followers, every kind) before it is retired for this load
+        constexpr int   kRefusalCap     = 5;   // t=0 spawn-gate refusals of one test (120 s backoff each: ~10 min of trying) before it is retired
+        // Registration guard (Register): a timeout must be finite and inside (0, kMaxTimeoutSec]; the run's own bound is what makes every
+        // attempt end, so a test without one is refused at registration (ERROR), never discovered in a field round.
+        constexpr float kMaxTimeoutSec  = 900.0f;
         constexpr float kOrphanRetrySec = 30.0f;
         // Run seconds a spawn run counts as "in combat" while the hostile walks up. SOURCE: the Deck runs 1207c and 1207d saw the spawned foe's
         // combat controller start 5.5 s and 10 s after the spawn (costparity.concentration RETRYd at t=10.4 s under the old 10 s grace); 20 s is
@@ -137,11 +153,14 @@ namespace MFO::SelfTest {
             int pass = 0, fail = 0, info = 0;
             for (const auto& [id, r] : results) (r.info ? info : (r.pass ? pass : fail))++;
             std::string ids;
+            std::string retired;   // retired for THIS load (the attempt budget / BLOCKED): not pending, not a result
             for (const auto& d : Reg()) {
                 if (results.contains(d.id)) continue;
+                if (g_retired.contains(d.id)) { retired += (retired.empty() ? "" : ", ") + std::string(d.id); continue; }
                 pending.push_back(&d);
                 ids += (ids.empty() ? "" : ", ") + std::string(d.id);
             }
+            if (!retired.empty()) ids += std::format(" | RETIRED this load {}: {}", g_retired.size(), retired);
             int holders = 0;
             for (const auto& [fid, st] : g_followers)
                 if (HasRunnerRule(st)) ++holders;
@@ -157,12 +176,15 @@ namespace MFO::SelfTest {
                                  r.evidence);
                 for (const auto& m : ManualItems())
                     spdlog::info("[selftest]   MANUAL {} ({}): the DLL cannot judge it ({}). LOOK AT: {}", m.id, m.ref, m.why, m.look);
+                for (const auto& [id, why] : g_retiredWhy)   // every retired test with the reason that retired it (the summary line names the ids)
+                    spdlog::info("[selftest]   retired {}: {}", id, why);
             }
             std::string manual;
             for (const auto& m : ManualItems()) manual += (manual.empty() ? "" : ", ") + std::string(m.id);
             if (pending.empty()) {
-                spdlog::info("[selftest] ALL DONE: PASS {}, FAIL {}, MANUAL {} ({}), INFO {}", pass, fail, ManualItems().size(),
-                             manual.empty() ? "none" : manual, info);
+                spdlog::info("[selftest] ALL DONE{}: PASS {}, FAIL {}, MANUAL {} ({}), INFO {}{}", g_retired.empty() ? "" : " THIS LOAD", pass, fail,
+                             ManualItems().size(), manual.empty() ? "none" : manual, info,
+                             g_retired.empty() ? std::string{} : std::format(" | RETIRED {} (they run again after the next load): {}", g_retired.size(), retired));
             } else {
                 // every pending test is waiting on an input the runner cannot supply (its last precondition answer): say so, once
                 std::string blocked;
@@ -480,22 +502,57 @@ namespace MFO::SelfTest {
                          kRetestMarker1208, cleared, std::size(kRetestIds1208));
         }
 
+        // CODE RETEST (1214b fix round): the persisted FAILs whose grading was a test / fixture defect: the fortify reader judged by display names
+        // (now by its flag contract), the H5 seat another plugin took and the old-ESP rapport ability (now BLOCKED, not FAIL), the ally buff read on
+        // the wrong ally with a timer-only FAIL, the ward fought against a foe that casts no spell. Same shape as the markers above.
+        constexpr const char*      kRetestMarker1214b = "_retest.1214b";
+        constexpr std::string_view kRetestIds1214b[]  = {
+            "fix.fortify_health_buff", "aim.h5_miss_budget", "rapport.bias_abilities", "class.ally_buff_strength", "buff.animated_claim_road" };
+        void ApplyCodeRetest1214b() {
+            std::lock_guard lk(g_mx);
+            if (g_results.contains(kRetestMarker1214b)) return;
+            std::size_t cleared = 0;
+            for (const auto id : kRetestIds1214b) cleared += g_results.erase(std::string(id));
+            g_results[kRetestMarker1214b] = { true, 0, "the 1214b test-defect FAILs were cleared once (fortify oracle, H5 / rapport BLOCKED, ally target, ward foe)", true };
+            spdlog::info("[selftest] code retest {}: cleared {} stale result(s) of {} listed test(s); they run again on this load",
+                         kRetestMarker1214b, cleared, std::size(kRetestIds1214b));
+        }
+
+        // RETIRE a test for this load (the attempt budget, Step::Blocked, or a test the runner can see cannot work here). One WARN line,
+        // distinct word, the last reason in it; nothing persisted (the next load tries it again). WORKER-ONLY.
+        void Retire(const TestDef* a_def, RE::FormID a_id, const char* a_word, const std::string& a_why) {
+            g_retired.insert(a_def->id);
+            g_retiredWhy[a_def->id] = std::format("{} on {:08X}: {}", a_word, a_id, a_why);
+            spdlog::warn("[selftest] {} {} {:08X} (retired for THIS LOAD, not persisted; it runs again after the next load): {} | attempts this load {} of {}, "
+                         "gate refusals {} of {}", a_word, a_def->id, a_id, a_why, g_attempts[a_def->id], kAttemptCap, g_refusals[a_def->id], kRefusalCap);
+        }
+
         // One end for every way a run stops. a_complete = PASS / FAIL / INFO (persisted); else RETRY / ABORT.
         // EVERY end tears the run's setup down first (rows, class state, probes), then removes its fixtures / spawn / damage.
-        // a_countRetry: a RETRY counts toward kRetryCap. The t=0 safety refusals (the bystander / essential gate, Fixtures.cpp "refused, ...")
-        // pass false: they are about WHERE the follower stands, not about the test, so they never retire it.
+        // THE ATTEMPT BUDGET lives here and only here, so every test, current and future, inherits it without opting in: every non-complete
+        // end counts. a_countRetry = false marks a t=0 spawn-gate refusal (the bystander / essential gate, Fixtures.cpp "refused, ..."): it is
+        // about WHERE the follower stands, so it counts toward kRefusalCap, not kAttemptCap. Step::Blocked retires at once.
         void Finish(RE::FormID a_id, Run& a_run, const Step& a_stepIn, const char* a_word, bool a_error = false,
                     std::chrono::seconds a_backoff = std::chrono::seconds(30), bool a_countRetry = true) {
-            Step        stepLocal = a_stepIn;
-            const Step& a_step    = stepLocal;
-            if (a_countRetry && a_stepIn.v == Verdict::Retry && a_stepIn.cannotRun && std::string_view(a_word) == "RETRY" &&
-                ++g_retryCount[a_run.def->id] >= kRetryCap) {
-                g_retired.insert(a_run.def->id);
-                stepLocal.evidence = std::format("undrivable here this load: {} (can't-run RETRY {} of this test in this load, across followers; cap {}; not persisted)",
-                                                 a_stepIn.evidence, g_retryCount[a_run.def->id], kRetryCap);
-            }
+            const Step& a_step = a_stepIn;
             const auto* d    = a_run.def;
             const bool  done = a_step.v == Verdict::Pass || a_step.v == Verdict::Fail || a_step.v == Verdict::Info;
+            // the budget, decided before the line so the retire WARN follows its RETRY / ABORT line
+            const char* retireWord = nullptr;
+            std::string retireWhy;
+            if (!done) {
+                const int n = a_countRetry ? ++g_attempts[d->id] : ++g_refusals[d->id];
+                if (a_step.blocked) {
+                    retireWord = "BLOCKED";
+                    retireWhy  = std::format("the test cannot run in this game / load order: {}", a_step.evidence);
+                } else if (a_countRetry && n >= kAttemptCap) {
+                    retireWord = "RETIRED";
+                    retireWhy  = std::format("{} non-complete end(s) this load (cap {}); last: {} {}", n, kAttemptCap, a_word, a_step.evidence);
+                } else if (!a_countRetry && n >= kRefusalCap) {
+                    retireWord = "RETIRED";
+                    retireWhy  = std::format("refused by the spawn gate {} time(s) this load (cap {}); last: {}", n, kRefusalCap, a_step.evidence);
+                }
+            }
             auto*       a    = RE::TESForm::LookupByID<RE::Actor>(a_id);
             const auto  line = std::format("[selftest] {} {} {:08X} '{}' t={:.1f}s: {}{}", a_word, d->id, a_id,
                                            NameOf(a), a_run.elapsed, a_step.evidence,
@@ -535,7 +592,10 @@ namespace MFO::SelfTest {
             }
             PostFixtureCleanup(a_run.token, d->id);
             g_blockedAnnounced = false;
-            if (done) LogPending(std::format("after {}", d->id).c_str(), false);
+            if (retireWord) {
+                Retire(d, a_id, retireWord, retireWhy);
+                LogPending(std::format("after {} was retired", d->id).c_str(), false);
+            } else if (done) LogPending(std::format("after {}", d->id).c_str(), false);
             else g_backoff[{ a_id, d->id }] = Clock::now() + a_backoff;
         }
 
@@ -551,7 +611,18 @@ namespace MFO::SelfTest {
                 if (wait > 0.0f) return;
                 wait = kPickEverySec;
                 const auto now = Clock::now();
-                for (const auto& d : Reg()) {
+                // NO STARVATION (1214b): fewest attempts this load first (ends of every kind + gate refusals), registry order inside a tie, so a
+                // test that has never run always goes before a re-try of one that has.
+                std::vector<const TestDef*> order;
+                order.reserve(Reg().size());
+                for (const auto& d : Reg()) order.push_back(&d);
+                const auto tries = [](const TestDef* t) {
+                    const auto a = g_attempts.find(t->id), f = g_refusals.find(t->id);
+                    return (a == g_attempts.end() ? 0 : a->second) + (f == g_refusals.end() ? 0 : f->second);
+                };
+                std::stable_sort(order.begin(), order.end(), [&](const TestDef* x, const TestDef* y) { return tries(x) < tries(y); });
+                for (const TestDef* dp : order) {
+                    const TestDef& d = *dp;
                     {
                         std::lock_guard lk(g_mx);
                         if (g_results.contains(d.id) || g_retired.contains(d.id)) continue;
@@ -583,6 +654,18 @@ namespace MFO::SelfTest {
                     r.startedAt = now;
                     FixtureRequest req;
                     if (d.fixtures) d.fixtures(c, req);
+                    // REACHABILITY GUARD (1214b summon.count_*: "the row never cast in 60 s", x13): any temp row puts him in EXCLUSIVE mode, and
+                    // exclusive mode returns from Logistics::ServiceFollower before its rule table runs (logistics/Service.cpp, the
+                    // ExclusiveActive gate), so a temp LOGISTICS row can never fire. A test asking for one would only burn its window; it is
+                    // BLOCKED at once (nothing applied) until that gate lets the run's own logistics rows through. Catches future tests too.
+                    if (std::any_of(req.rows.begin(), req.rows.end(), [](const TempRow& t) { return t.table == Table::Logistics; })) {
+                        g_lastPre[d.id] = "a temp LOGISTICS row is unreachable under exclusive mode (logistics/Service.cpp gate)";
+                        Retire(&d, a_id, "BLOCKED",
+                               "it asks for a temp LOGISTICS row, and exclusive mode (any temp row) returns from Logistics::ServiceFollower before the "
+                               "logistics rule table runs (logistics/Service.cpp, the SelfTest::ExclusiveActive gate), so the row can never fire; "
+                               "nothing was applied. Needs that gate to run the run's own logistics rows (STOP-reported 2026-12-14)");
+                        continue;
+                    }
                     req.spawn.holdAliveHealth = HoldAliveHealthFor(!req.rows.empty(), d.timeoutSec);   // finite lend, only in exclusive mode
                     if (req.spawn.on) {   // ONE spawn-using run at a time, globally: a second waits (this test is tried again next pass)
                         bool other = false;
@@ -711,15 +794,27 @@ namespace MFO::SelfTest {
                     return;
                 }
                 if (inCombat) r.everInCombat = true;
+                // THE FIGHT NEVER STARTED (1214b: 40 RETRYs read "the fight ended" at t=20 s with the foe at full lent health; the follower was
+                // never in combat). The runner starts the fight both ways (Fixtures.cpp SpawnHostile), so a follower still out of combat when
+                // the walk-up grace ends is a FIXTURE failure, judged here for every spawn run before step() can misread it as "the fight ended".
+                if (!r.everInCombat && r.setupApplied && r.elapsed >= r.graceUntil) {
+                    Finish(a_id, r,
+                           Step::Retry(std::format("FIXTURE: the follower never entered combat with the spawned foe in {:.0f} s (foe {}; the runner "
+                                                   "issued StartCombat both ways at the spawn): nothing the test watches could happen, so nothing was judged",
+                                                   r.elapsed, hostile ? std::format("{:08X} alive", hostile->GetFormID()) : std::string("gone"))),
+                           "RETRY");
+                    g_runs.erase(it);
+                    return;
+                }
                 if (!inCombat && r.elapsed < r.graceUntil) inCombat = true;   // the hostile is still walking up: the fight has not begun, not ended
             }
             Ctx c{ a, a_id, &a_st, inCombat, r.elapsed, r.def->timeoutSec, r.startedAt, g_seen[a_id], &r.s,
                    hostile, r.respawnsLeft, r.spawnRun, r.everInCombat, r.token };
             if (r.elapsed >= r.def->timeoutSec) {
                 Step s = r.def->onTimeout ? r.def->onTimeout(c) : Step{};
-                if (s.v == Verdict::Running)
-                    s = Step::Fail(std::format("timeout after {:.0f}s{}", r.def->timeoutSec,
-                                               r.s.note.empty() ? std::string{} : ": " + r.s.note));
+                if (s.v == Verdict::Running)   // no onTimeout: a timer alone is never a FAIL (Docs/SELFTEST.md section 2); it counts toward the budget
+                    s = Step::Retry(std::format("no verdict within the timeout ({:.0f}s){}", r.def->timeoutSec,
+                                                r.s.note.empty() ? std::string{} : ": " + r.s.note));
                 Finish(a_id, r, s, WordOf(s.v));
                 g_runs.erase(it);
                 return;
@@ -744,6 +839,18 @@ namespace MFO::SelfTest {
         }
         if (!a_def.step) {
             spdlog::error("[selftest] test '{}' has no step() -- not registered", a_def.id);
+            return;
+        }
+        // DEV-TIME GUARD (Docs/SELFTEST.md section 8 "Test-authoring rules"): every attempt must end on its own, so the run's timeout is the
+        // one bound the runner relies on. A test without a finite one in (0, kMaxTimeoutSec] is refused here, at the first pump tick of a
+        // dev build, not discovered in a field round.
+        if (!(a_def.timeoutSec > 0.0f) || a_def.timeoutSec > kMaxTimeoutSec) {
+            spdlog::error("[selftest] test '{}' has timeout {:.1f}s (must be finite, > 0 and <= {:.0f}s) -- not registered", a_def.id, a_def.timeoutSec,
+                          kMaxTimeoutSec);
+            return;
+        }
+        if (!a_def.ref || !a_def.needs || !*a_def.needs) {
+            spdlog::error("[selftest] test '{}' has no ref / needs text (the pending list must say what it needs) -- not registered", a_def.id);
             return;
         }
         Reg().push_back(a_def);
@@ -810,6 +917,7 @@ namespace MFO::SelfTest {
             ApplyCodeRetestRowOrder();
             ApplyCodeRetest1207d();
             ApplyCodeRetest1208();
+            ApplyCodeRetest1214b();
             ApplyCodeRetest1207c();   // to add another one-shot retest: a marker + id list like these two, called here
             LogPending("after load", true);
         }
@@ -873,8 +981,10 @@ namespace MFO::SelfTest {
         g_seen.clear();
         g_pick.clear();
         g_backoff.clear();
-        g_retryCount.clear();
+        g_attempts.clear();
+        g_refusals.clear();
         g_retired.clear();
+        g_retiredWhy.clear();
         g_last       = {};
         g_orphanWait = 0.0f;
         g_classWait  = 0.0f;

@@ -192,7 +192,7 @@ namespace MFO::SelfTest {
                 std::string held;
                 for (int stp = 1; stp <= kMaxStep; ++stp) {
                     auto* ab = Forms::g_rapportAbility[i][stp - 1];
-                    if (!ab) return Step::Fail(std::format("MFO.esp lacks the {} +{} ability (Forms::g_rapportAbility[{}][{}] is null: old ESP?)", row.name, stp, i, stp - 1));
+                    if (!ab) return Step::Blocked(std::format("MFO.esp lacks the {} +{} ability (Forms::g_rapportAbility[{}][{}] is null: an MFO.esp older than this DLL is deployed; 1214b: the Deck ESP of 12-06 lacks 0x91C-0x91F)", row.name, stp, i, stp - 1));   // a deploy input, not a result
                     const bool has = c.follower->HasSpell(ab);
                     if (has) held += std::format("+{} ", stp);
                     if (has != (stp == want)) match = false;

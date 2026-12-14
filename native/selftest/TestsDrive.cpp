@@ -38,6 +38,7 @@ namespace MFO::SelfTest {
         constexpr RE::FormID kCourage     = 0x0004DEE8;   // SPEL Courage (aimed influence)
         constexpr RE::FormID kHuntingBow  = 0x00013985;   // WEAP HuntingBow
         constexpr RE::FormID kIronArrow   = 0x0001397D;   // AMMO IronArrow
+        constexpr RE::FormID kCasterFoe   = 0x000C3C9F;   // NPC_ EncBandit01MagicArgonianM, a spell-casting foe (TestsCarrier.cpp kCasterFoe, esp_inspect 2026-11-30)
 
         double NowMs() {
             return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -130,6 +131,13 @@ namespace MFO::SelfTest {
             r.spawn.on = true;
             r.spawn.hurtPct = 45.0f;
         }
+        // costparity.concentration: the rate needs a channel of >= 3 s, and 1214b saw a 2.1 s one (healed back over the 95% line that fast).
+        // A deeper wound and a row that holds until 99% keep the channel open long enough to read a drain.
+        void CostConcFix(Ctx& c, FixtureRequest& r) {
+            CostFix(c, r);
+            r.rows.front().condParam = 0.99f;
+            r.spawn.hurtPct = 70.0f;
+        }
         std::string RoadsSeen(unsigned a_mask) {
             std::string o;
             if (a_mask & 1) o += "direct ";
@@ -196,7 +204,7 @@ namespace MFO::SelfTest {
             return Step::Retry(std::format("magicka fell {:.1f}, matching neither P {:.1f} nor E {:.1f} (other magicka use, absorb, or a cast the events did not see); {}",
                                            drop, sumP, sumE, s.note));
         }
-        Step CostTimeout(Ctx& c) { return Step::RetryCant("no billing event in the window (the heal rule never cast); " + c.s->note); }
+        Step CostTimeout(Ctx& c) { return Step::RetryCant("no measurable cast in the window (no bill, or for a concentration heal no observed channel); " + c.s->note); }
 
         std::vector<std::pair<double, double>> g_cs;   // concentration samples (ms, pool); WORKER-only, one run at a time per test
         // b[0] init, b[1] first event seen, n[1] max seq, n[2] index of the sample before the first event, n[4] last channel-open ms,
@@ -228,6 +236,12 @@ namespace MFO::SelfTest {
             if (chan) { s.n[4] = NowMs(); s.n[5] = pool; }
             s.note = std::format("{} bill(s) via [{}], channel {}, pool {:.1f}", cnt, RoadsSeen(roads), chan ? "open" : "closed", pool);
             if (!s.b[1]) return c.inCombat ? Step::Continue() : Step::Retry("the fight ended before the concentration heal was cast; " + s.note);
+            // 1214b: a bill with NO channel ever observed (a direct-road bill, t=1.3 s) left n[4] = 0, and the rate below read a "-52540.5 s"
+            // channel. No observed channel = nothing to read a rate from yet: wait for one (the timeout says so if none comes).
+            if (s.n[4] <= 0.0) {
+                s.note += "; billed, but no open channel observed yet (a road with no channel cannot show a per-second drain)";
+                return c.inCombat ? Step::Continue() : Step::Retry("the fight ended before a concentration channel was observed; " + s.note);
+            }
             if (chan || NowMs() - s.n[4] < 1500.0) return Step::Continue();   // still channelling (or just ended)
             if (!applies)
                 return Step::Info("parity does NOT apply to this follower and spell (the engine cost stands); " + s.note);
@@ -320,6 +334,9 @@ namespace MFO::SelfTest {
             r.rows.push_back(Row(Vocab::kCondAlways, Vocab::kActCastSelf, w));
             AddFightRows(r);
             r.spawn.on = true;
+            // 1214b: the Lesser Ward claim was filed and never fired in 120 s against the Mudcrab. A ward is cast by the engine only against an
+            // incoming SPELL, so the foe must cast one: the same spell-casting foe the carrier ward tests use (TestsCarrier.cpp kCasterFoe).
+            r.spawn.baseLocal = kCasterFoe;
         }
         bool EffectUp(RE::Actor* a, RE::SpellItem* sp) {
             const auto fx = a ? EffectMirror::Get(a) : nullptr;   // INVARIANTS #84: the main-built mirror (not yet = not up: a step polls again)
@@ -530,39 +547,38 @@ namespace MFO::SelfTest {
             AddFightRows(r);
             r.spawn.on = true;
         }
-        // The ally the row (subject 2 NearestAlly) really targets: the nearest other party follower to the caster. 1207d read the FIRST other
-        // follower (Jesper) while every cast landed on the nearer one (Adelinda).
-        RE::Actor* NearestAllyOf(Ctx& c) {
-            const auto snap = Followers::ActiveSnapshot();
-            RE::Actor* best = nullptr;
-            float bestD = 0.0f;
-            for (const RE::FormID f : *snap) {
-                if (f == c.id || f == 0x14) continue;
-                auto* a = RE::TESForm::LookupByID<RE::Actor>(f);
-                if (!a || a->IsDead() || a->IsDisabled() || !c.follower) continue;
-                const float d = a->GetPosition().GetSquaredDistance(c.follower->GetPosition());
-                if (!best || d < bestD) { best = a; bestD = d; }
-            }
-            return best;
-        }
-        // reads the Courage effect on the nearest ally. a_fresh = the effect STARTED after the phase was applied (its age is under the time
-        // since the apply, a_sinceApply), so a reading can never be an effect from the previous phase's cast.
-        bool ReadCourage(Ctx& c, float a_sinceApply, double& a_mag, bool& a_fresh) {
-            auto* ally = NearestAllyOf(c);
+        // reads the Courage effect the row's cast put on an ally. a_fresh = the effect STARTED after the phase was applied (its age is under the
+        // time since the apply, a_sinceApply), so a reading can never be an effect from the previous phase's cast.
+        // 1207d read the FIRST other follower, 1207d's fix the NEAREST one at the read; 1214b: the row's NearestAlly pick is the product's, made
+        // where he stands when it fires, and it was not the ally nearest at the read either (every cast landed on 750012C6 while the read looked
+        // at 00015D09, so no fresh reading ever came and the run hit its timeout). The read now takes the YOUNGEST Courage instance on ANY other
+        // party ally, so wherever the cast landed it is read; a_who names that ally.
+        bool ReadCourage(Ctx& c, float a_sinceApply, double& a_mag, bool& a_fresh, RE::FormID* a_who = nullptr) {
             auto* sp = RE::TESForm::LookupByID<RE::SpellItem>(VanillaForm(kCourage));
-            const auto fx = ally ? EffectMirror::Get(ally) : nullptr;   // INVARIANTS #84: the main-built mirror
-            if (!fx || !fx->hasList || !sp || sp->effects.empty() || !sp->effects[0]) return false;
+            if (!sp || sp->effects.empty() || !sp->effects[0]) return false;
             auto* want = sp->effects[0]->baseEffect;
             // The YOUNGEST matching instance (smallest elapsed): a stale or duplicate one (an earlier cast, a carrier copy sharing the MGEF)
             // must not stall the read.
             const EffectMirror::Fx* youngest = nullptr;
-            for (const auto& f : fx->fx) {
-                if (!f.base || f.base != want) continue;
-                if (!youngest || f.elapsed < youngest->elapsed) youngest = &f;
+            RE::FormID              who      = 0;
+            std::vector<EffectMirror::Ptr> keep;   // the mirrors the pointer may point into stay alive until the read
+            const auto snap = Followers::ActiveSnapshot();
+            for (const RE::FormID f : *snap) {
+                if (f == c.id || f == 0x14) continue;
+                auto* ally = RE::TESForm::LookupByID<RE::Actor>(f);
+                if (!ally || ally->IsDead() || ally->IsDisabled()) continue;
+                const auto fx = EffectMirror::Get(ally);   // INVARIANTS #84: the main-built mirror
+                if (!fx || !fx->hasList) continue;
+                keep.push_back(fx);
+                for (const auto& e : fx->fx) {
+                    if (!e.base || e.base != want) continue;
+                    if (!youngest || e.elapsed < youngest->elapsed) { youngest = &e; who = f; }
+                }
             }
             if (!youngest) return false;
             a_mag = youngest->magnitude;
             a_fresh = youngest->elapsed < a_sinceApply;
+            if (a_who) *a_who = who;
             return true;
         }
         // n[0..2] magnitudes (none, Warlock, Nightblade), n[4] phase, b[0] phase applied, n[5] elapsed when applied.
@@ -588,12 +604,20 @@ namespace MFO::SelfTest {
             if (c.elapsed - s.n[5] < 3.0f) return Step::Continue();   // let the carriers settle before the cast that is read
             double mag = 0;
             bool fresh = false;
-            if (ReadCourage(c, static_cast<float>(c.elapsed - s.n[5]), mag, fresh) && fresh) {
+            RE::FormID who = 0;
+            if (ReadCourage(c, static_cast<float>(c.elapsed - s.n[5]), mag, fresh, &who) && fresh) {
                 s.n[ph] = mag;
                 s.n[4] += 1;
                 s.b[0] = false;
+                s.note += std::format("phase {} read {:.2f} on {:08X} at t={:.0f}s; ", ph, mag, who, c.elapsed);
             }
             return Step::Continue();
+        }
+        // 1214b: no onTimeout made this a timer-only FAIL ("timeout after 420s"). A cast the engine's own caster did not fire in the window
+        // judges nothing about the bonus: RETRY with the phases read so far.
+        Step AllyTimeout(Ctx& c) {
+            return Step::Retry(std::format("only {} of 3 phases read a fresh Courage cast in the window (the animated ally-buff claim fires when the engine's "
+                                           "own caster does); {}", static_cast<int>(c.s->n[4]), c.s->note.empty() ? "nothing read" : c.s->note));
         }
 
         // ── aim.h5_miss_budget ─────────────────────────────────────────────────────────────────────────
@@ -631,7 +655,9 @@ namespace MFO::SelfTest {
                                  a.state, a.budget, a.shots, a.corrected, a.hits, a.hitsOther, a.misses, a.pending, a.windowMisses, a.windowFill, a.uncorrectable,
                                  a.wouldCorrect, a.rankStood);
             if (a.state >= 1 && a.state <= 2) s.n[1] = 1;
-            if (a.state == 3) return Step::Fail("Harbinger refused the ch.29 AimSolve seat (state 3; MFO cannot see the reason): read APMF.log for the '[ch.29] ... NOT installed' line, which names why the seat was not installed (not an MFO INI or runtime fault by itself; ClickUp 1dfcuabg82n): " + s.note);
+            // 1214b: Tuxborn's APMF.log said "[ch.29] projectile-aim seat NOT installed -- Fire's launch call no longer calls Projectile::Launch
+            // (another patcher got there first)": an input of THIS load order, not an MFO result. BLOCKED (retired for the load, not persisted).
+            if (a.state == 3) return Step::Blocked("Harbinger refused the ch.29 AimSolve seat (state 3; MFO cannot see the reason): read APMF.log for the '[ch.29] ... NOT installed' line, which names why the seat was not installed (another plugin patching the launch call, VR, an APMF.ini switch; ClickUp 1dfcuabg82n): " + s.note);
             if (s.n[1] == 0 && c.elapsed - s.n[0] > 45.0f)
                 return Step::Fail("no ch.29 claim engaged 45 s after the Archer equip (the sweep files one per ranged class follower): " + s.note);
             if (a.windowFill >= 10) {
@@ -686,7 +712,7 @@ namespace MFO::SelfTest {
                    120.0f, CostFFPre, CostFix, CostFFStep, CostTimeout });
         Register({ "costparity.concentration", "1dfcuabcr0c",
                    "(self-setup) cost parity on a concentration heal (Fast Healing): drain is P per second",
-                   150.0f, CostConcPre, CostFix, CostConcStep, CostTimeout });
+                   150.0f, CostConcPre, CostConcFix, CostConcStep, CostTimeout });
         Register({ "b1a.weapon_stays_right", "MFO-B1a (92b6e84)",
                    "(self-setup) a one-hander in the right hand: heal-left + offense rule leaves the weapon, no right claim",
                    120.0f, B1aPre, B1aFix, B1aStep, B1aTimeout });
@@ -702,7 +728,7 @@ namespace MFO::SelfTest {
                    360.0f, AimPre, AimFix, AimStep, AimTimeout });
         Register({ "class.ally_buff_strength", "marth Q58 (C6)",
                    "(self-setup) the class add-on live + a SECOND ally in the party; Courage is cast on the ally with no class / Warlock / Nightblade",
-                   420.0f, AllyPre, AllyFix, AllyStep, nullptr });
+                   420.0f, AllyPre, AllyFix, AllyStep, AllyTimeout });
         Register({ "census.shape_ran", "bbf90fd", "(self-setup) nothing: reads the shape-census counters from load", 20.0f, AlwaysPre,
                    nullptr, ShapeCensusStep, nullptr });
         Register({ "census.hidden_perk_ran", "92604e0", "(self-setup) nothing: reads the inherit-census counters (the player must be in the world)", 90.0f,

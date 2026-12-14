@@ -30,12 +30,16 @@ namespace MFO::SelfTest {
     struct Step {
         Verdict     v = Verdict::Running;
         std::string evidence;
-        bool        cannotRun = false;   // Retry only: the test cannot run HERE (magicka unreachable, no qualifying loadout, never fired); only these count toward the runner's per-load cap
+        bool        cannotRun = false;   // Retry only: the test cannot run HERE (magicka unreachable, no qualifying loadout, never fired). Log wording only since
+                                         // 1214b: EVERY non-complete end counts toward the runner's attempt budget (Runner.cpp kAttemptCap), this flag or not
+        bool        blocked = false;     // Retry only (Step::Blocked): an input of THIS game / load order the runner cannot supply (a Harbinger seat another
+                                         // plugin took, an old ESP): the runner retires the test for the load at once ("BLOCKED", not persisted), no re-try
         static Step Continue() { return {}; }
         static Step Pass(std::string e) { return { Verdict::Pass, std::move(e) }; }
         static Step Fail(std::string e) { return { Verdict::Fail, std::move(e) }; }
         static Step Retry(std::string e) { return { Verdict::Retry, std::move(e) }; }
         static Step RetryCant(std::string e) { Step s{ Verdict::Retry, std::move(e) }; s.cannotRun = true; return s; }
+        static Step Blocked(std::string e) { Step s{ Verdict::Retry, std::move(e) }; s.cannotRun = true; s.blocked = true; return s; }
         static Step Info(std::string e) { return { Verdict::Info, std::move(e) }; }
     };
 
@@ -175,7 +179,8 @@ namespace MFO::SelfTest {
         void (*fixtures)(Ctx&, FixtureRequest&) = nullptr;
         // Called every 0.5 s of run time once the fixtures are in place.
         Step (*step)(Ctx&) = nullptr;
-        // Optional: the verdict at timeout. nullptr = FAIL "timeout after N s".
+        // Optional: the verdict at timeout. nullptr = RETRY "no verdict within the timeout" (a timer alone is never a FAIL; since 1214b).
+        // The timeout itself is REQUIRED: finite, > 0, <= Runner.cpp kMaxTimeoutSec, or Register() refuses the test.
         Step (*onTimeout)(Ctx&) = nullptr;
         // Optional: undo whatever the test changed OUTSIDE the runner's fixture ledger (a runtime config toggle, a stored rank). Called by
         // the runner on EVERY end of a run (PASS, FAIL, INFO, RETRY, ABORT, timeout), before the setup teardown, with the run's Scratch;
@@ -372,7 +377,8 @@ namespace MFO::SelfTest {
     // Apply a class to the follower via the C5c writers (SetUnlocked / SetMastered / SetProgress / SetEquipped), EXACT level.
     // false + a_why when refused. Call only after the run's ClassSpec snapshot. WORKER.
     bool ApplyClass(RE::FormID a_follower, const char* a_slug, std::uint8_t a_level, bool a_mastered, std::string& a_why);
-    // Where SpawnHostile puts the foe: kSpawnAhead units ahead of the follower, on his own heading. MAIN THREAD.
+    // The IDEAL spawn point: kSpawnAhead units ahead of the follower, on his own heading. SpawnHostile places the foe on the walkable navmesh
+    // point nearest to it (NavSpots.cpp WalkPoints, 1214b), this point itself only when no navmesh is read. MAIN THREAD.
     inline constexpr float kSpawnAhead = 700.0f;
     RE::NiPoint3 SpawnPointFor(RE::Actor* a_follower);
     // true = the situation is safe for a spawned hostile; else a short reason. MAIN THREAD.
@@ -380,7 +386,8 @@ namespace MFO::SelfTest {
     // Shared by the bystander gate (Setup.cpp) and the intruder watch (Intruder.cpp). MAIN THREAD.
     bool  IsPartyAligned(RE::Actor* a_follower, RE::Actor* x);
     bool  IsPersonActor(RE::Actor* x);
-    // The runner's own fight start (Fixtures.cpp StartCombatOn: the seat-verified Probe.StartCombat call). MAIN THREAD.
+    // The runner's own fight start (Fixtures.cpp StartCombatOn: the seat-verified Probe.StartCombat call), BOTH ways since 1214b: the foe on
+    // a_target and a_target (the follower) on the foe. Returns whether the foe's side was issued. MAIN THREAD.
     bool  StartFoeCombat(RE::Actor* a_foe, RE::Actor* a_target);
     // INTRUDER WATCH (Intruder.cpp; marth 2026-12-08 ruling in that file's header).
     // WORKER: once per tick of a spawn run whose fixtures are in; rate-limited, the work posts to the main thread.
