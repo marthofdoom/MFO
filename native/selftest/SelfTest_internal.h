@@ -228,6 +228,52 @@ namespace MFO::SelfTest {
     void                         ClearCarrierState();  // TestsCarrier.cpp: its session caches and every dev carrier wish (called by ClearTestState)
     const std::vector<ManualItem>& CarrierManualItems();   // TestsCarrier.cpp: carrier.save (appended to ManualItems())
 
+    // ── M-1 S2: the strict dev rows (TestsStrict.cpp, StrictKit.cpp, NavSpots.cpp; plan 2026-12 m1-move-order-adoption-plan.md section 4) ──
+    void                         RegisterStrict();     // TestsStrict.cpp: strict.stand_bow / stand_melee / keep / release / free (called from RegisterAll, after RegisterCarrier)
+    void                         StrictTick(float a_dt);   // TestsStrict.cpp, WORKER, every unpaused pump tick (Runner.cpp Tick): the per-tick sampler of a running strict leg
+    void                         ClearStrictState();   // TestsStrict.cpp + StrictKit.cpp: every strict run and plan ticket (ClearTestState)
+    // NavSpots.cpp, MAIN THREAD: navmesh points he can walk to (around obstacles), nearest walk first. a_why = the counts / why none.
+    struct NavPoint { RE::NiPoint3 p{}; float walk = 0.0f; };
+    std::vector<NavPoint>        WalkPoints(RE::Actor* a_from, RE::Actor* a_foe, float a_maxWalk, std::string& a_why);
+
+    // StrictKit.cpp: what every strict row shares (S3's rows use the same kit: no second copy of the point planner, the roles or the shot counter).
+    // Nothing here is persisted: the lent items ride the fixture ledger, the plan answers are session maps cleared by ClearStrictState.
+    namespace StrictKit {
+        enum class Who : std::uint8_t { Bow, Melee, AsHeld };   // Bow: a bow + arrows are lent and equipped; Melee: a one-hander; AsHeld: what he holds
+        // Skyrim.esm LOCAL ids, verified against the master with tools/esp_inspect.py (M-1 S2): NPC_ EncSkeleton01Melee1H / EncSkeleton01Missile,
+        // WEAP IronSword / HuntingBow, AMMO IronArrow. Resolved with VanillaForm (load-order agnostic).
+        inline constexpr RE::FormID kMelee = 0x0002D1DE, kArcher = 0x0002D1FC, kIronSword = 0x00012EB7, kHuntingBow = 0x00013985, kIronArrow = 0x0001397D;
+        // The point planner's window (TO RETUNE: here). The point is 130..320 from him, within playerReach of the player, foeGap off the foe.
+        struct PlanTuning { float startMin = 130.0f, startMax = 320.0f, foeGap = 130.0f, playerReach = 1200.0f; };
+        inline constexpr PlanTuning kPlan{};
+
+        // 1 = bow / crossbow in the right hand, 0 = melee weapon or fists, -1 = something else (staff, spell)
+        int         HeldKind(RE::Actor* a_actor);
+        std::string Hands(RE::Actor* a_actor);
+        float       Quantile(std::vector<float> a_v, float a_q);
+        void        Toast(std::string a_text);      // on-screen notice (posted)
+        void        PostHeal(RE::FormID a_follower);// damage on his Health given back (posted): the test must not cost him his life
+        // What the runner must lend for a_who: items (a bow + 200 arrows, or an iron sword) and the equip / attack temp rows. Returns whether the run is a bow run.
+        // The rows make the run EXCLUSIVE (his IAUS, own rows and logistics gated; the attack row keeps the fight going).
+        bool        LendWho(Who a_who, RE::Actor* a_follower, FixtureRequest& a_req);
+        // The attack state edges of one actor, one sample per pump tick. A bow SHOT = an edge into a release state (ATTACK_STATE_ENUM kBowReleasing 11,
+        // kBowReleased 12, kBowNextAttack 13, plus kFiring 16 / kFired 17 for a crossbow; checked against the fork's ActorState.h). swings = entries into
+        // kSwing / kBash (a chained one too); attacks = None -> attack edges (a chain of 8 swings counts 1).
+        bool        IsBowRelease(int a_attackState);
+        struct AttackSampler {
+            int  prev = 0, attacks = 0, swings = 0, shots = 0, chain = 0, chainMax = 0;
+            bool have = false;
+            struct Edge { bool attackStart = false, swingStart = false, attacking = false; };
+            Edge Sample(int a_attackState);
+        };
+        // The point planner: a main-thread plan (PostPlan), its answer by ticket (TakePlan). WORKER for both calls. A bow run asks for a point with a
+        // line to the foe (his own ray, no teammate in the fire line); a_not: a re-point must differ from the point he stands on.
+        struct Plan { bool ok = false; RE::NiPoint3 pt{}; float walk = 0.0f; std::string why; bool ownSpot = false; };
+        std::uint32_t        PostPlan(RE::FormID a_follower, RE::FormID a_foe, bool a_bow, const RE::NiPoint3* a_not = nullptr);
+        std::optional<Plan>  TakePlan(std::uint32_t a_ticket);
+        void                 ClearPlans();
+    }
+
     // ── shared read helpers (Runner.cpp) ─────────────────────────────────────────────────────────
     // Count of a_form in a_actor's own inventory (any thread the codebase already walks inventories
     // on: the worker, as Logistics::CountPotions does, or main). 0 for a null actor / form.
