@@ -25,9 +25,15 @@ namespace MFO::APMFBridge::MoveOrderRules {
     // released. Harbinger finds a claim at its first sweep, about 100 ms after filing; a lap is 133 ms x party size.
     // devClaimR: the dev rows' claim R (S2 DevHold). defaultClaimR: a LABELLED PLACEHOLDER for the leashed Free of a pass tactic
     // (marth 2026-12-13 Q1: the sim derives it before any production caller uses it).
+    // stuckWaitMs + stuckWaitLaps: a SetMoveOrder closure still not run after BOTH (wall time and that many Service laps while it
+    // is in flight) is said ONCE as an ERROR (a lost post: MainThread not live, or the closure threw). A detector only: nothing is
+    // retried or cleared (principle 7). A post runs at the player's next Update (one frame, 16-33 ms); a lap is 133 ms x party
+    // size, and neither a lap nor that Update runs under a pause, so the laps keep a menu from counting.
     struct OrderTuning {
         std::uint32_t visibleWaitMs   = 1000;
         std::uint32_t visibleWaitLaps = 4;
+        std::uint32_t stuckWaitMs     = 5000;
+        std::uint32_t stuckWaitLaps   = 8;
         float         devClaimR       = 64.0f;
         float         defaultClaimR   = 450.0f;   // PLACEHOLDER (sim-derived later)
     };

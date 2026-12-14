@@ -1986,9 +1986,11 @@ namespace MFO::APMFBridge {
     };
     // One read for every consumer. ours = a claim of this file stands AND Harbinger's ch.24 record names its handle. live = a slot
     // stands in this file. mode..passed = GetMoveOrderState (APMF_MoveOrderInfo; counters belong to `gen`, read them against
-    // ackGen, trap T5). approachState = GetCombatApproachState while ours, else 0. sentSeq / ackSeq / lastResult / ackGen = the
-    // SetMoveOrder road (lastResult -1 = nothing answered yet). ended = why the last claim ended (a string literal), kept until
-    // the next Send; nullptr = none.
+    // ackGen, trap T5). approachState = GetCombatApproachState while ours, else 0. sentSeq / ackSeq / lastResult = the
+    // SetMoveOrder road (lastResult -1 = nothing answered yet). ackGen = the gen of the last ACCEPTED order, latched by Service
+    // the first lap Harbinger publishes it (its next ch.24 sweep, never inside SetMoveOrder); while ackGenPending it is NOT known
+    // yet (0, or the previous accepted order's gen is gone): judge no counter against it then. ended = why the last claim ended
+    // (a string literal), kept until the next Send; nullptr = none.
     struct OrderView {
         bool          ours = false, live = false;
         std::uint32_t mode = 0, phase = 0, gen = 0, arrivedCount = 0, blockedCount = 0, lastBlockWhy = 0, displacedCount = 0,
@@ -1998,6 +2000,7 @@ namespace MFO::APMFBridge {
         std::uint32_t sentSeq = 0, ackSeq = 0;
         std::int32_t  lastResult = -1;
         std::uint32_t ackGen = 0;
+        bool          ackGenPending = false;
         OrderClient   client = OrderClient::Dev;
         const char*   ended = nullptr;
     };

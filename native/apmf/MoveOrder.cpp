@@ -9,7 +9,8 @@
 // TRAPS (plan "Traps"): T1 the filing IS an order (the implicit Stand at pos, leash fval): a Stand / GoTo / Kite files at ITS
 // point, a Free files at his own position, never at a placeholder. T2 Free's leash is the CLAIM's R, Free sends radii 0. T3 the
 // claim is not found for ~100 ms: nothing is sent before GetCombatApproachState names our handle, so a BadHandle after that is a
-// real fault, never retried. T4 a spec bit-identical to the one in force is never re-sent. T5 counters belong to `gen`. T6
+// real fault, never retried. T4 a spec bit-identical to the one in force is never re-sent. T5 counters belong to `gen`, and an accepted order's gen is
+// published at Harbinger's NEXT ch.24 sweep (ackGen pending until Service sees it). T6
 // Unreachable ends the whole claim. T8 Returning under Free is not travel (MoveOrderRefusesAttacks).
 // THREADS. Send / Service / Clear: the pump's AddTask worker (as every other ch.24 client). The SetMoveOrder closure: the MAIN
 // thread (MainThread::RunOrPost; the worker tick always posts), at most ONE per follower in flight, newest spec wins, so nothing
@@ -17,7 +18,8 @@
 // UnservedWhy: any thread (GetMoveOrderState and GetCombatApproachState are lock-free / own-lock reads in Harbinger). ClearAll:
 // ClearTransientState, under g_mx (lock order g_mx -> g_orderMx). g_orderMx is a LEAF: no Harbinger call, no log, no other
 // lock while it is held. Copy out, call, write back.
-// NOTHING IS SAVED. Harbinger drops every claim at its own kPreLoadGame; ClearAll empties the table on the same boundary.
+// NOTHING IS SAVED. Harbinger drops every claim at its own kPreLoadGame; ClearAll empties the table on the same boundary and
+// releases every handle (it also runs mid-session, Diagnostics PostCriticalRelease, where Harbinger drops nothing).
 // TO ADD A CLIENT: one row of kOrderClients + its OrderClient value (APMFBridge.h). TO ADD A MODE: MoveOrderRules.h.
 #include "APMFBridge.h"
 #include "APMFBridge_internal.h"
@@ -32,6 +34,7 @@
 #include <iterator>
 #include <mutex>
 #include <unordered_map>
+#include <vector>
 
 #include <spdlog/spdlog.h>
 
@@ -106,7 +109,15 @@ namespace MFO::APMFBridge {
             OrderSpec     refused{};            // the last spec Harbinger answered non-zero: never sent again (no retry)
             bool          hasRefused = false;
             std::uint32_t inFlightSeq = 0;      // 0 = no closure in flight
-            std::uint32_t sentSeq = 0, ackSeq = 0, ackGen = 0;
+            std::chrono::steady_clock::time_point sentAt{};   // when inFlightSeq was posted
+            std::uint32_t inFlightLaps = 0;     // Service laps while it is in flight (F6 detector)
+            bool          stuckSaid = false;    // the lost-post ERROR was said for this send
+            std::uint32_t sentSeq = 0, ackSeq = 0;
+            // T5 (review F1): Harbinger publishes an accepted order's gen at its NEXT ch.24 sweep, not inside SetMoveOrder. The
+            // closure reads the published gen BEFORE the call (preGen); Service latches ackGen the first lap the record names our
+            // handle with a different gen. genSeq = the accepted send the gen belongs to; genPending = not latched yet.
+            std::uint32_t ackGen = 0, genSeq = 0, preGen = 0;
+            bool          genPending = false;
             std::int32_t  lastResult = -1;      // -1 = nothing answered yet
             bool          ackPending = false;   // the closure wrote an answer Service has not acted on yet
             bool          visible = false;      // GetCombatApproachState has named our handle
@@ -176,15 +187,19 @@ namespace MFO::APMFBridge {
                 if (it == g_orders.end() || it->second.handle != a_handle || it->second.inFlightSeq != a_seq) return;
             }
             const auto* api = OrderApi();
-            const std::uint32_t r = api ? api->SetMoveOrder(a_handle, &a_wire) : static_cast<std::uint32_t>(APMF_API::kMoveOrder_NotInstalled);
-            std::uint32_t gen = 0;
-            if (r == APMF_API::kMoveOrder_Ok) {
+            // T5 / review F1: the gen published NOW is the order being replaced (or 0). SetMoveOrder stores the new order's gen on
+            // the ch.24 entry and Harbinger's ch.24 sweep publishes it later; that sweep runs on this same main thread, so none can
+            // fall between this read and the call. Every accepted call takes a new gen (a same-spec re-send too, and a re-point
+            // would, but this sender never re-points: a new R is a release and a re-file).
+            std::uint32_t preGen = 0;
+            if (api) {
                 APMF_API::APMF_MoveOrderInfo mi{};
                 mi.size = sizeof(mi);
                 api->GetMoveOrderState(a_id, &mi);
-                gen = mi.gen;
-                g_anyAccepted.store(true, std::memory_order_release);
+                preGen = mi.gen;
             }
+            const std::uint32_t r = api ? api->SetMoveOrder(a_handle, &a_wire) : static_cast<std::uint32_t>(APMF_API::kMoveOrder_NotInstalled);
+            if (r == APMF_API::kMoveOrder_Ok) g_anyAccepted.store(true, std::memory_order_release);
             {
                 std::scoped_lock lk(g_orderMx);
                 const auto it = g_orders.find(a_id);
@@ -195,8 +210,11 @@ namespace MFO::APMFBridge {
                     s.lastResult = static_cast<std::int32_t>(r);
                     if (r == APMF_API::kMoveOrder_Ok) {
                         s.sent = s.flying;
-                        s.ackGen = gen;
-                    } else {
+                        s.ackGen = 0;           // pending until Service sees Harbinger publish it
+                        s.genSeq = a_seq;
+                        s.preGen = preGen;
+                        s.genPending = true;
+                    } else {   // a refused send leaves the accepted order's gen (latched or pending) as it was
                         s.refused = s.flying;
                         s.hasRefused = true;
                     }
@@ -204,7 +222,8 @@ namespace MFO::APMFBridge {
                 }
             }
             if (r == APMF_API::kMoveOrder_Ok)
-                spdlog::info("[order] {:08X}: ACK #{} result 0 gen {}", a_id, a_seq, gen);
+                spdlog::info("[order] {:08X}: ACK #{} result 0 (replaces gen {}; its own gen is published at Harbinger's next ch.24 "
+                             "sweep and logged as GEN #{})", a_id, a_seq, preGen, a_seq);
             else if (r == APMF_API::kMoveOrder_WrongThread)
                 spdlog::error("[order] {:08X}: ACK #{} result 11 (WrongThread): SetMoveOrder ran off the game's main thread, so "
                               "MainThread's seat check is wrong. Mode {} at {:.0f},{:.0f},{:.0f} leash {:.0f} arrive {:.0f}",
@@ -365,6 +384,7 @@ namespace MFO::APMFBridge {
         }
         const char* endWhy = nullptr;
         bool        endIsError = false;
+        bool        endIsWarn  = false;
         // 1. The SetMoveOrder answer the closure wrote: the per-load "not served" rule (NotInstalled, or ModeNotServed before any
         // accepted order) ends the claim and stops all orders this load. Any other answer was said by the closure, nothing more.
         if (s.ackPending) {
@@ -401,8 +421,15 @@ namespace MFO::APMFBridge {
                 ++hiddenLaps;
                 const float ageMs = AgeS(s) * 1000.0f;
                 if (ageMs >= static_cast<float>(R::kOrderTuning.visibleWaitMs) && hiddenLaps >= R::kOrderTuning.visibleWaitLaps) {
-                    endWhy = "Harbinger's ch.24 record never named the claim";
-                    endIsError = true;
+                    // Review F5: a record naming a DIFFERENT live owner means another ch.24 claim won the channel at filing
+                    // (ours never became the owner): a lost arbitration, said as a WARN. No owner at all is the real fault.
+                    if (info.ownerHandle != 0) {
+                        endWhy = "another ch.24 claim won the channel at filing (ours never owned him)";
+                        endIsWarn = true;
+                    } else {
+                        endWhy = "Harbinger's ch.24 record never named the claim";
+                        endIsError = true;
+                    }
                 }
             }
         }
@@ -415,15 +442,35 @@ namespace MFO::APMFBridge {
             if (endIsError)
                 spdlog::error("[order] {:08X}: ENDED h={} {} after {:.1f} s ({}; ch.24 state {}, owner h={})", a_follower, s.handle, endWhy,
                               AgeS(s), Row(s.want.client).name, info.state, info.ownerHandle);
+            else if (endIsWarn)   // the winner as Harbinger's record names it (handle, flags, target / point, R)
+                spdlog::warn("[order] {:08X}: ENDED h={} {} after {:.1f} s ({}; the winner is h={} flags {:#x}{} target {:08X} R {:.0f}, "
+                             "ch.24 state {}; ours is released, nothing re-filed)", a_follower, s.handle, endWhy, AgeS(s),
+                             Row(s.want.client).name, info.ownerHandle, info.flags,
+                             (info.flags & APMF_API::kApproach_Strict) != 0 ? " (strict)" : "", info.target, info.radius, info.state);
             else
                 spdlog::info("[order] {:08X}: ENDED h={} {} after {:.1f} s ({})", a_follower, s.handle, endWhy, AgeS(s),
                              Row(s.want.client).name);
             return;
         }
-        // 3. Write back what this lap learnt, and take the send when one is due: visible, nothing in flight, the newest spec is
+        // 3. The accepted order's gen (T5, review F1): the first lap Harbinger's record names our handle with a gen other than
+        // the one read before the send. Out of the live window (not in combat, leashed) nothing is published and it stays pending.
+        std::uint32_t seenGen = 0;
+        bool          genSeen = false;
+        if (s.genPending) {
+            APMF_API::APMF_MoveOrderInfo mi{};
+            mi.size = sizeof(mi);
+            api->GetMoveOrderState(a_follower, &mi);
+            if (mi.ownerHandle == s.handle && mi.gen != s.preGen) {
+                seenGen = mi.gen;
+                genSeen = true;
+            }
+        }
+        // 4. Write back what this lap learnt, and take the send when one is due: visible, nothing in flight, the newest spec is
         // not the one in force (T4) and not one Harbinger already refused (no retry).
         bool send = false;
-        std::uint32_t seq = 0;
+        bool genLatched = false, stuck = false;
+        std::uint32_t seq = 0, stuckSeq = 0, stuckLaps = 0;
+        float stuckS = 0.0f;
         OrderSpec spec{};
         {
             std::scoped_lock lk(g_orderMx);
@@ -433,17 +480,45 @@ namespace MFO::APMFBridge {
             live.visible = nowVisible;
             live.hiddenLaps = hiddenLaps;
             if (s.ackPending && live.ackSeq == s.ackSeq) live.ackPending = false;   // acted on; a newer ack waits for the next lap
+            if (genSeen && live.genPending && live.genSeq == s.genSeq) {   // a newer accepted send re-arms its own pre-read
+                live.ackGen = seenGen;
+                live.genPending = false;
+                genLatched = true;
+            }
+            // F6: a detector only (no retry, no clearing): the closure in flight has not run after the tuned wait.
+            if (live.inFlightSeq != 0) {
+                ++live.inFlightLaps;
+                const float waitedS = std::chrono::duration<float>(std::chrono::steady_clock::now() - live.sentAt).count();
+                if (!live.stuckSaid && waitedS * 1000.0f >= static_cast<float>(R::kOrderTuning.stuckWaitMs) &&
+                    live.inFlightLaps >= R::kOrderTuning.stuckWaitLaps) {
+                    live.stuckSaid = true;
+                    stuck = true;
+                    stuckSeq = live.inFlightSeq;
+                    stuckLaps = live.inFlightLaps;
+                    stuckS = waitedS;
+                }
+            }
             if (live.visible && live.inFlightSeq == 0 && !live.ackPending && !Same(live.want, live.sent) &&
                 !(live.hasRefused && Same(live.want, live.refused))) {
                 seq = ++g_seq;
                 if (seq == 0) seq = ++g_seq;   // 0 means "none in flight"
                 live.inFlightSeq = seq;
+                live.sentAt = std::chrono::steady_clock::now();
+                live.inFlightLaps = 0;
+                live.stuckSaid = false;
                 live.sentSeq = seq;
                 live.flying = live.want;
                 spec = live.want;
                 send = true;
             }
         }
+        if (genLatched)
+            spdlog::info("[order] {:08X}: GEN #{} = {} (Harbinger published the accepted order; it replaced gen {})", a_follower, s.genSeq,
+                         seenGen, s.preGen);
+        if (stuck)
+            spdlog::error("[order] {:08X}: SENT #{} never ran on the main thread after {:.1f} s and {} laps (a lost post: MainThread not "
+                          "live, or the closure threw). No later order is sent for him while it stands; nothing is retried or cleared.",
+                          a_follower, stuckSeq, stuckS, stuckLaps);
         if (!send) return;
         spdlog::info("[order] {:08X}: SENT #{} {} at {:.0f},{:.0f},{:.0f} leash {:.0f} arrive {:.0f} ({})", a_follower, seq,
                      ModeName(spec.mode), spec.point.x, spec.point.y, spec.point.z, spec.leashR, spec.arriveR, Row(spec.client).name);
@@ -466,6 +541,7 @@ namespace MFO::APMFBridge {
                 v.ackSeq     = s.ackSeq;
                 v.lastResult = s.lastResult;
                 v.ackGen     = s.ackGen;
+                v.ackGenPending = s.genPending;
                 h            = s.handle;
             }
             if (const auto eit = g_ended.find(a_follower); eit != g_ended.end()) {
@@ -534,12 +610,23 @@ namespace MFO::APMFBridge {
         return mi.ownerHandle == h && R::RefusesAttacks(mi.mode, phase);
     }
 
+    // Review F2: ClearTransientState also runs MID-SESSION (Diagnostics PostCriticalRelease), where Harbinger drops nothing, so
+    // every handle is RELEASED, as ClearHealApproaches / ClearOffenseApproaches do. At kPreLoadGame / revert Harbinger drops every
+    // claim of the outgoing world itself, and a stale Release is a no-op. Copied under the leaf lock, released after it.
     void MoveOrderClearAll() {
-        std::scoped_lock lk(g_orderMx);
-        g_orders.clear();   // revert / load: Harbinger drops every claim of the outgoing world itself; g_seq is never reset
-        g_ended.clear();
-        g_served.store(0, std::memory_order_release);   // "served?" is asked again after a load
-        g_loadUnserved.store(nullptr, std::memory_order_release);
-        g_anyAccepted.store(false, std::memory_order_release);
+        std::vector<APMF_API::Handle> handles;
+        {
+            std::scoped_lock lk(g_orderMx);
+            handles.reserve(g_orders.size());
+            for (const auto& [id, s] : g_orders)
+                if (s.handle != APMF_API::kInvalidHandle) handles.push_back(s.handle);
+            g_orders.clear();   // g_seq is never reset (a stale closure never matches)
+            g_ended.clear();
+            g_served.store(0, std::memory_order_release);   // "served?" is asked again after a load
+            g_loadUnserved.store(nullptr, std::memory_order_release);
+            g_anyAccepted.store(false, std::memory_order_release);
+        }
+        if (const auto* api = OrderApi())
+            for (const auto h : handles) api->Release(h);
     }
 }
