@@ -43,6 +43,9 @@
 #include "EngageOnSight.h" // marth: a winning Wait rule here also stops engage-on-sight (NoteWaitRule)
 #include <functional>     // #62 self-reposting on-load sweep closure
 #include <memory>         // std::shared_ptr for that closure
+#ifdef MFO_DEV_SELFTEST
+#include "selftest/SelfTest.h"   // dev builds only: ExclusiveActive / NoteGated
+#endif
 #include "TradeBridge.h"  // #21 econ bridge: MFO_Trade Papyrus round-trip (Phase 0 self-test)
 #include <mutex>          // #69: g_stockMx -- g_stockGear is a real cross-thread map (worker + co-save)
 
@@ -199,6 +202,16 @@ namespace MFO::Logistics {
         // state on the OFF edge, so this is pure defence-in-depth: a disabled
         // follower gets no logistics / economy / loot even if reached another way.
         if (!a_state.mfoEnabled) return;
+#ifdef MFO_DEV_SELFTEST
+        // EXCLUSIVE SELF-TEST (selftest/SelfTest.h ExclusiveActive): while a run with temp rows is active on him, no loot / errand /
+        // storage / potion / equip-authority / economy action runs ("When tests are running only test actions run"). A loot trip armed
+        // before the run began is ended the way his own combat ends it, so nothing keeps walking him away from the test.
+        if (SelfTest::ExclusiveActive(a_follower->GetFormID())) {
+            SelfTest::NoteGated(a_follower->GetFormID(), "logistics service (loot, errands, storage, potions, equip, economy)");
+            ReleaseTravelOnCombat(a_follower);
+            return;
+        }
+#endif
         g_svc = &a_state;   // loot code reads the gambit table through this (worker-sequential)
         ++g_svcSeq;         // IAUS loot: a new tick, so its per-tick inventory read is stale
 

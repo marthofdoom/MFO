@@ -5,6 +5,9 @@
 #include "Forms.h"
 #include "Followers.h"
 #include "EngineOps.h"
+#ifdef MFO_DEV_SELFTEST
+#include "selftest/SelfTest.h"
+#endif
 #include <unordered_set>
 
 namespace MFO::RapportBias {
@@ -146,7 +149,10 @@ namespace MFO::RapportBias {
             const auto rec = g_followers.find(id);
             // MFO off for him wants nothing (Followers::ReleaseHeldState also took it back; this covers a load that left it on him).
             const bool enabled = biasOn && rec != g_followers.end() && rec->second.mfoEnabled;
-            const std::uint8_t rank = rec != g_followers.end() ? std::clamp<std::uint8_t>(rec->second.rank, 1, kMaxRank) : 1;
+            std::uint8_t rank = rec != g_followers.end() ? std::clamp<std::uint8_t>(rec->second.rank, 1, kMaxRank) : 1;
+#ifdef MFO_DEV_SELFTEST
+            if (const auto ov = SelfTest::RapportRankOverride(id)) rank = std::clamp<std::uint8_t>(*ov, 1, kMaxRank);   // DEV self-test only: a rank that is never stored
+#endif
 
             auto [it, first] = g_entries.try_emplace(id);
             auto& e = it->second;

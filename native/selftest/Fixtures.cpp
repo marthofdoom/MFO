@@ -23,11 +23,30 @@
 #include "MainThread.h"
 #include "Runtime.h"
 
+#include <algorithm>
+#include <chrono>
+#include <functional>
+#include <memory>
 #include <cmath>
+#include <unordered_map>
 
 namespace MFO::SelfTest {
 
+    RE::NiPoint3 SpawnPointFor(RE::Actor* a_follower) {
+        auto pos = a_follower->GetPosition();
+        const float base = a_follower->GetAngleZ();
+        pos.x += std::sin(base) * kSpawnAhead;
+        pos.y += std::cos(base) * kSpawnAhead;
+        return pos;
+    }
+
     namespace {
+        // Spawned-hostile teardown state, per spawned ref (main thread only: PostFixtureCleanup's closure). See PostFixtureCleanup.
+        struct FoeTeardown { int pass = 0; int disabledSeenPass = 0; };
+        constexpr float kConcLendSeconds = 8.0f;   // magickaLendCover for a CONCENTRATION spell: seconds of channel the lend covers (its cost is per second)
+        constexpr int kTeardownDeleteLag = 30;   // passes (~frames) between IsDisabled() first seen and SetDelete: the queued disable task sets the flag mid-way (12-06 crash diag), so leave it time to finish
+        std::unordered_map<RE::FormID, FoeTeardown> g_foeTeardown;
+        constexpr int kTeardownMaxPasses = 120;   // ~2 s of frames at 60 fps; then ERROR and leave the foe disabled-pending, undeleted
 
         // The same relocation row Probe.cpp uses (Probe.StartCombat, ids 38561 / 37608); the project's seat self-check refuses a
         // build that does not match. a_foe starts a fight with a_target. MAIN THREAD.
@@ -40,10 +59,29 @@ namespace MFO::SelfTest {
             return func(a_foe, a_target, nullptr);
         }
 
+        // MAIN THREAD. A bad placement must be VISIBLE (SetPosition does no ground / navmesh snap): ~2 s after the spawn, one line with the
+        // foe's Z minus the follower's Z, whether it has 3D and sits in an attached cell. Reposts itself each frame until the deadline
+        // (dev only, a few frames long); a foe or follower that is gone by then says so.
+        void PostPlacementCheck(RE::FormID a_foe, RE::FormID a_follower, const std::string& a_testId) {
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+            auto step = std::make_shared<std::function<void()>>();
+            *step = [step, a_foe, a_follower, testId = a_testId, deadline]() {
+                if (std::chrono::steady_clock::now() < deadline) { MainThread::Post(*step); return; }
+                auto* foe = RE::TESForm::LookupByID<RE::Actor>(a_foe);
+                auto* fol = RE::TESForm::LookupByID<RE::Actor>(a_follower);
+                if (!foe || !fol) { spdlog::info("[selftest] spawn {:08X} placement check for {}: foe or follower no longer resolves", a_foe, testId); return; }
+                const auto* cell = foe->GetParentCell();
+                spdlog::info("[selftest] spawn {:08X} placement check for {} (~2 s after): foe Z - follower Z = {:.0f}, 3D loaded={}, cell {:08X} attached={}, distance {:.0f}, dead={}",
+                             a_foe, testId, foe->GetPosition().z - fol->GetPosition().z, foe->Is3DLoaded(), cell ? cell->GetFormID() : 0u,
+                             cell ? cell->IsAttached() : false, foe->GetPosition().GetDistance(fol->GetPosition()), foe->IsDead());
+            };
+            MainThread::Post(*step);
+        }
+
         // MAIN THREAD. Places one hostile in front of the follower at ~700 units, records it in the ledger (same closure) and sets it on
         // him. Returns false + a_note on failure; whatever landed is in the ledger.
-        bool SpawnHostile(RE::Actor* a_follower, const SpawnSpec& a_spec, std::uint32_t a_token, const std::string& a_testId,
-                          std::string& a_note) {
+        bool SpawnHostile(RE::Actor* a_follower, const SpawnSpec& a_spec, std::uint32_t a_token,
+                          const std::string& a_testId, std::string& a_note) {
             const RE::FormID baseId = VanillaForm(a_spec.baseLocal);
             auto*            base   = baseId ? RE::TESForm::LookupByID<RE::TESBoundObject>(baseId) : nullptr;
             if (!base) { a_note = std::format("Skyrim.esm base {:06X} does not resolve", a_spec.baseLocal); return false; }
@@ -56,15 +94,50 @@ namespace MFO::SelfTest {
                                      static_cast<std::int32_t>(baseId) });   // `before` = the BASE form id: cleanup only deletes an actor that still has it
                 g_spawnRef[a_token] = foe->GetFormID();
             }
-            auto pos = a_follower->GetPosition();
-            const float ang = a_follower->GetAngleZ();
-            pos.x += std::sin(ang) * 700.0f;
-            pos.y += std::cos(ang) * 700.0f;
-            foe->SetPosition(pos, true);
+            foe->SetPosition(SpawnPointFor(a_follower), true);
+            if (a_spec.holdAliveHealth > 0.0f) {   // Q2: keep him alive until the verdict (the party killed the 12-07 foes in ~5 s); deleted at teardown, no take-back
+                if (auto* avo = foe->AsActorValueOwner()) {
+                    const float before = foe->GetActorValueModifier(RE::ACTOR_VALUE_MODIFIER::kTemporary, RE::ActorValue::kHealth);
+                    avo->RestoreActorValue(RE::ACTOR_VALUE_MODIFIER::kTemporary, RE::ActorValue::kHealth, a_spec.holdAliveHealth);
+                    const float after = foe->GetActorValueModifier(RE::ACTOR_VALUE_MODIFIER::kTemporary, RE::ActorValue::kHealth);
+                    if (after - before < a_spec.holdAliveHealth * 0.99f)
+                        spdlog::error("[selftest] spawn {:08X}: health lend of {:.0f} did NOT land (temporary modifier {:.1f} -> {:.1f}); the party may kill him before the verdict",
+                                      foe->GetFormID(), a_spec.holdAliveHealth, before, after);
+                    else
+                        spdlog::info("[selftest] spawn {:08X}: health lent +{:.0f} (temporary modifier {:.1f} -> {:.1f}; current health {:.0f}) so he outlives the run",
+                                     foe->GetFormID(), a_spec.holdAliveHealth, before, after, avo->GetActorValue(RE::ActorValue::kHealth));
+                }
+            }
             const bool engaged = StartCombatOn(foe, a_follower);
             a_note = std::format("spawned {:08X} '{}' (Skyrim.esm base {:06X}) ~700 units from the follower; StartCombat {}",
                                  foe->GetFormID(), foe->GetName() ? foe->GetName() : "?", a_spec.baseLocal,
                                  engaged ? "issued" : "NOT issued (runtime/seat refused: it fights only if it aggroes on its own)");
+            PostPlacementCheck(foe->GetFormID(), a_follower->GetFormID(), a_testId);
+            return true;
+        }
+
+        // MAIN THREAD. One magicka lend (M-C0): raises his PERMANENT (a_permanent) or TEMPORARY magicka modifier by a_amount, reads it back
+        // and records what landed (kind "lendp" / "lend"). False + a_note when it did not land as asked (never masked); whatever did land is
+        // in a_rec so the run's cleanup takes it back.
+        bool LendMagicka(RE::Actor* a_actor, float a_amount, bool a_permanent, std::uint32_t a_token, const std::string& a_testId,
+                         std::vector<Fixture>& a_rec, std::string& a_note) {
+            const auto mod    = a_permanent ? RE::ACTOR_VALUE_MODIFIER::kPermanent : RE::ACTOR_VALUE_MODIFIER::kTemporary;
+            const char* which = a_permanent ? "permanent" : "temporary";
+            auto*       avo   = a_actor->AsActorValueOwner();
+            if (!avo) { a_note = std::format("magicka lend of {:.0f} ({}): no actor-value owner", a_amount, which); return false; }
+            const float before = a_actor->GetActorValueModifier(mod, RE::ActorValue::kMagicka);
+            avo->RestoreActorValue(mod, RE::ActorValue::kMagicka, a_amount);   // adds a_amount to that modifier (the call the hurt fixture makes with kDamage)
+            const float after  = a_actor->GetActorValueModifier(mod, RE::ActorValue::kMagicka);
+            const float landed = after - before;
+            if (landed > 0.05f)
+                a_rec.push_back({ a_token, a_testId, a_actor->GetFormID(), a_permanent ? FixtureKind::LendP : FixtureKind::Lend, 0,
+                                  static_cast<std::int32_t>(landed * 10.0f + 0.5f), static_cast<std::int32_t>(std::lround(before * 10.0f)) + kLendBeforeBias });
+            if (std::abs(landed - a_amount) > 0.5f) {
+                a_note = std::format("magicka lend of {:.0f} did not land ({} modifier {:.1f} -> {:.1f})", a_amount, which, before, after);
+                return false;
+            }
+            a_note = std::format("magicka lent +{:.0f} ({} modifier {:.1f} -> {:.1f}; permanent magicka now {:.0f})", landed, which, before, after,
+                                 avo->GetPermanentActorValue(RE::ActorValue::kMagicka));
             return true;
         }
 
@@ -75,6 +148,8 @@ namespace MFO::SelfTest {
         }
 
     }
+
+    bool StartFoeCombat(RE::Actor* a_foe, RE::Actor* a_target) { return StartCombatOn(a_foe, a_target); }
 
     void PostFixtureAdd(std::uint32_t a_token, const std::string& a_testId, RE::FormID a_follower,
                         FixtureRequest a_req) {
@@ -133,6 +208,32 @@ namespace MFO::SelfTest {
                     did.push_back(std::format("taught '{}'", FormName(sid)));
                 }
             }
+            float coverLend = 0.0f;   // magickaLendCover: permanent magicka up to the dearest listed spell's cost + margin (three casts at least)
+            if (failed.empty() && !req.magickaLendCover.empty()) {
+                float want = 0.0f;
+                for (const auto sid : req.magickaLendCover)
+                    if (auto* sp = RE::TESForm::LookupByID<RE::SpellItem>(sid)) {
+                        const float cost = sp->CalculateMagickaCost(actor);
+                        const bool conc = sp->GetCastingType() == RE::MagicSystem::CastingType::kConcentration;
+                        // a concentration spell's cost is PER SECOND: size the lend in seconds of channel, not casts
+                        want = std::max(want, conc ? cost * kConcLendSeconds : std::max(cost * 3.0f, cost + std::max(30.0f, cost * 0.10f)));
+                    }
+                auto* avo = actor->AsActorValueOwner();
+                coverLend = std::max(0.0f, std::ceil(want - (avo ? avo->GetPermanentActorValue(RE::ActorValue::kMagicka) : 0.0f)));
+            }
+            for (const auto& [amount, perm] : { std::pair{ std::max(req.magickaLend, coverLend), true }, std::pair{ req.magickaLendTemp, false } }) {
+                if (!failed.empty() || !(amount > 0.0f)) continue;
+                std::string note;
+                if (LendMagicka(actor, amount, perm, a_token, testId, rec, note)) did.push_back(note);
+                else failed = note;
+            }
+            if (failed.empty() && req.fillMagicka) {
+                const float lost = std::max(0.0f, -actor->GetActorValueModifier(RE::ACTOR_VALUE_MODIFIER::kDamage, RE::ActorValue::kMagicka));
+                if (auto* avo = actor->AsActorValueOwner(); avo && lost > 0.0f) {
+                    avo->RestoreActorValue(RE::ACTOR_VALUE_MODIFIER::kDamage, RE::ActorValue::kMagicka, lost);
+                    did.push_back(std::format("magicka refilled by {:.0f}", lost));
+                }
+            }
             if (failed.empty() && req.spawn.hurtPct > 0.0f) {
                 if (auto* avo = actor->AsActorValueOwner()) {
                     const float dmg = std::max(0.0f, avo->GetActorValue(RE::ActorValue::kHealth) * req.spawn.hurtPct / 100.0f);
@@ -169,6 +270,7 @@ namespace MFO::SelfTest {
             }
             if (mine.empty()) return;
 
+            bool                     pending = false;   // a spawned hostile is still mid-teardown: this cleanup reposts itself (next frame)
             std::vector<std::size_t> doneIdx;   // indices into `mine` that are settled (removed or moot)
             for (std::size_t i = 0; i < mine.size(); ++i) {
                 const auto& f     = mine[i];
@@ -178,13 +280,45 @@ namespace MFO::SelfTest {
                     if (!foe || !bo || bo->GetFormID() != static_cast<RE::FormID>(f.before)) {
                         spdlog::info("[selftest] fixture removed ({}): spawned hostile {:08X} is gone (or that id now holds something else: base {:08X}, "
                                      "expected {:08X}) -- nothing deleted", why, f.form, bo ? bo->GetFormID() : 0u, static_cast<RE::FormID>(f.before));
+                        g_foeTeardown.erase(f.form);
                     } else {
+                        // PHASED TEARDOWN (12-06 Deck crash, diag-carrier-crash-1206): Actor::Disable only QUEUES a task (BSTaskPool::QueueDisable)
+                        // that the job thread runs later; SetDelete in the same pass let the engine drop the actor first and the late disable built a
+                        // movement controller from formID 0. So: pass 0 StopCombat + Disable, then SetDelete only on a pass AFTER the one that saw
+                        // IsDisabled() true. The row stays in the ledger (and the cleanup reposts itself) until then.
                         const std::string nm = foe->GetName() ? foe->GetName() : "?";
-                        foe->StopCombat();
-                        foe->Disable();
-                        foe->SetDelete(true);
-                        spdlog::info("[selftest] fixture removed ({}): spawned hostile {:08X} '{}' stopped, disabled and marked for deletion (it was {})",
-                                     why, f.form, nm, foe->IsDead() ? "dead" : "alive");
+                        auto              it = g_foeTeardown.find(f.form);
+                        if (it == g_foeTeardown.end()) {
+                            foe->StopCombat();
+                            foe->Disable();
+                            g_foeTeardown[f.form] = {};
+                            spdlog::info("[selftest] fixture teardown ({}): spawned hostile {:08X} '{}' (it is {}) stopped, disable QUEUED (pass 0); "
+                                         "it is deleted on a later pass, once IsDisabled() has been seen true on an earlier one",
+                                         why, f.form, nm, foe->IsDead() ? "dead" : "alive");
+                            pending = true;
+                            continue;
+                        }
+                        auto& st = it->second;
+                        ++st.pass;
+                        if (st.disabledSeenPass != 0 && st.pass >= st.disabledSeenPass + kTeardownDeleteLag) {
+                            foe->SetDelete(true);
+                            spdlog::info("[selftest] fixture removed ({}): spawned hostile {:08X} '{}' marked for deletion on pass {} (IsDisabled seen true on pass {})",
+                                         why, f.form, nm, st.pass, st.disabledSeenPass);
+                            g_foeTeardown.erase(it);
+                        } else if (st.disabledSeenPass == 0 && foe->IsDisabled()) {
+                            st.disabledSeenPass = st.pass;
+                            spdlog::info("[selftest] fixture teardown ({}): spawned hostile {:08X} '{}' IsDisabled seen true on pass {}; delete on a later pass",
+                                         why, f.form, nm, st.pass);
+                            pending = true;
+                            continue;
+                        } else if (st.pass >= kTeardownMaxPasses) {
+                            spdlog::error("[selftest] fixture teardown ({}): spawned hostile {:08X} '{}' was NOT disabled after {} passes -- left UNDELETED "
+                                          "(deleting it now could crash the engine)", why, f.form, nm, st.pass);
+                            g_foeTeardown.erase(it);
+                        } else {
+                            pending = true;
+                            continue;
+                        }
                     }
                     doneIdx.push_back(i);
                     continue;
@@ -218,6 +352,25 @@ namespace MFO::SelfTest {
                         spdlog::error("[selftest] fixture cleanup ({}): '{}' count is {} after removing {} from {}",
                                       why, FormName(f.form), after, remove, cur);
                     doneIdx.push_back(i);
+                } else if (f.kind == FixtureKind::Lend || f.kind == FixtureKind::LendP) {
+                    // Take back what was lent ("lendp" from the permanent modifier, "lend" from the temporary one). A live run takes back
+                    // exactly the lend; an orphan loaded from a save never goes below his own modifier from before the lend.
+                    const auto  mod   = f.kind == FixtureKind::LendP ? RE::ACTOR_VALUE_MODIFIER::kPermanent : RE::ACTOR_VALUE_MODIFIER::kTemporary;
+                    const float lent  = f.added / 10.0f;
+                    const float floor = static_cast<float>(f.before - kLendBeforeBias) / 10.0f;
+                    const float cur   = actor->GetActorValueModifier(mod, RE::ActorValue::kMagicka);
+                    const float take  = f.token != 0 ? lent : std::clamp(cur - floor, 0.0f, lent);
+                    if (auto* avo = actor->AsActorValueOwner(); avo && take > 0.0f) avo->RestoreActorValue(mod, RE::ActorValue::kMagicka, -take);
+                    const float after = actor->GetActorValueModifier(mod, RE::ActorValue::kMagicka);
+                    const char* which = f.kind == FixtureKind::LendP ? "permanent" : "temporary";
+                    if (take + 0.5f < lent || std::abs((cur - after) - take) > 0.5f)
+                        spdlog::error("[selftest] fixture cleanup ({}): {:08X} magicka lend ({}): took back {:.1f} of {:.1f} (modifier {:.1f} -> {:.1f}, "
+                                      "{:.1f} before the lend): something else changed it, or the save did not keep the lend; never taken below his own value",
+                                      why, f.follower, which, cur - after, lent, cur, after, floor);
+                    else
+                        spdlog::info("[selftest] fixture removed ({}): {:08X} magicka lend ({}) of {:.1f} taken back (modifier {:.1f} -> {:.1f})",
+                                     why, f.follower, which, take, cur, after);
+                    doneIdx.push_back(i);
                 } else if (f.kind == FixtureKind::Hurt) {
                     auto* avo = actor->AsActorValueOwner();
                     const float want = f.added / 10.0f;
@@ -244,17 +397,38 @@ namespace MFO::SelfTest {
                 }
             }
 
-            std::lock_guard lk(g_mx);
-            for (const auto i : doneIdx) {
-                const auto& d = mine[i];
-                for (auto it = g_ledger.begin(); it != g_ledger.end(); ++it) {
-                    if (it->token == d.token && it->follower == d.follower && it->kind == d.kind &&
-                        it->form == d.form && it->testId == d.testId) {
-                        g_ledger.erase(it);
-                        break;
+            {
+                std::lock_guard lk(g_mx);
+                for (const auto i : doneIdx) {
+                    const auto& d = mine[i];
+                    for (auto it = g_ledger.begin(); it != g_ledger.end(); ++it) {
+                        if (it->token == d.token && it->follower == d.follower && it->kind == d.kind &&
+                            it->form == d.form && it->testId == d.testId) {
+                            g_ledger.erase(it);
+                            break;
+                        }
                     }
                 }
             }
+            if (pending) PostFixtureCleanup(a_token, why.c_str());   // the drain is swap-then-run: this runs on a LATER frame
+        });
+    }
+
+    void PostMagickaLend(std::uint32_t a_token, const std::string& a_testId, RE::FormID a_follower, float a_amount, bool a_permanent) {
+        {
+            std::lock_guard lk(g_mx);
+            g_lendAcks[a_token] = {};
+        }
+        MainThread::Post([a_token, testId = a_testId, a_follower, a_amount, a_permanent]() {
+            auto*                actor = RE::TESForm::LookupByID<RE::Actor>(a_follower);
+            std::vector<Fixture> rec;
+            std::string          note = std::format("follower {:08X} did not resolve", a_follower);
+            const bool           ok   = actor && LendMagicka(actor, a_amount, a_permanent, a_token, testId, rec, note);
+            if (ok) spdlog::info("[selftest] mid-run fixture for {} on {:08X}: {}", testId, a_follower, note);
+            else spdlog::error("[selftest] mid-run fixture for {} on {:08X} FAILED: {}", testId, a_follower, note);
+            std::lock_guard lk(g_mx);
+            for (auto& f : rec) g_ledger.push_back(std::move(f));
+            g_lendAcks[a_token] = { true, ok, note };
         });
     }
 

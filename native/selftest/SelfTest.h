@@ -18,6 +18,8 @@
 //                                                          record as an unknown type)
 //   ResetAllState / LoadCallback top -> SelfTest::ClearAll()
 
+#include <optional>
+
 namespace MFO::SelfTest {
 
 #ifdef MFO_DEV_SELFTEST
@@ -42,6 +44,36 @@ namespace MFO::SelfTest {
     // so a save made mid-run never carries them (Docs/SELFTEST.md "Mid-run saves"). Leaf-locked reads.
     bool HasRunRows(RE::FormID a_follower);
     bool IsRunRow(RE::FormID a_follower, std::uint32_t a_uid);
+
+    // EXCLUSIVE MODE (marth 2026-12-07: "When tests are running only test actions run"). True while a run that inserted temp
+    // rows is active on this follower (exactly: the run-row registry holds a row for him). While it is true every autonomous action
+    // source must do nothing for him except the test's own temp rows: IAUS off (CombatScan), his own gambit rows skipped
+    // (Evaluator::Evaluate, the cast-control gambit list), the logistics service (loot / errands / potions / equip / storage) off,
+    // engage-on-sight off. THE ONE READER: a new gated source calls this and, when it suppresses, NoteGated. Any thread (a leaf
+    // lock, no engine call). Every call site is inside #ifdef MFO_DEV_SELFTEST: a release build has no symbol and no read.
+    bool ExclusiveActive(RE::FormID a_follower);
+    // A source was suppressed for an exclusive follower: logs one line per (follower, source) per exclusive episode. Any thread.
+    void NoteGated(RE::FormID a_follower, const char* a_source);
+    // One info line per (follower, key) per exclusive episode, for a fact that is NOT a suppression (same registry as NoteGated). Any thread.
+    void NoteOnce(RE::FormID a_follower, const char* a_key, const char* a_message);
+    // A copy of the run-row uids registered for him (empty when none): a hot loop takes it ONCE and tests rows locally instead of a lock per row.
+    std::vector<std::uint32_t> RunRowUids(RE::FormID a_follower);
+    // Is this ref a foe a run spawned (g_spawnRef)? EngageOnSight lets an exclusive follower (re)engage the test's own foe: that IS a test action. Any thread.
+    bool IsRunSpawn(RE::FormID a_ref);
+
+    // DEV RANK OVERRIDE (rapport.bias_abilities): the rank RapportBias::Tick uses for this follower INSTEAD of his stored rank, so the check
+    // never writes FollowerState::rank (it is serialized and drives slot clamps / OnRankUp). Set per stage by the test, erased by its teardown
+    // and by ClearAll. Worker thread (leaf lock). The one reader is RapportBias.cpp, inside #ifdef MFO_DEV_SELFTEST.
+    std::optional<std::uint8_t> RapportRankOverride(RE::FormID a_follower);
+    void SetRapportRankOverride(RE::FormID a_follower, std::uint8_t a_rank);
+    void ClearRapportRankOverride(RE::FormID a_follower);
+
+    // DEV IAUS SWITCH OVERRIDE (iaus.follower_toggle): the per-follower IAUS combat switch the combat scan (CombatScan.cpp, one #ifdef read) uses INSTEAD of
+    // FollowerState::iausCombat (FLWR bit 3, co-saved), so the check never writes the player's setting. Set/erased by the test, erased by its teardown and
+    // by ClearAll. Worker thread (leaf lock). LootNeed.cpp keeps reading the real field.
+    std::optional<bool> IausCombatOverride(RE::FormID a_follower);
+    void SetIausCombatOverride(RE::FormID a_follower, bool a_on);
+    void ClearIausCombatOverride(RE::FormID a_follower);
 
 #else
 
