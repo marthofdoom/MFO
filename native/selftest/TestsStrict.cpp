@@ -120,6 +120,7 @@ namespace MFO::SelfTest {
             RE::NiPoint3  pt{};
             bool          ownSpot = false;   // the planner found no other point: the arrival proves nothing
             bool          ending = false;
+            bool          combatEnd = false;   // the order ended with the combat (Harbinger's CombatEnded, or MFO's own "combat ended" clear): the leg measured nothing
             std::string   endWhy, summary, hands;
             Stats st;
             float baseAtk = -1, baseDrift = -1;   // the first Free leg, per minute / units per second
@@ -211,9 +212,10 @@ namespace MFO::SelfTest {
             if (hold.otherOwns) return end("INVALID: another ch.24 claim owns him");   // Service read it (MoveOrder.cpp ends 2.)
             if (hold.ended) {
                 s.dropped = hold.dropped;
-                // 11-25: Harbinger's own [hold] watchdog drops a hold whose fighter makes no "progress" for 20 s and gives the foe up. That measures nothing
-                // about the order: the leg is INVALID (it runs again, bounded), never a verdict.
-                if (hold.dropped) return end("INVALID: Harbinger's [hold] watchdog dropped the hold (EngineDropped), the foe was given up; the leg runs again");
+                // marth 2026-12-14 (S2 review F2): an EngineDropped claim is ALWAYS a FAIL, never a redo ("never mask a failure"); CloseLeg's `s.dropped`
+                // check grades it. The sender logs its own ERROR. Not "INVALID": that would run the leg again.
+                if (hold.dropped) return end("EngineDropped: Harbinger's [hold] watchdog dropped the hold, the foe was given up");
+                if (hold.combatEnded) { r.combatEnd = true; return end(std::format("INVALID: the combat ended under the order ({})", hold.state)); }
                 return end(std::format("Harbinger ended it: {}", hold.state));
             }
             // A re-point (a SetMoveOrder through the sender, sent once the claim is visible) is read with a 1 s grace (review B1 of the old rows).
@@ -333,7 +335,7 @@ namespace MFO::SelfTest {
             if (r.bow && leg.kind == Kind::Stand && s.laneT >= 3.0f && laneShare < kT.laneMin && !r.endWhy.starts_with("INVALID"))
                 r.endWhy = std::format("INVALID: his line to the foe was clear only {:.0f}% of the measured held time (needs {:.0f}%, {} re-point(s)); the bow could not have shot", 100 * laneShare,
                                        100 * kT.laneMin, r.repoints);
-            const bool invalid = r.endWhy.starts_with("INVALID") || r.endWhy.find("CombatEnded") != std::string::npos || r.endWhy.starts_with("the foe died");
+            const bool invalid = r.endWhy.starts_with("INVALID") || r.combatEnd || r.endWhy.starts_with("the foe died");
             if (invalid && r.redo < 2) {   // it measured the wrong thing: again (bounded)
                 ++r.redo;
                 spdlog::info("[strict] {:08X} {} leg {}: {}, run again ({}/2)", a_id, t.id, r.leg + 1, r.endWhy, r.redo);
@@ -485,6 +487,7 @@ namespace MFO::SelfTest {
             if (r.phase == Phase::Start) {
                 r.phaseT = 0.0f;
                 r.ending = false;
+                r.combatEnd = false;
                 r.endWhy.clear();
                 r.repointTicket = 0;
                 r.repoints      = 0;
@@ -596,7 +599,16 @@ namespace MFO::SelfTest {
     void StrictTick(float a_dt) {
         for (auto& [id, r] : g_sruns) {
             if (r.phase != Phase::Active || r.ending) continue;
-            if (float held = 0.0f; r.token && IntruderHeld(id, r.token, held)) continue;   // the runner's clock is paused: so is the sampler
+            if (float held = 0.0f; r.token && IntruderHeld(id, r.token, held)) {   // the runner's clock is paused: so is the sampler
+                // The intruder watch ends the follower's combat, and MFO's own "combat ended" clear takes the claim meanwhile: an order leg not yet released
+                // measured nothing (it redoes after the resume, bounded by r.redo).
+                if (!r.ending && Tests()[r.test].legs[r.leg].kind != Kind::Free && !r.st.released) {
+                    r.ending = true;
+                    r.combatEnd = true;
+                    r.endWhy = "INVALID: an intruder stopped the fight";
+                }
+                continue;
+            }
             auto* a = RE::TESForm::LookupByID<RE::Actor>(id);
             if (!a || a->IsDead() || !a->Is3DLoaded()) {
                 APMFBridge::DevHoldRelease(id);

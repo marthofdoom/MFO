@@ -477,6 +477,7 @@ namespace MFO::Sightline {
         return false;
     }
 
+#ifdef MFO_DEV_SELFTEST
     // Same test from a POINT (the caster's body is not at it yet): the strict-order dev client picks a point with a lane before he stands there.
     bool TeammateInFireLineFrom(RE::FormID a_caster, const RE::NiPoint3& a_from, RE::FormID a_target) {
         auto* cf = a_caster ? RE::TESForm::LookupByID<RE::Actor>(a_caster) : nullptr;
@@ -496,5 +497,6 @@ namespace MFO::Sightline {
         }
         return false;
     }
+#endif
 
 }

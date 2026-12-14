@@ -82,7 +82,7 @@ namespace MFO::APMFBridge {
             o.state       = e;
             o.ended       = true;
             o.dropped     = std::strstr(e, "EngineDropped") != nullptr;
-            o.combatEnded = std::strstr(e, "CombatEnded") != nullptr;
+            o.combatEnded = std::strstr(e, "CombatEnded") != nullptr || std::strcmp(e, "combat ended") == 0;   // Harbinger's end, or MFO's own clear (scheduler/CombatScan.cpp)
             o.otherOwns   = std::strstr(e, "another ch.24 claim") != nullptr;
         }
         return o;
