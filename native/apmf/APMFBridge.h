@@ -2281,5 +2281,29 @@ namespace MFO::APMFBridge {
         APMF_API::Handle lastHandle = APMF_API::kInvalidHandle;   // the newest carrier handle (kInvalidHandle after a refusal)
     };
     DevCarrierStats DevReadCarrier(RE::FormID a_follower, RE::FormID a_spell);
+
+    // DEV BUILDS ONLY, M-1 S2 (apmf/DevHold.cpp; tests native/selftest/TestsStrict.cpp): the strict dev rows' claim road. A THIN CALLER of
+    // MoveOrderSend (apmf/MoveOrder.cpp is the only strict filer) with OrderClient::Dev. Worker, except DevHoldRead (any thread).
+    //   DevHoldFile: the implicit Stand at a_point with R = a_radius (leash = claim R = a_radius, arrive R = the default 24), exactly what
+    //     the old strict rows filed, so no SetMoveOrder follows the filing. nullptr = taken (the claim is filed; Service sends once it is visible), else why not.
+    //   DevOrder: any spec, client forced to Dev. DevHoldRelease: MoveOrderClear (a no-op without a claim).
+    //   DevHoldRead: MoveOrderRead decoded for the rows (state names, ended / dropped / waiting / leashed). DevPhaseName: an APMF MovePhase ordinal.
+    struct DevHoldInfo {
+        OrderView     v;                 // the whole MoveOrderRead
+        bool          stands = false;    // a slot stands (live)
+        bool          ours = false;      // v.ours
+        bool          waiting = false;   // ch.24 Waiting (the claim stands, he is not in combat yet)
+        bool          leashed = false;   // ch.24 Leashed (a ch.23 pursuit leash excludes the point)
+        bool          ended = false;     // Harbinger ended the claim (or Service read the end)
+        bool          dropped = false;   // ... EngineDropped
+        bool          combatEnded = false;   // ... CombatEnded
+        bool          otherOwns = false; // Service read "another ch.24 claim owns him"
+        const char*   state = "none";    // the ch.24 state name while ours, else the end reason or "(not ours)"
+    };
+    const char* DevHoldFile(RE::Actor* a_follower, const RE::NiPoint3& a_point, float a_radius);
+    const char* DevOrder(RE::Actor* a_follower, OrderSpec a_spec);
+    DevHoldInfo DevHoldRead(RE::FormID a_follower);
+    void        DevHoldRelease(RE::FormID a_follower);
+    const char* DevPhaseName(std::uint32_t a_phase);
 #endif
 }

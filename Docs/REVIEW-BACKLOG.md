@@ -4565,3 +4565,12 @@ Raised against 7833be62 (Opus review 2026-12-13, F5). Full verbatim text: /mnt/g
 
 ### MFO-B921 (SEV-5) -- board W input: MAP.md ~:6697 Board LazyInit line ref drifted (:429 -> :447), neighbours likely too
 Raised against 7833be62 (Opus review 2026-12-13, F6). Full verbatim text: /mnt/gaming/modlists/Projects/_agentlogs/mfo/review-board-unicode.md F6.
+
+### MFO-B922 (SEV-4) -- strict rows: a SKIP (unserved Harbinger) is persisted as a done INFO with no code-retest stamp
+Raised against c1971db0 (Opus review of feat/m1-s2, 2026-12-14, F4). Reviewer, verbatim: "Plan section 4: 'Runner.cpp's code-retest stamp lets it run again on a newer Harbinger.' Not built; the house pattern (TestsCarrier Skip) is the same INFO without a stamp, and the existing ApplyCodeRetest* markers are one-shot per code change, not per Harbinger ABI. Moot on the Deck (current Harbinger serves strict), but on an older Harbinger the rows never re-run without a manual reset. Either an ABI-keyed retest or say so in SELFTEST.md."
+
+### MFO-B923 (SEV-5) -- strict.free: the printed `SetMoveOrder(Free) answered` can show a stale result
+Raised against c1971db0 (Opus review of feat/m1-s2, 2026-12-14, F5). Reviewer, verbatim: "Sample: `if (st.lastResult >= 0 && s.askedFree) s.setFree = st.lastResult;` reads lastResult before the Free's own ack arrives (and, on an AsHeld bow run, a lane re-point's earlier ack 0). Measurement-only leg (judge=false), so no verdict changes; compare ackSeq against the seq of the Free send, or only latch after ackSeq advances."
+
+### MFO-B924 (SEV-5) -- Sightline::TeammateInFireLineFrom duplicates TeammateInFireLine's geometry (fold together)
+Raised against c1971db0 (Opus review of feat/m1-s2, 2026-12-14, F6). Reviewer, verbatim: "Plan-named port (verbatim from feat/anim-test, verified identical), no strings, no caller in release (dead code, /OPT:REF drops it). Not a behaviour risk. Principle 12 ('one shared reader'): TeammateInFireLine(c, t) could be TeammateInFireLineFrom(c, c's position, t). Either gate it #ifdef MFO_DEV_SELFTEST until M-2 uses it, or fold the two." The S2 fix round gated it (#ifdef MFO_DEV_SELFTEST, decl + def); the fold remains: when M-2 makes it a release caller, drop the gate and make TeammateInFireLine call it.

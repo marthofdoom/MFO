@@ -532,6 +532,7 @@ namespace MFO::Followers {
         APMFBridge::ReleaseOffenseApproach(id, "dismissed", true);   // ch.24 offense approach
         APMFBridge::ReleaseGroundStep(id, "dismissed");              // ch.24 step back (a point claim)
         APMFBridge::ReleaseRangeClose(id, "dismissed");              // ch.24 spell-range close (batch I, H4)
+        APMFBridge::MoveOrderClear(id, "dismissed");                 // ch.24 strict move order (M-1; S1 review F3: a dismissed follower is no longer ticked, so Service never reads its end)
         Concealment::Release(id, "dismissed");                       // card G3: a hide run and its drive
         // The Composed Forced Cast (OPT-IN bHealAnimPackage): runtime-only (no
         // serialized tail), but a dismissed follower's live heal-cast claim +

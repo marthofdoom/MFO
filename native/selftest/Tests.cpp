@@ -670,6 +670,7 @@ namespace MFO::SelfTest {
         ClearDrivenState();
         ClearT2State();
         ClearCarrierState();
+        ClearStrictState();   // M-1 S2: TestsStrict.cpp / StrictKit.cpp
         {
             std::lock_guard lk(g_coldMx);
             g_cold.clear();
@@ -737,6 +738,7 @@ namespace MFO::SelfTest {
         RegisterStorage();      // TestsStorage.cpp: storage.* (feat/offclass-storage, pure + one INFO)
         RegisterPerkEffects();  // TestsPerkEffects.cpp: perk.effects_table (1dfcuabd2pk, read-only)
         RegisterCarrier();      // TestsCarrier.cpp: M-C0, the carrier row driver (Harbinger ABI v50)
+        RegisterStrict();       // TestsStrict.cpp: M-1 S2, strict.stand_bow / stand_melee / keep / release / free (the fight rows after the carrier rows)
         RegisterSweep();        // TestsSweep.cpp: the 1208 sweep (fortify health, dual-wield gate, IAUS per-follower toggle)
         RegisterSummon();       // TestsSummon.cpp: summon.count_* (86e3e89w7 S1, the per-gambit summon count on the one-shot road)
     }
