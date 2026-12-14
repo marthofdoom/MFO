@@ -241,3 +241,9 @@ Review focus: the marker can reach no save but the named one (follow `NoteSaveNa
 - `Docs/research/2026-11/tight-movement-plan.md` row M-1 said "the strict row in MoveClaim (G2 step 1 first if not landed)". This plan keeps that as S5a / S5b and lets the field rows go first.
 - Harbinger STATUS says the M-1 fixtures do not exist "in MFO native on main". True for main. Add a pointer there to this plan's port sources.
 - The sim (S-M) needs a residue row for the leashed Free if Q1 is (a) or (b).
+
+## marth's decisions (2026-12-13)
+
+- Q1 Free: **both, chosen per tactic** (recommended a): plain Free releases the claim as the lab tuned it; the leashed Free ("go there, then fight free around it") is an explicit per-kind flag with a sim-derived radius and a new sim row.
+- Q2 strict.save: **yes, the dev self-test may save and reload once, at the end** (recommended a): notice, save to the test file, reload 5 s later, judge, delete both files.
+- Q3 runs: **not in M-1** (recommended a): a run goes through an order only when one already stands, proven by strict.run_under_order; "always" is the first M-2 package, default ON.
