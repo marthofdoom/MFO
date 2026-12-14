@@ -900,7 +900,7 @@ per concern:
   `SummonLimit`. Dev only: `DevReadSummon` (casts / Limit verdicts / facts). **What breaks:** caching a verdict for another row's
   count (each row keeps its own count, marth Q1: cache facts); a want-1 answer that differs from the old gate (harness
   `SummonRuleRows` enumerates 46080 cases against a transcription of it); an engine read in `Judge` or under `g_summonMx`;
-  sending a refused second summon down the one-shot as a decline fallback (plan trap 2); counting only live listed entries.
+  sending a refused second summon down the one-shot as a decline fallback (plan trap 2); counting only live listed entries. **Open backlog (read before editing): MFO-B908 (want params for SummonHoldsCastChannel / FireRelease / BuffUp, S3 brief), MFO-B909 (SummonGate engine reads on Live), MFO-B910 (SummonPre cost vs main-thread cost), MFO-B911 (substrate switch vs INI reload, dev). `DevResetSummon` (main, fixture-add) zeroes a pair's dev counters per self-test run.**
   Card G5 (`feat/gcards-batch1`): `LiveCommandedActors` (`:53`, decl `cast/Actuation.h` after `CasterHasLiveSummon`),
   MAIN THREAD ONLY: the FormIDs of the live (not dead, not deleted) entries of `middleHigh->commandedActors`. Called only
   by `SelfStatus.cpp`'s main-thread refresh. The worker reads the mirror. **What breaks:** calling it on the worker.

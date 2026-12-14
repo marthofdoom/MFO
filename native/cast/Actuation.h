@@ -663,13 +663,14 @@ namespace MFO::Actuation {
 #ifdef MFO_DEV_SELFTEST
     // DEV BUILDS ONLY (the summon.count_* self-tests). A copy of the summon ledger's entry for (follower, spell): the direct
     // one-shot casts made, the Limit verdicts decided, the last verdict (0 none, 1 cast, 2 live, 3 landing, 4 limit, 5 failed)
-    // and the facts behind it. Any thread: copied under the ledger's leaf lock, no engine read. Zeroed by ClearSelfCasts.
+    // and the facts behind it. Any thread: copied under the ledger's leaf lock, no engine read. Zeroed by ClearSelfCasts and, per run, by DevResetSummon.
     struct DevSummonView {
         std::uint32_t casts = 0, limitVerdicts = 0;
         int           lastVerdict = 0;
         int           ownLive = -1, ownEffects = 0, listed = 0, limit = 0;
     };
     DevSummonView DevReadSummon(RE::FormID a_follower, RE::FormID a_spell);
+    void          DevResetSummon(RE::FormID a_follower, RE::FormID a_spell);   // main thread: zero this pair's counters (a run's baseline)
 #endif
 
     // ── THE OUT-OF-COMBAT SUBSTRATE ROAD (substrate round R3 = slice S3; cast/SubstrateRoad.cpp) ──────────────

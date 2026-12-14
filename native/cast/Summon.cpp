@@ -559,6 +559,17 @@ namespace MFO::Actuation {
         v.limit         = s.facts.limit;
         return v;
     }
+
+    // Zeroes the two dev counters for (follower, spell). MAIN thread only (the fixture-add closure, the same closure that claims
+    // the summon slot), under the same leaf lock DevReadSummon and the Summon.cpp increments (main) take. Per RUN baseline: the
+    // counters are otherwise per session, and the tests compare absolute counts.
+    void DevResetSummon(RE::FormID a_follower, RE::FormID a_spell) {
+        std::lock_guard lk(g_summonMx);
+        const auto it = g_summon.find(RecastKey(a_follower, a_spell));
+        if (it == g_summon.end()) return;   // no entry = counters already zero
+        it->second.devCasts         = 0;
+        it->second.devLimitVerdicts = 0;
+    }
 #endif
 
 }

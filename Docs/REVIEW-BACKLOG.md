@@ -4499,3 +4499,15 @@ Raised against 36ddbdc6 (verbatim): "The castable-only scope leaves out the powe
 
 ### MFO-B907 (SEV-5) -- the Board shows the stored IAUS switch during iaus.follower_toggle, not the override
 Raised against 36ddbdc6 (verbatim): "During the test the Board shows the stored switch, not the override. That is cosmetic and by design."
+
+### MFO-B908 (SEV-4) -- summon count: explicit want params partly deferred (name in the S3 brief)
+Raised against 5bf4af3d (feat/summon-count S1, Opus tier-3 review 2026-12-14, verbatim): "SummonHoldsCastChannel(f, sp, want), FireRelease(want), BuffUp(want) were not added (author log: deferred to S3 with the claim-road semantics). No S1 behaviour change (every non-test row is count 1, the S1 tests are out of combat on the one-shot road), and the ambient g_firingSummonWant currently has one reader (CastAuto). Must be named in the S3 brief so it is not lost."
+
+### MFO-B909 (SEV-5) -- SummonGate does all engine reads even when the verdict is Live
+Raised against 5bf4af3d (feat/summon-count S1, Opus tier-3 review 2026-12-14, verbatim): "Old code returned before the effect walk / commandedActors / SummonLimit (HandleEntryPoint perk walk) / SummonCapSkipped on Live. Now every call pays them, incl. BuffRoad's up-read (every 2 s per (recipient, spell) with a live summon). Verdicts unchanged (proven above); cost only."
+
+### MFO-B910 (SEV-5) -- SummonPre's cost differs from the main-thread cost
+Raised against 5bf4af3d (feat/summon-count S1, Opus tier-3 review 2026-12-14, verbatim): "Precondition uses CalculateMagickaCost (as the worker gate does); SummonOnMain refuses on CostParity::Cost > pool. A follower whose parity cost exceeds his max Magicka passes the precondition and then RETRYs "never cast in 60 s" every backoff. Log noise, no wrong verdict."
+
+### MFO-B911 (SEV-5) -- in-memory substrate switch vs an INI reload mid-run
+Raised against 5bf4af3d (feat/summon-count S1, Opus tier-3 review 2026-12-14, verbatim): "SetupTeardown / ClearAll store the pre-run bSubstrateCasts back; a Config reload during the run (its value would be overwritten at teardown) or turning it back on mid-run (the run then goes down the substrate road and RETRY/FAILs with logs). Dev only."

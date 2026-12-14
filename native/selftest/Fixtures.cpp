@@ -159,6 +159,7 @@ namespace MFO::SelfTest {
                 g_summonSlot.follower = a_follower;
                 g_summonSlot.spell    = req.summon.spell;
             }
+            if (req.summon.on) Actuation::DevResetSummon(a_follower, req.summon.spell);   // F1: per-RUN baseline for the dev counters (main, g_mx released, g_summonMx leaf inside)
             if (req.spawn.on) {   // SAFETY FIRST: nothing is added when a hostile may not be spawned here (RETRY, not an error)
                 if (const char* why = SpawnUnsafeReason(actor)) {
                     std::lock_guard lk(g_mx);
