@@ -18,6 +18,9 @@
 //                 n x { u32 xp, u8 level }, u64 mastered, u64 unlocked, u16 thief, u16 masterThief }
 //   a "spawn" fixture's `form` is the spawned REF's runtime FormID, kept RAW (a 0xFF id has no load-order mapping); on load the first
 //   tick deletes it if it still resolves. A "hurt" fixture's `added` is the Health damage x10 and `form` is 0.
+//   A "lendp" / "lend" fixture (M-C0, same v2 layout, two more kind strings, the same strings and meaning as feat/anim-test-carrier2) is a
+//   magicka lend: `added` = the PERMANENT ("lendp") or TEMPORARY ("lend") magicka modifier it added x10, `before` = that modifier before
+//   the lend x10 + kLendBeforeBias, `form` 0; on load the first tick takes it back. A v2 reader older than a kind drops that entry by name.
 // Strings, never ordinals (#10). Every count bounded and a short read aborts THIS record only (#11). Every
 // FormID passes ResolveFormID; an unresolvable fixture is DROPPED with an error line (it cannot be cleaned:
 // its follower or its form left the load order, #8 / #13). A result whose follower no longer resolves keeps
@@ -95,7 +98,8 @@ namespace MFO::SelfTest {
             if (!ok) break;
             ok = a_intfc->WriteRecordData(f.follower) &&
                  WriteStr(a_intfc, f.kind == FixtureKind::Item ? "item" : f.kind == FixtureKind::Spell ? "spell"
-                                                                 : f.kind == FixtureKind::Spawn ? "spawn" : "hurt", kMaxStr) &&
+                                                                 : f.kind == FixtureKind::Spawn ? "spawn" : f.kind == FixtureKind::Lend ? "lend"
+                                                                 : f.kind == FixtureKind::LendP ? "lendp" : "hurt", kMaxStr) &&
                  a_intfc->WriteRecordData(f.form) && a_intfc->WriteRecordData(f.added) &&
                  a_intfc->WriteRecordData(f.before) && WriteStr(a_intfc, f.testId, kMaxStr);
         }
@@ -181,9 +185,10 @@ namespace MFO::SelfTest {
                 return;
             }
             RE::FormID fol = 0, form = 0;
-            const bool kindOk = kind == "item" || kind == "spell" || kind == "spawn" || kind == "hurt";
-            // a spawn's form is a runtime ref id (raw); a hurt has no form
-            const bool formOk = kind == "spawn" ? (form = rawForm, true) : kind == "hurt" ? true : a_intfc->ResolveFormID(rawForm, form);
+            const bool kindOk = kind == "item" || kind == "spell" || kind == "spawn" || kind == "hurt" || kind == "lend" || kind == "lendp";
+            // a spawn's form is a runtime ref id (raw); a hurt and a lend have no form
+            const bool formOk = kind == "spawn" ? (form = rawForm, true)
+                              : (kind == "hurt" || kind == "lend" || kind == "lendp") ? true : a_intfc->ResolveFormID(rawForm, form);
             if (!kindOk || !a_intfc->ResolveFormID(rawFol, fol) || !formOk || added <= 0 || added > 100000 || before < 0) {
                 spdlog::error("[selftest] MFST fixture follower {:08X} kind '{}' form {:08X} x{} (test '{}') cannot "
                               "be mapped -- DROPPED, it will NOT be removed (its follower or form left the load "
@@ -194,7 +199,8 @@ namespace MFO::SelfTest {
             }
             ledger.push_back({ 0u, std::move(testId), fol,
                                kind == "item" ? FixtureKind::Item : kind == "spell" ? FixtureKind::Spell
-                               : kind == "spawn" ? FixtureKind::Spawn : FixtureKind::Hurt,
+                               : kind == "spawn" ? FixtureKind::Spawn : kind == "lend" ? FixtureKind::Lend
+                               : kind == "lendp" ? FixtureKind::LendP : FixtureKind::Hurt,
                                form, added, before });
         }
         if (a_version >= 2) {

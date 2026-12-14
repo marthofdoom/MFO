@@ -24,6 +24,9 @@
 #include <unordered_set>
 #include <utility>
 #include <vector>
+#ifdef MFO_DEV_SELFTEST
+#include "selftest/SelfTest.h"   // dev builds only: ExclusiveActive / IsRunSpawn / NoteGated
+#endif
 
 namespace MFO::EngageOnSight {
 
@@ -864,6 +867,11 @@ namespace MFO::EngageOnSight {
                            now, fmt::format(" -- {} skipped", r.civilSkipped));
                 else
                     Status(note, a_f, a_id, "armed: watching for a visible enemy inside the leash", now);
+#ifdef MFO_DEV_SELFTEST
+            } else if (SelfTest::ExclusiveActive(a_id) && !SelfTest::IsRunSpawn(r.chosen)) {
+                // EXCLUSIVE SELF-TEST: only the test's own spawned foe is a test action to (re)engage; any other foe stays gated.
+                SelfTest::NoteGated(a_id, "engage-on-sight (a foe that is not the test's spawn)");
+#endif
             } else if (!note.givenUp.contains(r.chosen) && !APMFBridge::EngageGivenUp(a_id, r.chosen)) {
                 // (EngageGivenUp: a not-engaged give-up recorded after this probe was posted, ABI v31.)
                 // The confidence gate on the IN-COMBAT estimate (review of 1c50696): the Of()

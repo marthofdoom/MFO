@@ -742,7 +742,21 @@ namespace MFO::Scheduler {
         // served by the IAUS source below instead of his gambit table; with the bit clear NOTHING here differs
         // from the table-only scan. The toggle EDGE (either direction, the MFO master switch included) stands the
         // running decision down first (bIausAvailable going 0 is the same edge), on this worker, so no lock, claim or latch of the old source survives it.
-        const bool iausOn = it->second.mfoEnabled && it->second.iausCombat && Config::g_iausAvailable.load();   // bIausAvailable: global gate, the bit is kept
+        bool iausSwitch = it->second.iausCombat;
+#ifdef MFO_DEV_SELFTEST
+        if (const auto ov = SelfTest::IausCombatOverride(id)) iausSwitch = *ov;   // DEV self-test only (iaus.follower_toggle): the switch the scan sees, never the co-saved FollowerState::iausCombat
+#endif
+        const bool iausOn = it->second.mfoEnabled && iausSwitch && Config::g_iausAvailable.load()   // bIausAvailable: global gate, the bit is kept
+#ifdef MFO_DEV_SELFTEST
+            // EXCLUSIVE SELF-TEST (SelfTest.h ExclusiveActive): a follower under a run with temp rows runs ONLY those rows, so the table
+            // source reads them (the IAUS source never reads a row). IausToggleEdge below stands the IAUS decision down on the way in and out.
+            && !SelfTest::ExclusiveActive(id)
+#endif
+            ;
+#ifdef MFO_DEV_SELFTEST
+        if (!iausOn && it->second.mfoEnabled && iausSwitch && Config::g_iausAvailable.load())
+            SelfTest::NoteGated(id, "IAUS combat source");   // he is IAUS-on but exclusive (the only way iausOn is false here)
+#endif
         const std::uint8_t iausRapport = it->second.rank;
         IausToggleEdge(f, id, iausOn);
         if (!it->second.mfoEnabled) {
@@ -898,6 +912,10 @@ namespace MFO::Scheduler {
             {
                 const auto& rn = g_retreatNotes[id];
                 const bool cooling = rn.rearmLaps > 0 || now < rn.rearmAt;
+#ifdef MFO_DEV_SELFTEST
+                if (SelfTest::ExclusiveActive(id)) SelfTest::NoteGated(id, "engage-on-sight (out of combat)");   // only the test's rows act
+                else
+#endif
                 if (EngageOnSight::Service(f, id, cooling, kEngageConfidence)) {
                     g_lastTickMs = std::chrono::duration<double, std::milli>(
                                        std::chrono::steady_clock::now() - t0).count();
@@ -938,10 +956,16 @@ namespace MFO::Scheduler {
         if (!ownCombat && !Logistics::Errand::Active(id)) {
             const auto& rn = g_retreatNotes[id];
             if (rn.phase == RetreatPhase::None) {
+#ifdef MFO_DEV_SELFTEST
+              {   // EXCLUSIVE SELF-TEST: still serviced, but ServiceImpl engages only the run's own spawned foe (F4); other foes are gated there
+#endif
                 const bool cooling = rn.rearmLaps > 0 || now < rn.rearmAt;
                 // One follower is serviced per 133 ms pump tick (Diagnostics kPumpMs), so he is seen every N x 133 ms.
                 const float periodSecs = 0.133f * static_cast<float>(std::max<std::size_t>(1, Followers::g_activeIds.size()));
                 engagePending = EngageOnSight::ServiceInFight(f, id, cooling, kEngageConfidence, periodSecs);
+#ifdef MFO_DEV_SELFTEST
+              }
+#endif
             }
         }
 
@@ -1047,12 +1071,30 @@ namespace MFO::Scheduler {
         {
             std::vector<RE::FormID> gambits;
             if (Config::g_castControl.load() > 0 && Config::g_casterMode.load() != 0) {
+#ifdef MFO_DEV_SELFTEST
+                const bool exclusive = SelfTest::ExclusiveActive(id);   // only the test's rows name a spell for the filter
+                const std::vector<std::uint32_t> runUids = exclusive ? SelfTest::RunRowUids(id) : std::vector<std::uint32_t>{};
+                bool gatedNoted = false;   // one NoteGated per lap, not per row
+#endif
                 for (const auto& g : it->second.combat()) {
                     const auto& op = g.actionOpcode;
+#ifdef MFO_DEV_SELFTEST
+                    if (exclusive && std::find(runUids.begin(), runUids.end(), g.uid) == runUids.end()) {
+                        if (!gatedNoted) { gatedNoted = true; SelfTest::NoteGated(id, "his own cast-control spell list"); }
+                        continue;
+                    }
+#endif
                     if ((op == Vocab::kActCastSelf || op == Vocab::kActCastTarget ||
                          op == Vocab::kActCastPlayer) && g.actionParamForm != 0)
                         gambits.push_back(g.actionParamForm);
                 }
+#ifdef MFO_DEV_SELFTEST
+                // ACCEPTED GAP (marth 2026-12-07, MAP section 10 EXCLUSIVE MODE): a run whose rows name no spell leaves the list empty, which
+                // ERASES the continuous filter, so the engine's own native casts are NOT denied during it (not an MFO action; deny-all filed for later).
+                if (exclusive && gambits.empty())
+                    SelfTest::NoteOnce(id, "native-cast-open",
+                                       "the run's rows name no spell, so the cast-control filter is OFF for him: engine-native casts are NOT denied during this test (accepted gap, not an MFO action)");
+#endif
             }
             // ch.25 CAST GUARD (Harbinger client mode, ABI >= 21; a no-op otherwise --
             // MFO's own CheckCast hook carries both guards then, see CasterConsent::
@@ -1208,7 +1250,15 @@ namespace MFO::Scheduler {
             }
 
             auto& note = g_retreatNotes[id];
-            if (Config::g_autoRetreat.load() && note.rearmLaps == 0 && now >= note.rearmAt &&
+#ifdef MFO_DEV_SELFTEST
+            // EXCLUSIVE SELF-TEST: the auto-retreat fill is an autonomous source (Confidence alone, no row), so it is off while a run's rows act.
+            if (SelfTest::ExclusiveActive(id) && Config::g_autoRetreat.load()) SelfTest::NoteGated(id, "auto-retreat");
+#endif
+            if (
+#ifdef MFO_DEV_SELFTEST
+                !SelfTest::ExclusiveActive(id) &&
+#endif
+                Config::g_autoRetreat.load() && note.rearmLaps == 0 && now >= note.rearmAt &&
                 APMFBridge::InCombat(f) && pc && pc->IsInCombat() && dPlayer > kRetreatMinDist) {
                 // Read BEFORE the fill: the fill posts a StopCombat, and once it
                 // lands Of() loses the combat/foe multiplier, so any later read

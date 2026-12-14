@@ -34,9 +34,12 @@
 #include "Config.h"
 #include "classes/Classes.h"
 #include "MainThread.h"
+#include "apmf/APMFBridge.h"   // DevClearCarriers (M-C0)
 
+#include <set>
 #include <fstream>
 #include <optional>
+#include <string_view>
 #include <unordered_set>
 
 namespace MFO::SelfTest {
@@ -81,13 +84,29 @@ namespace MFO::SelfTest {
         // The last precondition answer per test id ("" = it could start): a pending test whose input is missing (the class add-on, a second
         // ally, Harbinger) must not keep the final line from ever printing. WORKER-ONLY.
         std::map<std::string, std::string>                     g_lastPre;
+        std::set<std::string>                                  g_gateRefused;   // WORKER: tests whose last start was refused by the spawn gate (bystander / location); cleared when one starts or completes
         bool                                                   g_blockedAnnounced = false;
+        // can't-run-here RETRYs (Step::RetryCant) per TEST across every follower (one load; cleared by ClearAll). At kRetryCap the test is retired
+        // for THIS LOAD ONLY (g_retired, no persisted result), so a test that cannot run on this roster stops holding the single spawn slot
+        // (M-C0 1207c: bound_bow.fires x5). Plain RETRYs (fight ended, fail-shaped mismatches) never count. WORKER-ONLY.
+        std::map<std::string, int>                             g_retryCount;
+        std::set<std::string>                                  g_retired;
 
         constexpr float kPickEverySec   = 1.0f;
+        // TestDef::quiet. A pending quiet test whose precondition passes on an idle follower while other runs exist holds back every NEW start
+        // for this long (refreshed on each 1 s pick pass of that follower), so the running tests drain and the quiet one gets its window.
+        // 5 s = five pick passes: one missed pass never drops the hold. WORKER-only.
+        constexpr auto  kQuietHoldSec   = std::chrono::seconds(5);
+        Clock::time_point g_quietHoldUntil{};
         constexpr float kStepEverySec   = 0.5f;
         constexpr float kFixtureWaitSec = 10.0f;
         constexpr auto  kBackoff        = std::chrono::seconds(30);
+        constexpr int   kRetryCap       = 3;   // can't-run-here RETRYs of one test (all followers) before it is retired for this load
         constexpr float kOrphanRetrySec = 30.0f;
+        // Run seconds a spawn run counts as "in combat" while the hostile walks up. SOURCE: the Deck runs 1207c and 1207d saw the spawned foe's
+        // combat controller start 5.5 s and 10 s after the spawn (costparity.concentration RETRYd at t=10.4 s under the old 10 s grace); 20 s is
+        // twice the slowest observed start.
+        constexpr float kSpawnGraceSec  = 20.0f;
         constexpr const char* kIniPath  = "Data/SKSE/Plugins/MFO_SelfTest.ini";
 
         const char* WordOf(Verdict v) {
@@ -114,6 +133,7 @@ namespace MFO::SelfTest {
                 std::lock_guard lk(g_mx);
                 results = g_results;
             }
+            std::erase_if(results, [](const auto& kv) { return kv.first.starts_with('_'); });   // bookkeeping markers (ApplyCodeRetestRowOrder) are not results
             int pass = 0, fail = 0, info = 0;
             for (const auto& [id, r] : results) (r.info ? info : (r.pass ? pass : fail))++;
             std::string ids;
@@ -147,12 +167,17 @@ namespace MFO::SelfTest {
                 // every pending test is waiting on an input the runner cannot supply (its last precondition answer): say so, once
                 std::string blocked;
                 bool        all = true;
+                int gated = 0;
                 for (const auto* d : pending) {
                     const auto it = g_lastPre.find(d->id);
+                    if (g_gateRefused.contains(d->id)) { ++gated; blocked += (blocked.empty() ? "" : "; ") + std::string(d->id) + " (refused by the spawn gate)"; continue; }
                     if (it == g_lastPre.end() || it->second.empty()) { all = false; break; }
                     blocked += (blocked.empty() ? "" : "; ") + std::string(d->id) + " (needs " + it->second + ")";
                 }
-                if (all)
+                if (all && gated > 0)   // 12-07d: "ALL RUNNABLE DONE" read as finished while the spawn gate was holding tests back
+                    spdlog::info("[selftest] nothing runnable here now ({} refused by the gate): PASS {}, FAIL {}, MANUAL {} ({}), INFO {} | pending {}: {}", gated, pass, fail,
+                                 ManualItems().size(), manual.empty() ? "none" : manual, info, pending.size(), blocked);
+                else if (all)
                     spdlog::info("[selftest] ALL RUNNABLE DONE: PASS {}, FAIL {}, MANUAL {} ({}), INFO {} | BLOCKED {}: {}", pass, fail,
                                  ManualItems().size(), manual.empty() ? "none" : manual, info, pending.size(), blocked);
             }
@@ -383,10 +408,92 @@ namespace MFO::SelfTest {
             g_resetGeneration = gen;
         }
 
+        // CODE RETEST (12-07 row-order fix): the stored results of every test that files two or more temp rows were judged with the rows
+        // REVERSED (SetupApply inserted each at the front, so the first requested row ended up last), so they are cleared ONCE and run again.
+        // To clear another set after a later test fix: add a marker + id list the same way and call it beside this one in the afterLoad block.
+        // The marker is a '_'-prefixed bookkeeping entry in g_results (persisted in MFST; LogPending skips '_' ids).
+        constexpr const char*      kRetestMarkerRowOrder = "_retest.1207ro";
+        constexpr std::string_view kRetestIdsRowOrder[]  = {
+            "b1.heal_left_offense_right", "skooma.not_drunk_by_ai", "bound_bow.fires", "costparity.fireforget", "costparity.concentration",
+            "b1a.weapon_stays_right", "buff.animated_claim_road", "aim.h5_miss_budget",
+            "class.ally_buff_strength", "carrier.native_first", "carrier.pairs", "carrier.mixed_buff", "carrier.conc_rowless", "carrier.conc_self", "carrier.zero_lift",
+            "carrier.capacity_neg", "carrier.deny_leftover", "carrier.attribution" };
+        void ApplyCodeRetestRowOrder() {
+            std::lock_guard lk(g_mx);
+            if (g_results.contains(kRetestMarkerRowOrder)) return;
+            std::size_t cleared = 0;
+            for (const auto id : kRetestIdsRowOrder) cleared += g_results.erase(std::string(id));
+            g_results[kRetestMarkerRowOrder] = { true, 0, "the multi-row tests were cleared once: their temp rows ran in reversed priority before 12-07", true };
+            spdlog::info("[selftest] code retest {}: cleared {} stale result(s) of {} listed test(s); they run again on this load",
+                         kRetestMarkerRowOrder, cleared, std::size(kRetestIdsRowOrder));
+        }
+
+        // CODE RETEST (12-07c driver fix round): the b1 / b1a loadout verdicts moved into the preconditions, the concentration ward counts its observed
+        // animated cast, bound_bow / costparity lend the magicka they need, the carrier driver got the RETRY cap. Same shape as the row-order marker above.
+        // carrier.save is a MANUAL item (not code-driven) and is left alone.
+        constexpr const char*      kRetestMarker1207c = "_retest.1207c";
+        constexpr std::string_view kRetestIds1207c[]  = {
+            "b1.heal_left_offense_right", "b1a.weapon_stays_right", "buff.animated_claim_road", "class.ally_buff_strength",
+            "bound_bow.fires", "costparity.fireforget", "costparity.concentration",
+            "carrier.served", "carrier.native_first", "carrier.pairs", "carrier.mixed_buff", "carrier.conc_rowless", "carrier.conc_self", "carrier.zero_lift",
+            "carrier.capacity_neg", "carrier.deny_leftover", "carrier.attribution" };
+        void ApplyCodeRetest1207c() {
+            std::lock_guard lk(g_mx);
+            if (g_results.contains(kRetestMarker1207c)) return;
+            std::size_t cleared = 0;
+            for (const auto id : kRetestIds1207c) cleared += g_results.erase(std::string(id));
+            g_results[kRetestMarker1207c] = { true, 0, "the 12-07c driver-fix tests were cleared once (loadout preconditions, ward cast metric, magicka lend, RETRY cap)", true };
+            spdlog::info("[selftest] code retest {}: cleared {} stale result(s) of {} listed test(s); they run again on this load",
+                         kRetestMarker1207c, cleared, std::size(kRetestIds1207c));
+        }
+
+        // CODE RETEST (12-07d self-test fix round): b1 / b1a (weapon-hand samples), buff.animated_claim_road (carrier copy), class.ally_buff_strength
+        // (target ally, phase freshness, magicka lend) and costparity.* (combat grace) were test defects. bound_bow.fires is a real Harbinger defect (1dfcuabcr7c) and stays.
+        constexpr const char*      kRetestMarker1207d = "_retest.1207d";
+        constexpr std::string_view kRetestIds1207d[]  = {
+            "b1.heal_left_offense_right", "b1a.weapon_stays_right", "buff.animated_claim_road", "class.ally_buff_strength",
+            "costparity.fireforget", "costparity.concentration" };
+        void ApplyCodeRetest1207d() {
+            std::lock_guard lk(g_mx);
+            if (g_results.contains(kRetestMarker1207d)) return;
+            std::size_t cleared = 0;
+            for (const auto id : kRetestIds1207d) cleared += g_results.erase(std::string(id));
+            g_results[kRetestMarker1207d] = { true, 0, "the 12-07d test-defect fixes were cleared once (weapon-hand samples, carrier copy, ally target, combat grace)", true };
+            spdlog::info("[selftest] code retest {}: cleared {} stale result(s) of {} listed test(s); they run again on this load",
+                         kRetestMarker1207d, cleared, std::size(kRetestIds1207d));
+        }
+
+        // CODE RETEST (12-08 sweep): bound_bow.fires (verdict text now reports his combat controller at claim time and points at APMF.log for the warm/cold evidence) and aim.h5_miss_budget
+        // (the state-3 FAIL text points at APMF.log's '[ch.29] ... NOT installed' line) changed their evidence, and the three new sweep tests (a stored
+        // result of a same-named older run, if any, must not hide them). Same shape as the markers above.
+        constexpr const char*      kRetestMarker1208 = "_retest.1208";
+        constexpr std::string_view kRetestIds1208[]  = {
+            "bound_bow.fires", "aim.h5_miss_budget",
+            "fix.fortify_health_buff", "csty.dual_wield_gate", "iaus.follower_toggle" };
+        void ApplyCodeRetest1208() {
+            std::lock_guard lk(g_mx);
+            if (g_results.contains(kRetestMarker1208)) return;
+            std::size_t cleared = 0;
+            for (const auto id : kRetestIds1208) cleared += g_results.erase(std::string(id));
+            g_results[kRetestMarker1208] = { true, 0, "the 12-08 sweep tests were cleared once (bound_bow / aim.h5 evidence text, fortify health, dual-wield gate, IAUS toggle)", true };
+            spdlog::info("[selftest] code retest {}: cleared {} stale result(s) of {} listed test(s); they run again on this load",
+                         kRetestMarker1208, cleared, std::size(kRetestIds1208));
+        }
+
         // One end for every way a run stops. a_complete = PASS / FAIL / INFO (persisted); else RETRY / ABORT.
         // EVERY end tears the run's setup down first (rows, class state, probes), then removes its fixtures / spawn / damage.
-        void Finish(RE::FormID a_id, Run& a_run, const Step& a_step, const char* a_word, bool a_error = false,
-                    std::chrono::seconds a_backoff = std::chrono::seconds(30)) {
+        // a_countRetry: a RETRY counts toward kRetryCap. The t=0 safety refusals (the bystander / essential gate, Fixtures.cpp "refused, ...")
+        // pass false: they are about WHERE the follower stands, not about the test, so they never retire it.
+        void Finish(RE::FormID a_id, Run& a_run, const Step& a_stepIn, const char* a_word, bool a_error = false,
+                    std::chrono::seconds a_backoff = std::chrono::seconds(30), bool a_countRetry = true) {
+            Step        stepLocal = a_stepIn;
+            const Step& a_step    = stepLocal;
+            if (a_countRetry && a_stepIn.v == Verdict::Retry && a_stepIn.cannotRun && std::string_view(a_word) == "RETRY" &&
+                ++g_retryCount[a_run.def->id] >= kRetryCap) {
+                g_retired.insert(a_run.def->id);
+                stepLocal.evidence = std::format("undrivable here this load: {} (can't-run RETRY {} of this test in this load, across followers; cap {}; not persisted)",
+                                                 a_stepIn.evidence, g_retryCount[a_run.def->id], kRetryCap);
+            }
             const auto* d    = a_run.def;
             const bool  done = a_step.v == Verdict::Pass || a_step.v == Verdict::Fail || a_step.v == Verdict::Info;
             auto*       a    = RE::TESForm::LookupByID<RE::Actor>(a_id);
@@ -396,10 +503,30 @@ namespace MFO::SelfTest {
                                                                      : " | setup: " + a_run.fixtureNote);
             if (a_error) spdlog::error("{}", line);
             else spdlog::info("{}", line);
+            if (a_run.spawnRun && a_run.req.spawn.holdAliveHealth > 0.0f) {   // proof the lend held: the foe's health at the verdict (one line)
+                RE::FormID fid = 0;
+                {
+                    std::lock_guard lk(g_mx);
+                    if (auto k = g_spawnRef.find(a_run.token); k != g_spawnRef.end()) fid = k->second;
+                }
+                if (auto* h = fid ? RE::TESForm::LookupByID<RE::Actor>(fid) : nullptr; h && h->AsActorValueOwner()) {
+                    auto* avo = h->AsActorValueOwner();
+                    spdlog::info("[selftest] {} verdict: foe {:08X} health {:.0f} of {:.0f} (lent +{:.0f}, dead {})", d->id, fid,
+                                 avo->GetActorValue(RE::ActorValue::kHealth),
+                                 avo->GetPermanentActorValue(RE::ActorValue::kHealth) +
+                                     h->GetActorValueModifier(RE::ACTOR_VALUE_MODIFIER::kTemporary, RE::ActorValue::kHealth),
+                                 a_run.req.spawn.holdAliveHealth, h->IsDead() ? "yes" : "no");
+                } else {
+                    spdlog::info("[selftest] {} verdict: spawned foe {:08X} is gone (respawns used {})", d->id, fid, a_run.req.spawn.respawns - a_run.respawnsLeft);
+                }
+            }
             {
                 auto rec = g_followers.find(a_id);
                 SetupTeardown(a_id, rec == g_followers.end() ? nullptr : &rec->second, a_run.token, a_run.setup, d->id);
             }
+            if (d->teardown) d->teardown(a_id, a_run.s);   // TestDef::teardown: what the test changed outside the ledger, on every end
+            IntruderForget(a_id);
+            APMFBridge::DevClearCarriers(a_id);   // M-C0: a carrier wish never outlives its run (TestsCarrier.cpp)
             {
                 std::lock_guard lk(g_mx);
                 if (done) g_results[d->id] = { a_step.v != Verdict::Fail, a_id, a_step.evidence, a_step.v == Verdict::Info };
@@ -417,6 +544,8 @@ namespace MFO::SelfTest {
             auto       it       = g_runs.find(a_id);
             if (it == g_runs.end()) {
                 if (a_blockStarts) return;
+                for (const auto& [fid, rr] : g_runs)   // a QUIET run is active: nothing else starts or spawns until it ends
+                    if (rr.def->quiet) return;
                 auto& wait = g_pick[a_id];
                 wait -= a_dt;
                 if (wait > 0.0f) return;
@@ -425,7 +554,7 @@ namespace MFO::SelfTest {
                 for (const auto& d : Reg()) {
                     {
                         std::lock_guard lk(g_mx);
-                        if (g_results.contains(d.id)) continue;
+                        if (g_results.contains(d.id) || g_retired.contains(d.id)) continue;
                     }
                     bool claimed = false;
                     for (const auto& [fid, r] : g_runs)
@@ -437,6 +566,12 @@ namespace MFO::SelfTest {
                     }
                     Scratch s;
                     Ctx     c{ a, a_id, &a_st, inCombat, 0.0f, d.timeoutSec, now, g_seen[a_id], &s };
+                    if (d.quiet && !g_runs.empty()) {   // needs a runner with no other run: hold new starts while it would otherwise be ready
+                        if (!(d.precondition ? d.precondition(c) : nullptr)) g_quietHoldUntil = now + kQuietHoldSec;
+                        g_lastPre[d.id] = "waiting for the runner to be quiet (no other test running)";
+                        continue;
+                    }
+                    if (!d.quiet && now < g_quietHoldUntil) { g_lastPre[d.id] = "held: a quiet-window test is waiting for the runner to drain"; continue; }
                     const char* why = d.precondition ? d.precondition(c) : nullptr;
                     g_lastPre[d.id] = why ? why : "";
                     if (why) continue;
@@ -448,6 +583,7 @@ namespace MFO::SelfTest {
                     r.startedAt = now;
                     FixtureRequest req;
                     if (d.fixtures) d.fixtures(c, req);
+                    req.spawn.holdAliveHealth = HoldAliveHealthFor(!req.rows.empty(), d.timeoutSec);   // finite lend, only in exclusive mode
                     if (req.spawn.on) {   // ONE spawn-using run at a time, globally: a second waits (this test is tried again next pass)
                         bool other = false;
                         for (const auto& [fid, rr] : g_runs) other = other || rr.spawnRun;
@@ -456,7 +592,7 @@ namespace MFO::SelfTest {
                     r.s = std::move(s);
                     r.spawnRun     = req.spawn.on;
                     r.respawnsLeft = req.spawn.on ? req.spawn.respawns : 0;
-                    r.graceUntil   = 10.0f;
+                    r.graceUntil   = kSpawnGraceSec;
                     spdlog::info("[selftest] START {} ({}) on {:08X} '{}': timeout {:.0f}s, setup asked: {} item(s), {} spell(s), {} temp row(s), "
                                  "class snapshot {}, hostile {}{}, probes {:#x}",
                                  d.id, d.ref, a_id, NameOf(a), d.timeoutSec, req.items.size(), req.spells.size(), req.rows.size(),
@@ -478,7 +614,7 @@ namespace MFO::SelfTest {
                     {
                         std::lock_guard lk(g_mx);
                         for (const auto& d : Reg()) {
-                            if (g_results.contains(d.id)) continue;
+                            if (g_results.contains(d.id) || g_retired.contains(d.id)) continue;
                             anyPending = true;
                             const auto it = g_lastPre.find(d.id);
                             if (it == g_lastPre.end() || it->second.empty()) allBlocked = false;
@@ -504,7 +640,8 @@ namespace MFO::SelfTest {
                     }
                 }
                 if (ack && !ack->ok && ack->refuse) {
-                    Finish(a_id, r, Step::Retry("not run: " + ack->note), "RETRY", false, std::chrono::seconds(120));
+                    g_gateRefused.insert(r.def->id);
+                    Finish(a_id, r, Step::Retry("not run: " + ack->note), "RETRY", false, std::chrono::seconds(120), false);
                     g_runs.erase(it);
                     return;
                 }
@@ -514,6 +651,7 @@ namespace MFO::SelfTest {
                     return;
                 }
                 if (ack) {
+                    g_gateRefused.erase(r.def->id);
                     r.fixturesReady = true;
                     r.fixtureNote   = ack->note;
                     r.startedAt     = Clock::now();
@@ -531,6 +669,26 @@ namespace MFO::SelfTest {
                 return;
             }
 
+            if (r.spawnRun) {   // INTRUDER WATCH (Intruder.cpp, marth 2026-12-08): another actor in the fight stops the fight and holds the run
+                RE::FormID foeId = 0;
+                {
+                    std::lock_guard lk(g_mx);
+                    if (auto k = g_spawnRef.find(r.token); k != g_spawnRef.end()) foeId = k->second;
+                }
+                IntruderTick(a_id, r.token, foeId, r.def->id);   // rate-limited; the work is posted to the main thread
+                if (IntruderTakeResumed(a_id, r.token)) r.graceUntil = r.elapsed + 8.0f;   // the main thread re-engaged the foe: a fresh walk-up grace
+                float heldSec = 0.0f;
+                if (IntruderHeld(a_id, r.token, heldSec)) {   // clock and steps paused
+                    if (heldSec >= r.def->timeoutSec) {
+                        Finish(a_id, r,
+                               Step::RetryCant(std::format("intruder {} held the test {:.0f} s (the test's own timeout): the fight was never clear of an unintended combatant",
+                                                           IntruderNote(a_id), heldSec)),
+                               "RETRY");
+                        g_runs.erase(it);
+                    }
+                    return;
+                }
+            }
             r.elapsed += a_dt;
             r.sinceStep += a_dt;
             RE::Actor* hostile = nullptr;
@@ -556,7 +714,7 @@ namespace MFO::SelfTest {
                 if (!inCombat && r.elapsed < r.graceUntil) inCombat = true;   // the hostile is still walking up: the fight has not begun, not ended
             }
             Ctx c{ a, a_id, &a_st, inCombat, r.elapsed, r.def->timeoutSec, r.startedAt, g_seen[a_id], &r.s,
-                   hostile, r.respawnsLeft, r.spawnRun, r.everInCombat };
+                   hostile, r.respawnsLeft, r.spawnRun, r.everInCombat, r.token };
             if (r.elapsed >= r.def->timeoutSec) {
                 Step s = r.def->onTimeout ? r.def->onTimeout(c) : Step{};
                 if (s.v == Verdict::Running)
@@ -648,6 +806,10 @@ namespace MFO::SelfTest {
         }
         if (afterLoad) {
             ApplyResetIni();
+            ApplyCodeRetestRowOrder();
+            ApplyCodeRetest1207d();
+            ApplyCodeRetest1208();
+            ApplyCodeRetest1207c();   // to add another one-shot retest: a marker + id list like these two, called here
             LogPending("after load", true);
         }
         if (postOrphans) {
@@ -692,15 +854,25 @@ namespace MFO::SelfTest {
         // OUTLIVES a load is a probe flag switched on in memory: put it back before the runs are forgotten.
         for (auto& [fid, r] : g_runs) {
             if (r.setup.probes & kProbeAim) Config::g_aimProbe.store(r.setup.probePrev[0]);
+            // F2: a test's own teardown puts back what OUTLIVES a load (bRapportBias, bClassInfo, the rank override). The checks' teardowns only
+            // store atomics / erase a selftest map (idempotent, no g_followers, no engine call; none writes a co-saved field), so they are safe while the world is replaced.
+            if (r.def && r.def->teardown) r.def->teardown(fid, r.s);
         }
+        ClearRapportRankOverrides();
+        ClearIausCombatOverrides();
+        IntruderForget(0);
         g_runs.clear();
+        g_quietHoldUntil = {};
         g_seen.clear();
         g_pick.clear();
         g_backoff.clear();
+        g_retryCount.clear();
+        g_retired.clear();
         g_last       = {};
         g_orphanWait = 0.0f;
         g_classWait  = 0.0f;
         g_lastPre.clear();
+        g_gateRefused.clear();
         g_blockedAnnounced = false;
         g_devEntries.clear();   // card C5c: applied once per load
         g_devParsed         = false;
@@ -708,17 +880,23 @@ namespace MFO::SelfTest {
         g_devWarnedWait     = false;
         g_devWarnedInactive = false;
         ClearTestState();
-        std::lock_guard lk(g_mx);
+        std::vector<RE::FormID> exclusiveEnded;   // F7: the OFF line for every follower whose exclusive episode this ends (logged after g_mx)
+        std::unique_lock lk(g_mx);
+        for (const auto& [fid, rows] : g_runRows) if (!rows.empty()) exclusiveEnded.push_back(fid);
         g_results.clear();
         g_ledger.clear();
         g_classSnaps.clear();
         g_runRows.clear();
+        g_gatedNoted.clear();
         g_spawnRef.clear();
         g_classOrphans.store(false);
         g_acks.clear();
         g_resetGeneration       = 0;
         g_orphanCleanupInFlight = false;
         g_afterLoad             = true;
+        lk.unlock();
+        for (const auto fid : exclusiveEnded)
+            spdlog::info("[selftest] exclusive {:08X}: OFF (load/revert clear): his own rows, IAUS and logistics act again", fid);
     }
 
 }

@@ -236,7 +236,12 @@ if(MFO_DEV_SELFTEST)
         selftest/TestsBuffPotion.cpp
         selftest/TestsPerkEffects.cpp
         selftest/TestsStorage.cpp
+        selftest/TestsCarrier.cpp
+        selftest/TestsChecks.cpp
+        selftest/TestsSweep.cpp
+        selftest/Intruder.cpp
         selftest/Setup.cpp
+        apmf/DevCarrier.cpp
     )
     target_compile_definitions(${PROJECT_NAME} PRIVATE MFO_DEV_SELFTEST=1)
     message(STATUS "MFO: DEV SELF-TEST BUILD (MFO_DEV_SELFTEST=ON) -- not a release DLL")

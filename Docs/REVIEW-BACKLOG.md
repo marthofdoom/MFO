@@ -4380,6 +4380,27 @@ Raised against `121edc4c` (`fix/gem-picker`). Full verbatim findings: `_agentlog
 - **F9, SEV-4 (verbatim):** fourth copy of the costliest-hostile-effect element rule (SpellBook.cpp:355, classes/Defaults.cpp:162, iaus/Candidates.cpp:160 SpellResistAv, now Gear.cpp ~1040). Principle 12: one reader; hoist a shared reader in a backlog drain.
   Reasoning / state: OPEN. The gem tally's copy is now `logistics/Gear.cpp` GemReconcilePrefsFor (the per-row castElement read). Drain: one shared "damage element of a spell" reader (std-only on facts, or a small RE-side helper) called by all four.
 
+### MC0-CARRIER-DRIVER: review on 1c254fcc (Opus 5.5, tier B, DEV-only code); F3 / F5 / F6 / F7 / F8 deferred
+
+Raised against `1c254fcc` (`feat/mc0-carrier-driver`). Full verbatim findings: `_agentlogs/mfo/review-mc0.md`. F1 (SEV-2), F2 (SEV-3) and F4 (SEV-4) were fixed in the fix round on the same branch (`native/selftest/TestsCarrier.cpp`). All of it is `MFO_DEV_SELFTEST` code, no release path.
+
+- **F3, SEV-4 (verbatim):** conc_self: the "held 10 s" is logged on a separate line after the RESULT, not in the RESULT evidence; "stopped by the claim" is not observed. Put the hold into the RESULT text.
+  Reasoning: a log-evidence gap, not a wrong verdict; the hold is reported by design ("reported, never judged"), so the RESULT can wait for the drain.
+- **F5, SEV-4 (verbatim):** Registry order: RegisterCarrier is last, so on a save with other pending tests every carrier test waits behind them; no only-these filter. Session cost, not correctness (Deck instructions cover it).
+  Reasoning: costs session time only; the Deck run instructions already name the order.
+- **F6, SEV-5 (verbatim):** capacity_neg PASS text says "no item" - MFO observes no cast/no effect only; the item verdict is APMF.log's (the text does point there). Wording.
+  Reasoning: the PASS text already points at APMF.log for the item verdict.
+- **F7, SEV-5 (verbatim):** g_lendAcks entries never erased per token (cleared only on ClearCarrierState). Bounded by run count.
+  Reasoning: dev-only, a few bytes per run.
+- **F8, SEV-5 (verbatim):** A save holding a live lend/lendp loaded by an OLDER dev DLL drops the entry (by name) and never takes the permanent lend back. Dev-only, downgrade-only.
+  Reasoning: needs a downgrade of a dev DLL over a save with a live lend; the orphan floor covers saves loaded by this DLL.
+
+### SELFTEST-ROWORDER: review on e334c587 (Opus 5.5, tier B, DEV-only code); F6 deferred
+
+Raised against `e334c587` (`feat/mc0-carrier-driver`). Full verbatim findings: `_agentlogs/mfo/review-selftest-roworder-1207.md`. F1-F5 were fixed in the fix round on the same branch (`native/selftest/`, MAP.md EXCLUSIVE MODE).
+
+- **F6, SEV-5 (verbatim):** native_first PASS needs plain>0 but does not tie the cast to MFO's claim (an engine-native cast plus an unrelated later MFO claim in the window still PASSes). Acceptable for now; note only.
+  Reasoning: the reviewer accepted it for now; a PASS still needs MFO's own native claim filed in the window, and the engine cast and the claim landing together unrelated is a narrow overlap in a dev-only test.
 ### S1A-DRIVER: review on 5b996007 (Opus, tune driver S1a, Python only, verdict fix F1-F4 + F6); F1-F7 fixed or ruled on `feat/sim-s1a` (fix round), F8-F12 here
 
 Raised against `5b996007` (`feat/sim-s1a`). Full verbatim findings and the cleared ledger: `_agentlogs/mfo/review-s1a.md` (end). F1 (gap refresh ADDS a fresh block on top, marth 12-01 "Add fresh maps on top"), F2 (reuse per scope cell@world/cfg), F3 (poison deletes the order carry; a carry fed by reused rows is never "same"), F4 (liveness context hashes the knob definitions), F5 (coordinator: every carried dead knob probed under another id), F6 (iaus-sim-v4.md 26.4: a gap seed is 4 natural fights + 1 per named scenario; cap 48 = seeds) and F7 (tune_reader on, marth 12-01 "Keep it precise") were done in the fix round. Cross-referenced from MAP.md's tune driver S1a entry.
