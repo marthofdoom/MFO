@@ -1958,13 +1958,62 @@ namespace MFO::APMFBridge {
     void          ResetCombatMoveServed();
     bool          PowerAttackRoadSupported();
     std::uint32_t RequestPowerAttack(RE::FormID a_follower, RE::FormID a_foe);
-    // 11-25 deck-strict: StrictOrderMoving = a strict order of ours stands on him and he is Travelling or Returning (ABI >= 48,
-    // GetMoveOrderState, any thread, lock-free); Harbinger refuses attacks then, so MFO does not ask. PowerAttackBackedOff: a power
-    // attack was refused / failed less than 5 s ago (logs once per 5 s). Both worker road.
-    bool          StrictOrderMoving(RE::FormID a_follower);
+    // 11-25 deck-strict: PowerAttackBackedOff: a power attack was refused / failed less than 5 s ago (logs once per 5 s). Worker
+    // road. The "a strict order walks him" read moved to MoveOrderRefusesAttacks (M-1, the block below).
     bool          PowerAttackBackedOff(RE::FormID a_follower);
     void          PollCombatMove(RE::FormID a_follower);
     void          CombatMoveProbeTick(RE::Actor* a_follower);
+    // ── STRICT MOVE ORDERS (Harbinger ch.24 kApproach_Strict, ABI v48) -- apmf/MoveOrder.cpp, M-1 slice S1 ─────────────────────
+    // THE ONE SENDER. Every strict claim MFO files goes through this file; a client (the dev rows, M-2's pass, a gambit, a run) is a
+    // CALLER, never a second filer. Plan: Docs/research/2026-12/m1-move-order-adoption-plan.md section 2. Nothing is saved.
+    // OrderMode values = APMF_API::MoveMode = Iaus::Move::MoveMode (static_assert'ed in MoveOrder.cpp). Free here is Harbinger's
+    // LEASHED Free (the claim stays, he fights around the last order's point inside claimR); the PLAIN Free of the lab (no leash)
+    // is MoveOrderClear (marth 2026-12-13 Q1). OrderClient rows (name, rank, restoresPrevious) are kOrderClients in MoveOrder.cpp.
+    // OrderSpec: Stand / GoTo / Kite carry explicit radii (arriveR >= 8, leashR >= arriveR, never 0); Free carries 0 and 0 and its
+    // point is not read. claimR (>= 24) is the claim's R: the Free leash and the ch.23 test radius, fixed for the claim's life.
+    // THREADS: Send / Service / Clear on the pump worker; Read / Stands / RefusesAttacks / UnservedWhy any thread; ClearAll in
+    // ClearTransientState (the drained-pump load window). SetMoveOrder runs on the MAIN thread through one MainThread::RunOrPost
+    // closure per follower at a time (INVARIANTS #83). Own LEAF mutex g_orderMx: no Harbinger call and no other lock under it.
+    enum class OrderMode : std::uint8_t { Free = 0, Stand = 1, GoTo = 2, Kite = 3 };
+    enum class OrderClient : std::uint8_t { Dev = 0, Run = 1, Pass = 2, Gambit = 3 };
+    struct OrderSpec {
+        OrderMode    mode = OrderMode::Stand;
+        RE::NiPoint3 point{};
+        float        leashR = 0.0f;
+        float        arriveR = 0.0f;
+        OrderClient  client = OrderClient::Dev;
+        float        claimR = 0.0f;
+    };
+    // One read for every consumer. ours = a claim of this file stands AND Harbinger's ch.24 record names its handle. live = a slot
+    // stands in this file. mode..passed = GetMoveOrderState (APMF_MoveOrderInfo; counters belong to `gen`, read them against
+    // ackGen, trap T5). approachState = GetCombatApproachState while ours, else 0. sentSeq / ackSeq / lastResult = the
+    // SetMoveOrder road (lastResult -1 = nothing answered yet). ackGen = the gen of the last ACCEPTED order, latched by Service
+    // the first lap Harbinger publishes it (its next ch.24 sweep, never inside SetMoveOrder); while ackGenPending it is NOT known
+    // yet (0, or the previous accepted order's gen is gone): judge no counter against it then. ended = why the last claim ended
+    // (a string literal), kept until the next Send; nullptr = none.
+    struct OrderView {
+        bool          ours = false, live = false;
+        std::uint32_t mode = 0, phase = 0, gen = 0, arrivedCount = 0, blockedCount = 0, lastBlockWhy = 0, displacedCount = 0,
+                      sinceMs = 0, passed = 0;
+        float         dist = -1.0f, stopError = 0.0f;
+        std::uint32_t approachState = 0;
+        std::uint32_t sentSeq = 0, ackSeq = 0;
+        std::int32_t  lastResult = -1;
+        std::uint32_t ackGen = 0;
+        bool          ackGenPending = false;
+        OrderClient   client = OrderClient::Dev;
+        const char*   ended = nullptr;
+    };
+    const char* MoveOrderUnservedWhy();                                  // any thread. nullptr = served
+    const char* MoveOrderSend(RE::Actor* a_follower, const OrderSpec& a_spec);   // WORKER. nullptr = taken, else why not
+    void        MoveOrderService(RE::FormID a_follower);                // WORKER, every combat lap of a fighting follower
+    OrderView   MoveOrderRead(RE::FormID a_follower);                   // any thread
+    void        MoveOrderClear(RE::FormID a_follower, const char* a_why);   // WORKER. Releases the claim. a_why: a string literal
+    bool        MoveOrderStands(RE::FormID a_follower);                 // any thread
+    // Replaces StrictOrderMoving: ours && mode != Free && phase Travelling / Returning (trap T8: Returning under Free is the engine's
+    // own walk and Harbinger refuses no attack then). false when no order of ours stands, without a Harbinger call. Any thread.
+    bool        MoveOrderRefusesAttacks(RE::FormID a_follower);
+    void        MoveOrderClearAll();                                    // ClearTransientState (g_mx then g_orderMx)
     // ── BLOCK (Harbinger ch.31, ABI v43, kCombatMove_Block / kCombatMove_BlockEnd) -- apmf/BlockClaims.cpp ────────────
     // The gambit action "Block" (act.block): a HELD guard for [Evaluator] fBlockHoldSeconds. Harbinger raises it by the
     // engine's own Left Attack action, keeps it up for the window (his own offense and the engine's shorter block do not

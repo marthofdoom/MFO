@@ -4532,3 +4532,18 @@ Raised against 5bf4af3d (feat/summon-count S1, Opus tier-3 review 2026-12-14, ve
 
 ### MFO-B911 (SEV-5) -- in-memory substrate switch vs an INI reload mid-run
 Raised against 5bf4af3d (feat/summon-count S1, Opus tier-3 review 2026-12-14, verbatim): "SetupTeardown / ClearAll store the pre-run bSubstrateCasts back; a Config reload during the run (its value would be overwritten at teardown) or turning it back on mid-run (the run then goes down the substrate road and RETRY/FAILs with logs). Dev only."
+### MFO-B912 (SEV-4) -- MoveOrderRefusesAttacks does not model Harbinger's blocked / long-walk attack window
+Raised against 5d3ae352 (feat/m1-move-orders, M-1 S1, Opus tier-3 review 2026-12-13, verbatim): "MoveOrderRefusesAttacks does not model Harbinger's exception ("A blocked walk (2.5 s without moving) or a 15 s walk allows attacks for 4 s", APMF_API-REFERENCE "Attacks on the way"). MFO withholds power attack/bash in windows where Harbinger would allow them. StrictOrderMoving had the same gap, so this is not a regression. Backlog."
+Reviewer's reasoning: not a regression (the replaced StrictOrderMoving had the same gap); it only withholds MFO's own power attack / bash in a window Harbinger would allow. Code: `apmf/MoveOrder.cpp` `MoveOrderRefusesAttacks`, `apmf/MoveOrderRules.h` `RefusesAttacks`.
+
+### MFO-B913 (SEV-5) -- move-order sender: a Clear racing the closure logs a WARN BadHandle for a claim MFO itself cleared
+Raised against 5d3ae352 (verbatim): "benign race with noise. Between RunSend's first lock check and SetMoveOrder, a worker Clear/re-file can release the handle. Harbinger then answers BadHandle (2) and RunSend logs a WARN "ACK #n result 2 ..." for a claim that MFO itself cleared. No state is written (the slot check fails). Noise only."
+Reviewer's reasoning: no state is written, noise only. Code: `apmf/MoveOrder.cpp` `RunSend`.
+
+### MFO-B914 (SEV-5) -- one Harbinger-side throw in SetMoveOrder turns orders off for the whole load
+Raised against 5d3ae352 (verbatim): "SetMoveOrder documents "a throw inside returns kMoveOrder_NotInstalled". Under the plan's per-load rule, one Harbinger-side throw turns orders off for the whole load (one WARN). This follows the plan. Noted only."
+Reviewer's reasoning: follows the plan's per-load rule (Docs/research/2026-12/m1-move-order-adoption-plan.md section 2); noted only. Code: `apmf/MoveOrder.cpp` `MoveOrderService` step 1 (`g_loadUnserved`).
+
+### MFO-B915 (SEV-3, pre-existing) -- ClearRangeCloses / ClearDisengage forget their ch.24 handles without Release
+Raised against 5d3ae352 (verbatim, from the review's F2): "Diagnostics.cpp PostCriticalRelease (~:366-380) calls APMFBridge::ClearTransientState on the main thread when a critical tick stage stops, "releasing ... every Harbinger claim so no follower stays frozen". There is no load there, so Harbinger drops nothing. [...] The siblings ClearHealApproaches/ClearOffenseApproaches do Release. ClearRangeCloses/ClearDisengage do not, which is the same hole and pre-existing, out of scope."
+Reviewer's reasoning: the same hole F2 found in MoveOrderClearAll (fixed there in the S1 fix round by copying the handles under the leaf lock and releasing after it): a mid-session ClearTransientState leaves the H4 range-close and H3 disengage claims standing in Harbinger with MFO's handle thrown away, until a load. Pre-existing, not fixed in the S1 fix round (brief: note it, don't fix it). Code: `apmf/Bridge.cpp` `ClearTransientState` -> `ClearRangeCloses`, `ClearDisengage`.

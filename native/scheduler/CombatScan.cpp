@@ -821,6 +821,7 @@ namespace MFO::Scheduler {
                 APMFBridge::ReleaseOffenseApproach(id, "combat ended", true);   // ch.24 offense approach
                 APMFBridge::ReleaseGroundStep(id, "combat ended");              // ch.24 step back (a point claim)
                 APMFBridge::ReleaseRangeClose(id, "combat ended");              // ch.24 spell-range close (batch I, H4)
+                APMFBridge::MoveOrderClear(id, "combat ended");                 // M-1: a strict order (T9: left standing it re-applies next fight)
                 Concealment::Release(id, "combat ended");                       // card G3: a hide run and its drive
                 g_reachHold.erase(id);   // fix/mfo-unreachable-flyer: and its reach hold (no line: the fight is over)
 
@@ -1193,6 +1194,7 @@ namespace MFO::Scheduler {
                 APMFBridge::ReleaseOffenseApproach(id, "retreating");
                 APMFBridge::ReleaseGroundStep(id, "retreating");
                 APMFBridge::ReleaseRangeClose(id, "retreating");
+                APMFBridge::MoveOrderClear(id, "retreating");   // M-1: a strict order would pull him back to its point
                 Concealment::Release(id, "retreating");   // card G3: the retreat has its own road
                 APMFBridge::ReleaseHideHold(id, "retreating");       // G2: no movement block over the retreat travel
                 // While falling back, do NOT run the gambit table: a cast rule
@@ -1404,6 +1406,7 @@ namespace MFO::Scheduler {
         Actuation::TickBuffLanded(f);        // buff-then-bow: judge a self-buff released at its fire (landed, or R2-1 never-landed at the cap)
         APMFBridge::TickRangeClose(id);      // batch I H4: end a spell-range close that is over, leashed or no longer asked for
         APMFBridge::ServiceGroundStep(id);   // Harbinger ch.24 on a point: end a step back that is over (one outcome line)
+        APMFBridge::MoveOrderService(id);    // M-1 strict order: send the newest spec once the claim is visible, read its end (no order: no call)
         // Card G3 (Concealment.cpp): a hide run holds him (running to the point, or the bounded hold at it). No rule scan
         // this lap, as in a retreat: a cast or an attack named now would fight the run's own Offense deny. No own-OOC
         // logistics either (a loot walk armed under the run would fight it for the same body).

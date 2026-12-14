@@ -209,6 +209,7 @@ add_commonlibsse_plugin(${PROJECT_NAME} SOURCES
     apmf/BlockClaims.cpp
     apmf/StyleClaims.cpp
     apmf/GroundApproach.cpp
+    apmf/MoveOrder.cpp
     apmf/Disengage.cpp
     apmf/ErrandWork.cpp
     apmf/TauntClaims.cpp

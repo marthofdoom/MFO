@@ -20,6 +20,7 @@
 #include "MainThread.h"
 #include "progression/ProgAllocator.h"
 #include "apmf/APMFBridge.h"
+#include "apmf/MoveOrderRules.h"   // strict.attack_predicate (pure)
 
 #include <cmath>
 #include <deque>
@@ -620,6 +621,25 @@ namespace MFO::SelfTest {
         }
         Step PerkTimeout(Ctx& c) { return Step::Retry("no settled perk-entry read in the window: " + c.s->note); }
 
+        // strict.attack_predicate (M-1 S1, pure): MoveOrderRefusesAttacks's rule over every mode the sender sends x every phase.
+        // True EXACTLY for Stand / GoTo / Kite while Travelling or Returning (never Free: its Returning is the engine's own walk).
+        Step AttackPredicateStep(Ctx&) {
+            namespace MR = APMFBridge::MoveOrderRules;
+            static constexpr const char* kModes[MR::kModeCount] = { "Free", "Stand", "GoTo", "Kite" };
+            std::string bad;
+            std::uint32_t rows = 0;
+            for (std::uint32_t m = 0; m < MR::kModeCount; ++m) {
+                for (std::uint32_t ph = 0; ph < MR::kPhaseCount; ++ph) {
+                    const bool want = (m == 1 || m == 2 || m == 3) && (ph == 2 || ph == 4);   // Harbinger's numbers, spelt out
+                    const bool got = MR::RefusesAttacks(m, ph);
+                    ++rows;
+                    if (got != want) bad += std::format("[{} phase {}: got {}, want {}] ", kModes[m], ph, got, want);
+                }
+            }
+            if (!bad.empty()) return Step::Fail("RefusesAttacks rows wrong: " + bad);
+            return Step::Pass(std::format("{} RefusesAttacks rows (4 modes x 9 phases) as expected", rows));
+        }
+
     }
 
     void RegisterSinks() {
@@ -706,6 +726,8 @@ namespace MFO::SelfTest {
         Register({ "hms.above_parity_gate", "86e3jw3b4 (e3d15c4)",
                    "out of combat, the same HMS record as hms.cap_holds; judged only when a player level-up happens in the window, else INFO with the standing numbers",
                    60.0f, HmsPre, nullptr, HmsGateStep, HmsGateTimeout });
+        Register({ "strict.attack_predicate", "M-1 S1", "(pure) the strict-order attack refusal rule over 4 modes x 9 phases", 10.0f,
+                   nullptr, nullptr, AttackPredicateStep, nullptr });
         Register({ "prog.perk_entries_unique", "1dfcuabcrqq",
                    "a follower enrolled in Progression with at least one MFO-granted rank, loaded nearby, 30 s in "
                    "the party",

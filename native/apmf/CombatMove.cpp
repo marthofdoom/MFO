@@ -29,7 +29,6 @@ namespace MFO::APMFBridge {
     namespace {
         constexpr std::uint32_t kCombatMoveMinAbi = 38;   // the ABI that first serves intent 31 and carries GetCombatMoveState
         constexpr std::uint32_t kPowerAttackMinAbi = 44;  // the ABI that builds kCombatMove_PowerAttack
-        constexpr std::uint32_t kStrictMinAbi = 48;       // the ABI that serves strict orders (GetMoveOrderState)
         // 11-25 deck-strict: a power attack Harbinger refused or failed is not asked again at once. The back-off is one tunable.
         constexpr std::chrono::milliseconds kPowerBackoff{5000};
         constexpr std::chrono::milliseconds kBackoffLogEvery{5000};   // the back-off line, once per this per follower
@@ -188,13 +187,6 @@ namespace MFO::APMFBridge {
                          std::chrono::duration<float>(it->second.until - now).count());
         }
         return true;
-    }
-
-    bool StrictOrderMoving(RE::FormID a_follower) {
-        const auto* api = g_apmf.load(std::memory_order_relaxed);
-        if (!api || api->abiVersion < kStrictMinAbi) return false;
-        const std::uint32_t phase = reinterpret_cast<const APMF_API::APMF_API_v48*>(api)->GetMoveOrderState(a_follower, nullptr);
-        return phase == APMF_API::kMovePhase_Travelling || phase == APMF_API::kMovePhase_Returning;
     }
 
     void PollCombatMove(RE::FormID a_follower) {
