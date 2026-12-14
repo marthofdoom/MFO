@@ -2565,7 +2565,7 @@ Verbatim: "Before StyleVotesReady, the !ready branch already uses bestMeleeSkill
 ### MFO-B559 (SEV-4, OPEN, cast/EquipWeigh.cpp ServicePreference ~459, raised against 943efcf) -- D4 classifies only the FIRST missing entry
 Opus tier-A review of the ABI v33 batch, finding F4 (as relayed by the coordinator): "D4 classifies only the first missing entry, cast/EquipWeigh.cpp ~459." With the per-entry read (MFO-B262 fixed) the missing entry is classified by its own state, but `missForm` / `missSlot` is still the first declared entry not in its hand. When that first one reads Declared / ZeroScore / HandHeld (not a scored miss) and a later missing entry reads Lifted / Leading, D4 does not escalate for the later one. Fix shape: walk every missing entry and run the clock on the first one whose own state is a scored miss. Deferred (SEV-4).
 
-### MFO-B560 (SEV-4, OPEN, Board.cpp WndProcHook WM_CHAR, against 01c1cc3, Opus review of fix/wndproc-callwindowproc) -- ANSI WM_CHAR fed to AddInputCharacterUTF16 (pre-existing)
+### MFO-B560 (SEV-4, FIXED on fix/board-unicode-input 2026-12-13 per marth 11-09 W-API ruling: SetWindowLongPtrW + CallWindowProcW; characters outside the process ANSI code page still cannot arrive because the game pumps with PeekMessageA, Board.cpp WndProcHook WM_CHAR, against 01c1cc3, Opus review of fix/wndproc-callwindowproc) -- ANSI WM_CHAR fed to AddInputCharacterUTF16 (pre-existing)
 Verbatim: "SetWindowLongPtrA also makes the window ANSI. From then on our thunk, and every proc below it, gets ANSI WM_CHAR. Characters outside the system ANSI code page arrive as '?'. On a CJK code page they arrive as split lead and trail bytes. So AddInputCharacterUTF16(wParam) is wrong for non-ASCII." Fix: "keep the A subclass, and in the WM_CHAR branch convert ANSI to UTF-16 with MultiByteToWideChar(CP_ACP). Buffer a lead byte when IsDBCSLeadByte says so, then convert the pair." Switching to the W API is a marth decision: it would expose later direct-call subclassers (the same crash pattern) to MFO's W proc. Also: MEO and MAO carry the same direct-call `return func(...)` (out of MFO scope, reported to marth).
 
 ### MFO-B561 (SEV-4, RESOLVED by marth 2026-11-09: Thief 0.20 and Master Thief 0.20 encoded, Templar no cap with a C8 TODO for a vs-undead power floor, classes/ClassTable.cpp ch.18 column, against bc39bee, Opus review of feat/classes-c1-c2) -- draft ch.18 caps not encoded where the walkthrough is silent
@@ -4547,3 +4547,21 @@ Reviewer's reasoning: follows the plan's per-load rule (Docs/research/2026-12/m1
 ### MFO-B915 (SEV-3, pre-existing) -- ClearRangeCloses / ClearDisengage forget their ch.24 handles without Release
 Raised against 5d3ae352 (verbatim, from the review's F2): "Diagnostics.cpp PostCriticalRelease (~:366-380) calls APMFBridge::ClearTransientState on the main thread when a critical tick stage stops, "releasing ... every Harbinger claim so no follower stays frozen". There is no load there, so Harbinger drops nothing. [...] The siblings ClearHealApproaches/ClearOffenseApproaches do Release. ClearRangeCloses/ClearDisengage do not, which is the same hole and pre-existing, out of scope."
 Reviewer's reasoning: the same hole F2 found in MoveOrderClearAll (fixed there in the S1 fix round by copying the handles under the leaf lock and releasing after it): a mid-session ClearTransientState leaves the H4 range-close and H3 disengage claims standing in Harbinger with MFO's handle thrown away, until a load. Pre-existing, not fixed in the S1 fix round (brief: note it, don't fix it). Code: `apmf/Bridge.cpp` `ClearTransientState` -> `ClearRangeCloses`, `ClearDisengage`.
+
+### MFO-B916 (SEV-3) -- board W subclass: a later A-installing direct caller crashes (docs: MAP Board What breaks + compat note)
+Raised against 7833be62 (fix/board-unicode-input, Opus review 2026-12-13, F1; marth accepted the W risk 11-09 Q4). Full verbatim text: /mnt/gaming/modlists/Projects/_agentlogs/mfo/review-board-unicode.md F1.
+
+### MFO-B917 (SEV-4) -- board W input: IME results now generated in Unicode form and converted down to the game's ANSI proc; untestable here, needs a CJK/IME user (test list)
+Raised against 7833be62 (Opus review 2026-12-13, F2). Full verbatim text: /mnt/gaming/modlists/Projects/_agentlogs/mfo/review-board-unicode.md F2.
+
+### MFO-B918 (SEV-4) -- board W input: DBCS split-character rejoin documented for Wine only, unverified on Windows (no worse than before)
+Raised against 7833be62 (Opus review 2026-12-13, F3). Full verbatim text: /mnt/gaming/modlists/Projects/_agentlogs/mfo/review-board-unicode.md F3.
+
+### MFO-B919 (SEV-5) -- board W input: surrogate comment at Board.cpp ~:341-343 overstates (ImWchar16 turns a pair into U+FFFD; unreachable via PeekMessageA)
+Raised against 7833be62 (Opus review 2026-12-13, F4). Full verbatim text: /mnt/gaming/modlists/Projects/_agentlogs/mfo/review-board-unicode.md F4.
+
+### MFO-B920 (SEV-5) -- board W input: install log prints GetACP(); on Proton Wine converts with the keyboard layout code page; log that too
+Raised against 7833be62 (Opus review 2026-12-13, F5). Full verbatim text: /mnt/gaming/modlists/Projects/_agentlogs/mfo/review-board-unicode.md F5.
+
+### MFO-B921 (SEV-5) -- board W input: MAP.md ~:6697 Board LazyInit line ref drifted (:429 -> :447), neighbours likely too
+Raised against 7833be62 (Opus review 2026-12-13, F6). Full verbatim text: /mnt/gaming/modlists/Projects/_agentlogs/mfo/review-board-unicode.md F6.

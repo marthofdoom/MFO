@@ -6690,7 +6690,10 @@ funnels all rule edits through a main-thread-drained edit queue. **ImGui/
 - **Overlay mechanism (`Board.cpp:338-991`):** RENDER is offset-free — `PresentThunk`
   (`:699`)/`ResizeBuffersThunk` (`:773`) swapped into **IDXGISwapChain vtable slots 8/13**
   (frozen COM/DXGI ABI → version-independent; `HookSwapchainVtable` `:799`), the
-  unchanged `WndProcHook` swap (`:313`, WM_CHAR/WM_KILLFOCUS), and `LazyInit`
+  `WndProcHook` swap (`:326`, WM_CHAR/WM_KILLFOCUS; installed with `SetWindowLongPtrW` at `:537`
+  and dispatched only through `CallWindowProcW`, MFO-B560: WM_CHAR is UTF-16, but the game pumps with
+  `PeekMessageA` so only process-ANSI-code-page characters reach it. **What breaks:** calling `func`
+  directly, or mixing the A/W forms of install and dispatch, crashes or garbles text (2.8.2 crash)), and `LazyInit`
   (`:429`, ImGui context + DX11/Win32 backend on first Present). `TryInstallHooks`
   (`:821`) polls for the live swapchain then patches. **Hardening (2026-10-04):** the vtable is
   shared by every swapchain of the class. `LazyInit` runs only for `renderWindows[0].swapChain`

@@ -336,18 +336,29 @@ namespace MFO::Board {
                 // pumped -- and ImGui wants it via AddInputCharacter. Only while
                 // the panel is open, and only when a widget actually wants text,
                 // so ordinary gameplay keypresses are never captured.
+                // UNICODE (MFO-B560): this proc is installed with SetWindowLongPtrW,
+                // so wParam is one UTF-16 code unit whatever the class charset
+                // (user32 converts on dispatch). A supplementary character arrives
+                // as two WM_CHARs (high then low surrogate); AddInputCharacterUTF16
+                // pairs them itself. The game reads its queue with PeekMessageA, so
+                // only characters in the process ANSI code page ever reach here.
+                // WM_UNICHAR / WM_IME_CHAR are NOT fed: passed down, DefWindowProc
+                // turns them into WM_CHAR, and feeding both would type twice.
                 else if (uMsg == WM_CHAR && g_open.load() && g_ready.load()) {
                     std::scoped_lock lk(g_ioMx);
                     auto& io = ImGui::GetIO();
                     if (io.WantTextInput && wParam > 0 && wParam < 0x10000)
                         io.AddInputCharacterUTF16(static_cast<ImWchar16>(wParam));
                 }
-                // Dispatch through CallWindowProcA, never call func directly: when another
-                // mod subclassed the window with the Unicode API first, SetWindowLongPtrA
-                // hands back a WNDPROC HANDLE (a value like 0xFFFF1409), not a function
-                // pointer, and only CallWindowProc can dispatch it (crash report 2026-11-07:
-                // EXCEPTION_ACCESS_VIOLATION at 0x0000FFFF1409 with Community Shaders).
-                return CallWindowProcA(func, hWnd, uMsg, wParam, lParam);
+                // Dispatch through CallWindowProcW, never call func directly: when the
+                // proc below us has the other charset (the game's own class is ANSI),
+                // SetWindowLongPtrW hands back a WNDPROC HANDLE (a value like
+                // 0xFFFF1409), not a function pointer, and only CallWindowProc can
+                // dispatch it, translating the message to the charset that proc
+                // expects (crash report 2026-11-07: EXCEPTION_ACCESS_VIOLATION at
+                // 0x0000FFFF1409 with Community Shaders). W here because the install
+                // is W: the CallWindowProc variant must match the form we received.
+                return CallWindowProcW(func, hWnd, uMsg, wParam, lParam);
             }
             static inline WNDPROC func;
         };
@@ -518,13 +529,18 @@ namespace MFO::Board {
             }
 
             // WndProc swap: the sole window-message input path (text glyphs via
-            // WM_CHAR, focus loss via WM_KILLFOCUS). Unchanged from the old code.
+            // WM_CHAR, focus loss via WM_KILLFOCUS). Installed with the Unicode
+            // API (MFO-B560) so WM_CHAR arrives as UTF-16, and dispatched down
+            // with CallWindowProcW (see WndProcHook). Never removed (no uninstall).
+            const bool belowUnicode = IsWindowUnicode(sd.OutputWindow) != FALSE;
             WndProcHook::func = reinterpret_cast<WNDPROC>(
-                SetWindowLongPtrA(sd.OutputWindow, GWLP_WNDPROC,
+                SetWindowLongPtrW(sd.OutputWindow, GWLP_WNDPROC,
                                   reinterpret_cast<LONG_PTR>(WndProcHook::thunk)));
             g_wndProcSwapped.store(WndProcHook::func != nullptr);
-            spdlog::info("[overlay-probe] wndproc swapped (old={} captured)",
-                         reinterpret_cast<void*>(WndProcHook::func));
+            spdlog::info("[overlay-probe] wndproc swapped (old={} captured, unicode api; "
+                         "proc below {}, ansi code page {})",
+                         reinterpret_cast<void*>(WndProcHook::func),
+                         belowUnicode ? "unicode" : "ansi", GetACP());
 
             g_bbW = static_cast<float>(sd.BufferDesc.Width);
             g_bbH = static_cast<float>(sd.BufferDesc.Height);
