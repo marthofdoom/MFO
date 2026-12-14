@@ -4547,3 +4547,21 @@ Reviewer's reasoning: follows the plan's per-load rule (Docs/research/2026-12/m1
 ### MFO-B915 (SEV-3, pre-existing) -- ClearRangeCloses / ClearDisengage forget their ch.24 handles without Release
 Raised against 5d3ae352 (verbatim, from the review's F2): "Diagnostics.cpp PostCriticalRelease (~:366-380) calls APMFBridge::ClearTransientState on the main thread when a critical tick stage stops, "releasing ... every Harbinger claim so no follower stays frozen". There is no load there, so Harbinger drops nothing. [...] The siblings ClearHealApproaches/ClearOffenseApproaches do Release. ClearRangeCloses/ClearDisengage do not, which is the same hole and pre-existing, out of scope."
 Reviewer's reasoning: the same hole F2 found in MoveOrderClearAll (fixed there in the S1 fix round by copying the handles under the leaf lock and releasing after it): a mid-session ClearTransientState leaves the H4 range-close and H3 disengage claims standing in Harbinger with MFO's handle thrown away, until a load. Pre-existing, not fixed in the S1 fix round (brief: note it, don't fix it). Code: `apmf/Bridge.cpp` `ClearTransientState` -> `ClearRangeCloses`, `ClearDisengage`.
+
+### MFO-B916 (SEV-3) -- board W subclass: a later A-installing direct caller crashes (docs: MAP Board What breaks + compat note)
+Raised against 7833be62 (fix/board-unicode-input, Opus review 2026-12-13, F1; marth accepted the W risk 11-09 Q4). Full verbatim text: /mnt/gaming/modlists/Projects/_agentlogs/mfo/review-board-unicode.md F1.
+
+### MFO-B917 (SEV-4) -- board W input: IME results now generated in Unicode form and converted down to the game's ANSI proc; untestable here, needs a CJK/IME user (test list)
+Raised against 7833be62 (Opus review 2026-12-13, F2). Full verbatim text: /mnt/gaming/modlists/Projects/_agentlogs/mfo/review-board-unicode.md F2.
+
+### MFO-B918 (SEV-4) -- board W input: DBCS split-character rejoin documented for Wine only, unverified on Windows (no worse than before)
+Raised against 7833be62 (Opus review 2026-12-13, F3). Full verbatim text: /mnt/gaming/modlists/Projects/_agentlogs/mfo/review-board-unicode.md F3.
+
+### MFO-B919 (SEV-5) -- board W input: surrogate comment at Board.cpp ~:341-343 overstates (ImWchar16 turns a pair into U+FFFD; unreachable via PeekMessageA)
+Raised against 7833be62 (Opus review 2026-12-13, F4). Full verbatim text: /mnt/gaming/modlists/Projects/_agentlogs/mfo/review-board-unicode.md F4.
+
+### MFO-B920 (SEV-5) -- board W input: install log prints GetACP(); on Proton Wine converts with the keyboard layout code page; log that too
+Raised against 7833be62 (Opus review 2026-12-13, F5). Full verbatim text: /mnt/gaming/modlists/Projects/_agentlogs/mfo/review-board-unicode.md F5.
+
+### MFO-B921 (SEV-5) -- board W input: MAP.md ~:6697 Board LazyInit line ref drifted (:429 -> :447), neighbours likely too
+Raised against 7833be62 (Opus review 2026-12-13, F6). Full verbatim text: /mnt/gaming/modlists/Projects/_agentlogs/mfo/review-board-unicode.md F6.
