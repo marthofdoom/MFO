@@ -66,6 +66,9 @@ namespace MFO::SelfTest {
             if (!h || !f) return "the Skyrim.esm Healing / Flames resolvable";
             c.s->set[0] = { h };
             c.s->set[1] = { f };
+            // A one-hander in the right hand cannot produce heal-left + offense-RIGHT: not runnable on THIS follower, the other one takes it
+            // (b1a.weapon_stays_right judges that loadout). A precondition, so the wrong follower files no INFO.
+            if (MeleeInRight(c.follower)) return "a follower with no one-hander in the right hand (b1a.weapon_stays_right judges the weapon loadout)";
             return nullptr;
         }
         void B1Fix(Ctx& c, FixtureRequest& r) {
@@ -78,15 +81,24 @@ namespace MFO::SelfTest {
         }
         Step B1Step(Ctx& c) {
             auto&            s  = *c.s;
-            if (!s.b[7]) {
-                s.b[7] = true;
-                if (MeleeInRight(c.follower))
-                    return Step::Info("not applicable to this follower: he wields a one-hander in the right hand, so heal-left + offense-RIGHT cannot arise "
-                                      "(b1a.weapon_stays_right judges that loadout)");
-            }
             const RE::FormID L  = HandForm(c.follower, true);
             const RE::FormID R  = HandForm(c.follower, false);
             const bool       hl = Has(s.set[0], L), orr = Has(s.set[1], R), ol = Has(s.set[1], L);
+            // 12-07d: Adelinda carried a Falmer sword + battleaxe + greatsword; the planner keeps a weapon hand's RIGHT for the weapon (MFO-B1a,
+            // PlanCastHand -> Left), so a sample taken while a weapon owns the right hand can never show offense-right, by design. Such samples are
+            // DISCARDED (counted in n[5], not judged): only samples with no weapon hand active can pass or fail this test.
+            // The discard reads the HANDS (a weapon form in the right hand), not the planner's own predicate: a falsely-true
+            // WeaponHandActive (a stale equip claim) must show up as a FAIL here, not as discarded samples.
+            auto* rightNow = c.follower ? c.follower->GetEquippedObject(false) : nullptr;
+            if (rightNow && rightNow->As<RE::TESObjectWEAP>()) {
+                s.n[5] += 1;
+                s.note = std::format("{:.0f} samples DISCARDED while a weapon was in the right hand (the weapon keeps the right by design, MFO-B1a); judged samples {:.0f}", s.n[5], s.n[0]);
+                if (!c.inCombat) {
+                    const std::string why = "combat ended before a weapon-free heal-left + offense-right sample; " + s.note;
+                    return s.n[0] > 0 ? Step::Retry(why) : Step::RetryCant(why);   // zero judged samples = this follower cannot run it: counts toward the cap
+                }
+                return Step::Continue();
+            }
             s.n[0] += 1;
             if (hl) s.n[1] += 1;
             if (orr) s.n[2] += 1;
@@ -97,9 +109,9 @@ namespace MFO::SelfTest {
             if (hl && rf && rf->As<RE::TESObjectWEAP>()) s.n[4] += 1;
             s.note = std::format("samples {:.0f}: heal-left {:.0f}, offense-right {:.0f}, offense-LEFT {:.0f}, "
                                  "heal-left+weapon-right {:.0f} (MFO-B1a: the weapon must stay, no right claim); "
-                                 "last L '{}' R '{}'",
+                                 "last L '{}' R '{}'; {:.0f} samples discarded (weapon hand active)",
                                  s.n[0], s.n[1], s.n[2], s.n[3], s.n[4], L ? FormName(L) : "empty",
-                                 R ? FormName(R) : "empty");
+                                 R ? FormName(R) : "empty", s.n[5]);
             if (hl && orr)
                 return Step::Pass(std::format("left '{}' + right '{}' held together; {}", FormName(L), FormName(R),
                                               s.note));
@@ -112,7 +124,7 @@ namespace MFO::SelfTest {
             if (c.s->n[1] > 0 && c.s->n[2] > 0)
                 return Step::Fail("a heal in the left and an offense spell in the right were each seen, but never "
                                   "together; " + c.s->note);
-            return Step::Retry("the fight never produced both halves (heal-left and offense-right) in the window; " +
+            return Step::RetryCant("the fight never produced both halves (heal-left and offense-right) in the window; " +
                                c.s->note);
         }
 
@@ -211,7 +223,7 @@ namespace MFO::SelfTest {
         }
         Step SkoomaTimeout(Ctx& c) {
             if (SkoomaPressure(*c.s)) return Step::Pass("Skooma kept through the whole window: " + c.s->note);
-            return Step::Retry("no drink pressure on a watched pool in the window: " + c.s->note);
+            return Step::RetryCant("no drink pressure on a watched pool in the window: " + c.s->note);
         }
 
         // ── 86e3t1gfx: bound bow cast + fired ───────────────────────────────────────────────────────
@@ -261,6 +273,41 @@ namespace MFO::SelfTest {
             }
             return false;
         }
+        // COMBAT CONTROLLER AT CLAIM TIME (12-08, fix round S2): did he have a CombatController when the rule's claim fired? ONLY the pointer presence is
+        // read (the same read production does), on the MAIN thread (a posted closure). The CombatInventory items are NOT walked: StopCombat frees the
+        // inventory from any thread and UpdateCombat rebuilds it on the combat job (ENGINE_NOTES 0.48), so an item walk here could read freed memory for
+        // verdict text. Whether the spell was a warm combat item is Harbinger's combat-thread evidence in APMF.log. Text only, never the verdict.
+        struct ColdRead { bool done = false, hadCc = false; };
+        std::mutex                           g_coldMx;   // leaf lock
+        std::unordered_map<RE::FormID, ColdRead> g_cold;
+        void RequestCold(RE::FormID a_id, RE::FormID) {
+            {
+                std::lock_guard lk(g_coldMx);
+                g_cold[a_id] = ColdRead{};
+            }
+            MainThread::Post([a_id]() {
+                ColdRead r;
+                auto* a  = RE::TESForm::LookupByID<RE::Actor>(a_id);
+                auto* cc = a ? a->GetActorRuntimeData().combatController : nullptr;
+                r.hadCc  = cc != nullptr;
+                r.done   = true;
+                std::lock_guard lk(g_coldMx);
+                g_cold[a_id] = r;
+            });
+        }
+        std::string ColdText(RE::FormID a_id) {
+            ColdRead r;
+            {
+                std::lock_guard lk(g_coldMx);
+                auto it = g_cold.find(a_id);
+                if (it == g_cold.end()) return "combat controller at claim time: not read";
+                r = it->second;
+            }
+            if (!r.done)  return "combat controller at claim time: read pending";
+            if (!r.hadCc) return "combat controller at claim time: he had NO combat controller (the engine's combat items cannot exist without one)";
+            return "combat controller at claim time: present; whether the spell was a warm combat item is in APMF.log (Harbinger, combat thread): "
+                   "the '[t2a] ... CheckShouldEquip item=0x<spell>' line for the Bound Bow spell and the '[ch.8b rebuild]' lines (none = cold)";
+        }
         const char* BowPre(Ctx& c) {
             if (!g_sinkLive.load()) return "the self-test hit sink registered (posted on the first tick)";
             const RE::FormID bb = VanillaForm(kBoundBowLocal);
@@ -271,6 +318,8 @@ namespace MFO::SelfTest {
         }
         void BowFix(Ctx& c, FixtureRequest& r) {
             SpellsFixture(c, r, 0, -1);
+            r.magickaLendCover.push_back(c.s->set[0][0]);   // Bound Bow costs more than his permanent magicka on some followers ("needs 84", Cicero 64)
+            r.fillMagicka = true;
             r.rows.push_back({ Table::Combat, Vocab::kCondFoeAny, Vocab::kActCastSelf, 0.0f, c.s->set[0][0], 0 });
             r.rows.push_back({ Table::Combat, Vocab::kCondFoeAny, Vocab::kActAttack, 0.0f, 0, 0 });
             r.spawn.on = true;
@@ -293,6 +342,7 @@ namespace MFO::SelfTest {
                 if (g.enabled && Has(s.set[0], g.actionParamForm) && g.lastFiredAt >= c.startedAt && !s.b[0]) {
                     s.b[0] = true;
                     s.n[2] = c.elapsed;
+                    RequestCold(c.id, g.actionParamForm);   // the claim time: read once now (main thread), reported in every verdict text below
                 }
             auto* bow = BoundBowInHand(c.follower);
             if (bow && !s.b[1]) {
@@ -305,8 +355,8 @@ namespace MFO::SelfTest {
                 std::lock_guard lk(g_shotMx);
                 shots.assign(g_shots.begin(), g_shots.end());
             }
-            s.note = std::format("rule fired {}, bound bow in hand {}{}", s.b[0] ? "yes" : "no", s.b[1] ? "yes" : "no",
-                                 s.b[1] ? std::format(" (since t={:.1f}s)", s.n[0]) : "");
+            s.note = std::format("rule fired {}, bound bow in hand {}{}; {}", s.b[0] ? "yes" : "no", s.b[1] ? "yes" : "no",
+                                 s.b[1] ? std::format(" (since t={:.1f}s)", s.n[0]) : "", s.b[0] ? ColdText(c.id) : std::string("combat controller: rule not fired yet"));
             if (s.b[1]) {
                 for (const auto& sh : shots) {
                     if (sh.cause != c.id || sh.atMs < s.n[1] || !IsBoundBowForm(sh.source)) continue;
@@ -317,7 +367,7 @@ namespace MFO::SelfTest {
                                                   s.note));
                 }
                 if (c.elapsed - s.n[0] > 30.0f)
-                    return Step::Retry("a bound bow was in hand 30 s with no hit by it (missed, out of range, no line "
+                    return Step::RetryCant("a bound bow was in hand 30 s with no hit by it (missed, out of range, no line "
                                        "of sight, or a melee fight; a hit is the only shot signal this test trusts); " +
                                        s.note);
             }
@@ -327,7 +377,7 @@ namespace MFO::SelfTest {
             return Step::Continue();
         }
         Step BowTimeout(Ctx& c) {
-            if (!c.s->b[0]) return Step::Retry("the bound-bow rule never fired (its WHEN never held?); " + c.s->note);
+            if (!c.s->b[0]) return Step::RetryCant("the bound-bow rule never fired (its WHEN never held?); " + c.s->note);
             return Step::Retry("the window ended before a verdict; " + c.s->note);
         }
 
@@ -581,6 +631,7 @@ namespace MFO::SelfTest {
             if (g_sinkLive.load()) return;
             if (auto* holder = RE::ScriptEventSourceHolder::GetSingleton()) {
                 holder->AddEventSink<RE::TESHitEvent>(ShotSink::GetSingleton());
+                RegisterCarrierSinks();   // M-C0: the TESSpellCastEvent sink of the carrier tests
                 g_sinkLive.store(true);
                 spdlog::info("[selftest] passive hit sink registered (bound_bow.fires shot signal)");
             }
@@ -598,6 +649,11 @@ namespace MFO::SelfTest {
         }
         ClearDrivenState();
         ClearT2State();
+        ClearCarrierState();
+        {
+            std::lock_guard lk(g_coldMx);
+            g_cold.clear();
+        }
         std::lock_guard lk(g_hmsMx);
         g_hms.clear();
     }
@@ -625,11 +681,14 @@ namespace MFO::SelfTest {
             { "play.batch8", "86e3ednub", "a normal play session", "no regressions" },
         };
             for (const auto& m : T2ManualItems()) v.push_back(m);   // TestsT2.cpp: the T2 field-session steps
+            for (const auto& m : CarrierManualItems()) v.push_back(m);   // TestsCarrier.cpp: M-C0 carrier.save
+            for (const auto& m : SweepManualItems()) v.push_back(m);   // TestsSweep.cpp: the 1208 sweep's untestable items
             return v; }();
         return k;
     }
 
     void RegisterAll() {
+        RegisterChecks();       // TestsChecks.cpp: FIRST (its quiet-window test must be judged before the rest of a pick pass)
         Register({ "b1.heal_left_offense_right", "MFO-B1",
                    "(self-setup) a caster loadout (no one-hander in the right hand); temp heal + offense rules and a spawned fight",
                    120.0f, B1Pre, B1Fix, B1Step, B1Timeout });
@@ -655,6 +714,8 @@ namespace MFO::SelfTest {
         RegisterBuffPotion();   // TestsBuffPotion.cpp: buffpotion.resist_scores (feat/buff-potions), buffpotion.type_unlocks (feat/buff-stock)
         RegisterStorage();      // TestsStorage.cpp: storage.* (feat/offclass-storage, pure + one INFO)
         RegisterPerkEffects();  // TestsPerkEffects.cpp: perk.effects_table (1dfcuabd2pk, read-only)
+        RegisterCarrier();      // TestsCarrier.cpp: M-C0, the carrier row driver (Harbinger ABI v50)
+        RegisterSweep();        // TestsSweep.cpp: the 1208 sweep (fortify health, dual-wield gate, IAUS per-follower toggle)
         RegisterSummon();       // TestsSummon.cpp: summon.count_* (86e3e89w7 S1, the per-gambit summon count on the one-shot road)
     }
 

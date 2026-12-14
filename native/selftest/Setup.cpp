@@ -16,12 +16,14 @@
 //     tick after the load restores it (RestoreOrphanClassSnaps) before any test starts.
 //   * SPAWN / HURT / FIXTURES: the fixture ledger in 'MFST' (Fixtures.cpp), orphan-cleaned the same way.
 
+#include <unordered_set>
 #include "selftest/SelfTest_internal.h"
 #include "Config.h"
 #include "Followers.h"
 #include "apmf/APMFBridge.h"   // IsSubstrateAnchor: Harbinger's ghost stand-in is not a bystander
 #include "LocationTypes.h"
 #include "classes/Classes.h"
+#include "logistics/Errand.h"   // F5: Active / End when exclusive mode begins
 #include "logistics/Storage.h"   // storage.chest_roundtrip: arm / disarm the DEV round trip (86e3t212u)
 
 namespace MFO::SelfTest {
@@ -77,6 +79,37 @@ namespace MFO::SelfTest {
         const auto it = g_runRows.find(a_follower);
         return it != g_runRows.end() && !it->second.empty();
     }
+    bool ExclusiveActive(RE::FormID a_follower) { return HasRunRows(a_follower); }
+    void NoteGated(RE::FormID a_follower, const char* a_source) {
+        // F6: one line per (follower, source) per episode. The common repeat call must be cheap, so the key is built and inserted under
+        // the leaf lock only (no per-call formatting of a log line).
+        bool first = false;
+        {
+            std::lock_guard lk(g_mx);
+            first = g_gatedNoted.insert(std::format("{:08X}/{}", a_follower, a_source)).second;
+        }
+        if (first)
+            spdlog::info("[selftest] exclusive {:08X}: '{}' suppressed (only the test's temp rows act while a test runs); logged once per test",
+                         a_follower, a_source);
+    }
+    void NoteOnce(RE::FormID a_follower, const char* a_key, const char* a_message) {
+        bool first = false;
+        {
+            std::lock_guard lk(g_mx);
+            first = g_gatedNoted.insert(std::format("{:08X}/{}", a_follower, a_key)).second;
+        }
+        if (first) spdlog::info("[selftest] exclusive {:08X}: {}", a_follower, a_message);
+    }
+    std::vector<std::uint32_t> RunRowUids(RE::FormID a_follower) {
+        std::lock_guard lk(g_mx);
+        const auto it = g_runRows.find(a_follower);
+        return it == g_runRows.end() ? std::vector<std::uint32_t>{} : it->second;
+    }
+    bool IsRunSpawn(RE::FormID a_ref) {
+        std::lock_guard lk(g_mx);
+        for (const auto& [tok, ref] : g_spawnRef) if (ref == a_ref) return true;
+        return false;
+    }
     bool IsRunRow(RE::FormID a_follower, std::uint32_t a_uid) {
         std::lock_guard lk(g_mx);
         const auto it = g_runRows.find(a_follower);
@@ -100,7 +133,10 @@ namespace MFO::SelfTest {
             spdlog::info("[selftest] setup {:08X}: class snapshot taken (equipped {}, mastered mask {:X}, unlocked mask {:X}, record {})",
                          a_follower, ClassName(s.equipped), s.mastered, s.unlocked, s.hadRecord ? "existed" : "none");
         }
-        // 2. rows (front of the table = highest priority; the player's rows keep their order below)
+        // 2. rows (front of the table = highest priority; the player's rows keep their order below).
+        //    ROW ORDER RULE (12-07): the REQUESTED order is kept, the first requested row is rule 0 of its table (every test is written that
+        //    way). Each row goes in at the next free front slot of its own table, not always at begin() (that reversed the request).
+        std::size_t frontSlot[2] = {0, 0};   // rows already placed at the front, per table (Combat / Logistics)
         for (const auto& r : a_req.rows) {
             Gambit g;
             g.uid             = NextRuleUID();
@@ -116,13 +152,24 @@ namespace MFO::SelfTest {
                 std::lock_guard lk(g_mx);   // registered BEFORE the row exists: a save can never see an unregistered run row
                 g_runRows[a_follower].push_back(g.uid);
             }
-            tbl.insert(tbl.begin(), std::move(g));
-            a_out.rowUids.push_back(tbl.front().uid);
+            std::size_t& slot = frontSlot[r.table == Table::Combat ? 0 : 1];
+            const auto   at   = std::min(slot, tbl.size());
+            tbl.insert(tbl.begin() + static_cast<std::ptrdiff_t>(at), std::move(g));
+            ++slot;
+            a_out.rowUids.push_back(tbl[at].uid);
             spdlog::info("[selftest] setup {:08X}: TEMP ROW uid {} inserted at the front of the {} table: {} -> {} (form {:08X} '{}', "
                          "param {}, subject {}{})", a_follower, a_out.rowUids.back(), r.table == Table::Combat ? "combat" : "logistics",
                          r.cond, r.act, r.form, r.form ? FormName(r.form) : std::string("-"), r.condParam, static_cast<int>(r.subject),
                          r.summonCount != 1 ? std::format(", summon count {}", static_cast<int>(r.summonCount)) : std::string{});
         }
+        if (!a_out.rowUids.empty() && Logistics::Errand::Active(a_follower)) {
+            // F5: an errand armed before the run keeps his Harbinger travel claims while the planner is gated: end it now (worker, idempotent).
+            Logistics::Errand::End(a_follower, "self-test exclusive mode");
+            spdlog::info("[selftest] exclusive {:08X}: his town errand was active -- ended it (Errand::End) so nothing walks him away from the test", a_follower);
+        }
+        if (!a_out.rowUids.empty())
+            spdlog::info("[selftest] exclusive {:08X}: ON for the run ({} temp row(s)): IAUS, his own gambit rows, logistics and engage-on-sight "
+                         "are off for him until teardown; only the test's rows act", a_follower, a_out.rowUids.size());
         // 3. probes (memory only)
         if (a_req.probes & kProbeAim) {
             a_out.probePrev[0] = Config::g_aimProbe.exchange(true);
@@ -150,6 +197,7 @@ namespace MFO::SelfTest {
 
     void SetupTeardown(RE::FormID a_follower, FollowerState* a_st, std::uint32_t a_token, RunSetup& a_setup, const char* a_why) {
         // rows
+        bool exclusiveOff = false;   // the OFF line is logged after g_mx is released (F6)
         if (!a_setup.rowUids.empty()) {
             std::size_t removed = 0;
             if (a_st) {
@@ -180,8 +228,13 @@ namespace MFO::SelfTest {
                 });
                 if (it->second.empty()) g_runRows.erase(it);
             }
+            const bool left = g_runRows.find(a_follower) == g_runRows.end();
+            if (left) std::erase_if(g_gatedNoted, [&](const std::string& k) { return k.compare(0, 8, std::format("{:08X}", a_follower)) == 0; });
             a_setup.rowUids.clear();
+            exclusiveOff = left;
         }
+        if (exclusiveOff)
+            spdlog::info("[selftest] exclusive {:08X}: OFF ({}): his own rows, IAUS and logistics act again", a_follower, a_why);
         // class state
         if (a_setup.haveSnap) {
             if (RestoreClass(a_follower, a_setup.snap)) {
@@ -273,6 +326,33 @@ namespace MFO::SelfTest {
         return true;
     }
 
+    // MAIN THREAD. The PARTY never blocks (followers are essential by design): the player, the test follower, tracked followers,
+    // teammates and CurrentFollowerFaction members; plus their summons and the mounts they ride. ONE definition for the bystander
+    // gate and for the spawn-direction pick (SpawnPointFor), so the two cannot disagree about who counts.
+    bool IsPartyAligned(RE::Actor* a_follower, RE::Actor* x) {
+        auto* player = RE::PlayerCharacter::GetSingleton();
+        constexpr RE::FormID kCurrentFollowerFaction = 0x0005C84E;   // vanilla Skyrim.esm CurrentFollowerFaction
+        auto* cff = RE::TESForm::LookupByID<RE::TESFaction>(kCurrentFollowerFaction);
+        auto isParty = [&](RE::Actor* y) {
+            return y == player || y == a_follower || Followers::IsTrackedFast(y->GetFormID()) || y->IsPlayerTeammate() ||
+                   (cff && y->IsInFaction(cff));
+        };
+        if (isParty(x)) return true;
+        if (auto cmd = x->GetCommandingActor(); cmd && isParty(cmd.get())) return true;   // summons / reanimated of the player or a party member
+        if (player) {
+            const auto playerMountPtr = player->QLastRiddenMount().get();
+            if (x == playerMountPtr.get()) return true;   // the horse the player last rode
+        }
+        if (x->IsAMount()) {   // any mount a party member sits on
+            RE::NiPointer<RE::Actor> rider;
+            if (x->GetMountedBy(rider) && rider && isParty(rider.get())) return true;
+        }
+        return false;
+    }
+
+    // MAIN THREAD. A PERSON is a bystander out to the full radius (guard, crime-faction member, ActorTypeNPC).
+    bool IsPersonActor(RE::Actor* x) { return x->IsGuard() || x->GetCrimeFaction() != nullptr || x->HasKeywordString("ActorTypeNPC"); }
+
     // MAIN THREAD. The refusal reasons are the brief's: never in a town / inhabited cell, never near essential or non-hostile NPCs.
     const char* SpawnUnsafeReason(RE::Actor* a_follower) {
         auto* player = RE::PlayerCharacter::GetSingleton();
@@ -285,16 +365,8 @@ namespace MFO::SelfTest {
         static std::string s_why;
         bool blocked = false;
         constexpr float kNear2 = 3500.0f * 3500.0f;
-        constexpr RE::FormID kCurrentFollowerFaction = 0x0005C84E;   // vanilla Skyrim.esm CurrentFollowerFaction
-        auto* cff = RE::TESForm::LookupByID<RE::TESFaction>(kCurrentFollowerFaction);
-        const auto playerMountPtr = player->QLastRiddenMount().get();
-        RE::Actor* playerMount = playerMountPtr.get();   // the horse the player last rode
-        // The PARTY never blocks (followers are essential by design): the player, the test follower, tracked followers,
-        // teammates and CurrentFollowerFaction members.
-        auto isParty = [&](RE::Actor* x) {
-            return x == player || x == a_follower || Followers::IsTrackedFast(x->GetFormID()) || x->IsPlayerTeammate() ||
-                   (cff && x->IsInFaction(cff));
-        };
+        // The PARTY never blocks: see IsPartyAligned.
+        auto isParty = [&](RE::Actor* x) { return IsPartyAligned(a_follower, x); };
         auto nameOf = [](RE::Actor* x) { const char* n = x->GetName(); return std::string(n && *n ? n : "(unnamed)"); };
         // Diagnosis detail for the refusal line (a blocker the player cannot see is the field suspect): base, 3D, teammate, tracked, distance, cell.
         auto detail = [&](RE::Actor* x) {
@@ -307,22 +379,40 @@ namespace MFO::SelfTest {
         if (auto* pl = RE::ProcessLists::GetSingleton()) {
             pl->ForEachHighActor([&](RE::Actor* a) {
                 if (!a || a->IsDead() || a->IsDisabled() || isParty(a) || APMFBridge::IsSubstrateAnchor(a->GetFormID())) return RE::BSContainer::ForEachResult::kContinue;
-                // summons / reanimated of the player or a party member
-                if (auto cmd = a->GetCommandingActor(); cmd && isParty(cmd.get())) return RE::BSContainer::ForEachResult::kContinue;
-                // the player's last-ridden mount, or any mount a party member sits on
-                if (a == playerMount) return RE::BSContainer::ForEachResult::kContinue;
-                if (a->IsAMount()) {
-                    RE::NiPointer<RE::Actor> rider;
-                    if (a->GetMountedBy(rider) && rider && isParty(rider.get())) return RE::BSContainer::ForEachResult::kContinue;
-                }
                 if (a->GetPosition().GetSquaredDistance(a_follower->GetPosition()) > kNear2) return RE::BSContainer::ForEachResult::kContinue;
+                // DEV-only (marth 2026-12-01 "For our testing? I dont care"): an UNNAMED, non-hostile actor that is inert (running an
+                // IgnoreCombat package, or aggression 0) is a stray third-party carrier (an '(unnamed)' ESL-space form that trails the player
+                // across cells), not a bystander in an inhabited area. Skip it, log once per actor. Named / essential / protected NPCs
+                // still refuse exactly as before. This skip runs BEFORE the essential check: the field actor FE588807 is itself flagged essential/protected (12-01 Deck).
+                if (const char* dn = a->GetName(); !(dn && *dn) && !a->IsHostileToActor(player)) {
+                    const auto* pkg = a->GetCurrentPackage();
+                    const bool ignoreCombat = pkg && pkg->packData.packFlags.any(RE::PACKAGE_DATA::GeneralFlag::kIgnoreCombat);
+                    auto* avo = a->AsActorValueOwner();
+                    const float aggression = avo ? avo->GetActorValue(RE::ActorValue::kAggression) : 0.0f;
+                    if (ignoreCombat || aggression == 0.0f) {
+                        static std::unordered_set<RE::FormID> s_loggedSkips;   // MAIN THREAD only (both callers are MainThread::Post bodies)
+                        if (s_loggedSkips.insert(a->GetFormID()).second) {
+                            const auto* base = a->GetBaseObject();
+                            const auto* file = base ? base->GetFile(0) : nullptr;
+                            spdlog::info("[selftest] spawn gate SKIPPED unnamed actor {:08X}: base {:08X} plugin '{}', package {:08X} type {} target n/a (not decoded), "
+                                         "aggression {:.0f}, ignoreCombat={}; why: unnamed + not hostile to the player + {} (DEV third-party carrier, not a bystander)",
+                                         a->GetFormID(), base ? base->GetFormID() : 0u, file ? std::string(file->GetFilename()) : std::string("?"),
+                                         pkg ? pkg->GetFormID() : 0u, pkg ? static_cast<int>(pkg->packData.packType.get()) : -1, aggression, ignoreCombat,
+                                         ignoreCombat ? "IgnoreCombat package" : "aggression 0");
+                        }
+                        return RE::BSContainer::ForEachResult::kContinue;
+                    }
+                }
                 if (a->IsEssential() || a->IsProtected()) {
                     s_why = std::format("an essential / protected NPC is within 3500 units: '{}' {:08X} ({})", nameOf(a), a->GetFormID(), detail(a));
                     blocked = true;
                     return RE::BSContainer::ForEachResult::kStop;
                 }
-                if (!a->IsHostileToActor(player)) {
-                    s_why = std::format("a non-hostile NPC is within 3500 units (inhabited area): '{}' {:08X} ({})", nameOf(a), a->GetFormID(), detail(a));
+                // marth 2026-12-08: "Honestly its a bad rule" (the neutral-creature sight-horizon refusal; Tuxborn's fSneakMaxDistance is 2500,
+                // x2.1 outdoors, so it refused every spawn). A neutral creature never blocks a spawn; if one joins the fight the runner's
+                // intruder watch (Intruder.cpp) ends the combat and holds the test. Only a PERSON is a bystander out to the full radius.
+                if (!a->IsHostileToActor(player) && IsPersonActor(a)) {
+                    s_why = std::format("rule 'bystander NPC' (guard / crime faction / ActorTypeNPC) within 3500 units (inhabited area): '{}' {:08X} ({})", nameOf(a), a->GetFormID(), detail(a));
                     blocked = true;
                     return RE::BSContainer::ForEachResult::kStop;
                 }

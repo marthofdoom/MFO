@@ -2214,5 +2214,23 @@ namespace MFO::APMFBridge {
     std::uint32_t    DevAbi();
     DevAversionInfo  DevReadAversion(RE::FormID a_follower);
     DevServeInfo     DevCanServeIntent(RE::FormID a_actor, std::uint32_t a_intent, float a_fval, RE::FormID a_form = 0);
+
+    // DEV BUILDS ONLY, M-C0 (the carrier driver, apmf/DevCarrier.cpp; tests native/selftest/TestsCarrier.cpp): a self-test asks that
+    // every RequestCast of a_spell by a_follower carry kCastFlag_CarrierRow (Harbinger ABI v50). The ONE request builder
+    // (Bridge.cpp BuildCastRequestLocked) writes the bit only while the wish stands AND DevCarrierUnservedWhy() is null AND the claim
+    // is a driving single-hand claim with no stop percent (Harbinger refuses the bit otherwise). The bit is part of the claim's
+    // identity, so turning the wish on or off re-files the claim on its next ask. Nothing in a release build reads or sets it.
+    // DevSetCarrier also WATCHES the pair (either value): DevReadCarrier counts its filings from then on, with or without the bit.
+    // Any thread (a leaf lock). DevClearCarriers(0) clears every follower (wishes and counts).
+    const char* DevCarrierUnservedWhy();   // nullptr = served (abi >= 50, castSeats has kCastSeat_CarrierRow and kCastSeat_Script)
+    void        DevSetCarrier(RE::FormID a_follower, RE::FormID a_spell, bool a_on);
+    void        DevClearCarriers(RE::FormID a_follower);
+    struct DevCarrierStats {
+        std::uint32_t    filed = 0;     // RequestCast calls that carried the bit and got a handle
+        std::uint32_t    refused = 0;   // RequestCast calls that carried the bit and got kInvalidHandle
+        std::uint32_t    plain = 0;     // RequestCast calls of this (follower, spell) WITHOUT the bit (wish off, or not served)
+        APMF_API::Handle lastHandle = APMF_API::kInvalidHandle;   // the newest carrier handle (kInvalidHandle after a refusal)
+    };
+    DevCarrierStats DevReadCarrier(RE::FormID a_follower, RE::FormID a_spell);
 #endif
 }

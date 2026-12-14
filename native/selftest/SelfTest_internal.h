@@ -10,6 +10,7 @@
 #include "selftest/SelfTest.h"
 
 #include <map>
+#include <unordered_set>
 
 namespace MFO::SelfTest {
 
@@ -29,10 +30,12 @@ namespace MFO::SelfTest {
     struct Step {
         Verdict     v = Verdict::Running;
         std::string evidence;
+        bool        cannotRun = false;   // Retry only: the test cannot run HERE (magicka unreachable, no qualifying loadout, never fired); only these count toward the runner's per-load cap
         static Step Continue() { return {}; }
         static Step Pass(std::string e) { return { Verdict::Pass, std::move(e) }; }
         static Step Fail(std::string e) { return { Verdict::Fail, std::move(e) }; }
         static Step Retry(std::string e) { return { Verdict::Retry, std::move(e) }; }
+        static Step RetryCant(std::string e) { Step s{ Verdict::Retry, std::move(e) }; s.cannotRun = true; return s; }
         static Step Info(std::string e) { return { Verdict::Info, std::move(e) }; }
     };
 
@@ -67,6 +70,7 @@ namespace MFO::SelfTest {
         RE::FormID  baseLocal = 0x000E4010;   // Skyrim.esm NPC_ EncMudcrabMedium (verified in the master, 2026-11-10)
         float       hurtPct = 0.0f;
         int         respawns = 3;             // re-spawned when the hostile dies while the test still runs
+        float       holdAliveHealth = 0.0f;   // Q2 (12-07): temporary Health modifier lent to the spawned foe so the party cannot end the fight before the verdict; 0 = none. SET BY THE RUNNER (HoldAliveHealthFor) for a run with temp rows, never by a test. The foe is deleted at teardown, so nothing is taken back.
     };
     // THE SUMMON RUN (86e3e89w7 S1, the summon.count_* tests). ONE at a time, globally (the GMST lift is process wide): the fixture
     // closure claims g_summonSlot and refuses (RETRY) while another run holds it. NOTHING here is persisted to any co-save:
@@ -97,6 +101,20 @@ namespace MFO::SelfTest {
     };
     inline SummonRunSlot g_summonSlot;    // g_mx
 
+    // FINITE health lend for the spawned foe (marth 2026-12-07, replaces the 1,000,000 lend). Sized to the test window: the party's damage
+    // against him over the whole timeout, with headroom, so he outlives the run but is not immortal. If he still dies, the runner's respawn
+    // path (Runner.cpp, SpawnSpec::respawns) brings another. Tunables, one place:
+    //   kHoldAliveDpsBudget  400 hp/s: the whole party (player + the other followers fight too; exclusive mode is per follower under test)
+    //                        MEASURED 186-257 hp/s on a lone Mudcrab on 2026-12-07 (Deck, three carrier.pairs runs); 400 is the headroom over
+    //                        that peak (a burst of spells or a dragonrend-class hit is absorbed by the floor below).
+    //   kHoldAliveFloor      5000 hp: a minimum so a short test window still survives a burst.
+    // Lent only when the run has temp rows (exclusive mode): a rows-less fight test (t2.block_hands) judges nothing about the foe and keeps
+    // its natural foe, which may die and respawn.
+    inline constexpr float kHoldAliveDpsBudget = 400.0f;
+    inline constexpr float kHoldAliveFloor     = 5000.0f;
+    inline float HoldAliveHealthFor(bool a_hasRows, float a_timeoutSec) {
+        return a_hasRows ? std::max(kHoldAliveFloor, kHoldAliveDpsBudget * a_timeoutSec) : 0.0f;
+    }
     // Log-only probe flags switched on IN MEMORY for the run (never the INI file) and put back.
     enum ProbeBit : unsigned { kProbeAim = 1u << 0, kProbeStorageMove = 1u << 1 };   // kProbeStorageMove: storage.chest_roundtrip (86e3t212u)
 
@@ -111,6 +129,18 @@ namespace MFO::SelfTest {
         SpawnSpec               spawn;
         unsigned                probes = 0;
         SummonSpec              summon;   // 86e3e89w7 S1
+        // MAGICKA LENDS (M-C0; the same ledger kinds as feat/anim-test-carrier2's "lendp" / "lend"). > 0: his magicka is raised by this
+        // much for the run, read back, recorded in the ledger, taken back at the end and swept on load. magickaLend is a PERMANENT
+        // actor-value modifier (the engine builds a combat item only when GetPermanentActorValue(Magicka) >= the spell's real cost);
+        // magickaLendTemp is a TEMPORARY one (he can afford the cast, the engine's item admission does not count it). fillMagicka:
+        // his magicka damage is restored once, after the lends. All main thread.
+        float                   magickaLend = 0.0f;
+        float                   magickaLendTemp = 0.0f;
+        bool                    fillMagicka = false;
+        // magickaLendCover: spells his PERMANENT magicka must be able to pay. On the MAIN thread the runner reads each real cost
+        // (CalculateMagickaCost(him)) and lends permanent magicka up to three casts or cost + max(30, 10%) (the carrier tests' margin),
+        // whichever is more, minus what he has; taken back like any lend. For tests that cast a spell he can never afford on his own pool.
+        std::vector<RE::FormID> magickaLendCover;
     };
 
     // Everything a test reads. Built by the runner on the WORKER each call (re-found, #2). Pure reads
@@ -130,6 +160,7 @@ namespace MFO::SelfTest {
         int                                   respawnsLeft = 0;
         bool                                  spawnRun = false;
         bool                                  everInCombat = false;
+        std::uint32_t                         token = 0;   // the run's fixture token (a mid-run fixture, PostMagickaLend, rides the run's ledger)
     };
 
     struct TestDef {
@@ -146,6 +177,15 @@ namespace MFO::SelfTest {
         Step (*step)(Ctx&) = nullptr;
         // Optional: the verdict at timeout. nullptr = FAIL "timeout after N s".
         Step (*onTimeout)(Ctx&) = nullptr;
+        // Optional: undo whatever the test changed OUTSIDE the runner's fixture ledger (a runtime config toggle, a stored rank). Called by
+        // the runner on EVERY end of a run (PASS, FAIL, INFO, RETRY, ABORT, timeout), before the setup teardown, with the run's Scratch;
+        // it must be idempotent and must do nothing for a run that never got as far as changing anything (the Scratch starts zeroed).
+        // WORKER. (1207 self-test checks: rapport.bias_abilities, classinfo.hud_line.)
+        void (*teardown)(RE::FormID, Scratch&) = nullptr;
+        // QUIET WINDOW (substrate.ooc_quiet_window): the test starts only when NO other run exists on any follower, and while it runs
+        // no other test starts or spawns (runner-wide hold). While one is pending and eligible, new starts elsewhere are held back
+        // (kQuietHoldSec) so the running ones drain; register such a test FIRST so it is judged before the rest of the pass.
+        bool quiet = false;
     };
 
     // A test a HUMAN must judge (a look, a feel): listed in the pending log and counted in ALL DONE as MANUAL, never run.
@@ -171,8 +211,22 @@ namespace MFO::SelfTest {
     void                         RegisterStorage();    // TestsStorage.cpp: the off-class storage tests (feat/offclass-storage; called from RegisterAll, after RegisterBuffPotion)
     void                         RegisterPerkEffects();// TestsPerkEffects.cpp: the perk-effect table test (1dfcuabd2pk; called from RegisterAll, after RegisterStorage)
     void                         RegisterSummon();     // TestsSummon.cpp: the summon.count_* tests (86e3e89w7 S1; called from RegisterAll, after RegisterPerkEffects)
+    void                         RegisterSweep();      // TestsSweep.cpp: the 1208 sweep (fix.fortify_health_buff, csty.dual_wield_gate, iaus.follower_toggle); called from RegisterAll, last
+    const std::vector<ManualItem>& SweepManualItems();   // TestsSweep.cpp: soulgem.charge, apmf.weapon_admission, runtime.1_7_104 (appended to ManualItems())
     void                         ClearT2State();       // TestsT2.cpp: their main-thread result cache (called by ClearTestState)
     const std::vector<ManualItem>& T2ManualItems();    // TestsT2.cpp: the T2 steps a human must judge (appended to ManualItems())
+    void                         ClearRapportRankOverrides();   // TestsChecks.cpp: every DEV rank override (ClearAll)
+    void                         ClearIausCombatOverrides();    // TestsSweep.cpp: every DEV IAUS switch override (ClearAll)
+    void                         RegisterChecks();     // TestsChecks.cpp: the 1207 checks (substrate.ooc_quiet_window, rapport.bias_abilities, classinfo.hud_line); called FIRST from RegisterAll (its quiet test must be judged before the rest of a pick pass)
+    void                         RegisterCarrier();    // TestsCarrier.cpp: M-C0, the Harbinger ABI v50 carrier row driver (called from RegisterAll, after RegisterPerkEffects)
+    void                         RegisterCarrierSinks();   // TestsCarrier.cpp: its TESSpellCastEvent sink (MAIN thread, from RegisterSinks' posted closure)
+    // TestsCarrier.cpp: casts of a_spell by a_caster seen on the engine's TESSpellCastEvent since a_sinceMs (steady_clock ms, the NowMs() of the tests). Any thread.
+    std::uint32_t                CastsSince(RE::FormID a_caster, RE::FormID a_spell, double a_sinceMs);
+    // TestsCarrier.cpp: the carrier reader (a copy = another SpellItem with the same base effects in order) and CastsSince widened to the base form OR its copy.
+    bool                         IsCopyOfSpell(RE::FormID a_id, RE::FormID a_src);
+    std::uint32_t                CastsSinceOrCopy(RE::FormID a_caster, RE::FormID a_spell, double a_sinceMs);
+    void                         ClearCarrierState();  // TestsCarrier.cpp: its session caches and every dev carrier wish (called by ClearTestState)
+    const std::vector<ManualItem>& CarrierManualItems();   // TestsCarrier.cpp: carrier.save (appended to ManualItems())
 
     // ── shared read helpers (Runner.cpp) ─────────────────────────────────────────────────────────
     // Count of a_form in a_actor's own inventory (any thread the codebase already walks inventories
@@ -192,7 +246,11 @@ namespace MFO::SelfTest {
         bool        info = false;
     };
 
-    enum class FixtureKind : std::uint8_t { Item, Spell, Spawn, Hurt };
+    enum class FixtureKind : std::uint8_t { Item, Spell, Spawn, Hurt, Lend, LendP };
+    // A magicka lend (M-C0): "lendp" = a PERMANENT modifier, "lend" = a TEMPORARY one (the 'MFST' kind strings feat/anim-test-carrier2
+    // uses, same meaning). `added` = the magicka the lend raised that modifier by, x10; `before` = that modifier BEFORE the lend, x10,
+    // plus this bias (the ledger's `before` must stay >= 0). An orphan's take-back never lowers the modifier below that value.
+    inline constexpr std::int32_t kLendBeforeBias = 500000;
     struct Fixture {
         std::uint32_t token = 0;      // the run that added it; 0 = loaded from a save (an orphan)
         std::string   testId;
@@ -242,6 +300,11 @@ namespace MFO::SelfTest {
     void PostManaTopUp(RE::FormID a_follower);
     // 86e3e89w7 S1: put a summon run's GMST lift back and free the slot (ClearAll: MAIN thread, pump stopped).
     void RestoreSummonSlotNow(const char* a_why);
+    // M-C0: a MID-RUN magicka lend on the run's ledger (a_permanent: kPermanent, else kTemporary), main thread, read back; the
+    // outcome lands in g_lendAcks[a_token] (ok + what landed). Removed with the run's other fixtures.
+    void PostMagickaLend(std::uint32_t a_token, const std::string& a_testId, RE::FormID a_follower, float a_amount, bool a_permanent);
+    struct LendAck { bool done = false, ok = false; std::string note; };
+    inline std::unordered_map<std::uint32_t, LendAck> g_lendAcks;   // g_mx
 
     // ── Setup.cpp: rows / class state / probes / the safety check (WORKER unless noted) ─────────────────
     struct RunSetup {
@@ -263,9 +326,31 @@ namespace MFO::SelfTest {
     // Apply a class to the follower via the C5c writers (SetUnlocked / SetMastered / SetProgress / SetEquipped), EXACT level.
     // false + a_why when refused. Call only after the run's ClassSpec snapshot. WORKER.
     bool ApplyClass(RE::FormID a_follower, const char* a_slug, std::uint8_t a_level, bool a_mastered, std::string& a_why);
+    // Where SpawnHostile puts the foe: kSpawnAhead units ahead of the follower, on his own heading. MAIN THREAD.
+    inline constexpr float kSpawnAhead = 700.0f;
+    RE::NiPoint3 SpawnPointFor(RE::Actor* a_follower);
     // true = the situation is safe for a spawned hostile; else a short reason. MAIN THREAD.
     const char* SpawnUnsafeReason(RE::Actor* a_follower);
+    // Shared by the bystander gate (Setup.cpp) and the intruder watch (Intruder.cpp). MAIN THREAD.
+    bool  IsPartyAligned(RE::Actor* a_follower, RE::Actor* x);
+    bool  IsPersonActor(RE::Actor* x);
+    // The runner's own fight start (Fixtures.cpp StartCombatOn: the seat-verified Probe.StartCombat call). MAIN THREAD.
+    bool  StartFoeCombat(RE::Actor* a_foe, RE::Actor* a_target);
+    // INTRUDER WATCH (Intruder.cpp; marth 2026-12-08 ruling in that file's header).
+    // WORKER: once per tick of a spawn run whose fixtures are in; rate-limited, the work posts to the main thread.
+    void IntruderTick(RE::FormID a_follower, std::uint32_t a_token, RE::FormID a_foe, const char* a_testId);
+    // WORKER: true while the run is held; a_heldSec = seconds held so far.
+    bool IntruderHeld(RE::FormID a_follower, std::uint32_t a_token, float& a_heldSec);
+    // WORKER: true ONCE when a hold has just cleared (the foe was re-engaged on the main thread).
+    bool IntruderTakeResumed(RE::FormID a_follower, std::uint32_t a_token);
+    // WORKER: the held intruder's description for the RetryCant reason.
+    std::string IntruderNote(RE::FormID a_follower);
+    // WORKER: the run ended (Finish) / the world was replaced (ClearAll: a_follower 0 = all).
+    void IntruderForget(RE::FormID a_follower);
     // The run-row registry the FLWR writer consults (SelfTest.h HasRunRows / IsRunRow).
     inline std::unordered_map<RE::FormID, std::vector<std::uint32_t>> g_runRows;   // g_mx
+    // Exclusive mode (SelfTest.h ExclusiveActive): "<follower hex>/<source>" keys already logged this episode. g_mx. Cleared per follower
+    // when his last run row goes (SetupTeardown) and by ClearAll.
+    inline std::unordered_set<std::string> g_gatedNoted;
 
 }

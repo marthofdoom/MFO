@@ -150,14 +150,14 @@ namespace MFO::SelfTest {
                 if (phase == 0) { Classes::SetMastered(c.id, 0); ok = ApplyClass(c.id, "conjurer", 1, false, why); }
                 else if (phase == 1) { Classes::SetMastered(c.id, Classes::Bit(Id::Conjurer)); ok = ApplyClass(c.id, "evoker", 1, false, why); }
                 else { Classes::SetMastered(c.id, 0); ok = ApplyClass(c.id, "healer", 1, false, why); }
-                if (!ok) return Step::Retry(std::format("phase {} could not apply its class: {}", phase, why));
+                if (!ok) return Step::RetryCant(std::format("phase {} could not apply its class: {}", phase, why));
                 s.b[0] = true;
                 s.n[1] = c.elapsed;
                 return Step::Continue();
             }
             const auto d = APMFBridge::DevReadAversion(c.id);
             if (d.seatRefused) return Step::Info("Harbinger REFUSED the ch.32 claim at the call (its seats are not installed on this game, or [Aversion] bAversion = 0): see APMF.log; " + s.note);
-            if (!d.api) return Step::Retry("Harbinger below ABI 41 / absent");
+            if (!d.api) return Step::RetryCant("Harbinger below ABI 41 / absent");
             const float want = phase == 1 ? 0.0f : ExpectedWeight(phase == 0 ? Config::g_aversionConjurer.load() : Config::g_aversionHealer.load());
             const bool  met  = phase == 1 ? !(d.weight > 0.0f) : (Near(d.weight, want) && d.live);
             if (met) {
