@@ -196,6 +196,9 @@ namespace MFO::APMFBridge {
             // close would re-file every lap). The nesting g_approachMx -> g_rangeMx is safe: apmf/RangeApproach.cpp never takes g_approachMx
             // while holding g_rangeMx (it asks HealApproachStands before its lock) and ReleaseRangeClose calls Harbinger outside its own.
             ReleaseRangeClose(a_follower, "a held heal needs the ch.24 approach");
+            // M-1: the held heal wins over a strict order too (plan 3). Same branch, same reason: only where a heal approach is really
+            // filed. g_approachMx -> g_orderMx is safe: MoveOrder.cpp's g_orderMx is a leaf and it never takes g_approachMx.
+            MoveOrderClear(a_follower, "a held heal needs the ch.24 approach");
             APMF_API::APMF_Param prm{};
             prm.target = a_recipient;                 // X
             prm.fval   = TightRadius(a_follower, a_recipient, radius);   // R, game units (tightened: see kApproachMinRadius)

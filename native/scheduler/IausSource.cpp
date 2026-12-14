@@ -282,6 +282,7 @@ namespace MFO::Scheduler {
             APMFBridge::ReleaseOffenseApproach(a_id, a_why);
             APMFBridge::ReleaseGroundStep(a_id, a_why);
             APMFBridge::ReleaseRangeClose(a_id, a_why);   // H4: the spell-range close
+            APMFBridge::MoveOrderClear(a_id, a_why);      // M-1: a strict order
             Concealment::Release(a_id, a_why);   // card G3: a hide run and its drive
             // The WEAPON stays in his hand, but its hold's RANK is the old source's (review F1): a table row index
             // would outrank every IAUS heal on the left hand. Unranked until the new source's equip stamps its own.

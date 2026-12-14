@@ -1,0 +1,545 @@
+// apmf/MoveOrder.cpp -- THE ONE STRICT MOVE-ORDER SENDER (Harbinger ch.24 kApproach_Strict, ABI v48). M-1 slice S1.
+// Plan: Docs/research/2026-12/m1-move-order-adoption-plan.md section 2 (marth's decisions 2026-12-13 at its end).
+//
+// WHAT IT DOES. A client (the dev rows S2, M-2's pass, a later gambit, S5's run under an order) declares an OrderSpec; this file
+// files ONE strict ch.24 claim per follower (RequestEx kIntent_CombatApproach, ival Strict|Point|Hold, pos, fval = claimR) and
+// changes its order in place with SetMoveOrder. It never fixes a spec up, never re-files on its own after an end (the client
+// decides, principle 7) and never files a plain area claim when strict orders are not served (an older Harbinger = no orders:
+// a documented degrade, said once per load).
+// TRAPS (plan "Traps"): T1 the filing IS an order (the implicit Stand at pos, leash fval): a Stand / GoTo / Kite files at ITS
+// point, a Free files at his own position, never at a placeholder. T2 Free's leash is the CLAIM's R, Free sends radii 0. T3 the
+// claim is not found for ~100 ms: nothing is sent before GetCombatApproachState names our handle, so a BadHandle after that is a
+// real fault, never retried. T4 a spec bit-identical to the one in force is never re-sent. T5 counters belong to `gen`. T6
+// Unreachable ends the whole claim. T8 Returning under Free is not travel (MoveOrderRefusesAttacks).
+// THREADS. Send / Service / Clear: the pump's AddTask worker (as every other ch.24 client). The SetMoveOrder closure: the MAIN
+// thread (MainThread::RunOrPost; the worker tick always posts), at most ONE per follower in flight, newest spec wins, so nothing
+// piles up before a save (INVARIANTS #83; plugin.cpp's kSaveGame drains the queue). Read / Stands / RefusesAttacks /
+// UnservedWhy: any thread (GetMoveOrderState and GetCombatApproachState are lock-free / own-lock reads in Harbinger). ClearAll:
+// ClearTransientState, under g_mx (lock order g_mx -> g_orderMx). g_orderMx is a LEAF: no Harbinger call, no log, no other
+// lock while it is held. Copy out, call, write back.
+// NOTHING IS SAVED. Harbinger drops every claim at its own kPreLoadGame; ClearAll empties the table on the same boundary.
+// TO ADD A CLIENT: one row of kOrderClients + its OrderClient value (APMFBridge.h). TO ADD A MODE: MoveOrderRules.h.
+#include "APMFBridge.h"
+#include "APMFBridge_internal.h"
+#include "APMF_API.h"
+#include "MainThread.h"
+#include "apmf/MoveOrderRules.h"
+#include "iaus/PartyPicture.h"   // Iaus::Move::MoveMode: the lab's order vocabulary, asserted equal below
+
+#include <atomic>
+#include <chrono>
+#include <cstring>
+#include <iterator>
+#include <mutex>
+#include <unordered_map>
+
+#include <spdlog/spdlog.h>
+
+namespace MFO::APMFBridge {
+
+    namespace R = MoveOrderRules;
+
+    // One vocabulary, three copies: Harbinger's (the wire), the lab's (iaus), the sender's.
+    static_assert(static_cast<std::uint32_t>(OrderMode::Free)  == APMF_API::kMove_Free  && R::kModeFree  == APMF_API::kMove_Free);
+    static_assert(static_cast<std::uint32_t>(OrderMode::Stand) == APMF_API::kMove_Stand && R::kModeStand == APMF_API::kMove_Stand);
+    static_assert(static_cast<std::uint32_t>(OrderMode::GoTo)  == APMF_API::kMove_GoTo  && R::kModeGoTo  == APMF_API::kMove_GoTo);
+    static_assert(static_cast<std::uint32_t>(OrderMode::Kite)  == APMF_API::kMove_Kite  && R::kModeKite  == APMF_API::kMove_Kite);
+    static_assert(static_cast<std::uint32_t>(Iaus::Move::MoveMode::Free)  == APMF_API::kMove_Free);
+    static_assert(static_cast<std::uint32_t>(Iaus::Move::MoveMode::Stand) == APMF_API::kMove_Stand);
+    static_assert(static_cast<std::uint32_t>(Iaus::Move::MoveMode::GoTo)  == APMF_API::kMove_GoTo);
+    static_assert(static_cast<std::uint32_t>(Iaus::Move::MoveMode::Kite)  == APMF_API::kMove_Kite);
+    static_assert(R::kPhaseTravelling == APMF_API::kMovePhase_Travelling && R::kPhaseReturning == APMF_API::kMovePhase_Returning);
+    static_assert(R::kPhaseCount == APMF_API::kMovePhase_Unreachable + 1);
+    static_assert(R::kMinArriveR == APMF_API::kMoveMinArriveR && R::kDefaultArriveR == APMF_API::kMoveDefaultArriveR);
+
+    namespace {
+        constexpr std::uint32_t kOrderMinAbi = 48;   // kApproach_Strict, SetMoveOrder, GetMoveOrderState, ServeInfo::moveCaps
+
+        // THE CLIENT TABLE. rank: while one client's order stands, a Send from a client of LOWER rank is refused (named in the
+        // answer); equal or higher replaces it (the newest spec wins). restoresPrevious: whether S5's run under an order sends
+        // this client's order back when the run ends (false = the client decides again: the pass sends Free at its next window).
+        struct ClientRow { OrderClient client; const char* name; std::uint8_t rank; bool restoresPrevious; };
+        constexpr ClientRow kOrderClients[] = {
+            { OrderClient::Dev,    "dev",    2, true  },
+            { OrderClient::Run,    "run",    3, false },
+            { OrderClient::Pass,   "pass",   0, false },
+            { OrderClient::Gambit, "gambit", 1, true  },
+        };
+        static_assert(static_cast<std::size_t>(OrderClient::Dev) == 0 && static_cast<std::size_t>(OrderClient::Run) == 1 &&
+                      static_cast<std::size_t>(OrderClient::Pass) == 2 && static_cast<std::size_t>(OrderClient::Gambit) == 3 &&
+                      std::size(kOrderClients) == 4, "kOrderClients is indexed by OrderClient");
+        const ClientRow& Row(OrderClient a_c) {
+            const auto i = static_cast<std::size_t>(a_c);
+            return kOrderClients[i < std::size(kOrderClients) ? i : 0];
+        }
+
+        const char* ModeName(OrderMode a_m) {
+            switch (a_m) {
+            case OrderMode::Free:  return "Free";
+            case OrderMode::Stand: return "Stand";
+            case OrderMode::GoTo:  return "GoTo";
+            case OrderMode::Kite:  return "Kite";
+            default:               return "?";
+            }
+        }
+
+        // ch.24 states that END a claim (APMF_API CombatApproachState).
+        const char* EndName(std::uint32_t a_state) {
+            switch (a_state) {
+            case APMF_API::kApproachState_Arrived:       return "Arrived (a strict claim should never end so)";
+            case APMF_API::kApproachState_TargetLost:    return "TargetLost";
+            case APMF_API::kApproachState_CombatEnded:   return "CombatEnded";
+            case APMF_API::kApproachState_EngineDropped: return "EngineDropped";
+            case APMF_API::kApproachState_ActorGone:     return "ActorGone";
+            case APMF_API::kApproachState_Released:      return "Released";
+            case APMF_API::kApproachState_Refused:       return "Refused";
+            case APMF_API::kApproachState_Unreachable:   return "Unreachable";
+            default:                                     return nullptr;
+            }
+        }
+
+        struct Slot {
+            APMF_API::Handle handle = APMF_API::kInvalidHandle;
+            OrderSpec     want{};               // the newest spec a client sent
+            OrderSpec     sent{};               // the order in force: the implicit Stand at filing, then the last ACCEPTED one
+            OrderSpec     flying{};             // the spec of the closure in flight
+            OrderSpec     refused{};            // the last spec Harbinger answered non-zero: never sent again (no retry)
+            bool          hasRefused = false;
+            std::uint32_t inFlightSeq = 0;      // 0 = no closure in flight
+            std::uint32_t sentSeq = 0, ackSeq = 0, ackGen = 0;
+            std::int32_t  lastResult = -1;      // -1 = nothing answered yet
+            bool          ackPending = false;   // the closure wrote an answer Service has not acted on yet
+            bool          visible = false;      // GetCombatApproachState has named our handle
+            std::uint32_t hiddenLaps = 0;       // Service laps before it did
+            std::chrono::steady_clock::time_point filedAt{};
+        };
+        struct Ended { const char* why = nullptr; OrderClient client = OrderClient::Dev; };
+
+        std::mutex                            g_orderMx;   // LEAF. Guards everything below but the atomics
+        std::unordered_map<RE::FormID, Slot>  g_orders;
+        std::unordered_map<RE::FormID, Ended> g_ended;     // why his last claim ended, until his next Send
+        std::uint32_t                         g_seq = 0;   // the send sequence, never reset (a stale closure never matches)
+
+        // Served, per load. g_served: the CanServe dry run (0 not asked, 1 served, 2 not served). g_loadUnserved: SetMoveOrder
+        // answered NotInstalled, or ModeNotServed before any accepted order (a string literal). g_anyAccepted: an order was taken.
+        std::atomic<int>         g_served{ 0 };
+        std::atomic<const char*> g_loadUnserved{ nullptr };
+        std::atomic<bool>        g_anyAccepted{ false };
+
+        const APMF_API::APMF_API_v48* OrderApi() {
+            const auto* api = g_apmf.load(std::memory_order_relaxed);
+            if (!api || api->abiVersion < kOrderMinAbi) return nullptr;
+            return reinterpret_cast<const APMF_API::APMF_API_v48*>(api);
+        }
+
+        bool SameBits(float a_a, float a_b) { return std::memcmp(&a_a, &a_b, sizeof(float)) == 0; }
+
+        // T4: the whole spec, bit for bit. Free compares by mode only (its point and radii are not read). claimR is the claim's.
+        bool Same(const OrderSpec& a_a, const OrderSpec& a_b) {
+            if (a_a.mode != a_b.mode) return false;
+            if (a_a.mode == OrderMode::Free) return true;
+            return SameBits(a_a.point.x, a_b.point.x) && SameBits(a_a.point.y, a_b.point.y) && SameBits(a_a.point.z, a_b.point.z) &&
+                   SameBits(a_a.leashR, a_b.leashR) && SameBits(a_a.arriveR, a_b.arriveR);
+        }
+
+        APMF_API::APMF_MoveOrder ToWire(const OrderSpec& a_s) {
+            APMF_API::APMF_MoveOrder o{};   // zero: flags, faceTarget, waypoints, reserved
+            o.size = sizeof(APMF_API::APMF_MoveOrder);
+            o.mode = static_cast<std::uint32_t>(a_s.mode);
+            if (a_s.mode != OrderMode::Free) {   // Free: pos not read, radii 0 (anything else answers BadRadii)
+                o.pos[0] = a_s.point.x;
+                o.pos[1] = a_s.point.y;
+                o.pos[2] = a_s.point.z;
+                o.leashR = a_s.leashR;
+                o.arriveR = a_s.arriveR;
+            }
+            return o;
+        }
+
+        float AgeS(const Slot& a_s) {
+            return std::chrono::duration<float>(std::chrono::steady_clock::now() - a_s.filedAt).count();
+        }
+
+        // Erase his slot when it still holds a_handle, and keep why it ended. Under g_orderMx.
+        void DropLocked(RE::FormID a_id, APMF_API::Handle a_handle, const char* a_why, OrderClient a_client) {
+            const auto it = g_orders.find(a_id);
+            if (it != g_orders.end() && it->second.handle == a_handle) g_orders.erase(it);
+            g_ended[a_id] = Ended{ a_why, a_client };
+        }
+
+        // The SetMoveOrder closure (MAIN thread). It re-finds the slot by FormID and drops itself when the handle or the send
+        // changed (a Clear, an end, a re-file or a load came first). The ack is written only to the send it belongs to.
+        void RunSend(RE::FormID a_id, APMF_API::Handle a_handle, std::uint32_t a_seq, APMF_API::APMF_MoveOrder a_wire) {
+            {
+                std::scoped_lock lk(g_orderMx);
+                const auto it = g_orders.find(a_id);
+                if (it == g_orders.end() || it->second.handle != a_handle || it->second.inFlightSeq != a_seq) return;
+            }
+            const auto* api = OrderApi();
+            const std::uint32_t r = api ? api->SetMoveOrder(a_handle, &a_wire) : static_cast<std::uint32_t>(APMF_API::kMoveOrder_NotInstalled);
+            std::uint32_t gen = 0;
+            if (r == APMF_API::kMoveOrder_Ok) {
+                APMF_API::APMF_MoveOrderInfo mi{};
+                mi.size = sizeof(mi);
+                api->GetMoveOrderState(a_id, &mi);
+                gen = mi.gen;
+                g_anyAccepted.store(true, std::memory_order_release);
+            }
+            {
+                std::scoped_lock lk(g_orderMx);
+                const auto it = g_orders.find(a_id);
+                if (it != g_orders.end() && it->second.handle == a_handle && it->second.inFlightSeq == a_seq) {
+                    Slot& s = it->second;
+                    s.inFlightSeq = 0;
+                    s.ackSeq = a_seq;
+                    s.lastResult = static_cast<std::int32_t>(r);
+                    if (r == APMF_API::kMoveOrder_Ok) {
+                        s.sent = s.flying;
+                        s.ackGen = gen;
+                    } else {
+                        s.refused = s.flying;
+                        s.hasRefused = true;
+                    }
+                    s.ackPending = true;
+                }
+            }
+            if (r == APMF_API::kMoveOrder_Ok)
+                spdlog::info("[order] {:08X}: ACK #{} result 0 gen {}", a_id, a_seq, gen);
+            else if (r == APMF_API::kMoveOrder_WrongThread)
+                spdlog::error("[order] {:08X}: ACK #{} result 11 (WrongThread): SetMoveOrder ran off the game's main thread, so "
+                              "MainThread's seat check is wrong. Mode {} at {:.0f},{:.0f},{:.0f} leash {:.0f} arrive {:.0f}",
+                              a_id, a_seq, a_wire.mode, a_wire.pos[0], a_wire.pos[1], a_wire.pos[2], a_wire.leashR, a_wire.arriveR);
+            else
+                spdlog::warn("[order] {:08X}: ACK #{} result {} (the order in force is unchanged; not sent again). Mode {} at "
+                             "{:.0f},{:.0f},{:.0f} leash {:.0f} arrive {:.0f}",
+                             a_id, a_seq, r, a_wire.mode, a_wire.pos[0], a_wire.pos[1], a_wire.pos[2], a_wire.leashR, a_wire.arriveR);
+        }
+    }
+
+    const char* MoveOrderUnservedWhy() {
+        const auto* api = OrderApi();
+        if (!api) return "Harbinger absent or older than ABI 48 (no strict move orders)";
+        if (const char* w = g_loadUnserved.load(std::memory_order_acquire)) return w;
+        int s = g_served.load(std::memory_order_acquire);
+        if (s == 0) {
+            // The dry run of the filing the sender makes. moveCaps is filled on every query, whatever the verdict.
+            APMF_API::APMF_Param p{};
+            p.ival = static_cast<std::int32_t>(APMF_API::kApproach_Strict | APMF_API::kApproach_Point | APMF_API::kApproach_Hold);
+            p.fval = R::kOrderTuning.devClaimR;
+            APMF_API::APMF_ServeQuery q{};
+            q.size   = sizeof(q);
+            q.call   = APMF_API::kServeCall_RequestEx;
+            q.actor  = 0x14;   // the player: the question is about the install, not an actor
+            q.intent = APMF_API::kIntent_CombatApproach;
+            q.basis  = kOwnBasis;
+            q.param  = &p;
+            APMF_API::APMF_ServeInfo info{};
+            info.size = sizeof(info);
+            const std::uint32_t v = api->CanServe(&q, &info);
+            if (v == APMF_API::kServe_Failed) return "Harbinger could not answer the strict-order dry run (asked again next time)";
+            const bool served = (info.moveCaps & APMF_API::kMoveCaps_Strict) != 0;
+            int expected = 0;
+            if (g_served.compare_exchange_strong(expected, served ? 1 : 2, std::memory_order_acq_rel)) {
+                info.why[sizeof(info.why) - 1] = '\0';
+                if (served)
+                    spdlog::info("[order] Harbinger serves strict move orders on this game (moveCaps {:#x}; asked once per load)",
+                                 info.moveCaps);
+                else
+                    spdlog::warn("[order] Harbinger does NOT serve strict move orders on this game (moveCaps {:#x}{}{}): no order is "
+                                 "filed this load, and none is replaced by a plain area claim. Said once per load.",
+                                 info.moveCaps, info.why[0] ? ", " : "", info.why);
+            }
+            s = g_served.load(std::memory_order_acquire);
+        }
+        return s == 2 ? "Harbinger does not serve strict move orders on this game (MFO.log said why, once per load)" : nullptr;
+    }
+
+    const char* MoveOrderSend(RE::Actor* a_follower, const OrderSpec& a_spec) {
+        if (!a_follower) return "no actor";
+        if (const char* why = MoveOrderUnservedWhy()) return why;   // said once per load where it was learnt
+        const auto* api = OrderApi();
+        if (!api) return "Harbinger absent or older than ABI 48 (no strict move orders)";
+        const RE::FormID id = a_follower->GetFormID();
+        const ClientRow& row = Row(a_spec.client);
+        if (const char* bad = R::SpecInvalid(static_cast<std::uint32_t>(a_spec.mode), a_spec.point.x, a_spec.point.y, a_spec.point.z,
+                                              a_spec.leashR, a_spec.arriveR, a_spec.claimR)) {
+            spdlog::warn("[order] {:08X}: REFUSED {} for {}: {} (point {:.0f},{:.0f},{:.0f} leash {} arrive {} claimR {})", id,
+                         ModeName(a_spec.mode), row.name, bad, a_spec.point.x, a_spec.point.y, a_spec.point.z, a_spec.leashR,
+                         a_spec.arriveR, a_spec.claimR);
+            return bad;
+        }
+        // Decide under the leaf lock; every Harbinger call after it.
+        APMF_API::Handle old = APMF_API::kInvalidHandle;
+        float oldClaimR = 0.0f;
+        const char* outranked = nullptr;
+        {
+            std::scoped_lock lk(g_orderMx);
+            const auto it = g_orders.find(id);
+            if (it != g_orders.end()) {
+                Slot& s = it->second;
+                if (row.rank < Row(s.want.client).rank) {
+                    outranked = Row(s.want.client).name;
+                } else if (SameBits(s.want.claimR, a_spec.claimR)) {
+                    s.want = a_spec;   // the same claim: the newest spec wins, Service sends it once the claim is visible
+                    g_ended.erase(id);
+                    return nullptr;
+                } else {
+                    old = s.handle;
+                    oldClaimR = s.want.claimR;
+                    g_orders.erase(it);
+                }
+            }
+            if (!outranked) g_ended.erase(id);
+        }
+        if (outranked) {
+            spdlog::info("[order] {:08X}: REFUSED {} for {}: a {} order stands (it outranks {})", id, ModeName(a_spec.mode), row.name,
+                         outranked, row.name);
+            return "a higher-ranked client's order stands";
+        }
+        if (old != APMF_API::kInvalidHandle) {
+            api->Release(old);
+            spdlog::info("[order] {:08X}: CLEARED (claimR {:.0f} -> {:.0f} for {}: the claim's R is fixed, so a release and a re-file)",
+                         id, oldClaimR, a_spec.claimR, row.name);
+        }
+        // T1: the filing is the implicit order {Stand, pos, leash = claimR, arrive 24}. A Free files at his own position.
+        const RE::NiPoint3 at = a_spec.mode == OrderMode::Free ? a_follower->GetPosition() : a_spec.point;
+        if (!R::PointOk(at.x, at.y, at.z)) {
+            spdlog::warn("[order] {:08X}: REFUSED {} for {}: his own position is not a valid point", id, ModeName(a_spec.mode), row.name);
+            return "his own position is not a valid point";
+        }
+        APMF_API::APMF_Param prm{};
+        prm.ival = static_cast<std::int32_t>(APMF_API::kApproach_Strict | APMF_API::kApproach_Point | APMF_API::kApproach_Hold);
+        prm.fval = a_spec.claimR;
+        prm.posX = at.x;
+        prm.posY = at.y;
+        prm.posZ = at.z;
+        const APMF_API::Handle h = api->RequestEx(id, APMF_API::kIntent_CombatApproach, kOwnBasis, &prm);
+        if (h == APMF_API::kInvalidHandle) {
+            // The why from the dry run of the same call (filed nothing).
+            APMF_API::APMF_ServeQuery q{};
+            q.size   = sizeof(q);
+            q.call   = APMF_API::kServeCall_RequestEx;
+            q.actor  = id;
+            q.intent = APMF_API::kIntent_CombatApproach;
+            q.basis  = kOwnBasis;
+            q.param  = &prm;
+            APMF_API::APMF_ServeInfo info{};
+            info.size = sizeof(info);
+            api->CanServe(&q, &info);
+            info.why[sizeof(info.why) - 1] = '\0';
+            spdlog::warn("[order] {:08X}: REFUSED {} for {}: Harbinger refused the strict claim at the call: {}", id,
+                         ModeName(a_spec.mode), row.name, info.why[0] ? info.why : "(the dry run gave no reason; APMF.log says why)");
+            return "Harbinger refused the strict claim at the call (MFO.log and APMF.log say why)";
+        }
+        Slot s;
+        s.handle  = h;
+        s.want    = a_spec;
+        s.sent    = OrderSpec{ OrderMode::Stand, at, a_spec.claimR, R::kDefaultArriveR, a_spec.client, a_spec.claimR };
+        s.filedAt = std::chrono::steady_clock::now();
+        {
+            std::scoped_lock lk(g_orderMx);
+            g_orders[id] = s;
+        }
+        spdlog::info("[order] {:08X}: FILED h={} at {:.0f},{:.0f},{:.0f} claimR {:.0f} for {} (wants {})", id, h, at.x, at.y, at.z,
+                     a_spec.claimR, row.name, ModeName(a_spec.mode));
+        return nullptr;
+    }
+
+    void MoveOrderService(RE::FormID a_follower) {
+        Slot s;
+        {
+            std::scoped_lock lk(g_orderMx);
+            const auto it = g_orders.find(a_follower);
+            if (it == g_orders.end()) return;   // no order: nothing is asked of Harbinger
+            s = it->second;
+        }
+        const auto* api = OrderApi();
+        if (!api) {
+            {
+                std::scoped_lock lk(g_orderMx);
+                DropLocked(a_follower, s.handle, "Harbinger is gone", s.want.client);
+            }
+            spdlog::warn("[order] {:08X}: ENDED h={}: Harbinger is gone after {:.1f} s ({})", a_follower, s.handle, AgeS(s),
+                         Row(s.want.client).name);
+            return;
+        }
+        const char* endWhy = nullptr;
+        bool        endIsError = false;
+        // 1. The SetMoveOrder answer the closure wrote: the per-load "not served" rule (NotInstalled, or ModeNotServed before any
+        // accepted order) ends the claim and stops all orders this load. Any other answer was said by the closure, nothing more.
+        if (s.ackPending) {
+            const bool accepted = g_anyAccepted.load(std::memory_order_acquire);
+            const char* loadWhy = nullptr;
+            if (s.lastResult == static_cast<std::int32_t>(APMF_API::kMoveOrder_NotInstalled))
+                loadWhy = "Harbinger answered SetMoveOrder NotInstalled: no strict move orders this load";
+            else if (s.lastResult == static_cast<std::int32_t>(APMF_API::kMoveOrder_ModeNotServed) && !accepted)
+                loadWhy = "this Harbinger serves the implicit Stand only (SetMoveOrder ModeNotServed): no strict move orders this load";
+            if (loadWhy) {
+                const char* expected = nullptr;
+                if (g_loadUnserved.compare_exchange_strong(expected, loadWhy, std::memory_order_acq_rel))
+                    spdlog::warn("[order] {}. Said once per load.", loadWhy);
+                endWhy = loadWhy;
+            }
+        }
+        // 2. Visibility (T3) and the ends Harbinger reports for OUR handle.
+        APMF_API::APMF_CombatApproachInfo info{};
+        info.size = sizeof(info);
+        api->GetCombatApproachState(a_follower, &info);
+        const bool mine = info.ownerHandle == s.handle;
+        bool nowVisible = s.visible;
+        std::uint32_t hiddenLaps = s.hiddenLaps;
+        if (!endWhy) {
+            if (mine) {
+                nowVisible = true;
+                if (const char* e = EndName(info.state)) {
+                    endWhy = e;
+                    endIsError = info.state == APMF_API::kApproachState_EngineDropped;   // no strict claim should end so
+                }
+            } else if (s.visible) {
+                endWhy = info.ownerHandle == 0 ? "the claim is gone from Harbinger's ch.24 record" : "another ch.24 claim owns him";
+            } else {
+                ++hiddenLaps;
+                const float ageMs = AgeS(s) * 1000.0f;
+                if (ageMs >= static_cast<float>(R::kOrderTuning.visibleWaitMs) && hiddenLaps >= R::kOrderTuning.visibleWaitLaps) {
+                    endWhy = "Harbinger's ch.24 record never named the claim";
+                    endIsError = true;
+                }
+            }
+        }
+        if (endWhy) {
+            api->Release(s.handle);   // a no-op on a claim Harbinger already ended
+            {
+                std::scoped_lock lk(g_orderMx);
+                DropLocked(a_follower, s.handle, endWhy, s.want.client);
+            }
+            if (endIsError)
+                spdlog::error("[order] {:08X}: ENDED h={} {} after {:.1f} s ({}; ch.24 state {}, owner h={})", a_follower, s.handle, endWhy,
+                              AgeS(s), Row(s.want.client).name, info.state, info.ownerHandle);
+            else
+                spdlog::info("[order] {:08X}: ENDED h={} {} after {:.1f} s ({})", a_follower, s.handle, endWhy, AgeS(s),
+                             Row(s.want.client).name);
+            return;
+        }
+        // 3. Write back what this lap learnt, and take the send when one is due: visible, nothing in flight, the newest spec is
+        // not the one in force (T4) and not one Harbinger already refused (no retry).
+        bool send = false;
+        std::uint32_t seq = 0;
+        OrderSpec spec{};
+        {
+            std::scoped_lock lk(g_orderMx);
+            const auto it = g_orders.find(a_follower);
+            if (it == g_orders.end() || it->second.handle != s.handle) return;   // cleared meanwhile (a closure never clears)
+            Slot& live = it->second;
+            live.visible = nowVisible;
+            live.hiddenLaps = hiddenLaps;
+            if (s.ackPending && live.ackSeq == s.ackSeq) live.ackPending = false;   // acted on; a newer ack waits for the next lap
+            if (live.visible && live.inFlightSeq == 0 && !live.ackPending && !Same(live.want, live.sent) &&
+                !(live.hasRefused && Same(live.want, live.refused))) {
+                seq = ++g_seq;
+                if (seq == 0) seq = ++g_seq;   // 0 means "none in flight"
+                live.inFlightSeq = seq;
+                live.sentSeq = seq;
+                live.flying = live.want;
+                spec = live.want;
+                send = true;
+            }
+        }
+        if (!send) return;
+        spdlog::info("[order] {:08X}: SENT #{} {} at {:.0f},{:.0f},{:.0f} leash {:.0f} arrive {:.0f} ({})", a_follower, seq,
+                     ModeName(spec.mode), spec.point.x, spec.point.y, spec.point.z, spec.leashR, spec.arriveR, Row(spec.client).name);
+        const APMF_API::Handle h = s.handle;
+        const RE::FormID id = a_follower;
+        const APMF_API::APMF_MoveOrder wire = ToWire(spec);
+        MainThread::RunOrPost([id, h, seq, wire]() { RunSend(id, h, seq, wire); });   // the worker tick always posts (#83)
+    }
+
+    OrderView MoveOrderRead(RE::FormID a_follower) {
+        OrderView v{};
+        APMF_API::Handle h = APMF_API::kInvalidHandle;
+        {
+            std::scoped_lock lk(g_orderMx);
+            if (const auto it = g_orders.find(a_follower); it != g_orders.end()) {
+                const Slot& s = it->second;
+                v.live       = true;
+                v.client     = s.want.client;
+                v.sentSeq    = s.sentSeq;
+                v.ackSeq     = s.ackSeq;
+                v.lastResult = s.lastResult;
+                v.ackGen     = s.ackGen;
+                h            = s.handle;
+            }
+            if (const auto eit = g_ended.find(a_follower); eit != g_ended.end()) {
+                v.ended = eit->second.why;
+                if (!v.live) v.client = eit->second.client;
+            }
+        }
+        const auto* api = OrderApi();
+        if (!api) return v;
+        APMF_API::APMF_MoveOrderInfo mi{};
+        mi.size = sizeof(mi);
+        v.phase          = api->GetMoveOrderState(a_follower, &mi);   // read with or without a slot (a load check needs None)
+        v.mode           = mi.mode;
+        v.gen            = mi.gen;
+        v.arrivedCount   = mi.arrivedCount;
+        v.blockedCount   = mi.blockedCount;
+        v.lastBlockWhy   = mi.lastBlockWhy;
+        v.displacedCount = mi.displacedCount;
+        v.sinceMs        = mi.sinceMs;
+        v.passed         = mi.passedThrough;
+        v.dist           = mi.dist;
+        v.stopError      = mi.stopError;
+        v.ours = v.live && h != APMF_API::kInvalidHandle && mi.ownerHandle == h;
+        if (v.ours) {
+            APMF_API::APMF_CombatApproachInfo ai{};
+            ai.size = sizeof(ai);
+            api->GetCombatApproachState(a_follower, &ai);
+            if (ai.ownerHandle == h) v.approachState = ai.state;
+        }
+        return v;
+    }
+
+    void MoveOrderClear(RE::FormID a_follower, const char* a_why) {
+        Slot s;
+        {
+            std::scoped_lock lk(g_orderMx);
+            const auto it = g_orders.find(a_follower);
+            if (it == g_orders.end()) return;   // no order: no call, no line
+            s = it->second;
+            g_orders.erase(it);
+            g_ended[a_follower] = Ended{ a_why, s.want.client };
+        }
+        if (const auto* api = OrderApi()) api->Release(s.handle);
+        spdlog::info("[order] {:08X}: CLEARED h={} ({}) after {:.1f} s ({})", a_follower, s.handle, a_why ? a_why : "", AgeS(s),
+                     Row(s.want.client).name);
+    }
+
+    bool MoveOrderStands(RE::FormID a_follower) {
+        std::scoped_lock lk(g_orderMx);
+        return g_orders.find(a_follower) != g_orders.end();
+    }
+
+    bool MoveOrderRefusesAttacks(RE::FormID a_follower) {
+        APMF_API::Handle h = APMF_API::kInvalidHandle;
+        {
+            std::scoped_lock lk(g_orderMx);
+            const auto it = g_orders.find(a_follower);
+            if (it == g_orders.end()) return false;   // no order of ours: no Harbinger call, nothing refused
+            h = it->second.handle;
+        }
+        const auto* api = OrderApi();
+        if (!api) return false;
+        APMF_API::APMF_MoveOrderInfo mi{};
+        mi.size = sizeof(mi);
+        const std::uint32_t phase = api->GetMoveOrderState(a_follower, &mi);
+        return mi.ownerHandle == h && R::RefusesAttacks(mi.mode, phase);
+    }
+
+    void MoveOrderClearAll() {
+        std::scoped_lock lk(g_orderMx);
+        g_orders.clear();   // revert / load: Harbinger drops every claim of the outgoing world itself; g_seq is never reset
+        g_ended.clear();
+        g_served.store(0, std::memory_order_release);   // "served?" is asked again after a load
+        g_loadUnserved.store(nullptr, std::memory_order_release);
+        g_anyAccepted.store(false, std::memory_order_release);
+    }
+}
