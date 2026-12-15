@@ -75,20 +75,30 @@ namespace MFO::SelfTest {
         void AddFightRows(FixtureRequest& r) { r.rows.push_back(Row(Vocab::kCondFoeAny, Vocab::kActAttack)); }
 
         // ── cached main-thread reads (the carriers) ───────────────────────────────────────────────────
-        struct CarrierRead { Classes::DevCarrierView v; bool found = false; bool inFlight = false; std::chrono::steady_clock::time_point at{}; };
+        struct CarrierRead {
+            Classes::DevCarrierView v; bool found = false; bool inFlight = false; std::chrono::steady_clock::time_point at{};
+            std::chrono::steady_clock::time_point postedAt{};   // when the in-flight request was posted (a dropped one is re-posted)
+        };
         std::mutex                                g_cvMx;   // leaf lock
         std::unordered_map<RE::FormID, CarrierRead> g_cv;
+        constexpr auto kCarrierRepost = std::chrono::seconds(3);   // an in-flight read older than this is taken as dropped and posted again
         void RequestCarrier(RE::FormID a_id) {
+            const auto now = std::chrono::steady_clock::now();
             {
                 std::lock_guard lk(g_cvMx);
                 auto& r = g_cv[a_id];
-                if (r.inFlight) return;
+                if (r.inFlight && now - r.postedAt < kCarrierRepost) return;   // review F2 of 1d9fca2b: a dropped closure must not wedge inFlight
                 r.inFlight = true;
+                r.postedAt = now;
             }
             MainThread::Post([a_id]() {
                 const auto v = Classes::DevReadCarriers(a_id);
                 std::lock_guard lk(g_cvMx);
-                g_cv[a_id] = { v, true, false, std::chrono::steady_clock::now() };
+                auto& r    = g_cv[a_id];
+                r.v        = v;
+                r.found    = true;
+                r.inFlight = false;
+                r.at       = std::chrono::steady_clock::now();
             });
         }
         bool FreshCarrier(RE::FormID a_id, std::chrono::steady_clock::time_point a_notBefore, Classes::DevCarrierView& a_out) {
@@ -491,17 +501,21 @@ namespace MFO::SelfTest {
             s.b[0] = false;
             return Step::Continue();
         }
-        // TIMEOUT (review F1 of a34533c4, SELFTEST.md 8.1 item 5): a scenario APPLIED (b[0]: the class writers took it, the carriers refreshed)
-        // and still no carrier read-back fresh since the apply in the rest of the window = the product's carrier state never published
-        // (Classes::DevReadCarriers on the main thread, re-requested every step): FAIL. A mismatch FAILs inside the step after 8 s, so only
-        // the never-fresh read reaches here. No scenario applied at the timeout: RETRY.
+        // TIMEOUT (review F1 of a34533c4 and F2 of 1d9fca2b, SELFTEST.md 8.1 item 5). A mismatch FAILs inside the step after 8 s, so only a
+        // read-back that never came back fresh reaches here. DevReadCarriers always publishes when it runs, and RequestCarrier re-posts a read
+        // in flight longer than kCarrierRepost, so a scenario applied >= 8 s ago (the step's own allowance) with no fresh read is the
+        // main-thread pump not running the posted read: FAIL, named as that stall. Applied later than that, or none applied: RETRY.
         Step CarrierTimeout(Ctx& c) {
             const auto& s = *c.s;
             const int   i = static_cast<int>(s.n[0]);
             if (!s.b[0] || i < 0 || i >= 5) return Step::Retry(std::format("no scenario applied at the timeout (scenario {}); {}", i, s.note));
-            return Step::Fail(std::format("scenario {} '{}' applied at t={:.1f}s, but no carrier read-back was fresh since the apply in {:.1f}s "
-                                          "(Classes::DevReadCarriers, requested every step, never published after it); {}",
-                                          i, kScn[i].name, s.n[1], c.elapsed - s.n[1], s.note));
+            const double since = c.elapsed - s.n[1];
+            if (since < 8.0)
+                return Step::Retry(std::format("scenario {} '{}' applied only {:.1f}s before the timeout, no read-back yet; {}", i, kScn[i].name, since, s.note));
+            return Step::Fail(std::format("scenario {} '{}' applied at t={:.1f}s, and in {:.1f}s no carrier read-back came back fresh: the main-thread pump "
+                                          "never ran the posted Classes::DevReadCarriers (re-posted every {}s), a pump / harness stall, not a carrier "
+                                          "mismatch; {}",
+                                          i, kScn[i].name, s.n[1], since, kCarrierRepost.count(), s.note));
         }
 
         // ── class.scout_speed ──────────────────────────────────────────────────────────────────────────

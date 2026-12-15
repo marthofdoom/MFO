@@ -33,6 +33,9 @@ namespace MFO::SelfTest {
         constexpr RE::FormID kIronSwordLocal      = 0x00012EB7;   // WEAP IronSword
         constexpr RE::FormID kIronArmorLocal      = 0x00012E49;   // ARMO ArmorIronCuirass
         constexpr RE::FormID kIronDaggerLocal     = 0x0001397E;   // WEAP IronDagger (the round-trip fixture)
+        // Storage.cpp DevStepRoundTrip's hop deadlines (20 s fixture wait + 30 s store + 30 s retrieve, kConfirmWindow) plus a few Tick
+        // periods (kTickEvery 2 s): a trip Tick keeps stepping is done by then.
+        constexpr double     kRoundTripSpanSec    = 86.0;
 
         St::StoreInput StoreBase() {
             St::StoreInput in;
@@ -207,23 +210,31 @@ namespace MFO::SelfTest {
         }
         Step ChestRoundTripStep(Ctx& c) {
             const auto rt = St::DevReadRoundTrip(c.id);
+            if (rt.done) return rt.ok ? Step::Pass(rt.evidence) : Step::Fail(rt.evidence);
+            // Storage::Tick holds in combat (review F1 of 1d9fca2b): the situation is gone, like the summon steps.
+            if (c.inCombat) return Step::Retry(std::format("combat started (Storage::Tick holds in combat); Tick stepped the trip {} time(s), phase {}", rt.steps, rt.phase));
             if (!rt.armed) {
                 if (c.elapsed > 10.0f) return Step::Fail("the round trip was never armed (probe kProbeStorageMove not applied)");
                 return Step::Continue();
             }
-            if (!rt.done) return Step::Continue();
-            return rt.ok ? Step::Pass(rt.evidence) : Step::Fail(rt.evidence);
+            return Step::Continue();
         }
-        // TIMEOUT (review F1 of a34533c4, SELFTEST.md 8.1 item 5): the round trip ARMED (the setup in place: his dagger, the probe bit) and
-        // out of combat, yet Storage::Tick never finished it in the whole window = the product did not act: FAIL (each hop has its own
-        // 20 s / 30 s deadline inside Tick, so a Tick that runs always reaches done). In combat (Tick holds) or never armed: RETRY.
+        // TIMEOUT (review F1 of a34533c4 and of 1d9fca2b, SELFTEST.md 8.1 item 5). The step already FAILs an unarmed trip at 10 s and RETRYs
+        // on combat, so here the trip is armed and not done. `armed` is the runner's setup, not the product, and Storage::Tick runs only in
+        // the logistics service's idle tail (a Wait row, an acting rule, an errand, a LotD deposit or a loot walk holds it every tick: this
+        // test has no temp rows, so his own service runs). FAIL only when Tick DID step the trip past every hop deadline (20 s + 30 s + 30 s
+        // from its first step, kept by DevStepRoundTrip) and it still is not done = the round-trip machine itself is broken. Otherwise RETRY:
+        // the idle tail was not reached often enough to finish it.
         Step ChestRoundTripTimeout(Ctx& c) {
             const auto rt = St::DevReadRoundTrip(c.id);
             const auto n  = CountItem(c.follower, c.s->set[1][0]);
-            if (c.inCombat) return Step::Retry(std::format("combat at the timeout (Storage::Tick holds in combat); round trip armed {}, his Iron Dagger count {}", rt.armed, n));
-            if (!rt.armed) return Step::Retry("the round trip was never armed in the window");
-            return Step::Fail(std::format("the round trip was armed and he was out of combat, but Storage::Tick never completed it (no '[storage] DEV round "
-                                          "trip' line: Tick was never reached in the logistics idle tail, or stopped between hops); his Iron Dagger count {}", n));
+            const auto facts = std::format("Tick stepped the armed trip {} time(s) over {:.1f}s, phase {}, his Iron Dagger count {}", rt.steps, rt.spanSec, rt.phase, n);
+            if (c.inCombat) return Step::Retry("combat at the timeout (Storage::Tick holds in combat); " + facts);
+            if (rt.steps > 0 && rt.spanSec >= kRoundTripSpanSec)
+                return Step::Fail("Storage::Tick kept stepping the round trip past every hop deadline and it never finished (no '[storage] DEV round trip' "
+                                  "verdict line): " + facts);
+            return Step::Retry("the logistics idle tail was not reached often enough to finish the round trip (a Wait / acting row, an errand, a LotD "
+                               "deposit or a loot walk held his ticks; Storage::Tick runs only there): " + facts);
         }
     }
 

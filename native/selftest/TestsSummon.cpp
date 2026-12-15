@@ -96,9 +96,13 @@ namespace MFO::SelfTest {
         // Magicka kept full, the limit read, bSubstrateCasts off) and the step RETRYs the moment combat starts, so out of combat at the
         // timeout a zero cast count is the product not acting (the exclusive logistics seam, logistics/Service.cpp ServiceRunRowsOnly, or
         // the summon road itself): FAIL. In combat at the timeout: RETRY (the logistics row stops in combat).
+        // A spell no longer on him is the FIXTURE gone (the teach), not the product: RETRY (review F3 of 1d9fca2b). Every skip of the seam
+        // (cannot act, a substrate pair, the spell) has its own [logistics] self-test run row line for the run.
         Step NeverCast(Ctx& c, const Live& a_l) {
             const auto why = std::format("the row never cast in {:.0f} s (see the [summon] and [logistics] self-test run row lines): {}", c.timeout,
                                          Facts(c, a_l));
+            auto* sp = RE::TESForm::LookupByID<RE::SpellItem>(c.s->set[0][0]);
+            if (!sp || !c.follower->HasSpell(sp)) return Step::Retry("fixture: the taught Conjure Familiar is not on him at the timeout; " + why);
             return c.inCombat ? Step::Retry("combat at the timeout; " + why) : Step::Fail(why);
         }
 

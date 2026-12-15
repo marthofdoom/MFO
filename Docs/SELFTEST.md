@@ -216,9 +216,13 @@ What the AUTHOR must still do:
    -52540 s channel in 1214b).
 5. **Give the timeout a meaning.** An `onTimeout` that says what was and was not observed; FAIL there only when the situation the test needs
    was established and the product did not act. With no `onTimeout` the timeout is a RETRY, so a step that waits forever AFTER its setup is
-   armed needs one, or a product that never acts retires silently instead of failing (review F1 of a34533c4: `storage.chest_roundtrip`
-   FAILs when the round trip was armed out of combat and never completed, `class.c6_carriers` when a scenario was applied and no carrier
-   read-back published after it, the `summon.count_*` tests when the row never cast out of combat; each RETRYs otherwise).
+   armed needs one, or a product that never acts retires silently instead of failing. "Armed" must be the PRODUCT having run, not the
+   runner's setup (review F1 of a34533c4, sharpened by the review of 1d9fca2b): `storage.chest_roundtrip` FAILs only when `Storage::Tick`
+   stepped the armed trip past every hop deadline and it is still not done (`DevRoundTrip::steps` / `spanSec`), and RETRYs when the
+   logistics idle tail was not reached (a Wait / acting row, an errand, a loot walk) or combat came; `class.c6_carriers` FAILs only when a
+   scenario was applied >= 8 s before the timeout and no read-back came back (a main-thread pump stall; a dropped read is re-posted after
+   3 s); the `summon.count_*` tests FAIL when the row never cast out of combat with the spell still on him (a missing spell is a fixture
+   RETRY; every seam skip has its own `[logistics] ... self-test run row` line, reset per run).
 6. **Persisted FAILs from a test defect are cleared with a code-retest marker** (`Runner.cpp ApplyCodeRetest*`), or the fixed test never runs.
 
 ## 9. Known limits

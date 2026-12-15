@@ -205,14 +205,32 @@ namespace MFO::Logistics {
     // (selftest/Runner.cpp, REACHABILITY GUARD), so this path and that guard describe the same set. Same cadence (g_nextTick,
     // kLogisticsInterval), the same bLogistics switch and the same can-act gate as the real loop. WORKER, like ServiceFollower; no engine write (CastSummonOnce
     // posts its cast to the main thread).
+    // EVIDENCE (review F3 of 1d9fca2b): every outcome, the skips included (cannot act, a substrate pair standing, the spell not on him),
+    // is one `[logistics] ... self-test run row` line per change of outcome, and the de-dup starts over for each run (keyed by the run's
+    // first row uid, unique per run), so a run that never casts always says why in its own lines.
     static void ServiceRunRowsOnly(RE::Actor* a_follower, const FollowerState& a_state, Clock::time_point a_now) {
         if (!Config::g_logistics.load()) return;   // the real loop's subsystem switch (bLogistics 0 = no logistics row runs)
         const auto id  = a_follower->GetFormID();
         auto&      due = g_nextTick[id];
         if (due.time_since_epoch().count() != 0 && a_now < due) return;
         due = a_now + kLogisticsInterval;
-        if (Actuation::CannotActReason(a_follower)) return;
-        static std::unordered_map<RE::FormID, std::string> s_lastWhy;   // worker-serial: one line per change of outcome
+        struct LastWhy { std::uint32_t run = 0; std::string why; };
+        static std::unordered_map<RE::FormID, LastWhy> s_lastWhy;   // worker-serial: one line per change of outcome, per run
+        auto& last = s_lastWhy[id];
+        {
+            const auto uids = SelfTest::RunRowUids(id);
+            const std::uint32_t run = uids.empty() ? 0 : uids.front();
+            if (last.run != run) last = { run, {} };
+        }
+        const auto note = [&](int a_rank, RE::FormID a_spell, int a_want, const std::string& a_why) {
+            if (last.why == a_why) return;
+            last.why = a_why;
+            spdlog::info("[logistics] {:08X} self-test run row {} (summon {:08X}, count {}): {}", id, a_rank, a_spell, a_want, a_why);
+        };
+        if (const char* why = Actuation::CannotActReason(a_follower)) {
+            note(-1, 0, 0, std::string("skipped, he cannot act: ") + why);
+            return;
+        }
         for (int start = 0;;) {
             const auto choice = Eval::Evaluate(a_follower, a_state, Table::Logistics, start);
             if (choice.rank < 0) break;
@@ -225,14 +243,18 @@ namespace MFO::Logistics {
                 SelfTest::NoteGated(id, "a run logistics row whose action is not a summon cast (exclusive mode runs only those)");
                 continue;
             }
-            if (APMFBridge::SubstrateCastPending(id) || !a_follower->HasSpell(sp)) continue;   // the rule loop's own skips, same order
-            const auto out = Actuation::CastSummonOnce(a_follower, sp, choice.rank, "logistics", op, choice.summonWant);
-            auto& last = s_lastWhy[id];
-            if (last != out.reason && out.reason != "summon dispatched to the main thread") {   // a dispatch: the main thread's [summon] line says it
-                last = out.reason;
-                spdlog::info("[logistics] {:08X} self-test run row {} (summon {:08X}, count {}): {}", id, choice.rank, sp->GetFormID(),
-                             choice.summonWant, out.reason);
+            // the rule loop's own skips, same order, each logged
+            if (APMFBridge::SubstrateCastPending(id)) {
+                note(choice.rank, sp->GetFormID(), choice.summonWant, "skipped, an out-of-combat substrate pair stands for him");
+                continue;
             }
+            if (!a_follower->HasSpell(sp)) {
+                note(choice.rank, sp->GetFormID(), choice.summonWant, "skipped, he does not know the spell (the fixture's teach is gone)");
+                continue;
+            }
+            const auto out = Actuation::CastSummonOnce(a_follower, sp, choice.rank, "logistics", op, choice.summonWant);
+            if (out.reason != "summon dispatched to the main thread")   // a dispatch: the main thread's [summon] line says it
+                note(choice.rank, sp->GetFormID(), choice.summonWant, out.reason);
             if (out.result == Actuation::Result::Fired) break;   // the rule loop's own stop (CastSummonOnce is transparent today)
         }
     }
