@@ -603,7 +603,7 @@ namespace MFO::Iaus::Candidates {
         // Per-class curves: the class's own touch window (the default row = Reposition::kTouchSpentSec, so unchanged until a row differs).
         if (a_out.snap.touchAgo >= 0.0) a_out.snap.touchSpent = a_out.snap.touchAgo <= static_cast<double>(a_out.gate.touchSpentSec);
         // Card G3: the disengage exists only while its road does, and a point is asked for only when the generator could use
-        // one: a sneak class that a foe has found (a hiding place), or a class-tree-ON non-sneak class under the flee's own
+        // one: a sneak class that a foe has found (a hiding place), or a non-sneak disengage class (tree ON or OFF) under the flee's own
         // test (hurt and a foe on him: a point away from the foes). The pick runs on the main thread, spread over frames
         // (Concealment.cpp); `concealPoint` is true once a fresh answer is in. A flee that already runs is a fact, not a pick.
         a_out.snap.concealRoad  = Concealment::RoadOpen();
@@ -614,8 +614,7 @@ namespace MFO::Iaus::Candidates {
             const Snapshot& sn = a_out.snap;
             const float hpPct = sn.self.hpMax > 0.0f ? sn.self.hp / sn.self.hpMax : 1.0f;
             const bool hide = a_out.gate.sneakClass && a_out.gate.disengage && Disengage::Found(sn);
-            const bool flee = !a_out.gate.sneakClass && a_out.gate.treeOn && a_out.gate.disengage &&
-                              hpPct <= Disengage::kFleeHealthLine && Disengage::Threatened(sn);
+            const bool flee = Disengage::FleeWanted(a_out.gate, hpPct, sn);
             concealWanted = hide || flee;
             if (hide || flee) {
                 std::vector<RE::FormID> foes;

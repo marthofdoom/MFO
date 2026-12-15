@@ -42,4 +42,12 @@ namespace MFO::Iaus::Disengage {
             if (!f.paralysed && !f.fleeing && f.targetId != 0 && f.targetId == a_s.self.id) return true;
         return false;
     }
+
+    // THE ONE FLEE PREDICATE (Candidates.cpp's pick request, Generate.cpp's candidate, the simulator's Policy.h all call it): a class
+    // with Flag::kDisengage that is no sneak class flees when hurt at or under the retreat's health line with a foe on him. It does
+    // NOT read gate.treeOn: tree OFF restricts nothing (marth Q63), GateFor opens `disengage` there, and a follower without the
+    // classes add-on is as outmatched as any (principle 13: a real person runs when hurt and outmatched).
+    [[nodiscard]] inline bool FleeWanted(const ClassGate& a_g, float a_hpPct, const Snapshot& a_s) {
+        return !a_g.sneakClass && a_g.disengage && a_hpPct <= kFleeHealthLine && Threatened(a_s);
+    }
 }

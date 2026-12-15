@@ -1843,7 +1843,15 @@ namespace {
             Check(count(Generate(make(120, Tri::Unknown, true), fighter, t), Family::Disengage) == 0, "G3: 60% health -> no flee (it matters only under the retreat's health line)");
             Check(count(Generate(make(50, Tri::Unknown, false), fighter, t), Family::Disengage) == 0, "G3: hurt but no foe on him -> no flee");
             ClassGate treeOff = fighter; treeOff.treeOn = false;
-            Check(count(Generate(make(50, Tri::Unknown, true), treeOff, t), Family::Disengage) == 0, "G3 MB3: class tree OFF -> no flee (and no hide run: sneakClass is false then)");
+            {   // classless flee (marth 2026-12-15, Q63): tree OFF restricts nothing, GateFor opens disengage there -> the same flee
+                treeOff.disengage = true;
+                const Candidate* dOff = find(Generate(make(50, Tri::Unknown, true), treeOff, t), Family::Disengage);
+                Check(dOff && dOff->f.disengageFlee, "G3 classless: class tree OFF (disengage open, no sneak class) -> the flee is generated, hurt with a foe on him");
+                Check(count(Generate(make(120, Tri::Unknown, true), treeOff, t), Family::Disengage) == 0, "G3 classless: tree OFF at 60% health -> no flee");
+                Check(count(Generate(make(50, Tri::Unknown, false), treeOff, t), Family::Disengage) == 0, "G3 classless: tree OFF, hurt but no foe on him -> no flee");
+                Check(Disengage::FleeWanted(fighter, 0.25f, make(50, Tri::Unknown, true)) && Disengage::FleeWanted(treeOff, 0.25f, make(50, Tri::Unknown, true)) &&
+                          !Disengage::FleeWanted(thief, 0.25f, make(50, Tri::Unknown, true)), "G3 classless: FleeWanted true for tree-ON and tree-OFF non-sneak, false for a sneak class");
+            }
             Check(count(Generate(make(50, Tri::Unknown, true), thief, t), Family::Disengage) == 0, "G3: a sneak class that no foe has found does not flee, however hurt (it hides, or fights)");
             Candidate hiCd = *d; hiCd.f.selfHp = 0.9f;
             Check(ScoreOne(hiCd, Mind{}, Profile{}, t, 1, 0, nullptr) == 0.0f, "G3: the flee's need is RetreatDanger: nothing at 90% health");
@@ -1865,8 +1873,7 @@ namespace {
             const Candidate* dr = find(during, Family::DrinkHealth);
             const float drinkDuring = dr ? ScoreOne(*dr, Mind{}, Profile{}, t, 1, 0, nullptr) : -1.0f;
             Check(dr && dr->f.fleeHeal && drinkBefore > 0.0f && drinkDuring > drinkBefore, "G3: a health potion is boosted while he flees (heal as soon as possible)");
-            ClassGate treeOffGate = fighter; treeOffGate.treeOn = false;
-            Check(count(Generate(s, treeOffGate, t), Family::Disengage) == 0, "G3: no second flee while one runs");
+            Check(count(Generate(s, fighter, t), Family::Disengage) == 0, "G3: no second flee while one runs");
         }
         // ---- a heal cast for himself is boosted, a heal for another is not ----
         {
