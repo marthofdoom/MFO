@@ -194,6 +194,49 @@ namespace MFO::Logistics {
     // R2-2): suppresses further match-yields until a heal really fires.
     static std::unordered_map<RE::FormID, Clock::time_point> g_healMatchYieldAt;
 
+#ifdef MFO_DEV_SELFTEST
+    // EXCLUSIVE SELF-TEST, THE RUN'S OWN LOGISTICS ROWS (1214b summon.count_*: the test's own logistics row never ran, because the
+    // exclusive gate in ServiceFollower returned before the rule table). Called ONLY from that gate, so nothing else of the service
+    // runs for him (no loot / errand / storage / potion / equip / economy, no stock snapshot, no travel backstop, no idle tail). It
+    // walks the logistics table through Eval::Evaluate, which in exclusive mode already yields ONLY the run's own rows (Evaluator.cpp,
+    // the RunRowUids filter), and runs ONE action shape: a summon cast (cast self / target / player naming a summon spell), on the
+    // same call the rule loop below makes (Actuation::CastSummonOnce, its "SUMMON = ONE-SHOT CONJURE" branch). Any other action a
+    // run row names is NOT run here (NoteGated); the runner refuses to start a test whose logistics temp row is not a summon cast
+    // (selftest/Runner.cpp, REACHABILITY GUARD), so this path and that guard describe the same set. Same cadence (g_nextTick,
+    // kLogisticsInterval) and the same can-act gate as the real loop. WORKER, like ServiceFollower; no engine write (CastSummonOnce
+    // posts its cast to the main thread).
+    static void ServiceRunRowsOnly(RE::Actor* a_follower, const FollowerState& a_state, Clock::time_point a_now) {
+        const auto id  = a_follower->GetFormID();
+        auto&      due = g_nextTick[id];
+        if (due.time_since_epoch().count() != 0 && a_now < due) return;
+        due = a_now + kLogisticsInterval;
+        if (Actuation::CannotActReason(a_follower)) return;
+        static std::unordered_map<RE::FormID, std::string> s_lastWhy;   // worker-serial: one line per change of outcome
+        for (int start = 0;;) {
+            const auto choice = Eval::Evaluate(a_follower, a_state, Table::Logistics, start);
+            if (choice.rank < 0) break;
+            start = choice.rank + 1;
+            const auto& op = choice.actionOpcode;
+            RE::SpellItem* sp = nullptr;
+            if (op == Vocab::kActCastSelf || op == Vocab::kActCastTarget || op == Vocab::kActCastPlayer)
+                sp = RE::TESForm::LookupByID<RE::SpellItem>(choice.actionParam);
+            if (!sp || !Actuation::IsSummonSpell(sp)) {
+                SelfTest::NoteGated(id, "a run logistics row whose action is not a summon cast (exclusive mode runs only those)");
+                continue;
+            }
+            if (APMFBridge::SubstrateCastPending(id) || !a_follower->HasSpell(sp)) continue;   // the rule loop's own skips, same order
+            const auto out = Actuation::CastSummonOnce(a_follower, sp, choice.rank, "logistics", op, choice.summonWant);
+            auto& last = s_lastWhy[id];
+            if (last != out.reason && out.reason != "summon dispatched to the main thread") {   // a dispatch: the main thread's [summon] line says it
+                last = out.reason;
+                spdlog::info("[logistics] {:08X} self-test run row {} (summon {:08X}, count {}): {}", id, choice.rank, sp->GetFormID(),
+                             choice.summonWant, out.reason);
+            }
+            if (out.result == Actuation::Result::Fired) break;   // the rule loop's own stop (CastSummonOnce is transparent today)
+        }
+    }
+#endif
+
     void ServiceFollower(RE::Actor* a_follower, const FollowerState& a_state) {
         if (!a_follower) return;
         if (!InvSnap::Ready(a_follower)) return;   // INVARIANTS #84: nothing here is decided, confirmed or pruned on an unread pack (never inside a tick for a party member: the tick gate)
@@ -206,9 +249,11 @@ namespace MFO::Logistics {
         // EXCLUSIVE SELF-TEST (selftest/SelfTest.h ExclusiveActive): while a run with temp rows is active on him, no loot / errand /
         // storage / potion / equip-authority / economy action runs ("When tests are running only test actions run"). A loot trip armed
         // before the run began is ended the way his own combat ends it, so nothing keeps walking him away from the test.
+        // The run's OWN logistics rows (only summon casts) still run, through ServiceRunRowsOnly and nothing else.
         if (SelfTest::ExclusiveActive(a_follower->GetFormID())) {
             SelfTest::NoteGated(a_follower->GetFormID(), "logistics service (loot, errands, storage, potions, equip, economy)");
             ReleaseTravelOnCombat(a_follower);
+            ServiceRunRowsOnly(a_follower, a_state, Clock::now());
             return;
         }
 #endif

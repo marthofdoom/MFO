@@ -41,6 +41,7 @@
 #include "classes/Classes.h"
 #include "MainThread.h"
 #include "apmf/APMFBridge.h"   // DevClearCarriers (M-C0)
+#include "cast/Actuation.h"   // IsSummonSpell (the reachability guard)
 
 #include <algorithm>
 #include <set>
@@ -518,6 +519,21 @@ namespace MFO::SelfTest {
                          kRetestMarker1214b, cleared, std::size(kRetestIds1214b));
         }
 
+        // CODE RETEST (1214c, the exclusive logistics seam): the summon.count_* rows never ran under exclusive mode (the logistics service
+        // returned before its rule table); logistics/Service.cpp ServiceRunRowsOnly now runs the run's own summon rows. Any stored result
+        // of theirs predates that and must not hide them. Same shape as the markers above.
+        constexpr const char*      kRetestMarker1214c = "_retest.1214c";
+        constexpr std::string_view kRetestIds1214c[]  = { "summon.count_one_holds", "summon.count_two_oneshot", "summon.count_capped" };
+        void ApplyCodeRetest1214c() {
+            std::lock_guard lk(g_mx);
+            if (g_results.contains(kRetestMarker1214c)) return;
+            std::size_t cleared = 0;
+            for (const auto id : kRetestIds1214c) cleared += g_results.erase(std::string(id));
+            g_results[kRetestMarker1214c] = { true, 0, "the summon.count_* results were cleared once (their logistics rows now run under exclusive mode)", true };
+            spdlog::info("[selftest] code retest {}: cleared {} stale result(s) of {} listed test(s); they run again on this load",
+                         kRetestMarker1214c, cleared, std::size(kRetestIds1214c));
+        }
+
         // RETIRE a test for this load (the attempt budget, Step::Blocked, or a test the runner can see cannot work here). One WARN line,
         // distinct word, the last reason in it; nothing persisted (the next load tries it again). WORKER-ONLY.
         void Retire(const TestDef* a_def, RE::FormID a_id, const char* a_word, const std::string& a_why) {
@@ -655,15 +671,21 @@ namespace MFO::SelfTest {
                     FixtureRequest req;
                     if (d.fixtures) d.fixtures(c, req);
                     // REACHABILITY GUARD (1214b summon.count_*: "the row never cast in 60 s", x13): any temp row puts him in EXCLUSIVE mode, and
-                    // exclusive mode returns from Logistics::ServiceFollower before its rule table runs (logistics/Service.cpp, the
-                    // ExclusiveActive gate), so a temp LOGISTICS row can never fire. A test asking for one would only burn its window; it is
-                    // BLOCKED at once (nothing applied) until that gate lets the run's own logistics rows through. Catches future tests too.
-                    if (std::any_of(req.rows.begin(), req.rows.end(), [](const TempRow& t) { return t.table == Table::Logistics; })) {
-                        g_lastPre[d.id] = "a temp LOGISTICS row is unreachable under exclusive mode (logistics/Service.cpp gate)";
+                    // exclusive mode runs ONLY the run's own logistics rows whose action is a SUMMON CAST (logistics/Service.cpp
+                    // ServiceRunRowsOnly, called from the ExclusiveActive gate; every other logistics action stays suppressed with the rest of
+                    // the service). A test asking for any other temp LOGISTICS row would only burn its window: it is BLOCKED at once (nothing
+                    // applied). This predicate and ServiceRunRowsOnly's describe the same set. Catches future tests too.
+                    if (std::any_of(req.rows.begin(), req.rows.end(), [](const TempRow& t) {
+                            if (t.table != Table::Logistics) return false;
+                            const bool cast = t.act == Vocab::kActCastSelf || t.act == Vocab::kActCastTarget || t.act == Vocab::kActCastPlayer;
+                            auto*      sp   = cast ? RE::TESForm::LookupByID<RE::SpellItem>(t.form) : nullptr;
+                            return !sp || !Actuation::IsSummonSpell(sp);
+                        })) {
+                        g_lastPre[d.id] = "a temp LOGISTICS row that is not a summon cast is unreachable under exclusive mode (logistics/Service.cpp)";
                         Retire(&d, a_id, "BLOCKED",
-                               "it asks for a temp LOGISTICS row, and exclusive mode (any temp row) returns from Logistics::ServiceFollower before the "
-                               "logistics rule table runs (logistics/Service.cpp, the SelfTest::ExclusiveActive gate), so the row can never fire; "
-                               "nothing was applied. Needs that gate to run the run's own logistics rows (STOP-reported 2026-12-14)");
+                               "it asks for a temp LOGISTICS row whose action is not a summon cast, and exclusive mode (any temp row) runs only the "
+                               "run's own summon-cast logistics rows (logistics/Service.cpp ServiceRunRowsOnly), so the row can never fire; nothing "
+                               "was applied. Extend ServiceRunRowsOnly and this guard together to run another action");
                         continue;
                     }
                     req.spawn.holdAliveHealth = HoldAliveHealthFor(!req.rows.empty(), d.timeoutSec);   // finite lend, only in exclusive mode
@@ -918,6 +940,7 @@ namespace MFO::SelfTest {
             ApplyCodeRetest1207d();
             ApplyCodeRetest1208();
             ApplyCodeRetest1214b();
+            ApplyCodeRetest1214c();
             ApplyCodeRetest1207c();   // to add another one-shot retest: a marker + id list like these two, called here
             LogPending("after load", true);
         }
