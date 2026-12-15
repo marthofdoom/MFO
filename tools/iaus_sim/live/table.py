@@ -14,21 +14,23 @@ usage: table.py --table <table.json> seed --from <MFO_Tuning dir> [--skip <file,
        table.py --table <table.json> drop --round <id> [--dest <dir>]
        table.py --table <table.json> remove --file <name,...> --base <sha> --why <text> [--dest <dir>]
        table.py --table <table.json> write [--dest <dir>] [--headers <dir>]
-  --table defaults to $MFO_LIVE_TABLE. --dest defaults to <table dir>/MFO_Tuning: every command that changes the table rewrites that folder
-  from the table under the same lock (apply too, when run_round gives it one).
+  --table defaults to $MFO_LIVE_TABLE. --dest defaults to <table dir>/MFO_Tuning. apply / remove / drop rewrite that folder from the table
+  under the same lock (apply when run_round gives it a dest); seed writes no game files, run `write` after it. The files are built and
+  verified in a scratch folder BEFORE the table is saved; a failure after that is reported as "table applied, game files NOT written".
 
 FILE (table.json): {"version", "utility": "team", "rows": [{"knob", "value", "file", "round", "date", "evidence"}], "history": [...]}
   knob    the text left of '=' in the simulator's syntax: <class>:<path> (a class row, the sim's --curve), worth.* / loot.* / t.* / w.* /
           aw.* / c.* / sw.* (the sim's --set). value: the text right of it, as written (never re-formatted).
-  file    the game file the row lives in (native/iaus/TuningFile.cpp BuildFileList): <class> | shared | potions | looting | town. ONE reader:
-          file_of(). town.txt (TownTuning, town.*) is no class file and no fight or loot site reads it: its rows are carried as the record and
-          written back into the shipped town.txt line by line (write_files), never into the simulator.
+  file    the game file the row lives in (native/iaus/TuningFile.cpp BuildFileList): <class> | shared | potions | looting. ONE reader:
+          file_of(). TOWN IS NOT IN THE TABLE (review R1 of bb72865a): no round produces town.* values and main keeps editing town.txt, so a
+          copy of its rows would silently revert main's later edits. seed skips town.txt (and says so), the table never holds a town.* row
+          (load / apply refuse one), and write_files copies the shipped town.txt (the header source's) byte for byte.
   history one entry per applied round: {round, id, date, base, after, evidence, replaced: [{knob, old: <row or null>}]}.
 sha(table) hashes the canonical rows only (knob, value), so a history entry never moves it.
 
 ONE CLASSIFIER of a knob's side: side_of() -> combat | loot | town (is_loot_side() is side_of() == "loot"). loot.* and the loot-side
 WorthTable rows (LOOT_WORTH) are read by no fight: they never go into the combat wrapper (combat_args), only onto the loot command sites
-(loot_sets). town.* goes to neither (no simulator reads it).
+(loot_sets). town.* is classified but never held by the table.
 """
 import argparse
 import contextlib
@@ -37,7 +39,9 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import sys
+import tempfile
 import time
 
 VERSION = 1
@@ -51,6 +55,7 @@ FIXED_FILES = {"shared": "Shared", "potions": "Potions", "looting": "Looting", "
 SHARED_FILES = tuple(FIXED_FILES)   # every non-class file (the name predates town.txt)
 COMMA_FILES = ("shared",)
 SPEC_RE = re.compile(r"^[A-Za-z0-9_.:\-]+=[-0-9.eE]+$")   # what may be written into a shell script (tune_driver's wrapper) or a game file
+NOT_HELD = ("town",)   # game files the table never holds: no round produces their values, so write_files copies the shipped file verbatim (R1)
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 # A class file's header when the header source has no file of that class (the same text as the shipped header-only class files).
 CLASS_HEADER = """# MFO IAUS tuning file. It OVERRIDES the compiled values; delete a line (or the file) and that value goes back to the shipped one.
@@ -64,6 +69,11 @@ CLASS_HEADER = """# MFO IAUS tuning file. It OVERRIDES the compiled values; dele
 
 class Refused(Exception):
     pass
+
+
+class FilesNotWritten(Exception):
+    """The table was saved (it holds the round) but the game files could NOT be written to dest after (review R2 of bb72865a). Not a Refused:
+    the table moved. Run `table.py write` to rewrite the folder."""
 
 
 def file_of(knob):
@@ -126,6 +136,9 @@ def load(path):
         raise Refused("%s is not JSON (%s)" % (path, e))
     if t.get("version") != VERSION or not isinstance(t.get("rows"), list):
         raise Refused("%s: not a live table of version %d" % (path, VERSION))
+    town = sorted(r.get("knob", "?") for r in t["rows"] if r.get("file") == "town")
+    if town:
+        raise Refused("%s holds town rows (%s ...): town is no part of the live table (review R1 of bb72865a); seed it again with --force" % (path, town[0]))
     return t
 
 
@@ -161,6 +174,21 @@ def _write(path, t):
         json.dump(t, f, indent=1, sort_keys=True)
         f.write("\n")
     os.replace(tmp, path)
+
+
+def _commit(path, t, dest, headers):
+    """Save the table AND write the game files, in the order that cannot ship half (review R2 of bb72865a): the files are built and verified in a
+    scratch folder first (a Refused / read-back failure there leaves the table unmoved); then the table is saved; then dest is written. A failure
+    of that last step is FilesNotWritten (the table already holds the round). The caller holds the lock."""
+    if dest:
+        with tempfile.TemporaryDirectory(dir=os.path.dirname(os.path.abspath(path)), prefix=".stage-") as stage:
+            write_files(t, stage, headers)
+    _write(path, t)
+    if dest:
+        try:
+            write_files(t, dest, headers)
+        except Exception as e:
+            raise FilesNotWritten("table applied (now %s), game files NOT written to %s: %s: %s; run table.py write to rewrite them" % (sha(t), dest, type(e).__name__, e)) from e
 
 
 @contextlib.contextmanager
@@ -215,7 +243,7 @@ def parse_file(path, stem):
 
 def parse_dir(src, skip=()):
     """The value lines of an MFO_Tuning folder as {knob: value}: <class>.txt (the '<class>:' prefix optional), shared.txt (comma lists allowed),
-    potions.txt, looting.txt, town.txt. A line in the wrong file, a prefix naming another class, a knob twice, or a bad spec is Refused (the
+    potions.txt, looting.txt. town.txt is NOT read (NOT_HELD: the shipped file is copied by write_files). A line in the wrong file, a prefix naming another class, a knob twice, or a bad spec is Refused (the
     game would reject or override it: the seed is the record, so it must say exactly what the game applies)."""
     rows, where = {}, {}
     names = sorted(f for f in os.listdir(src) if f.endswith(".txt"))
@@ -223,7 +251,7 @@ def parse_dir(src, skip=()):
         raise Refused("%s holds no .txt tuning file" % src)
     for fn in names:
         stem = fn[:-4]
-        if stem in skip:
+        if stem in skip or stem in NOT_HELD:
             continue
         if stem not in FIXED_FILES and not SLUG_RE.match(stem):
             raise Refused("%s: not a tuning file name" % fn)
@@ -244,12 +272,10 @@ def seed(path, src, skip=(), force=False, dest=None, headers=None):
                 raise Refused("%s exists: a seed replaces the record of what ships; pass --force to mean it" % path)
             os.replace(path, "%s.replaced-%s" % (path, time.strftime("%Y%m%d-%H%M%S")))
         t, now = empty(), time.strftime("%Y-%m-%d %H:%M:%S")
-        ev = {"from": os.path.abspath(src), "skipped": sorted(skip)}
+        ev = {"from": os.path.abspath(src), "skipped": sorted(skip), "not_held": list(NOT_HELD)}
         t["rows"] = [{"knob": k, "value": v, "file": file_of(k), "round": "seed", "date": now, "evidence": ev} for k, v in sorted(rows.items())]
         t["history"] = [{"round": "seed", "id": "seed", "date": now, "base": None, "after": sha(t), "evidence": ev, "replaced": []}]
-        _write(path, t)
-        if dest:
-            write_files(t, dest, headers)
+        _commit(path, t, dest, headers)
     return t
 
 
@@ -276,6 +302,9 @@ def apply(path, round_name, round_id, delta, base_sha, evidence, oracle_gap=None
     files are written from the table after, under the same lock. Returns the table after."""
     parsed = [check_spec(s) for s in delta]
     knobs = [k for k, _ in parsed]
+    held = [k for k in knobs if file_of(k) in NOT_HELD]
+    if held:
+        raise Refused("%s: town values are not held by the live table (the shipped town.txt is copied verbatim)" % " ".join(held))
     dup = sorted({k for k in knobs if knobs.count(k) > 1})
     if dup:
         raise Refused("the delta sets %s twice" % ", ".join(dup))
@@ -297,9 +326,7 @@ def apply(path, round_name, round_id, delta, base_sha, evidence, oracle_gap=None
         if oracle_gap is not None:
             h["oracle_gap"] = oracle_gap
         t["history"].append(h)
-        _write(path, t)
-        if dest:
-            write_files(t, dest, headers)
+        _commit(path, t, dest, headers)
     return t
 
 
@@ -317,9 +344,7 @@ def remove(path, files, base_sha, why, dest=None, headers=None):
         rid = "remove-%d" % (1 + sum(1 for h in t["history"] if h["round"] == "remove"))
         t["history"].append({"round": "remove", "id": rid, "date": time.strftime("%Y-%m-%d %H:%M:%S"), "base": base_sha, "after": sha(t),
                              "evidence": {"why": why, "files": sorted(files)}, "replaced": [{"knob": r["knob"], "old": r} for r in gone]})
-        _write(path, t)
-        if dest:
-            write_files(t, dest, headers)
+        _commit(path, t, dest, headers)
     return t
 
 
@@ -344,9 +369,7 @@ def drop(path, round_id, dest=None, headers=None):
         t["history"].pop()
         if sha(t) != h["base"]:
             raise Refused("internal: dropping %s gives %s, its base was %s (the table was edited by hand?)" % (round_id, sha(t), h["base"]))
-        _write(path, t)
-        if dest:
-            write_files(t, dest, headers)
+        _commit(path, t, dest, headers)
     return t
 
 
@@ -381,45 +404,10 @@ def default_headers():
     return os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "out", "SKSE", "Plugins", "MFO_Tuning"))
 
 
-VALUE_RE = re.compile(r"^(\s*[^=#]*=\s*)([^\s#,]+)(.*)$", re.S)   # a one-entry value line: '<knob>=' , the value text, the rest (spaces, comment)
-TEMPLATED = ("town",)   # files written INTO their shipped text line by line (sections, row comments and order kept), not header + rows
-
-
-def _templated(src, name, vals):
-    """<name>.txt from its shipped text src (review F1 of 49baf7d5: town.txt's rows stay as main ships them): every comment and blank line
-    verbatim; a value line whose knob the table holds keeps its text, its value replaced only when the table's differs; a value line of a knob
-    the table does not hold is left out (the record says the compiled value applies); a table row the shipped text does not list is added at
-    the end under a comment. With the table equal to the shipped rows the file is byte for byte the shipped one."""
-    out, seen = [], set()
-    for raw in open(src, encoding="utf-8"):
-        raw = raw if raw.endswith("\n") else raw + "\n"
-        ents = _line_entries(name, raw)
-        if not ents:
-            out.append(raw)
-            continue
-        knob, value = check_spec(ents[0])
-        if len(ents) != 1 or file_of(knob) != name:
-            raise Refused("%s line %r: not one %s entry (a templated file is one entry per line)" % (src, raw.strip(), name))
-        if knob not in vals:
-            continue
-        seen.add(knob)
-        if vals[knob] != value:
-            m = VALUE_RE.match(raw)
-            if not m:
-                raise Refused("%s line %r: its value cannot be replaced in place" % (src, raw.strip()))
-            raw = m.group(1) + vals[knob] + m.group(3)
-        out.append(raw)
-    rest = [k for k in sorted(vals) if k not in seen]
-    if rest:
-        out.append("\n# rows of the live table the shipped file does not list (tools/iaus_sim/live/table.py):\n")
-        out += ["%s=%s\n" % (k, vals[k]) for k in rest]
-    return "".join(out)
-
-
 def write_files(t, dest, headers=None):
-    """Every game file of the live table into dest: shared.txt, potions.txt, looting.txt, town.txt always; a <class>.txt for every class with a
-    row AND every class the header source has a file of (header only when it has no row). One value per line. town.txt (TEMPLATED) is its
-    shipped text with the table's values (_templated). A file this writer wrote into dest before (the earlier MANIFEST.json) and does not write
+    """Every game file of the live table into dest: shared.txt, potions.txt, looting.txt always; a <class>.txt for every class with a
+    row AND every class the header source has a file of (header only when it has no row). One value per line. town.txt is NOT built from the
+    table (R1): the header source's town.txt is copied byte for byte at write time (none there: no town.txt is written). A file this writer wrote into dest before (the earlier MANIFEST.json) and does not write
     now (a class this table and the header source no longer know) is DELETED, so an older file never survives in dest (review F10); any other
     file is left and named (not_written_but_present). MANIFEST.json says what was written, what was removed and
     from which table. Every file is read back with the game's own reading (parse_file) and compared. The caller holds the table's lock
@@ -442,18 +430,25 @@ def write_files(t, dest, headers=None):
     for name in list(FIXED_FILES) + sorted(classes):
         vals = by_file.get(name, [])
         src = os.path.join(headers, name + ".txt") if headers else None
-        if name in TEMPLATED and src and os.path.exists(src):
-            body = _templated(src, name, dict(vals))
+        if name in NOT_HELD:
+            if not (src and os.path.exists(src)):
+                continue
+            body = open(src, "rb").read()
         else:
             head = header_of(headers, name) or (CLASS_HEADER.format(c=name) if name not in FIXED_FILES else "# MFO IAUS tuning file: %s.txt\n" % name)
             body = head + "# values: %d, from the live table %s (newest round: %s), written by tools/iaus_sim/live/table.py\n" % (len(vals), s, last)
             body += "".join("%s=%s\n" % kv for kv in vals)
+            body = body.encode("utf-8")
         tmp = os.path.join(dest, name + ".txt.tmp")
-        with open(tmp, "w") as f:
+        with open(tmp, "wb") as f:
             f.write(body)
         os.replace(tmp, os.path.join(dest, name + ".txt"))   # the game reads a file once its stamp is stable; a rename is one step
         written[name] = ["%s=%s" % kv for kv in vals]
     for name, vals in written.items():   # read back, the game's way
+        if name in NOT_HELD:
+            if open(os.path.join(dest, name + ".txt"), "rb").read() != open(os.path.join(headers, name + ".txt"), "rb").read():
+                raise RuntimeError("read-back of %s.txt differs from the shipped file" % name)
+            continue
         got = parse_file(os.path.join(dest, name + ".txt"), name)
         if sorted("%s=%s" % (k, v) for k, v, _ in got) != sorted(vals):
             raise RuntimeError("read-back of %s.txt differs: %s vs %s" % (name, [g[:2] for g in got], vals))
@@ -461,7 +456,7 @@ def write_files(t, dest, headers=None):
     for f in sorted(os.listdir(dest)):
         if not f.endswith(".txt") or f[:-4] in written:
             continue
-        if f[:-4] in before:
+        if f[:-4] in before and f[:-4] not in FIXED_FILES:
             os.remove(os.path.join(dest, f))
             removed.append(f)
         else:
@@ -500,6 +495,7 @@ def main(argv=None):
     try:
         if a.cmd == "seed":
             t = seed(a.table, a.src, tuple(x for x in a.skip.split(",") if x), a.force)
+            print("table.py: seed skipped %s.txt (never held: the shipped file is copied verbatim by write); no game files written, run `write`" % ", ".join(NOT_HELD))
         elif a.cmd == "drop":
             t = drop(a.table, a.round, dest)
             print("table.py: game files rewritten -> %s" % dest)
@@ -516,6 +512,9 @@ def main(argv=None):
             return 0
         else:
             t = load(a.table)
+    except FilesNotWritten as e:
+        print("table.py: %s" % e, file=sys.stderr)
+        return 3
     except Refused as e:
         print("table.py: REFUSED, nothing written: %s" % e, file=sys.stderr)
         return 2
@@ -523,8 +522,7 @@ def main(argv=None):
     print("live table %s: %d row(s), rounds %s" % (sha(t), len(t["rows"]), " ".join(h["id"] for h in t["history"])))
     for r in sorted(t["rows"], key=lambda r: (r["file"], r["knob"])):
         print("  %-10s %s=%s  (%s)" % (r["file"], r["knob"], r["value"], r["round"]))
-    print("combat: %d curve(s), set %s; loot side: %s; town (no simulator site): %d row(s)"
-          % (len(c), s or "-", loot_sets(t) or "-", sum(1 for r in t["rows"] if side_of(r["knob"]) == "town")))
+    print("combat: %d curve(s), set %s; loot side: %s" % (len(c), s or "-", loot_sets(t) or "-"))
     return 0
 
 

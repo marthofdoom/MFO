@@ -362,9 +362,9 @@ Record of the build: `Docs/research/2026-11/iaus-sim-v4.md` section 27.
   pick) under adjusted weights and fit the weights that close the gap, instead of rerunning whole fights. It needs its own plan (which
   decisions are "important", how a replay stays faithful once an earlier decision changes the state, how a fit is confirmed by real
   fights). Nothing in CA-1 depends on it.
-- **town.txt** (main ships it since the town redo T1) is its own file kind in `live/table.py` (`FIXED_FILES` town, `side_of` town): its rows
-  are in the table as the record, never in the simulator wrapper or on the loot sites, and written back INTO the shipped town.txt line by line
-  (byte for byte when unchanged). A test pins the file kinds to `TuningFile.cpp` BuildFileList and seeds main's real shipped folder.
+- **town.txt** (main ships it since the town redo T1) is its own file kind in `live/table.py` (`FIXED_FILES` town) but is NOT held by the table
+  (review R1 of bb72865a: no round produces town values and main keeps editing the file): seed skips it, write copies the shipped town.txt
+  byte for byte. A test pins the file kinds to `TuningFile.cpp` BuildFileList and seeds main's real shipped folder (0 town rows).
 - **Before base-off is unblocked (review F6):** (1) the classes stage now starts a class knob from a live class row and offers the compiled
   value back (`class_knobs` -> `knob_candidates`), (3) the liveness carry context carries the live identity. (2) is NOT fixable in Python and
   is a **PRINCIPLE-13 FIDELITY ITEM for the sim**: a `-off` cell's companions in a gap fight are the T1 rows (`table_slice` own = T1 | {cls};

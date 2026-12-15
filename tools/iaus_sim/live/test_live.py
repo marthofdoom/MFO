@@ -767,6 +767,23 @@ json.dump(S, open(os.path.join(out, "summary.json"), "w"))
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("--decisions ask", r.stderr)
 
+    def test_files_that_cannot_be_written_after_the_table_moved_are_reported_as_applied_not_nothing_shipped(self):   # review R2 of bb72865a
+        d = tempfile.mkdtemp(dir=BASE.name)
+        src = os.path.join(d, "src")
+        os.makedirs(src)
+        open(os.path.join(src, "potions.txt"), "w").write("worth.ratioCap=4.0\n")
+        table = os.path.join(d, "live", "table.json")
+        t0 = self.lt.seed(table, src)
+        self.lt.apply(table, "revalidate", "revalidate@x", [], self.lt.sha(t0), {})
+        blocker = os.path.join(d, "dest-is-a-file")
+        open(blocker, "w").write("x")
+        out, cmd, env = self.fake(table, ["worth.ratioCap=3.0"])
+        r = subprocess.run(cmd + ["--dest", blocker], env=env, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("TABLE APPLIED, GAME FILES NOT WRITTEN", r.stdout)
+        self.assertNotIn("NOTHING SHIPPED", r.stdout)
+        self.assertEqual(self.lt.specs(self.lt.load(table)), ["worth.ratioCap=3.0"])      # the table did move
+
     def test_a_blocked_manifest_is_refused_before_any_work(self):
         d = tempfile.mkdtemp(dir=BASE.name)
         table = os.path.join(d, "live", "table.json")

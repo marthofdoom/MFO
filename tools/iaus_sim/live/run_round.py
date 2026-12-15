@@ -249,6 +249,9 @@ def ship_round(out, man, table, dest, smoke_ok=False, unshipped=False, accept_lo
     except Refused as e:
         say("NOTHING SHIPPED: %s" % e)
         return EXIT_GATE if "REVALIDATION FAILED" in str(e) else 2
+    except lt.FilesNotWritten as e:   # the table moved (review R2 of bb72865a): never "nothing shipped"
+        say("TABLE APPLIED, GAME FILES NOT WRITTEN: %s" % e)
+        return 2
     except lt.Refused as e:
         say("NOTHING SHIPPED (live table): %s" % e)
         return 2

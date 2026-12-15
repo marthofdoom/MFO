@@ -139,9 +139,9 @@ before any work (`table.check_copy`, one rule for run_round and the driver); wha
 `--round` refuses `--decisions ask`, and `round_delta` refuses a summary with open decisions (an open decision is a gate the runner does not take).
 
 The game files (`table.FIXED_FILES`, pinned in a test to `native/iaus/TuningFile.cpp` BuildFileList): `shared`, `potions`, `looting`,
-`town`, and every other `<slug>.txt` is a class file. `town.txt` (TownTuning) has no simulator site: its rows are carried in the table as the
-record, never in the wrapper or on the loot sites (`table.side_of` = combat | loot | town), and written back INTO the shipped `town.txt` line by
-line (its sections and row comments kept; with unchanged rows the file is byte for byte the shipped one).
+`town`, and every other `<slug>.txt` is a class file. TOWN IS NOT IN THE TABLE (review R1 of bb72865a: no round produces `town.*` values and
+main keeps editing `town.txt`, so a held copy would silently revert it): `seed` skips `town.txt` and says so, `load` / `apply` refuse a
+`town.*` row, and `write_files` copies the header source's `town.txt` (the repo's `out/SKSE/Plugins/MFO_Tuning`) byte for byte at write time.
 
 - The round's driver gets `--live <table>`. It copies the table to `<out>/live-base.json` once and reads only that copy (a round is one
   question). The table's COMBAT values go into the simulator wrapper, so every base arm of the round is the live table played in THIS round
@@ -165,8 +165,10 @@ line (its sections and row comments kept; with unchanged rows the file is byte f
 - After the driver ends with 0: `round_delta` (ship.table + ship.sets, plus a loot table the final checks kept; every value must be in a
   file the manifest ships), `gen_class_files.plan()` when class rows are in it (its refusals stand), `table.apply` under a lock, REFUSED
   when the table is no longer the base the round measured on, and under the same lock every game file written from the table to
-  `<table dir>/MFO_Tuning` (shared, potions, looting, town and every class file; headers from `out/SKSE/Plugins/MFO_Tuning`; read back the
-  game's way; any other tuning-shaped file in that folder DELETED, listed in MANIFEST.json `removed`). `table.py drop` and `remove` rewrite
+  `<table dir>/MFO_Tuning` (shared, potions, looting, every class file, and the shipped `town.txt` copied verbatim; headers from `out/SKSE/Plugins/MFO_Tuning`;
+  read back the game's way; a file only table.py's own earlier MANIFEST listed and that is not written now is removed, listed in
+  MANIFEST.json `removed`; any other file is kept and named). The files are built and verified in a scratch folder BEFORE the table is
+  saved; a failure after that is reported as "TABLE APPLIED, GAME FILES NOT WRITTEN" (`table.py write` redoes them). `table.py drop` and `remove` rewrite
   the folder too. Deploying that folder is the existing step.
 - Manifests (`tools/iaus_sim/rounds/*.json`): `name`, `area`, `driver_args`, `needs`, `ships`, `oracle`, `gate`, `knobs`, and `blocked`
   when the round cannot ship yet (`base-off`: CA-3; `globals`: the globals stage's winners are not in `final_sets()`). To add a round: a

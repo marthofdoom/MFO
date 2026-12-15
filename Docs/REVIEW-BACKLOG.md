@@ -4631,3 +4631,15 @@ Raised against 49baf7d5 (Opus review of feat/ca-1, 2026-12-15, SEV-5; full revie
 
 ### MFO-B943 (SEV-5) -- CA-1: the sim has a loot oracle (lower bound) though marth named looting as no-oracle
 Raised against 49baf7d5 (Opus review of feat/ca-1, 2026-12-15, SEV-5; full review /mnt/gaming/modlists/Projects/_agentlogs/mfo/review-ca-1.md). Deferred under rule 9. Reviewer's reasoning: worth one line to marth, no code change. Reviewer, verbatim: "The sim does have a loot oracle (iaus-sim-v4 14.5, a lower bound) though marth named looting as no-oracle; worth one line to marth, no change."
+
+### MFO-B944 (SEV-4) -- CA-1: F13(a) only partly closed (stage_joint's oracle-gate wiring untested; round_record arm for a loot delta)
+Raised against bb72865a (Opus review of the fix round of feat/ca-1, 2026-12-15, R4; full review /mnt/gaming/modlists/Projects/_agentlogs/mfo/review-ca-1-fix.md). Deferred under rule 9. Reviewer, verbatim: "**R4. F13(a) is only partly closed.** The end-to-end test rebuilds stage_joint's verdict by hand (`fails = [] if og["ok"] else [...]`) and calls oracle_gate_check directly. The wiring it was asked to cover, `stage_joint` lines ~2052-2056 (the `A.oracle_gate` branch, `st["oracle"]`, the verdict text, `failing_cells` for revalidate), is still not executed by any test. Also, `round_record` picks the "table" arm whenever `delta` is non-empty, and that includes loot-stage values. A round that shipped loot values while the joint's combat table did not ship would record the gap of a table that never shipped. No manifest mixes the two today; deriving the arm from `ship.table + ship.sets` closes it."
+
+### MFO-B945 (SEV-5) -- CA-1: liveness_ctx re-measures a dead-knob list when only the oracle-gate flag changes
+Raised against bb72865a (Opus review of the fix round of feat/ca-1, 2026-12-15, SEV-5; full review /mnt/gaming/modlists/Projects/_agentlogs/mfo/review-ca-1-fix.md). Deferred under rule 9. Reviewer, verbatim: "`liveness_ctx` appends `live_identity()`, which now carries `:oracle-gate`, so a dead-knob list is re-measured when only the gate flag changes. This costs time and changes no result."
+
+### MFO-B946 (SEV-5) -- CA-1: ACCEPT_MIN_J is not multiplied by U_SCALE
+Raised against bb72865a (Opus review of the fix round of feat/ca-1, 2026-12-15, SEV-5; full review /mnt/gaming/modlists/Projects/_agentlogs/mfo/review-ca-1-fix.md). Deferred under rule 9. Reviewer, verbatim: "`ACCEPT_MIN_J` is not multiplied by `U_SCALE` (1.4 under team), although the F7 comment at tune_driver.py ~877-880 says every fixed J threshold is. This predates the fix round for the search, and the gate now inherits it. Search and gate stay consistent with each other (see 2 below), so this is not a unit mismatch."
+
+### MFO-B947 (SEV-5) -- CA-1: a UTF-8 BOM in a seed file is Refused (the DLL strips it)
+Raised against bb72865a (Opus review of the fix round of feat/ca-1, 2026-12-15, SEV-5; full review /mnt/gaming/modlists/Projects/_agentlogs/mfo/review-ca-1-fix.md). Deferred under rule 9. Reviewer, verbatim: "A UTF-8 BOM in a seed or template file is Refused (the DLL strips the BOM). This predates the fix round and fails loudly."

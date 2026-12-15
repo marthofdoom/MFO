@@ -1751,7 +1751,7 @@ def search_class(cls, knobs):
                         row["accepted"], row["why"] = False, "card / potion gate: " + "; ".join(g["fails"])
                         auto_decision("class card", "%s %s -> %g" % (cls, name, v), "rejected", row["why"], cls=cls, gate=g)
             else:
-                row["why"] = ("train: does not beat noise" if not d > 2.5 * se else "train: beats noise but under 0.15 J") if d > -INF else "train: every value raced out (under the 0.15 J bar or behind the leader at %g sigma)" % RACE_Z
+                row["why"] = ("train: does not beat noise" if not d > 2.5 * se else "train: beats noise but under %g J" % ACCEPT_MIN_J) if d > -INF else "train: every value raced out (under the %g J bar or behind the leader at %g sigma)" % (ACCEPT_MIN_J, RACE_Z)
             if row["accepted"]:
                 kept.append(spec)
                 done.add(name)
@@ -2056,7 +2056,7 @@ def stage_joint():
                 fails.append("oracle gate: " + og["why"])
         if revalidating():   # the cells a failing revalidation names (their rows are what table.py remove takes out of the seed)
             st["failing_cells"] = sorted({c for c in cells() if any(f.startswith(c + "/") or f.startswith(c + ":") or f.startswith(c + " ") for f in fails)}
-                                         | set(st.get("oracle", {}).get("bad", [])) | {c for c, v in ho.get("cells", {}).items() if worse(v[0], v[1], True)})
+                                         | set(st.get("oracle", {}).get("bad", [])) | set(st.get("oracle", {}).get("rising", [])) | {c for c, v in ho.get("cells", {}).items() if worse(v[0], v[1], True)})
         st["verdict"] = "PASS" if not fails else "FAIL: " + "; ".join(fails)
         log("joint: %d values, pooled g3 %+.2f (se %.2f) off %+.2f shipped %+.2f  %s" % (len(curves), pooled["g3"][0], pooled["g3"][1], pooled["off"][0], pooled["shipped"][0], st["verdict"]))
         if fails:
@@ -2794,7 +2794,7 @@ def oracle_gate_check(a, b, who, a_sets=None, b_sets=None):
       a fight only one table played (fails closed), or nothing to check.
     THE RATCHET (a record, never a gate against an old run): "level" is the oracle gap itself on each table, pooled and per cell, so the round's
     history entry shows where the table stands against the oracle (live/run_round.py round_record). The oracle's own U shift is reported
-    beside it (a "closed gap" that is the oracle getting worse is visible). Returns {"ok", "why", "pooled", "cells", "bad", "p", "rule",
+    beside it (a "closed gap" that is the oracle getting worse is visible). Returns {"ok", "why", "pooled", "cells", "bad", "rising", "p", "rule",
     "level", "oracle_u_shift", "seeds"}."""
     seeds = list(range(ORACLE_GATE0, ORACLE_GATE0 + CFG["follow_seeds"]))
     res = gap_runs([(w, c, t, s, True, False, ts) for c in who for w in A.worlds for t, ts in ((a, a_sets), (b, b_sets)) for s in seeds])
@@ -2821,8 +2821,10 @@ def oracle_gate_check(a, b, who, a_sets=None, b_sets=None):
     why = []
     if holes or not cellv:
         why.append("no complete pairing: " + (", ".join(holes) or "no cell or no world to check"))
+    rising = []   # a pooled-only failure names no cell by Holm: the cells whose gap rose at all are the candidates (review R3 of bb72865a)
     if d > ORACLE_GATE_POOLED_Z * se and d > 0:
-        why.append("the %d-cell oracle gap ROSE %+.3f U (se %.3f)" % (len(cellv), d, se))
+        rising = sorted(c for c, (cd, _) in cellv.items() if cd > 0)
+        why.append("the %d-cell oracle gap ROSE %+.3f U (se %.3f); cells with a rise: %s" % (len(cellv), d, se, ", ".join("%s %+.3f" % (c, cellv[c][0]) for c in rising) or "none"))
     if bad:
         why.append("the oracle gap ROSE by >= %.2f U and beyond Holm's bar (%d cells, family-wise %.2f) on: %s" % (ORACLE_GATE_MIN_EFFECT, len(cellv), ORACLE_GATE_ALPHA,
                    ", ".join("%s %+.3f (se %.3f, p %.2g)" % (c, cellv[c][0], cellv[c][1], pv[c]) for c in bad)))
@@ -2831,7 +2833,7 @@ def oracle_gate_check(a, b, who, a_sets=None, b_sets=None):
     level = {"table": {"pooled": rnd(cells_mean(lev_b)), "cells": {c: rnd(mse(v)) for c, v in lev_b.items() if v}},
              "base": {"pooled": rnd(cells_mean(lev_a)), "cells": {c: rnd(mse(v)) for c, v in lev_a.items() if v}}}
     return {"ok": not why, "why": "; ".join(why), "pooled": [round(d, 3), round(se, 3)], "cells": {c: rnd(v) for c, v in cellv.items()},
-            "bad": bad, "p": {c: float("%.3g" % p) for c, p in pv.items()},
+            "bad": bad, "rising": rising, "p": {c: float("%.3g" % p) for c, p in pv.items()},
             "rule": {"min_effect": ORACLE_GATE_MIN_EFFECT, "alpha": ORACLE_GATE_ALPHA, "method": "holm, one-sided normal", "pooled_z": ORACLE_GATE_POOLED_Z},
             "level": level, "oracle_u_shift": [round(sm, 3), round(sse, 3)], "seeds": [seeds[0], seeds[-1]]}
 
@@ -3226,7 +3228,7 @@ def gap_search(st, order):
                         st["kept"].setdefault(c, []).append(spec)
                         changed.append(c)
                 else:
-                    row["why"] = "train: does not beat noise" if not d > 2.5 * se else "train: beats noise but under 0.15 J"
+                    row["why"] = "train: does not beat noise" if not d > 2.5 * se else "train: beats noise but under %g J" % ACCEPT_MIN_J
                 srch["rows"].append(row)
                 log("gap search %s %-30s %g -> %g%s train %+.2f (se %.2f) %s" % (c, name, shared, v, " (far)" if far else "", d, se, row["why"][:120]))
             st["search"][c] = srch
@@ -3471,7 +3473,7 @@ def shared_search(stage, knobs, pooled, train, judge_one, base_sets=None):
                 row["steps"], row["why"] = j["steps"], j["why"]
                 row["accepted"] = passed and j["accepted"]
             else:
-                row["why"] = ("train: does not beat noise" if not d > 2.5 * se else "train: beats noise but under 0.15 J") if d > -INF else "train: every value raced out"
+                row["why"] = ("train: does not beat noise" if not d > 2.5 * se else "train: beats noise but under %g J" % ACCEPT_MIN_J) if d > -INF else "train: every value raced out"
             if row["accepted"]:
                 kept.append(spec)
                 done.add(n)

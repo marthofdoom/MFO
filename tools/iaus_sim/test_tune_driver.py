@@ -3,6 +3,7 @@
 import json
 import re
 import os
+import shutil
 import sys
 import tempfile
 import types
@@ -2438,7 +2439,7 @@ class LiveTable(unittest.TestCase):   # CA-1: live/table.py, the record of what 
         t = L.seed(self.path, self.src)
         dest = os.path.join(self.d, "out")
         man = L.write_files(t, dest, self.src)
-        self.assertEqual(sorted(man["files"]), ["looting", "mage-off", "melee", "potions", "shared", "town"])
+        self.assertEqual(sorted(man["files"]), ["looting", "mage-off", "melee", "potions", "shared"])   # no town.txt in this header source: none written
         self.assertEqual(man["files"]["mage-off"], [])                     # a header-only file: an older one never survives
         pot = open(os.path.join(dest, "potions.txt")).read()
         self.assertTrue(pot.startswith("# THIS FILE: worth\n"))
@@ -2477,10 +2478,9 @@ class LiveTable(unittest.TestCase):   # CA-1: live/table.py, the record of what 
         for r in t["rows"]:
             self.assertEqual(r["file"], L.file_of(r["knob"]))
             self.assertEqual(dll[r["file"]] == "Class", ":" in r["knob"], r["knob"])
-        town = [r for r in t["rows"] if r["file"] == "town"]
-        self.assertEqual(len(town), len(L.parse_file(os.path.join(self.SHIPPED, "town.txt"), "town")))
-        self.assertGreater(len(town), 0)
-        self.assertTrue(all(L.side_of(r["knob"]) == "town" for r in town))
+        self.assertEqual([r for r in t["rows"] if r["file"] == "town"], [])               # review R1 of bb72865a: town is never held
+        self.assertEqual(L.sha(t), L.sha(L.load(self.path)))
+        self.assertIn("town", t["history"][0]["evidence"]["not_held"])
         curves, sets = L.combat_args(t)
         self.assertFalse([c for c in curves if c.startswith("town")] or "town." in (sets or "") or "town." in (L.loot_sets(t) or ""))   # never in the sim
         dest = os.path.join(self.d, "written")
@@ -2491,21 +2491,70 @@ class LiveTable(unittest.TestCase):   # CA-1: live/table.py, the record of what 
                              sorted(x[:2] for x in L.parse_file(os.path.join(self.SHIPPED, n + ".txt"), n)), n)
         self.assertEqual(open(os.path.join(dest, "town.txt")).read(), open(os.path.join(self.SHIPPED, "town.txt")).read())   # byte for byte
 
-    def test_a_town_value_is_replaced_in_place_and_a_town_line_never_becomes_a_class_line(self):
-        open(os.path.join(self.src, "town.txt"), "w").write("# town header\n# values: shipped\n\n# -- section --\ntown.crowdPenalty=1.5\ntown.sellCap=4.0       # T3\n")
+    def test_town_is_never_held_and_the_written_town_txt_is_the_shipped_one_verbatim(self):   # review R1 of bb72865a
+        town = "# town header\r\n# values: shipped\n\n# -- section --\ntown.crowdPenalty=1.5\ntown.sellCap=4.0       # T3\n"
+        open(os.path.join(self.src, "town.txt"), "wb").write(town.encode())
         t = L.seed(self.path, self.src)
-        self.assertEqual([r["knob"] for r in t["rows"] if r["file"] == "town"], ["town.crowdPenalty", "town.sellCap"])
-        t = L.apply(self.path, "x", "x@1", ["town.sellCap=3.5", "town.maxStops=4"], L.sha(t), {})
+        self.assertEqual([r for r in t["rows"] if r["file"] == "town" or r["knob"].startswith("town.")], [])
         dest = os.path.join(self.d, "w")
         L.write_files(t, dest, self.src)
-        got = open(os.path.join(dest, "town.txt")).read()
-        self.assertTrue(got.startswith("# town header\n# values: shipped\n\n# -- section --\ntown.crowdPenalty=1.5\ntown.sellCap=3.5       # T3\n"))
-        self.assertIn("\ntown.maxStops=4\n", got)                                   # a row the shipped text lacks: appended under a comment
-        self.assertNotIn("town:", got)
+        self.assertEqual(open(os.path.join(dest, "town.txt"), "rb").read(), town.encode())
+        newer = town.replace("1.5", "2.0") + "town.maxStops=3\n"                        # main edits town.txt later: the next write carries it
+        open(os.path.join(self.src, "town.txt"), "wb").write(newer.encode())
+        t = L.apply(self.path, "x", "x@1", ["worth.ratioCap=3"], L.sha(t), {})
+        L.write_files(t, dest, self.src)
+        self.assertEqual(open(os.path.join(dest, "town.txt"), "rb").read(), newer.encode())
+        self.assertNotIn("town.", open(os.path.join(dest, "potions.txt")).read())
         with self.assertRaises(L.Refused):
-            L.parse_dir(self._dir({"town.txt": "town.a=1,town.b=2\n"}))              # one entry per line (RebuildTown has no comma lists)
-        with self.assertRaises(L.Refused):
-            L.parse_dir(self._dir({"town.txt": "loot.gold=1\n"}))
+            L.apply(self.path, "y", "y@1", ["town.sellCap=3.5"], L.sha(t), {})          # no round owns a town value
+        bad = L.load(self.path)
+        bad["rows"].append({"knob": "town.sellCap", "value": "3", "file": "town"})
+        L._write(self.path, bad)
+        with self.assertRaises(L.Refused):                                              # an older table that holds town rows is refused, not reverted
+            L.load(self.path)
+
+    def test_the_real_shipped_town_txt_is_copied_even_after_it_changes(self):
+        shipped = os.path.join(self.d, "shipped")
+        shutil.copytree(self.SHIPPED, shipped)
+        t = L.seed(self.path, shipped)
+        self.assertEqual([r for r in t["rows"] if r["file"] == "town"], [])
+        open(os.path.join(shipped, "town.txt"), "a").write("town.newRow=7   # a later slice\n")
+        dest = os.path.join(self.d, "w2")
+        L.write_files(t, dest, shipped)
+        self.assertEqual(open(os.path.join(dest, "town.txt"), "rb").read(), open(os.path.join(shipped, "town.txt"), "rb").read())
+        self.assertIn("town.newRow=7", open(os.path.join(dest, "town.txt")).read())
+
+    def test_files_are_verified_before_the_table_is_saved_and_a_late_write_failure_says_so(self):   # review R2 of bb72865a
+        t = L.seed(self.path, self.src)
+        before = open(self.path).read()
+        dest = os.path.join(self.d, "dest")
+        orig = L.write_files
+        def boom_first(t_, d, h=None):
+            raise L.Refused("a template line that is not one spec")
+        L.write_files = boom_first
+        try:
+            with self.assertRaises(L.Refused):
+                L.apply(self.path, "x", "x@1", ["worth.ratioCap=3"], L.sha(t), {}, dest=dest, headers=self.src)
+        finally:
+            L.write_files = orig
+        self.assertEqual(open(self.path).read(), before)                               # the table did not move
+        calls = []
+        def boom_second(t_, d, h=None):
+            calls.append(d)
+            if len(calls) == 2:
+                raise OSError("disk full")
+            return orig(t_, d, h)
+        L.write_files = boom_second
+        try:
+            with self.assertRaises(L.FilesNotWritten) as cm:
+                L.apply(self.path, "x", "x@1", ["worth.ratioCap=3"], L.sha(t), {}, dest=dest, headers=self.src)
+        finally:
+            L.write_files = orig
+        self.assertNotIsInstance(cm.exception, L.Refused)
+        self.assertIn("table applied", str(cm.exception))
+        self.assertIn("NOT written", str(cm.exception))
+        self.assertEqual([h["id"] for h in L.load(self.path)["history"]], ["seed", "x@1"])   # the table did move
+        self.assertEqual([f for f in os.listdir(os.path.dirname(self.path)) if f.startswith(".stage-")], [])
 
     def _dir(self, files):
         d = tempfile.mkdtemp(dir=self.d)
@@ -2762,6 +2811,10 @@ class OracleGate(unittest.TestCase):   # CA-1: --oracle-gate, the joint's oracle
         r = T.oracle_gate_check([], ["x:0.9.w=1"], ["melee", "mage"])
         self.assertEqual((r["ok"], r["bad"]), (False, []))
         self.assertIn("2-cell oracle gap ROSE", r["why"])
+        self.assertEqual(r["rising"], ["mage", "melee"])                   # review R3: a pooled-only failure names the cells that rose
+        self.assertIn("cells with a rise: mage +", r["why"])
+        self.rise = {"mage": 0.30, "melee": -0.30}
+        self.assertEqual(T.oracle_gate_check([], ["x:0.9.w=1"], ["melee", "mage"])["rising"], [])   # the pooled gap flat: nothing to name
         self.assertEqual(r["rule"]["min_effect"], T.ACCEPT_MIN_J)
         self.assertEqual(T.ORACLE_GATE_MIN_EFFECT, T.ACCEPT_MIN_J)
 
