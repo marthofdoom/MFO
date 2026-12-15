@@ -14,8 +14,10 @@ Per row and class, against the default arm (plan section 9):
   lead      the change of the paired lead between the two best modes (here Stand against Free: the best Stand arm's mean less Free's), U a fight,
             mean over scenarios and its standard error
   resolved  scenarios resolved in one arm and not in the other
-A row is INSENSITIVE when, for every class, the flip share's upper bound is under 10 percent AND the lead shift's |mean| + 2 se is under the
-scenario margin 0.25 U; else SENSITIVE (the stage waits for its field value). A corner that flips more than the sum of its rows' flips
+A row is INSENSITIVE when the flip share's upper bound is under 10 percent AND, for every class, the lead shift's |mean| + 2 se is under the
+scenario margin 0.25 U; SENSITIVE when an effect is SEEN (a class's |lead shift| - 2 se over the margin, or 10 percent of flips or more); else
+NOT SHOWN EITHER WAY (the arms were too small: more scenarios, never a looser bound). Flips are POOLED over the classes: on one block of 120
+scenarios a class resolves 4 to 33 of them (S5-F measured), under the ~35 the plan's per-class bound needs. A corner that flips more than the sum of its rows' flips
 by more than its noise marks its largest contributors as a group.
 TO ADD A ROW: a kResidue row in Move.h (its lo / hi) and an entry in ROWS below (its arms and which end is kinder).
 """
@@ -160,7 +162,8 @@ def read(argv):
     verdict, out = {}, {}
     flips_of = {}
     for row, (arms_, _, _) in list(ROWS.items()) + [("corner.kind", ([("corner.kind", {})], {}, {})), ("corner.harsh", ([("corner.harsh", {})], {}, {}))]:
-        sens = False
+        sens = False   # an effect SEEN beyond a bound
+        ok = True      # every bound MET (the plan's INSENSITIVE)
         have = False
         for name, _ in arms_:
             f = os.path.join(d, name + ".txt")
@@ -169,20 +172,28 @@ def read(argv):
             have = True
             per = compare(base, parse(f))
             line = []
-            fl = 0
+            fl = both = 0
             for c in classes:
                 if c not in per:
                     continue
                 m, se, up = stats(per[c])
                 fl += per[c]["flip"]
-                bad = up >= FLIP_MAX or abs(m) + 2 * se >= MARGIN_U
-                sens = sens or bad
-                line.append("%s %d/%d up%.2f lead%+.2f(%.2f) r%d%s" % (c, per[c]["flip"], per[c]["both"], up, m, se, per[c]["rshift"], "*" if bad else ""))
-                out.setdefault(name, {})[c] = {"flip": per[c]["flip"], "both": per[c]["both"], "flip_upper": up, "lead": m, "lead_se": se, "resolved_shift": per[c]["rshift"], "bad": bad}
+                both += per[c]["both"]
+                seen = abs(m) - 2 * se >= MARGIN_U   # the lead moved beyond the margin, beyond noise
+                met = abs(m) + 2 * se < MARGIN_U
+                sens = sens or seen
+                ok = ok and met
+                line.append("%s %d/%d lead%+.2f(%.2f) r%d%s" % (c, per[c]["flip"], per[c]["both"], m, se, per[c]["rshift"], "!" if seen else "" if met else "?"))
+                out.setdefault(name, {})[c] = {"flip": per[c]["flip"], "both": per[c]["both"], "flip_upper": up, "lead": m, "lead_se": se, "resolved_shift": per[c]["rshift"], "seen": seen, "met": met}
+            pu = wilson_upper(fl, both)
+            # flips POOLED over the classes: a class resolves too few scenarios for its own bound at this size (the per-class bound needs ~35 resolved)
+            if both and fl / both >= FLIP_MAX and fl >= 2:
+                sens = True
+            ok = ok and pu < FLIP_MAX
             flips_of[name] = fl
-            print("%-20s %s" % (name, "  ".join(line)))
+            print("%-20s flips %d/%d (upper %.2f)  %s" % (name, fl, both, pu, "  ".join(line)))
         if have:
-            verdict[row] = "SENSITIVE" if sens else "insensitive"
+            verdict[row] = "SENSITIVE" if sens else "insensitive" if ok else "not shown either way"
     # corners: more flips than the sum of the rows' own, beyond noise (Poisson sd of the sum)
     for corner, side in (("corner.kind", 1), ("corner.harsh", 2)):
         if corner not in flips_of:
@@ -196,7 +207,7 @@ def read(argv):
         extra = flips_of[corner] - rows_sum
         print("%s: %d flips against %d by its rows one at a time (extra %+d, noise ~%.1f)%s" % (corner, flips_of[corner], rows_sum, extra, 2 * math.sqrt(max(1, rows_sum)),
               "  -> rows that only matter together: mark its largest contributors" if extra > 2 * math.sqrt(max(1, rows_sum)) else ""))
-    print("VERDICT (s5-plan.md 9; * = this class breaks a bound):")
+    print("VERDICT (s5-plan.md 9): SENSITIVE = a class's |lead shift| - 2 se over the 0.25 U margin (!), or pooled flips 10% or more; insensitive = every bound met; else not shown either way (? = a class whose lead bound is open)")
     for row, v in verdict.items():
         print("  %-16s %s" % (row, v))
     if as_json:

@@ -344,7 +344,7 @@ namespace Sim {
     //            and the rule before 11-17 was K = 8): never a tuning setting; the results file records it.
     //   commit   how long a rollout HOLDS the option before the base policy takes over again (an attack order, a retreat, his own AI). It is
     //            part of the rollout MODEL, not a budget: the oracle itself is asked again at his next decision point.
-    struct OracleCfg { int K = 0, nMin = 8, ceiling = 128; double pOne = 0.001; double pair = -1.0;   /* pair: THE COST CUTS below (g_oraclePrune's comment); < 0 = off */ double H = 150.0, every = 0.0, commit = 2.5; double orderSec = 5.0; /* S5-C: an order to a place ends after this, or by a mark (OrderPick) */ double minDU = 1.0; int cuts = 1; /* the races' cost cuts, OraclePolicy::kCut* */ bool leadRule = true; /* strict road: the default is left on a lead (Choose). false = DIAGNOSTIC, the 0.3 rule of the other roads */ bool allFollowers = true, ext = true, split = true; };
+    struct OracleCfg { int K = 0, nMin = 8, ceiling = 128; double pOne = 0.001; double pair = -1.0;   /* pair: THE COST CUTS below (g_oraclePrune's comment); < 0 = off */ double H = 150.0, every = 0.0, commit = 2.5; double orderSec = 5.0; /* S5-C: an order to a place ends after this, or by a mark (OrderPick) */ double orderPair = -9.0; /* S5-F --oracle-order-pair: the ORDER race's pair width (< -1 = the action race's, pairW) */ double minDU = 1.0; int cuts = 1; /* the races' cost cuts, OraclePolicy::kCut* */ bool leadRule = true; /* strict road: the default is left on a lead (Choose). false = DIAGNOSTIC, the 0.3 rule of the other roads */ bool allFollowers = true, ext = true, split = true; };
 
     // One-sided Student-t critical value at p for n paired samples (df = n - 1): the Cornish-Fisher expansion about the normal quantile
     // (4.76 at n = 8 against the table's 4.785, 3.73 at 16, 3.37 at 32, 3.12 at 256 for p = 0.001). n < 2 has no variance: +infinity.
@@ -564,6 +564,7 @@ namespace Sim {
         static constexpr double kTieU = 0.3;   // a lead under this is a tie. On the strict road also the pair rule's width
         [[nodiscard]] bool cut(int c) const { return g_road == Road::Strict && (cfg.cuts & c); }
         [[nodiscard]] double pairW() const { return cfg.pair >= 0.0 && cut(kCutPair) ? std::max(cfg.pair, kTieU) : cfg.pair; }
+        [[nodiscard]] double orderPairW() const { return cfg.orderPair < -1.0 ? pairW() : cfg.orderPair; }   // S5-F: the order race's own width (7.2 cut 4's table); unset = the action race's
         [[nodiscard]] bool leads() const { return g_road == Road::Strict && cfg.leadRule; }
         [[nodiscard]] static std::uint64_t RaceSeed(Fight& F, std::size_t N, int ci, bool order) { if (g_road != Road::Strict) return F.R.g(); return Fight::Mix64(F.raceSeed ^ Fight::Mix64(static_cast<std::uint64_t>(F.now * 1000.0 + 0.5) * 31 + N * 7) ^ Fight::Mix64(static_cast<std::uint64_t>(ci * 2 + (order ? 1 : 0)) + 0xC2B2AE3D27D4EB4FULL)); }
         struct Race { std::vector<std::vector<double>> U; std::vector<char> alive; std::vector<double> u; std::size_t best = 0, live = 0; int n = 0, ceil = 0; long retired = 0; std::uint64_t s0 = 0; };
@@ -573,9 +574,9 @@ namespace Sim {
             const std::size_t m = std::min(U[a].size(), U[b].size()); if (!m) { if (sd) *sd = 0; return 0.0; }
             double sum = 0, sq = 0; for (std::size_t k = 0; k < m; ++k) { const double d = U[a][k] - U[b][k]; sum += d; sq += d * d; }
             const double mean = sum / double(m); if (sd) *sd = m > 1 ? std::sqrt(std::max(0.0, (sq - sum * mean) / double(m - 1))) : 0.0; return mean; }
-        template <class Roll> Race RunRace(Fight& F, std::size_t N, std::uint64_t seed, const std::vector<char>& guard, const Roll& roll, long& rollouts) {
+        template <class Roll> Race RunRace(Fight& F, std::size_t N, std::uint64_t seed, const std::vector<char>& guard, const Roll& roll, long& rollouts, double pairUse) {
             Race r; r.U.resize(N); r.alive.assign(N, 1); r.u.assign(N, -1e9); auto& U = r.U; auto& alive = r.alive; auto& u = r.u; long& retired = r.retired;
-            const std::uint64_t s0 = r.s0 = seed; int ceil = std::max(1, cfg.K > 0 ? cfg.K : cfg.ceiling); r.ceil = ceil; const double pair = pairW(); const int nmin = std::clamp(cfg.nMin, 1, ceil);
+            const std::uint64_t s0 = r.s0 = seed; int ceil = std::max(1, cfg.K > 0 ? cfg.K : cfg.ceiling); r.ceil = ceil; const double pair = pairUse; const int nmin = std::clamp(cfg.nMin, 1, ceil);
             const auto lead = [&](std::size_t a, std::size_t b, double* sd) { return Lead(U, a, b, sd); };
             std::size_t best = N - 1, live = N; int n = 0;
             for (int next = nmin;;) {
@@ -722,13 +723,13 @@ namespace Sim {
             if (wonOrder.size() < F.ctl.size()) wonOrder.resize(F.ctl.size()); OrderPick& won = wonOrder[static_cast<std::size_t>(ci)];
             if (last < 0 || !won.on || !won.SameOrder(opt[static_cast<std::size_t>(last)].pick) || won.end != opt[static_cast<std::size_t>(last)].pick.end) last = ii;
             bool offered; { OrderPick w; w.spot = mine.spot >= 0; w.key = mine.key; w.kinds = mine.kinds; offered = first(w, mine.act, false) >= 0; }   // false: the filter refuses the oracle the order the pass gives
-            std::vector<char> guard; if (cfg.pair >= 0.0) { guard.assign(N, 0); guard[static_cast<std::size_t>(last)] = guard[0] = 1; }
+            std::vector<char> guard; if (cfg.pair >= 0.0 || orderPairW() >= 0.0) { guard.assign(N, 0); guard[static_cast<std::size_t>(last)] = guard[0] = 1; }
             const auto given = [&](const OrdOpt& o) { if (!o.pass) return o.pick; OrderPick p; if (g_moveFault->oracleLock) { p = o.pick; p.on = p.fresh = true; p.until = p.askAt = soon; } return p; };
             const auto roll = [&](Fight& G, std::size_t i) {
                 G.move->claim[static_cast<std::size_t>(ci)].pick = given(opt[i]); RolloutPolicy rp;
                 if (opt[i].k) { rp.firstCi = ci; rp.firstUntil = F.now + 1.0; rp.first = [&, i](Fight& H) { Opt o; o.k = opt[i].k; if (!Apply(H, ci, o, cfg.commit, cfg.every)) return false; MoveNoteFront(H.move->claim[static_cast<std::size_t>(ci)], opt[i].pick.act); return true; }; }
                 RunFor(G, rp, until(F)); return true; };
-            long rolls = 0; const std::uint64_t seed = RaceSeed(F, N, ci, true); const Race R = RunRace(F, N, seed, guard, roll, rolls);
+            long rolls = 0; const std::uint64_t seed = RaceSeed(F, N, ci, true); const Race R = RunRace(F, N, seed, guard, roll, rolls, orderPairW());
             const auto& U = R.U; std::size_t best = R.best;
             const auto label = [&](const OrdOpt& o, bool forIaus = false) { return std::string("order:") + (o.pass && !forIaus ? "pass:" : "") + kModeName[static_cast<std::size_t>(o.pick.mode)] + ":" + KindName(o.pick); };   // free:own_end = to the end
             Pick pk; pk.best = best; int dumpDi = -1, dumpDl = -1;
@@ -843,7 +844,7 @@ namespace Sim {
                 if (!Apply(G, ci, opt[i], cfg.commit, cfg.every)) return false;   // it cannot be done now
                 if (note && opt[i].k && opt[i].ext == Ext::None && opt[i].k->family != Family::Posture) MoveNoteFront(G.move->claim[static_cast<std::size_t>(ci)], RankedOf(*opt[i].k, none));
                 RolloutPolicy rp; RunFor(G, rp, until(F)); return true; };
-            Race R = RunRace(F, N, RaceSeed(F, N, ci, false), guard, roll, st.rollouts); auto& U = R.U; auto& alive = R.alive; auto& u = R.u; std::size_t best = R.best; const std::size_t live = R.live; const int n = R.n, ceil = R.ceil; const std::uint64_t s0 = R.s0; const long retired = R.retired;
+            Race R = RunRace(F, N, RaceSeed(F, N, ci, false), guard, roll, st.rollouts, pairW()); auto& U = R.U; auto& alive = R.alive; auto& u = R.u; std::size_t best = R.best; const std::size_t live = R.live; const int n = R.n, ceil = R.ceil; const std::uint64_t s0 = R.s0; const long retired = R.retired;
             const auto lead = [&](std::size_t a, std::size_t b, double* sd) { return Lead(U, a, b, sd); };
             { OracleStats one; one.options = static_cast<long>(N); one.streams = n; one.decisions = 1; one.rollouts = st.rollouts - rollouts0; one.twins = retired;
               if (live > 1) { one.bound = 1; one.standing = static_cast<long>(live); double other = -1e9; for (std::size_t i = 0; i < N; ++i) if (alive[i] && i != best) other = std::max(other, u[i]); one.unresolved = one.unresolvedMax = u[best] - other; }

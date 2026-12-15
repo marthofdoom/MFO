@@ -222,6 +222,8 @@ def strict_rules():   # the strict road: the pair width is at least the tie widt
         ("--oracle-pair 0.10 (0.3 on strict: pairW)", {"pair": 0.3}),
         ("--oracle-nmin 4", {"nmin": 4}),
         ("THE TUNE (ORACLE_CUTS): pair 0.3 + nmin 4", {"pair": 0.3, "nmin": 4, "prune": "foe"}),
+        ("--oracle-order-cuts 0: pair 0.10 + nmin 4", {"pair": 0.10, "nmin": 4, "prune": "foe"}),
+        ("pair 0 (twins only) + nmin 4", {"pair": 0.0, "nmin": 4, "prune": "foe"}),
         ("for scale: ceiling 64", {"ceil": 64}),
         ("for scale: ceiling 32", {"ceil": 32}),
     ]
