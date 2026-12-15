@@ -881,6 +881,7 @@ static int RealMain(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--spot-test")) spotTest = true;
         else if (!std::strcmp(argv[i], "--mode-cover")) modeCover = true;
         else if (!std::strcmp(argv[i], "--mode-test")) modeTest = true;
+        else if (!std::strcmp(argv[i], "--mode-lines")) modeOpts.lines = true;   // S5-F: --mode-test prints a MODESCEN line per (scenario, class) (ModeSet.h; residue_arms.py)
         else if (!std::strcmp(argv[i], "--mode-n") && i + 1 < argc) modeOpts.n = std::max(0, std::atoi(argv[++i]));
         else if (!std::strcmp(argv[i], "--mode-fights") && i + 1 < argc) gen.fights = modeOpts.fights = std::max(2, std::atoi(argv[++i]));
         else if (!std::strcmp(argv[i], "--mode-class") && i + 1 < argc) modeOpts.cls = argv[++i];
@@ -1061,6 +1062,7 @@ static int RealMain(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--oracle-k") && i + 1 < argc) { oc.K = std::atoi(argv[++i]); }   // DIAGNOSTIC: a fixed ceiling of K streams instead of the stopping rule
         else if (!std::strcmp(argv[i], "--oracle-h") && i + 1 < argc) { oc.H = std::atof(argv[++i]); }   // DIAGNOSTIC below Fight::maxSec: a rollout is cut there
         else if (!std::strcmp(argv[i], "--oracle-dump") && i + 1 < argc) { g_oracleDump = std::fopen(argv[++i], "a"); if (!g_oracleDump) { std::fprintf(stderr, "--oracle-dump: cannot open %s\n", argv[i]); return 2; } }   // DIAGNOSTIC: every option on every stream, per decision of the subject (Oracle.h g_oracleDump; oracle_replay.py)
+        else if (!std::strcmp(argv[i], "--oracle-dump-only") && i + 1 < argc) { const std::string v = argv[++i]; if (v != "actions" && v != "orders") { std::fprintf(stderr, "--oracle-dump-only actions|orders\n"); return 2; } g_oracleDumpWhat = v == "actions" ? 1 : 2; }   // S5-F DIAGNOSTIC: --oracle-dump writes one kind of race only (Oracle.h g_oracleDumpWhat)
         else if (!std::strcmp(argv[i], "--oracle-pair") && i + 1 < argc) oc.pair = std::atof(argv[++i]);   // the race's pairwise indifference width in U (Oracle.h OracleCfg::pair; < 0 = off, 0 = twins only)
         else if (!std::strcmp(argv[i], "--oracle-nmin") && i + 1 < argc) oc.nMin = std::max(2, std::atoi(argv[++i]));   // streams before the race's first look (8)
         else if (!std::strcmp(argv[i], "--oracle-ceiling") && i + 1 < argc) oc.ceiling = std::max(1, std::atoi(argv[++i]));   // the stopping rule's safety ceiling (Oracle.h OracleCfg)

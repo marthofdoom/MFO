@@ -11,6 +11,13 @@ the rollouts per decision, the speed-up over the full race, how often the pick i
 mean is the highest). `race()` below mirrors the race in Oracle.h line for line; `--check` asserts it reproduces the dump's own picks and
 rollout counts (dump under the full race, without --oracle-pair / --oracle-nmin / --oracle-prune target; the default --oracle-prune on
 has already left its dominated spells out of the dump, so every rule here is on top of it).
+
+S5-F (s5-plan.md 7.2 cut 4): a dump of this build also carries what the STRICT road's pick reads (Oracle.h g_oracleDump: `lead`, `pick`,
+`di` / `dl`, per option `f` = its fresh streams, `gd` = the pair guard, `g` = the order group). Then the option PLAYED is replayed too: the
+race, then Choose (a default left only on a lead confirmed on fresh streams), and ORDER races get their own table. `--check` asserts the
+replay gives the dump's own played option and rollout count under the race the dump was made with:
+    oracle_replay.py --check [--pair=<effective width>] [--nmin=N] dump.jsonl   (on strict with the cuts the effective width is max(pair, 0.3))
+`--oracle-dump-only orders` keeps the action races out of a dump (the fresh streams double a dumped race's cost).
 """
 import json
 import math
@@ -63,78 +70,208 @@ def prune(opts, on_foe):
     return dead
 
 
-def race(opts, last, skip=(), nmin=8, ceil=128, p=0.001, pair=-1.0):
-    """-> (pick, rollouts). pair < 0: the full race."""
+TIE_U = 0.3     # Oracle.h OraclePolicy::kTieU: a lead under this is a tie; on the strict road also the pair rule's least width (pairW)
+
+
+def race(opts, guard, skip=(), nmin=8, ceil=128, p=0.001, pair=-1.0):
+    """Oracle.h RunRace, line for line. -> (best, live, n, ran, u, used). pair < 0: the full race. guard[i]: never retired by the pair rule.
+    ran[i] = the streams option i ran (it stops at the look that retires it, or at the stream its rollout could not be applied)."""
     N = len(opts)
     U = [o["u"] for o in opts]
-    alive = [bool(U[i]) and i not in skip for i in range(N)]
-    used = prev = 0
-    n = nmin
-    best = None
-    u = [None] * N
+    alive = [i not in skip for i in range(N)]
+    ran = [0] * N
+    u = [-1e9] * N
+    used = 0
+    n = 0
+    nxt = max(1, min(nmin, ceil))
+    best = N - 1
+    live = N
 
-    def lead(a, b, n):
-        d = [U[a][k] - U[b][k] for k in range(n)]
-        m = sum(d) / n
-        return m, math.sqrt(max(0.0, (sum(x * x for x in d) - n * m * m) / (n - 1))) if n > 1 else 0.0
+    def lead(a, b):
+        m = min(ran[a], ran[b])
+        if m == 0:
+            return 0.0, 0.0
+        d = [U[a][k] - U[b][k] for k in range(m)]
+        s = sum(d)
+        mean = s / m
+        sq = sum(x * x for x in d)
+        return mean, (math.sqrt(max(0.0, (sq - s * mean) / (m - 1))) if m > 1 else 0.0)
 
     while True:
-        used += sum(n - prev for i in range(N) if alive[i])
-        prev = n
-        best = None
+        for k in range(n, nxt):
+            for i in range(N):
+                if not alive[i]:
+                    continue
+                if k >= len(U[i]):   # the rollout could not be applied on this stream: Apply refused it
+                    alive[i] = False
+                    continue
+                ran[i] = k + 1
+                used += 1
+        n = nxt
+        anyb = False
         for i in range(N):
-            if alive[i]:
-                u[i] = sum(U[i][:n]) / n
-                if best is None or u[i] > u[best]:
-                    best = i
-        tc, rn, live = tcrit(n, p), math.sqrt(n), 0
+            if not alive[i]:
+                continue
+            u[i] = sum(U[i][:ran[i]]) / ran[i]
+            if not anyb or u[i] > u[best]:
+                best = i
+                anyb = True
+        tc, rn = tcrit(n, p), math.sqrt(n)
+        live = 0
         for i in range(N):
             if not alive[i]:
                 continue
             if i == best:
                 live += 1
                 continue
-            d, sd = lead(best, i, n)
-            if n >= 2 and (d >= 0.0 if sd <= 0.0 else d > tc * sd / rn):
+            d, sd = lead(best, i)
+            if n >= 2 and ((d > 0.0 or (d >= 0.0 and (pair < 0.0 or n >= TWIN_MIN))) if sd <= 0.0 else d > tc * sd / rn):
                 alive[i] = False
             else:
                 live += 1
         if pair >= 0.0 and n >= 2 and live > 1:
             for i in range(N - 1, -1, -1):
-                if not alive[i] or i == best or i == last or opts[i]["iaus"]:
+                if not alive[i] or i == best or guard[i]:
                     continue
                 for j in range(N):
                     if j == i or not alive[j]:
                         continue
-                    d, sd = lead(j, i, n)
+                    d, sd = lead(j, i)
                     if (d >= 0.0 and j < i and n >= TWIN_MIN) if sd <= 0.0 else (pair > 0.0 and d > tc * sd / rn - pair and d > -0.5 * pair):
                         alive[i] = False
                         live -= 1
                         break
         if live <= 1 or n >= ceil:
             break
-        n = min(ceil, n * 2)
-    pick = best
-    if 0 <= last < N and alive[last] and u[last] is not None and u[last] >= u[best] - 0.3:   # the action he is on wins within 0.3 U
-        pick = last
-    return pick, used
+        nxt = min(ceil, n * 2)
+    return best, live, n, ran, u, used, alive
 
 
-RULES = [   # name, prune ("" = as dumped, "foe" = --oracle-prune target on top of it), race arguments
-    ("the full race (as dumped)", "", {}),
-    ("A  --oracle-prune target", "foe", {}),
-    ("B  --oracle-pair 0 (twins only)", "", {"pair": 0.0}),
-    ("C  --oracle-pair 0.10", "", {"pair": 0.10}),
-    ("D  --oracle-nmin 4", "", {"nmin": 4}),
-    ("A+C+D  THE TUNE (tune_driver ORACLE_CUTS)", "foe", {"pair": 0.10, "nmin": 4}),
-    ("A+C+D with --oracle-pair 0.25", "foe", {"pair": 0.25, "nmin": 4}),
-    ("for scale: --oracle-ceiling 64", "", {"ceil": 64}),
-    ("for scale: --oracle-ceiling 32", "", {"ceil": 32}),
+def beats(d, sd, n):   # Oracle.h OraclePolicy::Beats
+    return n >= 2 and d > TIE_U and d > 2.0 * sd / math.sqrt(n)
+
+
+def lead_of(A, B):   # Oracle.h OraclePolicy::Lead over the streams both ran
+    m = min(len(A), len(B))
+    if not m:
+        return 0.0, 0.0
+    d = [A[k] - B[k] for k in range(m)]
+    s = sum(d)
+    mean = s / m
+    sq = sum(x * x for x in d)
+    return mean, (math.sqrt(max(0.0, (sq - s * mean) / (m - 1))) if m > 1 else 0.0)
+
+
+def choose(opts, best, n, ran, di, dl):
+    """Oracle.h OraclePolicy::Choose on the strict road: the race's winner leaves a default (di, then dl) only on a confirmed lead, the
+    confirmation on FRESH streams (the dump's `f`, FreshOf). -> the option played."""
+    FU = {}
+    for d in (di, dl):
+        if d < 0 or ran[d] == 0 or d == best:
+            continue
+        Ub, Ud = opts[best]["u"][:ran[best]], opts[d]["u"][:ran[d]]
+        m, sd = lead_of(Ub, Ud)
+        go = beats(m, sd, min(len(Ub), len(Ud)))
+        if go:
+            K = max(8, n)
+            for i in (best, d):
+                FU[i] = opts[i].get("f", [])[:K]
+            m, sd = lead_of(FU[best], FU[d])
+            go = beats(m, sd, min(len(FU[best]), len(FU[d])))
+        if not go:
+            best = d
+    return best
+
+
+def play(d, rule):
+    """-> (the option played, rollouts) of one dumped decision under a rule (dict: nmin, ceil, pair, prune)."""
+    opts = d["opts"]
+    N = len(opts)
+    skip = prune(opts, rule.get("prune") == "foe") if rule.get("prune") else ()
+    guard = [bool(o.get("gd", o.get("iaus", 0))) for o in opts]
+    if d.get("order") and "gd" not in opts[0]:   # an S5-C dump without guards: the order race guards the default (0) and the incumbent (last)
+        guard = [i == 0 or i == d["last"] for i in range(N)]
+    best, live, n, ran, u, used, alive = race(opts, guard, skip, rule.get("nmin", 8), rule.get("ceil", 128), 0.001, rule.get("pair", -1.0))
+    if d.get("lead"):
+        if d.get("order"):
+            g = [o.get("g", i) for i, o in enumerate(opts)]
+
+            def row(i):   # Oracle.h Order's row(): of the options that are the same order, the one that ran the most streams, then the best mean
+                b = i
+                for j in range(N):
+                    if g[j] == g[i] and (ran[j] > ran[b] or (ran[j] == ran[b] and u[j] > u[b])):
+                        b = j
+                return b
+            last = d["last"]
+            di, dl = row(0), (row(last) if last != 0 else -1)
+        else:
+            di, dl = d.get("di", -1), d.get("dl", -1)
+        return choose(opts, best, n, ran, di, dl), used
+    last = d["last"]
+    if 0 <= last < N and alive[last] and u[last] >= u[best] - 0.3:   # the other roads: the action he is on wins within 0.3 U (a person does not dither)
+        best = last
+    return best, used
+
+
+def strict_rules():   # the strict road: the pair width is at least the tie width (Oracle.h pairW, cuts 1), --oracle-prune applies to actions only
+    return [
+        ("the full race (no pair, first look at 8)", {}),
+        ("--oracle-pair 0.10 (0.3 on strict: pairW)", {"pair": 0.3}),
+        ("--oracle-nmin 4", {"nmin": 4}),
+        ("THE TUNE (ORACLE_CUTS): pair 0.3 + nmin 4", {"pair": 0.3, "nmin": 4, "prune": "foe"}),
+        ("for scale: ceiling 64", {"ceil": 64}),
+        ("for scale: ceiling 32", {"ceil": 32}),
+    ]
+
+
+RULES = [   # name, race arguments ("prune": "foe" = --oracle-prune target on top of the dump's own)
+    ("the full race (as dumped)", {}),
+    ("A  --oracle-prune target", {"prune": "foe"}),
+    ("B  --oracle-pair 0 (twins only)", {"pair": 0.0}),
+    ("C  --oracle-pair 0.10", {"pair": 0.10}),
+    ("D  --oracle-nmin 4", {"nmin": 4}),
+    ("A+C+D  THE TUNE (tune_driver ORACLE_CUTS)", {"pair": 0.10, "nmin": 4, "prune": "foe"}),
+    ("A+C+D with --oracle-pair 0.25", {"pair": 0.25, "nmin": 4, "prune": "foe"}),
+    ("for scale: --oracle-ceiling 64", {"ceil": 64}),
+    ("for scale: --oracle-ceiling 32", {"ceil": 32}),
 ]
+
+
+def table(decs, rules, title):
+    print("%s: %d decisions, %.1f options each" % (title, len(decs), sum(len(d["opts"]) for d in decs) / max(1, len(decs))))
+    if not decs:
+        return
+    print("%-46s %9s %6s %6s %21s %8s" % ("rule", "rollouts", "x", "same", "loss U/dec (se)", "max"))
+    base = None
+    for name, kw in rules:
+        rows = []
+        for d in decs:
+            opts = d["opts"]
+            full = max(len(o["u"]) for o in opts)
+            m = [sum(o["u"]) / len(o["u"]) if len(o["u"]) >= full else None for o in opts]
+            pick, used = play(d, kw)
+            top = max(x for x in m if x is not None)
+            rows.append((pick, used, top - (m[pick] if m[pick] is not None else min(x for x in m if x is not None))))
+        if base is None:
+            base = rows
+        n = len(rows)
+        dl = [r[2] - b[2] for r, b in zip(rows, base)]
+        md = sum(dl) / n
+        se = math.sqrt(sum((x - md) ** 2 for x in dl) / max(1, n - 1) / n)
+        print("%-46s %9.0f %6.2f %5.1f%% %8.4f (%+.4f %.4f) %8.2f" % (name, sum(r[1] for r in rows) / n, sum(b[1] for b in base) / max(1, sum(r[1] for r in rows)),
+                                                                  100.0 * sum(1 for r, b in zip(rows, base) if r[0] == b[0]) / n, sum(r[2] for r in rows) / n, md, se, max(r[2] for r in rows)))
 
 
 def main(argv):
     check = "--check" in argv
+    kw = {}
+    for a in argv:   # --check under the race the dump was made with: --pair X (the EFFECTIVE width: 0.3 or more on strict with the cuts) --nmin N
+        if a.startswith("--pair="):
+            kw["pair"] = float(a.split("=", 1)[1])
+        elif a.startswith("--nmin="):
+            kw["nmin"] = int(a.split("=", 1)[1])
+        elif a.startswith("--ceil="):
+            kw["ceil"] = int(a.split("=", 1)[1])
     files = [a for a in argv if not a.startswith("--")]
     if not files:
         print(__doc__)
@@ -146,30 +283,30 @@ def main(argv):
                 decs.append(json.loads(line))
             except ValueError:
                 pass   # a line cut short by a stopped run
-    decs = [d for d in decs if any(len(o["u"]) >= 128 for o in d["opts"])]
     if check:
-        bad = sum(1 for d in decs if race(d["opts"], -1, prune(d["opts"], False)) != (d["best"], sum(o["n0"] for o in d["opts"])))
+        ceil = kw.get("ceil", max((max(len(o["u"]) for o in d["opts"]) for d in decs), default=128))
+        kw.setdefault("ceil", ceil)
+        bad = 0
+        for d in decs:
+            want = (d.get("pick", d["best"]) if "pick" in d else d["best"], sum(o["n0"] for o in d["opts"]))
+            if "pick" in d:
+                got = play(d, kw)
+            else:   # an older dump: the race alone
+                opts = d["opts"]
+                best, live, n, ran, u, used, alive = race(opts, [bool(o["iaus"]) or i == d["last"] for i, o in enumerate(opts)], (), kw.get("nmin", 8), ceil, 0.001, kw.get("pair", -1.0))
+                got = (best, used)
+            bad += got != want
         print("check: %d decisions, %d differ from the dump's own race" % (len(decs), bad))
         return 1 if bad else 0
-    print("%d decisions, %.1f options each" % (len(decs), sum(len(d["opts"]) for d in decs) / max(1, len(decs))))
-    print("%-44s %9s %6s %6s %21s %8s" % ("rule", "rollouts", "x", "same", "loss U/dec (se)", "max"))
-    base = None
-    for name, pr, kw in RULES:
-        rows = []
-        for d in decs:
-            opts = d["opts"]
-            m = [sum(o["u"]) / len(o["u"]) if len(o["u"]) >= 128 else None for o in opts]
-            pick, used = race(opts, d["last"], prune(opts, pr == "foe") if pr else (), **kw)
-            rows.append((pick, used, max(x for x in m if x is not None) - (m[pick] if m[pick] is not None else min(x for x in m if x is not None))))
-        if base is None:
-            base = rows
-        n = len(rows)
-        dl = [r[2] - b[2] for r, b in zip(rows, base)]
-        md = sum(dl) / n
-        se = math.sqrt(sum((x - md) ** 2 for x in dl) / max(1, n - 1) / n)
-        print("%-44s %9.0f %6.2f %5.1f%% %8.4f (%+.4f %.4f) %8.2f" % (name, sum(r[1] for r in rows) / n, sum(b[1] for b in base) / max(1, sum(r[1] for r in rows)),
-                                                              100.0 * sum(1 for r, b in zip(rows, base) if r[0] == b[0]) / n, sum(r[2] for r in rows) / n, md, se, max(r[2] for r in rows)))
-    print("loss: the 128-stream mean of the best option minus that of the pick; in brackets the difference to the full race, and its standard error")
+    full = [d for d in decs if any(len(o["u"]) >= 128 for o in d["opts"])]
+    orders = [d for d in full if d.get("order")]
+    acts = [d for d in full if not d.get("order")]
+    if orders:
+        table(orders, strict_rules(), "ORDER races (s5-plan.md 7.2 cut 4)")
+    if acts:
+        table(acts, strict_rules() if any(d.get("lead") for d in acts) else RULES, "ACTION races")
+    print("loss: the 128-stream mean of the best option minus that of the option played; in brackets the difference to the full race, and its standard error")
+    print("same: the option played is the full race's. On the strict road the option played is Choose's (a default left only on a lead confirmed on fresh streams)")
     return 0
 
 

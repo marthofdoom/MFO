@@ -218,14 +218,14 @@ namespace Sim {
         return 0;
     }
 
-    struct ModeOpts { int n = 360, fights = 64; bool real = false; std::string cls; int oracle = 0; bool null = false;
+    struct ModeOpts { int n = 360, fights = 64; bool real = false; std::string cls; int oracle = 0; bool null = false; bool lines = false; /* S5-F --mode-lines: a MODESCEN line per (scenario, class) */
         bool gen = false; std::function<Fight(int s, std::size_t ci, std::uint64_t& seed)> build; std::function<std::vector<std::string>(int s)> label; };   // --mode-source gen: the scenarios are the generator's (ModeGen.h), not the cells   // null: every arm is FREE with its own luck: what the counting alone makes of nothing
     // One (scenario, class). THE RACE is the oracle's own rule (Oracle.h: paired on the same fights, one-sided Student t at 0.001, 16 fights, then doubling to the ceiling
     // --mode-fights): an arm falls once the best arm leads it by more than luck. RESOLVED = every arm still standing is of one mode: that mode is best there. Else the
     // scenario is open between the modes that stand, and is counted as nobody's. An arm whose orders held him less than kModeActs of the
     // time is Free over again and stands for nothing (disengage:hurt in a fight that never hurts him).
     inline constexpr double kModeActs = 0.10;
-    struct ModeResult { std::array<double, std::size(kModeArms)> mean{}; std::array<double, std::size(kModeArms)> used{}; std::array<char, std::size(kModeArms)> up{}; int n = 0; int best = -1 /* argmax mode */, resolved = -1; };
+    struct ModeResult { std::array<double, std::size(kModeArms)> mean{}; std::array<double, std::size(kModeArms)> used{}; std::array<char, std::size(kModeArms)> up{}; std::array<int, std::size(kModeArms)> nf{}; /* fights each arm played */ int n = 0; int best = -1 /* argmax mode */, resolved = -1; };
     inline int RunModeTest(const Data& D, const std::vector<SimClass>& classes, std::uint64_t seed, int threads, const ModeOpts& o, const OracleCfg& oc) {
         const std::vector<SimClass> t1(classes.begin(), classes.begin() + 3); constexpr std::size_t A = std::size(kModeArms), C = std::size(kModeClasses); const std::size_t places = g_envPool.draw.size(); const int N = o.n + (o.real && !o.build ? static_cast<int>(places) * kMK : 0);
         const auto cellOf = [&](int s) { const bool real = s >= o.n; Cell c = ModeSample(real ? (s - o.n) * 7 + (s - o.n) / kMK : s); if (real) { c.kind = (s - o.n) % kMK; if (ModeCellNA(c)) c.count = 1; } return c; };
@@ -245,12 +245,15 @@ namespace Sim {
                 const double crit = TCrit(to, 0.001);
                 for (std::size_t a = 0; a < A; ++a) if (r.up[a] && a != b) { double m = 0, var = 0; for (int f = 0; f < to; ++f) m += (u[b][static_cast<std::size_t>(f)] - u[a][static_cast<std::size_t>(f)]) / to; for (int f = 0; f < to; ++f) { const double d = u[b][static_cast<std::size_t>(f)] - u[a][static_cast<std::size_t>(f)] - m; var += d * d; } if (m > crit * std::sqrt(var / (to - 1) / to)) r.up[a] = 0; }
                 r.best = ModeOf(kModeArms[b]); int only = -1; bool one = true; for (std::size_t a = 0; a < A; ++a) if (r.up[a]) { const int m = ModeOf(kModeArms[a]); if (only < 0) only = m; one = one && m == only; }
-                if (one) { r.resolved = only; break; } if (to >= o.fights) break; } } };
+                if (one) { r.resolved = only; break; } if (to >= o.fights) break; }
+            for (std::size_t a = 0; a < A; ++a) r.nf[a] = static_cast<int>(u[a].size()); } };
         { std::vector<std::thread> th; for (int i = 0; i < std::max(1, threads); ++i) th.emplace_back(work); for (auto& x : th) x.join(); }
         struct Cnt { std::array<long, 4> arg{}, res{}, stand{}; long n = 0, resolved = 0; }; std::vector<Cnt> per(C); Cnt all; std::map<std::string, Cnt> by;
         for (int s = 0; s < N; ++s) for (std::size_t ci = 0; ci < C; ++ci) { if (!o.cls.empty() && o.cls != kModeClasses[ci]) continue; const ModeResult& r = res[static_cast<std::size_t>(s) * C + ci]; const Cell cell = cellOf(s); const bool real = s >= o.n;
             std::array<bool, 4> st{}; for (std::size_t a = 0; a < A; ++a) if (r.up[a]) st[static_cast<std::size_t>(ModeOf(kModeArms[a]))] = true;
             const auto add = [&](Cnt& c) { ++c.n; ++c.arg[static_cast<std::size_t>(r.best)]; if (r.resolved >= 0) { ++c.resolved; ++c.res[static_cast<std::size_t>(r.resolved)]; } for (std::size_t k = 0; k < 4; ++k) c.stand[k] += st[k]; };
+            if (o.lines) { std::printf("MODESCEN %d %s n=%d best=%s res=%s |", s, kModeClasses[ci], r.n, r.best >= 0 ? kModeNames[static_cast<std::size_t>(r.best)] : "-", r.resolved >= 0 ? kModeNames[static_cast<std::size_t>(r.resolved)] : "open");   // S5-F: arm=mean/fights/standing
+                for (std::size_t a = 0; a < A; ++a) if (r.nf[a]) std::printf(" %s=%.4f/%d/%d", kModeArms[a].name, r.mean[a], r.nf[a], int(r.up[a])); std::printf("\n"); }
             add(per[ci]); add(all); if (o.label) { for (const std::string& k : o.label(s)) add(by[k]); continue; }
             for (const std::string& k : { std::string("kind ") + kModeKinds[cell.kind], std::string("speed ") + kModeSpeeds[cell.speed], std::string("count ") + kModeCounts[cell.count], std::string("terrain ") + (real ? "extracted" : kModeTerrain[cell.terrain].name), std::string("party ") + kModeParty[cell.party], std::string("player ") + kModePlayer[cell.player] }) add(by[k]); }
         std::printf("MODE-TEST %d scenarios (%d of them on extracted places) x %zu classes, %zu arms, up to %d fights an arm, seed %llu%s%s\n", N, N - o.n, C, A, o.fights, static_cast<unsigned long long>(seed), o.oracle ? ", actions by the ORACLE" : ", actions by IAUS", o.null ? ", NULL (every arm Free)" : "");
