@@ -9947,7 +9947,7 @@ the scan integration is I6 (LANDED 2026-11-10: `scheduler/IausSource.cpp`, secti
   named under the run's own ch.7 Offense deny is refused by Harbinger every lap); releasing the offense approach and the give-ground step BEFORE Harbinger has accepted the drive (`RequestDisengage` releases them only after the
   approach handle is granted; all MFO ch.24 clients file at `kOwnBasis`, the EARLIER claim keeps the channel); letting the combat
   table's sneak rule or the sweep release a hide-held claim in combat; stamping the Disengage cooldown at the fire; sending a target with `kApproach_Point`; a new `Family` value anywhere but the END of the enum (its
-  number is in log lines and the cooldown id). The harness models the gate and the pacing (`DisengageRules`); `tools/iaus_sim`
+  number is in log lines and the cooldown id). The non-sneak FLEE is ONE predicate, `iaus/Disengage.h FleeWanted` (Candidates.cpp, Generate.cpp and the sim's Policy.h call it); it does NOT read `gate.treeOn` (classless flee, 2026-12-15, Q63: `SpellBook.cpp GateFor` opens `disengage` for tree OFF). The road itself is still `[Debug] bIausHideRoad` (default OFF). The harness models the gate and the pacing (`DisengageRules`); `tools/iaus_sim`
   models the whole run since 2026-11-11 (`Policy.h` `PreparePick` / `BeginRun` / `ServiceRun` mirror `Concealment.cpp`: a change
   to a number or an end condition there must be copied into the sim, `Docs/research/2026-11/iaus-sim-v2.md` section 30); its
   weight 1.0 and cooldown were chosen, not searched (the tuning handoff is 30.10). THE LEG'S ch.7 DENY IS DECLARED PER RUN (2026-11-11, Harbinger ABI v40 "Offense means hostile",

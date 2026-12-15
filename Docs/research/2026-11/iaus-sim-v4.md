@@ -2519,3 +2519,7 @@ refuses blocked and unmet `needs`, prints the gate, adds `--live`, and after the
 rows ship -> `table.apply` (which writes the game files under its lock). A smoke round never reaches the table (`--smoke-ok` is for the
 tests). Each round its own `--out` (`table.check_copy`); `--decisions ask` and a summary with open decisions never ship. town.txt is its own
 file kind (`table.FIXED_FILES`, `side_of` town): in the table as the record, never in the simulator, written back into its shipped text.
+
+## 28. Baseline rewrite for fix/classless-flee (2026-12-15)
+
+The flee no longer needs the class tree (`Disengage::FleeWanted`), so the tree-OFF cells (`melee-off`, `ranged-off`, `mage-off`) flee now. All three baselines were rewritten once (`baseline_builtin.txt`, `baseline_v3_builtin.txt`, `baseline_v4_builtin.txt`), `#meta` lines unchanged. Only `*-off|` lines moved, each with a flee/run metric moved too. One tree-ON line also moved, v4 `thief|balanced|sw/min` 21.2434 to 21.1361: main's own build writes 21.1361, so that line was already stale before this branch. Each baseline compares with `0 metric(s) changed` at 8 threads.

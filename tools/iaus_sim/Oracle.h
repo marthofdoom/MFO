@@ -260,7 +260,7 @@ namespace Sim {
         case Ext::Bash:  return blade ? nullptr : "ext:bash:no shield or class melee weapon";
         case Ext::Scroll: return !g.scrollUser ? "ext:scroll:not a scroll user" : (o.idx < 0 || static_cast<std::size_t>(o.idx) >= c.book.entries.size() || c.book.entries[static_cast<std::size_t>(o.idx)].source != SpellSource::Scroll) ? "ext:scroll:not a scroll he carries" : nullptr;
         case Ext::Hide: return !g.disengage ? "ext:hide:class has no disengage" : !(c.sneakClass || g.sneakClass) ? "ext:hide:not a sneak class" : nullptr;
-        case Ext::Flee: return !g.disengage ? "ext:flee:class has no disengage" : (!g.treeOn || c.sneakClass || g.sneakClass) ? "ext:flee:the game's flee is a tree-ON class that is no sneak class" : nullptr;
+        case Ext::Flee: return !g.disengage ? "ext:flee:class has no disengage" : (c.sneakClass || g.sneakClass) ? "ext:flee:the game's flee is for a class that is no sneak class" : nullptr;
         default: return nullptr;   // repositioning: movement is not an ability
         }
         const Candidate* k = o.k; if (!k) return nullptr;   // idle: his own AI

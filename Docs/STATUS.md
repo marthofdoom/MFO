@@ -179,7 +179,7 @@
   fight) and a passive gait probe answers H3's open facing question. Seams to G2 Layer 1 and the limits are in
   `Docs/research/2026-11/g3-disengage.md`. Fix round (marth 2026-11-11): merged with G2 Layer 1; the hide run ends when the
   engine says no foe detects him and G2's hold / sneak attack follows (stance held, MB5); non-sneak classes FLEE and heal
-  instead (tree ON only); the cooldown counts from the end; review fixes. Test steps: `in-game-test-list.md` "Movement batch".
+  instead (any follower, class tree on or off; fix/classless-flee); the cooldown counts from the end; review fixes. Test steps: `in-game-test-list.md` "Movement batch".
   Re-review round (2026-11-11, marth "wouldn't it be non offense cast"): with Harbinger ABI 40 (`feat/ch7-hostile-offense`,
   Offense means hostile) the FLEE denies attacks and hostile casts only, so his heals land (below ABI 40 it files no ch.7
   deny and says so once); the hide run denies attacks and every cast (Offense | Cast); G2's hold releases its ch.7 deny while
