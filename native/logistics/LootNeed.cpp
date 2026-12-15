@@ -315,6 +315,9 @@ namespace MFO::Logistics {
         }
     }
 
+    // town redo T1: the town side's stock read is THIS cache (no second reader; Logistics_internal.h).
+    const Iaus::LootInv& CachedLootInvOf(RE::Actor* a_actor, const FollowerState& a_state) { return CachedLootInv(a_actor, a_state); }
+
     Iaus::Consumable ReadConsumable(RE::AlchemyItem* a_alc) { return a_alc ? ReadConsumableImpl(a_alc) : Iaus::Consumable{}; }
 
     Iaus::BuffRoles BuffRolesFor(RE::Actor* a_follower, const FollowerState& a_state, const Iaus::ClassGate& a_gate) {

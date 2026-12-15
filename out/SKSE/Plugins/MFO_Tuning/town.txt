@@ -1,0 +1,46 @@
+# MFO IAUS tuning file. It OVERRIDES the compiled values; delete a line (or the file) and that value goes back to the shipped one.
+# Checked every ~2 seconds while the game runs: save a change and it is live a few seconds later, no restart. Not editable in game.
+# One entry per line. '#' starts a comment. Blank lines are ignored. A bad line is skipped with a [tuning] warning in MFO.log (file, line, why);
+# the rest of the file still applies. The syntax is the simulator's (tools/iaus_sim), so a tuning run's lines paste in unchanged.
+#
+# THIS FILE: the town table (TownTuning, native/iaus/TownNeed.h). Always loaded; the game uses it only while bIausTown=1 (MFO.ini, default 1).
+#   town.<name>=<v>           float: stopThreshold sellGoldRef sellCap carryKnee carryWeight needWeight buffNeedWeight wishWeight wishPurseRef
+#                             matsWeight walkPer1000 crowdPenalty buyFloor stealCover innScore templeScore smithScore
+#                             potionPurseShare matsPurseShare foodPurseShare gearReserveShare (RULINGS: never searched)
+#                             usageGain accrualCredit usageCapMult usageSampleSec (the restock target: usage / accrual since the last restock)
+#                             whole number 1..5: maxStops
+# Scores are in stop units (1.0 = what one stop must be worth); 100 gold = 1 unit.
+# sellGoldRef / wishPurseRef and the MFO.ini keys iErrandMinSellGold / iErrandMinPurse: while a row here is at its SHIPPED value (100 / 200, as
+# listed below), an MFO.ini key changed from its default (100 / 200) is used instead; set the row to any other value and the row wins.
+# Example:  town.crowdPenalty=1.5
+# values: the shipped (compiled) table, every row listed (the self-test town.table_hot_values reads them back)
+
+# ── READ NOW (town redo T1): the trip planner and the restock target ──
+town.sellGoldRef=100
+town.carryKnee=0.8
+town.wishPurseRef=200
+town.walkPer1000=1.0
+town.crowdPenalty=1.5
+town.maxStops=5
+town.usageGain=1.0
+town.accrualCredit=0.5
+town.usageCapMult=3.0
+town.usageSampleSec=10
+
+# ── NOT READ YET: NO EFFECT until the slice named on the row ships (listed now so the file format is stable). Editing one changes nothing. ──
+town.stopThreshold=1.0       # T3 (ScoreTrip)
+town.sellCap=4.0             # T3
+town.carryWeight=1.0         # T3
+town.needWeight=2.5          # T3
+town.buffNeedWeight=1.5      # T2 / T3
+town.wishWeight=1.5          # T3
+town.matsWeight=2.5          # T3
+town.buyFloor=0.2            # T2 (buying by worth)
+town.stealCover=1.0          # T4 (steal before buy)
+town.innScore=1.0            # T3
+town.templeScore=1.0         # T3
+town.smithScore=1.0          # T3
+town.potionPurseShare=0.5    # T2 (RULING row; PlanBuy still uses its compiled half-purse cap until then)
+town.matsPurseShare=0.5      # T2 (RULING row)
+town.foodPurseShare=0.5      # T2 (RULING row)
+town.gearReserveShare=0.5    # T2 (RULING row)

@@ -1,6 +1,7 @@
 // iaus/TuningFile.cpp -- see TuningFile.h. Spec parser = the simulator's (tools/iaus_sim/RealClasses.cpp ApplyCurveSpecs, Tune.h SetParam / ParseSets): the two are
 // DUPLICATED until the sim moves onto this parser (Docs/REVIEW-BACKLOG.md). Every edit goes through the native edit surface next to its table:
-// ClassCurves::SetCurveParam / SetScalar / SetWeight / SetFamilyWeight, SetTuningScalar (Catalogue.cpp), SetWorthKnob (ConsumableWorth.h), SetLootKnob (LootNeed.h).
+// ClassCurves::SetCurveParam / SetScalar / SetWeight / SetFamilyWeight, SetTuningScalar (Catalogue.cpp), SetWorthKnob (ConsumableWorth.h), SetLootKnob (LootNeed.h),
+// SetTownKnob (TownNeed.h).
 #include "PCH.h"
 #include "iaus/TuningFile.h"
 
@@ -9,6 +10,7 @@
 #include "iaus/LootNeed.h"
 #include "iaus/PerkEffects.h"
 #include "iaus/Spots.h"
+#include "iaus/TownNeed.h"   // town redo T1: TownTuning (town.txt)
 
 #include <algorithm>
 #include <cctype>
@@ -35,7 +37,7 @@ namespace MFO::Iaus::TuningFile {
         constexpr auto         kCheckEvery = std::chrono::seconds(2);
         constexpr std::size_t  kMaxBytes = 256 * 1024;
 
-        enum class Kind { Class, Shared, Potions, Looting };
+        enum class Kind { Class, Shared, Potions, Looting, Town };
 
         struct Stamp {
             bool exists = false;
@@ -177,6 +179,7 @@ namespace MFO::Iaus::TuningFile {
             if (a_name.rfind("st.", 0) == 0 || a_name.rfind("pk.", 0) == 0 || a_name.rfind("row.", 0) == 0) { a_err = "a simulator-only knob (the class package): the game has no table for it"; return false; }
             if (a_name.rfind("worth.", 0) == 0) { a_err = "belongs in potions.txt"; return false; }
             if (a_name.rfind("loot.", 0) == 0) { a_err = "belongs in looting.txt"; return false; }
+            if (a_name.rfind("town.", 0) == 0) { a_err = "belongs in town.txt"; return false; }
             return SetTuningScalar(a_t, a_name, a_v, &a_err);
         }
 
@@ -251,7 +254,7 @@ namespace MFO::Iaus::TuningFile {
             spdlog::info("[tuning] loaded MFO_Tuning/{}.txt: {} applied, {} rejected, hash {:016x}", a_name, n.applied, n.rejected, a_hash);
         }
 
-        // ── the four rebuilds: each starts from the SHIPPED table, then applies its file (so deleting a line reverts it) ──────────────
+        // ── the five rebuilds: each starts from the SHIPPED table, then applies its file (so deleting a line reverts it) ──────────────
         // Each returns false when the file exists but could not be read: the live table is then left alone and the caller does not mark the file loaded.
         bool RebuildPotions(Entry& e, bool a_firstLoad) {
             WorthTable w = ShippedTuning().worth;
@@ -286,6 +289,30 @@ namespace MFO::Iaus::TuningFile {
             } else if (!a_firstLoad) spdlog::info("[tuning] MFO_Tuning/{}.txt not present: shipped values", e.name);
             LiveLootTuning() = t;
             PublishGuardTimers(t);   // the main-thread guard cache reads the atomic mirror
+            return true;
+        }
+
+        // town.txt (town redo T1): TownTuning, `town.<name>=<v>` through SetTownKnob. The INI seeding of sellGoldRef / wishPurseRef is NOT done here
+        // (it is read-time, TownSeeded, so an INI change needs no file change): the live table holds the file's values only.
+        bool RebuildTown(Entry& e, bool a_firstLoad) {
+            TownTuning t = ShippedTownTuning();
+            std::string text;
+            const Read r = ReadFile(e, text);
+            if (r == Read::Failed) return false;
+            if (r == Read::Ok) {
+                const Counts n = Walk(text, e.name + ".txt", [&](std::string_view ent, std::string& err) {
+                    std::string_view name; float v = 0.0f;
+                    if (!SplitNameValue(ent, name, v, err)) return false;
+                    if (name.rfind("town.", 0) != 0) {
+                        if (name.rfind("loot.", 0) == 0) err = "belongs in looting.txt";
+                        else if (name.rfind("worth.", 0) == 0) err = "belongs in potions.txt";
+                        else err = "a town.txt line is town.<name>=<v>";
+                        return false;
+                    }
+                    return SetTownKnob(t, name.substr(5), v, &err); }, false);
+                LogLoaded(e.name, n, Fnv1a(text), a_firstLoad && n.applied + n.rejected == 0);
+            } else if (!a_firstLoad) spdlog::info("[tuning] MFO_Tuning/{}.txt not present: shipped values", e.name);
+            LiveTownTuning() = t;
             return true;
         }
 
@@ -368,6 +395,7 @@ namespace MFO::Iaus::TuningFile {
             g.files.push_back({ "shared", Kind::Shared, 0, {}, {} });
             g.files.push_back({ "potions", Kind::Potions, 0, {}, {} });
             g.files.push_back({ "looting", Kind::Looting, 0, {}, {} });
+            g.files.push_back({ "town", Kind::Town, 0, {}, {} });
             for (std::size_t i = 0; i < CC::kClassRows; ++i)
                 g.files.push_back({ std::string(Classes::Get(static_cast<Classes::Id>(i)).slug), Kind::Class, i, {}, {} });
             for (std::size_t i = 0; i < 3; ++i) g.files.push_back({ kOff[i], Kind::Class, CC::kBaseOffFirst + i, {}, {} });
@@ -395,6 +423,7 @@ namespace MFO::Iaus::TuningFile {
             // a file that exists but cannot be read now is retried: its stamp is left as "absent" so the next check sees a change
             for (Entry& e : g.files) if (e.kind == Kind::Potions && !RebuildPotions(e, true)) e.last = Stamp{};
             for (Entry& e : g.files) if (e.kind == Kind::Looting && !RebuildLooting(e, true)) e.last = Stamp{};
+            for (Entry& e : g.files) if (e.kind == Kind::Town && !RebuildTown(e, true)) e.last = Stamp{};
             for (Entry& e : g.files) if (e.kind == Kind::Shared && !RebuildShared(e, true)) e.last = Stamp{};
             for (Entry& e : g.files) if (e.kind == Kind::Class && !RebuildClass(e, true, false)) e.last = Stamp{};
             return;
@@ -414,6 +443,7 @@ namespace MFO::Iaus::TuningFile {
         bool sharedChanged = false;
         for (Entry* e : changed) if (e->kind == Kind::Potions) mark(e, RebuildPotions(*e, false));
         for (Entry* e : changed) if (e->kind == Kind::Looting) mark(e, RebuildLooting(*e, false));
+        for (Entry* e : changed) if (e->kind == Kind::Town) mark(e, RebuildTown(*e, false));
         for (Entry* e : changed) if (e->kind == Kind::Shared) { const bool ok = RebuildShared(*e, false); mark(e, ok); sharedChanged = sharedChanged || ok; }
         if (sharedChanged) {   // a class curve override starts from the live shared curve, so every class row is re-applied (quietly) on top of the new shared table
             spdlog::info("[tuning] shared.txt changed: class rows re-applied on top of it");

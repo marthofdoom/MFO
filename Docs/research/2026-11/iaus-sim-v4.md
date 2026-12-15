@@ -2451,3 +2451,71 @@ One `--smoke` round (knight and mage, builtin and LoreRim, `--sim-flags "--consu
 | S1a driver, sim-main REBUILT elsewhere (another sha), the same store | 18:12 | 257 MB | 6,556 rows and 82 texts served by verified reuse, 214 rows and 84 texts re-run and compared exactly, 0 poisoned; what remains is the new binary's witnesses and the oracle texts' re-checks |
 
 Results: the S1a run and main's run agree on every stage but follow and gap (the gap sample rule: a cell settles at its first look, the knight's follow sample LOOKED BAD, per-fight sd 56 U, and got a map seed refresh) and the out dir's path; ship, open decisions and withheld are equal, and the automatic decisions differ only in the gap stage's report-only oracle ledger rows (38 against 37), which read the gap sample. The reuse run's `summary.json` equals the S1a run's on every stage (the out dir's path aside).
+
+## 27. The live table, round manifests and the round's gates (class-agnostic plan slice CA-1, branch `feat/ca-1`, 2026-12-15)
+
+Python and docs only (`tools/iaus_sim/live/table.py` NEW, `tune_driver.py`, `live/run_round.py`, `tools/iaus_sim/rounds/*.json` NEW, tests). No C++.
+Plan: `Docs/research/2026-12/class-agnostic-rounds-plan.md` 2.1 and 4.1, adjusted by marth's rulings of 12-15 (plan section 8).
+
+### 27.1 What the live table is (marth 12-15)
+
+"every round is always against oracles unless that thing has no oracle. In the cases with no oracles most things will be pass fail. looting
+for example, or a town run. If there are non pass fail, non oracle rounds being run. Measured against in those cases is against their own
+tweaking, as those passes are to get improved weights. comparing old runs with different parameters nay not be valid."
+
+The live table (`table.json`, `live/table.py`) is the RECORD of what ships and the BASE a round's delta is applied onto. It is never a gate.
+Rows: one per knob, `file` from ONE reader (`file_of`: `<class>` / shared / potions / looting), the round that set it, its evidence; a
+history entry per applied round with the rows it replaced. `sha` hashes the values only. `apply` takes a lock and REFUSES a delta measured
+on another base (two rounds may run side by side, only one ships first). `drop` undoes the newest entry only. `remove` takes the rows of
+named files out (a revalidation's failing cells), as a history entry. `write_files` writes every game file, headers from the shipped
+folder, read back.
+
+### 27.2 The anchor: one choke point
+
+`--live <table>`: the round copies it to `<out>/live-base.json` once and reads only the copy. `wrapper_texts` appends the COMBAT values
+(`--curve` per class row, one `--set` of every shared row a fight reads) after the round's switches. So the base arm of every comparison
+(an empty table, no `--set`) IS the live table played in this round, a candidate given later overrides it, and the live table is in every
+key (ident hashes the wrapper). Without `--live`, or with an empty table, the wrapper text is unchanged byte for byte.
+
+CHECKED ON THE REAL BINARY (acceptance 4, sim built from main `88fa88d3`): `--print-classes` does NOT print a class row's values, so the
+check is behavioural (`store.norm_output` of a 24-fight run, warrior + melee + mage, `--followup` switches): `--curve melee:family.0=3.1
+--curve melee:family.0=1.9` equals `--curve melee:family.0=1.9` and differs from `=3.1`; `--set worth.ratioCap=4 --set worth.ratioCap=2`
+and `--set worth.ratioCap=4,worth.ratioCap=2` equal `=2` and differ from `=4` and `=0.5`. The last value of a repeated switch stands.
+
+LOOT-SIDE values (`loot.*` and the eight loot-side `worth.*` rows; ONE classifier `table.is_loot_side`, `LOOT_WORTH` = the rows
+`WORTH_NOT_SEARCHED` says no fight reads) never enter the wrapper: `live_loot_args()` puts them BEFORE a command's own `--set` on the four
+loot sites (`sim_cmd` `epi:` and `logi:`, `loot_report`, `loot_values`), and `key_of` adds `liveloot:<sha>` to the `epi:` / `logi:` keys.
+A loot ship moves no combat key.
+
+`knob_candidates` is the ONE place a shared knob's candidates are made (`shared_search`, `stage_worth`'s edge test): the start is the live
+value (else the compiled default); with a live value the candidates are the tuple's plus the compiled default, less the current one.
+
+### 27.3 The gates, per kind of round
+
+- WITH AN ORACLE (worth, the tree-OFF rows, globals): the search is unchanged (its own base, this round). The joint now also runs
+  `oracle_gate_check` under `--oracle-gate`: the whole table and its base on the class oracle's gap fights, seeds 7801.. (read by
+  nothing else), every cell and world, the oracle run on EACH table; the score is the oracle gap (oracle U - IAUS U, paired per fight).
+  RULE (fix round of 49baf7d5, marth 12-15 option 1): a CELL fails when its gap rose by at least `ORACLE_GATE_MIN_EFFECT` (=
+  `ACCEPT_MIN_J`, 0.15 J, the search's own acceptance bar) AND Holm's step-down over the cells tested rejects "no rise" at family-wise
+  `ORACLE_GATE_ALPHA` 0.05 (one-sided normal); the POOLED gap fails on any rise beyond noise (d > 2 se); fails closed on unpaired fights;
+  the oracle's U shift is reported. The RATCHET: the gap itself on each table (`level`) goes into the round's history entry
+  (`oracle_gap`), a record of the trend toward the oracle, never a gate. Every combat manifest sets the flag and `run_round.round_delta`
+  refuses a combat value from a round without it (and a revalidation PASS without the oracle line; `live.identity` carries `:oracle-gate`).
+  Cost: plan section 3 (ESTIMATE about 80 CPU h / 5 h wall per gated joint).
+- WITHOUT AN ORACLE (loot; town later): pass / fail rows first (unchanged), the value against its own base in this round, and the GOLD FENCE
+  (marth 12-15: "today's rate + fence"): the held-out value WITHOUT gold, read from the same report text (no new run, no new key), may not
+  lose either (`stage_loot_episodes`, `heldout_value_no_gold`).
+- NEVER against an older run: `carry_over` carries nothing from a summary of another live table or mode (`summary.json live.identity`).
+- `--revalidate`: the wrapper carries no live value and `final_curves()` / `final_sets()` are the live table's, so the joint (with the
+  oracle gate) grades the seed's tweaks against what they tweaked, in this round. Refused with any search stage. `ship_state` ships
+  nothing and records `revalidate.verdict` and `failing_cells`. It is a record, not a baseline any later round reads numbers from.
+
+### 27.4 Rounds
+
+`tools/iaus_sim/rounds/<name>.json`: `revalidate`, `worth`, `loot`, `base-off` (the three tree-OFF cells: marth 12-15 "perfect IAUS for
+players WITHOUT the classes add-on first"; replaces the plan's `t1-base`, the T1 class rows come with the class rounds), `globals`.
+`base-off` and `globals` are `blocked` (CA-3; the globals stage's winners are not in `final_sets()`). `run_round.py --round <name>`:
+refuses blocked and unmet `needs`, prints the gate, adds `--live`, and after the driver: `round_delta` -> `gen_class_files.plan()` when class
+rows ship -> `table.apply` (which writes the game files under its lock). A smoke round never reaches the table (`--smoke-ok` is for the
+tests). Each round its own `--out` (`table.check_copy`); `--decisions ask` and a summary with open decisions never ship. town.txt is its own
+file kind (`table.FIXED_FILES`, `side_of` town): in the table as the record, never in the simulator, written back into its shipped text.

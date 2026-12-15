@@ -806,6 +806,7 @@ namespace MFO::Logistics {
         Lockpick::Clear();    // LP-M1: pick jobs, verdicts and their Harbinger holds are per-session
         Lotd::ClearTransientState();   // LOTD: the deposit trip + its claims, the needs cache, the ledger
         Errand::ClearTransientState(); // town errands: the records + their Harbinger claims
+        Town::ClearTransientState();   // town redo T1: the usage / accrual ledger is session state (a load starts cold: the floors)
         Storage::ClearTransientState(); // off-class storage: want lists, moves in flight, cadences (the 'STOR' table is ClearRecord's)
     }
 
@@ -854,6 +855,7 @@ namespace MFO::Logistics {
         if (const int slot = SlotIndexOf(a_id); slot >= 0)
             g_travelSlots[slot] = TravelIntent{};
         Lotd::EndDeposit(a_id, "dismissed");   // LOTD: his deposit trip (if any) and its claims
+        Town::Forget(a_id);   // town redo T1 (review F11): his usage ledger (a re-recruit starts cold, the floors)
     }
 
     // ── #69: co-save companions for g_stockGear ─────────────────────────────

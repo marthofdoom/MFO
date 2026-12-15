@@ -5,6 +5,14 @@ usage: run_round.py --out <round dir> [--priority idle|low|normal|high] [--bin <
                     [--unshipped] [--accept-log-mismatch] [--smoke-ok] [--new-args] [--new-bin] [--] <tune_driver.py arguments, without --bin and --out>
 
   example   run_round.py --out /mnt/.../tune-rounds/r3 -- --cells 15 --worlds builtin,LoreRim,Tuxborn,Vanilla
+  A ROUND   run_round.py --round <name> --out <dir> [--table <table.json>] [--ignore-needs] [--ignore-blocked] [-- <extra driver arguments>]
+            (CA-1) tools/iaus_sim/rounds/<name>.json gives the driver arguments; --live <table> is added (default <parent of --out>/live/table.json,
+            live/table.py). It refuses a manifest marked blocked and one whose `needs` are not in the table's history, and prints the round's
+            gate. When the driver ends with 0, step 5 is: round_delta() (the ONE reader of what a round ships), live/table.py apply (REFUSED on
+            any other base than the one the round measured on), and every game file written from the table to --dest (default
+            <table dir>/MFO_Tuning) under the table's lock. A revalidation that did not pass records nothing and exits 4.
+            REFUSED before any work: a --out whose live-base.json is no longer the table (table.py check_copy: use a NEW --out), and
+            --decisions ask (an open decision is a gate the runner does not take, so nothing could ship; review F3).
   STOP      SIGTERM or Ctrl-C to this process (or `systemctl --user stop $(cat <out>/unit)`, after `priority.py <out> --resume` if the round is paused): the whole round stops, the simulators too.
   RESUME    run THE SAME COMMAND again. Every simulator result the stopped round finished is in the machine's result store (tune_driver
             --store, default <parent of --out>/store/results.sqlite; one transaction per finished job) and is not run again;
@@ -87,8 +95,8 @@ def split_args(argv):
     if "--" in argv:
         i = argv.index("--")
         return argv[:i], argv[i + 1:]
-    own, i, takes = [], 0, {"--out", "--priority", "--bin", "--dest", "--label"}
-    flags = {"--no-generate", "--unshipped", "--new-args", "--new-bin", "--accept-log-mismatch", "--smoke-ok"}
+    own, i, takes = [], 0, {"--out", "--priority", "--bin", "--dest", "--label", "--round", "--table"}
+    flags = {"--no-generate", "--unshipped", "--new-args", "--new-bin", "--accept-log-mismatch", "--smoke-ok", "--ignore-needs", "--ignore-blocked"}
     while i < len(argv):
         if argv[i] in takes and i + 1 < len(argv):
             own += argv[i:i + 2]
@@ -127,6 +135,132 @@ def ensure_bin(out, given):
     return b
 
 
+ROUNDS_DIR = os.path.join(SIM_DIR, "rounds")
+EXIT_GATE = 4   # --round: the round's own gate did not pass (revalidate FAIL), nothing recorded
+
+
+class Refused(Exception):
+    pass
+
+
+def livetab():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("mfo_live_table", os.path.join(HERE, "table.py"))
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+def load_manifest(name):
+    """tools/iaus_sim/rounds/<name>.json (or a path to one): the round's area, driver arguments, needs, ships, gate sentence, knob table."""
+    p = name if name.endswith(".json") else os.path.join(ROUNDS_DIR, name + ".json")
+    try:
+        m = json.load(open(p))
+    except (OSError, ValueError) as e:
+        raise SystemExit("run_round: no round manifest %s (%s)" % (p, e))
+    for k in ("name", "driver_args", "needs", "ships", "gate"):
+        if k not in m:
+            raise SystemExit("run_round: manifest %s has no %r" % (p, k))
+    if any(x in ("--live", "--bin", "--out") or x.startswith(("--live=", "--bin=", "--out=")) for x in m["driver_args"]):
+        raise SystemExit("run_round: manifest %s may not name --live, --bin or --out (this command owns them)" % p)
+    return m
+
+
+def round_delta(S, man, lt):
+    """THE ONE READER of what a finished round ships (CA-1). -> (delta specs, verdict text). Raises Refused when the round may not ship at all.
+    The delta is ship.table + ship.sets (non-empty only when the joint gate PASSED on exactly them; with --oracle-gate that includes the oracle
+    gate) plus stages.loot.kept when the loot stage is complete and its final checks did not reject it. Refused: a round run without --live
+    (its base is not the record), a combat value from a round run without the oracle gate (marth 12-15: every round is against the oracle
+    where there is one), a value in a file the manifest does not ship, a revalidation that did not pass or holds no passing oracle line
+    (review F7), a summary with OPEN DECISIONS (review F3: under --decisions ask the gold fence, the held-out loss and worth's edge check
+    become open decisions; the runner never takes them)."""
+    live = S.get("live")
+    if not live or not live.get("sha"):
+        raise Refused("the round ran without --live: its base is not the live table, so nothing it found may be applied onto it")
+    ship, st = S.get("ship") or {}, S.get("stages") or {}
+    if S.get("open_decisions"):
+        raise Refused("the round has %d OPEN DECISION(S) (%s): a gate the runner does not take, so nothing ships; run it with --decisions auto"
+                      % (len(S["open_decisions"]), "; ".join(str(d.get("what")) for d in S["open_decisions"][:3])))
+    if live.get("revalidate"):
+        rv = ship.get("revalidate") or {}
+        if rv.get("verdict") != "PASS":
+            raise Refused("REVALIDATION FAILED (%s). Failing cells: %s. Take their rows out (table.py remove --file <cells> --base %s --why revalidate) and run it again in a NEW --out"
+                          % (rv.get("verdict") or "no verdict", ", ".join(rv.get("failing_cells") or []) or "none named", live["sha"]))
+        if not live.get("oracle_gate") or not ((st.get("joint") or {}).get("oracle") or {}).get("ok"):
+            raise Refused("a revalidation PASS without a passing oracle line (stages.joint.oracle, --oracle-gate): not recorded (marth 12-15)")
+        return [], "revalidate PASS"
+    delta = list(ship.get("table") or []) + list(ship.get("sets") or [])
+    combat = list(delta)
+    L, LW = st.get("loot") or {}, st.get("loot_world")
+    if L.get("kept") and L.get("complete") and isinstance(LW, dict) and not LW.get("rejected"):
+        delta += list(L["kept"])
+    if combat and not live.get("oracle_gate"):
+        raise Refused("combat values (%s) from a round run without --oracle-gate: never shipped (marth 12-15)" % " ".join(combat[:4]))
+    if combat and not ((st.get("joint") or {}).get("oracle") or {}).get("ok"):
+        raise Refused("combat values (%s) whose joint gate holds no passing oracle line (stages.joint.oracle): never shipped (marth 12-15)" % " ".join(combat[:4]))
+    allowed = set(man["ships"])
+    for spec in delta:
+        knob, _ = lt.check_spec(spec)
+        if lt.file_of(knob) not in allowed:
+            raise Refused("%s belongs in %s.txt, which the %s round does not ship (ships: %s)" % (spec, lt.file_of(knob), man["name"], ", ".join(sorted(allowed)) or "nothing"))
+    return delta, "joint: %s" % (ship.get("joint") or "not run")
+
+
+def round_record(S, delta):
+    """THE RATCHET (marth 12-15, review F5): the round's oracle gap, pooled and per cell, for its history entry, so the trend toward the
+    oracle is visible across rounds. A RECORD, never a gate against an old round (no round reads it). "after" is the arm that IS the table
+    after this round: the joint's table (b) when it ships a delta or is a revalidation (the live table graded), else its base (a, the live
+    table, unchanged). None when the round has no oracle line (a loot round: no oracle)."""
+    og = ((S.get("stages") or {}).get("joint") or {}).get("oracle") or {}
+    lv = og.get("level")
+    if not lv:
+        return None
+    arm = "table" if (delta or (S.get("live") or {}).get("revalidate")) else "base"
+    return {"after": lv[arm], "after_arm": arm, "base": lv["base"], "table": lv["table"], "gate": {k: og.get(k) for k in ("ok", "pooled", "bad", "rule", "seeds")},
+            "note": "oracle gap G = oracle U - IAUS U per fight (lower is nearer the oracle); a record of the trend, never a gate"}
+
+
+def ship_round(out, man, table, dest, smoke_ok=False, unshipped=False, accept_log_mismatch=False):
+    """After a --round run ended with 0: its delta onto the live table (table.py apply: refused on any other base) and the game files written
+    from the table. -> exit code (0 shipped / recorded, 2 refused, EXIT_GATE the round's gate failed)."""
+    lt = livetab()
+    p = os.path.join(out, "summary.json")
+    try:
+        raw = open(p, "rb").read()
+        S = json.loads(raw)
+    except (OSError, ValueError) as e:
+        say("REFUSED: no readable summary.json in %s (%s)" % (out, e))
+        return 2
+    if (S.get("config") or {}).get("smoke") and not smoke_ok:
+        say("REFUSED: a SMOKE round (its numbers are not results) never reaches the live table (--smoke-ok is for the tests)")
+        return 2
+    try:
+        delta, verdict = round_delta(S, man, lt)
+        if any(":" in s for s in delta) or (S.get("stages") or {}).get("classes"):   # class rows: gen_class_files' refusals stand (one reader: its plan())
+            import gen_class_files as G
+            try:
+                G.plan(out, unshipped, accept_log_mismatch, smoke_ok)
+            except G.Refused as e:
+                raise Refused("gen_class_files: %s" % e)
+        rid = "%s@%s" % (man["name"], os.path.basename(os.path.abspath(out)))
+        ev = {"summary": p, "summary_sha256_16": hashlib.sha256(raw).hexdigest()[:16], "out": out, "bin_sha": (S.get("config") or {}).get("bin_sha"),
+              "verdict": verdict, "smoke": bool((S.get("config") or {}).get("smoke"))}
+        t = lt.apply(table, man["name"], rid, delta, S["live"]["sha"], ev, oracle_gap=round_record(S, delta), dest=dest)   # the files under the same lock (F10)
+    except Refused as e:
+        say("NOTHING SHIPPED: %s" % e)
+        return EXIT_GATE if "REVALIDATION FAILED" in str(e) else 2
+    except lt.FilesNotWritten as e:   # the table moved (review R2 of bb72865a): never "nothing shipped"
+        say("TABLE APPLIED, GAME FILES NOT WRITTEN: %s" % e)
+        return 2
+    except lt.Refused as e:
+        say("NOTHING SHIPPED (live table): %s" % e)
+        return 2
+    say("SHIPPED %d value(s) onto the live table (%s -> %s, round %s): %s" % (len(delta), S["live"]["sha"], lt.sha(t), rid, " ".join(delta) or "(none: recorded)"))
+    man_w = json.load(open(os.path.join(dest, "MANIFEST.json")))
+    say("game files -> %s (%d files, live %s%s)" % (dest, len(man_w["files"]), man_w["live_sha"], ("; removed " + " ".join(man_w["removed"])) if man_w.get("removed") else ""))
+    return 0
+
+
 def main(argv):
     own, drv = split_args(argv[1:])
     import argparse
@@ -142,9 +276,40 @@ def main(argv):
     ap.add_argument("--new-args", action="store_true", help="this resume changes the driver arguments on purpose")
     ap.add_argument("--new-bin", action="store_true", help="this resume changes the simulator binary on purpose (nothing of the earlier run is reused)")
     ap.add_argument("--smoke-ok", action="store_true", help="tests only: let the generator write files from a --smoke round, marked SMOKE")
+    ap.add_argument("--round", help="CA-1: a round manifest (tools/iaus_sim/rounds/<name>.json): its driver arguments + --live <table>, then its delta onto the live table and the game files")
+    ap.add_argument("--table", help="--round: the live table (default <parent of --out>/live/table.json)")
+    ap.add_argument("--ignore-needs", action="store_true", help="--round: run although a round the manifest needs is not in the table's history")
+    ap.add_argument("--ignore-blocked", action="store_true", help="--round: run a manifest marked blocked (its numbers cannot ship as the manifest says)")
     a = ap.parse_args(own)
-    if any(x in ("--bin", "--out") or x.startswith(("--bin=", "--out=")) for x in drv):
-        raise SystemExit("run_round: the driver arguments may not name --bin or --out (this command owns both)")
+    if any(x in ("--bin", "--out", "--live") or x.startswith(("--bin=", "--out=", "--live=")) for x in drv):
+        raise SystemExit("run_round: the driver arguments may not name --bin, --out or --live (this command owns them)")
+    man, table = None, None
+    if a.round:
+        man = load_manifest(a.round)
+        table = os.path.abspath(a.table or os.path.join(os.path.dirname(os.path.abspath(a.out)), "live", "table.json"))
+        lt = livetab()
+        try:
+            t = lt.load(table)
+        except lt.Refused as e:
+            raise SystemExit("run_round: %s" % e)
+        if man.get("blocked") and not a.ignore_blocked:
+            raise SystemExit("run_round: the %s round is BLOCKED: %s (--ignore-blocked to run it anyway)" % (man["name"], man["blocked"]))
+        try:
+            lt.check_copy(table, os.path.join(os.path.abspath(a.out), "live-base.json"))   # review F2: one --out, one base
+        except lt.Refused as e:
+            raise SystemExit("run_round: %s" % e)
+        if any(x == "--decisions=ask" or (x == "--decisions" and i + 1 < len(drv) and drv[i + 1] == "ask") for i, x in enumerate(drv)) or "ask" in \
+                [man["driver_args"][i + 1] for i, x in enumerate(man["driver_args"][:-1]) if x == "--decisions"]:
+            raise SystemExit("run_round: --round with --decisions ask: an open decision is a gate the runner does not take, so nothing could ship (review F3); use --decisions auto")
+        have = {h.get("round") for h in t["history"]}
+        missing = [n for n in man["needs"] if n not in have]
+        if missing and not a.ignore_needs:
+            raise SystemExit("run_round: the %s round needs %s in the live table's history (has: %s); --ignore-needs to mean it" % (man["name"], ", ".join(missing), ", ".join(sorted(have))))
+        drv = list(man["driver_args"]) + ["--live", table] + drv
+        say("ROUND %s on the live table %s (%s): %s" % (man["name"], lt.sha(t), table, man.get("area", "")))
+        say("GATE: %s" % man["gate"])
+    elif a.table or a.ignore_needs or a.ignore_blocked:
+        raise SystemExit("run_round: --table, --ignore-needs and --ignore-blocked go with --round")
     out = os.path.abspath(a.out)
     os.makedirs(out, exist_ok=True)
 
@@ -266,6 +431,11 @@ def main(argv):
         status(out, state="done", driver_exit=0, generated=None)
         say("DONE (no tuning files asked: --no-generate)")
         return 0
+    if man is not None:   # CA-1: the delta onto the live table, the game files from the table (gen_class_files' refusals inside)
+        dest = a.dest or livetab().default_dest(table)
+        r = ship_round(out, man, table, dest, a.smoke_ok, a.unshipped, a.accept_log_mismatch)
+        status(out, state="done" if r == 0 else "refused", driver_exit=0, generated=dest if r == 0 else None, generator_exit=r, round=man["name"], table=table)
+        return r
     gen = [sys.executable, os.path.join(HERE, "gen_class_files.py"), "--out", out] + (["--dest", a.dest] if a.dest else []) + (["--label", a.label] if a.label else []) \
         + (["--unshipped"] if a.unshipped else []) + (["--accept-log-mismatch"] if a.accept_log_mismatch else []) + (["--smoke-ok"] if a.smoke_ok else [])
     g = subprocess.run(gen)
