@@ -855,6 +855,7 @@ namespace MFO::Logistics {
         if (const int slot = SlotIndexOf(a_id); slot >= 0)
             g_travelSlots[slot] = TravelIntent{};
         Lotd::EndDeposit(a_id, "dismissed");   // LOTD: his deposit trip (if any) and its claims
+        Town::Forget(a_id);   // town redo T1 (review F11): his usage ledger (a re-recruit starts cold, the floors)
     }
 
     // ── #69: co-save companions for g_stockGear ─────────────────────────────

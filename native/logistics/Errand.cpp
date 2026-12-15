@@ -1337,6 +1337,7 @@ namespace MFO::Logistics::Errand {
             std::scoped_lock lk(g_mx);
             g_recs[fid] = r;
         }
+        Town::NoteRestock(fid);   // town redo T1 (review F1): the usage ledger marks the restock (a trip that leaves his tick at once is never accrual)
         // His OWN distance to the destination (the from-player figure above says nothing about where HE stands; field
         // 2026-10-19). A shop CELL has no position here (its door distance is measured from the player): "n/a".
         std::string ownDist = "n/a (shop cell: no position)";
@@ -2015,8 +2016,8 @@ namespace MFO::Logistics::Errand {
                 spdlog::info("[errand] {:08X} '{}': no errand -- {} open shop vendor(s) in '{}' ({} dropped: closed / "
                              "conditioned / fence / other town), {} evaluated, {} skipped (nothing new to trade); no sell/need/"
                              "wish reason clears (minSell {}g, minPurse {}g)", fid, NameOf(a_follower), cands.size(),
-                             playerTown->GetName() ? playerTown->GetName() : "?", dropped, evaluated, skipped, minSell,
-                             minPurse);
+                             playerTown->GetName() ? playerTown->GetName() : "?", dropped, evaluated, skipped,
+                             Town::MinSellGold(minSell), Town::MinPurse(minPurse));   // the thresholds Trip::Plan applied (town.txt under IAUS town)
             }
             return true;
         }

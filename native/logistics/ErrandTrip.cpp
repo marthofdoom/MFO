@@ -189,8 +189,8 @@ namespace MFO::Logistics::Errand::Trip {
         const float  carryKnee = iausTown ? tt.carryKnee : 0.8f;
         const float  walkPerUnit = iausTown ? tt.walkPer1000 * Iaus::kTownGoldPerUnit / 1000.0f : 0.0f;   // gold per unit of walk (today 1 / 10)
         const std::size_t maxStops = iausTown ? static_cast<std::size_t>(std::clamp<int>(tt.maxStops, 1, static_cast<int>(kMaxShopStops))) : kMaxShopStops;
-        const int    minSell  = iausTown ? static_cast<int>(std::lround(Iaus::TownSeeded(tt.sellGoldRef, Iaus::ShippedTownTuning().sellGoldRef, a_in.minSell, Town::kIniMinSellGoldDefault))) : a_in.minSell;
-        const int    minPurse = iausTown ? static_cast<int>(std::lround(Iaus::TownSeeded(tt.wishPurseRef, Iaus::ShippedTownTuning().wishPurseRef, a_in.minPurse, Town::kIniMinPurseDefault))) : a_in.minPurse;
+        const int    minSell  = Town::MinSellGold(a_in.minSell);   // OFF: a_in.minSell (Town::MinSellGold / MinPurse, the one rule the "no errand" line prints too)
+        const int    minPurse = Town::MinPurse(a_in.minPurse);
 
         std::vector<Use> use;
         for (const auto& p : a_planned) {

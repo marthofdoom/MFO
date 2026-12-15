@@ -570,8 +570,8 @@ namespace MFO::Config {
             g_aimProbe           = false;   // [aim] passive state probe -- OFF everywhere by default
             g_sneakInCombat      = false;   // card G1: act.sneak's in-combat road -- OFF until a field run proves it
             g_classCoSaveSelfTest = false;  // class update C3 debug: MCLS round-trip self-test at load -- OFF
-            g_errandMinSellGold  = 100;
-            g_errandMinPurse     = 200;
+            g_errandMinSellGold  = kErrandMinSellGoldDefault;
+            g_errandMinPurse     = kErrandMinPurseDefault;
             g_errandSettleSec    = 10.0f;
             g_errandCooldownSec  = 120.0f;
             g_errandMaxGameMin   = 120.0f;

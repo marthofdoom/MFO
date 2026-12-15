@@ -3968,6 +3968,18 @@ namespace {
         Check(find(TownWants(melee, lt, looted, tt), TownKind::Health)->target == lt.healthTarget, "usage: looting more than he used never drops the target under the floor");
         TownUsage mana = heavy; mana.used[2] = 30;
         Check(!find(TownWants(melee, lt, mana, tt), TownKind::Magicka), "usage never makes a floor-0 kind (magicka for a non-caster) wanted");
+        // review F7: extreme knobs stay inside [floor, cap] (no float -> int overflow)
+        {
+            const int fl = lt.healthTarget, capX = static_cast<int>(std::ceil(tt.usageCapMult * static_cast<float>(fl)));
+            TownTuning big = tt; big.usageGain = 3.0e38f;
+            TownTuning credit = tt; credit.accrualCredit = 3.0e38f;
+            TownTuning both = big; both.accrualCredit = 3.0e38f;
+            TownTuning capBig = big; capBig.usageCapMult = 3.0e38f;
+            Check(TownTarget(fl, 1000, 0, big) == capX, "usageGain 3e38: the target is the cap, not INT_MIN (F7)");
+            Check(TownTarget(fl, 0, 1000, credit) == fl, "accrualCredit 3e38: the floor (F7)");
+            Check(TownTarget(fl, 1000, 1000, both) == fl, "both 3e38 (inf - inf): the floor (F7)");
+            Check(TownTarget(fl, 1000, 0, capBig) == 2147483520, "usageCapMult 3e38: the cap saturates at the largest float below 2^31 (F7)");
+        }
 
         // every knob name round-trips; out of range refused
         int rows = 0, roundTrips = 0;

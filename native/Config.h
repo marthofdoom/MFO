@@ -988,8 +988,11 @@ namespace MFO::Config {
     //     state (every field, stored gambit tables included) and then the loaded state through the 'MCLS' codec in memory and log
     //     PASS / FAIL with the first mismatch. Pure memory, writes nothing to the save or the world.
     inline std::atomic<bool>  g_classCoSaveSelfTest{ false };
-    inline std::atomic<int>   g_errandMinSellGold{ 100 };
-    inline std::atomic<int>   g_errandMinPurse{ 200 };
+    // The ONE place the iErrandMinSellGold / iErrandMinPurse defaults live: the initializers here, Config.cpp's reset, and IAUS town's INI seeding
+    // (logistics/TownPlan.cpp Town::MinSellGold / MinPurse: "changed from the default" is read against these) all use them (town-t1 review F4).
+    inline constexpr int      kErrandMinSellGoldDefault = 100, kErrandMinPurseDefault = 200;
+    inline std::atomic<int>   g_errandMinSellGold{ kErrandMinSellGoldDefault };
+    inline std::atomic<int>   g_errandMinPurse{ kErrandMinPurseDefault };
     inline std::atomic<float> g_errandSettleSec{ 10.0f };
     inline std::atomic<float> g_errandCooldownSec{ 120.0f };
     inline std::atomic<float> g_errandMaxGameMin{ 120.0f };

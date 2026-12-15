@@ -5672,37 +5672,53 @@ combat start is a SEPARATE combat behaviour, NOT built: it would go beside `Serv
 ### logistics/TownPlan.cpp + iaus/TownNeed.h — IAUS TOWN, slice T1 of the town redo (ClickUp 1dfcuabd3m2, `feat/town-t1`, 2026-12-15; NOT serialized; NOT field-run)
 Plan: `Docs/research/2026-12/town-redo-plan.md` (T1 = section 5.1). The town MACHINERY (walks, beats, sim, save, inn, temple, smith) is unchanged; T1 changes the BUY NEEDS
 and moves the trip planner's numbers into one table.
-- **Switch:** `Town::IausOn` (`TownPlan.cpp:86`) = `Town::IausGlobal` (`:84`: `Config::g_iausTown` `[General] bIausTown`, INI-only, default 1, && `g_iausAvailable`)
+- **Switch:** `Town::IausOn` (`TownPlan.cpp:119`) = `Town::IausGlobal` (`:112`: `Config::g_iausTown` `[General] bIausTown`, INI-only, default 1, && `g_iausAvailable`;
+  DEV builds: `DevPlanTown` forces it for one synchronous call, `g_devForceIaus` `:70`)
   && `mfoEnabled`. It does NOT read `iausCombat` (marth 11-30: town is IAUS whatever the Sentient AI box says). `bIausTown=0` = today's code paths, unchanged.
 - **Table:** `Iaus::TownTuning` (`iaus/TownNeed.h:47`, pure, harness-built), live copy `LiveTownTuning()` / `DefaultTownTuning()`, shipped `ShippedTownTuning()`,
   hot-swapped from `MFO_Tuning/town.txt` by `TuningFile.cpp RebuildTown` (`:297`, `town.<name>=<v>`, `SetTownKnob`; `GetTownKnob` reads by name). Stop units,
   `kTownGoldPerUnit` 100 gold = 1. The four purse shares are RULINGS (marth 10-26) kept in the table, never searched. `iErrandMinSellGold` / `iErrandMinPurse`
-  seed `sellGoldRef` / `wishPurseRef` at READ time (`TownSeeded` `:151`: INI changed from its default AND town.txt left the row shipped).
-- **Needs:** `Town::Needs` (`TownPlan.cpp:88`) = `TownWants` (`TownNeed.h:202`) on the loot side's cached `LootInv` (`CachedLootInvOf`, `LootNeed.cpp:319`, the ONE
+  seed `sellGoldRef` / `wishPurseRef` at READ time (`TownSeeded` `:151`: INI changed from its default AND town.txt left the row shipped). The ONE rule is
+  `Town::MinSellGold` / `MinPurse` (`TownPlan.cpp:121`, `:127`; the INI value with IAUS town off): `Trip::Plan` (`ErrandTrip.cpp:192`) and Errand.cpp's
+  "no errand" line (`Errand.cpp:2020`) both read it. The defaults are `Config::kErrandMinSellGoldDefault` / `kErrandMinPurseDefault` (`Config.h:993`), the
+  one place (the atomics, Config.cpp's reset and the seeding use them). `town.txt` lists the rows T1 does not read under "NOT READ YET" (no effect until T2 / T3).
+- **Needs:** `Town::Needs` (`TownPlan.cpp:133`) = `TownWants` (`TownNeed.h:202`) on the loot side's cached `LootInv` (`CachedLootInvOf`, `LootNeed.cpp:319`, the ONE
   stock reader) -> `TradeBridge::NeedCat` (kind, quota = target - have). Callers: `EconomyProbeImpl`'s BUY NEEDS block (`Economy.cpp:1043`; logs
-  `[town] <id> wants: ...` in plan mode) and `EconomyLiveSupplyNeeds` (`Economy.cpp:1285`, the live re-check), both behind `Town::IausOn`.
+  `[town] <id> wants: ...` in plan mode) and `EconomyLiveSupplyNeeds` (`Economy.cpp:1286`, the live re-check), both behind `Town::IausOn`.
   The obsolete-AMMO sale keeps `max(AmmoKeepTarget, Town::AmmoTarget)` under IAUS town (`Economy.cpp`, the swap-up sale), so a usage target above the
   keep target is never sold back the next visit (buy / sell churn).
 - **RESTOCK TARGET (marth 2026-12-15, plan Q1: "IAUS targets based on usage/accrual since last restock"):** per `TownKind` (health, stamina, magicka, arrows, bolts)
-  `TownTarget` (`TownNeed.h:187`) = max(floor, ceil(`usageGain` x used - `accrualCredit` x accrued)), at most `usageCapMult` x floor. FLOOR = the loot side's
+  `TownTarget` (`TownNeed.h:189`) = max(floor, ceil(`usageGain` x used - `accrualCredit` x accrued)), at most `usageCapMult` x floor (every float clamped
+  before its int cast: the knobs allow 3e38). FLOOR = the loot side's
   targets read, never copied (`TownFloor`: `RestoreTarget` -> `healthTarget` / `staminaTarget(NoWeapon)` / `magickaTarget` (casters only), SwapUp's arrow / bolt keep
   target when he uses the kind and carries the launcher). Floor 0 = never wanted. The USAGE LEDGER (`TownPlan.cpp` `g_ledger`, worker-only, SESSION ONLY: a load
-  starts cold = the floors) is sampled by `Town::NoteStock` (`:98`, called from `ServiceFollower` `Service.cpp:525`, every `usageSampleSec`): a stock drop is
-  used, a rise accrued; no sample while `Errand::Active` (the trip's own buys are not accrual; the baseline is re-taken after); the window restarts when a trip
-  happened in it and `Errand::PlayerInTown()` is false (so the target is steady for the visit's live re-checks). Cleared by `Town::ClearTransientState`
-  (`Upkeep.cpp:809`, the logistics reset, worker drained).
+  starts cold = the floors) is fed by `Town::NoteStock` (`:157`, called from `ServiceFollower` `Service.cpp:525` every service tick): a RESTOCK in progress
+  (`Errand::Active`, the off-screen sim included, or `TradeBridge::HasLiveOrder`, the proximity trade) is checked on EVERY call, before the
+  `usageSampleSec` cadence, and drops the baseline (re-taken one sample period after the restock was last seen); `Town::NoteRestock` (`:152`, from Economy.cpp at a proximity trade's dispatch and from
+  Errand.cpp `StartTrip` `:1340`) marks a trip the moment it starts, so a trip that leaves his tick at once (unloaded into the sim) is never booked as
+  accrual. Otherwise, at each sample, a stock drop is used (drunk, shot, handed to the player), a rise accrued (looted, given by the player). The window
+  restarts at the first settled sample after a restock once `Errand::detail::PlayerTownId()` is no longer the restock's town (left, or town-to-town
+  travel), or at once after a restock outside any town; one `[town] ... restock window closed (<why>; ...)` line per close (60 s rate limit per
+  follower). It runs whatever `bTownErrands` says (a proximity trade is the restock then; both off = nothing buys). `Town::Forget` (`:197`, from
+  `OnFollowerRemoved` `Upkeep.cpp:858`) drops a dismissed follower's entry; `Town::ClearTransientState` (`Upkeep.cpp:809`, the logistics reset,
+  worker drained) drops all.
 - **Trip planner:** `Trip::Plan` (`ErrandTrip.cpp:182-193`) keeps its signature and its algorithm; under `Town::IausGlobal` its crowd penalty, carry knee,
   walk weight, stop cap and the two Inputs thresholds come from `TownTuning` (the shipped table = today's 150 / 0.8 / dist / 10 / 5 / 100 g / 200 g). OFF =
   the compiled constants. (`ErrandReopen.cpp:721`'s `kMaxShopStops` and the `minUnit` fallbacks still read the constant / INI: T3.)
-- **Self-tests (DEV):** `selftest/TestsTown.cpp`: `town.needs_from_stock` (through `Town::DevNeeds`, declared in `Logistics.h` under `MFO_DEV_SELFTEST`) and
-  `town.table_hot_values`. Harness: `tools/iaus_harness` `TownNeedRows`.
+- **Self-tests (DEV):** `selftest/TestsTown.cpp`: `town.needs_from_stock` (through `Town::DevNeeds`, `TownPlan.cpp:232`), `town.plan_switch_parity` and
+  `town.plan_reads_table` (through `Town::DevPlanTown`, `:250`, plan 5.2's seam: the real needs and the REAL `Trip::Plan` over synthetic shops with the
+  switch and the table set for one call and put back; a need no fixture shop stocks is refused, so `Reopen::NoteUnserved` is never reached), and
+  `town.table_hot_values`. Both seams are declared in `Logistics.h` under `MFO_DEV_SELFTEST`. Harness: `tools/iaus_harness` `TownNeedRows`.
 - **TO ADD a town number:** a `TownTuning` member + its `TownKnobRows()` row (range) + a `town.txt` line. **TO ADD a thing town restocks:** a `TownKind` (before
   `kTownKinds`) + `TownKindName` + `TownFloor` + `TownStock` + `TownPlan.cpp NeedCatOf` (and a `NeedCat` kind APPENDED in `TradeBridge.h` if PlanBuy cannot classify
   it yet). **TO ADD a stop kind:** T3 (`TownStopKind` rows of `ScoreTrip`); not built yet.
 - **WHAT BREAKS if you change this:** reading `TownTuning` / `LootTuning` / `WorthTable` off the worker (T2's `PlanBuy` on the VM thread must take VALUE COPIES into the
   order: plan trap 1); a second stock reader (never `CountPotions` under IAUS town: plan trap 3); `maxStops` above `kMaxShopStops` (the knob is refused above 5,
   static_assert in `TownPlan.cpp`); calling `Town::Needs` / `NoteStock` outside `ServiceFollower` (the cache's tick key; `DevNeeds` dirties the cache around its read);
-  persisting the ledger would be a co-save change (ERND stays v2). Open findings: REVIEW-BACKLOG errand entries (MFO-B316..B319, B345..B363) are unaffected by T1.
+  persisting the ledger would be a co-save change (ERND stays v2); a new road that starts a trip without `StartTrip`, or a new kind of trade that is not a
+  `TradeBridge` order, must tell the ledger (else its buys are accrual). Open findings: REVIEW-BACKLOG errand entries (MFO-B316..B319, B345..B363) are
+  unaffected by T1; town T1's own deferred findings are **MFO-B934** (walk term not bit-exact), **MFO-B935** (the hot-values test's own parser),
+  **MFO-B936** (the garbled B300 sentence above).
 
 ### logistics/Lotd.cpp / Lotd.h — LOTD AWARENESS (Legacy of the Dragonborn; NOT serialized)
 **OPEN BACKLOG: `Docs/REVIEW-BACKLOG.md` MFO-B121 (the VM reads race Papyrus), MFO-B122 (alternatives

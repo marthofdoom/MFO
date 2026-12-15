@@ -422,15 +422,49 @@ namespace MFO::Logistics {
                                  const std::function<RE::BSContainer::ForEachResult(RE::TESObjectREFR*)>& a_fn);
 
 #ifdef MFO_DEV_SELFTEST
-    // IAUS TOWN DEV SEAM (town redo T1, logistics/TownPlan.cpp; self-test town.needs_from_stock). The REAL town needs reader on his real inventory
-    // with Sentient AI forced OFF on a copy of his state, his health stock optionally read as 0 (his inventory and his rows untouched). Worker.
+    // IAUS TOWN DEV SEAMS (town redo T1, logistics/TownPlan.cpp; Docs/SELFTEST.md town.*). WORKER only (SelfTest::Tick).
     namespace Town {
+        // DevNeeds: the REAL town needs reader on his real inventory with Sentient AI set to a_sentientAi on a COPY of his state and his health
+        // stock optionally read as 0 (his inventory and his rows untouched).
         struct DevNeedsOut {
-            bool        iausOn = false;      // Town::IausOn on the Sentient-AI-off copy
+            bool        iausOn = false;      // Town::IausOn on the copy
+            bool        history = false;     // his ledger has measured a stock change this window (false = cold start: the floor alone)
             int         healthFloor = 0, healthTarget = 0, healthHave = -1, healthQuota = 0;
+            int         healthUsed = 0, healthAccrued = 0;   // the ledger's window for health
             std::string line;                // the [town] wants text
         };
-        void DevNeeds(RE::Actor* a_follower, const FollowerState& a_state, bool a_healthAsZero, DevNeedsOut& a_out);
+        void DevNeeds(RE::Actor* a_follower, const FollowerState& a_state, bool a_healthAsZero, bool a_sentientAi, DevNeedsOut& a_out);
+
+        // DevPlanTown (plan 5.2's seam): the real needs reader (as DevNeeds) and the REAL Errand::Trip::Plan over SYNTHETIC shops, under a chosen
+        // switch value and table for this one call (both put back before it returns). Nothing is dispatched, saved or walked.
+        struct DevShop {
+            RE::FormID    key = 0;            // any unique id (the plan key; no form behind it)
+            std::string   name;
+            float         dist = 0.0f;        // straight-line distance from him (no position: the planner's fallback)
+            std::uint32_t stock = 0;          // bit n = it carries AND stocks TradeBridge::NeedCat kind n
+            std::vector<std::pair<RE::FormID, std::int32_t>> sell;   // rows only this shop accepts: a Skyrim.esm form, its gold (count 1)
+            std::int32_t  chestGold = -1;     // -1 = unknown (uncapped)
+        };
+        struct DevPlanIn {
+            bool  healthAsZero = true;
+            bool  sentientAi = false;         // iausCombat on the copy of his state
+            int   iausTown = -1;              // -1 = the INI switches, 0 = forced off, 1 = forced on (Town::IausGlobal for the call)
+            bool  shippedTable = true;        // the run's table starts from the shipped one (false = the live town.txt one)
+            std::vector<std::pair<std::string, float>> knobs;   // town.txt rows applied on top (name without "town.")
+            int   purse = 0;
+            float carry = 0.0f;
+            int   minSell = 0, minPurse = 0;  // Trip::Inputs (the INI values a real plan passes)
+        };
+        struct DevPlanOut {
+            bool          ran = false;        // Trip::Plan was called
+            std::string   error;              // the fixture was refused (nothing ran)
+            bool          planned = false;    // Trip::Plan's return
+            std::string   line, wants;        // the TRIP plan line's body, the [town] wants text
+            std::uint32_t needKinds = 0;      // the needs handed to the planner
+            struct StopOut { std::string name; std::uint32_t needKinds = 0; int sellRows = 0; std::int64_t sellValue = 0; };
+            std::vector<StopOut> stops;       // in visit order
+        };
+        void DevPlanTown(RE::Actor* a_follower, const FollowerState& a_state, const std::vector<DevShop>& a_shops, const DevPlanIn& a_in, DevPlanOut& a_out);
     }
 #endif
 }

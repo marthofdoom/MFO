@@ -184,11 +184,17 @@ namespace MFO::Iaus {
     }
 
     // THE RESTOCK TARGET of one kind: max(floor, ceil(usageGain x used - accrualCredit x accrued)), at most ceil(usageCapMult x floor). A floor of 0 = not his kind: 0.
+    // Every float is clamped IN FLOAT before its int cast (review F7): the knob rows allow up to 3e38, so a product can be +-inf (or NaN from inf - inf),
+    // and a float outside int's range cast to int is undefined.
     [[nodiscard]] inline int TownTarget(int a_floor, int a_used, int a_accrued, const TownTuning& a_t) {
         if (a_floor <= 0) return 0;
-        const float want = a_t.usageGain * static_cast<float>(std::max(a_used, 0)) - a_t.accrualCredit * static_cast<float>(std::max(a_accrued, 0));
-        const int   cap  = std::max(a_floor, static_cast<int>(std::ceil(a_t.usageCapMult * static_cast<float>(a_floor))));
-        return std::clamp(static_cast<int>(std::ceil(want)), a_floor, cap);
+        constexpr float kIntMaxF = 2147483520.0f;   // the largest float below 2^31: every float in [0, this] casts to int
+        float want = std::ceil(a_t.usageGain * static_cast<float>(std::max(a_used, 0)) - a_t.accrualCredit * static_cast<float>(std::max(a_accrued, 0)));
+        if (std::isnan(want)) want = 0.0f;           // inf - inf (both knobs extreme): no usable usage signal, the floor
+        want = std::clamp(want, 0.0f, kIntMaxF);     // -inf (a huge accrual credit) -> the floor below, +inf -> the cap below
+        const float capF = std::clamp(std::ceil(a_t.usageCapMult * static_cast<float>(a_floor)), 0.0f, kIntMaxF);
+        const int   cap  = std::max(a_floor, static_cast<int>(capF));
+        return std::clamp(static_cast<int>(want), a_floor, cap);
     }
 
     // One thing he is short of.

@@ -921,17 +921,27 @@ namespace MFO::Logistics {
     //   IausOn: IausGlobal && mfoEnabled. It does NOT read iausCombat (marth 11-30: town is IAUS whatever the Sentient AI box says).
     //   Needs: the buy needs from his stock and his restock targets (TownWants), as TradeBridge::NeedCat (kind, quota = target - have). a_log: one
     //     "[town] <id> wants: ..." line (the plan, not the proximity probe).
-    //   NoteStock: the usage / accrual ledger's sampler (every TownTuning::usageSampleSec, Service.cpp before Errand::Tick).
-    //   ClearTransientState: the ledger is session state (Upkeep.cpp's logistics reset, the worker drained).
+    //   NoteStock: the usage / accrual ledger's sampler (Service.cpp before Errand::Tick, every service tick: a restock in progress is checked on
+    //     EVERY call, the stock is sampled every TownTuning::usageSampleSec).
+    //   NoteRestock: a restock began: Errand.cpp StartTrip (a trip) and Economy.cpp at a proximity trade's dispatch tell the ledger, so neither a trip
+    //     that leaves his tick at once nor a trade whose goods land before his next tick is ever booked as accrual.
+    //   Forget: dismissal / MFO off (Upkeep.cpp OnFollowerRemoved). ClearTransientState: the ledger is session state (Upkeep.cpp's logistics reset).
+    //   MinSellGold / MinPurse: the sell-reason and wish-purse thresholds Trip::Plan applies, given the INI value (iErrandMinSellGold / iErrandMinPurse):
+    //     the INI value with IAUS town off; under it the town.txt row, or the INI value when the user changed the key from its default
+    //     (Config::kErrandMinSellGoldDefault / kErrandMinPurseDefault) while the row is at its shipped value. Trip::Plan and Errand.cpp's "no
+    //     errand" line both read these (one rule).
     namespace Town {
-        inline constexpr int kIniMinSellGoldDefault = 100, kIniMinPurseDefault = 200;   // Config.cpp's defaults of iErrandMinSellGold / iErrandMinPurse
         bool IausGlobal();
+        int  MinSellGold(int a_ini);
+        int  MinPurse(int a_ini);
         bool IausOn(const FollowerState& a_state);
         std::vector<TradeBridge::NeedCat> Needs(RE::Actor* a_follower, const FollowerState& a_state, bool a_log);
         // His restock target for arrows (a_bolt false) or bolts: the obsolete-ammo SALE keeps this many (Economy.cpp), so town never buys what the
         // next sale sells back (the target can sit above AmmoKeepTarget by his usage). 0 = not his kind.
         int  AmmoTarget(RE::Actor* a_follower, const FollowerState& a_state, bool a_bolt);
         void NoteStock(RE::Actor* a_follower, const FollowerState& a_state, Clock::time_point a_now);
+        void NoteRestock(RE::FormID a_follower);
+        void Forget(RE::FormID a_follower);
         void ClearTransientState();
         // (the DEV seam Town::DevNeeds is declared in Logistics.h: the self-tests include only the public header)
     }

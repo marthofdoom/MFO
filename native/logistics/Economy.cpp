@@ -1252,6 +1252,7 @@ namespace MFO::Logistics {
                                              std::move(sell), needs, purse, buy, sig, daysNow, 0, &quote)) {
                     g_econTrade[fid] = a_now + std::chrono::seconds(8);
                     if (a_errand) a_errand->dispatched = true;
+                    else Town::NoteRestock(fid);   // town redo T1 (review F6): a proximity trade is a restock; marked at dispatch, before its goods can land
                     break;
                 }
             }   // for (candidate vendors)
