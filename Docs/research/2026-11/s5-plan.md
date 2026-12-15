@@ -262,12 +262,12 @@ Binary `_tuning/sim-strict/sim` (main's sim). The tune's world: `--world v4 --en
 |---|---|---|---|---|
 | strict (`--move-caps strict,kite`), archer, knight, thief, warrior | 12 | 1,506 | **125** | finished. 146,000 rollouts, 10.3 ms each. `MOVECOST`: 69.1 ms of pass in each of 6,896 fight copies, 476 s, **32 percent of the arm** |
 | strict, thief alone (the probe) | 2 | 55 | 27 | finished. Pass 30 of the 55 s |
-| off, the same 12 fights | 12 | over 840 | **over 70** | STILL RUNNING when this was written (the long fights last). So the road costs a blade's oracle fight LESS than 1.8 times |
-| point, the same 12 fights | 12 | over 1,040 | over 87 | still running |
-| strict, healer and evoker | 8 | over 1,150 | over 144 | still running |
-| off, healer and evoker | 8 | over 1,090 | over 136 | still running |
+| off, the same 12 fights | 12 | 1,118 | **93** | finished (S5-F read it). The road without the claim costs a blade's oracle fight 1.35 times |
+| point, the same 12 fights | 12 | 1,471 | 123 | finished |
+| strict, healer and evoker | 8 | 3,151 | 394 | finished |
+| off, healer and evoker | 8 | 3,193 | 399 | finished. On the casters the road costs nothing measurable |
 
-The unfinished arms keep running detached and write a `TIME <arm> USER ...` line into `<arm>.err` in the timing folder. S5-F reads them and completes this table. They ran side by side on 8 cores, so their user CPU is a little inflated by contention. The strict blade arm ran alone.
+The arms that were unfinished when this was written are completed above from their `TIME` lines (S5-F). They ran side by side on 8 cores, so their user CPU is a little inflated by contention. The strict blade arm ran alone.
 
 Per class on the strict road (`ORCSTOP`): knight 77 decisions and 675 rollouts a decision, 58 percent at the ceiling. Archer 186 and 395, 52 percent. Warrior 77 and 171. Thief 26 and 311. For scale, 15.7's road-off figures on other seeds: knight 72, archer 62, thief 3 CPU seconds a fight.
 
