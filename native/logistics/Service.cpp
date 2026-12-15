@@ -522,6 +522,7 @@ namespace MFO::Logistics {
         if (Lotd::DepositTick(a_follower, now, tripHealWants)) return;
         // TOWN ERRAND (logistics/Errand.cpp): while THIS follower is on a shopping errand it owns his logistics
         // tick, exactly as a deposit trip does. It yields to combat (Sweep / its own checks) and to heals.
+        Town::NoteStock(a_follower, a_state, now);   // town redo T1: the usage / accrual ledger's sampler (own cadence; skips while he is on an errand)
         if (Errand::Tick(a_follower, a_state, now, healWants)) return;
         // MUSEUM DEPOSIT = TOP PRIORITY when a crate is inside his leash (marth
         // 2026-09-28). Checked EVERY service tick HERE -- ahead of the excursion driver

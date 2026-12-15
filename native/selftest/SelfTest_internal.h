@@ -227,6 +227,7 @@ namespace MFO::SelfTest {
     void                         RegisterStorage();    // TestsStorage.cpp: the off-class storage tests (feat/offclass-storage; called from RegisterAll, after RegisterBuffPotion)
     void                         RegisterPerkEffects();// TestsPerkEffects.cpp: the perk-effect table test (1dfcuabd2pk; called from RegisterAll, after RegisterStorage)
     void                         RegisterSummon();     // TestsSummon.cpp: the summon.count_* tests (86e3e89w7 S1; called from RegisterAll, after RegisterPerkEffects)
+    void                         RegisterTown();       // TestsTown.cpp: the town.* decision tests (town redo T1, 1dfcuabd3m2; called from RegisterAll, after RegisterSummon)
     void                         RegisterSweep();      // TestsSweep.cpp: the 1208 sweep (fix.fortify_health_buff, csty.dual_wield_gate, iaus.follower_toggle); called from RegisterAll, last
     const std::vector<ManualItem>& SweepManualItems();   // TestsSweep.cpp: soulgem.charge, apmf.weapon_admission, runtime.1_7_104 (appended to ManualItems())
     void                         ClearT2State();       // TestsT2.cpp: their main-thread result cache (called by ClearTestState)
