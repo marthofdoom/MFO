@@ -24,6 +24,7 @@
 #include "LocationTypes.h"
 #include "classes/Classes.h"
 #include "logistics/Errand.h"   // F5: Active / End when exclusive mode begins
+#include "cast/Actuation.h"     // ForcedHoldFor / ReleaseForcedWeapon: his own standing weapon hold is stood down when exclusive mode begins (1214c)
 #include "logistics/Storage.h"   // storage.chest_roundtrip: arm / disarm the DEV round trip (86e3t212u)
 
 namespace MFO::SelfTest {
@@ -167,6 +168,21 @@ namespace MFO::SelfTest {
             Logistics::Errand::End(a_follower, "self-test exclusive mode");
             spdlog::info("[selftest] exclusive {:08X}: his town errand was active -- ended it (Errand::End) so nothing walks him away from the test", a_follower);
         }
+        if (!a_out.rowUids.empty()) {
+            // FIELD 1214c (bound_bow.fires FAIL): a weapon hold his OWN equip gambit took before the run (ch.15 claim h=211 on Cicero, made at
+            // 21:57:36 out of any test) kept owning his right hand through the run: exclusive mode stops his rows from firing, but a standing
+            // hold is released only when its condition is KNOWN false, and the run's rows stop the scan above it, so it stood for the whole
+            // run and the equip authority refused the test's Bound Bow. A follower under a test runs only the test's rows: his own standing
+            // hold is stood down here (worker, the scheduler's own stand-down road: the same weapons go back on NON-forced and sheathed).
+            const auto held = Actuation::ForcedHoldFor(a_follower);
+            if (held.first != 0 || held.second != 0) {
+                if (auto* a = RE::TESForm::LookupByID<RE::Actor>(a_follower)) {
+                    Actuation::ReleaseForcedWeapon(a, /*a_standDown*/ true);
+                    spdlog::info("[selftest] exclusive {:08X}: his own standing weapon hold (right {:08X}, left {:08X}) was stood down for the run "
+                                 "(only the test's rows act)", a_follower, held.first, held.second);
+                }
+            }
+        }
         if (!a_out.rowUids.empty())
             spdlog::info("[selftest] exclusive {:08X}: ON for the run ({} temp row(s)): IAUS, his own gambit rows, logistics and engage-on-sight "
                          "are off for him until teardown; only the test's rows act", a_follower, a_out.rowUids.size());
@@ -190,8 +206,8 @@ namespace MFO::SelfTest {
         }
         if (a_req.summon.on && a_req.summon.manaKeepFull) {
             a_out.manaKeepFull = true;
-            spdlog::info("[selftest] setup {:08X}: Magicka kept full for the run (its damage restored every step; nothing added to "
-                         "his maximum, nothing to take back)", a_follower);
+            spdlog::info("[selftest] setup {:08X}: Magicka kept full for the run (its damage restored every step; any lend to his "
+                         "maximum is the fixture ledger's and is taken back there)", a_follower);
         }
     }
 

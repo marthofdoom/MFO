@@ -367,6 +367,16 @@ namespace MFO::SelfTest {
                                                   FormName(sh.source), sh.target, FormName(sh.target), sh.projectile,
                                                   s.note));
                 }
+                // FIELD 1214c run 1: the bow was in hand at t=8.1 s and DESTROYED 1.6 s later (MFO.log inv-probe "lost WEAP 'Bound Bow' ->
+                // world/destroyed": the engine's combat AI re-equipped his sword, APMF.log equip-obs path=CombatNode), yet "in hand" stayed
+                // latched and the run waited 30 s for a hit that could not come. A bow gone for 3 s is its own verdict: RETRY with the fact.
+                if (bow) s.n[3] = 0.0;
+                else if (s.n[3] == 0.0) s.n[3] = c.elapsed;
+                if (!bow && c.elapsed - s.n[3] >= 3.0f)
+                    return Step::RetryCant(std::format("the bound bow LEFT his hand at t={:.1f}s ({:.1f}s after it arrived) with no hit by it: an equip "
+                                                       "replaced it and a bound weapon is destroyed on unequip (APMF.log '[apmf][equip-obs] actor=<him>' "
+                                                       "lines name the equip that replaced it); ",
+                                                       s.n[3], s.n[3] - s.n[0]) + s.note);
                 if (c.elapsed - s.n[0] > 30.0f)
                     return Step::RetryCant("a bound bow was in hand 30 s with no hit by it (missed, out of range, no line "
                                        "of sight, or a melee fight; a hit is the only shot signal this test trusts); " +

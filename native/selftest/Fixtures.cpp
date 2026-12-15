@@ -23,6 +23,7 @@
 #include "MainThread.h"
 #include "Runtime.h"
 #include "cast/Actuation.h"   // SummonLimitNow (86e3e89w7 S1: the summon run's limit lift)
+#include "cast/CostParity.h"   // DevPeekCost: magickaLendCover sizes the lend by what he is really charged (field 1214c)
 
 #include <algorithm>
 #include <chrono>
@@ -322,7 +323,11 @@ namespace MFO::SelfTest {
                 float want = 0.0f;
                 for (const auto sid : req.magickaLendCover)
                     if (auto* sp = RE::TESForm::LookupByID<RE::SpellItem>(sid)) {
-                        const float cost = sp->CalculateMagickaCost(actor);
+                        // FIELD 1214c: the PRODUCT charges the cost-parity price P (CostParity.h), up to ~3x the engine's NPC cost on a list
+                        // whose NPC curve is cheaper (Tuxborn: Conjure Familiar E 38.85 P 91.54; Bound Bow E 84.23 P 198.47). A lend sized from E
+                        // alone left his maximum under P (summon: "magicka ran short" every lap) or one cast short (carrier.pairs' carried half:
+                        // "cannot afford, cost 65.4, has 65.3"). The larger of the two, so with parity off it reads exactly as before.
+                        const float cost = std::max(sp->CalculateMagickaCost(actor), CostParity::DevPeekCost(actor, sp));
                         const bool conc = sp->GetCastingType() == RE::MagicSystem::CastingType::kConcentration;
                         // a concentration spell's cost is PER SECOND: size the lend in seconds of channel, not casts
                         want = std::max(want, conc ? cost * kConcLendSeconds : std::max(cost * 3.0f, cost + std::max(30.0f, cost * 0.10f)));

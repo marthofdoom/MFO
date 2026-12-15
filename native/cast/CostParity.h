@@ -55,5 +55,9 @@ namespace MFO::CostParity {
         float         parity = 0.0f, engine = 0.0f, spent = 0.0f, sec = 0.0f;
     };
     std::vector<DevEvent> DevEvents();
+    // DEV BUILDS ONLY (selftest/Fixtures.cpp magickaLendCover, field 1214c): what Cost() WOULD charge a_caster for one cast (one second of a
+    // concentration spell) of a_spell, with NO side effect: no direct-bill stamp, no DevEvent, no log line. MAIN THREAD ONLY (Compute runs
+    // the perk entry point, which is main-thread only).
+    float DevPeekCost(RE::Actor* a_caster, RE::SpellItem* a_spell);
 #endif
 }

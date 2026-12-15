@@ -77,6 +77,8 @@ namespace MFO::SelfTest {
             int            respawnsLeft = 0;
             bool           everInCombat = false;
             float          graceUntil = 0.0f;   // run seconds: until then a spawn run counts as "in combat" (the hostile is walking up)
+            float          outSince = -1.0f;    // run seconds he was first seen OUT of combat after the fight began, the foe alive (-1 = in combat)
+            int            reengages = 0;       // fight restarts the runner issued this run (kReengageMax)
         };
 
         // WORKER-ONLY (see the header comment).
@@ -124,6 +126,20 @@ namespace MFO::SelfTest {
         // combat controller start 5.5 s and 10 s after the spawn (costparity.concentration RETRYd at t=10.4 s under the old 10 s grace); 20 s is
         // twice the slowest observed start.
         constexpr float kSpawnGraceSec  = 20.0f;
+        // THE FIGHT FIXTURE KEPT ALIVE (field 1214c: carrier.pairs RETRYd "the fight ended first" twice on Adelinda, t=20.5 s and t=42.9 s, each
+        // 0.1-0.2 s after Harbinger's held-engagement anomaly "NO PATH PROGRESS for 20 s ... no attack or cast on it" DROPPED the engagement
+        // with StopCombat (APMF.log 28408, 33844) while the lent-health foe stood alive). The fight is the FIXTURE, not what the test judges, so
+        // the runner starts it again the way it started it (StartFoeCombat, both ways), logged each time, bounded, with a short fresh grace:
+        //   kReengageAfterSec  he must be out of combat this long, the foe alive, before a restart (a one-tick IsInCombat flap is not an end);
+        //   kReengageGraceSec  run seconds the restarted fight counts as "in combat" while it re-forms;
+        //   kReengageMax       restarts per run; after that the test's own "the fight ended" verdict stands.
+        constexpr float kReengageAfterSec = 1.0f;
+        constexpr float kReengageGraceSec = 5.0f;
+        constexpr int   kReengageMax      = 3;
+        // A run that must stay OUT of combat (a logistics row: the summon.count_* tests) never runs beside a spawn (fight) run: another follower's
+        // spawned foe puts the whole party in combat and the logistics row stops (field 1214c: all nine load-1 summon RETRYs were "combat
+        // started" at t <= 1.3 s, inside Cicero's 420 s class.ally_buff_strength fight). TO ADD another peaceful kind: extend this predicate.
+        bool NeedsPeace(const FixtureRequest& a_req) { return a_req.summon.on; }
         constexpr const char* kIniPath  = "Data/SKSE/Plugins/MFO_SelfTest.ini";
 
         const char* WordOf(Verdict v) {
@@ -534,6 +550,23 @@ namespace MFO::SelfTest {
                          kRetestMarker1214c, cleared, std::size(kRetestIds1214c));
         }
 
+        // CODE RETEST (field 1214c fix round): the stored FAILs whose cause was the fixture, the runner or a fixed product gap: the summon runs (the
+        // magicka lend now covers the cost-parity price; no summon run beside a fight run), carrier.pairs (the parity-sized lend; the fight
+        // restarted after Harbinger's no-progress drop), bound_bow.fires (the bound bow declared with one weapon hand owned; his own standing
+        // weapon hold stood down when exclusive mode begins; a bow that left his hand is a RETRY). Same shape as the markers above.
+        constexpr const char*      kRetestMarker1214c2 = "_retest.1214c2";
+        constexpr std::string_view kRetestIds1214c2[]  = {
+            "summon.count_one_holds", "summon.count_two_oneshot", "summon.count_capped", "carrier.pairs", "bound_bow.fires", "costparity.fireforget" };
+        void ApplyCodeRetest1214c2() {
+            std::lock_guard lk(g_mx);
+            if (g_results.contains(kRetestMarker1214c2)) return;
+            std::size_t cleared = 0;
+            for (const auto id : kRetestIds1214c2) cleared += g_results.erase(std::string(id));
+            g_results[kRetestMarker1214c2] = { true, 0, "the field-1214c fixture / runner / product-gap FAILs were cleared once (parity lend, peaceful runs, fight restart, bound bow)", true };
+            spdlog::info("[selftest] code retest {}: cleared {} stale result(s) of {} listed test(s); they run again on this load",
+                         kRetestMarker1214c2, cleared, std::size(kRetestIds1214c2));
+        }
+
         // RETIRE a test for this load (the attempt budget, Step::Blocked, or a test the runner can see cannot work here). One WARN line,
         // distinct word, the last reason in it; nothing persisted (the next load tries it again). WORKER-ONLY.
         void Retire(const TestDef* a_def, RE::FormID a_id, const char* a_word, const std::string& a_why) {
@@ -691,8 +724,13 @@ namespace MFO::SelfTest {
                     req.spawn.holdAliveHealth = HoldAliveHealthFor(!req.rows.empty(), d.timeoutSec);   // finite lend, only in exclusive mode
                     if (req.spawn.on) {   // ONE spawn-using run at a time, globally: a second waits (this test is tried again next pass)
                         bool other = false;
-                        for (const auto& [fid, rr] : g_runs) other = other || rr.spawnRun;
-                        if (other) continue;
+                        for (const auto& [fid, rr] : g_runs) other = other || rr.spawnRun || NeedsPeace(rr.req);   // nor beside a peaceful run (1214c)
+                        if (other) { g_lastPre[d.id] = "waiting: another fight test, or an out-of-combat (summon) test, is running"; continue; }
+                    }
+                    if (NeedsPeace(req)) {   // field 1214c: an out-of-combat run waits while any fight (spawn) run is active
+                        bool fight = false;
+                        for (const auto& [fid, rr] : g_runs) fight = fight || rr.spawnRun;
+                        if (fight) { g_lastPre[d.id] = "waiting: a fight test is running (its foe puts the party in combat)"; continue; }
                     }
                     r.s = std::move(s);
                     r.spawnRun     = req.spawn.on;
@@ -816,6 +854,31 @@ namespace MFO::SelfTest {
                     return;
                 }
                 if (inCombat) r.everInCombat = true;
+                // THE FIGHT FIXTURE KEPT ALIVE (kReengage*, above; field 1214c). After the fight began and outside any grace: out of combat
+                // with the foe alive is held as "still in the fight" for kReengageAfterSec (so no step reads a flap as an end), then the fight is
+                // started again (main thread, both ways) with a short grace. After kReengageMax restarts the end stands and the test judges it.
+                if (r.everInCombat && hostile && r.setupApplied && r.elapsed >= r.graceUntil) {
+                    if (inCombat) {
+                        r.outSince = -1.0f;
+                    } else if (r.reengages < kReengageMax) {
+                        if (r.outSince < 0.0f) r.outSince = r.elapsed;
+                        if (r.elapsed - r.outSince >= kReengageAfterSec) {
+                            ++r.reengages;
+                            r.outSince   = -1.0f;
+                            r.graceUntil = r.elapsed + kReengageGraceSec;
+                            spdlog::info("[selftest] {} on {:08X}: he left the fight with the foe {:08X} alive at t={:.1f}s (Harbinger's held-engagement "
+                                         "drop, or the engine) -- the runner starts it again, both ways (restart {} of {})",
+                                         r.def->id, a_id, hostile->GetFormID(), r.elapsed, r.reengages, kReengageMax);
+                            MainThread::Post([fol = a_id, foe = hostile->GetFormID()]() {
+                                auto* f = RE::TESForm::LookupByID<RE::Actor>(fol);
+                                auto* h = RE::TESForm::LookupByID<RE::Actor>(foe);
+                                if (!f || !h || f->IsDead() || h->IsDead() || h->IsDisabled()) return;
+                                StartFoeCombat(h, f);   // the runner's own fight start (Fixtures.cpp), the seat-verified StartCombat both ways
+                            });
+                        }
+                        inCombat = true;   // held as in the fight until the restart (or the cap)
+                    }
+                }
                 // THE FIGHT NEVER STARTED (1214b: 40 RETRYs read "the fight ended" at t=20 s with the foe at full lent health; the follower was
                 // never in combat). The runner starts the fight both ways (Fixtures.cpp SpawnHostile), so a follower still out of combat when
                 // the walk-up grace ends is a FIXTURE failure, judged here for every spawn run before step() can misread it as "the fight ended".
@@ -941,6 +1004,7 @@ namespace MFO::SelfTest {
             ApplyCodeRetest1208();
             ApplyCodeRetest1214b();
             ApplyCodeRetest1214c();
+            ApplyCodeRetest1214c2();
             ApplyCodeRetest1207c();   // to add another one-shot retest: a marker + id list like these two, called here
             LogPending("after load", true);
         }

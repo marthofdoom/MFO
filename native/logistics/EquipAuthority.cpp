@@ -1260,7 +1260,8 @@ namespace MFO::Logistics {
             //     is one APMF's pass only logs as "unowned entry skipped", and the
             //     seat lets a BoundItem equip into an unowned hand through
             //     (`owned=0`) with no declaration at all -- so a one-hander needs
-            //     its hand owned, a bound bow/two-hander needs BOTH. Logged once
+            //     its hand owned, a bound bow/two-hander EITHER (1214c: Harbinger
+            //     refuses it when any hand it competes for is owned). Logged once
             //     per bound form, when it is new since the last declaration.
             //     Dropped from the set by the next rebuild after the effect ends
             //     (the combat road triggers on that change too).
@@ -1291,8 +1292,12 @@ namespace MFO::Logistics {
                     decl.DropHand(hand);
                 } else {
                     // A bound bow/two-hander takes both hands: nothing else is held.
-                    if ((owned & (APMF_API::kEquipCat_Right | APMF_API::kEquipCat_Left)) !=
-                        (APMF_API::kEquipCat_Right | APMF_API::kEquipCat_Left)) continue;
+                    // FIELD 1214c (bound_bow.fires): it competes for Right+Left, and Harbinger refuses an off-set item when ANY category
+                    // it competes for is owned (EquipSink DeclaredSetVerdict: ownedCat = competes & owned). Declared only with BOTH
+                    // owned, a bow cast with ONE hand owned (an equip hold on the right: owned=Armor+Right) was refused at its BoundItem
+                    // equip (equip-obs path=BoundItem owned=1 verdict=deny) and the held hand's weapon was declared over it. So: any
+                    // weapon hand owned -> declare it; neither owned -> the seat lets it through undeclared, as before.
+                    if (!(owned & (APMF_API::kEquipCat_Right | APMF_API::kEquipCat_Left))) continue;
                     decl.DropHand(APMF_API::kEquipSlot_Right);
                     decl.DropHand(APMF_API::kEquipSlot_Left);
                 }

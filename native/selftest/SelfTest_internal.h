@@ -81,8 +81,8 @@ namespace MFO::SelfTest {
     //   * liftTo2: when SummonLimitNow(follower, spell) < 2, GMST iMaxSummonedCreatures is raised IN MEMORY by the missing amount
     //     (main thread, the fixture closure), put back by the cleanup closure and by ClearAll (a load / revert). GMSTs are not in
     //     the save. A restore that did not take logs at ERROR.
-    //   * manaKeepFull: the follower's Magicka DAMAGE is restored every step (main thread, posted). Nothing is added to his
-    //     maximum, so nothing has to be taken back (the precondition asks that his own maximum pays one cast above the reserve).
+    //   * manaKeepFull: the follower's Magicka DAMAGE is restored every step (main thread, posted). It adds nothing to his maximum
+    //     itself; the summon tests also ask magickaLendCover (field 1214c), a ledger lend sized on the cost-parity price, taken back.
     //   * substrateOff: bSubstrateCasts switched OFF in memory for the run (never the INI) and put back, so the logistics summon
     //     takes the direct one-shot road under test (with it ON the follower's own AI casts through Harbinger, whose engine bound
     //     refuses a second same-spell summon until slice S2). Process wide, like the probe flags.
