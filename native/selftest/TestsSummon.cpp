@@ -92,10 +92,20 @@ namespace MFO::SelfTest {
                                sl.limitBefore, sl.limitAfter, sl.lifted ? std::format(" (GMST lifted {} -> {})", sl.gmstBefore, sl.gmstSet) : "",
                                Ids(a_l), a_l.effects, c.s->n[kMaxLive]);
         }
+        // The row never cast in the window (SELFTEST.md 8.1 item 5). The setup is in place for the whole run (the temp row, the spell taught,
+        // Magicka kept full, the limit read, bSubstrateCasts off) and the step RETRYs the moment combat starts, so out of combat at the
+        // timeout a zero cast count is the product not acting (the exclusive logistics seam, logistics/Service.cpp ServiceRunRowsOnly, or
+        // the summon road itself): FAIL. In combat at the timeout: RETRY (the logistics row stops in combat).
+        Step NeverCast(Ctx& c, const Live& a_l) {
+            const auto why = std::format("the row never cast in {:.0f} s (see the [summon] and [logistics] self-test run row lines): {}", c.timeout,
+                                         Facts(c, a_l));
+            return c.inCombat ? Step::Retry("combat at the timeout; " + why) : Step::Fail(why);
+        }
 
         // ── shared precondition + fixtures ─────────────────────────────────────────────────────────────────────────────
         const char* SummonPre(Ctx& c) {
             if (c.inCombat) return "out of combat (the summon row is a logistics row)";
+            if (!Config::g_logistics.load()) return "bLogistics = 1 (the summon row is a logistics row; the switch stops every logistics row)";
             if (!Runtime::CastPathsVerified()) return "a runtime whose cast paths are verified (1.6.1170 / 1.5.97 / 1.7.104)";
             const RE::FormID spID = VanillaForm(kConjureFamiliar);
             auto*            sp   = spID ? RE::TESForm::LookupByID<RE::SpellItem>(spID) : nullptr;
@@ -174,7 +184,7 @@ namespace MFO::SelfTest {
         Step OneTimeout(Ctx& c) {
             const auto l = LiveFamiliars(c.follower, c.s->set[0][0]);
             const auto v = Actuation::DevReadSummon(c.id, c.s->set[0][0]);
-            if (v.casts == 0) return Step::Retry(std::format("the row never cast in 60 s (see the [summon] lines): {}", Facts(c, l)));
+            if (v.casts == 0) return NeverCast(c, l);
             return Step::Fail(std::format("no familiar held 15 s: {}", Facts(c, l)));
         }
 
@@ -225,7 +235,7 @@ namespace MFO::SelfTest {
             const auto l = LiveFamiliars(c.follower, sp);
             const auto v = Actuation::DevReadSummon(c.id, sp);
             const auto a = static_cast<RE::FormID>(c.s->n[kIdA]);
-            if (v.casts == 0) return Step::Retry(std::format("the row never cast in 60 s (see the [summon] lines): {}", Facts(c, l)));
+            if (v.casts == 0) return NeverCast(c, l);
             // The F2 answer, whatever the verdict: what happened after the second cast.
             const std::string f2 = v.casts < 2 ? std::string("F2 NOT REACHED: no second cast (the gate held it; the last verdict and facts say why)")
                                  : c.s->n[kMaxLive] >= 2.0 ? std::string("F2: two were alive together, but not for 3 s with the first among them")
@@ -262,7 +272,7 @@ namespace MFO::SelfTest {
             const RE::FormID sp = c.s->set[0][0];
             const auto l = LiveFamiliars(c.follower, sp);
             const auto v = Actuation::DevReadSummon(c.id, sp);
-            if (v.casts == 0) return Step::Retry(std::format("the row never cast in 45 s (see the [summon] lines): {}", Facts(c, l)));
+            if (v.casts == 0) return NeverCast(c, l);
             return Step::Fail(std::format("no Limit verdict with one familiar held 10 s: {}", Facts(c, l)));
         }
 

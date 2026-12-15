@@ -17,6 +17,7 @@
 #include "logistics/Storage.h"
 #include "Serialization.h"
 #include "Forms.h"
+#include "Config.h"
 
 #include <format>
 
@@ -196,6 +197,7 @@ namespace MFO::SelfTest {
             const RE::FormID dagger = VanillaForm(kIronDaggerLocal);
             if (!dagger) return "Skyrim.esm IronDagger 0001397E resolvable";
             if (c.inCombat) return "out of combat (Storage::Tick runs in the idle branch)";
+            if (!Config::g_logistics.load()) return "bLogistics = 1 (Storage::Tick runs in the logistics service's idle tail)";
             c.s->set[1] = { dagger };
             return nullptr;
         }
@@ -212,6 +214,17 @@ namespace MFO::SelfTest {
             if (!rt.done) return Step::Continue();
             return rt.ok ? Step::Pass(rt.evidence) : Step::Fail(rt.evidence);
         }
+        // TIMEOUT (review F1 of a34533c4, SELFTEST.md 8.1 item 5): the round trip ARMED (the setup in place: his dagger, the probe bit) and
+        // out of combat, yet Storage::Tick never finished it in the whole window = the product did not act: FAIL (each hop has its own
+        // 20 s / 30 s deadline inside Tick, so a Tick that runs always reaches done). In combat (Tick holds) or never armed: RETRY.
+        Step ChestRoundTripTimeout(Ctx& c) {
+            const auto rt = St::DevReadRoundTrip(c.id);
+            const auto n  = CountItem(c.follower, c.s->set[1][0]);
+            if (c.inCombat) return Step::Retry(std::format("combat at the timeout (Storage::Tick holds in combat); round trip armed {}, his Iron Dagger count {}", rt.armed, n));
+            if (!rt.armed) return Step::Retry("the round trip was never armed in the window");
+            return Step::Fail(std::format("the round trip was armed and he was out of combat, but Storage::Tick never completed it (no '[storage] DEV round "
+                                          "trip' line: Tick was never reached in the logistics idle tail, or stopped between hops); his Iron Dagger count {}", n));
+        }
     }
 
     void RegisterStorage() {
@@ -225,7 +238,7 @@ namespace MFO::SelfTest {
         Register({ "storage.chest_roundtrip", "86e3t212u review F1",
                    "(self-setup) one Iron Dagger is added to his pack; Storage::Tick moves it into the MFO chest and back by Papyrus RemoveItem, "
                    "each hop confirmed from his count (out of combat, idle)",
-                   120.0f, ChestRoundTripPre, ChestRoundTripFix, ChestRoundTripStep, nullptr });
+                   120.0f, ChestRoundTripPre, ChestRoundTripFix, ChestRoundTripStep, ChestRoundTripTimeout });
     }
 
 }

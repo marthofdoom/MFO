@@ -196,9 +196,12 @@ and starved the rest. What the RUNNER now guarantees for every test, with no opt
   straight-ahead point, walk 0.6-1.5 x 700 u), and the fight is started BOTH ways (the foe on him, him on the foe; exclusive mode gates his own
   engage-on-sight). A follower still never in combat when the walk-up grace ends is a **FIXTURE** RETRY judged by the runner, before `step()`
   could misread it as "the fight ended".
-* **Reachable rows.** A temp LOGISTICS row is BLOCKED at START: any temp row puts him in exclusive mode, which returns from
-  `Logistics::ServiceFollower` before its rule table runs, so such a row can never fire (the summon.count_* tests until that gate lets the
-  run's own logistics rows through; STOP-reported 2026-12-14).
+* **Reachable rows.** Any temp row puts him in exclusive mode, and exclusive mode returns from `Logistics::ServiceFollower` before
+  the service's own work (loot, errands, storage, potions, equip, economy). The run's OWN logistics rows whose action is a SUMMON CAST still
+  run (1214c, `logistics/Service.cpp ServiceRunRowsOnly`, called only from that gate: the same `bLogistics` switch, cadence, can-act gate
+  and `Actuation::CastSummonOnce` call as the rule loop; nothing else). A temp LOGISTICS row with any other action is BLOCKED at START
+  (`Runner.cpp`, REACHABILITY GUARD), since it could never fire. The guard and `ServiceRunRowsOnly` describe the same set: to run another
+  logistics action under a test, extend both together.
 
 What the AUTHOR must still do:
 
@@ -212,7 +215,10 @@ What the AUTHOR must still do:
 4. **Guard every derived number.** A sample that was never taken (a zero timestamp) must not reach arithmetic (costparity.concentration read a
    -52540 s channel in 1214b).
 5. **Give the timeout a meaning.** An `onTimeout` that says what was and was not observed; FAIL there only when the situation the test needs
-   was established and the product did not act.
+   was established and the product did not act. With no `onTimeout` the timeout is a RETRY, so a step that waits forever AFTER its setup is
+   armed needs one, or a product that never acts retires silently instead of failing (review F1 of a34533c4: `storage.chest_roundtrip`
+   FAILs when the round trip was armed out of combat and never completed, `class.c6_carriers` when a scenario was applied and no carrier
+   read-back published after it, the `summon.count_*` tests when the row never cast out of combat; each RETRYs otherwise).
 6. **Persisted FAILs from a test defect are cleared with a code-retest marker** (`Runner.cpp ApplyCodeRetest*`), or the fixed test never runs.
 
 ## 9. Known limits

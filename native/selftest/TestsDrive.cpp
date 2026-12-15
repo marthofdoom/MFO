@@ -491,6 +491,18 @@ namespace MFO::SelfTest {
             s.b[0] = false;
             return Step::Continue();
         }
+        // TIMEOUT (review F1 of a34533c4, SELFTEST.md 8.1 item 5): a scenario APPLIED (b[0]: the class writers took it, the carriers refreshed)
+        // and still no carrier read-back fresh since the apply in the rest of the window = the product's carrier state never published
+        // (Classes::DevReadCarriers on the main thread, re-requested every step): FAIL. A mismatch FAILs inside the step after 8 s, so only
+        // the never-fresh read reaches here. No scenario applied at the timeout: RETRY.
+        Step CarrierTimeout(Ctx& c) {
+            const auto& s = *c.s;
+            const int   i = static_cast<int>(s.n[0]);
+            if (!s.b[0] || i < 0 || i >= 5) return Step::Retry(std::format("no scenario applied at the timeout (scenario {}); {}", i, s.note));
+            return Step::Fail(std::format("scenario {} '{}' applied at t={:.1f}s, but no carrier read-back was fresh since the apply in {:.1f}s "
+                                          "(Classes::DevReadCarriers, requested every step, never published after it); {}",
+                                          i, kScn[i].name, s.n[1], c.elapsed - s.n[1], s.note));
+        }
 
         // ── class.scout_speed ──────────────────────────────────────────────────────────────────────────
         // Scout +20% speed must apply at once (reviewer SEV-3-field: not only after he loots something). SpeedMult read before and after
@@ -720,7 +732,7 @@ namespace MFO::SelfTest {
                    "(self-setup) Oakflesh + Lesser Ward take the animated claim road and land",
                    120.0f, BuffPre, BuffFix, BuffStep, BuffTimeout });
         Register({ "class.c6_carriers", "84678a5 (C6)", "(self-setup) the class add-on live; the runner equips five class states and restores yours", 120.0f,
-                   CarrierPre, ClassSnapFix, CarrierStep, nullptr });
+                   CarrierPre, ClassSnapFix, CarrierStep, CarrierTimeout });
         Register({ "class.scout_speed", "C6 reviewer SEV-3-field", "(self-setup) the class add-on live; a mastered Scout is equipped for the run", 60.0f,
                    CarrierPre, ClassSnapFix, ScoutStep, nullptr });
         Register({ "aim.h5_miss_budget", "H5 (62dc4e7 + 7e8dc21)",

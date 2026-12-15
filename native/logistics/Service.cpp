@@ -203,9 +203,10 @@ namespace MFO::Logistics {
     // same call the rule loop below makes (Actuation::CastSummonOnce, its "SUMMON = ONE-SHOT CONJURE" branch). Any other action a
     // run row names is NOT run here (NoteGated); the runner refuses to start a test whose logistics temp row is not a summon cast
     // (selftest/Runner.cpp, REACHABILITY GUARD), so this path and that guard describe the same set. Same cadence (g_nextTick,
-    // kLogisticsInterval) and the same can-act gate as the real loop. WORKER, like ServiceFollower; no engine write (CastSummonOnce
+    // kLogisticsInterval), the same bLogistics switch and the same can-act gate as the real loop. WORKER, like ServiceFollower; no engine write (CastSummonOnce
     // posts its cast to the main thread).
     static void ServiceRunRowsOnly(RE::Actor* a_follower, const FollowerState& a_state, Clock::time_point a_now) {
+        if (!Config::g_logistics.load()) return;   // the real loop's subsystem switch (bLogistics 0 = no logistics row runs)
         const auto id  = a_follower->GetFormID();
         auto&      due = g_nextTick[id];
         if (due.time_since_epoch().count() != 0 && a_now < due) return;
