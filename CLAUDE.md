@@ -302,6 +302,15 @@ of a given change.
     new kind, ruling or sell road is a table row or one function. MAP.md names the extension point for each mechanism
     ("to add X, edit Y"). Briefs ask for it and reviews check it.
 
+13. **WOULD A REAL PERSON DO THIS? (marth 2026-12-15: "Every step anything does for mfo should be asking is this how a real
+    human would behave given the options the game allows. Now obviously the classes tint that. But many of these decisions
+    you or the agents make need to consider that. The goal of iaus is to create NPC actions that are so well
+    informed(especially at high rapport), that it is mind blowing compared to modern analogues of NPC ai.")**
+    Every design choice, plan, ruling question, test expectation and review asks: given the options the game allows, is
+    this what a capable, well-informed person in his place would do? Classes tint the answer, they do not replace it.
+    A follower with no class still fights, positions, loots, shops and rests like a thinking person. Prefer the
+    natural behaviour over a convenient rule, and say in the brief or review where a choice departs from it and why.
+
 ## The five things that corrupt saves or crash — verify before touching
 
 1. **Co-save layout** (`Serialization.cpp`, `logistics/Storage.cpp`, `ProgAllocator::CoSaveSave/Load`,
