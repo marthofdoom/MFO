@@ -3,7 +3,7 @@
 Standard library only. Plan: Docs/research/2026-12/class-agnostic-rounds-plan.md 2.1 and 4.1 (slice CA-1).
 
 WHAT IT IS, AND WHAT IT IS NOT (marth 2026-12-15: "every round is always against oracles unless that thing has no oracle ... comparing old
-runs with different parameters may not be valid"). The live table is the RECORD of what ships and the BASE a round starts from and applies
+runs with different parameters nay not be valid"). The live table is the RECORD of what ships and the BASE a round starts from and applies
 its delta onto. It is NEVER a gate and never a number a round is compared with: a round plays its own base arm (the live values, through the
 driver's wrapper, tune_driver.py --live) in the same round, with the same binary, flags and seeds as its candidates, and gates on the oracle
 where the area has one, pass / fail where it has none, and on its own base otherwise. A delta is applied only onto the base it was measured

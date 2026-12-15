@@ -299,3 +299,26 @@ trap 1. CA-4 adds: a run of K=1 equals the episode, `ownedShare` 0 equals today'
 - S1b's speedup on a J run, and the per-cell split of the last round's classes and follow stages (the T1 estimate).
 - P1 by a run. It is closed in the code read.
 - The follow-up path at size (the preflight of section 4).
+
+## 8. marth's rulings of 2026-12-15 and CA-1 as built (added by the CA-1 author)
+
+These override the plan above where they differ.
+
+- **Goal:** IAUS for players WITHOUT the classes add-on first (the tree-OFF cells and the shared values), the classes later. The `t1-base`
+  manifest is replaced by `base-off` (`--classes melee-off,ranged-off,mage-off`, still blocked on CA-3: ranged-off plays the ranged card).
+- **Q1, the gate (verbatim):** "every round is always against oracles unless that thing has no oracle. In the cases with no oracles most
+  things will be pass fail. looting for example, or a town run. If there are non pass fail, non oracle rounds being run. Measured against in
+  those cases is against their own tweaking, as those passes are to get improved weights. comparing old runs with different parameters nay
+  not be valid." marth did NOT pick option A. So the live table is the RECORD of what ships and the base a delta is applied onto, never the
+  gate. As built: the live values are only the base arm of each comparison, played in the same round (2.1 unchanged); the combat rounds
+  gain an ORACLE GATE in the joint (`--oracle-gate`, `oracle_gate_check`: the oracle gap may not rise on any cell); loot stays pass / fail
+  rows + its own base; `carry_over` never carries a summary of another live table; `revalidate` stays but is a record (the seed's tweaks
+  against the compiled values, both measured now, oracle gate on), never a baseline later rounds compare with. Which folder seeds the table
+  is the coordinator's call (`table.py seed --from <dir>`); the record of what ships is `out/SKSE/Plugins/MFO_Tuning`.
+- **Q3, gold:** today's rate plus a fence: a winner must not lose with gold left out. Built for the loot round now (held-out value without
+  gold, same report text); the logistics round (CA-5) uses the same rule.
+- **Q2, town:** the town redo (`Docs/research/2026-12/town-redo-plan.md` on `feat/town-t1`) supersedes 4.3's town parts. CA-4's `TownRules`
+  is not built, CA-5's town becomes a real round later. CA-1 builds no town piece.
+- **Tactics:** road-off now; the positioning (spots) stage is a later delta.
+
+Record of the build: `Docs/research/2026-11/iaus-sim-v4.md` section 27.

@@ -4,7 +4,8 @@ Host-only. Nothing here is in the DLL. Four small programs around `tools/iaus_si
 
 | File | What it does |
 |---|---|
-| `run_round.py` | starts or resumes one tune round, inside one systemd user scope, and writes the tuning files when it ends |
+| `run_round.py` | starts or resumes one tune round, inside one systemd user scope, and writes the tuning files when it ends. `--round <name>` runs a manifest of `../rounds/` on the live table |
+| `table.py` | THE LIVE TABLE (CA-1): the record of what ships and the base every round's delta is applied onto. Seed, show, apply, drop, remove, write the game files |
 | `priority.py` | the priority level table, and get / set of a round's level, cores and pause while it runs |
 | `gen_class_files.py` | a finished round's `summary.json` to per-class `MFO_Tuning/<class>.txt` files |
 | `watch.py` | prints what a round is doing. Read-only |
@@ -114,8 +115,47 @@ It refuses, writes nothing and exits 2 when:
 A searched class with no accepted value gets a file with a header and no value. A cell the round never searched gets no file, because
 an empty one would drop the values an earlier round shipped for it.
 
-Shared tables (`shared.txt`, `potions.txt`, `looting.txt`) are not written. The driver reports a shared value as a decision for the
+Shared tables (`shared.txt`, `potions.txt`, `looting.txt`) are not written by this tool: a `--round` run writes every file from the live table (next section). The driver reports a shared value as a decision for the
 coordinator (`summary.md`), and `MANIFEST.json` names every accepted shared value that no file carries (`shared_values_not_written`).
+
+## The live table and the rounds (CA-1, `Docs/research/2026-12/class-agnostic-rounds-plan.md`)
+
+marth 2026-12-15: "every round is always against oracles unless that thing has no oracle. In the cases with no oracles most things will be
+pass fail. looting for example, or a town run. If there are non pass fail, non oracle rounds being run. Measured against in those cases is
+against their own tweaking, as those passes are to get improved weights. comparing old runs with different parameters nay not be valid."
+
+So the live table is the RECORD of what ships and the BASE a round starts from and applies its delta onto. It is never a gate and never a
+number a round compares with.
+
+```
+tools/iaus_sim/live/table.py --table <root>/live/table.json seed --from <MFO_Tuning dir>     # once: the record of what ships today
+tools/iaus_sim/live/run_round.py --round revalidate --out <root>/rounds/r0                  # then worth, loot, ...
+tools/iaus_sim/live/table.py --table <root>/live/table.json show | drop --round <id> | remove --file <cells> --base <sha> --why <text>
+```
+
+- The round's driver gets `--live <table>`. It copies the table to `<out>/live-base.json` once and reads only that copy (a round is one
+  question). The table's COMBAT values go into the simulator wrapper, so every base arm of the round is the live table played in THIS round
+  with this round's binary, U and seeds. A candidate given later on the command line overrides it (the simulator keeps the last value of a
+  repeated `--curve` or `--set`: checked on the real binary). The LOOT-SIDE values (`loot.*` and the eight loot-side `worth.*` rows, ONE
+  classifier `table.is_loot_side`) go on the loot command sites only, so shipping a loot value moves no combat key.
+- How each kind of round is gated:
+  - an area with an oracle (worth, the tree-OFF rows, globals): its own search against its own base as before, then the joint on the whole
+    table against the live one AND the oracle gate (`--oracle-gate`, `tune_driver.oracle_gate_check`): the oracle gap, run on both tables
+    in this round, may not rise beyond noise on any cell or pooled. `round_delta` refuses a combat value from a round without it.
+  - an area without an oracle (loot; town later): pass / fail rows first (one more crime or guard-seen take rejects), then the value
+    against its own base in this round, gold at today's rate and the GOLD FENCE (marth 12-15: not worse with gold left out either).
+  - nothing is ever compared with an older round's numbers: a summary made on another live table is not carried over (`carry_over`).
+- `revalidate` re-measures the seed's tweaks against what they tweaked (the compiled table), in one round, under today's binary and U,
+  oracle gate on. A PASS is recorded in the history (with an empty delta). A FAIL records nothing, names the failing cells and exits 4:
+  `table.py remove --file <cells>` and run it again (most of it is served from the store).
+- After the driver ends with 0: `round_delta` (ship.table + ship.sets, plus a loot table the final checks kept; every value must be in a
+  file the manifest ships), `gen_class_files.plan()` when class rows are in it (its refusals stand), `table.apply` under a lock, REFUSED
+  when the table is no longer the base the round measured on, then every game file written from the table to `<table dir>/MFO_Tuning`
+  (shared, potions, looting and every class file; headers from `out/SKSE/Plugins/MFO_Tuning`; read back). Deploying that folder is the
+  existing step.
+- Manifests (`tools/iaus_sim/rounds/*.json`): `name`, `area`, `driver_args`, `needs`, `ships`, `oracle`, `gate`, `knobs`, and `blocked`
+  when the round cannot ship yet (`base-off`: CA-3; `globals`: the globals stage's winners are not in `final_sets()`). To add a round: a
+  manifest. Town is not here: the town redo (`Docs/research/2026-12/town-redo-plan.md`) owns it.
 
 ## Watching
 
@@ -130,7 +170,7 @@ priority on a busy machine can be that quiet, so it is a prompt to look. It exit
 ## Tests
 
 ```
-python3 tools/iaus_sim/live/test_live.py                      # 24 tests, about a second (three start a stand-in round)
+python3 tools/iaus_sim/live/test_live.py                      # 42 tests, a few seconds (some start a stand-in round)
 SIM_BIN=<built sim> python3 tools/iaus_sim/live/test_live.py   # + the stop / resume proof, about two minutes
 ```
 

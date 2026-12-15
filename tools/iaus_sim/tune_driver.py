@@ -6,6 +6,13 @@ case numbers"; "If fable thinks it can save tokens by building a script that can
                                   [--train-world builtin|<list>]
                                   [--stages prep,rejudge,classes,edge,follow,spells,worth,joint,gap,globals,consts,floor,rating,recalib,logistics,loot,summary] [--jobs 12]
                                   [--decisions auto|ask] [--replay <summary.json>]
+                                  [--live <table.json> [--revalidate] [--oracle-gate]]   (CA-1: live/table.py, run by live/run_round.py --round <name>)
+
+LIVE      (CA-1, marth 12-15) --live <table.json>: the LIVE TABLE is the record of what ships and the base a round's delta is applied onto, NEVER a
+          gate. Its combat values are in the simulator wrapper, so every base arm (an empty table, no --set) of this round IS the live table,
+          played in this round with this round's binary, U and seeds; its loot-side values (live/table.py is_loot_side) go on the loot command
+          sites only. A summary of another live table is never carried over. --revalidate: the live table itself against the compiled one
+          (no search stage). --oracle-gate: the joint also requires the class oracle's gap not to rise on any cell (oracle_gate_check).
 
 Runbook, verdicts and the decisions this script may NOT take: Docs/research/2026-11/iaus-sim-v2.md section 33.
 DECISIONS (marth 11-13, Docs/research/2026-11/tuner-auto-decisions.md): with `--decisions auto` (the default) a round needs no human decision.
@@ -4147,8 +4154,8 @@ def carry_over(old, cells_now, bin_sha_now=None, behaviour=None, live_now=None):
     and this run decides them again. (Round 2 of 11-19: a summary seeded from a 15-cell round carried recalib rows of 15 classes into a
     38-cell round.) Returns the lines to log.
     NOTHING either when that summary was made on ANOTHER LIVE TABLE, or with --revalidate and this run without it, or the other way round
-    (CA-1, summary.json "live"): its numbers were measured on another base, and a round is one question (marth 12-15: comparing runs with
-    different parameters may not be valid)."""
+    (CA-1, summary.json "live"): its numbers were measured on another base, and a round is one question (marth 12-15: "comparing old runs with
+    different parameters nay not be valid")."""
     if live_now != (old.get("live") or {}).get("identity"):
         return ["RESUME: the summary in --out was made on another live table or mode (%s, now %s): NOTHING is carried over, every stage of this run decides again"
                 % ((old.get("live") or {}).get("identity") or "no --live", live_now or "no --live")]

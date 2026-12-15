@@ -5,6 +5,12 @@ usage: run_round.py --out <round dir> [--priority idle|low|normal|high] [--bin <
                     [--unshipped] [--accept-log-mismatch] [--smoke-ok] [--new-args] [--new-bin] [--] <tune_driver.py arguments, without --bin and --out>
 
   example   run_round.py --out /mnt/.../tune-rounds/r3 -- --cells 15 --worlds builtin,LoreRim,Tuxborn,Vanilla
+  A ROUND   run_round.py --round <name> --out <dir> [--table <table.json>] [--ignore-needs] [--ignore-blocked] [-- <extra driver arguments>]
+            (CA-1) tools/iaus_sim/rounds/<name>.json gives the driver arguments; --live <table> is added (default <parent of --out>/live/table.json,
+            live/table.py). It refuses a manifest marked blocked and one whose `needs` are not in the table's history, and prints the round's
+            gate. When the driver ends with 0, step 5 is: round_delta() (the ONE reader of what a round ships), live/table.py apply (REFUSED on
+            any other base than the one the round measured on), and every game file written from the table to --dest (default
+            <table dir>/MFO_Tuning). A revalidation that did not pass records nothing and exits 4.
   STOP      SIGTERM or Ctrl-C to this process (or `systemctl --user stop $(cat <out>/unit)`, after `priority.py <out> --resume` if the round is paused): the whole round stops, the simulators too.
   RESUME    run THE SAME COMMAND again. Every simulator result the stopped round finished is in the machine's result store (tune_driver
             --store, default <parent of --out>/store/results.sqlite; one transaction per finished job) and is not run again;
