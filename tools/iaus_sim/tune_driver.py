@@ -4268,6 +4268,16 @@ def live_wrapper_args():
     return out
 
 
+def wrapper_texts(binary, flags, world):
+    """The two wrapper scripts' text (the sim's --sim-flags wrapper and the held-out one). Their sha is ident()'s "bin:", so EVERY combat key moves
+    with them. CA-1: the live combat values come AFTER the round's switches and BEFORE every command's own (the last value of a knob stands:
+    checked on the real binary for --curve and --set); without --live, or with an empty table, the text is byte for byte what it was."""
+    flags = list(flags) + live_wrapper_args()
+    body = "#!/bin/sh\n# tune_driver --sim-flags wrapper: binary sha256 %s\nexec %s %s \"$@\"\n" % (sha(binary), binary, " ".join(flags))
+    hbody = "#!/bin/sh\n# tune_driver held-out wrapper: binary sha256 %s\nexec %s %s \"$@\"\n" % (sha(binary), binary, " ".join(flags + (HOLD_FLAGS if world == "v4" else HOLD_FLAGS[2:])))
+    return body, hbody
+
+
 def check_start(a):
     """What the stages to run need, said BEFORE any work (review E2 of 2d6948a4: worth and loot met these only at their own stage, after the long
     ones, and adding the flag then changes every cache key, so the whole run was lost): --sim-flags "--consumables on" for worth and loot (both read
@@ -4394,9 +4404,7 @@ def main():
         flags = sim_flags
         if any(f in ("--list", "--potion-worth", "--classes", "--seed", "--seeds", "--curve") for f in flags):
             raise SystemExit("--sim-flags takes model switches only, never a world, a class, a seed or a curve")
-        flags = flags + live_wrapper_args()   # CA-1: the live combat values, AFTER the round's switches and before every command's own (the last of a knob stands)
-        body = "#!/bin/sh\n# tune_driver --sim-flags wrapper: binary sha256 %s\nexec %s %s \"$@\"\n" % (sha(A.bin), A.bin, " ".join(flags))
-        hbody = "#!/bin/sh\n# tune_driver held-out wrapper: binary sha256 %s\nexec %s %s \"$@\"\n" % (sha(A.bin), A.bin, " ".join(flags + (HOLD_FLAGS if A.world == "v4" else HOLD_FLAGS[2:])))
+        body, hbody = wrapper_texts(A.bin, flags, A.world)
         for which, text in (("bin", body), ("bin_hold", hbody)):   # the held-out wrapper: the same switches, then the held-out places and books (the LAST of a repeated switch stands)
             wrap = os.path.join(A.out, "sim-%s.sh" % hashlib.sha256(text.encode()).hexdigest()[:12])
             if not os.path.exists(wrap) or open(wrap).read() != text:
