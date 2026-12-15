@@ -114,6 +114,23 @@ about 10 ms of one thread on Tuxborn's library.
 Each ship of a COMBAT value moves the wrapper, so the next round pays prep again (1.2 h for four worlds). A later cut, not on this road:
 key the potion-worth stamp on the behaviour id.
 
+**THE ORACLE GATE'S COST (added in the CA-1 fix round; the table above does NOT include it). ESTIMATE, not measured** (the reviewer's
+figures, review of 49baf7d5 F4; the smoke run's 49 min joint cannot separate the gate's share): a gated joint plays 15 cells x 4 worlds x
+6 seeds (`follow_seeds`) x 2 tables = 720 gap runs x 5 fights (gap_nat 4 + gap_scen 1) = 3,600 oracle fights. At iaus-sim-v4's measured
+per-fight figures with the cuts (about 140 CPU s a caster fight, about 40 for the others; 6 of the 15 cells are casters): about 200k + 86k
+CPU s = about 80 CPU h, about 5 h of wall on 16 threads at full use (longer at idle priority or in the VM). The base arm replays from the
+store only while the wrapper is unchanged, and every combat ship moves the wrapper; a worth round whose recalib moves the table plays the
+gate's b arm again. So, ESTIMATED with the gate:
+
+| Round | Without the gate (above) | With the oracle gate (ESTIMATE) |
+|---|---|---|
+| `revalidate` | about 2.5 h | about 7 to 8 h |
+| `worth` | 4 to 5.5 h | about 9 to 13 h |
+| `base-off`, `globals` | as above | plus about 5 h each (one gated joint) |
+| `loot` | about 1 h | unchanged (no oracle, no gate) |
+
+Measure it on the first real round (the joint's log line times the `stages.joint.oracle` pass) and replace this estimate.
+
 ## 4. Slices
 
 Two build trees, so two agents at most: the driver tree (Python) and the sim tree (C++, S5-F's until it merges). One agent per tree, serial inside it.
@@ -322,3 +339,35 @@ These override the plan above where they differ.
 - **Tactics:** road-off now; the positioning (spots) stage is a later delta.
 
 Record of the build: `Docs/research/2026-11/iaus-sim-v4.md` section 27.
+
+### 8.1 The CA-1 fix round (review of 49baf7d5)
+
+- **The oracle gate's rule, RULED by marth 2026-12-15, option 1** (verbatim: "Realistically, if this was real software, and we shoudl treat
+  it as such, quick rewinds of important decisions with adjusted weights instead of full reruns to find the correct best numbers would
+  occur, im tempted to say gap must close, because in theory there is a weight config that equals oracle. But I dont want it taking years to
+  do so. SO we can do 1 if you actualkly think the end result will be the human liek target we are shooting for"). As built
+  (`tune_driver.oracle_gate_check`):
+  - a CELL fails only when its gap rose by at least `ORACLE_GATE_MIN_EFFECT` = `ACCEPT_MIN_J` (0.15 J, the search's own acceptance bar: a
+    rise the search could never have accepted as a gain is not a loss; one named constant, the train bar uses it too) AND Holm's step-down
+    over the cells tested rejects "no rise" for it at family-wise `ORACLE_GATE_ALPHA` = 0.05 (one-sided normal p of d / se). With 15 cells
+    the strictest step is p <= 0.0033 (about 2.7 se), against the old flat 2.5 se per cell (about 9 % false FAIL under a true null);
+  - the POOLED gap (the cells weighted equally) fails on any rise beyond noise (d > 2 se and d > 0), no floor;
+  - THE RATCHET: every round with an oracle line writes the oracle gap ITSELF (pooled and per cell, of the table after the round and of its
+    base) into its history entry in the live table (`oracle_gap`, `run_round.round_record`), so the trend toward the oracle is visible across
+    rounds. A record, never a gate against an old run.
+  - Still open (reviewer F5 (c)): d compares the gap with the oracle re-planned on each table, so a value that helps the oracle more than
+    IAUS raises the gap; `oracle_u_shift` is reported beside it, not used.
+- **QUEUED, not built: decision-replay fitting.** marth's "quick rewinds of important decisions with adjusted weights instead of full reruns"
+  (the same ruling) is a separate later design: replay the recorded important decisions (the gap fights' decision points, with the oracle's
+  pick) under adjusted weights and fit the weights that close the gap, instead of rerunning whole fights. It needs its own plan (which
+  decisions are "important", how a replay stays faithful once an earlier decision changes the state, how a fit is confirmed by real
+  fights). Nothing in CA-1 depends on it.
+- **town.txt** (main ships it since the town redo T1) is its own file kind in `live/table.py` (`FIXED_FILES` town, `side_of` town): its rows
+  are in the table as the record, never in the simulator wrapper or on the loot sites, and written back INTO the shipped town.txt line by line
+  (byte for byte when unchanged). A test pins the file kinds to `TuningFile.cpp` BuildFileList and seeds main's real shipped folder.
+- **Before base-off is unblocked (review F6):** (1) the classes stage now starts a class knob from a live class row and offers the compiled
+  value back (`class_knobs` -> `knob_candidates`), (3) the liveness carry context carries the live identity. (2) is NOT fixable in Python and
+  is a **PRINCIPLE-13 FIDELITY ITEM for the sim**: a `-off` cell's companions in a gap fight are the T1 rows (`table_slice` own = T1 | {cls};
+  the party is the simulator's), but a player without the add-on has only `-off` followers, so base-off would measure in a party that cannot
+  exist for its target player. Fix in the sim (a `-off` subject's party of `-off` companions) before base-off ships; write it into the brief
+  that unblocks base-off (CA-3 / CA-7).

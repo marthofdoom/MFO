@@ -2494,9 +2494,14 @@ value (else the compiled default); with a live value the candidates are the tupl
 
 - WITH AN ORACLE (worth, the tree-OFF rows, globals): the search is unchanged (its own base, this round). The joint now also runs
   `oracle_gate_check` under `--oracle-gate`: the whole table and its base on the class oracle's gap fights, seeds 7801.. (read by
-  nothing else), every cell and world, the oracle run on EACH table; FAIL when the oracle gap (oracle U - IAUS U, paired per fight) rises
-  beyond noise pooled (d > 2 se) or on one cell (d > 2.5 se), the follow stage's own test; fails closed on unpaired fights; the oracle's U
-  shift is reported. Every combat manifest sets the flag and `run_round.round_delta` refuses a combat value from a round without it.
+  nothing else), every cell and world, the oracle run on EACH table; the score is the oracle gap (oracle U - IAUS U, paired per fight).
+  RULE (fix round of 49baf7d5, marth 12-15 option 1): a CELL fails when its gap rose by at least `ORACLE_GATE_MIN_EFFECT` (=
+  `ACCEPT_MIN_J`, 0.15 J, the search's own acceptance bar) AND Holm's step-down over the cells tested rejects "no rise" at family-wise
+  `ORACLE_GATE_ALPHA` 0.05 (one-sided normal); the POOLED gap fails on any rise beyond noise (d > 2 se); fails closed on unpaired fights;
+  the oracle's U shift is reported. The RATCHET: the gap itself on each table (`level`) goes into the round's history entry
+  (`oracle_gap`), a record of the trend toward the oracle, never a gate. Every combat manifest sets the flag and `run_round.round_delta`
+  refuses a combat value from a round without it (and a revalidation PASS without the oracle line; `live.identity` carries `:oracle-gate`).
+  Cost: plan section 3 (ESTIMATE about 80 CPU h / 5 h wall per gated joint).
 - WITHOUT AN ORACLE (loot; town later): pass / fail rows first (unchanged), the value against its own base in this round, and the GOLD FENCE
   (marth 12-15: "today's rate + fence"): the held-out value WITHOUT gold, read from the same report text (no new run, no new key), may not
   lose either (`stage_loot_episodes`, `heldout_value_no_gold`).
@@ -2511,4 +2516,6 @@ value (else the compiled default); with a live value the candidates are the tupl
 players WITHOUT the classes add-on first"; replaces the plan's `t1-base`, the T1 class rows come with the class rounds), `globals`.
 `base-off` and `globals` are `blocked` (CA-3; the globals stage's winners are not in `final_sets()`). `run_round.py --round <name>`:
 refuses blocked and unmet `needs`, prints the gate, adds `--live`, and after the driver: `round_delta` -> `gen_class_files.plan()` when class
-rows ship -> `table.apply` -> `table.write_files`. A smoke round never reaches the table (`--smoke-ok` is for the tests).
+rows ship -> `table.apply` (which writes the game files under its lock). A smoke round never reaches the table (`--smoke-ok` is for the
+tests). Each round its own `--out` (`table.check_copy`); `--decisions ask` and a summary with open decisions never ship. town.txt is its own
+file kind (`table.FIXED_FILES`, `side_of` town): in the table as the record, never in the simulator, written back into its shipped text.
