@@ -271,6 +271,16 @@ namespace MFO::CostParity {
         return p.parity;
     }
 
+#ifdef MFO_DEV_SELFTEST
+    float DevPeekCost(RE::Actor* a_caster, RE::SpellItem* a_spell) {
+        if (!a_caster || !a_spell) return 0.0f;
+        const float engine = a_spell->CalculateMagickaCost(a_caster);
+        if (!Active() || !Followers::IsTrackedFast(a_caster->GetFormID())) return engine;
+        Parity p;
+        return Compute(a_caster, a_spell, p) ? p.parity : engine;
+    }
+#endif
+
     void OnObservedCast(RE::FormID a_casterID, RE::FormID a_spellID) {
         if (!Active()) return;
         // WORKER bookkeeping only: the managed test, the dedupe stamp and the channel list. Every engine evaluation (Compute =

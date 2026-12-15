@@ -15,8 +15,10 @@
 //
 // What the runner changes for a run (SelfTest_internal.h SummonSpec), all memory only and all put back: a temp LOGISTICS row
 // "always -> cast Conjure Familiar on self" with the test's count (a run row: the FLWR writer skips it), the spell taught if he
-// lacks it, GMST iMaxSummonedCreatures lifted when his limit is below 2, Magicka kept full, bSubstrateCasts off. The cleanup
-// dispels the run's familiars. NOTHING is written to any co-save.
+// lacks it, GMST iMaxSummonedCreatures lifted when his limit is below 2, permanent Magicka lent to cover three casts at the cost-parity
+// price (magickaLendCover, field 1214c) and kept full, bSubstrateCasts off. The cleanup dispels the run's familiars. NOTHING is written
+// to any co-save. A summon run never runs beside a spawn (fight) run (Runner.cpp NeedsPeace, field 1214c): another follower's spawned
+// foe puts the whole party in combat, and the logistics row stops in combat.
 //
 // Reads in step() are pure: the effect mirror (INVARIANTS #84; the commanded actor's FormID and liveness per effect), the summon
 // ledger's dev counters (Actuation::DevReadSummon, a copy under its leaf lock) and the summon slot (g_mx).
@@ -122,22 +124,23 @@ namespace MFO::SelfTest {
             if (!fx) return "his active effects readable (the effect mirror, next tick)";
             for (const auto& e : fx->fx)
                 if (e.summon || e.reanimate) return "no summoned / reanimated creature of his own (wait for it to end)";
-            // Magicka: kept full for the run, so his MAXIMUM must pay one cast above the reserve (the gates CastSummonOnce applies).
+            // Magicka: NOT a precondition any more (field 1214c, both followers FAILed "magicka ran short before the cast" on every lap).
+            // The direct road's main-thread gate (cast/Summon.cpp SummonOnMain) refuses a pool under the COST-PARITY price P (Tuxborn:
+            // E 38.85, P 91.54, his permanent 64 / 67), while this check read the engine cost E, which the worker gate passes. The fixture
+            // now LENDS permanent magicka to cover P (magickaLendCover, sized on the main thread where P can be read), and the run keeps it full.
             auto* avo = c.follower->AsActorValueOwner();
             if (!avo) return "an actor value owner";
-            const float cost    = sp->CalculateMagickaCost(c.follower);
-            const float mx      = avo->GetPermanentActorValue(RE::ActorValue::kMagicka) +
-                                  c.follower->GetActorValueModifier(RE::ACTOR_VALUE_MODIFIER::kTemporary, RE::ActorValue::kMagicka);
-            const float reserve = Config::g_magickaReserve.load();
-            if (mx < cost || (reserve > 0.0f && (mx - cost) < reserve * mx))
-                return "a follower whose maximum Magicka pays Conjure Familiar above the magicka reserve";
             c.s->set[0] = { spID };
-            c.s->note   = std::format("Conjure Familiar cost {:.0f}, his max Magicka {:.0f}, reserve {:.2f}", cost, mx, reserve);
+            // No CalculateMagickaCost here (review F3 of 69fd1931): this runs on the WORKER and the engine cost runs the perk entry point,
+            // main thread only. The lend is sized on the main thread (magickaLendCover), which is where his real cost is read.
+            c.s->note   = std::format("Conjure Familiar (the fixture lends permanent magicka for the parity cost on the main thread), reserve {:.2f}",
+                                      Config::g_magickaReserve.load());
             return nullptr;
         }
         void SummonFix(Ctx& c, FixtureRequest& r, std::uint8_t a_count, bool a_lift) {
             const RE::FormID sp = c.s->set[0][0];
             r.spells.push_back(sp);
+            r.magickaLendCover.push_back(sp);   // field 1214c: permanent magicka for the PARITY cost (three casts), taken back at teardown
             TempRow row;
             row.table       = Table::Logistics;
             row.cond        = Vocab::kCondAlways;
@@ -283,17 +286,17 @@ namespace MFO::SelfTest {
     }
 
     void RegisterSummon() {
-        Register({ "summon.count_one_holds", "86e3e89w7",
-                   "(self-setup) out of combat, no creature of his own up, max Magicka pays Conjure Familiar: a count-1 logistics row with room for "
+        Register(Peaceful({ "summon.count_one_holds", "86e3e89w7",
+                   "(self-setup) out of combat, no creature of his own up, no fight test running (magicka lent for the parity cost): a count-1 logistics row with room for "
                    "two holds exactly one familiar",
-                   60.0f, SummonPre, FixOne, OneStep, OneTimeout });
-        Register({ "summon.count_two_oneshot", "86e3e89w7",
+                   60.0f, SummonPre, FixOne, OneStep, OneTimeout }));
+        Register(Peaceful({ "summon.count_two_oneshot", "86e3e89w7",
                    "(self-setup) as summon.count_one_holds: a count-2 row with limit 2 keeps two familiars of the same spell alive "
                    "(observes engine fact F2)",
-                   60.0f, SummonPre, FixTwo, TwoStep, TwoTimeout });
-        Register({ "summon.count_capped", "86e3e89w7",
+                   60.0f, SummonPre, FixTwo, TwoStep, TwoTimeout }));
+        Register(Peaceful({ "summon.count_capped", "86e3e89w7",
                    "(self-setup) as summon.count_one_holds, and his own summon limit 1: a count-2 row is capped by the limit",
-                   45.0f, SummonPre, FixCapped, CappedStep, CappedTimeout });
+                   45.0f, SummonPre, FixCapped, CappedStep, CappedTimeout }));
     }
 
 }

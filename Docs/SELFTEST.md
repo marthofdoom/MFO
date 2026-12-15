@@ -84,8 +84,9 @@ Pick order is the order below. **Setup** is what the runner puts in place and re
 | `aim.h5_miss_budget` | H5 | class snapshot; Hunting Bow x1 + Iron Arrow x40 added; rows: foe -> equip ranged, foe -> attack; spawn (6 respawns); `kProbeAim`; the test applies Archer L5 | `APMFBridge::DevReadAim` (APMF `GetProjectileAimState`): >= 10 shots resolved, the claim governing (corrected or would-correct > 0), window misses <= budget | FAIL: window over budget; no claim 45 s after the equip; the seat not installed; 10+ shots with no correction. RETRY: fewer than 10 shots in the window |
 | `class.ally_buff_strength` | marth Q58 | class snapshot; Courage taught; row: always -> cast Courage at the nearest ally; spawn. Needs a SECOND ally in the party | **INFO**: the Courage effect magnitude on the ally, each read from a fresh cast (elapsed < 4 s), with no class, mastered Warlock, mastered Nightblade; the evidence says whether they differ (the reviewer's rule: the bonus must not apply to an ally buff) | RETRY if a phase cannot be set |
 | `skooma.not_drunk_by_ai` | 86e3t1gfq | Skooma x1 (+ 2 minor healing potions if he has no health potion), Flames taught; rows: enemy -> cast Flames, enemy -> attack; spawn, hurt 60% | Skooma count never fell, with drink pressure after >= 20 s of combat (a pool SKOOMA'S RECORD restores under 50%, or a real health potion drunk) | FAIL: the Skooma count fell. RETRY: no pressure |
-| `bound_bow.fires` | 86e3t1gfx | Bound Bow (000211ED) taught; rows: enemy -> cast Bound Bow (self), enemy -> attack; spawn; the passive hit sink | a bound bow in a hand, then an ARROW hit by a bound bow from this follower (TESHitEvent sink; bash never counts) | FAIL: the rule fired and no bound bow reached a hand within 15 s. RETRY: no hit in 30 s of bow |
-| `hms.cap_holds` | 86e3d6dnv | none (out of combat; a captured HMS record, 2 minutes in the party) | held total <= the cap's player sample + 0.5 after two reads 2 s apart agree, every pool's live base within 0.5 of its held value; or every pool at its floor | FAIL: live base off the held value, or above the sample with a pool above its floor |
+| `bound_bow.fires` | 86e3t1gfx | Bound Bow (000211ED) taught; rows: enemy -> cast Bound Bow (self), enemy -> attack; spawn; the passive hit sink | a bound bow in a hand, then an ARROW hit by a bound bow from this follower (TESHitEvent sink; bash never counts) | FAIL: the rule fired and no bound bow reached a hand within 15 s; or the bow LEFT a hand MFO owned while it declared the bow and its effect had not run out (an equip authority hole, review F2 of 69fd1931). RETRY: no hit in 30 s of bow; the bow left with no hand owned (the engine's own swap) or its effect ended |
+| `bound_bow.held_hand` | 86e3t1gfx (review F2 of 69fd1931) | as `bound_bow.fires`, plus an Iron Sword and an Iron Dagger lent and a FIRST row enemy -> equip melee, so a one-hand hold owns a weapon hand before the bow is cast. Needs the Harbinger equip authority and `bWeaponStyleControl` | as `bound_bow.fires`, and a weapon hand was owned while the bow was in hand (the bow declared with a hand owned: `logistics/EquipAuthority.cpp` rule 1b owns BOTH hands for it) | as `bound_bow.fires`; RETRY when no hand was owned while the bow was in hand (the leg did not exercise the case) |
+| `hms.cap_holds` | 86e3d6dnv | none (out of combat, **peaceful**; a captured HMS record, 2 minutes in the party) | held total <= the cap's player sample + 0.5 after two reads 2 s apart agree, every pool's live base within 0.5 of its held value; or every pool at its floor | FAIL: live base off the held value, or above the sample with a pool above its floor |
 | `hms.above_parity_gate` | 86e3jw3b4 | none (same record) | a player level-up happened in the window and the held total stayed <= the new sample + 0.5 (or every pool at its floor) | FAIL: above it with a pool above its floor. **INFO "NOT EXERCISED"** at the end of the window if no level-up happened (the DLL cannot cause one), with the standing numbers and whether the gate is armed |
 | `strict.attack_predicate` | M-1 S1 (`feat/m1-move-orders`) | none (pure) | `APMFBridge::MoveOrderRules::RefusesAttacks(mode, phase)` (`apmf/MoveOrderRules.h`) over the 4 modes the sender sends x the 9 phases: true exactly for Stand / GoTo / Kite while Travelling or Returning (never Free) | FAIL listing every wrong row |
 | `strict.stand_bow` | M-1 S2 (`feat/m1-s2`; ported from `origin/feat/anim-test`, ran on the Deck 11-25) | any follower, a bow lent (Hunting Bow + 200 Iron Arrows) and equipped by a temp row; foe EncSkeleton01Melee1H (Skyrim.esm 0x0002D1DE) 700 ahead; the run is EXCLUSIVE (temp attack row) | legs: free fight 15 s (the baseline), Stand R 64 20 s, Stand R 32 20 s. Stand legs: inside share >= 97%, max <= R + 15, shots >= 70% of the free rate (shots = attack-state edges into 11..13), no EngineDropped, the order never replaced | per-leg `[strict] RESULT` line (inside %, dist quantiles, shots, timeline). Not served = INFO `SKIP: NOT SERVED: <why>`; bow never held within 25 s = RETRY (can't run here) |
@@ -202,12 +203,32 @@ and starved the rest. What the RUNNER now guarantees for every test, with no opt
   and `Actuation::CastSummonOnce` call as the rule loop; nothing else). A temp LOGISTICS row with any other action is BLOCKED at START
   (`Runner.cpp`, REACHABILITY GUARD), since it could never fire. The guard and `ServiceRunRowsOnly` describe the same set: to run another
   logistics action under a test, extend both together.
+* **Peaceful runs never beside a fight** (1214c; a DECLARED property since review F4 of 69fd1931). A test that must stay out of combat
+  declares it: `TestDef::peace`, registered as `Register(Peaceful({ ... }))`. `Runner.cpp NeedsPeace(def, req)` reads it, and also counts a
+  run with a summon spec or any temp LOGISTICS row as peaceful. A peaceful run does not start while a spawn run is active, and a spawn run
+  does not start while a peaceful one is active: another follower's spawned foe puts the whole party in combat (1214c: all nine load-1
+  `summon.count_*` RETRYs were "combat started" at t <= 1.3 s, inside another follower's fight). A peaceful test whose fixtures ask for a
+  spawn is BLOCKED at START. `Register()` refuses (ERROR) a test whose `needs` text says "out of combat" without declaring peace. Declared
+  today: `summon.count_one_holds`, `summon.count_two_oneshot`, `summon.count_capped`, `storage.chest_roundtrip`, `hms.cap_holds`,
+  `hms.above_parity_gate`, `substrate.ooc_quiet_window`.
+* **The fight fixture is kept alive** (1214c). In a spawn run, after the fight began and outside any grace, the follower out of combat with the
+  foe alive is held as "in the fight" for `kReengageAfterSec`, then the runner starts the fight again both ways (`kReengageMax` = 3 per run,
+  one `[selftest] ... starts it again` line each). Harbinger's held-engagement anomaly ("NO PATH PROGRESS for 20 s") drops the engagement
+  with StopCombat; that ended carrier.pairs twice in 1214c.
+* **His own standing weapon hold is stood down** when exclusive mode begins (1214c, `Setup.cpp`): a hold his own equip gambit took before the
+  run otherwise owns a hand through the whole run (bound_bow.fires 1214c). The same stand-down as the scheduler's combat end: a casting
+  class gets `Actuation::StandDownCasterHands` first (review F6 of 69fd1931). The hold is NOT put back at teardown: like after every load
+  (FWPN never repopulates a hold), his own equip row re-takes it on its next fire once exclusive mode ends.
+* **`magickaLendCover` lends for what the product charges**: the larger of the engine cost and the cost-parity price
+  (`CostParity::DevPeekCost`, main thread). Sized from the engine cost alone it left his maximum under the parity price (1214c).
 
 What the AUTHOR must still do:
 
 1. **Make the tested action reachable by the fixture alone.** Ask for everything the action needs: the spell, the magicka (`magickaLendCover`),
    the wound (`hurtPct`, deep enough for the window you need), the foe KIND (a ward or any "reacts to a spell" action needs a spell-casting foe:
-   `r.spawn.baseLocal = 0x000C3C9F`). Never rely on the player, another follower or the place.
+   `r.spawn.baseLocal = 0x000C3C9F`). Never rely on the player, another follower or the place. Never rely on a Skyrim.esm record keeping
+   its vanilla shape either: a list may change it (1214c: both Skyrim.esm self heals are concentration spells on Tuxborn); fall back to a
+   runtime scan by the property the test needs (`TestsDrive.cpp SelfHealsOfType`).
 2. **Read what the product actually did, not what you expect it to pick.** A product selector (NearestAlly, the road a cast takes) decides
    at fire time; read the outcome on every candidate (class.ally_buff_strength 1214b), or the read can never match.
 3. **Grade only what the code under test controls.** A list's records, a Harbinger seat another plugin took, an old ESP are `Step::Blocked`,
@@ -224,6 +245,12 @@ What the AUTHOR must still do:
    3 s); the `summon.count_*` tests FAIL when the row never cast out of combat with the spell still on him (a missing spell is a fixture
    RETRY; every seam skip has its own `[logistics] ... self-test run row` line, reset per run).
 6. **Persisted FAILs from a test defect are cleared with a code-retest marker** (`Runner.cpp ApplyCodeRetest*`), or the fixed test never runs.
+7. **Declare peace** (review F4 of 69fd1931). A test judged OUT OF COMBAT (it RETRYs when combat starts: a logistics row, `Storage::Tick`'s idle
+   branch, an HMS reading) is registered `Register(Peaceful({ ... }))` and says "out of combat" in its `needs` text; `Register()` refuses the
+   text without the flag. Undeclared, another follower's fight run burns its attempt budget.
+8. **Worker reads only in `precondition` / `step`.** Never `CalculateMagickaCost` (it runs the perk entry point, main thread only) or any other
+   main-thread engine evaluation there; read form data (`TestsDrive.cpp RecordCost`), or read it in a main-thread fixture closure (review F3
+   of 69fd1931).
 
 ## 9. Known limits
 

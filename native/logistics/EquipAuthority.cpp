@@ -1260,7 +1260,8 @@ namespace MFO::Logistics {
             //     is one APMF's pass only logs as "unowned entry skipped", and the
             //     seat lets a BoundItem equip into an unowned hand through
             //     (`owned=0`) with no declaration at all -- so a one-hander needs
-            //     its hand owned, a bound bow/two-hander needs BOTH. Logged once
+            //     its hand owned, a bound bow/two-hander EITHER (1214c: Harbinger
+            //     refuses it when any hand it competes for is owned). Logged once
             //     per bound form, when it is new since the last declaration.
             //     Dropped from the set by the next rebuild after the effect ends
             //     (the combat road triggers on that change too).
@@ -1272,6 +1273,7 @@ namespace MFO::Logistics {
                 if (!lastSent) return false;
                 return std::any_of(lastSent->begin(), lastSent->end(), [&](const DeclKey& k) { return k.first == a_form; });
             };
+            bool boundBothHands = false;   // a bound bow/two-hander is declared: 1c and 1d treat both hands as declared
             for (const RE::FormID bf : LiveBoundWeapons(a_follower)) {
                 auto* w = RE::TESForm::LookupByID<RE::TESObjectWEAP>(bf);
                 if (!w) continue;
@@ -1291,10 +1293,20 @@ namespace MFO::Logistics {
                     decl.DropHand(hand);
                 } else {
                     // A bound bow/two-hander takes both hands: nothing else is held.
-                    if ((owned & (APMF_API::kEquipCat_Right | APMF_API::kEquipCat_Left)) !=
-                        (APMF_API::kEquipCat_Right | APMF_API::kEquipCat_Left)) continue;
+                    // FIELD 1214c (bound_bow.fires): it competes for Right+Left, and Harbinger refuses an off-set item when ANY category
+                    // it competes for is owned (EquipSink DeclaredSetVerdict: ownedCat = competes & owned). Declared only with BOTH
+                    // owned, a bow cast with ONE hand owned (an equip hold on the right: owned=Armor+Right) was refused at its BoundItem
+                    // equip (equip-obs path=BoundItem owned=1 verdict=deny) and the held hand's weapon was declared over it. So: any
+                    // weapon hand owned -> declare it; neither owned -> the seat lets it through undeclared, as before.
+                    if (!(owned & (APMF_API::kEquipCat_Right | APMF_API::kEquipCat_Left))) continue;
                     decl.DropHand(APMF_API::kEquipSlot_Right);
                     decl.DropHand(APMF_API::kEquipSlot_Left);
+                    // Review F1 of 69fd1931: declared, it OWNS BOTH hands (the rightTwoHanded precedent above). With only one
+                    // owned, a 1c Left placement (shield top-up, torch, left one-hander), the 1d standing torch and the AI's own
+                    // Left equips would still be let in beside it and displace it (a bound weapon is destroyed when unequipped),
+                    // and Harbinger's pass would skip the bow entry as not all-owned.
+                    owned |= APMF_API::kEquipCat_Right | APMF_API::kEquipCat_Left;
+                    boundBothHands = true;
                 }
                 decl.Add(w, hand);
                 if (!lastSentHas(bf))
@@ -1315,8 +1327,8 @@ namespace MFO::Logistics {
             //     ch.17 "the set must be wearable"); a left-hand item is left out while a cast holds the left
             //     (a_leftReserved, D3); a shield is left out while the Shield category is DENIED for him.
             if (Actuation::WeighingEquips()) {
-                const bool rightDeclared = right != nullptr;
-                const bool leftDeclared  = left != nullptr || rightTwoHanded;
+                const bool rightDeclared = right != nullptr || boundBothHands;
+                const bool leftDeclared  = left != nullptr || rightTwoHanded || boundBothHands;
                 for (const auto& pl : Actuation::PendingPlacements(a_follower)) {
                     auto* obj = resolveCarried(pl.form, "placement");
                     if (!obj) continue;

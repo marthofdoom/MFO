@@ -81,8 +81,8 @@ namespace MFO::SelfTest {
     //   * liftTo2: when SummonLimitNow(follower, spell) < 2, GMST iMaxSummonedCreatures is raised IN MEMORY by the missing amount
     //     (main thread, the fixture closure), put back by the cleanup closure and by ClearAll (a load / revert). GMSTs are not in
     //     the save. A restore that did not take logs at ERROR.
-    //   * manaKeepFull: the follower's Magicka DAMAGE is restored every step (main thread, posted). Nothing is added to his
-    //     maximum, so nothing has to be taken back (the precondition asks that his own maximum pays one cast above the reserve).
+    //   * manaKeepFull: the follower's Magicka DAMAGE is restored every step (main thread, posted). It adds nothing to his maximum
+    //     itself; the summon tests also ask magickaLendCover (field 1214c), a ledger lend sized on the cost-parity price, taken back.
     //   * substrateOff: bSubstrateCasts switched OFF in memory for the run (never the INI) and put back, so the logistics summon
     //     takes the direct one-shot road under test (with it ON the follower's own AI casts through Harbinger, whose engine bound
     //     refuses a second same-spell summon until slice S2). Process wide, like the probe flags.
@@ -191,7 +191,18 @@ namespace MFO::SelfTest {
         // no other test starts or spawns (runner-wide hold). While one is pending and eligible, new starts elsewhere are held back
         // (kQuietHoldSec) so the running ones drain; register such a test FIRST so it is judged before the rest of the pass.
         bool quiet = false;
+        // NEEDS PEACE (review F4 of 69fd1931): the test judges something that only happens OUT OF COMBAT and RETRYs when combat starts (a
+        // logistics row, Storage::Tick's idle branch, an HMS reading). It never starts beside a spawn (fight) run, and no spawn run starts
+        // beside it: another follower's spawned foe puts the whole party in combat (field 1214c). DECLARE it on every such test (Peaceful()
+        // below); Register() refuses a test whose needs text says "out of combat" without it, and the runner also treats a run with a summon
+        // spec or a temp LOGISTICS row as peaceful. A peaceful test that asks for a spawn is BLOCKED at start (a contradiction).
+        bool peace = false;
     };
+    // Register(Peaceful({ ... })): the TestDef with peace set (keeps the positional brace form of every other registration).
+    inline TestDef Peaceful(TestDef a_def) {
+        a_def.peace = true;
+        return a_def;
+    }
 
     // A test a HUMAN must judge (a look, a feel): listed in the pending log and counted in ALL DONE as MANUAL, never run.
     struct ManualItem {

@@ -20,6 +20,7 @@
 #include "apmf/APMFBridge.h"
 #include "cast/Actuation.h"
 #include "cast/CostParity.h"
+#include "CasterConsent.h"   // EffectRestoresHealth: the one heal reader (costparity.* runtime heal fallback, field 1214c)
 #include "classes/Classes.h"
 #include "progression/ProgAllocator.h"
 
@@ -116,6 +117,42 @@ namespace MFO::SelfTest {
         // measured magicka drop: Fire-and-forget: drop == sum of P over the casts; concentration: drain rate == P per second.
         // The spell for a cost test is chosen by its RECORD's casting type (spell->GetCastingType()), not a hand label: of the two Skyrim.esm self
         // heals (kHealing, kFastHealing) the one whose type matches a_type is used, so a swapped label can never make costparity.concentration unreadable.
+        // FIELD 1214c (costparity.fireforget "blocked" all load): Tuxborn makes BOTH Skyrim.esm self heals concentration spells (MFO.log: Fast
+        // Healing "concentration=true", Healing billed per second), so a test that only knew those two could never find a fire-and-forget heal.
+        // The fallback, list-agnostic and resolved at runtime: every castable spell of this casting type, self-delivered, whose EVERY effect
+        // restores Health by the one heal reader (CasterConsent::EffectRestoresHealth). Scanned ONCE per type (worker; form data only); the
+        // cheapest BY ITS RECORD is picked (RecordCost: never CalculateMagickaCost on the worker -- it runs the perk entry point, main thread
+        // only, CostParity.cpp OnObservedCast; review F3 of 69fd1931). None in the load order = the precondition names it.
+        const std::vector<RE::FormID>& SelfHealsOfType(RE::MagicSystem::CastingType a_type) {
+            static std::unordered_map<int, std::vector<RE::FormID>> s_cache;   // WORKER-only (preconditions run on the worker)
+            const int key = static_cast<int>(a_type);
+            if (auto it = s_cache.find(key); it != s_cache.end()) return it->second;
+            auto& out = s_cache[key];
+            if (auto* dh = RE::TESDataHandler::GetSingleton()) {
+                for (auto* sp : dh->GetFormArray<RE::SpellItem>()) {
+                    if (!sp || sp->GetSpellType() != RE::MagicSystem::SpellType::kSpell || sp->GetCastingType() != a_type ||
+                        sp->GetDelivery() != RE::MagicSystem::Delivery::kSelf || sp->effects.empty())
+                        continue;
+                    bool heal = true;
+                    for (auto* e : sp->effects)
+                        if (!e || !e->baseEffect || !CasterConsent::EffectRestoresHealth(e->baseEffect)) { heal = false; break; }
+                    if (heal) out.push_back(sp->GetFormID());
+                }
+            }
+            spdlog::info("[selftest] costparity: {} castable self-delivered {} heal spell(s) in the load order", out.size(),
+                         a_type == RE::MagicSystem::CastingType::kConcentration ? "concentration" : "fire-and-forget");
+            return out;
+        }
+        // The spell's cost as its RECORD states it, form data only (worker-safe): the SPIT cost override when flagged, else the sum of its
+        // effects' load-time base costs (Effect::cost). No caster, no skill, no perk entry: an ORDER between candidates, never a bill.
+        float RecordCost(const RE::SpellItem* a_sp) {
+            if (!a_sp) return 0.0f;
+            if (a_sp->data.flags.any(RE::SpellItem::SpellFlag::kCostOverride)) return static_cast<float>(a_sp->data.costOverride);
+            float sum = 0.0f;
+            for (const auto* e : a_sp->effects)
+                if (e) sum += e->cost;
+            return sum;
+        }
         const char* CostPre(Ctx& c, RE::MagicSystem::CastingType a_type) {
             if (!CostParity::Active()) return "bFollowerSpellCostParity on and the six cost GMSTs read ([costparity] ACTIVE at startup)";
             RE::FormID sp = 0;
@@ -124,8 +161,23 @@ namespace MFO::SelfTest {
                 auto*      spell = V(local, id) ? RE::TESForm::LookupByID<RE::SpellItem>(id) : nullptr;
                 if (spell && spell->GetCastingType() == a_type) { sp = id; break; }
             }
-            if (!sp) return a_type == RE::MagicSystem::CastingType::kConcentration ? "a Skyrim.esm self heal (Healing / Fast Healing) whose record is a concentration spell"
-                                                                                   : "a Skyrim.esm self heal (Healing / Fast Healing) whose record is fire-and-forget";
+            if (!sp) {   // the runtime fallback (field 1214c, above): the cheapest heal of this type by its record (form data, worker)
+                float best = 0.0f;
+                for (const auto id : SelfHealsOfType(a_type)) {
+                    auto* spell = RE::TESForm::LookupByID<RE::SpellItem>(id);
+                    if (!spell) continue;
+                    const float cost = RecordCost(spell);
+                    if (!(cost > 0.0f)) continue;   // a free spell bills nothing: no parity to read
+                    if (!sp || cost < best) { sp = id; best = cost; }
+                }
+            }
+            if (!sp) {   // none in this load order: the run starts with no setup and its first step is BLOCKED (never a silent "pending" all load)
+                c.s->set[0].clear();
+                c.s->note = a_type == RE::MagicSystem::CastingType::kConcentration
+                                ? "this load order has no castable self-delivered concentration heal (Skyrim.esm's Healing / Fast Healing first, then a scan)"
+                                : "this load order has no castable self-delivered fire-and-forget heal (Skyrim.esm's Healing / Fast Healing first, then a scan)";
+                return nullptr;
+            }
             if (c.inCombat) return "out of combat (the runner starts its own fight)";
             c.s->set[0] = { sp };
             return nullptr;
@@ -133,6 +185,7 @@ namespace MFO::SelfTest {
         const char* CostFFPre(Ctx& c) { return CostPre(c, RE::MagicSystem::CastingType::kFireAndForget); }
         const char* CostConcPre(Ctx& c) { return CostPre(c, RE::MagicSystem::CastingType::kConcentration); }
         void CostFix(Ctx& c, FixtureRequest& r) {
+            if (c.s->set[0].empty()) return;   // no heal of this type in the load order: nothing set up, the step BLOCKs
             r.spells.push_back(c.s->set[0][0]);
             r.magickaLendCover.push_back(c.s->set[0][0]);   // permanent magicka up to the cost + margin (taken back at teardown), never a wait for a pool he cannot have
             r.fillMagicka = true;
@@ -145,6 +198,7 @@ namespace MFO::SelfTest {
         // A deeper wound and a row that holds until 99% keep the channel open long enough to read a drain.
         void CostConcFix(Ctx& c, FixtureRequest& r) {
             CostFix(c, r);
+            if (r.rows.empty()) return;   // nothing set up (no heal of this type): the step BLOCKs
             r.rows.front().condParam = 0.99f;
             r.spawn.hurtPct = 70.0f;
         }
@@ -159,6 +213,7 @@ namespace MFO::SelfTest {
         // n[6] events, n[7] last event ms. b[0] init, b[1] events seen, b[2] some event did not apply parity.
         Step CostFFStep(Ctx& c) {
             auto&            s  = *c.s;
+            if (s.set[0].empty()) return Step::Blocked(s.note);
             const RE::FormID sp = s.set[0][0];
             const double     pool = Mag(c.follower);
             const auto       ev = CostParity::DevEvents();
@@ -221,6 +276,7 @@ namespace MFO::SelfTest {
         // n[5] pool then.
         Step CostConcStep(Ctx& c) {
             auto&            s  = *c.s;
+            if (s.set[0].empty()) return Step::Blocked(s.note);
             const RE::FormID sp = s.set[0][0];
             const double     pool = Mag(c.follower);
             const auto       ev = CostParity::DevEvents();
@@ -734,7 +790,7 @@ namespace MFO::SelfTest {
     void RegisterDriven() {
         // Highest value first (registry order = pick order). The fixtures() functions are the SELF-SETUP: rows, spawn, class, probes.
         Register({ "costparity.fireforget", "1dfcuabcr0c",
-                   "(self-setup) cost parity on a fire-and-forget heal: a hurt follower in a spawned fight casts Healing; magicka drops by the player-curve cost P",
+                   "(self-setup) cost parity on a fire-and-forget self heal (Skyrim.esm's, else the load order's cheapest): a hurt follower in a spawned fight casts it; magicka drops by the player-curve cost P",
                    120.0f, CostFFPre, CostFix, CostFFStep, CostTimeout });
         Register({ "costparity.concentration", "1dfcuabcr0c",
                    "(self-setup) cost parity on a concentration heal (Fast Healing): drain is P per second",

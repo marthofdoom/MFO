@@ -246,10 +246,10 @@ namespace MFO::SelfTest {
                    RoundtripPre, nullptr, RoundtripStep, nullptr });
         Register({ "storage.chest", "86e3t212u", "(pure) the MFO storage chest (MFO.esp 0x919) resolves, persistent, no respawn", 10.0f, nullptr, nullptr,
                    ChestStep, nullptr });
-        Register({ "storage.chest_roundtrip", "86e3t212u review F1",
+        Register(Peaceful({ "storage.chest_roundtrip", "86e3t212u review F1",
                    "(self-setup) one Iron Dagger is added to his pack; Storage::Tick moves it into the MFO chest and back by Papyrus RemoveItem, "
                    "each hop confirmed from his count (out of combat, idle)",
-                   120.0f, ChestRoundTripPre, ChestRoundTripFix, ChestRoundTripStep, ChestRoundTripTimeout });
+                   120.0f, ChestRoundTripPre, ChestRoundTripFix, ChestRoundTripStep, ChestRoundTripTimeout }));
     }
 
 }

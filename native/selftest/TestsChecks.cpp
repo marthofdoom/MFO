@@ -93,6 +93,15 @@ namespace MFO::SelfTest {
                     return Step::RetryCant(std::format("no quiet window: the road did not file a pair within {:.1f} s ({} attempts; last: {}). Not a verdict: the world never allowed the open "
                                                   "(player sneaking, he cannot act, effect already up, pace floor, party combat...); the [substrate] lines in MFO.log name the refusal",
                                                   FileWindowSec(), static_cast<int>(s.n[3]), s.note.empty() ? "none" : s.note));
+                // field 1214c saved FAIL (1214b logs-before MFO.log:547): Jesper's OWN ooc Candlelight substrate pair opened at Cicero 0.3 s before the
+                // test's (holders 2), so the window was not quiet. Another party member's standing pair = wait (the file window bounds it, then RETRY).
+                for (const auto& h : Followers::g_active) {   // worker read, the runner's own pattern (Runner.cpp)
+                    auto p = h.get();
+                    if (p && p->GetFormID() != fid && APMFBridge::SubstrateCastPending(p->GetFormID())) {
+                        s.note = std::format("another follower {:08X} had a substrate pair standing (not a quiet window)", p->GetFormID());
+                        return Step::Continue();
+                    }
+                }
                 const double before = NowMs();
                 const auto   t = Actuation::TrySubstrateCast(c.follower, sp, nullptr, true, "selftest");
                 s.n[3] += 1;
@@ -330,6 +339,7 @@ namespace MFO::SelfTest {
         q.needs = "(self-setup) Harbinger ABI 27+ substrate available, bSubstrateCasts, a quiet runner (no other test running or spawning), follower and player out of combat; Candlelight is taught";
         q.timeoutSec = static_cast<float>(FileWindowSec() + kFireWindowSec + 5.0);
         q.precondition = SubstratePre; q.fixtures = SubstrateFix; q.step = SubstrateStep; q.onTimeout = SubstrateTimeout; q.quiet = true;
+        q.peace = true;   // out of combat (review F4 of 69fd1931); quiet already keeps every other run out while it runs
         Register(q);
         Register({ "rapport.bias_abilities", "card 1dfcuabc4pq (5945ef00)",
                    "(self-setup) bRapportBias on, 5 s in the party; the DEV rank override (his stored rank is never written) is III, V, I (bias on) then V (bias off), then dropped",
