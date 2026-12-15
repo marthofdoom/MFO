@@ -53,6 +53,12 @@ namespace MFO::Board {
             return Str::Get(Str::K::Cl_PassiveFull);
         }
 
+        // "Coming later" or "Coming later: G5, G6" (the plan cards the class's Todo gambit rows wait on), for a class that is not Choosable.
+        std::string ComingLaterText(const Classes::ClassDef& a_def) {
+            const std::string cards = Classes::MissingCards(a_def);
+            return cards.empty() ? std::string(Str::Get(Str::K::Cl_ComingLater)) : Str::Fmt(Str::K::Cl_ComingLaterCards, { cards });
+        }
+
         // One class row. a_full = the unlocked, actionable row; otherwise the locked text row (name + why).
         void DrawClassRow(RE::FormID a_fid, const Classes::ClassDef& a_def, std::uint8_t a_equipped,
                           Classes::Mask a_mastered, const MenuSkin& a_skin, bool a_unlocked,
@@ -110,18 +116,28 @@ namespace MFO::Board {
                 if (*pl) { st += "  "; st += pl; }
                 if (isEquipped) ImGui::TextColored(a_skin.accent, "%s", st.c_str());
                 else ImGui::TextUnformatted(st.c_str());
+                // marth 2026-12-15: above kMaxChoosableTier, or with a Todo gambit row, the class is shown but cannot be picked.
+                if (!isEquipped && !Classes::Choosable(a_def)) {
+                    ImGui::SameLine();
+                    ImGui::PushStyleColor(ImGuiCol_Text, a_skin.dim);
+                    ImGui::TextUnformatted(ComingLaterText(a_def).c_str());   // on the row too, so a gamepad player (no hover) can read it
+                    ImGui::PopStyleColor();
+                }
             }
 
             // Action: only an unlocked, not-yet-equipped class can be equipped (Switch when another class is on).
             ImGui::TableSetColumnIndex(3);
             if (a_unlocked && !isEquipped) {
                 const bool sw = (a_equipped != Classes::kNoClass);
-                ImGui::BeginDisabled(!a_canAct);
+                const bool choosable = Classes::Choosable(a_def);
+                ImGui::BeginDisabled(!a_canAct || !choosable);   // a greyed button is skipped by gamepad navigation; it cannot be pressed
                 const bool pressed = Click::Button(Str::Label(sw ? Str::K::Cl_Switch : Str::K::Cl_Equip, "clsequip"));
                 ImGui::EndDisabled();
-                if (!a_canAct && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+                if (!choosable) {
+                    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", ComingLaterText(a_def).c_str());
+                } else if (!a_canAct && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
                     ImGui::SetTooltip("%s", Str::Get(Str::K::Cl_TipReadOnly));
-                if (pressed) {
+                if (pressed && choosable) {
                     EditCmd e{ EditKind::ClassAction, a_fid, 0, 0u, static_cast<float>(static_cast<int>(id)) };
                     e.verbId = static_cast<int>(ClassVerb::Equip);
                     QueueEdit(e);

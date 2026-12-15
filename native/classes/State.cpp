@@ -939,6 +939,17 @@ namespace MFO::Classes {
                      st.collisions, st.badEquipped, st.maskedBits, st.badPickedT4,
                      a_version < kClassesVersion ? " -- an older record: the next save writes it as v2" : "",
                      Active() ? "" : " -- add-on inactive: held unchanged (marth Q9)");
+        {   // marth 2026-12-15: the greyed classes stay usable for whoever already holds one; say so once per load (nothing is rewritten)
+            std::size_t held = 0, heldPick = 0;
+            std::scoped_lock lk(g_mx);
+            for (const auto& [fid, fc] : g_store) {
+                if (fc.equipped < kClassCount && !Choosable(Get(static_cast<Id>(fc.equipped)))) ++held;
+                if (fc.pickedT4 < kClassCount && !Choosable(Get(static_cast<Id>(fc.pickedT4)))) ++heldPick;
+            }
+            if (held || heldPick)
+                spdlog::info("[classes] {} follower(s) hold a class that is not choosable now (tier > {} or unfinished) and {} a picked T4 "
+                             "behaviour: kept as saved, only new picks are refused", held, static_cast<int>(kMaxChoosableTier), heldPick);
+        }
         if (!forTest.empty()) RoundTrip(forTest, "loaded state");
         RefreshAllCarriers();   // card C6: re-apply the carriers to every stored follower once the world is up (queued, main thread)
     }
@@ -1082,6 +1093,7 @@ namespace MFO::Classes {
 
     bool SetPickedT4(RE::FormID a_follower, Id a_t4) {
         if (!ValidId(a_t4) || Get(a_t4).tier != 4) return false;
+        if (!Choosable(Get(a_t4))) return false;   // marth 2026-12-15: no new T4 pick while T4 is greyed (an existing pick is kept as saved)
         bool done = false;
         Mutate(a_follower, [&](FollowerClasses& fc) {
             if (!(fc.mastered & Bit(a_t4))) return;   // marth Q60: any MASTERED T4
@@ -1198,6 +1210,7 @@ namespace MFO::Classes {
 
     bool ActivateClass(RE::FormID a_follower, Id a_class) {
         if (!ValidId(a_class)) return false;
+        if (!Choosable(Get(a_class))) return false;   // marth 2026-12-15: a new pick only (see Classes.h kMaxChoosableTier)
         bool done = false;
         Mutate(a_follower, [&](FollowerClasses& fc) {
             if (!(((fc.unlocked | ComputeUnlocked(fc.mastered)) >> static_cast<unsigned>(a_class)) & 1u)) return;   // locked

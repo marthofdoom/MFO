@@ -410,6 +410,14 @@ namespace MFO::Classes {
         // marth 11-24: the Nightblade counts as a sneaking class for LIGHT, and for nothing else kSneakAlways says. A Knight does not
         static_assert(WantsDark(kTableC[static_cast<std::size_t>(Id::Nightblade)].flags) && (kTableC[static_cast<std::size_t>(Id::Nightblade)].flags & kSneakAlways) == 0);
         static_assert(WantsDark(kTableC[static_cast<std::size_t>(Id::Thief)].flags) && !WantsDark(kTableC[static_cast<std::size_t>(Id::Knight)].flags));
+        // marth 2026-12-15 (Classes.h kMaxChoosableTier / Finished): the choosable-tier predicate refuses T4 and T5 and allows T1-T3; a
+        // class with a Todo row is unfinished, one with only NotApplied (T1 ruling) rows is finished.
+        static_assert(TierChoosable(1) && TierChoosable(2) && TierChoosable(3) && !TierChoosable(4) && !TierChoosable(5) && !TierChoosable(0),
+                      "classes/ClassTable.cpp: only tiers 1-3 are choosable");
+        static_assert(Choosable(kTableC[static_cast<std::size_t>(Id::Melee)]) && Choosable(kTableC[static_cast<std::size_t>(Id::Knight)]) &&
+                      !Choosable(kTableC[static_cast<std::size_t>(Id::Thief)]) && !Choosable(kTableC[static_cast<std::size_t>(Id::ArchMage)]) &&
+                      !Choosable(kTableC[static_cast<std::size_t>(Id::Dragonborn)]),
+                      "classes/ClassTable.cpp: the choosable predicate disagrees with the table");
         static_assert(TableIsConsistent(), "classes/ClassTable.cpp: the class table violates its structural rules");
     }
 

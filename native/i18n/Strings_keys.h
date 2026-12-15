@@ -106,6 +106,8 @@ MFO_STR(Cl_TeachNone,       "No tome in your pack teaches {1} a spell his combat
 MFO_STR(Cl_TeachBlocked,    "{1}: his combat AI does not use it for now. It is a hostile spell that leaves a lingering hazard round him, and his AI cannot weigh that safely yet. A gambit rule can still use it.", 1)   // {1}=the spell; greyed row
 MFO_STR(Cl_TeachClose,      "Close", 0)
 MFO_STR(Cl_TipReadOnly,     "The class save is read-only this session (it came from a newer version of the mod), so classes cannot be changed.", 0)
+MFO_STR(Cl_ComingLater,     "Coming later", 0)   // a class above Classes::kMaxChoosableTier: greyed, not pickable
+MFO_STR(Cl_ComingLaterCards, "Coming later: {1}", 1)   // {1}=the plan cards the class still waits on (e.g. G5, G6)
 MFO_STR(Cl_TipClassPick,    "Turned off while a class is equipped: the class sets his stance (see the Classes tab).", 0)
 
 // == Gambits tab ==
