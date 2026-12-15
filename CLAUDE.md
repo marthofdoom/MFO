@@ -310,6 +310,13 @@ of a given change.
     this what a capable, well-informed person in his place would do? Classes tint the answer, they do not replace it.
     A follower with no class still fights, positions, loots, shops and rests like a thinking person. Prefer the
     natural behaviour over a convenient rule, and say in the brief or review where a choice departs from it and why.
+    **"What the game allows" is WIDE (marth 2026-12-15: "what teh game allows is a wide gamut in modern skyrim,
+    espoecially with harbinger in play").** It is not vanilla follower AI. It is: every engine action the game has
+    (the player's own verbs: sneak, steal, pick locks, barter, rest, read, craft, use doors, ride, swim, block, bash,
+    shout), everything Harbinger can make an NPC do through a claim or a new facet (a missing engine action is a
+    Harbinger ask, not a limit), and what installed mods add, detected at runtime and never from list data (parkour,
+    animations, combat and movement frameworks). A plan that says "the game cannot do X" must name the seat or verb it
+    checked and why Harbinger cannot serve it.
 
 ## The five things that corrupt saves or crash — verify before touching
 
