@@ -35,7 +35,10 @@ def tcrit(n, p):   # Oracle.h TCrit
     z3 = z ** 3
     z5 = z3 * z * z
     z7 = z5 * z * z
-    return z + (z3 + z) / (4 * d) + (5 * z5 + 16 * z3 + 3 * z) / (96 * d * d) + (3 * z7 + 19 * z5 + 17 * z3 - 15 * z) / (384 * d ** 3)
+    t = z + (z3 + z) / (4 * d) + (5 * z5 + 16 * z3 + 3 * z) / (96 * d * d) + (3 * z7 + 19 * z5 + 17 * z3 - 15 * z) / (384 * d ** 3)
+    if n < 8:   # Oracle.h TCrit: the fifth term under 8 streams (--oracle-nmin 4)
+        t += (79 * z7 * z * z + 776 * z7 + 1482 * z5 - 1920 * z3 - 945 * z) / (92160 * d ** 4)
+    return t
 
 
 def dominates(a, b, on_foe):   # Oracle.h Dominates (the lab's followers in a dump are not stealthy casters: that term is not replayed)
