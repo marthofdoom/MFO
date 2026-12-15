@@ -662,6 +662,7 @@ namespace {
         if (g == "mage lines") return c.line == "Mage";
         if (g == "melee lines") return c.line == "Melee";
         if (g == "sneak classes") return c.sneakAlways;
+        // The disengage gap groups are tree-ON by intent (they name the class flag). The tree-OFF cells now flee too (fix/classless-flee) but are not in these groups.
         if (g == "disengage classes") return c.gate.treeOn && c.gate.disengage;
         if (g == "classes without kDisengage") return c.gate.treeOn && !c.gate.disengage;
         return c.name == g;

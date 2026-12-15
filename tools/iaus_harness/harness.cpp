@@ -1835,7 +1835,7 @@ namespace {
             ClassGate noDis = thief; noDis.disengage = false;
             Check(count(Generate(make(180, Tri::Yes, false), noDis, t), Family::Disengage) == 0, "G3: a sneak class without kDisengage never hides");
         }
-        // ---- the flee (a non-sneak class): hurt AND a foe on him, class tree ON only ----
+        // ---- the flee (a non-sneak class): hurt AND a foe on him, any follower, class tree on or off ----
         {
             const Generated g = Generate(make(50, Tri::Unknown, true), fighter, t);   // 25% of 200
             const Candidate* d = find(g, Family::Disengage);

@@ -2451,3 +2451,7 @@ One `--smoke` round (knight and mage, builtin and LoreRim, `--sim-flags "--consu
 | S1a driver, sim-main REBUILT elsewhere (another sha), the same store | 18:12 | 257 MB | 6,556 rows and 82 texts served by verified reuse, 214 rows and 84 texts re-run and compared exactly, 0 poisoned; what remains is the new binary's witnesses and the oracle texts' re-checks |
 
 Results: the S1a run and main's run agree on every stage but follow and gap (the gap sample rule: a cell settles at its first look, the knight's follow sample LOOKED BAD, per-fight sd 56 U, and got a map seed refresh) and the out dir's path; ship, open decisions and withheld are equal, and the automatic decisions differ only in the gap stage's report-only oracle ledger rows (38 against 37), which read the gap sample. The reuse run's `summary.json` equals the S1a run's on every stage (the out dir's path aside).
+
+## 27. Baseline rewrite for fix/classless-flee (2026-12-15)
+
+The flee no longer needs the class tree (`Disengage::FleeWanted`), so the tree-OFF cells (`melee-off`, `ranged-off`, `mage-off`) flee now. All three baselines were rewritten once (`baseline_builtin.txt`, `baseline_v3_builtin.txt`, `baseline_v4_builtin.txt`), `#meta` lines unchanged. Only `*-off|` lines moved, each with a flee/run metric moved too. One tree-ON line also moved, v4 `thief|balanced|sw/min` 21.2434 to 21.1361: main's own build writes 21.1361, so that line was already stale before this branch. Each baseline compares with `0 metric(s) changed` at 8 threads.
