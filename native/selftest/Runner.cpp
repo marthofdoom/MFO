@@ -136,10 +136,15 @@ namespace MFO::SelfTest {
         constexpr float kReengageAfterSec = 1.0f;
         constexpr float kReengageGraceSec = 5.0f;
         constexpr int   kReengageMax      = 3;
-        // A run that must stay OUT of combat (a logistics row: the summon.count_* tests) never runs beside a spawn (fight) run: another follower's
-        // spawned foe puts the whole party in combat and the logistics row stops (field 1214c: all nine load-1 summon RETRYs were "combat
-        // started" at t <= 1.3 s, inside Cicero's 420 s class.ally_buff_strength fight). TO ADD another peaceful kind: extend this predicate.
-        bool NeedsPeace(const FixtureRequest& a_req) { return a_req.summon.on; }
+        // A run that must stay OUT of combat never runs beside a spawn (fight) run: another follower's spawned foe puts the whole party in
+        // combat and the test's out-of-combat situation is gone (field 1214c: all nine load-1 summon RETRYs were "combat started" at t <= 1.3 s,
+        // inside Cicero's 420 s class.ally_buff_strength fight). DECLARED per test (TestDef::peace, review F4 of 69fd1931: storage.chest_roundtrip,
+        // hms.* and the substrate quiet window too); a run with a summon spec or any temp LOGISTICS row (logistics rows stop in combat) counts
+        // as peaceful even undeclared. TO ADD a peaceful test: Register(Peaceful({ ... })) -- nothing here changes.
+        bool NeedsPeace(const TestDef& a_def, const FixtureRequest& a_req) {
+            return a_def.peace || a_req.summon.on ||
+                   std::any_of(a_req.rows.begin(), a_req.rows.end(), [](const TempRow& t) { return t.table == Table::Logistics; });
+        }
         constexpr const char* kIniPath  = "Data/SKSE/Plugins/MFO_SelfTest.ini";
 
         const char* WordOf(Verdict v) {
@@ -739,13 +744,20 @@ namespace MFO::SelfTest {
                                "was applied. Extend ServiceRunRowsOnly and this guard together to run another action");
                         continue;
                     }
+                    if (NeedsPeace(d, req) && req.spawn.on) {   // review F4 of 69fd1931: a peaceful test that asks for a fight contradicts itself
+                        g_lastPre[d.id] = "a peaceful (out-of-combat) test that asks for a spawned fight";
+                        Retire(&d, a_id, "BLOCKED",
+                               "it is a peaceful test (TestDef::peace, a summon spec or a temp logistics row: judged out of combat) and its fixtures "
+                               "ask for a spawned fight, which puts the whole party in combat; nothing was applied. Drop one of the two");
+                        continue;
+                    }
                     req.spawn.holdAliveHealth = HoldAliveHealthFor(!req.rows.empty(), d.timeoutSec);   // finite lend, only in exclusive mode
                     if (req.spawn.on) {   // ONE spawn-using run at a time, globally: a second waits (this test is tried again next pass)
                         bool other = false;
-                        for (const auto& [fid, rr] : g_runs) other = other || rr.spawnRun || NeedsPeace(rr.req);   // nor beside a peaceful run (1214c)
+                        for (const auto& [fid, rr] : g_runs) other = other || rr.spawnRun || (rr.def && NeedsPeace(*rr.def, rr.req));   // nor beside a peaceful run (1214c)
                         if (other) continue;
                     }
-                    if (NeedsPeace(req)) {   // field 1214c: an out-of-combat run waits while any fight (spawn) run is active
+                    if (NeedsPeace(d, req)) {   // field 1214c: an out-of-combat run waits while any fight (spawn) run is active
                         bool fight = false;
                         for (const auto& [fid, rr] : g_runs) fight = fight || rr.spawnRun;
                         if (fight) continue;   // not a missing input: g_lastPre keeps the precondition answer (the ALL RUNNABLE DONE line reads it)
@@ -954,6 +966,13 @@ namespace MFO::SelfTest {
         }
         if (!a_def.ref || !a_def.needs || !*a_def.needs) {
             spdlog::error("[selftest] test '{}' has no ref / needs text (the pending list must say what it needs) -- not registered", a_def.id);
+            return;
+        }
+        // DEV-TIME GUARD (review F4 of 69fd1931, Docs/SELFTEST.md 8.1): a test whose needs text says it runs "out of combat" must DECLARE
+        // peace (TestDef::peace / Peaceful()), or the runner may start it beside a fight run and the fight burns its attempt budget.
+        if (!a_def.peace && std::string_view(a_def.needs).find("out of combat") != std::string_view::npos) {
+            spdlog::error("[selftest] test '{}' says 'out of combat' in its needs text but does not declare peace (Register(Peaceful({{...}})), "
+                          "TestDef::peace) -- not registered", a_def.id);
             return;
         }
         Reg().push_back(a_def);

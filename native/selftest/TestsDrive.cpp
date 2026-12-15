@@ -121,7 +121,8 @@ namespace MFO::SelfTest {
         // Healing "concentration=true", Healing billed per second), so a test that only knew those two could never find a fire-and-forget heal.
         // The fallback, list-agnostic and resolved at runtime: every castable spell of this casting type, self-delivered, whose EVERY effect
         // restores Health by the one heal reader (CasterConsent::EffectRestoresHealth). Scanned ONCE per type (worker; form data only); the
-        // cheapest for him is picked. None in the load order = the precondition names it.
+        // cheapest BY ITS RECORD is picked (RecordCost: never CalculateMagickaCost on the worker -- it runs the perk entry point, main thread
+        // only, CostParity.cpp OnObservedCast; review F3 of 69fd1931). None in the load order = the precondition names it.
         const std::vector<RE::FormID>& SelfHealsOfType(RE::MagicSystem::CastingType a_type) {
             static std::unordered_map<int, std::vector<RE::FormID>> s_cache;   // WORKER-only (preconditions run on the worker)
             const int key = static_cast<int>(a_type);
@@ -142,6 +143,16 @@ namespace MFO::SelfTest {
                          a_type == RE::MagicSystem::CastingType::kConcentration ? "concentration" : "fire-and-forget");
             return out;
         }
+        // The spell's cost as its RECORD states it, form data only (worker-safe): the SPIT cost override when flagged, else the sum of its
+        // effects' load-time base costs (Effect::cost). No caster, no skill, no perk entry: an ORDER between candidates, never a bill.
+        float RecordCost(const RE::SpellItem* a_sp) {
+            if (!a_sp) return 0.0f;
+            if (a_sp->data.flags.any(RE::SpellItem::SpellFlag::kCostOverride)) return static_cast<float>(a_sp->data.costOverride);
+            float sum = 0.0f;
+            for (const auto* e : a_sp->effects)
+                if (e) sum += e->cost;
+            return sum;
+        }
         const char* CostPre(Ctx& c, RE::MagicSystem::CastingType a_type) {
             if (!CostParity::Active()) return "bFollowerSpellCostParity on and the six cost GMSTs read ([costparity] ACTIVE at startup)";
             RE::FormID sp = 0;
@@ -150,12 +161,12 @@ namespace MFO::SelfTest {
                 auto*      spell = V(local, id) ? RE::TESForm::LookupByID<RE::SpellItem>(id) : nullptr;
                 if (spell && spell->GetCastingType() == a_type) { sp = id; break; }
             }
-            if (!sp) {   // the runtime fallback (field 1214c, above): the cheapest heal of this type for him
+            if (!sp) {   // the runtime fallback (field 1214c, above): the cheapest heal of this type by its record (form data, worker)
                 float best = 0.0f;
                 for (const auto id : SelfHealsOfType(a_type)) {
                     auto* spell = RE::TESForm::LookupByID<RE::SpellItem>(id);
                     if (!spell) continue;
-                    const float cost = spell->CalculateMagickaCost(c.follower);
+                    const float cost = RecordCost(spell);
                     if (!(cost > 0.0f)) continue;   // a free spell bills nothing: no parity to read
                     if (!sp || cost < best) { sp = id; best = cost; }
                 }

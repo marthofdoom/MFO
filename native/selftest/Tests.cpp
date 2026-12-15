@@ -57,7 +57,8 @@ namespace MFO::SelfTest {
         // Test list: "right-only offense claim logs Equipped right, no left equip/debt; left heal not
         // displaced". Observable core: the follower holds a heal spell in the LEFT hand and an offensive
         // spell in the RIGHT hand at the same moment. set[0] = heal spells, set[1] = offense spells.
-        constexpr RE::FormID kHealingLocal = 0x00012FCC, kFlamesLocal = 0x00012FCD, kBoundBowLocal = 0x000211ED;
+        constexpr RE::FormID kHealingLocal = 0x00012FCC, kFlamesLocal = 0x00012FCD, kBoundBowLocal = 0x000211ED,
+                             kIronDaggerLocal = 0x0001397E;   // WEAP IronDagger (bound_bow.held_hand, as TestsStorage.cpp)
         bool MeleeInRight(RE::Actor* a) {
             auto* w = a && a->GetEquippedObject(false) ? a->GetEquippedObject(false)->As<RE::TESObjectWEAP>() : nullptr;
             return w && !w->IsBow() && !w->IsCrossbow() && !w->IsStaff() && !w->IsBound();
@@ -325,6 +326,34 @@ namespace MFO::SelfTest {
             r.rows.push_back({ Table::Combat, Vocab::kCondFoeAny, Vocab::kActAttack, 0.0f, 0, 0 });
             r.spawn.on = true;
         }
+        // bound_bow.held_hand (review F2 of 69fd1931): the SAME run with one weapon hand OWNED first -- a temp act.equip_melee row (an Iron
+        // Sword / Iron Dagger lent) takes a one-hand hold before the Bound Bow row fires, so the 1214c product change (the bow declared with a
+        // hand owned, owning both: logistics/EquipAuthority.cpp rule 1b) is what the run exercises. Scratch b[7] marks this leg.
+        const char* BowHeldPre(Ctx& c) {
+            if (const char* r = BowPre(c)) return r;
+            if (!Logistics::EquipAuthorityLive(c.id)) return "the Harbinger equip authority live (bApmfEquipAuthority, Harbinger ABI >= 9)";
+            if (!Config::g_weaponStyleControl.load()) return "bWeaponStyleControl on (an equip gambit's hold owns its hand only under it)";
+            c.s->b[7] = true;
+            return nullptr;
+        }
+        void BowHeldFix(Ctx& c, FixtureRequest& r) {
+            r.items.push_back({ VanillaForm(StrictKit::kIronSword), 1 });
+            r.items.push_back({ VanillaForm(kIronDaggerLocal), 1 });   // a base mage under bMageDaggersOnly takes only a dagger
+            r.rows.push_back({ Table::Combat, Vocab::kCondFoeAny, Vocab::kActEquipMelee, 0.0f, 0, 0 });   // FIRST: the hold stands before the cast
+            BowFix(c, r);
+        }
+        // The bow's summon duration in seconds (its BoundWeapon effect), 0 = unknown. A bow that leaves his hand before that, with the effect
+        // still live, was displaced by an equip: its effect did not run out.
+        float BowDuration(RE::FormID a_spell) {
+            auto* sp = a_spell ? RE::TESForm::LookupByID<RE::SpellItem>(a_spell) : nullptr;
+            if (!sp) return 0.0f;
+            for (const auto* e : sp->effects) {
+                const auto* mgef = e ? e->baseEffect : nullptr;
+                auto*       w    = (mgef && mgef->data.associatedForm) ? mgef->data.associatedForm->As<RE::TESObjectWEAP>() : nullptr;
+                if (w && w->IsBow()) return static_cast<float>(e->effectItem.duration);
+            }
+            return 0.0f;
+        }
         RE::TESObjectWEAP* BoundBowInHand(RE::Actor* a) {
             for (const bool left : { false, true }) {
                 auto* f = a->GetEquippedObject(left);
@@ -351,17 +380,36 @@ namespace MFO::SelfTest {
                 s.n[0] = c.elapsed;
                 s.n[1] = NowMs();
             }
+            // Review F2 of 69fd1931: while the bow is in hand, read whether MFO OWNS a weapon hand (the scope last SENT to Harbinger) and
+            // DECLARES the bow (its BoundWeapon effect live: LiveBoundWeapons, the set rule 1b declares from). b[2] a hand owned at the latest
+            // in-hand read, b[3] owned + declared at that read, b[4] a hand owned at any in-hand read. Worker-safe reads (mutex / mirror).
+            const auto boundLive = [&]() {
+                for (const RE::FormID f : Logistics::LiveBoundWeapons(c.follower))
+                    if (IsBoundBowForm(f)) return true;
+                return false;
+            };
+            if (bow) {
+                const bool owns = APMFBridge::EquipAuthorityOwns(c.id, APMF_API::kEquipCat_Right | APMF_API::kEquipCat_Left);
+                s.b[2] = owns;
+                s.b[3] = owns && boundLive();
+                if (owns) s.b[4] = true;
+                s.b[6] = false;   // the loss read below re-arms
+            }
             std::vector<Shot> shots;
             {
                 std::lock_guard lk(g_shotMx);
                 shots.assign(g_shots.begin(), g_shots.end());
             }
-            s.note = std::format("rule fired {}, bound bow in hand {}{}; {}", s.b[0] ? "yes" : "no", s.b[1] ? "yes" : "no",
-                                 s.b[1] ? std::format(" (since t={:.1f}s)", s.n[0]) : "", s.b[0] ? ColdText(c.id) : std::string("combat controller: rule not fired yet"));
+            s.note = std::format("rule fired {}, bound bow in hand {}{}; a weapon hand owned by MFO while it was in hand: {}{}; {}", s.b[0] ? "yes" : "no",
+                                 s.b[1] ? "yes" : "no", s.b[1] ? std::format(" (since t={:.1f}s)", s.n[0]) : "", s.b[4] ? "yes" : "no",
+                                 s.b[7] ? " (held-hand leg)" : "", s.b[0] ? ColdText(c.id) : std::string("combat controller: rule not fired yet"));
             if (s.b[1]) {
                 for (const auto& sh : shots) {
                     if (sh.cause != c.id || sh.atMs < s.n[1] || !IsBoundBowForm(sh.source)) continue;
                     if (sh.projectile == 0 || sh.bash) continue;   // a bow bash, not a shot (F9)
+                    if (s.b[7] && !s.b[4])   // the held-hand leg judges the bow beside an owned hand: without one it proved nothing new
+                        return Step::RetryCant("the bow fired, but no weapon hand was owned while it was in hand (the leg's equip_melee hold did "
+                                               "not stand: no one-hander taken?), so the held-hand case was not exercised; " + s.note);
                     return Step::Pass(std::format("an ARROW hit by bound bow '{}' on {:08X} '{}' (TESHitEvent, cause = "
                                                   "this follower, projectile {:08X}, not a bash); {}",
                                                   FormName(sh.source), sh.target, FormName(sh.target), sh.projectile,
@@ -372,6 +420,20 @@ namespace MFO::SelfTest {
                 // latched and the run waited 30 s for a hit that could not come. A bow gone for 3 s is its own verdict: RETRY with the fact.
                 if (bow) s.n[3] = 0.0;
                 else if (s.n[3] == 0.0) s.n[3] = c.elapsed;
+                if (!bow && !s.b[6]) {   // the first read with the bow gone: was its effect still live (the mirror lags a dispel, never leads it)?
+                    s.b[6] = true;
+                    s.b[5] = boundLive();
+                }
+                // Review F2 of 69fd1931 (principle 7, never mask a failure): the bow LEFT a hand MFO owned while the bow was declared in it, and
+                // its effect had not run out (still live at the first gone read, or gone well inside its duration) -> an equip authority hole:
+                // FAIL. No hand owned (run 1's CombatNode swap, the engine's own choice) or the effect ended -> RETRY with the fact, as before.
+                const float dur          = BowDuration(s.set[0].empty() ? 0 : s.set[0][0]);
+                const bool  effectRanOut = !s.b[5] && (dur <= 0.0f || s.n[3] - s.n[2] >= dur - 2.0f);
+                if (!bow && c.elapsed - s.n[3] >= 3.0f && s.b[3] && !effectRanOut)
+                    return Step::Fail(std::format("the bound bow LEFT his hand at t={:.1f}s ({:.1f}s after it arrived, effect {} at the first gone read, "
+                                                  "duration {:.0f}s) while MFO OWNED a weapon hand and DECLARED the bow: the equip authority let an "
+                                                  "off-set equip displace it (APMF.log '[apmf][equip-obs] actor=<him>' names the equip); ",
+                                                  s.n[3], s.n[3] - s.n[0], s.b[5] ? "still live" : "gone", dur) + s.note);
                 if (!bow && c.elapsed - s.n[3] >= 3.0f)
                     return Step::RetryCant(std::format("the bound bow LEFT his hand at t={:.1f}s ({:.1f}s after it arrived) with no hit by it: an equip "
                                                        "replaced it and a bound weapon is destroyed on unequip (APMF.log '[apmf][equip-obs] actor=<him>' "
@@ -730,13 +792,17 @@ namespace MFO::SelfTest {
                    180.0f, SkoomaPre, SkoomaFix, SkoomaStep, SkoomaTimeout });
         Register({ "bound_bow.fires", "86e3t1gfx", "(self-setup) the hit sink live; Bound Bow taught + cast by a temp rule in a spawned fight",
                    90.0f, BowPre, BowFix, BowStep, BowTimeout });
-        Register({ "hms.cap_holds", "86e3d6dnv",
+        Register({ "bound_bow.held_hand", "86e3t1gfx (review F2 of 69fd1931)",
+                   "(self-setup) as bound_bow.fires, with a temp equip_melee hold (Iron Sword / Iron Dagger lent) owning a weapon hand before the Bound Bow "
+                   "row fires; needs the Harbinger equip authority and bWeaponStyleControl",
+                   90.0f, BowHeldPre, BowHeldFix, BowStep, BowTimeout });
+        Register(Peaceful({ "hms.cap_holds", "86e3d6dnv",
                    "out of combat, bHmsRedistribute + bHmsCapToPlayerTotal on, a captured HMS record with a class "
                    "profile and a player sample, the follower in the party for 2 minutes",
-                   60.0f, HmsPre, nullptr, HmsStep, HmsTimeout });
-        Register({ "hms.above_parity_gate", "86e3jw3b4 (e3d15c4)",
+                   60.0f, HmsPre, nullptr, HmsStep, HmsTimeout }));
+        Register(Peaceful({ "hms.above_parity_gate", "86e3jw3b4 (e3d15c4)",
                    "out of combat, the same HMS record as hms.cap_holds; judged only when a player level-up happens in the window, else INFO with the standing numbers",
-                   60.0f, HmsPre, nullptr, HmsGateStep, HmsGateTimeout });
+                   60.0f, HmsPre, nullptr, HmsGateStep, HmsGateTimeout }));
         Register({ "strict.attack_predicate", "M-1 S1", "(pure) the strict-order attack refusal rule over 4 modes x 9 phases", 10.0f,
                    nullptr, nullptr, AttackPredicateStep, nullptr });
         Register({ "prog.perk_entries_unique", "1dfcuabcrqq",

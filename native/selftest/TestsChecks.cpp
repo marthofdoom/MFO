@@ -339,6 +339,7 @@ namespace MFO::SelfTest {
         q.needs = "(self-setup) Harbinger ABI 27+ substrate available, bSubstrateCasts, a quiet runner (no other test running or spawning), follower and player out of combat; Candlelight is taught";
         q.timeoutSec = static_cast<float>(FileWindowSec() + kFireWindowSec + 5.0);
         q.precondition = SubstratePre; q.fixtures = SubstrateFix; q.step = SubstrateStep; q.onTimeout = SubstrateTimeout; q.quiet = true;
+        q.peace = true;   // out of combat (review F4 of 69fd1931); quiet already keeps every other run out while it runs
         Register(q);
         Register({ "rapport.bias_abilities", "card 1dfcuabc4pq (5945ef00)",
                    "(self-setup) bRapportBias on, 5 s in the party; the DEV rank override (his stored rank is never written) is III, V, I (bias on) then V (bias off), then dropped",

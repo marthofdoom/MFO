@@ -24,7 +24,8 @@
 #include "LocationTypes.h"
 #include "classes/Classes.h"
 #include "logistics/Errand.h"   // F5: Active / End when exclusive mode begins
-#include "cast/Actuation.h"     // ForcedHoldFor / ReleaseForcedWeapon: his own standing weapon hold is stood down when exclusive mode begins (1214c)
+#include "cast/Actuation.h"     // ForcedHoldFor / StandDownCasterHands / ReleaseForcedWeapon: his own standing weapon hold is stood down when exclusive mode begins (1214c)
+#include "iaus/SpellBook.h"     // GateFor: the casting-class stand-down gate, the same read as scheduler/CombatScan.cpp's stand-down (review F6 of 69fd1931)
 #include "logistics/Storage.h"   // storage.chest_roundtrip: arm / disarm the DEV round trip (86e3t212u)
 
 namespace MFO::SelfTest {
@@ -174,12 +175,22 @@ namespace MFO::SelfTest {
             // hold is released only when its condition is KNOWN false, and the run's rows stop the scan above it, so it stood for the whole
             // run and the equip authority refused the test's Bound Bow. A follower under a test runs only the test's rows: his own standing
             // hold is stood down here (worker, the scheduler's own stand-down road: the same weapons go back on NON-forced and sheathed).
+            // Review F6 of 69fd1931: the SAME stand-down as the scheduler's party-combat end (scheduler/CombatScan.cpp): a casting class gets
+            // StandDownCasterHands just BEFORE ReleaseForcedWeapon(standDown) (cast/Actuation.h contract), so his pre-hold hands come back.
+            // NOT RESTORED at teardown, deliberately: the hold is re-derived from his row, exactly as after every load (FWPN only clears stale
+            // locks, CoLoadForcedWeapons never repopulates; "a session starts hold-free; the equip gambit re-forces if its condition still
+            // holds"). When exclusive mode ends his own rows run again and an equip row whose condition still holds re-takes it on its next
+            // fire. Re-creating the ledger entry from here would need a new Actuation writer (cast/Equip.cpp), outside this round.
             const auto held = Actuation::ForcedHoldFor(a_follower);
             if (held.first != 0 || held.second != 0) {
                 if (auto* a = RE::TESForm::LookupByID<RE::Actor>(a_follower)) {
+                    const auto gate   = Iaus::SpellBook::GateFor(a_follower, false);
+                    const bool caster = gate.resolved && gate.casterLine;
+                    if (caster) Actuation::StandDownCasterHands(a);
                     Actuation::ReleaseForcedWeapon(a, /*a_standDown*/ true);
                     spdlog::info("[selftest] exclusive {:08X}: his own standing weapon hold (right {:08X}, left {:08X}) was stood down for the run "
-                                 "(only the test's rows act)", a_follower, held.first, held.second);
+                                 "(only the test's rows act{}); it is NOT put back at teardown: his own equip row re-takes it on its next fire",
+                                 a_follower, held.first, held.second, caster ? "; casting class: his pre-hold hands asked back first" : "");
                 }
             }
         }

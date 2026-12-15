@@ -1273,6 +1273,7 @@ namespace MFO::Logistics {
                 if (!lastSent) return false;
                 return std::any_of(lastSent->begin(), lastSent->end(), [&](const DeclKey& k) { return k.first == a_form; });
             };
+            bool boundBothHands = false;   // a bound bow/two-hander is declared: 1c and 1d treat both hands as declared
             for (const RE::FormID bf : LiveBoundWeapons(a_follower)) {
                 auto* w = RE::TESForm::LookupByID<RE::TESObjectWEAP>(bf);
                 if (!w) continue;
@@ -1300,6 +1301,12 @@ namespace MFO::Logistics {
                     if (!(owned & (APMF_API::kEquipCat_Right | APMF_API::kEquipCat_Left))) continue;
                     decl.DropHand(APMF_API::kEquipSlot_Right);
                     decl.DropHand(APMF_API::kEquipSlot_Left);
+                    // Review F1 of 69fd1931: declared, it OWNS BOTH hands (the rightTwoHanded precedent above). With only one
+                    // owned, a 1c Left placement (shield top-up, torch, left one-hander), the 1d standing torch and the AI's own
+                    // Left equips would still be let in beside it and displace it (a bound weapon is destroyed when unequipped),
+                    // and Harbinger's pass would skip the bow entry as not all-owned.
+                    owned |= APMF_API::kEquipCat_Right | APMF_API::kEquipCat_Left;
+                    boundBothHands = true;
                 }
                 decl.Add(w, hand);
                 if (!lastSentHas(bf))
@@ -1320,8 +1327,8 @@ namespace MFO::Logistics {
             //     ch.17 "the set must be wearable"); a left-hand item is left out while a cast holds the left
             //     (a_leftReserved, D3); a shield is left out while the Shield category is DENIED for him.
             if (Actuation::WeighingEquips()) {
-                const bool rightDeclared = right != nullptr;
-                const bool leftDeclared  = left != nullptr || rightTwoHanded;
+                const bool rightDeclared = right != nullptr || boundBothHands;
+                const bool leftDeclared  = left != nullptr || rightTwoHanded || boundBothHands;
                 for (const auto& pl : Actuation::PendingPlacements(a_follower)) {
                     auto* obj = resolveCarried(pl.form, "placement");
                     if (!obj) continue;

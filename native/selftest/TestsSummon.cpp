@@ -131,8 +131,10 @@ namespace MFO::SelfTest {
             auto* avo = c.follower->AsActorValueOwner();
             if (!avo) return "an actor value owner";
             c.s->set[0] = { spID };
-            c.s->note   = std::format("Conjure Familiar engine cost {:.0f} for him (the fixture lends permanent magicka for the parity cost), reserve {:.2f}",
-                                      sp->CalculateMagickaCost(c.follower), Config::g_magickaReserve.load());
+            // No CalculateMagickaCost here (review F3 of 69fd1931): this runs on the WORKER and the engine cost runs the perk entry point,
+            // main thread only. The lend is sized on the main thread (magickaLendCover), which is where his real cost is read.
+            c.s->note   = std::format("Conjure Familiar (the fixture lends permanent magicka for the parity cost on the main thread), reserve {:.2f}",
+                                      Config::g_magickaReserve.load());
             return nullptr;
         }
         void SummonFix(Ctx& c, FixtureRequest& r, std::uint8_t a_count, bool a_lift) {
@@ -284,17 +286,17 @@ namespace MFO::SelfTest {
     }
 
     void RegisterSummon() {
-        Register({ "summon.count_one_holds", "86e3e89w7",
+        Register(Peaceful({ "summon.count_one_holds", "86e3e89w7",
                    "(self-setup) out of combat, no creature of his own up, no fight test running (magicka lent for the parity cost): a count-1 logistics row with room for "
                    "two holds exactly one familiar",
-                   60.0f, SummonPre, FixOne, OneStep, OneTimeout });
-        Register({ "summon.count_two_oneshot", "86e3e89w7",
+                   60.0f, SummonPre, FixOne, OneStep, OneTimeout }));
+        Register(Peaceful({ "summon.count_two_oneshot", "86e3e89w7",
                    "(self-setup) as summon.count_one_holds: a count-2 row with limit 2 keeps two familiars of the same spell alive "
                    "(observes engine fact F2)",
-                   60.0f, SummonPre, FixTwo, TwoStep, TwoTimeout });
-        Register({ "summon.count_capped", "86e3e89w7",
+                   60.0f, SummonPre, FixTwo, TwoStep, TwoTimeout }));
+        Register(Peaceful({ "summon.count_capped", "86e3e89w7",
                    "(self-setup) as summon.count_one_holds, and his own summon limit 1: a count-2 row is capped by the limit",
-                   45.0f, SummonPre, FixCapped, CappedStep, CappedTimeout });
+                   45.0f, SummonPre, FixCapped, CappedStep, CappedTimeout }));
     }
 
 }
