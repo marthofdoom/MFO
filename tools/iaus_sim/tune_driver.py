@@ -3353,7 +3353,7 @@ def final_sets():
     combat shared values (the worth.* a fight reads, t.* w.* aw.* c.* sw.*)."""
     if revalidating():
         return livetab.combat_args(LIVE)[1]
-    kept =spell_sets() + SUMMARY["stages"].get("worth", {}).get("kept", [])
+    kept = spell_sets() + SUMMARY["stages"].get("worth", {}).get("kept", [])
     return ",".join(kept) or None
 
 

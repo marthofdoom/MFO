@@ -187,6 +187,8 @@ def round_delta(S, man, lt):
         delta += list(L["kept"])
     if combat and not live.get("oracle_gate"):
         raise Refused("combat values (%s) from a round run without --oracle-gate: never shipped (marth 12-15)" % " ".join(combat[:4]))
+    if combat and not ((st.get("joint") or {}).get("oracle") or {}).get("ok"):
+        raise Refused("combat values (%s) whose joint gate holds no passing oracle line (stages.joint.oracle): never shipped (marth 12-15)" % " ".join(combat[:4]))
     allowed = set(man["ships"])
     for spec in delta:
         knob, _ = lt.check_spec(spec)

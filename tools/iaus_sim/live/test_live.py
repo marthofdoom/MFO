@@ -584,7 +584,7 @@ class LiveRound(unittest.TestCase):   # CA-1: run_round.py --round <manifest>: t
         self.man = R.load_manifest("worth")
 
     def S(self, sets=("worth.ratioCap=3.0",), table=(), joint="PASS", oracle=True, live=True, loot=None, revalidate=None, smoke=False):
-        S = {"config": {"smoke": smoke, "bin_sha": "b" * 16}, "stages": {}, "ship": {"table": list(table), "sets": list(sets), "joint": joint}}
+        S = {"config": {"smoke": smoke, "bin_sha": "b" * 16}, "stages": {"joint": {"verdict": joint, "oracle": {"ok": bool(oracle)}}}, "ship": {"table": list(table), "sets": list(sets), "joint": joint}}
         if live:
             S["live"] = {"sha": "a" * 16, "oracle_gate": oracle, "revalidate": revalidate is not None}
         if revalidate is not None:
@@ -616,7 +616,9 @@ class LiveRound(unittest.TestCase):   # CA-1: run_round.py --round <manifest>: t
         self.assertEqual(R.round_delta(self.S(), self.man, self.lt), R.round_delta(self.S(), self.man, self.lt))   # deterministic
 
     def test_what_may_not_ship_is_refused(self):
-        for S, why in ((self.S(live=False), "without --live"), (self.S(oracle=False), "without --oracle-gate"),
+        no_line = self.S()
+        no_line["stages"]["joint"].pop("oracle")
+        for S, why in ((self.S(live=False), "without --live"), (self.S(oracle=False), "without --oracle-gate"), (no_line, "no passing oracle line"),
                        (self.S(sets=("t.momentum=1.1",)), "shared.txt"), (self.S(table=("mage:0.9.w=0.4",)), "mage.txt"),
                        (self.S(sets=(), loot=(["loot.gold=0.5"], None)), "looting.txt")):   # the worth round ships potions.txt only
             with self.assertRaises(R.Refused) as e:
@@ -646,6 +648,7 @@ spec = importlib.util.spec_from_file_location("t", %r); t = importlib.util.modul
 out, live = a[a.index("--out") + 1], a[a.index("--live") + 1]
 S = {"config": {"smoke": False, "bin_sha": "b" * 16}, "stages": {}, "live": {"sha": t.sha(t.load(live)), "oracle_gate": "--oracle-gate" in a, "revalidate": "--revalidate" in a},
      "ship": {"table": [], "sets": %r, "joint": "PASS"}}
+S["stages"]["joint"] = {"verdict": "PASS", "oracle": {"ok": "--oracle-gate" in a}}
 json.dump(S, open(os.path.join(out, "summary.json"), "w"))
 """ % (os.path.join(HERE, "table.py"), list(sets)))
         env = dict(os.environ, MFO_LIVE_TEST_DRIVER=drv)
