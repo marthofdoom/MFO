@@ -160,8 +160,13 @@ namespace MFO::SelfTest {
                     if (!sp || cost < best) { sp = id; best = cost; }
                 }
             }
-            if (!sp) return a_type == RE::MagicSystem::CastingType::kConcentration ? "a castable self-delivered concentration heal in the load order (Skyrim.esm's Healing / Fast Healing first)"
-                                                                                   : "a castable self-delivered fire-and-forget heal in the load order (Skyrim.esm's Healing / Fast Healing first)";
+            if (!sp) {   // none in this load order: the run starts with no setup and its first step is BLOCKED (never a silent "pending" all load)
+                c.s->set[0].clear();
+                c.s->note = a_type == RE::MagicSystem::CastingType::kConcentration
+                                ? "this load order has no castable self-delivered concentration heal (Skyrim.esm's Healing / Fast Healing first, then a scan)"
+                                : "this load order has no castable self-delivered fire-and-forget heal (Skyrim.esm's Healing / Fast Healing first, then a scan)";
+                return nullptr;
+            }
             if (c.inCombat) return "out of combat (the runner starts its own fight)";
             c.s->set[0] = { sp };
             return nullptr;
@@ -169,6 +174,7 @@ namespace MFO::SelfTest {
         const char* CostFFPre(Ctx& c) { return CostPre(c, RE::MagicSystem::CastingType::kFireAndForget); }
         const char* CostConcPre(Ctx& c) { return CostPre(c, RE::MagicSystem::CastingType::kConcentration); }
         void CostFix(Ctx& c, FixtureRequest& r) {
+            if (c.s->set[0].empty()) return;   // no heal of this type in the load order: nothing set up, the step BLOCKs
             r.spells.push_back(c.s->set[0][0]);
             r.magickaLendCover.push_back(c.s->set[0][0]);   // permanent magicka up to the cost + margin (taken back at teardown), never a wait for a pool he cannot have
             r.fillMagicka = true;
@@ -181,6 +187,7 @@ namespace MFO::SelfTest {
         // A deeper wound and a row that holds until 99% keep the channel open long enough to read a drain.
         void CostConcFix(Ctx& c, FixtureRequest& r) {
             CostFix(c, r);
+            if (r.rows.empty()) return;   // nothing set up (no heal of this type): the step BLOCKs
             r.rows.front().condParam = 0.99f;
             r.spawn.hurtPct = 70.0f;
         }
@@ -195,6 +202,7 @@ namespace MFO::SelfTest {
         // n[6] events, n[7] last event ms. b[0] init, b[1] events seen, b[2] some event did not apply parity.
         Step CostFFStep(Ctx& c) {
             auto&            s  = *c.s;
+            if (s.set[0].empty()) return Step::Blocked(s.note);
             const RE::FormID sp = s.set[0][0];
             const double     pool = Mag(c.follower);
             const auto       ev = CostParity::DevEvents();
@@ -257,6 +265,7 @@ namespace MFO::SelfTest {
         // n[5] pool then.
         Step CostConcStep(Ctx& c) {
             auto&            s  = *c.s;
+            if (s.set[0].empty()) return Step::Blocked(s.note);
             const RE::FormID sp = s.set[0][0];
             const double     pool = Mag(c.follower);
             const auto       ev = CostParity::DevEvents();

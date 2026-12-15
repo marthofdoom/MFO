@@ -202,12 +202,25 @@ and starved the rest. What the RUNNER now guarantees for every test, with no opt
   and `Actuation::CastSummonOnce` call as the rule loop; nothing else). A temp LOGISTICS row with any other action is BLOCKED at START
   (`Runner.cpp`, REACHABILITY GUARD), since it could never fire. The guard and `ServiceRunRowsOnly` describe the same set: to run another
   logistics action under a test, extend both together.
+* **Peaceful runs never beside a fight** (1214c). A run that must stay out of combat (`Runner.cpp NeedsPeace`: today a summon run) does not
+  start while a spawn run is active, and a spawn run does not start while one is active: another follower's spawned foe puts the whole party
+  in combat (1214c: all nine load-1 `summon.count_*` RETRYs were "combat started" at t <= 1.3 s, inside another follower's fight).
+* **The fight fixture is kept alive** (1214c). In a spawn run, after the fight began and outside any grace, the follower out of combat with the
+  foe alive is held as "in the fight" for `kReengageAfterSec`, then the runner starts the fight again both ways (`kReengageMax` = 3 per run,
+  one `[selftest] ... starts it again` line each). Harbinger's held-engagement anomaly ("NO PATH PROGRESS for 20 s") drops the engagement
+  with StopCombat; that ended carrier.pairs twice in 1214c.
+* **His own standing weapon hold is stood down** when exclusive mode begins (1214c, `Setup.cpp`): a hold his own equip gambit took before the
+  run otherwise owns a hand through the whole run (bound_bow.fires 1214c).
+* **`magickaLendCover` lends for what the product charges**: the larger of the engine cost and the cost-parity price
+  (`CostParity::DevPeekCost`, main thread). Sized from the engine cost alone it left his maximum under the parity price (1214c).
 
 What the AUTHOR must still do:
 
 1. **Make the tested action reachable by the fixture alone.** Ask for everything the action needs: the spell, the magicka (`magickaLendCover`),
    the wound (`hurtPct`, deep enough for the window you need), the foe KIND (a ward or any "reacts to a spell" action needs a spell-casting foe:
-   `r.spawn.baseLocal = 0x000C3C9F`). Never rely on the player, another follower or the place.
+   `r.spawn.baseLocal = 0x000C3C9F`). Never rely on the player, another follower or the place. Never rely on a Skyrim.esm record keeping
+   its vanilla shape either: a list may change it (1214c: both Skyrim.esm self heals are concentration spells on Tuxborn); fall back to a
+   runtime scan by the property the test needs (`TestsDrive.cpp SelfHealsOfType`).
 2. **Read what the product actually did, not what you expect it to pick.** A product selector (NearestAlly, the road a cast takes) decides
    at fire time; read the outcome on every candidate (class.ally_buff_strength 1214b), or the read can never match.
 3. **Grade only what the code under test controls.** A list's records, a Harbinger seat another plugin took, an old ESP are `Step::Blocked`,

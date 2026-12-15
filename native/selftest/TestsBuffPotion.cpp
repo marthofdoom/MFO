@@ -42,7 +42,12 @@ namespace MFO::SelfTest {
 
         // The Resist Fire candidate of a generated set, scored with the shared catalogue; -1 = no such candidate.
         float ResistFireScore(const Iaus::Snapshot& a_snap, const Iaus::ClassGate& a_gate) {
-            const auto& t = Iaus::DefaultTuning();
+            // field 1214c saved FAIL ("fire foe 0.000" with 1 carried): since the worth rule (11-13) and the per-type unlock (marth 11-30, "above 3
+            // of one type unlocks that type") one potion at full health is the designed 0 (the emergency rule). This test judges the ELEMENT match,
+            // so it scores with the shipped buff-type rows on a snapshot whose Resist Fire type is OPEN (BuffStep); buffpotion.type_unlocks judges the unlock.
+            Iaus::Tuning t = Iaus::DefaultTuning();
+            const Iaus::WorthTable shipped{};
+            t.worth.buffTypeReserve = shipped.buffTypeReserve; t.worth.buffTypeRule = shipped.buffTypeRule;
             const auto  gen = Iaus::Generate(a_snap, a_gate, t);
             for (const auto& cand : gen.actions)
                 if (cand.family == Iaus::Family::DrinkBuff && cand.f.buffKind == static_cast<std::uint8_t>(Iaus::BuffKind::ResistFire))
@@ -73,6 +78,7 @@ namespace MFO::SelfTest {
             s.hasBook = true;
             s.book = *book;
             s.book.kit.buff[fi].active = false;   // judge the scoring, not whatever he has on at this moment
+            s.book.kit.buffTypes.kind[fi] = static_cast<std::int32_t>(Iaus::WorthTable{}.buffTypeReserve) + 1;   // the type OPEN (see ResistFireScore)
             s.playerId = 0x14;
             s.drawn = Iaus::PostureKind::Melee;
             s.meleeReach = 200.0f;

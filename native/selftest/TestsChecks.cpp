@@ -93,6 +93,15 @@ namespace MFO::SelfTest {
                     return Step::RetryCant(std::format("no quiet window: the road did not file a pair within {:.1f} s ({} attempts; last: {}). Not a verdict: the world never allowed the open "
                                                   "(player sneaking, he cannot act, effect already up, pace floor, party combat...); the [substrate] lines in MFO.log name the refusal",
                                                   FileWindowSec(), static_cast<int>(s.n[3]), s.note.empty() ? "none" : s.note));
+                // field 1214c saved FAIL (1214b logs-before MFO.log:547): Jesper's OWN ooc Candlelight substrate pair opened at Cicero 0.3 s before the
+                // test's (holders 2), so the window was not quiet. Another party member's standing pair = wait (the file window bounds it, then RETRY).
+                for (const auto& h : Followers::g_active) {   // worker read, the runner's own pattern (Runner.cpp)
+                    auto p = h.get();
+                    if (p && p->GetFormID() != fid && APMFBridge::SubstrateCastPending(p->GetFormID())) {
+                        s.note = std::format("another follower {:08X} had a substrate pair standing (not a quiet window)", p->GetFormID());
+                        return Step::Continue();
+                    }
+                }
                 const double before = NowMs();
                 const auto   t = Actuation::TrySubstrateCast(c.follower, sp, nullptr, true, "selftest");
                 s.n[3] += 1;

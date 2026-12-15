@@ -504,7 +504,11 @@ namespace MFO::SelfTest {
                 const auto t = R::SpellRange(spell(0, 0, false, true, false), 150.0f);
                 expect(Near(t.desired, 120.0f) && t.minimum == 0.0f, std::format("touch: want 120/0 (0.8 x melee reach 150), got {:.1f}/{:.1f}", t.desired, t.minimum));
                 const auto k = R::SpellRange(spell(1000, 0, false, false, true), 150.0f);
-                expect(Near(k.desired, 800.0f) && k.minimum == 0.0f, std::format("concentration: want 800/0 (0.8 x 1000), got {:.1f}/{:.1f}", k.desired, k.minimum));
+                // field 1214c saved FAIL: the test predated aaacee6e (marth 2026-11-13, "Frostbite range is out of melee"): a concentration stream
+                // reaching past the strike distance (2 x max(150, melee reach) = 300 here) is RANGED and keeps the 0.4 minimum; one inside it keeps none.
+                expect(Near(k.desired, 800.0f) && Near(k.minimum, 320.0f), std::format("ranged concentration: want 800/320 (0.8 x 1000, min 0.4), got {:.1f}/{:.1f}", k.desired, k.minimum));
+                const auto kc = R::SpellRange(spell(250, 0, false, false, true), 150.0f);
+                expect(Near(kc.desired, 200.0f) && kc.minimum == 0.0f, std::format("close concentration (reach 250 < strike 300): want 200/0, got {:.1f}/{:.1f}", kc.desired, kc.minimum));
                 const auto a = R::SpellRange(spell(2000, 0, false, false, false), 150.0f);
                 expect(Near(a.desired, 1800.0f) && Near(a.minimum, 720.0f), std::format("aimed: want 1800/720 (0.9 x 2000, min 0.4), got {:.1f}/{:.1f}", a.desired, a.minimum));
                 const auto sa = R::SpellRange(spell(0, 400, true, false, false), 150.0f);
@@ -565,7 +569,7 @@ namespace MFO::SelfTest {
                 expect(!R::RangeToHold(s, g, cl), "a drawn melee weapon is not the spell phase: no range close");
             }
             if (bad.empty())
-                return Step::Pass("H4 spell range (touch 0.8 x reach, concentration 0.8, aimed 0.9 + minimum 0.4, self blast 0.8 x area), mage back-off, range close and the Mercenary "
+                return Step::Pass("H4 spell range (touch 0.8 x reach, concentration 0.8 + minimum 0.4 past the strike distance, aimed 0.9 + minimum 0.4, self blast 0.8 x area), mage back-off, range close and the Mercenary "
                                   "press count (2 foes 0.6, 3 0.8, 4 1.0, Knight/Warrior never) all read as designed");
             return Step::Fail("Reposition rule mismatch:" + bad);
         }

@@ -167,6 +167,20 @@ namespace MFO::SelfTest {
                 results = g_results;
             }
             std::erase_if(results, [](const auto& kv) { return kv.first.starts_with('_'); });   // bookkeeping markers (ApplyCodeRetestRowOrder) are not results
+            // ORPHANS (field 1214c saved-FAIL triage): results stored by ANOTHER DLL (an unmerged branch's dev build: 11 anim.* + 12 g0b.* on the
+            // Deck) are not tests of this DLL. They were counted and listed as "done" (live2 MFO.log:429 "complete 57" with 34 of this DLL's tests
+            // done). Kept in the co-save (that DLL still reads its own), left out of every count here and named on one line.
+            std::string orphans;
+            std::size_t orphanCount = 0;
+            std::erase_if(results, [&](const auto& kv) {
+                for (const auto& d : Reg())
+                    if (kv.first == d.id) return false;
+                orphans += (orphans.empty() ? "" : ", ") + kv.first;
+                ++orphanCount;
+                return true;
+            });
+            if (a_detail && orphanCount)
+                spdlog::info("[selftest]   {} stored result(s) belong to tests this DLL does not register (another build's), not counted: {}", orphanCount, orphans);
             int pass = 0, fail = 0, info = 0;
             for (const auto& [id, r] : results) (r.info ? info : (r.pass ? pass : fail))++;
             std::string ids;
@@ -556,13 +570,17 @@ namespace MFO::SelfTest {
         // weapon hold stood down when exclusive mode begins; a bow that left his hand is a RETRY). Same shape as the markers above.
         constexpr const char*      kRetestMarker1214c2 = "_retest.1214c2";
         constexpr std::string_view kRetestIds1214c2[]  = {
-            "summon.count_one_holds", "summon.count_two_oneshot", "summon.count_capped", "carrier.pairs", "bound_bow.fires", "costparity.fireforget" };
+            "summon.count_one_holds", "summon.count_two_oneshot", "summon.count_capped", "carrier.pairs", "bound_bow.fires", "costparity.fireforget",
+            // the saved FAILs whose test was out of date (t2.reposition_rules, buffpotion.resist_scores), whose judge changed since (storage.chest_roundtrip,
+            // b24bf866), or whose stored result belongs to the OLD feat/anim-test strict tests and hides main's new S2 rows of the same names (c1971db0)
+            "t2.reposition_rules", "buffpotion.resist_scores", "storage.chest_roundtrip",
+            "strict.stand_bow", "strict.stand_melee", "strict.keep", "strict.release", "strict.free" };
         void ApplyCodeRetest1214c2() {
             std::lock_guard lk(g_mx);
             if (g_results.contains(kRetestMarker1214c2)) return;
             std::size_t cleared = 0;
             for (const auto id : kRetestIds1214c2) cleared += g_results.erase(std::string(id));
-            g_results[kRetestMarker1214c2] = { true, 0, "the field-1214c fixture / runner / product-gap FAILs were cleared once (parity lend, peaceful runs, fight restart, bound bow)", true };
+            g_results[kRetestMarker1214c2] = { true, 0, "the field-1214c fixture / runner / product-gap / stale-test FAILs were cleared once (parity lend, peaceful runs, fight restart, bound bow, stale tests, old strict rows)", true };
             spdlog::info("[selftest] code retest {}: cleared {} stale result(s) of {} listed test(s); they run again on this load",
                          kRetestMarker1214c2, cleared, std::size(kRetestIds1214c2));
         }
@@ -725,12 +743,12 @@ namespace MFO::SelfTest {
                     if (req.spawn.on) {   // ONE spawn-using run at a time, globally: a second waits (this test is tried again next pass)
                         bool other = false;
                         for (const auto& [fid, rr] : g_runs) other = other || rr.spawnRun || NeedsPeace(rr.req);   // nor beside a peaceful run (1214c)
-                        if (other) { g_lastPre[d.id] = "waiting: another fight test, or an out-of-combat (summon) test, is running"; continue; }
+                        if (other) continue;
                     }
                     if (NeedsPeace(req)) {   // field 1214c: an out-of-combat run waits while any fight (spawn) run is active
                         bool fight = false;
                         for (const auto& [fid, rr] : g_runs) fight = fight || rr.spawnRun;
-                        if (fight) { g_lastPre[d.id] = "waiting: a fight test is running (its foe puts the party in combat)"; continue; }
+                        if (fight) continue;   // not a missing input: g_lastPre keeps the precondition answer (the ALL RUNNABLE DONE line reads it)
                     }
                     r.s = std::move(s);
                     r.spawnRun     = req.spawn.on;
