@@ -273,6 +273,19 @@ Per class on the strict road (`ORCSTOP`): knight 77 decisions and 675 rollouts a
 
 Three things to take from it. (1) A blade's oracle fight on the road is about 125 CPU seconds, not the 40 that 15.7 pooled for "the others", and most of that is fight length and ceiling-bound decisions, not the pass. (2) The pass is a third of the rollout cost, which bounds what cut 6 can save. (3) Trap 2 in the open: in one archer fight of the strict arm the `GAPFIGHT` line reads 3.9 and 0.9, the oracle under IAUS if the columns are what the gap stage reads. An oracle whose subject holds no claim is not an upper bound on the road.
 
+**S5-F: the same fights with the subject's claim and the order race (VERIFIED, 2026-12-15).** Binary `_tuning/s5-f/simbase` (main `88fa88d3`: S5-C's claim and order race in, nothing of S5-F), the same world, cuts, seed and fights, 8 threads. These arms ran beside the pilot and the residue arms, so their user CPU is inflated by contention. The brief's trim left out rank and off for the casters and off for the blades: the older rows above stand in for them, labelled.
+
+| Arm | Fights | User CPU s | A fight | Note |
+|---|---|---|---|---|
+| on: `--move-caps strict,kite`, the claim and the order race, archer, knight, thief, warrior | 12 | 7,114 | **593** | 12.6 ms a rollout. The archer is 84 percent of the rollouts (913 action decisions, 241 order windows). In archer fight 6 the oracle wins what IAUS loses (`GAPFIGHT` -16.5 against +66.8) and the fight runs far longer. The other 9 fights about 134 s each. `MOVECOST` 296.6 ms x 6,620 = 1,964 s, **28 percent of the arm** (5,890 pass windows a fight) |
+| rank: the claim, no order race (`--oracle-orders rank`), the same 12 | 12 | 1,279 | **107** | 9.7 ms a rollout. The 9 non-archer fights about 90 s each. `MOVECOST` 113 ms x 6,620 = 748 s (750 windows a fight) |
+| on, healer and evoker | 8 | 6,821 | **853** | the order race is 40 percent of the rollouts (evoker 112 windows x 838 rollouts, healer 63 x 537). `MOVECOST` 142 ms x 18,916 = 2,685 s, **39 percent of the arm**. In 2 of the 8 fights (healer 5, evoker 1) the oracle wins what IAUS loses |
+| rank and off, healer and evoker | - | - | - | not run (trim). The 394 and 399 above are the older binary without the claim |
+
+Per class with the race on (`ORCSTOP` actions, `ORCORDER` orders, over the arm): knight 42 decisions at 548 rollouts and 42 order windows at 572. Warrior 86 at 117 and 28 at 251. Archer 913 at 363 and 241 at 569. Thief 73 at 347. Evoker 88 at 1,521 and 112 at 838. Healer 94 at 589 and 63 at 537.
+
+What it says. (1) For a fight the race does not turn, the order race costs about **1.5 times the claim alone**: 15 percent more rollouts, each 1.3 times dearer because the pass runs at every window (5,890 windows a fight against 750). The movement plan's 1.3 to 1.6 holds there. (2) The price is in the fights the race turns. When the oracle wins a fight IAUS lost, the fight gets much longer, and one such fight costs 5 to 15 ordinary ones. 3 of these 20 fights did it. A budget is a mean over such fights, which is why section 8 now prices from the pilot's mean and not from the ordinary fight. (3) Knight fight 1 has trap 2's shape again: the claim alone wins it (128.4), the race on loses it (-16.2, IAUS -17.5). One fight, not explained here. It is a per-fight question that cut 4's per-decision table cannot answer.
+
 ### 7.2 The cuts, biggest first
 
 | # | Cut | What it saves | Exact? | Proof owed |
@@ -292,11 +305,31 @@ Not offered: a lower ceiling (marth's call, 15.7 shows the price), a smaller poo
 
 S5-F measures 3, 4 and 6 on the real oracle, and repeats 7.1 with the subject's claim and the order race in. That number replaces section 8's road-on estimates before the round is started.
 
+**S5-F, what was measured and built (2026-12-15).**
+
+- **Cut 3** is in since S5-C (orders raced only at a window where the pass would decide for him). Counted in the 7.1 arms: order windows a fight, knight 14, warrior 9, archer 80 (the long fight), evoker 28, healer 16.
+- **Cut 4**, the replay table (`_tuning/s5-f/replay.txt`). 142 order decisions (knight 30, archer 19, warrior 66, evoker 27; dumped at the full race, ceiling 128, `--oracle-dump-only orders`), 20.1 options each. `oracle_replay.py --check` gives 0 differences on every dump (the race AND the strict road's `Choose`). Planted mutants fail it on the smoke dump (`_tuning/s5-f/smoke/d1.jsonl`, 85 decisions: without `Choose` 61 differ, without the order group 25 differ).
+
+| Order race rule | Rollouts a decision | Speed-up | Same pick | Added loss, U a decision (se) | Verdict (95 percent, 0.005 U) |
+|---|---|---|---|---|---|
+| the full race | 1,754 | 1.00 | 100.0% | 0 | - |
+| the tune's cuts as they stand (pair 0.10, which is 0.3 on the strict road, plus nmin 4) | 857 | 2.05 | 90.1% | +0.0212 (0.0128) | FAILS both |
+| pair 0.10 taken literally, nmin 4 | 952 | 1.84 | 92.3% | +0.0046 (0.0029) | FAILS same pick |
+| **pair 0 (twins only), nmin 4** | 1,231 | **1.43** | **98.6%** | -0.0010 (0.0008) | **PASSES** |
+| nmin 4 alone | 1,652 | 1.06 | 100.0% | 0 | passes (exact) |
+
+  Built: `--oracle-order-pair <U>` (`Oracle.h orderPairW`), the order race's own pair width. Unset, the order race takes the action race's, so no existing output moves. **Every road-on run sets `--oracle-order-pair 0`.** The clustering of places (the third part of cut 4) is not on by default (`ORCORDER clustered 0.0` in every arm) and was not measured. The ESTIMATE's 3 to 5 times is not reached: 1.43 is the cut that passes.
+- **Cut 5** not built.
+- **Cut 6** NOT built. Only `spots` runs the road, and `spots` waits for the field residues anyway. The unmerged S1b (`origin/feat/sim-s1b`, RayMemo) changes the pass's share of a rollout, so cut 6 is measured after S1b lands. Its cap is the pass's share measured in 7.1: 28 percent of the blades' arm and 39 percent of the casters', so at most 1.4 and 1.6 times.
+- **Cut 9**, the arms of section 9: about 144,000 IAUS fights an arm at about 15 ms of CPU each, 2,070 to 2,750 user s an arm (0.6 to 0.8 CPU hours at 120 scenarios), as the plan said.
+
 ## 8. The round, re-estimated (15 cells)
 
 Road-off part: `prep`, `rejudge`, `classes`, `edge`, `follow`, `spells`, `worth`, `joint`, `gap`, `globals`, `consts`, `floor`, `rating`, `recalib`, `logistics`, `loot`. 15.7 put 38 cells on four worlds at about 1,250 CPU hours and 15 cells at about 40 percent of that: **about 500 CPU hours, between 380 and 720.** Nothing in S5 changes it. The pretune smoke's `follow` (7,778 s for 2 cells on 2 worlds) is inside that range. The one-time measurements before it: 80 to 150 CPU hours more, as 15.7 says, plus the pathing bounds a second time with the road on.
 
-Road-on part, three budgets. The basis is **200 CPU seconds an oracle fight on the road, between 120 and 350** (ESTIMATE): the 125 measured for a blade without the order race, times 1.3 to 1.6 for the race after cuts 3 and 4 (the movement plan's figure, not measured), casters dearer on list worlds and cheaper in the built-in world where most generated scenarios are fought. Generated scenarios are shorter than natural fights, which this figure does not credit. S5-F's 12-fight end to end replaces it. If cut 6 passes its proof, take up to 30 percent off.
+**RE-PRICED BY S5-F (2026-12-15). The basis is now 750 CPU seconds an oracle fight on the road, between 350 and 1,500 (ESTIMATE built on measurements), 3.75 times the 200 below.** What was measured: the oracle pilot (5.5 at a fraction: archer and knight, generated set, DESIGN seed 1, scenarios 0 to 5, 4 lucks, caps `strict`, built-in world, the tune's cuts, binary `_tuning/s5-f/sim1`) is 48 fights in 31,206 user CPU s, **650 s a fight**. Per scenario 747, 48, 273, 47, 1,160 and 1,626 s a fight: the mean of 6 scenario means, standard error 264 s, so it is rough. 7.1's arms on the list world agree in scale: 593 for the blades, 853 for the casters, with the race on. Generated fights are short (the oracle's fight lasts 29 s for the archer and 34 s for the knight on average) and still cost this much, because the decisions are ceiling-bound and the fights the oracle turns run long. On top: the pilot raced orders at the tune's pair width, and cut 4 says road-on runs use `--oracle-order-pair 0` (1.43 times faster than the full race against 2.05): with the order race 30 to 40 percent of the rollouts (7.1) that is 13 to 17 percent more, so 650 becomes about 750. The range: 350 is a set made of the short scenarios and ordinary fights (7.1's non-archer blades at 134 s, the pilot's cheap scenarios at 48), 1,500 is one where most scenarios behave like the pilot's last two. Cut 6 is not built (7.2). If it is built after S1b and passes its proof, it takes at most the pass's share off, 28 to 39 percent.
+
+The old basis, kept for the record: **200 CPU seconds an oracle fight on the road, between 120 and 350** (ESTIMATE): the 125 measured for a blade without the order race, times 1.3 to 1.6 for the race after cuts 3 and 4 (the movement plan's figure, not measured), casters dearer on list worlds and cheaper in the built-in world where most generated scenarios are fought. Generated scenarios are shorter than natural fights, which this figure does not credit. S5-F's 12-fight end to end replaces it. If cut 6 passes its proof, take up to 30 percent off.
 
 | | Lean | Standard (recommended) | Full |
 |---|---|---|---|
@@ -309,12 +342,15 @@ Road-on part, three budgets. The basis is **200 CPU seconds an oracle fight on t
 | Sensitivity arms | IAUS only | IAUS only, plus one oracle arm for each row marked sensitive | oracle arms for every row |
 | Extras | none | the assignment regret report | Disengage measured under `strict,kite,disengage` as a PRICE of H-M3 (no weight kept), exact assignment tried |
 | Oracle fights on the road, about | 12,000 | 28,000 | 60,000 |
-| CPU hours on the road, ESTIMATE | **670** (400 to 1,170) | **1,550** (930 to 2,700) | **3,300** (2,000 to 5,800) |
-| Round with the road-off part | about 1,170 | about 2,050 | about 3,800 |
-| Wall, 16 cores idle priority, machine quiet | 3 days | 5.3 days | 10 days |
+| CPU hours on the road, RE-PRICED by S5-F (750 s a fight, 350 to 1,500) | **2,500** (1,170 to 5,000) | **5,800** (2,700 to 11,700) | **12,500** (5,800 to 25,000) |
+| Round with the road-off part, RE-PRICED | about 3,000 | about 6,300 | about 13,000 |
+| Wall, 16 cores idle priority, machine quiet, RE-PRICED | 7.8 days | 16.5 days | 34 days |
+| (the plan's first estimate, 200 s a fight: road / round / wall) | (670 / 1,170 / 3 days) | (1,550 / 2,050 / 5.3 days) | (3,300 / 3,800 / 10 days) |
 | What it buys | the tune can run and Free against Hold is tuned for every class. Kind weights are shared inside a group, and a group's verdict may hide one class's one-mode habit | every class is judged and tuned on its own, on fixtures and real places apart. This is the smallest budget under which "T1 and T2 movement need not be redone" is a claim with evidence per class | the same claim with tighter bounds, and H-M3's worth known before it is built. It does not make the tune more right if the residues are wrong |
 
-The review's 3,000 to 3,800 CPU hours was the road in every stage, and its 1,800 to 2,500 was the road off outside `spots`. The standard round sits inside the second. The standard budget's 28,000 fights are: the acceptance on held-out seeds, 15 classes x 80 scenarios x 4 fights in each of the two sets (9,600) and its leave-one-out arms (2,900), and the stage, a first measure on train (1,350), the verify sets of about six shared values on the T1 rows and five more cells (9,000), and the class rows' sets (4,000). The sensitivity arms and the pilot are in the ranges.
+The review's 3,000 to 3,800 CPU hours was the road in every stage, and its 1,800 to 2,500 was the road off outside `spots`. The standard round sat inside the second at the first estimate. RE-PRICED it does not: the road-on part alone is now above the review's whole-road figure. What could bring it back, each still to be proven: cut 6 after S1b (at most 28 to 39 percent), and the lean budget for the classes whose group verdict is enough. A lower ceiling stays not offered.
+
+**A count that goes the other way (S5-F found it, not resolved here).** 5.5 and the 28,000 count about 4 fights a scenario on average ("2, doubling to 16 where open"). The judge (`mode_accept.py MIN_LUCK, MAX_LUCK = 8, 16`) resolves no scenario under 8 lucks. So every scenario that resolves costs at least 8, and the acceptance's 9,600 fights are at least 19,200: about +2,000 CPU hours at 750 s, before the open scenarios that go to 16. The pilot could not measure the resolved share r either: with 4 lucks all 12 of its (scenario, class) pairs are open by rule. Either the judge's minimum or the budget's count must change, and that is a decision, not a measurement. The standard budget's 28,000 fights are: the acceptance on held-out seeds, 15 classes x 80 scenarios x 4 fights in each of the two sets (9,600) and its leave-one-out arms (2,900), and the stage, a first measure on train (1,350), the verify sets of about six shared values on the T1 rows and five more cells (9,000), and the class rows' sets (4,000). The sensitivity arms and the pilot are in the ranges.
 
 A residue that lands outside its placeholder after the stage ran costs the road-on part again and nothing else (section 6.2), which is the reason to wait for the sensitive rows and not for all of them.
 
@@ -343,6 +379,38 @@ A residue that lands outside its placeholder after the stage ran costs the road-
 - A sensitive row needs P-B or P-C (`blockTold`, `refileStall`): the stage runs with that row at its HARSH end (today's game) and the value is provisional until the package lands.
 
 In the standard budget each sensitive row also gets one oracle arm on 2 classes, to see that the oracle's own choice moves the way IAUS's did.
+
+### 9.1 The result (S5-F, 2026-12-15, VERIFIED, `_tuning/s5-f/arms`, read with `tools/iaus_sim/residue_arms.py read`)
+
+**As run, and how it differs from the plan above.** Binary `_tuning/s5-f/sim1` (the freeze candidate's code without `--oracle-order-pair`, which IAUS fights never read), `--mode-test --mode-source gen --mode-lines`, DESIGN family seed 1, calibration `calib/gen.txt` (generated 90 to 96 percent of scenarios inside 30 to 70 percent per class), caps `strict` (not `strict,kite`: Kite is not served, so the Kite against Hold lead is not read), **120 scenarios, not 180**, 8 classes, 32 fights. **12 arms of the 25 the tool defines** (the brief's budget trim): the default, `startDelay.hi`, `refileStall.lo`, `bridgeLag.hi`, `arriveError.hi`, `arriveZ.hi`, `kiteSpeed.lo`, `walkBackSpeed.lo`, `lunge.hi`, `blockedShare.hi` and the two corners. NOT RUN: `standDrift.hi`, `kiteSpeed.hi`, `strafeSpeed.hi`, `walkBackSpeed.hi`, `shotStop.hi`, `lunge.lo`, `blockedShare.lo`, `blockTold.hi`, `displace.hi`, `fearUncarried.lo` and `.hi`, `fearActs.lo`, `notCarriedShare.hi` (about 0.6 CPU hours each). The corners carry every row, those included.
+
+Two changes to the instrument, both forced by what the default arm showed. (1) **Flips are pooled over the classes.** On 120 scenarios a class resolves 4 to 33 (archer 9, conjurer 4, evoker 9, healer 5, knight 33, mercenary 23, thief 9, warrior 32), under the ~35 a per-class bound needs. (2) **The verdict has three answers, not two:** SENSITIVE when an effect is SEEN (pooled flips 10 percent or more, or some class's |lead shift| less 2 se above 0.25 U), INSENSITIVE when every bound is met, else NOT SHOWN EITHER WAY. The lead shift's standard error is 0.3 to 2.3 U a fight against a 0.25 U margin, because two arms diverge after their first different order: the INSENSITIVE half of the lead criterion cannot be met at any affordable size. The lead here is the best Stand arm's mean less Free's; positive means Stand gains on Free.
+
+| Row (arm) | Pooled flips (upper 95%) | Classes whose lead moved beyond the margin, shift U (se) | Verdict |
+|---|---|---|---|
+| `startDelay` (hi) | 1/79 (0.07) | none | not shown either way |
+| `refileStall` (lo, the kind end: the default is the harsh 1.1 s) | 0/103 (0.04) | mercenary -3.17 (1.42), just over | SENSITIVE, weakly |
+| `bridgeLag` (hi) | 0/99 (0.04) | none | not shown either way |
+| `arriveError` (hi) | 0/97 (0.04) | none | not shown either way |
+| `arriveZ` (hi) | 0/124 (0.03) | none, every shift exactly 0 | insensitive, VACUOUSLY: every one of the 960 scenario lines is byte-identical to the default arm's. The generated family never puts a point 24 u off his height, so this tournament cannot see the row. Its spot row (`strict-height`, `env-tower-archer`) does |
+| `kiteSpeed` (lo) | 0/99 (0.04) | thief +2.42 (0.88), warrior +2.97 (1.24) | SENSITIVE |
+| `walkBackSpeed` (lo) | 0/113 (0.03) | warrior +1.87 (0.64) | SENSITIVE |
+| `lunge` (hi: `lungeOut` 120, power 200, share 1) | 0/94 (0.04) | knight +5.52 (1.48), thief +3.32 (0.90), warrior +3.59 (1.15) | **SENSITIVE**, the clearest single row |
+| `blockedShare` (hi) | 0/110 (0.03) | none | not shown either way |
+| corner, every row kind | 0/98 (0.04) | mercenary -4.34 (1.45) | SENSITIVE, weakly |
+| corner, every row harsh | 0/42 (0.08) | knight +7.78 (2.30), mercenary +7.73 (2.07), warrior +11.47 (2.24) | **SENSITIVE**. Also the most resolved shift: 20 to 28 of the blades' scenarios change between resolved and open |
+
+Reading. (1) **No row changes WHICH mode wins.** One flip in 1,058 pooled resolved pairs over all arms (`startDelay.hi`). Every flip bound is under 10 percent. (2) What the rows move is the MARGIN: under the harsher movement Stand gains on Free for the blades (knight, warrior, thief, mercenary), up to 11.5 U a fight in the harsh corner, and the harsh corner leaves many scenarios closer to a tie (its resolved count falls). (3) The harsh corner's lead shifts are larger than any one row's: the rows add up on the blades, and `lunge`, `kiteSpeed` and `walkBackSpeed` are its largest contributors. The flip rule for a corner group does not fire (0 flips against 1). (4) 11 arms x 8 classes is 88 lead tests at roughly 2 se each, so 2 or 3 marks are expected from noise alone. The single weak marks (`refileStall` mercenary, the kind corner's mercenary) are the ones to doubt. `lunge` (z 3.7 for the knight) and the harsh corner (z 5.1 for the warrior) are not noise.
+
+**What it decides, by the rules above.**
+
+- `lunge` and `walkBackSpeed` are stand-session rows: the `spots` stage waits for the stand session (as section 13 decision 1 already plans).
+- `kiteSpeed` is SENSITIVE even with Kite unserved (`StrictWorld.h` applies it to any strict travel that backs away from the foe he faces). Its field source is H-M2, with the stand session's walk-back as a first read: under decision 1 A the stage waits for H-M2, under B the `strict` stage may run on the stand session's first read and the Kite delta stage waits for H-M2.
+- `refileStall` (weakly) is a P-C row: the stage runs at the harsh end, which IS the default (1.1 s), and the value is provisional until P-C.
+- `startDelay`, `bridgeLag`, `arriveError`, `blockedShare`: not shown either way. No flip, no lead mark, but the lead bound is open. Under the plan's two-way verdict they would count as SENSITIVE ("else"). Practically: they do not change the winner here, and each is read from sessions the stage waits for anyway (stand, goto rows, every session), so they cost no extra wait.
+- `arriveZ`: needs a sloped family to be judged. The generated set cannot.
+- The 13 arms not run: the corners hold them, and the harsh corner is SENSITIVE, so none may be called insensitive. `strafeSpeed` and `shotStop` (H-M2) and `fearUncarried` / `fearActs` (`strict.flee`) wait for their sessions or their own arms.
+- The oracle arms of the standard budget (one per sensitive row on 2 classes): `lunge`, `kiteSpeed`, `walkBackSpeed` and the harsh corner are the four to run first. At 750 s a fight (section 8) one such arm of 2 classes x 120 scenarios x 4 lucks is about 200 CPU hours.
 
 ## 10. The coming Deck session (strict stand tests): what S5 needs from it, by log line
 
@@ -413,7 +481,7 @@ The evidence goes to `_evidence/deck-strict-<date>/` with the deployed DLL hashe
 ## 13. Decisions for marth
 
 1. **When the `spots` stage runs.** A: once, with caps `strict,kite`, after both the stand session and the H-M2 session are read. B: after the stand session with caps `strict`, then a delta stage for Kite after H-M2 and one for Disengage after H-M3. Recommend A if H-M2 lands in the same field cycle as the stand tests, because Hold weights tuned without Kite are tuned for a shooter with no other answer and the delta cannot fully undo that. Recommend B if H-M2 is more than one field cycle away: the road-on part is then paid about 1.3 times, and Stand ships sooner. The sensitivity arms will say how much A and B differ before anything is spent.
-2. **Budget for the road-on part.** Lean 670, standard 1,550, full 3,300 CPU hours (section 8), each to be re-priced by S5-F's measurement before the round starts. Recommend standard. Lean cannot support "need not be redone" per class.
+2. **Budget for the road-on part.** RE-PRICED by S5-F (section 8): lean 2,500, standard 5,800, full 12,500 CPU hours (the first estimate was 670, 1,550 and 3,300), and the acceptance's luck count in section 8 may add about 2,000 more. The recommendation below was made at the first estimate and has to be asked again at these numbers. Recommend standard. Lean cannot support "need not be redone" per class.
 3. **A class with one answer.** A: it passes by the four proofs of 5.4 and its other kinds are not searched. B: it must show two modes or the set is extended until it does. Recommend A. B would bend the set until an archer kites, whether or not that is right.
 4. **The margin.** 0.10 U a decision and 0.25 U a fight, where the review said 0.01 U. Recommend the larger: 0.01 cannot be measured at the oracle's own ceiling. A note more than a decision, here so it is not a silent change.
 5. **The caster cells and driver P1 (B865).** A: rule B865 now and fix the lab's drop to native's predicate before the freeze. B: freeze without it and leave conjurer, warlock and Vanilla's caster cells out of this round. Recommend A, since the round is the one that should not be redone.

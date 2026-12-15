@@ -2519,3 +2519,35 @@ refuses blocked and unmet `needs`, prints the gate, adds `--live`, and after the
 rows ship -> `table.apply` (which writes the game files under its lock). A smoke round never reaches the table (`--smoke-ok` is for the
 tests). Each round its own `--out` (`table.check_copy`); `--decisions ask` and a summary with open decisions never ship. town.txt is its own
 file kind (`table.FIXED_FILES`, `side_of` town): in the table as the record, never in the simulator, written back into its shipped text.
+
+## 28. Cost cuts, the measured budget and the freeze candidate (s5-plan.md package S5-F, branch `feat/s5-f`, 2026-12-15)
+
+Section 27 was taken by CA-1 while S5-F ran, so S5-F's record is 28. Numbers, tables and verdicts live in s5-plan.md 7.1 (the 20 fights with the claim and the order race), 7.2 (the cuts, the cut-4 replay table), 8 (the round re-priced) and 9.1 (the residue arms). This section is what was built and how it was proven.
+
+### 28.1 Built
+
+- `--oracle-order-pair <U>` (`Oracle.h OracleCfg::orderPair`, `orderPairW`): the order race's own pair width. Unset, the order race uses the action race's (`pairW`), so every existing output is unchanged. Cut 4's replay passes only at 0 (twins only, with `--oracle-nmin 4`): every road-on run sets `--oracle-order-pair 0`.
+- The oracle dump (`--oracle-dump`) carries what the strict road's pick reads: `pick` (the option played), `di` / `dl` (the defaults `Choose` was given), per option `f` (its fresh streams) and `gd` (the pair guard), and for an order race `g` (the first option that is the same order). `--oracle-dump-only actions|orders` (DIAGNOSTIC) keeps one kind of race out of a dump. The fresh streams are paid only by the dump.
+- `oracle_replay.py` rewritten to mirror `RunRace` line for line, the twin rule under the pair rule, `Choose`, and the order races in their own table. `tcrit` carries `Oracle.h TCrit`'s fifth term under 8 streams: without it the nmin-4 replay was off by one decision in 30 (pre-existing since the choice review, so 15.7's nmin-4 row was replayed at the lower t). `--check [--pair=<effective width>] [--nmin=N]` asserts the dump's own played option and rollout count.
+- `--mode-lines` (`ModeSet.h ModeOpts::lines`): `--mode-test` prints one `MODESCEN` line per (scenario, class) with each arm's mean, fights and standing.
+- `tools/iaus_sim/residue_arms.py` (`run` / `read`): the residue arms of s5-plan.md 9, paired by scenario, flips pooled over the classes, a three-way verdict. TO ADD A ROW: a `kResidue` row in `Move.h` and an entry in `ROWS`.
+- NOT built: cut 5 (static spots), cut 6 (the frozen rollout pass, to be measured after S1b's RayMemo lands, cap 28 to 39 percent), the place clustering of cut 4 (off by default, `ORCORDER clustered 0.0`).
+
+### 28.2 Proof
+
+- Identity (`_tuning/s5-f/compare.py`, outputs under `store.norm_output`): the freeze candidate `sim2` and `sim1` (the same code without the flag) against `simbase` (main `88fa88d3`) on 14 command shapes (road off v2, v3, v4, v4 on the list, point, strict, strict with kite, the spot test, the unit and util tests, the mode test, the mode generator, the road-off and the strict oracle) at 1 and 8 threads: the same output everywhere but the mode generator's header `bin=` (the FNV of the binary, by design: the rest of those lines is equal). The whole `--baseline` metric tables of v4, point, strict and strict with kite at 1 and 8 threads: the same.
+- 1 against 8 threads: the road-off and the strict oracle differ between 1 and 8 threads in BOTH binaries (main too). Re-read for this section: under `norm_output` the 1-thread and 8-thread outputs are the same multiset of lines, only the ORDER of the per-fight lines differs. The values do not.
+- Replay: `oracle_replay.py --check` 0 differences on 142 order decisions (knight 30, archer 19, warrior 66, evoker 27) and on the smoke dump (85). Planted mutants on the smoke dump: without `Choose` 61 differ, without the order group 25 differ.
+
+### 28.3 The freeze candidate
+
+`_tuning/s5-f/sim2`, sha256 `3eb432978f6074834094d3a9dcbb7ae8b87c37dd3c76104681901f445d9b4ae9`, built at code `c2f4e9c0` (`_tuning/s5-f/build.sh`, -O2, the gen'd vocabulary and sim knobs as `run.sh`).
+
+The branch then merged main `a0cfdc92`. Of the sim's inputs main changed `native/iaus/TownNeed.h` (new) and `native/iaus/TuningFile.cpp/.h`. No sim translation unit includes them (`obj-sim2-O2/*.d`). Re-proven, not assumed: `sim3` was built from the merged tree with the same script (`RT=` this worktree). Its sha256 differs (`1530979f...`), and every difference was accounted for: the worktree's path inside `SIM_ENV_DIR` (in `sim.o` and `RealClasses.o`, the two paths are the same length) and the GNU build-id, which hashes the rest. With the path set back (`sed`) and both build-ids removed (`objcopy --remove-section .note.gnu.build-id`), `sim2` and `sim3` are the same bytes (sha256 `969cef89...` for both). The other 14 objects are byte-equal as built, `sim.o` and `RealClasses.o` after the path swap. So the merge does not change the simulator: **sim2 stays the freeze candidate**. A build from another checkout path gives another sha256 for the same code. Compare with the path normalised and the build-id removed, as above.
+
+### 28.4 Differences from the plan
+
+- The residue arms ran 12 of 25 arms, 120 scenarios not 180, caps `strict` (s5-plan.md 9.1 names the 13 not run).
+- The oracle pilot ran scenarios 0 to 5 (not 40) at 4 lucks. The judge resolves no scenario under 8 lucks, so the pilot measured cost and not the resolved share. 5.5 and section 8 count about 4 fights a scenario, the judge needs at least 8: s5-plan.md 8 records the conflict for a decision.
+- 7.1's rank and off casters and off blades were not re-run on the claim binary (trim). The older rows stand in, labelled.
+- Section 8's budget is now 3.75 times the plan's first estimate (750 s an oracle fight on the road, not 200).
