@@ -28,6 +28,8 @@
 #include "Config.h"
 #include "Runtime.h"
 #include "Vocabulary.h"
+#include "Followers.h"
+#include "classes/Classes.h"
 #include "cast/Actuation.h"
 #include "cast/SummonRule.h"
 
@@ -283,9 +285,174 @@ namespace MFO::SelfTest {
             return Step::Fail(std::format("no Limit verdict with one familiar held 10 s: {}", Facts(c, l)));
         }
 
+        // ── class.conjurer_summons (fix/summon-rows) ──────────────────────────────────────────────────────────────────
+        // The Conjurer's default COMBAT table (the gambit-table road, iausCombat off) must summon in a fight: cond.self_no_summon -> cast a
+        // summon on self, and cast again after the creature falls. The run does NOT add a row: it equips the class through the real road
+        // (Classes::EquipClass lays the class's default table and queues the spell pick), taught Conjure Familiar + lent magicka, in a spawned
+        // fight; the follower's own table acts (no temp row, so no exclusive mode). PASS = a summon of his own is live within 20 s of COMBAT
+        // time (seconds spent in combat since the summon row was armed), the run dispels it, and a NEW creature is live within 20 combat
+        // seconds, the first one gone. FAIL = the table has no summon row, the row never got a spell, or a window of combat passed with no
+        // summon. The follower must not already be a Conjurer (the run swaps his table and hands it back at the end).
+        enum : int {
+            kCjArmedAt   = 0,   // run seconds the summon row was found enabled with a spell (0 = not yet)
+            kCjCombatSec = 1,   // combat seconds counted since the current window opened
+            kCjLastTick  = 2,   // run seconds of the last step (for the combat-second delta)
+            kCjFirstId   = 3,   // the first creature's FormID
+            kCjFirstAt   = 4,   // run seconds the first creature was first seen live
+            kCjPrior     = 5,   // the class he had before + 1 (0 = none); read before the equip
+            kCjDispelled = 6,   // run seconds the dispel was posted (0 = not yet)
+            kCjEquipAt   = 7,   // run seconds the class was equipped
+        };
+        enum : int { kCjEquipped = 0, kCjHadStored = 1 };
+        constexpr float kCjWindowCombatSec = 20.0f;
+
+        const char* ConjurerPre(Ctx& c) {
+            if (!Classes::Active()) return "the class add-on live (MFO_Classes.esl + bClassTree = 1)";
+            if (!Classes::Writable()) return "MCLS writable (the loaded record was newer than this DLL: read-only)";
+            if (!c.state || c.state->iausCombat) return "the gambit-table road (his combat IAUS switch off)";
+            if (!Runtime::CastPathsVerified()) return "a runtime whose cast paths are verified (1.6.1170 / 1.5.97 / 1.7.104)";
+            if (Classes::GetEquipped(c.id) == static_cast<std::uint8_t>(Classes::Id::Conjurer)) return "a follower who is not already a Conjurer (the run swaps his table)";
+            if (Classes::HasStoredTable(c.id, Classes::Id::Conjurer)) return "a follower with no remembered Conjurer table (the run needs the first-equip defaults)";
+            const RE::FormID spID = VanillaForm(kConjureFamiliar);
+            auto*            sp   = spID ? RE::TESForm::LookupByID<RE::SpellItem>(spID) : nullptr;
+            if (!sp || !Actuation::IsSummonSpell(sp)) return "Skyrim.esm Conjure Familiar (000640B6) resolvable as a summon spell";
+            const auto fx = EffectMirror::Get(c.follower);
+            if (!fx) return "his active effects readable (the effect mirror, next tick)";
+            for (const auto& e : fx->fx)
+                if (e.summon || e.reanimate) return "no summoned / reanimated creature of his own (wait for it to end)";
+            c.s->set[0] = { spID };
+            return nullptr;
+        }
+        void ConjurerFix(Ctx& c, FixtureRequest& r) {
+            r.cls.snapshot = true;
+            r.spells.push_back(c.s->set[0][0]);
+            r.magickaLend   = 600.0f;   // permanent, taken back: covers any summon he picks at the cost-parity price
+            r.fillMagicka   = true;
+            r.spawn.on       = true;
+            r.spawn.respawns = 6;
+        }
+        std::string TableText(const std::vector<Gambit>& a_rows) {
+            std::string o;
+            for (const auto& g : a_rows)
+                o += std::format("{}[{} -> {}{} {}]", o.empty() ? "" : " ", g.conditionOpcode, g.actionOpcode, g.enabled ? "" : " (off)",
+                                 g.actionParamForm ? std::format("{:08X}", g.actionParamForm) : std::string("no spell"));
+            return o.empty() ? std::string("empty") : o;
+        }
+        // The first live summon of his own whose creature is not `a_not`: its id and spell. Any summon, whichever spell the pick chose.
+        // a_notLive = a_not itself is still live. a_read = the effect mirror was readable.
+        bool OwnSummon(RE::Actor* a_follower, RE::FormID a_not, RE::FormID& a_id, RE::FormID& a_spell, bool& a_read, bool& a_notLive) {
+            a_notLive = false;
+            const auto fx = EffectMirror::Get(a_follower);
+            a_read = fx != nullptr;
+            if (!fx) return false;
+            bool found = false;
+            for (const auto& e : fx->fx) {
+                if (!e.summon || !e.spell || !e.commandedLive || !e.commandedId) continue;
+                if (e.commandedId == a_not) { a_notLive = true; continue; }
+                if (!found) { a_id = e.commandedId; a_spell = e.spell->GetFormID(); found = true; }
+            }
+            return found;
+        }
+        std::string ConjurerFacts(Ctx& c) {
+            const RE::FormID sp = c.s->set[1].empty() ? c.s->set[0][0] : c.s->set[1][0];
+            const auto       v  = Actuation::DevReadSummon(c.id, sp);
+            auto*            avo = c.follower->AsActorValueOwner();
+            return std::format("combat seconds in this window {:.1f}; his table: {}; casts of {:08X} {}, last verdict {}; magicka now {:.0f}", c.s->n[kCjCombatSec],
+                               TableText(c.state->combat()), sp, v.casts, VerdictWord(v.lastVerdict), avo ? avo->GetActorValue(RE::ActorValue::kMagicka) : -1.0f);
+        }
+        Step ConjurerStep(Ctx& c) {
+            auto& s = *c.s;
+            PostManaTopUp(c.id);   // the run keeps his magicka full (the lend raises the cap; the damage comes off every step)
+            if (!s.b[kCjEquipped]) {
+                const auto it = g_followers.find(c.id);
+                if (it == g_followers.end()) return Step::RetryCant("his follower record is not there");
+                const auto prior = Classes::GetEquipped(c.id);
+                s.b[kCjHadStored] = Classes::HasStoredTable(c.id, Classes::Id::Conjurer);
+                if (!Classes::SetUnlocked(c.id, Classes::GetUnlocked(c.id) | Classes::Bit(Classes::Id::Conjurer)))
+                    return Step::RetryCant("could not unlock the Conjurer class on him (a Classes writer refused)");
+                const auto res = Classes::EquipClass(c.id, Classes::Id::Conjurer, it->second);
+                if (res != Classes::EquipResult::Defaults)
+                    return Step::RetryCant("the Conjurer equip did not lay the first-equip DEFAULT table (a refusal, or a remembered table was handed back)");
+                s.n[kCjPrior] = prior < Classes::kClassCount ? prior + 1.0 : 0.0;
+                s.b[kCjEquipped] = true;
+                s.n[kCjEquipAt]  = c.elapsed;
+                s.n[kCjLastTick] = c.elapsed;
+                return Step::Continue();
+            }
+            // Armed = the default table has its summon row, enabled, with the spell the pick chose.
+            if (s.n[kCjArmedAt] == 0.0) {
+                const Gambit* row = nullptr;
+                for (const auto& g : c.state->combat())
+                    if (g.conditionOpcode == Vocab::kCondSelfNoSummon && g.actionOpcode == Vocab::kActCastSelf) { row = &g; break; }
+                if (!row) return Step::Fail("the Conjurer default combat table has NO summon row (cond.self_no_summon -> act.cast_self): " + TableText(c.state->combat()));
+                if (row->enabled && row->actionParamForm != 0) {
+                    s.n[kCjArmedAt] = c.elapsed;
+                    s.set[1] = { row->actionParamForm };
+                    spdlog::info("[selftest] class.conjurer_summons {:08X}: the summon row is armed with {:08X} at t={:.1f}s; table: {}", c.id,
+                                 row->actionParamForm, c.elapsed, TableText(c.state->combat()));
+                } else if (c.elapsed - s.n[kCjEquipAt] > 20.0f) {
+                    return Step::Fail("the summon row never got a spell 20 s after the equip (he knows Conjure Familiar by the fixture): " + TableText(c.state->combat()));
+                }
+                s.n[kCjLastTick] = c.elapsed;
+                return Step::Continue();
+            }
+            const float dt = static_cast<float>(c.elapsed - s.n[kCjLastTick]);
+            s.n[kCjLastTick] = c.elapsed;
+            if (c.inCombat && dt > 0.0f && dt < 5.0f) s.n[kCjCombatSec] += dt;
+            RE::FormID id = 0, spell = 0;
+            bool       read = false, firstLive = false;
+            const auto first = static_cast<RE::FormID>(s.n[kCjFirstId]);
+            const bool seen  = OwnSummon(c.follower, first, id, spell, read, firstLive);
+            if (!read) return Step::Continue();
+            if (first == 0) {
+                if (seen) {
+                    s.n[kCjFirstId] = id;
+                    s.n[kCjFirstAt] = c.elapsed;
+                    s.set[1]        = { spell };
+                    spdlog::info("[selftest] class.conjurer_summons {:08X}: summon #1 {:08X} of {:08X} live after {:.1f} combat s (t={:.1f}s)", c.id, id,
+                                 spell, s.n[kCjCombatSec], c.elapsed);
+                    return Step::Continue();
+                }
+                if (s.n[kCjCombatSec] >= kCjWindowCombatSec) return Step::Fail("no summon of his own in 20 combat seconds: " + ConjurerFacts(c));
+                return Step::Continue();
+            }
+            if (s.n[kCjDispelled] == 0.0) {
+                if (c.elapsed - s.n[kCjFirstAt] >= 2.0f) {
+                    PostDispelSummons(c.id, s.set[1][0], "class.conjurer_summons: the run dispels his first summon");
+                    s.n[kCjDispelled] = c.elapsed;
+                    s.n[kCjCombatSec] = 0.0;   // the second window opens at the dispel
+                }
+                return Step::Continue();
+            }
+            if (seen && !firstLive) {
+                return Step::Pass(std::format("a summon {:08X} of {:08X} within the window, dispelled; a NEW summon {:08X} live {:.1f} combat s after the dispel; {}", first,
+                                              s.set[1][0], id, s.n[kCjCombatSec], ConjurerFacts(c)));
+            }
+            if (s.n[kCjCombatSec] >= kCjWindowCombatSec) return Step::Fail("not re-summoned in 20 combat seconds after the first fell: " + ConjurerFacts(c));
+            return Step::Continue();
+        }
+        Step ConjurerTimeout(Ctx& c) {
+            if (c.s->n[kCjArmedAt] == 0.0) return Step::Retry("the class equip / spell pick was not complete before the timeout; " + ConjurerFacts(c));
+            return Step::Retry("the fight did not give the window the run needs (the spawned foe fell before the combat seconds were counted); " + ConjurerFacts(c));
+        }
+        // Every end: dispel his creature, hand the tables back (his prior class's, or classes OFF), forget the Conjurer table the run made.
+        void ConjurerTeardown(RE::FormID a_id, Scratch& s) {
+            if (!s.b[kCjEquipped]) return;
+            if (!s.set[1].empty()) PostDispelSummons(a_id, s.set[1][0], "class.conjurer_summons teardown");
+            const auto it = g_followers.find(a_id);
+            if (it == g_followers.end()) return;
+            if (s.n[kCjPrior] > 0.0) Classes::EquipClass(a_id, static_cast<Classes::Id>(static_cast<int>(s.n[kCjPrior]) - 1), it->second);
+            else Classes::UnequipClass(a_id, it->second);
+            if (!s.b[kCjHadStored]) Classes::ClearStoredTable(a_id, Classes::Id::Conjurer);
+        }
+
     }
 
     void RegisterSummon() {
+        Register({ "class.conjurer_summons", "fix/summon-rows (T2 diagnosis item 1)",
+                   "(self-setup) the class add-on live, his combat on the gambit table, not already a Conjurer: the runner equips Conjurer through the real road, "
+                   "teaches Conjure Familiar, lends magicka and spawns a hostile; his default table summons in the fight and again after the first falls",
+                   240.0f, ConjurerPre, ConjurerFix, ConjurerStep, ConjurerTimeout, ConjurerTeardown });
         Register(Peaceful({ "summon.count_one_holds", "86e3e89w7",
                    "(self-setup) out of combat, no creature of his own up, no fight test running (magicka lent for the parity cost): a count-1 logistics row with room for "
                    "two holds exactly one familiar",

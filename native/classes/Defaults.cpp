@@ -6,6 +6,8 @@
 //   UnequipClass     classes OFF for him: store, take the class off, hand back the tables he had without classes.
 //   ResetClassTables the reset action: the equipped class's default combat rows again.
 //   OnRankUp         marth Q74: a rank-up appends the next default rows while his table is still the untouched prefix.
+//   MigrateLateDefaultsOnLoad  rows a class default set gained after saves held the older set (the Conjurer's summon pair) join a
+//                    table that is still the untouched OLD default set; an edited table is never touched.
 // The MCLS side of every switch is ONE compound write (detail::SwapClass, State.cpp); this file only builds rows and
 // replaces the follower's LIVE tables (FLWR's), which the caller owns.
 //
@@ -346,6 +348,40 @@ namespace MFO::Classes {
             return true;
         }
 
+        // ── late default rows (fix/summon-rows) ─────────────────────────────────────────────────────────────────
+        // A class default set can GAIN rows after saves already hold the older set (the Conjurer's summon pair: the two Todo rows
+        // became applied rows). OnRankUp only extends a table that is still the untouched default prefix of the CURRENT set, so a
+        // follower made before the change would keep the old set for good. MigrateLateDefaultsOnLoad (below) brings exactly the
+        // untouched-old tables to the new set; an edited table is never touched. The rows that were added late are named here, ONE
+        // place: to add a late row to another class's set, list its condition in IsLateDefaultRow.
+        bool IsLateDefaultRow(const Gambit& a_row) {
+            return a_row.conditionOpcode == Vocab::kCondSelfNoSummon || a_row.conditionOpcode == Vocab::kCondFoeAttackingMySummon;
+        }
+        // Is a_live exactly the first a_slots rows of a_set (the SameDefault identity)?
+        bool IsDefaultPrefix(const std::vector<Gambit>& a_live, const std::vector<const DefaultRow*>& a_set, std::size_t a_slots) {
+            const std::size_t n = (std::min<std::size_t>)(a_slots, a_set.size());
+            if (a_live.size() != n) return false;
+            for (std::size_t i = 0; i < n; ++i)
+                if (!SameDefault(a_live[i], a_set[i]->row)) return false;
+            return true;
+        }
+        enum class TableAge { Current, Old, Edited };
+        // a_defs = the class's FULL current default set. Current = his table is the untouched prefix of it; Old = it is the untouched
+        // prefix of the set WITHOUT the late rows (what shipped before); Edited = neither (the player's table).
+        TableAge ClassifyTable(const std::vector<Gambit>& a_live, const std::vector<DefaultRow>& a_defs, std::size_t a_slots) {
+            std::vector<const DefaultRow*> all, older;
+            for (const auto& d : a_defs) {
+                all.push_back(&d);
+                if (!IsLateDefaultRow(d.row)) older.push_back(&d);
+            }
+            if (IsDefaultPrefix(a_live, all, a_slots)) return TableAge::Current;
+            if (older.size() != all.size() && IsDefaultPrefix(a_live, older, a_slots)) return TableAge::Old;
+            return TableAge::Edited;
+        }
+        bool HasLateRows(const std::vector<DefaultRow>& a_defs) {
+            return std::any_of(a_defs.begin(), a_defs.end(), [](const DefaultRow& d) { return IsLateDefaultRow(d.row); });
+        }
+
         // Batch L (G13 / G14): the first equip of a class that ships logistics defaults (the Thief line: Steal when dark, Pick locks)
         // APPENDS them to the live logistics table, after a sneak row when the class sneaks always (kSneakAlways, card G1: the pre-check
         // needs a sneaking follower, and act.sneak is TRANSPARENT so the rows below it still run). A row he already has (same condition
@@ -481,5 +517,73 @@ namespace MFO::Classes {
                      "(marth Q74), {} waiting for a spell pick", a_follower, Get(static_cast<Id>(eq)).slug, static_cast<int>(a_before),
                      static_cast<int>(a_st.rank), had + 1, have, defs->size(), wants.size());
         if (!wants.empty()) PostPick(a_follower, static_cast<Id>(eq), std::move(wants));
+    }
+
+    // WORKER domain with the pump STOPPED (plugin.cpp kPostLoadGame, before StartPump: the same domain as SeedEvaluatorRules).
+    void MigrateLateDefaultsOnLoad() {
+        if (!Writable()) return;
+        int migrated = 0, edited = 0, cleared = 0;
+        for (const RE::FormID fid : detail::StoredFollowerIds()) {
+            const auto it = g_followers.find(fid);
+            const auto fc = GetFollower(fid);
+            if (it == g_followers.end() || !fc) continue;
+            FollowerState& st = it->second;
+            const std::size_t slots = SlotsForRank(st.rank, Table::Combat);
+            // His LIVE combat table (the equipped class's).
+            if (fc->equipped < kClassCount) {
+                const Id cls = static_cast<Id>(fc->equipped);
+                const auto defs = FullDefaults(cls);
+                if (defs && HasLateRows(*defs)) {
+                    auto& live = st.combat();
+                    const TableAge age = ClassifyTable(live, *defs, slots);
+                    if (age == TableAge::Edited) {
+                        ++edited;
+                        spdlog::info("[classes] {:08X} ({}): his combat table is not the untouched old default set -- the class's new default "
+                                     "rows are NOT added (the player's table stands)", fid, Get(cls).slug);
+                    } else if (age == TableAge::Old) {
+                        // The new set's top rows that fit his slots: a late row is laid down fresh (disabled until its spell is picked), an
+                        // old row keeps its own live Gambit (spell, enabled bit, uid) and moves down.
+                        const std::size_t n = (std::min<std::size_t>)(slots, defs->size());
+                        std::vector<Gambit> table;
+                        std::vector<Want> wants;
+                        std::size_t oldIdx = 0;
+                        for (std::size_t j = 0; j < n; ++j) {
+                            if (IsLateDefaultRow((*defs)[j].row)) LayDown(*defs, j, j + 1, table, wants);
+                            else if (oldIdx < live.size()) table.push_back(std::move(live[oldIdx++]));
+                        }
+                        live = std::move(table);
+                        ++migrated;
+                        spdlog::info("[classes] {:08X} ({}): his combat table was the untouched OLD default set -- now the new set's top {} of "
+                                     "{} row(s) ({} cast row(s) waiting for a spell pick)", fid, Get(cls).slug, live.size(), defs->size(),
+                                     wants.size());
+                        if (!wants.empty()) {
+                            // The pump is stopped now and StartPump changes its epoch: the pick is requested from the main thread's next
+                            // frame, after the pump runs (PostPick reads the epoch when it executes).
+                            if (MainThread::IsInstalled())
+                                MainThread::Post([fid, cls, w = std::move(wants)]() mutable { PostPick(fid, cls, std::move(w)); });
+                            else
+                                PostPick(fid, cls, std::move(wants));
+                        }
+                    }
+                }
+            }
+            // The tables he stored under classes he left (handed back on a re-equip): an untouched old one is dropped, so the next equip
+            // lays the new defaults; an edited one is left.
+            for (std::size_t i = 0; i < kClassCount; ++i) {
+                if (i == fc->equipped || !fc->tables[i]) continue;
+                const Id cls = static_cast<Id>(i);
+                const auto defs = FullDefaults(cls);
+                if (!defs || !HasLateRows(*defs)) continue;
+                if (ClassifyTable(*fc->tables[i], *defs, slots) != TableAge::Old) continue;
+                if (ClearStoredTable(fid, cls)) {
+                    ++cleared;
+                    spdlog::info("[classes] {:08X} ({}): his STORED combat table was the untouched old default set -- dropped, the next equip "
+                                 "lays the new defaults", fid, Get(cls).slug);
+                }
+            }
+        }
+        if (migrated || edited || cleared)
+            spdlog::info("[classes] late default rows on load: {} live table(s) migrated, {} edited table(s) left, {} stored table(s) dropped",
+                         migrated, edited, cleared);
     }
 }

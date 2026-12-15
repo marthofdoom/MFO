@@ -66,9 +66,6 @@ namespace MFO::Classes {
         constexpr const char* kTodoSneak        = "todo.act.sneak";                  // G1
         constexpr const char* kTodoShout        = "todo.act.shout";                  // G8
         constexpr const char* kTodoMark         = "todo.act.mark";                   // H-MARK (class-gated, G15)
-        constexpr const char* kTodoNoSummon     = "todo.cond.self_no_summon";        // G5 (cond.self_has_summon, negated)
-        constexpr const char* kTodoFoeHitsMySummon = "todo.cond.foe_attacking_my_summon"; // G6
-        constexpr const char* kTodoCorpse       = "todo.cond.corpse_within";         // G7
         constexpr const char* kTodoChargeAtMe   = "todo.cond.hostile_spell_charging_at_me"; // G11
 
         // ── weapon sets ─────────────────────────────────────────────────────────────────────────────
@@ -143,8 +140,8 @@ namespace MFO::Classes {
             G(Vocab::kCondFoeAny, Vocab::kActCastTarget, 0.0f, SpellRole::Destruction, kSelf),
             G(Vocab::kCondSelfMpBelow, Vocab::kActDrinkMagickaPotion, 0.20f) };
         constexpr DefaultGambit kConjurerG[] = {
-            Todo(kTodoNoSummon, Vocab::kActCastSelf, "G5", 0.0f, SpellRole::Summon),
-            Todo(kTodoFoeHitsMySummon, Vocab::kActCastTarget, "G6", 0.0f, SpellRole::Attack, kSelf),
+            G(Vocab::kCondSelfNoSummon, Vocab::kActCastSelf, 0.0f, SpellRole::Summon),
+            G(Vocab::kCondFoeAttackingMySummon, Vocab::kActCastTarget, 0.0f, SpellRole::Attack, kSelf),
             G(Vocab::kCondFoeAny, Vocab::kActCastTarget, 0.0f, SpellRole::Attack, kSelf),
             G(Vocab::kCondSelfMpBelow, Vocab::kActDrinkMagickaPotion, 0.25f),
             G(Vocab::kCondFoeWithinRange, Vocab::kActEquipMelee, 150.0f) };   // dagger when something is on it
@@ -208,9 +205,9 @@ namespace MFO::Classes {
             G(Vocab::kCondFoeAny, Vocab::kActCastTarget, 0.0f, SpellRole::Destruction, kSelf),
             G(Vocab::kCondSelfMpBelow, Vocab::kActDrinkMagickaPotion, 0.20f) };
         constexpr DefaultGambit kNecromancerG[] = {   // Conjurer's set + reanimate a corpse
-            Todo(kTodoNoSummon, Vocab::kActCastSelf, "G5", 0.0f, SpellRole::Summon),
-            Todo(kTodoCorpse, Vocab::kActCastTarget, "G7", 0.0f, SpellRole::Reanimate, kSelf),
-            Todo(kTodoFoeHitsMySummon, Vocab::kActCastTarget, "G6", 0.0f, SpellRole::Attack, kSelf),
+            G(Vocab::kCondSelfNoSummon, Vocab::kActCastSelf, 0.0f, SpellRole::Summon),
+            G(Vocab::kCondCorpseWithin, Vocab::kActCastTarget, 0.0f, SpellRole::Reanimate, kSelf),
+            G(Vocab::kCondFoeAttackingMySummon, Vocab::kActCastTarget, 0.0f, SpellRole::Attack, kSelf),
             G(Vocab::kCondFoeAny, Vocab::kActCastTarget, 0.0f, SpellRole::Attack, kSelf),
             G(Vocab::kCondSelfMpBelow, Vocab::kActDrinkMagickaPotion, 0.25f),
             G(Vocab::kCondFoeWithinRange, Vocab::kActEquipMelee, 150.0f) };
@@ -229,7 +226,7 @@ namespace MFO::Classes {
             G(Vocab::kCondFoeWithinRange, Vocab::kActAttack, 400.0f),
             G(Vocab::kCondFoeAny, Vocab::kActEquipMelee) };
         constexpr DefaultGambit kSorcererG[] = {
-            Todo(kTodoNoSummon, Vocab::kActCastSelf, "G5", 0.0f, SpellRole::Summon),
+            G(Vocab::kCondSelfNoSummon, Vocab::kActCastSelf, 0.0f, SpellRole::Summon),
             G(Vocab::kCondAlways, Vocab::kActCastSelf, 0.0f, SpellRole::BoundWeapon),   // a bound weapon must count as melee for equip authority: G17
             G(Vocab::kCondFoeAny, Vocab::kActAttack) };
         // CHOICE: the ally heal threshold is the 70% party-healthy mark (marth: "the same 70% party healthy threshold"); the
