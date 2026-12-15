@@ -302,6 +302,29 @@ of a given change.
     new kind, ruling or sell road is a table row or one function. MAP.md names the extension point for each mechanism
     ("to add X, edit Y"). Briefs ask for it and reviews check it.
 
+13. **WOULD A REAL PERSON DO THIS? (marth 2026-12-15: "Every step anything does for mfo should be asking is this how a real
+    human would behave given the options the game allows. Now obviously the classes tint that. But many of these decisions
+    you or the agents make need to consider that. The goal of iaus is to create NPC actions that are so well
+    informed(especially at high rapport), that it is mind blowing compared to modern analogues of NPC ai.")**
+    Every design choice, plan, ruling question, test expectation and review asks: given the options the game allows, is
+    this what a capable, well-informed person in his place would do? Classes tint the answer, they do not replace it.
+    A follower with no class still fights, positions, loots, shops and rests like a thinking person. Prefer the
+    natural behaviour over a convenient rule, and say in the brief or review where a choice departs from it and why.
+    **"What the game allows" is WIDE (marth 2026-12-15: "what teh game allows is a wide gamut in modern skyrim,
+    espoecially with harbinger in play").** It is not vanilla follower AI. It is: every engine action the game has
+    (the player's own verbs: sneak, steal, pick locks, barter, rest, read, craft, use doors, ride, swim, block, bash,
+    shout), everything Harbinger can make an NPC do through a claim or a new facet (a missing engine action is a
+    Harbinger ask, not a limit), and what installed mods add, detected at runtime and never from list data (parkour,
+    animations, combat and movement frameworks). A plan that says "the game cannot do X" must name the seat or verb it
+    checked and why Harbinger cannot serve it.
+    **The end goal (marth 2026-12-15): "the final stop for hartbinger and IAUS is a proper implementation of radiant AI
+    bethesda originally envisioned. For ALL npcs. Using sims liek needs systems, and the existing morality/alignment. So
+    it would be correct top view MFO as the pilot program where we push the limits of what real behaviour woudl look
+    like."** MFO is the pilot: what IAUS and Harbinger learn on followers must later run for every NPC. So design
+    decision code to be actor-generic (needs, morality/aggression/confidence/assistance, relationships read from the
+    actor, not from "is a follower"), keep follower-only rules (rapport, player orders, gambits) as a layer on top, and
+    say in a plan where something would not generalize to all NPCs and why.
+
 ## The five things that corrupt saves or crash — verify before touching
 
 1. **Co-save layout** (`Serialization.cpp`, `logistics/Storage.cpp`, `ProgAllocator::CoSaveSave/Load`,
