@@ -421,4 +421,16 @@ namespace MFO::Logistics {
     void ForEachLoadedRefInRange(const RE::NiPoint3& a_origin, float a_radius,
                                  const std::function<RE::BSContainer::ForEachResult(RE::TESObjectREFR*)>& a_fn);
 
+#ifdef MFO_DEV_SELFTEST
+    // IAUS TOWN DEV SEAM (town redo T1, logistics/TownPlan.cpp; self-test town.needs_from_stock). The REAL town needs reader on his real inventory
+    // with Sentient AI forced OFF on a copy of his state, his health stock optionally read as 0 (his inventory and his rows untouched). Worker.
+    namespace Town {
+        struct DevNeedsOut {
+            bool        iausOn = false;      // Town::IausOn on the Sentient-AI-off copy
+            int         healthFloor = 0, healthTarget = 0, healthHave = -1, healthQuota = 0;
+            std::string line;                // the [town] wants text
+        };
+        void DevNeeds(RE::Actor* a_follower, const FollowerState& a_state, bool a_healthAsZero, DevNeedsOut& a_out);
+    }
+#endif
 }

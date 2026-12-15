@@ -239,6 +239,7 @@ if(MFO_DEV_SELFTEST)
         selftest/TestsPerkEffects.cpp
         selftest/TestsStorage.cpp
         selftest/TestsSummon.cpp
+        selftest/TestsTown.cpp
         selftest/TestsCarrier.cpp
         selftest/TestsChecks.cpp
         selftest/TestsSweep.cpp

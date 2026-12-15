@@ -930,12 +930,7 @@ namespace MFO::Logistics {
         std::vector<TradeBridge::NeedCat> Needs(RE::Actor* a_follower, const FollowerState& a_state, bool a_log);
         void NoteStock(RE::Actor* a_follower, const FollowerState& a_state, Clock::time_point a_now);
         void ClearTransientState();
-#ifdef MFO_DEV_SELFTEST
-        // DEV SEAM (town.needs_from_stock): the real needs reader on his real inventory with Sentient AI forced OFF on a copy of his state, and
-        // optionally one kind's stock read as 0 (his inventory and his rows untouched). Worker (the self-test's step).
-        struct DevNeedsOut { bool iausOn = false; int healthFloor = 0, healthTarget = 0, healthHave = -1, healthQuota = 0; std::string line; };
-        void DevNeeds(RE::Actor* a_follower, const FollowerState& a_state, bool a_healthAsZero, DevNeedsOut& a_out);
-#endif
+        // (the DEV seam Town::DevNeeds is declared in Logistics.h: the self-tests include only the public header)
     }
     // STEAL FOLLOWS LOOT (marth 2026-11-30: "With current rules (never steal if get caught, making getting caught impossible) stealing has the same rules
     //   as looting"; replaces the 11-13 thief-need rule): IausLootPlan appends Category::Steal for a sneaking Thief-line follower (his class ships an
