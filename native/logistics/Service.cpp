@@ -194,6 +194,72 @@ namespace MFO::Logistics {
     // R2-2): suppresses further match-yields until a heal really fires.
     static std::unordered_map<RE::FormID, Clock::time_point> g_healMatchYieldAt;
 
+#ifdef MFO_DEV_SELFTEST
+    // EXCLUSIVE SELF-TEST, THE RUN'S OWN LOGISTICS ROWS (1214b summon.count_*: the test's own logistics row never ran, because the
+    // exclusive gate in ServiceFollower returned before the rule table). Called ONLY from that gate, so nothing else of the service
+    // runs for him (no loot / errand / storage / potion / equip / economy, no stock snapshot, no travel backstop, no idle tail). It
+    // walks the logistics table through Eval::Evaluate, which in exclusive mode already yields ONLY the run's own rows (Evaluator.cpp,
+    // the RunRowUids filter), and runs ONE action shape: a summon cast (cast self / target / player naming a summon spell), on the
+    // same call the rule loop below makes (Actuation::CastSummonOnce, its "SUMMON = ONE-SHOT CONJURE" branch). Any other action a
+    // run row names is NOT run here (NoteGated); the runner refuses to start a test whose logistics temp row is not a summon cast
+    // (selftest/Runner.cpp, REACHABILITY GUARD), so this path and that guard describe the same set. Same cadence (g_nextTick,
+    // kLogisticsInterval), the same bLogistics switch and the same can-act gate as the real loop. WORKER, like ServiceFollower; no engine write (CastSummonOnce
+    // posts its cast to the main thread).
+    // EVIDENCE (review F3 of 1d9fca2b): every outcome, the skips included (cannot act, a substrate pair standing, the spell not on him),
+    // is one `[logistics] ... self-test run row` line per change of outcome, and the de-dup starts over for each run (keyed by the run's
+    // first row uid, unique per run), so a run that never casts always says why in its own lines.
+    static void ServiceRunRowsOnly(RE::Actor* a_follower, const FollowerState& a_state, Clock::time_point a_now) {
+        if (!Config::g_logistics.load()) return;   // the real loop's subsystem switch (bLogistics 0 = no logistics row runs)
+        const auto id  = a_follower->GetFormID();
+        auto&      due = g_nextTick[id];
+        if (due.time_since_epoch().count() != 0 && a_now < due) return;
+        due = a_now + kLogisticsInterval;
+        struct LastWhy { std::uint32_t run = 0; std::string why; };
+        static std::unordered_map<RE::FormID, LastWhy> s_lastWhy;   // worker-serial: one line per change of outcome, per run
+        auto& last = s_lastWhy[id];
+        {
+            const auto uids = SelfTest::RunRowUids(id);
+            const std::uint32_t run = uids.empty() ? 0 : uids.front();
+            if (last.run != run) last = { run, {} };
+        }
+        const auto note = [&](int a_rank, RE::FormID a_spell, int a_want, const std::string& a_why) {
+            if (last.why == a_why) return;
+            last.why = a_why;
+            spdlog::info("[logistics] {:08X} self-test run row {} (summon {:08X}, count {}): {}", id, a_rank, a_spell, a_want, a_why);
+        };
+        if (const char* why = Actuation::CannotActReason(a_follower)) {
+            note(-1, 0, 0, std::string("skipped, he cannot act: ") + why);
+            return;
+        }
+        for (int start = 0;;) {
+            const auto choice = Eval::Evaluate(a_follower, a_state, Table::Logistics, start);
+            if (choice.rank < 0) break;
+            start = choice.rank + 1;
+            const auto& op = choice.actionOpcode;
+            RE::SpellItem* sp = nullptr;
+            if (op == Vocab::kActCastSelf || op == Vocab::kActCastTarget || op == Vocab::kActCastPlayer)
+                sp = RE::TESForm::LookupByID<RE::SpellItem>(choice.actionParam);
+            if (!sp || !Actuation::IsSummonSpell(sp)) {
+                SelfTest::NoteGated(id, "a run logistics row whose action is not a summon cast (exclusive mode runs only those)");
+                continue;
+            }
+            // the rule loop's own skips, same order, each logged
+            if (APMFBridge::SubstrateCastPending(id)) {
+                note(choice.rank, sp->GetFormID(), choice.summonWant, "skipped, an out-of-combat substrate pair stands for him");
+                continue;
+            }
+            if (!a_follower->HasSpell(sp)) {
+                note(choice.rank, sp->GetFormID(), choice.summonWant, "skipped, he does not know the spell (the fixture's teach is gone)");
+                continue;
+            }
+            const auto out = Actuation::CastSummonOnce(a_follower, sp, choice.rank, "logistics", op, choice.summonWant);
+            if (out.reason != "summon dispatched to the main thread")   // a dispatch: the main thread's [summon] line says it
+                note(choice.rank, sp->GetFormID(), choice.summonWant, out.reason);
+            if (out.result == Actuation::Result::Fired) break;   // the rule loop's own stop (CastSummonOnce is transparent today)
+        }
+    }
+#endif
+
     void ServiceFollower(RE::Actor* a_follower, const FollowerState& a_state) {
         if (!a_follower) return;
         if (!InvSnap::Ready(a_follower)) return;   // INVARIANTS #84: nothing here is decided, confirmed or pruned on an unread pack (never inside a tick for a party member: the tick gate)
@@ -206,9 +272,11 @@ namespace MFO::Logistics {
         // EXCLUSIVE SELF-TEST (selftest/SelfTest.h ExclusiveActive): while a run with temp rows is active on him, no loot / errand /
         // storage / potion / equip-authority / economy action runs ("When tests are running only test actions run"). A loot trip armed
         // before the run began is ended the way his own combat ends it, so nothing keeps walking him away from the test.
+        // The run's OWN logistics rows (only summon casts) still run, through ServiceRunRowsOnly and nothing else.
         if (SelfTest::ExclusiveActive(a_follower->GetFormID())) {
             SelfTest::NoteGated(a_follower->GetFormID(), "logistics service (loot, errands, storage, potions, equip, economy)");
             ReleaseTravelOnCombat(a_follower);
+            ServiceRunRowsOnly(a_follower, a_state, Clock::now());
             return;
         }
 #endif

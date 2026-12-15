@@ -42,11 +42,11 @@ Per follower, on the AddTask worker (`Scheduler::Tick` -> `SelfTest::Tick`):
 
 | Phase | What happens | Log |
 |---|---|---|
-| pick | Once a second: the first test in registry order (highest value first) that is not complete, not running elsewhere, not backing off for this follower, and whose `precondition()` holds. No test starts while fixtures or class restore points from a load are still being put back. | `[selftest] START <id> (<ref>) on <follower> ...: setup asked: ...` |
+| pick | Once a second: the test with the fewest attempts this load (registry order, highest value first, breaks a tie) that is not complete, not retired for this load, not running elsewhere, not backing off for this follower, and whose `precondition()` holds. No test starts while fixtures or class restore points from a load are still being put back. | `[selftest] START <id> (<ref>) on <follower> ...: setup asked: ...` |
 | setup (main thread) | Items / spells the follower lacks are added; if the test wants a hostile: the SAFETY check, then the follower is hurt (if asked) and ONE weak hostile is spawned and set on him. Waits up to 10 s. A safety refusal is a RETRY (info level, 120 s backoff), never an error. | `[selftest] fixtures for <id> ...` |
 | setup (worker) | Class snapshot, temp rows (front of the table), probe flags. Every step logs at info. | `[selftest] setup <fid>: TEMP ROW uid ...`, `... class snapshot taken`, `... probe ... ON in memory` |
-| drive | `step()` every 0.5 s of unpaused run time until it returns a verdict, or the test's timeout fires (`onTimeout()`, default FAIL). A spawn run counts as "in combat" for the first 10 s (the hostile is walking up); a dead hostile is replaced (bounded, default 3, H5 6). | |
-| end | **PASS / FAIL / INFO**: complete, kept in the co-save, never run again. **RETRY**: the situation did not allow a judgement (hostile died, pool too low, safety refusal); stays pending, 30 s backoff on that follower. **ABORT**: the follower left / died / lost the rule, or setup failed (error level); stays pending. Every end TEARS DOWN first (rows, class state, probes), then removes the fixtures, the spawn and the damage. | `[selftest] PASS\|FAIL\|INFO\|RETRY\|ABORT <id> <follower> t=<s>: <evidence> \| setup: ...` then `teardown (<id>) ...` lines |
+| drive | `step()` every 0.5 s of unpaused run time until it returns a verdict, or the test's timeout fires (`onTimeout()`, default RETRY). A spawn run counts as "in combat" for the first 20 s (the hostile is walking up); a follower never in combat by then is a FIXTURE RETRY (section 8.1); a dead hostile is replaced (bounded, default 3, H5 6). | |
+| end | **PASS / FAIL / INFO**: complete, kept in the co-save, never run again. **RETRY**: the situation did not allow a judgement (hostile died, pool too low, safety refusal); stays pending, 30 s backoff on that follower, and counts toward the attempt budget (section 8.1: **RETIRED** / **BLOCKED** for the load when it is spent). **ABORT**: the follower left / died / lost the rule, or setup failed (error level); stays pending. Every end TEARS DOWN first (rows, class state, probes), then removes the fixtures, the spawn and the damage. | `[selftest] PASS\|FAIL\|INFO\|RETRY\|ABORT <id> <follower> t=<s>: <evidence> \| setup: ...` then `teardown (<id>) ...` lines |
 | pending | After every load (one line per test, plus one `MANUAL` line per human check) and after every completion (one summary line). When nothing is pending: the ALL DONE line. | `[selftest] pending (3 of 20, after load): ... \| complete 1: PASS 1, FAIL 0, INFO 0 \| 1 follower(s) hold ...` |
 
 Never masked: a fixture that did not land, a removal that did not take, a row still in a table, a class state that did not restore, an unresolvable follower, all log at ERROR and say what was left.
@@ -174,11 +174,56 @@ Log: `[selftest] ...MFO_SelfTest.ini: reset generation 0 -> 1: cleared N result(
    * `const char* Pre(Ctx& c)`: `nullptr` when the test can start now, else a short static text of what is missing. Stash what you found in `c.s->set[]` / `c.s->n[]`.
    * `void Fix(Ctx& c, FixtureRequest& r)`: the self-setup (section 3): items, spells, `r.rows.push_back(Row(...))`, `r.cls.snapshot`, `r.spawn`, `r.probes`.
    * `Step St(Ctx& c)`: every 0.5 s. `Step::Continue()`, `Pass(e)`, `Fail(e)`, `Info(e)` (a measurement, complete) or `Retry(why)`. `c.hostile` is the live spawned hostile; `c.inCombat` includes the 10 s grace. A test may call the class writers through `ApplyClass()` after its `cls.snapshot`.
-   * optional `Step To(Ctx& c)`: the verdict at timeout (default FAIL).
-3. Add ONE `Register({ id, ref, needs, timeoutSec, Pre, Fix, St, To });` line. Registry order is pick order.
+   * optional `Step To(Ctx& c)`: the verdict at timeout (default RETRY "no verdict within the timeout"; since 1214b a timer alone is never a FAIL).
+3. Add ONE `Register({ id, ref, needs, timeoutSec, Pre, Fix, St, To });` line. Registry order is the tie-break of the pick order (fewest attempts this load first).
 4. Evidence must let a reader judge without the code: names, counts, times. Never judge from a timer alone.
 5. Need a number the DLL does not expose? Add the smallest dev-only read accessor inside `#ifdef MFO_DEV_SELFTEST` in the owning subsystem (section 11), or STOP if it would touch release logic.
 6. Add the row to section 4 and to MAP.md section 10.
+
+### 8.1 Test-authoring rules (1214b; marth 2026-12-14: "i dont want to run into this again, make sure opus fixes every current and future test")
+
+The 1214b field round started 13 of 56 tests in 15 minutes: eight tests cycled (costparity.concentration x11, summon.count_one_holds x9)
+and starved the rest. What the RUNNER now guarantees for every test, with no opt-in (`Runner.cpp`):
+
+* **Bounded attempts.** Every end that is not PASS / FAIL / INFO counts (RETRY of any kind, RetryCant, ABORT, timeout, an intruder hold past the
+  timeout): `kAttemptCap` = 3 per test per load, all followers. A t=0 spawn-gate refusal counts toward `kRefusalCap` = 5 instead. On exhaustion the
+  test is **RETIRED** for the load: one `[selftest] RETIRED <id> ...` WARN line naming the last reason; not persisted, the next load tries again.
+  `Step::Blocked(why)` retires at once with the word **BLOCKED** (an input of this game / load order the runner cannot supply).
+* **No starvation.** The pick takes the test with the FEWEST attempts this load first; a test that has never run always goes before a re-try.
+* **A finite timeout.** `Register()` refuses (ERROR, first pump tick) a test whose timeout is not finite, > 0 and <= `kMaxTimeoutSec` (900 s), or
+  that has no `ref` / `needs` text.
+* **A real fight for every spawn run.** The foe is placed on the follower's walkable navmesh (`NavSpots.cpp WalkPoints`, nearest to the old
+  straight-ahead point, walk 0.6-1.5 x 700 u), and the fight is started BOTH ways (the foe on him, him on the foe; exclusive mode gates his own
+  engage-on-sight). A follower still never in combat when the walk-up grace ends is a **FIXTURE** RETRY judged by the runner, before `step()`
+  could misread it as "the fight ended".
+* **Reachable rows.** Any temp row puts him in exclusive mode, and exclusive mode returns from `Logistics::ServiceFollower` before
+  the service's own work (loot, errands, storage, potions, equip, economy). The run's OWN logistics rows whose action is a SUMMON CAST still
+  run (1214c, `logistics/Service.cpp ServiceRunRowsOnly`, called only from that gate: the same `bLogistics` switch, cadence, can-act gate
+  and `Actuation::CastSummonOnce` call as the rule loop; nothing else). A temp LOGISTICS row with any other action is BLOCKED at START
+  (`Runner.cpp`, REACHABILITY GUARD), since it could never fire. The guard and `ServiceRunRowsOnly` describe the same set: to run another
+  logistics action under a test, extend both together.
+
+What the AUTHOR must still do:
+
+1. **Make the tested action reachable by the fixture alone.** Ask for everything the action needs: the spell, the magicka (`magickaLendCover`),
+   the wound (`hurtPct`, deep enough for the window you need), the foe KIND (a ward or any "reacts to a spell" action needs a spell-casting foe:
+   `r.spawn.baseLocal = 0x000C3C9F`). Never rely on the player, another follower or the place.
+2. **Read what the product actually did, not what you expect it to pick.** A product selector (NearestAlly, the road a cast takes) decides
+   at fire time; read the outcome on every candidate (class.ally_buff_strength 1214b), or the read can never match.
+3. **Grade only what the code under test controls.** A list's records, a Harbinger seat another plugin took, an old ESP are `Step::Blocked`,
+   not FAIL. Names and other free text are never an oracle on a modded list (fix.fortify_health_buff 1214b).
+4. **Guard every derived number.** A sample that was never taken (a zero timestamp) must not reach arithmetic (costparity.concentration read a
+   -52540 s channel in 1214b).
+5. **Give the timeout a meaning.** An `onTimeout` that says what was and was not observed; FAIL there only when the situation the test needs
+   was established and the product did not act. With no `onTimeout` the timeout is a RETRY, so a step that waits forever AFTER its setup is
+   armed needs one, or a product that never acts retires silently instead of failing. "Armed" must be the PRODUCT having run, not the
+   runner's setup (review F1 of a34533c4, sharpened by the review of 1d9fca2b): `storage.chest_roundtrip` FAILs only when `Storage::Tick`
+   stepped the armed trip past every hop deadline and it is still not done (`DevRoundTrip::steps` / `spanSec`), and RETRYs when the
+   logistics idle tail was not reached (a Wait / acting row, an errand, a loot walk) or combat came; `class.c6_carriers` FAILs only when a
+   scenario was applied >= 8 s before the timeout and no read-back came back (a main-thread pump stall; a dropped read is re-posted after
+   3 s); the `summon.count_*` tests FAIL when the row never cast out of combat with the spell still on him (a missing spell is a fixture
+   RETRY; every seam skip has its own `[logistics] ... self-test run row` line, reset per run).
+6. **Persisted FAILs from a test defect are cleared with a code-retest marker** (`Runner.cpp ApplyCodeRetest*`), or the fixed test never runs.
 
 ## 9. Known limits
 

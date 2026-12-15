@@ -96,7 +96,34 @@ namespace MFO::SelfTest {
                                      static_cast<std::int32_t>(baseId) });   // `before` = the BASE form id: cleanup only deletes an actor that still has it
                 g_spawnRef[a_token] = foe->GetFormID();
             }
-            foe->SetPosition(SpawnPointFor(a_follower), true);
+            // REACHABLE PLACEMENT (1214b: the foe stood 258-402 units ABOVE the follower, SetPosition does no ground / navmesh snap, so a straight-ahead
+            // point inside a slope put him on a ledge he could not walk off; his controller dropped after ~12 s and the fight never began). The point is
+            // taken from the follower's own walkable navmesh (NavSpots.cpp WalkPoints: ledges are not crossed), as close as possible to the old
+            // straight-ahead point, with a walk between 0.6 and 1.5 x kSpawnAhead. No navmesh read = the old point, said in the note (never masked).
+            const RE::NiPoint3 ideal = SpawnPointFor(a_follower);
+            RE::NiPoint3       at    = ideal;
+            std::string        placeNote;
+            {
+                std::string why;
+                const auto  pts  = WalkPoints(a_follower, nullptr, kSpawnAhead * 1.5f, why);
+                const auto* best = static_cast<const NavPoint*>(nullptr);
+                float       bestD = 0.0f;
+                for (const auto& n : pts) {
+                    if (n.walk < kSpawnAhead * 0.6f) continue;
+                    const float dx = n.p.x - ideal.x, dy = n.p.y - ideal.y;
+                    const float d  = dx * dx + dy * dy;
+                    if (!best || d < bestD) { best = &n; bestD = d; }
+                }
+                if (best) {
+                    at        = best->p;
+                    placeNote = std::format("placed on his walkable navmesh (walk {:.0f} u, {:.0f} u from the straight-ahead point, dz {:.0f})", best->walk,
+                                            std::sqrt(bestD), best->p.z - a_follower->GetPosition().z);
+                } else {
+                    placeNote = std::format("NO walkable navmesh point {:.0f}-{:.0f} u away ({}): the straight-ahead point, which may be unreachable",
+                                            kSpawnAhead * 0.6f, kSpawnAhead * 1.5f, why);
+                }
+            }
+            foe->SetPosition(at, true);
             if (a_spec.holdAliveHealth > 0.0f) {   // Q2: keep him alive until the verdict (the party killed the 12-07 foes in ~5 s); deleted at teardown, no take-back
                 if (auto* avo = foe->AsActorValueOwner()) {
                     const float before = foe->GetActorValueModifier(RE::ACTOR_VALUE_MODIFIER::kTemporary, RE::ActorValue::kHealth);
@@ -110,10 +137,17 @@ namespace MFO::SelfTest {
                                      foe->GetFormID(), a_spec.holdAliveHealth, before, after, avo->GetActorValue(RE::ActorValue::kHealth));
                 }
             }
-            const bool engaged = StartCombatOn(foe, a_follower);
-            a_note = std::format("spawned {:08X} '{}' (Skyrim.esm base {:06X}) ~700 units from the follower; StartCombat {}",
+            // THE FIGHT IS STARTED BOTH WAYS (1214b): the foe on the follower, and the follower on the foe. Exclusive mode gates his own
+            // out-of-combat engage-on-sight (scheduler/CombatScan.cpp), and a follower does not start a fight on his own, so with only the foe's
+            // side he fought only if the foe reached and hit him. Being in a fight with the run's own foe is the fixture every spawn test asks
+            // for; the runner's "fight never started" check (Runner.cpp) says so loudly when even this does not hold.
+            const bool engaged    = StartCombatOn(foe, a_follower);
+            const bool folEngaged = StartCombatOn(a_follower, foe);
+            a_note = std::format("spawned {:08X} '{}' (Skyrim.esm base {:06X}) ~{:.0f} units from the follower, {}; StartCombat {}, follower on the foe {}",
                                  foe->GetFormID(), foe->GetName() ? foe->GetName() : "?", a_spec.baseLocal,
-                                 engaged ? "issued" : "NOT issued (runtime/seat refused: it fights only if it aggroes on its own)");
+                                 at.GetDistance(a_follower->GetPosition()), placeNote,
+                                 engaged ? "issued" : "NOT issued (runtime/seat refused: it fights only if it aggroes on its own)",
+                                 folEngaged ? "issued" : "NOT issued");
             PostPlacementCheck(foe->GetFormID(), a_follower->GetFormID(), a_testId);
             return true;
         }
@@ -206,7 +240,12 @@ namespace MFO::SelfTest {
 
     }
 
-    bool StartFoeCombat(RE::Actor* a_foe, RE::Actor* a_target) { return StartCombatOn(a_foe, a_target); }
+    // The runner's fight start, as at the spawn (1214b): the foe on the follower AND the follower on the foe. True when the foe's side was issued.
+    bool StartFoeCombat(RE::Actor* a_foe, RE::Actor* a_target) {
+        const bool ok = StartCombatOn(a_foe, a_target);
+        if (a_target && a_foe) StartCombatOn(a_target, a_foe);
+        return ok;
+    }
 
     void PostFixtureAdd(std::uint32_t a_token, const std::string& a_testId, RE::FormID a_follower,
                         FixtureRequest a_req) {

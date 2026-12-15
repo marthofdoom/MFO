@@ -160,7 +160,10 @@ namespace MFO::Logistics::Storage {
     // DEV builds only (selftest storage.chest_roundtrip, review F1): arm a REAL round trip of one copy of a_base between the
     // follower and the MFO chest, run by Tick on the worker (him -> chest, then chest -> him, each hop confirmed from his count).
     // Armed / disarmed by the self-test runner's setup (a probe bit), read by the test.
-    struct DevRoundTrip { bool armed = false, done = false, ok = false; std::string evidence; };
+    // steps / spanSec (review F1 of 1d9fca2b): how many times Tick stepped the armed trip, and the seconds from its first step to its last.
+    // Every hop has its own deadline (20 s + 30 s + 30 s), so a trip Tick keeps stepping is done within ~80 s of its first step; a trip not
+    // done is a starved Tick (the idle tail not reached) unless it was stepped past that span.
+    struct DevRoundTrip { bool armed = false, done = false, ok = false; std::uint32_t steps = 0; double spanSec = 0.0; int phase = 0; std::string evidence; };
     void         DevArmRoundTrip(RE::FormID a_follower, RE::FormID a_base);
     void         DevDisarmRoundTrip(RE::FormID a_follower);
     DevRoundTrip DevReadRoundTrip(RE::FormID a_follower);

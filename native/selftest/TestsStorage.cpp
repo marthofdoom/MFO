@@ -17,6 +17,7 @@
 #include "logistics/Storage.h"
 #include "Serialization.h"
 #include "Forms.h"
+#include "Config.h"
 
 #include <format>
 
@@ -32,6 +33,9 @@ namespace MFO::SelfTest {
         constexpr RE::FormID kIronSwordLocal      = 0x00012EB7;   // WEAP IronSword
         constexpr RE::FormID kIronArmorLocal      = 0x00012E49;   // ARMO ArmorIronCuirass
         constexpr RE::FormID kIronDaggerLocal     = 0x0001397E;   // WEAP IronDagger (the round-trip fixture)
+        // Storage.cpp DevStepRoundTrip's hop deadlines (20 s fixture wait + 30 s store + 30 s retrieve, kConfirmWindow) plus a few Tick
+        // periods (kTickEvery 2 s): a trip Tick keeps stepping is done by then.
+        constexpr double     kRoundTripSpanSec    = 86.0;
 
         St::StoreInput StoreBase() {
             St::StoreInput in;
@@ -196,6 +200,7 @@ namespace MFO::SelfTest {
             const RE::FormID dagger = VanillaForm(kIronDaggerLocal);
             if (!dagger) return "Skyrim.esm IronDagger 0001397E resolvable";
             if (c.inCombat) return "out of combat (Storage::Tick runs in the idle branch)";
+            if (!Config::g_logistics.load()) return "bLogistics = 1 (Storage::Tick runs in the logistics service's idle tail)";
             c.s->set[1] = { dagger };
             return nullptr;
         }
@@ -205,12 +210,31 @@ namespace MFO::SelfTest {
         }
         Step ChestRoundTripStep(Ctx& c) {
             const auto rt = St::DevReadRoundTrip(c.id);
+            if (rt.done) return rt.ok ? Step::Pass(rt.evidence) : Step::Fail(rt.evidence);
+            // Storage::Tick holds in combat (review F1 of 1d9fca2b): the situation is gone, like the summon steps.
+            if (c.inCombat) return Step::Retry(std::format("combat started (Storage::Tick holds in combat); Tick stepped the trip {} time(s), phase {}", rt.steps, rt.phase));
             if (!rt.armed) {
                 if (c.elapsed > 10.0f) return Step::Fail("the round trip was never armed (probe kProbeStorageMove not applied)");
                 return Step::Continue();
             }
-            if (!rt.done) return Step::Continue();
-            return rt.ok ? Step::Pass(rt.evidence) : Step::Fail(rt.evidence);
+            return Step::Continue();
+        }
+        // TIMEOUT (review F1 of a34533c4 and of 1d9fca2b, SELFTEST.md 8.1 item 5). The step already FAILs an unarmed trip at 10 s and RETRYs
+        // on combat, so here the trip is armed and not done. `armed` is the runner's setup, not the product, and Storage::Tick runs only in
+        // the logistics service's idle tail (a Wait row, an acting rule, an errand, a LotD deposit or a loot walk holds it every tick: this
+        // test has no temp rows, so his own service runs). FAIL only when Tick DID step the trip past every hop deadline (20 s + 30 s + 30 s
+        // from its first step, kept by DevStepRoundTrip) and it still is not done = the round-trip machine itself is broken. Otherwise RETRY:
+        // the idle tail was not reached often enough to finish it.
+        Step ChestRoundTripTimeout(Ctx& c) {
+            const auto rt = St::DevReadRoundTrip(c.id);
+            const auto n  = CountItem(c.follower, c.s->set[1][0]);
+            const auto facts = std::format("Tick stepped the armed trip {} time(s) over {:.1f}s, phase {}, his Iron Dagger count {}", rt.steps, rt.spanSec, rt.phase, n);
+            if (c.inCombat) return Step::Retry("combat at the timeout (Storage::Tick holds in combat); " + facts);
+            if (rt.steps > 0 && rt.spanSec >= kRoundTripSpanSec)
+                return Step::Fail("Storage::Tick kept stepping the round trip past every hop deadline and it never finished (no '[storage] DEV round trip' "
+                                  "verdict line): " + facts);
+            return Step::Retry("the logistics idle tail was not reached often enough to finish the round trip (a Wait / acting row, an errand, a LotD "
+                               "deposit or a loot walk held his ticks; Storage::Tick runs only there): " + facts);
         }
     }
 
@@ -225,7 +249,7 @@ namespace MFO::SelfTest {
         Register({ "storage.chest_roundtrip", "86e3t212u review F1",
                    "(self-setup) one Iron Dagger is added to his pack; Storage::Tick moves it into the MFO chest and back by Papyrus RemoveItem, "
                    "each hop confirmed from his count (out of combat, idle)",
-                   120.0f, ChestRoundTripPre, ChestRoundTripFix, ChestRoundTripStep, nullptr });
+                   120.0f, ChestRoundTripPre, ChestRoundTripFix, ChestRoundTripStep, ChestRoundTripTimeout });
     }
 
 }

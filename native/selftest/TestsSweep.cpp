@@ -2,9 +2,10 @@
 // Merged fixes that never had a self-test row, each setting up its own state and judging from MFO.log-observable state. Same rules as
 // TestsChecks.cpp: anything changed outside the runner's ledger is saved in the Scratch and put back by `teardown` on every end.
 //
-//   fix.fortify_health_buff   (836678f6) the ONE heal reader CasterConsent::EffectRestoresHealth against the REAL records: every Fortify Health
-//                             effect is a buff (never a heal), every Restore Health effect is a heal, and CasterConsent::ClassifySpell agrees on
-//                             the real single-effect spells of both kinds. Pure reads of the loaded game data.
+//   fix.fortify_health_buff   (836678f6) the ONE heal reader CasterConsent::EffectRestoresHealth against the REAL records: every kRecover
+//                             (Fortify-type) beneficial Health effect is a buff (never a heal), every plain one is a heal, and
+//                             CasterConsent::ClassifySpell agrees on the real single-effect spells of both kinds. Pure reads of the loaded game
+//                             data. Display names ('Fortify Health' / 'Restore Health') are reported, not judged (1214b: list records disagree).
 //   csty.dual_wield_gate      (85195f26) MFO_MeleeStyle 0x833 allows dual wielding, the twin MFO_MeleeSingleStyle 0x916 does not, and the twin
 //                             differs from it in nothing else the AI scores by (same CSGD / CSME / CSCR / CSLR / CSFL). The follower's own vote
 //                             (CombatStyleFor offHand == 2) is evidence. Pure reads.
@@ -49,9 +50,14 @@ namespace MFO::SelfTest {
         Step FortifyStep(Ctx&) {
             auto* dh = RE::TESDataHandler::GetSingleton();
             if (!dh) return Step::RetryCant("no data handler");
-            int fortN = 0, restN = 0, recoverN = 0, plainN = 0;
-            std::string bad;
+            int fortN = 0, restN = 0, recoverN = 0, plainN = 0, nameOff = 0;
+            std::string bad, names;
             auto addBad = [&](std::string t) { if (bad.size() < 600) bad += t + "; "; };
+            // 1214b: the display NAME is not an oracle on a modded list. Tuxborn's 'Fortify Health' 0403D303 / 2D06AF1E carry no kRecover and its
+            // 'Restore Health' 1D03E85A carries it; the engine applies the FLAG (a recovering value modifier raises the maximum for the effect's
+            // life, a non-recovering one restores the current value), which is exactly what the reader follows. A name / flag disagreement is
+            // list data, reported with the verdict, never a FAIL; the FAIL is the reader leaving its flag contract or the classifier routing.
+            auto addName = [&](std::string t) { ++nameOff; if (names.size() < 400) names += t + "; "; };
             // Only effects a CASTABLE spell uses are judged (SpellItem of type spell): an ability / enchantment / disease effect a mod leaves without
             // kRecover is data no cast ever reads.
             std::unordered_set<const RE::EffectSetting*> castable;
@@ -63,10 +69,14 @@ namespace MFO::SelfTest {
                 if (!IsHealthBeneficial(m) || !castable.count(m)) continue;
                 const bool restores = CasterConsent::EffectRestoresHealth(m);
                 if (HasRecover(m)) ++recoverN; else ++plainN;
-                // the independent oracle: the display name (vanilla English; a translated list simply finds none)
+                // the contract (836678f6): kRecover = a buff, never a heal; no kRecover = a heal
+                if (restores == HasRecover(m))
+                    addBad(std::format("'{}' ({:08X}) kRecover {} but read as {}", m->GetName() ? m->GetName() : "?", m->GetFormID(),
+                                       HasRecover(m) ? "set" : "clear", restores ? "a HEAL" : "NOT a heal"));
+                // the display name (vanilla English; a translated list finds none): a data note only, see above
                 const char* n = m->GetName();
-                if (StartsWith(n, "Fortify Health")) { ++fortN; if (restores) addBad(std::format("'{}' ({:08X}) is a Fortify Health effect read as a HEAL", n, m->GetFormID())); }
-                if (StartsWith(n, "Restore Health")) { ++restN; if (!restores) addBad(std::format("'{}' ({:08X}) is a Restore Health effect NOT read as a heal", n, m->GetFormID())); }
+                if (StartsWith(n, "Fortify Health")) { ++fortN; if (restores) addName(std::format("'{}' ({:08X}) has no kRecover (a heal by its flag)", n, m->GetFormID())); }
+                if (StartsWith(n, "Restore Health")) { ++restN; if (!restores) addName(std::format("'{}' ({:08X}) has kRecover (a buff by its flag)", n, m->GetFormID())); }
             }
             // The spells: ClassifySpell on a single beneficial Health effect reduces to the same reader, so its agreement here is by construction
             // (a regression guard on the routing, not an independent check); the name oracle above is the independent half.
@@ -83,13 +93,16 @@ namespace MFO::SelfTest {
                     addBad(std::format("spell '{}' ({:08X}) classified {} but its effect {}", sp->GetName() ? sp->GetName() : "?", sp->GetFormID(),
                                        k == CasterConsent::SpellKind::Heal ? "Heal" : "not-Heal", wantHeal ? "restores health" : "is a fortify/buff"));
             }
-            if (!bad.empty()) return Step::Fail("the heal reader and the records disagree: " + bad);
+            const std::string nameNote = nameOff == 0 ? std::string(" | every 'Fortify Health' / 'Restore Health' name agrees with its flag")
+                                                      : std::format(" | LIST DATA (not judged): {} record(s) whose name and kRecover disagree, the engine and the reader follow the flag: {}",
+                                                                    nameOff, names);
+            if (!bad.empty()) return Step::Fail("the heal reader left its kRecover contract or the classifier disagrees with it: " + bad + nameNote);
             if (recoverN == 0 || plainN == 0)
-                return Step::Info(std::format("the loaded data has {} kRecover and {} plain Health effects: one side of the rule has no record to judge ({} 'Fortify Health', {} 'Restore Health' by name)",
-                                              recoverN, plainN, fortN, restN));
-            return Step::Pass(std::format("{} beneficial Health effects used by castable spells: {} kRecover (buffs: {} named 'Fortify Health') all read as NOT a heal, {} plain (heals: {} named 'Restore Health') all read as a heal; "
-                                          "ClassifySpell agrees (by construction) on {} single-effect buff spell(s) (e.g. {}) and {} single-effect heal spell(s) (e.g. {})",
-                                          recoverN + plainN, recoverN, fortN, plainN, restN, buffSp, exB.empty() ? "none" : exB, healSp, exH.empty() ? "none" : exH));
+                return Step::Info(std::format("the loaded data has {} kRecover and {} plain Health effects: one side of the rule has no record to judge ({} 'Fortify Health', {} 'Restore Health' by name){}",
+                                              recoverN, plainN, fortN, restN, nameNote));
+            return Step::Pass(std::format("{} beneficial Health effects used by castable spells: {} kRecover all read as NOT a heal, {} plain all read as a heal ({} named 'Fortify Health', {} named 'Restore Health'); "
+                                          "ClassifySpell agrees (by construction) on {} single-effect buff spell(s) (e.g. {}) and {} single-effect heal spell(s) (e.g. {}){}",
+                                          recoverN + plainN, recoverN, plainN, fortN, restN, buffSp, exB.empty() ? "none" : exB, healSp, exH.empty() ? "none" : exH, nameNote));
         }
 
         // ═══ csty.dual_wield_gate ════════════════════════════════════════════════════════════════

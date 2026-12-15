@@ -290,6 +290,7 @@ namespace MFO::Logistics::Storage {
             int               phase = 0;   // 0 wait for the fixture copy, 1 store hop, 2 retrieval hop, 3 done
             std::int32_t      before = 0;
             Clock::time_point deadline{};
+            Clock::time_point firstStep{};   // the first Tick step of the armed trip (out.steps / out.spanSec)
             DevRoundTrip      out;
         };
         std::unordered_map<RE::FormID, DevRT> g_devRT;   // under g_mx
@@ -305,6 +306,8 @@ namespace MFO::Logistics::Storage {
                 if (it == g_devRT.end() || it->second.out.done) return;
                 rt = it->second;
             }
+            if (rt.out.steps++ == 0) rt.firstStep = a_now;   // Tick reached the armed trip (the test tells a starved Tick from a broken trip)
+            rt.out.spanSec = std::chrono::duration<double>(a_now - rt.firstStep).count();
             auto* obj   = RE::TESForm::LookupByID<RE::TESBoundObject>(rt.base);
             auto* chest = Chest();
             const std::int32_t c = CountOf(a_follower, obj);
@@ -328,6 +331,7 @@ namespace MFO::Logistics::Storage {
                 else if (a_now > rt.deadline)
                     finish(false, std::format("the retrieval hop from the MFO chest did not land in 30 s (his count stays {})", c));
             }
+            rt.out.phase = rt.phase;
             if (rt.out.done)
                 spdlog::info("[storage] DEV round trip {:08X}: {} -- {}", fid, rt.out.ok ? "PASS" : "FAIL", rt.out.evidence);
             std::scoped_lock lk(g_mx);
