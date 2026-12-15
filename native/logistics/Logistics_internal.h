@@ -928,6 +928,9 @@ namespace MFO::Logistics {
         bool IausGlobal();
         bool IausOn(const FollowerState& a_state);
         std::vector<TradeBridge::NeedCat> Needs(RE::Actor* a_follower, const FollowerState& a_state, bool a_log);
+        // His restock target for arrows (a_bolt false) or bolts: the obsolete-ammo SALE keeps this many (Economy.cpp), so town never buys what the
+        // next sale sells back (the target can sit above AmmoKeepTarget by his usage). 0 = not his kind.
+        int  AmmoTarget(RE::Actor* a_follower, const FollowerState& a_state, bool a_bolt);
         void NoteStock(RE::Actor* a_follower, const FollowerState& a_state, Clock::time_point a_now);
         void ClearTransientState();
         // (the DEV seam Town::DevNeeds is declared in Logistics.h: the self-tests include only the public header)

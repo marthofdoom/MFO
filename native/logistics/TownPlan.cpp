@@ -95,6 +95,15 @@ namespace MFO::Logistics::Town {
         return ToNeeds(wants);
     }
 
+    int AmmoTarget(RE::Actor* a_follower, const FollowerState& a_state, bool a_bolt) {
+        if (!a_follower) return 0;
+        const auto& inv = CachedLootInvOf(a_follower, a_state);
+        const auto  k   = a_bolt ? Iaus::TownKind::Bolts : Iaus::TownKind::Arrows;
+        const auto  i   = static_cast<std::size_t>(k);
+        const auto  use = UsageOf(a_follower->GetFormID());
+        return Iaus::TownTarget(Iaus::TownFloor(k, inv, Iaus::DefaultLootTuning()), use.used[i], use.accrued[i], Iaus::DefaultTownTuning());
+    }
+
     void NoteStock(RE::Actor* a_follower, const FollowerState& a_state, Clock::time_point a_now) {
         if (!a_follower || !Config::g_townErrands.load() || !IausOn(a_state)) return;
         const auto fid = a_follower->GetFormID();

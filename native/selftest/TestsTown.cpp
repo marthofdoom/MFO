@@ -13,7 +13,7 @@
 #include "logistics/Logistics.h"
 #include "iaus/LootNeed.h"
 #include "iaus/TownNeed.h"
-#include "InvSnapshot.h"
+#include "logistics/InvSnapshot.h"
 #include "Config.h"
 
 #include <charconv>

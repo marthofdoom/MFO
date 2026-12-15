@@ -979,8 +979,9 @@ namespace MFO::Logistics {
                     }
                     continue;
                 }
-                const int target = AmmoKeepTarget(&a_state, bolt, usesKind);
+                int target = AmmoKeepTarget(&a_state, bolt, usesKind);
                 if (target <= 0) continue;
+                if (Town::IausOn(a_state)) target = std::max(target, Town::AmmoTarget(a_follower, a_state, bolt));   // town redo T1: keep what town restocks to
                 for (const auto& s : ObsoleteHeldAmmo(a_follower, bolt, target)) {
                     sellCandidates.push_back(SellCandidate{
                         s.obj, s.count, s.value, false, AmmoKeywords(s.obj),
