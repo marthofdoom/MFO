@@ -913,6 +913,10 @@ def u_scale(sim_flags=""):
     return sum(w[k] for k in U_TERMS) / V1_U_MAX
 
 
+ACCEPT_MIN_J = 0.15   # THE SEARCH'S ACCEPTANCE SCALE: a train sweep's best value is accepted only with d >= this (and d > 2.5 se). The oracle gate's
+                      # per-cell minimum effect is this same number (ORACLE_GATE_MIN_EFFECT): a rise the search could never have accepted as a gain is not a loss.
+
+
 def worse(d, se, many=False):
     """Q-gate-rule: a drop counts only beyond noise (and beyond 0.05 J of v1's scale, x U_SCALE under --utility team: F7)."""
     return d < -(2.5 if many else 2.0) * se and d < -0.05 * U_SCALE
@@ -1472,6 +1476,9 @@ def class_knobs(cls, knobs):
         KNOB_META["scalar.drinkHealthLine"] = ("add", 0.02, 0.98, False)
     if getattr(A, "knobs", None):   # --knobs: a scoped search (batch 3: the posture edge); every gate of RULE is unchanged
         out = [k for k in out if re.search(A.knobs, k[0])]
+    if LIVE is not None:   # CA-1 (review F6 of 49baf7d5): a live class row is the start, the compiled value is offered back (knob_candidates, as shared knobs)
+        out = [(n, tmpl) + tuple(knob_candidates(tmpl.format(c=cls, v=0).split("=")[0], sh, vals)) for n, tmpl, sh, vals in out]
+        out = [k for k in out if k[3]]
     return out
 
 
@@ -1653,7 +1660,7 @@ def stage_rejudge():
         b, v = jmany([req(TW(), cls, "g3", [], train), req(TW(), cls, "g3", [spec], train)])
         d, se = paired(b, v)
         row = judge(cls, [], spec, train_d=[round(d, 3), round(se, 3)], forced=True, fresh0=8001)
-        if not (d > 2.5 * se and d >= 0.15):
+        if not (d > 2.5 * se and d >= ACCEPT_MIN_J):
             row["accepted"] = False
             row["why"] = "train: does not beat noise under RULE (%+.2f, se %.2f); " % (d, se) + row["why"]
         if row["accepted"] and A.decisions == "auto":
@@ -1689,7 +1696,7 @@ def race(base_req, cand_reqs, seeds):
         st = {i: paired(res[0], r) for i, r in zip(alive, res[1:])}
         lead = max(alive, key=lambda i: st[i][0])
         lcb = st[lead][0] - RACE_Z * st[lead][1]
-        keep = [i for i in alive if st[i][0] + RACE_Z * st[i][1] >= 0.15 and (i == lead or st[i][0] + RACE_Z * st[i][1] >= lcb)]
+        keep = [i for i in alive if st[i][0] + RACE_Z * st[i][1] >= ACCEPT_MIN_J and (i == lead or st[i][0] + RACE_Z * st[i][1] >= lcb)]
         for i in alive:
             if i not in keep:
                 dropped[i] = n
@@ -1727,7 +1734,7 @@ def search_class(cls, knobs):
             spec = tmpl.format(c=cls, v=v)
             row = {"class": cls, "knob": name, "shared": shared, "best": v, "probe": round(sens, 3), "pass": ps + 1, "train": [round(d, 3), round(se, 3)],
                    "sweep": [[c[2], round(c[0], 3), round(c[1], 3)] for c in sorted(cands, key=lambda x: x[2]) if c[0] > -INF], "raced_out": raced, "accepted": False, "spec": spec}
-            passed = d > 2.5 * se and d >= 0.15
+            passed = d > 2.5 * se and d >= ACCEPT_MIN_J
             if passed or (CFG["force"] and not rows):   # a smoke run pushes its first sweep through every later step
                 j = judge(cls, base + kept, spec, forced=not passed)
                 row["steps"], row["why"] = j["steps"], j["why"]
@@ -1821,7 +1828,10 @@ def liveness_ctx(cls, base, probe, kn=()):
     and every knob's definition as probed (review-s1a F4: name, template, first and last value; --list-uses feeds them and is in no witness)."""
     wid = ident(TW()).split("|", 1)
     defs = sorted([k[0], k[1], k[3][0], k[3][-1]] for k in kn)
-    return hashlib.sha256(json.dumps([cls, sorted(base), list(probe), CFG["min_probe"], wid[1] if len(wid) > 1 else "", defs]).encode()).hexdigest()[:16]
+    ctx = [cls, sorted(base), list(probe), CFG["min_probe"], wid[1] if len(wid) > 1 else "", defs]
+    if LIVE is not None:   # CA-1 (review F6): a dead list measured on another live table is another table's (the identity carries the mode too)
+        ctx.append("live:" + live_identity())
+    return hashlib.sha256(json.dumps(ctx).encode()).hexdigest()[:16]
 
 
 def liveness(cls, kn, base, probe):
@@ -2141,7 +2151,7 @@ def stage_edge():
                     e["sweep"] += [[c[2], round(c[0], 3), round(c[1], 3)] for c in sorted(cands, key=lambda c: c[2])]
                     d, se, v = cands[0]
                     e["train"] = [round(d, 3), round(se, 3)]
-                    passed = d > 2.5 * se and d >= 0.15
+                    passed = d > 2.5 * se and d >= ACCEPT_MIN_J
                     if passed or (CFG["force"] and not any("steps" in x for x in rows) and not rnd):   # a smoke run pushes its first widened sweep through the judge
                         spec = tmpl.format(c=cls, v=v)
                         j = judge(cls, base, spec, forced=not passed, replace=row["spec"])
@@ -2747,6 +2757,28 @@ def held_out_check(a, b, who, a_sets=None, b_sets=None):
 
 
 ORACLE_GATE0 = 7801   # the oracle gate's own seeds: nothing searched, confirmed, fenced or set-checked reads them (HOLD_FINAL0 + its few seeds ends under it)
+# THE ORACLE GATE'S RULE (marth 12-15, review F5 of 49baf7d5, option 1: "if you actually think the end result will be the human like target").
+ORACLE_GATE_MIN_EFFECT = ACCEPT_MIN_J   # a cell fails only on a rise of at least the search's own acceptance scale (one constant, ACCEPT_MIN_J)
+ORACLE_GATE_ALPHA = 0.05                # family-wise error of the per-cell tests: HOLM's step-down over the cells tested (one-sided, normal)
+ORACLE_GATE_POOLED_Z = 2.0              # the pooled gap fails on any rise beyond noise (d > 2 se), no floor
+
+
+def holm(pvals, alpha):
+    """HOLM's step-down: {name: p} -> the set rejected at family-wise error alpha (sorted ascending, the i-th smallest against alpha / (m - i),
+    stop at the first that holds)."""
+    m, out = len(pvals), set()
+    for i, (name, p) in enumerate(sorted(pvals.items(), key=lambda x: (x[1], x[0]))):
+        if p > alpha / (m - i):
+            break
+        out.add(name)
+    return out
+
+
+def p_rise(d, se):
+    """One-sided p of a rise d with standard error se (normal). se 0: 0 for a rise, 1 otherwise (a smoke run's single seed)."""
+    if se <= 0.0:
+        return 0.0 if d > 0 else 1.0
+    return 0.5 * math.erfc(d / se / math.sqrt(2.0))
 
 
 def oracle_gate_check(a, b, who, a_sets=None, b_sets=None):
@@ -2754,15 +2786,22 @@ def oracle_gate_check(a, b, who, a_sets=None, b_sets=None):
     the combat rounds' manifests set it). Table b against table a, both played in THIS round on the class oracle's gap fights (the gap stage's
     fights: natural + scenarios, the oracle held to the class's own abilities, planning for the subject only), seeds ORACLE_GATE0.., every
     cell of `who`, every world of the run, the oracle run on EACH table. The score is the oracle gap per fight, G = oracle U - IAUS U, paired
-    per fight; d = G(b) - G(a), the worlds of a cell pooled, the cells weighted equally. FAILS when the gap ROSE beyond noise: pooled d > 2 se
-    and d > 0, or one cell d > 2.5 se and d > 0 (the follow stage's own test of an accepted value, stage_follow). Fails closed on a fight only
-    one table played, or nothing to check. The oracle's own U shift is reported beside it (a "closed gap" that is the oracle getting worse is
-    visible). Returns {"ok", "why", "pooled", "cells", "bad", "oracle_u_shift", "seeds"}."""
+    per fight; d = G(b) - G(a), the worlds of a cell pooled, the cells weighted equally.
+    RULE (review F5, marth 12-15 option 1): FAILS when
+      a CELL's gap rose by at least ORACLE_GATE_MIN_EFFECT (= ACCEPT_MIN_J, the search's acceptance scale) AND Holm's step-down over the cells
+        tested rejects "no rise" for it at family-wise ORACLE_GATE_ALPHA (one-sided p of d / se, normal), or
+      the POOLED gap rose beyond noise (d > ORACLE_GATE_POOLED_Z se and d > 0; no floor), or
+      a fight only one table played (fails closed), or nothing to check.
+    THE RATCHET (a record, never a gate against an old run): "level" is the oracle gap itself on each table, pooled and per cell, so the round's
+    history entry shows where the table stands against the oracle (live/run_round.py round_record). The oracle's own U shift is reported
+    beside it (a "closed gap" that is the oracle getting worse is visible). Returns {"ok", "why", "pooled", "cells", "bad", "p", "rule",
+    "level", "oracle_u_shift", "seeds"}."""
     seeds = list(range(ORACLE_GATE0, ORACLE_GATE0 + CFG["follow_seeds"]))
     res = gap_runs([(w, c, t, s, True, False, ts) for c in who for w in A.worlds for t, ts in ((a, a_sets), (b, b_sets)) for s in seeds])
     n, per, shift, i, holes = len(seeds), {}, [], 0, []
+    lev_a, lev_b = {}, {}
     for c in who:
-        per[c] = []
+        per[c], lev_a[c], lev_b[c] = [], [], []
         for w in A.worlds:
             fa = {(f[0], f[1]): f for r in res[i:i + n] for f in r["fights"]}
             fb = {(f[0], f[1]): f for r in res[i + n:i + 2 * n] for f in r["fights"]}
@@ -2770,21 +2809,31 @@ def oracle_gate_check(a, b, who, a_sets=None, b_sets=None):
             if not both or len(both) != len(fa) or len(both) != len(fb):
                 holes.append("%s/%s (%d of %d and %d fights pair)" % (c, w, len(both), len(fa), len(fb)))
             per[c] += [(fb[k][4] - fb[k][3]) - (fa[k][4] - fa[k][3]) for k in both]
+            lev_a[c] += [fa[k][4] - fa[k][3] for k in both]
+            lev_b[c] += [fb[k][4] - fb[k][3] for k in both]
             shift += [fb[k][4] - fa[k][4] for k in both]
             i += 2 * n
     d, se = cells_mean(per)
     cellv = {c: mse(v) for c, v in per.items() if v}
-    bad = sorted(c for c, (cd, cse) in cellv.items() if cd > 2.5 * cse and cd > 0)
+    pv = {c: p_rise(cd, cse) for c, (cd, cse) in cellv.items()}
+    sig = holm(pv, ORACLE_GATE_ALPHA)
+    bad = sorted(c for c in sig if cellv[c][0] >= ORACLE_GATE_MIN_EFFECT)
     why = []
     if holes or not cellv:
         why.append("no complete pairing: " + (", ".join(holes) or "no cell or no world to check"))
-    if d > 2.0 * se and d > 0:
+    if d > ORACLE_GATE_POOLED_Z * se and d > 0:
         why.append("the %d-cell oracle gap ROSE %+.3f U (se %.3f)" % (len(cellv), d, se))
     if bad:
-        why.append("the oracle gap rose beyond noise on: " + ", ".join("%s %+.3f (se %.3f)" % (c, cellv[c][0], cellv[c][1]) for c in bad))
+        why.append("the oracle gap ROSE by >= %.2f U and beyond Holm's bar (%d cells, family-wise %.2f) on: %s" % (ORACLE_GATE_MIN_EFFECT, len(cellv), ORACLE_GATE_ALPHA,
+                   ", ".join("%s %+.3f (se %.3f, p %.2g)" % (c, cellv[c][0], cellv[c][1], pv[c]) for c in bad)))
     sm, sse = mse(shift) if shift else (0.0, 0.0)
-    return {"ok": not why, "why": "; ".join(why), "pooled": [round(d, 3), round(se, 3)], "cells": {c: [round(x, 3) for x in v] for c, v in cellv.items()},
-            "bad": bad, "oracle_u_shift": [round(sm, 3), round(sse, 3)], "seeds": [seeds[0], seeds[-1]]}
+    rnd = lambda v: [round(x, 3) for x in v]
+    level = {"table": {"pooled": rnd(cells_mean(lev_b)), "cells": {c: rnd(mse(v)) for c, v in lev_b.items() if v}},
+             "base": {"pooled": rnd(cells_mean(lev_a)), "cells": {c: rnd(mse(v)) for c, v in lev_a.items() if v}}}
+    return {"ok": not why, "why": "; ".join(why), "pooled": [round(d, 3), round(se, 3)], "cells": {c: rnd(v) for c, v in cellv.items()},
+            "bad": bad, "p": {c: float("%.3g" % p) for c, p in pv.items()},
+            "rule": {"min_effect": ORACLE_GATE_MIN_EFFECT, "alpha": ORACLE_GATE_ALPHA, "method": "holm, one-sided normal", "pooled_z": ORACLE_GATE_POOLED_Z},
+            "level": level, "oracle_u_shift": [round(sm, 3), round(sse, 3)], "seeds": [seeds[0], seeds[-1]]}
 
 
 def u_of(orc, which):
@@ -3152,7 +3201,7 @@ def gap_search(st, order):
                     continue
                 d, se, v = grp[0]
                 row = {"knob": name, "shared": shared, "best": v, "far": far, "train": [round(d, 3), round(se, 3)], "sweep": sweep, "accepted": False}
-                passed = d > 2.5 * se and d >= 0.15
+                passed = d > 2.5 * se and d >= ACCEPT_MIN_J
                 if passed or (CFG["force"] and not far and not srch["rows"]):
                     spec = tmpl.format(c=c, v=v)
                     j = judge(c, base, spec, forced=not passed)
@@ -3416,7 +3465,7 @@ def shared_search(stage, knobs, pooled, train, judge_one, base_sets=None):
             row = {"knob": n, "shipped": sh, "best": v, "probe": round(sens, 3), "pass": ps + 1, "train": [round(d, 3), round(se, 3)] if d > -INF else None,
                    "sweep": [[c[2], round(c[0], 3), round(c[1], 3)] for c in sorted(cands, key=lambda x: x[2]) if c[0] > -INF],
                    "raced_out": [(vv, nn) for (r, nn), vv in zip(rr, vals) if r is None], "accepted": False, "spec": spec}
-            passed = d > 2.5 * se and d >= 0.15
+            passed = d > 2.5 * se and d >= ACCEPT_MIN_J
             if passed or (CFG["force"] and not rows):
                 j = judge_one(join(kept), join(kept + [spec]), not passed)
                 row["steps"], row["why"] = j["steps"], j["why"]
@@ -3729,7 +3778,7 @@ def stage_globals():
             d, se = row["pooled_g3"]
             rise = max((n / o - 1.0) if o > 0 else 0.0 for o, n in row["switch_per_min"].values())
             row["max_switch_rise_pct"] = round(100.0 * rise, 1)
-            if not (d > 2.5 * se and d >= 0.15):
+            if not (d > 2.5 * se and d >= ACCEPT_MIN_J):
                 row["verdict"] = "KEPT: does not beat noise on fresh seeds"
             elif fails:
                 row["verdict"] = "REJECTED: " + "; ".join(fails[:4])
@@ -3795,7 +3844,7 @@ def stage_consts():
                 se = math.sqrt(sum((x - d) ** 2 for x in dd) / (len(dd) - 1) / len(dd)) if len(dd) > 1 else 0.0
                 row[g] = [round(d, 3), round(se, 3)]
             d, se = row["g3"]
-            row["verdict"] = "NO EFFECT IN THE LAB: every fight is identical (nothing reads it here, or the probe did not reach it)" if same else "BEATS NOISE" if d > 2.5 * se and d >= 0.15 and row["off"][0] > -2 * row["off"][1] and row["shipped"][0] > -2 * row["shipped"][1] else "the shipped value holds"
+            row["verdict"] = "NO EFFECT IN THE LAB: every fight is identical (nothing reads it here, or the probe did not reach it)" if same else "BEATS NOISE" if d > 2.5 * se and d >= ACCEPT_MIN_J and row["off"][0] > -2 * row["off"][1] and row["shipped"][0] > -2 * row["shipped"][1] else "the shipped value holds"
             if row["verdict"] == "BEATS NOISE":
                 open_decision("constant %s %s -> %s" % (name, shipped, v), "pooled g3 %+.2f (se %.2f): a constexpr in native/iaus, changed only by its own reviewed edit (kRangeVeto also exists as literals in three Catalogue.cpp curves)" % (d, se))
             rows.append(row)
@@ -4138,10 +4187,11 @@ def same_behaviour(old):
 
 
 def live_identity():
-    """What a summary's numbers were measured on, besides the binary: the live table's sha and the mode (CA-1). None without --live."""
+    """What a summary's numbers were measured on, besides the binary: the live table's sha and the mode (CA-1: --revalidate, --oracle-gate;
+    review F7: a joint graded without the oracle gate is never carried into a run with it, or the other way round). None without --live."""
     if LIVE is None:
         return None
-    return livetab.sha(LIVE) + (":revalidate" if revalidating() else "")
+    return livetab.sha(LIVE) + (":revalidate" if revalidating() else "") + (":oracle-gate" if getattr(A, "oracle_gate", False) else "")
 
 
 def carry_over(old, cells_now, bin_sha_now=None, behaviour=None, live_now=None):
@@ -4241,11 +4291,13 @@ REVALIDATE_REFUSES = ("rejudge", "classes", "edge", "follow", "spells", "worth",
 
 def load_live(a):
     """--live: the round's copy of the live table, <out>/live-base.json, made at the round's FIRST start and the only one read afterwards (a
-    round is one question: a table shipped by another round meanwhile does not move this one; live/table.py apply then refuses this round's
-    delta, which was measured on the old base). Every row is checked as a spec before any of it reaches a shell script."""
+    round is one question: a table shipped by another round meanwhile does not move a RUNNING one; live/table.py apply then refuses its
+    delta, which was measured on the old base). A START (or resume) whose copy is no longer the table is refused before any work
+    (live/table.py check_copy, review F2): use a new --out. Every row is checked as a spec before any of it reaches a shell script."""
     global LIVE, LIVE_LOOT
     copy = os.path.join(a.out, "live-base.json")
     try:
+        livetab.check_copy(a.live, copy)   # review F2: a --out whose copy is not the table any more can only re-measure an old base
         if not os.path.exists(copy):
             t = livetab.load(a.live)
             livetab._write(copy, t)
@@ -4450,9 +4502,8 @@ def main():
     if LIVE is not None:
         log("LIVE table %s (%d rows, newest round %s)%s: %s" % (livetab.sha(LIVE), len(LIVE["rows"]), SUMMARY["live"]["newest_round"],
             " -- REVALIDATE: the live table against the compiled one, nothing ships" if A.revalidate else "", "every base arm of this round is it (the wrapper)" if not A.revalidate else "the wrapper carries no live value"))
-        if live_given_sha != livetab.sha(LIVE):
-            log("LIVE: %s is now %s, this round's copy is %s: the round goes on on its copy (a round is one question); its delta will be REFUSED by table.py apply (another base)"
-                % (A.live, live_given_sha, livetab.sha(LIVE)))
+        if live_given_sha != livetab.sha(LIVE):   # cannot happen after check_copy unless the table moved between the two reads
+            raise SystemExit("--live: %s moved while this round started (now %s, the copy %s): run it in a new --out" % (A.live, live_given_sha, livetab.sha(LIVE)))
     if TW() != "builtin":
         log("SPECIALIZED round: --train-world %s (SPEC_RULE %s); %s; logistics and loot are not specialized until slice S4"
             % (TW(), json.dumps(SPEC_RULE, sort_keys=True), "the stages are the specialized default %s" % SPEC_STAGES if spec_default else "the stages as given"))

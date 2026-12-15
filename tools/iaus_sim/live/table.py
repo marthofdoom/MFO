@@ -419,12 +419,17 @@ def _templated(src, name, vals):
 def write_files(t, dest, headers=None):
     """Every game file of the live table into dest: shared.txt, potions.txt, looting.txt, town.txt always; a <class>.txt for every class with a
     row AND every class the header source has a file of (header only when it has no row). One value per line. town.txt (TEMPLATED) is its
-    shipped text with the table's values (_templated). Any other tuning-shaped .txt in dest (a class this table and the header source no
-    longer know) is DELETED, so an older file never survives in dest (review F10). MANIFEST.json says what was written, what was removed and
+    shipped text with the table's values (_templated). A file this writer wrote into dest before (the earlier MANIFEST.json) and does not write
+    now (a class this table and the header source no longer know) is DELETED, so an older file never survives in dest (review F10); any other
+    file is left and named (not_written_but_present). MANIFEST.json says what was written, what was removed and
     from which table. Every file is read back with the game's own reading (parse_file) and compared. The caller holds the table's lock
     (apply / remove / drop / rewrite). Returns the manifest."""
     headers = default_headers() if headers is None else headers
     os.makedirs(dest, exist_ok=True)
+    try:
+        before = set(json.load(open(os.path.join(dest, "MANIFEST.json"))).get("files", {}))
+    except (OSError, ValueError, AttributeError):
+        before = set()
     by_file = {}
     for r in sorted(t["rows"], key=lambda r: r["knob"]):
         by_file.setdefault(r["file"], []).append((r["knob"], r["value"]))
@@ -455,7 +460,7 @@ def write_files(t, dest, headers=None):
     for f in sorted(os.listdir(dest)):
         if not f.endswith(".txt") or f[:-4] in written:
             continue
-        if f[:-4] in FIXED_FILES or SLUG_RE.match(f[:-4]):
+        if f[:-4] in before:
             os.remove(os.path.join(dest, f))
             removed.append(f)
         else:
