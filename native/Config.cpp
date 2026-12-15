@@ -236,6 +236,7 @@ namespace MFO::Config {
             else if (a_key == "bAreaSummonsBlock")  setB(g_areaSummonsBlock);   // party summons / the player's horse count as area bystanders, MCM, default OFF
             else if (a_key == "bIausLoot")          setB(g_iausLoot);         // IAUS looting for Sentient AI followers, INI-only, default ON
             else if (a_key == "bIausThiefNeedSteal") setB(g_iausThiefNeedSteal);   // thief-class need-steal inside IAUS looting, MCM, default ON
+            else if (a_key == "bIausTown")          setB(g_iausTown);         // IAUS town restock + the town table, INI-only, default ON (town redo T1)
             else if (a_key == "bIausExplain")       setB(g_iausExplain);      // [iaus-why] per-candidate breakdown, INI-only, default OFF
             else if (a_key == "bIausFillProbe")     setB(g_iausFillProbe);    // [iaus-fill] measured inputs next to reality, log only, INI-only, default OFF
             else if (a_key == "bIausFillArmor")     setB(g_iausFillArmor);    // the IAUS engine fills, one input each, INI-only, all default OFF
@@ -488,6 +489,7 @@ namespace MFO::Config {
             g_areaSummonsBlock   = false;   // party summons and the player's horse are not area bystanders -- OFF (marth 2026-11-24)
             g_iausLoot           = true;    // IAUS looting (Sentient AI followers) -- ON
             g_iausThiefNeedSteal = true;    // a Thief-class follower steals a NEEDED item inside IAUS looting -- ON
+            g_iausTown           = true;    // IAUS town (every managed follower, Sentient AI not read) -- ON
             g_iausExplain        = false;   // [iaus-why] breakdown lines -- OFF everywhere by default
             g_iausFillProbe      = false;   // [iaus-fill] probe lines -- OFF everywhere by default (the Deck INI arms it)
             g_iausFillArmor      = true;    // default ON (marth 11-17b: without it no spell has a measured size and every choice ties); INI key = kill switch

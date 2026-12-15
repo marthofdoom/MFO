@@ -5,6 +5,7 @@
 //                                shared.txt   the Tuning globals + the shared curves / weights  (the sim's --set: t.*, w.*, aw.*, c.*)
 //                                potions.txt  the worth-the-gold table (WorthTable, `worth.<name>=<v>`)
 //                                looting.txt  the loot table (LootTuning, `loot.<name>=<v>`)
+//                                town.txt     the town table (TownTuning, `town.<name>=<v>`, iaus/TownNeed.h)
 // The line syntax is EXACTLY the simulator's (tools/iaus_sim: --curve / --set), so a tuning run's output pastes in unchanged. See the shipped files' headers.
 //
 // THREADING: Poll() runs on the pump's AddTask worker at the top of Scheduler::Tick, BETWEEN laps. That worker is the ONLY reader of every table it swaps

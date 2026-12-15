@@ -912,6 +912,31 @@ namespace MFO::Logistics {
     //   LootConsumablesNeed: the Potions category's item filter while IAUS looting is on (LootHere / HasLoot): every ALCH, food and
     //     poisons included, scored by ScoreConsumable; the theft gate decides every take, as in LootPotions.
     bool IausLootOn(const FollowerState& a_state);
+    // town redo T1: the per-tick cached LootInv (LootNeed.cpp ReadLootInv, keyed on g_svcSeq + the follower, dropped by IausLootInvDirty). The ONE
+    // stock reader the town side reads (plan trap 3). WORKER only, inside ServiceFollower (it reads the live WorthTable). Sound with Sentient AI off:
+    // ReadLootInv reads no iausCombat (verified T1 step 3).
+    const Iaus::LootInv& CachedLootInvOf(RE::Actor* a_actor, const FollowerState& a_state);
+    // IAUS TOWN (town redo T1, logistics/TownPlan.cpp, iaus/TownNeed.h; ClickUp 1dfcuabd3m2). WORKER only.
+    //   IausGlobal: bIausTown && bIausAvailable (Trip::Plan's switch: every Plan caller runs inside ServiceFollower past its mfoEnabled return).
+    //   IausOn: IausGlobal && mfoEnabled. It does NOT read iausCombat (marth 11-30: town is IAUS whatever the Sentient AI box says).
+    //   Needs: the buy needs from his stock and his restock targets (TownWants), as TradeBridge::NeedCat (kind, quota = target - have). a_log: one
+    //     "[town] <id> wants: ..." line (the plan, not the proximity probe).
+    //   NoteStock: the usage / accrual ledger's sampler (every TownTuning::usageSampleSec, Service.cpp before Errand::Tick).
+    //   ClearTransientState: the ledger is session state (Upkeep.cpp's logistics reset, the worker drained).
+    namespace Town {
+        inline constexpr int kIniMinSellGoldDefault = 100, kIniMinPurseDefault = 200;   // Config.cpp's defaults of iErrandMinSellGold / iErrandMinPurse
+        bool IausGlobal();
+        bool IausOn(const FollowerState& a_state);
+        std::vector<TradeBridge::NeedCat> Needs(RE::Actor* a_follower, const FollowerState& a_state, bool a_log);
+        void NoteStock(RE::Actor* a_follower, const FollowerState& a_state, Clock::time_point a_now);
+        void ClearTransientState();
+#ifdef MFO_DEV_SELFTEST
+        // DEV SEAM (town.needs_from_stock): the real needs reader on his real inventory with Sentient AI forced OFF on a copy of his state, and
+        // optionally one kind's stock read as 0 (his inventory and his rows untouched). Worker (the self-test's step).
+        struct DevNeedsOut { bool iausOn = false; int healthFloor = 0, healthTarget = 0, healthHave = -1, healthQuota = 0; std::string line; };
+        void DevNeeds(RE::Actor* a_follower, const FollowerState& a_state, bool a_healthAsZero, DevNeedsOut& a_out);
+#endif
+    }
     // STEAL FOLLOWS LOOT (marth 2026-11-30: "With current rules (never steal if get caught, making getting caught impossible) stealing has the same rules
     //   as looting"; replaces the 11-13 thief-need rule): IausLootPlan appends Category::Steal for a sneaking Thief-line follower (his class ships an
     //   act.steal default) whenever looting takes any kind he may steal (iaus/LootNeed.h StealLootKinds / kStealMinTier). While

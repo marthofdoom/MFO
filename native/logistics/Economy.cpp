@@ -1037,6 +1037,10 @@ namespace MFO::Logistics {
                 if (have < want) needs.push_back({ static_cast<std::int32_t>(a_kind),
                                                    static_cast<std::int32_t>(want - have) });
             };
+            // IAUS TOWN (town redo T1, logistics/TownPlan.cpp): his stock against his restock target replaces the supply gambit rows here (Sentient AI
+            // not read). bIausTown=0 (or bIausAvailable=0): the gambit-row loop below, unchanged.
+            if (Town::IausOn(a_state)) needs = Town::Needs(a_follower, a_state, a_planOut != nullptr);
+            else
             for (const auto& g : a_logistics) {
                 if (!g.enabled) continue;
                 const auto& c    = g.conditionOpcode;
@@ -1277,6 +1281,7 @@ namespace MFO::Logistics {
             if (!InvSnap::Ready(a_follower)) return;   // INVARIANTS #84: nothing here is decided, confirmed or pruned on an unread pack (never inside a tick for a party member: the tick gate) (no need and no gold: nothing is bought)
             for (auto& [obj, data] : InvSnap::Items(a_follower))
                 if (obj && data.first > 0 && obj->GetFormID() == 0x0000000F) a_gold += static_cast<int>(data.first);
+            if (Town::IausOn(a_state)) { a_out = Town::Needs(a_follower, a_state, false); return; }   // IAUS TOWN (T1): the SAME rule as the probe's needs block
             const auto addNeed = [&](TradeBridge::NeedCat::Kind a_kind, int have, int want) {
                 if (have < want) a_out.push_back({ static_cast<std::int32_t>(a_kind), static_cast<std::int32_t>(want - have) });
             };

@@ -642,6 +642,12 @@ namespace MFO::Config {
     // equipped class is a Thief-line class (logistics/LootNeed.cpp IsThiefLine) also considers STEALING an owned lockpick / soul gem / drinkable
     // potion he needs (sneaking only). 0 = no need-steal at all (his own act.steal row, if any, is unchanged). Read on the worker.
     inline std::atomic<bool>  g_iausThiefNeedSteal{ true };
+    // IAUS TOWN ([General] bIausTown, INI-only, default ON; town redo T1, ClickUp 1dfcuabd3m2). For EVERY managed follower (his Sentient AI switch is
+    // NOT read: marth 11-30 "town is IAUS"), under g_iausAvailable: town restocks the restore potions and his ammo to the IAUS restock target
+    // (iaus/TownNeed.h: his usage / accrual since the last restock, at least the loot side's fixed targets), with no supply gambit row, and the
+    // trip planner reads its numbers from TownTuning (MFO_Tuning/town.txt). 0 = today's hand rules byte for byte (the supply gambit rows set the
+    // buys, the compiled trip constants). A documented degrade switch for the field cycles, deleted by T5. Read on the worker (logistics/TownPlan.cpp).
+    inline std::atomic<bool>  g_iausTown{ true };
     // DIK code for the probe trigger. 0x27 is semicolon — unbound in vanilla
     // (the focus key holds 0x2B backslash). 0 disables the trigger.
     inline std::atomic<int>   g_progProbeKey{ 0x27 };

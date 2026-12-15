@@ -21,6 +21,7 @@
 #include "cast/SeatRows.h"   // ABI v46 adoption: the seated-row rule, the need of a target, the zero-effect reading rules
 #include "cast/SummonRule.h" // 86e3e89w7 S1: the per-gambit summon count judge
 #include "iaus/LootNeed.h"    // IAUS looting: category + consumable scores (ClickUp 1dfcuabd18f)
+#include "iaus/TownNeed.h"    // town redo T1: TownTuning + TownWants
 #include "iaus/GemWorth.h"    // IAUS gem choice (fix/gem-picker)
 #include "iaus/SkillGrant.h"  // progression auto skill points + auto perk order (fix/progression-auto-skill, marth 11-30)
 
@@ -3928,6 +3929,74 @@ namespace {
         Check(stealsAt(th, LootKind::Potions, 2) && stealsAt(th, LootKind::Arrows, 2), "steal tier: a T2 Thief still steals the kinds any thief may (potions, arrows)");
     }
 
+    // TOWN REDO T1 (iaus/TownNeed.h): the town table's knobs and the restock wants (marth 12-15: "IAUS targets based on usage/accrual since last restock").
+    void TownNeedRows() {
+        std::printf("\n=== IAUS town: TownTuning + TownWants ===\n");
+        const LootTuning& lt = DefaultLootTuning();
+        const TownTuning  tt{};
+        auto find = [](const std::vector<TownWant>& a_w, TownKind a_k) -> const TownWant* {
+            for (const auto& w : a_w) if (w.kind == a_k) return &w;
+            return nullptr;
+        };
+        LootInv melee; melee.melee = true; melee.restore[kRestoreHealth] = 2;
+        const TownUsage cold{};
+        const auto w1 = TownWants(melee, lt, cold, tt);
+        const TownWant* h1 = find(w1, TownKind::Health);
+        Check(h1 && h1->target == lt.healthTarget && h1->have == 2 && h1->need > 0.0f, "short of health, no history: wants health to the loot side's healthTarget (the floor)");
+        Check(find(w1, TownKind::Stamina) && find(w1, TownKind::Stamina)->target == lt.staminaTarget, "a weapon user: stamina to staminaTarget");
+        LootInv full = melee; full.restore[kRestoreHealth] = lt.healthTarget;
+        Check(!find(TownWants(full, lt, cold, tt), TownKind::Health), "at target: no health want");
+        LootInv over = melee; over.restore[kRestoreHealth] = lt.healthTarget + 4;
+        Check(!find(TownWants(over, lt, cold, tt), TownKind::Health), "over target: no health want");
+        Check(!find(w1, TownKind::Magicka), "a non-caster wants no magicka");
+        LootInv mage = melee; mage.caster = true;
+        Check(find(TownWants(mage, lt, cold, tt), TownKind::Magicka) && find(TownWants(mage, lt, cold, tt), TownKind::Magicka)->target == lt.magickaTarget,
+              "a caster wants magicka to magickaTarget");
+        Check(!find(w1, TownKind::Arrows) && !find(w1, TownKind::Bolts), "a follower with no bow (usesArrows false) wants no arrows, none bolts");
+        LootInv archer = melee; archer.ranged = true; archer.usesArrows = true; archer.arrowTarget = 20; archer.arrows = 5;
+        const auto wa = TownWants(archer, lt, cold, tt);
+        const TownWant* a1 = find(wa, TownKind::Arrows);
+        Check(a1 && a1->target == 20 && a1->have == 5, "an archer wants arrows to SwapUp's arrowTarget");
+
+        TownUsage heavy{}; heavy.history = true; heavy.used[0] = 10; heavy.accrued[0] = 2;
+        const auto wh = TownWants(melee, lt, heavy, tt);
+        const TownWant* h2 = find(wh, TownKind::Health);
+        Check(h2 && h2->target == 9, "usage: used 10, looted 2 -> target ceil(10 - 0.5 x 2) = 9 (above the floor 6)");
+        TownUsage huge = heavy; huge.used[0] = 100;
+        Check(TownWants(melee, lt, huge, tt)[0].target == static_cast<int>(std::ceil(tt.usageCapMult * static_cast<float>(lt.healthTarget))), "usage: capped at usageCapMult x the floor");
+        TownUsage looted = heavy; looted.used[0] = 4; looted.accrued[0] = 20;
+        Check(find(TownWants(melee, lt, looted, tt), TownKind::Health)->target == lt.healthTarget, "usage: looting more than he used never drops the target under the floor");
+        TownUsage mana = heavy; mana.used[2] = 30;
+        Check(!find(TownWants(melee, lt, mana, tt), TownKind::Magicka), "usage never makes a floor-0 kind (magicka for a non-caster) wanted");
+
+        // every knob name round-trips; out of range refused
+        int rows = 0, roundTrips = 0;
+        for (const auto& r : TownKnobRows()) {
+            ++rows;
+            TownTuning t{};
+            const float v = r.i ? r.hi : (r.hi < 1.0e6f ? r.hi : r.lo + 7.0f);
+            float got = -1.0f;
+            if (SetTownKnob(t, r.name, v) && GetTownKnob(t, r.name, got) && got == v) ++roundTrips;
+        }
+        Check(rows == 26 && roundTrips == rows, "every TownTuning row round-trips through SetTownKnob / GetTownKnob (26 rows)");
+        TownTuning bad{};
+        std::string why;
+        Check(!SetTownKnob(bad, "carryKnee", 1.5f, &why) && !why.empty(), "carryKnee > 1 refused");
+        Check(!SetTownKnob(bad, "maxStops", 6.0f) && !SetTownKnob(bad, "maxStops", 0.0f) && !SetTownKnob(bad, "maxStops", 2.5f) && bad.maxStops == 5,
+              "maxStops: whole number 1..5 only (the trip is sized for kMaxShopStops)");
+        Check(!SetTownKnob(bad, "usageSampleSec", 0.0f) && !SetTownKnob(bad, "crowdPenalty", -1.0f) && !SetTownKnob(bad, "noSuchKnob", 1.0f, &why) &&
+              why == "unknown town knob", "out of range / unknown names refused");
+        Check(SetTownKnob(bad, "maxStops", 3.0f) && bad.maxStops == 3, "maxStops 3 accepted");
+
+        // the shipped table reproduces today's trip constants on the gold scale
+        Check(tt.crowdPenalty * kTownGoldPerUnit == 150.0f && tt.carryKnee == 0.8f && tt.maxStops == 5 &&
+              tt.walkPer1000 * kTownGoldPerUnit / 1000.0f == 0.1f && tt.sellGoldRef == 100.0f && tt.wishPurseRef == 200.0f,
+              "shipped TownTuning = today's kCrowdPenalty 150, carry 0.8, dist / 10, 5 stops, 100 g / 200 g");
+        // INI seeding: an INI changed from its default seeds the row unless town.txt moved it
+        Check(TownSeeded(100.0f, 100.0f, 250, 100) == 250.0f && TownSeeded(100.0f, 100.0f, 100, 100) == 100.0f && TownSeeded(80.0f, 100.0f, 250, 100) == 80.0f,
+              "TownSeeded: INI changed -> INI; INI default -> table; town.txt edit wins");
+    }
+
     void LootNeedScores() {
         std::printf("\n=== IAUS looting scores ===\n");
         LootInv archer;
@@ -4564,6 +4633,7 @@ int main() {
     BuffPotions();
     ConsumablesWorth();
     LootNeedScores();
+    TownNeedRows();
     RankedKeepAndStealRows();
     GemWorthRows();
     SeatRowRules();

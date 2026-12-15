@@ -136,6 +136,7 @@ add_commonlibsse_plugin(${PROJECT_NAME} SOURCES
     logistics/Errand.cpp
     logistics/ErrandSim.cpp
     logistics/ErrandTrip.cpp
+    logistics/TownPlan.cpp
     logistics/ErrandPlace.cpp
     logistics/ErrandShops.cpp
     logistics/ErrandSmith.cpp

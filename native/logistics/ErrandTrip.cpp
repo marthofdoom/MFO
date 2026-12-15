@@ -27,6 +27,8 @@
 #include "PCH.h"
 #include "Errand_internal.h"
 #include "Config.h"   // g_errandMaxGameMin: the trip cap (CapGameMin)
+#include "Logistics_internal.h"   // Town::IausGlobal (town redo T1)
+#include "iaus/TownNeed.h"        // TownTuning: the planner's numbers under IAUS town (town redo T1)
 
 #include <algorithm>
 #include <cmath>
@@ -177,6 +179,18 @@ namespace MFO::Logistics::Errand::Trip {
         a_out.clear();
         a_line.clear();
         const auto crowd = ChestCrowd(a_in.follower);
+        // TOWN REDO T1: under IAUS town (Town::IausGlobal: bIausTown && bIausAvailable) today's algorithm reads its numbers from TownTuning
+        // (MFO_Tuning/town.txt; stop units x kTownGoldPerUnit = today's gold scale, so the shipped table plans exactly as the constants did).
+        // OFF: the compiled constants and the INI thresholds, byte for byte. sellGoldRef / wishPurseRef take the INI value when the user changed
+        // iErrandMinSellGold / iErrandMinPurse from the default and town.txt did not set the row (TownSeeded). T3 replaces this with ScoreTrip.
+        const bool   iausTown = Town::IausGlobal();
+        const auto&  tt       = Iaus::DefaultTownTuning();
+        const float  crowdPen = iausTown ? tt.crowdPenalty * Iaus::kTownGoldPerUnit : kCrowdPenalty;
+        const float  carryKnee = iausTown ? tt.carryKnee : 0.8f;
+        const float  walkPerUnit = iausTown ? tt.walkPer1000 * Iaus::kTownGoldPerUnit / 1000.0f : 0.0f;   // gold per unit of walk (today 1 / 10)
+        const std::size_t maxStops = iausTown ? static_cast<std::size_t>(std::clamp<int>(tt.maxStops, 1, static_cast<int>(kMaxShopStops))) : kMaxShopStops;
+        const int    minSell  = iausTown ? static_cast<int>(std::lround(Iaus::TownSeeded(tt.sellGoldRef, Iaus::ShippedTownTuning().sellGoldRef, a_in.minSell, Town::kIniMinSellGoldDefault))) : a_in.minSell;
+        const int    minPurse = iausTown ? static_cast<int>(std::lround(Iaus::TownSeeded(tt.wishPurseRef, Iaus::ShippedTownTuning().wishPurseRef, a_in.minPurse, Town::kIniMinPurseDefault))) : a_in.minPurse;
 
         std::vector<Use> use;
         for (const auto& p : a_planned) {
@@ -203,7 +217,7 @@ namespace MFO::Logistics::Errand::Trip {
             wishTome = wishTome || u.p->wishTome;
             wishMats = wishMats || u.p->wishMaterials;
         }
-        const bool rich = purse >= a_in.minPurse;
+        const bool rich = purse >= minPurse;
 
         // ── 1. SELL PARTITION ──────────────────────────────────────────────────────────────────────
         std::vector<RE::TESBoundObject*> objs;
@@ -231,7 +245,7 @@ namespace MFO::Logistics::Errand::Trip {
                 const std::int64_t rv = RowValue(*use[i].p, o);
                 if (rv <= 0) continue;   // this vendor does not accept it
                 const std::int64_t paid = use[i].goldLeft >= 0 ? std::min(rv, use[i].goldLeft) : rv;
-                const float eff = static_cast<float>(paid) - kCrowdPenalty * static_cast<float>(use[i].crowd);
+                const float eff = static_cast<float>(paid) - crowdPen * static_cast<float>(use[i].crowd);
                 const float d = Dist(a_in.from, *use[i].c);
                 if (best < 0 || eff > bestEff || (eff == bestEff && d < bestDist)) { best = i; bestEff = eff; bestDist = d; }
             }
@@ -251,7 +265,7 @@ namespace MFO::Logistics::Errand::Trip {
         };
         auto qualifies = [&](int i) {
             const auto [g, rows] = sellGold(i);
-            return rows > 0 && (g >= a_in.minSell || a_in.carry > 0.8f);
+            return rows > 0 && (g >= minSell || a_in.carry > carryKnee);
         };
         // A candidate whose share does not clear the sell reason hands its rows to one that does (or they wait for another trip).
         {
@@ -265,12 +279,12 @@ namespace MFO::Logistics::Errand::Trip {
         {
             std::vector<int> sellers;
             for (int i = 0; i < static_cast<int>(use.size()); ++i) if (use[i].chosen) sellers.push_back(i);
-            if (sellers.size() > kMaxShopStops) {
+            if (sellers.size() > maxStops) {
                 std::stable_sort(sellers.begin(), sellers.end(), [&](int a, int b) {
-                    return static_cast<float>(sellGold(a).first) - kCrowdPenalty * use[a].crowd >
-                           static_cast<float>(sellGold(b).first) - kCrowdPenalty * use[b].crowd;
+                    return static_cast<float>(sellGold(a).first) - crowdPen * use[a].crowd >
+                           static_cast<float>(sellGold(b).first) - crowdPen * use[b].crowd;
                 });
-                for (std::size_t k = kMaxShopStops; k < sellers.size(); ++k) use[sellers[k]].chosen = false;
+                for (std::size_t k = maxStops; k < sellers.size(); ++k) use[sellers[k]].chosen = false;
                 for (auto& [o, w] : owner)
                     if (w >= 0 && !use[w].chosen) w = pickFor(o, [&](int j) { return use[j].chosen; });
             }
@@ -278,12 +292,12 @@ namespace MFO::Logistics::Errand::Trip {
         auto chosenCount = [&] { return static_cast<std::size_t>(std::count_if(use.begin(), use.end(), [](const Use& u) { return u.chosen; })); };
         // Adding a stop for a need / wish: the nearest, least crowded candidate that carries it.
         auto addNearest = [&](auto&& a_carries) -> int {
-            if (chosenCount() >= kMaxShopStops) return -1;
+            if (chosenCount() >= maxStops) return -1;
             int best = -1;
             float bestScore = 0.0f;
             for (int i = 0; i < static_cast<int>(use.size()); ++i) {
                 if (use[i].chosen || !a_carries(i)) continue;
-                const float score = Dist(a_in.from, *use[i].c) / 10.0f + kCrowdPenalty * static_cast<float>(use[i].crowd);
+                const float score = (iausTown ? Dist(a_in.from, *use[i].c) * walkPerUnit : Dist(a_in.from, *use[i].c) / 10.0f) + crowdPen * static_cast<float>(use[i].crowd);
                 if (best < 0 || score < bestScore) { best = i; bestScore = score; }
             }
             if (best >= 0) use[best].chosen = true;
@@ -423,7 +437,7 @@ namespace MFO::Logistics::Errand::Trip {
             body += std::format("{}{} '{}' ({:08X}): sell {} row(s) {}g (chest gold {}), needs {:#x}, wish gear={} tome={}{}",
                                 a_out.empty() ? "" : " -> ", a_out.size() + 1, c.name, c.key, o.sellRows, o.sellValue, o.chestGold,
                                 o.needKinds, o.buy.buyGear, o.buy.buyTomes,
-                                use[i].crowd ? std::format(", crowd {} (-{:.0f}g)", use[i].crowd, kCrowdPenalty * use[i].crowd) : std::string{});
+                                use[i].crowd ? std::format(", crowd {} (-{:.0f}g)", use[i].crowd, crowdPen * use[i].crowd) : std::string{});
             if (o.wishMaterials) body += std::format(" +smith materials ({} kind(s))", o.buy.smithMats.size());
             a_out.push_back(std::move(s));
         }
