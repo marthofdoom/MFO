@@ -101,6 +101,10 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import store as storemod  # noqa: E402  (tools/iaus_sim/store.py: the result store, S1a item 2)
+import importlib.util as _ilu  # noqa: E402
+_spec = _ilu.spec_from_file_location("mfo_live_table", os.path.join(os.path.dirname(os.path.abspath(__file__)), "live", "table.py"))
+livetab = _ilu.module_from_spec(_spec)   # tools/iaus_sim/live/table.py: THE LIVE TABLE (CA-1), loaded by path so live/ never shadows a module name
+_spec.loader.exec_module(livetab)
 
 INF = float("inf")
 # G2 (review of 7e883a9a): gap runs before the stages that describe the final table, because its (a) search can move the table
@@ -247,6 +251,12 @@ TEXT = TextView()
 LOCK = threading.Lock()
 SUMMARY = {"rule": __doc__[__doc__.index("RULE ("):].strip(), "open_decisions": [], "auto_decisions": [], "stages": {}}
 WORTH_FINAL = {}    # list -> the potion-worth table it is priced with instead of <out>/potworth-<list>.txt (the specialized recalib swaps it in, then out)
+# THE LIVE TABLE (CA-1, live/table.py; marth 12-15: the RECORD of what ships and the base a round's delta is applied onto, NEVER a gate).
+# --live: the round's own copy (<out>/live-base.json, read once). Its COMBAT values are in the simulator wrapper, so every base arm ([] and
+# no --set) IS the live table, played in this round with this round's binary, flags and seeds; its LOOT-SIDE values go on the loot command
+# sites only (live_loot_args). None without --live: not one byte of a command, key or summary changes.
+LIVE = None
+LIVE_LOOT = None
 
 
 def TW():
@@ -388,6 +398,8 @@ def key_of(world, classes, cfg, curves, sets, binary):
     extra = ["uses:" + sha(uses_path())] if classes.startswith("logi:") else []   # a loot run also depends on the combat world's use counts
     if classes.startswith("epi:"):
         extra = ["loot-places:" + (getattr(A, "loot_places", "") or "fixtures"), "eps:%d" % CFG["loot_eps"]]   # sim v4 batch L: an episode run depends on where it is played
+    if classes.startswith(("epi:", "logi:")) and LIVE_LOOT:   # CA-1: the live loot-side values (not in the wrapper, so not in ident)
+        extra.append("liveloot:" + hashlib.sha256(LIVE_LOOT.encode()).hexdigest()[:16])
     return json.dumps([world, classes, cfg, sorted(curves), sets or "", ident(world, binary, loot=classes.startswith("epi:"))] + extra, separators=(",", ":"))
 
 
@@ -448,14 +460,20 @@ def loot_world_args(heldout=False):
     return ["--env-set", s + ("/heldout" if heldout else ""), "--loot-list", loot_table(s)]
 
 
+def live_loot_args():
+    """CA-1: the live table's loot-side values as their own --set, put BEFORE a command's own --set (the simulator concatenates --set in order and
+    the last value of a knob stands, so a candidate given later overrides it). [] without --live or with no loot-side row."""
+    return ["--set", LIVE_LOOT] if LIVE_LOOT else []
+
+
 def sim_cmd(world, classes, cfg, curves, sets, binary):
     if classes.startswith("epi:"):   # sim v4 batch L: the loot world (Loot.h): the mean episode value per seed (fights + potion worth + GoldJ x gold), mean over the classes
         cmd = [binary or A.bin, "--no-json", "--threads", "1", "--loot-report", str(CFG["loot_eps"]), "--loot-score", "--classes", classes[4:]] + loot_world_args()
-        return cmd + (["--set", sets] if sets else [])
+        return cmd + live_loot_args() + (["--set", sets] if sets else [])
     if classes.startswith("logi:"):   # tune 2.11.1: the logistics world's IAUS arm, J_log per seed (Logistics.h Run, --logi-score), mean over the classes
         cmd = [binary or A.bin, "--no-json", "--logistics", str(CFG["logi_eps"]), "--logi-policy", "iaus", "--logi-score", "--logi-consumables",
                "--logi-uses", uses_path(), "--classes", classes[5:]]
-        return cmd + (["--set", sets] if sets else [])
+        return cmd + live_loot_args() + (["--set", sets] if sets else [])
     cmd = [binary or A.bin, "--no-json", "--threads", "1", "--print-switch", "--classes", pooled(classes), "--fights", "48"] + world_args(world) + CONFIGS[cfg]
     for c in curves:
         cmd += ["--curve", c]
@@ -1907,7 +1925,11 @@ def cpp_line(spec):
 def final_curves(with_withheld=False):
     """THE ONE READER of the run's accepted class values (classes, rejudge, the gap stage's (a) search), in acceptance order. A value the
     recalib stage WITHHELD (summary.json withheld) is not part of the table: every stage that reads "the final table", the joint gate
-    and ship.table see the table without it. with_withheld=True is the recalib stage's own view (it re-judges every accepted value)."""
+    and ship.table see the table without it. with_withheld=True is the recalib stage's own view (it re-judges every accepted value).
+    --revalidate (CA-1): the live table's class rows ARE the table under question (the wrapper then carries no live value, so the joint
+    plays them against the compiled table in this round); no search stage runs with it (check_start)."""
+    if revalidating():
+        return livetab.combat_args(LIVE)[0]
     out = []
     for cls, r in SUMMARY["stages"].get("classes", {}).items():
         out += r.get("kept", [])
@@ -1949,8 +1971,15 @@ def ship_state():
         "recalib withheld %d value(s) after the joint gate graded the larger table: re-run the joint stage on the table without them" % len(wh) if wh and set(jt.get("table", [])) == set(fin) | set(wh) else
         "the joint gate graded a different table than the final one (%d vs %d values): re-run the joint stage" % (len(jt.get("table", [])), len(fin)) if jt.get("table") != fin else
         "the joint gate graded other shared values (%s) than the accepted ones (%s): re-run the joint stage" % (jt.get("sets") or "none", fs or "none"))
-    return {"table": fin if not need else [], "withheld": wh, "joint": j or "not run", "needs_joint_rerun": need, "sets": (fs or "").split(",") if fs and not need else [],
-            "note": "ship.table and ship.sets (the shared spells / worth values) are non-empty only when the joint gate PASSED on exactly this table (the accepted values less the withheld ones) with exactly these shared values; otherwise both are empty and needs_joint_rerun says why"}
+    out = {"table": fin if not need else [], "withheld": wh, "joint": j or "not run", "needs_joint_rerun": need, "sets": (fs or "").split(",") if fs and not need else [],
+           "note": "ship.table and ship.sets (the shared spells / worth values) are non-empty only when the joint gate PASSED on exactly this table (the accepted values less the withheld ones) with exactly these shared values; otherwise both are empty and needs_joint_rerun says why"}
+    if LIVE is not None:   # CA-1: the base this round measured its delta on (live/table.py apply refuses any other)
+        out["live_base"] = livetab.sha(LIVE)
+    if revalidating():   # the joint graded the live table itself against the compiled one: a verdict, never a delta
+        out["revalidate"] = {"verdict": j or "not run", "failing_cells": SUMMARY["stages"].get("joint", {}).get("failing_cells", [])}
+        out["table"], out["sets"] = [], []
+        out["note"] = "--revalidate ships nothing: the joint graded the live table against the compiled one in this round (revalidate.verdict)"
+    return out
 
 
 def stage_joint():
@@ -2003,6 +2032,14 @@ def stage_joint():
         st["held_out"] = ho
         if not ho["ok"]:
             fails.append("held-out places and books, the whole table against the shipped one: " + ho["why"])
+        if getattr(A, "oracle_gate", False):   # CA-1, marth 12-15 "every round is always against oracles": the class oracle on the whole table
+            og = oracle_gate_check([], curves, cells(), None, fsets)
+            st["oracle"] = og
+            if not og["ok"]:
+                fails.append("oracle gate: " + og["why"])
+        if revalidating():   # the cells a failing revalidation names (their rows are what table.py remove takes out of the seed)
+            st["failing_cells"] = sorted({c for c in cells() if any(f.startswith(c + "/") or f.startswith(c + ":") or f.startswith(c + " ") for f in fails)}
+                                         | set(st.get("oracle", {}).get("bad", [])) | {c for c, v in ho.get("cells", {}).items() if worse(v[0], v[1], True)})
         st["verdict"] = "PASS" if not fails else "FAIL: " + "; ".join(fails)
         log("joint: %d values, pooled g3 %+.2f (se %.2f) off %+.2f shipped %+.2f  %s" % (len(curves), pooled["g3"][0], pooled["g3"][1], pooled["off"][0], pooled["shipped"][0], st["verdict"]))
         if fails:
@@ -2702,6 +2739,47 @@ def held_out_check(a, b, who, a_sets=None, b_sets=None):
     return {"ok": not why, "why": "; ".join(why), "pooled": [round(d, 3), round(se, 3)], "cells": {c: [round(x, 3) for x in v] for c, v in cellv.items()}, "seeds": [seeds[0], seeds[-1]]}
 
 
+ORACLE_GATE0 = 7801   # the oracle gate's own seeds: nothing searched, confirmed, fenced or set-checked reads them (HOLD_FINAL0 + its few seeds ends under it)
+
+
+def oracle_gate_check(a, b, who, a_sets=None, b_sets=None):
+    """THE ORACLE GATE OF A ROUND (CA-1, marth 12-15: "every round is always against oracles unless that thing has no oracle"; --oracle-gate,
+    the combat rounds' manifests set it). Table b against table a, both played in THIS round on the class oracle's gap fights (the gap stage's
+    fights: natural + scenarios, the oracle held to the class's own abilities, planning for the subject only), seeds ORACLE_GATE0.., every
+    cell of `who`, every world of the run, the oracle run on EACH table. The score is the oracle gap per fight, G = oracle U - IAUS U, paired
+    per fight; d = G(b) - G(a), the worlds of a cell pooled, the cells weighted equally. FAILS when the gap ROSE beyond noise: pooled d > 2 se
+    and d > 0, or one cell d > 2.5 se and d > 0 (the follow stage's own test of an accepted value, stage_follow). Fails closed on a fight only
+    one table played, or nothing to check. The oracle's own U shift is reported beside it (a "closed gap" that is the oracle getting worse is
+    visible). Returns {"ok", "why", "pooled", "cells", "bad", "oracle_u_shift", "seeds"}."""
+    seeds = list(range(ORACLE_GATE0, ORACLE_GATE0 + CFG["follow_seeds"]))
+    res = gap_runs([(w, c, t, s, True, False, ts) for c in who for w in A.worlds for t, ts in ((a, a_sets), (b, b_sets)) for s in seeds])
+    n, per, shift, i, holes = len(seeds), {}, [], 0, []
+    for c in who:
+        per[c] = []
+        for w in A.worlds:
+            fa = {(f[0], f[1]): f for r in res[i:i + n] for f in r["fights"]}
+            fb = {(f[0], f[1]): f for r in res[i + n:i + 2 * n] for f in r["fights"]}
+            both = [k for k in fa if k in fb]
+            if not both or len(both) != len(fa) or len(both) != len(fb):
+                holes.append("%s/%s (%d of %d and %d fights pair)" % (c, w, len(both), len(fa), len(fb)))
+            per[c] += [(fb[k][4] - fb[k][3]) - (fa[k][4] - fa[k][3]) for k in both]
+            shift += [fb[k][4] - fa[k][4] for k in both]
+            i += 2 * n
+    d, se = cells_mean(per)
+    cellv = {c: mse(v) for c, v in per.items() if v}
+    bad = sorted(c for c, (cd, cse) in cellv.items() if cd > 2.5 * cse and cd > 0)
+    why = []
+    if holes or not cellv:
+        why.append("no complete pairing: " + (", ".join(holes) or "no cell or no world to check"))
+    if d > 2.0 * se and d > 0:
+        why.append("the %d-cell oracle gap ROSE %+.3f U (se %.3f)" % (len(cellv), d, se))
+    if bad:
+        why.append("the oracle gap rose beyond noise on: " + ", ".join("%s %+.3f (se %.3f)" % (c, cellv[c][0], cellv[c][1]) for c in bad))
+    sm, sse = mse(shift) if shift else (0.0, 0.0)
+    return {"ok": not why, "why": "; ".join(why), "pooled": [round(d, 3), round(se, 3)], "cells": {c: [round(x, 3) for x in v] for c, v in cellv.items()},
+            "bad": bad, "oracle_u_shift": [round(sm, 3), round(sse, 3)], "seeds": [seeds[0], seeds[-1]]}
+
+
 def u_of(orc, which):
     """{world: {(seed, job): U}} of one arm of follow_oracle's result (which: 3 = IAUS, 4 = oracle)."""
     return {w: {(f[0], f[1]): f[which] for f in m["fights"]} for w, m in orc.items()}
@@ -3259,20 +3337,52 @@ LOOT_NOT_SEARCHED = {"loot.stealNeedMin": "the theft road exists in the loot wor
                      "loot.offClassDwellSec": "an equip notice's dwell (EquipAuthority.cpp OffClassTick): no loot rule reads it, in the game or in the lab"}
 
 
+def revalidating():
+    return bool(getattr(A, "revalidate", False)) and LIVE is not None
+
+
 def final_sets():
-    """The accepted SHARED values (the spells stage, then the worth stage), as one --set string, or None."""
-    kept = spell_sets() + SUMMARY["stages"].get("worth", {}).get("kept", [])
+    """The accepted SHARED values (the spells stage, then the worth stage), as one --set string, or None. --revalidate: the live table's
+    combat shared values (the worth.* a fight reads, t.* w.* aw.* c.* sw.*)."""
+    if revalidating():
+        return livetab.combat_args(LIVE)[1]
+    kept =spell_sets() + SUMMARY["stages"].get("worth", {}).get("kept", [])
     return ",".join(kept) or None
+
+
+def live_value(knob):
+    """The live table's value of a knob (a float), or None: no --live, or no row of it."""
+    for r in (LIVE or {}).get("rows", []):
+        if r["knob"] == knob:
+            return float(r["value"])
+    return None
+
+
+def knob_candidates(name, compiled, vals):
+    """THE ONE PLACE a shared knob's candidates are made (CA-1; shared_search and stage_worth's edge test read it). -> (current, candidates).
+    current = the live table's value, else the compiled default (the tuple's). With a live value the candidates are the tuple's values plus the
+    compiled default, less any equal to the current one (a candidate equal to the base is never raced; the compiled value is always offered
+    back). Without a live row: (compiled, vals) unchanged, so a round without --live searches exactly what it did before."""
+    cur = live_value(name)
+    if cur is None:
+        return compiled, list(vals)
+    out = []
+    for v in list(vals) + [compiled]:
+        if abs(v - cur) > 1e-9 * max(1.0, abs(cur)) and v not in out:
+            out.append(v)
+    return cur, out
 
 
 def shared_search(stage, knobs, pooled, train, judge_one, base_sets=None):
     """Coordinate descent over SHARED knobs (one table per game): liveness on the probe seeds, then most sensitive first, each sweep raced
     (race) on the pooled cells, the best value through judge_one (holdout, gates, confirmatory), an accepted value carried into the next
-    sweep; a second pass only after something changed. Rows like the classes stage's."""
+    sweep; a second pass only after something changed. Rows like the classes stage's. A row's "shipped" is the value the search started
+    from: the live table's under --live (knob_candidates), else the compiled default."""
     curves = final_curves() if stage == "worth" else []
     cfg = "g3"
     probe = range(train[0], train[0] + CFG["probe_seeds"])
     kn = knobs[:1] if CFG["force"] else knobs
+    kn = [k for k in ((n,) + tuple(knob_candidates(n, sh, vals)) for n, sh, vals in kn) if k[2]]
     join = lambda xs: ",".join(([base_sets] if base_sets else []) + xs) or None
     w = "builtin" if pooled.startswith(("epi:", "logi:")) else TW()   # the loot world's runs keep the built-in label until slice S4 (their fight has no --list: sim_cmd)
     res = jmany([req(w, pooled, cfg, curves, probe, join([]))] + [req(w, pooled, cfg, curves, probe, join(["%s=%s" % (n, v)])) for n, _, vals in kn for v in (vals[0], vals[-1])])
@@ -3332,8 +3442,9 @@ def stage_worth():
     def judge_one(bs, ns, forced):
         return judge("beta1", curves, None, forced=forced, sets=ns, base_sets=bs)
     kept, rows = shared_search("worth", WORTH_KNOBS, "beta1", range(1, CFG["train"] + 1), judge_one, base_sets=",".join(spell_sets()) or None)
+    tried = {n: knob_candidates(n, sh, vals)[1] for n, sh, vals in WORTH_KNOBS}   # the same list the search raced (CA-1)
     for r in rows:
-        if r["accepted"] and (r["best"] in (min(dict((k[0], k[2]) for k in WORTH_KNOBS)[r["knob"]]), max(dict((k[0], k[2]) for k in WORTH_KNOBS)[r["knob"]]))):
+        if r["accepted"] and (r["best"] in (min(tried[r["knob"]]), max(tried[r["knob"]]))):
             open_decision("worth %s accepted at the edge of the range tried (%s)" % (r["knob"], r["best"]), "the best value may lie past it (runbook 7); written only after a look")
 
 
@@ -3426,7 +3537,7 @@ def stage_loot():
 def loot_report(sets, heldout):
     """One --loot-report run of every cell on the loot world's places (or the set's held-out places): the value per episode and the gate rows that fail."""
     cmd = [A.bin, "--no-json", "--threads", str(max(1, min(8, os.cpu_count() or 1))), "--loot-report", str(CFG["loot_eps"]), "--classes", ",".join(CELLS),
-           "--seeds", ",".join(str(x) for x in range(9501, 9501 + CFG["loot_gate_seeds"]))] + loot_world_args(heldout) + (["--set", sets] if sets else [])
+           "--seeds", ",".join(str(x) for x in range(9501, 9501 + CFG["loot_gate_seeds"]))] + loot_world_args(heldout) + live_loot_args() + (["--set", sets] if sets else [])
     asked = list(range(9501, 9501 + CFG["loot_gate_seeds"]))
     return loot_report_parse(text_run("lootrep:" + json.dumps(cmd[1:]), cmd, "builtin", check=lambda t: loot_report_parse(t, asked)), asked)
 
@@ -3450,12 +3561,13 @@ def loot_report_parse(t, asked):
     return {"value": float(m.group(1)), "value_no_gold": float(m.group(2)), "gate": rows, "gate_failing": sorted(k for k, v in rows.items() if v[1]), "seeds": seeds}
 
 
-def loot_values(sets, heldout):
+def loot_values(sets, heldout, which="value"):
     """The mean episode value with gold of every cell, PER SEED ({seed: value}; one --loot-report run a seed, the same seeds and places as loot_report,
-    whose value is their mean). Crimes and guard-seen takes are not in it: loot_gate_check judges those."""
+    whose value is their mean). Crimes and guard-seen takes are not in it: loot_gate_check judges those. which="value_no_gold": the same runs'
+    value WITHOUT the gold term (the gold fence, marth 12-15; read from the same report text, so no new run and no new key)."""
     def one(s):
-        cmd = [A.bin, "--no-json", "--threads", "1", "--loot-report", str(CFG["loot_eps"]), "--classes", ",".join(CELLS), "--seeds", str(s)] + loot_world_args(heldout) + (["--set", sets] if sets else [])
-        return s, loot_report_parse(text_run("lootrep:" + json.dumps(cmd[1:]), cmd, "builtin", check=lambda t: loot_report_parse(t, [s])), [s])["value"]
+        cmd = [A.bin, "--no-json", "--threads", "1", "--loot-report", str(CFG["loot_eps"]), "--classes", ",".join(CELLS), "--seeds", str(s)] + loot_world_args(heldout) + live_loot_args() + (["--set", sets] if sets else [])
+        return s, loot_report_parse(text_run("lootrep:" + json.dumps(cmd[1:]), cmd, "builtin", check=lambda t: loot_report_parse(t, [s])), [s])[which]
     return dict(POOL.map(one, range(9501, 9501 + CFG["loot_gate_seeds"])))
 
 
@@ -3556,6 +3668,14 @@ def stage_loot_episodes():
                 st["rejected"] = "; ".join(x for x in (st.get("rejected"), lost) if x)
             elif lost:
                 open_decision("loot table loses value on the held-out places", lost + ": the kept values are not confirmed off the places they were searched on")
+            # THE GOLD FENCE (marth 12-15, "Gold: today's rate + fence"): gold counts at today's rate in the value above, and a winner must not
+            # lose with gold left out either (linear gold rewards carrying everything sellable). Same runs, the report's value without gold.
+            lost_ng, st["heldout_value_no_gold"] = loot_value_check(loot_values(None, True, "value_no_gold"), loot_values(",".join(kept), True, "value_no_gold"))
+            log("loot: gold fence, the kept table on the held-out places WITHOUT gold, value %+.3f (se %.3f): %s" % (st["heldout_value_no_gold"][0], st["heldout_value_no_gold"][1], "LOSES" if lost_ng else "not worse beyond noise"))
+            if lost_ng and A.decisions == "auto":
+                st["rejected"] = "; ".join(x for x in (st.get("rejected"), "gold fence (gold left out): " + lost_ng) if x)
+            elif lost_ng:
+                open_decision("loot table loses value with gold left out", lost_ng + ": the gold fence (marth 12-15) is not met")
     if not getattr(A, "loot_places", ""):
         open_decision("loot table not checked on held-out places", "the episodes had no held-out places; run with --loot-places <set> (needs ~/.cache/mfo-env and <set>.loot.json)")
         if kept:
@@ -4010,7 +4130,14 @@ def same_behaviour(old):
     return (not differ), ("; ".join(differ[:6]) + (" ..." if len(differ) > 6 else "")) if differ else "behaviour ids equal on every cell (%s)" % "+".join(levels)
 
 
-def carry_over(old, cells_now, bin_sha_now=None, behaviour=None):
+def live_identity():
+    """What a summary's numbers were measured on, besides the binary: the live table's sha and the mode (CA-1). None without --live."""
+    if LIVE is None:
+        return None
+    return livetab.sha(LIVE) + (":revalidate" if revalidating() else "")
+
+
+def carry_over(old, cells_now, bin_sha_now=None, behaviour=None, live_now=None):
     """What a resumed or one-stage run takes from the summary.json already in --out: every stage's result, the decisions, the withheld
     list. NOTHING when that summary was made by ANOTHER SIMULATOR BINARY (config.bin_sha, recorded since sim v4 slice 1): every number in
     it is another world's, and the cache (keyed by the binary's hash) replays none of it, so the round starts clean and says so; UNLESS
@@ -4018,7 +4145,13 @@ def carry_over(old, cells_now, bin_sha_now=None, behaviour=None):
     summary with no recorded hash (an older driver) is carried with a warning. EXCEPT also when that summary is of a run with ANOTHER CELL SET (--cells 15 against all; a summary from before the driver recorded
     its cells counts as 15): its joint and recalib stages graded a table of other classes, so both are dropped with the withheld list,
     and this run decides them again. (Round 2 of 11-19: a summary seeded from a 15-cell round carried recalib rows of 15 classes into a
-    38-cell round.) Returns the lines to log."""
+    38-cell round.) Returns the lines to log.
+    NOTHING either when that summary was made on ANOTHER LIVE TABLE, or with --revalidate and this run without it, or the other way round
+    (CA-1, summary.json "live"): its numbers were measured on another base, and a round is one question (marth 12-15: comparing runs with
+    different parameters may not be valid)."""
+    if live_now != (old.get("live") or {}).get("identity"):
+        return ["RESUME: the summary in --out was made on another live table or mode (%s, now %s): NOTHING is carried over, every stage of this run decides again"
+                % ((old.get("live") or {}).get("identity") or "no --live", live_now or "no --live")]
     lines = []
     was_bin = old.get("config", {}).get("bin_sha")
     if bin_sha_now and was_bin and was_bin != bin_sha_now:
@@ -4096,11 +4229,56 @@ def check_train_world(a):
             raise SystemExit("--train-world %s: the set has %d train place(s) and %d hash-held-out place(s); a specialized round needs both (tools/envextract)" % (tw, n[0], n[1]))
 
 
+REVALIDATE_REFUSES = ("rejudge", "classes", "edge", "follow", "spells", "worth", "gap", "globals", "consts", "recalib", "logistics", "loot")   # every stage that searches or re-judges values
+
+
+def load_live(a):
+    """--live: the round's copy of the live table, <out>/live-base.json, made at the round's FIRST start and the only one read afterwards (a
+    round is one question: a table shipped by another round meanwhile does not move this one; live/table.py apply then refuses this round's
+    delta, which was measured on the old base). Every row is checked as a spec before any of it reaches a shell script."""
+    global LIVE, LIVE_LOOT
+    copy = os.path.join(a.out, "live-base.json")
+    try:
+        if not os.path.exists(copy):
+            t = livetab.load(a.live)
+            livetab._write(copy, t)
+        LIVE = livetab.load(copy)
+        for r in LIVE["rows"]:
+            livetab.check_spec("%s=%s" % (r["knob"], r["value"]))
+    except livetab.Refused as e:
+        raise SystemExit("--live: %s" % e)
+    LIVE_LOOT = None if getattr(a, "revalidate", False) else livetab.loot_sets(LIVE)
+    try:
+        now = livetab.sha(livetab.load(a.live))
+    except livetab.Refused:
+        now = None
+    return now
+
+
+def live_wrapper_args():
+    """The live table's COMBAT values as simulator switches for the wrapper ([] without --live, with --revalidate, or with no combat row)."""
+    if LIVE is None or revalidating():
+        return []
+    curves, sets = livetab.combat_args(LIVE)
+    out = []
+    for c in curves:
+        out += ["--curve", c]
+    if sets:
+        out += ["--set", sets]
+    return out
+
+
 def check_start(a):
     """What the stages to run need, said BEFORE any work (review E2 of 2d6948a4: worth and loot met these only at their own stage, after the long
     ones, and adding the flag then changes every cache key, so the whole run was lost): --sim-flags "--consumables on" for worth and loot (both read
     the consumables kit), and for the loot episodes --loot-places <set> with its compiled <set>.loot.json (no held-out places = no table is kept)."""
     stages = a.stages.split(",")
+    if getattr(a, "revalidate", False):   # CA-1: the live table itself against the compiled one; a search would grade a table nobody asked about
+        if not getattr(a, "live", None):
+            raise SystemExit("--revalidate grades the live table: it needs --live <table.json>; refused before any work")
+        searched = [s for s in stages if s in REVALIDATE_REFUSES]
+        if searched:
+            raise SystemExit("--revalidate runs no search stage (it grades the live table as it is): remove %s from --stages; refused before any work" % ",".join(searched))
     for st in ("worth", "loot"):
         if st in stages and "--consumables on" not in (a.sim_flags or ""):
             raise SystemExit("--stages has %s, which needs --sim-flags \"--consumables on\" (the consumables kit is what its values are worth against); refused before any work" % st)
@@ -4171,6 +4349,13 @@ def main():
     ap.add_argument("--no-reuse", dest="reuse", action="store_false", help="never serve a result of another binary, even of an equal behaviour id (S1a item 3)")
     ap.add_argument("--store-only", action="store_true", help="read the store only (a replay proof or an audit): any result it lacks stops the run instead of running the simulator")
     ap.add_argument("--no-emit-runs", dest="emit_runs", action="store_false", help="do not write one dashboard results file per finished sweep")
+    ap.add_argument("--live", help="CA-1: the LIVE TABLE (live/table.py), the record of what ships. Its combat values go into the simulator wrapper, so every base arm of this round "
+                    "is the live table played in this round; its loot-side values go on the loot command sites. Copied to <out>/live-base.json at the first start and read only there. "
+                    "It is the base a delta is applied onto, never a gate (marth 12-15)")
+    ap.add_argument("--revalidate", action="store_true", help="CA-1: grade the live table itself (its class rows and combat shared values) against the compiled table in this round: "
+                    "the wrapper carries no live value and final_curves() / final_sets() are the live table's. Needs --live; refused with any search stage. Ships nothing")
+    ap.add_argument("--oracle-gate", action="store_true", help="CA-1: the joint gate also plays the whole table and its base on the class oracle's gap fights (oracle_gate_check) and fails when the "
+                    "oracle gap rises beyond noise (marth 12-15: every round is against the oracle where there is one). The combat rounds' manifests set it")
     ap.add_argument("--emit-redo", action="store_true", help="render again the dashboard files of sweeps whose render was dropped or failed (or, from a driver before S1a, only submitted)")
     A = ap.parse_args()
     global ALLOW_SIGHT_KNOBS
@@ -4203,11 +4388,13 @@ def main():
     bin_sha = sha(A.bin)   # of the simulator itself, before any --sim-flags wrapper
     CFG = SMOKE if A.smoke else FULL
     os.makedirs(A.out, exist_ok=True)
+    live_given_sha = load_live(A) if A.live else None
     sim_flags = world_flags(A.world, A.sim_flags, "all" if TW() == "builtin" else TW())   # sim v3: the world is ALWAYS said (the binary's own default is v3); D4 = A: a specialized round plays its list's places
     if sim_flags:   # batch 3: one wrapper per (binary, flags); its text carries the binary's sha256, so ident() (sha of A.bin) keys on both
         flags = sim_flags
         if any(f in ("--list", "--potion-worth", "--classes", "--seed", "--seeds", "--curve") for f in flags):
             raise SystemExit("--sim-flags takes model switches only, never a world, a class, a seed or a curve")
+        flags = flags + live_wrapper_args()   # CA-1: the live combat values, AFTER the round's switches and before every command's own (the last of a knob stands)
         body = "#!/bin/sh\n# tune_driver --sim-flags wrapper: binary sha256 %s\nexec %s %s \"$@\"\n" % (sha(A.bin), A.bin, " ".join(flags))
         hbody = "#!/bin/sh\n# tune_driver held-out wrapper: binary sha256 %s\nexec %s %s \"$@\"\n" % (sha(A.bin), A.bin, " ".join(flags + (HOLD_FLAGS if A.world == "v4" else HOLD_FLAGS[2:])))
         for which, text in (("bin", body), ("bin_hold", hbody)):   # the held-out wrapper: the same switches, then the held-out places and books (the LAST of a repeated switch stands)
@@ -4230,7 +4417,7 @@ def main():
         try:
             old = json.load(open(prev))
             if old.get("config", {}).get("smoke") == A.smoke:
-                for line in carry_over(old, A.cells, bin_sha, same_behaviour):
+                for line in carry_over(old, A.cells, bin_sha, same_behaviour, live_identity()):
                     log(line)
         except ValueError:
             pass   # cut off by a kill: every stage it held replays from the cache
@@ -4239,8 +4426,18 @@ def main():
         SUMMARY["config"]["train_world"] = TW()
         SUMMARY["config"]["spec_rule"] = dict(SPEC_RULE)
         SUMMARY["rule_specialized"] = SPEC_RULE_TEXT
+    if LIVE is not None:   # CA-1: ONLY with --live (a summary without it keeps its keys byte for byte)
+        SUMMARY["live"] = {"identity": live_identity(), "sha": livetab.sha(LIVE), "rows": len(LIVE["rows"]), "copy": os.path.join(A.out, "live-base.json"),
+                           "given": os.path.abspath(A.live), "revalidate": bool(A.revalidate), "oracle_gate": bool(A.oracle_gate),
+                           "newest_round": LIVE["history"][-1]["id"] if LIVE["history"] else None}
     c = STORE.counts()
     log("START%s stages=%s worlds=%s store=%s (%d rows, %d texts)" % (" (SMOKE)" if A.smoke else "", A.stages, ",".join(A.worlds), A.store, c["rows"], c["texts"]))
+    if LIVE is not None:
+        log("LIVE table %s (%d rows, newest round %s)%s: %s" % (livetab.sha(LIVE), len(LIVE["rows"]), SUMMARY["live"]["newest_round"],
+            " -- REVALIDATE: the live table against the compiled one, nothing ships" if A.revalidate else "", "every base arm of this round is it (the wrapper)" if not A.revalidate else "the wrapper carries no live value"))
+        if live_given_sha != livetab.sha(LIVE):
+            log("LIVE: %s is now %s, this round's copy is %s: the round goes on on its copy (a round is one question); its delta will be REFUSED by table.py apply (another base)"
+                % (A.live, live_given_sha, livetab.sha(LIVE)))
     if TW() != "builtin":
         log("SPECIALIZED round: --train-world %s (SPEC_RULE %s); %s; logistics and loot are not specialized until slice S4"
             % (TW(), json.dumps(SPEC_RULE, sort_keys=True), "the stages are the specialized default %s" % SPEC_STAGES if spec_default else "the stages as given"))

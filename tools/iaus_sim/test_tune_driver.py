@@ -875,7 +875,9 @@ class LootGates(unittest.TestCase):   # driver P2, P3: the loot stage judges eac
         T.loot_report = report
         self.checks, real = [], T.loot_gate_check
         T.loot_gate_check = lambda name, a, b, note=True: (self.checks.append((name, a.get("sets"), a.get("held"), b.get("sets"), b.get("held"), note)), real(name, a, b, note))[1]
-        T.loot_values = lambda sets, heldout: {s: 100.0 + noise[s % 4] + sum(self.held.get(k, 0.5) * (1.0 + 0.1 * (s % 3)) for k in parts(sets)) for s in range(9501, 9505)}
+        self.held_ng = None   # the value WITHOUT gold per step (None: the same as with gold)
+        T.loot_values = lambda sets, heldout, which="value": {s: 100.0 + noise[s % 4] + sum((self.held if which == "value" or self.held_ng is None else self.held_ng).get(k, 0.5) * (1.0 + 0.1 * (s % 3))
+                                                                                         for k in parts(sets)) for s in range(9501, 9505)}
 
     def tearDown(self):
         for k, v in self.saved.items():
@@ -966,6 +968,22 @@ class LootGates(unittest.TestCase):   # driver P2, P3: the loot stage judges eac
         self.assertEqual(L["kept"], ["loot.healthTarget=8"])
         self.assertTrue(any("loses value" in d["what"] for d in T.SUMMARY["open_decisions"]))
 
+    def test_the_gold_fence_rejects_a_table_that_wins_only_with_gold(self):   # CA-1, marth 12-15 "Gold: today's rate + fence"
+        self.held_ng = {"loot.healthTarget=8": -3.0}                               # wins with gold, loses with gold left out
+        L, w = self.run_stage()
+        self.assertEqual((L["kept"], L["kept_before_reject"]), ([], ["loot.healthTarget=8"]))
+        self.assertIn("gold fence (gold left out): heldout places: value per episode -3", L["rejected"])
+        self.assertGreater(w["heldout_value"][0], 0)
+        self.assertLess(w["heldout_value_no_gold"][0], 0)
+        self.held_ng = {"loot.healthTarget=8": 0.4}                                # not worse without gold: kept
+        L, w = self.run_stage()
+        self.assertEqual(L["kept"], ["loot.healthTarget=8"])
+        T.A.decisions = "ask"
+        self.held_ng = {"loot.healthTarget=8": -3.0}
+        L, w = self.run_stage()
+        self.assertEqual(L["kept"], ["loot.healthTarget=8"])
+        self.assertTrue(any("gold left out" in d["what"] for d in T.SUMMARY["open_decisions"]))
+
     def test_the_held_out_value_check_is_paired_and_fails_closed(self):
         ship = {1: 10.0, 2: 90.0, 3: 50.0}
         self.assertIsNone(T.loot_value_check(ship, {1: 10.2, 2: 89.8, 3: 50.0})[0])          # within noise
@@ -1036,6 +1054,9 @@ class LootGates(unittest.TestCase):   # driver P2, P3: the loot stage judges eac
             T.POOL = types.SimpleNamespace(map=lambda f, xs: [f(x) for x in xs])
             T.text_run = lambda key, cmd, world=None, check=None: (seen.append((key, cmd)), check(self.text(seeds=(int(cmd[cmd.index("--seeds") + 1]),))), self.text(seeds=(int(cmd[cmd.index("--seeds") + 1]),)))[2]
             self.assertEqual(self.saved["loot_values"]("loot.gold=0.5", True), {9501: 12.5, 9502: 12.5})
+            n = len(seen)
+            self.assertEqual(self.saved["loot_values"]("loot.gold=0.5", True, "value_no_gold"), {9501: 1.0, 9502: 1.0})   # the gold fence: the same runs' value without gold
+            self.assertEqual([k for k, _ in seen[n:]], [k for k, _ in seen[n - 2:n]])                                     # ... the same keys, no new run
         finally:
             T.loot_table = keep
         self.assertTrue(all(k.startswith("lootrep:") and "Tuxborn/heldout" in c and "loot.gold=0.5" in c for k, c in seen))   # one key family, the held-out places
