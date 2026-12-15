@@ -427,7 +427,8 @@ def write_files(t, dest, headers=None):
     headers = default_headers() if headers is None else headers
     os.makedirs(dest, exist_ok=True)
     try:
-        before = set(json.load(open(os.path.join(dest, "MANIFEST.json"))).get("files", {}))
+        prev = json.load(open(os.path.join(dest, "MANIFEST.json")))
+        before = set(prev.get("files", {})) if "live_sha" in prev else set()   # only this writer's manifest (gen_class_files writes another shape)
     except (OSError, ValueError, AttributeError):
         before = set()
     by_file = {}
