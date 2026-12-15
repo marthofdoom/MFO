@@ -465,3 +465,9 @@ Each slice: its own branch off main, disk log under `_agentlogs/mfo/`, local bui
 2. Whether the first real round runs BOTH engines (about 20 h + 12 h, one comparison inside one round) or the rewind engine only.
 3. A fit step whose story fails "would a real person do this" but lowers regret: held as an open decision (this plan's
    default) or dropped outright.
+
+### 13.1 marth's answers (2026-12-15)
+
+1. Iteration cap: "Allow a 4th if gaining". A 4th iteration runs only when the 3rd still cut regret beyond noise. Never a 5th.
+2. First real round: "Rewind only, we would have no need to compare to a current style fitting since we know oracle is best and have the distance to it". No head-to-head with today's search. The oracle gate and the gap record are the measure.
+3. A fit step that fails "would a real person do this": "I need an example, but if there are exploits teh oracle uses, we need to alter teh goal to avoid them". So an exploit is fixed at the GOAL (the oracle's objective or its allowed actions), never by holding or dropping single fit steps. R1/R3 must log every regret label whose oracle pick looks exploit-shaped (see the coordinator's examples to marth: cheese positions where a foe cannot reach him, leaning on a known enemy AI pathing fault, knowledge the follower could not have) into a review list for an objective change.
