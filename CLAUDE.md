@@ -317,6 +317,13 @@ of a given change.
     Harbinger ask, not a limit), and what installed mods add, detected at runtime and never from list data (parkour,
     animations, combat and movement frameworks). A plan that says "the game cannot do X" must name the seat or verb it
     checked and why Harbinger cannot serve it.
+    **The end goal (marth 2026-12-15): "the final stop for hartbinger and IAUS is a proper implementation of radiant AI
+    bethesda originally envisioned. For ALL npcs. Using sims liek needs systems, and the existing morality/alignment. So
+    it would be correct top view MFO as the pilot program where we push the limits of what real behaviour woudl look
+    like."** MFO is the pilot: what IAUS and Harbinger learn on followers must later run for every NPC. So design
+    decision code to be actor-generic (needs, morality/aggression/confidence/assistance, relationships read from the
+    actor, not from "is a follower"), keep follower-only rules (rapport, player orders, gambits) as a layer on top, and
+    say in a plan where something would not generalize to all NPCs and why.
 
 ## The five things that corrupt saves or crash — verify before touching
 
