@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import types
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -17,6 +18,7 @@ import gen_class_files as G  # noqa: E402
 import priority as P  # noqa: E402
 import run_round as R  # noqa: E402
 import tune_driver as T  # noqa: E402
+L = T.livetab   # tools/iaus_sim/live/table.py (CA-1), the driver's own copy of the module
 
 CELLS38 = T.CELLS15 + T.NEW_CELLS
 BASE = tempfile.TemporaryDirectory(prefix="mfo-live-test-")   # every directory a test makes lives here and goes with the process
@@ -575,6 +577,224 @@ class Runner(unittest.TestCase):
         self.assertEqual(G.parse_file(os.path.join(a, "MFO_Tuning", "thief.txt")), G.parse_file(os.path.join(b, "MFO_Tuning", "thief.txt")))
         last = [ln for ln in open(os.path.join(b, "progress.log")) if "STAGE classes done" in ln][-1]
         self.assertNotIn(" 0 of them served from the cache", last)           # the resume reused what the stopped run finished
+
+
+class LiveRound(unittest.TestCase):   # CA-1: run_round.py --round <manifest>: the delta onto the live table, gated in THIS round (marth 12-15)
+    def setUp(self):
+        self.lt = R.livetab()
+        self.man = R.load_manifest("worth")
+
+    def S(self, sets=("worth.ratioCap=3.0",), table=(), joint="PASS", oracle=True, live=True, loot=None, revalidate=None, smoke=False):
+        S = {"config": {"smoke": smoke, "bin_sha": "b" * 16}, "stages": {"joint": {"verdict": joint, "oracle": {"ok": bool(oracle)}}}, "ship": {"table": list(table), "sets": list(sets), "joint": joint}}
+        if live:
+            S["live"] = {"sha": "a" * 16, "oracle_gate": oracle, "revalidate": revalidate is not None}
+        if revalidate is not None:
+            S["ship"]["revalidate"] = {"verdict": revalidate, "failing_cells": ["mage"] if revalidate != "PASS" else []}
+        if loot is not None:
+            S["stages"]["loot"] = {"kept": loot[0], "complete": True}
+            S["stages"]["loot_world"] = {"rejected": loot[1]} if loot[1] else {}
+        return S
+
+    def test_every_manifest_is_well_formed_and_combat_rounds_carry_the_oracle_gate(self):
+        names = sorted(f[:-5] for f in os.listdir(R.ROUNDS_DIR) if f.endswith(".json"))
+        self.assertEqual(names, ["base-off", "globals", "loot", "revalidate", "worth"])
+        for n in names:
+            m = R.load_manifest(n)
+            self.assertEqual(m["name"], n)
+            for need in m["needs"]:
+                self.assertIn(need, names)
+            if set(m["ships"]) - {"looting"} or n == "revalidate":   # a combat file (or the whole table): the oracle gate, marth 12-15
+                self.assertIn("--oracle-gate", m["driver_args"], n)
+            self.assertIn("--followup", m["driver_args"])
+        self.assertIn("--revalidate", R.load_manifest("revalidate")["driver_args"])
+        self.assertTrue(R.load_manifest("base-off").get("blocked") and R.load_manifest("globals").get("blocked"))
+
+    def test_the_delta_is_what_the_joint_passed_plus_a_kept_loot_table(self):
+        self.assertEqual(R.round_delta(self.S(), self.man, self.lt), (["worth.ratioCap=3.0"], "joint: PASS"))
+        loot = R.load_manifest("loot")
+        self.assertEqual(R.round_delta(self.S(sets=(), loot=(["loot.gold=0.5"], None)), loot, self.lt)[0], ["loot.gold=0.5"])
+        self.assertEqual(R.round_delta(self.S(sets=(), loot=(["loot.gold=0.5"], "gold fence")), loot, self.lt)[0], [])   # a rejected loot table never ships
+        self.assertEqual(R.round_delta(self.S(), self.man, self.lt), R.round_delta(self.S(), self.man, self.lt))   # deterministic
+
+    def test_what_may_not_ship_is_refused(self):
+        no_line = self.S()
+        no_line["stages"]["joint"].pop("oracle")
+        for S, why in ((self.S(live=False), "without --live"), (self.S(oracle=False), "without --oracle-gate"), (no_line, "no passing oracle line"),
+                       (self.S(sets=("t.momentum=1.1",)), "shared.txt"), (self.S(table=("mage:0.9.w=0.4",)), "mage.txt"),
+                       (self.S(sets=(), loot=(["loot.gold=0.5"], None)), "looting.txt")):   # the worth round ships potions.txt only
+            with self.assertRaises(R.Refused) as e:
+                R.round_delta(S, self.man, self.lt)
+            self.assertIn(why, str(e.exception))
+        with self.assertRaises(self.lt.Refused):
+            R.round_delta(self.S(sets=("worth.ratioCap=3;x",)), self.man, self.lt)
+
+    def test_a_revalidation_records_only_a_pass(self):
+        rv = R.load_manifest("revalidate")
+        self.assertEqual(R.round_delta(self.S(sets=(), revalidate="PASS"), rv, self.lt), ([], "revalidate PASS"))
+        with self.assertRaises(R.Refused) as e:
+            R.round_delta(self.S(sets=(), revalidate="FAIL: mage/g3 worse"), rv, self.lt)
+        self.assertIn("mage", str(e.exception))
+        self.assertIn("table.py remove", str(e.exception))
+        self.assertIn("NEW --out", str(e.exception))
+        for S in (self.S(sets=(), revalidate="PASS", oracle=False), self.S(sets=(), revalidate="PASS")):   # review F7: a PASS needs the oracle line
+            if S["live"]["oracle_gate"]:
+                S["stages"]["joint"]["oracle"]["ok"] = False
+            with self.assertRaises(R.Refused) as e:
+                R.round_delta(S, rv, self.lt)
+            self.assertIn("oracle line", str(e.exception))
+
+    def test_a_round_with_open_decisions_never_ships(self):   # review F3 (+ F13 c)
+        S = self.S()
+        S["open_decisions"] = [{"what": "loot table loses value with gold left out", "evidence": "gold fence"}]
+        with self.assertRaises(R.Refused) as e:
+            R.round_delta(S, self.man, self.lt)
+        self.assertIn("OPEN DECISION", str(e.exception))
+        S["open_decisions"] = []
+        self.assertEqual(R.round_delta(S, self.man, self.lt)[0], ["worth.ratioCap=3.0"])
+
+    def test_the_oracle_gate_reaches_ship_state_round_delta_and_the_history_end_to_end(self):   # review F13 (a), F5 ratchet
+        keep = {k: getattr(T, k) for k in ("A", "CFG", "gap_runs", "LIVE", "LIVE_LOOT")}
+        ksum = json.loads(json.dumps(T.SUMMARY))
+        d = tempfile.mkdtemp(dir=BASE.name)
+        table = os.path.join(d, "live", "table.json")
+        src = os.path.join(d, "src")
+        os.makedirs(src)
+        open(os.path.join(src, "potions.txt"), "w").write("worth.ratioCap=4.0\n")
+        t0 = self.lt.seed(table, src)
+        rise = {}
+
+        def runs(tasks):
+            out = []
+            for w, c, t, sd, so, hold, ts in tasks:
+                b = bool(t) or bool(ts)
+                out.append({"fights": [(sd, j, "nat", 50.0 + j, 55.0 + j + 0.3 * (sd % 3) + (rise.get(c, 0.0) * (1 + 0.1 * j) if b else 0.0)) for j in range(4)],
+                            "sit": {}, "gen": {}, "dec": 0})
+            return out
+        try:
+            for mage_rise, ships in ((0.0, True), (1.0, False)):
+                rise["mage"] = mage_rise
+                T.gap_runs, T.CFG = runs, dict(T.FULL, follow_seeds=4)
+                T.A = types.SimpleNamespace(worlds=["builtin", "Vanilla"], out=tempfile.mkdtemp(dir=d), live=table, revalidate=False, oracle_gate=True, loot_places="", world="v4")
+                T.load_live(T.A)
+                T.SUMMARY.clear()
+                T.SUMMARY.update({"open_decisions": [], "auto_decisions": [], "withheld": [], "stages": {"worth": {"kept": ["worth.ratioCap=3.0"]}}})
+                og = T.oracle_gate_check([], [], ["melee", "mage"], None, "worth.ratioCap=3.0")   # what stage_joint calls, the base = the live table (the wrapper)
+                fails = [] if og["ok"] else ["oracle gate: " + og["why"]]
+                T.SUMMARY["stages"]["joint"] = {"table": T.final_curves(), "sets": T.final_sets(), "oracle": og, "verdict": "PASS" if not fails else "FAIL: " + "; ".join(fails)}
+                T.SUMMARY["ship"] = T.ship_state()
+                T.SUMMARY["live"] = {"identity": T.live_identity(), "sha": self.lt.sha(T.LIVE), "revalidate": False, "oracle_gate": True}
+                S = json.loads(json.dumps(T.SUMMARY))                    # the summary.json shape
+                self.assertEqual(S["live"]["identity"], self.lt.sha(self.lt.load(table)) + ":oracle-gate")
+                delta, verdict = R.round_delta(S, self.man, self.lt)
+                rec = R.round_record(S, delta)
+                if ships:
+                    self.assertEqual((delta, verdict), (["worth.ratioCap=3.0"], "joint: PASS"))
+                    self.assertEqual(rec["after_arm"], "table")
+                    t1 = self.lt.apply(table, "worth", "worth@e2e", delta, S["live"]["sha"], {}, oracle_gap=rec)
+                    h = t1["history"][-1]
+                    self.assertEqual(h["oracle_gap"]["after"]["pooled"][0], 5.3)   # the fake's gap level, pooled over the cells (a record)
+                    self.assertEqual(sorted(h["oracle_gap"]["after"]["cells"]), ["mage", "melee"])
+                else:
+                    self.assertEqual((S["ship"]["sets"], delta), ([], []))    # a widened gap: ship_state empties the delta
+                    self.assertIn("mage", S["stages"]["joint"]["verdict"])
+                    self.assertEqual(rec["after_arm"], "base")
+        finally:
+            for k, v in keep.items():
+                setattr(T, k, v)
+            T.SUMMARY.clear()
+            T.SUMMARY.update(ksum)
+
+    def fake(self, table, sets, extra_live=None):
+        """A round directory and a stand-in driver that writes the summary a --live worth round would: its live sha read from the table it was given."""
+        out = tempfile.mkdtemp(dir=BASE.name)
+        binary = os.path.join(out, "fake-sim")
+        open(binary, "w").write("#!/bin/sh\nexit 0\n")
+        os.chmod(binary, 0o755)
+        drv = os.path.join(out, "fake-driver.py")
+        open(drv, "w").write("""import json, os, sys, importlib.util
+a = sys.argv
+spec = importlib.util.spec_from_file_location("t", %r); t = importlib.util.module_from_spec(spec); spec.loader.exec_module(t)
+out, live = a[a.index("--out") + 1], a[a.index("--live") + 1]
+if not os.path.exists(os.path.join(out, "live-base.json")):
+    t._write(os.path.join(out, "live-base.json"), t.load(live))
+S = {"config": {"smoke": False, "bin_sha": "b" * 16}, "stages": {}, "live": {"sha": t.sha(t.load(live)), "oracle_gate": "--oracle-gate" in a, "revalidate": "--revalidate" in a},
+     "ship": {"table": [], "sets": %r, "joint": "PASS"}}
+S["stages"]["joint"] = {"verdict": "PASS", "oracle": {"ok": "--oracle-gate" in a}}
+json.dump(S, open(os.path.join(out, "summary.json"), "w"))
+""" % (os.path.join(HERE, "table.py"), list(sets)))
+        env = dict(os.environ, MFO_LIVE_TEST_DRIVER=drv)
+        return out, [sys.executable, os.path.join(HERE, "run_round.py"), "--out", out, "--bin", binary, "--round", "worth", "--table", table], env
+
+    def test_a_round_ships_onto_its_base_and_a_stale_one_is_refused(self):
+        d = tempfile.mkdtemp(dir=BASE.name)
+        src = os.path.join(d, "src")
+        os.makedirs(src)
+        open(os.path.join(src, "potions.txt"), "w").write("worth.ratioCap=4.0\n")
+        table = os.path.join(d, "live", "table.json")
+        t0 = self.lt.seed(table, src)
+        out, cmd, env = self.fake(table, ["worth.ratioCap=3.0"])
+        r = subprocess.run(cmd, env=env, capture_output=True, text=True)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("needs revalidate", r.stderr)                                       # the order of the manifests
+        self.lt.apply(table, "revalidate", "revalidate@x", [], self.lt.sha(t0), {})
+        r = subprocess.run(cmd, env=env, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        t1 = self.lt.load(table)
+        self.assertEqual(self.lt.specs(t1), ["worth.ratioCap=3.0"])
+        self.assertEqual(t1["history"][-1]["id"], "worth@" + os.path.basename(out))
+        self.assertIn("worth.ratioCap=3.0", open(os.path.join(d, "live", "MFO_Tuning", "potions.txt")).read())
+        self.assertIn("--live", json.load(open(os.path.join(out, "round.json")))["driver_args"])
+        # two rounds side by side: both measured on t1; the first ships, the second was gated on a base that no longer exists
+        a, ca, ea = self.fake(table, ["worth.ratioCap=2.5"])
+        b, cb, eb = self.fake(table, ["worth.ratioCap=1.5"])
+        keep = open(table).read()
+        self.assertEqual(subprocess.run(ca, env=ea, capture_output=True).returncode, 0)
+        # b's driver reads the table AFTER a shipped, so make b's summary claim t1's sha (it ran before a shipped)
+        open(eb["MFO_LIVE_TEST_DRIVER"], "a").write("S['live']['sha'] = %r\njson.dump(S, open(os.path.join(out, 'summary.json'), 'w'))\n" % self.lt.sha(t1))
+        r = subprocess.run(cb, env=eb, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("another round shipped meanwhile", r.stdout)
+        self.assertEqual(self.lt.specs(self.lt.load(table)), ["worth.ratioCap=2.5"])
+        self.assertNotEqual(open(table).read(), keep)
+        # review F2 (+ F13 c): the same --out again (b was refused, a shipped): its copy is not the table any more, refused before any work
+        for c, e in ((ca, ea),):   # a shipped (b's fake claims an old base after its copy was made: refused at apply above)
+            r = subprocess.run(c, env=e, capture_output=True, text=True)
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("NEW --out", r.stderr, r.stdout)
+        # review F3: --decisions ask never runs under --round
+        o, c, e = self.fake(table, [])
+        r = subprocess.run(c + ["--", "--decisions", "ask"], env=e, capture_output=True, text=True)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("--decisions ask", r.stderr)
+
+    def test_files_that_cannot_be_written_after_the_table_moved_are_reported_as_applied_not_nothing_shipped(self):   # review R2 of bb72865a
+        d = tempfile.mkdtemp(dir=BASE.name)
+        src = os.path.join(d, "src")
+        os.makedirs(src)
+        open(os.path.join(src, "potions.txt"), "w").write("worth.ratioCap=4.0\n")
+        table = os.path.join(d, "live", "table.json")
+        t0 = self.lt.seed(table, src)
+        self.lt.apply(table, "revalidate", "revalidate@x", [], self.lt.sha(t0), {})
+        blocker = os.path.join(d, "dest-is-a-file")
+        open(blocker, "w").write("x")
+        out, cmd, env = self.fake(table, ["worth.ratioCap=3.0"])
+        r = subprocess.run(cmd + ["--dest", blocker], env=env, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("TABLE APPLIED, GAME FILES NOT WRITTEN", r.stdout)
+        self.assertNotIn("NOTHING SHIPPED", r.stdout)
+        self.assertEqual(self.lt.specs(self.lt.load(table)), ["worth.ratioCap=3.0"])      # the table did move
+
+    def test_a_blocked_manifest_is_refused_before_any_work(self):
+        d = tempfile.mkdtemp(dir=BASE.name)
+        table = os.path.join(d, "live", "table.json")
+        os.makedirs(os.path.dirname(table))
+        self.lt._write(table, self.lt.empty())
+        out, cmd, env = self.fake(table, [])
+        cmd[cmd.index("worth")] = "globals"
+        r = subprocess.run(cmd + ["--ignore-needs"], env=env, capture_output=True, text=True)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("BLOCKED", r.stderr)
+        self.assertFalse(os.path.exists(os.path.join(out, "round.json")))
 
 
 if __name__ == "__main__":

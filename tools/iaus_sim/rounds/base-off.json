@@ -1,0 +1,11 @@
+{
+ "name": "base-off",
+ "area": "the three tree-OFF base cells (melee-off, ranged-off, mage-off): the followers of a player WITHOUT the classes add-on (marth 12-15: those first, the classes later)",
+ "driver_args": ["--followup", "--cells", "15", "--oracle-gate", "--classes", "melee-off,ranged-off,mage-off", "--stages", "prep,classes,edge,follow,joint,recalib,summary", "--worlds", "builtin,LoreRim,Tuxborn,Vanilla"],
+ "needs": ["worth"],
+ "ships": ["melee-off", "ranged-off", "mage-off"],
+ "oracle": "class oracle (the follow stage's score, then the oracle gate)",
+ "blocked": "CA-3 (the cause-split card reader, S2b) is not in the binary: ranged-off plays the ranged card, which still gates raw contact% (marth replaced it with 'Chosen contact only')",
+ "gate": "Searched against its own base (the live table): the classes stage, then the follow stage whose SCORE is the oracle gap. Shipped only when the joint passes on every cell AND the oracle gap does not rise on any cell.",
+ "knobs": "tune_driver.py all_knobs + class_knobs of the three cells"
+}

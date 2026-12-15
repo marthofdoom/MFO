@@ -1,0 +1,10 @@
+{
+ "name": "revalidate",
+ "area": "the live table as a whole (its class rows and the shared values a fight reads)",
+ "driver_args": ["--followup", "--cells", "15", "--revalidate", "--oracle-gate", "--stages", "prep,joint,summary", "--worlds", "builtin,LoreRim,Tuxborn,Vanilla"],
+ "needs": [],
+ "ships": [],
+ "oracle": "class oracle (gap fights)",
+ "gate": "A RECORD, never a baseline later rounds compare numbers with: the live table's tweaks against what they tweaked (the compiled table), both played in THIS round under today's binary and U. The joint (every cell, three configs, each T1 value left out, card and potions, held-out places) AND the oracle gate (the oracle gap may not rise on any cell). PASS: recorded in the table's history. FAIL: nothing recorded, the failing cells are named; table.py remove takes their rows out, then run it again in a NEW --out (served from the store).",
+ "knobs": "none (no search)"
+}

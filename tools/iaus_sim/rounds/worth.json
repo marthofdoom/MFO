@@ -1,0 +1,10 @@
+{
+ "name": "worth",
+ "area": "potion worth (WorthTable, potions.txt): every fight reads it",
+ "driver_args": ["--followup", "--cells", "15", "--oracle-gate", "--stages", "prep,worth,joint,recalib,summary", "--worlds", "builtin,LoreRim,Tuxborn,Vanilla"],
+ "needs": ["revalidate"],
+ "ships": ["potions"],
+ "oracle": "class oracle (gap fights)",
+ "gate": "Searched against its own base (the live table, played in this round): beats noise on train, holdout, every cell at three configs, cross-world on fresh seeds. Shipped only when the joint passes on the whole table against the live one AND the oracle gap does not rise on any cell. Never compared with an older round's numbers.",
+ "knobs": "tune_driver.py WORTH_KNOBS (knob_candidates: the live value is the start, the compiled default is offered back)"
+}

@@ -1,0 +1,10 @@
+{
+ "name": "loot",
+ "area": "looting (LootTuning, looting.txt): no fight reads it",
+ "driver_args": ["--followup", "--cells", "15", "--stages", "prep,loot,summary", "--worlds", "builtin", "--loot-places", "Tuxborn"],
+ "needs": ["worth"],
+ "ships": ["looting"],
+ "oracle": "none: pass / fail",
+ "gate": "No oracle, so PASS / FAIL rows first: one more crime or guard-seen take rejects; leftRR, goldLeftRR, roadLeft% or dibsNear worse beyond noise rejects. Then the value against its own base in this round, on the train places and the held-out places, gold at today's rate AND the gold fence (not worse with gold left out, marth 12-15). One set of places until CA-2 widens --loot-places.",
+ "knobs": "tune_driver.py LOOT_KNOBS + LOOT_EPISODE_KNOBS"
+}
