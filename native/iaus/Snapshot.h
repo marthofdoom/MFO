@@ -15,6 +15,7 @@
 #include "iaus/Core.h"
 #include "iaus/PotionBuff.h"
 #include "iaus/Prune.h"
+#include "iaus/kernel/KSnap.h"   // GPU G4b: ClassGate and the plain element types, the snapshot VIEW and its contract (static_asserted at the end)
 
 #include <algorithm>
 #include <cstdint>
@@ -25,7 +26,7 @@
 namespace MFO::Iaus {
 
     // ── The SpellBook mirror's content (iaus/SpellBook.h measures it on the main thread) ──────────────────
-    enum class SpellSource : std::uint8_t { Spell = 0, Scroll, Staff };
+    // SpellSource: iaus/kernel/KSnap.h (GPU slice G4b, moved verbatim).
 
         // ONE EFFECT'S IDENTITY FOR THE ENGINE'S "REPLACES" RULES (fix/iaus-claim-thrash, marth 2026-11-13: "no spell that replaced an active buff is valid").
     // The engine's own two rules, nothing authored: (a) an effect with the same base MGEF as a live one replaces it; (b) an MGEF flagged
@@ -219,42 +220,8 @@ struct SpellEntry {
         Kit                     kit;
     };
 
-    // ── The follower's class as the generator gates on it (design section 2) ──────────────────────────────
-    // Plain flags so the simulator can write any class by hand. SpellBook::GateFor fills it from the EQUIPPED
-    // class when the class tree is on (else his T1 class). With the tree OFF nothing is class-gated (marth Q63,
-    // card I6): every flag below is open, as the gambit table leaves it today.
-    struct ClassGate {
-        std::array<float, kSchools> schoolBump{};   // marth 11-12: mastered casting classes add a small bump at their peak school (ClassCurves::ApplyMastered); 0 = none
-        bool resolved = false;        // false: no class known yet -- weapons and spells are not gated
-        bool treeOn = false;
-        bool strict = false;          // strict adherence: the posture layer's weapon gate (G16)
-        bool spellsOnClass = true;    // ruling Q34: a casting class (mage line or a hybrid)
-        bool casterLine = false;      // marth 2026-11-13 "Mage line only": the Mage-line class (tree ON) or the Mage T1 root (tree OFF). NOT hybrids. Gates the posture / close-spell rules
-        bool spellsFromMastered = false;   // ruling Q34: he has MASTERED a casting class
-        bool scrollUser = true;       // ruling Q36
-        bool powerAttack = false;     // a ch.18 power share or a power-attack default row
-        float powerCooldownSec = 0.0f;   // that row's cooldown (10 s); 0 = none declared
-        bool block = false;           // a Block default row (act.block; Q-melee-2: Knight, Great Knight, Ebony Warrior). false with the tree OFF
-        float blockCooldownSec = 0.0f;   // that row's cooldown (4 s); 0 = none declared (Tuning::blockCooldownSec then)
-        bool taunt = false;           // a taunt default row
-        float tauntCooldownSec = 0.0f;   // that row's cooldown; 0 = none declared (Tuning::rowlessTauntCooldownSec then)
-        bool disengage = false;       // Flag::kDisengage (Retreat)
-        bool damage = false;          // Flag::kDamage: a destruction caster (Evoker, Warlock, Wizard, Arch-Mage): attacks rank at or above buffs. false with the tree OFF
-        bool backOffPressed = false;  // batch I (Q-T2-3): the Mercenary backs off when two or more foes press him. Knight and Warrior keep no
-                                      // way out by design. false with the tree OFF
-        bool sneakClass = false;      // Flag::kSneakAlways: a sneak class (card G3's hide run). false with the tree OFF
-        bool darkClass = false;       // Classes::WantsDark: a class that sneaks, for LIGHT (the sneak classes and the Nightblade). What fills Combatant::sneakClass. false with the tree OFF
-        bool weaponMelee = true;      // the class weapon set holds a melee weapon (dagger / 1H / 2H)
-        bool weaponBow = true;
-        bool weaponCrossbow = true;
-        bool weaponStaff = true;
-        // Per-class curves (ruling Q-class-curves): which iaus/ClassCurves.h row this follower scores with (a Classes::Id ordinal;
-        // kNoCurveClass = none resolved = the shared defaults), and the two class-relevant edge constants that row carries.
-        // The defaults ARE the shared constants (Core.h kDrinkHealthLine, Reposition.h kTouchSpentSec: ClassCurves.cpp asserts it).
-        std::uint8_t curveClass = 0xFF;
-        float drinkHealthLine = kDrinkHealthLine;   // Generate.cpp: below it with a health potion in stock the Knight guard line is off
-        float touchSpentSec = 3.0f;                 // Candidates.cpp: how long after a touch cast he is "backing out"
-    };
+    // ClassGate, the follower's class as the generator gates on it: iaus/kernel/KSnap.h (GPU slice G4b, moved as plain data: schoolBump is a
+    // float[kSchools], was std::array; every reader indexes it or iterates it).
 
     // WHAT HIS CLASS USES, FOR THE BUFF RULE (marth 2026-11-30: "Fight buffs useful to his class"; review N1 of bdad70d2: ONE roles reader). THE pick
     // both the IAUS unlock (BuffTypeOpen, via Snapshot::buffRoles) and the loot aim (iaus/LootNeed.h, via LootInv::buffRoles) read; the game fills both
@@ -294,8 +261,7 @@ struct SpellEntry {
         return a_foeId != 0 && (a_foeId == a_heldId || a_foeId == a_entryId) && a_fightsHimOrPlayer;
     }
 
-    // S4: a Light effect live on somebody (iaus/Light.h MayEnd: whose may be ended).
-    struct LiveLight { std::uint32_t spell = 0, caster = 0; bool fromItem = false; };
+    // LiveLight (S4, iaus/Light.h MayEnd): iaus/kernel/KSnap.h (GPU slice G4b, moved verbatim).
 
     // ── One actor ─────────────────────────────────────────────────────────────────────────────────────────
     struct Combatant {
@@ -366,28 +332,7 @@ struct SpellEntry {
         }
     };
 
-    struct SpellTargetNote {   // a (spell, target) pair with a known answer
-        std::uint32_t spell = 0;
-        std::uint32_t target = 0;   // 0 = the follower himself
-        Tri           answer = Tri::Unknown;
-    };
-
-    // ── M2: the bystander picture (iaus/AreaCensus.h; built by iaus/AreaActors.h on the main thread) ──
-    // PartySummon / PlayerHorse (APPENDED, placed-spells M3 review F2): a summon commanded by the player, a teammate or the caster, and a mount the player
-    // owns. They count as bystanders only while the MCM option "Summons and horses block area spells" is ON (Snapshot::areaPartyOwnedBlock).
-    enum class AreaKind : std::uint8_t { Person = 0, Guard, Teammate, Commanded, Mount, PartySummon, PlayerHorse };   // for the log
-    struct AreaActor {   // an actor that is not hostile to the follower (Gather leaves out himself, his foes and his allies)
-        std::uint32_t id = 0;
-        float x = 0.0f, y = 0.0f, z = 0.0f;
-        float radius = 0.0f;   // its body (0 = the nominal pad)
-        AreaKind kind = AreaKind::Person;
-        // M3 review F1 (the crime hole): this actor has a crime faction and is NOT fighting the party (EngageOnSight::FightingParty), so hitting him is a crime
-        // whatever IsHostileToActor says (a bounty, a vampire or a werewolf names every guard hostile). Gather keeps him in the picture even when he is in
-        // the follower's foe list.
-        bool crimeNotFighting = false;
-    };
-    // NotApplicable = this host has no bystanders (the simulator, the harness). In the game Gather always sets Ready or NotReady.
-    enum class AreaPicture : std::uint8_t { NotApplicable = 0, Ready, NotReady };
+    // SpellTargetNote, AreaKind, AreaActor, AreaPicture: iaus/kernel/KSnap.h (GPU slice G4b, moved verbatim, the same namespace).
 
     // ── The whole tick ────────────────────────────────────────────────────────────────────────────────────
     struct Snapshot {
@@ -468,5 +413,12 @@ struct SpellEntry {
         std::vector<SpellTargetNote> willWork;      // G10 answers for the pairs asked last lap (Unknown passes)
         std::vector<SpellTargetNote> liveStreams;   // (spell, recipient) with a live direct stream: answer = Yes
     };
+
+    // GPU G4b: the DLL's own structs satisfy the kernel contract (iaus/kernel/KSnap.h), the one the views satisfy too. A member renamed or retyped
+    // here without the matching X-list row there fails HERE (the templated kernels, kernel/KEstimate.h / KDisengage.h, are constrained by it).
+    static_assert(Kernel::FxKeyContract<FxKey>, "FxKey and kernel/KSnap.h FxKeyContract disagree");
+    static_assert(Kernel::CombatantContract<Combatant>, "Combatant and kernel/KSnap.h CombatantContract disagree");
+    static_assert(Kernel::SpellEntryContract<SpellEntry>, "SpellEntry and kernel/KSnap.h SpellEntryContract disagree");
+    static_assert(Kernel::SnapContract<Snapshot>, "Snapshot and kernel/KSnap.h SnapContract disagree");
 
 }

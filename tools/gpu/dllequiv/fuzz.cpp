@@ -3,6 +3,8 @@
 // against the branch, run on the same seeded random inputs, and the two outputs must be identical: every bit of Decide's Decision, of
 // ScoreOne's score / veto / focus / explain terms, of DecidePosture, of both TopRanked forms, of Eval on random curves and of SharpPick / Unit;
 // G4 adds detail::SetFor over every (family, scrollOf), Prune::TopFoes / FoeRelevance / SafeRatio / Finite, and draws every ScoreTuning member.
+// G4b adds every Estimate:: and Disengage:: function over random Snapshots (Probe) and the ClassGate layout; in a tree with the snapshot views
+// (kernel/KSnap.h) the same Probe runs on the views built from each Snapshot (ViewOf.h) and must give the same bits (stderr: view ... mismatches 0).
 // It uses only the public iaus/Core.h API (+ Iaus_internal.h's SetFor and Prune.h, G4), whose signatures G3 / G4 left unchanged, so one
 // source compiles against both trees (g4.sh: G4 and its base). tools/gpu/dllequiv/plant.sh proves the fuzz sees a defect in every moved
 // function. fill.inc (gen_fill.py) is the random fill of Facts, generated from each tree's own declaration (the signature line proves the two fills are the same).
@@ -10,8 +12,17 @@
 #include "iaus/Core.h"
 #include "iaus/Iaus_internal.h"   // detail::SetFor (G4)
 #include "iaus/Prune.h"           // Prune::TopFoes, FoeRelevance, SafeRatio, Finite (G4)
+#include "iaus/Disengage.h"       // G4b: Disengage:: (kernel/KDisengage.h in a G4b tree)
+#include "iaus/Estimate.h"        // G4b: Estimate:: (kernel/KEstimate.h in a G4b tree)
+#include "iaus/Snapshot.h"
+#if __has_include("iaus/kernel/KSnap.h")
+#define DLLEQ_VIEW 1                 // a G4b tree: the snapshot views exist; check them against the real structs (stderr, never the hash)
+#include "ViewOf.h"
+#endif
 
 #include <array>
+#include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -71,6 +82,77 @@ namespace {
     void HR(const RankedAction& r) {
         HV(r.family); HV(r.scrollOf); HV(r.form); HV(r.target); HF(r.score); HF(r.reach); HV(r.melee); HV(r.sight); HV(r.moveOnly);
     }
+    // ── G4b: the estimates and the flee questions over a random Snapshot ──────────────────────────────────────────────────────────────────
+    // Probe asks every Estimate:: / Disengage:: question that reads an actor, a spell or the snapshot, and records each answer's bits. It is a
+    // template so the SAME probe runs on the DLL's Snapshot (the hash, base vs new) and, in a tree that has them, on the views built from it
+    // (kernel/KSnap.h, ViewOf.h): the two records must be equal bit for bit.
+    struct ProbeIn { int pick[3][6]; float area[6]; float hpPct; std::uint32_t allyId; };
+    template <class S, class C, class G>
+    void Probe(const S& s, const G& g, const ProbeIn& x, std::vector<std::uint32_t>& out) {
+        const auto F = [&](float v) { std::uint32_t u; std::memcpy(&u, &v, 4); out.push_back(u); };
+        const auto B = [&](bool b) { out.push_back(b ? 1u : 0u); };
+        std::vector<const C*> who, foes, all;
+        who.push_back(&s.self);
+        for (const C& a : s.allies) who.push_back(&a);
+        for (const C& f : s.foes) foes.push_back(&f);
+        all = who; all.insert(all.end(), foes.begin(), foes.end());
+        F(Estimate::StrikeDistance(s));
+        for (const C* w : who) { F(Estimate::ThreatOn(s, *w)); F(Estimate::IncomingOn(s, *w)); F(Estimate::HitsToDown(w->hp, *w)); }
+        for (const C* f : foes) {
+            B(Estimate::MustClose(*f)); B(Disengage::FoeHasFound(*f));
+            for (const C* w : who) { F(Estimate::Dps(*f, *w)); F(Estimate::Apart(*f, *w)); F(Estimate::Dps(*w, *f)); }
+        }
+        for (int k = 0; k < 6; ++k) {
+            const C& p = *all[static_cast<std::size_t>(x.pick[0][k]) % all.size()];
+            const C& a = *all[static_cast<std::size_t>(x.pick[1][k]) % all.size()];
+            const C& b = *all[static_cast<std::size_t>(x.pick[2][k]) % all.size()];
+            F(Estimate::SegmentDist(p, a, b)); B(Estimate::InLineOfFire(a, b, p, x.area[k]));
+        }
+        for (const auto& e : s.book.entries) {
+            out.push_back(static_cast<std::uint32_t>(Estimate::PrimaryResistAv(e))); F(e.FoeUnits()); B(e.AllyRoadTo(x.allyId));
+            for (const C* f : foes) F(Estimate::SpellOn(e, *f));
+            F(Estimate::SpellOn(e, s.self));
+        }
+        B(Disengage::Found(s)); F(Disengage::DetectShare(s)); B(Disengage::Threatened(s)); B(Disengage::FleeWanted(g, x.hpPct, s));
+    }
+    // a value an estimate reads: mostly ordinary, plus 0, negatives, NaN and inf (every guard of the moved bodies)
+    float RE(float a_scale) {
+        switch (Ri(16)) {
+        case 0: return 0.0f;
+        case 1: return -U01() * a_scale;
+        case 2: return std::numeric_limits<float>::quiet_NaN();
+        case 3: return std::numeric_limits<float>::infinity();
+        case 4: return -0.0f;
+        default: return U01() * a_scale;
+        }
+    }
+    void RandActor(Combatant& c) {
+        c.id = static_cast<std::uint32_t>(Ri(7));
+        c.targetId = static_cast<std::uint32_t>(Ri(7));
+        c.paralysed = Ri(6) == 0; c.fleeing = Ri(6) == 0; c.rangedWeapon = Ri(4) == 0; c.caster = Ri(4) == 0; c.hitIsMagic = Ri(4) == 0;
+        c.detectsMe = static_cast<Tri>(Ri(3));
+        c.level = Ri(60);
+        c.hp = RE(300.0f); c.hit = RE(60.0f); c.hitsPerSec = RE(2.0f); c.armor = RE(1.4f); c.magicResist = RE(140.0f);
+        c.lossPerSec = RE(40.0f); c.grossPerSec = RE(40.0f); c.maxHit = RE(150.0f);
+        const int pk = Ri(10);   // positions: spread, close, the same point, a degenerate segment
+        c.x = pk == 0 ? 0.0f : (U01() - 0.5f) * (pk < 4 ? 400.0f : 4000.0f); c.y = pk == 0 ? 0.0f : (U01() - 0.5f) * 4000.0f; c.z = pk == 0 ? 0.0f : (U01() - 0.5f) * 200.0f;
+        if (Ri(40) == 0) c.x = std::numeric_limits<float>::infinity();
+        if (Ri(40) == 0) c.y = std::numeric_limits<float>::quiet_NaN();
+        c.resists.clear();
+        for (int i = Ri(4); i > 0; --i) {
+            const int avs[] = { 40, 44, 41, 42, 43, 45 };
+            c.resists.emplace_back(avs[Ri(6)], Ri(8) == 0 ? (Ri(2) ? 100.0f : std::numeric_limits<float>::quiet_NaN()) : (U01() - 0.2f) * 120.0f);
+        }
+    }
+    void RandSpell(SpellEntry& e) {
+        e.measured = Ri(4) != 0; e.damage = RE(120.0f); e.poisonType = Ri(4) == 0;
+        const int avs[] = { -1, 40, 44, 41, 42, 43 };
+        e.resistAv = avs[Ri(6)];
+        e.levelCap = Ri(3) == 0 ? static_cast<float>(Ri(40)) : RE(40.0f);
+        e.areaUnits = RE(400.0f); e.blastFoeUnits = RE(300.0f); e.selfDelivery = Ri(2) == 0;
+        e.allyRoad = Ri(4) == 0; e.allyRoadOn.clear();
+        for (int i = Ri(3); i > 0; --i) e.allyRoadOn.push_back(static_cast<std::uint32_t>(Ri(7)));
+    }
 }
 
 int main(int argc, char** argv) {
@@ -78,6 +160,7 @@ int main(int argc, char** argv) {
     g_s = argc > 2 ? std::strtoull(argv[2], nullptr, 10) : 1;
     const Tuning& base = DefaultTuning();
     long nCand = 0, nEval = 0, nAct = 0, nHold = 0, nRolled = 0, nPruned = 0, nBad = 0, nTerms = 0, nCapped = 0;
+    long g4bAnswers = 0, viewCases = 0, viewMismatch = 0;   // G4b
     for (long k = 0; k < cases; ++k) {
         Tuning t = base;
         for (std::size_t i = 0; i < kCons; ++i) if (Ri(4) == 0) t.curve[i] = RandomCurve();
@@ -205,10 +288,67 @@ int main(int argc, char** argv) {
             const float a = RF(), b = RF();
             HF(Prune::SafeRatio(a, b, 0.5f)); HF(Prune::Finite(a, -2.0f));
         }
+        // G4b: Estimate:: and Disengage:: over a random Snapshot (kernel/KEstimate.h, KDisengage.h), the scalar estimates, and the class gate's layout
+        {
+            Snapshot s;
+            RandActor(s.self);
+            s.foes.resize(static_cast<std::size_t>(Ri(9)));
+            for (Combatant& f : s.foes) { RandActor(f); if (Ri(4) == 0) f.targetId = s.self.id; }
+            s.allies.resize(static_cast<std::size_t>(Ri(4)));
+            for (Combatant& a : s.allies) RandActor(a);
+            s.book.entries.resize(static_cast<std::size_t>(Ri(5)));
+            for (SpellEntry& e : s.book.entries) RandSpell(e);
+            const int mr = Ri(8);
+            s.meleeReach = mr == 0 ? std::numeric_limits<float>::quiet_NaN() : mr == 1 ? 0.0f : mr == 2 ? 100.0f : 100.0f + U01() * 300.0f;
+            ClassGate g;
+            g.sneakClass = Ri(3) == 0; g.disengage = Ri(3) != 0;
+            ProbeIn x{};
+            for (auto& row : x.pick) for (int& v : row) v = Ri(64);
+            for (float& a : x.area) a = Ri(3) == 0 ? 0.0f : U01() * 300.0f;
+            const int hk = Ri(4);
+            x.hpPct = hk == 0 ? 0.30f : hk == 1 ? std::nextafter(0.30f, 1.0f) : U01();
+            x.allyId = static_cast<std::uint32_t>(Ri(7));
+            std::vector<std::uint32_t> real;
+            Probe<Snapshot, Combatant>(s, g, x, real);
+            HV(real.size()); for (const std::uint32_t u : real) HV(u);
+            g4bAnswers += static_cast<long>(real.size());
+#if defined(DLLEQ_VIEW)
+            DllEquiv::ViewStore store;
+            const MFO::Iaus::Kernel::SnapView v = store.Of(s);
+            std::vector<std::uint32_t> viewed;
+            Probe<MFO::Iaus::Kernel::SnapView, MFO::Iaus::Kernel::CombatantView>(v, g, x, viewed);
+            ++viewCases; if (viewed != real) ++viewMismatch;
+#endif
+            const float a = RE(500.0f), b = RE(60.0f);
+            HF(Estimate::StrikeDistance(a)); HF(Estimate::Ttl(a, b)); HF(Estimate::Pos(b));
+            HF(Estimate::LapGross(RE(200.0f), static_cast<unsigned>(Ri(4)), RE(100.0f)));
+            HF(Estimate::TauntChance(Ri(80), Ri(80)));
+            HV(Estimate::DamageUnmeasurable(Ri(2) == 0, Ri(2) == 0, RE(20.0f))); HV(Estimate::ResistCarriedByDamage(Ri(2) == 0, Ri(2) == 0, RE(20.0f)));
+            HF(Estimate::UnmeasuredWorth(RE(100.0f), Ri(5) == 0 ? 1.5f : RE(1.0f)));
+            HV(Estimate::LevelCapBars(Ri(3) == 0 ? static_cast<float>(Ri(40)) : RE(40.0f), Ri(40)));
+            std::vector<Estimate::BurstSample> bs(static_cast<std::size_t>(Ri(12)));
+            double t = 4.0;
+            for (Estimate::BurstSample& q : bs) { t += Ri(4) == 0 ? 0.0 : U01() * 0.6; q.t = t; q.gross = RE(80.0f); }
+            float gross = -1.0f, mx = -1.0f;
+            Estimate::BurstReads(bs, t + U01() * 3.0, Ri(6) == 0 ? 0.0 : 4.0, 8.0, Ri(4) == 0 ? 0.25 : 0.5, gross, mx);
+            HF(gross); HF(mx);
+            if (k == 0) {   // the class gate's layout and defaults (ClassGate: schoolBump became float[kSchools], G4b)
+                const ClassGate d{};
+                HV(sizeof(ClassGate)); HV(offsetof(ClassGate, resolved)); HV(offsetof(ClassGate, curveClass)); HV(offsetof(ClassGate, touchSpentSec));
+                for (std::size_t i = 0; i < kSchools; ++i) HF(d.schoolBump[i]);
+                HV(d.resolved); HV(d.spellsOnClass); HV(d.scrollUser); HV(d.disengage); HV(d.sneakClass); HV(d.weaponMelee); HV(d.weaponStaff); HV(d.curveClass);
+                HF(d.drinkHealthLine); HF(d.touchSpentSec); HF(kDrinkHealthLine); HF(Disengage::kFleeHealthLine);
+            }
+        }
         if ((k + 1) % 1000 == 0) std::printf("cases %ld hash %016llx\n", k + 1, static_cast<unsigned long long>(g_h));
     }
     std::printf("coverage candidates %ld evaluated %ld pruned %ld bad_facts %ld capped %ld verdict_act %ld verdict_hold %ld rolled %ld terms %ld\n",
                 nCand, nEval, nPruned, nBad, nCapped, nAct, nHold, nRolled, nTerms);
+    std::printf("g4b answers %ld\n", g4bAnswers);
     std::printf("total cases %ld hash %016llx\n", cases, static_cast<unsigned long long>(g_h));
+#if defined(DLLEQ_VIEW)
+    // G4b: the views (kernel/KSnap.h) against the real structs, on stderr (the base tree has no views; plant.sh reads both streams)
+    std::fprintf(stderr, "view cases %ld mismatches %ld default_mismatches %d\n", viewCases, viewMismatch, DllEquiv::DefaultMismatches());
+#endif
     return 0;
 }

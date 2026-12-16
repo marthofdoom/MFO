@@ -40,7 +40,7 @@
 
 namespace MFO::Iaus {
 
-    inline constexpr float kDrinkHealthLine = 0.34f;     // Cons::DrinkNeed's midpoint (Catalogue.cpp Logi(-11, 0.34)): below it a health potion is a real option
+    // kDrinkHealthLine (Cons::DrinkNeed's midpoint): iaus/kernel/KTypes.h since GPU G4b (ClassGate's default, a kernel type, reads it).
 
     [[nodiscard]] std::string_view Name(Family a_f);
     [[nodiscard]] std::string_view Name(Cons a_c);

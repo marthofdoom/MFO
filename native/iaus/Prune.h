@@ -21,9 +21,7 @@ namespace MFO::Iaus::Prune {
     // SafeRatio and Finite (the guarded ratio and the finite fallback): kernel/KPrune.h (GPU slice G4), the same namespace.
 
     // ── Spell nature ─────────────────────────────────────────────────────────────────────────────────────
-    // Which family a spell is a candidate for. Unknown = the record does not say who the spell is for (marth:
-    // IAUS understands spells LIVE from their records, no Synthesis data): no candidate, logged once per spell.
-    enum class Nature : std::uint8_t { Unknown = 0, Offense, Control, Heal, Buff, Summon, Ward };
+    // Nature (which family a spell is a candidate for): kernel/KPrune.h since GPU G4b (SpellEntry's view reads it), the same namespace.
 
     // CasterConsent::ClassifySpell's answer, as plain values (cast/ owns that rule: it is NOT re-derived here).
     enum class Kind : std::uint8_t { Offense = 0, Buff, Heal };
@@ -171,9 +169,7 @@ namespace MFO::Iaus::Prune {
             if (EffectWeighable(a)) return true;
         return false;
     }
-    // Unweighted (batch I item 6, marth 11-12 on Q91: "MFO should hide spells we can't weight if we don't know what they do"):
-    // the nature is stated but NO effect of the spell is one IAUS can value. APPENDED; the value is only logged, never saved.
-    enum class Drop : std::uint8_t { Keep = 0, NotCastable, Unanimated, Placement, UnknownNature, Unweighted, SelfBlast };   // SelfBlast: a self hazard (IsSelfHazardBlock), and in the LAB every self blast (IsSelfBlastPlacement)
+    // Drop (why a spell is never a candidate): kernel/KPrune.h since GPU G4b, the same namespace.
     [[nodiscard]] inline Drop StaticDrop(const StaticIn& a_in) {
         if (!a_in.castable) return Drop::NotCastable;
         if (a_in.roadUnsupported) return Drop::Unanimated;
