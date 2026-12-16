@@ -29,6 +29,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <memory>
@@ -320,12 +321,15 @@ namespace Sim {
     };
     inline EnvPool g_envPool;
     inline thread_local const std::vector<const SimEnv*>* tl_envDraw = nullptr;   // --path-report: the places of ONE environment class, for the fights this thread builds
-    inline std::string g_envDir =
+    // The fixtures' folder: MFO_SIM_ENV_DIR at RUN time if set (S5-F review F2: a frozen binary is not tied to the checkout it was built in;
+    // pin the folder by its hash, `LC_ALL=C sha256sum *.mfoenv | sha256sum`), else SIM_ENV_DIR baked in by run.sh, else the repo-relative one.
+    inline std::string g_envDir = [] { if (const char* e = std::getenv("MFO_SIM_ENV_DIR"); e && *e) return std::string(e); return std::string(
 #ifdef SIM_ENV_DIR
-        SIM_ENV_DIR;
+        SIM_ENV_DIR
 #else
-        "tools/iaus_sim/envs";
+        "tools/iaus_sim/envs"
 #endif
+        ); }();
     inline constexpr const char* kFixtureNames[] = { "open-room", "corridor-l", "doorway", "doorway-open", "doorway-plain", "locked-door", "stair-tower", "ledge", "ridge", "u-corridor", "dead-end", "island", "pillars", "narrow", "seam", "trust-wall", "trust-one-way", "light-hall", "torch-room",
         "loot-room", "loot-backs", "loot-freeze", "loot-gate", "loot-town", "loot-shop", "loot-watch",
         "mode-open", "mode-bridge", "mode-slope", "mode-water", "mode-stairs" };   // strict movement's mode set (ModeSet.h): nopool too   // batch L: nopool, so no ordinary fight draws them and the pool hash is what it was
