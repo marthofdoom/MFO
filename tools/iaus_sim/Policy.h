@@ -103,6 +103,7 @@ namespace Sim {
     // resist was counted in the damage too). The other parts of fix/spell-worth (immune pairs dropped, the per-second comparison) stay as native has them.
     [[nodiscard]] inline Generated SimGenerate(const Snapshot& sn, const ClassGate& gate, const Tuning& t) {
         Generated g = Generate(sn, gate, t);
+        MFO_G0_CANDS(g)
         if (g_spellRules != 1) return g;
         for (Candidate& k : g.actions) { if (k.family != Family::CastOffense || !k.form) continue;
             const SpellEntry* e = nullptr; for (const SpellEntry& x : sn.book.entries) if (x.form == k.form) { e = &x; break; }

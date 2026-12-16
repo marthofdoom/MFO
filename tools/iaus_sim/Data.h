@@ -9,6 +9,7 @@
 #include "iaus/Core.h"
 #include "iaus/Snapshot.h"
 #include "iaus_sim/Json.h"
+#include "gpu/probe/SimMaxima.h"   // G0 (gpu-sim-plan.md 8): the slot maxima counters, nothing unless built with -DMFO_SIM_MAXIMA
 #include "cast/SeatRows.h"   // SIM V4: native's own pure seat table and zero-effect rules (standard types only; the harness reads the same file)
 
 #include <algorithm>

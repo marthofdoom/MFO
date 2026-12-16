@@ -1,0 +1,422 @@
+# The tuning simulator on the GPU: a batched rollout engine, one source with the game
+
+Plan only. No production code is in this change. Author: Opus 5.5 (planner, standing in for Fable until 12-20 per marth 12-15), 2026-12-15,
+against `origin/main` `6940b6b6`. A fresh Opus codes each slice, another Opus reviews it. Work log: `_agentlogs/mfo/plan-gpu-sim.md`.
+
+marth, 2026-12-15, verbatim: "restructure it for GPU, update the app, and start it, same pause resume. Keep in mnd what we are doing is
+essentially training an AI, so its possible our whole structure is wrong, and thats why its so inefficient. the progression of time within
+our sims is sequential, but everything occuring can be parralellizes, so the 18 fps sim could run in MASSIVE time compression if built
+right". Earlier: "we NEED it to run on the gpu's cores via ROCm, you can even use cuda with ZLUDA, vulkan compute etc".
+
+Standing rules this plan keeps: the oracle has unlimited tries, only the class's abilities, and its picks outrank rulings (oracle over
+rulings). The sim shares its decision code with the DLL (iaus-sim-v4.md 8.2) and must never drift from it. Principle 7: nothing masks a
+failure. Principle 12: every tunable in one table. Principle 13 and the vision: IAUS is actor-generic and must later run for every NPC.
+
+## 0. The short version
+
+1. **Where the time goes (measured, section 1).** 100% of an oracle fight is rollouts: plain IAUS fights played forward from a decision
+   state, about 150,000 of them a fight, about 12.6 ms of CPU each. Inside a rollout: the movement pass 39%, IAUS's own decision (snapshot,
+   generate, score) 38%, the rest of the world 24% (sight 8%, foe brains 7%), rays 11% wherever called, allocation 6%. The oracle's own logic, the real fight and the copies
+   are under 1%.
+2. **The structure is mostly right, its budget is not (section 2).** Oracle plus fit is approximate policy iteration (expert iteration):
+   a search labels states, the weights learn the labels. That is the right shape for "training an AI". The waste is elsewhere: (a) every
+   rollout is serial on 16 CPU threads although all of them are independent, (b) 84 to 97% of the order races' rollouts (measured on the
+   142 dumped order decisions) go to races that end at the ceiling still tied, (c) the rollouts are thrown away instead of feeding the
+   rewind records. The rewind plan fixes the tuning loop, this plan fixes the rollout cost, and they multiply.
+3. **Architecture (section 3).** The GPU runs ONE thing: a pool of rollouts in structure-of-arrays slots, all advanced tick by tick in
+   lockstep (time sequential, everything inside a tick parallel). The CPU keeps the oracle: the race statistics (`RunRace`, `Choose`),
+   the real fight, the records, the store, all UNCHANGED code. The race asks "roll these (state, option, stream) cells" and gets
+   utilities back. Divergence is handled by phase queues (wavefront style), not by one giant branchy kernel.
+4. **One source (section 4).** The decision code the DLL ships is rewritten, function by function, into a KERNEL SUBSET of C++ (no heap,
+   no strings, no virtual calls, views instead of containers, `MFO_HD` = `__host__ __device__` under hipcc and nothing under MSVC). MSVC
+   compiles it into the DLL, g++ into the CPU sim, hipcc into the GPU sim: the same functions, never a copy.
+5. **Toolchain: HIP on ROCm (section 5).** The only option that compiles the DLL's own C++ headers for the GPU. Vulkan compute (a second
+   shader-language copy of the logic) and ZLUDA (a CUDA translation layer over the same ROCm) are rejected.
+6. **Proof (section 6).** Three gates: E1 a refactor is bitwise identical on the CPU, E2 a planned numeric change is statistically
+   equivalent (the S1b 18-vs-30 Hz study is the template), E3 the GPU build is bitwise identical to the CPU kernel build, and every GPU round
+   re-runs 1% of its rollouts on the CPU and stops on one mismatch.
+7. **Pause and resume (section 7).** No GPU state is ever serialized. A job checkpoints per FIGHT (fights are seeded and independent), the
+   round resumes per job from the store as today, Pause stays the cgroup freeze. The app gains a backend choice and a GPU column.
+8. **Speed (section 9), ESTIMATES until G0 and G8 measure.** Exact CPU cuts 1.15 to 1.5x. A first GPU engine 2 to 6x over today's 16
+   threads, after the divergence pass 5 to 20x. The S5-F check (about 34,000 CPU h) goes from about 89 days of this machine to 4 to 18 days.
+9. **Slices G0 to G11 (section 8).** The first runnable GPU round is the S5-F archer + knight pilot arm after G8 and G10, about 4 to 5 weeks
+   of slices. The S5-F check should NOT wait for it (decision 1). Every build, check, benchmark and round runs as a detached, resumable
+   script with a one-line PASS / FAIL verdict file that agents read instead of watching output (section 8.0).
+
+## 1. Where the 750 s go (measured 2026-12-15)
+
+**Method.** `perf` is blocked on this host (`perf_event_paranoid` 4, no passwordless sudo). The profile is a stack sampler: the frozen
+`_tuning/s5-f/sim4/sim` (bc1e4823, -O2, not stripped) run with an `LD_PRELOAD` shim that calls `prctl(PR_SET_PTRACER_ANY)`, and `gdb -p`
+attaching to dump every thread's stack. The script is durable and unattended: `_tuning/gpu-plan/prof/prof.sh` (launched by
+`systemd-run --user`, resumable per tag, writes `results/<tag>.VERDICT`; the samples, the summary and the verdict of this run are
+`results/oracle-1215.*`). Job: the residue arms' oracle shape, `--mode-test --mode-source gen --mode-family design --mode-oracle
+--mode-class archer --mode-n 1 --mode-fights 2 --move-caps strict --mode-cal sim4/calib/gen.txt --mode-lines` with the cuts
+(`--oracle-prune target --oracle-pair 0.10 --oracle-nmin 4 --oracle-order-pair 0`), `--threads 1`, `MFO_SIM_ENV_DIR=sim4/envs`,
+`taskset -c 0-3 nice -n 19`, 600 s, 681 worker stacks (about +-2 points at 50%).
+
+| Scope (inclusive share of the worker thread) | Share |
+|---|---|
+| `OraclePolicy::RunRace` (the race's rollouts) | 90.5% |
+| `Choose` / `FreshOf` (the strict road's fresh confirmation streams, also rollouts) | 9.5% |
+| the real fight, the race's statistics, `Fight` copies (`Stream`), the oracle's bookkeeping | under 1% |
+| **inside the rollouts:** `MoveStep`, the movement pass (`MoveOpen` 27.5%, `MoveClose` 10.1%; `MovePass` Phase1 spot generation 21.4%, Phase3 scoring 9.8%) | 38.8% |
+| `IausPolicy::Serve` outside the pass: `MakeSnapshot` 14.1%, `Decide` 10.7% (`detail::Score` 9.0%), `Generate` 8.2% | 37.6% |
+| the rest of `StepWorld`: `Sees` 7.9%, `Brain` 6.8%, `SampleBursts` 3.8%, `Feet` 2.5% | 23.6% |
+| `Env::CastRay` wherever called (7.3% for sight, 3.2% in the pass) | 10.7% |
+| `malloc` / `free` / `new` | 6.2% |
+
+Cross-check with the S1b profile (`_agentlogs/mfo/s1b-core.md`, SIM_PROF build, unmerged branch `feat/sim-s1b`): CastRay 33 to 47% of a
+gap-oracle run, MakeSnapshot 14 to 24%, Decide 10 to 15%, Generate 8 to 13%, FindPath under 1%. Same picture: rays, the snapshot and the
+two decision passes. Route search is NOT a cost.
+
+**The volume.** From the S5-F timing runs (`_tuning/s5-f/timing/*.out`, ORCSTOP / ORCORDER lines): the archer's 3 fights made 913 action
+decisions at 363 rollouts each and 241 order windows at 569, about 156,000 rollouts a fight. The 12 blade fights ran about 564,000 rollouts
+in 7,114 CPU s: **about 12.6 ms of CPU a rollout**. A rollout runs to the fight's end at 30 steps a second, so a rollout is a few hundred to
+a few thousand world steps: roughly 10 to 20 microseconds a step for a whole fight (every body, every decision layer).
+
+**The near ties.** Replaying the tune's race rule (pair 0, nmin 4) on the 142 dumped ORDER decisions of S5-F
+(`_tuning/s5-f/dumps/*.jsonl`, `oracle_replay.py`'s own `race` and `play`): the races that reach the ceiling of 128 streams still unresolved
+hold **84% (archer), 96% (evoker), 94% (knight), 97% (warrior) of the rollouts**, and in 100 / 64 / 48 / 44% of them the default is what
+gets played. The ORCSTOP lines say the same for action races (44% of the archer's and 61% of the evoker's decisions end at the ceiling).
+That money is not wasted by definition: `oracle_replay.py`'s table shows the full race's own loss is 1.08 U a decision, and a ceiling of 64
+adds 0.27 U (se 0.13), a ceiling of 32 adds 0.61 U. So the ceiling does work. It is simply where the budget goes.
+
+## 2. "Maybe our whole structure is wrong": the training-an-AI view
+
+What the lab does, in learning terms:
+
+| Lab piece | Learning name | Verdict |
+|---|---|---|
+| IAUS with a weight table | the policy, a parametric scorer | right |
+| the oracle: at a decision, race every class-allowed option by rollouts under IAUS, keep the best | one step of policy improvement by Monte-Carlo rollouts (Bertsekas' rollout algorithm), the "expert" of expert iteration (Anthony et al. 2017, the AlphaZero family) | right, and the strongest honest label there is under "the oracle has unlimited tries" |
+| the tune / the rewind fit: move weights so IAUS picks what the oracle picks, weighted by regret | imitation of the expert, cost-sensitive (the rewind plan's regret in U) | right. The old whole-fight search per knob was the inefficient shape, and the rewind plan already replaces it |
+| re-collect under the fitted table (rewind plan section 4) | DAgger | right |
+| paired streams for every option | common random numbers | right |
+| `RunRace`: doubling looks, retire on a paired t test | sequential ranking and selection | right |
+
+So the loop is not wrong. What is wasteful is how much each label costs and how little of it is kept:
+
+1. **Serial rollouts.** Every rollout of every look of every decision of every fight is independent of the others once its start state is
+   known, yet they run one after another on 16 threads, a whole (scenario, class) job serial per thread (review of S5-F arms, R5). This is
+   what the GPU fixes. Within a look, N options x S streams rollouts start from ONE state at ONE clock, so they tick in lockstep by
+   construction: the pump, the movement windows and the world step fall on the same ticks for all of them. That is the "massive time
+   compression": not a faster tick, thousands of ticks at once.
+2. **Rollouts thrown away.** A rollout is a sample of the return from a state. Today only its final utility enters the race and then it is
+   gone. The rewind plan R1 keeps the race's verdicts per decision. This plan adds: the GPU pool writes every rollout's (decision id,
+   option, stream, utility, fight-end time) to the R1 record at no cost, so a later fit can re-read any race without re-running it.
+3. **Near ties eat the budget** (section 1). Under "the oracle has unlimited tries" the answer is not to stop early by default but to make
+   the rollouts cheap. An indifference-zone stop (stop when the paired lead's interval is inside +-delta U) is offered as decision 3, with
+   its loss measured exactly on the dumps by `oracle_replay.py` before anyone uses it.
+4. **What a learned value function may and may not do.** A critic V(state) trained on the logged rollouts is the RL reflex. Under the
+   rulings it may NOT replace rollouts in a label or in the oracle gate (a truncated rollout plus V is a biased label, and the oracle would
+   then be only as good as the critic). It MAY: order which decisions a collection races first (allocation only, every decision is still
+   raced), screen candidate tables inside the search before the gate, and point at "fact" regret (where IAUS's own estimate disagrees with
+   V). Decision 4 asks whether truncated rollouts may be used in SCREENING stages only. This plan does not need it.
+5. **Shared prefixes.** Checked and mostly not worth it: the N options of one stream diverge at the first tick (the option IS the first
+   difference), and consecutive decisions use fresh stream seeds by design, so a rollout's path cannot be reused for the next decision
+   without changing what a stream means. The real shared prefix is the start STATE: a look uploads its decision state once and every slot
+   copies it on the device (section 3.2), which replaces 150,000 host `Fight` deep copies a fight.
+
+## 3. The architecture
+
+### 3.1 What runs where
+
+| Part | Where | Why |
+|---|---|---|
+| the real fight (one per oracle job), its oracle (`OraclePolicy::Serve`), the race statistics (`RunRace`'s look logic, `Lead`, `TCrit`, `Choose`), the regret ledger, records, dumps, output lines | CPU, UNCHANGED code | under 1% of the time, deeply branchy, and keeping it byte for byte is what keeps the oracle's meaning |
+| the rollouts: a plain IAUS fight from a given state with option i applied for follower ci on stream k, to the fight's end (or `--oracle-h`), returning `Utility` | GPU pool (CPU backend of the same code as reference and fallback) | 100% of the time, perfectly independent |
+| IAUS fights that are not rollouts (the J battery, cards, metrics runs) | phase 2 (G11+): the same pool can run whole fights. Not needed for the oracle win | they are already cheap (milliseconds) |
+
+The oracle code changes in ONE place: `roll(G, i)` + `Utility(G)` inside `RunRace` and `FreshOf` (`tools/iaus_sim/Oracle.h:578`, `:620`)
+become a request to the pool and a wait for its answers. Because a stream's seed does not depend on which options stand (the property
+`oracle_replay.py` is built on), the pool may compute a look's cells in any order and the race sees exactly the numbers it would have.
+
+### 3.2 The rollout pool
+
+- **Slots, structure of arrays.** B slots (B from 16k to 128k, set by VRAM: 12 GB on the 7700 XT; G0 measures the state size). Every field
+  of the rollout state is an array indexed by slot (`hp[slot][body]` laid out as `hp[body * B + slot]`), so neighbouring lanes read
+  neighbouring words. Read-only data is shared, never per slot: the environment (navmesh triangles, occluders, the ray acceleration grid),
+  actor specs, spell tables, the class gates (`ClassTable.cpp` rows as POD), the weight table under test.
+- **Roots.** A look sends one ROOT: the decision state, written once to device memory by the CPU (the real fight's state converted to the
+  slot layout, `ToSlot`), plus the list of (option, stream) cells. Admission copies the root into free slots on the device, applies the
+  option and seeds the stream. 150,000 host deep copies a fight become a few hundred root uploads.
+- **Lockstep advance.** One launch advances every live slot by T ticks (T about 15 to 30, one launch kept under about 20 ms so the desktop
+  this GPU also drives stays smooth). Slots of one root share their clock, so their pump and movement windows coincide. Slots of different
+  roots have different clocks: the phase queues below absorb that.
+- **Retirement.** A slot whose fight ended (or reached the horizon) writes its utility into the root's answer table and returns to the free
+  list. A compaction pass keeps the live slots dense when more than a quarter are free.
+- **Feeding.** Many oracle jobs run concurrently on the CPU (one thread or coroutine per fight, 32 to 256 fights in flight), each blocked on
+  its current look. The pool is full whenever enough looks are pending. This also removes the S5-F arms' "a job plays its fights serially"
+  idle-core problem (review R5): the unit of parallelism becomes the rollout, not the job.
+
+### 3.3 Divergence, explicitly
+
+A rollout's step is branchy: who swings, who casts, who is down, who decides this tick. One kernel that does everything per lane would run
+every branch for every lane of a wave. The plan uses the wavefront shape of GPU path tracers (Laine, Karras, Aila 2013, "Megakernels
+considered harmful"): split a tick into phases, and give each phase only the slots that need it.
+
+| Phase | Mapping | Divergence handling |
+|---|---|---|
+| P1 time and bookkeeping (effects expire, regen, cooldowns, bursts) | one lane per slot, every slot | uniform loops over fixed capacities with a mask (`InlineVec` count), no early exits |
+| P2 pump due? (`G.now >= G.nextPump`, round robin `rr`) | one lane per slot builds the DECIDE queue (slot, ctl) | sorting by phase: only due slots enter the queue |
+| P3 decide: snapshot view, `Generate`, then `Decide` | `Generate`: one lane per queued (slot, ctl). Scoring: a FLAT index space (slot, ctl, candidate, consideration), a segmented product per candidate, a segmented argmax per decision with IAUS's own tie rule | flattening the nested loops is the uniform-control-flow rewrite: every lane does one consideration, no lane waits for a long candidate list |
+| P4 movement pass at a window edge (`MoveOpen` / `MoveClose`) | queue of (slot) at a window edge, spot generation one lane per (slot, member), spot scoring flat (slot, member, spot) | the window cadence is shared by a root's slots, so the queue is mostly all-or-nothing per root |
+| P5 rays (`CastRay`, sight for `Sees`, the pass's checks) | every phase PUSHES ray queries to a ray queue instead of tracing inline. One lane per ray against the shared grid and occluders. Results land before the phase that asked resumes (two-pass: ask, trace, read) | the ray loop is the most divergent inner loop. A queue makes it uniform. RDNA3's ray accelerators (HIP RT) are an option for G9 only after the plain kernel is measured |
+| P6 world step (feet, swings, hits, projectiles, areas, deaths) | one lane per slot, events into per-slot fixed rings | masks per body state. The rare heavy events (a death, a summon) go to a small side queue |
+| P7 end test, utility, retirement | one lane per slot | compaction when sparse |
+
+Rules for the kernel code that make this work: fixed capacities sized from measured maxima (G0 measures them on every fixture and scenario
+family) and a LOUD refusal of the rollout on overflow (the job stops, principle 7: never truncate a list silently), no recursion, bounded
+loops, no device `malloc`, double only where the legacy sim accumulates (utility, damage tallies). RDNA3 runs fp64 at about 1/32 of fp32,
+so the hot loops are float as the native scorer already is. Time becomes an integer tick count (`now` = tick x dt computed one way on both
+sides), a planned numeric change proven by E2 (section 6).
+
+### 3.4 What is out of the pool in its first version
+
+Loot in the fight world (`--loot-*`), town and logistics labs, the spot test, the env test, `--world v2/v3`. A job whose flags need any of
+these runs on the CPU backend and says so in its header (`backend=cpu reason=<flag>`): a documented contract, not a fallback after a
+failure. A GPU failure at run time (device lost, overflow, a cross-check mismatch) STOPS the job loudly, it never retries on the CPU.
+
+## 4. One predicate for game and sim
+
+Today the sim compiles `native/iaus/*.cpp` and `native/classes/ClassTable.cpp` with host stand-ins (`tools/iaus_sim/run.sh`, `stub/`), so the
+game's `Disengage::FleeWanted`, `Estimate`, the class table, `AttackMixRule` and the scorer are literally the sim's. That property must
+survive the GPU. Options considered:
+
+| Option | Verdict |
+|---|---|
+| A. Shared headers in a KERNEL SUBSET of C++, compiled by MSVC (DLL), g++ (CPU sim) and hipcc (GPU sim) | **RECOMMENDED.** One text. HIP is clang C++17/20 on the device: templates, constexpr, classes and lambdas all work. What does not work on the device is the heap and the standard containers, so the subset forbids exactly those |
+| B. A second, GPU-only copy (HLSL / GLSL / Slang for Vulkan) kept in step by tests | rejected: two texts drift. That is the exact failure the one-source rule exists for |
+| C. Codegen from a table or DSL into C++ and shader code | rejected for the decision logic (it is code, not data). Principle 12 tables (curves, tunables) ARE uploaded as data, which is the codegen-free version of this |
+| D. Run the unmodified legacy sim on the GPU (LLVM "direct GPU compilation", one fight per thread with device malloc) | rejected: experimental, and device malloc + pointer chasing would likely run slower than the CPU |
+
+**The subset** (`native/iaus/kernel/KCore.h`, new, G2):
+
+- `MFO_HD` = `__host__ __device__` when `__HIPCC__` is defined, empty otherwise (MSVC and g++ see plain C++).
+- `KSpan<T>` (pointer + count) for every input list, `InlineVec<T, N>` (fixed capacity, count, loud overflow flag) for every output list,
+  ids instead of strings and `string_view` names, a sorted small array instead of `std::map`, enum dispatch instead of `std::function` and
+  virtual calls, no exceptions, no RTTI, no mutable statics (a mutable static is a data race across lanes).
+- `K::` math: `K::Sqrt`, `K::Hypot`, `K::Exp`, `K::Log`, `K::Pow`, `K::Sin`, `K::Cos`, `K::Atan2`. Under MSVC they forward to `std::`, so
+  the DLL's numbers do not move. In the sim (host and device) they are our own portable implementations, the same operations in the same
+  order, so the CPU kernel build and the GPU build agree bit for bit. (DLL vs sim already differ at the last bit today: MSVC's libm is not
+  glibc's. That is not new and is not a drift of logic.)
+- The DLL keeps its containers. A kernel function takes VIEWS (`KSpan` over a `std::vector`'s data) and writes into an `InlineVec` or a
+  caller span. The game's call sites get a thin adapter, the sim's SoA builds views over slot arrays. So `Snapshot` does not have to become
+  fixed-size in the DLL: what becomes subset-clean is the hot FUNCTIONS and the POD element types they read.
+- A lint (`tools/gpu/klint.py`, G2) refuses forbidden constructs inside `native/iaus/kernel/` and in any function marked `MFO_HD`, and a
+  compile check (`tools/gpu/kcheck.sh`) builds every kernel header with hipcc for gfx1101 and with g++. Both run in the local gate of every
+  slice that touches `native/iaus`.
+
+**Which code moves into the subset**, in profile order: the scorer (`Score`, `Input`, `Eval`, curves), `Decide`'s pick and tie rule, the
+movement pass's spot generation and scoring (`MovePass`, `Spots`, `EnvQuery` rays, `CastRay`, `NearestTri`, `TriAt`, `WalkLine`), then
+`Generate` and the candidate catalogue, `Estimate` / `FillEstimate` / burst sampling, `Disengage`, and the snapshot fill as a VIEW of the slot
+state (in the game, of the engine snapshot). The sim's world (`World.h`, `MoveWorld.h`, `EnvWorld.h`, `StrictWorld.h`, `Policy.h`'s
+rollout path) moves into `tools/iaus_sim/k/` in the same subset: host-only code, so no DLL risk, but the same rules so it compiles for both
+backends.
+
+Why this is also the vision's road: a pure, view-based, batched IAUS decision is what "IAUS for every NPC" needs in the game (hundreds of
+actors scored per pump on worker threads, one day perhaps on the GPU there too). Nothing in the subset reads "is a follower": the follower
+layer (rapport, orders, gambits) stays outside the kernel functions, as principle 13 asks.
+
+## 5. Toolchain, install, determinism
+
+**Host facts (checked 2026-12-15):** AMD Ryzen 7 5800X, 8 cores / 16 threads, Zen 3 (AVX2, no AVX-512), 62 GB. GPU AMD Radeon RX 7700 XT
+(Navi 32, gfx1101, 54 CUs, 12 GB), Mesa RADV 26.1.6 working (`vulkaninfo`). The OS is **Debian 13 (trixie)** with apt (not CachyOS: the
+kernel is `7.0.14-32-cachy-pve`). `/dev/kfd` exists (the kernel's amdgpu KFD is loaded) and the user is in `video` and `render`. No ROCm
+userspace is installed (no `hipcc`, `rocminfo`, `/opt/rocm`).
+
+| Choice | Verdict |
+|---|---|
+| **HIP on ROCm** | **RECOMMENDED.** Native on AMD, clang-based, compiles the shared C++ (section 4). gfx1101 is a ROCm target (RX 7800 XT / 7700 XT). The CPU backend needs no HIP at all, so the sim still builds and runs anywhere |
+| Vulkan compute (works today) | rejected as the engine: shaders cannot include the DLL's C++, so it means a second copy of the logic. Kept in mind only for a display-side tool |
+| ZLUDA (CUDA on AMD) | rejected: a translation layer for CUDA binaries on top of the same ROCm. It buys nothing over writing HIP, and adds a moving part |
+| SYCL (AdaptiveCpp) | viable one-source alternative, not chosen: a from-source toolchain on Debian with less gfx1101 mileage than HIP |
+
+**Install (marth runs these, they need sudo. G0 verifies every name and version before anything is built on it):**
+
+1. Debian's own ROCm packages first: `apt-cache search rocm hip | sort` to see what trixie ships, then
+   `sudo apt install hipcc rocminfo rocm-smi libamdhip64-dev` (plus the device-library package apt pulls in). Accept if the HIP version is
+   6.0 or newer and `hipcc --offload-arch=gfx1101` builds and runs the G0 probe.
+2. If Debian's HIP is too old or lacks gfx1101 code objects: AMD's userspace packages without the kernel module,
+   `amdgpu-install --usecase=hiplibsdk --no-dkms` from AMD's Ubuntu 24.04 repository (Debian is not on AMD's support list: a known risk, the
+   in-kernel amdgpu driver stays). Building inside a `rocm/dev-ubuntu-24.04` podman container (`--device /dev/kfd --device /dev/dri`) is the
+   no-host-change way to compile, but rounds run natively (the systemd scope and cgroup freeze must hold the real process).
+3. Verify: `rocminfo | grep gfx1101`, `rocm-smi`, the G0 probe. If the runtime lists gfx1101 but its code objects fail,
+   `HSA_OVERRIDE_GFX_VERSION=11.0.0` runs gfx1100 code on it: a documented degrade, written into the job header if used.
+
+**Float and determinism rules (both backends, enforced by flags and by `klint`):** `-ffp-contract=off` (S1b.5 already sets it for the sim),
+no `-ffast-math`, f32 denormals kept on the device (`-fno-gpu-flush-denormals-to-zero`), correctly rounded f32 divide and sqrt (hipcc's
+`-fhip-fp32-correctly-rounded-divide-sqrt`, the default), `K::` math for every transcendental, no float atomics, every reduction in a fixed
+order (a segmented reduction's order is defined by index, not by thread timing), no result may depend on which slot or batch a rollout ran
+in. RNG: a counter-based generator (Philox 4x32-10) keyed by (stream seed, body, draw site, counter), which maps onto the sim's existing
+per-site streams (`Fight::xs`, "[body index x kDrawSites + site]"). It replaces `std::` engines and distributions, whose outputs are
+library-defined and not reproducible on the device.
+
+## 6. Proof that the GPU sim means the same
+
+Three gates, each with its own tool, in the order the slices meet them. No tuning result may rely on a GPU number before E3 passes on the
+binary that made it.
+
+**E1, refactor gate (bitwise, CPU).** Every slice that moves code into the subset without meaning to change a number: the legacy sim and the
+refactored sim give byte-equal output (`store.norm_output`) on `compare.py`'s 14 command shapes at 1 and 8 threads (iaus-sim-v4.md 30.2),
+the `--baseline` metric tables, and an `--oracle-dump` of a seeded oracle fight per class (every rollout's utility equal). The game side of
+a `native/iaus` slice: `tools/iaus_harness/run.sh` green, local MSVC build green. Because the sim compiles the very files the DLL compiles,
+E1 on the sim is also the proof that the refactor kept the DLL's logic.
+
+**E2, numerics gate (statistical, CPU).** The planned numeric changes (Philox in place of the `std::` engines, integer time, float in
+place of double in hot loops, fixed capacities) cannot be bitwise. They land together in ONE slice (G7) and are judged as the S1b 18-vs-30 Hz
+study was (`_agentlogs/mfo/s1b-core.md`): the card metrics of 15 cells x 12 seeds x 48 fights, J over 16 seeds, per cell and metric a z
+score of the paired difference, Holm over the rows, and a pre-registered equivalence margin per gate metric (TOST at the noise band the
+driver already uses). Plus an oracle-level check: on the decision states of rewind R1 records, the new sim's race picks the same option as the
+legacy race as often as the legacy race agrees with itself on fresh streams. Any SYSTEMATIC difference (the 18 Hz study found one: dps and
+caster movement) stops the slice and goes to marth as a decision, never "within noise" by fiat.
+
+**E3, device gate (bitwise, CPU kernel build vs GPU).** `tools/gpu/gpucheck` (new, G8, the splitcheck of this work): for N rollouts (at least
+100,000, every class cell, every fixture, every scenario family) the GPU and the CPU backend give the same utility AND the same end-state
+hash (every slot field). Its self-test plants defects (one f32 ulp in a curve, a swapped tie rule, a denormal flush, FMA contraction on)
+and must catch each, as `tools/splitcheck/selftest.py` does. In production, every GPU job re-runs a fixed 1% of its rollouts on the CPU
+backend (the first 64 of a job always) and compares bitwise. One mismatch POISONS the binary pair in the store and stops the round, exactly
+like `store.py`'s verified reuse (iaus-sim-v4.md 26.3).
+
+## 7. Pause, resume, the app and run_round
+
+- **Round level: unchanged.** A job is one simulator invocation and its result is one store row. `run_round.py` + the SQLite store resume a
+  round by running the jobs that have no row. The app's UNFINISHED detection, Resume button and INTERRUPTED / STOPPED rows stay as they are
+  (`tools/tune_app/README.md`, "Unfinished rounds and Resume").
+- **Job level: per-fight checkpoints.** GPU jobs are bigger than CPU jobs (one job may be a whole mode-test unit). A job gets
+  `--ckpt <file>`: each finished FIGHT appends its result line (scenario, class, arm, luck, everything the job prints for it) with the
+  binary and argument hash. A restarted job skips the fights it finds and re-runs the rest. Fights are seeded and independent, so the output
+  is the same as an uninterrupted run (tested: kill at random points, compare `norm_output`). Nothing on the GPU is serialized, as the
+  rewind plan's "regenerate, never serialize" rule asks. A kill loses only the fights in flight.
+- **Pause.** The cgroup freeze (`live/priority.py pause`) stays the mechanism. A frozen CPU thread stops issuing looks, the in-flight launch
+  (under about 20 ms) finishes and the GPU idles. VRAM stays held while paused (12 GB card): the app shows "PAUSED, holds N GB VRAM".
+  Stop: SIGTERM, the job finishes its launch, flushes the checkpoint, exits.
+- **Priority.** `live/priority.py` gets one GPU row in its `LEVELS` table: the share of launches the pool may issue per second (idle =
+  small, full = no cap), read live from `<out>/gpu-share` like the cgroup weights, so marth can turn it down while he uses the desktop
+  without a restart.
+- **The app.** Launch tab: a `Backend` drop-down (cpu / gpu / auto), shown in the exact command. Current runs: a GPU column (busy %, VRAM,
+  from `rocm-smi`), the job header's `backend=` and any `reason=`, and the 1% cross-check counter (checked / mismatched). Build...: builds
+  both backends.
+- **run_round / tune_driver / residue_arms.** One reader of the backend (`sim_backend_args`, principle 12), added to every command the
+  same way `oracle_cut_args` is. The backend is part of the provenance and of the store key's binary identity (a GPU binary is its own
+  `bin:`), so a resume never mixes backends silently.
+
+## 8. Slices
+
+Each slice: its own branch off main, a disk log under `_agentlogs/mfo/`, a fresh Opus coder in one pass, an Opus review, the gates named,
+MAP.md updated in the same change. Slices that touch `native/iaus` are TIER A (shared decision code of the DLL): full adversarial review,
+local MSVC build, `tools/iaus_harness/run.sh`. Sizes are ESTIMATES.
+
+### 8.0 Everything long runs unattended (marth 2026-12-15: "id obviously have it script as much as it can to avoid active token usage for testing")
+
+Builds, profiles, equivalence checks, benchmarks and rounds are SCRIPTS, never a watched terminal. Every slice ships its acceptance check
+as ONE script under `tools/gpu/accept/<slice>.sh` with this contract, and the coder's brief says so:
+
+- Launched detached: `systemd-run --user --unit=mfo-gpu-<slice>-<sha8> --collect -p CPUQuota=<n>% <script> --out <durable dir>`, never in
+  `/tmp` (it is wiped on reboot), never on cores 4 to 15 while a tuning round owns them (`taskset -c 0-3` unless the brief frees more).
+- Resumable: each step writes `<out>/steps/<step>.done` with its inputs' hashes, and a re-launch skips the steps already done with the same
+  hashes (a rebuilt binary re-runs what depends on it).
+- One verdict: `<out>/VERDICT` holds a single first line `PASS <slice> <sha8>: <one-line numbers>` or `FAIL <slice> <sha8>: <first failing
+  step and why>`, then at most 20 lines of detail. The full logs stay beside it for a reviewer who needs them.
+- The agent launches the script, waits with a detached waiter (`systemd-run --user` on a loop that tests for `VERDICT`, or the Monitor
+  tool) and reads ONLY the verdict. It never tails the output. On FAIL it reads the named step's log, nothing else.
+- The reviewer re-runs the same script on the branch's SHA and reads its verdict: one command reproduces the evidence.
+
+| Slice | Acceptance script | Its PASS line carries |
+|---|---|---|
+| G0 | `accept/g0.sh` | ROCm version, gfx1101 seen, `K::` bitwise 0 differences, rays/s GPU and CPU, state maxima |
+| G1 | `accept/g1.sh` | E1 on the 14 shapes x {1, 8} threads: 0 differences; measured speed-up per run kind |
+| G2 | `accept/g2.sh` | `klint` 0 findings, `kcheck` built on g++ and hipcc (MSVC is the local Windows gate, its result file read by the script) |
+| G3 to G5 | `accept/g3.sh` ... `g5.sh` | E1 0 differences, harness PASS, MSVC result PASS |
+| G6a, G6b | `accept/g6a.sh`, `g6b.sh` | rollouts compared, 0 differences (G6a per rollout, G6b on the 14 shapes with `--backend cpu-k`) |
+| G7 | `accept/g7.sh` | the study's rows over the margin: 0, systematic rows listed for marth |
+| G8 | `accept/g8.sh` | `gpucheck` 0 mismatches over N rollouts, self-test caught every planted defect, measured speed-up |
+| G9 | `accept/g9.sh` | `gpucheck` 0 mismatches, speed-up per change |
+| G10 | `accept/g10.sh` | driver, live and app self-tests PASS, kill-and-resume output equal |
+| G11 | the round itself through `run_round.py` (already detached and resumable) plus `accept/g11.sh` | fights done / planned, live cross-check checked / mismatched, wall so far |
+
+The section 1 profiler already follows this contract: `_tuning/gpu-plan/prof/prof.sh` (verdict `results/oracle-1215.VERDICT`).
+
+| Slice | What | Gate | Size | Waits for |
+|---|---|---|---|---|
+| **G0** toolchain and probes | ROCm installed and verified (section 5). `tools/gpu/probe/`: (a) hipcc hello on gfx1101, (b) `K::` math CPU vs GPU bitwise on 1e8 inputs a function, (c) fp64 and launch-latency numbers, (d) `CastRay` + `NearestTri` copied into a probe kernel over a real `.mfoenv`, rays per second GPU vs 16 CPU threads, (e) the state size: the maxima of bodies, effects, spells, candidates, spots over every fixture and scenario family (a sim-side counter, no behaviour change). Writes the measured numbers into this doc's section 9 | the probes' own checks | 400 lines C++, probes only | marth's install |
+| **G1** exact CPU cuts | rebase and land S1b (`feat/sim-s1b`: Prof.h, RayMemo exact memos, lean rollouts, build flags; NOT `--step-hz 18`, which is not outcome-equivalent), plus an arena for the rollout's per-step vectors | E1 | S1b exists; 150 lines more | nothing. Can run beside G0 |
+| **G2** the subset's foundation | `native/iaus/kernel/KCore.h` (`MFO_HD`, `KSpan`, `InlineVec`, `K::` math, Philox), `tools/gpu/klint.py`, `tools/gpu/kcheck.sh`. Nothing calls it yet | lint + kcheck on g++, MSVC, hipcc | 500 lines | G0 |
+| **G3** the scorer into the subset | `Score`, `Input`, `Eval`, curves, `Decide`'s pick and tie rule as view-based `MFO_HD` functions, DLL and sim call sites through adapters | E1, harness, MSVC | 600 lines touched | G2 |
+| **G4** generate and the snapshot view | `Generate`, the catalogue, `Estimate` / `FillEstimate`, `Disengage`, `Prune::TopFoes`, the class gate as POD, the snapshot fields they read as a view | E1, harness, MSVC | 900 lines touched | G3 |
+| **G5** the movement pass and rays | `MovePass` phases, `Spots`, `EnvQuery` (`CastRay`, `NearestTri`, `TriAt`, `WalkLine`), the pass's heap as a fixed binary heap | E1, harness, MSVC | 900 lines touched | G4 (G1's memos are sim-side and stay in front of these calls) |
+| **G6a** the rollout world in SoA, CPU backend | `tools/iaus_sim/k/`: slot layout, `ToSlot` (legacy `Fight` to slot), P1, P6, P7 of 3.3, foe brains, the legacy RNG behind an adapter so numbers can match | E1 at rollout level: for every rollout of a seeded `--oracle-dump` per class, the kernel rollout's utility equals the legacy one bit for bit | 1,500 lines | G5 |
+| **G6b** the decision and movement phases in the slot world | P2 to P5 on the CPU backend (phase queues, flat scoring, the ray queue), the oracle's `roll` / `FreshOf` switched to batched requests on the CPU backend | E1 on the 14 shapes with `--backend cpu-k` | 1,000 lines | G6a |
+| **G7** the numeric switch | Philox, integer ticks, float hot loops, capacities from G0's maxima | E2 (pre-registered margins), marth signs off any systematic delta | 300 lines + the study | G6b |
+| **G8** the HIP backend and the pool | the same lane code built for gfx1101, the slot pool (roots, admission, lockstep launches, retirement, compaction), concurrent oracle jobs feeding it, `gpucheck` + its self-test, the 1% live cross-check | E3; MEASURES the speed-up on the S5-F archer oracle job against the 16-thread CPU backend and against legacy | 1,500 lines | G7 |
+| **G9** divergence pass | occupancy, phase binning by root clock, the flat score and spot kernels tuned, the ray queue's grid, optionally HIP RT for rays | E3 unchanged; MEASURED speed-up per change | 600 lines | G8 |
+| **G10** driver and app | `--backend`, `--ckpt`, `sim_backend_args`, provenance, `priority.py` GPU row, the app's Backend control, GPU column and cross-check counter, kill-and-resume test | `test_tune_driver.py`, `live/test_live.py`, `tools/tune_app/selftest.py`, the resume test | 500 lines Python | G8 (can start on G6b's CPU backend) |
+| **G11** the first GPU round | the S5-F pilot arm (archer + knight, 120 scenarios, one arm) on the GPU, every fight's line compared with a CPU-backend run of 5% of the scenarios, then the S5-F arms if marth says go | E3 live counter at 0 mismatches | runs | G8 + G10 |
+
+Rewind plan link: R1 / R2 build on the CPU oracle exactly as planned (they do not wait for the GPU). G6b's batched `roll` keeps R1's
+recorder hooks at the same call sites, and the pool writes R1's per-rollout rows for free. When G8 lands, R1's collection arms run on the GPU
+without further work. Recommendation: R1 and R2 first on the CPU, in parallel with G0 to G5, because the rewind is the bigger win for the
+TUNE and needs no new hardware path.
+
+## 9. Speed-up, honestly
+
+Every row is an ESTIMATE until the slice named measures it.
+
+| Step | Estimate over today's 16 CPU threads | Basis | Measured by |
+|---|---|---|---|
+| G1 exact cuts | 1.15 to 1.5x | `CastRay` 10.7% of the oracle profile with 93% exact repeats (S1b's archer count 2.51M to 166k calls), plus S1b's `NearestTri` / `TriAt` / `WalkLine` memos inside the pass, allocation 6.2%, lean rollouts 2 to 4% | G1 |
+| G8 first GPU engine | 2 to 6x | peak scalar throughput ratio about 80x (54 CUs x 64 lanes x about 2.5 GHz against 8 Zen 3 cores x about 4.5 GHz x 3 instructions a clock), branchy agent code reaching 3 to 8% of GPU peak | G8 |
+| G9 after the divergence pass | 5 to 20x | phase queues and flat scoring move most of the 75% that is decision and movement work into uniform kernels | G9 |
+| decision 3 (indifference-zone stop), if taken | another 2 to 4x on order races | 84 to 97% of order-race rollouts sit in unresolved ceiling races. Its loss is measured on the dumps BEFORE it is offered as a default | `oracle_replay.py`, a new rule row |
+
+The 30 Hz tick stays. `--step-hz 18` was measured NOT outcome-equivalent (S1b), so the time compression comes from parallel rollouts, not a
+coarser tick. GPU rollouts also make "unlimited tries" cheaper to honour: a higher ceiling for the unresolved races becomes affordable,
+which RAISES the oracle's quality instead of cutting it.
+
+**The S5-F check (about 34,000 CPU h, review of the S5-F arms R2).** On this machine at 16 threads: about 2,125 h, about 89 days. After G1:
+59 to 77 days. After G8: 15 to 44 days. After G9: 4 to 18 days. With decision 3 as well: 1.5 to 9 days. The GPU path is about 4 to 5 weeks
+of slices to G11 (G0 a day once ROCm is in, G1 to G5 about 1.5 weeks, G6 to G7 about 1.5 weeks, G8 to G10 about 1 week), all ESTIMATE.
+
+## 10. Traps (each one is a line in the coder's brief)
+
+1. A `std::` distribution or engine left in the kernel path: silently different on the device. `klint` refuses them.
+2. FMA contraction or fast-math on one side only: one ulp drifts, then a tie flips, then a fight diverges. Both flag sets are checked by
+   `gpucheck`'s planted defect.
+3. A tie rule that depends on iteration order ("the first of equal means stands", `Oracle.h RunRace`, and IAUS's own tie in `Decide`): a
+   parallel argmax must reproduce it by index, never by which lane finished first.
+4. A capacity too small for one rare scenario: overflow must refuse the rollout loudly. A silent truncation is a behaviour change that no
+   gate will see on common fights.
+5. `Fight::Stream`'s side effects (the aversion window reset on the strict road, `Oracle.h:573`) must happen in `ToSlot` / admission exactly
+   as on the CPU. G6a's per-rollout bitwise check exists to catch this class.
+6. The movement pass runs per window for the whole party, not per tick: queue membership must follow `MoveState` exactly, or the cadence
+   changes (the 18 Hz study showed cadence differences move caster metrics).
+7. Double in hot device loops: 1/32 rate on RDNA3. Use float where the legacy sim's own math is float; keep double where it accumulates.
+8. A long kernel on the desktop GPU: freezes the screen and can trip the amdgpu job timeout. Launches stay under about 20 ms.
+9. The store's binary identity: a GPU build and a CPU build of one commit are DIFFERENT binaries for reuse until E3 proves them equal.
+10. A GPU error retried on the CPU: forbidden (principle 7). Stop, poison, report.
+11. `native/iaus` refactors change the DLL. E1 on the sim, the harness and the MSVC build are the proof, every slice, no exceptions.
+12. Add-ons own their code: class logic stays in `native/classes` (data to the kernel as POD), never pulled into `native/iaus/kernel`.
+
+## 11. Decisions for marth
+
+1. **The S5-F check does not wait for the GPU.** Options: (a) run it on the CPU now in a cut form (the S5-F review's own options: the accept
+   instrument, fewer arms or scenarios), (b) move the question to rewind R7 (orders) once R1 / R2 exist, (c) wait 4 to 5 weeks for G11.
+   RECOMMENDED (b) with (a)'s smallest pilot meanwhile: the rewind records answer the residue question per decision, and the GPU then makes
+   the confirmation fights cheap.
+2. **Order of work.** (a) G0 + G1 now, rewind R1 / R2 beside them, G2 onward after G0's numbers. (b) GPU first, rewind after.
+   RECOMMENDED (a): G0's measured ray throughput decides whether G2 to G9 is worth its weeks before anything in `native/iaus` is touched.
+3. **An indifference-zone stop for unresolved races.** (a) Never: unlimited tries means the race runs to its ceiling (today's rule).
+   (b) Offer it as a switch, measured on dumps, used only in screening stages. (c) Make it the default at a delta marth picks.
+   RECOMMENDED (b): it keeps the oracle's labels and gate unchanged and buys speed where precision is not the point.
+4. **A learned value function.** (a) Only for allocation and diagnosis (no label ever depends on it). (b) Also truncated rollouts in
+   screening stages. RECOMMENDED (a) now, (b) revisited after G11 with measured bias.
+5. **The install.** (a) Debian's ROCm packages, AMD's repository only if they fall short. (b) AMD's repository directly. (c) A container for
+   building. RECOMMENDED (a), it changes the least on the host.
+
+## 12. Not verified (G0 checks these first and reports before anything is built on them)
+
+- Debian 13's ROCm package names, versions and whether they ship gfx1101 code objects.
+- That this kernel's KFD runs HIP compute on the 7700 XT while it drives the desktop, with launches near 20 ms and no visible stutter.
+- The rollout state's size per slot (assumed 32 to 128 KB) and so B, the slots that fit in 12 GB.
+- That `K::` implementations are fast enough on the CPU side not to undo G1's gain (they replace glibc's tuned libm in the sim only).
+- Every speed-up row of section 9.
