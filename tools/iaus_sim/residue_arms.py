@@ -9,7 +9,15 @@ Every arm plays the same scenarios on the same luck (the luck of a fight does no
     residue_arms.py run  --sim <binary> --cal <table> --out <dir> [--n 120] [--fights 32] [--caps strict] [--threads 8] [--arms a,b]
                          [--envs <fixture dir>]   (default: $MFO_SIM_ENV_DIR, else this checkout's tools/iaus_sim/envs; passed to the
                                                    simulator as MFO_SIM_ENV_DIR, its hash is in the provenance)
-    residue_arms.py read <dir>                    (prints the table and the verdict; also --json)
+    residue_arms.py run --oracle ...              the ORACLE arms of s5-plan.md 9.1 / 13 decision 7 A (below); same switches plus --lucks, --classes, --chunk
+    residue_arms.py read <dir>                    (prints the table and the verdict; also --json; an oracle out dir reads the same way)
+
+ORACLE ARMS (`run --oracle`): `--mode-test --mode-oracle` (the oracle plays the forced arms on the strict road), the default arm and one arm per row
+but `arriveZ` (ORACLE_ARMS: 16 rows, the end the IAUS read marked, else the row's one arm; `--arms` also takes the corners), on the plan's 2 classes
+(--classes, default archer,knight as the pilot) x --n scenarios. `--lucks` is the fights an arm may play (`--mode-fights`; the judge's minimum is 8).
+The cuts are tune_driver's ORACLE_CUTS through oracle_cut_args (the order pair 0 rides along because the mode plays the road). Resumable per UNIT:
+one simulator run per (arm, class, chunk of --chunk scenarios) in <out>/units/<arm>/, finished units are not run again (same provenance), and an
+arm's units are joined into <out>/<arm>.txt, which `read` takes. Run it again after a kill. ~400 CPU hours an arm at 8 lucks (s5-plan.md 9.1).
 
 Per row and class, against the default arm (plan section 9):
   flip      of the scenarios RESOLVED in both arms, the share whose winning mode changed (and its Wilson upper 95% bound)
@@ -38,6 +46,9 @@ import os
 import subprocess
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import tune_driver as TD  # noqa: E402  (ORACLE_CUTS and oracle_cut_args: THE reader of the oracle's cuts, not copied)
+
 MARGIN_U = 0.25     # s5-plan.md 9: the scenario margin of the acceptance
 FLIP_MAX = 0.10     # s5-plan.md 9: the flip share's upper bound
 
@@ -64,6 +75,19 @@ ROWS = {
 }
 
 
+# s5-plan.md 13 decision 7 A: every row but `arriveZ` (its spot row judges it) gets one oracle arm. Row -> the arm: the end the IAUS read marked
+# SENSITIVE (9.1: kiteSpeed.lo, walkBackSpeed.lo, lunge.hi, blockedShare.hi), else the row's one arm / its harsher end.
+ORACLE_ARMS = {"startDelay": "startDelay.hi", "refileStall": "refileStall.lo", "bridgeLag": "bridgeLag.hi", "arriveError": "arriveError.hi",
+               "standDrift": "standDrift.hi", "kiteSpeed": "kiteSpeed.lo", "strafeSpeed": "strafeSpeed.hi", "walkBackSpeed": "walkBackSpeed.lo",
+               "shotStop": "shotStop.hi", "lunge": "lunge.hi", "blockedShare": "blockedShare.hi", "blockTold": "blockTold.hi", "displace": "displace.hi",
+               "fearUncarried": "fearUncarried.hi", "fearActs": "fearActs.lo", "notCarriedShare": "notCarriedShare.hi"}
+ORACLE_CLASSES = "archer,knight"   # the pilot's two (s5-plan.md 9.1: "2 classes")
+
+
+def oracle_default_arms():
+    return ["default"] + list(ORACLE_ARMS.values())
+
+
 def arms():
     out = [("default", {})]
     for row, (a, _, _) in ROWS.items():
@@ -77,7 +101,7 @@ def arms():
 
 
 RUN_OPTS = {"--n": "120", "--fights": "32", "--caps": "strict", "--threads": "8", "--arms": "", "--cpus": "0-7", "--sim": None, "--cal": None, "--out": None,
-            "--envs": None}
+            "--envs": None, "--lucks": "8", "--classes": ORACLE_CLASSES, "--chunk": "6"}
 
 
 def default_envs():
@@ -97,8 +121,10 @@ def fixture_hash(d):
 
 
 def run_opts(argv):
-    """The switches of `run` (RUN_OPTS: an unknown switch or one without its value is refused, review F6c)."""
+    """The switches of `run` (RUN_OPTS: an unknown switch or one without its value is refused, review F6c). `--oracle` is a flag: opt["--oracle"]."""
     opt = {k: v for k, v in RUN_OPTS.items() if v is not None}
+    opt["--oracle"] = "--oracle" in argv
+    argv = [a for a in argv if a != "--oracle"]
     i = 0
     while i < len(argv):
         if argv[i] not in RUN_OPTS:
@@ -131,9 +157,79 @@ def provenance(opt, res):
             "fights": opt["--fights"], "caps": opt["--caps"], "residue": {k: "%g" % v for k, v in sorted(res.items())}}
 
 
+def oracle_cmd(opt, res, classes, scen):
+    """One oracle unit's simulator command line (no taskset/time wrapper): the forced-arm tournament with the ORACLE playing, the class list, the scenarios."""
+    cmd = [opt["--sim"], "--no-json", "--threads", opt["--threads"], "--mode-test", "--mode-oracle", "--mode-source", "gen", "--mode-family", "design",
+           "--seed", "1", "--mode-class", classes, "--mode-scen", ",".join(str(k) for k in scen), "--mode-fights", opt["--lucks"],
+           "--move-caps", opt["--caps"], "--mode-cal", opt["--cal"], "--mode-lines"]
+    for k, v in res.items():
+        cmd += ["--residue", "%s=%g" % (k, v)]
+    return cmd + TD.oracle_cut_args(cmd, TD.ORACLE_CUTS)   # after the mode switches: the order pair rides along on a road-on mode
+
+
+def run_oracle(opt):
+    chunk = max(1, int(opt["--chunk"]))
+    n = int(opt["--n"])
+    classes = [c for c in opt["--classes"].split(",") if c]
+    want = [a for a in opt["--arms"].split(",") if a] or oracle_default_arms()
+    table = dict(arms())
+    tail = TD.oracle_cut_args(["--mode-test", "--mode-oracle"], TD.ORACLE_CUTS)
+    for name in want:
+        if name not in table:
+            sys.exit("residue_arms.py run --oracle: unknown arm %s" % name)
+        res = table[name]
+        f = os.path.join(opt["--out"], name + ".txt")
+        meta = os.path.join(opt["--out"], name + ".meta.json")
+        ud = os.path.join(opt["--out"], "units", name)
+        os.makedirs(ud, exist_ok=True)
+        prov = provenance(opt, res)
+        prov.update({"oracle": True, "lucks": opt["--lucks"], "classes": opt["--classes"], "chunk": opt["--chunk"], "cuts": tail})
+        if os.path.exists(meta) and os.path.exists(f):
+            with open(meta) as m:
+                if json.load(m) == prov:
+                    continue
+            sys.exit("residue_arms.py: oracle arm %s exists with other settings: remove %s and %s or use another --out" % (name, f, ud))
+        units = [(c, k, list(range(k, min(n, k + chunk)))) for c in classes for k in range(0, n, chunk)]
+        for c, k, scen in units:
+            uf = os.path.join(ud, "%s.%d.txt" % (c, k))
+            um = uf[:-4] + ".meta.json"
+            up = dict(prov, unit=[c, scen])
+            if os.path.exists(uf) and os.path.getsize(uf) > 0:   # a finished unit (renamed from .part only after the run and its meta): not run again
+                try:
+                    with open(um) as m:
+                        old = json.load(m)
+                except (OSError, ValueError):
+                    old = None
+                if old != up:
+                    sys.exit("residue_arms.py: unit %s exists with another provenance: remove %s to run it again" % (uf, ud))
+                continue
+            cmd = ["taskset", "-c", opt["--cpus"]] + oracle_cmd(opt, res, c, scen)
+            with open(uf + ".part", "w") as o, open(uf[:-4] + ".err", "w") as e:
+                r = subprocess.run(["/usr/bin/time", "-f", "TIME %s %s.%d USER %%U SYS %%S WALL %%e" % (name, c, k)] + cmd, stdout=o, stderr=e,
+                                   env=dict(os.environ, MFO_SIM_ENV_DIR=opt["--envs"]))
+            if r.returncode != 0:
+                sys.exit("residue_arms.py: oracle unit %s %s.%d failed (exit %d), see %s.err" % (name, c, k, r.returncode, uf[:-4]))
+            with open(um, "w") as m:
+                json.dump(up, m, sort_keys=True)
+            os.replace(uf + ".part", uf)
+            print("unit %s %s.%d done" % (name, c, k), flush=True)
+        with open(f + ".part", "w") as o:   # the arm's one file, the way an IAUS arm's is, for `read`
+            o.write("MODE-TEST oracle arm %s\n" % name)
+            for c, k, _ in units:
+                with open(os.path.join(ud, "%s.%d.txt" % (c, k))) as u:
+                    o.writelines(l for l in u if l.startswith("MODESCEN"))
+        with open(meta, "w") as m:
+            json.dump(prov, m, sort_keys=True)
+        os.replace(f + ".part", f)
+        print("arm %s done" % name, flush=True)
+    return 0
+
+
 def run(argv):
     opt = run_opts(argv)
     os.makedirs(opt["--out"], exist_ok=True)
+    if opt["--oracle"]:
+        return run_oracle(opt)
     want = set(a for a in opt["--arms"].split(",") if a)
     for name, res in arms():
         if want and name not in want:

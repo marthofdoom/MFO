@@ -500,3 +500,5 @@ The evidence goes to `_evidence/deck-strict-<date>/` with the deployed DLL hashe
 - `test_tune_driver.py`: P2, P3, P4, the loot key, `stage_spots`, the not-searched list, provisional values, the residue key.
 - The 12-fight end to end with and without the order race, and section 7.1 repeated on the real thing, written into this file in place of the estimates.
 - MAP.md's sim entries and `iaus-sim-v4.md` get a section 22 "S5 as built", with differences from this plan.
+
+**How to run the oracle arms (S5-F, decision 7 A):** `python3 tools/iaus_sim/residue_arms.py run --oracle --sim <sim> --cal <calib> --envs <envs> --out <dir> --n 120 --lucks 8 --classes archer,knight` (default arm + 16 rows, one unit a (arm, class, 6 scenarios), resumable by rerunning; `read <dir>` reads it). The launch script of the 2026-12-15 run is `_tuning/s5-f/oracle-arms-1215/run.sh`.

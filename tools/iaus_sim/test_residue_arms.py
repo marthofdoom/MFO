@@ -166,5 +166,53 @@ class Run(unittest.TestCase):
         self.assertEqual(R.fixture_hash(envs), sh.stdout.split()[0])
 
 
+class OracleArms(unittest.TestCase):
+    def test_arm_list_and_command(self):
+        names = {n for n, _ in R.arms()}
+        self.assertEqual(len(R.ORACLE_ARMS), 16)                 # decision 7 A: every row but arriveZ
+        self.assertNotIn("arriveZ", R.ORACLE_ARMS)
+        self.assertTrue(set(R.oracle_default_arms()) <= names)
+        o = R.run_opts(["--oracle", "--sim", "/s", "--cal", "c", "--out", "o", "--envs", "/e"])
+        self.assertTrue(o["--oracle"])
+        cmd = R.oracle_cmd(o, {"lungeOut": 120.0}, "archer", [0, 1])
+        self.assertIn("--mode-oracle", cmd)
+        self.assertEqual(cmd[cmd.index("--mode-scen") + 1], "0,1")
+        self.assertEqual(cmd[cmd.index("--oracle-order-pair") + 1], "0")     # tune_driver's reader: the road-on order pair rides along
+        self.assertEqual(cmd[cmd.index("--oracle-pair") + 1], "0.10")
+        self.assertIn("lungeOut=120", cmd)
+        self.assertFalse(R.run_opts(["--sim", "/s", "--cal", "c", "--out", "o"])["--oracle"])
+
+    def test_units_resume_and_join(self):
+        with tempfile.TemporaryDirectory() as d:
+            sim, cal, out = os.path.join(d, "sim"), os.path.join(d, "cal"), os.path.join(d, "out")
+            envs = os.path.join(d, "envs")
+            os.makedirs(envs)
+            with open(os.path.join(envs, "a.mfoenv"), "wb") as f:
+                f.write(b"p")
+            with open(cal, "w") as f:
+                f.write("t")
+            with open(sim, "w") as f:   # a fake simulator: one MODESCEN line a scenario, and a counter of its runs
+                f.write("#!/bin/sh\necho x >> %s/runs\nfor a in \"$@\"; do [ \"$p\" = 1 ] && S=$a; p=0; [ \"$a\" = --mode-scen ] && p=1; done\n"
+                        "echo MODE-TEST header\nfor k in $(echo $S | tr , ' '); do echo \"MODESCEN $k archer n=8 best=Free res=x | free=1.0000/8/1\"; done\n" % d)
+            os.chmod(sim, 0o755)
+            argv = ["--oracle", "--sim", sim, "--cal", cal, "--out", out, "--envs", envs, "--n", "4", "--chunk", "2", "--classes", "archer",
+                    "--arms", "default,lunge.hi", "--cpus", "0"]
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(R.run(argv), 0)
+            runs = lambda: len(open(os.path.join(d, "runs")).read().split())
+            self.assertEqual(runs(), 4)                                         # 2 arms x 2 chunks
+            self.assertEqual(len(R.parse(os.path.join(out, "default.txt"))), 4)   # joined, and `read`'s parser takes it
+            os.remove(os.path.join(out, "default.txt"))                          # a kill before the join: its units are not run again
+            os.remove(os.path.join(out, "default.meta.json"))
+            os.remove(os.path.join(out, "units", "lunge.hi", "archer.2.txt"))    # a unit lost: only it is run again
+            os.remove(os.path.join(out, "lunge.hi.txt"))
+            os.remove(os.path.join(out, "lunge.hi.meta.json"))
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(R.run(argv), 0)
+            self.assertEqual(runs(), 5)
+            with self.assertRaises(SystemExit):                                  # other settings: refused, not mixed
+                R.run(argv + ["--lucks", "9"])
+
+
 if __name__ == "__main__":
     unittest.main()
