@@ -446,6 +446,12 @@ namespace MFO::Classes {
     bool ResetClassTables(RE::FormID a_follower, FollowerState& a_st);
     // Rapport.cpp, on a rank INCREASE (a_before = the old rank; a_st.rank is the new one). marth Q74.
     void OnRankUp(RE::FormID a_follower, FollowerState& a_st, std::uint8_t a_before);
+    // plugin.cpp kPostLoadGame, BEFORE StartPump (the worker domain, pump stopped). A class default set that gained rows after saves held the
+    // older set (the Conjurer's summon pair, fix/summon-rows): a follower whose combat table is EXACTLY the old untouched default prefix gets
+    // the new set's top rows that fit his rank (his own old rows keep their spells); a table the player edited is never touched (one log
+    // line); a stored (left-class) table that is the untouched old set is dropped so the next equip lays the new defaults. No co-save
+    // layout change: only the live / stored tables' CONTENT. Inert unless Writable().
+    void MigrateLateDefaultsOnLoad();
 
     // NO class Auto (marth 2026-11-10: "Auto is disabled per follower when classes are enabled on that follower"). The C5 stat-based
     // picker (AutoClassFor / PickAutoClass / ReadStats) was removed in card C5b: no class is ever auto-assigned. A follower with

@@ -567,6 +567,7 @@ namespace {
             MFO::Followers::Refresh();
             SeedTestData();
             SeedEvaluatorRules();   // after Refresh(): it iterates g_active
+            MFO::Classes::MigrateLateDefaultsOnLoad();   // class defaults that gained rows (Conjurer summons): untouched old tables get them; the pump is still stopped
             MFO::Logistics::SweepBeastHeadsOnLoad();   // #62: reattach beast heads on load (self-retries)
             MFO::Loadout::Reconcile();  // undo a save taken mid-cast
             MFO::ProgProbe::OnPostLoad();   // P3 guarded reapply — no-op unless bProgProbe armed + probe ran

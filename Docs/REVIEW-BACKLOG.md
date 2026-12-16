@@ -4664,3 +4664,17 @@ Raised against 6cffd88a (Opus review of feat/class-pick-t3-cap, 2026-12-15, F7).
 
 ### MFO-B954 (SEV-5) -- class pick cap: State column may clip at narrow widths
 Raised against 6cffd88a (Opus review of feat/class-pick-t3-cap, 2026-12-15, F8). Deferred under rule 9. Reviewer's text: (doubt 5, wrap) `TextUnformatted` after SameLine in the stretch State column does not wrap. With "Unlocked  [Mastered]  <passive>" plus "Coming later: G5, G6" it can clip at narrow widths. Cosmetic. (Closing round 2026-12-15: the on-screen text is now plain "Coming later", shorter; the clipping shape remains.)
+
+### MFO-B960 (SEV-4) -- Necromancer's G7 row is not in IsLateDefaultRow
+Raised against 2e91dac0 (Opus review of fix/summon-rows, 2026-12-15; full review _agentlogs/mfo/review-summon-rows.md). Deferred under rule 9. Id picked from B960 up because origin/feat/class-pick-t3-cap may add B952-B954. Reviewer's text: IsLateDefaultRow (Defaults.cpp ~359) names cond.self_no_summon and cond.foe_attacking_my_summon only. The Necromancer set gained cond.corpse_within too, so an old untouched Necromancer table would classify as Edited (and log "the player's table stands") the day T3 defaults are laid. Latent today (FullDefaults(T3) = nullopt, and no T3 table was ever laid from defaults, so no old T3 default tables exist). Add kCondCorpseWithin, or document why not, before T3 defaults ship.
+
+### MFO-B961 (SEV-5) -- "edited table" info line repeats on every load forever
+Raised against 2e91dac0 (Opus review of fix/summon-rows, 2026-12-15). Deferred under rule 9. Reviewer's text: MigrateLateDefaultsOnLoad logs one info line per Conjurer whose table is Edited on EVERY load (Edited is never recorded). Harmless; once-per-session or a debug level would do.
+
+### MFO-B962 (SEV-5) -- stored-table classification uses the CURRENT rank's slots
+Raised against 2e91dac0 (Opus review of fix/summon-rows, 2026-12-15). Deferred under rule 9. Reviewer's text: ClassifyTable for a stored (left-class) table uses SlotsForRank(current rank). For Conjurer it is exact (old set = 3 rows <= minimum 3 slots), but a future late row on a class whose old set is longer than rank-I slots would misclassify a table stored at a lower rank as Edited (missed migration, never a clobber). Comment it at IsLateDefaultRow, the "one place to extend".
+
+(The review's second SEV-4, "rank-1 Conjurer table loses the magicka potion", was NOT deferred: marth ruled 2026-12-15 "Leave out attack" and the table was reordered in the same round.)
+
+### MFO-B963 (SEV-5) -- a DEV save holding the round-1 Conjurer order reads as Edited
+Raised against de89ce7a (Opus re-check of fix/summon-rows round 2, 2026-12-15; full review _agentlogs/mfo/review-summon-rows-r2.md). Deferred under rule 9. Reviewer's text: A Deck DEV build of 2e91dac0 laid [summon, my-summon, attack-any(, potion, dagger)]. Against the new set it classifies Edited and is left as is (info line each load). Never a clobber; dev saves only. Re-equip or accept.
