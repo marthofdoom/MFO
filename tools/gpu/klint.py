@@ -6,10 +6,19 @@ native/ and tools/ (the sim's tools/iaus_sim/k/ once G6a adds it). One finding a
 
 A line may carry `// klint-allow(<rule>): <why>` for a deliberate use (KCore.h's own libm forwarding, the device sqrt). The why is required.
 
+Two rules look past the line (G2 review F2):
+  mutable-global  a variable declared at namespace scope that is not constexpr / top-level const (one copy every lane races on, like a
+                  mutable static): in kernel files every such variable, elsewhere the __device__ / __managed__ / __constant__ ones.
+  hd-call         an MFO_HD body may call only MFO_HD functions (by NAME, collected over the whole linted tree, K:: included), language
+                  keywords and casts, fundamental-type conversions and __builtin_bit_cast. A host-only helper called from device code is
+                  caught here even where hipcc emits no device code for it. Name-based, not overload-resolved: a host-only overload that
+                  shares a name with an MFO_HD function is not seen (accepted: the kernel folder keeps one name per function).
+
   klint.py [--root <repo>]      lint the tree
-  klint.py --selftest           every rule fires on a planted defect and stays quiet on its clean twin (exit 0 = the lint works)
+  klint.py --selftest           every rule fires on its planted defects and stays quiet on their clean twins (exit 0 = the lint works)
 """
 import argparse
+import bisect
 import os
 import re
 import sys
@@ -27,19 +36,52 @@ RULES = [
                           r"linear_congruential_engine|mersenne_twister_engine|subtract_with_carry_engine|seed_seq)\b|\b(rand|srand|drand48)\s*\(")),
     ("libm", re.compile(r"(?<![\w.:>])(?:std::|::)?(sqrtf?|cbrtf?|hypotf?|expf?|exp2f?|expm1f?|logf?|log2f?|log10f?|log1pf?|powf?|sinf?|cosf?|tanf?|"
                         r"asinf?|acosf?|atanf?|atan2f?|sinhf?|coshf?|tanhf?|fmaf?|erff?|tgammaf?|lgammaf?)\s*\(")),
-    ("builtin-math", re.compile(r"\b__builtin_(sqrt|sqrtf|exp|expf|log|logf|pow|powf|sin|sinf|cos|cosf|hypot|hypotf|atan2|atan2f|fma|fmaf)\s*\(")),
+    # every __builtin_ except the bit / control ones that do no floating-point arithmetic: a builtin math form is the compiler's own
+    # lowering (__builtin_sqrtf is the fast v_sqrt_f32 on gfx1101: the G0 trap). __builtin_amdgcn_* is device-intrinsic's.
+    ("builtin-math", re.compile(r"\b__builtin_(?!(?:bit_cast|memcpy|memset|memcmp|expect|expect_with_probability|unreachable|assume|trap|"
+                                r"is_constant_evaluated|constant_p|offsetof|launder|addressof|assume_aligned|clz\w*|ctz\w*|popcount\w*|"
+                                r"bswap\w*|ffs\w*|parity\w*|add_overflow|sub_overflow|mul_overflow|LINE|FILE|FUNCTION|COLUMN|amdgcn_\w+)\b)\w+\s*\(")),
+    # the device's fast / approximate intrinsics and its math library's internals (G2 review F2): never the host's bits. CUDA-style fast
+    # forms (__expf, __sinf, __fdividef, __frsqrt_rn, __fmul_rz ...), __builtin_amdgcn_*, __ocml_* / __ockl_* / __nv_*, and the device-only
+    # libm names (rsqrt, sincos, exp10, norm ...)
+    ("device-intrinsic", re.compile(r"(?<!\w)__(?:(?:exp|exp2|exp10|log|log2|log10|pow|sin|cos|tan|sincos|sqrt|rsqrt|rcp|saturate|hypot|fdivide)\w*|"
+                                    r"[fd](?:add|sub|mul|div|rcp|sqrt|rsqrt|ma)_r\w*)\s*\(|"
+                                    r"\b__builtin_amdgcn_\w+|\b__(?:ocml|ockl|nv)_\w+|"
+                                    r"(?<![\w.:>])(?:std::|::)?(?:rsqrtf?|rcbrtf?|rhypotf?|sincosf?|sincospif?|sinpif?|cospif?|exp10f?|norm3df|norm4df|"
+                                    r"rnorm\w*|normf|fdividef)\s*\(")),
     ("long-double", re.compile(r"\blong\s+double\b")),
     ("thread-local", re.compile(r"\bthread_local\b")),
     ("atomic", re.compile(r"\b(atomic\w*|__atomic_\w+|__sync_\w+)\s*\(")),
-    ("float-env", re.compile(r"#\s*pragma\s+(float_control|fenv_access|STDC\s+FENV_ACCESS|STDC\s+FP_CONTRACT\s+ON|clang\s+fp\s+contract\s*\(\s*fast)|"
+    ("float-env", re.compile(r"#\s*pragma\s+(float_control|fenv_access|fp_contract|STDC\s+FENV_ACCESS|STDC\s+FP_CONTRACT\s+ON|clang\s+fp\b|"
+                             r"clang\s+optimize\b|GCC\s+(optimize|target|push_options)\b|omp\b|loop\b)|"
+                             r"__attribute__\s*\(\(\s*(optimize|target)\b|"
                              r"__FAST_MATH__|ffast-math|\bfesetround\s*\(|\bfesetenv\s*\(")),
+    # a pointer to function or member function (plan: enum dispatch; a device indirect call is its own code object and a host function's
+    # address means nothing there): int (*fp)(int), void (*)(), R (C::*pm)(A), and a call through one, (*fp)(x)
+    ("function-pointer", re.compile(r"\(\s*(?:\w+\s*::\s*)*\*\s*(?:const\s+)?\w*\s*\)\s*\(")),
     ("io", re.compile(r"\bstd::(cout|cerr|clog|printf|fprintf|puts)\b|(?<![\w:])(printf|fprintf|puts|fputs)\s*\(")),
     ("include", re.compile(r"#\s*include\s*<(vector|map|unordered_map|set|unordered_set|list|deque|queue|stack|string|string_view|functional|memory|"
                            r"random|iostream|sstream|fstream|thread|mutex|atomic|regex|any|variant|optional|span|array|cmath|math\.h|cstdio|stdio\.h|"
                            r"cstdlib|stdlib\.h|exception|stdexcept|typeinfo|new)>")),
 ]
-RULE_NAMES = [r for r, _ in RULES] + ["mutable-static"]
+RULE_NAMES = [r for r, _ in RULES] + ["mutable-static", "mutable-global", "hd-call"]
 ALLOW = re.compile(r"//\s*klint-allow\(([\w-]+)\)\s*:\s*\S")
+# calls an MFO_HD body may make besides MFO_HD functions: keywords that take parentheses, casts, fundamental-type conversions
+HD_CALL_OK = set("if for while switch return sizeof alignof alignas decltype noexcept static_cast reinterpret_cast const_cast static_assert "
+                 "requires defined operator __builtin_bit_cast float double int unsigned signed long short char bool void auto wchar_t char8_t "
+                 "char16_t char32_t".split())
+HD_INT_TYPE = re.compile(r"u?int(8|16|32|64)_t|u?intptr_t|size_t|ptrdiff_t")
+OWN_RULE_CALLS = [p for r, p in RULES if r in ("libm", "builtin-math", "device-intrinsic", "atomic", "random", "heap", "io")]
+
+
+def is_digit_separator(src, i):
+    """src[i] is a ' inside a numeric literal (1'000, 0xFF'FF): the run of literal characters before it starts with a digit or '.' that no
+    word character precedes, and a hex digit follows. u8'a' stays a character literal: its run starts at the 8, which the u precedes."""
+    if i + 1 >= len(src) or src[i + 1] not in "0123456789abcdefABCDEF": return False
+    j = i
+    while j > 0 and (src[j - 1].isalnum() or src[j - 1] in "'."): j -= 1
+    if j == i or not (src[j].isdigit() or src[j] == "."): return False
+    return j == 0 or not (src[j - 1].isalnum() or src[j - 1] == "_")
 
 
 def blank(src):
@@ -55,6 +97,8 @@ def blank(src):
         if src.startswith("/*", i):
             j = src.find("*/", i + 2); j = n if j < 0 else j + 2
             seg = src[i:j]; out.append("".join("\n" if ch == "\n" else " " for ch in seg)); line += seg.count("\n"); i = j; continue
+        if c == "'" and is_digit_separator(src, i):   # a C++14 digit separator, not a character literal (it must not blank the line)
+            out.append(c); i += 1; continue
         if c in "\"'":
             if c == '"' and re.search(r"R$", src[max(0, i - 1):i]) and src.startswith('"', i):   # raw string R"d(...)d"
                 m = re.match(r'"([^(\s]*)\(', src[i:])
@@ -70,17 +114,92 @@ def blank(src):
     return "".join(out), allow
 
 
+def immutable(head):
+    """The declared object itself is read-only: constexpr, or const at the top level. `const float* p` is a MUTABLE pointer to const data:
+    with a * in the declarator, const must follow the last * (a reference is never reseated: const before the & counts)."""
+    if re.search(r"\b(constexpr|consteval)\b", head): return True
+    h = re.sub(r"<[^<>]*>", " ", re.sub(r"<[^<>]*>", " ", head))   # template arguments (two levels) say nothing about the object
+    star, amp = h.rfind("*"), h.rfind("&")
+    if star >= 0 and star > amp: return re.search(r"\bconst\b", h[star:]) is not None
+    return re.search(r"\bconst\b", h) is not None
+
+
 def mutable_statics(code_line):
-    """`static` / `thread_local` variable declarations that are not const or constexpr (a mutable static is a data race across lanes)."""
+    """`static` variable declarations that are not constexpr or top-level const (a mutable static is a data race across lanes)."""
     hits = []
     for m in re.finditer(r"\bstatic\b", code_line):
         rest = code_line[m.end():]
         term = re.search(r"[;{(=]", rest)
         head = rest[:term.start()] if term else rest
-        if re.search(r"\b(const|constexpr|consteval|constinit\s+const)\b", head): continue
         if term and term.group(0) == "(": continue           # a function (static_assert / static_cast never match \bstatic\b)
+        if immutable(head): continue
         hits.append(m.start())
     return hits
+
+
+NS_SKIP = re.compile(r"(using|typedef|namespace|static_assert|friend|struct|class|union|enum|concept|requires|template)\b")
+DEVICE_VAR = re.compile(r"\b__(device|managed|constant)__\b")
+
+
+def strip_template_heads(h):
+    """`template <...>` prefixes and [[attributes]] off a declaration head (balanced angle brackets)."""
+    h = re.sub(r"\[\[[^\]]*\]\]", " ", h)
+    while True:
+        m = re.match(r"\s*template\s*<", h)
+        if not m: return h
+        i, depth = m.end(), 1
+        while i < len(h) and depth:
+            depth += {"<": 1, ">": -1}.get(h[i], 0); i += 1
+        h = h[i:]
+
+
+def ns_scope_vars(code):
+    """(offset, head) of every VARIABLE declared at namespace scope, outside every function and class body (a namespace-scope mutable
+    variable is one copy every lane of a kernel races on, the same as a mutable static). Preprocessor lines are ignored. Known blind spot:
+    `struct S { ... } g;` (the declarator after a class body) is not seen."""
+    pp = re.sub(r"(?m)^[ \t]*#(?:[^\n]*\\\n)*[^\n]*", lambda m: re.sub(r"[^\n]", " ", m.group(0)), code)
+    out, stack, start, paren = [], [], 0, 0
+
+    def judge(a, b):
+        h = pp[a:b]
+        t = strip_template_heads(h)
+        lead = a + (len(h) - len(t)) + (len(t) - len(t.lstrip()))
+        t = t.strip()
+        if not t or NS_SKIP.match(t) or re.match(r"extern\s*\"\s*\"", t) or re.search(r"\boperator\b", t): return
+        depth, eq = 0, -1
+        for k, ch in enumerate(t):
+            if ch == "(": depth += 1
+            elif ch == ")": depth -= 1
+            elif ch == "=" and depth == 0 and (k + 1 >= len(t) or t[k + 1] != "=") and (k == 0 or t[k - 1] not in "=!<>+-*/%&|^"):
+                eq = k; break
+        lhs = t if eq < 0 else t[:eq]
+        if "(" in lhs: return                                                        # a function (a function pointer: its own rule)
+        if not re.fullmatch(r"(?:[\w:<>,*&\s]|\[[^\]]*\])+", lhs): return            # an expression, not a declaration
+        if len(re.findall(r"[A-Za-z_]\w*", re.sub(r"\[[^\]]*\]", " ", lhs))) < 2: return   # a lone name: a leftover, not a declaration
+        if immutable(lhs): return
+        out.append((lead, lhs.strip()))
+
+    for i, ch in enumerate(pp):
+        if ch == "(": paren += 1; continue
+        if ch == ")": paren -= 1; continue
+        if paren > 0: continue
+        at_ns = all(k == "ns" for k in stack)
+        if ch == "{":
+            if at_ns:
+                head = pp[start:i]
+                if re.search(r"\bnamespace\b", head) or re.search(r"\bextern\s*\"\s*\"\s*$", head):
+                    stack.append("ns"); start = i + 1; continue
+                core = strip_template_heads(head).strip()
+                if "=" in head or (")" not in head and core and not NS_SKIP.match(core)):
+                    judge(start, i)                                                  # int g[2] = {1, 2} / int g{0}
+            stack.append("other"); continue
+        if ch == "}":
+            if stack: stack.pop()
+            if all(k == "ns" for k in stack): start = i + 1
+            continue
+        if ch == ";" and at_ns:
+            judge(start, i); start = i + 1
+    return out
 
 
 def mfo_hd_ranges(code):
@@ -105,17 +224,56 @@ def mfo_hd_ranges(code):
     return spans
 
 
-def lint_text(path, src, whole):
+def hd_body(code, a, b):
+    """Offset of the MFO_HD function's body '{' (after the parameter list and any member-initializer list), or -1 for a declaration."""
+    paren = 0
+    for i in range(a, b):
+        ch = code[i]
+        if ch == "(": paren += 1
+        elif ch == ")": paren -= 1
+        elif ch == "{" and paren == 0: return i
+    return -1
+
+
+def hd_names(code):
+    """Names of the MFO_HD functions a file defines or declares (constructors by their class name)."""
+    names = set()
+    for a, b in mfo_hd_ranges(code):
+        head = code[a:b]; k = head.find("(")
+        ids = re.findall(r"[A-Za-z_]\w*", head[:k] if k >= 0 else "")
+        if ids: names.add(ids[-1])
+    return names
+
+
+CALL = re.compile(r"(?<![\w])((?:[A-Za-z_]\w*\s*::\s*)*)([A-Za-z_]\w*)\s*(?:<[\w\s:,*&]*(?:<[\w\s:,*&]*>[\w\s:,*&]*)*>)?\s*\(")
+
+
+def hd_calls(code, names):
+    """(offset, callee) of every call in an MFO_HD body to something that is not MFO_HD (see the module doc)."""
+    bad = []
+    for a, b in mfo_hd_ranges(code):
+        body = hd_body(code, a, b)
+        if body < 0: continue
+        for m in CALL.finditer(code, body, b):
+            name = m.group(2)
+            if name in names or name in HD_CALL_OK or HD_INT_TYPE.fullmatch(name): continue
+            if any(p.search(code, m.start(), m.end()) for p in OWN_RULE_CALLS): continue   # a libm / builtin / intrinsic call: its own rule says so
+            bad.append((m.start(), (m.group(1) or "") + name))
+    return bad
+
+
+def lint_text(path, src, whole, names=None):
     code, allow = blank(src)
     lines = code.split("\n")
+    starts = [0]
+    for ln in lines: starts.append(starts[-1] + len(ln) + 1)
+    line_of = lambda off: bisect.bisect_right(starts, off) - 1
     in_scope = [whole] * len(lines)
     if not whole:
-        starts = [0]
-        for ln in lines: starts.append(starts[-1] + len(ln) + 1)
-        import bisect
         for a, b in mfo_hd_ranges(code):
-            la, lb = bisect.bisect_right(starts, a) - 1, bisect.bisect_right(starts, b - 1) - 1
+            la, lb = line_of(a), line_of(b - 1)
             for k in range(la, min(lb, len(lines) - 1) + 1): in_scope[k] = True
+    raw = src.split("\n")
     found = []
     for k, ln in enumerate(lines):
         if not in_scope[k]: continue
@@ -124,73 +282,132 @@ def lint_text(path, src, whole):
         for rule, pat in RULES:
             if rule in ok: continue
             m = pat.search(ln)
-            if m: found.append((path, k + 1, rule, src.split("\n")[k].strip()[:160]))
+            if m: found.append((path, k + 1, rule, raw[k].strip()[:160]))
         if "mutable-static" not in ok and mutable_statics(ln):
-            found.append((path, k + 1, "mutable-static", src.split("\n")[k].strip()[:160]))
+            found.append((path, k + 1, "mutable-static", raw[k].strip()[:160]))
+    for off, head in ns_scope_vars(code):
+        if not whole and not DEVICE_VAR.search(head): continue
+        k = line_of(off)
+        if "mutable-global" in allow.get(k + 1, set()): continue
+        found.append((path, k + 1, "mutable-global", raw[k].strip()[:160]))
+    for off, callee in hd_calls(code, hd_names(code) if names is None else names):
+        k = line_of(off)
+        if "hd-call" in allow.get(k + 1, set()): continue
+        found.append((path, k + 1, "hd-call", ("calls %s: " % callee) + raw[k].strip()[:140]))
+    found.sort(key=lambda f: f[1])
     return found
 
 
-def lint_tree(root):
-    kern = os.path.join(root, "native", "iaus", "kernel")
-    files, found, nhd = [], [], 0
+def source_files(root):
+    files = []
     for top in ("native", "tools"):
-        for d, subs, names in os.walk(os.path.join(root, top)):
+        for d, subs, nms in os.walk(os.path.join(root, top)):
             subs[:] = [s for s in subs if s not in ("build", ".git", "__pycache__", "node_modules")]
-            for nm in names:
-                if nm.endswith((".h", ".hpp", ".cpp", ".cc", ".hip", ".inl")): files.append(os.path.join(d, nm))
-    for f in sorted(files):
-        if os.path.basename(f).startswith("imgui_impl_win32"): continue   # vendored (CLAUDE.md)
+            for nm in nms:
+                if nm.endswith((".h", ".hpp", ".cpp", ".cc", ".hip", ".inl")) and not nm.startswith("imgui_impl_win32"):   # vendored (CLAUDE.md)
+                    files.append(os.path.join(d, nm))
+    return sorted(files)
+
+
+def lint_tree(root):
+    kern = os.path.abspath(os.path.join(root, "native", "iaus", "kernel"))
+    is_kern = lambda f: os.path.commonpath([os.path.abspath(f), kern]) == kern
+    todo = []
+    for f in source_files(root):
         try: src = open(f, encoding="utf-8", errors="replace").read()
         except OSError: continue
-        whole = os.path.commonpath([os.path.abspath(f), kern]) == kern
-        if not whole and "MFO_HD" not in src: continue
+        if is_kern(f) or "MFO_HD" in src or DEVICE_VAR.search(src): todo.append((f, src, is_kern(f)))
+    names = set()
+    for _, src, _ in todo: names |= hd_names(blank(src)[0])           # every MFO_HD name in the tree: the callees an MFO_HD body may use
+    found, nhd = [], 0
+    for f, src, whole in todo:
         if not whole: nhd += len(mfo_hd_ranges(blank(src)[0]))
-        found += lint_text(os.path.relpath(f, root), src, whole)
-    nk = sum(1 for f in files if os.path.commonpath([os.path.abspath(f), kern]) == kern)
-    return found, nk, nhd
+        found += lint_text(os.path.relpath(f, root), src, whole, names)
+    return found, sum(1 for _, _, w in todo if w), nhd
 
 
-# ── self-test: a planted defect per rule (must fire) and its clean twin (must stay quiet) ──
+# ── self-test: planted defects per rule (each must fire) and their clean twins (must stay quiet) ──
+# Snippets sit inside a host function body ("{}" below) unless the rule is about namespace scope or MFO_HD bodies.
 PLANTED = {
-    "heap": ("int* p = new int[4];", "int p[4] = {};"),
-    "container": ("std::vector<int> v;", "MFO::Kern::InlineVec<int, 4> v;"),
-    "exceptions": ("if (x) throw 1;", "if (x) return 1;"),
-    "rtti": ("auto* d = dynamic_cast<D*>(b);", "auto* d = static_cast<D*>(b);"),
-    "virtual": ("virtual float Score() const;", "float Score() const;"),
-    "random": ("std::uniform_real_distribution<float> u(0, 1);", "const float u = K::U01f(K::Draw(s, b, 0, c).v[0]);"),
-    "libm": ("const float d = std::sqrt(x);", "const float d = K::Sqrt(x);"),
-    "builtin-math": ("const float d = __builtin_sqrtf(x);", "const float d = K::Sqrt(x);"),
-    "long-double": ("long double acc = 0;", "double acc = 0;"),
-    "thread-local": ("thread_local int n;", "int n = 0;"),
-    "atomic": ("atomicAdd(&sum, v);", "sum += v;"),
-    "float-env": ("#pragma float_control(precise, off)", "#pragma once"),
-    "io": ("printf(\"%f\", x);", "out[0] = x;"),
-    "include": ("#include <vector>", "#include <cstdint>"),
-    "mutable-static": ("static int calls = 0;", "static constexpr int kCalls = 0;"),
+    "heap": [("int* p = new int[4];", "int p[4] = {};")],
+    "container": [("std::vector<int> v;", "MFO::Kern::InlineVec<int, 4> v;"),
+                  ("const int n = 1'000; std::vector<int> v;", "const int n = 1'000; MFO::Kern::InlineVec<int, 4> v;")],   # a digit separator
+    "exceptions": [("if (x) throw 1;", "if (x) return 1;")],
+    "rtti": [("auto* d = dynamic_cast<D*>(b);", "auto* d = static_cast<D*>(b);")],
+    "virtual": [("virtual float Score() const;", "float Score() const;")],
+    "random": [("std::uniform_real_distribution<float> u(0, 1);", "const float u = K::U01f(K::Draw(s, b, 0, c).v[0]);")],
+    "libm": [("const float d = std::sqrt(x);", "const float d = K::Sqrt(x);")],
+    "builtin-math": [("const float d = __builtin_sqrtf(x);", "const float d = K::Sqrt(x);"),
+                     ("const float d = __builtin_expf(x);", "const float d = K::Exp(x);"),
+                     ("const double d = __builtin_ldexp(x, 3);", "const std::uint32_t b = __builtin_bit_cast(std::uint32_t, x);")],
+    "device-intrinsic": [("const float e = __expf(x);", "const float e = K::Exp(x);"),
+                         ("const float q = __fdividef(a, b);", "const float q = a / b;"),
+                         ("const float r = rsqrtf(x);", "const float r = 1.0f / K::Sqrt(x);"),
+                         ("const float r = __frsqrt_rn(x);", "const float r = 1.0f / K::Sqrt(x);"),
+                         ("const float m = __fmul_rz(a, b);", "const float m = a * b;"),
+                         ("const float s = __sinf(x);", "const float s = K::Sin(x);"),
+                         ("const float r = __builtin_amdgcn_rcpf(x);", "const float r = 1.0f / x;"),
+                         ("const float e = __ocml_exp_f32(x);", "const float e = K::Exp(x);"),
+                         ("sincosf(x, &s, &c);", "s = K::Sin(x); c = K::Cos(x);")],
+    "long-double": [("long double acc = 0;", "double acc = 0;")],
+    "thread-local": [("thread_local int n;", "int n = 0;")],
+    "atomic": [("atomicAdd(&sum, v);", "sum += v;")],
+    "float-env": [("#pragma float_control(precise, off)", "#pragma once"),
+                  ("#pragma GCC optimize(\"O3\")", "#pragma once"),
+                  ("#pragma clang fp contract(on)", "#pragma once"),
+                  ("#pragma clang fp reassociate(on)", "#pragma once"),
+                  ("#pragma omp simd reduction(+ : s)", "#pragma once"),
+                  ("__attribute__((optimize(\"fast-math\"))) float F(float x);", "float F(float x);")],
+    "function-pointer": [("int (*fp)(int) = nullptr;", "const int which = 0;"),
+                         ("using Fn = void (*)(float);", "using Index = int;"),
+                         ("return (*fp)(x);", "return Eval(which, x);"),
+                         ("float (Body::*pm)(float) = nullptr;", "const int member = 0;")],
+    "io": [("printf(\"%f\", x);", "out[0] = x;")],
+    "include": [("#include <vector>", "#include <cstdint>")],
+    "mutable-static": [("static int calls = 0;", "static constexpr int kCalls = 0;"),
+                       ("static const float* p = nullptr;", "static const float* const p = nullptr;")],
+    "mutable-global": [("int g = 0;", "constexpr int g = 0;"),
+                       ("inline int g = 0;", "inline constexpr int g = 0;"),
+                       ("__device__ float g;", "__device__ const float g = 0.0f;"),
+                       ("extern int g;", "extern const int g;"),
+                       ("int g{0};", "constexpr int g{0};"),
+                       ("const float* p = nullptr;", "const float* const p = nullptr;"),
+                       ("namespace N { float table[4] = {}; }", "namespace N { constexpr float table[4] = {}; }")],
+    "hd-call": [("MFO_HD inline float F(float x) { return HostHelper(x); }",
+                 "MFO_HD inline float G(float x) { return x; } MFO_HD inline float F(float x) { return G(x); }"),
+                ("MFO_HD inline float F(float x) { return Util::Scale(x); }",
+                 "MFO_HD inline float F(float x) { return static_cast<float>(static_cast<int>(x)); }")],
 }
+TOP_LEVEL = {"mutable-global", "hd-call"}
 
 
 def selftest():
     bad = []
+    wrap = lambda rule, s: s + "\n" if rule in TOP_LEVEL else "void planted_scope() {\n" + s + "\n}\n"
     for rule in RULE_NAMES:
-        if rule not in PLANTED: bad.append("rule %s has no planted defect" % rule); continue
-        dirty, clean = PLANTED[rule]
-        got = {r for _, _, r, _ in lint_text("planted", dirty + "\n", True)}
-        if rule not in got: bad.append("rule %s did not fire on: %s" % (rule, dirty))
-        got = {r for _, _, r, _ in lint_text("clean", clean + "\n", True)}
-        if got: bad.append("clean twin of %s fired %s on: %s" % (rule, sorted(got), clean))
-        allowed = {r for _, _, r, _ in lint_text("allowed", dirty + "  // klint-allow(%s): planted\n" % rule, True)}
-        if rule in allowed: bad.append("klint-allow(%s) did not silence: %s" % (rule, dirty))
-        noreason = {r for _, _, r, _ in lint_text("noreason", dirty + "  // klint-allow(%s):\n" % rule, True)}
-        if rule not in noreason: bad.append("klint-allow(%s) without a why silenced: %s" % (rule, dirty))
-    # scope: an MFO_HD function outside the kernel dir is linted, its non-MFO_HD neighbour is not; comments and strings never fire
+        if not PLANTED.get(rule): bad.append("rule %s has no planted defect" % rule); continue
+        for dirty, clean in PLANTED[rule]:
+            got = {r for _, _, r, _ in lint_text("planted", wrap(rule, dirty), True)}
+            if rule not in got: bad.append("rule %s did not fire on: %s" % (rule, dirty))
+            got = {r for _, _, r, _ in lint_text("clean", wrap(rule, clean), True)}
+            if got: bad.append("clean twin of %s fired %s on: %s" % (rule, sorted(got), clean))
+            allowed = {r for _, _, r, _ in lint_text("allowed", wrap(rule, dirty + "  // klint-allow(%s): planted" % rule), True)}
+            if rule in allowed: bad.append("klint-allow(%s) did not silence: %s" % (rule, dirty))
+            noreason = {r for _, _, r, _ in lint_text("noreason", wrap(rule, dirty + "  // klint-allow(%s):" % rule), True)}
+            if rule not in noreason: bad.append("klint-allow(%s) without a why silenced: %s" % (rule, dirty))
+    # scope: an MFO_HD function outside the kernel dir is linted, its non-MFO_HD neighbour is not; comments and strings never fire; outside
+    # the kernel dir a namespace-scope __device__ variable is flagged, a host global is not
     src = ("#define MFO_HD\nint Host() { std::vector<int> v; return 0; }\nMFO_HD inline int Dev(int x) {\n    std::vector<int> v;\n    return x;\n}\n"
-           "MFO_HD inline int Ok(int x) { return x; }  // std::vector<int> in a comment\nMFO_HD inline const char* S() { return \"std::vector<int>\"; }\n")
+           "MFO_HD inline int Ok(int x) { return x; }  // std::vector<int> in a comment\nMFO_HD inline const char* S() { return \"std::vector<int>\"; }\n"
+           "int host_counter = 0;\n__device__ int dev_counter = 0;\n")
     got = [(ln, r) for _, ln, r, _ in lint_text("scope", src, False)]
-    if got != [(4, "container")]: bad.append("MFO_HD scope: expected [(4, 'container')], got %s" % got)
+    if got != [(4, "container"), (10, "mutable-global")]: bad.append("MFO_HD scope: expected [(4, 'container'), (10, 'mutable-global')], got %s" % got)
     if lint_text("deleted", "struct A { A(const A&) = delete; };\n", True): bad.append("'= delete' fired the heap rule")
+    lit = "void f() {\n    const char c = u8'x'; std::vector<int> v;\n}\n"   # a character literal after u8 is still a literal, the line still linted
+    if {r for _, _, r, _ in lint_text("u8", lit, True)} != {"container"}: bad.append("u8'x' literal handling broke the line")
     for b in bad: print("klint selftest FAIL: " + b)
-    if not bad: print("klint selftest PASS: %d rules, each fires on its planted defect, its clean twin is quiet, allow needs a why; MFO_HD scope ok" % len(RULE_NAMES))
+    n = sum(len(v) for v in PLANTED.values())
+    if not bad: print("klint selftest PASS: %d rules, %d planted defects, each fires, its clean twin is quiet, allow needs a why; MFO_HD scope ok" % (len(RULE_NAMES), n))
     return 0 if not bad else 1
 
 

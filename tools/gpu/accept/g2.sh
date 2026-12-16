@@ -14,7 +14,8 @@
 #   kcheck    tools/gpu/kcheck.sh: every kernel header + the instantiation unit on g++, hipcc (gfx1101) and MSVC (msvc-wine cl, the DLL's compiler)
 #   build     the probe (tools/gpu/probe) on the new K::
 #   kmath     G0's probe (b) RERUN on KCore.h's K:: (plan 8 G2 row): GPU vs host bit for bit on G2_KMATH_N inputs a function, accuracy against
-#             glibc, and the host speed gate for the rewritten Pow and Hypot (at most 1.5x glibc)
+#             glibc, and the host speed gate for the rewritten Pow and Hypot (at most 1.5x glibc); Pow's specials grid (47^2 pairs of
+#             +-0 / subnormal / +-1 / +-inf / NaN / odd, even, non-integer and huge y) against glibc powf, check_specials_Pow (review F1)
 #   kcore     Philox 4x32-10 known answers on host and device, G2_PHILOX_N counters device vs host bit for bit; InlineVec's overflow flag
 #   harness   tools/iaus_harness/run.sh: 0 failed
 # Knobs (env): G2_KMATH_N (1e8), G2_PHILOX_N (2^26), G2_BASE (merge-base with origin/main).
@@ -89,7 +90,7 @@ spd() { grep -h "^kmath_$1 " "$OUTD/kmath.txt" 2>/dev/null | sed -E 's/.*host_K_
 ulp() { grep -h "^kmath_$1 " "$OUTD/kmath.txt" 2>/dev/null | sed -E 's/.*maxulp_vs_glibc=([0-9]+).*/\1/'; }
 KL="$(grep -h '^klint:' "$OUTD/logs/klint.log" 2>/dev/null | tail -1)"
 KC="$(cat "$OUTD"/kcheck/kcheck.{gxx,hip,msvc}.txt 2>/dev/null | awk '{print $2"="$1}' | tr '\n' ' ')"
-NUM="klint $(sed -E 's/^klint: //; s/ over .*//' <<<"$KL"), kcheck ${KC}, K:: bitwise diffs=${KD} over ${KN} x 10 fns, host Pow $(spd Pow) Hypot $(spd Hypot), Philox KAT+device==host over ${PN}: $(kv kcore.txt check_philox_device_equals_host), $(cat "$OUTD/harness.txt" 2>/dev/null)"
+NUM="klint $(sed -E 's/^klint: //; s/ over .*//' <<<"$KL"), kcheck ${KC}, K:: bitwise diffs=${KD} over ${KN} x 10 fns, host Pow $(spd Pow) Hypot $(spd Hypot), Pow specials vs glibc: $(kv kmath.txt specials_Pow), Philox KAT+device==host over ${PN}: $(kv kcore.txt check_philox_device_equals_host), $(cat "$OUTD/harness.txt" 2>/dev/null)"
 DET=( "scope (native + tools/iaus_sim vs $BASE): $(tr '\n' ' ' < "$OUTD/scope.txt" 2>/dev/null)"
       "toolchain: $(tr '\n' ' ' < "$OUTD/toolchain.txt" | cut -c1-300)"
       "klint: $(grep -h '^klint selftest' "$OUTD/logs/klint.log" 2>/dev/null | cut -c1-160); $KL"

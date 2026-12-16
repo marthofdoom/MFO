@@ -4735,3 +4735,16 @@ Raised against 86b5c689. Reviewer's text: "Build, identity and simmax_build step
 ### MFO-B979 (SEV-5, principle 12) -- RayK.h is a second copy of CastRay/NearestTri (review F7)
 Raised against 86b5c689. Reviewer's text: "Acceptable as a probe (copy_vs_orig detects drift), but it is two readers of one thing; G2's KCore.h must replace it, and the plan should say RayK.h is deleted then so it does not become a permanent twin. KMath.h's Pow/Hypot will also be rewritten in G2 for host speed, so G0's bitwise result does not carry over: G2 must rerun probe (b) on the new K:: (E3 covers it later at G8; earlier is cheaper)." The plan's G2 row now says both; the backlog entry stays open until G2 lands.
 - CLOSED by G2 (`feat/gpu-g2` 8ef5bf4c): `tools/gpu/probe/RayK.h` and `KMath.h` deleted (`native/iaus/kernel/KCore.h` holds K::; the rays return as the real CastRay in G5), probe (b) kmath reruns on the new K:: inside `tools/gpu/accept/g2.sh`; `g0.sh` refuses a tree without RayK.h (run it at 86b5c689).
+
+## feat/gpu-g2 (G2: the kernel subset's foundation), Opus review of cf78be21 (_agentlogs/mfo/review-gpu-g2.md), deferred under rule 9
+
+F1 (SEV-2, Pow specials) and F2 (SEV-3, klint) were fixed in the G2 fix round; F4 (Pow strata + comment) was fixed with them. These stay open:
+
+### MFO-B986 (SEV-4) -- MFO_K_STD is off under clang-cl (review F3)
+Raised against cf78be21. Reviewer's text: "KCore.h:25 `!defined(__clang__)`: a clang-cl DLL build (defines _MSC_VER and __clang__) would take K::Port silently, so the DLL's numbers move (plan 4 promises std:: under the DLL's compiler). Today the DLL is cl.exe only (native/CMakePresets.json:12), so latent. Fix: key on `defined(_MSC_VER) && !defined(__HIPCC__)` (Port's Sqrt already handles clang-cl via __builtin), or #error on clang-cl until decided."
+
+### MFO-B987 (SEV-5) -- Hypot(inf, sNaN) = inf, glibc returns NaN (review F5)
+Raised against cf78be21. Reviewer's text: "Hypot(inf, sNaN) = inf, glibc 2.41 returns NaN (its !issignaling test). Comment says "finite input", so only a doc note. The Hypot claim itself (doubt 2) is sound: the float squares are exact in double, so FMA or not the sum is one rounding, then the same correctly rounded double sqrt and narrowing as glibc 2.35+ e_hypotf.c. Measured 0 diffs vs glibc on 198M finite raw-bit pairs and 100M subnormal pairs; device side 0 diffs vs host over 1e8 (relies on ocml f64 sqrt being correctly rounded: measured, not assumed)."
+
+### MFO-B988 (SEV-5) -- Sin/Cos accuracy comment (review F6)
+Raised against cf78be21. Reviewer's text: "Sin/Cos comment "accurate for |x| <= 1e5", NaN only from 1e9: 1e5..1e9 is a few-ulp silent band. Unchanged from G0. Doc note."

@@ -111,6 +111,25 @@ namespace {
             o.Check(("bitwise_" + F).c_str(), diffK.load() == 0, why);
             std::snprintf(why, sizeof why, "max %lld ulp > %lld", maxUlp.load(), kUlpGate[fn]);
             o.Check(("accuracy_" + F).c_str(), maxUlp.load() <= kUlpGate[fn], why);
+            if (fn == Probe::kPow) {   // G2 fix round (review F1): the specials grid (Probe.h, inputs 0 .. 47^2 - 1) against glibc powf. Every result
+                // whose operand is special (+-0, +-inf, NaN, |x| = 1) or whose result is 0, inf or NaN must match glibc bit for bit (a NaN: NaN-ness
+                // only, x86's default NaN is negative, the GPU's positive); the rest (finite, nonzero, the regular path) must have glibc's sign and
+                // lie within the accuracy gate (1 ulp: K::Pow is not correctly rounded, e.g. 150^4 sits exactly on a float midpoint).
+                // The device equals the host on the same inputs through check_bitwise_Pow (they head the stream).
+                long long exact = 0, near = 0, bad = 0; std::string first;
+                const auto special = [](std::uint32_t u) { const std::uint32_t m = u & 0x7fffffffu; return m == 0 || m >= 0x7f800000u; };
+                for (int i = 0; i < Probe::kPowSpecialsN * Probe::kPowSpecialsN; ++i) { float a, bb; bool dom; Probe::Input(fn, static_cast<std::uint64_t>(i), a, bb, dom);
+                    const std::uint32_t hk = K::Bits(K::Pow(a, bb)), hg = K::Bits(Glibc(fn, a, bb));
+                    bool ok;
+                    if (IsNanBits(hk) || IsNanBits(hg)) ok = IsNanBits(hk) && IsNanBits(hg);
+                    else if (hk == hg) ok = true;
+                    else ok = !special(K::Bits(a)) && !special(K::Bits(bb)) && (K::Bits(a) & 0x7fffffffu) != 0x3f800000u && !special(hg) && !special(hk)
+                              && (hk >> 31) == (hg >> 31) && Ulp(hk, hg) <= kUlpGate[fn];
+                    if (!ok) { ++bad; if (first.empty()) { char w[96]; std::snprintf(w, sizeof w, "x=0x%08x y=0x%08x K=0x%08x glibc=0x%08x", K::Bits(a), K::Bits(bb), hk, hg); first = w; } }
+                    else if (hk == hg || (IsNanBits(hk) && IsNanBits(hg))) ++exact; else ++near; }
+                o.Kv("specials_Pow", "pairs=" + std::to_string(Probe::kPowSpecialsN * Probe::kPowSpecialsN) + " exact=" + std::to_string(exact) + " within_1ulp_regular=" + std::to_string(near) + " bad=" + std::to_string(bad));
+                o.Check("specials_Pow", bad == 0, std::to_string(bad) + " pairs differ from glibc powf, first " + first);
+            }
             if (fn == Probe::kPow || fn == Probe::kHypot) {   // G2: the two rewrites must be cheap on the host before the sim switches to them (plan 9)
                 std::snprintf(why, sizeof why, "host K:: %.2f ns > %.2f x glibc %.2f ns", kNs, kHostSpeedGate, gNs);
                 o.Check(("host_speed_" + F).c_str(), kNs <= kHostSpeedGate * gNs, why);

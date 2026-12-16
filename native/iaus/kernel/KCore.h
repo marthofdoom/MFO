@@ -89,6 +89,7 @@ namespace K {
     MFO_HD constexpr std::uint64_t BitsD(double x) { return __builtin_bit_cast(std::uint64_t, x); }
     MFO_HD constexpr double FromBitsD(std::uint64_t u) { return __builtin_bit_cast(double, u); }
     MFO_HD constexpr bool IsNan(float x) { return (Bits(x) & 0x7fffffffu) > 0x7f800000u; }
+    MFO_HD constexpr bool IsSnan(float x) { return IsNan(x) && (Bits(x) & 0x00400000u) == 0; }   // a signalling NaN: the quiet bit clear
     MFO_HD constexpr float Abs(float x) { return FromBits(Bits(x) & 0x7fffffffu); }
     MFO_HD constexpr float Pow2i(int e) { return FromBits(static_cast<std::uint32_t>(e + 127) << 23); }          // e in [-126, 127]
     MFO_HD constexpr double Pow2iD(int e) { return FromBitsD(static_cast<std::uint64_t>(e + 1023) << 52); }     // e in [-1022, 1023]
@@ -226,8 +227,12 @@ namespace K {
         // ── Pow (G2 rewrite for host speed; G0's division + Taylor-11 version cost 31 ns against glibc's 13) ──
         // log2|x| through a 64-row table (ARM optimized-routines' powf layout with 64 rows: OFF = 0x3f330000, z in [0.699, 1.398), c the middle
         // of each row's z range, |r| = |z/c - 1| <= 0.0077) and a degree-5 series of log2(1 + r); then 2^(e32/32) through a 32-row table and a
-        // degree-5 series. All in double, no division, no float-to-int conversion. Error about 1e-11 relative before the one rounding to float
-        // (<= 1 ulp against glibc; kmath gates it). Tables: invc = 1/c, logc = log2(c), T[j] = 2^(j/32), Python doubles (float.hex()):
+        // degree-5 series. All in double, no division, no float-to-int conversion. log2 is good to about 1e-11 relative, but its ABSOLUTE
+        // error is multiplied by |y|, so near x = 1 with a large |y| the result before the one rounding to float is worse (review F4 measured
+        // up to 0.714 ulp against the true value there; glibc 0.518). Not correctly rounded (150^4 on a float midpoint rounds the other way).
+        // Against glibc: <= 1 ulp MEASURED, not proven: kmath gates it on 1e8 inputs over the strata (x in [0, 1) and [1e-3, 1e4], x within
+        // 2000 ulp of 1 with |y| up to 3e5, the overflow / underflow edges) plus a specials grid (tools/gpu/probe, check_specials_Pow).
+        // Tables: invc = 1/c, logc = log2(c), T[j] = 2^(j/32), Python doubles (float.hex()):
         //   c = (f(OFF + (i << 17)) + f(OFF + ((i + 1) << 17))) / 2, invc = 1.0 / c, logc = -math.log2(invc); T[j] = 2 ** (j / 32)
         MFO_HD inline double Log2Row(int i, double& invc) {
             static constexpr double kInvc[64] = { 0x1.6c16c16c16c17p+0, 0x1.6816816816817p+0, 0x1.642c8590b2164p+0, 0x1.6058160581606p+0, 0x1.5c9882b931057p+0, 0x1.58ed2308158edp+0,
@@ -294,22 +299,26 @@ namespace K {
             if (e32 <= -4832.0) return 0.0f;
             return static_cast<float>(Exp2Scaled(e32));
         }
+        // The special cases follow C99 Annex F.9.4.4 and match glibc's powf (the kmath probe's specials grid gates it: every zero and infinity
+        // bit for bit, sign included; a NaN by NaN-ness, not payload): y = +-0 or x = +1 give 1 (even with a NaN), a signalling NaN there gives NaN as glibc
+        // does; then NaN in, NaN out; y = +-inf; then x = +-0 and x = +-inf, which never give NaN (their sign survives only for an odd integer
+        // y); only then a negative finite x with a non-integer y is NaN.
         MFO_HD inline float Pow(float x, float y) {
             const std::uint32_t ux = Bits(x), uy = Bits(y);
-            if (ux == 0x3f800000u) return 1.0f;
+            if (ux == 0x3f800000u) return IsSnan(y) ? x + y : 1.0f;
             if (ux - 0x00800000u < 0x7f000000u && (uy & 0x7fffffffu) - 1u < 0x7f7fffffu) return PowPositive(ux, y);   // x > 0 normal finite, y finite != 0
-            if ((uy & 0x7fffffffu) == 0) return 1.0f;
+            if ((uy & 0x7fffffffu) == 0) return IsSnan(x) ? x + y : 1.0f;
             if (IsNan(x) || IsNan(y)) return x + y;
-            bool neg = false;
-            if (ux >> 31) {   // x < 0: y must be an integer
-                const float ay = Abs(y);
-                if (ay >= 16777216.0f) neg = false;   // every float this large is an even integer
-                else { const long long iy = static_cast<long long>(ay); if (static_cast<float>(iy) != ay) return FromBits(0x7fc00000u); neg = (iy & 1) != 0; }
-            }
             const float ax = Abs(x);
+            if ((uy & 0x7fffffffu) == 0x7f800000u) { if (ax == 1.0f) return 1.0f; const bool big = (ax > 1.0f) != ((uy >> 31) != 0); return big ? FromBits(0x7f800000u) : 0.0f; }
+            // y finite, not 0: 0 = not an integer, 1 = odd integer, 2 = even integer
+            int yint = 2;
+            const float ay = Abs(y);
+            if (ay < 16777216.0f) { const long long iy = static_cast<long long>(ay); yint = static_cast<float>(iy) != ay ? 0 : ((iy & 1) ? 1 : 2); }   // every float >= 2^24 is even
+            const bool neg = (ux >> 31) != 0 && yint == 1;   // the result takes x's sign only for an odd integer y
             if (ax == 0.0f) { const float r = (uy >> 31) ? FromBits(0x7f800000u) : 0.0f; return neg ? -r : r; }
             if (Bits(ax) == 0x7f800000u) { const float r = (uy >> 31) ? 0.0f : FromBits(0x7f800000u); return neg ? -r : r; }
-            if ((uy & 0x7fffffffu) == 0x7f800000u) { if (ax == 1.0f) return 1.0f; const bool big = (ax > 1.0f) != ((uy >> 31) != 0); return big ? FromBits(0x7f800000u) : 0.0f; }
+            if ((ux >> 31) != 0 && yint == 0) return FromBits(0x7fc00000u);   // negative finite x, non-integer y
             std::uint32_t ix = Bits(ax);
             if (ax == 1.0f) return neg ? -1.0f : 1.0f;
             if (ix < 0x00800000u) { ix = Bits(ax * 8388608.0f); ix -= 23u << 23; }   // subnormal: scale by 2^23 (exact), take 23 off the exponent
