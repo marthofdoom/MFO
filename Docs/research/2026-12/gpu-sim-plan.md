@@ -344,7 +344,7 @@ The section 1 profiler already follows this contract: `_tuning/gpu-plan/prof/pro
 | **G2** the subset's foundation | `native/iaus/kernel/KCore.h` (`MFO_HD`, `KSpan`, `InlineVec`, `K::` math, Philox), `tools/gpu/klint.py`, `tools/gpu/kcheck.sh`. Nothing calls it yet | lint + kcheck on g++, MSVC, hipcc. G2 deletes `tools/gpu/probe/RayK.h` (G0's probe copy of `CastRay`/`NearestTri`; KCore.h replaces it, so the two never live on as twins) and RERUNS G0's `K::` bitwise probe (b) on the new `K::`, since KMath.h's Pow and Hypot are rewritten for host speed and G0's 0-difference result does not carry over | 500 lines | G0 |
 | **G3** the scorer into the subset | `Score`, `Input`, `Eval`, curves, `Decide`'s pick and tie rule as view-based `MFO_HD` functions, DLL and sim call sites through adapters | E1, harness, MSVC | 600 lines touched | G2 |
 | **G4** generate and the snapshot view | `Generate`, the catalogue, `Estimate` / `FillEstimate`, `Disengage`, `Prune::TopFoes`, the class gate as POD, the snapshot fields they read as a view | E1, harness, MSVC | 900 lines touched | G3 |
-| **G5** the movement pass and rays | `MovePass` phases, `Spots`, `EnvQuery` (`CastRay`, `NearestTri`, `TriAt`, `WalkLine`), the pass's heap as a fixed binary heap | E1, harness, MSVC | 900 lines touched | G4 (G1's memos are sim-side and stay in front of these calls) |
+| **G5** the movement pass and rays | `MovePass` phases, `Spots`, `EnvQuery` (`CastRay`, `NearestTri`, `TriAt`, `WalkLine`), the pass's heap as a fixed binary heap | E1, harness, MSVC; plus (G2 review doubt 1) the GPU-vs-host ray check in G0 probe (d)'s shape (the real `CastRay` / `NearestTri` on the device equal the host bit for bit over a sampled ray set) returns here or in G7's acceptance at the latest | 900 lines touched | G4 (G1's memos are sim-side and stay in front of these calls) |
 | **G6a** the rollout world in SoA, CPU backend | `tools/iaus_sim/k/`: slot layout, `ToSlot` (legacy `Fight` to slot), P1, P6, P7 of 3.3, foe brains, the legacy RNG behind an adapter so numbers can match | E1 at rollout level: for every rollout of a seeded `--oracle-dump` per class, the kernel rollout's utility equals the legacy one bit for bit | 1,500 lines | G5 |
 | **G6b** the decision and movement phases in the slot world | P2 to P5 on the CPU backend (phase queues, flat scoring, the ray queue), the oracle's `roll` / `FreshOf` switched to batched requests on the CPU backend | E1 on the 14 shapes with `--backend cpu-k` | 1,000 lines | G6a |
 | **G7** the numeric switch | Philox, integer ticks, float hot loops, capacities from G0's maxima | E2 (pre-registered margins), marth signs off any systematic delta | 300 lines + the study | G6b |
@@ -390,6 +390,17 @@ kernel with no queue or sorting, and about 9x on the worst real place. That is c
 decision and movement code is branchier than rays) and the G9 row (5 to 20x): neither row moves, and the rays give no reason to stop before G2.
 Two numbers feed G2 and G7: the fp64 rate is 1/24 (the double-internal Pow, Sin and Cos cost 6 to 15x a float function on the device), and
 `K::Pow` / `K::Hypot` must get faster on the host before the sim switches to them.
+
+**G2 MEASURED (2026-12-16, `tools/gpu/accept/g2.sh` on 8ef5bf4c, verdict `_tuning/gpu-plan/g2/8ef5bf4c/VERDICT`: PASS).** `native/iaus/kernel/KCore.h`
+is the only file the branch adds under `native/` (nothing calls it). klint 0 findings (selftest: 15 rules, each fires on its planted defect);
+kcheck PASS on g++ 14.2, hipcc 5.7 (gfx1101) and MSVC (msvc-wine `cl`, `/std:c++latest /W4 /WX`). G0's probe (b) RERUN on the new `K::`:
+0 GPU-vs-host differences over 1e8 inputs for each of the 10 functions; within 2 ulp of glibc (Sqrt and Hypot 0, Atan2 2, the rest 1). The two
+host rewrites: `K::Hypot` is glibc 2.35+'s algorithm (double sum, double sqrt, one rounding), bit for bit glibc 2.41's `hypotf` on every
+in-domain input, 3.3 ns against glibc's 6.5 (G0: 13 against 6.7); `K::Pow` is table log2 (64 rows) + table exp2 (32 rows) in double with no
+division, 13.7 ns against 12.7 (x1.09; G0: 31 against 13), and on the GPU 4.8 G evals/s (G0: 3.2). The host speed gate (1.5x glibc) is in
+the probe. Philox 4x32-10: Random123's known answers on host and device (and static_asserted on all three compilers), 67M counters device ==
+host, 23 G blocks/s on the GPU. Because `K::Hypot` now equals glibc's `hypotf` on this host, G0's `NearestTri` point differences (from the old
+float `K::Hypot`) should not recur; switching the sim to `K::` is still planned as an E2 step (G7), and G7's study will show whether it moves.
 
 The 30 Hz tick stays. `--step-hz 18` was measured NOT outcome-equivalent (S1b), so the time compression comes from parallel rollouts, not a
 coarser tick. GPU rollouts also make "unlimited tries" cheaper to honour: a higher ceiling for the unresolved races becomes affordable,

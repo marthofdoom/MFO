@@ -4734,6 +4734,8 @@ Raised against 86b5c689. Reviewer's text: "Build, identity and simmax_build step
 
 ### MFO-B979 (SEV-5, principle 12) -- RayK.h is a second copy of CastRay/NearestTri (review F7)
 Raised against 86b5c689. Reviewer's text: "Acceptable as a probe (copy_vs_orig detects drift), but it is two readers of one thing; G2's KCore.h must replace it, and the plan should say RayK.h is deleted then so it does not become a permanent twin. KMath.h's Pow/Hypot will also be rewritten in G2 for host speed, so G0's bitwise result does not carry over: G2 must rerun probe (b) on the new K:: (E3 covers it later at G8; earlier is cheaper)." The plan's G2 row now says both; the backlog entry stays open until G2 lands.
+- CLOSED by G2 (`feat/gpu-g2` 8ef5bf4c): `tools/gpu/probe/RayK.h` and `KMath.h` deleted (`native/iaus/kernel/KCore.h` holds K::; the rays return as the real CastRay in G5), probe (b) kmath reruns on the new K:: inside `tools/gpu/accept/g2.sh`; `g0.sh` refuses a tree without RayK.h (run it at 86b5c689).
+
 
 ## feat/gpu-g1 (G1: S1b exact memos + sim arena), Opus review of adf41289 (_agentlogs/mfo/review-gpu-g1.md), deferred under rule 9
 
@@ -4756,3 +4758,29 @@ Raised against adf41289. Reviewer's text: "For n > SIZE_MAX-16 it returns a tiny
 
 ### MFO-B985 (SEV-5) -- dead-thread Get / Put call GiveBack, which walks the whole list to find its tail (review F6)
 Raised against adf41289. Reviewer's text: "This is O(list) per allocation during thread-local teardown. Only teardown frees reach it. Performance only."
+
+## feat/gpu-g2 (G2: the kernel subset's foundation), Opus review of cf78be21 (_agentlogs/mfo/review-gpu-g2.md), deferred under rule 9
+
+F1 (SEV-2, Pow specials) and F2 (SEV-3, klint) were fixed in the G2 fix round; F4 (Pow strata + comment) was fixed with them. These stay open:
+
+### MFO-B986 (SEV-4) -- MFO_K_STD is off under clang-cl (review F3)
+Raised against cf78be21. Reviewer's text: "KCore.h:25 `!defined(__clang__)`: a clang-cl DLL build (defines _MSC_VER and __clang__) would take K::Port silently, so the DLL's numbers move (plan 4 promises std:: under the DLL's compiler). Today the DLL is cl.exe only (native/CMakePresets.json:12), so latent. Fix: key on `defined(_MSC_VER) && !defined(__HIPCC__)` (Port's Sqrt already handles clang-cl via __builtin), or #error on clang-cl until decided."
+
+### MFO-B987 (SEV-5) -- Hypot(inf, sNaN) = inf, glibc returns NaN (review F5)
+Raised against cf78be21. Reviewer's text: "Hypot(inf, sNaN) = inf, glibc 2.41 returns NaN (its !issignaling test). Comment says "finite input", so only a doc note. The Hypot claim itself (doubt 2) is sound: the float squares are exact in double, so FMA or not the sum is one rounding, then the same correctly rounded double sqrt and narrowing as glibc 2.35+ e_hypotf.c. Measured 0 diffs vs glibc on 198M finite raw-bit pairs and 100M subnormal pairs; device side 0 diffs vs host over 1e8 (relies on ocml f64 sqrt being correctly rounded: measured, not assumed)."
+
+### MFO-B988 (SEV-5) -- Sin/Cos accuracy comment (review F6)
+Raised against cf78be21. Reviewer's text: "Sin/Cos comment "accurate for |x| <= 1e5", NaN only from 1e9: 1e5..1e9 is a few-ulp silent band. Unchanged from G0. Doc note."
+
+## feat/gpu-g2 fix round, Opus re-review of f0e62e7b (_agentlogs/mfo/review-gpu-g2-r2.md)
+
+Reviewer verdict: nothing above SEV-3; F1 and F2 hold. R2-1 and R2-2 are carried into the G3 brief (G3 is the first slice they bite); R2-4 (merge-conflict note) was resolved by the coordinator's merge.
+
+### MFO-B989 (SEV-4) -- klint device-intrinsic misses `__fmaf_rn/_rz/_ru/_rd` (re-review R2-1; CARRIED INTO G3)
+Raised against f0e62e7b. Reviewer's text: "the pattern needs `_r` straight after `ma`, so the double form `__fma_rn` fires but the float form does not, and the libm rule's lookbehind hides `fmaf` ... Fix: `[fd](?:...|ma)f?_\w*` plus a planted `__fmaf_rn`."
+
+### MFO-B990 (SEV-4) -- klint hd-call pools names tree-wide and ignores the qualifier (re-review R2-2; CARRIED INTO G3)
+Raised against f0e62e7b. Reviewer's text: "`Host::Score(x)` passes as soon as any MFO_HD `Score` exists anywhere. G3's adapters (`Score`, `Input`, `Eval` ...) are where host and device functions will share names." False positives: lambda calls, `T(0)`, `std::numeric_limits<float>::max()`, functional casts, `std::min/max/clamp` (consider allowing those names).
+
+### MFO-B991 (SEV-5) -- klint blind spots (re-review R2-3)
+Raised against f0e62e7b. Reviewer's text: "mutable-global misses `int g(0);`, `alignas(16) float buf[4];`, `extern \"C\" int g = 0;` without braces, and every declarator after the first in `const int a = 0, *p`. float-env misses `[[gnu::optimize(...)]]`, `__attribute__((__optimize__(...)))` and `_Pragma(\"GCC optimize ...\")`. function-pointer misses `using Fn = float(float); Fn*` and `&Foo`."

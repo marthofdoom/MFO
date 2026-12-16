@@ -15,6 +15,7 @@ OUTD=""; while [[ $# -gt 0 ]]; do case "$1" in --out) OUTD="$2"; shift 2;; *) ec
 [[ "$OUTD" == /tmp/* ]] && { echo "g0.sh: --out must be durable, not /tmp" >&2; exit 2; }
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 SHA="$(git -C "$ROOT" rev-parse --short=8 HEAD)"
+[[ -f "$ROOT/tools/gpu/probe/RayK.h" ]] || { echo "g0.sh: G0's acceptance needs G0's probe copies (KMath.h, RayK.h), which G2 replaced with native/iaus/kernel/KCore.h; run it on a checkout of 86b5c689 (the K:: rerun is tools/gpu/accept/g2.sh)" >&2; exit 2; }
 if [[ -n "$(git -C "$ROOT" status --porcelain --untracked-files=no -- native tools)" ]]; then echo "g0.sh: refusing a dirty tree (the proofs build the working tree but are labelled with HEAD's SHA); commit or stash first" >&2; exit 2; fi
 mkdir -p "$OUTD"/{steps,logs,build}; OUTD="$(cd "$OUTD" && pwd)"
 V="$OUTD/VERDICT"; rm -f "$V"
