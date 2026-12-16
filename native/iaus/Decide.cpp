@@ -2,6 +2,7 @@
 // window, the act floor, the rapport-sharpness pick, the walk order, and the Mind bookkeeping. PURE (iaus/Core.h).
 // GPU slice G3: the roll (Unit), the 5.1 pick (SharpPick), the pool (PoolEnd) and the tie rule (RankBefore, ClusterEnd, ClusterBefore,
 // TieKeyLess) are kernel/KPick.h, the scorer kernel/KScore.h. Decide keeps its containers and the order of its passes.
+// GPU slice G4: the commitment window, the eligible rows, the pick (InWindow, Eligible, PickRow) and DecidePosture's fold (PostureBest) too.
 #include "iaus/Iaus_internal.h"
 #include "iaus/Light.h"   // S4: whom a light goes to first
 
@@ -247,35 +248,24 @@ namespace MFO::Iaus {
         // preempt margin INSIDE the commitment window only. Outside the window every tick is a normal 5.1 rapport
         // pick over the pool; the roll is a pure function of (seed, proposed epoch), so it repeats until a new
         // decision fires (no dither), and landing on the running candidate simply continues it.
-        const bool inWindow = runPos >= 0 && !lightYields(r[static_cast<std::size_t>(runPos)]) && (in.now - m.firedAt) < in.commitWindowSec;
-        std::vector<std::size_t> eligible;
-        std::vector<float> scores;
-        float bar = -1.0f;
-        if (inWindow) bar = r[static_cast<std::size_t>(runPos)].score * (1.0f + t.preemptMargin);
-        for (std::size_t i = 0; i < pool; ++i) {
-            if (lightYields(r[i])) continue;
-            if (inWindow && (static_cast<int>(i) == runPos || !(r[i].score > bar))) continue;
-            eligible.push_back(i);
-            scores.push_back(r[i].score);
+        // The window, the eligible rows and the pick: kernel/KPick.h (InWindow, Eligible, PickRow; GPU slice G4).
+        const auto yieldsAt = [&](int i) { return lightYields(r[static_cast<std::size_t>(i)]); };
+        const bool inWindow = Kernel::InWindow(runPos, yieldsAt, in.now, m.firedAt, in.commitWindowSec);
+        std::vector<int> eligible(pool);
+        std::vector<float> scores(pool);
+        const int nEligible = Kernel::Eligible(Kern::KSpan<const Scored>(r.data(), static_cast<int>(r.size())), static_cast<int>(pool), inWindow, runPos,
+                                               t.preemptMargin, yieldsAt, Kern::KSpan<int>(eligible.data(), static_cast<int>(pool)),
+                                               Kern::KSpan<float>(scores.data(), static_cast<int>(pool)));
+        const int pickRow = Kernel::PickRow(Kern::KSpan<const int>(eligible.data(), nEligible), Kern::KSpan<const float>(scores.data(), nEligible), runPos, sh,
+                                            in.seed, d.proposedEpoch, d.rolled, d.roll);
+        if (pickRow < 0) {
+            // Only reachable inside the window: nothing clears the bar and the running decision is not the best: the scan holds.
+            d.verdict = Verdict::Hold;
+            d.order.push_back(stepFor(static_cast<std::size_t>(runPos)));
+            return d;
         }
-        std::size_t pick = 0;
-        if (eligible.empty()) {
-            // Only reachable inside the window: nothing clears the bar. The running decision continues if it is
-            // still the best; otherwise the scan holds ("suppressed", the #26 analogue).
-            if (runPos == 0) {
-                pick = 0;
-            } else {
-                d.verdict = Verdict::Hold;
-                d.order.push_back(stepFor(static_cast<std::size_t>(runPos)));
-                return d;
-            }
-        } else {
-            d.rolled = scores.size() > 1 && sh.tau > 0.0f;
-            d.roll = Unit(in.seed, d.proposedEpoch);
-            pick = eligible[SharpPick(scores, sh, d.roll)];
-            if (!d.rolled) d.roll = -1.0f;
-            d.newDecision = !r[pick].running;
-        }
+        const std::size_t pick = static_cast<std::size_t>(pickRow);
+        if (nEligible > 0) d.newDecision = !r[pick].running;
 
         d.verdict = Verdict::Act;
         d.order.push_back(stepFor(pick));
@@ -348,9 +338,7 @@ namespace MFO::Iaus {
 
     int DecidePosture(const Mind& m, std::span<const Candidate> cands, const Profile& p, const Tuning& t,
                       std::uint8_t rank, float* outScore) {
-        int bestIdx = -1;
-        float best = 0.0f;
-        bool bestRunning = false;
+        Kernel::PostureBest best;   // the fold and its tie rule: kernel/KPick.h (GPU slice G4)
         const auto recent = detail::RecentView(m);
         const auto pv = detail::ProfileView(p);
         const auto tv = detail::TuneView(t);
@@ -363,13 +351,11 @@ namespace MFO::Iaus {
             const auto o = detail::Score(c, recent, pv, tv, rank, 0.0f, mom, 0.0f, nullptr);
             if (o.vetoed) continue;
             // Best wins; within tieEps the running category wins; otherwise the earlier candidate stays.
-            const bool better = bestIdx < 0 || o.score > best + t.tieEps ||
-                                (std::abs(o.score - best) < t.tieEps && running && !bestRunning);
-            if (better) { best = o.score; bestIdx = static_cast<int>(i); bestRunning = running; }
+            best.Offer(static_cast<int>(i), o.score, running, t.tieEps);
         }
-        if (bestIdx >= 0 && best < t.actFloor) bestIdx = -1;
-        if (outScore) *outScore = bestIdx >= 0 ? best : 0.0f;
-        return bestIdx;
+        best.Close(t.actFloor);
+        if (outScore) *outScore = best.idx >= 0 ? best.best : 0.0f;
+        return best.idx;
     }
 
     void OnFired(Mind& m, const Candidate& c, const Step& s, double now) {

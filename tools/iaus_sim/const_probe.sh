@@ -12,10 +12,12 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 NAME="${1:?name}"; VALUE="${2:?value}"; OUT="${3:?out binary}"
-P="${OUT}.patch"; GEN="${OUT}.gen"; rm -rf "$P"; mkdir -p "$P/iaus" "$GEN"
-cp "$ROOT"/native/iaus/*.h "$ROOT"/native/iaus/*.cpp "$P/iaus/"
+P="${OUT}.patch"; GEN="${OUT}.gen"; rm -rf "$P"; mkdir -p "$P/iaus/kernel" "$GEN"
+# the kernel subset (native/iaus/kernel/, GPU plan 4) is included as "iaus/kernel/..." and must come from the copy too, or a rewrite
+# there would be silently ignored (backlog MFO-B992)
+cp "$ROOT"/native/iaus/*.h "$ROOT"/native/iaus/*.cpp "$P/iaus/"; cp "$ROOT"/native/iaus/kernel/*.h "$P/iaus/kernel/"
 case "$NAME" in
-    kGuardLineFoes)   F=Core.h ;;
+    kGuardLineFoes)   F=kernel/KTypes.h ;;
     kDrinkHealthLine) F=Core.h ;;
     kFleeHealthLine)  F=Disengage.h ;;
     kPressCount|kCloseSlack|kMinimumFrac) F=Reposition.h ;;

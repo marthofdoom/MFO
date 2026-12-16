@@ -101,4 +101,60 @@ namespace MFO::Iaus::Kernel {
         return pool;
     }
 
+    // ── GPU slice G4: Decide's commitment window and eligibility, the pick, DecidePosture's fold (MOVED from iaus/Decide.cpp, same order) ──
+
+    // The commitment window (design 4.4/4.5, review round 1 finding 3): the running decision is ranked (a_runPos >= 0), is not a light that
+    // yields this tick (a_yields(row), asked only when it is ranked), and fired less than a_windowSec ago.
+    template <class Yields>
+    MFO_HD inline bool InWindow(int a_runPos, Yields a_yields, double a_now, double a_firedAt, double a_windowSec) {
+        return a_runPos >= 0 && !a_yields(a_runPos) && (a_now - a_firedAt) < a_windowSec;
+    }
+
+    // The pick's eligible rows over the pool r[0, a_pool): a light that yields takes none; inside the window the running row is out and a row
+    // must beat the running score by the preempt margin. Writes the rows and their scores in rank order into a_rows / a_scores (each holds at
+    // least a_pool entries) and returns how many.
+    template <class Yields>
+    MFO_HD inline int Eligible(Kern::KSpan<const Scored> r, int a_pool, bool a_inWindow, int a_runPos, float a_preemptMargin, Yields a_yields,
+                               Kern::KSpan<int> a_rows, Kern::KSpan<float> a_scores) {
+        float bar = -1.0f;
+        if (a_inWindow) bar = r[a_runPos].score * (1.0f + a_preemptMargin);
+        int n = 0;
+        for (int i = 0; i < a_pool; ++i) {
+            if (a_yields(i)) continue;
+            if (a_inWindow && (i == a_runPos || !(r[i].score > bar))) continue;
+            a_rows[n] = i;
+            a_scores[n] = r[i].score;
+            ++n;
+        }
+        return n;
+    }
+
+    // The pick (design 5.1) over the eligible rows. Nothing eligible (only inside the window: nothing clears the bar): the running row
+    // continues if it is the best (row 0), else -1 = Hold ("suppressed", the #26 analogue), and a_rolled / a_roll are left as they are.
+    // Otherwise the rapport roll a_roll = Unit(seed, epoch) over their scores; a_rolled = more than one row and a temperature (a_roll = -1
+    // when not rolled). Returns the ranked row.
+    MFO_HD inline int PickRow(Kern::KSpan<const int> a_rows, Kern::KSpan<const float> a_scores, int a_runPos, const Sharpness& sh,
+                              std::uint64_t a_seed, std::uint32_t a_epoch, bool& a_rolled, float& a_roll) {
+        if (a_rows.empty()) return a_runPos == 0 ? 0 : -1;
+        a_rolled = a_scores.size() > 1 && sh.tau > 0.0f;
+        a_roll = Unit(a_seed, a_epoch);
+        const int pick = a_rows[SharpPick(a_scores, sh, a_roll)];
+        if (!a_rolled) a_roll = -1.0f;
+        return pick;
+    }
+
+    // DecidePosture's fold over the posture candidates in their order: best wins; within tieEps the running category wins; otherwise the
+    // earlier candidate stays. Close: a best under the act floor picks nothing.
+    struct PostureBest {
+        int   idx = -1;
+        float best = 0.0f;
+        bool  running = false;
+        MFO_HD void Offer(int a_i, float a_score, bool a_running, float a_tieEps) {
+            const bool better = idx < 0 || a_score > best + a_tieEps ||
+                                (K::Abs(a_score - best) < a_tieEps && a_running && !running);
+            if (better) { best = a_score; idx = a_i; running = a_running; }
+        }
+        MFO_HD void Close(float a_actFloor) { if (idx >= 0 && best < a_actFloor) idx = -1; }
+    };
+
 }

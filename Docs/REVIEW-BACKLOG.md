@@ -4793,12 +4793,14 @@ Reviewer verdict: nothing above SEV-3; DLL scorer behaviour-identical by text. F
 
 ### MFO-B992 (SEV-3) -- const_probe.sh / run.sh patch dirs miss native/iaus/kernel (review F1; CARRIED INTO G4)
 Raised against 95c63032. Reviewer's text: "`tools/iaus_sim/const_probe.sh:18` still maps `kGuardLineFoes` to `Core.h`, but G3 moved it to `kernel/KTypes.h:18` ... Both `const_probe.sh:16` and `iaus_sim/run.sh:54` copy only `native/iaus/*.h *.cpp` into the patch dir, so a rewrite in `kernel/` would be silently ignored. Fix: copy `native/iaus/kernel` into the patch dir in both scripts, and map `kGuardLineFoes` to `kernel/KTypes.h`."
+- CLOSED by G4 (`feat/gpu-g4`): `const_probe.sh` and `run.sh` copy `native/iaus/kernel/*.h` into `$P/iaus/kernel` (the `-I $P` copy shadows native for every `iaus/kernel/...` include); `kGuardLineFoes` maps to `kernel/KTypes.h`. Proven by `tools/gpu/accept/g4.sh` step knob: `const_probe.sh kGuardLineFoes` 2 and 7 give different binaries and the copy carries the value; run.sh's patch dir holds every kernel header byte for byte.
 
 ### MFO-B993 (SEV-4, PRE-EXISTING, DLL out-of-range read: DRAIN BEFORE THE NEXT RELEASE CUT) -- Decide Hold path stepFor(-1) (review F2)
 Raised against 95c63032 (present on main before G3). Reviewer's text: "Decide's Hold path with an empty pool and `runPos == -1` calls `stepFor(SIZE_MAX)`, an out-of-range read ... The only real hole is a light that is itself a heal or ward, which Generate never makes. Recommendation: a one-line `runPos < 0` guard plus a harness row, as its own change."
 
 ### MFO-B994 (SEV-4) -- dllequiv fuzz leaves 11 of 19 ScoreTuning scalars at defaults (review F3; CARRIED INTO G4)
 Raised against 95c63032. Reviewer's text: "A swapped field in `TuneView` would pass whenever the two defaults happen to be equal ... The fuzz should randomise every member before G4 touches `TuneView`."
+- CLOSED by G4 (`feat/gpu-g4`): `tools/gpu/dllequiv/fuzz.cpp` draws every `ScoreTuning` member on its own (the 11 missing: waivedRangeX, softCooldownSec, emergencyStrictAt, offClassBase / EmergencyLift / Cap, noHealRetreat, noHealDrink, dyingSelfHp / AllyHp / HitsToDown); `tools/gpu/dllequiv/plant.sh` plants three TuneView swaps (noHealRetreat <- dyingSelfHp, dyingAllyHp <- dyingSelfHp, offClassCap <- offClassBase) and the fuzz catches each (g4.sh step plant). G4 adds no ScoreTuning field; its new views (the SetTable) are hashed through SetFor.
 
 ### MFO-B995 (SEV-5, pre-existing) -- no static_assert that a consideration set fits kMaxSet 24 (review F4)
 Raised against 95c63032. Reviewer's text: "larger sets are silently truncated. The largest set today is kOffense at 22. Suggest a `static_assert` per set."
@@ -4808,3 +4810,16 @@ Raised against 95c63032. Reviewer's text: "All 5 current build sites pass it. Th
 
 ### MFO-B997 (SEV-5) -- MAP.md HAND LOST entry cites Core.h:154, now kernel/KTypes.h (review F6)
 Raised against 95c63032.
+
+## feat/gpu-g4 (G4a: set table, TopFoesInto, PickRow/PostureBest), Opus review of 90a430da (_agentlogs/mfo/review-gpu-g4a.md)
+
+Reviewer verdict: nothing above SEV-3; G4a mergeable on its own. F1 is carried into the G4b brief. Note for B993: once Decide's Hold path runs on the GPU the stepFor(-1) read becomes a device fault, so drain B993 before that slice.
+
+### MFO-B998 (SEV-4) -- gpu-sim-plan.md G4 row not split, no G4a MEASURED record (review F1; CARRIED INTO G4b)
+Raised against 90a430da. Reviewer's text: "The G4 row (line 346) still describes the whole slice, and section 9 has no G4a \"MEASURED\" record ... split the row into G4a (done) and G4b (Generate, its callees and the snapshot view, with the design decision still pending)." Decision since taken (marth 2026-12-16): option A, one templated text over the snapshot type.
+
+### MFO-B999 (SEV-5) -- KCatalogue.h set arrays are header-scope constexpr, not inline constexpr (review F2)
+Raised against 90a430da. Reviewer's text: "each translation unit gets its own copy. Inline constexpr functions (`RowSource`, `Build`) and `kSetTable` take their address. Formally that breaks the one-definition rule (no diagnostic required) ... The fix is to declare the arrays `inline constexpr`."
+
+### MFO-B1000 (SEV-5) -- ClampStd comment misnames libstdc++'s expression (review F3)
+Raised against 90a430da. Reviewer's text: "libstdc++ 14 uses `min(max(v,lo),hi)` (`/usr/include/c++/14/bits/stl_algo.h:3627`). Only the wording is wrong; the results are equal."

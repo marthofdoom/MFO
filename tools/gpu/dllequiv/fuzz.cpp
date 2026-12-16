@@ -1,11 +1,15 @@
 // tools/gpu/dllequiv/fuzz.cpp -- GPU slice G3's DLL equivalence check (tools/gpu/accept/g3.sh step dllequiv). The SAME source is built with the
 // DLL's compiler (MSVC cl, msvc-wine, the DLL's Release flags, static CRT so the libm is Microsoft's, not Wine's) against the base tree and
 // against the branch, run on the same seeded random inputs, and the two outputs must be identical: every bit of Decide's Decision, of
-// ScoreOne's score / veto / focus / explain terms, of DecidePosture, of both TopRanked forms, of Eval on random curves and of SharpPick / Unit.
-// It uses only the public iaus/Core.h API, which G3 left unchanged, so one source compiles against both trees. fill.inc (gen_fill.py) is the
-// random fill of Facts, generated from each tree's own declaration (the signature line proves the two fills are the same).
+// ScoreOne's score / veto / focus / explain terms, of DecidePosture, of both TopRanked forms, of Eval on random curves and of SharpPick / Unit;
+// G4 adds detail::SetFor over every (family, scrollOf), Prune::TopFoes / FoeRelevance / SafeRatio / Finite, and draws every ScoreTuning member.
+// It uses only the public iaus/Core.h API (+ Iaus_internal.h's SetFor and Prune.h, G4), whose signatures G3 / G4 left unchanged, so one
+// source compiles against both trees (g4.sh: G4 and its base). tools/gpu/dllequiv/plant.sh proves the fuzz sees a defect in every moved
+// function. fill.inc (gen_fill.py) is the random fill of Facts, generated from each tree's own declaration (the signature line proves the two fills are the same).
 //   fuzz <cases> <seed>   prints one line per 1000 cases (the running FNV-1a hash) and a last "total" line
 #include "iaus/Core.h"
+#include "iaus/Iaus_internal.h"   // detail::SetFor (G4)
+#include "iaus/Prune.h"           // Prune::TopFoes, FoeRelevance, SafeRatio, Finite (G4)
 
 #include <array>
 #include <cstdint>
@@ -92,6 +96,20 @@ int main(int argc, char** argv) {
         if (Ri(2) == 0) t.concChannelSec = U01() * 15.0f;
         if (Ri(2) == 0) t.occlusionHoldSec = U01() * 6.0f;
         if (Ri(2) == 0) t.urgencyHitsDiv = Ri(4) == 0 ? 0.0f : U01() * 5.0f;
+        // MFO-B994 (G3 review F3): EVERY ScoreTuning member (kernel/KScore.h; TuneView in Catalogue.cpp) is drawn on its own, so a swapped field in
+        // TuneView cannot hide behind two equal defaults (noHealRetreat, dyingSelfHp and dyingAllyHp all ship 0.25). postureDist is kPostureDist,
+        // a constant, not a Tuning member. TO ADD a ScoreTuning member: one line here.
+        if (Ri(2) == 0) t.waivedRangeX = 0.3f + U01();
+        if (Ri(2) == 0) t.softCooldownSec = U01() * 8.0f;
+        if (Ri(2) == 0) t.emergencyStrictAt = U01();
+        if (Ri(2) == 0) t.offClassBase = U01() * 0.6f;
+        if (Ri(2) == 0) t.offClassEmergencyLift = U01() * 0.8f;
+        if (Ri(2) == 0) t.offClassCap = 0.2f + U01() * 0.9f;
+        if (Ri(2) == 0) t.noHealRetreat = U01() * 0.9f;
+        if (Ri(2) == 0) t.noHealDrink = U01() * 0.9f;
+        if (Ri(2) == 0) t.dyingSelfHp = U01() * 0.6f;
+        if (Ri(2) == 0) t.dyingAllyHp = U01() * 0.6f;
+        if (Ri(2) == 0) t.dyingHitsToDown = U01() * 3.0f;
         Profile p;
         for (auto& v : p.family) if (Ri(3) == 0) v = U01() * 2.0f;
         for (auto& v : p.role) if (Ri(3) == 0) v = U01() * 2.0f;
@@ -161,6 +179,32 @@ int main(int argc, char** argv) {
         HV(SharpPick(sc, sh, U01()));
         const std::uint64_t us = Next(); const std::uint32_t ue = static_cast<std::uint32_t>(Next());
         HF(Unit(us, ue));
+        // G4: the consideration sets as data (kernel/KCatalogue.h behind detail::SetFor), every (family, scrollOf) incl. kCount and an out-of-range one
+        if (k == 0)
+            for (int f = 0; f <= static_cast<int>(kFamilies) + 1; ++f)
+                for (int so = 0; so <= static_cast<int>(kFamilies); ++so) {
+                    const auto set = detail::SetFor(static_cast<Family>(f), static_cast<Family>(so));
+                    HV(set.size()); for (const detail::Use& u : set) { HV(u.cons); HF(u.w); }
+                }
+        // G4: the P3 cut (kernel/KPrune.h TopFoesInto behind Prune::TopFoes): random foes with equal relevances, equal ids, NaN / inf reads
+        {
+            std::vector<Prune::FoeIn> fs(static_cast<std::size_t>(Ri(12)));
+            for (Prune::FoeIn& f : fs) {
+                f.id = static_cast<std::uint32_t>(Ri(6));
+                const int dk = Ri(8);
+                f.dist = dk == 0 ? std::numeric_limits<float>::quiet_NaN() : dk == 1 ? std::numeric_limits<float>::infinity() : dk == 2 ? -U01() * 100.0f
+                       : dk == 3 ? 5000.0f : dk == 4 ? 512.0f : U01() * 4096.0f;
+                f.hpPct = Ri(6) == 0 ? std::numeric_limits<float>::quiet_NaN() : Ri(4) == 0 ? 1.0f : U01() * 1.2f;
+                f.onMe = Ri(3) == 0; f.onPlayer = Ri(3) == 0; f.onAlly = Ri(3) == 0; f.current = Ri(4) == 0; f.playerTarget = Ri(4) == 0;
+                if (Ri(3) == 0 && &f != fs.data()) f = fs[0];   // a full tie
+                HF(Prune::FoeRelevance(f));
+            }
+            const std::size_t keep = static_cast<std::size_t>(Ri(8));
+            const auto top = Prune::TopFoes(fs, keep);
+            HV(top.size()); for (const std::size_t i : top) HV(i);
+            const float a = RF(), b = RF();
+            HF(Prune::SafeRatio(a, b, 0.5f)); HF(Prune::Finite(a, -2.0f));
+        }
         if ((k + 1) % 1000 == 0) std::printf("cases %ld hash %016llx\n", k + 1, static_cast<unsigned long long>(g_h));
     }
     std::printf("coverage candidates %ld evaluated %ld pruned %ld bad_facts %ld capped %ld verdict_act %ld verdict_hold %ld rolled %ld terms %ld\n",
