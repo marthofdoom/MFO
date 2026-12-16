@@ -29,12 +29,14 @@
 #include <cstring>
 #include <limits>
 #include <span>
+#include <utility>
 #include <vector>
 
 using namespace MFO::Iaus;
 
 namespace {
     std::uint64_t g_s = 0;
+    std::uint64_t g_s4b = 0;   // G4b's own stream (see the G4b block)
     std::uint64_t Next() {
         std::uint64_t z = (g_s += 0x9E3779B97F4A7C15ull);
         z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
@@ -158,6 +160,7 @@ namespace {
 int main(int argc, char** argv) {
     const long cases = argc > 1 ? std::atol(argv[1]) : 20000;
     g_s = argc > 2 ? std::strtoull(argv[2], nullptr, 10) : 1;
+    g_s4b = g_s ^ 0x6A09E667F3BCC909ull;
     const Tuning& base = DefaultTuning();
     long nCand = 0, nEval = 0, nAct = 0, nHold = 0, nRolled = 0, nPruned = 0, nBad = 0, nTerms = 0, nCapped = 0;
     long g4bAnswers = 0, viewCases = 0, viewMismatch = 0;   // G4b
@@ -290,6 +293,8 @@ int main(int argc, char** argv) {
         }
         // G4b: Estimate:: and Disengage:: over a random Snapshot (kernel/KEstimate.h, KDisengage.h), the scalar estimates, and the class gate's layout
         {
+            // its own random stream (g_s4b), so the draws above stay G4a's sequence and the G4a plants keep the inputs that catch them
+            std::swap(g_s, g_s4b);
             Snapshot s;
             RandActor(s.self);
             s.foes.resize(static_cast<std::size_t>(Ri(9)));
@@ -339,6 +344,7 @@ int main(int argc, char** argv) {
                 HV(d.resolved); HV(d.spellsOnClass); HV(d.scrollUser); HV(d.disengage); HV(d.sneakClass); HV(d.weaponMelee); HV(d.weaponStaff); HV(d.curveClass);
                 HF(d.drinkHealthLine); HF(d.touchSpentSec); HF(kDrinkHealthLine); HF(Disengage::kFleeHealthLine);
             }
+            std::swap(g_s, g_s4b);
         }
         if ((k + 1) % 1000 == 0) std::printf("cases %ld hash %016llx\n", k + 1, static_cast<unsigned long long>(g_h));
     }

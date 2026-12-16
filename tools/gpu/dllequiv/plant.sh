@@ -51,7 +51,7 @@ PLANTS=(
     "native/iaus/Estimate.h|s/a_now, a_grossWinSec, a_maxWinSec, a_burstWinSec, a_gross, a_maxHit\);/a_now, a_maxWinSec, a_grossWinSec, a_burstWinSec, a_gross, a_maxHit);/|est-burst-forward"
     "native/iaus/kernel/KDisengage.h|s/return a_foe\.detectsMe == Tri::Yes;/return a_foe.detectsMe != Tri::No;/|dis-foehasfound"
     "native/iaus/kernel/KDisengage.h|s/if \(!f\.paralysed && !f\.fleeing && FoeHasFound\(f\)\) return true;/if (!f.paralysed \&\& FoeHasFound(f)) return true;/|dis-found"
-    "native/iaus/kernel/KDisengage.h|s/if \(f\.paralysed \|\| f\.fleeing\) continue;/if (f.paralysed) continue;/|dis-detectshare"
+    "native/iaus/kernel/KDisengage.h|s/if \(f\.paralysed [^ ]+ f\.fleeing\) continue;/if (f.paralysed) continue;/|dis-detectshare"   # no literal bar: the row splits on it
     "native/iaus/kernel/KDisengage.h|s/if \(!f\.paralysed && !f\.fleeing && f\.targetId != 0 && f\.targetId == a_s\.self\.id\) return true;/if (!f.fleeing \&\& f.targetId != 0 \&\& f.targetId == a_s.self.id) return true;/|dis-threatened"
     "native/iaus/kernel/KDisengage.h|s/a_hpPct <= kFleeHealthLine && Threatened/a_hpPct < kFleeHealthLine \&\& Threatened/|dis-fleewanted"
     "native/iaus/kernel/KDisengage.h|s/kFleeHealthLine = 0\.30f;/kFleeHealthLine = 0.31f;/|dis-fleeline"
