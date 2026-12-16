@@ -117,6 +117,7 @@ namespace Sim {
             while (!MP::Phase1(S.pic, v, tl_envScratch, &MoveProfile, t, S.asks, 0.0f)) { if (g_moveFault->reachBlind) for (auto& r : S.pic.work.reach) r.second = Tri::Yes; }
             if (g_moveFault->noPortals) { for (MV::Spot& s : S.pic.pool) s.portals = {}; for (auto& p : S.pic.work.pairs) p.path.nPortals = 0; for (MV::Member& m : S.pic.party) m.portals = {}; }
         } else while (!MP::Phase1(S.pic, v, tl_envScratch, &MoveProfile, t, S.asks, MFO::Iaus::kInf)) {}
+        MFO_G0_SPOTS(S.pic.pool.size(), S.pic.party.size(), S.asks.size())
         if (g_v4.light && g_lightT.sampler && std::any_of(S.pic.party.begin(), S.pic.party.end(), [](const MV::Member& m) { return m.wantsDark; }))   // S4: the point sampler (probe L1), so many spots a window
             for (std::size_t i = 0; i < S.pic.pool.size() && S.pic.light.size() < static_cast<std::size_t>(g_lightT.samples); ++i) { const MV::Spot& s = S.pic.pool[i]; S.pic.light.push_back({ s.key, g_lightScale * F.LightOn(s.p, s.tri) }); }
         S.asked = 0; S.open = true; S.winStart = F.now; S.winEnd = F.now + static_cast<double>(MFO::Iaus::MoveDecisionSec(t));

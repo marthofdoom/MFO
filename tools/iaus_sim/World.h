@@ -1954,7 +1954,7 @@ namespace Sim {
         // ring, a dodge step stops at the wall like every other move). No room = nothing.
         void IntoRoom(Body& o, float r) { if (!(arenaR > 0.0f)) return; const float ox = o.c.x - arenaX, oy = o.c.y - arenaY, od = std::hypot(ox, oy); if (od > r) { o.c.x = arenaX + ox * r / od; o.c.y = arenaY + oy * r / od; } }
         void StepWorld() {
-            SetArena();
+            SetArena(); MFO_G0_STEP(*this)
             if (!commanded.empty()) CommandedStep();
             if (env && (g_road != Road::Off || g_spotMeter)) MoveStep(*this);   // S2
             if (g_v3.burst && estimates && now >= burstAt) { burstAt += TM::pump; SampleBursts(); }
