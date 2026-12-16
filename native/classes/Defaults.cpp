@@ -402,8 +402,14 @@ namespace MFO::Classes {
         }
     }
 
-    EquipResult EquipClass(RE::FormID a_follower, Id a_class, FollowerState& a_st) {
+    EquipResult EquipClass(RE::FormID a_follower, Id a_class, FollowerState& a_st, bool a_devOverride) {
         if (static_cast<std::size_t>(a_class) >= kClassCount) return EquipResult::Refused;
+        if (!a_devOverride && !Choosable(Get(a_class))) {   // marth 2026-12-15: new picks only up to kMaxChoosableTier and only finished classes
+            spdlog::info("[classes] {:08X}: equip of {} REFUSED -- not choosable yet (tier {}, max {}; waiting on: {})", a_follower,
+                         Get(a_class).slug, static_cast<int>(Get(a_class).tier), static_cast<int>(kMaxChoosableTier),
+                         Finished(Get(a_class)) ? "nothing, tier cap" : MissingCards(Get(a_class)));
+            return EquipResult::Refused;
+        }
         auto swap = detail::SwapClass(a_follower, static_cast<std::uint8_t>(a_class), a_st.combat(), a_st.logistics());
         if (!swap.done) return EquipResult::Refused;
         const std::string_view slug = Get(a_class).slug;

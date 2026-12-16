@@ -63,7 +63,6 @@ namespace MFO::Classes {
         }
 
         // Placeholder opcode names (NOT in Vocabulary.h; the plan card that appends each is the second column).
-        constexpr const char* kTodoSneak        = "todo.act.sneak";                  // G1
         constexpr const char* kTodoShout        = "todo.act.shout";                  // G8
         constexpr const char* kTodoMark         = "todo.act.mark";                   // H-MARK (class-gated, G15)
         constexpr const char* kTodoNoSummon     = "todo.cond.self_no_summon";        // G5 (cond.self_has_summon, negated)
@@ -127,10 +126,9 @@ namespace MFO::Classes {
             G(Vocab::kCondSelfOutOfArrows, Vocab::kActLootArrows, 1.0f),
             G(Vocab::kCondFoeWithinRange, Vocab::kActEquipMelee, 150.0f),
             G(Vocab::kCondFoeAny, Vocab::kActEquipRanged) };
-        // Sneak classes: sneak "regardless of player action" = an always-true row (G1); Steal (G13) and Pick locks (G14) are LOGISTICS
+        // Sneak classes: sneak "regardless of player action" is the Always->Sneak row LayLogisticsDefaults lays for every kSneakAlways class (no row here); Steal (G13) and Pick locks (G14) are LOGISTICS
         // rows: Defaults.cpp keeps them out of the combat table and lays them in the logistics one (first equip of the class).
         constexpr DefaultGambit kThiefG[] = {
-            Todo(Vocab::kCondAlways, kTodoSneak, "G1"),
             G(Vocab::kCondFoeLowestHp, Vocab::kActAttack),
             G(Vocab::kCondFoeFleeing, Vocab::kActAttack),
             G(Vocab::kCondDark, Vocab::kActSteal),        // card G13: LOGISTICS rows (Defaults.cpp lays them in the logistics table, first equip)
@@ -194,7 +192,6 @@ namespace MFO::Classes {
             Todo(Vocab::kCondFoeAttackingMeMelee, kTodoMark, "H-MARK"),
             G(Vocab::kCondFoeAny, Vocab::kActEquipRanged) };
         constexpr DefaultGambit kMasterThiefG[] = {   // Thief's set, fleeing foes first; sneak always on
-            Todo(Vocab::kCondAlways, kTodoSneak, "G1"),
             G(Vocab::kCondFoeFleeing, Vocab::kActAttack),
             G(Vocab::kCondFoeLowestHp, Vocab::kActAttack),
             G(Vocab::kCondDark, Vocab::kActSteal),        // card G13: LOGISTICS rows (Defaults.cpp lays them in the logistics table, first equip)
@@ -273,14 +270,12 @@ namespace MFO::Classes {
             G(Vocab::kCondFoeHighestHp, Vocab::kActAttack),
             G(Vocab::kCondFoeAny, Vocab::kActEquipMelee) };
         constexpr DefaultGambit kNightingaleG[] = {
-            Todo(Vocab::kCondAlways, kTodoSneak, "G1"),
             G(Vocab::kCondFoeIsCaster, Vocab::kActAttack),
             G(Vocab::kCondFoeFleeing, Vocab::kActEquipMelee),
             G(Vocab::kCondDark, Vocab::kActSteal),        // card G13: LOGISTICS rows (Defaults.cpp lays them in the logistics table, first equip)
             G(Vocab::kCondAlways, Vocab::kActPickLocks),  // card G14
             G(Vocab::kCondFoeAny, Vocab::kActEquipRanged) };
         constexpr DefaultGambit kListenerG[] = {
-            Todo(Vocab::kCondAlways, kTodoSneak, "G1"),
             G(Vocab::kCondFoeLowestHp, Vocab::kActAttack),
             G(Vocab::kCondFoeHpBelow, Vocab::kActPowerAttack, 0.25f, SpellRole::None, kSelf, 10.0f),
             Ctl(Vocab::kCondFoeCountAtLeast, Vocab::kActCastTarget, 3.0f, SpellRole::Fear),
@@ -410,6 +405,15 @@ namespace MFO::Classes {
         // marth 11-24: the Nightblade counts as a sneaking class for LIGHT, and for nothing else kSneakAlways says. A Knight does not
         static_assert(WantsDark(kTableC[static_cast<std::size_t>(Id::Nightblade)].flags) && (kTableC[static_cast<std::size_t>(Id::Nightblade)].flags & kSneakAlways) == 0);
         static_assert(WantsDark(kTableC[static_cast<std::size_t>(Id::Thief)].flags) && !WantsDark(kTableC[static_cast<std::size_t>(Id::Knight)].flags));
+        // marth 2026-12-15 (Classes.h kMaxChoosableTier / Finished): the choosable-tier predicate refuses T4 and T5 and allows T1-T3; a
+        // class with a Todo row is unfinished, one with only NotApplied (T1 ruling) rows is finished.
+        static_assert(TierChoosable(1) && TierChoosable(2) && TierChoosable(3) && !TierChoosable(4) && !TierChoosable(5) && !TierChoosable(0),
+                      "classes/ClassTable.cpp: only tiers 1-3 are choosable");
+        static_assert(Choosable(kTableC[static_cast<std::size_t>(Id::Melee)]) && Choosable(kTableC[static_cast<std::size_t>(Id::Knight)]) &&
+                      Choosable(kTableC[static_cast<std::size_t>(Id::Thief)]) && Choosable(kTableC[static_cast<std::size_t>(Id::MasterThief)]) &&
+                      !Choosable(kTableC[static_cast<std::size_t>(Id::ArchMage)]) &&
+                      !Choosable(kTableC[static_cast<std::size_t>(Id::Dragonborn)]),
+                      "classes/ClassTable.cpp: the choosable predicate disagrees with the table");
         static_assert(TableIsConsistent(), "classes/ClassTable.cpp: the class table violates its structural rules");
     }
 
