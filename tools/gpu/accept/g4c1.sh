@@ -232,7 +232,7 @@ s_dllequiv() { local bad=0; rm -rf "$FZ"; mkdir -p "$FZ"
         done
         for c in msvc gxx; do   # G4b / G4c1: on this commit the views give the real structs' bits (stderr; a missing line fails too)
             grep -qE '^view cases [0-9]+ mismatches 0 default_mismatches 0' "$FZ/new-$c.s$s.err" || { vbad=1; bad=1; echo "$c seed $s VIEW: $(grep -h '^view' "$FZ/new-$c.s$s.err" || echo 'no view line')"; }
-            grep -qE '^view4c cases [1-9][0-9]* mismatches 0$' "$FZ/new-$c.s$s.err" || { vbad=1; bad=1; echo "$c seed $s VIEW4C: $(grep -h '^view4c' "$FZ/new-$c.s$s.err" || echo 'no view4c line')"; }
+            grep -qE $'^view4c cases [1-9][0-9]* mismatches 0\r?$' "$FZ/new-$c.s$s.err" || { vbad=1; bad=1; echo "$c seed $s VIEW4C: $(grep -h '^view4c' "$FZ/new-$c.s$s.err" || echo 'no view4c line')"; }
             if cmp -s "$FZ/base-$c.s$s.txt" "$FZ/new-$c.s$s.txt"; then same=$((same + 1)); echo "$c seed $s same: $(tail -1 "$FZ/new-$c.s$s.txt")"
             else diff=$((diff + 1)); bad=1; echo "$c seed $s DIFFERS: base $(tail -1 "$FZ/base-$c.s$s.txt") | new $(tail -1 "$FZ/new-$c.s$s.txt")"; fi
         done
