@@ -9,8 +9,9 @@
 //   (-fno-gpu-flush-denormals-to-zero), correctly rounded f32 divide and sqrt (hipcc's default -fhip-fp32-correctly-rounded-divide-sqrt).
 //   Under them +, -, *, / and sqrt are IEEE correctly rounded on the host and on the device, so K::Port (built only from those and integer bit
 //   work) gives the same bits on both. tools/gpu/probe kmath proves it on 1e8 inputs a function (tools/gpu/accept/g2.sh).
-// K:: under MSVC (MFO_K_STD) forwards to std::, so a DLL caller's numbers do not move when code moves into the subset. In the sim (g++ and
-//   hipcc) K:: is K::Port. DLL vs sim differ at the last bit as they always have (MSVC's libm is not glibc's): not a drift of logic.
+// K:: under MSVC (MFO_K_STD) forwards to std::, so a DLL caller's numbers do not move when code moves into the subset. The CPU sim, the
+//   harness and the native/iaus tool builds pass -DMFO_K_STD=1 too until G7 (the sim keeps glibc: E1 bitwise vs main, slice G3); hipcc
+//   (and kcheck's g++ unit) use K::Port. DLL vs sim differ at the last bit as they always have (MSVC's libm is not glibc's): not a drift of logic.
 #pragma once
 #include <cstddef>
 #include <cstdint>
@@ -89,6 +90,7 @@ namespace K {
     MFO_HD constexpr std::uint64_t BitsD(double x) { return __builtin_bit_cast(std::uint64_t, x); }
     MFO_HD constexpr double FromBitsD(std::uint64_t u) { return __builtin_bit_cast(double, u); }
     MFO_HD constexpr bool IsNan(float x) { return (Bits(x) & 0x7fffffffu) > 0x7f800000u; }
+    MFO_HD constexpr bool IsFinite(float x) { return (Bits(x) & 0x7fffffffu) < 0x7f800000u; }   // std::isfinite's answer on every float (G3)
     MFO_HD constexpr bool IsSnan(float x) { return IsNan(x) && (Bits(x) & 0x00400000u) == 0; }   // a signalling NaN: the quiet bit clear
     MFO_HD constexpr float Abs(float x) { return FromBits(Bits(x) & 0x7fffffffu); }
     MFO_HD constexpr float Pow2i(int e) { return FromBits(static_cast<std::uint32_t>(e + 127) << 23); }          // e in [-126, 127]

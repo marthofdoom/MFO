@@ -70,6 +70,8 @@ if [[ -z "${SIM_NOBUILD:-}" ]]; then
         _ZN3MFO4Iaus6DecideERKNS0_4MindESt4spanIKNS0_9CandidateELm18446744073709551615EERKNS0_7ProfileERKNS0_6TuningERKNS0_6TickInE; do PROF+=("-Wl,--wrap=$s"); done; fi
     # SIM_VERIFY_GEOM=1 (iaus_sim/RayMemo.h): every memo hit is computed again and compared bit for bit; a difference aborts the run.
     [[ -n "${SIM_VERIFY_GEOM:-}" ]] && PROF+=(-DSIM_VERIFY_GEOM)
+    # -DMFO_K_STD=1 (GPU plan, slice G3): the kernel subset's K:: math (native/iaus/kernel/KCore.h) is glibc here until G7 switches the sim to
+    #   K::Port as an E2 numeric change; with it the scorer in native/iaus/kernel/ gives the sim's numbers bit for bit (E1, tools/gpu/accept/g3.sh).
     # THE BUILD FLAGS (sim-plan-1130 S1b cut 8). NEVER fast-math or anything that lets the compiler change a float result: every build is
     # -ffp-contract=off (no fused multiply-add: GCC fuses by default on arm64, so without it x86-64 and arm64 compute different bits).
     #   SIM_OPT unset : -O2, the build every number so far was made with.
@@ -91,7 +93,7 @@ if [[ -z "${SIM_NOBUILD:-}" ]]; then
              OPT+=(-fprofile-use="${OUT}.pgo" -fprofile-partial-training -Wno-missing-profile);;
         *) echo "run.sh: SIM_PGO is unset, gen or use" >&2; exit 2;;
     esac
-    "${CXX:-g++}" -std=c++23 "${OPT[@]}" -pthread -Wall -Wextra -Wno-misleading-indentation -Wno-parentheses "${PROF[@]}" ${SIM_CXXFLAGS:-} \
+    "${CXX:-g++}" -std=c++23 "${OPT[@]}" -DMFO_K_STD=1 -pthread -Wall -Wextra -Wno-misleading-indentation -Wno-parentheses "${PROF[@]}" ${SIM_CXXFLAGS:-} \
         -DSIM_ENV_DIR="\"${SIM_ENV_DIR:-$ROOT/tools/iaus_sim/envs}\"" -include "$GEN/simknobs.h" -I "$P" -I "$GEN" -I "$ROOT/tools/iaus_sim/stub" -I "$ROOT/native" -I "$ROOT/tools" \
         "$P/iaus/Curves.cpp" "$P/iaus/Catalogue.cpp" "$P/iaus/ClassCurves.cpp" "$P/iaus/Score.cpp" \
         "$P/iaus/Decide.cpp" "$P/iaus/Explain.cpp" "$P/iaus/Generate.cpp" "$P/iaus/EnvQuery.cpp" "$P/iaus/PathSearch.cpp" "$P/iaus/EnvTrust.cpp" "$P/iaus/SpellWorth.cpp" "$P/iaus/Spots.cpp" "$P/iaus/MovePass.cpp" \

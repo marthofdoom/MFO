@@ -13,9 +13,6 @@
 namespace MFO::Iaus {
 
     namespace {
-                float B(bool v) { return v ? 1.0f : 0.0f; }
-        float Clamp(float x, float lo, float hi) { return x < lo ? lo : (x > hi ? hi : x); }
-
         // The distance at which the posture layer's ranged and melee curves cross (design: d/1200). 1200 units
         // is about 17 m, the vanilla "ranged is worth it" band; the curves' x0 = 0.45 puts the crossover at
         // ~540 units (~7.7 m), just outside a power-attack lunge.
@@ -95,28 +92,6 @@ namespace MFO::Iaus {
         return i < kCons ? kNames[i] : "?";
     }
 
-    Role RoleOf(Cons c) {
-        switch (c) {
-        case Cons::CooldownHard: case Cons::WillWork: case Cons::TargetCond: case Cons::AlreadyActive:
-        case Cons::HandFree: case Cons::SplashSafe: case Cons::FoeTaunted: case Cons::Unseen:
-        case Cons::NoHealRetreat: case Cons::DisengageClass: case Cons::Stock: case Cons::NoHealDrink:
-        case Cons::Ammo: case Cons::StaffCharge: case Cons::MeleeReach: case Cons::ClassWeapon:
-        case Cons::FoeControlled: case Cons::HealReach: case Cons::SummonLive: case Cons::HoldStill: case Cons::BuffStealth:
-        case Cons::LightVeto:
-        case Cons::ConsumableWorth:   // feat/consumables fix F3: a veto only (worth >= floor scores as before; it must not enter the compensation n)
-            return Role::Gate;
-        case Cons::BoostCaster: case Cons::BoostDowned: case Cons::BoostOutnumbered:
-        case Cons::BoostPlayerDying: case Cons::BoostRecipientDying: case Cons::BoostControlled:
-        case Cons::MortalTaunt: case Cons::BoostMortalDanger: case Cons::BoostStrike: case Cons::BoostFleeHeal: case Cons::BoostGuardLine:
-        case Cons::BoostBuffThreat: case Cons::BoostPosturePerks: case Cons::BoostSpellPerks: case Cons::BoostSpotCover:
-        case Cons::HoldFoesOn: case Cons::HoldContact: case Cons::HoldFoeSpeed: case Cons::HoldFoeRanged: case Cons::HoldSight:
-        case Cons::HoldCover: case Cons::HoldNarrow: case Cons::HoldAllyFront: case Cons::HoldPlayer: case Cons::HoldKept:
-            return Role::Boost;
-        default:
-            return Role::Shape;
-        }
-    }
-
     Key KeyOf(const Candidate& c) { return Key{ c.family, c.f.posture, c.form, c.target }; }
 
     std::uint64_t CooldownId(const Key& k) {
@@ -124,24 +99,10 @@ namespace MFO::Iaus {
                static_cast<std::uint64_t>(k.form);
     }
 
-    bool FactsFinite(const Facts& f) {
-        const float v[] = { f.dist, f.reach, f.foeLevelRatio, f.foeHpPct, f.cost, f.magicka, f.magickaMax,
-                            f.hardCooldownSec, f.hardCooldownLeft, f.resist, f.foesInArea, f.selfHp, f.selfStamina,
-                            f.selfMagicka, f.recipientHp, f.combatSec, f.emergency,
-                            f.expDamage, f.bestDamage, f.expRate, f.foeHealth, f.expHeal, f.recipientMissing, f.chase, f.tauntChance,
-                            f.controlSec, f.castsWanted, f.backOffNeed, f.buffThreat, f.buffRegenPct, f.consumableWorth, f.spellPerkEdge, f.handLost,
-                            f.healRate, f.bestHealRate, f.effectRate, f.recipientLight, f.lightRank, f.selfLight };
-        for (const float x : v)
-            if (!std::isfinite(x)) return false;
-        // +inf is the documented "not recently" / "nothing is hitting" (the estimates' unknown)
-        return !std::isnan(f.sinceFired) && !std::isnan(f.selfTtl) && !std::isnan(f.tauntTtl) && !std::isnan(f.playerTtl) &&
-               !std::isnan(f.recipientTtl) && !std::isnan(f.recipientHitsToDown) && !std::isnan(f.meleeThreatDist) && !std::isnan(f.threatTtl);
-    }
-
     float EmergencyLevel(float worst, const Tuning& t) {
         const float span = t.emergencyHpHigh - t.emergencyHpLow;
         if (!(span > 0.0f)) return worst <= t.emergencyHpLow ? 1.0f : 0.0f;
-        return Clamp((t.emergencyHpHigh - worst) / span, 0.0f, 1.0f);
+        return Kernel::Clamp((t.emergencyHpHigh - worst) / span, 0.0f, 1.0f);
     }
 
     void BumpRow(Profile& p, Family f, RoleTag tag, int index, int rows) {
@@ -745,272 +706,31 @@ namespace MFO::Iaus {
             return {};
         }
 
-        bool PlayerRelevant(const Candidate& c) {
-            const bool support = c.family == Family::CastHeal || c.family == Family::CastBuff ||
-                                 (c.family == Family::Scroll &&
-                                  (c.scrollOf == Family::CastHeal || c.scrollOf == Family::CastBuff));
-            return (support && c.f.recipientIsPlayer) || c.f.foeOnPlayer || c.f.playerTarget;
-        }
-
-        // The retreat's danger (RetreatDanger) as one number: shared by the Retreat family and by card G3's non-sneak flee need.
-        float RetreatDangerOf(const Facts& f, const Tuning& t) {
-            // The 30% health gate as it was (1 - hp^3 under 0.30, nothing above), or seconds to live under 8.
-            const float hp = Clamp(f.selfHp, 0.0f, 1.0f);
-            const float byHp = hp <= 0.30f ? 1.0f - hp * hp * hp : 0.0f;
-            const float byTtl = std::isfinite(f.selfTtl) ? Clamp(1.0f - f.selfTtl / 8.0f, 0.0f, 1.0f) : 0.0f;
-            // KITE: he fights at range and a foe that has to close is nearly on him. Distance alone is not danger (a
-            // skeever is no reason to stop shooting): it counts by how little he could afford the trade, 0 when he would
-            // live 20 s and more with the foes that target him on him, all of it under 8 s. Unknown = no kite.
-            float byKite = 0.0f;
-            if (t.kiteDistance > 0.0f && f.rangedDrawn && std::isfinite(f.meleeThreatDist) && std::isfinite(f.threatTtl))
-                byKite = Clamp(1.0f - f.meleeThreatDist / t.kiteDistance, 0.0f, 1.0f) * Clamp((20.0f - f.threatTtl) / 12.0f, 0.0f, 1.0f);
-            return (std::max)((std::max)(byHp, byTtl), byKite);
-        }
-
-        // act.attack's range x = distance / cap. A chase-waived foe is past the cap by definition, so the cap's own veto would drop it
-        // and the pin the waiver needs would lapse: it is scored at the cap's edge instead (x = 1.0, the curve's value there), which
-        // still ranks every nearer foe above it. A ranged act.attack reads RangeSpell, whose curve is ~0.18 at 1.0 (under the act floor), so its edge is
-        // Tuning::waivedRangeX (0.5 on the curve, parity with melee). Only act.attack: a spell's own range veto is its reach, not the chase cap.
-        float ChaseX(const Candidate& c, float x, float a_edge) { return (c.family == Family::Attack && c.f.foeChaseWaived) ? (std::min)(x, a_edge) : x; }
-
-        In Input(Cons k, const Candidate& c, const Mind& m, float bestHeal, const Tuning& t) {
-            const Facts& f = c.f;
-            const bool melee = f.posture == PostureKind::Melee || f.posture == PostureKind::Silver;
-            switch (k) {
-            case Cons::RangeMelee:    return (f.reach > 0.0f && f.meleeRange) ? f.dist / f.reach : In::Off();
-            case Cons::RangeSpell:    return (f.reach > 0.0f && !f.meleeRange) ? ChaseX(c, f.dist / f.reach, t.waivedRangeX) : In::Off();
-            case Cons::RangeTaunt:    return (f.reach > 0.0f && c.family == Family::Taunt) ? f.dist / f.reach : In::Off();
-            case Cons::Los:
-                switch (f.sight) {
-                case Sight::None:     return In::Off();
-                case Sight::Visible:  return 1.0f;
-                case Sight::Unknown:  return 0.5f;
-                case Sight::Occluded:
-                    // KEEP THE CURRENT ATTACK (marth Q93): a running attack on the foe he is already on is not
-                    // dropped by a short occlusion. Bounded by Tuning::occlusionHoldSec. f.occludedSec is the age of the
-                    // ray f.sight reads (own or engine, Generate's Foe), and 0 = untracked, which takes no hold.
-                    if ((c.family == Family::Attack || c.family == Family::PowerAttack) && f.currentTarget &&
-                        t.occlusionHoldSec > 0.0f && f.occludedSec > 0.0f && f.occludedSec < t.occlusionHoldSec)
-                        return 1.0f;
-                    return 0.0f;
-                }
-                return In::Off();
-            case Cons::FoeThreat:     return Clamp(f.foeLevelRatio, 0.0f, 2.0f) / 2.0f;
-            case Cons::FoeOnMe:       return B(f.foeOnMe);
-            case Cons::FoeOnPlayer:   return B(f.foeOnPlayer);
-            case Cons::FoeOnAlly:     return B(f.foeOnAlly);
-            case Cons::PlayerTarget:  return B(f.playerTarget);
-            case Cons::CurrentTarget: return B(f.currentTarget);
-            case Cons::FoeFinish:     return Clamp(f.foeHpPct, 0.0f, 1.0f);
-            case Cons::Affordable:
-            case Cons::MpReserve:
-                if (!(f.cost > 0.0f) || !(f.magickaMax > 0.0f)) return In::Off();
-                return (f.magicka - f.cost) / f.magickaMax;
-            case Cons::CooldownHard:
-                if (!(f.hardCooldownSec > 0.0f)) return In::Off();
-                return f.hardCooldownLeft > 0.0f ? 0.0f : 1.0f;
-            case Cons::CooldownSoft:
-                if (c.form == 0 || !(t.softCooldownSec > 0.0f)) return In::Off();
-                return (std::min)(1.0f, (std::max)(0.0f, f.sinceFired) / t.softCooldownSec);
-            case Cons::Variety: {
-                if (c.form == 0) return In::Off();
-                int same = 0;
-                for (std::uint8_t i = 0; i < m.recentN; ++i)
-                    if (m.recent[i] == c.form) ++same;
-                return static_cast<float>(same) / 4.0f;
-            }
-            case Cons::WillWork:      return f.willWork == Tri::No ? 0.0f : 1.0f;
-            case Cons::TargetCond:    return f.targetCond == Tri::No ? 0.0f : 1.0f;
-            case Cons::AlreadyActive: return B(!f.alreadyActive);
-            case Cons::HandFree:      return B(f.handFree);
-            case Cons::SplashSafe:
-                if (!f.areaGuardOk) return B(false);   // M2: a bystander in the area (AreaCensus.h)
-                if (c.family == Family::CastControl) return In::Off();   // control reads the area guard alone; its line of fire is the willWork note (Candidates.cpp g_fireRefused)
-                return (f.hasArea || !f.splashSafe) ? B(f.splashSafe) : In::Off();   // 11-17b: a blocked line of fire (no area) vetoes too
-            case Cons::Exploit:       return f.resist;
-            case Cons::ClassFit:
-                // Ruling Q34. On-class: not applicable (no shading), unless the strict reading is on and this is
-                // an emergency and the class is not mastered. Off-class: only a MASTERED class's ability is valid
-                // at all; it scores low, and an emergency lifts it (capped).
-                if (f.onClass) {
-                    if (t.emergencyOnlyMastered && !f.fromMastered && f.emergency >= t.emergencyStrictAt) return 0.0f;
-                    return In::Off();
-                }
-                if (!f.fromMastered) return 0.0f;
-                return (std::min)(t.offClassCap, t.offClassBase + t.offClassEmergencyLift * Clamp(f.emergency, 0.0f, 1.0f));
-            case Cons::FoeBlocking:   return B(f.foeBlocking);
-            case Cons::SelfStamina:   return f.selfStamina;
-            case Cons::FoeStronger:   return B(f.foeStronger);
-            case Cons::FoeTaunted:    return B(!f.foeTaunted);
-            case Cons::TauntSelfHp:   return std::isfinite(f.tauntTtl) ? In::Off() : In(f.selfHp);   // superseded by survive once measured
-            case Cons::Unseen:
-                if (f.unseen == Tri::Unknown) return In::Off();
-                return B(f.unseen == Tri::Yes);
-            case Cons::HoldStill:     return (c.family == Family::Sneak || c.family == Family::Step) ? B(!f.strikeReady) : In::Off();
-            case Cons::BoostStrike:   return B(f.selfSneaking && f.foeUnaware == Tri::Yes);
-            case Cons::FightStart:
-                if (c.family == Family::DrinkBuff && !f.buffOpener) return In::Off();   // a fortify only; the resist / regen / stealth kinds are not openers
-                return (std::max)(0.0f, f.combatSec) / 6.0f;
-            case Cons::RetreatHp:     return f.selfHp;
-            case Cons::NoHealRetreat: return bestHeal > t.noHealRetreat ? 0.0f : 1.0f;
-            case Cons::DisengageClass: return B(f.disengageClass);
-            case Cons::DisengageNeed:
-                if (c.family != Family::Disengage) return In::Off();
-                return f.disengageFlee ? RetreatDangerOf(f, t) : Clamp(f.detectShare, 0.0f, 1.0f);
-            case Cons::BoostFleeHeal: return B(f.fleeHeal);
-            case Cons::BoostGuardLine: return c.family == Family::Block ? In(B(f.tauntedOnMe >= kGuardLineFoes)) : In::Off();
-            case Cons::BuffThreat:    return (c.family == Family::DrinkBuff && f.buffThreat >= 0.0f) ? In(Clamp(f.buffThreat, 0.0f, 1.0f)) : In::Off();
-            case Cons::BuffStealth:   return (c.family == Family::DrinkBuff && f.buffStealth != Tri::Unknown) ? In(B(f.buffStealth == Tri::Yes)) : In::Off();
-            case Cons::BoostPosturePerks: return c.family == Family::Posture && f.perkShare >= 0.0f ? In(f.perkShare) : In::Off();
-            case Cons::HandLost:      return f.handLost >= 0.0f ? In(Clamp(f.handLost, 0.0f, 1.0f)) : In::Off();   // only a concentration buff / ward carries it (Generate.cpp)
-            case Cons::BoostSpellPerks: return f.spellPerkEdge >= 0.0f ? In(Clamp(f.spellPerkEdge, 0.0f, 1.0f)) : In::Off();   // only a spell cast carries it (Generate.cpp)
-            case Cons::BoostBuffThreat: return c.family == Family::CastBuff ? In(static_cast<float>((std::min)((std::max)(f.foeCount, 0), 4)) / 4.0f) : In::Off();
-            case Cons::DrinkNeed:
-                if (c.family == Family::DrinkBuff) return f.buffRegenPct >= 0.0f ? In(Clamp(f.buffRegenPct, 0.0f, 1.0f)) : In::Off();   // a regen kind reads its resource's pct
-                if (c.family == Family::DrinkStamina) return f.selfStamina;
-                if (c.family == Family::DrinkMagicka) return f.selfMagicka;
-                return f.selfHp;
-            case Cons::ConsumableWorth: return f.consumableWorth >= 0.0f ? In(Clamp(f.consumableWorth, 0.0f, 1.0f)) : In::Off();
-            case Cons::Stock:         return f.stock < 0 ? In::Off() : In(B(f.stock > 0));
-            case Cons::NoHealDrink:   return bestHeal > t.noHealDrink ? 0.0f : 1.0f;
-            case Cons::PostureRanged:
-                return (f.posture == PostureKind::Bow || f.posture == PostureKind::Staff) ? f.dist / kPostureDist : In::Off();
-            case Cons::PostureMelee:  return melee ? f.dist / kPostureDist : In::Off();
-            case Cons::Ammo:          return f.posture == PostureKind::Bow ? B(!f.outOfAmmo) : In::Off();
-            case Cons::StaffCharge:   return f.posture == PostureKind::Staff ? B(f.staffCharged) : In::Off();
-            case Cons::MeleeReach:    return melee ? B(!f.foeOutOfMeleeReach) : In::Off();
-            case Cons::Unholy:        return f.posture == PostureKind::Silver ? B(f.foeUnholy) : In::Off();
-            case Cons::MundaneVsUnholy: return f.posture == PostureKind::Melee ? B(f.foeUnholy) : In::Off();
-            case Cons::ClassWeapon:   return B(f.classAllowsWeapon);
-            case Cons::AreaValue:     return f.hasArea ? (std::max)(0.0f, f.foesInArea) / 3.0f : In::Off();
-            case Cons::FoeControlled: return B(!f.foeControlled);
-            case Cons::FoeCountControl: return B(f.foeCount >= 2);
-            case Cons::HealNeed:      return f.recipientHp;
-            case Cons::HealReach:     return f.inHealReach == Tri::No ? 0.0f : 1.0f;
-            case Cons::BuffEarly:     return (std::max)(0.0f, f.combatSec) / 20.0f;
-            case Cons::BuffMelee:     return f.meleeBuff ? B(f.recipientInMelee) : In::Off();
-            case Cons::SummonLive:    return B(!f.liveSummon);
-            case Cons::SummonFoes:    return static_cast<float>((std::min)((std::max)(f.foeCount, 0), 4)) / 4.0f;
-            case Cons::WardCaster:    return B(f.casterOnMe);
-            case Cons::WardHp:        return f.selfHp;
-            case Cons::ScrollStock:   return f.stock < 0 ? In::Off() : In(static_cast<float>(f.stock) / 5.0f);
-            case Cons::ScrollMpLow:   return f.selfMagicka;
-            case Cons::FoeEngaged:
-                // One foe has ONE combat target, so on_player / on_me / on_ally are exclusive: coded 1 / 2/3 / 1/3,
-                // 0 = it targets none of us.
-                if (f.foeOnPlayer) return 1.0f;
-                if (f.foeOnMe) return 2.0f / 3.0f;
-                if (f.foeOnAlly) return 1.0f / 3.0f;
-                return 0.0f;
-            case Cons::BoostCaster:   return B(f.foeCaster);
-            case Cons::BoostDowned:   return B(f.recipientDowned);
-            case Cons::BoostOutnumbered: return B(f.foeCount > f.partyCount);
-            case Cons::DamageValue:
-                // Not applicable only while NOTHING he can cast has a measured damage on this target. Once his best is known,
-                // a spell that does no damage (a noise, a debuff) is 0 against it: unmeasured must not read as "as good as any".
-                // MFO-B684: a spell whose own damage was NOT measured (expDamage < 0) is not applicable either. Only a
-                // MEASURED 0 scores 0.
-                // fix/spell-worth F5: both sides in effect per CAST SECOND (a stream, a bolt and a long DoT compare on one unit); Overkill keeps the raw cast.
-                if (!(f.bestDamage > 0.0f) || f.expRate < 0.0f) return In::Off();
-                return Clamp(f.expRate / f.bestDamage, 0.0f, 1.0f);
-            case Cons::Overkill:
-                if (!(f.expDamage > 0.0f) || !(f.foeHealth > 0.0f)) return In::Off();
-                return Clamp(f.foeHealth / f.expDamage, 0.0f, 1.0f);
-            case Cons::TauntSurvive:
-                if (!std::isfinite(f.tauntTtl)) return In::Off();
-                return Clamp(f.tauntTtl / 12.0f, 0.0f, 1.0f);
-            case Cons::RetreatDanger: return RetreatDangerOf(f, t);
-            case Cons::HealSize:
-                if (!(f.expHeal > 0.0f)) return In::Off();
-                return Clamp(f.recipientMissing / f.expHeal, 0.0f, 1.0f);
-            case Cons::HealRate:
-                if (!(f.healRate > 0.0f) || !(f.bestHealRate > 0.0f)) return In::Off();
-                return Clamp(f.healRate / f.bestHealRate, 0.0f, 1.0f);
-            case Cons::RangeChase:
-                if (!f.meleeRange) return In::Off();
-                if (!(f.chase > 0.0f)) return (f.reach > 0.0f) ? In(ChaseX(c, f.dist / (f.reach * 20.0f), 1.0f)) : In::Off();   // no cap known: 20 reaches
-                return ChaseX(c, f.dist / f.chase, 1.0f);
-            case Cons::BoostControlled:     return B(f.foeHelpless);
-            case Cons::TauntChance:         return f.tauntChance < 0.0f ? In::Off() : In(Clamp(f.tauntChance, 0.0f, 1.0f));
-            // Off when nobody else is healing him: an input that is on counts toward n (the I4 rule), and a
-            // constant 1.0 on every heal raised each heal's compensation (review of 303c14d, F4).
-            case Cons::HealClaimed:         return f.recipientBeingHealed ? In(1.0f) : In::Off();
-            case Cons::HealUrgency: {
-                // 11-17g: the lower of the seconds-to-live read and the hits-to-down read (a burst downs him before the rate says so)
-                float x = kInf;
-                if (std::isfinite(f.recipientTtl)) x = f.recipientTtl / 10.0f;
-                if (std::isfinite(f.recipientHitsToDown) && t.urgencyHitsDiv > 0.0f) x = (std::min)(x, f.recipientHitsToDown / t.urgencyHitsDiv);
-                return std::isfinite(x) ? In(Clamp(x, 0.0f, 1.0f)) : In::Off();
-            }
-            case Cons::GroundNeed: {
-                if (c.family != Family::GiveGround) return In::Off();
-                // BEATEN: what is hitting him now leaves him seconds (6 s and more = no need).
-                float need = std::isfinite(f.selfTtl) ? Clamp(1.0f - f.selfTtl / 6.0f, 0.0f, 1.0f) : 0.0f;
-                // KITE: he fights at range, a foe that has to close is inside 450 units, and he could not afford it on him.
-                if (f.rangedDrawn && std::isfinite(f.meleeThreatDist) && std::isfinite(f.threatTtl))
-                    need = (std::max)(need, Clamp(1.0f - f.meleeThreatDist / 450.0f, 0.0f, 1.0f) * Clamp((20.0f - f.threatTtl) / 12.0f, 0.0f, 1.0f));
-                return need;
-            }
-            case Cons::BackOffNeed:
-                return c.family == Family::BackOff ? In(Clamp(f.backOffNeed, 0.0f, 1.0f)) : In::Off();
-            case Cons::BlockNeed:
-                if (c.family != Family::Block) return In::Off();
-                // Q-S-5: two or more taunted foes on the line = the full need whatever the time-to-live estimate says (it is unknown by default).
-                if (f.tauntedOnMe >= kGuardLineFoes) return 1.0f;
-                if (!f.foeSwinging) return In(0.0f);
-                // A swing is in the air: half the need for that alone, the rest by how few seconds he has.
-                return t.blockBase + (1.0f - t.blockBase) * (std::isfinite(f.selfTtl) ? Clamp(1.0f - f.selfTtl / 8.0f, 0.0f, 1.0f) : 0.0f);
-            case Cons::BashNeed:
-                if (c.family != Family::Bash) return In::Off();
-                return f.foeCasting ? 1.0f : (f.foeOnMe ? 0.4f : 0.15f);
-            case Cons::RegroupNeed: {
-                if (c.family != Family::Regroup) return In::Off();
-                float need = 0.0f;
-                // PEEL: the player is being hit and has seconds left (10 s = no need, 0 s = all of it)
-                if (f.recipientIsPlayer && std::isfinite(f.recipientTtl)) need = (std::max)(need, Clamp(1.0f - f.recipientTtl / 10.0f, 0.0f, 1.0f));
-                // FALL BACK: he has seconds left himself and the anchor stands away from what is hitting him
-                if (f.anchorSafer && std::isfinite(f.selfTtl)) need = (std::max)(need, Clamp(1.0f - f.selfTtl / 8.0f, 0.0f, 1.0f));
-                // TO THE HEALER: he is hurt (under 60 percent) and the anchor heals
-                if (f.anchorHealer) need = (std::max)(need, Clamp((0.6f - Clamp(f.selfHp, 0.0f, 1.0f)) / 0.6f, 0.0f, 1.0f));
-                return need;
-            }
-            case Cons::RegroupFar:    return c.family == Family::Regroup ? In(f.dist / 1000.0f) : In::Off();
-            case Cons::PostureTrade:
-                if (!melee || !std::isfinite(f.selfTtl)) return In::Off();
-                return Clamp(f.selfTtl / 10.0f, 0.0f, 1.0f);
-            case Cons::MortalTaunt:
-                if (!f.mortal || !std::isfinite(f.tauntTtl)) return In::Off();
-                return Clamp(f.tauntTtl / 12.0f, 0.0f, 1.0f);
-            case Cons::BoostMortalDanger: return B(f.mortal);
-            case Cons::ControlWorth:
-                if (!(f.controlSec > 0.0f)) return In::Off();
-                return Clamp(f.controlSec / 10.0f, 0.0f, 1.0f) * (0.4f + 0.6f * Clamp(f.foeHpPct, 0.0f, 1.0f));
-            case Cons::MagickaBuys:
-                if (c.family != Family::DrinkMagicka || f.castsWanted < 0.0f) return In::Off();
-                return Clamp(f.castsWanted / 3.0f, 0.0f, 1.0f);
-            case Cons::BoostPlayerDying:    return B(std::isfinite(f.playerTtl) && f.playerTtl < 5.0f);
-            case Cons::BoostRecipientDying:
-                // seconds to live under 5, or (11-17b, Jesper died from full health in one burst with no hit rate known) his OWN health under Tuning::dyingSelfHp
-                // 11-17g: or the next hit of the size he has been taking downs him (burst), or an ALLY's health under Tuning::dyingAllyHp (was his own only)
-                return B((std::isfinite(f.recipientTtl) && f.recipientTtl < 5.0f) || (f.recipientSelf && f.recipientHp < t.dyingSelfHp) ||
-                         (!f.recipientSelf && f.recipientHp < t.dyingAllyHp) ||
-                         (std::isfinite(f.recipientHitsToDown) && f.recipientHitsToDown <= t.dyingHitsToDown));
-            // LIGHT (S4)
-            case Cons::LightVeto:      return f.lightBuff ? B(f.recipientWantsDark) : In::Off();
-            case Cons::LightNeed:      return f.lightBuff && f.recipientLight >= 0.0f ? In(f.recipientLight) : In::Off();
-            case Cons::LightRank:      return f.lightBuff && f.lightRank >= 0.0f ? In(f.lightRank) : In::Off();
-            case Cons::SelfLight:      return c.family == Family::Sneak && f.selfLight >= 0.0f ? In(f.selfLight) : In::Off();
-            case Cons::LightOnStealth: return B(f.lightOnStealth);
-            // MOVEMENT (S1): read from SpotFacts by Spots.cpp, in no action family's set
-            case Cons::SpotPath: case Cons::SpotSight: case Cons::SpotExposure: case Cons::SpotFireLine: case Cons::SpotRange: case Cons::SpotPathExposed:
-            case Cons::SpotExits: case Cons::SpotAllyDist: case Cons::SpotHostileArea: case Cons::SpotLeash: case Cons::SpotClimb: case Cons::SpotDrop:
-            case Cons::SpotDetected: case Cons::SpotLight: case Cons::SpotFoeReach: case Cons::SpotLane: case Cons::SpotPortalBusy: case Cons::SpotServes:
-            case Cons::BoostSpotCover: case Cons::SpotRegionTrust: case Cons::SpotPathTrust: case Cons::SpotPathLight:
-            case Cons::HoldFoesOn: case Cons::HoldContact: case Cons::HoldFoeSpeed: case Cons::HoldFoeRanged: case Cons::HoldSight:
-            case Cons::HoldCover: case Cons::HoldNarrow: case Cons::HoldAllyFront: case Cons::HoldPlayer: case Cons::HoldKept: return In::Off();
-            case Cons::kCount:        break;
-            }
-            return In::Off();
+        // The kernel's read view of a Tuning (kernel/KScore.h ScoreTuning): every member is the Tuning member of the same name, postureDist is
+        // kPostureDist above (here, so the sim's run.sh can still rewrite its one initializer into a runtime knob). Input's bodies: kernel/KScore.h.
+        Kernel::ScoreTuning TuneView(const Tuning& t) {
+            Kernel::ScoreTuning v;
+            v.curve = t.curve.data();
+            v.actionWeight = t.actionWeight.data();
+            v.focus = t.focus.data();
+            v.postureDist = kPostureDist;
+            v.waivedRangeX = t.waivedRangeX;
+            v.occlusionHoldSec = t.occlusionHoldSec;
+            v.softCooldownSec = t.softCooldownSec;
+            v.emergencyOnlyMastered = t.emergencyOnlyMastered;
+            v.emergencyStrictAt = t.emergencyStrictAt;
+            v.offClassBase = t.offClassBase;
+            v.offClassEmergencyLift = t.offClassEmergencyLift;
+            v.offClassCap = t.offClassCap;
+            v.noHealRetreat = t.noHealRetreat;
+            v.noHealDrink = t.noHealDrink;
+            v.urgencyHitsDiv = t.urgencyHitsDiv;
+            v.blockBase = t.blockBase;
+            v.dyingSelfHp = t.dyingSelfHp;
+            v.dyingAllyHp = t.dyingAllyHp;
+            v.dyingHitsToDown = t.dyingHitsToDown;
+            v.kiteDistance = t.kiteDistance;
+            return v;
         }
 
     }

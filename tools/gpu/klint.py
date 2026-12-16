@@ -9,10 +9,18 @@ A line may carry `// klint-allow(<rule>): <why>` for a deliberate use (KCore.h's
 Two rules look past the line (G2 review F2):
   mutable-global  a variable declared at namespace scope that is not constexpr / top-level const (one copy every lane races on, like a
                   mutable static): in kernel files every such variable, elsewhere the __device__ / __managed__ / __constant__ ones.
-  hd-call         an MFO_HD body may call only MFO_HD functions (by NAME, collected over the whole linted tree, K:: included), language
+  hd-call         an MFO_HD body may call only MFO_HD functions (collected over the whole linted tree, K:: included), language
                   keywords and casts, fundamental-type conversions and __builtin_bit_cast. A host-only helper called from device code is
-                  caught here even where hipcc emits no device code for it. Name-based, not overload-resolved: a host-only overload that
-                  shares a name with an MFO_HD function is not seen (accepted: the kernel folder keeps one name per function).
+                  caught here even where hipcc emits no device code for it. A QUALIFIED call (Kernel::Score, In::Off, std::numeric_limits<
+                  float>::max, the parenthesised (std::min)(a, b) too) resolves to the scope it names: it passes only if an MFO_HD function of
+                  that name is declared in a namespace / class whose path ends with the qualifier, so Host::Score fails although Kernel::Score
+                  exists (MFO-B990). std::min / max / clamp and std::numeric_limits<T>::... pass (constexpr: host and device). Not calls of a
+                  function, so they pass: a lambda bound in the body (auto g = [...]), a parameter (a functor: function pointers are their own
+                  rule), a type's construction or functional cast (T(0), Pod(x): the linted files' struct / class / enum / using names and the
+                  template's type parameters; hipcc itself refuses a host-only constructor on the device) and a direct-initialised declaration
+                  (Pod p(x)). An UNQUALIFIED call is still name-based, not overload-resolved: a host function that shares its name with an
+                  MFO_HD one is not seen (accepted: the kernel folder keeps one name per function; host adapters of the same name live in
+                  another namespace, and a kernel body calls them only qualified, which fails).
 
   klint.py [--root <repo>]      lint the tree
   klint.py --selftest           every rule fires on its planted defects and stays quiet on their clean twins (exit 0 = the lint works)
@@ -45,7 +53,7 @@ RULES = [
     # forms (__expf, __sinf, __fdividef, __frsqrt_rn, __fmul_rz ...), __builtin_amdgcn_*, __ocml_* / __ockl_* / __nv_*, and the device-only
     # libm names (rsqrt, sincos, exp10, norm ...)
     ("device-intrinsic", re.compile(r"(?<!\w)__(?:(?:exp|exp2|exp10|log|log2|log10|pow|sin|cos|tan|sincos|sqrt|rsqrt|rcp|saturate|hypot|fdivide)\w*|"
-                                    r"[fd](?:add|sub|mul|div|rcp|sqrt|rsqrt|ma)_r\w*)\s*\(|"
+                                    r"[fd](?:add|sub|mul|div|rcp|sqrt|rsqrt|ma)f?_\w*)\s*\(|"
                                     r"\b__builtin_amdgcn_\w+|\b__(?:ocml|ockl|nv)_\w+|"
                                     r"(?<![\w.:>])(?:std::|::)?(?:rsqrtf?|rcbrtf?|rhypotf?|sincosf?|sincospif?|sinpif?|cospif?|exp10f?|norm3df|norm4df|"
                                     r"rnorm\w*|normf|fdividef)\s*\(")),
@@ -235,34 +243,142 @@ def hd_body(code, a, b):
     return -1
 
 
-def hd_names(code):
-    """Names of the MFO_HD functions a file defines or declares (constructors by their class name)."""
-    names = set()
+def scopes(code):
+    """(open, close, components) of every brace block: a namespace adds its name(s) (`namespace A::B` both, an anonymous one none), a
+    struct / class / union its name; every other block (a function body, an enum, an initializer) adds nothing."""
+    out, stack, last = [], [], 0
+    for i, ch in enumerate(code):
+        if ch == "{":
+            head = code[last:i]
+            comps = []
+            m = re.search(r"\bnamespace\s+([A-Za-z_][\w:]*)?\s*$", head)
+            if m:
+                comps = [c for c in (m.group(1) or "").split("::") if c]
+            elif "(" not in head and not re.search(r"\benum\b", head):
+                k = re.findall(r"\b(?:struct|class|union)\s+(?:alignas\s*\([^)]*\)\s*)?([A-Za-z_]\w*)", head)
+                if k: comps = [k[-1]]
+            stack.append((i, comps)); last = i + 1
+        elif ch == "}":
+            if stack:
+                o, comps = stack.pop(); out.append((o, i, comps))
+            last = i + 1
+        elif ch == ";":
+            last = i + 1
+    return out
+
+
+def path_at(scs, off):
+    return tuple(c for o, e, comps in sorted(scs) if o < off < e for c in comps)
+
+
+def hd_decls(code):
+    """(name, scope path) of the MFO_HD functions a file declares or defines. A constructor (its name is its class's) is recorded at the
+    class's own scope, so `detail::In(x)` resolves like `detail::Score(x)`."""
+    scs, out = scopes(code), []
     for a, b in mfo_hd_ranges(code):
         head = code[a:b]; k = head.find("(")
         ids = re.findall(r"[A-Za-z_]\w*", head[:k] if k >= 0 else "")
-        if ids: names.add(ids[-1])
-    return names
+        if not ids: continue
+        path = path_at(scs, a)
+        if path and path[-1] == ids[-1]: path = path[:-1]
+        out.append((ids[-1], path))
+    return out
+
+
+def hd_names(code):
+    """Names of the MFO_HD functions a file defines or declares (constructors by their class name)."""
+    return {n for n, _ in hd_decls(code)}
+
+
+TYPE_DECL = re.compile(r"\b(?:struct|class|union|enum(?:\s+class|\s+struct)?|typename)\s+(?:alignas\s*\([^)]*\)\s*)?([A-Za-z_]\w*)|"
+                       r"\busing\s+([A-Za-z_]\w*)\s*=")
+
+
+def type_names(code):
+    """Every type a file names (struct / class / union / enum, a `using X =` alias, a template's type parameter): `T(0)` or `Pod(x)` on one
+    of them is a functional cast or a construction, not a call (hipcc itself refuses a host-only constructor on the device)."""
+    return {m.group(1) or m.group(2) for m in TYPE_DECL.finditer(code)}
 
 
 CALL = re.compile(r"(?<![\w])((?:[A-Za-z_]\w*\s*::\s*)*)([A-Za-z_]\w*)\s*(?:<[\w\s:,*&]*(?:<[\w\s:,*&]*>[\w\s:,*&]*)*>)?\s*\(")
+PCALL = re.compile(r"\(\s*(::\s*)?((?:[A-Za-z_]\w*\s*::\s*)*)([A-Za-z_]\w*)\s*\)\s*\(")   # (std::min)(a, b): the parenthesised name form
+QUAL_BACK = re.compile(r"((?:[A-Za-z_]\w*\s*(?:<[^<>;{}()]*(?:<[^<>;{}()]*>[^<>;{}()]*)*>)?\s*::\s*)+)$")   # a qualifier with template args
+EXPR_KEYWORDS = set("return else case co_return co_yield throw do not and or new delete sizeof typeid".split())
+STD_OK = {"min", "max", "clamp"}   # std:: names an MFO_HD body may call (constexpr: host and device); std::numeric_limits<T>::... too
 
 
-def hd_calls(code, names):
-    """(offset, callee) of every call in an MFO_HD body to something that is not MFO_HD (see the module doc)."""
+def params_of(code, a, body):
+    """Parameter names of the MFO_HD function at a (its first parameter list), and the type parameters of a template head just before it."""
+    names = set()
+    k = code.find("(", a, body)
+    if k >= 0:
+        depth, j, start, parts = 0, k, k + 1, []
+        while j < body:
+            ch = code[j]
+            if ch in "(<[": depth += 1
+            elif ch in ")>]":
+                depth -= 1
+                if depth == 0: parts.append(code[start:j]); break
+            elif ch == "," and depth == 1: parts.append(code[start:j]); start = j + 1
+            j += 1
+        for p in parts:
+            p = p.split("=")[0]
+            ids = re.findall(r"[A-Za-z_]\w*", re.sub(r"\[[^\]]*\]", " ", p))
+            if len(ids) >= 2: names.add(ids[-1])
+    pre = code[max(0, a - 400):a]
+    m = re.search(r"template\s*<([^;{}]*)>\s*$", pre)
+    if m: names |= set(re.findall(r"\b(?:class|typename)\s+([A-Za-z_]\w*)", m.group(1)))
+    return names
+
+
+def qualifier_of(code, body, start, qual, back=True):
+    """The call's qualifier as components (template arguments dropped). With back, the part a CALL match could not see is recovered
+    backwards (std::numeric_limits<float>::max: the match starts at max). A leading '::' (the global scope) is the component ''."""
+    if back:
+        pre = code[max(body, start - 160):start]
+        mm = QUAL_BACK.search(pre)
+        if mm:
+            qual = mm.group(1) + qual; pre = pre[:mm.start()]
+        if re.search(r"(?<![\w>:])::\s*$", pre): qual = "::" + qual
+    glob = qual.lstrip().startswith("::")
+    q = re.sub(r"<[^<>]*(?:<[^<>]*>[^<>]*)*>", "", qual)
+    comps = [c for c in re.split(r"\s*::\s*", q.strip()) if c]
+    return ([""] if glob else []) + comps
+
+
+def hd_calls(code, hd, types):
+    """(offset, callee) of every call in an MFO_HD body to something that is not MFO_HD (see the module doc). hd: name -> set of scope
+    paths of the MFO_HD declarations of that name (the whole linted tree)."""
     bad = []
     for a, b in mfo_hd_ranges(code):
         body = hd_body(code, a, b)
         if body < 0: continue
-        for m in CALL.finditer(code, body, b):
-            name = m.group(2)
-            if name in names or name in HD_CALL_OK or HD_INT_TYPE.fullmatch(name): continue
-            if any(p.search(code, m.start(), m.end()) for p in OWN_RULE_CALLS): continue   # a libm / builtin / intrinsic call: its own rule says so
-            bad.append((m.start(), (m.group(1) or "") + name))
+        local = params_of(code, a, body) | set(re.findall(r"\bauto\s*&?\s*([A-Za-z_]\w*)\s*=\s*\[", code[body:b]))
+        hits = [(m.start(), m.group(1) or "", m.group(2), False) for m in CALL.finditer(code, body, b)]
+        hits += [(m.start(), (m.group(1) or "") + (m.group(2) or ""), m.group(3), True) for m in PCALL.finditer(code, body, b)]
+        for off, qual, name, paren in hits:
+            if name in HD_CALL_OK or HD_INT_TYPE.fullmatch(name): continue
+            end = code.find("(", off + (1 if paren else 0))
+            if any(p.search(code, off, end + 1) for p in OWN_RULE_CALLS): continue   # a libm / builtin / intrinsic call: its own rule says so
+            comps = qualifier_of(code, body, off, qual, back=not paren)
+            if not comps:
+                if name in local or name in types: continue                 # a lambda / functor parameter, a functional cast or construction
+                prev = re.search(r"([A-Za-z_]\w*)\s*$", code[max(body, off - 80):off])
+                if not paren and prev and prev.group(1) not in EXPR_KEYWORDS and not HD_INT_TYPE.fullmatch(prev.group(1)) and prev.group(1) not in HD_CALL_OK:
+                    continue                                                 # `Pod p(x);`: a direct-initialised declaration, not a call
+                if name in hd: continue                                      # unqualified: by name (the module doc's accepted limit)
+            else:
+                if comps == ["std"] and name in STD_OK: continue
+                if len(comps) >= 2 and comps[0] == "std" and comps[1] == "numeric_limits": continue
+                if name in types: continue                                  # a qualified type's construction, Kern::Pod(x)
+                want = tuple(c for c in comps if c)
+                if any(p[len(p) - len(want):] == want for p in hd.get(name, ())) and (comps[0] != "" or any(p == want for p in hd.get(name, ()))):
+                    continue                                                 # qualified: an MFO_HD declaration in a scope the qualifier names
+            bad.append((off, ("::".join(comps) + "::" if comps else "") + name))
     return bad
 
 
-def lint_text(path, src, whole, names=None):
+def lint_text(path, src, whole, hd=None, types=None):
     code, allow = blank(src)
     lines = code.split("\n")
     starts = [0]
@@ -290,7 +406,10 @@ def lint_text(path, src, whole, names=None):
         k = line_of(off)
         if "mutable-global" in allow.get(k + 1, set()): continue
         found.append((path, k + 1, "mutable-global", raw[k].strip()[:160]))
-    for off, callee in hd_calls(code, hd_names(code) if names is None else names):
+    if hd is None:
+        hd = {}
+        for n, p in hd_decls(code): hd.setdefault(n, set()).add(p)
+    for off, callee in hd_calls(code, hd, type_names(code) if types is None else types):
         k = line_of(off)
         if "hd-call" in allow.get(k + 1, set()): continue
         found.append((path, k + 1, "hd-call", ("calls %s: " % callee) + raw[k].strip()[:140]))
@@ -317,12 +436,15 @@ def lint_tree(root):
         try: src = open(f, encoding="utf-8", errors="replace").read()
         except OSError: continue
         if is_kern(f) or "MFO_HD" in src or DEVICE_VAR.search(src): todo.append((f, src, is_kern(f)))
-    names = set()
-    for _, src, _ in todo: names |= hd_names(blank(src)[0])           # every MFO_HD name in the tree: the callees an MFO_HD body may use
+    hd, types = {}, set()
+    for _, src, _ in todo:                                            # every MFO_HD function in the tree (name -> its scopes): the callees an
+        code = blank(src)[0]                                          # MFO_HD body may use; every type the linted files name
+        for n, p in hd_decls(code): hd.setdefault(n, set()).add(p)
+        types |= type_names(code)
     found, nhd = [], 0
     for f, src, whole in todo:
         if not whole: nhd += len(mfo_hd_ranges(blank(src)[0]))
-        found += lint_text(os.path.relpath(f, root), src, whole, names)
+        found += lint_text(os.path.relpath(f, root), src, whole, hd, types)
     return found, sum(1 for _, _, w in todo if w), nhd
 
 
@@ -345,6 +467,9 @@ PLANTED = {
                          ("const float r = rsqrtf(x);", "const float r = 1.0f / K::Sqrt(x);"),
                          ("const float r = __frsqrt_rn(x);", "const float r = 1.0f / K::Sqrt(x);"),
                          ("const float m = __fmul_rz(a, b);", "const float m = a * b;"),
+                         ("const float r = __fmaf_rn(a, b, c);", "const float r = a * b + c;"),     # MFO-B989: the float fma forms
+                         ("const float r = __fmaf_rd(a, b, c);", "const float r = a * b + c;"),
+                         ("const double r = __fma_rz(a, b, c);", "const double r = a * b + c;"),
                          ("const float s = __sinf(x);", "const float s = K::Sin(x);"),
                          ("const float r = __builtin_amdgcn_rcpf(x);", "const float r = 1.0f / x;"),
                          ("const float e = __ocml_exp_f32(x);", "const float e = K::Exp(x);"),
@@ -376,7 +501,28 @@ PLANTED = {
     "hd-call": [("MFO_HD inline float F(float x) { return HostHelper(x); }",
                  "MFO_HD inline float G(float x) { return x; } MFO_HD inline float F(float x) { return G(x); }"),
                 ("MFO_HD inline float F(float x) { return Util::Scale(x); }",
-                 "MFO_HD inline float F(float x) { return static_cast<float>(static_cast<int>(x)); }")],
+                 "MFO_HD inline float F(float x) { return static_cast<float>(static_cast<int>(x)); }"),
+                # MFO-B990: a qualified name resolves to the scope it names: Host::Score is not Dev::Score
+                ("namespace Dev { MFO_HD inline float Score(float x) { return x; } }\nMFO_HD inline float F(float x) { return Host::Score(x); }",
+                 "namespace Dev { MFO_HD inline float Score(float x) { return x; } }\nMFO_HD inline float F(float x) { return Dev::Score(x); }"),
+                ("namespace A::Dev { MFO_HD inline float Score(float x) { return x; } }\nMFO_HD inline float F(float x) { return detail::Score(x); }",
+                 "namespace A::Dev { MFO_HD inline float Score(float x) { return x; } }\nMFO_HD inline float F(float x) { return A::Dev::Score(x); }"),
+                ("struct P { MFO_HD static P Off() { return P(); } };\nMFO_HD inline P F() { return Q::Off(); }",
+                 "struct P { MFO_HD static P Off() { return P(); } };\nMFO_HD inline P F() { return P::Off(); }"),
+                # the parenthesised name form is a call too: only std::min / max / clamp pass
+                ("MFO_HD inline float F(float x) { return (Host::Clamp)(x); }",
+                 "MFO_HD inline float F(float x) { return (std::min)(x, 1.0f) + std::max(x, 0.0f) + std::clamp(x, 0.0f, 1.0f); }"),
+                ("MFO_HD inline float F(float x) { return std::abs(x); }",
+                 "MFO_HD inline float F(float x) { return x + std::numeric_limits<float>::max() + std::numeric_limits<float>::epsilon(); }"),
+                # a lambda, a functor parameter, a functional cast and a direct-initialised declaration are not calls of a function
+                ("MFO_HD inline float F(float x) { auto g = [&](float y) { return y * x; }; return h(x); }",
+                 "MFO_HD inline float F(float x) { auto g = [&](float y) { return y * x; }; return g(x); }"),
+                ("template <class G> MFO_HD inline float F(float x, G g) { return k(x); }",
+                 "template <class G> MFO_HD inline float F(float x, G g) { return g(x); }"),
+                ("template <class T> MFO_HD inline T Z() { return Make(0); }",
+                 "template <class T> MFO_HD inline T Z() { return T(0); }"),
+                ("struct Pod { float v; };\nMFO_HD inline float F(float x) { Pod p(x); return Host(p.v); }",
+                 "struct Pod { float v; };\nMFO_HD inline float F(float x) { Pod p(x); return Pod(x).v + p.v; }")],
 }
 TOP_LEVEL = {"mutable-global", "hd-call"}
 

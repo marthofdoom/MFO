@@ -1,5 +1,7 @@
 // iaus/Decide.cpp -- one tick's decision (design 4.4-4.8 and 5.1): ranking with ties, momentum, the commitment
 // window, the act floor, the rapport-sharpness pick, the walk order, and the Mind bookkeeping. PURE (iaus/Core.h).
+// GPU slice G3: the roll (Unit), the 5.1 pick (SharpPick), the pool (PoolEnd) and the tie rule (RankBefore, ClusterEnd, ClusterBefore,
+// TieKeyLess) are kernel/KPick.h, the scorer kernel/KScore.h. Decide keeps its containers and the order of its passes.
 #include "iaus/Iaus_internal.h"
 #include "iaus/Light.h"   // S4: whom a light goes to first
 
@@ -24,10 +26,6 @@ namespace MFO::Iaus {
             }
             float Kth() const { return n == cap ? v[cap - 1] : 0.0f; }
         };
-
-        auto TieKey(const Candidate& c) {
-            return std::make_tuple(static_cast<int>(c.family), static_cast<int>(c.f.posture), c.form, c.target);
-        }
     }
 
     namespace {
@@ -62,37 +60,8 @@ namespace MFO::Iaus {
         return kRankBase - static_cast<int>((std::min)(e, kMaxEpoch));
     }
 
-    float Unit(std::uint64_t seed, std::uint32_t epoch) {
-        // splitmix64 of (seed, epoch): a pure function, so a decision re-rolled on the next tick (the pick was
-        // transparent, nothing fired, the epoch did not advance) lands on the SAME pick -- no dither.
-        std::uint64_t z = seed ^ (static_cast<std::uint64_t>(epoch) * 0x9E3779B97F4A7C15ull) ^ 0xD1B54A32D192ED03ull;
-        z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
-        z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
-        z ^= z >> 31;
-        return static_cast<float>(z >> 40) / 16777216.0f;   // 24 bits -> [0,1)
-    }
-
     std::size_t SharpPick(std::span<const float> s, const Sharpness& sh, float u) {
-        if (s.empty()) return 0;
-        const float best = s[0];
-        const std::size_t k = (std::max)(1, sh.k);
-        std::size_t pool = 0;
-        for (std::size_t i = 0; i < s.size() && pool < k; ++i) {
-            if (s[i] >= sh.floor * best - 1e-6f) pool = i + 1;
-            else break;
-        }
-        if (pool <= 1 || !(sh.tau > 0.0f)) return 0;
-        std::array<float, 16> w{};
-        pool = (std::min)(pool, w.size());
-        float sum = 0.0f;
-        for (std::size_t i = 0; i < pool; ++i) { w[i] = std::exp((s[i] - best) / sh.tau); sum += w[i]; }
-        float acc = 0.0f;
-        const float target = u * sum;
-        for (std::size_t i = 0; i < pool; ++i) {
-            acc += w[i];
-            if (target < acc) return i;
-        }
-        return pool - 1;
+        return static_cast<std::size_t>(Kernel::SharpPick(Kern::KSpan<const float>(s.data(), static_cast<int>(s.size())), sh, u));
     }
 
     Decision Decide(const Mind& m, std::span<const Candidate> cands, const Profile& p, const Tuning& t,
@@ -107,6 +76,10 @@ namespace MFO::Iaus {
         TopK top;
         top.cap = (std::min)(std::size_t{ 16 }, static_cast<std::size_t>((std::max)({ 1, sh.k, t.maxTries })));
         d.ranked.reserve(32);
+        // The scorer's views (kernel/KScore.h), once a tick.
+        const auto recent = detail::RecentView(m);
+        const auto pv = detail::ProfileView(p);
+        const auto tv = detail::TuneView(t);
 
         auto scoreOne = [&](std::size_t i, float bestHeal, bool allowPrune) {
             const Candidate& c = cands[i];
@@ -120,7 +93,7 @@ namespace MFO::Iaus {
             // pruned running decision made the verdict depend on candidate order (review round 1, finding 1).
             const bool prune = allowPrune && !running && !spotAct && !c.f.lightBuff;   // S4: a light is never pruned, the tiers below read every one
             const float cutoff = prune ? (std::max)(t.actFloor, top.Kth() - t.tieEps) : 0.0f;
-            const auto o = detail::Score(c, m, p, t, in.rapportRank, bestHeal, mom, cutoff, nullptr);
+            const auto o = detail::Score(c, recent, pv, tv, in.rapportRank, bestHeal, mom, cutoff, nullptr);
             if (o.vetoed) {
                 ++d.vetoed;
                 if (o.vetoBy != Cons::kCount) {
@@ -240,29 +213,14 @@ namespace MFO::Iaus {
         // current target, then the higher effect per second, then the lower magicka cost per cast, then the lower (family, posture, form, target) key.
         auto& r = d.ranked;
         std::sort(r.begin(), r.end(), [&](const Scored& a, const Scored& b) {
-            if (a.score != b.score) return a.score > b.score;
-            return TieKey(cands[a.idx]) < TieKey(cands[b.idx]);
+            return Kernel::RankBefore(a.score, cands[a.idx], b.score, cands[b.idx]);
         });
         for (std::size_t i = 0; i < r.size();) {
-            std::size_t j = i + 1;
-            while (j < r.size() && r[i].score - r[j].score < t.tieEps) ++j;
+            const std::size_t j = static_cast<std::size_t>(Kernel::ClusterEnd(Kern::KSpan<const Scored>(r.data(), static_cast<int>(r.size())), static_cast<int>(i), t.tieEps));
             if (j - i > 1) {
                 std::sort(r.begin() + static_cast<std::ptrdiff_t>(i), r.begin() + static_cast<std::ptrdiff_t>(j),
                           [&](const Scored& a, const Scored& b) {
-                              const Candidate& ca = cands[a.idx];
-                              const Candidate& cb = cands[b.idx];
-                              if (healOrWard && ca.f.lightBuff != cb.f.lightBuff) return cb.f.lightBuff;   // S4: the cap above can reach 0
-                              if (a.running != b.running) return a.running;
-                              if (ca.f.currentTarget != cb.f.currentTarget) return ca.f.currentTarget;
-                              // 11-17b (field Jesper: every spell of a family tied and the CHEAPEST won, which is a concentration stream's per-second
-                              // cost, so the weakest spell was cast): the higher expected effect per second of cast first (Facts::effectRate; 0 when
-                              // unmeasured, which sorts last and changes nothing between two unmeasured), then the lower cost per CAST (a concentration
-                              // cost is per second: counted over its channel, Tuning::concChannelSec), then the key.
-                              if (ca.f.effectRate != cb.f.effectRate) return ca.f.effectRate > cb.f.effectRate;
-                              const float costA = ca.f.cost * (ca.f.concentration ? (std::max)(0.0f, t.concChannelSec) : 1.0f);
-                              const float costB = cb.f.cost * (cb.f.concentration ? (std::max)(0.0f, t.concChannelSec) : 1.0f);
-                              if (costA != costB) return costA < costB;
-                              return TieKey(ca) < TieKey(cb);
+                              return Kernel::ClusterBefore(cands[a.idx], a.running, cands[b.idx], b.running, healOrWard, t.concChannelSec);
                           });
             }
             i = j;
@@ -276,14 +234,8 @@ namespace MFO::Iaus {
         for (std::size_t i = 0; i < r.size(); ++i)
             if (r[i].running) { runPos = static_cast<int>(i); break; }
 
-        const float best = r[0].score;
-        std::size_t pool = 0, places = 0;
-        for (std::size_t i = 0; i < r.size() && places < static_cast<std::size_t>((std::max)(1, sh.k)); ++i) {
-            if (!(r[i].score >= sh.floor * best - 1e-6f)) break;
-            if (lightYields(r[i])) continue;   // S4: it takes no place of the pool
-            pool = i + 1;
-            ++places;
-        }
+        const std::size_t pool = static_cast<std::size_t>(Kernel::PoolEnd(Kern::KSpan<const Scored>(r.data(), static_cast<int>(r.size())), sh,
+                                                                           [&](int i) { return lightYields(r[static_cast<std::size_t>(i)]); }));
 
         auto stepFor = [&](std::size_t pos) {
             const bool running = r[pos].running;
@@ -346,12 +298,15 @@ namespace MFO::Iaus {
 
     std::size_t TopRanked(const Decision& d, std::span<const Candidate> cands, std::array<RankedAction, 3>& out, const MoveAsk& ask) {
         const Tuning& t = ask.tuning;
+        const auto recent = detail::RecentView(ask.mind);
+        const auto pv = detail::ProfileView(ask.profile);
+        const auto tv = detail::TuneView(t);
         std::vector<Scored> far;   // the best of each target
         for (std::size_t i = 0; i < ask.cands.size() && i < ask.sight.size(); ++i) {
             const Candidate& c = ask.cands[i];
             // He reaches that patient with a heal of some kind from here: nobody walks for another one. One on its hard cooldown reaches nobody (review F5).
             if (std::any_of(cands.begin(), cands.end(), [&](const Candidate& a) { return detail::IsHeal(a) && a.target == c.target && !(a.f.hardCooldownSec > 0.0f && a.f.hardCooldownLeft > 0.0f); })) continue;
-            const auto o = detail::Score(c, ask.mind, ask.profile, t, d.rapportRank, 0.0f, 1.0f, 0.0f, nullptr);
+            const auto o = detail::Score(c, recent, pv, tv, d.rapportRank, 0.0f, 1.0f, 0.0f, nullptr);
             if (o.vetoed) continue;
             float s = o.score;
             for (const Scored& r : d.ranked) {   // never over a patient he reaches from here (his own heal goes with him)
@@ -362,10 +317,10 @@ namespace MFO::Iaus {
             const auto same = std::find_if(far.begin(), far.end(), [&](const Scored& q) { return ask.cands[q.idx].target == c.target; });
             const Scored mine{ static_cast<std::uint16_t>(i), s, s, o.focus, false };
             if (same == far.end()) far.push_back(mine);
-            else if (s > same->score || (s == same->score && TieKey(c) < TieKey(ask.cands[same->idx]))) *same = mine;
+            else if (s > same->score || (s == same->score && Kernel::TieKeyLess(c, ask.cands[same->idx]))) *same = mine;
         }
         if (far.empty()) return TopRanked(d, cands, out);
-        std::sort(far.begin(), far.end(), [&](const Scored& a, const Scored& b) { return a.score != b.score ? a.score > b.score : TieKey(ask.cands[a.idx]) < TieKey(ask.cands[b.idx]); });
+        std::sort(far.begin(), far.end(), [&](const Scored& a, const Scored& b) { return Kernel::RankBefore(a.score, ask.cands[a.idx], b.score, ask.cands[b.idx]); });
         // Decide's own order stands (current target, effect rate, cost, the light tiers: review F1). A far row is INSERTED before the first row it beats, behind the
         // held action; the lights keep their order among themselves and go under every heal.
         std::vector<RankedAction> rows, lights, farRows;
@@ -396,13 +351,16 @@ namespace MFO::Iaus {
         int bestIdx = -1;
         float best = 0.0f;
         bool bestRunning = false;
+        const auto recent = detail::RecentView(m);
+        const auto pv = detail::ProfileView(p);
+        const auto tv = detail::TuneView(t);
         for (std::size_t i = 0; i < cands.size(); ++i) {
             const Candidate& c = cands[i];
             if (c.family != Family::Posture) continue;
             // The drawn category ("keep") carries the swap momentum; so does the category posture last fired.
             const bool running = c.f.postureCurrent || (m.hasPosture && KeyOf(c) == m.posture);
             const float mom = running ? t.postureMomentum : 1.0f;
-            const auto o = detail::Score(c, m, p, t, rank, 0.0f, mom, 0.0f, nullptr);
+            const auto o = detail::Score(c, recent, pv, tv, rank, 0.0f, mom, 0.0f, nullptr);
             if (o.vetoed) continue;
             // Best wins; within tieEps the running category wins; otherwise the earlier candidate stays.
             const bool better = bestIdx < 0 || o.score > best + t.tieEps ||

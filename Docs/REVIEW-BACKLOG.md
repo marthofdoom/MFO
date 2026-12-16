@@ -4778,9 +4778,11 @@ Reviewer verdict: nothing above SEV-3; F1 and F2 hold. R2-1 and R2-2 are carried
 
 ### MFO-B989 (SEV-4) -- klint device-intrinsic misses `__fmaf_rn/_rz/_ru/_rd` (re-review R2-1; CARRIED INTO G3)
 Raised against f0e62e7b. Reviewer's text: "the pattern needs `_r` straight after `ma`, so the double form `__fma_rn` fires but the float form does not, and the libm rule's lookbehind hides `fmaf` ... Fix: `[fd](?:...|ma)f?_\w*` plus a planted `__fmaf_rn`."
+- CLOSED by G3 (`feat/gpu-g3`): the device-intrinsic pattern is `[fd](?:add|sub|mul|div|rcp|sqrt|rsqrt|ma)f?_\w*`; planted `__fmaf_rn`, `__fmaf_rd` and `__fma_rz` fire in `klint.py --selftest`.
 
 ### MFO-B990 (SEV-4) -- klint hd-call pools names tree-wide and ignores the qualifier (re-review R2-2; CARRIED INTO G3)
 Raised against f0e62e7b. Reviewer's text: "`Host::Score(x)` passes as soon as any MFO_HD `Score` exists anywhere. G3's adapters (`Score`, `Input`, `Eval` ...) are where host and device functions will share names." False positives: lambda calls, `T(0)`, `std::numeric_limits<float>::max()`, functional casts, `std::min/max/clamp` (consider allowing those names).
+- CLOSED by G3 (`feat/gpu-g3`): hd-call resolves a qualified call (also the parenthesised `(q::f)(` form) to the namespace / class path it names, so `Host::Score` fails while `Kernel::Score` exists; `std::min/max/clamp` and `std::numeric_limits<T>::...` pass; lambdas bound in the body, parameters (functors), type construction / functional casts (the linted files' type names + template type params) and direct-initialised declarations are not calls. Planted pairs for each in `klint.py --selftest`; the unqualified name-based limit stays documented in the rule text.
 
 ### MFO-B991 (SEV-5) -- klint blind spots (re-review R2-3)
 Raised against f0e62e7b. Reviewer's text: "mutable-global misses `int g(0);`, `alignas(16) float buf[4];`, `extern \"C\" int g = 0;` without braces, and every declarator after the first in `const int a = 0, *p`. float-env misses `[[gnu::optimize(...)]]`, `__attribute__((__optimize__(...)))` and `_Pragma(\"GCC optimize ...\")`. function-pointer misses `using Fn = float(float); Fn*` and `&Foo`."
