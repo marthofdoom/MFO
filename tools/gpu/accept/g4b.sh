@@ -99,7 +99,7 @@ BH="$(for n in "${BINS[@]}"; do sha256sum < "$B/$n" | cut -c1-16; done | tr '\n'
 
 # ── knob: the knobs G4b moved into native/iaus/kernel/ still reach the binary through const_probe.sh; run.sh's patch dir carries the kernel ──
 KNOBS=("kFleeHealthLine|kernel/KDisengage.h|0.30|0.20" "kDrinkHealthLine|kernel/KTypes.h|0.34|0.50")
-s_knob() { local d="$OUTD/knob"; rm -rf "$d"; mkdir -p "$d"; local bad=0
+s_knob() { local d="$OUTD/knob"; rm -rf "$d"; mkdir -p "$d"; local bad=0 k n f v v1 v2 h h1 h2   # local: step() keeps its own n / h (dynamic scope)
     for k in "${KNOBS[@]}"; do IFS='|' read -r n f v1 v2 <<<"$k"
         for v in "$v1" "$v2"; do
             "${CPU[@]}" "$S/const_probe.sh" "$n" "$v" "$d/$n.$v" > "$d/$n.$v.log" 2>&1 || { echo "const_probe $n=$v failed"; tail -5 "$d/$n.$v.log"; return 2; }
