@@ -4718,3 +4718,19 @@ Raised against 79db7676 (Opus re-check r2 of feat/s5-f, 2026-12-15; full review 
 
 ### MFO-B975 (SEV-5) -- oracle_replay --check: a hand-given --pair/--nmin overrides every line of a tagged dump (review r2 R9)
 Raised against 79db7676 (Opus re-check r2 of feat/s5-f, 2026-12-15; full review _agentlogs/mfo/review-s5-f-r2.md). Deferred under rule 9. Reviewer's text: "oracle_replay --check: a hand-given --pair/--nmin now overrides EVERY decision of a tagged dump, including order races whose `rp` differs (0 vs 0.3). Say "override applies to all lines" in the usage, or apply it only to untagged lines."
+
+## feat/gpu-g0 (G0 probes), Opus review of 86b5c689 (_agentlogs/mfo/review-gpu-g0.md), deferred under rule 9
+
+Fixed in the closing round: F1 (copy vs original gated at 0 for cast, NearestTri count on the VERDICT and in plan 9), F2 (VERDICT says the kernel log was unreadable), F3 (g0.sh refuses a dirty tree). F7's G2 note is in the plan's G2 row. Remaining:
+
+### MFO-B976 (SEV-4) -- G0 slot-maxima coverage is a floor, not a maximum (review F4)
+Raised against 86b5c689. Reviewer's text: "simmax.txt: hazards=0, hazardHits=0, lit_per_body=0, late=0 in every family (no family exercises hazards or the light sampler), and class-oracle-v3 was cut at the 600 s bound (rc 124). The plan's "26 to 65 KB a slot" and the maxima list will size G3's InlineVec capacities; say in the plan which containers were never exercised and that those capacities are unmeasured (the loud overflow flag is the backstop, so not silent)."
+
+### MFO-B977 (SEV-5) -- SimMaxima.h comment inaccurate (review F5)
+Raised against 86b5c689. Reviewer's text: ""the hooks in World.h and Oracle.h sit on lines that already existed, so no __LINE__ moves" -- true for those two, but Data.h, MoveWorld.h and Policy.h each INSERT a line. Harmless (binary identity proves it), but the comment implies a property that does not hold for 3 of 5. Also G0Max::Min treats 0 as "unset", so a real 0-byte copy would be overwritten by the next value (cosmetic)."
+
+### MFO-B978 (SEV-5) -- g0.sh bounds and labels (review F6)
+Raised against 86b5c689. Reviewer's text: "Build, identity and simmax_build steps (hipcc, g++, run.sh) have no timeout (probes 1800 s, families 600 s are bounded). rays_real is called "informational" in the header but a failure in it FAILs the verdict. The headline "x19.7" is over host4 x 2.5 (an estimate, disclosed in plan 9). Resume skips a step recorded rc=1 forever until its inputs change (honest, but a transient desk/kernel failure sticks)."
+
+### MFO-B979 (SEV-5, principle 12) -- RayK.h is a second copy of CastRay/NearestTri (review F7)
+Raised against 86b5c689. Reviewer's text: "Acceptable as a probe (copy_vs_orig detects drift), but it is two readers of one thing; G2's KCore.h must replace it, and the plan should say RayK.h is deleted then so it does not become a permanent twin. KMath.h's Pow/Hypot will also be rewritten in G2 for host speed, so G0's bitwise result does not carry over: G2 must rerun probe (b) on the new K:: (E3 covers it later at G8; earlier is cheaper)." The plan's G2 row now says both; the backlog entry stays open until G2 lands.

@@ -15,6 +15,7 @@ OUTD=""; while [[ $# -gt 0 ]]; do case "$1" in --out) OUTD="$2"; shift 2;; *) ec
 [[ "$OUTD" == /tmp/* ]] && { echo "g0.sh: --out must be durable, not /tmp" >&2; exit 2; }
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 SHA="$(git -C "$ROOT" rev-parse --short=8 HEAD)"
+if [[ -n "$(git -C "$ROOT" status --porcelain --untracked-files=no -- native tools)" ]]; then echo "g0.sh: refusing a dirty tree (the proofs build the working tree but are labelled with HEAD's SHA); commit or stash first" >&2; exit 2; fi
 mkdir -p "$OUTD"/{steps,logs,build}; OUTD="$(cd "$OUTD" && pwd)"
 V="$OUTD/VERDICT"; rm -f "$V"
 CPU=(taskset -c 0-3 nice -n 19)
@@ -165,10 +166,10 @@ SMALL="$(sed -n 1p "$OUTD/simmax.txt" 2>/dev/null | tr ' ' '\n' | grep -E '^(bod
 NUM="hip $(grep -o 'HIP version: [0-9.]*' "$OUTD/toolchain.txt" | cut -d' ' -f3) gfx1101=$(kv info.txt arch), K:: bitwise diffs=$KD over $KN x 10 fns, rays/s gpu=$RV cpu16est=$RH (x$RR), fp64/fp32=$(kv fp.txt fp64_over_fp32), maxima: $SMALL"
 DET=( "toolchain: $(grep -E '^(hipcc|packages|rocminfo_gfx|displays)' "$OUTD/toolchain.txt" | tr '\n' ' ' | cut -c1-400)"
       "fp: fp32 $(kv fp.txt fp32_fma_gflops) GFLOPS, fp64 $(kv fp.txt fp64_fma_gflops) GFLOPS, launch+sync mean $(kv fp.txt launch_sync_mean_us) us p99 $(kv fp.txt launch_sync_p99_us) us"
-      "desk: $(kv desk.txt launches) launches at ${DM} ms target, p50 $(kv desk.txt kernel_ms_p50) p99 $(kv desk.txt kernel_ms_p99) max $(kv desk.txt kernel_ms_max) ms, kernel log faults $(kv desk.txt kernel_log_amdgpu_faults)"
+      "desk: $(kv desk.txt launches) launches at ${DM} ms target, p50 $(kv desk.txt kernel_ms_p50) p99 $(kv desk.txt kernel_ms_p99) max $(kv desk.txt kernel_ms_max) ms, kernel log faults $(if grep -q '^kernel_log unreadable' "$OUTD/desk.txt"; then echo 'UNREADABLE (not checked)'; else kv desk.txt kernel_log_amdgpu_faults; fi)"
       "rays (fixtures): host1 $(kv rays.txt cast_per_s_host1) host4 $(kv rays.txt cast_per_s_host4) gpu $(kv rays.txt cast_per_s_gpu)/s; nearest host4 $(kv rays.txt nearest_per_s_host4) gpu $(kv rays.txt nearest_per_s_gpu)/s"
       "rays (places): $(kv rays_real.txt cast_per_s_host4) host4, $(kv rays_real.txt cast_per_s_gpu) gpu, x$(kv rays_real.txt cast_gpu_over_host16_estimate) over host16 est"
-      "copy vs original: cast verdicts differ $(kv rays.txt copy_vs_orig_cast_by_differs), t bits differ $(kv rays.txt copy_vs_orig_cast_t_differs), nearest tri differ $(kv rays.txt copy_vs_orig_nearest_tri_differs)"
+      "copy vs original: cast verdicts differ $(kv rays.txt copy_vs_orig_cast_by_differs), t bits differ $(kv rays.txt copy_vs_orig_cast_t_differs), nearest tri differ $(kv rays.txt copy_vs_orig_nearest_tri_differs), NearestTri projected points differ (ungated, K::Hypot vs hypotf) $(kv rays.txt copy_vs_orig_nearest_on_differs) fixtures / $(kv rays_real.txt copy_vs_orig_nearest_on_differs) places"
       "identity: $(tr '\n' ' ' < "$OUTD/identity.txt" 2>/dev/null)"
       "simmax: $(sed -n 1p "$OUTD/simmax.txt" 2>/dev/null | cut -c1-600)" )
 if [[ ${#FAILS[@]} -eq 0 ]]; then { echo "PASS G0 $SHA: $NUM"; printf '%s\n' "${DET[@]}"; } > "$V"

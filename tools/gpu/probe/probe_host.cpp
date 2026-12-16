@@ -227,7 +227,7 @@ namespace {
         o.Check("cast_gpu_equals_host_copy", mismatchG == 0, std::to_string(mismatchG) + " rays differ");
         o.Check("nearest_gpu_equals_host_copy", mismatchNG == 0, std::to_string(mismatchNG) + " queries differ");
         o.Check("cast_no_overflow", overflow == 0, std::to_string(overflow) + " rays overflowed the crossing list");
-        o.Check("copy_matches_original_verdicts", origBy * 10000 <= totR, std::to_string(origBy) + " of " + std::to_string(totR) + " ray verdicts differ (gate 1 in 10000: K::Hypot vs glibc hypotf)");
+        o.Check("copy_matches_original_cast_exactly", origBy == 0 && origT == 0, std::to_string(origBy) + " of " + std::to_string(totR) + " ray verdicts and " + std::to_string(origT) + " hit distances differ (gate 0; NearestTri points are reported, not gated: " + std::to_string(origNOn) + " differ, K::Hypot vs glibc hypotf)");
         return o.ok ? 0 : 1;
     }
 
