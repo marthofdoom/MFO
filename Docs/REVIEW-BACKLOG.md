@@ -4643,3 +4643,38 @@ Raised against bb72865a (Opus review of the fix round of feat/ca-1, 2026-12-15, 
 
 ### MFO-B947 (SEV-5) -- CA-1: a UTF-8 BOM in a seed file is Refused (the DLL strips it)
 Raised against bb72865a (Opus review of the fix round of feat/ca-1, 2026-12-15, SEV-5; full review /mnt/gaming/modlists/Projects/_agentlogs/mfo/review-ca-1-fix.md). Deferred under rule 9. Reviewer, verbatim: "A UTF-8 BOM in a seed or template file is Refused (the DLL strips the BOM). This predates the fix round and fails loudly."
+
+### MFO-B948 (SEV-4) -- classless flee: tuned tree-OFF rows were searched without this flee
+Raised against 4c2dd855 (Opus review of fix/classless-flee, 2026-12-15, F3; full review _agentlogs/mfo/review-classless-flee.md). Deferred under rule 9. Reviewer's text: The tree-OFF base curve rows (ClassCurves kBaseOffFirst.., the CA-1 live table, edge_search.py / tune_driver.py BASE cells) were fitted while those cells could never flee. Their values are now measured against a different behaviour. Not a defect of this diff; the next class-agnostic round must treat the off cells as moved (re-measure / revalidate them, not compare against their old record). Put it in the round plan so it is not mistaken for a regression.
+
+### MFO-B949 (SEV-5) -- classless flee: Oracle.h Ext::Flee edit is dead code; the live oracle gate was already open
+Raised against 4c2dd855 (Opus review of fix/classless-flee, 2026-12-15, F5; full review _agentlogs/mfo/review-classless-flee.md). Deferred under rule 9. Reviewer's text: Oracle.h:188-190: Ext::Hide/Ext::Flee are "offered by nothing" since 11-17 (kept for old logs). The oracle reaches the flee only through the catalogue Disengage candidate, refused by ClassRefuses only when `!g.disengage` (Oracle.h:272), which the off cells already passed. So IAUS and oracle agree through Generate -> FleeWanted; the Ext::Flee change is harmless consistency, not the fix.
+
+### MFO-B950 (SEV-5) -- classless flee: unresolved class, tree OFF flees but tree ON does not (pre-existing)
+Raised against 4c2dd855 (Opus review of fix/classless-flee, 2026-12-15, F6; full review _agentlogs/mfo/review-classless-flee.md). Deferred under rule 9. Reviewer's text: SpellBook.cpp GateFor: tree OFF with `def == nullptr` -> resolved=false, disengage=true -> FleeWanted can be true. Under Q63 ("tree OFF = no class restriction") this is CORRECT (author doubt 4 answered: yes). Tree ON with no def ("not resolved yet: nothing is class-gated") returns the defaults, where `disengage=false`, so it cannot flee, contrary to its own comment. Transient window, pre-existing, not introduced here.
+
+### MFO-B951 (SEV-4) -- principle 13 follow-up: hide-or-run from actor facts
+Raised against 4c2dd855 (Opus review of fix/classless-flee, 2026-12-15, answer 3). Deferred under rule 9. Follow-up: hide-or-run for every follower decided from actor facts (Sneak skill, armor weight, light, cover), not from a class flag. Reviewer's text: "No hide for classless" is sound AS A FIRST STEP only: the hide run is tied to the sneak-class flag (and ends into G2's sneak hold), and a classless follower has no such flag. Under principle 13's actor-generic aim, whether a person hides or runs depends on HIM, not on a class. Recommend a follow-up card: choose hide vs flee from actor facts, so a classless sneaky follower (or any NPC later) hides.
+
+### MFO-B952 (SEV-4) -- class pick cap: "Finished" is a proxy for T3
+Raised against 6cffd88a (Opus review of feat/class-pick-t3-cap, 2026-12-15, F5; full review _agentlogs/mfo/review-class-pick-cap.md). Deferred under rule 9. Reviewer's text: Defaults.cpp:12-14 / :66: tier 3+ ships NO default set (parked by marth), so EquipClass of any T3 class is "Kept". Finished() on a T3 class therefore measures placeholder rows in data the equip never applies. Choosable T3 classes still equip with no class defaults. That matches "allow up to t3" as literally ruled, but "finished" for T3 means less than it says. Record it; no code change asked.
+
+### MFO-B953 (SEV-5) -- class pick cap: greyed Equip button on a gamepad
+Raised against 6cffd88a (Opus review of feat/class-pick-t3-cap, 2026-12-15, F7). Deferred under rule 9. Reviewer's text: (doubt 4, gamepad) BeginDisabled is the same pattern the tab already uses (Unequip, Reset). The reason also sits on the row as text, so a gamepad player who cannot hover still reads it. Untested in the field but low risk.
+
+### MFO-B954 (SEV-5) -- class pick cap: State column may clip at narrow widths
+Raised against 6cffd88a (Opus review of feat/class-pick-t3-cap, 2026-12-15, F8). Deferred under rule 9. Reviewer's text: (doubt 5, wrap) `TextUnformatted` after SameLine in the stretch State column does not wrap. With "Unlocked  [Mastered]  <passive>" plus "Coming later: G5, G6" it can clip at narrow widths. Cosmetic. (Closing round 2026-12-15: the on-screen text is now plain "Coming later", shorter; the clipping shape remains.)
+
+### MFO-B960 (SEV-4) -- Necromancer's G7 row is not in IsLateDefaultRow
+Raised against 2e91dac0 (Opus review of fix/summon-rows, 2026-12-15; full review _agentlogs/mfo/review-summon-rows.md). Deferred under rule 9. Id picked from B960 up because origin/feat/class-pick-t3-cap may add B952-B954. Reviewer's text: IsLateDefaultRow (Defaults.cpp ~359) names cond.self_no_summon and cond.foe_attacking_my_summon only. The Necromancer set gained cond.corpse_within too, so an old untouched Necromancer table would classify as Edited (and log "the player's table stands") the day T3 defaults are laid. Latent today (FullDefaults(T3) = nullopt, and no T3 table was ever laid from defaults, so no old T3 default tables exist). Add kCondCorpseWithin, or document why not, before T3 defaults ship.
+
+### MFO-B961 (SEV-5) -- "edited table" info line repeats on every load forever
+Raised against 2e91dac0 (Opus review of fix/summon-rows, 2026-12-15). Deferred under rule 9. Reviewer's text: MigrateLateDefaultsOnLoad logs one info line per Conjurer whose table is Edited on EVERY load (Edited is never recorded). Harmless; once-per-session or a debug level would do.
+
+### MFO-B962 (SEV-5) -- stored-table classification uses the CURRENT rank's slots
+Raised against 2e91dac0 (Opus review of fix/summon-rows, 2026-12-15). Deferred under rule 9. Reviewer's text: ClassifyTable for a stored (left-class) table uses SlotsForRank(current rank). For Conjurer it is exact (old set = 3 rows <= minimum 3 slots), but a future late row on a class whose old set is longer than rank-I slots would misclassify a table stored at a lower rank as Edited (missed migration, never a clobber). Comment it at IsLateDefaultRow, the "one place to extend".
+
+(The review's second SEV-4, "rank-1 Conjurer table loses the magicka potion", was NOT deferred: marth ruled 2026-12-15 "Leave out attack" and the table was reordered in the same round.)
+
+### MFO-B963 (SEV-5) -- a DEV save holding the round-1 Conjurer order reads as Edited
+Raised against de89ce7a (Opus re-check of fix/summon-rows round 2, 2026-12-15; full review _agentlogs/mfo/review-summon-rows-r2.md). Deferred under rule 9. Reviewer's text: A Deck DEV build of 2e91dac0 laid [summon, my-summon, attack-any(, potion, dagger)]. Against the new set it classifies Edited and is left as is (info line each load). Never a clobber; dev saves only. Re-equip or accept.

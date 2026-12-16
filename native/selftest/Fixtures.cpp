@@ -618,6 +618,15 @@ namespace MFO::SelfTest {
         });
     }
 
+    void PostDispelSummons(RE::FormID a_follower, RE::FormID a_spell, const char* a_why) {
+        MainThread::Post([a_follower, a_spell, why = std::string(a_why)]() {
+            SummonRunSlot slot;   // UndoSummonSlot's dispel only: no GMST lift to put back
+            slot.follower = a_follower;
+            slot.spell    = a_spell;
+            UndoSummonSlot(slot, true, why.c_str());
+        });
+    }
+
     void RestoreSummonSlotNow(const char* a_why) {
         std::optional<SummonRunSlot> slot;
         {

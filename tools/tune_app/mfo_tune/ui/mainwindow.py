@@ -29,10 +29,15 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(SimRunTab(self.ctx), "Oracle / scenario runs")
         self.tabs.addTab(FilesTab(self.ctx), "Tuning files")
         self.tabs.addTab(SettingsTab(self.ctx), "Settings")
+        self.ctx.changed.connect(self._tab_title)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.ctx.refresh)
         self.timer.start(4000)
         self.ctx.refresh()
+
+    def _tab_title(self):
+        n = sum(1 for d in self.ctx.run_dirs if (self.ctx.unfinished(d) or {}).get("kind") == "interrupted")
+        self.tabs.setTabText(self.tabs.indexOf(self.current), "Current runs (%d interrupted)" % n if n else "Current runs")
 
     def show_run(self, d):
         self.tabs.setCurrentWidget(self.current)

@@ -361,6 +361,9 @@ namespace MFO::SelfTest {
     void PostRespawn(std::uint32_t a_token, const std::string& a_testId, RE::FormID a_follower, const SpawnSpec& a_spec);
     // 86e3e89w7 S1: restore the follower's Magicka damage (a summon run's manaKeepFull, posted every step). Main-thread closure.
     void PostManaTopUp(RE::FormID a_follower);
+    // class.conjurer_summons: dispel every effect of a_spell on the follower (his summon, the run's own cast; the same dispel the summon runs'
+    // cleanup uses, UndoSummonSlot). Main-thread closure; logged. Not a ledger fixture: the creature is a product result, not a fixture.
+    void PostDispelSummons(RE::FormID a_follower, RE::FormID a_spell, const char* a_why);
     // 86e3e89w7 S1: put a summon run's GMST lift back and free the slot (ClearAll: MAIN thread, pump stopped).
     void RestoreSummonSlotNow(const char* a_why);
     // M-C0: a MID-RUN magicka lend on the run's ledger (a_permanent: kPermanent, else kTemporary), main thread, read back; the

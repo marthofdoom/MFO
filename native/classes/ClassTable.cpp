@@ -63,12 +63,8 @@ namespace MFO::Classes {
         }
 
         // Placeholder opcode names (NOT in Vocabulary.h; the plan card that appends each is the second column).
-        constexpr const char* kTodoSneak        = "todo.act.sneak";                  // G1
         constexpr const char* kTodoShout        = "todo.act.shout";                  // G8
         constexpr const char* kTodoMark         = "todo.act.mark";                   // H-MARK (class-gated, G15)
-        constexpr const char* kTodoNoSummon     = "todo.cond.self_no_summon";        // G5 (cond.self_has_summon, negated)
-        constexpr const char* kTodoFoeHitsMySummon = "todo.cond.foe_attacking_my_summon"; // G6
-        constexpr const char* kTodoCorpse       = "todo.cond.corpse_within";         // G7
         constexpr const char* kTodoChargeAtMe   = "todo.cond.hostile_spell_charging_at_me"; // G11
 
         // ── weapon sets ─────────────────────────────────────────────────────────────────────────────
@@ -127,10 +123,9 @@ namespace MFO::Classes {
             G(Vocab::kCondSelfOutOfArrows, Vocab::kActLootArrows, 1.0f),
             G(Vocab::kCondFoeWithinRange, Vocab::kActEquipMelee, 150.0f),
             G(Vocab::kCondFoeAny, Vocab::kActEquipRanged) };
-        // Sneak classes: sneak "regardless of player action" = an always-true row (G1); Steal (G13) and Pick locks (G14) are LOGISTICS
+        // Sneak classes: sneak "regardless of player action" is the Always->Sneak row LayLogisticsDefaults lays for every kSneakAlways class (no row here); Steal (G13) and Pick locks (G14) are LOGISTICS
         // rows: Defaults.cpp keeps them out of the combat table and lays them in the logistics one (first equip of the class).
         constexpr DefaultGambit kThiefG[] = {
-            Todo(Vocab::kCondAlways, kTodoSneak, "G1"),
             G(Vocab::kCondFoeLowestHp, Vocab::kActAttack),
             G(Vocab::kCondFoeFleeing, Vocab::kActAttack),
             G(Vocab::kCondDark, Vocab::kActSteal),        // card G13: LOGISTICS rows (Defaults.cpp lays them in the logistics table, first equip)
@@ -143,10 +138,10 @@ namespace MFO::Classes {
             G(Vocab::kCondFoeAny, Vocab::kActCastTarget, 0.0f, SpellRole::Destruction, kSelf),
             G(Vocab::kCondSelfMpBelow, Vocab::kActDrinkMagickaPotion, 0.20f) };
         constexpr DefaultGambit kConjurerG[] = {
-            Todo(kTodoNoSummon, Vocab::kActCastSelf, "G5", 0.0f, SpellRole::Summon),
-            Todo(kTodoFoeHitsMySummon, Vocab::kActCastTarget, "G6", 0.0f, SpellRole::Attack, kSelf),
-            G(Vocab::kCondFoeAny, Vocab::kActCastTarget, 0.0f, SpellRole::Attack, kSelf),
-            G(Vocab::kCondSelfMpBelow, Vocab::kActDrinkMagickaPotion, 0.25f),
+            G(Vocab::kCondSelfNoSummon, Vocab::kActCastSelf, 0.0f, SpellRole::Summon),
+            G(Vocab::kCondFoeAttackingMySummon, Vocab::kActCastTarget, 0.0f, SpellRole::Attack, kSelf),
+            G(Vocab::kCondSelfMpBelow, Vocab::kActDrinkMagickaPotion, 0.25f),   // marth 2026-12-15: rank I (3 slots) = summon / my-summon / potion; "attack any" is left out there
+            G(Vocab::kCondFoeAny, Vocab::kActCastTarget, 0.0f, SpellRole::Attack, kSelf),   // arrives at rank II
             G(Vocab::kCondFoeWithinRange, Vocab::kActEquipMelee, 150.0f) };   // dagger when something is on it
         // Trimmed set (marth): heal player < 50, ally < 50, self < 50, magicka potion, nearest enemy.
         constexpr DefaultGambit kHealerG[] = {
@@ -194,7 +189,6 @@ namespace MFO::Classes {
             Todo(Vocab::kCondFoeAttackingMeMelee, kTodoMark, "H-MARK"),
             G(Vocab::kCondFoeAny, Vocab::kActEquipRanged) };
         constexpr DefaultGambit kMasterThiefG[] = {   // Thief's set, fleeing foes first; sneak always on
-            Todo(Vocab::kCondAlways, kTodoSneak, "G1"),
             G(Vocab::kCondFoeFleeing, Vocab::kActAttack),
             G(Vocab::kCondFoeLowestHp, Vocab::kActAttack),
             G(Vocab::kCondDark, Vocab::kActSteal),        // card G13: LOGISTICS rows (Defaults.cpp lays them in the logistics table, first equip)
@@ -208,9 +202,9 @@ namespace MFO::Classes {
             G(Vocab::kCondFoeAny, Vocab::kActCastTarget, 0.0f, SpellRole::Destruction, kSelf),
             G(Vocab::kCondSelfMpBelow, Vocab::kActDrinkMagickaPotion, 0.20f) };
         constexpr DefaultGambit kNecromancerG[] = {   // Conjurer's set + reanimate a corpse
-            Todo(kTodoNoSummon, Vocab::kActCastSelf, "G5", 0.0f, SpellRole::Summon),
-            Todo(kTodoCorpse, Vocab::kActCastTarget, "G7", 0.0f, SpellRole::Reanimate, kSelf),
-            Todo(kTodoFoeHitsMySummon, Vocab::kActCastTarget, "G6", 0.0f, SpellRole::Attack, kSelf),
+            G(Vocab::kCondSelfNoSummon, Vocab::kActCastSelf, 0.0f, SpellRole::Summon),
+            G(Vocab::kCondCorpseWithin, Vocab::kActCastTarget, 0.0f, SpellRole::Reanimate, kSelf),
+            G(Vocab::kCondFoeAttackingMySummon, Vocab::kActCastTarget, 0.0f, SpellRole::Attack, kSelf),
             G(Vocab::kCondFoeAny, Vocab::kActCastTarget, 0.0f, SpellRole::Attack, kSelf),
             G(Vocab::kCondSelfMpBelow, Vocab::kActDrinkMagickaPotion, 0.25f),
             G(Vocab::kCondFoeWithinRange, Vocab::kActEquipMelee, 150.0f) };
@@ -229,7 +223,7 @@ namespace MFO::Classes {
             G(Vocab::kCondFoeWithinRange, Vocab::kActAttack, 400.0f),
             G(Vocab::kCondFoeAny, Vocab::kActEquipMelee) };
         constexpr DefaultGambit kSorcererG[] = {
-            Todo(kTodoNoSummon, Vocab::kActCastSelf, "G5", 0.0f, SpellRole::Summon),
+            G(Vocab::kCondSelfNoSummon, Vocab::kActCastSelf, 0.0f, SpellRole::Summon),
             G(Vocab::kCondAlways, Vocab::kActCastSelf, 0.0f, SpellRole::BoundWeapon),   // a bound weapon must count as melee for equip authority: G17
             G(Vocab::kCondFoeAny, Vocab::kActAttack) };
         // CHOICE: the ally heal threshold is the 70% party-healthy mark (marth: "the same 70% party healthy threshold"); the
@@ -273,14 +267,12 @@ namespace MFO::Classes {
             G(Vocab::kCondFoeHighestHp, Vocab::kActAttack),
             G(Vocab::kCondFoeAny, Vocab::kActEquipMelee) };
         constexpr DefaultGambit kNightingaleG[] = {
-            Todo(Vocab::kCondAlways, kTodoSneak, "G1"),
             G(Vocab::kCondFoeIsCaster, Vocab::kActAttack),
             G(Vocab::kCondFoeFleeing, Vocab::kActEquipMelee),
             G(Vocab::kCondDark, Vocab::kActSteal),        // card G13: LOGISTICS rows (Defaults.cpp lays them in the logistics table, first equip)
             G(Vocab::kCondAlways, Vocab::kActPickLocks),  // card G14
             G(Vocab::kCondFoeAny, Vocab::kActEquipRanged) };
         constexpr DefaultGambit kListenerG[] = {
-            Todo(Vocab::kCondAlways, kTodoSneak, "G1"),
             G(Vocab::kCondFoeLowestHp, Vocab::kActAttack),
             G(Vocab::kCondFoeHpBelow, Vocab::kActPowerAttack, 0.25f, SpellRole::None, kSelf, 10.0f),
             Ctl(Vocab::kCondFoeCountAtLeast, Vocab::kActCastTarget, 3.0f, SpellRole::Fear),
@@ -410,6 +402,15 @@ namespace MFO::Classes {
         // marth 11-24: the Nightblade counts as a sneaking class for LIGHT, and for nothing else kSneakAlways says. A Knight does not
         static_assert(WantsDark(kTableC[static_cast<std::size_t>(Id::Nightblade)].flags) && (kTableC[static_cast<std::size_t>(Id::Nightblade)].flags & kSneakAlways) == 0);
         static_assert(WantsDark(kTableC[static_cast<std::size_t>(Id::Thief)].flags) && !WantsDark(kTableC[static_cast<std::size_t>(Id::Knight)].flags));
+        // marth 2026-12-15 (Classes.h kMaxChoosableTier / Finished): the choosable-tier predicate refuses T4 and T5 and allows T1-T3; a
+        // class with a Todo row is unfinished, one with only NotApplied (T1 ruling) rows is finished.
+        static_assert(TierChoosable(1) && TierChoosable(2) && TierChoosable(3) && !TierChoosable(4) && !TierChoosable(5) && !TierChoosable(0),
+                      "classes/ClassTable.cpp: only tiers 1-3 are choosable");
+        static_assert(Choosable(kTableC[static_cast<std::size_t>(Id::Melee)]) && Choosable(kTableC[static_cast<std::size_t>(Id::Knight)]) &&
+                      Choosable(kTableC[static_cast<std::size_t>(Id::Thief)]) && Choosable(kTableC[static_cast<std::size_t>(Id::MasterThief)]) &&
+                      !Choosable(kTableC[static_cast<std::size_t>(Id::ArchMage)]) &&
+                      !Choosable(kTableC[static_cast<std::size_t>(Id::Dragonborn)]),
+                      "classes/ClassTable.cpp: the choosable predicate disagrees with the table");
         static_assert(TableIsConsistent(), "classes/ClassTable.cpp: the class table violates its structural rules");
     }
 

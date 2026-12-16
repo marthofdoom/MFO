@@ -388,7 +388,7 @@ namespace MFO::SelfTest {
                 // Card C12: the REAL equip road (what the board card C10 will call), so the class's default / remembered gambit
                 // tables are laid down too and a list of entries for one follower walks a class switch. Refused when already
                 // equipped: fine.
-                if (ok) Classes::EquipClass(e.fid, e.cls, g_followers.find(e.fid)->second);
+                if (ok) Classes::EquipClass(e.fid, e.cls, g_followers.find(e.fid)->second, true);
                 if (ok && cap) Classes::ApplyLevel(e.fid, e.cls, lvl);           // false when nothing changed: fine
                 const auto prog = Classes::GetProgress(e.fid, e.cls);
                 ok = ok && Classes::GetEquipped(e.fid) == static_cast<std::uint8_t>(e.cls) && (!cap || prog.level >= lvl) &&
@@ -649,11 +649,11 @@ namespace MFO::SelfTest {
                     spdlog::info("[selftest] {} verdict: spawned foe {:08X} is gone (respawns used {})", d->id, fid, a_run.req.spawn.respawns - a_run.respawnsLeft);
                 }
             }
+            if (d->teardown) d->teardown(a_id, a_run.s);   // TestDef::teardown: what the test changed outside the ledger, on every end; BEFORE the setup teardown (SelfTest_internal.h)
             {
                 auto rec = g_followers.find(a_id);
                 SetupTeardown(a_id, rec == g_followers.end() ? nullptr : &rec->second, a_run.token, a_run.setup, d->id);
             }
-            if (d->teardown) d->teardown(a_id, a_run.s);   // TestDef::teardown: what the test changed outside the ledger, on every end
             IntruderForget(a_id);
             APMFBridge::DevClearCarriers(a_id);   // M-C0: a carrier wish never outlives its run (TestsCarrier.cpp)
             {

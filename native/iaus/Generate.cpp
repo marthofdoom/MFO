@@ -272,12 +272,11 @@ namespace MFO::Iaus {
             // Generated only when the road is open AND Concealment already knows a point, so a chosen run can start at once.
             //   * A SNEAK class (kSneakAlways + kDisengage) that a foe has found: run to a point no foe sees, crouch, and the
             //     run ENDS the moment the engine says nobody detects him (Concealment::Service); G2's hold row takes over.
-            //   * ANY OTHER class with kDisengage, class tree ON (never with the tree off): a FLEE to a point away from the foes
+            //   * ANY OTHER class with kDisengage (class tree ON or OFF, Q63; one predicate, Disengage::FleeWanted): a FLEE to a point away from the foes
             //     when he is hurt (at or under the retreat's own health line) and a foe is on him. Healing is boosted while it runs.
             if (s.concealRoad && s.concealPoint && !s.fleeRun) {
                 const bool hide = x.g.sneakClass && x.g.disengage && Disengage::Found(s);
-                const bool flee = !x.g.sneakClass && x.g.treeOn && x.g.disengage && x.selfHp <= Disengage::kFleeHealthLine &&
-                                  Disengage::Threatened(s);
+                const bool flee = Disengage::FleeWanted(x.g, x.selfHp, s);
                 if (hide || flee) {
                     Candidate c = x.Make(Family::Disengage, nullptr);
                     c.f.disengageClass = true;
