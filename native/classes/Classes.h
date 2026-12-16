@@ -213,7 +213,6 @@ namespace MFO::Classes {
 
     // ── data ─────────────────────────────────────────────────────────────────────────────────────────
     [[nodiscard]] const ClassDef& Get(Id a_id);
-    [[nodiscard]] bool Choosable(Id a_id);   // Choosable(Get(a_id)) (Classes.cpp)
     [[nodiscard]] const ClassDef* FindBySlug(std::string_view a_slug);   // nullptr if unknown
     // Mastered-set check for the unlock rule (pure; C5 supplies the mastered bitset).
     [[nodiscard]] bool UnlockSatisfied(const ClassDef& a_def, Mask a_mastered);

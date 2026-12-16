@@ -17,8 +17,6 @@ namespace MFO::Classes {
         return kTable[i < kClassCount ? i : 0];   // out of range -> Melee, never UB (callers pass a valid Id)
     }
 
-    bool Choosable(Id a_id) { return Choosable(Get(a_id)); }
-
     const ClassDef* FindBySlug(std::string_view a_slug) {
         for (const auto& d : kTable)
             if (d.slug == a_slug) return &d;
