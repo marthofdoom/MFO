@@ -4831,18 +4831,23 @@ Reviewer verdict: nothing above SEV-3. F1, F3 and F4's klint size() rule are car
 
 ### MFO-B1001 (SEV-4) -- FillEstimate's move to G6a is only in the G4b row (review F1; CARRIED INTO G4c)
 Raised against 9d16913e. Reviewer's text: "The G6a row (:350) does not list it, and :212 still groups it with G4 ... Fix: add `FillEstimate (tools/iaus_sim/Policy.h:35)` to the G6a row."
+- CLOSED by G4c1 (`feat/gpu-g4c1`): `gpu-sim-plan.md`'s G6a row lists `FillEstimate (tools/iaus_sim/Policy.h:35)`, and the section-4 sentence (was :212) now names it as G6a's, not G4's.
 
 ### MFO-B1002 (SEV-4) -- two copies of the snapshot defaults, compared only at fuzz time (review F2; CLOSE BEFORE G6a)
 Raised against 9d16913e. Reviewer's text: "They start to matter in G6a, when a slot world builds views from its defaults. A host default changed in an ordinary round that never runs g4x.sh would then drift silently. Fix: a compile-time check where the types allow it, or run the default check whenever a change touches Snapshot.h. Note it in MAP.md's \"What breaks\" entry."
 
 ### MFO-B1003 (SEV-4) -- view member functions Resist/FoeUnits/AllyRoadTo are a second copy of the host ones (review F3; CARRIED INTO G4c)
 Raised against 9d16913e. Reviewer's text: "G4c adds more of these, so set the pattern now: one shared template helper in KSnap.h that both the host and the view call."
+- CLOSED by G4c1 (`feat/gpu-g4c1`): `kernel/KSnap.h` "THE MEMBER FUNCTIONS' ONE TEXT": `Kernel::ResistOf`, `FoeUnitsOf`, `AllyRoadOf` (over `Contains`) and `BuffTypeStockOf`; `Snapshot.h`'s `Combatant::Resist` / `SpellEntry::FoeUnits` / `AllyRoadTo`, `PotionBuff.h`'s `BuffTypeStock::Of` and the views' members are one-line calls of them; plant.sh plants each helper and each forwarding member (host and view) separately.
 
 ### MFO-B1004 (SEV-5) -- contract doc overstates what is a compile error; no klint rule for size() on lists (review F4; klint part CARRIED INTO G4c)
 Raised against 9d16913e. Reviewer's text: "a kernel reading a host member with no X-list row still compiles in the DLL and in CI. Only kcheck `kview_use.cpp` or dllequiv catch it ... The \"no `size()` on lists\" rule exists only in prose; klint has no rule for it."
+- CLOSED by G4c1 (`feat/gpu-g4c1`): klint rule `list-size` (a `.size()` / `->size()` inside an MFO_HD body whose template head or requires clause names a contract concept or `KList`) with three planted defects and their clean twins in `--selftest`; the doc is corrected in `kernel/KSnap.h`'s header (what is a compile error: a contracted member renamed / retyped; what only kcheck `kview_use.cpp` / `kg4c1_use.cpp` and the dllequiv fuzz catch: an uncontracted member read; what nothing catches yet: a view-only member) and in `Snapshot.h`'s static_assert comment.
 
 ### MFO-B1005 (SEV-5) -- MAP.md:9741 Estimate line refs stale (now kernel/KEstimate.h) (review F5)
 Raised against 9d16913e.
+- CLOSED by G4c1 (`feat/gpu-g4c1`): MAP.md's SPELL WORTH entry cites `Estimate::SpellOn` at `kernel/KEstimate.h:177` (`DamageUnmeasurable` at `:191` was already current).
 
 ### MFO-B1006 (SEV-5) -- g4b.sh prints an empty kcheck field when the step is skipped on unchanged inputs (review F6)
 Raised against 9d16913e. Reviewer's text: "g4b.sh should print \"skipped (unchanged inputs, <hash>)\" or copy the per-compiler output files when it skips."
+- CLOSED by G4c1 (`feat/gpu-g4c1`): `tools/gpu/accept/g4c1.sh` records each step skipped on unchanged inputs and prints "skipped (unchanged inputs, <hash>)" in place of a field whose numbers are not on disk (klint, kcheck, plant, harness, msvc, timing), plus a detail line naming the skipped steps. g4b.sh is a merged record and is left as it was.

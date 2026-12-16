@@ -282,6 +282,12 @@ namespace {
         const int mr = Ri(8);
         o.meleeReach = mr == 0 ? std::numeric_limits<float>::quiet_NaN() : mr == 1 ? 0.0f : mr == 2 ? 100.0f : 100.0f + U01() * 300.0f;
         o.equippedSpell = static_cast<std::uint32_t>(Ri(7)); o.equippedSpellOther = static_cast<std::uint32_t>(Ri(7)); o.chosenCast = static_cast<std::uint32_t>(Ri(7));
+        if (o.book.entries.size() >= 2 && Ri(3) == 0) {   // both hands armed from the book (HandsRange's touch / distance picks need two scoreable spells)
+            SpellEntry& a = o.book.entries[0]; SpellEntry& b = o.book.entries[1];
+            for (SpellEntry* e : { &a, &b }) { e->source = SpellSource::Spell; e->drop = Prune::Drop::Keep; e->nature = Ri(2) ? Prune::Nature::Offense : Prune::Nature::Control; }
+            a.form = 5; b.form = 6; if (Ri(2)) { a.touch = b.touch = Ri(2) == 0; }
+            o.equippedSpell = 5; o.equippedSpellOther = 6; if (Ri(2)) o.chosenCast = static_cast<std::uint32_t>(5 + Ri(2));
+        }
         o.drawn = static_cast<PostureKind>(Ri(5)); o.areaPicture = static_cast<AreaPicture>(Ri(3));
     }
     void RandGate(ClassGate& g) {
@@ -312,7 +318,7 @@ namespace {
             (void)SetSpellWorthKnob(t, n, k == 0 ? 0.0f : k == 1 ? U01() : k == 2 ? d * (0.5f + U01()) : k == 3 ? 1.0f : U01() * 20.0f);
         }
     }
-    struct ProbeIn4c { float d[8]; std::uint32_t form[3]; bool b[3]; std::uint32_t id; };
+    struct ProbeIn4c { float d[8]; std::uint32_t form[3]; bool b[3]; std::uint32_t id; float fail; float regen; };
     template <class L, class P>
     std::uint32_t IdxOf(const L& a_l, const P* a_p) {
         if (!a_p) return 0xFFFFFFFFu;
@@ -388,6 +394,10 @@ namespace {
                 B(wo.known); F(wo.effect); F(wo.onTarget); F(wo.seconds); F(wo.magicka); F(wo.PerSecond()); F(wo.PerMagicka());
                 const float held = Estimate::HeldSeconds(e, *p, sw, in, x.d[7]);
                 F(held); F(Estimate::OffenseOnTarget(e, *p, sw, in, held)); F(Estimate::CastSeconds(e, sw, in, held)); F(Estimate::CastSeconds(e, sw, in, x.d[1]));
+                // the inputs MakeSpellIn never sets (the fail share, the regen) and a redundant cast, through the same reader
+                Estimate::SpellIn in2 = in; in2.failShare = x.fail; in2.magickaRegenPerSec = x.regen; in2.redundant = x.b[1];
+                const Estimate::Worth w2 = Estimate::SpellWorthOn(e, *p, s, sw, in2, x.d[7]);
+                B(w2.known); F(w2.effect); F(w2.onTarget); F(w2.seconds); F(w2.magicka); F(Estimate::CastSeconds(e, sw, in2, held));
             }
         }
         // the perk edge and the kit readers
@@ -617,6 +627,7 @@ int main(int argc, char** argv) {
             for (auto& f : x.form) f = static_cast<std::uint32_t>(Ri(7));
             for (bool& b : x.b) b = Ri(2) == 0;
             x.id = static_cast<std::uint32_t>(Ri(7));
+            x.fail = Ri(3) == 0 ? -1.0f : RE(1.5f); x.regen = RE(20.0f);
             std::vector<std::uint32_t> real;
             Probe4c<Snapshot, Combatant>(s, g, w, sw, tn, x, real);
             HV(real.size()); for (const std::uint32_t u : real) HV(u);
