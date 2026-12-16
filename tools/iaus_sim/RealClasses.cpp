@@ -110,6 +110,7 @@ namespace Sim {
         std::vector<SimClass> out;
         for (const C::ClassDef& d : C::kTable) {
             SimClass c; c.name = std::string(d.slug); c.tier = d.tier;
+            c.choosable = C::Choosable(d);   // sim batch T2 item C: the game's own predicate (tier cap + Finished); sim.cpp RunsAsCell reads it
             const bool hybrid = d.line == C::Line::Hybrid;
             c.line = d.line == C::Line::Melee ? "Melee" : d.line == C::Line::Ranged ? "Ranged" : d.line == C::Line::Mage ? "Mage" : "Hybrid";
             c.fam = d.line == C::Line::Melee ? Cls::Melee : d.line == C::Line::Ranged ? Cls::Ranged : d.line == C::Line::Mage ? Cls::Mage
@@ -197,6 +198,7 @@ namespace Sim {
         for (std::size_t i = 0; i < 3; ++i) {
             SimClass c = out[i]; const C::ClassDef& d = C::kTable[i];
             c.name = kOff[i]; c.line = "Base"; c.tier = 1; c.planned = false; c.playstyle.clear(); c.forbid = 0;
+            c.choosable = true;   // a copy of a T1 row (always choosable): the tree-OFF cells run whenever their T1 root does
             ClassGate& g = c.gate; g = ClassGate{}; g.resolved = true; g.treeOn = false; g.strict = false;
             g.spellsOnClass = true; g.scrollUser = Casting(d); g.powerAttack = true; g.taunt = true; g.disengage = true;
             if (g_v3.casterhold) g.casterLine = d.line == C::Line::Mage;   // SIM V3: tree OFF, def is the T1 root (iaus/SpellBook.cpp:677)

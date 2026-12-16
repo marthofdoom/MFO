@@ -16,6 +16,7 @@ namespace Sim {
         Profile profile;
         int   tier = 1;
         bool  planned = false;
+        bool  choosable = true;   // sim batch T2 item C: Classes::Choosable (tier cap + Finished). Not choosable = not a cell of any run without --unfinished (sim.cpp RunsAsCell)
         bool shortLeash = false;   // Flag::kShortLeash (the wall classes)
         std::vector<GRow> rows;  // the class's default gambit rows (table mode); applied = false for T1 rows kept as data
         std::string package = "current", defaults = "current";   // ids of the package / default rows in use (results file)

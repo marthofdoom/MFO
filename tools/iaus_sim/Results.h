@@ -24,28 +24,38 @@ namespace Sim {
     };
 
     // A measurable ruling: a class pattern ("*", a slug, "line:Mage", "line:Mage:tier>=2"), a metric of the results file and a bound.
-    struct Ruling { const char* id; const char* text; const char* cls; const char* metric; const char* op; double target; };
+    // informational (sim batch T2, marth 2026-12-15): the row is written with its pass, but it is the CARD's description, not a gate. Only the correctness
+    // rulings stay hard (no party splash, bad facts, invalid picks, the decide budget); every class band and the two mage-melee numbers are informational.
+    // warn (fix round of sim batch T2, marth 2026-12-15 on ctrlFail.repeat%: "soft, it shouldnt happen. But its not a problem if its rare"): a SOFT ruling. It is
+    // informational (never fails a round, the CHECKS line or the exit code); outside its bound the sim prints a WARN line and the dashboard flags it WARN.
+    struct Ruling { const char* id; const char* text; const char* cls; const char* metric; const char* op; double target; bool informational = false; bool warn = false; };
 
     // marth's rulings that a number can check. Sources: Docs/research/2026-11/class-walkthrough-decisions.md and the IAUS rulings in
     // Docs/research/2026-11 (the mage melee ruling: bf36aec). More are added as the class playstyles are written.
     inline const std::vector<Ruling>& Rulings() {
         static const std::vector<Ruling> r = {
-            { "R-MAGE-MELEE-T1", "a T1 mage almost never melees (low single digits)", "mage", "melee_share_pct", "<=", 5.0 },
-            { "R-MAGE-MELEE-T2+", "pure mages up the tree melee even less", "line:Mage:tier>=2", "melee_share_pct", "<=", 3.0 },
+            { "R-MAGE-MELEE-T1", "a T1 mage almost never melees (low single digits)", "mage", "melee_share_pct", "<=", 5.0, true },          // informational (marth 2026-12-15): the oracle is forbidden melee (kPsNoMelee)
+            { "R-MAGE-MELEE-T2+", "pure mages up the tree melee even less", "line:Mage:tier>=2", "melee_share_pct", "<=", 3.0, true },
             { "R-NO-SPLASH", "never splash the party", "*", "splash_ally_hits_per_fight", "<=", 0.0 },
             { "R-BAD-FACTS", "no candidate ever carries a NaN / inf fact", "*", "bad_facts", "<=", 0.0 },
             { "R-INVALID", "IAUS never offers what the world cannot do", "*", "invalid", "<=", 0.0 },
             { "R-BUDGET", "Decide stays inside fIausBudgetMs (0.5 ms)", "*", "decide_us_max", "<=", 500.0 },
+            // SOFT (warn): ctrlFail.repeat% = a failed control retry the will-work mirror answered No for (World.h, the control-fail split). marth 2026-12-15: "soft,
+            // it shouldnt happen. But its not a problem if its rare". 2 % of his control casts is a LABELLED PLACEHOLDER: derive it as the highest per-cell
+            // ctrlFail.repeat% over the class report's natural cells at 48 fights on a known-good table, plus 2 se, rounded up (every baseline reads 0 today,
+            // iaus-sim-v4.md 29.3; 2 % = one repeat in 50 control casts, the "rare" a person would shrug at). TO CHANGE IT: edit this row.
+            { "W-CTRL-REPEAT", "a control retry the will-work mirror answers No for should not happen; rare is fine (soft)", "*", "ctrlFail.repeat%", "<=", 2.0, true, true },
         };
         return r;
     }
-    // THE CLASS RULINGS: every band of every class playstyle (Playstyles.h) is one measurable ruling, id P-<class>-<n>.
+    // THE CLASS RULINGS: every band of every class playstyle (Playstyles.h) is one measurable ruling, id P-<class>-<n>. INFORMATIONAL since sim batch T2:
+    // `pass` now means "inside the card"; the gate is the shape (Playstyles.h kShapeGate).
     inline const std::vector<Ruling>& ClassRulings() {
         static std::vector<std::string> keep; static std::vector<Ruling> r;
         if (r.empty()) { std::size_t n = 0; for (const Playstyle& p : Playstyles()) n += 2 * p.bands.size(); keep.reserve(n);
             for (const Playstyle& p : Playstyles()) { if (!PlaystyleInForce(p.cls)) continue; int i = 0; for (const Band& b : p.bands) { ++i;
-                if (b.lo > -kOpen) { keep.push_back(std::string("P-") + p.cls + "-" + std::to_string(i)); r.push_back({ keep.back().c_str(), b.why, p.cls, b.metric, ">=", b.lo }); }
-                if (b.hi < kOpen) { keep.push_back(std::string("P-") + p.cls + "-" + std::to_string(i) + (b.lo > -kOpen ? "b" : "")); r.push_back({ keep.back().c_str(), b.why, p.cls, b.metric, "<=", b.hi }); } } } }
+                if (b.lo > -kOpen) { keep.push_back(std::string("P-") + p.cls + "-" + std::to_string(i)); r.push_back({ keep.back().c_str(), b.why, p.cls, b.metric, ">=", b.lo, true }); }
+                if (b.hi < kOpen) { keep.push_back(std::string("P-") + p.cls + "-" + std::to_string(i) + (b.lo > -kOpen ? "b" : "")); r.push_back({ keep.back().c_str(), b.why, p.cls, b.metric, "<=", b.hi, true }); } } } }
         return r;
     }
     // A metric of a cell for a ruling: an action share (a.<family>) that never fired is 0; anything else missing or negative = no sample.
@@ -167,6 +177,8 @@ namespace Sim {
             { "persona", "higher", "" }, { "sneak%", "neutral", "%" }, { "hidden%", "neutral", "%" }, { "sneakAtk%", "higher", "%" }, { "sneakDmg%", "higher", "%" }, { "opener%", "higher", "%" }, { "flank%", "neutral", "%" }, { "hide/min", "neutral", "/min" },
             { "hideOk%", "higher", "%" }, { "hideFail%", "lower", "%" }, { "flee/f", "neutral", "" }, { "fleeHealed%", "higher", "%" }, { "fleeFail%", "lower", "%" }, { "fleeHpGain%", "higher", "%" }, { "stealthMiss%", "lower", "%" }, { "runDown%", "lower", "%" }, { "run%", "neutral", "%" }, { "still%", "neutral", "%" },
             { "tgtDist", "neutral", "" }, { "pDist", "neutral", "" }, { "contact%", "neutral", "%" }, { "goInBad%", "lower", "%" }, { "summonUp%", "higher", "%" }, { "healAt%", "neutral", "%" }, { "healLate%", "lower", "%" }, { "selfHealAt%", "neutral", "%" }, { "selfHealLow%", "lower", "%" }, { "miss%", "lower", "%" }, { "powShare%", "neutral", "%" }, { "undeadDmg%", "neutral", "%" },
+            { "powTime%", "neutral", "%" }, { "powAll/min", "neutral", "/min" }, { "killOrd%", "higher", "%" }, { "contact.corner%", "neutral", "%" }, { "contact.rush%", "neutral", "%" }, { "contact.chosen%", "neutral", "%" }, { "contact.unknown%", "neutral", "%" },
+            { "ctrlFail.first%", "neutral", "%" }, { "ctrlFail.repeat%", "lower", "%" }, { "ctrlFail.rider%", "neutral", "%" },   // sim batch T2 (iaus-sim-v4.md 29.2)
             { "dps", "higher", "" }, { "loss%", "lower", "%" }, { "timeout%", "lower", "%" }, { "tntDown%", "lower", "%" }, { "b.cast", "neutral", "%" }, { "b.shoot", "neutral", "%" }, { "b.free", "neutral", "%" },
         };
         return v;
@@ -180,7 +192,8 @@ namespace Sim {
     };
     // The per-class oracle gap of a class report run (sim.cpp, the gap pass): oracle U minus IAUS U over the class's natural fights and
     // its own named scenarios, the same fights played both ways.
-    struct ClassGapRow { std::string cls; double gap = 0, se = 0, natGap = 0, scenGap = 0; long fights = 0, natFights = 0, scenFights = 0; };
+    // Sim batch T2: + the shape read of the same gap fights (Playstyles.h ShapeMatch / ShapeVerdict): the oracle's persona, IAUS's shape match and the verdict.
+    struct ClassGapRow { std::string cls; double gap = 0, se = 0, natGap = 0, scenGap = 0; long fights = 0, natFights = 0, scenFights = 0; double persO = -1, shapeI = -1; std::string shapeVerdict = "NO-SAMPLE"; };
     struct ScenarioRow { std::string name, cls; double iausU = 0, oracleU = 0, gap = 0; bool hasOracle = false; std::map<std::string, double> metrics, oracleMetrics; };
 
     struct Results {
@@ -214,7 +227,7 @@ namespace Sim {
                 if (row.bracket != "natural" || !RulingApplies(r, row.cls, row.line, row.tier)) continue;
                 const auto sm = SchemaMetrics(row.metrics); double val = 0; if (!RulingValue(sm, r.metric, val)) continue;
                 j += std::string(first ? "\n" : ",\n") + "{\"id\":" + JsonOut::Str(r.id) + ",\"text\":" + JsonOut::Str(r.text) + ",\"class\":" + JsonOut::Str(row.cls) + ",\"metric\":" + JsonOut::Str(r.metric) + ",\"op\":" + JsonOut::Str(r.op)
-                   + ",\"target\":" + JsonOut::Num(r.target) + ",\"value\":" + JsonOut::Num(val) + ",\"pass\":" + (RulingPass(r, val) ? "true" : "false") + "}"; first = false; }
+                   + ",\"target\":" + JsonOut::Num(r.target) + ",\"value\":" + JsonOut::Num(val) + ",\"pass\":" + (RulingPass(r, val) ? "true" : "false") + ",\"informational\":" + (r.informational ? "true" : "false") + (r.warn ? ",\"warn\":true" : "") + "}"; first = false; }
             // schema 2: the slugs of THIS run a ledger row's class group covers (the dashboard matches a class by slug, never by the group's name)
             auto slugs = [&](const std::string& group) { std::string o = "["; auto it = groups.find(group); bool f1 = true;
                 if (it != groups.end()) for (const std::string& sl : it->second) { o += std::string(f1 ? "" : ",") + JsonOut::Str(sl); f1 = false; }
@@ -242,7 +255,8 @@ namespace Sim {
             j += "]},\n\"class_gaps\":[";
             for (std::size_t i = 0; i < classGaps.size(); ++i) { const ClassGapRow& g = classGaps[i];
                 j += std::string(i ? ",\n" : "\n") + "{\"class\":" + JsonOut::Str(g.cls) + ",\"gap\":" + JsonOut::Num(g.gap) + ",\"se\":" + JsonOut::Num(g.se) + ",\"fights\":" + std::to_string(g.fights)
-                   + ",\"natural_gap\":" + (g.natFights ? JsonOut::Num(g.natGap) : "null") + ",\"natural_fights\":" + std::to_string(g.natFights) + ",\"scenario_gap\":" + (g.scenFights ? JsonOut::Num(g.scenGap) : "null") + ",\"scenario_fights\":" + std::to_string(g.scenFights) + "}"; }
+                   + ",\"natural_gap\":" + (g.natFights ? JsonOut::Num(g.natGap) : "null") + ",\"natural_fights\":" + std::to_string(g.natFights) + ",\"scenario_gap\":" + (g.scenFights ? JsonOut::Num(g.scenGap) : "null") + ",\"scenario_fights\":" + std::to_string(g.scenFights)
+                   + ",\"pers_o\":" + JsonOut::Num(g.persO) + ",\"shape_i\":" + JsonOut::Num(g.shapeI) + ",\"shape_verdict\":" + JsonOut::Str(g.shapeVerdict) + "}"; }
             j += "],\n\"metric_info\":{";
             for (std::size_t i = 0; i < MetricInfos().size(); ++i) { const MetricInfo& mi = MetricInfos()[i]; j += std::string(i ? "," : "") + JsonOut::Str(mi.name) + ":{\"better\":" + JsonOut::Str(mi.better) + ",\"unit\":" + JsonOut::Str(mi.unit) + "}"; }
             j += "}}\n";

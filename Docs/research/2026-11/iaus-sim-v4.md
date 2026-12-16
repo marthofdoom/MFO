@@ -2523,3 +2523,113 @@ file kind (`table.FIXED_FILES`, `side_of` town): in the table as the record, nev
 ## 28. Baseline rewrite for fix/classless-flee (2026-12-15)
 
 The flee no longer needs the class tree (`Disengage::FleeWanted`), so the tree-OFF cells (`melee-off`, `ranged-off`, `mage-off`) flee now. All three baselines were rewritten once (`baseline_builtin.txt`, `baseline_v3_builtin.txt`, `baseline_v4_builtin.txt`), `#meta` lines unchanged. Only `*-off|` lines moved, each with a flee/run metric moved too. One tree-ON line also moved, v4 `thief|balanced|sw/min` 21.2434 to 21.1361: main's own build writes 21.1361, so that line was already stale before this branch. Each baseline compares with `0 metric(s) changed` at 8 threads.
+
+## 29. Sim batch T2: unfinished classes out of the sim, the class report's metrics and the shape gate (branch `feat/sim-batch-t2`, 2026-12-15)
+
+Plan: `Docs/research/2026-12/sim-batch-t2-plan.md` (Fable). marth's rulings on its open questions (2026-12-15): the shape thresholds are gated now
+with labelled placeholders and derived next; only the correctness rulings stay hard; item A (hold an untested control cast) is DROPPED
+("What woudl a real human do? He would try it.").
+
+### 29.1 Item C: a class that is not finished is not run
+
+marth: "we will grey out any unfinished class and not run it in the sim until its ready".
+
+- `SimClass::choosable` (`Setup.h`) is `Classes::Choosable` of the class's row (`RealClasses.cpp`, the game's own predicate: tier cap and Finished).
+  The three tree-OFF base cells copy a T1 row and are always choosable. TO CHANGE which classes the sim runs: `Classes::Choosable`, nothing in the sim.
+- `sim.cpp`: ONE test, `RunsAsCell(c)` = `c.choosable || g_unfinished`, and `ScenarioRuns` (the scenario's subject class through the same test).
+  `--classes real` and no `--classes` run the classes that pass it: the class report, the rating-only table, the potion, damage, decline and disengage
+  reports, the headline J (`Objective`'s scope, which keeps the original scenario and class indexes, so its fights do not move) and the named scenarios.
+  A class NAMED in `--classes` or `--opt-class` that fails it is an error (exit 2, "class <slug> is not finished (Classes::Choosable): pass --unfinished
+  to run it"), never a silent drop. `--unfinished` runs them all. The class table keeps every row: companions, `Mastered()` and curve rows read all 38.
+- Not finished today: `ranger`, `wizard` (Todo rows), the eight T4 classes and `dragonborn`. 27 cells run (`--print-choosable` prints them).
+- The headline of a run with no `--classes` says `covers=all finished classes` (`all classes` with `--unfinished`).
+- NOT filtered (they never ran unfinished classes by default): the loot report (the three T1 cells by default), the path report (Beta 1 by default) and
+  the logistics world (`Logistics.h`, every class by default; outside this batch's files, so it still plays every row there).
+- `tune_driver.py --cells all` = the 15 + the names of `NEW_CELLS` the binary's `--print-choosable` prints (order kept, `choosable_cells`, `apply_cells`).
+  `--cells all --unfinished` = all 38 and adds the sim's `--unfinished` to every run. `summary.json config.unfinished` records it, and a resumed
+  `--out` whose `--unfinished` differs drops joint and recalib like a `--cells` change. All shipped round manifests use `--cells 15`: unaffected.
+- Trap kept (plan 1.3): the class report seeds a cell by its index in the NARROWED list, so a `real` run plays other fights for every class after the
+  first one left out. No committed number is a `real` run. The seeding is not changed here.
+- Proof: `run.sh --compare` on each of the three committed baselines (all 15 Beta 1 cells, all choosable) prints `0 metric(s) changed`. New CLI checks
+  (`SIM_CLITEST`): `--print-choosable`, the refusal by name, `--unfinished`, a `real` class report with no unfinished row.
+
+### 29.2 Item B: four metrics redefined, the bands informational, the shape gate
+
+marth 2026-12-15: "Right the oracle is teaching each class how to play its class the best. So if its numbers differ from whatever ruling I have, thats
+probably ok as long as teh overall shape of actions represents what that class is supposed to be".
+
+The metrics (the old reading stays under a new name, so old tables stay readable):
+
+| Key | Now | Old reading |
+|---|---|---|
+| `powShare%` | STARTED power attacks over started swings + power attacks of the subject (`Tally::atkStarted`, the ch.18 window's unit). -1 under 8 started | `powTime%` (seconds in the body) |
+| `pow/min` | the power attacks his ROW or IAUS pick fired (`StartSwing` fromIaus, `Tally::powIaus`) | `powAll/min` (the engine's draws too) |
+| `prio%` | his own choice: of the hostile acts he starts (swing, power, shot, cast at a foe) while a priority foe (tag healer, caster, archer) and another foe are up, the share at a priority foe (`Fight::NotePrio`) | `killOrd%` (the party's kill order) |
+| `contact%` | unchanged, plus `contact.corner%` (the one cornered reader, `pathCorneredSec`, moved this step), `contact.rush%` (the episode was opened by the foe: at its first step, over the last `kHistSec` = 1.0 s the nearest foe in contact closed more of the gap than he did; latched to the episode's end; `Fight::posHist`, `ContactOpener`), `contact.chosen%` (he walked in), `contact.unknown%` (fix round, review F6: the episode began without a full contiguous second of positions, the fight's first second, the first second after he got up, a body past `kHistBodies`; never latched as chosen). The four sum to `contact%` | |
+
+The bands of the classes that keep their distance (14 rows, every `atMost("contact%", ...)` but the Thief's) read `contact.chosen%` with the same
+number. The presence bands (`atLeast("contact%", ...)`) and the Thief keep `contact%`. The `P-<class>-<n>` ruling ids do not move; their metric does,
+so a dashboard trend of `rulings_pass_pct` steps once here (and once more in the fix round: the soft ruling `W-CTRL-REPEAT` is a new row).
+
+CHANGED MEANINGS OUTSIDE THE BANDS (fix round, review F7): the results file's `power_per_min` (`Results.h` SchemaMetrics, `pow/min`) and so the
+dashboard's "power/m" column now mean the power attacks his row or IAUS pick fired, not every power attack (the engine's draws are `powAll/min`): its
+trend steps once here. The scenario headline metric `prio%` (`Scenarios.h`) is now the subject's own choice of target, not the party's kill order
+(`killOrd%`): a scenario's `prio%` trend steps once too. The dashboard keeps its labels (a relabel is a follow-up). And the driver's card screen no
+longer fails a band that the start table sampled and the new one did not: the persona counts only the sampled bands, so a failing band that vanishes
+can RAISE the persona (acceptable for a screen; the round's oracle gate is the gate).
+
+Hard and informational (marth's ruling 2): only the correctness rulings stay hard (`R-NO-SPLASH`, `R-BAD-FACTS`, `R-INVALID`, `R-BUDGET`). Every class
+band (`P-<class>-<n>`) and the two mage-melee rulings are `"informational":true` in the results file: `pass` now means "inside the card".
+
+THE SHAPE GATE (`Playstyles.h`, after `Persona`): `ShapeMatch` (per band: full credit when IAUS is inside the card's bound OR where the oracle is,
+`max(BandCredit(I), 1 - |I - O| / max(5, 0.5 |bound|))`; a band IAUS has no sample of is skipped; under half the bands sampled = -1) and ONE table,
+`kShapeGate{ oracleMin 60, iausMin 70, dropSe 2 }`, all labelled PLACEHOLDERS (marth's ruling 1: gate now, derive next; derivations in the table's comment and
+the plan's 2.6). The gap pass prints, per class, from the SAME gap fights `ORCSURV` reads:
+`SHAPE <class> pers.O <x> pers.I <y> shape.I <z> => OK | ORACLE-OUT | IAUS-OUT | NO-SAMPLE | NO-CARD` and one `SHAPEBAND` line per band (the sheet
+marth reads). `NO-CARD` (not in the plan): a class with no card in force (a parked row without `--parked`). The three tree-OFF cells play their role's
+card (fix round, review F3: `Playstyles.h kCardAlias`, ONE table, `CardOf`; the driver's `card_alias()` parses it, so the sim's SHAPE, the sim's
+`persona` metric and the driver's card screen grade the same card; rulings, forbid bits and passives still read the cell's own row).
+`class_gaps[]` in the results file gains `pers_o`, `shape_i`, `shape_verdict`. The `CHECKS` line and the exit code do not read the shape.
+
+The driver (`tune_driver.py`):
+- the card screen (`card_potion_read`, the replay's class card read): the per-band rows are kept as `"verdict":"info"`; the gate is ONE aggregate, the
+  persona (`persona()`, the mirror of `Persona`, tested equal to the sim's own on the committed v4 baseline): FAIL when `persona(new) < persona(start) -
+  max(SHAPE_SCREEN_DROP, 2 se)`. `SHAPE_SCREEN_DROP = 10` PLACEHOLDER (derivation beside it). `CARD_SLACK` is only the info rows' tolerance now.
+- the oracle gate (`oracle_gate_check`): parses the `SHAPE` / `SHAPEBAND` lines of its own gap runs (`gap_parse` "shape"), the means per cell and table
+  (`shape_of`, with `shape_i_se` from the per-run spread) graded by `shape_verdict` (the mirror of `ShapeVerdict`, thresholds read from `kShapeGate`,
+  never copied). The rule is `shape_fail` (fix round, review F1 to F3 of 709a7a4e), per cell: FAILS on `NO-SAMPLE` on the table (closed); on `NO-CARD`
+  for a cell with a card in force (`card_in_force`: its alias's row, `kBeta1Classes` or `--parked`; a lost card is not a pass); on `ORACLE-OUT` on the
+  table and not on its base AND pers.O dropped by more than `dropSe` se (`oracle_dragged`; the class oracle is a rollout over IAUS, so the table dragged
+  the teacher out of character; a noisy flip near `oracleMin` is treated as out on both); and when shape.I on the table is under `iausMin` AND under
+  the base's by more than `dropSe` se (a cell near the line does not flip on noise, and a cell already out on its base is gated on its drop, never
+  exempt). Both ses are of the PAIRED per-run differences (`paired_drop`: runs aligned by index, same seed and world; runs that cannot be paired fail
+  closed; review F-A / F-B of 086fc039). An `ORACLE-OUT` not failed as dragged is also an open decision with the per-band sheet. The
+  result dict gains `shape`, `shape_bad`, `shape_gate`; the round's history entry (`live/run_round.py round_record`) records the verdicts, pers.O,
+  shape.I and its se per cell and table, `shape_bad` and `shape_gate`.
+- the round manifests' gate strings name the shape gate.
+
+Baselines: the three were rewritten once. PROOF (`--utility v1`, `--classes beta1`, each world): with the lines of `powShare%`, `pow/min`, `prio%` and the
+new keys (`powTime%`, `powAll/min`, `killOrd%`, `contact.corner%`, `contact.rush%`, `contact.chosen%`, `ctrlFail.first%`, `ctrlFail.repeat%`,
+`ctrlFail.rider%`) removed, old and new are identical (17291, 17292, 20160 lines; `#meta` equal). `powTime%`, `powAll/min`, `killOrd%` equal the old
+`powShare%`, `pow/min`, `prio%` line for line (270 each). `contact%` equals the sum of its three parts on every cell (worst 0.00011, the printing).
+
+### 29.3 Item A dropped, the control-fail split instead
+
+marth 2026-12-15, asked what a Warlock does with an untested control spell on a new foe: "What woudl a real human do? He would try it." The first cast at a
+new (spell, foe) pair stays a try (no hold, no DLL change). The control fails are split where the cast lands (`World.h`, the subject's): `ctrlFail.first%`
+(a failed first try at the pair this fight: expected, informational), `ctrlFail.repeat%` (a failed retry the will-work mirror answers No for, read before
+this landing's zero-effect reading can hold the pair: should not happen, rare is fine), `ctrlFail.rider%` (a failed retry the mirror still answers Yes
+for: the spell's damage lands, the foe's paralysis immunity is not seen yet, or the pair is not held yet after `kZerosToHold` readings; by design, so it
+includes the by-design second try at an immune foe). Shares of `ctrlCasts`; they sum to `ctrlFail%`.
+
+SOFT, NOT A GATE (fix round, review F4; marth 2026-12-15: "soft, it shouldnt happen. But its not a problem if its rare"): `Results.h` rulings gain
+`Ruling::warn` and the row `W-CTRL-REPEAT` (`ctrlFail.repeat% <= 2`, a LABELLED PLACEHOLDER: one repeat in 50 control casts; derive it as the highest
+per-cell reading over the natural cells at 48 fights on a known-good table plus 2 se, rounded up). It is informational: the sim prints one
+`WARN W-CTRL-REPEAT <class>: ...` line per natural cell outside it (never the CHECKS line or the exit code), the results file marks the row
+`"warn":true`, and the dashboard lists it under "WARN" (report) and tags it WARN (detail view). The report's "FAILING RULINGS" now counts the hard
+rulings only; the informational class bands are listed apart as "OUTSIDE THE CARD".
+
+Measured on the branch: `ctrlFail.repeat%` = 0 and `ctrlFail.rider%` = 0 in every cell of the three baselines and of `--world v4 --seed 1 --fights 48
+--classes beta1 --class-oracle 0 --rating 0` (default utility). Every control fail is a first try. Warlock natural: 55.9 % (v4, 48 fights), 63.6 / 46.2 / 55.6 %
+in the v2 / v3 / v4 baselines. So no WillWork defect is seen: the remaining fails are the tries a person would make.
+

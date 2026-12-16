@@ -5,6 +5,6 @@
  "needs": [],
  "ships": [],
  "oracle": "class oracle (gap fights)",
- "gate": "A RECORD, never a baseline later rounds compare numbers with: the live table's tweaks against what they tweaked (the compiled table), both played in THIS round under today's binary and U. The joint (every cell, three configs, each T1 value left out, card and potions, held-out places) AND the oracle gate (the oracle gap may not rise on any cell). PASS: recorded in the table's history. FAIL: nothing recorded, the failing cells are named; table.py remove takes their rows out, then run it again in a NEW --out (served from the store).",
+ "gate": "A RECORD, never a baseline later rounds compare numbers with: the live table's tweaks against what they tweaked (the compiled table), both played in THIS round under today's binary and U. The joint (every cell, three configs, each T1 value left out, card and potions, held-out places) AND the oracle gate and the shape gate (the oracle gap may not rise on any cell, and no cell may leave its class's shape where its base kept it: Playstyles.h kShapeGate). PASS: recorded in the table's history. FAIL: nothing recorded, the failing cells are named; table.py remove takes their rows out, then run it again in a NEW --out (served from the store).",
  "knobs": "none (no search)"
 }
