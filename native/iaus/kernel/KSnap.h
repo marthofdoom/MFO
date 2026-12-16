@@ -13,25 +13,44 @@
 //       ResistRow        <-> std::pair<int, float> (Combatant::resists, SpellEntry::buffResists)
 //       CombatantView    <-> Combatant    (liveFx, lights, resists: KSpan; name left out)
 //       SpellEntryView   <-> SpellEntry   (activeOn, lingerFx, fx, allyRoadOn, buffResists: KSpan; name left out)
-//       BookView         <-> Book         (entries: KSpan; kit: G4c)
-//       SnapView         <-> Snapshot     (self; foes, allies, areaActors, book, willWork, liveStreams; buffRoles, perks: G4c)
-//  3. THE CONTRACT: one concept per type (FxKeyContract, CombatantContract, SpellEntryContract, SnapContract) = the members a templated kernel may
-//     read, each with its exact type, plus the member functions it may call (Combatant::Resist, SpellEntry::FoeUnits / AllyRoadTo). A kernel
-//     template is constrained by it (template <CombatantContract C>); iaus/Snapshot.h static_asserts that the DLL's own structs satisfy it and this
-//     file that the views do, so a member renamed, retyped or added on one side only is a COMPILE error, never a silent drift. The scalar members of
-//     each contract are ONE list (the MFO_K_*_SCALARS X-lists below): the view's declaration and the concept both expand it.
+//       PotionBuffView   <-> PotionBuff   (G4c1; name left out)
+//       BuffTypeStockView <-> BuffTypeStock (G4c1; the std::array rows are C arrays)
+//       KitView          <-> Kit          (G4c1; buff / skillBuff / restoreFood: PotionBuffView arrays, restoreValue / restoreBestMag: float[3])
+//       PerkReadView     <-> PerkRead     (G4c1; the std::array rows are C arrays)
+//       BookView         <-> Book         (entries: KSpan; kit)
+//       SnapView         <-> Snapshot     (self; foes, allies, areaActors, book, willWork, liveStreams, buffRoles, perks)
+//     BuffRoles (kernel/KBuff.h) is plain data already: host and view hold the same type, as ClassGate.
+//  3. THE CONTRACT: one concept per type (FxKeyContract, CombatantContract, SpellEntryContract, PotionBuffContract, BuffTypeStockContract,
+//     KitContract, PerkReadContract, BookContract, SnapContract) = the members a templated kernel may read, each with its exact type (an array: its
+//     element type and its extent), plus the member functions it may call (Combatant::Resist, SpellEntry::FoeUnits / AllyRoadTo,
+//     BuffTypeStock::Of). A kernel template is constrained by it (template <CombatantContract C>); iaus/Snapshot.h static_asserts that the DLL's own
+//     structs satisfy it and this file that the views do. WHAT THAT CATCHES AT COMPILE TIME (MFO-B1004, corrected in G4c1): a CONTRACTED member
+//     renamed or retyped on either side fails the DLL build (Snapshot.h) or this file. A kernel body that reads a host member with NO X-list row
+//     still compiles in the DLL, the harness and CI (a concept does not restrict what a body reads); it fails only where a view instantiates that
+//     body: kcheck.sh's kview_use.cpp and the dllequiv fuzz (local acceptance tools, every g4*.sh). A member added to a view only is never caught
+//     (harmless: nothing host reads it). The scalar members of each contract are ONE list (the MFO_K_*_SCALARS / *_ARRAYS X-lists below): the
+//     view's declaration (scalars), the concept and the fuzz's builder all expand it.
 //     LISTS: a kernel reads a list member only by range-for, begin() / end() and empty() (size() is size_t on a std::vector and int on a KSpan).
+//     tools/gpu/klint.py rule `list-size` refuses `.size()` on a contracted list member inside a kernel header (MFO-B1004).
+//     MEMBER FUNCTIONS (MFO-B1003): the body of every member function a kernel may call is ONE template helper below (ResistOf, FoeUnitsOf,
+//     AllyRoadOf, BuffTypeStockOf); the host struct's member and the view's member both call it, so there is no second text to drift.
+//  4. The snapshot readers that were free functions of iaus/Snapshot.h, MOVED as templates over the contract (G4c1): FxReplaces, FxAllReplaced,
+//     PerkSpellEdge, BuffTypeOpen, KitBuffOf (the same names in the same namespace, so every caller is unchanged).
 //
 // TO ADD A MEMBER a kernel reads: the host struct (iaus/Snapshot.h) AND one row of the matching X-list here (type, name, the host's default). A list:
-// the host's vector + the view's KSpan member + one line of the concept. G4c adds Kit, PerkRead, BuffRoles (PotionBuff) as kernel POD, then
-// BookView::kit, SnapView::buffRoles and SnapView::perks.
+// the host's vector + the view's KSpan member + one line of the concept. An array: one row of the *_ARRAYS list + the view's C array with the host's
+// default. A member function: one helper in Kernel, called by the host member and the view member.
 // The host -> view builder lives with its only user today, the DLL-equivalence fuzz (tools/gpu/dllequiv/ViewOf.h); a slot world builds its views
 // from its own arrays (G6a).
+#include "iaus/kernel/KBuff.h"    // BuffKind, BuffRoles, BuffUseful, kBuffKinds, kSkillLines (G4c1)
 #include "iaus/kernel/KCore.h"
 #include "iaus/kernel/KPrune.h"   // Prune::Nature, Prune::Drop (SpellEntry)
 #include "iaus/kernel/KTypes.h"
+#include "iaus/kernel/KWorth.h"   // WorthTable, BuffTypeUnlocked (BuffTypeOpen, G4c1)
 
+#include <algorithm>   // std::max (PerkSpellEdge): constexpr, so host and device
 #include <concepts>
+#include <cstddef>
 #include <cstdint>
 #include <type_traits>
 #include <utility>   // std::declval (the contract only)
@@ -104,6 +123,12 @@ namespace MFO::Iaus {
     };
     // NotApplicable = this host has no bystanders (the simulator, the harness). In the game Gather always sets Ready or NotReady.
     enum class AreaPicture : std::uint8_t { NotApplicable = 0, Ready, NotReady };
+
+    // ── G4c1: PerkRead's two row enums (MOVED VERBATIM from iaus/Snapshot.h, which documents PerkRead; the view's arrays are sized by them) ──
+    enum class PerkWeapon : std::uint8_t { OneHand = 0, TwoHand, Bow, Crossbow, kCount };
+    enum class PerkArmor : std::uint8_t { Light = 0, Heavy, Shield, kCount };   // APPEND ONLY (logs print the index)
+    inline constexpr std::size_t kPerkWeapons = static_cast<std::size_t>(PerkWeapon::kCount);   // the view's row lengths (PerkReadView)
+    inline constexpr std::size_t kPerkArmors = static_cast<std::size_t>(PerkArmor::kCount);
 
 }
 
@@ -268,6 +293,58 @@ namespace MFO::Iaus {
     X(bool, moveAsk, false) \
     X(bool, decastRoad, false) \
     /* end */
+// G4c1: the kit, its potion records and the perk read (iaus/Snapshot.h Kit / PerkRead, iaus/PotionBuff.h PotionBuff / BuffTypeStock). PotionBuff's
+// std::string name is left out (a kernel never reads it). An ARRAY row is X(element type, name, extent); the view declares its C array with the
+// host's default by hand (a braced default does not pass through a macro argument), and the fuzz compares those defaults too.
+#define MFO_K_POTIONBUFF_SCALARS(X) \
+    X(std::uint32_t, form, 0) \
+    X(std::int32_t, count, 0) \
+    X(float, magnitude, 0.0f) \
+    X(float, duration, 0.0f) \
+    X(int, av, -1) \
+    X(bool, active, false) \
+    X(float, value, 0.0f) \
+    X(std::uint32_t, kindMask, 0) \
+    X(std::uint8_t, restoreMask, 0) \
+    /* end */
+#define MFO_K_BUFFTYPESTOCK_ARRAYS(X) \
+    X(std::int32_t, kind, kBuffKinds) \
+    X(std::int32_t, skill, kSkillLines) \
+    /* end */
+#define MFO_K_KIT_SCALARS(X) \
+    X(std::int32_t, potionsHealth, 0) \
+    X(std::int32_t, potionsStamina, 0) \
+    X(std::int32_t, potionsMagicka, 0) \
+    X(float, gold, -1.0f) \
+    X(std::int32_t, arrows, 0) \
+    X(std::int32_t, bolts, 0) \
+    X(bool, melee, false) \
+    X(bool, silver, false) \
+    X(bool, bow, false) \
+    X(bool, crossbow, false) \
+    X(bool, staff, false) \
+    X(bool, staffCharged, false) \
+    X(float, precisionWeaponLength, 0.0f) \
+    /* end */
+#define MFO_K_KIT_ARRAYS(X) \
+    X(float, restoreValue, 3) \
+    X(float, restoreBestMag, 3) \
+    /* end */
+#define MFO_K_PERKREAD_SCALARS(X) \
+    X(bool, read, false) \
+    X(bool, spellsRead, false) \
+    X(bool, armorRead, false) \
+    X(bool, blockRead, false) \
+    X(float, blockPct, 1.0f) \
+    /* end */
+#define MFO_K_PERKREAD_ARRAYS(X) \
+    X(float, weaponDamage, kPerkWeapons) \
+    X(float, spellCost, kSchools) \
+    X(float, spellMagnitude, kSchools) \
+    X(std::uint8_t, spellCount, kSchools) \
+    X(bool, dualCast, kSchools) \
+    X(float, armorRating, kPerkArmors) \
+    /* end */
 
 namespace MFO::Iaus::Kernel {
 
@@ -289,8 +366,73 @@ namespace MFO::Iaus::Kernel {
         requires std::same_as<decltype(r.first), int>;
         requires std::same_as<decltype(r.second), float>;
     };
+    // An ARRAY member (G4c1): a std::array<T, N> on the host, a T[N] in a view. Its element type and its extent are both part of the contract.
+    template <class A>
+    struct KExtentOf { static constexpr std::size_t value = 0; };   // not an array: matches no extent
+    template <class T, std::size_t N>
+    struct KExtentOf<T[N]> { static constexpr std::size_t value = N; };
+    template <template <class, std::size_t> class A, class T, std::size_t N>
+    struct KExtentOf<A<T, N>> { static constexpr std::size_t value = N; };   // std::array<T, N> (no <array> in the subset)
+    template <class A>
+    using KArrElem = std::remove_cvref_t<decltype(std::declval<const A&>()[0])>;
+    template <class A, class E, std::size_t N>
+    concept KArrayOf = std::same_as<KArrElem<A>, E> && (KExtentOf<std::remove_cvref_t<A>>::value == N);
+    // The snapshot type's own elements (a kernel's local pointer or return type): a Combatant / CombatantView, a SpellEntry / SpellEntryView, the book.
+    template <class B>
+    using EntryOf = KElem<decltype(std::declval<const B&>().entries)>;
+    template <class S>
+    using ActorOf = KElem<decltype(std::declval<const S&>().foes)>;
+    template <class S>
+    using BookOf = std::remove_cvref_t<decltype(std::declval<const S&>().book)>;
+
+    // ── THE MEMBER FUNCTIONS' ONE TEXT (MFO-B1003, G4c1) ──────────────────────────────────────────────────────────────────────────────────
+    // Each member function a kernel may call is ONE helper here; the host struct's member (iaus/Snapshot.h, iaus/PotionBuff.h) and the view's
+    // member below both call it. TO ADD a member function: a helper here, then a one-line member on each side and a line of the concept.
+    // The first element of a_list equal to a_v (std::find's answer as its loop).
+    template <class L, class V>
+    [[nodiscard]] MFO_HD inline bool Contains(const L& a_list, const V& a_v) {
+        for (const auto& x : a_list)
+            if (x == a_v) return true;
+        return false;
+    }
+    // Some element of a_list has this id (std::any_of(..., a.id == a_id) as its loop: Light::InParty).
+    template <class L>
+    [[nodiscard]] MFO_HD inline bool AnyIdIn(const L& a_list, std::uint32_t a_id) {
+        for (const auto& a : a_list)
+            if (a.id == a_id) return true;
+        return false;
+    }
+    // Combatant::Resist: the value of the first row of this resist actor value, 0 when none.
+    template <class L>
+    [[nodiscard]] MFO_HD inline float ResistOf(const L& a_rows, int a_av) {
+        for (const auto& r : a_rows)
+            if (r.first == a_av) return r.second;
+        return 0.0f;
+    }
+    // SpellEntry::FoeUnits: the radius foes are counted in (a self blast's own foe radius when it has one).
+    [[nodiscard]] MFO_HD inline float FoeUnitsOf(bool a_selfDelivery, float a_blastFoeUnits, float a_areaUnits) {
+        return a_selfDelivery && a_blastFoeUnits > 0.0f ? a_blastFoeUnits : a_areaUnits;
+    }
+    // SpellEntry::AllyRoadTo: a proxy road serves this recipient.
+    template <class L>
+    [[nodiscard]] MFO_HD inline bool AllyRoadOf(bool a_allyRoad, const L& a_allyRoadOn, std::uint32_t a_id) {
+        return a_allyRoad || Contains(a_allyRoadOn, a_id);
+    }
+    // BuffTypeStock::Of (iaus/PotionBuff.h documents the stock): his potions of one buff type, FortifySkill per skill line. a_kind / a_skill: the
+    // rows (std::array on the host, C arrays in a view).
+    template <class KindRow, class SkillRow>
+    [[nodiscard]] MFO_HD inline std::int32_t BuffTypeStockOf(const KindRow& a_kind, const SkillRow& a_skill, BuffKind a_k, int a_skillAv) {
+        const auto i = static_cast<std::size_t>(a_k);
+        if (i >= kBuffKinds) return 0;
+        if (a_k != BuffKind::FortifySkill) return a_kind[i] > 0 ? a_kind[i] : 0;
+        const int av = BaseSkillAv(a_skillAv);
+        if (av < 0) return 0;
+        const std::int32_t n = a_skill[static_cast<std::size_t>(av - 6)];
+        return n > 0 ? n : 0;
+    }
 
 #define MFO_K_REQ(T, n, d) requires std::same_as<decltype(c.n), T>;
+#define MFO_K_REQ_ARR(T, n, N) requires KArrayOf<decltype(c.n), T, N>;
     template <class F>
     concept FxKeyContract = requires(const F& c) {
         MFO_K_FXKEY_SCALARS(MFO_K_REQ)
@@ -315,7 +457,36 @@ namespace MFO::Iaus::Kernel {
         { c.FoeUnits() } -> std::same_as<float>;
         { c.AllyRoadTo(id) } -> std::same_as<bool>;
     };
-    // The snapshot. G4c adds book.kit, buffRoles and perks (Kit / BuffRoles / PerkRead as kernel POD first).
+    // G4c1: the kit and the perk read.
+    template <class P>
+    concept PotionBuffContract = requires(const P& c) {
+        MFO_K_POTIONBUFF_SCALARS(MFO_K_REQ)
+    };
+    template <class T>
+    concept BuffTypeStockContract = requires(const T& c, BuffKind k, int av) {
+        MFO_K_BUFFTYPESTOCK_ARRAYS(MFO_K_REQ_ARR)
+        { c.Of(k, av) } -> std::same_as<std::int32_t>;
+    };
+    template <class K>
+    concept KitContract = requires(const K& c) {
+        MFO_K_KIT_SCALARS(MFO_K_REQ)
+        MFO_K_KIT_ARRAYS(MFO_K_REQ_ARR)
+        requires PotionBuffContract<KArrElem<decltype(c.buff)>> && (KExtentOf<std::remove_cvref_t<decltype(c.buff)>>::value == kBuffKinds);
+        requires KArrayOf<decltype(c.skillBuff), KArrElem<decltype(c.buff)>, kSkillLines>;
+        requires KArrayOf<decltype(c.restoreFood), KArrElem<decltype(c.buff)>, 3>;
+        requires BuffTypeStockContract<std::remove_cvref_t<decltype(c.buffTypes)>>;
+    };
+    template <class P>
+    concept PerkReadContract = requires(const P& c) {
+        MFO_K_PERKREAD_SCALARS(MFO_K_REQ)
+        MFO_K_PERKREAD_ARRAYS(MFO_K_REQ_ARR)
+    };
+    template <class B>
+    concept BookContract = requires(const B& c) {
+        requires KList<decltype(c.entries)> && SpellEntryContract<KElem<decltype(c.entries)>>;
+        requires KitContract<std::remove_cvref_t<decltype(c.kit)>>;
+    };
+    // The snapshot.
     template <class S>
     concept SnapContract = requires(const S& c) {
         MFO_K_SNAPSHOT_SCALARS(MFO_K_REQ)
@@ -323,9 +494,11 @@ namespace MFO::Iaus::Kernel {
         requires KList<decltype(c.foes)> && CombatantContract<KElem<decltype(c.foes)>>;
         requires KList<decltype(c.allies)> && CombatantContract<KElem<decltype(c.allies)>>;
         requires KListOf<decltype(c.areaActors), AreaActor>;
-        requires KList<decltype(c.book.entries)> && SpellEntryContract<KElem<decltype(c.book.entries)>>;
+        requires BookContract<std::remove_cvref_t<decltype(c.book)>>;
         requires KListOf<decltype(c.willWork), SpellTargetNote>;
         requires KListOf<decltype(c.liveStreams), SpellTargetNote>;
+        requires std::same_as<std::remove_cvref_t<decltype(c.buffRoles)>, BuffRoles>;
+        requires PerkReadContract<std::remove_cvref_t<decltype(c.perks)>>;
         // the view's members and the host's are the same kind of thing: self is one actor, not a list
         requires std::same_as<std::remove_cvref_t<decltype(c.self)>, KElem<decltype(c.foes)>>;
         requires std::same_as<KElem<decltype(c.foes)>, KElem<decltype(c.allies)>>;
@@ -346,12 +519,7 @@ namespace MFO::Iaus::Kernel {
         Kern::KSpan<const FxKeyView> liveFx;
         Kern::KSpan<const LiveLight> lights;
         Kern::KSpan<const ResistRow> resists;
-        // Combatant::Resist, the same loop
-        [[nodiscard]] MFO_HD float Resist(int a_av) const {
-            for (const auto& r : resists)
-                if (r.first == a_av) return r.second;
-            return 0.0f;
-        }
+        [[nodiscard]] MFO_HD float Resist(int a_av) const { return ResistOf(resists, a_av); }   // Combatant::Resist: the one text (ResistOf)
     };
 
     struct SpellEntryView {
@@ -361,20 +529,41 @@ namespace MFO::Iaus::Kernel {
         Kern::KSpan<const FxKeyView> fx;
         Kern::KSpan<const std::uint32_t> allyRoadOn;
         Kern::KSpan<const ResistRow> buffResists;
-        // SpellEntry::FoeUnits, the same expression
-        [[nodiscard]] MFO_HD float FoeUnits() const { return selfDelivery && blastFoeUnits > 0.0f ? blastFoeUnits : areaUnits; }
-        // SpellEntry::AllyRoadTo: std::find's answer, as a loop
-        [[nodiscard]] MFO_HD bool AllyRoadTo(std::uint32_t a_id) const {
-            if (allyRoad) return true;
-            for (const std::uint32_t r : allyRoadOn)
-                if (r == a_id) return true;
-            return false;
-        }
+        [[nodiscard]] MFO_HD float FoeUnits() const { return FoeUnitsOf(selfDelivery, blastFoeUnits, areaUnits); }               // SpellEntry::FoeUnits
+        [[nodiscard]] MFO_HD bool AllyRoadTo(std::uint32_t a_id) const { return AllyRoadOf(allyRoad, allyRoadOn, a_id); }          // SpellEntry::AllyRoadTo
+    };
+
+    // G4c1: the kit and the perk read. The host's std::array rows are C arrays here, with the host's defaults.
+    struct PotionBuffView {
+        MFO_K_POTIONBUFF_SCALARS(MFO_K_DECL)
+    };
+    struct BuffTypeStockView {
+        std::int32_t kind[kBuffKinds] = {};
+        std::int32_t skill[kSkillLines] = {};
+        [[nodiscard]] MFO_HD std::int32_t Of(BuffKind a_k, int a_skillAv) const { return BuffTypeStockOf(kind, skill, a_k, a_skillAv); }   // BuffTypeStock::Of
+    };
+    struct KitView {
+        MFO_K_KIT_SCALARS(MFO_K_DECL)
+        PotionBuffView    buff[kBuffKinds] = {};
+        BuffTypeStockView buffTypes;
+        PotionBuffView    skillBuff[kSkillLines] = {};
+        float             restoreValue[3] = {};
+        float             restoreBestMag[3] = {};
+        PotionBuffView    restoreFood[3] = {};
+    };
+    struct PerkReadView {
+        MFO_K_PERKREAD_SCALARS(MFO_K_DECL)
+        float        weaponDamage[kPerkWeapons] = { 1.0f, 1.0f, 1.0f, 1.0f };
+        float        spellCost[kSchools] = { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };
+        float        spellMagnitude[kSchools] = { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };
+        std::uint8_t spellCount[kSchools] = {};
+        bool         dualCast[kSchools] = {};
+        float        armorRating[kPerkArmors] = { 1.0f, 1.0f, 1.0f };
     };
 
     struct BookView {
         Kern::KSpan<const SpellEntryView> entries;
-        // kit: G4c
+        KitView                           kit;
     };
 
     struct SnapView {
@@ -385,17 +574,90 @@ namespace MFO::Iaus::Kernel {
         BookView                          book;
         Kern::KSpan<const SpellTargetNote> willWork;
         Kern::KSpan<const SpellTargetNote> liveStreams;
+        BuffRoles                         buffRoles;
+        PerkReadView                      perks;
         MFO_K_SNAPSHOT_SCALARS(MFO_K_DECL)
-        // buffRoles, perks: G4c
     };
 #undef MFO_K_DECL
+#undef MFO_K_REQ_ARR
 
     static_assert(FxKeyContract<FxKeyView>, "FxKeyView breaks the FxKey contract");
     static_assert(CombatantContract<CombatantView>, "CombatantView breaks the Combatant contract");
     static_assert(SpellEntryContract<SpellEntryView>, "SpellEntryView breaks the SpellEntry contract");
+    static_assert(PotionBuffContract<PotionBuffView>, "PotionBuffView breaks the PotionBuff contract");
+    static_assert(BuffTypeStockContract<BuffTypeStockView>, "BuffTypeStockView breaks the BuffTypeStock contract");
+    static_assert(KitContract<KitView>, "KitView breaks the Kit contract");
+    static_assert(PerkReadContract<PerkReadView>, "PerkReadView breaks the PerkRead contract");
+    static_assert(BookContract<BookView>, "BookView breaks the Book contract");
     static_assert(SnapContract<SnapView>, "SnapView breaks the Snapshot contract");
     // a view is plain data: a slot world copies it, a GPU build uploads it
     static_assert(std::is_trivially_copyable_v<FxKeyView> && std::is_trivially_copyable_v<CombatantView> && std::is_trivially_copyable_v<SpellEntryView>
                   && std::is_trivially_copyable_v<SnapView> && std::is_trivially_copyable_v<ClassGate>, "a kernel view is trivially copyable");
+    static_assert(std::is_trivially_copyable_v<PotionBuffView> && std::is_trivially_copyable_v<BuffTypeStockView> && std::is_trivially_copyable_v<KitView>
+                  && std::is_trivially_copyable_v<PerkReadView> && std::is_trivially_copyable_v<BuffRoles> && std::is_trivially_copyable_v<WorthTable>,
+                  "a kernel view is trivially copyable (G4c1)");
+
+}
+
+// ── 4. The snapshot readers that were free functions of iaus/Snapshot.h (MOVED as templates over the contract, G4c1) ───────────────────────────
+// The same names in the same namespace, so every caller is unchanged. The only changes: MFO_HD; the template heads (each FxKey / Kit / PerkRead
+// parameter is its contract's type); FxReplaces' std::find(...) != end -> Kernel::Contains (the same first-match answer); KitBuffOf returns
+// `const auto&` (the kit's own record type) and its loop's `const PotionBuff&` -> `const auto&`.
+namespace MFO::Iaus {
+
+    // True when the effect `a_ask` would replace the live effect `a_live` (rule a, or rule b); a_byKeyword reports which fired.
+    // (iaus/Snapshot.h's FxKey documents the engine's two "replaces" rules.)
+    template <Kernel::FxKeyContract A, Kernel::FxKeyContract L>
+    MFO_HD inline bool FxReplaces(const A& a_ask, const L& a_live, bool& a_byKeyword) {
+        a_byKeyword = false;
+        if (a_ask.mgef != 0 && a_ask.mgef == a_live.mgef) return true;
+        if (!a_ask.dispelByKeyword) return false;
+        for (const auto k : a_ask.keywords)
+            if (Kernel::Contains(a_live.keywords, k)) { a_byKeyword = true; return true; }
+        return false;
+    }
+
+    // True when EVERY effect in a_ask would merely replace a live effect of a_live (an empty side is never "replaced").
+    template <class LA, class LL>
+        requires Kernel::KList<LA> && Kernel::FxKeyContract<Kernel::KElem<LA>> && Kernel::KList<LL> && Kernel::FxKeyContract<Kernel::KElem<LL>>
+    MFO_HD inline bool FxAllReplaced(const LA& a_ask, const LL& a_live) {
+        if (a_ask.empty() || a_live.empty()) return false;
+        for (const auto& a : a_ask) {
+            bool any = false, kw = false;
+            for (const auto& l : a_live) if (FxReplaces(a, l, kw)) { any = true; break; }
+            if (!any) return false;
+        }
+        return true;
+    }
+
+    // WHAT HIS PERKS ARE WORTH TO A CAST OF ONE SCHOOL, as the consideration input of Cons::BoostSpellPerks: the share of the cast's worth the perks
+    // pay for, 1 - (cost multiplier / magnitude multiplier). 0 = no perk in the school (or they make it worse), 0.5 = the perks double what a point of
+    // magicka buys. < 0 = NOT KNOWN (group not read, no school, or no spell of the school was asked): the consideration is then not applicable.
+    template <Kernel::PerkReadContract P>
+    [[nodiscard]] MFO_HD inline float PerkSpellEdge(const P& a_p, int a_school) {
+        if (!a_p.spellsRead || a_school < 0 || static_cast<std::size_t>(a_school) >= kSchools) return -1.0f;
+        const auto i = static_cast<std::size_t>(a_school);
+        if (a_p.spellCount[i] == 0) return -1.0f;
+        const float c = a_p.spellCost[i], m = a_p.spellMagnitude[i];
+        if (!(c >= 0.0f) || !(m > 0.0f) || c > 1.0e6f || m > 1.0e6f) return -1.0f;   // NaN, negative or absurd: a reader fault is "not known", never a score
+        const float per = (std::max)(c, 0.05f) / m;   // a free spell is floored, so the edge never reaches 1
+        return per >= 1.0f ? 0.0f : 1.0f - per;
+    }
+
+    // THE PER-TYPE UNLOCK (WorthTable "BUFF TYPES"; marth 11-30: "above 3 of one type unlocks that type"): the buff type of a kind (FortifySkill: of
+    // a_skillAv's line) is open when it is useful to what his class uses (PotionBuff.h BuffUseful over BuffRolesFor's answer) and he holds more potions
+    // of it than the reserve (ConsumableWorth.h BuffTypeUnlocked). Generate.cpp BuffPotions and the sim's drink split call this, nothing else decides it.
+    template <Kernel::KitContract K>
+    [[nodiscard]] MFO_HD inline bool BuffTypeOpen(const K& a_kit, BuffKind a_k, int a_skillAv, const BuffRoles& a_roles, const WorthTable& a_t) {
+        return BuffUseful(a_k, a_skillAv, a_roles) && BuffTypeUnlocked(a_kit.buffTypes.Of(a_k, a_skillAv), a_t);
+    }
+    // The kit record a DrinkBuff candidate's potion came from (review N2): a FortifySkill candidate is per skill line (Kit::skillBuff), every other kind
+    // is Kit::buff. Falls back to the kind's record when no line holds the form.
+    template <Kernel::KitContract K>
+    [[nodiscard]] MFO_HD inline const auto& KitBuffOf(const K& a_kit, std::size_t a_kind, std::uint32_t a_form) {
+        if (a_kind == static_cast<std::size_t>(BuffKind::FortifySkill) && a_form != 0)
+            for (const auto& p : a_kit.skillBuff) if (p.form == a_form && p.count > 0) return p;
+        return a_kit.buff[a_kind < kBuffKinds ? a_kind : 0];
+    }
 
 }
