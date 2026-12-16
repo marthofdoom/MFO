@@ -17,7 +17,7 @@
 #   e1       E1 (plan 6): iaus-sim-v4.md 30.2's 14 command shapes, the --baseline metric tables of v4 / point / strict / strict,kite and a seeded
 #            --oracle-dump per class (knight, archer, mage, healer: every rollout's utility), each at --threads 1 and 8, with base, new and fast.
 #   compare  new against base and fast against base, job by job and thread count by thread count, after store.norm_output (the DECISIONS
-#            table's host-time columns) plus the generator header's bin= (the binary's own FNV, by design) and the per-run file names the
+#            table's host-time columns), the "N ms each" / "wall N s" host times, the generator header's bin= (the binary's own FNV, by design) and the per-run file names the
 #            script chose. A VALUE difference = the outputs differ as multisets of lines. ORDER-only = the same lines in another order (the
 #            8-thread oracles print per-fight lines as threads finish; base does the same between its own 1 and 8 thread runs): listed, not a value.
 #   verify   the six timing kinds once with the verify binary: rc 0 (no memo mismatch) and its output equal to base's.
@@ -122,6 +122,7 @@ def norm(p):
     if not os.path.exists(p): return None
     t = norm_output(open(p, errors="replace").read())
     t = re.sub(r"\bbin=[0-9a-fA-F]+", "bin=X", t)                  # the generator header: the binary's own FNV, by design
+    t = re.sub(r"[0-9.]+ ms each", "X ms each", t); t = re.sub(r"wall [0-9.]+ s", "wall X s", t)   # host time (_tuning/s5-f/proof.sh's norm)
     t = t.replace(outd, "<OUT>")                                      # the per-run file names this script chose
     t = re.sub(r"<OUT>/e1/[a-z]+-t[18]/", "<OUT>/e1/<bin>/", t)
     return t
@@ -170,7 +171,7 @@ s_verify() { local d="$OUTD/verify" bad=0; mkdir -p "$d"
         # shellcheck disable=SC2086
         "${CPU[@]}" "$B/base" --no-json --threads 8 $a > "$d/$n.b.out" 2> "$d/$n.b.err"
         if [[ $rc != 0 ]]; then echo "verify $n rc=$rc: $(grep -m1 SIM_VERIFY_GEOM "$d/$n.v.err")"; bad=1; fi
-        python3 -I -c 'import sys; sys.path.insert(0, sys.argv[3]); from store import norm_output as n; r = lambda p: sorted(n(open(p).read()).split("\n")); sys.exit(0 if r(sys.argv[1]) == r(sys.argv[2]) else 1)' "$d/$n.v.out" "$d/$n.b.out" "$S" \
+        python3 -I -c 'import sys; sys.path.insert(0, sys.argv[3]); import re; from store import norm_output as n; r = lambda p: sorted(re.sub(r"wall [0-9.]+ s", "wall X s", re.sub(r"[0-9.]+ ms each", "X ms each", n(open(p).read()))).split("\n")); sys.exit(0 if r(sys.argv[1]) == r(sys.argv[2]) else 1)' "$d/$n.v.out" "$d/$n.b.out" "$S" \
             && echo "verify $n rc=$rc output=base" || { echo "verify $n output differs from base"; bad=1; }
     done; return $bad; }
 step verify "$BH-$(printf '%s;' "${KINDS[@]}" | sha256sum | cut -c1-8)" s_verify
@@ -189,7 +190,7 @@ s_timing() { local d="$OUTD/timing"; [[ -f "$d/.hash" && "$(cat "$d/.hash")" != 
         if [[ ${#pids[@]} -ge 2 ]]; then wait "${pids[0]}"; pids=("${pids[@]:1}"); fi
     done; done; wait
     python3 -I - "$d" "$REPS" "$S" "${KINDS[@]%%|*}" > "$OUTD/timing.txt" <<'PY'
-import sys, statistics as st
+import re, sys, statistics as st
 d, reps, simdir, kinds = sys.argv[1], int(sys.argv[2]), sys.argv[3], sys.argv[4:]
 sys.path.insert(0, simdir)
 from store import norm_output
@@ -202,7 +203,7 @@ for k in kinds:
         row.append("%s=x%.3f(%s)" % (b, st.median(rat), ",".join("%.2f" % x for x in rat)))
     for b in tot: tot[b] += st.median([u(k, r, b) for r in range(1, reps + 1)])
     row.append("base_user_s=%.1f" % st.median([u(k, r, "base") for r in range(1, reps + 1)]))
-    o = lambda b: sorted(norm_output(open("%s/%s.r1.%s.out" % (d, k, b)).read()).split("\n"))
+    o = lambda b: sorted(re.sub(r"wall [0-9.]+ s", "wall X s", re.sub(r"[0-9.]+ ms each", "X ms each", norm_output(open("%s/%s.r1.%s.out" % (d, k, b)).read()))).split("\n"))
     eq = all(o(b) == o("base") for b in ("new", "fast", "noarena"))
     row.append("outputs=" + ("same" if eq else "DIFFER")); bad |= not eq
     print("kind " + " ".join(row))
