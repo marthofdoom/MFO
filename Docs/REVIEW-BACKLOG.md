@@ -4817,6 +4817,7 @@ Reviewer verdict: nothing above SEV-3; G4a mergeable on its own. F1 is carried i
 
 ### MFO-B998 (SEV-4) -- gpu-sim-plan.md G4 row not split, no G4a MEASURED record (review F1; CARRIED INTO G4b)
 Raised against 90a430da. Reviewer's text: "The G4 row (line 346) still describes the whole slice, and section 9 has no G4a \"MEASURED\" record ... split the row into G4a (done) and G4b (Generate, its callees and the snapshot view, with the design decision still pending)." Decision since taken (marth 2026-12-16): option A, one templated text over the snapshot type.
+- CLOSED by G4b (`feat/gpu-g4b`): `Docs/research/2026-12/gpu-sim-plan.md` section 8 splits the row into G4a (done, measured 1,095 lines), G4b and G4c (Generate + callees, about 3,000 lines), records marth's 2026-12-16 ruling (option A: one text templated over the snapshot type) above the rewind link, corrects G5's size (about 2,300 lines), and section 9 has the "G4a MEASURED" paragraph (verdict `_tuning/gpu-plan/g4/90a430da/VERDICT`).
 
 ### MFO-B999 (SEV-5) -- KCatalogue.h set arrays are header-scope constexpr, not inline constexpr (review F2)
 Raised against 90a430da. Reviewer's text: "each translation unit gets its own copy. Inline constexpr functions (`RowSource`, `Build`) and `kSetTable` take their address. Formally that breaks the one-definition rule (no diagnostic required) ... The fix is to declare the arrays `inline constexpr`."

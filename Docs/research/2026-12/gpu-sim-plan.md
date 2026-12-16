@@ -327,7 +327,7 @@ as ONE script under `tools/gpu/accept/<slice>.sh` with this contract, and the co
 | G0 | `accept/g0.sh` | ROCm version, gfx1101 seen, `K::` bitwise 0 differences, rays/s GPU and CPU, state maxima |
 | G1 | `accept/g1.sh` | E1 on the 14 shapes x {1, 8} threads: 0 differences; measured speed-up per run kind |
 | G2 | `accept/g2.sh` | `klint` 0 findings, `kcheck` built on g++ and hipcc (MSVC is the local Windows gate, its result file read by the script) |
-| G3 to G5 | `accept/g3.sh` ... `g5.sh` | E1 0 differences, harness PASS, MSVC result PASS |
+| G3 to G5 | `accept/g3.sh`, `g4.sh` (G4a), `g4b.sh`, `g4c.sh` ... `g5.sh` | E1 0 differences, harness PASS, MSVC result PASS |
 | G6a, G6b | `accept/g6a.sh`, `g6b.sh` | rollouts compared, 0 differences (G6a per rollout, G6b on the 14 shapes with `--backend cpu-k`) |
 | G7 | `accept/g7.sh` | the study's rows over the margin: 0, systematic rows listed for marth |
 | G8 | `accept/g8.sh` | `gpucheck` 0 mismatches over N rollouts, self-test caught every planted defect, measured speed-up |
@@ -343,8 +343,10 @@ The section 1 profiler already follows this contract: `_tuning/gpu-plan/prof/pro
 | **G1** exact CPU cuts | rebase and land S1b (`feat/sim-s1b`: Prof.h, RayMemo exact memos, lean rollouts, build flags; NOT `--step-hz 18`, which is not outcome-equivalent), plus an arena for the rollout's per-step vectors | E1 | S1b exists; 150 lines more | nothing. Can run beside G0 |
 | **G2** the subset's foundation | `native/iaus/kernel/KCore.h` (`MFO_HD`, `KSpan`, `InlineVec`, `K::` math, Philox), `tools/gpu/klint.py`, `tools/gpu/kcheck.sh`. Nothing calls it yet | lint + kcheck on g++, MSVC, hipcc. G2 deletes `tools/gpu/probe/RayK.h` (G0's probe copy of `CastRay`/`NearestTri`; KCore.h replaces it, so the two never live on as twins) and RERUNS G0's `K::` bitwise probe (b) on the new `K::`, since KMath.h's Pow and Hypot are rewritten for host speed and G0's 0-difference result does not carry over | 500 lines | G0 |
 | **G3** the scorer into the subset | `Score`, `Input`, `Eval`, curves, `Decide`'s pick and tie rule as view-based `MFO_HD` functions, DLL and sim call sites through adapters | E1, harness, MSVC | 600 lines touched | G2 |
-| **G4** generate and the snapshot view | `Generate`, the catalogue, `Estimate` / `FillEstimate`, `Disengage`, `Prune::TopFoes`, the class gate as POD, the snapshot fields they read as a view | E1, harness, MSVC | 900 lines touched | G3 |
-| **G5** the movement pass and rays | `MovePass` phases, `Spots`, `EnvQuery` (`CastRay`, `NearestTri`, `TriAt`, `WalkLine`), the pass's heap as a fixed binary heap | E1, harness, MSVC; plus (G2 review doubt 1) the GPU-vs-host ray check in G0 probe (d)'s shape (the real `CastRay` / `NearestTri` on the device equal the host bit for bit over a sampled ray set) returns here or in G7's acceptance at the latest | 900 lines touched | G4 (G1's memos are sim-side and stay in front of these calls) |
+| **G4a** the sets, the foe cut, Decide's pick (DONE 2026-12-16, `90a430da`, merged `dc600cc5`) | the consideration sets as one compile-time table (`kernel/KCatalogue.h`), `Prune::TopFoes` + `FoeRelevance` / `SafeRatio` / `Finite` (`kernel/KPrune.h`), `Decide`'s commitment window, eligibility, pick and `DecidePosture`'s fold (`KPick.h`) | E1, harness, MSVC, dllequiv fuzz + plant | 1,095 lines touched (MEASURED: +848 / -247 over native and tools, 675 of them in native) | G3 |
+| **G4b** the estimates, the flee questions, the class gate, the snapshot view | `Estimate` (all of `iaus/Estimate.h`: `Dps`, `ThreatOn`, `IncomingOn`, `Ttl`, `HitsToDown`, `LapGross`, `BurstReads`, the line of fire, `SpellOn`, the C1-C5 rules) and `Disengage` (all of `iaus/Disengage.h`) as templates over the snapshot type (`kernel/KEstimate.h`, `KDisengage.h`); `ClassGate` as plain data (`schoolBump` a `float[5]`, like G3's `Curve::px`); the snapshot VIEW types and their contract (`kernel/KSnap.h`: `CombatantView`, `SpellEntryView`, `FxKeyView`, `SnapView` over `KSpan`s with the member names of `Combatant` / `SpellEntry` / `FxKey` / `Snapshot`, and one concept a type, which the DLL's own structs must satisfy too). `FillEstimate` is NOT here: it is the SIM's fill (`tools/iaus_sim/Policy.h`) and reads the `Fight` world (`Rules`, `ActorSpec`, string-keyed game settings), so it moves with that world in G6a | E1, harness, MSVC, dllequiv fuzz (real type vs view on the same data too) + plant, kcheck view unit | about 1,300 lines touched | G4a |
+| **G4c** `Generate` and its callees | `Generate.cpp` (1,239 lines) and what it calls: `Reposition.h` (354), `AreaCensus.h` (167), `ConsumableWorth.h` (193), `SpellWorth.h/.cpp` (412), `PotionBuff.h`'s readers, the `Light.h` readers Generate calls (`WantsDark`, `WantsLightEnded`, `MayEnd`, `InParty`, `RecipientRank`: none of them reads `EnvQuery`, so they move without G5; `Light.h`'s field and `DetectLevel` stay for G5), `FxReplaces` / `FxAllReplaced`; and the view's G4c members (`Kit`, `PerkRead`, `BuffRoles`, `PotionBuff` as kernel POD, `SnapView::book.kit`, `perks`, `buffRoles`). About 3,000 lines touched: likely two rounds, G4c1 (the callees, each a template over the snapshot type) then G4c2 (`Generate` itself, its candidate lists as `InlineVec` with a loud overflow) | E1, harness, MSVC, dllequiv fuzz + plant | about 3,000 lines touched (ESTIMATE, from the files' sizes) | G4b |
+| **G5** the movement pass and rays | `MovePass` phases, `Spots`, `EnvQuery` (`CastRay`, `NearestTri`, `TriAt`, `WalkLine`), the pass's heap as a fixed binary heap | E1, harness, MSVC; plus (G2 review doubt 1) the GPU-vs-host ray check in G0 probe (d)'s shape (the real `CastRay` / `NearestTri` on the device equal the host bit for bit over a sampled ray set) returns here or in G7's acceptance at the latest | ESTIMATE corrected 2026-12-16: about 2,300 lines touched, not 900 (`MovePass.cpp` 920, `Spots.cpp/.h` 564, `EnvQuery.cpp/.h` 596, `PathSearch.cpp` 210, `Light.h`'s field), plus `PartyPicture`'s containers as views; likely G5a (the rays and `EnvQuery`, `Light`'s field) then G5b (`Spots`, `MovePass`) | G4c (G1's memos are sim-side and stay in front of these calls) |
 | **G6a** the rollout world in SoA, CPU backend | `tools/iaus_sim/k/`: slot layout, `ToSlot` (legacy `Fight` to slot), P1, P6, P7 of 3.3, foe brains, the legacy RNG behind an adapter so numbers can match | E1 at rollout level: for every rollout of a seeded `--oracle-dump` per class, the kernel rollout's utility equals the legacy one bit for bit | 1,500 lines | G5 |
 | **G6b** the decision and movement phases in the slot world | P2 to P5 on the CPU backend (phase queues, flat scoring, the ray queue), the oracle's `roll` / `FreshOf` switched to batched requests on the CPU backend | E1 on the 14 shapes with `--backend cpu-k` | 1,000 lines | G6a |
 | **G7** the numeric switch | Philox, integer ticks, float hot loops, capacities from G0's maxima | E2 (pre-registered margins), marth signs off any systematic delta | 300 lines + the study | G6b |
@@ -352,6 +354,16 @@ The section 1 profiler already follows this contract: `_tuning/gpu-plan/prof/pro
 | **G9** divergence pass | occupancy, phase binning by root clock, the flat score and spot kernels tuned, the ray queue's grid, optionally HIP RT for rays | E3 unchanged; MEASURED speed-up per change | 600 lines | G8 |
 | **G10** driver and app | `--backend`, `--ckpt`, `sim_backend_args`, provenance, `priority.py` GPU row, the app's Backend control, GPU column and cross-check counter, kill-and-resume test | `test_tune_driver.py`, `live/test_live.py`, `tools/tune_app/selftest.py`, the resume test | 500 lines Python | G8 (can start on G6b's CPU backend) |
 | **G11** the first GPU round | the S5-F pilot arm (archer + knight, 120 scenarios, one arm) on the GPU, every fight's line compared with a CPU-backend run of 5% of the scenarios, then the S5-F arms if marth says go | E3 live counter at 0 mismatches | runs | G8 + G10 |
+
+**G4 re-sliced (marth 2026-12-16, option A of the G4a stop-and-report, `_agentlogs/mfo/gpu-g4.md`).** The plan's G4 row said 900 lines and named
+none of Generate's callees; moving `Generate` is about 3,000 lines (its callees `Reposition`, `Light`, `AreaCensus`, `ConsumableWorth`, `SpellWorth`,
+`Estimate`) and `Snapshot` nests containers three deep (`SpellEntry::fx` -> `FxKey::keywords`; `Combatant::liveFx`, `lights`, `resists`, `name`).
+The ruling: the code `Generate` needs is written ONCE, templated over the snapshot type. The DLL instantiates it with its real `Snapshot` /
+`Combatant` / `SpellEntry` (no copy, no per-decision cost, the DLL's text is the old code path); the GPU instantiates it with a flat view over
+`KSpan`s that has the SAME member names (a nested container becomes a span, a `std::string` name is left out: a kernel never reads it). A concept
+per type states the contract (the members, and their types, a templated kernel may read); the DLL's structs are `static_assert`ed against it,
+so a member changed on one side and not the other is a compile error. Rejected: (B) a deep POD copy of the snapshot built per call (a per-decision
+cost in the game and a second text of every field), (C) re-slicing alone (it does not answer the nesting). G4 became G4a (done), G4b, G4c.
 
 Rewind plan link: R1 / R2 build on the CPU oracle exactly as planned (they do not wait for the GPU). G6b's batched `roll` keeps R1's
 recorder hooks at the same call sites, and the pool writes R1's per-rollout rows for free. When G8 lands, R1's collection arms run on the GPU
@@ -402,13 +414,21 @@ the probe. Philox 4x32-10: Random123's known answers on host and device (and sta
 host, 23 G blocks/s on the GPU. Because `K::Hypot` now equals glibc's `hypotf` on this host, G0's `NearestTri` point differences (from the old
 float `K::Hypot`) should not recur; switching the sim to `K::` is still planned as an E2 step (G7), and G7's study will show whether it moves.
 
+**G4a MEASURED (2026-12-16, `tools/gpu/accept/g4.sh` on 90a430da, verdict `_tuning/gpu-plan/g4/90a430da/VERDICT`: PASS; merged as dc600cc5).** No speed
+is claimed for G3 / G4: they move code into the subset and must change nothing. E1: the 23 jobs x {1, 8} threads x {new, fast} against base, 0 value
+differences, 0 missing, 0 order-only. The DLL's compiler (msvc-wine `cl` /O2 /MT, base against branch, plus a g++ twin): 8 runs of 50,000 random boards
+the same, bit for bit (1.03M candidates, 97k evaluated). The fuzz's self-test caught 13 of 13 planted defects (one a moved function, three `TuneView`
+swaps). Harness 0 failed, klint 0 findings, kcheck g++ / hipcc gfx1101 / MSVC PASS, the local MSVC DLL built. Informational timing (1 thread, base /
+new user seconds): mage oracle 102.4 / 100.5, archer 2.6 / 2.8 (noise). Size: +848 / -247 lines over native and tools. What it did NOT move (the stop
+that led to the re-slice above): `Generate`, `Estimate`, `Disengage`, the class gate, the snapshot view.
+
 The 30 Hz tick stays. `--step-hz 18` was measured NOT outcome-equivalent (S1b), so the time compression comes from parallel rollouts, not a
 coarser tick. GPU rollouts also make "unlimited tries" cheaper to honour: a higher ceiling for the unresolved races becomes affordable,
 which RAISES the oracle's quality instead of cutting it.
 
 **The S5-F check (about 34,000 CPU h, review of the S5-F arms R2).** On this machine at 16 threads: about 2,125 h, about 89 days. After G1:
 59 to 77 days. After G8: 15 to 44 days. After G9: 4 to 18 days. With decision 3 as well: 1.5 to 9 days. The GPU path is about 4 to 5 weeks
-of slices to G11 (G0 a day once ROCm is in, G1 to G5 about 1.5 weeks, G6 to G7 about 1.5 weeks, G8 to G10 about 1 week), all ESTIMATE.
+of slices to G11 (G0 a day once ROCm is in, G1 to G5 about 1.5 weeks as first planned, more now that G4 and G5 measure about 2.5x their rows: G4b about a day, G4c two rounds, G5 likely two, G6 to G7 about 1.5 weeks, G8 to G10 about 1 week), all ESTIMATE.
 
 ## 10. Traps (each one is a line in the coder's brief)
 
