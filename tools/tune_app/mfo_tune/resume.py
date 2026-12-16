@@ -1,0 +1,109 @@
+"""Unfinished rounds: the ONE predicate, the round discovery, and the argv that resumes one. Pure functions (no Qt), so selftest.py proves them.
+
+marth 2026-12-15: "An unfinished run should show in the gui and be resumable". After a power cut or reboot a round run by live/run_round.py is simply
+gone; its finished results are in the result store and running THE SAME COMMAND again resumes it. Nothing restarts it, so the app shows it and offers
+that command.
+
+What the argv is built from: the DRIVER arguments are <out>/round.json `driver_args_now` (else `driver_args`), exactly the ones run_round.py compares a
+resume with. run_round.py's OWN arguments (--bin, --dest, --label, --no-generate, ...) are NOT recorded in round.json; the one place they are
+recorded is <out>/launch-command.txt, which the Launch tab writes for every round it starts. A round without that file (started from a shell) has no
+recorded runner arguments, so it is NOT resumable from here and the reason says so: guessing them would silently change what the round ships.
+A `--round` round (manifest + live table) is never guessed either. Never --new-args / --new-bin."""
+import os
+import shlex
+
+from . import prio
+
+UNFINISHED_STATES = ("running", "stopped")   # round-status.json states of a round that did not end. done / failed / refused are ended.
+_DROP_FLAGS = ("--new-args", "--new-bin")    # a resume from here never says "this change is meant"
+_DROP_VALUED = ("--priority",)               # the level and cores come from <out>/priority and <out>/cores (remembered), as on every resume
+
+
+def round_dirs(roots):
+    """Directories holding round.json directly under each root, and under <root>/rounds (the tuning machine's rounds folder). No repeats."""
+    found = []
+    for r in roots:
+        if not r:
+            continue
+        for base in (r, os.path.join(r, "rounds")):
+            if not os.path.isdir(base):
+                continue
+            try:
+                names = sorted(os.listdir(base))
+            except OSError:
+                continue
+            for c in [base] + [os.path.join(base, n) for n in names]:
+                if os.path.isfile(os.path.join(c, "round.json")) and c not in found:
+                    found.append(c)
+    return found
+
+
+def is_unfinished(has_round_json, state, alive):
+    """THE predicate. round.json exists AND (no round-status.json, or its state is running / stopped) AND no live round process (alive: a driver or
+    run_round.py process, or a held round.lock). state = round-status.json state, or '' / None when that file is missing."""
+    return bool(has_round_json) and (not state or state in UNFINISHED_STATES) and not alive
+
+
+def info(out, alive):
+    """-> None when the round is not unfinished, else {"state": ..., "updated": ...} from round-status.json ('(no status)' when there is none)."""
+    if not os.path.isfile(os.path.join(out, "round.json")):
+        return None
+    rs = prio.read_json(out, "round-status.json")
+    state = rs.get("state") or ""
+    if not is_unfinished(True, state, alive):
+        return None
+    return {"state": state or "(no status)", "updated": rs.get("updated") or "?"}
+
+
+def label(inf):
+    return "UNFINISHED: interrupted at %s" % inf["updated"]
+
+
+def _recorded_command(out):
+    try:
+        with open(os.path.join(out, "launch-command.txt")) as f:
+            return shlex.split(f.read())
+    except (OSError, ValueError):
+        return None
+
+
+def resume_argv(settings, out):
+    """-> (argv, '') for the command that resumes the round in `out`, or (None, plain reason). Driver arguments from round.json, runner arguments from
+    launch-command.txt (see the module note). The rest of the check (a conflict with round.json, the binary) is the caller's, with prio.resume_conflicts."""
+    out = os.path.abspath(out)
+    rec = prio.read_json(out, "round.json")
+    drv = rec.get("driver_args_now", rec.get("driver_args"))
+    if not isinstance(drv, list) or not drv:
+        return None, "round.json records no driver arguments"
+    cmd = _recorded_command(out)
+    if not cmd or "--" not in cmd:
+        why = "this round has no launch-command.txt (it was not started from this app)"
+        if os.path.exists(os.path.join(out, "live-base.json")):
+            why += ", and it is a --round round whose --round / --table are not recorded in round.json"
+        return None, why + ": run_round.py's own arguments (--bin, --round, --dest, ...) are not recorded, so the app will not guess them. Resume it with the same command you started it with."
+    own = cmd[:cmd.index("--")]
+    i = next((k for k, a in enumerate(own) if a.endswith("run_round.py")), None)
+    if i is None:
+        return None, "launch-command.txt does not name run_round.py"
+    rest, kept, k = own[i + 1:], [], 0
+    while k < len(rest):
+        a = rest[k]
+        if a in _DROP_VALUED:
+            k += 2
+        elif a in _DROP_FLAGS or any(a.startswith(v + "=") for v in _DROP_VALUED):
+            k += 1
+        else:
+            kept.append(a)
+            k += 1
+    outs = [kept[j + 1] for j, a in enumerate(kept[:-1]) if a == "--out"]
+    if not outs or os.path.abspath(outs[0]) != out:
+        return None, "launch-command.txt names another --out than this round"
+    if "--bin" not in kept:
+        return None, "launch-command.txt records no --bin"
+    return ["python3", prio.run_round_path(settings)] + kept + ["--"] + list(drv), ""
+
+
+def bin_of(argv):
+    """The --bin of a resume argv (before the `--`)."""
+    own = argv[:argv.index("--")] if "--" in argv else argv
+    return next((own[j + 1] for j, a in enumerate(own[:-1]) if a == "--bin"), "")

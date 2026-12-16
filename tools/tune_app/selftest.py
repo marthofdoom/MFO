@@ -12,7 +12,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from mfo_tune import catalog, commands, names, procs, runreader, settings, specset, tuningfiles   # noqa: E402
+from mfo_tune import catalog, commands, names, procs, resume, runreader, settings, specset, tuningfiles   # noqa: E402
 
 
 def main():
@@ -452,6 +452,37 @@ def main():
     C.detail()
     wait_prio()
     check("Current tab: disabled with a reason for a run without a unit", not C.prio.isEnabled() and "no priority unit" in C.prio_note.text(), C.prio_note.text())
+    # unfinished rounds: the one predicate, the discovery, the resume argv (a fake round.json; nothing is started)
+    import json
+    uroot = tempfile.mkdtemp(prefix="mfo-selftest-unf-")
+    def mkround(name, state=None, launch=True, extra=None):
+        d = os.path.join(uroot, "rounds", name)
+        os.makedirs(d)
+        json.dump(dict({"driver_args": ["--cells", "15"], "bin_sha": "abc", "driver_args_now": ["--cells", "9", "--live", "/x/t.json"]}, **(extra or {})), open(os.path.join(d, "round.json"), "w"))
+        if state:
+            json.dump({"state": state, "updated": "2026-12-15 14:35:28"}, open(os.path.join(d, "round-status.json"), "w"))
+        if launch:
+            open(os.path.join(d, "launch-command.txt"), "w").write(commands.shell(["python3", "/r/run_round.py", "--out", d, "--bin", "/b/sim", "--priority", "high",
+                                                                                   "--new-args", "--no-generate", "--", "--cells", "15"]) + "\n")
+        return d
+    check("predicate: no round.json -> not unfinished", not resume.is_unfinished(False, "", False))
+    check("predicate: no status -> unfinished", resume.is_unfinished(True, "", False) and resume.is_unfinished(True, None, False))
+    check("predicate: running / stopped, nothing alive -> unfinished", resume.is_unfinished(True, "running", False) and resume.is_unfinished(True, "stopped", False))
+    check("predicate: alive process / held lock -> not unfinished", not resume.is_unfinished(True, "running", True) and not resume.is_unfinished(True, "", True))
+    check("predicate: done / failed / refused are not unfinished", not any(resume.is_unfinished(True, x, False) for x in ("done", "failed", "refused")))
+    u1, u2, u3 = mkround("a-stopped", "stopped"), mkround("b-done", "done"), mkround("c-nostatus", None, launch=False, extra={})
+    check("info(): stopped dir is unfinished with its time, done is not", resume.info(u1, False)["updated"] == "2026-12-15 14:35:28" and resume.info(u2, False) is None
+          and resume.info(u3, False)["state"] == "(no status)" and resume.info(u1, True) is None, resume.info(u1, False))
+    check("round_dirs finds <root>/rounds/*", sorted(resume.round_dirs([uroot])) == sorted([u1, u2, u3]), resume.round_dirs([uroot]))
+    ra, why = resume.resume_argv({"repo": "/repo"}, u1)
+    check("resume argv: runner args from launch-command.txt, minus --priority/--new-args, driver args = driver_args_now",
+          ra == ["python3", "/repo/tools/iaus_sim/live/run_round.py", "--out", u1, "--bin", "/b/sim", "--no-generate", "--", "--cells", "9", "--live", "/x/t.json"], ra)
+    check("resume argv: never --new-args / --new-bin / --priority", not {"--new-args", "--new-bin", "--priority"} & set(ra or []))
+    rb, why = resume.resume_argv({"repo": "/repo"}, u3)
+    check("resume argv: no launch-command.txt -> refused with the reason, no guess", rb is None and "not recorded" in why, why)
+    open(os.path.join(u3, "live-base.json"), "w").write("{}")
+    check("resume argv: --round round says so", "--round" in resume.resume_argv({"repo": "/repo"}, u3)[1])
+    shutil.rmtree(uroot, ignore_errors=True)
     if A.shot:
         base = A.shot[:-4]
         for i in range(w.tabs.count()):

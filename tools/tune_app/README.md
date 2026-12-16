@@ -26,6 +26,15 @@ Settings live in `~/.config/mfo-tune-app/settings.json` (`MFO_TUNE_CONF` overrid
 | Tuning files | Generates `<class>.txt`, `shared.txt`, `potions.txt` (`worth.*`), `looting.txt` (`loot.*`) from a run's kept values, edits them with line validation, backs up and deploys to LoreRim (local copy) and/or the Deck (ssh + scp; an asleep Deck is reported and a retry offered), then reads `[tuning]` lines from both MFO.log files. Backups are `name.bak-<time>` next to the file. |
 | Settings | Paths. |
 
+## Unfinished rounds and Resume (marth 2026-12-15)
+
+After a power cut or reboot a round stops and nothing restarts it; its finished results survive in the result store, and running the same command resumes it. The app shows such rounds and resumes them with one button.
+
+- **UNFINISHED** is one predicate (`mfo_tune/resume.py` `is_unfinished`, the only reader): `<out>/round.json` exists AND (`round-status.json` is missing, or its state is `running` / `stopped`) AND no live round process (driver or run_round.py) and `round.lock` not held. `done` / `failed` / `refused` are ended, never unfinished.
+- Current runs: the State column reads UNFINISHED (bold, listed right after the running rounds), the header says "UNFINISHED: interrupted at <round-status updated>", a banner counts them, and the tab title shows the count. Rounds are found under the run roots and under `<root>/rounds/` (e.g. `_tuning/rounds/`), also when the app did not launch them.
+- **Resume...** (selected unfinished round): re-launches `run_round.py` detached, with the DRIVER arguments from `round.json` (`driver_args_now`, else `driver_args`) and run_round.py's OWN arguments (`--out`, `--bin`, `--no-generate`, ...) from `<out>/launch-command.txt` (written by the Launch tab). `--priority`, `--new-args` and `--new-bin` are dropped: the level and cores are the remembered ones (`<out>/priority`, `<out>/cores`), run_round.py opens the same systemd scope, and the button never changes arguments or binary. `prio.resume_conflicts()` runs first; a conflict (or a missing binary) refuses with the reason and starts nothing.
+- A round with no `launch-command.txt` (started from a shell, or any `--round` round) is NOT resumable from the app: `round.json` does not record run_round.py's own arguments (`--round`, `--table`, `--bin`, `--dest`, `--label`, `--no-generate`), and guessing them would change what the round ships. The refusal says so; resume it with the command it was started with. (Recording them in `round.json` is a `run_round.py` change.)
+
 ## Specialized rounds (generalized vs one list)
 
 Launch run > **Mode**. *Generalized* is the unchanged default (the Worlds checklist, out dir as named). *Specialized (list-trained)* + a list picked

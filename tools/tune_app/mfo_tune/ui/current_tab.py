@@ -3,11 +3,11 @@ import os
 import subprocess
 import time
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QSplitter,
                                QVBoxLayout, QWidget)
 
-from .. import prio, procs, runreader
+from .. import commands, prio, procs, resume, runreader
 from . import bg, widgets
 
 
@@ -20,7 +20,13 @@ class CurrentTab(QWidget):
         self._prio_busy = False
         self._paused = {}                 # run dir -> True while its unit is frozen (from the last unit read)
         self._cache = {}                  # run dir -> ((mtime, size), entries)
+        self._resumed = {}                # run dir -> (Popen, driver.out size before): a resume this tab started, watched for an early exit
         lay = QVBoxLayout(self)
+        self.banner = QLabel("")          # "N unfinished round(s)": shown only while there are some; never resumes by itself
+        self.banner.setWordWrap(True)
+        self.banner.setStyleSheet("QLabel { background: #a35f00; color: white; padding: 4px; }")
+        self.banner.setVisible(False)
+        lay.addWidget(self.banner)
         sp = QSplitter(Qt.Vertical)
         lay.addWidget(sp)
         self.runs = widgets.table(["Run", "State", "Stage", "Class", "Cores", "Elapsed", "ETA", "Last line", "Dir"], sortable=False)
@@ -53,6 +59,12 @@ class CurrentTab(QWidget):
         self.stop = QPushButton("Stop run…")
         self.stop.clicked.connect(self.stop_run)
         top.addWidget(self.stop)
+        self.resume = QPushButton("Resume…")
+        self.resume.setToolTip("Re-launch this unfinished round with the arguments in force (round.json) and the runner arguments the Launch tab recorded, at its "
+                               "remembered priority and cores. Never changes arguments or binary.")
+        self.resume.clicked.connect(self.resume_run)
+        self.resume.setEnabled(False)
+        top.addWidget(self.resume)
         lv.addLayout(top)
         self.stages = widgets.table(["Stage", "Seconds", "Detail"], sortable=False)
         self.stages.setMaximumHeight(130)
@@ -140,16 +152,20 @@ class CurrentTab(QWidget):
             st = runreader.last_start(ents)
             last = ents[-1]["t"] if ents else 0
             el = (now - st["t"]) if st and running else None
-            rows.append([os.path.basename(d.rstrip("/")), ("PAUSED" if self._paused.get(d) else "RUNNING") if running else "idle", act[0], act[1] + (" p%s" % act[2] if act[2] else ""),
+            unf = None if running else self.ctx.unfinished(d)
+            rows.append([os.path.basename(d.rstrip("/")), ("PAUSED" if self._paused.get(d) else "RUNNING") if running else ("UNFINISHED" if unf else "idle"), act[0], act[1] + (" p%s" % act[2] if act[2] else ""),
                          "%.1f" % cores if running else "", widgets.age(el) if el is not None else "", widgets.age(e) if e and running else "",
                          widgets.age(now - last) + " ago" if last else "", d])
-        rows.sort(key=lambda r: r[1] != "RUNNING")   # stable: running first, the rest newest first
+        rows.sort(key=lambda r: 0 if r[1] in ("RUNNING", "PAUSED") else (1 if r[1] == "UNFINISHED" else 2))   # stable: running, then unfinished, the rest newest first
+        nunf = sum(1 for r in rows if r[1] == "UNFINISHED")
+        self.banner.setVisible(bool(nunf))
+        self.banner.setText("%d unfinished round(s): select one and press Resume (nothing resumes by itself)." % nunf)
         keep = self.sel
         self.runs.blockSignals(True)
         widgets.fill(self.runs, rows)
         self.runs.blockSignals(False)
         for r in range(self.runs.rowCount()):
-            if self.runs.item(r, 1).text() in ("RUNNING", "PAUSED"):
+            if self.runs.item(r, 1).text() in ("RUNNING", "PAUSED", "UNFINISHED"):
                 f = self.runs.item(r, 1).font()
                 f.setBold(True)
                 self.runs.item(r, 1).setFont(f)
@@ -174,6 +190,7 @@ class CurrentTab(QWidget):
                                                           "ETA %s (%s)" % (widgets.age(e), note) if running and e else (st["msg"][:200] if st else ""),
                                                           self.round_state(d, bool(running))))
         self.stop.setEnabled(bool(running))
+        self.resume.setEnabled(bool(self.ctx.unfinished(d)) and not running)
         self.show_priority(d)
         hist = runreader.stage_timings(ents)
         rows = [[s, (v, str(v)), ""] for s, v in hist.items()]
@@ -187,9 +204,13 @@ class CurrentTab(QWidget):
         with no process alive is shown as such (the runner was killed without a word)."""
         rs = prio.read_json(d, "round-status.json")
         if not rs:
-            return ""
+            unf = None if running else self.ctx.unfinished(d)
+            return "<b>%s</b> (round.json exists, no round-status.json)" % resume.label(unf) if unf else ""
         state = rs.get("state", "?")
         bits = ["round state: <b>%s</b>" % state]
+        unf = None if running else self.ctx.unfinished(d)
+        if unf:
+            bits.insert(0, "<b>%s</b>" % resume.label(unf))
         if state == "running" and not running:
             bits.append("(no round process is alive: the runner was killed without writing a stop)")
         for k in ("driver_exit", "generator_exit"):
@@ -375,6 +396,56 @@ class CurrentTab(QWidget):
         pos = bar.value()
         self.log.setPlainText("\n".join(out))
         bar.setValue(bar.maximum() if (self.tail.isChecked() and at_end) or self.tail.isChecked() else pos)
+
+    def resume_run(self):
+        d = self.sel
+        if not d or self.ctx.is_running(d) or not self.ctx.unfinished(d):
+            return
+        argv, why = resume.resume_argv(self.ctx.s, d)
+        if not argv:
+            QMessageBox.critical(self, "Resume refused", "Nothing was started.\n\n" + why)
+            return
+        binary = resume.bin_of(argv)
+        if not os.path.isfile(prio.run_round_path(self.ctx.s)):
+            QMessageBox.critical(self, "Resume refused", "Nothing was started.\n\nThis checkout has no tools/iaus_sim/live/run_round.py.")
+            return
+        try:
+            am, bm = prio.resume_conflicts(d, argv[argv.index("--") + 1:], binary)
+        except OSError as e:
+            QMessageBox.critical(self, "Resume refused", "Nothing was started.\n\nThe simulator binary could not be read for the resume check: %s" % e)
+            return
+        if not os.path.isfile(binary):
+            bm = bm or "the simulator binary %s no longer exists." % binary
+        if am or bm:
+            QMessageBox.critical(self, "Resume refused", "Nothing was started. run_round.py would refuse this resume.\n\n" + "\n\n".join(x for x in (am, bm) if x))
+            return
+        if QMessageBox.question(self, "Resume run", "Resume this round detached, at its remembered priority and cores?\n\n" + commands.shell(argv)) != QMessageBox.Yes:
+            return
+        log = os.path.join(d, "driver.out")
+        try:
+            before = os.path.getsize(log) if os.path.exists(log) else 0
+            proc = commands.launch_detached_proc(argv, log, cwd=self.ctx.s["repo"])
+            with open(os.path.join(d, "pid"), "w") as fh:
+                fh.write(str(proc.pid) + "\n")
+        except OSError as e:
+            QMessageBox.critical(self, "Resume failed", str(e))
+            return
+        self._resumed[d] = (proc, before)
+        QTimer.singleShot(4000, lambda: self._check_resumed(d))
+        self.ctx.refresh()
+
+    def _check_resumed(self, d):
+        """A resume that ended within seconds (run_round.py refused, or another runner holds the round): show what it printed."""
+        proc, before = self._resumed.pop(d, (None, 0))
+        if proc is None or proc.poll() in (None, 0):
+            return
+        try:
+            with open(os.path.join(d, "driver.out"), "rb") as f:
+                f.seek(before)
+                tail = f.read().decode(errors="replace")[-3000:]
+        except OSError:
+            tail = ""
+        QMessageBox.critical(self, "The resume ended with exit %d" % proc.returncode, "%s\n\nWhat run_round.py printed:\n\n%s" % (d, tail.strip() or "(nothing)"))
 
     def stop_run(self):
         running = self.ctx.round_procs_for(self.sel) if self.sel else []
