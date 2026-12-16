@@ -5,10 +5,12 @@ gone; its finished results are in the result store and running THE SAME COMMAND 
 that command.
 
 What the argv is built from: the DRIVER arguments are <out>/round.json `driver_args_now` (else `driver_args`), exactly the ones run_round.py compares a
-resume with. run_round.py's OWN arguments (--bin, --dest, --label, --no-generate, ...) are NOT recorded in round.json; the one place they are
-recorded is <out>/launch-command.txt, which the Launch tab writes for every round it starts. A round without that file (started from a shell) has no
-recorded runner arguments, so it is NOT resumable from here and the reason says so: guessing them would silently change what the round ships.
-A `--round` round (manifest + live table) is never guessed either. Never --new-args / --new-bin."""
+resume with. run_round.py's OWN arguments (--bin, --round, --table, --dest, --label, --no-generate, ...) come from round.json `runner_args` (written
+by run_round.py itself, so a round started from a shell is resumable too), else from <out>/launch-command.txt (the Launch tab writes it for every
+round it starts; rounds older than `runner_args`). A round with neither has no recorded runner arguments, so it is NOT resumable from here and the
+reason says so: guessing them would silently change what the round ships. With `--round` the driver arguments are `runner_driver_args` (the ones
+as given; driver_args also holds the manifest's). Never --new-args / --new-bin.
+"""
 import os
 import shlex
 
@@ -75,16 +77,23 @@ def resume_argv(settings, out):
     drv = rec.get("driver_args_now", rec.get("driver_args"))
     if not isinstance(drv, list) or not drv:
         return None, "round.json records no driver arguments"
-    cmd = _recorded_command(out)
+    ra = rec.get("runner_args")
+    if isinstance(ra, list) and ra:
+        cmd = ["run_round.py"] + [str(x) for x in ra] + ["--"]
+        if "--round" in ra:
+            rd = rec.get("runner_driver_args")
+            drv = rd if isinstance(rd, list) else []
+    else:
+        cmd = _recorded_command(out)
     if not cmd or "--" not in cmd:
-        why = "this round has no launch-command.txt (it was not started from this app)"
+        why = "this round has no runner_args in round.json (it was started before they were recorded) and no launch-command.txt (it was not started from this app)"
         if os.path.exists(os.path.join(out, "live-base.json")):
-            why += ", and it is a --round round whose --round / --table are not recorded in round.json"
+            why += ", and it is a --round round whose --round / --table are not recorded"
         return None, why + ": run_round.py's own arguments (--bin, --round, --dest, ...) are not recorded, so the app will not guess them. Resume it with the same command you started it with."
     own = cmd[:cmd.index("--")]
     i = next((k for k, a in enumerate(own) if a.endswith("run_round.py")), None)
     if i is None:
-        return None, "launch-command.txt does not name run_round.py"
+        return None, "the recorded launch command does not name run_round.py"
     rest, kept, k = own[i + 1:], [], 0
     while k < len(rest):
         a = rest[k]
@@ -97,9 +106,9 @@ def resume_argv(settings, out):
             k += 1
     outs = [kept[j + 1] for j, a in enumerate(kept[:-1]) if a == "--out"]
     if not outs or os.path.abspath(outs[0]) != out:
-        return None, "launch-command.txt names another --out than this round"
+        return None, "the recorded runner arguments name another --out than this round"
     if "--bin" not in kept:
-        return None, "launch-command.txt records no --bin"
+        return None, "the recorded runner arguments have no --bin"
     return ["python3", prio.run_round_path(settings)] + kept + ["--"] + list(drv), ""
 
 

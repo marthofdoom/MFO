@@ -482,6 +482,18 @@ def main():
     check("resume argv: no launch-command.txt -> refused with the reason, no guess", rb is None and "not recorded" in why, why)
     open(os.path.join(u3, "live-base.json"), "w").write("{}")
     check("resume argv: --round round says so", "--round" in resume.resume_argv({"repo": "/repo"}, u3)[1])
+    # runner_args in round.json (a round started from a shell): preferred over launch-command.txt; --round uses runner_driver_args
+    u4 = mkround("d-runnerargs", "stopped", launch=True,
+                 extra={"runner_args": ["--out", os.path.join(uroot, "rounds", "d-runnerargs"), "--bin", "/b/sim2", "--dest", "/d"], "runner_driver_args": ["--classes", "melee"]})
+    r4, why = resume.resume_argv({"repo": "/repo"}, u4)
+    check("resume argv: round.json runner_args win over launch-command.txt",
+          r4 == ["python3", "/repo/tools/iaus_sim/live/run_round.py", "--out", u4, "--bin", "/b/sim2", "--dest", "/d", "--", "--cells", "9", "--live", "/x/t.json"], r4)
+    u5 = mkround("e-shell-round", "stopped", launch=False,
+                 extra={"runner_args": ["--round", "revalidate", "--table", "/t/table.json", "--out", os.path.join(uroot, "rounds", "e-shell-round"), "--bin", "/b/sim"],
+                        "runner_driver_args": ["--classes", "melee,ranged"]})
+    r5, why = resume.resume_argv({"repo": "/repo"}, u5)
+    check("resume argv: a shell --round round resumes from runner_args + the driver args as given (not the manifest's)",
+          r5 is not None and r5[2:] == ["--round", "revalidate", "--table", "/t/table.json", "--out", u5, "--bin", "/b/sim", "--", "--classes", "melee,ranged"], r5)
     shutil.rmtree(uroot, ignore_errors=True)
     if A.shot:
         base = A.shot[:-4]

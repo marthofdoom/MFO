@@ -540,6 +540,24 @@ class Runner(unittest.TestCase):
         self.assertEqual(rec["bin_sha"], sha0)
         self.assertNotEqual(rec["bin_sha_now"], sha0)
 
+    def test_runner_args_are_recorded_and_survive_a_resume(self):
+        out, binary, env, cmd = self.fake_round("import sys\nsys.exit(0)\n")
+        self.assertEqual(subprocess.run(cmd[:-3] + ["--priority", "low", "--", "--cells", "all"], env=env, capture_output=True).returncode, 0)
+        rec = json.load(open(os.path.join(out, "round.json")))
+        want = ["--out", out, "--bin", binary, "--no-generate"]
+        self.assertEqual((rec["runner_args"], rec["runner_driver_args"]), (want, ["--cells", "all"]))      # --priority is one-shot: not recorded
+        r = subprocess.run(cmd[:-3] + ["--label", "other", "--", "--cells", "all"], env=env, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0)
+        self.assertEqual(json.load(open(os.path.join(out, "round.json")))["runner_args"], want)             # first-recorded kept
+        self.assertIn("runner arguments differ", r.stdout + r.stderr)
+        rec = json.load(open(os.path.join(out, "round.json")))                                              # an older round.json gets only those keys
+        del rec["runner_args"], rec["runner_driver_args"]
+        json.dump(rec, open(os.path.join(out, "round.json"), "w"))
+        self.assertEqual(subprocess.run(cmd, env=env, capture_output=True).returncode, 0)
+        rec2 = json.load(open(os.path.join(out, "round.json")))
+        self.assertEqual(rec2["runner_args"], want)
+        self.assertEqual(rec2["driver_args"], ["--cells", "all"])
+
     @unittest.skipUnless(os.environ.get("SIM_BIN"), "set SIM_BIN=<built simulator> for the stop / resume proof")
     def test_stop_and_resume_equals_an_uninterrupted_round(self):
         args = ["--", "--smoke", "--worlds", "builtin", "--stages", "prep,classes,joint,recalib,summary", "--classes", "thief", "--jobs", str(min(8, os.cpu_count() or 2)), "--no-emit-runs"]
