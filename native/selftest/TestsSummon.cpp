@@ -338,9 +338,10 @@ namespace MFO::SelfTest {
                                  g.actionParamForm ? std::format("{:08X}", g.actionParamForm) : std::string("no spell"));
             return o.empty() ? std::string("empty") : o;
         }
-        // The first live summon of his own whose creature is not `a_not`: its id and spell. Any summon, whichever spell the pick chose.
+        // The first live summon of his own whose creature is not `a_not` and whose spell is `a_only` (0 = any): its id and spell. Only the G5
+        // row's spell counts, so another source casting a different summon cannot satisfy the verdict (12-07 "only test actions").
         // a_notLive = a_not itself is still live. a_read = the effect mirror was readable.
-        bool OwnSummon(RE::Actor* a_follower, RE::FormID a_not, RE::FormID& a_id, RE::FormID& a_spell, bool& a_read, bool& a_notLive) {
+        bool OwnSummon(RE::Actor* a_follower, RE::FormID a_only, RE::FormID a_not, RE::FormID& a_id, RE::FormID& a_spell, bool& a_read, bool& a_notLive) {
             a_notLive = false;
             const auto fx = EffectMirror::Get(a_follower);
             a_read = fx != nullptr;
@@ -348,6 +349,7 @@ namespace MFO::SelfTest {
             bool found = false;
             for (const auto& e : fx->fx) {
                 if (!e.summon || !e.spell || !e.commandedLive || !e.commandedId) continue;
+                if (a_only && e.spell->GetFormID() != a_only) continue;
                 if (e.commandedId == a_not) { a_notLive = true; continue; }
                 if (!found) { a_id = e.commandedId; a_spell = e.spell->GetFormID(); found = true; }
             }
@@ -386,8 +388,22 @@ namespace MFO::SelfTest {
                     if (g.conditionOpcode == Vocab::kCondSelfNoSummon && g.actionOpcode == Vocab::kActCastSelf) { row = &g; break; }
                 if (!row) return Step::Fail("the Conjurer default combat table has NO summon row (cond.self_no_summon -> act.cast_self): " + TableText(c.state->combat()));
                 if (row->enabled && row->actionParamForm != 0) {
+                    // Only the G5 row may summon in this run (12-07 "only test actions"; the run adds no temp row, so exclusive mode is off and
+                    // his other tables still act): another enabled row of his casting a summon spell could satisfy the verdict for it.
+                    const auto otherSummon = [&](const std::vector<Gambit>& a_rows) -> const Gambit* {
+                        for (const auto& g : a_rows) {
+                            if (&g == row || !g.enabled || !g.actionParamForm) continue;
+                            if (auto* sp = RE::TESForm::LookupByID<RE::SpellItem>(g.actionParamForm); sp && Actuation::IsSummonSpell(sp)) return &g;
+                        }
+                        return nullptr;
+                    };
+                    if (const auto* o = otherSummon(c.state->combat()); o)
+                        return Step::RetryCant(std::format("another enabled summon row in his combat table ({:08X}): it could satisfy the verdict instead of the G5 row", o->actionParamForm));
+                    if (const auto* o = otherSummon(c.state->logistics()); o)
+                        return Step::RetryCant(std::format("an enabled summon row in his logistics table ({:08X}): it could satisfy the verdict instead of the G5 row", o->actionParamForm));
                     s.n[kCjArmedAt] = c.elapsed;
                     s.set[1] = { row->actionParamForm };
+                    s.set[2] = { row->uid };   // the G5 row's identity: the teardown's read-back proves the Conjurer table is gone by it
                     spdlog::info("[selftest] class.conjurer_summons {:08X}: the summon row is armed with {:08X} at t={:.1f}s; table: {}", c.id,
                                  row->actionParamForm, c.elapsed, TableText(c.state->combat()));
                 } else if (c.elapsed - s.n[kCjEquipAt] > 20.0f) {
@@ -402,7 +418,7 @@ namespace MFO::SelfTest {
             RE::FormID id = 0, spell = 0;
             bool       read = false, firstLive = false;
             const auto first = static_cast<RE::FormID>(s.n[kCjFirstId]);
-            const bool seen  = OwnSummon(c.follower, first, id, spell, read, firstLive);
+            const bool seen  = OwnSummon(c.follower, s.set[1].empty() ? 0 : s.set[1][0], first, id, spell, read, firstLive);
             if (!read) return Step::Continue();
             if (first == 0) {
                 if (seen) {
@@ -436,14 +452,29 @@ namespace MFO::SelfTest {
             return Step::Retry("the fight did not give the window the run needs (the spawned foe fell before the combat seconds were counted); " + ConjurerFacts(c));
         }
         // Every end: dispel his creature, hand the tables back (his prior class's, or classes OFF), forget the Conjurer table the run made.
+        // The runner calls this BEFORE the setup teardown (whose class restore only sets `equipped` raw, with no table swap). From
+        // SelfTest::ClearAll (a load / revert) g_followers is already empty: the follower is gone, so nothing is dispelled (a dispel would
+        // land in the NEXT world) and no table is touched.
         void ConjurerTeardown(RE::FormID a_id, Scratch& s) {
             if (!s.b[kCjEquipped]) return;
-            if (!s.set[1].empty()) PostDispelSummons(a_id, s.set[1][0], "class.conjurer_summons teardown");
             const auto it = g_followers.find(a_id);
             if (it == g_followers.end()) return;
-            if (s.n[kCjPrior] > 0.0) Classes::EquipClass(a_id, static_cast<Classes::Id>(static_cast<int>(s.n[kCjPrior]) - 1), it->second);
-            else Classes::UnequipClass(a_id, it->second);
+            if (!s.set[1].empty()) PostDispelSummons(a_id, s.set[1][0], "class.conjurer_summons teardown");
+            const bool hadPrior = s.n[kCjPrior] > 0.0;
+            bool       done     = true;
+            if (hadPrior) done = Classes::EquipClass(a_id, static_cast<Classes::Id>(static_cast<int>(s.n[kCjPrior]) - 1), it->second) != Classes::EquipResult::Refused;
+            else done = Classes::UnequipClass(a_id, it->second);
             if (!s.b[kCjHadStored]) Classes::ClearStoredTable(a_id, Classes::Id::Conjurer);
+            // Read-back (never masked): he is on his prior class again and his live combat table no longer holds the Conjurer default's G5 row.
+            const std::uint8_t want = hadPrior ? static_cast<std::uint8_t>(static_cast<int>(s.n[kCjPrior]) - 1) : static_cast<std::uint8_t>(Classes::kNoClass);
+            bool tableGone = true;
+            if (!s.set[2].empty())
+                for (const auto& g : it->second.combat())
+                    if (g.uid == s.set[2][0]) { tableGone = false; break; }
+            if (!done || Classes::GetEquipped(a_id) != want || !tableGone)
+                spdlog::error("[selftest] class.conjurer_summons {:08X}: TEARDOWN DID NOT HAND THE TABLE BACK (swap {}, equipped {} want {}, live table {}): he may keep the "
+                              "Conjurer default table while MCLS names another class", a_id, done ? "done" : "REFUSED", Classes::GetEquipped(a_id), want,
+                              tableGone ? "is not the Conjurer default" : "STILL HOLDS THE CONJURER G5 ROW");
         }
 
     }

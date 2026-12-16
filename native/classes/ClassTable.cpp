@@ -142,8 +142,8 @@ namespace MFO::Classes {
         constexpr DefaultGambit kConjurerG[] = {
             G(Vocab::kCondSelfNoSummon, Vocab::kActCastSelf, 0.0f, SpellRole::Summon),
             G(Vocab::kCondFoeAttackingMySummon, Vocab::kActCastTarget, 0.0f, SpellRole::Attack, kSelf),
-            G(Vocab::kCondFoeAny, Vocab::kActCastTarget, 0.0f, SpellRole::Attack, kSelf),
-            G(Vocab::kCondSelfMpBelow, Vocab::kActDrinkMagickaPotion, 0.25f),
+            G(Vocab::kCondSelfMpBelow, Vocab::kActDrinkMagickaPotion, 0.25f),   // marth 2026-12-15: rank I (3 slots) = summon / my-summon / potion; "attack any" is left out there
+            G(Vocab::kCondFoeAny, Vocab::kActCastTarget, 0.0f, SpellRole::Attack, kSelf),   // arrives at rank II
             G(Vocab::kCondFoeWithinRange, Vocab::kActEquipMelee, 150.0f) };   // dagger when something is on it
         // Trimmed set (marth): heal player < 50, ally < 50, self < 50, magicka potion, nearest enemy.
         constexpr DefaultGambit kHealerG[] = {

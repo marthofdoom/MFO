@@ -368,14 +368,29 @@ namespace MFO::Classes {
         enum class TableAge { Current, Old, Edited };
         // a_defs = the class's FULL current default set. Current = his table is the untouched prefix of it; Old = it is the untouched
         // prefix of the set WITHOUT the late rows (what shipped before); Edited = neither (the player's table).
-        TableAge ClassifyTable(const std::vector<Gambit>& a_live, const std::vector<DefaultRow>& a_defs, std::size_t a_slots) {
+        // The order the OLD rows shipped in, when the late-row change also reordered them (marth 2026-12-15: the Conjurer's potion row now sits
+        // above "attack any foe"; it shipped as [attack any, potion, melee]). One place: to record another reorder, add it here.
+        std::vector<const DefaultRow*> LegacyOlderOrder(Id a_cls, std::vector<const DefaultRow*> a_older) {
+            if (a_cls != Id::Conjurer) return a_older;
+            std::size_t any = a_older.size(), potion = a_older.size();
+            for (std::size_t i = 0; i < a_older.size(); ++i) {
+                if (a_older[i]->row.conditionOpcode == Vocab::kCondFoeAny && a_older[i]->row.actionOpcode == Vocab::kActCastTarget) any = i;
+                if (a_older[i]->row.actionOpcode == Vocab::kActDrinkMagickaPotion) potion = i;
+            }
+            if (any < a_older.size() && potion < a_older.size() && potion < any) std::swap(a_older[any], a_older[potion]);
+            return a_older;
+        }
+        TableAge ClassifyTable(Id a_cls, const std::vector<Gambit>& a_live, const std::vector<DefaultRow>& a_defs, std::size_t a_slots) {
             std::vector<const DefaultRow*> all, older;
             for (const auto& d : a_defs) {
                 all.push_back(&d);
                 if (!IsLateDefaultRow(d.row)) older.push_back(&d);
             }
             if (IsDefaultPrefix(a_live, all, a_slots)) return TableAge::Current;
-            if (older.size() != all.size() && IsDefaultPrefix(a_live, older, a_slots)) return TableAge::Old;
+            if (older.size() != all.size()) {
+                if (IsDefaultPrefix(a_live, older, a_slots)) return TableAge::Old;
+                if (IsDefaultPrefix(a_live, LegacyOlderOrder(a_cls, older), a_slots)) return TableAge::Old;
+            }
             return TableAge::Edited;
         }
         bool HasLateRows(const std::vector<DefaultRow>& a_defs) {
@@ -535,7 +550,7 @@ namespace MFO::Classes {
                 const auto defs = FullDefaults(cls);
                 if (defs && HasLateRows(*defs)) {
                     auto& live = st.combat();
-                    const TableAge age = ClassifyTable(live, *defs, slots);
+                    const TableAge age = ClassifyTable(cls, live, *defs, slots);
                     if (age == TableAge::Edited) {
                         ++edited;
                         spdlog::info("[classes] {:08X} ({}): his combat table is not the untouched old default set -- the class's new default "
@@ -546,10 +561,16 @@ namespace MFO::Classes {
                         const std::size_t n = (std::min<std::size_t>)(slots, defs->size());
                         std::vector<Gambit> table;
                         std::vector<Want> wants;
-                        std::size_t oldIdx = 0;
+                        std::vector<bool> used(live.size(), false);
                         for (std::size_t j = 0; j < n; ++j) {
-                            if (IsLateDefaultRow((*defs)[j].row)) LayDown(*defs, j, j + 1, table, wants);
-                            else if (oldIdx < live.size()) table.push_back(std::move(live[oldIdx++]));
+                            // An old row keeps its own live Gambit, found by identity (the new set may order the old rows differently);
+                            // a row with no live twin (his old slots cut it) is laid down fresh like a late row.
+                            std::size_t k = live.size();
+                            if (!IsLateDefaultRow((*defs)[j].row))
+                                for (std::size_t m = 0; m < live.size(); ++m)
+                                    if (!used[m] && SameDefault(live[m], (*defs)[j].row)) { k = m; break; }
+                            if (k < live.size()) { used[k] = true; table.push_back(std::move(live[k])); }
+                            else LayDown(*defs, j, j + 1, table, wants);
                         }
                         live = std::move(table);
                         ++migrated;
@@ -574,7 +595,7 @@ namespace MFO::Classes {
                 const Id cls = static_cast<Id>(i);
                 const auto defs = FullDefaults(cls);
                 if (!defs || !HasLateRows(*defs)) continue;
-                if (ClassifyTable(*fc->tables[i], *defs, slots) != TableAge::Old) continue;
+                if (ClassifyTable(cls, *fc->tables[i], *defs, slots) != TableAge::Old) continue;
                 if (ClearStoredTable(fid, cls)) {
                     ++cleared;
                     spdlog::info("[classes] {:08X} ({}): his STORED combat table was the untouched old default set -- dropped, the next equip "

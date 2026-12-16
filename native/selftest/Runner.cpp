@@ -649,11 +649,11 @@ namespace MFO::SelfTest {
                     spdlog::info("[selftest] {} verdict: spawned foe {:08X} is gone (respawns used {})", d->id, fid, a_run.req.spawn.respawns - a_run.respawnsLeft);
                 }
             }
+            if (d->teardown) d->teardown(a_id, a_run.s);   // TestDef::teardown: what the test changed outside the ledger, on every end; BEFORE the setup teardown (SelfTest_internal.h)
             {
                 auto rec = g_followers.find(a_id);
                 SetupTeardown(a_id, rec == g_followers.end() ? nullptr : &rec->second, a_run.token, a_run.setup, d->id);
             }
-            if (d->teardown) d->teardown(a_id, a_run.s);   // TestDef::teardown: what the test changed outside the ledger, on every end
             IntruderForget(a_id);
             APMFBridge::DevClearCarriers(a_id);   // M-C0: a carrier wish never outlives its run (TestsCarrier.cpp)
             {
