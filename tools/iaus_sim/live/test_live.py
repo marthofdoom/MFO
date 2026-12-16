@@ -700,7 +700,7 @@ class LiveRound(unittest.TestCase):   # CA-1: run_round.py --round <manifest>: t
             for w, c, t, sd, so, hold, ts in tasks:
                 b = bool(t) or bool(ts)
                 out.append({"fights": [(sd, j, "nat", 50.0 + j, 55.0 + j + 0.3 * (sd % 3) + (rise.get(c, 0.0) * (1 + 0.1 * j) if b else 0.0)) for j in range(4)],
-                            "sit": {}, "gen": {}, "dec": 0})
+                            "sit": {}, "gen": {}, "dec": 0, "shape": (80.0, 80.0, 90.0, "OK")})   # sim batch T2: gap_parse's SHAPE line (the oracle gate reads it)
             return out
         try:
             for mage_rise, ships in ((0.0, True), (1.0, False)):

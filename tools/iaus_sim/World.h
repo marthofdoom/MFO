@@ -230,6 +230,10 @@ namespace Sim {
         long   ung2[6] = {};   // the unguarded ones by cause (World.h, the tally)
         long   inc2 = 0, guard2 = 0;   // Q-S-5: melee blows that LAND on the subject while two or more foes are taunted onto him, and how many met his guard
         long   ctrlCasts = 0, ctrlFails = 0, ctrlOnControlled = 0, hitsOnControlled = 0, powOnControlled = 0, powerAttacks = 0, powerWhiffs = 0, regroups = 0, grounds = 0, blocks = 0, bashes = 0;
+        // SIM BATCH T2 (iaus-sim-v4.md 29.2), the subject's: attacks he STARTED (swing + power, the unit of the ch.18 window), power attacks his row or IAUS
+        // pick fired (StartSwing fromIaus), his hostile acts started while a priority foe and another foe were up / of those at a priority foe (NotePrio).
+        // The control casts that failed, split (the hit site): a first try at a (spell, foe) pair / a repeat the mirror answers No / a repeat it answers Yes.
+        long   atkStarted = 0, powIaus = 0, prioActs = 0, prioOnPrio = 0, ctrlFailFirst = 0, ctrlFailRepeat = 0, ctrlFailRider = 0;
         double playerPressureSec = 0, peelSum = 0; long peelN = 0, peelMiss = 0;
         long   tgtSwitches = 0; double engagedSec = 0;
         long   tauntsOutmatched = 0, tauntThenDown = 0, tauntSaves = 0;
@@ -244,6 +248,9 @@ namespace Sim {
         long   hideOk = 0, hideFail = 0, flees = 0, fleeHealed = 0, fleeArrived = 0, fleeFail = 0, runDowns = 0, stealthTry = 0, stealthMiss = 0;
         double runSec = 0, holdSec = 0, fleeHpGain = 0;
         double sneakDmg = 0, hiddenSec = 0, sneakSec = 0, tgtDistSum = 0, playerDistSum = 0, contactSec = 0, goInBadSec = 0, summonSec = 0, undeadDmg = 0, healAtSum = 0, cloakSec = 0;
+        // contact% split by its cause (memory "contact card needs a cause"; PlaystyleTally): cornered this step / the foe opened the episode / the rest (he chose it).
+        // The three sum to contactSec. contactOn / contactRush latch the episode; corneredSeen is pathCorneredSec at the last step (the one cornered reader).
+        double contactCornerSec = 0, contactRushSec = 0, contactChosenSec = 0, corneredSeen = 0; bool contactOn = false, contactRush = false;
         long   posN = 0, tgtDistN = 0, arrowsShot = 0, arrowsHit = 0;
         double drawnSec[4] = { 0, 0, 0, 0 }, nearOnMeSec[3] = { 0, 0, 0 }, swapSec = 0; long drawSpoiled = 0, pointBlankShots = 0;   // --posture-report: bow / melee / other drawn; a foe ON HIM within 256 / 540 / beyond (time); draws a hit spoiled; shots under 256
         // sim v4 batch C: the field's spell-choice failure, counted without an oracle (Policy.h Account). spTop = laps whose first-ranked candidate is an offense
@@ -323,6 +330,7 @@ namespace Sim {
         // ... of the pass itself (the whole party): windows / unfinished / a budget that was short (paths skipped, asks, spots, triples) / paths searched / rays asked
         long   moveWindows = 0, moveUnfinished = 0, movePathShort = 0, moveAskShort = 0, moveSpotShort = 0, moveTripleShort = 0, movePaths = 0, moveRays = 0;
         std::vector<std::string> killOrder;
+        std::vector<std::uint64_t> ctrlTried;   // sim batch T2: the (spell form, foe id) pairs the subject's control casts have landed on this fight (the ctrlFail split)
     };
 
     struct GRow {                 // one default gambit row, in board terms
@@ -447,6 +455,9 @@ namespace Sim {
         std::vector<Body> b;
         std::vector<Ctl> ctl;
         std::vector<Occluder> occ;
+        // SIM BATCH T2: the last second of positions (x, y of the first kHistBodies bodies, one row a step, written by PlaystyleTally) for contact.rush%.
+        static constexpr int kHistSteps = 30, kHistBodies = 24;
+        std::array<std::array<float, 2 * kHistBodies>, kHistSteps> posHist{}; std::array<int, kHistSteps> posHistBodies{}; int posHistAt = 0, posHistN = 0;
         // SIM V4: the environment (null = the plane of v2 / v3), this fight's door states and their stamp (every route cache keys on it)
         std::shared_ptr<const MeshEdit> meshEdit; bool engineTrue = false;   // S3: the edited truth, and whose mesh the ENGINE routes on (false = the planner's own, as in every fight without a trust scenario: engine and plan read one navmesh, the body meets the truth)
         const SimEnv* env = nullptr; std::vector<EQ::Door> doors; std::uint64_t doorStamp = 0; double sanityAt = 0;
@@ -999,8 +1010,15 @@ namespace Sim {
             if (s.stagger && Up(d)) Stagger(d, TM::bashStagger, &a);
             if (s.ctrl && Up(d)) {
                 const bool works = CtrlWorks(s, d);
+                const Tri wwNow = a.ctl == 0 && !works ? WillWorkFor(ctl[0], s, d) : Tri::Yes;   // the mirror's answer BEFORE this reading can hold the pair (the ctrlFail split)
                 NoteZeroEffect(a, s, d, works);
-                if (a.ctl == 0) { ++t.ctrlCasts; if (!works) ++t.ctrlFails; if (Controlled(d)) ++t.ctrlOnControlled; }
+                if (a.ctl == 0) { ++t.ctrlCasts; if (!works) ++t.ctrlFails; if (Controlled(d)) ++t.ctrlOnControlled;
+                    // THE CONTROL-FAIL SPLIT (sim batch T2, marth 2026-12-15 on item A: "What woudl a real human do? He would try it."): a failed first try at a pair
+                    // is expected (informational, ctrlFail.first%). A failed REPEAT the will-work mirror answers No for is a defect (ctrlFail.repeat%: the WillWork
+                    // path let a known No through). A failed repeat the mirror answers Yes for is a spell whose damage still lands (ctrlFail.rider%, by design).
+                    const std::uint64_t key = (static_cast<std::uint64_t>(s.e.form) << 32) | d.c.id; const bool tried = std::find(t.ctrlTried.begin(), t.ctrlTried.end(), key) != t.ctrlTried.end();
+                    if (!tried) t.ctrlTried.push_back(key);
+                    if (!works) { if (!tried) ++t.ctrlFailFirst; else if (wwNow == Tri::No) ++t.ctrlFailRepeat; else ++t.ctrlFailRider; } }
                 if (works) { const double until = now + std::clamp<double>(s.ctrlDur, 1.0, 60.0);
                     if (g_v4.interrupt && d.act == Act::Cast && d.hitAt >= 0) { if (d.role == Role::Foe) ++t.foeCastInterrupted; else if (d.ctl == 0 && d.actIaus) ++t.castInterrupted;   // SIM V4: a control effect ends a charge in flight (5.3). Counted
                         if (!s.ctrlPar && !s.ctrlCalm) { d.act = Act::None; d.hitAt = -1; d.actEnd = now; } }   // ... and a fear ends it too (it ran on to its release before)
@@ -1195,13 +1213,23 @@ namespace Sim {
                 if (!best || o.c.level > best->c.level || (o.c.level == best->c.level && d < Dist(x, *best))) best = &o; }
             return best;
         }
+        // prio% (sim batch T2, his OWN choice, the old party kill order is killOrd%): of the hostile acts the subject starts while at least one priority
+        // foe (tag healer, caster, archer) and at least one other foe are up, the share aimed at a priority foe. The tags are the fight's (Setup.h TagFoe).
+        [[nodiscard]] static bool PrioTag(const std::string& tag) { return tag == "healer" || tag == "caster" || tag == "archer"; }
+        void NotePrio(const Body& x, const Body& tg) {
+            if (x.ctl != 0 || tg.role != Role::Foe) return;
+            int up = 0; bool prio = false; for (const Body& o : b) if (o.role == Role::Foe && Up(o)) { ++up; prio = prio || PrioTag(o.tag); }
+            if (up < 2 || !prio) return;
+            ++t.prioActs; if (PrioTag(tg.tag)) ++t.prioOnPrio;
+        }
         void StartSwing(Body& x, Body& tg, Act kind, bool fromIaus) {
             const Weapon& w = x.spec->melee; const bool power = kind == Act::Power;
             float base = !w.Has() ? TM::swingCreature : w.TwoH() ? TM::swing2H : TM::swing1H;
             float dur = base / std::max(0.3f, w.Has() ? w.speed : 1.0f), hf = TM::hitFrac;
-            if (power) { dur *= TM::powerMult; hf = TM::powerHitFrac; x.c.sp = std::max(0.0f, x.c.sp - PowerStamina(D->rules, w)); x.regenAt[2] = now + D->rules.delaySp + dur; if (x.ctl == 0) ++t.powerAttacks; }
+            if (power) { dur *= TM::powerMult; hf = TM::powerHitFrac; x.c.sp = std::max(0.0f, x.c.sp - PowerStamina(D->rules, w)); x.regenAt[2] = now + D->rules.delaySp + dur; if (x.ctl == 0) { ++t.powerAttacks; if (fromIaus) ++t.powIaus; } }
             if (kind == Act::Bash) { dur = TM::bash; hf = TM::bashHitFrac; x.c.sp = std::max(0.0f, x.c.sp - 20.0f); }
             x.act = kind; x.actTarget = tg.c.id; x.hitAt = now + dur * hf; x.actEnd = now + dur; x.actIaus = fromIaus; x.swingDist = Dist(x, tg);
+            if (x.ctl == 0 && kind != Act::Bash) { ++t.atkStarted; NotePrio(x, tg); }   // sim batch T2: powShare% and prio% count STARTED attacks
             if (x.ctl >= 0 && kind != Act::Bash) { Ctl& c = ctl[static_cast<std::size_t>(x.ctl)]; c.atkWin[c.atkAt] = power ? 1 : 0; c.atkAt = (c.atkAt + 1) % 8; c.atkN = std::min(8, c.atkN + 1); }   // ch.18: one STARTED attack
             Action(x, w.anim == 2 ? dg.soundSilent : dg.soundNormal);   // MODEL: a dagger's detection sound level is Silent, any other swing Normal
             if (move && x.ctl >= 0 && g_road == Road::Strict) StrictLunge(*this, x, tg, power);
@@ -1539,6 +1567,7 @@ namespace Sim {
             x.hitAt = now + s.castSec; x.actEnd = x.hitAt + TM::castRecover; x.c.caster = true; Action(x, dg.soundNormal);
             x.claimAt = now; x.claimUntil = now; x.lofWaited = false; x.reDrawUntil = 0; x.castStarted = false;
             if (x.ctl == 0 && fromIaus) ++t.castPick;
+            if (x.ctl == 0) if (const Body* ht = Find(target); ht && ht->role == Role::Foe) NotePrio(x, *ht);   // sim batch T2: a cast at a foe is a hostile act for prio%
             // THE HEALTH AT WHICH A HEAL BEGINS (healAt%, healLate%, selfHealLow%), for EVERY heal the subject begins: his decision layer's cast_heal, a
             // healing scroll (the Scroll family, the oracle's ext:scroll) and his own combat AI's heal (review F-D of 610e2952: the last two were
             // not counted, so an oracle that healed by scroll, or a follower whose AI healed for him, read better heal timing than he had).
@@ -1732,6 +1761,7 @@ namespace Sim {
                     // them is not decoded, so MODEL: under the distance the hold is the absolute minimum). The draw above already took its R.U.
                     if (g_pointBlank && w.anim != 9 && d < r.holdMinDist) draw = TM::bowNock + r.bowDraw / std::max(0.3f, w.speed) * 0.6f + r.holdAbsMin * 0.5f;
                     x.act = Act::Shoot; x.actTarget = tg->c.id; x.hitAt = now + draw; x.actEnd = x.hitAt + TM::bowRecover; x.actIaus = false; Action(x, dg.soundSilent);   // MODEL: a bow is Silent
+                    NotePrio(x, *tg);   // sim batch T2: prio% counts the shots he starts
                     x.think = x.actEnd + RU(x, 31, TM::thinkMin, TM::thinkMax) * 0.5f / std::max(0.25f, st.off);
                 }
                 return;
@@ -1855,11 +1885,39 @@ namespace Sim {
             default: return c.partyPct > 0 && c.fam == Cls::Ranged ? partyOk() : true;            // Scout: the party-healthy rule, else he stays ranged
             }
         }
+        void PushPositions() {
+            const int n = static_cast<int>(std::min<std::size_t>(b.size(), static_cast<std::size_t>(kHistBodies))); auto& row = posHist[static_cast<std::size_t>(posHistAt)];
+            for (int i = 0; i < n; ++i) { row[static_cast<std::size_t>(2 * i)] = b[static_cast<std::size_t>(i)].c.x; row[static_cast<std::size_t>(2 * i + 1)] = b[static_cast<std::size_t>(i)].c.y; }
+            posHistBodies[static_cast<std::size_t>(posHistAt)] = n; posHistAt = (posHistAt + 1) % kHistSteps; posHistN = std::min(kHistSteps, posHistN + 1);
+        }
+        // The foe opened this contact: the nearest foe in contact closed more of the gap over the last second (or since the oldest row kept) than he did.
+        // No row yet, or either body not in the oldest row (a late spawn, past kHistBodies): false, the episode counts as chosen.
+        [[nodiscard]] bool ContactOpenedByFoe(const Body& x) const {
+            if (posHistN == 0) return false;
+            const Body* f = nullptr; for (const Body& o : b) if (o.role == Role::Foe && Up(o) && Dist(x, o) < 260.0f && (!f || Dist(x, o) < Dist(x, *f))) f = &o;
+            if (!f) return false;
+            const int oldest = (posHistAt + kHistSteps - posHistN) % kHistSteps, xi = static_cast<int>(&x - b.data()), fi = static_cast<int>(f - b.data());
+            if (xi >= posHistBodies[static_cast<std::size_t>(oldest)] || fi >= posHistBodies[static_cast<std::size_t>(oldest)]) return false;
+            const auto& row = posHist[static_cast<std::size_t>(oldest)];
+            const float xox = row[static_cast<std::size_t>(2 * xi)], xoy = row[static_cast<std::size_t>(2 * xi + 1)], fox = row[static_cast<std::size_t>(2 * fi)], foy = row[static_cast<std::size_t>(2 * fi + 1)];
+            const float lx = fox - xox, ly = foy - xoy, l = std::hypot(lx, ly); if (l < 1.0f) return false;
+            const float ux = lx / l, uy = ly / l;
+            const float him = (x.c.x - xox) * ux + (x.c.y - xoy) * uy, foe = -((f->c.x - fox) * ux + (f->c.y - foy) * uy);
+            return foe > him;
+        }
         // Where the subject stands and what state he is in, once per step (the class playstyle metrics).
         void PlaystyleTally(const Ctl& c, const Body& x) {
             ++t.posN; t.playerDistSum += Dist(x, b[0]);
             bool contact = false; for (const Body& o : b) if (o.role == Role::Foe && Up(o) && Dist(x, o) < 260.0f) { contact = true; break; }
             if (contact) { t.contactSec += TM::dt; if ((c.goIn != kGoNone || (c.partyPct > 0 && c.fam == Cls::Ranged)) && !GoInOk(c, x)) t.goInBadSec += TM::dt; }
+            // THE CONTACT SPLIT (sim batch T2): cornered = the one reader that feeds pathCorneredSec (EnvWorld.h EnvMove) moved this step. rush = the episode
+            // was opened by the foe: at its first step, over the last 1.0 s the nearest foe in contact closed more of the gap than he did (displacements
+            // projected on the line between them a second ago), latched until contact ends. chosen = the rest: he walked in, or stays with room to leave.
+            { const bool cornered = t.pathCorneredSec > t.corneredSeen; t.corneredSeen = t.pathCorneredSec;
+              if (contact) { if (!t.contactOn) { t.contactOn = true; t.contactRush = ContactOpenedByFoe(x); }
+                  (cornered ? t.contactCornerSec : t.contactRush ? t.contactRushSec : t.contactChosenSec) += TM::dt; }
+              else t.contactOn = t.contactRush = false;
+              PushPositions(); }
             if (const Body* tg = Find(c.steer ? c.steer : x.c.targetId); tg && Up(*tg) && !tg->Party()) { const float td = Dist(x, *tg); t.tgtDistSum += td; ++t.tgtDistN; t.minTgtDist = std::min(t.minTgtDist, static_cast<double>(td)); }
             for (std::size_t i = 0; i < c.summonUntil.size(); ++i) if (c.summonUntil[i] > now) { t.summonSec += TM::dt; break; }
             if (x.sneaking) t.sneakSec += TM::dt; if (now < x.cloakUntil) t.cloakSec += TM::dt;

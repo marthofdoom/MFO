@@ -13,9 +13,10 @@ CLAUDE.md principles 12 and 13.
 |---|---|---|---|
 | C | A class that is not `Classes::Choosable` is not a cell of any run unless `--unfinished` is given | `Setup.h`, `RealClasses.cpp`, `sim.cpp`, `tune_driver.py` | none move (the three committed baselines are the 15 Beta 1 cells) |
 | B | Four metrics are redefined. Class bands stop being pass or fail. The gate is the shape check | `World.h`, `sim.cpp`, `Playstyles.h`, `Results.h`, `tune_driver.py` | the three baselines are rewritten once, only the named metric keys move |
-| A | A will-work answer that is still being measured holds back a cast whose whole value hangs on it, for that lap only | `native/iaus/Estimate.h`, `native/iaus/Generate.cpp`, `native/iaus/Candidates.cpp`, `native/cast/WillWork.cpp`, `Fire.cpp`, `Auto.cpp`, sim `Policy.h`, `World.h` | the three baselines are rewritten once more (behaviour) |
+| A | DROPPED (marth 2026-12-15, section 3). Was: a will-work answer that is still being measured holds back a cast whose whole value hangs on it, for that lap only | `native/iaus/Estimate.h`, `native/iaus/Generate.cpp`, `native/iaus/Candidates.cpp`, `native/cast/WillWork.cpp`, `Fire.cpp`, `Auto.cpp`, sim `Policy.h`, `World.h` | the three baselines are rewritten once more (behaviour) |
 
-Commit order is C, then B, then A, one commit each, so every baseline move has one cause. Tier: A's DLL half is tier B by shape
+Commit order is C, then B, then A, one commit each, so every baseline move has one cause. AS BUILT: C, then B. A was dropped by marth's ruling
+(section 3); B carries the control-fail split that replaces it. Tier: A's DLL half is tier B by shape
 (logic inside an existing mechanism, no new cross-thread state, no seat, no co-save, no ABI). The sim half is Opus work by the standing rule.
 
 ## 1. Item C: unfinished classes are not run
@@ -213,6 +214,15 @@ not given here on purpose: the oracle's price moved with S5-F (`s5-plan.md` 8). 
 - `test_tune_driver.py` and `test_live.py` pass. `tools/iaus_dash/test.sh` passes (its schema check accepts added fields, `dash.py:92-127`).
 
 ## 3. Item A: an untested control spell on an unknown foe
+
+> **RULING (marth 2026-12-15): ITEM A IS DROPPED.** Asked what a Warlock does with an untested control spell on a new foe, marth: "What woudl a real
+> human do? He would try it." So nothing below is built: no `UnknownDefers`, no `WillWorkResult::pending` / `defer`, no `--ww-defer`, no DLL change.
+> The first cast at a new (spell, foe) pair stays a try, as the game does today. INSTEAD (in B's metrics commit): the control-fail metric is split at
+> the hit (`World.h`, the subject's control cast landing): `ctrlFail.first%` = a failed FIRST try at the pair this fight (expected, informational),
+> `ctrlFail.repeat%` = a failed retry the will-work mirror answers No for (a DEFECT of the WillWork path: must be 0, and a nonzero count is a
+> STOP-and-report to find why in the sim / DLL WillWork path), `ctrlFail.rider%` = a failed retry the mirror answers Yes for because the spell's damage
+> still lands (by design). The three sum to `ctrlFail%`. Measured on the branch: `ctrlFail.repeat%` and `ctrlFail.rider%` are 0 in every cell
+> (`iaus-sim-v4.md` 29.3). The text below is the plan as written, kept as the record of what was considered.
 
 ### 3.1 The finding
 

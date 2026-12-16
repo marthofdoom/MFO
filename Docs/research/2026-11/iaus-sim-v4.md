@@ -2553,3 +2553,60 @@ marth: "we will grey out any unfinished class and not run it in the sim until it
 - Proof: `run.sh --compare` on each of the three committed baselines (all 15 Beta 1 cells, all choosable) prints `0 metric(s) changed`. New CLI checks
   (`SIM_CLITEST`): `--print-choosable`, the refusal by name, `--unfinished`, a `real` class report with no unfinished row.
 
+### 29.2 Item B: four metrics redefined, the bands informational, the shape gate
+
+marth 2026-12-15: "Right the oracle is teaching each class how to play its class the best. So if its numbers differ from whatever ruling I have, thats
+probably ok as long as teh overall shape of actions represents what that class is supposed to be".
+
+The metrics (the old reading stays under a new name, so old tables stay readable):
+
+| Key | Now | Old reading |
+|---|---|---|
+| `powShare%` | STARTED power attacks over started swings + power attacks of the subject (`Tally::atkStarted`, the ch.18 window's unit). -1 under 8 started | `powTime%` (seconds in the body) |
+| `pow/min` | the power attacks his ROW or IAUS pick fired (`StartSwing` fromIaus, `Tally::powIaus`) | `powAll/min` (the engine's draws too) |
+| `prio%` | his own choice: of the hostile acts he starts (swing, power, shot, cast at a foe) while a priority foe (tag healer, caster, archer) and another foe are up, the share at a priority foe (`Fight::NotePrio`) | `killOrd%` (the party's kill order) |
+| `contact%` | unchanged, plus `contact.corner%` (the one cornered reader, `pathCorneredSec`, moved this step), `contact.rush%` (the episode was opened by the foe: at its first step, over the last 1.0 s the nearest foe in contact closed more of the gap than he did; latched to the episode's end; `Fight::posHist`, `ContactOpenedByFoe`), `contact.chosen%` (the rest). The three sum to `contact%` | |
+
+The bands of the classes that keep their distance (14 rows, every `atMost("contact%", ...)` but the Thief's) read `contact.chosen%` with the same
+number. The presence bands (`atLeast("contact%", ...)`) and the Thief keep `contact%`. The `P-<class>-<n>` ruling ids do not move; their metric does,
+so a dashboard trend of `rulings_pass_pct` steps once here.
+
+Hard and informational (marth's ruling 2): only the correctness rulings stay hard (`R-NO-SPLASH`, `R-BAD-FACTS`, `R-INVALID`, `R-BUDGET`). Every class
+band (`P-<class>-<n>`) and the two mage-melee rulings are `"informational":true` in the results file: `pass` now means "inside the card".
+
+THE SHAPE GATE (`Playstyles.h`, after `Persona`): `ShapeMatch` (per band: full credit when IAUS is inside the card's bound OR where the oracle is,
+`max(BandCredit(I), 1 - |I - O| / max(5, 0.5 |bound|))`; a band IAUS has no sample of is skipped; under half the bands sampled = -1) and ONE table,
+`kShapeGate{ oracleMin 60, iausMin 70 }`, both labelled PLACEHOLDERS (marth's ruling 1: gate now, derive next; derivations in the table's comment and
+the plan's 2.6). The gap pass prints, per class, from the SAME gap fights `ORCSURV` reads:
+`SHAPE <class> pers.O <x> pers.I <y> shape.I <z> => OK | ORACLE-OUT | IAUS-OUT | NO-SAMPLE | NO-CARD` and one `SHAPEBAND` line per band (the sheet
+marth reads). `NO-CARD` (not in the plan): a class with no card in force (the three tree-OFF cells, a parked row without `--parked`) is never gated.
+`class_gaps[]` in the results file gains `pers_o`, `shape_i`, `shape_verdict`. The `CHECKS` line and the exit code do not read the shape.
+
+The driver (`tune_driver.py`):
+- the card screen (`card_potion_read`, the replay's class card read): the per-band rows are kept as `"verdict":"info"`; the gate is ONE aggregate, the
+  persona (`persona()`, the mirror of `Persona`, tested equal to the sim's own on the committed v4 baseline): FAIL when `persona(new) < persona(start) -
+  max(SHAPE_SCREEN_DROP, 2 se)`. `SHAPE_SCREEN_DROP = 10` PLACEHOLDER (derivation beside it). `CARD_SLACK` is only the info rows' tolerance now.
+- the oracle gate (`oracle_gate_check`): parses the `SHAPE` / `SHAPEBAND` lines of its own gap runs (`gap_parse` "shape"), the means per cell and table
+  (`shape_of`) graded by `shape_verdict` (the mirror of `ShapeVerdict`, thresholds read from `kShapeGate`, never copied). A cell FAILS when it is
+  `IAUS-OUT` on the table and not on its base, or `NO-SAMPLE` on the table (fails closed). `ORACLE-OUT` on the table is an open decision with the
+  per-band sheet, never a failure. The result dict gains `shape`, `shape_bad`, `shape_gate`. NOT done (outside this batch's files): the round's history
+  entry (`live/run_round.py round_record`) does not copy `shape` yet; a one-word follow-up.
+- the round manifests' gate strings name the shape gate.
+
+Baselines: the three were rewritten once. PROOF (`--utility v1`, `--classes beta1`, each world): with the lines of `powShare%`, `pow/min`, `prio%` and the
+new keys (`powTime%`, `powAll/min`, `killOrd%`, `contact.corner%`, `contact.rush%`, `contact.chosen%`, `ctrlFail.first%`, `ctrlFail.repeat%`,
+`ctrlFail.rider%`) removed, old and new are identical (17291, 17292, 20160 lines; `#meta` equal). `powTime%`, `powAll/min`, `killOrd%` equal the old
+`powShare%`, `pow/min`, `prio%` line for line (270 each). `contact%` equals the sum of its three parts on every cell (worst 0.00011, the printing).
+
+### 29.3 Item A dropped, the control-fail split instead
+
+marth 2026-12-15, asked what a Warlock does with an untested control spell on a new foe: "What woudl a real human do? He would try it." The first cast at a
+new (spell, foe) pair stays a try (no hold, no DLL change). The control fails are split where the cast lands (`World.h`, the subject's): `ctrlFail.first%`
+(a failed first try at the pair this fight: expected, informational), `ctrlFail.repeat%` (a failed retry the will-work mirror answers No for, read before
+this landing's zero-effect reading can hold the pair: a DEFECT, must be 0), `ctrlFail.rider%` (a failed retry the mirror answers Yes for because the
+spell's damage still lands: by design). Shares of `ctrlCasts`; they sum to `ctrlFail%`.
+
+Measured on the branch: `ctrlFail.repeat%` = 0 and `ctrlFail.rider%` = 0 in every cell of the three baselines and of `--world v4 --seed 1 --fights 48
+--classes beta1 --class-oracle 0 --rating 0` (default utility). Every control fail is a first try. Warlock natural: 55.9 % (v4, 48 fights), 63.6 / 46.2 / 55.6 %
+in the v2 / v3 / v4 baselines. So no WillWork defect is seen: the remaining fails are the tries a person would make.
+
