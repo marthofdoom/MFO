@@ -17,6 +17,7 @@
 #include "iaus_sim/LootCli.h"     // SIM V4 batch L: looting in the fight world (--loot-*)
 #include "iaus_sim/UtilTest.h"    // the tune's follow-up round: --util-test
 #include "iaus/Iaus_internal.h"   // detail::SetFor: which considerations a family reads (--list-uses, for the per-class curve search)
+#include "iaus_sim/Arena.h"       // G1: the global operator new / delete from per-thread free lists (this TU only; -DSIM_NO_ARENA = off)
 
 #include <atomic>
 #include <chrono>
