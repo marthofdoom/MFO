@@ -4817,9 +4817,32 @@ Reviewer verdict: nothing above SEV-3; G4a mergeable on its own. F1 is carried i
 
 ### MFO-B998 (SEV-4) -- gpu-sim-plan.md G4 row not split, no G4a MEASURED record (review F1; CARRIED INTO G4b)
 Raised against 90a430da. Reviewer's text: "The G4 row (line 346) still describes the whole slice, and section 9 has no G4a \"MEASURED\" record ... split the row into G4a (done) and G4b (Generate, its callees and the snapshot view, with the design decision still pending)." Decision since taken (marth 2026-12-16): option A, one templated text over the snapshot type.
+- CLOSED by G4b (`feat/gpu-g4b`): `Docs/research/2026-12/gpu-sim-plan.md` section 8 splits the row into G4a (done, measured 1,095 lines), G4b and G4c (Generate + callees, about 3,000 lines), records marth's 2026-12-16 ruling (option A: one text templated over the snapshot type) above the rewind link, corrects G5's size (about 2,300 lines), and section 9 has the "G4a MEASURED" paragraph (verdict `_tuning/gpu-plan/g4/90a430da/VERDICT`).
 
 ### MFO-B999 (SEV-5) -- KCatalogue.h set arrays are header-scope constexpr, not inline constexpr (review F2)
 Raised against 90a430da. Reviewer's text: "each translation unit gets its own copy. Inline constexpr functions (`RowSource`, `Build`) and `kSetTable` take their address. Formally that breaks the one-definition rule (no diagnostic required) ... The fix is to declare the arrays `inline constexpr`."
 
 ### MFO-B1000 (SEV-5) -- ClampStd comment misnames libstdc++'s expression (review F3)
 Raised against 90a430da. Reviewer's text: "libstdc++ 14 uses `min(max(v,lo),hi)` (`/usr/include/c++/14/bits/stl_algo.h:3627`). Only the wording is wrong; the results are equal."
+
+## feat/gpu-g4b (G4b: Estimate/Disengage templated over the snapshot, ClassGate POD, KSnap views + contract), Opus review of 9d16913e (_agentlogs/mfo/review-gpu-g4b.md)
+
+Reviewer verdict: nothing above SEV-3. F1, F3 and F4's klint size() rule are carried into the G4c brief; F2 must be closed before G6a builds views from defaults.
+
+### MFO-B1001 (SEV-4) -- FillEstimate's move to G6a is only in the G4b row (review F1; CARRIED INTO G4c)
+Raised against 9d16913e. Reviewer's text: "The G6a row (:350) does not list it, and :212 still groups it with G4 ... Fix: add `FillEstimate (tools/iaus_sim/Policy.h:35)` to the G6a row."
+
+### MFO-B1002 (SEV-4) -- two copies of the snapshot defaults, compared only at fuzz time (review F2; CLOSE BEFORE G6a)
+Raised against 9d16913e. Reviewer's text: "They start to matter in G6a, when a slot world builds views from its defaults. A host default changed in an ordinary round that never runs g4x.sh would then drift silently. Fix: a compile-time check where the types allow it, or run the default check whenever a change touches Snapshot.h. Note it in MAP.md's \"What breaks\" entry."
+
+### MFO-B1003 (SEV-4) -- view member functions Resist/FoeUnits/AllyRoadTo are a second copy of the host ones (review F3; CARRIED INTO G4c)
+Raised against 9d16913e. Reviewer's text: "G4c adds more of these, so set the pattern now: one shared template helper in KSnap.h that both the host and the view call."
+
+### MFO-B1004 (SEV-5) -- contract doc overstates what is a compile error; no klint rule for size() on lists (review F4; klint part CARRIED INTO G4c)
+Raised against 9d16913e. Reviewer's text: "a kernel reading a host member with no X-list row still compiles in the DLL and in CI. Only kcheck `kview_use.cpp` or dllequiv catch it ... The \"no `size()` on lists\" rule exists only in prose; klint has no rule for it."
+
+### MFO-B1005 (SEV-5) -- MAP.md:9741 Estimate line refs stale (now kernel/KEstimate.h) (review F5)
+Raised against 9d16913e.
+
+### MFO-B1006 (SEV-5) -- g4b.sh prints an empty kcheck field when the step is skipped on unchanged inputs (review F6)
+Raised against 9d16913e. Reviewer's text: "g4b.sh should print \"skipped (unchanged inputs, <hash>)\" or copy the per-compiler output files when it skips."

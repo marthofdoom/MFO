@@ -18,8 +18,8 @@ P="${OUT}.patch"; GEN="${OUT}.gen"; rm -rf "$P"; mkdir -p "$P/iaus/kernel" "$GEN
 cp "$ROOT"/native/iaus/*.h "$ROOT"/native/iaus/*.cpp "$P/iaus/"; cp "$ROOT"/native/iaus/kernel/*.h "$P/iaus/kernel/"
 case "$NAME" in
     kGuardLineFoes)   F=kernel/KTypes.h ;;
-    kDrinkHealthLine) F=Core.h ;;
-    kFleeHealthLine)  F=Disengage.h ;;
+    kDrinkHealthLine) F=kernel/KTypes.h ;;
+    kFleeHealthLine)  F=kernel/KDisengage.h ;;
     kPressCount|kCloseSlack|kMinimumFrac) F=Reposition.h ;;
     kRangeVeto)       F=Generate.cpp ;;
     kPostureDist)     F=Catalogue.cpp ;;

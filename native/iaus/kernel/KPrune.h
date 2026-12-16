@@ -14,6 +14,14 @@
 
 namespace MFO::Iaus::Prune {
 
+    // ── MOVED VERBATIM from iaus/Prune.h (GPU slice G4b: SpellEntry's view, kernel/KSnap.h, carries both) ──
+    // Which family a spell is a candidate for. Unknown = the record does not say who the spell is for (marth:
+    // IAUS understands spells LIVE from their records, no Synthesis data): no candidate, logged once per spell.
+    enum class Nature : std::uint8_t { Unknown = 0, Offense, Control, Heal, Buff, Summon, Ward };
+    // Unweighted (batch I item 6, marth 11-12 on Q91: "MFO should hide spells we can't weight if we don't know what they do"):
+    // the nature is stated but NO effect of the spell is one IAUS can value. APPENDED; the value is only logged, never saved.
+    enum class Drop : std::uint8_t { Keep = 0, NotCastable, Unanimated, Placement, UnknownNature, Unweighted, SelfBlast };   // SelfBlast: a self hazard (IsSelfHazardBlock), and in the LAB every self blast (IsSelfBlastPlacement)
+
     // a / b when both are finite and b > 0, else a_fallback. Every pct fact goes through this: an unloaded
     // actor reads a 0 maximum, and a NaN / inf fact vetoes the whole candidate (FactsFinite).
     [[nodiscard]] MFO_HD inline float SafeRatio(float a_num, float a_den, float a_fallback) {
