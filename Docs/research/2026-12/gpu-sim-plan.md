@@ -391,6 +391,17 @@ decision and movement code is branchier than rays) and the G9 row (5 to 20x): ne
 Two numbers feed G2 and G7: the fp64 rate is 1/24 (the double-internal Pow, Sin and Cos cost 6 to 15x a float function on the device), and
 `K::Pow` / `K::Hypot` must get faster on the host before the sim switches to them.
 
+**G2 MEASURED (2026-12-16, `tools/gpu/accept/g2.sh` on 8ef5bf4c, verdict `_tuning/gpu-plan/g2/8ef5bf4c/VERDICT`: PASS).** `native/iaus/kernel/KCore.h`
+is the only file the branch adds under `native/` (nothing calls it). klint 0 findings (selftest: 15 rules, each fires on its planted defect);
+kcheck PASS on g++ 14.2, hipcc 5.7 (gfx1101) and MSVC (msvc-wine `cl`, `/std:c++latest /W4 /WX`). G0's probe (b) RERUN on the new `K::`:
+0 GPU-vs-host differences over 1e8 inputs for each of the 10 functions; within 2 ulp of glibc (Sqrt and Hypot 0, Atan2 2, the rest 1). The two
+host rewrites: `K::Hypot` is glibc 2.35+'s algorithm (double sum, double sqrt, one rounding), bit for bit glibc 2.41's `hypotf` on every
+in-domain input, 3.3 ns against glibc's 6.5 (G0: 13 against 6.7); `K::Pow` is table log2 (64 rows) + table exp2 (32 rows) in double with no
+division, 13.7 ns against 12.7 (x1.09; G0: 31 against 13), and on the GPU 4.8 G evals/s (G0: 3.2). The host speed gate (1.5x glibc) is in
+the probe. Philox 4x32-10: Random123's known answers on host and device (and static_asserted on all three compilers), 67M counters device ==
+host, 23 G blocks/s on the GPU. Because `K::Hypot` now equals glibc's `hypotf` on this host, G0's `NearestTri` point differences (from the old
+float `K::Hypot`) should not recur; switching the sim to `K::` is still planned as an E2 step (G7), and G7's study will show whether it moves.
+
 The 30 Hz tick stays. `--step-hz 18` was measured NOT outcome-equivalent (S1b), so the time compression comes from parallel rollouts, not a
 coarser tick. GPU rollouts also make "unlimited tries" cheaper to honour: a higher ceiling for the unresolved races becomes affordable,
 which RAISES the oracle's quality instead of cutting it.

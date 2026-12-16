@@ -89,7 +89,7 @@ spd() { grep -h "^kmath_$1 " "$OUTD/kmath.txt" 2>/dev/null | sed -E 's/.*host_K_
 ulp() { grep -h "^kmath_$1 " "$OUTD/kmath.txt" 2>/dev/null | sed -E 's/.*maxulp_vs_glibc=([0-9]+).*/\1/'; }
 KL="$(grep -h '^klint:' "$OUTD/logs/klint.log" 2>/dev/null | tail -1)"
 KC="$(cat "$OUTD"/kcheck/kcheck.{gxx,hip,msvc}.txt 2>/dev/null | awk '{print $2"="$1}' | tr '\n' ' ')"
-NUM="$(sed -E 's/^klint: //; s/ over .*//' <<<"$KL") klint findings, kcheck ${KC}, K:: bitwise diffs=${KD} over ${KN} x 10 fns, host Pow $(spd Pow) Hypot $(spd Hypot), Philox KAT+device==host over ${PN}: $(kv kcore.txt check_philox_device_equals_host), $(cat "$OUTD/harness.txt" 2>/dev/null)"
+NUM="klint $(sed -E 's/^klint: //; s/ over .*//' <<<"$KL"), kcheck ${KC}, K:: bitwise diffs=${KD} over ${KN} x 10 fns, host Pow $(spd Pow) Hypot $(spd Hypot), Philox KAT+device==host over ${PN}: $(kv kcore.txt check_philox_device_equals_host), $(cat "$OUTD/harness.txt" 2>/dev/null)"
 DET=( "scope (native + tools/iaus_sim vs $BASE): $(tr '\n' ' ' < "$OUTD/scope.txt" 2>/dev/null)"
       "toolchain: $(tr '\n' ' ' < "$OUTD/toolchain.txt" | cut -c1-300)"
       "klint: $(grep -h '^klint selftest' "$OUTD/logs/klint.log" 2>/dev/null | cut -c1-160); $KL"
