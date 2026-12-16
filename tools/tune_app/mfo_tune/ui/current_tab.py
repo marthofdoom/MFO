@@ -153,19 +153,19 @@ class CurrentTab(QWidget):
             last = ents[-1]["t"] if ents else 0
             el = (now - st["t"]) if st and running else None
             unf = None if running else self.ctx.unfinished(d)
-            rows.append([os.path.basename(d.rstrip("/")), ("PAUSED" if self._paused.get(d) else "RUNNING") if running else ("UNFINISHED" if unf else "idle"), act[0], act[1] + (" p%s" % act[2] if act[2] else ""),
+            rows.append([os.path.basename(d.rstrip("/")), ("PAUSED" if self._paused.get(d) else "RUNNING") if running else (unf["kind"].upper() if unf else "idle"), act[0], act[1] + (" p%s" % act[2] if act[2] else ""),
                          "%.1f" % cores if running else "", widgets.age(el) if el is not None else "", widgets.age(e) if e and running else "",
                          widgets.age(now - last) + " ago" if last else "", d])
-        rows.sort(key=lambda r: 0 if r[1] in ("RUNNING", "PAUSED") else (1 if r[1] == "UNFINISHED" else 2))   # stable: running, then unfinished, the rest newest first
-        nunf = sum(1 for r in rows if r[1] == "UNFINISHED")
+        rows.sort(key=lambda r: 0 if r[1] in ("RUNNING", "PAUSED") else (1 if r[1] in ("INTERRUPTED", "STOPPED") else 2))   # stable: running, then unfinished, the rest newest first
+        nunf = sum(1 for r in rows if r[1] == "INTERRUPTED")      # a deliberate Stop is resumable but does not nag
         self.banner.setVisible(bool(nunf))
-        self.banner.setText("%d unfinished round(s): select one and press Resume (nothing resumes by itself)." % nunf)
+        self.banner.setText("%d interrupted round(s) (no process; killed or power cut): select one and press Resume (nothing resumes by itself)." % nunf)
         keep = self.sel
         self.runs.blockSignals(True)
         widgets.fill(self.runs, rows)
         self.runs.blockSignals(False)
         for r in range(self.runs.rowCount()):
-            if self.runs.item(r, 1).text() in ("RUNNING", "PAUSED", "UNFINISHED"):
+            if self.runs.item(r, 1).text() in ("RUNNING", "PAUSED", "INTERRUPTED", "STOPPED"):
                 f = self.runs.item(r, 1).font()
                 f.setBold(True)
                 self.runs.item(r, 1).setFont(f)
@@ -405,16 +405,16 @@ class CurrentTab(QWidget):
         if not argv:
             QMessageBox.critical(self, "Resume refused", "Nothing was started.\n\n" + why)
             return
-        binary = resume.bin_of(argv)
+        binary, given = resume.binary_of(self.ctx.s, d, argv)
         if not os.path.isfile(prio.run_round_path(self.ctx.s)):
             QMessageBox.critical(self, "Resume refused", "Nothing was started.\n\nThis checkout has no tools/iaus_sim/live/run_round.py.")
             return
         try:
-            am, bm = prio.resume_conflicts(d, argv[argv.index("--") + 1:], binary)
+            am, bm = resume.conflicts(self.ctx.s, d, argv, binary)
         except OSError as e:
             QMessageBox.critical(self, "Resume refused", "Nothing was started.\n\nThe simulator binary could not be read for the resume check: %s" % e)
             return
-        if not os.path.isfile(binary):
+        if given and not os.path.isfile(binary):
             bm = bm or "the simulator binary %s no longer exists." % binary
         if am or bm:
             QMessageBox.critical(self, "Resume refused", "Nothing was started. run_round.py would refuse this resume.\n\n" + "\n\n".join(x for x in (am, bm) if x))
@@ -424,7 +424,7 @@ class CurrentTab(QWidget):
         log = os.path.join(d, "driver.out")
         try:
             before = os.path.getsize(log) if os.path.exists(log) else 0
-            proc = commands.launch_detached_proc(argv, log, cwd=self.ctx.s["repo"])
+            proc = commands.launch_detached_proc(argv, log, cwd=resume.resume_cwd(self.ctx.s, d))
             with open(os.path.join(d, "pid"), "w") as fh:
                 fh.write(str(proc.pid) + "\n")
         except OSError as e:

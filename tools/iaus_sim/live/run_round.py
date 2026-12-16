@@ -27,7 +27,8 @@ WHAT IT DOES, IN ORDER
      accepted change is a "history" row.
      "runner_args" records this command's OWN arguments as given (everything before the `--`: --out, --bin, --round, --table, --dest, --label,
      --no-generate, ...; NOT the one-shot --priority / --new-args / --new-bin), with "runner_driver_args" (the driver arguments as given, which
-     --round extends with the manifest's). Written when round.json is created, or added (only those keys) when a resume finds an older round.json
+     --round extends with the manifest's; "runner_driver_args_now" follows an accepted --new-args) and "runner_cwd" (the directory it was started
+     from: relative paths in the arguments mean that one). Written when round.json is created, or added (only those keys) when a resume finds an older round.json
      without them; a later resume with other runner arguments keeps the first-recorded ones and prints a note. The tune app resumes from them.
      A resume with ANOTHER SIMULATOR BINARY is refused too (--new-bin to mean it): the store's keys carry the binary's hash, so a result
      of the stopped round is served to the new binary only through VERIFIED REUSE (a cell whose behaviour id is equal on both binaries,
@@ -376,14 +377,15 @@ def main(argv):
     hist = rec.get("history", [])
     rargs = runner_args_of(own)
     if old is None:
-        rec = {"driver_args": drv, "bin_sha": bin_sha, "started": now, "history": hist, "runner_args": rargs, "runner_driver_args": user_drv}
+        rec = {"driver_args": drv, "bin_sha": bin_sha, "started": now, "history": hist, "runner_args": rargs, "runner_driver_args": user_drv,
+               "runner_cwd": os.getcwd()}
     else:
         if cur != drv or (old_sha and old_sha != bin_sha):
             hist.append({"at": now, "driver_args": drv, "bin_sha": bin_sha, "why": "--new-args" if cur != drv else "--new-bin"})
-        rec.update({"history": hist, "last_resumed": now, "bin_sha_now": bin_sha, "driver_args_now": drv})
+        rec.update({"history": hist, "last_resumed": now, "bin_sha_now": bin_sha, "driver_args_now": drv, "runner_driver_args_now": user_drv})   # the user part follows an accepted --new-args too
         rec.setdefault("bin_sha", bin_sha)
         if "runner_args" not in rec:      # a round.json from before runner_args: add only those keys
-            rec["runner_args"], rec["runner_driver_args"] = rargs, user_drv
+            rec["runner_args"], rec["runner_driver_args"], rec["runner_cwd"] = rargs, user_drv, os.getcwd()
         elif rec["runner_args"] != rargs:
             say("round %s: runner arguments differ from the recorded ones (kept: %s)" % (out, " ".join(rec["runner_args"])))
     write_json(rj, rec)

@@ -36,8 +36,8 @@ class MainWindow(QMainWindow):
         self.ctx.refresh()
 
     def _tab_title(self):
-        n = sum(1 for d in self.ctx.run_dirs if not self.ctx.is_running(d) and self.ctx.unfinished(d))
-        self.tabs.setTabText(self.tabs.indexOf(self.current), "Current runs (%d unfinished)" % n if n else "Current runs")
+        n = sum(1 for d in self.ctx.run_dirs if (self.ctx.unfinished(d) or {}).get("kind") == "interrupted")
+        self.tabs.setTabText(self.tabs.indexOf(self.current), "Current runs (%d interrupted)" % n if n else "Current runs")
 
     def show_run(self, d):
         self.tabs.setCurrentWidget(self.current)

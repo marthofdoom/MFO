@@ -557,6 +557,20 @@ class Runner(unittest.TestCase):
         rec2 = json.load(open(os.path.join(out, "round.json")))
         self.assertEqual(rec2["runner_args"], want)
         self.assertEqual(rec2["driver_args"], ["--cells", "all"])
+        self.assertEqual(rec2["runner_cwd"], os.getcwd())
+
+    def test_new_args_updates_the_recorded_user_driver_args(self):
+        out, binary, env, cmd = self.fake_round("import sys\nsys.exit(0)\n")
+        self.assertEqual(subprocess.run(cmd, env=env, capture_output=True).returncode, 0)
+        rec = json.load(open(os.path.join(out, "round.json")))
+        self.assertEqual(rec["runner_cwd"], os.getcwd())
+        self.assertEqual(rec["runner_driver_args"], ["--cells", "all"])
+        r = subprocess.run(cmd[:-2] + ["--cells", "one"], env=env, capture_output=True)        # other arguments, no --new-args: refused
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(subprocess.run(cmd[:-3] + ["--new-args", "--", "--cells", "one"], env=env, capture_output=True).returncode, 0)
+        rec = json.load(open(os.path.join(out, "round.json")))
+        self.assertEqual((rec["driver_args_now"], rec["runner_driver_args_now"], rec["runner_driver_args"]), (["--cells", "one"], ["--cells", "one"], ["--cells", "all"]))
+        self.assertEqual(subprocess.run(cmd[:-3] + ["--", "--cells", "one"], env=env, capture_output=True).returncode, 0)   # resumes without the flag
 
     @unittest.skipUnless(os.environ.get("SIM_BIN"), "set SIM_BIN=<built simulator> for the stop / resume proof")
     def test_stop_and_resume_equals_an_uninterrupted_round(self):

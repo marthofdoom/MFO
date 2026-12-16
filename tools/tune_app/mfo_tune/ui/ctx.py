@@ -19,6 +19,7 @@ class Ctx(QObject):
         self.cpu_rate = {}
         self._classes = self._scen = None
         self._flags = {}
+        self._unf = {}                # abspath run dir -> resume.info() (None = not unfinished), computed once per refresh
 
     def roots(self):
         return [self.s["runs_root"]] + list(self.s.get("extra_run_roots", []))
@@ -43,6 +44,7 @@ class Ctx(QObject):
             return m
         dirs.sort(key=mt, reverse=True)
         self.run_dirs = dirs
+        self._unf = {os.path.abspath(d): resume.info(d, self.is_running(d)) for d in dirs if os.path.isfile(os.path.join(d, "round.json"))}   # ONE lock probe per round dir per refresh
         self.changed.emit()
 
     def update_settings(self, s):
@@ -81,8 +83,12 @@ class Ctx(QObject):
         return [p for p in self.procs if p["kind"] in ("driver", "wrapper") and p.get("out") and os.path.abspath(p["out"]) == a]
 
     def unfinished(self, run_dir):
-        """-> resume.info(): {state, updated} when the round is unfinished (the one predicate, resume.is_unfinished), else None."""
-        return resume.info(run_dir, self.is_running(run_dir))
+        """-> resume.info(): {state, updated, kind, ...} when the round is unfinished (the one predicate, resume.is_unfinished), else None. From the
+        last refresh (no lock probe per call); a dir not seen by it is computed once and kept until the next refresh."""
+        a = os.path.abspath(run_dir)
+        if a not in self._unf:
+            self._unf[a] = resume.info(run_dir, self.is_running(run_dir))
+        return self._unf[a]
 
     def is_running(self, run_dir):
         return bool(self.round_procs_for(run_dir)) or prio.lock_held(run_dir)

@@ -95,12 +95,13 @@ def bin_sha(path):
     return h.hexdigest()[:16]
 
 
-def resume_conflicts(out, drv_args, binary):
+def resume_conflicts(out, drv_args, binary, keys=("driver_args_now", "driver_args")):
     """What run_round.py would REFUSE on this resume: -> (args_msg, bin_msg), '' each when fine. Mirrors its checks on <out>/round.json
-    (driver_args compared as a list, bin_sha as the 16-digit prefix)."""
+    (the arguments IN FORCE, driver_args_now else driver_args, compared as a list; bin_sha as the 16-digit prefix). `keys`: the round.json keys
+    to compare with, first present wins (a --round resume compares the user part, resume.conflicts)."""
     rec = read_json(out, "round.json")
     am = bm = ""
-    old = rec.get("driver_args")
+    old = next((rec[k] for k in keys if rec.get(k) is not None), None)
     if old is not None and old != list(drv_args):
         am = "this run dir was started with other driver arguments.\n  then: %s\n  now:  %s" % (" ".join(old), " ".join(drv_args))
     old_sha = rec.get("bin_sha")
