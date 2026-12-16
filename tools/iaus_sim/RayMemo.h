@@ -89,4 +89,48 @@ namespace Sim::GeomMemo {
         EQ::Vec3 o = on; const std::int32_t t = EQ::NearestTri(v, p, d, o);
         r.k = k; r.tri = t; r.on = o; r.used = true; on = o; return t;
     }
+
+    // ── WalkLine (S1b.2b: 72-91% of its calls repeat in an oracle run) ──
+    // It reads the triangles (edges, kinds, neighbours, flags, door rows), the vertices, every door's open bit and its leaf (a place's doors0),
+    // and of the walker ONLY `large`. The whole walker is in the key anyway (a field read tomorrow cannot be missed).
+    struct WalkKey { std::uint32_t w[17]; };   // tri 1, from 3, to 3, geometry 1, door count 1, open bits 4, walker 4 (radius, maxDrop, flags, 0)
+    struct WalkRow { WalkKey k; EQ::Walk r; bool used = false; };
+    inline constexpr std::size_t kWalkSlots = 16384;
+    [[nodiscard]] inline EQ::Walk WalkLine(std::uint32_t geom, const EQ::View& v, std::int32_t tri, EQ::Vec3 a, EQ::Vec3 b, const EQ::Walker& who) {
+        if (!geom || v.doors.size() > 128) return EQ::WalkLine(v, tri, a, b, who);
+        WalkKey k{};
+        k.w[0] = static_cast<std::uint32_t>(tri); k.w[1] = Bits(a.x); k.w[2] = Bits(a.y); k.w[3] = Bits(a.z); k.w[4] = Bits(b.x); k.w[5] = Bits(b.y); k.w[6] = Bits(b.z);
+        k.w[7] = geom; k.w[8] = static_cast<std::uint32_t>(v.doors.size());
+        for (std::size_t i = 0; i < v.doors.size(); ++i) if (v.doors[i].state == EQ::DoorState::Open) k.w[9 + i / 32] |= 1u << (i % 32);
+        k.w[13] = Bits(who.radius); k.w[14] = Bits(who.maxDrop); k.w[15] = (who.opensDoors ? 1u : 0u) | (who.unlocks ? 2u : 0u) | (who.large ? 4u : 0u) | (who.drops ? 8u : 0u);
+        static thread_local std::unique_ptr<WalkRow[]> tab = std::make_unique<WalkRow[]>(kWalkSlots);
+        WalkRow& r = tab[Hash(k.w, 17) & (kWalkSlots - 1)];
+        if (r.used && std::memcmp(&r.k, &k, sizeof k) == 0) {
+#ifdef SIM_VERIFY_GEOM
+            const EQ::Walk q = EQ::WalkLine(v, tri, a, b, who);
+            if (Bits(q.end.x) != Bits(r.r.end.x) || Bits(q.end.y) != Bits(r.r.end.y) || Bits(q.end.z) != Bits(r.r.end.z) || q.tri != r.r.tri || q.reached != r.r.reached || q.hit != r.r.hit
+                || q.hitTri != r.r.hitTri || q.hitEdge != r.r.hitEdge || q.door != r.r.door || Bits(q.zMiss) != Bits(r.r.zMiss)) Mismatch("WalkLine");
+#endif
+            return r.r;
+        }
+        r.r = EQ::WalkLine(v, tri, a, b, who); r.k = k; r.used = true; return r.r;
+    }
+
+    // ── TriAt (44-96% repeats): reads the grid, the triangles and the vertices ──
+    struct TriAtKey { std::uint32_t w[4]; };   // point 3, geometry 1
+    struct TriAtRow { TriAtKey k; std::int32_t tri = -1; bool used = false; };
+    inline constexpr std::size_t kTriAtSlots = 16384;
+    [[nodiscard]] inline std::int32_t TriAt(std::uint32_t geom, const EQ::View& v, EQ::Vec3 p) {
+        if (!geom) return EQ::TriAt(v, p);
+        const TriAtKey k{ { Bits(p.x), Bits(p.y), Bits(p.z), geom } };
+        static thread_local std::unique_ptr<TriAtRow[]> tab = std::make_unique<TriAtRow[]>(kTriAtSlots);
+        TriAtRow& r = tab[Hash(k.w, 4) & (kTriAtSlots - 1)];
+        if (r.used && std::memcmp(&r.k, &k, sizeof k) == 0) {
+#ifdef SIM_VERIFY_GEOM
+            if (EQ::TriAt(v, p) != r.tri) Mismatch("TriAt");
+#endif
+            return r.tri;
+        }
+        r.tri = EQ::TriAt(v, p); r.k = k; r.used = true; return r.tri;
+    }
 }

@@ -271,7 +271,7 @@ namespace Sim {
             if (g_road == Road::Point && g_moveT.driftU > 0.0f && !F.Busy(x)) {   // he shifts about inside R
                 if (F.now >= q.driftAt) { q.driftAt = F.now + static_cast<double>(g_moveT.driftSec); const std::uint64_t h = Fight::Mix64(F.avSeed ^ Fight::Mix64(q.key) ^ static_cast<std::uint64_t>(F.now / static_cast<double>(g_moveT.driftSec)) ^ (static_cast<std::uint64_t>(x.c.id) << 32));
                     const float a = static_cast<float>(h & 1023) * (6.2831853f / 1024.0f), r = g_moveT.driftU * static_cast<float>((h >> 10) & 1023) / 1024.0f;
-                    const EQ::Walk w = EQ::WalkLine(EnvViewOf(F), x.nav.tri, { x.c.x, x.c.y, x.c.z }, { q.p.x + r * std::cos(a), q.p.y + r * std::sin(a), x.c.z }, WalkerOf(x)); q.dx = w.end.x; q.dy = w.end.y; }
+                    const EQ::Walk w = GeomMemo::WalkLine(MemoGeom(F), EnvViewOf(F), x.nav.tri, { x.c.x, x.c.y, x.c.z }, { q.p.x + r * std::cos(a), q.p.y + r * std::sin(a), x.c.z }, WalkerOf(x)); q.dx = w.end.x; q.dy = w.end.y; }
                 if (std::hypot(q.dx - x.c.x, q.dy - x.c.y) > 20.0f && (q.dx != 0.0f || q.dy != 0.0f)) EnvTryStep(F, x, q.dx, q.dy, g_moveT.driftSpeedX * x.spec->run * TM::dt); }
             return false;   // he holds: the rest of his combat goes on, MoveBounds keeps him in
         }

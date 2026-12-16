@@ -37,11 +37,11 @@ namespace Sim::Prof {
                     PlaystyleTally, RolloutCopy, Rollout, OracleDecide,
                     // plain tallies
                     GoalBody, GoalPoint, GoalTriAtHit, GoalTriAtStorey, GoalTriAtMiss, GoalNearOwn, GoalNearNb, GoalNearOther, GoalNearNone,
-                    RayMemoSmallHit, RayMemoBigHit, RayDoorsSum, NearMemoSmallHit, NearMemoBigHit, kN };
+                    RayMemoSmallHit, RayMemoBigHit, RayDoorsSum, NearMemoSmallHit, NearMemoBigHit, WalkMemoSmallHit, WalkMemoBigHit, TriAtMemoSmallHit, TriAtMemoBigHit, kN };
     inline constexpr const char* kNames[kN] = { "EnvMove", "EnvTryStep", "EnvPlan", "NearestTri", "TriAt", "CastRay", "WalkLine", "FindPath", "MakeSnapshot", "Generate",
                     "Decide", "StepWorld", "SampleBursts", "PlaystyleTally", "RolloutCopy", "Rollout", "OracleDecide",
                     "goal.body", "goal.point", "goal.triat_hit", "goal.triat_other_storey", "goal.triat_miss", "goal.near_own", "goal.near_neighbour", "goal.near_other", "goal.near_none",
-                    "raymemo.hit_4096", "raymemo.hit_1M", "ray.doors_scanned", "nearmemo.hit_4096", "nearmemo.hit_1M" };
+                    "raymemo.hit_4096", "raymemo.hit_1M", "ray.doors_scanned", "nearmemo.hit_4096", "nearmemo.hit_1M", "walkmemo.hit_4096", "walkmemo.hit_1M", "triatmemo.hit_4096", "triatmemo.hit_1M" };
     struct Ctr { std::atomic<std::uint64_t> calls{ 0 }, sampled{ 0 }, ns{ 0 }; };
     inline Ctr g[kN];
     inline thread_local std::uint32_t tl_tick[kN];
@@ -65,7 +65,7 @@ namespace Sim::Prof {
     // ── the memo dry runs: only with SIM_PROF_DRY=1 in the environment (they cost time, so a timing run leaves them off) ──
     inline const bool g_dry = [] { const char* e = std::getenv("SIM_PROF_DRY"); return e && *e && *e != '0'; }();
     struct RayKey { std::uint32_t w[16]; };
-    template <class Key> inline void MemoProbe(const Key& k, std::uint64_t kh, int smallHit, int bigHit) {
+    template <int Tag, class Key> inline void MemoProbe(const Key& k, std::uint64_t kh, int smallHit, int bigHit) {   // one pair of tables per Tag
         struct Tab { std::unique_ptr<Key[]> s; std::unique_ptr<bool[]> used; std::size_t n; };
         static thread_local Tab small{ std::make_unique<Key[]>(4096), std::make_unique<bool[]>(4096), 4096 }, big{ std::make_unique<Key[]>(1u << 20), std::make_unique<bool[]>(1u << 20), 1u << 20 };
         for (Tab* tb : { &small, &big }) { const std::size_t i = kh & (tb->n - 1);
@@ -82,7 +82,7 @@ namespace Sim::Prof {
         Add(RayDoorsSum, v.doors.size());
         k.w[7] = static_cast<std::uint32_t>(h); k.w[8] = static_cast<std::uint32_t>(h >> 32);
         std::uint64_t kh = h; for (int i = 0; i < 7; ++i) kh = Mix(kh ^ k.w[i]);
-        MemoProbe(k, kh, RayMemoSmallHit, RayMemoBigHit);
+        MemoProbe<0>(k, kh, RayMemoSmallHit, RayMemoBigHit);
     }
     // NearestTri reads the grid, the triangles and the vertices only (never a door): its whole input is the geometry's identity, the point and the reach.
     inline void NearProbe(const MFO::Iaus::Env::View& v, MFO::Iaus::Env::Vec3 p, float d) {
@@ -90,7 +90,23 @@ namespace Sim::Prof {
         const std::uint64_t h = Mix(reinterpret_cast<std::uintptr_t>(v.grid)) ^ Mix(reinterpret_cast<std::uintptr_t>(v.tris.data()) + 1) ^ Mix(reinterpret_cast<std::uintptr_t>(v.verts.data()) + 2);
         k.w[4] = static_cast<std::uint32_t>(h); k.w[5] = static_cast<std::uint32_t>(h >> 32);
         std::uint64_t kh = h; for (int i = 0; i < 4; ++i) kh = Mix(kh ^ k.w[i]);
-        MemoProbe(k, kh, NearMemoSmallHit, NearMemoBigHit);
+        MemoProbe<1>(k, kh, NearMemoSmallHit, NearMemoBigHit);
+    }
+    // WalkLine reads the triangles, vertices, every door's open bit and leaf (a place's doors0), the walker's `large`; TriAt the grid, triangles, vertices.
+    inline void WalkProbe(const MFO::Iaus::Env::View& v, std::int32_t t, MFO::Iaus::Env::Vec3 a, MFO::Iaus::Env::Vec3 b, const MFO::Iaus::Env::Walker& w) {
+        RayKey k{}; std::memcpy(&k.w[0], &a, 12); std::memcpy(&k.w[3], &b, 12); k.w[6] = static_cast<std::uint32_t>(t); k.w[7] = w.large ? 1u : 0u;
+        std::uint64_t h = Mix(reinterpret_cast<std::uintptr_t>(v.tris.data())) ^ Mix(reinterpret_cast<std::uintptr_t>(v.verts.data()) + 2);
+        for (const auto& d : v.doors) h = Mix(h ^ static_cast<std::uint64_t>(d.state == MFO::Iaus::Env::DoorState::Open));
+        k.w[8] = static_cast<std::uint32_t>(h); k.w[9] = static_cast<std::uint32_t>(h >> 32);
+        std::uint64_t kh = h; for (int i = 0; i < 8; ++i) kh = Mix(kh ^ k.w[i]);
+        MemoProbe<2>(k, kh, WalkMemoSmallHit, WalkMemoBigHit);
+    }
+    inline void TriAtProbe(const MFO::Iaus::Env::View& v, MFO::Iaus::Env::Vec3 p) {
+        RayKey k{}; std::memcpy(&k.w[0], &p, 12);
+        const std::uint64_t h = Mix(reinterpret_cast<std::uintptr_t>(v.grid)) ^ Mix(reinterpret_cast<std::uintptr_t>(v.tris.data()) + 1);
+        k.w[4] = static_cast<std::uint32_t>(h); k.w[5] = static_cast<std::uint32_t>(h >> 32);
+        std::uint64_t kh = h; for (int i = 0; i < 3; ++i) kh = Mix(kh ^ k.w[i]);
+        MemoProbe<3>(k, kh, TriAtMemoSmallHit, TriAtMemoBigHit);
     }
 }
 #define SIM_PROF_CAT2(a, b) a##b
@@ -103,8 +119,8 @@ namespace Sim::Prof {
     extern "C" ret __real_##sym params; \
     extern "C" __attribute__((weak)) ret __wrap_##sym params { pre; const ::Sim::Prof::Scope s_(::Sim::Prof::id); return __real_##sym args; }
 SIM_PROF_WRAP(std::int32_t, _ZN3MFO4Iaus3Env10NearestTriERKNS1_4ViewENS1_4Vec3EfRS5_, (const MFO::Iaus::Env::View& v, MFO::Iaus::Env::Vec3 p, float d, MFO::Iaus::Env::Vec3& on), (v, p, d, on), NearestTri, if (::Sim::Prof::g_dry) ::Sim::Prof::NearProbe(v, p, d))
-SIM_PROF_WRAP(std::int32_t, _ZN3MFO4Iaus3Env5TriAtERKNS1_4ViewENS1_4Vec3E, (const MFO::Iaus::Env::View& v, MFO::Iaus::Env::Vec3 p), (v, p), TriAt, (void)0)
-SIM_PROF_WRAP(MFO::Iaus::Env::Walk, _ZN3MFO4Iaus3Env8WalkLineERKNS1_4ViewEiNS1_4Vec3ES5_RKNS1_6WalkerE, (const MFO::Iaus::Env::View& v, std::int32_t t, MFO::Iaus::Env::Vec3 a, MFO::Iaus::Env::Vec3 b, const MFO::Iaus::Env::Walker& w), (v, t, a, b, w), WalkLine, (void)0)
+SIM_PROF_WRAP(std::int32_t, _ZN3MFO4Iaus3Env5TriAtERKNS1_4ViewENS1_4Vec3E, (const MFO::Iaus::Env::View& v, MFO::Iaus::Env::Vec3 p), (v, p), TriAt, if (::Sim::Prof::g_dry) ::Sim::Prof::TriAtProbe(v, p))
+SIM_PROF_WRAP(MFO::Iaus::Env::Walk, _ZN3MFO4Iaus3Env8WalkLineERKNS1_4ViewEiNS1_4Vec3ES5_RKNS1_6WalkerE, (const MFO::Iaus::Env::View& v, std::int32_t t, MFO::Iaus::Env::Vec3 a, MFO::Iaus::Env::Vec3 b, const MFO::Iaus::Env::Walker& w), (v, t, a, b, w), WalkLine, if (::Sim::Prof::g_dry) ::Sim::Prof::WalkProbe(v, t, a, b, w))
 SIM_PROF_WRAP(MFO::Iaus::Env::Sight, _ZN3MFO4Iaus3Env7CastRayERKNS1_4ViewENS1_4Vec3ES5_RNS1_7ScratchERKNS1_11SightTuningEf, (const MFO::Iaus::Env::View& v, MFO::Iaus::Env::Vec3 a, MFO::Iaus::Env::Vec3 b, MFO::Iaus::Env::Scratch& s, const MFO::Iaus::Env::SightTuning& t, float m), (v, a, b, s, t, m), CastRay, if (::Sim::Prof::g_dry) ::Sim::Prof::RayProbe(v, a, b, t, m))
 SIM_PROF_WRAP(bool, _ZN3MFO4Iaus3Env8FindPathERKNS1_4ViewERKNS1_9PathQueryERNS1_7ScratchERNS1_4PathERKNS1_10PathTuningE, (const MFO::Iaus::Env::View& v, const MFO::Iaus::Env::PathQuery& q, MFO::Iaus::Env::Scratch& s, MFO::Iaus::Env::Path& o, const MFO::Iaus::Env::PathTuning& t), (v, q, s, o, t), FindPath, (void)0)
 SIM_PROF_WRAP(MFO::Iaus::Generated, _ZN3MFO4Iaus8GenerateERKNS0_8SnapshotERKNS0_9ClassGateERKNS0_6TuningE, (const MFO::Iaus::Snapshot& sn, const MFO::Iaus::ClassGate& g, const MFO::Iaus::Tuning& t), (sn, g, t), Generate, (void)0)

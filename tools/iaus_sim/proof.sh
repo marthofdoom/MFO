@@ -4,7 +4,7 @@
 # Usage: tools/iaus_sim/proof.sh [--base <git rev>] [--quick] [--no-tests]
 #   Builds <base> (default origin/main) and this worktree (each its own build dir under $PROOF_DIR, default ${TMPDIR:-/tmp}/iaus_proof),
 #   runs every job below with each binary at --threads 1 and --threads 8, and compares the outputs byte for byte after one
-#   normalisation: the wall clock is blanked (the DECISIONS table's dec.us column, MODE-TEST's "ms each").
+#   normalisation: the wall clock is blanked (see NORM below) and the battery's own output file names.
 #   Env: SIM_BASE_BIN / SIM_NEW_BIN = use these binaries instead of building (both must exist). PROOF_CPUS (default 0-7) = the cores,
 #   PROOF_JOBS (default 8) = jobs in parallel. A base run's outputs are kept by the base binary's sha256 and reused.
 #   --quick: items 1 and 2 on seeds 1,2 and item 3 on knight and archer only (a smoke, not a proof).
@@ -64,25 +64,6 @@ run1() {   # run1 <bin> <hash> <threads> <name> <args>
     local a="${5//@B@/$o.baseline}"; a="${a//@D@/$o.dump}"; rm -f "$o.baseline" "$o.dump"
     # shellcheck disable=SC2086
     taskset -c "$CPUS" nice -n 10 "$1" --threads "$3" $a >"$o.out" 2>"$o.err"; echo "rc=$?" > "$o.rc"
-    { python3 -I - "$o.out" <<'PY'
-import re, sys
-sec, col = False, None
-out = []
-for line in open(sys.argv[1], encoding="utf-8", errors="replace").read().split("\n"):
-    st = line.strip()
-    if st == "DECISIONS": sec, col = True, None
-    elif sec and col is None and st:
-        h = line.split(); col = h.index("dec.us") if "dec.us" in h else -1
-    elif sec and not st: sec, col = False, None
-    elif sec and col is not None and col >= 0:
-        t = line.split()
-        # the class|bracket label is one token; dec.us is counted from the header's own tokens
-        if col < len(t): t[col] = "-"
-        line = " ".join(t)
-    out.append(re.sub(r"[0-9.]+ ms each", "- ms each", line))
-sys.stdout.write("\n".join(out))
-PY
-      cat "$o.rc"; [[ -f "$o.baseline" ]] && cat "$o.baseline"; [[ -f "$o.dump" ]] && cat "$o.dump"; } > "$o.norm"
     echo 1 > "$o.done"
 }
 export -f run1; export PD CPUS
@@ -90,13 +71,41 @@ while IFS=$'\t' read -r name args; do for t in 1 8; do printf '%s\t%s\t%s\t%s\t%
     | awk -F'\t' '{ print ($4 ~ /^gap\.mage|^gap\.healer/ ? 0 : 1) "\t" $0 }' | sort -s -k1,1n | cut -f2- \
     | xargs -d '\n' -P "$NJ" -I{} bash -c 'IFS=$'"'"'\t'"'"' read -r b h t n a <<<"$1"; run1 "$b" "$h" "$t" "$n" "$a"' _ {}
 
+# THE NORMALISATION (only for comparing, never stored): the wall clock (the DECISIONS table's dec.us column, "ms each", "wall N s") and
+# the per-run file names the battery itself chose (its --baseline / --oracle-dump paths) are blanked. Everything else is compared as printed.
+NORM="$PD/norm.py"; cat > "$NORM" <<'PY'
+import re, sys
+o = sys.argv[1]
+def rd(p):
+    try:
+        return open(p, encoding="utf-8", errors="replace").read()
+    except OSError:
+        return ""
+sec, col, out = False, None, []
+for line in rd(o + ".out").split("\n"):
+    st = line.strip()
+    if st == "DECISIONS": sec, col = True, None
+    elif sec and col is None and st:
+        h = line.split(); col = h.index("dec.us") if "dec.us" in h else -1
+    elif sec and not st: sec, col = False, None
+    elif sec and col is not None and col >= 0:
+        t = line.split()
+        if col < len(t): t[col] = "-"
+        line = " ".join(t)
+    line = re.sub(r"[0-9.]+ ms each", "- ms each", line)
+    line = re.sub(r"\bwall [0-9.]+ s\b", "wall - s", line)
+    line = line.replace(o, "@OUT@")
+    out.append(line)
+sys.stdout.write("\n".join(out) + "\n" + rd(o + ".rc") + "\n=== baseline\n" + rd(o + ".baseline") + "\n=== dump\n" + rd(o + ".dump"))
+PY
+nrm() { python3 -I "$NORM" "$1"; }
 fail=0; n=0
 while IFS=$'\t' read -r name args; do n=$((n + 1))
     for t in 1 8; do
-        if ! cmp -s "$PD/out-$BH-t$t/$name.norm" "$PD/out-$NH-t$t/$name.norm"; then echo "DIFF  $name threads=$t (base vs new)"; fail=$((fail + 1)); fi; done
+        if ! cmp -s <(nrm "$PD/out-$BH-t$t/$name") <(nrm "$PD/out-$NH-t$t/$name"); then echo "DIFF  $name threads=$t (base vs new)"; fail=$((fail + 1)); fi; done
     for h in "$BH" "$NH"; do
-        if ! cmp -s "$PD/out-$h-t1/$name.norm" "$PD/out-$h-t8/$name.norm"; then echo "NONDET $name binary=$h (threads 1 vs 8)"; [[ $h == "$NH" ]] && fail=$((fail + 1)); fi; done
-    grep -q "rc=0" "$PD/out-$NH-t1/$name.norm" || echo "NOTE  $name exits $(grep -o 'rc=[0-9]*' "$PD/out-$NH-t1/$name.norm") (the same on both sides when not DIFF)"
+        if ! cmp -s <(nrm "$PD/out-$h-t1/$name") <(nrm "$PD/out-$h-t8/$name"); then echo "NONDET $name binary=$h (threads 1 vs 8)"; [[ $h == "$NH" ]] && fail=$((fail + 1)); fi; done
+    grep -q "rc=0" "$PD/out-$NH-t1/$name.rc" || echo "NOTE  $name exits $(cat "$PD/out-$NH-t1/$name.rc") (the same on both sides when not DIFF)"
 done < "$JOBS"
 echo "PROOF ITEMS 1-4: $n jobs x 2 thread counts, $fail difference(s)"
 
