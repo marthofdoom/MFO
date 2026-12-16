@@ -4778,9 +4778,33 @@ Reviewer verdict: nothing above SEV-3; F1 and F2 hold. R2-1 and R2-2 are carried
 
 ### MFO-B989 (SEV-4) -- klint device-intrinsic misses `__fmaf_rn/_rz/_ru/_rd` (re-review R2-1; CARRIED INTO G3)
 Raised against f0e62e7b. Reviewer's text: "the pattern needs `_r` straight after `ma`, so the double form `__fma_rn` fires but the float form does not, and the libm rule's lookbehind hides `fmaf` ... Fix: `[fd](?:...|ma)f?_\w*` plus a planted `__fmaf_rn`."
+- CLOSED by G3 (`feat/gpu-g3`): the device-intrinsic pattern is `[fd](?:add|sub|mul|div|rcp|sqrt|rsqrt|ma)f?_\w*`; planted `__fmaf_rn`, `__fmaf_rd` and `__fma_rz` fire in `klint.py --selftest`.
 
 ### MFO-B990 (SEV-4) -- klint hd-call pools names tree-wide and ignores the qualifier (re-review R2-2; CARRIED INTO G3)
 Raised against f0e62e7b. Reviewer's text: "`Host::Score(x)` passes as soon as any MFO_HD `Score` exists anywhere. G3's adapters (`Score`, `Input`, `Eval` ...) are where host and device functions will share names." False positives: lambda calls, `T(0)`, `std::numeric_limits<float>::max()`, functional casts, `std::min/max/clamp` (consider allowing those names).
+- CLOSED by G3 (`feat/gpu-g3`): hd-call resolves a qualified call (also the parenthesised `(q::f)(` form) to the namespace / class path it names, so `Host::Score` fails while `Kernel::Score` exists; `std::min/max/clamp` and `std::numeric_limits<T>::...` pass; lambdas bound in the body, parameters (functors), type construction / functional casts (the linted files' type names + template type params) and direct-initialised declarations are not calls. Planted pairs for each in `klint.py --selftest`; the unqualified name-based limit stays documented in the rule text.
 
 ### MFO-B991 (SEV-5) -- klint blind spots (re-review R2-3)
 Raised against f0e62e7b. Reviewer's text: "mutable-global misses `int g(0);`, `alignas(16) float buf[4];`, `extern \"C\" int g = 0;` without braces, and every declarator after the first in `const int a = 0, *p`. float-env misses `[[gnu::optimize(...)]]`, `__attribute__((__optimize__(...)))` and `_Pragma(\"GCC optimize ...\")`. function-pointer misses `using Fn = float(float); Fn*` and `&Foo`."
+
+## feat/gpu-g3 (G3: the scorer into the kernel subset), Opus review of 95c63032 (_agentlogs/mfo/review-gpu-g3.md)
+
+Reviewer verdict: nothing above SEV-3; DLL scorer behaviour-identical by text. F1 (SEV-3) and F3 are carried into the G4 brief (G4 touches TuneView and the patch dirs).
+
+### MFO-B992 (SEV-3) -- const_probe.sh / run.sh patch dirs miss native/iaus/kernel (review F1; CARRIED INTO G4)
+Raised against 95c63032. Reviewer's text: "`tools/iaus_sim/const_probe.sh:18` still maps `kGuardLineFoes` to `Core.h`, but G3 moved it to `kernel/KTypes.h:18` ... Both `const_probe.sh:16` and `iaus_sim/run.sh:54` copy only `native/iaus/*.h *.cpp` into the patch dir, so a rewrite in `kernel/` would be silently ignored. Fix: copy `native/iaus/kernel` into the patch dir in both scripts, and map `kGuardLineFoes` to `kernel/KTypes.h`."
+
+### MFO-B993 (SEV-4, PRE-EXISTING, DLL out-of-range read: DRAIN BEFORE THE NEXT RELEASE CUT) -- Decide Hold path stepFor(-1) (review F2)
+Raised against 95c63032 (present on main before G3). Reviewer's text: "Decide's Hold path with an empty pool and `runPos == -1` calls `stepFor(SIZE_MAX)`, an out-of-range read ... The only real hole is a light that is itself a heal or ward, which Generate never makes. Recommendation: a one-line `runPos < 0` guard plus a harness row, as its own change."
+
+### MFO-B994 (SEV-4) -- dllequiv fuzz leaves 11 of 19 ScoreTuning scalars at defaults (review F3; CARRIED INTO G4)
+Raised against 95c63032. Reviewer's text: "A swapped field in `TuneView` would pass whenever the two defaults happen to be equal ... The fuzz should randomise every member before G4 touches `TuneView`."
+
+### MFO-B995 (SEV-5, pre-existing) -- no static_assert that a consideration set fits kMaxSet 24 (review F4)
+Raised against 95c63032. Reviewer's text: "larger sets are silently truncated. The largest set today is kOffense at 22. Suggest a `static_assert` per set."
+
+### MFO-B996 (SEV-5) -- MFO_K_STD opt-in for g++/clang; clang-cl excluded (review F5)
+Raised against 95c63032. Reviewer's text: "All 5 current build sites pass it. This is a G2 design choice, noted only." (See MFO-B986.)
+
+### MFO-B997 (SEV-5) -- MAP.md HAND LOST entry cites Core.h:154, now kernel/KTypes.h (review F6)
+Raised against 95c63032.

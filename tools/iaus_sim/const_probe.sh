@@ -29,7 +29,7 @@ if [[ "$BEFORE" != 1 ]]; then echo "expected exactly one 'constexpr ... $NAME = 
 sed -i -E "s/(constexpr [A-Za-z_:0-9 ]*\b${NAME} = )[-0-9.]+(f?);/\1${VALUE}\2;/" "$P/iaus/$F"
 grep -n -E "\b${NAME} = " "$P/iaus/$F" | head -1 >&2
 python3 -I "$ROOT/tools/iaus_sim/gen_vocab.py" "$ROOT/native/Vocabulary.h" "$GEN/Vocabulary.h"
-"${CXX:-g++}" -std=c++23 -O2 -pthread -Wall -Wextra -Wno-misleading-indentation -Wno-parentheses \
+"${CXX:-g++}" -std=c++23 -O2 -DMFO_K_STD=1 -pthread -Wall -Wextra -Wno-misleading-indentation -Wno-parentheses \
     -I "$P" -I "$GEN" -I "$ROOT/tools/iaus_sim/stub" -I "$ROOT/native" -I "$ROOT/tools" \
     "$P/iaus/Curves.cpp" "$P/iaus/Catalogue.cpp" "$P/iaus/ClassCurves.cpp" "$P/iaus/Score.cpp" \
     "$P/iaus/Decide.cpp" "$P/iaus/Explain.cpp" "$P/iaus/Generate.cpp" "$P/iaus/EnvQuery.cpp" "$P/iaus/PathSearch.cpp" "$P/iaus/EnvTrust.cpp" "$P/iaus/SpellWorth.cpp" "$P/iaus/Spots.cpp" "$P/iaus/MovePass.cpp" \
