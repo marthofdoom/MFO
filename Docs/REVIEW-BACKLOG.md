@@ -4656,6 +4656,15 @@ Raised against 4c2dd855 (Opus review of fix/classless-flee, 2026-12-15, F6; full
 ### MFO-B951 (SEV-4) -- principle 13 follow-up: hide-or-run from actor facts
 Raised against 4c2dd855 (Opus review of fix/classless-flee, 2026-12-15, answer 3). Deferred under rule 9. Follow-up: hide-or-run for every follower decided from actor facts (Sneak skill, armor weight, light, cover), not from a class flag. Reviewer's text: "No hide for classless" is sound AS A FIRST STEP only: the hide run is tied to the sneak-class flag (and ends into G2's sneak hold), and a classless follower has no such flag. Under principle 13's actor-generic aim, whether a person hides or runs depends on HIM, not on a class. Recommend a follow-up card: choose hide vs flee from actor facts, so a classless sneaky follower (or any NPC later) hides.
 
+### MFO-B952 (SEV-4) -- class pick cap: "Finished" is a proxy for T3
+Raised against 6cffd88a (Opus review of feat/class-pick-t3-cap, 2026-12-15, F5; full review _agentlogs/mfo/review-class-pick-cap.md). Deferred under rule 9. Reviewer's text: Defaults.cpp:12-14 / :66: tier 3+ ships NO default set (parked by marth), so EquipClass of any T3 class is "Kept". Finished() on a T3 class therefore measures placeholder rows in data the equip never applies. Choosable T3 classes still equip with no class defaults. That matches "allow up to t3" as literally ruled, but "finished" for T3 means less than it says. Record it; no code change asked.
+
+### MFO-B953 (SEV-5) -- class pick cap: greyed Equip button on a gamepad
+Raised against 6cffd88a (Opus review of feat/class-pick-t3-cap, 2026-12-15, F7). Deferred under rule 9. Reviewer's text: (doubt 4, gamepad) BeginDisabled is the same pattern the tab already uses (Unequip, Reset). The reason also sits on the row as text, so a gamepad player who cannot hover still reads it. Untested in the field but low risk.
+
+### MFO-B954 (SEV-5) -- class pick cap: State column may clip at narrow widths
+Raised against 6cffd88a (Opus review of feat/class-pick-t3-cap, 2026-12-15, F8). Deferred under rule 9. Reviewer's text: (doubt 5, wrap) `TextUnformatted` after SameLine in the stretch State column does not wrap. With "Unlocked  [Mastered]  <passive>" plus "Coming later: G5, G6" it can clip at narrow widths. Cosmetic. (Closing round 2026-12-15: the on-screen text is now plain "Coming later", shorter; the clipping shape remains.)
+
 ### MFO-B960 (SEV-4) -- Necromancer's G7 row is not in IsLateDefaultRow
 Raised against 2e91dac0 (Opus review of fix/summon-rows, 2026-12-15; full review _agentlogs/mfo/review-summon-rows.md). Deferred under rule 9. Id picked from B960 up because origin/feat/class-pick-t3-cap may add B952-B954. Reviewer's text: IsLateDefaultRow (Defaults.cpp ~359) names cond.self_no_summon and cond.foe_attacking_my_summon only. The Necromancer set gained cond.corpse_within too, so an old untouched Necromancer table would classify as Edited (and log "the player's table stands") the day T3 defaults are laid. Latent today (FullDefaults(T3) = nullopt, and no T3 table was ever laid from defaults, so no old T3 default tables exist). Add kCondCorpseWithin, or document why not, before T3 defaults ship.
 
@@ -4666,3 +4675,6 @@ Raised against 2e91dac0 (Opus review of fix/summon-rows, 2026-12-15). Deferred u
 Raised against 2e91dac0 (Opus review of fix/summon-rows, 2026-12-15). Deferred under rule 9. Reviewer's text: ClassifyTable for a stored (left-class) table uses SlotsForRank(current rank). For Conjurer it is exact (old set = 3 rows <= minimum 3 slots), but a future late row on a class whose old set is longer than rank-I slots would misclassify a table stored at a lower rank as Edited (missed migration, never a clobber). Comment it at IsLateDefaultRow, the "one place to extend".
 
 (The review's second SEV-4, "rank-1 Conjurer table loses the magicka potion", was NOT deferred: marth ruled 2026-12-15 "Leave out attack" and the table was reordered in the same round.)
+
+### MFO-B963 (SEV-5) -- a DEV save holding the round-1 Conjurer order reads as Edited
+Raised against de89ce7a (Opus re-check of fix/summon-rows round 2, 2026-12-15; full review _agentlogs/mfo/review-summon-rows-r2.md). Deferred under rule 9. Reviewer's text: A Deck DEV build of 2e91dac0 laid [summon, my-summon, attack-any(, potion, dagger)]. Against the new set it classifies Edited and is left as is (info line each load). Never a clobber; dev saves only. Re-equip or accept.

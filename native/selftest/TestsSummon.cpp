@@ -462,7 +462,7 @@ namespace MFO::SelfTest {
             if (!s.set[1].empty()) PostDispelSummons(a_id, s.set[1][0], "class.conjurer_summons teardown");
             const bool hadPrior = s.n[kCjPrior] > 0.0;
             bool       done     = true;
-            if (hadPrior) done = Classes::EquipClass(a_id, static_cast<Classes::Id>(static_cast<int>(s.n[kCjPrior]) - 1), it->second) != Classes::EquipResult::Refused;
+            if (hadPrior) done = Classes::EquipClass(a_id, static_cast<Classes::Id>(static_cast<int>(s.n[kCjPrior]) - 1), it->second, true) != Classes::EquipResult::Refused;
             else done = Classes::UnequipClass(a_id, it->second);
             if (!s.b[kCjHadStored]) Classes::ClearStoredTable(a_id, Classes::Id::Conjurer);
             // Read-back (never masked): he is on his prior class again and his live combat table no longer holds the Conjurer default's G5 row.

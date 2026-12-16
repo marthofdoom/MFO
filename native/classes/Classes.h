@@ -156,6 +156,40 @@ namespace MFO::Classes {
         std::uint8_t       partyHealthyPct;   // the "party healthy" threshold in percent (0 = none; 70 for Templar, Scout, Ebony Warrior, Saint)
     };
 
+    // ── what a player may CHOOSE (marth 2026-12-15) ──────────────────────────────────────────────────
+    // "For now we want to only allow up to t3 classes to be chosen, the rest are greyed out." and "we will grey out any unfinished
+    // class and not run it in the sim until its ready". ONE table constant + ONE predicate set, header-only and pure (the sim
+    // compiles ClassTable.cpp with this header, so it can read Choosable() later). TO CHANGE: raise kMaxChoosableTier; a class
+    // becomes Finished by replacing its last Todo(...) row in ClassTable.cpp (nothing else to edit). Every road that picks a class
+    // (board equip, SwitchClass, SetPickedT4, EquipClass) calls these; a class a follower ALREADY holds keeps working (only a new
+    // pick is refused; MCLS is never rewritten).
+    inline constexpr std::uint8_t kMaxChoosableTier = 3;
+    [[nodiscard]] constexpr bool TierChoosable(std::uint8_t a_tier) { return a_tier >= 1 && a_tier <= kMaxChoosableTier; }
+    // Finished = no default-gambit row waits on a plan card (a Todo placeholder, planCard != nullptr). NotApplied / pendingRuling
+    // rows are rulings (data kept, not applied), not unfinished work, and do not count.
+    [[nodiscard]] constexpr bool Finished(const ClassDef& a_def) {
+        for (std::uint8_t i = 0; i < a_def.gambitCount; ++i)
+            if (!a_def.gambits[i].IsApplied()) return false;
+        return true;
+    }
+    [[nodiscard]] constexpr bool Choosable(const ClassDef& a_def) { return TierChoosable(a_def.tier) && Finished(a_def); }
+    // The plan cards the class still waits on, first-seen order, comma separated ("G5, G6"); empty when Finished.
+    [[nodiscard]] inline std::string MissingCards(const ClassDef& a_def) {
+        std::string out;
+        for (std::uint8_t i = 0; i < a_def.gambitCount; ++i) {
+            const char* c = a_def.gambits[i].planCard;
+            if (!c) continue;
+            const std::string_view cv{ c };
+            bool seen = false;
+            for (std::uint8_t j = 0; j < i && !seen; ++j)
+                if (a_def.gambits[j].planCard && std::string_view{ a_def.gambits[j].planCard } == cv) seen = true;
+            if (seen) continue;
+            if (!out.empty()) out += ", ";
+            out += cv;
+        }
+        return out;
+    }
+
     // ── state ────────────────────────────────────────────────────────────────────────────────────────
     // Call once at kDataLoaded (after Forms::Resolve and Progression::Init). Detects the class ESL, logs
     // presence once, and runs the table self-check (logs counts per tier). Never throws.
@@ -280,7 +314,7 @@ namespace MFO::Classes {
                     TableKind a_kind = TableKind::Combat);   // runtime-only fields (uid, last*) are zeroed
     bool ClearStoredTable(RE::FormID a_follower, Id a_class, TableKind a_kind = TableKind::Combat);
     // marth Q60: Dragonborn's picked T4. Refused unless a_t4 is a TIER-4 class the follower has MASTERED.
-    bool SetPickedT4(RE::FormID a_follower, Id a_t4);
+    bool SetPickedT4(RE::FormID a_follower, Id a_t4);   // also refused while T4 is not choosable (kMaxChoosableTier): new picks only
     bool ClearPickedT4(RE::FormID a_follower);
 
     // ── mastery = card C5 (classes/Mastery.cpp) ───────────────────────────────────────────────────────
@@ -402,7 +436,9 @@ namespace MFO::Classes {
         Defaults,   // first equip: the class's default combat rows
         Kept        // first equip of a class with no shipped default set (tier 3+): the live tables carried over
     };
-    EquipResult EquipClass(RE::FormID a_follower, Id a_class, FollowerState& a_st);
+    // Refused (Refused) for a class that is not Choosable() (marth 2026-12-15). a_devOverride = the DEV self-test's equip road only
+    // (selftest/Runner.cpp); it skips that one check and nothing else.
+    EquipResult EquipClass(RE::FormID a_follower, Id a_class, FollowerState& a_st, bool a_devOverride = false);
     // Classes OFF for this follower (equipped -> kNoClass). true = done; the pre-class tables come back when stored.
     bool UnequipClass(RE::FormID a_follower, FollowerState& a_st);
     // The reset action (C10's button): the equipped class's default combat rows again. false = refused (not
