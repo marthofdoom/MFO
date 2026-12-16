@@ -25,6 +25,11 @@ WHAT IT DOES, IN ORDER
      force is refused (a round is one question): use a new --out, or --new-args to say the change is meant. The accepted arguments are then
      the ones in force ("driver_args_now": the same command resumes without the flag), the original stays in "driver_args", and every
      accepted change is a "history" row.
+     "runner_args" records this command's OWN arguments as given (everything before the `--`: --out, --bin, --round, --table, --dest, --label,
+     --no-generate, ...; NOT the one-shot --priority / --new-args / --new-bin), with "runner_driver_args" (the driver arguments as given, which
+     --round extends with the manifest's; "runner_driver_args_now" follows an accepted --new-args) and "runner_cwd" (the directory it was started
+     from: relative paths in the arguments mean that one). Written when round.json is created, or added (only those keys) when a resume finds an older round.json
+     without them; a later resume with other runner arguments keeps the first-recorded ones and prints a note. The tune app resumes from them.
      A resume with ANOTHER SIMULATOR BINARY is refused too (--new-bin to mean it): the store's keys carry the binary's hash, so a result
      of the stopped round is served to the new binary only through VERIFIED REUSE (a cell whose behaviour id is equal on both binaries,
      its results re-run and compared on a sample; iaus-sim-v4.md 26), and the old summary is carried over only when every cell's
@@ -261,8 +266,25 @@ def ship_round(out, man, table, dest, smoke_ok=False, unshipped=False, accept_lo
     return 0
 
 
+def runner_args_of(own):
+    """The runner's OWN arguments as given, minus the one-shot ones (--priority <level>, --new-args, --new-bin): what round.json "runner_args" records
+    so a resume (the tune app's button) can rebuild the command."""
+    keep, i = [], 0
+    while i < len(own):
+        a = own[i]
+        if a == "--priority":
+            i += 2
+        elif a.startswith("--priority=") or a in ("--new-args", "--new-bin"):
+            i += 1
+        else:
+            keep.append(a)
+            i += 1
+    return keep
+
+
 def main(argv):
     own, drv = split_args(argv[1:])
+    user_drv = list(drv)   # as given (with --round, drv below gets the manifest's arguments in front)
     import argparse
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", required=True)
@@ -353,13 +375,19 @@ def main(argv):
                          "Resume with the same binary, use a new --out, or pass --new-bin." % (out, old_sha, bin_sha))
     now = time.strftime("%Y-%m-%d %H:%M:%S")
     hist = rec.get("history", [])
+    rargs = runner_args_of(own)
     if old is None:
-        rec = {"driver_args": drv, "bin_sha": bin_sha, "started": now, "history": hist}
+        rec = {"driver_args": drv, "bin_sha": bin_sha, "started": now, "history": hist, "runner_args": rargs, "runner_driver_args": user_drv,
+               "runner_cwd": os.getcwd()}
     else:
         if cur != drv or (old_sha and old_sha != bin_sha):
             hist.append({"at": now, "driver_args": drv, "bin_sha": bin_sha, "why": "--new-args" if cur != drv else "--new-bin"})
-        rec.update({"history": hist, "last_resumed": now, "bin_sha_now": bin_sha, "driver_args_now": drv})
+        rec.update({"history": hist, "last_resumed": now, "bin_sha_now": bin_sha, "driver_args_now": drv, "runner_driver_args_now": user_drv})   # the user part follows an accepted --new-args too
         rec.setdefault("bin_sha", bin_sha)
+        if "runner_args" not in rec:      # a round.json from before runner_args: add only those keys
+            rec["runner_args"], rec["runner_driver_args"], rec["runner_cwd"] = rargs, user_drv, os.getcwd()
+        elif rec["runner_args"] != rargs:
+            say("round %s: runner arguments differ from the recorded ones (kept: %s)" % (out, " ".join(rec["runner_args"])))
     write_json(rj, rec)
 
     fix_cache_tail(out)

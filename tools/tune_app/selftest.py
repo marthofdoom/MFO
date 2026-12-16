@@ -12,7 +12,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from mfo_tune import catalog, commands, names, procs, runreader, settings, specset, tuningfiles   # noqa: E402
+from mfo_tune import catalog, commands, names, procs, resume, runreader, settings, specset, tuningfiles   # noqa: E402
 
 
 def main():
@@ -452,6 +452,87 @@ def main():
     C.detail()
     wait_prio()
     check("Current tab: disabled with a reason for a run without a unit", not C.prio.isEnabled() and "no priority unit" in C.prio_note.text(), C.prio_note.text())
+    # unfinished rounds: the one predicate, the discovery, the resume argv (a fake round.json; nothing is started)
+    import json
+    uroot = tempfile.mkdtemp(prefix="mfo-selftest-unf-")
+    def mkround(name, state=None, launch=True, extra=None):
+        d = os.path.join(uroot, "rounds", name)
+        os.makedirs(d)
+        json.dump(dict({"driver_args": ["--cells", "15"], "bin_sha": "abc", "driver_args_now": ["--cells", "9", "--live", "/x/t.json"]}, **(extra or {})), open(os.path.join(d, "round.json"), "w"))
+        if state:
+            json.dump({"state": state, "updated": "2026-12-15 14:35:28"}, open(os.path.join(d, "round-status.json"), "w"))
+        if launch:
+            open(os.path.join(d, "launch-command.txt"), "w").write(commands.shell(["python3", "/r/run_round.py", "--out", d, "--bin", "/b/sim", "--priority", "high",
+                                                                                   "--new-args", "--no-generate", "--", "--cells", "15"]) + "\n")
+        return d
+    check("predicate: no round.json -> not unfinished", not resume.is_unfinished(False, "", False))
+    check("predicate: no status -> unfinished", resume.is_unfinished(True, "", False) and resume.is_unfinished(True, None, False))
+    check("predicate: running / stopped, nothing alive -> unfinished", resume.is_unfinished(True, "running", False) and resume.is_unfinished(True, "stopped", False))
+    check("predicate: alive process / held lock -> not unfinished", not resume.is_unfinished(True, "running", True) and not resume.is_unfinished(True, "", True))
+    check("predicate: done / failed / refused are not unfinished", not any(resume.is_unfinished(True, x, False) for x in ("done", "failed", "refused")))
+    u1, u2, u3 = mkround("a-stopped", "stopped"), mkround("b-done", "done"), mkround("c-nostatus", None, launch=False, extra={})
+    check("info(): stopped dir is unfinished with its time, done is not", resume.info(u1, False)["updated"] == "2026-12-15 14:35:28" and resume.info(u2, False) is None
+          and resume.info(u3, False)["state"] == "(no status)" and resume.info(u1, True) is None, resume.info(u1, False))
+    check("round_dirs finds <root>/rounds/*", sorted(resume.round_dirs([uroot])) == sorted([u1, u2, u3]), resume.round_dirs([uroot]))
+    ra, why = resume.resume_argv({"repo": "/repo"}, u1)
+    check("resume argv: runner args from launch-command.txt, minus --priority/--new-args, driver args = driver_args_now",
+          ra == ["python3", "/repo/tools/iaus_sim/live/run_round.py", "--out", u1, "--bin", "/b/sim", "--no-generate", "--", "--cells", "9", "--live", "/x/t.json"], ra)
+    check("resume argv: never --new-args / --new-bin / --priority", not {"--new-args", "--new-bin", "--priority"} & set(ra or []))
+    rb, why = resume.resume_argv({"repo": "/repo"}, u3)
+    check("resume argv: no launch-command.txt -> refused with the reason, no guess", rb is None and "not recorded" in why, why)
+    open(os.path.join(u3, "live-base.json"), "w").write("{}")
+    check("resume argv: --round round says so", "--round" in resume.resume_argv({"repo": "/repo"}, u3)[1])
+    # runner_args in round.json (a round started from a shell): preferred over launch-command.txt; --round uses runner_driver_args
+    u4 = mkround("d-runnerargs", "stopped", launch=True,
+                 extra={"runner_args": ["--out", os.path.join(uroot, "rounds", "d-runnerargs"), "--bin", "/b/sim2", "--dest", "/d"], "runner_driver_args": ["--classes", "melee"]})
+    r4, why = resume.resume_argv({"repo": "/repo"}, u4)
+    check("resume argv: round.json runner_args win over launch-command.txt",
+          r4 == ["python3", "/repo/tools/iaus_sim/live/run_round.py", "--out", u4, "--bin", "/b/sim2", "--dest", "/d", "--", "--cells", "9", "--live", "/x/t.json"], r4)
+    u5 = mkround("e-shell-round", "stopped", launch=False,
+                 extra={"runner_args": ["--round", "revalidate", "--table", "/t/table.json", "--out", os.path.join(uroot, "rounds", "e-shell-round"), "--bin", "/b/sim"],
+                        "runner_driver_args": ["--classes", "melee,ranged"]})
+    r5, why = resume.resume_argv({"repo": "/repo"}, u5)
+    check("resume argv: a shell --round round resumes from runner_args + the driver args as given (not the manifest's)",
+          r5 is not None and r5[2:] == ["--round", "revalidate", "--table", "/t/table.json", "--out", u5, "--bin", "/b/sim", "--", "--classes", "melee,ranged"], r5)
+    # F1-F4: the spot-1215 shape (a --round round started from a shell, no --bin, `--` before the user driver arguments)
+    s_out = os.path.join(uroot, "rounds", "spot-1215")
+    s_rec = {"driver_args": ["--stages", "x", "--live", "/t/table.json", "--classes", "melee,ranged"], "bin_sha": "abc",
+             "runner_args": ["--round", "revalidate", "--table", "/t/table.json", "--out", s_out], "runner_driver_args": ["--classes", "melee,ranged"], "runner_cwd": uroot}
+    u6 = mkround("spot-1215", "running", launch=False, extra=s_rec)
+    r6, why = resume.resume_argv({"repo": "/repo"}, u6)
+    check("F1: a --round round without --bin resumes (no --bin demanded)", r6 == ["python3", "/repo/tools/iaus_sim/live/run_round.py", "--round", "revalidate", "--table",
+          "/t/table.json", "--out", s_out, "--", "--classes", "melee,ranged"], (r6, why))
+    b6, given6 = resume.binary_of({"repo": "/repo"}, u6, r6)
+    check("F1: no --bin -> the binary is <out>/bin/sim, not demanded", b6 == os.path.join(s_out, "bin", "sim") and not given6, (b6, given6))
+    check("F1: resume_conflicts on the --round round, with `--`: no conflict", resume.conflicts({"repo": "/repo"}, u6, r6, b6) == ("", ""), resume.conflicts({"repo": "/repo"}, u6, r6, b6))
+    check("F1: a changed user argument is a conflict", resume.conflicts({"repo": "/repo"}, u6, r6[:-1] + ["melee"], b6)[0] != "")
+    u7 = mkround("revalidate-1215", "running", launch=False, extra={"runner_args": ["--round", "revalidate", "--table", "/t/table.json", "--out", os.path.join(uroot, "rounds", "revalidate-1215")],
+                                                                     "runner_driver_args": []})
+    r7, why = resume.resume_argv({"repo": "/repo"}, u7)
+    check("F1: a --round round with no `--` at all resumes with a bare `--` and no conflict", r7 and r7[-1] == "--" and resume.conflicts({"repo": "/repo"}, u7, r7, b6) == ("", "")
+          and resume.conflicts({"repo": "/repo"}, u7, r7[:-1], b6) == ("", ""), r7)
+    # F2: --new-args accepted earlier: driver_args_now / runner_driver_args_now are the ones in force
+    u8 = mkround("f-newargs", "stopped", launch=False, extra={"runner_args": ["--round", "revalidate", "--out", os.path.join(uroot, "rounds", "f-newargs")],
+                                                               "runner_driver_args": ["--classes", "melee"], "runner_driver_args_now": ["--classes", "melee,ranged"]})
+    r8, why = resume.resume_argv({"repo": "/repo"}, u8)
+    check("F2: --round resume uses runner_driver_args_now", r8 and r8[-2:] == ["--classes", "melee,ranged"] and resume.conflicts({"repo": "/repo"}, u8, r8, "") == ("", ""), r8)
+    check("F2: prio.resume_conflicts compares driver_args_now first", prio.resume_conflicts(u1, ["--cells", "9", "--live", "/x/t.json"], "") == ("", "")
+          and prio.resume_conflicts(u1, ["--cells", "15"], "")[0] != "")
+    # F3: relative paths mean the recorded cwd
+    cw = os.path.join(uroot, "cwd")
+    os.makedirs(os.path.join(cw, "rel-out"))
+    u9 = mkround("g-cwd", "stopped", launch=False, extra={"runner_args": ["--out", "rel-out", "--bin", "bin/sim"], "runner_cwd": cw})
+    # the rel --out must resolve to the round dir: point it at one under cw
+    json.dump({"driver_args": ["--cells", "1"], "runner_args": ["--out", "rel-out", "--bin", "bin/sim"], "runner_cwd": cw}, open(os.path.join(cw, "rel-out", "round.json"), "w"))
+    r9, why = resume.resume_argv({"repo": "/repo"}, os.path.join(cw, "rel-out"))
+    check("F3: a relative --out is resolved against runner_cwd; the launch cwd is runner_cwd", r9 is not None and resume.resume_cwd({"repo": "/repo"}, os.path.join(cw, "rel-out")) == cw
+          and resume.binary_of({"repo": "/repo"}, os.path.join(cw, "rel-out"), r9)[0] == os.path.join(cw, "bin/sim"), (r9, why))
+    check("F3: no runner_cwd -> the checkout", resume.resume_cwd({"repo": "/repo"}, u1) == "/repo")
+    # F4: stopped vs interrupted
+    ik, ist = resume.info(u6, False), resume.info(u1, False)
+    check("F4: running with no process = interrupted, stopped = stopped; both unfinished", ik["kind"] == "interrupted" and ist["kind"] == "stopped", (ik, ist))
+    check("F4: labels differ", resume.label(ik).startswith("INTERRUPTED (no process, last seen 2026") and resume.label(ist).startswith("stopped (by "), (resume.label(ik), resume.label(ist)))
+    shutil.rmtree(uroot, ignore_errors=True)
     if A.shot:
         base = A.shot[:-4]
         for i in range(w.tabs.count()):
