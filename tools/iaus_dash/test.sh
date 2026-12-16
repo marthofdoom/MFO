@@ -38,4 +38,16 @@ if python3 dash.py --runs $F --report --run 20261110-080000-fx4 | awk '/^CLASSES
 if echo "$R6" | grep -q "^RATING (Tx)" && echo "$R6" | grep -Eq " !"; then echo "PASS the rating table prints and flags a class below its tier"; else echo "FAIL rating table / below flag"; fail=1; fi
 if python3 dash.py --runs $F --report --run 20261101-100000-fx1 | grep -q "^Class  *T  *Rating (Tx)"; then echo "PASS a schema 1 run still reports (Rating '-')"; else echo "FAIL schema 1 report"; fail=1; fi
 if python3 -c "import dash"; then echo "PASS import"; else echo "FAIL import"; fail=1; fi
+# sim batch T2 fix round: an informational band and a soft (warn) ruling outside their bounds are listed apart, never under FAILING RULINGS
+W=$(mktemp -d)
+python3 -c "
+import json, sys
+d = json.load(open('$F/run-20261109-091500-fx3.json'))
+d['run_id'] = '20261109-091500-fxw'
+d['rulings'] += [dict(id='W-CTRL-REPEAT', text='soft', metric='ctrlFail.repeat%', op='<=', target=2, value=5, informational=True, warn=True, **{'class': 'Mage', 'pass': False}),
+                 dict(id='P-mage-1', text='card', metric='contact.chosen%', op='<=', target=15, value=30, informational=True, **{'class': 'Mage', 'pass': False})]
+json.dump(d, open('$W/run-20261109-091500-fxw.json', 'w'))"
+RW=$(python3 dash.py --runs "$W" --report)
+if echo "$RW" | grep -q "FAILING RULINGS (0 of 4)" && echo "$RW" | grep -q "^WARN: SOFT RULINGS OUTSIDE THEIR BOUND (1" && echo "$RW" | grep -q "^OUTSIDE THE CARD (informational, 1 of 1)"; then echo "PASS soft and informational rulings are listed apart"; else echo "FAIL soft / informational rulings"; fail=1; fi
+rm -rf "$W"
 exit $fail

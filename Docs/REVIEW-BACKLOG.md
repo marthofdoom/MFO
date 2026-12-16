@@ -4678,3 +4678,12 @@ Raised against 2e91dac0 (Opus review of fix/summon-rows, 2026-12-15). Deferred u
 
 ### MFO-B963 (SEV-5) -- a DEV save holding the round-1 Conjurer order reads as Edited
 Raised against de89ce7a (Opus re-check of fix/summon-rows round 2, 2026-12-15; full review _agentlogs/mfo/review-summon-rows-r2.md). Deferred under rule 9. Reviewer's text: A Deck DEV build of 2e91dac0 laid [summon, my-summon, attack-any(, potion, dagger)]. Against the new set it classifies Edited and is left as is (info line each load). Never a clobber; dev saves only. Re-equip or accept.
+
+### MFO-B964 (SEV-5) -- sim batch T2: Logistics / Loot / PathReport do not filter unfinished classes by default
+Raised against 709a7a4e (Opus review of feat/sim-batch-t2, 2026-12-15, F8; full review _agentlogs/mfo/review-sim-batch-t2.md). Deferred under rule 9. Reviewer's text: Logistics/Loot/PathReport do not filter unfinished classes by default: SEV-5. The driver always names classes explicitly (td.py:3428, :3713).
+
+### MFO-B965 (SEV-5) -- sim batch T2: --parked scenario seeds shift when the unfinished T4 scenarios are erased
+Raised against 709a7a4e (Opus review of feat/sim-batch-t2, 2026-12-15, F8; full review _agentlogs/mfo/review-sim-batch-t2.md). Deferred under rule 9. Reviewer's text: RunScenarios seeds by the index in `pick` (sim.cpp:253): erasing the unfinished T4 scenarios under --parked shifts later scenarios' seeds against a pre-batch --parked run. SEV-5: the store and carry_over key on the binary.
+
+### MFO-B966 (SEV-5) -- sim batch T2: priority tags, the powShare% floor and the contact radius are literals
+Raised against 709a7a4e (Opus review of feat/sim-batch-t2, 2026-12-15, SEV-5; full review _agentlogs/mfo/review-sim-batch-t2.md). Deferred under rule 9. Reviewer's text: NotePrio's priority tag set {healer, caster, archer}, the 8-started powShare% floor and the 260 u contact radius are literals, not named-table rows (principle 12). kShapeGate + SHAPE_SCREEN_DROP do follow it, and the driver parses kShapeGate (no copy).

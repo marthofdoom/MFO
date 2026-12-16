@@ -222,7 +222,9 @@ not given here on purpose: the oracle's price moved with S5-F (`s5-plan.md` 8). 
 > `ctrlFail.repeat%` = a failed retry the will-work mirror answers No for (a DEFECT of the WillWork path: must be 0, and a nonzero count is a
 > STOP-and-report to find why in the sim / DLL WillWork path), `ctrlFail.rider%` = a failed retry the mirror answers Yes for because the spell's damage
 > still lands (by design). The three sum to `ctrlFail%`. Measured on the branch: `ctrlFail.repeat%` and `ctrlFail.rider%` are 0 in every cell
-> (`iaus-sim-v4.md` 29.3). The text below is the plan as written, kept as the record of what was considered.
+> (`iaus-sim-v4.md` 29.3). **SUPERSEDED for `ctrlFail.repeat%` (marth 2026-12-15, fix round, review F4: "soft, it shouldnt happen. But its not a
+> problem if its rare")**: not a defect line and not a gate; the soft ruling `W-CTRL-REPEAT` (`Results.h`, `<= 2 %` placeholder) prints a WARN and
+> flags the dashboard when it is not rare (`iaus-sim-v4.md` 29.3). The text below is the plan as written, kept as the record of what was considered.
 
 ### 3.1 The finding
 
