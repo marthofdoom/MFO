@@ -364,7 +364,7 @@ Every row is an ESTIMATE until the slice named measures it.
 
 | Step | Estimate over today's 16 CPU threads | Basis | Measured by |
 |---|---|---|---|
-| G1 exact cuts | 1.15 to 1.5x | `CastRay` 10.7% of the oracle profile with 93% exact repeats (S1b's archer count 2.51M to 166k calls), plus S1b's `NearestTri` / `TriAt` / `WalkLine` memos inside the pass, allocation 6.2%, lean rollouts 2 to 4% | G1 |
+| G1 exact cuts | 1.15 to 1.5x | `CastRay` 10.7% of the oracle profile with 93% exact repeats (S1b's archer count 2.51M to 166k calls), plus S1b's `NearestTri` / `TriAt` / `WalkLine` memos inside the pass, allocation 6.2%, lean rollouts 2 to 4% | G1: MEASURED 1.28x (default build) / 1.35x (`SIM_OPT=fast`) on S1b's timing set + the mode oracle, 1 thread, median of 3: j15 1.07, gap knight 1.26, archer 2.03, healer 1.35, mage 1.26, mode oracle archer 1.24; the arena's share about 0.04 (no-arena build 1.24x). E1 0 differences (`tools/gpu/accept/g1.sh`, VERDICT `_tuning/gpu-plan/g1/40e8f0fb`) |
 | G8 first GPU engine | 2 to 6x | peak scalar throughput ratio about 80x (54 CUs x 64 lanes x about 2.5 GHz against 8 Zen 3 cores x about 4.5 GHz x 3 instructions a clock), branchy agent code reaching 3 to 8% of GPU peak | G8 |
 | G9 after the divergence pass | 5 to 20x | phase queues and flat scoring move most of the 75% that is decision and movement work into uniform kernels | G9 |
 | decision 3 (indifference-zone stop), if taken | another 2 to 4x on order races | 84 to 97% of order-race rollouts sit in unresolved ceiling races. Its loss is measured on the dumps BEFORE it is offered as a default | `oracle_replay.py`, a new rule row |
