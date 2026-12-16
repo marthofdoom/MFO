@@ -2599,9 +2599,11 @@ The driver (`tune_driver.py`):
   (`shape_of`, with `shape_i_se` from the per-run spread) graded by `shape_verdict` (the mirror of `ShapeVerdict`, thresholds read from `kShapeGate`,
   never copied). The rule is `shape_fail` (fix round, review F1 to F3 of 709a7a4e), per cell: FAILS on `NO-SAMPLE` on the table (closed); on `NO-CARD`
   for a cell with a card in force (`card_in_force`: its alias's row, `kBeta1Classes` or `--parked`; a lost card is not a pass); on `ORACLE-OUT` on the
-  table and not on its base (the class oracle is a rollout over IAUS, so the table dragged the teacher out of character); and when shape.I on the table
-  is under `iausMin` AND under the base's by more than `dropSe` se of the difference (a cell near the line does not flip on noise, and a cell already
-  out on its base is gated on its drop, never exempt). An `ORACLE-OUT` shared by both tables is also an open decision with the per-band sheet. The
+  table and not on its base AND pers.O dropped by more than `dropSe` se (`oracle_dragged`; the class oracle is a rollout over IAUS, so the table dragged
+  the teacher out of character; a noisy flip near `oracleMin` is treated as out on both); and when shape.I on the table is under `iausMin` AND under
+  the base's by more than `dropSe` se (a cell near the line does not flip on noise, and a cell already out on its base is gated on its drop, never
+  exempt). Both ses are of the PAIRED per-run differences (`paired_drop`: runs aligned by index, same seed and world; runs that cannot be paired fail
+  closed; review F-A / F-B of 086fc039). An `ORACLE-OUT` not failed as dragged is also an open decision with the per-band sheet. The
   result dict gains `shape`, `shape_bad`, `shape_gate`; the round's history entry (`live/run_round.py round_record`) records the verdicts, pers.O,
   shape.I and its se per cell and table, `shape_bad` and `shape_gate`.
 - the round manifests' gate strings name the shape gate.

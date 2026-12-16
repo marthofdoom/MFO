@@ -2908,16 +2908,46 @@ def shape_of(runs):
             if vo >= 0:
                 e["oracle"].append(vo)
     sheet = {k: {"card": e["card"], "iaus": round(sum(e["iaus"]) / len(e["iaus"]), 2) if e["iaus"] else None, "oracle": round(sum(e["oracle"]) / len(e["oracle"]), 2) if e["oracle"] else None} for k, e in sheet.items()}
-    return {"verdict": shape_verdict(mo, mi), "pers_o": round(mo, 2), "shape_i": round(mi, 2), "shape_i_se": round(mse(si)[1], 3) if si else None, "runs": len(sh), "sheet": sheet}
+    # po_runs / si_runs: the per-run values IN RUN ORDER (None = the run did not sample it), so shape_fail can pair table b's runs with base a's by index
+    return {"verdict": shape_verdict(mo, mi), "pers_o": round(mo, 2), "shape_i": round(mi, 2), "shape_i_se": round(mse(si)[1], 3) if si else None,
+            "pers_o_se": round(mse(po)[1], 3) if po else None, "runs": len(sh), "sheet": sheet,
+            "po_runs": [x[0] if x[0] >= 0 else None for x in sh], "si_runs": [x[2] if x[2] >= 0 else None for x in sh]}
+
+
+def paired_drop(xa, xb):
+    """(mean of a - b, the se of that mean) over the per-run PAIRS, runs aligned by index (a and b share seed + world per index, oracle_gate_check;
+    review F-B of 086fc039: the se of the paired differences, never of two independent means). None when the runs cannot be paired (a missing list,
+    a count mismatch, or no pair where both sampled): the caller fails closed."""
+    if xa is None or xb is None or len(xa) != len(xb):
+        return None
+    d = [a - b for a, b in zip(xa, xb) if a is not None and b is not None]
+    return mse(d) if d else None
+
+
+def oracle_dragged(sa, sb):
+    """Review F-A of 086fc039: ORACLE-OUT on the table and not on its base fails only when pers.O DROPPED beyond noise (a - b > dropSe x the se of the
+    paired per-run differences); a cell near oracleMin that flips on noise is treated as ORACLE-OUT on both (an open decision, shape.I still gated).
+    Runs that cannot be paired fail closed. Returns why it fails, or None (also None when the rule does not apply)."""
+    g = shape_gate()
+    if sb["verdict"] != "ORACLE-OUT" or sa["verdict"] == "ORACLE-OUT":
+        return None
+    pd = paired_drop(sa.get("po_runs"), sb.get("po_runs"))
+    if pd is None:
+        return "ORACLE-OUT on the table (pers.O %s) and %s on its base (pers.O %s), and the runs cannot be paired (fails closed)" % (sb.get("pers_o"), sa["verdict"], sa.get("pers_o"))
+    tol = g["drop_se"] * pd[1]
+    if pd[0] > tol:
+        return "ORACLE-OUT on the table (pers.O %s) and %s on its base (pers.O %s), a drop of %.1f beyond %.1f x se = %.2f: the table dragged the class oracle out of character" % (sb.get("pers_o"), sa["verdict"], sa.get("pers_o"), pd[0], g["drop_se"], tol)
+    return None
 
 
 def shape_fail(c, sa, sb):
     """THE SHAPE RULE of one cell (oracle_gate_check; review F1 / F2 / F3 of 709a7a4e). sa / sb: shape_of on the base / the table. Returns why it FAILS, or None.
       NO-SAMPLE on the table: fails closed.
       NO-CARD on either side when the cell has a card in force (card_in_force, Playstyles.h kCardAlias): fails closed (a lost card is not a pass).
-      ORACLE-OUT on the table and not on its base: the class oracle is a rollout over IAUS, so the TABLE moved the teacher out of character. Fails.
-      Otherwise (IAUS-OUT, or ORACLE-OUT on both): fails when shape.I on the table is under kShapeGate.iausMin AND under the base's by more than
-      kShapeGate.dropSe x the se of the difference (a cell already out on its base is gated on its drop, never exempt). No base shape.I: fails closed."""
+      ORACLE-OUT on the table and not on its base: the class oracle is a rollout over IAUS, so the TABLE moved the teacher out of character. Fails only when
+      pers.O DROPPED beyond noise (oracle_dragged: dropSe x the se of the paired per-run differences); a noisy flip is treated as ORACLE-OUT on both.
+      Otherwise (IAUS-OUT, or ORACLE-OUT): fails when shape.I on the table is under kShapeGate.iausMin AND under the base's by more than
+      kShapeGate.dropSe x the se of the PAIRED per-run differences (runs that cannot be paired fail closed) (a cell already out on its base is gated on its drop, never exempt). No base shape.I: fails closed."""
     g = shape_gate()
     va, vb = sa["verdict"], sb["verdict"]
     if vb == "NO-SAMPLE":
@@ -2926,14 +2956,18 @@ def shape_fail(c, sa, sb):
         if card_in_force(c):
             return "NO-CARD (base %s, table %s) but the cell plays card %s" % (va, vb, card_alias().get(c, c))
         return None if va == vb else "NO-CARD on one table only (base %s, table %s)" % (va, vb)
-    if vb == "ORACLE-OUT" and va != "ORACLE-OUT":
-        return "ORACLE-OUT on the table (pers.O %s) and %s on its base (pers.O %s): the table dragged the class oracle out of character" % (sb.get("pers_o"), va, sa.get("pers_o"))
+    why_o = oracle_dragged(sa, sb)
+    if why_o:
+        return why_o
     if vb in ("IAUS-OUT", "ORACLE-OUT") and sb["shape_i"] < g["iaus_min"]:
         if sa.get("shape_i") is None or sa["shape_i"] < 0:
             return "%s with shape.I %.1f and no base shape.I to compare (fails closed)" % (vb, sb["shape_i"])
-        tol = g["drop_se"] * math.sqrt((sa.get("shape_i_se") or 0.0) ** 2 + (sb.get("shape_i_se") or 0.0) ** 2)
-        if sa["shape_i"] - sb["shape_i"] > tol:
-            return "%s: shape.I %.1f under %.0f and %.1f under its base's %.1f (%s), beyond %.1f x se = %.2f" % (vb, sb["shape_i"], g["iaus_min"], sa["shape_i"] - sb["shape_i"], sa["shape_i"], va, g["drop_se"], tol)
+        pd = paired_drop(sa.get("si_runs"), sb.get("si_runs"))
+        if pd is None:
+            return "%s with shape.I %.1f and the base and table runs cannot be paired (fails closed)" % (vb, sb["shape_i"])
+        tol = g["drop_se"] * pd[1]
+        if pd[0] > tol:
+            return "%s: shape.I %.1f under %.0f and %.1f under its base's %.1f (%s), beyond %.1f x paired se = %.2f" % (vb, sb["shape_i"], g["iaus_min"], pd[0], sa["shape_i"], va, g["drop_se"], tol)
     return None
 
 
@@ -2995,7 +3029,7 @@ def oracle_gate_check(a, b, who, a_sets=None, b_sets=None):
     shape_bad = sorted(c for c, w in shape_why.items() if w)
     if shape_bad:
         why.append("the SHAPE (Playstyles.h kShapeGate, shape_fail) fails on: %s" % "; ".join("%s %s" % (c, shape_why[c]) for c in shape_bad))
-    for c in sorted(c for c, v in shape.items() if v["table"]["verdict"] == "ORACLE-OUT" and v["base"]["verdict"] == "ORACLE-OUT"):
+    for c in sorted(c for c, v in shape.items() if v["table"]["verdict"] == "ORACLE-OUT" and not oracle_dragged(v["base"], v["table"])):
         open_decision("the class oracle is out of character for %s" % c, "pers.O %.1f under kShapeGate.oracleMin %.0f on the table (base: %s): the card or the oracle's constraint set, for marth (out on both tables: IAUS is still gated on its shape.I drop, shape_fail). "
                       "The per-band sheet (card band, IAUS, oracle; the sim's SHAPEBAND lines, the means over the gate's runs): %s"
                       % (shape[c]["table"]["pers_o"], shape_gate()["oracle_min"], shape[c]["base"]["verdict"], "; ".join("%s %s iaus %s oracle %s" % (k, e["card"], e["iaus"], e["oracle"]) for k, e in sorted(shape[c]["table"]["sheet"].items()))), cls=c)

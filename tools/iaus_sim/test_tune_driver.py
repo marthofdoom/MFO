@@ -2883,15 +2883,39 @@ class OracleGate(unittest.TestCase):   # CA-1: --oracle-gate, the joint's oracle
         self.shape = {("mage", True): (80.0, 80.0, 40.0, "IAUS-OUT"), ("mage", False): (80.0, 80.0, 55.0, "IAUS-OUT")}   # F1: out on the base, and fell beyond noise: fails
         r = T.oracle_gate_check([], ["x:0.9.w=1"], ["melee", "mage"])
         self.assertEqual((r["ok"], r["shape_bad"]), (False, ["mage"]))
-        # F2: a cell near the line that flips IAUS-OUT on noise (per-run shape.I 60..80 on both tables, the table's mean 69.5) passes; the same spread 15 lower fails
-        noisy = lambda d: (lambda s, w: (80.0, 80.0, (60.0 if s % 2 else 80.0) - d, "OK"))
-        self.shape = {("mage", True): noisy(0.5), ("mage", False): noisy(-1.0)}
+        # F2 + F-B (086fc039): the noise is of the PAIRED per-run differences. A cell near the line whose per-run differences swing (+-10) around a 1.5 drop passes; the same swing around a 16 drop fails
+        tab = lambda d: (lambda s, w: (80.0, 80.0, (65.0 if s % 2 else 75.0) - d, "OK"))
+        base = lambda d: (lambda s, w: (80.0, 80.0, (75.0 if s % 2 else 65.0) + d, "OK"))
+        self.shape = {("mage", True): tab(0.5), ("mage", False): base(1.0)}
         r = T.oracle_gate_check([], ["x:0.9.w=1"], ["melee", "mage"])
         self.assertEqual(r["shape"]["mage"]["table"]["verdict"], "IAUS-OUT")
         self.assertTrue(r["ok"], r["why"])
         self.assertGreater(r["shape"]["mage"]["table"]["shape_i_se"], 0.0)
-        self.shape = {("mage", True): noisy(15.0), ("mage", False): noisy(-1.0)}
+        self.shape = {("mage", True): tab(15.0), ("mage", False): base(1.0)}
         self.assertEqual(T.oracle_gate_check([], ["x:0.9.w=1"], ["melee", "mage"])["shape_bad"], ["mage"])
+        # F-B: a steady drop with no per-run swing is a paired difference of se 0, so it fails (the unpaired se of the spread would have let it pass)
+        self.shape = {("mage", True): lambda s, w: (80.0, 80.0, (60.0 if s % 2 else 80.0) - 5.0, "IAUS-OUT"), ("mage", False): lambda s, w: (80.0, 80.0, 60.0 if s % 2 else 80.0, "OK")}
+        self.assertEqual(T.oracle_gate_check([], ["x:0.9.w=1"], ["melee", "mage"])["shape_bad"], ["mage"])
+        # F-B: runs that cannot be paired fail closed
+        a, b = {"po_runs": [80.0, 80.0], "si_runs": [80.0, 80.0]}, {"po_runs": [80.0], "si_runs": [60.0]}
+        self.assertIsNone(T.paired_drop(a["si_runs"], b["si_runs"]))
+        self.assertIsNone(T.paired_drop([None], [80.0]))
+        sa = dict(a, verdict="OK", shape_i=80.0, shape_i_se=0.0, pers_o=80.0)
+        self.assertIn("cannot be paired", T.shape_fail("mage", sa, dict(b, verdict="IAUS-OUT", shape_i=60.0, shape_i_se=0.0, pers_o=80.0)))
+        self.assertIn("cannot be paired", T.shape_fail("mage", sa, dict(b, verdict="ORACLE-OUT", shape_i=60.0, shape_i_se=0.0, pers_o=50.0)))
+        # F-A (086fc039): ORACLE-OUT on the table only. Per-run pers.O swinging +-10 around a 1.5 drop across the line (base 60.5ish, table 59ish) is noise: no oracle failure, an open decision; a 25 drop fails
+        otab = lambda d: (lambda s, w: ((50.0 if s % 2 else 70.0) - d, 80.0, 90.0, "ORACLE-OUT"))
+        obase = lambda d: (lambda s, w: ((70.0 if s % 2 else 50.0) + d, 80.0, 90.0, "OK"))
+        self.shape = {("mage", True): otab(1.0), ("mage", False): obase(2.0)}
+        n0 = len(T.SUMMARY.get("auto_decisions", []))
+        r = T.oracle_gate_check([], ["x:0.9.w=1"], ["melee", "mage"])
+        self.assertEqual(r["shape"]["mage"]["table"]["verdict"], "ORACLE-OUT")
+        self.assertTrue(r["ok"], r["why"])
+        self.assertTrue(any("out of character for mage" in d["what"] for d in T.SUMMARY["auto_decisions"][n0:]))
+        self.shape = {("mage", True): otab(25.0), ("mage", False): obase(2.0)}
+        r = T.oracle_gate_check([], ["x:0.9.w=1"], ["melee", "mage"])
+        self.assertEqual((r["ok"], r["shape_bad"]), (False, ["mage"]))
+        self.assertIn("dragged the class oracle out of character", r["why"])
         # F1: the table dragged the rollout oracle out of character (ORACLE-OUT on the table, not on its base): FAILS closed, whatever shape.I does
         self.shape = {("mage", True): (40.0, 80.0, 50.0, "ORACLE-OUT")}
         r = T.oracle_gate_check([], ["x:0.9.w=1"], ["melee", "mage"])

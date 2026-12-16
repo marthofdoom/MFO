@@ -4687,3 +4687,12 @@ Raised against 709a7a4e (Opus review of feat/sim-batch-t2, 2026-12-15, F8; full 
 
 ### MFO-B966 (SEV-5) -- sim batch T2: priority tags, the powShare% floor and the contact radius are literals
 Raised against 709a7a4e (Opus review of feat/sim-batch-t2, 2026-12-15, SEV-5; full review _agentlogs/mfo/review-sim-batch-t2.md). Deferred under rule 9. Reviewer's text: NotePrio's priority tag set {healer, caster, archer}, the 8-started powShare% floor and the 260 u contact radius are literals, not named-table rows (principle 12). kShapeGate + SHAPE_SCREEN_DROP do follow it, and the driver parses kShapeGate (no copy).
+
+### MFO-B967 (SEV-5) -- sim batch T2: kCardAlias parse robustness
+Raised against 086fc039 (Opus review r2 of feat/sim-batch-t2, 2026-12-15, SEV-5; full review _agentlogs/mfo/review-sim-batch-t2-r2.md). Deferred under rule 9. Reviewer's text: card_alias() reads only rows matching [a-z0-9-] and does not count them against the block's `{` rows. load_cards checks its count this way, but card_alias does not, so a dropped row is silent: persona would then raise for that cell, so the failure is loud anyway. Separately, load_cards' card-row regex `^\s*\{ "x", "` would read a multi-line kCardAlias row as an empty card. Today the table is one line and safe. Add a row-count cross-check.
+
+### MFO-B968 (SEV-5) -- sim batch T2: card_in_force is self-referential
+Raised against 086fc039 (Opus review r2 of feat/sim-batch-t2, 2026-12-15, SEV-5; full review _agentlogs/mfo/review-sim-batch-t2-r2.md). Deferred under rule 9. Reviewer's text: It treats "the row exists in load_cards" as "a card is expected". A deleted or renamed row therefore passes shape_fail, and only card_potion_gate's raise catches it. Cheap hardening: expect a card for every IsBeta1 cell (or every cell under --parked) and fail NO-CARD there.
+
+### MFO-B969 (SEV-5) -- sim batch T2: contact.unknown% is unbanded
+Raised against 086fc039 (Opus review r2 of feat/sim-batch-t2, 2026-12-15, SEV-5; full review _agentlogs/mfo/review-sim-batch-t2-r2.md). Deferred under rule 9. Reviewer's text: A ranged/mage first-second walk-in (or one in the first second after he gets up) leaves the atMost contact.chosen% bands. The baselines read 0-0.6 % for ranged/mage cells, so it is negligible today. Knight's 18.7 % is in contact% (total), which its card reads, so nothing there. Watch it on the dash.
