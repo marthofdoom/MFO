@@ -565,6 +565,7 @@ namespace Sim {
         [[nodiscard]] bool cut(int c) const { return g_road == Road::Strict && (cfg.cuts & c); }
         [[nodiscard]] double pairW() const { return cfg.pair >= 0.0 && cut(kCutPair) ? std::max(cfg.pair, kTieU) : cfg.pair; }
         [[nodiscard]] double orderPairW() const { return cfg.orderPair < -1.0 ? pairW() : cfg.orderPair; }   // S5-F: the order race's own width (7.2 cut 4's table); unset = the action race's
+        [[nodiscard]] std::string DumpRaceTag(double pairUse, int ceil) const { char b[96]; std::snprintf(b, sizeof b, ",\"rp\":%.9g,\"nm\":%d,\"cl\":%d", pairUse, std::clamp(cfg.nMin, 1, ceil), ceil); return b; }   // S5-F review F12: the race a dumped decision ran (RunRace's pair, nmin, ceiling), so oracle_replay.py --check needs no hand-given settings
         [[nodiscard]] bool leads() const { return g_road == Road::Strict && cfg.leadRule; }
         [[nodiscard]] static std::uint64_t RaceSeed(Fight& F, std::size_t N, int ci, bool order) { if (g_road != Road::Strict) return F.R.g(); return Fight::Mix64(F.raceSeed ^ Fight::Mix64(static_cast<std::uint64_t>(F.now * 1000.0 + 0.5) * 31 + N * 7) ^ Fight::Mix64(static_cast<std::uint64_t>(ci * 2 + (order ? 1 : 0)) + 0xC2B2AE3D27D4EB4FULL)); }
         struct Race { std::vector<std::vector<double>> U; std::vector<char> alive; std::vector<double> u; std::size_t best = 0, live = 0; int n = 0, ceil = 0; long retired = 0; std::uint64_t s0 = 0; };
@@ -740,7 +741,7 @@ namespace Sim {
             else if (R.alive[static_cast<std::size_t>(last)] && R.u[static_cast<std::size_t>(last)] >= R.u[best] - 0.3) best = static_cast<std::size_t>(last);   // a person does not dither
             if (g_oracleDump && subj && (g_oracleDumpWhat & 2)) {
                 bool comma = false;
-                std::string o = "{\"t\":" + std::to_string(F.now) + ",\"order\":1,\"n\":" + std::to_string(R.n) + ",\"best\":" + std::to_string(R.best) + ",\"last\":" + std::to_string(last) + ",\"pick\":" + std::to_string(best) + ",\"di\":" + std::to_string(dumpDi) + ",\"dl\":" + std::to_string(dumpDl) + (leads() ? ",\"lead\":1" : "") + ",\"opts\":[";
+                std::string o = "{\"t\":" + std::to_string(F.now) + ",\"order\":1,\"n\":" + std::to_string(R.n) + DumpRaceTag(orderPairW(), R.ceil) + ",\"best\":" + std::to_string(R.best) + ",\"last\":" + std::to_string(last) + ",\"pick\":" + std::to_string(best) + ",\"di\":" + std::to_string(dumpDi) + ",\"dl\":" + std::to_string(dumpDl) + (leads() ? ",\"lead\":1" : "") + ",\"opts\":[";
                 for (std::size_t i = 0; i < N; ++i) { std::vector<double> full = U[i]; for (int k = static_cast<int>(full.size()); k < R.ceil; ++k) { Fight G = Stream(F, R.s0, k); if (!roll(G, i)) break; full.push_back(Utility(G)); }
                     std::vector<double> fr; for (int k = 0; k < R.ceil; ++k) { Fight G = Stream(F, R.s0, kFreshK + k); if (!roll(G, i)) break; fr.push_back(Utility(G)); }
                     std::size_t g = i; for (std::size_t j = 0; j < i; ++j) if (opt[j].Same(opt[i])) { g = j; break; }
@@ -858,7 +859,7 @@ namespace Sim {
                 if (pk.left && act1) won = { true, KeyOf(*opt[best].k) }; else if (!(act1 && won.first && KeyOf(*opt[best].k) == won.second)) won.first = false; }
             else if (c.hasLastKey) for (std::size_t i = 0; i < N; ++i) if (alive[i] && opt[i].k && opt[i].ext == Ext::None && KeyOf(*opt[i].k) == c.lastKey && u[i] >= u[best] - 0.3) { best = i; break; }
             if (g_oracleDump && subj && (g_oracleDumpWhat & 1)) {
-                std::string o = "{\"t\":" + std::to_string(F.now) + ",\"n\":" + std::to_string(n) + ",\"best\":" + std::to_string(R.best) + ",\"pick\":" + std::to_string(best) + ",\"di\":" + std::to_string(dumpDi) + ",\"dl\":" + std::to_string(dumpDl) + (leads() ? ",\"lead\":1" : "") + ",\"last\":" + std::to_string([&] { if (c.hasLastKey) for (std::size_t i = 0; i < N; ++i) if (opt[i].k && opt[i].ext == Ext::None && KeyOf(*opt[i].k) == c.lastKey) return static_cast<int>(i); return -1; }()) + ",\"opts\":[";
+                std::string o = "{\"t\":" + std::to_string(F.now) + ",\"n\":" + std::to_string(n) + DumpRaceTag(pairW(), ceil) + ",\"best\":" + std::to_string(R.best) + ",\"pick\":" + std::to_string(best) + ",\"di\":" + std::to_string(dumpDi) + ",\"dl\":" + std::to_string(dumpDl) + (leads() ? ",\"lead\":1" : "") + ",\"last\":" + std::to_string([&] { if (c.hasLastKey) for (std::size_t i = 0; i < N; ++i) if (opt[i].k && opt[i].ext == Ext::None && KeyOf(*opt[i].k) == c.lastKey) return static_cast<int>(i); return -1; }()) + ",\"opts\":[";
                 for (std::size_t i = 0; i < N; ++i) { std::vector<double> full = U[i];
                     if (!full.empty()) for (int k = static_cast<int>(full.size()); k < ceil; ++k) { Fight G = Stream(F, s0, k); if (!roll(G, i)) break; full.push_back(Utility(G)); }
                     const Candidate* k = opt[i].k; const int bi = k ? BookIndex(c, k->form) : -1; char buf[512]; buf[0] = 0;

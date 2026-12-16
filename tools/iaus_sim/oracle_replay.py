@@ -17,6 +17,8 @@ S5-F (s5-plan.md 7.2 cut 4): a dump of this build also carries what the STRICT r
 race, then Choose (a default left only on a lead confirmed on fresh streams), and ORDER races get their own table. `--check` asserts the
 replay gives the dump's own played option and rollout count under the race the dump was made with:
     oracle_replay.py --check [--pair=<effective width>] [--nmin=N] dump.jsonl   (on strict with the cuts the effective width is max(pair, 0.3))
+A dump of a build with the race tag (review F12) records per decision the race it ran (`rp` the pair width RunRace used, `nm` nmin, `cl`
+the ceiling) and --check reads them; the switches are only for an older dump, or to override.
 `--oracle-dump-only orders` keeps the action races out of a dump (the fresh streams double a dumped race's cost).
 """
 import json
@@ -191,9 +193,12 @@ def play(d, rule):
     opts = d["opts"]
     N = len(opts)
     skip = prune(opts, rule.get("prune") == "foe") if rule.get("prune") else ()
-    guard = [bool(o.get("gd", o.get("iaus", 0))) for o in opts]
-    if d.get("order") and "gd" not in opts[0]:   # an S5-C dump without guards: the order race guards the default (0) and the incumbent (last)
-        guard = [i == 0 or i == d["last"] for i in range(N)]
+    guard = [bool(o.get("gd", 0)) for o in opts]
+    if "gd" not in opts[0]:   # a dump from before S5-F carries no guards: rebuild the C++ race's own (review F8)
+        if d.get("order"):    # an S5-C order race guards the default (0) and the incumbent (last)
+            guard = [i == 0 or i == d["last"] for i in range(N)]
+        else:                 # an action race guards IAUS's pick and the action he is on (an alternate's pick is not in an old dump: a dump made with
+            guard = [bool(o.get("iaus", 0)) or i == d.get("last", -1) for i, o in enumerate(opts)]   # --regret-alt replays without that guard)
     best, live, n, ran, u, used, alive = race(opts, guard, skip, rule.get("nmin", 8), rule.get("ceil", 128), 0.001, rule.get("pair", -1.0))
     if d.get("lead"):
         if d.get("order"):
@@ -289,18 +294,23 @@ def main(argv):
             except ValueError:
                 pass   # a line cut short by a stopped run
     if check:
-        ceil = kw.get("ceil", max((max(len(o["u"]) for o in d["opts"]) for d in decs), default=128))
-        kw.setdefault("ceil", ceil)
-        bad = 0
+        ceil0 = max((max(len(o["u"]) for o in d["opts"]) for d in decs), default=128)
+        bad = untagged = 0
         for d in decs:
+            # the race the dump ran: its own `rp` / `nm` / `cl` (review F12; a hand-given --pair / --nmin / --ceil overrides); an older dump without
+            # them needs the settings by hand, else the full race (pair off, nmin 8) and the largest stream count in the files
+            untagged += "rp" not in d
+            rule = {"pair": kw.get("pair", d.get("rp", -1.0)), "nmin": kw.get("nmin", d.get("nm", 8)), "ceil": kw.get("ceil", d.get("cl", ceil0))}
             want = (d.get("pick", d["best"]) if "pick" in d else d["best"], sum(o["n0"] for o in d["opts"]))
             if "pick" in d:
-                got = play(d, kw)
+                got = play(d, rule)
             else:   # an older dump: the race alone
                 opts = d["opts"]
-                best, live, n, ran, u, used, alive = race(opts, [bool(o["iaus"]) or i == d["last"] for i, o in enumerate(opts)], (), kw.get("nmin", 8), ceil, 0.001, kw.get("pair", -1.0))
+                best, live, n, ran, u, used, alive = race(opts, [bool(o["iaus"]) or i == d["last"] for i, o in enumerate(opts)], (), rule["nmin"], rule["ceil"], 0.001, rule["pair"])
                 got = (best, used)
             bad += got != want
+        if untagged and not ("pair" in kw and "nmin" in kw):
+            print("check: %d decision(s) do not record their race (a dump from before the race tag): pass --pair= and --nmin= as it was made" % untagged)
         print("check: %d decisions, %d differ from the dump's own race" % (len(decs), bad))
         return 1 if bad else 0
     full = [d for d in decs if any(len(o["u"]) >= 128 for o in d["opts"])]

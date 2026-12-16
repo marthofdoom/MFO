@@ -183,6 +183,16 @@ class ChoiceBatch(unittest.TestCase):   # sim v4 batch C (iaus-sim-v4.md 15): th
         T.A.oracle_cuts = ""
         self.assertFalse(any(x in T.gap_cmd("builtin", "knight", tab, 6001) for x in ("--oracle-pair", "--oracle-nmin", "--oracle-prune")))
         del T.A.oracle_cuts
+        # S5-F review F1: a road-off oracle run carries no order pair (its command and cache key are what they were); on a road the order
+        # race gets ORACLE_ORDER_CUTS (cut 4's passing width 0); the LAST --position-road counts; empty cuts take it off too
+        self.assertNotIn("--oracle-order-pair", a)
+        on = T.oracle_cut_args(["/sim", "--position-road", "strict"])
+        self.assertEqual(on[on.index("--oracle-order-pair") + 1], "0")
+        self.assertEqual(on[:len(T.ORACLE_CUTS.split())], T.ORACLE_CUTS.split())
+        self.assertNotIn("--oracle-order-pair", T.oracle_cut_args(["/sim", "--position-road", "strict", "--position-road", "off"]))
+        self.assertEqual(T.oracle_cut_args(["/sim", "--position-road", "strict"], ""), [])
+        mine = T.oracle_cut_args(["/sim", "--position-road", "strict"], "--oracle-order-pair 0.2")
+        self.assertEqual(mine, ["--oracle-order-pair", "0.2"])     # a hand-given order pair is not doubled
 
     def plant(self, gain, fresh_gain=None, hold_gain=None, gap_after=None):
         """A class with a gap of 4 U on 8 fights; candidate spec -> what it adds to IAUS's U on the search fights (gain), on fresh fights and

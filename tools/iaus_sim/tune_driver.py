@@ -416,6 +416,21 @@ HOLD_FLAGS = ["--env-hold", "heldout", "--books", "heldout"]                 # t
 # indifference 0.10 U with twins retired, a first look at 4 streams. The ceiling, the rollouts, the decision points and the candidates are
 # the full oracle's. `--oracle-cuts ""` runs the race without them (about 3 to 4 times the oracle stages' cost on a caster cell).
 ORACLE_CUTS = "--oracle-prune target --oracle-pair 0.10 --oracle-nmin 4"
+# S5-F (s5-plan.md 7.2 cut 4, iaus-sim-v4.md 29): on the movement road the ORDER race takes its own pair width, and only 0 (twins only, with
+# --oracle-nmin 4) passes cut 4's replay table (0.3 = 90.1 percent the same pick). ONE reader, oracle_cut_args: every oracle run whose command
+# plays a road (`--position-road` other than off) gets these on top of the cuts. A road-off command is unchanged (its cache key too).
+ORACLE_ORDER_CUTS = "--oracle-order-pair 0"
+
+
+def oracle_cut_args(cmd, cuts=None):
+    """THE cost-cut switches of one oracle run (ORACLE_CUTS, or --oracle-cuts) given the command built so far: on a road (the LAST
+    `--position-road` in cmd, as the simulator reads it, not `off`) the order race's ORACLE_ORDER_CUTS ride along, unless the cuts already
+    name an order pair. Empty cuts (`--oracle-cuts ""`) = the race without any cut, the order race's included."""
+    cuts = (getattr(A, "oracle_cuts", ORACLE_CUTS) if cuts is None else cuts).split()
+    road = [cmd[i + 1] for i in range(len(cmd) - 1) if cmd[i] == "--position-road"]
+    if cuts and road and road[-1] != "off" and "--oracle-order-pair" not in cuts:
+        cuts += ORACLE_ORDER_CUTS.split()
+    return cuts
 
 
 _ENV_IDENT = {}
@@ -674,7 +689,7 @@ def witness_cmds(path, scope, level):
     base = [path, "--no-json", "--threads", "1", "--print-switch", "--classes", cell, "--fights", "48", "--seeds", REUSE["witness_seeds"]] + wa + CONFIGS[cfg or "g3"]
     cmds = [base, base + ["--curve", REUSE["witness_curve"].format(c=cell)]]
     if level == "oracle":
-        cmds.append([path, "--no-json", "--threads", "1", "--classes", cell] + REUSE["witness_gap"] + ORACLE_CUTS.split() + wa)
+        cmds.append([path, "--no-json", "--threads", "1", "--classes", cell] + REUSE["witness_gap"] + oracle_cut_args(REUSE["witness_gap"] + wa, ORACLE_CUTS) + wa)
     return cmds
 
 
@@ -2243,7 +2258,7 @@ def gap_cmd(world, cls, curves, seed, subject_only=True, arm="both", sets=None, 
            "--class-oracle", str(CFG["gap_nat"]), "--gap-scenarios", str(CFG["gap_scen"]), "--gap-dump"] + (["--oracle-subject-only"] if subject_only else []) + world_args(world)
     cmd += ["--gap-arm", "iaus"] if arm == "iaus" else ["--spell-regret"]
     if arm != "iaus":
-        cmd += getattr(A, "oracle_cuts", ORACLE_CUTS).split()   # only where the oracle runs: the IAUS arm's command and cache key do not move with them
+        cmd += oracle_cut_args(cmd)   # only where the oracle runs: the IAUS arm's command and cache key do not move with them
     for c in table_slice(cls, curves):
         cmd += ["--curve", c]
     if sets:
