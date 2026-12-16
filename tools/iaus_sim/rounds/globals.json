@@ -4,7 +4,7 @@
  "driver_args": ["--followup", "--cells", "15", "--oracle-gate", "--stages", "prep,globals,joint,summary", "--worlds", "builtin,LoreRim,Tuxborn,Vanilla"],
  "needs": ["base-off"],
  "ships": ["shared"],
- "oracle": "class oracle (the oracle gate)",
+ "oracle": "class oracle (the oracle gate and the shape gate)",
  "blocked": "stage_globals' winners are not in final_sets() / ship.sets yet (MAP 'DRIVER GATES': a new shared-value stage must be added to final_sets() AND rerun_after), so nothing it finds could ship; consts are compile-time constants, never a file",
  "gate": "As worth, on shared.txt.",
  "knobs": "tune_driver.py GLOBALS"

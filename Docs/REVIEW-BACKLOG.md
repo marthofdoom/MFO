@@ -4679,18 +4679,42 @@ Raised against 2e91dac0 (Opus review of fix/summon-rows, 2026-12-15). Deferred u
 ### MFO-B963 (SEV-5) -- a DEV save holding the round-1 Conjurer order reads as Edited
 Raised against de89ce7a (Opus re-check of fix/summon-rows round 2, 2026-12-15; full review _agentlogs/mfo/review-summon-rows-r2.md). Deferred under rule 9. Reviewer's text: A Deck DEV build of 2e91dac0 laid [summon, my-summon, attack-any(, potion, dagger)]. Against the new set it classifies Edited and is left as is (info line each load). Never a clobber; dev saves only. Re-equip or accept.
 
+### MFO-B964 (SEV-5) -- sim batch T2: Logistics / Loot / PathReport do not filter unfinished classes by default
+Raised against 709a7a4e (Opus review of feat/sim-batch-t2, 2026-12-15, F8; full review _agentlogs/mfo/review-sim-batch-t2.md). Deferred under rule 9. Reviewer's text: Logistics/Loot/PathReport do not filter unfinished classes by default: SEV-5. The driver always names classes explicitly (td.py:3428, :3713).
+
+### MFO-B965 (SEV-5) -- sim batch T2: --parked scenario seeds shift when the unfinished T4 scenarios are erased
+Raised against 709a7a4e (Opus review of feat/sim-batch-t2, 2026-12-15, F8; full review _agentlogs/mfo/review-sim-batch-t2.md). Deferred under rule 9. Reviewer's text: RunScenarios seeds by the index in `pick` (sim.cpp:253): erasing the unfinished T4 scenarios under --parked shifts later scenarios' seeds against a pre-batch --parked run. SEV-5: the store and carry_over key on the binary.
+
+### MFO-B966 (SEV-5) -- sim batch T2: priority tags, the powShare% floor and the contact radius are literals
+Raised against 709a7a4e (Opus review of feat/sim-batch-t2, 2026-12-15, SEV-5; full review _agentlogs/mfo/review-sim-batch-t2.md). Deferred under rule 9. Reviewer's text: NotePrio's priority tag set {healer, caster, archer}, the 8-started powShare% floor and the 260 u contact radius are literals, not named-table rows (principle 12). kShapeGate + SHAPE_SCREEN_DROP do follow it, and the driver parses kShapeGate (no copy).
+
+### MFO-B967 (SEV-5) -- sim batch T2: kCardAlias parse robustness
+Raised against 086fc039 (Opus review r2 of feat/sim-batch-t2, 2026-12-15, SEV-5; full review _agentlogs/mfo/review-sim-batch-t2-r2.md). Deferred under rule 9. Reviewer's text: card_alias() reads only rows matching [a-z0-9-] and does not count them against the block's `{` rows. load_cards checks its count this way, but card_alias does not, so a dropped row is silent: persona would then raise for that cell, so the failure is loud anyway. Separately, load_cards' card-row regex `^\s*\{ "x", "` would read a multi-line kCardAlias row as an empty card. Today the table is one line and safe. Add a row-count cross-check.
+
+### MFO-B968 (SEV-5) -- sim batch T2: card_in_force is self-referential
+Raised against 086fc039 (Opus review r2 of feat/sim-batch-t2, 2026-12-15, SEV-5; full review _agentlogs/mfo/review-sim-batch-t2-r2.md). Deferred under rule 9. Reviewer's text: It treats "the row exists in load_cards" as "a card is expected". A deleted or renamed row therefore passes shape_fail, and only card_potion_gate's raise catches it. Cheap hardening: expect a card for every IsBeta1 cell (or every cell under --parked) and fail NO-CARD there.
+
+### MFO-B969 (SEV-5) -- sim batch T2: contact.unknown% is unbanded
+Raised against 086fc039 (Opus review r2 of feat/sim-batch-t2, 2026-12-15, SEV-5; full review _agentlogs/mfo/review-sim-batch-t2-r2.md). Deferred under rule 9. Reviewer's text: A ranged/mage first-second walk-in (or one in the first second after he gets up) leaves the atMost contact.chosen% bands. The baselines read 0-0.6 % for ranged/mage cells, so it is negligible today. Knight's 18.7 % is in contact% (total), which its card reads, so nothing there. Watch it on the dash.
+
 ## feat/s5-f (S5-F, the oracle's cost cuts and the measured budget; Opus review of 598b7d02, 2026-12-15, full review _agentlogs/mfo/review-s5-f.md)
 
-Deferred under rule 9 by the fix round. Ids picked from B970 up because origin/feat/sim-batch-t2 holds up to B966. Fixed in the fix round, not here: F1 (the driver's order-pair cut), F2 (fixture hash, MFO_SIM_ENV_DIR, re-freeze owed: iaus-sim-v4.md 29.3), F3 (recorded as s5-plan.md 13 decision 7), F4 and F5 (s5-plan.md 8), F6 (residue_arms.py + tests), F8 (replay guards), F12 (the dump records its race; RESULT note), F9's report (iaus-sim-v4.md 29.4). What remains of F7 and F9 and the SEV-5s:
+Deferred under rule 9 by the fix round. Ids picked from B970 up because origin/feat/sim-batch-t2 holds up to B966. Fixed in the fix round, not here: F1 (the driver's order-pair cut), F2 (fixture hash, MFO_SIM_ENV_DIR, re-freeze owed: iaus-sim-v4.md 30.3), F3 (recorded as s5-plan.md 13 decision 7), F4 and F5 (s5-plan.md 8), F6 (residue_arms.py + tests), F8 (replay guards), F12 (the dump records its race; RESULT note), F9's report (iaus-sim-v4.md 30.4). What remains of F7 and F9 and the SEV-5s:
 
 ### MFO-B970 (SEV-4) -- the tune's race with the fifth-term TCrit was never re-measured (review F7, remainder)
 Raised against 598b7d02. The text is annotated (iaus-sim-v4.md 15.7, s5-plan.md 8). Reviewer's text: "The tcrit fix and what it invalidates. The fifth-term coefficients are correct (A&S 26.7.5 g4/nu^4, nu = n-1), and they apply only at n < 8 in both C++ and Python. But "15.7's nmin-4 row was replayed at the lower t" is mis-stated. 15.7's replay (1572a6a9, 11-24 09:19) PREDATES the C++ fifth term (bd604951, 11-24 10:31), so 15.7 was right for the race of its time. What is stale is that the race the tune actually runs (with the fifth term) was never re-measured. Direction: the real race retires fewer options at n=4, so 15.7's 2.37x speed-up is overstated and its loss is not understated. Affected: 15.7's D and A+C+D rows, and section 8's road-off "about 500 CPU h ... nothing in S5 changes it", which rests on 15.7's cut speed-up. ACTION races at nmin 4 under the fixed tcrit were checked only on the 85-decision knight smoke dump (ceiling 16). The 142-decision proof is orders only. 15.7 itself is not annotated." Owed: a full-race action dump on casters (15.7's shape) replayed with today's tcrit, and the road-off estimate re-derived from it.
 
 ### MFO-B971 (SEV-4) -- plan S5-C item 8 not done (review F9, remainder)
-Raised against 598b7d02. Reviewer's text: "Plan S5-C item 8 (s5-plan.md:141, "S5-F prints ... how often each ext move wins with order options present") is neither done nor listed as not done." Now listed (iaus-sim-v4.md 29.4); the print is still owed.
+Raised against 598b7d02. Reviewer's text: "Plan S5-C item 8 (s5-plan.md:141, "S5-F prints ... how often each ext move wins with order options present") is neither done nor listed as not done." Now listed (iaus-sim-v4.md 30.4); the print is still owed.
 
 ### MFO-B972 (SEV-5) -- cut 4's verdict rests on one natural fight a class (review F10)
 Raised against 598b7d02. Reviewer's text: "The cut-4 verdict rests on 142 decisions from ONE natural fight per class (warrior 66 from one fight). The se treats correlated decisions as independent, so it is understated. The verdict still holds because pair 0 is the conservative choice. The rollout column leaves out Choose's fresh draws (the same in every row, but it inflates every speed-up)."
 
 ### MFO-B973 (SEV-5) -- why Stand gains on Free under harsher residues is not named (review F11)
 Raised against 598b7d02. s5-plan.md 9.1 now says it is not established. Reviewer's text: "9.1 reports that Stand gains on Free under HARSHER residues (lunge.hi, kiteSpeed.lo, the harsh corner) without naming the mechanism, e.g. the Free arm's own pass orders travelling through the strict executor too. That needs one sentence, or a check that Free is exposed to the residues at all."
+
+### MFO-B974 (SEV-5) -- s5-plan.md section 8 mixes two fight counts (review r2 R8)
+Raised against 79db7676 (Opus re-check r2 of feat/s5-f, 2026-12-15; full review _agentlogs/mfo/review-s5-f-r2.md). Deferred under rule 9. Reviewer's text: "Section 8 mixes two bases: the table prices 28,000 fights (5,800 h) while the new fights line sums the same items to 26,850 (9,600 + 2,900 + 14,350); "+2,600" and "13,400" are on 26,850, "8,400" would be on 28,000. ~200 h, but the two should agree or the 1,150 be named."
+
+### MFO-B975 (SEV-5) -- oracle_replay --check: a hand-given --pair/--nmin overrides every line of a tagged dump (review r2 R9)
+Raised against 79db7676 (Opus re-check r2 of feat/s5-f, 2026-12-15; full review _agentlogs/mfo/review-s5-f-r2.md). Deferred under rule 9. Reviewer's text: "oracle_replay --check: a hand-given --pair/--nmin now overrides EVERY decision of a tagged dump, including order races whose `rp` differs (0 vs 0.3). Say "override applies to all lines" in the usage, or apply it only to untagged lines."

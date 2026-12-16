@@ -159,6 +159,16 @@ namespace Sim {
             row("--protector-fights off is main's draw (a Knight is alone with the player in some)", solo); }
         else row("the knight and archer classes are in the table", false);
 
+        {   // sim batch T2: the shape match (Playstyles.h ShapeMatchBands), on two made-up bands (one card in force, any reference player)
+            const std::vector<Band> bs = { Band{ "x", -kOpen, 20.0, "" }, Band{ "y", 40.0, kOpen, "" } };
+            const auto M = [](double x, double y) { return std::map<std::string, double>{ { "x", x }, { "y", y } }; };
+            row("shape: IAUS equal to the oracle outside the card is 100", std::fabs(ShapeMatchBands(bs, M(60, 10), M(60, 10)) - 100.0) < 1e-9);
+            row("shape: IAUS inside the card is 100 whatever the oracle", std::fabs(ShapeMatchBands(bs, M(10, 50), M(90, 0)) - 100.0) < 1e-9);
+            const double a = ShapeMatchBands(bs, M(26, 40), M(23, 40)), b = ShapeMatchBands(bs, M(29, 40), M(23, 40)), c = ShapeMatchBands(bs, M(29, 40), M(29, 40));
+            row("shape: it falls with distance from both the card and the oracle", a < 100.0 && b < a && c > b);
+            row("shape: under half the bands sampled is -1, half is scored", ShapeMatchBands(bs, { { "y", -1.0 } }, M(0, 0)) < 0 && ShapeMatchBands(bs, { { "x", 10.0 } }, {}) == 100.0);
+            row("shape: the verdicts follow kShapeGate (no sample, oracle out, IAUS out, ok)", std::string(ShapeVerdict(-1, 90)) == "NO-SAMPLE" && std::string(ShapeVerdict(kShapeGate.oracleMin - 1, 99)) == "ORACLE-OUT"
+                && std::string(ShapeVerdict(kShapeGate.oracleMin, kShapeGate.iausMin - 1)) == "IAUS-OUT" && std::string(ShapeVerdict(kShapeGate.oracleMin, kShapeGate.iausMin)) == "OK"); }
         g_utilMode = mode0; g_kitsAny = kits0; g_consumables = cons0; g_protectorFights = prot0; g_util = w0;
         std::printf("UTIL-TEST %d rows, failed %d\n", n, bad); return bad != 0;
     }

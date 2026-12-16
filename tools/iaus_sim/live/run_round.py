@@ -221,7 +221,11 @@ def round_record(S, delta):
     if not lv:
         return None
     arm = "table" if (delta or (S.get("live") or {}).get("revalidate")) else "base"
+    # the shape gate's verdicts (sim batch T2, review F8 of 709a7a4e): per cell and table the verdict, pers.O, shape.I and its se (the per-band sheet stays
+    # in the round's summary.json), and the cells it failed
+    shape = {c: {t: {k: (v.get(t) or {}).get(k) for k in ("verdict", "pers_o", "shape_i", "shape_i_se")} for t in ("base", "table")} for c, v in (og.get("shape") or {}).items()}
     return {"after": lv[arm], "after_arm": arm, "base": lv["base"], "table": lv["table"], "gate": {k: og.get(k) for k in ("ok", "pooled", "bad", "rule", "seeds")},
+            "shape": shape, "shape_bad": list(og.get("shape_bad") or []), "shape_gate": og.get("shape_gate"),
             "note": "oracle gap G = oracle U - IAUS U per fight (lower is nearer the oracle); a record of the trend, never a gate"}
 
 

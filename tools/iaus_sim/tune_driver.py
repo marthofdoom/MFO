@@ -57,8 +57,10 @@ STAGES    prep      the world inputs exist, each list's potion-worth table is me
           logistics the logistics world (Logistics.h): today's loot rules against the loot oracle per class (IAUS loot policy: post-T2).
           summary   summary.json + summary.md.
 
-CELLS     15 by default (the Beta 1 cells: 12 tree-ON classes and the 3 tree-OFF base cells), 38 under --cells all (+ the 23 T3 / T4 / T5
-          classes). "Every cell" below means the cells of the run; summary.json config records them (cells, cell_list).
+CELLS     15 by default (the Beta 1 cells: 12 tree-ON classes and the 3 tree-OFF base cells). Under --cells all, + those of the 23 T3 / T4 / T5
+          classes the game lets a player pick (Classes::Choosable, read from the binary's --print-choosable: 27 cells today), and all 38 under
+          --cells all --unfinished (sim batch T2 item C). "Every cell" below means the cells of the run; summary.json config records them
+          (cells, unfinished, cell_list).
 
 RULE (fixed before any result of this driver was read; a number is ACCEPTED only when every line holds):
   train        built-in world, the default roads (g3), seeds 1..N: the best value of a sweep has paired d > 2.5 se and d >= 0.15 J.
@@ -75,9 +77,11 @@ RULE (fixed before any result of this driver was read; a number is ACCEPTED only
                no cell worse (the all-cells-at-once bar), no all-cell mean worse, and no T1 value whose removal makes the table better.
   knight       the Knight line's guard floor (>= 60% under two or more own-taunted foes, measured on 36 seeds) holds on every
                world, default and as shipped; where the shipped table is already under it, the value may not lower it by more than 0.5.
-  card         CLASS IDENTITY (marth 11-13: "a class must play like that class"): the class's bands (Playstyles.h, parsed at run time, never
-               copied) measured on the natural bracket of the built-in world: no band may end further outside its bound than the class's
-               start table had it, beyond max(CARD_SLACK of the band's credit scale, 2 se of the difference).
+  card         CLASS IDENTITY (marth 11-13: "a class must play like that class"; sim batch T2, marth 12-15: "as long as teh overall shape
+               of actions represents what that class is supposed to be"): the class's bands (Playstyles.h, parsed at run time, never copied)
+               measured on the natural bracket of the built-in world are the CARD's description, reported per band (informational). The gate is
+               ONE aggregate, the class's persona (the mean band credit, Playstyles.h Persona): it may not fall under the start table's by more
+               than max(SHAPE_SCREEN_DROP, 2 se of the difference). The oracle gate adds the shape verdict (Playstyles.h kShapeGate).
   potions      marth 11-13: "potion spam is not allowed. Potions other than hsm are emergency options". Health / stamina / magicka restores
                are normal tools; every other potion (a.drink_buff) is EMERGENCY ONLY. Checked: HEALTH drinks per minute under DRINK_MIN_CAP
                (8; drinkH/f over the fight length, split into emergency and not by the MEAN drinkAt%: at or under EMERGENCY_HP_PCT the drinks
@@ -164,10 +168,13 @@ CELLS = BETA1_TREE + BASE
 # --cells all (marth 11-19): the 23 parked T3 / T4 / T5 classes the sim's class table models (--print-classes: 35 + 3 tree-OFF base cells = 38, all
 # present). Every one has a Playstyles.h card row (dragonborn's row has NO bands: its identity is not gated). They are tuned under the sim's
 # --parked switch (the T3+ playstyles take effect only with it), which --cells all adds to every run. The default (15) is unchanged.
+# SIM BATCH T2 ITEM C (marth 2026-12-15: "we will grey out any unfinished class and not run it in the sim until its ready"): --cells all keeps
+# only the names of this list the binary's --print-choosable prints (Classes::Choosable, order kept, choosable_cells()); --unfinished keeps all 23
+# and passes the sim's --unfinished. TO CHANGE which classes run: Classes::Choosable in native/classes/Classes.h, never this list.
 NEW_CELLS = ("great-knight,champion,blademaster,ranger,master-thief,wizard,necromancer,priest,spellsword,sorcerer,templar,nightblade,witchhunter,scout,"
              "arch-mage,living-legend,nightingale,listener,ebony-warrior,grand-battlemage,jaqspur,saint,dragonborn").split(",")
 CELLS15 = list(CELLS)
-POOLED = {}   # {"beta1": "<comma list>"} under --cells all: the sim's `beta1` pool is the 15 cells only, so the pooled runs name the 38 explicitly
+POOLED = {}   # {"beta1": "<comma list>"} under --cells all: the sim's `beta1` pool is the 15 cells only, so the pooled runs name the cells of --cells all explicitly
 T1 = {"melee", "ranged", "mage"}                 # also the companions in every other class's fights
 KNIGHTS = ["knight", "great-knight", "ebony-warrior"]
 TIGHT = {"thief", "mercenary", "master-thief", "nightingale", "nightblade", "listener"}   # marth 11-19: the thief line T3+ classes are held as strict as Thief ("Strict of course.")
@@ -396,7 +403,7 @@ def world_args(world):
 
 
 def pooled(classes):
-    """The classes argument the simulator is given: the driver's pool name `beta1` is the 38 cells under --cells all (the sim's own beta1 is 15)."""
+    """The classes argument the simulator is given: the driver's pool name `beta1` is the cells of --cells all under it (27 today, 38 with --unfinished; the sim's own beta1 is 15)."""
     return POOLED.get(classes, classes)
 
 
@@ -1096,16 +1103,47 @@ def scope():
 
 
 def cells():
-    """The cells of the run (the 15 Beta 1 cells, or all 38 under --cells all), plus every other class searched in this --out or named by --classes (a new class is gated with the rest)."""
+    """The cells of the run (the 15 Beta 1 cells, or those of --cells all: the Choosable ones, all 38 with --unfinished), plus every other class searched in this --out or named by --classes (a new class is gated with the rest)."""
     extra = [c for c in (scope() or []) + list(SUMMARY["stages"].get("classes", {})) if c not in CELLS]
     return CELLS + sorted(set(extra), key=extra.index)
 
 
 # ── automatic decisions (tuner-auto-decisions.md) ────────────────────────────────────────────────────────────────────────────────
-CARD_ALIAS = {"melee-off": "melee", "ranged-off": "ranged", "mage-off": "mage"}   # the tree-OFF base cells play their role's card (no row of their own in Playstyles.h)
+CARD_ALIAS = {}
+
+
+def card_alias():
+    """Playstyles.h kCardAlias, parsed at run time (the ONE table; the sim's SHAPE reads the same rows): {cell: card}. The tree-OFF base cells play their
+    role's card (no row of their own). Fails loudly when the table cannot be read (two answers to "which card does ranged-off play" is review F3 of 709a7a4e)."""
+    if not CARD_ALIAS:
+        src = open(os.path.join(HERE, "Playstyles.h")).read()
+        m = re.search(r"kCardAlias\[\]\s*=\s*\{(.*?)\};", src, re.S)
+        rows = re.findall(r'\{\s*"([a-z0-9-]+)"\s*,\s*"([a-z0-9-]+)"\s*\}', m.group(1)) if m else []
+        if not rows:
+            raise RuntimeError("Playstyles.h: no `kCardAlias[] = { { \"<cell>\", \"<card>\" }, ... };` the driver can read")
+        CARD_ALIAS.update(rows)
+    return CARD_ALIAS
+
+
+def card_in_force(cls):
+    """True when the sim plays a card for `cls` (Playstyles.h CardOf): its alias's row exists and is in force (kBeta1Classes, or the run's --parked)."""
+    card = card_alias().get(cls, cls)
+    if card not in load_cards():
+        return False
+    if "--parked" in (getattr(A, "sim_flags", "") or "").split():
+        return True
+    m = re.search(r'kBeta1Classes\s*=\s*"([^"]*)"', open(os.path.join(HERE, "Playstyles.h")).read())
+    if not m:
+        raise RuntimeError("Playstyles.h: no `kBeta1Classes = \"...\"` the driver can read: which cards are in force is unknown")
+    return card in m.group(1).split(",")
 SCHEMA_RAW = {"melee_share_pct": "b.melee", "taunt_per_min": "taunt/min", "power_per_min": "pow/min", "overheal_pct": "overheal%", "overkill_pct": "overkill%",
               "double_heal_pct": "dblheal%", "heal_latency_s": "heal.s"}   # Results.h SchemaMetrics: the schema name of a band -> the --baseline name
-CARD_SLACK = 0.05        # PLACEHOLDER (no marth number): a band may end this much of the sim's credit scale (max(5, 0.5 bound), Playstyles.h BandCredit) further out
+CARD_SLACK = 0.05        # PLACEHOLDER (no marth number): the per-band INFO rows' tolerance only (sim batch T2): a band ending this much of the sim's credit scale (max(5, 0.5 bound), Playstyles.h BandCredit) further out is marked, never a failure
+# THE CARD SCREEN (sim batch T2, iaus-sim-v4.md 29.2): the class's persona on the new table may not fall under the start table's by more than
+# max(SHAPE_SCREEN_DROP, 2 se). PLACEHOLDER (marth 2026-12-15: "gate now, derive next"), in persona points (0..100). Derivation (plan
+# Docs/research/2026-12/sim-batch-t2-plan.md 2.6): twice the largest seed-to-seed spread of persona on an unchanged table (the driver's own base arm,
+# card_seeds). It is a cheap SCREEN during the search (no oracle), so it is loose on purpose: a move toward the oracle may leave a card number.
+SHAPE_SCREEN_DROP = 10.0
 DRINK_MIN_CAP = 8.0      # marth 11-13: "Per fight is too strict already, spam is drinking like 8 per minute, I'd say emergencies would override that limit anyway": HEALTH drinks per MINUTE (drinkH/f over dur.s; magicka / stamina drinks are covered only by DRINK_SHARE_CAP; the emergency split is by the MEAN drinkAt%, so a class whose mean is at or under EMERGENCY_HP_PCT is not capped; sim counters drinkM/f, drinkS/f, buffDrinkAt% would make it exact)
 DRINK_SHARE_CAP = 8.0    # PLACEHOLDER: % of the follower's action time spent drinking, all potions (a.drink_*)
 BUFF_SHARE_CAP = 1.0     # PLACEHOLDER: % of action time on a non-restore potion (a.drink_buff): emergency only, so rare by construction. The LOW-stock cap of BUFF_STOCK
@@ -1137,7 +1175,7 @@ BUFF_STOCK = {
 EMERGENCY_HP_PCT = 50.0  # PLACEHOLDER: an emergency drink happens at or under this health %; read from buffDrinkAt% when the simulator reports it (it does not yet)
 EDGE_ROUNDS = 3          # the edge stage: the first widening and at most two more past each newly accepted value
 RULES = {   # kind -> the rule that replaces asking marth (the text is also in Docs/research/2026-11/tuner-auto-decisions.md)
-    "class card": "an accepted value stays only if the class's bands (Playstyles.h) and the potion limits hold against the class's start table; else it is rejected",
+    "class card": "an accepted value stays only if the class's persona (the mean credit of its Playstyles.h bands) does not fall under the start table's by more than max(SHAPE_SCREEN_DROP, 2 se) and the potion limits hold; else it is rejected (the bands themselves are informational)",
     "edge": "a widened value is accepted only through the normal judge and the card + potion gates; it replaces the accepted value; up to EDGE_ROUNDS widenings",
     "gap far": "a value past the range tried is accepted only through the normal judge and the card + potion gates",
     "weight at edge": "report-only: the edge stage widens exactly these weights under the same rule",
@@ -1186,6 +1224,39 @@ def band_viol(v, lo, hi):
 
 def band_scale(lo, hi):
     return max(5.0, 0.5 * abs(lo if lo > -INF else hi))   # BandCredit: the credit falls to 0 at half the bound (or 5)
+
+
+def band_credit(v, lo, hi):
+    """Playstyles.h BandCredit, exactly: 1 inside the band, falling to 0 at half the VIOLATED bound (or 5) outside. Returns (credit, scale); inside,
+    the scale is the nearer finite bound's (persona's se reads it)."""
+    viol = band_viol(v, lo, hi)
+    if viol > 0.0:
+        bound = lo if v < lo else hi
+    else:
+        bound = lo if hi >= INF else hi if lo <= -INF else (lo if abs(v - lo) <= abs(v - hi) else hi)
+    scale = max(5.0, 0.5 * abs(bound))
+    return (1.0 if viol <= 0.0 else max(0.0, 1.0 - viol / scale)), scale
+
+
+def persona(cls, m):
+    """Playstyles.h Persona of one play_metrics read, with its se: (persona 0..100, se) or None (no band sampled). Every band with a sample counts
+    (pm_get: an a.<family> share that never fired is 0). se: the per-metric se propagated through the credit, (sqrt(sum((se_m / scale_m)^2)) * 100 / n)
+    over the bands outside or within one scale of a bound (the others are flat at full credit). test_tune_driver checks it equals the sim's own
+    `persona` metric on a fixture."""
+    card = load_cards().get(card_alias().get(cls, cls))
+    if card is None:
+        raise RuntimeError("persona: class %s (%s) has no row in Playstyles.h" % (cls, card_alias().get(cls, cls)))
+    tot, var, n = 0.0, 0.0, 0
+    for metric, lo, hi, _ in card["bands"]:
+        x = pm_get(m, SCHEMA_RAW.get(metric, metric))
+        if x is None:
+            continue
+        c, scale = band_credit(x[0], lo, hi)
+        tot += c
+        n += 1
+        if c < 1.0 or min(abs(x[0] - lo), abs(x[0] - hi)) <= scale:
+            var += (x[1] / scale) ** 2
+    return (100.0 * tot / n, 100.0 * math.sqrt(var) / n) if n else None
 
 
 def play_metrics(cls, curves, sets=None, world="builtin"):
@@ -1249,9 +1320,10 @@ def card_world():
 
 
 def card_potion_gate(cls, anchor, new, new_sets=None):
-    """The two gates every automatic acceptance passes: CLASS IDENTITY (the class's bands, measured on `new`, may not end further outside
-    their bounds than on `anchor`, the class's start table) and POTIONS (no spam; non-restore potions emergency only). Returns
-    {"ok", "fails", "card", "potion", "card_line"}; every number is kept for summary.json.
+    """The two gates every automatic acceptance passes: CLASS IDENTITY (sim batch T2: the class's persona, the mean credit of its bands measured
+    on `new`, may not fall under `anchor`'s, the class's start table, by more than max(SHAPE_SCREEN_DROP, 2 se); the bands themselves are
+    reported per band, informational) and POTIONS (no spam; non-restore potions emergency only). Returns {"ok", "fails", "card", "persona",
+    "potion", "card_line"}; every number is kept for summary.json.
     Specialized (train-world plan S1, D1 = D): measured and gated on card_world() (the list), FAIL CLOSED when no band of the card had a sample
     there; the same read on the built-in world is added as "builtin_report" (SPEC_RULE card_report) and never refuses."""
     w = card_world()
@@ -1280,19 +1352,18 @@ def card_potion_gate(cls, anchor, new, new_sets=None):
 
 def card_potion_read(cls, a, n):
     """card_potion_gate's verdict from the two play_metrics reads: `a` of the start table, `n` of the new one (in the same world)."""
-    card = load_cards().get(CARD_ALIAS.get(cls, cls))
+    card = load_cards().get(card_alias().get(cls, cls))
     if card is None:   # a class with no card row would pass with nothing checked
-        raise RuntimeError("card_potion_gate: class %s (%s) has no row in Playstyles.h: its identity cannot be gated" % (cls, CARD_ALIAS.get(cls, cls)))
+        raise RuntimeError("card_potion_gate: class %s (%s) has no row in Playstyles.h: its identity cannot be gated" % (cls, card_alias().get(cls, cls)))
     fails, crow, prow = [], [], []
-    for metric, lo, hi, ln in card["bands"]:
+    for metric, lo, hi, ln in card["bands"]:   # THE PER-BAND ROWS: informational since sim batch T2 (the card's description; `ok` = within CARD_SLACK of the start)
         raw = SCHEMA_RAW.get(metric, metric)
         x, y = pm_get(a, raw), pm_get(n, raw)
         if x is None and y is None:
             crow.append({"metric": metric, "line": ln, "verdict": "no sample"})
             continue
-        if y is None:   # the start had the metric and the new table has none: a class that stopped doing the thing is not the class
-            crow.append({"metric": metric, "line": ln, "start": round(x[0], 3), "new": None, "ok": False})
-            fails.append("card %s: %s %.2f -> no sample on the new table" % (CARD_ALIAS.get(cls, cls), metric, x[0]))
+        if y is None:   # the start had the metric and the new table has none: reported; the persona below no longer counts that band
+            crow.append({"metric": metric, "line": ln, "start": round(x[0], 3), "new": None, "ok": False, "verdict": "info"})
             continue
         if x is None:   # no sample at the start, one now: graded against the bare bound (outside_start = 0)
             x, va = (float("nan"), 0.0), 0.0
@@ -1300,10 +1371,18 @@ def card_potion_read(cls, a, n):
             va = band_viol(x[0], lo, hi)
         vn = band_viol(y[0], lo, hi)
         tol = max(CARD_SLACK * band_scale(lo, hi), 2.0 * math.sqrt(x[1] ** 2 + y[1] ** 2))
-        bad = vn > va + tol
-        crow.append({"metric": metric, "line": ln, "band": [None if lo == -INF else lo, None if hi == INF else hi], "start": None if x[0] != x[0] else round(x[0], 3), "new": round(y[0], 3), "outside_start": round(va, 3), "outside_new": round(vn, 3), "tol": round(tol, 3), "ok": not bad})
-        if bad:
-            fails.append("card %s: %s %.2f -> %.2f (band %s, %.2f outside, was %.2f, tolerance %.2f)" % (CARD_ALIAS.get(cls, cls), metric, x[0], y[0], "[%s, %s]" % ("-" if lo == -INF else lo, "-" if hi == INF else hi), vn, va, tol))
+        crow.append({"metric": metric, "line": ln, "band": [None if lo == -INF else lo, None if hi == INF else hi], "start": None if x[0] != x[0] else round(x[0], 3), "new": round(y[0], 3), "outside_start": round(va, 3), "outside_new": round(vn, 3), "tol": round(tol, 3), "ok": not vn > va + tol, "verdict": "info"})
+    # THE CARD SCREEN (sim batch T2): ONE aggregate, the class's persona on the new table against the start table's
+    pa, pn = persona(cls, a), persona(cls, n)
+    agg = {"start": None if pa is None else [round(pa[0], 3), round(pa[1], 3)], "new": None if pn is None else [round(pn[0], 3), round(pn[1], 3)], "drop_max": SHAPE_SCREEN_DROP}
+    if pa is not None and pn is None:   # the start showed some of the card and the new table none of it: a class that stopped doing every thing is not the class
+        fails.append("card %s: persona %.1f -> no band sampled on the new table" % (card_alias().get(cls, cls), pa[0]))
+    elif pa is not None:
+        tol = max(SHAPE_SCREEN_DROP, 2.0 * math.sqrt(pa[1] ** 2 + pn[1] ** 2))
+        agg["tol"] = round(tol, 3)
+        if pn[0] < pa[0] - tol:
+            fails.append("card %s: persona %.1f -> %.1f (fell %.1f, more than the screen's %.1f)" % (card_alias().get(cls, cls), pa[0], pn[0], pa[0] - pn[0], tol))
+    agg["ok"] = not fails
     def drink_total(m):
         parts = [pm_get(m, k) for k in ("a.drink_health", "a.drink_stamina", "a.drink_magicka", "a.drink_buff")]
         return (sum(p[0] for p in parts), math.sqrt(sum(p[1] ** 2 for p in parts)))
@@ -1343,7 +1422,7 @@ def card_potion_read(cls, a, n):
             fails.append("potions: a non-restore potion drunk at %.0f%% health (emergency is <= %g%%)" % (h, EMERGENCY_HP_PCT))
     else:
         prow.append({"metric": "health % at a non-restore drink", "verdict": "needs sim metric buffDrinkAt% (not reported yet): the rise + share cap above stand in"})
-    return {"ok": not fails, "fails": fails, "card": crow, "potion": prow, "card_line": card["line"]}
+    return {"ok": not fails, "fails": fails, "card": crow, "persona": agg, "potion": prow, "card_line": card["line"]}
 
 
 def final_card_check(cls, anchor, fixed, kept):
@@ -2356,7 +2435,10 @@ def gap_parse(txt, cls, seed):
     sit.update(orders)
     gen = {m.group(1): int(m.group(2)) for m in re.finditer(r"^GAPGEN %s (\S+) (\d+)$" % re.escape(cls), txt, re.M)}
     dec = re.search(r"^GAPDEC %s (\d+)$" % re.escape(cls), txt, re.M)
-    return {"fights": [(seed, j, k, ui, uo) for k, j, ui, uo in fights], "sit": sit, "gen": gen, "dec": int(dec.group(1)) if dec else 0}
+    sh = re.search(r"^SHAPE %s pers\.O ([-0-9.]+) pers\.I ([-0-9.]+) shape\.I ([-0-9.]+) => (\S+)$" % re.escape(cls), txt, re.M)   # sim batch T2; None: a text without it (a binary before it)
+    return {"fights": [(seed, j, k, ui, uo) for k, j, ui, uo in fights], "sit": sit, "gen": gen, "dec": int(dec.group(1)) if dec else 0,
+            "shape": (float(sh.group(1)), float(sh.group(2)), float(sh.group(3)), sh.group(4)) if sh else None,
+            "shape_bands": [(m.group(1), m.group(2), float(m.group(3)), float(m.group(4))) for m in re.finditer(r"^SHAPEBAND %s (\S+) card (\S+) iaus ([-0-9.]+) oracle ([-0-9.]+) credit [-0-9.]+$" % re.escape(cls), txt, re.M)]}
 
 
 def gap_runs(tasks):
@@ -2796,6 +2878,114 @@ def p_rise(d, se):
     return 0.5 * math.erfc(d / se / math.sqrt(2.0))
 
 
+SHAPE_GATE = {}
+
+
+def shape_gate():
+    """Playstyles.h kShapeGate (oracleMin, iausMin), parsed at run time: the ONE source of the shape thresholds (never copied here)."""
+    if not SHAPE_GATE:
+        m = re.search(r"kShapeGate\{\s*([-0-9.]+)\s*,\s*([-0-9.]+)\s*,\s*([-0-9.]+)\s*\}", open(os.path.join(HERE, "Playstyles.h")).read())
+        if not m:
+            raise RuntimeError("Playstyles.h: no `kShapeGate{ <oracleMin>, <iausMin>, <dropSe> }` the driver can read: the shape gate cannot be graded")
+        SHAPE_GATE.update(oracle_min=float(m.group(1)), iaus_min=float(m.group(2)), drop_se=float(m.group(3)))
+    return SHAPE_GATE
+
+
+def shape_verdict(pers_o, shape_i):
+    """Playstyles.h ShapeVerdict, exactly (NO-CARD is the sim's own, per class, and never reaches here)."""
+    g = shape_gate()
+    if pers_o is None or shape_i is None or pers_o < 0 or shape_i < 0:
+        return "NO-SAMPLE"
+    if pers_o < g["oracle_min"]:
+        return "ORACLE-OUT"
+    return "IAUS-OUT" if shape_i < g["iaus_min"] else "OK"
+
+
+def shape_of(runs):
+    """The shape of a cell on one table over its gap runs (every seed and world): the means of pers.O and shape.I over the runs that sampled them,
+    and the verdict of those means. NO-CARD when the sim says the class has no card in force; NO-SAMPLE when a run printed no SHAPE line.
+    shape_i_se: the se of that mean from the per-run spread (the gate's noise, review F2). pers.O / shape.I are nonlinear in the fights, so a mean of
+    per-run values is not the value of the pooled fights: fine for a screen, and the se is of the same per-run values."""
+    sh = [r.get("shape") for r in runs]
+    if any(x is None for x in sh):
+        return {"verdict": "NO-SAMPLE", "why": "a gap run printed no SHAPE line (a text of a binary before sim batch T2?)"}
+    if sh and all(x[3] == "NO-CARD" for x in sh):
+        return {"verdict": "NO-CARD"}
+    po = [x[0] for x in sh if x[0] >= 0]
+    si = [x[2] for x in sh if x[2] >= 0]
+    mo, mi = (sum(po) / len(po) if po else -1.0), (sum(si) / len(si) if si else -1.0)
+    sheet = {}   # THE PER-BAND SHEET marth reads (the SHAPEBAND lines): per band, the means of IAUS and the oracle over the runs that sampled them
+    for r in runs:
+        for metric, card, vi, vo in r.get("shape_bands") or []:
+            e = sheet.setdefault(metric, {"card": card, "iaus": [], "oracle": []})
+            if vi >= 0:
+                e["iaus"].append(vi)
+            if vo >= 0:
+                e["oracle"].append(vo)
+    sheet = {k: {"card": e["card"], "iaus": round(sum(e["iaus"]) / len(e["iaus"]), 2) if e["iaus"] else None, "oracle": round(sum(e["oracle"]) / len(e["oracle"]), 2) if e["oracle"] else None} for k, e in sheet.items()}
+    # po_runs / si_runs: the per-run values IN RUN ORDER (None = the run did not sample it), so shape_fail can pair table b's runs with base a's by index
+    return {"verdict": shape_verdict(mo, mi), "pers_o": round(mo, 2), "shape_i": round(mi, 2), "shape_i_se": round(mse(si)[1], 3) if si else None,
+            "pers_o_se": round(mse(po)[1], 3) if po else None, "runs": len(sh), "sheet": sheet,
+            "po_runs": [x[0] if x[0] >= 0 else None for x in sh], "si_runs": [x[2] if x[2] >= 0 else None for x in sh]}
+
+
+def paired_drop(xa, xb):
+    """(mean of a - b, the se of that mean) over the per-run PAIRS, runs aligned by index (a and b share seed + world per index, oracle_gate_check;
+    review F-B of 086fc039: the se of the paired differences, never of two independent means). None when the runs cannot be paired (a missing list,
+    a count mismatch, or no pair where both sampled): the caller fails closed."""
+    if xa is None or xb is None or len(xa) != len(xb):
+        return None
+    d = [a - b for a, b in zip(xa, xb) if a is not None and b is not None]
+    return mse(d) if d else None
+
+
+def oracle_dragged(sa, sb):
+    """Review F-A of 086fc039: ORACLE-OUT on the table and not on its base fails only when pers.O DROPPED beyond noise (a - b > dropSe x the se of the
+    paired per-run differences); a cell near oracleMin that flips on noise is treated as ORACLE-OUT on both (an open decision, shape.I still gated).
+    Runs that cannot be paired fail closed. Returns why it fails, or None (also None when the rule does not apply)."""
+    g = shape_gate()
+    if sb["verdict"] != "ORACLE-OUT" or sa["verdict"] == "ORACLE-OUT":
+        return None
+    pd = paired_drop(sa.get("po_runs"), sb.get("po_runs"))
+    if pd is None:
+        return "ORACLE-OUT on the table (pers.O %s) and %s on its base (pers.O %s), and the runs cannot be paired (fails closed)" % (sb.get("pers_o"), sa["verdict"], sa.get("pers_o"))
+    tol = g["drop_se"] * pd[1]
+    if pd[0] > tol:
+        return "ORACLE-OUT on the table (pers.O %s) and %s on its base (pers.O %s), a drop of %.1f beyond %.1f x se = %.2f: the table dragged the class oracle out of character" % (sb.get("pers_o"), sa["verdict"], sa.get("pers_o"), pd[0], g["drop_se"], tol)
+    return None
+
+
+def shape_fail(c, sa, sb):
+    """THE SHAPE RULE of one cell (oracle_gate_check; review F1 / F2 / F3 of 709a7a4e). sa / sb: shape_of on the base / the table. Returns why it FAILS, or None.
+      NO-SAMPLE on the table: fails closed.
+      NO-CARD on either side when the cell has a card in force (card_in_force, Playstyles.h kCardAlias): fails closed (a lost card is not a pass).
+      ORACLE-OUT on the table and not on its base: the class oracle is a rollout over IAUS, so the TABLE moved the teacher out of character. Fails only when
+      pers.O DROPPED beyond noise (oracle_dragged: dropSe x the se of the paired per-run differences); a noisy flip is treated as ORACLE-OUT on both.
+      Otherwise (IAUS-OUT, or ORACLE-OUT): fails when shape.I on the table is under kShapeGate.iausMin AND under the base's by more than
+      kShapeGate.dropSe x the se of the PAIRED per-run differences (runs that cannot be paired fail closed) (a cell already out on its base is gated on its drop, never exempt). No base shape.I: fails closed."""
+    g = shape_gate()
+    va, vb = sa["verdict"], sb["verdict"]
+    if vb == "NO-SAMPLE":
+        return "NO-SAMPLE on the table" + (" (%s)" % sb["why"] if sb.get("why") else "")
+    if "NO-CARD" in (va, vb):
+        if card_in_force(c):
+            return "NO-CARD (base %s, table %s) but the cell plays card %s" % (va, vb, card_alias().get(c, c))
+        return None if va == vb else "NO-CARD on one table only (base %s, table %s)" % (va, vb)
+    why_o = oracle_dragged(sa, sb)
+    if why_o:
+        return why_o
+    if vb in ("IAUS-OUT", "ORACLE-OUT") and sb["shape_i"] < g["iaus_min"]:
+        if sa.get("shape_i") is None or sa["shape_i"] < 0:
+            return "%s with shape.I %.1f and no base shape.I to compare (fails closed)" % (vb, sb["shape_i"])
+        pd = paired_drop(sa.get("si_runs"), sb.get("si_runs"))
+        if pd is None:
+            return "%s with shape.I %.1f and the base and table runs cannot be paired (fails closed)" % (vb, sb["shape_i"])
+        tol = g["drop_se"] * pd[1]
+        if pd[0] > tol:
+            return "%s: shape.I %.1f under %.0f and %.1f under its base's %.1f (%s), beyond %.1f x paired se = %.2f" % (vb, sb["shape_i"], g["iaus_min"], pd[0], sa["shape_i"], va, g["drop_se"], tol)
+    return None
+
+
 def oracle_gate_check(a, b, who, a_sets=None, b_sets=None):
     """THE ORACLE GATE OF A ROUND (CA-1, marth 12-15: "every round is always against oracles unless that thing has no oracle"; --oracle-gate,
     the combat rounds' manifests set it). Table b against table a, both played in THIS round on the class oracle's gap fights (the gap stage's
@@ -2806,18 +2996,24 @@ def oracle_gate_check(a, b, who, a_sets=None, b_sets=None):
       a CELL's gap rose by at least ORACLE_GATE_MIN_EFFECT (= ACCEPT_MIN_J, the search's acceptance scale) AND Holm's step-down over the cells
         tested rejects "no rise" for it at family-wise ORACLE_GATE_ALPHA (one-sided p of d / se, normal), or
       the POOLED gap rose beyond noise (d > ORACLE_GATE_POOLED_Z se and d > 0; no floor), or
-      a fight only one table played (fails closed), or nothing to check.
+      a fight only one table played (fails closed), or nothing to check, or
+      THE SHAPE (sim batch T2, Playstyles.h kShapeGate, the SHAPE lines of the same runs, shape_of): a CELL that shape_fail fails (NO-SAMPLE on b;
+        NO-CARD on a cell with a card in force; ORACLE-OUT on b and not on a, the table dragged the rollout oracle out of character; shape.I on b
+        under iausMin AND under a's by more than dropSe se). An ORACLE-OUT shared by a and b is also an open decision for marth (the card or the
+        oracle's constraint set), with the per-band sheet (the sim's SHAPEBAND lines) to read.
     THE RATCHET (a record, never a gate against an old run): "level" is the oracle gap itself on each table, pooled and per cell, so the round's
     history entry shows where the table stands against the oracle (live/run_round.py round_record). The oracle's own U shift is reported
     beside it (a "closed gap" that is the oracle getting worse is visible). Returns {"ok", "why", "pooled", "cells", "bad", "rising", "p", "rule",
-    "level", "oracle_u_shift", "seeds"}."""
+    "level", "oracle_u_shift", "shape", "shape_bad", "seeds"}."""
     seeds = list(range(ORACLE_GATE0, ORACLE_GATE0 + CFG["follow_seeds"]))
     res = gap_runs([(w, c, t, s, True, False, ts) for c in who for w in A.worlds for t, ts in ((a, a_sets), (b, b_sets)) for s in seeds])
     n, per, shift, i, holes = len(seeds), {}, [], 0, []
-    lev_a, lev_b = {}, {}
+    lev_a, lev_b, runs_a, runs_b = {}, {}, {}, {}
     for c in who:
-        per[c], lev_a[c], lev_b[c] = [], [], []
+        per[c], lev_a[c], lev_b[c], runs_a[c], runs_b[c] = [], [], [], [], []
         for w in A.worlds:
+            runs_a[c] += res[i:i + n]
+            runs_b[c] += res[i + n:i + 2 * n]
             fa = {(f[0], f[1]): f for r in res[i:i + n] for f in r["fights"]}
             fb = {(f[0], f[1]): f for r in res[i + n:i + 2 * n] for f in r["fights"]}
             both = [k for k in fa if k in fb]
@@ -2843,6 +3039,15 @@ def oracle_gate_check(a, b, who, a_sets=None, b_sets=None):
     if bad:
         why.append("the oracle gap ROSE by >= %.2f U and beyond Holm's bar (%d cells, family-wise %.2f) on: %s" % (ORACLE_GATE_MIN_EFFECT, len(cellv), ORACLE_GATE_ALPHA,
                    ", ".join("%s %+.3f (se %.3f, p %.2g)" % (c, cellv[c][0], cellv[c][1], pv[c]) for c in bad)))
+    shape = {c: {"base": shape_of(runs_a[c]), "table": shape_of(runs_b[c])} for c in who}
+    shape_why = {c: shape_fail(c, v["base"], v["table"]) for c, v in shape.items()}
+    shape_bad = sorted(c for c, w in shape_why.items() if w)
+    if shape_bad:
+        why.append("the SHAPE (Playstyles.h kShapeGate, shape_fail) fails on: %s" % "; ".join("%s %s" % (c, shape_why[c]) for c in shape_bad))
+    for c in sorted(c for c, v in shape.items() if v["table"]["verdict"] == "ORACLE-OUT" and not oracle_dragged(v["base"], v["table"])):
+        open_decision("the class oracle is out of character for %s" % c, "pers.O %.1f under kShapeGate.oracleMin %.0f on the table (base: %s): the card or the oracle's constraint set, for marth (out on both tables: IAUS is still gated on its shape.I drop, shape_fail). "
+                      "The per-band sheet (card band, IAUS, oracle; the sim's SHAPEBAND lines, the means over the gate's runs): %s"
+                      % (shape[c]["table"]["pers_o"], shape_gate()["oracle_min"], shape[c]["base"]["verdict"], "; ".join("%s %s iaus %s oracle %s" % (k, e["card"], e["iaus"], e["oracle"]) for k, e in sorted(shape[c]["table"]["sheet"].items()))), cls=c)
     sm, sse = mse(shift) if shift else (0.0, 0.0)
     rnd = lambda v: [round(x, 3) for x in v]
     level = {"table": {"pooled": rnd(cells_mean(lev_b)), "cells": {c: rnd(mse(v)) for c, v in lev_b.items() if v}},
@@ -2850,7 +3055,7 @@ def oracle_gate_check(a, b, who, a_sets=None, b_sets=None):
     return {"ok": not why, "why": "; ".join(why), "pooled": [round(d, 3), round(se, 3)], "cells": {c: rnd(v) for c, v in cellv.items()},
             "bad": bad, "rising": rising, "p": {c: float("%.3g" % p) for c, p in pv.items()},
             "rule": {"min_effect": ORACLE_GATE_MIN_EFFECT, "alpha": ORACLE_GATE_ALPHA, "method": "holm, one-sided normal", "pooled_z": ORACLE_GATE_POOLED_Z},
-            "level": level, "oracle_u_shift": [round(sm, 3), round(sse, 3)], "seeds": [seeds[0], seeds[-1]]}
+            "level": level, "oracle_u_shift": [round(sm, 3), round(sse, 3)], "shape": shape, "shape_bad": shape_bad, "shape_gate": dict(shape_gate()), "seeds": [seeds[0], seeds[-1]]}
 
 
 def u_of(orc, which):
@@ -4107,13 +4312,15 @@ def replay(path):
             c = m.group(1)
             ch = {k: (o, nw) for k, o, nw in S["stages"].get("classes", {}).get(c, {}).get("play_changes_natural", [])}
             fails, seen = [], 0
-            for metric, lo, hi, ln in (cards.get(CARD_ALIAS.get(c, c), {}).get("bands", [])):
+            bands = cards.get(card_alias().get(c, c), {}).get("bands", [])
+            dsum = 0.0   # sim batch T2: the same aggregate as card_potion_read, the persona drop. The bands not in play_changes_natural moved less than
+            for metric, lo, hi, ln in bands:   # those 12, so they count as unchanged: the drop is the credit change of the visible bands over every band
                 raw = SCHEMA_RAW.get(metric, metric)
                 if raw in ch:
                     seen += 1
-                    va, vn = band_viol(ch[raw][0], lo, hi), band_viol(ch[raw][1], lo, hi)
-                    if vn > va + CARD_SLACK * band_scale(lo, hi):
-                        fails.append("%s %.1f -> %.1f (band line %d)" % (metric, ch[raw][0], ch[raw][1], ln))
+                    dsum += band_credit(ch[raw][0], lo, hi)[0] - band_credit(ch[raw][1], lo, hi)[0]
+            if bands and 100.0 * dsum / len(bands) > SHAPE_SCREEN_DROP:
+                fails.append("persona fell %.1f (band lines %s)" % (100.0 * dsum / len(bands), ", ".join(str(b[3]) for b in bands if SCHEMA_RAW.get(b[0], b[0]) in ch)))
             if "a.drink_buff" in ch:
                 seen += 1
                 o, nw = ch["a.drink_buff"]
@@ -4237,7 +4444,7 @@ def carry_over(old, cells_now, bin_sha_now=None, behaviour=None, live_now=None):
         lines.append("RESUME: the summary in --out records no simulator hash (an older driver): carried over, UNCHECKED against this binary")
     SUMMARY["stages"], SUMMARY["open_decisions"] = old.get("stages", {}), [d for d in old.get("open_decisions", []) if d.get("stage")]
     SUMMARY["auto_decisions"], SUMMARY["withheld"] = [d for d in old.get("auto_decisions", []) if d.get("stage")], old.get("withheld", [])
-    was = old.get("config", {}).get("cells", "15")
+    was = old.get("config", {}).get("cells", "15") + ("+unfinished" if old.get("config", {}).get("unfinished") else "")   # item C: --unfinished widens the cells of --cells all
     if was == cells_now:
         return lines
     dropped = [k for k in ("joint", "recalib") if SUMMARY["stages"].pop(k, None) is not None]
@@ -4402,6 +4609,34 @@ def followup_args(a, default_stages):
     a.builtin_worth = os.path.abspath(os.path.join(a.out, "potworth-builtin.txt"))
 
 
+def choosable_cells(binary):
+    """Item C: the names of NEW_CELLS (order kept) the binary's --print-choosable lists (Classes::Choosable). A binary that cannot answer stops
+    the driver: never a silent fallback to all 23."""
+    try:
+        r = subprocess.run([binary, "--print-choosable"], capture_output=True, text=True)
+    except OSError as e:
+        raise SystemExit("--cells all reads the finished classes from `%s --print-choosable` and it cannot run: %s" % (binary, e))
+    lines = [l for l in r.stdout.splitlines() if l.strip()]
+    if r.returncode != 0 or not lines:
+        raise SystemExit("--cells all reads the finished classes from `%s --print-choosable` and it failed (rc %d): %s" % (binary, r.returncode, (r.stderr or r.stdout).strip()[-300:]))
+    ok = set(lines[-1].strip().split(","))
+    return [c for c in NEW_CELLS if c in ok]
+
+
+def apply_cells(a):
+    """--cells / --unfinished: sets CELLS and POOLED and adds the sim's --parked (and --unfinished) to a.sim_flags. a.bin must be the binary itself."""
+    global CELLS
+    if a.unfinished and a.cells != "all":
+        raise SystemExit("--unfinished widens --cells all: give --cells all with it")
+    if a.cells != "all":
+        return
+    CELLS = CELLS15 + (list(NEW_CELLS) if a.unfinished else choosable_cells(a.bin))
+    POOLED["beta1"] = ",".join(CELLS)
+    for flag, on in (("--parked", True), ("--unfinished", a.unfinished)):
+        if on and flag not in a.sim_flags.split():
+            a.sim_flags = (a.sim_flags + " " + flag).strip()
+
+
 def main():
     global A, CFG, POOL
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -4410,7 +4645,8 @@ def main():
     ap.add_argument("--sight-knobs", action="store_true", help="search the knobs that read sight too (SIGHT_GATED_*). OFF: the lab's sight is geometry whose error against the engine's rays is not measured")
     ap.add_argument("--smoke", action="store_true", help="a few seeds and knobs, every stage exercised; its numbers are NOT results")
     ap.add_argument("--for-class", help="THE NEW-CLASS WORKFLOW (iaus-sim-v2.md 34.4): one class (a new or changed row), on an --out that holds the earlier run: sets --classes to it and --stages to prep,classes,joint,edge,gap,floor,summary")
-    ap.add_argument("--cells", choices=("15", "all"), default="15", help="15 (default): the Beta 1 cells. all: + the 23 parked T3 / T4 / T5 classes (38 cells; adds the sim's --parked to every run; the pooled stages, rating and logistics cover all 38)")
+    ap.add_argument("--cells", choices=("15", "all"), default="15", help="15 (default): the Beta 1 cells. all: + the parked T3 / T4 / T5 classes the game lets a player pick (the binary's --print-choosable; adds the sim's --parked to every run; the pooled stages, rating and logistics cover them)")
+    ap.add_argument("--unfinished", action="store_true", help="with --cells all: every one of the 23 (38 cells), the classes that are not Classes::Choosable too; adds the sim's --unfinished to every run")
     ap.add_argument("--classes", help="comma list; default every cell of the run (--cells), the furthest from the oracle first")
     ap.add_argument("--worlds", default="builtin,LoreRim,Tuxborn,Vanilla")
     ap.add_argument("--train-world", default="builtin", help="where every value is proposed, trained and gated (train-world plan S1). builtin (default): the generalized round. "
@@ -4462,13 +4698,8 @@ def main():
     check_start(A)
     A.worlds = A.worlds.split(",")
     check_train_world(A)   # the specialized round's refusals (train-world plan 3.5), before any work
-    if A.cells == "all":
-        global CELLS
-        CELLS = CELLS15 + NEW_CELLS
-        POOLED["beta1"] = ",".join(CELLS)
-        if "--parked" not in A.sim_flags.split():
-            A.sim_flags = (A.sim_flags + " --parked").strip()
     A.bin = os.path.abspath(A.bin)
+    apply_cells(A)
     if A.world == "v4" and not os.path.exists(env_index()):
         raise SystemExit("--world v4 needs the library of places: %s is missing (tools/envextract builds it; MFO_ENV_CACHE points elsewhere). --world v3 is the plane." % env_index())
     bin_sha = sha(A.bin)   # of the simulator itself, before any --sim-flags wrapper
@@ -4501,11 +4732,11 @@ def main():
         try:
             old = json.load(open(prev))
             if old.get("config", {}).get("smoke") == A.smoke:
-                for line in carry_over(old, A.cells, bin_sha, same_behaviour, live_identity()):
+                for line in carry_over(old, A.cells + ("+unfinished" if A.unfinished else ""), bin_sha, same_behaviour, live_identity()):
                     log(line)
         except ValueError:
             pass   # cut off by a kill: every stage it held replays from the cache
-    SUMMARY["config"] = dict(CFG, smoke=A.smoke, worlds=A.worlds, bin=A.bin, sim_flags=A.sim_flags, world=A.world, knobs=A.knobs, cells=A.cells, cell_list=list(CELLS), bin_sha=bin_sha, classes=A.classes, stages=A.stages, store=A.store)
+    SUMMARY["config"] = dict(CFG, smoke=A.smoke, worlds=A.worlds, bin=A.bin, sim_flags=A.sim_flags, world=A.world, knobs=A.knobs, cells=A.cells, unfinished=A.unfinished, cell_list=list(CELLS), bin_sha=bin_sha, classes=A.classes, stages=A.stages, store=A.store)
     if TW() != "builtin":   # ONLY when specialized: a generalized summary.json keeps its keys byte for byte
         SUMMARY["config"]["train_world"] = TW()
         SUMMARY["config"]["spec_rule"] = dict(SPEC_RULE)

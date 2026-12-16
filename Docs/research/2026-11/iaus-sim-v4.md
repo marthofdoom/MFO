@@ -2526,29 +2526,138 @@ file kind (`table.FIXED_FILES`, `side_of` town): in the table as the record, nev
 
 The flee no longer needs the class tree (`Disengage::FleeWanted`), so the tree-OFF cells (`melee-off`, `ranged-off`, `mage-off`) flee now. All three baselines were rewritten once (`baseline_builtin.txt`, `baseline_v3_builtin.txt`, `baseline_v4_builtin.txt`), `#meta` lines unchanged. Only `*-off|` lines moved, each with a flee/run metric moved too. One tree-ON line also moved, v4 `thief|balanced|sw/min` 21.2434 to 21.1361: main's own build writes 21.1361, so that line was already stale before this branch. Each baseline compares with `0 metric(s) changed` at 8 threads.
 
-## 29. Cost cuts, the measured budget and the freeze candidate (s5-plan.md package S5-F, branch `feat/s5-f`, 2026-12-15)
+## 29. Sim batch T2: unfinished classes out of the sim, the class report's metrics and the shape gate (branch `feat/sim-batch-t2`, 2026-12-15)
 
-Section 27 was taken by CA-1 and 28 by the classless-flee baseline rewrite (main) while S5-F ran, so S5-F's record is 29 (a concurrent branch, `feat/sim-batch-t2`, also adds a section: whichever merges second renumbers). Numbers, tables and verdicts live in s5-plan.md 7.1 (the 20 fights with the claim and the order race), 7.2 (the cuts, the cut-4 replay table), 8 (the round re-priced) and 9.1 (the residue arms). This section is what was built and how it was proven.
+Plan: `Docs/research/2026-12/sim-batch-t2-plan.md` (Fable). marth's rulings on its open questions (2026-12-15): the shape thresholds are gated now
+with labelled placeholders and derived next; only the correctness rulings stay hard; item A (hold an untested control cast) is DROPPED
+("What woudl a real human do? He would try it.").
 
-### 29.1 Built
+### 29.1 Item C: a class that is not finished is not run
+
+marth: "we will grey out any unfinished class and not run it in the sim until its ready".
+
+- `SimClass::choosable` (`Setup.h`) is `Classes::Choosable` of the class's row (`RealClasses.cpp`, the game's own predicate: tier cap and Finished).
+  The three tree-OFF base cells copy a T1 row and are always choosable. TO CHANGE which classes the sim runs: `Classes::Choosable`, nothing in the sim.
+- `sim.cpp`: ONE test, `RunsAsCell(c)` = `c.choosable || g_unfinished`, and `ScenarioRuns` (the scenario's subject class through the same test).
+  `--classes real` and no `--classes` run the classes that pass it: the class report, the rating-only table, the potion, damage, decline and disengage
+  reports, the headline J (`Objective`'s scope, which keeps the original scenario and class indexes, so its fights do not move) and the named scenarios.
+  A class NAMED in `--classes` or `--opt-class` that fails it is an error (exit 2, "class <slug> is not finished (Classes::Choosable): pass --unfinished
+  to run it"), never a silent drop. `--unfinished` runs them all. The class table keeps every row: companions, `Mastered()` and curve rows read all 38.
+- Not finished today: `ranger`, `wizard` (Todo rows), the eight T4 classes and `dragonborn`. 27 cells run (`--print-choosable` prints them).
+- The headline of a run with no `--classes` says `covers=all finished classes` (`all classes` with `--unfinished`).
+- NOT filtered (they never ran unfinished classes by default): the loot report (the three T1 cells by default), the path report (Beta 1 by default) and
+  the logistics world (`Logistics.h`, every class by default; outside this batch's files, so it still plays every row there).
+- `tune_driver.py --cells all` = the 15 + the names of `NEW_CELLS` the binary's `--print-choosable` prints (order kept, `choosable_cells`, `apply_cells`).
+  `--cells all --unfinished` = all 38 and adds the sim's `--unfinished` to every run. `summary.json config.unfinished` records it, and a resumed
+  `--out` whose `--unfinished` differs drops joint and recalib like a `--cells` change. All shipped round manifests use `--cells 15`: unaffected.
+- Trap kept (plan 1.3): the class report seeds a cell by its index in the NARROWED list, so a `real` run plays other fights for every class after the
+  first one left out. No committed number is a `real` run. The seeding is not changed here.
+- Proof: `run.sh --compare` on each of the three committed baselines (all 15 Beta 1 cells, all choosable) prints `0 metric(s) changed`. New CLI checks
+  (`SIM_CLITEST`): `--print-choosable`, the refusal by name, `--unfinished`, a `real` class report with no unfinished row.
+
+### 29.2 Item B: four metrics redefined, the bands informational, the shape gate
+
+marth 2026-12-15: "Right the oracle is teaching each class how to play its class the best. So if its numbers differ from whatever ruling I have, thats
+probably ok as long as teh overall shape of actions represents what that class is supposed to be".
+
+The metrics (the old reading stays under a new name, so old tables stay readable):
+
+| Key | Now | Old reading |
+|---|---|---|
+| `powShare%` | STARTED power attacks over started swings + power attacks of the subject (`Tally::atkStarted`, the ch.18 window's unit). -1 under 8 started | `powTime%` (seconds in the body) |
+| `pow/min` | the power attacks his ROW or IAUS pick fired (`StartSwing` fromIaus, `Tally::powIaus`) | `powAll/min` (the engine's draws too) |
+| `prio%` | his own choice: of the hostile acts he starts (swing, power, shot, cast at a foe) while a priority foe (tag healer, caster, archer) and another foe are up, the share at a priority foe (`Fight::NotePrio`) | `killOrd%` (the party's kill order) |
+| `contact%` | unchanged, plus `contact.corner%` (the one cornered reader, `pathCorneredSec`, moved this step), `contact.rush%` (the episode was opened by the foe: at its first step, over the last `kHistSec` = 1.0 s the nearest foe in contact closed more of the gap than he did; latched to the episode's end; `Fight::posHist`, `ContactOpener`), `contact.chosen%` (he walked in), `contact.unknown%` (fix round, review F6: the episode began without a full contiguous second of positions, the fight's first second, the first second after he got up, a body past `kHistBodies`; never latched as chosen). The four sum to `contact%` | |
+
+The bands of the classes that keep their distance (14 rows, every `atMost("contact%", ...)` but the Thief's) read `contact.chosen%` with the same
+number. The presence bands (`atLeast("contact%", ...)`) and the Thief keep `contact%`. The `P-<class>-<n>` ruling ids do not move; their metric does,
+so a dashboard trend of `rulings_pass_pct` steps once here (and once more in the fix round: the soft ruling `W-CTRL-REPEAT` is a new row).
+
+CHANGED MEANINGS OUTSIDE THE BANDS (fix round, review F7): the results file's `power_per_min` (`Results.h` SchemaMetrics, `pow/min`) and so the
+dashboard's "power/m" column now mean the power attacks his row or IAUS pick fired, not every power attack (the engine's draws are `powAll/min`): its
+trend steps once here. The scenario headline metric `prio%` (`Scenarios.h`) is now the subject's own choice of target, not the party's kill order
+(`killOrd%`): a scenario's `prio%` trend steps once too. The dashboard keeps its labels (a relabel is a follow-up). And the driver's card screen no
+longer fails a band that the start table sampled and the new one did not: the persona counts only the sampled bands, so a failing band that vanishes
+can RAISE the persona (acceptable for a screen; the round's oracle gate is the gate).
+
+Hard and informational (marth's ruling 2): only the correctness rulings stay hard (`R-NO-SPLASH`, `R-BAD-FACTS`, `R-INVALID`, `R-BUDGET`). Every class
+band (`P-<class>-<n>`) and the two mage-melee rulings are `"informational":true` in the results file: `pass` now means "inside the card".
+
+THE SHAPE GATE (`Playstyles.h`, after `Persona`): `ShapeMatch` (per band: full credit when IAUS is inside the card's bound OR where the oracle is,
+`max(BandCredit(I), 1 - |I - O| / max(5, 0.5 |bound|))`; a band IAUS has no sample of is skipped; under half the bands sampled = -1) and ONE table,
+`kShapeGate{ oracleMin 60, iausMin 70, dropSe 2 }`, all labelled PLACEHOLDERS (marth's ruling 1: gate now, derive next; derivations in the table's comment and
+the plan's 2.6). The gap pass prints, per class, from the SAME gap fights `ORCSURV` reads:
+`SHAPE <class> pers.O <x> pers.I <y> shape.I <z> => OK | ORACLE-OUT | IAUS-OUT | NO-SAMPLE | NO-CARD` and one `SHAPEBAND` line per band (the sheet
+marth reads). `NO-CARD` (not in the plan): a class with no card in force (a parked row without `--parked`). The three tree-OFF cells play their role's
+card (fix round, review F3: `Playstyles.h kCardAlias`, ONE table, `CardOf`; the driver's `card_alias()` parses it, so the sim's SHAPE, the sim's
+`persona` metric and the driver's card screen grade the same card; rulings, forbid bits and passives still read the cell's own row).
+`class_gaps[]` in the results file gains `pers_o`, `shape_i`, `shape_verdict`. The `CHECKS` line and the exit code do not read the shape.
+
+The driver (`tune_driver.py`):
+- the card screen (`card_potion_read`, the replay's class card read): the per-band rows are kept as `"verdict":"info"`; the gate is ONE aggregate, the
+  persona (`persona()`, the mirror of `Persona`, tested equal to the sim's own on the committed v4 baseline): FAIL when `persona(new) < persona(start) -
+  max(SHAPE_SCREEN_DROP, 2 se)`. `SHAPE_SCREEN_DROP = 10` PLACEHOLDER (derivation beside it). `CARD_SLACK` is only the info rows' tolerance now.
+- the oracle gate (`oracle_gate_check`): parses the `SHAPE` / `SHAPEBAND` lines of its own gap runs (`gap_parse` "shape"), the means per cell and table
+  (`shape_of`, with `shape_i_se` from the per-run spread) graded by `shape_verdict` (the mirror of `ShapeVerdict`, thresholds read from `kShapeGate`,
+  never copied). The rule is `shape_fail` (fix round, review F1 to F3 of 709a7a4e), per cell: FAILS on `NO-SAMPLE` on the table (closed); on `NO-CARD`
+  for a cell with a card in force (`card_in_force`: its alias's row, `kBeta1Classes` or `--parked`; a lost card is not a pass); on `ORACLE-OUT` on the
+  table and not on its base AND pers.O dropped by more than `dropSe` se (`oracle_dragged`; the class oracle is a rollout over IAUS, so the table dragged
+  the teacher out of character; a noisy flip near `oracleMin` is treated as out on both); and when shape.I on the table is under `iausMin` AND under
+  the base's by more than `dropSe` se (a cell near the line does not flip on noise, and a cell already out on its base is gated on its drop, never
+  exempt). Both ses are of the PAIRED per-run differences (`paired_drop`: runs aligned by index, same seed and world; runs that cannot be paired fail
+  closed; review F-A / F-B of 086fc039). An `ORACLE-OUT` not failed as dragged is also an open decision with the per-band sheet. The
+  result dict gains `shape`, `shape_bad`, `shape_gate`; the round's history entry (`live/run_round.py round_record`) records the verdicts, pers.O,
+  shape.I and its se per cell and table, `shape_bad` and `shape_gate`.
+- the round manifests' gate strings name the shape gate.
+
+Baselines: the three were rewritten once. PROOF (`--utility v1`, `--classes beta1`, each world): with the lines of `powShare%`, `pow/min`, `prio%` and the
+new keys (`powTime%`, `powAll/min`, `killOrd%`, `contact.corner%`, `contact.rush%`, `contact.chosen%`, `ctrlFail.first%`, `ctrlFail.repeat%`,
+`ctrlFail.rider%`) removed, old and new are identical (17291, 17292, 20160 lines; `#meta` equal). `powTime%`, `powAll/min`, `killOrd%` equal the old
+`powShare%`, `pow/min`, `prio%` line for line (270 each). `contact%` equals the sum of its three parts on every cell (worst 0.00011, the printing).
+
+### 29.3 Item A dropped, the control-fail split instead
+
+marth 2026-12-15, asked what a Warlock does with an untested control spell on a new foe: "What woudl a real human do? He would try it." The first cast at a
+new (spell, foe) pair stays a try (no hold, no DLL change). The control fails are split where the cast lands (`World.h`, the subject's): `ctrlFail.first%`
+(a failed first try at the pair this fight: expected, informational), `ctrlFail.repeat%` (a failed retry the will-work mirror answers No for, read before
+this landing's zero-effect reading can hold the pair: should not happen, rare is fine), `ctrlFail.rider%` (a failed retry the mirror still answers Yes
+for: the spell's damage lands, the foe's paralysis immunity is not seen yet, or the pair is not held yet after `kZerosToHold` readings; by design, so it
+includes the by-design second try at an immune foe). Shares of `ctrlCasts`; they sum to `ctrlFail%`.
+
+SOFT, NOT A GATE (fix round, review F4; marth 2026-12-15: "soft, it shouldnt happen. But its not a problem if its rare"): `Results.h` rulings gain
+`Ruling::warn` and the row `W-CTRL-REPEAT` (`ctrlFail.repeat% <= 2`, a LABELLED PLACEHOLDER: one repeat in 50 control casts; derive it as the highest
+per-cell reading over the natural cells at 48 fights on a known-good table plus 2 se, rounded up). It is informational: the sim prints one
+`WARN W-CTRL-REPEAT <class>: ...` line per natural cell outside it (never the CHECKS line or the exit code), the results file marks the row
+`"warn":true`, and the dashboard lists it under "WARN" (report) and tags it WARN (detail view). The report's "FAILING RULINGS" now counts the hard
+rulings only; the informational class bands are listed apart as "OUTSIDE THE CARD".
+
+Measured on the branch: `ctrlFail.repeat%` = 0 and `ctrlFail.rider%` = 0 in every cell of the three baselines and of `--world v4 --seed 1 --fights 48
+--classes beta1 --class-oracle 0 --rating 0` (default utility). Every control fail is a first try. Warlock natural: 55.9 % (v4, 48 fights), 63.6 / 46.2 / 55.6 %
+in the v2 / v3 / v4 baselines. So no WillWork defect is seen: the remaining fails are the tries a person would make.
+
+## 30. Cost cuts, the measured budget and the freeze candidate (s5-plan.md package S5-F, branch `feat/s5-f`, 2026-12-15)
+
+Sections 27 (CA-1), 28 (the classless-flee baseline rewrite) and 29 (sim batch T2, `feat/sim-batch-t2`) were taken on main while S5-F ran, so S5-F's record is 30 (renumbered from 29 when the fix round 3 merged main `4dd27904`). Numbers, tables and verdicts live in s5-plan.md 7.1 (the 20 fights with the claim and the order race), 7.2 (the cuts, the cut-4 replay table), 8 (the round re-priced) and 9.1 (the residue arms). This section is what was built and how it was proven.
+
+### 30.1 Built
 
 - `--oracle-order-pair <U>` (`Oracle.h OracleCfg::orderPair`, `orderPairW`): the order race's own pair width. Unset, the order race uses the action race's (`pairW`), so every existing output is unchanged. Cut 4's replay passes only at 0 (twins only, with `--oracle-nmin 4`): every road-on run sets `--oracle-order-pair 0`.
 - The oracle dump (`--oracle-dump`) carries what the strict road's pick reads: `pick` (the option played), `di` / `dl` (the defaults `Choose` was given), per option `f` (its fresh streams) and `gd` (the pair guard), and for an order race `g` (the first option that is the same order). `--oracle-dump-only actions|orders` (DIAGNOSTIC) keeps one kind of race out of a dump. The fresh streams are paid only by the dump.
 - `oracle_replay.py` rewritten to mirror `RunRace` line for line, the twin rule under the pair rule, `Choose`, and the order races in their own table. `tcrit` carries `Oracle.h TCrit`'s fifth term under 8 streams: without it the nmin-4 replay was off by one decision in 30. (Corrected by the review, F7: 15.7's replay PREDATES the C++ fifth term, so 15.7 was right for the race of its time; what is stale is that the race the tune runs, with the fifth term, was never re-measured. 15.7 is annotated.) `--check [--pair=<effective width>] [--nmin=N]` asserts the dump's own played option and rollout count. Fix round: every dump line records the race it ran (`rp` the pair width `RunRace` used, `nm` nmin, `cl` the ceiling; `Oracle.h DumpRaceTag`, review F12) and `--check` reads them, the switches only override; a dump without the tag prints a warning. A dump without the guards (`gd`, from before S5-F) is replayed with C++'s own guards: the default and the incumbent for an order race, IAUS's pick and the action he is on for an action race (review F8; an alternate's pick is not in such a dump).
 - `--mode-lines` (`ModeSet.h ModeOpts::lines`): `--mode-test` prints one `MODESCEN` line per (scenario, class) with each arm's mean, fights and standing.
-- `tools/iaus_sim/residue_arms.py` (`run` / `read`): the residue arms of s5-plan.md 9, paired by scenario, flips pooled over the classes, a three-way verdict (s5-plan.md 13 decision 7 holds whether it stands). TO ADD A ROW: a `kResidue` row in `Move.h` and an entry in `ROWS`. Fix round (review F6): the lead reads only arms that played the full fight count; `run` refuses an unknown switch and reuses an arm's output only when its `<arm>.meta.json` (simulator and calibration sha256, `--n`, `--fights`, `--caps`, the residues) matches; the verdict prints its marks (no multiplicity control, a one-mark row is labelled); tests `tools/iaus_sim/test_residue_arms.py`.
-- `tune_driver.py ORACLE_ORDER_CUTS` + `oracle_cut_args` (fix round, review F1): `--oracle-order-pair 0` on every oracle command that plays a road, nothing on a road-off one (its cache key unchanged).
+- `tools/iaus_sim/residue_arms.py` (`run` / `read`): the residue arms of s5-plan.md 9, paired by scenario, flips pooled over the classes, a three-way verdict (s5-plan.md 13 decision 7 holds whether it stands). TO ADD A ROW: a `kResidue` row in `Move.h` and an entry in `ROWS`. Fix round (review F6): the lead reads only arms that played their line's full fight count (the `MODESCEN` line's own `n=`, per line since fix round 3, review r2 R2); `run` refuses an unknown switch and reuses an arm's output only when its `<arm>.meta.json` (simulator and calibration sha256, the fixtures' hash (`--envs`, passed to the simulator as `MFO_SIM_ENV_DIR`; fix round 3, review r2 R6), `--n`, `--fights`, `--caps`, the residues) matches; the verdict prints its marks (no multiplicity control, a one-mark row is labelled); tests `tools/iaus_sim/test_residue_arms.py`.
+- `tune_driver.py ORACLE_ORDER_CUTS` + `oracle_cut_args` (fix round, review F1): `--oracle-order-pair 0` on every oracle command that plays the strict road, nothing on a road-off one (its cache key unchanged). Fix round 3 (review r2 R1): the road is read from the mode the simulator will run (`ORACLE_ROAD_MODES` + `oracle_plays_road`, in `sim.cpp`'s dispatch order: `--mode-test --mode-oracle` and `--mode-accept` without `--mode-iaus-only` put the strict road on themselves), else from a strict `--position-road`. Nothing in the repo builds those mode commands yet (s5-plan.md 7.2 names the owner).
 - `MFO_SIM_ENV_DIR` (`Env.h g_envDir`, fix round, review F2): the fixtures' folder at RUN time, before the `SIM_ENV_DIR` baked in at build time.
 - NOT built: cut 5 (static spots), cut 6 (the frozen rollout pass, to be measured after S1b's RayMemo lands, cap 28 to 39 percent), the place clustering of cut 4 (off by default, `ORCORDER clustered 0.0`).
 
-### 29.2 Proof
+### 30.2 Proof
 
 - Identity (`_tuning/s5-f/compare.py`, outputs under `store.norm_output`): the freeze candidate `sim2` and `sim1` (the same code without the flag) against `simbase` (main `88fa88d3`) on 14 command shapes (road off v2, v3, v4, v4 on the list, point, strict, strict with kite, the spot test, the unit and util tests, the mode test, the mode generator, the road-off and the strict oracle) at 1 and 8 threads: the same output everywhere but the mode generator's header `bin=` (the FNV of the binary, by design: the rest of those lines is equal). The whole `--baseline` metric tables of v4, point, strict and strict with kite at 1 and 8 threads: the same.
 - 1 against 8 threads: the road-off and the strict oracle differ between 1 and 8 threads in BOTH binaries (main too). Re-read for this section: under `norm_output` the 1-thread and 8-thread outputs are the same multiset of lines, only the ORDER of the per-fight lines differs. The values do not.
 - `_tuning/s5-f/proof/RESULT` (from `proof.sh`) says SOME-DIFF only because its `sed` misses the tabular `dec.us` column (host time). It is not the reader: `compare.py` is (review F12), and it gives the result above.
 - Replay: `oracle_replay.py --check` 0 differences on 142 order decisions (knight 30, archer 19, warrior 66, evoker 27) and on the smoke dump (85). Planted mutants on the smoke dump: without `Choose` 61 differ, without the order group 25 differ.
 
-### 29.3 The freeze candidate
+### 30.3 The freeze candidate
 
 `_tuning/s5-f/sim2`, sha256 `3eb432978f6074834094d3a9dcbb7ae8b87c37dd3c76104681901f445d9b4ae9`, built at code `c2f4e9c0` (`_tuning/s5-f/build.sh`, -O2, the gen'd vocabulary and sim knobs as `run.sh`).
 
@@ -2556,9 +2665,17 @@ The branch then merged main `a0cfdc92`. Of the sim's inputs main changed `native
 
 **What the sha256 does not pin (review F2).** `sim2` reads its fixtures at RUN time from the folder baked into it: `.claude/worktrees/agent-ae89e124131253878/tools/iaus_sim/envs` (seen with `strings`), and it has no override (the `MFO_SIM_ENV_DIR` override came after it). If that worktree is removed `sim2` exits 2; if another checkout sits at that path it plays those fixtures without a word. So the freeze also pins the fixture folder by its hash, `cd <envs> && LC_ALL=C sha256sum *.mfoenv | sha256sum` = `e04f3aab386688c765ce31aaceecf03ac2ab61c2957e83550422fcaf1cea5124` (54 files; the same in that worktree and in the committed `tools/iaus_sim/envs` of this branch, unchanged since 6b7bdc7d). The worktree must stay until a re-freeze. `_tuning/s5-f/compare.py` also imports `store.py` from it.
 
-**sim2 is no longer the merged branch's code (fix round, 2026-12-15).** The fix round merged main `ea778ebb`, which brings `fix/classless-flee` into the simulator (`native/iaus/Disengage.h FleeWanted`, `Oracle.h` Ext::Flee, `Policy.h`; section 28): the tree-OFF cells flee now. For a tree-ON class nothing changes (both predicates required the tree before and the flee test is the same), so the S5-F measurements, all on tree-ON classes, stand. But the round's 15 cells include the three tree-OFF ones, so **a RE-FREEZE is owed before the round**: build from the branch's head with the same script into a durable folder, run it with `MFO_SIM_ENV_DIR` pointing at a durable copy of `envs/` whose hash is the one above, and record the new sha256 here. Not done in the fix round (the brief forbids touching `_tuning` and the old worktree).
+**sim2 is no longer the merged branch's code (fix round, 2026-12-15; rewritten by fix round 3, review r2 R3 and R7).** Two merges of main moved the simulator under it. (1) Main `ea778ebb` brought `fix/classless-flee` (`native/iaus/Disengage.h FleeWanted`, `Oracle.h` Ext::Flee, `Policy.h`; section 28): the tree-OFF cells flee now. The same merge ALSO changed `native/classes/ClassTable.cpp` (a sim translation unit: the Conjurer's summon rows applied and re-ordered, the G1 sneak Todo rows dropped) and `native/classes/Classes.h`. Checked by the review on the class report (seed 1, 24 fights, the timing column ignored): sim2 against a build of 79db7676, knight and conjurer identical, mage-off differs. Conjurer is one of the 8 mode classes of every residue arm and its `MODESCEN` shape was NOT re-checked, so the re-freeze proof below includes it rather than assuming tree-ON = unchanged. (2) Main `4dd27904` brought sim batch T2 (section 29): the driver now calls `<bin> --print-choosable` (`--cells all`; `choosable_cells` exits if the binary cannot) and its oracle gate parses the gap runs' `SHAPE` lines (a binary without them gives NO-SAMPLE, and `shape_fail` fails closed on every cell). A binary built before 4dd27904 cannot serve main's `--oracle-gate` round.
 
-### 29.4 Differences from the plan
+**THE RE-FREEZE, exactly (owed before the round; not done in the fix rounds, the briefs forbid `_tuning` and the old worktree).**
+1. **Build** from THIS merged head (the s5-f branch after its merge of main `4dd27904`, fix round 3), never from 79db7676 or sim2's code: the same script as sim2 (`_tuning/s5-f/build.sh`, `run.sh`'s -O2 line, `gen_vocab`, `simknobs`), into a DURABLE folder (not `/tmp`, not a worktree that will be removed).
+2. **Fixtures**: copy `tools/iaus_sim/envs` to a durable folder and run the binary with `MFO_SIM_ENV_DIR` = that copy (or bake `SIM_ENV_DIR` to it). Verify the copy: `cd <copy> && LC_ALL=C sha256sum *.mfoenv | sha256sum` typed in an en_US.UTF-8 shell = `e04f3aab386688c765ce31aaceecf03ac2ab61c2957e83550422fcaf1cea5124`. NOTE (fix round 3): that command's glob is expanded by the shell BEFORE `LC_ALL=C` applies, so the pin is the en_US glob order (`doorway.mfoenv` before `doorway-open.mfoenv`). With the glob in C order too, `(export LC_ALL=C; sha256sum *.mfoenv | sha256sum)`, the same 54 files give `90288885b569b8e4c5136c896410fa1e2a4c24f0a00ef01d22b7cd73e6ea7a5e`; that C form is what `residue_arms.py` records (`fixture_hash`). Record both.
+3. **Re-measure the mode calibration** (review r2 R3b): the calibration table is bound to the binary (`--mode-test` / `--mode-accept` with `_tuning/s5-f/calib/gen.txt` on a new build refuses: "the table is of another run ... bin=... wanted bin=..."). Re-run `--mode-calib` (gen, 120 scenarios, caps `strict`; about 2,750 user s) on the new binary into the durable folder.
+4. **Pin beside the binary** (the freeze record, here): its sha256, the commit it was built from, the fixture hash (both forms), the new calibration table's sha256, and `tools/iaus_sim/Playstyles.h`'s blob id at that commit (`git rev-parse <commit>:tools/iaus_sim/Playstyles.h`): main's driver reads `kShapeGate` from the CHECKOUT's `Playstyles.h` at run time (`tune_driver.py shape_gate`), not from the binary, so the round must run from a checkout at that commit or one with the same blob.
+5. **Proof** (`compare.py`, outputs under `store.norm_output`): copy `_tuning/s5-f/compare.py` and the `store.py` it imports out of the `agent-ae89e124131253878` worktree into the durable folder first; only then may that worktree go. Run the 14 command shapes of 30.2 at 1 and 8 threads, the new binary against sim2. Expected deltas, and ONLY these: the three tree-OFF cells (`melee-off`, `ranged-off`, `mage-off`; classless flee); sim batch T2's redefined metrics (`powShare%`, `pow/min`, `prio%`, the `contact%` split corner / rush / chosen / unknown); the new `SHAPE`, `SHAPEBAND` and headline `covers=` lines; and the generator header's `bin=`. PLUS one more shape: `--mode-test --mode-source gen --mode-lines --mode-class conjurer` on the DESIGN family (the residue arms' command, a few scenarios, with each binary's own calibration table), whose `MODESCEN` lines must be the same (review r2 R7: the Conjurer's ClassTable rows moved). Any other delta stops the freeze.
+6. After the proof: the 12 residue arms stay as read-only evidence (their provenance binds them to sim2 and the old table; `residue_arms.py run` will not reuse them on the new binary). Nothing else of S5-F's numbers needs re-measuring if the proof holds: 7.1's timing, the cut-4 replay table, the pilot cost and the residue arms are all on the 8 tree-ON mode classes.
+
+### 30.4 Differences from the plan
 
 - The residue arms ran 12 of 25 arms, 120 scenarios not 180, caps `strict` (s5-plan.md 9.1 names the 13 not run).
 - The oracle pilot ran scenarios 0 to 5 (not 40) at 4 lucks. The judge resolves no scenario under 8 lucks, so the pilot measured cost and not the resolved share. 5.5 and section 8 count about 4 fights a scenario, the judge needs at least 8: s5-plan.md 8 records the conflict for a decision.
