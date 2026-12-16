@@ -1198,7 +1198,7 @@ def native_default(header, struct, member):
 # are PLACEHOLDERS (no marth number; hand values are placeholders the sim derives later).
 BUFF_STOCK = {
     "low_cap": BUFF_SHARE_CAP,   # LOCKED types: % of action time on their drinks; emergency only, the share may not rise (the gate before the ruling)
-    "reserve": int(native_default("ConsumableWorth.h", "WorthTable", "buffTypeReserve")),   # the game's WorthTable::buffTypeReserve (3): MORE than this unlocks a type
+    "reserve": int(native_default("kernel/KWorth.h", "WorthTable", "buffTypeReserve")),   # the game's WorthTable::buffTypeReserve (3): MORE than this unlocks a type
     "high_cap": 8.0,             # PLACEHOLDER: UNLOCKED types: the share may rise up to this % of his action time (DRINK_SHARE_CAP's size, all potions)
 }
 EMERGENCY_HP_PCT = 50.0  # PLACEHOLDER: an emergency drink happens at or under this health %; read from buffDrinkAt% when the simulator reports it (it does not yet)
@@ -4220,7 +4220,7 @@ def render_md():
         for c, r in s["classes"].items():
             L.append("- %s: %d dead (full list in summary.json); live and not searched (over the cap): %s" % (c, len(r["dead"]), ", ".join(r.get("not_searched", [])) or "none"))
         L.append("")
-    for stg, hdr, native in (("worth", "The worth-the-gold table (iaus/ConsumableWorth.h WorthTable)", "ConsumableWorth.h"), ("loot", "The IAUS loot table (iaus/LootNeed.h LootTuning)", "LootNeed.h")):
+    for stg, hdr, native in (("worth", "The worth-the-gold table (iaus/kernel/KWorth.h WorthTable)", "kernel/KWorth.h"), ("loot", "The IAUS loot table (iaus/LootNeed.h LootTuning)", "LootNeed.h")):
         if stg not in s:
             continue
         r = s[stg]

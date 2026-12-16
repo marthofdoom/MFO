@@ -55,7 +55,7 @@ if [[ -z "${SIM_NOBUILD:-}" ]]; then
     # resolve to native/ and its rewrite would be silently ignored (backlog MFO-B992).
     P="${OUT}.patch"; rm -rf "$P"; mkdir -p "$P/iaus/kernel"; cp "$ROOT"/native/iaus/*.h "$ROOT"/native/iaus/*.cpp "$P/iaus/"; cp "$ROOT"/native/iaus/kernel/*.h "$P/iaus/kernel/"
     : > "$GEN/simknobs.h"; printf '#pragma once\n#define MFO_SIM_KNOBS 1\n' >> "$GEN/simknobs.h"
-    for spec in Reposition.h:kCloseSlack Reposition.h:kMinimumFrac Generate.cpp:kRangeVeto Catalogue.cpp:kPostureDist; do
+    for spec in kernel/KReposition.h:kCloseSlack kernel/KReposition.h:kMinimumFrac Generate.cpp:kRangeVeto Catalogue.cpp:kPostureDist; do
         F="${spec%%:*}"; N="${spec##*:}"
         n="$(grep -c -E "constexpr float ${N} = [-0-9.]+f;" "$P/iaus/$F" || true)"
         if [[ "$n" != 1 ]]; then echo "run.sh: expected exactly one 'constexpr float $N = <number>f;' in native/iaus/$F, found $n" >&2; exit 2; fi

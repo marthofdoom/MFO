@@ -4,8 +4,13 @@
 // view the very bits it gives the Snapshot, and that each view's defaults are the host struct's. A slot world (G6a) builds its views from its own
 // arrays, not through this.
 // The scalars are copied through the contract's X-lists (MFO_K_*_SCALARS), so a member added to a list is copied and compared here by itself.
+// G4c1: the kit, its potion records and the perk read (KitView, PotionBuffView, PerkReadView) and the buff roles, in a tree that has them
+// (DLLEQ_VIEW4C: kernel/KSpellWorth.h is G4c1's); the arrays are copied through MFO_K_*_ARRAYS the same way.
 #include "iaus/Snapshot.h"
 #include "iaus/kernel/KSnap.h"
+#if __has_include("iaus/kernel/KSpellWorth.h")
+#define DLLEQ_VIEW4C 1
+#endif
 
 #include <cstring>
 #include <deque>
@@ -82,8 +87,43 @@ namespace DllEquiv {
             v.book.entries = Keep(spells, std::move(es));
             v.willWork = Keep(notes, a.willWork);
             v.liveStreams = Keep(notes, a.liveStreams);
+#if defined(DLLEQ_VIEW4C)
+            v.book.kit = Of(a.book.kit);
+            v.buffRoles = a.buffRoles;
+            v.perks = Of(a.perks);
+#endif
             return v;
         }
+#if defined(DLLEQ_VIEW4C)
+#define DLLEQ_COPYARR(T, n, N) for (std::size_t i = 0; i < (N); ++i) v.n[i] = a.n[i];
+        PotionBuffView Of(const PotionBuff& a) {
+            PotionBuffView v;
+            MFO_K_POTIONBUFF_SCALARS(DLLEQ_COPY)
+            return v;
+        }
+        BuffTypeStockView Of(const BuffTypeStock& a) {
+            BuffTypeStockView v;
+            MFO_K_BUFFTYPESTOCK_ARRAYS(DLLEQ_COPYARR)
+            return v;
+        }
+        KitView Of(const Kit& a) {
+            KitView v;
+            MFO_K_KIT_SCALARS(DLLEQ_COPY)
+            MFO_K_KIT_ARRAYS(DLLEQ_COPYARR)
+            for (std::size_t i = 0; i < kBuffKinds; ++i) v.buff[i] = Of(a.buff[i]);
+            for (std::size_t i = 0; i < kSkillLines; ++i) v.skillBuff[i] = Of(a.skillBuff[i]);
+            for (std::size_t i = 0; i < 3; ++i) v.restoreFood[i] = Of(a.restoreFood[i]);
+            v.buffTypes = Of(a.buffTypes);
+            return v;
+        }
+        PerkReadView Of(const PerkRead& a) {
+            PerkReadView v;
+            MFO_K_PERKREAD_SCALARS(DLLEQ_COPY)
+            MFO_K_PERKREAD_ARRAYS(DLLEQ_COPYARR)
+            return v;
+        }
+#undef DLLEQ_COPYARR
+#endif
 #undef DLLEQ_COPY
     };
 
@@ -95,6 +135,23 @@ namespace DllEquiv {
         { const Combatant h{}; const CombatantView v{}; MFO_K_COMBATANT_SCALARS(DLLEQ_CMP) }
         { const SpellEntry h{}; const SpellEntryView v{}; MFO_K_SPELLENTRY_SCALARS(DLLEQ_CMP) }
         { const Snapshot h{}; const SnapView v{}; MFO_K_SNAPSHOT_SCALARS(DLLEQ_CMP) }
+#if defined(DLLEQ_VIEW4C)
+#define DLLEQ_CMPARR(T, n, N) for (std::size_t i = 0; i < (N); ++i) { const T x = h.n[i], y = v.n[i]; if (std::memcmp(&x, &y, sizeof(T)) != 0) ++bad; }
+        { const PotionBuff h{}; const PotionBuffView v{}; MFO_K_POTIONBUFF_SCALARS(DLLEQ_CMP) }
+        { const BuffTypeStock h{}; const BuffTypeStockView v{}; MFO_K_BUFFTYPESTOCK_ARRAYS(DLLEQ_CMPARR) }
+        { const Kit h{}; const KitView v{}; MFO_K_KIT_SCALARS(DLLEQ_CMP) MFO_K_KIT_ARRAYS(DLLEQ_CMPARR) }
+        { const PerkRead h{}; const PerkReadView v{}; MFO_K_PERKREAD_SCALARS(DLLEQ_CMP) MFO_K_PERKREAD_ARRAYS(DLLEQ_CMPARR) }
+        {   // the kit's own records (each a PotionBuff, default) and the snapshot's buff roles
+            const Kit kh{}; const KitView kv{};
+            for (std::size_t j = 0; j < kBuffKinds; ++j) { const PotionBuff& h = kh.buff[j]; const PotionBuffView& v = kv.buff[j]; MFO_K_POTIONBUFF_SCALARS(DLLEQ_CMP) }
+            for (std::size_t j = 0; j < kSkillLines; ++j) { const PotionBuff& h = kh.skillBuff[j]; const PotionBuffView& v = kv.skillBuff[j]; MFO_K_POTIONBUFF_SCALARS(DLLEQ_CMP) }
+            for (std::size_t j = 0; j < 3; ++j) { const PotionBuff& h = kh.restoreFood[j]; const PotionBuffView& v = kv.restoreFood[j]; MFO_K_POTIONBUFF_SCALARS(DLLEQ_CMP) }
+            const Snapshot sh{}; const SnapView sv{};
+            if (sh.buffRoles.melee != sv.buffRoles.melee || sh.buffRoles.ranged != sv.buffRoles.ranged || sh.buffRoles.caster != sv.buffRoles.caster
+                || sh.buffRoles.sneaks != sv.buffRoles.sneaks) ++bad;
+        }
+#undef DLLEQ_CMPARR
+#endif
 #undef DLLEQ_CMP
         return bad;
     }

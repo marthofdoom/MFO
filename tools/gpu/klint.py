@@ -6,7 +6,7 @@ native/ and tools/ (the sim's tools/iaus_sim/k/ once G6a adds it). One finding a
 
 A line may carry `// klint-allow(<rule>): <why>` for a deliberate use (KCore.h's own libm forwarding, the device sqrt). The why is required.
 
-Two rules look past the line (G2 review F2):
+Three rules look past the line (G2 review F2; list-size G4c1, MFO-B1004):
   mutable-global  a variable declared at namespace scope that is not constexpr / top-level const (one copy every lane races on, like a
                   mutable static): in kernel files every such variable, elsewhere the __device__ / __managed__ / __constant__ ones.
   hd-call         an MFO_HD body may call only MFO_HD functions (collected over the whole linted tree, K:: included), language
@@ -21,6 +21,10 @@ Two rules look past the line (G2 review F2):
                   (Pod p(x)). An UNQUALIFIED call is still name-based, not overload-resolved: a host function that shares its name with an
                   MFO_HD one is not seen (accepted: the kernel folder keeps one name per function; host adapters of the same name live in
                   another namespace, and a kernel body calls them only qualified, which fails).
+  list-size       a `.size()` (or `->size()`) inside an MFO_HD function TEMPLATED OVER A CONTRACT (its template head names a
+                  `...Contract` concept or `KList`): such a body runs on the host's std::vector (size() is size_t) and on a view's KSpan (size()
+                  is int), so its answer would differ in type per instantiation (kernel/KSnap.h LISTS). Read the list by range-for, begin() /
+                  end() and empty(). A non-template MFO_HD body over a KSpan of its own may call size() (KPrune TopFoesInto, KPick).
 
   klint.py [--root <repo>]      lint the tree
   klint.py --selftest           every rule fires on its planted defects and stays quiet on their clean twins (exit 0 = the lint works)
@@ -72,7 +76,7 @@ RULES = [
                            r"random|iostream|sstream|fstream|thread|mutex|atomic|regex|any|variant|optional|span|array|cmath|math\.h|cstdio|stdio\.h|"
                            r"cstdlib|stdlib\.h|exception|stdexcept|typeinfo|new)>")),
 ]
-RULE_NAMES = [r for r, _ in RULES] + ["mutable-static", "mutable-global", "hd-call"]
+RULE_NAMES = [r for r, _ in RULES] + ["mutable-static", "mutable-global", "hd-call", "list-size"]
 ALLOW = re.compile(r"//\s*klint-allow\(([\w-]+)\)\s*:\s*\S")
 # calls an MFO_HD body may make besides MFO_HD functions: keywords that take parentheses, casts, fundamental-type conversions
 HD_CALL_OK = set("if for while switch return sizeof alignof alignas decltype noexcept static_cast reinterpret_cast const_cast static_assert "
@@ -230,6 +234,26 @@ def mfo_hd_ranges(code):
             i += 1
         spans.append((m.start(), i + 1))
     return spans
+
+
+CONTRACT_HEAD = re.compile(r"\btemplate\s*<[^{};]*?(Contract\b|\bKList\b)|\brequires\b[^{};]*?(Contract\b|\bKList\b)")
+LIST_SIZE = re.compile(r"(\.|->)\s*size\s*\(\s*\)")
+
+
+def contract_templated(code, a):
+    """True when the MFO_HD function at offset a has a template head (or a requires clause) naming a contract concept or KList: the text
+    between the previous ';' / '{' / '}' and the marker."""
+    k = max(code.rfind(";", 0, a), code.rfind("{", 0, a), code.rfind("}", 0, a))
+    return bool(CONTRACT_HEAD.search(code[k + 1:a]))
+
+
+def list_sizes(code):
+    """Offsets of every .size() inside an MFO_HD function templated over a contract (rule list-size)."""
+    out = []
+    for a, b in mfo_hd_ranges(code):
+        if not contract_templated(code, a): continue
+        out += [a + m.start() for m in LIST_SIZE.finditer(code[a:b])]
+    return out
 
 
 def hd_body(code, a, b):
@@ -413,6 +437,10 @@ def lint_text(path, src, whole, hd=None, types=None):
         k = line_of(off)
         if "hd-call" in allow.get(k + 1, set()): continue
         found.append((path, k + 1, "hd-call", ("calls %s: " % callee) + raw[k].strip()[:140]))
+    for off in list_sizes(code):
+        k = line_of(off)
+        if "list-size" in allow.get(k + 1, set()): continue
+        found.append((path, k + 1, "list-size", raw[k].strip()[:160]))
     found.sort(key=lambda f: f[1])
     return found
 
@@ -524,7 +552,15 @@ PLANTED = {
                 ("struct Pod { float v; };\nMFO_HD inline float F(float x) { Pod p(x); return Host(p.v); }",
                  "struct Pod { float v; };\nMFO_HD inline float F(float x) { Pod p(x); return Pod(x).v + p.v; }")],
 }
-TOP_LEVEL = {"mutable-global", "hd-call"}
+PLANTED["list-size"] = [
+    ("template <Kernel::SnapContract S> MFO_HD inline int N(const S& a_s) { return static_cast<int>(a_s.foes.size()); }",
+     "template <Kernel::SnapContract S> MFO_HD inline int N(const S& a_s) { int n = 0; for (const auto& f : a_s.foes) { (void)f; ++n; } return n; }"),
+    ("template <class L>\n    requires Kernel::KList<L>\nMFO_HD inline bool E(const L& a_l) { return a_l.size() == 0; }",
+     "template <class L>\n    requires Kernel::KList<L>\nMFO_HD inline bool E(const L& a_l) { for (const auto& x : a_l) { (void)x; return false; } return true; }"),
+    ("template <Kernel::CombatantContract C> MFO_HD inline int R(const C* a_c) { return static_cast<int>(a_c->resists.size()); }",
+     "struct KS { MFO_HD int size() const { return 0; } };\nMFO_HD inline int R(KS a_l) { return a_l.size(); }"),   # a KSpan of its own, not templated: allowed
+]
+TOP_LEVEL = {"mutable-global", "hd-call", "list-size"}
 
 
 def selftest():

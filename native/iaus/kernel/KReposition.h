@@ -298,7 +298,7 @@ namespace MFO::Iaus::Reposition {
     template <Kernel::SnapContract S>
     [[nodiscard]] MFO_HD inline bool RangeToHold(const S& a_s, const ClassGate& a_g, Close& a_out, bool a_closeOk = true) {
         if (!SpellPhase(a_s) || (a_g.resolved && !a_g.spellsOnClass)) return false;
-        const Combatant* foe = RangeFoe(a_s);
+        const Kernel::ActorOf<S>* foe = RangeFoe(a_s);
         if (!foe) return false;
         const Range r = HandsRange(a_s, a_closeOk).range;   // Q-I-2: the shortest range of the equipped spells of one delivery type; a close spell he may not pick sets none
         if (!r.Known()) return false;

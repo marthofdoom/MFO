@@ -5,6 +5,10 @@
 // G4 adds detail::SetFor over every (family, scrollOf), Prune::TopFoes / FoeRelevance / SafeRatio / Finite, and draws every ScoreTuning member.
 // G4b adds every Estimate:: and Disengage:: function over random Snapshots (Probe) and the ClassGate layout; in a tree with the snapshot views
 // (kernel/KSnap.h) the same Probe runs on the views built from each Snapshot (ViewOf.h) and must give the same bits (stderr: view ... mismatches 0).
+// G4c1 adds Generate's callees (Reposition, AreaCensus, the spell-worth reader and its terms, the light readers, FxReplaces / FxAllReplaced,
+// PerkSpellEdge, BuffTypeOpen, KitBuffOf, the worth and buff readers, CentreReach) over a richer random Snapshot (Probe4c: every contracted scalar,
+// the kit, the perk read, the area actors, random WorthTable / SpellWorth through their by-name surfaces); in a G4c1 tree Probe4c runs on the views
+// too (stderr: view4c ... mismatches 0).
 // It uses only the public iaus/Core.h API (+ Iaus_internal.h's SetFor and Prune.h, G4), whose signatures G3 / G4 left unchanged, so one
 // source compiles against both trees (g4.sh: G4 and its base). tools/gpu/dllequiv/plant.sh proves the fuzz sees a defect in every moved
 // function. fill.inc (gen_fill.py) is the random fill of Facts, generated from each tree's own declaration (the signature line proves the two fills are the same).
@@ -15,6 +19,13 @@
 #include "iaus/Disengage.h"       // G4b: Disengage:: (kernel/KDisengage.h in a G4b tree)
 #include "iaus/Estimate.h"        // G4b: Estimate:: (kernel/KEstimate.h in a G4b tree)
 #include "iaus/Snapshot.h"
+#include "iaus/AreaCensus.h"       // G4c1: kernel/KAreaCensus.h in a G4c1 tree
+#include "iaus/ConsumableWorth.h"   // G4c1: kernel/KWorth.h
+#include "iaus/Light.h"            // G4c1: kernel/KLight.h
+#include "iaus/PotionBuff.h"       // G4c1: kernel/KBuff.h
+#include "iaus/ReachBook.h"        // G4c1: kernel/KReach.h
+#include "iaus/Reposition.h"       // G4c1: kernel/KReposition.h
+#include "iaus/SpellWorth.h"       // G4c1: kernel/KSpellWorth.h
 #if __has_include("iaus/kernel/KSnap.h")
 #define DLLEQ_VIEW 1                 // a G4b tree: the snapshot views exist; check them against the real structs (stderr, never the hash)
 #include "ViewOf.h"
@@ -29,6 +40,8 @@
 #include <cstring>
 #include <limits>
 #include <span>
+#include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -37,6 +50,7 @@ using namespace MFO::Iaus;
 namespace {
     std::uint64_t g_s = 0;
     std::uint64_t g_s4b = 0;   // G4b's own stream (see the G4b block)
+    std::uint64_t g_s4c = 0;   // G4c1's own stream (see the G4c1 block)
     std::uint64_t Next() {
         std::uint64_t z = (g_s += 0x9E3779B97F4A7C15ull);
         z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
@@ -155,15 +169,253 @@ namespace {
         e.allyRoad = Ri(4) == 0; e.allyRoadOn.clear();
         for (int i = Ri(3); i > 0; --i) e.allyRoadOn.push_back(static_cast<std::uint32_t>(Ri(7)));
     }
+    // ── G4c1: Generate's callees over a random Snapshot (Reposition, AreaCensus, the spell-worth reader, the light readers, KSnap section 4) ──
+    // Every contracted scalar of an actor, a spell and the snapshot is drawn through the X-lists (kernel/KSnap.h, the same in both trees: G4c1
+    // adds lists, it changes none), then the G4b fills set the ids, positions and reads that need their own ranges; the kit and the perk read
+    // (no X-list in the base tree) are drawn member by member. Probe4c is a template so the SAME probe runs on the DLL's Snapshot (the hash) and,
+    // in a G4c1 tree, on the views built from it (the record must be equal bit for bit).
+    template <class T>
+    void RandScalar(T& v) {
+        if constexpr (std::is_same_v<T, bool>) v = Ri(2) == 0;
+        else if constexpr (std::is_floating_point_v<T>) {
+            const T d = v;
+            switch (Ri(12)) {
+            case 0: v = T(0); break;
+            case 1: v = -static_cast<T>(U01() * 100.0f); break;
+            case 2: v = std::numeric_limits<T>::quiet_NaN(); break;
+            case 3: v = std::numeric_limits<T>::infinity(); break;
+            case 4: break;   // the default
+            case 5: v = static_cast<T>(U01()); break;
+            case 6: v = d * static_cast<T>(0.5f + U01()); break;
+            case 7: v = static_cast<T>(U01() * 5000.0f); break;
+            default: v = static_cast<T>(U01() * 400.0f); break;
+            }
+        } else if constexpr (std::is_enum_v<T>) v = static_cast<T>(static_cast<std::underlying_type_t<T>>(Ri(3)));   // every contracted enum has >= 3 values
+        else if constexpr (std::is_integral_v<T>) { const int k = Ri(4); if (k == 1) v = static_cast<T>(Ri(60)); else if (k != 0) v = static_cast<T>(Ri(7)); }
+    }
+#define DLLEQ_RAND(T, n, d) RandScalar(o.n);
+    void RandFx(FxKey& o) {
+        MFO_K_FXKEY_SCALARS(DLLEQ_RAND)
+        o.mgef = static_cast<std::uint32_t>(Ri(5));
+        o.keywords.clear();
+        for (int i = Ri(3); i > 0; --i) o.keywords.push_back(static_cast<std::uint32_t>(Ri(6)));
+    }
+    void RandActor4c(Combatant& o) {
+        MFO_K_COMBATANT_SCALARS(DLLEQ_RAND)
+        RandActor(o);   // G4b's: ids, positions, health, the hit reads and the resists in their own ranges
+        o.detectsMe = static_cast<Tri>(Ri(3)); o.inPlayerView = static_cast<Tri>(Ri(3));
+        o.sight = static_cast<Sight>(Ri(4)); o.sightEngine = static_cast<Sight>(Ri(4));
+        if (Ri(3) == 0) o.darkAgoSec = U01() * 10.0f;
+        o.liveFx.resize(static_cast<std::size_t>(Ri(3)));
+        for (FxKey& k : o.liveFx) RandFx(k);
+        o.lights.clear();
+        for (int i = Ri(3); i > 0; --i) o.lights.push_back(LiveLight{ static_cast<std::uint32_t>(Ri(4)), static_cast<std::uint32_t>(Ri(7)), Ri(4) == 0 });
+    }
+    void RandSpell4c(SpellEntry& o) {
+        MFO_K_SPELLENTRY_SCALARS(DLLEQ_RAND)
+        RandSpell(o);   // G4b's: damage, the resist av, the level cap, the areas and the ally road
+        o.form = static_cast<std::uint32_t>(Ri(7));
+        o.nature = static_cast<Prune::Nature>(Ri(7));
+        o.source = static_cast<SpellSource>(Ri(3));
+        o.school = static_cast<std::int8_t>(Ri(6) - 1);
+        o.role = static_cast<RoleTag>(Ri(static_cast<int>(kRoleTags)));
+        o.reach = Ri(4) == 0 ? 0.0f : RE(3000.0f);
+        o.cost = RE(150.0f);
+        o.activeOn.clear();
+        for (int i = Ri(3); i > 0; --i) o.activeOn.push_back(static_cast<std::uint32_t>(Ri(7)));
+        o.lingerFx.resize(static_cast<std::size_t>(Ri(2))); for (FxKey& k : o.lingerFx) RandFx(k);
+        o.fx.resize(static_cast<std::size_t>(Ri(3))); for (FxKey& k : o.fx) RandFx(k);
+        o.buffResists.clear();
+        for (int i = Ri(3); i > 0; --i) o.buffResists.emplace_back(40 + Ri(6), RE(100.0f));
+    }
+#undef DLLEQ_RAND
+    void RandPotion(PotionBuff& p) {
+        p.form = static_cast<std::uint32_t>(Ri(6)); p.count = Ri(6) - 1; p.magnitude = RE(50.0f); p.duration = RE(60.0f);
+        p.av = Ri(3) == 0 ? 6 + Ri(19) : -1; p.active = Ri(4) == 0; p.value = RE(100.0f);
+        p.kindMask = static_cast<std::uint32_t>(Next() & 0x1FFFFu); p.restoreMask = static_cast<std::uint8_t>(Ri(8));
+    }
+    void RandKit(Kit& k) {
+        RandScalar(k.potionsHealth); RandScalar(k.potionsStamina); RandScalar(k.potionsMagicka); k.gold = RE(2000.0f);
+        RandScalar(k.arrows); RandScalar(k.bolts); RandScalar(k.melee); RandScalar(k.silver); RandScalar(k.bow); RandScalar(k.crossbow);
+        RandScalar(k.staff); RandScalar(k.staffCharged); k.precisionWeaponLength = RE(200.0f);
+        for (PotionBuff& p : k.buff) RandPotion(p);
+        for (PotionBuff& p : k.skillBuff) RandPotion(p);
+        for (PotionBuff& p : k.restoreFood) RandPotion(p);
+        for (auto& n : k.buffTypes.kind) n = Ri(7) - 1;
+        for (auto& n : k.buffTypes.skill) n = Ri(7) - 1;
+        for (float& v : k.restoreValue) v = RE(100.0f);
+        for (float& v : k.restoreBestMag) v = RE(100.0f);
+    }
+    void RandPerks(PerkRead& p) {
+        p.read = Ri(2) == 0; p.spellsRead = Ri(3) != 0; p.armorRead = Ri(2) == 0; p.blockRead = Ri(2) == 0; p.blockPct = Ri(3) == 0 ? 1.0f : RE(2.0f);
+        for (float& v : p.weaponDamage) v = Ri(3) == 0 ? 1.0f : RE(2.0f);
+        for (float& v : p.spellCost) v = Ri(3) == 0 ? 1.0f : RE(1.5f);
+        for (float& v : p.spellMagnitude) v = Ri(3) == 0 ? 1.0f : RE(2.5f);
+        for (auto& v : p.spellCount) v = static_cast<std::uint8_t>(Ri(3));
+        for (auto& v : p.dualCast) v = Ri(2) == 0;
+        for (float& v : p.armorRating) v = Ri(3) == 0 ? 1.0f : RE(2.0f);
+    }
+    void RandSnap4c(Snapshot& o) {
+#define DLLEQ_RAND(T, n, d) RandScalar(o.n);
+        MFO_K_SNAPSHOT_SCALARS(DLLEQ_RAND)
+#undef DLLEQ_RAND
+        RandActor4c(o.self);
+        if (Ri(6) == 0) o.self.isPlayer = false;
+        o.foes.resize(static_cast<std::size_t>(Ri(7)));
+        for (Combatant& f : o.foes) { RandActor4c(f); if (Ri(3) == 0) f.targetId = o.self.id; }
+        o.allies.resize(static_cast<std::size_t>(Ri(4)));
+        for (Combatant& a : o.allies) RandActor4c(a);
+        o.book.entries.resize(static_cast<std::size_t>(Ri(6)));
+        for (SpellEntry& e : o.book.entries) RandSpell4c(e);
+        RandKit(o.book.kit);
+        RandPerks(o.perks);
+        o.buffRoles.melee = Ri(2) == 0; o.buffRoles.ranged = Ri(2) == 0; o.buffRoles.caster = Ri(2) == 0; o.buffRoles.sneaks = Ri(2) == 0;
+        o.areaActors.resize(static_cast<std::size_t>(Ri(6)));
+        for (AreaActor& b : o.areaActors) {
+            b.id = static_cast<std::uint32_t>(Ri(9)); b.x = (U01() - 0.5f) * 800.0f; b.y = (U01() - 0.5f) * 800.0f; b.z = (U01() - 0.5f) * 100.0f;
+            if (Ri(30) == 0) b.x = std::numeric_limits<float>::quiet_NaN();
+            b.radius = Ri(3) == 0 ? 0.0f : RE(40.0f); b.kind = static_cast<AreaKind>(Ri(7)); b.crimeNotFighting = Ri(4) == 0;
+        }
+        o.willWork.clear(); o.liveStreams.clear();
+        for (int i = Ri(3); i > 0; --i) o.willWork.push_back(SpellTargetNote{ static_cast<std::uint32_t>(Ri(7)), static_cast<std::uint32_t>(Ri(7)), static_cast<Tri>(Ri(3)) });
+        for (int i = Ri(2); i > 0; --i) o.liveStreams.push_back(SpellTargetNote{ static_cast<std::uint32_t>(Ri(7)), static_cast<std::uint32_t>(Ri(7)), static_cast<Tri>(Ri(3)) });
+        const int mr = Ri(8);
+        o.meleeReach = mr == 0 ? std::numeric_limits<float>::quiet_NaN() : mr == 1 ? 0.0f : mr == 2 ? 100.0f : 100.0f + U01() * 300.0f;
+        o.equippedSpell = static_cast<std::uint32_t>(Ri(7)); o.equippedSpellOther = static_cast<std::uint32_t>(Ri(7)); o.chosenCast = static_cast<std::uint32_t>(Ri(7));
+        o.drawn = static_cast<PostureKind>(Ri(5)); o.areaPicture = static_cast<AreaPicture>(Ri(3));
+    }
+    void RandGate(ClassGate& g) {
+        g.resolved = Ri(2) == 0; g.treeOn = Ri(2) == 0; g.strict = Ri(3) == 0; g.spellsOnClass = Ri(4) != 0; g.casterLine = Ri(3) == 0;
+        g.spellsFromMastered = Ri(3) == 0; g.backOffPressed = Ri(2) == 0; g.sneakClass = Ri(3) == 0; g.darkClass = Ri(3) == 0; g.damage = Ri(2) == 0;
+        g.weaponMelee = Ri(4) != 0; g.weaponBow = Ri(3) != 0; g.weaponCrossbow = Ri(3) != 0; g.weaponStaff = Ri(3) != 0; g.disengage = Ri(2) == 0;
+    }
+    // the two tables, through their own by-name surfaces (the valid ranges are SetWorthKnob's; a refused value keeps the default)
+    const char* const kWorthNames[] = { "ratioCap", "pressureFull", "dangerSpan", "hurtWeight", "magickaWinLine", "staminaWinLine", "winNeed", "ttlFloorSec",
+        "ttlSpanSec", "wealthFrac", "wealthFloor", "costWeight", "scarcityRate", "restoreCostScale", "restoreUseWeight", "floor", "foodMinGain", "buffTypeReserve",
+        "buffTypeBuyBelow", "buffTypeAim", "buffTypeRule", "buffTypeWeightShare", "buffRankFortifyHealth", "buffRankResist", "buffRankAttack", "buffRankSkill",
+        "buffRankPool", "buffRankRegen", "buffRankInvisibility" };
+    void RandWorth(WorthTable& w) {
+        for (const char* n : kWorthNames) {
+            if (Ri(2) != 0) continue;
+            const int k = Ri(5);
+            const float v = k == 0 ? 0.0f : k == 1 ? U01() : k == 2 ? U01() * 10.0f : k == 3 ? 1.0f : U01() * 200.0f;
+            (void)SetWorthKnob(w, n, v);
+        }
+    }
+    void RandSpellWorth(SpellWorth& t) {
+        for (std::size_t i = 0;; ++i) {
+            const std::string_view n = SpellWorthKnobName(i);
+            if (n.empty()) break;
+            if (Ri(2) != 0) continue;
+            float d = 0.0f; (void)GetSpellWorthKnob(t, n, d);
+            const int k = Ri(5);
+            (void)SetSpellWorthKnob(t, n, k == 0 ? 0.0f : k == 1 ? U01() : k == 2 ? d * (0.5f + U01()) : k == 3 ? 1.0f : U01() * 20.0f);
+        }
+    }
+    struct ProbeIn4c { float d[8]; std::uint32_t form[3]; bool b[3]; std::uint32_t id; };
+    template <class L, class P>
+    std::uint32_t IdxOf(const L& a_l, const P* a_p) {
+        if (!a_p) return 0xFFFFFFFFu;
+        std::uint32_t i = 0;
+        for (const auto& e : a_l) { if (&e == a_p) return i; ++i; }
+        return 0xFFFFFFFEu;
+    }
+    template <class S, class C>
+    void Probe4c(const S& s, const ClassGate& g, const WorthTable& w, const SpellWorth& sw, const Tuning& tn, const ProbeIn4c& x,
+                 std::vector<std::uint32_t>& out) {
+        const auto F = [&](float v) { std::uint32_t u; std::memcpy(&u, &v, 4); out.push_back(u); };
+        const auto B = [&](bool b) { out.push_back(b ? 1u : 0u); };
+        const auto U = [&](std::uint32_t u) { out.push_back(u); };
+        const auto Hits = [&](const AreaHits& h) { U(static_cast<std::uint32_t>(h.foes)); U(static_cast<std::uint32_t>(h.allies)); U(static_cast<std::uint32_t>(h.bystanders));
+                                                   B(h.blind); U(h.firstBystander); U(static_cast<std::uint32_t>(h.firstKind)); F(h.firstDist); B(h.BystandersSafe()); };
+        const auto Actor = [&](const C* p) { U(p == &s.self ? 0xFFFFFFFDu : IdxOf(s.foes, p) != 0xFFFFFFFEu ? IdxOf(s.foes, p) : 0x10000u + IdxOf(s.allies, p)); };
+        std::vector<const C*> who, foes;
+        who.push_back(&s.self);
+        for (const C& a : s.allies) who.push_back(&a);
+        for (const C& f : s.foes) foes.push_back(&f);
+        const float mr = s.meleeReach;
+        // Reposition: the snapshot questions
+        { const auto h = Reposition::HandsRange(s); F(h.range.desired); F(h.range.minimum); B(h.mixed); B(h.touchChosen); U(h.touchForm); }
+        { const auto h = Reposition::HandsRange(s, x.b[0]); F(h.range.desired); F(h.range.minimum); B(h.mixed); B(h.touchChosen); U(h.touchForm); }
+        { const auto h = Reposition::HandsRange(s.book, x.form[0], x.form[1], x.d[0], x.b[1], x.form[2], x.b[2]); F(h.range.desired); F(h.range.minimum); B(h.mixed); B(h.touchChosen); U(h.touchForm); }
+        B(Reposition::SurvivesClosing(s, w)); B(Reposition::HasFarOffense(s.book, mr)); B(Reposition::HasFarOffense(s.book, x.d[0]));
+        U(IdxOf(s.book.entries, Reposition::ScoreableEntry(s.book, x.form[0]))); U(IdxOf(s.book.entries, Reposition::EquippedEntry(s)));
+        B(Reposition::SpellPhase(s)); B(Reposition::InWeaponRange(s, x.d[1], x.d[2])); B(Reposition::SightHeld(s, x.d[2]));
+        Actor(Reposition::PinnedFoe(s, x.d[2])); Actor(Reposition::RangeFoe(s)); Actor(Reposition::StepTarget(s));
+        F(Reposition::HeightReach(s));
+        for (int closeOk = 0; closeOk < 2; ++closeOk) {
+            Reposition::Close c; c.foe = 77u; c.radius = -3.0f; c.far = true;
+            B(Reposition::RangeToHold(s, g, c, closeOk != 0)); U(c.foe); F(c.radius); B(c.far);
+            F(Reposition::MageBackOffNeed(s, g, closeOk != 0)); F(Reposition::BackOffNeed(s, g, closeOk != 0));
+        }
+        U(static_cast<std::uint32_t>(Reposition::PressingFoes(s))); F(Reposition::PressedBackOffNeed(s, g));
+        F(Estimate::FightSec(s));
+        for (const C* p : who) { B(Reposition::SurvivesNear(s, *p, w)); B(Reposition::FoeCanHurtHere(s, *p)); }
+        // the light readers
+        for (const C* p : who) { B(Light::WantsNow(*p)); B(Light::WantsDark(*p, tn)); B(Light::WantsLightEnded(*p)); F(Light::RecipientRank(*p)); }
+        for (std::uint32_t id = 0; id < 8; ++id) B(Light::InParty(s, id));
+        for (const C* p : foes) {
+            const C& f = *p;
+            B(Reposition::ApproachEligible(s, f, x.d[2])); B(Reposition::MeleeUnreachableNow(s, f)); B(Reposition::StrikeReady(s, f));
+            F(Reposition::BladeReach(s, f)); F(Reposition::ComboReach(s, f));
+            B(Light::WantsNow(f)); B(Light::WantsDark(f, tn)); B(Light::WantsLightEnded(f)); F(Light::RecipientRank(f));
+            for (const auto& l : f.lights) B(Light::MayEnd(l, x.id));
+            // the area census: a point and an actor as the centre, the line
+            Hits(Estimate::AreaCensus(s, foes, f.x, f.y, f.z, x.d[3], x.d[4]));
+            Hits(Estimate::AreaCensus(s, foes, f, x.d[3], x.d[4], x.d[5], x.d[6]));
+            Hits(Estimate::AreaCensusLine(s, s.self, f, x.d[3], x.d[5]));
+            F(Estimate::AreaDist(f.x, f.y, f.z, s.self.x, s.self.y, s.self.z));
+            F(Estimate::FoeLifeSec(s, f)); F(Estimate::ControlEffect(sw, x.d[7], f));
+            // KSnap section 4 over his live effects
+            bool kw = false;
+            for (const auto& a : s.self.liveFx) for (const auto& l : f.liveFx) { B(FxReplaces(a, l, kw)); B(kw); }
+            B(FxAllReplaced(s.self.liveFx, f.liveFx)); B(FxAllReplaced(f.liveFx, f.liveFx));
+        }
+        for (const auto& b : s.areaActors) B(CountsAsBystander(s, b));
+        // per spell: the reach readers, the area pads, the worth reader and its terms
+        for (const auto& e : s.book.entries) {
+            { const auto r = Reposition::SpellRange(e, mr); F(r.desired); F(r.minimum); B(r.Known()); }
+            { const auto r = Reposition::SpellRange(e, x.d[0]); F(r.desired); F(r.minimum); }
+            B(Reposition::CloseSpell(e, mr)); F(AreaAllyPad(e)); F(AreaBystanderMargin(e));
+            for (const C* p : foes) for (const auto& l : p->liveFx) { bool kw = false; for (const auto& a : e.fx) { B(FxReplaces(a, l, kw)); B(kw); } }
+            for (const C* p : foes) B(FxAllReplaced(e.fx, p->liveFx));
+            std::vector<const C*> targets = foes; targets.push_back(&s.self); if (!s.allies.empty()) targets.push_back(&s.allies[0]);
+            for (const C* p : targets) {
+                const Estimate::SpellIn in = Estimate::MakeSpellIn(e, *p, s, sw, x.d[5], x.d[6]);
+                F(in.chargeSec); F(in.dotPerSec); F(in.dotSec); F(in.directDamage); F(in.failShare); F(in.foesInArea); F(in.friendsInArea); F(in.foeLifeSec);
+                F(in.fightSec); F(in.summonDps); F(in.buffPerSec); F(in.buffSec); F(in.wardPerSec); F(in.wardPower); B(in.redundant); F(in.magickaRegenPerSec);
+                const Estimate::Worth wo = Estimate::SpellWorthOn(e, *p, s, sw, in, x.d[7]);
+                B(wo.known); F(wo.effect); F(wo.onTarget); F(wo.seconds); F(wo.magicka); F(wo.PerSecond()); F(wo.PerMagicka());
+                const float held = Estimate::HeldSeconds(e, *p, sw, in, x.d[7]);
+                F(held); F(Estimate::OffenseOnTarget(e, *p, sw, in, held)); F(Estimate::CastSeconds(e, sw, in, held)); F(Estimate::CastSeconds(e, sw, in, x.d[1]));
+            }
+        }
+        // the perk edge and the kit readers
+        for (int school = -1; school <= static_cast<int>(kSchools); ++school) F(PerkSpellEdge(s.perks, school));
+        for (std::size_t k = 0; k <= kBuffKinds; ++k) {
+            const BuffKind bk = static_cast<BuffKind>(k);
+            for (int av = 5; av <= 25; av += 4) {
+                B(BuffTypeOpen(s.book.kit, bk, av, s.buffRoles, w));
+                out.push_back(static_cast<std::uint32_t>(s.book.kit.buffTypes.Of(bk, av)));
+            }
+            for (std::uint32_t form = 0; form < 4; ++form) {
+                const auto& p = KitBuffOf(s.book.kit, k, form);
+                U(p.form); U(static_cast<std::uint32_t>(p.count)); F(p.magnitude); F(p.duration); U(static_cast<std::uint32_t>(p.av)); B(p.active); F(p.value);
+                U(p.kindMask); U(p.restoreMask);
+            }
+        }
+    }
 }
 
 int main(int argc, char** argv) {
     const long cases = argc > 1 ? std::atol(argv[1]) : 20000;
     g_s = argc > 2 ? std::strtoull(argv[2], nullptr, 10) : 1;
     g_s4b = g_s ^ 0x6A09E667F3BCC909ull;
+    g_s4c = g_s ^ 0xBB67AE8584CAA73Bull;
     const Tuning& base = DefaultTuning();
     long nCand = 0, nEval = 0, nAct = 0, nHold = 0, nRolled = 0, nPruned = 0, nBad = 0, nTerms = 0, nCapped = 0;
     long g4bAnswers = 0, viewCases = 0, viewMismatch = 0;   // G4b
+    long g4c1Answers = 0, view4cCases = 0, view4cMismatch = 0;   // G4c1
     for (long k = 0; k < cases; ++k) {
         Tuning t = base;
         for (std::size_t i = 0; i < kCons; ++i) if (Ri(4) == 0) t.curve[i] = RandomCurve();
@@ -346,15 +598,76 @@ int main(int argc, char** argv) {
             }
             std::swap(g_s, g_s4b);
         }
+        // G4c1: Generate's callees over a random Snapshot (kernel/KReposition.h, KAreaCensus.h, KSpellWorth.h, KLight.h, KSnap.h section 4) and the
+        // scalar readers (KWorth.h, KBuff.h, KReach.h, the spell-worth terms). Its own stream (g_s4c), so the G4a and G4b draws and plants keep theirs.
+        {
+            std::swap(g_s, g_s4c);
+            Snapshot s;
+            RandSnap4c(s);
+            ClassGate g;
+            RandGate(g);
+            WorthTable w{};
+            RandWorth(w);
+            SpellWorth sw{};
+            RandSpellWorth(sw);
+            Tuning tn = base;
+            if (Ri(2) == 0) tn.lightDarkHoldSec = U01() * 10.0f;
+            ProbeIn4c x{};
+            for (float& d : x.d) d = Ri(5) == 0 ? RE(50.0f) : RE(3000.0f);
+            for (auto& f : x.form) f = static_cast<std::uint32_t>(Ri(7));
+            for (bool& b : x.b) b = Ri(2) == 0;
+            x.id = static_cast<std::uint32_t>(Ri(7));
+            std::vector<std::uint32_t> real;
+            Probe4c<Snapshot, Combatant>(s, g, w, sw, tn, x, real);
+            HV(real.size()); for (const std::uint32_t u : real) HV(u);
+            g4c1Answers += static_cast<long>(real.size());
+#if defined(DLLEQ_VIEW4C)
+            DllEquiv::ViewStore store;
+            const MFO::Iaus::Kernel::SnapView v = store.Of(s);
+            std::vector<std::uint32_t> viewed;
+            Probe4c<MFO::Iaus::Kernel::SnapView, MFO::Iaus::Kernel::CombatantView>(v, g, w, sw, tn, x, viewed);
+            ++view4cCases; if (viewed != real) ++view4cMismatch;
+#endif
+            const float a = RE(1.5f), b = RE(1.5f), c = RE(30.0f);
+            HF(WorthUnit(a)); HF(FoePressureShare(RE(5.0f), w)); HF(Pressure(RE(3.0f), w)); HF(PoolWinFloor(a, b, w)); HF(DeathWinFloor(c, w));
+            HF(ResourceNeed(a, b, RE(1.0f), Ri(2) == 0, w, RE(1.0f))); HF(ResourceNeed(a, b, RE(1.0f), Ri(2) == 0, w));
+            HF(CostShare(RE(500.0f), RE(3000.0f), w, Ri(5), Ri(2) == 0)); HF(CostShare(RE(500.0f), RE(3000.0f), w));
+            HV(BuffTypeUnlocked(Ri(8) - 1, w)); HF(Worth(a, b));
+            HF(ReachBook::CentreReach(RE(200.0f), RE(200.0f), Ri(2) == 0 ? ReachBook::Use::Blow : ReachBook::Use::Combo, RE(60.0f), RE(300.0f)));
+            HV(Reposition::OutOfVerticalReach(RE(300.0f) - 100.0f, RE(200.0f), RE(200.0f), RE(300.0f))); HV(Reposition::OutOfVerticalReach(RE(300.0f), RE(200.0f), RE(200.0f), RE(300.0f), RE(50.0f)));
+            HF(Estimate::ChannelSeconds(sw, c)); HF(Estimate::AreaFactor(sw, RE(6.0f), RE(3.0f))); HF(Estimate::DotOverLife(sw, RE(30.0f), RE(10.0f), RE(20.0f)));
+            HF(Estimate::ControlHeldSec(sw, RE(10.0f), RE(20.0f)));
+            Estimate::SpellIn in;
+            if (Ri(2) == 0) in.buffPerSec = RE(40.0f);
+            if (Ri(2) == 0) in.buffSec = RE(60.0f);
+            if (Ri(2) == 0) in.wardPerSec = RE(40.0f);
+            if (Ri(2) == 0) in.wardPower = RE(200.0f);
+            if (Ri(2) == 0) in.summonDps = RE(40.0f);
+            if (Ri(2) == 0) in.fightSec = RE(60.0f);
+            in.redundant = Ri(4) == 0;
+            HF(Estimate::BuffEffect(sw, in)); HF(Estimate::WardEffect(sw, in, RE(30.0f))); HF(Estimate::SummonEffect(sw, in, RE(60.0f)));
+            HF(Estimate::MagickaShare(sw, RE(200.0f), RE(3.0f), RE(300.0f), RE(5.0f), RE(60.0f)));
+            const BuffKind bk = static_cast<BuffKind>(Ri(static_cast<int>(kBuffKinds) + 1));
+            const int av = Ri(5) == 0 ? 96 + Ri(60) : Ri(30) - 2;
+            BuffRoles r; r.melee = Ri(2) == 0; r.ranged = Ri(2) == 0; r.caster = Ri(2) == 0; r.sneaks = Ri(2) == 0;
+            HV(ResistAvOf(bk)); HV(IsResist(bk)); HV(IsFortify(bk)); HV(IsRegen(bk)); HV(BaseSkillAv(av)); HV(SkillGroupOf(av)); HV(SkillSchoolOf(av));
+            HV(SkillLineOf(av)); HV(BuffUseful(bk, av, r)); HV(BuffUseful(BuffKind::FortifySkill, av, r));
+            std::swap(g_s, g_s4c);
+        }
         if ((k + 1) % 1000 == 0) std::printf("cases %ld hash %016llx\n", k + 1, static_cast<unsigned long long>(g_h));
     }
     std::printf("coverage candidates %ld evaluated %ld pruned %ld bad_facts %ld capped %ld verdict_act %ld verdict_hold %ld rolled %ld terms %ld\n",
                 nCand, nEval, nPruned, nBad, nCapped, nAct, nHold, nRolled, nTerms);
     std::printf("g4b answers %ld\n", g4bAnswers);
+    std::printf("g4c1 answers %ld\n", g4c1Answers);
     std::printf("total cases %ld hash %016llx\n", cases, static_cast<unsigned long long>(g_h));
 #if defined(DLLEQ_VIEW)
     // G4b: the views (kernel/KSnap.h) against the real structs, on stderr (the base tree has no views; plant.sh reads both streams)
     std::fprintf(stderr, "view cases %ld mismatches %ld default_mismatches %d\n", viewCases, viewMismatch, DllEquiv::DefaultMismatches());
+#endif
+#if defined(DLLEQ_VIEW4C)
+    // G4c1: Probe4c on the views (the kit, the perk read, the buff roles) against the real structs
+    std::fprintf(stderr, "view4c cases %ld mismatches %ld\n", view4cCases, view4cMismatch);
 #endif
     return 0;
 }
