@@ -423,19 +423,48 @@ HOLD_FLAGS = ["--env-hold", "heldout", "--books", "heldout"]                 # t
 # indifference 0.10 U with twins retired, a first look at 4 streams. The ceiling, the rollouts, the decision points and the candidates are
 # the full oracle's. `--oracle-cuts ""` runs the race without them (about 3 to 4 times the oracle stages' cost on a caster cell).
 ORACLE_CUTS = "--oracle-prune target --oracle-pair 0.10 --oracle-nmin 4"
-# S5-F (s5-plan.md 7.2 cut 4, iaus-sim-v4.md 29): on the movement road the ORDER race takes its own pair width, and only 0 (twins only, with
-# --oracle-nmin 4) passes cut 4's replay table (0.3 = 90.1 percent the same pick). ONE reader, oracle_cut_args: every oracle run whose command
-# plays a road (`--position-road` other than off) gets these on top of the cuts. A road-off command is unchanged (its cache key too).
+# S5-F (s5-plan.md 7.2 cut 4, iaus-sim-v4.md 30): on the movement road the ORDER race takes its own pair width, and only 0 (twins only, with
+# --oracle-nmin 4) passes cut 4's replay table (0.3 = 90.1 percent the same pick). ONE reader, oracle_cut_args: every oracle run that plays
+# the road gets these on top of the cuts. The road is played either by a strict `--position-road` or by a mode the simulator puts on the
+# strict road ITSELF, with no `--position-road` on the line (sim.cpp's dispatch; ModeSet.h RunModeTest and ModeAccept.h RunModeAccept set
+# g_road = Road::Strict): `--mode-test --mode-oracle` and `--mode-accept` without `--mode-iaus-only` (review r2 R1). A road-off command
+# is unchanged (its cache key too). TO ADD a mode that plays the oracle on the road: a row in ORACLE_ROAD_MODES.
 ORACLE_ORDER_CUTS = "--oracle-order-pair 0"
+# sim.cpp main's dispatch, in its order: the first switch present decides what runs. (switch, does its oracle play the strict road?:
+# a function of the command). A command with none of them plays its fights on its own `--position-road` (the simulator's default: off).
+ORACLE_ROAD_MODES = (
+    ("--mode-unit", lambda cmd: False),       # returns at parse time
+    ("--env-list", lambda cmd: False),
+    ("--env-test", lambda cmd: False),
+    ("--spot-test", lambda cmd: False),       # each spot case sets its own road; no oracle
+    ("--mode-cover", lambda cmd: False),
+    ("--mode-test", lambda cmd: "--mode-oracle" in cmd),
+    ("--mode-gen", lambda cmd: False),
+    ("--mode-calib", lambda cmd: False),      # IAUS only (ModeGen.h RunModeCalib)
+    ("--mode-accept", lambda cmd: "--mode-iaus-only" not in cmd),
+)
+
+
+def oracle_plays_road(cmd):
+    """Does the oracle of this command play the strict road? The mode the simulator will run decides (ORACLE_ROAD_MODES, in sim.cpp's
+    dispatch order; --mode-gen/--mode-calib/--mode-accept: the last of them wins, as the simulator's modeRun does); else the LAST
+    `--position-road` not `off`."""
+    gen_modes = ("--mode-gen", "--mode-calib", "--mode-accept")
+    last_gen = next((x for x in reversed(cmd) if x in gen_modes), None)
+    for sw, plays in ORACLE_ROAD_MODES:
+        if sw in cmd and (sw not in gen_modes or sw == last_gen):
+            return plays(cmd)
+    road = [cmd[i + 1] for i in range(len(cmd) - 1) if cmd[i] == "--position-road"]
+    return bool(road) and road[-1] != "off"
 
 
 def oracle_cut_args(cmd, cuts=None):
-    """THE cost-cut switches of one oracle run (ORACLE_CUTS, or --oracle-cuts) given the command built so far: on a road (the LAST
-    `--position-road` in cmd, as the simulator reads it, not `off`) the order race's ORACLE_ORDER_CUTS ride along, unless the cuts already
-    name an order pair. Empty cuts (`--oracle-cuts ""`) = the race without any cut, the order race's included."""
+    """THE cost-cut switches of one oracle run (ORACLE_CUTS, or --oracle-cuts) given the command built so far: when its oracle plays the
+    strict road (oracle_plays_road: a road-on mode, or the LAST `--position-road` not `off`) the order race's ORACLE_ORDER_CUTS ride along,
+    unless the cuts already name an order pair. Empty cuts (`--oracle-cuts ""`) = the race without any cut, the order race's included.
+    cmd must hold the mode switches (a mode switch added after this call is not seen)."""
     cuts = (getattr(A, "oracle_cuts", ORACLE_CUTS) if cuts is None else cuts).split()
-    road = [cmd[i + 1] for i in range(len(cmd) - 1) if cmd[i] == "--position-road"]
-    if cuts and road and road[-1] != "off" and "--oracle-order-pair" not in cuts:
+    if cuts and oracle_plays_road(cmd) and "--oracle-order-pair" not in cuts:
         cuts += ORACLE_ORDER_CUTS.split()
     return cuts
 

@@ -193,6 +193,16 @@ class ChoiceBatch(unittest.TestCase):   # sim v4 batch C (iaus-sim-v4.md 15): th
         self.assertEqual(T.oracle_cut_args(["/sim", "--position-road", "strict"], ""), [])
         mine = T.oracle_cut_args(["/sim", "--position-road", "strict"], "--oracle-order-pair 0.2")
         self.assertEqual(mine, ["--oracle-order-pair", "0.2"])     # a hand-given order pair is not doubled
+        # review r2 R1: the modes that put the oracle on the strict road themselves, with no --position-road on the line
+        for cmd in (["/sim", "--mode-accept", "--mode-cal", "c.txt"], ["/sim", "--mode-test", "--mode-oracle"],
+                    ["/sim", "--mode-test", "--mode-oracle", "--position-road", "off"], ["/sim", "--mode-calib", "--mode-accept"]):
+            got = T.oracle_cut_args(cmd)
+            self.assertEqual(got[got.index("--oracle-order-pair") + 1], "0", cmd)
+        for cmd in (["/sim", "--mode-test"], ["/sim", "--mode-accept", "--mode-iaus-only"], ["/sim", "--mode-calib"],
+                    ["/sim", "--mode-accept", "--mode-calib"], ["/sim", "--mode-cover", "--mode-test", "--mode-oracle"],
+                    ["/sim", "--spot-test", "--position-road", "strict"], ["/sim", "--mode-gen"]):
+            self.assertNotIn("--oracle-order-pair", T.oracle_cut_args(cmd), cmd)
+        self.assertNotIn("--oracle-order-pair", T.oracle_cut_args(["/sim", "--mode-accept"], ""))
 
     def plant(self, gain, fresh_gain=None, hold_gain=None, gap_after=None):
         """A class with a gap of 4 U on 8 fights; candidate spec -> what it adds to IAUS's U on the search fights (gain), on fresh fights and

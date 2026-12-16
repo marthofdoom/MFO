@@ -7,14 +7,17 @@ tournament (`--mode-test --mode-source gen --mode-lines`, IAUS actions, the gene
 Every arm plays the same scenarios on the same luck (the luck of a fight does not depend on a residue), so the arms are paired by scenario.
 
     residue_arms.py run  --sim <binary> --cal <table> --out <dir> [--n 120] [--fights 32] [--caps strict] [--threads 8] [--arms a,b]
+                         [--envs <fixture dir>]   (default: $MFO_SIM_ENV_DIR, else this checkout's tools/iaus_sim/envs; passed to the
+                                                   simulator as MFO_SIM_ENV_DIR, its hash is in the provenance)
     residue_arms.py read <dir>                    (prints the table and the verdict; also --json)
 
 Per row and class, against the default arm (plan section 9):
   flip      of the scenarios RESOLVED in both arms, the share whose winning mode changed (and its Wilson upper 95% bound)
   lead      the change of the paired lead between the two best modes (here Stand against Free: the best Stand arm's mean less Free's), U a fight,
-            mean over scenarios and its standard error. Only arms that played the FULL fight count of the file count (review F6a: an arm
-            retired early has a noisier mean over fewer fights, and the max over unequal means favours it); a scenario with no full Free
-            arm or no full Stand arm in either file is left out of the lead. An arm disqualified by ModeSet.h kModeActs that still played every
+            mean over scenarios and its standard error. Only arms that played their LINE's full fight count count, i.e. as many fights as
+            that MODESCEN line's own `n=` (review F6a, made per line by review r2 R2: an arm retired early has a noisier mean over fewer
+            fights, and the max over unequal means favours it; a scenario resolved at the first look has every arm at 16 and stays in); a
+            scenario with no full Free arm or no full Stand arm in either file is left out of the lead. An arm disqualified by ModeSet.h kModeActs that still played every
             fight cannot be told apart from a beaten one on a MODESCEN line and stays in.
   resolved  scenarios resolved in one arm and not in the other
 A row is INSENSITIVE when the flip share's upper bound is under 10 percent AND, for every class, the lead shift's |mean| + 2 se is under the
@@ -73,7 +76,24 @@ def arms():
     return out
 
 
-RUN_OPTS = {"--n": "120", "--fights": "32", "--caps": "strict", "--threads": "8", "--arms": "", "--cpus": "0-7", "--sim": None, "--cal": None, "--out": None}
+RUN_OPTS = {"--n": "120", "--fights": "32", "--caps": "strict", "--threads": "8", "--arms": "", "--cpus": "0-7", "--sim": None, "--cal": None, "--out": None,
+            "--envs": None}
+
+
+def default_envs():
+    """The fixture folder a run plays (review r2 R6): MFO_SIM_ENV_DIR if set, else this checkout's envs/."""
+    return os.environ.get("MFO_SIM_ENV_DIR") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "envs")
+
+
+def fixture_hash(d):
+    """`cd <d> && (export LC_ALL=C; sha256sum *.mfoenv | sha256sum)`: the glob ALSO in C order (only *.mfoenv are read by the simulator).
+    NOT the same number as the pin e04f3aab... of iaus-sim-v4.md 30.3, which is `LC_ALL=C sha256sum *.mfoenv | sha256sum` typed in an
+    en_US.UTF-8 shell: there the glob is expanded in en_US order (doorway.mfoenv before doorway-open.mfoenv) before LC_ALL=C applies.
+    The same 54 files: 90288885... here. This one does not depend on the caller's locale."""
+    names = sorted((n for n in os.listdir(d) if n.endswith(".mfoenv")), key=lambda n: n.encode())
+    if not names:
+        sys.exit("residue_arms.py: no .mfoenv fixtures in %s" % d)
+    return hashlib.sha256("".join("%s  %s\n" % (sha256_of(os.path.join(d, n)), n) for n in names).encode()).hexdigest()
 
 
 def run_opts(argv):
@@ -90,6 +110,7 @@ def run_opts(argv):
     for k in ("--sim", "--cal", "--out"):
         if k not in opt:
             sys.exit("residue_arms.py run: %s is required" % k)
+    opt.setdefault("--envs", default_envs())
     return opt
 
 
@@ -102,10 +123,12 @@ def sha256_of(path):
 
 
 def provenance(opt, res):
-    """What an arm's output was made with (review F6c): the simulator's and the calibration table's sha256, the scenarios, the fights, the
-    caps and the arm's residues. The thread and cpu switches do not change a MODESCEN value and are left out."""
-    return {"sim": sha256_of(opt["--sim"]), "cal": sha256_of(opt["--cal"]), "n": opt["--n"], "fights": opt["--fights"], "caps": opt["--caps"],
-            "residue": {k: "%g" % v for k, v in sorted(res.items())}}
+    """What an arm's output was made with (review F6c): the simulator's and the calibration table's sha256, the fixtures' hash (review r2 R6:
+    the generated family reads Env.h kGenFixtures at run time, so the same simulator on other fixtures is another run), the scenarios, the
+    fights, the caps and the arm's residues. The thread and cpu switches do not change a MODESCEN value and are left out. The fixture
+    FOLDER is not recorded, only its hash: the same fixtures from another folder are the same run."""
+    return {"sim": sha256_of(opt["--sim"]), "cal": sha256_of(opt["--cal"]), "envs": fixture_hash(opt["--envs"]), "n": opt["--n"],
+            "fights": opt["--fights"], "caps": opt["--caps"], "residue": {k: "%g" % v for k, v in sorted(res.items())}}
 
 
 def run(argv):
@@ -133,7 +156,8 @@ def run(argv):
         for k, v in res.items():
             cmd += ["--residue", "%s=%g" % (k, v)]
         with open(f + ".part", "w") as o, open(os.path.join(opt["--out"], name + ".err"), "w") as e:
-            r = subprocess.run(["/usr/bin/time", "-f", "TIME %s USER %%U SYS %%S WALL %%e" % name] + cmd, stdout=o, stderr=e)
+            r = subprocess.run(["/usr/bin/time", "-f", "TIME %s USER %%U SYS %%S WALL %%e" % name] + cmd, stdout=o, stderr=e,
+                               env=dict(os.environ, MFO_SIM_ENV_DIR=opt["--envs"]))
         if r.returncode != 0:
             sys.exit("residue_arms.py: arm %s failed (exit %d), see %s.err" % (name, r.returncode, name))
         with open(meta, "w") as m:
@@ -145,7 +169,8 @@ def run(argv):
 
 def parse(f):
     """-> {(scenario, class): (resolved mode or None, {mode: best arm mean})}. An arm is `name=mean/fights/standing`; the best per mode is taken
-    over the arms that played the file's FULL fight count only (review F6a), so a mode whose arms all retired early has no entry."""
+    over the arms that played their LINE's full fight count only (the line's own `n=`; review F6a, per line by review r2 R2: a scenario
+    resolved at the first look has n=16 and every arm at 16, and must not be dropped), so a mode whose arms all retired early has no entry."""
     rows = []
     with open(f) as fh:
         lines = fh.readlines()
@@ -160,10 +185,9 @@ def parse(f):
             name, v = x.split("=", 1)
             p = v.split("/")
             a.append((name.split(":")[0].capitalize(), float(p[0]), int(p[1]) if len(p) > 1 else 0))
-        rows.append(((int(w[1]), w[2]), None if res == "open" else res, a))
-    full = max((nf for _, _, a in rows for _, _, nf in a), default=0)
+        rows.append(((int(w[1]), w[2]), None if res == "open" else res, a, int(w[3].split("=", 1)[1])))
     out = {}
-    for key, res, a in rows:
+    for key, res, a, full in rows:
         best = {}
         for mode, mean, nf in a:
             if nf == full:
