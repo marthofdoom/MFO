@@ -1,4 +1,4 @@
-// tools/gpu/probe/probe_dev.hip -- G0 probe, the device side (hipcc --offload-arch=gfx1101). Kernels stay short and bounded: no launch is
+// tools/gpu/probe/probe_dev.hip -- G0 / G2 probe, the device side (hipcc --offload-arch=gfx1101). Kernels stay short and bounded: no launch is
 // meant to run past about 20 ms (gpu-sim-plan.md trap 8: this GPU drives the desktop). The host side is probe_host.cpp.
 #include <hip/hip_runtime.h>
 #include <algorithm>
@@ -94,48 +94,35 @@ namespace Probe {
         CK(hipEventDestroy(e0)); CK(hipEventDestroy(e1)); return 0;
     }
 
-    // (d) one place on the device
-    static RK::View g_view{}; static std::vector<void*> g_bufs;
-    template <class T> static int Up(const T* h, std::size_t n, const T** d) {
-        if (!n) { *d = nullptr; return 0; } void* p = nullptr; CK(hipMalloc(&p, n * sizeof(T))); CK(hipMemcpy(p, h, n * sizeof(T), hipMemcpyHostToDevice)); g_bufs.push_back(p); *d = static_cast<const T*>(p); return 0;
+    // G2: Philox and InlineVec on the device
+    __global__ void KPhilox(std::uint64_t seed, std::uint64_t base, std::uint32_t n, std::uint32_t* out) {
+        const std::uint32_t i = blockIdx.x * blockDim.x + threadIdx.x; if (i >= n) return;
+        const std::uint64_t c = base + i;
+        const K::Philox4 r = K::Draw(seed, static_cast<std::uint32_t>(c & 15u), static_cast<std::uint32_t>((c >> 4) & 7u), c);
+        for (int k = 0; k < 4; ++k) out[4ull * i + k] = r.v[k];
     }
-    void DevRaysFree() { for (void* p : g_bufs) (void)hipFree(p); g_bufs.clear(); g_view = RK::View{}; }
-    int DevRaysLoad(const HostView& v) {
-        DevRaysFree(); RK::View d{}; int r;
-        const std::size_t cells = static_cast<std::size_t>(v.nx) * static_cast<std::size_t>(v.ny);
-        if ((r = Up(v.verts, v.nVerts, &d.verts)) || (r = Up(v.tris, v.nTris, &d.tris)) || (r = Up(v.doors, v.nDoors, &d.doors)) || (r = Up(v.walls, v.nWalls, &d.walls))) return r;
-        if ((r = Up(v.triStart, cells + 1, &d.g.triStart)) || (r = Up(v.triItems, v.nTriItems, &d.g.triItems)) || (r = Up(v.wallStart, cells + 1, &d.g.wallStart)) || (r = Up(v.wallItems, v.nWallItems, &d.g.wallItems))) return r;
-        d.nDoors = v.nDoors; d.nWalls = v.nWalls; d.g.x0 = v.x0; d.g.y0 = v.y0; d.g.cell = v.cell; d.g.nx = v.nx; d.g.ny = v.ny; d.interior = v.interior; g_view = d; return 0;
+    int DevPhilox(std::uint64_t seed, std::uint64_t base, std::uint32_t n, std::uint32_t* out, float* ms) {
+        std::uint32_t* d = nullptr; CK(hipMalloc(&d, 16ull * n));
+        hipEvent_t e0, e1; CK(hipEventCreate(&e0)); CK(hipEventCreate(&e1));
+        CK(hipEventRecord(e0)); KPhilox<<<(n + 255) / 256, 256>>>(seed, base, n, d); CK(hipGetLastError()); CK(hipEventRecord(e1)); CK(hipEventSynchronize(e1));
+        CK(hipEventElapsedTime(ms, e0, e1)); CK(hipEventDestroy(e0)); CK(hipEventDestroy(e1));
+        CK(hipMemcpy(out, d, 16ull * n, hipMemcpyDeviceToHost)); CK(hipFree(d)); return 0;
     }
-    __global__ void KRays(RK::View v, const RK::V3* from, const RK::V3* to, const float* margin, int n, RK::Tuning t, RK::Sight* out) {
-        const int i = blockIdx.x * blockDim.x + threadIdx.x; if (i >= n) return;
-        out[i] = RK::CastRay(v, from[i], to[i], t, margin[i]);
+    struct KatIn { K::PhiloxKat t[3]; };
+    __global__ void KKcoreMisc(KatIn kat, std::uint32_t* katOut, int* vec) {
+        if (threadIdx.x != 0) return;
+        for (int j = 0; j < 3; ++j) { const K::Philox4 g = K::Philox4x32_10(kat.t[j].ctr, kat.t[j].k0, kat.t[j].k1); for (int k = 0; k < 4; ++k) katOut[4 * j + k] = g.v[k]; }
+        MFO::Kern::InlineVec<int, 4> v; int pushed = 0;
+        for (int k = 0; k < 5; ++k) pushed |= (v.Push(10 + k) ? 1 : 0) << k;
+        int sum = 0; for (int x : v) sum += x;
+        vec[0] = v.size(); vec[1] = v.overflow ? 1 : 0; vec[2] = sum; vec[3] = pushed;
+        v.Clear(); vec[4] = v.size(); vec[5] = v.overflow ? 1 : 0;
     }
-    __global__ void KNearest(RK::View v, const RK::V3* p, const float* maxD, int n, std::int32_t* tri, RK::V3* on) {
-        const int i = blockIdx.x * blockDim.x + threadIdx.x; if (i >= n) return;
-        RK::V3 o{ 0, 0, 0 }; tri[i] = RK::NearestTri(v, p[i], maxD[i], o); on[i] = o;
-    }
-    // Chunks of at most kChunk rays a launch, each timed by events (the kernel time is summed into *ms; the copies are not in it).
-    static constexpr int kChunk = 1 << 17;
-    int DevRays(const RK::V3* from, const RK::V3* to, const float* margin, int n, const RK::Tuning& t, RK::Sight* out, float* ms) {
-        RK::V3 *df, *dt; float* dm; RK::Sight* ds;
-        CK(hipMalloc(&df, n * sizeof(RK::V3))); CK(hipMalloc(&dt, n * sizeof(RK::V3))); CK(hipMalloc(&dm, n * sizeof(float))); CK(hipMalloc(&ds, n * sizeof(RK::Sight)));
-        CK(hipMemcpy(df, from, n * sizeof(RK::V3), hipMemcpyHostToDevice)); CK(hipMemcpy(dt, to, n * sizeof(RK::V3), hipMemcpyHostToDevice)); CK(hipMemcpy(dm, margin, n * sizeof(float), hipMemcpyHostToDevice));
-        hipEvent_t e0, e1; CK(hipEventCreate(&e0)); CK(hipEventCreate(&e1)); float tot = 0;
-        for (int at = 0; at < n; at += kChunk) { const int m = std::min(kChunk, n - at); float k = 0;
-            CK(hipEventRecord(e0)); KRays<<<(m + 127) / 128, 128>>>(g_view, df + at, dt + at, dm + at, m, t, ds + at); CK(hipGetLastError()); CK(hipEventRecord(e1)); CK(hipEventSynchronize(e1)); CK(hipEventElapsedTime(&k, e0, e1)); tot += k; }
-        *ms = tot; CK(hipMemcpy(out, ds, n * sizeof(RK::Sight), hipMemcpyDeviceToHost));
-        CK(hipEventDestroy(e0)); CK(hipEventDestroy(e1)); CK(hipFree(df)); CK(hipFree(dt)); CK(hipFree(dm)); CK(hipFree(ds)); return 0;
-    }
-    int DevNearest(const RK::V3* p, const float* maxD, int n, std::int32_t* tri, RK::V3* on, float* ms) {
-        RK::V3 *dp, *don; float* dm; std::int32_t* dtri;
-        CK(hipMalloc(&dp, n * sizeof(RK::V3))); CK(hipMalloc(&don, n * sizeof(RK::V3))); CK(hipMalloc(&dm, n * sizeof(float))); CK(hipMalloc(&dtri, n * sizeof(std::int32_t)));
-        CK(hipMemcpy(dp, p, n * sizeof(RK::V3), hipMemcpyHostToDevice)); CK(hipMemcpy(dm, maxD, n * sizeof(float), hipMemcpyHostToDevice));
-        hipEvent_t e0, e1; CK(hipEventCreate(&e0)); CK(hipEventCreate(&e1)); float tot = 0;
-        for (int at = 0; at < n; at += kChunk) { const int m = std::min(kChunk, n - at); float k = 0;
-            CK(hipEventRecord(e0)); KNearest<<<(m + 127) / 128, 128>>>(g_view, dp + at, dm + at, m, dtri + at, don + at); CK(hipGetLastError()); CK(hipEventRecord(e1)); CK(hipEventSynchronize(e1)); CK(hipEventElapsedTime(&k, e0, e1)); tot += k; }
-        *ms = tot; CK(hipMemcpy(tri, dtri, n * sizeof(std::int32_t), hipMemcpyDeviceToHost)); CK(hipMemcpy(on, don, n * sizeof(RK::V3), hipMemcpyDeviceToHost));
-        CK(hipEventDestroy(e0)); CK(hipEventDestroy(e1)); CK(hipFree(dp)); CK(hipFree(don)); CK(hipFree(dm)); CK(hipFree(dtri)); return 0;
+    int DevKcoreMisc(const K::PhiloxKat* kat, std::uint32_t* katOut, int* vec) {
+        KatIn in{}; for (int j = 0; j < 3; ++j) in.t[j] = kat[j];
+        std::uint32_t* dk = nullptr; int* dv = nullptr; CK(hipMalloc(&dk, 12 * 4)); CK(hipMalloc(&dv, 6 * 4));
+        KKcoreMisc<<<1, 64>>>(in, dk, dv); CK(hipGetLastError()); CK(hipDeviceSynchronize());
+        CK(hipMemcpy(katOut, dk, 12 * 4, hipMemcpyDeviceToHost)); CK(hipMemcpy(vec, dv, 6 * 4, hipMemcpyDeviceToHost)); CK(hipFree(dk)); CK(hipFree(dv)); return 0;
     }
 
 }

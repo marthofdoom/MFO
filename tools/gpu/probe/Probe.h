@@ -1,8 +1,9 @@
-// tools/gpu/probe/Probe.h -- G0 probe: what the host program (probe_host.cpp, g++) and the device side (probe_dev.hip, hipcc gfx1101) share.
+// tools/gpu/probe/Probe.h -- G0 / G2 probe: what the host program (probe_host.cpp, g++) and the device side (probe_dev.hip, hipcc gfx1101) share.
 // The K:: inputs are drawn from the index on both sides (no 400 MB of inputs crosses the bus), so a chunk is compared bit for bit.
+// Since G2 the K:: under test is the kernel subset's own (native/iaus/kernel/KCore.h, K::Port in this build). G0's probe copies KMath.h and
+// RayK.h are gone (plan 8, G2 row): G0's ray numbers stay recorded in the plan's section 9; the rays come back as the real CastRay in G5.
 #pragma once
-#include "KMath.h"
-#include "RayK.h"
+#include "iaus/kernel/KCore.h"
 #include <cstddef>
 
 namespace Probe {
@@ -46,11 +47,10 @@ namespace Probe {
     int DevFlops(int dbl, double* gflops, float* ms);                                                     // (c)
     int DevLaunchLatency(int n, double* meanUs, double* p99Us, double* maxUs);                            // (c)
     int DevSpin(std::uint32_t loops, float* ms);                                                          // desktop: one bounded kernel
-    struct HostView { const RK::V3* verts; int nVerts; const RK::Tri* tris; int nTris; const RK::Door* doors; int nDoors; const RK::Wall* walls; int nWalls;
-                      float x0, y0, cell; int nx, ny; const std::uint32_t *triStart, *triItems, *wallStart, *wallItems; int nTriItems, nWallItems; int interior; };
-    int DevRaysLoad(const HostView& v);                                                                   // (d) one place on the device
-    int DevRays(const RK::V3* from, const RK::V3* to, const float* margin, int n, const RK::Tuning& t, RK::Sight* out, float* ms);
-    int DevNearest(const RK::V3* p, const float* maxD, int n, std::int32_t* tri, RK::V3* on, float* ms);
-    void DevRaysFree();
+    // G2: Philox 4x32-10 and InlineVec on the device. out gets 4 words a counter: K::Draw(seed, i & 15, (i >> 4) & 7, i) for i in [base, base + n).
+    // kat: the three known-answer inputs in, the device's answers out (12 words). vec: InlineVec<int, 4> after 5 pushes {count, overflow,
+    // sum of items, Push results as bits}, then after Clear {count, overflow}.
+    int DevPhilox(std::uint64_t seed, std::uint64_t base, std::uint32_t n, std::uint32_t* out, float* ms);
+    int DevKcoreMisc(const K::PhiloxKat* kat, std::uint32_t* katOut, int* vec);
 
 }

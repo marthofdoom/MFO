@@ -1,15 +1,14 @@
-// tools/gpu/probe/probe_host.cpp -- G0 probe, the host side (g++, the sim's compiler). Subcommands, each writes "key value" lines to <out>
+// tools/gpu/probe/probe_host.cpp -- G0 / G2 probe, the host side (g++, the sim's compiler). Subcommands, each writes "key value" lines to <out>
 // and exits 0 when its own checks pass, 1 when one fails, 2 on a HIP error:
 //   info  <out>                         (a) the device, the runtime, a hello kernel read back
 //   kmath <out> <N>                     (b) K:: on the GPU vs K:: on the host, bit for bit, N inputs a function; accuracy against glibc; rates
 //   fp    <out>                         (c) fp32 / fp64 multiply-add rates, launch latency
 //   desk  <out> <seconds> <targetMs>    desktop: back-to-back bounded kernels of about targetMs each, the launch time distribution
-//   rays  <out> <rays> <file.mfoenv>... (d) CastRay + NearestTri: the original (EnvQuery.cpp) on 1 and 4 host threads, the RayK.h copy on the host
-//                                        and on the GPU; the copy's GPU answers must equal its host answers bit for bit
+//   kcore <out> <N>                     (G2) Philox 4x32-10: known answers on host and device, N counters device vs host bit for bit, the
+//                                        [0, 1) conversions; InlineVec's overflow flag on host and device
+// G0's (d) rays subcommand left with RayK.h in G2 (plan 8, G2 row); its numbers are in the plan's section 9.
 // Run under `taskset -c 0-3 nice -n 19` (tools/gpu/accept/g0.sh): a tuning round may own cores 4-15.
 #include "Probe.h"
-#include "iaus/EnvQuery.h"
-#include "iaus_sim/Env.h"
 
 #include <algorithm>
 #include <atomic>
@@ -72,6 +71,7 @@ namespace {
         Out o(out); o.Kd("inputs_per_function", static_cast<double>(N));
         const std::uint32_t chunk = 1u << 22;
         std::vector<std::uint32_t> gk(chunk), gn(chunk);
+        const double kHostSpeedGate = 1.5;   // K::Pow / K::Hypot at most this many times glibc's time on the host (G0: 2.4 and 1.9)
         const long long kUlpGate[Probe::kFnN] = { 0, 2, 2, 2, 1, 1, 1, 2, 2, 0 };   // the accuracy gate against glibc, in-domain inputs (Sqrt, Div: correctly rounded)
         for (int fn = 0; fn < Probe::kFnN; ++fn) {
             const std::string F = Probe::kFnNames[fn];
@@ -99,8 +99,10 @@ namespace {
             float rms = 0; const std::uint32_t rn = 1u << 22; const int reps = 8;
             if (Probe::DevKmathRate(fn, rn, reps, &rms)) HipFail(o, "kmath rate kernel");
             const std::size_t hn = 1u << 21; std::vector<float> A(hn), B(hn); for (std::size_t j = 0; j < hn; ++j) { bool dom; Probe::Input(fn, j, A[j], B[j], dom); }
-            std::uint32_t sink = 0; auto t0 = Clock::now(); for (std::size_t j = 0; j < hn; ++j) sink += K::Bits(Probe::Eval(fn, A[j], B[j])); const double kNs = Sec(t0) * 1e9 / hn;
-            t0 = Clock::now(); for (std::size_t j = 0; j < hn; ++j) sink += K::Bits(Glibc(fn, A[j], B[j])); const double gNs = Sec(t0) * 1e9 / hn;
+            std::uint32_t sink = 0; double kNs = 1e30, gNs = 1e30;   // best of 3 each, interleaved (a loaded host: the ratio is what is read)
+            for (int rep = 0; rep < 3; ++rep) {
+                auto t0 = Clock::now(); for (std::size_t j = 0; j < hn; ++j) sink += K::Bits(Probe::Eval(fn, A[j], B[j])); kNs = std::min(kNs, Sec(t0) * 1e9 / hn);
+                t0 = Clock::now(); for (std::size_t j = 0; j < hn; ++j) sink += K::Bits(Glibc(fn, A[j], B[j])); gNs = std::min(gNs, Sec(t0) * 1e9 / hn); }
             char line[512];
             std::snprintf(line, sizeof line, "gpu_vs_host_diffs=%lld nan_payload_diffs=%lld domain_inputs=%lld maxulp_vs_glibc=%lld device_libm_vs_glibc_diffs=%lld device_libm_maxulp=%lld gpu_Geval_s=%.3f host_K_ns=%.2f host_glibc_ns=%.2f gpu_ms_total=%.1f sink=%u",
                 diffK.load(), nanPayload.load(), domN.load(), maxUlp.load(), natDiff.load(), maxUlpNat.load(), double(rn) * reps / (rms * 1e-3) / 1e9, kNs, gNs, gpuMs, sink & 1u);
@@ -109,6 +111,10 @@ namespace {
             o.Check(("bitwise_" + F).c_str(), diffK.load() == 0, why);
             std::snprintf(why, sizeof why, "max %lld ulp > %lld", maxUlp.load(), kUlpGate[fn]);
             o.Check(("accuracy_" + F).c_str(), maxUlp.load() <= kUlpGate[fn], why);
+            if (fn == Probe::kPow || fn == Probe::kHypot) {   // G2: the two rewrites must be cheap on the host before the sim switches to them (plan 9)
+                std::snprintf(why, sizeof why, "host K:: %.2f ns > %.2f x glibc %.2f ns", kNs, kHostSpeedGate, gNs);
+                o.Check(("host_speed_" + F).c_str(), kNs <= kHostSpeedGate * gNs, why);
+            }
         }
         return o.ok ? 0 : 1;
     }
@@ -140,106 +146,57 @@ namespace {
         return o.ok ? 0 : 1;
     }
 
-    // ── (d) ──
-    struct Place { std::shared_ptr<Sim::SimEnv> E; std::vector<RK::V3> verts; std::vector<RK::Tri> tris; std::vector<RK::Door> doors; std::vector<RK::Wall> walls; };
-    Probe::HostView ToRK(Place& P) {
-        const Sim::SimEnv& E = *P.E;
-        P.verts.clear(); for (const auto& v : E.verts) P.verts.push_back({ v.x, v.y, v.z });
-        P.tris.clear(); for (const auto& t : E.tris) P.tris.push_back({ { t.v[0], t.v[1], t.v[2] } });
-        P.doors.clear(); for (const auto& d : E.doors0) P.doors.push_back({ d.tri, d.state == MFO::Iaus::Env::DoorState::Open ? 1u : 0u, d.leaf ? 1u : 0u, d.ax, d.ay, d.bx, d.by, d.z0, d.z1 });
-        P.walls.clear(); for (const auto& w : E.walls) P.walls.push_back({ w.ax, w.ay, w.az, w.bx, w.by, w.bz, w.lo, w.hi, w.kind == MFO::Iaus::Env::WallKind::Face ? 1u : 0u });
-        const auto& g = E.grid;
-        Probe::HostView h{ P.verts.data(), int(P.verts.size()), P.tris.data(), int(P.tris.size()), P.doors.data(), int(P.doors.size()), P.walls.data(), int(P.walls.size()),
-                           g.x0, g.y0, g.cell, g.nx, g.ny, g.triStart.data(), g.triItems.data(), g.wallStart.data(), g.wallItems.data(), int(g.triItems.size()), int(g.wallItems.size()), E.interior ? 1 : 0 };
-        return h;
-    }
-    RK::View HostRK(const Probe::HostView& h) {
-        RK::View v{}; v.verts = h.verts; v.tris = h.tris; v.doors = h.doors; v.nDoors = h.nDoors; v.walls = h.walls; v.nWalls = h.nWalls;
-        v.g = { h.x0, h.y0, h.cell, h.nx, h.ny, h.triStart, h.triItems, h.wallStart, h.wallItems }; v.interior = h.interior; return v;
-    }
-    RK::V3 OnTri(const Sim::SimEnv& E, std::uint64_t h) {
-        const auto& t = E.tris[static_cast<std::size_t>(h % E.tris.size())]; float r1 = Probe::U(Probe::Mix64(h), 0, 1), r2 = Probe::U(Probe::Mix64(h ^ 77), 0, 1);
-        if (r1 + r2 > 1.0f) { r1 = 1.0f - r1; r2 = 1.0f - r2; }
-        const auto& a = E.verts[t.v[0]]; const auto& b = E.verts[t.v[1]]; const auto& c = E.verts[t.v[2]];
-        return { a.x + r1 * (b.x - a.x) + r2 * (c.x - a.x), a.y + r1 * (b.y - a.y) + r2 * (c.y - a.y), a.z + r1 * (b.z - a.z) + r2 * (c.z - a.z) };
-    }
-
-    int Rays(const char* out, int nRays, const std::vector<std::string>& files) {
+    // ── G2: Philox 4x32-10, the [0, 1) conversions, InlineVec ──
+    int Kcore(const char* out, std::uint64_t N) {
         Out o(out);
-        const auto& st = MFO::Iaus::Env::kSightTuning;
-        const RK::Tuning T{ st.gapU, st.gapExteriorU, st.wallH, st.wallBelow, st.terrain ? 1 : 0, st.walls ? 1 : 0 };
-        o.Kv("ray_shape", "eye +120 to a random mesh point within 3000 (2D) at +24/+72/+120, end margin 0 or 48; one lane a ray, random order");
-        double sum1 = 0, sum4 = 0, sumC = 0, sumG = 0; long long totR = 0, mismatchG = 0, overflow = 0, origBy = 0, origT = 0;
-        double nsum4 = 0, nsumG = 0; long long totN = 0, mismatchNG = 0, origNTri = 0, origNOn = 0;
-        for (const std::string& path : files) {
-            Place P; std::string err; P.E = Sim::LoadEnv(path, &err);
-            const std::string base = path.substr(path.find_last_of('/') + 1);
-            if (!P.E) { o.Kv(("skip_" + base).c_str(), err); continue; }
-            if (const char* why = Sim::EnvUnusable(*P.E)) { o.Kv(("skip_" + base).c_str(), why); continue; }
-            const Sim::SimEnv& E = *P.E;
-            const Probe::HostView hv = ToRK(P); const RK::View hrk = HostRK(hv);
-            if (Probe::DevRaysLoad(hv)) HipFail(o, "upload place");
-            const int n = nRays;
-            std::vector<RK::V3> from(n), to(n); std::vector<float> margin(n);
-            const std::uint64_t seed = Probe::Mix64(E.hash);
-            for (int i = 0; i < n; ++i) { const std::uint64_t h = Probe::Mix64(seed + static_cast<std::uint64_t>(i)); RK::V3 a = OnTri(E, h), b{};
-                for (int k = 0; k < 16; ++k) { b = OnTri(E, Probe::Mix64(h + 1000003ull * (k + 1))); if (std::hypot(b.x - a.x, b.y - a.y) <= 3000.0f) break; }
-                a.z += 120.0f; b.z += (i % 3 == 0 ? 24.0f : i % 3 == 1 ? 72.0f : 120.0f); from[i] = a; to[i] = b; margin[i] = (i & 1) ? 48.0f : 0.0f; }
-            const MFO::Iaus::Env::View ev = E.View(E.doors0, 0);
-            std::vector<MFO::Iaus::Env::Sight> orig(n); std::vector<RK::Sight> cpu(n), gpu(n);
-            auto origRun = [&](std::size_t b, std::size_t e) { MFO::Iaus::Env::Scratch s;
-                for (std::size_t i = b; i < e; ++i) orig[i] = MFO::Iaus::Env::CastRay(ev, { from[i].x, from[i].y, from[i].z }, { to[i].x, to[i].y, to[i].z }, s, MFO::Iaus::Env::kSightTuning, margin[i]); };
-            auto t0 = Clock::now(); origRun(0, n); const double s1 = Sec(t0);
-            t0 = Clock::now(); Par(kThreads, n, origRun); const double s4 = Sec(t0);
-            t0 = Clock::now(); Par(kThreads, n, [&](std::size_t b, std::size_t e) { for (std::size_t i = b; i < e; ++i) cpu[i] = RK::CastRay(hrk, from[i], to[i], T, margin[i]); }); const double sc = Sec(t0);
-            float gms = 0; if (Probe::DevRays(from.data(), to.data(), margin.data(), n, T, gpu.data(), &gms)) HipFail(o, "ray kernel");
-            long long mg = 0, of = 0, ob = 0, ot = 0, blocked = 0;
-            for (int i = 0; i < n; ++i) {
-                if (cpu[i].clear != gpu[i].clear || cpu[i].by != gpu[i].by || K::Bits(cpu[i].t) != K::Bits(gpu[i].t) || cpu[i].overflow != gpu[i].overflow) ++mg;
-                of += cpu[i].overflow;
-                if ((orig[i].clear ? 1u : 0u) != cpu[i].clear || static_cast<std::uint32_t>(orig[i].by) != cpu[i].by) ++ob;
-                else if (K::Bits(orig[i].t) != K::Bits(cpu[i].t)) ++ot;
-                blocked += orig[i].clear ? 0 : 1; }
-            // NearestTri: points around the mesh, the three radii the sim asks with
-            std::vector<RK::V3> q(n), onC(n), onG(n); std::vector<float> md(n); std::vector<std::int32_t> trC(n), trG(n), trO(n); std::vector<MFO::Iaus::Env::Vec3> onO(n);
-            for (int i = 0; i < n; ++i) { const std::uint64_t h = Probe::Mix64(seed ^ (0xC0FFEEull + static_cast<std::uint64_t>(i))); RK::V3 a = OnTri(E, h);
-                a.x += Probe::U(Probe::Mix64(h + 1), -150, 150); a.y += Probe::U(Probe::Mix64(h + 2), -150, 150); a.z += Probe::U(Probe::Mix64(h + 3), -100, 100); q[i] = a; md[i] = i % 3 == 0 ? 200.0f : i % 3 == 1 ? 300.0f : 600.0f; }
-            t0 = Clock::now(); Par(kThreads, n, [&](std::size_t b, std::size_t e) { for (std::size_t i = b; i < e; ++i) trO[i] = MFO::Iaus::Env::NearestTri(ev, { q[i].x, q[i].y, q[i].z }, md[i], onO[i]); }); const double ns4 = Sec(t0);
-            Par(kThreads, n, [&](std::size_t b, std::size_t e) { for (std::size_t i = b; i < e; ++i) trC[i] = RK::NearestTri(hrk, q[i], md[i], onC[i]); });
-            float nms = 0; if (Probe::DevNearest(q.data(), md.data(), n, trG.data(), onG.data(), &nms)) HipFail(o, "nearest kernel");
-            long long mng = 0, ont = 0, onn = 0;
-            for (int i = 0; i < n; ++i) { if (trC[i] != trG[i] || K::Bits(onC[i].x) != K::Bits(onG[i].x) || K::Bits(onC[i].y) != K::Bits(onG[i].y) || K::Bits(onC[i].z) != K::Bits(onG[i].z)) ++mng;
-                if (trO[i] != trC[i]) ++ont; else if (trO[i] >= 0 && (K::Bits(onO[i].x) != K::Bits(onC[i].x) || K::Bits(onO[i].y) != K::Bits(onC[i].y) || K::Bits(onO[i].z) != K::Bits(onC[i].z))) ++onn; }
-            Probe::DevRaysFree();
-            char line[768];
-            std::snprintf(line, sizeof line, "tris=%zu walls=%zu doors=%zu cell=%.0f grid=%dx%d rays=%d blocked=%.3f | cast/s: host1=%.3g host4=%.3g copy_host4=%.3g gpu=%.3g gpu/host4=%.1f | gpu_vs_copy_mismatch=%lld overflow=%lld copy_vs_orig: by_differs=%lld t_bits_differ=%lld | nearest/s: host4=%.3g gpu=%.3g gpu_vs_copy_mismatch=%lld copy_vs_orig: tri_differs=%lld on_bits_differ=%lld",
-                E.tris.size(), E.walls.size(), E.doors0.size(), E.grid.cell, E.grid.nx, E.grid.ny, n, double(blocked) / n, n / s1, n / s4, n / sc, n / (gms * 1e-3), (n / (gms * 1e-3)) / (n / s4),
-                mg, of, ob, ot, n / ns4, n / (nms * 1e-3), mng, ont, onn);
-            o.Kv(("place_" + base).c_str(), line);
-            sum1 += s1; sum4 += s4; sumC += sc; sumG += gms * 1e-3; totR += n; mismatchG += mg; overflow += of; origBy += ob; origT += ot;
-            nsum4 += ns4; nsumG += nms * 1e-3; totN += n; mismatchNG += mng; origNTri += ont; origNOn += onn;
+        bool katHost = true;
+        for (const K::PhiloxKat& t : K::kPhiloxKat) { const K::Philox4 g = K::Philox4x32_10(t.ctr, t.k0, t.k1); for (int k = 0; k < 4; ++k) katHost = katHost && g.v[k] == t.want.v[k]; }
+        std::uint32_t kd[12]; int vec[6];
+        if (Probe::DevKcoreMisc(K::kPhiloxKat, kd, vec)) HipFail(o, "kcore misc kernel");
+        bool katDev = true; for (int j = 0; j < 3; ++j) for (int k = 0; k < 4; ++k) katDev = katDev && kd[4 * j + k] == K::kPhiloxKat[j].want.v[k];
+        o.Check("philox_kat_host", katHost, "Random123's known answers differ on the host");
+        o.Check("philox_kat_device", katDev, "Random123's known answers differ on the device");
+        const std::uint64_t seed = 0x9E3779B97F4A7C15ull; const std::uint32_t chunk = 1u << 22; std::vector<std::uint32_t> dv(4ull * chunk);
+        long long diff = 0; double ms = 0; std::uint64_t firstAt = ~0ull;
+        for (std::uint64_t base = 0; base < N; base += chunk) {
+            const std::uint32_t n = static_cast<std::uint32_t>(std::min<std::uint64_t>(chunk, N - base)); float m = 0;
+            if (Probe::DevPhilox(seed, base, n, dv.data(), &m)) HipFail(o, "philox kernel");
+            ms += m;
+            std::atomic<long long> d{ 0 };
+            Par(kThreads, n, [&](std::size_t b, std::size_t e) { long long dd = 0;
+                for (std::size_t i = b; i < e; ++i) { const std::uint64_t c = base + i;
+                    const K::Philox4 r = K::Draw(seed, static_cast<std::uint32_t>(c & 15u), static_cast<std::uint32_t>((c >> 4) & 7u), c);
+                    for (int k = 0; k < 4; ++k) dd += r.v[k] != dv[4 * i + k]; }
+                d += dd; });
+            if (d.load() && firstAt == ~0ull) firstAt = base;
+            diff += d.load();
         }
-        if (totR == 0) { o.Check("any_place", false, "no place loaded"); return 1; }
-        o.Kd("rays_total", double(totR)); o.Kd("cast_per_s_host1", totR / sum1); o.Kd("cast_per_s_host4", totR / sum4); o.Kd("cast_per_s_copy_host4", totR / sumC); o.Kd("cast_per_s_gpu", totR / sumG);
-        o.Kd("cast_per_s_host16_estimate", 2.5 * totR / sum4); o.Kd("cast_gpu_over_host16_estimate", (totR / sumG) / (2.5 * totR / sum4));
-        o.Kd("nearest_per_s_host4", totN / nsum4); o.Kd("nearest_per_s_gpu", totN / nsumG); o.Kd("nearest_gpu_over_host16_estimate", (totN / nsumG) / (2.5 * totN / nsum4));
-        o.Kd("copy_vs_orig_cast_by_differs", double(origBy)); o.Kd("copy_vs_orig_cast_t_differs", double(origT)); o.Kd("copy_vs_orig_nearest_tri_differs", double(origNTri)); o.Kd("copy_vs_orig_nearest_on_differs", double(origNOn));
-        o.Check("cast_gpu_equals_host_copy", mismatchG == 0, std::to_string(mismatchG) + " rays differ");
-        o.Check("nearest_gpu_equals_host_copy", mismatchNG == 0, std::to_string(mismatchNG) + " queries differ");
-        o.Check("cast_no_overflow", overflow == 0, std::to_string(overflow) + " rays overflowed the crossing list");
-        o.Check("copy_matches_original_cast_exactly", origBy == 0 && origT == 0, std::to_string(origBy) + " of " + std::to_string(totR) + " ray verdicts and " + std::to_string(origT) + " hit distances differ (gate 0; NearestTri points are reported, not gated: " + std::to_string(origNOn) + " differ, K::Hypot vs glibc hypotf)");
+        // the conversions: the extremes are exact and below 1
+        const bool u01 = K::U01f(0u) == 0.0f && K::U01f(0xffffffffu) == 1.0f - 0x1.0p-24f && K::U01d(0u, 0u) == 0.0 && K::U01d(0xffffffffu, 0xffffffffu) == 1.0 - 0x1.0p-53;
+        MFO::Kern::InlineVec<int, 4> v; int pushed = 0; for (int k = 0; k < 5; ++k) pushed |= (v.Push(10 + k) ? 1 : 0) << k;
+        int sum = 0; for (int x : v) sum += x;
+        const int hv[4] = { v.size(), v.overflow ? 1 : 0, sum, pushed }; v.Clear();
+        const bool vecHost = hv[0] == 4 && hv[1] == 1 && hv[2] == 46 && hv[3] == 0xF && v.size() == 0 && !v.overflow;
+        const bool vecDev = vec[0] == 4 && vec[1] == 1 && vec[2] == 46 && vec[3] == 0xF && vec[4] == 0 && vec[5] == 0;
+        o.Kd("philox_counters", static_cast<double>(N)); o.Kd("philox_device_vs_host_word_diffs", static_cast<double>(diff));
+        o.Kd("philox_gpu_Gblocks_s", static_cast<double>(N) / (ms * 1e-3) / 1e9);
+        o.Kv("inlinevec_device", std::to_string(vec[0]) + " " + std::to_string(vec[1]) + " " + std::to_string(vec[2]) + " " + std::to_string(vec[3]) + " " + std::to_string(vec[4]) + " " + std::to_string(vec[5]));
+        o.Check("philox_device_equals_host", diff == 0, std::to_string(diff) + " words differ, first chunk at " + std::to_string(firstAt));
+        o.Check("u01_extremes", u01, "U01f / U01d extremes are not 0 and 1 - ulp");
+        o.Check("inlinevec_overflow_host", vecHost, "5 pushes into InlineVec<int, 4> must keep 4, set overflow, refuse the fifth; Clear resets");
+        o.Check("inlinevec_overflow_device", vecDev, "the same on the device");
         return o.ok ? 0 : 1;
     }
 
 }
 
 int main(int argc, char** argv) {
-    if (argc < 3) { std::fprintf(stderr, "usage: probe info|kmath|fp|desk|rays <out> ...\n"); return 2; }
+    if (argc < 3) { std::fprintf(stderr, "usage: probe info|kmath|fp|desk|kcore <out> ...\n"); return 2; }
     const std::string cmd = argv[1];
     if (cmd == "info") return Info(argv[2]);
     if (cmd == "kmath") return Kmath(argv[2], argc > 3 ? std::strtoull(argv[3], nullptr, 10) : 100000000ull);
     if (cmd == "fp") return Fp(argv[2]);
     if (cmd == "desk") return Desk(argv[2], argc > 3 ? std::atof(argv[3]) : 15.0, argc > 4 ? std::atof(argv[4]) : 15.0);
-    if (cmd == "rays") { std::vector<std::string> f; for (int i = 4; i < argc; ++i) f.push_back(argv[i]); return Rays(argv[2], argc > 3 ? std::atoi(argv[3]) : 1 << 18, f); }
+    if (cmd == "kcore") return Kcore(argv[2], argc > 3 ? std::strtoull(argv[3], nullptr, 10) : (1ull << 26));
     std::fprintf(stderr, "unknown subcommand %s\n", cmd.c_str()); return 2;
 }
