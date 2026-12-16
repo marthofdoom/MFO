@@ -138,7 +138,7 @@ namespace Sim {
         for (; S.asked < due; ++S.asked) { const MV::RayAsk& a = S.asks[S.asked]; const Body* o = F.Find(a.viewer); if (!o || !Fight::Up(*o)) continue;
             const EQ::Vec3 eye{ o->c.x, o->c.y, o->c.z + T.eyeFrac * T.bodyH }; bool sees = !g_v4.los;
             for (const float h : { T.feetU, T.torsoFrac * T.bodyH, T.eyeFrac * T.bodyH }) { if (sees) break; const EQ::Vec3 to{ a.p.x, a.p.y, a.p.z + h };
-                sees = MV::Dist(eye, to) <= T.targetMargin || EQ::CastRay(v, eye, to, tl_envScratch, st, T.targetMargin).clear; }
+                sees = MV::Dist(eye, to) <= T.targetMargin || GeomMemo::CastRay(MemoGeom(F), v, eye, to, tl_envScratch, st, T.targetMargin).clear; }
             out.push_back({ a.spot, a.viewer, sees ? Tri::Yes : Tri::No, F.now, { o->c.x, o->c.y, o->c.z } }); }
         F.t.moveRays += static_cast<long>(out.size()); g_moveRays += static_cast<long long>(out.size());
         MP::Answer(S.pic, out, *ActiveTuning());
@@ -271,7 +271,7 @@ namespace Sim {
             if (g_road == Road::Point && g_moveT.driftU > 0.0f && !F.Busy(x)) {   // he shifts about inside R
                 if (F.now >= q.driftAt) { q.driftAt = F.now + static_cast<double>(g_moveT.driftSec); const std::uint64_t h = Fight::Mix64(F.avSeed ^ Fight::Mix64(q.key) ^ static_cast<std::uint64_t>(F.now / static_cast<double>(g_moveT.driftSec)) ^ (static_cast<std::uint64_t>(x.c.id) << 32));
                     const float a = static_cast<float>(h & 1023) * (6.2831853f / 1024.0f), r = g_moveT.driftU * static_cast<float>((h >> 10) & 1023) / 1024.0f;
-                    const EQ::Walk w = EQ::WalkLine(EnvViewOf(F), x.nav.tri, { x.c.x, x.c.y, x.c.z }, { q.p.x + r * std::cos(a), q.p.y + r * std::sin(a), x.c.z }, WalkerOf(x)); q.dx = w.end.x; q.dy = w.end.y; }
+                    const EQ::Walk w = GeomMemo::WalkLine(MemoGeom(F), EnvViewOf(F), x.nav.tri, { x.c.x, x.c.y, x.c.z }, { q.p.x + r * std::cos(a), q.p.y + r * std::sin(a), x.c.z }, WalkerOf(x)); q.dx = w.end.x; q.dy = w.end.y; }
                 if (std::hypot(q.dx - x.c.x, q.dy - x.c.y) > 20.0f && (q.dx != 0.0f || q.dy != 0.0f)) EnvTryStep(F, x, q.dx, q.dy, g_moveT.driftSpeedX * x.spec->run * TM::dt); }
             return false;   // he holds: the rest of his combat goes on, MoveBounds keeps him in
         }

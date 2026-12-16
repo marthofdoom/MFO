@@ -17,6 +17,7 @@
 //
 // THE SIX ODD-PATHING TALLIES (2.5) are counted here, for the subject: Tally::path*.
 #include "iaus_sim/World.h"
+#include "iaus_sim/RayMemo.h"   // S1b: the exact memos of CastRay and NearestTri
 
 namespace Sim {
 
@@ -44,6 +45,12 @@ namespace Sim {
         e->stamp = SimEnv::Mix((F.meshEdit ? F.meshEdit->stamp : 0) + 1); F.meshEdit = std::move(e);
     }
     inline thread_local EQ::Scratch tl_envScratch;
+    // RayMemo.h: the id of the geometry a view of this fight reads (the truth, or with plan the planner's mesh). 0 = not memoized: a mesh
+    // edit (the truth of this fight is its own copy) or a place outside the pool.
+    [[nodiscard]] inline std::uint32_t MemoGeom(const Fight& F, bool plan = false) {
+        if (!F.env || !F.env->memoId || F.env->memoId >= 0x7FFFFFFFu || (F.meshEdit && !plan)) return 0;
+        return F.env->memoId * 2u + (plan ? 1u : 0u);
+    }
 
     // Put a body on the mesh near where it is (a spawn, a summon, a landing). Height is taken from the nearest other body.
     inline void EnvAdopt(Fight& F, Body& x) {
@@ -60,7 +67,7 @@ namespace Sim {
         for (const float h : { T.feetU, T.torsoFrac * T.bodyH, T.eyeFrac * T.bodyH }) {
             EQ::Vec3 to{ o.c.x, o.c.y, o.c.z + h }; const float dx = to.x - eye.x, dy = to.y - eye.y, dz = to.z - eye.z, len = std::sqrt(dx * dx + dy * dy + dz * dz);
             if (len <= T.targetMargin) return true;
-            if (EQ::CastRay(v, eye, to, tl_envScratch, g_sightT, T.targetMargin).clear) return true;
+            if (GeomMemo::CastRay(MemoGeom(F), v, eye, to, tl_envScratch, g_sightT, T.targetMargin).clear) return true;
         }
         return false;
     }
@@ -71,13 +78,13 @@ namespace Sim {
     // Would `who` see o from the floor point (px, py) of his own level?
     inline bool EnvSeesFrom(const Fight& F, const Body& who, float px, float py, const Body& o) {
         if (!g_v4.los) return true;
-        const EQ::View v = EnvViewOf(F); const std::int32_t t = EQ::TriAt(v, { px, py, who.c.z });
+        const EQ::View v = EnvViewOf(F); const std::int32_t t = GeomMemo::TriAt(MemoGeom(F), v, { px, py, who.c.z });
         const float z = t >= 0 ? EQ::HeightAt(v, t, px, py) : who.c.z;
         return EnvSeesPoint(F, { px, py, z + g_envT.eyeFrac * g_envT.bodyH }, o);
     }
     // Is (px, py) floor of his own level (within a storey of his height) with no closed door on it?
     inline bool EnvStandable(const Fight& F, const Body& who, float px, float py) {
-        const EQ::View v = EnvViewOf(F); const std::int32_t t = EQ::TriAt(v, { px, py, who.c.z }); if (t < 0) return false;
+        const EQ::View v = EnvViewOf(F); const std::int32_t t = GeomMemo::TriAt(MemoGeom(F), v, { px, py, who.c.z }); if (t < 0) return false;
         if (std::fabs(EQ::HeightAt(v, t, px, py) - who.c.z) > g_envT.storeyU) return false;
         const std::int32_t d = v.tris[static_cast<std::size_t>(t)].door; return d < 0 || F.doors[static_cast<std::size_t>(d)].leaf || F.doors[static_cast<std::size_t>(d)].state == EQ::DoorState::Open;   // a door with a leaf closes the leaf, not its triangle
     }
@@ -85,7 +92,7 @@ namespace Sim {
     // Can a blow pass between them: the straight walk from one to the other is open floor (no wall, no closed door, no ledge), on one level.
     inline bool EnvMeleeClear(const Fight& F, const Body& a, const Body& o) {
         if (a.nav.tri < 0 || std::fabs(a.c.z - o.c.z) > 110.0f) return a.nav.tri < 0;
-        const EQ::Walk w = EQ::WalkLine(EnvViewOf(F), a.nav.tri, { a.c.x, a.c.y, a.c.z }, { o.c.x, o.c.y, o.c.z }, EQ::Walker{});
+        const EQ::Walk w = GeomMemo::WalkLine(MemoGeom(F), EnvViewOf(F), a.nav.tri, { a.c.x, a.c.y, a.c.z }, { o.c.x, o.c.y, o.c.z }, EQ::Walker{});
         return (w.reached || std::hypot(w.end.x - o.c.x, w.end.y - o.c.y) < 24.0f) && std::fabs(w.end.z - o.c.z) < 110.0f;   // ... and it ends on HIS floor, not the one under it
     }
 
@@ -96,7 +103,7 @@ namespace Sim {
         if (!g_v4.los) return true;
         const float h = g_envT.torsoFrac * g_envT.bodyH; const EQ::Vec3 a{ cx, cy, cz + h }, b{ o.c.x, o.c.y, o.c.z + h };
         if (std::hypot(b.x - a.x, b.y - a.y, b.z - a.z) <= g_envT.targetMargin) return true;
-        return EQ::CastRay(EnvViewOf(F), a, b, tl_envScratch, g_sightT, g_envT.targetMargin).clear;
+        return GeomMemo::CastRay(MemoGeom(F), EnvViewOf(F), a, b, tl_envScratch, g_sightT, g_envT.targetMargin).clear;
     }
 
     // Does he hold the offense approach claim when he walks at a foe: a follower who walks in for SIGHT (a caster, a bow in his hands). A blade
@@ -145,11 +152,11 @@ namespace Sim {
     }
 
     // One step toward (qx, qy) on the TRUE mesh: the straight walk, one slide along what stopped it, the door, the bodies.
-    inline bool EnvTryStep(Fight& F, Body& x, float qx, float qy, float step) {
+    inline bool EnvTryStep(Fight& F, Body& x, float qx, float qy, float step) { SIM_PROF_SCOPE(EnvTryStep);
         Nav& n = x.nav; const EnvTuning& T = g_envT; const EQ::View v = EnvViewOf(F); const EQ::Walker who = WalkerOf(x);
         const float dx = qx - x.c.x, dy = qy - x.c.y, d = std::hypot(dx, dy); if (d < 1e-3f) return false;
         const float k = std::min(step, d) / d; const EQ::Vec3 from{ x.c.x, x.c.y, x.c.z }, to{ from.x + dx * k, from.y + dy * k, from.z };
-        EQ::Walk w = EQ::WalkLine(v, n.tri, from, to, who);
+        const std::uint32_t geom = MemoGeom(F); EQ::Walk w = GeomMemo::WalkLine(geom, v, n.tri, from, to, who);
         if (!w.reached && w.door >= 0) {
             const EQ::Door& dr = F.doors[static_cast<std::size_t>(w.door)];
             if (who.opensDoors && (dr.state == EQ::DoorState::Closed || who.unlocks)) {
@@ -161,7 +168,7 @@ namespace Sim {
             const EQ::Tri& ht = v.tris[static_cast<std::size_t>(w.hitTri)]; const EQ::Vec3& a = v.verts[ht.v[w.hitEdge]]; const EQ::Vec3& b = v.verts[ht.v[(w.hitEdge + 1) % 3]];
             const float ex = b.x - a.x, ey = b.y - a.y, el = std::hypot(ex, ey);
             if (el > 1e-3f) { const float pr = ((to.x - w.end.x) * ex + (to.y - w.end.y) * ey) / el;
-                if (std::fabs(pr) > 0.5f) { const EQ::Walk w2 = EQ::WalkLine(v, w.tri, w.end, { w.end.x + ex / el * pr, w.end.y + ey / el * pr, w.end.z }, who); w.end = w2.end; w.tri = w2.tri; } }
+                if (std::fabs(pr) > 0.5f) { const EQ::Walk w2 = GeomMemo::WalkLine(geom, v, w.tri, w.end, { w.end.x + ex / el * pr, w.end.y + ey / el * pr, w.end.z }, who); w.end = w2.end; w.tri = w2.tri; } }
         }
         EQ::Vec3 np = w.end; std::int32_t nt = w.tri;
         if (g_v4.bodies && !x.airborne) {
@@ -171,7 +178,7 @@ namespace Sim {
                     const float rr = rx + EnvRadius(o), dn = std::hypot(p.x - o.c.x, p.y - o.c.y); if (dn < rr && dn < std::hypot(from.x - o.c.x, from.y - o.c.y) - 1e-3f) return &o; } return nullptr; };
             if (const Body* o = hits(np)) {
                 float tx = -(o->c.y - from.y), ty = o->c.x - from.x; const float tl = std::max(1e-3f, std::hypot(tx, ty)); tx /= tl; ty /= tl; if (tx * dx + ty * dy < 0.0f) { tx = -tx; ty = -ty; }
-                const float sl = std::min(step, d); const EQ::Walk w3 = EQ::WalkLine(v, n.tri, from, { from.x + tx * sl, from.y + ty * sl, from.z }, who);
+                const float sl = std::min(step, d); const EQ::Walk w3 = GeomMemo::WalkLine(geom, v, n.tri, from, { from.x + tx * sl, from.y + ty * sl, from.z }, who);
                 if (std::hypot(w3.end.x - from.x, w3.end.y - from.y) > 0.5f * sl && !hits(w3.end)) { np = w3.end; nt = w3.tri; }
                 else {
                     // A friend who is himself walking is a queue, not a block: he waits his turn (a doorway holds one body). A friend standing in
@@ -194,7 +201,7 @@ namespace Sim {
     // A push that is not a walk of his own (a dodge step): straight, stops at the wall.
     inline void EnvShove(Fight& F, Body& x, float dx, float dy) {
         if (x.nav.tri < 0) EnvAdopt(F, x); if (x.nav.tri < 0) return;
-        const EQ::Walk w = EQ::WalkLine(EnvViewOf(F), x.nav.tri, { x.c.x, x.c.y, x.c.z }, { x.c.x + dx, x.c.y + dy, x.c.z }, WalkerOf(x));
+        const EQ::Walk w = GeomMemo::WalkLine(MemoGeom(F), EnvViewOf(F), x.nav.tri, { x.c.x, x.c.y, x.c.z }, { x.c.x + dx, x.c.y + dy, x.c.z }, WalkerOf(x));
         x.c.x = w.end.x; x.c.y = w.end.y; x.c.z = w.end.z; x.nav.tri = w.tri; x.nav.n = x.nav.i = 0;
     }
 
@@ -202,12 +209,18 @@ namespace Sim {
     // another storey is on that storey), an explicit mesh point, or neither, which means a point of HIS OWN storey. Nothing is guessed from who
     // happens to stand near the x, y.
     inline std::int32_t EnvGoal(const Fight& F, const Body& x, float tx, float ty, const Body* to, const EnvPoint* point, EQ::Vec3& gp) {
-        if (point) { gp = point->p; return point->tri; }
+        if (point) { SIM_PROF_ADD(GoalPoint, 1); gp = point->p; return point->tri; }
         const EQ::View v = EnvViewOf(F, true); const float z = to && to->nav.tri >= 0 ? to->c.z : x.c.z;
-        if (to && to->nav.tri >= 0 && std::fabs(to->c.x - tx) < 0.5f && std::fabs(to->c.y - ty) < 0.5f) { gp = { to->c.x, to->c.y, to->c.z }; return to->nav.tri; }
-        const std::int32_t t = EQ::TriAt(v, { tx, ty, z });
-        if (t >= 0) { gp = { tx, ty, EQ::HeightAt(v, t, tx, ty) }; if (std::fabs(gp.z - z) <= g_envT.storeyU) return t; }
-        return EQ::NearestTri(v, { tx, ty, z }, g_envT.snapU, gp);
+        if (to && to->nav.tri >= 0 && std::fabs(to->c.x - tx) < 0.5f && std::fabs(to->c.y - ty) < 0.5f) { SIM_PROF_ADD(GoalBody, 1); gp = { to->c.x, to->c.y, to->c.z }; return to->nav.tri; }
+        const std::int32_t t = GeomMemo::TriAt(MemoGeom(F, true), v, { tx, ty, z });
+        if (t >= 0) { gp = { tx, ty, EQ::HeightAt(v, t, tx, ty) }; if (std::fabs(gp.z - z) <= g_envT.storeyU) { SIM_PROF_ADD(GoalTriAtHit, 1); return t; } SIM_PROF_ADD(GoalTriAtStorey, 1); } else SIM_PROF_ADD(GoalTriAtMiss, 1);
+#ifdef SIM_PROF
+        { const std::int32_t r = GeomMemo::NearestTri(MemoGeom(F, true), true, v, { tx, ty, z }, g_envT.snapU, gp); const std::int32_t o = x.nav.tri;
+          if (r < 0) SIM_PROF_ADD(GoalNearNone, 1); else if (r == o) SIM_PROF_ADD(GoalNearOwn, 1);
+          else if (o >= 0 && (v.tris[static_cast<std::size_t>(o)].nb[0] == r || v.tris[static_cast<std::size_t>(o)].nb[1] == r || v.tris[static_cast<std::size_t>(o)].nb[2] == r)) SIM_PROF_ADD(GoalNearNb, 1); else SIM_PROF_ADD(GoalNearOther, 1);
+          return r; }
+#endif
+        return GeomMemo::NearestTri(MemoGeom(F, true), true, v, { tx, ty, z }, g_envT.snapU, gp);
     }
 
     // A leg is over. Its detour sample (2.5) is taken when he ARRIVED: what he walked over the length of the route he was given (FindPath's, or the
@@ -235,14 +248,14 @@ namespace Sim {
         if (subj) { ++F.t.pathLegs; if (!reach) ++F.t.pathUnreach; }
     }
 
-    inline void EnvPlan(Fight& F, Body& x, std::int32_t gt, const EQ::Vec3& gp, bool idleBefore) {
+    inline void EnvPlan(Fight& F, Body& x, std::int32_t gt, const EQ::Vec3& gp, bool idleBefore) { SIM_PROF_SCOPE(EnvPlan);
         Nav& n = x.nav; const EnvTuning& T = g_envT; const bool subj = x.ctl == 0;
         n.pathAt = F.now; n.stamp = F.doorStamp; n.goalTri = gt; n.goal = gp; n.i = n.n = 0; n.cut = n.blocked = false; n.reach = false; n.away = false;
         const EQ::Vec3 pos{ x.c.x, x.c.y, x.c.z }; float len = 0.0f;
         if (gt >= 0) {
             const bool truth = F.engineTrue; const EQ::View pv = EnvViewOf(F, !truth); const EQ::Walker who = WalkerOf(x);
             // the straight walk counts only when it ENDS AT THE GOAL'S HEIGHT (review F1): the same x, y on the floor above is not the goal
-            if (EQ::WalkLine(pv, n.tri, pos, gp, who).At()) { n.pts[0] = { gp, gt, EQ::Corner::Goal }; n.n = 1; n.reach = true; len = std::hypot(gp.x - pos.x, gp.y - pos.y, gp.z - pos.z); }
+            if (GeomMemo::WalkLine(MemoGeom(F, !truth), pv, n.tri, pos, gp, who).At()) { n.pts[0] = { gp, gt, EQ::Corner::Goal }; n.n = 1; n.reach = true; len = std::hypot(gp.x - pos.x, gp.y - pos.y, gp.z - pos.z); }
             else if ((n.exact && F.now < n.exactUntil) || truth) {   // the shared route runs centre to centre, and its first corner need not be a straight walk from where HE is. After a STUCK end the route is searched from his own spot (a pure function of the state, so still the same run at any thread count)
                 static thread_local EQ::Path xp; EQ::PathQuery q; q.from = pos; q.to = gp; q.fromTri = n.tri; q.toTri = gt; q.who = who;
                 if (EQ::FindPath(pv, q, tl_envScratch, xp)) { n.n = static_cast<std::uint8_t>(std::min<std::size_t>(xp.pts.size(), n.pts.size())); for (std::uint8_t i = 0; i < n.n; ++i) n.pts[i] = xp.pts[i];
@@ -269,7 +282,7 @@ namespace Sim {
         const EnvTuning& T = g_envT; const EQ::View v = EnvViewOf(F); const EQ::Walker who = WalkerOf(x); const EQ::Vec3 pos{ x.c.x, x.c.y, x.c.z };
         const float base = std::atan2(x.c.y - fromY, x.c.x - fromX), now0 = std::hypot(x.c.x - fromX, x.c.y - fromY); float best = now0 + T.awayGainU; bool have = false, haveSeen = false;
         for (int i = 0; i < 9; ++i) { const float a = base + static_cast<float>(((i + 1) / 2) * ((i & 1) ? 1 : -1)) * 0.3927f;   // 0, +-22.5, +-45, +-67.5, +-90 degrees: straight back first
-            const EQ::Walk w = EQ::WalkLine(v, x.nav.tri, pos, { pos.x + std::cos(a) * T.awayU, pos.y + std::sin(a) * T.awayU, pos.z }, who);
+            const EQ::Walk w = GeomMemo::WalkLine(MemoGeom(F), v, x.nav.tri, pos, { pos.x + std::cos(a) * T.awayU, pos.y + std::sin(a) * T.awayU, pos.z }, who);
             const float d = std::hypot(w.end.x - fromX, w.end.y - fromY); if (d <= now0 + T.awayGainU) continue;
             // A back-off from a foe he fights (keep) PREFERS a point that still sees him (re-check R1): a step back behind the corner he just came
             // round is the dither. Any point with sight beats every point without. A flight (no keep) takes the farthest, as before.
@@ -278,7 +291,7 @@ namespace Sim {
         return have;
     }
 
-    inline void EnvMove(Fight& F, Body& x, float tx, float ty, float speed, bool away, const Body* to, const EnvPoint* point) {
+    inline void EnvMove(Fight& F, Body& x, float tx, float ty, float speed, bool away, const Body* to, const EnvPoint* point) { SIM_PROF_SCOPE(EnvMove);
         Nav& n = x.nav; const EnvTuning& T = g_envT; const bool subj = x.ctl == 0;
         if (n.tri < 0) { EnvAdopt(F, x); if (n.tri < 0) return; }
         if (F.now < n.dropUntil) return;   // falling

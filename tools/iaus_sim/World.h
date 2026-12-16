@@ -21,6 +21,7 @@
 #include "iaus/Reposition.h"   // batch I: the spell range, the back-off need, the hidden step (the game's own pure functions)
 #include <unordered_map>
 #include "iaus_sim/Playstyles.h"
+#include "iaus_sim/Prof.h"      // S1b: the profile switch (SIM_PROF); nothing when off
 
 namespace Sim {
 
@@ -465,6 +466,7 @@ namespace Sim {
         static_assert(kHistSteps >= 1, "kHistSec under one step");
         std::array<std::array<float, 2 * kHistBodies>, kHistSteps> posHist{}; std::array<int, kHistSteps> posHistBodies{}; int posHistAt = 0, posHistN = 0; double posHistLast = -1;
         // SIM V4: the environment (null = the plane of v2 / v3), this fight's door states and their stamp (every route cache keys on it)
+        bool lean = false;   // S1b cut 7: an oracle rollout (OraclePolicy::Stream). Skips what only the results report reads (PlaystyleTally): nothing a decision or Utility reads
         std::shared_ptr<const MeshEdit> meshEdit; bool engineTrue = false;   // S3: the edited truth, and whose mesh the ENGINE routes on (false = the planner's own, as in every fight without a trust scenario: engine and plan read one navmesh, the body meets the truth)
         const SimEnv* env = nullptr; std::vector<EQ::Door> doors; std::uint64_t doorStamp = 0; double sanityAt = 0;
         void OpenDoor(std::int32_t i) { const std::uint32_t id = doors[static_cast<std::size_t>(i)].id; std::uint64_t h = 0x9E3779B97F4A7C15ULL;
@@ -842,7 +844,7 @@ namespace Sim {
             const float est = ae.hitIsMagic ? ae.hit * (std::max)(0.0f, 1.0f - xe.magicResist / 100.0f) : ae.hit * (1.0f - xe.armor);
             ++x.burstN; if (std::isfinite(est) && est > 0.0f) x.burstFloor += est;
         }
-        void SampleBursts() {
+        void SampleBursts() { SIM_PROF_SCOPE(SampleBursts);
             const Tuning& lt = *ActiveTuning();
             const double gw = std::min(kBurstKeepSec, lt.grossWindowSec > 0.0f ? double(lt.grossWindowSec) : 4.0), mw = std::min(kBurstKeepSec, lt.maxHitWindowSec > 0.0f ? double(lt.maxHitWindowSec) : 8.0);
             const double bw = lt.burstWindowSec > 0.0f ? double(lt.burstWindowSec) : 0.5;
@@ -1918,7 +1920,7 @@ namespace Sim {
             return foe > him ? kContactRush : kContactChosen;
         }
         // Where the subject stands and what state he is in, once per step (the class playstyle metrics).
-        void PlaystyleTally(const Ctl& c, const Body& x) {
+        void PlaystyleTally(const Ctl& c, const Body& x) { SIM_PROF_SCOPE(PlaystyleTally);
             ++t.posN; t.playerDistSum += Dist(x, b[0]);
             bool contact = false; for (const Body& o : b) if (o.role == Role::Foe && Up(o) && Dist(x, o) < 260.0f) { contact = true; break; }
             if (contact) { t.contactSec += TM::dt; if ((c.goIn != kGoNone || (c.partyPct > 0 && c.fam == Cls::Ranged)) && !GoInOk(c, x)) t.goInBadSec += TM::dt; }
@@ -1953,7 +1955,7 @@ namespace Sim {
         // review F1: a body placed or moved outside the room (a late spawn, a dodge step) is put back inside it (a late spawn at the starting
         // ring, a dodge step stops at the wall like every other move). No room = nothing.
         void IntoRoom(Body& o, float r) { if (!(arenaR > 0.0f)) return; const float ox = o.c.x - arenaX, oy = o.c.y - arenaY, od = std::hypot(ox, oy); if (od > r) { o.c.x = arenaX + ox * r / od; o.c.y = arenaY + oy * r / od; } }
-        void StepWorld() {
+        void StepWorld() { SIM_PROF_SCOPE(StepWorld);
             SetArena(); MFO_G0_STEP(*this)
             if (!commanded.empty()) CommandedStep();
             if (env && (g_road != Road::Off || g_spotMeter)) MoveStep(*this);   // S2
@@ -2027,7 +2029,7 @@ namespace Sim {
                     bool near = false; for (const Body& o : b) if (o.role == Role::Foe && Up(o) && Dist(o, s0) < 400.0f) { near = true; break; }
                     if (!Up(s0) || now - c0.runStart > 20.0) c0.runMeasured = false;
                     else if (!near) { c0.runSafeAt = now; ++t.runsSafe; t.runSafeSec += now - c0.runStart; c0.runMeasured = false; } }
-                if (Up(s0)) PlaystyleTally(c0, s0);
+                if (Up(s0) && !lean) PlaystyleTally(c0, s0);
                 if (g_v3.hands && Up(s0) && TwoHandWeapon(s0) && (s0.stream.live || (s0.act == Act::Cast && now < s0.actEnd) || now < s0.reDrawUntil)) {   // the weapon hand lost (ClickUp 1dfcuabd22x)
                     const bool bow = c0.drawn == PostureKind::Bow; const Weapon& w = bow ? s0.spec->ranged : s0.spec->melee;
                     t.handLostSec += TM::dt; if (w.Has()) t.handLostDmg += TM::dt * WeaponDamage(D->rules, *s0.spec, w, false) * w.speed * static_cast<float>(bow ? D->G("fCombatDPSBowSpeedMult", 0.2) : D->G("fCombatDPSMeleeSpeedMult", 1.0)); }
