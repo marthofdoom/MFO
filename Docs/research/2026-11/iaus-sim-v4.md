@@ -2523,3 +2523,33 @@ file kind (`table.FIXED_FILES`, `side_of` town): in the table as the record, nev
 ## 28. Baseline rewrite for fix/classless-flee (2026-12-15)
 
 The flee no longer needs the class tree (`Disengage::FleeWanted`), so the tree-OFF cells (`melee-off`, `ranged-off`, `mage-off`) flee now. All three baselines were rewritten once (`baseline_builtin.txt`, `baseline_v3_builtin.txt`, `baseline_v4_builtin.txt`), `#meta` lines unchanged. Only `*-off|` lines moved, each with a flee/run metric moved too. One tree-ON line also moved, v4 `thief|balanced|sw/min` 21.2434 to 21.1361: main's own build writes 21.1361, so that line was already stale before this branch. Each baseline compares with `0 metric(s) changed` at 8 threads.
+
+## 29. Sim batch T2: unfinished classes out of the sim, the class report's metrics and the shape gate (branch `feat/sim-batch-t2`, 2026-12-15)
+
+Plan: `Docs/research/2026-12/sim-batch-t2-plan.md` (Fable). marth's rulings on its open questions (2026-12-15): the shape thresholds are gated now
+with labelled placeholders and derived next; only the correctness rulings stay hard; item A (hold an untested control cast) is DROPPED
+("What woudl a real human do? He would try it.").
+
+### 29.1 Item C: a class that is not finished is not run
+
+marth: "we will grey out any unfinished class and not run it in the sim until its ready".
+
+- `SimClass::choosable` (`Setup.h`) is `Classes::Choosable` of the class's row (`RealClasses.cpp`, the game's own predicate: tier cap and Finished).
+  The three tree-OFF base cells copy a T1 row and are always choosable. TO CHANGE which classes the sim runs: `Classes::Choosable`, nothing in the sim.
+- `sim.cpp`: ONE test, `RunsAsCell(c)` = `c.choosable || g_unfinished`, and `ScenarioRuns` (the scenario's subject class through the same test).
+  `--classes real` and no `--classes` run the classes that pass it: the class report, the rating-only table, the potion, damage, decline and disengage
+  reports, the headline J (`Objective`'s scope, which keeps the original scenario and class indexes, so its fights do not move) and the named scenarios.
+  A class NAMED in `--classes` or `--opt-class` that fails it is an error (exit 2, "class <slug> is not finished (Classes::Choosable): pass --unfinished
+  to run it"), never a silent drop. `--unfinished` runs them all. The class table keeps every row: companions, `Mastered()` and curve rows read all 38.
+- Not finished today: `ranger`, `wizard` (Todo rows), the eight T4 classes and `dragonborn`. 27 cells run (`--print-choosable` prints them).
+- The headline of a run with no `--classes` says `covers=all finished classes` (`all classes` with `--unfinished`).
+- NOT filtered (they never ran unfinished classes by default): the loot report (the three T1 cells by default), the path report (Beta 1 by default) and
+  the logistics world (`Logistics.h`, every class by default; outside this batch's files, so it still plays every row there).
+- `tune_driver.py --cells all` = the 15 + the names of `NEW_CELLS` the binary's `--print-choosable` prints (order kept, `choosable_cells`, `apply_cells`).
+  `--cells all --unfinished` = all 38 and adds the sim's `--unfinished` to every run. `summary.json config.unfinished` records it, and a resumed
+  `--out` whose `--unfinished` differs drops joint and recalib like a `--cells` change. All shipped round manifests use `--cells 15`: unaffected.
+- Trap kept (plan 1.3): the class report seeds a cell by its index in the NARROWED list, so a `real` run plays other fights for every class after the
+  first one left out. No committed number is a `real` run. The seeding is not changed here.
+- Proof: `run.sh --compare` on each of the three committed baselines (all 15 Beta 1 cells, all choosable) prints `0 metric(s) changed`. New CLI checks
+  (`SIM_CLITEST`): `--print-choosable`, the refusal by name, `--unfinished`, a `real` class report with no unfinished row.
+

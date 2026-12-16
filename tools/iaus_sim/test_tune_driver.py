@@ -1215,7 +1215,52 @@ class FieldHits(unittest.TestCase):   # calib_damage.py HITS: the line's own cou
 class CellsText(unittest.TestCase):   # review of f26dac4a: "15 cells" text under --cells all
     def test_the_rule_does_not_say_15_cells(self):
         self.assertIsNone(re.search(r"15 cells|15-cell|15-at-once", T.SUMMARY["rule"]))
-        self.assertIn("38 under --cells all", T.__doc__)
+        self.assertIn("all 38 under\n          --cells all --unfinished", T.__doc__)
+
+
+class UnfinishedCells(unittest.TestCase):   # sim batch T2 item C: --cells all runs the Choosable classes, --unfinished all 23
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.bin = os.path.join(self.d, "sim")
+        ok = [c for c in T.NEW_CELLS if c not in ("ranger", "arch-mage")]
+        with open(self.bin, "w") as f:
+            f.write("#!/bin/sh\n[ \"$1\" = --print-choosable ] && echo %s && exit 0\nexit 3\n" % ",".join(T.CELLS15 + ok))
+        os.chmod(self.bin, 0o755)
+        self.keep = (list(T.CELLS), dict(T.POOLED))
+
+    def tearDown(self):
+        T.CELLS, T.POOLED = self.keep[0], self.keep[1]
+
+    def ns(self, cells, unfinished, flags=""):
+        return types.SimpleNamespace(bin=self.bin, cells=cells, unfinished=unfinished, sim_flags=flags)
+
+    def test_all_runs_the_choosable_cells_only(self):
+        a = self.ns("all", False)
+        T.apply_cells(a)
+        self.assertNotIn("ranger", T.CELLS)
+        self.assertNotIn("arch-mage", T.CELLS)
+        self.assertEqual(len(T.CELLS), 15 + len(T.NEW_CELLS) - 2)
+        self.assertEqual(T.CELLS[15:], [c for c in T.NEW_CELLS if c not in ("ranger", "arch-mage")])   # the hand list's order is kept
+        self.assertEqual(T.POOLED["beta1"], ",".join(T.CELLS))
+        self.assertEqual(a.sim_flags.split(), ["--parked"])
+
+    def test_unfinished_runs_all_and_tells_the_sim(self):
+        a = self.ns("all", True, "--x")
+        T.apply_cells(a)
+        self.assertEqual(T.CELLS, T.CELLS15 + list(T.NEW_CELLS))
+        self.assertEqual(a.sim_flags.split(), ["--x", "--parked", "--unfinished"])
+
+    def test_unfinished_needs_cells_all_and_a_broken_binary_stops(self):
+        with self.assertRaises(SystemExit):
+            T.apply_cells(self.ns("15", True))
+        b = self.ns("all", False)
+        b.bin = os.path.join(self.d, "missing")
+        with self.assertRaises(SystemExit):
+            T.apply_cells(b)
+        a = self.ns("15", False)
+        T.apply_cells(a)
+        self.assertEqual(T.CELLS, self.keep[0])
+        self.assertEqual(a.sim_flags, "")
 
 
 class FollowUp(unittest.TestCase):   # the tune's follow-up round (iaus-sim-v4.md 25); review F1-F3 of cd978c55 (fix/tune-followup)

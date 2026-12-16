@@ -57,8 +57,10 @@ STAGES    prep      the world inputs exist, each list's potion-worth table is me
           logistics the logistics world (Logistics.h): today's loot rules against the loot oracle per class (IAUS loot policy: post-T2).
           summary   summary.json + summary.md.
 
-CELLS     15 by default (the Beta 1 cells: 12 tree-ON classes and the 3 tree-OFF base cells), 38 under --cells all (+ the 23 T3 / T4 / T5
-          classes). "Every cell" below means the cells of the run; summary.json config records them (cells, cell_list).
+CELLS     15 by default (the Beta 1 cells: 12 tree-ON classes and the 3 tree-OFF base cells). Under --cells all, + those of the 23 T3 / T4 / T5
+          classes the game lets a player pick (Classes::Choosable, read from the binary's --print-choosable: 27 cells today), and all 38 under
+          --cells all --unfinished (sim batch T2 item C). "Every cell" below means the cells of the run; summary.json config records them
+          (cells, unfinished, cell_list).
 
 RULE (fixed before any result of this driver was read; a number is ACCEPTED only when every line holds):
   train        built-in world, the default roads (g3), seeds 1..N: the best value of a sweep has paired d > 2.5 se and d >= 0.15 J.
@@ -164,10 +166,13 @@ CELLS = BETA1_TREE + BASE
 # --cells all (marth 11-19): the 23 parked T3 / T4 / T5 classes the sim's class table models (--print-classes: 35 + 3 tree-OFF base cells = 38, all
 # present). Every one has a Playstyles.h card row (dragonborn's row has NO bands: its identity is not gated). They are tuned under the sim's
 # --parked switch (the T3+ playstyles take effect only with it), which --cells all adds to every run. The default (15) is unchanged.
+# SIM BATCH T2 ITEM C (marth 2026-12-15: "we will grey out any unfinished class and not run it in the sim until its ready"): --cells all keeps
+# only the names of this list the binary's --print-choosable prints (Classes::Choosable, order kept, choosable_cells()); --unfinished keeps all 23
+# and passes the sim's --unfinished. TO CHANGE which classes run: Classes::Choosable in native/classes/Classes.h, never this list.
 NEW_CELLS = ("great-knight,champion,blademaster,ranger,master-thief,wizard,necromancer,priest,spellsword,sorcerer,templar,nightblade,witchhunter,scout,"
              "arch-mage,living-legend,nightingale,listener,ebony-warrior,grand-battlemage,jaqspur,saint,dragonborn").split(",")
 CELLS15 = list(CELLS)
-POOLED = {}   # {"beta1": "<comma list>"} under --cells all: the sim's `beta1` pool is the 15 cells only, so the pooled runs name the 38 explicitly
+POOLED = {}   # {"beta1": "<comma list>"} under --cells all: the sim's `beta1` pool is the 15 cells only, so the pooled runs name the cells of --cells all explicitly
 T1 = {"melee", "ranged", "mage"}                 # also the companions in every other class's fights
 KNIGHTS = ["knight", "great-knight", "ebony-warrior"]
 TIGHT = {"thief", "mercenary", "master-thief", "nightingale", "nightblade", "listener"}   # marth 11-19: the thief line T3+ classes are held as strict as Thief ("Strict of course.")
@@ -396,7 +401,7 @@ def world_args(world):
 
 
 def pooled(classes):
-    """The classes argument the simulator is given: the driver's pool name `beta1` is the 38 cells under --cells all (the sim's own beta1 is 15)."""
+    """The classes argument the simulator is given: the driver's pool name `beta1` is the cells of --cells all under it (27 today, 38 with --unfinished; the sim's own beta1 is 15)."""
     return POOLED.get(classes, classes)
 
 
@@ -1081,7 +1086,7 @@ def scope():
 
 
 def cells():
-    """The cells of the run (the 15 Beta 1 cells, or all 38 under --cells all), plus every other class searched in this --out or named by --classes (a new class is gated with the rest)."""
+    """The cells of the run (the 15 Beta 1 cells, or those of --cells all: the Choosable ones, all 38 with --unfinished), plus every other class searched in this --out or named by --classes (a new class is gated with the rest)."""
     extra = [c for c in (scope() or []) + list(SUMMARY["stages"].get("classes", {})) if c not in CELLS]
     return CELLS + sorted(set(extra), key=extra.index)
 
@@ -4222,7 +4227,7 @@ def carry_over(old, cells_now, bin_sha_now=None, behaviour=None, live_now=None):
         lines.append("RESUME: the summary in --out records no simulator hash (an older driver): carried over, UNCHECKED against this binary")
     SUMMARY["stages"], SUMMARY["open_decisions"] = old.get("stages", {}), [d for d in old.get("open_decisions", []) if d.get("stage")]
     SUMMARY["auto_decisions"], SUMMARY["withheld"] = [d for d in old.get("auto_decisions", []) if d.get("stage")], old.get("withheld", [])
-    was = old.get("config", {}).get("cells", "15")
+    was = old.get("config", {}).get("cells", "15") + ("+unfinished" if old.get("config", {}).get("unfinished") else "")   # item C: --unfinished widens the cells of --cells all
     if was == cells_now:
         return lines
     dropped = [k for k in ("joint", "recalib") if SUMMARY["stages"].pop(k, None) is not None]
@@ -4387,6 +4392,34 @@ def followup_args(a, default_stages):
     a.builtin_worth = os.path.abspath(os.path.join(a.out, "potworth-builtin.txt"))
 
 
+def choosable_cells(binary):
+    """Item C: the names of NEW_CELLS (order kept) the binary's --print-choosable lists (Classes::Choosable). A binary that cannot answer stops
+    the driver: never a silent fallback to all 23."""
+    try:
+        r = subprocess.run([binary, "--print-choosable"], capture_output=True, text=True)
+    except OSError as e:
+        raise SystemExit("--cells all reads the finished classes from `%s --print-choosable` and it cannot run: %s" % (binary, e))
+    lines = [l for l in r.stdout.splitlines() if l.strip()]
+    if r.returncode != 0 or not lines:
+        raise SystemExit("--cells all reads the finished classes from `%s --print-choosable` and it failed (rc %d): %s" % (binary, r.returncode, (r.stderr or r.stdout).strip()[-300:]))
+    ok = set(lines[-1].strip().split(","))
+    return [c for c in NEW_CELLS if c in ok]
+
+
+def apply_cells(a):
+    """--cells / --unfinished: sets CELLS and POOLED and adds the sim's --parked (and --unfinished) to a.sim_flags. a.bin must be the binary itself."""
+    global CELLS
+    if a.unfinished and a.cells != "all":
+        raise SystemExit("--unfinished widens --cells all: give --cells all with it")
+    if a.cells != "all":
+        return
+    CELLS = CELLS15 + (list(NEW_CELLS) if a.unfinished else choosable_cells(a.bin))
+    POOLED["beta1"] = ",".join(CELLS)
+    for flag, on in (("--parked", True), ("--unfinished", a.unfinished)):
+        if on and flag not in a.sim_flags.split():
+            a.sim_flags = (a.sim_flags + " " + flag).strip()
+
+
 def main():
     global A, CFG, POOL
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -4395,7 +4428,8 @@ def main():
     ap.add_argument("--sight-knobs", action="store_true", help="search the knobs that read sight too (SIGHT_GATED_*). OFF: the lab's sight is geometry whose error against the engine's rays is not measured")
     ap.add_argument("--smoke", action="store_true", help="a few seeds and knobs, every stage exercised; its numbers are NOT results")
     ap.add_argument("--for-class", help="THE NEW-CLASS WORKFLOW (iaus-sim-v2.md 34.4): one class (a new or changed row), on an --out that holds the earlier run: sets --classes to it and --stages to prep,classes,joint,edge,gap,floor,summary")
-    ap.add_argument("--cells", choices=("15", "all"), default="15", help="15 (default): the Beta 1 cells. all: + the 23 parked T3 / T4 / T5 classes (38 cells; adds the sim's --parked to every run; the pooled stages, rating and logistics cover all 38)")
+    ap.add_argument("--cells", choices=("15", "all"), default="15", help="15 (default): the Beta 1 cells. all: + the parked T3 / T4 / T5 classes the game lets a player pick (the binary's --print-choosable; adds the sim's --parked to every run; the pooled stages, rating and logistics cover them)")
+    ap.add_argument("--unfinished", action="store_true", help="with --cells all: every one of the 23 (38 cells), the classes that are not Classes::Choosable too; adds the sim's --unfinished to every run")
     ap.add_argument("--classes", help="comma list; default every cell of the run (--cells), the furthest from the oracle first")
     ap.add_argument("--worlds", default="builtin,LoreRim,Tuxborn,Vanilla")
     ap.add_argument("--train-world", default="builtin", help="where every value is proposed, trained and gated (train-world plan S1). builtin (default): the generalized round. "
@@ -4447,13 +4481,8 @@ def main():
     check_start(A)
     A.worlds = A.worlds.split(",")
     check_train_world(A)   # the specialized round's refusals (train-world plan 3.5), before any work
-    if A.cells == "all":
-        global CELLS
-        CELLS = CELLS15 + NEW_CELLS
-        POOLED["beta1"] = ",".join(CELLS)
-        if "--parked" not in A.sim_flags.split():
-            A.sim_flags = (A.sim_flags + " --parked").strip()
     A.bin = os.path.abspath(A.bin)
+    apply_cells(A)
     if A.world == "v4" and not os.path.exists(env_index()):
         raise SystemExit("--world v4 needs the library of places: %s is missing (tools/envextract builds it; MFO_ENV_CACHE points elsewhere). --world v3 is the plane." % env_index())
     bin_sha = sha(A.bin)   # of the simulator itself, before any --sim-flags wrapper
@@ -4486,11 +4515,11 @@ def main():
         try:
             old = json.load(open(prev))
             if old.get("config", {}).get("smoke") == A.smoke:
-                for line in carry_over(old, A.cells, bin_sha, same_behaviour, live_identity()):
+                for line in carry_over(old, A.cells + ("+unfinished" if A.unfinished else ""), bin_sha, same_behaviour, live_identity()):
                     log(line)
         except ValueError:
             pass   # cut off by a kill: every stage it held replays from the cache
-    SUMMARY["config"] = dict(CFG, smoke=A.smoke, worlds=A.worlds, bin=A.bin, sim_flags=A.sim_flags, world=A.world, knobs=A.knobs, cells=A.cells, cell_list=list(CELLS), bin_sha=bin_sha, classes=A.classes, stages=A.stages, store=A.store)
+    SUMMARY["config"] = dict(CFG, smoke=A.smoke, worlds=A.worlds, bin=A.bin, sim_flags=A.sim_flags, world=A.world, knobs=A.knobs, cells=A.cells, unfinished=A.unfinished, cell_list=list(CELLS), bin_sha=bin_sha, classes=A.classes, stages=A.stages, store=A.store)
     if TW() != "builtin":   # ONLY when specialized: a generalized summary.json keeps its keys byte for byte
         SUMMARY["config"]["train_world"] = TW()
         SUMMARY["config"]["spec_rule"] = dict(SPEC_RULE)

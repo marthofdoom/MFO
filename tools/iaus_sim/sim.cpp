@@ -222,12 +222,22 @@ namespace {
         if (iaus && orc) { const auto a = Metrics(*iaus), b = Metrics(*orc); if (a.count("claim%") && b.count("claim%")) std::printf("  claim%% iaus %.1f oracle %.1f", a.at("claim%"), b.at("claim%")); }
         std::printf("\n");
         for (const auto& kv : s.party) std::printf("ORCASSIGN %s party=%d  windows %ld  same order %.1f%%  the winner's paired lead over the pass's order %.3f U a window (reads high: it is a race's winner)\n", who, kv.first, kv.second.n, 100.0 * double(kv.second.same) / double(std::max(1L, kv.second.n)), kv.second.sum / double(std::max(1L, kv.second.n))); }
+    // SIM BATCH T2 ITEM C (marth 2026-12-15: "we will grey out any unfinished class and not run it in the sim until its ready"). A class that is not
+    // Classes::Choosable (SimClass::choosable, RealClasses.cpp) is not a cell of any run unless --unfinished is given. ONE test: every loop that builds a
+    // list of cells or scenarios calls RunsAsCell, nothing else reads `choosable`. The class table (allClasses) keeps every row: companions, Mastered()
+    // and the curve rows read the full table, exclusion is only a filter on what RUNS. TO CHANGE which classes the sim runs: Classes::Choosable.
+    bool g_unfinished = false;   // --unfinished: the classes that are not Choosable run too
+    [[nodiscard]] bool RunsAsCell(const SimClass& c) { return c.choosable || g_unfinished; }
+    // The class a scenario puts in the subject's seat (its make() names it by slug, the Rng does not choose it: the same read Objective's scope uses).
+    [[nodiscard]] bool ScenarioRuns(const Scenario& s, const Data& D, const std::vector<SimClass>& classes) { if (g_unfinished) return true; Rng R0; R0.g.seed(1); const FightSpec fs = s.make(D, classes, R0); return fs.cls && RunsAsCell(*fs.cls); }
     // ── the named scenarios: IAUS, and (with --oracle) the expert oracle on the SAME fights ──
     int RunScenarios(const Data& D, const std::vector<SimClass>& classes, const std::string& which, std::uint64_t seed, int fights, int threads, bool oracle, const OracleCfg& oc, bool g10Sticky, int trace, Results& out, bool estimates, bool scrollRoad) {
         const std::vector<Scenario> all = AllScenarios(true, true, true); std::vector<const Scenario*> pick;   // "all" = the 17 of the headline; "stealth" = the stealth lab's; "field" = sim v3's field failures; "all,stealth" = both
         for (const Scenario& s : all) if (!(s.parked && !g_parked) && ((!s.field && std::strncmp(s.name, "dive-", 5) != 0 && (!s.stealth || g_stealth > 0) && ("," + which + ",").find(",all,") != std::string::npos) || (s.stealth && ("," + which + ",").find(",stealth,") != std::string::npos) || (s.field && !s.env && ("," + which + ",").find(",field,") != std::string::npos) || (s.env && ("," + which + ",").find(",env,") != std::string::npos) || (!std::strncmp(s.name, "dive-", 5) && ("," + which + ",").find(",pressure,") != std::string::npos) || ("," + which + ",").find(std::string(",") + s.name + ",") != std::string::npos)) pick.push_back(&s);
         if (pick.empty()) { std::fprintf(stderr, "unknown scenario '%s'. Known:", which.c_str()); for (const Scenario& s : all) std::fprintf(stderr, " %s", s.name); std::fprintf(stderr, "\n"); return 2; }
         for (const Scenario* s : pick) if (s->env && !g_v4.env) { std::fprintf(stderr, "scenario '%s' needs an environment: --world v4 (or --v4 env=on)\n", s->name); return 2; }
+        pick.erase(std::remove_if(pick.begin(), pick.end(), [&](const Scenario* s) { return !ScenarioRuns(*s, D, classes); }), pick.end());   // item C: a scenario of a class that is not finished
+        if (pick.empty()) { std::fprintf(stderr, "scenario '%s' plays only classes that are not finished (Classes::Choosable): pass --unfinished to run it\n", which.c_str()); return 2; }
         const std::vector<SimClass> t1(classes.begin(), classes.begin() + 3);
         struct Res { Agg iaus, orc; std::map<std::string, Disagreement> dis; long dec = 0, disagreed = 0; double dU = 0; std::string cls; OracleStats st; };
         std::vector<Res> res(pick.size()); std::atomic<int> next{ 0 }; std::mutex mx; const int jobs = static_cast<int>(pick.size()) * fights;
@@ -356,8 +366,9 @@ namespace {
         if (!g_optClass.empty()) return ObjectiveClass(D, classes, seed, fights, threads, scenU, natU);
         const std::vector<Scenario> all0 = HeadlineScenarios(); const std::vector<SimClass> t1(classes.begin(), classes.begin() + 3);
         std::vector<Scenario> all; std::vector<int> allIdx; std::vector<int> cls;   // the scenarios and the natural-bracket classes the objective covers
-        const auto inScope = [&](const std::string& n) { return g_objScope.empty() || ("," + g_objScope + ",").find("," + n + ",") != std::string::npos; };
-        if (g_objScope.empty()) { all = all0; for (std::size_t i = 0; i < all0.size(); ++i) allIdx.push_back(static_cast<int>(i)); for (std::size_t i = 0; i < classes.size(); ++i) cls.push_back(static_cast<int>(i)); }
+        const auto inScope = [&](const std::string& n) { if (g_objScope.empty()) { const SimClass* c = ClassBySlug(classes, n.c_str()); return c && RunsAsCell(*c); } return ("," + g_objScope + ",").find("," + n + ",") != std::string::npos; };   // item C: no scope = the classes that run
+        // item C: with every class running, the fast path (the scoped path below replays the same fights: it seeds by the original indexes)
+        if (g_objScope.empty() && g_unfinished) { all = all0; for (std::size_t i = 0; i < all0.size(); ++i) allIdx.push_back(static_cast<int>(i)); for (std::size_t i = 0; i < classes.size(); ++i) cls.push_back(static_cast<int>(i)); }
         else { Rng R0; R0.g.seed(1); for (std::size_t i = 0; i < all0.size(); ++i) { FightSpec fs = all0[i].make(D, classes, R0); if (inScope(fs.cls->name)) { all.push_back(all0[i]); allIdx.push_back(static_cast<int>(i)); } }
             for (std::size_t i = 0; i < classes.size(); ++i) if (inScope(classes[i].name)) cls.push_back(static_cast<int>(i)); }
         const int ns = static_cast<int>(all.size()) * fights, nb = static_cast<int>(cls.size()) * std::max(1, fights / 2); std::atomic<int> next{ 0 };
@@ -382,7 +393,7 @@ namespace {
         const std::vector<SimClass> t1(classes.begin(), classes.begin() + 3);
         const int keepStealth = g_stealth; const bool keepDnd = g_t2.dnd;
         std::vector<int> cls; for (std::size_t i = 0; i < classes.size(); ++i) { const SimClass& c = classes[i];
-            if (only.empty() ? (c.gate.disengage && c.tier <= 2) : ("," + only + ",").find("," + c.name + ",") != std::string::npos) cls.push_back(static_cast<int>(i)); }
+            if (only.empty() ? (c.gate.disengage && c.tier <= 2 && RunsAsCell(c)) : ("," + only + ",").find("," + c.name + ",") != std::string::npos) cls.push_back(static_cast<int>(i)); }
         g_stealth = 3; const std::vector<Scenario> all = AllScenarios(true);
         std::printf("DISENGAGE REPORT (card G3)  list=%s  seeds=%zu  n=%d natural fights + n of each own scenario per seed  t2=%s\n", D.name.c_str(), seeds.size(), n, T2Name().c_str());
         std::printf("modes: none = g3 without the hide run and the flee, g3 = the run as built, dnd = g3 + --disengage-dnd (not a valid target for 6 s; NOT built)\n\n");
@@ -423,7 +434,7 @@ namespace {
     // tools/iaus_sim/potion_worth.py turns this into the worth of a potion kept for the fights that follow (a chain of fights).
     int PotionCalib(const Data& D, const std::vector<SimClass>& all, const std::string& only, const std::vector<std::uint64_t>& seeds, int n, int threads, bool estimates, bool scrollRoad) {
         const std::vector<SimClass> t1(all.begin(), all.begin() + 3);
-        std::vector<int> cls; for (std::size_t i = 0; i < all.size(); ++i) if (only.empty() || ("," + only + ",").find("," + all[i].name + ",") != std::string::npos) cls.push_back(static_cast<int>(i));
+        std::vector<int> cls; for (std::size_t i = 0; i < all.size(); ++i) if (only.empty() ? RunsAsCell(all[i]) : ("," + only + ",").find("," + all[i].name + ",") != std::string::npos) cls.push_back(static_cast<int>(i));
         const int perClass = n * static_cast<int>(seeds.size()), jobs = perClass * static_cast<int>(cls.size()), K = kPotWorthMax;
         std::printf("POTCAL-HEAD list=%s seeds=%zu fights=%d per seed, class, kind and stock (natural bracket) stealth=%s t2=%s\n", D.name.c_str(), seeds.size(), n, StealthName(), T2Name().c_str());
         for (int t = 0; t < 3; ++t) {
@@ -519,7 +530,7 @@ namespace {
 
     int DamageReport(const Data& D, const std::vector<SimClass>& all, const std::string& only, const std::vector<std::uint64_t>& seeds, int n, int threads, bool estimates, bool scrollRoad) {
         const std::vector<SimClass> t1(all.begin(), all.begin() + 3);
-        std::vector<int> cls; for (std::size_t i = 0; i < all.size(); ++i) if (only.empty() || ("," + only + ",").find("," + all[i].name + ",") != std::string::npos) cls.push_back(static_cast<int>(i));
+        std::vector<int> cls; for (std::size_t i = 0; i < all.size(); ++i) if (only.empty() ? RunsAsCell(all[i]) : ("," + only + ",").find("," + all[i].name + ",") != std::string::npos) cls.push_back(static_cast<int>(i));
         struct DA { long n[3]{}, losing[3]{}, cap[3]{}; double sum[3]{}; long downs = 0, downB[3]{}, calmDown = 0; double minutes = 0, foeSec = 0, pileSec = 0; std::vector<double> burst, from75, peak; long fights = 0; double dur = 0;
             double fHp[3]{}, fAr[3]{}, fLvl[3]{}; long fN[3]{}, fDowns[3]{}, fFast[3]{}; double foeLvl = 0, foeHp = 0; long foeN = 0; };   // per follower line (melee, ranged, mage): his health, physical mitigation (0..1), level; his downs and those under 3 s from above 75 %
         std::vector<DA> agg(cls.size()); std::atomic<int> next{ 0 }; std::mutex mx; const int perClass = n * static_cast<int>(seeds.size()), jobs = perClass * static_cast<int>(cls.size());
@@ -582,7 +593,7 @@ namespace {
 
     int DeclineReport(const Data& D, const std::vector<SimClass>& all, const std::string& only, const std::vector<std::uint64_t>& seeds, int n, int threads, bool estimates, bool scrollRoad) {
         const std::vector<SimClass> t1(all.begin(), all.begin() + 3);
-        std::vector<int> cls; for (std::size_t i = 0; i < all.size(); ++i) if (only.empty() || ("," + only + ",").find("," + all[i].name + ",") != std::string::npos) cls.push_back(static_cast<int>(i));
+        std::vector<int> cls; for (std::size_t i = 0; i < all.size(); ++i) if (only.empty() ? RunsAsCell(all[i]) : ("," + only + ",").find("," + all[i].name + ",") != std::string::npos) cls.push_back(static_cast<int>(i));
         const int br[3] = { 0, 1, 3 }, perSeed = 3 * n + kRatingCells * n, perClass = perSeed * static_cast<int>(seeds.size()), jobs = perClass * static_cast<int>(cls.size());
         std::vector<Agg> agg(cls.size()); std::atomic<int> next{ 0 }; std::mutex mx;
         struct Heals { long self = 0, other = 0, castSelf = 0; }; std::vector<Heals> heals(cls.size());   // fights in which he KNOWS a self heal / a heal for others, and his self-heal casts
@@ -674,7 +685,7 @@ namespace {
         double j = 0, a = 0, b = 0; for (std::uint64_t sd : g_seeds) { double x = 0, y = 0; j += Objective(D, classes, sd, fights, threads, &x, &y); a += x; b += y; }
         const double n = static_cast<double>(g_seeds.size()); if (scenU) *scenU = a / n; if (natU) *natU = b / n; return j / n;
     }
-    std::string ObjectiveCovers() { return !g_optClass.empty() ? g_optClass : g_objScope.empty() ? std::string("all classes") : g_objScope; }
+    std::string ObjectiveCovers() { return !g_optClass.empty() ? g_optClass : g_objScope.empty() ? std::string(g_unfinished ? "all classes" : "all finished classes") : g_objScope; }
 
     int Optimise(const Data& D, const std::vector<SimClass>& classes, const std::string& params, std::uint64_t seed, int fights, int threads, int passes) {
         std::vector<std::string> ps; { std::size_t p = 0; while (p <= params.size()) { const auto q = params.find(',', p); ps.push_back(params.substr(p, q == std::string::npos ? std::string::npos : q - p)); if (q == std::string::npos) break; p = q + 1; } }
@@ -852,7 +863,7 @@ static int RealMain(int argc, char** argv) {
     std::string envFile, envSet, envClass; bool envTest = false, spotTest = false, modeCover = false, modeTest = false; ModeOpts modeOpts; int modeRun = 0; GenRun gen; bool envList = false, pathGate = false; int pathReport = 0, pathOracle = 0, soloWalk = 0;   // SIM V4
     std::vector<std::string> curveSpecs;
     int potCalibN = 0; std::string potWorthPath;
-    const char* listPath = nullptr; const char* cmp = nullptr; const char* outBase = nullptr; std::uint64_t seed = 1; int fights = 8, threads = 8; bool optPrefix = false; bool tauntVisible = true, engineCasts = true, estimates = true, scrollRoad = false, g10Sticky = false, legacy = false, mech = false, printClasses = false, oracle = false; std::string only, scenario; OracleCfg oc; int trace = -1; std::string jsonPath, label, sets, opt, rowsText, printRows, sneakProfile; bool noJson = false, listParams = false, listUses = false, optRows = false; bool utilGiven = false, kitsGiven = false, protGiven = false, utilTest = false; bool fightsGiven = false; bool noClassRulings = false; int optFights = 0, optPasses = 2, rowCap = 5, rowEvals = 500, headlineOracle = 0, classOracle = -1, gapScen = 2, gapLuck = 1, ratingN = -1; bool ratingOnly = false, gapDump = false, spellRegret = false, gapIausOnly = false; std::vector<std::string> altSets; int logiN = 0, logiK = 8; std::string logiPolicy = "baseline"; std::string logiUses; bool logiScore = false; int declineN = 0, damageN = 0;
+    const char* listPath = nullptr; const char* cmp = nullptr; const char* outBase = nullptr; std::uint64_t seed = 1; int fights = 8, threads = 8; bool optPrefix = false; bool tauntVisible = true, engineCasts = true, estimates = true, scrollRoad = false, g10Sticky = false, legacy = false, mech = false, printClasses = false, printChoosable = false, oracle = false; std::string only, scenario; OracleCfg oc; int trace = -1; std::string jsonPath, label, sets, opt, rowsText, printRows, sneakProfile; bool noJson = false, listParams = false, listUses = false, optRows = false; bool utilGiven = false, kitsGiven = false, protGiven = false, utilTest = false; bool fightsGiven = false; bool noClassRulings = false; int optFights = 0, optPasses = 2, rowCap = 5, rowEvals = 500, headlineOracle = 0, classOracle = -1, gapScen = 2, gapLuck = 1, ratingN = -1; bool ratingOnly = false, gapDump = false, spellRegret = false, gapIausOnly = false; std::vector<std::string> altSets; int logiN = 0, logiK = 8; std::string logiPolicy = "baseline"; std::string logiUses; bool logiScore = false; int declineN = 0, damageN = 0;
     for (int i = 1; i < argc; ++i) {
         // T2 batch S (section 31): `--<road> off|on` per road, `--t2 off` = every road off and the feet stop (the lab of section 30)
         bool t2Arg = false;
@@ -988,6 +999,7 @@ static int RealMain(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--blow-stands")) g_blowStands = true;         // the blow from stealth is struck standing (World.h g_blowStands)
         else if (!std::strcmp(argv[i], "--class-rulings")) g_classRulings = true;      // the oracle is held to the class playstyles (Playstyles.h): the default since the standing rule of 11-17 (kept as a no-op)
         else if (!std::strcmp(argv[i], "--no-class-rulings")) { g_classRulings = false; noClassRulings = true; }   // DIAGNOSTIC: the written rulings are not applied (the class-bound ability filter of Oracle.h ClassRefuses still is)
+        else if (!std::strcmp(argv[i], "--unfinished")) g_unfinished = true;          // sim batch T2 item C: the classes that are not Classes::Choosable run too (RunsAsCell)
         else if (!std::strcmp(argv[i], "--parked")) g_parked = true;                  // the PARKED rows (T3+ playstyles, passives, stealth scenarios) take effect; Beta 1 = T1 + T2 only without it
         else if (!std::strcmp(argv[i], "--class-kit")) g_classKit = true;              // the subject knows the spells his class's default rows name
         else if (!std::strcmp(argv[i], "--logistics") && i + 1 < argc) logiN = std::max(1, std::atoi(argv[++i]));   // THE LOGISTICS WORLD (Logistics.h): N episodes per seed and class, baseline vs the loot oracle
@@ -1033,6 +1045,7 @@ static int RealMain(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--classes") && i + 1 < argc) { only = argv[++i]; if (only == "legacy") { legacy = true; only.clear(); } else if (only == "real") only.clear(); else if (only == "beta1") only = kBeta1Classes; else if (only == "beta1-tree") only = kBeta1TreeClasses; }   // beta1 = the 12 T1 + T2 classes + the 3 tree-OFF base cells; beta1-tree = the 12 alone (the J of sections 30 / 31)
         else if (!std::strcmp(argv[i], "--profiles") && i + 1 < argc) mech = !std::strcmp(argv[++i], "mech");
         else if (!std::strcmp(argv[i], "--print-classes")) printClasses = true;
+        else if (!std::strcmp(argv[i], "--print-choosable")) printChoosable = true;   // item C: one line, the comma list of the Choosable cells (tune_driver.py --cells all reads it)
         else if (!std::strcmp(argv[i], "--scenario") && i + 1 < argc) scenario = argv[++i];
         else if (!std::strcmp(argv[i], "--oracle")) oracle = true;
         else if (!std::strcmp(argv[i], "--no-ext")) oc.ext = false;
@@ -1107,7 +1120,7 @@ static int RealMain(int argc, char** argv) {
     if (!potWorthPath.empty()) { const auto sl = potWorthPath.find_last_of('/'); g_potTag = "+potworth=" + (sl == std::string::npos ? potWorthPath : potWorthPath.substr(sl + 1)); }
     if (potWorthPath == "legacy") g_potLegacy = true;
     else if (!potWorthPath.empty()) { if (!LoadPotWorth(potWorthPath.c_str())) { std::fprintf(stderr, "cannot read --potion-worth '%s'\n", potWorthPath.c_str()); return 2; } }
-    else if (listPath && potCalibN == 0 && !listUses && !listParams && !printClasses) {   // REFUSED, never a silent fallback: the built-in table is the built-in world's
+    else if (listPath && potCalibN == 0 && !listUses && !listParams && !printClasses && !printChoosable) {   // REFUSED, never a silent fallback: the built-in table is the built-in world's
         std::fprintf(stderr, "a --list run needs its own potion-worth table: --potion-worth <table> (tools/iaus_sim/potion_worth.py --list ... --out <table>; tune_driver.py measures it), or --potion-worth legacy for the older fixed rate\n"); return 2; }
     else BuiltinPotWorth();
     if (sneakProfile == "lorerim-like") sneakProfile = "steep";
@@ -1122,6 +1135,7 @@ static int RealMain(int argc, char** argv) {
     if (!printRows.empty()) { for (const SimClass& c : allClasses) if (c.name == printRows) { std::vector<GRow> cur; bool any = false; for (const GRow& r : c.rows) any |= r.applied; for (const GRow& r : c.rows) if (r.applied || !any) cur.push_back(r); std::printf("%s\n", RowsText(cur).c_str()); } return 0; }
     const std::vector<SimClass> t1(allClasses.begin(), allClasses.begin() + 3);
     if (printClasses) { PrintClassTable(allClasses); return 0; }
+    if (printChoosable) { std::string l; for (const SimClass& c : allClasses) if (c.choosable) l += (l.empty() ? "" : ",") + c.name; std::printf("%s\n", l.c_str()); return 0; }
     if (utilTest) return RunUtilTest(D, allClasses);   // UtilTest.h
     // SIM V4: the places of this run. The fixtures are always loaded (the scenarios name them). --env / --env-set replace what an ordinary fight draws from.
     const bool lootRun = lootOpts.report || lootOpts.oracle || lootOpts.cost || lootOpts.test || !lootOpts.scenario.empty();
@@ -1161,7 +1175,13 @@ static int RealMain(int argc, char** argv) {
         const auto known = [&](const std::string& n) { for (const SimClass& c : allClasses) if (c.name == n) return true; return false; };
         std::vector<std::string> bad; std::size_t p = 0; while (!only.empty() && p <= only.size()) { const auto q = only.find(',', p); const std::string t = only.substr(p, q == std::string::npos ? std::string::npos : q - p); if (!t.empty() && !known(t)) bad.push_back(t); if (q == std::string::npos) break; p = q + 1; }
         if (!g_optClass.empty() && !known(g_optClass)) bad.push_back(g_optClass);
-        if (!bad.empty()) { std::fprintf(stderr, "unknown class slug(s):"); for (const std::string& b : bad) std::fprintf(stderr, " %s", b.c_str()); std::fprintf(stderr, "  (see --print-classes)\n"); return 2; } }
+        if (!bad.empty()) { std::fprintf(stderr, "unknown class slug(s):"); for (const std::string& b : bad) std::fprintf(stderr, " %s", b.c_str()); std::fprintf(stderr, "  (see --print-classes)\n"); return 2; }
+        // item C: a class NAMED that is not finished is an error too, never a silent drop
+        const auto runs = [&](const std::string& n) { for (const SimClass& c : allClasses) if (c.name == n) return RunsAsCell(c); return true; };
+        p = 0; while (!only.empty() && p <= only.size()) { const auto q = only.find(',', p); const std::string t = only.substr(p, q == std::string::npos ? std::string::npos : q - p); if (!t.empty() && !runs(t)) bad.push_back(t); if (q == std::string::npos) break; p = q + 1; }
+        if (!g_optClass.empty() && !runs(g_optClass)) bad.push_back(g_optClass);
+        for (const std::string& b : bad) std::fprintf(stderr, "class %s is not finished (Classes::Choosable): pass --unfinished to run it\n", b.c_str());
+        if (!bad.empty()) return 2; }
     g_objEstimates = estimates; g_objScrollRoad = scrollRoad;
     if (stealLab > 0) return RunStealLab(D, allClasses, stealLab, seed);
     if (lootRun) { const std::vector<std::uint64_t> sd = g_seeds.empty() ? std::vector<std::uint64_t>{ seed } : g_seeds;
@@ -1191,7 +1211,7 @@ static int RealMain(int argc, char** argv) {
         return PathReport(D, allClasses, sc, seed, pathReport, std::min(pathOracle, pathReport), oc, threads, estimates, scrollRoad, pathGate); }
     if (damageN > 0) return DamageReport(D, allClasses, only, g_seeds.empty() ? std::vector<std::uint64_t>{ seed } : g_seeds, damageN, threads, estimates, scrollRoad);
     if (declineN > 0) return DeclineReport(D, allClasses, only, g_seeds.empty() ? std::vector<std::uint64_t>{ seed } : g_seeds, declineN, threads, estimates, scrollRoad);
-    if (ratingOnly) { std::vector<int> ci; for (std::size_t i = 0; i < allClasses.size(); ++i) if (only.empty() || ("," + only + ",").find("," + allClasses[i].name + ",") != std::string::npos) ci.push_back(static_cast<int>(i));
+    if (ratingOnly) { std::vector<int> ci; for (std::size_t i = 0; i < allClasses.size(); ++i) if (only.empty() ? RunsAsCell(allClasses[i]) : ("," + only + ",").find("," + allClasses[i].name + ",") != std::string::npos) ci.push_back(static_cast<int>(i));
         std::vector<RatingRow> rr; const long bad = RatingPass(D, allClasses, ci, g_seeds.empty() ? std::vector<std::uint64_t>{ seed } : g_seeds, std::max(1, ratingN), threads, estimates, scrollRoad, rr);
         std::printf("CHECKS: BAD-FACTS + invalid picks=%ld (must be 0)  => %s\n", bad, bad == 0 ? "PASS" : "FAIL"); return bad == 0 ? 0 : 1; }
     // Fights per scenario for the headline J. B710: a --seeds run honours --fights. B755: a full run's headline is ALWAYS 24, whatever
@@ -1217,7 +1237,7 @@ static int RealMain(int argc, char** argv) {
         if (oracle) { R.oracleKind = std::string(oc.ext ? "rollout over IAUS, class-bound extended action set" : "rollout over IAUS, catalogue actions") + "; " + OracleDesc(oc); R.oracleK = OracleKOf(oc); R.oracleH = oc.H; }
         const int rc = RunScenarios(D, allClasses, scenario, seed, fights, trace >= 0 ? 1 : threads, oracle, oc, g10Sticky, trace, R, estimates, scrollRoad); if (!noJson) R.Write(jsonPath); return rc; }
     std::vector<SimClass> classes;   // --classes a,b,c narrows the cells (slugs)
-    for (const SimClass& c : allClasses) if (only.empty() || ("," + only + ",").find("," + c.name + ",") != std::string::npos) classes.push_back(c);
+    for (const SimClass& c : allClasses) if (only.empty() ? RunsAsCell(c) : ("," + only + ",").find("," + c.name + ",") != std::string::npos) classes.push_back(c);   // item C: --classes real / the default = the classes that run
     if (classes.empty()) { std::fprintf(stderr, "no class matches --classes %s\n", only.c_str()); return 2; }
     std::printf("IAUS SIM %s  list=%s  seed=%llu  fights/cell=%d (x5 rapport ranks)  taunted-visible=%d  engine-casts=%d  classes=%s  profiles=%s  mode=%s\n", g_v3.Any() ? "v3" : "v2", D.name.c_str(), (unsigned long long)seed, fights, int(tauntVisible), int(engineCasts), legacy ? "legacy" : "real", mech ? "mech" : "default", g_tableMode ? "table" : "iaus");
     std::printf("world: specs=%zu encounters=%zu foeSpells=%zu  spell pool: raw=%d taught/kept=%d  natures: offense=%d control=%d heal=%d buff=%d summon=%d ward=%d  dropped: placement=%d notCastable=%d reanimate=%d unknown(script)=%d unweighted=%d unanimated=%d selfBlast=%d  kept for table rows: reanimate=%d  summons=%s (%d of %zu pool summons resolve)  hazards=%d\n",

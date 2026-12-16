@@ -7,6 +7,7 @@
 #        [--feet-stop] [--c8|--dodge|--aversion|--aim|--block|--range|--backoff|--step|--unweighted|--reanimate off|on] [--c13 built|lever]
 #        [--disengage-dnd] [--mix-partial] [--aim-miss P] [--aim-scatter P] [--dodge-flight S] [--no-fill-swing] [--teach <token>]
 #        Sim batch (iaus-sim-v2.md section 32): [--classes beta1 (12 classes + the 3 tree-OFF base cells) | beta1-tree (the 12)]
+#        Sim batch T2 (iaus-sim-v4.md 29): [--unfinished] (the classes that are not Classes::Choosable run too; without it --classes real / the default skips them and naming one is an error) [--print-choosable]
 #        [--rating N] (fights per cell of the rating battery, default 3; 0 = off) [--rating-only] (the Rating (Tx) table over --seeds, nothing else)
 #        [--class-oracle N] [--gap-scenarios N] (the per-class oracle gap; a run that writes a results file runs 4 + 2 by itself, 0 = off)
 #        SIM V3 (iaus-sim-v3.md): [--world v2|v3] (default v3, the positional world; v2 = the lab before it, draw for draw)
@@ -77,6 +78,9 @@ if [[ -n "${SIM_CLITEST:-}" ]]; then
     chk "B710 default is 24 and printed"        '[[ "$(R --seeds 1 --classes mage | tail -1)" == *"fights=24 per scenario"* ]]'
     chk "B711 unknown --classes slug is an error" '! R --classes mage,mgae --seeds 1 | grep -q HEADLINE && R --classes mgae --seeds 1 | grep -q "unknown class"'
     chk "B711 unknown --opt-class is an error"  'R --opt-class mgae --opt x | grep -q "unknown class"'
+    chk "sim batch T2 item C: --print-choosable lists the finished classes, not ranger, wizard, a T4 or the dragonborn" 'X=",$(R --print-choosable),"; [[ "$X" == *",knight,"* && "$X" != *",ranger,"* && "$X" != *",wizard,"* && "$X" != *",arch-mage,"* && "$X" != *",dragonborn,"* ]]'
+    chk "sim batch T2 item C: a class that is not finished is refused by name, and runs with --unfinished" '! "$OUT" --no-json --classes ranger --seeds 1 >/dev/null 2>&1 && R --classes ranger --seeds 1 | grep -q "not finished" && R --opt-class wizard --opt x | grep -q "not finished" && R --classes ranger --unfinished --seeds 1 | grep -q "^HEADLINE"'
+    chk "sim batch T2 item C: --classes real runs no class that is not finished" 'X="$(R --classes real --fights 1 --rating 0 --baseline /dev/stdout)"; grep -q "^CHECKS: .*PASS" <<<"$X" && grep -q "^knight|natural|" <<<"$X" && grep -q "^great-knight|natural|" <<<"$X" && ! grep -qE "^(ranger|wizard|arch-mage|dragonborn)\|" <<<"$X" && [[ "$(R --classes real --seeds 1 --fights 1 | tail -1)" == *"covers=all finished classes"* ]]'
     chk "B712 JSON headline records its scope"  'J="$(mktemp)"; "$OUT" --classes mage --threads 8 --oracle-ceiling 8 --json "$J" >/dev/null 2>&1; grep -q "\"covers\":\"mage\",\"fights\":24" "$J"; rc=$?; rm -f "$J"; [[ $rc == 0 ]]'
     chk "B713 --opt-prefix honours --seeds"     '[[ "$(R --opt-class mage --opt-prefix --opt-fights 2 --seeds 1,2 | sed -n 2p)" != "$(R --opt-class mage --opt-prefix --opt-fights 2 --seed 1 | sed -n 2p)" ]]'
     chk "B714 --seeds n=1 prints se=n/a"        '[[ "$(R --seeds 1 --classes mage | tail -1)" == *"se=n/a"* ]]'
