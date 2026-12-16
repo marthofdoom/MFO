@@ -617,8 +617,9 @@ def detail_lines(st):
     L.append(("RULINGS %d/%d pass" % (sum(1 for r in rs if r.get("pass")), len(rs)), "info"))
     for r in rs:
         ok = bool(r.get("pass"))
-        L.append(("  %-4s %s  %s %s %s %s (value %s)  %s" % (r.get("id"), "PASS" if ok else "FAIL", r.get("metric", ""), r.get("op", ""),
-                                                          fmt(r.get("target")), "", fmt(r.get("value")), r.get("text", "")), "ok" if ok else "bad"))
+        tag = "PASS" if ok else "WARN" if r.get("warn") else "OUT" if r.get("informational") else "FAIL"   # sim batch T2: soft / informational rows never read FAIL
+        L.append(("  %-4s %s  %s %s %s %s (value %s)  %s" % (r.get("id"), tag, r.get("metric", ""), r.get("op", ""),
+                                                          fmt(r.get("target")), "", fmt(r.get("value")), r.get("text", "")), "ok" if ok else "warn" if r.get("warn") else "info" if r.get("informational") else "bad"))
     L.append(("", None))
     scs = [s for s in (run.get("scenarios") or []) if isinstance(s, dict) and s.get("class") == cls]
     L.append(("SCENARIOS (%d)" % len(scs), "info"))
@@ -1105,11 +1106,25 @@ def report(args):
                                    [[str(r["class"]), rating_cell(r), fmt(r.get("score")), fmt(r.get("se")),
                                      ("%s %s" % (r.get("weakest"), fmt_delta(r.get("weakest_delta")))) if r.get("weakest") else "-"]
                                     + [fmt((r.get("by_archetype") or {}).get(a)) for a in archs] for r in rts])))
-    fails = [r for r in (run.get("rulings") or []) if isinstance(r, dict) and not r.get("pass")]
-    print("\nFAILING RULINGS (%d of %d)" % (len(fails), len(run.get("rulings") or [])))
+    # sim batch T2: only the hard (correctness) rulings fail; the informational ones (the class cards) and the soft ones (warn, e.g. W-CTRL-REPEAT,
+    # marth 2026-12-15 "soft, it shouldnt happen. But its not a problem if its rare") are listed apart and never counted as failing
+    rls = [r for r in (run.get("rulings") or []) if isinstance(r, dict)]
+    hard = [r for r in rls if not r.get("informational")]
+    line = lambda r: "  %-4s [%s] %s: %s %s %s, value %s" % (r.get("id"), r.get("class"), r.get("text", ""), r.get("metric"), r.get("op"), fmt(r.get("target")), fmt(r.get("value")))
+    fails = [r for r in hard if not r.get("pass")]
+    print("\nFAILING RULINGS (%d of %d)" % (len(fails), len(hard)))
     for r in fails:
-        print("  %-4s [%s] %s: %s %s %s, value %s" % (r.get("id"), r.get("class"), r.get("text", ""), r.get("metric"), r.get("op"),
-                                                      fmt(r.get("target")), fmt(r.get("value"))))
+        print(line(r))
+    warns = [r for r in rls if r.get("informational") and r.get("warn") and not r.get("pass")]
+    if warns:
+        print("\nWARN: SOFT RULINGS OUTSIDE THEIR BOUND (%d; never a failure)" % len(warns))
+        for r in warns:
+            print(line(r))
+    outs = [r for r in rls if r.get("informational") and not r.get("warn") and not r.get("pass")]
+    if outs:
+        print("\nOUTSIDE THE CARD (informational, %d of %d)" % (len(outs), sum(1 for r in rls if r.get("informational") and not r.get("warn"))))
+        for r in outs:
+            print(line(r))
     print("\nSCENARIO GAPS (largest first)")
     h, rows = table_scenarios(st)
     rows.sort(key=lambda r: -(r["sort"][4] or 0))

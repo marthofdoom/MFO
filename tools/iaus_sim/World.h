@@ -248,9 +248,11 @@ namespace Sim {
         long   hideOk = 0, hideFail = 0, flees = 0, fleeHealed = 0, fleeArrived = 0, fleeFail = 0, runDowns = 0, stealthTry = 0, stealthMiss = 0;
         double runSec = 0, holdSec = 0, fleeHpGain = 0;
         double sneakDmg = 0, hiddenSec = 0, sneakSec = 0, tgtDistSum = 0, playerDistSum = 0, contactSec = 0, goInBadSec = 0, summonSec = 0, undeadDmg = 0, healAtSum = 0, cloakSec = 0;
-        // contact% split by its cause (memory "contact card needs a cause"; PlaystyleTally): cornered this step / the foe opened the episode / the rest (he chose it).
-        // The three sum to contactSec. contactOn / contactRush latch the episode; corneredSeen is pathCorneredSec at the last step (the one cornered reader).
-        double contactCornerSec = 0, contactRushSec = 0, contactChosenSec = 0, corneredSeen = 0; bool contactOn = false, contactRush = false;
+        // contact% split by its cause (memory "contact card needs a cause"; PlaystyleTally): cornered this step / the foe opened the episode / he chose it /
+        // unknown (the episode began with less than a full contiguous second of positions: the first second of a fight, the first second after he got up,
+        // a body past the history; fix round, review F6: such an episode is never latched as chosen). The four sum to contactSec. contactOn / contactCause
+        // latch the episode; corneredSeen is pathCorneredSec at the last step (the one cornered reader).
+        double contactCornerSec = 0, contactRushSec = 0, contactChosenSec = 0, contactUnknownSec = 0, corneredSeen = 0; bool contactOn = false; int contactCause = 0;
         long   posN = 0, tgtDistN = 0, arrowsShot = 0, arrowsHit = 0;
         double drawnSec[4] = { 0, 0, 0, 0 }, nearOnMeSec[3] = { 0, 0, 0 }, swapSec = 0; long drawSpoiled = 0, pointBlankShots = 0;   // --posture-report: bow / melee / other drawn; a foe ON HIM within 256 / 540 / beyond (time); draws a hit spoiled; shots under 256
         // sim v4 batch C: the field's spell-choice failure, counted without an oracle (Policy.h Account). spTop = laps whose first-ranked candidate is an offense
@@ -456,8 +458,12 @@ namespace Sim {
         std::vector<Ctl> ctl;
         std::vector<Occluder> occ;
         // SIM BATCH T2: the last second of positions (x, y of the first kHistBodies bodies, one row a step, written by PlaystyleTally) for contact.rush%.
-        static constexpr int kHistSteps = 30, kHistBodies = 24;
-        std::array<std::array<float, 2 * kHistBodies>, kHistSteps> posHist{}; std::array<int, kHistSteps> posHistBodies{}; int posHistAt = 0, posHistN = 0;
+        // kHistSteps = kHistSec of steps, derived from TM::dt (review F6). posHistLast = `now` of the newest row: a step PlaystyleTally skipped (he was down)
+        // breaks the run, and the ring restarts, so the oldest row is always exactly posHistN - 1 steps ago.
+        static constexpr double kHistSec = 1.0;
+        static constexpr int kHistSteps = static_cast<int>(kHistSec / static_cast<double>(TM::dt) + 0.5), kHistBodies = 24;
+        static_assert(kHistSteps >= 1, "kHistSec under one step");
+        std::array<std::array<float, 2 * kHistBodies>, kHistSteps> posHist{}; std::array<int, kHistSteps> posHistBodies{}; int posHistAt = 0, posHistN = 0; double posHistLast = -1;
         // SIM V4: the environment (null = the plane of v2 / v3), this fight's door states and their stamp (every route cache keys on it)
         std::shared_ptr<const MeshEdit> meshEdit; bool engineTrue = false;   // S3: the edited truth, and whose mesh the ENGINE routes on (false = the planner's own, as in every fight without a trust scenario: engine and plan read one navmesh, the body meets the truth)
         const SimEnv* env = nullptr; std::vector<EQ::Door> doors; std::uint64_t doorStamp = 0; double sanityAt = 0;
@@ -1014,8 +1020,10 @@ namespace Sim {
                 NoteZeroEffect(a, s, d, works);
                 if (a.ctl == 0) { ++t.ctrlCasts; if (!works) ++t.ctrlFails; if (Controlled(d)) ++t.ctrlOnControlled;
                     // THE CONTROL-FAIL SPLIT (sim batch T2, marth 2026-12-15 on item A: "What woudl a real human do? He would try it."): a failed first try at a pair
-                    // is expected (informational, ctrlFail.first%). A failed REPEAT the will-work mirror answers No for is a defect (ctrlFail.repeat%: the WillWork
-                    // path let a known No through). A failed repeat the mirror answers Yes for is a spell whose damage still lands (ctrlFail.rider%, by design).
+                    // is expected (informational, ctrlFail.first%). A failed REPEAT the will-work mirror answers No for should not happen, rare is fine (ctrlFail.repeat%:
+                    // the WillWork path let a known No through; marth 2026-12-15: "soft, it shouldnt happen. But its not a problem if its rare", the soft ruling
+                    // W-CTRL-REPEAT in Results.h). A failed repeat the mirror still answers Yes for is by design (ctrlFail.rider%): the spell's damage lands, the
+                    // foe's paralysis immunity is not seen yet (g_seatImmunitySeen), or the pair is not held yet (fewer than kZerosToHold zero-effect readings).
                     const std::uint64_t key = (static_cast<std::uint64_t>(s.e.form) << 32) | d.c.id; const bool tried = std::find(t.ctrlTried.begin(), t.ctrlTried.end(), key) != t.ctrlTried.end();
                     if (!tried) t.ctrlTried.push_back(key);
                     if (!works) { if (!tried) ++t.ctrlFailFirst; else if (wwNow == Tri::No) ++t.ctrlFailRepeat; else ++t.ctrlFailRider; } }
@@ -1888,22 +1896,26 @@ namespace Sim {
         void PushPositions() {
             const int n = static_cast<int>(std::min<std::size_t>(b.size(), static_cast<std::size_t>(kHistBodies))); auto& row = posHist[static_cast<std::size_t>(posHistAt)];
             for (int i = 0; i < n; ++i) { row[static_cast<std::size_t>(2 * i)] = b[static_cast<std::size_t>(i)].c.x; row[static_cast<std::size_t>(2 * i + 1)] = b[static_cast<std::size_t>(i)].c.y; }
-            posHistBodies[static_cast<std::size_t>(posHistAt)] = n; posHistAt = (posHistAt + 1) % kHistSteps; posHistN = std::min(kHistSteps, posHistN + 1);
+            posHistBodies[static_cast<std::size_t>(posHistAt)] = n; posHistAt = (posHistAt + 1) % kHistSteps; posHistN = std::min(kHistSteps, posHistN + 1); posHistLast = now;
         }
-        // The foe opened this contact: the nearest foe in contact closed more of the gap over the last second (or since the oldest row kept) than he did.
-        // No row yet, or either body not in the oldest row (a late spawn, past kHistBodies): false, the episode counts as chosen.
-        [[nodiscard]] bool ContactOpenedByFoe(const Body& x) const {
-            if (posHistN == 0) return false;
+        // A step PlaystyleTally did not see (the subject was down) breaks the history: the ring restarts empty. Called before the step's read.
+        void PosHistContinue() { if (posHistN > 0 && now - posHistLast > 1.5 * static_cast<double>(TM::dt)) posHistAt = posHistN = 0; }
+        // Who opened this contact (kContact*): rush = the nearest foe in contact closed more of the gap over the last kHistSec than he did; chosen = he did.
+        // UNKNOWN (review F6, never chosen by default): less than a full contiguous kHistSec of rows (the fight's first second, the first second after he got
+        // up), either body not in the oldest row (a late spawn, past kHistBodies), or the two were on top of each other a second ago (no line to project on).
+        static constexpr int kContactChosen = 0, kContactRush = 1, kContactUnknown = 2;
+        [[nodiscard]] int ContactOpener(const Body& x) const {
+            if (posHistN < kHistSteps) return kContactUnknown;
             const Body* f = nullptr; for (const Body& o : b) if (o.role == Role::Foe && Up(o) && Dist(x, o) < 260.0f && (!f || Dist(x, o) < Dist(x, *f))) f = &o;
-            if (!f) return false;
+            if (!f) return kContactUnknown;
             const int oldest = (posHistAt + kHistSteps - posHistN) % kHistSteps, xi = static_cast<int>(&x - b.data()), fi = static_cast<int>(f - b.data());
-            if (xi >= posHistBodies[static_cast<std::size_t>(oldest)] || fi >= posHistBodies[static_cast<std::size_t>(oldest)]) return false;
+            if (xi >= posHistBodies[static_cast<std::size_t>(oldest)] || fi >= posHistBodies[static_cast<std::size_t>(oldest)]) return kContactUnknown;
             const auto& row = posHist[static_cast<std::size_t>(oldest)];
             const float xox = row[static_cast<std::size_t>(2 * xi)], xoy = row[static_cast<std::size_t>(2 * xi + 1)], fox = row[static_cast<std::size_t>(2 * fi)], foy = row[static_cast<std::size_t>(2 * fi + 1)];
-            const float lx = fox - xox, ly = foy - xoy, l = std::hypot(lx, ly); if (l < 1.0f) return false;
+            const float lx = fox - xox, ly = foy - xoy, l = std::hypot(lx, ly); if (l < 1.0f) return kContactUnknown;
             const float ux = lx / l, uy = ly / l;
             const float him = (x.c.x - xox) * ux + (x.c.y - xoy) * uy, foe = -((f->c.x - fox) * ux + (f->c.y - foy) * uy);
-            return foe > him;
+            return foe > him ? kContactRush : kContactChosen;
         }
         // Where the subject stands and what state he is in, once per step (the class playstyle metrics).
         void PlaystyleTally(const Ctl& c, const Body& x) {
@@ -1912,11 +1924,12 @@ namespace Sim {
             if (contact) { t.contactSec += TM::dt; if ((c.goIn != kGoNone || (c.partyPct > 0 && c.fam == Cls::Ranged)) && !GoInOk(c, x)) t.goInBadSec += TM::dt; }
             // THE CONTACT SPLIT (sim batch T2): cornered = the one reader that feeds pathCorneredSec (EnvWorld.h EnvMove) moved this step. rush = the episode
             // was opened by the foe: at its first step, over the last 1.0 s the nearest foe in contact closed more of the gap than he did (displacements
-            // projected on the line between them a second ago), latched until contact ends. chosen = the rest: he walked in, or stays with room to leave.
-            { const bool cornered = t.pathCorneredSec > t.corneredSeen; t.corneredSeen = t.pathCorneredSec;
-              if (contact) { if (!t.contactOn) { t.contactOn = true; t.contactRush = ContactOpenedByFoe(x); }
-                  (cornered ? t.contactCornerSec : t.contactRush ? t.contactRushSec : t.contactChosenSec) += TM::dt; }
-              else t.contactOn = t.contactRush = false;
+            // projected on the line between them a second ago), latched until contact ends. chosen = he walked in, or stays with room to leave. unknown = the
+            // episode began without a full second of history (ContactOpener): excluded from both, never latched as chosen (review F6).
+            { const bool cornered = t.pathCorneredSec > t.corneredSeen; t.corneredSeen = t.pathCorneredSec; PosHistContinue();
+              if (contact) { if (!t.contactOn) { t.contactOn = true; t.contactCause = ContactOpener(x); }
+                  (cornered ? t.contactCornerSec : t.contactCause == kContactRush ? t.contactRushSec : t.contactCause == kContactUnknown ? t.contactUnknownSec : t.contactChosenSec) += TM::dt; }
+              else { t.contactOn = false; t.contactCause = kContactChosen; }
               PushPositions(); }
             if (const Body* tg = Find(c.steer ? c.steer : x.c.targetId); tg && Up(*tg) && !tg->Party()) { const float td = Dist(x, *tg); t.tgtDistSum += td; ++t.tgtDistN; t.minTgtDist = std::min(t.minTgtDist, static_cast<double>(td)); }
             for (std::size_t i = 0; i < c.summonUntil.size(); ++i) if (c.summonUntil[i] > now) { t.summonSec += TM::dt; break; }

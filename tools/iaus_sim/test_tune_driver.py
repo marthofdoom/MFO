@@ -459,8 +459,8 @@ class CardGateF4F5(unittest.TestCase):   # review F4 / F5 of b59b0a1a
         T.CARDS.clear()
         cards = T.load_cards()
         for c in T.CELLS:
-            self.assertIn(T.CARD_ALIAS.get(c, c), cards, c)
-        self.assertTrue(all(cards[T.CARD_ALIAS.get(c, c)]["bands"] for c in ("knight", "mage")))
+            self.assertIn(T.card_alias().get(c, c), cards, c)
+        self.assertTrue(all(cards[T.card_alias().get(c, c)]["bands"] for c in ("knight", "mage")))
 
     def test_one_band_out_with_persona_flat_passes_an_aggregate_drop_fails(self):   # sim batch T2: the bands are informational, the persona is the screen
         saved = T.play_metrics
@@ -2856,6 +2856,7 @@ class OracleGate(unittest.TestCase):   # CA-1: --oracle-gate, the joint's oracle
                     uo = ui + 5.0 + (self.rise.get(c, 0.0) * (1.0 + 0.1 * ((s + j) % 3)) if b else 0.0)
                     fights.append((s, j, "nat", ui, uo))
                 sh = self.shape.get((c, b), (80.0, 80.0, 90.0, "OK"))   # sim batch T2: the SHAPE line of the run (pers.O, pers.I, shape.I, verdict)
+                sh = sh(s, w) if callable(sh) else sh                        # fix round F2: a per-run SHAPE (the noise the gate's se reads)
                 out.append({"fights": fights, "sit": {}, "gen": {}, "dec": 0, "shape": sh, "shape_bands": [("contact%", "[60,-]", 70.0, 75.0)]})
             return out
         T.gap_runs = runs
@@ -2867,9 +2868,9 @@ class OracleGate(unittest.TestCase):   # CA-1: --oracle-gate, the joint's oracle
         T.SUMMARY.clear()
         T.SUMMARY.update(self.summary)
 
-    def test_the_shape_gate(self):   # sim batch T2: IAUS-OUT on the table and not on its base fails; ORACLE-OUT is a decision for marth; NO-SAMPLE fails closed
+    def test_the_shape_gate(self):   # sim batch T2 + its fix round (review F1-F3 of 709a7a4e): shape_fail, cell by cell
         g = T.shape_gate()
-        self.assertEqual((g["oracle_min"], g["iaus_min"]), (60.0, 70.0))                # read from Playstyles.h kShapeGate (the placeholders)
+        self.assertEqual((g["oracle_min"], g["iaus_min"], g["drop_se"]), (60.0, 70.0, 2.0))   # read from Playstyles.h kShapeGate (the placeholders)
         r = T.oracle_gate_check([], ["x:0.9.w=1"], ["melee", "mage"])
         self.assertTrue(r["ok"], r["why"])
         self.assertEqual(r["shape"]["mage"]["table"]["verdict"], "OK")
@@ -2877,19 +2878,45 @@ class OracleGate(unittest.TestCase):   # CA-1: --oracle-gate, the joint's oracle
         r = T.oracle_gate_check([], ["x:0.9.w=1"], ["melee", "mage"])
         self.assertEqual((r["ok"], r["shape_bad"]), (False, ["mage"]))
         self.assertIn("SHAPE", r["why"])
-        self.shape = {("mage", True): (80.0, 80.0, 50.0, "IAUS-OUT"), ("mage", False): (80.0, 80.0, 55.0, "IAUS-OUT")}   # out on the base too: not this table's doing
+        self.shape = {("mage", True): (80.0, 80.0, 50.0, "IAUS-OUT"), ("mage", False): (80.0, 80.0, 50.0, "IAUS-OUT")}   # out on the base too, no drop: passes
         self.assertTrue(T.oracle_gate_check([], ["x:0.9.w=1"], ["melee", "mage"])["ok"])
-        self.shape = {("mage", True): (40.0, 80.0, 50.0, "ORACLE-OUT")}                # the teacher out of character: never fails the round, a decision for marth
+        self.shape = {("mage", True): (80.0, 80.0, 40.0, "IAUS-OUT"), ("mage", False): (80.0, 80.0, 55.0, "IAUS-OUT")}   # F1: out on the base, and fell beyond noise: fails
+        r = T.oracle_gate_check([], ["x:0.9.w=1"], ["melee", "mage"])
+        self.assertEqual((r["ok"], r["shape_bad"]), (False, ["mage"]))
+        # F2: a cell near the line that flips IAUS-OUT on noise (per-run shape.I 60..80 on both tables, the table's mean 69.5) passes; the same spread 15 lower fails
+        noisy = lambda d: (lambda s, w: (80.0, 80.0, (60.0 if s % 2 else 80.0) - d, "OK"))
+        self.shape = {("mage", True): noisy(0.5), ("mage", False): noisy(-1.0)}
+        r = T.oracle_gate_check([], ["x:0.9.w=1"], ["melee", "mage"])
+        self.assertEqual(r["shape"]["mage"]["table"]["verdict"], "IAUS-OUT")
+        self.assertTrue(r["ok"], r["why"])
+        self.assertGreater(r["shape"]["mage"]["table"]["shape_i_se"], 0.0)
+        self.shape = {("mage", True): noisy(15.0), ("mage", False): noisy(-1.0)}
+        self.assertEqual(T.oracle_gate_check([], ["x:0.9.w=1"], ["melee", "mage"])["shape_bad"], ["mage"])
+        # F1: the table dragged the rollout oracle out of character (ORACLE-OUT on the table, not on its base): FAILS closed, whatever shape.I does
+        self.shape = {("mage", True): (40.0, 80.0, 50.0, "ORACLE-OUT")}
+        r = T.oracle_gate_check([], ["x:0.9.w=1"], ["melee", "mage"])
+        self.assertEqual((r["ok"], r["shape_bad"]), (False, ["mage"]))
+        self.assertIn("dragged the class oracle out of character", r["why"])
+        # an ORACLE-OUT shared by both tables: a decision for marth with the sheet, and no failure while shape.I holds
+        self.shape = {("mage", True): (40.0, 80.0, 50.0, "ORACLE-OUT"), ("mage", False): (45.0, 80.0, 50.0, "ORACLE-OUT")}
         n0 = len(T.SUMMARY.get("auto_decisions", []))
         r = T.oracle_gate_check([], ["x:0.9.w=1"], ["melee", "mage"])
         self.assertTrue(r["ok"], r["why"])
         new = T.SUMMARY["auto_decisions"][n0:]
         self.assertTrue(any("out of character for mage" in d["what"] and "contact%" in d["evidence"] for d in new), new)
+        self.shape = {("mage", True): (40.0, 80.0, 30.0, "ORACLE-OUT"), ("mage", False): (45.0, 80.0, 50.0, "ORACLE-OUT")}   # ... unless shape.I falls beyond noise
+        self.assertEqual(T.oracle_gate_check([], ["x:0.9.w=1"], ["melee", "mage"])["shape_bad"], ["mage"])
         self.shape = {("melee", True): None}                                            # a run with no SHAPE line on the table: fails closed
         r = T.oracle_gate_check([], ["x:0.9.w=1"], ["melee", "mage"])
         self.assertEqual((r["ok"], r["shape_bad"]), (False, ["melee"]))
-        self.shape = {("melee", True): (-1.0, -1.0, -1.0, "NO-CARD"), ("melee", False): (-1.0, -1.0, -1.0, "NO-CARD")}   # no card in force: never gates
-        self.assertTrue(T.oracle_gate_check([], ["x:0.9.w=1"], ["melee", "mage"])["ok"])
+        nc = (-1.0, -1.0, -1.0, "NO-CARD")
+        self.shape = {("nightingale", True): nc, ("nightingale", False): nc}                # no card in force (a parked row, no --parked): never gates
+        self.assertTrue(T.oracle_gate_check([], ["x:0.9.w=1"], ["melee", "nightingale"])["ok"])
+        self.shape = {("melee", True): nc, ("melee", False): nc}                            # F3: NO-CARD on a cell that has a card in force: fails closed
+        self.assertEqual(T.oracle_gate_check([], ["x:0.9.w=1"], ["melee", "mage"])["shape_bad"], ["melee"])
+        self.shape = {("ranged-off", True): nc, ("ranged-off", False): nc}                  # ... a tree-OFF cell plays its alias card (Playstyles.h kCardAlias)
+        self.assertEqual(T.oracle_gate_check([], ["x:0.9.w=1"], ["ranged-off"])["shape_bad"], ["ranged-off"])
+        self.assertEqual(T.card_alias(), {"melee-off": "melee", "ranged-off": "ranged", "mage-off": "mage"})
         self.assertEqual([T.shape_verdict(-1, 90), T.shape_verdict(59.9, 99), T.shape_verdict(60, 69.9), T.shape_verdict(60, 70)], ["NO-SAMPLE", "ORACLE-OUT", "IAUS-OUT", "OK"])
         txt = "GAPFIGHT mage nat 0 50 55\nSHAPE mage pers.O 81.0 pers.I 77.5 shape.I 92.3 => OK\nSHAPEBAND mage contact.chosen% card [-,15] iaus 9.00 oracle 4.00 credit 1.00\n"
         T.CFG = dict(T.CFG, gap_nat=1)

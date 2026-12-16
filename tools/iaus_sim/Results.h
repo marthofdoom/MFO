@@ -26,7 +26,9 @@ namespace Sim {
     // A measurable ruling: a class pattern ("*", a slug, "line:Mage", "line:Mage:tier>=2"), a metric of the results file and a bound.
     // informational (sim batch T2, marth 2026-12-15): the row is written with its pass, but it is the CARD's description, not a gate. Only the correctness
     // rulings stay hard (no party splash, bad facts, invalid picks, the decide budget); every class band and the two mage-melee numbers are informational.
-    struct Ruling { const char* id; const char* text; const char* cls; const char* metric; const char* op; double target; bool informational = false; };
+    // warn (fix round of sim batch T2, marth 2026-12-15 on ctrlFail.repeat%: "soft, it shouldnt happen. But its not a problem if its rare"): a SOFT ruling. It is
+    // informational (never fails a round, the CHECKS line or the exit code); outside its bound the sim prints a WARN line and the dashboard flags it WARN.
+    struct Ruling { const char* id; const char* text; const char* cls; const char* metric; const char* op; double target; bool informational = false; bool warn = false; };
 
     // marth's rulings that a number can check. Sources: Docs/research/2026-11/class-walkthrough-decisions.md and the IAUS rulings in
     // Docs/research/2026-11 (the mage melee ruling: bf36aec). More are added as the class playstyles are written.
@@ -38,6 +40,11 @@ namespace Sim {
             { "R-BAD-FACTS", "no candidate ever carries a NaN / inf fact", "*", "bad_facts", "<=", 0.0 },
             { "R-INVALID", "IAUS never offers what the world cannot do", "*", "invalid", "<=", 0.0 },
             { "R-BUDGET", "Decide stays inside fIausBudgetMs (0.5 ms)", "*", "decide_us_max", "<=", 500.0 },
+            // SOFT (warn): ctrlFail.repeat% = a failed control retry the will-work mirror answered No for (World.h, the control-fail split). marth 2026-12-15: "soft,
+            // it shouldnt happen. But its not a problem if its rare". 2 % of his control casts is a LABELLED PLACEHOLDER: derive it as the highest per-cell
+            // ctrlFail.repeat% over the class report's natural cells at 48 fights on a known-good table, plus 2 se, rounded up (every baseline reads 0 today,
+            // iaus-sim-v4.md 29.3; 2 % = one repeat in 50 control casts, the "rare" a person would shrug at). TO CHANGE IT: edit this row.
+            { "W-CTRL-REPEAT", "a control retry the will-work mirror answers No for should not happen; rare is fine (soft)", "*", "ctrlFail.repeat%", "<=", 2.0, true, true },
         };
         return r;
     }
@@ -170,7 +177,7 @@ namespace Sim {
             { "persona", "higher", "" }, { "sneak%", "neutral", "%" }, { "hidden%", "neutral", "%" }, { "sneakAtk%", "higher", "%" }, { "sneakDmg%", "higher", "%" }, { "opener%", "higher", "%" }, { "flank%", "neutral", "%" }, { "hide/min", "neutral", "/min" },
             { "hideOk%", "higher", "%" }, { "hideFail%", "lower", "%" }, { "flee/f", "neutral", "" }, { "fleeHealed%", "higher", "%" }, { "fleeFail%", "lower", "%" }, { "fleeHpGain%", "higher", "%" }, { "stealthMiss%", "lower", "%" }, { "runDown%", "lower", "%" }, { "run%", "neutral", "%" }, { "still%", "neutral", "%" },
             { "tgtDist", "neutral", "" }, { "pDist", "neutral", "" }, { "contact%", "neutral", "%" }, { "goInBad%", "lower", "%" }, { "summonUp%", "higher", "%" }, { "healAt%", "neutral", "%" }, { "healLate%", "lower", "%" }, { "selfHealAt%", "neutral", "%" }, { "selfHealLow%", "lower", "%" }, { "miss%", "lower", "%" }, { "powShare%", "neutral", "%" }, { "undeadDmg%", "neutral", "%" },
-            { "powTime%", "neutral", "%" }, { "powAll/min", "neutral", "/min" }, { "killOrd%", "higher", "%" }, { "contact.corner%", "neutral", "%" }, { "contact.rush%", "neutral", "%" }, { "contact.chosen%", "neutral", "%" },
+            { "powTime%", "neutral", "%" }, { "powAll/min", "neutral", "/min" }, { "killOrd%", "higher", "%" }, { "contact.corner%", "neutral", "%" }, { "contact.rush%", "neutral", "%" }, { "contact.chosen%", "neutral", "%" }, { "contact.unknown%", "neutral", "%" },
             { "ctrlFail.first%", "neutral", "%" }, { "ctrlFail.repeat%", "lower", "%" }, { "ctrlFail.rider%", "neutral", "%" },   // sim batch T2 (iaus-sim-v4.md 29.2)
             { "dps", "higher", "" }, { "loss%", "lower", "%" }, { "timeout%", "lower", "%" }, { "tntDown%", "lower", "%" }, { "b.cast", "neutral", "%" }, { "b.shoot", "neutral", "%" }, { "b.free", "neutral", "%" },
         };
@@ -220,7 +227,7 @@ namespace Sim {
                 if (row.bracket != "natural" || !RulingApplies(r, row.cls, row.line, row.tier)) continue;
                 const auto sm = SchemaMetrics(row.metrics); double val = 0; if (!RulingValue(sm, r.metric, val)) continue;
                 j += std::string(first ? "\n" : ",\n") + "{\"id\":" + JsonOut::Str(r.id) + ",\"text\":" + JsonOut::Str(r.text) + ",\"class\":" + JsonOut::Str(row.cls) + ",\"metric\":" + JsonOut::Str(r.metric) + ",\"op\":" + JsonOut::Str(r.op)
-                   + ",\"target\":" + JsonOut::Num(r.target) + ",\"value\":" + JsonOut::Num(val) + ",\"pass\":" + (RulingPass(r, val) ? "true" : "false") + ",\"informational\":" + (r.informational ? "true" : "false") + "}"; first = false; }
+                   + ",\"target\":" + JsonOut::Num(r.target) + ",\"value\":" + JsonOut::Num(val) + ",\"pass\":" + (RulingPass(r, val) ? "true" : "false") + ",\"informational\":" + (r.informational ? "true" : "false") + (r.warn ? ",\"warn\":true" : "") + "}"; first = false; }
             // schema 2: the slugs of THIS run a ledger row's class group covers (the dashboard matches a class by slug, never by the group's name)
             auto slugs = [&](const std::string& group) { std::string o = "["; auto it = groups.find(group); bool f1 = true;
                 if (it != groups.end()) for (const std::string& sl : it->second) { o += std::string(f1 ? "" : ",") + JsonOut::Str(sl); f1 = false; }

@@ -219,6 +219,15 @@ namespace Sim {
     [[nodiscard]] inline bool PlaystyleInForce(const std::string& cls) { return g_parked || IsBeta1(cls); }
     // The playstyle of a class when it is in force (Beta 1, or --parked), else nullptr: rulings, persona, forbid bits and the class passives all read this.
     inline const Playstyle* ActivePlaystyle(const std::string& cls) { return PlaystyleInForce(cls) ? PlaystyleOf(cls) : nullptr; }
+    // THE CARD ALIASES (sim batch T2 fix round, review F3): a cell with no card row of its own that PLAYS another row's card for the persona and the shape read
+    // (the tree-OFF base cells play their role's card). ONE table: tune_driver.py parses it (card_alias(), never a copy), so the sim's SHAPE and the driver's
+    // card screen grade the same card. The alias changes only what is MEASURED: rulings, forbid bits and passives still read ActivePlaystyle(cls) itself.
+    // TO ALIAS A CELL: add a row here.
+    struct CardAlias { const char* cell; const char* card; };
+    inline constexpr CardAlias kCardAlias[] = { { "melee-off", "melee" }, { "ranged-off", "ranged" }, { "mage-off", "mage" } };
+    [[nodiscard]] inline std::string CardName(const std::string& cls) { for (const CardAlias& a : kCardAlias) if (cls == a.cell) return a.card; return cls; }
+    // The card a cell is measured against (persona, shape): its own row in force, else its alias's; nullptr = no card (the SHAPE verdict NO-CARD).
+    inline const Playstyle* CardOf(const std::string& cls) { return ActivePlaystyle(CardName(cls)); }
 
     // How much of one band is met, 0..1: 1 inside it, falling to 0 at half the bound (or 5, whichever is larger) outside.
     inline double BandCredit(const Band& b, double v) {
@@ -236,7 +245,7 @@ namespace Sim {
     }
     // The class-personality score of one cell, 0..100 (-1 = the class has no band, or no band's metric had a sample).
     inline double Persona(const std::string& cls, const std::map<std::string, double>& m) {
-        const Playstyle* p = ActivePlaystyle(cls); if (!p) return -1;
+        const Playstyle* p = CardOf(cls); if (!p) return -1;
         double sum = 0; int n = 0;
         for (const Band& b : p->bands) { double v; if (!BandValue(b, m, v)) continue; sum += BandCredit(b, v); ++n; }
         return n ? 100.0 * sum / n : -1;
@@ -253,9 +262,12 @@ namespace Sim {
     //   iausMin 70    = the measure's own noise ceiling: ShapeMatch of the ORACLE on seeds A against the oracle on seeds B (same class, same world), per class.
     //                   Threshold = the lowest class's self-match minus 2 se, rounded down.
     //   oracleMin 60  = marth reads the SHAPEBAND sheet of each Beta 1 class once; the lowest pers.O of a class he accepts as in character, minus 2 se.
+    //   dropSe 2      = THE NOISE OF THE ROUND'S GATE (fix round, review F2; tune_driver.py oracle_gate_check): a cell under iausMin on the table fails only when its
+    //                   shape.I is also under its base's by more than dropSe x the se of the difference (the per-run spread of shape.I on each table).
+    //                   The usual two-sided 95 % line; derive with iausMin (the self-match spread of 2.6 is the same noise).
     // The driver's screen during a search (tune_driver.py SHAPE_SCREEN_DROP, 10 persona points) is its own placeholder with its own derivation there.
-    struct ShapeGate { double oracleMin, iausMin; };
-    inline constexpr ShapeGate kShapeGate{ 60.0, 70.0 };   // BOTH PLACEHOLDERS (see above)
+    struct ShapeGate { double oracleMin, iausMin, dropSe; };
+    inline constexpr ShapeGate kShapeGate{ 60.0, 70.0, 2.0 };   // ALL PLACEHOLDERS (see above)
 
     // How much of the class's shape IAUS shows, 0..100 (-1 = no sample). Per band of the card: full credit when IAUS is inside the card's bound OR where the
     // oracle is. credit = max(BandCredit(band, I), 1 - |I - O| / max(5, 0.5 * |bound|)), clamped to 0..1, BandCredit's own scale (a two-sided band uses the
@@ -275,7 +287,7 @@ namespace Sim {
         return n == 0 || 2 * n < static_cast<int>(bands.size()) ? -1 : 100.0 * sum / n;
     }
     inline double ShapeMatch(const std::string& cls, const std::map<std::string, double>& iaus, const std::map<std::string, double>& oracle) {
-        const Playstyle* p = ActivePlaystyle(cls); return p ? ShapeMatchBands(p->bands, iaus, oracle) : -1;
+        const Playstyle* p = CardOf(cls); return p ? ShapeMatchBands(p->bands, iaus, oracle) : -1;
     }
     // The verdict of one class on one gap pass (sim.cpp prints it as SHAPE, and NO-CARD for a class with no card in force; tune_driver.py shape_verdict
     // mirrors this function and oracle_gate_check reads the SHAPE lines).

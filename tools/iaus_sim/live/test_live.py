@@ -726,6 +726,8 @@ class LiveRound(unittest.TestCase):   # CA-1: run_round.py --round <manifest>: t
                     h = t1["history"][-1]
                     self.assertEqual(h["oracle_gap"]["after"]["pooled"][0], 5.3)   # the fake's gap level, pooled over the cells (a record)
                     self.assertEqual(sorted(h["oracle_gap"]["after"]["cells"]), ["mage", "melee"])
+                    self.assertEqual((h["oracle_gap"]["shape"]["mage"]["table"]["verdict"], h["oracle_gap"]["shape"]["mage"]["table"]["shape_i"], h["oracle_gap"]["shape_bad"]),
+                                     ("OK", 90.0, []))   # review F8: the shape verdicts ride the round's history entry
                 else:
                     self.assertEqual((S["ship"]["sets"], delta), ([], []))    # a widened gap: ship_state empties the delta
                     self.assertIn("mage", S["stages"]["joint"]["verdict"])
