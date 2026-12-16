@@ -369,6 +369,28 @@ Every row is an ESTIMATE until the slice named measures it.
 | G9 after the divergence pass | 5 to 20x | phase queues and flat scoring move most of the 75% that is decision and movement work into uniform kernels | G9 |
 | decision 3 (indifference-zone stop), if taken | another 2 to 4x on order races | 84 to 97% of order-race rollouts sit in unresolved ceiling races. Its loss is measured on the dumps BEFORE it is offered as a default | `oracle_replay.py`, a new rule row |
 
+**G0 MEASURED (2026-12-16, `tools/gpu/accept/g0.sh` on 58161c58, verdict `_tuning/gpu-plan/g0/58161c58/VERDICT`: PASS).** CPU numbers are
+from cores 0-3 at nice 19 while a tuning round held cores 4-15, so "16 threads" is an extrapolation (host4 x 2.5; host1 x 10 gives about 1.6x
+more CPU, so the GPU ratios below run from that figure down to 0.6 of it).
+
+| Probe | Measured |
+|---|---|
+| toolchain | Debian 13 `hipcc` 5.7.1 (HIP 5.7.31921, clang 17.0.6), `rocminfo` 6.1.2 lists gfx1101. Native gfx1101 code objects build and run: no `HSA_OVERRIDE_GFX_VERSION`, no AMD repository needed. The runtime reports 27 "compute units" (the WGP count of the 54 CUs), 12.87 GB |
+| `K::` bitwise | 0 differences, GPU against host (g++), over 1e8 inputs for each of Sqrt, Hypot, Exp, Log, Pow, Sin, Cos, Atan2, Atan and divide (a quarter of them raw bit patterns: NaN, inf, denormals). Within 2 ulp of glibc (Atan2 2, the rest 0 or 1). The device's own libm differs from glibc on 6% (Exp) to 55% (Log) of inputs, which is why `K::` exists |
+| `K::` trap found | `__builtin_sqrtf` on the device is NOT correctly rounded under hipcc 5.7 (13% of inputs differed); HIP's `::sqrtf` is (0 differences). `K::Sqrt` must call `::sqrtf` on the device. G2 carries this |
+| `K::` cost | GPU: 25 to 64 G evals/s for the float functions, 3.2 (Pow) and 4.1 to 4.3 (Sin, Cos) for the double-internal ones. HOST: Pow 31 ns against glibc's 13, Hypot 13 against 6.7, the rest within 25% of glibc or faster. G2 must make Pow and Hypot cheaper on the host (section 12, fourth point) |
+| fp64, launches | fp32 FMA 13.3 TFLOPS, fp64 549 GFLOPS (1/24, not 1/32). Launch plus sync 19.8 us mean, 24.7 us p99 |
+| desktop | 1400 back-to-back launches of a 15 ms kernel over 20 s (GPU 99.7% busy, DP-1 connected and driving the desktop): p50 14.2, p99 15.3, max 16.6 ms, no failed launch. The kernel log is not readable without `adm` (no amdgpu reset could be checked from the probe); whether the screen stutters is for marth's eyes |
+| rays, the oracle's world (28 mode-* and gen-* fixtures, 7.3M rays) | `CastRay` host1 1.93M/s, host4 4.82M/s, GPU 238M/s: **about 20x the 16-thread estimate** (12x on host1 x 10). `NearestTri` GPU 87M/s, about 49x. The GPU copy equals its host copy bit for bit, no crossing list overflowed (64), and the copy gives the original's verdicts on every ray |
+| rays, extracted places (3 Vanilla: a large multilevel interior, a wide exterior, a narrow interior, 393k rays) | host4 2.85M/s, GPU 87M/s: about 12x. The large interior (1506 triangles, 1161 walls) is the weak case: 21.7x host4, about 9x the 16-thread estimate |
+| slot state (9 families, every thread one family, 600 s bound, 309k rollout copies) | maxima: bodies 12, followers 3, effects 22 a body (23 all bodies), spell timers 16 a body, burst samples 61 a body, shots 7, areas 1, commanded 2, doors 66, streams 494, candidates 47 actions / 2 postures / 2 move-only, spots 28, movement members 6, ray asks a window 31. A rollout's copy: `sizeof(Fight)` 15.7 KB plus 10.7 to 49.4 KB of heap = **26 to 65 KB a slot** today (inside the 32 to 128 KB assumed). At 64 to 100 KB with fixed capacities and headroom, 100k to 150k slots fit in about 10 GB: VRAM does not bind B |
+
+**What G0 changes in the estimates.** The ray kernel, the most divergent inner loop, reaches 12 to 20x over 16 threads as a plain one-lane-a-ray
+kernel with no queue or sorting, and about 9x on the worst real place. That is consistent with the G8 row (2 to 6x for the whole engine, whose
+decision and movement code is branchier than rays) and the G9 row (5 to 20x): neither row moves, and the rays give no reason to stop before G2.
+Two numbers feed G2 and G7: the fp64 rate is 1/24 (the double-internal Pow, Sin and Cos cost 6 to 15x a float function on the device), and
+`K::Pow` / `K::Hypot` must get faster on the host before the sim switches to them.
+
 The 30 Hz tick stays. `--step-hz 18` was measured NOT outcome-equivalent (S1b), so the time compression comes from parallel rollouts, not a
 coarser tick. GPU rollouts also make "unlimited tries" cheaper to honour: a higher ceiling for the unresolved races becomes affordable,
 which RAISES the oracle's quality instead of cutting it.
@@ -414,6 +436,11 @@ of slices to G11 (G0 a day once ROCm is in, G1 to G5 about 1.5 weeks, G6 to G7 a
    building. RECOMMENDED (a), it changes the least on the host.
 
 ## 12. Not verified (G0 checks these first and reports before anything is built on them)
+
+G0 (2026-12-16, section 9 "G0 MEASURED") answered the first four: the packages work natively on gfx1101 (HIP 5.7, not the 6.0 the
+install step asked for, and every probe passes on it); launches of 15 ms ran with no failure while the GPU drove the desktop (stutter not
+measurable by a probe); a slot is 26 to 65 KB today; `K::Pow` and `K::Hypot` are 2 to 2.4x glibc on the host (G2 fixes before G7 switches).
+The speed-up rows stay estimates until G1 and G8.
 
 - Debian 13's ROCm package names, versions and whether they ship gfx1101 code objects.
 - That this kernel's KFD runs HIP compute on the 7700 XT while it drives the desktop, with launches near 20 ms and no visible stutter.
