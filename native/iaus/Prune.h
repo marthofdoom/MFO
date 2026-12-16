@@ -9,6 +9,7 @@
 // generated" list, the element -> RoleTag map, the P2 resource test, the P3 foe relevance order and a guarded
 // ratio. Nothing here scores: scoring is iaus/Core.h, and this file never touches a curve or a weight.
 #include "iaus/Core.h"
+#include "iaus/kernel/KPrune.h"
 
 #include <algorithm>
 #include <cmath>
@@ -17,15 +18,7 @@
 
 namespace MFO::Iaus::Prune {
 
-    // a / b when both are finite and b > 0, else a_fallback. Every pct fact goes through this: an unloaded
-    // actor reads a 0 maximum, and a NaN / inf fact vetoes the whole candidate (FactsFinite).
-    [[nodiscard]] inline float SafeRatio(float a_num, float a_den, float a_fallback) {
-        if (!std::isfinite(a_num) || !std::isfinite(a_den) || !(a_den > 0.0f)) return a_fallback;
-        const float r = a_num / a_den;
-        return std::isfinite(r) ? r : a_fallback;
-    }
-    // A float fact that must be finite: a_fallback (the Facts default) when it is not.
-    [[nodiscard]] inline float Finite(float a_v, float a_fallback) { return std::isfinite(a_v) ? a_v : a_fallback; }
+    // SafeRatio and Finite (the guarded ratio and the finite fallback): kernel/KPrune.h (GPU slice G4), the same namespace.
 
     // ── Spell nature ─────────────────────────────────────────────────────────────────────────────────────
     // Which family a spell is a candidate for. Unknown = the record does not say who the spell is for (marth:
@@ -246,45 +239,15 @@ namespace MFO::Iaus::Prune {
     }
 
     // ── P3: the top foes by a cheap relevance score ──────────────────────────────────────────────────────
-    struct FoeIn {
-        std::uint32_t id = 0;
-        float dist = 0.0f;
-        float hpPct = 1.0f;
-        bool  onMe = false;
-        bool  onPlayer = false;
-        bool  onAlly = false;
-        bool  current = false;        // Targeting::Current (or the engine's current combat target)
-        bool  playerTarget = false;
-    };
-    // Higher is more relevant. Distance is the base (0..1 over 4096 units, near = high); who the foe is on, the
-    // follower's own target and the player's target each add more than the whole distance span, so an engaged
-    // foe always outranks a merely near one; a nearly dead foe gets a small finish bonus.
-    [[nodiscard]] inline float FoeRelevance(const FoeIn& a_f) {
-        const float d = std::clamp(Finite(a_f.dist, 4096.0f), 0.0f, 4096.0f);
-        float s = 1.0f - d / 4096.0f;
-        if (a_f.current) s += 3.0f;
-        if (a_f.onPlayer) s += 2.5f;
-        if (a_f.playerTarget) s += 2.0f;
-        if (a_f.onMe) s += 2.0f;
-        if (a_f.onAlly) s += 1.5f;
-        s += 0.5f * (1.0f - std::clamp(Finite(a_f.hpPct, 1.0f), 0.0f, 1.0f));
-        return s;
-    }
-    inline constexpr std::size_t kTopFoes = 5;
+    // FoeIn, FoeRelevance, kTopFoes and the cut (TopFoesInto): kernel/KPrune.h (GPU slice G4). This is the host signature over it.
     // Indices into a_foes of the a_keep most relevant, most relevant first. Ties go to the lower FormID, so the
     // order never depends on the combat group's iteration order.
     [[nodiscard]] inline std::vector<std::size_t> TopFoes(const std::vector<FoeIn>& a_foes,
                                                            std::size_t a_keep = kTopFoes) {
-        std::vector<std::size_t> idx(a_foes.size());
-        for (std::size_t i = 0; i < idx.size(); ++i) idx[i] = i;
-        std::stable_sort(idx.begin(), idx.end(), [&](std::size_t a, std::size_t b) {
-            const float ra = FoeRelevance(a_foes[a]);
-            const float rb = FoeRelevance(a_foes[b]);
-            if (ra != rb) return ra > rb;
-            return a_foes[a].id < a_foes[b].id;
-        });
-        if (idx.size() > a_keep) idx.resize(a_keep);
-        return idx;
+        std::vector<int> idx((std::min)(a_foes.size(), a_keep));
+        const int n = TopFoesInto(Kern::KSpan<const FoeIn>(a_foes.data(), static_cast<int>(a_foes.size())),
+                                  Kern::KSpan<int>(idx.data(), static_cast<int>(idx.size())));
+        return std::vector<std::size_t>(idx.begin(), idx.begin() + n);
     }
 
     // ── Heal / buff recipients ───────────────────────────────────────────────────────────────────────────

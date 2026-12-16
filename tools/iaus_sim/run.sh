@@ -51,7 +51,9 @@ if [[ -z "${SIM_NOBUILD:-}" ]]; then
     # a copy of native/iaus in which the four constants the consts stage searches (kCloseSlack, kMinimumFrac, kRangeVeto, kPostureDist) are
     # REFERENCES to sim globals holding native's own literal (read out of the copy here), so `--set const.<name>=<v>` moves them without a
     # rebuild. native/ is never edited; the DLL keeps its constexpr. Each rewrite must hit exactly one initializer or the build stops.
-    P="${OUT}.patch"; rm -rf "$P"; mkdir -p "$P/iaus"; cp "$ROOT"/native/iaus/*.h "$ROOT"/native/iaus/*.cpp "$P/iaus/"
+    # The kernel subset (native/iaus/kernel/) is copied too: it is included as "iaus/kernel/...", so without the copy a knob living there would
+    # resolve to native/ and its rewrite would be silently ignored (backlog MFO-B992).
+    P="${OUT}.patch"; rm -rf "$P"; mkdir -p "$P/iaus/kernel"; cp "$ROOT"/native/iaus/*.h "$ROOT"/native/iaus/*.cpp "$P/iaus/"; cp "$ROOT"/native/iaus/kernel/*.h "$P/iaus/kernel/"
     : > "$GEN/simknobs.h"; printf '#pragma once\n#define MFO_SIM_KNOBS 1\n' >> "$GEN/simknobs.h"
     for spec in Reposition.h:kCloseSlack Reposition.h:kMinimumFrac Generate.cpp:kRangeVeto Catalogue.cpp:kPostureDist; do
         F="${spec%%:*}"; N="${spec##*:}"

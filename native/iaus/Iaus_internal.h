@@ -5,16 +5,17 @@
 // PlayerRelevant, RankRow) in kernel/KScore.h. The functions here are the HOST signatures the DLL and the sim call: thin adapters that build
 // the kernel's views (ProfileView, TuneView) and forward, so there is one body of each.
 #include "iaus/Core.h"
+#include "iaus/kernel/KCatalogue.h"
 
 #include <cmath>
 
 namespace MFO::Iaus::detail {
 
-    // The consideration set of a candidate's family (Scroll resolves through scrollOf). Catalogue.cpp.
+    // The consideration set of a candidate's family (Scroll resolves through scrollOf): the table in kernel/KCatalogue.h (GPU slice G4).
+    // SetFor is the std::span signature (Catalogue.cpp; the sim's --list-uses), SetView the kernel's view of the same rows.
     [[nodiscard]] std::span<const Use> SetFor(Family a_family, Family a_scrollOf);
     [[nodiscard]] inline Kern::KSpan<const Use> SetView(Family a_family, Family a_scrollOf) {
-        const std::span<const Use> s = SetFor(a_family, a_scrollOf);
-        return Kern::KSpan<const Use>(s.data(), static_cast<int>(s.size()));
+        return Kernel::SetOf(Kernel::kSetView, a_family, a_scrollOf);
     }
 
     // The kernel's read views of a Profile and a Tuning (kernel/KScore.h ScoreProfile / ScoreTuning). Pointers into the caller's arrays and

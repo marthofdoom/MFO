@@ -13,7 +13,7 @@
 // adapters in iaus/Iaus_internal.h and iaus/Score.cpp: they build the views and forward, so each body exists once.
 //
 // TO ADD a consideration: its Cons row (KTypes.h, append only), its Input case below, its RoleOf case if it is a Gate or a Boost, its curve in
-// DefaultTuning (Catalogue.cpp) and its place in a family set (Catalogue.cpp SetFor). A Tuning scalar Input reads: a ScoreTuning member below
+// DefaultTuning (Catalogue.cpp) and its place in a family set (kernel/KCatalogue.h). A Tuning scalar Input reads: a ScoreTuning member below
 // and its line in TuneView (Catalogue.cpp).
 #include "iaus/kernel/KTypes.h"
 
@@ -446,7 +446,7 @@ namespace MFO::Iaus::Kernel {
         return a_shared[static_cast<std::size_t>(k)];
     }
 
-    // The section 4 combination for one candidate over its family's consideration set (a_set: Catalogue.cpp SetFor). a_cutoff > 0 enables
+    // The section 4 combination for one candidate over its family's consideration set (a_set: kernel/KCatalogue.h SetOf). a_cutoff > 0 enables
     // the P5 early-out (never with a_terms). a_terms (optional) receives every consideration that was read, in order: at most one each, so a
     // TermList (kMaxSet) never overflows.
     MFO_HD inline ScoreOut Score(const CandidateCore& c, Kern::KSpan<const std::uint32_t> a_recent, const ScoreProfile& p, const ScoreTuning& t,

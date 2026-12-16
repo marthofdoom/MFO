@@ -4793,12 +4793,14 @@ Reviewer verdict: nothing above SEV-3; DLL scorer behaviour-identical by text. F
 
 ### MFO-B992 (SEV-3) -- const_probe.sh / run.sh patch dirs miss native/iaus/kernel (review F1; CARRIED INTO G4)
 Raised against 95c63032. Reviewer's text: "`tools/iaus_sim/const_probe.sh:18` still maps `kGuardLineFoes` to `Core.h`, but G3 moved it to `kernel/KTypes.h:18` ... Both `const_probe.sh:16` and `iaus_sim/run.sh:54` copy only `native/iaus/*.h *.cpp` into the patch dir, so a rewrite in `kernel/` would be silently ignored. Fix: copy `native/iaus/kernel` into the patch dir in both scripts, and map `kGuardLineFoes` to `kernel/KTypes.h`."
+- CLOSED by G4 (`feat/gpu-g4`): `const_probe.sh` and `run.sh` copy `native/iaus/kernel/*.h` into `$P/iaus/kernel` (the `-I $P` copy shadows native for every `iaus/kernel/...` include); `kGuardLineFoes` maps to `kernel/KTypes.h`. Proven by `tools/gpu/accept/g4.sh` step knob: `const_probe.sh kGuardLineFoes` 2 and 7 give different binaries and the copy carries the value; run.sh's patch dir holds every kernel header byte for byte.
 
 ### MFO-B993 (SEV-4, PRE-EXISTING, DLL out-of-range read: DRAIN BEFORE THE NEXT RELEASE CUT) -- Decide Hold path stepFor(-1) (review F2)
 Raised against 95c63032 (present on main before G3). Reviewer's text: "Decide's Hold path with an empty pool and `runPos == -1` calls `stepFor(SIZE_MAX)`, an out-of-range read ... The only real hole is a light that is itself a heal or ward, which Generate never makes. Recommendation: a one-line `runPos < 0` guard plus a harness row, as its own change."
 
 ### MFO-B994 (SEV-4) -- dllequiv fuzz leaves 11 of 19 ScoreTuning scalars at defaults (review F3; CARRIED INTO G4)
 Raised against 95c63032. Reviewer's text: "A swapped field in `TuneView` would pass whenever the two defaults happen to be equal ... The fuzz should randomise every member before G4 touches `TuneView`."
+- CLOSED by G4 (`feat/gpu-g4`): `tools/gpu/dllequiv/fuzz.cpp` draws every `ScoreTuning` member on its own (the 11 missing: waivedRangeX, softCooldownSec, emergencyStrictAt, offClassBase / EmergencyLift / Cap, noHealRetreat, noHealDrink, dyingSelfHp / AllyHp / HitsToDown); `tools/gpu/dllequiv/plant.sh` plants three TuneView swaps (noHealRetreat <- dyingSelfHp, dyingAllyHp <- dyingSelfHp, offClassCap <- offClassBase) and the fuzz catches each (g4.sh step plant). G4 adds no ScoreTuning field; its new views (the SetTable) are hashed through SetFor.
 
 ### MFO-B995 (SEV-5, pre-existing) -- no static_assert that a consideration set fits kMaxSet 24 (review F4)
 Raised against 95c63032. Reviewer's text: "larger sets are silently truncated. The largest set today is kOffense at 22. Suggest a `static_assert` per set."
