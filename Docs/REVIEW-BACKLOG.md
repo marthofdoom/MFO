@@ -4858,9 +4858,11 @@ Reviewer verdict: nothing above SEV-5; gen.py regenerates all 7 kernel headers b
 
 ### MFO-B1007 (SEV-5) -- KSpellWorth.h `using namespace SpellWorthTerms;` at Estimate namespace scope in a header (review F1; CARRIED INTO G4c2)
 Raised against d056322f. Reviewer's text: "Helpers that used to be local to SpellWorth.cpp (Fin, ForIncoming, IncomingKind, ResistPrevented, Concentrates, LandSec, kResistCapPoints) are now visible to all Estimate code in every TU that includes it ... Fix: qualify the call sites and drop the directive."
+- CLOSED by G4c2 (`feat/gpu-g4c2`): `kernel/KSpellWorth.h` has no namespace-scope `using namespace SpellWorthTerms;`; its 14 call sites are qualified `SpellWorthTerms::Fin` / `IncomingKind` / `ResistPrevented` / `Concentrates` / `LandSec` (no other unqualified user in native/ or tools/; kcheck already qualified them).
 
 ### MFO-B1008 (SEV-5) -- KLight.h:22 WantsDark's `T` unconstrained (review F2; CARRIED INTO G4c2)
 Raised against d056322f. Reviewer's text: "WantsDark's `T` should require that `lightDarkHoldSec` is a float. Do this before G4c2 adds the tuning view."
+- CLOSED by G4c2 (`feat/gpu-g4c2`): `Light::WantsDark` carries `requires std::same_as<std::remove_cvref_t<decltype(std::declval<const T&>().lightDarkHoldSec)>, float>` (kernel/KLight.h); the TuningView (kernel/KTuning.h) meets it.
 
 ### MFO-B1009 (SEV-5) -- klint list-size misses abbreviated templates, class-template members, generic lambdas (review F3)
 Raised against d056322f. None exists today.

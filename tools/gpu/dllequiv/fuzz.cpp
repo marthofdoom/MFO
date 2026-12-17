@@ -485,7 +485,7 @@ int main(int argc, char** argv) {
     long nCand = 0, nEval = 0, nAct = 0, nHold = 0, nRolled = 0, nPruned = 0, nBad = 0, nTerms = 0, nCapped = 0;
     long g4bAnswers = 0, viewCases = 0, viewMismatch = 0;   // G4b
     long g4c1Answers = 0, view4cCases = 0, view4cMismatch = 0;   // G4c1
-    long g4c2Cases = 0, g4c2Drop[4] = {}, g4c2Actions = 0, g4c2Postures = 0, g4c2MoveOnly = 0, g4c2Pairs = 0, g4c2Max = 0;   // G4c2
+    long g4c2Cases = 0, g4c2HealRefused = 0, g4c2Drop[4] = {}, g4c2Actions = 0, g4c2Postures = 0, g4c2MoveOnly = 0, g4c2Pairs = 0, g4c2Max = 0;   // G4c2
     long view4c2Cases = 0, view4c2Mismatch = 0, overflow4c2Cases = 0, overflow4c2Hit = 0, overflow4c2Wrong = 0, overflow4c2Scratch = 0;
     for (long k = 0; k < cases; ++k) {
         Tuning t = base;
@@ -743,11 +743,28 @@ int main(int argc, char** argv) {
                 SpellEntry& e = s.book.entries.back();
                 e.source = SpellSource::Spell; e.drop = Prune::Drop::Keep; e.nature = Prune::Nature::Heal; e.selfDelivery = Ri(3) == 0;
                 e.reach = Ri(2) == 0 ? 120.0f : 2000.0f; e.cost = U01() * 30.0f;
+                e.concentration = Ri(3) == 0; e.touch = Ri(3) == 0;   // the close-heal safety rule (HealRefused)
+                if (s.book.entries.size() >= 3 && Ri(2) == 0) {   // ... and a fast heal beside it (the fallback the rule needs)
+                    SpellEntry& h = s.book.entries[1];
+                    h = e; h.form = e.form + 1; h.concentration = false; h.touch = false;
+                }
             }
             if (s.book.entries.size() >= 2 && Ri(2) == 0) {   // a kept area offense (the area and fire-line guards, the level cap)
                 SpellEntry& e = s.book.entries.front();
                 e.source = SpellSource::Spell; e.drop = Prune::Drop::Keep; e.nature = Prune::Nature::Offense; e.areaUnits = 150.0f + U01() * 300.0f;
                 e.reach = 3000.0f; e.cost = U01() * 30.0f; if (Ri(2) == 0) e.levelCap = static_cast<float>(Ri(40));
+                if (Ri(2) == 0) {   // a ranged bolt with foes around its reach (the 1.15 x range veto)
+                    e.areaUnits = 0.0f; e.selfDelivery = false; e.touch = false; e.reach = 300.0f + U01() * 700.0f;
+                    for (Combatant& f : s.foes) if (Ri(2) == 0) f.dist = e.reach * (0.9f + U01() * 0.5f);
+                }
+                e.undeadOnly = Ri(4) == 0;
+            }
+            {   // names (the hash carries every candidate's form and target name)
+                static const char* const kNames[] = { "Alda", "Brem", "Cyr", "Dov", "Eki", "Fal", "Gor" };
+                s.self.name = kNames[Ri(7)];
+                for (Combatant& f : s.foes) f.name = kNames[Ri(7)];
+                for (Combatant& a : s.allies) a.name = kNames[Ri(7)];
+                for (SpellEntry& e : s.book.entries) e.name = kNames[Ri(7)];
             }
             if (Ri(2) == 0) s.moveAsk = true;
             if (Ri(2) == 0) { s.handBusyLeft = false; s.handBusyRight = false; s.self.mpMax = 100.0f + U01() * 300.0f; s.self.mp = s.self.mpMax * U01(); }
@@ -762,6 +779,7 @@ int main(int argc, char** argv) {
             HV(rec.size()); for (const std::uint32_t u : rec) HV(u);
             for (const auto* l : { &real.actions, &real.postures, &real.moveOnly })
                 for (const Candidate& c : *l) { HV(c.formName.size()); H(c.formName.data(), c.formName.size()); HV(c.targetName.size()); H(c.targetName.data(), c.targetName.size()); }
+            if (real.healRefused) ++g4c2HealRefused;
             g4c2Drop[0] += real.droppedCost; g4c2Drop[1] += real.droppedClass; g4c2Drop[2] += real.droppedHand; g4c2Drop[3] += real.droppedTarget;
             ++g4c2Cases; g4c2Actions += static_cast<long>(real.actions.size()); g4c2Postures += static_cast<long>(real.postures.size());
             g4c2MoveOnly += static_cast<long>(real.moveOnly.size());
@@ -804,8 +822,8 @@ int main(int argc, char** argv) {
                 nCand, nEval, nPruned, nBad, nCapped, nAct, nHold, nRolled, nTerms);
     std::printf("g4b answers %ld\n", g4bAnswers);
     std::printf("g4c1 answers %ld\n", g4c1Answers);
-    std::printf("g4c2 cases %ld actions %ld postures %ld moveOnly %ld pairs %ld max_actions %ld dropped cost %ld class %ld hand %ld target %ld\n", g4c2Cases, g4c2Actions,
-                g4c2Postures, g4c2MoveOnly, g4c2Pairs, g4c2Max, g4c2Drop[0], g4c2Drop[1], g4c2Drop[2], g4c2Drop[3]);
+    std::printf("g4c2 cases %ld actions %ld postures %ld moveOnly %ld pairs %ld max_actions %ld dropped cost %ld class %ld hand %ld target %ld heal_refused %ld\n", g4c2Cases,
+                g4c2Actions, g4c2Postures, g4c2MoveOnly, g4c2Pairs, g4c2Max, g4c2Drop[0], g4c2Drop[1], g4c2Drop[2], g4c2Drop[3], g4c2HealRefused);
     std::printf("total cases %ld hash %016llx\n", cases, static_cast<unsigned long long>(g_h));
 #if defined(DLLEQ_VIEW)
     // G4b: the views (kernel/KSnap.h) against the real structs, on stderr (the base tree has no views; plant.sh reads both streams)

@@ -4,7 +4,8 @@
 # For each row of PLANTS: copy <tree>/native and <tree>/tools, apply ONE sed edit to ONE file (the pattern must match exactly one line), build the
 # fuzz with g++ (build.sh gxx, the quick twin of the MSVC check) and compare its output with the unplanted tree's on the same seed. A defect the
 # fuzz does not see is an instrument hole: the equivalence proof of that function means nothing until the fuzz reaches it.
-# Both streams are compared (G4b: the views' check against the real structs prints on stderr; G4c1: the view4c line too).
+# Both streams are compared (G4b: the views' check against the real structs prints on stderr; G4c1: the view4c line too; G4c2: the
+# view4c2 and overflow4c2 lines too).
 # A row's expression may carry a sed address (`/re/,+2s/.../.../`, G4c1) when the line it edits repeats elsewhere in the file.
 # TO ADD a moved function: one PLANTS row (file|sed expression|name) whose edit changes its result on ordinary inputs.
 set -uo pipefail
@@ -186,6 +187,67 @@ PLANTS=(
     "native/iaus/kernel/KSnap.h|s/const float per = \(std::max\)\(c, 0\.05f\) \/ m;/const float per = (std::max)(c, 0.10f) \/ m;/|sec4-perkspelledge"
     "native/iaus/kernel/KSnap.h|s/return BuffUseful\(a_k, a_skillAv, a_roles\) && BuffTypeUnlocked/return BuffTypeUnlocked/|sec4-bufftypeopen"
     "native/iaus/kernel/KSnap.h|s/if \(p\.form == a_form && p\.count > 0\) return p;/if (p.form == a_form) return p;/|sec4-kitbuffof"
+    # G4c2: Generate itself (kernel/KGenerate.h GenK::GenerateInto and every helper of its anonymous namespace, moved), the outputs' lists
+    # (GenVec, GeneratedK::Overflowed, FoldOverflow: the overflow4c2 line on stderr), the names (SetTargetName / SetFormName: the hash's names),
+    # TopFoesOf, and what moved beside it (Prune FamilyOf / Affordable / kHealFull / Hurt -> KPrune.h, detail::IsHeal -> KTypes.h,
+    # EmergencyLevel -> KTuning.h EmergencyLevelOf, Reach::kGate -> KReach.h). The TuningView's default shows on the view line (stderr).
+    "native/iaus/kernel/KGenerate.h|s/\+\+out\.perFamily\[static_cast<std::size_t>\(a_c\.family\)\];/out.perFamily[0] += 0;/|gen-push"
+    "native/iaus/kernel/KGenerate.h|s/Reposition::ComboReach\(s, a_foe\) \* Reach::kGate\);/Reposition::ComboReach(s, a_foe) * 0.9f);/|gen-swingreach"
+    "native/iaus/kernel/KGenerate.h|s/\{ return Reposition::StrikeReady\(s, a_foe\); \}/{ return !Reposition::StrikeReady(s, a_foe); }/|gen-strikeready"
+    "native/iaus/kernel/KGenerate.h|s/f\.selfStamina = selfSp;/f.selfStamina = selfMp;/|gen-common"
+    "native/iaus/kernel/KGenerate.h|s/f\.sight = a_ownRay \? a_foe\.sight : a_foe\.sightEngine;/f.sight = a_foe.sightEngine;/|gen-foe"
+    "native/iaus/kernel/KGenerate.h|s/if \(a_target\) \{ c\.target = a_target->id; SetTargetName\(c, \*a_target\); \}/if (a_target) { c.target = a_target->id; }/|gen-make-name"
+    "native/iaus/kernel/KGenerate.h|s/\) a_c\.formName = a_src\.name;/) a_c.formName = {};/|gen-setformname"
+    "native/iaus/kernel/KGenerate.h|s/return Prune::ClampStd\(SafeRatio\(a_cur, a_max, 1\.0f\), 0\.0f, 1\.0f\);/return Prune::ClampStd(SafeRatio(a_cur, a_max, 1.0f), 0.0f, 0.9f);/|gen-pct"
+    "native/iaus/kernel/KGenerate.h|s/return K::IsFinite\(a_u\.hpMax\) && a_u\.hpMax > 0\.0f;/return K::IsFinite(a_u.hpMax) \&\& a_u.hpMax > 60.0f;/|gen-readable"
+    "native/iaus/kernel/KGenerate.h|s/return K::IsFinite\(d\) \? d : 1\.0e9f;   \/\/ an unreadable position/return K::IsFinite(d) ? 0.5f * d : 1.0e9f;   \/\/ an unreadable position/|gen-between"
+    "native/iaus/kernel/KGenerate.h|s/if \(n\.spell == a_spell && n\.target == a_target\) return n\.answer;/if (n.spell == a_spell) return n.answer;/|gen-note"
+    "native/iaus/kernel/KGenerate.h|/MFO_HD inline void Swings/,+4s/const bool ranged = s\.drawn == PostureKind::Bow .. s\.drawn == PostureKind::Staff;/const bool ranged = s.drawn == PostureKind::Bow;/|gen-swings"
+    "native/iaus/kernel/KGenerate.h|s/if \(x\.s\.self\.light >= 0\.0f\) c\.f\.selfLight = x\.s\.self\.light;/if (x.s.self.light >= 0.0f) c.f.selfLight = 0.5f * x.s.self.light;/|gen-holds"
+    "native/iaus/kernel/KGenerate.h|s/if \(!s\.decastRoad\) return;/if (s.decastRoad) return;/|gen-decasts"
+    "native/iaus/kernel/KGenerate.h|/MFO_HD inline void Guards/,+4s/const bool ranged = s\.drawn == PostureKind::Bow .. s\.drawn == PostureKind::Staff;/const bool ranged = s.drawn == PostureKind::Bow;/|gen-guards"
+    "native/iaus/kernel/KGenerate.h|s/if \(!s\.regroupRoad .. x\.foeCount == 0 .. x\.fleeRun\) return;/if (!s.regroupRoad) return;/|gen-regroups"
+    "native/iaus/kernel/KGenerate.h|s/if \(x\.top\.empty\(\)\) return 0\.0f;/if (x.top.empty()) return 0.5f;/|gen-cannotwinfloor"
+    "native/iaus/kernel/KGenerate.h|s/const float useful = \(1\.0f - WorthUnit\(pct\)\) \* x\.t\.worth\.restoreUseWeight;/const float useful = (1.0f - WorthUnit(pct)) * 0.5f * x.t.worth.restoreUseWeight;/|gen-restoreneed"
+    "native/iaus/kernel/KGenerate.h|s/if \(IsFortify\(a_kind\) .. IsResist\(a_kind\)\) return x\.pressure;/if (IsFortify(a_kind)) return x.pressure;/|gen-kindneed"
+    "native/iaus/kernel/KGenerate.h|s/if \(a_restoreMask & \(1u << f\)\) need = /if (a_restoreMask \& (2u << f)) need = /|gen-itemneed"
+    "native/iaus/kernel/KGenerate.h|s/a_c\.f\.consumableWorth = Worth\(a_need, /a_c.f.consumableWorth = 0.5f * Worth(a_need, /|gen-setworth"
+    "native/iaus/kernel/KGenerate.h|/MFO_HD inline float CastsWanted/,+4s/if \(e\.source != SpellSource::Spell .. e\.drop != Prune::Drop::Keep\) continue;/if (e.source != SpellSource::Spell) continue;/|gen-castswanted"
+    "native/iaus/kernel/KGenerate.h|s/if \(a_stock <= 0\) return;/if (a_stock <= 1) return;/|gen-drinks"
+    "native/iaus/kernel/KGenerate.h|s/const int av = ResistAvOf\(a_kind\);/const int av = ResistAvOf(a_kind) + 1;/|gen-elementshare"
+    "native/iaus/kernel/KGenerate.h|/MFO_HD inline void BuffPotions/,+3s/if \(x\.fleeRun\) return;/if (!x.fleeRun) return;/|gen-buffpotions"
+    "native/iaus/kernel/KGenerate.h|s/return x\.closeRefusing && Reposition::CloseSpell\(e, x\.s\.meleeReach\);/return Reposition::CloseSpell(e, x.s.meleeReach);/|gen-closerefused"
+    "native/iaus/kernel/KGenerate.h|s/if \(!e\.concentration\) return -1\.0f;/if (e.concentration) return -1.0f;/|gen-handlostshare"
+    "native/iaus/kernel/KGenerate.h|s/if \(e\.concentration\) return v;/if (e.concentration) return 0.5f * v;/|gen-effectrate"
+    "native/iaus/kernel/KGenerate.h|s/e\.selfDelivery \? s\.self : a_target, e\.areaUnits,/a_target, e.areaUnits,/|gen-entrycensus"
+    "native/iaus/kernel/KGenerate.h|s/if \(!\(x\.t\.spellWorth\.live > 0\.0f\)\) return \{\};/if (!(x.t.spellWorth.live > 0.5f)) return {};/|gen-worthof"
+    "native/iaus/kernel/KGenerate.h|s/return a_today \+ live \* \(a_worth - a_today\);/return a_today + 0.5f * live * (a_worth - a_today);/|gen-liveblend"
+    "native/iaus/kernel/KGenerate.h|s/\{ return !\(\(e\.reach > 0\.0f && a_recipient\.dist > e\.reach\)/{ return !((e.reach > 0.0f \&\& a_recipient.dist > 2.0f * e.reach)/|gen-healreaches"
+    "native/iaus/kernel/KGenerate.h|s/if \(a_fastOnly && \(o\.concentration .. o\.touch\)\) return false;/if (a_fastOnly \&\& o.concentration) return false;/|gen-healcastableon"
+    "native/iaus/kernel/KGenerate.h|s/if \(HealCastableOn\(x, o, a_recipient, a_self, true, a_anyReach\)\) return true;/if (HealCastableOn(x, o, a_recipient, a_self, false, a_anyReach)) return true;/|gen-fasthealavailable"
+    "native/iaus/kernel/KGenerate.h|s/if \(HealCastableOn\(x, o, a_recipient, a_self, false, a_anyReach\)\) \{/if (HealCastableOn(x, o, a_recipient, a_self, true, a_anyReach)) {/|gen-besthealrateon"
+    "native/iaus/kernel/KGenerate.h|/MFO_HD inline bool HealRefused/,+2s/if \(!\(e\.concentration .. e\.touch\)\) return false;/if (!e.concentration) return false;/|gen-healrefused"
+    "native/iaus/kernel/KGenerate.h|s/if \(x\.guard\) return true;  /if (false) return true;  /|gen-castbarred"
+    "native/iaus/kernel/KGenerate.h|s/return \(e\.undeadOnly && !foe\.undead\)( .. FxAllReplaced)/return (e.undeadOnly)\1/|gen-foebarred"
+    "native/iaus/kernel/KGenerate.h|/MFO_HD inline bool CanCastOffense/,+3s/if \(!a_costOnly && x\.fleeRun\) return false;/if (x.fleeRun) return false;/|gen-cancastoffense"
+    "native/iaus/kernel/KGenerate.h|s/x\.out\.spellsHold = s\.spellsHoldPrev;/x.out.spellsHold = !s.spellsHoldPrev;/|gen-postures"
+    "native/iaus/kernel/KGenerate.h|s/constexpr float kRangeVeto = 1\.15f;/constexpr float kRangeVeto = 1.25f;/|gen-casts-rangeveto"
+    "native/iaus/kernel/KGenerate.h|s/if \(o\.selfDelivery && !\(o\.areaUnits > 0\.0f\)\) continue;/if (o.selfDelivery) continue;/|gen-casts-offense"
+    "native/iaus/kernel/KGenerate.h|s/if \(far && !\(heal && s\.moveAsk\)\) continue;/if (far) continue;/|gen-casts-moveonly"
+    "native/iaus/kernel/KGenerate.h|s/out\.worstPartyHp = \(std::min\)\(out\.worstPartyHp, Pct\(a\.hp, a\.hpMax\)\);/out.worstPartyHp = (std::min)(out.worstPartyHp, 0.9f * Pct(a.hp, a.hpMax));/|gen-into-worst"
+    "native/iaus/kernel/KGenerate.h|s/in\.onAlly = f\.targetIsAlly;/in.onAlly = false;/|gen-into-rel"
+    "native/iaus/kernel/KGenerate.h|s/for \(int i = 0; i < n; \+\+i\) out\.Push\(static_cast<std::size_t>\(idx\[i\]\)\);/for (int i = 0; i + 1 < n; ++i) out.Push(static_cast<std::size_t>(idx[i]));/|gen-topfoesof"
+    "native/iaus/kernel/KGenerate.h|s/\{ if \(a_list\.overflow\) a_out\.scratchOverflow = true; \}/{ (void)a_list; }/|gen-foldoverflow"
+    "native/iaus/kernel/KGenerate.h|s/(return scratchOverflow ..) actions\.overflow/\1 false/|genk-overflowed"
+    "native/iaus/kernel/KGenerate.h|s/MFO_HD constexpr void push_back\(const T& v\) \{ this->Push\(v\); \}/MFO_HD constexpr void push_back(const T\& v) { if (this->count < N - 1) this->Push(v); }/|genvec-push"
+    "native/iaus/kernel/KPrune.h|s/case Nature::Control: return Family::CastControl;/case Nature::Control: return Family::CastOffense;/|prune-familyof"
+    "native/iaus/kernel/KPrune.h|s/return !\(a_cost > 0\.0f\) .. a_cost <= a_magicka;/return !(a_cost > 0.0f);/|prune-affordable"
+    "native/iaus/kernel/KPrune.h|s/kHealFull = 0\.9995f;/kHealFull = 0.5f;/|prune-healfull"
+    "native/iaus/kernel/KPrune.h|s/\{ return K::IsFinite\(a_hpPct\) && a_hpPct < kHealFull; \}/{ return K::IsFinite(a_hpPct) \&\& a_hpPct <= 0.6f; }/|prune-hurt"
+    "native/iaus/kernel/KTypes.h|s/return c\.family == Family::CastHeal .. \(c\.family == Family::Scroll && c\.scrollOf == Family::CastHeal\);/return c.family == Family::CastHeal;/|types-isheal"
+    "native/iaus/kernel/KTuning.h|s/return Kernel::Clamp\(\(t\.emergencyHpHigh - worst\) \/ span, 0\.0f, 1\.0f\);/return Kernel::Clamp((t.emergencyHpHigh - worst) \/ span, 0.0f, 0.9f);/|tuning-emergency"
+    "native/iaus/kernel/KTuning.h|s/X\(float, lightDarkHoldSec, 6\.0f\)/X(float, lightDarkHoldSec, 6.5f)/|tuning-view-default"
+    "native/iaus/kernel/KReach.h|s/kGate = 1\.05f \/ 1\.15f;/kGate = 1.0f \/ 1.15f;/|reach-kgate"
 )
 "$HERE/build.sh" "$TREE" "$OUT/clean" gxx > "$OUT/clean.build.log" 2>&1 || { echo "plant: the clean build failed"; tail -5 "$OUT/clean.build.log"; exit 2; }
 "$OUT/clean/fuzz" "$CASES" 1 > "$OUT/clean.txt" 2>&1 || { echo "plant: the clean run failed"; exit 2; }   # both streams, as a planted run (G4b: the view line is on stderr)
