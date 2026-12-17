@@ -28,6 +28,7 @@
 //
 // PURE (standard headers only), so the harness runs the very code the game runs. The book is the WORKER domain (#4); only
 // the published map is shared.
+#include "iaus/kernel/KReach.h"   // GPU G4c1: kRefRadius, Use and the pure CentreReach (the one reach formula: DLL, sim, GPU)
 #include "iaus/Reach.h"
 #include <algorithm>
 #include <cstdint>
@@ -37,7 +38,7 @@
 namespace MFO::Iaus::ReachBook {
 
     inline constexpr std::uint8_t kMaxSteps = 15;   // a chain longer than this counts as this many
-    inline constexpr float kRefRadius = 22.0f;      // a humanoid body's radius: the seed's conversion from fMeleeReach (centre to centre) to an edge, and the radius of a foe whose own is unread
+    // kRefRadius (a humanoid body's radius): iaus/kernel/KReach.h (GPU slice G4c1, moved verbatim).
 
     [[nodiscard]] inline std::uint8_t SeqKey(unsigned a_steps) { return static_cast<std::uint8_t>((std::min)(a_steps, static_cast<unsigned>(kMaxSteps))); }
 
@@ -113,7 +114,7 @@ namespace MFO::Iaus::ReachBook {
     };
 
     // ── the published edge values: ANY thread may read them ────────────────────────────────────────────────────────────
-    enum class Use : std::uint8_t { Blow = 0, Combo = 1 };
+    // Use (Blow / Combo): iaus/kernel/KReach.h (GPU slice G4c1, moved verbatim).
     struct Pub { float blow = 0.0f, combo = 0.0f; };
     struct Published_ {
         std::mutex mx;
@@ -132,12 +133,8 @@ namespace MFO::Iaus::ReachBook {
     }
     inline void ClearPublished() { std::scoped_lock lk(Shared().mx); Shared().by.clear(); }
 
-    // THE reader behind every centre-to-centre reach question about a_foe (a_foeRadius <= 0 = unread: the humanoid kRefRadius).
-    // a_flat = fMeleeReach, answered while nothing is learned for him.
-    [[nodiscard]] inline float CentreReach(float a_blowEdge, float a_comboEdge, Use a_use, float a_foeRadius, float a_flat) {
-        const float edge = a_use == Use::Blow ? a_blowEdge : a_comboEdge;
-        return edge > 0.0f ? edge + (a_foeRadius > 0.0f ? a_foeRadius : kRefRadius) : a_flat;
-    }
+    // THE reader behind every centre-to-centre reach question, CentreReach(blowEdge, comboEdge, use, foeRadius, flat): iaus/kernel/KReach.h (GPU slice
+    // G4c1, moved verbatim). The overload below reads the published edges by follower id (host only: the map has a mutex).
     [[nodiscard]] inline float CentreReach(std::uint32_t a_follower, Use a_use, float a_foeRadius, float a_flat) {
         const Pub p = Published(a_follower);
         return CentreReach(p.blow, p.combo, a_use, a_foeRadius, a_flat);

@@ -319,7 +319,7 @@ class ChoiceBatch(unittest.TestCase):   # sim v4 batch C (iaus-sim-v4.md 15): th
             T.gapi_parse("", "evoker", 6001)
 
     def test_spell_worth_rows_cover_the_native_table(self):   # one knob = one native member (the NewTables rule), searched or listed with its reason
-        fields = NewTables.fields(None, "SpellWorthTable.h", "SpellWorth")
+        fields = NewTables.fields(None, "kernel/KSpellWorth.h", "SpellWorth")
         self.assertEqual({n.split(".", 1)[1] for n, _, _ in T.SW_KNOBS} | {n.split(".", 1)[1] for n in T.SW_NOT_SEARCHED}, fields)
         self.assertFalse({n for n, _, _ in T.SW_KNOBS} & set(T.SW_NOT_SEARCHED))
         cpp = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../native/iaus/SpellWorth.cpp")).read()
@@ -649,9 +649,9 @@ class NewTables(unittest.TestCase):   # tune 2.11.1: one knob = one native membe
     def test_worth_knobs_cover_worthtable(self):
         names = [n.split(".", 1)[1] for n, _, _ in T.WORTH_KNOBS] + [n.split(".", 1)[1] for n in T.WORTH_NOT_SEARCHED]
         self.assertEqual(len(names), len(set(names)))
-        self.assertEqual(set(names), self.fields("ConsumableWorth.h", "WorthTable"))
+        self.assertEqual(set(names), self.fields("kernel/KWorth.h", "WorthTable"))
         for n, sh, _ in T.WORTH_KNOBS:   # every searched worth knob starts from the game's own shipped value (one source of truth)
-            self.assertAlmostEqual(sh, T.native_default("ConsumableWorth.h", "WorthTable", n.split(".", 1)[1]), places=4, msg=n)
+            self.assertAlmostEqual(sh, T.native_default("kernel/KWorth.h", "WorthTable", n.split(".", 1)[1]), places=4, msg=n)
 
     def test_loot_knobs_cover_loottuning(self):
         names = {n.split(".", 1)[1] for n, _, _ in T.LOOT_KNOBS + T.LOOT_EPISODE_KNOBS} | {n.split(".", 1)[1] for n in T.LOOT_NOT_SEARCHED}
@@ -1507,7 +1507,7 @@ class FollowUp(unittest.TestCase):   # the tune's follow-up round (iaus-sim-v4.m
 
     # ── the buff-potion gate by type (marth 11-30: "above 3 of one type unlocks that type") ──
     def test_type_threshold_is_the_games(self):   # one source of truth: the gate's reserve IS native WorthTable::buffTypeReserve; marth's rows are never searched
-        self.assertEqual(T.BUFF_STOCK["reserve"], int(T.native_default("ConsumableWorth.h", "WorthTable", "buffTypeReserve")))
+        self.assertEqual(T.BUFF_STOCK["reserve"], int(T.native_default("kernel/KWorth.h", "WorthTable", "buffTypeReserve")))
         self.assertEqual(T.BUFF_STOCK["reserve"], 3)
         searched = [n for n, _, _ in T.WORTH_KNOBS]
         for n in ("worth.buffTypeReserve", "worth.buffTypeBuyBelow", "worth.buffTypeAim", "worth.buffTypeRule", "worth.buffTypeWeightShare"):
@@ -1515,7 +1515,7 @@ class FollowUp(unittest.TestCase):   # the tune's follow-up round (iaus-sim-v4.m
             self.assertNotIn(n, searched)
         self.assertFalse(any("buffStock" in n for n in searched + list(T.WORTH_NOT_SEARCHED)))   # the total-stock ramp is gone
         with self.assertRaises(RuntimeError):
-            T.native_default("ConsumableWorth.h", "WorthTable", "noSuchMember")
+            T.native_default("kernel/KWorth.h", "WorthTable", "noSuchMember")
 
     def test_type_reader_splits_locked_and_unlocked(self):
         r = T.buff_stock_shares({"btype.act": 20.0, "btype.lo": 0.2, "btype.hi": 3.0, "bstk.3.act": 10.0, "bstk.3.buff": 9.0, "a.drink_buff": 5.0})

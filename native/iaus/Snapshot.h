@@ -36,26 +36,8 @@ namespace MFO::Iaus {
         bool                       dispelByKeyword = false;   // EffectSettingData::Flag::kDispelWithKeywords
         std::vector<std::uint32_t> keywords;                  // the MGEF's own keyword forms
     };
-    // True when the effect `a_ask` would replace the live effect `a_live` (rule a, or rule b); a_byKeyword reports which fired.
-    inline bool FxReplaces(const FxKey& a_ask, const FxKey& a_live, bool& a_byKeyword) {
-        a_byKeyword = false;
-        if (a_ask.mgef != 0 && a_ask.mgef == a_live.mgef) return true;
-        if (!a_ask.dispelByKeyword) return false;
-        for (const auto k : a_ask.keywords)
-            if (std::find(a_live.keywords.begin(), a_live.keywords.end(), k) != a_live.keywords.end()) { a_byKeyword = true; return true; }
-        return false;
-    }
-
-    // True when EVERY effect in a_ask would merely replace a live effect of a_live (an empty side is never "replaced").
-    inline bool FxAllReplaced(const std::vector<FxKey>& a_ask, const std::vector<FxKey>& a_live) {
-        if (a_ask.empty() || a_live.empty()) return false;
-        for (const auto& a : a_ask) {
-            bool any = false, kw = false;
-            for (const auto& l : a_live) if (FxReplaces(a, l, kw)) { any = true; break; }
-            if (!any) return false;
-        }
-        return true;
-    }
+    // FxReplaces (rule a or rule b, which fired) and FxAllReplaced (every asked effect merely replaces a live one): iaus/kernel/KSnap.h section 4
+    // (GPU slice G4c1, moved as templates over the FxKey contract).
 
 struct SpellEntry {
         std::uint32_t form = 0;                 // spell / scroll FormID; for a staff the WEAPON's FormID
@@ -71,7 +53,7 @@ struct SpellEntry {
         float         blastFoeUnits = 0.0f;     // M4, a Self blast only: the HOSTILE effect's own radius (where the harm lands), <= areaUnits; 0 = areaUnits (Prune::SelfBlastRadii)
         bool          leavesHazard = false;     // M4 F7: a Self blast whose hostile effect drops an impact hazard (it lives on: guarded for bystanders with kAreaGuard.wallMargin)
         // Where a Self blast REACHES a foe (the foe-inside gate, foes in area, the range it is fought at): the narrow radius. Anything else: areaUnits.
-        [[nodiscard]] float FoeUnits() const { return selfDelivery && blastFoeUnits > 0.0f ? blastFoeUnits : areaUnits; }
+        [[nodiscard]] float FoeUnits() const { return Kernel::FoeUnitsOf(selfDelivery, blastFoeUnits, areaUnits); }   // the one text: kernel/KSnap.h (MFO-B1003)
         bool          selfDelivery = false;
         bool          targetActor = false;      // Delivery::kTargetActor (batch I H4: a lock-on spell; aimed otherwise when not touch / self)
         bool          touch = false;            // reach = the melee reach
@@ -100,7 +82,7 @@ struct SpellEntry {
         bool          light = false;
         float         lightRadius = 0.0f;
         std::vector<std::uint32_t> allyRoadOn;  // the recipients a proxy road serves NOW, when the filler asks each (G6). allyRoad above = the old filler's one answer for all
-        [[nodiscard]] bool AllyRoadTo(std::uint32_t a_id) const { return allyRoad || std::find(allyRoadOn.begin(), allyRoadOn.end(), a_id) != allyRoadOn.end(); }
+        [[nodiscard]] bool AllyRoadTo(std::uint32_t a_id) const { return Kernel::AllyRoadOf(allyRoad, allyRoadOn, a_id); }   // the one text: kernel/KSnap.h (MFO-B1003)
         // Estimates (iaus/Estimate.h): one cast on an unresisting target, after his perks. 0 = not measured.
         float         damage = 0.0f;            // health damage (a damage-over-time effect counted for its duration)
         float         heal = 0.0f;              // healing
@@ -180,8 +162,7 @@ struct SpellEntry {
     // FILLED IN THE GAME by iaus/PerkEffects.h (ClickUp 1dfcuabd2pk): the ENGINE's own answer per entry point (HandleEntryPoint on the main thread, with
     // his own weapons / spells / armor as the items asked about), published as a table the worker reads. The simulator fills the weapon group from its
     // perk chain (tools/iaus_sim/Policy.h) and nothing else yet.
-    enum class PerkWeapon : std::uint8_t { OneHand = 0, TwoHand, Bow, Crossbow, kCount };
-    enum class PerkArmor : std::uint8_t { Light = 0, Heavy, Shield, kCount };   // APPEND ONLY (logs print the index)
+    // PerkWeapon / PerkArmor (the rows' enums, APPEND ONLY): iaus/kernel/KSnap.h (GPU slice G4c1, moved verbatim: PerkReadView's arrays are sized by them).
     struct PerkRead {
         bool read = false;
         std::array<float, static_cast<std::size_t>(PerkWeapon::kCount)> weaponDamage{ 1.0f, 1.0f, 1.0f, 1.0f };   // entry point ModAttackDamage, by weapon kind
@@ -202,18 +183,7 @@ struct SpellEntry {
         float blockPct = 1.0f;
     };
 
-    // WHAT HIS PERKS ARE WORTH TO A CAST OF ONE SCHOOL, as the consideration input of Cons::BoostSpellPerks: the share of the cast's worth the perks
-    // pay for, 1 - (cost multiplier / magnitude multiplier). 0 = no perk in the school (or they make it worse), 0.5 = the perks double what a point of
-    // magicka buys. < 0 = NOT KNOWN (group not read, no school, or no spell of the school was asked): the consideration is then not applicable.
-    [[nodiscard]] inline float PerkSpellEdge(const PerkRead& a_p, int a_school) {
-        if (!a_p.spellsRead || a_school < 0 || static_cast<std::size_t>(a_school) >= kSchools) return -1.0f;
-        const auto i = static_cast<std::size_t>(a_school);
-        if (a_p.spellCount[i] == 0) return -1.0f;
-        const float c = a_p.spellCost[i], m = a_p.spellMagnitude[i];
-        if (!(c >= 0.0f) || !(m > 0.0f) || c > 1.0e6f || m > 1.0e6f) return -1.0f;   // NaN, negative or absurd: a reader fault is "not known", never a score
-        const float per = (std::max)(c, 0.05f) / m;   // a free spell is floored, so the edge never reaches 1
-        return per >= 1.0f ? 0.0f : 1.0f - per;
-    }
+    // PerkSpellEdge (what his perks are worth to a cast of one school, Cons::BoostSpellPerks' input): iaus/kernel/KSnap.h section 4 (GPU slice G4c1).
 
     struct Book {
         std::vector<SpellEntry> entries;   // spells first, then scrolls, then staves
@@ -240,19 +210,8 @@ struct SpellEntry {
     [[nodiscard]] inline BuffRoles BuffRolesFor(const ClassGate& a_g, const BuffRoles& a_loadout) {
         return a_g.treeOn && a_g.resolved ? BuffRolesOfClass(a_g) : a_loadout;
     }
-    // THE PER-TYPE UNLOCK (WorthTable "BUFF TYPES"; marth 11-30: "above 3 of one type unlocks that type"): the buff type of a kind (FortifySkill: of
-    // a_skillAv's line) is open when it is useful to what his class uses (PotionBuff.h BuffUseful over BuffRolesFor's answer) and he holds more potions
-    // of it than the reserve (ConsumableWorth.h BuffTypeUnlocked). Generate.cpp BuffPotions and the sim's drink split call this, nothing else decides it.
-    [[nodiscard]] inline bool BuffTypeOpen(const Kit& a_kit, BuffKind a_k, int a_skillAv, const BuffRoles& a_roles, const WorthTable& a_t) {
-        return BuffUseful(a_k, a_skillAv, a_roles) && BuffTypeUnlocked(a_kit.buffTypes.Of(a_k, a_skillAv), a_t);
-    }
-    // The kit record a DrinkBuff candidate's potion came from (review N2): a FortifySkill candidate is per skill line (Kit::skillBuff), every other kind
-    // is Kit::buff. Falls back to the kind's record when no line holds the form.
-    [[nodiscard]] inline const PotionBuff& KitBuffOf(const Kit& a_kit, std::size_t a_kind, std::uint32_t a_form) {
-        if (a_kind == static_cast<std::size_t>(BuffKind::FortifySkill) && a_form != 0)
-            for (const PotionBuff& p : a_kit.skillBuff) if (p.form == a_form && p.count > 0) return p;
-        return a_kit.buff[a_kind < kBuffKinds ? a_kind : 0];
-    }
+    // BuffTypeOpen (THE per-type unlock: Generate.cpp BuffPotions and the sim's drink split call it, nothing else decides it) and KitBuffOf (the kit
+    // record a DrinkBuff candidate's potion came from): iaus/kernel/KSnap.h section 4 (GPU slice G4c1, templates over the Kit contract).
 
     // The chase cap waiver (marth 2026-10-19 / 11-13), the ONE reader of its rule: Candidates.cpp keeps a foe past the cap in the snapshot
     // by it and marks Combatant::chaseWaived from it; the range inputs (Catalogue.cpp ChaseX) read only that mark. a_heldId / a_entryId are
@@ -325,11 +284,7 @@ struct SpellEntry {
         float occludedSec = 0.0f;           // seconds the OWN ray has been Occluded without a break (0 = not; Tuning::occlusionHoldSec)
         float occludedSecEngine = 0.0f;     // the same for the ENGINE ray (sightEngine): what a melee swing's los reads
         std::vector<std::pair<int, float>> resists;   // (resist actor value, its value) for the book's elements
-        [[nodiscard]] float Resist(int a_av) const {
-            for (const auto& r : resists)
-                if (r.first == a_av) return r.second;
-            return 0.0f;
-        }
+        [[nodiscard]] float Resist(int a_av) const { return Kernel::ResistOf(resists, a_av); }   // the one text: kernel/KSnap.h (MFO-B1003)
     };
 
     // SpellTargetNote, AreaKind, AreaActor, AreaPicture: iaus/kernel/KSnap.h (GPU slice G4b, moved verbatim, the same namespace).
@@ -414,11 +369,18 @@ struct SpellEntry {
         std::vector<SpellTargetNote> liveStreams;   // (spell, recipient) with a live direct stream: answer = Yes
     };
 
-    // GPU G4b: the DLL's own structs satisfy the kernel contract (iaus/kernel/KSnap.h), the one the views satisfy too. A member renamed or retyped
-    // here without the matching X-list row there fails HERE (the templated kernels, kernel/KEstimate.h / KDisengage.h, are constrained by it).
+    // GPU G4b / G4c1: the DLL's own structs satisfy the kernel contract (iaus/kernel/KSnap.h), the one the views satisfy too. A CONTRACTED member (one
+    // with an X-list row there) renamed or retyped here fails HERE. A kernel body that reads a member with NO X-list row still compiles in the DLL: it
+    // fails only where a view instantiates it (kcheck.sh kview_use.cpp, the dllequiv fuzz; MFO-B1004). A member's DEFAULT is compared with the view's
+    // only by the fuzz (ViewOf.h DefaultMismatches, every g4*.sh; MFO-B1002 closes that before G6a).
     static_assert(Kernel::FxKeyContract<FxKey>, "FxKey and kernel/KSnap.h FxKeyContract disagree");
     static_assert(Kernel::CombatantContract<Combatant>, "Combatant and kernel/KSnap.h CombatantContract disagree");
     static_assert(Kernel::SpellEntryContract<SpellEntry>, "SpellEntry and kernel/KSnap.h SpellEntryContract disagree");
+    static_assert(Kernel::PotionBuffContract<PotionBuff>, "PotionBuff and kernel/KSnap.h PotionBuffContract disagree");
+    static_assert(Kernel::BuffTypeStockContract<BuffTypeStock>, "BuffTypeStock and kernel/KSnap.h BuffTypeStockContract disagree");
+    static_assert(Kernel::KitContract<Kit>, "Kit and kernel/KSnap.h KitContract disagree");
+    static_assert(Kernel::PerkReadContract<PerkRead>, "PerkRead and kernel/KSnap.h PerkReadContract disagree");
+    static_assert(Kernel::BookContract<Book>, "Book and kernel/KSnap.h BookContract disagree");
     static_assert(Kernel::SnapContract<Snapshot>, "Snapshot and kernel/KSnap.h SnapContract disagree");
 
 }

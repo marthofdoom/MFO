@@ -20,7 +20,7 @@ case "$NAME" in
     kGuardLineFoes)   F=kernel/KTypes.h ;;
     kDrinkHealthLine) F=kernel/KTypes.h ;;
     kFleeHealthLine)  F=kernel/KDisengage.h ;;
-    kPressCount|kCloseSlack|kMinimumFrac) F=Reposition.h ;;
+    kPressCount|kCloseSlack|kMinimumFrac) F=kernel/KReposition.h ;;
     kRangeVeto)       F=Generate.cpp ;;
     kPostureDist)     F=Catalogue.cpp ;;
     *) echo "unknown constant '$NAME'" >&2; exit 2 ;;
