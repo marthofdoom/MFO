@@ -13,7 +13,7 @@ mkdir -p "$OUT"; OUT="$(cd "$OUT" && pwd)"
 python3 -I "$HERE/gen_fill.py" "$TREE/native" "$OUT/fill.inc" > "$OUT/fill.sig"
 cp "$HERE/fuzz.cpp" "$HERE/ViewOf.h" "$OUT/"   # G4b: ViewOf.h (used only where the tree has kernel/KSnap.h)
 SRCS=()
-for f in Curves Catalogue Score Decide Explain SpellWorth; do SRCS+=("$TREE/native/iaus/$f.cpp"); done
+for f in Curves Catalogue Score Decide Explain SpellWorth Generate; do SRCS+=("$TREE/native/iaus/$f.cpp"); done   # G4c2: + Generate
 CPU=(taskset -c 0-7 nice -n 19)
 case "$CC" in
     msvc)

@@ -9,6 +9,11 @@
 // PerkSpellEdge, BuffTypeOpen, KitBuffOf, the worth and buff readers, CentreReach) over a richer random Snapshot (Probe4c: every contracted scalar,
 // the kit, the perk read, the area actors, random WorthTable / SpellWorth through their by-name surfaces); in a G4c1 tree Probe4c runs on the views
 // too (stderr: view4c ... mismatches 0).
+// G4c2 adds Generate ITSELF (kernel/KGenerate.h GenK::GenerateInto in a G4c2 tree): every member of its output, every candidate in order (the
+// core, every fact member by member, both names), over Probe4c's random Snapshot, a random ClassGate and a random Tuning (every scalar Generate
+// reads, the WorthTable and the SpellWorth). In a G4c2 tree the same Generate runs on the views (SnapView, TuningView) into a GeneratedK and must
+// give the same record (stderr: view4c2 ... mismatches 0), and into a deliberately small GeneratedK whose Overflowed() must be true exactly when
+// a list outgrew it, with every list the full output's prefix (stderr: overflow4c2 ... wrong 0).
 // It uses only the public iaus/Core.h API (+ Iaus_internal.h's SetFor and Prune.h, G4), whose signatures G3 / G4 left unchanged, so one
 // source compiles against both trees (g4.sh: G4 and its base). tools/gpu/dllequiv/plant.sh proves the fuzz sees a defect in every moved
 // function. fill.inc (gen_fill.py) is the random fill of Facts, generated from each tree's own declaration (the signature line proves the two fills are the same).
@@ -18,6 +23,7 @@
 #include "iaus/Prune.h"           // Prune::TopFoes, FoeRelevance, SafeRatio, Finite (G4)
 #include "iaus/Disengage.h"       // G4b: Disengage:: (kernel/KDisengage.h in a G4b tree)
 #include "iaus/Estimate.h"        // G4b: Estimate:: (kernel/KEstimate.h in a G4b tree)
+#include "iaus/Generate.h"        // G4c2: Generate (kernel/KGenerate.h in a G4c2 tree)
 #include "iaus/Snapshot.h"
 #include "iaus/AreaCensus.h"       // G4c1: kernel/KAreaCensus.h in a G4c1 tree
 #include "iaus/ConsumableWorth.h"   // G4c1: kernel/KWorth.h
@@ -39,6 +45,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <memory>
 #include <span>
 #include <string_view>
 #include <type_traits>
@@ -51,6 +58,7 @@ namespace {
     std::uint64_t g_s = 0;
     std::uint64_t g_s4b = 0;   // G4b's own stream (see the G4b block)
     std::uint64_t g_s4c = 0;   // G4c1's own stream (see the G4c1 block)
+    std::uint64_t g_s4d = 0;   // G4c2's own stream (see the G4c2 block)
     std::uint64_t Next() {
         std::uint64_t z = (g_s += 0x9E3779B97F4A7C15ull);
         z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
@@ -318,6 +326,56 @@ namespace {
             (void)SetSpellWorthKnob(t, n, k == 0 ? 0.0f : k == 1 ? U01() : k == 2 ? d * (0.5f + U01()) : k == 3 ? 1.0f : U01() * 20.0f);
         }
     }
+    // ── G4c2: Generate's full output as one record (every list in order, capped at a_cap* for the small-GeneratedK check) ──
+    // One template for the DLL's Generated (std::vector of Candidate) and a G4c2 tree's GeneratedK (GenVec of CandidateCore). The facts are
+    // recorded member by member (facts_hash.inc, generated from Facts' own declaration), never through their padding. Names are not here
+    // (the views carry none): the hash adds them for the real output.
+    template <class GO>
+    void Rec4c2(const GO& g, std::vector<std::uint32_t>& out, std::size_t a_capA = ~std::size_t{}, std::size_t a_capP = ~std::size_t{},
+                std::size_t a_capM = ~std::size_t{}, std::size_t a_capX = ~std::size_t{}) {
+        const auto HF = [&](float v) { std::uint32_t u; std::memcpy(&u, &v, 4); out.push_back(u); };
+        const auto HV = [&](auto v) { out.push_back(static_cast<std::uint32_t>(v)); };
+        const auto Cands = [&](const auto& a_l, std::size_t a_cap) {
+            const std::size_t n = a_l.size() < a_cap ? a_l.size() : a_cap;
+            HV(n);
+            for (std::size_t i = 0; i < n; ++i) {
+                const CandidateCore& c = a_l[i];
+                HV(c.family); HV(c.scrollOf); HV(c.role); HV(c.school); HF(c.schoolBump); HV(c.form); HV(c.target);
+                const Facts& f = c.f;
+#include "facts_hash.inc"
+            }
+        };
+        Cands(g.actions, a_capA); Cands(g.postures, a_capP); Cands(g.moveOnly, a_capM);
+        { const std::size_t n = g.moveOnlySight.size() < a_capM ? g.moveOnlySight.size() : a_capM; HV(n); for (std::size_t i = 0; i < n; ++i) HV(g.moveOnlySight[i]); }
+        HF(g.worstPartyHp); HF(g.emergency); HV(g.selfUnreadable); HV(g.foesSeen); HV(g.foesKept); HV(g.closeRefused); HV(g.closeRefusing);
+        HV(g.postureNoCurrentTarget); HV(g.spellsHold); HV(g.healRefused);
+        { const std::size_t n = g.fireBlocked.size() < a_capX ? g.fireBlocked.size() : a_capX; HV(n); for (std::size_t i = 0; i < n; ++i) { HV(g.fireBlocked[i].first); HV(g.fireBlocked[i].second); } }
+        { const std::size_t n = g.areaBlocked.size() < a_capX ? g.areaBlocked.size() : a_capX; HV(n);
+          for (std::size_t i = 0; i < n; ++i) { const auto& a = g.areaBlocked[i]; HV(a.spell); HV(a.foe); HV(a.bystander); HV(a.kind); HF(a.dist); HF(a.radius); } }
+        { const std::size_t n = g.capQueued.size() < a_capX ? g.capQueued.size() : a_capX; HV(n); for (std::size_t i = 0; i < n; ++i) { HV(g.capQueued[i].spell); HV(g.capQueued[i].target); } }
+        for (std::size_t i = 0; i < kFamilies; ++i) HV(g.perFamily[i]);
+        HV(g.droppedCost); HV(g.droppedClass); HV(g.droppedHand); HV(g.droppedTarget);
+    }
+    // every Tuning scalar Generate reads (kernel/KTuning.h's list, by name: the base tree has no list), the WorthTable and the SpellWorth
+    void RandTuning4c2(Tuning& t) {
+        for (float* v : { &t.bowWeaponRange, &t.emergencyHpHigh, &t.emergencyHpLow, &t.rowlessPowerCooldownSec, &t.rowlessTauntCooldownSec,
+                          &t.concChannelSec, &t.handRedrawSec, &t.spellCastSec, &t.groundCooldownSec, &t.disengageCooldownSec, &t.blockCooldownSec,
+                          &t.bashCooldownSec, &t.backOffCooldownSec, &t.stepCooldownSec, &t.regroupCooldownSec, &t.unmeasuredDamage, &t.lightDarkHoldSec })
+            if (Ri(3) == 0) RandScalar(*v);
+        RandWorth(t.worth);
+        RandSpellWorth(t.spellWorth);
+    }
+    void RandGate4c2(ClassGate& g) {
+        RandGate(g);
+        g.powerAttack = Ri(2) == 0; g.block = Ri(2) == 0; g.taunt = Ri(2) == 0;
+        if (Ri(2) == 0) g.powerCooldownSec = U01() * 12.0f;
+        if (Ri(2) == 0) g.blockCooldownSec = U01() * 6.0f;
+        if (Ri(2) == 0) g.tauntCooldownSec = U01() * 30.0f;
+        g.curveClass = static_cast<std::uint8_t>(Ri(4) == 0 ? 0xFF : Ri(12));
+        for (float& b : g.schoolBump) if (Ri(4) == 0) b = U01() * 0.2f;
+        if (Ri(3) == 0) g.drinkHealthLine = U01();
+        if (Ri(3) == 0) g.touchSpentSec = U01() * 6.0f;
+    }
     struct ProbeIn4c { float d[8]; std::uint32_t form[3]; bool b[3]; std::uint32_t id; float fail; float regen; };
     template <class L, class P>
     std::uint32_t IdxOf(const L& a_l, const P* a_p) {
@@ -422,10 +480,13 @@ int main(int argc, char** argv) {
     g_s = argc > 2 ? std::strtoull(argv[2], nullptr, 10) : 1;
     g_s4b = g_s ^ 0x6A09E667F3BCC909ull;
     g_s4c = g_s ^ 0xBB67AE8584CAA73Bull;
+    g_s4d = g_s ^ 0x3C6EF372FE94F82Bull;
     const Tuning& base = DefaultTuning();
     long nCand = 0, nEval = 0, nAct = 0, nHold = 0, nRolled = 0, nPruned = 0, nBad = 0, nTerms = 0, nCapped = 0;
     long g4bAnswers = 0, viewCases = 0, viewMismatch = 0;   // G4b
     long g4c1Answers = 0, view4cCases = 0, view4cMismatch = 0;   // G4c1
+    long g4c2Cases = 0, g4c2Drop[4] = {}, g4c2Actions = 0, g4c2Postures = 0, g4c2MoveOnly = 0, g4c2Pairs = 0, g4c2Max = 0;   // G4c2
+    long view4c2Cases = 0, view4c2Mismatch = 0, overflow4c2Cases = 0, overflow4c2Hit = 0, overflow4c2Wrong = 0, overflow4c2Scratch = 0;
     for (long k = 0; k < cases; ++k) {
         Tuning t = base;
         for (std::size_t i = 0; i < kCons; ++i) if (Ri(4) == 0) t.curve[i] = RandomCurve();
@@ -665,12 +726,86 @@ int main(int argc, char** argv) {
             HV(SkillLineOf(av)); HV(BuffUseful(bk, av, r)); HV(BuffUseful(BuffKind::FortifySkill, av, r));
             std::swap(g_s, g_s4c);
         }
+        // G4c2: Generate itself over a random Snapshot, ClassGate and Tuning: the full output, base vs new (the hash), and in a G4c2 tree the
+        // same Generate on the views and the loud overflow. Its own stream (g_s4d), so every earlier draw and plant keeps its inputs.
+        {
+            std::swap(g_s, g_s4d);
+            Snapshot s;
+            RandSnap4c(s);
+            if (Ri(4) != 0) { s.self.hpMax = 100.0f + U01() * 400.0f; s.self.hp = s.self.hpMax * U01(); }   // mostly readable maxima: candidates
+            if (Ri(40) == 0) {   // rarely more readable foes than a GeneratedK's scratch lists hold (Kernel::kGenFoes): the loud refusal
+                s.foes.resize(static_cast<std::size_t>(17 + Ri(4)));
+                for (Combatant& f : s.foes) { RandActor4c(f); f.id = static_cast<std::uint32_t>(10 + Ri(50)); f.hpMax = 100.0f; f.hp = 50.0f; }
+            }
+            for (Combatant& f : s.foes) if (Ri(3) != 0) { f.hpMax = 50.0f + U01() * 400.0f; f.hp = f.hpMax * U01(); }
+            for (Combatant& a : s.allies) if (Ri(3) != 0) { a.hpMax = 50.0f + U01() * 400.0f; a.hp = a.hpMax * U01() * 0.7f; }   // hurt allies: heals
+            if (!s.book.entries.empty() && Ri(2) == 0) {   // a kept heal (the moveOnly road when the pass asks and the ally is past its reach)
+                SpellEntry& e = s.book.entries.back();
+                e.source = SpellSource::Spell; e.drop = Prune::Drop::Keep; e.nature = Prune::Nature::Heal; e.selfDelivery = Ri(3) == 0;
+                e.reach = Ri(2) == 0 ? 120.0f : 2000.0f; e.cost = U01() * 30.0f;
+            }
+            if (s.book.entries.size() >= 2 && Ri(2) == 0) {   // a kept area offense (the area and fire-line guards, the level cap)
+                SpellEntry& e = s.book.entries.front();
+                e.source = SpellSource::Spell; e.drop = Prune::Drop::Keep; e.nature = Prune::Nature::Offense; e.areaUnits = 150.0f + U01() * 300.0f;
+                e.reach = 3000.0f; e.cost = U01() * 30.0f; if (Ri(2) == 0) e.levelCap = static_cast<float>(Ri(40));
+            }
+            if (Ri(2) == 0) s.moveAsk = true;
+            if (Ri(2) == 0) { s.handBusyLeft = false; s.handBusyRight = false; s.self.mpMax = 100.0f + U01() * 300.0f; s.self.mp = s.self.mpMax * U01(); }
+            for (SpellEntry& e : s.book.entries) if (Ri(2) == 0) { e.twoHanded = false; e.measured = true; e.damage = 10.0f + U01() * 60.0f; }
+            ClassGate g;
+            RandGate4c2(g);
+            Tuning tn = base;
+            RandTuning4c2(tn);
+            const Generated real = Generate(s, g, tn);
+            std::vector<std::uint32_t> rec;
+            Rec4c2(real, rec);
+            HV(rec.size()); for (const std::uint32_t u : rec) HV(u);
+            for (const auto* l : { &real.actions, &real.postures, &real.moveOnly })
+                for (const Candidate& c : *l) { HV(c.formName.size()); H(c.formName.data(), c.formName.size()); HV(c.targetName.size()); H(c.targetName.data(), c.targetName.size()); }
+            g4c2Drop[0] += real.droppedCost; g4c2Drop[1] += real.droppedClass; g4c2Drop[2] += real.droppedHand; g4c2Drop[3] += real.droppedTarget;
+            ++g4c2Cases; g4c2Actions += static_cast<long>(real.actions.size()); g4c2Postures += static_cast<long>(real.postures.size());
+            g4c2MoveOnly += static_cast<long>(real.moveOnly.size());
+            g4c2Pairs += static_cast<long>(real.fireBlocked.size() + real.areaBlocked.size() + real.capQueued.size());
+            if (static_cast<long>(real.actions.size()) > g4c2Max) g4c2Max = static_cast<long>(real.actions.size());
+#if defined(DLLEQ_VIEW4C2)
+            DllEquiv::ViewStore store;
+            const MFO::Iaus::Kernel::SnapView v = store.Of(s);
+            const MFO::Iaus::Kernel::TuningView tv = DllEquiv::ViewStore::Of(tn);
+            {   // the views into a GeneratedK as large as any output here: the same record
+                auto big = std::make_unique<MFO::Iaus::Kernel::GeneratedK<512, 64, 128, 512>>();
+                GenK::GenerateInto(v, g, tv, *big);
+                std::vector<std::uint32_t> viewed;
+                Rec4c2(*big, viewed);
+                // past kGenFoes readable foes the scratch lists refuse (loudly): then the flag is the check, not the record
+                const bool scratch = real.foesSeen > static_cast<std::size_t>(MFO::Iaus::Kernel::kGenFoes);
+                ++view4c2Cases; if (big->Overflowed() != scratch || (!scratch && viewed != rec)) ++view4c2Mismatch;
+            }
+            {   // a small GeneratedK: Overflowed() exactly when a list outgrew it, and every list the full output's prefix
+                constexpr int kA = 3, kP = 1, kM = 1, kX = 1;
+                auto small = std::make_unique<MFO::Iaus::Kernel::GeneratedK<kA, kP, kM, kX>>();
+                GenK::GenerateInto(v, g, tv, *small);
+                const bool want = real.actions.size() > kA || real.postures.size() > kP || real.moveOnly.size() > kM || real.moveOnlySight.size() > kM
+                                  || real.fireBlocked.size() > kX || real.areaBlocked.size() > kX || real.capQueued.size() > kX
+                                  || real.foesSeen > static_cast<std::size_t>(MFO::Iaus::Kernel::kGenFoes);
+                std::vector<std::uint32_t> a, b;
+                Rec4c2(real, a, kA, kP, kM, kX);
+                Rec4c2(*small, b, kA, kP, kM, kX);
+                ++overflow4c2Cases; if (want) ++overflow4c2Hit;
+                const bool scratch = real.foesSeen > static_cast<std::size_t>(MFO::Iaus::Kernel::kGenFoes);
+                if (small->Overflowed() != want || (!scratch && a != b)) ++overflow4c2Wrong;
+                if (scratch) ++overflow4c2Scratch;
+            }
+#endif
+            std::swap(g_s, g_s4d);
+        }
         if ((k + 1) % 1000 == 0) std::printf("cases %ld hash %016llx\n", k + 1, static_cast<unsigned long long>(g_h));
     }
     std::printf("coverage candidates %ld evaluated %ld pruned %ld bad_facts %ld capped %ld verdict_act %ld verdict_hold %ld rolled %ld terms %ld\n",
                 nCand, nEval, nPruned, nBad, nCapped, nAct, nHold, nRolled, nTerms);
     std::printf("g4b answers %ld\n", g4bAnswers);
     std::printf("g4c1 answers %ld\n", g4c1Answers);
+    std::printf("g4c2 cases %ld actions %ld postures %ld moveOnly %ld pairs %ld max_actions %ld dropped cost %ld class %ld hand %ld target %ld\n", g4c2Cases, g4c2Actions,
+                g4c2Postures, g4c2MoveOnly, g4c2Pairs, g4c2Max, g4c2Drop[0], g4c2Drop[1], g4c2Drop[2], g4c2Drop[3]);
     std::printf("total cases %ld hash %016llx\n", cases, static_cast<unsigned long long>(g_h));
 #if defined(DLLEQ_VIEW)
     // G4b: the views (kernel/KSnap.h) against the real structs, on stderr (the base tree has no views; plant.sh reads both streams)
@@ -679,6 +814,12 @@ int main(int argc, char** argv) {
 #if defined(DLLEQ_VIEW4C)
     // G4c1: Probe4c on the views (the kit, the perk read, the buff roles) against the real structs
     std::fprintf(stderr, "view4c cases %ld mismatches %ld\n", view4cCases, view4cMismatch);
+#endif
+#if defined(DLLEQ_VIEW4C2)
+    // G4c2: Generate on the views (SnapView, TuningView, GeneratedK) against the real output, and the small GeneratedK's loud overflow
+    std::fprintf(stderr, "view4c2 cases %ld mismatches %ld\n", view4c2Cases, view4c2Mismatch);
+    std::fprintf(stderr, "overflow4c2 cases %ld overflowed %ld scratch %ld wrong %ld\n", overflow4c2Cases, overflow4c2Hit,
+                 overflow4c2Scratch, overflow4c2Wrong);
 #endif
     return 0;
 }

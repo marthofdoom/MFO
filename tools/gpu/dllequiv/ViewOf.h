@@ -11,6 +11,12 @@
 #if __has_include("iaus/kernel/KSpellWorth.h")
 #define DLLEQ_VIEW4C 1
 #endif
+// G4c2: the tuning view (kernel/KTuning.h) for Generate on the views, in a tree that has it (DLLEQ_VIEW4C2: kernel/KGenerate.h is G4c2's)
+#if __has_include("iaus/kernel/KGenerate.h")
+#define DLLEQ_VIEW4C2 1
+#include "iaus/kernel/KGenerate.h"
+#include "iaus/kernel/KTuning.h"
+#endif
 
 #include <cstring>
 #include <deque>
@@ -124,6 +130,15 @@ namespace DllEquiv {
         }
 #undef DLLEQ_COPYARR
 #endif
+#if defined(DLLEQ_VIEW4C2)
+        static TuningView Of(const Tuning& a) {
+            TuningView v;
+            MFO_K_TUNING_SCALARS(DLLEQ_COPY)
+            v.worth = a.worth;
+            v.spellWorth = a.spellWorth;
+            return v;
+        }
+#endif
 #undef DLLEQ_COPY
     };
 
@@ -151,6 +166,12 @@ namespace DllEquiv {
                 || sh.buffRoles.sneaks != sv.buffRoles.sneaks) ++bad;
         }
 #undef DLLEQ_CMPARR
+#endif
+#if defined(DLLEQ_VIEW4C2)
+        {   // G4c2: the tuning view's scalars and its two tables (bit for bit) against Tuning's defaults
+            const Tuning h{}; const TuningView v{}; MFO_K_TUNING_SCALARS(DLLEQ_CMP)
+            if (std::memcmp(&h.worth, &v.worth, sizeof(WorthTable)) != 0 || std::memcmp(&h.spellWorth, &v.spellWorth, sizeof(SpellWorth)) != 0) ++bad;
+        }
 #endif
 #undef DLLEQ_CMP
         return bad;
