@@ -6,7 +6,7 @@
 // caller (Generate.cpp, the harness, the sim) is unchanged; iaus/SpellWorth.h includes this file, iaus/SpellWorth.cpp keeps the knob table
 // (string_view names: host only). The only changes of form: the .cpp's out-of-line definitions are inline here (and keep the header's
 // [[nodiscard]]); each reader of a Snapshot / SpellEntry / Combatant is a template over that type (kernel/KSnap.h's contract); the .cpp's
-// anonymous-namespace helpers live in Estimate::SpellWorthTerms (no other name in the tree is any of theirs); DotOverLife is defined before
+// anonymous-namespace helpers live in Estimate::SpellWorthTerms, called qualified (MFO-B1007, G4c2: no using-directive); DotOverLife is defined before
 // OffenseOnTarget, its caller (a template needs its non-dependent callees declared first; the .cpp had the header's declarations for that);
 // std::isfinite -> K::IsFinite (G3), std::clamp -> Prune::ClampStd (G4a; lo <= hi at every call here, all constants); a loop's or a lambda's
 // `const Combatant&` / `const SpellEntry&` -> `const auto&`.
@@ -164,7 +164,6 @@ namespace MFO::Iaus {
                 return a_t.landSecBase + fam;
             }
         }
-        using namespace SpellWorthTerms;   // the helpers above (an anonymous namespace in SpellWorth.cpp before G4c1)
 
         [[nodiscard]] MFO_HD inline float ChannelSeconds(const SpellWorth& a_t, float a_concChannelSec) {
             if (!K::IsFinite(a_concChannelSec)) return -1.0f;
@@ -178,7 +177,7 @@ namespace MFO::Iaus {
             if ((a_e.nature == Prune::Nature::Offense || a_e.nature == Prune::Nature::Control) && a_in.foeLifeSec >= 0.0f)
                 sec = (std::min)(sec, (std::max)(a_t.foeLifeFloorSec, a_in.foeLifeSec));   // the foe is dead: the stream is let go
             if (a_e.nature == Prune::Nature::Heal && Pos(a_e.heal) > 0.0f && Pos(a_target.hpMax) > 0.0f)
-                sec = (std::min)(sec, (std::max)(a_t.channelMinSec, (std::max)(0.0f, a_target.hpMax - Fin(a_target.hp, 0.0f)) / a_e.heal));   // he is full
+                sec = (std::min)(sec, (std::max)(a_t.channelMinSec, (std::max)(0.0f, a_target.hpMax - SpellWorthTerms::Fin(a_target.hp, 0.0f)) / a_e.heal));   // he is full
             return sec;
         }
 
@@ -193,7 +192,7 @@ namespace MFO::Iaus {
         [[nodiscard]] MFO_HD inline float OffenseOnTarget(const E& a_e, const C& a_foe, const SpellWorth& a_t, const SpellIn& a_in, float a_heldSec) {
             if (!a_e.measured || !(Pos(a_e.damage) > 0.0f)) return -1.0f;
             const float resisted = SpellOn(a_e, a_foe) / Pos(a_e.damage);   // the foe's resists, the one rule (Estimate::SpellOn), as a share
-            if (Concentrates(a_e)) return Pos(a_e.damage) * (std::max)(0.0f, a_heldSec) * resisted;
+            if (SpellWorthTerms::Concentrates(a_e)) return Pos(a_e.damage) * (std::max)(0.0f, a_heldSec) * resisted;
             if (a_in.dotPerSec >= 0.0f && a_in.dotSec >= 0.0f) {   // the DoT part apart from the direct part
                 const float direct = a_in.directDamage >= 0.0f ? a_in.directDamage : (std::max)(0.0f, Pos(a_e.damage) - a_in.dotPerSec * a_in.dotSec);
                 return (direct + DotOverLife(a_t, a_in.dotPerSec, a_in.dotSec, a_in.foeLifeSec)) * resisted;
@@ -204,7 +203,7 @@ namespace MFO::Iaus {
         template <Kernel::SpellEntryContract E>
         [[nodiscard]] MFO_HD inline float CastSeconds(const E& a_e, const SpellWorth& a_t, const SpellIn& a_in, float a_heldSec) {
             float body = 0.0f;
-            if (Concentrates(a_e)) {
+            if (SpellWorthTerms::Concentrates(a_e)) {
                 body = a_heldSec;
                 if (!(body >= 0.0f)) return -1.0f;
             } else {
@@ -212,7 +211,7 @@ namespace MFO::Iaus {
                 body = a_in.chargeSec;
             }
             const float fail = a_in.failShare >= 0.0f ? Prune::ClampStd(a_in.failShare, 0.0f, 1.0f) * a_t.failedStartSec : 0.0f;
-            return (std::max)(0.0f, LandSec(a_e, a_t) + body + a_t.recoverSec + fail);
+            return (std::max)(0.0f, SpellWorthTerms::LandSec(a_e, a_t) + body + a_t.recoverSec + fail);
         }
 
         [[nodiscard]] MFO_HD inline float AreaFactor(const SpellWorth& a_t, float a_foesInArea, float a_friendsInArea) {
@@ -256,7 +255,7 @@ namespace MFO::Iaus {
             const float horizon = a_fightSec > 0.0f ? a_fightSec : a_t.magickaHorizonSec;
             const float regen = a_magickaRegenPerSec > 0.0f ? a_magickaRegenPerSec : 0.0f;
             const float casts = a_castSec > 0.0f ? (std::max)(1.0f, horizon / a_castSec) : 1.0f;
-            const float have = (std::max)(0.0f, Fin(a_magicka, 0.0f)) + regen * horizon;
+            const float have = (std::max)(0.0f, SpellWorthTerms::Fin(a_magicka, 0.0f)) + regen * horizon;
             return have >= a_cost * casts ? 1.0f : Prune::ClampStd(1.0f - a_t.magickaDryPenalty, 0.0f, 1.0f);
         }
 
@@ -285,7 +284,7 @@ namespace MFO::Iaus {
                             float a_foesInArea, float a_friendsInArea) {
             SpellIn in;
             in.chargeSec = a_e.chargeSec;
-            if (!Concentrates(a_e)) {   // a stream's measured damage is per second already (Fills.cpp counts it for 1 s): no DoT split
+            if (!SpellWorthTerms::Concentrates(a_e)) {   // a stream's measured damage is per second already (Fills.cpp counts it for 1 s): no DoT split
                 in.dotPerSec = a_e.dotPerSec;
                 in.dotSec = a_e.dotSec;
                 in.directDamage = a_e.directDamage;
@@ -299,15 +298,15 @@ namespace MFO::Iaus {
             if (a_e.nature == Prune::Nature::Buff && (a_e.buffArmor >= 0.0f || !a_e.buffResists.empty())) {
                 float per = 0.0f;
                 if (a_e.buffArmor >= 0.0f) {   // armor: the share of the physical damage coming in that the added rating stops, within the engine's cap
-                    const float cur = Prune::ClampStd(Fin(a_target.armor, 0.0f), 0.0f, 1.0f);
+                    const float cur = Prune::ClampStd(SpellWorthTerms::Fin(a_target.armor, 0.0f), 0.0f, 1.0f);
                     const float add = (std::min)((std::max)(0.0f, a_t.armorMitigationCap - cur), a_e.buffArmor * a_t.armorPctPerPoint / 100.0f);
-                    per += IncomingKind(a_s, a_target, false) * add / (std::max)(0.05f, 1.0f - cur);
+                    per += SpellWorthTerms::IncomingKind(a_s, a_target, false) * add / (std::max)(0.05f, 1.0f - cur);
                 }
-                if (!a_e.buffResists.empty()) per += ResistPrevented(a_s, a_target, a_e);
+                if (!a_e.buffResists.empty()) per += SpellWorthTerms::ResistPrevented(a_s, a_target, a_e);
                 in.buffPerSec = per;
             }
             if (a_e.nature == Prune::Nature::Ward && a_e.wardPower >= 0.0f) {
-                in.wardPerSec = IncomingKind(a_s, a_target, true);
+                in.wardPerSec = SpellWorthTerms::IncomingKind(a_s, a_target, true);
                 in.wardPower = a_e.wardPower;
             }
             if (a_e.nature == Prune::Nature::Summon && a_e.summonHit >= 0.0f && a_e.summonHitsPerSec >= 0.0f && a_e.summonHp >= 0.0f && a_e.buffSec > 0.0f) {
@@ -322,7 +321,7 @@ namespace MFO::Iaus {
         [[nodiscard]] MFO_HD inline Worth SpellWorthOn(const E& a_e, const C& a_target, const S& a_s, const SpellWorth& a_t, const SpellIn& a_in,
                            float a_concChannelSec) {
             Worth w;
-            const bool conc = Concentrates(a_e);
+            const bool conc = SpellWorthTerms::Concentrates(a_e);
             const float held = conc ? HeldSeconds(a_e, a_target, a_t, a_in, a_concChannelSec) : 1.0f;   // a stream's measured effect is per second: x the seconds it is held
             const float secs = CastSeconds(a_e, a_t, a_in, held);
             if (!(secs >= 0.0f)) return w;
@@ -341,8 +340,8 @@ namespace MFO::Iaus {
                         if (&o == &a_e || o.form == a_e.form || o.nature != Prune::Nature::Offense || !o.measured || !(o.cost < a_e.cost)) continue;
                         SpellIn oin;   // the same one-foe figure, from the entry's own parts
                         oin.foeLifeSec = a_in.foeLifeSec;
-                        if (!Concentrates(o)) { oin.dotPerSec = o.dotPerSec; oin.dotSec = o.dotSec; oin.directDamage = o.directDamage; }
-                        if (OffenseOnTarget(o, a_target, a_t, oin, Concentrates(o) ? HeldSeconds(o, a_target, a_t, oin, a_concChannelSec) : 1.0f) >= a_target.hp) { cheaper = true; break; }
+                        if (!SpellWorthTerms::Concentrates(o)) { oin.dotPerSec = o.dotPerSec; oin.dotSec = o.dotSec; oin.directDamage = o.directDamage; }
+                        if (OffenseOnTarget(o, a_target, a_t, oin, SpellWorthTerms::Concentrates(o) ? HeldSeconds(o, a_target, a_t, oin, a_concChannelSec) : 1.0f) >= a_target.hp) { cheaper = true; break; }
                     }
                     if (!cheaper) effect *= 1.0f + a_t.killConfirmBonus;
                 }
@@ -350,7 +349,7 @@ namespace MFO::Iaus {
             }
             case Prune::Nature::Heal: {
                 if (!a_e.measured || !(Pos(a_e.heal) > 0.0f) || !(Pos(a_target.hpMax) > 0.0f)) return w;
-                const float missing = (std::max)(0.0f, a_target.hpMax - Fin(a_target.hp, 0.0f));
+                const float missing = (std::max)(0.0f, a_target.hpMax - SpellWorthTerms::Fin(a_target.hp, 0.0f));
                 w.onTarget = conc ? (std::min)(Pos(a_e.heal) * held, (std::max)(missing, Pos(a_e.heal))) : Pos(a_e.heal);   // UNCAPPED (a stream is let go when he is full)
                 effect = (std::min)(Pos(a_e.heal) * held, missing);   // never more than is missing
                 break;

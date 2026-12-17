@@ -99,11 +99,7 @@ namespace MFO::Iaus {
                static_cast<std::uint64_t>(k.form);
     }
 
-    float EmergencyLevel(float worst, const Tuning& t) {
-        const float span = t.emergencyHpHigh - t.emergencyHpLow;
-        if (!(span > 0.0f)) return worst <= t.emergencyHpLow ? 1.0f : 0.0f;
-        return Kernel::Clamp((t.emergencyHpHigh - worst) / span, 0.0f, 1.0f);
-    }
+    float EmergencyLevel(float worst, const Tuning& t) { return Kernel::EmergencyLevelOf(worst, t); }   // the body: kernel/KTuning.h (GPU slice G4c2)
 
     void BumpRow(Profile& p, Family f, RoleTag tag, int index, int rows) {
         if (rows <= 0 || index < 0 || index >= rows) return;

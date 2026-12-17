@@ -28,6 +28,7 @@
 #include "iaus/kernel/KPick.h"
 #include "iaus/kernel/KScore.h"
 #include "iaus/kernel/KTypes.h"
+#include "iaus/kernel/KTuning.h"   // TuningContract (G4c2): the members of Tuning the generator reads
 
 #include <array>
 #include <cstddef>
@@ -233,6 +234,7 @@ namespace MFO::Iaus {
         // S11b (iaus/SpellWorth.h): what one cast of a spell is worth in one unit for every family. SHIPPED INERT (`sw.live` = 0): `sw.<field>` in shared.txt.
         SpellWorth spellWorth{};
     };
+    static_assert(Kernel::TuningContract<Tuning>, "Tuning breaks the tuning contract the generator reads (kernel/KTuning.h)");
     [[nodiscard]] inline constexpr float MoveDecisionSec(const Tuning& a_t) { return a_t.moveDecisionSec >= kMoveDecisionFloorSec ? a_t.moveDecisionSec : kMoveDecisionFloorSec; }   // a NaN reads as the floor
 
     // DefaultTuning() is the LIVE tuning: the compiled values until iaus/TuningFile.cpp (MFO_Tuning/shared.txt, potions.txt) swaps edited ones in on the

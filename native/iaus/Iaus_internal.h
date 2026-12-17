@@ -35,10 +35,7 @@ namespace MFO::Iaus::detail {
         return Kern::KSpan<const std::uint32_t>(a_m.recent.data(), static_cast<int>(a_m.recentN));
     }
 
-    // A heal candidate for the best-heal read (CastHeal, or a Scroll whose spell is a heal).
-    [[nodiscard]] inline bool IsHeal(const Candidate& c) {
-        return c.family == Family::CastHeal || (c.family == Family::Scroll && c.scrollOf == Family::CastHeal);
-    }
+    // detail::IsHeal (a heal candidate for the best-heal read): kernel/KTypes.h (GPU slice G4c2, over CandidateCore).
 
     // Families whose score depends on the tick's best heal (Retreat, DrinkHealth): scored in a second pass.
     [[nodiscard]] inline bool DependsOnHeal(Family f) {

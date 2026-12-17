@@ -191,18 +191,7 @@ namespace MFO::Iaus::Prune {
         return "?";
     }
 
-    [[nodiscard]] inline Family FamilyOf(Nature a_n) {
-        switch (a_n) {
-        case Nature::Offense: return Family::CastOffense;
-        case Nature::Control: return Family::CastControl;
-        case Nature::Heal:    return Family::CastHeal;
-        case Nature::Buff:    return Family::CastBuff;
-        case Nature::Summon:  return Family::CastSummon;
-        case Nature::Ward:    return Family::CastWard;
-        case Nature::Unknown: break;
-        }
-        return Family::kCount;   // no family: never a candidate
-    }
+    // FamilyOf (the spell nature -> its cast family): kernel/KPrune.h (GPU slice G4c2).
 
     // The resist actor values an element maps from (RE::ActorValue ordinals, fork include/RE/A/ActorValues.h:
     // kResistFire 41, kResistShock 42, kResistFrost 43). Anything else that harms is OtherDamage.
@@ -227,12 +216,7 @@ namespace MFO::Iaus::Prune {
     }
 
     // ── P2: resource ─────────────────────────────────────────────────────────────────────────────────────
-    // "cost > current magicka drops every pair of that spell". A free spell (cost <= 0) always passes. A
-    // non-finite cost or pool drops it (a broken read is not an affordable spell).
-    [[nodiscard]] inline bool Affordable(float a_cost, float a_magicka) {
-        if (!std::isfinite(a_cost) || !std::isfinite(a_magicka)) return false;
-        return !(a_cost > 0.0f) || a_cost <= a_magicka;
-    }
+    // Affordable ("cost > current magicka drops every pair of that spell"): kernel/KPrune.h (GPU slice G4c2).
 
     // ── P3: the top foes by a cheap relevance score ──────────────────────────────────────────────────────
     // FoeIn, FoeRelevance, kTopFoes and the cut (TopFoesInto): kernel/KPrune.h (GPU slice G4). This is the host signature over it.
@@ -247,9 +231,7 @@ namespace MFO::Iaus::Prune {
     }
 
     // ── Heal / buff recipients ───────────────────────────────────────────────────────────────────────────
-    // "hurt targets only": below Vocab::kHealFull (0.9995), the same mark the heal road stops at.
-    inline constexpr float kHealFull = 0.9995f;
-    [[nodiscard]] inline bool Hurt(float a_hpPct) { return std::isfinite(a_hpPct) && a_hpPct < kHealFull; }
+    // kHealFull and Hurt ("hurt targets only"): kernel/KPrune.h (GPU slice G4c2).
 
     // EFIT area is in FEET; the world is in units (64 units = 1 yard, so 1 foot = 21.333 units).
     inline constexpr float kUnitsPerFoot = 64.0f / 3.0f;
