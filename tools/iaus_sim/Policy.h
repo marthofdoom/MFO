@@ -536,6 +536,10 @@ namespace Sim {
         return r;
     }
 
+}
+#include "iaus_sim/GpuRec.h"      // the GPU bench recorder (SIM_GPU_REC); nothing when off
+namespace Sim {
+
     struct Policy {
         virtual ~Policy() = default;
         virtual void Serve(Fight& F, int ci) = 0;
@@ -567,6 +571,7 @@ namespace Sim {
             TickIn in; in.now = F.now; in.rapportRank = c.rank; in.seed = c.seed; in.commitWindowSec = c.window;
             if (F.move && F.move->claim[static_cast<std::size_t>(ci)].on) { const auto& a = F.move->claim[static_cast<std::size_t>(ci)].act; in.hasSpotAction = true; in.spotAction = Key{ a.family, PostureKind::None, a.form, a.target }; }   // 8.1: flat at t.spotActionMomentum 1
             sv.d = Decide(c.mind, sv.g.actions, c.profile, *T, in);
+            MFO_GPU_REC(F, ci, sv, in, *T, c.mind);   // off by default (GpuRec.h)
             if (F.move) { FillCooldowns(c, sv.g.moveOnly, F.now, *T); MoveNoteRanked(F, ci, sv.d, sv.g, *T); }   // S2: what the movement pass pairs with spots
             c.chosenForm = 0; if (!sv.d.ranked.empty()) { const Candidate& top = sv.g.actions[sv.d.ranked.front().idx]; if (top.family == Family::CastOffense || top.family == Family::CastControl) c.chosenForm = top.form; }   // Q-I-2 (Candidates::NoteDecision, mirrored)
             if (F.trace && std::getenv("SIM_WHY")) {   // debug: SIM_WHY=1 with --trace prints why the top candidates and every heal scored as they did
