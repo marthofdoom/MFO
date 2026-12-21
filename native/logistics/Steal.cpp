@@ -376,15 +376,15 @@ namespace MFO::Logistics::Steal {
             bool destroyMerged = false;   // the engine leaves a merged caller list to the caller (1.6.1170, 1.7.104)
             bool ok = false;
         };
-        // Resolved once. Any refusal (a runtime that is not one of the three exact builds, VR included, or a row that did not verify)
+        // Resolved once. Any refusal (a runtime that is not one of the four exact builds, VR included, or a row that did not verify)
         // = the stamp road is OFF for the session: plain stacks STAY IN THE CHEST (never moved unstamped); copies that carry their own
         // ExtraOwnership still move. Nothing is resolved before the exact-build gate (an id miss is fatal in the fork).
         const ListSeatT& ListSeat() {
             static const ListSeatT seat = [] {
                 ListSeatT t;
-                const bool ae = Runtime::IsVerified1_6_1170(), se = Runtime::IsVerified1_5_97(), v17 = Runtime::IsVerified1_7_104();
+                const bool ae = Runtime::IsVerifiedAE1_6(), se = Runtime::IsVerified1_5_97(), v17 = Runtime::IsVerified1_7_104();
                 if (!ae && !se && !v17) {
-                    spdlog::error("[steal] runtime {} ({}): the ExtraDataList constructor / destructor are verified on 1.6.1170, 1.5.97 and 1.7.104 only "
+                    spdlog::error("[steal] runtime {} ({}): the ExtraDataList constructor / destructor are verified on 1.6.1170, 1.6.1179, 1.5.97 and 1.7.104 only "
                                   "-- the stamp road is REFUSED: plain stacks in owned chests STAY IN THE CHEST (copies with their own owner mark still move)",
                                   REL::Module::get().version().string("."), Runtime::GateReason());
                     return t;

@@ -414,11 +414,11 @@ namespace MFO::Iaus::Fills {
 
     bool CastsSilently(RE::Actor* a_caster, RE::SpellItem* a_spell) {
         if (!a_caster || !a_spell) return false;
-        if (!g_epOk.load(std::memory_order_relaxed) || !Runtime::IsVerified1_6_1170()) {
+        if (!g_epOk.load(std::memory_order_relaxed) || !Runtime::IsVerifiedAE1_6()) {
             static std::atomic<bool> s_logged{ false };
             if (!s_logged.exchange(true))
                 spdlog::warn("[iaus-fill] cast-sound entry point (55) REFUSED by name: needs the verified HandleEntryPoint row on "
-                             "1.6.1170 (the only build its call site was disassembled on) -- every cast counts as LOUD while hidden");
+                             "1.6.1170 or 1.6.1179 (the only builds its call site was verified on) -- every cast counts as LOUD while hidden");
             return false;
         }
         float v = 1.0f;   // the engine's seed (0x5BF42A reads 1.0f from the image)

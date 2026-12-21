@@ -2041,14 +2041,15 @@ namespace MFO::Board {
         // 1.6.1170.1. The two runtimes are SEPARATE branches on purpose -- each
         // is licensed by its own disassembly above, and neither vouches for the
         // other.
-        const bool isAE1170 = (ver.major() == 1 && ver.minor() == 6 && ver.patch() == 1170);
+        // 1.6.1179 (GOG) is exact: PollInputDevices (68617) is 1.6.1170's, byte for byte, with the same call at +0x7B.
+        const bool isAE1170 = (ver.major() == 1 && ver.minor() == 6 && ver.patch() == 1170) || Runtime::IsVerified1_6_1179();
         const bool isSE597  = (ver.major() == 1 && ver.minor() == 5 && ver.patch() == 97);
         // F2b: 1.7.104 is EXACT (all four fields): it is only ever loaded through the
         // MIT id table, which is bound to the one Steam 1.7.104.0 executable.
         const bool is17104  = Runtime::IsVerified1_7_104();
         if (!isAE1170 && !isSE597 && !is17104) {
             spdlog::warn("[overlay-probe] runtime {} -- input trampoline NOT installed "
-                         "(+0x7B verified on 1.6.1170, 1.5.97 and 1.7.104 only); using the input sink "
+                         "(+0x7B verified on 1.6.1170, 1.6.1179, 1.5.97 and 1.7.104 only); using the input sink "
                          "+ ControlMap path", ver.string());
             return;
         }

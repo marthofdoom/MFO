@@ -383,7 +383,7 @@ namespace {
                 // predicate is THE SAME Runtime::CastPathsVerified() the cast gates
                 // (Actuation::CastOn, CastSelfDirect / CastTargetDirect / CastAuto,
                 // ComposedCast::Enabled) and Packages' ForceRefToNativeAvailable()
-                // evaluate -- exactly 1.6.1170, 1.5.97 (G1) or 1.7.104 (F2b); VR and every
+                // evaluate -- exactly 1.6.1170, 1.6.1179, 1.5.97 (G1) or 1.7.104 (F2b); VR and every
                 // other build read gated/fallback with the reason (Runtime::GateReason).
                 // "1.6.1170" / "1.5.97" / "1.7.104" name the measured builds; any other build
                 // prints "unsupported" (G1: no "AE (not 1.6.1170)" bucket label, that
@@ -610,7 +610,7 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse) {
                  REL::Module::get().version().string());
 
     // G1: name the runtime and whether this build supports it (exact 1.6.1170.0,
-    // 1.5.97.0 or 1.7.104.0). Anything else: every version-dependent seat is refused.
+    // 1.6.1179.0, 1.5.97.0 or 1.7.104.0). Anything else: every version-dependent seat is refused.
     MFO::Runtime::LogRuntime();
 
     // mit-3.7 F1: compare the loaded Address Library with our own table of every

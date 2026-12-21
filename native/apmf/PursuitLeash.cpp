@@ -98,7 +98,7 @@ namespace MFO::APMFBridge {
             if (h == APMF_API::kInvalidHandle) {
                 if (!g_leashSeatRefused.exchange(true)) {
                     spdlog::warn("[leash] Harbinger REFUSED the ch.23 pursuit leash for {:08X} at the call: the "
-                                 "leash is not armed (VR, a runtime other than 1.6.1170 / 1.5.97, [PursuitLeash] "
+                                 "leash is not armed (VR, a runtime other than 1.6.1170 / 1.6.1179 / 1.5.97, [PursuitLeash] "
                                  "bPursuitLeash=0 in APMF.ini, or its address self-check; APMF's "
                                  "'[apmf][pursuit-leash] claim refused' line names it). No in-combat leash this "
                                  "session.", a_follower);

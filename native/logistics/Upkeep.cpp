@@ -212,10 +212,10 @@ namespace MFO::Logistics {
     static_assert(offsetof(RE::AIProcess, middleHigh) == 0x8, "AIProcess::middleHigh moved: re-verify TorchSeatedReason");
     static_assert(offsetof(RE::MiddleHighProcessData, furnitureIdle) == 0x228, "furnitureIdle moved: re-verify TorchSeatedReason");
     static bool FurnitureIdleVerified() {
-        if (Runtime::IsVerified1_6_1170() || Runtime::IsVerified1_5_97() || Runtime::IsVerified1_7_104()) return true;
+        if (Runtime::IsVerifiedAE1_6() || Runtime::IsVerified1_5_97() || Runtime::IsVerified1_7_104()) return true;
         static std::atomic_bool noted{ false };
         if (!noted.exchange(true))
-            spdlog::warn("[equip-auth] torch: furnitureIdle is NOT read on runtime {} (verified on 1.6.1170, 1.5.97 and 1.7.104 only): "
+            spdlog::warn("[equip-auth] torch: furnitureIdle is NOT read on runtime {} (verified on 1.6.1170, 1.6.1179, 1.5.97 and 1.7.104 only): "
                          "the seated check uses sit/sleep state, furniture and interaction only",
                          REL::Module::get().version().string("."));
         return false;

@@ -116,7 +116,7 @@ namespace MFO::APMFBridge {
             if (h == APMF_API::kInvalidHandle) {
                 if (!g_avSeatRefused.exchange(true))
                     spdlog::warn("[aversion] Harbinger REFUSED the ch.32 aversion claim for {:08X} at the call: its seats are not "
-                                 "installed (VR, a runtime other than 1.6.1170 / 1.5.97 / 1.7.104, [Aversion] bAversion=0 in APMF.ini, "
+                                 "installed (VR, a runtime other than 1.6.1170 / 1.6.1179 / 1.5.97 / 1.7.104, [Aversion] bAversion=0 in APMF.ini, "
                                  "or its address self-check; APMF's '[ch.32] claim refused' line names it). No class aversion this "
                                  "session: foes select targets as the engine always did.", a_fid);
                 return false;

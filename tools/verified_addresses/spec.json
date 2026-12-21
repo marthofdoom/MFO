@@ -1148,6 +1148,13 @@
    "gate": "Board::Install Runtime::Known()"
   },
   {
+   "what": "Main wnd / threadID (the engine's own record of the WinMain thread)",
+   "value": "+0x18 / +0x28",
+   "where": "MainThread.cpp (SeedMainThread, static_assert)",
+   "verified_by": "Main constructor disassembly on 1.5.97, 1.6.1170 and 1.7.104 (ENGINE_NOTES 0.55); singleton RELOCATION_ID(516943, 403449); doc only, like the Renderer row (the seed is cross-checked against the window's owner thread at runtime)",
+   "gate": "MainThread::Install Runtime::Known(); refused loudly when 0 or the window owner differs"
+  },
+  {
    "what": "ControlMap controlMap[] (context 0, gameplay)",
    "value": "+0x60 (same on both; members after it move, see fork ControlMap)",
    "where": "Board.cpp:163 (GetMappedKey)",

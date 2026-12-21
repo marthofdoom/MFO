@@ -1302,7 +1302,7 @@ namespace MFO::Logistics {
         RE::TESWorldSpace* LoadedWorldSpace(const RE::TES* a_tes) {
             std::size_t off = 0;
             if (Runtime::IsVerified1_5_97())                                        off = 0x140;
-            else if (Runtime::IsVerified1_6_1170() || Runtime::IsVerified1_7_104()) off = 0x148;
+            else if (Runtime::IsVerifiedAE1_6() || Runtime::IsVerified1_7_104()) off = 0x148;
             else return nullptr;
             return *reinterpret_cast<RE::TESWorldSpace* const*>(reinterpret_cast<const std::uint8_t*>(a_tes) + off);
         }
@@ -1336,7 +1336,7 @@ namespace MFO::Logistics {
                 }
             }
             static std::once_flag s_unknownBuildWarn;
-            if (!Runtime::IsVerified1_5_97() && !Runtime::IsVerified1_6_1170() && !Runtime::IsVerified1_7_104())
+            if (!Runtime::IsVerified1_5_97() && !Runtime::IsVerifiedAE1_6() && !Runtime::IsVerified1_7_104())
                 std::call_once(s_unknownBuildWarn, [] {
                     spdlog::warn("[loot] ForEachLoadedRef: unknown runtime build, the worldspace sky cell is SKIPPED (no verified TES::worldSpace offset)");
                 });

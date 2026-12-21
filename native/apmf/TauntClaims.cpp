@@ -110,7 +110,7 @@ namespace MFO::APMFBridge {
             if (!s_seatRefused.exchange(true))
                 spdlog::warn("[taunt] {:08X}: Harbinger REFUSED the ch.12 idle v2 claim (idle {:08X} at {:08X}) at the "
                              "call: the idle seat is not installed ([Idle] bIdleV2=0 in APMF.ini, VR, a runtime other "
-                             "than 1.6.1170 / 1.5.97, or its address self-check; APMF's log names it). Taunt is INERT "
+                             "than 1.6.1170 / 1.6.1179 / 1.5.97, or its address self-check; APMF's log names it). Taunt is INERT "
                              "for this session. MFO has no direct road.", a_taunter, a_idle, a_target);
             return false;
         }
@@ -239,7 +239,7 @@ namespace MFO::APMFBridge {
                 if (!s_seatRefused.exchange(true))
                     spdlog::warn("[taunt] Harbinger REFUSED the ch.20 pin on foe {:08X} (target {:08X}) at the call: "
                                  "the ch.20 seat is not installed ([TargetPin] bTargetPin=0 in APMF.ini, VR, a runtime "
-                                 "other than 1.6.1170 / 1.5.97, or its address self-check; APMF's log names it). Taunt "
+                                 "other than 1.6.1170 / 1.6.1179 / 1.5.97, or its address self-check; APMF's log names it). Taunt "
                                  "is INERT for this session. MFO has no direct road.", a_foe, a_taunter);
                 return TauntPinResult::Refused;
             }

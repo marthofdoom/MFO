@@ -747,7 +747,7 @@ namespace MFO::APMFBridge {
             if (!g_idleV2Refused.exchange(true)) {
                 spdlog::warn("[lockpick] Harbinger REFUSED the ch.12 idle v2 claim ({:08X}, idle {:08X} at "
                              "{:08X}) at the call: the v2 idle is not available (VR, a runtime other than "
-                             "1.6.1170 / 1.5.97, [Idle] bIdleV2=0 in APMF.ini, or its address self-check; "
+                             "1.6.1170 / 1.6.1179 / 1.5.97, [Idle] bIdleV2=0 in APMF.ini, or its address self-check; "
                              "APMF's log names it). Follower lockpicking is INERT for this session. MFO has "
                              "no direct road.",
                              a_follower, a_idle, a_lockRef);

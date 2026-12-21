@@ -164,7 +164,7 @@ namespace MFO::Logistics::PickupSound {
             return;
         }
         // In-function offset of the BuildSoundDataFromDescriptor call, by EXACT build (rule 11).
-        const std::uintptr_t off = Runtime::IsVerified1_5_97() ? 0x73 : 0x14A;   // 1.6.1170 and 1.7.104: 0x14A
+        const std::uintptr_t off = Runtime::IsVerified1_5_97() ? 0x73 : 0x14A;   // 1.6.1170, 1.6.1179 and 1.7.104: 0x14A
 
         const REL::Relocation<std::uintptr_t> vtbl{ RE::VTABLE_Character[0] };
         if (!Runtime::SeatVerified(vtbl.address(), "PickupSound.Character.PlayPickUpSoundSlot")) {

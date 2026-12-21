@@ -155,7 +155,7 @@ namespace MFO::Actuation {
         if (why) {
             // fall through to the shared log + direct road below
         } else if (!Runtime::CastPathsVerified()) {
-            why = "the cast roads are verified on 1.6.1170 / 1.5.97 / 1.7.104 only";
+            why = "the cast roads are verified on 1.6.1170 / 1.6.1179 / 1.5.97 / 1.7.104 only";
         } else if (a_spell->GetCastingType() == RE::MagicSystem::CastingType::kConcentration) {
             why = "a concentration spell (its substrate road is slice S5)";
         } else {
