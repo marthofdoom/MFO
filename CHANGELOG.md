@@ -7,7 +7,7 @@ Newest first. Header form is `## vX.Y.Z -- Title`.
 
 ## v2.11.10 -- Skyrim 1.6.1179 (GOG) support
 
-This is a small release on top of 2.11.9. It needs Harbinger v0.20.6, which adds the same support on its side. The saves are unchanged.
+This is a small release on top of 2.11.9. On GOG it needs Harbinger v0.20.6, which adds the same support on its side. On the other versions v0.20.5 still works. The saves are unchanged.
 
 - **MFO now runs on the GOG version of Skyrim, 1.6.1179.** You need the Address Library for that version (`versionlib-1-6-1179-0.bin`) and the GOG build of SKSE 2.2.6. It is the same MFO file for every version, there is no separate GOG download.
 - **How this was checked.** The GOG and Steam executables were compared function by function. Everything MFO hooks, calls or reads is the same code at a new address, so each address got its own checked entry for GOG. It has not been run on a GOG install yet. If something is off there, send me MFO.log and APMF.log.
