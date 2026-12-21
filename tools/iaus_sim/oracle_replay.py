@@ -238,6 +238,7 @@ def two_wave(opts, g, di, dl, rule):
     first = list(range(N))
     ref = di if di >= 0 else dl
     ran = [0] * N
+    alive = [False] * N
     u = [-1e9] * N
     used = 0
 
@@ -247,11 +248,12 @@ def two_wave(opts, g, di, dl, rule):
             b = min(to, len(U[i]))
             used += b - ran[i]
             ran[i] = b
-            u[i] = sum(U[i][:b]) / b if b else -1e9
+            alive[i] = b == to   # cut short: it could not be applied on a stream
+            u[i] = sum(U[i][:b]) / b if alive[i] else -1e9
     if r["width"] and N > r["width"]:   # the first wave on the first `width` options (IAUS's order), the pick and the incumbent; the rest only if it stays open
         first = [i for i in range(N) if i < r["width"] or i in (di, dl)]
     run(first, n1)
-    if ref >= 0 and ran[ref] == 0:
+    if ref >= 0 and not alive[ref]:
         ref = -1
 
     def ub(i, m):
@@ -260,7 +262,7 @@ def two_wave(opts, g, di, dl, rule):
         return d + (tcrit(k, r["alpha"] / (1 if r.get("nocorr") else max(1, m))) * sd / math.sqrt(k) if k > 1 and sd > 0 else 0.0)
 
     def is_open():
-        cmp_ = [i for i in range(N) if ran[i] and i != ref]
+        cmp_ = [i for i in range(N) if alive[i] and i != ref]
         if ref < 0:
             return set(cmp_), len(cmp_) > 1
         o = {i for i in cmp_ if ub(i, len(cmp_)) >= r["gap"]}
@@ -297,8 +299,6 @@ def play_two_wave(d, rule):
     g = [o.get("g", i) for i, o in enumerate(opts)] if order else list(range(N))
     di, dl = (0, d["last"] if d["last"] != 0 else -1) if order else (d.get("di", -1), d.get("dl", -1))
     best, n, ran, u, used, op = two_wave(opts, g, di, dl, rule)
-    if not op:
-        return best, used, 0, False
     if order:
         def row(i):
             b = i
@@ -309,7 +309,7 @@ def play_two_wave(d, rule):
         di, dl = row(di), (row(dl) if dl >= 0 else -1)
     cnt = [0]
     best = choose(opts, best, n, ran, di, dl, cnt)
-    return best, used, cnt[0], True
+    return best, used, cnt[0], op
 
 
 def strict_rules():   # the strict road: the pair width is at least the tie width (Oracle.h pairW, cuts 1), --oracle-prune applies to actions only
@@ -380,16 +380,17 @@ def judge(decs, today, reps=10, races=128, title=""):
         T = max(len(o["u"]) + len(o.get("f", [])) for o in o0)
         order = bool(d.get("order"))
         ref = 0 if order else (d.get("di", -1) if d.get("di", -1) >= 0 else d.get("dl", -1))
-        if T < 2 * races + 64 or ref < 0 or len(o0[ref]["u"]) == 0 or len(o0) < 2:
+        if T < 2 * races or ref < 0 or len(o0[ref]["u"]) == 0 or len(o0) < 2:
             continue
         used_d.append(d)
         g = [o.get("g", i) for i, o in enumerate(o0)] if order else list(range(len(o0)))
         A = [o["u"] + o.get("f", []) for o in o0]
         m = sum(1 for i, a in enumerate(A) if len(a) == T and i != ref)
-        real = 0.0
+        real = 0.0   # an ORDER is measured against the pick's order at its best action (Choose's row()): a better action alone is the action race's gap, not the order's
+        top = max((i for i, a in enumerate(A) if len(a) == T and g[i] == g[ref]), key=lambda i: (sum(A[i]), -i))
         for i, a in enumerate(A):
             if len(a) == T and g[i] != g[ref]:
-                mean, sd = lead_of(a, A[ref])
+                mean, sd = lead_of(a, A[top])
                 if mean >= TIE_U and mean > tcrit(T, 0.05 / max(1, m)) * sd / math.sqrt(T):
                     real = max(real, mean)
         gaps.append(real)
@@ -399,7 +400,7 @@ def judge(decs, today, reps=10, races=128, title=""):
             rng.shuffle(p)
             sh = [dict(o, u=[a[k] for k in p[:races]], f=[a[k] for k in p[races:2 * races]]) if len(a) == T else dict(o, u=[], f=[]) for o, a in zip(o0, A)]
             dd = dict(d, opts=sh)
-            held = p[2 * races:]
+            held = p[2 * races:] if T >= 2 * races + 64 else p[races:]   # a dump of 128 + 128 streams (S5-F's) has none left: the fresh ones judge too, both rules alike (the gain reads high, the DIFFERENCE does not favour a rule)
             hm = {}
 
             def val(i):
@@ -505,6 +506,10 @@ def main(argv):
             # them needs the settings by hand, else the full race (pair off, nmin 8) and the largest stream count in the files
             untagged += "rp" not in d
             rule = {"pair": kw.get("pair", d.get("rp", -1.0)), "nmin": kw.get("nmin", d.get("nm", 8)), "ceil": kw.get("ceil", d.get("cl", ceil0))}
+            if str(d.get("race", "")).startswith("two-wave/"):
+                got = play_two_wave(d, {"wave2": rule["ceil"]})[:2]
+                bad += got != (d["pick"], sum(o["n0"] for o in d["opts"]))
+                continue
             want = (d.get("pick", d["best"]) if "pick" in d else d["best"], sum(o["n0"] for o in d["opts"]))
             if "pick" in d:
                 got = play(d, rule)

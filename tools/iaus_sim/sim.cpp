@@ -206,14 +206,14 @@ namespace {
         return m;
     }
 
+    int OracleKOf(const OracleCfg& oc) { return oc.K > 0 ? oc.K : oc.ceiling; }   // the results file's "k": the most streams an option can get
     // The oracle's setting in words (Oracle.h OracleCfg): the stopping rule, or the labelled diagnostic cuts. Printed and recorded wherever an oracle ran.
     std::string OracleDesc(const OracleCfg& oc) {
         char b[300]; if (oc.K > 0) std::snprintf(b, sizeof b, "DIAGNOSTIC fixed K=%d", oc.K); else std::snprintf(b, sizeof b, "streams until separated at p=%g, from %d, ceiling %d", oc.pOne, oc.nMin, oc.ceiling);
+        if (const RaceRule& r = kRaceRules[oc.race]; r.wave1 > 0) { const int n2 = std::min(r.wave2, OracleKOf(oc)), n1 = std::min(r.wave1, n2); std::snprintf(b, sizeof b, "race %s: %d streams, a tie stops at %g U and %g/options, then the best %d and the pick to %d, labels from fresh streams%s", OracleRaceTag(oc).c_str(), n1, r.gap, r.alpha, r.finalists, n2, n2 < r.wave2 ? " (DIAGNOSTIC: cut)" : ""); if (r.width > 0) { const std::size_t at = std::strlen(b); std::snprintf(b + at, sizeof b - at, ", %d options first", r.width); } }
         std::string d = b; if (oc.H >= 150.0) d += ", rollouts to the fight's end"; else { std::snprintf(b, sizeof b, ", DIAGNOSTIC rollouts cut at %.0f s", oc.H); d += b; }
         if (oc.every > 0.0) { std::snprintf(b, sizeof b, ", DIAGNOSTIC a decision every %.2f s", oc.every); d += b; } else d += ", every decision point";
         d += ", every candidate"; if (oc.pair >= 0.0) { std::snprintf(b, sizeof b, ", pairwise indifference %.2f U", oc.pair); d += b; } if (g_oraclePrune == 2) d += ", dominance on the foe"; if (g_road != Road::Off) { d += g_oracleOrders == OracleOrders::Off ? ", DIAGNOSTIC no claim" : g_road != Road::Strict ? ", with a claim" : g_oracleOrders == OracleOrders::Rank ? ", DIAGNOSTIC with a claim, no order race" : ", orders raced"; if (g_road == Road::Strict && g_oracleOrders == OracleOrders::On && oc.orderSec != OracleCfg{}.orderSec) { std::snprintf(b, sizeof b, " (%.1f s an order)", oc.orderSec); d += b; } } if (g_road == Road::Strict) { d += oc.leadRule ? ", a default left on a confirmed lead" : ", DIAGNOSTIC the highest mean picks"; if (oc.cuts != OracleCfg{}.cuts) { std::snprintf(b, sizeof b, ", DIAGNOSTIC order cuts %d", oc.cuts); d += b; } if (oc.orderPair >= 0.0) { std::snprintf(b, sizeof b, ", order pair %.2f U", oc.orderPair); d += b; } } if (g_road != Road::Off && g_oracleOrders != OracleOrders::Off) d += ", NOT COMPARABLE with a road record from before S5-C (iaus-sim-v4.md 23)"; if (!oc.split) d += ", DIAGNOSTIC one shared random stream"; if (!g_classRulings) d += ", DIAGNOSTIC class rulings OFF"; return d; }
-    int OracleKOf(const OracleCfg& oc) { return oc.K > 0 ? oc.K : oc.ceiling; }   // the results file's "k": the most streams an option can get
-
     // What the oracle's search did (Oracle.h OracleStats), one line: sizes per decision, and how often the safety ceiling ended a race.
     std::string StopLine(const OracleStats& s) {
         const double d = std::max<double>(1, double(s.decisions)); char b[400];
@@ -221,6 +221,11 @@ namespace {
                       s.bound, 100.0 * double(s.bound) / d, s.bound ? double(s.standing) / double(s.bound) : 0.0, s.bound ? s.unresolved / double(s.bound) : 0.0, s.unresolvedMax);
         std::string o = b; if (s.twins > 0) { std::snprintf(b, sizeof b, "  retired by the pair rule %.1f", double(s.twins) / d); o += b; }
         return o; }
+
+    // The rule and version the class's labels were made with, and what it paid. Nothing under the classic race (its output is what it always was).
+    void PrintRace(const char* who, const OracleCfg& oc, const OracleStats& s) {
+        if (!oc.race) return; const double d = double(std::max(1L, s.waveRaces));
+        std::printf("ORCRACE %s race=%s races %ld  ended by the first wave %.1f%%  wave rollouts/race %.0f  fresh rollouts/race %.0f\n", who, OracleRaceTag(oc).c_str(), s.waveRaces, 100.0 * double(s.waveStops) / d, double(s.waveRolls) / d, double(s.freshRolls) / d); }
 
     // S5-C: the order race (Oracle.h OracleStats), one line, and one a party size. Nothing without one.
     void PrintOrders(const char* who, const OracleStats& s, const Agg* iaus = nullptr, const Agg* orc = nullptr) {
@@ -1089,6 +1094,7 @@ static int RealMain(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--oracle-dump-streams") && i + 1 < argc) g_oracleDumpStreams = std::max(0, std::atoi(argv[++i]));   // DIAGNOSTIC (Oracle.h g_oracleDumpStreams)
         else if (!std::strcmp(argv[i], "--oracle-dump-every") && i + 1 < argc) g_oracleDumpEvery = std::max(1, std::atoi(argv[++i]));
         else if (!std::strcmp(argv[i], "--oracle-order-pair") && i + 1 < argc) { oc.orderPair = std::atof(argv[++i]); if (oc.orderPair < 0.0) { std::fprintf(stderr, "--oracle-order-pair <U >= 0>\n"); return 2; } }   // S5-F: the order race's own pair width (0 = twins only: the width that passes s5-plan.md 7.2 cut 4's table); unset = the action race's
+        else if (!std::strcmp(argv[i], "--oracle-race") && i + 1 < argc) { const char* v = argv[++i]; int r = -1; for (std::size_t k = 0; k < std::size(kRaceRules); ++k) if (!std::strcmp(v, kRaceRules[k].name)) r = static_cast<int>(k); if (r < 0) { std::fprintf(stderr, "--oracle-race classic|two-wave\n"); return 2; } oc.race = r; }   // THE RACE RULE (Oracle.h kRaceRules: one table)
         else if (!std::strcmp(argv[i], "--oracle-pair") && i + 1 < argc) oc.pair = std::atof(argv[++i]);   // the race's pairwise indifference width in U (Oracle.h OracleCfg::pair; < 0 = off, 0 = twins only)
         else if (!std::strcmp(argv[i], "--oracle-nmin") && i + 1 < argc) oc.nMin = std::max(2, std::atoi(argv[++i]));   // streams before the race's first look (8)
         else if (!std::strcmp(argv[i], "--oracle-ceiling") && i + 1 < argc) oc.ceiling = std::max(1, std::atoi(argv[++i]));   // the stopping rule's safety ceiling (Oracle.h OracleCfg)
@@ -1339,7 +1345,7 @@ static int RealMain(int argc, char** argv) {
               std::printf("ORCSURV %s %d  iaus downs/f %.3f selfHealLow%% %.1f  |  oracle downs/f %.3f selfHealLow%% %.1f\n", sc.name.c_str(), classOracle, G(mi, "downs/f"), G(mi, "selfHealLow%"), G(sr.oracleMetrics, "downs/f"), G(sr.oracleMetrics, "selfHealLow%"));
               std::printf("ORCHEAL %s %d  iaus healLate%% %.1f healAt%% %.1f dwh/f %.3f  |  oracle healLate%% %.1f healAt%% %.1f dwh/f %.3f\n", sc.name.c_str(), classOracle, G(mi, "healLate%"), G(mi, "healAt%"), G(mi, "dwh/f"), G(sr.oracleMetrics, "healLate%"), G(sr.oracleMetrics, "healAt%"), G(sr.oracleMetrics, "dwh/f"));   // the heal-timing and ally-survival bands (Playstyles.h): his heals on another begun under Policy.h kOneHitLine, allies down while he held a heal
               std::printf("ORCSTOP %s %s\n", sc.name.c_str(), StopLine(r.st).c_str());   // the search's stopping rule at work (Oracle.h OracleCfg), the SUBJECT's decisions over all the class's gap fights
-              PrintOrders(sc.name.c_str(), r.st, &r.iaus, &r.orc); if (!g_oracleSubjectOnly) PrintOrders((sc.name + " and his party").c_str(), r.stAll);
+              PrintRace(sc.name.c_str(), oc, r.st); PrintOrders(sc.name.c_str(), r.st, &r.iaus, &r.orc); if (!g_oracleSubjectOnly) PrintOrders((sc.name + " and his party").c_str(), r.stAll);
               for (const auto& kv : r.st.refused) std::printf("ORCREFUSED %s %ld %s\n", sc.name.c_str(), kv.second, kv.first.c_str());   // options the class filter refused, by reason
               // THE SHAPE READ (sim batch T2, Playstyles.h kShapeGate): IAUS and the class oracle on the SAME gap fights (the pair ORCSURV reads). The driver's
               // oracle gate parses SHAPE; SHAPEBAND is the per-band sheet marth reads. Informational here: the CHECKS line and the exit code never read it.

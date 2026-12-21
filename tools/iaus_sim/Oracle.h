@@ -344,7 +344,21 @@ namespace Sim {
     //            and the rule before 11-17 was K = 8): never a tuning setting; the results file records it.
     //   commit   how long a rollout HOLDS the option before the base policy takes over again (an attack order, a retreat, his own AI). It is
     //            part of the rollout MODEL, not a budget: the oracle itself is asked again at his next decision point.
-    struct OracleCfg { int K = 0, nMin = 8, ceiling = 128; double pOne = 0.001; double pair = -1.0;   /* pair: THE COST CUTS below (g_oraclePrune's comment); < 0 = off */ double H = 150.0, every = 0.0, commit = 2.5; double orderSec = 5.0; /* S5-C: an order to a place ends after this, or by a mark (OrderPick) */ double orderPair = -9.0; /* S5-F --oracle-order-pair: the ORDER race's pair width (< -1 = the action race's, pairW) */ double minDU = 1.0; int cuts = 1; /* the races' cost cuts, OraclePolicy::kCut* */ bool leadRule = true; /* strict road: the default is left on a lead (Choose). false = DIAGNOSTIC, the 0.3 rule of the other roads */ bool allFollowers = true, ext = true, split = true; };
+    // THE RACE RULES (`--oracle-race <name>`; ruling of marth, 2026-12-21, Docs/research/2026-12/gpu-architect-assessment.md; measured in iaus-sim-v4.md 31). ONE table:
+    // every number of the two-wave race is here. A changed number is a NEW version: the name and the version are written wherever a label is (OracleRaceTag), so labels
+    // of two rules are never mixed.
+    //   classic    the race described above (nMin, ceiling, pOne, pair): streams double until the best is told from every other. The default.
+    //   two-wave   wave 1: every option on `wave1` shared streams. STOP when no option can still be shown `gap` U better than IAUS's pick: its upper bound (mean paired
+    //              lead + t * se, one-sided, `alpha` shared out over the options compared) is under `gap`: the decision is a tie, the pick stands. Else wave 2: the best
+    //              `finalists` of the options still open, without twins, the pick, and the incumbent if it is open, on `wave2` streams. The best mean wins, and it leaves
+    //              the pick only on a lead that stands on FRESH streams (Choose, on every road): the label is the fresh lead, never the race's own.
+    //              Each wave is ONE request (RolloutAsk): all its cells at once, which is what the GPU engine will answer.
+    //   width      0 = the first wave runs every option. > 0: that many first (IAUS's order, the pick and the incumbent always), the rest only if it leaves the decision open.
+    struct RaceRule { const char* name; int version, wave1, finalists, wave2; double gap, alpha; int width; };
+    inline constexpr RaceRule kRaceRules[] = { { "classic", 1, 0, 0, 0, 0.0, 0.0, 0 }, { "two-wave", 1, 32, 4, 128, 0.3, 0.05, 0 } };
+    struct OracleCfg { int race = 0;   /* a row of kRaceRules */ int K = 0, nMin = 8, ceiling = 128; double pOne = 0.001; double pair = -1.0;   /* pair: THE COST CUTS below (g_oraclePrune's comment); < 0 = off */ double H = 150.0, every = 0.0, commit = 2.5; double orderSec = 5.0; /* S5-C: an order to a place ends after this, or by a mark (OrderPick) */ double orderPair = -9.0; /* S5-F --oracle-order-pair: the ORDER race's pair width (< -1 = the action race's, pairW) */ double minDU = 1.0; int cuts = 1; /* the races' cost cuts, OraclePolicy::kCut* */ bool leadRule = true; /* strict road: the default is left on a lead (Choose). false = DIAGNOSTIC, the 0.3 rule of the other roads */ bool allFollowers = true, ext = true, split = true; };
+
+    [[nodiscard]] inline std::string OracleRaceTag(const OracleCfg& c) { const RaceRule& r = kRaceRules[c.race]; return std::string(r.name) + "/" + std::to_string(r.version); }
 
     // One-sided Student-t critical value at p for n paired samples (df = n - 1): the Cornish-Fisher expansion about the normal quantile
     // (4.76 at n = 8 against the table's 4.785, 3.73 at 16, 3.37 at 32, 3.12 at 256 for p = 0.001). n < 2 has no variance: +infinity.
@@ -369,9 +383,11 @@ namespace Sim {
         // S5-C, the order race: windows he was asked at, options, rollouts, wins by mode, wins of a place no action of his was paired with, orders that stood, races the
         // ceiling ended, and per party size the winner's paired lead over the pass's own order (the winner of a race: it reads high)
         long orders = 0, orderOpts = 0, orderRolls = 0, unpaired = 0, orderKept = 0, orderBound = 0, orderSkip = 0, orderClust = 0, orderPass = 0 /* the pass went on */, freshN = 0; double freshU = 0; /* Choose's fresh lead over IAUS's answer, confirmed or not */ std::array<long, 6> modeWin{}, modeIaus{};
+        long waveRaces = 0, waveStops = 0, waveRolls = 0, freshRolls = 0;   // the two-wave race: races, those the first wave ended, the waves' rollouts, the confirmations'
         struct Lead { long n = 0, same = 0; double sum = 0; }; std::map<int, Lead> party;
         std::map<std::string, long> refused;   // option offers refused, by reason (ClassRefuses / RulingRefuses token)
         void Merge(const OracleStats& o) { decisions += o.decisions; options += o.options; rollouts += o.rollouts; streams += o.streams; twins += o.twins; bound += o.bound; standing += o.standing; unresolved += o.unresolved; unresolvedMax = std::max(unresolvedMax, o.unresolvedMax);
+            waveRaces += o.waveRaces; waveStops += o.waveStops; waveRolls += o.waveRolls; freshRolls += o.freshRolls;
             orders += o.orders; orderOpts += o.orderOpts; orderRolls += o.orderRolls; unpaired += o.unpaired; orderKept += o.orderKept; orderBound += o.orderBound; orderSkip += o.orderSkip; orderClust += o.orderClust; orderPass += o.orderPass; freshN += o.freshN; freshU += o.freshU; for (std::size_t i = 0; i < 6; ++i) { modeWin[i] += o.modeWin[i]; modeIaus[i] += o.modeIaus[i]; }
             for (const auto& kv : o.party) { Lead& l = party[kv.first]; l.n += kv.second.n; l.same += kv.second.same; l.sum += kv.second.sum; }
             for (const auto& kv : o.refused) refused[kv.first] += kv.second; }
@@ -569,10 +585,11 @@ namespace Sim {
         [[nodiscard]] bool cut(int c) const { return g_road == Road::Strict && (cfg.cuts & c); }
         [[nodiscard]] double pairW() const { return cfg.pair >= 0.0 && cut(kCutPair) ? std::max(cfg.pair, kTieU) : cfg.pair; }
         [[nodiscard]] double orderPairW() const { return cfg.orderPair < -1.0 ? pairW() : cfg.orderPair; }   // S5-F: the order race's own width (7.2 cut 4's table); unset = the action race's
-        [[nodiscard]] std::string DumpRaceTag(double pairUse, int ceil) const { char b[96]; std::snprintf(b, sizeof b, ",\"rp\":%.9g,\"nm\":%d,\"cl\":%d", pairUse, std::clamp(cfg.nMin, 1, ceil), ceil); return b; }   // S5-F review F12: the race a dumped decision ran (RunRace's pair, nmin, ceiling), so oracle_replay.py --check needs no hand-given settings
-        [[nodiscard]] bool leads() const { return g_road == Road::Strict && cfg.leadRule; }
+        [[nodiscard]] std::string DumpRaceTag(double pairUse, int ceil) const { char b[96]; std::snprintf(b, sizeof b, ",\"rp\":%.9g,\"nm\":%d,\"cl\":%d", pairUse, std::clamp(cfg.nMin, 1, ceil), ceil); return b + (two() ? ",\"race\":\"" + OracleRaceTag(cfg) + "\"" : std::string()); }   // S5-F review F12: the race a dumped decision ran (RunRace's pair, nmin, ceiling), so oracle_replay.py --check needs no hand-given settings
+        [[nodiscard]] bool leads() const { return two() || (g_road == Road::Strict && cfg.leadRule); }
+        [[nodiscard]] bool two() const { return kRaceRules[cfg.race].wave1 > 0; }   // the two-wave race
         [[nodiscard]] static std::uint64_t RaceSeed(Fight& F, std::size_t N, int ci, bool order) { if (g_road != Road::Strict) return F.R.g(); return Fight::Mix64(F.raceSeed ^ Fight::Mix64(static_cast<std::uint64_t>(F.now * 1000.0 + 0.5) * 31 + N * 7) ^ Fight::Mix64(static_cast<std::uint64_t>(ci * 2 + (order ? 1 : 0)) + 0xC2B2AE3D27D4EB4FULL)); }
-        struct Race { std::vector<std::vector<double>> U; std::vector<char> alive; std::vector<double> u; std::size_t best = 0, live = 0; int n = 0, ceil = 0; long retired = 0; std::uint64_t s0 = 0; };
+        struct Race { std::vector<std::vector<double>> U; std::vector<char> alive; std::vector<double> u; std::size_t best = 0, live = 0; int n = 0, ceil = 0; long retired = 0; std::uint64_t s0 = 0; bool open = true;   /* two-wave: the first wave left the decision open */ };
         [[nodiscard]] double until(const Fight& F) const { return cfg.H >= F.maxSec ? -1.0 : F.now + cfg.H; }
         [[nodiscard]] Fight Stream(const Fight& F, std::uint64_t s0, int k) const { SIM_PROF_ADD(RolloutCopy, 1); MFO_G0_COPY0 Fight G = F; MFO_G0_COPY1 G.trace = nullptr; G.lean = true; G.R.g.seed(s0 + 7919ULL * static_cast<std::uint64_t>(k)); if (g_road == Road::Strict && !g_moveFault->oracleAv) { if (const std::int64_t w = Fight::AvWindow(F.now); G.avHoldWin != w) { G.avHoldWin = w; G.avHold = F.avSeed; } /* the aversion draws of the window he is in are made: the foes have them */ G.avSeed = Fight::Mix64(s0 + 13ULL * static_cast<std::uint64_t>(k)); G.V.g.seed(Fight::Mix64(G.avSeed + 1)); StrictRedraw(G); } if (cfg.split) { G.split = true; G.splitSeed = s0 + 7919ULL * static_cast<std::uint64_t>(k); G.xs.clear(); } return G; }
         static double Lead(const std::vector<std::vector<double>>& U, std::size_t a, std::size_t b, double* sd) {   // the mean and the sample deviation of U[a] - U[b] over the streams both ran
@@ -605,17 +622,57 @@ namespace Sim {
             }
             r.best = best; r.live = live; r.n = n; return r;
         }
+        // ONE WAVE = ONE REQUEST: every cell (option of `opts`, stream of [from, to)) of one decision's race, no cell depending on another. The answer is one row an option, in
+        // the order of `opts`, cut at the first stream the option could not be applied on. Today the CPU plays them here one by one (Answer); the GPU engine answers the same request.
+        struct RolloutAsk { std::uint64_t seed = 0; std::vector<std::size_t> opts; int from = 0, to = 0; };
+        using RolloutAns = std::vector<std::vector<double>>;
+        template <class Roll> [[nodiscard]] RolloutAns Answer(const Fight& F, const RolloutAsk& q, const Roll& roll, long& rollouts) const {
+            RolloutAns a(q.opts.size());
+            for (std::size_t j = 0; j < q.opts.size(); ++j) for (int k = q.from; k < q.to; ++k) { Fight G = Stream(F, q.seed, k); if (!roll(G, q.opts[j])) break; a[j].push_back(Utility(G)); ++rollouts; }
+            return a; }
+        // THE TWO-WAVE RACE (kRaceRules). ask(RolloutAsk) -> RolloutAns. di = IAUS's pick, dl = the incumbent (-1 = none), group[i] = the first option that is the same order (an
+        // action is its own): an option of the pick's own group cannot keep a decision open. oracle_replay.py two_wave mirrors it line for line.
+        template <class Ask> static Race TwoWave(const RaceRule& rule, std::size_t N, std::uint64_t seed, int di, int dl, const std::vector<std::size_t>& group, int ceil, const Ask& ask) {
+            Race r; r.U.resize(N); r.alive.assign(N, 1); r.u.assign(N, -1e9); r.s0 = seed; const int n2 = std::min(rule.wave2, std::max(1, ceil)), n1 = std::min(rule.wave1, n2); r.ceil = n2;
+            const auto run = [&](const std::vector<std::size_t>& ids, int from, int to) { if (ids.empty() || from >= to) return; const RolloutAns a = ask(RolloutAsk{ seed, ids, from, to });
+                for (std::size_t j = 0; j < ids.size(); ++j) { const std::size_t i = ids[j]; auto& v = r.U[i]; v.insert(v.end(), a[j].begin(), a[j].end()); if (static_cast<int>(v.size()) < to) { r.alive[i] = 0; r.u[i] = -1e9; continue; } double sum = 0; for (double x : v) sum += x; r.u[i] = sum / double(v.size()); } };
+            int ref = di >= 0 ? di : dl; std::vector<std::size_t> first, rest;
+            for (std::size_t i = 0; i < N; ++i) (rule.width <= 0 || i < static_cast<std::size_t>(rule.width) || static_cast<int>(i) == di || static_cast<int>(i) == dl ? first : rest).push_back(i);
+            std::vector<char> ran(N, 0), open(N, 0); bool go = false;
+            const auto wave = [&](const std::vector<std::size_t>& ids) { run(ids, 0, n1); for (const std::size_t i : ids) ran[i] = r.alive[i]; if (ref >= 0 && !ran[static_cast<std::size_t>(ref)]) ref = -1;
+                long m = 0; for (std::size_t i = 0; i < N; ++i) m += ran[i] && static_cast<int>(i) != ref; const double t = TCrit(n1, rule.alpha / double(std::max(1L, m))); go = ref < 0 && m > 1;
+                for (std::size_t i = 0; i < N; ++i) { open[i] = 0; if (!ran[i] || static_cast<int>(i) == ref) continue; if (ref < 0) { open[i] = 1; continue; }
+                    double sd = 0; const double d = Lead(r.U, i, static_cast<std::size_t>(ref), &sd); open[i] = d + (sd > 0.0 ? t * sd / std::sqrt(double(n1)) : 0.0) >= rule.gap; go = go || (open[i] && group[i] != group[static_cast<std::size_t>(ref)]); } };
+            wave(first); if (go && !rest.empty()) wave(rest); else for (const std::size_t i : rest) r.alive[i] = 0;
+            r.n = n1; r.open = go;
+            if (!go) { r.best = N - 1; bool any = false; if (ref >= 0) r.best = static_cast<std::size_t>(ref); else for (std::size_t i = 0; i < N; ++i) if (ran[i] && (!any || r.u[i] > r.u[r.best])) { r.best = i; any = true; }
+                for (std::size_t i = 0; i < N; ++i) r.alive[i] = i == r.best; r.live = 1; return r; }
+            std::vector<std::size_t> order, fin; for (std::size_t i = 0; i < N; ++i) if (open[i]) order.push_back(i);
+            std::stable_sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) { return r.u[a] > r.u[b]; });
+            if (ref >= 0) fin.push_back(static_cast<std::size_t>(ref)); const std::size_t most = fin.size() + static_cast<std::size_t>(rule.finalists);
+            for (const std::size_t i : order) { if (fin.size() >= most) break; if (std::any_of(fin.begin(), fin.end(), [&](std::size_t f) { return r.U[f] == r.U[i]; })) { ++r.retired; continue; } fin.push_back(i); }   // a twin of a finalist brings nothing
+            if (dl >= 0 && open[static_cast<std::size_t>(dl)] && std::find(fin.begin(), fin.end(), static_cast<std::size_t>(dl)) == fin.end()) fin.push_back(static_cast<std::size_t>(dl));
+            std::sort(fin.begin(), fin.end()); std::fill(r.alive.begin(), r.alive.end(), 0); for (const std::size_t i : fin) r.alive[i] = 1;
+            run(fin, n1, n2); r.n = n2; r.best = fin[0]; for (const std::size_t i : fin) { if (r.u[i] > r.u[r.best]) r.best = i; r.live += r.alive[i] != 0; }   // the first of equal means stands
+            return r; }
+        // The confirmation's streams under the two-wave race: a pair is asked for as ONE request, and what was drawn once is kept (the spell regret reads the same luck).
+        template <class Ask> struct FreshBook { const Ask& ask; std::uint64_t seed; std::vector<std::vector<double>> U;
+            void Need(const std::vector<std::size_t>& ids, int K) { std::vector<std::size_t> want; for (const std::size_t i : ids) if (U[i].empty()) want.push_back(i); if (want.empty()) return; const RolloutAns a = ask(RolloutAsk{ seed, want, kFreshK, kFreshK + K }); for (std::size_t j = 0; j < want.size(); ++j) U[want[j]] = a[j]; }
+            std::optional<double> operator()(std::size_t i, int k) const { if (static_cast<std::size_t>(k) >= U[i].size()) return std::nullopt; return U[i][static_cast<std::size_t>(k)]; }
+            // the lead of a over b as a LABEL: 0 unless the race shows one and the fresh streams confirm it
+            double Label(const Race& R, std::size_t a, std::size_t b, int K) { if (a == b || R.U[a].empty() || R.U[b].empty()) return 0.0; double sd = 0; const double d = Lead(R.U, a, b, &sd); if (!Beats(d, sd, std::min(R.U[a].size(), R.U[b].size()))) return 0.0;
+                Need({ a, b }, K); const double f = Lead(U, a, b, &sd); return Beats(f, sd, std::min(U[a].size(), U[b].size())) ? f : 0.0; } };
         // THE PICK ON THE STRICT ROAD (review finding 2). A race's winner is the highest of N noisy means: taken as it is, the oracle plays the noise. Its default is what
         // IAUS would do, then what he is on IF he was put on it by a confirmed lead (else the first Free of a fight, which nobody chose, would be a default nothing leaves). Each is left only on a PAIRED lead of the winner over 2 standard errors and over a tie's width, and only when the same lead
         // stands on streams the race has not seen (fresh(i, k), the same luck for both). The fresh lead of the race's winner over IAUS's own answer is `fresh` (no race selected it: unbiased, read it whether it confirms or not). `won` is the same number
         // where it did confirm: conditioned on that, so it reads high.
         struct Pick { std::size_t best = 0; bool left = false; double won = 0.0; bool drawn = false; double fresh = 0.0; };   // left: IAUS's answer was left for the race's winner, on a confirmed lead (won). The incumbent standing = not left: its lead is the race's own (Lead)
         [[nodiscard]] static bool Beats(double d, double sd, std::size_t n) { return n >= 2 && d > kTieU && d > 2.0 * sd / std::sqrt(double(n)); }
-        template <class Fresh> static Pick Choose(const Race& R, int iausIdx, int lastIdx, const Fresh& fresh) {
+        template <class Fresh> static Pick Choose(const Race& R, int iausIdx, int lastIdx, Fresh&& fresh) {
             Pick p; p.best = R.best; std::vector<std::vector<double>> FU(R.U.size());
             for (const int di : { iausIdx, lastIdx }) { if (di < 0 || R.U[static_cast<std::size_t>(di)].empty() || static_cast<std::size_t>(di) == p.best) continue; const auto d = static_cast<std::size_t>(di);
                 double sd = 0; double m = Lead(R.U, p.best, d, &sd); bool go = Beats(m, sd, std::min(R.U[p.best].size(), R.U[d].size()));
-                if (go) { const int K = std::max(8, R.n); for (const std::size_t i : { p.best, d }) while (static_cast<int>(FU[i].size()) < K) { const std::optional<double> v = fresh(i, static_cast<int>(FU[i].size())); if (!v) break; FU[i].push_back(*v); }
+                if (go) { const int K = std::max(8, R.n); if constexpr (requires { fresh.Need(std::vector<std::size_t>{}, K); }) fresh.Need({ p.best, d }, K); for (const std::size_t i : { p.best, d }) while (static_cast<int>(FU[i].size()) < K) { const std::optional<double> v = fresh(i, static_cast<int>(FU[i].size())); if (!v) break; FU[i].push_back(*v); }
                     m = Lead(FU, p.best, d, &sd); go = Beats(m, sd, std::min(FU[p.best].size(), FU[d].size())); if (di == iausIdx) { p.drawn = true; p.fresh = m; } }
                 if (!go) { p.best = d; p.left = false; p.won = 0.0; } else if (di == iausIdx) { p.left = true; p.won = m; } }
             if (static_cast<int>(p.best) == iausIdx) { p.left = false; p.won = 0.0; }
@@ -734,15 +791,17 @@ namespace Sim {
                 G.move->claim[static_cast<std::size_t>(ci)].pick = given(opt[i]); RolloutPolicy rp;
                 if (opt[i].k) { rp.firstCi = ci; rp.firstUntil = F.now + 1.0; rp.first = [&, i](Fight& H) { Opt o; o.k = opt[i].k; if (!Apply(H, ci, o, cfg.commit, cfg.every)) return false; MoveNoteFront(H.move->claim[static_cast<std::size_t>(ci)], opt[i].pick.act); return true; }; }
                 RunFor(G, rp, until(F)); return true; };
-            long rolls = 0; const std::uint64_t seed = RaceSeed(F, N, ci, true); const Race R = RunRace(F, N, seed, guard, roll, rolls, orderPairW());
+            long rolls = 0; const std::uint64_t seed = RaceSeed(F, N, ci, true); const auto ask = [&](const RolloutAsk& r) { return Answer(F, r, roll, rolls); }; std::vector<std::size_t> group; if (two()) for (std::size_t i = 0; i < N; ++i) { std::size_t j = 0; while (!opt[j].Same(opt[i])) ++j; group.push_back(j); }
+            const Race R = two() ? TwoWave(kRaceRules[cfg.race], N, seed, ii, last != ii ? last : -1, group, cfg.K > 0 ? cfg.K : cfg.ceiling, ask) : RunRace(F, N, seed, guard, roll, rolls, orderPairW()); const long raceRolls = rolls;
             const auto& U = R.U; std::size_t best = R.best;
             const auto label = [&](const OrdOpt& o, bool forIaus = false) { return std::string("order:") + (o.pass && !forIaus ? "pass:" : "") + kModeName[static_cast<std::size_t>(o.pick.mode)] + ":" + KindName(o.pick); };   // free:own_end = to the end
             Pick pk; pk.best = best; int dumpDi = -1, dumpDl = -1;
             if (leads()) { 
                 // an order is left for another order, not for the action it was paired with: what stands for it is its best row (the action race decides the action anyway)
                 const auto row = [&](int i) { int b = i; for (std::size_t j = 0; j < N; ++j) if (opt[j].Same(opt[static_cast<std::size_t>(i)]) && (U[j].size() > U[static_cast<std::size_t>(b)].size() || (U[j].size() == U[static_cast<std::size_t>(b)].size() && R.u[j] > R.u[static_cast<std::size_t>(b)]))) b = static_cast<int>(j); return b; };
-                if (!g_moveFault->oracleBest) { dumpDi = row(ii); dumpDl = last != ii ? row(last) : -1; pk = Choose(R, dumpDi, dumpDl, FreshOf(F, seed, roll, rolls)); } best = pk.best; }
+                if (!g_moveFault->oracleBest) { dumpDi = row(ii); dumpDl = last != ii ? row(last) : -1; pk = two() ? Choose(R, dumpDi, dumpDl, FreshBook<decltype(ask)>{ ask, seed, std::vector<std::vector<double>>(N) }) : Choose(R, dumpDi, dumpDl, FreshOf(F, seed, roll, rolls)); } best = pk.best; }
             else if (R.alive[static_cast<std::size_t>(last)] && R.u[static_cast<std::size_t>(last)] >= R.u[best] - 0.3) best = static_cast<std::size_t>(last);   // a person does not dither
+            const long rollsPicked = rolls;   // a dump's own rollouts are not the race's
             if (g_oracleDump && subj && (g_oracleDumpWhat & 2) && dumped[1]++ % std::max(1, g_oracleDumpEvery) == 0) {
                 bool comma = false; const int dumpK = std::max(R.ceil, g_oracleDumpStreams);
                 std::string o = "{\"t\":" + std::to_string(F.now) + ",\"order\":1,\"n\":" + std::to_string(R.n) + DumpRaceTag(orderPairW(), R.ceil) + ",\"best\":" + std::to_string(R.best) + ",\"last\":" + std::to_string(last) + ",\"pick\":" + std::to_string(best) + ",\"di\":" + std::to_string(dumpDi) + ",\"dl\":" + std::to_string(dumpDl) + (leads() ? ",\"lead\":1" : "") + ",\"opts\":[";
@@ -755,7 +814,7 @@ namespace Sim {
                 o += "]}\n"; std::fputs(o.c_str(), g_oracleDump); std::fflush(g_oracleDump); }
             if (peek) peek(opt, R, best);
             const OrdOpt& w = opt[best]; const bool same = w.pass || w.pick.SameOrder(opt[0].pick); won = w.pass ? OrderPick{} : w.pick;   // an order that is given left the pass on a lead
-            { OracleStats one; one.orders = 1; one.orderOpts = static_cast<long>(N); one.orderRolls = rolls; one.unpaired = !w.paired; one.orderKept = static_cast<int>(best) == last; one.orderPass = w.pass; one.freshN = pk.drawn; one.freshU = pk.fresh; one.orderBound = R.live > 1; one.orderClust = clustered; if (!w.pass) ++one.modeWin[static_cast<std::size_t>(w.pick.mode)]; ++one.modeIaus[static_cast<std::size_t>(iausMode)];
+            { OracleStats one; one.orders = 1; one.orderOpts = static_cast<long>(N); one.orderRolls = rolls; one.unpaired = !w.paired; one.orderKept = static_cast<int>(best) == last; one.orderPass = w.pass; one.freshN = pk.drawn; one.freshU = pk.fresh; one.orderBound = R.live > 1; one.orderClust = clustered; if (two()) { one.waveRaces = 1; one.waveStops = !R.open; one.waveRolls = raceRolls; one.freshRolls = rollsPicked - raceRolls; } if (!w.pass) ++one.modeWin[static_cast<std::size_t>(w.pick.mode)]; ++one.modeIaus[static_cast<std::size_t>(iausMode)];
               { auto& l = one.party[static_cast<int>(F.ctl.size())]; l.n = 1; l.same = same; l.sum = same ? 0.0 : pk.left ? pk.won : Lead(U, best, 0, nullptr); }
               st.Merge(one); if (subj) stSubj.Merge(one); }
             if (subj && modeLines) {
@@ -776,7 +835,7 @@ namespace Sim {
                     std::size_t mb = N; for (std::size_t i = 0; i < N; ++i) if (!opt[i].pass && static_cast<std::size_t>(opt[i].pick.mode) == md && !U[i].empty() && (mb == N || U[i].size() > U[mb].size() || (U[i].size() == U[mb].size() && R.u[i] > R.u[mb]))) mb = i;   // of those that stood longest
                     if (mb == N) { o += std::string("  ") + kModeName[md] + " -"; continue; }
                     double sd = 0; const double d = Lead(U, best, mb, &sd); const std::size_t k = std::min(U[best].size(), U[mb].size()); std::snprintf(b, sizeof b, "  %s u=%.3f n=%zu lead=%.3f se=%.3f", kModeName[md], R.u[mb], U[mb].size(), d, sd / std::sqrt(double(std::max<std::size_t>(1, k)))); o += b; }
-                orderLines->push_back(o); }
+                if (two()) o += "  race=" + OracleRaceTag(cfg); orderLines->push_back(o); }
             if (subj && orderSit && !same && (leads() ? pk.left : !R.alive[0])) {
                 const double dU = pk.left ? pk.won : Lead(U, best, static_cast<std::size_t>(ii), nullptr);
                 if (dU >= cfg.minDU) { SitRec& r = (*orderSit)[(offered ? label(opt[0], true) : std::string("order:") + kModeName[static_cast<std::size_t>(iausMode)] + ":refused") + "|" + label(w) + "|" + (w.paired ? "ranked" : "unpaired") + "|" + Situation(x, sv.sn)]; ++r.n; r.dU += dU; } }
@@ -849,17 +908,19 @@ namespace Sim {
                 if (!Apply(G, ci, opt[i], cfg.commit, cfg.every)) return false;   // it cannot be done now
                 if (note && opt[i].k && opt[i].ext == Ext::None && opt[i].k->family != Family::Posture) MoveNoteFront(G.move->claim[static_cast<std::size_t>(ci)], RankedOf(*opt[i].k, none));
                 RolloutPolicy rp; RunFor(G, rp, until(F)); return true; };
-            Race R = RunRace(F, N, RaceSeed(F, N, ci, false), guard, roll, st.rollouts, pairW()); auto& U = R.U; auto& alive = R.alive; auto& u = R.u; std::size_t best = R.best; const std::size_t live = R.live; const int n = R.n, ceil = R.ceil; const std::uint64_t s0 = R.s0; const long retired = R.retired;
+            // the defaults of the pick (leads()): IAUS's own, then the action he is on if a lead put him there. The two-wave race is run against them, so they are known before it
+            int di = -1, dl = -1; bool held1 = false; if (leads()) { for (std::size_t i = 0; i < N; ++i) { if (opt[i].ext != Ext::None) continue; if (!opt[i].k) { if (!iausPick) di = static_cast<int>(i); continue; } if (iausPick && di < 0 && KeyOf(*opt[i].k) == KeyOf(*iausPick)) di = static_cast<int>(i); if (c.hasLastKey && dl < 0 && KeyOf(*opt[i].k) == c.lastKey) dl = static_cast<int>(i); }
+                if (wonAct.size() < F.ctl.size()) wonAct.resize(F.ctl.size(), { false, Key{} }); const auto& won = wonAct[static_cast<std::size_t>(ci)]; held1 = dl >= 0 && won.first && won.second == c.lastKey; if (!held1 && di >= 0) dl = -1; }
+            const std::uint64_t raceSeed = RaceSeed(F, N, ci, false); const auto ask = [&](const RolloutAsk& r) { return Answer(F, r, roll, st.rollouts); }; FreshBook<decltype(ask)> book{ ask, raceSeed, std::vector<std::vector<double>>(two() ? N : 0) }; std::vector<std::size_t> group; if (two()) for (std::size_t i = 0; i < N; ++i) group.push_back(i);
+            Race R = two() ? TwoWave(kRaceRules[cfg.race], N, raceSeed, di, dl, group, cfg.K > 0 ? cfg.K : cfg.ceiling, ask) : RunRace(F, N, raceSeed, guard, roll, st.rollouts, pairW()); auto& U = R.U; auto& alive = R.alive; auto& u = R.u; std::size_t best = R.best; const std::size_t live = R.live; const int n = R.n, ceil = R.ceil; const std::uint64_t s0 = R.s0; const long retired = R.retired;
             const auto lead = [&](std::size_t a, std::size_t b, double* sd) { return Lead(U, a, b, sd); };
-            { OracleStats one; one.options = static_cast<long>(N); one.streams = n; one.decisions = 1; one.rollouts = st.rollouts - rollouts0; one.twins = retired;
+            { OracleStats one; one.options = static_cast<long>(N); one.streams = n; one.decisions = 1; one.rollouts = st.rollouts - rollouts0; one.twins = retired; if (two()) { one.waveRaces = 1; one.waveStops = !R.open; one.waveRolls = one.rollouts; }
               if (live > 1) { one.bound = 1; one.standing = static_cast<long>(live); double other = -1e9; for (std::size_t i = 0; i < N; ++i) if (alive[i] && i != best) other = std::max(other, u[i]); one.unresolved = one.unresolvedMax = u[best] - other; }
               const long r = one.rollouts; one.rollouts = 0; st.Merge(one); one.rollouts = r; if (ci == 0) stSubj.Merge(one); }
             // pick: the best; the action he is already on wins when it still stands (not separated from the best) and is within 0.3 U of it (a person does not dither)
             // On the strict road: IAUS's own pick, then the action he is on, each left on a confirmed lead (Choose). A pick that is not among the options has no row to stand on.
-            int dumpDi = -1, dumpDl = -1;
-            if (leads()) { int di = -1, dl = -1; for (std::size_t i = 0; i < N; ++i) { if (opt[i].ext != Ext::None) continue; if (!opt[i].k) { if (!iausPick) di = static_cast<int>(i); continue; } if (iausPick && di < 0 && KeyOf(*opt[i].k) == KeyOf(*iausPick)) di = static_cast<int>(i); if (c.hasLastKey && dl < 0 && KeyOf(*opt[i].k) == c.lastKey) dl = static_cast<int>(i); }
-                if (wonAct.size() < F.ctl.size()) wonAct.resize(F.ctl.size(), { false, Key{} }); auto& won = wonAct[static_cast<std::size_t>(ci)]; const bool held1 = dl >= 0 && won.first && won.second == c.lastKey;
-                dumpDi = di; dumpDl = held1 || di < 0 ? dl : -1; const Pick pk = Choose(R, di, dumpDl, FreshOf(F, s0, roll, st.rollouts)); best = pk.best; const bool act1 = opt[best].k && opt[best].ext == Ext::None;
+            int dumpDi = -1, dumpDl = -1; Pick pk; pk.best = best; const long rolls1 = st.rollouts;
+            if (leads()) { auto& won = wonAct[static_cast<std::size_t>(ci)]; dumpDi = di; dumpDl = dl; pk = two() ? Choose(R, di, dl, book) : Choose(R, di, dl, FreshOf(F, s0, roll, st.rollouts)); best = pk.best; const bool act1 = opt[best].k && opt[best].ext == Ext::None;
                 if (pk.left && act1) won = { true, KeyOf(*opt[best].k) }; else if (!(act1 && won.first && KeyOf(*opt[best].k) == won.second)) won.first = false; }
             else if (c.hasLastKey) for (std::size_t i = 0; i < N; ++i) if (alive[i] && opt[i].k && opt[i].ext == Ext::None && KeyOf(*opt[i].k) == c.lastKey && u[i] >= u[best] - 0.3) { best = i; break; }
             if (g_oracleDump && subj && (g_oracleDumpWhat & 1) && dumped[0]++ % std::max(1, g_oracleDumpEvery) == 0) { const int dumpK = std::max(ceil, g_oracleDumpStreams);
@@ -877,8 +938,10 @@ namespace Sim {
                     o += "],\"f\":["; if (!U[i].empty()) for (int q = 0; q < dumpK; ++q) { Fight G = Stream(F, s0, kFreshK + q); if (!roll(G, i)) break; char nb[32]; std::snprintf(nb, sizeof nb, "%s%.4f", q ? "," : "", Utility(G)); o += nb; }
                     o += "]}"; }
                 o += "]}\n"; std::fputs(o.c_str(), g_oracleDump); std::fflush(g_oracleDump); }   // one fputs per decision: whole lines from every worker thread
+            // Under the two-wave race a label is the FRESH lead of the option played (0 unless race and fresh streams both show it), and a divergence is a pick with one. Else, as before:
             // what IAUS's own pick costs: the oracle's PAIRED lead over it, on the streams both ran (an option dropped early ran fewer)
-            auto cost = [&](std::size_t i) { return U[i].empty() ? 0.0 : lead(best, i, nullptr); };
+            auto cost = [&](std::size_t i) { return two() ? book.Label(R, best, i, std::max(8, n)) : U[i].empty() ? 0.0 : lead(best, i, nullptr); };
+            const auto dropped = [&](std::size_t i) { return two() ? cost(i) > 0.0 : !alive[i]; };
             ++decisions;
             // the disagreement with IAUS's own pick
             std::size_t ii = opt.size() - 1; if (iausPick) for (std::size_t i = 0; i < opt.size(); ++i) if (opt[i].k && opt[i].ext == Ext::None && KeyOf(*opt[i].k) == KeyOf(*iausPick)) { ii = i; break; }
@@ -886,7 +949,7 @@ namespace Sim {
                 ++subjDec;
                 if (gen) for (const Candidate& k : acts) ++(*gen)[static_cast<std::size_t>(k.family)];
                 const double dU = cost(ii);
-                if (sit && ii != best && !alive[ii] && dU >= cfg.minDU) {   // review F1: only a pick the race DROPPED is a divergence; one still standing was not told apart from the oracle's
+                if (sit && ii != best && dropped(ii) && dU >= cfg.minDU) {   // review F1: only a pick the race DROPPED is a divergence; one still standing was not told apart from the oracle's
                     const bool iFound = !iausPick || ii != opt.size() - 1;   // IAUS's pick is among the options (idle is last and has no candidate)
                     const Opt& ob = opt[best]; bool ranked = false;
                     if (ob.k) for (const Scored& r : sv.d.ranked) if (r.idx < acts.size() && &acts[r.idx] == ob.k) { ranked = true; break; }
@@ -900,7 +963,7 @@ namespace Sim {
                 std::size_t bc = N; for (std::size_t i = 0; i < N; ++i) if (isCast(i) && !U[i].empty() && (bc == N || u[i] > u[bc])) bc = i;
                 if (isCast(best)) bc = best;
                 ++reg->decisions;
-                auto regretOf = [&](std::size_t i) { return (bc != N && i != bc && !alive[i] && !U[i].empty()) ? std::max(0.0, lead(bc, i, nullptr)) : 0.0; };
+                auto regretOf = [&](std::size_t i) { if (two()) return bc == N ? 0.0 : book.Label(R, bc, i, std::max(8, R.n)); return (bc != N && i != bc && !alive[i] && !U[i].empty()) ? std::max(0.0, lead(bc, i, nullptr)) : 0.0; };
                 const bool iCast = iausPick && CastFamily(iausPick->family);
                 if (reg->alt.size() < altKey.size()) { reg->alt.resize(altKey.size(), 0.0); reg->altMiss.resize(altKey.size(), 0); }
                 for (std::size_t a = 0; a < altKey.size(); ++a) {   // the same rule for an alternate table's pick
@@ -934,7 +997,7 @@ namespace Sim {
             }
             if (log) {
                 const double dU = cost(ii);
-                if (ii != best && !alive[ii] && dU >= cfg.minDU) {   // review F1, as above
+                if (ii != best && dropped(ii) && dU >= cfg.minDU) {   // review F1, as above
                     ++disagreed; dUSum += dU;
                     const Candidate* a = opt[ii].k; const Candidate* b = opt[best].k;
                     Disagreement& g = (*log)[opt[ii].Label() + " -> " + opt[best].Label()]; ++g.n; g.dU += dU;
@@ -945,6 +1008,7 @@ namespace Sim {
                     g.playerHp += F.b[0].c.hp / std::max(1.0f, F.b[0].c.hpMax); g.nearDist += nd < 1e8f ? nd : 0;
                 }
             }
+            if (two()) { st.freshRolls += st.rollouts - rolls1; if (subj) stSubj.freshRolls += st.rollouts - rolls1; }
             // act
             const Opt& o = opt[best]; const Candidate* k = o.k; Tally& t = F.t;
             const Key key = k ? KeyOf(*k) : Key{ Family::kCount, PostureKind::None, static_cast<std::uint32_t>(o.ext) * 1000u + static_cast<std::uint32_t>(o.idx + 1), o.target };

@@ -18,7 +18,7 @@
 #   3. the gap oracle shape (tune_driver.py gap_cmd with ORACLE_CUTS, --spell-regret, --gap-dump, --oracle-dump) for knight, archer,
 #      mage, healer, seeds 6001 and 6002, one natural fight each (the driver plays 4 + 1 scenario: the code path is the same).
 #   4. --mode-test (flat and on the places), --spot-test, a loot report, --util-test, --mode-unit, --env-test.
-#   5. SIM_CLITEST=1 run.sh, test_tune_driver.py, test_mode_accept.py, live/test_live.py, tools/iaus_harness/run.sh (pass / fail).
+#   5. SIM_CLITEST=1 run.sh, test_tune_driver.py, test_mode_accept.py, test_oracle_replay.py, live/test_live.py, tools/iaus_harness/run.sh (pass / fail).
 # "Determinism" = every job's output at --threads 1 equals its output at --threads 8 (both binaries).
 set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -112,7 +112,7 @@ echo "PROOF ITEMS 1-4: $n jobs x 2 thread counts, $fail difference(s)"
 if [[ $TESTS == 1 ]]; then
     t5=0
     (cd "$ROOT" && SIM_OUT="$NB" SIM_NOBUILD=1 SIM_CLITEST=1 taskset -c "$CPUS" nice -n 10 tools/iaus_sim/run.sh > "$PD/clitest.log" 2>&1); grep -q "CLI-CHECK FAILED" "$PD/clitest.log" && { echo "ITEM5 SIM_CLITEST: FAILED"; grep "CLI-CHECK FAILED" "$PD/clitest.log"; t5=1; } || echo "ITEM5 SIM_CLITEST: pass ($(tail -n 1 "$PD/clitest.log" | cut -c1-120))"
-    for py in tools/iaus_sim/test_tune_driver.py tools/iaus_sim/test_mode_accept.py tools/iaus_sim/live/test_live.py; do
+    for py in tools/iaus_sim/test_tune_driver.py tools/iaus_sim/test_mode_accept.py tools/iaus_sim/test_oracle_replay.py tools/iaus_sim/live/test_live.py; do
         (cd "$ROOT" && taskset -c "$CPUS" nice -n 10 python3 "$py" > "$PD/$(basename "$py").log" 2>&1) && echo "ITEM5 $py: pass" || { echo "ITEM5 $py: FAILED (see $PD/$(basename "$py").log)"; t5=1; }; done
     (cd "$ROOT" && TMPDIR="$PD" taskset -c "$CPUS" nice -n 10 tools/iaus_harness/run.sh > "$PD/harness.log" 2>&1) && echo "ITEM5 iaus_harness: pass ($(tail -n 1 "$PD/harness.log" | cut -c1-120))" || { echo "ITEM5 iaus_harness: FAILED"; t5=1; }
     fail=$((fail + t5))

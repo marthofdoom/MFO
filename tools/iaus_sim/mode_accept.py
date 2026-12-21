@@ -102,8 +102,8 @@ def parse(paths):
             if not t: continue
             if t[0] == 'ACCEPTRUN':
                 if not done: raise ValueError('%s: a run that did not finish' % p)
-                h = kv(t[1:]); done = False
-                for k in ('gen', 'family', 'caps', 'k', 'bin', 'tune', 'world'):
+                h = kv(t[1:]); done = False; h.setdefault('race', 'classic/1')   # which race made the labels (Oracle.h kRaceRules): two rules are never judged together
+                for k in ('gen', 'family', 'caps', 'k', 'bin', 'tune', 'world', 'race'):
                     if same.setdefault(k, h[k]) != h[k]: raise ValueError('%s: %s %s, not %s' % (p, k, h[k], same[k]))
                 for k in ('seed', 'places', 'drawn'):
                     if same.setdefault((h['set'], k), h[k]) != h[k]: raise ValueError('%s: two runs of set %s with different %s' % (p, h['set'], k))
