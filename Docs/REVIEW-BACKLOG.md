@@ -4908,9 +4908,11 @@ Reviewer verdict: MERGE, nothing above SEV-4.
 
 ### MFO-B1017 (SEV-4) -- raycheck: the number of repeated launches has no limit (review F1; G5b fixes it)
 Reviewer's text: "A run where many launches pass 20 ms at first and drop under it on repeat still says PASS. The verdict line prints only the middle time. The answers of the repeated launches are discarded and never compared with the first launch's. Fix: fail above a small count, put `raw_max_ms` and `repeated` in the verdict line, and memcmp the repeats."
+- CLOSED by G5b (`feat/gpu-g5b`): `raycheck_host.cpp`: more than `kMaxRepeated` (3) repeated launches fail, every repeat's rows are compared with the first launch's, the verdict line prints `raw_max_ms` and the repeat count.
 
 ### MFO-B1018 (SEV-4) -- raycheck: the 20 ms limit sits at the cost of one hard route (review F2; G5b fixes it)
 Reviewer's text: "the PASS run's longest launch was 19.54 ms against the 20 ms limit (FindPath, not repeated) [...] so any G5b or G5c script that copies this step can fail by chance. The route limit needs a decision, not more repeats." Decision (coordinator, 2026-12-21): a launch that holds more than one query keeps 20 ms; a launch of ONE unsplittable route is judged against 60 ms, printed on its own.
+- CLOSED by G5b (`feat/gpu-g5b`): a route the host saw close `kSoloExpand` (1,000) triangles or more is launched alone, planned before any launch, judged against 60 ms (`kSoloMs`) and printed as `one_route_launches`. Every launch of more than one query keeps 20 ms.
 
 ### MFO-B1019 (SEV-5) -- the fuzz never fills GenTermsOf's guards and buffs terms (review F3)
 Reviewer's text: "their plants set them to 0 and 1. A term short by one would pass. Both are correct by reading. Fix: a named board for `guards`, and \"one short\" plants."
@@ -4920,3 +4922,4 @@ Reviewer's text: "A flag raised by an earlier direct `q::CastRay` or `path::Find
 
 ### MFO-B1021 (SEV-5) -- MAP.md G5a entry: EnvCapsFor field names and FactsOf's file are wrong (review F5)
 Reviewer's text: "real ones: tris, heap, corridor, portals, path, cross. `FactsOf` is listed under `EnvQuery.cpp` but lives in `Spots.cpp`."
+- CLOSED by G5b (`feat/gpu-g5b`): MAP.md names the real fields and `Spots.cpp`.
