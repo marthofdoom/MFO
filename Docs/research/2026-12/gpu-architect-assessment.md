@@ -15,6 +15,10 @@
 >    and the app shows the real use, temperatures, watts and the time left at the present setting. A paused run may also free the card's memory
 >    (state saved to host or disk). CPU worker count gets the same kind of control.
 > 7. Slow spots: "isolate each slow spot and figure out how to do it on the GPU properly". The build follows the measured before / after table.
+> CORRECTION 2026-12-21 (feat/oracle-race cb82cb07, _agentlogs/mfo/oracle-race.md, 211 new recorded races, 8 classes): the "2.2x fewer
+> rollouts" of section 10.2 does NOT hold against today's race. It was measured without the twin and pair cuts that already end most ties cheaply.
+> Two-wave: order races 1.2x cheaper but -0.06 U (se 0.04); action races 1.4x MORE expensive (0.71x) and miss real gaps slightly more often.
+> The brief's stop rule fired; not built. Speed figures that included the 2.2x drop it (the S5-F check is about 89 / device speed-up days).
 > 8. No cloud rental ("Probably not worth it for that price sadly"): one card, wave32, no multi-device work.
 
 2026-12-21, Opus 5.5 (GPU architect), asked for by marth. Part I was written and committed before any of our GPU plans was read.
