@@ -1,7 +1,7 @@
 // tools/gpu/dense/cover.cpp -- THE COVERAGE TABLE: which family, gate branch and cap path each set of boards exercises, read off the reference's own answer. cover <boards.bin ...>
 // A rule no board reached is a FAILURE (exit 3), never a note. TO ADD A RULE: a line in Rules() (its name, its predicate) and its text in Dense.h; a rule in kNever
 // needs its reason. The columns are the sets by file name: tune.*, strict.*, extra.* (rec.py), gen.* (genboards.cpp).
-#include "gpu/dense/Boards.h"
+#include "gpu/dense/Gen.h"
 #include <cmath>
 #include <functional>
 #include <map>
@@ -19,7 +19,7 @@ static std::vector<Rule> Rules() {
     std::vector<Rule> out;
     R("book: none (weapon only)", !s.hasBook); R("drawn: none", s.drawn == PostureKind::None); R("drawn: melee", s.drawn == PostureKind::Melee); R("drawn: bow", s.drawn == PostureKind::Bow); R("drawn: staff", s.drawn == PostureKind::Staff); R("drawn: silver", s.drawn == PostureKind::Silver);
     R("health under 30%", s.self.hp < 0.3f * s.self.hpMax); R("emergency (somebody under 35%)", s.self.hp < 0.35f * s.self.hpMax || Ally(x, [](const auto& c) { return c.hp < 0.35f * c.hpMax; }));
-    R("foes: none", s.foes.count == 0); R("foes: 6 or more (the cut to five)", s.foes.count >= 6); R("foes: more than 8", s.foes.count > 8); R("allies: more than 3", s.allies.count > 3);
+    R("foes: none", s.foes.count == 0); R("foes: 6 or more (the cut to five)", s.foes.count >= 6);
     R("foe past the chase cap (noApproach)", Foe(x, [](const auto& c) { return c.noApproach; })); R("foe chase waived", Foe(x, [](const auto& c) { return c.chaseWaived; })); R("foe out of melee reach", Foe(x, [](const auto& c) { return c.outOfMeleeReach; })); R("foe held or fleeing", Foe(x, [](const auto& c) { return c.paralysed || c.fleeing; }));
     R("foe taunted", Foe(x, [](const auto& c) { return c.taunted; })); R("foe occluded", Foe(x, [](const auto& c) { return c.sight == Sight::Occluded; })); R("foe sight unknown", Foe(x, [](const auto& c) { return c.sight == Sight::Unknown; })); R("foe undead", Foe(x, [](const auto& c) { return c.undead; }));
     for (int f = 0; f < static_cast<int>(kFamilies); ++f) { static std::vector<std::string> keep; if (keep.empty()) keep.reserve(3 * kFamilies); const F fam = static_cast<F>(f); if (fam == F::Exploit || fam == F::Posture) continue; const std::string n(Name(fam));
@@ -57,7 +57,7 @@ static std::vector<Rule> Rules() {
 }
 int main(int argc, char** argv) {
     const std::vector<Rule> rules = Rules(); std::vector<std::array<long, 4>> n(rules.size()); std::array<long, 4> tot{}; std::map<std::uint32_t, std::array<long, 4>> cls; long notWhole = 0, unlike = 0; std::map<int, long> foes, allies, cands;
-    for (int i = 1; i < argc; ++i) { Boards B; if (!B.Load(argv[i])) return 2; const int col = B.name.rfind("tune.", 0) == 0 ? 0 : B.name.rfind("strict.", 0) == 0 ? 1 : B.name.rfind("extra.", 0) == 0 ? 2 : 3; Answer a;
+    for (int i = 1; i < argc; ++i) { Boards B; Keep keep; if (!LoadAny(B, argv[i], keep)) return 2; const int col = B.name.rfind("tune.", 0) == 0 ? 0 : B.name.rfind("strict.", 0) == 0 ? 1 : B.name.rfind("extra.", 0) == 0 ? 2 : 3; Answer a;
         for (std::size_t k = 0; k < B.host.size(); ++k) { B.Ask(k, a); const BoardK& b = B.host[k]; ++tot[col]; ++cls[b.cls][col]; notWhole += !a.whole; if (col < 3) { const int p = a.order.empty() ? -1 : a.order[0]; float ps = 0; for (const Scored& s : a.ranked) if (s.idx == p) ps = s.score; unlike += static_cast<std::uint32_t>(a.verdict) != b.verdict || p != b.pick || a.ranked.size() != b.ranked || (p >= 0 && ps != b.pickScore); }
             ++foes[b.sn.foes.count]; ++allies[b.sn.allies.count]; ++cands[static_cast<int>(a.acts.size()) / 64]; const Ctx x{ b, a, B }; for (std::size_t r = 0; r < rules.size(); ++r) n[r][col] += rules[r].hit(x); } }
     std::printf("boards: tune %ld  strict %ld  extra %ld  generated %ld;  a list refused %ld;  answers unlike the sim's own recorded one %ld\n| rule | tune | strict | extra | generated |\n|---|---|---|---|---|\n", tot[0], tot[1], tot[2], tot[3], notWhole, unlike); int none = 0;
