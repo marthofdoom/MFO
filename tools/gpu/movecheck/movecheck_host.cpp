@@ -3,7 +3,9 @@
 // The windows: the 42 golden cases (their assignments are checked against the file too, so the test profile below cannot drift) and what a shadow run of the sim
 // recorded. Each runs on the host and on the device with K:: math; the whole picture's digest after Freeze, phase 1 and the end must be the same: 0 differences.
 // --expect-diff: the contraction self-test (the device half was built with -ffp-contract=fast): there MUST be differences.
-// LAUNCHES: a window's phase 1 is cut into units and a launch runs lanes of one stage, as many as the last launches of that stage say will take kAimMs.
+// LAUNCHES: a window's phase 1 is cut into units and a launch runs lanes of one stage. Lanes that share a wave and take different ways run one AFTER the other
+// (32 lanes of one Generate unit: 35 ms, where the slowest alone takes 3.4), so a launch is at most width x the slowest lane: lanes stand one a wave until kWaves
+// waves are full, and only then more a wave, as the last launches of that stage say will take kAimMs.
 // Over kLimitMs is a failure, but for one lane doing one unit (it cannot be cut further: kSoloMs, printed on its own). The desktop shares the card: a batch with a
 // launch over the limit is run twice more by the same schedule and each launch is judged by its middle time; more than kMaxRepeated such launches fail.
 // --lanes: ns per window, host (one thread, this text) and device (the launches' own time), for each lane count that fits the card.
@@ -18,7 +20,7 @@
 
 namespace {
     using namespace MoveCheck; namespace MD = MFO::Iaus::MoveDump;
-    constexpr float kLimitMs = 20.0f, kSoloMs = 60.0f, kAimMs = 6.0f; constexpr int kMaxRepeated = 3;
+    constexpr float kLimitMs = 20.0f, kSoloMs = 60.0f, kAimMs = 6.0f; constexpr int kMaxRepeated = 3, kWaves = 1024;
     std::FILE* g_out = nullptr;
     template <class... A> void Say(const char* f, A... a) { std::printf(f, a...); std::fprintf(g_out, f, a...); std::fflush(stdout); std::fflush(g_out); }
     [[noreturn]] void Die(const char* what) { Say("verdict BROKE: %s (%s)\n", what, DevError()); std::exit(2); }
@@ -46,20 +48,21 @@ namespace {
     }
     double Ms(std::chrono::steady_clock::time_point a) { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - a).count(); }
 
-    struct Launch { int what = 0, units = 1; std::vector<int> lanes; float ms[3] = {}; };
+    struct Launch { int what = 0, stage = 0, width = 1, units = 1; std::vector<int> lanes; float ms[3] = {}; };
     struct Batch { std::vector<Launch> plan; std::vector<LaneOut> out; double ms = 0.0; int overFirst = 0, over = 0, solo = 0; float longest = 0.0f, longestSolo = 0.0f; };
     // Lanes of the listed windows, opened, stepped and closed. The schedule is made as it goes; a batch that met the limit is run again by it.
     Batch Run(const std::vector<int>& of, const std::vector<std::size_t>& bytes) {
         Batch b; const int n = static_cast<int>(of.size()); std::vector<std::size_t> at(of.size()), size(of.size()); std::size_t sum = 0; for (std::size_t i = 0; i < of.size(); ++i) { at[i] = sum; size[i] = bytes[static_cast<std::size_t>(of[i])]; sum += size[i]; }
         if (DevLanes(of.data(), at.data(), size.data(), n)) Die("the lanes' memory");
-        b.out.resize(of.size()); struct Pace { int lanes = 256, units = 1; } pace[16];
+        b.out.resize(of.size()); struct Pace { int width = 1, waves = 256, units = 1; } pace[16];
         const auto go = [&](int what, int stage, const std::vector<int>& all) {
-            Pace& p = pace[what == kUnits ? stage : 13 + what / 2]; const bool one = what != kUnits || stage == static_cast<int>(MV::WorkStage::Flood) || stage == static_cast<int>(MV::WorkStage::Paths);   // these units search routes: one a launch
+            Pace& p = pace[what == kUnits ? stage : 13 + what / 2]; const MV::WorkStage st = static_cast<MV::WorkStage>(stage); const bool one = what != kUnits || st == MV::WorkStage::Flood || st == MV::WorkStage::Generate || st == MV::WorkStage::Paths;   // a unit of these is a route or a walk's every point: one a launch
             for (std::size_t i = 0; i < all.size();) {
-                Launch l; l.what = what; l.units = p.units; const std::size_t k = std::min(all.size() - i, static_cast<std::size_t>(p.lanes)); l.lanes.assign(all.begin() + static_cast<std::ptrdiff_t>(i), all.begin() + static_cast<std::ptrdiff_t>(i + k)); i += k;
-                if (DevRun(what, l.lanes.data(), static_cast<int>(k), l.units, &l.ms[0])) Die("a launch"); const float ms = l.ms[0]; b.plan.push_back(std::move(l));
-                if (ms > kAimMs) { if (p.units > 1) p.units = std::max(1, p.units / 2); else p.lanes = std::max(1, static_cast<int>(static_cast<float>(k) * kAimMs / ms)); }
-                else if (ms < 0.5f * kAimMs) { if (static_cast<std::size_t>(p.lanes) <= all.size()) { if (k == static_cast<std::size_t>(p.lanes)) p.lanes *= 2; } else if (!one && p.units < 16) p.units *= 2; }
+                Launch l; l.what = what; l.stage = stage; l.units = p.units; const std::size_t k = std::min(all.size() - i, static_cast<std::size_t>(p.width) * static_cast<std::size_t>(p.waves)); l.width = std::min(p.width, static_cast<int>((k + static_cast<std::size_t>(p.waves) - 1) / static_cast<std::size_t>(p.waves)));
+                l.lanes.assign(all.begin() + static_cast<std::ptrdiff_t>(i), all.begin() + static_cast<std::ptrdiff_t>(i + k)); i += k;
+                if (DevRun(what, l.lanes.data(), static_cast<int>(k), l.width, l.units, &l.ms[0])) Die("a launch"); const float ms = l.ms[0]; const bool full = l.width == p.width && k == static_cast<std::size_t>(p.width) * static_cast<std::size_t>(p.waves); b.plan.push_back(std::move(l));
+                if (ms > kAimMs) { if (p.units > 1) p.units /= 2; else if (p.width > 1) p.width /= 2; else p.waves = std::max(1, static_cast<int>(static_cast<float>(k) * kAimMs / ms)); }
+                else if (ms < 0.5f * kAimMs) { if (static_cast<std::size_t>(p.width) * static_cast<std::size_t>(p.waves) < all.size()) { if (full) { if (p.waves < kWaves) p.waves = std::min(kWaves, p.waves * 2); else if (p.width < 32) p.width *= 2; } } else if (!one && p.units < 16) p.units *= 2; }
             } };
         std::vector<int> all(of.size()); for (int i = 0; i < n; ++i) all[static_cast<std::size_t>(i)] = i;
         go(kOpen, 0, all); if (DevOut(b.out.data(), n)) Die("reading the lanes");
@@ -69,11 +72,30 @@ namespace {
         }
         go(kClose, 0, all); if (DevOut(b.out.data(), n)) Die("reading the lanes");
         for (const Launch& l : b.plan) if (l.ms[0] > kLimitMs) ++b.overFirst;
-        if (b.overFirst) { std::vector<LaneOut> again(of.size()); for (int r = 1; r < 3; ++r) { for (Launch& l : b.plan) if (DevRun(l.what, l.lanes.data(), static_cast<int>(l.lanes.size()), l.units, &l.ms[r])) Die("a launch again");
+        if (b.overFirst) { std::vector<LaneOut> again(of.size()); for (int r = 1; r < 3; ++r) { for (Launch& l : b.plan) if (DevRun(l.what, l.lanes.data(), static_cast<int>(l.lanes.size()), l.width, l.units, &l.ms[r])) Die("a launch again");
                 if (DevOut(again.data(), n)) Die("reading the lanes"); for (std::size_t i = 0; i < again.size(); ++i) if (std::memcmp(&again[i], &b.out[i], sizeof(LaneOut)) != 0) Die("a repeated batch gave another answer"); } }
+        if (std::getenv("MOVECHECK_LAUNCHES")) for (const Launch& l : b.plan) std::printf("launch what %d stage %d lanes %zu width %d units %d ms %.2f %.2f %.2f\n", l.what, l.stage, l.lanes.size(), l.width, l.units, static_cast<double>(l.ms[0]), static_cast<double>(l.ms[1]), static_cast<double>(l.ms[2]));
         for (Launch& l : b.plan) { if (b.overFirst) std::sort(l.ms, l.ms + 3); const float ms = b.overFirst ? l.ms[1] : l.ms[0]; b.ms += static_cast<double>(ms); const bool lone = l.lanes.size() == 1 && l.units == 1;
             if (ms > kLimitMs) { if (lone && ms <= kSoloMs) ++b.solo; else ++b.over; } if (lone && ms > kLimitMs) b.longestSolo = std::max(b.longestSolo, ms); else b.longest = std::max(b.longest, ms); }
         return b;
+    }
+}
+
+namespace {
+    // Where a window first differs, word for word: it runs alone on both sides up to that point, the lane's whole block comes back and is read here.
+    std::string Explain(const Window& w, int a_window, int a_to, std::size_t a_bytes) {
+        std::vector<unsigned char> hm(a_bytes + 16), dm(a_bytes + 16); const auto al = [](std::vector<unsigned char>& v) { return v.data() + (16 - reinterpret_cast<std::uintptr_t>(v.data()) % 16) % 16; };
+        unsigned char *h = al(hm), *d = al(dm); LaneOut ho, dout; const std::size_t zero = 0; const int lane = 0; float ms = 0.0f; std::ptrdiff_t at = 0;
+        if (DevLanes(&a_window, &zero, &a_bytes, 1)) Die("a lane alone");
+        const auto step = [&](int what) { if (what == kOpen) Open(w, h, a_bytes, ho); else if (what == kUnits) Units(w, h, 1, ho); else Close(w, h, ho); if (DevRun(what, &lane, 1, 1, 1, &ms) || DevOut(&dout, 1)) Die("a lane alone"); };
+        const auto differ = [&]() -> std::string {
+            if (DevBlock(d, a_bytes, &at)) Die("a lane alone"); pass::JobK& dj = *reinterpret_cast<pass::JobK*>(d); pass::JobK& hj = *reinterpret_cast<pass::JobK*>(h);
+            EachList(dj, [&](const char*, auto& l, bool) { if (l.items) l.items = reinterpret_cast<decltype(l.items)>(d + (reinterpret_cast<std::ptrdiff_t>(l.items) - at)); });
+            Words a, b; Write(a, hj.pic); Write(b, dj.pic); return a.Off(b); };
+        step(kOpen); std::string off = differ(); int unit = 0;
+        while (off.empty() && a_to > 0 && !ho.done && !ho.refused && !dout.refused) { ++unit; step(kUnits); off = differ(); }
+        if (off.empty() && a_to > 1) { step(kClose); off = differ(); unit = -1; }
+        return off.empty() ? "nowhere when it runs alone" : (unit < 0 ? std::string("at the end: ") : unit ? "after unit " + std::to_string(unit) + ": " : std::string("after Freeze: ")) + off + " (host against device)";
     }
 }
 
@@ -103,14 +125,16 @@ int main(int argc, char** argv) {
     double hostMs = 0.0; for (const double c : cost) hostMs += c; Say("host refused %d, units %ld, asks %ld, spots %ld, golden assignments off %d\n", refused, units, asks, spots, badGolden);
 
     // the replay, in batches the card holds
-    int differ = 0, overFirst = 0, over = 0, solo = 0, devRefused = 0; std::size_t launches = 0; float longest = 0.0f, longestSolo = 0.0f; const std::size_t room = (freeB - tape.arena.size()) / 10 * 8;
+    int firstOff = -1, firstTo = 0, differ = 0, overFirst = 0, over = 0, solo = 0, devRefused = 0; std::size_t launches = 0; float longest = 0.0f, longestSolo = 0.0f; const std::size_t room = (freeB - tape.arena.size()) / 10 * 9;
     for (int from = 0; from < nw;) {
         std::vector<int> of; std::size_t sum = 0; while (from < nw && of.size() < 1024 && sum + bytes[static_cast<std::size_t>(from)] <= room) { sum += bytes[static_cast<std::size_t>(from)]; of.push_back(from++); } if (of.empty()) Die("a window does not fit the card");
         const Batch b = Run(of, bytes); launches += b.plan.size(); overFirst += b.overFirst; over += b.over; solo += b.solo; longest = std::max(longest, b.longest); longestSolo = std::max(longestSolo, b.longestSolo);
         for (std::size_t i = 0; i < of.size(); ++i) { const LaneOut &d = b.out[i], &h = host[static_cast<std::size_t>(of[i])]; devRefused += d.refused != 0;
-            const char* where = d.refused != h.refused ? "refused" : d.open != h.open ? "Freeze" : d.phase1 != h.phase1 ? "phase 1" : d.close != h.close ? "the end" : d.units != h.units || d.asks != h.asks || d.spots != h.spots || d.paths != h.paths ? "the counts" : nullptr;
-            if (where && differ++ < 5) Say("differs window %d at %s (device refused %u, host %u)\n", of[i], where, d.refused, h.refused); }
+            const char* where = nullptr; std::string list; for (int s = 0; s < 3 && !where; ++s) for (int k = 0; k < kSectionCount; ++k) if (d.at[s][k] != h.at[s][k]) { where = s == 0 ? "Freeze" : s == 1 ? "phase 1" : "the end"; list += std::string(list.empty() ? "" : ", ") + kSections[k]; }
+            if (!where) where = d.refused != h.refused ? "refused" : d.units != h.units || d.asks != h.asks || d.spots != h.spots || d.paths != h.paths ? "the counts" : nullptr;
+            if (where && differ++ < 5) { if (firstOff < 0) { firstOff = of[i]; firstTo = std::strcmp(where, "Freeze") == 0 ? 0 : std::strcmp(where, "phase 1") == 0 ? 1 : 2; } Say("differs window %d at %s in %s (device refused %u, host %u)\n", of[i], where, list.c_str(), d.refused, h.refused); } }
     }
+    if (firstOff >= 0 && !expectDiff) Say("window %d alone: %s\n", firstOff, Explain(tape.windows[static_cast<std::size_t>(firstOff)], firstOff, firstTo, bytes[static_cast<std::size_t>(firstOff)]).c_str());
     Say("replay windows %d differences %d refused %d launches %zu longest_ms %.2f over_20ms %d first_seen_over %d\n", nw, differ, devRefused, launches, static_cast<double>(longest), over, overFirst);
     Say("solo (one lane, one unit, over 20 ms) %d longest_ms %.2f limit %.0f\n", solo, static_cast<double>(longestSolo), static_cast<double>(kSoloMs));
 

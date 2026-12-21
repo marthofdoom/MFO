@@ -27,8 +27,9 @@ namespace MoveCheck {
         Env::ViewK v; Kernel::MoveTuningView t; MV::MoveCaps caps; pass::ProfilesK profiles;
         Kern::KSpan<const unsigned char> image; Kern::KSpan<const MV::RayAnswer> answers; Kern::KSpan<const MV::LightAt> light;
     };
+    inline constexpr int kChecks = 8;   // a Generate unit makes up to 64 geometry checks, each a walk of up to 256 triangles: it is cut after so many
     inline constexpr int kOpen = 0, kUnits = 1, kClose = 2;   // the three launches
-    struct LaneOut { std::uint64_t open = 0, phase1 = 0, close = 0; std::int32_t units = 0, asks = 0, spots = 0, paths = 0, stage = 0; std::uint32_t refused = 0, done = 0; };   // stage: phase 1's next unit is of it
+    struct LaneOut { std::uint64_t at[3][kSectionCount] = {}; std::int32_t units = 0, asks = 0, spots = 0, paths = 0, stage = 0; std::uint32_t refused = 0, done = 0; };   // at: the picture's digests after Freeze, after phase 1, at the end. stage: phase 1's next unit is of it
 
     // The picture out of its image. false = a list refused.
     [[nodiscard]] MFO_HD inline bool Unpack(MV::PartyPictureK& p, const Window& w) {
@@ -43,7 +44,7 @@ namespace MoveCheck {
         });
         return !p.Overflowed();
     }
-    template <class... X> [[nodiscard]] MFO_HD inline std::uint64_t DigestOf(const MV::PartyPictureK& p, const X&... lists) { Digest d; Write(d, p); int no = 27; (List(d, no++, lists), ...); return d.h; }
+    template <class... X> MFO_HD inline void DigestOf(std::uint64_t (&a_to)[kSectionCount], const MV::PartyPictureK& p, const X&... lists) { Digest d; Write(d, p); int no = 27; (List(d, no++, lists), ...); for (int i = 0; i < kSectionCount; ++i) a_to[i] = d.h[i]; }
 
     // A lane: the job's headers, then what they point at. LaneBytes(w) is a block that holds it.
     [[nodiscard]] MFO_HD inline std::size_t HeadBytes() { return Up16(sizeof(pass::JobK)); }
@@ -54,7 +55,7 @@ namespace MoveCheck {
         if (!pass::TryCarveJob(c, w.caps, j)) { o.refused = 1; return; }
         if (!Unpack(j.pic, w)) { o.refused = 2; return; }
         if (!pass::TryFreeze(j.pic, w.v, w.t, j.e, j.lists)) { o.refused = 3; return; }
-        o.open = DigestOf(j.pic); o.stage = static_cast<std::int32_t>(j.pic.work.stage);
+        DigestOf(o.at[0], j.pic); o.stage = static_cast<std::int32_t>(j.pic.work.stage);
     }
     // Units of one stage only: a launch's lanes do work of one kind, so its length can be foreseen from the last one of that stage.
     MFO_HD inline void Units(const Window& w, unsigned char* a_mem, int a_units, LaneOut& o) {
@@ -62,11 +63,11 @@ namespace MoveCheck {
         pass::JobK& j = *reinterpret_cast<pass::JobK*>(a_mem);
         for (int i = 0; i < a_units && !o.done && (i == 0 || static_cast<std::int32_t>(j.pic.work.stage) == o.stage); ++i) {
             bool done = false; ++o.units;
-            if (!pass::TryPhase1(j.pic, w.v, w.profiles, w.t, j.asks, 1, j.e, j.lists, done)) { o.refused = 4; return; }
+            if (!pass::TryPhase1(j.pic, w.v, w.profiles, w.t, j.asks, 1, j.e, j.lists, done, kChecks)) { o.refused = 4; return; }
             o.done = done;
         }
         o.stage = static_cast<std::int32_t>(j.pic.work.stage);
-        if (o.done) { o.asks = Kern::Len(j.asks); o.spots = Kern::Len(j.pic.pool); o.paths = Kern::Len(j.pic.paths.rows); o.phase1 = DigestOf(j.pic, j.asks); }
+        if (o.done) { o.asks = Kern::Len(j.asks); o.spots = Kern::Len(j.pic.pool); o.paths = Kern::Len(j.pic.paths.rows); DigestOf(o.at[1], j.pic, j.asks); }
     }
     MFO_HD inline void Close(const Window& w, unsigned char* a_mem, LaneOut& o) {
         if (o.refused || !o.done) return;
@@ -76,7 +77,7 @@ namespace MoveCheck {
         if (!pass::TryPhase3(j.pic, w.profiles, w.t, j.as, j.e, j.lists)) { o.refused = 6; return; }
         const Kern::KSpan<const MV::Assignment> as(j.as.items, j.as.count);
         if (!pass::TryAdopt(j.pic, as) || !pass::TryOrders(j.pic, as, w.t)) { o.refused = 7; return; }
-        o.close = DigestOf(j.pic, j.asks, j.as);
+        DigestOf(o.at[2], j.pic, j.asks, j.as);
     }
 }
 
@@ -156,8 +157,9 @@ namespace MoveCheck {
     int DevArena(std::size_t bytes, std::ptrdiff_t* at);                                              // where the arena will lie
     int DevTape(const unsigned char* arena, std::size_t bytes, const Window* windows, int n);         // rebased to `at`
     int DevLanes(const int* window, const std::size_t* offset, const std::size_t* bytes, int lanes);  // which window a lane replays, where its memory is. Allocates it
-    int DevRun(int what, const int* lanes, int n, int units, float* ms);                              // one launch over these lanes
+    int DevRun(int what, const int* lanes, int n, int width, int units, float* ms);                   // one launch over these lanes, `width` (1 to 32) of them a wave
     int DevOut(LaneOut* out, int lanes);
+    int DevBlock(unsigned char* to, std::size_t bytes, std::ptrdiff_t* at);                           // the first lane's memory, and where it lies on the device
     void DevFree();
 }
 #endif

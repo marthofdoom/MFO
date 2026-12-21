@@ -45,6 +45,8 @@ namespace MFO::Iaus::MovePass {
             }
             const std::vector<Env::CorridorStep>& Corridor() const { return e->corridor; }
             bool GeomSees(const Env::View& v, const Env::Vec3& a, const Env::Vec3& b, const Tuning& t, const Env::SightTuning& sight) const { return Move::GeomSees(v, a, b, t, *e, sight); }
+            std::size_t Resume(const PartyPicture&, int&, int&) const { return 0; }   // a unit is never cut on the host: the clock stands between units
+            bool Pause(const PartyPicture&, int, int) const { return false; }
             bool Check(CheckId id, const GenIn& g, const Cand& c) const { return kSpotChecks[static_cast<std::size_t>(id)](g, c, *e); }
             void Points(const PartyPicture& pic, const Env::View& v, std::int32_t tri, const Tuning& t, std::vector<Cand>& out) const { Move::Points(v, tri, t, out, pic.mesh.get()); }
 

@@ -228,6 +228,7 @@ namespace MFO::Iaus::Move {
         Kern::SpanVec<SpotHit> hits;
         Kern::SpanVec<SpotOffer> offers;
         Kern::SpanVec<SpotPoint> points; std::int32_t pointsOf = -1;   // ONE member's candidate points (the gen units are member-major), refilled when he changes
+        int genTested = 0, genKept = 0;   // a Generate unit cut between two checks (KernelSide::Pause): how far it was
         Kern::SpanVec<GenUnit> gen;
         Kern::SpanVec<PathUnit> pathUnits;
         Kern::SpanVec<PathPair> pairs;
@@ -247,7 +248,7 @@ namespace MFO::Iaus::Move {
     // rows: `= WorkK{}` or a pushed WalkedK{} would drop it (MFO-B1025). Every flag stays: it is the entry's to read.
     MFO_HD inline void RenewWork(WorkK& a_w) {
         a_w.stage = WorkStage::Done; a_w.cursor = 0;
-        a_w.memberFlood.clear(); a_w.foeFlood.clear(); a_w.hits.clear(); a_w.offers.clear(); a_w.points.clear(); a_w.pointsOf = -1; a_w.gen.clear(); a_w.pathUnits.clear();
+        a_w.memberFlood.clear(); a_w.foeFlood.clear(); a_w.hits.clear(); a_w.offers.clear(); a_w.points.clear(); a_w.pointsOf = -1; a_w.genTested = a_w.genKept = 0; a_w.gen.clear(); a_w.pathUnits.clear();
         a_w.pairs.clear(); a_w.reach.clear(); a_w.narrow.clear(); a_w.asked.clear();
     }
     MFO_HD inline void RenewWalk(WalkedK& a_w, FormID a_who) { a_w.who = a_who; a_w.f.who = 0; a_w.f.d.clear(); a_w.f.bound = 0.0f; a_w.f.cut = false; }
@@ -312,7 +313,7 @@ namespace MFO::Iaus::Move {
         (void)Kern::Copy(a_to.avoid, a_from.avoid); (void)Kern::Copy(a_to.facts, a_from.facts); (void)Kern::Copy(a_to.paths, a_from.paths);
         (void)Kern::Copy(a_to.carried, a_from.carried); (void)Kern::Copy(a_to.late, a_from.late); (void)Kern::Copy(a_to.pool, a_from.pool);
         WorkK& w = a_to.work; const WorkK& f = a_from.work;
-        w.stage = f.stage; w.cursor = f.cursor; w.pointsOf = f.pointsOf; CopyWalks(w.memberFlood, f.memberFlood); CopyWalks(w.foeFlood, f.foeFlood);
+        w.stage = f.stage; w.cursor = f.cursor; w.pointsOf = f.pointsOf; w.genTested = f.genTested; w.genKept = f.genKept; CopyWalks(w.memberFlood, f.memberFlood); CopyWalks(w.foeFlood, f.foeFlood);
         (void)Kern::Copy(w.hits, f.hits); (void)Kern::Copy(w.offers, f.offers); (void)Kern::Copy(w.points, f.points); (void)Kern::Copy(w.gen, f.gen);
         (void)Kern::Copy(w.pathUnits, f.pathUnits); (void)Kern::Copy(w.pairs, f.pairs); (void)Kern::Copy(w.reach, f.reach); (void)Kern::Copy(w.narrow, f.narrow); (void)Kern::Copy(w.asked, f.asked);
         return !a_to.Overflowed();

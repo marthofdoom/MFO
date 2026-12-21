@@ -5,7 +5,7 @@
 set -euo pipefail
 OUT="${1:?usage: build.sh <out dir>}"; ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"; P="$ROOT/tools/gpu/movecheck"
 mkdir -p "$OUT"; OUT="$(cd "$OUT" && pwd)"; CPU=(taskset -c 0-7 nice -n 19); INC=(-I "$ROOT/native" -I "$ROOT/tools")
-DEV=(hipcc --offload-arch=gfx1101 -std=c++20 -O2 -fno-gpu-flush-denormals-to-zero -Wall "${INC[@]}"); HOST=(g++ -std=c++23 -O2 -ffp-contract=off -pthread "${INC[@]}")
+DEV=(hipcc --offload-arch=gfx1101 -std=c++20 -O2 -fno-gpu-flush-denormals-to-zero -mllvm -disable-lsr -Wall "${INC[@]}"); HOST=(g++ -std=c++23 -O2 -ffp-contract=off -pthread "${INC[@]}")
 SRC=(Curves Catalogue ClassCurves Score Decide EnvQuery PathSearch EnvTrust Spots MovePass SpellWorth)
 pids=()
 "${CPU[@]}" "${DEV[@]}" -ffp-contract=off -c "$P/movecheck_dev.hip" -o "$OUT/dev.o" & pids+=($!)

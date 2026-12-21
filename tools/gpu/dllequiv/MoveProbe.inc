@@ -5,7 +5,7 @@
 // word (MoveTwin.h Write: every list, the working rows, the asks, the assignments) and hashed: base vs new. A copy of the picture runs the same phase 1: the caches
 // they share must not be written under the original.
 // In a G5c tree the same calls run on ONE kernel job (JobK, carved once at Move::CapsFor and kept over all windows, so a list that lost or shared its storage
-// shows: MFO-B1025): stderr view5c ... mismatches 0 refused 0. Now and then the picture is copied into another job (CopyPicture), the old one is scribbled over
+// shows: MFO-B1025; the lists a call works in are overwritten after it, and now and then a Generate unit is cut after a few checks): stderr view5c ... mismatches 0 refused 0. Now and then the picture is copied into another job (CopyPicture), the old one is scribbled over
 // and the new one goes on. Again on a job with one capacity too small, where a call may only refuse or give the same answer: overflow5c ... wrong 0.
 struct MoveCounts5c { long cases = 0, windows = 0, units = 0, spots = 0, paths = 0, asks = 0, answers = 0, late = 0, commits = 0, orders = 0, cut = 0, viewChanged = 0, unfinished = 0, avoided = 0, holds = 0,
                       viewed = 0, mismatch = 0, refused = 0, copies = 0, tight = 0, tightRefused = 0, tightWrong = 0, carves = 0, carveWrong = 0; std::string first; } g_move;
@@ -84,6 +84,7 @@ void MoveCase(const Tuning& base) {
         ++g_move.viewed; pass::JobK& j = room[at].j;
         if (!f(j)) { ++g_move.refused; if (g_move.first.empty()) g_move.first = std::string(call) + " refused"; }
         else if (!same(j, withAsks, withAs)) { ++g_move.mismatch; if (g_move.first.empty()) g_move.first = std::string(call) + ": " + host.Off(kern); }
+        MoveTwin::Scrub(j);
         if (tight) { ++g_move.tight; if (!f(small.j)) { ++g_move.tightRefused; tight = false; } else if (!same(small.j, withAsks, withAs)) { ++g_move.tightWrong; tight = false; if (g_move.first.empty()) g_move.first = std::string("tight ") + call + ": " + host.Off(kern); } }
     };
     const auto both = [&](auto f) { f(pic); f(room[at].j.pic); if (tight) { f(small.j.pic); if (small.j.pic.Overflowed()) { tight = false; ++g_move.tight; ++g_move.tightRefused; } } };
@@ -128,9 +129,9 @@ void MoveCase(const Tuning& base) {
             if (every || done) told(done, false);
 #if defined(DLLEQ_MOVE5C)
             bool one = false, all = false; const int units = byUnit || stop >= 0 || turn >= 0 ? 1 : 0;
-            const auto run = [&](pass::JobK& j) { bool d = false; do { if (!pass::TryPhase1(j.pic, n == turn ? kvs[1 - which] : *kv, profs, tv, j.asks, units ? 1 : 5, j.e, j.lists, d)) return false; } while (!units && !d); if (&j == &room[at].j) one = d; else all = d; return true; };
+            const auto run = [&](pass::JobK& j) { bool d = false; do { if (!pass::TryPhase1(j.pic, n == turn ? kvs[1 - which] : *kv, profs, tv, j.asks, units ? 1 : 5, j.e, j.lists, d, units ? 0x7fffffff : 1 + Rk5c(12))) return false; MoveTwin::Scrub(j); } while (!units && !d); if (&j == &room[at].j) one = d; else all = d; return true; };
             if (every || done) { all = done; twin("Phase1", run, done, false); if (one != done || all != done) ++g_move.mismatch; }
-            else { if (!run(room[at].j)) ++g_move.refused; if (one) ++g_move.mismatch; if (tight && !run(small.j)) { tight = false; ++g_move.tight; ++g_move.tightRefused; } }
+            else { if (!run(room[at].j)) ++g_move.refused; MoveTwin::Scrub(room[at].j); if (one) ++g_move.mismatch; if (tight && !run(small.j)) { tight = false; ++g_move.tight; ++g_move.tightRefused; } }
 #endif
         }
         if (runCopy && turn < 0) { bool d = false; for (int n = 0; !d && n != stop; ++n) d = MP5::Phase1(copy, v, scratch, &Prof5c, t, copyAsks, stop >= 0 ? 0.0f : kInf); copied.Clear(); MoveTwin::Write(copied, copy); HashRec(copied.w); }

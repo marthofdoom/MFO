@@ -508,9 +508,10 @@ namespace MFO::Iaus::MovePass::pass {
             found.resize(static_cast<std::size_t>(B.geomPerGen));
         }
         int kept = 0, tested = 0;
-        for (const GenRank& x : found) {
+        for (std::size_t i = o.Resume(pic, kept, tested); i < Kern::Count(found); ++i) {   // the host: 0
+            const GenRank& x = found[i];
             if (kept >= B.perGen) break;
-            if (row.check != CheckId::None) { if (tested++ >= B.geomPerGen) break; if (!o.Check(row.check, g, x.c)) continue; }
+            if (row.check != CheckId::None) { if (tested >= B.geomPerGen) break; if (o.Pause(pic, kept, tested)) return; ++tested; if (!o.Check(row.check, g, x.c)) continue; }
             Spot sp; sp.key = x.c.key; sp.p = x.c.p; sp.tri = x.c.tri; sp.kinds = KindBit(row.kind);
             w.hits.push_back({ sp, kept * 100000 + K::Min(99999, QDist(x.c.walk)) });   // the first of every kind before the second of any, nearest first
             ++kept;
@@ -1015,7 +1016,7 @@ namespace MFO::Iaus::MovePass::pass {
 
     // Everything is asked through a Try* entry, each answer checked: a false stays in lists.refused, and the entry that runs returns it.
     struct KernelSide {
-        SpotScrK& e; ListsK& lists;
+        SpotScrK& e; ListsK& lists; int* checks = nullptr;   // checks: how many geometry checks the call may still make (TryPhase1), null = any number
         MFO_HD void Ask(bool a_ok) const { if (!a_ok) lists.refused = true; }
         template <Env::EnvContract V> [[nodiscard]] MFO_HD std::int32_t TriAt(const V& v, const Env::Vec3& p) const { return Env::q::TriAt(v, p); }
         template <Env::EnvContract V> [[nodiscard]] MFO_HD float HeightAt(const V& v, std::int32_t tri, float x, float y) const { return Env::q::HeightAt(v, tri, x, y); }
@@ -1029,6 +1030,15 @@ namespace MFO::Iaus::MovePass::pass {
         [[nodiscard]] MFO_HD const Kern::SpanVec<Env::CorridorStep>& Corridor() const { return e.env.corridor; }
         template <Env::EnvContract V, Kernel::MoveTuningContract TU> [[nodiscard]] MFO_HD bool GeomSees(const V& v, const Env::Vec3& a, const Env::Vec3& b, const TU& t, const Env::SightTuning& a_sight) const {
             bool sees = false; Ask(spots::TryGeomSees(v, a, b, t, e, a_sight, sees)); return sees;
+        }
+        // A Generate unit cut between two checks: up to geomPerGen of them, each a walk of kExitTris triangles, are 60 ms on one lane. What it had tested and kept is
+        // in the picture, the ranked list is worked out again: the same hits in the same order.
+        [[nodiscard]] MFO_HD std::size_t Resume(PartyPictureK& pic, int& a_kept, int& a_tested) const {
+            WorkK& w = pic.work; a_kept = w.genKept; a_tested = w.genTested; w.genKept = w.genTested = 0; return static_cast<std::size_t>(a_tested);
+        }
+        [[nodiscard]] MFO_HD bool Pause(PartyPictureK& pic, int a_kept, int a_tested) const {
+            if (!checks || (*checks)-- > 0) return false;
+            pic.work.genKept = a_kept; pic.work.genTested = a_tested; --pic.work.cursor; return true;
         }
         template <spots::GenContract G> [[nodiscard]] MFO_HD bool Check(CheckId a_id, const G& g, const Cand& c) const { bool ok = false; Ask(spots::TryCheck(a_id, g, c, e, ok)); return ok; }
         template <Env::EnvContract V, Kernel::MoveTuningContract TU> MFO_HD void Points(const PartyPictureK& pic, const V& v, std::int32_t tri, const TU& t, Kern::SpanVec<Cand>& a_out) const { Ask(spots::TryPoints(v, tri, t, a_out, pic.mesh)); }
@@ -1070,13 +1080,14 @@ namespace MFO::Iaus::MovePass::pass {
         pass::Freeze(pic, v, t, KernelSide{ a_e, a_l });
         return Sound(pic, a_l);
     }
-    // At most a_units units. a_done: the asks are in a_asks (the host's Phase1 said true). A device launch is as long as its units: the caller sets them.
+    // At most a_units units and a_checks (> 0) geometry checks of Generate's: a unit that has more goes on in the next call.
+    // a_done: the asks are in a_asks (the host's Phase1 said true). A device launch is as long as its units: the caller sets them.
     template <Env::EnvContract V, Kernel::MoveTuningContract TU>
-    [[nodiscard]] MFO_HD inline bool TryPhase1(PartyPictureK& pic, const V& v, const ProfilesK& a_profiles, const TU& t, Kern::SpanVec<RayAsk>& a_asks, int a_units, SpotScrK& a_e, ListsK& a_l, bool& a_done) {
+    [[nodiscard]] MFO_HD inline bool TryPhase1(PartyPictureK& pic, const V& v, const ProfilesK& a_profiles, const TU& t, Kern::SpanVec<RayAsk>& a_asks, int a_units, SpotScrK& a_e, ListsK& a_l, bool& a_done, int a_checks = 0x7fffffff) {
         a_l.DropFlags(); a_asks.Reset(); a_done = false;
         if (!a_profiles.Whole()) return false;
-        for (int i = 0; i < a_units && !a_done; ++i) {
-            a_done = pass::Phase1Units(pic, v, a_profiles, t, a_asks, 1, KernelSide{ a_e, a_l });
+        for (int i = 0; i < a_units && !a_done && a_checks > 0; ++i) {
+            a_done = pass::Phase1Units(pic, v, a_profiles, t, a_asks, 1, KernelSide{ a_e, a_l, &a_checks });
             if (!Sound(pic, a_l) || a_asks.overflow) return false;
         }
         return true;

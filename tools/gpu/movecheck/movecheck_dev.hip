@@ -34,11 +34,12 @@ namespace MoveCheck {
         CK(hipMemcpy(g_of, window, n * sizeof(int), hipMemcpyHostToDevice)); CK(hipMemcpy(g_offset, offset, n * sizeof(std::size_t), hipMemcpyHostToDevice)); CK(hipMemcpy(g_bytes, bytes, n * sizeof(std::size_t), hipMemcpyHostToDevice));
         CK(hipMemset(g_mem, 0xC5, g_memSize)); return 0;   // nothing may read what was there
     }
-    int DevRun(int what, const int* lanes, int n, int units, float* ms) {
+    int DevRun(int what, const int* lanes, int n, int width, int units, float* ms) {
         CK(hipMemcpy(g_list, lanes, static_cast<std::size_t>(n) * sizeof(int), hipMemcpyHostToDevice));
         hipEvent_t e0, e1; CK(hipEventCreate(&e0)); CK(hipEventCreate(&e1)); CK(hipEventRecord(e0));
-        const int block = 64; KRun<<<(n + block - 1) / block, block>>>(what, g_windows, g_of, g_offset, g_bytes, g_mem, g_list, n, units, g_out); CK(hipGetLastError());
+        KRun<<<(n + width - 1) / width, width>>>(what, g_windows, g_of, g_offset, g_bytes, g_mem, g_list, n, units, g_out); CK(hipGetLastError());
         CK(hipEventRecord(e1)); CK(hipEventSynchronize(e1)); CK(hipEventElapsedTime(ms, e0, e1)); CK(hipEventDestroy(e0)); CK(hipEventDestroy(e1)); return 0;
     }
+    int DevBlock(unsigned char* to, std::size_t bytes, std::ptrdiff_t* at) { *at = reinterpret_cast<std::ptrdiff_t>(g_mem); CK(hipMemcpy(to, g_mem, bytes, hipMemcpyDeviceToHost)); return 0; }
     int DevOut(LaneOut* out, int lanes) { CK(hipMemcpy(out, g_out, static_cast<std::size_t>(lanes) * sizeof(LaneOut), hipMemcpyDeviceToHost)); return 0; }
 }

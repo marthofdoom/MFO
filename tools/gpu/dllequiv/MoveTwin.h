@@ -2,9 +2,9 @@
 // tools/gpu/dllequiv/MoveTwin.h -- THE MOVEMENT PASS'S TWO PICTURES SIDE BY SIDE (GPU slice G5c). Host-only but for the digest.
 //   Write(sink, x)   one serializer over PartyPicture and PartyPictureK (and every row in them), word by word, padding never read. The caches of exact inputs
 //                    are not state and are left out (gpu-g5-plan.md 3); wallVert and mesh are the view's.
-//                    Sinks: Words (compare two and name the first section that differs), Digest (the device's answer: 64 bits).
+//                    Sinks: Words (compare two and name the first section that differs), Digest (the device's answer: 64 bits a section).
 //   Load(k, pic)     the host picture into a carved PartyPictureK. false = a list refused (kernel/KMoveTypes.h CapsFor).
-//   Room             one job's block, carved by TryCarveJob; EachList names its lists (the fill table).
+//   Room             one job's block, carved by TryCarveJob; EachList names its lists (the fill table), Scrub overwrites the ones a call works in.
 // Used by tools/iaus_sim/ShadowPass.h, MoveProbe.inc (probe 5c) and tools/gpu/movecheck.
 // TO ADD a member to a row of the pass: its line in Write. A list: Write, Load, EachList.
 // Write alone builds in a tree older than G5c too (the fuzz's base side hashes its host pictures with it); the rest needs kernel/KMovePass.h.
@@ -29,10 +29,13 @@ namespace MoveTwin {
     namespace pass = MFO::Iaus::MovePass::pass;
 #endif
 
+    inline constexpr int kSectionCount = 29;   // kSections names them
+    // One hash a section (a table writes its own twice: they run on).
     struct Digest {
-        std::uint64_t h = 0xcbf29ce484222325ull;
-        MFO_HD void At(int) {}
-        MFO_HD void Word(std::uint32_t w) { h = (h ^ w) * 0x100000001b3ull; h ^= h >> 31; }
+        std::uint64_t h[kSectionCount]; int no = 0;
+        MFO_HD Digest() { for (std::uint64_t& x : h) x = 0xcbf29ce484222325ull; }
+        MFO_HD void At(int n) { no = n; }
+        MFO_HD void Word(std::uint32_t w) { std::uint64_t& x = h[no]; x = (x ^ w) * 0x100000001b3ull; x ^= x >> 31; }
     };
 
     // ── words ──
@@ -99,6 +102,7 @@ namespace MoveTwin {
 
     inline constexpr const char* kSections[] = { "envStamp/t/trustGen/window", "party", "foes", "areas", "light", "lightField", "exterior/detect/caps/sight", "trust", "trustNow", "avoid", "facts", "paths",
         "carried", "late", "pool", "counts", "work.stage/cursor", "work.memberFlood", "work.foeFlood", "work.hits", "work.offers", "work.gen", "work.pathUnits", "work.pairs", "work.reach", "work.narrow", "work.asked", "asks", "assignments" };
+    static_assert(sizeof(kSections) / sizeof(kSections[0]) == kSectionCount);
     template <class S, class P>
     MFO_HD inline void Write(S& s, const P& p) {
         s.At(0); Ws(s, p.envStamp, p.t, p.trustGen, p.window);
@@ -128,9 +132,14 @@ namespace MoveTwin {
         fn("lists.price", l.price.rows, false); fn("lists.nearFoes", l.nearFoes, false); fn("lists.foeNear", l.foeNear, false); fn("lists.found", l.found, false); fn("lists.all", l.all.rows, false); fn("lists.fresh", l.fresh, false);
         fn("lists.sight", l.sight.rows, false); fn("lists.walks", l.walks, false); fn("lists.queue", l.queue, false); fn("lists.want", l.want, false); fn("lists.part", l.part, false); fn("lists.ranks", l.ranks, false);
         fn("lists.mine", l.mine, false); fn("lists.asked", l.asked.rows, false); fn("lists.stays", l.stays.rows, false); fn("lists.table", l.table, false); fn("lists.order", l.order, false); fn("lists.route", l.route.pts, false);
+        fn("lists.plans", l.plans, false); fn("lists.picked", l.picked, false); fn("lists.open", l.open, false); fn("lists.stay", l.stay, false); fn("lists.inc", l.inc, false);
         fn("scr.heap", e.heap, false); fn("scr.best", e.best, true); fn("scr.touched", e.touched, false); fn("scr.oct", e.oct.d, false); fn("scr.exit", e.exit.d, false); fn("scr.here", e.here, false);
         fn("route.heap", e.env.heap, false); fn("route.corridor", e.env.corridor, false); fn("route.portals", e.env.portals, false); fn("ray.cross", e.env.cross, false);
         fn("asks", j.asks, false); fn("assignments", j.as, false);
+    }
+    // What a call worked in, overwritten: nothing of it may be read by a later call (G6 gives one lane's lists to another slot's picture).
+    inline void Scrub(pass::JobK& j) {
+        EachList(j, [](const char* n, auto& l, bool) { if (std::strncmp(n, "lists.", 6) == 0 && l.cap > 0) std::memset(static_cast<void*>(l.items), 0x5A, static_cast<std::size_t>(l.cap) * sizeof(l.items[0])); });
     }
 #endif
 }
