@@ -6,9 +6,9 @@
 // they share must not be written under the original.
 // In a G5c tree the same calls run on ONE kernel job (JobK, carved once at Move::CapsFor and kept over all windows, so a list that lost or shared its storage
 // shows: MFO-B1025; the lists a call works in are overwritten after it, and now and then a Generate unit is cut after a few checks): stderr view5c ... mismatches 0 refused 0. Now and then the picture is copied into another job (CopyPicture), the old one is scribbled over
-// and the new one goes on. Again on a job with one capacity too small, where a call may only refuse or give the same answer: overflow5c ... wrong 0.
+// and the new one goes on. Again on a job with one capacity too small, where a call may only refuse or give the same answer: overflow5c ... wrong 0. The list helpers against the standard ones: list5c ... wrong 0.
 struct MoveCounts5c { long cases = 0, windows = 0, units = 0, spots = 0, paths = 0, asks = 0, answers = 0, late = 0, commits = 0, orders = 0, cut = 0, viewChanged = 0, unfinished = 0, avoided = 0, holds = 0,
-                      viewed = 0, mismatch = 0, refused = 0, copies = 0, tight = 0, tightRefused = 0, tightWrong = 0, carves = 0, carveWrong = 0; std::string first; } g_move;
+                      viewed = 0, mismatch = 0, refused = 0, copies = 0, tight = 0, tightRefused = 0, tightWrong = 0, carves = 0, carveWrong = 0, skipped = 0, mostPaths = 0, mostSpots = 0, lateDropped = 0, lists = 0, listWrong = 0; std::string first; } g_move;
 std::uint64_t g_s5d = 0, g_s5dk = 0x3C6EF372FE94F82Bull;   // g_s5dk: the draws only a G5c tree makes
 namespace MP5 = MFO::Iaus::MovePass;
 Profile g_prof5c[4];
@@ -32,34 +32,57 @@ void Light5c(LT::FieldK& f, const LT::Sample& s) { LT::Add(f, s); }
 #endif
 
 RankedAction Act5c(const std::vector<std::uint32_t>& ids, int party) {   // half of them what a fight ranks: a foe to hit from range or up close, a friend to heal, a way out
-    RankedAction a = RandAct(ids); a.form = static_cast<std::uint32_t>(0x100 + Ri(3)); a.sight = static_cast<Sight>(Ri(4)); a.score = Ri(150) == 0 ? std::numeric_limits<float>::quiet_NaN() : Ri(12) == 0 ? 0.5f : U01() * 1.4f;   // 0.5: ties are real
+    RankedAction a = RandAct(ids); a.form = static_cast<std::uint32_t>(0x100 + Ri(3)); a.sight = static_cast<Sight>(Ri(4)); a.score = Ri(150) == 0 ? std::numeric_limits<float>::quiet_NaN() : Ri(30) == 0 ? -U01() : Ri(12) == 0 ? 0.5f : U01() * 1.4f;   // 0.5: ties are real
     if (a.reach > 0.0f && !a.melee) a.reach = 300.0f + U01() * 1500.0f; const int foes = static_cast<int>(ids.size()) - party;
     if (Ri(2)) { const int k = Ri(6); const Family f[] = { Family::CastOffense, Family::Attack, Family::CastOffense, Family::CastHeal, Family::Retreat, Family::GiveGround }; a.family = f[k]; a.moveOnly = Ri(4) == 0; a.melee = k == 1 && Ri(2); a.reach = k > 3 ? 0.0f : a.melee ? 120.0f + U01() * 80.0f : 400.0f + U01() * 1600.0f;
         a.sight = k > 3 ? Sight::None : Ri(3) ? Sight::Occluded : Sight::Visible; a.target = k > 3 ? 0u : ids[static_cast<std::size_t>(k == 3 ? Ri(party) : party + Ri(foes))]; }
     return a;
 }
 
+#if defined(DLLEQ_MOVE5C)
+// The list helpers of the pass against the standard ones, on short lists of small numbers (so rows repeat).
+void ListCase5c() {
+    namespace KN = MFO::Kern; ++g_move.lists; int room[24], tmp[24]; const auto less = [](int a, int b) { return a < b; }; bool ok = true;
+    const auto draw = [&](std::vector<int>& v, KN::SpanVec<int>& k) { v.clear(); k = KN::SpanVec<int>(room, 24); for (int n = Rk5c(25); n > 0; --n) { v.push_back(Rk5c(9)); k.push_back(v.back()); } };
+    const auto same = [&](const std::vector<int>& v, const KN::SpanVec<int>& k) { return v.size() == static_cast<std::size_t>(k.count) && std::equal(v.begin(), v.end(), k.items) && !k.overflow; };
+    std::vector<int> v; KN::SpanVec<int> k;
+    draw(v, k); { const std::size_t n = static_cast<std::size_t>(Rk5c(static_cast<int>(v.size()) + 1)); v.erase(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(n)); KN::DropFront(k, n); ok = ok && same(v, k); }
+    draw(v, k); v.erase(std::unique(v.begin(), v.end()), v.end()); KN::DropRepeats(k, [](int a, int b) { return a == b; }); ok = ok && same(v, k);
+    draw(v, k); { const std::size_t n = static_cast<std::size_t>(Rk5c(static_cast<int>(v.size()) + 1)); std::vector<int> w = v; std::partial_sort(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(n), v.end()); KN::PartialSort(k.data(), n, v.size(), less);
+        ok = ok && std::equal(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(n), k.items) && std::is_permutation(w.begin(), w.end(), k.items); }   // the rest stand in no stated order
+    draw(v, k); { const int x = Rk5c(9); const auto at = static_cast<std::size_t>(std::find(v.begin(), v.end(), x) - v.begin()); ok = ok && KN::FindIf(k.data(), v.size(), [&](int a) { return a == x; }) == at && KN::Has(k.data(), v.size(), x) == (at != v.size()); }
+    draw(v, k); { const auto keep = [](int a) { return a % 3 == 0; }; const auto n = static_cast<std::size_t>(std::stable_partition(v.begin(), v.end(), keep) - v.begin()); ok = ok && KN::StablePartition(k.data(), v.size(), tmp, keep) == n && same(v, k); }
+    draw(v, k); { int other[24]; KN::SpanVec<int> to(other, Rk5c(25)); const bool fits = k.count <= to.cap; ok = ok && KN::Copy(to, k) == fits && to.overflow == !fits && (!fits || (same(v, to) && to.items == other)); }
+    if (!ok) { ++g_move.listWrong; if (g_move.first.empty()) g_move.first = "a list helper"; }
+}
+#endif
+
 void MoveCase(const Tuning& base) {
+#if defined(DLLEQ_MOVE5C)
+    ListCase5c();
+#endif
     static Env::Scratch scratch;
     Tuning t = base; ++g_move.cases;
     if (Ri(3) == 0) { t.spotExitU = 120.0f + U01() * 500.0f; t.spotPortalU = 80.0f + U01() * 300.0f; t.spotRadius = 300.0f + U01() * 1500.0f; t.spotPeelU = 100.0f + U01() * 400.0f; t.spotArriveU = U01() * 200.0f; t.spotFactMoveU = U01() * 250.0f; t.spotFactMaxAgeSec = 1.0f + U01() * 6.0f; }
-    if (Ri(3) == 0) { t.spotMomentum = 0.8f + U01(); t.spotPreempt = U01() * 0.4f; t.spotUnknownExposure = U01(); t.spotKeptAgeSec = U01() * 3.0f; t.orderLeash = 40.0f + U01() * 120.0f; t.orderLeashPin = U01() * 90.0f; t.orderArrive = U01() * 120.0f; t.orderLeadSec = U01() * 3.0f; t.lightLitLevel = Ri(5) == 0 ? 0.0f : 20.0f + U01() * 80.0f; t.lightGenU = U01() * 600.0f; t.lightNearU = 60.0f + U01() * 500.0f; t.lightMinConf = U01() * 0.4f; }
+    if (Ri(3) == 0) { t.spotMomentum = 0.8f + U01(); t.spotPreempt = U01() * 0.4f; t.spotUnknownExposure = U01(); t.spotKeptAgeSec = U01() * 3.0f; t.orderLeash = 40.0f + U01() * 120.0f; t.orderLeashPin = U01() * 90.0f; t.orderArrive = U01() * 120.0f; t.orderLeadSec = U01() * 3.0f; t.lightLitLevel = Ri(5) == 0 ? 0.0f : 20.0f + U01() * 80.0f; t.lightGenU = U01() * 600.0f; t.lightNearU = 60.0f + U01() * 500.0f; t.lightMinConf = U01() * 0.4f; t.lightMaxAgeSec = 0.5f + U01() * 4.0f; }
     for (Profile& p : g_prof5c) { p = Profile{}; if (Ri(3) == 0) continue; for (auto& v : p.spot) if (Ri(2)) v = Ri(9) == 0 ? 0.0f : U01() * 2.0f; for (auto& v : p.hold) if (Ri(3) == 0) v = U01() * 2.0f; for (int i = Ri(4); i > 0; --i) p.weights.push_back({ static_cast<Family>(Ri(static_cast<int>(kFamilies))), static_cast<Cons>(static_cast<int>(Cons::SpotPath) + Ri(20)), U01() * 3.0f }); }
-    Mesh ms[2]; const bool large = Ri(16) == 0; for (Mesh& m : ms) RandMesh(m, large ? 10 : 3, large ? 4 : 6, 0.4f); for (const Mesh& m : ms) if (Env::Invalid(m.view)) { HV(2); return; }
+    // a crowd on a wide mesh, now and then deaf: more triangles than a flood gathers, more walks than a window searches, more open questions than `late` holds
+    const bool crowd = Ri(150) == 0, deaf = crowd && Ri(3) != 0; if (crowd) { t.spotRadius = 50000.0f; t.spotFactMaxAgeSec = 60.0f; }
+    Mesh ms[2]; const bool large = Ri(16) == 0; for (Mesh& m : ms) RandMesh(m, crowd ? 38 : large ? 10 : 3, crowd ? 3 : large ? 4 : 6, 0.4f); for (const Mesh& m : ms) if (Env::Invalid(m.view)) { HV(2); return; }
     if (ms[0].tris.empty()) { HV(3); return; }
     // the party, before its first window
-    const int np = 1 + Ri(4), nf = Ri(6), most = nf + 2; std::vector<std::uint32_t> ids; for (int i = 0; i < np; ++i) ids.push_back(static_cast<std::uint32_t>(10 + i)); for (int i = 0; i < most; ++i) ids.push_back(static_cast<std::uint32_t>(50 + i));
+    const int np = crowd ? 12 : 1 + Ri(4), nf = crowd ? 6 + Ri(6) : Ri(6), most = nf + 2; std::vector<std::uint32_t> ids; for (int i = 0; i < np; ++i) ids.push_back(static_cast<std::uint32_t>(10 + i)); for (int i = 0; i < most; ++i) ids.push_back(static_cast<std::uint32_t>(50 + i));
     const Mesh* m = &ms[0];
     const auto Place = [&](Env::Vec3& p) { p = RandPoint(*m, false); Env::Vec3 on; if (Ri(12) != 0 && Env::NearestTri(m->view, p, 900.0f, on) >= 0) p = on; };
     const auto MakeFoe = [&](int i) { MV::Foe f; f.id = static_cast<std::uint32_t>(50 + i); Place(f.p); if (Ri(90) == 0) f.p.x = std::numeric_limits<float>::quiet_NaN(); f.target = Ri(5) == 0 ? 0u : static_cast<std::uint32_t>(10 + Ri(np)); if (Ri(4) != 0) { const Env::Vec3 u = Unit5b(); f.faceX = u.x; f.faceY = u.y; }
         f.skill = Ri(4) == 0 ? -1.0f : U01() * 120.0f; f.reach = Ri(4) == 0 ? -1.0f : 60.0f + U01() * 200.0f; f.speed = Ri(4) == 0 ? -1.0f : Ri(20) == 0 ? 0.0f : U01() * 600.0f; f.ranged = Tri5b(); f.ageSec = U01(); return f; };
     MV::PartyPicture pic; std::vector<MV::Member> party; std::vector<MV::Foe> foes; std::vector<MV::Area> areas;
     for (int i = 0; i < np; ++i) { MV::Member a = RandMember(*m, static_cast<std::uint32_t>(10 + i), 0, t); a.threats = { -1, -1 }; Place(a.p); a.classId = static_cast<std::uint8_t>(Ri(256)); a.decides = Ri(8) != 0; a.speed = Ri(20) == 0 ? 0.0f : 200.0f + U01() * 400.0f; a.wantsDark = Ri(3) == 0; a.sneakSkill = Ri(3) == 0 ? -1.0f : U01() * 120.0f; a.invisible = Ri(6) == 0;
-        a.anchorMoves = Ri(2) == 0; a.anchorVel = { U01() * 300.0f, U01() * 300.0f, 0.0f }; a.nTop = static_cast<std::uint8_t>(Ri(12) == 0 ? 0 : Ri(40) == 0 ? 5 : 1 + Ri(3)); for (auto& x : a.top) x = Act5c(ids, np); if (Ri(3) != 0) { a.who = Env::Walker{}; a.kinds = 0xFFFFFFFFu; if (a.leash > 0.0f) a.leash += 600.0f; } party.push_back(a); }
+        a.anchorMoves = Ri(2) == 0; a.anchorVel = { U01() * 300.0f, U01() * 300.0f, 0.0f }; a.nTop = static_cast<std::uint8_t>(Ri(12) == 0 ? 0 : Ri(40) == 0 ? 5 : 1 + Ri(3)); for (auto& x : a.top) x = Act5c(ids, np); if (Ri(3) != 0) { a.who = Env::Walker{}; a.kinds = 0xFFFFFFFFu; if (a.leash > 0.0f) a.leash += 600.0f; } if (crowd) { a.decides = true; a.nTop = 3; a.who = Env::Walker{}; a.kinds = 0xFFFFFFFFu; a.leash = 0.0f; } party.push_back(a); }
     if (np > 1 && Ri(10) == 0) party.push_back(party[0]);   // the same body twice: the first stays
     for (int i = nf; i-- > 0;) foes.push_back(MakeFoe(i));
     for (int i = Ri(3); i > 0; --i) { MV::Area a; Place(a.p); a.r = U01() * 500.0f; areas.push_back(a); }
-    MV::RoadCaps rc; rc.point = Ri(12) != 0; rc.hold = Ri(8) != 0; rc.pin = Ri(2) == 0; rc.facing = Ri(2) == 0; rc.gait = Ri(2) == 0; rc.strict = Ri(3) != 0; rc.kite = Ri(2) == 0; rc.disengage = Ri(2) == 0;
+    MV::RoadCaps rc; rc.point = Ri(12) != 0; rc.hold = Ri(8) != 0; rc.pin = Ri(2) == 0; rc.facing = Ri(2) == 0; rc.gait = Ri(2) == 0; rc.strict = Ri(3) != 0; rc.kite = Ri(2) == 0; rc.disengage = Ri(2) == 0; if (crowd) { rc.point = rc.pin = rc.kite = rc.disengage = true; }
     TR::Rules rules; if (Ri(3) == 0) { rules.marks = 1 + Ri(12); rules.trail = 1 + Ri(8); rules.refused = 1 + Ri(4); rules.repeat = 1 + Ri(2); rules.regionU = 100.0f + U01() * 500.0f; }
     Env::SightTuning st; if (Ri(6) == 0) { st.gapU = U01() * 300.0f; st.walls = Ri(3) != 0; } const bool exterior = Ri(2) == 0;
     const auto begin = [&](auto& p) { for (const auto& x : party) p.party.push_back(x); for (const auto& x : foes) p.foes.push_back(x); for (const auto& x : areas) p.areas.push_back(x); p.caps = rc; p.trust.rules = rules; p.sight = st; p.exterior = exterior; };
@@ -102,8 +125,9 @@ void MoveCase(const Tuning& base) {
         // what the holder writes before a window
         if (w > 0 && Ri(7) == 0 && !ms[1].tris.empty()) m = m == &ms[0] ? &ms[1] : &ms[0];
         both([&](auto& p) { p.t = now; });
+        if (w > 0 && Ri(12) == 0) { rc.kite = Ri(2) == 0; rc.disengage = Ri(2) == 0; rc.pin = Ri(2) == 0; rc.hold = Ri(4) != 0; both([&](auto& p) { p.caps = rc; }); }   // the road changes under a commitment
         for (std::size_t i = 0; i < pic.party.size(); ++i) { MV::Member n = pic.party[i]; const int how = w == 0 ? 0 : Ri(6); if (how == 5) Place(n.p); else if (how == 4) { n.p.x += (U01() - 0.5f) * 260.0f; n.p.y += (U01() - 0.5f) * 260.0f; } else if (how == 3) n.p.x += U01() * 20.0f; if (n.commit.on && Ri(4) == 0) n.p = n.commit.p;
-            if (w > 0 && Ri(3) == 0) n.top[static_cast<std::size_t>(Ri(3))] = Act5c(ids, np); if (Ri(5) == 0) n.marks |= 1u << Ri(8); if (Ri(20) == 0) n.order = MV::MoveOrder{}; both([&](auto& p) { p.party[i] = n; }); }
+            if (w > 0 && Ri(3) == 0) n.top[static_cast<std::size_t>(Ri(3))] = Act5c(ids, np); if (Ri(5) == 0) n.marks |= 1u << Ri(8); if (Ri(20) == 0) n.order = MV::MoveOrder{}; if (w > 0 && Ri(10) == 0) n.kinds = Ri(2) ? 0xFFFFFFFFu : static_cast<std::uint32_t>(Next() & 0x3FFF); both([&](auto& p) { p.party[i] = n; }); }
         for (std::size_t i = 0; i < pic.foes.size(); ++i) { MV::Foe n = pic.foes[i]; const int how = w == 0 ? 0 : Ri(5); if (how == 4) Place(n.p); else if (how == 3) { n.p.x += (U01() - 0.5f) * 200.0f; n.p.y += (U01() - 0.5f) * 200.0f; } if (Ri(8) == 0) n.target = static_cast<std::uint32_t>(10 + Ri(np)); both([&](auto& p) { p.foes[i] = n; }); }
         if (w > 0 && !pic.foes.empty() && Ri(8) == 0) { const std::size_t i = static_cast<std::size_t>(Ri(static_cast<int>(pic.foes.size()))); both([&](auto& p) { MFO::Kern::EraseAt(p.foes, i); }); }
         if (w > 0 && static_cast<int>(pic.foes.size()) < most && Ri(6) == 0) { const MV::Foe f = MakeFoe(Ri(most)); both([&](auto& p) { p.foes.push_back(f); }); }   // an id that is there already: the first stays
@@ -136,10 +160,10 @@ void MoveCase(const Tuning& base) {
         }
         if (runCopy && turn < 0) { bool d = false; for (int n = 0; !d && n != stop; ++n) d = MP5::Phase1(copy, v, scratch, &Prof5c, t, copyAsks, stop >= 0 ? 0.0f : kInf); copied.Clear(); MoveTwin::Write(copied, copy); HashRec(copied.w); }
         memos(pic); memos(copy);
-        if (!done) { asks.clear(); ++g_move.unfinished; } g_move.viewChanged += pic.counts.viewChanged; g_move.cut += pic.counts.floodsShort; g_move.spots += static_cast<long>(pic.pool.size()); g_move.paths += static_cast<long>(pic.counts.paths); g_move.asks += static_cast<long>(asks.size());
+        if (!done) { asks.clear(); ++g_move.unfinished; } g_move.viewChanged += pic.counts.viewChanged; g_move.cut += pic.counts.floodsShort; g_move.skipped += pic.counts.pathsSkipped; g_move.mostPaths = std::max(g_move.mostPaths, static_cast<long>(pic.counts.paths)); g_move.mostSpots = std::max(g_move.mostSpots, static_cast<long>(pic.pool.size())); g_move.lateDropped += pic.counts.lateDropped; g_move.spots += static_cast<long>(pic.pool.size()); g_move.paths += static_cast<long>(pic.counts.paths); g_move.asks += static_cast<long>(asks.size());
         // the light sampler's rows, the answers: this window's, an earlier one's, nobody's
         if (Ri(3) == 0) { std::vector<MV::LightAt> ls; for (int n = Ri(8); n > 0 && !pic.pool.empty(); --n) ls.push_back({ pic.pool[static_cast<std::size_t>(Ri(static_cast<int>(pic.pool.size())))].key, Ri(6) == 0 ? -1.0f : U01() * 120.0f }); both([&](auto& p) { for (const auto& l : ls) p.light.push_back(l); }); }
-        std::vector<MV::RayAnswer> an; for (const auto& a : asks) if (Ri(6) != 0) { MV::RayAnswer r; r.spot = a.spot; r.viewer = a.viewer; r.sees = Tri5b(); if (Ri(2)) { r.t = now + static_cast<double>(U01() - 0.5f); Place(r.viewerAt); if (Ri(2)) r.viewerAt = a.viewerAt; } an.push_back(r); }
+        std::vector<MV::RayAnswer> an; for (const auto& a : asks) if (Ri(6) != 0 && !deaf) { MV::RayAnswer r; r.spot = a.spot; r.viewer = a.viewer; r.sees = Tri5b(); if (Ri(2)) { r.t = now + static_cast<double>(U01() - 0.5f); Place(r.viewerAt); if (Ri(2)) r.viewerAt = a.viewerAt; } an.push_back(r); }
         for (const auto& a : old) if (Ri(2)) { an.push_back({ a.spot, a.viewer, Ri(2) ? Tri::Yes : Tri::No, -1.0, {} }); ++g_move.late; } if (Ri(5) == 0) an.push_back({ 3, 51, Tri::Yes, -1.0, {} });
         old = pic.late; g_move.answers += static_cast<long>(an.size());
         const std::size_t half = Ri(3) == 0 ? an.size() / 2 : an.size();

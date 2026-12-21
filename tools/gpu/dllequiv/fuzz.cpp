@@ -23,7 +23,7 @@
 // function. fill.inc (gen_fill.py) is the random fill of Facts, generated from each tree's own declaration (the signature line proves the two fills are the same).
 // G5b adds the movement pass's pure half (iaus/Spots.h, EnvTrust.h, Light.h's field and detection formula, MoveOrder.h's rows): SpotProbe.inc (stderr: view5b,
 // overflow5b, list5b).
-// G5c adds the movement pass itself, whole windows (iaus/MovePass.h): MoveProbe.inc (stderr: view5c, overflow5c).
+// G5c adds the movement pass itself, whole windows (iaus/MovePass.h): MoveProbe.inc (stderr: view5c, overflow5c, list5c).
 //   fuzz <cases> <seed>   prints one line per 1000 cases (the running FNV-1a hash) and a last "total" line
 #include "iaus/Core.h"
 #include "iaus/Iaus_internal.h"   // detail::SetFor (G4)
@@ -851,8 +851,8 @@ int main(int argc, char** argv) {
     std::printf("g5a boards %ld max_actions %ld max_moveOnly %ld named %ld wrong %ld\n", g_gen5a.boards, g_gen5a.maxActions, g_gen5a.maxMove, g_gen5a.named, g_gen5a.namedWrong);
     std::printf("g5b cases %ld generators %ld offered %ld checks %ld passed %ld scores %ld vetoed %ld marks %ld cleared %ld distrusted %ld lit %ld\n", g_spot.cases, g_spot.gens, g_spot.offered,
                 g_spot.checks, g_spot.passed, g_spot.scores, g_spot.vetoed, g_spot.marks, g_spot.cleared, g_spot.distrusted, g_spot.lit);
-    std::printf("g5c cases %ld windows %ld units %ld spots %ld paths %ld asks %ld answers %ld late %ld commits %ld orders %ld holds %ld view_changed %ld unfinished %ld avoided %ld\n", g_move.cases, g_move.windows, g_move.units, g_move.spots,
-                g_move.paths, g_move.asks, g_move.answers, g_move.late, g_move.commits, g_move.orders, g_move.holds, g_move.viewChanged, g_move.unfinished, g_move.avoided);
+    std::printf("g5c cases %ld windows %ld units %ld spots %ld paths %ld asks %ld answers %ld late %ld commits %ld orders %ld holds %ld view_changed %ld unfinished %ld avoided %ld floods_cut %ld paths_skipped %ld (most %ld) spots_most %ld late_dropped %ld\n", g_move.cases, g_move.windows, g_move.units, g_move.spots,
+                g_move.paths, g_move.asks, g_move.answers, g_move.late, g_move.commits, g_move.orders, g_move.holds, g_move.viewChanged, g_move.unfinished, g_move.avoided, g_move.cut, g_move.skipped, g_move.mostPaths, g_move.mostSpots, g_move.lateDropped);
     std::printf("total cases %ld hash %016llx\n", cases, static_cast<unsigned long long>(g_h));
 #if defined(DLLEQ_VIEW)
     // G4b: the views (kernel/KSnap.h) against the real structs, on stderr (the base tree has no views; plant.sh reads both streams)
@@ -887,6 +887,7 @@ int main(int argc, char** argv) {
     // G5c: the pass on one kernel job over all its windows, on a job with one capacity too small, and a block too small for its job
     std::fprintf(stderr, "view5c cases %ld mismatches %ld refused %ld copies %ld carves %ld carve_wrong %ld%s%s\n", g_move.viewed, g_move.mismatch, g_move.refused, g_move.copies, g_move.carves, g_move.carveWrong, g_move.first.empty() ? "" : " first ", g_move.first.c_str());
     std::fprintf(stderr, "overflow5c cases %ld refused %ld wrong %ld\n", g_move.tight, g_move.tightRefused, g_move.tightWrong);
+    std::fprintf(stderr, "list5c cases %ld wrong %ld\n", g_move.lists, g_move.listWrong);
 #endif
 #if defined(MFO_SORT_CHECK) && defined(DLLEQ_ENV5A)
     std::fprintf(stderr, "sorttie %ld nan %ld\n", g_sortTies, g_sortNaN);

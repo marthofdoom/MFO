@@ -669,7 +669,7 @@ PLANTS=(
     "native/iaus/kernel/KMoveTypes.h|s/c\.triples = 2 \* acts \+ acts \* c\.pool;/c.triples = acts;/|g5c-k-caps-triples"
     "native/iaus/kernel/KMoveTypes.h|s/c\.facts = \(a_b\.factsPerWindow \+ a_b\.lateAsks\) \*/c.facts = 1 */|g5c-k-caps-facts"
     "native/iaus/kernel/KMoveTypes.h|s/2 \* P \* \(c\.pool \+ a_s\.foes\), ceiling\);/P, ceiling);/|g5c-k-caps-paths"
-    "native/iaus/kernel/KMoveTypes.h|s/a_w\.pointsOf = -1; a_w\.gen\.clear\(\);/a_w.gen.clear();/|g5c-k-renewwork-points"
+    "native/iaus/kernel/KMoveTypes.h|s/a_w\.pointsOf = -1; a_w\.genTested/a_w.genTested/|g5c-k-renewwork-points"
     "native/iaus/kernel/KMoveTypes.h|s/t\.f\.cut = f\.f\.cut; \(void\)Kern::Copy\(t\.f\.d, f\.f\.d\);/t.f.cut = f.f.cut;/|g5c-k-copywalks"
     "native/iaus/kernel/KTrust.h|s/\(void\)Kern::Copy\(to\.trail, from\.trail\);//|g5c-copytable-trail"
     "native/iaus/kernel/KTrust.h|s/.. headRoom\.cap < marks\.cap; \}/; }/|g5c-k-heads"

@@ -164,7 +164,7 @@ s_dllequiv() { local bad=0; rm -rf "$FZ"; mkdir -p "$FZ"
             grep -qE $'^overflow4c2 cases [1-9][0-9]* overflowed [1-9][0-9]* wrong 0\r?$' "$FZ/new-$c.s$s.err" \
                 || { vbad=1; bad=1; echo "$c seed $s OVERFLOW4C2: $(grep -h '^overflow4c2' "$FZ/new-$c.s$s.err" || echo 'no overflow4c2 line')"; }
             local want; for want in '^view5a cases [1-9][0-9]* mismatches 0 refused 0' '^overflow5a cases [1-9][0-9]* refused [1-9][0-9]* wrong 0' '^list5a cases [1-9][0-9]* wrong 0' '^view5b cases [1-9][0-9]* mismatches 0 refused 0 octants_full [1-9][0-9]* exits_cut [1-9]' '^overflow5b cases [1-9][0-9]* refused [1-9][0-9]* wrong 0' '^list5b cases [1-9][0-9]* wrong 0' '^sorttie 0 nan' \
-                '^view5c cases [1-9][0-9]* mismatches 0 refused 0 copies [1-9][0-9]* carves [1-9][0-9]* carve_wrong 0' '^overflow5c cases [1-9][0-9]* refused [1-9][0-9]* wrong 0'; do
+                '^view5c cases [1-9][0-9]* mismatches 0 refused 0 copies [1-9][0-9]* carves [1-9][0-9]* carve_wrong 0' '^overflow5c cases [1-9][0-9]* refused [1-9][0-9]* wrong 0' '^list5c cases [1-9][0-9]* wrong 0'; do
                 [[ "$c" == msvc && "$want" == ^sorttie* ]] && continue   # counted by the g++ build only (MFO_SORT_CHECK)
                 grep -qE "$want" "$FZ/new-$c.s$s.err" || { vbad=1; bad=1; echo "$c seed $s VIEW5A: want $want: $(grep -hE "^${want:1:6}" "$FZ/new-$c.s$s.err" | head -1)"; }; done
             if cmp -s "$FZ/base-$c.s$s.txt" "$FZ/new-$c.s$s.txt"; then same=$((same + 1)); echo "$c seed $s same: $(tail -1 "$FZ/new-$c.s$s.txt")"
