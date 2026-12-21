@@ -393,13 +393,16 @@ The zip no longer ships `MCM/Settings/MFO.ini`, so updating keeps your MCM setti
 
 ## Requirements
 
-- **Skyrim 1.6.1170 (Anniversary Edition), 1.5.97 (Special Edition) or 1.7.104
-  (Steam).** VR is not supported. All three versions get the full feature set:
+- **Skyrim 1.6.1170 (Anniversary Edition), 1.6.1179 (GOG), 1.5.97 (Special Edition)
+  or 1.7.104 (Steam).** VR is not supported. All four versions get the full feature set:
   walking to loot, *Flee to player*, *Auto-retreat* and cast control have worked
   on 1.5.97 since v2.0.9. At startup MFO checks every game address it uses
   against a table made by hand for these versions. On any other version its hooks
   stay off and the log says so. Support for 1.7.104 was checked against the game
   files by hand, not yet in play, so please report anything odd there.
+  Support for 1.6.1179 (GOG) was proven by comparing the GOG executable with the
+  1.6.1170 one, and it has not been run on a GOG install yet. It needs MFO 2.11.10
+  and Harbinger 0.20.6 or newer.
   On 1.7.104 there is no Address Library. MFO carries its own table of game
   addresses for that version inside the DLL, so you install nothing extra.
 - **[Harbinger (APMF)](https://github.com/marthofdoom/APMF)** — the control-layer
@@ -410,8 +413,9 @@ The zip no longer ships `MCM/Settings/MFO.ini`, so updating keeps your MCM setti
   small guard hook of its own and says so in the log. Without Harbinger MFO
   degrades to its older paths and says so in the log. With Harbinger present MFO
   installs **no hooks of its own** on the cast and equip seats.
-- **SKSE64**
-- **Address Library for SKSE Plugins** (1.6.1170 and 1.5.97 only, not needed on 1.7.104)
+- **SKSE64** (on GOG, the GOG build of SKSE 2.2.6)
+- **Address Library for SKSE Plugins** (1.6.1170, 1.6.1179 and 1.5.97, not needed on 1.7.104).
+  Get the file for your own game version (`versionlib-1-6-1179-0.bin` on GOG)
 - **SkyUI** and **MCM Helper** (version 9 or newer) — the settings menu
 - **powerofthree's Papyrus Extender** (`po3_papyrusextender.dll`) — required
   only for the optional follower economy (selling/buying); everything else runs

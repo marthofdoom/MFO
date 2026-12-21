@@ -125,7 +125,7 @@ namespace MFO::APMFBridge {
             if (h == APMF_API::kInvalidHandle) {
                 if (!g_aimSeatRefused.exchange(true))
                     spdlog::warn("[aim] Harbinger REFUSED the ch.29 projectile-aim claim for {:08X} at the call: the seat is not "
-                                 "installed (VR, a runtime other than 1.6.1170 / 1.5.97, [ProjectileAim] bProjectileAim=0 in "
+                                 "installed (VR, a runtime other than 1.6.1170 / 1.6.1179 / 1.5.97, [ProjectileAim] bProjectileAim=0 in "
                                  "APMF.ini, or its address self-check; APMF's '[ch.29] claim refused' line names it). No miss "
                                  "budget this session.", a_fid);
                 return false;

@@ -177,7 +177,7 @@ namespace MFO::APMFBridge {
             if (!g_entrySeatRefused.exchange(true)) {
                 spdlog::warn("[engage-on-sight] Harbinger REFUSED the ch.21 combat-entry claim ({:08X} -> "
                              "{:08X}) at the call: the ch.21 seat is not installed (VR, a runtime other than "
-                             "1.6.1170 / 1.5.97, [CombatEntry] bCombatEntry=0 in APMF.ini, or its address "
+                             "1.6.1170 / 1.6.1179 / 1.5.97, [CombatEntry] bCombatEntry=0 in APMF.ini, or its address "
                              "self-check; APMF's log names it). The engage-on-sight gambit is INERT for this "
                              "session. MFO has no direct road.",
                              a_follower, a_target);
