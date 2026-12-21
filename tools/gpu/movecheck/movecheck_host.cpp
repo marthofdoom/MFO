@@ -1,5 +1,5 @@
 // tools/gpu/movecheck/movecheck_host.cpp -- GPU slice G5c: the movement pass on the GPU against the same text on the host, window by window (see MoveCheck.h).
-//   movecheck <out.txt> --golden <golden_move.txt> [--windows <file of SIM_SHADOW_RECORD>] [--lanes 1024,4096,16384,65536] [--expect-diff]
+//   movecheck <out.txt> --golden <golden_move.txt> [--windows <file of SIM_SHADOW_RECORD>] [--lanes 1024,4096,16384,65536] [--expect-diff] [--measure]
 // The windows: the 42 golden cases (their assignments are checked against the file too, so the test profile below cannot drift) and what a shadow run of the sim
 // recorded. Each runs on the host and on the device with K:: math; the whole picture's digest after Freeze, phase 1 and the end must be the same: 0 differences.
 // --expect-diff: the contraction self-test (the device half was built with -ffp-contract=fast): there MUST be differences.
@@ -8,8 +8,8 @@
 // waves are full, and only then more a wave, as the last launches of that stage say will take kAimMs.
 // Over kLimitMs is a failure, but for one lane doing one unit (it cannot be cut further: kSoloMs, printed on its own). The desktop shares the card: a batch with a
 // launch over the limit is run twice more by the same schedule and each launch is judged by its middle time; more than kMaxRepeated such launches fail.
-// --lanes: ns per window, host (one thread, this text) and device (the launches' own time), for each lane count that fits the card.
-#include "gpu/movecheck/MoveCheck.h"
+// --measure: Measure.h. --lanes: ns per window, host (one thread, this text) and device (the launches' own time), for each lane count that fits the card.
+#include "gpu/movecheck/Measure.h"
 #include "gpu/dllequiv/ViewOf.h"
 #include "iaus/Iaus_internal.h"
 #include "iaus/MoveDump.h"
@@ -48,6 +48,7 @@ namespace {
     }
     double Ms(std::chrono::steady_clock::time_point a) { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - a).count(); }
 
+    int MaxWidth() { const char* e = std::getenv("MOVECHECK_WIDTH"); return e ? std::atoi(e) : 1; }
     struct Launch { int what = 0, stage = 0, width = 1, units = 1; std::vector<int> lanes; float ms[3] = {}; };
     struct Batch { std::vector<Launch> plan; std::vector<LaneOut> out; double ms = 0.0; int overFirst = 0, over = 0, solo = 0; float longest = 0.0f, longestSolo = 0.0f; };
     // Lanes of the listed windows, opened, stepped and closed. The schedule is made as it goes; a batch that met the limit is run again by it.
@@ -62,7 +63,7 @@ namespace {
                 l.lanes.assign(all.begin() + static_cast<std::ptrdiff_t>(i), all.begin() + static_cast<std::ptrdiff_t>(i + k)); i += k;
                 if (DevRun(what, l.lanes.data(), static_cast<int>(k), l.width, l.units, &l.ms[0])) Die("a launch"); const float ms = l.ms[0]; const bool full = l.width == p.width && k == static_cast<std::size_t>(p.width) * static_cast<std::size_t>(p.waves); b.plan.push_back(std::move(l));
                 if (ms > kAimMs) { if (p.units > 1) p.units /= 2; else if (p.width > 1) p.width /= 2; else p.waves = std::max(1, static_cast<int>(static_cast<float>(k) * kAimMs / ms)); }
-                else if (ms < 0.5f * kAimMs) { if (static_cast<std::size_t>(p.width) * static_cast<std::size_t>(p.waves) < all.size()) { if (full) { if (p.waves < kWaves) p.waves = std::min(kWaves, p.waves * 2); else if (p.width < 32) p.width *= 2; } } else if (!one && p.units < 16) p.units *= 2; }
+                else if (ms < 0.5f * kAimMs) { if (static_cast<std::size_t>(p.width) * static_cast<std::size_t>(p.waves) < all.size()) { if (full) { if (p.waves < kWaves) p.waves = std::min(kWaves, p.waves * 2); else if (p.width < MaxWidth()) p.width *= 2; } } else if (!one && p.units < 16) p.units *= 2; }
             } };
         std::vector<int> all(of.size()); for (int i = 0; i < n; ++i) all[static_cast<std::size_t>(i)] = i;
         go(kOpen, 0, all); if (DevOut(b.out.data(), n)) Die("reading the lanes");
@@ -100,8 +101,8 @@ namespace {
 }
 
 int main(int argc, char** argv) {
-    const char *golden = nullptr, *file = nullptr; std::vector<int> lanes; bool expectDiff = false; if (argc < 2 || !(g_out = std::fopen(argv[1], "w"))) { std::fprintf(stderr, "usage: movecheck <out.txt> --golden <file> [--windows <file>] [--lanes a,b] [--expect-diff]\n"); return 2; }
-    for (int i = 2; i < argc; ++i) { const std::string a = argv[i]; if (a == "--expect-diff") expectDiff = true; else if (i + 1 >= argc) Die("arguments"); else if (a == "--golden") golden = argv[++i]; else if (a == "--windows") file = argv[++i];
+    const char *golden = nullptr, *file = nullptr; std::vector<int> lanes; bool expectDiff = false, measure = false; if (argc < 2 || !(g_out = std::fopen(argv[1], "w"))) { std::fprintf(stderr, "usage: movecheck <out.txt> --golden <file> [--windows <file>] [--lanes a,b] [--expect-diff]\n"); return 2; }
+    for (int i = 2; i < argc; ++i) { const std::string a = argv[i]; if (a == "--expect-diff") expectDiff = true; else if (a == "--measure") measure = true; else if (i + 1 >= argc) Die("arguments"); else if (a == "--golden") golden = argv[++i]; else if (a == "--windows") file = argv[++i];
         else if (a == "--lanes") { for (const char* s = argv[++i]; *s;) { char* e = nullptr; lanes.push_back(static_cast<int>(std::strtol(s, &e, 10))); s = *e ? e + 1 : e; } } else Die("arguments"); }
     if (!golden) Die("no --golden");
     char name[96] = {}; std::size_t freeB = 0, totalB = 0; if (DevInfo(name, sizeof name, &freeB, &totalB)) Die("no device"); Say("device %s free %.2f of %.2f GB\n", name, static_cast<double>(freeB) / 1.0e9, static_cast<double>(totalB) / 1.0e9);
@@ -146,6 +147,8 @@ int main(int argc, char** argv) {
         double best = 1.0e30, wall = 1.0e30; std::size_t plan = 0; float worst = 0.0f; for (int r = 0; r < 3; ++r) { const auto t0 = std::chrono::steady_clock::now(); const Batch b = Run(of, bytes); const double w = Ms(t0); if (b.ms < best) { best = b.ms; plan = b.plan.size(); } wall = std::min(wall, w); worst = std::max(worst, b.longest); over += b.over; overFirst += b.overFirst; }
         Say("lanes %d host_ns %.0f device_ns %.0f speedup %.1f (launches %zu, longest %.2f ms, with the driver's own time %.0f ns)\n", n, h * 1.0e6 / n, best * 1.0e6 / n, h / best, plan, static_cast<double>(worst), wall * 1.0e6 / n);
     }
+    // where the time goes and what lanes, coherence and items change: no threshold (Measure.h). The --lanes rows above carry the replay's digests, these do not
+    if (measure) Measure::Report(tape.windows, bytes, room, lanes, [](const char* f, auto... a) { Say(f, a...); }, [](const char* s) { Die(s); });
     DevFree();
     const bool ok = expectDiff ? differ > 0 : differ == 0 && refused == 0 && devRefused == 0 && badGolden == 0 && over == 0 && overFirst <= kMaxRepeated;
     Say("verdict %s%s\n", ok ? "PASS" : "FAIL", expectDiff ? (ok ? " (contraction is seen)" : " (contraction was NOT seen)") : ""); return ok ? 0 : 1;

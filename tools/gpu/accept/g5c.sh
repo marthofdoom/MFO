@@ -327,8 +327,8 @@ step shadow "$BH-$(sha256sum < "$B/shadow" | cut -c1-16)-$(hashof "$JOBS" "$0" "
 wait   # every background step: the device and the CPU are free, so the ns a window mean something
 MCK="$OUTD/movecheck"
 s_movecheck() { rm -rf "$MCK"; mkdir -p "$MCK"; "$ROOT/tools/gpu/movecheck/build.sh" "$MCK" || return 2; local G="$ROOT/tools/iaus_harness/golden_move.txt" bad=0
-    "${CPU[@]}" timeout 7200 "$MCK/movecheck" "$MCK/strict.txt" --golden "$G" --windows "$SHD/strict.windows" --lanes 1024,4096,16384,65536 || bad=1
-    "${CPU[@]}" timeout 7200 "$MCK/movecheck" "$MCK/modetest.txt" --golden "$G" --windows "$SHD/modetest.windows" --lanes 1024,4096,16384,65536 || bad=1
+    "${CPU[@]}" timeout 7200 "$MCK/movecheck" "$MCK/strict.txt" --golden "$G" --windows "$SHD/strict.windows" --lanes 1024,4096,16384,65536 --measure || bad=1
+    "${CPU[@]}" timeout 7200 "$MCK/movecheck" "$MCK/modetest.txt" --golden "$G" --windows "$SHD/modetest.windows" --lanes 1024,4096,16384,65536 --measure || bad=1
     "${CPU[@]}" timeout 7200 "$MCK/movecheck_fma" "$MCK/fma.txt" --golden "$G" --windows "$SHD/strict.windows" --expect-diff || bad=1
     local f; for f in strict modetest; do grep -q '^replay windows 2042 differences 0 refused 0 ' "$MCK/$f.txt" && tail -1 "$MCK/$f.txt" | grep -q '^verdict PASS' || bad=1; done; tail -1 "$MCK/fma.txt" | grep -q '^verdict PASS' || bad=1
     return $bad; }
@@ -386,8 +386,8 @@ DET=( "base $BASE, sim binaries (sha256/16) base-new-fast: $BH"
       "timing (1 thread, base/new user s, best of 3): $TM$(cat "$OUTD/instr.txt" 2>/dev/null)"
       "caps: $CP; $(kv dllequiv.txt dllequiv_g5a); $(kv dllequiv.txt dllequiv_g5b); $(kv dllequiv.txt dllequiv_g5c)"
       "shadow fills: $(grep -h '^fill' "$OUTD/shadow.txt" 2>/dev/null | head -12 | tr '\n' ';')"
-      "movecheck ns a window, strict: $(grep -hE '^(host ns|lanes|solo)' "$MCK/strict.txt" 2>/dev/null | tr '\n' ';')"
-      "movecheck ns a window, modetest: $(grep -hE '^(host ns|lanes|solo)' "$MCK/modetest.txt" 2>/dev/null | tr '\n' ';')"
+      "movecheck ns a window, strict: $(grep -hE '^(host ns|lanes|solo|measure|coherent|items)' "$MCK/strict.txt" 2>/dev/null | tr '\n' ';')"
+      "movecheck ns a window, modetest: $(grep -hE '^(host ns|lanes|solo|measure|coherent|items)' "$MCK/modetest.txt" 2>/dev/null | tr '\n' ';')"
       "raycheck GPU: $(grep -hE 'gpu_ns|longest|std' "$RAY/raycheck.txt" 2>/dev/null | tr '\n' ';' | cut -c1-900)"
       "prof: $(grep -h '^prof' "$OUTD/logs/prof.log" 2>/dev/null | tr '\n' ';')" )
 mapfile -t ER < <(grep -E '^(VALUE-DIFF|MISSING|ORDER-ONLY)' "$OUTD/e1.txt" 2>/dev/null | head -8); DET+=("${ER[@]}")

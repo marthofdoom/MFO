@@ -90,7 +90,7 @@ void MoveCase(const Tuning& base) {
     std::vector<MV::RayAsk> asks, copyAsks; std::vector<MV::Assignment> as; MoveTwin::Words host, copied;
 #if defined(DLLEQ_MOVE5C)
     namespace pass = MP5::pass; namespace KN = MFO::Kern;
-    const MFO::Iaus::Kernel::MoveTuningView tv = DllEquiv::MoveOf(t); std::vector<MFO::Iaus::Kernel::ScoreProfile> rows(256); for (int i = 0; i < 256; ++i) rows[static_cast<std::size_t>(i)] = detail::ProfileView(Prof5c(static_cast<std::uint8_t>(i)));
+    MFO::Iaus::Kernel::MoveTuningView tv = DllEquiv::MoveOf(t); std::vector<MFO::Iaus::Kernel::ScoreProfile> rows(256); for (int i = 0; i < 256; ++i) rows[static_cast<std::size_t>(i)] = detail::ProfileView(Prof5c(static_cast<std::uint8_t>(i)));
     const pass::ProfilesK profs{ KN::KSpan<const MFO::Iaus::Kernel::ScoreProfile>(rows.data(), 256) };
     Env::ViewK kvs[2]; std::shared_ptr<const MV::MeshFacts> facts[2]; std::vector<std::uint8_t> wall[2]; for (int i = 0; i < 2; ++i) { facts[i] = MV::FactsOf(ms[i].view); MV::WallVerts(ms[i].view, wall[i]); kvs[i] = Env::KernelViewOf(ms[i].view); MV::KernelFactsOf(kvs[i], *facts[i], wall[i]); }
     const MV::MoveCaps caps = MV::CapsFor(MV::MoveShape{ np + 1, most, static_cast<int>(std::max(ms[0].tris.size(), ms[1].tris.size())), 2, 8, std::max(kvs[0].crossCap, kvs[1].crossCap), 0 }, rules, tv);
@@ -125,6 +125,12 @@ void MoveCase(const Tuning& base) {
         // what the holder writes before a window
         if (w > 0 && Ri(7) == 0 && !ms[1].tris.empty()) m = m == &ms[0] ? &ms[1] : &ms[0];
         both([&](auto& p) { p.t = now; });
+        if (w > 0 && Ri(8) == 0) {   // the tuning changes under the caches of exact inputs
+            t.spotExitU = 120.0f + U01() * 500.0f; if (Ri(2)) t.spotRadius = 300.0f + U01() * 1500.0f;
+#if defined(DLLEQ_MOVE5C)
+            tv = DllEquiv::MoveOf(t);
+#endif
+        }
         if (w > 0 && Ri(12) == 0) { rc.kite = Ri(2) == 0; rc.disengage = Ri(2) == 0; rc.pin = Ri(2) == 0; rc.hold = Ri(4) != 0; both([&](auto& p) { p.caps = rc; }); }   // the road changes under a commitment
         for (std::size_t i = 0; i < pic.party.size(); ++i) { MV::Member n = pic.party[i]; const int how = w == 0 ? 0 : Ri(6); if (how == 5) Place(n.p); else if (how == 4) { n.p.x += (U01() - 0.5f) * 260.0f; n.p.y += (U01() - 0.5f) * 260.0f; } else if (how == 3) n.p.x += U01() * 20.0f; if (n.commit.on && Ri(4) == 0) n.p = n.commit.p;
             if (w > 0 && Ri(3) == 0) n.top[static_cast<std::size_t>(Ri(3))] = Act5c(ids, np); if (Ri(5) == 0) n.marks |= 1u << Ri(8); if (Ri(20) == 0) n.order = MV::MoveOrder{}; if (w > 0 && Ri(10) == 0) n.kinds = Ri(2) ? 0xFFFFFFFFu : static_cast<std::uint32_t>(Next() & 0x3FFF); both([&](auto& p) { p.party[i] = n; }); }
@@ -163,7 +169,7 @@ void MoveCase(const Tuning& base) {
         if (!done) { asks.clear(); ++g_move.unfinished; } g_move.viewChanged += pic.counts.viewChanged; g_move.cut += pic.counts.floodsShort; g_move.skipped += pic.counts.pathsSkipped; g_move.dropped += pic.counts.spotsDropped; g_move.mostPaths = std::max(g_move.mostPaths, static_cast<long>(pic.counts.paths)); g_move.mostSpots = std::max(g_move.mostSpots, static_cast<long>(pic.pool.size())); g_move.lateDropped += pic.counts.lateDropped; g_move.spots += static_cast<long>(pic.pool.size()); g_move.paths += static_cast<long>(pic.counts.paths); g_move.asks += static_cast<long>(asks.size());
         // the light sampler's rows, the answers: this window's, an earlier one's, nobody's
         if (Ri(3) == 0) { std::vector<MV::LightAt> ls; for (int n = Ri(8); n > 0 && !pic.pool.empty(); --n) ls.push_back({ pic.pool[static_cast<std::size_t>(Ri(static_cast<int>(pic.pool.size())))].key, Ri(6) == 0 ? -1.0f : U01() * 120.0f }); both([&](auto& p) { for (const auto& l : ls) p.light.push_back(l); }); }
-        std::vector<MV::RayAnswer> an; for (const auto& a : asks) if (Ri(6) != 0 && !deaf) { MV::RayAnswer r; r.spot = a.spot; r.viewer = a.viewer; r.sees = Tri5b(); if (Ri(2)) { r.t = now + static_cast<double>(U01() - 0.5f); Place(r.viewerAt); if (Ri(2)) r.viewerAt = a.viewerAt; } an.push_back(r); }
+        std::vector<MV::RayAnswer> an; for (const auto& a : asks) if (Ri(6) != 0 && !deaf) { MV::RayAnswer r; r.spot = a.spot; r.viewer = a.viewer; r.sees = Tri5b(); if (Ri(2)) { r.t = now + static_cast<double>(Ri(4) == 0 ? -4.0f * U01() : U01() - 0.5f); Place(r.viewerAt); if (Ri(2)) r.viewerAt = a.viewerAt; } an.push_back(r); }
         for (const auto& a : old) if (Ri(2)) { an.push_back({ a.spot, a.viewer, Ri(2) ? Tri::Yes : Tri::No, -1.0, {} }); ++g_move.late; } if (Ri(5) == 0) an.push_back({ 3, 51, Tri::Yes, -1.0, {} });
         old = pic.late; g_move.answers += static_cast<long>(an.size());
         const std::size_t half = Ri(3) == 0 ? an.size() / 2 : an.size();

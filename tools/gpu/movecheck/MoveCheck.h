@@ -29,7 +29,7 @@ namespace MoveCheck {
     };
     inline constexpr int kChecks = 8;   // a Generate unit makes up to 64 geometry checks, each a walk of up to 256 triangles: it is cut after so many
     inline constexpr int kOpen = 0, kUnits = 1, kClose = 2;   // the three launches
-    struct LaneOut { std::uint64_t at[3][kSectionCount] = {}; std::int32_t units = 0, asks = 0, spots = 0, paths = 0, stage = 0; std::uint32_t refused = 0, done = 0; };   // at: the picture's digests after Freeze, after phase 1, at the end. stage: phase 1's next unit is of it
+    struct LaneOut { std::uint64_t at[3][kSectionCount] = {}; std::int32_t units = 0, asks = 0, spots = 0, paths = 0, stage = 0, kind = 0; std::uint32_t refused = 0, done = 0; };   // at: the picture's digests after Freeze, after phase 1, at the end. stage: phase 1's next unit is of it, kind: and of this spot kind (Generate)
 
     // The picture out of its image. false = a list refused.
     [[nodiscard]] MFO_HD inline bool Unpack(MV::PartyPictureK& p, const Window& w) {
@@ -49,27 +49,29 @@ namespace MoveCheck {
     // A lane: the job's headers, then what they point at. LaneBytes(w) is a block that holds it.
     [[nodiscard]] MFO_HD inline std::size_t HeadBytes() { return Up16(sizeof(pass::JobK)); }
     [[nodiscard]] MFO_HD inline std::size_t LaneBytes(const Window& w) { pass::JobK j; Kern::Carver need{}; (void)pass::TryCarveJob(need, w.caps, j); return HeadBytes() + Up16(need.used); }
-    MFO_HD inline void Open(const Window& w, unsigned char* a_mem, std::size_t a_bytes, LaneOut& o) {
+    MFO_HD inline void Next(const pass::JobK& j, LaneOut& o) { const MV::WorkK& k = j.pic.work; o.stage = static_cast<std::int32_t>(k.stage); o.kind = k.stage == MV::WorkStage::Generate && k.cursor < static_cast<std::size_t>(k.gen.count) ? static_cast<std::int32_t>(k.gen[k.cursor].kind) : 0; }
+    // a_digest: off in Measure.h, which times the pass and not the replay's digests.
+    MFO_HD inline void Open(const Window& w, unsigned char* a_mem, std::size_t a_bytes, LaneOut& o, bool a_digest = true) {
         pass::JobK& j = *reinterpret_cast<pass::JobK*>(a_mem); o = LaneOut{};
         Kern::Carver c{ a_mem + HeadBytes(), a_bytes - HeadBytes() }; j = pass::JobK{};
         if (!pass::TryCarveJob(c, w.caps, j)) { o.refused = 1; return; }
         if (!Unpack(j.pic, w)) { o.refused = 2; return; }
         if (!pass::TryFreeze(j.pic, w.v, w.t, j.e, j.lists)) { o.refused = 3; return; }
-        DigestOf(o.at[0], j.pic); o.stage = static_cast<std::int32_t>(j.pic.work.stage);
+        if (a_digest) DigestOf(o.at[0], j.pic); Next(j, o);
     }
     // Units of one stage only: a launch's lanes do work of one kind, so its length can be foreseen from the last one of that stage.
-    MFO_HD inline void Units(const Window& w, unsigned char* a_mem, int a_units, LaneOut& o) {
+    MFO_HD inline void Units(const Window& w, unsigned char* a_mem, int a_units, LaneOut& o, int a_checks = kChecks, bool a_digest = true) {
         if (o.refused || o.done) return;
         pass::JobK& j = *reinterpret_cast<pass::JobK*>(a_mem);
         for (int i = 0; i < a_units && !o.done && (i == 0 || static_cast<std::int32_t>(j.pic.work.stage) == o.stage); ++i) {
             bool done = false; ++o.units;
-            if (!pass::TryPhase1(j.pic, w.v, w.profiles, w.t, j.asks, 1, j.e, j.lists, done, kChecks)) { o.refused = 4; return; }
+            if (!pass::TryPhase1(j.pic, w.v, w.profiles, w.t, j.asks, 1, j.e, j.lists, done, a_checks)) { o.refused = 4; return; }
             o.done = done;
         }
-        o.stage = static_cast<std::int32_t>(j.pic.work.stage);
-        if (o.done) { o.asks = Kern::Len(j.asks); o.spots = Kern::Len(j.pic.pool); o.paths = Kern::Len(j.pic.paths.rows); DigestOf(o.at[1], j.pic, j.asks); }
+        Next(j, o);
+        if (o.done) { o.asks = Kern::Len(j.asks); o.spots = Kern::Len(j.pic.pool); o.paths = Kern::Len(j.pic.paths.rows); if (a_digest) DigestOf(o.at[1], j.pic, j.asks); }
     }
-    MFO_HD inline void Close(const Window& w, unsigned char* a_mem, LaneOut& o) {
+    MFO_HD inline void Close(const Window& w, unsigned char* a_mem, LaneOut& o, bool a_digest = true) {
         if (o.refused || !o.done) return;
         pass::JobK& j = *reinterpret_cast<pass::JobK*>(a_mem);
         j.pic.light.clear(); for (const MV::LightAt& l : w.light) j.pic.light.push_back(l);
@@ -77,7 +79,14 @@ namespace MoveCheck {
         if (!pass::TryPhase3(j.pic, w.profiles, w.t, j.as, j.e, j.lists)) { o.refused = 6; return; }
         const Kern::KSpan<const MV::Assignment> as(j.as.items, j.as.count);
         if (!pass::TryAdopt(j.pic, as) || !pass::TryOrders(j.pic, as, w.t)) { o.refused = 7; return; }
-        DigestOf(o.at[2], j.pic, j.asks, j.as);
+        if (a_digest) DigestOf(o.at[2], j.pic, j.asks, j.as);
+    }
+
+    // ONE geometry check of a Generate unit, for Measure.h's flat list. j: the window's job, standing at Generate (its floods and its party are only read). 0, 1, 2 = refused.
+    struct CheckItem { std::int32_t window; MV::GenUnit u; MV::CheckId check; MV::Cand c; };
+    [[nodiscard]] MFO_HD inline std::uint8_t CheckOne(const Window& w, const pass::JobK& j, const CheckItem& x, MV::SpotScrK& s) {
+        const auto g = pass::MakeGen(j.pic, w.v, w.t, x.u.member, x.u.action); bool ok = false;
+        return !MV::spots::TryCheck(x.check, g, x.c, s, ok) ? 2 : ok ? 1 : 0;
     }
 }
 
@@ -157,8 +166,9 @@ namespace MoveCheck {
     int DevArena(std::size_t bytes, std::ptrdiff_t* at);                                              // where the arena will lie
     int DevTape(const unsigned char* arena, std::size_t bytes, const Window* windows, int n);         // rebased to `at`
     int DevLanes(const int* window, const std::size_t* offset, const std::size_t* bytes, int lanes);  // which window a lane replays, where its memory is. Allocates it
-    int DevRun(int what, const int* lanes, int n, int width, int units, float* ms);                   // one launch over these lanes, `width` (1 to 32) of them a wave
+    int DevRun(int what, const int* lanes, int n, int width, int units, float* ms, int checks = kChecks, bool digest = true);   // one launch over these lanes, `width` (1 to 32) of them a wave
     int DevOut(LaneOut* out, int lanes);
+    int DevItems(const CheckItem* items, int n, std::size_t scratch, std::size_t room, int width, std::uint8_t* out, double* ms, float* longest);   // lane i = window i, standing at Generate; `scratch` bytes an item, `room` in all
     int DevBlock(unsigned char* to, std::size_t bytes, std::ptrdiff_t* at);                           // the first lane's memory, and where it lies on the device
     void DevFree();
 }
