@@ -539,6 +539,17 @@ E1 difference that is not a typo, a construct hipcc refuses, a file over 2,500 l
 | **G6f** the rollout | `Admit` (= `Stream`), the option as data (trap 1), `RunFor`, `Apply`, `Utility`, `SimK::Rollout(block) -> Answer`. `rollcheck`: with `--roll-check N` every Nth rollout of an oracle job also runs in `SimK` on the host, and utility, status, step count and the end state (by `FromSlot`) must be equal | 130 lines, 14.3 KB, 172 stmts, plus the check | `Oracle.h`, `k/Rollout.h`, `tools/gpu/rollcheck/` (new) | `rollcheck` 0 differences over at least 200,000 rollouts across the three classes, both race kinds, the mode leads and the dumps. Self-test: a planted defect in each of the eight passes' areas is caught | a rollout that faults for capacity on an E1 job (the capacity rule is wrong, not the job) | G6e, G6b3 |
 | **G6g** batched requests | 4.1: `RollPool` and its CPU backend (the sim's worker threads run `SimK::Rollout`), the seven sites through requests, `--roll-backend legacy / kernel`, consumption in the legacy order | new, ESTIMATE 700 lines | `Oracle.h`, `k/Pool.h` (new), `sim.cpp`, `accept/g6g.sh` | E1 with `--roll-backend kernel`: every oracle job's output byte for byte, the `rollouts` counts included, at 1 and 8 workers. TIMING: kernel rollouts a second against legacy on one thread | the kernel rollout under 0.7x the legacy one on the host (the two-namespace text made the host slower: report before G8) | G6f |
 
+**G6n as built (2026-12-21, `feat/gpu-g6n`), against the row above:**
+
+- The decision is done: `kernel/KDecide.h`, 613 lines, comments, contracts and carvers included (279 base code lines, 192 of them the same after a list of 20 spellings). `Decide.cpp` went from
+  393 lines to 71. There is no `Decide.h`: the declarations are in `Core.h`, whose plain types (`Key`, `Mind`, `TickIn`, `Verdict`, `Step`) are in `KTypes.h` now.
+- **The learner is NOT done: this row's STOP is met.** `ReachBook.h:99` `ComboEdge` iterates `w->seq` (a max over positive finite values). MFO-B1022. It needs a ruling before
+  G6b copies `Ctl::reach`.
+- MFO-B1016 was closed by G5b, not here. `TopSpellPairs` (12 lines, not in the row) stays host text until G6e (MFO-B1024).
+- Bounds: `CapsFor(candidates, tuning)`: ranked min(candidates, maxCandidates), order min(ranked, max(1, maxTries)), work lists one a candidate or one a ranked row.
+- Measured on the dev builds: instructions +0.1% on a v4 job, `Decide` itself -0.4%. 590,000 sim decisions, 1,115 with more than 16 ranked rows, 0 whole-key ties among them
+  (the one case where the host's `std::sort` and the kernel's stable sort may differ). The verdict's numbers: `_tuning/gpu-plan/g6n/<sha>/VERDICT`.
+
 Twelve passes and the probe. In moved text: 4,000 lines, 437 KB, about 4,800 statements, plus about 2,900 new lines (slot, tables,
 pool, checks). The parent's rows said 2,500 lines in two passes.
 
