@@ -9,7 +9,7 @@
 #include "gpu/dllequiv/MoveTwin.h"
 
 namespace MoveCheck {
-    using namespace MoveTwin;
+    using namespace MoveTwin; namespace spots = MFO::Iaus::Move::spots;
 
     struct PicHead {
         std::uint64_t envStamp = 0; double t = 0.0; std::uint64_t cursor = 0; MV::MoveCounts counts; TR::Rules rules, rulesNow; Light::DetectGmst detect; MV::RoadCaps caps; Env::SightTuning sight;
@@ -77,7 +77,7 @@ namespace MoveCheck {
         j.pic.light.clear(); for (const MV::LightAt& l : w.light) j.pic.light.push_back(l);
         if (j.pic.light.overflow || !pass::TryAnswer(j.pic, w.answers, w.t)) { o.refused = 5; return; }
         if (!pass::TryPhase3(j.pic, w.profiles, w.t, j.as, j.e, j.lists)) { o.refused = 6; return; }
-        const Kern::KSpan<const MV::Assignment> as(j.as.items, j.as.count);
+        const auto as = Kern::KSpan<const MV::Assignment>(j.as.items, j.as.count);
         if (!pass::TryAdopt(j.pic, as) || !pass::TryOrders(j.pic, as, w.t)) { o.refused = 7; return; }
         if (a_digest) DigestOf(o.at[2], j.pic, j.asks, j.as);
     }
@@ -86,7 +86,7 @@ namespace MoveCheck {
     struct CheckItem { std::int32_t window; MV::GenUnit u; MV::CheckId check; MV::Cand c; };
     [[nodiscard]] MFO_HD inline std::uint8_t CheckOne(const Window& w, const pass::JobK& j, const CheckItem& x, MV::SpotScrK& s) {
         const auto g = pass::MakeGen(j.pic, w.v, w.t, x.u.member, x.u.action); bool ok = false;
-        return !MV::spots::TryCheck(x.check, g, x.c, s, ok) ? 2 : ok ? 1 : 0;
+        return !spots::TryCheck(x.check, g, x.c, s, ok) ? 2 : ok ? 1 : 0;
     }
 }
 

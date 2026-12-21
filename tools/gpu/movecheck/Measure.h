@@ -20,7 +20,7 @@ namespace MoveCheck::Measure {
     static_assert(std::size(kKinds) == kSpotKindCount && static_cast<int>(SpotKind::RetreatExit) == 11);
     inline std::string NameOf(int g) { return g < 10 ? kNames[g] : std::string("Generate ") + (g == 10 ? "(no unit left)" : kKinds[g - 10]); }
 
-    struct Pace { int width = 1, units = 1, checks = 1; };
+    struct Pace { int width = 1, units = 1, checks = 1, topWidth = 32, topUnits = 16, topChecks = 8; };   // top: a launch over 15 ms showed that more is too much for this group
     struct Sweep { double ms[kGroups] = {}, total = 0.0, lanes[kGroups] = {}, waves[kGroups] = {}; int launches = 0, over = 0; float longest = 0.0f; };
     // Every window of `of` once, its lanes already placed. pace: kept from the last sweep, so a row is measured with its launches found.
     inline Sweep Run(const std::vector<int>& of, int a_width, Pace (&pace)[kGroups], void (*die)(const char*), int a_until = -1) {
@@ -31,8 +31,8 @@ namespace MoveCheck::Measure {
                 const std::size_t k = std::min(all.size() - i, static_cast<std::size_t>(p.width) * 1024); float ms = 0.0f; const int w = std::min(p.width, static_cast<int>(k));
                 if (DevRun(what, all.data() + i, static_cast<int>(k), w, p.units, &ms, p.checks, false)) die("a launch"); i += k;
                 s.ms[g] += static_cast<double>(ms); s.total += static_cast<double>(ms); s.lanes[g] += static_cast<double>(k); s.waves[g] += static_cast<double>((k + static_cast<std::size_t>(w) - 1) / static_cast<std::size_t>(w)); ++s.launches; s.over += ms > 20.0f; s.longest = std::max(s.longest, ms);
-                if (ms > 9.0f) { if (p.units > 1) p.units /= 2; else if (gen && p.checks > 1) p.checks /= 2; else p.width = std::max(1, p.width / 2); }
-                else if (ms < 3.0f) { if (p.width < a_width) p.width *= 2; else if (gen && p.checks < 8) p.checks *= 2; else if (!one && p.units < 16) p.units *= 2; }
+                if (ms > 9.0f) { int &x = p.units > 1 ? p.units : gen && p.checks > 1 ? p.checks : p.width, &top = p.units > 1 ? p.topUnits : gen && p.checks > 1 ? p.topChecks : p.topWidth; x = std::max(1, x / 2); if (ms > 15.0f) top = x; }
+                else if (ms < 3.0f) { if (p.width < std::min(a_width, p.topWidth)) p.width *= 2; else if (gen && p.checks < p.topChecks) p.checks *= 2; else if (!one && p.units < p.topUnits) p.units *= 2; }
             } };
         std::vector<int> all(of.size()); for (int i = 0; i < n; ++i) all[static_cast<std::size_t>(i)] = i;
         go(kOpen, 0, all); if (DevOut(out.data(), n)) die("reading the lanes");
