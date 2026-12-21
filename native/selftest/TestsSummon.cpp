@@ -114,7 +114,7 @@ namespace MFO::SelfTest {
         const char* SummonPre(Ctx& c) {
             if (c.inCombat) return "out of combat (the summon row is a logistics row)";
             if (!Config::g_logistics.load()) return "bLogistics = 1 (the summon row is a logistics row; the switch stops every logistics row)";
-            if (!Runtime::CastPathsVerified()) return "a runtime whose cast paths are verified (1.6.1170 / 1.5.97 / 1.7.104)";
+            if (!Runtime::CastPathsVerified()) return "a runtime whose cast paths are verified (1.6.1170 / 1.6.1179 / 1.5.97 / 1.7.104)";
             const RE::FormID spID = VanillaForm(kConjureFamiliar);
             auto*            sp   = spID ? RE::TESForm::LookupByID<RE::SpellItem>(spID) : nullptr;
             if (!sp || !Actuation::IsSummonSpell(sp)) return "Skyrim.esm Conjure Familiar (000640B6) resolvable as a summon spell";
@@ -310,7 +310,7 @@ namespace MFO::SelfTest {
             if (!Classes::Active()) return "the class add-on live (MFO_Classes.esl + bClassTree = 1)";
             if (!Classes::Writable()) return "MCLS writable (the loaded record was newer than this DLL: read-only)";
             if (!c.state || c.state->iausCombat) return "the gambit-table road (his combat IAUS switch off)";
-            if (!Runtime::CastPathsVerified()) return "a runtime whose cast paths are verified (1.6.1170 / 1.5.97 / 1.7.104)";
+            if (!Runtime::CastPathsVerified()) return "a runtime whose cast paths are verified (1.6.1170 / 1.6.1179 / 1.5.97 / 1.7.104)";
             if (Classes::GetEquipped(c.id) == static_cast<std::uint8_t>(Classes::Id::Conjurer)) return "a follower who is not already a Conjurer (the run swaps his table)";
             if (Classes::HasStoredTable(c.id, Classes::Id::Conjurer)) return "a follower with no remembered Conjurer table (the run needs the first-equip defaults)";
             const RE::FormID spID = VanillaForm(kConjureFamiliar);
