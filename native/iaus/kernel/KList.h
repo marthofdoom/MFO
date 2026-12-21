@@ -54,11 +54,17 @@ namespace MFO::Kern {
         int cap = 0;
         int count = 0;
         bool overflow = false;
+#if defined(MFO_LIST_STATS)   // the shadow run's build (tools/iaus_sim/ShadowPass.h): the most rows this list held, the rows a sorted insert moved
+        int peak = 0; long long moved = 0;
+        constexpr void Grew(int a_moved = 0) { if (count > peak) peak = count; moved += a_moved; }
+#else
+        MFO_HD constexpr void Grew(int = 0) {}
+#endif
         constexpr SpanVec() = default;
         MFO_HD constexpr SpanVec(T* a_mem, int a_cap) : items(a_mem), cap(a_cap) {}
         MFO_HD constexpr bool Push(const T& v) {
             if (count >= cap) { overflow = true; return false; }
-            items[count++] = v;
+            items[count++] = v; Grew();
             return true;
         }
         MFO_HD constexpr void Reset() { count = 0; overflow = false; }
@@ -85,17 +91,17 @@ namespace MFO::Kern {
         MFO_HD constexpr void resize(std::size_t n) {
             if (n > static_cast<std::size_t>(cap)) { overflow = true; return; }
             for (std::size_t i = size(); i < n; ++i) items[i] = T{};
-            count = static_cast<int>(n);
+            count = static_cast<int>(n); Grew();
         }
         MFO_HD constexpr void resize(std::size_t n, const T& v) {
             if (n > static_cast<std::size_t>(cap)) { overflow = true; return; }
             for (std::size_t i = size(); i < n; ++i) items[i] = v;
-            count = static_cast<int>(n);
+            count = static_cast<int>(n); Grew();
         }
         MFO_HD constexpr void assign(std::size_t n, const T& v) {
             if (n > static_cast<std::size_t>(cap)) { overflow = true; return; }
             for (std::size_t i = 0; i < n; ++i) items[i] = v;
-            count = static_cast<int>(n);
+            count = static_cast<int>(n); Grew();
         }
     };
 
@@ -159,7 +165,7 @@ namespace MFO::Kern {
             if (i < rows.count && !(a_k < rows.items[i].first)) return { rows.items + i, false };
             if (rows.count >= rows.cap) { rows.overflow = true; spare = Row{ a_k, a_v }; return { &spare, false }; }
             for (int j = rows.count; j > i; --j) rows.items[j] = rows.items[j - 1];
-            rows.items[i] = Row{ a_k, a_v }; ++rows.count;
+            rows.items[i] = Row{ a_k, a_v }; ++rows.count; rows.Grew(rows.count - 1 - i);
             return { rows.items + i, true };
         }
         MFO_HD constexpr V& operator[](const K& a_k) { return try_emplace(a_k).first->second; }
@@ -188,7 +194,7 @@ namespace MFO::Kern {
             if (i < rows.count && !(a_k < rows.items[i])) return false;
             if (rows.count >= rows.cap) { rows.overflow = true; return false; }
             for (int j = rows.count; j > i; --j) rows.items[j] = rows.items[j - 1];
-            rows.items[i] = a_k; ++rows.count;
+            rows.items[i] = a_k; ++rows.count; rows.Grew(rows.count - 1 - i);
             return true;
         }
     };
@@ -218,7 +224,7 @@ namespace MFO::Kern {
     MFO_HD constexpr bool Copy(SpanVec<T>& a_to, const SpanVec<T>& a_from) {
         if (a_from.count > a_to.cap) { a_to.overflow = true; return false; }
         for (int i = 0; i < a_from.count; ++i) a_to.items[i] = a_from.items[i];
-        a_to.count = a_from.count;
+        a_to.count = a_from.count; a_to.Grew();
         return true;
     }
     template <class K, class V>

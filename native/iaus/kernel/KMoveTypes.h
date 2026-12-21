@@ -254,12 +254,12 @@ namespace MFO::Iaus::Move {
     [[nodiscard]] MFO_HD inline bool SetWalks(Kern::SpanVec<WalkedK>& a_l, std::size_t a_n) {
         if (a_n > static_cast<std::size_t>(a_l.cap)) { a_l.overflow = true; return false; }
         for (std::size_t i = 0; i < a_n; ++i) RenewWalk(a_l.items[i], 0);
-        a_l.count = static_cast<int>(a_n);
+        a_l.count = static_cast<int>(a_n); a_l.Grew();
         return true;
     }
     MFO_HD inline void AddWalk(Kern::SpanVec<WalkedK>& a_l, FormID a_who) {
         if (a_l.count >= a_l.cap) { a_l.overflow = true; return; }
-        RenewWalk(a_l.items[a_l.count++], a_who);
+        RenewWalk(a_l.items[a_l.count++], a_who); a_l.Grew();
     }
     MFO_HD inline void DropPoints(WorkK& a_w) { a_w.points.clear(); a_w.pointsOf = -1; }
 
@@ -294,6 +294,29 @@ namespace MFO::Iaus::Move {
                 || facts.Overflowed() || paths.Overflowed() || carried.overflow || late.overflow || pool.overflow || work.Overflowed();
         }
     };
+
+    // A picture copied whole, as the lab's rollouts copy a PartyPicture: the target keeps its own storage, the rows are its own. false = a list of the
+    // target is too small (its flag says which). The view it was frozen on stays shared.
+    MFO_HD inline void CopyWalks(Kern::SpanVec<WalkedK>& a_to, const Kern::SpanVec<WalkedK>& a_from) {
+        if (!SetWalks(a_to, Kern::Count(a_from))) return;
+        for (int i = 0; i < a_from.count; ++i) {
+            WalkedK& t = a_to.items[i]; const WalkedK& f = a_from.items[i];
+            t.who = f.who; t.f.who = f.f.who; t.f.bound = f.f.bound; t.f.cut = f.f.cut; (void)Kern::Copy(t.f.d, f.f.d);
+        }
+    }
+    [[nodiscard]] MFO_HD inline bool CopyPicture(PartyPictureK& a_to, const PartyPictureK& a_from) {
+        a_to.envStamp = a_from.envStamp; a_to.t = a_from.t; a_to.exterior = a_from.exterior; a_to.detect = a_from.detect; a_to.caps = a_from.caps; a_to.sight = a_from.sight;
+        a_to.trustGen = a_from.trustGen; a_to.wallVert = a_from.wallVert; a_to.mesh = a_from.mesh; a_to.window = a_from.window; a_to.counts = a_from.counts;
+        (void)Kern::Copy(a_to.party, a_from.party); (void)Kern::Copy(a_to.foes, a_from.foes); (void)Kern::Copy(a_to.areas, a_from.areas); (void)Kern::Copy(a_to.light, a_from.light);
+        (void)Kern::Copy(a_to.lightField.samples, a_from.lightField.samples); Trust::q::CopyTable(a_to.trust, a_from.trust); Trust::q::CopyTable(a_to.trustNow, a_from.trustNow);
+        (void)Kern::Copy(a_to.avoid, a_from.avoid); (void)Kern::Copy(a_to.facts, a_from.facts); (void)Kern::Copy(a_to.paths, a_from.paths);
+        (void)Kern::Copy(a_to.carried, a_from.carried); (void)Kern::Copy(a_to.late, a_from.late); (void)Kern::Copy(a_to.pool, a_from.pool);
+        WorkK& w = a_to.work; const WorkK& f = a_from.work;
+        w.stage = f.stage; w.cursor = f.cursor; w.pointsOf = f.pointsOf; CopyWalks(w.memberFlood, f.memberFlood); CopyWalks(w.foeFlood, f.foeFlood);
+        (void)Kern::Copy(w.hits, f.hits); (void)Kern::Copy(w.offers, f.offers); (void)Kern::Copy(w.points, f.points); (void)Kern::Copy(w.gen, f.gen);
+        (void)Kern::Copy(w.pathUnits, f.pathUnits); (void)Kern::Copy(w.pairs, f.pairs); (void)Kern::Copy(w.reach, f.reach); (void)Kern::Copy(w.narrow, f.narrow); (void)Kern::Copy(w.asked, f.asked);
+        return !a_to.Overflowed();
+    }
 
     // What Flood, OpenOctants and CheckExit work in. The host's twin is SpotScr (iaus/Spots.cpp, one a thread). It may be kept between calls.
     struct SpotScrK {

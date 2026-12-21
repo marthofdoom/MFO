@@ -72,6 +72,8 @@ if [[ -z "${SIM_NOBUILD:-}" ]]; then
         _ZN3MFO4Iaus6DecideERKNS0_4MindESt4spanIKNS0_9CandidateELm18446744073709551615EERKNS0_7ProfileERKNS0_6TuningERKNS0_6TickInE; do PROF+=("-Wl,--wrap=$s"); done; fi
     # SIM_VERIFY_GEOM=1 (iaus_sim/RayMemo.h): every memo hit is computed again and compared bit for bit; a difference aborts the run.
     [[ -n "${SIM_VERIFY_GEOM:-}" ]] && PROF+=(-DSIM_VERIFY_GEOM)
+    # SIM_SHADOW_PASS=1 (iaus_sim/ShadowPass.h): every call of the movement pass is run again by the kernel's text on its own types; a difference aborts the run.
+    [[ -n "${SIM_SHADOW_PASS:-}" ]] && PROF+=(-DSIM_SHADOW_PASS -DMFO_LIST_STATS)
     # -DMFO_K_STD=1 (GPU plan, slice G3): the kernel subset's K:: math (native/iaus/kernel/KCore.h) is glibc here until G7 switches the sim to
     #   K::Port as an E2 numeric change; with it the scorer in native/iaus/kernel/ gives the sim's numbers bit for bit (E1, tools/gpu/accept/g3.sh).
     # THE BUILD FLAGS (sim-plan-1130 S1b cut 8). NEVER fast-math or anything that lets the compiler change a float result: every build is
