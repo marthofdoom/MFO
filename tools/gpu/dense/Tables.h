@@ -4,6 +4,7 @@
 //     into one `base`; a PROFILE = the curves of his class resolved a consideration (Term), a binary one as two numbers; his POTIONS and FOOD
 //   * what a lap writes: BoardD, one ActorD a body, and row words only where a row has something to say (WillWork, streams, actives)
 // TO ADD A RULE OR A FAMILY: README.md "To add a rule or a family".
+#include "iaus/kernel/KAreaCensus.h"
 #include "iaus/kernel/KCatalogue.h"
 #include "iaus/kernel/KDecide.h"
 #include "iaus/kernel/KDisengage.h"
@@ -14,21 +15,27 @@
 #include <bit>
 #include <cmath>
 
+// every function of the dense text is inlined on the card: a call would hide that Work is shared memory (flat, slow access) and put the Decider into private memory
+#if defined(__HIP_DEVICE_COMPILE__)
+#define DN_FN MFO_HD __attribute__((always_inline))
+#else
+#define DN_FN MFO_HD
+#endif
 namespace Dn {
     using namespace MFO::Iaus;
     using u32 = std::uint32_t; using u16 = std::uint16_t; using u8 = std::uint8_t; using i32 = std::int32_t; using F = Family; using C = Cons;
 #if defined(DN_PORT)   // a test: the bit-exact double-precision pow and exp of KCore.h, the sim's own
-    MFO_HD inline float Exp2(float x) { return ::K::Exp(x * 0.693147180559945f); }
-    MFO_HD inline float Log2(float x) { return __builtin_amdgcn_logf(x); }
-    MFO_HD inline float Root(float x) { return __builtin_amdgcn_sqrtf(x); }
+    DN_FN inline float Exp2(float x) { return ::K::Exp(x * 0.693147180559945f); }
+    DN_FN inline float Log2(float x) { return __builtin_amdgcn_logf(x); }
+    DN_FN inline float Root(float x) { return __builtin_amdgcn_sqrtf(x); }
 #elif defined(__HIP_DEVICE_COMPILE__)
-    MFO_HD inline float Exp2(float x) { return __builtin_amdgcn_exp2f(x); }
-    MFO_HD inline float Log2(float x) { return __builtin_amdgcn_logf(x); }
-    MFO_HD inline float Root(float x) { return __builtin_amdgcn_sqrtf(x); }
+    DN_FN inline float Exp2(float x) { return __builtin_amdgcn_exp2f(x); }
+    DN_FN inline float Log2(float x) { return __builtin_amdgcn_logf(x); }
+    DN_FN inline float Root(float x) { return __builtin_amdgcn_sqrtf(x); }
 #elif defined(__HIPCC__)
-    MFO_HD inline float Exp2(float x) { return __builtin_exp2f(x); }
-    MFO_HD inline float Log2(float x) { return __builtin_log2f(x); }
-    MFO_HD inline float Root(float x) { return __builtin_sqrtf(x); }
+    DN_FN inline float Exp2(float x) { return __builtin_exp2f(x); }
+    DN_FN inline float Log2(float x) { return __builtin_log2f(x); }
+    DN_FN inline float Root(float x) { return __builtin_sqrtf(x); }
 #else
     // the host's: a bit trick and a short polynomial, about 1e-7 relative (glibc's calls cost four times as much and stop the compiler from vectorising)
     inline float Exp2(float x) {
@@ -39,10 +46,10 @@ namespace Dn {
         return static_cast<float>(e) + t * (2.88539008f + q * (0.961800545f + q * (0.576584342f + q * 0.434259751f))); }
     inline float Root(float x) { return std::sqrt(x); }
 #endif
-    MFO_HD inline float Mx(float a, float b) { return a > b ? a : b; }
-    MFO_HD inline float Mn(float a, float b) { return a < b ? a : b; }
-    MFO_HD inline int IMax(int a, int b) { return a > b ? a : b; }
-    MFO_HD inline float C01(float x) { return Mn(Mx(x, 0.0f), 1.0f); }
+    DN_FN inline float Mx(float a, float b) { return a > b ? a : b; }
+    DN_FN inline float Mn(float a, float b) { return a < b ? a : b; }
+    DN_FN inline int IMax(int a, int b) { return a > b ? a : b; }
+    DN_FN inline float C01(float x) { return Mn(Mx(x, 0.0f), 1.0f); }
 
     // ── a consideration under one profile ── its curve and its weight. e0 / e1 = the curve at 0 and 1, s0 / s1 = the same to the power of the weight
     struct Term { float a, b, floor, zA, zB, w; i32 kind; float e0, e1, s0, s1; i32 np; float px[6], py[6]; };
@@ -105,11 +112,11 @@ namespace Dn {
             u8 cnt[kCapRows];                                       // before it: candidates a row (the cap)
             struct { float fs[kFarMax]; u32 fid[kFarMax]; };         // before it: the heals he would have to walk for
         };
-        float top6[6]; i32 have[6]; float farS[4]; u32 farId[4]; i32 ns;
+        float top6[6]; i32 have[6]; float farS[4]; u32 farId[4]; i32 ns; u32 farRow[3]; float farOut[3];
     };
 
     // ── curves ──
-    template <class T> MFO_HD inline float E(const T& c, float x) {   // KScore.h Eval
+    template <class T> DN_FN inline float E(const T& c, float x) {   // KScore.h Eval
         if (!(x <= c.zA) || !(x >= c.zB)) return 0.0f;
         float y = 0.0f;
         switch (c.kind) {
@@ -123,21 +130,21 @@ namespace Dn {
         }
         return Mx(y, c.floor);
     }
-    MFO_HD inline float PowW(float y, float w) { y = Mn(y, 1.0f); return !(y > 0.0f) ? 0.0f : w == 1.0f ? y : Exp2(w * Log2(y)); }
-    MFO_HD inline float S(const Term& c, float x) { return PowW(E(c, x), c.w); }   // a shape consideration's s, 0 = veto
-    MFO_HD inline float Sb(const Term& c, bool v) { return v ? c.s1 : c.s0; }
-    MFO_HD inline float Eb(const Term& c, bool v) { return v ? c.e1 : c.e0; }
+    DN_FN inline float PowW(float y, float w) { y = Mn(y, 1.0f); return !(y > 0.0f) ? 0.0f : w == 1.0f ? y : Exp2(w * Log2(y)); }
+    DN_FN inline float S(const Term& c, float x) { return PowW(E(c, x), c.w); }   // a shape consideration's s, 0 = veto
+    DN_FN inline float Sb(const Term& c, bool v) { return v ? c.s1 : c.s0; }
+    DN_FN inline float Eb(const Term& c, bool v) { return v ? c.e1 : c.e0; }
     // section 4.2 over the considerations that are on (s >= 0): the count first, then the product
-    template <class... A> MFO_HD inline float Prod(A... s) { const float n = (... + (s >= 0.0f ? 1.0f : 0.0f)), mod = n > 0.0f ? 1.0f - 1.0f / n : 0.0f; return (... * (s >= 0.0f ? s * (1.0f + mod * (1.0f - s)) : 1.0f)); }
+    template <class... A> DN_FN inline float Prod(A... s) { const float n = (... + (s >= 0.0f ? 1.0f : 0.0f)), mod = n > 0.0f ? 1.0f - 1.0f / n : 0.0f; return (... * (s >= 0.0f ? s * (1.0f + mod * (1.0f - s)) : 1.0f)); }
 
-    MFO_HD inline float Dist(const ActorD& a, const ActorD& b) { const float x = a.x - b.x, y = a.y - b.y, z = a.z - b.z; return Root(x * x + y * y + z * z); }
-    MFO_HD inline float DpsOn(const ActorD& f, const ActorD& a) { return f.dps * ((f.bits & aMagic) ? 1.0f : 1.0f - C01(a.armor)); }
-    MFO_HD inline u32 Sight3(const ActorD& a, bool own) { return (a.bits >> (own ? 20 : 22)) & 3u; }
-    MFO_HD inline bool Close(const ActorD& f) { return !(f.bits & (aRanged | aCaster | aMagic)); }
-    MFO_HD inline float LineDist(const ActorD& p, const ActorD& a, const ActorD& b) {   // Estimate::SegmentDist
+    DN_FN inline float Dist(const ActorD& a, const ActorD& b) { const float x = a.x - b.x, y = a.y - b.y, z = a.z - b.z; return Root(x * x + y * y + z * z); }
+    DN_FN inline float DpsOn(const ActorD& f, const ActorD& a) { return f.dps * ((f.bits & aMagic) ? 1.0f : 1.0f - C01(a.armor)); }
+    DN_FN inline u32 Sight3(const ActorD& a, bool own) { return (a.bits >> (own ? 20 : 22)) & 3u; }
+    DN_FN inline bool Close(const ActorD& f) { return !(f.bits & (aRanged | aCaster | aMagic)); }
+    DN_FN inline float LineDist(const ActorD& p, const ActorD& a, const ActorD& b) {   // Estimate::SegmentDist
         const float bx = b.x - a.x, by = b.y - a.y, bz = b.z - a.z, px = p.x - a.x, py = p.y - a.y, pz = p.z - a.z, l2 = bx * bx + by * by + bz * bz; if (l2 <= 1.0f) return Root(px * px + py * py + pz * pz);
         const float t = (px * bx + py * by + pz * bz) / l2; if (!(t >= 0.0f && t <= 1.0f)) return 1.0e30f; const float x = px - bx * t, y = py - by * t, z = pz - bz * t; return Root(x * x + y * y + z * z); }
-    MFO_HD inline u32 Id(F f, int slot, int row) { return static_cast<u32>(f) << 24 | static_cast<u32>(slot) << 16 | static_cast<u32>(row); }
-    MFO_HD inline float Ttl(float hp, float in) { return in > 0.0f ? hp / in : kInf; }
+    DN_FN inline u32 Id(F f, int slot, int row) { return static_cast<u32>(f) << 24 | static_cast<u32>(slot) << 16 | static_cast<u32>(row); }
+    DN_FN inline float Ttl(float hp, float in) { return in > 0.0f ? hp / in : kInf; }
 
 }

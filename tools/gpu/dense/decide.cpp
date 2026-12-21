@@ -1,0 +1,40 @@
+// tools/gpu/dense/decide.cpp -- the dense decision on the card against its host build (which check.cpp holds to the sim's own text), and its time.
+//   decide <boards.bin | gen:SEED:boards.bin ...> [--set NAME] [--max N a file] [--n boards a run] [--hold SECONDS] [--duty 0.75] [--plant N] [--plants]
+// Compared: every field of Out bit for bit but the scores (kScoreOff relative) and the pair words. Exit 3 = unlike, 85 = the guard, 1 = a launch over 20 ms or an error.
+#include "gpu/w0/Sensors.h"
+#include "gpu/dense/Gen.h"
+#include "gpu/dense/Prep.h"
+#include "gpu/dense/Plants.h"
+#include "gpu/dense/Decide.h"
+#include <cstring>
+#include <thread>
+using namespace Dn; using W1::Up; using W1::Launches; using Ck = std::chrono::steady_clock;
+static double Sec(Ck::time_point a) { return std::chrono::duration<double>(Ck::now() - a).count(); }
+static constexpr float kScoreOff = 2e-6f;
+static double Off(float a, float b) { return std::fabs(static_cast<double>(a) - b) / std::max(1e-2, std::fabs(static_cast<double>(b))); }
+struct Card { std::vector<void*> mem; DTab T{}; const DTab* dt = nullptr; u32 nb = 0; template <class V> auto* Put(const V& v) { auto* p = Up(v.data(), v.size()); mem.push_back(const_cast<void*>(static_cast<const void*>(p))); return p; } ~Card() { for (void* p : mem) W1::CardFree(p); } };
+int main(int argc, char** argv) {
+    std::vector<std::string> files; std::string set = "boards"; std::size_t max = ~std::size_t{ 0 }; u32 n = 65536; double hold = 0, duty = 0.75; int plant = 0;
+    for (int i = 1; i < argc; ++i) { const std::string a = argv[i]; const auto next = [&] { return i + 1 < argc ? argv[++i] : "0"; }; if (a == "--set") set = next(); else if (a == "--max") max = static_cast<std::size_t>(std::atol(next())); else if (a == "--n") n = static_cast<u32>(std::atol(next())); else if (a == "--hold") hold = std::atof(next()); else if (a == "--duty") duty = std::atof(next()); else if (a == "--plant") plant = std::atoi(next()); else if (a == "--plants") { std::printf("%d\n", kPlants); return 0; } else files.push_back(a); }
+    Guard g; u32 piece = 512; long boards = 0, unlike = 0, ids = 0, scores = 0, pairs = 0, refused = 0, planted = 0; double worst = 0, best = 1e30, longest = 0; bool first = true; if (n == 0 || duty <= 0 || duty > 1) return 2;
+    // one table set on the card: the kits, profiles and boards of one file (a file has one tuning)
+    std::vector<std::unique_ptr<Card>> cards; std::size_t held = 0;
+    for (const std::string& f : files) { Boards B; Keep keep; if (!LoadAny(B, f, keep, max)) return 2; if (B.host.empty()) continue; Dense D; D.Begin(B); { std::vector<CoolRow> cool; Answer a; for (std::size_t i = 0; i < B.host.size(); ++i) { B.Ask(i, a); CoolRows(B.host[i], a.acts, cool); D.Add(B, B.host[i], cool); } } D.End(); const u32 nb = static_cast<u32>(D.boards.size());
+        std::vector<Out> want(nb); std::vector<Work> w(1); for (u32 i = 0; i < nb; ++i) Decide(D.T, i, w[0], want[i]); const std::vector<u16> wantPairs(D.pairs.begin(), D.pairs.end()); std::fill(D.pairs.begin(), D.pairs.end(), u16{ 0 }); if (plant) planted += Plant(D, plant);
+        auto c = std::make_unique<Card>(); DTab& T = c->T; T = D.T; T.r = { c->Put(D.form), c->Put(D.bits), c->Put(D.base), c->Put(D.reach), c->Put(D.area), c->Put(D.foeU), c->Put(D.cost), c->Put(D.dmg), c->Put(D.heal), c->Put(D.ctl), c->Put(D.cap), c->Put(D.byCost), c->Put(D.book) };
+        T.kits = c->Put(D.kits); T.prof = c->Put(D.prof); T.boards = c->Put(D.boards); T.actors = c->Put(D.actors); T.rowMask = c->Put(D.rowMask); T.rowMask2 = c->Put(D.rowMask2); T.soft = c->Put(D.soft); T.pots = c->Put(D.pots); T.foods = c->Put(D.foods); T.lights = c->Put(D.lights); T.area = c->Put(D.bystanders); T.tune = Up(&D.tune, 1); c->mem.push_back(const_cast<void*>(static_cast<const void*>(T.tune))); T.pairs = c->Put(D.pairs); c->dt = Up(&T, 1); c->mem.push_back(const_cast<void*>(static_cast<const void*>(c->dt))); c->nb = nb;
+        if (first) { first = false; std::printf("working memory a board %d bytes of LDS; a board's record %zu bytes, its answer %zu\n", WorkBytes(), sizeof(BoardD), sizeof(Out)); }
+        std::vector<u32> list(nb); for (u32 i = 0; i < nb; ++i) list[i] = i; u32* dl = Up(list.data(), nb); Out* out = static_cast<Out*>(W1::CardAlloc(sizeof(Out) * nb)); if (!dl || !out) return 1; if (!g.Ok()) { std::printf("stopped by the guard\n"); return 85; } Launches l; if (!RunDecide(c->dt, dl, nb, out, piece, l)) return 1; longest = std::max(longest, l.longest);
+        std::vector<Out> got(nb); std::vector<u16> gotPairs(wantPairs.size()); if (!W1::CardDown(got.data(), out, sizeof(Out) * nb) || !W1::CardDown(gotPairs.data(), T.pairs, sizeof(u16) * gotPairs.size())) return 1; W1::CardFree(dl); W1::CardFree(out);
+        for (u32 i = 0; i < nb; ++i) { Out a = got[i], b = want[i]; ++boards; refused += b.bad != 0; double off = std::max({ Off(a.score, b.score), Off(a.postureScore, b.postureScore), Off(a.bestHeal, b.bestHeal) }); a.score = b.score; a.postureScore = b.postureScore; a.bestHeal = b.bestHeal; for (int k = 0; k < 3; ++k) { if (k < static_cast<int>(b.nMove)) off = std::max(off, Off(a.move[k].score, b.move[k].score)); a.move[k].score = b.move[k].score; } const bool id = std::memcmp(&a, &b, sizeof(Out)) != 0; const bool sc = !(off <= kScoreOff); if (!id) worst = std::max(worst, off);
+            bool pr = false; if (b.flags & (oFire | oCap)) { const std::size_t p0 = static_cast<std::size_t>(D.boards[i].pair0), pn = static_cast<std::size_t>(D.kits[static_cast<std::size_t>(D.boards[i].kit)].at[gN]); pr = std::memcmp(&gotPairs[p0], &wantPairs[p0], pn * sizeof(u16)) != 0; }
+            if (id && ids < 5 && !plant) std::printf("  %s %u: card pick %x n %u posture %d made %u, host %x %u %d %u, score %.8f / %.8f\n", f.c_str(), i, got[i].id, got[i].n, got[i].posture, got[i].made, want[i].id, want[i].n, want[i].posture, want[i].made, got[i].score, want[i].score); ids += id; scores += !id && sc; pairs += pr; unlike += id || sc || pr; }
+        held += nb; cards.push_back(std::move(c)); }
+    std::printf("%s: %ld boards, %ld refused, card unlike host %ld (ids %ld, scores %ld, pairs %ld), worst score off %.2g, longest launch %.2f ms\n", set.c_str(), boards, refused, unlike, ids, scores, pairs, worst, longest);
+    if (plant) { std::printf("plant %d (%s): changed in %ld table rows, %ld of %ld boards unlike: %s\n", plant, PlantName(plant), planted, unlike, boards, unlike ? "CAUGHT" : "NOT CAUGHT"); g.Say("decide"); return unlike ? 0 : 4; }
+    // the time: every file's boards in one shuffled list of its share of n, the cards' tables in turn
+    if (hold > 0 && held) { struct Job { const DTab* dt; u32* dl; Out* out; u32 n; }; std::vector<Job> jobs; u32 total = 0; for (auto& c : cards) { const u32 k = std::max<u32>(1024, static_cast<u32>(static_cast<double>(n) * c->nb / static_cast<double>(held))); std::vector<u32> list(k); for (u32 i = 0; i < k; ++i) list[i] = static_cast<u32>(i * 7919ull % c->nb); Job j{ c->dt, Up(list.data(), k), static_cast<Out*>(W1::CardAlloc(sizeof(Out) * k)), k }; if (!j.dl || !j.out) return 1; jobs.push_back(j); total += k; }
+        const auto t0 = Ck::now(); double card = 0; long done = 0; while (Sec(t0) < hold) { const auto a = Ck::now(); double ms = 0; for (const Job& j : jobs) { if (!g.Ok()) { std::printf("stopped by the guard\n"); return 85; } Launches l; if (!RunDecide(j.dt, j.dl, j.n, j.out, piece, l)) return 1; ms += l.ms; longest = std::max(longest, l.longest); } card += ms; done += total; best = std::min(best, ms * 1e6 / total); const double took = Sec(a); std::this_thread::sleep_for(std::chrono::duration<double>(took * (1 / duty - 1))); }
+        const double wall = Sec(t0); std::printf("%s held %.0f s at duty %.2f: %.0f ns a decision on the card's clock (best pass %.0f), %.0f ns by the wall clock, %ld decisions, piece %u, longest launch %.2f ms\n", set.c_str(), wall, duty, card * 1e6 / static_cast<double>(done), best, wall * 1e9 / static_cast<double>(done), done, piece, longest); for (Job& j : jobs) { W1::CardFree(j.dl); W1::CardFree(j.out); } }
+    g.Say("decide"); return unlike ? 3 : 0;
+}

@@ -12,30 +12,30 @@
 namespace Dn {
     template <class P> struct Decider {
         P& p; const DTab& T; const BoardD& B; const ActorD* A; const ProfT& R; const Kit& K; const Tune& U; Work& w; int row0;
-        MFO_HD Decider(P& a_p, const DTab& t, u32 b, Work& a_w) : p(a_p), T(t), B(t.boards[b]), A(t.actors + B.actor0), R(t.prof[B.prof]), K(t.kits[B.kit]), U(*t.tune), w(a_w), row0(K.row0) {}
-        [[nodiscard]] MFO_HD bool Is(u32 b) const { return (B.bits & b) != 0; }
-        [[nodiscard]] MFO_HD bool Has(u32 b) const { return (B.bits2 & b) != 0; }
-        [[nodiscard]] MFO_HD PostureKind Drawn() const { return static_cast<PostureKind>(B.bits >> 26 & 7u); }
-        [[nodiscard]] MFO_HD bool Blade() const { const PostureKind d = Drawn(); return d == PostureKind::Melee || d == PostureKind::Silver; }
-        [[nodiscard]] MFO_HD bool RangedDrawn() const { const PostureKind d = Drawn(); return d == PostureKind::Bow || d == PostureKind::Staff; }
-        [[nodiscard]] MFO_HD int Foe0() const { return 1 + B.nAlly; }
-        [[nodiscard]] MFO_HD int Group(int row) const { int g = 0; while (g + 1 < gN && row >= K.at[g + 1]) ++g; return g; }
-        [[nodiscard]] MFO_HD float Strike2() const { return 2.0f * Mx(150.0f, B.meleeReach); }
-        [[nodiscard]] MFO_HD const Sharpness& Sharp() const { return U.sharp[Kernel::RankRow(static_cast<u8>(B.rank))]; }
-        [[nodiscard]] MFO_HD int Keep() const { return K::Min(16, IMax(IMax(1, Sharp().k), U.maxTries)); }   // KDecide.h: the K of its K-th best
-        template <F f, C c, F of = F::kCount> [[nodiscard]] MFO_HD const Term& Tm() const { constexpr int i = At(f, c, of); static_assert(i >= 0); return R.t[i]; }
+        DN_FN Decider(P& a_p, const DTab& t, u32 b, Work& a_w) : p(a_p), T(t), B(t.boards[b]), A(t.actors + B.actor0), R(t.prof[B.prof]), K(t.kits[B.kit]), U(*t.tune), w(a_w), row0(K.row0) {}
+        [[nodiscard]] DN_FN bool Is(u32 b) const { return (B.bits & b) != 0; }
+        [[nodiscard]] DN_FN bool Has(u32 b) const { return (B.bits2 & b) != 0; }
+        [[nodiscard]] DN_FN PostureKind Drawn() const { return static_cast<PostureKind>(B.bits >> 26 & 7u); }
+        [[nodiscard]] DN_FN bool Blade() const { const PostureKind d = Drawn(); return d == PostureKind::Melee || d == PostureKind::Silver; }
+        [[nodiscard]] DN_FN bool RangedDrawn() const { const PostureKind d = Drawn(); return d == PostureKind::Bow || d == PostureKind::Staff; }
+        [[nodiscard]] DN_FN int Foe0() const { return 1 + B.nAlly; }
+        [[nodiscard]] DN_FN int Group(int row) const { int g = 0; while (g + 1 < gN && row >= K.at[g + 1]) ++g; return g; }
+        [[nodiscard]] DN_FN float Strike2() const { return 2.0f * Mx(150.0f, B.meleeReach); }
+        [[nodiscard]] DN_FN const Sharpness& Sharp() const { return U.sharp[Kernel::RankRow(static_cast<u8>(B.rank))]; }
+        [[nodiscard]] DN_FN int Keep() const { return K::Min(16, IMax(IMax(1, Sharp().k), U.maxTries)); }   // KDecide.h: the K of its K-th best
+        template <F f, C c, F of = F::kCount> [[nodiscard]] DN_FN const Term& Tm() const { constexpr int i = At(f, c, of); static_assert(i >= 0); return R.t[i]; }
         // a scored candidate. same: it is the running / the spot action's key although its id is another (two potions of one form)
-        MFO_HD float Push(float s, u32 id, bool light = false, u32 same = 0) {
+        DN_FN float Push(float s, u32 id, bool light = false, u32 same = 0) {
             if (id == B.runId) same |= kRun; if (id == B.spotId) same |= kSpot; if (same & kRun) { s *= U.momentum; same = kRun; } else if (same & kSpot) s *= Mx(1.0f, U.spotMom);
             if (!(light ? s > 0.0f : s >= U.floor)) return s; const int i = p.Take(&w.n); if (i < kList) { w.score[i] = s; w.id[i] = id | same; } if (light) w.lights = 1; return s;
         }
         // ClassFit (ruling Q34): < 0 = off
-        [[nodiscard]] MFO_HD float ClassS(const Term& c, bool on, bool mast) const { if (on) return U.strict && !mast && w.emergency >= U.strictAt ? c.s0 : -1.0f; return !mast ? c.s0 : S(c, Mn(U.offCap, U.offBase + U.offLift * C01(w.emergency))); }
-        [[nodiscard]] MFO_HD float Danger(float ranged, float nearHas) const { const float hp = C01(w.selfHp), byHp = hp <= 0.30f ? 1.0f - hp * hp * hp : 0.0f, byTtl = w.selfTtl < kInf ? C01(1.0f - w.selfTtl / 8.0f) : 0.0f; float kite = 0.0f;
+        [[nodiscard]] DN_FN float ClassS(const Term& c, bool on, bool mast) const { if (on) return U.strict && !mast && w.emergency >= U.strictAt ? c.s0 : -1.0f; return !mast ? c.s0 : S(c, Mn(U.offCap, U.offBase + U.offLift * C01(w.emergency))); }
+        [[nodiscard]] DN_FN float Danger(float ranged, float nearHas) const { const float hp = C01(w.selfHp), byHp = hp <= 0.30f ? 1.0f - hp * hp * hp : 0.0f, byTtl = w.selfTtl < kInf ? C01(1.0f - w.selfTtl / 8.0f) : 0.0f; float kite = 0.0f;
             if (U.kite > 0.0f && ranged > 0.0f && nearHas < kInf && w.threatTtl < kInf) kite = C01(1.0f - nearHas / U.kite) * C01((20.0f - w.threatTtl) / 12.0f); return Mx(Mx(byHp, byTtl), kite); }
 
         // ── 1. what the whole board reads ──
-        MFO_HD void Facts() {
+        DN_FN void Facts() {
             p.One([&] { w.n = 0; w.bad = (B.bits & bRefuse) ? static_cast<int>(xRefused) : 0; w.lights = 0; w.cut = w.ask = U.floor; w.bestHeal = 0.0f; w.bestOff = -1.0f; w.under = kInf; w.made = 0; w.total = 0; w.limBook = 0x7FFFFFFF; w.limLeft = 0; w.nOC = 0; w.capped = 0; w.nFar = 0; w.flags = 0; for (int i = 0; i < 8; ++i) w.top[i] = w.rnk[i] = -1; for (int i = 0; i < 4; ++i) { w.farS[i] = 0.0f; w.farId[i] = kNone; w.m[i].reached = 0; } });
             const int f0 = Foe0(), nf = B.nFoe;
             p.Each(nf, [&](int i) { const ActorD& f = A[f0 + i]; float s = 1.0f - Mn(Mx(f.dist, 0.0f), 4096.0f) / 4096.0f; if (f0 + i == B.curTgt) s += 3.0f; if (f.bits & aOnPlayer) s += 2.5f; if (f0 + i == B.playerTgt) s += 2.0f; if (f.bits & aOnMe) s += 2.0f; if (f.bits & aOnAlly) s += 1.5f;
@@ -61,20 +61,20 @@ namespace Dn {
                 w.handLost = -1.0f; if (B.leftShare > 0.0f && w.nTop) { const ActorD& f = A[w.top[0]]; const float d = DpsOn(me, f), hp = Mx(f.hp, 0.0f); if (d > 0.0f && hp > 0.0f) w.handLost = C01(B.leftShare * d * (Mx(U.chanSec, 0.0f) + Mx(U.redraw, 0.0f)) / hp); }
             });
         }
-        [[nodiscard]] MFO_HD static float Far3(const AreaRow& a, const ActorD& c) { const float x = a.x - c.x, y = a.y - c.y, z = a.z - c.z; return Root(x * x + y * y + z * z); }
-        [[nodiscard]] MFO_HD bool Strike(const ActorD& f) const {   // Reposition::StrikeReady
+        [[nodiscard]] DN_FN static float Far3(const AreaRow& a, const ActorD& c) { const float x = a.x - c.x, y = a.y - c.y, z = a.z - c.z; return Root(x * x + y * y + z * z); }
+        [[nodiscard]] DN_FN bool Strike(const ActorD& f) const {   // Reposition::StrikeReady
             if ((f.bits >> 24 & 3u) != 2u) return false; const PostureKind dr = Drawn();
             if (dr == PostureKind::Bow) return Sight3(f, true) == 1u && f.dist <= Mx(B.chaseCap, 0.0f);
             return !(f.bits & aNoMelee) && f.dist <= Mx(0.0f, ReachBook::CentreReach(B.weaponEdge, B.comboEdge, ReachBook::Use::Blow, f.radius, B.meleeReach)); }
-        [[nodiscard]] MFO_HD bool Unreach(const ActorD& f) const {   // MeleeUnreachableNow, a blade is drawn
+        [[nodiscard]] DN_FN bool Unreach(const ActorD& f) const {   // MeleeUnreachableNow, a blade is drawn
             if (f.bits & aNoMelee) return true; const float dz = f.z - A[0].z, h = dz >= 0.0f ? (A[0].height > 0.0f ? A[0].height : 120.0f) : (f.height > 0.0f ? f.height : 120.0f);
             return K::Abs(dz) > h + ReachBook::CentreReach(B.weaponEdge, B.comboEdge, ReachBook::Use::Blow, 0.0f, B.meleeReach); }
-        [[nodiscard]] MFO_HD float Combo(const ActorD& f) const { return ReachBook::CentreReach(B.weaponEdge, B.comboEdge, ReachBook::Use::Combo, f.radius, B.meleeReach); }
-        [[nodiscard]] MFO_HD float SwingReach(const ActorD& f) const { return B.comboEdge > 0.0f ? Mx(0.0f, Combo(f) * Reach::kGate) : Mx(0.0f, B.meleeReach); }
-        [[nodiscard]] MFO_HD bool CloseRow(u32 bits, float reach, float foeU, float strike) const { if (bits & kTouch) return true; const float r = (bits & kSelf) ? foeU : reach; return r > 0.0f && r < strike; }
-        [[nodiscard]] MFO_HD bool HandOk(u32 bits) const { const bool l = Is(bHandL), r = Is(bHandR); return !((bits & kTwo) ? (l || r) : (l && r)); }
+        [[nodiscard]] DN_FN float Combo(const ActorD& f) const { return ReachBook::CentreReach(B.weaponEdge, B.comboEdge, ReachBook::Use::Combo, f.radius, B.meleeReach); }
+        [[nodiscard]] DN_FN float SwingReach(const ActorD& f) const { return B.comboEdge > 0.0f ? Mx(0.0f, Combo(f) * Reach::kGate) : Mx(0.0f, B.meleeReach); }
+        [[nodiscard]] DN_FN bool CloseRow(u32 bits, float reach, float foeU, float strike) const { if (bits & kTouch) return true; const float r = (bits & kSelf) ? foeU : reach; return r > 0.0f && r < strike; }
+        [[nodiscard]] DN_FN bool HandOk(u32 bits) const { const bool l = Is(bHandL), r = Is(bHandR); return !((bits & kTwo) ? (l || r) : (l && r)); }
         // CanCastOffense: his rows cheapest first, so the first that cannot be paid ends it
-        [[nodiscard]] MFO_HD u32 CanCast(float scale, bool nonClose, bool costOnly) const {
+        [[nodiscard]] DN_FN u32 CanCast(float scale, bool nonClose, bool costOnly) const {
             const float strike = Strike2(); bool any = false, undead = false; if (!costOnly) { if (Is(bFlee) || Is(bGuard)) return 0; for (int k = 0; k < w.nTop; ++k) { const u32 fb = A[w.top[k]].bits; if (fb & aNoAppr) continue; any = true; undead |= (fb & aUndead) != 0; } if (!any) return 0; }
             for (int i = 0; i < K.nCost; ++i) { const int at = T.r.byCost[row0 + i], r = row0 + at; const float c = T.r.cost[r]; if (c > 0.0f && (!(B.mpMax > 0.0f) || Mn(c * scale, B.mpMax) > B.mp)) return 0; const u32 b = T.r.bits[r]; if (!HandOk(b)) continue; if (costOnly) return 1;
                 if ((w.quiet && !(b & kSilent)) || ((b & kSelf) && !(T.r.area[r] > 0.0f)) || ((b & kUndead) && !undead) || ((nonClose || w.closeRef) && CloseRow(b, T.r.reach[r], T.r.foeU[r], strike))) continue;
@@ -82,7 +82,7 @@ namespace Dn {
             return 0; }
 
         // ── 2. one row a kept foe, one a party member ── `casts`: the parts only spells read
-        MFO_HD void Targets(bool casts) {
+        DN_FN void Targets(bool casts) {
             const int f0 = Foe0(), nf = B.nFoe; const float foc = U.focus[Kernel::RankRow(static_cast<u8>(B.rank))]; const bool area = casts && K.anyArea, scr = casts && Has(cScroll);
             p.Each(w.nTop, [&](int k) { const ActorD& f = A[w.top[k]]; TgtW& t = w.t[k]; const int slot = w.top[k]; t.slot = slot; t.bits = f.bits & 0x7FFFFFFFu; t.dist = Mx(f.dist, 0.0f); t.hp = Mx(f.hp, 0.0f); t.hpPct = C01(f.hp / f.hpMax);
                 t.focus = (f.bits & aOnPlayer) || slot == B.playerTgt ? foc : 1.0f; const float thr = Mn(Mx(f.level / A[0].level, 0.0f), 2.0f) * 0.5f; t.best = t.bestRaw = 0.0f; if (!casts) return;
@@ -96,7 +96,7 @@ namespace Dn {
                 float by = 1.0e9f, bl = 1.0e9f, br = 1.0e9f; for (int i = 0; i < B.nArea; ++i) { const AreaRow& a = T.area[B.area0 + i]; by = Mn(by, Far3(a, f) - Mx(Estimate::kFireBodyPad, a.r)); ActorD q{}; q.x = a.x; q.y = a.y; q.z = a.z; const float d = LineDist(q, A[0], f); bl = Mn(bl, d); br = Mn(br, d - a.r); } t.by = by; t.byLine = bl; t.byLineR = br;
                 if (area) for (int i = 0; i < nf; ++i) w.d[k][i] = Dist(A[f0 + i], f); });
         }
-        MFO_HD void Members() {
+        DN_FN void Members() {
             const int f0 = Foe0(), nf = B.nFoe; const float foc = U.focus[Kernel::RankRow(static_cast<u8>(B.rank))], strike = Strike2(); const bool scr = Has(cScroll);
             p.Each(static_cast<int>(w.party), [&](int i) { const ActorD& a = A[i]; MemW& m = w.m[i]; const bool self = i == 0; const float hp = C01(a.hp / a.hpMax); m.bits = a.bits; m.dist = a.dist; m.missing = Mx(a.hpMax - a.hp, 0.0f); m.best = m.bestAny = 0.0f; m.fast = m.fastAny = 0; m.reached = 0;
                 float in = 0.0f, thr = 0.0f; bool hurt = false, melee = false;
@@ -115,7 +115,7 @@ namespace Dn {
         }
 
         // ── 3. everything but the casts ──
-        MFO_HD void Swings() {
+        DN_FN void Swings() {
             if (Is(bFlee) || Is(bGuard)) return; const PostureKind dr = Drawn(); const bool ranged = RangedDrawn(), blade = Blade();
             p.Each(w.nTop, [&](int k) { const TgtW& t = w.t[k]; const ActorD& f = A[t.slot]; if (blade && w.anyReach && Unreach(f)) return; if ((f.bits & aNoAppr) && !(dr == PostureKind::Bow && f.dist <= Mx(0.0f, U.bowRange))) return;
                 const bool off = w.hold && (f.bits >> 24 & 3u) == 2u && !Strike(f), cur = t.slot == B.curTgt, onP = (f.bits & aOnPlayer) != 0; const float thr = Mn(Mx(f.level / A[0].level, 0.0f), 2.0f) * 0.5f, reach = Combo(f);
@@ -141,12 +141,12 @@ namespace Dn {
                 } });
         }
         // a blow's line of sight, from his own eye or the engine's. hold: the last target stays a target while he is hidden for a moment
-        [[nodiscard]] MFO_HD float Los1(const Term& c, const ActorD& f, bool own, bool hold) const { const u32 s = Sight3(f, own); if (!s) return -1.0f; const float oc = own ? f.occl : f.occlE; return S(c, s == 1u || (hold && s == 3u && U.occlHold > 0.0f && oc > 0.0f && oc < U.occlHold) ? 1.0f : s == 2u ? 0.5f : 0.0f); }
-        [[nodiscard]] MFO_HD float TtlOf(int i) const { const int f0 = Foe0(); const float strike = Strike2(); float in = 0.0f;   // Ttl under IncomingOn, of an ally
+        [[nodiscard]] DN_FN float Los1(const Term& c, const ActorD& f, bool own, bool hold) const { const u32 s = Sight3(f, own); if (!s) return -1.0f; const float oc = own ? f.occl : f.occlE; return S(c, s == 1u || (hold && s == 3u && U.occlHold > 0.0f && oc > 0.0f && oc < U.occlHold) ? 1.0f : s == 2u ? 0.5f : 0.0f); }
+        [[nodiscard]] DN_FN float TtlOf(int i) const { const int f0 = Foe0(); const float strike = Strike2(); float in = 0.0f;   // Ttl under IncomingOn, of an ally
             for (int j = 0; j < B.nFoe; ++j) { const ActorD& f = A[f0 + j]; if (f.tgt != i || (f.bits & (aPar | aFlee)) || (Close(f) && Dist(f, A[i]) > strike)) continue; in += DpsOn(f, A[i]); } return Ttl(A[i].hp, Mx(in, A[i].loss)); }
-        [[nodiscard]] MFO_HD float PlayerTtl() const { for (int i = 1; i <= B.nAlly; ++i) if (A[i].bits & aPlayer) return TtlOf(i); return kInf; }
+        [[nodiscard]] DN_FN float PlayerTtl() const { for (int i = 1; i <= B.nAlly; ++i) if (A[i].bits & aPlayer) return TtlOf(i); return kInf; }
         // the single rows: hold, step, regroup, give ground, disengage, back off, block, bash, decast
-        MFO_HD void Singles() {
+        DN_FN void Singles() {
             p.One([&] {
                 const PostureKind dr = Drawn(); (void)dr; const bool ranged = RangedDrawn(), blade = Blade(); const int f0 = Foe0(), nf = B.nFoe; const float strike = Strike2(), rl = R.role[0];
                 if (w.hold) {
@@ -176,9 +176,9 @@ namespace Dn {
             });
         }
         // the running / the spot action's key, where a key is a form and several rows can have it
-        [[nodiscard]] MFO_HD u32 Same(u32 id, u32 form) const { const u32 m = 0xFFFF0000u; return ((id & m) == (B.runId & m) && form == B.runForm ? kRun : 0u) | ((id & m) == (B.spotId & m) && form == B.spotForm ? kSpot : 0u); }
+        [[nodiscard]] DN_FN u32 Same(u32 id, u32 form) const { const u32 m = 0xFFFF0000u; return ((id & m) == (B.runId & m) && form == B.runForm ? kRun : 0u) | ((id & m) == (B.spotId & m) && form == B.spotForm ? kSpot : 0u); }
         // MageBackOffNeed: the spells in his hands
-        [[nodiscard]] MFO_HD float MageNeed(float strike) const {
+        [[nodiscard]] DN_FN float MageNeed(float strike) const {
             const PostureKind dr = Drawn(); if (!(dr == PostureKind::None || dr == PostureKind::Staff) || Is(bNoSpells)) return 0.0f;
             const auto range = [&](int r, float& des, float& mn) { const u32 b = T.r.bits[r]; mn = 0.0f; if (b & kTouch) { des = 0.8f * Mx(B.meleeReach, 0.0f); return; } if (b & kSelf) { des = 0.8f * Mx(T.r.foeU[r], 0.0f); return; } const float re = Mx(T.r.reach[r], 0.0f); des = ((b & kConc) ? 0.8f : 0.9f) * re; if (re > 0.0f && (!(b & kConc) || re >= strike)) mn = Reposition::kMinimumFrac * des; };
             const auto close = [&](int r) { return CloseRow(T.r.bits[r], T.r.reach[r], T.r.foeU[r], strike); };
@@ -190,15 +190,15 @@ namespace Dn {
             return need; }
 
         // ── potions and food ──
-        [[nodiscard]] MFO_HD float Pool(int i) const { return i == 0 ? w.selfHp : i == 1 ? C01(B.sp / B.spMax) : B.mpMax > 0.0f ? C01(B.mp / B.mpMax) : 1.0f; }
-        [[nodiscard]] MFO_HD float RestoreNeed(int i) const { const float pct = Pool(i); float win = 0.0f; if (w.nTop) win = i == 0 ? DeathWinFloor(w.selfTtl, U.worth) : i == 1 ? (Is(bPower) && Has(cKitMelee) ? PoolWinFloor(pct, U.worth.staminaWinLine, U.worth) : 0.0f) : (w.castsWanted > 0.0f && !Has(cOtherOff) ? PoolWinFloor(pct, U.worth.magickaWinLine, U.worth) : 0.0f);
+        [[nodiscard]] DN_FN float Pool(int i) const { return i == 0 ? w.selfHp : i == 1 ? C01(B.sp / B.spMax) : B.mpMax > 0.0f ? C01(B.mp / B.mpMax) : 1.0f; }
+        [[nodiscard]] DN_FN float RestoreNeed(int i) const { const float pct = Pool(i); float win = 0.0f; if (w.nTop) win = i == 0 ? DeathWinFloor(w.selfTtl, U.worth) : i == 1 ? (Is(bPower) && Has(cKitMelee) ? PoolWinFloor(pct, U.worth.staminaWinLine, U.worth) : 0.0f) : (w.castsWanted > 0.0f && !Has(cOtherOff) ? PoolWinFloor(pct, U.worth.magickaWinLine, U.worth) : 0.0f);
             return Mx((1.0f - WorthUnit(pct)) * U.worth.restoreUseWeight, ResourceNeed(pct, w.pressure, B.drinkLine, i == 0, U.worth, win)); }
-        [[nodiscard]] MFO_HD float ItemNeed(u32 kinds, u32 restores) const { float n = -1.0f; for (int f = 0; f < 3; ++f) if (restores >> f & 1u) n = Mx(n, RestoreNeed(f));
+        [[nodiscard]] DN_FN float ItemNeed(u32 kinds, u32 restores) const { float n = -1.0f; for (int f = 0; f < 3; ++f) if (restores >> f & 1u) n = Mx(n, RestoreNeed(f));
             constexpr u32 rg = static_cast<u32>(BuffKind::RegenHealth); if (kinds & ((1u << rg) - 1u)) n = Mx(n, w.pressure); for (int f = 0; f < 3; ++f) if (kinds >> (rg + static_cast<u32>(f)) & 1u) n = Mx(n, ResourceNeed(Pool(f), w.pressure, B.drinkLine, false, U.worth)); return n; }
-        [[nodiscard]] MFO_HD float WorthOf(float need, float value, int count, bool restore) const { return !(need >= 0.0f) ? -1.0f : Worth(need, CostShare(value, B.gold, U.worth, count, restore)); }
-        [[nodiscard]] MFO_HD bool Passes(const Term& c, float worth) const { return worth < 0.0f || E(c, C01(worth)) > 0.0f; }
-        [[nodiscard]] MFO_HD bool FoodOk(int i) const { if (B.food < 0 || B.potion[i] > 0) return false; const FoodD& q = T.foods[B.food]; if (q.count[i] <= 0 || !q.form[i]) return false; const float m = i == 0 ? A[0].hpMax : i == 1 ? B.spMax : B.mpMax; return !(m > 0.0f && q.mag[i] < U.worth.foodMinGain * m); }
-        MFO_HD void Potions() {
+        [[nodiscard]] DN_FN float WorthOf(float need, float value, int count, bool restore) const { return !(need >= 0.0f) ? -1.0f : Worth(need, CostShare(value, B.gold, U.worth, count, restore)); }
+        [[nodiscard]] DN_FN bool Passes(const Term& c, float worth) const { return worth < 0.0f || E(c, C01(worth)) > 0.0f; }
+        [[nodiscard]] DN_FN bool FoodOk(int i) const { if (B.food < 0 || B.potion[i] > 0) return false; const FoodD& q = T.foods[B.food]; if (q.count[i] <= 0 || !q.form[i]) return false; const float m = i == 0 ? A[0].hpMax : i == 1 ? B.spMax : B.mpMax; return !(m > 0.0f && q.mag[i] < U.worth.foodMinGain * m); }
+        DN_FN void Potions() {
             if (!Is(bBook) || Is(bFlee) || !B.nPot) return;
             p.One([&] { constexpr F f = F::DrinkBuff; const PostureKind dr = Drawn(); const bool blade = Blade(); const float rl = R.role[0], start = S(Tm<f, C::FightStart>(), Mx(0.0f, B.combatSec) / 6.0f);
                 for (int i = 0; i < B.nPot; ++i) { const PotRow& q = T.pots[B.pot0 + i]; const BuffKind k = static_cast<BuffKind>(q.bits & 31u); const u32 use = q.bits >> 5 & 7u, rs = q.bits >> 10 & 7u;
@@ -210,7 +210,7 @@ namespace Dn {
                     const u32 id = Id(f, 0, i); Push(s * R.fam[static_cast<int>(f)] * rl, id, false, Same(id, q.form)); } });
         }
         // after the heals: retreat and the drinks (both read how good his best heal is)
-        MFO_HD void AfterHeals() {
+        DN_FN void AfterHeals() {
             p.One([&] {
                 const bool ranged = RangedDrawn(), mortal = Is(bMortal); const float rl = R.role[0];
                 if (!Is(bFlee) && Is(bDiseng) && B.nFoe > 0 && !(w.bestHeal > U.noHealRetreat)) Push(S(Tm<F::Retreat, C::RetreatDanger>(), Danger(ranged, w.nearHas)) * Eb(Tm<F::Retreat, C::BoostMortalDanger>(), mortal) * R.fam[static_cast<int>(F::Retreat)] * rl, Id(F::Retreat, 0, 0));
@@ -224,27 +224,27 @@ namespace Dn {
         }
 
         // ── 4. the casts ── what is MADE (counts against the 384 and queues questions) is apart from what is SCORED
-        [[nodiscard]] MFO_HD u32 Dyn(int i) const { return B.rowMask < 0 ? 0u : T.rowMask[B.rowMask + i]; }
-        [[nodiscard]] MFO_HD u32 Dyn2(int i) const { return B.rowMask2 < 0 ? 0u : T.rowMask2[B.rowMask2 + i]; }
-        [[nodiscard]] MFO_HD bool Pays(float cost) const { return !(cost > 0.0f) || (B.mpMax > 0.0f && cost <= B.mp); }
-        [[nodiscard]] MFO_HD float Rate(u32 bits, float v) const { return !(v > 0.0f) || !(bits & kMeas) ? 0.0f : (bits & kConc) || !(U.castSec > 0.0f) ? v : v / U.castSec; }
-        [[nodiscard]] MFO_HD float RawOn(u32 bits, float dmg, const TgtW& t) const { const u32 e = bits >> 12 & 7u, prim = (bits & kPoison) ? 1u : 5u; return dmg * (e == prim ? 1.0f : t.fe[e]) * ((bits & kPoison) ? t.fPoi : t.fMag); }
+        [[nodiscard]] DN_FN u32 Dyn(int i) const { return B.rowMask < 0 ? 0u : T.rowMask[B.rowMask + i]; }
+        [[nodiscard]] DN_FN u32 Dyn2(int i) const { return B.rowMask2 < 0 ? 0u : T.rowMask2[B.rowMask2 + i]; }
+        [[nodiscard]] DN_FN bool Pays(float cost) const { return !(cost > 0.0f) || (B.mpMax > 0.0f && cost <= B.mp); }
+        [[nodiscard]] DN_FN float Rate(u32 bits, float v) const { return !(v > 0.0f) || !(bits & kMeas) ? 0.0f : (bits & kConc) || !(U.castSec > 0.0f) ? v : v / U.castSec; }
+        [[nodiscard]] DN_FN float RawOn(u32 bits, float dmg, const TgtW& t) const { const u32 e = bits >> 12 & 7u, prim = (bits & kPoison) ? 1u : 5u; return dmg * (e == prim ? 1.0f : t.fe[e]) * ((bits & kPoison) ? t.fPoi : t.fMag); }
         struct Self { float aff, res; };   // the spell's own part of a cast's considerations
-        template <F f> [[nodiscard]] MFO_HD Self Own(float cost) const { Self s{ -1.0f, -1.0f }; if (cost > 0.0f && B.mpMax > 0.0f) { const float x = (B.mp - cost) / B.mpMax; s.aff = S(Tm<f, C::Affordable>(), x); s.res = S(Tm<f, C::MpReserve>(), x); } return s; }
-        template <F f> [[nodiscard]] MFO_HD float Cool(int row, int slot) const { const Term& c = Tm<f, C::CooldownSoft>(); if (!(U.softSec > 0.0f)) return -1.0f; for (int i = 0; i < B.nSoft; ++i) { const SoftRow& q = T.soft[B.soft0 + i]; if (q.row == row && q.slot == slot) return S(c, Mn(1.0f, Mx(0.0f, q.since) / U.softSec)); } return c.s1; }
+        template <F f> [[nodiscard]] DN_FN Self Own(float cost) const { Self s{ -1.0f, -1.0f }; if (cost > 0.0f && B.mpMax > 0.0f) { const float x = (B.mp - cost) / B.mpMax; s.aff = S(Tm<f, C::Affordable>(), x); s.res = S(Tm<f, C::MpReserve>(), x); } return s; }
+        template <F f> [[nodiscard]] DN_FN float Cool(int row, int slot) const { const Term& c = Tm<f, C::CooldownSoft>(); if (!(U.softSec > 0.0f)) return -1.0f; for (int i = 0; i < B.nSoft; ++i) { const SoftRow& q = T.soft[B.soft0 + i]; if (q.row == row && q.slot == slot) return S(c, Mn(1.0f, Mx(0.0f, q.since) / U.softSec)); } return c.s1; }
         // the scroll rows' own two considerations, and their stock (0 = he has none, or no road: the row is not made)
-        [[nodiscard]] MFO_HD int Stock(int i) const { return static_cast<int>(Dyn2(i) >> nStock); }
+        [[nodiscard]] DN_FN int Stock(int i) const { return static_cast<int>(Dyn2(i) >> nStock); }
         // a row's own gates, before any target
-        [[nodiscard]] MFO_HD bool RowOk(int i, u32 b, bool scroll) const { if (w.quiet && !(b & kSilent)) return false; if (scroll ? !Has(cScroll) || Stock(i) <= 0 : !(Is(bOnClass) || Is(bMastered))) return false; return HandOk(b) && Pays(T.r.cost[row0 + i]); }
-        [[nodiscard]] MFO_HD bool FoeRowOk(int i, u32 b, bool scroll) const { const int r = row0 + i; return !Is(bFlee) && RowOk(i, b, scroll) && !((b & kSelf) && !(T.r.area[r] > 0.0f)) && !(!scroll && w.closeRef && CloseRow(b, T.r.reach[r], T.r.foeU[r], Strike2())); }
-        [[nodiscard]] MFO_HD bool PastCap(int i, const TgtW& t) const { const float c = T.r.cap[row0 + i]; return c > 0.0f && A[t.slot].level > c; }
-        [[nodiscard]] MFO_HD bool MadeFoe0(int i, u32 b, const TgtW& t) const { return !(t.bits & aNoAppr) && !((b & kUndead) && !(t.bits & aUndead)) && !((b & kSelf) && !(t.dist <= T.r.foeU[row0 + i])) && !(Dyn2(i) >> (nFx + t.slot - Foe0()) & 1u); }
-        [[nodiscard]] MFO_HD bool MadeFoe(int i, u32 b, bool off, const TgtW& t) const { if (!MadeFoe0(i, b, t)) return false; if (K.anyCap && PastCap(i, t) && (Dyn(i) >> (t.slot - Foe0()) & 1u)) return false; const float d = T.r.dmg[row0 + i]; return !(off && (b & kMeas) && d > 0.0f && !(RawOn(b, d, t) > 0.0f)); }
-        [[nodiscard]] MFO_HD bool Road(int i, u32 b, int m) const { return m == 0 || !(b & kSelf) || (b & kRoad) || (Dyn(i) >> (mRoad + m) & 1u); }
-        [[nodiscard]] MFO_HD bool Far(const MemW& m, bool self, float reach) const { return !self && ((reach > 0.0f && m.dist > reach) || (m.bits >> 20 & 3u) == 3u); }
-        [[nodiscard]] MFO_HD bool MadeHeal(int i, u32 b, int m, bool scroll) const { const MemW& q = w.m[m]; return q.need >= -1.0f && Road(i, b, m) && !Far(q, m == 0, T.r.reach[row0 + i]) && !(!scroll && (b & (kConc | kTouch)) && q.hold && q.fast); }
-        [[nodiscard]] MFO_HD bool MadeBuff(int i, u32 b, int m) const { return Road(i, b, m) && !(Dyn(i) >> (mActive + m) & 1u) && !Far(w.m[m], m == 0, T.r.reach[row0 + i]); }
-        [[nodiscard]] MFO_HD int MadeOf(int i, int upTo) const {   // how many of a row's first `upTo` targets are made
+        [[nodiscard]] DN_FN bool RowOk(int i, u32 b, bool scroll) const { if (w.quiet && !(b & kSilent)) return false; if (scroll ? !Has(cScroll) || Stock(i) <= 0 : !(Is(bOnClass) || Is(bMastered))) return false; return HandOk(b) && Pays(T.r.cost[row0 + i]); }
+        [[nodiscard]] DN_FN bool FoeRowOk(int i, u32 b, bool scroll) const { const int r = row0 + i; return !Is(bFlee) && RowOk(i, b, scroll) && !((b & kSelf) && !(T.r.area[r] > 0.0f)) && !(!scroll && w.closeRef && CloseRow(b, T.r.reach[r], T.r.foeU[r], Strike2())); }
+        [[nodiscard]] DN_FN bool PastCap(int i, const TgtW& t) const { const float c = T.r.cap[row0 + i]; return c > 0.0f && A[t.slot].level > c; }
+        [[nodiscard]] DN_FN bool MadeFoe0(int i, u32 b, const TgtW& t) const { return !(t.bits & aNoAppr) && !((b & kUndead) && !(t.bits & aUndead)) && !((b & kSelf) && !(t.dist <= T.r.foeU[row0 + i])) && !(Dyn2(i) >> (nFx + t.slot - Foe0()) & 1u); }
+        [[nodiscard]] DN_FN bool MadeFoe(int i, u32 b, bool off, const TgtW& t) const { if (!MadeFoe0(i, b, t)) return false; if (K.anyCap && PastCap(i, t) && (Dyn(i) >> (t.slot - Foe0()) & 1u)) return false; const float d = T.r.dmg[row0 + i]; return !(off && (b & kMeas) && d > 0.0f && !(RawOn(b, d, t) > 0.0f)); }
+        [[nodiscard]] DN_FN bool Road(int i, u32 b, int m) const { return m == 0 || !(b & kSelf) || (b & kRoad) || (Dyn(i) >> (mRoad + m) & 1u); }
+        [[nodiscard]] DN_FN bool Far(const MemW& m, bool self, float reach) const { return !self && ((reach > 0.0f && m.dist > reach) || (m.bits >> 20 & 3u) == 3u); }
+        [[nodiscard]] DN_FN bool MadeHeal(int i, u32 b, int m, bool scroll) const { const MemW& q = w.m[m]; return q.need >= -1.0f && Road(i, b, m) && !Far(q, m == 0, T.r.reach[row0 + i]) && !(!scroll && (b & (kConc | kTouch)) && q.hold && q.fast); }
+        [[nodiscard]] DN_FN bool MadeBuff(int i, u32 b, int m) const { return Road(i, b, m) && !(Dyn(i) >> (mActive + m) & 1u) && !Far(w.m[m], m == 0, T.r.reach[row0 + i]); }
+        [[nodiscard]] DN_FN int MadeOf(int i, int upTo) const {   // how many of a row's first `upTo` targets are made
             const int g = Group(i); const u32 b = T.r.bits[row0 + i]; const bool sc = g >= gScOff; int c = 0;
             if (g == gOff || g == gCtl || g == gScOff || g == gScCtl) { if (FoeRowOk(i, b, sc)) for (int k = 0; k < K::Min(upTo, w.nTop); ++k) c += MadeFoe(i, b, g == gOff || g == gScOff, w.t[k]); }
             else if (!RowOk(i, b, sc)) return 0;
@@ -253,16 +253,16 @@ namespace Dn {
             else c = upTo > 0 && !(g == gSum && (Dyn(i) >> mSummon & 1u));
             return c; }
         // THE CAP: the decision reads the first maxCand candidates in the order they are made. Most boards cannot have so many: that is seen by a bound, no row is counted
-        MFO_HD void CapLimit() {
+        DN_FN void CapLimit() {
             p.One([&] { if (!Is(bFlee) && Is(bDiseng) && B.nFoe > 0) ++w.made; if (Is(bBook)) for (int i = 0; i < 3; ++i) w.made += B.potion[i] > 0 || FoodOk(i);
                 const int foes = K.at[gHeal] + K.at[gScHeal] - K.at[gScOff], own = K.at[gBuff] - K.at[gHeal] + K.at[gSum] - K.at[gBuff] + K.at[gN] - K.at[gScHeal]; w.total = w.made + (Is(bGuard) || !Is(bBook) ? 0 : foes * w.nTop + own * static_cast<int>(w.party) + K.at[gScOff] - K.at[gSum]); if (w.made > U.maxCand) w.bad |= xNonCast; });
             const int n = K.at[gN]; if (w.total <= U.maxCand) return; if (n > kCapRows) { p.One([&] { w.bad |= xRows; }); return; }
             p.Each(n, [&](int i) { w.cnt[T.r.book[row0 + i]] = static_cast<u8>(MadeOf(i, 8)); });
             p.One([&] { int sum = w.made; w.limBook = 0x7FFFFFFF; for (int i = 0; i < n; ++i) { if (sum + w.cnt[i] > U.maxCand && w.limBook == 0x7FFFFFFF) { w.limBook = i; w.limLeft = U.maxCand - sum; } sum += w.cnt[i]; } w.total = sum; if (sum > U.maxCand) w.flags |= oOverCap; });
         }
-        [[nodiscard]] MFO_HD bool InCap(int i, int k) const { const int at = T.r.book[row0 + i]; return at < w.limBook || (at == w.limBook && MadeOf(i, k) < w.limLeft); }   // the row's k-th target, itself made
+        [[nodiscard]] DN_FN bool InCap(int i, int k) const { const int at = T.r.book[row0 + i]; return at < w.limBook || (at == w.limBook && MadeOf(i, k) < w.limLeft); }   // the row's k-th target, itself made
         // what the board says about pairs beside the pick: a friend in the line of fire, a level cap nobody has answered for
-        MFO_HD void Pairs() {
+        DN_FN void Pairs() {
             bool any = K.anyCap || (K.anyArea && B.nAlly > 0); for (int k = 0; k < w.nTop; ++k) any |= (w.t[k].bits >> 31) != 0; if (!any || Is(bFlee) || !w.nTop) return;
             const int n0 = K.at[gHeal], n = n0 + K.at[gScHeal] - K.at[gScOff];
             p.Each(n, [&](int i0) { const int i = i0 < n0 ? i0 : i0 - n0 + K.at[gScOff], r = row0 + i; const bool sc = i0 >= n0; const u32 b = T.r.bits[r]; u32 out = 0; if (FoeRowOk(i, b, sc)) { const bool off = sc ? i < K.at[gScCtl] : i < K.at[gCtl]; const float area = T.r.area[r];
@@ -271,20 +271,20 @@ namespace Dn {
                 T.pairs[B.pair0 + i] = static_cast<u16>(out); if (out) p.Or(&w.flags, ((out & 0xFFu) ? static_cast<u32>(oFire) : 0u) | ((out >> 8) ? static_cast<u32>(oCap) : 0u)); });
             p.One([&] { w.flags |= 1u << 31; });   // the pair words were written
         }
-        MFO_HD void Yard() {   // his best castable damage on each foe
+        DN_FN void Yard() {   // his best castable damage on each foe
             p.Each(K.at[gCtl], [&](int i) { const int r = row0 + i; const u32 b = T.r.bits[r]; const float dmg = T.r.dmg[r]; if (!(b & kMeas) || !(dmg > 0.0f) || !HandOk(b) || !Pays(T.r.cost[r]) || !(Is(bOnClass) || Is(bMastered))) return; const bool self = b & kSelf; const float area = T.r.area[r]; if (self && (!(area > 0.0f) || w.minAllySelf <= area + 448.0f || !ByOk(b, area, w.bySelf))) return;
                 const float foeU = T.r.foeU[r], reach = Mx(0.0f, (b & kTouch) ? B.meleeReach : self ? foeU : T.r.reach[r]); const u32 dyn = Dyn(i);
                 for (int k = 0; k < w.nTop; ++k) { TgtW& t = w.t[k]; if (((b & kUndead) && !(t.bits & aUndead)) || (dyn >> (t.slot - Foe0()) & 1u) || (reach > 0.0f && t.dist > reach * 1.15f) || (self && !(t.dist <= reach))) continue;
                     const float raw = RawOn(b, dmg, t), rate = Rate(b, raw); p.Max(&t.best, rate); if (K.anyUnmeas) p.Max(&t.bestRaw, raw); } });
         }
         // KAreaCensus.h: nobody who is not in the fight stands in the area (or in a wall's line); a picture that is not ready closes the area
-        [[nodiscard]] MFO_HD bool ByOk(u32 b, float area, float by) const { return !Has(cBlind) && by > area + ((b & kWide) ? kAreaGuard.wallMargin : kAreaGuard.safetyMargin); }
-        [[nodiscard]] MFO_HD bool AreaOk(u32 b, float area, const TgtW& t, bool off) const {
+        [[nodiscard]] DN_FN bool ByOk(u32 b, float area, float by) const { return !Has(cBlind) && by > area + ((b & kWide) ? kAreaGuard.wallMargin : kAreaGuard.safetyMargin); }
+        [[nodiscard]] DN_FN bool AreaOk(u32 b, float area, const TgtW& t, bool off) const {
             const bool self = b & kSelf; if (area > 0.0f && (off || (b & kHostile)) && !ByOk(b, area, self ? w.bySelf : t.by)) return false;
             return !(b & kWall) || self || (!Has(cBlind) && t.byLine > Estimate::kFireLinePad + kAreaGuard.wallMargin && t.byLineR > area + kAreaGuard.wallMargin); }
-        [[nodiscard]] MFO_HD int InArea(int k, bool self, float foeU) const { int c = 0; for (int j = 0; j < B.nFoe; ++j) c += (self ? Dist(A[Foe0() + j], A[0]) : w.d[k][j]) <= foeU; return c; }
-        [[nodiscard]] MFO_HD int Recent(u32 form) const { return (B.recent[0] == form) + (B.recent[1] == form) + (B.recent[2] == form) + (B.recent[3] == form); }
-        template <int g> MFO_HD void Foes() {   // the offense and the control rows
+        [[nodiscard]] DN_FN int InArea(int k, bool self, float foeU) const { int c = 0; for (int j = 0; j < B.nFoe; ++j) c += (self ? Dist(A[Foe0() + j], A[0]) : w.d[k][j]) <= foeU; return c; }
+        [[nodiscard]] DN_FN int Recent(u32 form) const { return (B.recent[0] == form) + (B.recent[1] == form) + (B.recent[2] == form) + (B.recent[3] == form); }
+        template <int g> DN_FN void Foes() {   // the offense and the control rows
             constexpr bool off = g == gOff; constexpr F f = off ? F::CastOffense : F::CastControl; const int from = K.at[g], n = K.at[g + 1] - from;
             p.Each(n, [&](int i0) { const int i = from + i0, r = row0 + i; const u32 b = T.r.bits[r]; const float base = T.r.base[r]; if (!(base > 0.0f) || !FoeRowOk(i, b, false)) return; const float area = T.r.area[r], foeU = T.r.foeU[r], rr = T.r.reach[r]; const bool self = b & kSelf;
                 const float dmg = off ? T.r.dmg[r] : 0.0f; const u32 dyn = Dyn(i), el = b >> 12 & 7u; const Self o = Own<f>(T.r.cost[r]); const float reach = Mx(0.0f, (b & kTouch) ? B.meleeReach : self ? foeU : rr);
@@ -307,7 +307,7 @@ namespace Dn {
                     if ((w.flags & oOverCap) && !InCap(i, k)) continue;
                     s = Push(s * base * t.focus, Id(f, t.slot, i)); if (s >= U.floor) { p.Take(&w.nOC); if constexpr (off) if (Is(bDamage) && Sight3(A[t.slot], true) != 3u) p.Max(&w.bestOff, s); } } });
         }
-        MFO_HD void FoeScrolls() {   // offense and control scrolls: one family, one set of considerations
+        DN_FN void FoeScrolls() {   // offense and control scrolls: one family, one set of considerations
             const int from = K.at[gScOff], n = K.at[gScHeal] - from; if (n <= 0) return; constexpr F f = F::Scroll; const float low = S(Tm<f, C::ScrollMpLow>(), Pool(2));
             p.Each(n, [&](int i0) { const int i = from + i0, r = row0 + i; const u32 b = T.r.bits[r]; const float base = T.r.base[r]; if (!(base > 0.0f) || !FoeRowOk(i, b, true)) return; const bool off = i < K.at[gScCtl], self = b & kSelf; const float area = T.r.area[r], foeU = T.r.foeU[r], dmg = off ? T.r.dmg[r] : 0.0f, reach = Mx(0.0f, (b & kTouch) ? B.meleeReach : self ? foeU : T.r.reach[r]); const u32 el = b >> 12 & 7u, dyn = Dyn(i);
                 const int same = Recent(T.r.form[r]); const float var = S(Tm<f, C::Variety>(), static_cast<float>(same) * 0.25f), st = S(Tm<f, C::ScrollStock>(), static_cast<float>(Stock(i)) / 5.0f), pad = !self ? 64.0f : off || (b & kHostile) ? 448.0f : 0.0f;
@@ -316,24 +316,24 @@ namespace Dn {
                     Push(Prod(reach > 0.0f ? S(Tm<f, C::RangeSpell>(), t.dist / reach) : -1.0f, t.losS, Cool<f>(i, t.slot), t.thrS, t.onPlS, t.plTS, t.curS, S(Tm<f, C::Exploit>(), x), area > 0.0f ? S(Tm<f, C::AreaValue>(), static_cast<float>(InArea(k, self, foeU)) / 3.0f) : -1.0f, var, w.sClassS, st, low) * t.bCastS * base * t.focus, Id(f, t.slot, i)); } });
         }
         // one heal on one member, without the running decision's bonus. los, best: from here, or from where he would walk to
-        [[nodiscard]] MFO_HD float HealS(int i, u32 b, int m, bool scroll, float los, float best) const {
+        [[nodiscard]] DN_FN float HealS(int i, u32 b, int m, bool scroll, float los, float best) const {
             const int r = row0 + i; const MemW& q = w.m[m]; if (Dyn(i) >> (mStream + m) & 1u) return 0.0f;
             if (scroll) { constexpr F f = F::Scroll, h = F::CastHeal; return Prod(los, q.needS, w.sClassS, S(Tm<f, C::ScrollStock, h>(), static_cast<float>(Stock(i)) / 5.0f), S(Tm<f, C::ScrollMpLow, h>(), Pool(2))) * q.boostS * q.focus * T.r.base[r]; }
             const Self o = Own<F::CastHeal>(T.r.cost[r]); const float heal = (b & kMeas) ? T.r.heal[r] : 0.0f, rate = Rate(b, T.r.heal[r]);
             return Prod(los, q.need, o.aff, o.res, w.sClassC, heal > 0.0f ? S(Tm<F::CastHeal, C::HealSize>(), C01(q.missing / heal)) : -1.0f, q.claim, q.urg, rate > 0.0f && best > 0.0f ? S(Tm<F::CastHeal, C::HealRate>(), C01(rate / best)) : -1.0f) * q.boost * q.focus * T.r.base[r]; }
-        MFO_HD void HealYard() {   // his best castable heal on each member, and whether one is quick (HealRefused): what is made reads it
+        DN_FN void HealYard() {   // his best castable heal on each member, and whether one is quick (HealRefused): what is made reads it
             const int n0 = K.at[gHeal], nh = K.at[gBuff] - n0, np = static_cast<int>(w.party); if (nh <= 0) return;
             p.Each(nh, [&](int i0) { const int i = n0 + i0, r = row0 + i; const u32 b = T.r.bits[r]; if (!Pays(T.r.cost[r]) || !HandOk(b)) return; const float rate = Rate(b, T.r.heal[r]); const bool fast = !(b & (kConc | kTouch));
                 for (int m = 0; m < np; ++m) { MemW& q = w.m[m]; if (!Road(i, b, m)) continue; if (Is(bMoveAsk)) { p.Max(&q.bestAny, rate); if (fast) q.fastAny = 1; } if (Far(q, m == 0, T.r.reach[r])) continue; p.Max(&q.best, rate); if (fast) q.fast = 1; } });
         }
-        MFO_HD void Heals() {
+        DN_FN void Heals() {
             const int n0 = K.at[gHeal], nh = K.at[gBuff] - n0, n = nh + K.at[gScBuff] - K.at[gScHeal], np = static_cast<int>(w.party); if (n <= 0) return;
             p.Each(n, [&](int i0) { const bool sc = i0 >= nh; const int i = sc ? i0 - nh + K.at[gScHeal] : n0 + i0, r = row0 + i; const u32 b = T.r.bits[r]; if (!RowOk(i, b, sc)) return; const F f = sc ? F::Scroll : F::CastHeal;
                 for (int m = 0; m < np; ++m) { MemW& q = w.m[m]; if (!MadeHeal(i, b, m, sc)) continue; q.reached = 1; const float s0 = HealS(i, b, m, sc, sc ? q.losS : q.los, q.best); if (!(s0 > 0.0f) || ((w.flags & oOverCap) && !InCap(i, m))) continue;
                     p.Max(&w.bestHeal, s0 / T.r.ctl[r]);   // ctl of a heal row = the family's action weight: the best heal is read without it
                     const float s = Push(s0, Id(f, m, i)); if (s >= U.floor) p.Min(&w.under, s); } });
         }
-        MFO_HD void Buffs() {
+        DN_FN void Buffs() {
             const int n0 = K.at[gBuff], nb = K.at[gSum] - n0, n = nb + K.at[gN] - K.at[gScBuff]; if (n <= 0) return; const int np = static_cast<int>(w.party); constexpr F f = F::CastBuff, q_ = F::Scroll;
             const float early = S(Tm<f, C::BuffEarly>(), Mx(0.0f, B.combatSec) / 20.0f), thr = E(Tm<f, C::BoostBuffThreat>(), static_cast<float>(K::Min(B.nFoe, 4)) / 4.0f), hand = w.handLost >= 0.0f ? S(Tm<f, C::HandLost>(), w.handLost) : -1.0f;
             const float earlyS = S(Tm<q_, C::BuffEarly, f>(), Mx(0.0f, B.combatSec) / 20.0f), low = S(Tm<q_, C::ScrollMpLow, f>(), Pool(2));
@@ -343,7 +343,7 @@ namespace Dn {
                                        : Prod(early, (b & kMeleeB) ? Sb(Tm<f, C::BuffMelee>(), in) : -1.0f, o.aff, o.res, w.sClassC, (b & kConc) ? hand : -1.0f, li ? q.light : -1.0f, li ? q.lRank : -1.0f) * thr;
                     const float v = Push(s * q.focus * T.r.base[r], Id(sc ? q_ : f, m, i), li); if (Is(bDamage) && w.bestOff >= 0.0f && v > w.bestOff) w.capped = 1; } });
         }
-        MFO_HD void Others() {   // summons and wards
+        DN_FN void Others() {   // summons and wards
             const int from = K.at[gSum], n = K.at[gScOff] - from; if (n <= 0) return; bool on = false; for (int k = 0; k < B.nFoe; ++k) { const u32 fb = A[Foe0() + k].bits; on |= (fb & aCaster) && (fb & aOnMe); }
             const float foes = S(Tm<F::CastSummon, C::SummonFoes>(), static_cast<float>(K::Min(B.nFoe, 4)) / 4.0f), out = Eb(Tm<F::CastSummon, C::BoostOutnumbered>(), B.nFoe > static_cast<int>(w.party)), wc = Sb(Tm<F::CastWard, C::WardCaster>(), on), wh = S(Tm<F::CastWard, C::WardHp>(), w.selfHp), hand = w.handLost >= 0.0f ? S(Tm<F::CastWard, C::HandLost>(), w.handLost) : -1.0f;
             p.Each(n, [&](int i0) { const int i = from + i0, r = row0 + i; const u32 b = T.r.bits[r]; if (!RowOk(i, b, false) || ((w.flags & oOverCap) && !InCap(i, 0))) return; const u32 dyn = Dyn(i); const float base = T.r.base[r];
@@ -352,7 +352,7 @@ namespace Dn {
         }
 
         // ── 5. the heals he would have to WALK for (KDecide.h TopRankedFarInto): only the movement pass reads them ──
-        MFO_HD void Fars() {
+        DN_FN void Fars() {
             const int n0 = K.at[gHeal], nh = K.at[gBuff] - n0, n = nh + K.at[gScBuff] - K.at[gScHeal], np = static_cast<int>(w.party); if (n <= 0 || np < 2) return; const float see = S(Tm<F::CastHeal, C::Los>(), 1.0f), seeS = S(Tm<F::Scroll, C::Los, F::CastHeal>(), 1.0f);
             p.Each(n, [&](int i0) { const bool sc = i0 >= nh; const int i = sc ? i0 - nh + K.at[gScHeal] : n0 + i0, r = row0 + i; const u32 b = T.r.bits[r]; if (!RowOk(i, b, sc)) return;
                 for (int m = 1; m < np; ++m) { const MemW& q = w.m[m]; if (q.reached || q.need < -1.0f || !Road(i, b, m) || !Far(q, false, T.r.reach[r]) || (!sc && (b & (kConc | kTouch)) && q.hold && q.fastAny)) continue;
@@ -361,28 +361,28 @@ namespace Dn {
                     if (!(s >= U.floor)) continue; const int at = p.Take(&w.nFar); if (at < kFarMax) { w.fs[at] = s; w.fid[at] = Id(sc ? F::Scroll : F::CastHeal, m, i); } } });
             p.One([&] { if (w.nFar > kFarMax) { w.bad |= xFar; w.nFar = kFarMax; } for (int j = 0; j < w.nFar; ++j) { const u32 id = w.fid[j]; const int m = static_cast<int>(id >> 16 & 0xFFu); const float s = w.fs[j]; if (w.farId[m] == kNone || s > w.farS[m] || (s == w.farS[m] && FormKey(id) < FormKey(w.farId[m]))) { w.farS[m] = s; w.farId[m] = id; } } });
         }
-        [[nodiscard]] MFO_HD std::uint64_t FormKey(u32 id) const { return static_cast<std::uint64_t>(id >> 24 & 31u) << 32 | T.r.form[row0 + static_cast<int>(id & 0xFFFFu)]; }
-        [[nodiscard]] MFO_HD bool HealId(u32 id) const { const F f = static_cast<F>(id >> 24 & 31u); if (f == F::CastHeal) return true; if (f != F::Scroll) return false; const int row = static_cast<int>(id & 0xFFFFu); return row >= K.at[gScHeal] && row < K.at[gScBuff]; }
+        [[nodiscard]] DN_FN std::uint64_t FormKey(u32 id) const { return static_cast<std::uint64_t>(id >> 24 & 31u) << 32 | T.r.form[row0 + static_cast<int>(id & 0xFFFFu)]; }
+        [[nodiscard]] DN_FN bool HealId(u32 id) const { const F f = static_cast<F>(id >> 24 & 31u); if (f == F::CastHeal) return true; if (f != F::Scroll) return false; const int row = static_cast<int>(id & 0xFFFFu); return row >= K.at[gScHeal] && row < K.at[gScBuff]; }
 
         // ── 6. the first few ──
-        [[nodiscard]] MFO_HD bool BuffId(u32 id) const { const F f = static_cast<F>(id >> 24 & 31u); return f == F::CastBuff || (f == F::Scroll && static_cast<int>(id & 0xFFFFu) >= K.at[gScBuff]); }
-        [[nodiscard]] MFO_HD bool LightId(u32 id) const { return w.lights && BuffId(id) && (T.r.bits[row0 + static_cast<int>(id & 0xFFFFu)] & kLight); }
-        [[nodiscard]] MFO_HD static bool OcId(u32 id) { const F f = static_cast<F>(id >> 24 & 31u); return f == F::CastOffense || f == F::CastControl; }
+        [[nodiscard]] DN_FN bool BuffId(u32 id) const { const F f = static_cast<F>(id >> 24 & 31u); return f == F::CastBuff || (f == F::Scroll && static_cast<int>(id & 0xFFFFu) >= K.at[gScBuff]); }
+        [[nodiscard]] DN_FN bool LightId(u32 id) const { return w.lights && BuffId(id) && (T.r.bits[row0 + static_cast<int>(id & 0xFFFFu)] & kLight); }
+        [[nodiscard]] DN_FN static bool OcId(u32 id) { const F f = static_cast<F>(id >> 24 & 31u); return f == F::CastOffense || f == F::CastControl; }
         // a row's score as it is ranked: under a class of damage a buff is never above the best offense
-        [[nodiscard]] MFO_HD float V(int i) const { const float s = w.score[i]; return w.capped && s > w.bestOff && BuffId(w.id[i]) ? w.bestOff : s; }
+        [[nodiscard]] DN_FN float V(int i) const { const float s = w.score[i]; return w.capped && s > w.bestOff && BuffId(w.id[i]) ? w.bestOff : s; }
         // KDecide.h drops a row that is under the K-th best of the rows scored BEFORE it: what is left of the tail (the ask list reads it) depends on the order
-        [[nodiscard]] MFO_HD i32 Order(u32 id) const { const F f = static_cast<F>(id >> 24 & 31u); if (f == F::Retreat || f == F::DrinkHealth) return 0x7FFFFFFF; if (!((f >= F::CastOffense && f <= F::CastWard) || f == F::Scroll)) return 0; const int slot = static_cast<int>(id >> 16 & 0xFFu); return 8 + 8 * T.r.book[row0 + static_cast<int>(id & 0xFFFFu)] + (slot >= Foe0() ? w.rnk[slot - Foe0()] : slot); }
-        [[nodiscard]] MFO_HD bool Kept(int i) const {
+        [[nodiscard]] DN_FN i32 Order(u32 id) const { const F f = static_cast<F>(id >> 24 & 31u); if (f == F::Retreat || f == F::DrinkHealth) return 0x7FFFFFFF; if (!((f >= F::CastOffense && f <= F::CastWard) || f == F::Scroll)) return 0; const int slot = static_cast<int>(id >> 16 & 0xFFu); return 8 + 8 * T.r.book[row0 + static_cast<int>(id & 0xFFFFu)] + (slot >= Foe0() ? w.rnk[slot - Foe0()] : slot); }
+        [[nodiscard]] DN_FN bool Kept(int i) const {
             const u32 id = w.id[i]; if (id & (kRun | kSpot)) return true; const F f = static_cast<F>(id >> 24 & 31u); if (HealId(id) || LightId(id) || (Is(bDamage) && f == F::CastOffense) || (f == F::CastWard && w.lights)) return true; const float s = w.score[i]; const i32 at = Order(id); int c = 0; const int cap = Keep();
             for (int j = 0; j < w.n; ++j) if (w.score[j] - U.tieEps > s && !LightId(w.id[j]) && Order(w.id[j]) < at && ++c >= cap) return false; return true; }
         // the k-th best score: k rounds of "the best below the last one", equal scores counted. oc: of the offense and control rows only
-        MFO_HD float Kth(int k, bool oc, int& have) {
+        DN_FN float Kth(int k, bool oc, int& have) {
             p.One([&] { for (float& v : w.top6) v = 0.0f; for (i32& v : w.have) v = 0; }); float last = kInf, low = 0.0f; have = 0; const auto in = [&](int i) { const u32 id = w.id[i]; return !(id & kGone) && (oc ? OcId(id) : !LightId(id)); };
             for (int round = 0; round < k && have < k && round < 6; ++round) {
                 p.Each(w.n, [&](int i) { const float s = V(i); if (s < last && s > w.top6[round] && in(i)) p.Max(&w.top6[round], s); });
                 last = w.top6[round]; if (!(last > 0.0f)) break; low = last; p.Each(w.n, [&](int i) { if (V(i) == last && in(i)) p.Take(&w.have[round]); }); have += w.have[round]; }
             return low; }
-        MFO_HD void Cuts() {
+        DN_FN void Cuts() {
             p.One([&] { if (w.n > kList) { w.bad |= xNonCast; w.n = kList; } });
             if (w.capped) p.Each(w.n, [&](int i) { if (!Kept(i)) w.id[i] |= kGone; });   // a capped buff fell under rows it had already put out
             int have = 0; const float at = Kth(K::Min(6, IMax(3, Keep())), false, have); if (have >= K::Min(6, IMax(3, Keep()))) p.One([&] { w.cut = w.ask = Mx(U.floor, at - U.tieEps); });
@@ -392,7 +392,7 @@ namespace Dn {
             p.Each(w.n, [&](int i) { if (OcId(w.id[i]) && w.score[i] < w.cut + U.tieEps && !(w.id[i] & kGone) && !Kept(i)) w.id[i] |= kGone; });
             const float low = Kth(6, true, have); if (low > 0.0f) p.One([&] { w.ask = Mn(w.cut, Mx(U.floor, have >= 6 ? low - U.tieEps : low)); });
         }
-        MFO_HD void Short() {   // the rows at or above the cuts, with what the order between them reads
+        DN_FN void Short() {   // the rows at or above the cuts, with what the order between them reads
             p.One([&] { w.ns = 0; });
             p.Each(w.n, [&](int i) { const u32 all = w.id[i], id = all & kIdMask; if (all & kGone) return; const float s = V(i); const bool li = LightId(id); if (!li && !(s >= w.cut) && !(all & kRun) && !(s >= w.ask && Kept(i))) return; const int at = p.Take(&w.ns); if (at >= kShort) { w.bad |= xShort; return; }
                 const F f = static_cast<F>(id >> 24); const int slot = static_cast<int>(id >> 16 & 0xFFu), row = static_cast<int>(id & 0xFFFFu); float eff = 0.0f, cost = 0.0f; u32 form = 0, fl = (li ? 1u : 0u) | ((all & kRun) ? 2u : 0u);
@@ -404,11 +404,11 @@ namespace Dn {
                 w.rs[at] = s; w.eff[at] = eff; w.cost[at] = cost; w.rid[at] = id; w.form[at] = form; w.tid[at] = slot || f == F::Decast ? A[slot].id : 0u; w.fl[at] = fl; });
             p.One([&] { if (w.ns > kShort) w.ns = kShort; });
         }
-        [[nodiscard]] MFO_HD u32 FormOf(F f, int row) const { switch (f) { case F::BackOff: return Reposition::kBackOffForm; case F::Step: return Reposition::kStepForm; case F::DrinkBuff: return T.pots[B.pot0 + row].form; case F::Decast: return T.lights[B.light0 + row].form;
+        [[nodiscard]] DN_FN u32 FormOf(F f, int row) const { switch (f) { case F::BackOff: return Reposition::kBackOffForm; case F::Step: return Reposition::kStepForm; case F::DrinkBuff: return T.pots[B.pot0 + row].form; case F::Decast: return T.lights[B.light0 + row].form;
             case F::DrinkHealth: return row ? T.foods[B.food].form[0] : 0u; case F::DrinkStamina: return row ? T.foods[B.food].form[1] : 0u; case F::DrinkMagicka: return row ? T.foods[B.food].form[2] : 0u; default: return 0u; } }
-        [[nodiscard]] MFO_HD bool KeyLess(int a, int b) const { const u32 fa = w.rid[a] >> 24, fb = w.rid[b] >> 24; if (fa != fb) return fa < fb; if (w.form[a] != w.form[b]) return w.form[a] < w.form[b]; if (w.tid[a] != w.tid[b]) return w.tid[a] < w.tid[b]; return w.rid[a] < w.rid[b]; }
-        [[nodiscard]] MFO_HD bool SameKey(int a, int b) const { return ((w.rid[a] ^ w.rid[b]) >> 24) == 0u && w.form[a] == w.form[b] && w.tid[a] == w.tid[b]; }   // two potions of one form: the sort is stable, the better one stays first
-        MFO_HD void Pick(Out& out) {
+        [[nodiscard]] DN_FN bool KeyLess(int a, int b) const { const u32 fa = w.rid[a] >> 24, fb = w.rid[b] >> 24; if (fa != fb) return fa < fb; if (w.form[a] != w.form[b]) return w.form[a] < w.form[b]; if (w.tid[a] != w.tid[b]) return w.tid[a] < w.tid[b]; return w.rid[a] < w.rid[b]; }
+        [[nodiscard]] DN_FN bool SameKey(int a, int b) const { return ((w.rid[a] ^ w.rid[b]) >> 24) == 0u && w.form[a] == w.form[b] && w.tid[a] == w.tid[b]; }   // two potions of one form: the sort is stable, the better one stays first
+        DN_FN void Pick(Out& out) {
             const Sharpness& sh = Sharp(); const bool heal = w.under < kInf;
             if (w.lights) p.One([&] { Lights(heal); });
             const int n = w.ns;
@@ -436,9 +436,9 @@ namespace Dn {
             });
         }
         // the ask list's first six pairs (TopSpellPairs), and the three rows the movement pass pairs with spots (TopRankedFarInto)
-        MFO_HD void Rows(Out& out, int n) const {
+        DN_FN void Rows(Out& out, int n) const {
             int a = 0; for (int k = 0; k < n && a < 6; ++k) { const u32 id = w.rid[w.pos[k]]; if (OcId(id)) out.ask[a++] = id; }
-            u32 far[3]; float fs[3]; int nf = 0; for (int m = 1; m < 4; ++m) if (w.farId[m] != kNone) { int j = nf++; const u32 id = w.farId[m]; const float s = w.farS[m]; const auto before = [&](int q) { if (s != fs[q]) return s > fs[q]; const std::uint64_t ka = FormKey(id), kb = FormKey(far[q]); return ka != kb ? ka < kb : A[m].id < A[far[q] >> 16 & 0xFFu].id; }; while (j > 0 && before(j - 1)) { far[j] = far[j - 1]; fs[j] = fs[j - 1]; --j; } far[j] = id; fs[j] = s; }
+            auto& far = w.farRow; auto& fs = w.farOut; int nf = 0; for (int m = 1; m < 4; ++m) if (w.farId[m] != kNone) { int j = nf++; const u32 id = w.farId[m]; const float s = w.farS[m]; const auto before = [&](int q) { if (s != fs[q]) return s > fs[q]; const std::uint64_t ka = FormKey(id), kb = FormKey(far[q]); return ka != kb ? ka < kb : A[m].id < A[far[q] >> 16 & 0xFFu].id; }; while (j > 0 && before(j - 1)) { far[j] = far[j - 1]; fs[j] = fs[j - 1]; --j; } far[j] = id; fs[j] = s; }
             int c = 0; const auto put = [&](int at, u32 id, float s) { for (int q = K::Min(c, 2); q > at; --q) out.move[q] = out.move[q - 1]; out.move[at] = MoveOut{ id, s }; if (c < 3) ++c; };
             int held = 0; for (int k = 0; k < n; ++k) if (w.fl[w.pos[k]] & 2u) { if (!nf || !(w.fl[w.pos[k]] & 1u)) { put(0, w.rid[w.pos[k]], w.rs[w.pos[k]]); held = 1; } break; }
             for (int k = 0; k < n && c < 3; ++k) { const u32 fl = w.fl[w.pos[k]]; if ((fl & 2u) && (held || !nf)) continue; if (nf && (fl & 1u)) continue; put(c, w.rid[w.pos[k]], w.rs[w.pos[k]]); }
@@ -447,7 +447,7 @@ namespace Dn {
             out.nMove = static_cast<u32>(c);
         }
         // S4, KDecide.h "LIGHTS": whom, then under what. Over the short list, which holds every light
-        MFO_HD void Lights(bool heal) {
+        DN_FN void Lights(bool heal) {
             const int n = w.ns; float known = kInf; const auto li = [&](int i) { return (w.fl[i] & 1u) != 0; }; const auto tier = [&](int i) { return static_cast<int>(w.fl[i] >> 4); };
             for (int i = 0; i < n; ++i) { if (!li(i) || tier(i) >= 2) continue; float own = 0.0f; for (int j = 0; j < n; ++j) if (li(j) && w.tid[j] == w.tid[i] && tier(j) < 2) own = Mx(own, w.rs[j]); if (own >= U.floor) known = Mn(known, own); }
             float* b = w.top6; for (int k = 0; k < 4; ++k) b[k] = 0.0f;
@@ -456,7 +456,7 @@ namespace Dn {
             int m = 0; for (int i = 0; i < n; ++i) { if (li(i) && w.rs[i] < U.floor) continue; if (m != i) { w.rs[m] = w.rs[i]; w.eff[m] = w.eff[i]; w.cost[m] = w.cost[i]; w.rid[m] = w.rid[i]; w.form[m] = w.form[i]; w.tid[m] = w.tid[i]; w.fl[m] = w.fl[i]; } ++m; } w.ns = m;
             const float cap = heal ? Mx(0.0f, w.under - 2.0f * U.tieEps) : kInf; for (int i = 0; i < m; ++i) if (li(i)) { w.key[i] = w.rs[i]; if (w.rs[i] > cap) w.rs[i] = cap; }
         }
-        MFO_HD void OrderLights() {   // the places the lights hold, by tier, then by the key; the scores of the places stay with the places
+        DN_FN void OrderLights() {   // the places the lights hold, by tier, then by the key; the scores of the places stay with the places
             const int n = w.ns; int c = 0; for (int k = 0; k < n; ++k) if (w.fl[w.pos[k]] & 1u) { w.ord[c] = k; w.score[c] = w.rs[w.pos[k]]; w.cl[c] = w.pos[k]; ++c; } if (c < 2) return;
             const auto before = [&](int a, int b) { const u32 ta = w.fl[a] >> 4, tb = w.fl[b] >> 4; return ta != tb ? ta < tb : w.key[a] > w.key[b]; };
             for (int i = 1; i < c; ++i) { const float v = w.score[i]; const int e = w.cl[i]; int j = i; while (j > 0 && w.score[j - 1] < v) { w.score[j] = w.score[j - 1]; --j; } w.score[j] = v; j = i; while (j > 0 && before(e, w.cl[j - 1])) { w.cl[j] = w.cl[j - 1]; --j; } w.cl[j] = e; }
@@ -464,7 +464,7 @@ namespace Dn {
         }
 
         // ── 7. the posture layer ── KGenerate.h Postures, KDecide.h DecidePostureOf
-        MFO_HD void Posture(Out& out) {
+        DN_FN void Posture(Out& out) {
             p.One([&] { out.posture = 0; out.postureScore = 0.0f; bool holds = Is(bBook) && Has(cHoldPrev); const int f0 = Foe0(); int t = B.curTgt >= f0 ? B.curTgt : -1; if (t < 0) for (int i = 0; i < B.nFoe; ++i) if (t < 0 || A[f0 + i].dist < A[t].dist) t = f0 + i;
                 if (Is(bBook) && !Is(bGuard) && t >= 0) { constexpr F f = F::Posture; const ActorD& a = A[t]; holds = Is(bCasterLine) && (Has(cHoldPrev) ? CanCast(1.0f, false, true) : CanCast(1.25f, false, false)); const float x = Mx(a.dist, 0.0f) / U.postDist; int best = 0; float bs = 0.0f; bool br = false; const int prev = static_cast<int>(B.bits2 >> 24 & 7u);
                     constexpr PostureKind kinds[4] = { PostureKind::Melee, PostureKind::Bow, PostureKind::Staff, PostureKind::Silver }; constexpr RoleTag roles[4] = { RoleTag::Melee, RoleTag::Ranged, RoleTag::Staff, RoleTag::Silver };
@@ -476,17 +476,17 @@ namespace Dn {
                 if (holds) out.flags |= oHold; });
         }
 
-        MFO_HD void Scores() {
+        DN_FN void Scores() {
             const bool casts = K.at[gN] > 0 && Is(bBook); Facts(); Targets(casts); Swings(); Singles(); Potions();
             if (casts && !Is(bGuard)) { Members(); HealYard(); CapLimit(); Heals(); if (w.nTop) { Pairs(); if (!Is(bFlee) && (K.at[gHeal] > 0 || Has(cScroll))) { Yard(); Foes<gOff>(); Foes<gCtl>(); if (Has(cScroll)) FoeScrolls(); } } Buffs(); Others(); }
             else CapLimit();
             AfterHeals(); if (Is(bMoveAsk) && casts && !Is(bGuard)) Fars();
         }
-        MFO_HD void Run(Out& out) { Scores(); Cuts(); Short(); Pick(out); Posture(out); }
+        DN_FN void Run(Out& out) { Scores(); Cuts(); Short(); Pick(out); Posture(out); }
 
         // a ranked row as the movement pass reads it (Core.h RankedAction): its reach, whether it is a blow's, and the sight it needs
         struct MoveRow { float reach; bool melee; u32 sight; };
-        [[nodiscard]] MFO_HD MoveRow Move(u32 id) const {
+        [[nodiscard]] DN_FN MoveRow Move(u32 id) const {
             const bool far = id & kGone; id &= kIdMask; const F f = static_cast<F>(id >> 24); const int slot = static_cast<int>(id >> 16 & 0xFFu), row = static_cast<int>(id & 0xFFFFu); const ActorD& a = A[slot]; const bool ranged = RangedDrawn(); MoveRow m{ 0.0f, false, 0u };
             if (f == F::Attack) { m.melee = !ranged; m.reach = Mx(0.0f, ranged ? B.chaseCap : Combo(a)); m.sight = Sight3(a, ranged); } else if (f == F::PowerAttack || f == F::Bash) { m.melee = true; m.reach = SwingReach(a); m.sight = Sight3(a, false); } else if (f == F::Taunt) { m.reach = Mx(0.0f, B.tauntReach); m.sight = Sight3(a, false); }
             else if ((f >= F::CastOffense && f <= F::CastBuff) || f == F::Scroll) { const int r = row0 + row; const u32 b = T.r.bits[r]; if (slot >= Foe0()) { m.reach = Mx(0.0f, (b & kTouch) ? B.meleeReach : (b & kSelf) ? T.r.foeU[r] : T.r.reach[r]); m.sight = Sight3(a, true); } else if (slot) { m.sight = Sight3(a, true); if (Is(bMoveAsk) && !BuffId(id)) m.reach = Mx(0.0f, T.r.reach[r]); } }
