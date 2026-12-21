@@ -186,6 +186,13 @@ void SpotCase(const Tuning& base) {
       ClassGate g; RandGate4c2(g); g.resolved = Ri(5) != 0; g.casterLine = Ri(2) == 0; g.weaponMelee = Ri(3) != 0; g.weaponBow = Ri(2) == 0; g.weaponCrossbow = Ri(3) == 0; g.weaponStaff = Ri(3) == 0; g.spellsOnClass = Ri(3) == 0; g.disengage = Ri(2) == 0; g.sneakClass = Ri(3) == 0; g.backOffPressed = Ri(3) == 0;
       Put(r, MV::SpotKindsFor(g)); for (int f = 0; f <= static_cast<int>(kFamilies); ++f) Put(r, MV::IsMove(static_cast<Family>(f)));
       HashRec(r); }
+    // the small plain rows' own functions: a list of offers, one order against another, the keys
+    { MV::Work w; for (int i = Ri(9); i > 0; --i) w.offers.push_back({ Ri(3), static_cast<std::uint32_t>(Ri(3)), static_cast<std::uint8_t>(Ri(3)), static_cast<std::uint32_t>(1 + Ri(99)) });
+      const auto less = [](const auto& a, const auto& b) { return a.spot != b.spot ? a.spot < b.spot : a.member != b.member ? a.member < b.member : a.action < b.action; };
+      std::stable_sort(w.offers.begin(), w.offers.end(), less); w.offers.erase(std::unique(w.offers.begin(), w.offers.end(), [&](const auto& a, const auto& b) { return !less(a, b) && !less(b, a); }), w.offers.end());
+      Rec r; for (int i = 0; i < 27; ++i) Put(r, w.Offered(i / 9, static_cast<std::uint32_t>(i / 3 % 3), static_cast<std::uint8_t>(i % 3)));
+      MV::MoveOrder a, b; a.mode = static_cast<MV::MoveMode>(Ri(2)); b.mode = static_cast<MV::MoveMode>(Ri(2)); a.p.x = static_cast<float>(Ri(2)); a.tri = Ri(2); b.tri = Ri(2); a.leashR = static_cast<float>(Ri(2)); b.arriveR = static_cast<float>(Ri(2)); Put(r, a.Same(b));
+      MV::RayAsk x, y; x.spot = static_cast<MV::SpotKey>(Ri(2)); x.viewer = static_cast<std::uint32_t>(Ri(2)); x.t = 1.0; Put(r, x == y); Put64(r, MV::KeyOfPoint(Ri(5000), Ri(4))); Put64(r, MV::KeyOfStay(static_cast<std::uint32_t>(Ri(99)))); HashRec(r); }
     // the score
     for (int n = 0; n < 6; ++n) {
         SpotFacts f; f.pathSec = Fact5b(12); f.pathExposedSec = Fact5b(6); f.climb = Fact5b(400); f.drop = Fact5b(400); f.sees = Tri5b(); f.fireLineClear = Tri5b(); f.inHostileArea = Tri5b(); f.foeReachable = Tri5b(); f.laneCrossed = Tri5b(); f.portalBusy = Tri5b(); f.serves = Tri5b();
