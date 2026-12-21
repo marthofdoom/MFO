@@ -158,6 +158,7 @@ s_dllequiv() { local bad=0; rm -rf "$FZ"; mkdir -p "$FZ"
             grep -qE $'^overflow4c2 cases [1-9][0-9]* overflowed [1-9][0-9]* wrong 0\r?$' "$FZ/new-$c.s$s.err" \
                 || { vbad=1; bad=1; echo "$c seed $s OVERFLOW4C2: $(grep -h '^overflow4c2' "$FZ/new-$c.s$s.err" || echo 'no overflow4c2 line')"; }
             local want; for want in '^view5a cases [1-9][0-9]* mismatches 0 refused 0' '^overflow5a cases [1-9][0-9]* refused [1-9][0-9]* wrong 0' '^list5a cases [1-9][0-9]* wrong 0' '^sorttie 0 nan'; do
+                [[ "$c" == msvc && "$want" == ^sorttie* ]] && continue   # counted by the g++ build only (MFO_SORT_CHECK)
                 grep -qE "$want" "$FZ/new-$c.s$s.err" || { vbad=1; bad=1; echo "$c seed $s VIEW5A: want $want: $(grep -hE "^${want:1:6}" "$FZ/new-$c.s$s.err" | head -1)"; }; done
             if cmp -s "$FZ/base-$c.s$s.txt" "$FZ/new-$c.s$s.txt"; then same=$((same + 1)); echo "$c seed $s same: $(tail -1 "$FZ/new-$c.s$s.txt")"
             else diff=$((diff + 1)); bad=1; echo "$c seed $s DIFFERS: base $(tail -1 "$FZ/base-$c.s$s.txt") | new $(tail -1 "$FZ/new-$c.s$s.txt")"; fi
