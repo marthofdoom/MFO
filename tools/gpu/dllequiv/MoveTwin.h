@@ -7,7 +7,13 @@
 //   Room             one job's block, carved by TryCarveJob; EachList names its lists (the fill table).
 // Used by tools/iaus_sim/ShadowPass.h, MoveProbe.inc (probe 5c) and tools/gpu/movecheck.
 // TO ADD a member to a row of the pass: its line in Write. A list: Write, Load, EachList.
+// Write alone builds in a tree older than G5c too (the fuzz's base side hashes its host pictures with it); the rest needs kernel/KMovePass.h.
+#if __has_include("iaus/kernel/KMovePass.h")
+#define MOVETWIN_PASS 1
 #include "iaus/kernel/KMovePass.h"
+#else
+#include "iaus/kernel/KMoveTypes.h"
+#endif
 
 #include <cstddef>
 #include <cstdint>
@@ -19,7 +25,9 @@ namespace MoveTwin {
     using namespace MFO::Iaus;
     namespace MV = MFO::Iaus::Move;
     namespace TR = MFO::Iaus::Trust;
+#if defined(MOVETWIN_PASS)
     namespace pass = MFO::Iaus::MovePass::pass;
+#endif
 
     struct Digest {
         std::uint64_t h = 0xcbf29ce484222325ull;
@@ -103,6 +111,7 @@ namespace MoveTwin {
         Map2(s, 24, w.reach); Map2(s, 25, w.narrow); List(s, 26, w.asked);
     }
 
+#if defined(MOVETWIN_PASS)
     // The lists of a carved job, by name. fn(name, list, true when a query sizes it to its capacity: it is always full)
     template <class F>
     inline void EachList(pass::JobK& j, F fn) {
@@ -123,6 +132,7 @@ namespace MoveTwin {
         fn("route.heap", e.env.heap, false); fn("route.corridor", e.env.corridor, false); fn("route.portals", e.env.portals, false); fn("ray.cross", e.env.cross, false);
         fn("asks", j.asks, false); fn("assignments", j.as, false);
     }
+#endif
 }
 
 #if !defined(__HIPCC__) || !defined(__HIP_DEVICE_COMPILE__)
@@ -143,6 +153,7 @@ namespace MoveTwin {
         }
     };
 
+#if defined(MOVETWIN_PASS)
     // One job's block. Fit carves it anew at the caps (the memory is what the last job left: nothing may read it).
     struct Room {
         std::vector<unsigned char> mem; pass::JobK j; std::size_t used = 0;
@@ -180,5 +191,6 @@ namespace MoveTwin {
     [[nodiscard]] inline MV::MoveShape ShapeOf(const P& p, const Env::ViewK& v) {
         return { static_cast<int>(p.party.size()), static_cast<int>(p.foes.size()), Kern::Len(v.tris), static_cast<int>(p.areas.size()), static_cast<int>(p.light.size()), v.crossCap, 0 };
     }
+#endif
 }
 #endif
