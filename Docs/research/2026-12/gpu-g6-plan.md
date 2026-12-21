@@ -541,14 +541,18 @@ E1 difference that is not a typo, a construct hipcc refuses, a file over 2,500 l
 
 **G6n as built (2026-12-21, `feat/gpu-g6n`), against the row above:**
 
-- The decision is done: `kernel/KDecide.h`, 613 lines, comments, contracts and carvers included (279 base code lines, 192 of them the same after a list of 20 spellings). `Decide.cpp` went from
+- The decision is done: `kernel/KDecide.h`, 609 lines, comments, contracts and carvers included (279 base code lines, 193 of them the same after a list of 21 spellings). `Decide.cpp` went from
   393 lines to 71. There is no `Decide.h`: the declarations are in `Core.h`, whose plain types (`Key`, `Mind`, `TickIn`, `Verdict`, `Step`) are in `KTypes.h` now.
-- **The learner is NOT done: this row's STOP is met.** `ReachBook.h:99` `ComboEdge` iterates `w->seq` (a max over positive finite values). MFO-B1022. It needs a ruling before
-  G6b copies `Ctl::reach`.
+- The learner is done too: `kernel/KReachBook.h`, 198 lines (the estimator's 43 code lines unchanged but for 4 spellings). `Book::ComboEdge` iterates `w->seq`, this row's STOP: WAIVED for that one loop by
+  the coordinator (2026-12-21), because it is a max over finite values above 0. The condition is in the acceptance: ComboEdge equal under shuffled insertion orders, and two plants that make the loop
+  order-dependent, caught by that check (MFO-B1022, closed). The kernel's book is two flat maps, so G6b's slot copies it with a memcpy and two pointers.
 - MFO-B1016 was closed by G5b, not here. `TopSpellPairs` (12 lines, not in the row) stays host text until G6e (MFO-B1024).
 - Bounds: `CapsFor(candidates, tuning)`: ranked min(candidates, maxCandidates), order min(ranked, max(1, maxTries)), work lists one a candidate or one a ranked row.
-- Measured on the dev builds: instructions +0.1% on a v4 job, `Decide` itself -0.4%. 590,000 sim decisions, 1,115 with more than 16 ranked rows, 0 whole-key ties among them
-  (the one case where the host's `std::sort` and the kernel's stable sort may differ). The verdict's numbers: `_tuning/gpu-plan/g6n/<sha>/VERDICT`.
+- Measured on the dev builds: instructions +0.1% on a v4 job, `Decide` itself -0.4%. 590,000 sim decisions, 1,115 with more than 16 ranked rows, 0 with equal score and key among them.
+  The host's `std::sort` and the kernel's stable sort may also differ where the cluster sort ties two rows of one key whose scores are less than `tieEps` apart (review F1): P1 and `rollcheck` leave such
+  boards open as `DecideProbe.inc` `OpenBoard` does, or MFO-B1031 (a total order, changes DLL output past 32 rows) lands first.
+- The `KGenerate.h` split proposal is MFO-B1030.
+- Bounds of the learner: `ReachBook::CapsFor(weapons)`: one row a (follower, weapon) pair, 15 sequences each. The verdict's numbers: `_tuning/gpu-plan/g6n/<sha>/VERDICT`.
 
 Twelve passes and the probe. In moved text: 4,000 lines, 437 KB, about 4,800 statements, plus about 2,900 new lines (slot, tables,
 pool, checks). The parent's rows said 2,500 lines in two passes.
