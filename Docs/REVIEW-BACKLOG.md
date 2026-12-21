@@ -4975,11 +4975,23 @@ KMoveTypes.h:370. Reviewer's text: "`Freeze` drops a spot path only when the mem
 ### MFO-B1029 (SEV-5) -- stale comments in KTypes.h:391 and :397 (review F5)
 "moved verbatim, still point to `iaus/Spots.h kSpotKinds` and `Spots.cpp`."
 
-### MFO-B1040 SEV-5 (raised against feat/gpu-g6n 78fc56bb, review-gpu-g6n-finish.md F1)
+### MFO-B1050 SEV-5 (raised against feat/gpu-g6n 78fc56bb, review-gpu-g6n-finish.md F1)
 tools/gpu/dllequiv/plant.sh:364: "The comment "EraseIf, IsFiniteD themselves: g5b-list-eraseif, g5b-light-add-finite" claims more than the plants cover. No plant changes the body of `K::IsFiniteD` (KCore.h:97)." Reviewer: no real gap today (the ask-live clause is redundant while keepNoSec is finite). Fix: correct the comment, or add one plant that changes the body of K::IsFiniteD.
 
-### MFO-B1041 SEV-5 (raised against feat/gpu-g6n 78fc56bb, review-gpu-g6n-finish.md F2)
+### MFO-B1051 SEV-5 (raised against feat/gpu-g6n 78fc56bb, review-gpu-g6n-finish.md F2)
 tools/gpu/dllequiv/DecideProbe.inc:43-58 (OpenBoard): "The ~1.2k boards that OpenBoard excludes get no proof that the kernel text equals the host on them." Reviewer: excluded set errs safe and cannot hide a DLL difference (open boards stay in the DLL equality check). Fix: on an open board, also run DecideInto over the host vectors with `Sort = Kern::StableSort` and compare with the kernel bit for bit. Closes the gap without waiting for MFO-B1031.
 
-### MFO-B1042 SEV-5 (raised against feat/gpu-g6n 78fc56bb, review-gpu-g6n-finish.md F3)
+### MFO-B1052 SEV-5 (raised against feat/gpu-g6n 78fc56bb, review-gpu-g6n-finish.md F3)
 native/iaus/ReachBook.h: "`Book::Entry` moved from private to public. The ObserveInto template needs it, and DLL behaviour does not change. It widens the class's API and is missing from the author's out-of-brief list." Fix: keep it private through a friend declaration, or record it as intended.
+
+### MFO-B1053 SEV-3, pre-existing, DLL quality (found by the review of feat/gpu-w1 d4c5f95a)
+native/iaus/Core.h:90 `maxCandidates = 384` (`iIausMaxCandidates`), applied at native/iaus/kernel/KDecide.h:216: "the cap costs quality in the DLL as well. On board 2114 (460 candidates) the capped decision took a 0.32 option while a 1.64 spell sat past the cap." About 1% of recorded boards are over the cap (141 of 16,384), and 79 of them pick differently. The cut is by push order, not by worth. Direction: raise the cap, or cut by a cheap bound instead of by order. Changes DLL behaviour and the sim's baselines: its own brief, with a measured CPU cost and an E1 comparison.
+
+### MFO-B1054 SEV-4 (raised against feat/gpu-w1 d4c5f95a, review-gpu-w0-w1.md F6)
+"tallies and profile shares are soft. The 18 ns for tallies is 1.8 ns on a tenth of the text, times 10. The profile shares come from a clock costing 764 to 906 ns a read. The burst inputs are synthetic, which the doc states." The tallies have no planted defect of their own.
+
+### MFO-B1055 SEV-4 (raised against feat/gpu-w1 d4c5f95a, review-gpu-w0-w1.md F7)
+"the 20 ms rule has holes. `found_dev.hip:24` (`FdState`) and `:26` (`FdSerial`) are single launches whose time is never checked. The serial one ran 6.3 to 6.6 ms. W0's world, pairs and P1 launches are cut into pieces or short, but nothing refuses one over 20 ms. In `Pieces` the check comes after up to 128 launches are already queued." MUST be closed in the engine's launch layer before any long GPU run.
+
+### MFO-B1056 SEV-5 (raised against feat/gpu-w1 d4c5f95a, review-gpu-w0-w1.md F8)
+"`build.sh` and `build_found.sh` do not run `smemcheck`; only the README says to. The raw output of `check`, the decision and snapshot plants, and the 0.75-duty run is not in `w1/out/`. `check` skips the score lists of 17 boards that do not fit, and the doc does not say so."
