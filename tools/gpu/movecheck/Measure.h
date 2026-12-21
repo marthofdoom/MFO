@@ -28,7 +28,7 @@ namespace MoveCheck::Measure {
         const auto go = [&](int what, int g, const std::vector<int>& all) {
             Pace& p = pace[g]; const bool gen = g >= 10, one = g == 0 || g == 1 || g == 7 || g == 9 || gen;   // one: a unit is a walk, a route or every check of a kind
             for (std::size_t i = 0; i < all.size();) {
-                const std::size_t k = std::min(all.size() - i, static_cast<std::size_t>(p.width) * 1024); float ms = 0.0f; const int w = std::min(p.width, static_cast<int>(k));
+                const std::size_t k = std::min(all.size() - i, static_cast<std::size_t>(p.width) * (one ? 512 : 1024)); float ms = 0.0f; const int w = std::min(p.width, static_cast<int>(k));
                 if (DevRun(what, all.data() + i, static_cast<int>(k), w, p.units, &ms, p.checks, false)) die("a launch"); i += k;
                 s.ms[g] += static_cast<double>(ms); s.total += static_cast<double>(ms); s.lanes[g] += static_cast<double>(k); s.waves[g] += static_cast<double>((k + static_cast<std::size_t>(w) - 1) / static_cast<std::size_t>(w)); ++s.launches; s.over += ms > 20.0f; s.longest = std::max(s.longest, ms);
                 if (ms > 9.0f) { int &x = p.units > 1 ? p.units : gen && p.checks > 1 ? p.checks : p.width, &top = p.units > 1 ? p.topUnits : gen && p.checks > 1 ? p.topChecks : p.topWidth; x = std::max(1, x / 2); if (ms > 15.0f) top = x; }

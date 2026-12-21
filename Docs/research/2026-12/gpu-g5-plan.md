@@ -345,18 +345,22 @@ rule that evicts, which changes the game's decisions too (section 9). An overflo
 12.9 GB hold about 17,000 of them, not 65,536. `KMap` inserts moved about 2 path rows a window, 1,836 in the worst call: no cost worth a change (B1028).
 
 **Speed: ONE WINDOW A LANE IS SLOWER THAN ONE HOST THREAD** (`movecheck --measure`, RX 7700 XT, 2,042 windows of the strict job, no digests; host 64 to 74 us
-a window on one thread of the loaded machine):
+a window on one thread of the loaded machine; the lighter modetest job, 39 us a window, spans x0.16 to x1.4):
 
 | lanes | one lane a wave | up to 8 | up to 32 |
 |---|---|---|---|
-| 1,024 | x0.33 | x0.33 | x0.27 |
-| 4,096 | x0.25 | x0.25 | x0.24 |
-| 16,384 | x0.35 | x0.58 | x0.69 |
+| 1,024 | x0.32 | x0.31 | x0.28 |
+| 4,096 | x0.27 | x0.26 | x0.26 |
+| 16,384 | x0.35 to 0.52 | x0.58 to 0.66 | x0.69 to 0.73 |
 
-- **Divergence is not the reason.** The SAME window in every lane gives x0.9 to 1.2 (cheap), x0.8 to 2.0 (median), x0.6 to 0.7 (heavy). One lane is a slow
-  processor and its lists lie 0.67 MB from its neighbour's. A wave cannot be kept 32 wide under the 20 ms limit either (3 to 10 lanes on the average).
+- **Divergence is a large part of it, and mixed windows cannot escape it.** The SAME window in every lane: the median window of the strict job gives x13.9
+  when its launches can stay 29 lanes wide, against x0.7 for the best mixed row. Where the 20 ms limit forces the coherent waves down to 3 to 10 lanes
+  the gain falls to x0.8 to x3.0, and the heaviest windows stay at x0.6 to x1.7. So read a coherent row with its "got" width beside it: it is a
+  ceiling only where that is near 32. The windows are picked by measured host time, so a rerun may pick others and its numbers move.
+- **One lane a wave is slow on its own:** the same window at one lane a wave costs x0.7 to x1.4 of what one host thread takes, with about 1,000 waves busy.
+  The rest (lists 0.67 MB from the neighbour's, launches kept short) was not separated from it.
 - **Cut by item it is another machine.** One geometry check a lane, 32 a wave, sorted by check, the picture only read, answers equal to the host's: a sight
-  check 335 to 393 ns on the host and 8 to 9 on the card (x40 to x46), a cover check x54 to x86, an exit walk (256 triangles) 6.7 to 9.4 us and 0.45 to 0.48 (x14 to x21).
+  check 335 to 393 ns on the host and 8 to 9 on the card (x40 to x66), a cover check x54 to x92, an exit walk (256 triangles) 6.7 to 9.4 us and 0.45 to 0.48 (x14 to x21).
 - **Where the time is** (share of the host's window): Generate 30% (Firing 11, Cover 6, RetreatExit 7, HealReach 3), Freeze 17% (with the recorded picture
   read in), Place 17% (octant walks), Flood 15%, Close 7%, Offer and Paths 4% each, Asks 3.5%. The checks alone are 11% of a window, so they are the proof of the shape and not the gain: Flood, Place and the
   generators' scan (about 190 points a unit) need the same cut, and Freeze and Close (24%) have not been measured by item.

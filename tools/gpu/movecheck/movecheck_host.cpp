@@ -57,13 +57,14 @@ namespace {
         if (DevLanes(of.data(), at.data(), size.data(), n)) Die("the lanes' memory");
         b.out.resize(of.size()); struct Pace { int width = 1, waves = 256, units = 1; } pace[16];
         const auto go = [&](int what, int stage, const std::vector<int>& all) {
-            Pace& p = pace[what == kUnits ? stage : 13 + what / 2]; const MV::WorkStage st = static_cast<MV::WorkStage>(stage); const bool one = what != kUnits || st == MV::WorkStage::Flood || st == MV::WorkStage::Generate || st == MV::WorkStage::Paths;   // a unit of these is a route or a walk's every point: one a launch
+            Pace& p = pace[what == kUnits ? stage : 13 + what / 2]; const MV::WorkStage st = static_cast<MV::WorkStage>(stage); const bool one = what != kUnits || st == MV::WorkStage::Flood || st == MV::WorkStage::Generate || st == MV::WorkStage::Paths;   // a unit of these is a route or a walk's every point: one a launch, and half the waves (1,018 real floods after a launch of empty ones: 23 ms)
+            const int waves = one ? kWaves / 2 : kWaves;
             for (std::size_t i = 0; i < all.size();) {
                 Launch l; l.what = what; l.stage = stage; l.units = p.units; const std::size_t k = std::min(all.size() - i, static_cast<std::size_t>(p.width) * static_cast<std::size_t>(p.waves)); l.width = std::min(p.width, static_cast<int>((k + static_cast<std::size_t>(p.waves) - 1) / static_cast<std::size_t>(p.waves)));
                 l.lanes.assign(all.begin() + static_cast<std::ptrdiff_t>(i), all.begin() + static_cast<std::ptrdiff_t>(i + k)); i += k;
                 if (DevRun(what, l.lanes.data(), static_cast<int>(k), l.width, l.units, &l.ms[0])) Die("a launch"); const float ms = l.ms[0]; const bool full = l.width == p.width && k == static_cast<std::size_t>(p.width) * static_cast<std::size_t>(p.waves); b.plan.push_back(std::move(l));
                 if (ms > kAimMs) { if (p.units > 1) p.units /= 2; else if (p.width > 1) p.width /= 2; else p.waves = std::max(1, static_cast<int>(static_cast<float>(k) * kAimMs / ms)); }
-                else if (ms < 0.5f * kAimMs) { if (static_cast<std::size_t>(p.width) * static_cast<std::size_t>(p.waves) < all.size()) { if (full) { if (p.waves < kWaves) p.waves = std::min(kWaves, p.waves * 2); else if (p.width < MaxWidth()) p.width *= 2; } } else if (!one && p.units < 16) p.units *= 2; }
+                else if (ms < 0.5f * kAimMs) { if (static_cast<std::size_t>(p.width) * static_cast<std::size_t>(p.waves) < all.size()) { if (full) { if (p.waves < waves) p.waves = std::min(waves, p.waves * 2); else if (p.width < MaxWidth()) p.width *= 2; } } else if (!one && p.units < 16) p.units *= 2; }
             } };
         std::vector<int> all(of.size()); for (int i = 0; i < n; ++i) all[static_cast<std::size_t>(i)] = i;
         go(kOpen, 0, all); if (DevOut(b.out.data(), n)) Die("reading the lanes");
