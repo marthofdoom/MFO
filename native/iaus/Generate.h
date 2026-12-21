@@ -82,12 +82,7 @@ namespace MFO::Iaus {
     // pair therefore stays ON the list, and keeps being asked, for as long as its last No is younger than
     // a_keepNoSec. The engine side stamps lastNo each lap the answer is still No, so a standing refusal never
     // lapses; a Yes clears it. PURE (the harness checks it).
-    struct AskedPair {
-        SpellTarget pair;
-        bool        refused = false;   // its last answer was No
-        double      lastNo = 0.0;      // when (seconds, the caller's monotonic clock)
-        bool operator==(const AskedPair&) const = default;
-    };
+    // AskedPair { pair, refused, lastNo }: kernel/KGenerate.h section 1 (GPU slice G6n). The body of NextAskList: kernel/KDecide.h.
     // a_prev: the list that was asked this lap, with the answers written back. a_top: this decision's top pairs.
     // Result: a_top first (a pair that is also a live refusal keeps its stamp), then the other live refusals,
     // newest No first, a_cap entries at most (the oldest refusals are dropped first, never a top pair).

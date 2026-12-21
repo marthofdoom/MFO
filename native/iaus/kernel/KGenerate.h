@@ -70,6 +70,13 @@ namespace MFO::Iaus {
         std::uint32_t target = 0;
         bool operator==(const SpellTarget&) const = default;
     };
+    // G10's ask list row (iaus/Generate.h NextAskList says how it is kept; G6n: moved verbatim from there).
+    struct AskedPair {
+        SpellTarget pair;
+        bool        refused = false;   // its last answer was No
+        double      lastNo = 0.0;      // when (seconds, the caller's monotonic clock)
+        bool operator==(const AskedPair&) const = default;
+    };
 
     // M2 (AreaCensus.h): the area casts a bystander closed this lap (bystander 0 = the picture was not readable), for the [area-guard] line
     struct GenAreaBlocked { std::uint32_t spell = 0, foe = 0, bystander = 0; AreaKind kind = AreaKind::Person; float dist = 0.0f, radius = 0.0f; };

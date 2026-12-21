@@ -8,6 +8,7 @@
 // The APPEND-ONLY rule of each enum is unchanged (the values are in log lines, the Cooldowns id and the tuning files).
 #include "iaus/kernel/KCore.h"
 
+#include <array>   // Mind::recent
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -385,6 +386,63 @@ namespace MFO::Iaus {
         std::uint32_t form = 0;                      // spell / scroll / potion FormID; 0 for attacks
         std::uint32_t target = 0;                    // explicit target FormID; 0 = self / none
         Facts       f;
+    };
+
+    // ── one tick's decision (GPU slice G6n), MOVED VERBATIM from iaus/Core.h ──
+    // The identity momentum, the commitment window, the variety ring and Cooldowns key on.
+    struct Key {
+        Family        family = Family::Attack;
+        PostureKind   posture = PostureKind::None;
+        std::uint32_t form = 0;
+        std::uint32_t target = 0;
+        bool operator==(const Key&) const = default;
+    };
+
+    // ── Per-follower runtime memory (momentum, decision epoch, variety ring, log pacing) ──────────────────
+    // RUNTIME ONLY, never saved (design 7). Cleared by Engine::Clear from ResetAllState after StopPump.
+    struct Mind {
+        bool          hasRunning = false;
+        Key           running{};
+        std::uint32_t epoch = 0;              // decision epoch; rank = kRankBase - epoch
+        double        firedAt = -1.0e300;     // FIRST Fired of the running decision (window anchor; a repeat Fired of the same decision does not move it, marth Q67)
+        double        decidedAt = -1.0e300;   // when the running decision started (readout "how long")
+        std::array<std::uint32_t, 4> recent{};   // last 4 Fired forms (variety)
+        std::uint8_t  recentN = 0;
+        std::uint8_t  recentHead = 0;
+        bool          hasPosture = false;
+        Key           posture{};
+        bool          hasLogged = false;
+        Key           logged{};
+        std::uint8_t  loggedVerdict = 0;      // the logged line's verdict and fired flag are part of the dedupe
+        bool          loggedFired = false;
+        double        loggedAt = -1.0e300;
+        void Clear() { *this = Mind{}; }
+    };
+
+    // Choice.rank for I1 (design 1.3): far above any table index (64 rows max); a newer decision has a LOWER
+    // rank, so it outranks an older hold.
+    inline constexpr int kRankBase = 1'000'000'000;
+    struct TickIn {
+        double        now = 0.0;              // seconds, one monotonic clock for the whole session
+        std::uint8_t  rapportRank = 1;        // 1..5 (Rapport::RankFor)
+        double        commitWindowSec = 1.5;  // g_suppressWindow x (0.88 + 0.24 Temperament), Engine::MakeTick
+        std::uint64_t seed = 0;               // per follower (Temperament bits), Engine::MakeTick
+        bool          hasSpotAction = false;  // MOVEMENT (8.1): the movement pass holds a place for him, chosen for spotAction. A bonus (Tuning::spotActionMomentum), never an order
+        Key           spotAction{};
+    };
+
+    enum class Verdict : std::uint8_t {
+        Act = 0,    // walk `order`
+        Hold,       // commitment window: only the running decision may go; if it is transparent the scan stops
+                    // "suppressed" (the #26 analogue)
+        Idle,       // nothing above the floor: issue nothing (the follower's own AI runs)
+    };
+
+    struct Step {
+        std::uint16_t idx = 0;
+        int           rank = 0;          // Choice.rank for this try (RankOf(epoch))
+        std::uint32_t epoch = 0;         // the decision epoch this try belongs to (OnFired adopts it)
+        bool          running = false;   // continuing the running decision
     };
 
     // Profile's two override rows (iaus/Core.h Profile::WeightOverride / CurveOverride name these).
