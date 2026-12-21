@@ -25,7 +25,10 @@ about 60 to 170 ns, not 17.7. W0's world slice holds at 29 ns.
 > **marth, 2026-12-21, on which classes: "yes we need classless, and all finished classes. The other classes will be run
 > as we finish them."** So the check's class list becomes the three classless cells (`melee-off`, `ranged-off`, `mage-off`) first, then every class `Classes::Choosable`
 > allows, read from the binary and never a hand list; `ModeSet.h kModeClasses` has no classless cell today and needs them. Every day figure below is for two classes only
-> and scales with the list. (2) W0 and W1 are merged with the review's fixes (main 2be30210). (3) Started: B1 + B2 and D1. Decisions 1, 2, 3 go to marth with B1's result.
+> and scales with the list. **marth, 2026-12-21, on round types: "Lets have it design base rounds, and master rounds. the oracle can do so as well. we can stop at
+> diminishing returns. then run a master round from that point."** Base = informed, believable play, big gaps only, ends when the gain an hour falls off. Master = continues from
+> the base round's saved end point. Every finished class: the three classless cells, archer and knight get all 17 runs in the base check, the others the default run. The
+> design is a follow-up section of this plan (Fable, after bench B1 reports). Slices that write checkpoints or provenance must allow for it. (2) W0 and W1 are merged with the review's fixes (main 2be30210). (3) Started: B1 + B2 and D1. Decisions 1, 2, 3 go to marth with B1's result.
 
 ## 0. The answer in short
 
