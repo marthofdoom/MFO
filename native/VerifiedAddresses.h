@@ -10,6 +10,9 @@
 // generator refuses to write this file if they disagree. REL::SelfCheck::Run() compares the
 // library in use at runtime against these rows. See REL/SelfCheck.h.
 //
+// 1.6.1179.0 (GOG) carries the 1.6.1170 ids in its own Address Library; its rows are the same seats,
+// each derived again from the 1.6.1179 executable.
+//
 // 1.7.104.0 has no Address Library: its rows are the ids of OUR OWN id map (keyed by the 1.6.1170
 // id), each re-verified against the 1.7.104 executable. A seat that did not verify has NO row in
 // that table (listed in a comment there), so IsVerifiedAddress() is false for it and the seat is
@@ -232,9 +235,80 @@ namespace MFO::VerifiedAddresses
 		{ 0, 0x156960, 0x0, 0, {  }, "Steal.ExtraDataList.Destroy.1_7_104" },
 	};
 
+	// 1.6.1179.0: 66 rows
+	inline constexpr REL::SelfCheck::Row kRows_1_6_1179[] = {
+		{ 207886, 0x18A6908, 0x0, 0, {  }, "Targeting.Character.UpdateCombat" },
+		{ 208040, 0x18ACD70, 0x0, 0, {  }, "MainThread.PlayerCharacter.Update" },
+		{ 205828, 0x187CCF0, 0x0, 0, {  }, "CasterConsent.ActorMagicCaster.CheckCast" },
+		{ 211104, 0x18CD870, 0x0, 0, {  }, "CasterConsent.CombatMagicCasterOffensive.CheckStartCast" },
+		{ 211142, 0x18CDC60, 0x0, 0, {  }, "CasterConsent.CombatMagicCasterRestore.CheckStartCast" },
+		{ 211118, 0x18CDA08, 0x0, 0, {  }, "CasterConsent.CombatMagicCasterWard.CheckStartCast" },
+		{ 211146, 0x18CDE58, 0x0, 0, {  }, "CasterConsent.CombatMagicCasterSummon.CheckStartCast" },
+		{ 211154, 0x18CDFD0, 0x0, 0, {  }, "CasterConsent.CombatMagicCasterStagger.CheckStartCast" },
+		{ 211166, 0x18CE108, 0x0, 0, {  }, "CasterConsent.CombatMagicCasterDisarm.CheckStartCast" },
+		{ 211176, 0x18CE2A0, 0x0, 0, {  }, "CasterConsent.CombatMagicCasterCloak.CheckStartCast" },
+		{ 211186, 0x18CE418, 0x0, 0, {  }, "CasterConsent.CombatMagicCasterLight.CheckStartCast" },
+		{ 211200, 0x18CE5B0, 0x0, 0, {  }, "CasterConsent.CombatMagicCasterInvisibility.CheckStartCast" },
+		{ 211210, 0x18CE728, 0x0, 0, {  }, "CasterConsent.CombatMagicCasterBoundItem.CheckStartCast" },
+		{ 211232, 0x18CEA38, 0x0, 0, {  }, "CasterConsent.CombatMagicCasterTargetEffect.CheckStartCast" },
+		{ 211270, 0x18CEDB0, 0x0, 0, {  }, "CasterConsent.CombatMagicCasterParalyze.CheckStartCast" },
+		{ 211276, 0x18CEF48, 0x0, 0, {  }, "CasterConsent.CombatMagicCasterScript.CheckStartCast" },
+		{ 211973, 0x18D66C8, 0x0, 0, {  }, "CasterConsent.CombatMagicCasterReanimate.CheckStartCast" },
+		{ 211706, 0x18D23C0, 0x0, 0, {  }, "CombatStyle.MagicOffensive.CheckShouldEquip" },
+		{ 211612, 0x18D1940, 0x0, 0, {  }, "CombatStyle.MagicRestore.CheckShouldEquip" },
+		{ 211658, 0x18D1E80, 0x0, 0, {  }, "CombatStyle.MagicWard.CheckShouldEquip" },
+		{ 211568, 0x18D13E0, 0x0, 0, {  }, "CombatStyle.MagicSummon.CheckShouldEquip" },
+		{ 211524, 0x18D0EC0, 0x0, 0, {  }, "CombatStyle.MagicStagger.CheckShouldEquip" },
+		{ 211480, 0x18D0960, 0x0, 0, {  }, "CombatStyle.MagicDisarm.CheckShouldEquip" },
+		{ 211436, 0x18D0440, 0x0, 0, {  }, "CombatStyle.MagicCloak.CheckShouldEquip" },
+		{ 211390, 0x18CFF00, 0x0, 0, {  }, "CombatStyle.MagicLight.CheckShouldEquip" },
+		{ 211346, 0x18CF9A0, 0x0, 0, {  }, "CombatStyle.MagicInvisibility.CheckShouldEquip" },
+		{ 211302, 0x18CF440, 0x0, 0, {  }, "CombatStyle.MagicBoundItem.CheckShouldEquip" },
+		{ 211204, 0x18CE7E0, 0x0, 0, {  }, "CombatStyle.MagicTargetEffect.CheckShouldEquip" },
+		{ 211092, 0x18CD8E8, 0x0, 0, {  }, "CombatStyle.MagicParalyze.CheckShouldEquip" },
+		{ 211050, 0x18CD350, 0x0, 0, {  }, "CombatStyle.MagicScript.CheckShouldEquip" },
+		{ 211148, 0x18CE048, 0x0, 0, {  }, "CombatStyle.MagicReanimate.CheckShouldEquip" },
+		{ 211254, 0x18CEE68, 0x0, 0, {  }, "CombatStyle.MagicArmor.CheckShouldEquip" },
+		{ 211688, 0x18D21C0, 0x0, 0, {  }, "CombatStyle.StaffOffensive.CheckShouldEquip" },
+		{ 211608, 0x18D17C0, 0x0, 0, {  }, "CombatStyle.StaffRestore.CheckShouldEquip" },
+		{ 211642, 0x18D1C80, 0x0, 0, {  }, "CombatStyle.StaffWard.CheckShouldEquip" },
+		{ 211552, 0x18D11E0, 0x0, 0, {  }, "CombatStyle.StaffSummon.CheckShouldEquip" },
+		{ 211508, 0x18D0CC0, 0x0, 0, {  }, "CombatStyle.StaffStagger.CheckShouldEquip" },
+		{ 211464, 0x18D0760, 0x0, 0, {  }, "CombatStyle.StaffDisarm.CheckShouldEquip" },
+		{ 211420, 0x18D0240, 0x0, 0, {  }, "CombatStyle.StaffCloak.CheckShouldEquip" },
+		{ 211380, 0x18CFD20, 0x0, 0, {  }, "CombatStyle.StaffLight.CheckShouldEquip" },
+		{ 211330, 0x18CF760, 0x0, 0, {  }, "CombatStyle.StaffInvisibility.CheckShouldEquip" },
+		{ 211284, 0x18CF220, 0x0, 0, {  }, "CombatStyle.StaffBoundItem.CheckShouldEquip" },
+		{ 211182, 0x18CE4D0, 0x0, 0, {  }, "CombatStyle.StaffTargetEffect.CheckShouldEquip" },
+		{ 211076, 0x18CD670, 0x0, 0, {  }, "CombatStyle.StaffParalyze.CheckShouldEquip" },
+		{ 211034, 0x18CD150, 0x0, 0, {  }, "CombatStyle.StaffScript.CheckShouldEquip" },
+		{ 211128, 0x18CDD18, 0x0, 0, {  }, "CombatStyle.StaffReanimate.CheckShouldEquip" },
+		{ 211234, 0x18CEBD0, 0x0, 0, {  }, "CombatStyle.StaffArmor.CheckShouldEquip" },
+		{ 68617, 0xCDAA00, 0x0, 0, {  }, "Board.PollInputDevices" },
+		{ 68545, 0xCD7110, 0x0, 0, {  }, "Board.ToggleControls" },
+		{ 25052, 0x3CE020, 0x0, 0, {  }, "Packages.ForceRefTo" },
+		{ 38561, 0x6B8B60, 0x0, 0, {  }, "Probe.StartCombat" },
+		{ 20226, 0x2FAD30, 0x0, 0, {  }, "Lockpick.Unlock" },
+		{ 68233, 0xCCAB80, 0x0, 0, {  }, "CommonLib.BSReadWriteLock.LockForRead" },
+		{ 68239, 0xCCAE40, 0x0, 0, {  }, "CommonLib.BSReadWriteLock.UnlockForRead" },
+		{ 40056, 0x719A30, 0xA1, 15, { 0x48, 0x8B, 0x05, 0xE8, 0x24, 0xA6, 0x02, 0x8B, 0x88, 0x40, 0x03, 0x00, 0x00, 0xD1, 0xE9 }, "Actuation.SummonCap.AddCommandedActor" },
+		{ 403330, 0x317BFC0, 0x0, 0, {  }, "Actuation.SummonCap.SkipFlagGlobal" },
+		{ 207886, 0x18A6908, 0x0, 0, {  }, "PickupSound.Character.PlayPickUpSoundSlot" },
+		{ 37196, 0x6620C0, 0x0, 0, {  }, "PickupSound.Actor.PlayPickUpSound" },
+		{ 67666, 0xCB2C60, 0x0, 0, {  }, "PickupSound.BSAudioManager.BuildSoundDataFromDescriptor" },
+		{ 67624, 0xCB1120, 0x0, 0, {  }, "PickupSound.BSSoundHandle.SetOutputModel" },
+		{ 19796, 0x2EAA50, 0x0, 0, {  }, "StuckAtOrigin.TESObjectREFR.ActivateRef" },
+		{ 23526, 0x386070, 0x0, 0, {  }, "TradePerks.BGSEntryPoint.HandleEntryPoint" },
+		{ 29888, 0x49FA30, 0x0, 0, {  }, "TradePerks.TESCondition.IsTrue" },
+		{ 25066, 0x3D1610, 0x0, 0, {  }, "TradePerks.TESQuest.CreateRefHandleByAliasID" },
+		{ 11572, 0x151200, 0x0, 0, {  }, "Steal.ExtraDataList.Destroy" },
+		{ 11583, 0x151CC0, 0x0, 0, {  }, "Steal.ExtraDataList.Construct" },
+	};
+
 	inline constexpr REL::SelfCheck::Table kTables[] = {
 		{ REL::Version(1, 6, 1170, 0), kRows_1_6_1170, std::size(kRows_1_6_1170) },
 		{ REL::Version(1, 5, 97, 0), kRows_1_5_97, std::size(kRows_1_5_97) },
 		{ REL::Version(1, 7, 104, 0), kRows_1_7_104, std::size(kRows_1_7_104) },
+		{ REL::Version(1, 6, 1179, 0), kRows_1_6_1179, std::size(kRows_1_6_1179) },
 	};
 }

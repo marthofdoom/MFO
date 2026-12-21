@@ -74,7 +74,7 @@ namespace MFO::APMFBridge {
         std::unordered_map<RE::FormID, DenyClaim> g_denies;   // guarded by g_denyMx
 
         // A synchronous refusal with valid params = the ch.22 seat is not installed (VR, a
-        // runtime other than 1.6.1170 / 1.5.97, [CombatReentryDeny] bCombatReentryDeny=0, the
+        // runtime other than 1.6.1170 / 1.6.1179 / 1.5.97, [CombatReentryDeny] bCombatReentryDeny=0, the
         // self-check). Session-stable: Harbinger installs the seat once at its kDataLoaded.
         std::atomic<bool> g_denySeatRefused{ false };
 
@@ -102,7 +102,7 @@ namespace MFO::APMFBridge {
         if (h == APMF_API::kInvalidHandle) {
             if (!g_denySeatRefused.exchange(true)) {
                 spdlog::warn("[retreat] Harbinger REFUSED the ch.22 re-entry deny for {:08X} at the call: the "
-                             "ch.22 seat is not installed (VR, a runtime other than 1.6.1170 / 1.5.97, "
+                             "ch.22 seat is not installed (VR, a runtime other than 1.6.1170 / 1.6.1179 / 1.5.97, "
                              "[CombatReentryDeny] bCombatReentryDeny=0 in APMF.ini, or its address self-check; "
                              "APMF's log names it). Retreats use the per-re-entry StopCombat for this session.",
                              a_follower);

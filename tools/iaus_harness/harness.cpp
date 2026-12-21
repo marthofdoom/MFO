@@ -401,6 +401,18 @@ namespace {
             Check(a.verdict == b.verdict && a.verdict == Verdict::Hold && fa == 106u && fb == 106u,
                   "F1: running attack inside the window is never pruned; Hold in both candidate orders");
         }
+        // MFO-B993: ranked rows, but an EMPTY pool (here a pool floor over 1) and nothing running. Decide held stepFor(-1), a read before
+        // the first ranked row. Nothing to hold and nothing to act on is Idle, with no step. A running row still holds.
+        {
+            Tuning none = t;
+            for (auto& sh : none.sharp) sh.floor = 1.5f;
+            const std::vector<Candidate> v{ PlainAttack(400, 1.0f, 0.5f), PlainAttack(401, 1.0f, 0.5f) };
+            const Decision d = Decide(Mind{}, v, Profile{}, none, Tick(5));
+            std::printf("   B993 ranked %zu, empty pool, nothing running: verdict=%s steps=%zu\n", d.ranked.size(),
+                        Verdicts[static_cast<int>(d.verdict)], d.order.size());
+            Check(!d.ranked.empty() && d.verdict == Verdict::Idle && d.order.empty(),
+                  "B993: an empty pool with nothing running is Idle, never a step before the first row");
+        }
         // F1b (finding 9): a candidate under the k-th best by less than tieEps survives the prune and can win the
         // tie on current target.
         {

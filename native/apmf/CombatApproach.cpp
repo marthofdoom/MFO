@@ -207,7 +207,7 @@ namespace MFO::APMFBridge {
             if (h == APMF_API::kInvalidHandle) {
                 if (!g_approachSeatRefused.exchange(true)) {
                     spdlog::warn("[heal-approach] Harbinger REFUSED the ch.24 combat approach for {:08X} at the "
-                                 "call: no held-heal approach this session (VR, a runtime other than 1.6.1170 / "
+                                 "call: no held-heal approach this session (VR, a runtime other than 1.6.1170 / 1.6.1179 / "
                                  "1.5.97 / 1.7.104, [CombatApproach] bCombatApproach=0 in APMF.ini, or its address "
                                  "self-check; APMF's '[ch.24]' line names it). The held heal still waits.",
                                  a_follower);

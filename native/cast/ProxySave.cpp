@@ -269,7 +269,7 @@ namespace MFO::Actuation {
         if (pool.empty()) return;   // nothing minted this session: nothing a save could capture
         if (!Runtime::Known()) {
             spdlog::error("[proxysave] kSaveGame: {} ConcProxy form(s) [{}] are minted, but the sweep is REFUSED on this "
-                          "runtime (member offsets proven on 1.6.1170 / 1.5.97 / 1.7.104 only) -- THE SAVE MAY HOLD A "
+                          "runtime (member offsets proven on 1.6.1170 / 1.6.1179 / 1.5.97 / 1.7.104 only) -- THE SAVE MAY HOLD A "
                           "RUNTIME FORM.",
                           pool.size(), PoolText(pool));
             return;
@@ -399,7 +399,7 @@ namespace MFO::Actuation {
             if (!s_said) {
                 s_said = true;
                 spdlog::warn("[proxysave] load repair REFUSED on this runtime: the caster / effect member offsets are "
-                             "proven on 1.6.1170, 1.5.97 and 1.7.104 only.");
+                             "proven on 1.6.1170, 1.6.1179, 1.5.97 and 1.7.104 only.");
             }
             return;
         }
