@@ -18,6 +18,8 @@
 // G4c2 review's three boards by name (stderr: caps5a ... refused 0, with the fullest list's share of its capacity).
 // G5a adds the environment queries (iaus/EnvQuery.h: point location, the straight walk, rays, the route search) over random small meshes: EnvProbe.inc
 // (stderr: view5a, overflow5a, caps5a, list5a, and in the g++ build sorttie: no comparator may leave two different rows equal).
+// G6n adds the decision's own boards (lights, long boards, a mind that fires, the ask list): DecideProbe.inc (stderr: view6n, overflow6n, ask6n); there and on
+// main's boards the kernel's entries (kernel/KDecide.h) run beside the host's.
 // It uses only the public iaus/Core.h API (+ Iaus_internal.h's SetFor and Prune.h, G4), whose signatures G3 / G4 left unchanged, so one
 // source compiles against both trees (g4.sh: G4 and its base). tools/gpu/dllequiv/plant.sh proves the fuzz sees a defect in every moved
 // function. fill.inc (gen_fill.py) is the random fill of Facts, generated from each tree's own declaration (the signature line proves the two fills are the same).
@@ -70,6 +72,7 @@ namespace {
     std::uint64_t g_s4d = 0;   // G4c2's own stream (see the G4c2 block)
     std::uint64_t g_s5a = 0;   // G5a's own streams (EnvProbe.inc, GenProbe.inc)
     std::uint64_t g_s5b = 0;
+    std::uint64_t g_s6n = 0;   // G6n's own stream (DecideProbe.inc)
     long g_sortTies = 0;       // G5a: rows a kernel sort could not tell apart that are not the same bytes (kernel/KList.h MFO_SORT_CHECK)
     long g_sortNaN = 0;
     std::uint64_t Next() {
@@ -391,6 +394,7 @@ namespace {
     }
 #include "EnvProbe.inc"
 #include "GenProbe.inc"
+#include "DecideProbe.inc"
     struct ProbeIn4c { float d[8]; std::uint32_t form[3]; bool b[3]; std::uint32_t id; float fail; float regen; };
     template <class L, class P>
     std::uint32_t IdxOf(const L& a_l, const P* a_p) {
@@ -510,6 +514,7 @@ int main(int argc, char** argv) {
     g_s4d = g_s ^ 0x3C6EF372FE94F82Bull;
     g_s5a = g_s ^ 0xA54FF53A5F1D36F1ull;
     g_s5b = g_s ^ 0x9B05688C2B3E6C1Full;
+    g_s6n = g_s ^ 0x1F83D9ABFB41BD6Bull;
     const Tuning& base = DefaultTuning();
     long nCand = 0, nEval = 0, nAct = 0, nHold = 0, nRolled = 0, nPruned = 0, nBad = 0, nTerms = 0, nCapped = 0;
     long g4bAnswers = 0, viewCases = 0, viewMismatch = 0;   // G4b
@@ -611,6 +616,9 @@ int main(int argc, char** argv) {
         std::array<RankedAction, 3> top2{};
         const std::size_t nt2 = TopRanked(d, cands, top2, ask);
         HV(nt2); for (std::size_t i = 0; i < nt2; ++i) HR(top2[i]);
+#if defined(DLLEQ_DECIDE6N)
+        { const std::uint64_t own = g_s; CheckDecide(m, cands, p, t, in, ask.cands, sight); g_s = own; }   // G6n: the same board through the kernel's entries
+#endif
         for (int i = 0; i < 8; ++i) { const Curve c = RandomCurve(); HF(Eval(c, Ri(10) == 0 ? std::numeric_limits<float>::quiet_NaN() : (U01() - 0.2f) * 2.0f)); }
         std::vector<float> sc(static_cast<std::size_t>(Ri(20)));
         float v = 1.0f;
@@ -826,6 +834,7 @@ int main(int argc, char** argv) {
         }
         std::swap(g_s, g_s5a); EnvCase(); std::swap(g_s, g_s5a);   // G5a
         std::swap(g_s, g_s5b); Board5a(base, gen5a); std::swap(g_s, g_s5b);
+        std::swap(g_s, g_s6n); DecideCase(base); std::swap(g_s, g_s6n);   // G6n
         if ((k + 1) % 1000 == 0) std::printf("cases %ld hash %016llx\n", k + 1, static_cast<unsigned long long>(g_h));
     }
     std::printf("coverage candidates %ld evaluated %ld pruned %ld bad_facts %ld capped %ld verdict_act %ld verdict_hold %ld rolled %ld terms %ld\n",
@@ -837,6 +846,8 @@ int main(int argc, char** argv) {
     std::printf("g5a cases %ld invalid %ld rays %ld blocked %ld walks %ld stopped %ld paths %ld reached %ld drops %ld most_crossings %ld\n", g_env.cases, g_env.invalid,
                 g_env.rays, g_env.blocked, g_env.walks, g_env.stopped, g_env.paths, g_env.found, g_env.drops, g_env.crossings);
     std::printf("g5a boards %ld max_actions %ld max_moveOnly %ld named %ld wrong %ld\n", g_gen5a.boards, g_gen5a.maxActions, g_gen5a.maxMove, g_gen5a.named, g_gen5a.namedWrong);
+    std::printf("g6n boards %ld ranked %ld most %ld act %ld hold %ld idle %ld empty_pool %ld lights %ld under_heal %ld far %ld asks %ld\n", g_dec.boards, g_dec.rows, g_dec.most, g_dec.act, g_dec.hold,
+                g_dec.idle, g_dec.emptyPool, g_dec.lights, g_dec.underHeal, g_dec.far, g_dec.asks);
     std::printf("total cases %ld hash %016llx\n", cases, static_cast<unsigned long long>(g_h));
 #if defined(DLLEQ_VIEW)
     // G4b: the views (kernel/KSnap.h) against the real structs, on stderr (the base tree has no views; plant.sh reads both streams)
@@ -860,6 +871,13 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "terms5a wrong %ld, boards that fill a term: swings %ld holds %ld regroups %ld guards %ld decasts %ld drinks %ld buffs %ld casts %ld\n", g_gen5a.termWrong, g_gen5a.full[0],
                  g_gen5a.full[1], g_gen5a.full[2], g_gen5a.full[3], g_gen5a.full[4], g_gen5a.full[5], g_gen5a.full[6], g_gen5a.full[7]);
     std::fprintf(stderr, "list5a cases %ld wrong %ld\n", g_env.lists, g_env.listWrong);
+#endif
+#if defined(DLLEQ_DECIDE6N)
+    // G6n: the kernel's entries at CapsFor's capacities against the host's answers, with one list too small (hits by list: ranked order key pos rows slot eligible
+    // scores far rows lights farRows), and the ask list
+    std::fprintf(stderr, "view6n cases %ld mismatches %ld refused %ld open %ld\n", g_dec.viewed, g_dec.mismatch, g_dec.refused, g_dec.open);
+    std::fprintf(stderr, "overflow6n cases %ld wrong %ld refused", g_dec.tight, g_dec.tightWrong); for (const long x : g_dec.tightHit) std::fprintf(stderr, " %ld", x); std::fprintf(stderr, "\n");
+    std::fprintf(stderr, "ask6n cases %ld wrong %ld refused %ld\n", g_dec.ask, g_dec.askWrong, g_dec.askRefused);
 #endif
 #if defined(MFO_SORT_CHECK) && defined(DLLEQ_ENV5A)
     std::fprintf(stderr, "sorttie %ld nan %ld\n", g_sortTies, g_sortNaN);

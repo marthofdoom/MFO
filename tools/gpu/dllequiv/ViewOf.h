@@ -18,6 +18,12 @@
 #include "iaus/kernel/KTuning.h"
 #endif
 
+// G6n: the decision's tuning view (kernel/KDecide.h), in a tree that has it (DLLEQ_DECIDE6N)
+#if __has_include("iaus/kernel/KDecide.h")
+#define DLLEQ_DECIDE6N 1
+#include "iaus/kernel/KDecide.h"
+#endif
+
 #include <cstring>
 #include <deque>
 #include <vector>
@@ -142,6 +148,17 @@ namespace DllEquiv {
 #undef DLLEQ_COPY
     };
 
+#if defined(DLLEQ_DECIDE6N)
+    inline DecideTuningView DecideTuningOf(const Tuning& a) {
+        DecideTuningView v;
+#define DLLEQ_COPY6N(T, n, d) v.n = a.n;
+        MFO_K_DECIDE_SCALARS(DLLEQ_COPY6N)
+#undef DLLEQ_COPY6N
+        for (std::size_t i = 0; i < a.sharp.size(); ++i) v.sharp[i] = a.sharp[i];
+        return v;
+    }
+#endif
+
     // How many scalar defaults of the views differ (bit for bit) from the host structs' (0 = the X-lists carry the host's defaults).
     inline int DefaultMismatches() {
         int bad = 0;
@@ -172,6 +189,10 @@ namespace DllEquiv {
             const Tuning h{}; const TuningView v{}; MFO_K_TUNING_SCALARS(DLLEQ_CMP)
             if (std::memcmp(&h.worth, &v.worth, sizeof(WorthTable)) != 0 || std::memcmp(&h.spellWorth, &v.spellWorth, sizeof(SpellWorth)) != 0) ++bad;
         }
+#endif
+#if defined(DLLEQ_DECIDE6N)
+        { const Tuning h{}; const DecideTuningView v{}; MFO_K_DECIDE_SCALARS(DLLEQ_CMP) }
+        { const Decision h{}; const DecisionK v{}; MFO_K_DECISION_SCALARS(DLLEQ_CMP) }
 #endif
 #undef DLLEQ_CMP
         return bad;
