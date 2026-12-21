@@ -22,7 +22,10 @@ about 60 to 170 ns, not 17.7. W0's world slice holds at 29 ns.
 
 > **Coordinator notes, 2026-12-21.** (1) Decision 4 is already answered: marth ruled "Two-way, all 16 rows" for S5-F, so the check stays 17 arms (16 residue rows
 > and the default) x 2 classes (archer, knight). The 6-arm lines of section 7 do not apply. "16-class check" in earlier notes was a wrong name for it.
-> (2) W0 and W1 are merged with the review's fixes (main 2be30210). (3) Started: B1 + B2 and D1. Decisions 1, 2, 3 go to marth with B1's result.
+> **marth, 2026-12-21, on which classes: "yes we need classless, and all finished classes. The other classes will be run
+> as we finish them."** So the check's class list becomes the three classless cells (`melee-off`, `ranged-off`, `mage-off`) first, then every class `Classes::Choosable`
+> allows, read from the binary and never a hand list; `ModeSet.h kModeClasses` has no classless cell today and needs them. Every day figure below is for two classes only
+> and scales with the list. (2) W0 and W1 are merged with the review's fixes (main 2be30210). (3) Started: B1 + B2 and D1. Decisions 1, 2, 3 go to marth with B1's result.
 
 ## 0. The answer in short
 
