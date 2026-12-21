@@ -23,11 +23,14 @@
 // It uses only the public iaus/Core.h API (+ Iaus_internal.h's SetFor and Prune.h, G4), whose signatures G3 / G4 left unchanged, so one
 // source compiles against both trees (g4.sh: G4 and its base). tools/gpu/dllequiv/plant.sh proves the fuzz sees a defect in every moved
 // function. fill.inc (gen_fill.py) is the random fill of Facts, generated from each tree's own declaration (the signature line proves the two fills are the same).
+// G5b adds the movement pass's pure half (iaus/Spots.h, EnvTrust.h, Light.h's field and detection formula, MoveOrder.h's rows): SpotProbe.inc (stderr: view5b,
+// overflow5b, list5b).
 //   fuzz <cases> <seed>   prints one line per 1000 cases (the running FNV-1a hash) and a last "total" line
 #include "iaus/Core.h"
 #include "iaus/Iaus_internal.h"   // detail::SetFor (G4)
 #include "iaus/Prune.h"           // Prune::TopFoes, FoeRelevance, SafeRatio, Finite (G4)
 #include "iaus/Disengage.h"       // G4b: Disengage:: (kernel/KDisengage.h in a G4b tree)
+#include "iaus/MoveOrder.h"       // G5b: Spots.h, PartyPicture.h, EnvTrust.h, Light.h with it
 #include "iaus/Estimate.h"        // G4b: Estimate:: (kernel/KEstimate.h in a G4b tree)
 #include "iaus/Generate.h"        // G4c2: Generate (kernel/KGenerate.h in a G4c2 tree)
 #include "iaus/EnvQuery.h"        // G5a: kernel/KEnvQuery.h, KPath.h
@@ -395,6 +398,7 @@ namespace {
 #include "EnvProbe.inc"
 #include "GenProbe.inc"
 #include "DecideProbe.inc"
+#include "SpotProbe.inc"
     struct ProbeIn4c { float d[8]; std::uint32_t form[3]; bool b[3]; std::uint32_t id; float fail; float regen; };
     template <class L, class P>
     std::uint32_t IdxOf(const L& a_l, const P* a_p) {
@@ -515,6 +519,7 @@ int main(int argc, char** argv) {
     g_s5a = g_s ^ 0xA54FF53A5F1D36F1ull;
     g_s5b = g_s ^ 0x9B05688C2B3E6C1Full;
     g_s6n = g_s ^ 0x1F83D9ABFB41BD6Bull;
+    g_s5c = g_s ^ 0x5BE0CD19137E2179ull;
     const Tuning& base = DefaultTuning();
     long nCand = 0, nEval = 0, nAct = 0, nHold = 0, nRolled = 0, nPruned = 0, nBad = 0, nTerms = 0, nCapped = 0;
     long g4bAnswers = 0, viewCases = 0, viewMismatch = 0;   // G4b
@@ -835,6 +840,7 @@ int main(int argc, char** argv) {
         std::swap(g_s, g_s5a); EnvCase(); std::swap(g_s, g_s5a);   // G5a
         std::swap(g_s, g_s5b); Board5a(base, gen5a); std::swap(g_s, g_s5b);
         std::swap(g_s, g_s6n); DecideCase(base); std::swap(g_s, g_s6n);   // G6n
+        std::swap(g_s, g_s5c); SpotCase(base); std::swap(g_s, g_s5c);   // G5b
         if ((k + 1) % 1000 == 0) std::printf("cases %ld hash %016llx\n", k + 1, static_cast<unsigned long long>(g_h));
     }
     std::printf("coverage candidates %ld evaluated %ld pruned %ld bad_facts %ld capped %ld verdict_act %ld verdict_hold %ld rolled %ld terms %ld\n",
@@ -848,6 +854,8 @@ int main(int argc, char** argv) {
     std::printf("g5a boards %ld max_actions %ld max_moveOnly %ld named %ld wrong %ld\n", g_gen5a.boards, g_gen5a.maxActions, g_gen5a.maxMove, g_gen5a.named, g_gen5a.namedWrong);
     std::printf("g6n boards %ld ranked %ld most %ld act %ld hold %ld idle %ld empty_pool %ld lights %ld under_heal %ld far %ld asks %ld\n", g_dec.boards, g_dec.rows, g_dec.most, g_dec.act, g_dec.hold,
                 g_dec.idle, g_dec.emptyPool, g_dec.lights, g_dec.underHeal, g_dec.far, g_dec.asks);
+    std::printf("g5b cases %ld generators %ld offered %ld checks %ld passed %ld scores %ld vetoed %ld marks %ld cleared %ld distrusted %ld lit %ld\n", g_spot.cases, g_spot.gens, g_spot.offered,
+                g_spot.checks, g_spot.passed, g_spot.scores, g_spot.vetoed, g_spot.marks, g_spot.cleared, g_spot.distrusted, g_spot.lit);
     std::printf("total cases %ld hash %016llx\n", cases, static_cast<unsigned long long>(g_h));
 #if defined(DLLEQ_VIEW)
     // G4b: the views (kernel/KSnap.h) against the real structs, on stderr (the base tree has no views; plant.sh reads both streams)
@@ -878,6 +886,12 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "view6n cases %ld mismatches %ld refused %ld open %ld\n", g_dec.viewed, g_dec.mismatch, g_dec.refused, g_dec.open);
     std::fprintf(stderr, "overflow6n cases %ld wrong %ld refused", g_dec.tight, g_dec.tightWrong); for (const long x : g_dec.tightHit) std::fprintf(stderr, " %ld", x); std::fprintf(stderr, "\n");
     std::fprintf(stderr, "ask6n cases %ld wrong %ld refused %ld\n", g_dec.ask, g_dec.askWrong, g_dec.askRefused);
+#endif
+#if defined(DLLEQ_SPOT5B)
+    // G5b: the spot, trust, light and score bodies on the kernel twins at CapsFor's capacities, with one working list too small, and KList.h's map, set and erase
+    std::fprintf(stderr, "view5b cases %ld mismatches %ld refused %ld octants_full %ld exits_cut %ld\n", g_spot.viewed, g_spot.mismatch, g_spot.refused, g_spot.octFull, g_spot.exitFull);
+    std::fprintf(stderr, "overflow5b cases %ld refused %ld wrong %ld\n", g_spot.tight, g_spot.tightRefused, g_spot.tightWrong);
+    std::fprintf(stderr, "list5b cases %ld wrong %ld\n", g_spot.lists, g_spot.listWrong);
 #endif
 #if defined(MFO_SORT_CHECK) && defined(DLLEQ_ENV5A)
     std::fprintf(stderr, "sorttie %ld nan %ld\n", g_sortTies, g_sortNaN);

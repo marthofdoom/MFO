@@ -94,6 +94,7 @@ namespace K {
     MFO_HD constexpr double FromBitsD(std::uint64_t u) { return __builtin_bit_cast(double, u); }
     MFO_HD constexpr bool IsNan(float x) { return (Bits(x) & 0x7fffffffu) > 0x7f800000u; }
     MFO_HD constexpr bool IsFinite(float x) { return (Bits(x) & 0x7fffffffu) < 0x7f800000u; }   // std::isfinite's answer on every float (G3)
+    MFO_HD constexpr bool IsFiniteD(double x) { return (BitsD(x) & 0x7fffffffffffffffull) < 0x7ff0000000000000ull; }   // std::isfinite of a double (G5b)
     MFO_HD constexpr bool IsSnan(float x) { return IsNan(x) && (Bits(x) & 0x00400000u) == 0; }   // a signalling NaN: the quiet bit clear
     MFO_HD constexpr float Abs(float x) { return FromBits(Bits(x) & 0x7fffffffu); }
     MFO_HD constexpr float Pow2i(int e) { return FromBits(static_cast<std::uint32_t>(e + 127) << 23); }          // e in [-126, 127]
@@ -133,6 +134,12 @@ namespace K {
             if (!((Bits(x) & 0x7fffffffu) < 0x4b000000u)) return x;
             const float t = static_cast<float>(static_cast<int>(x));
             return FromBits(Bits(t < x ? t + 1.0f : t) | (Bits(x) & 0x80000000u));
+        }
+
+        // IEEE trunc, every float (G5b): exact, the zero's sign kept.
+        MFO_HD constexpr float Trunc(float x) {
+            if (!((Bits(x) & 0x7fffffffu) < 0x4b000000u)) return x;
+            return FromBits(Bits(static_cast<float>(static_cast<int>(x))) | (Bits(x) & 0x80000000u));
         }
 
         // glibc 2.35+'s hypotf: the float squares are exact in double, one rounded sum, one correctly rounded double sqrt, then to float.
@@ -194,6 +201,21 @@ namespace K {
             if (id < 0) return x - x * (s1 + s2);
             const float r = atanhi[id] - ((x * (s1 + s2) - atanlo[id]) - x);
             return sign ? -r : r;
+        }
+
+        // musl's acosf shape (G5b). Outside [-1, 1]: NaN
+        MFO_HD inline float AcosR(float z) { return z * (1.6666586697e-01f + z * (-4.2743422091e-02f + z * -8.6563630030e-03f)) / (1.0f + z * -7.0662963390e-01f); }
+        MFO_HD inline float Acos(float x) {
+            const float hi = 1.5707962513e+00f, lo = 7.5497894159e-08f;
+            const std::uint32_t hx = Bits(x), ix = hx & 0x7fffffffu;
+            if (ix >= 0x3f800000u) {
+                if (ix == 0x3f800000u) return (hx >> 31) ? 2.0f * hi + 7.5231638453e-37f : 0.0f;
+                return FromBits(0x7fc00000u);
+            }
+            if (ix < 0x3f000000u) { if (ix <= 0x32800000u) return hi + 7.5231638453e-37f; return hi - (x - (lo - x * AcosR(x * x))); }
+            if (hx >> 31) { const float z = (1.0f + x) * 0.5f, s = Sqrt(z), w = AcosR(z) * s - lo; return 2.0f * (hi - (s + w)); }
+            const float z = (1.0f - x) * 0.5f, s = Sqrt(z), df = FromBits(Bits(s) & 0xfffff000u), c = (z - df * df) / (s + df), w = AcosR(z) * s + c;
+            return 2.0f * (df + w);
         }
 
         // musl's atan2f shape
@@ -364,6 +386,8 @@ namespace K {
     inline float Atan2(float y, float x) { return std::atan2(y, x); }    // klint-allow(libm): MSVC forward
     inline float Floor(float x) { return std::floor(x); }                // MSVC forward (G5a)
     inline float Ceil(float x) { return std::ceil(x); }                  // MSVC forward (G5a)
+    inline float Trunc(float x) { return std::trunc(x); }                // MSVC forward (G5b)
+    inline float Acos(float x) { return std::acos(x); }                  // klint-allow(libm): MSVC forward (G5b)
 #else
     MFO_HD inline float Sqrt(float x) { return Port::Sqrt(x); }
     MFO_HD inline float Hypot(float x, float y) { return Port::Hypot(x, y); }
@@ -376,6 +400,8 @@ namespace K {
     MFO_HD inline float Atan2(float y, float x) { return Port::Atan2(y, x); }
     MFO_HD inline float Floor(float x) { return Port::Floor(x); }
     MFO_HD inline float Ceil(float x) { return Port::Ceil(x); }
+    MFO_HD inline float Trunc(float x) { return Port::Trunc(x); }
+    MFO_HD inline float Acos(float x) { return Port::Acos(x); }
 #endif
 
     // ── Philox 4x32-10 (Salmon et al. 2011, Random123's constants): a counter-based generator, the same bits on every compiler and device ──

@@ -54,7 +54,7 @@
 #include "iaus/kernel/KTypes.h"
 #include "iaus/kernel/KWorth.h"
 
-#include <algorithm>   // std::max / std::min: constexpr, so host and device
+#include <algorithm>   // std::max: constexpr, so host and device
 #include <cstddef>
 #include <cstdint>
 #include <type_traits>
@@ -456,7 +456,7 @@ namespace MFO::Iaus {
                 c.f.threatTtl = Estimate::Ttl(s.self.hp, Estimate::ThreatOn(s, s.self));
                 for (const auto& f : s.foes)   // the nearest foe on him that has to close to hurt him
                     if (f.targetId != 0 && f.targetId == s.self.id && !f.caster && !f.rangedWeapon && !f.paralysed && !f.fleeing && K::IsFinite(f.dist))
-                        c.f.meleeThreatDist = (std::min)(c.f.meleeThreatDist, (std::max)(0.0f, f.dist));
+                        c.f.meleeThreatDist = K::Min(c.f.meleeThreatDist, (std::max)(0.0f, f.dist));
                 x.Push(c);
             }
         }
@@ -557,7 +557,7 @@ namespace MFO::Iaus {
                     c.f.threatTtl = Estimate::Ttl(s.self.hp, Estimate::ThreatOn(s, s.self));
                     for (const auto& f : s.foes)   // RetreatDanger's kite term reads the same two facts the Retreat family fills
                         if (f.targetId != 0 && f.targetId == s.self.id && !f.caster && !f.rangedWeapon && !f.paralysed && !f.fleeing && K::IsFinite(f.dist))
-                            c.f.meleeThreatDist = (std::min)(c.f.meleeThreatDist, (std::max)(0.0f, f.dist));
+                            c.f.meleeThreatDist = K::Min(c.f.meleeThreatDist, (std::max)(0.0f, f.dist));
                     c.f.hardCooldownSec = (std::max)(0.0f, Finite(x.t.disengageCooldownSec, 0.0f));
                     x.Push(c);
                 }
@@ -1029,7 +1029,7 @@ namespace MFO::Iaus {
                 if (e.source != SpellSource::Spell || e.drop != Prune::Drop::Keep) continue;
                 if (e.nature != Prune::Nature::Offense && e.nature != Prune::Nature::Control) continue;
                 if (e.twoHanded ? anyBusy : bothBusy) continue;
-                if (e.cost > 0.0f && (!poolOk || !Prune::Affordable((std::min)(e.cost * a_costScale, s.self.mpMax), pool))) continue;   // the margin never exceeds the pool's own size (an expensive book can latch)
+                if (e.cost > 0.0f && (!poolOk || !Prune::Affordable(K::Min(e.cost * a_costScale, s.self.mpMax), pool))) continue;   // the margin never exceeds the pool's own size (an expensive book can latch)
                 if (!a_costOnly && CastBarred(x, e)) continue;
                 const bool close = Reposition::CloseSpell(e, s.meleeReach);
                 if (a_costOnly) return true;   // the latch's release test: only the pool and a free hand count
@@ -1422,7 +1422,7 @@ namespace MFO::Iaus::GenK {
         for (const auto& a : a_s.allies) {
             if (!Readable(a)) continue;
             ++x.partyCount;
-            out.worstPartyHp = (std::min)(out.worstPartyHp, Pct(a.hp, a.hpMax));
+            out.worstPartyHp = K::Min(out.worstPartyHp, Pct(a.hp, a.hpMax));
         }
         out.emergency = Kernel::EmergencyLevelOf(out.worstPartyHp, a_t);
 

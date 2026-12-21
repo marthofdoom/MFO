@@ -67,12 +67,7 @@ namespace MFO::Iaus {
     // and Tuning::rowlessTauntCooldownSec both use it. (Declared here, before Tuning, which needs it; SharedCooldownId is below.)
     inline constexpr float kTauntCooldownSec = 30.0f;
 
-    // MOVEMENT (S1): what kind of place a spot is. The rows (name, generator, families, needs) are iaus/Spots.h kSpotKinds. APPEND ONLY:
-    // per-class weights, the class masks and iIausSpotKinds index it.
-    enum class SpotKind : std::uint8_t { Stay = 0, Firing, Cover, HighGround, Chokepoint, Flank, HealReach, Peel, Kite, Regroup, LootRoute, RetreatExit, ReachUnreach, Hold /* stay, held by a Stand order (S5-A) */, kCount };
-    inline constexpr std::size_t kSpotKindCount = static_cast<std::size_t>(SpotKind::kCount);
-    inline constexpr std::size_t kHoldFirst = static_cast<std::size_t>(Cons::HoldFoesOn), kHoldCons = static_cast<std::size_t>(Cons::HoldKept) - kHoldFirst + 1;   // the hold's rows, in one run: Profile::hold is indexed by Cons - kHoldFirst
-    inline constexpr float kMoveDecisionFloorSec = 0.5f;   // marth: no movement decision faster than 500 ms. The reader (MoveDecisionSec) clamps
+    // MOVEMENT (S1): SpotKind, kSpotKindCount, kHoldFirst, kHoldCons, kMoveDecisionFloorSec: kernel/KTypes.h (GPU slice G5b).
 
     struct Tuning {
         std::array<Curve, kCons> curve{};
@@ -284,31 +279,7 @@ namespace MFO::Iaus {
 
     // ── Candidate facts (Facts): everything the scorer reads, already read by the caller (I4). kernel/KTypes.h. ──
 
-    // MOVEMENT (S1): the facts of one (member, action, spot) triple, filled in ONE place (MovePass.cpp) and read by Spots.cpp ScoreSpot.
-    // A negative float, a Tri::Unknown = NOT APPLICABLE.
-    struct SpotFacts {
-        float pathSec = -1.0f, pathExposedSec = -1.0f, climb = -1.0f, drop = -1.0f;
-        Tri   sees = Tri::Unknown, fireLineClear = Tri::Unknown, inHostileArea = Tri::Unknown, foeReachable = Tri::Unknown;
-        Tri   laneCrossed = Tri::Unknown, portalBusy = Tri::Unknown, serves = Tri::Unknown;
-        float exposure = -1.0f, rangeX = -1.0f, exits = -1.0f, allyDist = -1.0f, leashX = -1.0f;
-        float detected = -1.0f, light = -1.0f, pathLitSec = -1.0f;   // S4: for a member who wants the dark, where the light is known
-        float spotRegionTrust = -1.0f, pathRegionTrust = -1.0f;   // Trust::Level as a number, -1 while trusted (S3)
-        bool  coversAlly = false;
-        bool  hold = false, holdKept = false;   // S5-A: this is the Hold place. Without it none of the rest is read
-        float holdFoesOn = -1.0f, holdContactSec = -1.0f, holdFoeSpeed = -1.0f, holdFoeRanged = -1.0f, holdCover = -1.0f, holdNarrowU = -1.0f, holdPlayer = -1.0f;
-        Tri   holdSight = Tri::Unknown, holdAllyFront = Tri::Unknown;
-        bool operator==(const SpotFacts&) const = default;
-    };
-    // MOVEMENT (S1): one of a member's ranked actions, exported from a Decision (TopRanked) for the movement pass to pair with spots.
-    struct RankedAction {
-        Family family = Family::kCount; Family scrollOf = Family::CastOffense;
-        std::uint32_t form = 0, target = 0;
-        float score = 0.0f, reach = 0.0f;   // reach <= 0: range not applicable
-        bool  melee = false;
-        Sight sight = Sight::None;          // from where he stands, as the action facet read it. None = not a sighted action
-        bool  moveOnly = false;             // Generated::moveOnly: it does not work from where he stands. Staying is worth nothing for it, and only kServesMoveOnly places pair with it
-        Family Kind() const { return family == Family::Scroll ? scrollOf : family; }
-    };
+    // MOVEMENT (S1): SpotFacts and RankedAction: kernel/KTypes.h (GPU slice G5b).
 
     // The scorer reads a candidate's CandidateCore (family, scrollOf, role, school, schoolBump, form, target, Facts f: kernel/KTypes.h);
     // the two names are display only, owned by the caller for the tick.

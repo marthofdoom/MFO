@@ -4837,6 +4837,7 @@ Raised against 9d16913e. Reviewer's text: "The G6a row (:350) does not list it, 
 
 ### MFO-B1002 (SEV-4) -- two copies of the snapshot defaults, compared only at fuzz time (review F2; CLOSE BEFORE G6a)
 Raised against 9d16913e. Reviewer's text: "They start to matter in G6a, when a slot world builds views from its defaults. A host default changed in an ordinary round that never runs g4x.sh would then drift silently. Fix: a compile-time check where the types allow it, or run the default check whenever a change touches Snapshot.h. Note it in MAP.md's \"What breaks\" entry."
+- CLOSED by G5b (`feat/gpu-g5b`): `tools/iaus_harness` row `ViewDefaults` compares every X-list default (snapshot, kit, perks, tuning) with the host struct's through `ViewOf.h DefaultMismatches` and names the member (shown to fire with a planted `chaseCap`). MAP.md's Snapshot entry says so.
 
 ### MFO-B1003 (SEV-4) -- view member functions Resist/FoeUnits/AllyRoadTo are a second copy of the host ones (review F3; CARRIED INTO G4c)
 Raised against 9d16913e. Reviewer's text: "G4c adds more of these, so set the pattern now: one shared template helper in KSnap.h that both the host and the view call."
@@ -4900,6 +4901,7 @@ Raised against a67f537f. Reviewer's text: "`capQueued` can hold a pair that neve
 
 ### MFO-B1016 (SEV-4) -- std::min in kernel text answers a tie or a NaN differently on the device (CLOSE BEFORE the device is compared bit for bit, G6b)
 Found at e23734b1. hipcc 5.7.1's `cuda_wrappers/algorithm` overrides `std::min(a, b)` with `a < b ? a : b`, which returns the SECOND operand on a tie or a NaN; libstdc++ and MSVC return the first (`std::max` agrees everywhere). The ray check showed it: 5 of 2.28M rays, all with a NaN origin. G5a uses `K::Min` (`KCore.h`) in its own files. 36 lines still call `std::min` in `KGenerate.h` (5), `KPick.h` (2), `KReposition.h` (2), `KScore.h` (10), `KSpellWorth.h` (15) and `KWorth.h` (2). They differ only when an input is NaN or for +0 against -0. The DLL and the sim are not affected. Fix: `K::Min` in those files and a klint rule that refuses `std::min` under `native/iaus/kernel/`. G5b and G5c must write `K::Min` from the start.
+- CLOSED by G5b (`feat/gpu-g5b`): `K::Min` in the six files (30 calls; the other 6 of the 36 lines were include comments), klint rule `std-min` with its planted twins, 8 plant rows re-spelled and caught. The fuzz gives the same lines base against new under `cl` and g++ (60,000 cases).
 
 ## feat/gpu-g5a (G5a rays and routes), Opus review of d3cbeee4 (_agentlogs/mfo/review-gpu-g5a.md)
 
@@ -4907,18 +4909,22 @@ Reviewer verdict: MERGE, nothing above SEV-4.
 
 ### MFO-B1017 (SEV-4) -- raycheck: the number of repeated launches has no limit (review F1; G5b fixes it)
 Reviewer's text: "A run where many launches pass 20 ms at first and drop under it on repeat still says PASS. The verdict line prints only the middle time. The answers of the repeated launches are discarded and never compared with the first launch's. Fix: fail above a small count, put `raw_max_ms` and `repeated` in the verdict line, and memcmp the repeats."
+- CLOSED by G5b (`feat/gpu-g5b`): `raycheck_host.cpp`: more than `kMaxRepeated` (3) repeated launches fail, every repeat's rows are compared with the first launch's, the verdict line prints `raw_max_ms` and the repeat count.
 
 ### MFO-B1018 (SEV-4) -- raycheck: the 20 ms limit sits at the cost of one hard route (review F2; G5b fixes it)
 Reviewer's text: "the PASS run's longest launch was 19.54 ms against the 20 ms limit (FindPath, not repeated) [...] so any G5b or G5c script that copies this step can fail by chance. The route limit needs a decision, not more repeats." Decision (coordinator, 2026-12-21): a launch that holds more than one query keeps 20 ms; a launch of ONE unsplittable route is judged against 60 ms, printed on its own.
+- CLOSED by G5b (`feat/gpu-g5b`): a route the host saw close `kSoloExpand` (1,000) triangles or more is launched alone, planned before any launch, judged against 60 ms (`kSoloMs`) and printed as `one_route_launches`. Every launch of more than one query keeps 20 ms.
 
 ### MFO-B1019 (SEV-5) -- the fuzz never fills GenTermsOf's guards and buffs terms (review F3)
 Reviewer's text: "their plants set them to 0 and 1. A term short by one would pass. Both are correct by reading. Fix: a named board for `guards`, and \"one short\" plants."
 
 ### MFO-B1020 (SEV-5) -- TryCastRay / TryFindPath clear the scratch's overflow flags first (review F4; a RULE for G5b, G5c, G6)
 Reviewer's text: "A flag raised by an earlier direct `q::CastRay` or `path::FindPath` on the same `ScratchK` is therefore lost. No caller does this today. G5b and G5c: `KernelOps` must go through the `Try*` entries and pass the `false` outward."
+- KEPT by G5b (`feat/gpu-g5b`): `spots::KernelOps::CastRay` goes through `TryCastRay` and keeps a refusal in `SpotScrK::refused` (sticky inside a call). Every `spots::Try*` entry returns it. Open for G5c and G6: they must ask every entry.
 
 ### MFO-B1021 (SEV-5) -- MAP.md G5a entry: EnvCapsFor field names and FactsOf's file are wrong (review F5)
 Reviewer's text: "real ones: tris, heap, corridor, portals, path, cross. `FactsOf` is listed under `EnvQuery.cpp` but lives in `Spots.cpp`."
+- CLOSED by G5b (`feat/gpu-g5b`): MAP.md names the real fields and `Spots.cpp`.
 
 ## feat/gpu-g6n (G6n the decision in the kernel subset), raised by the coder (_agentlogs/mfo/gpu-g6n.md)
 
@@ -4930,3 +4936,22 @@ Reviewer's text: "real ones: tris, heap, corridor, portals, path, cross. `FactsO
 
 ### MFO-B1024 (SEV-5) -- `TopSpellPairs` is still host text (G6e needs it)
 `iaus/Generate.cpp` `TopSpellPairs` (12 lines) fills the list `NextAskList` reads. The plan's G6n list does not name it, so it was left. The sim's `Policy.h` serve calls it, so G6e moves it to `kernel/KDecide.h` with a bound of `a_n` rows.
+
+## feat/gpu-g5b (G5b spots, light, trust, picture), Opus review of 706723c7 (_agentlogs/mfo/review-gpu-g5b.md)
+
+Reviewer verdict: MERGE, nothing above SEV-4. Ids B1022 to B1024 belong to feat/gpu-g6n.
+
+### MFO-B1025 (SEV-4) -- assigning a kernel list shares its memory instead of copying it (review F1; G5c MUST fix it)
+KList.h:47 (`SpanVec`), KTrust.h (`TableK`). Reviewer's text: "`MovePass.cpp:637` does `pic.trustNow = pic.trust`. Written the same way over `TableK`, both tables share the mark rows. A `Trust::Leg` during the window then changes the frozen `trustNow`. No flag is raised, so the result is silently wrong." Host lines that drop the storage `CarvePicture` laid out: `pic.work = Work{}` (:622), `w = Work{}` (:731), `memberFlood.resize` (:705), `foeFlood.push_back({id, {}})` (:723). "Fix in G5c: a `Kern` copy helper and a `WorkK` reset that keeps its storage."
+
+### MFO-B1026 (SEV-4) -- the `paths` capacity 2P(pool+F) is an estimate, not a bound (review F2; G5c measures, then MoveShape.paths is set)
+KMoveTypes.h:370. Reviewer's text: "`Freeze` drops a spot path only when the member moves, so a standing member collects every spot ever pooled. Highest in the sim: 266 rows, 48% of the default. A synthetic member who never moves [...]: at most 58%. Overflow is loud [...] provided the entry point asks." G5c's shadow run must print how full the list gets.
+
+### MFO-B1027 (SEV-5) -- `TableK::Overflowed()` (KTrust.h:99) does not cover `headRoom` (review F3)
+"If the memory block runs out exactly there, `Trust::Of` forgets lived events and the table reports no problem. Only `Carver::overflow` shows it. G5c and G6n entries must check the carver too."
+
+### MFO-B1028 (SEV-5) -- cost of `KMap::try_emplace` (KList.h:153) (review F4)
+"Each insert shifts rows, and a path row is 408 bytes. At 5 members (750 rows) and 80 inserts a window, that is up to about 24 MB of moves a window. Results are unaffected. Measure it in G5c."
+
+### MFO-B1029 (SEV-5) -- stale comments in KTypes.h:391 and :397 (review F5)
+"moved verbatim, still point to `iaus/Spots.h kSpotKinds` and `Spots.cpp`."

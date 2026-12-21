@@ -17,7 +17,7 @@
 // and its line in TuneView (Catalogue.cpp).
 #include "iaus/kernel/KTypes.h"
 
-#include <algorithm>   // std::min / std::max: constexpr, so host and device (klint allows them by name)
+#include <algorithm>   // std::max: constexpr, so host and device (klint allows them by name)
 
 namespace MFO::Iaus::Kernel {
 
@@ -33,6 +33,8 @@ namespace MFO::Iaus::Kernel {
         const float* school = nullptr;
         Kern::KSpan<const ProfileWeight> weights;
         Kern::KSpan<const ProfileCurve> curves;
+        const float* spot = nullptr;   // kSpotKindCount, kHoldCons: the movement pass's (G5b, kernel/KSpots.h). The action scorer reads neither
+        const float* hold = nullptr;
     };
 
     // A Tuning as the scorer reads it (iaus/Catalogue.cpp TuneView builds it; each scalar is the Tuning member of the same name, postureDist is
@@ -173,7 +175,7 @@ namespace MFO::Iaus::Kernel {
     // and the pin the waiver needs would lapse: it is scored at the cap's edge instead (x = 1.0, the curve's value there), which
     // still ranks every nearer foe above it. A ranged act.attack reads RangeSpell, whose curve is ~0.18 at 1.0 (under the act floor), so its edge is
     // Tuning::waivedRangeX (0.5 on the curve, parity with melee). Only act.attack: a spell's own range veto is its reach, not the chase cap.
-    MFO_HD inline float ChaseX(const CandidateCore& c, float x, float a_edge) { return (c.family == Family::Attack && c.f.foeChaseWaived) ? (std::min)(x, a_edge) : x; }
+    MFO_HD inline float ChaseX(const CandidateCore& c, float x, float a_edge) { return (c.family == Family::Attack && c.f.foeChaseWaived) ? K::Min(x, a_edge) : x; }
 
     MFO_HD inline In Input(Cons k, const CandidateCore& c, Kern::KSpan<const std::uint32_t> recent, float bestHeal, const ScoreTuning& t) {
         const Facts& f = c.f;
@@ -213,7 +215,7 @@ namespace MFO::Iaus::Kernel {
             return f.hardCooldownLeft > 0.0f ? 0.0f : 1.0f;
         case Cons::CooldownSoft:
             if (c.form == 0 || !(t.softCooldownSec > 0.0f)) return In::Off();
-            return (std::min)(1.0f, (std::max)(0.0f, f.sinceFired) / t.softCooldownSec);
+            return K::Min(1.0f, (std::max)(0.0f, f.sinceFired) / t.softCooldownSec);
         case Cons::Variety: {
             if (c.form == 0) return In::Off();
             int same = 0;
@@ -239,7 +241,7 @@ namespace MFO::Iaus::Kernel {
                 return In::Off();
             }
             if (!f.fromMastered) return 0.0f;
-            return (std::min)(t.offClassCap, t.offClassBase + t.offClassEmergencyLift * Clamp(f.emergency, 0.0f, 1.0f));
+            return K::Min(t.offClassCap, t.offClassBase + t.offClassEmergencyLift * Clamp(f.emergency, 0.0f, 1.0f));
         case Cons::FoeBlocking:   return B(f.foeBlocking);
         case Cons::SelfStamina:   return f.selfStamina;
         case Cons::FoeStronger:   return B(f.foeStronger);
@@ -266,7 +268,7 @@ namespace MFO::Iaus::Kernel {
         case Cons::BoostPosturePerks: return c.family == Family::Posture && f.perkShare >= 0.0f ? In(f.perkShare) : In::Off();
         case Cons::HandLost:      return f.handLost >= 0.0f ? In(Clamp(f.handLost, 0.0f, 1.0f)) : In::Off();   // only a concentration buff / ward carries it (Generate.cpp)
         case Cons::BoostSpellPerks: return f.spellPerkEdge >= 0.0f ? In(Clamp(f.spellPerkEdge, 0.0f, 1.0f)) : In::Off();   // only a spell cast carries it (Generate.cpp)
-        case Cons::BoostBuffThreat: return c.family == Family::CastBuff ? In(static_cast<float>((std::min)((std::max)(f.foeCount, 0), 4)) / 4.0f) : In::Off();
+        case Cons::BoostBuffThreat: return c.family == Family::CastBuff ? In(static_cast<float>(K::Min((std::max)(f.foeCount, 0), 4)) / 4.0f) : In::Off();
         case Cons::DrinkNeed:
             if (c.family == Family::DrinkBuff) return f.buffRegenPct >= 0.0f ? In(Clamp(f.buffRegenPct, 0.0f, 1.0f)) : In::Off();   // a regen kind reads its resource's pct
             if (c.family == Family::DrinkStamina) return f.selfStamina;
@@ -292,7 +294,7 @@ namespace MFO::Iaus::Kernel {
         case Cons::BuffEarly:     return (std::max)(0.0f, f.combatSec) / 20.0f;
         case Cons::BuffMelee:     return f.meleeBuff ? B(f.recipientInMelee) : In::Off();
         case Cons::SummonLive:    return B(!f.liveSummon);
-        case Cons::SummonFoes:    return static_cast<float>((std::min)((std::max)(f.foeCount, 0), 4)) / 4.0f;
+        case Cons::SummonFoes:    return static_cast<float>(K::Min((std::max)(f.foeCount, 0), 4)) / 4.0f;
         case Cons::WardCaster:    return B(f.casterOnMe);
         case Cons::WardHp:        return f.selfHp;
         case Cons::ScrollStock:   return f.stock < 0 ? In::Off() : In(static_cast<float>(f.stock) / 5.0f);
@@ -341,7 +343,7 @@ namespace MFO::Iaus::Kernel {
             // 11-17g: the lower of the seconds-to-live read and the hits-to-down read (a burst downs him before the rate says so)
             float x = kInf;
             if (K::IsFinite(f.recipientTtl)) x = f.recipientTtl / 10.0f;
-            if (K::IsFinite(f.recipientHitsToDown) && t.urgencyHitsDiv > 0.0f) x = (std::min)(x, f.recipientHitsToDown / t.urgencyHitsDiv);
+            if (K::IsFinite(f.recipientHitsToDown) && t.urgencyHitsDiv > 0.0f) x = K::Min(x, f.recipientHitsToDown / t.urgencyHitsDiv);
             return K::IsFinite(x) ? In(Clamp(x, 0.0f, 1.0f)) : In::Off();
         }
         case Cons::GroundNeed: {
@@ -429,7 +431,7 @@ namespace MFO::Iaus::Kernel {
     MFO_HD inline float SchoolFactor(const CandidateCore& c, const ScoreProfile& p) {
         // Mastered casting classes bump the wave at their own school, clamped at the peak weight 1.0 (+ 0 is exact: weights are <= 1).
         return (c.school >= 0 && static_cast<std::size_t>(c.school) < kSchools)
-            ? (std::min)(1.0f, p.school[static_cast<std::size_t>(c.school)] + (std::max)(0.0f, c.schoolBump)) : 1.0f;
+            ? K::Min(1.0f, p.school[static_cast<std::size_t>(c.school)] + (std::max)(0.0f, c.schoolBump)) : 1.0f;
     }
 
     // A consideration's weight for this family: the Profile override, else the set's default.
@@ -458,7 +460,7 @@ namespace MFO::Iaus::Kernel {
 
         // Inputs once (every consideration reads cheap, already-read facts). kMaxSet bounds the largest set.
         In xs[kMaxSet];
-        const int ns = (std::min)(set.size(), kMaxSet);
+        const int ns = K::Min(set.size(), kMaxSet);
         for (int i = 0; i < ns; ++i) {
             xs[i] = Input(set[i].cons, c, a_recent, bestHeal, t);
             if (xs[i].on && K::IsNan(xs[i].x)) {   // finite facts can still divide into a NaN: same rule
@@ -519,7 +521,7 @@ namespace MFO::Iaus::Kernel {
                 return veto(k);
             }
             const float w = WeightFor(c.family, set[i], p);
-            const float s = K::Pow((std::min)(raw, 1.0f), w);
+            const float s = K::Pow(K::Min(raw, 1.0f), w);
             const float comp = s + (1.0f - s) * mod * s;
             prod *= comp;
             if (terms) terms->Push(Term{ k, x, raw, w, s, comp });

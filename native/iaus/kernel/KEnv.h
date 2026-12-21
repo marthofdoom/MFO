@@ -10,7 +10,7 @@
 //   4. THE CAPACITIES of a query's lists (EnvCaps), from the place's own size, and their layout (CarveScratch, CarvePath).
 // A member the queries need: the host type, its kernel twin and one line of the contract.
 // WHO BUILDS A ViewK: the host, once a place, from a View that Env::Invalid accepted (Env::KernelViewOf, iaus/EnvQuery.cpp): the queries index
-// without bounds checks. cen / in / out / wallVert are the per-place facts the movement pass reads (slice G5b fills them; no query here reads them).
+// without bounds checks. cen / in / out / wallVert are the per-place facts the movement pass reads (Move::KernelFactsOf, iaus/Spots.h, fills them; no query here reads them).
 #include "iaus/kernel/KCore.h"
 #include "iaus/kernel/KList.h"
 

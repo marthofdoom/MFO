@@ -24,6 +24,7 @@
 #include "iaus/TownNeed.h"    // town redo T1: TownTuning + TownWants
 #include "iaus/GemWorth.h"    // IAUS gem choice (fix/gem-picker)
 #include "iaus/SkillGrant.h"  // progression auto skill points + auto perk order (fix/progression-auto-skill, marth 11-30)
+#include "../gpu/dllequiv/ViewOf.h"  // MFO-B1002: the kernel views' defaults against the host structs' (the one comparison, shared with the dllequiv fuzz)
 
 #include <limits>
 #include <optional>
@@ -4632,6 +4633,13 @@ static void FireOnceAndPartyGapRules() {
     }
 
 
+// MFO-B1002: the kernel subset's X-lists (kernel/KSnap.h, KTuning.h) state every default a second time. A host default changed alone fails here.
+static void ViewDefaults() {
+    std::string off; const int bad = DllEquiv::DefaultMismatches(&off);
+    if (bad) std::printf("  the kernel view's default is not the host struct's:%s\n", off.c_str());
+    Check(bad == 0, "every X-list default of the kernel views (snapshot, kit, perks, tuning) is the host struct's");
+}
+
 int main() {
     std::printf("IAUS core harness (card I2). Curves and weights = DefaultTuning() (native/iaus/Catalogue.cpp).\n");
     MageLowMagickaFireWeak();
@@ -4671,6 +4679,7 @@ int main() {
     FireOnceAndPartyGapRules();
     SummonRuleRows();
     SkillGrantRows();
+    ViewDefaults();
     g_failed += MoveRows(MOVE_GOLDEN, false);
     std::printf("\n%d check(s) failed\n", g_failed);
     return g_failed;
