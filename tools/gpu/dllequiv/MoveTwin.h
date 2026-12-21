@@ -140,6 +140,7 @@ namespace MoveTwin {
     // What a call worked in, overwritten: nothing of it may be read by a later call (G6 gives one lane's lists to another slot's picture).
     inline void Scrub(pass::JobK& j) {
         EachList(j, [](const char* n, auto& l, bool) { if (std::strncmp(n, "lists.", 6) == 0 && l.cap > 0) std::memset(static_cast<void*>(l.items), 0x5A, static_cast<std::size_t>(l.cap) * sizeof(l.items[0])); });
+        j.lists.refused = true;   // and as if it had refused: an entry drops the flags it finds
     }
 #endif
 }

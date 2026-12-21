@@ -99,7 +99,9 @@ void MoveCase(const Tuning& base) {
     { static_assert(sizeof(MV::MoveCaps) % sizeof(int) == 0 && std::is_trivially_copyable_v<MV::MoveCaps>); int c[sizeof(MV::MoveCaps) / sizeof(int)]; std::memcpy(c, &less, sizeof less); int& x = c[Rk5c(static_cast<int>(std::size(c)))]; x = Rk5c(2) ? x / (2 + Rk5c(30)) : Rk5c(4); std::memcpy(&less, c, sizeof less); }   // every member is a capacity
     if (tight && !small.Fit(less)) ++g_move.refused;
     begin(room[0].j.pic); if (tight) { begin(small.j.pic); if (small.j.pic.Overflowed()) { tight = false; ++g_move.tight; ++g_move.tightRefused; } }
-    { ++g_move.carves; std::vector<unsigned char> b(room[0].used + 16); KN::Carver c{ b.data() + (16 - reinterpret_cast<std::uintptr_t>(b.data()) % 16) % 16, room[0].used - 1 - static_cast<std::size_t>(Rk5c(Rk5c(2) ? 64 : static_cast<int>(room[0].used - 1))) }; pass::JobK j; if (pass::TryCarveJob(c, caps, j)) ++g_move.carveWrong; }   // a block that is too small says so (MFO-B1027)
+    { ++g_move.carves; std::vector<unsigned char> b(room[0].used + 16); KN::Carver c{ b.data() + (16 - reinterpret_cast<std::uintptr_t>(b.data()) % 16) % 16, room[0].used - 1 - static_cast<std::size_t>(Rk5c(Rk5c(2) ? 64 : static_cast<int>(room[0].used - 1))) }; pass::JobK j; if (pass::TryCarveJob(c, caps, j)) ++g_move.carveWrong;
+        KN::Carver need{}; (void)TR::CarveTable(need, caps.trust); KN::Carver cut{ b.data() + (16 - reinterpret_cast<std::uintptr_t>(b.data()) % 16) % 16, need.used - 1 - static_cast<std::size_t>(Rk5c(caps.trust.marks * static_cast<int>(sizeof(void*)))) };   // the block ends inside headRoom
+        if (!TR::CarveTable(cut, caps.trust).Overflowed()) ++g_move.carveWrong; }   // a block that is too small says so (MFO-B1027)
     // one call on the kernel's jobs: f(job) is the entry's own answer
     MoveTwin::Words kern;
     const auto same = [&](pass::JobK& j, bool withAsks, bool withAs) { kern.Clear(); MoveTwin::Write(kern, j.pic); if (withAsks) MoveTwin::List(kern, 27, j.asks); if (withAs) MoveTwin::List(kern, 28, j.as); return kern.w == host.w; };
@@ -143,11 +145,11 @@ void MoveCase(const Tuning& base) {
 #if defined(DLLEQ_MOVE5C)
         const Env::ViewK* kv = &kvs[which];
         if (Rk5c(6) == 0) {   // the picture moves to another job, whole: nothing of the old one may be read again
-            ++g_move.copies; pass::JobK& from = room[at].j; pass::JobK& to = room[1 - at].j; if (!MV::CopyPicture(to.pic, from.pic)) ++g_move.refused; std::memset(room[at].mem.data(), 0x5A, room[at].mem.size()); if (!room[at].Fit(caps)) ++g_move.refused; at = 1 - at; }
+            ++g_move.copies; pass::JobK& from = room[at].j; pass::JobK& to = room[1 - at].j; from.pic.work.genTested = 5; from.pic.work.genKept = 2; if (!MV::CopyPicture(to.pic, from.pic)) ++g_move.refused; MoveTwin::Words was, is; MoveTwin::Write(was, from.pic); MoveTwin::Write(is, to.pic); if (was.w != is.w || to.pic.work.genTested != 5 || to.pic.work.genKept != 2) { ++g_move.mismatch; if (g_move.first.empty()) g_move.first = "CopyPicture: " + was.Off(is); } std::memset(room[at].mem.data(), 0x5A, room[at].mem.size()); if (!room[at].Fit(caps)) ++g_move.refused; at = 1 - at; }
 #endif
         MP5::Freeze(pic, v, t); told(false, false); if (!pic.avoid.empty()) ++g_move.avoided;
 #if defined(DLLEQ_MOVE5C)
-        twin("Freeze", [&](pass::JobK& j) { return pass::TryFreeze(j.pic, *kv, tv, j.e, j.lists); });
+        twin("Freeze", [&](pass::JobK& j) { j.pic.work.genTested = 3; j.pic.work.genKept = 1; return pass::TryFreeze(j.pic, *kv, tv, j.e, j.lists); });   // as if a cut Generate unit had been left there
 #endif
         events(now);   // a leg that ends inside the window: the frozen table does not see it
         MV::PartyPicture copy = pic; const bool runCopy = Ri(3) == 0, byUnit = Ri(3) == 0, every = byUnit && Ri(6) == 0; const int stop = Ri(14) == 0 ? Ri(60) : -1, turn = Ri(16) == 0 && !ms[1].tris.empty() ? Ri(80) : -1;
@@ -159,7 +161,7 @@ void MoveCase(const Tuning& base) {
             if (every || done) told(done, false);
 #if defined(DLLEQ_MOVE5C)
             bool one = false, all = false; const int units = byUnit || stop >= 0 || turn >= 0 ? 1 : 0;
-            const auto run = [&](pass::JobK& j) { bool d = false; do { if (!pass::TryPhase1(j.pic, n == turn ? kvs[1 - which] : *kv, profs, tv, j.asks, units ? 1 : 5, j.e, j.lists, d, units ? 0x7fffffff : 1 + Rk5c(12))) return false; MoveTwin::Scrub(j); } while (!units && !d); if (&j == &room[at].j) one = d; else all = d; return true; };
+            const auto run = [&](pass::JobK& j) { bool d = false; do { j.asks.overflow = true; if (!pass::TryPhase1(j.pic, n == turn ? kvs[1 - which] : *kv, profs, tv, j.asks, units ? 1 : 5, j.e, j.lists, d, units ? 0x7fffffff : 1 + Rk5c(12))) return false; MoveTwin::Scrub(j); } while (!units && !d); if (&j == &room[at].j) one = d; else all = d; return true; };
             if (every || done) { all = done; twin("Phase1", run, done, false); if (one != done || all != done) ++g_move.mismatch; }
             else { if (!run(room[at].j)) ++g_move.refused; MoveTwin::Scrub(room[at].j); if (one) ++g_move.mismatch; if (tight && !run(small.j)) { tight = false; ++g_move.tight; ++g_move.tightRefused; } }
 #endif
@@ -180,7 +182,7 @@ void MoveCase(const Tuning& base) {
         }
         MP5::Phase3(pic, &Prof5c, t, as); told(false, true); for (const auto& a : as) if (a.kinds == MV::KindBit(SpotKind::Hold)) ++g_move.holds;
 #if defined(DLLEQ_MOVE5C)
-        twin("Phase3", [&](pass::JobK& j) { return pass::TryPhase3(j.pic, profs, tv, j.as, j.e, j.lists); }, false, true);
+        twin("Phase3", [&](pass::JobK& j) { j.as.overflow = true; return pass::TryPhase3(j.pic, profs, tv, j.as, j.e, j.lists); }, false, true);
         const auto rowsOf = [](pass::JobK& j) { return KN::KSpan<const MV::Assignment>(j.as.items, j.as.count); };
 #endif
         if (Ri(12) == 0) { MP5::File(pic); told(false, false);

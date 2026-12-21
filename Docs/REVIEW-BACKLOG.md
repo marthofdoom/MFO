@@ -4921,6 +4921,7 @@ Reviewer's text: "their plants set them to 0 and 1. A term short by one would pa
 ### MFO-B1020 (SEV-5) -- TryCastRay / TryFindPath clear the scratch's overflow flags first (review F4; a RULE for G5b, G5c, G6)
 Reviewer's text: "A flag raised by an earlier direct `q::CastRay` or `path::FindPath` on the same `ScratchK` is therefore lost. No caller does this today. G5b and G5c: `KernelOps` must go through the `Try*` entries and pass the `false` outward."
 - KEPT by G5b (`feat/gpu-g5b`): `spots::KernelOps::CastRay` goes through `TryCastRay` and keeps a refusal in `SpotScrK::refused` (sticky inside a call). Every `spots::Try*` entry returns it. Open for G5c and G6: they must ask every entry.
+- KEPT by G5c (`feat/gpu-g5c`): `pass::KernelSide` calls only `Try*` entries and puts each answer into `ListsK::refused`, which every entry of the pass returns (plants `g5c-k-ask`, `g5c-k-lists-refused`, `g5c-k-sound`). Still a rule for G6.
 
 ### MFO-B1021 (SEV-5) -- MAP.md G5a entry: EnvCapsFor field names and FactsOf's file are wrong (review F5)
 Reviewer's text: "real ones: tris, heap, corridor, portals, path, cross. `FactsOf` is listed under `EnvQuery.cpp` but lives in `Spots.cpp`."
@@ -4932,15 +4933,28 @@ Reviewer verdict: MERGE, nothing above SEV-4. Ids B1022 to B1024 belong to feat/
 
 ### MFO-B1025 (SEV-4) -- assigning a kernel list shares its memory instead of copying it (review F1; G5c MUST fix it)
 KList.h:47 (`SpanVec`), KTrust.h (`TableK`). Reviewer's text: "`MovePass.cpp:637` does `pic.trustNow = pic.trust`. Written the same way over `TableK`, both tables share the mark rows. A `Trust::Leg` during the window then changes the frozen `trustNow`. No flag is raised, so the result is silently wrong." Host lines that drop the storage `CarvePicture` laid out: `pic.work = Work{}` (:622), `w = Work{}` (:731), `memberFlood.resize` (:705), `foeFlood.push_back({id, {}})` (:723). "Fix in G5c: a `Kern` copy helper and a `WorkK` reset that keeps its storage."
+- CLOSED by G5c (`feat/gpu-g5c`): `Kern::Copy`, `Trust::q::CopyTable`, `Move::RenewWork` / `SetWalks` / `AddWalk` / `CopyPicture` stand in the text for every such assignment (both sides run it); a plant each (`g5c-b1025-*`).
 
 ### MFO-B1026 (SEV-4) -- the `paths` capacity 2P(pool+F) is an estimate, not a bound (review F2; G5c measures, then MoveShape.paths is set)
 KMoveTypes.h:370. Reviewer's text: "`Freeze` drops a spot path only when the member moves, so a standing member collects every spot ever pooled. Highest in the sim: 266 rows, 48% of the default. A synthetic member who never moves [...]: at most 58%. Overflow is loud [...] provided the entry point asks." G5c's shadow run must print how full the list gets.
+- CLOSED by G5c, measured: at most 186 of 568 rows (32.7%) over all 23 movement jobs (6,156,050 windows), 0 refusals; `accept/g5c.sh` prints it first. Kept at 2P(pool+F): the only structural ceiling is P x (4 x flood triangles + F), a member who stands still drops no path, so a smaller STATED bound does not exist without a rule that evicts (a change of the game's decisions). A longer stand than any job's refuses loudly.
 
 ### MFO-B1027 (SEV-5) -- `TableK::Overflowed()` (KTrust.h:99) does not cover `headRoom` (review F3)
 "If the memory block runs out exactly there, `Trust::Of` forgets lived events and the table reports no problem. Only `Carver::overflow` shows it. G5c and G6n entries must check the carver too."
+- CLOSED by G5c: `TryCarveJob` returns the carver's word, and `TableK::Overflowed()` now sees a missing `headRoom`; plants `g5c-k-carve`, `g5c-k-heads`.
 
 ### MFO-B1028 (SEV-5) -- cost of `KMap::try_emplace` (KList.h:153) (review F4)
 "Each insert shifts rows, and a path row is 408 bytes. At 5 members (750 rows) and 80 inserts a window, that is up to about 24 MB of moves a window. Results are unaffected. Measure it in G5c."
+- CLOSED by G5c, measured: 11.8M path rows moved in 6.16M windows, about 2 rows (0.8 KB) a window; the worst single call 1,836 rows (0.75 MB). Not worth a change on the host.
 
 ### MFO-B1029 (SEV-5) -- stale comments in KTypes.h:391 and :397 (review F5)
 "moved verbatim, still point to `iaus/Spots.h kSpotKinds` and `Spots.cpp`."
+- CLOSED by G5c: both comments name `kernel/KSpots.h` and `kernel/KMovePass.h`.
+
+## feat/gpu-g5c (G5c the movement pass), raised by its coder (_agentlogs/mfo/gpu-g5c.md)
+
+### MFO-B1040 (SEV-3 for G6, fixed in every build that exists) -- hipcc 5.7 miscompiles a walk over a table of rows
+Loop strength reduction steps through `kSpotRules` by the address of a BYTE member (`&row.gen`, offset 1) and reads the row's 8-byte member as `s_load_b64 [that address, imm 7]`. A scalar load drops the two low bits of the address and of the immediate each, so it reads 4 bytes too low: no spot was generated on the card, at -O1, -O2 and -O3, with no diagnostic. Every device build now has `-mllvm -disable-lsr` (movecheck, raycheck, the probe, kcheck's hip unit) and `tools/gpu/smemcheck.sh` refuses a program with a scalar load at an offset that is no multiple of 4. EVERY new device build of G6 needs both. The programs of G5a and G5b had no such load (checked). What the flag costs in speed was not measured: with it off the answers are wrong.
+
+### MFO-B1041 (SEV-4, a decision for G6d / G8) -- one window a lane is slower on the card than on one host thread
+`movecheck --measure`, numbers in `gpu-g5-plan.md` G5c. Also with the same window in all 32 lanes of a wave the gain is 0.7 to 2.0, so grouping lanes does not save it; the geometry checks as a flat list, one a lane, gain 14 to 54. The pass on the device needs to be cut by item (checks, walks, offers, triples as lists over many windows), with its picture read only. The entries of G5c stay the CPU backend and the oracle for that.
