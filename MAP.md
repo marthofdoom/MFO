@@ -1139,13 +1139,14 @@ Cast{Self,Player,Target}→`CastOn` / Equip{Ranged,Melee} / Flee→`Packages::Re
   `APMFBridge::g_mx`). `logistics/LootTake.cpp` `IsCoinLoot`/`RefInPlayerStorage`/`IsLOTDDropOff` do their one-time
   static lookup inside `ForEachReferenceInRange`, under the cell spin lock. Both are safe because a writer never waits
   on those locks.
-- **SKYRIM 1.6.1179.0, GOG (`release/2.11.10` / `feat/gog-1179`, 2026-12-20).** The 1.6.1170 code at moved addresses, read
+- **SKYRIM 1.6.1179.0, GOG (shipped in v2.11.10, 2026-12-20).** The 1.6.1170 code at moved addresses, read
   through its own Address Library (same ids). `Runtime::IsVerified1_6_1179()` names it, `Runtime::IsVerifiedAE1_6()`
   (exactly 1.6.1170 or exactly 1.6.1179) is the gate every value read on 1.6.1170 uses, `Known()` includes it, and
   `VerifiedAddresses.h` has its own table (`kRows_1_6_1179`). **Never add a gate on `IsVerified1_6_1170()` alone** unless the
   value really differs on GOG. **What breaks:** a raw 1.6.1170 address in code would be wrong on GOG (MFO has none). After
   adding a row, an id or a raw address run `tools/verified_addresses/prove_1179.py`. PROOF: `Docs/VERIFIED-ADDRESSES.md`
-  "1.6.1179 (GOG) proof". Not run on a GOG install. The fork arms are registry port 3.7.0#24 (vcpkg-registry branch `feat/gog-1179`).
+  "1.6.1179 (GOG) proof". Not run on a GOG install. The fork arms are registry port 3.7.0#25 = fork main `90bc1c4d`
+  (registry main `5ff6150c`). The 2.11.10 release tree is on #24, the same arms on the older fork `961e880a`.
 - **F2b — SKYRIM 1.7.104.0 (`feat/mfo-1.7.104`, 2026-10-05).** MFO builds against the MIT CommonLib fork main
   `57be9d67` (`native/vcpkg-configuration.json` registry baseline `5ae02e4f`, port 3.7.0#20: upstream sync 2024-09 +
   F2a + the SkyrimVM / UI-message 1.7.104 arms + the id table BUILT INTO the library). The fork files 1.7.x with AE,
