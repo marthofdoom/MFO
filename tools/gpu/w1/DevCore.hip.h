@@ -27,6 +27,7 @@ namespace W1 {
         template <class Fn> __device__ void One(Fn&& f) { if (lane == 0) f(); __syncthreads(); }
         __device__ static void Max(float* a, float v) { atomicMax(reinterpret_cast<int*>(a), __float_as_int(v)); }   // the values are >= 0 (or a start of -1): their bits sort as they do
         __device__ static void Min(float* a, float v) { atomicMin(reinterpret_cast<int*>(a), __float_as_int(v)); }
+        __device__ static void Or(std::uint32_t* a, std::uint32_t v) { atomicOr(a, v); }
         __device__ static int Take(std::int32_t* a) { return atomicAdd(a, 1); }
     };
 }

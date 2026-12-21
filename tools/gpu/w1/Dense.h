@@ -23,7 +23,7 @@
 
 namespace W1 {
     using namespace MFO::Iaus;
-    using u32 = std::uint32_t; using u16 = std::uint16_t; using u8 = std::uint8_t; using i32 = std::int32_t; using F = Family; using C = Cons;
+    using u32 = std::uint32_t; using u16 = std::uint16_t; using u8 = std::uint8_t; using i8 = std::int8_t; using i32 = std::int32_t; using F = Family; using C = Cons;
 #if defined(W1_PORT)   // a test: the bit-exact double-precision pow and exp of KCore.h, as W0's P1 had them
     MFO_HD inline float Exp2(float x) { return ::K::Exp(x * 0.693147180559945f); }
     MFO_HD inline float Log2(float x) { return __builtin_amdgcn_logf(x); }
@@ -446,6 +446,6 @@ namespace W1 {
     struct HostP {
         template <class Fn> void Each(int n, Fn&& f) { for (int i = 0; i < n; ++i) f(i); }
         template <class Fn> void One(Fn&& f) { f(); }
-        static void Max(float* a, float v) { if (v > *a) *a = v; } static void Min(float* a, float v) { if (v < *a) *a = v; } static int Take(i32* a) { return (*a)++; }
+        static void Or(u32* a, u32 v) { *a |= v; } static void Max(float* a, float v) { if (v > *a) *a = v; } static void Min(float* a, float v) { if (v < *a) *a = v; } static int Take(i32* a) { return (*a)++; }
     };
 }
