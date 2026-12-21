@@ -273,10 +273,10 @@ wait   # every background step
 # ── instr: the same work counted in instructions, base against new ──
 IKINDS=("v4|--world v4 --classes knight,mage --seeds 1 --fights 6" "modetest|--mode-test --move-caps strict --mode-n 6 --mode-fights 4"
         "strict|--world v4 --position-road strict --move-caps strict --classes archer,healer --seeds 1 --fights 4")
-FN_Decide='MFO::Iaus::Decide('; FN_Learner='MFO::Iaus::ReachBook::Book::Observe('   # the readers of a book are inlined into their callers: Observe is what can be named
-# fn_ir <callgrind file> <function up to its bracket>: the function's own symbol's inclusive count (not its lambdas'); the largest when the compiler cloned it
+FN_Decide='MFO::Iaus::Decide('; FN_Learner='MFO::Iaus::ReachBook::Book::Observe(|MFO::Iaus::ReachBook::ObserveInto<MFO::Iaus::ReachBook::Book>('   # base | new (the forwarder is inlined); the readers of a book are inlined into their callers: Observe is what can be named
+# fn_ir <callgrind file> <function up to its bracket, or several with |>: the function's own symbol's inclusive count (not its lambdas'); the largest when the compiler cloned it
 fn_ir() { callgrind_annotate --inclusive=yes --threshold=100 --auto=no "$1" 2>/dev/null \
-    | awk -v f="$2" '{ i = index($0, f); if (!i || index($0, "::{lambda") || substr($0, i - 1, 1) != ":" || !match($0, /^ *[0-9,]+ \(/)) next; v = $1; gsub(",", "", v); if (v + 0 > m) m = v + 0 } END { if (m) printf "%.0f\n", m }'; }
+    | awk -v f="$2" 'BEGIN { nf = split(f, F, "|") } { i = 0; for (k = 1; k <= nf && !i; ++k) i = index($0, F[k]); if (!i || index($0, "::{lambda") || substr($0, i - 1, 1) !~ /[: ]/ || !match($0, /^ *[0-9,]+ \(/)) next; v = $1; gsub(",", "", v); if (v + 0 > m) m = v + 0 } END { if (m) printf "%.0f\n", m }'; }
 s_instr() { local d="$OUTD/instr" k n a b ib in f fv bad=0; local -a pids=(); rm -rf "$d"; mkdir -p "$d"; : > "$OUTD/instr.txt"
     for k in "${IKINDS[@]}"; do n="${k%%|*}"; a="${k#*|}"; for b in base new; do
         # shellcheck disable=SC2086
