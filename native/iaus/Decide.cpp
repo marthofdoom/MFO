@@ -220,6 +220,7 @@ namespace MFO::Iaus {
             if (runPos == 0) {
                 pick = 0;
             } else {
+                if (runPos < 0) { d.verdict = Verdict::Idle; return d; }   // MFO-B993: the pool is empty and nothing runs: there is no step to hold
                 d.verdict = Verdict::Hold;
                 d.order.push_back(stepFor(static_cast<std::size_t>(runPos)));
                 return d;
