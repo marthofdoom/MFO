@@ -4919,3 +4919,14 @@ Reviewer's text: "A flag raised by an earlier direct `q::CastRay` or `path::Find
 
 ### MFO-B1021 (SEV-5) -- MAP.md G5a entry: EnvCapsFor field names and FactsOf's file are wrong (review F5)
 Reviewer's text: "real ones: tris, heap, corridor, portals, path, cross. `FactsOf` is listed under `EnvQuery.cpp` but lives in `Spots.cpp`."
+
+## feat/gpu-g6n (G6n the decision in the kernel subset), raised by the coder (_agentlogs/mfo/gpu-g6n.md)
+
+### MFO-B1022 (SEV-4) -- the ReachBook learner is NOT in the kernel subset: the plan's STOP condition is met (needs a ruling BEFORE G6b, which copies `Ctl::reach`)
+`gpu-g6-plan.md` row G6n and trap 8: an iteration of the learner's map is a STOP. `iaus/ReachBook.h:99` `Book::ComboEdge` loops over `w->seq` (`std::unordered_map`) for the largest known value. It was reported, no ruling had come when the slice closed, so `ReachBook.h` and `Reach.h` are untouched. By reading, not tested: the loop is a max over values that are finite and above 0 (`Learner::Reset` takes only a finite start > 0, `Solve` clamps to 0.5 .. 2 x start), so its answer does not depend on the order and a sorted `Kern::KMap` (G5b's `KList.h`) would give the same bits. To close: a ruling, then the move with a fuzz that shuffles the insertion order and a plant that makes the loop depend on it.
+
+### MFO-B1023 (SEV-5) -- two texts to fold once G5b and G6n are both merged
+`Kernel::CastTier` / `kCastTiers` (`KDecide.h`) repeat `Light::CastTier` / `kCastTiers` (`iaus/Light.h`), because `Light.h` was G5b's file while G6n was written. Nothing calls the `Light.h` pair any more: delete it there (the fuzz compares the two until then, `DecideProbe.inc`). `KDecide.h` `DropIf` does what G5b's `Kern::erase_if` does: use that one.
+
+### MFO-B1024 (SEV-5) -- `TopSpellPairs` is still host text (G6e needs it)
+`iaus/Generate.cpp` `TopSpellPairs` (12 lines) fills the list `NextAskList` reads. The plan's G6n list does not name it, so it was left. The sim's `Policy.h` serve calls it, so G6e moves it to `kernel/KDecide.h` with a bound of `a_n` rows.

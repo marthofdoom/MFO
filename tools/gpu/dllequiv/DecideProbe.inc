@@ -108,7 +108,7 @@ void DecideCase(const Tuning& a_base) {
     Tuning t = a_base;
     for (auto& sh : t.sharp) if (Ri(2) == 0) { sh.k = Ri(8); sh.floor = 0.5f + U01() * 0.5f; sh.tau = Ri(3) == 0 ? 0.0f : U01() * 0.2f; }
     for (std::size_t i = 0; i < kFamilies; ++i) if (Ri(3) == 0) t.actionWeight[i] = Ri(12) == 0 ? 0.0f : U01() * 2.5f;
-    if (Ri(2) == 0) t.tieEps = U01() * 0.05f;
+    if (Ri(2) == 0) t.tieEps = Ri(5) == 0 ? 0.0f : U01() * 0.05f;   // 0: no cluster, the rank order's own key decides
     if (Ri(2) == 0) t.actFloor = U01() * 0.3f;
     if (Ri(2) == 0) t.momentum = 1.0f + U01();
     if (Ri(2) == 0) t.postureMomentum = 1.0f + U01();

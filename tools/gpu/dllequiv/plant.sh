@@ -393,7 +393,7 @@ PLANTS=(
     "native/iaus/kernel/KDecide.h|s/if \(i != pick\) d\.order\.push_back\(stepFor\(i\)\);/if (i > pick) d.order.push_back(stepFor(i));/|dec-walk"
     "native/iaus/kernel/KDecide.h|s/for \(const Scored& s : d\.ranked\) if \(s\.running\) \{ put\(s\); break; \}//|dec-top-running"
     "native/iaus/kernel/KDecide.h|s/if \(n >= a_cap [^ ]+ s\.idx >= Kern::Count\(cands\)\) return;/if (n >= a_cap - 1 or s.idx >= Kern::Count(cands)) return;/|dec-top-cap"
-    "native/iaus/kernel/KDecide.h|s/!\(a\.f\.hardCooldownSec > 0\.0f && a\.f\.hardCooldownLeft > 0\.0f\)\) \{ reached = true;/) { reached = true;/|dec-far-cooldown"
+    "native/iaus/kernel/KDecide.h|s/a\.target == c\.target && !\(a\.f\.hardCooldownSec > 0\.0f && a\.f\.hardCooldownLeft > 0\.0f\)\) \{ reached/a.target == c.target) { reached/|dec-far-cooldown"
     "native/iaus/kernel/KDecide.h|s/!h\.f\.recipientSelf && r\.score >= t\.moveHealYield \* o\.score\)/r.score >= t.moveHealYield * o.score)/|dec-far-self"
     "native/iaus/kernel/KDecide.h|s/if \(!\(s >= t\.actFloor\)\) continue;//|dec-far-floor"
     "native/iaus/kernel/KDecide.h|s/\(s == far\[same\]\.score && TieKeyLess\(c, a_move\[far\[same\]\.idx\]\)\)\)/false)/|dec-far-tie"
