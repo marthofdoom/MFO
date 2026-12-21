@@ -16,59 +16,28 @@
 //                 in for the engine's.
 //   BuildGrid / BuildWalls / LabelComponents   the derived tables, built once per snapshot.
 //
+// ONE TEXT FOR THE GPU TOO (GPU slice G5a): the plain types are kernel/KEnv.h (included here, same names), the queries' bodies are kernel/KEnvQuery.h
+// and KPath.h, templated over the view. EnvQuery.cpp and PathSearch.cpp hold the builders and one call each with the types below.
+//
 // TO ADD OR CHANGE
-//   a link kind's meaning ........ kLinkKinds below (one table)
-//   a path cost .................. PathTuning (one table), read only in PathSearch.cpp
-//   a sight rule or threshold .... SightTuning (one table), read only in EnvQuery.cpp
-//   a geometric fact ............. a function here, filled in one place
+//   a link kind's meaning ........ kLinkKinds (kernel/KEnv.h, one table)
+//   a path cost .................. PathTuning (kernel/KEnv.h, one table), read only in kernel/KPath.h
+//   a sight rule or threshold .... SightTuning (kernel/KEnv.h, one table), read only in kernel/KEnvQuery.h and by BuildWalls
+//   a geometric fact ............. its body in kernel/KEnvQuery.h, its declaration here, one call in EnvQuery.cpp
+//   a member a query reads ....... the host type here, its kernel twin and the contract line (kernel/KEnv.h)
 //
 // LINK KINDS (tools/envextract README, decoded from the data's direction and the community enum, NOT observed in game):
 //   0 two-way walk edge. 1 ledge UP, never walked. 2 one-way DROP down. 3 enable / disable portal, closed by default.
 // marth 11-23: a drop is used only by a walker whose abilities say so, and that default is OFF until the field probe has
 // seen a follower take one.
+#include "iaus/kernel/KEnv.h"   // Vec3, Edge, Tri, Door, Wall, Walker, PathTuning, SightTuning, PathPoint, Walk, Sight
+
 #include <cstddef>
 #include <cstdint>
 #include <span>
 #include <vector>
 
 namespace MFO::Iaus::Env {
-
-    struct Vec3 { float x = 0.0f, y = 0.0f, z = 0.0f; };
-
-    // What lies across a triangle's edge.
-    enum class Edge : std::uint8_t {
-        Wall = 0,   // nothing walkable: the mesh ends here
-        Walk,       // an ordinary neighbour, both ways
-        Drop,       // a one-way drop DOWN to nb (the landing triangle need not touch this edge)
-        LedgeUp,    // the reverse of a drop: never an edge for a walker
-        Portal,     // enable / disable portal: closed unless View::portalsOpen
-        Border,     // the snapshot ends here (a cell that is not loaded, the window's edge). Not a wall for sight
-    };
-    // The file's LINK.kind -> Edge. The ONE table of what a link kind means.
-    inline constexpr Edge kLinkKinds[4] = { Edge::Walk, Edge::LedgeUp, Edge::Drop, Edge::Portal };
-
-    enum TriFlag : std::uint8_t { kTriWater = 1, kTriPreferred = 2, kTriNoLarge = 4 };
-
-    struct Tri {
-        std::uint32_t v[3] = { 0, 0, 0 };          // vertex indexes. Edge k runs v[k] -> v[(k + 1) % 3]
-        std::int32_t  nb[3] = { -1, -1, -1 };      // the triangle across edge k (Walk, Drop, LedgeUp, Portal), else -1
-        Edge          kind[3] = { Edge::Wall, Edge::Wall, Edge::Wall };
-        std::uint8_t  flags = 0;                   // TriFlag
-        std::int32_t  door = -1;                   // index into View::doors when a door stands on this triangle
-    };
-
-    enum class DoorState : std::uint8_t { Open = 0, Closed, Locked };
-    // One row per triangle a door stands on. id: the door's own reference, triangles that share it open together. leaf: the builder knows where
-    // the door's leaf stands (a to b, floor z0 to top z1), and sight is tested against that instead of against the whole triangle.
-    struct Door { std::int32_t tri = -1; DoorState state = DoorState::Closed; std::uint32_t key = 0; std::uint32_t id = 0;
-                  bool leaf = false; float ax = 0, ay = 0, bx = 0, by = 0, z0 = 0, z1 = 0; };
-
-    // A sight blocker raised on a mesh edge. The interior of the mesh is on the LEFT of a -> b. At a point of the edge
-    // whose height is ez the wall stands from ez + lo to ez + hi.
-    //   Solid : a wall. It blocks unless the ray is back on the mesh within SightTuning::gapU (furniture, a pillar).
-    //   Face  : a cliff face under a ledge, or over the foot of one. It blocks whatever follows.
-    enum class WallKind : std::uint8_t { Solid = 0, Face };
-    struct Wall { float ax = 0, ay = 0, az = 0, bx = 0, by = 0, bz = 0, lo = 0, hi = 0; WallKind kind = WallKind::Solid; };
 
     // Point location and ray walking: a uniform grid over x and y, rows of triangle and wall indexes per cell.
     struct Grid {
@@ -90,48 +59,7 @@ namespace MFO::Iaus::Env {
         std::uint64_t stamp = 0;               // changes when a door or a triangle changes: every cache keys on it
     };
 
-    // Who walks.
-    struct Walker {
-        float radius = 35.0f;
-        bool  opensDoors = true;     // a closed door costs him its open time. false = it blocks him
-        bool  unlocks = false;       // he has the key or a pick road
-        bool  large = false;         // closed out of NoLargeCreatures triangles
-        bool  drops = false;         // may take a Drop edge (iaus/Traversal.h will fill this, batch M2)
-        float maxDrop = 0.0f;        // the deepest drop he takes, units
-    };
-
-    // THE PATH COSTS. One table. Each value is a MODEL until the field leg log (travelled length against FindPath's) fits it.
-    struct PathTuning {
-        float preferredMult = 0.85f;   // length x this on a preferred-path triangle (MODEL: the engine prefers them)
-        float waterMult     = 1.8f;    // followers wade (README "Water"): a cost, not a wall
-        float doorOpenU     = 370.0f;  // a closed door he can open: about a second at the run speed
-        float unlockU       = 1500.0f; // a locked door he can unlock
-        float dropBaseU     = 150.0f;  // a drop: the landing, plus dropPerU per unit of height
-        float dropPerU      = 0.5f;
-        float blockPenalty  = 1.0e6f;  // an edge he cannot open. A path that needs one is BLOCKED there
-        float cornerInset   = 0.6f;    // corners stand this share of his radius inside the portal's end
-        int   maxExpand     = 20000;   // triangles closed before the search gives up and returns the nearest point it reached (0 = no cap). A loaded
-                                       // area is a few thousand triangles: the cap bounds one search on a mesh that is larger or broken
-    };
-    inline constexpr PathTuning kPathTuning{};
-
-    // THE SIGHT RULES. One table. The geometry layer reads windows, railings and low walls as solid and misses thin
-    // statics on walkable floor (iaus-sim-v4.md 8.5). Its error against the engine's rays is not measured yet.
-    struct SightTuning {
-        float gapU         = 80.0f;    // interior: off-mesh space narrower than this is furniture, not a wall
-        float gapExteriorU = 256.0f;   // exterior: a rock or a tree's hole. ASSUMPTION
-        float wallH        = 280.0f;   // a wall stands this high over its floor edge
-        float wallBelow    = 24.0f;    // and this far under it
-        float stepH        = 64.0f;    // two floors closer in height than this are one level
-        float probeU       = 160.0f;   // how far past an edge the builder looks for the next floor
-        float cliffMaxH    = 4000.0f;  // a higher floor farther up than this is not this edge's cliff
-        bool  terrain      = true;     // rays are also tested against the mesh's own triangles (a ridge, a floor above)
-        bool  walls        = true;
-    };
-    inline constexpr SightTuning kSightTuning{};
-
-    enum class Corner : std::uint8_t { Walk = 0, DropStart, DropLand, Goal };
-    struct PathPoint { Vec3 p; std::int32_t tri = -1; Corner kind = Corner::Walk; };
+    [[nodiscard]] inline const Grid* GridOf(const View& a_v) { return a_v.grid; }   // the view's grid, as the templates ask for it
 
     struct Path {
         std::vector<PathPoint> pts;        // the corners after the start, the last one is the goal (or where the path ends)
@@ -152,13 +80,13 @@ namespace MFO::Iaus::Env {
     struct Scratch {
         std::vector<float> g; std::vector<std::int32_t> parent; std::vector<std::uint8_t> state; std::vector<std::uint32_t> mark; std::vector<Vec3> entry;
         std::uint32_t gen = 0;
-        struct Node { float f; std::int32_t tri; };
+        using Node = SearchNode;
         std::vector<Node> heap;
-        struct Step { std::int32_t tri; std::int8_t edge; };   // edge = the edge of the PREVIOUS triangle he came through
+        using Step = CorridorStep;
         std::vector<Step> corridor;
-        struct Portal { Vec3 l, r; std::int32_t tri; };
+        using Portal = FunnelPortal;
         std::vector<Portal> portals;
-        struct Cross { float t; bool leaving; };
+        using Cross = WallCross;
         std::vector<Cross> cross;
     };
 
@@ -173,10 +101,6 @@ namespace MFO::Iaus::Env {
     [[nodiscard]] float OutsideBy(const View& a_v, std::int32_t a_tri, float a_x, float a_y);
 
     // ── a straight walk ──
-    // reached = the walk got to a_to's x, y. THAT IS NOT "he is there": on stacked floors the same x, y exists on every storey. zMiss is the height of
-    // where the walk ended less a_to.z, and At() is the answer to "did he arrive at that point". Use At() whenever a_to carries a real height.
-    struct Walk { Vec3 end; std::int32_t tri = -1; bool reached = false; Edge hit = Edge::Wall; std::int32_t hitTri = -1; std::int8_t hitEdge = -1; std::int32_t door = -1; float zMiss = 0.0f;
-                  [[nodiscard]] bool At(float a_tol = 16.0f) const { return reached && zMiss <= a_tol && zMiss >= -a_tol; } };
     // From a_from (inside a_tri) toward a_to in x, y. Crosses Walk edges only. A closed door stops it (door = its index): at the door's leaf when
     // the row carries one, else at the edge of the door's triangle. A triangle his body class is closed out of stops it too.
     [[nodiscard]] Walk WalkLine(const View& a_v, std::int32_t a_tri, Vec3 a_from, Vec3 a_to, const Walker& a_who);
@@ -187,8 +111,6 @@ namespace MFO::Iaus::Env {
     bool FindPath(const View& a_v, const PathQuery& a_q, Scratch& a_s, Path& a_out, const PathTuning& a_t = kPathTuning);
 
     // ── sight ──
-    enum class Blocker : std::uint8_t { None = 0, Wall, Face, Terrain, Door };
-    struct Sight { bool clear = true; Blocker by = Blocker::None; float t = 1.0f; };
     // a_endMargin: the ray is aimed AT a body, whose own capsule must not be the thing called a wall (native Sightline.cpp ends its rays 48 short).
     // A wall, a door or a floor met from ABOVE within that margin of the end is ignored. A floor met from BELOW always blocks: cutting the ray short
     // instead would let a look straight up end under the floor the target stands on and read as clear.
@@ -206,5 +128,18 @@ namespace MFO::Iaus::Env {
     void IndexWalls(Grid& a_g, std::span<const Wall> a_walls);
     // walk: joined by Walk edges only (doors count as open). weak: joined by any link. Id 0 is the largest by triangle count.
     void LabelComponents(std::span<const Tri> a_tris, std::vector<std::uint32_t>& a_walk, std::vector<std::uint32_t>& a_weak);
+
+    // ── the kernel's view (GPU slice G5a) ──
+    // The view over the same arrays, with crossCap filled. Only for a view Invalid accepted: the queries check no bounds.
+    // Nothing is copied: a_v's arrays must outlive it. cen / in / out / wallVert stay empty (slice G5b).
+    [[nodiscard]] ViewK KernelViewOf(const View& a_v);
+
+    // Who answers the route search's TriAt and WalkLine on the host: the out-of-line functions above (kernel/KPath.h).
+    struct HostOps {
+        [[nodiscard]] std::int32_t TriAt(const View& a_v, Vec3 a_p) const { return Env::TriAt(a_v, a_p); }
+        [[nodiscard]] Walk WalkLine(const View& a_v, std::int32_t a_tri, Vec3 a_from, Vec3 a_to, const Walker& a_who) const { return Env::WalkLine(a_v, a_tri, a_from, a_to, a_who); }
+    };
+
+    static_assert(EnvContract<View> && PathQueryContract<PathQuery> && ScratchContract<Scratch> && PathContract<Path>, "a host type breaks the queries' contract");
 
 }

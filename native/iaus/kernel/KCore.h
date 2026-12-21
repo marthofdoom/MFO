@@ -48,6 +48,9 @@ namespace MFO::Kern {
         MFO_HD constexpr int size() const { return count; }
         MFO_HD constexpr bool empty() const { return count == 0; }
         MFO_HD constexpr T& operator[](int i) const { return data[i]; }
+        template <class I>
+            requires std::is_same_v<I, std::size_t>
+        MFO_HD constexpr T& operator[](I i) const { return data[i]; }   // G5a: a text that also indexes a std::span
         MFO_HD constexpr T* begin() const { return data; }
         MFO_HD constexpr T* end() const { return data + count; }
     };
@@ -95,6 +98,8 @@ namespace K {
     MFO_HD constexpr float Abs(float x) { return FromBits(Bits(x) & 0x7fffffffu); }
     MFO_HD constexpr float Pow2i(int e) { return FromBits(static_cast<std::uint32_t>(e + 127) << 23); }          // e in [-126, 127]
     MFO_HD constexpr double Pow2iD(int e) { return FromBitsD(static_cast<std::uint64_t>(e + 1023) << 52); }     // e in [-1022, 1023]
+    // static_cast<int>(x), and x86's answer (INT_MIN) where C++ has none: a NaN, or a value no int holds. The device's own conversion saturates.
+    MFO_HD constexpr int ToInt(float x) { return x >= -2147483648.0f && x < 2147483648.0f ? static_cast<int>(x) : -2147483647 - 1; }
     // round to nearest even, |x| < 2^22 / 2^51 (the magic-number add, exact under the shared flags)
     MFO_HD inline float RintSmall(float x) { const float m = 12582912.0f; return (x + m) - m; }
     MFO_HD inline double RintSmallD(double x) { const double m = 6755399441055744.0; return (x + m) - m; }
@@ -113,6 +118,18 @@ namespace K {
         MFO_HD inline float Sqrt(float x) { return __builtin_sqrtf(x); }   // klint-allow(builtin-math): host only (sqrtss)
         MFO_HD inline double SqrtD(double x) { return __builtin_sqrt(x); }  // klint-allow(builtin-math): host only (sqrtsd)
 #endif
+
+        // IEEE floor and ceil, every float (G5a): exact, the zero's sign kept (floor(-0) = -0, ceil(-0.5) = -0). Past 2^23 a float is whole.
+        MFO_HD constexpr float Floor(float x) {
+            if (!((Bits(x) & 0x7fffffffu) < 0x4b000000u)) return x;
+            const float t = static_cast<float>(static_cast<int>(x));
+            return FromBits(Bits(t > x ? t - 1.0f : t) | (Bits(x) & 0x80000000u));
+        }
+        MFO_HD constexpr float Ceil(float x) {
+            if (!((Bits(x) & 0x7fffffffu) < 0x4b000000u)) return x;
+            const float t = static_cast<float>(static_cast<int>(x));
+            return FromBits(Bits(t < x ? t + 1.0f : t) | (Bits(x) & 0x80000000u));
+        }
 
         // glibc 2.35+'s hypotf: the float squares are exact in double, one rounded sum, one correctly rounded double sqrt, then to float.
         // G2 rewrite for host speed (G0's float version cost 13 ns against glibc's 6.7). Same bits as glibc 2.41's hypotf on finite input.
@@ -341,6 +358,8 @@ namespace K {
     inline float Cos(float x) { return std::cos(x); }                    // klint-allow(libm): MSVC forward
     inline float Atan(float x) { return std::atan(x); }                  // klint-allow(libm): MSVC forward
     inline float Atan2(float y, float x) { return std::atan2(y, x); }    // klint-allow(libm): MSVC forward
+    inline float Floor(float x) { return std::floor(x); }                // MSVC forward (G5a)
+    inline float Ceil(float x) { return std::ceil(x); }                  // MSVC forward (G5a)
 #else
     MFO_HD inline float Sqrt(float x) { return Port::Sqrt(x); }
     MFO_HD inline float Hypot(float x, float y) { return Port::Hypot(x, y); }
@@ -351,6 +370,8 @@ namespace K {
     MFO_HD inline float Cos(float x) { return Port::Cos(x); }
     MFO_HD inline float Atan(float x) { return Port::Atan(x); }
     MFO_HD inline float Atan2(float y, float x) { return Port::Atan2(y, x); }
+    MFO_HD inline float Floor(float x) { return Port::Floor(x); }
+    MFO_HD inline float Ceil(float x) { return Port::Ceil(x); }
 #endif
 
     // ── Philox 4x32-10 (Salmon et al. 2011, Random123's constants): a counter-based generator, the same bits on every compiler and device ──
