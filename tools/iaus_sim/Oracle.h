@@ -439,6 +439,9 @@ namespace Sim {
     // on which options stand, so tools/iaus_sim/oracle_replay.py can replay ANY race rule on the very rollouts the full race saw.
     inline std::FILE* g_oracleDump = nullptr;
     inline int g_oracleDumpWhat = 3;   // S5-F `--oracle-dump-only actions|orders`: 1 the action races, 2 the order races, 3 both
+    // `--oracle-dump-streams N`: every option is dumped on N streams and N fresh ones (never fewer than the ceiling), so a replayed rule can be judged on streams it never read.
+    // `--oracle-dump-every N`: only every Nth race of each kind is dumped (decisions of more fights for the same cost). The fight itself is the same with or without either.
+    inline int g_oracleDumpStreams = 0, g_oracleDumpEvery = 1;
     // S5-F: a dumped race also carries what the strict road's pick reads (Choose): `pick` (the option played), `di` / `dl` (the defaults Choose was given, -1 none),
     // and per option `f`, its FRESH streams (FreshOf: kFreshK + k, k < the ceiling), plus for an order race `g`, the first option that is the same order (OrdOpt::Same,
     // what row() groups by). The fresh streams are paid only by the dump. oracle_replay.py --check replays race AND pick to the dump's own.
@@ -502,6 +505,7 @@ namespace Sim {
         long decisions = 0, disagreed = 0; double dUSum = 0;
         std::map<std::string, SitRec>* sit = nullptr;          // --gap-dump: the subject's divergences (SitRec above)
         std::array<long, kFamilies>* gen = nullptr;            // --gap-dump: candidates his generator offered per family, summed over the oracle's decisions for him
+        std::array<long, 2> dumped{};                          // --oracle-dump-every: the subject's action / order races so far
         long subjDec = 0;                                      // --gap-dump: the oracle's decisions for the subject
         RegretLog* reg = nullptr;                              // --spell-regret: the subject's spell regret (RegretLog above)
 
@@ -739,11 +743,11 @@ namespace Sim {
                 const auto row = [&](int i) { int b = i; for (std::size_t j = 0; j < N; ++j) if (opt[j].Same(opt[static_cast<std::size_t>(i)]) && (U[j].size() > U[static_cast<std::size_t>(b)].size() || (U[j].size() == U[static_cast<std::size_t>(b)].size() && R.u[j] > R.u[static_cast<std::size_t>(b)]))) b = static_cast<int>(j); return b; };
                 if (!g_moveFault->oracleBest) { dumpDi = row(ii); dumpDl = last != ii ? row(last) : -1; pk = Choose(R, dumpDi, dumpDl, FreshOf(F, seed, roll, rolls)); } best = pk.best; }
             else if (R.alive[static_cast<std::size_t>(last)] && R.u[static_cast<std::size_t>(last)] >= R.u[best] - 0.3) best = static_cast<std::size_t>(last);   // a person does not dither
-            if (g_oracleDump && subj && (g_oracleDumpWhat & 2)) {
-                bool comma = false;
+            if (g_oracleDump && subj && (g_oracleDumpWhat & 2) && dumped[1]++ % std::max(1, g_oracleDumpEvery) == 0) {
+                bool comma = false; const int dumpK = std::max(R.ceil, g_oracleDumpStreams);
                 std::string o = "{\"t\":" + std::to_string(F.now) + ",\"order\":1,\"n\":" + std::to_string(R.n) + DumpRaceTag(orderPairW(), R.ceil) + ",\"best\":" + std::to_string(R.best) + ",\"last\":" + std::to_string(last) + ",\"pick\":" + std::to_string(best) + ",\"di\":" + std::to_string(dumpDi) + ",\"dl\":" + std::to_string(dumpDl) + (leads() ? ",\"lead\":1" : "") + ",\"opts\":[";
-                for (std::size_t i = 0; i < N; ++i) { std::vector<double> full = U[i]; for (int k = static_cast<int>(full.size()); k < R.ceil; ++k) { Fight G = Stream(F, R.s0, k); if (!roll(G, i)) break; full.push_back(Utility(G)); }
-                    std::vector<double> fr; for (int k = 0; k < R.ceil; ++k) { Fight G = Stream(F, R.s0, kFreshK + k); if (!roll(G, i)) break; fr.push_back(Utility(G)); }
+                for (std::size_t i = 0; i < N; ++i) { std::vector<double> full = U[i]; for (int k = static_cast<int>(full.size()); k < dumpK; ++k) { Fight G = Stream(F, R.s0, k); if (!roll(G, i)) break; full.push_back(Utility(G)); }
+                    std::vector<double> fr; for (int k = 0; k < dumpK; ++k) { Fight G = Stream(F, R.s0, kFreshK + k); if (!roll(G, i)) break; fr.push_back(Utility(G)); }
                     std::size_t g = i; for (std::size_t j = 0; j < i; ++j) if (opt[j].Same(opt[i])) { g = j; break; }
                     o += std::string(comma ? "," : "") + "{\"l\":\"" + label(opt[i]) + "\",\"tg\":" + std::to_string(opt[i].pick.act.target) + ",\"form\":" + std::to_string(opt[i].pick.act.form) + ",\"key\":" + std::to_string(opt[i].pick.spot ? opt[i].pick.key : 0) + ",\"paired\":" + std::to_string(int(opt[i].paired)) + ",\"n0\":" + std::to_string(U[i].size()) + ",\"iaus\":" + std::to_string(int(opt[i].iaus)) + ",\"g\":" + std::to_string(g) + ",\"gd\":" + std::to_string(int(static_cast<int>(i) == last || i == 0)) + ",\"u\":[";
                     for (std::size_t z = 0; z < full.size(); ++z) { char nb[32]; std::snprintf(nb, sizeof nb, "%s%.9f", z ? "," : "", full[z]); o += nb; } o += "],\"f\":[";
@@ -858,10 +862,10 @@ namespace Sim {
                 dumpDi = di; dumpDl = held1 || di < 0 ? dl : -1; const Pick pk = Choose(R, di, dumpDl, FreshOf(F, s0, roll, st.rollouts)); best = pk.best; const bool act1 = opt[best].k && opt[best].ext == Ext::None;
                 if (pk.left && act1) won = { true, KeyOf(*opt[best].k) }; else if (!(act1 && won.first && KeyOf(*opt[best].k) == won.second)) won.first = false; }
             else if (c.hasLastKey) for (std::size_t i = 0; i < N; ++i) if (alive[i] && opt[i].k && opt[i].ext == Ext::None && KeyOf(*opt[i].k) == c.lastKey && u[i] >= u[best] - 0.3) { best = i; break; }
-            if (g_oracleDump && subj && (g_oracleDumpWhat & 1)) {
+            if (g_oracleDump && subj && (g_oracleDumpWhat & 1) && dumped[0]++ % std::max(1, g_oracleDumpEvery) == 0) { const int dumpK = std::max(ceil, g_oracleDumpStreams);
                 std::string o = "{\"t\":" + std::to_string(F.now) + ",\"n\":" + std::to_string(n) + DumpRaceTag(pairW(), ceil) + ",\"best\":" + std::to_string(R.best) + ",\"pick\":" + std::to_string(best) + ",\"di\":" + std::to_string(dumpDi) + ",\"dl\":" + std::to_string(dumpDl) + (leads() ? ",\"lead\":1" : "") + ",\"last\":" + std::to_string([&] { if (c.hasLastKey) for (std::size_t i = 0; i < N; ++i) if (opt[i].k && opt[i].ext == Ext::None && KeyOf(*opt[i].k) == c.lastKey) return static_cast<int>(i); return -1; }()) + ",\"opts\":[";
                 for (std::size_t i = 0; i < N; ++i) { std::vector<double> full = U[i];
-                    if (!full.empty()) for (int k = static_cast<int>(full.size()); k < ceil; ++k) { Fight G = Stream(F, s0, k); if (!roll(G, i)) break; full.push_back(Utility(G)); }
+                    if (!full.empty()) for (int k = static_cast<int>(full.size()); k < dumpK; ++k) { Fight G = Stream(F, s0, k); if (!roll(G, i)) break; full.push_back(Utility(G)); }
                     const Candidate* k = opt[i].k; const int bi = k ? BookIndex(c, k->form) : -1; char buf[512]; buf[0] = 0;
                     if (bi >= 0 && opt[i].ext == Ext::None) { const SimSpell& sp = c.build->spells[static_cast<std::size_t>(bi)]; const SpellEntry& e = c.book.entries[static_cast<std::size_t>(bi)]; const Body* tg = F.Find(k->target);
                         float el = 0, mr = 0; if (tg) { el = std::clamp(F.ResistOf(*tg, sp.e.resistAv) / 100.0f, -1.0f, 1.0f); mr = std::clamp(F.ResistOf(*tg, kAvResistMagic) / 100.0f, -1.0f, 1.0f); }
@@ -870,7 +874,7 @@ namespace Sim {
                     o += std::string(i ? "," : "") + "{\"l\":\"" + opt[i].Label() + "\",\"tg\":" + std::to_string(k ? k->target : opt[i].target) + ",\"form\":" + std::to_string(k ? k->form : 0u) + ",\"n0\":" + std::to_string(U[i].size())
                         + ",\"iaus\":" + std::to_string(int(iausPick && k && opt[i].ext == Ext::None && KeyOf(*k) == KeyOf(*iausPick))) + ",\"gd\":" + std::to_string([&] { if (!k || opt[i].ext != Ext::None) return 0; const Key ky = KeyOf(*k); if ((iausPick && ky == KeyOf(*iausPick)) || (c.hasLastKey && ky == c.lastKey)) return 1; for (std::size_t a = 0; a < altKey.size(); ++a) if (altHas[a] && ky == altKey[a]) return 1; return 0; }()) + buf + ",\"u\":[";
                     for (std::size_t q = 0; q < full.size(); ++q) { char nb[32]; std::snprintf(nb, sizeof nb, "%s%.4f", q ? "," : "", full[q]); o += nb; }
-                    o += "],\"f\":["; if (!U[i].empty()) for (int q = 0; q < ceil; ++q) { Fight G = Stream(F, s0, kFreshK + q); if (!roll(G, i)) break; char nb[32]; std::snprintf(nb, sizeof nb, "%s%.4f", q ? "," : "", Utility(G)); o += nb; }
+                    o += "],\"f\":["; if (!U[i].empty()) for (int q = 0; q < dumpK; ++q) { Fight G = Stream(F, s0, kFreshK + q); if (!roll(G, i)) break; char nb[32]; std::snprintf(nb, sizeof nb, "%s%.4f", q ? "," : "", Utility(G)); o += nb; }
                     o += "]}"; }
                 o += "]}\n"; std::fputs(o.c_str(), g_oracleDump); std::fflush(g_oracleDump); }   // one fputs per decision: whole lines from every worker thread
             // what IAUS's own pick costs: the oracle's PAIRED lead over it, on the streams both ran (an option dropped early ran fewer)
