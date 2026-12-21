@@ -234,8 +234,9 @@ namespace MFO::Kern {
     }
     template <class L>
     MFO_HD constexpr void DropFront(L& a_l, std::size_t a_n) {
-        for (std::size_t i = a_n; i < Count(a_l); ++i) a_l[i - a_n] = a_l[i];
-        a_l.resize(Count(a_l) - a_n);
+        const std::size_t n = Count(a_l), k = a_n < n ? n - a_n : 0;
+        for (std::size_t i = 0; i < k; ++i) a_l[i] = a_l[a_n + i];
+        a_l.resize(k);
     }
     // The first index a_is accepts, a_n when none.
     template <class T, class Is>
