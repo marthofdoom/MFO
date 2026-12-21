@@ -104,12 +104,12 @@ void LearnCase() {
     for (int i = 0; i < (big ? n : nk); ++i) { keys.emplace_back(static_cast<std::uint32_t>(0x14 + Ri(3)), static_cast<std::uint32_t>(big ? 1000 + i : 0x10000 + Ri(4))); seeds.push_back(seedOf()); }
     std::vector<Outcome> in; const int chain = 1 + Ri(20);
     for (int i = 0; i < n; ++i) {
-        const std::size_t k = static_cast<std::size_t>(big ? i : Ri(nk));
+        const std::size_t k = static_cast<std::size_t>(big ? (i < 530 ? i : i - 530) : Ri(nk));   // big: the first weapons come back after the restart, with nothing left of them
         const float seed = Ri(30) == 0 ? seedOf() : seeds[k], about = seed > 0.0f && seed < 1000.0f ? seed : 100.0f;
         const float dist = Ri(40) == 0 ? -1.0f : Ri(40) == 0 ? std::numeric_limits<float>::quiet_NaN() : Ri(12) == 0 ? 0.25f * about * static_cast<float>(Ri(9)) : about * U01() * 2.2f;
         in.push_back({ keys[k].first, keys[k].second, seed, static_cast<unsigned>(Ri(chain + 1)), dist, Ri(2) == 0, Ri(25) == 0 });
     }
-    std::sort(keys.begin(), keys.end()); keys.erase(std::unique(keys.begin(), keys.end()), keys.end()); keys.emplace_back(0x99u, 0x99u);   // the last one was never seen
+    keys.resize(std::min(keys.size(), static_cast<std::size_t>(big ? 530 : nk))); std::sort(keys.begin(), keys.end()); keys.erase(std::unique(keys.begin(), keys.end()), keys.end()); keys.emplace_back(0x99u, 0x99u);   // the last one was never seen
     ReachBook::Book b; std::vector<std::uint32_t> rec; std::size_t was = 0; bool restarted = false;
     for (const Outcome& o : in) {
         if (o.ensure) b.Ensure(o.follower, o.weapon, o.seed); else b.Observe(o.follower, o.weapon, o.seed, o.steps, o.dist, o.hit);

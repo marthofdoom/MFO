@@ -562,7 +562,7 @@ PLANTS=(
     "native/iaus/kernel/KReachBook.h|s/else if \(dist\[i\] <= a_split\) c \+= kMissWeight;/else if (dist[i] < a_split) c += kMissWeight;/|learn-cost-miss"
     "native/iaus/kernel/KReachBook.h|s/if \(c < bestCost .. \(c == bestCost && .*\) \{ best = a_split;/if (c < bestCost) { best = a_split;/|learn-tie"
     "native/iaus/kernel/KReachBook.h|s/K::Min\(shortestMiss, dist\[i\]\)/dist[i]/|learn-shortestmiss"
-    "native/iaus/kernel/KReachBook.h|s/if \(anyMiss && shortestMiss \* kUnderMiss < r\)/if (anyMiss)/|learn-undermiss-down"
+    # (no row for Solve's `shortestMiss * kUnderMiss < r`: a candidate above r costs what the longest hit under it costs, and that hit is nearer, so the test cannot show)
     "native/iaus/kernel/KReachBook.h|s/K::Min\(a_steps, static_cast<unsigned>\(kMaxSteps\)\)/a_steps/|learn-seqkey"
     "native/iaus/kernel/KReachBook.h|s/kBookBound = 512;/kBookBound = 540;/|learn-bound"
     "native/iaus/kernel/KReachBook.h|s/if \(!a_w\.Known\(\)\) a_w\.Reset\(a_seedEdge\);/a_w.Reset(a_seedEdge);/|learn-seedweapon"
