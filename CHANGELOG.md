@@ -12,7 +12,7 @@ This is a small release on top of 2.11.9. On GOG it needs Harbinger v0.20.6, whi
 - **MFO now runs on the GOG version of Skyrim, 1.6.1179.** You need the Address Library for that version (`versionlib-1-6-1179-0.bin`) and the GOG build of SKSE 2.2.6. It is the same MFO file for every version, there is no separate GOG download.
 - **How this was checked.** The GOG and Steam executables were compared function by function. Everything MFO hooks, calls or reads is the same code at a new address, so each address got its own checked entry for GOG. It has not been run on a GOG install yet. If something is off there, send me MFO.log and APMF.log.
 - The other supported versions (1.6.1170, 1.5.97 and 1.7.104) use the same addresses as before.
-- **A rare bad read when picking an action is closed.** If a follower had choices but none of them could be picked, and nothing was running, MFO read past its own list. Now he waits for the next look.
+- **A possible bad read when picking an action is closed.** I found it in the code, not in a crash report. If a follower had choices but none of them could be picked, and nothing was running, MFO read past its own list. Now he waits for the next look.
 
 ## v2.11.9 -- Casters get their spells off
 
