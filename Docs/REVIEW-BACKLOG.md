@@ -4797,6 +4797,7 @@ Raised against 95c63032. Reviewer's text: "`tools/iaus_sim/const_probe.sh:18` st
 
 ### MFO-B993 (SEV-4, PRE-EXISTING, DLL out-of-range read: DRAIN BEFORE THE NEXT RELEASE CUT) -- Decide Hold path stepFor(-1) (review F2)
 Raised against 95c63032 (present on main before G3). Reviewer's text: "Decide's Hold path with an empty pool and `runPos == -1` calls `stepFor(SIZE_MAX)`, an out-of-range read ... The only real hole is a light that is itself a heal or ward, which Generate never makes. Recommendation: a one-line `runPos < 0` guard plus a harness row, as its own change."
+- CLOSED by `release/2.11.10` and `feat/gog-1179` (2026-12-20): Decide returns Idle with no step when the pool is empty and nothing runs. Harness row "B993" fails without the guard (verdict Hold, one step read before the first row) and passes with it.
 
 ### MFO-B994 (SEV-4) -- dllequiv fuzz leaves 11 of 19 ScoreTuning scalars at defaults (review F3; CARRIED INTO G4)
 Raised against 95c63032. Reviewer's text: "A swapped field in `TuneView` would pass whenever the two defaults happen to be equal ... The fuzz should randomise every member before G4 touches `TuneView`."
