@@ -8,6 +8,14 @@
 > 3. Oracle ties: early stop ALLOWED in real races (replaces "screening stages only"), once confirmed with oracle_replay.py, action races too.
 > 4. "1,000 at once": about 20 options x 32 streams, then the best few to 128; more options only where the first wave leaves the decision open.
 > Tuner first, then the oracle, on one engine.
+> 5. Gentle card: "we don't want to damage the GPU either. So we probably wont run full bore mining card style". Heat and power guard in the
+>    worker (hotspot, memory temperature, power; pause above the limit, stop when the sensors cannot be read).
+> 6. Controls: "It will also need pausable and use percentage adjustments". Pause / resume and a GPU use percentage (rest between launches) in the
+>    Tuning Lab app, both changeable while a run is going, without a restart and without changing any result; the setting is kept across restarts,
+>    and the app shows the real use, temperatures, watts and the time left at the present setting. A paused run may also free the card's memory
+>    (state saved to host or disk). CPU worker count gets the same kind of control.
+> 7. Slow spots: "isolate each slow spot and figure out how to do it on the GPU properly". The build follows the measured before / after table.
+> 8. No cloud rental ("Probably not worth it for that price sadly"): one card, wave32, no multi-device work.
 
 2026-12-21, Opus 5.5 (GPU architect), asked for by marth. Part I was written and committed before any of our GPU plans was read.
 Part II compares it with them, corrects three of its numbers and holds the final recommendation. **In a hurry: section 0, then sections 10 to 14.**
