@@ -21,7 +21,7 @@ case "$NAME" in
     kDrinkHealthLine) F=kernel/KTypes.h ;;
     kFleeHealthLine)  F=kernel/KDisengage.h ;;
     kPressCount|kCloseSlack|kMinimumFrac) F=kernel/KReposition.h ;;
-    kRangeVeto)       F=Generate.cpp ;;
+    kRangeVeto)       F=kernel/KGenerate.h ;;   # GPU G4c2 (Casts moved there)
     kPostureDist)     F=Catalogue.cpp ;;
     *) echo "unknown constant '$NAME'" >&2; exit 2 ;;
 esac

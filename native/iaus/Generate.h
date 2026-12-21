@@ -28,6 +28,7 @@
 // not modify it, for as long as the candidates are used.
 #include "iaus/Core.h"
 #include "iaus/Snapshot.h"
+#include "iaus/kernel/KGenerate.h"   // SpellTarget, GenAreaBlocked, the generator's body (G4c2)
 
 #include <array>
 #include <span>
@@ -36,15 +37,14 @@
 
 namespace MFO::Iaus {
 
-    // G10 (design 1.5): the (spell, target) pairs of the first a_n ranked cast-offense / cast-control candidates of
-    // a decision. The engine side asks cast/WillWork for these only, so the next lap has their answers.
-    struct SpellTarget {
-        std::uint32_t spell = 0;
-        std::uint32_t target = 0;
-        bool operator==(const SpellTarget&) const = default;
-    };
+    // SpellTarget (G10's (spell, target) pair) and GenAreaBlocked (Generated::AreaBlocked): kernel/KGenerate.h section 1 (GPU slice G4c2).
+    // THE BODY of Generate is kernel/KGenerate.h (GenK::GenerateInto), one text for the DLL, the CPU sim and the GPU sim; Generate.cpp calls it
+    // with these very types.
 
     struct Generated {
+        // the generator's lists (kernel/KGenerate.h GenList): on the host every one is a std::vector, unbounded as before
+        template <class T, int N>
+        using List = std::vector<T>;
         std::vector<Candidate> actions;    // for Decide (every family except Posture)
         std::vector<Candidate> postures;   // for DecidePosture
         std::vector<Candidate> moveOnly;   // Snapshot::moveAsk: heals whose recipient is past the reach or occluded. TopRanked drops those he reaches with another heal now. Never for Decide: TopRanked(MoveAsk)
@@ -61,7 +61,7 @@ namespace MFO::Iaus {
         bool  healRefused = false;         // Casts: a concentration / touch heal was dropped because its recipient is in a foe's reach and would not survive (the heal safety rule)
         std::vector<std::pair<std::uint32_t, std::uint32_t>> fireBlocked;   // (spell form, foe id) pairs refused this lap for a party member in the line of fire; Candidates remembers them
         // M2 (AreaCensus.h): the area casts a bystander closed this lap (bystander 0 = the picture was not readable), for the [area-guard] line
-        struct AreaBlocked { std::uint32_t spell = 0, foe = 0, bystander = 0; AreaKind kind = AreaKind::Person; float dist = 0.0f, radius = 0.0f; };
+        using AreaBlocked = GenAreaBlocked;   // kernel/KGenerate.h section 1 (the same members, order and defaults)
         std::vector<AreaBlocked> areaBlocked;
         std::vector<SpellTarget> capQueued;   // fix/spell-worth F2: (spell, foe) pairs the BOOK's level cap would bar and WillWork has not answered: kept this lap, asked for the next (NoteDecision)
         std::array<std::uint16_t, kFamilies> perFamily{};   // candidates per family (the over-cap WARN, tests)

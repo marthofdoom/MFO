@@ -79,7 +79,7 @@ RULES = [
 RULE_NAMES = [r for r, _ in RULES] + ["mutable-static", "mutable-global", "hd-call", "list-size"]
 ALLOW = re.compile(r"//\s*klint-allow\(([\w-]+)\)\s*:\s*\S")
 # calls an MFO_HD body may make besides MFO_HD functions: keywords that take parentheses, casts, fundamental-type conversions
-HD_CALL_OK = set("if for while switch return sizeof alignof alignas decltype noexcept static_cast reinterpret_cast const_cast static_assert "
+HD_CALL_OK = set("if for while switch return sizeof alignof alignas decltype noexcept static_cast reinterpret_cast const_cast static_assert constexpr consteval "
                  "requires defined operator __builtin_bit_cast float double int unsigned signed long short char bool void auto wchar_t char8_t "
                  "char16_t char32_t".split())
 HD_INT_TYPE = re.compile(r"u?int(8|16|32|64)_t|u?intptr_t|size_t|ptrdiff_t")
@@ -540,6 +540,9 @@ PLANTED = {
                 # the parenthesised name form is a call too: only std::min / max / clamp pass
                 ("MFO_HD inline float F(float x) { return (Host::Clamp)(x); }",
                  "MFO_HD inline float F(float x) { return (std::min)(x, 1.0f) + std::max(x, 0.0f) + std::clamp(x, 0.0f, 1.0f); }"),
+                # G4c2: `if constexpr (...)` is the keyword, not a call; a call inside its branch still is
+                ("template <class T> MFO_HD inline float F(const T& t) { if constexpr (requires { t.n; }) return HostRead(t); return 0.0f; }",
+                 "template <class T> MFO_HD inline float F(const T& t) { if constexpr (requires { t.n; }) return static_cast<float>(t.n); return 0.0f; }"),
                 ("MFO_HD inline float F(float x) { return std::abs(x); }",
                  "MFO_HD inline float F(float x) { return x + std::numeric_limits<float>::max() + std::numeric_limits<float>::epsilon(); }"),
                 # a lambda, a functor parameter, a functional cast and a direct-initialised declaration are not calls of a function

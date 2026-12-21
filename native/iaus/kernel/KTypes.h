@@ -418,4 +418,11 @@ namespace MFO::Iaus::detail {
         bool  badFact = false;           // vetoed because a fact or an input was NaN / inf
     };
 
+
+    // G4c2: MOVED from iaus/Iaus_internal.h (it reads only the CandidateCore part; a Candidate binds to it). Decide calls it.
+    // A heal candidate for the best-heal read (CastHeal, or a Scroll whose spell is a heal).
+    [[nodiscard]] MFO_HD inline bool IsHeal(const CandidateCore& c) {
+        return c.family == Family::CastHeal || (c.family == Family::Scroll && c.scrollOf == Family::CastHeal);
+    }
+
 }

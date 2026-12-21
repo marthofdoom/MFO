@@ -9,7 +9,10 @@
 #include "iaus/kernel/KCore.h"
 #include "iaus/kernel/KSnap.h"
 
+#include <concepts>
 #include <cstdint>
+#include <type_traits>
+#include <utility>   // std::declval (the constraint only)
 
 namespace MFO::Iaus::Light {
 
@@ -20,6 +23,7 @@ namespace MFO::Iaus::Light {
     // For a CAST at him: a stealth character always (marth: "simply never cast on stealth characters"), anybody else who wants it now or did a moment ago. The hold is the
     // one hysteresis between the cast and the decast: who stands up for a second is not lit, who crouches is decast at once.
     template <Kernel::CombatantContract C, class T>
+        requires std::same_as<std::remove_cvref_t<decltype(std::declval<const T&>().lightDarkHoldSec)>, float>   // MFO-B1008: the hold is a float (Tuning, TuningView)
     [[nodiscard]] MFO_HD inline bool WantsDark(const C& a_c, const T& a_t) { return WantsNow(a_c) || a_c.sneakClass || a_c.darkAgoSec < a_t.lightDarkHoldSec; }
     // Whose light of OURS is ended (marth 11-24): a stealth class wants the dark whether he crouches or not, anybody else (the player too) while he wants it now.
     template <Kernel::CombatantContract C>

@@ -4858,12 +4858,33 @@ Reviewer verdict: nothing above SEV-5; gen.py regenerates all 7 kernel headers b
 
 ### MFO-B1007 (SEV-5) -- KSpellWorth.h `using namespace SpellWorthTerms;` at Estimate namespace scope in a header (review F1; CARRIED INTO G4c2)
 Raised against d056322f. Reviewer's text: "Helpers that used to be local to SpellWorth.cpp (Fin, ForIncoming, IncomingKind, ResistPrevented, Concentrates, LandSec, kResistCapPoints) are now visible to all Estimate code in every TU that includes it ... Fix: qualify the call sites and drop the directive."
+- CLOSED by G4c2 (`feat/gpu-g4c2`): `kernel/KSpellWorth.h` has no namespace-scope `using namespace SpellWorthTerms;`; its 14 call sites are qualified `SpellWorthTerms::Fin` / `IncomingKind` / `ResistPrevented` / `Concentrates` / `LandSec` (no other unqualified user in native/ or tools/; kcheck already qualified them).
 
 ### MFO-B1008 (SEV-5) -- KLight.h:22 WantsDark's `T` unconstrained (review F2; CARRIED INTO G4c2)
 Raised against d056322f. Reviewer's text: "WantsDark's `T` should require that `lightDarkHoldSec` is a float. Do this before G4c2 adds the tuning view."
+- CLOSED by G4c2 (`feat/gpu-g4c2`): `Light::WantsDark` carries `requires std::same_as<std::remove_cvref_t<decltype(std::declval<const T&>().lightDarkHoldSec)>, float>` (kernel/KLight.h); the TuningView (kernel/KTuning.h) meets it.
 
 ### MFO-B1009 (SEV-5) -- klint list-size misses abbreviated templates, class-template members, generic lambdas (review F3)
 Raised against d056322f. None exists today.
 
 ### MFO-B1010 (SEV-5) -- leftovers and stale comments (review F4)
 Raised against d056322f. Reviewer's text: "SpellWorth.h has an empty `namespace Estimate {}` and an unused `<string_view>` include. Comments still cite old header paths: tune_driver.py:1194, :3264, :3589, :3742, and tools/tune_app/mfo_tune/tuningfiles.py:37."
+
+## feat/gpu-g4c2 (G4c2: Generate templated over the snapshot), Opus review of a67f537f (_agentlogs/mfo/review-gpu-g4c2.md)
+
+Reviewer verdict: nothing above SEV-4; the DLL is behaviour-identical. All findings are about the GPU-only `GeneratedK` output type (kernel/KGenerate.h), which only the fuzz and kcheck use today. B1011 and B1012 must be closed BEFORE G6b wires a caller.
+
+### MFO-B1011 (SEV-4) -- ordinary boards exceed GeneratedK's shipped capacities (review F1; CLOSE BEFORE G6b)
+Raised against a67f537f. Reviewer's text: "I ran a scratch program with 5 foes, 3 allies and 3 out-of-reach heals. 12 offense spells give 65 actions (cap 64), 16 give 85 and 26 give 135. The 3 far heals with 3 hurt allies give 9 `moveOnly` rows (cap 8). Every case was flagged by `Overflowed()`, so nothing is silent. But the plan stops the whole job on an overflow, so a tune over a large captured book would stop. Before G6b, size the lists from the job's input. `GeneratedK<>` is already 27.6 KB."
+
+### MFO-B1012 (SEV-5) -- a caller can miss the overflow; `out` is not reset (review F2; CLOSE BEFORE G6b)
+Raised against a67f537f. Reviewer's text: "`GenerateInto` returns void, so nothing forces the caller to ask. It also does not reset `out`: a second call into the same object appends to the first call's rows. Before G6b, have the GPU entry point return a `[[nodiscard]]` bool and reset `out`."
+
+### MFO-B1013 (SEV-5) -- kGenFoes and kGenParty (16) are not template arguments (review F3)
+Raised against a67f537f. Reviewer's text: "although the header says other capacities are \"one template argument away\"."
+
+### MFO-B1014 (SEV-5) -- the fuzz never overflows the party list (review F4)
+Raised against a67f537f. Reviewer's text: "It draws at most 3 allies, so deleting `FoldOverflow(x.out, party)` would pass every step. I checked by hand that the flag does fire with 16 allies."
+
+### MFO-B1015 (SEV-5) -- capQueued comment not strictly true (review F5)
+Raised against a67f537f. Reviewer's text: "`capQueued` can hold a pair that never becomes an action, so \"they follow the actions\" is not strictly true."

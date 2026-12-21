@@ -29,6 +29,7 @@
 //
 // PURE: standard headers only. The engine side (which events are a committed swing, a hit, a miss "by distance alone")
 // is its own card; this file is what the game, the harness and the simulator all run.
+#include "iaus/kernel/KReach.h"   // kGate (GPU G4c2)
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -41,7 +42,7 @@ namespace MFO::Iaus::Reach {
     inline constexpr float kMissWeight = 1.5f;        // a miss inside the reach against a hit beyond it
     inline constexpr float kFloor = 0.5f;             // of the start value
     inline constexpr float kCap = 2.0f;               // of the start value
-    inline constexpr float kGate = 1.05f / 1.15f;     // the gate's reach as a share of the learned value (see Gate())
+    // kGate (the gate's reach as a share of the learned value, see Gate()): kernel/KReach.h (GPU slice G4c2: Generate's SwingReach reads it)
     inline constexpr float kStep = 0.10f;             // the most one outcome moves the value, as a share of it
     inline constexpr float kUnderMiss = 0.95f;        // with no supporting hit: this far under the shortest miss
 

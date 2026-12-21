@@ -5,6 +5,7 @@
 // CentreReach(blowEdge, comboEdge, use, foeRadius, flat), the reader kernel/KReposition.h's blade readers call. The namespace stays
 // Iaus::ReachBook, so every caller is unchanged. iaus/ReachBook.h includes this file and keeps the learners, the published map (a mutex: host
 // only) and the CentreReach / SwingLimit overloads that read it by follower id. The only spelling change: MFO_HD.
+// G4c2: Reach::kGate (iaus/Reach.h's) is here too (end of file).
 #include "iaus/kernel/KCore.h"
 
 #include <cstdint>
@@ -20,5 +21,12 @@ namespace MFO::Iaus::ReachBook {
         const float edge = a_use == Use::Blow ? a_blowEdge : a_comboEdge;
         return edge > 0.0f ? edge + (a_foeRadius > 0.0f ? a_foeRadius : kRefRadius) : a_flat;
     }
+
+}
+
+// G4c2: MOVED VERBATIM from iaus/Reach.h (Generate's SwingReach reads it; Reach.h includes this file and keeps the learner).
+namespace MFO::Iaus::Reach {
+
+    inline constexpr float kGate = 1.05f / 1.15f;     // the gate's reach as a share of the learned value (see Gate())
 
 }

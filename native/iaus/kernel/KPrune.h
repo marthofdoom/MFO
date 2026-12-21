@@ -6,8 +6,10 @@
 // spelling changes: std::isfinite -> K::IsFinite (the same answer on every float, G3), std::clamp -> ClampStd (its own expression: hipcc
 // refuses libstdc++'s std::clamp on the device, its assert is host-only), and the stable sort + resize -> an insertion into the caller's span
 // that keeps the same order (see TopFoesInto). Prune::TopFoes (iaus/Prune.h) is the host signature over it.
+// G4c2: FamilyOf, Affordable, kHealFull and Hurt moved here too (section at the end; Generate's P1 / P2, kernel/KGenerate.h).
 // TO CHANGE who is relevant: FoeRelevance (the one reader; Generate's P3 cut and the harness call it through TopFoes).
 #include "iaus/kernel/KCore.h"
+#include "iaus/kernel/KTypes.h"   // Family (FamilyOf, G4c2)
 
 #include <cstddef>
 #include <cstdint>
@@ -86,5 +88,34 @@ namespace MFO::Iaus::Prune {
         }
         return n;
     }
+
+
+    // ── G4c2: the generator's own P1 / P2 readers, MOVED from iaus/Prune.h (only Generate calls them; FamilyOf, Affordable, kHealFull, Hurt) ──
+    // The only spelling changes: MFO_HD; std::isfinite -> K::IsFinite (the same answer on every float, G3).
+    [[nodiscard]] MFO_HD inline Family FamilyOf(Nature a_n) {
+        switch (a_n) {
+        case Nature::Offense: return Family::CastOffense;
+        case Nature::Control: return Family::CastControl;
+        case Nature::Heal:    return Family::CastHeal;
+        case Nature::Buff:    return Family::CastBuff;
+        case Nature::Summon:  return Family::CastSummon;
+        case Nature::Ward:    return Family::CastWard;
+        case Nature::Unknown: break;
+        }
+        return Family::kCount;   // no family: never a candidate
+    }
+
+    // ── P2: resource ─────────────────────────────────────────────────────────────────────────────────────
+    // "cost > current magicka drops every pair of that spell". A free spell (cost <= 0) always passes. A
+    // non-finite cost or pool drops it (a broken read is not an affordable spell).
+    [[nodiscard]] MFO_HD inline bool Affordable(float a_cost, float a_magicka) {
+        if (!K::IsFinite(a_cost) || !K::IsFinite(a_magicka)) return false;
+        return !(a_cost > 0.0f) || a_cost <= a_magicka;
+    }
+
+    // ── Heal / buff recipients ───────────────────────────────────────────────────────────────────────────
+    // "hurt targets only": below Vocab::kHealFull (0.9995), the same mark the heal road stops at.
+    inline constexpr float kHealFull = 0.9995f;
+    [[nodiscard]] MFO_HD inline bool Hurt(float a_hpPct) { return K::IsFinite(a_hpPct) && a_hpPct < kHealFull; }
 
 }
