@@ -4926,6 +4926,36 @@ Reviewer's text: "A flag raised by an earlier direct `q::CastRay` or `path::Find
 Reviewer's text: "real ones: tris, heap, corridor, portals, path, cross. `FactsOf` is listed under `EnvQuery.cpp` but lives in `Spots.cpp`."
 - CLOSED by G5b (`feat/gpu-g5b`): MAP.md names the real fields and `Spots.cpp`.
 
+## feat/gpu-g6n (G6n the decision in the kernel subset), raised by the coder (_agentlogs/mfo/gpu-g6n.md)
+
+### MFO-B1022 (SEV-4) -- the ReachBook learner is NOT in the kernel subset: the plan's STOP condition is met (needs a ruling BEFORE G6b, which copies `Ctl::reach`)
+`gpu-g6-plan.md` row G6n and trap 8: an iteration of the learner's map is a STOP. `iaus/ReachBook.h:99` `Book::ComboEdge` loops over `w->seq` (`std::unordered_map`) for the largest known value. It was reported, no ruling had come when the slice closed, so `ReachBook.h` and `Reach.h` are untouched. By reading, not tested: the loop is a max over values that are finite and above 0 (`Learner::Reset` takes only a finite start > 0, `Solve` clamps to 0.5 .. 2 x start), so its answer does not depend on the order and a sorted `Kern::KMap` (G5b's `KList.h`) would give the same bits. To close: a ruling, then the move with a fuzz that shuffles the insertion order and a plant that makes the loop depend on it.
+- CLOSED by G6n (`feat/gpu-g6n`): the coordinator waived the STOP for this one loop (2026-12-21) after the review confirmed that every value is finite and above 0. `kernel/KReachBook.h` holds one text, the DLL keeps `std::unordered_map`. The waiver's condition stands in the acceptance: stderr line `shuffle6l` (ComboEdge equal under shuffled insertion orders, `moved` counts the maps whose iteration order really changed) and the plants `learn-combo-order-last` / `-mean`, which that line itself must catch. KEEP that loop a max.
+
+### MFO-B1023 (SEV-5) -- two texts to fold once G5b and G6n are both merged
+`Kernel::CastTier` / `kCastTiers` (`KDecide.h`) repeat `Light::CastTier` / `kCastTiers` (`iaus/Light.h`), because `Light.h` was G5b's file while G6n was written. Nothing calls the `Light.h` pair any more: delete it there (the fuzz compares the two until then, `DecideProbe.inc`). `KDecide.h` `DropIf` does what G5b's `Kern::erase_if` does: use that one.
+- CLOSED by G6n (`feat/gpu-g6n`): the `Light.h` pair is gone, `KDecide.h` uses `Kern::EraseIf` and `K::IsFiniteD`.
+
+### MFO-B1024 (SEV-5) -- `TopSpellPairs` is still host text (G6e needs it)
+`iaus/Generate.cpp` `TopSpellPairs` (12 lines) fills the list `NextAskList` reads. The plan's G6n list does not name it, so it was left. The sim's `Policy.h` serve calls it, so G6e moves it to `kernel/KDecide.h` with a bound of `a_n` rows.
+
+## feat/gpu-g6n, Opus review of 7b14e963 (_agentlogs/mfo/review-gpu-g6n.md)
+
+Reviewer verdict: MERGE, nothing above SEV-4. F1 (where the two sorts may differ), F2 (Decide.cpp drops the bool), F3 (Decide's own instruction count) and F4 (`sharp` not in the defaults check) were FIXED on the branch.
+
+### MFO-B1030 (SEV-5) -- `kernel/KGenerate.h` is 1,511 lines: the split proposal (review F5; its own round, before G6e touches the file)
+Reviewer's text: "plan row G6n says the KGenerate.h split proposal 'is written': it is not in the log, HANDOFF, plan notes or backlog. KGenerate.h is now 1,511 lines. Write it before G6e touches it."
+THE PROPOSAL, line numbers of `feat/gpu-g6n`. Four files, an include chain without a cycle, `KGenerate.h` stays the one name others include:
+- `KGenOut.h` (about 300 lines): sections 1 and 2, the output rows, the lists, `GenShape` / `GenTerms` / `GenCaps` / `CapsFor`, `GeneratedK`, `CarveGenerated`, `TopFoesOf` (:62-243), and the small helpers every part calls: `SetTargetName`, `SetFormName`, `ScratchList`, `FoldOverflow`, `Pct`, `Readable`, `Between`, `Note` (:244-296).
+- `KGenItems.h` (about 240): consumable worth, drinks, buff potions: `CannotWinFloor` .. `BuffPotions` (:645-880). Includes `KGenOut.h`.
+- `KGenCasts.h` (about 520): `CloseRefused` .. `Casts` (:881-1397), `Postures` and `CanCastOffense` included. Includes `KGenOut.h`. It calls nothing of `KGenItems.h`, and the reverse.
+- `KGenerate.h` (about 480): the head comment, `Ctx` (:298-392), the weapon and stance rows `Swings` / `Holds` / `Decasts` / `Guards` / `Regroups` (:393-644), `GenerateInto`, `TryGenerate` (:1402-end). Includes the other three.
+The parts are templates over the context (`X`), so `Ctx` need not be seen by the item and cast files. What moves with the text: the `KGenerate.h|` rows of `dllequiv/plant.sh`, the knob `kRangeVeto` (`tools/iaus_sim/run.sh`, `const_probe.sh` and the acceptance's KNOBS rewrite it by file name), kcheck's per-header units (automatic). Proof: `tools/splitcheck` as for any split (tier A).
+
+### MFO-B1031 (SEV-4) -- a total order for Decide's two sorts, so host and kernel agree on every board (review spot 1; CHANGES DLL OUTPUT past 32 ranked rows)
+Reviewer's text: "If host == kernel is wanted everywhere, add a last key to both comparators: rank order, then idx; cluster order, then score descending, then idx. That is exactly the stable answer, so the DLL is unchanged at 32 rows or fewer, and above that only orders the library left open change. It does change DLL output there, so it is its own small card, not this one."
+`KPick.h` `RankBefore` / `ClusterBefore` do not see the row's idx and score today: the two lambdas in `KDecide.h` `DecideInto` do. Until then a host against kernel comparison leaves such a board open (`DecideProbe.inc` `OpenBoard`; P1 and `rollcheck` need the same rule, its light clause included: two lights of one key under a cap tie in the rank sort when `tieEps` is 0, and `OrderLights` then hides it by handing the scores round). With the rule switched off the probe saw 969 differences on 31,125 boards made with such twins, with it 0. When closed: `Kern::Sort` can replace `Kern::StableSort` there, and `OpenBoard` goes.
+
 ## feat/gpu-g5b (G5b spots, light, trust, picture), Opus review of 706723c7 (_agentlogs/mfo/review-gpu-g5b.md)
 
 Reviewer verdict: MERGE, nothing above SEV-4. Ids B1022 to B1024 belong to feat/gpu-g6n.
@@ -4944,3 +4974,12 @@ KMoveTypes.h:370. Reviewer's text: "`Freeze` drops a spot path only when the mem
 
 ### MFO-B1029 (SEV-5) -- stale comments in KTypes.h:391 and :397 (review F5)
 "moved verbatim, still point to `iaus/Spots.h kSpotKinds` and `Spots.cpp`."
+
+### MFO-B1040 SEV-5 (raised against feat/gpu-g6n 78fc56bb, review-gpu-g6n-finish.md F1)
+tools/gpu/dllequiv/plant.sh:364: "The comment "EraseIf, IsFiniteD themselves: g5b-list-eraseif, g5b-light-add-finite" claims more than the plants cover. No plant changes the body of `K::IsFiniteD` (KCore.h:97)." Reviewer: no real gap today (the ask-live clause is redundant while keepNoSec is finite). Fix: correct the comment, or add one plant that changes the body of K::IsFiniteD.
+
+### MFO-B1041 SEV-5 (raised against feat/gpu-g6n 78fc56bb, review-gpu-g6n-finish.md F2)
+tools/gpu/dllequiv/DecideProbe.inc:43-58 (OpenBoard): "The ~1.2k boards that OpenBoard excludes get no proof that the kernel text equals the host on them." Reviewer: excluded set errs safe and cannot hide a DLL difference (open boards stay in the DLL equality check). Fix: on an open board, also run DecideInto over the host vectors with `Sort = Kern::StableSort` and compare with the kernel bit for bit. Closes the gap without waiting for MFO-B1031.
+
+### MFO-B1042 SEV-5 (raised against feat/gpu-g6n 78fc56bb, review-gpu-g6n-finish.md F3)
+native/iaus/ReachBook.h: "`Book::Entry` moved from private to public. The ObserveInto template needs it, and DLL behaviour does not change. It widens the class's API and is missing from the author's out-of-brief list." Fix: keep it private through a friend declaration, or record it as intended.

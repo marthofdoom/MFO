@@ -551,6 +551,22 @@ E1 difference that is not a typo, a construct hipcc refuses, a file over 2,500 l
 | **G6f** the rollout | `Admit` (= `Stream`), the option as data (trap 1), `RunFor`, `Apply`, `Utility`, `SimK::Rollout(block) -> Answer`. `rollcheck`: with `--roll-check N` every Nth rollout of an oracle job also runs in `SimK` on the host, and utility, status, step count and the end state (by `FromSlot`) must be equal | 130 lines, 14.3 KB, 172 stmts, plus the check | `Oracle.h`, `k/Rollout.h`, `tools/gpu/rollcheck/` (new) | `rollcheck` 0 differences over at least 200,000 rollouts across the three classes, both race kinds, the mode leads and the dumps. Self-test: a planted defect in each of the eight passes' areas is caught | a rollout that faults for capacity on an E1 job (the capacity rule is wrong, not the job) | G6e, G6b3 |
 | **G6g** batched requests | 4.1: `RollPool` and its CPU backend (the sim's worker threads run `SimK::Rollout`), the seven sites through requests, `--roll-backend legacy / kernel`, consumption in the legacy order | new, ESTIMATE 700 lines | `Oracle.h`, `k/Pool.h` (new), `sim.cpp`, `accept/g6g.sh` | E1 with `--roll-backend kernel`: every oracle job's output byte for byte, the `rollouts` counts included, at 1 and 8 workers. TIMING: kernel rollouts a second against legacy on one thread | the kernel rollout under 0.7x the legacy one on the host (the two-namespace text made the host slower: report before G8) | G6f |
 
+**G6n as built (2026-12-21, `feat/gpu-g6n`), against the row above:**
+
+- The decision is done: `kernel/KDecide.h`, 609 lines, comments, contracts and carvers included (279 base code lines, 193 of them the same after a list of 21 spellings). `Decide.cpp` went from
+  393 lines to 71. There is no `Decide.h`: the declarations are in `Core.h`, whose plain types (`Key`, `Mind`, `TickIn`, `Verdict`, `Step`) are in `KTypes.h` now.
+- The learner is done too: `kernel/KReachBook.h`, 198 lines (the estimator's 43 code lines unchanged but for 4 spellings). `Book::ComboEdge` iterates `w->seq`, this row's STOP: WAIVED for that one loop by
+  the coordinator (2026-12-21), because it is a max over finite values above 0. The condition is in the acceptance: ComboEdge equal under shuffled insertion orders, and two plants that make the loop
+  order-dependent, caught by that check (MFO-B1022, closed). The kernel's book is two flat maps, so G6b's slot copies it with a memcpy and two pointers.
+- MFO-B1016 was closed by G5b, not here. `TopSpellPairs` (12 lines, not in the row) stays host text until G6e (MFO-B1024).
+- Bounds: `CapsFor(candidates, tuning)`: ranked min(candidates, maxCandidates), order min(ranked, max(1, maxTries)), work lists one a candidate or one a ranked row.
+- Measured (callgrind, base dbe53704 against the branch; v4 / mode test / strict movement): the whole job -0.2% each, `Decide` -0.6 / -1.0 / -1.1%, the learner's `Observe` +0.4% each (0.1 to 0.6% of a job). 590,000 sim decisions, 1,115 with more than 16 ranked rows, 0 with equal score and key among them.
+  The host's `std::sort` and the kernel's stable sort may also differ where the cluster sort ties two rows of one key whose scores are less than `tieEps` apart (review F1): P1 and `rollcheck` leave such
+  boards open as `DecideProbe.inc` `OpenBoard` does, or MFO-B1031 (a total order, changes DLL output past 32 rows) lands first.
+- The `KGenerate.h` split proposal is MFO-B1030.
+- Bounds of the learner: `ReachBook::CapsFor(weapons)`: one row a (follower, weapon) pair, 15 sequences each.
+- The verdict's numbers: `_tuning/gpu-plan/g6n/<sha>/VERDICT`.
+
 Twelve passes and the probe. In moved text: 4,000 lines, 437 KB, about 4,800 statements, plus about 2,900 new lines (slot, tables,
 pool, checks). The parent's rows said 2,500 lines in two passes.
 

@@ -288,14 +288,7 @@ namespace MFO::Iaus {
         std::string_view targetName;
     };
 
-    // The identity momentum, the commitment window, the variety ring and Cooldowns key on.
-    struct Key {
-        Family        family = Family::Attack;
-        PostureKind   posture = PostureKind::None;
-        std::uint32_t form = 0;
-        std::uint32_t target = 0;
-        bool operator==(const Key&) const = default;
-    };
+    // Key (what momentum, the commitment window, the variety ring and Cooldowns key on): kernel/KTypes.h (GPU slice G6n).
     [[nodiscard]] Key KeyOf(const Candidate& a_c);
     // Cooldowns id (Engine): (family, posture, form), NOT the target -- a spell cools down whoever it hit.
     [[nodiscard]] std::uint64_t CooldownId(const Key& a_k);
@@ -314,57 +307,11 @@ namespace MFO::Iaus {
     // 0 at or above emergencyHpHigh of the worst party HP pct (self, player, allies), 1 at or below emergencyHpLow.
     [[nodiscard]] float EmergencyLevel(float a_worstPartyHpPct, const Tuning& a_t = DefaultTuning());
 
-    // ── Per-follower runtime memory (momentum, decision epoch, variety ring, log pacing) ──────────────────
-    // RUNTIME ONLY, never saved (design 7). Cleared by Engine::Clear from ResetAllState after StopPump.
-    struct Mind {
-        bool          hasRunning = false;
-        Key           running{};
-        std::uint32_t epoch = 0;              // decision epoch; rank = kRankBase - epoch
-        double        firedAt = -1.0e300;     // FIRST Fired of the running decision (window anchor; a repeat Fired of the same decision does not move it, marth Q67)
-        double        decidedAt = -1.0e300;   // when the running decision started (readout "how long")
-        std::array<std::uint32_t, 4> recent{};   // last 4 Fired forms (variety)
-        std::uint8_t  recentN = 0;
-        std::uint8_t  recentHead = 0;
-        bool          hasPosture = false;
-        Key           posture{};
-        bool          hasLogged = false;
-        Key           logged{};
-        std::uint8_t  loggedVerdict = 0;      // the logged line's verdict and fired flag are part of the dedupe
-        bool          loggedFired = false;
-        double        loggedAt = -1.0e300;
-        void Clear() { *this = Mind{}; }
-    };
-
-    // Choice.rank for I1 (design 1.3): far above any table index (64 rows max); a newer decision has a LOWER
-    // rank, so it outranks an older hold.
-    inline constexpr int kRankBase = 1'000'000'000;
+    // Mind (the per-follower runtime memory), kRankBase, TickIn, Verdict and Step: kernel/KTypes.h (GPU slice G6n).
     [[nodiscard]] int RankOf(std::uint32_t a_epoch);
 
     // ── One tick's decision ───────────────────────────────────────────────────────────────────────────────
-    struct TickIn {
-        double        now = 0.0;              // seconds, one monotonic clock for the whole session
-        std::uint8_t  rapportRank = 1;        // 1..5 (Rapport::RankFor)
-        double        commitWindowSec = 1.5;  // g_suppressWindow x (0.88 + 0.24 Temperament), Engine::MakeTick
-        std::uint64_t seed = 0;               // per follower (Temperament bits), Engine::MakeTick
-        bool          hasSpotAction = false;  // MOVEMENT (8.1): the movement pass holds a place for him, chosen for spotAction. A bonus (Tuning::spotActionMomentum), never an order
-        Key           spotAction{};
-    };
-
     // Term (one consideration of the explain record) and Scored (one ranked candidate): kernel/KTypes.h.
-
-    enum class Verdict : std::uint8_t {
-        Act = 0,    // walk `order`
-        Hold,       // commitment window: only the running decision may go; if it is transparent the scan stops
-                    // "suppressed" (the #26 analogue)
-        Idle,       // nothing above the floor: issue nothing (the follower's own AI runs)
-    };
-
-    struct Step {
-        std::uint16_t idx = 0;
-        int           rank = 0;          // Choice.rank for this try (RankOf(epoch))
-        std::uint32_t epoch = 0;         // the decision epoch this try belongs to (OnFired adopts it)
-        bool          running = false;   // continuing the running decision
-    };
 
     struct Decision {
         Verdict             verdict = Verdict::Idle;

@@ -2,7 +2,7 @@
 // native/iaus/kernel/KLightField.h -- HOW LIT IS THIS PLACE, and the engine's detection formula, in the KERNEL SUBSET (GPU slice G5b,
 // Docs/research/2026-12/gpu-g5-plan.md 5.3). MOVED, NOT REWRITTEN from iaus/Light.h (_agentlogs/mfo/gpu-g5b-scripts/gen_spots.py regenerates this file and
 // logs each substitution); same namespace, same names, so every caller is unchanged. iaus/Light.h stays the documentation of what a level is, where
-// samples come from and which numbers may change; it keeps the host's Field, CastTier (Decide's) and EachFormulaNumber (the dump).
+// samples come from and which numbers may change; it keeps the host's Field and EachFormulaNumber (the dump).
 // kernel/KLight.h (what Generate reads) stays free of the environment: this file includes KEnv.h, that one does not.
 //   FIELD: one text over Light::Field (std::vector) and FieldK (SpanVec, kFieldSamples rows). Add drops the oldest at the bound, so a FieldK of
 //   kFieldSamples rows never refuses. The spelling changes: MFO_HD; std:: floor / sqrt / fabs / trunc / pow / isfinite -> K::; std::clamp ->

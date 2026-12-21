@@ -39,10 +39,7 @@ namespace MFO::Iaus::detail {
 
     // detail::IsHeal (a heal candidate for the best-heal read): kernel/KTypes.h (GPU slice G4c2, over CandidateCore).
 
-    // Families whose score depends on the tick's best heal (Retreat, DrinkHealth): scored in a second pass.
-    [[nodiscard]] inline bool DependsOnHeal(Family f) {
-        return f == Family::Retreat || f == Family::DrinkHealth;
-    }
+    // DependsOnHeal (Retreat, DrinkHealth: scored in a second pass): kernel/KDecide.h (GPU slice G6n).
 
     // Player focus relevance (section 5.2): heals or buffs the player, protects the player, or attacks the
     // player's target. Capped at one application. kernel/KScore.h.
