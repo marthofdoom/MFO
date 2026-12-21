@@ -310,6 +310,14 @@ namespace W0 {
         for (int k = 0; k < s.nb[w]; ++k) { Stat& b = s.stat[s.Id(w, k)]; o.foesDown += b.foesDown; o.partyDowns += b.partyDowns; o.dmgToFoes += b.dmgToFoes; o.dmgToParty += b.dmgToParty; b = Stat{}; }
         const int f = seq[w]; seq[w] += s.worlds; Begin(s, T, w, f, t + 1); }
 
+    // A movement window's member as a pass over the place: every triangle he can walk to inside the leash, scored by his way there, his distance from the foe and whether the foe can see
+    // it, the best eight kept. No flood, no point list, no sort: the walk table's row IS the flood. Returns a digest of the eight.
+    MFO_HD inline float SpotScan(const PlaceK& p, int a, int b, float leash) {
+        float bs[8]; int bt[8]; for (int k = 0; k < 8; ++k) { bs[k] = -1e30f; bt[k] = -1; } const u16* D = p.dist + static_cast<u64>(a) * static_cast<u64>(p.n); const u32 far = static_cast<u32>(leash / p.unit); const float fx = p.cen[3 * b], fy = p.cen[3 * b + 1]; float worst = -1e30f; int at = 0;
+        for (int t = 0; t < p.n; ++t) { const u32 d = D[t]; if (d > far) continue; const float r = K::Hypot(p.cen[3 * t] - fx, p.cen[3 * t + 1] - fy), v = -0.5f * static_cast<float>(d) * p.unit - K::Abs(r - 600.0f) + (SightOf(p, t, b) == 0 ? 200.0f : 0.0f); if (v <= worst) continue;
+            bs[at] = v; bt[at] = t; at = 0; worst = bs[0]; for (int k = 1; k < 8; ++k) if (bs[k] < worst) { worst = bs[k]; at = k; } }
+        float o = 0.0f; for (int k = 0; k < 8; ++k) if (bt[k] >= 0) o += static_cast<float>(bt[k]); return o; }
+
     enum Stage { gUpkeep, gResolve, gLand, gGather, gSense, gAsk, gRay, gBrain, gPlan, gAway, gStep, gCommit, gEnd, gCount };
     inline constexpr const char* kStageName[gCount] = { "upkeep", "resolve", "land", "gather", "sense", "ask", "ray", "brain", "plan", "away", "step", "commit", "end" };
 
