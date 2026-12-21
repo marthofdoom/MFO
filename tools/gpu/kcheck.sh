@@ -592,7 +592,7 @@ run() {   # run <compiler> <command for one unit, "@TU@" / "@OBJ@" replaced>
 rc=0
 for c in "${WHICH[@]}"; do case "$c" in
     gxx) run gxx g++ -std=c++23 -O2 -ffp-contract=off -Wall -Wextra -Wpedantic -Wconversion -Wno-sign-conversion -Werror -I "$ROOT/native" -c @TU@ -o @OBJ@ || rc=1 ;;
-    hip) run hip hipcc --offload-arch=gfx1101 -std=c++20 -O2 -ffp-contract=off -fno-gpu-flush-denormals-to-zero -Wall -Wextra -Werror -x hip -I "$ROOT/native" -c @TU@ -o @OBJ@ || rc=1 ;;
+    hip) run hip hipcc --offload-arch=gfx1101 -std=c++20 -O2 -ffp-contract=off -fno-gpu-flush-denormals-to-zero -mllvm -disable-lsr -Wall -Wextra -Werror -x hip -I "$ROOT/native" -c @TU@ -o @OBJ@ || rc=1 ;;
     msvc) if [[ -x "$MSVC_BIN/cl" ]]; then
               PATH="$MSVC_BIN:$PATH" WINEDEBUG=-all run msvc cl /nologo /c /std:c++latest /permissive- /Zc:preprocessor /EHsc /W4 /WX /I "$ROOT/native" @TU@ /Fo@OBJ@ || rc=1
           else echo "FAIL msvc: no msvc-wine cl at $MSVC_BIN" > "$OUT/kcheck.msvc.txt"; rc=1; fi ;;

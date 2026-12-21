@@ -205,9 +205,9 @@ s_raycheck() { rm -rf "$RAY"; mkdir -p "$RAY"; "$ROOT/tools/gpu/raycheck/build.s
     [[ $rc == 0 && $rf == 0 ]] || return 1; tail -1 "$RAY/raycheck.txt" | grep -q '^verdict PASS' || return 1; }
 
 s_probe() { local d="$OUTD/probe" P="$ROOT/tools/gpu/probe"; rm -rf "$d"; mkdir -p "$d"
-    "${CPU[@]}" hipcc --offload-arch=gfx1101 -std=c++20 -O2 -ffp-contract=off -fno-gpu-flush-denormals-to-zero -Wall -I "$ROOT/native" -c "$P/probe_dev.hip" -o "$d/dev.o" || return 2
+    "${CPU[@]}" hipcc --offload-arch=gfx1101 -std=c++20 -O2 -ffp-contract=off -fno-gpu-flush-denormals-to-zero -mllvm -disable-lsr -Wall -I "$ROOT/native" -c "$P/probe_dev.hip" -o "$d/dev.o" || return 2
     "${CPU[@]}" g++ -std=c++23 -O2 -ffp-contract=off -pthread -Wall -Wextra -I "$ROOT/native" -c "$P/probe_host.cpp" -o "$d/host.o" || return 2
-    "${CPU[@]}" hipcc --offload-arch=gfx1101 "$d/dev.o" "$d/host.o" -pthread -o "$d/probe" || return 2
+    "${CPU[@]}" hipcc --offload-arch=gfx1101 "$d/dev.o" "$d/host.o" -pthread -o "$d/probe" || return 2; "$ROOT/tools/gpu/smemcheck.sh" --selftest && "$ROOT/tools/gpu/smemcheck.sh" "$d/probe" || return 2
     "${CPU[@]}" timeout 3600 "$d/probe" kmath "$d/kmath.txt" "$KN" Trunc Acos; local rc=$?; cat "$d/kmath.txt"; [[ $rc -le 1 ]] || return 2
     [[ "$(grep -cE '^kmath_(Trunc|Acos) gpu_vs_host_diffs=0 ' "$d/kmath.txt")" == 2 && "$(grep -cE '^check_.* PASS$' "$d/kmath.txt")" -ge 5 ]] || return 1
     ! grep -qE '^check_.* FAIL' "$d/kmath.txt"; }

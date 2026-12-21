@@ -5,7 +5,7 @@
 set -euo pipefail
 OUT="${1:?usage: build.sh <out dir>}"; ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"; P="$ROOT/tools/gpu/raycheck"
 mkdir -p "$OUT"; OUT="$(cd "$OUT" && pwd)"; CPU=(taskset -c 0-7 nice -n 19); INC=(-I "$ROOT/native" -I "$ROOT/tools")
-DEV=(hipcc --offload-arch=gfx1101 -std=c++20 -O2 -fno-gpu-flush-denormals-to-zero -Wall -I "$ROOT/native"); HOST=(g++ -std=c++23 -O2 -ffp-contract=off -pthread "${INC[@]}")
+DEV=(hipcc --offload-arch=gfx1101 -std=c++20 -O2 -fno-gpu-flush-denormals-to-zero -mllvm -disable-lsr -Wall -I "$ROOT/native"); HOST=(g++ -std=c++23 -O2 -ffp-contract=off -pthread "${INC[@]}")
 WARN=(-Wall -Wextra -Wno-misleading-indentation -Wno-parentheses)
 pids=()
 "${CPU[@]}" "${DEV[@]}" -ffp-contract=off -c "$P/raycheck_dev.hip" -o "$OUT/dev.o" & pids+=($!)
@@ -16,3 +16,4 @@ printf '#include "RayCheck.h"\nnamespace RayCheck { const char* DevError() { ret
 "${CPU[@]}" "${HOST[@]}" -DMFO_K_STD=1 -I "$P" "$P/raycheck_host.cpp" "$OUT/nodev.cpp" "$ROOT/native/iaus/EnvQuery.cpp" "$ROOT/native/iaus/PathSearch.cpp" -o "$OUT/raycheck_std" & pids+=($!)
 for p in "${pids[@]}"; do wait "$p"; done
 for v in "" _fma; do "${CPU[@]}" hipcc --offload-arch=gfx1101 "$OUT/dev$v.o" "$OUT/host.o" "$OUT/EnvQuery.o" "$OUT/PathSearch.o" -pthread -o "$OUT/raycheck$v"; done
+"$ROOT/tools/gpu/smemcheck.sh" "$OUT/raycheck" "$OUT/raycheck_fma"   # the compiler bug -disable-lsr is there for

@@ -14,3 +14,4 @@ pids=()
 OBJ=(); for f in "${SRC[@]}"; do "${CPU[@]}" "${HOST[@]}" -c "$ROOT/native/iaus/$f.cpp" -o "$OUT/$f.o" & pids+=($!); OBJ+=("$OUT/$f.o"); done
 for p in "${pids[@]}"; do wait "$p"; done
 for v in "" _fma; do "${CPU[@]}" hipcc --offload-arch=gfx1101 "$OUT/dev$v.o" "$OUT/host.o" "${OBJ[@]}" -pthread -o "$OUT/movecheck$v"; done
+"$ROOT/tools/gpu/smemcheck.sh" "$OUT/movecheck" "$OUT/movecheck_fma"   # the compiler bug -disable-lsr is there for

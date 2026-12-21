@@ -8,7 +8,7 @@
 // shows: MFO-B1025; the lists a call works in are overwritten after it, and now and then a Generate unit is cut after a few checks): stderr view5c ... mismatches 0 refused 0. Now and then the picture is copied into another job (CopyPicture), the old one is scribbled over
 // and the new one goes on. Again on a job with one capacity too small, where a call may only refuse or give the same answer: overflow5c ... wrong 0. The list helpers against the standard ones: list5c ... wrong 0.
 struct MoveCounts5c { long cases = 0, windows = 0, units = 0, spots = 0, paths = 0, asks = 0, answers = 0, late = 0, commits = 0, orders = 0, cut = 0, viewChanged = 0, unfinished = 0, avoided = 0, holds = 0,
-                      viewed = 0, mismatch = 0, refused = 0, copies = 0, tight = 0, tightRefused = 0, tightWrong = 0, carves = 0, carveWrong = 0, skipped = 0, mostPaths = 0, mostSpots = 0, lateDropped = 0, lists = 0, listWrong = 0; std::string first; } g_move;
+                      viewed = 0, mismatch = 0, refused = 0, copies = 0, tight = 0, tightRefused = 0, tightWrong = 0, carves = 0, carveWrong = 0, skipped = 0, dropped = 0, mostPaths = 0, mostSpots = 0, lateDropped = 0, lists = 0, listWrong = 0; std::string first; } g_move;
 std::uint64_t g_s5d = 0, g_s5dk = 0x3C6EF372FE94F82Bull;   // g_s5dk: the draws only a G5c tree makes
 namespace MP5 = MFO::Iaus::MovePass;
 Profile g_prof5c[4];
@@ -71,7 +71,7 @@ void MoveCase(const Tuning& base) {
     Mesh ms[2]; const bool large = Ri(16) == 0; for (Mesh& m : ms) RandMesh(m, crowd ? 38 : large ? 10 : 3, crowd ? 3 : large ? 4 : 6, 0.4f); for (const Mesh& m : ms) if (Env::Invalid(m.view)) { HV(2); return; }
     if (ms[0].tris.empty()) { HV(3); return; }
     // the party, before its first window
-    const int np = crowd ? 12 : 1 + Ri(4), nf = crowd ? 6 + Ri(6) : Ri(6), most = nf + 2; std::vector<std::uint32_t> ids; for (int i = 0; i < np; ++i) ids.push_back(static_cast<std::uint32_t>(10 + i)); for (int i = 0; i < most; ++i) ids.push_back(static_cast<std::uint32_t>(50 + i));
+    const int np = crowd ? 16 : 1 + Ri(4), nf = crowd ? 6 + Ri(6) : Ri(6), most = nf + 2; std::vector<std::uint32_t> ids; for (int i = 0; i < np; ++i) ids.push_back(static_cast<std::uint32_t>(10 + i)); for (int i = 0; i < most; ++i) ids.push_back(static_cast<std::uint32_t>(50 + i));
     const Mesh* m = &ms[0];
     const auto Place = [&](Env::Vec3& p) { p = RandPoint(*m, false); Env::Vec3 on; if (Ri(12) != 0 && Env::NearestTri(m->view, p, 900.0f, on) >= 0) p = on; };
     const auto MakeFoe = [&](int i) { MV::Foe f; f.id = static_cast<std::uint32_t>(50 + i); Place(f.p); if (Ri(90) == 0) f.p.x = std::numeric_limits<float>::quiet_NaN(); f.target = Ri(5) == 0 ? 0u : static_cast<std::uint32_t>(10 + Ri(np)); if (Ri(4) != 0) { const Env::Vec3 u = Unit5b(); f.faceX = u.x; f.faceY = u.y; }
@@ -160,7 +160,7 @@ void MoveCase(const Tuning& base) {
         }
         if (runCopy && turn < 0) { bool d = false; for (int n = 0; !d && n != stop; ++n) d = MP5::Phase1(copy, v, scratch, &Prof5c, t, copyAsks, stop >= 0 ? 0.0f : kInf); copied.Clear(); MoveTwin::Write(copied, copy); HashRec(copied.w); }
         memos(pic); memos(copy);
-        if (!done) { asks.clear(); ++g_move.unfinished; } g_move.viewChanged += pic.counts.viewChanged; g_move.cut += pic.counts.floodsShort; g_move.skipped += pic.counts.pathsSkipped; g_move.mostPaths = std::max(g_move.mostPaths, static_cast<long>(pic.counts.paths)); g_move.mostSpots = std::max(g_move.mostSpots, static_cast<long>(pic.pool.size())); g_move.lateDropped += pic.counts.lateDropped; g_move.spots += static_cast<long>(pic.pool.size()); g_move.paths += static_cast<long>(pic.counts.paths); g_move.asks += static_cast<long>(asks.size());
+        if (!done) { asks.clear(); ++g_move.unfinished; } g_move.viewChanged += pic.counts.viewChanged; g_move.cut += pic.counts.floodsShort; g_move.skipped += pic.counts.pathsSkipped; g_move.dropped += pic.counts.spotsDropped; g_move.mostPaths = std::max(g_move.mostPaths, static_cast<long>(pic.counts.paths)); g_move.mostSpots = std::max(g_move.mostSpots, static_cast<long>(pic.pool.size())); g_move.lateDropped += pic.counts.lateDropped; g_move.spots += static_cast<long>(pic.pool.size()); g_move.paths += static_cast<long>(pic.counts.paths); g_move.asks += static_cast<long>(asks.size());
         // the light sampler's rows, the answers: this window's, an earlier one's, nobody's
         if (Ri(3) == 0) { std::vector<MV::LightAt> ls; for (int n = Ri(8); n > 0 && !pic.pool.empty(); --n) ls.push_back({ pic.pool[static_cast<std::size_t>(Ri(static_cast<int>(pic.pool.size())))].key, Ri(6) == 0 ? -1.0f : U01() * 120.0f }); both([&](auto& p) { for (const auto& l : ls) p.light.push_back(l); }); }
         std::vector<MV::RayAnswer> an; for (const auto& a : asks) if (Ri(6) != 0 && !deaf) { MV::RayAnswer r; r.spot = a.spot; r.viewer = a.viewer; r.sees = Tri5b(); if (Ri(2)) { r.t = now + static_cast<double>(U01() - 0.5f); Place(r.viewerAt); if (Ri(2)) r.viewerAt = a.viewerAt; } an.push_back(r); }

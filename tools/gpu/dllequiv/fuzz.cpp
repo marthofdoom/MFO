@@ -851,8 +851,8 @@ int main(int argc, char** argv) {
     std::printf("g5a boards %ld max_actions %ld max_moveOnly %ld named %ld wrong %ld\n", g_gen5a.boards, g_gen5a.maxActions, g_gen5a.maxMove, g_gen5a.named, g_gen5a.namedWrong);
     std::printf("g5b cases %ld generators %ld offered %ld checks %ld passed %ld scores %ld vetoed %ld marks %ld cleared %ld distrusted %ld lit %ld\n", g_spot.cases, g_spot.gens, g_spot.offered,
                 g_spot.checks, g_spot.passed, g_spot.scores, g_spot.vetoed, g_spot.marks, g_spot.cleared, g_spot.distrusted, g_spot.lit);
-    std::printf("g5c cases %ld windows %ld units %ld spots %ld paths %ld asks %ld answers %ld late %ld commits %ld orders %ld holds %ld view_changed %ld unfinished %ld avoided %ld floods_cut %ld paths_skipped %ld (most %ld) spots_most %ld late_dropped %ld\n", g_move.cases, g_move.windows, g_move.units, g_move.spots,
-                g_move.paths, g_move.asks, g_move.answers, g_move.late, g_move.commits, g_move.orders, g_move.holds, g_move.viewChanged, g_move.unfinished, g_move.avoided, g_move.cut, g_move.skipped, g_move.mostPaths, g_move.mostSpots, g_move.lateDropped);
+    std::printf("g5c cases %ld windows %ld units %ld spots %ld paths %ld asks %ld answers %ld late %ld commits %ld orders %ld holds %ld view_changed %ld unfinished %ld avoided %ld floods_cut %ld paths_skipped %ld (most %ld) spots_most %ld spots_dropped %ld late_dropped %ld\n", g_move.cases, g_move.windows, g_move.units, g_move.spots,
+                g_move.paths, g_move.asks, g_move.answers, g_move.late, g_move.commits, g_move.orders, g_move.holds, g_move.viewChanged, g_move.unfinished, g_move.avoided, g_move.cut, g_move.skipped, g_move.mostPaths, g_move.mostSpots, g_move.dropped, g_move.lateDropped);
     std::printf("total cases %ld hash %016llx\n", cases, static_cast<unsigned long long>(g_h));
 #if defined(DLLEQ_VIEW)
     // G4b: the views (kernel/KSnap.h) against the real structs, on stderr (the base tree has no views; plant.sh reads both streams)
