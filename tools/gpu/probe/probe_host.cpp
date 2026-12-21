@@ -47,7 +47,8 @@ namespace {
         using namespace Probe;
         switch (fn) {
             case kSqrt: return std::sqrt(a); case kHypot: return std::hypot(a, b); case kExp: return std::exp(a); case kLog: return std::log(a); case kPow: return std::pow(a, b);
-            case kSin: return std::sin(a); case kCos: return std::cos(a); case kAtan2: return std::atan2(a, b); case kAtan: return std::atan(a); default: return a / b;
+            case kSin: return std::sin(a); case kCos: return std::cos(a); case kAtan2: return std::atan2(a, b); case kAtan: return std::atan(a);
+            case kFloor: return std::floor(a); case kCeil: return std::ceil(a); default: return a / b;
         }
     }
     bool IsNanBits(std::uint32_t u) { return (u & 0x7fffffffu) > 0x7f800000u; }
@@ -67,15 +68,16 @@ namespace {
     }
 
     // ── (b) ──
-    int Kmath(const char* out, std::uint64_t N) {
+    int Kmath(const char* out, std::uint64_t N, const std::vector<std::string>& only) {
         Out o(out); o.Kd("inputs_per_function", static_cast<double>(N));
         const std::uint32_t chunk = 1u << 22;
         std::vector<std::uint32_t> gk(chunk), gn(chunk);
         const double kHostSpeedGate = 1.5;   // K::Pow / K::Hypot at most this many times glibc's time on the host (G0: 2.4 and 1.9)
-        const long long kUlpGate[Probe::kFnN] = { 0, 2, 2, 2, 1, 1, 1, 2, 2, 0 };   // the accuracy gate against glibc, in-domain inputs (Sqrt, Div: correctly rounded)
+        const long long kUlpGate[Probe::kFnN] = { 0, 2, 2, 2, 1, 1, 1, 2, 2, 0, 0, 0 };   // the accuracy gate against glibc, in-domain inputs (Sqrt, Div: correctly rounded; Floor, Ceil: exact)
         for (int fn = 0; fn < Probe::kFnN; ++fn) {
             const std::string F = Probe::kFnNames[fn];
-            std::atomic<long long> diffK{ 0 }, nanPayload{ 0 }, natDiff{ 0 }, domN{ 0 }; std::atomic<long long> maxUlp{ 0 }, maxUlpNat{ 0 };
+            if (!only.empty() && std::find(only.begin(), only.end(), F) == only.end()) continue;
+            std::atomic<long long> diffK{ 0 }, nanPayload{ 0 }, natDiff{ 0 }, domN{ 0 }, glibcDiff{ 0 }; std::atomic<long long> maxUlp{ 0 }, maxUlpNat{ 0 };
             std::uint32_t worstA = 0, worstB = 0; std::atomic<std::uint64_t> worstAt{ ~0ull };
             double gpuMs = 0;
             for (std::uint64_t base = 0; base < N; base += chunk) {
@@ -83,14 +85,15 @@ namespace {
                 if (Probe::DevKmath(fn, base, n, gk.data(), gn.data(), &ms)) HipFail(o, "kmath kernel");
                 gpuMs += ms;
                 Par(kThreads, n, [&](std::size_t b, std::size_t e) {
-                    long long dk = 0, np = 0, nd = 0, dn = 0, mu = 0, mun = 0;
+                    long long gd = 0, dk = 0, np = 0, nd = 0, dn = 0, mu = 0, mun = 0;
                     for (std::size_t j = b; j < e; ++j) { float a, bb; bool dom; Probe::Input(fn, base + j, a, bb, dom);
                         const std::uint32_t hk = K::Bits(Probe::Eval(fn, a, bb)), hg = K::Bits(Glibc(fn, a, bb));
+                        if (hk != hg && !(IsNanBits(hk) && IsNanBits(hg))) ++gd;
                         if (hk != gk[j]) { if (IsNanBits(hk) && IsNanBits(gk[j])) ++np; else { ++dk; std::uint64_t w = worstAt.load(); while (base + j < w && !worstAt.compare_exchange_weak(w, base + j)) {} } }
                         if (gn[j] != hg && !(IsNanBits(gn[j]) && IsNanBits(hg))) ++nd;
                         if (dom && !IsNanBits(hk) && !IsNanBits(hg) && (hk & 0x7fffffffu) < 0x7f800000u && (hg & 0x7fffffffu) < 0x7f800000u) { ++dn; mu = std::max(mu, Ulp(hk, hg)); mun = std::max(mun, Ulp(gn[j], hg)); }
                         else if (dom && (IsNanBits(hk) != IsNanBits(hg))) { ++dn; mu = std::max(mu, 1LL << 40); } }
-                    diffK += dk; nanPayload += np; natDiff += nd; domN += dn;
+                    diffK += dk; nanPayload += np; natDiff += nd; domN += dn; glibcDiff += gd;
                     long long c = maxUlp.load(); while (mu > c && !maxUlp.compare_exchange_weak(c, mu)) {}
                     c = maxUlpNat.load(); while (mun > c && !maxUlpNat.compare_exchange_weak(c, mun)) {} });
             }
@@ -111,6 +114,7 @@ namespace {
             o.Check(("bitwise_" + F).c_str(), diffK.load() == 0, why);
             std::snprintf(why, sizeof why, "max %lld ulp > %lld", maxUlp.load(), kUlpGate[fn]);
             o.Check(("accuracy_" + F).c_str(), maxUlp.load() <= kUlpGate[fn], why);
+            if (fn == Probe::kFloor || fn == Probe::kCeil) o.Check(("exact_" + F).c_str(), glibcDiff.load() == 0, std::to_string(glibcDiff.load()) + " of all inputs differ from glibc");   // G5a: every float, the zero's sign too
             if (fn == Probe::kPow) {   // G2 fix round (review F1): the specials grid (Probe.h, inputs 0 .. 47^2 - 1) against glibc powf. Every result
                 // whose operand is special (+-0, +-inf, NaN, |x| = 1) or whose result is 0, inf or NaN must match glibc bit for bit (a NaN: NaN-ness
                 // only, x86's default NaN is negative, the GPU's positive); the rest (finite, nonzero, the regular path) must have glibc's sign and
@@ -213,7 +217,7 @@ int main(int argc, char** argv) {
     if (argc < 3) { std::fprintf(stderr, "usage: probe info|kmath|fp|desk|kcore <out> ...\n"); return 2; }
     const std::string cmd = argv[1];
     if (cmd == "info") return Info(argv[2]);
-    if (cmd == "kmath") return Kmath(argv[2], argc > 3 ? std::strtoull(argv[3], nullptr, 10) : 100000000ull);
+    if (cmd == "kmath") return Kmath(argv[2], argc > 3 ? std::strtoull(argv[3], nullptr, 10) : 100000000ull, std::vector<std::string>(argv + std::min(argc, 4), argv + argc));
     if (cmd == "fp") return Fp(argv[2]);
     if (cmd == "desk") return Desk(argv[2], argc > 3 ? std::atof(argv[3]) : 15.0, argc > 4 ? std::atof(argv[4]) : 15.0);
     if (cmd == "kcore") return Kcore(argv[2], argc > 3 ? std::strtoull(argv[3], nullptr, 10) : (1ull << 26));

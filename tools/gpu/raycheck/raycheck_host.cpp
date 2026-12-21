@@ -1,0 +1,133 @@
+// tools/gpu/raycheck/raycheck_host.cpp -- GPU slice G5a's ray check, the host side (g++, the sim's compiler). For every place given, the same queries
+// three ways, compared bit for bit: (1) the host's Env::View through the out-of-line Env:: functions, (2) Env::ViewK on the host, (3) Env::ViewK on
+// gfx1101. Rays, point location, straight walks, routes. Two passes a place: the truth mesh with the file's doors, and the plan mesh (the truth where
+// a place has none) with every door's state redrawn.
+//   raycheck <out> [--rays N] [--points N] [--segs N] [--paths N] [--gpu on|off] [--std <file>] [--std-write <file>] [--expect-diff] <place.mfoenv>...
+//     --std-write  the MFO_K_STD build of this program (no device): side 1's rows to <file> and nothing else. --std compares side 1 with that file and
+//                  PRINTS the count (portable K:: against the sim's std:: math: G7's input, not a gate)
+//     --expect-diff   the device side was built with contraction on: the run passes only if the GPU's answers differ
+// Writes "key value" lines to <out>; the last is `verdict PASS|FAIL|SKIPPED ...`. Exit 0 PASS, 1 FAIL, 3 SKIPPED (--gpu off), 2 a HIP error.
+// A launch at or over kLaunchMs is run three times more and judged by the middle time (the desktop's work can land inside a launch's two events:
+// measured, one launch 87 ms and then 11.8 / 12.1 / 11.7); raw_max_ms and `repeated` print what was seen first.
+// The generator uses no K:: function (both math builds must ask the same questions): a point is a random spot of a random triangle.
+#include "RayCheck.h"
+#include "iaus/EnvQuery.h"
+#include "iaus_sim/Env.h"
+
+#include <algorithm>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <limits>
+#include <string>
+#include <thread>
+#include <vector>
+
+using namespace RayCheck;
+namespace {
+    using Clock = std::chrono::steady_clock;
+    double Sec(Clock::time_point a) { return std::chrono::duration<double>(Clock::now() - a).count(); }
+    constexpr int kThreads = 8; constexpr double kLaunchMs = 20.0;
+    struct Rng { std::uint64_t s; std::uint64_t Next() { s += 0x9E3779B97F4A7C15ull; std::uint64_t z = s; z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull; z = (z ^ (z >> 27)) * 0x94D049BB133111EBull; return z ^ (z >> 31); }
+                 int I(int n) { return static_cast<int>(Next() % static_cast<std::uint64_t>(n)); } float U() { return static_cast<float>(Next() >> 40) * (1.0f / 16777216.0f); } };
+
+    Vec3 OnTri(const Env::View& v, std::int32_t t, Rng& g) { float a = g.U(), b = g.U(); if (a + b > 1.0f) { a = 1.0f - a; b = 1.0f - b; } const Env::Tri& T = v.tris[static_cast<std::size_t>(t)];
+        const Vec3 &p = v.verts[T.v[0]], &q = v.verts[T.v[1]], &r = v.verts[T.v[2]]; return { p.x + a * (q.x - p.x) + b * (r.x - p.x), p.y + a * (q.y - p.y) + b * (r.y - p.y), p.z + a * (q.z - p.z) + b * (r.z - p.z) }; }
+    Vec3 Wild(Rng& g) { const float inf = std::numeric_limits<float>::infinity(); switch (g.I(4)) { case 0: return { inf - inf, 0, 0 }; case 1: return { 1e30f, -1e12f, 5 }; case 2: return { inf, 3, 3 }; default: return { -7e9f, 0, 0 }; } }
+    std::vector<Query> Make(const Env::View& v, int kind, int n, Rng g) {
+        std::vector<Query> o; const int T = static_cast<int>(v.tris.size());
+        while (static_cast<int>(o.size()) < n) { Query q; const std::int32_t t = g.I(T); q.a = OnTri(v, t, g); q.tri = t;
+            std::int32_t u = g.I(T); q.b = OnTri(v, u, g);
+            for (int k = 0; k < 20 && kind != kPoint && (q.b.x - q.a.x) * (q.b.x - q.a.x) + (q.b.y - q.a.y) * (q.b.y - q.a.y) > 9.0e6f; ++k) { u = g.I(T); q.b = OnTri(v, u, g); }   // within 3000, if 20 draws find one
+            q.who.radius = g.I(4) == 0 ? 0.0f : 20.0f + g.U() * 60.0f; q.who.opensDoors = g.I(2); q.who.unlocks = g.I(2); q.who.large = g.I(2); q.who.drops = g.I(2); q.who.maxDrop = g.I(2) ? 300.0f : 1500.0f;
+            if (kind == kRay) { q.a.z += 120.0f; q.b.z += g.I(2) ? 0.0f : 90.0f; q.value = g.I(2) ? 48.0f : 0.0f; if (g.I(256) == 0) q.a = Wild(g); if (g.I(256) == 0) q.b = Wild(g); }
+            if (kind == kPoint) { q.a.x += (g.U() - 0.5f) * 800.0f; q.a.y += (g.U() - 0.5f) * 800.0f; q.a.z += (g.U() - 0.3f) * 300.0f; q.value = 50.0f + g.U() * 900.0f; if (g.I(128) == 0) q.a = Wild(g); }
+            if (kind == kPath) { q.toTri = u; if (g.I(4) == 0) q.avoid = g.I(kAvoidLists); }
+            o.push_back(q); }
+        return o;
+    }
+    template <class Fn> double Par(std::size_t n, Fn fn) {   // fn(begin, end); the threads' summed seconds
+        std::vector<std::thread> ts; std::vector<double> s(kThreads); const std::size_t per = (n + kThreads - 1) / kThreads;
+        for (int t = 0; t < kThreads; ++t) { const std::size_t b = std::min(n, per * static_cast<std::size_t>(t)), e = std::min(n, b + per); ts.emplace_back([&s, fn, t, b, e] { const auto t0 = Clock::now(); fn(b, e); s[static_cast<std::size_t>(t)] = Sec(t0); }); }
+        double sum = 0; for (auto& t : ts) t.join(); for (double d : s) sum += d; return sum;
+    }
+    Row HostAnswer(const Env::View& v, int kind, const Query& q, const float* avoid, Env::Scratch& s, Env::Path& path) {   // side 1
+        Row r;
+        if (kind == kRay) PutSight(r, Env::CastRay(v, q.a, q.b, s, Env::kSightTuning, q.value));
+        else if (kind == kPoint) { Vec3 on; const std::int32_t at = Env::TriAt(v, q.a), near = Env::NearestTri(v, q.a, q.value, on); PutPoint(r, at, near, on); }
+        else if (kind == kSeg) PutWalk(r, Env::WalkLine(v, q.tri, q.a, q.b, q.who));
+        else { Env::PathQuery p; p.from = q.a; p.to = q.b; p.fromTri = q.tri; p.toTri = q.toTri; p.who = q.who; if (q.avoid >= 0) p.avoid = { avoid + static_cast<std::size_t>(q.avoid) * v.tris.size(), v.tris.size() };
+            const bool found = Env::FindPath(v, p, s, path); PutPath(r, found, path); }
+        return r;
+    }
+    struct Tally { long long n = 0, view = 0, gpu = 0, std = 0, refused = 0; double hostS = 0, viewS = 0, gpuMs = 0, maxMs = 0, rawMs = 0; int spikes = 0; long long interesting = 0; std::string first; };
+}
+
+int main(int argc, char** argv) {
+    int count[kKinds] = { 200000, 100000, 100000, 20000 }; bool gpu = true, expect = false; std::string out, stdIn, stdOut; std::vector<std::string> places;
+    for (int i = 1; i < argc; ++i) { const std::string a = argv[i]; const auto next = [&] { return std::string(i + 1 < argc ? argv[++i] : ""); };
+        if (a == "--rays") count[kRay] = std::atoi(next().c_str()); else if (a == "--points") count[kPoint] = std::atoi(next().c_str()); else if (a == "--segs") count[kSeg] = std::atoi(next().c_str());
+        else if (a == "--paths") count[kPath] = std::atoi(next().c_str()); else if (a == "--gpu") gpu = next() != "off"; else if (a == "--std") stdIn = next(); else if (a == "--std-write") stdOut = next();
+        else if (a == "--expect-diff") expect = true; else if (out.empty()) out = a; else places.push_back(a); }
+    if (out.empty() || places.empty()) { std::fprintf(stderr, "usage: raycheck <out> [options] <place.mfoenv>...\n"); return 2; }
+    std::FILE* f = std::fopen(out.c_str(), "w"); if (!f) { std::fprintf(stderr, "cannot write %s\n", out.c_str()); return 2; }
+#if defined(MFO_K_STD)
+    if (stdOut.empty()) { std::fprintf(stderr, "this is the MFO_K_STD build: --std-write only\n"); return 2; }
+    gpu = false;
+#else
+    if (!stdOut.empty()) { std::fprintf(stderr, "--std-write needs the MFO_K_STD build\n"); return 2; }
+#endif
+    std::FILE* sw = stdOut.empty() ? nullptr : std::fopen(stdOut.c_str(), "wb"); std::FILE* sr = stdIn.empty() ? nullptr : std::fopen(stdIn.c_str(), "rb");
+    if ((!stdOut.empty() && !sw) || (!stdIn.empty() && !sr)) { std::fprintf(stderr, "cannot open the std rows file\n"); return 2; }
+    const auto Hip = [&](const char* what) { std::fprintf(f, "hip_error %s: %s\nverdict FAIL a HIP error\n", what, DevError()); std::fclose(f); std::exit(2); };
+    if (gpu) { char name[128]; if (DevInfo(name, 128)) Hip("device"); std::fprintf(f, "device %s\n", name); }
+    Tally T[kKinds]; int loaded = 0, skipped = 0, maxTris = 0, maxCross = 0; std::size_t minLanes = ~std::size_t{};
+    for (const std::string& path : places) {
+        std::string err; const auto E = Sim::LoadEnv(path, &err); if (!E || Sim::EnvUnusable(*E)) { std::fprintf(f, "unusable %s: %s\n", path.c_str(), E ? Sim::EnvUnusable(*E) : err.c_str()); ++skipped; continue; }
+        ++loaded;
+        for (int pass = 0; pass < 2; ++pass) {
+            Rng g{ 0x5A0Full + static_cast<std::uint64_t>(pass) }; for (const char c : path.substr(path.rfind('/') + 1)) g.s = g.s * 131 + static_cast<unsigned char>(c);
+            std::vector<Env::Door> doors = E->doors0; if (pass == 1) for (Env::Door& d : doors) d.state = static_cast<Env::DoorState>(g.I(3));
+            const Env::View v = E->View(doors, 0, pass == 1); if (const char* why = Env::Invalid(v)) { std::fprintf(f, "invalid %s: %s\n", path.c_str(), why); ++skipped; continue; }
+            const Env::ViewK vk = Env::KernelViewOf(v); const int nt = static_cast<int>(v.tris.size()); maxTris = std::max(maxTris, nt); maxCross = std::max(maxCross, vk.crossCap);
+            std::vector<float> avoid(static_cast<std::size_t>(nt) * kAvoidLists); for (float& a : avoid) a = g.I(3) == 0 ? 1.0f + g.U() * 6.0f : 1.0f;
+            if (gpu) { if (DevPlace(vk, avoid.data())) Hip("place"); minLanes = std::min(minLanes, static_cast<std::size_t>(DevLanes())); }
+            for (int kind = 0; kind < kKinds; ++kind) {
+                Tally& t = T[kind]; const std::vector<Query> q = Make(v, kind, count[kind], Rng{ g.Next() }); const std::size_t n = q.size(); std::vector<Row> one(n), two(n), three(n); t.n += static_cast<long long>(n);
+                t.hostS += Par(n, [&](std::size_t b, std::size_t e) { Env::Scratch s; Env::Path p; for (std::size_t i = b; i < e; ++i) one[i] = HostAnswer(v, kind, q[i], avoid.data(), s, p); });
+                if (sw) { std::fwrite(one.data(), sizeof(Row), n, sw); continue; }
+                if (sr) { std::vector<Row> st(n); if (std::fread(st.data(), sizeof(Row), n, sr) != n) { std::fprintf(f, "verdict FAIL the std rows file is short\n"); return 1; } for (std::size_t i = 0; i < n; ++i) t.std += std::memcmp(&one[i], &st[i], sizeof(Row)) != 0; }
+                t.viewS += Par(n, [&](std::size_t b, std::size_t e) { MFO::Kern::Carver need{}; const Env::EnvCaps caps = Env::EnvCapsFor(nt, vk.crossCap); (void)Env::CarveScratch(need, caps); (void)Env::CarvePath(need, caps);
+                    std::vector<double> mem((need.used + 32) / 8, -7.5); MFO::Kern::Carver c{ reinterpret_cast<unsigned char*>((reinterpret_cast<std::uintptr_t>(mem.data()) + 15) / 16 * 16), need.used }; Env::ScratchK s = Env::CarveScratch(c, caps); Env::PathK p = Env::CarvePath(c, caps);
+                    for (std::size_t i = b; i < e; ++i) two[i] = Answer(vk, kind, q[i], avoid.data(), s, p); });
+                if (gpu) { int batch = 1024; for (std::size_t at = 0; at < n;) {   // the batch grows while a launch stays short (the desktop runs on this GPU)
+                    const int room = kind == kPath ? DevLanes() : 1 << 17, m = static_cast<int>(std::min<std::size_t>({ n - at, static_cast<std::size_t>(batch), static_cast<std::size_t>(room) })); float ms = 0;
+                    if (DevRun(kind, q.data() + at, m, three.data() + at, &ms)) Hip("launch"); t.gpuMs += ms; t.rawMs = std::max(t.rawMs, static_cast<double>(ms));
+                    if (ms >= kLaunchMs) {   // ours, or the desktop's work in between? The same launch three times more: its middle time is the launch's own cost
+                        std::vector<Row> tmp(static_cast<std::size_t>(m)); float again[3]; for (float& x : again) if (DevRun(kind, q.data() + at, m, tmp.data(), &x)) Hip("repeat");
+                        std::sort(again, again + 3); ms = again[1]; ++t.spikes; }
+                    t.maxMs = std::max(t.maxMs, static_cast<double>(ms)); at += static_cast<std::size_t>(m);
+                    if (ms < 3.0f) batch = std::min(batch * 2, 1 << 17); else if (ms > 8.0f) batch = std::max(batch / 2, 64); } }
+                for (std::size_t i = 0; i < n; ++i) { const bool a = std::memcmp(&one[i], &two[i], sizeof(Row)) != 0, b = gpu && std::memcmp(&two[i], &three[i], sizeof(Row)) != 0; t.view += a; t.gpu += b; t.refused += two[i].w[13] || (gpu && three[i].w[13]);
+                    t.interesting += kind == kRay ? !one[i].w[0] : kind == kPoint ? static_cast<std::int32_t>(one[i].w[1]) >= 0 : kind == kSeg ? !one[i].w[4] : one[i].w[2];
+                    if ((a || b) && t.first.empty()) { char w[256]; int k = 0; while (k < kWords - 1 && one[i].w[k] == two[i].w[k] && (!gpu || two[i].w[k] == three[i].w[k])) ++k;
+                        std::snprintf(w, sizeof w, "%s pass %d query %zu word %d: %08x %08x %08x", path.substr(path.rfind('/') + 1).c_str(), pass, i, k, one[i].w[k], two[i].w[k], three[i].w[k]); t.first = w; } }
+            }
+        }
+    }
+    if (sw) { std::fclose(sw); std::fprintf(f, "verdict PASS std rows written\n"); std::fclose(f); return 0; }
+    std::fprintf(f, "places %d unusable %d max_triangles %d max_crossCap %d min_path_lanes %zu\n", loaded, skipped, maxTris, maxCross, gpu ? minLanes : std::size_t{ 0 });
+    static const char* const what[kKinds] = { "blocked", "near", "stopped", "reached" }; long long view = 0, dev = 0, refused = 0; double worst = 0;
+    for (int k = 0; k < kKinds; ++k) { const Tally& t = T[k]; view += t.view; dev += t.gpu; refused += t.refused; worst = std::max(worst, t.maxMs); const double n = static_cast<double>(std::max(1LL, t.n));
+        std::fprintf(f, "%s queries %lld %s %lld host_vs_view_diffs %lld view_vs_gpu_diffs %lld refused %lld portable_vs_std_diffs %s host_ns %.0f view_ns %.0f gpu_ns %.0f gpu_max_launch_ms %.2f raw_max_ms %.2f repeated %d\n", kKindNames[k], t.n, what[k], t.interesting, t.view, t.gpu, t.refused,
+                     sr ? std::to_string(t.std).c_str() : "not_read", t.hostS * 1e9 / n, t.viewS * 1e9 / n, t.gpuMs * 1e6 / n, t.maxMs, t.rawMs, t.spikes);
+        if (!t.first.empty()) std::fprintf(f, "%s first difference (host, view, gpu): %s\n", kKindNames[k], t.first.c_str()); }
+    int rc = 0;
+    if (expect) { rc = dev > 0 ? 0 : 1; std::fprintf(f, "verdict %s contraction self-test: %lld GPU answers differ\n", rc ? "FAIL" : "PASS", dev); }
+    else if (loaded == 0 || skipped || view || dev || refused) { rc = 1; std::fprintf(f, "verdict FAIL host_vs_view %lld view_vs_gpu %lld refused %lld unusable %d\n", view, dev, refused, skipped); }
+    else if (worst >= kLaunchMs) { rc = 1; std::fprintf(f, "verdict FAIL a launch ran %.2f ms (the desktop shares this GPU: under %.0f)\n", worst, kLaunchMs); }
+    else if (!gpu) { rc = 3; std::fprintf(f, "verdict SKIPPED the device side did not run (--gpu off)\n"); }
+    else std::fprintf(f, "verdict PASS 0 differences on three sides, longest launch %.2f ms\n", worst);
+    std::fclose(f); return rc;
+}

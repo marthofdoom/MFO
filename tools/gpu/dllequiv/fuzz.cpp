@@ -12,8 +12,12 @@
 // G4c2 adds Generate ITSELF (kernel/KGenerate.h GenK::GenerateInto in a G4c2 tree): every member of its output, every candidate in order (the
 // core, every fact member by member, both names), over Probe4c's random Snapshot, a random ClassGate and a random Tuning (every scalar Generate
 // reads, the WorthTable and the SpellWorth). In a G4c2 tree the same Generate runs on the views (SnapView, TuningView) into a GeneratedK and must
-// give the same record (stderr: view4c2 ... mismatches 0), and into a deliberately small GeneratedK whose Overflowed() must be true exactly when
-// a list outgrew it, with every list the full output's prefix (stderr: overflow4c2 ... wrong 0).
+// give the same record (stderr: view4c2 ... mismatches 0), and into a deliberately small GeneratedK whose TryGenerate must be false exactly when
+// a list outgrew it, with every list the full output's prefix (stderr: overflow4c2 ... wrong 0). G5a: the first one is sized by Kernel::CapsFor for that
+// board (a refusal there is a mismatch), and Board5a adds boards of the largest book and party any E1 job shows x 2, most of its options open, and the
+// G4c2 review's three boards by name (stderr: caps5a ... refused 0, with the fullest list's share of its capacity).
+// G5a adds the environment queries (iaus/EnvQuery.h: point location, the straight walk, rays, the route search) over random small meshes: EnvProbe.inc
+// (stderr: view5a, overflow5a, caps5a, list5a, and in the g++ build sorttie: no comparator may leave two different rows equal).
 // It uses only the public iaus/Core.h API (+ Iaus_internal.h's SetFor and Prune.h, G4), whose signatures G3 / G4 left unchanged, so one
 // source compiles against both trees (g4.sh: G4 and its base). tools/gpu/dllequiv/plant.sh proves the fuzz sees a defect in every moved
 // function. fill.inc (gen_fill.py) is the random fill of Facts, generated from each tree's own declaration (the signature line proves the two fills are the same).
@@ -24,6 +28,10 @@
 #include "iaus/Disengage.h"       // G4b: Disengage:: (kernel/KDisengage.h in a G4b tree)
 #include "iaus/Estimate.h"        // G4b: Estimate:: (kernel/KEstimate.h in a G4b tree)
 #include "iaus/Generate.h"        // G4c2: Generate (kernel/KGenerate.h in a G4c2 tree)
+#include "iaus/EnvQuery.h"        // G5a: kernel/KEnvQuery.h, KPath.h
+#if __has_include("iaus/kernel/KPath.h")
+#include "iaus/kernel/KPath.h"
+#endif
 #include "iaus/Snapshot.h"
 #include "iaus/AreaCensus.h"       // G4c1: kernel/KAreaCensus.h in a G4c1 tree
 #include "iaus/ConsumableWorth.h"   // G4c1: kernel/KWorth.h
@@ -37,6 +45,7 @@
 #include "ViewOf.h"
 #endif
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -59,6 +68,10 @@ namespace {
     std::uint64_t g_s4b = 0;   // G4b's own stream (see the G4b block)
     std::uint64_t g_s4c = 0;   // G4c1's own stream (see the G4c1 block)
     std::uint64_t g_s4d = 0;   // G4c2's own stream (see the G4c2 block)
+    std::uint64_t g_s5a = 0;   // G5a's own streams (EnvProbe.inc, GenProbe.inc)
+    std::uint64_t g_s5b = 0;
+    long g_sortTies = 0;       // G5a: rows a kernel sort could not tell apart that are not the same bytes (kernel/KList.h MFO_SORT_CHECK)
+    long g_sortNaN = 0;
     std::uint64_t Next() {
         std::uint64_t z = (g_s += 0x9E3779B97F4A7C15ull);
         z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
@@ -376,6 +389,8 @@ namespace {
         if (Ri(3) == 0) g.drinkHealthLine = U01();
         if (Ri(3) == 0) g.touchSpentSec = U01() * 6.0f;
     }
+#include "EnvProbe.inc"
+#include "GenProbe.inc"
     struct ProbeIn4c { float d[8]; std::uint32_t form[3]; bool b[3]; std::uint32_t id; float fail; float regen; };
     template <class L, class P>
     std::uint32_t IdxOf(const L& a_l, const P* a_p) {
@@ -475,18 +490,34 @@ namespace {
     }
 }
 
+#if defined(MFO_SORT_CHECK) && defined(DLLEQ_ENV5A)
+// Two wall crossings of a ray from a point at infinity both have t = NaN: no order exists, and CastRay's answer does not depend on it (the gap test is
+// false for every pair, so any leaving row blocks at NaN). Counted apart: only rows with real numbers must be told apart.
+namespace MFO::Kern {
+    void SortTie(const void* a_a, const void* a_b, std::size_t a_n) {
+        float x, y; std::memcpy(&x, a_a, 4); std::memcpy(&y, a_b, 4);
+        if (a_n == sizeof(MFO::Iaus::Env::WallCross) && x != x && y != y) ++g_sortNaN;
+        else if (std::memcmp(a_a, a_b, a_n) != 0) ++g_sortTies;
+    }
+}
+#endif
+
 int main(int argc, char** argv) {
     const long cases = argc > 1 ? std::atol(argv[1]) : 20000;
     g_s = argc > 2 ? std::strtoull(argv[2], nullptr, 10) : 1;
     g_s4b = g_s ^ 0x6A09E667F3BCC909ull;
     g_s4c = g_s ^ 0xBB67AE8584CAA73Bull;
     g_s4d = g_s ^ 0x3C6EF372FE94F82Bull;
+    g_s5a = g_s ^ 0xA54FF53A5F1D36F1ull;
+    g_s5b = g_s ^ 0x9B05688C2B3E6C1Full;
     const Tuning& base = DefaultTuning();
     long nCand = 0, nEval = 0, nAct = 0, nHold = 0, nRolled = 0, nPruned = 0, nBad = 0, nTerms = 0, nCapped = 0;
     long g4bAnswers = 0, viewCases = 0, viewMismatch = 0;   // G4b
     long g4c1Answers = 0, view4cCases = 0, view4cMismatch = 0;   // G4c1
     long g4c2Cases = 0, g4c2HealRefused = 0, g4c2Drop[4] = {}, g4c2Actions = 0, g4c2Postures = 0, g4c2MoveOnly = 0, g4c2Pairs = 0, g4c2Max = 0;   // G4c2
-    long view4c2Cases = 0, view4c2Mismatch = 0, overflow4c2Cases = 0, overflow4c2Hit = 0, overflow4c2Wrong = 0, overflow4c2Scratch = 0;
+    long view4c2Cases = 0, view4c2Mismatch = 0, overflow4c2Cases = 0, overflow4c2Hit = 0, overflow4c2Wrong = 0;
+    long gen5a[5] = {};   // G5a: CheckGen5a's counts over the large boards (cases, mismatches, too small: cases, refused, wrong)
+    NamedBoard(base, 12, 65, 9, gen5a); NamedBoard(base, 26, 135, 9, gen5a); NamedBoard(base, 0, 5, 9, gen5a);
     for (long k = 0; k < cases; ++k) {
         Tuning t = base;
         for (std::size_t i = 0; i < kCons; ++i) if (Ri(4) == 0) t.curve[i] = RandomCurve();
@@ -733,7 +764,7 @@ int main(int argc, char** argv) {
             Snapshot s;
             RandSnap4c(s);
             if (Ri(4) != 0) { s.self.hpMax = 100.0f + U01() * 400.0f; s.self.hp = s.self.hpMax * U01(); }   // mostly readable maxima: candidates
-            if (Ri(40) == 0) {   // rarely more readable foes than a GeneratedK's scratch lists hold (Kernel::kGenFoes): the loud refusal
+            if (Ri(40) == 0) {   // rarely a crowd (G4c2: past the fixed scratch lists GeneratedK had then)
                 s.foes.resize(static_cast<std::size_t>(17 + Ri(4)));
                 for (Combatant& f : s.foes) { RandActor4c(f); f.id = static_cast<std::uint32_t>(10 + Ri(50)); f.hpMax = 100.0f; f.hp = 50.0f; }
             }
@@ -785,37 +816,16 @@ int main(int argc, char** argv) {
             g4c2MoveOnly += static_cast<long>(real.moveOnly.size());
             g4c2Pairs += static_cast<long>(real.fireBlocked.size() + real.areaBlocked.size() + real.capQueued.size());
             if (static_cast<long>(real.actions.size()) > g4c2Max) g4c2Max = static_cast<long>(real.actions.size());
-#if defined(DLLEQ_VIEW4C2)
+#if defined(DLLEQ_VIEW4C2) && defined(DLLEQ_ENV5A)
             DllEquiv::ViewStore store;
             const MFO::Iaus::Kernel::SnapView v = store.Of(s);
             const MFO::Iaus::Kernel::TuningView tv = DllEquiv::ViewStore::Of(tn);
-            {   // the views into a GeneratedK as large as any output here: the same record
-                auto big = std::make_unique<MFO::Iaus::Kernel::GeneratedK<512, 64, 128, 512>>();
-                GenK::GenerateInto(v, g, tv, *big);
-                std::vector<std::uint32_t> viewed;
-                Rec4c2(*big, viewed);
-                // past kGenFoes readable foes the scratch lists refuse (loudly): then the flag is the check, not the record
-                const bool scratch = real.foesSeen > static_cast<std::size_t>(MFO::Iaus::Kernel::kGenFoes);
-                ++view4c2Cases; if (big->Overflowed() != scratch || (!scratch && viewed != rec)) ++view4c2Mismatch;
-            }
-            {   // a small GeneratedK: Overflowed() exactly when a list outgrew it, and every list the full output's prefix
-                constexpr int kA = 3, kP = 1, kM = 1, kX = 1;
-                auto small = std::make_unique<MFO::Iaus::Kernel::GeneratedK<kA, kP, kM, kX>>();
-                GenK::GenerateInto(v, g, tv, *small);
-                const bool want = real.actions.size() > kA || real.postures.size() > kP || real.moveOnly.size() > kM || real.moveOnlySight.size() > kM
-                                  || real.fireBlocked.size() > kX || real.areaBlocked.size() > kX || real.capQueued.size() > kX
-                                  || real.foesSeen > static_cast<std::size_t>(MFO::Iaus::Kernel::kGenFoes);
-                std::vector<std::uint32_t> a, b;
-                Rec4c2(real, a, kA, kP, kM, kX);
-                Rec4c2(*small, b, kA, kP, kM, kX);
-                ++overflow4c2Cases; if (want) ++overflow4c2Hit;
-                const bool scratch = real.foesSeen > static_cast<std::size_t>(MFO::Iaus::Kernel::kGenFoes);
-                if (small->Overflowed() != want || (!scratch && a != b)) ++overflow4c2Wrong;
-                if (scratch) ++overflow4c2Scratch;
-            }
+            CheckGen5a(v, g, tv, real, rec, view4c2Cases, view4c2Mismatch, overflow4c2Cases, overflow4c2Hit, overflow4c2Wrong);
 #endif
             std::swap(g_s, g_s4d);
         }
+        std::swap(g_s, g_s5a); EnvCase(); std::swap(g_s, g_s5a);   // G5a
+        std::swap(g_s, g_s5b); Board5a(base, gen5a); std::swap(g_s, g_s5b);
         if ((k + 1) % 1000 == 0) std::printf("cases %ld hash %016llx\n", k + 1, static_cast<unsigned long long>(g_h));
     }
     std::printf("coverage candidates %ld evaluated %ld pruned %ld bad_facts %ld capped %ld verdict_act %ld verdict_hold %ld rolled %ld terms %ld\n",
@@ -824,6 +834,9 @@ int main(int argc, char** argv) {
     std::printf("g4c1 answers %ld\n", g4c1Answers);
     std::printf("g4c2 cases %ld actions %ld postures %ld moveOnly %ld pairs %ld max_actions %ld dropped cost %ld class %ld hand %ld target %ld heal_refused %ld\n", g4c2Cases,
                 g4c2Actions, g4c2Postures, g4c2MoveOnly, g4c2Pairs, g4c2Max, g4c2Drop[0], g4c2Drop[1], g4c2Drop[2], g4c2Drop[3], g4c2HealRefused);
+    std::printf("g5a cases %ld invalid %ld rays %ld blocked %ld walks %ld stopped %ld paths %ld reached %ld drops %ld most_crossings %ld\n", g_env.cases, g_env.invalid,
+                g_env.rays, g_env.blocked, g_env.walks, g_env.stopped, g_env.paths, g_env.found, g_env.drops, g_env.crossings);
+    std::printf("g5a boards %ld max_actions %ld max_moveOnly %ld named %ld wrong %ld\n", g_gen5a.boards, g_gen5a.maxActions, g_gen5a.maxMove, g_gen5a.named, g_gen5a.namedWrong);
     std::printf("total cases %ld hash %016llx\n", cases, static_cast<unsigned long long>(g_h));
 #if defined(DLLEQ_VIEW)
     // G4b: the views (kernel/KSnap.h) against the real structs, on stderr (the base tree has no views; plant.sh reads both streams)
@@ -833,11 +846,23 @@ int main(int argc, char** argv) {
     // G4c1: Probe4c on the views (the kit, the perk read, the buff roles) against the real structs
     std::fprintf(stderr, "view4c cases %ld mismatches %ld\n", view4cCases, view4cMismatch);
 #endif
-#if defined(DLLEQ_VIEW4C2)
+#if defined(DLLEQ_VIEW4C2) && defined(DLLEQ_ENV5A)
     // G4c2: Generate on the views (SnapView, TuningView, GeneratedK) against the real output, and the small GeneratedK's loud overflow
     std::fprintf(stderr, "view4c2 cases %ld mismatches %ld\n", view4c2Cases, view4c2Mismatch);
-    std::fprintf(stderr, "overflow4c2 cases %ld overflowed %ld scratch %ld wrong %ld\n", overflow4c2Cases, overflow4c2Hit,
-                 overflow4c2Scratch, overflow4c2Wrong);
+    std::fprintf(stderr, "overflow4c2 cases %ld overflowed %ld wrong %ld\n", overflow4c2Cases, overflow4c2Hit, overflow4c2Wrong);
+#endif
+#if defined(DLLEQ_ENV5A)
+    // G5a: the queries on the kernel's view, with lists at their stated capacity (never refused), with lists too small, and KList.h's functions
+    std::fprintf(stderr, "view5a cases %ld mismatches %ld refused %ld\n", g_env.viewed, g_env.mismatch, g_env.refused);
+    std::fprintf(stderr, "overflow5a cases %ld refused %ld wrong %ld\n", g_env.tight, g_env.tightRefused, g_env.tightWrong);
+    std::fprintf(stderr, "caps5a cases %ld refused %ld fullest %.3f boards %ld mismatches %ld too_small %ld refused %ld scratch %ld wrong %ld\n", g_gen5a.capped, g_gen5a.refused, g_gen5a.fullest,
+                 gen5a[0], gen5a[1], gen5a[2], gen5a[3], g_gen5a.scratch, gen5a[4]);
+    std::fprintf(stderr, "terms5a wrong %ld, boards that fill a term: swings %ld holds %ld regroups %ld guards %ld decasts %ld drinks %ld buffs %ld casts %ld\n", g_gen5a.termWrong, g_gen5a.full[0],
+                 g_gen5a.full[1], g_gen5a.full[2], g_gen5a.full[3], g_gen5a.full[4], g_gen5a.full[5], g_gen5a.full[6], g_gen5a.full[7]);
+    std::fprintf(stderr, "list5a cases %ld wrong %ld\n", g_env.lists, g_env.listWrong);
+#endif
+#if defined(MFO_SORT_CHECK) && defined(DLLEQ_ENV5A)
+    std::fprintf(stderr, "sorttie %ld nan %ld\n", g_sortTies, g_sortNaN);
 #endif
     return 0;
 }

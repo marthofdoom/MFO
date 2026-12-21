@@ -7,7 +7,7 @@
 // Holds, Decasts, Guards, Regroups, the worth-the-gold readers, Drinks, BuffPotions, the cast gates, Postures, Casts) is namespace GenK here, and
 // Generate's body is GenK::GenerateInto. iaus/Generate.cpp's Generate is one call of it with the DLL's own types (no copy: Snapshot, Tuning and
 // Generated themselves), so the DLL, the harness and the CPU sim run the very text they ran before; a GPU / slot-world build instantiates it with
-// the views (kernel/KSnap.h SnapView, kernel/KTuning.h TuningView) and a GeneratedK (below).
+// the views (kernel/KSnap.h SnapView, kernel/KTuning.h TuningView) and a GeneratedK (below), through GenK::TryGenerate.
 // The spelling changes (tools: _agentlogs/mfo/gpu-g4c2-scripts/gen.py regenerates this file from the base text and logs each one with its count):
 //   MFO_HD; a function of Ctx is a template over it (X); a reader of a Snapshot / SpellEntry / Combatant / Tuning is a template over that type
 //   (the contracts, kernel/KSnap.h and kernel/KTuning.h); a parameter list of foes (std::vector<const Combatant*>) is any range of foe pointers
@@ -19,18 +19,23 @@
 //   (the same cut over TopFoesInto); the display names (Candidate::formName / targetName, string_views into the snapshot) are written through
 //   SetFormName / SetTargetName (a GPU candidate has none and a view carries no name: then they write nothing).
 // THE LISTS. Every list Generate builds is a GenList<G, T, N>: the output type's own choice. The DLL's Generated says std::vector (unbounded, as
-//   before: nothing the game can meet is ever refused); a GeneratedK says GenVec, an InlineVec with the vector's spelling (push_back, size(),
-//   operator[], front()) that REFUSES LOUDLY past its capacity: the element is not stored, the list's sticky `overflow` is set, and
-//   GeneratedK::Overflowed() is true, so the caller must refuse the WHOLE result (never a silent truncation, plan trap 4). The scratch lists
-//   (the readable foes, the relevance rows, the party) fold their flag into GeneratedK::scratchOverflow (FoldOverflow).
+//   before: nothing the game can meet is ever refused); a GeneratedK's are kernel/KList.h's bounded lists, which REFUSE LOUDLY past their capacity:
+//   the element is not stored, the list's sticky `overflow` is set, and TryGenerate returns false, so the caller must refuse the WHOLE result (never a
+//   silent truncation, plan trap 4). N > 0 in a GenList: a bound of the code, stored inside (CapVec). N = 0: a bound of the JOB's input, stored by the
+//   caller (SpanVec). The scratch lists (the readable foes, the relevance rows, the party) come from the output's slots (ScratchList, GenSlot; the
+//   host's are fresh vectors) and fold their flag into GeneratedK::scratchOverflow (FoldOverflow).
 //   Two lists are bounded by the code itself and are fixed arrays for every caller: the kept foes (Ctx::top, at most Prune::kTopFoes) and the
 //   per-kept-foe best spell (bestOn / bestRaw in Casts, indexed by them).
-// THE CAPACITIES (GeneratedK, kGen*), from the maxima G0 measured over every fixture and scenario family (_tuning/gpu-plan/g0/58161c58/simmax.txt,
-//   309k rollout copies, 132M decision steps; plan 9): candidates 47 actions / 2 postures / 2 move-only, bodies 12 (self, allies, foes).
-//   kGenActions 64 (47 measured), kGenPostures 4 (one a carried category: melee, bow / crossbow, staff, silver; 2 measured), kGenMoveOnly 8 (2
-//   measured), kGenPairs 64 (fireBlocked / areaBlocked / capQueued: at most one a (spell, kept foe) pair, so they follow the actions; not counted
-//   by G0), kGenFoes 16 and kGenParty 16 (12 bodies measured). A GeneratedK<> with other capacities is one template argument away (the fuzz uses a
-//   large one to compare every candidate with the DLL's, and the shipped one to see the overflow fire).
+// THE CAPACITIES (GenCaps, GPU slice G5a; MFO-B1011). Never a measured maximum: GenTermsOf / CapsFor count the push sites below, loop nest by loop nest, over the
+//   largest board the job can show (GenShape: GenShapeOf reads one snapshot, Merge keeps the larger of two). With K = min(foes, kTopFoes), P = allies + 1:
+//     actions     Swings 3 K + 1, Holds 2, Regroups allies, Guards K + 4, Decasts lights, Drinks 3 (a pool's potion OR its food), BuffPotions
+//                 (kBuffKinds - 1) + kSkillLines, Casts: offense and control K an entry, heal and buff P an entry, every other nature 1
+//     moveOnly / moveOnlySight   heal entries x allies (himself is never out of his own reach; counted with P all the same)
+//     fireBlocked / areaBlocked / capQueued   one a (offense or control entry, kept foe) each. capQueued may hold a pair a later test drops, so it does
+//                 NOT follow the actions (MFO-B1015): the pair is its own bound
+//     postures    4: one a carried category (melee, bow / crossbow, staff, silver), a bound of the code: kGenPostures
+//     the scratch lists   foes, and P for the party
+//   TO ADD a push site: its term in GenTermsOf. The fuzz (tools/gpu/dllequiv, stderr `caps5a`) draws boards at their CapsFor and must never see a refusal.
 // TO CHANGE what is generated: here (the one text). TO READ another snapshot or tuning member: its contract first (kernel/KSnap.h, KTuning.h).
 // The sim's knob kRangeVeto (Casts) lives here now (tools/iaus_sim/run.sh and const_probe.sh map it to this file).
 #include "iaus/kernel/KAreaCensus.h"
@@ -39,6 +44,7 @@
 #include "iaus/kernel/KDisengage.h"
 #include "iaus/kernel/KEstimate.h"
 #include "iaus/kernel/KLight.h"
+#include "iaus/kernel/KList.h"
 #include "iaus/kernel/KPrune.h"
 #include "iaus/kernel/KReach.h"      // Reach::kGate (SwingReach)
 #include "iaus/kernel/KReposition.h"
@@ -76,42 +82,77 @@ namespace MFO::Iaus {
 // ── 2. The lists and the GPU output ────────────────────────────────────────────────────────────────────────────────────────────────────────
 namespace MFO::Iaus::Kernel {
 
-    inline constexpr int kGenActions = 64;    // Generated::actions        (G0: 47)
-    inline constexpr int kGenPostures = 4;    // Generated::postures       (one a category: 4; G0: 2)
-    inline constexpr int kGenMoveOnly = 8;    // Generated::moveOnly / moveOnlySight (G0: 2)
-    inline constexpr int kGenPairs = 64;      // fireBlocked / areaBlocked / capQueued (one a (spell, kept foe) pair at most)
-    inline constexpr int kGenFoes = 16;       // the readable foes and their relevance rows (G0: 12 bodies)
-    inline constexpr int kGenParty = 16;      // himself and the readable allies (G0: 12 bodies)
+    inline constexpr int kGenPostures = 4;    // Generated::postures: one a carried category
 
-    // An InlineVec with the spelling of the std::vector it stands for, so the generator's text reads either. Past N an element is REFUSED and the
-    // sticky `overflow` is set (InlineVec::Push): never a silent truncation, the owner refuses the whole result (GeneratedK::Overflowed).
+    // An InlineVec with the spelling of the std::vector it stands for (kernel/KList.h CapVec since G5a; the name G4c2 gave it).
     template <class T, int N>
-    struct GenVec : Kern::InlineVec<T, N> {
-        MFO_HD constexpr std::size_t size() const { return static_cast<std::size_t>(this->count); }
-        MFO_HD constexpr T& operator[](std::size_t i) { return this->items[i]; }
-        MFO_HD constexpr const T& operator[](std::size_t i) const { return this->items[i]; }
-        MFO_HD constexpr const T& front() const { return this->items[0]; }
-        MFO_HD constexpr T* data() { return this->items; }
-        MFO_HD constexpr const T* data() const { return this->items; }
-        MFO_HD constexpr void push_back(const T& v) { this->Push(v); }
-        template <class... A>
-        MFO_HD constexpr void emplace_back(A... a) { this->Push(T{ a... }); }
-    };
+    using GenVec = Kern::CapVec<T, N>;
 
-    // The output type's list of T (capacity N where it is bounded): G::List<T, N>.
+    // The output type's list of T: G::List<T, N>. N > 0: at most N elements, a bound of the code. N = 0: the job's input bounds it (GenCaps).
     template <class G, class T, int N>
     using GenList = typename G::template List<T, N>;
 
-    // Generate's output for a GPU / slot-world caller: Generated's members in Generated's order, with GenVec lists and a POD candidate
-    // (CandidateCore: the scorer's part; a view has no names to point at). Overflowed() = some list refused an element: refuse the result.
-    template <int NA = kGenActions, int NP = kGenPostures, int NM = kGenMoveOnly, int NX = kGenPairs>
-    struct GeneratedK {
-        template <class T, int N>
-        using List = GenVec<T, N>;
-        GenVec<CandidateCore, NA> actions;
-        GenVec<CandidateCore, NP> postures;
-        GenVec<CandidateCore, NM> moveOnly;
-        GenVec<Sight, NM>         moveOnlySight;
+    // The scratch lists a job's input bounds: the output carries their storage (GeneratedK::Slot), the DLL's are fresh vectors (GenK::ScratchList).
+    enum class GenSlot { Foes, Rel, RelNear, RelFar, IdxNear, IdxFar, Party };
+
+    // The largest board a job shows Generate: how many of each thing CapsFor's loop nests run over.
+    struct GenShape {
+        int foes = 0, allies = 0;     // listed, readable or not
+        int lights = 0;               // the live lights on him and his allies together
+        int strikes = 0;              // book entries of nature offense or control, staves and dropped ones included
+        int heals = 0, buffs = 0;     // of nature heal, of nature buff
+        int others = 0;               // every other nature
+    };
+    [[nodiscard]] MFO_HD constexpr GenShape Merge(const GenShape& a, const GenShape& b) {
+        return { (std::max)(a.foes, b.foes), (std::max)(a.allies, b.allies), (std::max)(a.lights, b.lights), (std::max)(a.strikes, b.strikes), (std::max)(a.heals, b.heals),
+                 (std::max)(a.buffs, b.buffs), (std::max)(a.others, b.others) };
+    }
+    template <SnapContract S>
+    [[nodiscard]] MFO_HD inline GenShape GenShapeOf(const S& a_s) {
+        GenShape o;
+        for ([[maybe_unused]] const auto& f : a_s.foes) ++o.foes;
+        for ([[maybe_unused]] const auto& l : a_s.self.lights) ++o.lights;
+        for (const auto& a : a_s.allies) { ++o.allies; for ([[maybe_unused]] const auto& l : a.lights) ++o.lights; }
+        for (const auto& e : a_s.book.entries) {
+            if (e.nature == Prune::Nature::Offense || e.nature == Prune::Nature::Control) ++o.strikes;
+            else if (e.nature == Prune::Nature::Heal) ++o.heals;
+            else if (e.nature == Prune::Nature::Buff) ++o.buffs;
+            else ++o.others;
+        }
+        return o;
+    }
+
+    // The actions each generator can push for a board: its push sites, counted (THE CAPACITIES above; the fuzz checks every term by candidate family).
+    struct GenTerms { int swings = 0, holds = 0, regroups = 0, guards = 0, decasts = 0, drinks = 0, buffs = 0, casts = 0; };
+    [[nodiscard]] MFO_HD constexpr int KeptFoes(const GenShape& a_b) { return a_b.foes < static_cast<int>(Prune::kTopFoes) ? a_b.foes : static_cast<int>(Prune::kTopFoes); }
+    [[nodiscard]] MFO_HD constexpr GenTerms GenTermsOf(const GenShape& a_b) {
+        const int k = KeptFoes(a_b);
+        GenTerms o;
+        o.swings = 3 * k + 1;
+        o.holds = 2;
+        o.regroups = a_b.allies;
+        o.guards = k + 4;
+        o.decasts = a_b.lights;
+        o.drinks = 3;
+        o.buffs = static_cast<int>(kBuffKinds) - 1 + static_cast<int>(kSkillLines);
+        o.casts = a_b.strikes * k + (a_b.heals + a_b.buffs) * (a_b.allies + 1) + a_b.others;
+        return o;
+    }
+    struct GenCaps { int actions = 0, moveOnly = 0, pairs = 0, foes = 0, party = 0; };
+    [[nodiscard]] MFO_HD constexpr GenCaps CapsFor(const GenShape& a_b) {
+        const GenTerms n = GenTermsOf(a_b);
+        GenCaps c;
+        c.actions = n.swings + n.holds + n.regroups + n.guards + n.decasts + n.drinks + n.buffs + n.casts;
+        c.moveOnly = a_b.heals * (a_b.allies + 1);
+        c.pairs = a_b.strikes * KeptFoes(a_b);
+        c.foes = a_b.foes;
+        c.party = a_b.allies + 1;
+        return c;
+    }
+
+    // Generate's output for a GPU / slot-world caller: Generated's members, the candidates POD (CandidateCore: the scorer's part; a view has no names
+    // to point at), the lists in the caller's storage (CarveGenerated). Filled by GenK::TryGenerate, which resets it first and says whether it is whole.
+    struct GenScalars {
         float worstPartyHp = 1.0f;
         float emergency = 0.0f;
         bool  selfUnreadable = false;
@@ -122,17 +163,57 @@ namespace MFO::Iaus::Kernel {
         bool  postureNoCurrentTarget = false;
         bool  spellsHold = false;
         bool  healRefused = false;
-        GenVec<GenFirePair, NX>    fireBlocked;
-        GenVec<GenAreaBlocked, NX> areaBlocked;
-        GenVec<SpellTarget, NX>    capQueued;
         std::uint16_t perFamily[kFamilies] = {};
         std::uint16_t droppedCost = 0, droppedClass = 0, droppedHand = 0, droppedTarget = 0;
         bool  scratchOverflow = false;   // a scratch list (the readable foes, the relevance rows, the party) refused an element
+    };
+    template <class T, int N>
+    struct GenListK { using type = Kern::CapVec<T, N>; };
+    template <class T>
+    struct GenListK<T, 0> { using type = Kern::SpanVec<T>; };
+    struct GeneratedK : GenScalars {
+        template <class T, int N>
+        using List = typename GenListK<T, N>::type;
+        List<CandidateCore, 0> actions;
+        List<CandidateCore, kGenPostures> postures;
+        List<CandidateCore, 0> moveOnly;
+        List<Sight, 0>         moveOnlySight;
+        List<GenFirePair, 0>    fireBlocked;
+        List<GenAreaBlocked, 0> areaBlocked;
+        List<SpellTarget, 0>    capQueued;
+        // the scratch lists' storage
+        List<const CombatantView*, 0> foes, party;
+        List<Prune::FoeIn, 0> rel, relNear, relFar;
+        List<std::size_t, 0>  idxNear, idxFar;
+        template <GenSlot W>
+        [[nodiscard]] MFO_HD auto Slot() const {
+            if constexpr (W == GenSlot::Foes) return foes;
+            else if constexpr (W == GenSlot::Party) return party;
+            else if constexpr (W == GenSlot::Rel) return rel;
+            else if constexpr (W == GenSlot::RelNear) return relNear;
+            else if constexpr (W == GenSlot::RelFar) return relFar;
+            else if constexpr (W == GenSlot::IdxNear) return idxNear;
+            else return idxFar;
+        }
         [[nodiscard]] MFO_HD bool Overflowed() const {
             return scratchOverflow || actions.overflow || postures.overflow || moveOnly.overflow || moveOnlySight.overflow || fireBlocked.overflow
                    || areaBlocked.overflow || capQueued.overflow;
         }
+        MFO_HD void Reset() {   // empty again, storage and capacities kept
+            static_cast<GenScalars&>(*this) = GenScalars{};
+            actions.Reset(); postures.Clear(); moveOnly.Reset(); moveOnlySight.Reset(); fireBlocked.Reset(); areaBlocked.Reset(); capQueued.Reset();
+        }
     };
+    // The lists cut from one block (a Carver with no block: only the size it needs).
+    [[nodiscard]] MFO_HD inline GeneratedK CarveGenerated(Kern::Carver& a_c, const GenCaps& a_caps) {
+        GeneratedK g;
+        g.actions = a_c.Take<CandidateCore>(a_caps.actions); g.moveOnly = a_c.Take<CandidateCore>(a_caps.moveOnly); g.moveOnlySight = a_c.Take<Sight>(a_caps.moveOnly);
+        g.fireBlocked = a_c.Take<GenFirePair>(a_caps.pairs); g.areaBlocked = a_c.Take<GenAreaBlocked>(a_caps.pairs); g.capQueued = a_c.Take<SpellTarget>(a_caps.pairs);
+        g.foes = a_c.Take<const CombatantView*>(a_caps.foes); g.party = a_c.Take<const CombatantView*>(a_caps.party);
+        g.rel = a_c.Take<Prune::FoeIn>(a_caps.foes); g.relNear = a_c.Take<Prune::FoeIn>(a_caps.foes); g.relFar = a_c.Take<Prune::FoeIn>(a_caps.foes);
+        g.idxNear = a_c.Take<std::size_t>(a_caps.foes); g.idxFar = a_c.Take<std::size_t>(a_caps.foes);
+        return g;
+    }
 
     // Prune::TopFoes (iaus/Prune.h, the host's) over any list of FoeIn rows with data() / size(): the indices of the a_keep most relevant, most
     // relevant first. The same cut (TopFoesInto) into the same number of slots, min(rows, a_keep); a_keep is never above kTopFoes here.
@@ -165,7 +246,13 @@ namespace MFO::Iaus {
         MFO_HD inline void SetFormName(Cand& a_c, const Src& a_src) {
             if constexpr (requires { a_c.formName = a_src.name; }) a_c.formName = a_src.name;
         }
-        // A GenVec scratch list that refused an element refuses the whole GeneratedK (Overflowed). The DLL's lists (std::vector) never refuse.
+        // An empty scratch list of type L: over the output's storage for slot W where it has one (GeneratedK), else L's own (the DLL: a new vector).
+        template <class L, Kernel::GenSlot W, class G>
+        [[nodiscard]] MFO_HD inline L ScratchList([[maybe_unused]] const G& a_out) {
+            if constexpr (requires { a_out.template Slot<W>(); }) return a_out.template Slot<W>();
+            else return L{};
+        }
+        // A bounded scratch list that refused an element refuses the whole GeneratedK (Overflowed). The DLL's lists (std::vector) never refuse.
         template <class G, class L>
         MFO_HD inline void FoldOverflow(G& a_out, const L& a_list) {
             if constexpr (requires { a_list.overflow; a_out.scratchOverflow; }) { if (a_list.overflow) a_out.scratchOverflow = true; }
@@ -206,8 +293,8 @@ namespace MFO::Iaus {
             using C = Kernel::ActorOf<S>;                                    // Combatant / CombatantView
             using E = Kernel::EntryOf<Kernel::BookOf<S>>;                   // SpellEntry / SpellEntryView
             using Cand = Kernel::KElem<decltype(std::declval<G&>().actions)>;   // Candidate / CandidateCore
-            using Foes = Kernel::GenList<G, const C*, Kernel::kGenFoes>;     // the readable foes (Generate) and a FoeList of none (BestHealRateOn)
-            using Party = Kernel::GenList<G, const C*, Kernel::kGenParty>;   // himself and the readable allies (Casts)
+            using Foes = Kernel::GenList<G, const C*, 0>;     // the readable foes (Generate) and a FoeList of none (BestHealRateOn)
+            using Party = Kernel::GenList<G, const C*, 0>;    // himself and the readable allies (Casts)
             static_assert(std::is_trivially_copyable_v<Cand>, "a candidate is copied where Generate.cpp moved it: the same bits only if trivially copyable");
             const S&  s;
             const ClassGate& g;
@@ -1013,10 +1100,10 @@ namespace MFO::Iaus {
             const bool fromMastered = x.g.resolved && x.g.spellsFromMastered;
 
             // Recipients of a heal or buff: himself first, then the readable allies.
-            typename X::Party party; party.push_back(&s.self);   // the vector's initializer list
+            typename X::Party party = ScratchList<typename X::Party, Kernel::GenSlot::Party>(x.out); party.push_back(&s.self);   // the vector's initializer list
             for (const auto& a : s.allies)
                 if (Readable(a)) party.push_back(&a);
-            FoldOverflow(x.out, party);   // a GenVec party that refused an ally refuses the whole result
+            FoldOverflow(x.out, party);   // a bounded party that refused an ally refuses the whole result
 
             bool casterOnMe = false;
             for (const auto* f : a_foes)
@@ -1333,8 +1420,10 @@ namespace MFO::Iaus::GenK {
         out.emergency = Kernel::EmergencyLevelOf(out.worstPartyHp, a_t);
 
         // P3: the readable foes, then the top 5 by relevance.
-        typename X::Foes   foes;
-        Kernel::GenList<G, Prune::FoeIn, Kernel::kGenFoes>  rel;
+        using Rels = Kernel::GenList<G, Prune::FoeIn, 0>;
+        using Idxs = Kernel::GenList<G, std::size_t, 0>;
+        typename X::Foes   foes = ScratchList<typename X::Foes, Kernel::GenSlot::Foes>(out);
+        Rels  rel = ScratchList<Rels, Kernel::GenSlot::Rel>(out);
         for (const auto& f : a_s.foes) {
             if (!Readable(f) || f.id == 0 || f.id == a_s.self.id) continue;
             foes.push_back(&f);
@@ -1349,16 +1438,16 @@ namespace MFO::Iaus::GenK {
             in.playerTarget = a_s.playerTargetId != 0 && f.id == a_s.playerTargetId;
             rel.push_back(in);
         }
-        x.foeCount = static_cast<int>(foes.size());   // klint-allow(list-size): a GenList (std::size_t on the host's vector and on GenVec), not a contracted member
+        x.foeCount = static_cast<int>(foes.size());   // klint-allow(list-size): a GenList (std::size_t on the host's vector and on the kernel's lists), not a contracted member
         {   // 11-17: foes kept past the chase cap (noApproach: threat / detection reads, a bow's shots) rank AFTER every eligible foe, so a far foe
             // that targets him (onMe) cannot crowd a near one out of the top five.
-            Kernel::GenList<G, Prune::FoeIn, Kernel::kGenFoes> relNear, relFar;
-            Kernel::GenList<G, std::size_t, Kernel::kGenFoes>  idxNear, idxFar;
-            for (std::size_t i = 0; i < foes.size(); ++i) (foes[i]->noApproach ? relFar : relNear).push_back(rel[i]), (foes[i]->noApproach ? idxFar : idxNear).push_back(i);   // klint-allow(list-size): a GenList (std::size_t on the host's vector and on GenVec), not a contracted member
+            Rels relNear = ScratchList<Rels, Kernel::GenSlot::RelNear>(out), relFar = ScratchList<Rels, Kernel::GenSlot::RelFar>(out);
+            Idxs idxNear = ScratchList<Idxs, Kernel::GenSlot::IdxNear>(out), idxFar = ScratchList<Idxs, Kernel::GenSlot::IdxFar>(out);
+            for (std::size_t i = 0; i < foes.size(); ++i) (foes[i]->noApproach ? relFar : relNear).push_back(rel[i]), (foes[i]->noApproach ? idxFar : idxNear).push_back(i);   // klint-allow(list-size): a GenList (std::size_t on the host's vector and on the kernel's lists), not a contracted member
             for (const std::size_t i : Kernel::TopFoesOf(relNear)) x.top.push_back(foes[idxNear[i]]);
-            if (x.top.size() < Prune::kTopFoes)   // klint-allow(list-size): a GenList (std::size_t on the host's vector and on GenVec), not a contracted member
-                for (const std::size_t i : Kernel::TopFoesOf(relFar, Prune::kTopFoes - x.top.size())) x.top.push_back(foes[idxFar[i]]);   // klint-allow(list-size): a GenList (std::size_t on the host's vector and on GenVec), not a contracted member
-            FoldOverflow(out, foes); FoldOverflow(out, rel); FoldOverflow(out, relNear); FoldOverflow(out, relFar); FoldOverflow(out, idxNear); FoldOverflow(out, idxFar); FoldOverflow(out, x.top);   // GenVec scratch lists: a refusal refuses the whole result
+            if (x.top.size() < Prune::kTopFoes)   // klint-allow(list-size): a GenList (std::size_t on the host's vector and on the kernel's lists), not a contracted member
+                for (const std::size_t i : Kernel::TopFoesOf(relFar, Prune::kTopFoes - x.top.size())) x.top.push_back(foes[idxFar[i]]);   // klint-allow(list-size): a GenList (std::size_t on the host's vector and on the kernel's lists), not a contracted member
+            FoldOverflow(out, foes); FoldOverflow(out, rel); FoldOverflow(out, relNear); FoldOverflow(out, relFar); FoldOverflow(out, idxNear); FoldOverflow(out, idxFar); FoldOverflow(out, x.top);   // bounded scratch lists: a refusal refuses the whole result
         }
         {   // feat/consumables: the fight's pressure, from the kept foes' levels against his (the same ratio Cons::FoeThreat reads)
             float share = 0.0f;
@@ -1367,8 +1456,8 @@ namespace MFO::Iaus::GenK {
             x.pressure = Pressure(share, a_t.worth);
             x.castsWanted = CastsWanted(x);
         }
-        out.foesSeen = foes.size();   // klint-allow(list-size): a GenList (std::size_t on the host's vector and on GenVec), not a contracted member
-        out.foesKept = x.top.size();   // klint-allow(list-size): a GenList (std::size_t on the host's vector and on GenVec), not a contracted member
+        out.foesSeen = foes.size();   // klint-allow(list-size): a GenList (std::size_t on the host's vector and on the kernel's lists), not a contracted member
+        out.foesKept = x.top.size();   // klint-allow(list-size): a GenList (std::size_t on the host's vector and on the kernel's lists), not a contracted member
 
         // G2 Layer 1: hidden from every listed foe? (one detected foe = seen; one unknown = not known; none sneaking = not hidden)
         if (!foes.empty()) {
@@ -1402,6 +1491,14 @@ namespace MFO::Iaus::GenK {
             Casts(x, foes);
         }
         return;
+    }
+
+    // THE KERNEL ENTRY (MFO-B1012): the output is reset, filled, and true only when every list held it all. False: a_out is not a result, refuse the job.
+    template <Kernel::SnapContract S, Kernel::TuningContract T>
+    [[nodiscard]] MFO_HD inline bool TryGenerate(const S& a_s, const ClassGate& a_gate, const T& a_t, Kernel::GeneratedK& a_out) {
+        a_out.Reset();
+        GenK::GenerateInto(a_s, a_gate, a_t, a_out);
+        return !a_out.Overflowed();
     }
 
 }
