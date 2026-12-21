@@ -16,7 +16,7 @@
 #include "iaus/kernel/KPrune.h"      // Prune::Nature, Prune::ClampStd
 #include "iaus/kernel/KSnap.h"
 
-#include <algorithm>   // std::max / std::min: constexpr, so host and device
+#include <algorithm>   // std::max: constexpr, so host and device
 
 namespace MFO::Iaus {
 
@@ -130,7 +130,7 @@ namespace MFO::Iaus {
             template <Kernel::SnapContract S, Kernel::SpellEntryContract E, Kernel::CombatantContract C>
             [[nodiscard]] MFO_HD inline float ResistPrevented(const S& a_s, const C& a_who, const E& a_e) {
                 const auto added = [&](int av) { float m = 0.0f; for (const auto& r : a_e.buffResists) if (r.first == av) m = (std::max)(m, Pos(r.second)); return m; };
-                const auto keep = [](float points) { return 1.0f - (std::min)(kResistCapPoints, Fin(points, 0.0f)) / 100.0f; };
+                const auto keep = [](float points) { return 1.0f - K::Min(kResistCapPoints, Fin(points, 0.0f)) / 100.0f; };
                 float per = 0.0f;
                 ForIncoming(a_s, a_who, true, [&](const auto& f) {
                     const int   prim = f.incomingAv == kAvPoisonResist ? kAvPoisonResist : kAvResistMagic;
@@ -175,9 +175,9 @@ namespace MFO::Iaus {
             float sec = ChannelSeconds(a_t, a_concChannelSec);
             if (sec < 0.0f) return sec;
             if ((a_e.nature == Prune::Nature::Offense || a_e.nature == Prune::Nature::Control) && a_in.foeLifeSec >= 0.0f)
-                sec = (std::min)(sec, (std::max)(a_t.foeLifeFloorSec, a_in.foeLifeSec));   // the foe is dead: the stream is let go
+                sec = K::Min(sec, (std::max)(a_t.foeLifeFloorSec, a_in.foeLifeSec));   // the foe is dead: the stream is let go
             if (a_e.nature == Prune::Nature::Heal && Pos(a_e.heal) > 0.0f && Pos(a_target.hpMax) > 0.0f)
-                sec = (std::min)(sec, (std::max)(a_t.channelMinSec, (std::max)(0.0f, a_target.hpMax - SpellWorthTerms::Fin(a_target.hp, 0.0f)) / a_e.heal));   // he is full
+                sec = K::Min(sec, (std::max)(a_t.channelMinSec, (std::max)(0.0f, a_target.hpMax - SpellWorthTerms::Fin(a_target.hp, 0.0f)) / a_e.heal));   // he is full
             return sec;
         }
 
@@ -185,7 +185,7 @@ namespace MFO::Iaus {
             if (!(a_dotPerSec >= 0.0f) || !(a_dotSec >= 0.0f)) return -1.0f;
             if (!(a_foeLifeSec >= 0.0f)) return a_dotPerSec * a_dotSec;   // the foe's life is not known: the whole duration
             const float life = (std::max)(a_t.foeLifeFloorSec, a_foeLifeSec * a_t.dotLifeShare);
-            return a_dotPerSec * (std::min)(a_dotSec, life);
+            return a_dotPerSec * K::Min(a_dotSec, life);
         }
 
         template <Kernel::SpellEntryContract E, Kernel::CombatantContract C>
@@ -223,7 +223,7 @@ namespace MFO::Iaus {
 
         [[nodiscard]] MFO_HD inline float ControlHeldSec(const SpellWorth& a_t, float a_controlSec, float a_foeLifeSec) {
             if (!(a_controlSec >= 0.0f)) return -1.0f;
-            return a_foeLifeSec >= 0.0f ? (std::min)(a_controlSec, (std::max)(a_t.foeLifeFloorSec, a_foeLifeSec)) : a_controlSec;
+            return a_foeLifeSec >= 0.0f ? K::Min(a_controlSec, (std::max)(a_t.foeLifeFloorSec, a_foeLifeSec)) : a_controlSec;
         }
 
         template <Kernel::CombatantContract C>
@@ -235,19 +235,19 @@ namespace MFO::Iaus {
 
         [[nodiscard]] MFO_HD inline float BuffEffect(const SpellWorth& a_t, const SpellIn& a_in) {
             if (!(a_in.buffPerSec >= 0.0f) || !(a_in.buffSec >= 0.0f)) return -1.0f;
-            const float sec = a_in.fightSec >= 0.0f ? (std::min)(a_in.buffSec, a_in.fightSec) : a_in.buffSec;
+            const float sec = a_in.fightSec >= 0.0f ? K::Min(a_in.buffSec, a_in.fightSec) : a_in.buffSec;
             return a_in.buffPerSec * sec * a_t.buffDpsScale;
         }
 
         [[nodiscard]] MFO_HD inline float WardEffect(const SpellWorth& a_t, const SpellIn& a_in, float a_wardSec) {
             if (!(a_in.wardPerSec >= 0.0f) || !(a_wardSec >= 0.0f)) return -1.0f;
             const float taken = a_in.wardPerSec * a_wardSec;
-            return (a_in.wardPower >= 0.0f ? (std::min)(taken, a_in.wardPower) : taken) * a_t.wardDpsScale;   // a ward breaks at its power
+            return (a_in.wardPower >= 0.0f ? K::Min(taken, a_in.wardPower) : taken) * a_t.wardDpsScale;   // a ward breaks at its power
         }
 
         [[nodiscard]] MFO_HD inline float SummonEffect(const SpellWorth& a_t, const SpellIn& a_in, float a_summonSec) {
             if (!(a_in.summonDps >= 0.0f) || !(a_summonSec >= 0.0f)) return -1.0f;
-            return a_in.summonDps * (std::min)(a_summonSec, a_t.summonLifeSec) * a_t.summonDpsScale;
+            return a_in.summonDps * K::Min(a_summonSec, a_t.summonLifeSec) * a_t.summonDpsScale;
         }
 
         [[nodiscard]] MFO_HD inline float MagickaShare(const SpellWorth& a_t, float a_cost, float a_castSec, float a_magicka, float a_magickaRegenPerSec, float a_fightSec) {
@@ -299,7 +299,7 @@ namespace MFO::Iaus {
                 float per = 0.0f;
                 if (a_e.buffArmor >= 0.0f) {   // armor: the share of the physical damage coming in that the added rating stops, within the engine's cap
                     const float cur = Prune::ClampStd(SpellWorthTerms::Fin(a_target.armor, 0.0f), 0.0f, 1.0f);
-                    const float add = (std::min)((std::max)(0.0f, a_t.armorMitigationCap - cur), a_e.buffArmor * a_t.armorPctPerPoint / 100.0f);
+                    const float add = K::Min((std::max)(0.0f, a_t.armorMitigationCap - cur), a_e.buffArmor * a_t.armorPctPerPoint / 100.0f);
                     per += SpellWorthTerms::IncomingKind(a_s, a_target, false) * add / (std::max)(0.05f, 1.0f - cur);
                 }
                 if (!a_e.buffResists.empty()) per += SpellWorthTerms::ResistPrevented(a_s, a_target, a_e);
@@ -310,8 +310,8 @@ namespace MFO::Iaus {
                 in.wardPower = a_e.wardPower;
             }
             if (a_e.nature == Prune::Nature::Summon && a_e.summonHit >= 0.0f && a_e.summonHitsPerSec >= 0.0f && a_e.summonHp >= 0.0f && a_e.buffSec > 0.0f) {
-                const float life = (std::min)(a_e.buffSec, a_t.summonLifeSec);
-                const float draw = life > 0.0f ? (std::min)(a_e.summonHp / life, IncomingOn(a_s, a_target)) : 0.0f;   // the damage it takes off him
+                const float life = K::Min(a_e.buffSec, a_t.summonLifeSec);
+                const float draw = life > 0.0f ? K::Min(a_e.summonHp / life, IncomingOn(a_s, a_target)) : 0.0f;   // the damage it takes off him
                 in.summonDps = a_e.summonHit * a_e.summonHitsPerSec + draw;
             }
             return in;
@@ -331,7 +331,7 @@ namespace MFO::Iaus {
                 const float one = OffenseOnTarget(a_e, a_target, a_t, a_in, held);   // ONE foe: no area, no bonus, no magicka
                 if (!(one >= 0.0f)) return w;
                 // a stream is let go when the foe drops: it overkills by at most its own second
-                w.onTarget = conc ? (std::min)(one, (std::max)(Pos(a_target.hp), SpellOn(a_e, a_target))) : one;
+                w.onTarget = conc ? K::Min(one, (std::max)(Pos(a_target.hp), SpellOn(a_e, a_target))) : one;
                 effect = one * AreaFactor(a_t, a_in.foesInArea, a_in.friendsInArea);
                 if (a_in.redundant) effect *= a_t.redundantEffectScale;
                 if (a_t.killConfirmBonus > 0.0f && Pos(a_target.hp) > 0.0f && one >= a_target.hp) {   // the cheapest known spell that finishes the foe gets the bonus
@@ -350,8 +350,8 @@ namespace MFO::Iaus {
             case Prune::Nature::Heal: {
                 if (!a_e.measured || !(Pos(a_e.heal) > 0.0f) || !(Pos(a_target.hpMax) > 0.0f)) return w;
                 const float missing = (std::max)(0.0f, a_target.hpMax - SpellWorthTerms::Fin(a_target.hp, 0.0f));
-                w.onTarget = conc ? (std::min)(Pos(a_e.heal) * held, (std::max)(missing, Pos(a_e.heal))) : Pos(a_e.heal);   // UNCAPPED (a stream is let go when he is full)
-                effect = (std::min)(Pos(a_e.heal) * held, missing);   // never more than is missing
+                w.onTarget = conc ? K::Min(Pos(a_e.heal) * held, (std::max)(missing, Pos(a_e.heal))) : Pos(a_e.heal);   // UNCAPPED (a stream is let go when he is full)
+                effect = K::Min(Pos(a_e.heal) * held, missing);   // never more than is missing
                 break;
             }
             case Prune::Nature::Control: {

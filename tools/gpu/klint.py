@@ -12,9 +12,9 @@ Three rules look past the line (G2 review F2; list-size G4c1, MFO-B1004):
   hd-call         an MFO_HD body may call only MFO_HD functions (collected over the whole linted tree, K:: included), language
                   keywords and casts, fundamental-type conversions and __builtin_bit_cast. A host-only helper called from device code is
                   caught here even where hipcc emits no device code for it. A QUALIFIED call (Kernel::Score, In::Off, std::numeric_limits<
-                  float>::max, the parenthesised (std::min)(a, b) too) resolves to the scope it names: it passes only if an MFO_HD function of
+                  float>::max, the parenthesised (std::max)(a, b) too) resolves to the scope it names: it passes only if an MFO_HD function of
                   that name is declared in a namespace / class whose path ends with the qualifier, so Host::Score fails although Kernel::Score
-                  exists (MFO-B990). std::min / max / clamp and std::numeric_limits<T>::... pass (constexpr: host and device). Not calls of a
+                  exists (MFO-B990). std::max / clamp and std::numeric_limits<T>::... pass (constexpr: host and device). Not calls of a
                   function, so they pass: a lambda bound in the body (auto g = [...]), a parameter (a functor: function pointers are their own
                   rule), a type's construction or functional cast (T(0), Pod(x): the linted files' struct / class / enum / using names and the
                   template's type parameters; hipcc itself refuses a host-only constructor on the device) and a direct-initialised declaration
@@ -75,6 +75,8 @@ RULES = [
     # G5a: a standard sort may allocate, is not constexpr and its order of equal elements is the library's: kernel/KList.h has the kernel's own
     ("std-algo", re.compile(r"(?<![\w.>])(?:std\s*::\s*)(?:ranges\s*::\s*)?(sort|stable_sort|partial_sort|partial_sort_copy|nth_element|stable_partition|partition|"
                             r"push_heap|pop_heap|make_heap|sort_heap|inplace_merge)\s*\(")),
+    # MFO-B1016: hipcc's own std::min returns the SECOND operand on a tie or a NaN, libstdc++ and MSVC the first: K::Min (kernel/KCore.h). std::max agrees
+    ("std-min", re.compile(r"\bstd\s*::\s*(?:ranges\s*::\s*)?(?:min|minmax|min_element)\b")),
     ("include", re.compile(r"#\s*include\s*<(vector|map|unordered_map|set|unordered_set|list|deque|queue|stack|string|string_view|functional|memory|"
                            r"random|iostream|sstream|fstream|thread|mutex|atomic|regex|any|variant|optional|span|cmath|math\.h|cstdio|stdio\.h|"
                            r"cstdlib|stdlib\.h|exception|stdexcept|typeinfo|new)>")),
@@ -331,7 +333,7 @@ CALL = re.compile(r"(?<![\w])((?:[A-Za-z_]\w*\s*::\s*)*)([A-Za-z_]\w*)\s*(?:<[\w
 PCALL = re.compile(r"\(\s*(::\s*)?((?:[A-Za-z_]\w*\s*::\s*)*)([A-Za-z_]\w*)\s*\)\s*\(")   # (std::min)(a, b): the parenthesised name form
 QUAL_BACK = re.compile(r"((?:[A-Za-z_]\w*\s*(?:<[^<>;{}()]*(?:<[^<>;{}()]*>[^<>;{}()]*)*>)?\s*::\s*)+)$")   # a qualifier with template args
 EXPR_KEYWORDS = set("return else case co_return co_yield throw do not and or new delete sizeof typeid".split())
-STD_OK = {"min", "max", "clamp"}   # std:: names an MFO_HD body may call (constexpr: host and device); std::numeric_limits<T>::... too
+STD_OK = {"max", "clamp"}   # std:: names an MFO_HD body may call (constexpr: host and device); std::numeric_limits<T>::... too
 
 
 def params_of(code, a, body):
@@ -548,9 +550,9 @@ PLANTED = {
                  "namespace A::Dev { MFO_HD inline float Score(float x) { return x; } }\nMFO_HD inline float F(float x) { return A::Dev::Score(x); }"),
                 ("struct P { MFO_HD static P Off() { return P(); } };\nMFO_HD inline P F() { return Q::Off(); }",
                  "struct P { MFO_HD static P Off() { return P(); } };\nMFO_HD inline P F() { return P::Off(); }"),
-                # the parenthesised name form is a call too: only std::min / max / clamp pass
+                # the parenthesised name form is a call too: only std::max / clamp pass
                 ("MFO_HD inline float F(float x) { return (Host::Clamp)(x); }",
-                 "MFO_HD inline float F(float x) { return (std::min)(x, 1.0f) + std::max(x, 0.0f) + std::clamp(x, 0.0f, 1.0f); }"),
+                 "MFO_HD inline float F(float x) { return (std::max)(x, 1.0f) + std::max(x, 0.0f) + std::clamp(x, 0.0f, 1.0f); }"),
                 # G4c2: `if constexpr (...)` is the keyword, not a call; a call inside its branch still is
                 ("template <class T> MFO_HD inline float F(const T& t) { if constexpr (requires { t.n; }) return HostRead(t); return 0.0f; }",
                  "template <class T> MFO_HD inline float F(const T& t) { if constexpr (requires { t.n; }) return static_cast<float>(t.n); return 0.0f; }"),
@@ -566,6 +568,9 @@ PLANTED = {
                 ("struct Pod { float v; };\nMFO_HD inline float F(float x) { Pod p(x); return Host(p.v); }",
                  "struct Pod { float v; };\nMFO_HD inline float F(float x) { Pod p(x); return Pod(x).v + p.v; }")],
 }
+PLANTED["std-min"] = [
+    ("MFO_HD inline float F(float x) { return (std::min)(x, 1.0f); }", "MFO_HD inline float Min(float a, float b) { return b < a ? b : a; } MFO_HD inline float F(float x) { return Min(x, 1.0f); }"),
+    ("MFO_HD inline float F(float x) { return std::min<float>(x, 1.0f); }", "MFO_HD inline float F(float x) { return (std::max)(x, 1.0f); }")]
 PLANTED["list-size"] = [
     ("template <Kernel::SnapContract S> MFO_HD inline int N(const S& a_s) { return static_cast<int>(a_s.foes.size()); }",
      "template <Kernel::SnapContract S> MFO_HD inline int N(const S& a_s) { int n = 0; for (const auto& f : a_s.foes) { (void)f; ++n; } return n; }"),

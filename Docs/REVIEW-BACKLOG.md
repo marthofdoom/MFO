@@ -4901,6 +4901,7 @@ Raised against a67f537f. Reviewer's text: "`capQueued` can hold a pair that neve
 
 ### MFO-B1016 (SEV-4) -- std::min in kernel text answers a tie or a NaN differently on the device (CLOSE BEFORE the device is compared bit for bit, G6b)
 Found at e23734b1. hipcc 5.7.1's `cuda_wrappers/algorithm` overrides `std::min(a, b)` with `a < b ? a : b`, which returns the SECOND operand on a tie or a NaN; libstdc++ and MSVC return the first (`std::max` agrees everywhere). The ray check showed it: 5 of 2.28M rays, all with a NaN origin. G5a uses `K::Min` (`KCore.h`) in its own files. 36 lines still call `std::min` in `KGenerate.h` (5), `KPick.h` (2), `KReposition.h` (2), `KScore.h` (10), `KSpellWorth.h` (15) and `KWorth.h` (2). They differ only when an input is NaN or for +0 against -0. The DLL and the sim are not affected. Fix: `K::Min` in those files and a klint rule that refuses `std::min` under `native/iaus/kernel/`. G5b and G5c must write `K::Min` from the start.
+- CLOSED by G5b (`feat/gpu-g5b`): `K::Min` in the six files (30 calls; the other 6 of the 36 lines were include comments), klint rule `std-min` with its planted twins, 8 plant rows re-spelled and caught. The fuzz gives the same lines base against new under `cl` and g++ (60,000 cases).
 
 ## feat/gpu-g5a (G5a rays and routes), Opus review of d3cbeee4 (_agentlogs/mfo/review-gpu-g5a.md)
 

@@ -13,7 +13,7 @@
 #include "iaus/kernel/KCore.h"
 #include "iaus/kernel/KPrune.h"   // Prune::ClampStd
 
-#include <algorithm>   // std::max / std::min: constexpr, so host and device
+#include <algorithm>   // std::max: constexpr, so host and device
 
 namespace MFO::Iaus {
 
@@ -132,7 +132,7 @@ namespace MFO::Iaus {
     inline constexpr float kBuffCountMax = 1.0e6f;   // a row past this reads as this (no float -> int overflow)
     [[nodiscard]] MFO_HD inline bool BuffTypeUnlocked(int a_typeStock, const WorthTable& a_t) {
         if (!(a_t.buffTypeRule > 0.0f) || !(a_t.buffTypeReserve >= 0.0f)) return false;   // off, or a NaN / negative reserve: today's rule
-        return static_cast<float>(a_typeStock) > (std::min)(a_t.buffTypeReserve, kBuffCountMax);
+        return static_cast<float>(a_typeStock) > K::Min(a_t.buffTypeReserve, kBuffCountMax);
     }
 
     [[nodiscard]] MFO_HD inline float Worth(float a_need, float a_costShare) {

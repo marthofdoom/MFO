@@ -8,7 +8,7 @@
 // sorts, TopRanked's far rows) call them.
 #include "iaus/kernel/KTypes.h"
 
-#include <algorithm>   // std::min / std::max: constexpr, so host and device
+#include <algorithm>   // std::max: constexpr, so host and device
 
 namespace MFO::Iaus::Kernel {
 
@@ -35,7 +35,7 @@ namespace MFO::Iaus::Kernel {
         }
         if (pool <= 1 || !(sh.tau > 0.0f)) return 0;
         float w[16] = {};
-        pool = (std::min)(pool, 16);
+        pool = K::Min(pool, 16);
         float sum = 0.0f;
         for (int i = 0; i < pool; ++i) { w[i] = K::Exp((s[i] - best) / sh.tau); sum += w[i]; }
         float acc = 0.0f;

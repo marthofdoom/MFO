@@ -18,7 +18,7 @@
 #include "iaus/kernel/KSnap.h"
 #include "iaus/kernel/KWorth.h"   // DeathWinFloor: the survival signal the close-spell rule reuses
 
-#include <algorithm>   // std::max / std::min: constexpr, so host and device
+#include <algorithm>   // std::max: constexpr, so host and device
 #include <cstdint>
 
 namespace MFO::Iaus::Reposition {
@@ -349,7 +349,7 @@ namespace MFO::Iaus::Reposition {
         if (!a_g.backOffPressed) return 0.0f;
         const int n = PressingFoes(a_s);
         if (n < kPressCount) return 0.0f;
-        return (std::min)(1.0f, 0.6f + 0.2f * static_cast<float>(n - kPressCount));
+        return K::Min(1.0f, 0.6f + 0.2f * static_cast<float>(n - kPressCount));
     }
     // The larger of the two reasons (a Mercenary is never in the spell phase, a mage is never a Mercenary; the max is for a class
     // that is both one day).
