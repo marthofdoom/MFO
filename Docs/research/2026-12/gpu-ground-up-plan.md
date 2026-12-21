@@ -20,6 +20,10 @@ about 60 to 170 ns, not 17.7. W0's world slice holds at 29 ns.
 
 **In a hurry:** section 0, the table in 7, the benches in 5, the decisions in 9.
 
+> **Coordinator notes, 2026-12-21.** (1) Decision 4 is already answered: marth ruled "Two-way, all 16 rows" for S5-F, so the check stays 17 arms (16 residue rows
+> and the default) x 2 classes (archer, knight). The 6-arm lines of section 7 do not apply. "16-class check" in earlier notes was a wrong name for it.
+> (2) W0 and W1 are merged with the review's fixes (main 2be30210). (3) Started: B1 + B2 and D1. Decisions 1, 2, 3 go to marth with B1's result.
+
 ## 0. The answer in short
 
 1. **The hardware gain is modest and does not reach 9 days by itself.** With every stage on the card at the reviewed middle, 75% duty
