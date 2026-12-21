@@ -4796,6 +4796,7 @@ Raised against 95c63032. Reviewer's text: "`tools/iaus_sim/const_probe.sh:18` st
 - CLOSED by G4 (`feat/gpu-g4`): `const_probe.sh` and `run.sh` copy `native/iaus/kernel/*.h` into `$P/iaus/kernel` (the `-I $P` copy shadows native for every `iaus/kernel/...` include); `kGuardLineFoes` maps to `kernel/KTypes.h`. Proven by `tools/gpu/accept/g4.sh` step knob: `const_probe.sh kGuardLineFoes` 2 and 7 give different binaries and the copy carries the value; run.sh's patch dir holds every kernel header byte for byte.
 
 ### MFO-B993 (SEV-4, PRE-EXISTING, DLL out-of-range read: DRAIN BEFORE THE NEXT RELEASE CUT) -- Decide Hold path stepFor(-1) (review F2)
+- CLOSED by feat/gog-1179 (shipped in 2.11.10): `Decide` returns Idle when nothing is picked and nothing runs; harness row added.
 Raised against 95c63032 (present on main before G3). Reviewer's text: "Decide's Hold path with an empty pool and `runPos == -1` calls `stepFor(SIZE_MAX)`, an out-of-range read ... The only real hole is a light that is itself a heal or ward, which Generate never makes. Recommendation: a one-line `runPos < 0` guard plus a harness row, as its own change."
 - CLOSED by `release/2.11.10` and `feat/gog-1179` (2026-12-20): Decide returns Idle with no step when the pool is empty and nothing runs. Harness row "B993" fails without the guard (verdict Hold, one step read before the first row) and passes with it.
 
