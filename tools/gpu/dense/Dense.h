@@ -407,6 +407,7 @@ namespace Dn {
         [[nodiscard]] MFO_HD u32 FormOf(F f, int row) const { switch (f) { case F::BackOff: return Reposition::kBackOffForm; case F::Step: return Reposition::kStepForm; case F::DrinkBuff: return T.pots[B.pot0 + row].form; case F::Decast: return T.lights[B.light0 + row].form;
             case F::DrinkHealth: return row ? T.foods[B.food].form[0] : 0u; case F::DrinkStamina: return row ? T.foods[B.food].form[1] : 0u; case F::DrinkMagicka: return row ? T.foods[B.food].form[2] : 0u; default: return 0u; } }
         [[nodiscard]] MFO_HD bool KeyLess(int a, int b) const { const u32 fa = w.rid[a] >> 24, fb = w.rid[b] >> 24; if (fa != fb) return fa < fb; if (w.form[a] != w.form[b]) return w.form[a] < w.form[b]; if (w.tid[a] != w.tid[b]) return w.tid[a] < w.tid[b]; return w.rid[a] < w.rid[b]; }
+        [[nodiscard]] MFO_HD bool SameKey(int a, int b) const { return ((w.rid[a] ^ w.rid[b]) >> 24) == 0u && w.form[a] == w.form[b] && w.tid[a] == w.tid[b]; }   // two potions of one form: the sort is stable, the better one stays first
         MFO_HD void Pick(Out& out) {
             const Sharpness& sh = Sharp(); const bool heal = w.under < kInf;
             if (w.lights) p.One([&] { Lights(heal); });
@@ -415,7 +416,7 @@ namespace Dn {
             p.One([&] { int head = 0; for (int k = 0; k < n; ++k) { if (!(w.rs[w.ord[head]] - w.rs[w.ord[k]] < U.tieEps)) head = k; w.cl[w.ord[k]] = head; } });
             p.Each(n, [&](int i) { int k = w.cl[i]; const u32 fi = w.fl[i];   // inside a tie cluster: KPick.h ClusterBefore
                 for (int j = 0; j < n; ++j) { if (j == i || w.cl[j] != w.cl[i]) continue; const u32 fj = w.fl[j]; bool before;
-                    if (heal && ((fi ^ fj) & 1u)) before = fi & 1u; else if ((fi ^ fj) & 2u) before = fj & 2u; else if ((fi ^ fj) & 4u) before = fj & 4u; else if (w.eff[i] != w.eff[j]) before = w.eff[j] > w.eff[i]; else if (w.cost[i] != w.cost[j]) before = w.cost[j] < w.cost[i]; else before = KeyLess(j, i); k += before; } w.pos[k] = i; });
+                    if (heal && ((fi ^ fj) & 1u)) before = fi & 1u; else if ((fi ^ fj) & 2u) before = fj & 2u; else if ((fi ^ fj) & 4u) before = fj & 4u; else if (w.eff[i] != w.eff[j]) before = w.eff[j] > w.eff[i]; else if (w.cost[i] != w.cost[j]) before = w.cost[j] < w.cost[i]; else before = SameKey(i, j) && w.rs[i] != w.rs[j] ? w.rs[j] > w.rs[i] : KeyLess(j, i); k += before; } w.pos[k] = i; });
             p.One([&] {
                 if (w.lights) OrderLights(); out.bad = static_cast<u32>(w.bad); out.n = static_cast<u32>(n); out.id = kNone; out.score = 0.0f; out.verdict = static_cast<u32>(Verdict::Idle); out.made = static_cast<u32>(w.total); out.flags = (w.flags & ~(1u << 31)); out.bestHeal = w.bestHeal; for (u32& o : out.order) o = kNone; for (u32& o : out.ask) o = kNone; out.nMove = 0;
                 Rows(out, n); if (!n) return;
