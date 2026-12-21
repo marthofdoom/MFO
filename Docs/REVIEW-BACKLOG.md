@@ -4837,6 +4837,7 @@ Raised against 9d16913e. Reviewer's text: "The G6a row (:350) does not list it, 
 
 ### MFO-B1002 (SEV-4) -- two copies of the snapshot defaults, compared only at fuzz time (review F2; CLOSE BEFORE G6a)
 Raised against 9d16913e. Reviewer's text: "They start to matter in G6a, when a slot world builds views from its defaults. A host default changed in an ordinary round that never runs g4x.sh would then drift silently. Fix: a compile-time check where the types allow it, or run the default check whenever a change touches Snapshot.h. Note it in MAP.md's \"What breaks\" entry."
+- CLOSED by G5b (`feat/gpu-g5b`): `tools/iaus_harness` row `ViewDefaults` compares every X-list default (snapshot, kit, perks, tuning) with the host struct's through `ViewOf.h DefaultMismatches` and names the member (shown to fire with a planted `chaseCap`). MAP.md's Snapshot entry says so.
 
 ### MFO-B1003 (SEV-4) -- view member functions Resist/FoeUnits/AllyRoadTo are a second copy of the host ones (review F3; CARRIED INTO G4c)
 Raised against 9d16913e. Reviewer's text: "G4c adds more of these, so set the pattern now: one shared template helper in KSnap.h that both the host and the view call."

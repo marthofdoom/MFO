@@ -20,6 +20,7 @@
 
 #include <cstring>
 #include <deque>
+#include <string>
 #include <vector>
 
 namespace DllEquiv {
@@ -142,16 +143,18 @@ namespace DllEquiv {
 #undef DLLEQ_COPY
     };
 
-    // How many scalar defaults of the views differ (bit for bit) from the host structs' (0 = the X-lists carry the host's defaults).
-    inline int DefaultMismatches() {
+    // How many scalar defaults of the views differ (bit for bit) from the host structs' (0 = the X-lists carry the host's defaults). a_names: the
+    // members that differ, for the harness row (MFO-B1002) and the fuzz line.
+    inline int DefaultMismatches(std::string* a_names = nullptr) {
         int bad = 0;
-#define DLLEQ_CMP(T, n, d) { const T x = h.n, y = v.n; if (std::memcmp(&x, &y, sizeof(T)) != 0) ++bad; }
+        const auto off = [&](const char* a_n) { ++bad; if (a_names) { *a_names += ' '; *a_names += a_n; } };
+#define DLLEQ_CMP(T, n, d) { const T x = h.n, y = v.n; if (std::memcmp(&x, &y, sizeof(T)) != 0) off(#n); }
         { const FxKey h{}; const FxKeyView v{}; MFO_K_FXKEY_SCALARS(DLLEQ_CMP) }
         { const Combatant h{}; const CombatantView v{}; MFO_K_COMBATANT_SCALARS(DLLEQ_CMP) }
         { const SpellEntry h{}; const SpellEntryView v{}; MFO_K_SPELLENTRY_SCALARS(DLLEQ_CMP) }
         { const Snapshot h{}; const SnapView v{}; MFO_K_SNAPSHOT_SCALARS(DLLEQ_CMP) }
 #if defined(DLLEQ_VIEW4C)
-#define DLLEQ_CMPARR(T, n, N) for (std::size_t i = 0; i < (N); ++i) { const T x = h.n[i], y = v.n[i]; if (std::memcmp(&x, &y, sizeof(T)) != 0) ++bad; }
+#define DLLEQ_CMPARR(T, n, N) for (std::size_t i = 0; i < (N); ++i) { const T x = h.n[i], y = v.n[i]; if (std::memcmp(&x, &y, sizeof(T)) != 0) off(#n); }
         { const PotionBuff h{}; const PotionBuffView v{}; MFO_K_POTIONBUFF_SCALARS(DLLEQ_CMP) }
         { const BuffTypeStock h{}; const BuffTypeStockView v{}; MFO_K_BUFFTYPESTOCK_ARRAYS(DLLEQ_CMPARR) }
         { const Kit h{}; const KitView v{}; MFO_K_KIT_SCALARS(DLLEQ_CMP) MFO_K_KIT_ARRAYS(DLLEQ_CMPARR) }
@@ -163,14 +166,14 @@ namespace DllEquiv {
             for (std::size_t j = 0; j < 3; ++j) { const PotionBuff& h = kh.restoreFood[j]; const PotionBuffView& v = kv.restoreFood[j]; MFO_K_POTIONBUFF_SCALARS(DLLEQ_CMP) }
             const Snapshot sh{}; const SnapView sv{};
             if (sh.buffRoles.melee != sv.buffRoles.melee || sh.buffRoles.ranged != sv.buffRoles.ranged || sh.buffRoles.caster != sv.buffRoles.caster
-                || sh.buffRoles.sneaks != sv.buffRoles.sneaks) ++bad;
+                || sh.buffRoles.sneaks != sv.buffRoles.sneaks) off("buffRoles");
         }
 #undef DLLEQ_CMPARR
 #endif
 #if defined(DLLEQ_VIEW4C2)
         {   // G4c2: the tuning view's scalars and its two tables (bit for bit) against Tuning's defaults
             const Tuning h{}; const TuningView v{}; MFO_K_TUNING_SCALARS(DLLEQ_CMP)
-            if (std::memcmp(&h.worth, &v.worth, sizeof(WorthTable)) != 0 || std::memcmp(&h.spellWorth, &v.spellWorth, sizeof(SpellWorth)) != 0) ++bad;
+            if (std::memcmp(&h.worth, &v.worth, sizeof(WorthTable)) != 0 || std::memcmp(&h.spellWorth, &v.spellWorth, sizeof(SpellWorth)) != 0) off("worth/spellWorth");
         }
 #endif
 #undef DLLEQ_CMP

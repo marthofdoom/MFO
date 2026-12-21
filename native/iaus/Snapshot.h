@@ -372,7 +372,7 @@ struct SpellEntry {
     // GPU G4b / G4c1: the DLL's own structs satisfy the kernel contract (iaus/kernel/KSnap.h), the one the views satisfy too. A CONTRACTED member (one
     // with an X-list row there) renamed or retyped here fails HERE. A kernel body that reads a member with NO X-list row still compiles in the DLL: it
     // fails only where a view instantiates it (kcheck.sh kview_use.cpp, the dllequiv fuzz; MFO-B1004). A member's DEFAULT is compared with the view's
-    // only by the fuzz (ViewOf.h DefaultMismatches, every g4*.sh; MFO-B1002 closes that before G6a).
+    // by the harness (tools/iaus_harness, row ViewDefaults) and by the fuzz, both through ViewOf.h DefaultMismatches.
     static_assert(Kernel::FxKeyContract<FxKey>, "FxKey and kernel/KSnap.h FxKeyContract disagree");
     static_assert(Kernel::CombatantContract<Combatant>, "Combatant and kernel/KSnap.h CombatantContract disagree");
     static_assert(Kernel::SpellEntryContract<SpellEntry>, "SpellEntry and kernel/KSnap.h SpellEntryContract disagree");
