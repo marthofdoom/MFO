@@ -644,6 +644,16 @@ own E2. The parent's "phase binning by root clock" is G8b's contiguous admission
    only the math). Recommended: accept. Alternative: keep integer ticks for a cleaner clock, at the price of an E2 study over every
    timer of the world.
 
+**Rulings by marth, 2026-12-21 (they replace the recommendations above where they differ):**
+- Gates: "Yes keep going. The CPU option is untenable". No STOP gate. Probe 1 and gate 2 still measure, and their numbers steer the work.
+  The world passes do not wait for probe 1.
+- Placement: "Theres no reason we can't run things in the appropriatte places by what teh benchmarks say". Each part of a rollout
+  (decision, movement pass, rays, routes, world) runs on the CPU or the GPU by its measured cost at pool width, not by plan. So probe 1 and G8a
+  print host and device ns for every part at 1,024 to 65,536 lanes, and the round-trip time of one hand-off (upload, launch, read back,
+  with resizable BAR on). A part leaves the device only if the hand-off is paid for. Bound to check first: a part that is 35% of a
+  rollout and stays on the 16 host threads caps the whole at about 1 / 0.35 = 2.9x, however fast the rest is. So for a big part the first
+  answer is to restructure it for the device, and the host is the fallback.
+
 ## 11. Not verified
 
 - hipcc 5.7 taking one translation unit of this size (437 KB of world plus the native kernel headers) and its compile time. G6a1's
