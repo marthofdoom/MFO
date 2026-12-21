@@ -314,7 +314,7 @@ step caps "$HEADF-$FCASES-$FSEEDS-$(hashof "$0")" s_caps
 
 # ── timing: alone on the machine as far as this script goes, interleaved ──
 GKINDS=("gmage|--seed 6001 --classes mage $GAP" "garcher|--seed 6001 --classes archer $GAP"
-        "strict|--world v4 --position-road strict --move-caps strict --classes archer --seeds 1" "modetest|--mode-test --move-caps strict --mode-n 6 --mode-fights 4")
+        "strict|--world v4 --position-road strict --move-caps strict --classes knight,archer,evoker,healer --seeds 1,2 --fights 24" "modetest|--mode-test --move-caps strict --mode-n 6 --mode-fights 4")
 s_timing() { local d="$OUTD/timing" k n a i b; rm -rf "$d"; mkdir -p "$d"; : > "$OUTD/timing.txt"
     for k in "${GKINDS[@]}"; do n="${k%%|*}"; a="${k#*|}"
         for i in 1 2 3; do for b in base new; do

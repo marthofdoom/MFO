@@ -258,6 +258,7 @@ output type and its capacities are one concern). Ray check: 57 places x 2 meshes
 20,950 / 4,622 ns: a ROUTE gains only x4.5, so G5c and G6 should not count on routes being cheap on the device. Largest mesh 1,506
 triangles, 1,416 possible crossings; one route query is the smallest launch, so a much larger mesh could pass 20 ms and cannot be split further.
 Generate's lists: `v4list`, an E1 job, has 132 book entries and 475 actions, so G0's maximum (47) was a floor by a factor of ten.
+Host time, base against new, the v4 strict road (four classes, two seeds, 4 interleaved runs): mean 8.76 / 8.84 s, best 8.57 / 8.57 s.
 Beside the plan: `K::Min` and `K::ToInt` in `KCore.h` (hipcc's `std::min` differs on a tie or NaN, MFO-B1016; float to int out of range differs),
 `KSpan`'s index is `size_t`, `plant.sh` takes `PAR` and `ONLY`. G5b needs: `K::Min` for `std::min`, `KMap` / `KSet` / `EraseIf` in
 `KList.h`, `K::Trunc` / `Acos` / the double `IsFinite`, and the `ViewK` arrays its generators read (below).
