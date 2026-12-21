@@ -2,7 +2,13 @@
 
 Fable plan, 2026-12-21, on main `c75b3cfb` (G0 to G5a merged, G5b being coded, G5c next). No production code here. A fresh Opus codes each
 slice, another Opus reviews. Parent plan: `gpu-sim-plan.md` (its rows G6 to G11 are corrected by this document). Sibling: `gpu-g5-plan.md`.
-Work log: `_agentlogs/mfo/plan-gpu-g6.md`. Every count below was read from the tree at that SHA or measured by a run named beside it.
+Work log: `_agentlogs/mfo/plan-gpu-g6.md`.
+
+**CORRECTED 2026-12-21 by `gpu-native-plan.md` (measured).** The form of this plan, one lane a slot running the legacy tick as one
+large text, is NOT built: the movement pass in exactly that form gave the whole card the work of 1.4 to 2.7 host threads, against 8 to 90
+for the same code cut into items. What stays from this document: the inventory (1), the equality traps (3.4), the request shape (4,
+now slice O1 on the legacy text), the measured mix (5.2), routes (6), G6n, probe 1 (changed), G7's content (now first). What is
+replaced: the slot (2), sections 5.1, 5.4 and 5.5, the slice table of 7 from G6s on, and G8 and G9 of 8. Every count below was read from the tree at that SHA or measured by a run named beside it.
 A number marked ESTIMATE is not measured.
 
 marth 2026-12-21: "all GPU parts completed". marth 2026-12-15: "the progression of time within our sims is sequential, but everything
@@ -516,6 +522,10 @@ What that does to the design:
 
 ## 7. G6 in slices
 
+**Superseded from G6s on by `gpu-native-plan.md` 5 and 6.** G6n and P1 stand (P1 without its STOP, timing the score as an item and the
+decision as a lane). G6g's request design is slice O1 there, on the legacy rollout text. G6s and G6a1 to G6f are not built as lanes: they
+wait for the world probe W0 and return as array kernels or not at all. The rows below are kept as the record and for their file lists.
+
 Each slice is ONE Opus pass, sized against the G5 passes (80 KB and about 1,000 statements of moved text a pass, section 1). Common to
 all: own worktree and branch `feat/gpu-g6<x>`, a disk log under `_agentlogs/mfo/`, no merge / tag / force-push, every symbol verified
 in the tree, `tools/gpu/accept/g6<x>.sh` with one VERDICT line, and in it: E1 on the 23 jobs x {1, 8} threads against the base (0
@@ -556,6 +566,8 @@ pool, checks). The parent's rows said 2,500 lines in two passes.
 
 ### G7: only the math switches
 
+**Order changed by `gpu-native-plan.md` 5:** G7a now, G7b before the first device answer is used. Content unchanged.
+
 | The parent's G7 | Finding | Now |
 |---|---|---|
 | Philox | not needed: a split rollout draws from per (body, site) splitmix streams, integers on every side (3.3) | dropped. `K::Philox` stays in `KCore.h`, unused |
@@ -575,6 +587,9 @@ pool, checks). The parent's rows said 2,500 lines in two passes.
 - The DLL is not changed by G7: which math the game's build uses is the parent plan's question and is not reopened.
 
 ### G8: three passes, the first one is gate 2
+
+**Superseded by `gpu-native-plan.md` 5.** Gate 2 is dropped (the megakernel form is measured). The pool is the batch worker and feeder
+(N4): fights in flight are host state. `gpucheck` stays at item size.
 
 | Slice | Scope | Acceptance | Waits for |
 |---|---|---|---|
@@ -598,6 +613,9 @@ an answer does not say who made it and the oracle cannot tell. Rules:
 - The fights' own threads sleep in `Run` and cost nothing. The oracle's host logic is under 1% of a fight.
 
 ### G9: the levers, in the order gate 2's counters rank them
+
+**Mostly absorbed by `gpu-native-plan.md` 2 and 3** (decision kernels, rays between ticks, sorting by kind are the main line). The wide
+oracle and the tuner's population search are new slices there (O2, T2), each after marth's ruling.
 
 Each is one change, E3 unchanged, its speed-up measured alone: (0) a lane-local exact ray memo (5.2: likely first), (1) asking
 for streams 0 to 15 in one request (4.2. Its waste is counted on dumps first), (2) the decision as its own kernels at the pump (snapshot, `Generate`, the flat score: the parent's P3),
