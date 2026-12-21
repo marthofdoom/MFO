@@ -28,6 +28,8 @@ namespace MFO::Iaus::detail {
         v.school = a_p.school.data();
         v.weights = Kern::KSpan<const ProfileWeight>(a_p.weights.data(), static_cast<int>(a_p.weights.size()));
         v.curves = Kern::KSpan<const ProfileCurve>(a_p.curves.data(), static_cast<int>(a_p.curves.size()));
+        v.spot = a_p.spot.data();
+        v.hold = a_p.hold.data();
         return v;
     }
     [[nodiscard]] Kernel::ScoreTuning TuneView(const Tuning& a_t);

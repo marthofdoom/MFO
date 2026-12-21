@@ -48,7 +48,7 @@ namespace {
         switch (fn) {
             case kSqrt: return std::sqrt(a); case kHypot: return std::hypot(a, b); case kExp: return std::exp(a); case kLog: return std::log(a); case kPow: return std::pow(a, b);
             case kSin: return std::sin(a); case kCos: return std::cos(a); case kAtan2: return std::atan2(a, b); case kAtan: return std::atan(a);
-            case kFloor: return std::floor(a); case kCeil: return std::ceil(a); default: return a / b;
+            case kFloor: return std::floor(a); case kCeil: return std::ceil(a); case kTrunc: return std::trunc(a); case kAcos: return std::acos(a); default: return a / b;
         }
     }
     bool IsNanBits(std::uint32_t u) { return (u & 0x7fffffffu) > 0x7f800000u; }
@@ -73,7 +73,7 @@ namespace {
         const std::uint32_t chunk = 1u << 22;
         std::vector<std::uint32_t> gk(chunk), gn(chunk);
         const double kHostSpeedGate = 1.5;   // K::Pow / K::Hypot at most this many times glibc's time on the host (G0: 2.4 and 1.9)
-        const long long kUlpGate[Probe::kFnN] = { 0, 2, 2, 2, 1, 1, 1, 2, 2, 0, 0, 0 };   // the accuracy gate against glibc, in-domain inputs (Sqrt, Div: correctly rounded; Floor, Ceil: exact)
+        const long long kUlpGate[Probe::kFnN] = { 0, 2, 2, 2, 1, 1, 1, 2, 2, 0, 0, 0, 0, 2 };   // the accuracy gate against glibc, in-domain inputs (Sqrt, Div: correctly rounded; Floor, Ceil, Trunc: exact)
         for (int fn = 0; fn < Probe::kFnN; ++fn) {
             const std::string F = Probe::kFnNames[fn];
             if (!only.empty() && std::find(only.begin(), only.end(), F) == only.end()) continue;
@@ -114,7 +114,7 @@ namespace {
             o.Check(("bitwise_" + F).c_str(), diffK.load() == 0, why);
             std::snprintf(why, sizeof why, "max %lld ulp > %lld", maxUlp.load(), kUlpGate[fn]);
             o.Check(("accuracy_" + F).c_str(), maxUlp.load() <= kUlpGate[fn], why);
-            if (fn == Probe::kFloor || fn == Probe::kCeil) o.Check(("exact_" + F).c_str(), glibcDiff.load() == 0, std::to_string(glibcDiff.load()) + " of all inputs differ from glibc");   // G5a: every float, the zero's sign too
+            if (fn == Probe::kFloor || fn == Probe::kCeil || fn == Probe::kTrunc) o.Check(("exact_" + F).c_str(), glibcDiff.load() == 0, std::to_string(glibcDiff.load()) + " of all inputs differ from glibc");   // G5a: every float, the zero's sign too
             if (fn == Probe::kPow) {   // G2 fix round (review F1): the specials grid (Probe.h, inputs 0 .. 47^2 - 1) against glibc powf. Every result
                 // whose operand is special (+-0, +-inf, NaN, |x| = 1) or whose result is 0, inf or NaN must match glibc bit for bit (a NaN: NaN-ness
                 // only, x86's default NaN is negative, the GPU's positive); the rest (finite, nonzero, the regular path) must have glibc's sign and

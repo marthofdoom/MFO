@@ -283,6 +283,19 @@ Beside the plan: `K::Min` and `K::ToInt` in `KCore.h` (hipcc's `std::min` differ
 
 ### G5b: spots, light, trust and the picture's types (about 1,800 touched, ESTIMATE: 1,050 moved, 300 new native, 450 tools)
 
+**DONE 2026-12-21 (`feat/gpu-g5b`), MEASURED:** native +1,797 / -998 lines (about 960 moved, 840 new: the ESTIMATE of 300 new was low, the rest is the
+twins with their layout, the contracts, `KMap` / `KSet`, the kernel entries and the host's one-line forms), tools +977 / -47. New headers: `KSpots.h` 606,
+`KMoveTypes.h` 406, `KTrust.h` 259, `KLightField.h` 135 lines; `KList.h` is 303. The movers' 225 substitutions are counted. Fuzz, host types against
+kernel twins: about 155 comparisons a case, 0 mismatches, 0 refusals at `CapsFor`. The movement job in instructions 38,837 M -> 36,402 M (-6.3%):
+`Kern::Sort` in the flood costs 30% more than `std::sort` there and the inlined portal scan wins more back, so nothing forwards. `K::Acos` is within
+1 ulp of glibc, `K::Trunc` exact, both equal on the device.
+A picture at 5 members, 12 foes, 1,506 triangles (`CapsFor`): pool 69, points 6,024, offers 1,035, facts 1,056, paths 810, asks wanted 1,050: 1.0 MB,
+the scratch 0.2 MB. `PartyPictureK` itself is 1.7 KB (its headers): a kernel keeps it in the slot's block, never on a lane's stack.
+Beside the plan: a spot kind's row is split (`kSpotRules` in the kernel, name and function addresses in `Spots.h`); `std::pair` keys and flood rows became
+`Kern::KPair` on both sides (`std::pair` is not trivially copyable); `CapsFor`'s generator lists count the 11 kinds that have one. G5c needs:
+the rows of `memberFlood` / `foeFlood` are laid out by `CarvePicture` (set `count`, never push a fresh row over them); every `Try*` entry drops the flags
+first, so ask each; the capacities only the pass fills are unproven until the shadow run.
+
 - **First commit: MFO-B1002.** A harness row compares every X-list default (snapshot views, `TuningView`) with the host struct's, so
   every local gate runs it; MAP.md's Snapshot entry says so. The move tuning list below is born under it.
 - **Native.** `KList.h` (+ `KMap`, `KSet`, `EraseIf`); `kernel/KLightField.h`; `kernel/KTrust.h` (`TrustContract`, `TableK`);

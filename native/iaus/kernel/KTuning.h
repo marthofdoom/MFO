@@ -41,6 +41,38 @@
     X(float, lightDarkHoldSec, 6.0f) \
     /* end */
 
+// THE SCALAR MEMBERS the movement pass reads (GPU slice G5b: kernel/KSpots.h, KLightField.h; the pass itself: G5c), the same way. spotActionMomentum is not
+// here: the action scorer's caller reads it, no movement code.
+#define MFO_K_MOVE_SCALARS(X) \
+    X(float, spotPinKinds, 0.0f) \
+    X(float, spotMomentum, 1.25f) \
+    X(float, spotPreempt, 0.15f) \
+    X(float, spotRadius, 1500.0f) \
+    X(float, spotSplitArea, 160000.0f) \
+    X(float, spotEyeU, 110.0f) \
+    X(float, spotHighU, 96.0f) \
+    X(float, spotPortalU, 180.0f) \
+    X(float, spotPortalStandU, 100.0f) \
+    X(float, spotExitU, 500.0f) \
+    X(float, spotPeelU, 250.0f) \
+    X(float, orderLeash, 64.0f) \
+    X(float, orderLeashPin, 40.0f) \
+    X(float, orderArrive, 24.0f) \
+    X(float, orderHoldMomentum, 1.25f) \
+    X(float, orderLeadSec, 2.0f) \
+    X(float, spotArriveU, 90.0f) \
+    X(float, spotFactMoveU, 128.0f) \
+    X(float, spotFactMaxAgeSec, 5.0f) \
+    X(float, spotKeptAgeSec, 1.0f) \
+    X(float, spotUnknownExposure, 0.75f) \
+    X(float, lightNearU, 256.0f) \
+    X(float, lightStoreyU, 96.0f) \
+    X(float, lightMaxAgeSec, 20.0f) \
+    X(float, lightMinConf, 0.25f) \
+    X(float, lightLitLevel, 45.0f) \
+    X(float, lightGenU, 900.0f) \
+    /* end */
+
 namespace MFO::Iaus::Kernel {
 
 #define MFO_K_TREQ(T, n, d) requires std::same_as<decltype(c.n), T>;
@@ -61,6 +93,25 @@ namespace MFO::Iaus::Kernel {
 #undef MFO_K_TDECL
     static_assert(TuningContract<TuningView>, "TuningView breaks the Tuning contract");
     static_assert(std::is_trivially_copyable_v<TuningView>, "a kernel view is trivially copyable");
+
+    // ── the movement pass's tuning (G5b): its scalars and the shared curve table (kCons curves; a class's own come with its ScoreProfile) ──
+    template <class TU>
+    [[nodiscard]] MFO_HD inline const Curve* CurvesOf(const TU& t) { if constexpr (requires { t.curve.data(); }) return t.curve.data(); else return t.curve; }
+#define MFO_K_TREQ(T, n, d) requires std::same_as<decltype(c.n), T>;
+    template <class TU>
+    concept MoveTuningContract = requires(const TU& c) {
+        MFO_K_MOVE_SCALARS(MFO_K_TREQ)
+        { CurvesOf(c) } -> std::same_as<const Curve*>;
+    };
+#undef MFO_K_TREQ
+#define MFO_K_TDECL(T, n, d) T n = d;
+    struct MoveTuningView {
+        MFO_K_MOVE_SCALARS(MFO_K_TDECL)
+        const Curve* curve = nullptr;   // Tuning::curve's rows. Never owns
+    };
+#undef MFO_K_TDECL
+    static_assert(MoveTuningContract<MoveTuningView>, "MoveTuningView breaks the movement tuning contract");
+    static_assert(std::is_trivially_copyable_v<MoveTuningView>, "a kernel view is trivially copyable");
 
     // iaus/Core.h EmergencyLevel's body (Catalogue.cpp before G4c2): 0 at or above emergencyHpHigh, 1 at or below emergencyHpLow.
     template <TuningContract TU>
