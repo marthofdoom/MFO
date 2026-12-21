@@ -16,7 +16,7 @@
 #   plant =   (PAR rows at once)   knob =   build =   e1 =   compare =   msvc =
 #   dllequiv = and G5a's env probe (random small meshes through every query) and its large boards (GenProbe.inc)
 #   raycheck  tools/gpu/raycheck: every sampled place, plan and truth mesh; host view, kernel view on the host, kernel view on gfx1101: 0 differences,
-#             every launch under 20 ms, the build with contraction on IS caught; portable K:: against the sim's math is counted and printed
+#             every launch under 20 ms (one over it is repeated three times, the middle time counts; raw_max_ms is printed), the build with contraction on IS caught; portable K:: against the sim's math is counted and printed
 #   probe     K::Floor / K::Ceil on the device against the host and glibc, G5A_KN inputs each
 #   prof      a SIM_PROF=1 build links, and in a short v4 run the geometry's wrapped symbols still count calls (their call sites cross a file)
 #   caps      from dllequiv's stderr, both compilers, every seed: at CapsFor 0 refusals, every generator inside its own term, the review's three boards

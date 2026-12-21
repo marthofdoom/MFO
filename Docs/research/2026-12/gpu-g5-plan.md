@@ -256,7 +256,9 @@ than 5% slower (then `Kern::Sort` forwards to `std::sort` off the device and the
 output type and its capacities are one concern). Ray check: 57 places x 2 meshes, 42.2M queries, 0 differences on three sides, 0 refusals, portable
 `K::` against the sim's math 0. Time a query, host (g++, one thread) / gfx1101: ray 1,274 / 21 ns, point 12,657 / 179 ns, walk 569 / 8 ns, route
 20,950 / 4,622 ns: a ROUTE gains only x4.5, so G5c and G6 should not count on routes being cheap on the device. Largest mesh 1,506
-triangles, 1,416 possible crossings; one route query is the smallest launch, so a much larger mesh could pass 20 ms and cannot be split further.
+triangles, 1,416 possible crossings; the hardest route on it takes about 12 ms alone (64 queries cost the same), the longest
+launch 14 to 16 ms: a launch cannot be split below one route, so a mesh about twice as hard passes 20 ms. The desktop's own work can land inside a
+launch (87 ms once, then 12 three times), so the check repeats a launch over 20 ms and judges the middle time.
 Generate's lists: `v4list`, an E1 job, has 132 book entries and 475 actions, so G0's maximum (47) was a floor by a factor of ten.
 Host time, base against new, the v4 strict road (four classes, two seeds, 4 interleaved runs): mean 8.76 / 8.84 s, best 8.57 / 8.57 s.
 Beside the plan: `K::Min` and `K::ToInt` in `KCore.h` (hipcc's `std::min` differs on a tie or NaN, MFO-B1016; float to int out of range differs),
