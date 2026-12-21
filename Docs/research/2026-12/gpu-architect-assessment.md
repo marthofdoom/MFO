@@ -1,11 +1,12 @@
 # How the combat sim should be designed for a GPU: an independent assessment
 
 2026-12-21, Opus 5.5 (GPU architect), asked for by marth. Part I was written and committed before any of our GPU plans was read.
-Part II compares it with them. No production code. Scratch programs: `_tuning/gpu-plan/architect/` (never committed).
+Part II compares it with them, corrects three of its numbers and holds the final recommendation. **In a hurry: section 0, then sections 10 to 14.**
+No production code. Scratch programs: `_tuning/gpu-plan/architect/` (never committed).
 
 **Labels.** MEASURED = run for this document. GIVEN = a number from the brief. CITED = published. ESTIMATE = arithmetic on the others.
 The host was shared and busy during my runs, so my one-thread CPU times are probably 1.2 to 1.5 times too high, and every "x one thread"
-is flattered by as much. The speed-up range in section 8 allows for it.
+is flattered by as much. The correction is in section 10.
 
 # Part I. The independent view
 
@@ -24,8 +25,9 @@ is flattered by as much. The speed-up range in section 8 allows for it.
    8 streams each would crown a winner that is 38 U of pure noise. A thousand ROLLOUTS on 20 options is right.
 6. **Drop bit identity with the CPU as a requirement. Keep it as a tool where it is free.** The guard that replaces it: no result counts until
    the shipped CPU code has replayed it.
-7. **Realistic gain over 16 host threads: 4 to 15 times, most likely 6 to 8**, for both uses, if 2 to 4 are done. With today's structure: under 1.
-   The oracle can win another 2 to 5 times from asking fewer questions, which costs no GPU work at all.
+7. **Realistic gain over 16 host threads: 2 to 9 times, most likely 4 to 6**, for both uses, if 2 to 4 are done (Part I first said 4 to 15, likely
+   6 to 8: corrected in section 10). With today's structure: under 1. The oracle wins another **2.2 times** from a better race (MEASURED, 10.2), which costs no GPU
+   work at all. Together about 9 to 13 times for the oracle.
 
 ## 1. What I measured
 
@@ -268,6 +270,9 @@ Fixed point is not needed. Use it only for the final compare key (the code alrea
 
 ## 8. Speed-up, and what decides it
 
+> **Corrected in section 10.1.** The host tick here (18 us) was measured on a loaded machine and is about twice too high, so the ratios below are too kind to the
+> card. The final range is 2 to 9, likely 4 to 6. What decides it, and the experiments, stand.
+
 **Where a tick's time goes at 8,192 worlds (ESTIMATE, knight fight, one CPU thread 18 us a tick and world; the movement window at the GIVEN 75 us, 1 in 15 ticks):**
 
 | Part | One CPU thread, ms | Device at a poor / fair / good rate | ms |
@@ -314,6 +319,138 @@ Starting from what exists: corpora, device views, launch layer, checkers, leaf h
 8. Retire the old world when the statistics hold.
 
 B before A: same engine, no nesting, and its width is always there.
+
+# Part II. Against our plans
+
+Read after part I was committed (`5918d5d5`): `gpu-sim-plan.md` (12-15), `gpu-g5-plan.md` (12-20), `gpu-g6-plan.md` (12-21), `gpu-native-plan.md` on
+`plan/gpu-native` at `261ca170` (12-21, written beside this one), and the G5c log.
+
+## 10. What their numbers change in part I
+
+### 10.1 The speed-up range comes down
+- The host's real cost is **8.5 to 13 us** a tick and world (G6 plan 5.2), not my 18. And "16 threads" are worth **about 10 threads**, because 8 cores carry them. So
+  speed-up = R / 10, with R the card's worth in host threads.
+- With shares of 30% decision, 35% movement, 35% world and launches at 0.15 ms a tick:
+
+| | Poor | Fair | Good |
+|---|---|---|---|
+| Decision / movement / world, in host threads | 20 / 20 / 25 | 40 / 50 / 60 | 70 / 100 / 120 |
+| R | 21 | 45 | 79 |
+| Card alone, over 16 threads | **2x** | **4.5x** | **8x** |
+| With the host's threads playing fights beside it | 3x | 5.5x | 9x |
+
+  The native plan's phase B says 2.5 / 4 / 5.5. **Two independent estimates agree within their error.** Only "good" differs, because I count on the searches going away.
+  None of these rates is measured for decisions or world code.
+- The point about ported queries gets stronger. The G6 plan has 0.075 route searches a tick at 4.6 us or more on the device: **2.8 ms a tick at 8,192 worlds, against 7.8 ms for the
+  whole tick on 16 threads.** One 2% item, ported, would cap everything at 2.8x.
+
+### 10.2 A better race, measured on the dumps (`tiestop.py`)
+| Rule | Rollouts a decision | Waits | Gain over IAUS's pick, on fresh streams | Against today |
+|---|---|---|---|---|
+| Today's shape (4, 8 .. 128, p 0.001) | 1,842 | up to 6 | 2.18 U | |
+| Today, ceiling 64 | 1,042 | up to 5 | 1.91 | -0.27 +- 0.11 |
+| Today + stop when nobody can beat the pick by 0.3 U | 1,490 | up to 6 | 2.18 | 0.00 |
+| 16 on all, stop rule, best 4 to 128 | 573 | 2 | 2.08 | -0.11 +- 0.05 |
+| **32 on all, stop rule at 0.3 U, best 4 and the pick to 128** | **854** | **2** | **2.18** | **-0.01 +- 0.02** |
+
+**2.2 times fewer rollouts and up to a third of the waiting, for the same quality.** This is a gain on the CPU as well, this week. It is also marth's idea in its right form: about 20 options x 32
+streams, then 5 x 96, is about 1,000 rollouts in two waves.
+Limits: 142 order decisions, one fight a class, and my replay leaves out the pair rule for twins, so today's true cost is somewhat lower. `oracle_replay.py` must confirm it with the real race, on
+action races too.
+
+### 10.3 The sight table, measured (`sight.cpp`)
+Random triangle pairs up to 3,000 units apart, 24 sampled lines each, on 12 extracted places and 2 fixtures: **"ask" is 14 to 33% of the pairs** outdoors and in
+real interiors, 8 to 9% in the fixtures. The table answers the rest: 3 to 7 times fewer rays, with no memo and no contention. (24 samples do not prove "always". A build would test the
+corners and widen the margin.)
+
+### 10.4 The walk depth
+Their serial depth, 45,000 to 466,000 ticks a fight in 5.6 requests a decision, falls to about 0.4 of that with two waits. At 0.5 to 1 ms a tick a long fight takes two to three minutes. My
+"one to three minutes" holds.
+
+## 11. Where I agree
+
+- **Items, not fights, one kind at a time.** The native plan measured what I argued from Madrona: a fight a lane is worth 1.4 to 2.7 host threads, an item a lane 8 to 90. G5c's own table says the same.
+  Two roads, one answer: **the G6 plan's 4,000-line world in one lane a slot must not be built.** Dropping it was right.
+- The score of a candidate and the checks are the first items. Rays sorted by kind. Spot and exit tables per place.
+- **Tuner first, oracle second,** on one engine.
+- Many fights in flight, and never fewer than thousands of live rollouts.
+- Finalists on fresh streams. The false reject rate measured on null tables. Both are good and rare practice.
+- The recorded corpora, the plants, the scalar-load check, the launch limit, the loud refusal at a bound. This is better test work than most GPU projects have. It found a compiler bug.
+
+## 12. Where the plans are wrong
+
+**A. "State on the host, items on the card" (native plan, phase A) is a detour.** Its own table gives 1.2 / 1.6 / 2.1x with the card 85 to 95% idle. The host's share decides it, not the card: at 48% on
+the host the limit is 2.1x whatever is done. It needs G7a, N1, N2, N3, N4, G7b and N6, about seven reviewed slices, and phase B then throws most of it away (cohorts, feeder, answer
+table, inline fallback). The race rule (10.2) plus tables on the CPU gives more than phase A in days. **Skip phase A. Go to state on the card.**
+
+**B. W0 is last and should be first.** The array form of the world is the only road to 4x and up, and the plan calls it unmeasured. It must be the next thing measured, with P1, before N2.
+
+**C. N2 changes the DLL's movement pass for the simulator's sake.** Plan / Item / Fold with "pending", units entered twice, and answers looked up by all arguments is a coroutine written by hand inside shipped
+code. It serves only phase A with bit identity. Leave the DLL's pass alone. The card gets its own staged pass that calls the same score and rule functions.
+
+**D. "Bit identity costs no speed" measured the wrong price.** Contraction is free here, I agree, and I drop my "10 to 20%". The price is structural: identity is the reason the gather flood stays a heap search (8 to 13 threads), routes stay
+on the host, the state stays on the host and budgets run in rounds. Phase A against phase B IS the price: 1.6x against 4x.
+
+**E. "Gather floods depend on the member's exact position, so they are shared only by exact key" is wrong.** Only the first step does. The rest is a lookup in the all-pairs table: three
+additions and a minimum a triangle, within 0.063 units of the heap (M8). That is 2,100 host threads instead of 8 to 13, and it also removes the exit floods and most routes.
+
+**F. The wide oracle spends its width on options. The noise says streams.** 60 to 120 options on 8 to 16 streams: in the quarter of decisions that matter (paired spread 35 U) one option's standard error at 12
+streams is 10 U. The best of 100 equal options then looks 25 U better than it is, so the eight finalists are mostly luck. Fresh streams make the label honest. They do not bring back the good
+option that was dropped. And it costs 2.4 times the rollouts. **Order: first the narrow two-wave race (half the cost). Then widen (action x place, two steps), only in decisions the first wave
+shows to be open, and with 32 or more streams.**
+
+**G. Nobody aims at the biggest waste.** The first plan found that 84 to 97% of the order rollouts sit in races that end tied, and offered a stop rule. It was limited to screening stages. On the same dumps the
+stop at 0.3 U loses nothing (10.2). This is not "fewer tries for the oracle": it stops only when no option can still be shown better than IAUS's pick by a tie's width.
+
+**H. "The card's ceiling is 60 to 90 host threads" is the ceiling of that code, not of the card.** Those items read a 4.6 KB picture through views. A dense 17-body pair pass reached 750 scalar threads here (M9; perhaps 150
+to 250 against good vector code). So do not size the plan to 6 to 9x as a law. I also do not promise more: real decision code is not a pair pass.
+
+**I. Memory a lane.** 0.67 MB a lane (native plan) and 110 KB to 1 MB a slot (G6 plan) come from keeping each lane's work lists for ever. Work lists belong to the stage (section 3). G5c saw that 32 copies of the SAME window reach only 2x, so
+divergence is not the main cost: memory traffic and serial reading are.
+
+**J. Toolchain.** The plans stay on hipcc 5.7 with a workaround and a detector. Good as a bridge. One day to try ROCm 7.2 is overdue.
+
+## 13. What to change now
+
+| Work | Do |
+|---|---|
+| G5c | **finish and merge.** It is nearly done, and it leaves the corpora and the checker. Add nothing to it |
+| G6n | merge: the decision as kernel text is what P1 cuts |
+| G7a (math study) | keep, now cheap. The shared leaf functions should be the portable ones on both sides |
+| N1 recorder, P1 | keep. Record S5-F-sized windows and boards |
+| N2, N3, N4, N6 | **do not start** |
+| W0 | **start next,** larger: timers, target choice, movement step, and one event family |
+| New: race rule | replay with `oracle_replay.py` on action races, then the ruling below |
+| New: walk, exit and sight tables | in the CPU sim first |
+| O2 | after the two-wave race, options widened only where a decision is open |
+
+**The shortest road, replacing section 9:**
+1. *This week, CPU:* two-wave race with the stop rule (oracle 2.2x). Walk and exit tables behind a switch, fight statistics compared.
+2. *Same week, card:* ROCm 7.2 check. **P1** (score, a candidate a lane) and **W0**. *These two numbers replace every estimate above.* If the blend of both is under 20 host threads, tell marth the card gives 2x at best.
+3. The batch world on tables, state on the card, host build first: three to five weeks.
+4. **T1: tuner fights on it.** Checked against the CPU sim by statistics. First real speed-up.
+5. The oracle on the same engine: copy the root, force the option, the two-wave race on the host, 50 or more fights in flight.
+6. Finalists and claimed gaps replayed by the CPU with the DLL's code. Always.
+
+**The S5-F check** (34,000 CPU hours, 89 days on this machine by the first plan): the race rule alone: about 40 days. With the card at 4.5x as well: **about 9 days, range 5 to 20.**
+
+## 14. Decisions that are marth's
+
+1. **Form.** (a, recommended) Fight state lives on the card, a new batch world, measured by P1 and W0 first. (b) The native plan's phase A first: sooner by some weeks, 1.6x, mostly thrown away later. (c) Stay on the CPU
+   with the new race and tables: about 2 to 3x for the oracle, nearly free.
+2. **Bit identity between card and CPU sim.** (a, recommended) Drop it for the simulator. Shared rule functions stay bit-tested, fights are compared by statistics with limits fixed beforehand, and the CPU with the DLL's code has the last
+   word on every accepted table or gap. The DLL is untouched. (b) Keep it: simplest proof, but it holds the design at about 1.6x.
+3. **Stop rule in the oracle's own races** (today allowed in screening only). (a, recommended) Allow it: stop when no option can still be shown 0.3 U better than IAUS's pick. No measurable loss on 142 decisions,
+   half the cost. (b) Keep every race to 128 streams.
+4. **What 1,000 at once is spent on.** (a, recommended) About 20 options x 32 streams, then the best few to 128, and more options only where the first wave leaves the decision open. (b) 60 to 120 options at once on 8 to 16 streams:
+   2.4 times the cost, and mostly luck in the decisions that matter.
+
+## 15. Not verified
+- No decision, movement or world code was run in table form on the card. P1 and W0 decide the range. Sections 8 and 10.1 are estimates.
+- The race results rest on 142 order decisions from four fights.
+- The walk table was tested on a made-up mesh with no doors. Doors, large walkers and preferred-floor costs are argued, not run.
+- ROCm 7.2 on this machine, and whether it fixes the loop-strength bug.
+- M3, M4 and M9 compare with a busy host.
 
 # Sources
 [1] Shacklett et al., *An Extensible, Data-Oriented Architecture for High-Performance, Many-World Simulation*, SIGGRAPH 2023, tables 1 and 2, sections 6.2 to 6.4. https://madrona-engine.github.io/shacklett_siggraph23.pdf
