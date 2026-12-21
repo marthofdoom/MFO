@@ -76,7 +76,7 @@ void TrustCase() {
 #endif
     double now = 100.0; Rec h, kr;
     for (int n = 4 + Ri(24); n > 0; --n) {
-        now += Ri(30) == 0 ? 70.0 : static_cast<double>(U01() * 2.0f); const std::uint32_t who = static_cast<std::uint32_t>(1 + Ri(3)); const Env::Vec3 a = P(), b = P(); const std::size_t before = t.marks.size();
+        const float most = Ri(4) == 0 ? 14.0f : 2.0f; now += Ri(30) == 0 ? 70.0 : static_cast<double>(U01() * most); const std::uint32_t who = static_cast<std::uint32_t>(1 + Ri(3)); const Env::Vec3 a = P(), b = P(); const std::size_t before = t.marks.size();
         switch (Ri(9)) {
         case 0: case 1: { const auto s = static_cast<TR::Sign>(Ri(static_cast<int>(TR::kSigns) + 1)); const float x = U01(), y = U01(); const std::uint32_t leg = static_cast<std::uint32_t>(Ri(4)); Put(h, TR::Note(t, s, who, a, b, now, x, y, leg));
 #if defined(DLLEQ_SPOT5B)
@@ -134,7 +134,7 @@ void LightCase(const Tuning& t) {
 #if defined(DLLEQ_SPOT5B)
     const MFO::Iaus::Kernel::MoveTuningView tv = DllEquiv::MoveOf(t); std::vector<LT::Sample> rows(LT::kFieldSamples); LT::FieldK k{ MFO::Kern::SpanVec<LT::Sample>(rows.data(), static_cast<int>(rows.size())) };
 #endif
-    for (int n = many ? 330 : 6 + Ri(20); n > 0; --n) {
+    for (int n = many ? 460 : 6 + Ri(20); n > 0; --n) {
         LT::Sample s; s.p = { (U01() - 0.5f) * span, (U01() - 0.5f) * span, U01() * 260.0f - 60.0f }; s.level = Ri(20) == 0 ? -1.0f : Ri(50) == 0 ? std::numeric_limits<float>::infinity() : U01() * 160.0f; s.source = static_cast<LT::Source>(Ri(3));
         now += many ? 0.01 : static_cast<double>(U01()) * 2.0; s.t = Ri(60) == 0 ? std::numeric_limits<double>::quiet_NaN() : now - static_cast<double>(U01() * 4.0f); if (Ri(4) == 0 && !f.samples.empty()) s.p = f.samples[static_cast<std::size_t>(Ri(static_cast<int>(f.samples.size())))].p;
         LT::Add(f, s); const bool old = Ri(6) == 0; if (old) LT::Decay(f, now, t);
@@ -297,6 +297,12 @@ void SpotCase(const Tuning& base) {
 #if defined(DLLEQ_SPOT5B)
             Same5b(r, kr);
 #endif
+        }
+        if (n == 0 && !cand.empty()) {   // the exit walk's cache: the same spot for another reach, from another point, and through a copy of the picture that must not write into this one
+            MV::SpotPoint c = cand[static_cast<std::size_t>(Ri(static_cast<int>(cand.size())))]; c.walk = U01() * 300.0f; MV::SpotPoint c2 = c; c2.p.x += 40.0f; Tuning u = t; u.spotExitU = t.spotExitU * (0.3f + U01() * 0.5f);
+            const MV::PartyPicture copy = pic; const MV::GenIn gu{ pic, v, u, me, act, own, target, has, g.foe, ally, unreach }, gc{ copy, v, u, me, act, own, target, has, g.foe, ally, unreach }; Rec r;
+            const auto seen = [&](const MV::PartyPicture& p) { Put(r, p.exitFlood ? static_cast<std::uint32_t>(p.exitFlood->size()) : 0u); if (p.exitFlood) for (const auto& [k, e] : *p.exitFlood) if (k.first == c.key) { Put(r, e.radius); Put(r, e.p); Put(r, static_cast<std::uint32_t>(e.f->d.size())); } };
+            Put(r, MV::CheckExit(g, c, scratch)); seen(pic); Put(r, MV::CheckExit(gc, c, scratch)); seen(copy); seen(pic); Put(r, MV::CheckExit(gu, c, scratch)); seen(pic); Put(r, MV::CheckExit(g, c2, scratch)); seen(pic); HashRec(r);
         }
     }
 #if defined(DLLEQ_SPOT5B)
