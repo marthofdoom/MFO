@@ -215,7 +215,8 @@ namespace DllEquiv {
         }
 #endif
 #if defined(DLLEQ_DECIDE6N)
-        { const Tuning h{}; const DecideTuningView v{}; MFO_K_DECIDE_SCALARS(DLLEQ_CMP) }
+        { const Tuning h{}; const DecideTuningView v{}; MFO_K_DECIDE_SCALARS(DLLEQ_CMP)
+          if (std::memcmp(DefaultTuning().sharp.data(), v.sharp, sizeof v.sharp) != 0) off("sharp"); }   // filled by DefaultTuning, not by Tuning{}
         { const Decision h{}; const DecisionK v{}; MFO_K_DECISION_SCALARS(DLLEQ_CMP) }
 #endif
 #if defined(DLLEQ_VIEW5B)

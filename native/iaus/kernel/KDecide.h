@@ -6,11 +6,14 @@
 // HostWork). A kernel caller hands a list of CandidateCore, a DecisionK, a DecideTuningView and work lists cut from one block (CarveDecide, CarveFar).
 //
 // THE SPELLING CHANGES: std::vector work lists -> members of the work type W; std::min -> K::Min (MFO-B1016); std::max({a, b, c}) -> two calls; find_if /
-// any_of -> loops; std::erase_if -> DropIf; vector::insert -> InsertAt; std::isfinite(double) -> FiniteD; the two std::stable_sort -> Kern::StableSort (a
+// any_of -> loops; std::erase_if -> Kern::EraseIf; vector::insert -> InsertAt; std::isfinite(double) -> K::IsFiniteD; the two std::stable_sort -> Kern::StableSort (a
 // stable sort has one answer); the std::sort calls -> W::Sort.
-// W::Sort: the host's is std::sort, so the DLL gives its old bits even where two rows tie in the WHOLE key (score, family, posture, form, target), whose order
-// std::sort leaves open past 16 rows (libstdc++) / 32 (MSVC). The kernel's is Kern::StableSort: the same array wherever no such pair exists, and in
-// libstdc++'s order for up to 16 rows even then.
+// W::Sort: the host's is std::sort, so the DLL gives its old bits even where the comparator ties two rows, whose order std::sort leaves open past 16 rows
+// (libstdc++) / 32 (MSVC). BOTH sorts of DecideInto can tie two rows of ONE key (family, posture, form, target): the rank sort when their scores are equal,
+// and the cluster sort, which does not read the score, when their running, currentTarget, effectRate and cost a cast are equal, so also two rows of one
+// cluster whose scores DIFFER. (Such rows exist: one potion that is the best of two kinds, one light of ours with two casters.) The kernel's is Kern::StableSort:
+// the same array wherever no such pair exists, and in libstdc++'s order for up to 16 rows even then. A host against kernel comparison leaves a board with more
+// ranked rows and such a pair OPEN (tools/gpu/dllequiv/DecideProbe.inc OpenBoard). MFO-B1031: a total order would close it, and changes DLL output there.
 //
 // BOUNDS (CapsFor, FarCapsFor): from the candidate count and the tuning, never a guess. A list that refuses sets its sticky flag, the entry returns false and
 // the caller refuses the whole result (gpu-sim-plan.md trap 4). A kernel caller enters through TryDecide / TryTopRanked / TryNextAskList only.
@@ -74,7 +77,7 @@ namespace MFO::Iaus::Kernel {
     };
     struct DecideTuningView {
         MFO_K_DECIDE_SCALARS(MFO_K_DECL)
-        Sharpness sharp[5] = {};
+        Sharpness sharp[5] = { { 5, 0.60f, 0.12f }, { 4, 0.70f, 0.08f }, { 3, 0.80f, 0.05f }, { 2, 0.90f, 0.02f }, { 1, 1.00f, 0.0f } };   // DefaultTuning's rows (ViewOf.h DefaultMismatches compares them)
     };
     static_assert(DecideTuningContract<DecideTuningView>, "DecideTuningView breaks the decision's tuning contract");
     static_assert(std::is_trivially_copyable_v<DecideTuningView>, "a kernel view is trivially copyable");
@@ -151,18 +154,11 @@ namespace MFO::Iaus::Kernel {
     [[nodiscard]] MFO_HD inline bool HealOrWard(const CandidateCore& c) {
         return detail::IsHeal(c) || c.family == Family::CastWard || (c.family == Family::Scroll && c.scrollOf == Family::CastWard);
     }
-    // A light cast's TIER, a lower one is always first: iaus/Light.h CastTier's text (it says what each tier is).
+    // A light cast's TIER, a lower one is always first: 0 the player whose light is known, 1 a member whose light is known, 2 and 3 the same where nobody
+    // knows how lit he stands. Inside a tier the score says (view and need). Facts::lightRank 0 = the player (Light::RecipientRank). (From iaus/Light.h.)
     inline constexpr int kCastTiers = 4;
     [[nodiscard]] MFO_HD inline int CastTier(const Facts& a_f) { return (a_f.recipientLight >= 0.0f ? 0 : 2) + (a_f.lightRank == 0.0f ? 0 : 1); }
-    [[nodiscard]] MFO_HD inline bool FiniteD(double x) { return (K::BitsD(x) & 0x7FFFFFFFFFFFFFFFull) < 0x7FF0000000000000ull; }   // std::isfinite
 
-    // The rows a_drop accepts go, the others keep their order.
-    template <class V, class Drop>
-    MFO_HD inline void DropIf(V& a_v, Drop a_drop) {
-        std::size_t k = 0;
-        for (std::size_t i = 0; i < Kern::Count(a_v); ++i) if (!a_drop(a_v[i])) { if (k != i) a_v[k] = a_v[i]; ++k; }
-        while (Kern::Count(a_v) > k) a_v.pop_back();
-    }
     // a_x in front of the row at a_at (a_at == its size: at the end). A full kernel list refuses it and stays as it was.
     template <class V, class X>
     MFO_HD inline void InsertAt(V& a_v, std::size_t a_at, const X& a_x) {
@@ -332,7 +328,7 @@ namespace MFO::Iaus::Kernel {
                 if (best[pl] > 0.0f && best[pl] < best[pl + 1])
                     for (Scored& sc : d.ranked)
                         if (cands[sc.idx].f.lightBuff && tierOf(sc) == pl && sc.score == best[pl]) { rescore(sc, best[pl + 1]); break; }
-            DropIf(d.ranked, [&](const Scored& sc) { return cands[sc.idx].f.lightBuff && sc.score < t.actFloor; });
+            (void)Kern::EraseIf(d.ranked, [&](const Scored& sc) { return cands[sc.idx].f.lightBuff && sc.score < t.actFloor; });
             if (!Kern::Assign(lightKey, nCands, 0.0f)) return false;   // indexed below by candidate
             float under = kInf;
             for (const Scored& sc : d.ranked) {
@@ -583,7 +579,7 @@ namespace MFO::Iaus::Kernel {
         using Pair = std::remove_cvref_t<decltype(a_out[0])>;
         const auto live = [&](const Pair& p) {
             const double age = a_now - p.lastNo;
-            return p.refused && FiniteD(age) && age >= 0.0 && age <= a_keepNoSec;
+            return p.refused && K::IsFiniteD(age) && age >= 0.0 && age <= a_keepNoSec;
         };
         const auto has = [](const Out& l, const auto& pair) { for (const Pair& o : l) if (o.pair == pair) return true; return false; };
         for (const auto& t : a_top) {

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # tools/gpu/accept/g6n.sh -- slice G6n's acceptance (Docs/research/2026-12/gpu-g6-plan.md section 7): the decision (Decide, both TopRanked forms,
-# DecidePosture, OnFired, OnPostureFired, EndDecision, NextAskList) as one text in the kernel subset (kernel/KDecide.h). The DLL, the sim and the harness give
-# the numbers they gave before.
+# DecidePosture, OnFired, OnPostureFired, EndDecision, NextAskList) as one text in the kernel subset (kernel/KDecide.h), and the learned reach
+# (Reach::Learner, ReachBook::Book's bodies, kernel/KReachBook.h). The DLL, the sim and the harness give the numbers they gave before.
 #
 # Launch detached, read only the verdict:
 #   systemd-run --user --unit=mfo-gpu-g6n-<sha8> --collect <repo>/tools/gpu/accept/g6n.sh --out <durable dir>
@@ -11,10 +11,12 @@
 # step keeps one .done per job. Steps that need nothing of each other run side by side (`bg`); the verdict waits for all of them, and a step that broke or
 # left no result fails it.
 # Steps (those marked = are g5a.sh's, on this slice's files):
-#   scope =   klint =   kcheck = (+ unit kg6n_use)   harness =   plant =   knob =   build =   e1 =   compare =   msvc =   prof = (Decide, Generate)
+#   scope =   klint =   kcheck = (+ units kg6n_use, kg6l_use)   harness =   plant = (+ the shuffle line names both combo-order rows)   knob =   build =   e1 =   compare =   msvc =   prof = (Decide, Generate)
 #   moved     g6n_moved.py: the types letter for letter, the bodies the base's after a list of spellings, the rest printed and counted
-#   dllequiv = and G6n's decision probe (DecideProbe.inc): base against new, the kernel's entries against the host's, short lists refused
-#   instr     base and new instructions (callgrind, no machine load in it) of a decision job, a mode test and a strict movement job. More than 5% fails
+#   dllequiv = and G6n's probes (DecideProbe.inc, LearnProbe.inc): base against new, the kernel's entries against the host's, short lists refused, ComboEdge
+#             under shuffled insertions; G5b's lines (view5b, overflow5b, list5b) are asked for too: this tree carries both slices
+#   instr     base and new instructions (callgrind, no machine load in it) of a decision job, a mode test and a strict movement job. More than 5% fails, for
+#             the whole job AND for the inclusive count of Decide and of the learner (ReachBook::Book::Observe) alone (review F3)
 #   timing    user seconds of the same kind of jobs, printed and named when 5% slower; seconds scatter, so instr is the gate
 # Knobs (env): G6N_BASE (merge-base with origin/main), G6N_PAR (E1 jobs in parallel, 4), G6N_FUZZ_CASES (50000), G6N_FUZZ_SEEDS (1 2 3 4), G6N_CPUS (8-15).
 set -uo pipefail
@@ -54,7 +56,7 @@ kv() { awk -v k="$2" '$1==k { $1=""; sub(/^ /, ""); print; exit }' "$OUTD/$1"; }
 orskip() { if [[ -n "$2" ]]; then printf '%s' "$2"; elif [[ -f "$OUTD/steps/$1.skip" ]]; then cat "$OUTD/steps/$1.skip"; else printf 'missing'; fi; }
 
 # ── scope: G6n touches only these (MAP / docs are outside native/ and tools/) ──
-ALLOWED='^(native/iaus/(Decide|Generate|Catalogue)\.cpp|native/iaus/(Core|Generate|Iaus_internal)\.h|native/iaus/kernel/(KDecide|KGenerate|KTypes)\.h|tools/gpu/.*)$'
+ALLOWED='^(native/iaus/(Decide|Generate|Catalogue)\.cpp|native/iaus/(Core|Generate|Iaus_internal|Light|Reach|ReachBook)\.h|native/iaus/kernel/(KDecide|KGenerate|KLight|KLightField|KReach|KReachBook|KTypes)\.h|tools/gpu/.*)$'
 s_scope() { local d; d="$(git -C "$ROOT" diff --name-status "$BASE" HEAD -- native tools)"
     echo "$d" > "$OUTD/scope.txt"; echo "$d"
     local bad; bad="$(awk '{print $NF}' <<<"$d" | grep -vE "$ALLOWED" | grep -v '^$')"
@@ -73,7 +75,10 @@ s_kcheck() { "$ROOT/tools/gpu/kcheck.sh" "$OUTD/kcheck"; local rc=$?; cat "$OUTD
 bg kcheck "$(hashof "$KH"/*.h "$ROOT/tools/gpu/kcheck.sh")" s_kcheck
 
 # ── plant: the fuzz sees a defect in every moved function (tools/gpu/dllequiv/plant.sh, the g++ twin) ──
-s_plant() { PAR=8 "${CPU[@]}" "$ROOT/tools/gpu/dllequiv/plant.sh" "$ROOT" "$OUTD/plant" 5000; }
+s_plant() { local rc r; PAR=8 "${CPU[@]}" "$ROOT/tools/gpu/dllequiv/plant.sh" "$ROOT" "$OUTD/plant" 5000; rc=$?
+    # MFO-B1022's ruling: a ComboEdgeOf that depends on the map's order is seen by the shuffle check itself, not only by the hash
+    for r in last mean; do grep -E '^shuffle6l cases [1-9][0-9]* wrong [1-9]' "$OUTD/plant/learn-combo-order-$r/out.txt" || { echo "MISSED learn-combo-order-$r: the shuffle line is clean"; rc=1; }; done
+    return $rc; }
 bg plant "$HEADF-$(hashof "$ROOT"/tools/gpu/dllequiv/*)" s_plant
 
 s_harness() { mkdir -p "$OUTD/harness"; TMPDIR="$OUTD/harness" "${CPU[@]}" timeout 3600 "$ROOT/tools/iaus_harness/run.sh"; local rc=$?
@@ -142,9 +147,9 @@ s_dllequiv() { local bad=0; rm -rf "$FZ"; mkdir -p "$FZ"
             grep -qE $'^view4c2 cases [1-9][0-9]* mismatches 0\r?$' "$FZ/new-$c.s$s.err" || { vbad=1; bad=1; echo "$c seed $s VIEW4C2: $(grep -h '^view4c2' "$FZ/new-$c.s$s.err" || echo 'no view4c2 line')"; }
             grep -qE $'^overflow4c2 cases [1-9][0-9]* overflowed [1-9][0-9]* wrong 0\r?$' "$FZ/new-$c.s$s.err" \
                 || { vbad=1; bad=1; echo "$c seed $s OVERFLOW4C2: $(grep -h '^overflow4c2' "$FZ/new-$c.s$s.err" || echo 'no overflow4c2 line')"; }
-            local want; for want in '^view6n cases [1-9][0-9]* mismatches 0 refused 0 open [0-9]+' '^overflow6n cases [1-9][0-9]* wrong 0 refused( [1-9][0-9]*){12}' '^ask6n cases [1-9][0-9]* wrong 0 refused [1-9]' '^view5a cases [1-9][0-9]* mismatches 0 refused 0' '^overflow5a cases [1-9][0-9]* refused [1-9][0-9]* wrong 0' '^list5a cases [1-9][0-9]* wrong 0' '^sorttie 0 nan'; do
+            local want; for want in '^view6n cases [1-9][0-9]* mismatches 0 refused 0 open [1-9][0-9]* cluster [1-9][0-9]*' '^overflow6n cases [1-9][0-9]* wrong 0 refused( [1-9][0-9]*){12}' '^ask6n cases [1-9][0-9]* wrong 0 refused [1-9]' '^view6l cases [1-9][0-9]* mismatches 0 refused 0 copies [1-9]' '^overflow6l cases [1-9][0-9]* wrong 0 refused( [1-9][0-9]*){2}' '^shuffle6l cases [1-9][0-9]* wrong 0 moved [1-9]' '^view5b cases [1-9][0-9]* mismatches 0 refused 0 octants_full [1-9][0-9]* exits_cut [1-9]' '^overflow5b cases [1-9][0-9]* refused [1-9][0-9]* wrong 0' '^list5b cases [1-9][0-9]* wrong 0' '^view5a cases [1-9][0-9]* mismatches 0 refused 0' '^overflow5a cases [1-9][0-9]* refused [1-9][0-9]* wrong 0' '^list5a cases [1-9][0-9]* wrong 0' '^sorttie 0 nan'; do
                 [[ "$c" == msvc && "$want" == ^sorttie* ]] && continue   # counted by the g++ build only (MFO_SORT_CHECK)
-                grep -qE "$want" "$FZ/new-$c.s$s.err" || { vbad=1; bad=1; echo "$c seed $s VIEW5A / 6N: want $want: $(grep -hE "^${want:1:6}" "$FZ/new-$c.s$s.err" | head -1)"; }; done
+                grep -qE "$want" "$FZ/new-$c.s$s.err" || { vbad=1; bad=1; echo "$c seed $s VIEW5 / 6N: want $want: $(grep -hE "^${want:1:6}" "$FZ/new-$c.s$s.err" | head -1)"; }; done
             if cmp -s "$FZ/base-$c.s$s.txt" "$FZ/new-$c.s$s.txt"; then same=$((same + 1)); echo "$c seed $s same: $(tail -1 "$FZ/new-$c.s$s.txt")"
             else diff=$((diff + 1)); bad=1; echo "$c seed $s DIFFERS: base $(tail -1 "$FZ/base-$c.s$s.txt") | new $(tail -1 "$FZ/new-$c.s$s.txt")"; fi
         done
@@ -155,7 +160,8 @@ s_dllequiv() { local bad=0; rm -rf "$FZ"; mkdir -p "$FZ"
       echo "dllequiv_g4c2 $(grep -h '^g4c2 cases' "$FZ"/new-msvc.s*.txt | head -1)"; echo "dllequiv_overflow $(grep -h '^overflow4c2' "$FZ"/new-msvc.s*.err | head -1 | tr -d '\r')"
       echo "dllequiv_g5a $(grep -h '^g5a cases' "$FZ"/new-msvc.s*.txt | head -1 | tr -d '\r')"
       echo "dllequiv_g6n $(grep -h '^g6n boards' "$FZ"/new-msvc.s*.txt | head -1 | tr -d '\r')"
-      echo "dllequiv_views $( [[ $vbad == 0 ]] && echo 'views == structs' || echo 'VIEW MISMATCH'): $(grep -hE '^(view|overflow6n|ask6n)' "$FZ"/new-msvc.s1.err | tr -d '\r' | tr '\n' ';')"; } > "$OUTD/dllequiv.txt"
+      echo "dllequiv_g6l $(grep -h '^g6l cases' "$FZ"/new-msvc.s*.txt | head -1 | tr -d '\r')"; echo "dllequiv_g5b $(grep -h '^g5b cases' "$FZ"/new-msvc.s*.txt | head -1 | tr -d '\r')"
+      echo "dllequiv_views $( [[ $vbad == 0 ]] && echo 'views == structs' || echo 'VIEW MISMATCH'): $(grep -hE '^(view|overflow5b|list5b|overflow6|ask6n|shuffle6l)' "$FZ"/new-msvc.s1.err | tr -d '\r' | tr '\n' ';')"; } > "$OUTD/dllequiv.txt"
     return $bad; }
 bg dllequiv "$BASE-$HEADF-$FCASES-$FSEEDS-$(hashof "$ROOT"/tools/gpu/dllequiv/*)" s_dllequiv
 
@@ -267,7 +273,11 @@ wait   # every background step
 # ── instr: the same work counted in instructions, base against new ──
 IKINDS=("v4|--world v4 --classes knight,mage --seeds 1 --fights 6" "modetest|--mode-test --move-caps strict --mode-n 6 --mode-fights 4"
         "strict|--world v4 --position-road strict --move-caps strict --classes archer,healer --seeds 1 --fights 4")
-s_instr() { local d="$OUTD/instr" k n a b ib in bad=0; local -a pids=(); rm -rf "$d"; mkdir -p "$d"; : > "$OUTD/instr.txt"
+FN_Decide='MFO::Iaus::Decide('; FN_Learner='MFO::Iaus::ReachBook::Book::Observe('   # the readers of a book are inlined into their callers: Observe is what can be named
+# fn_ir <callgrind file> <function up to its bracket>: the function's own symbol's inclusive count (not its lambdas'); the largest when the compiler cloned it
+fn_ir() { callgrind_annotate --inclusive=yes --threshold=100 --auto=no "$1" 2>/dev/null \
+    | awk -v f="$2" '{ i = index($0, f); if (!i || index($0, "::{lambda") || substr($0, i - 1, 1) != ":" || !match($0, /^ *[0-9,]+ \(/)) next; v = $1; gsub(",", "", v); if (v + 0 > m) m = v + 0 } END { if (m) printf "%.0f\n", m }'; }
+s_instr() { local d="$OUTD/instr" k n a b ib in f fv bad=0; local -a pids=(); rm -rf "$d"; mkdir -p "$d"; : > "$OUTD/instr.txt"
     for k in "${IKINDS[@]}"; do n="${k%%|*}"; a="${k#*|}"; for b in base new; do
         # shellcheck disable=SC2086
         "${CPU[@]}" timeout 7200 valgrind --tool=callgrind --callgrind-out-file="$d/cg.$n.$b" "$B/$b" --no-json --threads 1 $a > "$d/$n.$b.log" 2>&1 & pids+=($!); done; done
@@ -275,6 +285,10 @@ s_instr() { local d="$OUTD/instr" k n a b ib in bad=0; local -a pids=(); rm -rf 
     for k in "${IKINDS[@]}"; do n="${k%%|*}"
         ib="$(sed -nE 's/.*I +refs: +([0-9,]+).*/\1/p' "$d/$n.base.log" | tr -d ,)"; in="$(sed -nE 's/.*I +refs: +([0-9,]+).*/\1/p' "$d/$n.new.log" | tr -d ,)"
         [[ -n "$ib" && -n "$in" ]] || { echo "$n: no instruction count"; bad=1; continue; }
+        for f in Decide Learner; do fv="FN_$f"; ib="$(fn_ir "$d/cg.$n.base" "${!fv}")"; in="$(fn_ir "$d/cg.$n.new" "${!fv}")"
+            [[ -n "$ib" && -n "$in" ]] || { echo "$n: $f is not in the profile (base '${ib}', new '${in}')"; bad=1; continue; }
+            awk -v n="$n.$f" -v a="$ib" -v b="$in" 'BEGIN { printf "%s %.2f / %.2f M (%+.2f%%)%s\n", n, a / 1e6, b / 1e6, 100 * (b / a - 1), (b > 1.05 * a ? " SLOWER" : "") }' >> "$OUTD/instr.txt"; done
+        ib="$(sed -nE 's/.*I +refs: +([0-9,]+).*/\1/p' "$d/$n.base.log" | tr -d ,)"; in="$(sed -nE 's/.*I +refs: +([0-9,]+).*/\1/p' "$d/$n.new.log" | tr -d ,)"
         awk -v n="$n" -v a="$ib" -v b="$in" 'BEGIN { printf "%s %.0f / %.0f M (%+.2f%%)%s\n", n, a / 1e6, b / 1e6, 100 * (b / a - 1), (b > 1.05 * a ? " SLOWER" : "") }' >> "$OUTD/instr.txt"
     done
     cat "$OUTD/instr.txt"; ! grep -q SLOWER "$OUTD/instr.txt" || bad=1; return $bad; }
@@ -310,7 +324,7 @@ DET=( "base $BASE, sim binaries (sha256/16) base-new-fast: $BH"
       "dllequiv: $(kv dllequiv.txt dllequiv_coverage); $(kv dllequiv.txt dllequiv_facts); $(kv dllequiv.txt dllequiv_g4b); $(kv dllequiv.txt dllequiv_g4c1); $(kv dllequiv.txt dllequiv_g4c2); $(kv dllequiv.txt dllequiv_overflow)"
       "klint: $(grep -h '^klint selftest' "$OUTD/logs/klint.log" 2>/dev/null | cut -c1-160); $KL"
       "timing (1 thread, base/new user s, best of 3): $TM"
-      "decision probe: $(kv dllequiv.txt dllequiv_g6n)"
+      "decision probe: $(kv dllequiv.txt dllequiv_g6n); learner probe: $(kv dllequiv.txt dllequiv_g6l); spot probe: $(kv dllequiv.txt dllequiv_g5b)"
       "prof: $(grep -h '^prof' "$OUTD/logs/prof.log" 2>/dev/null | tr '\n' ';')" )
 mapfile -t ER < <(grep -E '^(VALUE-DIFF|MISSING|ORDER-ONLY)' "$OUTD/e1.txt" 2>/dev/null | head -8); DET+=("${ER[@]}")
 mapfile -t FR < <(grep -h 'DIFFERS\|failed\|VIEW\|OVERFLOW\|VIEW5A' "$OUTD/logs/dllequiv.log" 2>/dev/null | head -4); DET+=("${FR[@]}")

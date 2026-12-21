@@ -889,7 +889,7 @@ int main(int argc, char** argv) {
 #if defined(DLLEQ_DECIDE6N)
     // G6n: the kernel's entries at CapsFor's capacities against the host's answers, with one list too small (hits by list: ranked order key pos rows slot eligible
     // scores far rows lights farRows), and the ask list
-    std::fprintf(stderr, "view6n cases %ld mismatches %ld refused %ld open %ld\n", g_dec.viewed, g_dec.mismatch, g_dec.refused, g_dec.open);
+    std::fprintf(stderr, "view6n cases %ld mismatches %ld refused %ld open %ld cluster %ld\n", g_dec.viewed, g_dec.mismatch, g_dec.refused, g_dec.open, g_dec.cluster);
     std::fprintf(stderr, "overflow6n cases %ld wrong %ld refused", g_dec.tight, g_dec.tightWrong); for (const long x : g_dec.tightHit) std::fprintf(stderr, " %ld", x); std::fprintf(stderr, "\n");
     std::fprintf(stderr, "ask6n cases %ld wrong %ld refused %ld\n", g_dec.ask, g_dec.askWrong, g_dec.askRefused);
 #endif

@@ -4,11 +4,12 @@
 // In a G6n tree (kernel/KDecide.h) CheckDecide runs every board, this file's and main's, through the kernel's entries as well: a list of CandidateCore, a
 // DecideTuningView, a DecisionK and work lists carved at CapsFor (never refused, equal to the host's bit for bit, twice into the same objects), then with ONE
 // list too small: refused, or whole and still equal. Stderr: view6n, overflow6n, ask6n.
-// Two rows that tie in the WHOLE key (score, family, posture, form, target) past 16 ranked rows have the order std::sort happens to give (kernel/KDecide.h
-// W::Sort): such a board is not compared with the kernel's, and counted (`open`). It is still in the hash: the DLL keeps its own order.
+// Two rows a sort of DecideInto ties, on a board of more than 16 ranked rows, have the order std::sort happens to give (kernel/KDecide.h W::Sort says which
+// rows): such a board is not compared with the kernel's, and counted (`open`, and `cluster` when only the second sort ties them). It is still in the hash: the
+// DLL keeps its own order.
 struct DecideCounts {
     long boards = 0, rows = 0, most = 0, act = 0, hold = 0, idle = 0, emptyPool = 0, lights = 0, underHeal = 0, far = 0, asks = 0;
-    long viewed = 0, mismatch = 0, refused = 0, open = 0, tight = 0, tightHit[12] = {}, tightWrong = 0, ask = 0, askRefused = 0, askWrong = 0;
+    long viewed = 0, mismatch = 0, refused = 0, open = 0, cluster = 0, tight = 0, tightHit[12] = {}, tightWrong = 0, ask = 0, askRefused = 0, askWrong = 0;
 } g_dec;
 
 template <class D>
@@ -39,6 +40,20 @@ struct KBlock {   // one 16-byte aligned block, never zeroed
         return MFO::Kern::Carver{ reinterpret_cast<unsigned char*>((reinterpret_cast<std::uintptr_t>(mem.data()) + 15) / 16 * 16), a_bytes };
     }
 };
+// 0 = both sorts had one answer. 1: two rows of one key and one score. 2: two of one key that the cluster sort ties, their scores within tieEps. A light's score
+// here is not the one it was sorted by (OrderLights hands the places' scores round), so for lights the distance is not asked.
+int OpenBoard(const Decision& d, const std::vector<Candidate>& cands, const Tuning& t) {
+    int open = 0; const std::size_t n = d.ranked.size();
+    if (n <= 16) return 0;
+    for (std::size_t i = 0; i < n; ++i) for (std::size_t j = i + 1; j < n; ++j) {
+        const Scored &a = d.ranked[i], &b = d.ranked[j]; const Candidate &ca = cands[a.idx], &cb = cands[b.idx];
+        if (!(KeyOf(ca) == KeyOf(cb))) continue;
+        if (a.score == b.score) return 1;
+        if ((ca.f.lightBuff || cb.f.lightBuff || !(std::fabs(a.score - b.score) > t.tieEps)) && !MFO::Iaus::Kernel::ClusterBefore(ca, a.running, cb, b.running, false, t.concChannelSec)
+            && !MFO::Iaus::Kernel::ClusterBefore(cb, b.running, ca, a.running, false, t.concChannelSec)) open = 2;
+    }
+    return open;
+}
 void CheckDecide(const Mind& m, const std::vector<Candidate>& cands, const Profile& p, const Tuning& t, const TickIn& in, std::span<const Candidate> a_move,
                  const std::vector<Sight>& a_sight) {
     namespace KN = MFO::Iaus::Kernel;
@@ -46,9 +61,7 @@ void CheckDecide(const Mind& m, const std::vector<Candidate>& cands, const Profi
     std::array<RankedAction, 3> top{}, far{};
     const std::size_t nTop = TopRanked(host, cands, top), nFar = TopRanked(host, cands, far, MoveAsk{ a_move, a_sight, m, p, t });
     float ps = -1.0f; const int pi = DecidePosture(m, cands, p, t, in.rapportRank, &ps);
-    if (host.ranked.size() > 16)
-        for (std::size_t i = 0; i < host.ranked.size(); ++i) for (std::size_t j = i + 1; j < host.ranked.size(); ++j)
-            if (host.ranked[i].score == host.ranked[j].score && KeyOf(cands[host.ranked[i].idx]) == KeyOf(cands[host.ranked[j].idx])) { ++g_dec.open; return; }
+    if (const int open = OpenBoard(host, cands, t); open != 0) { ++g_dec.open; g_dec.cluster += open == 2; return; }
     std::vector<std::uint32_t> want;
     RecDecision(host, want); RecRows(top.data(), nTop, want); RecRows(far.data(), nFar, want); want.push_back(static_cast<std::uint32_t>(pi)); { std::uint32_t u; std::memcpy(&u, &ps, 4); want.push_back(u); }
 
@@ -105,7 +118,7 @@ void CheckDecide(const Mind& m, const std::vector<Candidate>& cands, const Profi
 #endif
 
 void DecideCase(const Tuning& a_base) {
-    Tuning t = a_base;
+    Tuning t = a_base; const bool twins = Ri(8) == 0;
     for (auto& sh : t.sharp) if (Ri(2) == 0) { sh.k = Ri(8); sh.floor = 0.5f + U01() * 0.5f; sh.tau = Ri(3) == 0 ? 0.0f : U01() * 0.2f; }
     for (std::size_t i = 0; i < kFamilies; ++i) if (Ri(3) == 0) t.actionWeight[i] = Ri(12) == 0 ? 0.0f : U01() * 2.5f;
     if (Ri(2) == 0) t.tieEps = Ri(5) == 0 ? 0.0f : U01() * 0.05f;   // 0: no cluster, the rank order's own key decides
@@ -142,12 +155,10 @@ void DecideCase(const Tuning& a_base) {
         else c.f.lightBuff = lit && (wild ? Ri(2) == 0 : buff);
         if (c.f.lightBuff) { c.f.recipientLight = Ri(2) ? U01() * 60.0f : -1.0f; c.f.lightRank = static_cast<float>(Ri(4)); }
         if (Ri(3) == 0) c.f.postureCurrent = true;
+        if (at > 0 && twins && Ri(12) == 0) { c = cands[static_cast<std::size_t>(Ri(at))]; c.f.dist += U01() * 6.0f; }   // a twin: one key, all the cluster sort reads, a score a hair away
         ++at;
     }
     if (wild && n > 0) { for (Candidate& c : cands) if (Ri(2) == 0) { c.family = Ri(2) ? Family::CastWard : Family::CastHeal; c.f.lightBuff = true; } }
-#if defined(DLLEQ_DECIDE6N)
-    for (const Candidate& c : cands) if (MFO::Iaus::Kernel::CastTier(c.f) != Light::CastTier(c.f)) ++g_dec.mismatch;   // two texts until iaus/Light.h drops its own
-#endif
     Mind m;
     m.epoch = Ri(50) == 0 ? 999999900u + static_cast<std::uint32_t>(Ri(200)) : static_cast<std::uint32_t>(Ri(100));
     TickIn in;

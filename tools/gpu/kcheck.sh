@@ -473,14 +473,7 @@ cat > "$OUT/tu/kg6n_use.cpp" <<'EOF'
 namespace KCheckG6n {
     using namespace MFO;
     using namespace MFO::Iaus;
-    struct Row {   // RankedAction's shape
-        Family family = Family::kCount; Family scrollOf = Family::CastOffense;
-        std::uint32_t form = 0, target = 0;
-        float score = 0.0f, reach = 0.0f;
-        bool  melee = false;
-        Sight sight = Sight::None;
-        bool  moveOnly = false;
-    };
+    using Row = RankedAction;
     static_assert(std::is_trivially_copyable_v<Mind> && std::is_trivially_copyable_v<Kernel::DecisionK> && std::is_trivially_copyable_v<Kernel::DecideWorkK>);
     MFO_HD inline float All(const Kernel::GeneratedK* g, Mind* m, const Kernel::ScoreProfile* p, const Kernel::ScoreTuning* st, const Kernel::SetTable* sets,
                             const Kernel::DecideTuningView* t, const TickIn* in, const AskedPair* prev, int np, const SpellTarget* ask, int na, unsigned char* mem, int room, int* out) {
