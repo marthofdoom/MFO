@@ -13,15 +13,22 @@
 // give-ground / bash / regroup / decast, a bystander picture, foes with live effects. The posture layer and the move-only list are not here either (as in W0's P1).
 #include "iaus/kernel/KCatalogue.h"
 #include "iaus/kernel/KDecide.h"
+#include "iaus/kernel/KDisengage.h"
 #include "iaus/kernel/KReach.h"
 #include "iaus/kernel/KReposition.h"
 #include "iaus/kernel/KTuning.h"
 #include "iaus/kernel/KWorth.h"
+#include <bit>
+#include <cmath>
 
 namespace W1 {
     using namespace MFO::Iaus;
     using u32 = std::uint32_t; using u16 = std::uint16_t; using u8 = std::uint8_t; using i32 = std::int32_t; using F = Family; using C = Cons;
-#if defined(__HIP_DEVICE_COMPILE__)
+#if defined(W1_PORT)   // a test: the bit-exact double-precision pow and exp of KCore.h, as W0's P1 had them
+    MFO_HD inline float Exp2(float x) { return ::K::Exp(x * 0.693147180559945f); }
+    MFO_HD inline float Log2(float x) { return __builtin_amdgcn_logf(x); }
+    MFO_HD inline float Root(float x) { return __builtin_amdgcn_sqrtf(x); }
+#elif defined(__HIP_DEVICE_COMPILE__)
     MFO_HD inline float Exp2(float x) { return __builtin_amdgcn_exp2f(x); }
     MFO_HD inline float Log2(float x) { return __builtin_amdgcn_logf(x); }
     MFO_HD inline float Root(float x) { return __builtin_amdgcn_sqrtf(x); }
@@ -48,7 +55,7 @@ namespace W1 {
     // a consideration of one family under one profile: its curve and its weight. e0 / e1 = the curve at 0 and 1, s0 / s1 = the same to the power of the weight
     struct Term { float a, b, floor, zA, zB, w; i32 kind; float e0, e1, s0, s1; i32 np; float px[6], py[6]; };
     struct ProfT { float fam[kFamilies]; float role[kRoleTags]; Term t[Kernel::kSetUses]; };   // fam = action weight x class weight
-    consteval int At(F f, C c) { const Kernel::SetRange r = Kernel::kSetTable.rows[static_cast<int>(f)]; for (int i = 0; i < r.count; ++i) if (Kernel::kSetTable.uses[r.first + i].cons == c) return r.first + i; throw 1; }
+    consteval int At(F f, C c) { const Kernel::SetRange r = Kernel::kSetTable.rows[static_cast<int>(f)]; for (int i = 0; i < r.count; ++i) if (Kernel::kSetTable.uses[r.first + i].cons == c) return r.first + i; return -1; }
 
     enum RowBit : u32 { kConc = 1, kTouch = 2, kSelf = 4, kTwo = 8, kUndead = 16, kSilent = 32, kMeas = 64, kHostile = 128, kMeleeB = 256, kLight = 512, kRoad = 1024, kPoison = 2048 };   // bits 12-14: the element (0 none, 1..6 = av 40..45)
     // the castable rows of every kit, one column a field; within a kit by nature (at[n] .. at[n + 1])
@@ -73,7 +80,10 @@ namespace W1 {
     struct Out { u32 verdict; u32 id; float score; u32 bad; u32 n; u32 order[6]; };   // id: family << 24 | slot << 16 | the kit's row (0xFFFFFFFF none); order: the tries, the pick first
 
     // ── the working memory of one board ──
-    inline constexpr int kList = 256, kShort = 40;
+    #ifndef W1_LIST
+#define W1_LIST 256
+#endif
+    inline constexpr int kList = W1_LIST, kShort = 40;
     struct TgtW { float dist, hp, hpPct, thrO, thrC, losO, losC, onPl, plT, cur, bCast, bCastC, focus, fMag, fPoi, minAlly; float fe[7], re[7]; u32 bits; i32 slot; float best, bestRaw; };   // s-values: < 0 = the consideration is off
     struct MemW { float need, urg, claim, los, boost, focus, dist, missing, inMelee, light, lRank, best; u32 bits, hold, fast; i32 tier; };
     struct Work {
@@ -124,7 +134,7 @@ namespace W1 {
         [[nodiscard]] MFO_HD bool Is(u32 b) const { return (B.bits & b) != 0; }
         [[nodiscard]] MFO_HD PostureKind Drawn() const { return static_cast<PostureKind>(B.bits >> 26 & 7u); }
         [[nodiscard]] MFO_HD int Foe0() const { return 1 + B.nAlly; }
-        template <F f, C c> [[nodiscard]] MFO_HD const Term& Tm() const { constexpr int i = At(f, c); return R.t[i]; }
+        template <F f, C c> [[nodiscard]] MFO_HD const Term& Tm() const { constexpr int i = At(f, c); static_assert(i >= 0); return R.t[i]; }
         MFO_HD void Push(float s, u32 id, bool light = false) {
             const bool run = id == B.runId; if (run) s *= U.momentum;   // the running decision is never cut: the window and its hold read its place
             if (!(light ? s > 0.0f : s >= (run ? U.floor : w.cut))) return;
