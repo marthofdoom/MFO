@@ -357,10 +357,10 @@ a window on one thread of the loaded machine; the lighter modetest job, 39 us a 
   when its launches can stay 29 lanes wide, against x0.7 for the best mixed row. Where the 20 ms limit forces the coherent waves down to 3 to 10 lanes
   the gain falls to x0.8 to x3.0, and the heaviest windows stay at x0.6 to x1.7. So read a coherent row with its "got" width beside it: it is a
   ceiling only where that is near 32. The windows are picked by measured host time, so a rerun may pick others and its numbers move.
-- **One lane a wave is slow on its own:** the same window at one lane a wave costs x0.7 to x1.4 of what one host thread takes, with about 1,000 waves busy.
+- **One lane a wave is slow on its own:** the same window at one lane a wave takes x1.0 to x2.9 the time one host thread takes, with about 1,000 waves busy.
   The rest (lists 0.67 MB from the neighbour's, launches kept short) was not separated from it.
 - **Cut by item it is another machine.** One geometry check a lane, 32 a wave, sorted by check, the picture only read, answers equal to the host's: a sight
-  check 335 to 393 ns on the host and 8 to 9 on the card (x40 to x66), a cover check x54 to x92, an exit walk (256 triangles) 6.7 to 9.4 us and 0.45 to 0.48 (x14 to x21).
+  check 335 to 393 ns on the host and 6 to 9 on the card (x40 to x66), a cover check x54 to x92, an exit walk (256 triangles) 6.7 to 9.4 us and 0.45 to 0.48 (x14 to x21).
 - **Where the time is** (share of the host's window): Generate 30% (Firing 11, Cover 6, RetreatExit 7, HealReach 3), Freeze 17% (with the recorded picture
   read in), Place 17% (octant walks), Flood 15%, Close 7%, Offer and Paths 4% each, Asks 3.5%. The checks alone are 11% of a window, so they are the proof of the shape and not the gain: Flood, Place and the
   generators' scan (about 190 points a unit) need the same cut, and Freeze and Close (24%) have not been measured by item.
