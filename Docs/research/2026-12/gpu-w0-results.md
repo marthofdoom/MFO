@@ -127,7 +127,7 @@ Building the sight tables with the flat ray took 80 s on the card against 197 s 
 
 ### E3. Two traps worth more than any algorithm
 
-- **An array or a pointer to a local inside a kernel lives in memory, not in registers.** One such line in the walk made brain and step three times slower (3.7 to 11 ns). `scratch.sh` prints it for every kernel. In W0 only the ray kernels still have any (400 bytes). **P1's kernels carry 2,000 to 4,300 bytes and 184 registers a lane.** That is the best explanation we have for the decision's poor rate, and it is not yet proven: a compiler switch did not remove it, so it takes a rewrite.
+- **An array or a pointer to a local inside a kernel lives in memory, not in registers.** One such line in the walk made brain and step three times slower (3.7 to 11 ns). `scratch.sh` prints it for every kernel. In W0 only the kernels that cast rays still have any (ray and away 400 bytes, hits and landings 1,568: that one should lose its rays to the queue). **P1's kernels carry 2,000 to 4,300 bytes and 184 registers a lane.** That is the best explanation we have for the decision's poor rate, and it is not yet proven: a compiler switch did not remove it, so it takes a rewrite.
 - **Packing the work into full waves is slower while there are few items.** At 1,024 to 16,384 worlds the ray queue lost to rays scattered over all lanes. The card has room for about 1,700 waves, so with few items give each its own: one item in every four lanes gained 10 to 13% up to 8,192 worlds and nothing at 65,536.
 
 ### E4. Rays shared between sibling rollouts
