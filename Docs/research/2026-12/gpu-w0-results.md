@@ -5,18 +5,18 @@ Bench: `tools/gpu/w0/`. Branch `feat/gpu-w0`. Card RX 7700 XT (gfx1101), host Ry
 ## The answer
 
 1. **The world step suits the card, the decision as we have it does not.** The step slice runs at 25 ns a world-tick at 32,768 worlds: 2.3x sixteen host threads running the same improved text,
-   4.0x sixteen threads running the CPU's present method. The decision (generate, score, pick) in item form is worth only about **1.15x** sixteen threads, and it is half of the real tick.
+   3.9x sixteen threads running the CPU's present method. The decision (generate, score, pick) in item form is worth only about **1.15x** sixteen threads, and it is half of the real tick.
 2. **Combined, over 16 host threads at full duty: low 1.1x, middle 2.4x, high 5x** (tuner fights). Low is what is measured today plus poor rates for the unmeasured parts. Middle needs
    the decision text rewritten without private memory. The architect's "4 to 6 likely" is now the high end.
 3. **Full duty is not usable.** At 100% the bench's guard stopped the card after 89 seconds at 86 C hotspot, at only about 140 W. 75% duty settles at 76 C and gives 73% of the speed.
-   At 75% the combined range is 0.8x / 1.8x / 3.7x.
+   At 75% the combined range is 0.8x / 1.7x / 3.6x.
 4. **The next bottleneck is the decision, then the snapshot (never measured on the card).** Do those two before the batch world is built. If the decision cannot be brought from
    1,650 to about 800 ns, the whole move is worth less than 2x at a gentle setting.
 5. Half of what makes the slice fast also works on the CPU: the same tables and flat rows took the host's slice from 1,508 to 883 ns.
 
 **How "16 host threads" is counted.** The machine was loaded by other runs all day (load 38 to 67), so wall time on 16 threads measures the load. With every hardware thread busy, CPU time a tick is what one
 thread costs at full load, and that divided by 16 is what the processor delivers. Every "over 16" here is that. Wall-clock figures would look 3 to 5 times kinder to the card and are wrong.
-The timings were repeated 15 minutes apart at load 62 and 44 and agreed within 3%. **No quiet-machine run was possible.**
+The host timings were taken twice, about 14 minutes apart, at load 62 and 44, and agreed within 3%. **No quiet-machine run was possible.**
 
 ## A. Toolchain
 
@@ -61,7 +61,7 @@ Not in P1: the snapshot, posture choice, the move-only and blocked-area lists, t
 | 4,096 | 151 | 85 | 0.66 | 1.1 |
 | 8,192 | 85 | 50 | 1.1 | 1.9 |
 | 16,384 | 55 | 31 | 1.8 | 3.1 |
-| **32,768** | 46.5 | **24.7** | **2.3** | **4.0** |
+| **32,768** | 46.5 | **24.7** | **2.3** | **3.9** |
 | 65,536 | 40.9 | 21.6 | 2.6 | 4.5 |
 
 One host thread, CPU time: 1,508 ns (CPU's methods), 883 ns (improved forms). 4,000 bytes a world, 12.2 launches a tick, 0.81 ms a tick at 32,768 worlds.
@@ -112,13 +112,13 @@ Inside the tick (32,768 worlds):
 
 | Slow spot | CPU's method today | Card's method | before | after | share after | Answer against the host | What the real sim needs |
 |---|---|---|---|---|---|---|---|
-| Sight in the brain (with sense) | rays for every fighter every tick | 3-state table, last ray kept while nobody moved, queue, flat ray | 14.8 | 7.6 | 28% | table wrong on 0.34% of the pairs it decides | a sight table a place and door state (1 bit pair each: 22 MB for the 11 places) |
+| Sight in the brain (with sense) | rays for every fighter every tick | 3-state table, last ray kept while nobody moved, queue, flat ray | 14.8 | 7.6 | 28% | table wrong on 0.34% of the pairs it decides | a sight table a place and door state (2 bits a pair: 20 MB for the 11 places) |
 | Away pick | nine walks and their rays in one lane | exit table: 16 directions a triangle, read not walked | 12.6 | 3.6 | 13% | another choice of spot at times. Fights: won 49.96 against 49.81%, 21.28 against 21.19 s, damage within 0.3% | exit table (64 bytes a triangle) |
 | Step | walk line over the mesh | stays in one triangle: height only. Otherwise the flat walk | 4.6 | 3.6 | 13% | identical | flat rows |
 | Hits and landings | rays and walks | flat ray, flat walk, sight table | 3.7 | 2.9 | 11% | as sight | the same tables |
 | Gather | every attacker of every victim | a mask of who did something, a world | 2.9 | 1.2 | 4% | identical | event rows in the attacker |
 | Next corner | descent, three distances a hop | two bits a pair: which edge next | 2.2 | 1.1 | 4% | 2 of 65,536 differ | 2-bit table beside the walk table |
-| Upkeep, brain, sense, rest | | lists of the living | 8.3 | 8.4 | 27% | identical | |
+| Upkeep, brain, sense, rest | | lists of the living | 8.3 | 7.3 | 27% | identical | |
 | **Tick** | | | **49.1** | **27.4** | | | |
 | Decision: pick | full sort, then cut | the k-th score first, then sort | 670 a decision | 224 | | picks as in B | |
 | Decision: spells of the yardstick | loop in the board's lane | one item a (spell, foe) | 597 | 323 + 340 | | no gain | leave it out |
@@ -132,7 +132,7 @@ Building the sight tables with the flat ray took 80 s on the card against 197 s 
 
 ### E4. Rays shared between sibling rollouts
 
-640 siblings of one root, five roots. In the first two seconds after the fork, 97 to 100% of the rays of a tick ask the same question. After four to eight seconds that is 0 to 98%, by fight. **But the triangle pairs stay few: 4 to 86 a tick for up to 1,290 rays.** So a finer table for the "ask" pairs of one root beats sorting rays for duplicates.
+640 siblings of one root, five roots. In the first two seconds after the fork, 99% of the rays of a tick repeat another sibling's question. After four to eight seconds that is 0 to 99%, by fight. **But the triangle pairs stay few: 3 to 86 a tick for up to 1,290 rays.** So a finer table for the "ask" pairs of one root beats sorting rays for duplicates.
 
 ### E5. What belongs on the CPU
 
@@ -167,7 +167,7 @@ Per real tick, tuner workload (one thread 14.7 us, so 16 threads deliver a tick 
 | Over 16 host threads | low | middle | high |
 |---|---|---|---|
 | **Tuner, full duty** | 1.1 | **2.4** | 5.0 |
-| Tuner, 75% duty | 0.8 | **1.8** | 3.7 |
+| Tuner, 75% duty | 0.8 | **1.7** | 3.6 |
 | Tuner, 50% duty | 0.5 | 1.2 | 2.4 |
 | **Oracle rollouts, pooled to 16,000 worlds or more, full duty** | 0.9 | **2.3** | 4.7 |
 | Oracle, 75% duty | 0.7 | 1.7 | 3.4 |
@@ -185,6 +185,8 @@ The oracle rows use the strict tick, because its fights are strict. Its own savi
 | 50% | 13.4 M | 74 | 69 C | 70 C | 183,000 |
 | **75%** | **20.3 M** | **106** | **76 C** | **76 C** | **192,000** |
 | 100% | 27.8 M | about 141 | **stopped at 86 C after 89 s** | 80 C | about 197,000 |
+
+The held rate at 100% (36 ns a world-tick) is about 15% below the best-of-six in C (31 ns): short launches with a wait every 8 ticks.
 
 **Setting to use: 75%.** Work a joule is nearly the same everywhere, so resting costs time and not energy. The power cap is no help: its lowest setting is 189 W and this work draws 141 W at most when held. So there is no command to run for it.
 The heat at 141 W suggests a quiet fan curve. That is marth's to look at, and we changed nothing.
@@ -216,3 +218,6 @@ A tuner batch lives for seconds on the card, so copying is well under 1%.
 - About 160 megakernel launches took 27 to 31 ms, and stage launches at 65,536 boards once took 45 to 58 ms, over the 20 ms rule. Both are now cut into pieces.
 - Single stage timings of 7 to 24 ms appear now and then in the logs, mostly on a stage that takes 0.1 ms. Another program used the card at times. The tables use the best of several runs.
 - The duty table's heat may include that other program.
+
+**The recorder changes nothing in the sim.** Built with the default flags from main (`ef4aae0f`) and from this branch: the same 584,493 instructions once addresses are removed, and the
+same output on seven classes and two seeds, legacy and strict positions. The only difference between the files is a folder name inside a string.
