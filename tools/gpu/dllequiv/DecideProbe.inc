@@ -41,15 +41,17 @@ struct KBlock {   // one 16-byte aligned block, never zeroed
     }
 };
 // 0 = both sorts had one answer. 1: two rows of one key and one score. 2: two of one key that the cluster sort ties, their scores within tieEps. A light's score
-// here is not the one it was sorted by (OrderLights hands the places' scores round), so for lights the distance is not asked.
+// here is not the one it was sorted by (OrderLights hands the places' scores round), so for lights the distance is not asked, and with no cluster sort (tieEps 0)
+// two lights of one key are open whatever they score: the cap may have made them equal (seed 4 found one).
 int OpenBoard(const Decision& d, const std::vector<Candidate>& cands, const Tuning& t) {
     int open = 0; const std::size_t n = d.ranked.size();
     if (n <= 16) return 0;
     for (std::size_t i = 0; i < n; ++i) for (std::size_t j = i + 1; j < n; ++j) {
         const Scored &a = d.ranked[i], &b = d.ranked[j]; const Candidate &ca = cands[a.idx], &cb = cands[b.idx];
         if (!(KeyOf(ca) == KeyOf(cb))) continue;
-        if (a.score == b.score) return 1;
-        if ((ca.f.lightBuff || cb.f.lightBuff || !(std::fabs(a.score - b.score) > t.tieEps)) && !MFO::Iaus::Kernel::ClusterBefore(ca, a.running, cb, b.running, false, t.concChannelSec)
+        const bool light = ca.f.lightBuff || cb.f.lightBuff;
+        if (a.score == b.score || (light && !(t.tieEps > 0.0f))) return 1;
+        if ((light || !(std::fabs(a.score - b.score) > t.tieEps)) && !MFO::Iaus::Kernel::ClusterBefore(ca, a.running, cb, b.running, false, t.concChannelSec)
             && !MFO::Iaus::Kernel::ClusterBefore(cb, b.running, ca, a.running, false, t.concChannelSec)) open = 2;
     }
     return open;
