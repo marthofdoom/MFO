@@ -23,6 +23,11 @@
 #define DLLEQ_DECIDE6N 1
 #include "iaus/kernel/KDecide.h"
 #endif
+// G6n: the reach book's kernel text (kernel/KReachBook.h), in a tree that has it (DLLEQ_LEARN6N)
+#if __has_include("iaus/kernel/KReachBook.h")
+#define DLLEQ_LEARN6N 1
+#include "iaus/kernel/KReachBook.h"
+#endif
 // G5b: the movement pass's tuning view, in a tree that has it (DLLEQ_VIEW5B: kernel/KSpots.h is G5b's)
 #if __has_include("iaus/kernel/KSpots.h")
 #define DLLEQ_VIEW5B 1

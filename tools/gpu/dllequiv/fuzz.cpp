@@ -75,7 +75,8 @@ namespace {
     std::uint64_t g_s4d = 0;   // G4c2's own stream (see the G4c2 block)
     std::uint64_t g_s5a = 0;   // G5a's own streams (EnvProbe.inc, GenProbe.inc)
     std::uint64_t g_s5b = 0;
-    std::uint64_t g_s6n = 0;   // G6n's own stream (DecideProbe.inc)
+    std::uint64_t g_s6n = 0;   // G6n's own streams (DecideProbe.inc, LearnProbe.inc)
+    std::uint64_t g_s6l = 0;
     long g_sortTies = 0;       // G5a: rows a kernel sort could not tell apart that are not the same bytes (kernel/KList.h MFO_SORT_CHECK)
     long g_sortNaN = 0;
     std::uint64_t Next() {
@@ -399,6 +400,7 @@ namespace {
 #include "GenProbe.inc"
 #include "DecideProbe.inc"
 #include "SpotProbe.inc"
+#include "LearnProbe.inc"
     struct ProbeIn4c { float d[8]; std::uint32_t form[3]; bool b[3]; std::uint32_t id; float fail; float regen; };
     template <class L, class P>
     std::uint32_t IdxOf(const L& a_l, const P* a_p) {
@@ -519,6 +521,7 @@ int main(int argc, char** argv) {
     g_s5a = g_s ^ 0xA54FF53A5F1D36F1ull;
     g_s5b = g_s ^ 0x9B05688C2B3E6C1Full;
     g_s6n = g_s ^ 0x1F83D9ABFB41BD6Bull;
+    g_s6l = g_s ^ 0xCBBB9D5DC1059ED8ull;
     g_s5c = g_s ^ 0x5BE0CD19137E2179ull;
     const Tuning& base = DefaultTuning();
     long nCand = 0, nEval = 0, nAct = 0, nHold = 0, nRolled = 0, nPruned = 0, nBad = 0, nTerms = 0, nCapped = 0;
@@ -841,6 +844,7 @@ int main(int argc, char** argv) {
         std::swap(g_s, g_s5b); Board5a(base, gen5a); std::swap(g_s, g_s5b);
         std::swap(g_s, g_s6n); DecideCase(base); std::swap(g_s, g_s6n);   // G6n
         std::swap(g_s, g_s5c); SpotCase(base); std::swap(g_s, g_s5c);   // G5b
+        std::swap(g_s, g_s6l); LearnCase(); std::swap(g_s, g_s6l);   // G6n: the reach book
         if ((k + 1) % 1000 == 0) std::printf("cases %ld hash %016llx\n", k + 1, static_cast<unsigned long long>(g_h));
     }
     std::printf("coverage candidates %ld evaluated %ld pruned %ld bad_facts %ld capped %ld verdict_act %ld verdict_hold %ld rolled %ld terms %ld\n",
@@ -854,6 +858,8 @@ int main(int argc, char** argv) {
     std::printf("g5a boards %ld max_actions %ld max_moveOnly %ld named %ld wrong %ld\n", g_gen5a.boards, g_gen5a.maxActions, g_gen5a.maxMove, g_gen5a.named, g_gen5a.namedWrong);
     std::printf("g6n boards %ld ranked %ld most %ld act %ld hold %ld idle %ld empty_pool %ld lights %ld under_heal %ld far %ld asks %ld\n", g_dec.boards, g_dec.rows, g_dec.most, g_dec.act, g_dec.hold,
                 g_dec.idle, g_dec.emptyPool, g_dec.lights, g_dec.underHeal, g_dec.far, g_dec.asks);
+    std::printf("g6l cases %ld outcomes %ld sequences %ld most %ld restarts %ld combo_over_blow %ld\n", g_learn.cases, g_learn.outcomes, g_learn.seqs, g_learn.most,
+                g_learn.restarts, g_learn.combo);
     std::printf("g5b cases %ld generators %ld offered %ld checks %ld passed %ld scores %ld vetoed %ld marks %ld cleared %ld distrusted %ld lit %ld\n", g_spot.cases, g_spot.gens, g_spot.offered,
                 g_spot.checks, g_spot.passed, g_spot.scores, g_spot.vetoed, g_spot.marks, g_spot.cleared, g_spot.distrusted, g_spot.lit);
     std::printf("total cases %ld hash %016llx\n", cases, static_cast<unsigned long long>(g_h));
@@ -886,6 +892,12 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "view6n cases %ld mismatches %ld refused %ld open %ld\n", g_dec.viewed, g_dec.mismatch, g_dec.refused, g_dec.open);
     std::fprintf(stderr, "overflow6n cases %ld wrong %ld refused", g_dec.tight, g_dec.tightWrong); for (const long x : g_dec.tightHit) std::fprintf(stderr, " %ld", x); std::fprintf(stderr, "\n");
     std::fprintf(stderr, "ask6n cases %ld wrong %ld refused %ld\n", g_dec.ask, g_dec.askWrong, g_dec.askRefused);
+#endif
+#if defined(DLLEQ_LEARN6N)
+    // G6n: the kernel's reach book against the host's, with one list too small (hits by list: weapons seqs), and ComboEdge under shuffled insertions
+    std::fprintf(stderr, "view6l cases %ld mismatches %ld refused %ld copies %ld\n", g_learn.viewed, g_learn.mismatch, g_learn.refused, g_learn.copies);
+    std::fprintf(stderr, "overflow6l cases %ld wrong %ld refused %ld %ld\n", g_learn.tight, g_learn.tightWrong, g_learn.tightHit[0], g_learn.tightHit[1]);
+    std::fprintf(stderr, "shuffle6l cases %ld wrong %ld moved %ld\n", g_learn.shuffles, g_learn.shuffleWrong, g_learn.moved);
 #endif
 #if defined(DLLEQ_SPOT5B)
     // G5b: the spot, trust, light and score bodies on the kernel twins at CapsFor's capacities, with one working list too small, and KList.h's map, set and erase

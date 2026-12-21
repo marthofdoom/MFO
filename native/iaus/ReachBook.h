@@ -26,10 +26,11 @@
 //                         taken inside the combat group's read lock by CombatSense::OutOfMeleeReach and nothing is taken under it).
 // To add a reach source: add a key to Book::Observe and a term to the use it belongs to; nothing else reads the learners.
 //
-// PURE (standard headers only), so the harness runs the very code the game runs. The book is the WORKER domain (#4); only
+// PURE (standard headers and the kernel subset only), so the harness runs the very code the game runs. The book is the WORKER domain (#4); only
 // the published map is shared.
 #include "iaus/kernel/KReach.h"   // GPU G4c1: kRefRadius, Use and the pure CentreReach (the one reach formula: DLL, sim, GPU)
 #include "iaus/Reach.h"
+#include "iaus/kernel/KReachBook.h"   // GPU G6n: the learner and the book's bodies
 #include <algorithm>
 #include <cstdint>
 #include <mutex>
@@ -37,10 +38,8 @@
 
 namespace MFO::Iaus::ReachBook {
 
-    inline constexpr std::uint8_t kMaxSteps = 15;   // a chain longer than this counts as this many
     // kRefRadius (a humanoid body's radius): iaus/kernel/KReach.h (GPU slice G4c1, moved verbatim).
-
-    [[nodiscard]] inline std::uint8_t SeqKey(unsigned a_steps) { return static_cast<std::uint8_t>((std::min)(a_steps, static_cast<unsigned>(kMaxSteps))); }
+    // kMaxSteps, SeqKey, kBookBound, BookKey and the bodies of Book's functions: iaus/kernel/KReachBook.h (GPU slice G6n, one text for both books).
 
     // A chain SPLIT at an instant (review N1): the number of the swings counted so far (a_swings, the sink's monotonic counter) that
     // came AFTER a_splitMs, from the ring of the last 8 swing times (swing n is a_ts[(n - 1) % 8]). Capped at 8; the swings of the
@@ -66,50 +65,35 @@ namespace MFO::Iaus::ReachBook {
         // One outcome: a chain of a_steps swings (0 = not countable) that began a_edgeDist from the foe's edge, and whether a blow
         // of it hit. a_seedEdge = fMeleeReach - kRefRadius, the weapon learner's start.
         void Observe(std::uint32_t a_follower, std::uint32_t a_weapon, float a_seedEdge, unsigned a_steps, float a_edgeDist, bool a_hit) {
-            if (m_map.size() > kBound) m_map.clear();   // a bound, never reached by a real party
-            WeaponReach& w = Entry(a_follower, a_weapon, a_seedEdge);
-            if (a_steps > 0) {
-                const std::uint8_t k = SeqKey(a_steps);
-                auto it = w.seq.find(k);
-                if (it == w.seq.end()) {   // the per-weapon value is the seed
-                    Reach::Learner s; s.Reset(w.weapon.Known() ? w.weapon.Value() : a_seedEdge);
-                    it = w.seq.emplace(k, s).first;
-                }
-                it->second.Observe(a_edgeDist, a_hit);
-            }
-            if (a_steps <= 1) w.weapon.Observe(a_edgeDist, a_hit);   // a single swing: the closest thing to "one blow, no lunge"
+            ObserveInto(*this, a_follower, a_weapon, a_seedEdge, a_steps, a_edgeDist, a_hit);
         }
         // Make the weapon's entry exist (so the readers have a value before his first chain ends).
         void Ensure(std::uint32_t a_follower, std::uint32_t a_weapon, float a_seedEdge) { (void)Entry(a_follower, a_weapon, a_seedEdge); }
 
         [[nodiscard]] const WeaponReach* Find(std::uint32_t a_follower, std::uint32_t a_weapon) const {
-            const auto it = m_map.find(Key(a_follower, a_weapon));
+            const auto it = m_map.find(BookKey(a_follower, a_weapon));
             return it == m_map.end() ? nullptr : &it->second;
         }
         // Use::Blow: the plain per-weapon edge value. 0 = nothing learned.
         [[nodiscard]] float BlowEdge(std::uint32_t a_follower, std::uint32_t a_weapon) const {
             const WeaponReach* w = Find(a_follower, a_weapon);
-            return (w && w->weapon.Known()) ? w->weapon.Value() : 0.0f;
+            return w ? BlowEdgeOf(w->weapon) : 0.0f;
         }
         // Use::Combo: the max over the weapon's sequences and the weapon itself. 0 = nothing learned.
         [[nodiscard]] float ComboEdge(std::uint32_t a_follower, std::uint32_t a_weapon) const {
             const WeaponReach* w = Find(a_follower, a_weapon);
-            if (!w || !w->weapon.Known()) return 0.0f;
-            float r = w->weapon.Value();
-            for (const auto& [k, l] : w->seq) if (l.Known()) r = (std::max)(r, l.Value());
-            return r;
+            return w ? ComboEdgeOf(w->weapon, w->seq) : 0.0f;
         }
         void Clear() { m_map.clear(); }
         [[nodiscard]] std::size_t Size() const { return m_map.size(); }
-
-    private:
-        static constexpr std::size_t kBound = 512;
-        [[nodiscard]] static std::uint64_t Key(std::uint32_t a_follower, std::uint32_t a_weapon) { return (static_cast<std::uint64_t>(a_follower) << 32) | a_weapon; }
+        // The weapon's entry, made and seeded when there is none.
         WeaponReach& Entry(std::uint32_t a_follower, std::uint32_t a_weapon, float a_seedEdge) {
-            WeaponReach& w = m_map[Key(a_follower, a_weapon)];
-            if (!w.weapon.Known()) w.weapon.Reset(a_seedEdge);
+            WeaponReach& w = m_map[BookKey(a_follower, a_weapon)];
+            SeedWeapon(w.weapon, a_seedEdge);
             return w;
         }
+
+    private:
         std::unordered_map<std::uint64_t, WeaponReach> m_map;
     };
 
