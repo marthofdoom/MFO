@@ -176,6 +176,8 @@ void SpotCase(const Tuning& base) {
     if (Ri(2)) { t.spotExitU = 120.0f + U01() * 600.0f; t.spotPortalU = 80.0f + U01() * 300.0f; t.spotSplitArea = U01() * 40000.0f; t.spotPeelU = 100.0f + U01() * 400.0f; t.spotHighU = U01() * 200.0f; t.spotEyeU = 40.0f + U01() * 120.0f; t.spotPortalStandU = U01() * 200.0f; t.spotArriveU = U01() * 300.0f; }
     if (Ri(2)) { t.spotPinKinds = static_cast<float>(Ri(2)); t.orderHoldMomentum = 0.5f + U01() * 2.0f; t.orderLeashPin = U01() * 90.0f; t.lightNearU = 60.0f + U01() * 500.0f; t.lightStoreyU = U01() * 200.0f; t.lightMaxAgeSec = 2.0f + U01() * 30.0f; t.lightMinConf = U01() * 0.6f; }
     for (std::size_t i = 0; i < kCons; ++i) if (Ri(8) == 0) t.curve[i] = RandomCurve();
+    const bool large = Ri(12) == 0, even = Ri(6) == 0;   // a large mesh fills the short walks' triangle budgets, an even one has equal walks
+    if (large) t.spotExitU = Ri(3) == 0 ? t.spotExitU : 600.0f + U01() * 600.0f;
     TrustCase(); LightCase(t);
 #if defined(DLLEQ_SPOT5B)
     ListProbe5b(); const MFO::Iaus::Kernel::MoveTuningView tv = DllEquiv::MoveOf(t);
@@ -209,7 +211,7 @@ void SpotCase(const Tuning& base) {
 #endif
     }
     // the mesh half
-    Mesh m; const bool large = Ri(12) == 0; RandMesh(m, large ? 13 : 2, large ? 3 : 5); const Env::View& v = m.view; if (m.tris.empty() || Env::Invalid(v)) { HV(1); return; }
+    Mesh m; RandMesh(m, large ? 13 : 2, large ? 3 : 5, even ? 0.0f : 0.4f); const Env::View& v = m.view; if (m.tris.empty() || Env::Invalid(v)) { HV(1); return; }
     const int nt = static_cast<int>(m.tris.size()); const auto facts = MV::FactsOf(v); std::vector<std::uint8_t> wall; MV::WallVerts(v, wall); H(wall.data(), wall.size());
     for (std::size_t i = 0; i < facts->cen.size(); ++i) { Rec r; Put(r, facts->cen[i]); for (std::size_t k = 0; k < 3; ++k) { Put(r, facts->in[i][k]); Put(r, facts->out[i][k]); } HashRec(r); }
     MV::PartyPicture pic; pic.mesh = facts; pic.wallVert = wall; pic.caps.strict = Ri(2) == 0; pic.caps.point = Ri(6) != 0; pic.caps.kite = Ri(2) == 0; pic.caps.disengage = Ri(2) == 0; pic.caps.pin = Ri(2) == 0; pic.caps.facing = Ri(2) == 0; pic.caps.gait = Ri(2) == 0;
@@ -254,8 +256,8 @@ void SpotCase(const Tuning& base) {
       Same5b(r, k);
 #endif
     }
-    for (int n = 0; n < 5; ++n) {   // floods, octants, sight
-        const int at = Ri(20) == 0 ? -1 : Ri(nt); const Env::Vec3 p = RandPoint(m, false), b = RandPoint(m, false); const Env::Walker who = RandWalker(); const float radius = U01() * 2500.0f; const int most = Ri(3) == 0 ? 1 + Ri(60) : 2048; const auto* mf = Ri(2) ? facts.get() : nullptr;
+    for (int n = 0; n < (large ? 24 : 5); ++n) {   // floods, octants, sight
+        const int at = Ri(20) == 0 ? -1 : Ri(nt); const Env::Vec3 any = RandPoint(m, false), p = even && at >= 0 ? facts->cen[static_cast<std::size_t>(at)] : any, b = RandPoint(m, false); const Env::Walker who = RandWalker(); const float radius = U01() * 2500.0f; const int most = Ri(3) == 0 ? 1 + Ri(60) : 2048; const auto* mf = Ri(2) ? facts.get() : nullptr;
         MV::Work::Flood f; MV::Flood(v, p, at, who, radius, most, f, mf); Rec r; PutFlood(r, f); HashRec(r); HF(f.At(Ri(nt)));
         const std::uint8_t open = MV::OpenOctants(v, at, p, who, t, mf), out = MV::ExitsOf(open, p, pic.foes, t); const bool sees = MV::GeomSees(v, p, b, t, scratch, pic.sight); Rec r2; Put(r2, open); Put(r2, out); Put(r2, sees); HashRec(r2); HV(MV::ExitsAt(v, at, p, pic.foes, who, t));
 #if defined(DLLEQ_SPOT5B)

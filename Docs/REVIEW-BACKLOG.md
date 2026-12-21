@@ -4920,6 +4920,7 @@ Reviewer's text: "their plants set them to 0 and 1. A term short by one would pa
 
 ### MFO-B1020 (SEV-5) -- TryCastRay / TryFindPath clear the scratch's overflow flags first (review F4; a RULE for G5b, G5c, G6)
 Reviewer's text: "A flag raised by an earlier direct `q::CastRay` or `path::FindPath` on the same `ScratchK` is therefore lost. No caller does this today. G5b and G5c: `KernelOps` must go through the `Try*` entries and pass the `false` outward."
+- KEPT by G5b (`feat/gpu-g5b`): `spots::KernelOps::CastRay` goes through `TryCastRay` and keeps a refusal in `SpotScrK::refused` (sticky inside a call). Every `spots::Try*` entry returns it. Open for G5c and G6: they must ask every entry.
 
 ### MFO-B1021 (SEV-5) -- MAP.md G5a entry: EnvCapsFor field names and FactsOf's file are wrong (review F5)
 Reviewer's text: "real ones: tris, heap, corridor, portals, path, cross. `FactsOf` is listed under `EnvQuery.cpp` but lives in `Spots.cpp`."
