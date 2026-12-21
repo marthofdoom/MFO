@@ -49,7 +49,8 @@ namespace MFO::Iaus {
         };
 
         if (d.verdict == Verdict::Idle) {
-            s = std::format("idle: nothing above the floor {:.2f}", t.actFloor);
+            if (d.ranked.empty()) s = std::format("idle: nothing above the floor {:.2f}", t.actFloor);
+            else s = std::format("idle: {} above the floor {:.2f} but none in the pick pool, and nothing runs", d.ranked.size(), t.actFloor);   // MFO-B993
         } else {
             const bool fired = pickedStep >= 0 && static_cast<std::size_t>(pickedStep) < d.order.size();
             const Step& head = fired ? d.order[static_cast<std::size_t>(pickedStep)] : d.order.front();

@@ -34,11 +34,11 @@ namespace MFO::Logistics {
     static_assert(offsetof(RE::PackageLocation, rad) == 0x0C, "PackageLocation::rad moved: re-verify PlvdPlaceVerified");
     static_assert(offsetof(RE::PackageLocation, data) == 0x10, "PackageLocation::data moved: re-verify PlvdPlaceVerified");
     inline bool PlvdPlaceVerified() {
-        if (Runtime::IsVerified1_6_1170() || Runtime::IsVerified1_5_97() || Runtime::IsVerified1_7_104()) return true;
+        if (Runtime::IsVerifiedAE1_6() || Runtime::IsVerified1_5_97() || Runtime::IsVerified1_7_104()) return true;
         static std::atomic_bool noted{ false };
         if (!noted.exchange(true))
             spdlog::warn("[errand] the vendor factions' PLVD place is NOT read on runtime {} (layout disassembly-verified on 1.6.1170, "
-                         "1.5.97 and 1.7.104 only): interior shops whose vendor is not loaded, and the inn/temple data resolve, are skipped",
+                         "1.6.1179, 1.5.97 and 1.7.104 only): interior shops whose vendor is not loaded, and the inn/temple data resolve, are skipped",
                          REL::Module::get().version().string("."));
         return false;
     }

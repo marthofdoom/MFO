@@ -111,9 +111,9 @@ namespace MFO::CrimeProbe {
 
     void Pulse() {
         if (!Config::g_crimeGoldProbe.load(std::memory_order_relaxed)) return;
-        if (!Runtime::IsVerified1_6_1170()) {
+        if (!Runtime::IsVerifiedAE1_6()) {
             if (!g_refusedLogged.exchange(true))
-                spdlog::warn("[crime-probe] refused: the vfuncs 0x12B/0x12C were disassembled on 1.6.1170 only ({})",
+                spdlog::warn("[crime-probe] refused: the vfuncs 0x12B/0x12C were verified on 1.6.1170 and 1.6.1179 only ({})",
                              Runtime::GateReason());
             return;
         }
@@ -176,7 +176,7 @@ namespace MFO::CrimeProbe {
             RE::BSEventNotifyControl ProcessEvent(const RE::TESHitEvent* a_e, RE::BSTEventSource<RE::TESHitEvent>*) override {
                 if (!a_e || !a_e->target || !a_e->cause) return RE::BSEventNotifyControl::kContinue;
                 if (!Config::g_crimeGoldProbe.load(std::memory_order_relaxed)) return RE::BSEventNotifyControl::kContinue;
-                if (!Runtime::IsVerified1_6_1170()) return RE::BSEventNotifyControl::kContinue;
+                if (!Runtime::IsVerifiedAE1_6()) return RE::BSEventNotifyControl::kContinue;
                 const RE::FormID cause = a_e->cause->GetFormID(), target = a_e->target->GetFormID();
                 if (cause == target || target == 0x14) return RE::BSEventNotifyControl::kContinue;
                 const bool causeIsPlayer = (cause == 0x14);

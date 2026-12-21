@@ -259,7 +259,8 @@ namespace MFO::Iaus {
         const int pickRow = Kernel::PickRow(Kern::KSpan<const int>(eligible.data(), nEligible), Kern::KSpan<const float>(scores.data(), nEligible), runPos, sh,
                                             in.seed, d.proposedEpoch, d.rolled, d.roll);
         if (pickRow < 0) {
-            // Only reachable inside the window: nothing clears the bar and the running decision is not the best: the scan holds.
+            if (runPos < 0) { d.verdict = Verdict::Idle; return d; }   // MFO-B993: the pool is empty and nothing runs: there is no step to hold
+            // Inside the window: nothing clears the bar and the running decision is not the best: the scan holds.
             d.verdict = Verdict::Hold;
             d.order.push_back(stepFor(static_cast<std::size_t>(runPos)));
             return d;

@@ -462,18 +462,18 @@ namespace MFO::Logistics::Errand::Rest {
         // SpecialRefData per 0x18 bytes, UnloadedRefData::parentSpaceID at element +0x0C. BGSLocation::Load (vtable slot 6) takes the array
         // as `lea rcx,[r12+0x70]` and, per LCSR element (stride 0x18), remaps the file form ids at element +0x0C and +0x08 before appending:
         //   1.6.1170: Load 0x292D10 (array 0x292E41, remap 0x293D02)   1.5.97: Load 0x240FE0 (0x241102, 0x2420F0)
-        //   1.7.104:  Load 0x2984E0 (0x298611, 0x2994D2)
+        //   1.7.104:  Load 0x2984E0 (0x298611, 0x2994D2)        1.6.1179: 1.6.1170's Load, byte for byte (Runtime.h)
         // Any other build skips (b), logged once.
         static_assert(offsetof(RE::BGSLocation, specialRefs) == 0x70, "BGSLocation::specialRefs moved: re-verify LcsrRefsVerified");
         static_assert(sizeof(RE::SpecialRefData) == 0x18, "SpecialRefData size changed: re-verify LcsrRefsVerified");
         static_assert(offsetof(RE::SpecialRefData, refData) + offsetof(RE::UnloadedRefData, parentSpaceID) == 0x0C,
                       "SpecialRefData parentSpaceID moved: re-verify LcsrRefsVerified");
         bool LcsrRefsVerified() {
-            if (Runtime::IsVerified1_6_1170() || Runtime::IsVerified1_5_97() || Runtime::IsVerified1_7_104()) return true;
+            if (Runtime::IsVerifiedAE1_6() || Runtime::IsVerified1_5_97() || Runtime::IsVerified1_7_104()) return true;
             static std::atomic_bool noted{ false };
             if (!noted.exchange(true))
                 spdlog::warn("[errand] the locations' special refs (LCSR) are NOT read on runtime {} (layout disassembly-verified on "
-                             "1.6.1170, 1.5.97 and 1.7.104 only): the inn / temple data resolve uses the innkeeper factions only",
+                             "1.6.1170, 1.6.1179, 1.5.97 and 1.7.104 only): the inn / temple data resolve uses the innkeeper factions only",
                              REL::Module::get().version().string("."));
             return false;
         }

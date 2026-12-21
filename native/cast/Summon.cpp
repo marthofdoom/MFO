@@ -154,8 +154,8 @@ namespace MFO::Actuation {
                 // on 1.7.104: 0x72A370+0xA1, the same 15 bytes with its own RIP
                 // displacement, row kRows_1_7_104 / Docs/VERIFIED-ADDRESSES.md).
                 // G1: picked by EXACT build, never the IsAE() bucket. Covered()
-                // above already means one of the three; anything else refuses.
-                const std::uintptr_t inFn = Runtime::IsVerified1_6_1170() ? 0xA1u
+                // above already means one of the four; anything else refuses.
+                const std::uintptr_t inFn = Runtime::IsVerifiedAE1_6()    ? 0xA1u
                                           : Runtime::IsVerified1_5_97()   ? 0x51u
                                           : Runtime::IsVerified1_7_104()  ? 0xA1u
                                                                           : 0u;
