@@ -12,6 +12,10 @@
 //                  Its rows are trivially copyable. A map's try_emplace / [] past the bound sets `overflow` and answers a spare row no reader finds.
 //   EraseAt, EraseIf   vector::erase(begin + i); std::erase_if (which it calls for a standard container).
 //   Assign / Resize   true when the list now has a_n elements (always on the host), false when it refused. Ask before indexing up to a_n.
+//   Copy           a list, a map: the target keeps its own storage. A SpanVec's `=` SHARES the source's rows (it is a view), so a text that runs on
+//                  both never assigns a list (G5c, MFO-B1025). Too many rows: refused, `overflow` set, the target unchanged.
+//   DropRepeats, DropFront, Has, FindIf, Added   erase(unique), erase(begin, begin + n), find != end, find_if (an index), set.insert().second.
+//   PartialSort    the a_k smallest first, in order. The rest stand in no stated order, as std::partial_sort leaves them.
 //   Sort, StableSort, StablePartition, LowerBound, HeapPush, HeapPop, Reverse   for all three compilers (klint rule std-algo refuses the std
 //                  ones in a kernel file): no allocation, no recursion. Sort is not stable: its comparator must be a total order over the
 //                  distinct elements, or tie only elements that are identical, so ANY correct sort gives the same array. With MFO_SORT_CHECK (the
@@ -209,6 +213,39 @@ namespace MFO::Kern {
     template <class L, class Drop>
     MFO_HD constexpr std::size_t EraseIf(L& a_l, Drop a_drop) { return static_cast<std::size_t>(erase_if(a_l, a_drop)); }
 
+    // ── what the movement pass asks of a list (G5c) ──
+    template <class T>
+    MFO_HD constexpr bool Copy(SpanVec<T>& a_to, const SpanVec<T>& a_from) {
+        if (a_from.count > a_to.cap) { a_to.overflow = true; return false; }
+        for (int i = 0; i < a_from.count; ++i) a_to.items[i] = a_from.items[i];
+        a_to.count = a_from.count;
+        return true;
+    }
+    template <class K, class V>
+    MFO_HD constexpr bool Copy(KMap<K, V>& a_to, const KMap<K, V>& a_from) { return Copy(a_to.rows, a_from.rows); }
+    template <class L>
+    MFO_HD constexpr bool Copy(L& a_to, const L& a_from) { a_to = a_from; return true; }   // a list that owns its rows: std::vector, std::map
+    // Of neighbours a_same calls the same, the first stays.
+    template <class L, class Same>
+    MFO_HD constexpr void DropRepeats(L& a_l, Same a_same) {
+        std::size_t k = 0;
+        for (std::size_t i = 0; i < Count(a_l); ++i) if (k == 0 || !a_same(a_l[k - 1], a_l[i])) { if (k != i) a_l[k] = a_l[i]; ++k; }
+        a_l.resize(k);
+    }
+    template <class L>
+    MFO_HD constexpr void DropFront(L& a_l, std::size_t a_n) {
+        for (std::size_t i = a_n; i < Count(a_l); ++i) a_l[i - a_n] = a_l[i];
+        a_l.resize(Count(a_l) - a_n);
+    }
+    // The first index a_is accepts, a_n when none.
+    template <class T, class Is>
+    [[nodiscard]] MFO_HD constexpr std::size_t FindIf(const T* a_v, std::size_t a_n, Is a_is) { std::size_t i = 0; while (i < a_n && !a_is(a_v[i])) ++i; return i; }
+    template <class T>
+    [[nodiscard]] MFO_HD constexpr bool Has(const T* a_v, std::size_t a_n, const T& a_x) { for (std::size_t i = 0; i < a_n; ++i) if (a_v[i] == a_x) return true; return false; }
+    // Into a set: true when it was not there (std::set answers a pair, KSet the bool).
+    template <class S, class K>
+    MFO_HD constexpr bool Added(S& a_s, const K& a_k) { const auto r = a_s.insert(a_k); if constexpr (requires { r.second; }) return r.second; else return r; }
+
     // ── sorts and heaps ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 #if defined(MFO_SORT_CHECK)
     void SortTie(const void* a_a, const void* a_b, std::size_t a_n);   // the fuzz defines it: two rows no comparator told apart, padding cleared
@@ -283,6 +320,14 @@ namespace MFO::Kern {
 #if defined(MFO_SORT_CHECK)
         for (std::size_t i = 1; i < a_n; ++i) CheckTie(a_v[i - 1], a_v[i], a_less);   // klint-allow(hd-call): the fuzz's g++ build only
 #endif
+    }
+    // The first a_k places get the a_k smallest, in order (a_k <= a_n): a max-heap of them, then sorted. The comparator's rule is Sort's.
+    template <class T, class Less>
+    MFO_HD constexpr void PartialSort(T* a_v, std::size_t a_k, std::size_t a_n, Less a_less) {
+        if (a_k == 0) return;
+        for (std::size_t i = a_k / 2; i-- > 0;) SiftDown(a_v, i, a_k, a_less);
+        for (std::size_t i = a_k; i < a_n; ++i) if (a_less(a_v[i], a_v[0])) { const T t = a_v[i]; a_v[i] = a_v[0]; a_v[0] = t; SiftDown(a_v, 0, a_k, a_less); }
+        Sort(a_v, a_k, a_less);
     }
     // The elements a_keep accepts first, each side in its order. a_tmp: room for a_n elements. Returns how many were accepted.
     template <class T, class Keep>

@@ -388,13 +388,13 @@ namespace MFO::Iaus {
     };
 
     // ── movement (S1), MOVED VERBATIM from iaus/Core.h (GPU slice G5b) ──
-    // MOVEMENT (S1): what kind of place a spot is. The rows (name, generator, families, needs) are iaus/Spots.h kSpotKinds. APPEND ONLY:
+    // MOVEMENT (S1): what kind of place a spot is. The rows (generator, check, families, needs) are kernel/KSpots.h kSpotRules, the names iaus/Spots.h kSpotNames. APPEND ONLY:
     // per-class weights, the class masks and iIausSpotKinds index it.
     enum class SpotKind : std::uint8_t { Stay = 0, Firing, Cover, HighGround, Chokepoint, Flank, HealReach, Peel, Kite, Regroup, LootRoute, RetreatExit, ReachUnreach, Hold /* stay, held by a Stand order (S5-A) */, kCount };
     inline constexpr std::size_t kSpotKindCount = static_cast<std::size_t>(SpotKind::kCount);
     inline constexpr std::size_t kHoldFirst = static_cast<std::size_t>(Cons::HoldFoesOn), kHoldCons = static_cast<std::size_t>(Cons::HoldKept) - kHoldFirst + 1;   // the hold's rows, in one run: Profile::hold is indexed by Cons - kHoldFirst
     inline constexpr float kMoveDecisionFloorSec = 0.5f;   // marth: no movement decision faster than 500 ms. The reader (MoveDecisionSec) clamps
-    // MOVEMENT (S1): the facts of one (member, action, spot) triple, filled in ONE place (MovePass.cpp) and read by Spots.cpp ScoreSpot.
+    // MOVEMENT (S1): the facts of one (member, action, spot) triple, filled in ONE place (kernel/KMovePass.h FillStatic, FillMarks, FillHold) and read by kernel/KSpots.h ScoreSpot.
     // A negative float, a Tri::Unknown = NOT APPLICABLE.
     struct SpotFacts {
         float pathSec = -1.0f, pathExposedSec = -1.0f, climb = -1.0f, drop = -1.0f;

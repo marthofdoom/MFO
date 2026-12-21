@@ -243,6 +243,26 @@ namespace MFO::Iaus::Move {
         }
     };
 
+    // Work's half of what the pass's text calls (the host's: iaus/PartyPicture.h). The lists keep the storage CarvePicture gave them, each walk its own
+    // rows: `= WorkK{}` or a pushed WalkedK{} would drop it (MFO-B1025). Every flag stays: it is the entry's to read.
+    MFO_HD inline void RenewWork(WorkK& a_w) {
+        a_w.stage = WorkStage::Done; a_w.cursor = 0;
+        a_w.memberFlood.clear(); a_w.foeFlood.clear(); a_w.hits.clear(); a_w.offers.clear(); a_w.points.clear(); a_w.pointsOf = -1; a_w.gen.clear(); a_w.pathUnits.clear();
+        a_w.pairs.clear(); a_w.reach.clear(); a_w.narrow.clear(); a_w.asked.clear();
+    }
+    MFO_HD inline void RenewWalk(WalkedK& a_w, FormID a_who) { a_w.who = a_who; a_w.f.who = 0; a_w.f.d.clear(); a_w.f.bound = 0.0f; a_w.f.cut = false; }
+    [[nodiscard]] MFO_HD inline bool SetWalks(Kern::SpanVec<WalkedK>& a_l, std::size_t a_n) {
+        if (a_n > static_cast<std::size_t>(a_l.cap)) { a_l.overflow = true; return false; }
+        for (std::size_t i = 0; i < a_n; ++i) RenewWalk(a_l.items[i], 0);
+        a_l.count = static_cast<int>(a_n);
+        return true;
+    }
+    MFO_HD inline void AddWalk(Kern::SpanVec<WalkedK>& a_l, FormID a_who) {
+        if (a_l.count >= a_l.cap) { a_l.overflow = true; return; }
+        RenewWalk(a_l.items[a_l.count++], a_who);
+    }
+    MFO_HD inline void DropPoints(WorkK& a_w) { a_w.points.clear(); a_w.pointsOf = -1; }
+
     struct PartyPictureK {
         using WorkT = WorkK;
         std::uint64_t envStamp = 0;
@@ -340,6 +360,7 @@ namespace MFO::Iaus::Move {
     //   flood rows  min(b.gatherTris, T) a member's or a foe's; min(96, T) an octant walk; min(256, T) an exit walk.
     //   heap        3 T + 1, best and touched T: as FindPath's.          foe floods  b.foeFloods.
     //   offers      P x 3 x pool.   path units, pairs  P x pool, and P x 3 walks to a target.   reach, narrow  3 P.
+    //   answered    b.answeredSpots, the spots the pass asks about.
     //   asked       b.factsPerWindow.   wanted, carried  3 P + 3 P pool.   late  b.lateAsks + b.factsPerWindow.
     //   triples     6 P + 3 P pool (b.triples marks rows dead, it does not shrink the table).
     //   facts       (b.factsPerWindow + b.lateAsks) new ones a window at most, windows no faster than kMoveDecisionFloorSec, none older than spotFactMaxAgeSec.
@@ -347,7 +368,7 @@ namespace MFO::Iaus::Move {
     // At a bound the list refuses, the kernel entry returns false, and the caller fails the job.
     struct MoveCaps {
         int party = 0, foes = 0, areas = 0, light = 0, lightSamples = 0, tris = 0, pool = 0, gen = 0, hits = 0, points = 0, found = 0, floodRows = 0, octRows = 0, exitRows = 0,
-            heap = 0, foeFloods = 0, offers = 0, pathUnits = 0, pairs = 0, reach = 0, asked = 0, wanted = 0, carried = 0, late = 0, triples = 0, facts = 0, paths = 0;
+            heap = 0, foeFloods = 0, offers = 0, pathUnits = 0, pairs = 0, reach = 0, answered = 0, asked = 0, wanted = 0, carried = 0, late = 0, triples = 0, facts = 0, paths = 0;
         Trust::TrustCaps trust;
         Env::EnvCaps env;
     };
@@ -363,7 +384,7 @@ namespace MFO::Iaus::Move {
         c.floodRows = gather; c.octRows = K::Min(kOctTris, T3); c.exitRows = K::Min(kExitTris, T3);
         c.points = 4 * gather; c.found = c.points; c.heap = 3 * T3 + 1; c.foeFloods = a_b.foeFloods;
         c.offers = acts * c.pool; c.pathUnits = P * c.pool + acts; c.pairs = P * c.pool; c.reach = acts;
-        c.asked = a_b.factsPerWindow; c.wanted = acts + acts * c.pool; c.carried = c.wanted; c.late = a_b.lateAsks + a_b.factsPerWindow; c.triples = 2 * acts + acts * c.pool;
+        c.answered = a_b.answeredSpots; c.asked = a_b.factsPerWindow; c.wanted = acts + acts * c.pool; c.carried = c.wanted; c.late = a_b.lateAsks + a_b.factsPerWindow; c.triples = 2 * acts + acts * c.pool;
         const float windows = K::Ceil(a_t.spotFactMaxAgeSec / kMoveDecisionFloorSec);
         c.facts = (a_b.factsPerWindow + a_b.lateAsks) * ((windows > 0.0f ? (windows < 1.0e4f ? static_cast<int>(windows) : 10000) : 0) + 1);
         const int ceiling = P * (c.points + a_s.foes);
