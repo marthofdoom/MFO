@@ -4901,3 +4901,22 @@ Raised against a67f537f. Reviewer's text: "`capQueued` can hold a pair that neve
 
 ### MFO-B1016 (SEV-4) -- std::min in kernel text answers a tie or a NaN differently on the device (CLOSE BEFORE the device is compared bit for bit, G6b)
 Found at e23734b1. hipcc 5.7.1's `cuda_wrappers/algorithm` overrides `std::min(a, b)` with `a < b ? a : b`, which returns the SECOND operand on a tie or a NaN; libstdc++ and MSVC return the first (`std::max` agrees everywhere). The ray check showed it: 5 of 2.28M rays, all with a NaN origin. G5a uses `K::Min` (`KCore.h`) in its own files. 36 lines still call `std::min` in `KGenerate.h` (5), `KPick.h` (2), `KReposition.h` (2), `KScore.h` (10), `KSpellWorth.h` (15) and `KWorth.h` (2). They differ only when an input is NaN or for +0 against -0. The DLL and the sim are not affected. Fix: `K::Min` in those files and a klint rule that refuses `std::min` under `native/iaus/kernel/`. G5b and G5c must write `K::Min` from the start.
+
+## feat/gpu-g5a (G5a rays and routes), Opus review of d3cbeee4 (_agentlogs/mfo/review-gpu-g5a.md)
+
+Reviewer verdict: MERGE, nothing above SEV-4.
+
+### MFO-B1017 (SEV-4) -- raycheck: the number of repeated launches has no limit (review F1; G5b fixes it)
+Reviewer's text: "A run where many launches pass 20 ms at first and drop under it on repeat still says PASS. The verdict line prints only the middle time. The answers of the repeated launches are discarded and never compared with the first launch's. Fix: fail above a small count, put `raw_max_ms` and `repeated` in the verdict line, and memcmp the repeats."
+
+### MFO-B1018 (SEV-4) -- raycheck: the 20 ms limit sits at the cost of one hard route (review F2; G5b fixes it)
+Reviewer's text: "the PASS run's longest launch was 19.54 ms against the 20 ms limit (FindPath, not repeated) [...] so any G5b or G5c script that copies this step can fail by chance. The route limit needs a decision, not more repeats." Decision (coordinator, 2026-12-21): a launch that holds more than one query keeps 20 ms; a launch of ONE unsplittable route is judged against 60 ms, printed on its own.
+
+### MFO-B1019 (SEV-5) -- the fuzz never fills GenTermsOf's guards and buffs terms (review F3)
+Reviewer's text: "their plants set them to 0 and 1. A term short by one would pass. Both are correct by reading. Fix: a named board for `guards`, and \"one short\" plants."
+
+### MFO-B1020 (SEV-5) -- TryCastRay / TryFindPath clear the scratch's overflow flags first (review F4; a RULE for G5b, G5c, G6)
+Reviewer's text: "A flag raised by an earlier direct `q::CastRay` or `path::FindPath` on the same `ScratchK` is therefore lost. No caller does this today. G5b and G5c: `KernelOps` must go through the `Try*` entries and pass the `false` outward."
+
+### MFO-B1021 (SEV-5) -- MAP.md G5a entry: EnvCapsFor field names and FactsOf's file are wrong (review F5)
+Reviewer's text: "real ones: tris, heap, corridor, portals, path, cross. `FactsOf` is listed under `EnvQuery.cpp` but lives in `Spots.cpp`."
