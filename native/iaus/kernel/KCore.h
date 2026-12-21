@@ -100,6 +100,10 @@ namespace K {
     MFO_HD constexpr double Pow2iD(int e) { return FromBitsD(static_cast<std::uint64_t>(e + 1023) << 52); }     // e in [-1022, 1023]
     // static_cast<int>(x), and x86's answer (INT_MIN) where C++ has none: a NaN, or a value no int holds. The device's own conversion saturates.
     MFO_HD constexpr int ToInt(float x) { return x >= -2147483648.0f && x < 2147483648.0f ? static_cast<int>(x) : -2147483647 - 1; }
+    // std::min as libstdc++ and MSVC write it (b < a ? b : a: the FIRST on a tie or a NaN). hipcc's clang 17 puts its own std::min in front of theirs on the
+    // device, and that one returns the SECOND there (cuda_wrappers/algorithm; its std::max agrees): min(+0, -0) and min(1, NaN) differ (raycheck, G5a).
+    template <class T>
+    MFO_HD constexpr T Min(const T& a, const T& b) { return b < a ? b : a; }
     // round to nearest even, |x| < 2^22 / 2^51 (the magic-number add, exact under the shared flags)
     MFO_HD inline float RintSmall(float x) { const float m = 12582912.0f; return (x + m) - m; }
     MFO_HD inline double RintSmallD(double x) { const double m = 6755399441055744.0; return (x + m) - m; }

@@ -40,7 +40,7 @@ RULES = [
     ("heap", re.compile(r"\bnew\b|(?<!=)(?<!= )\bdelete\b|\b(malloc|calloc|realloc|free|aligned_alloc|hipMalloc|hipFree)\s*\(")),
     ("container", re.compile(r"\bstd::(vector|map|multimap|unordered_map|unordered_multimap|set|multiset|unordered_set|list|forward_list|deque|queue|"
                              r"priority_queue|stack|string|wstring|basic_string|string_view|unique_ptr|shared_ptr|weak_ptr|optional|variant|any|function|"
-                             r"thread|mutex|atomic|span|array|bitset|valarray|regex|ostream|istream|stringstream|ostringstream)\b")),
+                             r"thread|mutex|atomic|span|bitset|valarray|regex|ostream|istream|stringstream|ostringstream)\b")),
     ("exceptions", re.compile(r"\b(throw|try|catch|noexcept\s*\(\s*false\s*\))\b")),
     ("rtti", re.compile(r"\b(dynamic_cast|typeid)\b")),
     ("virtual", re.compile(r"\bvirtual\b")),
@@ -72,8 +72,11 @@ RULES = [
     # address means nothing there): int (*fp)(int), void (*)(), R (C::*pm)(A), and a call through one, (*fp)(x)
     ("function-pointer", re.compile(r"\(\s*(?:\w+\s*::\s*)*\*\s*(?:const\s+)?\w*\s*\)\s*\(")),
     ("io", re.compile(r"\bstd::(cout|cerr|clog|printf|fprintf|puts)\b|(?<![\w:])(printf|fprintf|puts|fputs)\s*\(")),
+    # G5a: a standard sort may allocate, is not constexpr and its order of equal elements is the library's: kernel/KList.h has the kernel's own
+    ("std-algo", re.compile(r"(?<![\w.>])(?:std\s*::\s*)(?:ranges\s*::\s*)?(sort|stable_sort|partial_sort|partial_sort_copy|nth_element|stable_partition|partition|"
+                            r"push_heap|pop_heap|make_heap|sort_heap|inplace_merge)\s*\(")),
     ("include", re.compile(r"#\s*include\s*<(vector|map|unordered_map|set|unordered_set|list|deque|queue|stack|string|string_view|functional|memory|"
-                           r"random|iostream|sstream|fstream|thread|mutex|atomic|regex|any|variant|optional|span|array|cmath|math\.h|cstdio|stdio\.h|"
+                           r"random|iostream|sstream|fstream|thread|mutex|atomic|regex|any|variant|optional|span|cmath|math\.h|cstdio|stdio\.h|"
                            r"cstdlib|stdlib\.h|exception|stdexcept|typeinfo|new)>")),
 ]
 RULE_NAMES = [r for r, _ in RULES] + ["mutable-static", "mutable-global", "hd-call", "list-size"]
@@ -481,6 +484,7 @@ def lint_tree(root):
 PLANTED = {
     "heap": [("int* p = new int[4];", "int p[4] = {};")],
     "container": [("std::vector<int> v;", "MFO::Kern::InlineVec<int, 4> v;"),
+                  ("std::span<int> v;", "std::array<int, 4> v{};"),   # G5a: std::array is plain data, allowed
                   ("const int n = 1'000; std::vector<int> v;", "const int n = 1'000; MFO::Kern::InlineVec<int, 4> v;")],   # a digit separator
     "exceptions": [("if (x) throw 1;", "if (x) return 1;")],
     "rtti": [("auto* d = dynamic_cast<D*>(b);", "auto* d = static_cast<D*>(b);")],
@@ -516,7 +520,14 @@ PLANTED = {
                          ("return (*fp)(x);", "return Eval(which, x);"),
                          ("float (Body::*pm)(float) = nullptr;", "const int member = 0;")],
     "io": [("printf(\"%f\", x);", "out[0] = x;")],
-    "include": [("#include <vector>", "#include <cstdint>")],
+    "std-algo": [("std::sort(v, v + n, less);", "MFO::Kern::Sort(v, n, less);"),
+                 ("std::stable_sort(v, v + n, less);", "MFO::Kern::StableSort(v, n, less);"),
+                 ("std::partial_sort(v, v + 1, v + n, less);", "MFO::Kern::Sort(v, n, less);"),
+                 ("std::stable_partition(v, v + n, keep);", "MFO::Kern::StablePartition(v, n, tmp, keep);"),
+                 ("std::push_heap(v, v + n, less);", "MFO::Kern::HeapPush(v, n, less);"),
+                 ("std::pop_heap(v, v + n, less);", "MFO::Kern::HeapPop(v, n, less);"),
+                 ("std::nth_element(v, v + 1, v + n, less);", "MFO::Kern::Sort(v, n, less);")],
+    "include": [("#include <vector>", "#include <cstdint>"), ("#include <span>", "#include <array>"), ("#include <list>", "#include <utility>")],
     "mutable-static": [("static int calls = 0;", "static constexpr int kCalls = 0;"),
                        ("static const float* p = nullptr;", "static const float* const p = nullptr;")],
     "mutable-global": [("int g = 0;", "constexpr int g = 0;"),

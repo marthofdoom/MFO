@@ -120,11 +120,7 @@ namespace MFO::Kern {
     inline void CheckTie(const T& a_a, const T& a_b, Less a_less) {
         if (a_less(a_a, a_b) || a_less(a_b, a_a)) return;
         T x = a_a, y = a_b;
-#if defined(_MSC_VER) && !defined(__clang__)
-        __builtin_zero_non_value_bits(&x); __builtin_zero_non_value_bits(&y);   // klint-allow(builtin-math): the fuzz's host build only
-#else
-        __builtin_clear_padding(&x); __builtin_clear_padding(&y);   // klint-allow(builtin-math): the fuzz's host build only
-#endif
+        __builtin_clear_padding(&x); __builtin_clear_padding(&y);   // klint-allow(builtin-math): the fuzz's g++ build only
         SortTie(&x, &y, sizeof(T));
     }
 #endif
@@ -177,7 +173,7 @@ namespace MFO::Kern {
         a_v[a_n - 1] = top;
         SiftDown(a_v, 0, a_n - 1, a_less);
 #if defined(MFO_SORT_CHECK)
-        CheckTie(top, a_v[0], a_less);   // klint-allow(hd-call): the fuzz's host build only
+        CheckTie(top, a_v[0], a_less);   // klint-allow(hd-call): the fuzz's g++ build only
 #endif
     }
     // Insertion up to 16 elements, else a heap sort. See the head: ties only between identical elements.
@@ -189,7 +185,7 @@ namespace MFO::Kern {
             for (std::size_t n = a_n; n > 1; --n) { const T top = a_v[0]; a_v[0] = a_v[n - 1]; a_v[n - 1] = top; SiftDown(a_v, 0, n - 1, a_less); }
         }
 #if defined(MFO_SORT_CHECK)
-        for (std::size_t i = 1; i < a_n; ++i) CheckTie(a_v[i - 1], a_v[i], a_less);   // klint-allow(hd-call): the fuzz's host build only
+        for (std::size_t i = 1; i < a_n; ++i) CheckTie(a_v[i - 1], a_v[i], a_less);   // klint-allow(hd-call): the fuzz's g++ build only
 #endif
     }
     // The elements a_keep accepts first, each side in its order. a_tmp: room for a_n elements. Returns how many were accepted.

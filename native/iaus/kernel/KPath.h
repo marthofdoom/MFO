@@ -15,7 +15,7 @@
 #include "iaus/kernel/KList.h"
 #include "iaus/kernel/KPrune.h"   // Prune::ClampStd
 
-#include <algorithm>   // std::max / std::min: constexpr, so host and device
+#include <algorithm>   // std::max: constexpr, so host and device
 #include <cstddef>
 #include <cstdint>
 
@@ -50,7 +50,7 @@ namespace MFO::Iaus::Env::path {
             for (int k = 0; k < 3; ++k) { const float ex = q[k + 1]->x - q[k]->x, ey = q[k + 1]->y - q[k]->y, l2 = ex * ex + ey * ey;
                 const float t = l2 > 1e-9f ? Prune::ClampStd(((p.x - q[k]->x) * ex + (p.y - q[k]->y) * ey) / l2, 0.0f, 1.0f) : 0.0f, ox = q[k]->x + t * ex, oy = q[k]->y + t * ey;
                 const float d2 = (ox - p.x) * (ox - p.x) + (oy - p.y) * (oy - p.y); if (d2 < bb) { bb = d2; bx = ox; by = oy; } }
-            const float gl = std::max(1.0f, K::Hypot(c.x - bx, c.y - by)), inl = std::min(8.0f, 0.5f * gl);   // a step inside, so he lands ON the triangle
+            const float gl = std::max(1.0f, K::Hypot(c.x - bx, c.y - by)), inl = K::Min(8.0f, 0.5f * gl);   // a step inside, so he lands ON the triangle
             on.x = bx + (c.x - bx) / gl * inl; on.y = by + (c.y - by) / gl * inl; on.z = q::HeightAt(v, tri, on.x, on.y);
             return on;
         }
@@ -100,7 +100,7 @@ namespace MFO::Iaus::Env::path {
         if (!a_v.weak.empty() && a_v.weak[static_cast<std::size_t>(a_q.fromTri)] != a_v.weak[static_cast<std::size_t>(a_q.toTri)]) return false;   // no link of any kind joins them
         if (Kern::Count(a_s.mark) < n) { if (!Kern::Assign(a_s.mark, n, 0u) || !Kern::Resize(a_s.g, n) || !Kern::Resize(a_s.parent, n) || !Kern::Resize(a_s.state, n) || !Kern::Resize(a_s.entry, n)) { a_s.mark.clear(); return false; } a_s.gen = 0; }
         if (++a_s.gen == 0) { for (std::uint32_t& m : a_s.mark) m = 0u; a_s.gen = 1; }
-        const std::uint32_t gen = a_s.gen; const float hMult = std::min(1.0f, a_t.preferredMult);
+        const std::uint32_t gen = a_s.gen; const float hMult = K::Min(1.0f, a_t.preferredMult);
         auto touch = [&](std::int32_t t) { const std::size_t i = static_cast<std::size_t>(t); if (a_s.mark[i] != gen) { a_s.mark[i] = gen; a_s.g[i] = 1e30f; a_s.parent[i] = -1; a_s.state[i] = 0; } };
         a_s.heap.clear();
         touch(a_q.fromTri); a_s.g[static_cast<std::size_t>(a_q.fromTri)] = 0.0f; a_s.entry[static_cast<std::size_t>(a_q.fromTri)] = a_q.from; a_s.state[static_cast<std::size_t>(a_q.fromTri)] = kOpen;
@@ -152,7 +152,7 @@ namespace MFO::Iaus::Env::path {
             const std::int32_t pd = a_v.tris[static_cast<std::size_t>(a_s.corridor[i - 1].tri)].door; const bool atLeaf = pd >= 0 && a_v.doors[static_cast<std::size_t>(pd)].leaf && a_out.blockDoor == pd;
             // a leaf stands INSIDE the triangle before: the path ends where he came into that triangle, short of the leaf
             const Vec3 at = atLeaf ? (i >= 2 ? a_s.entry[static_cast<std::size_t>(a_s.corridor[i - 1].tri)] : a_q.from) : a_s.entry[static_cast<std::size_t>(a_s.corridor[i].tri)]; const Vec3 c = q::Centroid(a_v, a_s.corridor[i - 1].tri);
-            const float l = std::max(1.0f, K::Hypot(c.x - at.x, c.y - at.y)), inl = std::min(4.0f, 0.5f * l);
+            const float l = std::max(1.0f, K::Hypot(c.x - at.x, c.y - at.y)), inl = K::Min(4.0f, 0.5f * l);
             goal = { at.x + (c.x - at.x) / l * inl, at.y + (c.y - at.y) / l * inl, 0.0f }; goal.z = q::HeightAt(a_v, a_s.corridor[i - 1].tri, goal.x, goal.y);
             a_s.corridor.resize(i); break; }
         if (reach && Kern::Count(a_s.corridor) > 1) {   // the goal lies across a shut leaf inside its own triangle: the path ends where it came into that triangle
@@ -177,7 +177,7 @@ namespace MFO::Iaus::Env::path {
             }
             const bool ccw = Cross2(a_v.verts[T.v[0]], a_v.verts[T.v[1]], a_v.verts[T.v[2]]) >= 0.0f;
             Vec3 l = ccw ? b : a, r = ccw ? a : b;   // facing out of a counter-clockwise triangle across a -> b, b is on the left
-            const float w = Dist(l, r), pull = std::min(inset, 0.45f * w);
+            const float w = Dist(l, r), pull = K::Min(inset, 0.45f * w);
             if (w > 1e-3f) { const Vec3 d{ (r.x - l.x) / w, (r.y - l.y) / w, (r.z - l.z) / w }; l = { l.x + d.x * pull, l.y + d.y * pull, l.z + d.z * pull }; r = { r.x - d.x * pull, r.y - d.y * pull, r.z - d.z * pull }; }
             a_s.portals.push_back({ l, r, tn });
         }

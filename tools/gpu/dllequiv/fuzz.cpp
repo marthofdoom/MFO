@@ -14,6 +14,8 @@
 // reads, the WorthTable and the SpellWorth). In a G4c2 tree the same Generate runs on the views (SnapView, TuningView) into a GeneratedK and must
 // give the same record (stderr: view4c2 ... mismatches 0), and into a deliberately small GeneratedK whose Overflowed() must be true exactly when
 // a list outgrew it, with every list the full output's prefix (stderr: overflow4c2 ... wrong 0).
+// G5a adds the environment queries (iaus/EnvQuery.h: point location, the straight walk, rays, the route search) over random small meshes: EnvProbe.inc
+// (stderr: view5a, overflow5a, list5a, and in the g++ build sorttie: no comparator may leave two different rows equal).
 // It uses only the public iaus/Core.h API (+ Iaus_internal.h's SetFor and Prune.h, G4), whose signatures G3 / G4 left unchanged, so one
 // source compiles against both trees (g4.sh: G4 and its base). tools/gpu/dllequiv/plant.sh proves the fuzz sees a defect in every moved
 // function. fill.inc (gen_fill.py) is the random fill of Facts, generated from each tree's own declaration (the signature line proves the two fills are the same).
@@ -24,6 +26,10 @@
 #include "iaus/Disengage.h"       // G4b: Disengage:: (kernel/KDisengage.h in a G4b tree)
 #include "iaus/Estimate.h"        // G4b: Estimate:: (kernel/KEstimate.h in a G4b tree)
 #include "iaus/Generate.h"        // G4c2: Generate (kernel/KGenerate.h in a G4c2 tree)
+#include "iaus/EnvQuery.h"        // G5a: kernel/KEnvQuery.h, KPath.h
+#if __has_include("iaus/kernel/KPath.h")
+#include "iaus/kernel/KPath.h"
+#endif
 #include "iaus/Snapshot.h"
 #include "iaus/AreaCensus.h"       // G4c1: kernel/KAreaCensus.h in a G4c1 tree
 #include "iaus/ConsumableWorth.h"   // G4c1: kernel/KWorth.h
@@ -37,6 +43,7 @@
 #include "ViewOf.h"
 #endif
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -59,6 +66,9 @@ namespace {
     std::uint64_t g_s4b = 0;   // G4b's own stream (see the G4b block)
     std::uint64_t g_s4c = 0;   // G4c1's own stream (see the G4c1 block)
     std::uint64_t g_s4d = 0;   // G4c2's own stream (see the G4c2 block)
+    std::uint64_t g_s5a = 0;   // G5a's own stream (EnvProbe.inc)
+    long g_sortTies = 0;       // G5a: rows a kernel sort could not tell apart that are not the same bytes (kernel/KList.h MFO_SORT_CHECK)
+    long g_sortNaN = 0;
     std::uint64_t Next() {
         std::uint64_t z = (g_s += 0x9E3779B97F4A7C15ull);
         z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
@@ -376,6 +386,7 @@ namespace {
         if (Ri(3) == 0) g.drinkHealthLine = U01();
         if (Ri(3) == 0) g.touchSpentSec = U01() * 6.0f;
     }
+#include "EnvProbe.inc"
     struct ProbeIn4c { float d[8]; std::uint32_t form[3]; bool b[3]; std::uint32_t id; float fail; float regen; };
     template <class L, class P>
     std::uint32_t IdxOf(const L& a_l, const P* a_p) {
@@ -475,12 +486,25 @@ namespace {
     }
 }
 
+#if defined(MFO_SORT_CHECK) && defined(DLLEQ_ENV5A)
+// Two wall crossings of a ray from a point at infinity both have t = NaN: no order exists, and CastRay's answer does not depend on it (the gap test is
+// false for every pair, so any leaving row blocks at NaN). Counted apart: only rows with real numbers must be told apart.
+namespace MFO::Kern {
+    void SortTie(const void* a_a, const void* a_b, std::size_t a_n) {
+        float x, y; std::memcpy(&x, a_a, 4); std::memcpy(&y, a_b, 4);
+        if (a_n == sizeof(MFO::Iaus::Env::WallCross) && x != x && y != y) ++g_sortNaN;
+        else if (std::memcmp(a_a, a_b, a_n) != 0) ++g_sortTies;
+    }
+}
+#endif
+
 int main(int argc, char** argv) {
     const long cases = argc > 1 ? std::atol(argv[1]) : 20000;
     g_s = argc > 2 ? std::strtoull(argv[2], nullptr, 10) : 1;
     g_s4b = g_s ^ 0x6A09E667F3BCC909ull;
     g_s4c = g_s ^ 0xBB67AE8584CAA73Bull;
     g_s4d = g_s ^ 0x3C6EF372FE94F82Bull;
+    g_s5a = g_s ^ 0xA54FF53A5F1D36F1ull;
     const Tuning& base = DefaultTuning();
     long nCand = 0, nEval = 0, nAct = 0, nHold = 0, nRolled = 0, nPruned = 0, nBad = 0, nTerms = 0, nCapped = 0;
     long g4bAnswers = 0, viewCases = 0, viewMismatch = 0;   // G4b
@@ -816,6 +840,7 @@ int main(int argc, char** argv) {
 #endif
             std::swap(g_s, g_s4d);
         }
+        std::swap(g_s, g_s5a); EnvCase(); std::swap(g_s, g_s5a);   // G5a
         if ((k + 1) % 1000 == 0) std::printf("cases %ld hash %016llx\n", k + 1, static_cast<unsigned long long>(g_h));
     }
     std::printf("coverage candidates %ld evaluated %ld pruned %ld bad_facts %ld capped %ld verdict_act %ld verdict_hold %ld rolled %ld terms %ld\n",
@@ -824,6 +849,8 @@ int main(int argc, char** argv) {
     std::printf("g4c1 answers %ld\n", g4c1Answers);
     std::printf("g4c2 cases %ld actions %ld postures %ld moveOnly %ld pairs %ld max_actions %ld dropped cost %ld class %ld hand %ld target %ld heal_refused %ld\n", g4c2Cases,
                 g4c2Actions, g4c2Postures, g4c2MoveOnly, g4c2Pairs, g4c2Max, g4c2Drop[0], g4c2Drop[1], g4c2Drop[2], g4c2Drop[3], g4c2HealRefused);
+    std::printf("g5a cases %ld invalid %ld rays %ld blocked %ld walks %ld stopped %ld paths %ld reached %ld drops %ld most_crossings %ld\n", g_env.cases, g_env.invalid,
+                g_env.rays, g_env.blocked, g_env.walks, g_env.stopped, g_env.paths, g_env.found, g_env.drops, g_env.crossings);
     std::printf("total cases %ld hash %016llx\n", cases, static_cast<unsigned long long>(g_h));
 #if defined(DLLEQ_VIEW)
     // G4b: the views (kernel/KSnap.h) against the real structs, on stderr (the base tree has no views; plant.sh reads both streams)
@@ -838,6 +865,15 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "view4c2 cases %ld mismatches %ld\n", view4c2Cases, view4c2Mismatch);
     std::fprintf(stderr, "overflow4c2 cases %ld overflowed %ld scratch %ld wrong %ld\n", overflow4c2Cases, overflow4c2Hit,
                  overflow4c2Scratch, overflow4c2Wrong);
+#endif
+#if defined(DLLEQ_ENV5A)
+    // G5a: the queries on the kernel's view, with lists at their stated capacity (never refused), with lists too small, and KList.h's functions
+    std::fprintf(stderr, "view5a cases %ld mismatches %ld refused %ld\n", g_env.viewed, g_env.mismatch, g_env.refused);
+    std::fprintf(stderr, "overflow5a cases %ld refused %ld wrong %ld\n", g_env.tight, g_env.tightRefused, g_env.tightWrong);
+    std::fprintf(stderr, "list5a cases %ld wrong %ld\n", g_env.lists, g_env.listWrong);
+#endif
+#if defined(MFO_SORT_CHECK) && defined(DLLEQ_ENV5A)
+    std::fprintf(stderr, "sorttie %ld nan %ld\n", g_sortTies, g_sortNaN);
 #endif
     return 0;
 }

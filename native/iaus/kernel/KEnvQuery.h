@@ -6,7 +6,7 @@
 // Scratch. The GPU calls the same text with ViewK and ScratchK.
 // The bodies live in Env::q, never beside the host functions of the same names, and call each other as q::X: an unqualified call could bind to the
 // host's out-of-line form through the argument's namespace. The spelling changes: MFO_HD; `const Grid&` -> auto over GridOf(v); std::floor / ceil /
-// sqrt / hypot / fabs -> K::; std::clamp -> Prune::ClampStd (float) or q::ClampInt; std::sort -> Kern::Sort (ties only between identical rows);
+// sqrt / hypot / fabs -> K::; std::clamp -> Prune::ClampStd (float) or q::ClampInt; std::min -> K::Min; std::sort -> Kern::Sort (ties only between identical rows);
 // a.size() -> Kern::Count(a); a float cell number -> int through K::ToInt (x86's answer for a point no cell holds, on every side).
 // THE KERNEL ENTRY of a query that fills a list: TryCastRay (false = the crossing list refused a row: the answer is void, fail the job).
 // TO CHANGE a sight rule: SightTuning (kernel/KEnv.h). A NEW QUERY: its body here, its host wrapper in iaus/EnvQuery.cpp, a dllequiv probe row.
@@ -15,7 +15,7 @@
 #include "iaus/kernel/KList.h"
 #include "iaus/kernel/KPrune.h"   // Prune::ClampStd
 
-#include <algorithm>   // std::max / std::min: constexpr, so host and device
+#include <algorithm>   // std::max: constexpr, so host and device
 #include <cstddef>
 #include <cstdint>
 
@@ -115,7 +115,7 @@ namespace MFO::Iaus::Env::q {
         const Tri& t = a_v.tris[static_cast<std::size_t>(a_tri)]; const Vec3& a = a_v.verts[t.v[0]]; const Vec3& b = a_v.verts[t.v[1]]; const Vec3& c = a_v.verts[t.v[2]];
         if (InTri2(a, b, c, a_x, a_y)) return 0.0f;
         const Vec3* q[4] = { &a, &b, &c, &a }; float bb = 1e30f;
-        for (int k = 0; k < 3; ++k) { float ox, oy; ClosestOnSeg(*q[k], *q[k + 1], a_x, a_y, ox, oy); bb = std::min(bb, (ox - a_x) * (ox - a_x) + (oy - a_y) * (oy - a_y)); }
+        for (int k = 0; k < 3; ++k) { float ox, oy; ClosestOnSeg(*q[k], *q[k + 1], a_x, a_y, ox, oy); bb = K::Min(bb, (ox - a_x) * (ox - a_x) + (oy - a_y) * (oy - a_y)); }
         return K::Sqrt(bb);
     }
 
@@ -154,7 +154,7 @@ namespace MFO::Iaus::Env::q {
                         const float pz = PlaneZ(a, b, cc, px, py), dz = 2.0f * (pz - a_p.z);
                         const float d = K::Sqrt((px - a_p.x) * (px - a_p.x) + (py - a_p.y) * (py - a_p.y) + dz * dz);
                         if (d < bd || (d == bd && best >= 0 && static_cast<std::int32_t>(g.triItems[i]) < best)) { bd = d; best = static_cast<std::int32_t>(g.triItems[i]);
-                            const float gx = (a.x + b.x + cc.x) / 3.0f, gy = (a.y + b.y + cc.y) / 3.0f, gl = std::max(1.0f, K::Hypot(gx - px, gy - py)), in = std::min(0.5f, gl);   // half a unit inside, so the point is IN the triangle
+                            const float gx = (a.x + b.x + cc.x) / 3.0f, gy = (a.y + b.y + cc.y) / 3.0f, gl = std::max(1.0f, K::Hypot(gx - px, gy - py)), in = K::Min(0.5f, gl);   // half a unit inside, so the point is IN the triangle
                             a_on.x = px + (gx - px) / gl * in; a_on.y = py + (gy - py) / gl * in; a_on.z = PlaneZ(a, b, cc, a_on.x, a_on.y); }
                     }
                 } }
@@ -170,7 +170,7 @@ namespace MFO::Iaus::Env::q {
             if (InTri2(a, b, c, w.end.x, w.end.y)) return;
             const Vec3* q[4] = { &a, &b, &c, &a }; float bb = 1e30f, bx = w.end.x, by = w.end.y;
             for (int k = 0; k < 3; ++k) { float ox, oy; ClosestOnSeg(*q[k], *q[k + 1], w.end.x, w.end.y, ox, oy); const float d2 = (ox - w.end.x) * (ox - w.end.x) + (oy - w.end.y) * (oy - w.end.y); if (d2 < bb) { bb = d2; bx = ox; by = oy; } }
-            const float gx = (a.x + b.x + c.x) / 3.0f, gy = (a.y + b.y + c.y) / 3.0f, gl = std::max(1.0f, K::Hypot(gx - bx, gy - by)), in = std::min(0.5f, gl);
+            const float gx = (a.x + b.x + c.x) / 3.0f, gy = (a.y + b.y + c.y) / 3.0f, gl = std::max(1.0f, K::Hypot(gx - bx, gy - by)), in = K::Min(0.5f, gl);
             w.end.x = bx + (gx - bx) / gl * in; w.end.y = by + (gy - by) / gl * in; w.end.z = PlaneZ(a, b, c, w.end.x, w.end.y);
         }
 
@@ -188,7 +188,7 @@ namespace MFO::Iaus::Env::q {
         if (a_tri < 0) return w;
         const float dx = a_to.x - a_from.x, dy = a_to.y - a_from.y, len = K::Hypot(dx, dy);
         if (len < 1e-4f) { w.reached = true; w.zMiss = a_from.z - a_to.z; return w; }
-        std::int32_t cur = a_tri; float tcur = 0.0f; const float back = std::min(0.5f / len, 0.5f); bool seam = false;
+        std::int32_t cur = a_tri; float tcur = 0.0f; const float back = K::Min(0.5f / len, 0.5f); bool seam = false;
         for (int iter = 0; iter < 512; ++iter) {
             const Tri& T = a_v.tris[static_cast<std::size_t>(cur)];
             const Vec3* p[4] = { &a_v.verts[T.v[0]], &a_v.verts[T.v[1]], &a_v.verts[T.v[2]], &a_v.verts[T.v[0]] };
@@ -202,7 +202,7 @@ namespace MFO::Iaus::Env::q {
             }
             const bool closedLeaf = T.door >= 0 && a_v.doors[static_cast<std::size_t>(T.door)].leaf && a_v.doors[static_cast<std::size_t>(T.door)].state != DoorState::Open;
             if (closedLeaf) { float tl; const Vec3 b2{ a_to.x, a_to.y, a_from.z };   // the leaf stands somewhere on this triangle: he stops AT it, the rest of the triangle is floor
-                if (q::LeafCrossed(a_v.doors[static_cast<std::size_t>(T.door)], a_from, b2, tl) && tl >= tcur - 1e-4f && tl <= std::min(bt, 1.0f) + 1e-4f) { const float te = std::max(tcur, tl - 2.0f * back);
+                if (q::LeafCrossed(a_v.doors[static_cast<std::size_t>(T.door)], a_from, b2, tl) && tl >= tcur - 1e-4f && tl <= K::Min(bt, 1.0f) + 1e-4f) { const float te = std::max(tcur, tl - 2.0f * back);
                     w.tri = cur; w.door = T.door; w.hit = Edge::Wall; w.end.x = a_from.x + dx * te; w.end.y = a_from.y + dy * te; w.end.z = q::HeightAt(a_v, cur, w.end.x, w.end.y); w.zMiss = w.end.z - a_to.z; if (seam) OntoTri(a_v, w); return w; } }
             if (bk < 0 && q::OutsideBy(a_v, cur, a_to.x, a_to.y) > 1.0f) { w.tri = cur; w.end.x = a_from.x + dx * tcur; w.end.y = a_from.y + dy * tcur; w.end.z = q::HeightAt(a_v, cur, w.end.x, w.end.y); w.zMiss = w.end.z - a_to.z; return w; }   // a degenerate triangle has no way out and does not hold the goal: not reached
             if (bk < 0 || bt >= 1.0f) { w.reached = true; w.tri = cur; w.end = { a_to.x, a_to.y, q::HeightAt(a_v, cur, a_to.x, a_to.y) }; if (seam) OntoTri(a_v, w); w.zMiss = w.end.z - a_to.z; return w; }
@@ -250,7 +250,7 @@ namespace MFO::Iaus::Env::q {
                     if (t <= 0.0f || t >= tEnd || u < 0.0f || u > 1.0f) continue;
                     const float ez = w.az + u * (w.bz - w.az), rz = a_from.z + t * dz;
                     if (rz < ez + w.lo || rz > ez + w.hi) continue;
-                    if (w.kind == WallKind::Face) { face = true; faceT = std::min(faceT, t); continue; }
+                    if (w.kind == WallKind::Face) { face = true; faceT = K::Min(faceT, t); continue; }
                     a_s.cross.push_back({ t, Cross2(ex, ey, dx, dy) < 0.0f });   // the interior is on the left of a -> b: he leaves it when he heads to its right
                 }
                 return false; });
@@ -265,7 +265,7 @@ namespace MFO::Iaus::Env::q {
         }
         if (!out.clear) return out;
         if (a_t.terrain) {
-            const float zlo = std::min(a_from.z, a_to.z) - 1.0f, zhi = std::max(a_from.z, a_to.z) + 1.0f;
+            const float zlo = K::Min(a_from.z, a_to.z) - 1.0f, zhi = std::max(a_from.z, a_to.z) + 1.0f;
             WalkCells(g, a_from.x, a_from.y, a_to.x, a_to.y, [&](int c) {
                 for (std::uint32_t i = g.triStart[static_cast<std::size_t>(c)]; i < g.triStart[static_cast<std::size_t>(c) + 1]; ++i) {
                     const Tri& T = a_v.tris[g.triItems[i]]; const Vec3& a = a_v.verts[T.v[0]]; const Vec3& b = a_v.verts[T.v[1]]; const Vec3& cc = a_v.verts[T.v[2]];

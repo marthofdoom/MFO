@@ -31,7 +31,8 @@ namespace Probe {
     __device__ inline float Native(int fn, float a, float b) {
         switch (fn) {
             case kSqrt: return sqrtf(a); case kHypot: return hypotf(a, b); case kExp: return expf(a); case kLog: return logf(a); case kPow: return powf(a, b);
-            case kSin: return sinf(a); case kCos: return cosf(a); case kAtan2: return atan2f(a, b); case kAtan: return atanf(a); default: return a / b;
+            case kSin: return sinf(a); case kCos: return cosf(a); case kAtan2: return atan2f(a, b); case kAtan: return atanf(a);
+            case kFloor: return floorf(a); case kCeil: return ceilf(a); default: return a / b;
         }
     }
     __global__ void KKmath(int fn, std::uint64_t base, std::uint32_t n, std::uint32_t* outK, std::uint32_t* outN) {

@@ -7,6 +7,7 @@
 # Both streams are compared (G4b: the views' check against the real structs prints on stderr; G4c1: the view4c line too; G4c2: the
 # view4c2 and overflow4c2 lines too).
 # A row's expression may carry a sed address (`/re/,+2s/.../.../`, G4c1) when the line it edits repeats elsewhere in the file.
+# PAR=<n> builds n rows at once (default 1). ONLY=<regex> runs the rows whose name matches (try new rows before a full run).
 # TO ADD a moved function: one PLANTS row (file|sed expression|name) whose edit changes its result on ordinary inputs.
 set -uo pipefail
 TREE="$(cd "${1:?usage: plant.sh <tree> <out> [cases]}" && pwd)"; OUT="${2:?usage: plant.sh <tree> <out> [cases]}"; CASES="${3:-5000}"
@@ -248,22 +249,102 @@ PLANTS=(
     "native/iaus/kernel/KTuning.h|s/return Kernel::Clamp\(\(t\.emergencyHpHigh - worst\) \/ span, 0\.0f, 1\.0f\);/return Kernel::Clamp((t.emergencyHpHigh - worst) \/ span, 0.0f, 0.9f);/|tuning-emergency"
     "native/iaus/kernel/KTuning.h|s/X\(float, lightDarkHoldSec, 6\.0f\)/X(float, lightDarkHoldSec, 6.5f)/|tuning-view-default"
     "native/iaus/kernel/KReach.h|s/kGate = 1\.05f \/ 1\.15f;/kGate = 1.0f \/ 1.15f;/|reach-kgate"
+    # G5a: the lists and sorts (KList.h), the environment queries (KEnvQuery.h, KPath.h), their kernel twins (KEnv.h) and both sides' forwarders
+    "native/iaus/kernel/KEnvQuery.h|s/return ax \* by - ay \* bx;/return ax * by - 0.999f * ay * bx;/|env-cross2"
+    "native/iaus/kernel/KEnvQuery.h|s/return Cross2\(b\.x - a\.x, b\.y - a\.y, c\.x - a\.x, c\.y - a\.y\);/return -Cross2(b.x - a.x, b.y - a.y, c.x - a.x, c.y - a.y);/|env-area2"
+    "native/iaus/kernel/KEnvQuery.h|s/< -0\.05f \* K::Sqrt/< -0.5f * K::Sqrt/|env-intri2"
+    "native/iaus/kernel/KEnvQuery.h|s/return a\.z \+ wb \* \(b\.z - a\.z\) \+ wc \* \(c\.z - a\.z\);/return a.z + wb * (b.z - a.z);/|env-planez"
+    "native/iaus/kernel/KEnvQuery.h|s/if \(K::Abs\(d\) < 1e-6f\) return \(a\.z \+ b\.z \+ c\.z\) \/ 3\.0f;/if (K::Abs(d) < 1e-6f) return a.z;/|env-planez-degenerate"
+    "native/iaus/kernel/KEnvQuery.h|s/\(y - a\.y\) \* ey\) \/ l2, 0\.0f, 1\.0f\)/(y - a.y) * ey) \/ l2, 0.1f, 1.0f)/|env-closestonseg"
+    "native/iaus/kernel/KEnvQuery.h|s/if \(t <= 1e-4f .. t >= 1\.0f - 1e-4f\) return false;/if (t <= 0.2f) return false;/|env-segtri"
+    "native/iaus/kernel/KEnvQuery.h|s/for \(int guard = g\.nx \+ g\.ny \+ 4; guard > 0; --guard\)/for (int guard = 2; guard > 0; --guard)/|env-walkcells"
+    "native/iaus/kernel/KEnvQuery.h|s/return cy \* g\.nx \+ cx;/return cy * g.nx + 0 * cx;/|env-cellof"
+    "native/iaus/kernel/KEnvQuery.h|s/return PlaneZ\(a_v\.verts\[t\.v\[0\]\], a_v\.verts\[t\.v\[1\]\], a_v\.verts\[t\.v\[2\]\], a_x, a_y\);/return PlaneZ(a_v.verts[t.v[0]], a_v.verts[t.v[1]], a_v.verts[t.v[2]], a_x, a_x);/|env-heightat"
+    "native/iaus/kernel/KEnvQuery.h|s/\(a\.z \+ b\.z \+ c\.z\) \/ 3\.0f \};/(a.z + b.z + b.z) \/ 3.0f };/|env-centroid"
+    "native/iaus/kernel/KEnvQuery.h|s/return K::Sqrt\(bb\);/return bb;/|env-outsideby"
+    "native/iaus/kernel/KEnvQuery.h|s/if \(d < bd\) \{ bd = d; best = static_cast<std::int32_t>\(g\.triItems\[i\]\); \}/if (d <= 0.5f * bd) { bd = d; best = static_cast<std::int32_t>(g.triItems[i]); }/|env-triat"
+    "native/iaus/kernel/KEnvQuery.h|s/dz = 2\.0f \* \(pz - a_p\.z\);/dz = 1.0f * (pz - a_p.z);/|env-nearesttri"
+    "native/iaus/kernel/KEnvQuery.h|s/in = std::min\(0\.5f, gl\);   \/\/ half a unit/in = std::min(0.6f, gl);   \/\/ half a unit/|env-nearesttri-inset"
+    "native/iaus/kernel/KEnvQuery.h|s/in = std::min\(0\.5f, gl\);$/in = std::min(0.9f, gl);/|env-ontotri"
+    "native/iaus/kernel/KEnvQuery.h|s/if \(!a_d\.leaf\) return false;/if (a_d.leaf) return false;/|env-leafcrossed"
+    "native/iaus/kernel/KEnvQuery.h|s/back = std::min\(0\.5f \/ len, 0\.5f\)/back = std::min(0.8f \/ len, 0.5f)/|env-walkline-back"
+    "native/iaus/kernel/KEnvQuery.h|s/if \(a_who\.large && \(N\.flags & kTriNoLarge\)\) cross = false;/if (N.flags \& kTriNoLarge) cross = false;/|env-walkline-large"
+    "native/iaus/kernel/KEnvQuery.h|s/w\.hitEdge = static_cast<std::int8_t>\(bk\);/w.hitEdge = 0;/|env-walkline-edge"
+    "native/iaus/kernel/KEnvQuery.h|s/1\.0f - a_endMargin \/ len3 : 1\.0f;/1.0f : 1.0f;/|env-castray-margin"
+    "native/iaus/kernel/KEnvQuery.h|s/a\.t < b\.t .. \(a\.t == b\.t && a\.leaving && !b\.leaving\)/a.t > b.t/|env-castray-sort"
+    "native/iaus/kernel/KEnvQuery.h|s/a_v\.interior \? a_t\.gapU : a_t\.gapExteriorU/a_v.interior ? a_t.gapU : a_t.gapU/|env-castray-gap"
+    "native/iaus/kernel/KEnvQuery.h|s/if \(dx \* nx \+ dy \* ny \+ dz \* nz <= 0\.0f\) continue; \}/continue; }/|env-castray-frombelow"
+    "native/iaus/kernel/KEnvQuery.h|s/if \(rz >= d\.z0 - a_t\.wallBelow && rz <= d\.z1\) block/if (rz >= d.z0 \&\& rz <= d.z1) block/|env-castray-leaf"
+    "native/iaus/kernel/KEnvQuery.h|s/^        a_s\.DropFlags\(\);$//|env-trycastray-flags"
+    "native/iaus/kernel/KEnvQuery.h|s/a_out = q::CastRay\(a_v, a_from, a_to, a_s, a_t, a_endMargin\);/a_out = q::CastRay(a_v, a_from, a_to, a_s, a_t, 0.0f);/|env-trycastray-margin"
+    "native/iaus/kernel/KPath.h|s/return K::Sqrt\(\(a\.x - b\.x\)/return 1.01f * K::Sqrt((a.x - b.x)/|path-dist"
+    "native/iaus/kernel/KPath.h|s/return \(a\.x - o\.x\) \* \(b\.y - o\.y\) - /return 0.0f - /|path-cross2"
+    "native/iaus/kernel/KPath.h|s/K::Abs\(a\.x - b\.x\) < 1e-3f && K::Abs\(a\.y - b\.y\) < 1e-3f;/K::Abs(a.x - b.x) < 60.0f;/|path-same2"
+    "native/iaus/kernel/KPath.h|s/if \(t\.flags & kTriWater\) m \*= pt\.waterMult;/if (t.flags \& kTriWater) m *= pt.preferredMult;/|path-trimult"
+    "native/iaus/kernel/KPath.h|s/Kern::HeapPush\(h\.data\(\), Kern::Count\(h\), \[\]\(const SearchNode& a, const SearchNode& b\) \{ return a\.f > b\.f/Kern::HeapPush(h.data(), Kern::Count(h), [](const SearchNode\& a, const SearchNode\& b) { return a.f < b.f/|path-push"
+    "native/iaus/kernel/KPath.h|s/Kern::HeapPop\(h\.data\(\), Kern::Count\(h\), \[\]\(const SearchNode& a, const SearchNode& b\) \{ return a\.f > b\.f/Kern::HeapPop(h.data(), Kern::Count(h), [](const SearchNode\& a, const SearchNode\& b) { return a.f < b.f/|path-pop"
+    "native/iaus/kernel/KPath.h|s/inl = std::min\(8\.0f, 0\.5f \* gl\);/inl = std::min(9.0f, 0.5f * gl);/|path-closestin"
+    "native/iaus/kernel/KPath.h|s/if \(Same2\(apex, right\) .. Cross2\(apex, left, nr\) < 0\.0f\)/if (Same2(apex, right))/|path-funnel-right"
+    "native/iaus/kernel/KPath.h|s/if \(Same2\(apex, left\) .. Cross2\(apex, right, nl\) > 0\.0f\)/if (Same2(apex, left))/|path-funnel-left"
+    "native/iaus/kernel/KPath.h|s/hMult = std::min\(1\.0f, a_t\.preferredMult\);/hMult = 3.0f;/|path-heuristic"
+    "native/iaus/kernel/KPath.h|s/if \(dz > a_q\.who\.maxDrop\) continue;/if (dz > 2.0f * a_q.who.maxDrop) continue;/|path-maxdrop"
+    "native/iaus/kernel/KPath.h|s/if \(a_q\.who\.large && \(N\.flags & kTriNoLarge\)\) continue;/if (N.flags \& kTriNoLarge) continue;/|path-large"
+    "native/iaus/kernel/KPath.h|s/cost \+= a_t\.doorOpenU; else/cost += 0.0f; else/|path-dooropen"
+    "native/iaus/kernel/KPath.h|/len = std::max\(1\.0f, Dist\(a_q\.from, a_q\.to\)\)/s/lt - 4\.0f \/ len/lt - 8.0f \/ len/|path-shutleaf-same"
+    "native/iaus/kernel/KPath.h|/len = std::max\(1\.0f, Dist\(in, a_q\.to\)\)/s/lt - 4\.0f \/ len/lt - 8.0f \/ len/|path-shutleaf-goal"
+    "native/iaus/kernel/KPath.h|s/if \(wk\.At\(\) && !dear\(from, nx\.p\)\) continue; \}/if (wk.At()) continue; }/|path-dear"
+    "native/iaus/kernel/KPath.h|s/const float w = Dist\(l, r\), pull = std::min\(inset, 0\.45f \* w\);/const float w = Dist(l, r), pull = 0.45f * w;/|path-inset"
+    "native/iaus/kernel/KPath.h|s/if \(nz > z\) a_out\.climb \+= nz - z; else/if (nz > z + 5.0f) a_out.climb += nz - z; else/|path-climb"
+    "native/iaus/kernel/KPath.h|s/if \(a_s\.mark\[i\] != gen\) \{ a_s\.mark\[i\] = gen;/if (a_s.mark[i] == 0) { a_s.mark[i] = gen;/|path-generation"
+    "native/iaus/kernel/KPath.h|s/\(Kern::Count\(a_q\.avoid\) == n \? a_q\.avoid\[ci\] : 1\.0f\)/1.0f/|path-avoid"
+    "native/iaus/kernel/KPath.h|s/\{ a_s\.mark\.clear\(\); return false; \}/{ a_s.mark.clear(); }/|path-grow-refused"
+    "native/iaus/kernel/KPath.h|s/MFO_HD std::int32_t TriAt\(const V& a_v, Vec3 a_p\) const \{ return q::TriAt\(a_v, a_p\); \}/MFO_HD std::int32_t TriAt(const V\&, Vec3) const { return 0; }/|path-kernelops-triat"
+    "native/iaus/kernel/KPath.h|s/return q::WalkLine\(a_v, a_tri, a_from, a_to, a_who\);/return q::WalkLine(a_v, a_tri, a_from, a_from, a_who);/|path-kernelops-walkline"
+    "native/iaus/kernel/KPath.h|s/a_s\.DropFlags\(\); a_out\.pts\.Reset\(\);/a_out.pts.Reset();/|path-try-flags"
+    "native/iaus/kernel/KPath.h|s/return !a_s\.Overflowed\(\) && !a_out\.Overflowed\(\);/return !a_s.Overflowed();/|path-try-pathflag"
+    "native/iaus/EnvQuery.h|s/\{ return Env::TriAt\(a_v, a_p\); \}/{ (void)a_v; (void)a_p; return 0; }/|env-hostops-triat"
+    "native/iaus/EnvQuery.h|s/return Env::WalkLine\(a_v, a_tri, a_from, a_to, a_who\);/return Env::WalkLine(a_v, a_tri, a_from, a_from, a_who);/|env-hostops-walkline"
+    "native/iaus/EnvQuery.cpp|s/return q::NearestTri\(a_v, a_p, a_maxDist, a_on\);/return q::NearestTri(a_v, a_p, 0.5f * a_maxDist, a_on);/|env-host-nearesttri"
+    "native/iaus/EnvQuery.cpp|s/return q::CastRay\(a_v, a_from, a_to, a_s, a_t, a_endMargin\);/return q::CastRay(a_v, a_from, a_to, a_s, a_t, 0.0f);/|env-host-castray"
+    "native/iaus/EnvQuery.cpp|s/k\.crossCap = static_cast<int>\(std::min/k.crossCap = static_cast<int>(most) \/ 4 + 0 * static_cast<int>(std::min/|env-kernelview-crosscap"
+    "native/iaus/EnvQuery.cpp|s/k\.interior = a_v\.interior;/k.interior = true;/|env-kernelview-interior"
+    "native/iaus/kernel/KEnv.h|s/return \{ a_tris, 3 \* a_tris \+ 1, a_tris, a_tris, 2 \* a_tris \+ 2, a_crossCap \};/return { a_tris, a_tris \/ 2, a_tris, a_tris, 2 * a_tris + 2, a_crossCap };/|env-caps-heap"
+    "native/iaus/kernel/KEnv.h|s/return \{ a_tris, 3 \* a_tris \+ 1, a_tris, a_tris, 2 \* a_tris \+ 2, a_crossCap \};/return { a_tris, 3 * a_tris + 1, a_tris, a_tris, a_tris \/ 8, a_crossCap };/|env-caps-path"
+    "native/iaus/kernel/KEnv.h|s/portals\.overflow .. cross\.overflow;/portals.overflow;/|env-scratch-overflow"
+    "native/iaus/kernel/KEnv.h|s/MFO_HD void Clear\(\) \{ pts\.clear\(\);/MFO_HD void Clear() {/|env-pathk-clear"
+    "native/iaus/kernel/KEnv.h|s/return reached && zMiss <= a_tol && zMiss >= -a_tol;/return reached;/|env-walk-at"
+    "native/iaus/kernel/KList.h|s/for \(; j > 0 && a_less\(x, a_v\[j - 1\]\); --j\)/for (; j > 1 \&\& a_less(x, a_v[j - 1]); --j)/|list-insertion"
+    "native/iaus/kernel/KList.h|s/for \(; j > 0 && a_less\(x, a_v\[j - 1\]\); --j\)/for (; j > 0 \&\& !a_less(a_v[j - 1], x); --j)/|list-stable"
+    "native/iaus/kernel/KList.h|s/for \(std::size_t i = a_n \/ 2; i-- > 0;\)/for (std::size_t i = a_n \/ 4; i-- > 0;)/|list-heapsort"
+    "native/iaus/kernel/KList.h|s/if \(c \+ 1 < a_n && a_less\(a_v\[c\], a_v\[c \+ 1\]\)\) \+\+c;/if (c + 1 < a_n) ++c;/|list-siftdown"
+    "native/iaus/kernel/KList.h|s/for \(; i > 0; i = \(i - 1\) \/ 2\) \{/for (; i > 2; i = (i - 1) \/ 2) {/|list-heappush"
+    "native/iaus/kernel/KList.h|s/for \(std::size_t i = 0; i < r; \+\+i\) a_v\[k \+ i\] = a_tmp\[i\];/for (std::size_t i = 0; i < r; ++i) a_v[k + i] = a_tmp[r - 1 - i];/|list-partition"
+    "native/iaus/kernel/KList.h|s/lo \+= half \+ 1; n -= half \+ 1;/lo += half + 1; n -= half;/|list-lowerbound"
+    "native/iaus/kernel/KList.h|s/for \(std::size_t i = 0, j = a_n; i \+ 1 < j; \+\+i\)/for (std::size_t i = 0, j = a_n; i + 2 < j; ++i)/|list-reverse"
+    "native/iaus/kernel/KList.h|s/if \(count >= cap\) \{ overflow = true; return false; \}/if (count >= cap) { return false; }/|list-spanvec-flag"
+    "native/iaus/kernel/KList.h|s/if \(used > room\) \{ overflow = true; return SpanVec<T>\(\); \}/if (used > room) { return SpanVec<T>(); }/|list-carver"
 )
 "$HERE/build.sh" "$TREE" "$OUT/clean" gxx > "$OUT/clean.build.log" 2>&1 || { echo "plant: the clean build failed"; tail -5 "$OUT/clean.build.log"; exit 2; }
 "$OUT/clean/fuzz" "$CASES" 1 > "$OUT/clean.txt" 2>&1 || { echo "plant: the clean run failed"; exit 2; }   # both streams, as a planted run (G4b: the view line is on stderr)
-bad=0; caught=0
-for row in "${PLANTS[@]}"; do
-    IFS='|' read -r f expr name <<<"$row"
+one() {   # one <row>: build and run it, print its verdict line
+    local f expr name d n; IFS='|' read -r f expr name <<<"$1"
     d="$OUT/$name"; rm -rf "$d"; mkdir -p "$d/src"
-    cp -r "$TREE/native" "$TREE/tools" "$d/src/" 2>/dev/null || { echo "plant $name: copy failed"; exit 2; }
+    cp -r "$TREE/native" "$TREE/tools" "$d/src/" 2>/dev/null || { echo "COPY $name: copy failed"; return; }
     n="$(sed -nE "${expr}p" "$d/src/$f" | wc -l)"
-    if [[ "$n" != 1 ]]; then echo "NOMATCH $name: the edit matched $n lines of $f (must be 1)"; bad=1; continue; fi
+    if [[ "$n" != 1 ]]; then echo "NOMATCH $name: the edit matched $n lines of $f (must be 1)"; rm -rf "$d/src"; return; fi
     sed -i -E "$expr" "$d/src/$f"
-    if ! "$HERE/build.sh" "$d/src" "$d/fz" gxx > "$d/build.log" 2>&1; then echo "BUILD $name: the planted tree does not build"; tail -3 "$d/build.log"; bad=1; continue; fi
-    "$d/fz/fuzz" "$CASES" 1 > "$d/out.txt" 2>&1
-    if cmp -s "$OUT/clean.txt" "$d/out.txt"; then echo "MISSED $name: the fuzz output did not change"; bad=1
-    else echo "caught $name"; caught=$((caught + 1)); fi
-    rm -rf "$d/src"
+    if ! "$HERE/build.sh" "$d/src" "$d/fz" gxx > "$d/build.log" 2>&1; then echo "BUILD $name: the planted tree does not build: $(grep -m1 error "$d/build.log")"; rm -rf "$d/src"; return; fi
+    timeout 300 "$d/fz/fuzz" "$CASES" 1 > "$d/out.txt" 2>&1
+    if cmp -s "$OUT/clean.txt" "$d/out.txt"; then echo "MISSED $name: the fuzz output did not change"; else echo "caught $name"; fi
+    rm -rf "$d/src" "$d/fz"; }
+RUN=(); for row in "${PLANTS[@]}"; do [[ -z "${ONLY:-}" || "${row##*|}" =~ $ONLY ]] && RUN+=("$row"); done
+: > "$OUT/rows.txt"
+for row in "${RUN[@]}"; do
+    while (( $(jobs -rp | wc -l) >= ${PAR:-1} )); do wait -n || true; done
+    one "$row" >> "$OUT/rows.txt" &
 done
-echo "plant: caught $caught of ${#PLANTS[@]} planted defects over $CASES cases"
-exit $bad
+wait
+sort "$OUT/rows.txt"
+caught="$(grep -c '^caught ' "$OUT/rows.txt")"
+echo "plant: caught $caught of ${#RUN[@]} planted defects over $CASES cases${ONLY:+ (only $ONLY)}"
+[[ ${#RUN[@]} -gt 0 && "$caught" == "${#RUN[@]}" ]]

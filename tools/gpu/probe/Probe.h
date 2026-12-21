@@ -8,8 +8,8 @@
 
 namespace Probe {
 
-    enum Fn : int { kSqrt = 0, kHypot, kExp, kLog, kPow, kSin, kCos, kAtan2, kAtan, kDiv, kFnN };
-    inline constexpr const char* kFnNames[kFnN] = { "Sqrt", "Hypot", "Exp", "Log", "Pow", "Sin", "Cos", "Atan2", "Atan", "Div" };
+    enum Fn : int { kSqrt = 0, kHypot, kExp, kLog, kPow, kSin, kCos, kAtan2, kAtan, kDiv, kFloor, kCeil, kFnN };   // new ones at the end: a function's number seeds its inputs
+    inline constexpr const char* kFnNames[kFnN] = { "Sqrt", "Hypot", "Exp", "Log", "Pow", "Sin", "Cos", "Atan2", "Atan", "Div", "Floor", "Ceil" };
 
     MFO_HD inline std::uint64_t Mix64(std::uint64_t z) { z += 0x9E3779B97F4A7C15ULL; z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL; z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL; return z ^ (z >> 31); }
     MFO_HD inline float U(std::uint64_t h, float lo, float hi) { return lo + (hi - lo) * (static_cast<float>(h >> 40) * (1.0f / 16777216.0f)); }
@@ -53,13 +53,15 @@ namespace Probe {
                 break;
             case kSin: case kCos: a = (h & 4) ? U(h, -10.0f, 10.0f) : U(h, -1e5f, 1e5f); b = 0.0f; break;
             case kAtan: a = U(h, -100.0f, 100.0f); b = 0.0f; break;
+            case kFloor: case kCeil: a = (h & 4) ? U(h, -4.0f, 4.0f) : (h & 8) ? U(h, -1e4f, 1e4f) : U(h, -1.7e7f, 1.7e7f); b = 0.0f; break;   // G5a: past 2^23 too
             default: a = K::FromBits(static_cast<std::uint32_t>(h >> 32)); b = K::FromBits(static_cast<std::uint32_t>(h2 >> 32)); dom = false; break;   // kDiv: every pattern
         }
     }
     MFO_HD inline float Eval(int fn, float a, float b) {
         switch (fn) {
             case kSqrt: return K::Sqrt(a); case kHypot: return K::Hypot(a, b); case kExp: return K::Exp(a); case kLog: return K::Log(a); case kPow: return K::Pow(a, b);
-            case kSin: return K::Sin(a); case kCos: return K::Cos(a); case kAtan2: return K::Atan2(a, b); case kAtan: return K::Atan(a); default: return a / b;
+            case kSin: return K::Sin(a); case kCos: return K::Cos(a); case kAtan2: return K::Atan2(a, b); case kAtan: return K::Atan(a);
+            case kFloor: return K::Floor(a); case kCeil: return K::Ceil(a); default: return a / b;
         }
     }
 
