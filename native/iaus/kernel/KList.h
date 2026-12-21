@@ -8,6 +8,9 @@
 //   SpanVec<T>     a bound that comes from the job's input: the storage is the caller's. A SpanVec is a VIEW: a copy shares the elements.
 //   Carver         hands out SpanVecs from one block of memory, or only measures it (no block): one function states a layout and its size.
 //   Len / Count    a list's size as an int / a std::size_t: std::vector and std::span say size_t, KSpan says int (klint rule list-size).
+//   KPair, KMap<K, V>, KSet<K>   std::pair, std::map and std::set as the pass uses them (G5b): a sorted SpanVec, so iteration is in key order as theirs.
+//                  Its rows are trivially copyable. A map's try_emplace / [] past the bound sets `overflow` and answers a spare row no reader finds.
+//   EraseAt, EraseIf   vector::erase(begin + i); std::erase_if (which it calls for a standard container).
 //   Assign / Resize   true when the list now has a_n elements (always on the host), false when it refused. Ask before indexing up to a_n.
 //   Sort, StableSort, StablePartition, LowerBound, HeapPush, HeapPop, Reverse   for all three compilers (klint rule std-algo refuses the std
 //                  ones in a kernel file): no allocation, no recursion. Sort is not stable: its comparator must be a total order over the
@@ -16,6 +19,7 @@
 // TO ADD a list function: here, on both list types.
 #include "iaus/kernel/KCore.h"
 
+#include <compare>
 #include <cstddef>
 #include <cstdint>
 #include <type_traits>
@@ -79,6 +83,11 @@ namespace MFO::Kern {
             for (std::size_t i = size(); i < n; ++i) items[i] = T{};
             count = static_cast<int>(n);
         }
+        MFO_HD constexpr void resize(std::size_t n, const T& v) {
+            if (n > static_cast<std::size_t>(cap)) { overflow = true; return; }
+            for (std::size_t i = size(); i < n; ++i) items[i] = v;
+            count = static_cast<int>(n);
+        }
         MFO_HD constexpr void assign(std::size_t n, const T& v) {
             if (n > static_cast<std::size_t>(cap)) { overflow = true; return; }
             for (std::size_t i = 0; i < n; ++i) items[i] = v;
@@ -112,6 +121,93 @@ namespace MFO::Kern {
     [[nodiscard]] MFO_HD constexpr bool Assign(L& a_l, std::size_t a_n, const V& a_v) { a_l.assign(a_n, a_v); return Count(a_l) == a_n; }
     template <class L>
     [[nodiscard]] MFO_HD constexpr bool Resize(L& a_l, std::size_t a_n) { a_l.resize(a_n); return Count(a_l) == a_n; }
+
+    // ── rows of two, maps and sets (G5b) ──
+    // std::pair's members and order, trivially copyable (std::pair's assignment is not). Host and kernel use it alike.
+    template <class A, class B>
+    struct KPair { A first{}; B second{}; auto operator<=>(const KPair&) const = default; };
+
+    // std::map's spelling over caller storage, sorted by K's `<`.
+    template <class K, class V>
+    struct KMap {
+        using Row = KPair<K, V>;
+        struct Ins { Row* first; bool second; };
+        SpanVec<Row> rows;
+        Row spare{};       // what a refused try_emplace / [] answers: written by its caller, read by nobody
+        MFO_HD constexpr std::size_t size() const { return rows.size(); }
+        MFO_HD constexpr bool empty() const { return rows.empty(); }
+        MFO_HD constexpr void clear() { rows.clear(); }
+        [[nodiscard]] MFO_HD constexpr bool Overflowed() const { return rows.overflow; }
+        MFO_HD constexpr Row* begin() { return rows.begin(); }
+        MFO_HD constexpr Row* end() { return rows.end(); }
+        MFO_HD constexpr const Row* begin() const { return rows.begin(); }
+        MFO_HD constexpr const Row* end() const { return rows.end(); }
+        MFO_HD constexpr int At(const K& a_k) const {   // the first row not less than a_k
+            int lo = 0;
+            for (int n = rows.count; n > 0;) { const int half = n / 2; if (rows.items[lo + half].first < a_k) { lo += half + 1; n -= half + 1; } else n = half; }
+            return lo;
+        }
+        MFO_HD constexpr Row* find(const K& a_k) { const int i = At(a_k); return i < rows.count && !(a_k < rows.items[i].first) ? rows.items + i : rows.end(); }
+        MFO_HD constexpr const Row* find(const K& a_k) const { const int i = At(a_k); return i < rows.count && !(a_k < rows.items[i].first) ? rows.items + i : rows.end(); }
+        MFO_HD constexpr std::size_t count(const K& a_k) const { return find(a_k) != end() ? 1u : 0u; }
+        MFO_HD constexpr Ins try_emplace(const K& a_k, const V& a_v = V{}) {
+            const int i = At(a_k);
+            if (i < rows.count && !(a_k < rows.items[i].first)) return { rows.items + i, false };
+            if (rows.count >= rows.cap) { rows.overflow = true; spare = Row{ a_k, a_v }; return { &spare, false }; }
+            for (int j = rows.count; j > i; --j) rows.items[j] = rows.items[j - 1];
+            rows.items[i] = Row{ a_k, a_v }; ++rows.count;
+            return { rows.items + i, true };
+        }
+        MFO_HD constexpr V& operator[](const K& a_k) { return try_emplace(a_k).first->second; }
+    };
+    template <class K, class V>
+    [[nodiscard]] MFO_HD inline KMap<K, V> TakeMap(Carver& a_c, int a_n) { KMap<K, V> m; m.rows = a_c.Take<KPair<K, V>>(a_n); return m; }
+
+    // std::set's.
+    template <class K>
+    struct KSet {
+        SpanVec<K> rows;
+        MFO_HD constexpr std::size_t size() const { return rows.size(); }
+        MFO_HD constexpr bool empty() const { return rows.empty(); }
+        MFO_HD constexpr void clear() { rows.clear(); }
+        [[nodiscard]] MFO_HD constexpr bool Overflowed() const { return rows.overflow; }
+        MFO_HD constexpr const K* begin() const { return rows.begin(); }
+        MFO_HD constexpr const K* end() const { return rows.end(); }
+        MFO_HD constexpr int At(const K& a_k) const {
+            int lo = 0;
+            for (int n = rows.count; n > 0;) { const int half = n / 2; if (rows.items[lo + half] < a_k) { lo += half + 1; n -= half + 1; } else n = half; }
+            return lo;
+        }
+        MFO_HD constexpr std::size_t count(const K& a_k) const { const int i = At(a_k); return i < rows.count && !(a_k < rows.items[i]) ? 1u : 0u; }
+        MFO_HD constexpr bool insert(const K& a_k) {   // true: it was not there and is now (std::set's .second)
+            const int i = At(a_k);
+            if (i < rows.count && !(a_k < rows.items[i])) return false;
+            if (rows.count >= rows.cap) { rows.overflow = true; return false; }
+            for (int j = rows.count; j > i; --j) rows.items[j] = rows.items[j - 1];
+            rows.items[i] = a_k; ++rows.count;
+            return true;
+        }
+    };
+
+    template <class L>
+    MFO_HD constexpr void EraseAt(L& a_l, std::size_t a_i) {
+        for (std::size_t j = a_i; j + 1 < Count(a_l); ++j) a_l[j] = a_l[j + 1];
+        a_l.pop_back();
+    }
+    // The rows a_drop accepts go, the others keep their order. Returns how many went.
+    template <class T, class Drop>
+    MFO_HD constexpr std::size_t erase_if(SpanVec<T>& a_l, Drop a_drop) {
+        int k = 0;
+        for (int i = 0; i < a_l.count; ++i) if (!a_drop(a_l.items[i])) { if (k != i) a_l.items[k] = a_l.items[i]; ++k; }
+        const int gone = a_l.count - k;
+        a_l.count = k;
+        return static_cast<std::size_t>(gone);
+    }
+    template <class K, class V, class Drop>
+    MFO_HD constexpr std::size_t erase_if(KMap<K, V>& a_m, Drop a_drop) { return erase_if(a_m.rows, a_drop); }
+    // Found by the list's own namespace: std::erase_if for std::vector and std::map, the two above for ours.
+    template <class L, class Drop>
+    MFO_HD constexpr std::size_t EraseIf(L& a_l, Drop a_drop) { return static_cast<std::size_t>(erase_if(a_l, a_drop)); }
 
     // ── sorts and heaps ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 #if defined(MFO_SORT_CHECK)

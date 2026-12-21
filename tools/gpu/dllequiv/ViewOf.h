@@ -18,6 +18,12 @@
 #include "iaus/kernel/KTuning.h"
 #endif
 
+// G5b: the movement pass's tuning view, in a tree that has it (DLLEQ_VIEW5B: kernel/KSpots.h is G5b's)
+#if __has_include("iaus/kernel/KSpots.h")
+#define DLLEQ_VIEW5B 1
+#include "iaus/kernel/KTuning.h"
+#endif
+
 #include <cstring>
 #include <deque>
 #include <string>
@@ -143,6 +149,18 @@ namespace DllEquiv {
 #undef DLLEQ_COPY
     };
 
+#if defined(DLLEQ_VIEW5B)
+    // The curve table stays the Tuning's: a_t must outlive the view.
+    inline MoveTuningView MoveOf(const Tuning& a) {
+        MoveTuningView v;
+#define DLLEQ_COPY(T, n, d) v.n = a.n;
+        MFO_K_MOVE_SCALARS(DLLEQ_COPY)
+#undef DLLEQ_COPY
+        v.curve = a.curve.data();
+        return v;
+    }
+#endif
+
     // How many scalar defaults of the views differ (bit for bit) from the host structs' (0 = the X-lists carry the host's defaults). a_names: the
     // members that differ, for the harness row (MFO-B1002) and the fuzz line.
     inline int DefaultMismatches(std::string* a_names = nullptr) {
@@ -175,6 +193,9 @@ namespace DllEquiv {
             const Tuning h{}; const TuningView v{}; MFO_K_TUNING_SCALARS(DLLEQ_CMP)
             if (std::memcmp(&h.worth, &v.worth, sizeof(WorthTable)) != 0 || std::memcmp(&h.spellWorth, &v.spellWorth, sizeof(SpellWorth)) != 0) off("worth/spellWorth");
         }
+#endif
+#if defined(DLLEQ_VIEW5B)
+        { const Tuning h{}; const MoveTuningView v{}; MFO_K_MOVE_SCALARS(DLLEQ_CMP) }
 #endif
 #undef DLLEQ_CMP
         return bad;

@@ -33,6 +33,8 @@ namespace MFO::Iaus::Kernel {
         const float* school = nullptr;
         Kern::KSpan<const ProfileWeight> weights;
         Kern::KSpan<const ProfileCurve> curves;
+        const float* spot = nullptr;   // kSpotKindCount, kHoldCons: the movement pass's (G5b, kernel/KSpots.h). The action scorer reads neither
+        const float* hold = nullptr;
     };
 
     // A Tuning as the scorer reads it (iaus/Catalogue.cpp TuneView builds it; each scalar is the Tuning member of the same name, postureDist is

@@ -14,8 +14,8 @@ int Rk(int n) { std::swap(g_s, g_s5k); const int r = Ri(n); std::swap(g_s, g_s5k
 struct Mesh { std::vector<Env::Vec3> verts; std::vector<Env::Tri> tris; std::vector<Env::Door> doors; std::vector<Env::Wall> walls;
               std::vector<std::uint32_t> walk, weak; Env::Grid grid; Env::View view; float w = 0, h = 0; };
 
-void RandMesh(Mesh& m) {
-    const int nx = 2 + Ri(5), ny = 2 + Ri(5), floors = Ri(3) == 0 ? 2 : 1; const float step = 90.0f + U01() * 200.0f;
+void RandMesh(Mesh& m, int a_least = 2, int a_more = 5) {   // squares a side: a_least .. a_least + a_more - 1
+    const int nx = a_least + Ri(a_more), ny = a_least + Ri(a_more), floors = Ri(3) == 0 ? 2 : 1; const float step = 90.0f + U01() * 200.0f;
     m.w = static_cast<float>(nx) * step; m.h = static_cast<float>(ny) * step;
     std::vector<int> cellTri;   // per floor and square, its first triangle or -1
     for (int f = 0; f < floors; ++f) {
