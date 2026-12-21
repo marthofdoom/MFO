@@ -1,5 +1,7 @@
 # GPU sim slice G6: the rollout world in the kernel subset, and G7 / G8 / G10 checked against it (plan)
 
+> **Superseded where they differ by marth's rulings of 2026-12-21, at the top of `gpu-architect-assessment.md`.**
+
 Fable plan, 2026-12-21, on main `c75b3cfb` (G0 to G5a merged, G5b being coded, G5c next). No production code here. A fresh Opus codes each
 slice, another Opus reviews. Parent plan: `gpu-sim-plan.md` (its rows G6 to G11 are corrected by this document). Sibling: `gpu-g5-plan.md`.
 Work log: `_agentlogs/mfo/plan-gpu-g6.md`.

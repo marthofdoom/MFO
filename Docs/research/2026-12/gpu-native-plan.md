@@ -1,5 +1,7 @@
 # GPU sim: the data-parallel form (items, not one fight a lane), the wide oracle, and the tuner on the device (plan)
 
+> **Superseded where they differ by marth's rulings of 2026-12-21, at the top of `gpu-architect-assessment.md`.**
+
 Fable plan, 2026-12-21, on main `765ee28c`, with `feat/gpu-g5c` at `a62ebde3` and `feat/gpu-g6n` at `c41b83d0` read. No production code here.
 A fresh Opus codes each slice, another Opus reviews. Parents: `gpu-sim-plan.md`, `gpu-g6-plan.md` (its rows G6 to G9 are corrected by this
 document), `gpu-g5-plan.md`. Work log: `_agentlogs/mfo/plan-gpu-native.md`. Scratch code and its outputs (never committed):

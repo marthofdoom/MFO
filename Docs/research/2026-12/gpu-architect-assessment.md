@@ -1,5 +1,14 @@
 # How the combat sim should be designed for a GPU: an independent assessment
 
+> **RULINGS by marth, 2026-12-21 (AskUserQuestion). They win over anything below or in gpu-native-plan.md, gpu-g6-plan.md, gpu-sim-plan.md.**
+> 1. Form: the WHOLE FIGHT ON THE CARD (state on the device, batch stages, one lane an item). Two short device tests first (P1 + enlarged
+>    W0), then one build in its final form. Native-plan phase A and N2 are not built. "Yes keep going" stands: the tests steer, they are no stop gate.
+> 2. Exact match: DROPPED for the GPU sim. Close match within limits fixed beforehand, and the CPU replays every winning table or claimed gap with
+>    the game's own code before it counts. The DLL stays behaviour-identical.
+> 3. Oracle ties: early stop ALLOWED in real races (replaces "screening stages only"), once confirmed with oracle_replay.py, action races too.
+> 4. "1,000 at once": about 20 options x 32 streams, then the best few to 128; more options only where the first wave leaves the decision open.
+> Tuner first, then the oracle, on one engine.
+
 2026-12-21, Opus 5.5 (GPU architect), asked for by marth. Part I was written and committed before any of our GPU plans was read.
 Part II compares it with them, corrects three of its numbers and holds the final recommendation. **In a hurry: section 0, then sections 10 to 14.**
 No production code. Scratch programs: `_tuning/gpu-plan/architect/` (never committed).

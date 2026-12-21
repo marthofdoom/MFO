@@ -1,5 +1,7 @@
 # The tuning simulator on the GPU: a batched rollout engine, one source with the game
 
+> **Superseded where they differ by marth's rulings of 2026-12-21, at the top of `gpu-architect-assessment.md`.**
+
 Plan only. No production code is in this change. Author: Opus 5.5 (planner, standing in for Fable until 12-20 per marth 12-15), 2026-12-15,
 against `origin/main` `6940b6b6`. A fresh Opus codes each slice, another Opus reviews it. Work log: `_agentlogs/mfo/plan-gpu-sim.md`.
 
