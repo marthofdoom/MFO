@@ -4,6 +4,20 @@ Branch `feat/gpu-w1` (from `feat/gpu-w0` 47154307). Benches in `tools/gpu/w1/` (
 passed on every binary, every device run under the guard (`tools/gpu/w0/guard.sh` plus `Guard::Ok()` before each launch group). Host timings are CPU time on one thread,
 `taskset -c 0-7 nice -n 19`, on a machine loaded by two acceptance runs. Outputs: `_tuning/gpu-plan/w1/out/`.
 
+## CORRECTIONS FROM THE REVIEW (2026-12-21, `_agentlogs/mfo/review-gpu-w0-w1.md`): these win over the text below
+
+- **F1. The dense decision covers neither production workload yet.** The 16,384 boards were recorded without `--consumables on --kits any`, which the tune always passes. On
+  boards with the tune's flags the dense form refuses all 6,000; with the refusal lifted 2,468 candidates are missing (buff potions, drinks) and 218 picks differ. On strict boards it
+  refuses 5,973 of 6,000 (`moveAsk`); its scores there are right (89,845, 0 wrong), but the move-only heal list and the ranked list of the movement pass are missing. The posture layer is
+  absent too. 134 ns stands for the boards it was measured on; complete it is a guess of about 160 ns (134 to 250). It is NOT usable in the CPU sim yet.
+- **F2. About 64% of the strict tick's middle (181 of 284 ns) is assumed or scaled:** rest of `StepWorld` 75, window Open / Place / Paths / Asks / Close 64, window rays and floods
+  about 16, tallies 16 of 18, snapshot rays 10. The reviewer's strict oracle speed at 75% duty over 16 threads: **1.0 / 2.2 / 3.5** against today's text and 0.6 / 1.3 / 2.1 against an
+  improved CPU text. Plan with these, not with section E's 1.7 / 3.1 / 4.8.
+- **F3. The 384-candidate cap is the DLL's** (`native/iaus/Core.h:90`, `iIausMaxCandidates`), so the dense form must apply it exactly; the review lists the steps.
+- **F4. The snapshot bench is handed part of its work** (running decision id, cooldown masks and slots, potion fields) and leaves out sight, light, estimates and WillWork: complete it is
+  about 60 to 170 ns, not 17.7.
+- **F5. "Against the improved text" rows are ceilings:** they leave out W0's own CPU gain on the world step and any window gain.
+
 ## The answer
 
 - **The decision target is met, and the stretch too.** A decision mix now costs **134 ns** on the card (W0: about 1,650), **200 to 210 ns** for a board with a spell book
@@ -162,7 +176,7 @@ dense decision and snapshot were timed on recorded boards, not inside the sim.
 | Both | | **about 2.1x** tuner, 1.7x strict |
 
 Both keep scores to 8.2e-7 relative, not bit identity. marth's ruling (close match, the CPU confirms) allows that for the tune. Picks differ only where the sim's own
-384-candidate cap cuts the list, so taking the dense text means a ruling on that cap (it is the sim's cap, the field has none to our knowledge: to verify).
+384-candidate cap cuts the list. That cap is the DLL's own (`native/iaus/Core.h:90`), so the dense text has to apply it before it is used (correction F3).
 
 ### Which split is fastest if the card falls short
 
