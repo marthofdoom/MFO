@@ -316,6 +316,7 @@ first, so ask each; the capacities only the pass fills are unproven until the sh
 **DONE 2026-12-21 (`feat/gpu-g5c`), MEASURED:** native +1,298 / -869 lines (`KMovePass.h` 1,108, `MovePass.cpp` 920 -> 124), tools about +2,000. The mover's 187
 substitutions are counted. Shadow pass, all 23 movement jobs: 38.8M calls, 6,156,050 windows, 0 differences, 0 refused lists. Fuzz (whole windows): host types
 against kernel twins 0 mismatches, 203 plants. Device replay: 2,042 recorded and golden windows on gfx1101, 0 differences, longest launch 15 ms.
+Instructions on the host: modetest +1.2%, strict +2.6% (seconds +0% to +3%, inside the scatter).
 
 Beside the plan: the `Ops` and `Memo` policies are ONE object (`HostSide` / `KernelSide`); a `Generate` unit can be cut between two checks on the kernel side
 (64 checks of a 256-triangle walk held one lane for 60 ms: the host's memo hides that cost); hipcc 5.7 miscompiles a table walk, so every device build has
