@@ -20,7 +20,8 @@
 #   probe     K::Floor / K::Ceil on the device against the host and glibc, G5A_KN inputs each
 #   prof      a SIM_PROF=1 build links, and in a short v4 run the geometry's wrapped symbols still count calls (their call sites cross a file)
 #   caps      from dllequiv's stderr, both compilers, every seed: at CapsFor 0 refusals, every generator inside its own term, the review's three boards
-#   timing    base and new user seconds, one thread, three interleaved runs each, the smaller one; a job more than 5% slower is named (plan section 7's STOP)
+#   timing    base and new user seconds, one thread, three interleaved runs each, the smaller one; a job more than 5% slower is named (plan section 7's STOP);
+#             the movement job again in instructions (callgrind)
 # Knobs (env): G5A_BASE (merge-base with origin/main), G5A_PAR (E1 jobs in parallel, 4), G5A_FUZZ_CASES (50000), G5A_FUZZ_SEEDS (1 2 3 4), G5A_KN
 # (100000000), G5A_GEN (the movers' dir, /mnt/gaming/modlists/Projects/_agentlogs/mfo/gpu-g5a-scripts), G5A_PLACES (extracted places; default: three of
 # the local cache, the first by id of three classes).
@@ -322,7 +323,13 @@ s_timing() { local d="$OUTD/timing" k n a i b; rm -rf "$d"; mkdir -p "$d"; : > "
             /usr/bin/time -a -f "%U" -o "$d/$n.$b.time" taskset -c 2 nice -n 19 "$B/$b" --no-json --threads 1 $a > "$d/$n.$b.out" 2>&1
         done; done
         echo "timing $n $(sort -n "$d/$n.base.time" | head -1) $(sort -n "$d/$n.new.time" | head -1)" >> "$OUTD/timing.txt"
-    done; awk '$4 > 1.05 * $3 { print "SLOWER", $0 }' "$OUTD/timing.txt"; return 0; }
+    done
+    # the same work counted in instructions (callgrind: no machine load in it): the movement job, where seconds scatter by 20 percent
+    local -a pids=(); for b in base new; do "${CPU[@]}" timeout 3600 valgrind --tool=callgrind --callgrind-out-file="$d/cg.$b" "$B/$b" --no-json --threads 1 --mode-test --move-caps strict --mode-n 6 --mode-fights 4 > "$d/cg.$b.log" 2>&1 & pids+=($!); done
+    wait "${pids[@]}"; local ib in; ib="$(sed -nE 's/.*I +refs: +([0-9,]+).*/\1/p' "$d/cg.base.log" | tr -d ,)"; in="$(sed -nE 's/.*I +refs: +([0-9,]+).*/\1/p' "$d/cg.new.log" | tr -d ,)"
+    [[ -n "$ib" && -n "$in" ]] || { echo "no instruction count"; return 1; }
+    awk -v a="$ib" -v b="$in" 'BEGIN { printf "modetest instructions %.0f / %.0f M (%+.2f%%)%s\n", a / 1e6, b / 1e6, 100 * (b / a - 1), (b > 1.05 * a ? " SLOWER" : "") }' > "$OUTD/instr.txt"; cat "$OUTD/instr.txt"
+    awk '$4 > 1.05 * $3 { print "SLOWER", $0 }' "$OUTD/timing.txt"; return 0; }
 step timing "$BH-$(hashof "$0")" s_timing
 
 # ── the verdict ──
@@ -341,7 +348,7 @@ DET=( "base $BASE, sim binaries (sha256/16) base-new-fast: $BH"
       "base 1 vs 8 threads differs (own): $(kv e1.txt base_1_vs_8_differs)"
       "dllequiv: $(kv dllequiv.txt dllequiv_coverage); $(kv dllequiv.txt dllequiv_facts); $(kv dllequiv.txt dllequiv_g4b); $(kv dllequiv.txt dllequiv_g4c1); $(kv dllequiv.txt dllequiv_g4c2); $(kv dllequiv.txt dllequiv_overflow)"
       "klint: $(grep -h '^klint selftest' "$OUTD/logs/klint.log" 2>/dev/null | cut -c1-160); $KL"
-      "timing (1 thread, base/new user s, best of 3): $TM"
+      "timing (1 thread, base/new user s, best of 3): $TM$(cat "$OUTD/instr.txt" 2>/dev/null)"
       "caps: $CP; $(kv dllequiv.txt dllequiv_g5a)"
       "raycheck GPU: $(grep -hE 'gpu_ns|longest|std' "$RAY/raycheck.txt" 2>/dev/null | tr '\n' ';' | cut -c1-900)"
       "prof: $(grep -h '^prof' "$OUTD/logs/prof.log" 2>/dev/null | tr '\n' ';')" )

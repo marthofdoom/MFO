@@ -102,7 +102,7 @@ int main(int argc, char** argv) {
                 if (gpu) { int batch = 1024; for (std::size_t at = 0; at < n;) {   // the batch grows while a launch stays short (the desktop runs on this GPU)
                     const int room = kind == kPath ? DevLanes() : 1 << 17, m = static_cast<int>(std::min<std::size_t>({ n - at, static_cast<std::size_t>(batch), static_cast<std::size_t>(room) })); float ms = 0;
                     if (DevRun(kind, q.data() + at, m, three.data() + at, &ms)) Hip("launch"); t.gpuMs += ms; t.maxMs = std::max(t.maxMs, static_cast<double>(ms)); at += static_cast<std::size_t>(m);
-                    if (ms < 3.0f) batch = std::min(batch * 2, 1 << 17); else if (ms > 8.0f) batch = std::max(batch / 2, 64); } }
+                    if (ms < 2.0f) batch = std::min(batch * 2, 1 << 17); else if (ms > 5.0f) batch = std::max(batch / 2, 64); } }
                 for (std::size_t i = 0; i < n; ++i) { const bool a = std::memcmp(&one[i], &two[i], sizeof(Row)) != 0, b = gpu && std::memcmp(&two[i], &three[i], sizeof(Row)) != 0; t.view += a; t.gpu += b; t.refused += two[i].w[13] || (gpu && three[i].w[13]);
                     t.interesting += kind == kRay ? !one[i].w[0] : kind == kPoint ? static_cast<std::int32_t>(one[i].w[1]) >= 0 : kind == kSeg ? !one[i].w[4] : one[i].w[2];
                     if ((a || b) && t.first.empty()) { char w[256]; int k = 0; while (k < kWords - 1 && one[i].w[k] == two[i].w[k] && (!gpu || two[i].w[k] == three[i].w[k])) ++k;
