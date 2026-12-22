@@ -209,6 +209,11 @@ namespace MFO::Iaus::Engine {
         return true;
     }
 
+    bool SourceIsIaus(RE::FormID a_actor) {
+        const auto it = g_source.find(a_actor);
+        return it != g_source.end() && it->second;
+    }
+
     std::vector<RE::FormID> Noted() {
         std::vector<RE::FormID> out;
         out.reserve(g_source.size());

@@ -81,6 +81,8 @@ namespace MFO::Iaus::Engine {
     // Which source served a_actor on his last own service. Returns true when it CHANGED (the toggle edge); the
     // first sight of a follower is not a change. Forget does not drop the note (the edge back must be seen).
     bool NoteSource(RE::FormID a_actor, bool a_iaus);
+    // The source last noted for him is the IAUS (false also when nothing was noted). Worker.
+    bool SourceIsIaus(RE::FormID a_actor);
     // Every follower with a source note (the scan's sweep for followers that left the party).
     [[nodiscard]] std::vector<RE::FormID> Noted();
     // Forget + drop the source note: the follower left the party or lost his record.

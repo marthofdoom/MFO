@@ -4796,6 +4796,11 @@ static void SelfTestJudgeRows() {
     row(J::LogLines("a [move] 0x0001 order #7 took over the point MOVED\n[move] 0x0001 order #8 took over FREE\n", { "order #7 took over", "the point MOVED" }) == 1 &&
             J::LogLines("order #7 took over\nthe point MOVED\n", { "order #7 took over", "the point MOVED" }) == 0,
         "log clause: every part on ONE line");
+    // The general-use holding marks (marth 2026-12-22), on the 12-22 Deck figures.
+    row(J::CameBack(0.0f, 1.2f, 9.2f, 15.0f) && !J::CameBack(4.0f, 2.5f, 4.0f, 15.0f) && !J::CameBack(0.0f, 1.0f, 16.0f, 15.0f), "held loosely: still out past the walk back, or one stretch too long, did not come back");
+    row(J::HeldLoosely(0.876f, 0.80f, 213.0f, 500.0f, true) && !J::HeldLoosely(0.79f, 0.80f, 213.0f, 500.0f, true), "keep: 87.6% passes the 80% floor, 79% does not");
+    row(J::HeldLoosely(0.454f, 0.0f, 300.0f, 500.0f, true) && !J::HeldLoosely(0.454f, 0.0f, 501.0f, 500.0f, true) && !J::HeldLoosely(0.9f, 0.0f, 213.0f, 500.0f, false),
+        "stand_melee: no inside floor, never past 500, walks back");
 }
 
 // M1 (S5a): the ch.24 precedence table (native/apmf/MoveClaim.h) against the pairwise code it replaced. The expected values are read from

@@ -242,6 +242,9 @@ namespace MFO::SelfTest {
     // TestsCarrier.cpp: the carrier reader (a copy = another SpellItem with the same base effects in order) and CastsSince widened to the base form OR its copy.
     bool                         IsCopyOfSpell(RE::FormID a_id, RE::FormID a_src);
     std::uint32_t                CastsSinceOrCopy(RE::FormID a_caster, RE::FormID a_spell, double a_sinceMs);
+    // The effect on a_actor that reads as a_spell "already up" (any entry of its costliest effect's MGEF, the HasMagicEffect test the cast
+    // roads use): nullopt = his effects are not readable yet (asked for), empty = not up, else the source spell, duration and elapsed time.
+    std::optional<std::string>   UpEffectNote(RE::Actor* a_actor, RE::SpellItem* a_spell);
     void                         ClearCarrierState();  // TestsCarrier.cpp: its session caches and every dev carrier wish (called by ClearTestState)
     const std::vector<ManualItem>& CarrierManualItems();   // TestsCarrier.cpp: carrier.save (appended to ManualItems())
 
@@ -468,6 +471,8 @@ namespace MFO::SelfTest {
     bool IntruderHeld(RE::FormID a_follower, std::uint32_t a_token, float& a_heldSec);
     // WORKER: true ONCE when a hold has just cleared (the foe was re-engaged on the main thread).
     bool IntruderTakeResumed(RE::FormID a_follower, std::uint32_t a_token);
+    // WORKER: an intruder has held this run at least once.
+    bool IntruderSeen(RE::FormID a_follower, std::uint32_t a_token);
     // WORKER: the held intruder's description for the RetryCant reason.
     std::string IntruderNote(RE::FormID a_follower);
     // WORKER: the run ended (Finish) / the world was replaced (ClearAll: a_follower 0 = all).

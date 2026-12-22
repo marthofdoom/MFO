@@ -925,7 +925,19 @@ namespace MFO::SelfTest {
 
         // ── carrier.attribution: one carried cast, the magicka it cost him ──────────────────────────
         const char* AttrPre(Ctx& c) {
-            return PickPre(c, (ScanPools(), g_pools.native), false, 1e9f, "no native-row self buff in this load order");
+            // Only a buff whose effect is not already on him: the cast-on row skips one that reads as up, so nothing would ever be claimed.
+            ScanPools();
+            std::vector<RE::FormID> pool;
+            std::string             up;
+            for (const auto id : g_pools.native) {
+                const auto n = UpEffectNote(c.follower, Sp(id));
+                if (!n) return "a readable list of his active effects";
+                if (n->empty()) pool.push_back(id);
+                else if (up.empty()) up = *n;
+            }
+            static std::unordered_map<RE::FormID, std::string> said;   // once per follower and text
+            if (!up.empty() && said[c.id] != up) spdlog::info("[selftest] carrier.attribution {:08X}: {}", c.id, said[c.id] = up);
+            return PickPre(c, pool, false, 1e9f, "no native-row self buff that is not already up on him");
         }
         void AttrFix(Ctx& c, FixtureRequest& r) { if (!c.s->set[0].empty()) SpellFix(c, r, false, true); }
         Step AttrStep(Ctx& c) {
@@ -998,6 +1010,21 @@ namespace MFO::SelfTest {
               "save while a carrier claim is live (during carrier.pairs' carried half), reload: APMF.log 'PreSaveSweep' CLEAN, tools/esscheck.py finds no pool "
               "form in the .ess, after the load the claim is gone and nothing is taught (no '[castproxy]' teach line before a new claim)" },
         };
+    }
+
+    std::optional<std::string> UpEffectNote(RE::Actor* a_actor, RE::SpellItem* a_spell) {
+        auto* ei   = a_spell ? a_spell->GetCostliestEffectItem() : nullptr;
+        auto* mgef = ei ? ei->baseEffect : nullptr;
+        if (!mgef) return std::string{};
+        const auto fx = EffectMirror::Get(a_actor);
+        if (!fx) return std::nullopt;
+        for (const auto& f : fx->fx)
+            if (f.base == mgef) {
+                const char* name = f.spell ? f.spell->GetName() : nullptr;
+                return std::format("'{}' reads as up on him from source {:08X} '{}', duration {:.1f}s, elapsed {:.1f}s{}", a_spell->GetName(),
+                                   f.spell ? f.spell->GetFormID() : 0u, name && *name ? name : "?", f.duration, f.elapsed, f.Live() ? "" : " (inactive)");
+            }
+        return std::string{};
     }
 
     std::uint32_t CastsSince(RE::FormID a_caster, RE::FormID a_spell, double a_sinceMs) {

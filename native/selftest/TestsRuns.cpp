@@ -1,14 +1,13 @@
 // selftest/TestsRuns.cpp -- the movement runs that ship switched OFF (Docs/research/2026-12/movement-plan.md slice F2; Docs/SELFTEST.md).
-// run.backoff / run.flee / run.hide / run.step / run.ground / run.bash. Each opens its own [Debug] road IN MEMORY (bIausHideRoad,
-// bIausGroundRoad, bIausBashRoad; never the INI), makes the need true with a lent kit and the runner's spawned foe, and judges the
+// run.backoff / run.flee / run.hide / run.step / run.ground / run.bash. Each opens its own [Debug] road (bIausHideRoad,
+// bIausGroundRoad, bIausBashRoad) for THE FOLLOWER UNDER TEST ALONE (DevRoadOpen; the switch itself is never written), makes the need true with a lent kit and the runner's spawned foe, and judges the
 // PRODUCTION path: the IAUS picks the move, Concealment / apmf/Disengage / GroundApproach / CombatMove drive it, and tell this file what
-// they did through SelfTest::RunNote (dev-only hooks; nothing is copied). The road is put back on EVERY end of the run (teardown; a load
-// runs the teardown too).
+// they did through SelfTest::RunNote (dev-only hooks; nothing is copied). The road closes with the watch on EVERY end of the run.
 //
 // HOW THE IAUS RUNS UNDER EXCLUSIVE MODE: the follower has one inert temp row (= exclusive: own rows, logistics, engage-on-sight gated,
 // and the foe gets the runner's finite health lend). For him the IAUS is served anyway (IausFamilyMask), with the posture layer and the
 // tested families only; every other action is passed over, so the engine's own combat AI does the fighting.
-// QUIET tests: the road switches are process wide, so no other test runs beside one. Other followers in that fight see the open road.
+// QUIET tests: no other test runs beside one. Other followers in that fight do not see the road.
 //
 // The verdict is selftest/StrictJudge.h JudgeRun (harness-tabled). A speed is always printed with the movement state it was sampled in.
 //
@@ -64,10 +63,7 @@ namespace MFO::SelfTest {
 
         constexpr std::uint64_t Bit(Family f) { return 1ull << static_cast<int>(f); }
 
-        enum class Road { Hide, Ground, Bash };
-        std::atomic<bool>& Switch(Road r) {
-            return r == Road::Hide ? Config::g_iausHideRoad : r == Road::Ground ? Config::g_iausGroundRoad : Config::g_iausBashRoad;
-        }
+        using Road = DevRoad;
 
         // One row per test: to add one, add a row (and its class / kit in FixRun / StepRun).
         enum class Which { BackOff, Flee, Hide, Step, Ground, Bash };
@@ -266,7 +262,18 @@ namespace MFO::SelfTest {
             }
         }
 
-        // The first step call of a run: the class, the road switch (its old value in the Scratch) and the watch.
+        // His own hand casters are doing something (the states cast/Hands.cpp counts as a cast).
+        bool Casting(RE::Actor* a_actor) {
+            for (const auto src : { RE::MagicSystem::CastingSource::kLeftHand, RE::MagicSystem::CastingSource::kRightHand }) {
+                const auto* mc = a_actor->GetMagicCaster(src);
+                if (!mc) continue;
+                const auto st = mc->state.get();
+                if (st != RE::MagicCaster::State::kNone && st != RE::MagicCaster::State::kUnk08 && st != RE::MagicCaster::State::kUnk09) return true;
+            }
+            return false;
+        }
+
+        // The first step call of a run: the class and the watch (which opens the road for him alone, DevRoadOpen).
         std::optional<Step> Begin(Ctx& c, const Test& t, RunState& rs) {
             if (const char* why = Unserved(t.which)) return Step::Blocked(why);
             std::string why;
@@ -283,7 +290,6 @@ namespace MFO::SelfTest {
                 rs.boltWasLeft = bolt && c.follower->GetEquippedObject(true) == bolt;
             }
             c.s->b[0] = true;
-            c.s->b[1] = Switch(t.sw).exchange(true);
             {
                 std::lock_guard lk(g_wmx);
                 auto& w = g_watch[c.id];
@@ -291,7 +297,7 @@ namespace MFO::SelfTest {
                 w.test  = &t;
                 g_watches.store(static_cast<int>(g_watch.size()));
             }
-            spdlog::info("[run] {} {:08X} '{}': road open (was {}), {}", t.id, c.id, c.follower->GetName() ? c.follower->GetName() : "?", c.s->b[1] ? "on" : "off",
+            spdlog::info("[run] {} {:08X} '{}': road open for him alone, {}", t.id, c.id, c.follower->GetName() ? c.follower->GetName() : "?",
                          t.cls ? t.cls : "classes OFF");
             return std::nullopt;
         }
@@ -308,6 +314,11 @@ namespace MFO::SelfTest {
             auto&       rs = g_rstate[c.id];
             if (!c.s->b[0]) {
                 if (auto done = Begin(c, t, rs)) return *done;
+            }
+            if (IntruderSeen(c.id, c.token)) {   // an outside actor broke into the fight: nothing this run saw is the test's own
+                const auto why = "an outside actor broke into the fight: " + IntruderNote(c.id);
+                spdlog::info("[run] RESULT {} {:08X}: RETRY -- {}", t.id, c.id, why);
+                return Step::Retry(why);
             }
             rs.foe   = c.hostile ? c.hostile->GetFormID() : 0;
             rs.hands = Hands(c.follower);
@@ -352,7 +363,8 @@ namespace MFO::SelfTest {
             // With the weapon off his hands are empty and give no spell range (no back-off need), so Firebolt goes in the right one behind it.
             auto* bolt = t.which == Which::BackOff && !w->started ? RE::TESForm::LookupByID<RE::SpellItem>(VanillaForm(kFirebolt)) : nullptr;
             const bool boltDue = bolt && rs.stowed && c.follower->GetEquippedObject(false) != bolt;
-            if ((held || boltDue) && (rs.unequipT += 0.5f) >= kR.unequipEvery) {
+            // never while he is casting: a re-equip interrupts his own cast (field 12-22, Firebolt cut in state Casting)
+            if ((held || boltDue) && (rs.unequipT += 0.5f) >= kR.unequipEvery && !Casting(c.follower)) {
                 rs.unequipT = 0.0f;
                 if (held) {
                     if (!rs.stowed) rs.stowed = held->GetFormID();
@@ -442,8 +454,7 @@ namespace MFO::SelfTest {
             }
             g_rstate.erase(a_id);
             if (!s.b[0]) return;
-            s.b[0] = false;
-            Switch(t.sw).store(s.b[1]);
+            s.b[0] = false;   // the road closed with the watch above
             Concealment::Release(a_id, "self-test over");
             APMFBridge::ReleaseGroundStep(a_id, "self-test over");
         }
@@ -456,6 +467,13 @@ namespace MFO::SelfTest {
         template <int... I> void RegisterEach(std::integer_sequence<int, I...>) {
             (Register({ kTests[I].id, "movement-plan F2", kTests[I].needs, 120.0f, &Pre<I>, &Fix<I>, &Stp<I>, &Tmo<I>, &Down<I>, /*quiet=*/true }), ...);
         }
+    }
+
+    bool DevRoadOpen(RE::FormID a_follower, DevRoad a_road) {
+        if (g_watches.load(std::memory_order_relaxed) == 0) return false;
+        std::lock_guard lk(g_wmx);
+        const auto it = g_watch.find(a_follower);
+        return it != g_watch.end() && it->second.test->sw == a_road;
     }
 
     std::uint64_t IausFamilyMask(RE::FormID a_follower) {

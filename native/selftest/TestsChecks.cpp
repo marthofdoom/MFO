@@ -59,29 +59,44 @@ namespace MFO::SelfTest {
         double FileWindowSec() { return kFireWindowSec + std::max(3.0f, Config::g_castCooldown.load()); }
         constexpr double kClosedSettleSteps = 6;   // 6 steps x 0.5 s = 3 s > the 2.5 s close grace: a fire the sink reports late is still seen
 
-        RE::SpellItem* CandlelightSpell() {
-            const RE::FormID id = VanillaForm(kCandlelight);
-            return id ? RE::TESForm::LookupByID<RE::SpellItem>(id) : nullptr;
+        // The test's spell: Candlelight, or Oakflesh (SPEL 0005AD5C, a self Armor buff) when Candlelight's effect is already on him.
+        constexpr RE::FormID kQuietSpells[] = { kCandlelight, 0x0005AD5C };
+
+        RE::SpellItem* PickedSpell(const Scratch& s) {
+            return s.set[0].empty() ? nullptr : RE::TESForm::LookupByID<RE::SpellItem>(s.set[0][0]);
         }
 
         const char* SubstratePre(Ctx& c) {
             if (!Config::g_substrateCasts.load()) return "bSubstrateCasts ON";
-            if (!CandlelightSpell()) return "Skyrim.esm Candlelight resolvable";
+            if (!VanillaForm(kCandlelight)) return "Skyrim.esm Candlelight resolvable";
             if (APMFBridge::SubstrateAvailability() != APMFBridge::SubstrateAvail::Available) return "Harbinger ABI >= 27 with the combat substrate available";
             if (c.inCombat || (c.follower && c.follower->IsInCombat())) return "the follower out of combat (a quiet window)";
             auto* pc = RE::PlayerCharacter::GetSingleton();
             if (!pc || pc->IsInCombat()) return "the player out of combat (a quiet window)";
-            return nullptr;
+            c.s->set[0].clear();
+            std::string up;
+            for (const auto local : kQuietSpells) {
+                const RE::FormID id = VanillaForm(local);
+                auto*            sp = id ? RE::TESForm::LookupByID<RE::SpellItem>(id) : nullptr;
+                if (!sp) continue;
+                const auto n = UpEffectNote(c.follower, sp);
+                if (!n) return "a readable list of his active effects";
+                if (n->empty()) { c.s->set[0] = { id }; break; }
+                up += (up.empty() ? "" : "; ") + *n;
+            }
+            if (!up.empty() && c.s->note != up) spdlog::info("[selftest] substrate.ooc_quiet_window {:08X}: {}", c.id, c.s->note = up);
+            return nullptr;   // none free: the step says so
         }
-        void SubstrateFix(Ctx&, FixtureRequest& r) {
-            if (const RE::FormID id = VanillaForm(kCandlelight)) r.spells.push_back(id);   // taught only if he does not know it, taken back after
+        void SubstrateFix(Ctx& c, FixtureRequest& r) {
+            if (!c.s->set[0].empty()) r.spells.push_back(c.s->set[0][0]);   // taught only if he does not know it, taken back after
             r.fillMagicka = true;                                                             // FileSubstrateCast refuses a cast he cannot afford
         }
         // Scratch: n[0] run seconds at the first file attempt; n[1] NowMs() when the pair was filed; n[2] steps since the pair stopped pending;
         // n[3] attempts; b[0] filed. note = the last attempt's result.
         Step SubstrateStep(Ctx& c) {
-            auto* sp = CandlelightSpell();
-            if (!sp || !c.follower) return Step::RetryCant("Candlelight or the follower is not resolvable");
+            auto* sp = PickedSpell(*c.s);
+            if (!sp) return Step::RetryCant("no test spell whose effect is not already on him: " + c.s->note);
+            if (!c.follower) return Step::RetryCant("the follower is not resolvable");
             const RE::FormID fid = c.id, spell = sp->GetFormID();
             const RE::FormID tgt = sp->GetDelivery() == RE::MagicSystem::Delivery::kSelf ? 0u : fid;   // the ch.8b target convention (apmf/APMFBridge.h)
             auto& s = *c.s;
@@ -112,7 +127,11 @@ namespace MFO::SelfTest {
                                  fid, c.elapsed, static_cast<int>(s.n[3]), kFireWindowSec);
                     break;
                 case Actuation::SubstrateTry::NotTaken: s.note = "NotTaken (the road does not serve this cast: [substrate] line)"; break;
-                case Actuation::SubstrateTry::Skipped:  s.note = "Skipped (pacing / effect already up)"; break;
+                case Actuation::SubstrateTry::Skipped: {
+                    const auto n = UpEffectNote(c.follower, sp);
+                    s.note = !n ? "Skipped (his effects not read yet)" : n->empty() ? "Skipped (pacing / an earlier gate: [substrate] line)" : "Skipped: " + *n;
+                    break;
+                }
                 default:                                s.note = "Refused (follower-wide gate: [substrate] line)"; break;
                 }
                 return Step::Continue();
@@ -122,10 +141,10 @@ namespace MFO::SelfTest {
             const double sinceMs = NowMs() - s.n[1];
             if (APMFBridge::SubstrateFiredSince(fid, spell, tgt, since))
                 return Step::Pass(std::format("the substrate opened and the cast FIRED {:.0f} ms after the open (apmf/Substrate.cpp NoteSubstrateCastFired, the TESSpellCastEvent sink); "
-                                              "TESSpellCastEvent saw {} cast(s) of Candlelight by him since the open (fire seen by MFO's own evidence, not Harbinger's API result)",
+                                              "TESSpellCastEvent saw {} cast(s) of the spell by him since the open (fire seen by MFO's own evidence, not Harbinger's API result)",
                                               sinceMs, CastsSince(fid, spell, s.n[1])));
             if (const auto seen = CastsSince(fid, spell, s.n[1]); seen > 0)
-                return Step::Pass(std::format("the cast LANDED ({} TESSpellCastEvent(s) of Candlelight by him {:.0f} ms after the open); MFO's substrate pair did not record the fire "
+                return Step::Pass(std::format("the cast LANDED ({} TESSpellCastEvent(s) of the spell by him {:.0f} ms after the open); MFO's substrate pair did not record the fire "
                                               "(PASS on the cast-landed evidence only)", seen, sinceMs));
             if (!APMFBridge::SubstrateCastPending(fid)) {
                 if (APMFBridge::SubstrateUnfiredWithin(fid, spell, tgt, static_cast<std::uint32_t>(sinceMs) + 1000))
