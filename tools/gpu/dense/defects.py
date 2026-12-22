@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """tools/gpu/dense/defects.py <list file: specs for check, by blanks> [name part ...] -- defects of the TEXT, what no table can carry (the tables' are Plants.h): each row changes
 one place of a private copy of Dense.h (or of the header it names), builds check on it, runs it in shards (shards.sh) and wants boards UNLIKE: a board check calls "on an edge" catches nothing. Text that is no
-longer in its header fails too: the row went stale. TO ADD ONE: a row (name, old, new[, a header, else Dense.h[, a tuning of knobs/ it is run under]]), and boards that reach it (Gen.h Rare, Exact). DN = the build folder of host.sh (which must have run),
+longer in its header fails too: the row went stale. TO ADD ONE: a row (name, old, new[, a header, else Dense.h[, a tuning of knobs/ it is run under[, the program that judges it: check or bits]]]), and boards that reach it (Gen.h Rare, Exact). DN = the build folder of host.sh (which must have run),
 CPUS = the cores, JOBS = shards. "review R<n>" = the defects of the review of D1. Left out: R33 (the commit window: < for <=; the window is a bit of Prep.h now, compared in double as the kernel does) and what no board can show, README.md "What no board shows"."""
 import os, re, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
@@ -57,35 +57,39 @@ ROWS = [
     ("the raised light takes the last of equals", "Order(w.rid[i]) < Order(w.rid[at])", "Order(w.rid[i]) > Order(w.rid[at])"),
     ("the decasts come before the bash", "case F::Decast: return -7600 + row;", "case F::Decast: return -7750 + row;", "Dense.h", "bash.txt"),
     ("a spot momentum under 1 is a malus", "(same & kSpot) ? Mx(1.0f, U.spotMom) : 1.0f;", "(same & kSpot) ? U.spotMom : 1.0f;", "Dense.h", "spot.txt"),
-    ("the product in a form of its own", "s + (1.0f - s) * mod * s", "s * (1.0f + mod * (1.0f - s))", "Tables.h", "prod.txt"),
+    ("the exact product in a form of its own", "q *= s + (1.0f - s) * mod * s;", "q *= s * (1.0f + mod * (1.0f - s));", "Dense.h", "prod.txt"),
     ("1 - 2^x as a plain difference", "return x < -0.5f ? 1.0f - Exp2(x) :", "return true ? 1.0f - Exp2(x) :", "Tables.h", "less2.txt"),
     ("a buff has the offense's class fit", "const float fit = Fit<f>(), fitS = Fit<q_, f>()", "const float fit = Fit<F::CastOffense>(), fitS = Fit<q_, f>()", "Dense.h", "classfit.txt"),
     ("a ward has the offense's class fit", "fitW = Fit<F::CastWard>()", "fitW = Fit<F::CastOffense>()", "Dense.h", "classfit.txt"),
     ("a light has the offense's class fit", "FitX(scroll ? Tm<z, C::ClassFit, f>() : Tm<f, C::ClassFit>(), scroll); case 5: return If(!scroll && (b", "FitX(scroll ? Tm<z, C::ClassFit, f>() : Tm<F::CastOffense, C::ClassFit>(), scroll); case 5: return If(!scroll && (b", "Dense.h", "classfit.txt"),
-    ("a light is scored with the fast powers", "if constexpr (X) return K::Pow(y, w); else", "", "Tables.h", "light.txt"),
-    ("a heal to walk for is scored with the fast powers", "const float o = FarX(i, b, m, sc);", "const float o = HealS(i, b, m, sc, 1.0f, q.bestAny);", "Dense.h", "far.txt"),
+    ("the exact scores use the fast powers", "S<true>(*a.t, a.x)", "S(*a.t, a.x)", "Dense.h", "light.txt", "bits"),
+    ("the exact score of a light has its factors in another order", "* Mom(same) * T.r.school[r] * p; }", "* T.r.school[r] * p * Mom(same); }", "Dense.h", "light.txt", "bits"),
+    ("the exact score of a heal has its factors in another order", "* T.r.perk[r]) * T.r.school[r] * p; }", ") * T.r.school[r] * p * T.r.perk[r]; }", "Dense.h", "light.txt", "bits"),
     ("a power attack has the attack's class fit", "fitP = Fit<F::PowerAttack>()", "fitP = Fit<F::Attack>()", "Dense.h", "classfit.txt"),
     ("a taunt has the attack's class fit", "fitT = Fit<F::Taunt>()", "fitT = Fit<F::Attack>()", "Dense.h", "classfit.txt"),
 ]
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-DN = os.environ["DN"]; CPUS = os.environ.get("CPUS", "10-15"); PRE = ["taskset", "-c", CPUS, "nice", "-n", os.environ.get("NICE", "19")]; here = f"{ROOT}/tools/gpu/dense"; text = {f: open(f"{here}/{f}").read() for f in ("Dense.h", "Tables.h")}; ROWS = [r + ("Dense.h", "")[len(r) - 3:] for r in ROWS]
+DN = os.environ["DN"]; CPUS = os.environ.get("CPUS", "10-15"); PRE = ["taskset", "-c", CPUS, "nice", "-n", os.environ.get("NICE", "19")]; here = f"{ROOT}/tools/gpu/dense"; text = {f: open(f"{here}/{f}").read() for f in ("Dense.h", "Tables.h")}; ROWS = [r + ("Dense.h", "", "check")[len(r) - 3:] for r in ROWS]
 def link(src, dst):
     if os.path.lexists(dst): os.unlink(dst)
     os.symlink(src, dst)
 def build(at):
-    name, old, new, head, _ = ROWS[at]; w = f"{DN}/defects/{at}"; inc = f"{w}/inc/gpu"; os.makedirs(f"{inc}/dense", exist_ok=True)
+    name, old, new, head, _, judge = ROWS[at]; w = f"{DN}/defects/{at}"; inc = f"{w}/inc/gpu"; os.makedirs(f"{inc}/dense", exist_ok=True)
     if text[head].count(old) < 1: return None
     for d in ("w0", "w1", "dllequiv"): link(f"{ROOT}/tools/gpu/{d}", f"{inc}/{d}")
     for f in os.listdir(here):
         if f.endswith(".h") and f != head: link(f"{here}/{f}", f"{inc}/dense/{f}")
     if os.path.lexists(f"{inc}/dense/{head}"): os.unlink(f"{inc}/dense/{head}")
     with open(f"{inc}/dense/{head}", "w") as f: f.write(text[head].replace(old, new, 1))
-    subprocess.run(PRE + ["g++", "-std=c++23", "-O2", "-march=x86-64-v3", "-ffp-contract=off", "-DMFO_K_STD=1", "-w", "-I", f"{w}/inc", "-I", f"{ROOT}/native", f"{here}/check.cpp"] + [f"{DN}/{o}.o" for o in ("Curves", "Catalogue", "ClassCurves", "Score", "SpellWorth", "Explain")] + ["-o", f"{w}/check"], check=True); return f"{w}/check"
+    subprocess.run(PRE + ["g++", "-std=c++23", "-O2", "-march=x86-64-v3", "-ffp-contract=off", "-DMFO_K_STD=1", "-w", "-I", f"{w}/inc", "-I", f"{ROOT}/native", f"{here}/{judge}.cpp"] + [f"{DN}/{o}.o" for o in ("Curves", "Catalogue", "ClassCurves", "Score", "SpellWorth", "Explain")] + ["-o", f"{w}/check"], check=True); return f"{w}/check"
 pick = [i for i, r in enumerate(ROWS) if not sys.argv[2:] or any(p in r[0] for p in sys.argv[2:])]; bad = 0
 with ThreadPoolExecutor(int(os.environ.get("BUILDS", "4"))) as pool:
     for at, exe in zip(pick, pool.map(build, pick)):
         name = ROWS[at][0]
         if not exe: print(f"defect ({name}): its text is not in {ROWS[at][3]}: STALE", flush=True); bad += 1; continue
-        r = subprocess.run([f"{here}/shards.sh", exe, sys.argv[1], "--show", "0"], capture_output=True, text=True, env=dict(os.environ, PRE=f"knobs:{here}/knobs/{ROWS[at][4]}:" if ROWS[at][4] else "")); m = re.search(r"^\| ALL \| (\d+) \| (\d+) \| (\d+) \| (\d+) \|", r.stdout, re.M); os.unlink(exe)
+        r = subprocess.run([f"{here}/shards.sh", exe, sys.argv[1]] + ([] if ROWS[at][5] == "bits" else ["--show", "0"]), capture_output=True, text=True, env=dict(os.environ, PRE=f"knobs:{here}/knobs/{ROWS[at][4]}:" if ROWS[at][4] else "")); m = None if ROWS[at][5] == "bits" else re.search(r"^\| ALL \| (\d+) \| (\d+) \| (\d+) \| (\d+) \|", r.stdout, re.M); os.unlink(exe)
+        if ROWS[at][5] == "bits":
+            q = [tuple(map(int, x)) for x in re.findall(r"^lights (\d+), not equal (\d+); heals to walk for (\d+), not equal (\d+)", r.stdout, re.M)]; l, lb, h, hb = (sum(x) for x in zip(*q)) if q else (0, 0, 0, 0); ok = r.returncode == 3 and lb + hb > 0; bad += not ok
+            print(f"defect ({name}): {lb} of {l} lights and {hb} of {h} heals to walk for not equal to the bit: {'CAUGHT by bits' if ok else 'NOT CAUGHT, exit ' + str(r.returncode)}", flush=True); continue
         n, no, e, u = (int(x) for x in m.groups()) if m else (0, 0, 0, 0); ok = r.returncode == 3 and u > 0; bad += not ok; print(f"defect ({name}): {u} of {n} boards unlike, {e} on an edge, {no} refused: {'CAUGHT' if ok else 'NOT CAUGHT, exit ' + str(r.returncode)}", flush=True)
 print(f"PASS: {len(pick)} of {len(pick)} text defects caught" if not bad and pick else f"FAIL: {bad} of {len(pick)} not caught"); sys.exit(bool(bad) or not pick)

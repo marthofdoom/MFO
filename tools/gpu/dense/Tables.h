@@ -158,7 +158,7 @@ namespace Dn {
     DN_FN inline float Eb(const Term& c, bool v) { return v ? c.e1 : c.e0; }
     // section 4.2 over the considerations that are on (s >= 0): the count first, then the product
     // the same operations in the same order as KScore.h Score, and the callers give the factors in the set's order (KCatalogue.h): two rows whose factors are equal must get equal
-    // products here too, for the kernel orders its lights by an exact compare of their scores
+    // products here too. What the kernel orders by an exact compare (lights, heals to walk for) does not come from here but from Dense.h ProdX
     template <class... A> DN_FN inline float Prod(A... s) { const float n = (... + (s >= 0.0f ? 1.0f : 0.0f)), mod = n > 0.0f ? 1.0f - 1.0f / n : 0.0f; return (... * (s >= 0.0f ? s + (1.0f - s) * mod * s : 1.0f)); }
 
     DN_FN inline float Dist(const ActorD& a, const ActorD& b) { const float x = a.x - b.x, y = a.y - b.y, z = a.z - b.z; return Root(x * x + y * y + z * z); }

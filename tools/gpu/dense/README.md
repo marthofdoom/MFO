@@ -12,14 +12,14 @@ only allowed to exist while `check` says it answers like them. Nothing here is p
 | `Boards.h` | loads a recorded file and asks the sim's own text for the answer (`Boards::Ask`) |
 | `Gen.h` | generated boards (`gen:<seed>:<file>`): recorded ones changed at random, for rules no recording reaches; `Rare` = the one situation in which a rule decides, `Exact` = numbers equal to the bit and the other edges of a rule. `wild:<seed>:<spec>` = a random tuning beyond the driver's lists |
 | `Knobs.h`, `knobs.py` | `knobs:<file>:<spec>`: a random tuning drawn from `tune_driver.py`'s whole knob table (`k*.txt`), or past its lists where its edge stage looks (`e*.txt`) |
-| `knobs/*.txt` | tunings kept because a mistake shows under them alone (`defects.py` runs them): `prod`, `less2`, `classfit`, `spot`, `light`, `far`, `bash` (the last for `gen:` seeds with bit 8) |
+| `knobs/*.txt` | tunings kept because a mistake shows under them alone (`defects.py` runs them): `prod`, `less2`, `classfit`, `spot`, `light`, `bash` (the last for `gen:` seeds with bit 8) |
 | `Compare.h` | THE ONE COMPARISON of an answer with the sim's own text's, its limits, what counts as "on an edge", and the named boards |
 | `Outside.h` | boards put outside the text's domain or past one of its capacities, each must be refused for its own reason (`check` or `decide --outside N`) |
 | `check.cpp` | host proof against the sim's own text, and one host thread's time (`--time`) |
 | `bits.cpp` | every light's score and every score of a heal to walk for: equal to the reference's TO THE BIT, or exit 3 |
 | `cover.cpp` | boards by rule and family. Exit 3 when a rule has no board |
 | `Plants.h`, `plants.sh` | planted defects in the tables, host (`check`) or card (`decide`) |
-| `defects.py` | planted defects in the text of `Dense.h` and `Tables.h`, the reviews' too |
+| `defects.py` | planted defects in the text of `Dense.h` and `Tables.h`, the reviews' too. A row is judged by `check`, or by `bits` where the row says so |
 | `shards.sh` | `check` on a list of specs in shards, one table, the edges judged over all shards AND, by `check` itself, in each one (3 and one in 100,000 of its own boards): stricter than one run |
 | `decide.cpp`, `decide_dev.hip`, `Decide.h` | the card against the host, and its time held (`--hold 60 --duty 0.75`) |
 | `rec.py` | records the boards with the tune's and the oracle's own commands, built from `tune_driver.py`, and the oracle check's generated set (`--groups draw`) |
@@ -66,7 +66,8 @@ Every such board is printed with its form. A run with more than 3 and one in 100
 
 **Two scores have no edge at all.** The kernel orders its lights (`OrderLights`) and its heals to walk for (`TopRankedFarInto`) by an exact compare, so one unit of the last place there is another answer. D1 excused a light that was one unit off,
 and under random tunings five boards came up that no proof covered (lights two units apart, two far heals one unit apart). They are not excused now: `LightX` and `FarX` work those two scores out with the kernel's own powers in the kernel's own
-order, and the edge form for lights is gone. `bits.cpp` holds them to it.
+order, and the edge form for lights is gone. `bits.cpp` holds them to it: a wrong power or another order
+of the factors moves a last unit in 0.3 to 23% of the scores, and 20 million boards under 27 random tunings had none that decided by the powers, so `defects.py` lets `bits` and not `check` judge those three rows.
 
 **Named boards** (`Compare.h kNamed`). One board is unlike and stays so, by name and by board number: a ROLL between two actions that falls within the last unit of its score from the line between them. The two actions are both in the lottery, and the
 roll picks the other one of them. It costs what any other roll of the same lottery costs. `RollOnBorder` proves it each time: a width of the lottery moved by at most one part in 100,000 makes each text give the other's answer. `check` fails if a named board is unlike in
@@ -97,7 +98,7 @@ working memory (`Tables.h kList`: 640 rows over the floor, 96 in the short list,
 - The running decision is never cut by the K-th score. The tail of the ranked list is pruned against the rows scored BEFORE a row, so the tail depends on the generator's order.
 - The cap counts candidates that are MADE (vetoed ones too), in the generator's order. A cooled power attack is made.
 - Two rows of one key inside a tie keep the order of their scores (the sim's sort is stable).
-- `Prod` is KScore.h's own form in the set's own order, `s + (1 - s) * mod * s`. Another form of the same value parted equal lights by a last unit: 186 boards under one tuning.
+- `Prod` is KScore.h's own form in the set's own order, `s + (1 - s) * mod * s`. Another form of the same value parts equal lights by a last unit (`defects.py` "the exact product in a form of its own"). `ProdX` is the same form for the exact scores.
 - A class may part the curve or the weight of ONE family: `Fit<f>()` and every term are read a family (`At(family, consideration)`), never one for all casts.
 - One potion of several kinds gives several rows of the RUNNING key. The first K may hold nothing else, the movement pass reads one of them and goes on below (`nRun`).
 - Rows before the casts prune one another too: `Order` gives each its place in `GenerateInto`.
@@ -108,7 +109,7 @@ working memory (`Tables.h kList`: 640 rows over the floor, 96 in the short list,
 - Card: a launch is timed by its OWN two events. From one record to the next, as `W1::Pieces` does it, a busy processor counts too: 102 ms for a kernel of 0.02 ms.
 - The two scores to the bit are ONE loop over the considerations out of a switch (`ProdX`). Written out as a product like the others, sixteen copies of the kernel's pow cost the card 204 spilled registers. The inliner also stops at 1,100 blocks, with
   "conflicting attributes" as its only word: hence `-amdgpu-inline-max-bb=0` in `build.sh`.
-- Card: now and then ONE launch takes 3 to 14 ms among neighbours of 0.1 ms, most often in the middle of a group and never in the first launch after `WarmUp`. D1's build has them too. That is not a clock ramp and not this text: something else had the card for that
+- Card: now and then ONE launch takes 3 to 14 ms among neighbours of 0.1 ms, in the middle or at the end of a group: none of the ten seen (`d2/n/slow.txt`, `card-*.txt`) was the first after `WarmUp`. D1's build has them too. That is not a clock ramp and not this text: something else had the card for that
   moment (which other user it is was not measured). Two of 36 and 52 ms were refused before this was printed, so where they stood is not known. `DN_SLOW=3` prints each with its neighbours, a refusal always does. The limit stays: run a refused list again.
 - Card: every function is `always_inline` (`DN_FN`). One call left and `Work` is reached by flat addresses, and the object goes into private memory. `build.sh` refuses that.
 - Card: the size of `Work` is speed: how many boards stand on the card at once hangs on it. The full lists (11 KB) cost every board 30% more than the 7.6 KB of D1. So `RunDecide` runs all boards with small lists
