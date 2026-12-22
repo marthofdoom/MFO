@@ -2,8 +2,8 @@
 // native/iaus/kernel/KLight.h -- who wants the dark and whom a light goes to, in the KERNEL SUBSET (GPU slice G4c1, Docs/research/2026-12/
 // gpu-sim-plan.md 4 and 8; marth 2026-12-16, option A: one text, templated over the snapshot type).
 // MOVED, NOT REWRITTEN from iaus/Light.h: WantsNow, WantsDark, WantsLightEnded, RecipientRank, MayEnd, InParty (the readers Generate.cpp calls;
-// none reads EnvQuery). The namespace stays Iaus::Light, so every caller is unchanged; iaus/Light.h includes this file and keeps the light FIELD,
-// CastTier and the detection formula (G5 moves the field with EnvQuery). The only spelling changes: MFO_HD; a reader of a Combatant / Snapshot is
+// none reads EnvQuery). The namespace stays Iaus::Light, so every caller is unchanged; iaus/Light.h includes this file and keeps the host's
+// light field (kernel/KLightField.h since G5b; CastTier is kernel/KDecide.h's). The only spelling changes: MFO_HD; a reader of a Combatant / Snapshot is
 // a template over that type (kernel/KSnap.h's contract); WantsDark's tuning is a template parameter T (the DLL's Tuning, or any type with a float
 // lightDarkHoldSec: G4c2's tuning view); InParty's std::any_of over the allies -> Kernel::AnyIdIn (the same first-match loop, kernel/KSnap.h).
 #include "iaus/kernel/KCore.h"

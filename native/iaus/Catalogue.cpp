@@ -5,6 +5,7 @@
 // HOW TO READ A ROW: "doc" = the parameter is the design's own (iaus-design.md section 3). "chosen" = the design
 // names the shape without a number, or its number contradicts its own worked example; the reason is given.
 #include "iaus/Iaus_internal.h"
+#include "iaus/kernel/KDecide.h"   // Kernel::KeyOf (G6n)
 
 #include <algorithm>
 #include <cmath>
@@ -92,7 +93,7 @@ namespace MFO::Iaus {
         return i < kCons ? kNames[i] : "?";
     }
 
-    Key KeyOf(const Candidate& c) { return Key{ c.family, c.f.posture, c.form, c.target }; }
+    Key KeyOf(const Candidate& c) { return Kernel::KeyOf(c); }   // kernel/KDecide.h (GPU slice G6n)
 
     std::uint64_t CooldownId(const Key& k) {
         return (static_cast<std::uint64_t>(k.family) << 40) | (static_cast<std::uint64_t>(k.posture) << 32) |

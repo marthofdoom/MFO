@@ -24,10 +24,7 @@ namespace MFO::Iaus::Light {
     // ── who wants the dark ──
     // WantsNow (he sneaks, hides or is invisible), WantsDark (for a CAST at him, with the one hysteresis), WantsLightEnded (whose light of OURS is
     // ended) and RecipientRank (whom a light goes to): iaus/kernel/KLight.h (GPU slice G4c1, templates over the Combatant contract).
-    // A light cast's TIER (Decide.cpp: a lower one is always first): 0 the player whose light is known, 1 a member whose light is known, 2 and 3 the same where nobody
-    // knows how lit he stands. Inside a tier the score says (view and need). Facts::lightRank 0 = the player (RecipientRank).
-    inline constexpr int kCastTiers = 4;
-    [[nodiscard]] inline int CastTier(const Facts& a_f) { return (a_f.recipientLight >= 0.0f ? 0 : 2) + (a_f.lightRank == 0.0f ? 0 : 1); }
+    // A light cast's TIER (kCastTiers, CastTier: the decision puts a lower one first): iaus/kernel/KDecide.h (GPU slice G6n).
     // MayEnd (a light of OURS that may be ended) and InParty: iaus/kernel/KLight.h (GPU slice G4c1).
 
     // ── the engine's detection formula ──

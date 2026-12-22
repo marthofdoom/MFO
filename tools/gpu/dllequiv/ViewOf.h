@@ -18,6 +18,16 @@
 #include "iaus/kernel/KTuning.h"
 #endif
 
+// G6n: the decision's tuning view (kernel/KDecide.h), in a tree that has it (DLLEQ_DECIDE6N)
+#if __has_include("iaus/kernel/KDecide.h")
+#define DLLEQ_DECIDE6N 1
+#include "iaus/kernel/KDecide.h"
+#endif
+// G6n: the reach book's kernel text (kernel/KReachBook.h), in a tree that has it (DLLEQ_LEARN6N)
+#if __has_include("iaus/kernel/KReachBook.h")
+#define DLLEQ_LEARN6N 1
+#include "iaus/kernel/KReachBook.h"
+#endif
 // G5b: the movement pass's tuning view, in a tree that has it (DLLEQ_VIEW5B: kernel/KSpots.h is G5b's)
 #if __has_include("iaus/kernel/KSpots.h")
 #define DLLEQ_VIEW5B 1
@@ -149,6 +159,16 @@ namespace DllEquiv {
 #undef DLLEQ_COPY
     };
 
+#if defined(DLLEQ_DECIDE6N)
+    inline DecideTuningView DecideTuningOf(const Tuning& a) {
+        DecideTuningView v;
+#define DLLEQ_COPY6N(T, n, d) v.n = a.n;
+        MFO_K_DECIDE_SCALARS(DLLEQ_COPY6N)
+#undef DLLEQ_COPY6N
+        for (std::size_t i = 0; i < a.sharp.size(); ++i) v.sharp[i] = a.sharp[i];
+        return v;
+    }
+#endif
 #if defined(DLLEQ_VIEW5B)
     // The curve table stays the Tuning's: a_t must outlive the view.
     inline MoveTuningView MoveOf(const Tuning& a) {
@@ -193,6 +213,11 @@ namespace DllEquiv {
             const Tuning h{}; const TuningView v{}; MFO_K_TUNING_SCALARS(DLLEQ_CMP)
             if (std::memcmp(&h.worth, &v.worth, sizeof(WorthTable)) != 0 || std::memcmp(&h.spellWorth, &v.spellWorth, sizeof(SpellWorth)) != 0) off("worth/spellWorth");
         }
+#endif
+#if defined(DLLEQ_DECIDE6N)
+        { const Tuning h{}; const DecideTuningView v{}; MFO_K_DECIDE_SCALARS(DLLEQ_CMP)
+          if (std::memcmp(DefaultTuning().sharp.data(), v.sharp, sizeof v.sharp) != 0) off("sharp"); }   // filled by DefaultTuning, not by Tuning{}
+        { const Decision h{}; const DecisionK v{}; MFO_K_DECISION_SCALARS(DLLEQ_CMP) }
 #endif
 #if defined(DLLEQ_VIEW5B)
         { const Tuning h{}; const MoveTuningView v{}; MFO_K_MOVE_SCALARS(DLLEQ_CMP) }

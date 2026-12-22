@@ -1,8 +1,16 @@
 # GPU sim slice G6: the rollout world in the kernel subset, and G7 / G8 / G10 checked against it (plan)
 
+> **Superseded where they differ by marth's rulings of 2026-12-21, at the top of `gpu-architect-assessment.md`.**
+
 Fable plan, 2026-12-21, on main `c75b3cfb` (G0 to G5a merged, G5b being coded, G5c next). No production code here. A fresh Opus codes each
 slice, another Opus reviews. Parent plan: `gpu-sim-plan.md` (its rows G6 to G11 are corrected by this document). Sibling: `gpu-g5-plan.md`.
-Work log: `_agentlogs/mfo/plan-gpu-g6.md`. Every count below was read from the tree at that SHA or measured by a run named beside it.
+Work log: `_agentlogs/mfo/plan-gpu-g6.md`.
+
+**CORRECTED 2026-12-21 by `gpu-native-plan.md` (measured).** The form of this plan, one lane a slot running the legacy tick as one
+large text, is NOT built: the movement pass in exactly that form gave the whole card the work of 1.4 to 2.7 host threads, against 8 to 90
+for the same code cut into items. What stays from this document: the inventory (1), the equality traps (3.4), the request shape (4,
+now slice O1 on the legacy text), the measured mix (5.2), routes (6), G6n, probe 1 (changed), G7's content (now first). What is
+replaced: the slot (2), sections 5.1, 5.4 and 5.5, the slice table of 7 from G6s on, and G8 and G9 of 8. Every count below was read from the tree at that SHA or measured by a run named beside it.
 A number marked ESTIMATE is not measured.
 
 marth 2026-12-21: "all GPU parts completed". marth 2026-12-15: "the progression of time within our sims is sequential, but everything
@@ -516,6 +524,10 @@ What that does to the design:
 
 ## 7. G6 in slices
 
+**Superseded from G6s on by `gpu-native-plan.md` 5 and 6.** G6n and P1 stand (P1 without its STOP, timing the score as an item and the
+decision as a lane). G6g's request design is slice O1 there, on the legacy rollout text. G6s and G6a1 to G6f are not built as lanes: they
+wait for the world probe W0 and return as array kernels or not at all. The rows below are kept as the record and for their file lists.
+
 Each slice is ONE Opus pass, sized against the G5 passes (80 KB and about 1,000 statements of moved text a pass, section 1). Common to
 all: own worktree and branch `feat/gpu-g6<x>`, a disk log under `_agentlogs/mfo/`, no merge / tag / force-push, every symbol verified
 in the tree, `tools/gpu/accept/g6<x>.sh` with one VERDICT line, and in it: E1 on the 23 jobs x {1, 8} threads against the base (0
@@ -539,6 +551,22 @@ E1 difference that is not a typo, a construct hipcc refuses, a file over 2,500 l
 | **G6f** the rollout | `Admit` (= `Stream`), the option as data (trap 1), `RunFor`, `Apply`, `Utility`, `SimK::Rollout(block) -> Answer`. `rollcheck`: with `--roll-check N` every Nth rollout of an oracle job also runs in `SimK` on the host, and utility, status, step count and the end state (by `FromSlot`) must be equal | 130 lines, 14.3 KB, 172 stmts, plus the check | `Oracle.h`, `k/Rollout.h`, `tools/gpu/rollcheck/` (new) | `rollcheck` 0 differences over at least 200,000 rollouts across the three classes, both race kinds, the mode leads and the dumps. Self-test: a planted defect in each of the eight passes' areas is caught | a rollout that faults for capacity on an E1 job (the capacity rule is wrong, not the job) | G6e, G6b3 |
 | **G6g** batched requests | 4.1: `RollPool` and its CPU backend (the sim's worker threads run `SimK::Rollout`), the seven sites through requests, `--roll-backend legacy / kernel`, consumption in the legacy order | new, ESTIMATE 700 lines | `Oracle.h`, `k/Pool.h` (new), `sim.cpp`, `accept/g6g.sh` | E1 with `--roll-backend kernel`: every oracle job's output byte for byte, the `rollouts` counts included, at 1 and 8 workers. TIMING: kernel rollouts a second against legacy on one thread | the kernel rollout under 0.7x the legacy one on the host (the two-namespace text made the host slower: report before G8) | G6f |
 
+**G6n as built (2026-12-21, `feat/gpu-g6n`), against the row above:**
+
+- The decision is done: `kernel/KDecide.h`, 609 lines, comments, contracts and carvers included (279 base code lines, 193 of them the same after a list of 21 spellings). `Decide.cpp` went from
+  393 lines to 71. There is no `Decide.h`: the declarations are in `Core.h`, whose plain types (`Key`, `Mind`, `TickIn`, `Verdict`, `Step`) are in `KTypes.h` now.
+- The learner is done too: `kernel/KReachBook.h`, 198 lines (the estimator's 43 code lines unchanged but for 4 spellings). `Book::ComboEdge` iterates `w->seq`, this row's STOP: WAIVED for that one loop by
+  the coordinator (2026-12-21), because it is a max over finite values above 0. The condition is in the acceptance: ComboEdge equal under shuffled insertion orders, and two plants that make the loop
+  order-dependent, caught by that check (MFO-B1022, closed). The kernel's book is two flat maps, so G6b's slot copies it with a memcpy and two pointers.
+- MFO-B1016 was closed by G5b, not here. `TopSpellPairs` (12 lines, not in the row) stays host text until G6e (MFO-B1024).
+- Bounds: `CapsFor(candidates, tuning)`: ranked min(candidates, maxCandidates), order min(ranked, max(1, maxTries)), work lists one a candidate or one a ranked row.
+- Measured (callgrind, base dbe53704 against the branch; v4 / mode test / strict movement): the whole job -0.2% each, `Decide` -0.6 / -1.0 / -1.1%, the learner's `Observe` +0.4% each (0.1 to 0.6% of a job). 590,000 sim decisions, 1,115 with more than 16 ranked rows, 0 with equal score and key among them.
+  The host's `std::sort` and the kernel's stable sort may also differ where the cluster sort ties two rows of one key whose scores are less than `tieEps` apart (review F1): P1 and `rollcheck` leave such
+  boards open as `DecideProbe.inc` `OpenBoard` does, or MFO-B1031 (a total order, changes DLL output past 32 rows) lands first.
+- The `KGenerate.h` split proposal is MFO-B1030.
+- Bounds of the learner: `ReachBook::CapsFor(weapons)`: one row a (follower, weapon) pair, 15 sequences each.
+- The verdict's numbers: `_tuning/gpu-plan/g6n/<sha>/VERDICT`.
+
 Twelve passes and the probe. In moved text: 4,000 lines, 437 KB, about 4,800 statements, plus about 2,900 new lines (slot, tables,
 pool, checks). The parent's rows said 2,500 lines in two passes.
 
@@ -555,6 +583,8 @@ pool, checks). The parent's rows said 2,500 lines in two passes.
 ## 8. G7 to G11, checked against this
 
 ### G7: only the math switches
+
+**Order changed by `gpu-native-plan.md` 5:** G7a now, G7b before the first device answer is used. Content unchanged.
 
 | The parent's G7 | Finding | Now |
 |---|---|---|
@@ -575,6 +605,9 @@ pool, checks). The parent's rows said 2,500 lines in two passes.
 - The DLL is not changed by G7: which math the game's build uses is the parent plan's question and is not reopened.
 
 ### G8: three passes, the first one is gate 2
+
+**Superseded by `gpu-native-plan.md` 5.** Gate 2 is dropped (the megakernel form is measured). The pool is the batch worker and feeder
+(N4): fights in flight are host state. `gpucheck` stays at item size.
 
 | Slice | Scope | Acceptance | Waits for |
 |---|---|---|---|
@@ -598,6 +631,9 @@ an answer does not say who made it and the oracle cannot tell. Rules:
 - The fights' own threads sleep in `Run` and cost nothing. The oracle's host logic is under 1% of a fight.
 
 ### G9: the levers, in the order gate 2's counters rank them
+
+**Mostly absorbed by `gpu-native-plan.md` 2 and 3** (decision kernels, rays between ticks, sorting by kind are the main line). The wide
+oracle and the tuner's population search are new slices there (O2, T2), each after marth's ruling.
 
 Each is one change, E3 unchanged, its speed-up measured alone: (0) a lane-local exact ray memo (5.2: likely first), (1) asking
 for streams 0 to 15 in one request (4.2. Its waste is counted on dumps first), (2) the decision as its own kernels at the pump (snapshot, `Generate`, the flat score: the parent's P3),
@@ -643,6 +679,16 @@ own E2. The parent's "phase binning by root clock" is G8b's contiguous admission
 5. **G7 loses Philox and integer ticks** (section 8). This narrows a settled row ("E2 for the numeric switch" stands, the switch is
    only the math). Recommended: accept. Alternative: keep integer ticks for a cleaner clock, at the price of an E2 study over every
    timer of the world.
+
+**Rulings by marth, 2026-12-21 (they replace the recommendations above where they differ):**
+- Gates: "Yes keep going. The CPU option is untenable". No STOP gate. Probe 1 and gate 2 still measure, and their numbers steer the work.
+  The world passes do not wait for probe 1.
+- Placement: "Theres no reason we can't run things in the appropriatte places by what teh benchmarks say". Each part of a rollout
+  (decision, movement pass, rays, routes, world) runs on the CPU or the GPU by its measured cost at pool width, not by plan. So probe 1 and G8a
+  print host and device ns for every part at 1,024 to 65,536 lanes, and the round-trip time of one hand-off (upload, launch, read back,
+  with resizable BAR on). A part leaves the device only if the hand-off is paid for. Bound to check first: a part that is 35% of a
+  rollout and stays on the 16 host threads caps the whole at about 1 / 0.35 = 2.9x, however fast the rest is. So for a big part the first
+  answer is to restructure it for the device, and the host is the fallback.
 
 ## 11. Not verified
 
