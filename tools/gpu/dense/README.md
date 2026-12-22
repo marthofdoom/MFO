@@ -67,7 +67,7 @@ defect the rule stays on in `defects.py`: a defect is caught by boards UNLIKE on
 
 `Out::bad`, never answered, counted by reason (`Prep.h` `Why`, one word each in the table of `check`): `Tuning::spellWorth.live > 0`, more than 8 foes or 3 allies, a resist
 outside actor values 40 to 45, a body without a health maximum or an id, one form twice in a book, a K outside 3 to 6, a gate curve that does not close at 0, a curve or a tuning
-number that is not one (NaN, infinite, negative where the text needs a sign), a distance, place or price that is not a number, a level of 0, one id twice on a board; and full
+number that is not one (NaN, infinite, negative where the text needs a sign), an `actFloor` under 1e-30 (0 too: the search offers 0.1 to 0.3), a distance, place or price that is not a number, a level of 0, one id twice on a board; and full
 working memory (384 rows, 64 in the short list, 768 book rows, 96 far heals). Every `Why` has a plant (`Outside.h`), which must be refused for that reason on every board it changes.
 
 ## Traps
