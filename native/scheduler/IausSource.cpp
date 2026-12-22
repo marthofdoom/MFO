@@ -345,6 +345,12 @@ namespace MFO::Scheduler {
             ServiceSpellRange(a_id, m_set.snap, m_set.gate, !m_set.gen.closeRefusing);   // the same tick's Generate answer
         ServiceOccludedApproach(a_id, m_set);
         auto& acts = m_set.gen.actions;
+#ifdef MFO_DEV_SELFTEST
+        // A run test: the families it does not serve leave BEFORE the decision. Decide keeps only maxTries rows, so heals, drinks and attacks
+        // would fill them and the tested move would never be reached (Next keeps the same check as a guard).
+        if (const std::uint64_t mask = SelfTest::IausFamilyMask(a_id))
+            std::erase_if(acts, [mask](const Iaus::Candidate& c) { return c.family != Family::Posture && !((mask >> static_cast<int>(c.family)) & 1u); });
+#endif
         Iaus::Engine::FillCooldowns(a_id, acts, m_tick, T);
         m_d = Iaus::Engine::Decide(a_id, acts, ProfileOf(m_set.gate), T, m_tick, &m_ms);
 #ifdef MFO_DEV_SELFTEST

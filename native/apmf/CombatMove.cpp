@@ -229,7 +229,7 @@ namespace MFO::APMFBridge {
                 SelfTest::RunNote(a_follower, SelfTest::RunEv::BashOutcome, "bash",
                                   st == APMF_API::kCombatMoveState_Started ? std::format("STARTED at {:.0f}u, {:.0f} deg off his heading", info.distance, info.bearingDeg)
                                                                            : std::string(WhyName(info.why)),
-                                  st != APMF_API::kCombatMoveState_Started);
+                                  st != APMF_API::kCombatMoveState_Started, info.why);
 #endif
             // marth 2026-11-12 (Q-melee-4): a power attack Harbinger refused, or whose read-back failed, did not happen.
             // The gambit counted as fired when MFO asked (cast/Fire.cpp), so its cooldown is given back: the one

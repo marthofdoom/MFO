@@ -279,6 +279,8 @@ namespace MFO::SelfTest {
         // 1 = bow / crossbow in the right hand, 0 = melee weapon or fists, -1 = something else (staff, spell)
         int         HeldKind(RE::Actor* a_actor);
         std::string Hands(RE::Actor* a_actor);
+        // The runner's own fight start, on the main thread: the foe on him (and him on it). Any thread (posted).
+        void        PostAggro(RE::FormID a_foe, RE::FormID a_follower);
         float       Quantile(std::vector<float> a_v, float a_q);
         void        Toast(std::string a_text);      // on-screen notice (posted)
         // One line for the simulator's residue table (tools/iaus_sim/Move.h names where one exists):
@@ -422,6 +424,8 @@ namespace MFO::SelfTest {
     // The runner's own fight start (Fixtures.cpp StartCombatOn: the seat-verified Probe.StartCombat call), BOTH ways since 1214b: the foe on
     // a_target and a_target (the follower) on the foe. Returns whether the foe's side was issued. MAIN THREAD.
     bool  StartFoeCombat(RE::Actor* a_foe, RE::Actor* a_target);
+    // Runner.cpp: true while ClearAll (load / revert) runs the teardowns: the world is being replaced, a teardown makes no engine write.
+    bool  WorldReplacing();
     // INTRUDER WATCH (Intruder.cpp; marth 2026-12-08 ruling in that file's header).
     // WORKER: once per tick of a spawn run whose fixtures are in; rate-limited, the work posts to the main thread.
     void IntruderTick(RE::FormID a_follower, std::uint32_t a_token, RE::FormID a_foe, const char* a_testId);

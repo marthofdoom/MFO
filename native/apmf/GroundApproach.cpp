@@ -15,6 +15,9 @@
 #include "APMF_API.h"
 #include "probes/Probes.h"   // N0 [probe-point]: the point claim watched as a general mover
 #include "selftest/SelfTest.h"   // dev builds only: RunNote (the run.* tests)
+#ifdef MFO_DEV_SELFTEST
+#include "selftest/StrictJudge.h"   // GroundStepFailed
+#endif
 
 #include <chrono>
 #include <cmath>
@@ -140,7 +143,7 @@ namespace MFO::APMFBridge {
         }
         Probes::PointClose(a_follower, why);   // passive watch, log only
 #ifdef MFO_DEV_SELFTEST
-        SelfTest::RunNote(a_follower, SelfTest::RunEv::Ended, "ground", why, false);
+        SelfTest::RunNote(a_follower, SelfTest::RunEv::Ended, "ground", why, SelfTest::Judge::GroundStepFailed(applied, why));
 #endif
         spdlog::info("[ground] {:08X}: step back h={} over: {} (the area carried the bound {} time(s), last distance to the point {:.0f})",
                      a_follower, s.handle, why, applied, dist);

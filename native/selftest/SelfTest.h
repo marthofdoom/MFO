@@ -67,7 +67,7 @@ namespace MFO::SelfTest {
     std::uint64_t IausFamilyMask(RE::FormID a_follower);
     // What a production movement road did for a follower a run test watches (nothing is kept for anybody else). a_road: "hide", "flee",
     // "back-off", "step", "ground", "bash", or "drive" (apmf/Disengage.cpp, whose caller knows the kind). a_flag: Ended = it was a
-    // failure; Pick = no point; BashOutcome = it did not start. a_handle: the ch.7 deny (0 = none). Any thread (a leaf lock, no engine call).
+    // failure; Pick = no point; BashOutcome = it did not start. a_handle: the ch.7 deny (0 = none); for BashOutcome, Harbinger's why code. Any thread (a leaf lock, no engine call).
     enum class RunEv : std::uint8_t { Offered, Fired, Refused, Pick, Started, Arrived, Ended, DenyFiled, DenyReleased, BashOutcome };
     void RunNote(RE::FormID a_follower, RunEv a_ev, const char* a_road, std::string_view a_text = {}, bool a_flag = false, std::uint32_t a_handle = 0);
 

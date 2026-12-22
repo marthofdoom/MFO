@@ -4671,6 +4671,36 @@ static void SelfTestJudgeRows() {
     f = good; f.attacksUnderDeny = 1; row(J::JudgeRun(f).v == J::Run::Pass, "one swing begun before the claim landed: PASS");
     f = good; f.attacksUnderDeny = 2; row(J::JudgeRun(f).v == J::Run::Fail, "attacks under the deny: FAIL");
     f = good; f.arrived = false;      row(J::JudgeRun(f).v == J::Run::Retry, "ended for another reason before arriving: RETRY");
+    f = good; f.ended = false; f.onlyPassingRefusals = true;
+    row(J::JudgeRun(f).v == J::Run::Retry, "bash: only busy / not attack-ready refusals: RETRY, not \"never ended\"");
+    f = good; f.onlyPassingRefusals = true;
+    row(J::JudgeRun(f).v == J::Run::Pass, "bash: a passing refusal, then a bash that started: PASS");
+
+    // A run's arrival (review F6): distance alone is not one.
+    row(!J::RunArrived(false, "the engine reports him out of combat on the way", false, false, 400.0f, 150.0f), "400u run, ended out of combat: not arrived");
+    row(!J::RunArrived(false, "a foe detects him: the step stops (revealed; the engine's verdict)", false, false, 400.0f, 150.0f), "revealed step: not arrived");
+    row(!J::RunArrived(false, "combat ended", false, true, 400.0f, 150.0f), "flee released by combat end: not arrived");
+    row(J::RunArrived(false, "hidden on the way: no foe detects him (G2's verdict)", true, false, 80.0f, 150.0f), "hidden on the way under 150u is hide's success");
+    row(J::RunArrived(false, "healed past the retreat's health line", false, true, 200.0f, 150.0f), "flee healed past after 200u: arrived");
+    row(!J::RunArrived(false, "healed past the retreat's health line", false, true, 40.0f, 150.0f), "flee healed past after 40u: not arrived");
+    row(J::RunArrived(true, "", false, false, 0.0f, 150.0f), "the Arrived event: arrived");
+
+    // The give-ground step (review F2).
+    row(!J::GroundStepFailed(3u, "arrived") && !J::GroundStepFailed(3u, "the step's time is up"), "bound carried, arrival or own time: not a failure");
+    row(J::GroundStepFailed(0u, "the step's time is up and the engine never carried the bound"), "never carried: failure");
+    row(J::GroundStepFailed(0u, "another ch.24 claim owns him (ours never applied)"), "another claim: failure");
+    row(J::GroundStepFailed(3u, "the engine dropped the bound (no path to the point)"), "engine dropped: failure");
+    row(J::GroundStepFailed(0u, "Harbinger is gone"), "Harbinger gone: failure");
+    row(J::GroundGave("the step's time is up", 120.0f, 100.0f), "gained 120u from the foe's spot: gave ground");
+    row(!J::GroundGave("the step's time is up", -100.0f, 100.0f), "moved toward the foe: not ground given");
+    row(!J::GroundGave("dismissed", 300.0f, 100.0f), "released from outside: proves nothing");
+
+    // Containment on a leg with too little reach time (review F5).
+    row(J::ContainmentFailed(20.0f, 8.0f, 0.39f, 0.90f, 0.95f, 0), "39% inside, floor 90%: judged, not INVALID");
+    row(J::ContainmentFailed(20.0f, 8.0f, 0.60f, 0.0f, 0.95f, 1), "60% inside and a late walk back: judged");
+    row(!J::ContainmentFailed(20.0f, 8.0f, 0.60f, 0.0f, 0.95f, 0), "lunges all walked back in time: not a containment failure");
+    row(!J::ContainmentFailed(4.0f, 8.0f, 0.39f, 0.90f, 0.95f, 1), "too little held time: stays INVALID-eligible");
+    row(!J::ContainmentFailed(20.0f, 8.0f, 0.97f, 0.90f, 0.95f, 2), "97% inside: contained");
 }
 
 int main() {

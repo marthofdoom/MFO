@@ -217,6 +217,13 @@ namespace MFO::SelfTest::StrictKit {
             if (lost > 0.0f) avo->RestoreActorValue(RE::ACTOR_VALUE_MODIFIER::kDamage, RE::ActorValue::kHealth, lost);
         });
     }
+    void PostAggro(RE::FormID a_foe, RE::FormID a_follower) {
+        MainThread::Post([a_foe, a_follower]() {
+            auto* foe = RE::TESForm::LookupByID<RE::Actor>(a_foe);
+            auto* f   = RE::TESForm::LookupByID<RE::Actor>(a_follower);
+            if (foe && f && !foe->IsDead() && !f->IsDead()) StartFoeCombat(foe, f);
+        });
+    }
     void Toast(std::string a_text) {
         MainThread::Post([t = std::move(a_text)]() { RE::DebugNotification(t.c_str()); });
     }

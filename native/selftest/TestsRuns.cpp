@@ -18,7 +18,9 @@
 #include "selftest/SelfTest_internal.h"
 #include "selftest/StrictJudge.h"
 #include "Concealment.h"
+#include "APMF_API.h"
 #include "Config.h"
+#include "EngineOps.h"
 #include "Followers.h"
 #include "Vocabulary.h"
 #include "apmf/APMFBridge.h"
@@ -44,11 +46,14 @@ namespace MFO::SelfTest {
         struct Tuning {
             float hurtPct = 80.0f;       // flee / ground: his Health taken for the run (essential / protected followers only)
             float pickWait = 45.0f;      // this long in the fight with no pick = the verdict
+            float stepPickWait = 75.0f;  // run.step: its pick waits for the hide run, the hold and a disengage cooldown first
+            float aggroEvery = 3.0f;     // before the drive starts, a foe that targets somebody else is started on him again
+            float unequipEvery = 3.0f;   // run.backoff: a weapon still in his right hand is asked off again
             float fightWait = 20.0f;     // no fight for this long = RETRY
             float settle = 1.5f;         // after the run's end: the deny release is waited for
             float stepMoved = 10.0f;     // a position this far from the start is the first real step
-            float ranTravel = 150.0f;    // a run that ended without an ARRIVED line moved at least this far = it got there
-            float gaveGround = 100.0f;   // run.ground: the net distance he gave
+            float ranTravel = 150.0f;    // a flee that ended "healed past" ran at least this far
+            float gaveGround = 100.0f;   // run.ground: the distance gained from where the foe stood at the start
             float facingDeg = 60.0f;     // "facing" = within this of the foe / of his travel
             int   bashRefusals = 3;      // run.bash: this many refused / failed asks and no bash = FAIL
         };
@@ -82,7 +87,7 @@ namespace MFO::SelfTest {
               "(an essential or protected follower, any place) classes OFF; he is hurt and fights a foe: the flee run" },
             { Which::Hide, "run.hide", "hide", Road::Hide, Bit(Family::Disengage), "thief", false, true, true,
               "(any follower, any place with cover) the thief class is lent; a foe has found him: the hide run" },
-            { Which::Step, "run.step", "step", Road::Hide, Bit(Family::Disengage) | Bit(Family::Step), "thief", false, true, true,
+            { Which::Step, "run.step", "step", Road::Hide, Bit(Family::Disengage) | Bit(Family::Step) | Bit(Family::Sneak), "thief", false, true, true,
               "(any follower, any place with cover) the thief class is lent; hidden after the hide run, he steps toward the foe" },
             { Which::Ground, "run.ground", "ground", Road::Ground, Bit(Family::GiveGround), "archer", true, false, false,
               "(an essential or protected follower, any place) a bow is lent; hurt, a melee foe on him: he gives ground" },
@@ -95,6 +100,8 @@ namespace MFO::SelfTest {
             const Test* test = nullptr;
             // told by the roads (RunNote)
             int         offered = 0, picked = 0, refused = 0, picks = 0, noPoint = 0, bashFails = 0;
+            bool        anyStarted = false;   // any road's drive (run.step: the hide before the step): no more re-engaging after it
+            int         passing = 0;          // run.bash: refusals that pass by themselves (not counted in bashFails)
             bool        started = false, arrivedEv = false, ended = false, failure = false, denyFiled = false, denyReleased = false;
             std::uint32_t pendingDeny = 0, deny = 0;
             std::string lastRefusal, lastPick, endWhy, denyWhat;
@@ -102,6 +109,8 @@ namespace MFO::SelfTest {
             float t = 0.0f, startAt = -1.0f, endAt = -1.0f, arriveAt = -1.0f, denyAt = -1.0f, firstStep = -1.0f;
             bool  have = false, denyLive = false;
             RE::NiPoint3 startPos{}, endPos{}, arrivePos{}, prev{};
+            bool         haveFoeAt = false;
+            RE::NiPoint3 foeAt{};   // where the foe stood when the drive started
             struct Gait { float sec = 0.0f, dist = 0.0f; };
             std::map<std::string, Gait> gait;
             float runSec = 0.0f, faceFoeSec = 0.0f, faceTravelSec = 0.0f, travelSec = 0.0f, backSec = 0.0f, sideSec = 0.0f;
@@ -113,12 +122,18 @@ namespace MFO::SelfTest {
         std::unordered_map<RE::FormID, Watch>  g_watch;      // g_wmx
         std::atomic<int>                       g_watches{ 0 };   // the fast "nobody is watched" answer for the scan
         // WORKER only: the run's own state outside the watch.
-        struct RunState { float fightT = 0.0f, noFightT = 0.0f, sinceEnd = 0.0f; RE::FormID foe = 0; bool classed = false; std::string why, hands; };
+        struct RunState {
+            float fightT = 0.0f, noFightT = 0.0f, sinceEnd = 0.0f, aggroT = 0.0f, unequipT = kR.unequipEvery;
+            RE::FormID foe = 0, stowed = 0;   // stowed: the first weapon run.backoff took out of his right hand (given back at teardown)
+            bool classed = false;
+            std::string why, hands;
+        };
         std::unordered_map<RE::FormID, RunState> g_rstate;
 
         void Note(Watch& w, RunEv ev, std::string_view road, std::string_view text, bool flag, std::uint32_t handle) {
             const bool mine = road == w.test->road;
             const bool drive = road == "drive";
+            if (ev == RunEv::Started) w.anyStarted = true;
             switch (ev) {
             case RunEv::DenyFiled: w.pendingDeny = handle; w.denyWhat = std::string(text); return;   // filed just before the run's Started
             case RunEv::DenyReleased:
@@ -155,11 +170,19 @@ namespace MFO::SelfTest {
             case RunEv::BashOutcome:
                 if (!w.started || w.ended) break;
                 w.endWhy = std::string(text);
-                if (flag) { ++w.bashFails; w.lastRefusal = w.endWhy; }
+                if (flag) {   // handle = Harbinger's why code
+                    if (handle == APMF_API::kCombatMoveWhy_Busy || handle == APMF_API::kCombatMoveWhy_NotAttackReady) ++w.passing;
+                    else ++w.bashFails;
+                    w.lastRefusal = w.endWhy;
+                }
                 else { w.ended = true; w.endAt = w.t; }
                 break;
             default: break;
             }
+        }
+
+        float Gain(const Watch& w) {
+            return w.ended && w.haveFoeAt ? w.endPos.GetDistance(w.foeAt) - w.startPos.GetDistance(w.foeAt) : 0.0f;
         }
 
         Judge::RunVerdict Judged(const Watch& w) {
@@ -171,9 +194,12 @@ namespace MFO::SelfTest {
             const float travel = w.ended ? w.startPos.GetDistance(w.endPos) : 0.0f;
             switch (w.test->which) {
             case Which::Bash:   f.arrived = true; break;
-            case Which::Ground: f.arrived = travel >= kR.gaveGround; break;
-            default:            f.arrived = w.arrivedEv || travel >= kR.ranTravel; break;
+            case Which::Ground: f.arrived = Judge::GroundGave(w.endWhy, Gain(w), kR.gaveGround); break;
+            default:
+                f.arrived = Judge::RunArrived(w.arrivedEv, w.endWhy, w.test->which == Which::Hide, w.test->which == Which::Flee, travel, kR.ranTravel);
+                break;
             }
+            f.onlyPassingRefusals = w.passing > 0 && w.bashFails == 0;
             f.denyExpected     = w.test->deny;
             f.denyFiled        = w.denyFiled;
             f.denyLive         = w.denyLive;
@@ -201,6 +227,8 @@ namespace MFO::SelfTest {
                 !w.test->deny ? "none for this run" : std::format("{} ({}), live {}, released {}", w.denyFiled ? "filed" : "NOT filed", w.denyWhat,
                                                                   w.denyLive ? "seen" : "NEVER seen", w.denyReleased ? "yes" : "NO"),
                 w.test->deny ? std::format(", attacks begun under it {}", w.attacksDeny) : std::string{}, rs.hands);
+            const auto more = w.test->which == Which::Ground ? std::format("; gained {:.0f}u from where the foe stood", Gain(w))
+                              : w.test->which == Which::Bash ? std::format("; passing refusals {}, others {}", w.passing, w.bashFails) : std::string{};
             if (w.started) {
                 if (w.firstStep >= 0.0f) Residue("startDelay", w.firstStep, 1);
                 if (w.arrivedEv) {
@@ -211,9 +239,9 @@ namespace MFO::SelfTest {
                     if (g.sec > 0.3f) Residue(std::format("runSpeed.{}", w.test->road).c_str(), g.dist / g.sec, 1, name.c_str());
             }
             const char* word = v.v == Judge::Run::Pass ? "PASS" : v.v == Judge::Run::Fail ? "FAIL" : "RETRY";
-            spdlog::info("[run] RESULT {} {:08X}: {}{}{} | {}", w.test->id, a_id, word, v.why[0] ? " -- " : "", v.why, ev);
-            if (v.v == Judge::Run::Pass) return Step::Pass(ev);
-            const auto said = std::string(v.why) + " | " + ev;
+            spdlog::info("[run] RESULT {} {:08X}: {}{}{} | {}{}", w.test->id, a_id, word, v.why[0] ? " -- " : "", v.why, ev, more);
+            if (v.v == Judge::Run::Pass) return Step::Pass(ev + more);
+            const auto said = std::string(v.why) + " | " + ev + more;
             if (v.v == Judge::Run::Fail) return Step::Fail(said);
             return w.noPoint && !w.started ? Step::RetryCant("no point for the run here: " + said) : Step::Retry(said);
         }
@@ -258,6 +286,13 @@ namespace MFO::SelfTest {
             return std::nullopt;
         }
 
+        // The non-staff weapon in his right hand, or nullptr (fists and staves do not stop the back-off).
+        RE::TESObjectWEAP* RightWeapon(RE::Actor* a_actor) {
+            auto* o = a_actor->GetEquippedObject(false);
+            auto* w = o ? o->As<RE::TESObjectWEAP>() : nullptr;
+            return w && !w->IsStaff() && !w->IsHandToHandMelee() ? w : nullptr;
+        }
+
         Step StepRun(Ctx& c, int a_test) {
             const auto& t  = kTests[a_test];
             auto&       rs = g_rstate[c.id];
@@ -279,13 +314,37 @@ namespace MFO::SelfTest {
                 done.endAt   = done.t;
                 return Finish(c.id, done, rs);
             }
+            // Until a drive starts, the foe is kept on him (in a party it often goes to somebody else). Never after: a hide must be able to lose it.
+            if (!w->anyStarted && c.hostile) {
+                const auto target = c.hostile->GetActorRuntimeData().currentCombatTarget.get();
+                if (target && target->GetFormID() == c.id) rs.aggroT = 0.0f;
+                else if ((rs.aggroT += 0.5f) >= kR.aggroEvery) { rs.aggroT = 0.0f; PostAggro(rs.foe, c.id); }
+            }
             if (!c.hostile || !APMFBridge::InCombat(c.follower)) {
                 rs.noFightT += 0.5f;
                 if (rs.noFightT <= kR.fightWait) return Step::Continue();
                 return w->started ? Finish(c.id, *w, rs) : Step::Retry("no fight (the foe is blocked, dead, or never engaged him)");
             }
             rs.noFightT = 0.0f;
-            if (!w->started && (rs.fightT += 0.5f) > kR.pickWait) return Finish(c.id, *w, rs);
+            // run.bash: "started" is only the request filed, so its wait runs until an outcome ends it.
+            const float pickWait = t.which == Which::Step ? kR.stepPickWait : kR.pickWait;
+            auto* held = t.which == Which::BackOff && !w->started ? RightWeapon(c.follower) : nullptr;
+            if ((!w->started || t.which == Which::Bash) && (rs.fightT += 0.5f) > pickWait) {
+                if (held && !w->picked) {
+                    const auto why = std::format("a weapon stays in his right hand ('{}'): no back-off is generated with it", held->GetName() ? held->GetName() : "?");
+                    spdlog::info("[run] RESULT {} {:08X}: RETRY -- {} | {}", t.id, c.id, why, rs.hands);
+                    return Step::RetryCant(why);
+                }
+                return Finish(c.id, *w, rs);
+            }
+            // A weapon in the right hand reads as the melee / bow posture (no back-off candidate) and sends the lent cast LEFT, so nothing
+            // else ever takes it out. Asked off (posted by EngineOps), rate limited, within pickWait; teardown gives the first one back.
+            if (held && (rs.unequipT += 0.5f) >= kR.unequipEvery) {
+                rs.unequipT = 0.0f;
+                if (!rs.stowed) rs.stowed = held->GetFormID();
+                spdlog::info("[run] {} {:08X}: taking '{}' out of his right hand for the run", t.id, c.id, held->GetName() ? held->GetName() : "?");
+                EngineOps::Unequip(c.follower, held);
+            }
             c.s->note = std::format("offered {}, picked {}, started {}", w->offered, w->picked, w->started);
             return Step::Continue();
         }
@@ -350,6 +409,11 @@ namespace MFO::SelfTest {
                 g_watch.erase(a_id);
                 g_watches.store(static_cast<int>(g_watch.size()));
             }
+            if (const auto it = g_rstate.find(a_id); it != g_rstate.end() && it->second.stowed && !WorldReplacing()) {
+                auto* actor  = RE::TESForm::LookupByID<RE::Actor>(a_id);
+                auto* weapon = RE::TESForm::LookupByID<RE::TESObjectWEAP>(it->second.stowed);
+                if (actor && weapon) EngineOps::Equip(actor, weapon);   // never on the load path: the save being loaded has its own equipment
+            }
             g_rstate.erase(a_id);
             if (!s.b[0]) return;
             s.b[0] = false;
@@ -409,7 +473,11 @@ namespace MFO::SelfTest {
             const int shots0 = w.atk.shots;
             const auto e     = w.atk.Sample(at);
             if (!w.started) { w.prev = p; continue; }
-            if (!w.have) { w.have = true; w.startPos = w.endPos = w.prev = p; }
+            if (!w.have) {
+                w.have = true;
+                w.startPos = w.endPos = w.prev = p;
+                if (foe) { w.haveFoeAt = true; w.foeAt = foe->GetPosition(); }
+            }
             if (w.denyFiled && !w.denyReleased && w.t - w.denyAt > 0.5f && e.attackStart) ++w.attacksDeny;
             if (w.ended) continue;
             w.endPos = p;
