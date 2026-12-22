@@ -612,6 +612,8 @@ namespace MFO::Scheduler {
             // must not start the hard cooldown of the swing it is closing for (the G9 rule, Outcome::approach).
             // The disengage's cooldown counts from the END of its run (Concealment calls NoteDisengageEnded), not from the fire.
             Iaus::Engine::NoteFired(m_id, cand, step, m_tick, /*a_startCooldown=*/!a_outcome.approach && cand.family != Family::Disengage);   // BackOff / Step stamp at the fire: their run is a few seconds
+            if (cand.family == Family::Bash)   // a busy refusal gives it back (apmf/CombatMove.cpp)
+                APMFBridge::NoteBashCooldown(m_id, Cooldowns::Kind::IausAction, Iaus::CooldownId(Iaus::KeyOf(cand)));
             // Card G3 (marth MB5): a blow ends the hide hold's stance. The pick that fired is the blow (the engine's own sneak
             // attack, G2 Layer 1): the blow is ARMED here and the stance claim is released when it RESOLVES (his hit, or the
             // swing's end: Concealment::Service), because the engine reads the stance when the hit lands, not at the pick.

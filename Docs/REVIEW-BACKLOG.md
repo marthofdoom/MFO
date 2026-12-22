@@ -5064,6 +5064,7 @@ native/iaus/kernel/KScore.h:212: "IAUS scores a capped spell as emptying the poo
 native/iaus/kernel/KGenerate.h:1032: "the `spellsHold` re-gate needs pool == mpMax exactly, with no slack. The worst case is that a dagger posture stays a candidate; he can still cast."
 
 ### MFO-B1070 SEV-4, pre-existing, both roads (raised against 845ea001, review-move-m2.md F8)
+**FIXED on `fix/deck-1222` (3c7699e6):** `Phase::Hiding` calls `ServiceDisengage` (not on the arrival lap); a None / Failed answer ends the run.
 "Concealment.cpp Phase::Hiding never calls ServiceDisengage. A claim that ends at the hiding place is not noticed for up to 12 s while the ch.7 deny of attacks and casts stands. Backlog; the fix changes the plain road too."
 
 ### MFO-B1071 SEV-4, before bTaunt goes ON (raised against 4e7db5c5, review-move-m2-r2.md G2)
@@ -5096,3 +5097,6 @@ Traced: g5c-b1025-freeze-work and -viewchanged-work print "REFUSED at Freeze" an
 
 ### MFO-B1080 SEV-5 (raised against 94f03fd9, review-gpu-g5c-r2.md F4) movecheck_host.cpp:23,158 -- the allowance of 3 is an absolute count
 Cannot hide a slow program: every launch of an affected batch runs three times and its MIDDLE time over 20 ms fails with 0 allowed, only the first-seen count has slack. The error is the other way: about 0.8 a run seen on ~8,860 launches, so a loaded desktop gives false FAILs, and the replay is judged again in the --measure run. Fix: print the count, do not judge it (or make it a share of the launches).
+
+### MFO-B1081 SEV-4 (raised against ea3a956e, review-deck-1222.md)
+"storage.material_payment runs on a LOADED follower; the road it stands for is an unloaded one. Not proof of the off-screen case."

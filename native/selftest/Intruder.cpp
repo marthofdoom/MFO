@@ -214,6 +214,12 @@ namespace MFO::SelfTest {
         return true;
     }
 
+    bool IntruderSeen(RE::FormID a_follower, std::uint32_t a_token) {
+        std::lock_guard lk(g_imx);
+        auto it = g_intr.find(a_follower);
+        return it != g_intr.end() && it->second.token == a_token && (it->second.held || it->second.heldTotal > 0.0f);
+    }
+
     std::string IntruderNote(RE::FormID a_follower) {
         std::lock_guard lk(g_imx);
         auto it = g_intr.find(a_follower);

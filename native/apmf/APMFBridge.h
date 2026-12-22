@@ -4,6 +4,7 @@
 #include <optional>   // TakeFireOnceSpent
 #include <string>   // TauntIdleReading::detail
 #include <vector>   // DeclareEquipSet's declared worn set
+#include "Cooldowns.h"   // Cooldowns::Kind -- NoteBashCooldown's argument
 #include "APMF_API.h"   // APMF_EquipEntry -- DeclareEquipSet's entry type (ABI v8); EquipCategory bits (v9)
 #include "MoveClaim.h"   // MoveClaim::Ask / Take -- the ch.24 precedence table (apmf/MoveClaim.cpp)
 #include "MoveOrderRules.h"   // OrderClient (who sends an order, rank) and RunKind (how a run is carried) -- pure
@@ -1949,6 +1950,11 @@ namespace MFO::APMFBridge {
     // melee reach asks for a bash every 6 s. Worker road; own leaf mutex, never g_mx; nothing is saved.
     bool          CombatMoveSupported();
     std::uint32_t RequestBash(RE::FormID a_follower, RE::FormID a_foe, bool a_power);
+    // The cooldown a bash request was counted under (a gambit row's, or the IAUS candidate's), said right after the fire. A refusal
+    // because he was BUSY (an attack already running, or the graph not attack-ready) gives it back: nothing happened. Worker.
+    void          NoteBashCooldown(RE::FormID a_follower, Cooldowns::Kind a_kind, std::uint64_t a_id);
+    // True for a short while after such a refusal: no new bash is asked (the rows below run). Worker road.
+    bool          BashBackedOff(RE::FormID a_follower);
     // POWER ATTACK (ABI v44, kCombatMove_PowerAttack; T2 batch M item 2, marth Q82): the engine's real right-hand power
     // attack by the same action road (power damage and stamina are the engine's). PowerAttackRoadSupported: APMF present
     // AND abiVersion >= 44. RequestPowerAttack: the same contract as RequestBash; the outcome lines read "power attack".

@@ -29,6 +29,7 @@
 #include "iaus/GemWorth.h"    // IAUS gem choice (fix/gem-picker)
 #include "iaus/SkillGrant.h"  // progression auto skill points + auto perk order (fix/progression-auto-skill, marth 11-30)
 #include "selftest/StrictJudge.h" // the movement self-tests' pure judging rules (strict.* melee legs, run.*)
+#include "selftest/EquipJudge.h"
 #include "../gpu/dllequiv/ViewOf.h"  // MFO-B1002: the kernel views' defaults against the host structs' (the one comparison, shared with the dllequiv fuzz)
 
 #include <limits>
@@ -4726,6 +4727,8 @@ static void SelfTestJudgeRows() {
     row(J::BashUnjudged(0, 1, 1, 3) && J::BashUnjudged(0, 2, 2, 3), "bash: 1 or 2 real refusals: unjudged");
     row(J::BashUnjudged(3, 0, 3, 3) && J::BashUnjudged(1, 2, 5, 3), "bash: passing refusals with under 3 real ones: unjudged");
     row(!J::BashUnjudged(0, 3, 3, 3), "bash: 3 real refusals: judged");
+    row(J::BashAskPasses("bash: an attack is in progress") && J::BashAskPasses("bash: waiting after a refusal") &&
+            !J::BashAskPasses("bash refused by Harbinger at the call"), "bash: mid swing and the wait after a refusal pass by themselves");
     row(!J::BashUnjudged(0, 0, 3, 3), "bash: 3 asks with no answer at all: judged");
 
     row(J::ArrivedLoosely(true, "he did not reach the point in 5 s", 150.0f, 150.0f) && J::ArrivedLoosely(true, "he did not reach the point in 10 s", 300.0f, 150.0f),
@@ -4796,6 +4799,37 @@ static void SelfTestJudgeRows() {
     row(J::LogLines("a [move] 0x0001 order #7 took over the point MOVED\n[move] 0x0001 order #8 took over FREE\n", { "order #7 took over", "the point MOVED" }) == 1 &&
             J::LogLines("order #7 took over\nthe point MOVED\n", { "order #7 took over", "the point MOVED" }) == 0,
         "log clause: every part on ONE line");
+    // The general-use holding marks (marth 2026-12-22), on the 12-22 Deck figures.
+    row(J::CameBack(0.0f, 1.2f, 9.2f, 15.0f) && !J::CameBack(4.0f, 2.5f, 4.0f, 15.0f) && !J::CameBack(0.0f, 1.0f, 16.0f, 15.0f), "held loosely: still out past the walk back, or one stretch too long, did not come back");
+    row(J::HeldLoosely(0.876f, 0.80f, 213.0f, 500.0f, true) && !J::HeldLoosely(0.79f, 0.80f, 213.0f, 500.0f, true), "keep: 87.6% passes the 80% floor, 79% does not");
+    row(J::HeldLoosely(0.454f, 0.0f, 300.0f, 500.0f, true) && !J::HeldLoosely(0.454f, 0.0f, 501.0f, 500.0f, true) && !J::HeldLoosely(0.9f, 0.0f, 213.0f, 500.0f, false),
+        "stand_melee: no inside floor, never past 500, walks back");
+    // strict.deny_staff / strict.bow_quiver (selftest/EquipJudge.h) on lines of the 12-22 Deck APMF.log (the Harbinger without S1 / S2).
+    namespace E = MFO::SelfTest::EquipJudge;
+    const std::string deny = "[10:59:09.103] [info] [apmf][equip-obs] actor=00015D09 item=8007A79B op=equip path=CombatNode site=38894+0x170 ret=877F1B q=1 f=0 s=1 a=0 tls=0 cat=Left owned=0 black=1 eslot=L verdict=deny name='Staff of Hailstones'\n";
+    const std::string arrows = "[10:59:09.606] [info] [apmf][equip-auth] actor=0x00015D09 set=8 items -> equip 0x0001397D 'Iron Arrow' hand=default\n";
+    E::StaffFacts sf;
+    sf.logRead = true; sf.log = E::ReadStaffLog(deny + deny, "00015D09", "8007A79B"); sf.combatSec = 30.0f; sf.reachSec = 30.0f; sf.attacks = 8;
+    row(sf.log.denies == 2 && sf.log.asked == 0 && E::StaffLegA(sf).v == E::V::Fail, "deny_staff: the 12-22 sink refusals FAIL, no seat line needed");
+    sf.log = {}; sf.log.asked = 1;
+    row(E::StaffLegA(sf).v == E::V::Pass, "deny_staff: asked at the seat, no refusal, 8 attacks: PASS");
+    sf.log.asked = 0;
+    row(E::StaffLegA(sf).v == E::V::Retry, "deny_staff: the AI never offered the staff: RETRY");
+    sf.staffSec = 1.0f; sf.heldBefore = true;
+    row(E::StaffLegA(sf).v == E::V::Fail && E::StaffLegB(sf).v == E::V::Pass, "deny_staff: staff in hand FAILs leg A; leg B allows it before the flip");
+    sf.heldBefore = false;
+    row(E::StaffLegB(sf).v == E::V::Retry, "deny_staff: leg B without the staff ever held: RETRY");
+    sf.heldBefore = true; sf.combatSec = 5.0f;
+    row(E::StaffLegB(sf).v == E::V::Retry, "deny_staff: leg B with the fight over: RETRY");
+    E::BowFacts bf;
+    bf.logRead = true; bf.count = E::ReadArrowCount(arrows, "00015D09", "0001397D"); bf.carried = 40; bf.releases = 9; bf.longestGap = 4.0f; bf.laneSec = 40.0f; bf.legSec = 40.0f;
+    row(bf.count == E::kNoCountField && E::BowLeg(bf).v == E::V::Fail, "bow_quiver: the 12-22 equip line has no count: FAIL");
+    bf.count = E::ReadArrowCount(arrows.substr(0, arrows.size() - 1) + " count=40\n", "00015D09", "0001397D");
+    row(bf.count == 40 && E::BowLeg(bf).v == E::V::Pass, "bow_quiver: count=40 and 9 releases: PASS");
+    bf.releases = 1;
+    row(E::BowLeg(bf).v == E::V::Fail, "bow_quiver: one release in 40 s of clear lane: FAIL");
+    bf.laneSec = 10.0f;
+    row(E::BowLeg(bf).v == E::V::Retry, "bow_quiver: lane mostly blocked: RETRY");
 }
 
 // M1 (S5a): the ch.24 precedence table (native/apmf/MoveClaim.h) against the pairwise code it replaced. The expected values are read from

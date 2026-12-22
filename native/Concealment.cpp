@@ -7,6 +7,7 @@
 #include "MainThread.h"
 #include "Sightline.h"           // PointSeenNow: MFO's own ray from a foe's eye to a point
 #include "apmf/APMFBridge.h"     // the disengage drive (H3), FindStandPoint, the G1 stance claim
+#include "selftest/SelfTest.h"   // dev builds only: DevRoadOpen (the run.* tests)
 #include "cast/Actuation.h"      // OwnCastInFlight: his own cast is in a live caster state (the one in-flight definition)
 #include "iaus/Disengage.h"       // kFleeHealthLine
 #include "iaus/Engine.h"         // NoteDisengageEnded: the cooldown counts from the end of the run
@@ -499,9 +500,12 @@ namespace MFO::Concealment {
         }
     }
 
-    bool RoadOpen() {
-        return Config::g_iausHideRoad.load(std::memory_order_relaxed) && APMFBridge::DisengageSupported() &&
-               MainThread::IsInstalled();
+    bool RoadOpen(RE::FormID a_follower) {
+        bool on = Config::g_iausHideRoad.load(std::memory_order_relaxed);
+#ifdef MFO_DEV_SELFTEST
+        on = on || SelfTest::DevRoadOpen(a_follower, SelfTest::DevRoad::Hide);   // DEV run.* tests: him alone
+#endif
+        return on && APMFBridge::DisengageSupported() && MainThread::IsInstalled();
     }
 
     bool FleeRunning(RE::FormID a_follower) {
@@ -515,7 +519,7 @@ namespace MFO::Concealment {
     }
 
     bool PrepareKind(RE::Actor* a_actor, const std::vector<RE::FormID>& a_foes, Kind a_kind, RE::FormID a_target, bool a_bow) {
-        if (!a_actor || a_foes.empty() || !RoadOpen()) return false;
+        if (!a_actor || a_foes.empty() || !RoadOpen(a_actor->GetFormID())) return false;
         const bool a_flee = a_kind == Kind::Flee || a_kind == Kind::BackOff;   // the pick shape: a point away from the foes, no cover
         const RE::FormID     a_follower = a_actor->GetFormID();
         const float          leash = Confidence::LeashRadius(a_actor);   // worker read, as the scheduler's own
@@ -551,7 +555,7 @@ namespace MFO::Concealment {
 
     const char* Begin(RE::Actor* a_follower, std::string& a_desc, Kind a_want) {
         if (!a_follower) return "no follower";
-        if (!RoadOpen()) return "no hide road ([Debug] bIausHideRoad off, Harbinger absent or older than ABI 39, or no main-thread pump)";
+        if (!RoadOpen(a_follower->GetFormID())) return "no hide road ([Debug] bIausHideRoad off, Harbinger absent or older than ABI 39, or no main-thread pump)";
         const RE::FormID id = a_follower->GetFormID();
         RE::NiPoint3     pt{};
         bool             flee = false;
@@ -777,6 +781,15 @@ namespace MFO::Concealment {
             spdlog::info("[conceal] {:08X}: at the concealment point after {:.1f} s: crouching (the G1 stance claim, held for the "
                          "hide) and holding until the engine loses him (cap {} s)",
                          id, std::chrono::duration<float>(now - run.startedAt).count(), kHideHoldMs.count() / 1000);
+        }
+
+        // MFO-B1070: the drive is watched at the hiding place too (not on the lap he arrived, served above). A claim that ended here was
+        // not noticed until the stance check or the hold's cap, up to 12 s, with the ch.7 deny of attacks and casts standing.
+        if (run.arrivedAt != now) {
+            std::string why;
+            const auto  st = APMFBridge::ServiceDisengage(id, why);
+            if (st == APMFBridge::DisengageState::None) return end("the drive is gone (released elsewhere)", true, false);
+            if (st == APMFBridge::DisengageState::Failed) return end(why.c_str(), true, false);
         }
 
         // Hiding. The stance claim, held through the hide (apmf/SneakClaims.cpp HoldSneakForHide; it overrides bSneakInCombat for

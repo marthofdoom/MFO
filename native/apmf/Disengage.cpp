@@ -64,7 +64,7 @@ namespace MFO::APMFBridge {
             bool             arrived = false;
             bool             asOrder = false;   // the ch.24 half is the move order (approach stays invalid)
             RunKind          kind = RunKind::Hide;   // its kRunRows row
-            std::chrono::steady_clock::time_point stalledAt{};   // asOrder: since when the order is not carried ({} = it is)
+            std::chrono::steady_clock::time_point stalledAt{};   // since when the drive is not carried ({} = it is)
             std::chrono::steady_clock::time_point at{};
         };
         std::mutex g_disengageMx;
@@ -192,7 +192,11 @@ namespace MFO::APMFBridge {
                                                         : "a held heal's walk to its recipient stands (it outranks a disengage)";
         Drive d;
         d.kind = a_kind;
-        if (Config::g_runOrderRoad.load(std::memory_order_relaxed) && MoveOrderUnservedWhy() == nullptr) {
+        bool orderRoad = Config::g_runOrderRoad.load(std::memory_order_relaxed);
+#ifdef MFO_DEV_SELFTEST
+        orderRoad = orderRoad || SelfTest::DevRoadOpen(id, SelfTest::DevRoad::RunOrder);   // DEV run.*_order tests: him alone
+#endif
+        if (orderRoad && MoveOrderUnservedWhy() == nullptr) {
             auto*      rh = a_follower->GetEquippedObject(false);
             auto*      lh = a_follower->GetEquippedObject(true);
             auto*      rw = rh ? rh->As<RE::TESObjectWEAP>() : nullptr;
@@ -299,8 +303,21 @@ namespace MFO::APMFBridge {
         APMF_API::APMF_CombatApproachInfo info{};
         info.size = sizeof(info);
         api->GetCombatApproachState(a_follower, &info);
-        const auto age = std::chrono::steady_clock::now() - d.at;
+        const auto now = std::chrono::steady_clock::now();
+        const auto age = now - d.at;
         const bool ours = info.ownerHandle == d.approach;
+        const bool stalled = ours && (info.state == APMF_API::kApproachState_Yielded || info.state == APMF_API::kApproachState_Leashed ||
+                                      info.state == APMF_API::kApproachState_Disabled);
+        bool stalledLong = false;   // timed from the first stalled lap, never from the drive's start
+        {
+            std::scoped_lock lk(g_disengageMx);
+            const auto it = g_drives.find(a_follower);
+            if (it != g_drives.end() && it->second.approach == d.approach) {
+                if (!stalled) it->second.stalledAt = {};
+                else if (it->second.stalledAt == std::chrono::steady_clock::time_point{}) it->second.stalledAt = now;
+                else stalledLong = now - it->second.stalledAt > kStallWait;
+            }
+        }
         if (ours && info.state >= APMF_API::kApproachState_Arrived && info.state <= APMF_API::kApproachState_Refused) {
             a_why = EndName(info.state);
             return DisengageState::Failed;
@@ -328,8 +345,7 @@ namespace MFO::APMFBridge {
                              a_follower, std::chrono::duration<float>(age).count(), info.distance, info.applied, d.radius);
             return DisengageState::Arrived;
         }
-        if (ours && (info.state == APMF_API::kApproachState_Yielded || info.state == APMF_API::kApproachState_Leashed ||
-                     info.state == APMF_API::kApproachState_Disabled) && age > kStallWait) {
+        if (stalledLong) {
             a_why = StallText(info.state);
             return DisengageState::Failed;
         }

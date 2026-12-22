@@ -364,6 +364,14 @@ namespace MFO::SelfTest::StrictKit {
         if (n < 0) return std::nullopt;
         return static_cast<std::uint64_t>(n);
     }
+    std::optional<std::string> HarbingerLogHead() {
+        auto f = OpenHarbingerLog();
+        if (!f) return std::nullopt;
+        std::string out(1u << 20, '\0');
+        f.read(out.data(), static_cast<std::streamsize>(out.size()));
+        out.resize(static_cast<std::size_t>(f.gcount()));
+        return out;
+    }
     std::optional<std::string> HarbingerLogFrom(std::uint64_t a_mark) {
         const auto size = HarbingerLogSize();
         // shorter than the mark = not the file the mark was taken in; more than the cap past it = the early lines would be missing

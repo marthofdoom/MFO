@@ -25,6 +25,7 @@
 #include "apmf/MoveOrderRules.h"
 #include "Config.h"   // the run road's switch
 #include "classes/Classes.h"
+#include "iaus/Engine.h"   // SourceIsIaus
 
 #include <algorithm>
 #include <cmath>
@@ -42,7 +43,7 @@ namespace MFO::SelfTest {
             float claimR = 64.0f;                                   // the dev claim's R; also every GoTo / Kite leash
             float legMin = 300.0f, legMax = 900.0f, legPref = 550.0f, repointPref = 750.0f;   // trail points from where he is at the leg's start
             float nearFoe = 600.0f, backpedal = 120.0f;             // judged speed while his foe is this near, else his run speed
-            float slack = 1.3f, path = 1.15f, plus = 0.75f;         // the arrival limit
+            float slack = 1.3f, path = 1.15f, plus = 1.5f;          // the arrival limit (start delay; casting time is excluded)
             float maxStop = 34.0f;                                  // arriveR 24 + 10
             float repointAt = 0.6f, repointDist = 200.0f, repointWait = 3.0f;
             float radiiLeash = 96.0f, radiiArrive = 32.0f, radiiSec = 2.0f, standWait = 3.0f;
@@ -282,9 +283,11 @@ namespace MFO::SelfTest {
             if (row == Row::RunUnder && APMFBridge::HealApproachStands(a_id)) { Skip(a_id, r, "a held heal's approach outranks the run and the order"); return true; }
             const bool unreachableIsIt = row == Row::Blocked && std::strcmp(h.state, "Unreachable") == 0;
             if (h.ended && !unreachableIsIt) {
-                if (h.combatEnded) Skip(a_id, r, std::format("the combat ended under the order ({})", h.state));
+                // MFO's own clear, not Harbinger's: the follower's combat source switched (scheduler/IausSource.cpp StandDown). Redo, never FAIL.
+                if (std::strcmp(h.state, "combat source changed") == 0) Skip(a_id, r, "MFO's own clear took the claim (combat source changed)");
+                else if (h.combatEnded) Skip(a_id, r, std::format("the combat ended under the order ({})", h.state));
                 else if (h.otherOwns && row != Row::RunUnder) Skip(a_id, r, "another ch.24 claim owns him");
-                else FailNow(a_id, r, std::format("Harbinger ended the claim: {}", h.state));
+                else FailNow(a_id, r, std::format("the order's claim ended: {}", h.state));
                 return true;
             }
             if (unreachableIsIt) return false;   // the expected end
@@ -332,6 +335,17 @@ namespace MFO::SelfTest {
 
         void NextAfterGo(RE::Actor* a, ORun& r);
 
+        // A hand caster of his is doing something (the states cast/Hands.cpp counts as a cast).
+        bool Casting(RE::Actor* a) {
+            for (const auto src : { RE::MagicSystem::CastingSource::kLeftHand, RE::MagicSystem::CastingSource::kRightHand }) {
+                const auto* mc = a->GetMagicCaster(src);
+                if (!mc) continue;
+                const auto st = mc->state.get();
+                if (st != RE::MagicCaster::State::kNone && st != RE::MagicCaster::State::kUnk08 && st != RE::MagicCaster::State::kUnk09) return true;
+            }
+            return false;
+        }
+
         // One tick of a leg's clock and way: what is excluded, and the speed the time limit is judged with (goto, run_under_order).
         void LegClock(RE::Actor* a, ORun& r, const APMFBridge::OrderView& v, bool cur, const Body& body, float dt) {
             const auto  p   = a->GetPosition();
@@ -346,6 +360,7 @@ namespace MFO::SelfTest {
                 if (v.blockedCount && !r.blockedOrder) r.blockedOrder = true;
             }
             if (body.down || (v.passed & 1u) != 0) r.excluded += dt;   // kMovePass_EssentialDown
+            else if (Casting(a)) r.excluded += dt;   // his own cast passes under an order by design: it is not travel time
             else if (cur && ph == APMF_API::kMovePhase_Yielded) {
                 r.excluded += dt;
                 r.yielded += dt;
@@ -850,6 +865,10 @@ namespace MFO::SelfTest {
             // an earlier ch.24 claim keeps the channel at equal basis: do not file behind one
             if (APMFBridge::HealApproachStands(c.id) || APMFBridge::DisengageStands(c.id) || APMFBridge::OffenseApproachStands(c.id))
                 return (r.lostT += 0.5f) > kT.roleWait ? Step::Retry("a held heal's approach, a disengage run or an offense approach stood")
+                                                       : Step::Continue();
+            // Exclusive mode switches an IAUS follower to the gambit table on his next combat lap, and that switch clears every order: file after it.
+            if (Iaus::Engine::SourceIsIaus(c.id))
+                return (r.lostT += 0.5f) > kT.roleWait ? Step::Retry("his combat source never left IAUS under the test's exclusive mode")
                                                        : Step::Continue();
             auto point = c.follower->GetPosition();
             if (t.row == Row::Blocked) point.z += kT.upZ;

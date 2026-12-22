@@ -82,14 +82,16 @@ namespace MFO::Papyrus {
     bool DispatchWornHealth(RE::Actor* a_actor, std::int32_t a_hand, std::int32_t a_slotMask, float a_value);
 
     // ObjectReference.RemoveItem(akItem, aiCount, abSilent=true, akOtherContainer=None): the VM road for an inventory removal
-    // that must work on an UNLOADED follower (the house rule: no native inventory mutation off screen). Dispatched, async.
+    // that must work on an UNLOADED follower (the house rule: no native inventory mutation off screen). MISC only. akItem is packed
+    // as Form, the class the signature names. Dispatched, async: "true" is never "removed" (the VM can still refuse the call); the
+    // caller confirms from a count it can read.
     bool DispatchRemoveItem(RE::TESObjectREFR* a_ref, RE::TESForm* a_item, std::int32_t a_count);
 
     // a_from.RemoveItem(akItem, aiCount, abSilent=true, akOtherContainer=a_to): an inventory MOVE between two references through the
     // VM (off-class storage, logistics/Storage.cpp: a follower -> the MFO storage chest and back, the chest in an UNLOADED cell, the
-    // house rule above). akItem is packed by its concrete type (WEAP or ARMO only; anything else is refused, not guessed) and
-    // akOtherContainer as an Actor when a_to is one, else as an ObjectReference. Dispatched, async: "true" is never "moved"; the
-    // caller confirms from a count it can read.
+    // house rule above). akItem (WEAP or ARMO only; anything else is refused, not guessed) is packed as Form and akOtherContainer
+    // as ObjectReference, the classes the signature names (never the concrete class: the VM refuses it). Dispatched, async: "true"
+    // is never "moved"; the caller confirms from a count it can read.
     bool DispatchMoveItem(RE::TESObjectREFR* a_from, RE::TESForm* a_item, std::int32_t a_count, RE::TESObjectREFR* a_to);
 
     // How many dispatches this session, for the heartbeat (#53). A subsystem

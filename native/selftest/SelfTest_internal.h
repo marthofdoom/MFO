@@ -242,6 +242,9 @@ namespace MFO::SelfTest {
     // TestsCarrier.cpp: the carrier reader (a copy = another SpellItem with the same base effects in order) and CastsSince widened to the base form OR its copy.
     bool                         IsCopyOfSpell(RE::FormID a_id, RE::FormID a_src);
     std::uint32_t                CastsSinceOrCopy(RE::FormID a_caster, RE::FormID a_spell, double a_sinceMs);
+    // The effect on a_actor that reads as a_spell "already up" (any entry of its costliest effect's MGEF, the HasMagicEffect test the cast
+    // roads use): nullopt = his effects are not readable yet (asked for), empty = not up, else the source spell, duration and elapsed time.
+    std::optional<std::string>   UpEffectNote(RE::Actor* a_actor, RE::SpellItem* a_spell);
     void                         ClearCarrierState();  // TestsCarrier.cpp: its session caches and every dev carrier wish (called by ClearTestState)
     const std::vector<ManualItem>& CarrierManualItems();   // TestsCarrier.cpp: carrier.save (appended to ManualItems())
 
@@ -257,6 +260,11 @@ namespace MFO::SelfTest {
     void                         RegisterRuns();       // run.backoff / flee / hide / step / ground / bash (called from RegisterAll, after RegisterStrict)
     void                         RunsTick(float a_dt); // TestsRuns.cpp, WORKER, every unpaused pump tick: the per-tick sampler of a watched run
     void                         ClearRunsState();     // every watch and run state (ClearTestState)
+    // TestsEquip.cpp: strict.deny_staff / strict.bow_quiver (called from RegisterAll, after RegisterRuns); its per-tick sampler (WORKER)
+    // and its state (ClearTestState).
+    void                         RegisterEquip();
+    void                         EquipTick(float a_dt);
+    void                         ClearEquipState();
     // NavSpots.cpp, MAIN THREAD: navmesh points he can walk to (around obstacles), nearest walk first. a_why = the counts / why none.
     struct NavPoint { RE::NiPoint3 p{}; float walk = 0.0f; };
     std::vector<NavPoint>        WalkPoints(RE::Actor* a_from, RE::Actor* a_foe, float a_maxWalk, std::string& a_why);
@@ -344,6 +352,7 @@ namespace MFO::SelfTest {
         // later; HarbingerLogFrom: all that was written since. nullopt = not readable, or past the cap ("not judged", never FAIL).
         std::optional<std::uint64_t> HarbingerLogSize();
         std::optional<std::string>   HarbingerLogFrom(std::uint64_t a_mark);
+        std::optional<std::string>   HarbingerLogHead();   // the first 1 MiB: its install lines
     }
 
     // ── shared read helpers (Runner.cpp) ─────────────────────────────────────────────────────────
@@ -468,6 +477,8 @@ namespace MFO::SelfTest {
     bool IntruderHeld(RE::FormID a_follower, std::uint32_t a_token, float& a_heldSec);
     // WORKER: true ONCE when a hold has just cleared (the foe was re-engaged on the main thread).
     bool IntruderTakeResumed(RE::FormID a_follower, std::uint32_t a_token);
+    // WORKER: an intruder has held this run at least once.
+    bool IntruderSeen(RE::FormID a_follower, std::uint32_t a_token);
     // WORKER: the held intruder's description for the RetryCant reason.
     std::string IntruderNote(RE::FormID a_follower);
     // WORKER: the run ended (Finish) / the world was replaced (ClearAll: a_follower 0 = all).

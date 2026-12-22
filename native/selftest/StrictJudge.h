@@ -34,6 +34,16 @@ namespace MFO::SelfTest::Judge {
         return a_inside < a_need && a_late > 0;
     }
 
+    // The GENERAL-USE holding marks (marth 2026-12-22: "close enough for general use"; holding one spot firmly in melee is the guarding knight
+    // line's strength). No inside floor unless the leg asks one, never farther than a_maxAllowed, and he walks back: at the leg's end he is not
+    // still out past the time the walk back needs, and no single stretch outside R lasted more than a_most.
+    [[nodiscard]] constexpr bool CameBack(float a_outNowSec, float a_mayBeOutSec, float a_longestOutSec, float a_most) {
+        return a_outNowSec <= a_mayBeOutSec && a_longestOutSec <= a_most;
+    }
+    [[nodiscard]] constexpr bool HeldLoosely(float a_inside, float a_floor, float a_max, float a_maxAllowed, bool a_cameBack) {
+        return a_inside >= a_floor && a_max <= a_maxAllowed && a_cameBack;
+    }
+
     // The production end reasons the run tests read (Concealment.cpp Service, apmf/GroundApproach.cpp). A changed text reads RETRY, never PASS.
     inline constexpr std::string_view kEndHiddenOnWay   = "hidden on the way";
     inline constexpr std::string_view kEndHealedPast    = "healed past";
@@ -76,6 +86,10 @@ namespace MFO::SelfTest::Judge {
         int  attacksUnderDeny = 0;
         bool onlyPassingRefusals = false;   // run.bash: no bash and too few real refusals to judge the road (BashUnjudged)
     };
+    // A bash not asked, for a reason that passes by itself (cast/Fire.cpp's two texts).
+    [[nodiscard]] constexpr bool BashAskPasses(std::string_view a_why) {
+        return a_why.find("attack is in progress") != std::string_view::npos || a_why.find("waiting after a refusal") != std::string_view::npos;
+    }
     // run.bash without an outcome says nothing: under a_limit real refusals, and a passing one, a real one or under a_limit asks. a_limit asks
     // with no answer at all stay a failure.
     [[nodiscard]] constexpr bool BashUnjudged(int a_passing, int a_fails, int a_asks, int a_limit) {
