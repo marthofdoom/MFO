@@ -62,7 +62,7 @@ A board whose two answers differ is UNLIKE, unless `Compare.h` `OnEdge` proves t
 | a limit | the reference gives the dense answer, in full, once `tieEps`, `actFloor`, `preemptMargin` or a rank's floor moves by a hair (3 to 10 parts in a million, or a third or a tenth of that, for two pairs of rows may stand within one hair), AND the dense text gives the reference's answer once its own copy moves so: both scores lie on the limit. The first half alone excused some 100 boards of a planted error, and so did a floor of 1 pushed past 1 |
 | the reference's own rounding | the dense scores are within the limit of the reference's formula worked out WITHOUT rounding (long double) |
 
-Every such board is printed with its form. A run with more than 3 and one in 100,000 fails. SEENEDGES Under a planted defect the rule stays on in `defects.py`: a defect is caught by boards UNLIKE only.
+Every such board is printed with its form. A run with more than 3 and one in 100,000 fails. Seen by D2: 0 of 740,043 as shipped, 0 to 6 under each of 56 random ones (46 of 41.4 million boards). Under a planted defect the rule stays on in `defects.py`: a defect is caught by boards UNLIKE only.
 
 **Two scores have no edge at all.** The kernel orders its lights (`OrderLights`) and its heals to walk for (`TopRankedFarInto`) by an exact compare, so one unit of the last place there is another answer. D1 excused a light that was one unit off,
 and under random tunings five boards came up that no proof covered (lights two units apart, two far heals one unit apart). They are not excused now: `LightX` and `FarX` work those two scores out with the kernel's own powers in the kernel's own
@@ -108,7 +108,8 @@ working memory (`Tables.h kList`: 640 rows over the floor, 96 in the short list,
 - Card: a launch is timed by its OWN two events. From one record to the next, as `W1::Pieces` does it, a busy processor counts too: 102 ms for a kernel of 0.02 ms.
 - The two scores to the bit are ONE loop over the considerations out of a switch (`ProdX`). Written out as a product like the others, sixteen copies of the kernel's pow cost the card 204 spilled registers. The inliner also stops at 1,100 blocks, with
   "conflicting attributes" as its only word: hence `-amdgpu-inline-max-bb=0` in `build.sh`.
-- Card: SLOWLAUNCH
+- Card: now and then ONE launch takes 3 to 14 ms among neighbours of 0.1 ms, most often in the middle of a group and never in the first launch after `WarmUp`. D1's build has them too. That is not a clock ramp and not this text: something else had the card for that
+  moment (which other user it is was not measured). Two of 36 and 52 ms were refused before this was printed, so where they stood is not known. `DN_SLOW=3` prints each with its neighbours, a refusal always does. The limit stays: run a refused list again.
 - Card: every function is `always_inline` (`DN_FN`). One call left and `Work` is reached by flat addresses, and the object goes into private memory. `build.sh` refuses that.
 - Card: the size of `Work` is speed: how many boards stand on the card at once hangs on it. The full lists (11 KB) cost every board 30% more than the 7.6 KB of D1. So `RunDecide` runs all boards with small lists
   (`kListS`, `kShortS`), and those that overflow them (about 2% on the lists with the largest books, none elsewhere) again with the full ones. What the full ones cannot hold is refused.

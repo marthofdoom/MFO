@@ -332,6 +332,11 @@ Acceptance: the 141 boards past the cap give the kernel text's pick and tries, 0
 The review also saw that the cap costs the DLL quality (board 2114: a 0.32 option taken while a 1.64 spell sat past the cap). That is
 a matter for the DLL and its own ruling. The simulator follows the DLL as shipped, whatever the cap does.
 
+**Slice D2 (12-22): the size of a board.** D1 took 8 foes and 3 allies. The oracle check's generated fights go past that on 17.6% of their boards (`draw.design.iaus`, up to 17 foes), the played ones never do. D2 takes 32 foes and 4 allies:
+of 331.9 million recorded boards none is larger (`_tuning/gpu-plan/d2/n/shares.txt`). The card keeps two sizes of working memory: small lists for every board, full ones for those that overflow them. Card time a decision, both texts measured
+in turn on the same boards (`d2/n/cost.txt`): 182 to 185 ns before and 139 to 140 after on the tune's, 177 to 178 before and 128 to 129 after on the strict oracle's. The two scores the kernel orders by an exact compare (lights, heals to
+walk for) come to the last bit, so nothing about them is excused as a rounding. How: `tools/gpu/dense/README.md`.
+
 ### 2.6 Randomness
 
 Philox 4x32-10 (in `KCore.h` since G2, known answers on host and card). A roll is `Philox(key = race seed, stream)(counter = body,
