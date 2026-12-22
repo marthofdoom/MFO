@@ -4989,6 +4989,15 @@ Loop strength reduction steps through `kSpotRules` by the address of a BYTE memb
 ### MFO-B1041 (SEV-4, a decision for G6d / G8) -- one window a lane is slower on the card than on one host thread
 `movecheck --measure`, numbers in `gpu-g5-plan.md` G5c. Divergence is a large part: the same median window in every lane reaches x13.9 at 29 lanes a wave, but mixed windows cannot (x0.7 at best) and heavy windows cannot be kept wide under the 20 ms limit. The geometry checks as a flat list, one a lane, gain x14 to x92 (they are only 11% of a window: the walks of Flood and Place need the same cut, Freeze and Close are not measured by item). The pass on the device needs to be cut by item (checks, walks, offers, triples as lists over many windows), with its picture read only. The entries of G5c stay the CPU backend and the oracle for that.
 
+### MFO-B1042 (SEV-3, the acceptance scripts of G5a, G5b and G6n; fixed in g5c.sh) -- a callgrind run that was killed reads as a fast one
+Raised by the repair of G5c. `accept/g5a.sh`, `g5b.sh` and `g6n.sh` start the valgrind runs under `timeout` and end with `wait "${pids[@]}"`, which returns the LAST run's code only and is not read. Valgrind prints its `I refs` line for a run that was killed too (tested: `kill` on a callgrind run, exit 143, the line is there), so a new binary cut off early counts fewer instructions than the base and passes the "not slower" check. `timing` in g1 to g6n drops the exit code of its runs the same way, but only prints. Fix as in g5c.sh: wait for each run and fail on any code. The verdicts already given: nothing says one was cut off, their logs were not re-read.
+
+### MFO-B1043 (SEV-4, tools) -- device builds without the flag or the gate of MFO-B1040
+Without `-mllvm -disable-lsr`: the probe build in `accept/g2.sh`, `g5a.sh` and `g5b.sh` (finished slices; g5c.sh builds the same probe with it), and `w0/build.sh` when LSR_ON is set (its own experiment). With the flag but no `smemcheck.sh` in the script: `w0/build.sh`, `w1/build.sh`, `w1/build_found.sh` (also in MFO-B1056).
+
+### MFO-B1044 (SEV-4, tools) -- klint is red on main: 80 findings in tools/gpu/w0 and w1
+`python3 tools/gpu/klint.py` finds 80 `hd-call`, `device-intrinsic` and `builtin-math` uses in `w0/World.h`, `w0/P1.h`, `w1/Dense.h`, `Found.h`, `Snap.h` (merged without it), none in `native/`. So a slice's klint step can only ask for "nothing the base does not have" (g5c.sh does). Direction: allow lines with a why, or a scope for the benches.
+
 ### MFO-B1050 SEV-5 (raised against feat/gpu-g6n 78fc56bb, review-gpu-g6n-finish.md F1)
 tools/gpu/dllequiv/plant.sh:364: "The comment "EraseIf, IsFiniteD themselves: g5b-list-eraseif, g5b-light-add-finite" claims more than the plants cover. No plant changes the body of `K::IsFiniteD` (KCore.h:97)." Reviewer: no real gap today (the ask-live clause is redundant while keepNoSec is finite). Fix: correct the comment, or add one plant that changes the body of K::IsFiniteD.
 

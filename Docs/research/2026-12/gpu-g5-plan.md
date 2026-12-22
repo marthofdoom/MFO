@@ -318,6 +318,13 @@ substitutions are counted. Shadow pass, all 23 movement jobs: 38.8M calls, 6,156
 against kernel twins 0 mismatches, 203 plants. Device replay: 2,042 recorded and golden windows on gfx1101, 0 differences, longest launch 15 ms.
 Instructions on the host: modetest +1.2%, strict +2.6% (seconds +0% to +3%, inside the scatter).
 
+**Repaired 2026-12-21 (`feat/gpu-g5c-r2`), before any merge.** The acceptance of `1e286bd3` ended FAIL and was wrong in the other direction too: `plant.sh` ran a
+planted fuzz under `timeout 300` and took any other output for a catch, so 42 rows killed by the clock and 6 that crashed counted as caught. Now a row counts
+only when its run ended and differs, or died of a signal the row names (`dies`); the limit is CPU time; `plant.sh --selftest` proves a hang, a crash and an
+early exit do not count. Row `g5c-walkto` was a real hole: at the shipped `spotSplitArea` no small mesh of probe 5c offers a point beside a triangle's centre, so the
+rule's term was 0. Probe 5c has one more case a round, on its own stream, where triangles are split. `movecheck` failed on `--measure` alone (no memory for an information row): that part now
+takes what is free at the moment or prints `not measured, memory`, and every launch is timed by its own start and stop events, on a warmed card.
+
 Beside the plan: the `Ops` and `Memo` policies are ONE object (`HostSide` / `KernelSide`); a `Generate` unit can be cut between two checks on the kernel side
 (64 checks of a 256-triangle walk held one lane for 60 ms: the host's memo hides that cost); hipcc 5.7 miscompiles a table walk, so every device build has
 `-mllvm -disable-lsr` and `tools/gpu/smemcheck.sh` behind it (MFO-B1040).
