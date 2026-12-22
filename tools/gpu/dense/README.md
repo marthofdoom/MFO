@@ -12,7 +12,7 @@ only allowed to exist while `check` says it answers like them. Nothing here is p
 | `Boards.h` | loads a recorded file and asks the sim's own text for the answer (`Boards::Ask`) |
 | `Gen.h` | generated boards (`gen:<seed>:<file>`): recorded ones changed at random, for rules no recording reaches; `Rare` = the one situation in which a rule decides, `Exact` = numbers equal to the bit and the other edges of a rule. `wild:<seed>:<spec>` = a random tuning beyond the driver's lists |
 | `Knobs.h`, `knobs.py` | `knobs:<file>:<spec>`: a random tuning drawn from `tune_driver.py`'s whole knob table (`k*.txt`), or past its lists where its edge stage looks (`e*.txt`) |
-| `knobs/*.txt` | tunings kept because a mistake shows under them alone (`defects.py` runs them): `prod`, `less2`, `classfit`, `spot` |
+| `knobs/*.txt` | tunings kept because a mistake shows under them alone (`defects.py` runs them): `prod`, `less2`, `classfit`, `spot`, `bash` (the last for `gen:` seeds with bit 8) |
 | `Compare.h` | THE ONE COMPARISON of an answer with the sim's own text's, its limits, and what counts as "on an edge" |
 | `Outside.h` | boards put outside the text's domain or past one of its capacities, each must be refused for its own reason (`check` or `decide --outside N`) |
 | `check.cpp` | host proof against the sim's own text, and one host thread's time (`--time`) |
@@ -96,4 +96,6 @@ working memory (`Tables.h kList`: 640 rows over the floor, 96 in the short list,
 - Card: an idle card stands at 0 to 80 MHz of 2226, where one board alone passes the limit of a launch (20 ms). `decide` calls `WarmUp`, a kernel of 16,000 clocks, before every file.
 - Card: a launch is timed by its OWN two events. From one record to the next, as `W1::Pieces` does it, a busy processor counts too: 102 ms for a kernel of 0.02 ms.
 - Card: every function is `always_inline` (`DN_FN`). One call left and `Work` is reached by flat addresses, and the object goes into private memory. `build.sh` refuses that.
+- Card: the size of `Work` is speed: how many boards stand on the card at once hangs on it. The full lists (11 KB) cost every board 30% more than the 7.6 KB of D1. So `RunDecide` runs all boards with small lists
+  (`kListS`, `kShortS`), and those that overflow them (about 2% on the lists with the largest books, none elsewhere) again with the full ones. What the full ones cannot hold is refused.
 - Card: feed it long lists. Lists of 1,500 boards in pieces of 128 cost four times the time of full ones.

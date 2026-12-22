@@ -10,9 +10,9 @@
 #include "gpu/dense/Tables.h"
 
 namespace Dn {
-    template <class P> struct Decider {
-        P& p; const DTab& T; const BoardD& B; const ActorD* A; const ProfT& R; const Kit& K; const Tune& U; Work& w; int row0;
-        DN_FN Decider(P& a_p, const DTab& t, u32 b, Work& a_w) : p(a_p), T(t), B(t.boards[b]), A(t.actors + B.actor0), R(t.prof[B.prof]), K(t.kits[B.kit]), U(*t.tune), w(a_w), row0(K.row0) {}
+    template <class P, class Wk = Work> struct Decider {
+        P& p; const DTab& T; const BoardD& B; const ActorD* A; const ProfT& R; const Kit& K; const Tune& U; Wk& w; int row0;
+        DN_FN Decider(P& a_p, const DTab& t, u32 b, Wk& a_w) : p(a_p), T(t), B(t.boards[b]), A(t.actors + B.actor0), R(t.prof[B.prof]), K(t.kits[B.kit]), U(*t.tune), w(a_w), row0(K.row0) {}
         [[nodiscard]] DN_FN bool Is(u32 b) const { return (B.bits & b) != 0; }
         [[nodiscard]] DN_FN bool Has(u32 b) const { return (B.bits2 & b) != 0; }
         [[nodiscard]] DN_FN PostureKind Drawn() const { return static_cast<PostureKind>(B.bits >> 26 & 7u); }
@@ -27,7 +27,7 @@ namespace Dn {
         // a scored candidate. same: it is the running / the spot action's key although its id is another (two potions of one form)
         DN_FN float Push(float s, u32 id, bool light = false, u32 same = 0) {
             if (id == B.runId) same |= kRun; if (id == B.spotId) same |= kSpot; if (same & kRun) { s *= U.momentum; same = kRun; } else if (same & kSpot) s *= Mx(1.0f, U.spotMom);
-            if (!(light ? s > 0.0f : s >= U.floor)) return s; const int i = p.Take(&w.n); if (i < kList) { w.score[i] = s; w.id[i] = id | same; } if (same & kRun) p.Take(&w.nRun); return s;
+            if (!(light ? s > 0.0f : s >= U.floor)) return s; const int i = p.Take(&w.n); if (i < Wk::kL) { w.score[i] = s; w.id[i] = id | same; } if (same & kRun) p.Take(&w.nRun); return s;
         }
         // ClassFit (ruling Q34): < 0 = off
         [[nodiscard]] DN_FN float ClassS(const Term& c, bool on, bool mast) const { if (on) return U.strict && !mast && w.emergency >= U.strictAt ? c.s0 : -1.0f; return !mast ? c.s0 : S(c, Mn(U.offCap, U.offBase + U.offLift * C01(w.emergency))); }
@@ -361,7 +361,7 @@ namespace Dn {
             p.Each(n, [&](int i0) { const bool sc = i0 >= nh; const int i = sc ? i0 - nh + K.at[gScHeal] : n0 + i0, r = row0 + i; const u32 b = T.r.bits[r]; if (!RowOk(i, b, sc)) return;
                 for (int m = 1; m < np; ++m) { const MemW& q = w.m[m]; if (q.reached || q.need < -1.0f || !Road(i, b, m) || !Far(q, false, T.r.reach[r]) || (!sc && (b & (kConc | kTouch)) && q.hold && q.fastAny)) continue;
                     const float o = HealS(i, b, m, sc, sc ? seeS : see, q.bestAny); if (!(o > 0.0f)) continue; float s = o;
-                    for (int j = 0, n1 = K::Min(w.n, kList); j < n1; ++j) { const u32 id = w.id[j] & kIdMask; if ((id >> 16 & 0xFFu) == 0u || !HealId(id)) continue; if (w.score[j] >= U.yield * o) s = Mn(s, w.score[j] - 2.0f * U.tieEps); }   // a heal he can cast now keeps its place
+                    for (int j = 0, n1 = K::Min(w.n, Wk::kL); j < n1; ++j) { const u32 id = w.id[j] & kIdMask; if ((id >> 16 & 0xFFu) == 0u || !HealId(id)) continue; if (w.score[j] >= U.yield * o) s = Mn(s, w.score[j] - 2.0f * U.tieEps); }   // a heal he can cast now keeps its place
                     if (!(s >= U.floor)) continue; const int at = p.Take(&w.nFar); if (at < kFarMax) { w.fs[at] = s; w.fid[at] = Id(sc ? F::Scroll : F::CastHeal, m, i); } } });
             p.One([&] { if (w.nFar > kFarMax) { w.bad |= xFar; w.nFar = kFarMax; } for (int j = 0; j < w.nFar; ++j) { const u32 id = w.fid[j]; const int m = static_cast<int>(id >> 16 & 0xFFu); const float s = w.fs[j]; if (w.farId[m] == kNone || s > w.farS[m] || (s == w.farS[m] && FormKey(id) < FormKey(w.farId[m]))) { w.farS[m] = s; w.farId[m] = id; } } });
         }
@@ -395,7 +395,7 @@ namespace Dn {
                 last = w.top6[round]; if (!(last > 0.0f)) break; low = last; p.Each(w.n, [&](int i) { if (V(i) == last && in(i)) p.Take(&w.have[round]); }); have += w.have[round]; }
             return low; }
         DN_FN void Cuts() {
-            p.One([&] { if (w.n > kList) { w.bad |= xNonCast; w.n = kList; } });
+            p.One([&] { if (w.n > Wk::kL) { w.bad |= xNonCast; w.n = Wk::kL; } });
             if (w.capped) p.Each(w.n, [&](int i) { if (!Kept(i)) w.id[i] |= kGone; });   // a capped buff fell under rows it had already put out
             int have = 0; const float at = Kth(K::Min(6, IMax(3, Keep())), false, have); if (have >= K::Min(6, IMax(3, Keep()))) p.One([&] { w.cut = w.ask = Mx(U.floor, at - U.tieEps); });
             if (w.nRun > 1 && w.cut > U.floor) { p.One([&] { w.ask = U.floor; }); return; }   // one potion of several kinds has the running key on several rows: the first K hold them all, the movement pass reads one of them and goes on below
@@ -407,7 +407,7 @@ namespace Dn {
         }
         DN_FN void Short() {   // the rows at or above the cuts, with what the order between them reads
             p.One([&] { w.ns = 0; });
-            p.Each(w.n, [&](int i) { const u32 all = w.id[i], id = all & kIdMask; if (all & kGone) return; const float s = V(i); const bool li = LightId(id); if (!li && !(s >= w.cut) && !(all & kRun) && !(s >= w.ask && Kept(i))) return; const int at = p.Take(&w.ns); if (at >= kShort) { w.bad |= xShort; return; }
+            p.Each(w.n, [&](int i) { const u32 all = w.id[i], id = all & kIdMask; if (all & kGone) return; const float s = V(i); const bool li = LightId(id); if (!li && !(s >= w.cut) && !(all & kRun) && !(s >= w.ask && Kept(i))) return; const int at = p.Take(&w.ns); if (at >= Wk::kS) { w.bad |= xShort; return; }
                 const F f = static_cast<F>(id >> 24); const int slot = static_cast<int>(id >> 16 & 0xFFu), row = static_cast<int>(id & 0xFFFFu); float eff = 0.0f, cost = 0.0f; u32 form = 0, fl = (li ? 1u : 0u) | ((all & kRun) ? 2u : 0u);
                 if ((f >= F::CastOffense && f <= F::CastWard) || f == F::Scroll) { const int r = row0 + row, g = Group(row); const u32 b = T.r.bits[r]; form = T.r.form[r]; const float c = T.r.cost[r]; const bool of = g == gOff || g == gScOff, hl = g == gHeal || g == gScHeal, ct = g == gCtl || g == gScCtl; if (c > 0.0f) cost = c * ((b & kConc) && (of || hl || ct) ? Mx(0.0f, U.chanSec) : 1.0f);
                     if (hl) eff = Rate(b, T.r.heal[r]); else if (of) for (int k = 0; k < w.nTop; ++k) if (w.t[k].slot == slot) { eff = (b & kMeas) ? Rate(b, RawOn(b, T.r.dmg[r], w.t[k])) : 0.0f; break; }
@@ -415,7 +415,7 @@ namespace Dn {
                 else form = FormOf(f, row);
                 if (slot >= Foe0() && slot == B.curTgt && (f <= F::Taunt || f == F::Bash || f == F::CastOffense || f == F::CastControl || f == F::Scroll)) fl |= 4u;
                 w.rs[at] = s; w.eff[at] = eff; w.cost[at] = cost; w.rid[at] = id; w.form[at] = form; w.tid[at] = slot || f == F::Decast ? A[slot].id : 0u; w.fl[at] = fl; });
-            p.One([&] { if (w.ns > kShort) w.ns = kShort; });
+            p.One([&] { if (w.ns > Wk::kS) w.ns = Wk::kS; });
         }
         [[nodiscard]] DN_FN u32 FormOf(F f, int row) const { switch (f) { case F::BackOff: return Reposition::kBackOffForm; case F::Step: return Reposition::kStepForm; case F::DrinkBuff: return T.pots[B.pot0 + row].form; case F::Decast: return T.lights[B.light0 + row].form;
             case F::DrinkHealth: return row ? T.foods[B.food].form[0] : 0u; case F::DrinkStamina: return row ? T.foods[B.food].form[1] : 0u; case F::DrinkMagicka: return row ? T.foods[B.food].form[2] : 0u; default: return 0u; } }

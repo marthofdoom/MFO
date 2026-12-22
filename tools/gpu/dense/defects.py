@@ -55,7 +55,7 @@ ROWS = [
     ("a level cap bars a foe of that very level", "c > 0.0f && A[t.slot].level > c", "c > 0.0f && A[t.slot].level >= c"),
     ("a light under the floor speaks for the unread ones", "if (own >= U.floor) known = Mn(known, own);", "known = Mn(known, own);"),
     ("the raised light takes the last of equals", "Order(w.rid[i]) < Order(w.rid[at])", "Order(w.rid[i]) > Order(w.rid[at])"),
-    ("the decasts come before the bash", "case F::Decast: return -7600 + row;", "case F::Decast: return -7750 + row;"),
+    ("the decasts come before the bash", "case F::Decast: return -7600 + row;", "case F::Decast: return -7750 + row;", "Dense.h", "bash.txt"),
     ("a spot momentum under 1 is a malus", "s *= Mx(1.0f, U.spotMom);", "s *= U.spotMom;", "Dense.h", "spot.txt"),
     ("the product in a form of its own", "s + (1.0f - s) * mod * s", "s * (1.0f + mod * (1.0f - s))", "Tables.h", "prod.txt"),
     ("1 - 2^x as a plain difference", "return x < -0.5f ? 1.0f - Exp2(x) :", "return true ? 1.0f - Exp2(x) :", "Tables.h", "less2.txt"),

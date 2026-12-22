@@ -109,15 +109,20 @@ namespace Dn {
     // what one board can fill, each refused by name past it (BadBit). Measured on the 16,384 boards of the largest books recorded (468 made) under the cap of 2048 (KTypes.h) and an act floor of 0.1, the lowest the
     // search offers, shipped and under 56 random tunings: at most 396 rows over the floor and 57 in the short list, one board of 917,504 past 64 there
     inline constexpr int kList = 640, kShort = 96, kCapRows = 768, kFarMax = 96;
+    // TWO SIZES ON THE CARD: how many boards it works on at once hangs on the size of Work, and the full lists cost every board a quarter more. So a board runs with the small lists first, and the few
+    // that overflow them once more with the full ones (decide_dev.hip RunDecide). The answer is the same: a list that is long enough has no other effect. The host has the full ones only
+    inline constexpr int kListS = 128, kShortS = 40;
+    inline constexpr u32 kRoomBits = xShort | xNonCast;   // the refusals a larger Work can lift
     struct TgtW { float dist, hp, hpPct, thrO, thrC, thrS, losO, losC, losS, onPl, plT, cur, onPlS, plTS, curS, bCast, bCastC, bCastS, focus, fMag, fPoi, minAlly, by, byLine, byLineR; float fe[7], re[7]; u32 bits; i32 slot; float best, bestRaw; };   // s-values: < 0 = the consideration is off
     struct MemW { float need, needS, urg, claim, los, losS, boost, boostS, focus, dist, missing, inMelee, light, lRank, lightS, lRankS, best, bestAny; u32 bits, hold, fast, fastAny, reached; i32 tier; };
-    struct Work {
-        TgtW t[kTop]; MemW m[kMem]; float score[kList]; u32 id[kList];
+    template <int L, int S_> struct WorkT {
+        static constexpr int kL = L, kS = S_;
+        TgtW t[kTop]; MemW m[kMem]; float score[L]; u32 id[L];
         i32 top[kTop]; u8 rnk[kFoes];   // rnk: a foe's place by relevance
         i32 n, nTop, bad, lights, made, total, limBook, limLeft, nOC, capped, nFar, nRun; float cut, ask, bestHeal, bestOff, under;
         float selfHp, selfTtl, threatTtl, threatOnMe, playerTtl, pressure, emergency, castsWanted, minAllySelf, bySelf, handLost, nearHas; u32 closeRef, hold, strike, quiet, anyReach, party, flags;
         union {
-            struct { float rs[kShort], eff[kShort], cost[kShort], key[kShort]; u32 rid[kShort], form[kShort], tid[kShort], fl[kShort]; i32 pos[kShort], ord[kShort], cl[kShort]; };   // the short list
+            struct { float rs[S_], eff[S_], cost[S_], key[S_]; u32 rid[S_], form[S_], tid[S_], fl[S_]; i32 pos[S_], ord[S_], cl[S_]; };   // the short list
             float rel[kFoes];                                       // before it: a foe's relevance (Facts)
             u8 cnt[kCapRows];                                       // then: candidates a row (the cap)
             float d[kTop][kFoes];                                   // then: from each foe he looks at to every foe (the areas)
@@ -125,6 +130,7 @@ namespace Dn {
         };
         float top6[6]; i32 have[6]; float farS[kMem]; u32 farId[kMem]; i32 ns; u32 farRow[kAllies]; float farOut[kAllies];
     };
+    using Work = WorkT<kList, kShort>; using WorkS = WorkT<kListS, kShortS>;
 
     // ── curves ──
     template <class T> DN_FN inline float E(const T& c, float x) {   // KScore.h Eval
