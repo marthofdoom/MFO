@@ -193,9 +193,14 @@ namespace MFO::APMFBridge {
         Drive d;
         d.kind = a_kind;
         if (Config::g_runOrderRoad.load(std::memory_order_relaxed) && MoveOrderUnservedWhy() == nullptr) {
-            d.asOrder = MoveOrderRules::RunAsOrder(a_kind, Taunt::MeleeInRightHand(a_follower), MoveOrderStands(id));
+            auto*      rh = a_follower->GetEquippedObject(false);
+            auto*      lh = a_follower->GetEquippedObject(true);
+            auto*      rw = rh ? rh->As<RE::TESObjectWEAP>() : nullptr;
+            const bool swings = MoveOrderRules::SwingsOnTheWay(Taunt::MeleeInRightHand(a_follower), !rh || (rw && rw->IsHandToHandMelee()),
+                                                               lh && lh->Is(RE::FormType::Spell));
+            d.asOrder = MoveOrderRules::RunAsOrder(a_kind, swings, MoveOrderStands(id));
             if (!d.asOrder)
-                spdlog::info("[disengage] {:08X}: a melee weapon in hand and no order stands: this back-off stays on the plain claim, so he can swing on the way", id);
+                spdlog::info("[disengage] {:08X}: a melee weapon or bare fists and no order stands: this back-off stays on the plain claim, so he can swing on the way", id);
         }
         if (d.asOrder) {
             OrderSpec  spec;

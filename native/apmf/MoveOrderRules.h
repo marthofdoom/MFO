@@ -141,12 +141,14 @@ namespace MFO::APMFBridge::MoveOrderRules {
         const float want = RunRowOf(a_k).arriveR;
         return want > 0.0f && want < a_r ? want : a_r;
     }
-    // WHICH ROAD, once the order road is on and served. A run he fights through stays on the plain claim while a melee weapon is in his hand:
+    // WHICH ROAD, once the order road is on and served. A run he fights through stays on the plain claim while he holds a melee weapon or fights with his fists:
     // every strict mode refuses his swings on the way, and a man backing off from two foes keeps swinging. A bow or a spell loses nothing.
     // While an order stands every run is an order: the plain claim would be the later one on the channel and never own him.
-    constexpr bool RunAsOrder(RunKind a_k, bool a_meleeInHand, bool a_orderStands) {
-        return a_orderStands || !(RunRowOf(a_k).fights && a_meleeInHand);
+    constexpr bool RunAsOrder(RunKind a_k, bool a_swings, bool a_orderStands) {
+        return a_orderStands || !(RunRowOf(a_k).fights && a_swings);
     }
+    // Fists swing too: nothing (or the hand-to-hand weapon) in the right hand, and no spell in the left.
+    constexpr bool SwingsOnTheWay(bool a_melee, bool a_rightBare, bool a_leftSpell) { return a_melee || (a_rightBare && !a_leftSpell); }
 
     // What a run's order says this lap.
     enum class RunReads : std::uint8_t {

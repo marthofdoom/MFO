@@ -5004,6 +5004,8 @@ static void MoveOrderRuleRows() {
                     std::string(c.name) + (melee ? ", melee weapon in hand" : ", bow or spell") + (stands ? ", an order stands" : ", no order") + ": " +
                         (c.kind == K::BackOff && melee && !stands ? "plain road, he keeps swinging" : "an order"));
     }
+    row(R::SwingsOnTheWay(true, false, false) && R::SwingsOnTheWay(false, true, false) && !R::SwingsOnTheWay(false, true, true) && !R::SwingsOnTheWay(false, false, false),
+        "a melee weapon or bare fists swing on the way; a bare right hand beside a left spell, a bow or a right spell do not");
     // What the run's order says this lap.
     R::RunFacts on;
     on.live = on.isRun = on.inForce = true;

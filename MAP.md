@@ -9949,7 +9949,7 @@ the scan integration is I6 (LANDED 2026-11-10: `scheduler/IausSource.cpp`, secti
   `MoveOrderRules::ReadRun`: Arrived, or Failed at its row's `maxBlocks` / 1.5 s not carried / refused / replaced / ended.
   The caller names the `RunKind`; its `kRunRows` row says the mode (back-off Kite, else GoTo), which runs go ONTO the point (hide, step:
   arriveR 24) and which are done inside R (flee, back-off), and the blocks (hide, flee 2; step, back-off 1). `RunAsOrder` keeps ONE run on
-  the plain road: a back-off with a melee weapon in the right hand and no order standing (every strict mode refuses his swings on the way).
+  the plain road: a back-off with a melee weapon in the right hand (or bare fists) and no order standing (every strict mode refuses his swings on the way).
   `RequestDisengage` calls `MoveOrderService` after the Send, so a takeover does not wait a lap. Open finding: MFO-B1070. The ch.7 deny is
   the same on both roads. **What breaks:** judging a counter before the run's own gen is in force (T5); a release path that skips
   `ReleaseDisengage` (the deny and the taken-over order stay); passing a run's own reason to `MoveOrderClear` (it keeps the pointer).

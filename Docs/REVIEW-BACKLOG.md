@@ -5042,3 +5042,9 @@ native/iaus/kernel/KGenerate.h:1032: "the `spellsHold` re-gate needs pool == mpM
 
 ### MFO-B1070 SEV-4, pre-existing, both roads (raised against 845ea001, review-move-m2.md F8)
 "Concealment.cpp Phase::Hiding never calls ServiceDisengage. A claim that ends at the hiding place is not noticed for up to 12 s while the ch.7 deny of attacks and casts stands. Backlog; the fix changes the plain road too."
+
+### MFO-B1071 SEV-4, before bTaunt goes ON (raised against 4e7db5c5, review-move-m2-r2.md G2)
+"A taunt's ch.1 filed BEFORE the run stays up until the idle is judged (Taunt.cpp:328 releases it on Played), so a run begun in that window can count a block, and a back-off or step ends at the first." Shape: `ReleaseTauntHold(id)` in TauntClaims.cpp (s_mx; release c.hold, set it invalid, keep holdTried), called in RequestDisengage after an accepted order.
+
+### MFO-B1072 SEV-5 (raised against 4e7db5c5, review-move-m2-r2.md G3)
+apmf/Disengage.cpp RequestDisengage: "if that Service finds the standing claim ended, RequestDisengage still files the ch.7 deny and the drive. The next lap reads Ended and says FAILED, with the flee / hide cooldown." Fix: after `MoveOrderService(id)`: `if (!MoveOrderStands(id)) return "the standing order's claim has just ended";`
