@@ -741,7 +741,7 @@ namespace {
                                "cond.foe_fleeing", "cond.foe_stronger_than_me", "cond.foe_weaker_than_me", "cond.foe_highest_level" }) add(k, "act.attack");
         add("cond.foe_hp_pct_below", "act.attack", 0.3f);
         if (c.gate.powerAttack) for (const char* k : { "cond.foe_blocking", "cond.foe_stronger_than_me", "cond.foe_attacking_player", "cond.foe_is_caster", "cond.foe_any" }) add(k, "act.power_attack", 0, 0, 10.0f);
-        if (c.gate.taunt) { add("cond.foe_attacking_ally", "act.taunt"); add("cond.foe_attacking_player", "act.taunt"); }
+        if (g_taunt && c.gate.taunt) { add("cond.foe_attacking_ally", "act.taunt"); add("cond.foe_attacking_player", "act.taunt"); }
         add("cond.self_hp_pct_below", "act.drink_health_potion", 0.3f); add("cond.self_hp_pct_below", "act.drink_health_potion", 0.5f);
         add("cond.self_sp_pct_below", "act.drink_stamina_potion", 0.25f);
         if (c.gate.spellsOnClass) {
@@ -1154,7 +1154,7 @@ static int RealMain(int argc, char** argv) {
         if (ok) ok = ParseRows(rowsText.substr(eq + 1), rows); bool found = false;
         if (ok) for (SimClass& c : allClasses) if (c.name == rowsText.substr(0, eq)) { c.rows = rows; c.defaults = "lab"; found = true; }
         if (!ok || !found) { std::fprintf(stderr, "bad --rows (use <class>=<cond>|<act>|<param>|<role>|<cooldown>;...)\n"); return 2; } }
-    if (!printRows.empty()) { for (const SimClass& c : allClasses) if (c.name == printRows) { std::vector<GRow> cur; bool any = false; for (const GRow& r : c.rows) any |= r.applied; for (const GRow& r : c.rows) if (r.applied || !any) cur.push_back(r); std::printf("%s\n", RowsText(cur).c_str()); } return 0; }
+    if (!printRows.empty()) { for (const SimClass& c : allClasses) if (c.name == printRows) { std::vector<GRow> cur; bool any = false; for (const GRow& r : c.rows) any |= r.applied; for (const GRow& r : c.rows) if ((r.applied || !any) && (g_taunt || r.act != "act.taunt")) cur.push_back(r); std::printf("%s\n", RowsText(cur).c_str()); } return 0; }
     const std::vector<SimClass> t1(allClasses.begin(), allClasses.begin() + 3);
     if (printClasses) { PrintClassTable(allClasses); return 0; }
     if (printChoosable) { std::string l; for (const SimClass& c : allClasses) if (c.choosable) l += (l.empty() ? "" : ",") + c.name; std::printf("%s\n", l.c_str()); return 0; }
@@ -1355,6 +1355,7 @@ static int RealMain(int argc, char** argv) {
               std::printf("SHAPE %s pers.O %.1f pers.I %.1f shape.I %.1f => %s\n", sc.name.c_str(), cg.persO, pI, cg.shapeI, cg.shapeVerdict.c_str());
               if (const Playstyle* ps = CardOf(sc.name)) for (const Band& b : ps->bands) { double vi = -1, vo = -1; if (!BandValue(b, smI, vi)) vi = -1; if (!BandValue(b, smO, vo)) vo = -1;
                   char lo[24], hi[24]; if (b.lo <= -kOpen) std::snprintf(lo, sizeof lo, "-"); else std::snprintf(lo, sizeof lo, "%g", b.lo); if (b.hi >= kOpen) std::snprintf(hi, sizeof hi, "-"); else std::snprintf(hi, sizeof hi, "%g", b.hi);
+                  if (!BandMeasured(b.metric)) { std::printf("SHAPEBAND %s %s card [%s,%s] not measured: taunt off\n", sc.name.c_str(), b.metric, lo, hi); continue; }
                   std::printf("SHAPEBAND %s %s card [%s,%s] iaus %.2f oracle %.2f credit %.2f\n", sc.name.c_str(), b.metric, lo, hi, vi, vo, ShapeBandCredit(b, smI, smO)); } }
             std::printf("%-17s %7.2f %7.2f %+7.2f  %7.1f %7.1f  %+7.2f %5.2f %6ld\n", sc.name.c_str(), sr.iausU, sr.oracleU, sr.gap, pI, pO, cg.gap, cg.se, cg.fights); R.scen.push_back(std::move(sr)); R.classGaps.push_back(std::move(cg)); }
         for (std::size_t i = 0; i < sj.size(); ++i) { const Scenario& scn = hs[static_cast<std::size_t>(sj[i].first)]; const SO& q = so[i]; const double n = static_cast<double>(gapScen) * gapLuck;
@@ -1384,6 +1385,7 @@ static int RealMain(int argc, char** argv) {
     if (g_postureReport) { std::printf("\nPOSTURE (--posture-report: %% of the time he is up with the bow / a melee weapon drawn; a foe targeting HIM within 256 / 540 units; draws a hit spoiled per fight; shots fired under 256 units)\n%-20s %6s %6s %6s %6s %6s %6s %8s %6s\n", "class|bracket", "bow%", "melee%", "on256", "on540", "contct", "b.mel", "spoil/f", "pb%");
         for (auto& kv : all) { auto& m = kv.second; std::printf("%-20s %6.1f %6.1f %6.1f %6.1f %6.1f %6.1f %8.2f %6.1f\n", kv.first.c_str(), G(m, "pr.bow%"), G(m, "pr.melee%"), G(m, "pr.on256%"), G(m, "pr.on540%"), G(m, "contact%"), G(m, "b.melee"), G(m, "pr.spoiled/f"), G(m, "pr.pointBlank%")); } }
     std::printf("\nGUARD UNDER TAUNT (Q-S-5: share of the melee blows that land on him that meet his guard, while two or more foes are taunted onto him; marth: >= 60%% for the Knight line)\n%-20s %8s %8s\n", "class|bracket", "guard2%", "blows/f");
+    if (!g_taunt) std::printf("not measured: taunt off (guardAll%% is the guard over every blow)\n");
     { std::map<std::string, std::pair<double, double>> agg;   // per class over its brackets (equal fights per bracket): blows-weighted share
       for (auto& kv : all) { auto& m = kv.second; if (G(m, "inc2/f") <= 0.0) continue; std::printf("%-20s %8.1f %8.2f\n", kv.first.c_str(), G(m, "guard2%"), G(m, "inc2/f"));
           auto& a = agg[kv.first.substr(0, kv.first.find('|'))]; a.first += G(m, "guard2%") * G(m, "inc2/f"); a.second += G(m, "inc2/f"); }

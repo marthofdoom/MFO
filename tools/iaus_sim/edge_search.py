@@ -60,7 +60,8 @@ def class_params(cls):
     else:
         p.append(("drinkStamina.mid", "{c}:6.32.b={v}", 0.34, [0.15, 0.20, 0.25, 0.30, 0.40, 0.50, 0.60]))
     if cls in KNIGHTS:
-        p.append(("guardLine.boost", "{c}:19.88.b={v}", 2.0, [1.0, 1.25, 1.5, 2.5, 3.0, 4.0]))
+        if not shipcfg.frozen("guardLine.boost"):
+            p.append(("guardLine.boost", "{c}:19.88.b={v}", 2.0, [1.0, 1.25, 1.5, 2.5, 3.0, 4.0]))
         p.append(("drinkHealthLine(explicit)", "{c}:scalar.drinkHealthLine={v}", None, [0.20, 0.25, 0.30, 0.34, 0.40, 0.50]))
     return p
 
@@ -176,8 +177,8 @@ def search_class(cls):
                         ok, row["why"] = False, "gate %s: loses" % cfg
                 if ok and cls in KNIGHTS:
                     fl = knight_floor(cls, kept + [spec])
-                    row["guard_floor"] = fl
-                    if min(fl.values()) < 60.0:
+                    row["guard_floor"] = fl or "not measured: taunt off"
+                    if fl and min(fl.values()) < 60.0:
                         ok, row["why"] = False, "Knight guard floor under 60%"
                 if ok:
                     row["accepted"], row["why"] = True, "passes on this world only (not a result: tune_driver.py)"
@@ -193,6 +194,8 @@ def search_class(cls):
 def knight_floor(cls, curves):
     """Share of the melee blows that land on him under 2+ of his own taunted foes that meet his guard: blows-weighted over the
     brackets and seeds 1..6 (the measure of iaus-sim-v2.md 31.12), in the default config and as shipped."""
+    if not shipcfg.is_on("taunt"):   # no foe is ever taunted: nothing to measure, never a number (tune_driver.py knight_floor reports guardAll%)
+        return None
     out = {}
     for cfg in ("g3", "shipped"):
         num = den = 0.0
@@ -222,6 +225,8 @@ def all_knobs():
             continue
         f, fn, c, cn, kind, a, b = int(p[1]), p[2], int(p[3]), p[4], p[5], float(p[6]), float(p[7])
         name = "%s.%s" % (fn, cn)
+        if shipcfg.frozen(name):
+            continue
         if kind == "Piece":
             piece.append(name)
         elif kind == "Bin":
@@ -301,8 +306,8 @@ def wide_class(cls):
                         ok, row["why"] = False, "gate %s: loses" % cfg
                 if ok and cls in KNIGHTS:
                     fl = knight_floor(cls, kept + [spec])
-                    row["guard_floor"] = fl
-                    if min(fl.values()) < 60.0:
+                    row["guard_floor"] = fl or "not measured: taunt off"
+                    if fl and min(fl.values()) < 60.0:
                         ok, row["why"] = False, "Knight guard floor under 60%"
                 if ok:
                     row["accepted"], row["why"] = True, "passes on this world ONLY: not a result (tune_driver.py runs the cross-world confirmatory and the many-seed gates)"
@@ -350,7 +355,7 @@ def cmd_per_class():
 
 
 def cmd_global():
-    params = ARGS.params.split(",") if ARGS.params else list(GLOBAL_PARAMS)
+    params = [p for p in (ARGS.params.split(",") if ARGS.params else list(GLOBAL_PARAMS)) if not shipcfg.frozen(p)]
     scope = "beta1"
     train, hold = list(range(1, ARGS.seeds + 1)), list(range(1001, 1001 + ARGS.seeds))
     curves = ARGS.curves.split() if ARGS.curves else []
@@ -423,6 +428,9 @@ def cmd_gates():
 
 def cmd_floor():
     curves = ARGS.curves.split() if ARGS.curves else []
+    if not shipcfg.is_on("taunt"):
+        print("KNIGHT FLOOR not measured: taunt off")
+        return 0
     ok = True
     for cls in sorted(KNIGHTS):
         own = [c for c in curves]
@@ -454,6 +462,9 @@ def main():
     ap.add_argument("--ship-accept", metavar="HASH", help="go on with a binary whose game is not this tree's any more")
     ARGS = ap.parse_args()
     shipcfg.start(ARGS.bin, ARGS.ship, ARGS.ship_set, ARGS.ship_accept)   # the binary plays the game this tree ships, or nothing runs
+    for switch, why, names in shipcfg.FROZEN:
+        if not shipcfg.is_on(switch):
+            print("NOT TRAINED (%s): %s" % (why, ", ".join(names)), flush=True)
     if ARGS.list and not ARGS.potion_worth:
         ap.error("--list needs --potion-worth <table> (tools/iaus_sim/potion_worth.py --list ... --out <table>) or --potion-worth legacy")
     POOL = cf.ThreadPoolExecutor(max_workers=ARGS.jobs)

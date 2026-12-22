@@ -39,6 +39,9 @@ ROWS = [
     Row("bIausFillSpells", "fight", sim="estimates"),
     Row("bIausFillMortal", "fight", sim="fillMortal"),
     Row("bIausReachLearn", "fight", sim="reachLearn"),
+    Row("bTaunt", "fight", sim="taunt"),                                             # OFF: the engine refuses the idle; ON with the shield bash (diag-taunt.md S-T2)
+    Row("fTauntRadius", "fight", sim="tauntReach"),
+    Row("iTauntMaxFoes", "fight", sim="tauntMaxFoes"),
     Row("bFriendlyFireHold", "fight", sim="lineOfFire"),
     Row("bEngageOnSight", "fight", sim="engageOnSight"),
     Row("bClassAversion", "fight", sim="aversion"),
@@ -47,9 +50,6 @@ ROWS = [
     Row("bClassAttackMix", "fight", sim="classStyles"),
 
     # -- unmodelled: no switch in the simulator (yet) -----------------------------------------------------------------------------
-    Row("bTaunt", "unmodelled", note="the lab always taunts; its switch is slice SG-2", since=D),
-    Row("fTauntRadius", "unmodelled", note="the lab's reach is a constant 600 (World.h TM::tauntRadius); slice SG-2", since=D),
-    Row("iTauntMaxFoes", "unmodelled", note="the lab has no cap; slice SG-2", since=D),
     Row("bIausFillCasting", "unmodelled", note="the lab always fills it (Policy.h MakeSnapshot); inert while the bash road is OFF; its switch is slice SG-4", since=D),
     Row("bFollowerSpellCostParity", "unmodelled", note="the lab charges the NPC curve only; slice SG-3", since=D),
     Row("fMagickaReserve", "unmodelled", note="the lab's pick has no reserve; slice SG-3", since=D, lab="0"),

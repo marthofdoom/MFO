@@ -1128,6 +1128,9 @@ def finish_emits():
 
 def save_summary():
     SUMMARY["sight_skipped"] = [] if ALLOW_SIGHT_KNOBS else sorted(set(SIGHT_SKIPPED))   # review F11: what the skip list kept out of this run's search
+    if not shipcfg.is_on("taunt"):   # ONLY then (a round with every road keeps its summary's keys)
+        SUMMARY["not_trained"] = {why: sorted(set(NOT_TRAINED.get(why, ())) | set(SUMMARY.get("not_trained", {}).get(why, []))) for why in sorted(set(NOT_TRAINED) | set(SUMMARY.get("not_trained", {})) | {"taunt off"})}
+        SUMMARY["bands_not_measured"] = {"taunt off": sorted(taunt_bands())}
     json.dump(SUMMARY, open(os.path.join(A.out, "summary.json"), "w"), indent=1)
     open(os.path.join(A.out, "summary.md"), "w").write(render_md())
 
@@ -1253,6 +1256,25 @@ def load_cards():
     return CARDS
 
 
+_TAUNT_BANDS = []
+
+
+def taunt_bands():
+    """The bands only his own taunt can fill, parsed from Playstyles.h kTauntBands (the simulator's own list, never copied here)."""
+    if not _TAUNT_BANDS:
+        m = re.search(r"kTauntBands\[\] = \{([^}]*)\}", open(os.path.join(HERE, "Playstyles.h")).read())
+        names = re.findall(r'"([^"]+)"', m.group(1)) if m else []
+        if not names:
+            raise RuntimeError("Playstyles.h kTauntBands: not found: the card parser needs updating")
+        _TAUNT_BANDS.extend(names)
+    return _TAUNT_BANDS
+
+
+def band_measured(metric):
+    """Playstyles.h BandMeasured: with the taunt off its bands are judged neither for nor against."""
+    return shipcfg.is_on("taunt") or metric not in taunt_bands()
+
+
 def band_viol(v, lo, hi):
     return lo - v if v < lo else v - hi if v > hi else 0.0
 
@@ -1283,7 +1305,7 @@ def persona(cls, m):
         raise RuntimeError("persona: class %s (%s) has no row in Playstyles.h" % (cls, card_alias().get(cls, cls)))
     tot, var, n = 0.0, 0.0, 0
     for metric, lo, hi, _ in card["bands"]:
-        x = pm_get(m, SCHEMA_RAW.get(metric, metric))
+        x = pm_get(m, SCHEMA_RAW.get(metric, metric)) if band_measured(metric) else None
         if x is None:
             continue
         c, scale = band_credit(x[0], lo, hi)
@@ -1392,6 +1414,9 @@ def card_potion_read(cls, a, n):
         raise RuntimeError("card_potion_gate: class %s (%s) has no row in Playstyles.h: its identity cannot be gated" % (cls, card_alias().get(cls, cls)))
     fails, crow, prow = [], [], []
     for metric, lo, hi, ln in card["bands"]:   # THE PER-BAND ROWS: informational since sim batch T2 (the card's description; `ok` = within CARD_SLACK of the start)
+        if not band_measured(metric):
+            crow.append({"metric": metric, "line": ln, "verdict": "not measured: taunt off"})
+            continue
         raw = SCHEMA_RAW.get(metric, metric)
         x, y = pm_get(a, raw), pm_get(n, raw)
         if x is None and y is None:
@@ -1529,6 +1554,20 @@ def sight_gated(name):
     return len(parts) >= 2 and not name.startswith("t.") and parts[1] in SIGHT_GATED_CONS
 
 
+NOT_TRAINED = {}   # why -> the knobs kept out of this run's searches (ship_config.py FROZEN); in the summary, so nobody reads their live values as tuned here
+
+
+def not_searched(name):
+    """The one filter of every search: the sight list, and the weights of a road this round's game does not have (frozen at the live value)."""
+    if sight_gated(name):
+        SIGHT_SKIPPED.append(name)
+        return True
+    why = shipcfg.frozen(name)
+    if why:
+        NOT_TRAINED.setdefault(why, set()).add(name)
+    return bool(why)
+
+
 def all_knobs():
     """Every knob a class row can carry, each with its candidate values INSIDE its valid range. From the simulator's --list-uses."""
     txt = text_run("list-uses", [A.bin, "--list-uses"])
@@ -1547,8 +1586,7 @@ def all_knobs():
                 continue
             seen.add((f, c))
             name, pre = "%s.%s" % (fn, cn), "{c}:%d.%d." % (f, c)
-            if sight_gated(name):
-                SIGHT_SKIPPED.append(name)
+            if not_searched(name):
                 continue
             def add(suffix, param, shared, vals, meta):
                 if uniq(vals, shared):
@@ -1589,7 +1627,7 @@ def all_knobs():
                 # two SetCurveParam lines). A single midpoint moves the crossover only half way, so coordinate descent cannot reach a far edge.
                 knobs.append(("equip.crossover", "{c}:equip.crossover={v}", b, [round(b * k, 5) for k in (0.25, 0.35, 0.5, 0.75, 1.33)]))
                 KNOB_META["equip.crossover"] = ("mul", 0.02, 1.0, False)
-        elif len(p) == 4 and p[0] == "FAMILY" and float(p[3]) > 0.0 and p[2] not in ("use_scroll", "equip"):
+        elif len(p) == 4 and p[0] == "FAMILY" and float(p[3]) > 0.0 and p[2] not in ("use_scroll", "equip") and not not_searched("family." + p[2]):
             knobs.append(("family." + p[2], "{c}:family.%s={v}" % p[1], 1.0, [0.75, 0.87, 1.15, 1.33]))   # the class's multiplier on a whole family: small on purpose (the class card)
             KNOB_META["family." + p[2]] = ("mul", -INF, INF, False)
     return knobs, gates
@@ -1612,11 +1650,16 @@ def class_knobs(cls, knobs):
 
 
 # ── the acceptance path (one place: sweeps, re-judgements and re-confirmations all go through it) ────────────────────────────
-def knight_floor(world, cls, curves, sets=None):
-    out = {}
+def knight_floor(world, cls, curves, sets=None, report=False):
+    """His guard under two or more foes HE taunted. With the taunt off there is no such blow: {"measured": False, "why": ...}, never a number (and no run, unless
+    report: then guardAll, the share of ALL the blows on him that meet his guard, per config). A round WITH the taunt and an empty tally still stops (trap T7)."""
+    taunt = shipcfg.is_on("taunt")
+    if not taunt and not report:
+        return {"measured": False, "why": "taunt off"}
+    out = {} if taunt else {"measured": False, "why": "taunt off", "guardAll": {}}
     for cfg in ("g3", "shipped"):
         num = den = 0.0
-        why = [0.0] * 6
+        why, all_rows = [0.0] * 6, []
         def one(seed):
             cmd = [A.bin, "--no-json", "--threads", "1", "--classes", cls, "--seed", str(seed), "--fights", "8", "--rating", "0", "--guard-why", "--baseline", "/dev/stdout"] + world_args(world) + CONFIGS[cfg]
             for c in curves:
@@ -1626,18 +1669,36 @@ def knight_floor(world, cls, curves, sets=None):
             return text_run("floor:" + json.dumps(cmd[1:]), cmd, world)
         for txt in list(POOL.map(one, range(1, CFG["floor_seeds"] + 1))):   # all seeds at once; a failed run raises here
             rows = {}
-            for m in re.finditer(r"^%s\|([^|]+)\|(guard2%%|inc2/f|ung2[a-z]+%%)=([-0-9.e]+)" % re.escape(cls), txt, re.M):
+            for m in re.finditer(r"^%s\|([^|]+)\|(guard2%%|inc2/f|guardAll%%|inc/f|ung2[a-z]+%%)=([-0-9.e]+)" % re.escape(cls), txt, re.M):
                 rows.setdefault(m.group(1), {})[m.group(2)] = float(m.group(3))
+            all_rows += rows.values()
             for r in rows.values():
                 n = r.get("inc2/f", 0.0)
                 num += r.get("guard2%", 0.0) * n
                 den += n
                 for i, nm in enumerate(("ung2stagger%", "ung2rest%", "ung2hurt%", "ung2drink%", "ung2busy%", "ung2free%")):
                     why[i] += r.get(nm, 0.0) * n
+        if not taunt:
+            blows = sum(r.get("inc/f", 0.0) for r in all_rows)
+            out["guardAll"][cfg] = round(sum(max(0.0, r.get("guardAll%", 0.0)) * r.get("inc/f", 0.0) for r in all_rows) / blows, 1) if blows > 0.0 else None
+            continue
         if not den > 0.0:   # no blow under two or more own-taunted foes in any fight: the tally measured nothing, and "nothing" must never read as a floor that holds
             raise RuntimeError("Knight floor: %s on %s (%s) has no blow under 2+ own-taunted foes in %d seeds: the tally is empty (wrong class, a broken taunt road, or a changed output format)" % (cls, world, cfg, CFG["floor_seeds"]))
         out[cfg] = round(num / den, 1)
         out[cfg + "_why"] = dict(zip(("staggered", "rest_after_hold", "hurt_drinks_first", "drinking", "mid_action", "free"), [round(x / den, 1) for x in why]))
+    return out
+
+
+def floor_fails(o, n, row, key, say):
+    """The floor rule on two knight_floor reads (start, new): fills row[key/config], returns the failures (say(config, start, new) = the text). Not measured: said, no verdict."""
+    if n.get("measured") is False:
+        row[key] = "not measured: " + n["why"]
+        return []
+    out = []
+    for g in ("g3", "shipped"):
+        row["%s/%s" % (key, g)] = [o[g], n[g]]
+        if n[g] < 60.0 and (o[g] >= 60.0 or n[g] < o[g] - 0.5):
+            out.append(say(g, o[g], n[g]))
     return out
 
 
@@ -1718,10 +1779,7 @@ def judge(cls, kept, spec, train_d=None, forced=False, fresh0=4001, sets=None, b
         for kc in ([cls] if cls in KNIGHTS else ["knight"]):
             for w in A.worlds:
                 o, n = knight_floor(w, kc, kept, base_sets), knight_floor(w, kc, cur, sets)
-                for g in ("g3", "shipped"):
-                    fl["%s/%s/%s" % (kc, w, g)] = [o[g], n[g]]
-                    if n[g] < 60.0 and (o[g] >= 60.0 or n[g] < o[g] - 0.5):
-                        fails.append("Knight guard floor: %s on %s %s %.1f -> %.1f" % (kc, w, g, o[g], n[g]))
+                fails += floor_fails(o, n, fl, "%s/%s" % (kc, w), lambda g, a, b: "Knight guard floor: %s on %s %s %.1f -> %.1f" % (kc, w, g, a, b))
         row["steps"]["knight_floor"] = fl
     row["accepted"] = not fails
     row["why"] = ("FENCE HOLDS: holdout, many-seed gates, cross-world on fresh seeds" if fence else "ACCEPTED: holdout, many-seed gates, cross-world on fresh seeds") if not fails else "; ".join(fails)
@@ -4008,8 +4066,7 @@ def stage_globals():
     seeds = range(5001, 5001 + CFG["global_seeds"])
     rows = []
     for name, shipped, vals in (GLOBALS[:1] if CFG["force"] else GLOBALS):
-        if sight_gated(name):
-            SIGHT_SKIPPED.append(name)
+        if not_searched(name):
             continue
         for v in (vals[:1] if CFG["force"] else vals):
             st = "%s=%s" % (name, v)
@@ -4055,10 +4112,7 @@ def stage_globals():
                 kf = {}
                 for w in A.worlds:   # a shared value moves the Knight's fights too: his guard floor must hold with it
                     o, n = knight_floor(w, "knight", curves), knight_floor(w, "knight", curves, st)
-                    for g in ("g3", "shipped"):
-                        kf["%s/%s" % (w, g)] = [o[g], n[g]]
-                        if n[g] < 60.0 and (o[g] >= 60.0 or n[g] < o[g] - 0.5):
-                            fails.append("Knight guard floor on %s %s %.1f -> %.1f" % (w, g, o[g], n[g]))
+                    fails += floor_fails(o, n, kf, w, lambda g, a, b: "Knight guard floor on %s %s %.1f -> %.1f" % (w, g, a, b))
                 row["knight_floor"] = kf
                 if fails:
                     row["verdict"] = "REJECTED: " + "; ".join(fails)
@@ -4116,7 +4170,10 @@ def stage_floor():
     out = {}
     for w in A.worlds:
         for cls in (KNIGHTS[:1] if CFG["force"] else KNIGHTS):
-            out["%s/%s" % (cls, w)] = fl = knight_floor(w, cls, curves, final_sets())
+            out["%s/%s" % (cls, w)] = fl = knight_floor(w, cls, curves, final_sets(), report=True)
+            if fl.get("measured") is False:   # no taunted foe in this round's game: his whole guard is reported, no floor is claimed
+                log("floor %s on %s: not measured: %s; guard over every blow: %s" % (cls, w, fl["why"], fl["guardAll"]))
+                continue
             log("floor %s on %s: default %.1f, as shipped %.1f  (why, as shipped: %s)" % (cls, w, fl["g3"], fl["shipped"], fl["shipped_why"]))
             if min(fl["g3"], fl["shipped"]) < 60.0:
                 open_decision("Knight guard floor under 60%%: %s on %s" % (cls, w), "default %.1f, as shipped %.1f; unguarded blows by cause (%% of all blows under 2+ own-taunted foes), as shipped: %s. marth's floor is a hard requirement (Q-S-5): the fix is a mechanism change (the hold / renewal / rest of the guard, or a taunt-count term), not a table value" % (fl["g3"], fl["shipped"], fl["shipped_why"]))
@@ -4263,7 +4320,12 @@ def render_md():
     if "consts" in s:
         L += ["## Compile-time constants", "", "| Constant | Shipped -> probed | g3 | off | shipped | Verdict |", "|---|---|---|---|---|---|"]
         L += ["| %s | %s -> %s | %+.2f (se %.2f) | %+.2f | %+.2f | %s |" % (r["const"], r.get("was"), r["value"], r["g3"][0], r["g3"][1], r["off"][0], r["shipped"][0], r["verdict"]) if "g3" in r else "| %s | %s | | | | %s |" % (r["const"], r["value"], r["verdict"]) for r in s["consts"]] + [""]
-    if "floor" in s:
+    unmeasured = {k: v for k, v in s.get("floor", {}).items() if v.get("measured") is False}
+    if unmeasured:
+        L += ["## Knight line guard floor: not measured (%s)" % ", ".join(sorted({v["why"] for v in unmeasured.values()})), "", "The floor is his guard under two or more foes he taunted himself. Reported instead: the share of ALL the blows on him that meet his guard (guardAll%).", "",
+              "| Class / world | Default | As shipped |", "|---|---|---|"]
+        L += ["| %s | %s | %s |" % (k, v["guardAll"].get("g3"), v["guardAll"].get("shipped")) for k, v in unmeasured.items()] + [""]
+    elif "floor" in s:
         L += ["## Knight line guard floor (>= 60%)", "", "| Class / world | Default | As shipped | Unguarded as shipped, by cause |", "|---|---|---|---|"]
         L += ["| %s | %.1f | %.1f | %s |" % (k, v["g3"], v["shipped"], ", ".join("%s %.1f" % kv for kv in v["shipped_why"].items())) for k, v in s["floor"].items()] + [""]
     if "rating" in s:
@@ -4321,6 +4383,9 @@ def render_md():
             L.append("| %d | `%s` | %g -> %g | %+.3f (%.3f) | %s | %s | %s |" % (r["round"], r["knob"], r["shipped"], r["value"], r["screen"][0], r["screen"][1], "%+.3f (%.3f)" % tuple(r["fresh"]) if "fresh" in r else "-",
                      "%+.3f (%.3f)" % tuple(r["held_out"]) if "held_out" in r else "-", r["why"]))
         L += ["", "Not searched (SpellWorth, see SW_NOT_SEARCHED): %s" % ", ".join(sorted(sp.get("not_searched", {}))), ""]
+    for why, names in sorted(SUMMARY.get("not_trained", {}).items()):
+        L += ["## Not trained this round: %s" % why, "", "Weights only that road reads. They were in no search and ship at the value of the table this round started from, which is NOT a value this round tuned: " + (", ".join("`%s`" % n for n in names) or "(no search ran)"), "",
+              "Bands of the class cards not measured: %s (they count neither for nor against a class)." % ", ".join("`%s`" % b for b in SUMMARY.get("bands_not_measured", {}).get(why, [])), ""]
     if SUMMARY.get("sight_skipped"):
         L += ["## Not searched: knobs that read sight", "", "The lab's sight is geometry whose error against the engine's rays is not measured (no parity probe yet), so these were kept out of every stage (`--sight-knobs` lifts it): " + ", ".join("`%s`" % k for k in SUMMARY["sight_skipped"]), ""]
     L += ["## AUTOMATIC DECISIONS (--decisions %s; the rule and the numbers are in summary.json auto_decisions)" % A.decisions, "", "| Kind | Verdict | What | Evidence |", "|---|---|---|---|"]

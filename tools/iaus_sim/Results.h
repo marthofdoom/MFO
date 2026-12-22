@@ -60,6 +60,7 @@ namespace Sim {
     }
     // A metric of a cell for a ruling: an action share (a.<family>) that never fired is 0; anything else missing or negative = no sample.
     inline bool RulingValue(const std::map<std::string, double>& sm, const char* metric, double& v) {
+        if (!BandMeasured(metric)) return false;   // taunt off: his taunt's bands are not judged
         auto it = sm.find(metric); if (it != sm.end()) { v = it->second; return v >= 0; }
         if (!std::strncmp(metric, "a.", 2)) { v = 0; return true; } return false;
     }

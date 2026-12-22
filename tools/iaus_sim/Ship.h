@@ -35,6 +35,9 @@ namespace Sim::Ship {
         SHIP_BOOL("lineOfFire", g_v3.lof),
         { "reachLearn", false, 0, 2, [] { return static_cast<double>(g_learnReach); }, [](double v) { g_learnReach = static_cast<int>(v); } },
         SHIP_BOOL("spellRange", g_t2.range),
+        SHIP_BOOL("taunt", g_taunt),
+        { "tauntMaxFoes", false, 0, 6, [] { return static_cast<double>(g_tauntMaxFoes); }, [](double v) { g_tauntMaxFoes = static_cast<int>(v); } },   // 0 = no cap (the lab before)
+        { "tauntReach", false, 0, 100000, [] { return static_cast<double>(g_tauntReach); }, [](double v) { g_tauntReach = static_cast<float>(v); } },
         { "stealth", false, 0, 3, [] { return static_cast<double>(g_stealth); }, [](double v) { g_stealth = static_cast<int>(v); } },
     };
 #undef SHIP_BOOL

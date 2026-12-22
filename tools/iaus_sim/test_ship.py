@@ -89,7 +89,7 @@ def bash_without_casting(d):
 # (name, what is planted, what the failure must name). TO ADD A DEFECT: one row; it runs at all three places.
 DEFECTS = [
     ("1 a new key without a row", lambda d: edit(d, CPP, 'else if (a_key == "bIausFillSwing")', 'else if (a_key == "bFakeFight")  setB(g_iausFillSwing);\n            else if (a_key == "bIausFillSwing")'), "bFakeFight"),
-    ("2 a value moved in one INI", set_ini("bIausFillSwing", "0"), "bIausFillSwing"),
+    ("2 a value moved in one INI", set_ini("bTaunt", "1"), "bTaunt"),
     ("3 a compiled default moved", set_default("g_iausFillSwing", "false"), "bIausFillSwing"),
     ("4 a row without its switch", lambda d: edit(d, ROWS, '"fight", sim="groundRoad"', '"fight"'), "bIausGroundRoad"),
     ("5 two layers set apart", set_ini("bIausSpellRange", "0"), "bIausSpellRange"),
@@ -320,6 +320,173 @@ class ShipBinary(unittest.TestCase):
         self.sim("--ship", "bogus", rc=2)
         self.sim("--ship-set", "nope=1", rc=2)
         self.sim("--ship", "target", "--print-choosable", rc=2)    # the hide road alone: not playable until slice SG-4, never a silent stand-in
+
+
+def uses_text():
+    """A --list-uses text with every shape all_knobs reads, the taunt's among them."""
+    L = ["", "USE 0 attack 1 range Lin 0.8 0.2 0 1", "USE 2 taunt 26 self_hp Logi 10 0.45 0 1", "USE 2 taunt 25 taunted Bin 0 1 0 1", "USE 2 taunt 62 survive Lin 1 0.1 0 1.995",
+         "USE 2 taunt 69 taunt_chance Lin 0.8 0.2 0 1", "USE 2 taunt 75 mortal Lin 0.9 0.3 0 1", "USE 19 block 88 guard_line Bin 1 2 0 1", "USE 19 block 4 on_me Lin 0.8 0.2 0 1"]
+    L += ["USE 1 power_attack %d x%d Lin 0.8 0.2 0 1" % (100 + i, i) for i in range(50)]
+    return "\n".join(L + ["FAMILY 0 attack 1", "FAMILY 2 taunt 0.75", "FAMILY 19 block 1", ""])
+
+
+class TauntOff(unittest.TestCase):
+    """Slice SG-2, the driver's part: a round of a game without the taunt."""
+    def setUp(self):
+        self.saved = (dict(C.STATE), T.A, dict(T.CFG), T.POOL, T.text_run, dict(T.NOT_TRAINED), T.LIVE)
+        T.A = types.SimpleNamespace(bin="/x/sim", world="v3", builtin_worth="", worlds=["builtin"], knobs=None)
+        T.CFG = dict(T.CFG or T.FULL, floor_seeds=2)
+        T.POOL = T.cf.ThreadPoolExecutor(max_workers=2)
+        T.LIVE = None
+        T.NOT_TRAINED.clear()
+
+    def tearDown(self):
+        T.POOL.shutdown()
+        st, T.A, T.CFG, T.POOL, T.text_run, nt, T.LIVE = self.saved
+        C.STATE.clear()
+        C.STATE.update(st)
+        T.NOT_TRAINED.clear()
+        T.NOT_TRAINED.update(nt)
+
+    def taunt(self, on):
+        C.use("legacy", "" if on else "taunt=off", "h", [] if on else ["taunt"])
+
+    def test_the_floor_is_not_measured_and_no_number_stands_in_for_it(self):
+        ran = []
+        T.text_run = lambda key, cmd, world=None, check=None: ran.append(cmd) or "knight|natural|guard2%=0\nknight|natural|inc2/f=0\nknight|natural|guardAll%=40\nknight|natural|inc/f=3\nknight|strong1|guardAll%=60\nknight|strong1|inc/f=1\n"
+        self.taunt(False)
+        self.assertEqual(T.knight_floor("builtin", "knight", []), {"measured": False, "why": "taunt off"})
+        self.assertEqual(ran, [])                                  # a gate does not pay for a run nobody reads
+        fl = T.knight_floor("builtin", "knight", [], report=True)
+        self.assertEqual(fl, {"measured": False, "why": "taunt off", "guardAll": {"g3": 45.0, "shipped": 45.0}})
+        row = {}
+        self.assertEqual(T.floor_fails(fl, fl, row, "knight/builtin", lambda *a: "FAIL"), [])
+        self.assertEqual(row, {"knight/builtin": "not measured: taunt off"})
+        self.taunt(True)
+        with self.assertRaisesRegex(RuntimeError, "the tally is empty"):   # trap T7: a round with the taunt and nothing measured still stops
+            T.knight_floor("builtin", "knight", [])
+        T.text_run = lambda key, cmd, world=None, check=None: "knight|natural|guard2%=55\nknight|natural|inc2/f=2\n"
+        fl = T.knight_floor("builtin", "knight", [])
+        self.assertEqual((fl["g3"], fl["shipped"]), (55.0, 55.0))
+        self.assertEqual(T.floor_fails(dict(fl, g3=70.0), fl, {}, "k", lambda g, a, b: "%s %.0f %.0f" % (g, a, b)), ["g3 70 55"])
+
+    def test_no_taunt_weight_is_in_any_search(self):
+        T.text_run = lambda key, cmd, world=None, check=None: uses_text()
+        mine = lambda names: sorted(n for n in names if n.startswith("taunt.") or n in ("family.taunt", "t.tauntCd") or "guard_line" in n)
+        self.taunt(True)
+        on = {k[0] for k in T.all_knobs()[0]}
+        self.assertGreater(len(mine(on)), 8)
+        self.taunt(False)
+        off = {k[0] for k in T.all_knobs()[0]}
+        self.assertEqual(mine(off), [])
+        self.assertEqual(on - off, set(mine(on)))                  # and nothing else left the search
+        self.assertIn("block.on_me.a", off)
+        frozen = T.NOT_TRAINED["taunt off"]
+        for n in ("taunt.self_hp", "taunt.survive", "taunt.mortal", "taunt.taunt_chance", "taunt.taunted", "family.taunt", "block.guard_line"):
+            self.assertIn(n, frozen)
+        self.assertTrue(T.not_searched("t.tauntCd"))
+        import edge_search as E
+        self.assertEqual([p for p in E.class_params("knight") if p[0].startswith("guardLine")], [])
+        E.run_sim, was = (lambda extra: uses_text()), E.run_sim
+        try:
+            self.assertEqual([k[0] for k in E.all_knobs()[0] if k[0].startswith("taunt.") or "guard_line" in k[0]], [])
+        finally:
+            E.run_sim = was
+        self.taunt(True)
+        self.assertEqual(len([p for p in E.class_params("knight") if p[0].startswith("guardLine")]), 1)
+
+    def test_his_taunts_bands_count_neither_for_nor_against_the_card(self):
+        self.assertEqual(set(T.taunt_bands()), {"taunt_per_min", "guard2%"})
+        named = {b[0] for c in T.load_cards().values() for b in c["bands"] if "taunt" in b[0] or b[0].startswith("guard")}
+        self.assertEqual(named, set(T.taunt_bands()))              # a new band on his taunt must be listed in Playstyles.h kTauntBands
+        good = {"contact%": (70.0, 1.0), "pDist": (300.0, 5.0), "b.melee": (50.0, 1.0), "powShare%": (10.0, 1.0), "retreat%": (0.0, 0.0), "taunt/min": (0.0, 0.0), "guard2%": (0.0, 0.0)}
+        self.taunt(False)
+        self.assertEqual(T.persona("knight", good)[0], 100.0)
+        rows = {x["metric"]: x["verdict"] for x in T.card_potion_read("knight", good, good)["card"]}
+        self.assertEqual({m for m, v in rows.items() if v == "not measured: taunt off"}, set(T.taunt_bands()))
+        self.taunt(True)
+        self.assertLess(T.persona("knight", good)[0], 100.0)
+
+    def test_the_summary_names_what_was_not_trained(self):
+        with tempfile.TemporaryDirectory() as d:
+            was, T.SUMMARY = T.SUMMARY, {"stages": {"floor": {"knight/builtin": {"measured": False, "why": "taunt off", "guardAll": {"g3": 45.0, "shipped": 44.0}}}}, "open_decisions": [], "auto_decisions": []}
+            T.A = types.SimpleNamespace(out=d, worlds=["builtin"], decisions="auto", train_world="builtin")
+            try:
+                self.taunt(False)
+                T.not_searched("taunt.range")
+                T.save_summary()
+                S, md = json.load(open(os.path.join(d, "summary.json"))), open(os.path.join(d, "summary.md")).read()
+                self.assertEqual((S["not_trained"], S["bands_not_measured"]), ({"taunt off": ["taunt.range"]}, {"taunt off": ["guard2%", "taunt_per_min"]}))
+                self.assertIn("Not trained this round: taunt off", md)
+                self.assertIn("not measured (taunt off)", md)
+                self.assertIn("| knight/builtin | 45.0 | 44.0 |", md)
+            finally:
+                T.SUMMARY = was
+
+
+@unittest.skipUnless(SIM_BIN, "MFO_SIM_BIN names no simulator")
+class TauntBinary(unittest.TestCase):
+    """Slice SG-2 on the built simulator: with the taunt off no follower ever taunts, on any road. Every check is also shown to see a taunt when it is on."""
+    OFF = ("--ship", "game")
+    TANKS = "knight,great-knight,templar,ebony-warrior,saint"
+
+    def out(self, *a):
+        r = subprocess.run([SIM_BIN, "--no-json", "--threads", "8"] + list(a), capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr[-400:])
+        return r.stdout
+
+    def cells(self, *a):
+        m = {}
+        for c, b, k, v in re.findall(r"^([a-z0-9-]+)\|([a-z0-9]+)\|([^=\n]+)=([-0-9.e+]+)$", self.out("--rating", "0", "--world", "v3", "--baseline", "/dev/stdout", *a), re.M):
+            m.setdefault((c, b), {})[k] = float(v)
+        return m
+
+    def test_no_cell_taunts_in_iaus_or_table_mode(self):
+        for more in (("--classes", "beta1", "--fights", "2"), ("--classes", self.TANKS, "--parked", "--unfinished", "--fights", "3"), ("--classes", "knight,melee-off", "--mode", "table", "--fights", "3")):
+            with self.subTest(more):
+                off, on = self.cells(*self.OFF, *more), self.cells(*more)
+                self.assertEqual({k: v["taunt/min"] for k, v in off.items() if v["taunt/min"] != 0.0}, {})
+                self.assertEqual([k for k, v in off.items() if v.get("a.taunt", 0.0) != 0.0], [])
+                self.assertGreater(sum(v["taunt/min"] for v in on.values()), 0.0)
+        a = ("--rating", "0", "--world", "v3", "--classes", "beta1", "--fights", "2")
+        self.assertNotRegex(self.out(*self.OFF, *a), r"\btaunt=\d")          # the action histogram
+        self.assertRegex(self.out(*a), r"\btaunt=\d")
+
+    def test_no_row_and_no_library_row(self):
+        for c in self.TANKS.split(","):
+            self.assertNotIn("act.taunt", self.out(*self.OFF, "--unfinished", "--parked", "--print-rows", c))
+        self.assertIn("act.taunt", self.out("--print-rows", "knight"))
+
+    def test_the_oracle_is_offered_none(self):
+        a = ("--classes", "knight", "--seed", "6001", "--fights", "1", "--rating", "0", "--class-oracle", "1", "--gap-scenarios", "0", "--oracle-subject-only", "--oracle-ceiling", "4", "--oracle-h", "4", "--world", "v3", "--oracle-dump")
+        with tempfile.TemporaryDirectory() as d:
+            for args, sees in ((self.OFF, False), ((), True)):
+                p = os.path.join(d, "dump%d" % sees)
+                self.out(*args, *a, p)
+                t = open(p).read()
+                self.assertGreater(len(t), 1000)
+                self.assertEqual("taunt" in t, sees)
+
+    def test_the_card_agrees_with_the_drivers(self):
+        """The simulator's persona with the taunt off = the driver's reading of the same card."""
+        saved = dict(C.STATE)
+        try:
+            for args, off in ((self.OFF, ["taunt"]), ((), [])):
+                C.use("legacy", "", "h", off)
+                t = self.out(*args, "--world", "v3", "--classes", "knight", "--fights", "8", "--rating", "0", "--class-oracle", "1", "--gap-scenarios", "0", "--oracle-ceiling", "4", "--oracle-h", "4", "--baseline", "/dev/stdout")
+                m = {k: (float(v), 0.0) for k, v in re.findall(r"^knight\|natural\|([^=\n]+)=([-0-9.e+]+)$", t, re.M) if float(v) >= 0}
+                self.assertAlmostEqual(T.persona("knight", m)[0], float(re.search(r"^SHAPE knight .*pers\.I ([-0-9.]+)", t, re.M).group(1)), delta=0.06)
+                self.assertEqual(len(re.findall(r"^SHAPEBAND knight .*not measured: taunt off$", t, re.M)), 2 if off else 0)
+        finally:
+            C.STATE.clear()
+            C.STATE.update(saved)
+
+    def test_the_reach_and_the_cap_are_the_games(self):
+        n = lambda sets, k: sum(v[k] for v in self.cells("--ship-set", sets, "--classes", "knight", "--fights", "12").values())
+        self.assertGreater(n("taunt=on,tauntReach=1024,tauntMaxFoes=4", "inc2/f"), 0.0)
+        self.assertGreater(n("tauntMaxFoes=1", "taunt/min"), 0.0)
+        self.assertEqual(n("tauntMaxFoes=1", "inc2/f"), 0.0)       # one foe a taunt, and no second taunt while one is pinned: never two on him
+        self.assertEqual(n("tauntReach=0", "taunt/min"), 0.0)
 
 
 if __name__ == "__main__":

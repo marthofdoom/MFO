@@ -153,6 +153,12 @@ namespace Sim {
     inline float g_spaceSize = 0.0f;      // --space R: an ENCLOSED fight (the encounter's cell is an interior) is bounded by a disc of radius >= R around its start (Part C); 0 = open everywhere
     inline int   g_spaceForce = -1;       // --space-force enclosed|open: every fight that type (the sensitivity axis); -1 = by the encounter's cell
     inline bool  g_buffDurReal = false;   // --buff-dur real: a cast buff is up for its record duration (the lab used max(30 s, duration))
+    // THE FOLLOWERS' TAUNT (plan 3.1; Ship.h `taunt`, `tauntReach`, `tauntMaxFoes` = the game's bTaunt, fTauntRadius, iTauntMaxFoes). Off: no candidate (so none
+    // in the oracle's list either), no gambit row, no row in the library, and the card's kTauntBands are not judged. --taunt-hidden is NOT this switch (it hides the
+    // pinned flag). g_tauntMaxFoes 0 = no cap, the lab before the ship table; a cap also picks the foes as Taunt.cpp Gather does (the chosen one first, then nearest).
+    inline bool  g_taunt = true;
+    inline float g_tauntReach = 600.0f;
+    inline int   g_tauntMaxFoes = 0;
     // The four estimate fills (bIausFillArmor / Hit / Loss / Spells) in every fight: Ship.h `estimates`. g_noEstimates: the diagnostic flag --no-estimates, which
     // only reaches the runs that hand their own `estimates` to a fight (as before the ship table).
     inline bool  g_estimates = true, g_noEstimates = false;
