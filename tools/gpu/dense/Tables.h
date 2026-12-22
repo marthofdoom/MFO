@@ -68,7 +68,8 @@ namespace Dn {
     // ── the kit ── its rows by GROUP; within a group in book order
     enum Grp : int { gOff = 0, gCtl, gHeal, gBuff, gSum, gWard, gScOff, gScCtl, gScHeal, gScBuff, gN };
     enum RowBit : u32 { kConc = 1, kTouch = 2, kSelf = 4, kTwo = 8, kUndead = 16, kSilent = 32, kMeas = 64, kHostile = 128, kMeleeB = 256, kLight = 512, kRoad = 1024, kPoison = 2048, kWall = 1 << 15, kWide = 1 << 16 };   // bits 12-14: the element (0 none, 1..6 = av 40..45). kWide: a wall or a hazard, the wide bystander margin
-    struct RowsV { const u32 *form, *bits; const float *base, *reach, *area, *foeU, *cost, *dmg, *heal, *ctl, *cap; const u16 *byCost, *book; };   // byCost: the offense and control rows, cheapest first. book: the row's place in the book's order (the order candidates are made in)
+    struct RowsV { const u32 *form, *bits; const float *base, *reach, *area, *foeU, *cost, *dmg, *heal, *ctl, *cap, *fw, *perk, *school; const u16 *byCost, *book; };   // byCost: the offense and control rows, cheapest first. book: the row's place in the book's order (the order candidates are made in).
+                                                                                                                                 // base = fw (action x family x role weight) x school x perk; the three apart, for a score to the bit (Dense.h LightX, FarX)
     struct Kit { i32 row0, at[gN + 1]; i32 nCost; float bestDmg, bestHeal; i32 farRow; u32 anyArea, anyUnmeas, anyCap, anyLight; };
     // a buff potion he can drink, in the order they are offered. use: when it is useful (PotUse)
     enum PotUse : u32 { uAlways = 0, uWeapon, uBlade, uBow, uSneak };
@@ -114,7 +115,7 @@ namespace Dn {
     inline constexpr int kListS = 128, kShortS = 40;
     inline constexpr u32 kRoomBits = xShort | xNonCast;   // the refusals a larger Work can lift
     struct TgtW { float dist, hp, hpPct, thrO, thrC, thrS, losO, losC, losS, onPl, plT, cur, onPlS, plTS, curS, bCast, bCastC, bCastS, focus, fMag, fPoi, minAlly, by, byLine, byLineR; float fe[7], re[7]; u32 bits; i32 slot; float best, bestRaw; };   // s-values: < 0 = the consideration is off
-    struct MemW { float need, needS, urg, claim, los, losS, boost, boostS, focus, dist, missing, inMelee, light, lRank, lightS, lRankS, best, bestAny; u32 bits, hold, fast, fastAny, reached; i32 tier; };
+    struct MemW { float need, needS, urg, claim, los, losS, boost, boostS, focus, dist, missing, inMelee, hp, urgX, best, bestAny; u32 bits, hold, fast, fastAny, reached, dying; i32 tier; };
     template <int L, int S_> struct WorkT {
         static constexpr int kL = L, kS = S_;
         TgtW t[kTop]; MemW m[kMem]; float score[L]; u32 id[L];
@@ -133,22 +134,24 @@ namespace Dn {
     using Work = WorkT<kList, kShort>; using WorkS = WorkT<kListS, kShortS>;
 
     // ── curves ──
-    template <class T> DN_FN inline float E(const T& c, float x) {   // KScore.h Eval
+    // X = TO THE BIT: the kernel's own pow and exp (K::) and nothing else, in its own order. The kernel orders two kinds of row by an EXACT compare of their scores, the lights among themselves and the
+    // heals he would have to walk for, so those two are worked out this way (Dense.h LightX, FarX) and every other score with the fast ones: they are only compared inside tieEps
+    template <bool X = false> DN_FN inline float E(const Term& c, float x) {   // KScore.h Eval
         if (!(x <= c.zA) || !(x >= c.zB)) return 0.0f;
         float y = 0.0f;
         switch (c.kind) {
         case 0: y = c.a * x + c.b; break;
-        case 1: { const float u = C01(x); y = u > 0.0f ? Exp2(c.a * Log2(u)) : (c.a == 0.0f ? 1.0f : 0.0f); break; }
-        case 2: y = 1.0f / (1.0f + Exp2(-c.a * 1.44269504f * (x - c.b))); break;
-        case 3: { const float u = C01(x); y = u > 0.0f ? Less2(c.a * Log2(u)) : (c.a == 0.0f ? 0.0f : 1.0f); break; }
+        case 1: { const float u = C01(x); if constexpr (X) y = K::Pow(u, c.a); else y = u > 0.0f ? Exp2(c.a * Log2(u)) : (c.a == 0.0f ? 1.0f : 0.0f); break; }
+        case 2: if constexpr (X) y = 1.0f / (1.0f + K::Exp(-c.a * (x - c.b))); else y = 1.0f / (1.0f + Exp2(-c.a * 1.44269504f * (x - c.b))); break;
+        case 3: { const float u = C01(x); if constexpr (X) y = 1.0f - K::Pow(u, c.a); else y = u > 0.0f ? Less2(c.a * Log2(u)) : (c.a == 0.0f ? 0.0f : 1.0f); break; }
         case 4: y = x >= 0.5f ? c.b : c.a; break;
         case 5: { const int last = c.np - 1; if (last < 0) break; if (x <= c.px[0]) { y = c.py[0]; break; } if (x >= c.px[last]) { y = c.py[last]; break; }
             int i = 1; while (i < last && x > c.px[i]) ++i; const float x0 = c.px[i - 1], sp = c.px[i] - x0, y0 = c.py[i - 1]; y = y0 + (sp > 0.0f ? (x - x0) / sp : 1.0f) * (c.py[i] - y0); break; }
         }
         return Mx(y, c.floor);
     }
-    DN_FN inline float PowW(float y, float w) { y = Mn(y, 1.0f); return !(y > 0.0f) ? 0.0f : w == 1.0f ? y : Exp2(w * Log2(y)); }
-    DN_FN inline float S(const Term& c, float x) { return PowW(E(c, x), c.w); }   // a shape consideration's s, 0 = veto
+    template <bool X = false> DN_FN inline float PowW(float y, float w) { y = Mn(y, 1.0f); if (!(y > 0.0f)) return 0.0f; if (w == 1.0f) return y; if constexpr (X) return K::Pow(y, w); else return Exp2(w * Log2(y)); }
+    template <bool X = false> DN_FN inline float S(const Term& c, float x) { return PowW<X>(E<X>(c, x), c.w); }   // a shape consideration's s, 0 = veto
     DN_FN inline float Sb(const Term& c, bool v) { return v ? c.s1 : c.s0; }
     DN_FN inline float Eb(const Term& c, bool v) { return v ? c.e1 : c.e0; }
     // section 4.2 over the considerations that are on (s >= 0): the count first, then the product

@@ -63,6 +63,11 @@ A board whose two answers differ is UNLIKE, unless `Compare.h` `OnEdge` proves t
 
 Every such board is printed with its form. A run with more than 3 and one in 100,000 fails (6 on the full set). Seen: 0 of 354,765 as shipped, 0 to 4 under each of 56 random ones (32 of 20.5 million boards). Under a planted
 defect the rule stays on in `defects.py`: a defect is caught by boards UNLIKE only.
+Three rows ("the rows before the casts have no order", "a light counts only when it is wanted", "a row without a shape term is pruned") decide once in some hundred thousand boards: give them a million, many `gen:` seeds of the
+`tune` and `extra` recordings. The `gen:` seeds with bit 8 hold heals of a scratch, where the reference's own rounding is seen far more often than on played boards: their list must be 0 unlike, its edges do not fit the allowance and are only counted.
+
+KNOWN AND OPEN: under random tunings (none as shipped) a board in some ten million is unlike by the last unit of a float and no edge form proves it: two lights two units apart (eLight moves one by one unit), two heals to
+walk for, which the kernel also orders by an exact compare (no form at all), and a roll that falls within 5e-7 of the line between two actions (none either). Compare.h was not widened for them.
 
 ## What it refuses
 
