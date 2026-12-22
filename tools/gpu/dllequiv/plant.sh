@@ -1,15 +1,31 @@
 #!/usr/bin/env bash
 # tools/gpu/dllequiv/plant.sh -- the dllequiv fuzz's self-test (GPU slice G4): every planted defect in a moved body must change the fuzz's output.
 #   plant.sh <tree root> <out dir> [cases]   exit 0 = every defect was caught, 1 = one was not (or its pattern did not match exactly once)
+#   plant.sh --selftest <tree root> <out dir>   the script on SELF_ROWS: a defect that hangs, one that crashes, one that leaves early must not count as caught
 # For each row of PLANTS: copy <tree>/native and <tree>/tools, apply ONE sed edit to ONE file (the pattern must match exactly one line), build the
 # fuzz with g++ (build.sh gxx, the quick twin of the MSVC check) and compare its output with the unplanted tree's on the same seed. A defect the
 # fuzz does not see is an instrument hole: the equivalence proof of that function means nothing until the fuzz reaches it.
 # Both streams are compared (G4b: the views' check against the real structs prints on stderr; G4c1: the view4c line too; G4c2: the
 # view4c2 and overflow4c2 lines too).
+# The verdict of a row (rows.txt, <verdict> <name>). ONLY the first two count as caught:
+#   caught    the run came to its end (exit 0, its `total cases` line) and its output differs
+#   refused   the run died of SIGSEGV, SIGABRT or SIGBUS, and the row says so in a 4th field, `dies`: the defect takes a list's storage or its bound away, so there
+#             is no output to compare. An edit that stays in bounds is better: use `dies` only when the rule has none
+#   MISSED    the same output          TIMEOUT  over the CPU limit    CRASHED  died of a signal the row does not name (SIGKILL and SIGXCPU cannot be named)
+#   EXIT      another exit code        CUT      exit 0 without its last line    COPY, NOMATCH, BUILD   the row never ran
+# The limit is CPU time (ulimit -t, never wall time: runs are stopped while a game runs and share the machine), 8 times the clean run's, 60 s at least.
 # A row's expression may carry a sed address (`/re/,+2s/.../.../`, G4c1) when the line it edits repeats elsewhere in the file.
 # PAR=<n> builds n rows at once (default 1). ONLY=<regex> runs the rows whose name matches (try new rows before a full run).
-# TO ADD a moved function: one PLANTS row (file|sed expression|name) whose edit changes its result on ordinary inputs.
+# TO ADD a moved function: one PLANTS row (file|sed expression|name, or file|sed expression|name|dies) whose edit changes its result on ordinary inputs.
 set -uo pipefail
+if [[ "${1:-}" == --selftest ]]; then   # the whole script again, on SELF_ROWS: every verdict is the one its row is made for, two of the rows count, and the exit code says no
+    T="${2:?usage: plant.sh --selftest <tree> <out>}"; O="${3:?usage: plant.sh --selftest <tree> <out>}"; mkdir -p "$O" || exit 2
+    ONLY="" PLANT_SELF=1 PLANT_CPU_FLOOR=5 "${BASH_SOURCE[0]}" "$T" "$O" 20 > "$O/selftest.log" 2>&1; rc=$?
+    want=$'CRASHED self-crash\nCRASHED self-trap-named\nCUT self-leaves\nEXIT self-exit3\nMISSED self-same\nTIMEOUT self-hang\ncaught self-changed\nrefused self-abort-named'
+    got="$(awk '{ sub(/:$/, "", $2); print $1, $2 }' "$O/rows.txt" 2>/dev/null | LC_ALL=C sort)"
+    if [[ "$rc" == 1 && "$got" == "$want" ]] && grep -q '^plant: caught 2 of 8 ' "$O/selftest.log"; then echo "plant selftest: PASS (8 rows, 2 count, exit 1)"; exit 0; fi
+    echo "plant selftest: FAIL (exit $rc)"; diff <(echo "$want") <(echo "$got"); tail -3 "$O/selftest.log"; exit 1
+fi
 TREE="$(cd "${1:?usage: plant.sh <tree> <out> [cases]}" && pwd)"; OUT="${2:?usage: plant.sh <tree> <out> [cases]}"; CASES="${3:-5000}"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 mkdir -p "$OUT"; OUT="$(cd "$OUT" && pwd)"
@@ -320,7 +336,7 @@ PLANTS=(
     "native/iaus/kernel/KPath.h|s/if \(nz > z\) a_out\.climb \+= nz - z; else/if (nz > z + 5.0f) a_out.climb += nz - z; else/|path-climb"
     "native/iaus/kernel/KPath.h|s/if \(a_s\.mark\[i\] != gen\) \{ a_s\.mark\[i\] = gen;/if (a_s.mark[i] == 0) { a_s.mark[i] = gen;/|path-generation"
     "native/iaus/kernel/KPath.h|s/\(Kern::Count\(a_q\.avoid\) == n \? a_q\.avoid\[ci\] : 1\.0f\)/1.0f/|path-avoid"
-    "native/iaus/kernel/KPath.h|s/\{ a_s\.mark\.clear\(\); return false; \}/{ a_s.mark.clear(); }/|path-grow-refused"
+    "native/iaus/kernel/KPath.h|s/\{ a_s\.mark\.clear\(\); return false; \}/{ a_s.mark.clear(); }/|path-grow-refused|dies"
     "native/iaus/kernel/KPath.h|s/MFO_HD std::int32_t TriAt\(const V& a_v, Vec3 a_p\) const \{ return q::TriAt\(a_v, a_p\); \}/MFO_HD std::int32_t TriAt(const V\&, Vec3) const { return 0; }/|path-kernelops-triat"
     "native/iaus/kernel/KPath.h|s/return q::WalkLine\(a_v, a_tri, a_from, a_to, a_who\);/return q::WalkLine(a_v, a_tri, a_from, a_from, a_who);/|path-kernelops-walkline"
     "native/iaus/kernel/KPath.h|s/a_s\.DropFlags\(\); a_out\.pts\.Reset\(\);/a_out.pts.Reset();/|path-try-flags"
@@ -342,7 +358,7 @@ PLANTS=(
     "native/iaus/kernel/KList.h|s/if \(c \+ 1 < a_n && a_less\(a_v\[c\], a_v\[c \+ 1\]\)\) \+\+c;/if (c + 1 < a_n) ++c;/|list-siftdown"
     "native/iaus/kernel/KList.h|s/for \(; i > 0; i = \(i - 1\) \/ 2\) \{/for (; i > 2; i = (i - 1) \/ 2) {/|list-heappush"
     "native/iaus/kernel/KList.h|s/for \(std::size_t i = 0; i < r; \+\+i\) a_v\[k \+ i\] = a_tmp\[i\];/for (std::size_t i = 0; i < r; ++i) a_v[k + i] = a_tmp[r - 1 - i];/|list-partition"
-    "native/iaus/kernel/KList.h|s/(a_less\(a_v\[lo \+ half\], a_key\)\) \{ lo \+= half \+ 1; n -= half) \+ 1;/\1;/|list-lowerbound"
+    "native/iaus/kernel/KList.h|s/for \(std::size_t n = a_n; n > 0;\) \{ const std::size_t half/for (std::size_t n = a_n; n > 1;) { const std::size_t half/|list-lowerbound"
     "native/iaus/kernel/KList.h|s/for \(std::size_t i = 0, j = a_n; i \+ 1 < j; \+\+i\)/for (std::size_t i = 0, j = a_n; i + 2 < j; ++i)/|list-reverse"
     "native/iaus/kernel/KList.h|s/if \(count >= cap\) \{ overflow = true; return false; \}/if (count >= cap) { return false; }/|list-spanvec-flag"
     "native/iaus/kernel/KList.h|s/if \(used > room\) \{ overflow = true; return SpanVec<T>\(\); \}/if (used > room) { return SpanVec<T>(); }/|list-carver"
@@ -538,8 +554,8 @@ PLANTS=(
     "native/iaus/kernel/KMoveTypes.h|s/c\.points = 4 \* gather;/c.points = 4 * gather; c.party = P - 1;/|g5b-movecaps-party"
     "native/iaus/kernel/KMoveTypes.h|s/return refused .. heap\.overflow ../return heap.overflow \x7c\x7c/|g5b-spotscr-refused"
     "native/iaus/kernel/KMoveTypes.h|s/\{ best\.clear\(\); touched\.clear\(\); \}/{ touched.clear(); }/|g5b-spotscr-dropflags"
-    "native/iaus/kernel/KList.h|s/(rows\.items\[lo \+ half\]\.first < a_k\) \{ lo \+= half \+ 1; n -= half) \+ 1;/\1;/|g5b-list-map-at"
-    "native/iaus/kernel/KList.h|s/(rows\.items\[lo \+ half\] < a_k\) \{ lo \+= half \+ 1; n -= half) \+ 1;/\1;/|g5b-list-set-at"
+    "native/iaus/kernel/KList.h|s/n > 0;(\) \{ const int half = n \/ 2; if \(rows\.items\[lo \+ half\]\.first < a_k\))/n > 1;\1/|g5b-list-map-at"
+    "native/iaus/kernel/KList.h|s/n > 0;(\) \{ const int half = n \/ 2; if \(rows\.items\[lo \+ half\] < a_k\))/n > 1;\1/|g5b-list-set-at"
     "native/iaus/kernel/KList.h|s/rows\.overflow = true; spare = Row\{ a_k, a_v \};/spare = Row{ a_k, a_v };/|g5b-list-map-flag"
     "native/iaus/kernel/KList.h|s/if \(rows\.count >= rows\.cap\) \{ rows\.overflow = true; return false; \}/if (rows.count >= rows.cap) { return false; }/|g5b-list-set-flag"
     "native/iaus/kernel/KList.h|s/for \(std::size_t j = a_i; j \+ 1 < Count\(a_l\); \+\+j\) a_l\[j\] = a_l\[j \+ 1\];/for (std::size_t j = a_i; j + 2 < Count(a_l); ++j) a_l[j] = a_l[j + 1];/|g5b-list-eraseat"
@@ -548,8 +564,8 @@ PLANTS=(
     "native/iaus/kernel/KTuning.h|s/X\(float, orderLeadSec, 2\.0f\)/X(float, orderLeadSec, 2.5f)/|g5b-movetune-default"
     # G5c: the movement pass (kernel/KMovePass.h) and its host side, every place the base text assigned a list (MFO-B1025), the list helpers, the capacities.
     # G5c: regenerated by _agentlogs/mfo/gpu-g5c-scripts/gen_plants.py.
-    "native/iaus/kernel/KMovePass.h|s/RenewWork\(pic\.work\);/pic.work = {};/|g5c-b1025-freeze-work"
-    "native/iaus/kernel/KMovePass.h|s/\{ RenewWork\(w\); pic\.counts\.viewChanged = 1;/{ w = {}; pic.counts.viewChanged = 1;/|g5c-b1025-viewchanged-work"
+    "native/iaus/kernel/KMovePass.h|s/RenewWork\(pic\.work\);/pic.work = {};/|g5c-b1025-freeze-work|dies"
+    "native/iaus/kernel/KMovePass.h|s/\{ RenewWork\(w\); pic\.counts\.viewChanged = 1;/{ w = {}; pic.counts.viewChanged = 1;/|g5c-b1025-viewchanged-work|dies"
     "native/iaus/kernel/KMovePass.h|s/Trust::q::CopyTable\(pic\.trustNow, pic\.trust\);/pic.trustNow = pic.trust;/|g5c-b1025-trustnow"
     "native/iaus/kernel/KMoveTypes.h|s/RenewWalk\(a_l\.items\[i\], 0\);/a_l.items[i] = WalkedK{};/|g5c-b1025-setwalks"
     "native/iaus/kernel/KMoveTypes.h|s/RenewWalk\(a_l\.items\[a_l\.count\+\+\], a_who\);/a_l.items[a_l.count++] = WalkedK{ a_who, {} };/|g5c-b1025-addwalk"
@@ -781,23 +797,47 @@ PLANTS=(
     "native/iaus/kernel/KReachBook.h|s/return weapons\.Overflowed\(\) .. seqs\.Overflowed\(\);/return weapons.Overflowed();/|learn-flag-seqs"
     "native/iaus/kernel/KReachBook.h|s/return weapons\.Overflowed\(\) .. seqs\.Overflowed\(\);/return seqs.Overflowed();/|learn-flag-weapons"
     "native/iaus/kernel/KReachBook.h|s/\{ weapons\.clear\(\); seqs\.clear\(\); \}/{ weapons.clear(); }/|learn-clear-seqs"
-    "native/iaus/kernel/KReachBook.h|s/BookCaps\{ a_weapons, a_weapons \* static_cast<int>\(kMaxSteps\) \}/BookCaps{ a_weapons, a_weapons * 3 }/|learn-caps-seqs"
-    "native/iaus/kernel/KReachBook.h|s/BookCaps\{ a_weapons, a_weapons \* static_cast<int>\(kMaxSteps\) \}/BookCaps{ a_weapons - 2, a_weapons * static_cast<int>(kMaxSteps) }/|learn-caps-weapons"
+    "native/iaus/kernel/KReachBook.h|s/BookCaps\{ a_weapons, a_weapons \* static_cast<int>\(kMaxSteps\) \}/BookCaps{ a_weapons, a_weapons * 3 }/|learn-caps-seqs|dies"
+    "native/iaus/kernel/KReachBook.h|s/BookCaps\{ a_weapons, a_weapons \* static_cast<int>\(kMaxSteps\) \}/BookCaps{ a_weapons - 2, a_weapons * static_cast<int>(kMaxSteps) }/|learn-caps-weapons|dies"
 )
+F="native/iaus/kernel/KEstimate.h"; E='s/return hit \* rate \* \(1\.0f - armor\);/'
+SELF_ROWS=(
+    "$F|${E}return hit * rate * (1.0f - 0.5f * armor);/|self-changed"
+    "$F|${E}return (hit * rate * (1.0f - armor));/|self-same"
+    "$F|${E}for (volatile int i = 0; i >= 0;) {} return hit * rate * (1.0f - armor);/|self-hang"
+    "$F|${E}*static_cast<volatile int*>(nullptr) = 1; return hit * rate * (1.0f - armor);/|self-crash"
+    "$F|${E}__builtin_abort();/|self-abort-named|dies"
+    "$F|${E}__builtin_trap();/|self-trap-named|dies"
+    "$F|${E}__builtin_exit(3); return hit * rate * (1.0f - armor);/|self-exit3"
+    "$F|${E}__builtin_exit(0); return hit * rate * (1.0f - armor);/|self-leaves"
+)
+[[ -n "${PLANT_SELF:-}" ]] && PLANTS=("${SELF_ROWS[@]}")
+ulimit -c 0
+# fuzz <CPU seconds> <program> <file>: stdout, then stderr (G4b: the view lines), written apart: in one file at once they cut each other's lines
+fuzz() { local rc; ( ulimit -S -t "$1"; ulimit -H -t "$(( $1 + 20 ))"; exec "$2" "$CASES" 1 ) > "$3" 2> "$3.err"; rc=$?; cat "$3.err" >> "$3"; rm -f "$3.err"; return $rc; }
+ended() { grep -aqE "^total cases $CASES hash [0-9a-f]{16}$" "$1"; }   # the last line of stdout
+dup="$(for row in "${PLANTS[@]}"; do IFS='|' read -r _ _ name _ <<<"$row"; echo "$name"; done | sort | uniq -d)"; [[ -z "$dup" ]] || { echo "plant: two rows of one name: $dup"; exit 2; }
 "$HERE/build.sh" "$TREE" "$OUT/clean" gxx > "$OUT/clean.build.log" 2>&1 || { echo "plant: the clean build failed"; tail -5 "$OUT/clean.build.log"; exit 2; }
-"$OUT/clean/fuzz" "$CASES" 1 > "$OUT/clean.txt" 2>&1 || { echo "plant: the clean run failed"; exit 2; }   # both streams, as a planted run (G4b: the view line is on stderr)
+TIMEFORMAT='%U %S'; { time fuzz 7200 "$OUT/clean/fuzz" "$OUT/clean.txt"; } 2> "$OUT/clean.cpu" && ended "$OUT/clean.txt" || { echo "plant: the clean run failed"; tail -3 "$OUT/clean.txt"; exit 2; }
+LIMIT="$(awk -v lo="${PLANT_CPU_FLOOR:-60}" 'END { t = 8 * ($1 + $2); printf "%d", (t > lo ? t : lo) + 0.999 }' "$OUT/clean.cpu")"; [[ "$LIMIT" -gt 0 ]] || { echo "plant: no CPU time of the clean run"; exit 2; }
+echo "plant: the clean run took $(tail -1 "$OUT/clean.cpu") s of CPU (user, system), a row may take $LIMIT"
 one() {   # one <row>: build and run it, print its verdict line
-    local f expr name d n; IFS='|' read -r f expr name <<<"$1"
+    local f expr name dies d n rc sig; IFS='|' read -r f expr name dies <<<"$1"
     d="$OUT/$name"; rm -rf "$d"; mkdir -p "$d/src"
     cp -r "$TREE/native" "$TREE/tools" "$d/src/" 2>/dev/null || { echo "COPY $name: copy failed"; return; }
     n="$(sed -nE "${expr}p" "$d/src/$f" | wc -l)"
     if [[ "$n" != 1 ]]; then echo "NOMATCH $name: the edit matched $n lines of $f (must be 1)"; rm -rf "$d/src"; return; fi
     sed -i -E "$expr" "$d/src/$f"
     if ! "$HERE/build.sh" "$d/src" "$d/fz" gxx > "$d/build.log" 2>&1; then echo "BUILD $name: the planted tree does not build: $(grep -m1 error "$d/build.log")"; rm -rf "$d/src"; return; fi
-    timeout 300 "$d/fz/fuzz" "$CASES" 1 > "$d/out.txt" 2>&1
-    if cmp -s "$OUT/clean.txt" "$d/out.txt"; then echo "MISSED $name: the fuzz output did not change"; else echo "caught $name"; fi
+    fuzz "$LIMIT" "$d/fz/fuzz" "$d/out.txt"; rc=$?; echo "$rc" > "$d/rc"; sig=""; (( rc > 128 )) && sig="$(kill -l "$rc" 2>/dev/null)"
+    if [[ "$sig" == XCPU ]]; then echo "TIMEOUT $name: over $LIMIT s of CPU"
+    elif [[ "$sig" =~ ^(SEGV|ABRT|BUS)$ && "$dies" == dies ]]; then echo "refused $name: SIG$sig, as the row says"
+    elif (( rc > 128 )); then echo "CRASHED $name: SIG${sig:-$rc}"
+    elif (( rc != 0 )); then echo "EXIT $name: exit code $rc"
+    elif ! ended "$d/out.txt"; then echo "CUT $name: exit 0 without its last line"
+    elif cmp -s "$OUT/clean.txt" "$d/out.txt"; then echo "MISSED $name: the fuzz output did not change"; else echo "caught $name"; fi
     rm -rf "$d/src" "$d/fz"; }
-RUN=(); for row in "${PLANTS[@]}"; do [[ -z "${ONLY:-}" || "${row##*|}" =~ $ONLY ]] && RUN+=("$row"); done
+RUN=(); for row in "${PLANTS[@]}"; do IFS='|' read -r _ _ name _ <<<"$row"; [[ -z "${ONLY:-}" || "$name" =~ $ONLY ]] && RUN+=("$row"); done
 : > "$OUT/rows.txt"
 for row in "${RUN[@]}"; do
     while (( $(jobs -rp | wc -l) >= ${PAR:-1} )); do wait -n || true; done
@@ -805,6 +845,6 @@ for row in "${RUN[@]}"; do
 done
 wait
 sort "$OUT/rows.txt"
-caught="$(grep -c '^caught ' "$OUT/rows.txt")"
-echo "plant: caught $caught of ${#RUN[@]} planted defects over $CASES cases${ONLY:+ (only $ONLY)}"
+caught="$(grep -cE '^(caught|refused) ' "$OUT/rows.txt")"
+echo "plant: caught $caught of ${#RUN[@]} planted defects over $CASES cases${ONLY:+ (only $ONLY)}; verdicts: $(awk '{ n[$1]++ } END { for (v in n) printf "%s %d\n", v, n[v] }' "$OUT/rows.txt" | LC_ALL=C sort | paste -sd ',' | sed 's/,/, /g')"
 [[ ${#RUN[@]} -gt 0 && "$caught" == "${#RUN[@]}" ]]

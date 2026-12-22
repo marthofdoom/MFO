@@ -528,6 +528,7 @@ int main(int argc, char** argv) {
     g_s6l = g_s ^ 0xCBBB9D5DC1059ED8ull;
     g_s5c = g_s ^ 0x5BE0CD19137E2179ull;
     g_s5d = g_s ^ 0xBB67AE8584CAA73Bull;
+    g_s5e = g_s ^ 0x510E527FADE682D1ull;
     const Tuning& base = DefaultTuning();
     long nCand = 0, nEval = 0, nAct = 0, nHold = 0, nRolled = 0, nPruned = 0, nBad = 0, nTerms = 0, nCapped = 0;
     long g4bAnswers = 0, viewCases = 0, viewMismatch = 0;   // G4b
@@ -849,7 +850,7 @@ int main(int argc, char** argv) {
         std::swap(g_s, g_s5b); Board5a(base, gen5a); std::swap(g_s, g_s5b);
         std::swap(g_s, g_s6n); DecideCase(base); std::swap(g_s, g_s6n);   // G6n
         std::swap(g_s, g_s5c); SpotCase(base); std::swap(g_s, g_s5c);   // G5b
-        std::swap(g_s, g_s5d); for (int i = 0; i < 3; ++i) MoveCase(base); std::swap(g_s, g_s5d);   // G5c
+        MoveCases5c(base);   // G5c
         std::swap(g_s, g_s6l); LearnCase(); std::swap(g_s, g_s6l);   // G6n: the reach book
         if ((k + 1) % 1000 == 0) std::printf("cases %ld hash %016llx\n", k + 1, static_cast<unsigned long long>(g_h));
     }

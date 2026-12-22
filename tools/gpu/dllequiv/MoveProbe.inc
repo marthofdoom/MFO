@@ -10,6 +10,9 @@
 struct MoveCounts5c { long cases = 0, windows = 0, units = 0, spots = 0, paths = 0, asks = 0, answers = 0, late = 0, commits = 0, orders = 0, cut = 0, viewChanged = 0, unfinished = 0, avoided = 0, holds = 0,
                       viewed = 0, mismatch = 0, refused = 0, copies = 0, tight = 0, tightRefused = 0, tightWrong = 0, carves = 0, carveWrong = 0, skipped = 0, dropped = 0, mostPaths = 0, mostSpots = 0, lateDropped = 0, lists = 0, listWrong = 0; std::string first; } g_move;
 std::uint64_t g_s5d = 0, g_s5dk = 0x3C6EF372FE94F82Bull;   // g_s5dk: the draws only a G5c tree makes
+// A case of its own stream where triangles offer the points beside their centre too (spotSplitArea under the small meshes' triangles; at the default none is
+// large enough, and a rule that reads a spot's distance from its triangle's centre was reached by chance or not at all: plant g5c-walkto).
+std::uint64_t g_s5e = 0, g_s5ek = 0x510E527FADE682D1ull; bool g_split5c = false;
 namespace MP5 = MFO::Iaus::MovePass;
 Profile g_prof5c[4];
 const Profile& Prof5c(std::uint8_t a_id) { return g_prof5c[a_id % 4]; }
@@ -65,6 +68,7 @@ void MoveCase(const Tuning& base) {
     Tuning t = base; ++g_move.cases;
     if (Ri(3) == 0) { t.spotExitU = 120.0f + U01() * 500.0f; t.spotPortalU = 80.0f + U01() * 300.0f; t.spotRadius = 300.0f + U01() * 1500.0f; t.spotPeelU = 100.0f + U01() * 400.0f; t.spotArriveU = U01() * 200.0f; t.spotFactMoveU = U01() * 250.0f; t.spotFactMaxAgeSec = 1.0f + U01() * 6.0f; }
     if (Ri(3) == 0) { t.spotMomentum = 0.8f + U01(); t.spotPreempt = U01() * 0.4f; t.spotUnknownExposure = U01(); t.spotKeptAgeSec = U01() * 3.0f; t.orderLeash = 40.0f + U01() * 120.0f; t.orderLeashPin = U01() * 90.0f; t.orderArrive = U01() * 120.0f; t.orderLeadSec = U01() * 3.0f; t.lightLitLevel = Ri(5) == 0 ? 0.0f : 20.0f + U01() * 80.0f; t.lightGenU = U01() * 600.0f; t.lightNearU = 60.0f + U01() * 500.0f; t.lightMinConf = U01() * 0.4f; t.lightMaxAgeSec = 0.5f + U01() * 4.0f; }
+    if (g_split5c) t.spotSplitArea = U01() * 40000.0f;
     for (Profile& p : g_prof5c) { p = Profile{}; if (Ri(3) == 0) continue; for (auto& v : p.spot) if (Ri(2)) v = Ri(9) == 0 ? 0.0f : U01() * 2.0f; for (auto& v : p.hold) if (Ri(3) == 0) v = U01() * 2.0f; for (int i = Ri(4); i > 0; --i) p.weights.push_back({ static_cast<Family>(Ri(static_cast<int>(kFamilies))), static_cast<Cons>(static_cast<int>(Cons::SpotPath) + Ri(20)), U01() * 3.0f }); }
     // a crowd on a wide mesh, now and then deaf: more triangles than a flood gathers, more walks than a window searches, more open questions than `late` holds
     const bool crowd = Ri(150) == 0, deaf = crowd && Ri(3) != 0; if (crowd) { t.spotRadius = 50000.0f; t.spotFactMaxAgeSec = 60.0f; }
@@ -205,4 +209,8 @@ void MoveCase(const Tuning& base) {
         if (pass::Quant(s) != q) ++g_move.mismatch;
 #endif
     }
+}
+void MoveCases5c(const Tuning& base) {
+    std::swap(g_s, g_s5d); for (int i = 0; i < 3; ++i) MoveCase(base); std::swap(g_s, g_s5d);
+    std::swap(g_s, g_s5e); std::swap(g_s5dk, g_s5ek); g_split5c = true; MoveCase(base); g_split5c = false; std::swap(g_s5dk, g_s5ek); std::swap(g_s, g_s5e);
 }

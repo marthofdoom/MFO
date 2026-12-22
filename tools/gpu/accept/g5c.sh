@@ -13,12 +13,16 @@
 # Steps (those marked = are g5b.sh's, on this slice's files):
 #   scope =   regen = (gen_pass.py + its hand-written heads)   klint =   kcheck = (+ unit kg5c_use)   harness =   plant = (+ G5c's rows)   knob =   build =
 #   e1 =   compare =   msvc =   raycheck =   probe =   prof =   caps =   timing =
-#   dllequiv = and G5c's probe (MoveProbe.inc): whole windows base vs new, view5c, overflow5c, carves
+#             (klint: nothing the base does not have. plant: its --selftest first, then every row, G6n's too, and the shuffle line of g6n.sh. raycheck: ten places a run)
+#   dllequiv = and G5c's probe (MoveProbe.inc): whole windows base vs new, view5c, overflow5c, carves, and G6n's lines (view6n .. shuffle6l)
 #   golden    golden_move.txt is the base's and move_rows --write writes the same bytes
 #   shadow    every E1 job on the sim whose movement pass is run twice (run.sh SIM_SHADOW_PASS=1), host's and kernel's: 0 differences, 0 refusals, the output is
 #             the base's, and the fill of every list (shadow.txt, all jobs together)
 #   movecheck the 42 golden windows and the first 2,000 of two shadow jobs on the GPU against the host: 0 differences; ns a window; a launch over 20 ms fails
-#             (one lane, one unit: 60 ms, printed on its own); a build with contraction on must differ
+#             (one lane, one unit: 60 ms, printed on its own); a build with contraction on must differ. --measure is information, in runs of its own: a part the card
+#             has no memory for says so and fails nothing
+# Every run on the card goes through card(): the card lock, the sensor guard, its seconds in card.txt. No limit here turns into a pass: a run that was cut off fails
+# its step (timeouts are wall time and wide; plant.sh's are CPU time).
 # Knobs (env): G5C_BASE (merge-base with origin/main), G5C_PAR (E1 jobs in parallel, 4), G5C_FUZZ_CASES (50000), G5C_FUZZ_SEEDS (1 2 3 4), G5C_KN
 # (100000000), G5C_GEN (the movers' dir, /mnt/gaming/modlists/Projects/_agentlogs/mfo/gpu-g5c-scripts), G5C_PLACES (extracted places; default: three of
 # the local cache, the first by id of three classes).
@@ -39,6 +43,11 @@ KN="${G5C_KN:-100000000}"
 B="$OUTD/build"; S="$ROOT/tools/iaus_sim"; KH="$ROOT/native/iaus/kernel"
 GEN="${G5C_GEN:-/mnt/gaming/modlists/Projects/_agentlogs/mfo/gpu-g5c-scripts}"
 BINS=(base new fast)
+
+# card <name> <command...>: a run on the card, alone (the lock is held while a game runs: it waits) and under the sensor guard (85 C, or no sensor: stopped, exit
+# 85). guard.sh stands under `timeout`, so game_pause.py never stops the shell that watches the heat. The seconds of every run are in card.txt
+LOCK="${G5C_LOCK:-/mnt/gaming/modlists/Projects/_tuning/gpu-plan/card.lock}"
+card() { local n="$1" t0 rc; shift; ( flock 9 || exit 90; t0=$SECONDS; timeout "${G5C_CARD_S:-600}" "$ROOT/tools/gpu/w0/guard.sh" "$OUTD/logs/guard.$n.log" "${CPU[@]}" "$@" 9>&-; rc=$?; echo "card $n rc=$rc $((SECONDS - t0)) s" | tee -a "$OUTD/card.txt"; exit $rc ) 9>>"$LOCK"; }
 
 fail() { { echo "FAIL G5c $SHA: $1"; shift; for l in "$@"; do echo "$l"; done; } | head -28 > "$V"; exit 1; }
 hashof() { cat "$@" 2>/dev/null | sha256sum | cut -c1-16; }
@@ -78,14 +87,26 @@ s_regen() { local d="$OUTD/regen"; rm -rf "$d"; mkdir -p "$d"
     echo "regen ${#REGEN_FILES[@]} files, $(sed -nE 's/^gen_pass: ([0-9]+) substitutions.*/\1/p' "$d/gen_pass.txt") substitutions, bad=$bad"; rm -rf "$d/repo"; return $bad; }
 step regen "$BASE-$HEADF-$(hashof "$GEN"/*.py "$GEN"/*.txt "$GEN"/hdr_* "$GEN"/host_*)" s_regen
 
-s_klint() { "${CPU[@]}" python3 -I "$ROOT/tools/gpu/klint.py" --selftest || return 1; "${CPU[@]}" python3 -I "$ROOT/tools/gpu/klint.py" --root "$ROOT"; }
-step klint "$HEADF" s_klint
+# main's W0 / W1 benches (tools/gpu/w0, w1) carry findings of their own, so the step is: no finding the base does not have (line numbers dropped), none in a kernel file
+s_klint() { local d="$OUTD/klint" t; rm -rf "$d"; mkdir -p "$d/base"; "${CPU[@]}" python3 -I "$ROOT/tools/gpu/klint.py" --selftest || return 1
+    git -C "$ROOT" archive "$BASE" native tools | tar -x -C "$d/base" || return 2
+    "${CPU[@]}" python3 -I "$ROOT/tools/gpu/klint.py" --root "$d/base" > "$d/base.txt" 2>&1; "${CPU[@]}" python3 -I "$ROOT/tools/gpu/klint.py" --root "$ROOT" > "$d/new.txt" 2>&1; rm -rf "$d/base"
+    for t in base new; do [[ "$(grep -c '^klint: ' "$d/$t.txt")" == 1 ]] || { echo "klint broke on $t"; tail -3 "$d/$t.txt"; return 2; }; grep -v '^klint' "$d/$t.txt" | sed -E 's/:[0-9]+: /: /' | LC_ALL=C sort > "$d/$t.sorted"; done
+    LC_ALL=C comm -13 "$d/base.sorted" "$d/new.sorted" > "$d/added.txt"; grep -h '^native/' "$d/new.sorted" > "$d/native.txt"
+    echo "$(grep '^klint: ' "$d/new.txt"), $(wc -l < "$d/added.txt") the base does not have, $(wc -l < "$d/native.txt") in native/"; cat "$d/added.txt" "$d/native.txt"
+    [[ ! -s "$d/added.txt" && ! -s "$d/native.txt" ]]; }
+step klint "$BASE-$HEADF-$(hashof "$0")" s_klint
 
 s_kcheck() { "$ROOT/tools/gpu/kcheck.sh" "$OUTD/kcheck"; local rc=$?; cat "$OUTD"/kcheck/kcheck.*.txt; return $rc; }
 bg kcheck "$(hashof "$KH"/*.h "$ROOT/tools/gpu/kcheck.sh")" s_kcheck
 
 # ── plant: the fuzz sees a defect in every moved function (tools/gpu/dllequiv/plant.sh, the g++ twin) ──
-s_plant() { PAR="${G5C_PLANT_PAR:-6}" "${CPU[@]}" "$ROOT/tools/gpu/dllequiv/plant.sh" "$ROOT" "$OUTD/plant" 5000; }
+# first its own test: a row that hangs, crashes or leaves early must not count. A run's limit is CPU time, so a pause or a loaded machine is no failure and no catch
+s_plant() { local rc r; export PAR="${G5C_PLANT_PAR:-6}"; "${CPU[@]}" "$ROOT/tools/gpu/dllequiv/plant.sh" --selftest "$ROOT" "$OUTD/plant-self" || return 1
+    "${CPU[@]}" "$ROOT/tools/gpu/dllequiv/plant.sh" "$ROOT" "$OUTD/plant" 5000; rc=$?
+    # MFO-B1022's ruling (g6n.sh): a ComboEdgeOf that depends on the map's order is seen by the shuffle check itself, not only by the hash
+    for r in last mean; do grep -E '^shuffle6l cases [1-9][0-9]* wrong [1-9]' "$OUTD/plant/learn-combo-order-$r/out.txt" || { echo "MISSED learn-combo-order-$r: the shuffle line is clean"; rc=1; }; done
+    return $rc; }
 bg plant "$HEADF-$(hashof "$ROOT"/tools/gpu/dllequiv/*)" s_plant
 
 s_harness() { mkdir -p "$OUTD/harness"; TMPDIR="$OUTD/harness" "${CPU[@]}" timeout 3600 "$ROOT/tools/iaus_harness/run.sh"; local rc=$?
@@ -152,8 +173,8 @@ s_dllequiv() { local bad=0; rm -rf "$FZ"; mkdir -p "$FZ"
     local same=0 diff=0 vbad=0
     local pids=() p
     for s in $FSEEDS; do for t in base new; do   # a seed's two trees at once, both compilers
-        ( WINEDEBUG=-all "${CPU[@]}" timeout 7200 wine "$FZ/$t-msvc/fuzz.exe" "$FCASES" "$s" > "$FZ/$t-msvc.s$s.txt" 2> "$FZ/$t-msvc.s$s.err" || { echo "wine $t seed $s failed"; exit 2; } ) & pids+=($!)
-        ( "${CPU[@]}" timeout 7200 "$FZ/$t-gxx/fuzz" "$FCASES" "$s" > "$FZ/$t-gxx.s$s.txt" 2> "$FZ/$t-gxx.s$s.err" || { echo "gxx $t seed $s failed"; exit 2; } ) & pids+=($!)
+        ( WINEDEBUG=-all "${CPU[@]}" timeout 21600 wine "$FZ/$t-msvc/fuzz.exe" "$FCASES" "$s" > "$FZ/$t-msvc.s$s.txt" 2> "$FZ/$t-msvc.s$s.err" || { echo "wine $t seed $s failed"; exit 2; } ) & pids+=($!)
+        ( "${CPU[@]}" timeout 21600 "$FZ/$t-gxx/fuzz" "$FCASES" "$s" > "$FZ/$t-gxx.s$s.txt" 2> "$FZ/$t-gxx.s$s.err" || { echo "gxx $t seed $s failed"; exit 2; } ) & pids+=($!)
     done; done
     for p in "${pids[@]}"; do wait "$p" || return 2; done
     for s in $FSEEDS; do
@@ -164,7 +185,8 @@ s_dllequiv() { local bad=0; rm -rf "$FZ"; mkdir -p "$FZ"
             grep -qE $'^overflow4c2 cases [1-9][0-9]* overflowed [1-9][0-9]* wrong 0\r?$' "$FZ/new-$c.s$s.err" \
                 || { vbad=1; bad=1; echo "$c seed $s OVERFLOW4C2: $(grep -h '^overflow4c2' "$FZ/new-$c.s$s.err" || echo 'no overflow4c2 line')"; }
             local want; for want in '^view5a cases [1-9][0-9]* mismatches 0 refused 0' '^overflow5a cases [1-9][0-9]* refused [1-9][0-9]* wrong 0' '^list5a cases [1-9][0-9]* wrong 0' '^view5b cases [1-9][0-9]* mismatches 0 refused 0 octants_full [1-9][0-9]* exits_cut [1-9]' '^overflow5b cases [1-9][0-9]* refused [1-9][0-9]* wrong 0' '^list5b cases [1-9][0-9]* wrong 0' '^sorttie 0 nan' \
-                '^view5c cases [1-9][0-9]* mismatches 0 refused 0 copies [1-9][0-9]* carves [1-9][0-9]* carve_wrong 0' '^overflow5c cases [1-9][0-9]* refused [1-9][0-9]* wrong 0' '^list5c cases [1-9][0-9]* wrong 0'; do
+                '^view5c cases [1-9][0-9]* mismatches 0 refused 0 copies [1-9][0-9]* carves [1-9][0-9]* carve_wrong 0' '^overflow5c cases [1-9][0-9]* refused [1-9][0-9]* wrong 0' '^list5c cases [1-9][0-9]* wrong 0' \
+                '^view6n cases [1-9][0-9]* mismatches 0 refused 0 open [1-9][0-9]* cluster [1-9][0-9]*' '^overflow6n cases [1-9][0-9]* wrong 0 refused( [1-9][0-9]*){12}' '^ask6n cases [1-9][0-9]* wrong 0 refused [1-9]' '^view6l cases [1-9][0-9]* mismatches 0 refused 0 copies [1-9]' '^overflow6l cases [1-9][0-9]* wrong 0 refused( [1-9][0-9]*){2}' '^shuffle6l cases [1-9][0-9]* wrong 0 moved [1-9]'; do
                 [[ "$c" == msvc && "$want" == ^sorttie* ]] && continue   # counted by the g++ build only (MFO_SORT_CHECK)
                 grep -qE "$want" "$FZ/new-$c.s$s.err" || { vbad=1; bad=1; echo "$c seed $s VIEW5A: want $want: $(grep -hE "^${want:1:6}" "$FZ/new-$c.s$s.err" | head -1)"; }; done
             if cmp -s "$FZ/base-$c.s$s.txt" "$FZ/new-$c.s$s.txt"; then same=$((same + 1)); echo "$c seed $s same: $(tail -1 "$FZ/new-$c.s$s.txt")"
@@ -178,7 +200,7 @@ s_dllequiv() { local bad=0; rm -rf "$FZ"; mkdir -p "$FZ"
       echo "dllequiv_g5a $(grep -h '^g5a cases' "$FZ"/new-msvc.s*.txt | head -1 | tr -d '\r')"
       echo "dllequiv_g5b $(grep -h '^g5b cases' "$FZ"/new-msvc.s*.txt | head -1 | tr -d '\r')"
       echo "dllequiv_g5c $(grep -h '^g5c cases' "$FZ"/new-msvc.s*.txt | head -1 | tr -d '\r')"
-      echo "dllequiv_views $( [[ $vbad == 0 ]] && echo 'views == structs' || echo 'VIEW MISMATCH'): $(grep -h '^view\|^overflow5[bc]\|^list5b' "$FZ"/new-msvc.s1.err | tr -d '\r' | tr '\n' ';')"; } > "$OUTD/dllequiv.txt"
+      echo "dllequiv_views $( [[ $vbad == 0 ]] && echo 'views == structs' || echo 'VIEW MISMATCH'): $(grep -hE '^(view|overflow5[bc]|list5b|overflow6|ask6n|shuffle6l)' "$FZ"/new-msvc.s1.err | tr -d '\r' | tr '\n' ';')"; } > "$OUTD/dllequiv.txt"
     return $bad; }
 bg dllequiv "$BASE-$HEADF-$FCASES-$FSEEDS-$(hashof "$ROOT"/tools/gpu/dllequiv/*)" s_dllequiv
 
@@ -197,18 +219,22 @@ s_raycheck() { rm -rf "$RAY"; mkdir -p "$RAY"; "$ROOT/tools/gpu/raycheck/build.s
     else for r in interior_large_multilevel exterior_wide_open interior_narrow; do X+=("$(ls "$c/Vanilla.$r."*.mfoenv 2>/dev/null | LC_ALL=C sort | head -1)"); done; fi
     local p; for p in "${X[@]}"; do [[ -f "$p" ]] || { echo "an extracted place is missing: '$p'"; return 1; }; done
     local -a A=(--rays 200000 --points 50000 --segs 100000 --paths 20000)
-    "${CPU[@]}" timeout 7200 "$RAY/raycheck_std" "$RAY/std.out" "${A[@]}" --std-write "$RAY/std.bin" "${F[@]}" "${X[@]}" || { echo "raycheck_std failed"; return 2; }
-    "${CPU[@]}" timeout 7200 "$RAY/raycheck" "$RAY/raycheck.txt" "${A[@]}" --std "$RAY/std.bin" "${F[@]}" "${X[@]}"; local rc=$?
-    rm -f "$RAY/std.bin"; cat "$RAY/raycheck.txt"
-    "${CPU[@]}" timeout 7200 "$RAY/raycheck_fma" "$RAY/fma.txt" --rays 20000 --points 5000 --segs 5000 --paths 1000 --expect-diff "${X[@]}"; local rf=$?
-    sed 's/^/contraction /' "$RAY/fma.txt"; echo "raycheck places ${#F[@]} + ${#X[@]} rc=$rc contraction rc=$rf"
+    # ten places a run, so that one run holds the card for about a minute; every group has its own verdict line
+    local -a P=("${F[@]}" "${X[@]}"); local g ng=0 rc=0 rf; : > "$RAY/raycheck.txt"
+    for ((g = 0; g < ${#P[@]}; g += 10)); do ng=$((ng + 1))
+        "${CPU[@]}" timeout 7200 "$RAY/raycheck_std" "$RAY/std.out" "${A[@]}" --std-write "$RAY/std.bin" "${P[@]:g:10}" || { echo "raycheck_std failed"; return 2; }
+        card "raycheck$ng" "$RAY/raycheck" "$RAY/part.txt" "${A[@]}" --std "$RAY/std.bin" "${P[@]:g:10}" || rc=1
+        cat "$RAY/part.txt" >> "$RAY/raycheck.txt"; rm -f "$RAY/std.bin" "$RAY/part.txt"; done
+    cat "$RAY/raycheck.txt"; [[ "$(grep -c '^verdict PASS' "$RAY/raycheck.txt")" == "$ng" ]] || rc=1
+    card raycheck_fma "$RAY/raycheck_fma" "$RAY/fma.txt" --rays 20000 --points 5000 --segs 5000 --paths 1000 --expect-diff "${X[@]}"; rf=$?
+    sed 's/^/contraction /' "$RAY/fma.txt"; echo "raycheck places ${#F[@]} + ${#X[@]} in $ng runs rc=$rc contraction rc=$rf"
     [[ $rc == 0 && $rf == 0 ]] || return 1; tail -1 "$RAY/raycheck.txt" | grep -q '^verdict PASS' || return 1; }
 
 s_probe() { local d="$OUTD/probe" P="$ROOT/tools/gpu/probe"; rm -rf "$d"; mkdir -p "$d"
     "${CPU[@]}" hipcc --offload-arch=gfx1101 -std=c++20 -O2 -ffp-contract=off -fno-gpu-flush-denormals-to-zero -mllvm -disable-lsr -Wall -I "$ROOT/native" -c "$P/probe_dev.hip" -o "$d/dev.o" || return 2
     "${CPU[@]}" g++ -std=c++23 -O2 -ffp-contract=off -pthread -Wall -Wextra -I "$ROOT/native" -c "$P/probe_host.cpp" -o "$d/host.o" || return 2
     "${CPU[@]}" hipcc --offload-arch=gfx1101 "$d/dev.o" "$d/host.o" -pthread -o "$d/probe" || return 2; "$ROOT/tools/gpu/smemcheck.sh" --selftest && "$ROOT/tools/gpu/smemcheck.sh" "$d/probe" || return 2
-    "${CPU[@]}" timeout 3600 "$d/probe" kmath "$d/kmath.txt" "$KN" Trunc Acos; local rc=$?; cat "$d/kmath.txt"; [[ $rc -le 1 ]] || return 2
+    card probe "$d/probe" kmath "$d/kmath.txt" "$KN" Trunc Acos; local rc=$?; cat "$d/kmath.txt"; [[ $rc -le 1 ]] || return 2
     [[ "$(grep -cE '^kmath_(Trunc|Acos) gpu_vs_host_diffs=0 ' "$d/kmath.txt")" == 2 && "$(grep -cE '^check_.* PASS$' "$d/kmath.txt")" -ge 5 ]] || return 1
     ! grep -qE '^check_.* FAIL' "$d/kmath.txt"; }
 # the GPU steps one after the other (their timings mean something only alone on the device)
@@ -327,9 +353,11 @@ step shadow "$BH-$(sha256sum < "$B/shadow" | cut -c1-16)-$(hashof "$JOBS" "$0" "
 wait   # every background step: the device and the CPU are free, so the ns a window mean something
 MCK="$OUTD/movecheck"
 s_movecheck() { rm -rf "$MCK"; mkdir -p "$MCK"; "$ROOT/tools/gpu/movecheck/build.sh" "$MCK" || return 2; local G="$ROOT/tools/iaus_harness/golden_move.txt" bad=0
-    "${CPU[@]}" timeout 7200 "$MCK/movecheck" "$MCK/strict.txt" --golden "$G" --windows "$SHD/strict.windows" --lanes 1024,4096,16384,65536 --measure || bad=1
-    "${CPU[@]}" timeout 7200 "$MCK/movecheck" "$MCK/modetest.txt" --golden "$G" --windows "$SHD/modetest.windows" --lanes 1024,4096,16384,65536 --measure || bad=1
-    "${CPU[@]}" timeout 7200 "$MCK/movecheck_fma" "$MCK/fma.txt" --golden "$G" --windows "$SHD/strict.windows" --expect-diff || bad=1
+    local n; for n in strict modetest; do
+        card "movecheck_$n" "$MCK/movecheck" "$MCK/$n.txt" --golden "$G" --windows "$SHD/$n.windows" --lanes 1024,4096,16384 || bad=1
+        card "measure_$n" "$MCK/movecheck" "$MCK/$n.measure.txt" --golden "$G" --windows "$SHD/$n.windows" --measure || bad=1; done
+    card movecheck_fma "$MCK/movecheck_fma" "$MCK/fma.txt" --golden "$G" --windows "$SHD/strict.windows" --expect-diff || bad=1
+    grep -qE '^replay windows 2042 differences [1-9][0-9]* refused 0 ' "$MCK/fma.txt" || bad=1   # they differ in their answers, not by lanes that gave up
     local f; for f in strict modetest; do grep -q '^replay windows 2042 differences 0 refused 0 ' "$MCK/$f.txt" && tail -1 "$MCK/$f.txt" | grep -q '^verdict PASS' || bad=1; done; tail -1 "$MCK/fma.txt" | grep -q '^verdict PASS' || bad=1
     return $bad; }
 step movecheck "$HEADF-$(cat "$SHD"/*.windows | sha256sum | cut -c1-16)-$(hashof "$0")" s_movecheck
@@ -351,14 +379,15 @@ s_timing() { local d="$OUTD/timing" k n a i b; rm -rf "$d"; mkdir -p "$d"; : > "
     for k in "${GKINDS[@]}"; do n="${k%%|*}"; a="${k#*|}"
         for i in 1 2 3; do for b in base new; do
             # shellcheck disable=SC2086
-            /usr/bin/time -a -f "%U" -o "$d/$n.$b.time" taskset -c 2 nice -n 19 "$B/$b" --no-json --threads 1 $a > "$d/$n.$b.out" 2>&1
+            /usr/bin/time -a -f "%U" -o "$d/$n.$b.time" taskset -c 2 nice -n 19 "$B/$b" --no-json --threads 1 $a > "$d/$n.$b.out" 2>&1 || { echo "timing: $n $b failed"; return 1; }
         done; done
         echo "timing $n $(sort -n "$d/$n.base.time" | head -1) $(sort -n "$d/$n.new.time" | head -1)" >> "$OUTD/timing.txt"
     done
     # the same work counted in instructions (callgrind: no machine load in it): the two movement jobs, where seconds scatter by 20 percent
     local -a pids=() CG=("modetest|--mode-test --move-caps strict --mode-n 6 --mode-fights 4" "strict|--world v4 --position-road strict --move-caps strict --classes knight,archer,evoker,healer --seeds 1 --fights 8"); local bad=0 ib in
-    for k in "${CG[@]}"; do for b in base new; do "${CPU[@]}" timeout 7200 valgrind --tool=callgrind --callgrind-out-file="$d/cg.${k%%|*}.$b" "$B/$b" --no-json --threads 1 ${k#*|} > "$d/cg.${k%%|*}.$b.log" 2>&1 & pids+=($!); done; done
-    wait "${pids[@]}"; : > "$OUTD/instr.txt"
+    for k in "${CG[@]}"; do for b in base new; do "${CPU[@]}" timeout 21600 valgrind --tool=callgrind --callgrind-out-file="$d/cg.${k%%|*}.$b" "$B/$b" --no-json --threads 1 ${k#*|} > "$d/cg.${k%%|*}.$b.log" 2>&1 & pids+=($!); done; done
+    # valgrind prints a count for a run that was killed too, and a short run counts as a fast one: every one must have ended by itself
+    for k in "${pids[@]}"; do wait "$k" || bad=1; done; [[ $bad == 0 ]] || { echo "a callgrind run failed or was cut off"; return 1; }; : > "$OUTD/instr.txt"
     for k in "${CG[@]}"; do n="${k%%|*}"; ib="$(sed -nE 's/.*I +refs: +([0-9,]+).*/\1/p' "$d/cg.$n.base.log" | tr -d ,)"; in="$(sed -nE 's/.*I +refs: +([0-9,]+).*/\1/p' "$d/cg.$n.new.log" | tr -d ,)"
         [[ -n "$ib" && -n "$in" ]] || { echo "no instruction count for $n"; return 1; }
         awk -v n="$n" -v a="$ib" -v b="$in" 'BEGIN { printf "%s instructions %.0f / %.0f M (%+.2f%%)%s; ", n, a / 1e6, b / 1e6, 100 * (b / a - 1), (b > 1.05 * a ? " SLOWER" : "") }' >> "$OUTD/instr.txt"; done
@@ -386,16 +415,17 @@ DET=( "base $BASE, sim binaries (sha256/16) base-new-fast: $BH"
       "timing (1 thread, base/new user s, best of 3): $TM$(cat "$OUTD/instr.txt" 2>/dev/null)"
       "caps: $CP; $(kv dllequiv.txt dllequiv_g5a); $(kv dllequiv.txt dllequiv_g5b); $(kv dllequiv.txt dllequiv_g5c)"
       "shadow fills: $(grep -h '^fill' "$OUTD/shadow.txt" 2>/dev/null | head -12 | tr '\n' ';')"
-      "movecheck ns a window, strict: $(grep -hE '^(host ns|lanes|solo|measure|coherent|items)' "$MCK/strict.txt" 2>/dev/null | tr '\n' ';')"
-      "movecheck ns a window, modetest: $(grep -hE '^(host ns|lanes|solo|measure|coherent|items)' "$MCK/modetest.txt" 2>/dev/null | tr '\n' ';')"
+      "movecheck ns a window, strict: $(grep -hE '^(host ns|lanes|solo|measure|coherent|items)' "$MCK/strict.txt" "$MCK/strict.measure.txt" 2>/dev/null | tr '\n' ';')"
+      "movecheck ns a window, modetest: $(grep -hE '^(host ns|lanes|solo|measure|coherent|items)' "$MCK/modetest.txt" "$MCK/modetest.measure.txt" 2>/dev/null | tr '\n' ';')"
       "raycheck GPU: $(grep -hE 'gpu_ns|longest|std' "$RAY/raycheck.txt" 2>/dev/null | tr '\n' ';' | cut -c1-900)"
+      "card runs (alone, guarded): $(tr '\n' ';' < "$OUTD/card.txt" 2>/dev/null)"
       "prof: $(grep -h '^prof' "$OUTD/logs/prof.log" 2>/dev/null | tr '\n' ';')" )
 mapfile -t ER < <(grep -E '^(VALUE-DIFF|MISSING|ORDER-ONLY)' "$OUTD/e1.txt" 2>/dev/null | head -8); DET+=("${ER[@]}")
 mapfile -t FR < <(grep -h 'DIFFERS\|failed\|VIEW\|OVERFLOW\|VIEW5A' "$OUTD/logs/dllequiv.log" 2>/dev/null | head -4); DET+=("${FR[@]}")
 mapfile -t RG < <(grep -h 'DIFFERS' "$OUTD/logs/regen.log" 2>/dev/null | head -3); DET+=("${RG[@]}")
 SK=""; for k in "$OUTD"/steps/*.skip; do [[ -f "$k" ]] && SK+="$(basename "$k" .skip) "; done; [[ -n "$SK" ]] && DET+=("steps skipped on unchanged inputs (MFO-B1006): $SK")
 DET+=("knob: $(grep -h '^const_probe' "$OUTD/logs/knob.log" 2>/dev/null | tr '\n' ';')")
-mapfile -t PR < <(grep -hE '^(MISSED|NOMATCH|BUILD)' "$OUTD/logs/plant.log" 2>/dev/null | head -3); DET+=("${PR[@]}")
+mapfile -t PR < <(grep -hE '^(MISSED|TIMEOUT|CRASHED|EXIT|CUT|COPY|NOMATCH|BUILD) ' "$OUTD/logs/plant.log" 2>/dev/null | head -5); DET+=("${PR[@]}")
 if [[ ${#FAILS[@]} -eq 0 ]]; then { echo "PASS G5c $SHA: $NUM"; printf '%s\n' "${DET[@]}"; } | head -28 > "$V"
 else { echo "FAIL G5c $SHA: step(s) ${FAILS[*]} failed a check; $NUM"; printf '%s\n' "${DET[@]}"; } | head -28 > "$V"; fi
 exit 0

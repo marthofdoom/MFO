@@ -5,7 +5,7 @@
 //   lanes      ns a window at 1, 8 and 32 lanes a wave, a launch's lanes all of one stage and one spot kind
 //   coherent   one window in every lane: lanes of a wave never part, so its gap to `lanes` is what divergence costs
 //   items      the geometry checks of many windows as one flat list, ONE CHECK A LANE, sorted by check: what a pass cut by item would get
-// A launch stays under 20 ms by cutting its units, then the checks a unit makes, then its width. The width a row really got is printed.
+// Every part takes its memory from what is free at that moment; a part that gets none prints `not measured, memory` and the rest goes on. A launch stays under 20 ms by cutting its units, then the checks a unit makes, then its width. The width a row really got is printed.
 #include "gpu/movecheck/MoveCheck.h"
 #include <chrono>
 
@@ -43,12 +43,15 @@ namespace MoveCheck::Measure {
         if (a_until < 0) go(kClose, 9, all); return s;
     }
     inline Sweep Best(const std::vector<int>& of, int a_width, void (*die)(const char*)) { Pace pace[kGroups]; Sweep b; for (int r = 0; r < 4; ++r) { const Sweep s = Run(of, a_width, pace, die); if (r == 1 || (r > 1 && s.total < b.total)) b = s; } return b; }   // the first finds the paces
-    inline bool Place(const std::vector<int>& of, const std::vector<std::size_t>& bytes, std::size_t room) {
-        std::vector<std::size_t> at, b; std::size_t sum = 0; for (const int w : of) { at.push_back(sum); b.push_back(bytes[static_cast<std::size_t>(w)]); sum += b.back(); } return sum <= room && DevLanes(of.data(), at.data(), b.data(), static_cast<int>(of.size())) == 0;
+    inline std::size_t RoomNow(void (*die)(const char*)) { std::size_t r = 0; if (DevRoom(&r)) die("the free memory"); return r; }
+    inline bool Place(const std::vector<int>& of, const std::vector<std::size_t>& bytes, void (*die)(const char*)) {   // false = the card has no room for them now
+        const std::size_t room = RoomNow(die);
+        std::vector<std::size_t> at, b; std::size_t sum = 0; for (const int w : of) { at.push_back(sum); b.push_back(bytes[static_cast<std::size_t>(w)]); sum += b.back(); } if (sum > room) return false;
+        if (DevLanes(of.data(), at.data(), b.data(), static_cast<int>(of.size()))) { if (!DevNoMemory()) die("the lanes' memory"); return false; } if (DevWarm()) die("the card does not warm up"); return true;
     }
 
     struct Count { long sum = 0, most = 0, units = 0; std::size_t windows = 0; };
-    template <class SayFn> void Report(const std::vector<Window>& windows, const std::vector<std::size_t>& bytes, std::size_t room, const std::vector<int>& lanes, SayFn say, void (*die)(const char*)) {
+    template <class SayFn> void Report(const std::vector<Window>& windows, const std::vector<std::size_t>& bytes, const std::vector<int>& lanes, SayFn say, void (*die)(const char*)) {
         const int nw = static_cast<int>(windows.size()); std::size_t most = 0; for (const std::size_t b : bytes) most = std::max(most, b);
         std::vector<unsigned char> mem(most + 16), smem; unsigned char* m = mem.data() + (16 - reinterpret_cast<std::uintptr_t>(mem.data()) % 16) % 16; pass::JobK& j = *reinterpret_cast<pass::JobK*>(m);
         // ── the host: time by group, then the items, counted one check a call ──
@@ -79,33 +82,39 @@ namespace MoveCheck::Measure {
         double hostAll = 0.0; for (const double x : whole) hostAll += x;
         // ── stage: the windows in turn, as many lanes as the card holds whole rounds of them ──
         std::vector<int> each(windows.size()), many; for (int i = 0; i < nw; ++i) each[static_cast<std::size_t>(i)] = i;
-        { std::size_t one = 0; for (const std::size_t b : bytes) one += b; for (std::size_t r = std::min<std::size_t>(room / one, 8); r; --r) many.insert(many.end(), each.begin(), each.end()); }
-        if (many.empty() || !Place(many, bytes, room)) die("the windows do not fit"); const Sweep s1 = Best(many, 1, die), s32 = Best(many, 32, die); const double nd = static_cast<double>(many.size());
+        { std::size_t one = 0; for (const std::size_t b : bytes) one += b; const std::size_t rounds = std::min<std::size_t>(RoomNow(die) / one, 8); for (std::size_t r = rounds; r; --r) many.insert(many.end(), each.begin(), each.end()); }
+        while (!many.empty() && !Place(many, bytes, die)) many.resize(many.size() - each.size());
+        if (many.empty()) say("stage: not measured, memory\n"); else {
+        const Sweep s1 = Best(many, 1, die), s32 = Best(many, 32, die); const double nd = static_cast<double>(many.size());
         say("measure host %.0f ns a window (one thread, no digests); device %.0f at one lane a wave, %.0f at up to 32 (%d windows, %zu lanes)\n", hostAll * 1.0e6 / nw, s1.total * 1.0e6 / nd, s32.total * 1.0e6 / nd, nw, many.size());
         for (int g = 0; g < kGroups; ++g) { double h = 0.0; for (const auto& c : cost) h += c[static_cast<std::size_t>(g)]; if (!count[g].units && g >= 10) continue; const Count& c = count[g];
             say("stage %-22s host_ns %7.0f (%4.1f%%) device_ns %7.0f (%4.1f%%) at32 %7.0f (width %4.1f) items %7.1f mean %5ld max of %s, in %zu windows%s\n", NameOf(g).c_str(), h * 1.0e6 / nw, 100.0 * h / hostAll, s1.ms[g] * 1.0e6 / nd, 100.0 * s1.ms[g] / s1.total, s32.ms[g] * 1.0e6 / nd,
                 s32.waves[g] > 0.0 ? s32.lanes[g] / s32.waves[g] : 0.0, static_cast<double>(c.sum) / nw, c.most, g < 10 ? kItems[g] : MV::kSpotRules[static_cast<std::size_t>(g - 10)].check == MV::CheckId::None ? "candidates (no check)" : "checks", c.windows, g >= 10 ? (", points scanned " + std::to_string(points[g] / nw)).c_str() : ""); }
+        }
         // ── lanes ──
         for (const int n : lanes) {
-            std::vector<int> of; double h = 0.0; for (int i = 0; i < n; ++i) { of.push_back(i % nw); h += whole[static_cast<std::size_t>(i % nw)]; } if (!Place(of, bytes, room)) { say("lanes %d does not fit\n", n); continue; }
+            std::vector<int> of; double h = 0.0; for (int i = 0; i < n; ++i) { of.push_back(i % nw); h += whole[static_cast<std::size_t>(i % nw)]; } if (!Place(of, bytes, die)) { say("lanes %d not measured, memory\n", n); continue; }
             for (const int width : { 1, 8, 32 }) { const Sweep s = Best(of, width, die); double l = 0.0, v = 0.0; for (int g = 0; g < kGroups; ++g) { l += s.lanes[g]; v += s.waves[g]; }
                 say("lanes %5d width %2d (got %4.1f) host_ns %.0f device_ns %.0f speedup %.2f launches %d longest_ms %.1f over_20ms %d\n", n, width, l / v, h * 1.0e6 / n, s.total * 1.0e6 / n, h / s.total, s.launches, static_cast<double>(s.longest), s.over); }
         }
         // ── coherent: a cheap, a median and a heavy window ──
         std::vector<int> order = each; std::sort(order.begin(), order.end(), [&](int a, int b) { return whole[static_cast<std::size_t>(a)] < whole[static_cast<std::size_t>(b)]; });
         for (const auto& [name, share] : { std::pair{ "cheap", 0.10 }, std::pair{ "median", 0.50 }, std::pair{ "heavy", 0.95 } }) {
-            const int w = order[static_cast<std::size_t>(share * (nw - 1))]; const std::size_t b = bytes[static_cast<std::size_t>(w)]; const int waves = static_cast<int>(std::min<std::size_t>(1024, room / b / 32)); const std::vector<int> of(static_cast<std::size_t>(waves) * 32, w); if (!Place(of, bytes, room)) die("one window's copies");
+            const int w = order[static_cast<std::size_t>(share * (nw - 1))]; const std::size_t b = bytes[static_cast<std::size_t>(w)]; int waves = static_cast<int>(std::min<std::size_t>(1024, RoomNow(die) / b / 32));
+            std::vector<int> of(static_cast<std::size_t>(waves) * 32, w); while (waves > 0 && !Place(of, bytes, die)) of.resize(static_cast<std::size_t>(waves /= 2) * 32);
+            if (waves == 0) { say("coherent %-6s window %4d not measured, memory\n", name, w); continue; }
             const Sweep a = Best(of, 1, die), c = Best(of, 32, die); double l = 0.0, v = 0.0; for (int g = 0; g < kGroups; ++g) { l += c.lanes[g]; v += c.waves[g]; } const double h = whole[static_cast<std::size_t>(w)] * 1.0e6, n = waves * 32.0;
             say("coherent %-6s window %4d x %5.0f lanes host_ns %.0f device_ns %.0f at one lane a wave, %.0f at 32 (got %.1f) speedup %.2f longest_ms %.1f over_20ms %d\n", name, w, n, h, a.total * 1.0e6 / n, c.total * 1.0e6 / n, l / v, h / (c.total * 1.0e6 / n), static_cast<double>(c.longest), c.over);
         }
         // ── items ──
         std::vector<int> by(items.size()); for (std::size_t i = 0; i < by.size(); ++i) by[i] = static_cast<int>(i); std::stable_sort(by.begin(), by.end(), [&](int a, int b) { const auto &x = items[static_cast<std::size_t>(a)], &y = items[static_cast<std::size_t>(b)]; return x.check != y.check ? x.check < y.check : x.u.kind < y.u.kind; });
-        Pace pace[kGroups]; if (!Place(each, bytes, room)) die("the windows do not fit"); (void)Run(each, 1, pace, die, static_cast<int>(MV::WorkStage::Generate)); long off = 0;
+        Pace pace[kGroups]; if (!Place(each, bytes, die)) { say("items: not measured, memory\n"); return; } (void)Run(each, 1, pace, die, static_cast<int>(MV::WorkStage::Generate)); long off = 0;
         for (const auto& [id, name] : { std::pair{ MV::CheckId::Sight, "Sight (a ray)" }, std::pair{ MV::CheckId::Cover, "Cover (rays)" }, std::pair{ MV::CheckId::Exit, "Exit (a walk of 256 triangles)" } }) {
             std::vector<CheckItem> l; std::vector<std::uint8_t> need, got; for (const int i : by) if (items[static_cast<std::size_t>(i)].check == id) { l.push_back(items[static_cast<std::size_t>(i)]); need.push_back(want[static_cast<std::size_t>(i)]); }
             if (l.empty()) { say("items %s: none in these windows\n", name); continue; } const std::size_t real = l.size(); while (l.size() < 131072) { l.push_back(l[l.size() - real]); need.push_back(need[need.size() - real]); }   // a short list is repeated: the card is judged full
             const int n = static_cast<int>(l.size()); got.resize(l.size()); double ms[2] = {}; float longest = 0.0f; const int width[2] = { 1, 32 };
-            for (int k = 0; k < 2; ++k) { if (DevItems(l.data(), n, scratch, room / 4, width[k], got.data(), &ms[k], &longest)) die("the items"); for (std::size_t i = 0; i < got.size(); ++i) off += got[i] != need[i]; }
+            bool none = false; for (int k = 0; k < 2 && !none; ++k) { if (DevItems(l.data(), n, scratch, std::size_t{ 1 } << 30, width[k], got.data(), &ms[k], &longest)) { if (!DevNoMemory()) die("the items"); none = true; break; } for (std::size_t i = 0; i < got.size(); ++i) off += got[i] != need[i]; }
+            if (none) { say("items %s: not measured, memory\n", name); continue; }
             const double h = itemMs[static_cast<int>(id)] * 1.0e6 / static_cast<double>(real); say("items %s: %zu checks, host_ns %.0f device_ns %.0f at one a wave, %.0f at 32 speedup %.1f longest_ms %.1f\n", name, real, h, ms[0] * 1.0e6 / n, ms[1] * 1.0e6 / n, h / (ms[1] * 1.0e6 / n), static_cast<double>(longest));
         }
         say("items answers unlike the host's %ld\n", off);

@@ -163,6 +163,9 @@ namespace MoveCheck {
     // ── the device side (movecheck_dev.hip). 0 = good, else DevError says why ──
     const char* DevError();
     int DevInfo(char* name, int cap, std::size_t* free, std::size_t* total);
+    int DevWarm();                       // the card at its working clock, before anything is timed
+    int DevRoom(std::size_t* room);      // the lanes are dropped; what new ones may take of the memory that is free now
+    bool DevNoMemory();                  // the last error was: no memory
     int DevArena(std::size_t bytes, std::ptrdiff_t* at);                                              // where the arena will lie
     int DevTape(const unsigned char* arena, std::size_t bytes, const Window* windows, int n);         // rebased to `at`
     int DevLanes(const int* window, const std::size_t* offset, const std::size_t* bytes, int lanes);  // which window a lane replays, where its memory is. Allocates it

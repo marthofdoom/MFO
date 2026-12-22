@@ -50,11 +50,12 @@ namespace {
 
     int MaxWidth() { const char* e = std::getenv("MOVECHECK_WIDTH"); return e ? std::atoi(e) : 1; }
     struct Launch { int what = 0, stage = 0, width = 1, units = 1; std::vector<int> lanes; float ms[3] = {}; };
-    struct Batch { std::vector<Launch> plan; std::vector<LaneOut> out; double ms = 0.0; int overFirst = 0, over = 0, solo = 0; float longest = 0.0f, longestSolo = 0.0f; };
+    struct Batch { std::vector<Launch> plan; std::vector<LaneOut> out; double ms = 0.0; int overFirst = 0, over = 0, solo = 0; bool noMemory = false; float longest = 0.0f, longestSolo = 0.0f; };
     // Lanes of the listed windows, opened, stepped and closed. The schedule is made as it goes; a batch that met the limit is run again by it.
-    Batch Run(const std::vector<int>& of, const std::vector<std::size_t>& bytes) {
+    Batch Run(const std::vector<int>& of, const std::vector<std::size_t>& bytes, bool a_information = false) {   // a_information: no memory for it is an answer, not a failure
         Batch b; const int n = static_cast<int>(of.size()); std::vector<std::size_t> at(of.size()), size(of.size()); std::size_t sum = 0; for (std::size_t i = 0; i < of.size(); ++i) { at[i] = sum; size[i] = bytes[static_cast<std::size_t>(of[i])]; sum += size[i]; }
-        if (DevLanes(of.data(), at.data(), size.data(), n)) Die("the lanes' memory");
+        if (DevLanes(of.data(), at.data(), size.data(), n)) { if (a_information && DevNoMemory()) { b.noMemory = true; return b; } Die("the lanes' memory"); }
+        if (DevWarm()) Die("the card does not warm up");
         b.out.resize(of.size()); struct Pace { int width = 1, waves = 256, units = 1; } pace[16];
         const auto go = [&](int what, int stage, const std::vector<int>& all) {
             Pace& p = pace[what == kUnits ? stage : 13 + what / 2]; const MV::WorkStage st = static_cast<MV::WorkStage>(stage); const bool one = what != kUnits || st == MV::WorkStage::Flood || st == MV::WorkStage::Generate || st == MV::WorkStage::Paths;   // a unit of these is a route or a walk's every point: one a launch, and half the waves (1,018 real floods after a launch of empty ones: 23 ms)
@@ -144,12 +145,14 @@ int main(int argc, char** argv) {
     Say("host ns_per_window %.0f (one thread, this text, the best of 3)\n", hostMs * 1.0e6 / nw);
     for (const int n : lanes) {
         std::vector<int> of; std::size_t sum = 0; double h = 0.0; for (int i = 0; i < n; ++i) { of.push_back(i % nw); sum += bytes[static_cast<std::size_t>(i % nw)]; h += cost[static_cast<std::size_t>(i % nw)]; }
+        std::size_t room = 0; if (DevRoom(&room)) Die("the free memory");
         if (sum > room) { Say("lanes %d does not fit: %.1f GB needed, %.1f GB usable, about %zu lanes fit\n", n, static_cast<double>(sum) / 1.0e9, static_cast<double>(room) / 1.0e9, room / (all / static_cast<std::size_t>(nw))); continue; }
-        double best = 1.0e30, wall = 1.0e30; std::size_t plan = 0; float worst = 0.0f; for (int r = 0; r < 3; ++r) { const auto t0 = std::chrono::steady_clock::now(); const Batch b = Run(of, bytes); const double w = Ms(t0); if (b.ms < best) { best = b.ms; plan = b.plan.size(); } wall = std::min(wall, w); worst = std::max(worst, b.longest); over += b.over; overFirst += b.overFirst; }
+        double best = 1.0e30, wall = 1.0e30; std::size_t plan = 0; float worst = 0.0f; bool noMemory = false; for (int r = 0; r < 3; ++r) { const auto t0 = std::chrono::steady_clock::now(); const Batch b = Run(of, bytes, true); if ((noMemory = b.noMemory)) break; const double w = Ms(t0); if (b.ms < best) { best = b.ms; plan = b.plan.size(); } wall = std::min(wall, w); worst = std::max(worst, b.longest); over += b.over; overFirst += b.overFirst; }
+        if (noMemory) { Say("lanes %d not measured, memory\n", n); continue; }
         Say("lanes %d host_ns %.0f device_ns %.0f speedup %.1f (launches %zu, longest %.2f ms, with the driver's own time %.0f ns)\n", n, h * 1.0e6 / n, best * 1.0e6 / n, h / best, plan, static_cast<double>(worst), wall * 1.0e6 / n);
     }
     // where the time goes and what lanes, coherence and items change: no threshold (Measure.h). The --lanes rows above carry the replay's digests, these do not
-    if (measure) Measure::Report(tape.windows, bytes, room, lanes, [](const char* f, auto... a) { Say(f, a...); }, [](const char* s) { Die(s); });
+    if (measure) Measure::Report(tape.windows, bytes, lanes, [](const char* f, auto... a) { Say(f, a...); }, [](const char* s) { Die(s); });
     DevFree();
     const bool ok = expectDiff ? differ > 0 : differ == 0 && refused == 0 && devRefused == 0 && badGolden == 0 && over == 0 && overFirst <= kMaxRepeated;
     Say("verdict %s%s\n", ok ? "PASS" : "FAIL", expectDiff ? (ok ? " (contraction is seen)" : " (contraction was NOT seen)") : ""); return ok ? 0 : 1;
