@@ -21,7 +21,7 @@ namespace Sim {
         const auto otherReport = [](Fight& G, const Fight& O) { const Tally k = G.t; G.t = O.t; G.t.downs = k.downs; G.t.partyDowns = k.partyDowns; G.t.allyDowns = k.allyDowns; G.t.selfDeaths = k.selfDeaths; G.t.allyDeaths = k.allyDeaths;
             G.posHist = O.posHist; G.posHistBodies = O.posHistBodies; G.posHistAt = O.posHistAt; G.posHistN = O.posHistN; G.posHistLast = O.posHistLast; std::memcpy(&G.decCrossAt, &O.decCrossAt, sizeof G.decCrossAt); G.decDowned = !G.decDowned; G.lastTauntBy0 = G.now - 1.0;
             for (Ctl& c : G.ctl) { c.lowSince = c.lowSince < 0 ? G.now - 1.0 : -1.0; c.lowHealed = !c.lowHealed; c.lowHadCand = !c.lowHadCand; c.pressureSince = c.pressureSince < 0 ? G.now - 1.0 : -1.0; c.buffUses.fill(7); c.foodUses.fill(7); c.runSafeAt = 3.0; c.runMeasured = !c.runMeasured; c.runFromOracle = !c.runFromOracle; }
-            for (Body& x : G.b) x.dmgDealt += 11.0f; if (G.move) { G.move->trustLog.clear(); G.move->forceUsed += 3; } };
+            for (Body& x : G.b) x.dmgDealt += 11.0f; if (G.move) { G.move->trustLog.clear(); G.move->forceUsed += 3; } Digest::PlantV v; v.want = Digest::PlantV::kReport; Digest::WalkState(v, G); };   // ... and one bit of every report leaf there is
         const char* const cls[] = { "archer", "knight", "evoker", "warrior" };
         for (const Road r : { Road::Off, Road::Strict }) { g_road = r; const std::string on = r == Road::Off ? "road off: " : "strict road: ";
             long copies = 0, steps = 0, parted = 0, ends = 0, reports = 0, caches = 0, leaves = 0, blind = 0, leak = 0, noisy = 0; std::map<std::string, long> group; std::set<std::string> paths, blindAt; std::mutex mx;

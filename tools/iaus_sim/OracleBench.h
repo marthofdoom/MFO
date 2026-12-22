@@ -38,15 +38,17 @@ namespace Sim {
 
     inline std::FILE* g_oracleDigest = nullptr;
     inline int g_oracleDigestEvery = 1;   // every N-th race of the subject, actions and orders counted apart
+    inline std::unique_ptr<Digest::Loose> g_oracleLoose;   // --oracle-digest-loose <file>: a second, UNSOUND digest without the fields the file names (Digest.h LooseV)
     struct MergeWatch;
     inline thread_local MergeWatch* tl_watch = nullptr;   // the rollout being played is watched (RunFor)
     // One race. An "earlier" sibling = an option the race rolled before this one on the same stream. merge: the first checkpoint at which this rollout's digest is an earlier
     // sibling's at the same tick. From there on the two are compared at every checkpoint and at the end: `broken` counts a pair that parted again, which would be a hole in the
     // digest (it must be 0).
+    // ceiling: the ticks of the rollouts that end with an earlier sibling's score, which is more than any digest could save.
     struct MergeWatch {
         static constexpr int kEvery = 15; static constexpr std::array<long, 6> kPlan{ 0, 15, 30, 60, 150, 300 };   // kPlan: the ticks the plan names (5, B2)
-        struct Roll { std::size_t opt = 0; int k = 0; long ticks = 0; std::vector<Digest::Mark> at; Digest::Mark end; double u = 0; long merge = -1, plan = -1, noLuck = -1; int with = -1; std::vector<std::pair<int, std::uint64_t>> field; };
-        std::vector<Roll> rolls; std::map<std::tuple<long, int, Digest::Sum, Digest::Sum>, int> seen; std::map<std::tuple<long, int, Digest::Sum>, int> seenNoLuck; long broken = 0; Roll* cur = nullptr;
+        struct Roll { std::size_t opt = 0; int k = 0; long ticks = 0; std::vector<Digest::Mark> at; Digest::Mark end; double u = 0; long merge = -1, plan = -1, noLuck = -1, loose = -1; int with = -1, looseWith = -1; std::vector<std::pair<int, std::uint64_t>> field; };
+        std::vector<Roll> rolls; std::map<std::tuple<long, int, Digest::Sum, Digest::Sum>, int> seen; std::map<std::tuple<long, int, Digest::Sum>, int> seenNoLuck, seenLoose; long broken = 0; Roll* cur = nullptr;
         std::map<std::string, int> ids; std::vector<std::string> names;
         void Begin(std::size_t opt, int k) { rolls.emplace_back(); cur = &rolls.back(); cur->opt = opt; cur->k = k; tl_watch = this; }
         void Drop() { rolls.pop_back(); cur = nullptr; tl_watch = nullptr; }
@@ -55,20 +57,21 @@ namespace Sim {
             const int is = seen.try_emplace({ n, cur->k, m.state, m.luck }, me).first->second; const bool plan = std::find(kPlan.begin(), kPlan.end(), n) != kPlan.end();
             if (cur->merge >= 0) { const Roll& w = rolls[static_cast<std::size_t>(cur->with)]; const std::size_t i = cur->at.size() - 1; broken += i >= w.at.size() || !w.at[i].Same(m); if (plan && cur->plan < 0) cur->plan = n; }
             else if (is != me) { cur->merge = n; cur->with = is; if (plan) cur->plan = n; }
-            if (cur->noLuck < 0 && seenNoLuck.try_emplace({ n, cur->k, m.state }, me).first->second != me) cur->noLuck = n; }
+            if (cur->noLuck < 0 && seenNoLuck.try_emplace({ n, cur->k, m.state }, me).first->second != me) cur->noLuck = n;
+            if (g_oracleLoose && cur->loose < 0) if (const int w = seenLoose.try_emplace({ n, cur->k, Digest::OfLoose(G, P.Pending(), *g_oracleLoose) }, me).first->second; w != me) { cur->loose = n; cur->looseWith = w; } }
         void End(const Fight& G, double u) { tl_watch = nullptr; cur->u = u; cur->end = Digest::Of(G);
             if (cur->merge >= 0) { const Roll& w = rolls[static_cast<std::size_t>(cur->with)]; broken += w.ticks != cur->ticks || w.u != u || !w.end.Same(cur->end); }
             for (const auto& kv : Digest::Fields(G)) { const auto [it, fresh] = ids.try_emplace(kv.first, static_cast<int>(names.size())); if (fresh) names.push_back(kv.first); cur->field.push_back({ it->second, kv.second }); }
             std::sort(cur->field.begin(), cur->field.end()); cur = nullptr; }
         [[nodiscard]] std::string Json(double t, bool order, std::size_t options, int streams) const {
-            long ticks = 0, saved = 0, savedPlan = 0, savedNoLuck = 0, merged = 0, at0 = 0, sameU = 0, endOnly = 0, open = 0; std::map<std::string, long> diff, sets; std::map<long, long> when;
+            long ticks = 0, saved = 0, savedPlan = 0, savedNoLuck = 0, merged = 0, at0 = 0, sameU = 0, endOnly = 0, open = 0, ceiling = 0, savedLoose = 0, loose = 0, looseWrong = 0; std::map<std::string, long> diff, sets; std::map<long, long> when;
             for (std::size_t i = 0; i < rolls.size(); ++i) { const Roll& r = rolls[i]; ticks += r.ticks; if (r.merge >= 0) { ++merged; ++when[r.merge]; saved += r.ticks - r.merge; at0 += r.merge == 0; } if (r.plan >= 0) savedPlan += r.ticks - r.plan; if (r.noLuck >= 0) savedNoLuck += r.ticks - r.noLuck;
-                const Roll* z = nullptr; for (std::size_t j = 0; j < i && !z; ++j) if (rolls[j].k == r.k && rolls[j].u == r.u) z = &rolls[j]; if (!z) continue; ++sameU; if (r.merge >= 0) continue;
+                const Roll* z = nullptr; for (std::size_t j = 0; j < i && !z; ++j) if (rolls[j].k == r.k && rolls[j].u == r.u) z = &rolls[j]; if (r.loose >= 0) { ++loose; savedLoose += r.ticks - r.loose; looseWrong += rolls[static_cast<std::size_t>(r.looseWith)].u != r.u; } if (!z) continue; ++sameU; ceiling += r.ticks; if (r.merge >= 0) continue;
                 if (z->end.Same(r.end)) { ++endOnly; continue; } ++open;   // the same end score, never the same state: what differs at the end
                 std::vector<int> d; std::size_t a = 0, b = 0; while (a < z->field.size() || b < r.field.size()) { if (b == r.field.size() || (a < z->field.size() && z->field[a].first < r.field[b].first)) d.push_back(z->field[a++].first); else if (a == z->field.size() || r.field[b].first < z->field[a].first) d.push_back(r.field[b++].first); else { if (z->field[a].second != r.field[b].second) d.push_back(r.field[b].first); ++a; ++b; } }
                 std::string s; int real = 0; std::vector<std::string> nm; for (int q : d) if (names[static_cast<std::size_t>(q)][0] != '~') { ++real; nm.push_back(names[static_cast<std::size_t>(q)]); ++diff[nm.back()]; } std::sort(nm.begin(), nm.end()); if (real <= 8) for (const auto& q : nm) s += (s.empty() ? "" : "+") + q; else s = "(more than 8)"; ++sets[s]; }
             const auto obj = [](const auto& m) { std::string o = "{"; for (const auto& kv : m) { if constexpr (std::is_same_v<std::remove_cvref_t<decltype(kv.first)>, std::string>) o += "\"" + kv.first + "\":"; else o += "\"" + std::to_string(kv.first) + "\":"; o += std::to_string(kv.second) + ","; } if (o.size() > 1) o.pop_back(); return o + "}"; };
-            char b[512]; std::snprintf(b, sizeof b, "{\"t\":%.3f,\"order\":%d,\"options\":%zu,\"streams\":%d,\"rolls\":%zu,\"ticks\":%ld,\"saved\":%ld,\"savedPlan\":%ld,\"savedNoLuck\":%ld,\"merged\":%ld,\"at0\":%ld,\"sameU\":%ld,\"endOnly\":%ld,\"open\":%ld,\"broken\":%ld,", t, int(order), options, streams, rolls.size(), ticks, saved, savedPlan, savedNoLuck, merged, at0, sameU, endOnly, open, broken);
+            char b[512]; std::snprintf(b, sizeof b, "{\"t\":%.3f,\"order\":%d,\"options\":%zu,\"streams\":%d,\"rolls\":%zu,\"ticks\":%ld,\"saved\":%ld,\"savedPlan\":%ld,\"savedNoLuck\":%ld,\"merged\":%ld,\"at0\":%ld,\"sameU\":%ld,\"endOnly\":%ld,\"open\":%ld,\"broken\":%ld,\"ceiling\":%ld,\"loose\":%ld,\"savedLoose\":%ld,\"looseWrong\":%ld,", t, int(order), options, streams, rolls.size(), ticks, saved, savedPlan, savedNoLuck, merged, at0, sameU, endOnly, open, broken, ceiling, loose, savedLoose, looseWrong);
             return std::string(b) + "\"when\":" + obj(when) + ",\"diff\":" + obj(diff) + ",\"sets\":" + obj(sets) + "}\n"; }
     };
 

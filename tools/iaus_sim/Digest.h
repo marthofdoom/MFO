@@ -22,6 +22,7 @@
 #include <bit>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <type_traits>
 #include <unordered_map>
@@ -45,10 +46,17 @@ namespace Sim::Digest {
         void Bits(std::uint64_t x) { std::uint64_t& q = h[rep ? "~" + at.back() : at.back()]; q = Fight::Mix64(q ^ x); }
         template <class T> void Leaf(const T& x) { std::uint64_t v = 0; std::memcpy(&v, &x, sizeof x); Bits(v + 1); }
         void Size(std::size_t n) { Bits(n ^ 0xA5A5000000000000ULL); } void In(std::string_view n) { at.push_back(at.back().empty() ? std::string(n) : at.back() + "." + std::string(n)); } void Out() { at.pop_back(); } };
-    struct PlantV { static constexpr bool kNames = true; bool rep = false; void Rep() { rep = !rep; } long want = 0, n = 0; std::string hit; std::vector<std::string> at{ "" };   // want < 0: count only
+    struct PlantV { static constexpr bool kNames = true; bool rep = false; void Rep() { rep = !rep; } long want = 0, n = 0; std::string hit; std::vector<std::string> at{ "" }; static constexpr long kReport = -2;   // want < 0: count only; kReport: every report leaf at once (posHist* are indices: DigestTest.h swaps them for another fight's)
         void Bits(std::uint64_t) {}
-        template <class T> void Leaf(const T& x) { if (n++ == want) { hit = (rep ? "~" : "") + at.back(); auto* p = reinterpret_cast<unsigned char*>(const_cast<std::remove_const_t<T>*>(&x)); *p ^= 1; } }
+        template <class T> void Leaf(const T& x) { if (n++ == want || (want == kReport && rep && at.back().rfind("posHist", 0) != 0)) { hit = (rep ? "~" : "") + at.back(); auto* p = reinterpret_cast<unsigned char*>(const_cast<std::remove_const_t<T>*>(&x)); *p ^= 1; } }
         void Size(std::size_t) {} void In(std::string_view s) { at.push_back(at.back().empty() ? std::string(s) : at.back() + "." + std::string(s)); } void Out() { at.pop_back(); } };
+
+    // LooseV: the digest without the fields named in a list (one path a line, as FieldV spells them). NOT SOUND, a bench's question only: how much would merge if a field that seldom matters any more were let go, and how often that is wrong.
+    struct Loose { std::set<std::uint64_t> out; static std::uint64_t Step(std::uint64_t h, std::string_view n) { for (const char c : n) h = (h ^ static_cast<unsigned char>(c)) * 1099511628211ULL; return (h ^ '.') * 1099511628211ULL; }
+        void Add(std::string_view path) { std::uint64_t h = 0; while (true) { const std::size_t c = path.find('.'); h = Step(h, path.substr(0, c)); if (c == std::string_view::npos) break; path.remove_prefix(c + 1); } out.insert(h); } };
+    struct LooseV { static constexpr bool kNames = true; const Loose& l; HashV h{}; std::vector<std::uint64_t> at{ 0 }; int off = 0, rep = 0; void Rep() { rep ^= 1; }
+        void Bits(std::uint64_t x) { if (!off && !rep) h.Bits(x); } template <class T> void Leaf(const T& x) { if (!off && !rep) h.Leaf(x); } void Size(std::size_t n) { if (!off && !rep) h.Size(n); }
+        void In(std::string_view n) { at.push_back(Loose::Step(at.back(), n)); off += static_cast<int>(l.out.count(at.back())); } void Out() { off -= static_cast<int>(l.out.count(at.back())); at.pop_back(); } };
 
     template <class V, class T> void Walk(V& v, const T& x) {
         if constexpr (std::is_arithmetic_v<T> || std::is_enum_v<T>) v.Leaf(x);
@@ -73,7 +81,7 @@ namespace Sim::Digest {
 #define SIM_DIG_R(T, REPORT, ...) template <> struct Dig<T> { template <class V> static void Go(V& vis_, const T& x_) { const auto& [__VA_ARGS__] = x_; Each<#__VA_ARGS__, REPORT>(vis_, __VA_ARGS__); } }
 
     // ── the structs, in the order a Fight reaches them (field order = the struct's) ──
-    SIM_DIG_R(Sim::Body, "dmgDealt", c, spec, role, ctl, alive, act, actEnd, hitAt, actTarget, actSpell, actIaus, actCost, swingDist, think, retargetAt, blockUntil,
+    SIM_DIG_R(Sim::Body, "dmgDealt, lofWaited", c, spec, role, ctl, alive, act, actEnd, hitAt, actTarget, actSpell, actIaus, actCost, swingDist, think, retargetAt, blockUntil,
         staggerUntil, ctrlUntil, tauntUntil, fleeUntil, fearUntil, downUntil, frenzyUntil, retreatUntil, backUntil, tauntBy, lastAttacker, regenAt, fx,
         spellReady, recentDmg, burst, burstHp, burstN, burstFloor, burstGross, burstMax, dmgDealt, arrows, potions, rangedMode, casterMode, airUntil,
         groundUntil, armorBuff, calmed, poise, poiseMax, dmgScale, tag, stealthy, sneaking, lit, darkAt, rec, pairLvl, movedAt, cloakUntil, cloakReady,
@@ -98,12 +106,12 @@ namespace Sim::Digest {
     SIM_DIG(Sim::Body::Lit, spell, caster, until);
     SIM_DIG(Sim::Body::Rec, level, sp, known, lost, lastKnown, lostAt, lx, ly);
     SIM_DIG(Sim::Body::Stream, live, spell, target, end, nextBeat, hazardAt, iaus, beats);
-    SIM_DIG(Sim::Nav, tri, goalTri, goal, goalBody, pts, n, i, reach, blocked, cut, pathAt, holdUntil, stamp, wantAt, progAt, px, py, stuckNoted, stuckSince,
+    SIM_DIG_R(Sim::Nav, "stuckSince, legAt, legDx, legDy, legSx, legSy, legGx, legGy, legG0x, legG0y, walked, legReach, legLong, legLen, endX, endY, hadEnd", tri, goalTri, goal, goalBody, pts, n, i, reach, blocked, cut, pathAt, holdUntil, stamp, wantAt, progAt, px, py, stuckNoted, stuckSince,
         stuckWant, blockSince, passUntil, blocker, door, doorAt, dropUntil, dropTo, dropTri, legAt, legDx, legDy, legSx, legSy, legGx, legGy, legG0x, legG0y,
         walked, legOpen, legReach, legLong, away, exact, legLen, awayUntil, exactUntil, endX, endY, hadEnd);
     SIM_DIG(MI::Env::Vec3, x, y, z);
     SIM_DIG(MI::Env::PathPoint, p, tri, kind);
-    SIM_DIG_R(Sim::Ctl, "lowSince, lowHealed, lowHadCand, pressureSince, buffUses, foodUses, runSafeAt, runMeasured, runFromOracle", occSince, body, fam, gate, profile, build, book, active, summonUntil, mind, reach, pkg, powerShare, leash, shareMax, shareMin, atkWin,
+    SIM_DIG_R(Sim::Ctl, "lowSince, lowHealed, lowHadCand, pressureSince, buffUses, foodUses, runSafeAt, runMeasured, runFromOracle, lastTarget", occSince, body, fam, gate, profile, build, book, active, summonUntil, mind, reach, pkg, powerShare, leash, shareMax, shareMin, atkWin,
         atkN, atkAt, aversion, aimBudget, aimWin, aimN, aimAt, aimFlying, pkgClass, handSpell, chosenForm, handSpell2, blockRenewals, blockRestUntil,
         runSafeAt, runMeasured, rows, drawn, firedAt, wants, askList, asked, wwMirror, steer, rank, seed, window, potH, potM, potS, potDur, consumedGold,
         buffUses, foodUses, buffMag, buffDur, lowSince, lowHealed, lowHadCand, pressureSince, commitUntil, goalX, goalY, moveUntil, sprint, moveFight,
@@ -127,7 +135,7 @@ namespace Sim::Digest {
         bolts, melee, silver, bow, crossbow, staff, staffCharged, precisionWeaponLength);
     SIM_DIG(MI::PotionBuff, form, count, magnitude, duration, av, active, value, kindMask, restoreMask, name);
     SIM_DIG(MI::BuffTypeStock, kind, skill);
-    SIM_DIG(MI::Mind, hasRunning, running, epoch, firedAt, decidedAt, recent, recentN, recentHead, hasPosture, posture, hasLogged, logged, loggedVerdict,
+    SIM_DIG_R(MI::Mind, "decidedAt, hasLogged, logged, loggedVerdict, loggedFired, loggedAt", hasRunning, running, epoch, firedAt, decidedAt, recent, recentN, recentHead, hasPosture, posture, hasLogged, logged, loggedVerdict,
         loggedFired, loggedAt);
     SIM_DIG(MI::Key, family, posture, form, target);
     SIM_DIG(MI::ReachBook::WeaponReach, weapon, seq);
@@ -140,7 +148,7 @@ namespace Sim::Digest {
     SIM_DIG(Sim::Ctl::FireRefusal, spell, foe, at);
     SIM_DIG(Sim::Occluder, x, y, r);
     SIM_DIG(MI::Env::Door, tri, state, key, id, leaf, ax, ay, bx, by, z0, z1);
-    SIM_DIG_R(Sim::MoveState, "trustLog, forceUsed", pic, claim, asks, asked, legs, meterAt, winStart, winEnd, open, trustLog, lastAt, playerWas, playerSeen, force, forceVar,
+    SIM_DIG_R(Sim::MoveState, "trustLog, forceUsed, last", pic, claim, asks, asked, legs, meterAt, winStart, winEnd, open, trustLog, lastAt, playerWas, playerSeen, force, forceVar,
         forceGen, forced, forceUsed, forceRule, refuse, last);
     SIM_DIG(MI::Move::Member, id, p, tri, ageSec, decides, top, nTop, classId, kinds, who, speed, anchor, leash, anchorVel, anchorMoves, wantsDark,
         sneakSkill, invisible, commit, order, marks, seen, threats, portals, exits, fixed);
@@ -223,12 +231,13 @@ namespace Sim::Digest {
         const auto& [D, R, b, ctl, occ, posHist, posHistBodies, posHistAt, posHistN, posHistLast, lean, meshEdit, engineTrue, env, doors, doorStamp, sanityAt, move, shots, hazards, hazardHits, commanded, areas, V_, split, splitSeed, xs, late, foeHpTotal, now, nextPump, maxSec, burstAt,
             decCrossAt, decDowned, rr, tauntVisible, engineCasts, g10Sticky, over, entryRoad, scrollRoad, arenaX, arenaY, arenaR, arenaSet, light, interior, nextDetect, dg, raceSeed, avHold, avHoldWin, avSeed, estimates, t, nextId, trace, lastTauntBy0] = F;
         (void)xs; (void)trace;
-        Each<"D, R, b, ctl, occ, posHist, posHistBodies, posHistAt, posHistN, posHistLast, lean, meshEdit, engineTrue, env, doors, doorStamp, sanityAt, move, shots, hazards, hazardHits, commanded, areas, V, split, splitSeed, late, foeHpTotal, now, nextPump, maxSec, burstAt, decCrossAt, decDowned, rr", "posHist, posHistBodies, posHistAt, posHistN, posHistLast, decCrossAt, decDowned">(v, D, R, b, ctl, occ, posHist, posHistBodies, posHistAt, posHistN, posHistLast, lean, meshEdit.get(), engineTrue, env, doors, doorStamp, sanityAt, move, shots, hazards, hazardHits, commanded, areas, V_, split, splitSeed, late, foeHpTotal, now, nextPump, maxSec, burstAt, decCrossAt, decDowned, rr);
+        Each<"D, R, b, ctl, occ, posHist, posHistBodies, posHistAt, posHistN, posHistLast, lean, meshEdit, engineTrue, env, doors, doorStamp, sanityAt, move, shots, hazards, hazardHits, commanded, areas, V, split, splitSeed, late, foeHpTotal, now, nextPump, maxSec, burstAt, decCrossAt, decDowned, rr", "posHist, posHistBodies, posHistAt, posHistN, posHistLast, decCrossAt, decDowned, sanityAt">(v, D, R, b, ctl, occ, posHist, posHistBodies, posHistAt, posHistN, posHistLast, lean, meshEdit.get(), engineTrue, env, doors, doorStamp, sanityAt, move, shots, hazards, hazardHits, commanded, areas, V_, split, splitSeed, late, foeHpTotal, now, nextPump, maxSec, burstAt, decCrossAt, decDowned, rr);
         Each<"tauntVisible, engineCasts, g10Sticky, over, entryRoad, scrollRoad, arenaX, arenaY, arenaR, arenaSet, light, interior, nextDetect, dg, raceSeed, avHold, avHoldWin, avSeed, estimates, nextId, lastTauntBy0", "lastTauntBy0">(v, tauntVisible, engineCasts, g10Sticky, over, entryRoad, scrollRoad, arenaX, arenaY, arenaR, arenaSet, light, interior, nextDetect, dg, raceSeed, avHold, avHoldWin, avSeed, estimates, nextId, lastTauntBy0);
         v.In("t"); WalkTally(v, t); v.Out(); }
 
     struct Mark { Sum state, luck, report; [[nodiscard]] bool Same(const Mark& o) const { return state == o.state && luck == o.luck; } };   // Same: the fights go on alike
     [[nodiscard]] inline Mark Of(const Fight& F, std::uint64_t pending = 0) { HashV s, l; WalkState(s, F); s.Bits(pending); WalkLuck(l, F); return { s.s, l.s, s.r }; }
+    [[nodiscard]] inline Sum OfLoose(const Fight& F, std::uint64_t pending, const Loose& l) { LooseV v{ l }; WalkState(v, F); WalkLuck(v, F); v.Bits(pending); return v.h.s; }
     [[nodiscard]] inline std::map<std::string, std::uint64_t> Fields(const Fight& F, std::uint64_t pending = 0) { FieldV v; WalkState(v, F); WalkLuck(v, F); v.In("(pending option)"); v.Bits(pending); v.Out(); return std::move(v.h); }
 
 }
