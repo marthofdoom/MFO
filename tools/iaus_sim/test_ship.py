@@ -100,6 +100,14 @@ DEFECTS = [
     ("10 an unmodelled row without a note", lambda d: edit(d, ROWS, 'Row("bRapportBias", "unmodelled", note="raises', 'Row("bRapportBias", "unmodelled", target="raises'), "bRapportBias"),
     ("11 a value the lab copied moved", lambda d: edit(d, ROWS, 'lab="3000"', 'lab="2500"'), "fChaseMax"),
     ("12 a combination it cannot play", set_default("g_iausHideRoad", "true"), "bIausHideRoad"),
+    ("13 the commitment window moved", set_ini("fSuppressWindow", "0.5", True), "fSuppressWindow"),
+    ("14 the heal walk's radius moved", set_ini("fHealApproachRadius", "600.0", True), "fHealApproachRadius"),
+    ("15 a key read through a helper", lambda d: edit(d, CPP, 'else if (a_key == "bIausFillSwing")', 'else if (Is(a_key, "bHelperFight"))  setB(g_iausFillSwing);\n            else if (a_key == "bIausFillSwing")'), "bHelperFight"),
+    ("16 a second write in ResetToDefaults", lambda d: edit(d, CPP, "g_suppressWindow     = 1.5f;", "g_suppressWindow     = 1.5f;\n            g_taunt.store(true);"), "writes g_taunt in 2 places"),
+    ("17 a second write after the files are read", lambda d: edit(d, CPP, "ReadFile(kClassesMCMPath);", "ReadFile(kClassesMCMPath);\n        g_taunt = true;"), "writes g_taunt in 2 places"),
+    ("18 a fight value moved in kMcmDefaults", lambda d: edit(d, CPP, '{ "bEngageOnSight", "0" }', '{ "bEngageOnSight", "1" }'), "bEngageOnSight"),
+    ("19 a lab value moved in kMcmDefaults", lambda d: edit(d, CPP, '{ "bJoinPartyFights", "1" }', '{ "bJoinPartyFights", "0" }'), "bJoinPartyFights"),
+    ("20 the MCM settings.ini missing", lambda d: os.remove(os.path.join(d, "out/MCM/Config/MFO/settings.ini")), "out/MCM/Config/MFO/settings.ini"),
 ]
 
 
@@ -280,6 +288,7 @@ class ShipConfig(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("fillSwing", r.stdout)
         self.assertIn("--ship-accept " + "a" * 16, r.stderr)
+        self.assertIn("--new-args", r.stderr)
         self.assertFalse(os.path.exists(out))
         self.assertFalse(os.path.exists(stale + ".ran"))
         r = run(self.sim, "--ship", "game")
@@ -290,6 +299,51 @@ class ShipConfig(unittest.TestCase):
         r = run(self.sim)                                                       # the same folder under another mode
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("give this round its own --out", r.stderr)
+
+    def test_sim_flags_that_move_the_games_switches_stop_the_driver(self):
+        out = os.path.join(self.d, "out")
+        moves = fake_sim(os.path.join(self.d, "moves"), self.t.hash, self.t.game)
+        s = open(moves).read().replace("sorted(v.items())", "sorted(dict(v, **({'fillSwing': 'off'} if '--no-fill-swing' in a else {})).items())")
+        open(moves, "w").write(s)
+        run = lambda *more: subprocess.run([sys.executable, "-B", os.path.join(HERE, "tune_driver.py"), "--bin", moves, "--out", out, "--world", "v3", "--worlds", "builtin", "--stages", "summary",
+                                            "--store", os.path.join(self.d, "s.sqlite"), "--ship", "game"] + list(more), capture_output=True, text=True)
+        r = run("--sim-flags=--no-fill-swing")
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertIn("fillSwing on -> off", r.stderr)
+        self.assertIn("--ship-set", r.stderr)
+        self.assertFalse(os.path.exists(os.path.join(out, "summary.json")))
+        self.assertFalse(os.path.exists(moves + ".ran"))
+        self.assertEqual(run().returncode, 0)
+
+    def test_configurations_of_one_command_run_once_and_count_for_each_name(self):
+        saved = (T.STORE, T.POOL, T.run_chunk, T.REUSER, T.SUMMARY, T.CFG)
+        ran = []
+
+        def chunk(k, cmd, seeds):
+            ran.append((k, tuple(seeds)))
+            T.STORE.put_rows(k, {s: (float(s), 0.0, 0.0) for s in seeds}, storemod.tag_of_key(k))
+        try:
+            T.A = types.SimpleNamespace(bin=self.sim, world="v3", builtin_worth="", worlds=["builtin"], store_only=False)
+            T.run_chunk, T.REUSER, T.SUMMARY = chunk, None, {}
+            T.POOL = T.cf.ThreadPoolExecutor(max_workers=2)
+            for mode, runs in (("legacy", 3), ("game", 1)):
+                C.use(mode, "", "h1")
+                T.STORE = storemod.Store(os.path.join(self.d, mode + ".sqlite"))
+                del ran[:]
+                got = T.jmany([T.req("builtin", "knight", g, [], (1, 2)) for g in T.CONFIGS])
+                self.assertEqual(len(ran), runs, mode)
+                self.assertEqual(got, [got[0]] * 3)
+                self.assertEqual([x[0] for x in got[0]], [1.0, 2.0])
+            self.assertEqual({T.key_of("builtin", "knight", g, [], None, None) for g in T.CONFIGS}, {T.key_of("builtin", "knight", "g3", [], None, None)})
+            self.assertEqual(C.shared_names(), {"off": "g3", "shipped": "g3"})
+            rec = C.start(self.sim, "game", "", say=lambda m: None)
+            self.assertEqual(rec["same_run"], {"off": "g3", "shipped": "g3"})
+            self.assertIn("`off` is `g3`", "\n".join(C.summary_lines(rec)))
+            self.assertNotIn("same_run", C.start(self.sim, "legacy", "", say=lambda m: None))
+        finally:
+            if T.POOL is not saved[1]:
+                T.POOL.shutdown()
+            T.STORE, T.POOL, T.run_chunk, T.REUSER, T.SUMMARY, T.CFG = saved
 
 
 @unittest.skipUnless(SIM_BIN, "MFO_SIM_BIN names no simulator")

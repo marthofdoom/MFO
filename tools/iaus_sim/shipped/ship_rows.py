@@ -68,6 +68,8 @@ ROWS = [
     Row("fBlockHoldSeconds", "unmodelled", note="a copy in Policy.h (Family::Block); slice SG-4", since=D, lab="2.5"),
     Row("fTauntDuration", "unmodelled", note="a copy in World.h TM::tauntDur; slice SG-4", since=D, lab="15"),
     Row("fMeleeReach", "unmodelled", note="a copy in World.h kReachSeedEdge; the snapshot's own meleeReach default", since=D, lab="200"),
+    Row("fSuppressWindow", "unmodelled", note="the IAUS commitment window (iaus/Engine.cpp MakeTick); a copy in Setup.h (c.window); slice SG-4", since=D, lab="1.5"),
+    Row("fHealApproachRadius", "unmodelled", note="the heal walk's radius (CombatApproach.cpp); the lab's World / Policy / Setup / Data have no such number", since=D, lab="384"),
     Row("bIausRunOrderRoad", "unmodelled", note="M2: a run played as a strict move order; the lab plays its runs the plain way (K2 owns the model)", since=D, lab=OFF),
     Row("bPowerAttackEngineRoad", "unmodelled", note="the engine's real power attack; the lab's power attack is always the real one", since=D, lab=ON),
     Row("bIausAvailable", "unmodelled", note="the lab always plays IAUS", since=D, lab=ON),
@@ -105,7 +107,7 @@ bErrandSmith iSmithWorkGameMin fSmithWorkRealSec bErrandSmithFurniture bOffClass
 bSubstrateBlockedInTowns bSubstrateCasts bAllowSummons
 fRapportRate fRapportKill fRapportBossMult fRapportDragonMult fSharedRadius iBossLevelDelta iRapportRank2 iRapportRank3 iRapportRank4 iRapportRank5
 bEnableLogging iMenuStyle bShowHud bSeedTestData bSeedEvaluatorRules bDebugUnlockSlots bProfileEvaluator
-fSuppressWindow iCastSource bEquipToCast fAiCastGrace fCastCooldown fDotRecastBurstRatio fBeneficialRecastFrac fBeneficialRecastJitter bDriveCaster
+iCastSource bEquipToCast fAiCastGrace fCastCooldown fDotRecastBurstRatio fBeneficialRecastFrac fBeneficialRecastJitter bDriveCaster
 bProbeCastStyle bCastSelf bProgProbe bAttackObserve bCrimeGoldProbe bPerkEntryProbe bInheritPerkCensus bHeartbeat
 bIausLoot bIausThiefNeedSteal bIausTown bIausExplain bIausFillProbe bCombatMoveProbe bSpellShapeCensus
 iProgProbeKey bProgCatalogDump bProgHarness iProgHarnessKey bWeaponStyleControl bCstyReassert iCstyReassertKey
@@ -116,7 +118,7 @@ bLogistics fFirstDibsDelay fQuickLootWaiver fChanceRadius fFairChance fAbandonDe
 bLootTravel bLootInPlayerHomes bLootSpecialItems bLootLOTD bEconomy bEconomyBuyGear bEconomyBuyTomes
 bSpeechPricing bMerchantPerkBypass xMerchantPerkID bMageWearRobes bWearHelmets bMageApparelStrictSchool bMeoAwareGems
 bAutoRetreat bEngageOnSightSneaking fEngageOnSightRange sEngageOnSightSkip bMagicLoadout bMageDaggersOnly bBeastHeadFix
-bRapportToasts iMinPotionMag fTravelRadius fLooseAcquireDist fBatchLinger fExcursionMax fNavmeshGate iTravelGait iErrandGait fHealApproachRadius
+bRapportToasts iMinPotionMag fTravelRadius fLooseAcquireDist fBatchLinger fExcursionMax fNavmeshGate iTravelGait iErrandGait
 """.split()
 
 OTHER_READERS = {

@@ -5048,3 +5048,15 @@ native/iaus/kernel/KGenerate.h:1032: "the `spellsHold` re-gate needs pool == mpM
 
 ### MFO-B1072 SEV-5 (raised against 4e7db5c5, review-move-m2-r2.md G3)
 apmf/Disengage.cpp RequestDisengage: "if that Service finds the standing claim ended, RequestDisengage still files the ch.7 deny and the drive. The next lap reads Ended and says FAILED, with the flee / hide cooldown." Fix: after `MoveOrderService(id)`: `if (!MoveOrderStands(id)) return "the standing order's claim has just ended";`
+
+### MFO-B1073 SEV-4, before slice SG-4 (raised against 54a3b2c8, review-sim-ship-table.md F5)
+"\"TO FREEZE KNOBS WITH A SWITCH: one row\" is not true: save_summary (tune_driver.py:1131) prints not_trained only for the taunt, and is_on(\"stealth\") is True at 0 (STATE[\"off\"] holds only the text \"off\"); is_on(<unknown name>) is True too. Under --ship game the bash / ground / hide families are searched as dead knobs and never listed as not trained. Fix: off = values in (\"off\", \"0\"), unknown name raises, save_summary loops over FROZEN. Needed by SG-4."
+
+### MFO-B1074 SEV-4 (raised against 54a3b2c8, review-sim-ship-table.md F7)
+"ident() carries the hash in legacy too, so a flip of any game switch ends verified reuse of legacy rows, which that flip cannot change. Safe, only cost. Fix: identity() without the hash when the mode is legacy (then also change the key text test)."
+
+### MFO-B1075 SEV-5 (raised against 54a3b2c8, review-sim-ship-table.md F10)
+"ship hash covers key, value, switch, target, not JOINT / MAP positions. The binary's sha and check 6 cover it."
+
+### MFO-B1076 SEV-5 (raised against 54a3b2c8, review-sim-ship-table.md F11)
+"World.h comment \"as Taunt.cpp Gather\": the lab still skips foes already on him (ot == &x), the game counts and rolls them (Taunt.cpp:152-154), so with the cap they take places in the game. Plan M4 leaves it for S-T2. Say it in the comment."

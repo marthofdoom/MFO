@@ -119,9 +119,11 @@ echo "PROOF ITEMS 1-4: $n jobs x 2 thread counts, $fail difference(s)"
 
 if [[ $TESTS == 1 ]]; then
     t5=0
-    (cd "$ROOT" && SIM_OUT="$NB" SIM_NOBUILD=1 SIM_CLITEST=1 taskset -c "$CPUS" nice -n 10 tools/iaus_sim/run.sh > "$PD/clitest.log" 2>&1); grep -q "CLI-CHECK FAILED" "$PD/clitest.log" && { echo "ITEM5 SIM_CLITEST: FAILED"; grep "CLI-CHECK FAILED" "$PD/clitest.log"; t5=1; } || echo "ITEM5 SIM_CLITEST: pass ($(tail -n 1 "$PD/clitest.log" | cut -c1-120))"
+    (cd "$ROOT" && SIM_OUT="$NB" SIM_NOBUILD=1 SIM_CLITEST=1 taskset -c "$CPUS" nice -n 10 tools/iaus_sim/run.sh > "$PD/clitest.log" 2>&1); grep -q "^CLI-CHECKS PASS" "$PD/clitest.log" && ! grep -q "CLI-CHECK FAILED" "$PD/clitest.log" && echo "ITEM5 SIM_CLITEST: pass ($(tail -n 1 "$PD/clitest.log" | cut -c1-120))" || { echo "ITEM5 SIM_CLITEST: FAILED (see $PD/clitest.log)"; grep "CLI-CHECK FAILED" "$PD/clitest.log"; t5=1; }
     for py in tools/iaus_sim/test_tune_driver.py tools/iaus_sim/test_mode_accept.py tools/iaus_sim/live/test_live.py; do
-        (cd "$ROOT" && taskset -c "$CPUS" nice -n 10 python3 "$py" > "$PD/$(basename "$py").log" 2>&1) && echo "ITEM5 $py: pass" || { echo "ITEM5 $py: FAILED (see $PD/$(basename "$py").log)"; t5=1; }; done
+        # MFO_SIM_BIN: the tests of the ship table that need a simulator (test_ship.py). -v names a skip, and one of those is a failure here.
+        log="$PD/$(basename "$py").log"
+        (cd "$ROOT" && MFO_SIM_BIN="$NB" taskset -c "$CPUS" nice -n 10 python3 "$py" -v > "$log" 2>&1) && ! grep -q "skipped .MFO_SIM_BIN" "$log" && echo "ITEM5 $py: pass" || { echo "ITEM5 $py: FAILED (see $log)"; t5=1; }; done
     (cd "$ROOT" && TMPDIR="$PD" taskset -c "$CPUS" nice -n 10 tools/iaus_harness/run.sh > "$PD/harness.log" 2>&1) && echo "ITEM5 iaus_harness: pass ($(tail -n 1 "$PD/harness.log" | cut -c1-120))" || { echo "ITEM5 iaus_harness: FAILED"; t5=1; }
     fail=$((fail + t5))
 fi

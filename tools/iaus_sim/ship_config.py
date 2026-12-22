@@ -60,6 +60,18 @@ def config_flags(name, mode=None):
     return list(t[name])
 
 
+def same_as(name):
+    """The first configuration with the same switches as `name` in the mode in force. Equal switches are ONE command: it is run once and filed
+    under that name (the store key), and its result counts for every name."""
+    mine = config_flags(name)
+    return next(n for n in NAMES if config_flags(n) == mine)
+
+
+def shared_names():
+    """{name: the configuration it is run and filed as} for the names that have no run of their own in this mode ({} in legacy)."""
+    return {n: same_as(n) for n in NAMES if same_as(n) != n}
+
+
 class Configs:
     """CONFIGS[name] / for name in CONFIGS, as the drivers read them: always config_flags' answer for the mode in force."""
     def __getitem__(self, name):
@@ -110,7 +122,7 @@ def start(binary, mode, sets, accept=None, say=print, root=ship_table.ROOT):
             say("SHIP CHECK FAILED: %s" % f)
         if accept != got["hash"]:
             raise SystemExit("the simulator does not play the game this tree ships (%d failure(s), the first: %s). Fix the table (tools/iaus_sim/shipped/ship_rows.py), "
-                             "run ship_table.py --write and build the simulator again. Only to go on with a round that began on this binary: --ship-accept %s; refused before any work"
+                             "run ship_table.py --write and build the simulator again. Only to go on with a round that began on this binary: --ship-accept %s (a run_round.py resume also needs --new-args); refused before any work"
                              % (len(fails), fails[0], got["hash"]))
         say("SHIP CHECK: going on with the binary's game %s (--ship-accept)" % accept)
     elif accept and accept != got["hash"]:
@@ -124,7 +136,10 @@ def start(binary, mode, sets, accept=None, say=print, root=ship_table.ROOT):
         un = [{"key": x.key, "game": t.values.get(x.key), "note": x.note, "since": x.since} for x in t.unmodelled]
     except ship_table.ShipError:
         un = []
-    return {"mode": mode, "set": sets or "", "hash": got["hash"], "values": got["values"], "accepted": fails, "unmodelled": un}
+    rec = {"mode": mode, "set": sets or "", "hash": got["hash"], "values": got["values"], "accepted": fails, "unmodelled": un}
+    if shared_names():   # ONLY then: the three legacy configurations are three games
+        rec["same_run"] = shared_names()
+    return rec
 
 
 def same_game(old, new):
@@ -142,6 +157,9 @@ def summary_lines(rec):
     if not rec:
         return []
     L = ["## The game this round played", "", "`--ship %s`%s, hash `%s`: %s" % (rec["mode"], rec["set"] and " `--ship-set %s`" % rec["set"], rec["hash"], ", ".join("%s %s" % kv for kv in sorted(rec["values"].items()))), ""]
+    if rec.get("same_run"):
+        L += ["Configurations that are the same command in this mode run ONCE and the result counts for each name; the store keys carry the first name: %s."
+              % ", ".join("`%s` is `%s`" % kv for kv in sorted(rec["same_run"].items())), ""]
     if rec["accepted"]:
         L += ["**The tree had moved from this binary's game when the round ran (--ship-accept):**", ""] + ["- %s" % f for f in rec["accepted"]] + [""]
     if rec["unmodelled"]:

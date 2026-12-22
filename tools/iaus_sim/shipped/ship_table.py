@@ -14,9 +14,11 @@ THE CHECKS (plan 2.2; the numbers are in the messages):
   1 a key of Config.cpp's chain (or of a shipped INI) has no row     5 a fight row's switch is not the binary's, or the binary has one with no row
   2 a row names a key the game no longer has                         6 the binary's values under --ship game are not the table's, or its hash is another
   3 the layers disagree on a fight key (the compiled default is a    7 a `requires` pair is broken
-    layer too: a value moved in one place only)                      8 an unmodelled row has no note or no date, or the game left the value the lab plays (lab=)
+    layer too, and so is Config.cpp's kMcmDefaults: a value moved    8 an unmodelled row has no note or no date, or the game left the value the lab plays (lab=)
+    in one place only)
   4 ShippedGame.h is not what the generator writes now               9 the simulator has no switch position for the game's values (JOINT)
-A chain line this parser cannot read is a failure with its line number, never a skip.
+A chain line this parser cannot read is a failure with its line number, never a skip. A key Apply names and does not read as a key, and a second
+write of a fight or lab= variable in Config.cpp, are failures too: the value read here would not be the one the game plays.
 """
 import argparse
 import glob
@@ -116,6 +118,8 @@ def parse_chain(root):
         if key in out:
             bad.append("check 1: %s:%d: %s is set twice (first at line %d)" % (CONFIG, line(p), key, out[key][4]))
         out[key] = row
+    for k in sorted(set(re.findall(r'"([bfixs][A-Z]\w+)"', src[a:b])) - set(out)):   # a key read through a helper is no `a_key ==` line
+        bad.append("check 1: %s is named in Apply and not read as a key" % k)
     if len(out) < 100:
         raise ShipError("%s: only %d keys read from the chain: the parser must be updated" % (CONFIG, len(out)))
     return out, bad
@@ -134,11 +138,21 @@ def parse_defaults(root):
     return out
 
 
+def parse_mcm_defaults(root):
+    """key -> raw value of Config.cpp's kMcmDefaults: what EnsureMcmDefaults appends to a save's existing MCM store (compared, never the last layer)."""
+    m = re.search(r"\bkMcmDefaults\[\]\s*=\s*\{(.*?)\}\s*;", _uncomment(_read(root, CONFIG)), re.S)
+    out = dict(re.findall(r'\{\s*"(\w+)"\s*,\s*"([^"]*)"\s*\}', m.group(1) if m else ""))
+    if not out:
+        raise ShipError("%s: kMcmDefaults not found: the parser must be updated" % CONFIG)
+    return out
+
+
 def ini_layers(root):
     """[(relative path, {key: raw value})] in the game's reading order; read as Config.cpp ReadFile reads them."""
     out = []
-    for rel in [os.path.join("out", "SKSE", "Plugins", "MFO.ini"), os.path.join("out", "MCM", "Settings", "MFO.ini")] + \
-            sorted(os.path.relpath(p, root) for p in glob.glob(os.path.join(glob.escape(root), "out", "MCM", "Config", "*", "settings.ini"))):
+    found = {os.path.relpath(p, root) for p in glob.glob(os.path.join(glob.escape(root), "out", "MCM", "Config", "*", "settings.ini"))}
+    found.add(os.path.join("out", "MCM", "Config", "MFO", "settings.ini"))   # the mod's own, by name: missing is a failure, the add-ons' files never stand for it
+    for rel in [os.path.join("out", "SKSE", "Plugins", "MFO.ini"), os.path.join("out", "MCM", "Settings", "MFO.ini")] + sorted(found):
         kv = {}
         for l in _read(root, rel).split("\n"):
             l = l.strip()
@@ -146,8 +160,6 @@ def ini_layers(root):
                 k, v = l.split("=", 1)
                 kv[k.strip()] = re.split(r"[;#]", v, maxsplit=1)[0].strip()
         out.append((rel, kv))
-    if len(out) < 3:
-        raise ShipError("out/MCM/Config: no settings.ini found")
     return out
 
 
@@ -170,6 +182,7 @@ class Table:
         chain, bad = parse_chain(root)
         self.fails += bad
         defaults, layers = parse_defaults(root), ini_layers(root)
+        mcm, code = parse_mcm_defaults(root), _uncomment(_read(root, CONFIG))
         rows = {}
         for x in r.ROWS:
             if x.key in rows:
@@ -195,11 +208,18 @@ class Table:
             seen += [(rel, _canon(kind, kv[k], lo, hi), kv[k]) for rel, kv in layers if k in kv]
             x = rows.get(k)
             if x is not None and (x.kind == "fight" or x.lab is not None):
-                for where, v, raw in seen:
+                kept = [(CONFIG + " kMcmDefaults", _canon(kind, mcm[k], lo, hi), mcm[k])] if k in mcm else []
+                if var is not None:
+                    n = len(re.findall(r"\bg_%s\b\s*(?:=(?!=)|\.store)" % var, code))
+                    if n != 1:
+                        self.fails.append("check 3: %s: %s writes g_%s in %d places, not only in ResetToDefaults: the value read here may not be the game's" % (k, CONFIG, var, n))
+                for where, v, raw in seen + kept:
                     if v is None or kind == "S":
                         self.fails.append("check 3: %s: %s gives `%s`, which cannot be read as the game's value" % (k, where, raw))
-                if x.kind == "fight" and len({v for _, v, _ in seen}) > 1:
-                    self.fails.append("check 3: the layers disagree on %s: %s" % (k, ", ".join("%s = %s" % (w, v) for w, v, _ in seen)))
+                if x.kind == "fight" and len({v for _, v, _ in seen + kept}) > 1:
+                    self.fails.append("check 3: the layers disagree on %s: %s" % (k, ", ".join("%s = %s" % (w, v) for w, v, _ in seen + kept)))
+                if x.kind == "unmodelled" and kept and kept[0][1] != x.lab:
+                    self.fails.append("check 8: %s: %s gives %s and the simulator plays %s (%s)" % (k, kept[0][0], kept[0][1], x.lab, x.note))
             good = [v for _, v, _ in seen if v is not None]
             self.values[k] = good[-1] if good else None
         self.unmodelled = [x for x in r.ROWS if x.kind == "unmodelled"]

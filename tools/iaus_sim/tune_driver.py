@@ -412,6 +412,7 @@ def pooled(classes):
 
 def key_of(world, classes, cfg, curves, sets, binary):
     classes = pooled(classes)
+    cfg = shipcfg.same_as(cfg)   # two names with the same switches are one run and one row (ship_config.py)
     extra = ["uses:" + sha(uses_path())] if classes.startswith("logi:") else []   # a loot run also depends on the combat world's use counts
     if classes.startswith("epi:"):
         extra = ["loot-places:" + (getattr(A, "loot_places", "") or "fixtures"), "eps:%d" % CFG["loot_eps"]]   # sim v4 batch L: an episode run depends on where it is played
@@ -613,10 +614,12 @@ def jmany(reqs):
     """reqs: list of (world, classes, cfg, curves, sets, binary, seeds). Runs what the cache lacks, all at once; returns per-request
     lists of (J, switches, minutes), in seed order."""
     futs, served = [], []
+    asked = {}   # key -> {seed this batch looked for: (source, value) served from another binary, or None}. A key asked twice (two configurations, one command) runs once
     for world, classes, cfg, curves, sets, binary, seeds in reqs:
         k = key_of(world, classes, cfg, curves, sets, binary)
+        done = asked.setdefault(k, {})
         have = STORE.rows(k, seeds)
-        miss = [s for s in seeds if s not in have]
+        miss = [s for s in seeds if s not in have and s not in done]
         reused, checks = (REUSER.rows(k, miss, binary or A.bin) if miss and REUSER else ({}, []))   # S1a item 3: another binary's rows of the same behaviour
         if reused and getattr(REUSE_SEEN, "srcs", None) is not None:
             REUSE_SEEN.srcs.update(y for y, _ in reused.values())   # review-s1a F3: the liveness carry records what fed it
@@ -633,15 +636,16 @@ def jmany(reqs):
             raise RuntimeError("--store-only: %d seed(s) of %s are not in the store" % (len(run), k[:300]))
         for i in range(0, len(run), 8):
             futs.append(POOL.submit(run_chunk, k, cmd, sorted(run[i:i + 8])))
-        served.append((k, seeds, reused, checks))
+        done.update({s: reused.get(s) for s in miss})
+        served.append((k, seeds, done, checks, reused))
     for f in futs:
         f.result()
     out = []
-    for k, seeds, reused, checks in served:
+    for k, seeds, done, checks, reused in served:
         got = STORE.rows(k, seeds)
         if checks:
             REUSER.confirm(k, {s: (reused[s][0], reused[s][1], got[s]) for s in checks})   # exact equality, or the pair is poisoned and the run STOPS
-        out.append([got[s] if s in got else reused[s][1] for s in seeds])
+        out.append([got[s] if s in got else done[s][1] for s in seeds])
     return out
 
 
@@ -4839,6 +4843,11 @@ def main():
                     f.write(text)
                 os.chmod(wrap, 0o755)
             setattr(A, which, wrap)
+    if A.ship != "legacy":   # the game's switches are asked again of the command every fight runs: the check above saw the binary without --sim-flags and --world
+        real = shipcfg.ship_table.ask(A.bin, ())["values"]
+        moved = ["%s %s -> %s" % (k, ship["values"].get(k), v) for k, v in sorted(real.items()) if ship["values"].get(k) != v]
+        if moved:
+            raise SystemExit("--sim-flags / --world move the game's switches (%s): use --ship-set; refused before any work" % ", ".join(moved))
     POOL = cf.ThreadPoolExecutor(max_workers=A.jobs)
     global EMIT, STORE
     A.store = os.path.abspath(A.store or storemod.default_path(A.out))
