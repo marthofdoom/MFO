@@ -9782,6 +9782,12 @@ the scan integration is I6 (LANDED 2026-11-10: `scheduler/IausSource.cpp`, secti
 - `iaus/Curves.cpp` (curve library), `iaus/Score.cpp` (`detail::Score` `:26`: bad-fact veto, gates, boosts, compensation, P5 early-out),
   `iaus/Decide.cpp` (host signatures; the bodies are `kernel/KDecide.h` since G6n: `DecideInto` = two passes, prune, ties, window/pick (`kernel/KPick.h` `InWindow` / `Eligible` / `PickRow`), `DecidePostureOf` (fold `Kernel::PostureBest`), `OnFired`), `iaus/Explain.cpp`
   (`[iaus]` / `[iaus-why]` text, log pacing, readout). `iaus/Iaus_internal.h` is shared by these only.
+  **THE CANDIDATE CAP (`fix/iaus-candidate-cap`, 2026-12-21, closes MFO-B1053):** `kMaxCandidates` = 2048 (`kernel/KTypes.h`, beside `kRankBase`), the ONE number: the default of `Tuning::maxCandidates` (`Core.h`)
+  and of `DecideTuningView` (`KDecide.h` `MFO_K_DECIDE_SCALARS`). It is a SAFETY STOP: `DecideInto` reads the first `maxCandidates` in PUSH order (`Generate`: swings, guards, drinks, then the book's casts in book
+  order), so a cap that bites can drop the best action. `Engine.cpp Decide` logs one WARN a follower a session when it does. The design's name `iIausMaxCandidates` has no INI reader and no `MFO_Tuning` row. Measured on 155,201
+  recorded boards: most 480 candidates (132 book spells, 5 kept foes); at 384, 172 boards were cut and 100 picked something else, at 512 and above none. Time is linear (0.2 to 0.5 us a candidate on the dev machine, worst recorded
+  board 0.24 ms against `fIausBudgetMs` 0.5). **What breaks:** lowering it below a real board (the worst action wins silently but for that WARN); raising it past 65535 (`Scored::idx` is 16 bit, MFO-B643); a card-side list sized at the
+  old 384 (`tools/gpu/dense` `kList`, on `feat/gpu-d1`); recorded board files carry the Tuning they were recorded with, so old files replay at 384. Harness: `BigBoard`.
 - *(open: REVIEW-BACKLOG MFO-B861, the probe's private "main thread" id in `Fills.cpp` is the kDataLoaded thread, ENGINE_NOTES 0.55)*
 - **`iaus/Fills.h` / `iaus/Fills.cpp` -- THE ENGINE FILLS (card "IAUS engine fills", `feat/iaus-engine-fills`, 2026-11-11;
   note `Docs/research/2026-11/iaus-engine-fills.md`).** Measures the phase-2 inputs: `Combatant::armor / magicResist / hit /

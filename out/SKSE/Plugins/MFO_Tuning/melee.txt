@@ -3,7 +3,5 @@ melee:0.9.w=0.35
 melee:0.3.w=0.5
 melee:0.9.floor=0.6
 melee:family.0=1.33
-melee:0.67.w=0.5
 melee:family.24=0.35
-melee:0.2.py0=0.5
 melee:0.56.w=0.5

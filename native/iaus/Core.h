@@ -87,7 +87,7 @@ namespace MFO::Iaus {
         float bowWeaponRange = 3000.0f;
         float tieEps = 0.005f;                 // |dS| below this is a tie (section 4.8)
         int   maxTries = 6;                    // the walk cap per tick (design 1.1)
-        int   maxCandidates = 384;             // iIausMaxCandidates
+        int   maxCandidates = kMaxCandidates;  // iIausMaxCandidates (the design's name: no INI reader exists): the safety stop, kernel/KTypes.h
         float budgetMs = 0.5f;                 // fIausBudgetMs (Engine warns, never cuts)
         float softCooldownSec = 4.0f;          // CooldownSoft recovery T for the same spell
         float logRepeatSec = 10.0f;            // [iaus] line: on change, plus every N s while running
