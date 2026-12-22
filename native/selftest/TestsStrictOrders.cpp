@@ -584,6 +584,9 @@ namespace MFO::SelfTest {
                 if (st == APMFBridge::DisengageState::Failed) {
                     // a counted block ends a run by contract, and says nothing about the road under test
                     if (cur && v.blockedCount) return Skip(a_id, r, "the run was blocked and ended, as it must: " + why + "; " + nums);
+                    if (v.phase == APMF_API::kMovePhase_Yielded || v.phase == APMF_API::kMovePhase_NotCarried || v.approachState == APMF_API::kApproachState_Yielded ||
+                        v.approachState == APMF_API::kApproachState_Disabled)
+                        return Skip(a_id, r, "something the order never overrides had him: " + why + "; " + nums);
                     return FailNow(a_id, r, "the run failed: " + why + "; " + nums);
                 }
                 if (st == APMFBridge::DisengageState::None) return FailNow(a_id, r, "the drive is gone; " + nums);
