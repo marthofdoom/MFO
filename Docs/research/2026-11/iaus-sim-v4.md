@@ -2683,3 +2683,125 @@ The branch then merged main `a0cfdc92`. Of the sim's inputs main changed `native
 - Section 8's budget is now 3.75 times the plan's first estimate (750 s an oracle fight on the road, not 200).
 - Outside the brief's file list (s5-plan.md 2: `Oracle.h`, `MoveWorld.h`, `sim.cpp`, docs), and not reported as a departure at the time (review F9): `ModeSet.h` (`--mode-lines`, behind the flag, default output unchanged: mode test SAME on 1 and 8 threads) and the new `tools/iaus_sim/residue_arms.py` (section 9's instrument). Both additive.
 - NOT DONE (review F9): plan S5-C item 8, "S5-F prints how often each ext move wins with order options present". It is still owed.
+
+
+## 31. The two processor benches of the ground-up GPU plan: labels (B1) and sibling merges (B2) (branch `feat/oracle-label`, 2026-12-21)
+
+The questions are gpu-ground-up-plan.md 5. Code: `tools/iaus_sim/OracleBench.h`, `Digest.h`, `DigestTest.h`, small hooks in `Oracle.h`. Everything is off by default. Scripts, raw output and tables: `_tuning/gpu-plan/ground-up/b1` and `b2`.
+
+### 31.1 The identity against the code (written before anything was run)
+
+The claim: the oracle's gain over IAUS in a fight equals, on average, the sum over its decisions of (value of the option it played - value of IAUS's pick). That is exact when "value" means "this one call, then IAUS for everybody to the end", when both sides start from the same state, and when EVERY call of the oracle's policy that differs from IAUS's is in the sum. The race's own leads do not mean that. Where it breaks:
+
+1. **Commitment.** A rollout holds its option for `OracleCfg::commit` (2.5 s). The fight does not: it plays the option's first action and decides again on his next lap. So the race's lead is the value of another policy.
+2. **The next lap.** `Stream` copies the fight inside `Serve`, before `F.rr` moves on. Every rollout therefore serves the same follower again on its first lap (parties of two or more).
+3. **He agrees, but the call is not IAUS's.** When the oracle plays IAUS's pick it does not do the rest of `IausPolicy::Serve`: the posture, the wants and ask lists, `chosenForm`, `healerThreat`, and the walk past a first try that was declined.
+4. **Laps while he is busy.** The oracle returns without a decision when his body is held. IAUS decides there too, and its attack row steers.
+5. **Two ranks.** The oracle's idea of "IAUS's pick" is `Decide` at rapport rank 5. The IAUS arm plays the follower's own rank.
+6. **No row for IAUS's pick** (hard cooldown, refusal, summon gate): the race calls idle IAUS's row. Then the pair compares with idle, or cannot be rolled at all.
+7. **Orders.** The race is over (order x paired action), the fight plays the order only, and "the same order with another action" counts as IAUS's.
+
+Not breaks: the horizon (rollouts run to the fight's end), U at a death, twins and pruned options (they never change what was played), the incumbent rule (what counts is what was played), the split random streams (same law).
+
+**The repair of all seven is to label the CALL and not the option**: copy the fight before the oracle's call. Side B is the fight as the oracle's call left it. Side A is the copy after `IausPolicy::Serve`. Both move the pump on and are then played by plain IAUS on N fresh paired streams. This at every lap that serves him, busy ones included, and at every movement window he gives an order in. Its sum has the mean of `uO - uI` exactly. Both sums are printed: `held` (the plan's) and `call` (the exact one).
+
+### 31.2 The switches
+
+- `--oracle-label N` (2 or more): one `ORCLABEL` line a fight in `--mode-accept` and in the class report's oracle pass. `dU` = uO - uI of the pair, `held=sum/error`, `call=sum/error`, then the parts as `sum/error/labelled/could not be labelled`: `heldAct`, `heldOrd` (the plan's label on actions and orders), `same` (he played IAUS's pick), `other`, `busy` (3 and 4 above), `order`. `alike` = calls that left the very state IAUS's does (worth 0, nothing played). `ticks` = world steps of the races with their confirmation, of the mode leads, of the two labels. Label streams are never the race's, its confirmation's or the mode leads', and the fight itself is unchanged (`run.sh` test).
+- `--oracle-digest <file>` with `--oracle-digest-every N`: one JSON line a watched race of the subject (the race's rollouts only, not the confirmation). The state is digested every 15 ticks and at the end.
+- `--oracle-digest-loose <file>`: a second digest without the fields the file names. It is NOT sound and may never become a cut. It answers "how much more would merge if stale memory were let go, and how often is that wrong".
+- `--digest-test`: 29 rows. Copies equal in digest play on to the same end. One bit planted in any of 813 (road off) or 1289 (strict) fields moves the digest. What the digest leaves out (the report's counters, the movement pass's caches) is replaced and the fight ends the same. **To add a field to a struct the fight holds: the build breaks in `Digest.h` until the field is named there.** Name it, and mark it REPORT only when every reader has been read.
+### 31.3 B1, the verdict from the races: the plan's label is biased, the repaired one holds and is worth 1.64
+
+**What was run.** The pilot's command with `--oracle-label 32`, one job a fight: archer and knight, generated set, scenarios 0 to 5, lucks 0 to 15, so 192 fights in 12 cells and 35.7 processor hours. The IAUS arm was also played alone on 4096 other lucks a cell (`b1/iaus.txt`). Table script `b1/table.py`, written before the first fight was read. Its output is `b1/t192.out` (all 192) and `b1/t96.out` (lucks 0 to 7). The binary is the one of commit `4359bf34`.
+
+**Registered before the run.** Both sums are printed. The verdict is on the whole set: a sum agrees when its mean is within 2 standard errors of the paired difference uO - uI, and the variance ratio is then read against the plan's lines.
+
+**The verdict** (`b1/t192.out`, "ALL: 192 fights", means over cells with equal weight, one standard error):
+
+| | mean a fight | minus uO - uI | verdict | fights for the same error | processor for the same error |
+|---|---|---|---|---|---|
+| paired fights uO - uI | 49.69 +- 5.51 | | | 1 | 1 |
+| `held`, the plan's label | 91.82 +- 6.83 | +42.14 +- 8.43 (5.0 se) | **biased: REJECTED** | / 0.65 | / 0.64 |
+| `call`, the repaired label | 49.56 +- 4.11 | -0.13 +- 6.46 (0.0 se) | agrees | / 1.80 | **/ 1.64** |
+
+A bias under 18.1 in `call` would mostly be missed (80 percent power at 2 se). The label rollouts cost 9.5 percent of the race's rollout ticks at N = 32, which is the step from 1.80 to 1.64. At other N the script extrapolates from this run's split of path and label variance (not run): N = 8 gives / 0.69, 16 / 1.13, 64 / 2.03, 128 / 2.12, 256 / 1.85.
+
+**The plan assumed 3** (low 1, high 8). The measured 1.64 falls in the plan's "1.5 to 4" line: build it, and 9 days then holds in the middle only with levers B and C beside it. Lever B is dropped (31.4).
+
+By class (`b1/t192.out`):
+
+| class | uO - uI | `call` - (uO - uI) | `held` - (uO - uI) | `call`: fights, processor | `held`: fights, processor | `call` - (uO - IAUS mean of 4096) |
+|---|---|---|---|---|---|---|
+| archer, 96 | 40.95 +- 7.39 | +5.81 +- 8.37 | +18.43 +- 8.26 | / 1.87, / 1.69 | / 1.70, / 1.66 | +19.81 +- 6.57 (3.0 se) |
+| knight, 96 | 58.42 +- 8.17 | -6.07 +- 9.85 | +65.84 +- 14.70 | / 1.74, / 1.60 | / 0.43, / 0.42 | -2.70 +- 7.35 |
+| all, 192 | 49.69 +- 5.51 | -0.13 +- 6.46 | +42.14 +- 8.43 | / 1.80, / 1.64 | / 0.65, / 0.64 | +8.55 +- 4.93 (1.7 se) |
+
+What does not fit:
+
+- **Archer, against the sharper reference.** The registered test is against the paired uO - uI. Against uO minus the mean of 4096 IAUS fights, which carries far less noise, the archer `call` sum is high by 19.81 +- 6.57 (3.0 se). This comparison was not the registered one, and it is one of several in the table. It is not explained. The second set (below) has to look at it.
+- **The first 96 fights** (`b1/t96.out`, the size the brief asked for): `call` -8.56 +- 8.86 (agrees), / 2.24 and / 2.05. `held` +30.64 +- 10.95 (disagrees). The ratio moves a good deal between 96 and 192 fights, so its second digit means little.
+- **Single cells** are far apart. Knight scenario 0 has a `held` mean of 302.50 against uO - uI 79.35, and there `call` has more variance than the paired fights (ratio 0.56).
+- **The plan's label could not be rolled** for 1.41 actions a fight (knight 2.82): IAUS's pick had no row (31.1, reason 6).
+
+**POST HOC: a mix with the cheap IAUS baseline. Chosen after the data was seen, so it decides nothing until a second set confirms it.** `b1/mix_posthoc.py`, output `b1/mix.out`, variance pooled inside the cells:
+
+| | archer | knight | all |
+|---|---|---|---|
+| uO minus the mean of the 4096 IAUS fights of the cell | / 1.52 | / 2.55 | / 1.95 |
+| `call` | / 1.87 | / 1.74 | / 1.80 |
+| mix of the two, best weight | / 2.54 (w 0.42) | / 3.69 (w 0.61) | **/ 3.00 (w 0.53)** |
+| correlation of the two | 0.34 | 0.16 | 0.25 |
+
+(w is the weight of the baseline.) These are ratios of variance, that is of oracle fights. With the labels' 9.5 percent the processor gain is about / 2.7. The baseline's own processor time was not recorded and is not in that figure. Pairing the IAUS and the oracle fight on one luck is worth little here (correlation inside a cell 0.19), which is why the many-luck mean is the better baseline.
+
+**How the second set must be run before the mix is used.** All of this is fixed and written down before its first fight:
+
+1. The weight is 0.5 for the baseline and 0.5 for `call`. It is not fitted again. N = 32 (or 64, chosen before the run).
+2. New scenarios and new lucks: none of scenarios 0 to 5, lucks 0 to 15 or the baseline's lucks 16 to 4111. The calibration table has to be made for the new scenarios. The IAUS baseline is played again for them.
+3. The same agreement test as here: the mix minus the paired uO - uI, by cells, within 2 standard errors on the whole set. The baseline part and the `call` part are also printed against each other, because on the archer they differ by 3.0 se on the first set.
+4. The pass line: the agreement above, and the processor ratio read against the plan's own lines (under 1.5 drop it, 1.5 to 4 build it). The exact line is written into the log before the first fight.
+
+
+### 31.4 B2, sibling merges: 1.2 percent of the rollout ticks. Nothing is built
+
+273 races of the subject (every 4th race of each kind, 8 classes, seeds 11 and 12 strict, 6001 and 6002 road off, the tune's cuts), 246,440 rollouts. A rollout merges at the first 15-tick mark where its digest is an earlier option's on the same stream. After a merge the two were compared again at every mark and at the end: no pair ever parted (`broken` 0).
+
+| road, race | races | rollouts | ticks after a merge | equal at tick 0 | rollouts that ever merge | same end score as an earlier option |
+|---|---|---|---|---|---|---|
+| strict, actions | 80 | 37,536 | 0.3 +- 0.1 % | 0.0 % | 0.5 % | 17.3 % |
+| strict, orders | 116 | 158,948 | 1.7 +- 0.2 % | 0.0 % | 1.8 % | 53.9 % |
+| road off, actions | 77 | 49,956 | 0.4 +- 0.1 % | 0.1 % | 0.5 % | 21.1 % |
+| **all** | **273** | **246,440** | **1.2 +- 0.1 %** | **0.0 %** | **1.3 %** | **41.7 %** |
+
+By class (ticks after a merge, percent):
+
+| class | strict actions | strict orders | road off |
+|---|---|---|---|
+| archer | 0.0 | 1.8 | 0.1 |
+| conjurer | 0.4 | 1.9 | 0.1 |
+| evoker | 0.0 | 1.2 | 0.9 |
+| healer | 0.0 | 3.5 | 0.5 |
+| knight | 1.5 | 1.4 | 1.2 |
+| mage | 0.9 | 1.2 | 0.3 |
+| thief | 0.0 | 1.9 | 0.0 |
+| warrior | 0.0 | 1.3 | 0.1 |
+
+At the plan's own ticks (0, 15, 30, 60, 150, 300) the share is 1.1 percent. Leaving the luck counters out changes nothing. This is the plan's "under 10 percent" branch: **nothing is built and the time table's merge row is 1.0.**
+
+**The duplicates are equal end SCORES, not equal fights.** 40.3 percent of the rollouts end with an earlier sibling's score and never share its state. What differs:
+
+- **After an action:** it leaves its cooldown stamp (`Ctl::firedAt`) and the spell-target pairs it asked about (`Ctl::wwMirror`), and neither is ever cleared. Two different first actions therefore cannot become the same state again, although the stamp stops mattering when the cooldown is over. A foe's own clock and draw count (`Body::retargetAt` with `xs`) is the most common pair that differs alone. These are the counters that no longer matter.
+- **After an order:** mostly real things (where he stands, his walk, his places), and the record of the order that is over (`MoveClaim::pick`).
+- `Mind::epoch` (his decision count) looks like a counter and is not: it seeds his choice roll.
+
+**Would a more forgiving digest save it?** Asked with a second digest that lets go of every field whose large change left the rest of the fight the same in 90 percent or more of up to 120 plants, plus the ones above. 59 percent of its merges end with another score, so it is no cut. The merges that did end alike cover 4.4 percent (strict actions), 7.7 (road off) and 23.8 (strict orders) of the ticks. On actions even a perfect rule for letting these fields go would therefore still miss the 10 percent line. On strict orders there may be something, but only behind a rule that tells the right merges from the wrong 61 percent, and none is known.
+
+The first start of this bench was stopped and is not in the numbers: its digest still held fields only the report reads (leg measurements, log readouts). They were found by planting a change in every field, confirmed by reading their readers, and marked REPORT.
+
+### 31.5 Proof
+
+- **Switches off, the outputs equal main's (E1, gpu-sim-plan.md 6).** 23 job shapes at 1 thread and the oracle jobs again at 4 threads, main's build against the branch's. On the merged branch (`27e81579`) against main `9712759a`: 70 outputs the same, 0 different, all 60 runs rc 0 (`_tuning/gpu-plan/ground-up/fin/e1`). Before the merge, the binary of `4359bf34` against `5c48e37f` gave the same 70 and 0 (`ground-up/e1`).
+- **`--digest-test`** on the merged build: 29 rows, 0 failed (`fin/build/digest.log`).
+- **The sim's command line test** (`SIM_CLITEST=1`): `CLI-CHECKS PASS`, one check skipped because a worktree has no field logs (`calib_damage.py`). The driver's tests (`test_tune_driver.py`): 174, OK.
+- **What the merge brought in under the numbers.** B1 and B2 ran on builds from before main raised the candidate cap from 384 to 2048 (MFO-B1053). Between the two mains, 39 of the 40 base outputs that E1 writes are equal and one differs (`v4list`, the run on the game list's world). The benches used no list, and they were not run again.
