@@ -24,6 +24,7 @@
 #include "iaus/TownNeed.h"    // town redo T1: TownTuning + TownWants
 #include "iaus/GemWorth.h"    // IAUS gem choice (fix/gem-picker)
 #include "iaus/SkillGrant.h"  // progression auto skill points + auto perk order (fix/progression-auto-skill, marth 11-30)
+#include "selftest/StrictJudge.h" // the movement self-tests' pure judging rules (strict.* melee legs, run.*)
 #include "../gpu/dllequiv/ViewOf.h"  // MFO-B1002: the kernel views' defaults against the host structs' (the one comparison, shared with the dllequiv fuzz)
 
 #include <limits>
@@ -4640,6 +4641,38 @@ static void ViewDefaults() {
     Check(bad == 0, "every X-list default of the kernel views (snapshot, kit, perks, tuning) is the host struct's");
 }
 
+// The movement self-tests' judging rules (native/selftest/StrictJudge.h; diag-strict-1221 F1).
+static void SelfTestJudgeRows() {
+    namespace J = MFO::SelfTest::Judge;
+    std::printf("\nSelf-test judging rules (selftest/StrictJudge.h)\n");
+    const auto row = [](bool a_ok, const char* a_what) {
+        std::printf("  %s %s\n", a_ok ? "ok  " : "FAIL", a_what);
+        if (!a_ok) ++g_failed;
+    };
+    row(J::MeleeRate(0.0f, 8.0f, 0, 10.0f) == J::Rate::Invalid, "foe never in reach: INVALID");
+    row(J::MeleeRate(7.9f, 8.0f, 9, 10.0f) == J::Rate::Invalid, "too little time in reach: INVALID, whatever he swung");
+    row(J::MeleeRate(15.0f, 8.0f, 0, 10.0f) == J::Rate::Fail, "in reach and no attacks: FAIL");
+    row(J::MeleeRate(15.0f, 8.0f, 5, 16.0f) == J::Rate::Pass, "good leg (20/min against 16): PASS");
+    row(J::MeleeRate(15.0f, 8.0f, 0, 0.0f) == J::Rate::Unjudged, "no rate asked of the leg: Unjudged");
+
+    J::RunFacts good;
+    good.picked = good.started = good.ended = good.arrived = true;
+    good.denyExpected = good.denyFiled = good.denyLive = good.denyReleased = true;
+    row(J::JudgeRun(good).v == J::Run::Pass, "a run started, arrived, deny seen and released: PASS");
+    row(J::JudgeRun(J::RunFacts{}).v == J::Run::Retry, "never picked: RETRY");
+    J::RunFacts f{};
+    f.picked = true;
+    row(J::JudgeRun(f).v == J::Run::Fail, "picked and never started: FAIL");
+    f = good; f.ended = false;        row(J::JudgeRun(f).v == J::Run::Fail, "never ended: FAIL");
+    f = good; f.failure = true;       row(J::JudgeRun(f).v == J::Run::Fail, "the run failed: FAIL");
+    f = good; f.denyFiled = false;    row(J::JudgeRun(f).v == J::Run::Fail, "no deny filed: FAIL");
+    f = good; f.denyLive = false;     row(J::JudgeRun(f).v == J::Run::Fail, "deny never seen live: FAIL");
+    f = good; f.denyReleased = false; row(J::JudgeRun(f).v == J::Run::Fail, "deny not released: FAIL");
+    f = good; f.attacksUnderDeny = 1; row(J::JudgeRun(f).v == J::Run::Pass, "one swing begun before the claim landed: PASS");
+    f = good; f.attacksUnderDeny = 2; row(J::JudgeRun(f).v == J::Run::Fail, "attacks under the deny: FAIL");
+    f = good; f.arrived = false;      row(J::JudgeRun(f).v == J::Run::Retry, "ended for another reason before arriving: RETRY");
+}
+
 int main() {
     std::printf("IAUS core harness (card I2). Curves and weights = DefaultTuning() (native/iaus/Catalogue.cpp).\n");
     MageLowMagickaFireWeak();
@@ -4680,6 +4713,7 @@ int main() {
     SummonRuleRows();
     SkillGrantRows();
     ViewDefaults();
+    SelfTestJudgeRows();
     g_failed += MoveRows(MOVE_GOLDEN, false);
     std::printf("\n%d check(s) failed\n", g_failed);
     return g_failed;

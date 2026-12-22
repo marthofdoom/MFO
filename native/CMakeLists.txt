@@ -258,7 +258,8 @@ if(MFO_DEV_SELFTEST)
     if(NOT MFO_BUILD_SHA)
         set(MFO_BUILD_SHA "unknown")
     endif()
-    target_compile_definitions(${PROJECT_NAME} PRIVATE MFO_DEV_SELFTEST=1 "MFO_BUILD_SHA=\"${MFO_BUILD_SHA}\"")
+    target_compile_definitions(${PROJECT_NAME} PRIVATE MFO_DEV_SELFTEST=1)
+    set_source_files_properties(selftest/StrictKit.cpp PROPERTIES COMPILE_DEFINITIONS "MFO_BUILD_SHA=\"${MFO_BUILD_SHA}\"")   # that file only: a new commit rebuilds one TU
     message(STATUS "MFO: DEV SELF-TEST BUILD (MFO_DEV_SELFTEST=ON) -- not a release DLL")
 endif()
 

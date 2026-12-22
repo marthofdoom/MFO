@@ -743,6 +743,7 @@ namespace MFO::SelfTest {
         ClearT2State();
         ClearCarrierState();
         ClearStrictState();   // M-1 S2: TestsStrict.cpp / StrictKit.cpp
+        ClearRunsState();     // TestsRuns.cpp
         {
             std::lock_guard lk(g_coldMx);
             g_cold.clear();
@@ -815,6 +816,7 @@ namespace MFO::SelfTest {
         RegisterPerkEffects();  // TestsPerkEffects.cpp: perk.effects_table (1dfcuabd2pk, read-only)
         RegisterCarrier();      // TestsCarrier.cpp: M-C0, the carrier row driver (Harbinger ABI v50)
         RegisterStrict();       // TestsStrict.cpp: M-1 S2, strict.stand_bow / stand_melee / keep / release / free (the fight rows after the carrier rows)
+        RegisterRuns();         // TestsRuns.cpp: run.backoff / flee / hide / step / ground / bash (movement-plan 2026-12 slice F2)
         RegisterSweep();        // TestsSweep.cpp: the 1208 sweep (fortify health, dual-wield gate, IAUS per-follower toggle)
         RegisterSummon();       // TestsSummon.cpp: summon.count_* (86e3e89w7 S1, the per-gambit summon count on the one-shot road)
         RegisterTown();         // TestsTown.cpp: town.needs_from_stock, town.plan_switch_parity, town.plan_reads_table, town.table_hot_values (town redo T1, through the Town::DevNeeds / DevPlanTown seams; no walk)

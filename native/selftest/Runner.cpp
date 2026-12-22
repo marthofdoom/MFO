@@ -1061,6 +1061,7 @@ namespace MFO::SelfTest {
 
         DevClassEquipTick(dt);   // card C5c
         StrictTick(dt);          // M-1 S2: the strict rows' per-tick sampler (an attack edge lasts well under the 0.5 s step), before the followers are served
+        RunsTick(dt);
 
         std::unordered_set<RE::FormID> live;
         for (const auto& h : Followers::g_active) {

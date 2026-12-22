@@ -28,6 +28,7 @@
 #include "APMFBridge_internal.h"
 #include "APMF_API.h"
 #include "probes/Probes.h"   // N0 [probe-point]: the point claim watched as a general mover
+#include "selftest/SelfTest.h"   // dev builds only: RunNote (the run.* tests)
 
 #include <chrono>
 #include <cmath>
@@ -158,6 +159,9 @@ namespace MFO::APMFBridge {
             g_drives[id] = d;
         }
         Probes::PointOpen(id, "disengage", a_point, a_radius);   // passive watch, log only
+#ifdef MFO_DEV_SELFTEST
+        SelfTest::RunNote(id, SelfTest::RunEv::DenyFiled, "drive", said, false, static_cast<std::uint32_t>(d.deny));
+#endif
         const RE::NiPoint3 me = a_follower->GetPosition();
         spdlog::info("[disengage] {:08X} '{}': running to {:.0f},{:.0f},{:.0f} ({:.0f}u away, R {:.0f}; ch.24 point+hold h={}, "
                      "ch.7 deny: {})",
@@ -202,6 +206,9 @@ namespace MFO::APMFBridge {
                     first = true;
                 }
             }
+#ifdef MFO_DEV_SELFTEST
+            if (first) SelfTest::RunNote(a_follower, SelfTest::RunEv::Arrived, "drive");
+#endif
             if (first)
                 spdlog::info("[disengage] {:08X}: ARRIVED at the point after {:.1f} s (the engine's own inside-the-area answer; "
                              "distance {:.0f}, the area carried the bound {} time(s)). The hold keeps him inside R {:.0f}.",
@@ -228,6 +235,9 @@ namespace MFO::APMFBridge {
             g_drives.erase(it);
         }
         ReleaseBoth(d);
+#ifdef MFO_DEV_SELFTEST
+        SelfTest::RunNote(a_follower, SelfTest::RunEv::DenyReleased, "drive", a_why ? a_why : "", false, static_cast<std::uint32_t>(d.deny));
+#endif
         Probes::PointClose(a_follower, a_why);   // passive watch, log only
         spdlog::info("[disengage] {:08X}: drive released (ch.24 h={}, ch.7 h={}; {}) after {:.1f} s{}", a_follower, d.approach,
                      d.deny, a_why ? a_why : "", std::chrono::duration<float>(std::chrono::steady_clock::now() - d.at).count(),

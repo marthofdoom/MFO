@@ -19,12 +19,12 @@ namespace MFO::SelfTest::Judge {
         return PerMinute(a_attacksInReach, a_reachSec) < a_needPerMin ? Rate::Fail : Rate::Pass;
     }
 
-    // An IAUS-fired movement run (run.*). offered = the IAUS generated the family at least once (the need was true and, for a run,
-    // a point was known); started = the production drive was filed; ended / failure = the production end and its own verdict.
+    // An IAUS-fired movement run (run.*). picked = the IAUS chose the move and asked for it at least once; started = the production
+    // drive was filed; ended / failure = the production end and its own verdict.
     //   Retry = the situation the test needs never existed, or the run ended for a reason that says nothing about the drive.
     enum class Run { Retry, Fail, Pass };
     struct RunFacts {
-        bool offered = false, started = false, ended = false, failure = false, arrived = false;
+        bool picked = false, started = false, ended = false, failure = false, arrived = false;
         bool denyExpected = false, denyFiled = false, denyLive = false, denyReleased = false;
         int  attacksUnderDeny = 0;
     };
@@ -32,8 +32,8 @@ namespace MFO::SelfTest::Judge {
     inline constexpr int kDeniedAttacksFail = 2;   // one may be a swing that began before the claim landed (the strict rows' review B2)
     [[nodiscard]] constexpr RunVerdict JudgeRun(const RunFacts& a) {
         if (!a.started)
-            return a.offered ? RunVerdict{ Run::Fail, "the IAUS generated the move and no drive ever started" }
-                             : RunVerdict{ Run::Retry, "the IAUS never generated the move (need or point never true)" };
+            return a.picked ? RunVerdict{ Run::Fail, "the IAUS picked the move and no drive ever started" }
+                            : RunVerdict{ Run::Retry, "the IAUS never picked the move (need or point never true)" };
         if (!a.ended) return { Run::Fail, "the run never ended" };
         if (a.failure) return { Run::Fail, "the run failed" };
         if (a.denyExpected) {

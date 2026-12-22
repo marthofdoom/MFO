@@ -95,6 +95,12 @@ Pick order is the order below. **Setup** is what the runner puts in place and re
 | `strict.keep` | M-1 S2 | any follower, what he holds, kMelee foe | one Stand R 64 left alone 30 s: FAIL under 90% inside | as above |
 | `strict.release` | M-1 S2 | a one-hander, kArcher foe (0x0002D1FC) | two legs: a Stand R 64 released with the foe >= 250 off: he moves or attacks within 1.5 s, no order left | as above |
 | `strict.free` | M-1 S2 | any follower, what he holds, kMelee foe | the same free fight before and after a Stand R 64 (the middle leg, not judged, asks Harbinger's Free once and prints its answer: the LEASHED Free); after the order he fights free again (drift and attacks >= 50% of before, no order stands) | as above |
+| `run.backoff` | movement-plan F2 | any follower; Firebolt, a magicka lend and the mage class | the IAUS back-off under `bIausHideRoad`: started, ARRIVED (or >= 150 u travelled), not failed | RETRY if the IAUS never picked it |
+| `run.flee` | movement-plan F2 | an essential or protected follower; classes OFF, hurt 80% | the classless flee (`FleeWanted`) under `bIausHideRoad`: as above, plus its ch.7 deny filed, seen live, released, fewer than 2 attacks begun under it | as above |
+| `run.hide` | movement-plan F2 | any follower, thief class lent, a place with cover | the hide run under `bIausHideRoad`: as `run.flee` | no hiding point here = RETRY (cannot run here) |
+| `run.step` | movement-plan F2 | as `run.hide`; the hide must happen first | the hidden step under `bIausHideRoad`: as `run.flee` | as `run.hide` |
+| `run.ground` | movement-plan F2 | an essential or protected follower; bow lent, archer class, hurt 80% | give-ground under `bIausGroundRoad`: started, ended without failure, net distance >= 100 u | never picked = RETRY |
+| `run.bash` | movement-plan F2 | any follower; one-hander lent, warrior class | bash under `bIausBashRoad`: a bash STARTED; 3 refused or failed asks and none started = FAIL | never picked = RETRY |
 | `prog.perk_entries_unique` | 1dfcuabcrqq | none | no entry-point entry live more than once on two reads 2 s apart | FAIL: a duplicate, naming the worst perk |
 | `census.shape_ran` | bbf90fd | none | the shape census reached its totals line at load (`DevShapeCensus`: castable total > 0, buckets > 0) | INFO when `bSpellShapeCensus = 0`; FAIL if it is on and never finished |
 | `census.hidden_perk_ran` | 92604e0 | none | **INFO** with the counts (summaries, treePerksHeld of tree size, held-in-no-tree) once the census summary is logged: BRING THE LIST TO MARTH before card C2 | FAIL when `treePerksHeld = 0` (an invalid census); RETRY when no summary in 90 s |
@@ -130,6 +136,22 @@ Pick order is the order below. **Setup** is what the runner puts in place and re
 | `carrier.deny_leftover` | M-C0 | a carried native-row self buff of 5-60 s | after the copy fired and its claim ended (the buff road releases a landed buff): his spell list no longer holds the copy 2 s later (a main-thread read) and no copy cast for 10 s | FAIL: the copy still taught, or cast after the claim ended |
 | `carrier.attribution` | M-C0 (APMF-B206 check) | a carried native-row self buff | the magicka drop around the copy's cast equals the SOURCE's cost for him (or the parity cost P when a parity bill applies) within 7 + 10% | FAIL: billed under the COPY's id, or the drop equals the copy's cost where it differs from the source's. INFO: the drop matched neither |
 | `perk.effects_table` | 1dfcuabd2pk (feat/perk-effects) | none (read-only: nothing is given or changed) | his perk-effect table (`iaus/PerkEffects.h`) arrives from the main-thread build; every group is read and every multiplier is finite and inside 0..100; a multiplier that is not 1.00 has at least one entry of its entry point (35 / 85 / 38 / 29 / 39) in his base perks; the real `Generate` + `ScoreOne` on a synthetic one-spell fight score by the live `spell_perks` curve and an unread spell group changes nothing | FAIL names the group, the orphan multiplier or the score that is off, with his whole `[perk-fx]` table as evidence |
+
+### Movement rows: `strict.*` legs and `run.*`
+
+**INVALID** (strict legs, `selftest/StrictJudge.h`, harness-tabled) means the leg measured nothing: it is redone inside the leg's redo budget (2), then
+counted as skipped, and is never PASS or FAIL. A judged melee leg (`stand_melee`, `keep`, `free`) is INVALID when a living foe was within `fMeleeReach`
+of the spot (free leg: of him) for under 8 s; its attack rate counts only that time. A drop, an end by Harbinger, a missed arrival or a replaced order
+still FAIL. `release` legs are not held to it (their foe must be far off at the release, and no rate is judged). Every result line prints foe distance
+p50 / p90, seconds in reach and whom the foe targets. A contact leg's point is planned within reach of the foe, and the foe is started on him again
+when it targets somebody else; nothing keeps the other followers off that foe.
+
+**`run.*`** (`selftest/TestsRuns.cpp`) open one `[Debug]` road in memory for their own run and put it back on every end. The follower is exclusive (one
+inert temp row) AND served by the IAUS with the posture layer and the tested families only (`SelfTest::IausFamilyMask`). The production roads report
+through `SelfTest::RunNote`. They are quiet tests (the switches are process wide). The verdict is `Judge::JudgeRun`.
+
+**Residue lines:** `[residue] <name>=<value> n=<count> build=<sha> apmf=<abi>` (speed lines end in `gait=<state>`): arriveSec, arriveDist, arriveError
+(in arrive radii of 24 u), startDelay, standDrift, walkBackSpeed, walkBackSec, runSpeed.<road>. `build` is the commit read at CMake configure time.
 
 ### MANUAL (listed, counted in ALL DONE, never run)
 
@@ -293,6 +315,7 @@ Layout (`selftest/Record.cpp` header; `Serialization.h` `kRecSelfTest` / `kSelfT
 | `progression/ProgAllocator.h`, `progression/Inherit.cpp` | `ReadInheritCensusStats()` (atomics set where the census logs its summary) | `census.hidden_perk_ran` |
 | `progression/ProgAllocator.h` (existing) | `ReadHmsCapView`, `ReadPerkEntryView` | `hms.*`, `prog.perk_entries_unique` |
 | `Serialization.cpp` | the FLWR writer skips run rows (`SelfTest::HasRunRows / IsRunRow`) | section 6 |
+- `SelfTest::IausFamilyMask` / `RunNote` (`SelfTest.h`, the run.* tests): read by `CombatScan.cpp` and `IausSource.cpp`; `RunNote` is called by `Concealment.cpp`, `apmf/Disengage.cpp`, `apmf/GroundApproach.cpp`, `apmf/CombatMove.cpp`. `APMFBridge::DevClaimLive` (`apmf/DevHold.cpp`). `Sightline::TeammateInFireLineFrom` reports who and where through optional out arguments (always compiled, null by default).
 
 ## 12. Dev class equip (card C5c)
 

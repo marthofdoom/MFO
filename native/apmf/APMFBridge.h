@@ -2305,5 +2305,6 @@ namespace MFO::APMFBridge {
     DevHoldInfo DevHoldRead(RE::FormID a_follower);
     void        DevHoldRelease(RE::FormID a_follower);
     const char* DevPhaseName(std::uint32_t a_phase);
+    bool        DevClaimLive(std::uint32_t a_handle);   // run.* tests: Harbinger's IsClaimLive for a claim handle another road filed
 #endif
 }

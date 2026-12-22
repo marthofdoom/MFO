@@ -14,6 +14,7 @@
 #include "APMF_API.h"
 #include "Config.h"
 #include "Cooldowns.h"   // Forget: a power attack that did not happen gives its cooldown back (Q-melee-4)
+#include "selftest/SelfTest.h"   // dev builds only: RunNote (the run.bash test)
 
 #include <atomic>
 #include <chrono>
@@ -103,6 +104,9 @@ namespace MFO::APMFBridge {
             l.move = a_move;
             l.at = std::chrono::steady_clock::now();
             l.probeNext = probeNext;
+#ifdef MFO_DEV_SELFTEST
+            if (a_move == APMF_API::kCombatMove_Bash) SelfTest::RunNote(a_follower, SelfTest::RunEv::Started, "bash");
+#endif
             return h;
         }
     }
@@ -220,6 +224,13 @@ namespace MFO::APMFBridge {
             else
                 spdlog::warn("[combat-move] {:08X}: {} h={} has no record in Harbinger any more (a load, or it was read too late)",
                              a_follower, kind, l.handle);
+#ifdef MFO_DEV_SELFTEST
+            if (l.move == APMF_API::kCombatMove_Bash)
+                SelfTest::RunNote(a_follower, SelfTest::RunEv::BashOutcome, "bash",
+                                  st == APMF_API::kCombatMoveState_Started ? std::format("STARTED at {:.0f}u, {:.0f} deg off his heading", info.distance, info.bearingDeg)
+                                                                           : std::string(WhyName(info.why)),
+                                  st != APMF_API::kCombatMoveState_Started);
+#endif
             // marth 2026-11-12 (Q-melee-4): a power attack Harbinger refused, or whose read-back failed, did not happen.
             // The gambit counted as fired when MFO asked (cast/Fire.cpp), so its cooldown is given back: the one
             // follower-wide power-attack slot every power row and the IAUS candidate share (Q73).
