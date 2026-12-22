@@ -108,7 +108,7 @@ export SIM_BRANCH="$(git -C "$ROOT" rev-parse --abbrev-ref HEAD 2>/dev/null || t
 export SIM_SHA="$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || true)"
 if [[ -n "${SIM_CLITEST:-}" ]]; then
     fail=0; chk() { if ! eval "$2"; then echo "CLI-CHECK FAILED: $1"; fail=1; fi; }
-    R() { { "$OUT" --no-json --threads 8 "$@" 2>&1 || true; } | sed '/^SHIP mode=/d'; }   # the checks read lines by position: Ship.h's stderr line is not one of them (test_ship.py reads it)
+    R() { "$OUT" --no-json --threads 8 "$@" 2>&1 | sed '/^SHIP mode=/d' || true; }   # the checks read lines by position: Ship.h's stderr line is not one of them (test_ship.py reads it)
     chk "B710 --fights is honoured and printed" '[[ "$(R --seeds 1,2 --fights 6 --classes mage | tail -1)" == *"fights=6 per scenario"* ]]'
     chk "B710 default is 24 and printed"        '[[ "$(R --seeds 1 --classes mage | tail -1)" == *"fights=24 per scenario"* ]]'
     chk "B711 unknown --classes slug is an error" '! R --classes mage,mgae --seeds 1 | grep -q HEADLINE && R --classes mgae --seeds 1 | grep -q "unknown class"'
