@@ -4757,6 +4757,7 @@ static void SelfTestJudgeRows() {
     row(J::KiteArrived(3.0f, 20.0f, 3.0f, 1.0f, 22, 22, 0.9f, 0, 4.0f) == L::Pass, "kite: a 3 s leg owes no shot: PASS, not INVALID");
     row(J::KiteArrived(1.0f, 20.0f, 0.5f, 1.0f, 4, 4, 0.9f, 0, 4.0f) == L::Invalid, "kite: 0.5 s of travel says nothing: INVALID");
     row(J::KiteRowShort(1, 9.0f, 4.0f) && !J::KiteRowShort(2, 9.0f, 4.0f) && !J::KiteRowShort(0, 3.9f, 4.0f), "kite: the row owes the rate over its summed travel");
+    row(J::KiteRowUntested(0, 3.9f, 4.0f) && !J::KiteRowUntested(1, 3.9f, 4.0f) && !J::KiteRowUntested(0, 4.0f, 4.0f), "kite: no shot in less than one window of travel is untested, not a PASS");
     row(J::KiteArrived(21.0f, 20.0f, 0.0f, 1.0f, 0, 0, 0.9f, 0, 4.0f) == L::Fail, "kite: not arrived in 20 s: FAIL");
     row(J::PendingWaits(1, 0.25f, 2.0f) && !J::PendingWaits(1, 2.5f, 2.0f) && !J::PendingWaits(3, 0.25f, 2.0f), "order: Pending is waited out for 2 s only");
     row(J::LogWhole(5000, 1000, 4000) && !J::LogWhole(5001, 1000, 4000) && !J::LogWhole(900, 1000, 4000), "log: past the cap or shorter than the mark: not judged");

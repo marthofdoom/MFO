@@ -125,6 +125,8 @@ namespace MFO::SelfTest::Judge {
     [[nodiscard]] constexpr bool KiteRowShort(int a_shots, float a_travelSec, float a_perShot) {
         return a_shots < static_cast<int>(a_travelSec / a_perShot);
     }
+    // Not one whole window over the whole row and no shot seen: "he shoots while he travels" was never tested. RETRY, never PASS.
+    [[nodiscard]] constexpr bool KiteRowUntested(int a_shots, float a_travelSec, float a_perShot) { return a_shots == 0 && a_travelSec < a_perShot; }
     // An accepted order's gen is published before his combat thread's next pick: Pending (1) says nothing for up to a_waitSec.
     [[nodiscard]] constexpr bool PendingWaits(std::uint32_t a_phase, float a_pendSec, float a_waitSec) { return a_phase == 1 && a_pendSec <= a_waitSec; }
     // The claim's first answer ran out of time. Waiting = Harbinger never began to carry it (RETRY); NoAnswer = FAIL.

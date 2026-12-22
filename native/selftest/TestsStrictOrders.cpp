@@ -584,6 +584,8 @@ namespace MFO::SelfTest {
             if (r.part + 1 == kRows[r.row].parts) {   // the row's rate over all three legs' travel
                 if (verdict == Judge::Leg::Pass && Judge::KiteRowShort(r.rowShots, r.rowTravel, kT.perShot)) verdict = Judge::Leg::Fail;
                 rate = std::format("; row {} shot(s) in {:.1f}s of travel", r.rowShots, r.rowTravel);
+                if (verdict == Judge::Leg::Pass && Judge::KiteRowUntested(r.rowShots, r.rowTravel, kT.perShot))
+                    return Skip(a_id, r, "too little travel to judge the shooting: " + nums + rate);
             }
             Part(a_id, r, "kite", verdict, nums + rate);
             if (!rate.empty()) r.summary += rate;   // Part keeps only the head of the numbers
