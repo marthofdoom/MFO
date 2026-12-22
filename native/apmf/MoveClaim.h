@@ -10,8 +10,15 @@
 // behaviour). A pin is the WHOLE truth of its ordered pair. Deleting it hands the pair back to the ranks: a behaviour change.
 //
 // TO ADD A CLIENT: its Client value (before kCount), its kClients row, its kOps row in MoveClaim.cpp; it calls Ask / Take at the moments
-// its row names. The other clients then yield to it, or take from it, by rank, with no edit. TO CHANGE A RANK: that one field (and the
-// pins of the pairs meant to change).
+// its row names. The other clients then yield to it, or take from it, by rank. TO CHANGE A RANK: that one field (and the pins of the pairs
+// meant to change). WHAT THE RANKS DO NOT DO FOR A NEW CLIENT (check each):
+//   * reason texts: a new refuser of a disengage (Disengage.cpp RequestDisengage) or of a range close (RangeApproach.cpp) is reported with
+//     the held heal's text until it gets its own;
+//   * the offense approach takes a lower rank only at When::Lap (the IAUS lap's SIGHT WINS branch), never on the gambit road;
+//   * outranking the offense approach or the range close only REFUSES them: their standing claim lingers up to 3.5 s unless the new client
+//     calls Take;
+//   * the hook bits are hand-written: the static_assert below trusts them, so a bit set without its Ask / Take call compiles and the rule
+//     never runs.
 
 #include <array>
 #include <cstddef>

@@ -9,7 +9,8 @@
 //   * no client's release may take g_approachMx, or call Ask / Take, while it holds its own mutex;
 //   * a client the heal takes from by rank (When::File) is released under g_approachMx: its mutex must be a leaf there;
 //   * nobody else calls Ask or Take under a client mutex, and never under g_mx.
-//   From outside: ClearTransientState holds g_mx and takes each of them (g_mx -> client mutex, never the reverse).
+//   From outside: ClearTransientState holds g_mx and takes each of them (g_mx -> client mutex, never the reverse), EXCEPT g_groundMx:
+//   g_steps is not cleared there (MFO-B915).
 #include "APMFBridge.h"
 
 #include <array>
