@@ -1,4 +1,4 @@
-# tools/gpu/dense: the followers' decision as tables (GPU slice D1)
+# tools/gpu/dense: the followers' decision as tables (GPU slices D1, D2)
 
 A second form of the followers' decision (Generate, score, pick, posture, ask list, the rows the movement pass reads), driven by tables, for the card and
 for a host thread. **The rules are `native/iaus/kernel/` (`KGenerate.h`, `KScore.h`, `KDecide.h`, `KPick.h`, `KAreaCensus.h`). This text defines nothing.** It is
@@ -10,17 +10,18 @@ only allowed to exist while `check` says it answers like them. Nothing here is p
 | `Dense.h` | the decision itself, phases over a policy `P` (`Each`, `One`, `Max`, `Min`, `Or`, `Take`). One text for card and host |
 | `Prep.h` | host: recorded boards to tables. `Stand` = what stands for a whole fight, the rest is what a lap writes |
 | `Boards.h` | loads a recorded file and asks the sim's own text for the answer (`Boards::Ask`) |
-| `Gen.h` | generated boards (`gen:<seed>:<file>`): recorded ones changed at random, for rules no recording reaches; `Rare` = the one situation in which a rule decides. `wild:<seed>:<spec>` = a random tuning beyond the driver's lists |
+| `Gen.h` | generated boards (`gen:<seed>:<file>`): recorded ones changed at random, for rules no recording reaches; `Rare` = the one situation in which a rule decides, `Exact` = numbers equal to the bit and the other edges of a rule. `wild:<seed>:<spec>` = a random tuning beyond the driver's lists |
 | `Knobs.h`, `knobs.py` | `knobs:<file>:<spec>`: a random tuning drawn from `tune_driver.py`'s whole knob table (`k*.txt`), or past its lists where its edge stage looks (`e*.txt`) |
+| `knobs/*.txt` | tunings kept because a mistake shows under them alone (`defects.py` runs them): `prod`, `less2`, `classfit`, `spot` |
 | `Compare.h` | THE ONE COMPARISON of an answer with the sim's own text's, its limits, and what counts as "on an edge" |
-| `Outside.h` | boards put outside the text's domain, each must be refused for its own reason (`check --outside N`) |
+| `Outside.h` | boards put outside the text's domain or past one of its capacities, each must be refused for its own reason (`check` or `decide --outside N`) |
 | `check.cpp` | host proof against the sim's own text, and one host thread's time (`--time`) |
 | `cover.cpp` | boards by rule and family. Exit 3 when a rule has no board |
 | `Plants.h`, `plants.sh` | planted defects in the tables, host (`check`) or card (`decide`) |
-| `defects.py` | planted defects in the text of `Dense.h`, the review's too |
-| `shards.sh` | `check` on a list of specs in shards, one table, the edges judged over all shards |
+| `defects.py` | planted defects in the text of `Dense.h` and `Tables.h`, the reviews' too |
+| `shards.sh` | `check` on a list of specs in shards, one table, the edges judged over all shards AND, by `check` itself, in each one (3 and one in 100,000 of its own boards): stricter than one run |
 | `decide.cpp`, `decide_dev.hip`, `Decide.h` | the card against the host, and its time held (`--hold 60 --duty 0.75`) |
-| `rec.py` | records the boards with the tune's and the oracle's own commands, built from `tune_driver.py` |
+| `rec.py` | records the boards with the tune's and the oracle's own commands, built from `tune_driver.py`, and the oracle check's generated set (`--groups draw`) |
 | `host.sh`, `build.sh`, `smemcheck.sh` | builds. `build.sh` runs smemcheck and the private memory gate itself |
 
 ## Run
@@ -57,7 +58,7 @@ A board whose two answers differ is UNLIKE, unless `Compare.h` `OnEdge` proves t
 | Form | The proof |
 |---|---|
 | a limit | the reference gives the dense answer, in full, once `tieEps`, `actFloor`, `preemptMargin` or a rank's floor moves by a hair (3 to 10 parts in a million, or a third or a tenth of that, for two pairs of rows may stand within one hair), AND the dense text gives the reference's answer once its own copy moves so: both scores lie on the limit. The first half alone excused some 100 boards of a planted error, and so did a floor of 1 pushed past 1 |
-| a light's last unit | the same once ONE light's score moves by one unit of its last place. The kernel orders lights by an exact compare of their scores |
+| a light's last unit | the reference gives the dense answer once ONE light's score moves by one unit of its last place (the kernel orders lights by an exact compare of their scores), AND the dense text gives the reference's once one of its own does, AND the two texts order that light and another one unlike. Without the last, a planted rule for two lights that are EQUAL in both texts passed as a rounding |
 | the reference's own rounding | the dense scores are within the limit of the reference's formula worked out WITHOUT rounding (long double) |
 
 Every such board is printed with its form. A run with more than 3 and one in 100,000 fails (6 on the full set). Seen: 0 of 354,765 as shipped, 0 to 4 under each of 56 random ones (32 of 20.5 million boards). Under a planted
@@ -65,12 +66,22 @@ defect the rule stays on in `defects.py`: a defect is caught by boards UNLIKE on
 
 ## What it refuses
 
-`Out::bad`, never answered, counted by reason (`Prep.h` `Why`, one word each in the table of `check`): `Tuning::spellWorth.live > 0`, more than 8 foes or 3 allies, a resist
+`Out::bad`, never answered, counted by reason (`Prep.h` `Why`, one word each in the table of `check`): `Tuning::spellWorth.live > 0`, more than 32 foes or 4 allies, a resist
 outside actor values 40 to 45, a body without a health maximum or an id, one form twice in a book, a K outside 3 to 6, a gate curve that does not close at 0, a curve or a tuning
-number that is not one (NaN, infinite, negative where the text needs a sign), an `actFloor` under 1e-30 (0 too: the search offers 0.1 to 0.3), a distance, place or price that is not a number, a level of 0, one id twice on a board; and full
-working memory (384 rows, 64 in the short list, 768 book rows, 96 far heals). Every `Why` has a plant (`Outside.h`), which must be refused for that reason on every board it changes.
+number that is not one (NaN, infinite, negative where the text needs a sign), an `actFloor` under 1e-30 (0 too: the search offers 0.1 to 0.3, and 0.05 is the lowest `check` was run at. Under 0.01 the gate fails: scores that small have more rounding than one in 100,000 boards on edges), a distance, place or price that is not a number, a level of 0, one id twice on a board; and full
+working memory (`Tables.h kList`: 640 rows over the floor, 96 in the short list, 768 book rows once the cap is counted, 96 far heals; `check` prints how much of it the fullest board used). Every `Why` and every capacity has a plant (`Outside.h`), which must be refused for that reason on every board it changes.
+
+## What no board shows
+
+- The hair under the floor of the pool (`- 1e-6f`, twice in `Pick`) and `<` against `<=` at `tieEps`, the floor and the bar of the window. A board parts them only when two scores are a few parts in ten million apart, and
+  there the reference itself hangs on its rounding: `a limit` excuses it by design. Two scores that are equal to the bit pass both forms.
+- A light made PAST THE CAP is no light (`Buffs`: the cap is asked first). Counting it would only keep a ward that `K` better rows beat, which nothing reads but a chain of ties it might part.
 
 ## Traps
+
+- A foe is a bit of a `u32` in the row words, but a PLACE among the five kept ones (`Out::top`) in the pair words.
+- `rel`, `cnt`, `d` and the short list share one piece of `Work` (a union), each alive in its own phase: the relevances until `Facts` ends, the counts inside `CapLimit`, the distances from `Areas` to the last cast, then `Fars`.
+- The list may be over-full (`w.n > kList`) until `Cuts`: whoever walks it before clamps (`Fars`).
 
 - The running decision is never cut by the K-th score. The tail of the ranked list is pruned against the rows scored BEFORE a row, so the tail depends on the generator's order.
 - The cap counts candidates that are MADE (vetoed ones too), in the generator's order. A cooled power attack is made.

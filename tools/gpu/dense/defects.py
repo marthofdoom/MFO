@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
 """tools/gpu/dense/defects.py <list file: specs for check, by blanks> [name part ...] -- defects of the TEXT, what no table can carry (the tables' are Plants.h): each row changes
-one place of a private copy of Dense.h, builds check on it, runs it in shards (shards.sh) and wants boards UNLIKE: a board check calls "on an edge" catches nothing. Text that is no
-longer in Dense.h fails too: the row went stale. TO ADD ONE: a row (name, old, new), and boards that reach it (Gen.h Rare). DN = the build folder of host.sh (which must have run),
-CPUS = the cores, JOBS = shards. "review R<n>" = the defects of the review of D1. Left out, both trivial: R1 (closeRow: < for <=, a reach equal to the strike distance to the bit) and
-R33 (the commit window: < for <=, the same; the window is a bit of Prep.h now, compared in double as the kernel does)."""
+one place of a private copy of Dense.h (or of the header it names), builds check on it, runs it in shards (shards.sh) and wants boards UNLIKE: a board check calls "on an edge" catches nothing. Text that is no
+longer in its header fails too: the row went stale. TO ADD ONE: a row (name, old, new[, a header, else Dense.h[, a tuning of knobs/ it is run under]]), and boards that reach it (Gen.h Rare, Exact). DN = the build folder of host.sh (which must have run),
+CPUS = the cores, JOBS = shards. "review R<n>" = the defects of the review of D1. Left out: R33 (the commit window: < for <=; the window is a bit of Prep.h now, compared in double as the kernel does) and what no board can show, README.md "What no board shows"."""
 import os, re, subprocess, sys
 from concurrent.futures import ThreadPoolExecutor
 ROWS = [
@@ -33,7 +32,7 @@ ROWS = [
     ("review R15: guard line spent by a drink", "B.potion[0] > 0) taunted = 0", "B.potion[0] > 0) taunted += 0"),
     ("review R16: back off press step", "0.6f + 0.2f * static_cast<float>(press - 2)", "0.6f + 0.1f * static_cast<float>(press - 2)"),
     ("review R17: ask six", "have >= 6 ? low - U.tieEps : low", "low"),
-    ("review R18: cap already answered", "&& !(Dyn2(i) >> (nYes + fs) & 1u)", ""),
+    ("review R18: cap already answered", "&& !(Yes(i) >> fs & 1u)", ""),
     ("review R19: step ignores fleeing foe", "if (f.bits & (aPar | aFlee)) continue; if (best < 0", "if (f.bits & aPar) continue; if (best < 0"),
     ("review R20: hand lost redraw", "Mx(U.chanSec, 0.0f) + Mx(U.redraw, 0.0f)", "Mx(U.chanSec, 0.0f)"),
     ("review R21: magicka buys", "w.castsWanted / 3.0f", "w.castsWanted / 4.0f"),
@@ -51,25 +50,39 @@ ROWS = [
     ("review R34: damage cap by a buff", "v > w.bestOff) w.capped = 1", "v > w.bestOff) w.capped = 0"),
     ("review R35: cost tie-break of a channel", "c * ((b & kConc) && (of || hl || ct) ? Mx(0.0f, U.chanSec) : 1.0f)", "c"),
     ("review R36: a foe on a ledge: his own height is not read", "A[0].height > 0.0f ? A[0].height : 120.0f", "120.0f"),
+    ("review R1: a spell that reaches exactly the strike distance is close", "return r > 0.0f && r < strike;", "return r > 0.0f && r <= strike;"),
+    ("a friend who stands exactly at the spell's reach is out of it", "(reach > 0.0f && m.dist > reach)", "(reach > 0.0f && m.dist >= reach)"),
+    ("a level cap bars a foe of that very level", "c > 0.0f && A[t.slot].level > c", "c > 0.0f && A[t.slot].level >= c"),
+    ("a light under the floor speaks for the unread ones", "if (own >= U.floor) known = Mn(known, own);", "known = Mn(known, own);"),
+    ("the raised light takes the last of equals", "Order(w.rid[i]) < Order(w.rid[at])", "Order(w.rid[i]) > Order(w.rid[at])"),
+    ("the decasts come before the bash", "case F::Decast: return -7600 + row;", "case F::Decast: return -7750 + row;"),
+    ("a spot momentum under 1 is a malus", "s *= Mx(1.0f, U.spotMom);", "s *= U.spotMom;", "Dense.h", "spot.txt"),
+    ("the product in a form of its own", "s + (1.0f - s) * mod * s", "s * (1.0f + mod * (1.0f - s))", "Tables.h", "prod.txt"),
+    ("1 - 2^x as a plain difference", "return x < -0.5f ? 1.0f - Exp2(x) :", "return true ? 1.0f - Exp2(x) :", "Tables.h", "less2.txt"),
+    ("a buff has the offense's class fit", "const float fit = Fit<f>(), fitS = Fit<q_, f>()", "const float fit = Fit<F::CastOffense>(), fitS = Fit<q_, f>()", "Dense.h", "classfit.txt"),
+    ("a ward has the offense's class fit", "fitW = Fit<F::CastWard>()", "fitW = Fit<F::CastOffense>()", "Dense.h", "classfit.txt"),
+    ("a power attack has the attack's class fit", "fitP = Fit<F::PowerAttack>()", "fitP = Fit<F::Attack>()", "Dense.h", "classfit.txt"),
+    ("a taunt has the attack's class fit", "fitT = Fit<F::Taunt>()", "fitT = Fit<F::Attack>()", "Dense.h", "classfit.txt"),
 ]
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-DN = os.environ["DN"]; CPUS = os.environ.get("CPUS", "10-15"); PRE = ["taskset", "-c", CPUS, "nice", "-n", os.environ.get("NICE", "19")]; here = f"{ROOT}/tools/gpu/dense"; text = open(f"{here}/Dense.h").read()
+DN = os.environ["DN"]; CPUS = os.environ.get("CPUS", "10-15"); PRE = ["taskset", "-c", CPUS, "nice", "-n", os.environ.get("NICE", "19")]; here = f"{ROOT}/tools/gpu/dense"; text = {f: open(f"{here}/{f}").read() for f in ("Dense.h", "Tables.h")}; ROWS = [r + ("Dense.h", "")[len(r) - 3:] for r in ROWS]
 def link(src, dst):
     if os.path.lexists(dst): os.unlink(dst)
     os.symlink(src, dst)
 def build(at):
-    name, old, new = ROWS[at]; w = f"{DN}/defects/{at}"; inc = f"{w}/inc/gpu"; os.makedirs(f"{inc}/dense", exist_ok=True)
-    if text.count(old) < 1: return None
+    name, old, new, head, _ = ROWS[at]; w = f"{DN}/defects/{at}"; inc = f"{w}/inc/gpu"; os.makedirs(f"{inc}/dense", exist_ok=True)
+    if text[head].count(old) < 1: return None
     for d in ("w0", "w1", "dllequiv"): link(f"{ROOT}/tools/gpu/{d}", f"{inc}/{d}")
     for f in os.listdir(here):
-        if f.endswith(".h") and f != "Dense.h": link(f"{here}/{f}", f"{inc}/dense/{f}")
-    with open(f"{inc}/dense/Dense.h", "w") as f: f.write(text.replace(old, new, 1))
+        if f.endswith(".h") and f != head: link(f"{here}/{f}", f"{inc}/dense/{f}")
+    if os.path.lexists(f"{inc}/dense/{head}"): os.unlink(f"{inc}/dense/{head}")
+    with open(f"{inc}/dense/{head}", "w") as f: f.write(text[head].replace(old, new, 1))
     subprocess.run(PRE + ["g++", "-std=c++23", "-O2", "-march=x86-64-v3", "-ffp-contract=off", "-DMFO_K_STD=1", "-w", "-I", f"{w}/inc", "-I", f"{ROOT}/native", f"{here}/check.cpp"] + [f"{DN}/{o}.o" for o in ("Curves", "Catalogue", "ClassCurves", "Score", "SpellWorth", "Explain")] + ["-o", f"{w}/check"], check=True); return f"{w}/check"
 pick = [i for i, r in enumerate(ROWS) if not sys.argv[2:] or any(p in r[0] for p in sys.argv[2:])]; bad = 0
 with ThreadPoolExecutor(int(os.environ.get("BUILDS", "4"))) as pool:
     for at, exe in zip(pick, pool.map(build, pick)):
         name = ROWS[at][0]
-        if not exe: print(f"defect ({name}): its text is not in Dense.h: STALE", flush=True); bad += 1; continue
-        r = subprocess.run([f"{here}/shards.sh", exe, sys.argv[1], "--show", "0"], capture_output=True, text=True); m = re.search(r"^\| ALL \| (\d+) \| (\d+) \| (\d+) \| (\d+) \|", r.stdout, re.M); os.unlink(exe)
+        if not exe: print(f"defect ({name}): its text is not in {ROWS[at][3]}: STALE", flush=True); bad += 1; continue
+        r = subprocess.run([f"{here}/shards.sh", exe, sys.argv[1], "--show", "0"], capture_output=True, text=True, env=dict(os.environ, PRE=f"knobs:{here}/knobs/{ROWS[at][4]}:" if ROWS[at][4] else "")); m = re.search(r"^\| ALL \| (\d+) \| (\d+) \| (\d+) \| (\d+) \|", r.stdout, re.M); os.unlink(exe)
         n, no, e, u = (int(x) for x in m.groups()) if m else (0, 0, 0, 0); ok = r.returncode == 3 and u > 0; bad += not ok; print(f"defect ({name}): {u} of {n} boards unlike, {e} on an edge, {no} refused: {'CAUGHT' if ok else 'NOT CAUGHT, exit ' + str(r.returncode)}", flush=True)
 print(f"PASS: {len(pick)} of {len(pick)} text defects caught" if not bad and pick else f"FAIL: {bad} of {len(pick)} not caught"); sys.exit(bool(bad) or not pick)

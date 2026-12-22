@@ -312,7 +312,7 @@ Reference for every one of them: `KMovePass.h` of slice G5c and its tape of 2,00
 
 ### 2.5 The 384-candidate cap, exactly
 
-The cap is the DLL's: `maxCandidates = 384` (`Core.h:90`, `iIausMaxCandidates`), read as tuning (`KDecide.h:43`). It keeps the FIRST
+The cap is the DLL's: `kMaxCandidates` (`KTypes.h:429`, `iIausMaxCandidates`), 2048 since 2026-12-21 and 384 when this was written, read as tuning (`KDecide.h:43`). It keeps the FIRST
 `min(count, maxCandidates)` candidates and sets `overCap` (`KDecide.h:125`, `:216-217`). W1's dense form had no cap, which is the whole
 of its 79 unlike picks (and 25 later tries) on the 141 boards past the cap. W1's line "it is the sim's cap" is wrong (review F3).
 

@@ -1,0 +1,3 @@
+# 1 - 2^x NEAR 0 (Tables.h Less2): the heal's weight brings the heal of a scratch (Gen.h Exact: 1 - hp^2 is a hundredth or two) over the floor, where the plain difference is off by more than a score
+# may be. The reference's own number is off there too: many boards of this tuning stand ON AN EDGE ("the reference's own rounding"), none is unlike. It is run for its row of defects.py, no gate
+aw.11=12

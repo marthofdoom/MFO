@@ -39,7 +39,9 @@ namespace Dn {
     //   eLimit  once one of its four limits (tieEps, actFloor, preemptMargin, a rank's floor) moves by a few parts in a million, AND the dense text gives the reference's own answer once ITS copy of that
     //           limit moves so: both scores lie on that limit. (The reference alone proves half: a score of exactly 0.2 on a floor of 0.2 excused 101 boards of a planted error.)
     //   eLight  once the score of ONE LIGHT moves by one unit of its last place. The kernel orders lights by an exact compare of their scores (KDecide.h, a_key and the raised light),
-    //           and a score is a product of rounded factors: its last unit is not determined. Lights only: no other row is ordered by less than tieEps;
+    //           and a score is a product of rounded factors: its last unit is not determined. Lights only: no other row is ordered by less than tieEps. TWO-SIDED as eLimit (re-review F2): the dense text
+    //           gives the reference's own answer once one of ITS lights moves by a unit, AND the two texts order that light and another one unlike (LightsPart): two lights that are equal in both
+    //           are no rounding, and which of them comes first is a rule;
     //   eExact  with its scores put at the value its own formula has WITHOUT rounding (long double, from the reference's inputs, curves and weights): the reference is off by its own
     //           rounding, the dense form is within kScoreOff of the true value. (1 - u^2 at u = 0.985 loses two parts in a million to the last unit of u^2.)
     // kEdgeFree, kEdgeMost: more boards than that on edges is no rounding, the run fails. Seen as shipped: README.md.
@@ -77,8 +79,24 @@ namespace Dn {
     inline bool DenseAtLimit(const Boards& B, Dense& D, std::size_t di, const Answer& plain, int k, Work& w) {
         const Tune was = D.tune; const std::vector<u16> pairs = D.pairs; bool like = false; for (const float s : kHairs) { Nudge(k, s, D.tune.tieEps, D.tune.floor, D.tune.preempt, D.tune.sharp); Out o; std::fill(D.pairs.begin(), D.pairs.end(), u16{ 0 }); Decide(D.T, static_cast<u32>(di), w, o); like = !Compare(B, D, di, plain, o, D.pairs, w).Any(); D.tune = was; if (like) break; }
         D.pairs = pairs; return like; }
-    // i, di: the board's place in B and in D. unlike(an answer of the reference): is the dense answer under test unlike it?
-    template <class Unlike> EdgeKind OnEdge(Boards& B, Dense& D, std::size_t i, std::size_t di, Work& w, Unlike&& unlike) {
+    // the lights of board i as the reference scores them and as the dense text does, before either orders them: a pair a light, in the reference's order; at = its place in Answer::acts
+    struct LightPair { std::size_t at; float ref, den; };
+    inline std::vector<LightPair> LightPairs(const Boards& B, Dense& D, std::size_t i, std::size_t di, const Answer& plain, Work& w) {
+        const BoardK& b = B.host[i]; const std::vector<u16> pairs = D.pairs; HostP hp; Decider<HostP> d(hp, D.T, static_cast<u32>(di), w); d.Scores(); D.pairs = pairs; std::vector<LightPair> out;
+        for (std::size_t k = 0; k < plain.acts.size(); ++k) { const CandidateCore& c = plain.acts[k]; if (!c.f.lightBuff) continue; const Key q = Kernel::KeyOf(c); const float mom = b.mind.hasRunning && q == b.mind.running ? B.T.momentum : b.in.hasSpotAction && q == b.in.spotAction ? std::max(1.0f, B.T.spotActionMomentum) : 1.0f;
+            const auto o = Kernel::Score(c, Kernel::RecentOf(b.mind), b.prof, B.t.tv, Kernel::SetOf(B.t.sets, c.family, c.scrollOf), b.in.rapportRank, plain.bestHeal, mom, 0.0f, nullptr); if (o.vetoed) continue;
+            for (int j = 0; j < K::Min(w.n, kList); ++j) if (d.LightId(w.id[j]) && D.KeyOfId(di, w.id[j] & kIdMask) == q) { out.push_back({ k, o.score, w.score[j] }); break; } }
+        return out; }
+    // light a and another one stand in another order there than here. card: the answer under test is not this text's own, its last units are unknown: two that are a rounding apart, and not equal in both, may part there
+    inline bool LightsPart(const std::vector<LightPair>& l, std::size_t at, bool card) { for (const LightPair& a : l) if (a.at == at) for (const LightPair& x : l) { if (x.at == at) continue; const auto sgn = [](float p, float q) { return (p > q) - (p < q); };
+            if (sgn(a.ref, x.ref) != sgn(a.den, x.den) || (card && Near(a.den, x.den) && a.den != x.den)) return true; } return false; }
+    // the dense text gives `plain` once one of its lights moves by one unit
+    inline bool DenseAtLight(const Boards& B, Dense& D, std::size_t di, const Answer& plain, Work& w) {
+        const std::vector<u16> pairs = D.pairs; bool like = false; HostP hp; Decider<HostP> d(hp, D.T, static_cast<u32>(di), w); d.Scores(); std::vector<int> li; for (int j = 0; j < K::Min(w.n, kList); ++j) if (d.LightId(w.id[j])) li.push_back(j);
+        for (std::size_t k = 0; k < 2 * li.size() && !like; ++k) { Out o{}; std::fill(D.pairs.begin(), D.pairs.end(), u16{ 0 }); d.Scores(); float& s = w.score[li[k / 2]]; s = std::nextafter(s, k % 2 ? 1e30f : 0.0f); d.Cuts(); d.Short(); d.Pick(o); d.Posture(o); like = !Compare(B, D, di, plain, o, D.pairs, w).Any(); }
+        D.pairs = pairs; return like; }
+    // i, di: the board's place in B and in D. unlike(an answer of the reference): is the dense answer under test unlike it? card: that answer is the card's
+    template <class Unlike> EdgeKind OnEdge(Boards& B, Dense& D, std::size_t i, std::size_t di, Work& w, Unlike&& unlike, bool card = false) {
         bool like = false; Answer c; B.Ask(i, c); const Answer plain = c;
         Unrounded(B, i, c); if (!unlike(c)) return eExact;
         for (int k = 0; k < 24 && !like; ++k) { auto& T = B.T; const float eps = T.tieEps, fl = T.actFloor, pre = T.preemptMargin; const auto sh = T.sharp; Sharpness q[5]; std::copy_n(T.sharp.begin(), 5, q);
@@ -86,7 +104,7 @@ namespace Dn {
         if (like) return eLimit;
         // one light: it gets a role of its own (one no row of the board has), whose weight is the next number above or below its own role's
         std::array<float, kRoleTags> role; std::copy_n(B.host[i].prof.role, kRoleTags, role.begin()); std::array<bool, kRoleTags> used{}; for (const auto* l : { &plain.acts, &plain.post, &plain.far }) for (const CandidateCore& q : *l) used[static_cast<std::size_t>(q.role)] = true; std::size_t own = 0; while (own < kRoleTags && used[own]) ++own; if (own == kRoleTags) return eNone;
-        const float* const was = B.host[i].prof.role; B.host[i].prof.role = role.data();
-        for (std::size_t k = 0; k < plain.acts.size() && !like; ++k) { const CandidateCore& q = plain.acts[k]; if (!q.f.lightBuff) continue; for (const float to : { 0.0f, 1e30f }) { role[own] = std::nextafter(role[static_cast<std::size_t>(q.role)], to); B.Ask(i, c, 1, static_cast<int>(k), static_cast<RoleTag>(own)); if (!unlike(c)) { like = true; break; } } }
-        B.host[i].prof.role = was; return like ? eLight : eNone; }
+        const std::vector<LightPair> pairs = LightPairs(B, D, i, di, plain, w); const float* const was = B.host[i].prof.role; B.host[i].prof.role = role.data();
+        for (std::size_t k = 0; k < plain.acts.size() && !like; ++k) { const CandidateCore& q = plain.acts[k]; if (!q.f.lightBuff || !LightsPart(pairs, k, card)) continue; for (const float to : { 0.0f, 1e30f }) { role[own] = std::nextafter(role[static_cast<std::size_t>(q.role)], to); B.Ask(i, c, 1, static_cast<int>(k), static_cast<RoleTag>(own)); if (!unlike(c)) { like = true; break; } } }
+        B.host[i].prof.role = was; return like && DenseAtLight(B, D, di, plain, w) ? eLight : eNone; }
 }

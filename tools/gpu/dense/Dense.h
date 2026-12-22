@@ -224,7 +224,7 @@ namespace Dn {
             });
         }
 
-        // ── 4. the casts ── what is MADE (counts against the 384 and queues questions) is apart from what is SCORED
+        // ── 4. the casts ── what is MADE (counts against the cap and queues questions) is apart from what is SCORED
         [[nodiscard]] DN_FN u32 Dyn(int i) const { return B.rowMask < 0 ? 0u : T.rowMask[B.rowMask + i]; }
         // the foes WillWork refused his row i for, those whose live effects replace the spell's, those WillWork said yes for: a bit a foe
         [[nodiscard]] DN_FN u32 No(int i) const { return B.rowNo < 0 ? 0u : T.rowNo[B.rowNo + i]; }

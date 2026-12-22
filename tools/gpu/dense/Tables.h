@@ -106,7 +106,9 @@ namespace Dn {
     struct Out { u32 verdict, id; float score; u32 bad, n, order[6], made, flags; i32 posture; float postureScore; u32 ask[6], nMove; MoveOut move[3]; float bestHeal; u8 top[8]; };   // made: how many candidates the generator makes (exact only over the cap). posture: a PostureKind, 0 none. top: the slots of the foes he looks at, 0xFF none. pair words, a bit a place in top: bits 0-4 a friend stands in the line, bits 8-12 to ask WillWork about
 
     // ── the working memory of one board ──
-    inline constexpr int kList = 384, kShort = 64, kCapRows = 768, kFarMax = 96;
+    // what one board can fill, each refused by name past it (BadBit). Measured on the 16,384 boards of the largest books recorded (468 made) under the cap of 2048 (KTypes.h) and an act floor of 0.1, the lowest the
+    // search offers, shipped and under 56 random tunings: at most 396 rows over the floor and 57 in the short list, one board of 917,504 past 64 there
+    inline constexpr int kList = 640, kShort = 96, kCapRows = 768, kFarMax = 96;
     struct TgtW { float dist, hp, hpPct, thrO, thrC, thrS, losO, losC, losS, onPl, plT, cur, onPlS, plTS, curS, bCast, bCastC, bCastS, focus, fMag, fPoi, minAlly, by, byLine, byLineR; float fe[7], re[7]; u32 bits; i32 slot; float best, bestRaw; };   // s-values: < 0 = the consideration is off
     struct MemW { float need, needS, urg, claim, los, losS, boost, boostS, focus, dist, missing, inMelee, light, lRank, lightS, lRankS, best, bestAny; u32 bits, hold, fast, fastAny, reached; i32 tier; };
     struct Work {

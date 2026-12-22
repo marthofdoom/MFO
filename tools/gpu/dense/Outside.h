@@ -1,7 +1,7 @@
 #pragma once
 // tools/gpu/dense/Outside.h -- THE PLANTS OF THE REFUSALS: each row puts a board outside the domain of the dense text in one way. check --outside N wants every changed board
 // refused for the row's own reason (Prep.h Why), or, where `why` is wKinds, the rule is WRITTEN and the changed board is answered like the reference. TO ADD A REFUSAL: a row
-// (plants.sh runs them all). `f` changes the board or the file's tuning and says whether it did.
+// (plants.sh runs them all). A `why` of Cap(bit) is a CAPACITY refusal: the board is in the domain, the answer's own bit of Out::bad says what was too small. `f` changes the board or the file's tuning and says whether it did.
 #include "gpu/dense/Gen.h"
 #include "gpu/dense/Prep.h"
 namespace Dn {
@@ -9,6 +9,16 @@ namespace Dn {
     template <class T> T& Rw(const T& x) { return const_cast<T&>(x); }
     inline Kernel::SpellEntryView* BookRow(BoardK& b, int skip = 0) { for (const auto& e : b.sn.book.entries) if (e.source == SpellSource::Spell && e.drop == Prune::Drop::Keep && Prune::FamilyOf(e.nature) != Family::kCount && skip-- == 0) return &Rw(e); return nullptr; }
     inline bool Curve_(Boards& B, Cons c, auto&& f) { f(B.T.curve[static_cast<std::size_t>(c)]); return true; }
+    constexpr int Cap(u32 bit) { return 1000 + static_cast<int>(bit); }
+    // was it refused as row q wants? whyBits: Prep's reasons
+    inline bool RefusedAs(const OutsideRow& q, u32 bad, u32 whyBits) { return q.why >= 1000 ? (bad & static_cast<u32>(q.why - 1000)) != 0 : bad != 0 && (whyBits >> q.why & 1u) != 0; }
+    // one board in 16: a calm fighter with a full pool before three foes or more and a wounded friend out of reach, whose book is n spells of one kind that differ in their form alone
+    template <class Fn> bool Shelf(BoardK& b, Keep& keep, int n, Prune::Nature kind, Fn&& f) {
+        auto& s = b.sn; auto& g = b.gate; if (b.in.seed % 16u || !s.book.entries.count || !s.allies.count || s.foes.count < 3) return false; Kernel::SpellEntryView e = s.book.entries[0]; e.source = SpellSource::Spell; e.drop = Prune::Drop::Keep; e.nature = kind; e.count = 0; e.touch = e.selfDelivery = e.undeadOnly = e.light = e.wall = e.leavesHazard = e.hostileArea = e.concentration = e.twoHanded = e.poisonType = e.allyRoad = false;
+        e.areaUnits = 0.0f; e.levelCap = 0.0f; e.resistAv = -1; e.measured = true; e.onClass = true; e.reach = 800.0f; e.cost = 5.0f; e.damage = 40.0f; e.heal = 60.0f; e.activeOn = {}; e.allyRoadOn = {}; e.lingerFx = {}; e.liveSummon = false;
+        s.guardHeld = s.fleeRun = s.meleeOnly = s.handBusyLeft = s.handBusyRight = s.selfSneaking = false; s.hasBook = s.moveAsk = true; s.drawn = PostureKind::None; g.resolved = false; g.spellsOnClass = true; s.areaPicture = AreaPicture::NotApplicable; s.willWork = {}; auto& me = s.self; me.mp = me.mpMax = 200.0f; me.hp = me.hpMax; me.sneaking = me.sneakClass = false; me.light = 0.0f; s.combatSec = 0.0f; b.mind.hasRunning = false; b.cool = {};
+        const auto at = [&](const Kernel::CombatantView& a, float x) { auto& q = Rw(a); q.x = me.x + x; q.y = me.y; q.z = me.z; q.dist = std::fabs(x); q.sight = Sight::Visible; q.fleeing = q.paralysed = q.noApproach = false; }; for (const auto& a : s.foes) at(a, 700.0f); for (const auto& a : s.allies) { at(a, -2000.0f); Rw(a).hp = a.hpMax * 0.3f; Rw(a).beingHealed = false; }
+        std::vector<Kernel::SpellEntryView> l; for (int i = 0; i < n; ++i) { l.push_back(e); l.back().form = 0xE00000u + static_cast<u32>(i); f(l.back()); } s.book.entries = Keep::Put(keep.bk, std::move(l)); return true; }
 #define DN_O(name, why, ...) { name, why, [](Boards& B, BoardK& b, Keep& keep) -> bool { (void)B; (void)b; (void)keep; __VA_ARGS__ } }
 #define DN_FOE(name, why, ...) DN_O(name, why, if (!b.sn.foes.count) return false; auto& f = Rw(b.sn.foes[b.sn.foes.count - 1]); __VA_ARGS__; return true;)
 #define DN_ROW(name, why, ...) DN_O(name, why, auto* e = BookRow(b); if (!e) return false; __VA_ARGS__; return true;)
@@ -25,6 +35,10 @@ namespace Dn {
         DN_ROW("a spell of infinite range", wNumber, e->reach = kInf), DN_ROW("a spell whose price is not a number", wNumber, e->cost = kNaN), DN_ROW("a spell with a negative price", wNumber, e->cost = -1.0f), DN_T("an infinite melee reach", wNumber, b.sn.meleeReach = kInf), DN_T("the purse is not a number", wNumber, b.sn.book.kit.gold = kNaN),
         DN_O("a bystander whose place is not a number", wNumber, std::vector<AreaActor> l(1); l[0].id = 0xA00u; l[0].x = kNaN; b.sn.areaPicture = AreaPicture::Ready; b.sn.areaActors = Keep::Put(keep.ar, std::move(l)); return true;),
         DN_T("he has no level", wLevel, b.sn.self.level = 0), DN_O("two foes with one id", wTwin, if (b.sn.foes.count < 2) return false; Rw(b.sn.foes[1]).id = b.sn.foes[0].id; return true;), DN_FOE("a foe with his own id", wTwin, f.id = b.sn.self.id),
+        // the capacities: Tables.h kList, kShort, kCapRows, kFarMax, and the cap reached before the first cast
+        DN_O("more rows over the floor than the list holds", Cap(xNonCast), B.T.actFloor = 1e-30f; B.T.maxCandidates = 2048; return Shelf(b, keep, kList / 3 + 8, Prune::Nature::Offense, [](auto&) {});), DN_O("more lights than the short list holds", Cap(xShort), return Shelf(b, keep, kShort + 8, Prune::Nature::Buff, [](auto& e) { e.light = true; });),
+        DN_O("more book rows than the cap counts", Cap(xRows), B.T.maxCandidates = 200; return Shelf(b, keep, kCapRows + 8, Prune::Nature::Buff, [](auto&) {});), DN_O("more heals to walk for than there is room", Cap(xFar), return Shelf(b, keep, kFarMax + 8, Prune::Nature::Heal, [](auto&) {});),
+        DN_O("more made before the first cast than the cap", Cap(xNonCast), B.T.maxCandidates = 1; auto& s = b.sn; if (s.foes.count < 2) return false; s.guardHeld = s.fleeRun = s.meleeOnly = s.selfSneaking = false; s.drawn = PostureKind::Bow; for (const auto& f : s.foes) { Rw(f).noApproach = false; } return true;),
         // the rules that are written
         DN_T("written: he has no stamina", wKinds, b.sn.self.sp = b.sn.self.spMax = 0.0f), DN_T("written: he has no magicka", wKinds, b.sn.self.mp = b.sn.self.mpMax = 0.0f), DN_T("an act floor of 0", wTuning, B.T.actFloor = 0.0f), DN_T("written: the act floor is next to nothing", wKinds, B.T.actFloor = 1e-30f), DN_T("written: the foes have no level", wKinds, for (const auto& f : b.sn.foes) Rw(f).level = 0), DN_T("written: every foe 14,000 units away or more", wKinds, for (const auto& f : b.sn.foes) Rw(f).dist = std::max(f.dist, 14000.0f)),
         DN_O("written: the end of the commit window to a part in a billion", wKinds, if (!b.mind.hasRunning) return false; b.in.commitWindowSec = b.in.now - b.mind.firedAt + ((b.in.seed & 1u) ? 1e-9 : -1e-9); return true;) };
