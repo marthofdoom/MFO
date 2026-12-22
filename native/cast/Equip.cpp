@@ -1217,6 +1217,9 @@ namespace MFO::Actuation {
         // The unequip above stays: it is not an equip, it clears the hand for the cast's own spell
         // placement (Loadout::Prepare, the cast DELIVERY, untouched by the weighting brief).
         RefreshPreference(a_follower, "hand yielded to a cast");
+        // D6 (field 2026-12-22): the off-hand top-up can declare a left weapon in the SAME lap a later rule's cast takes that hand.
+        // Withdraw it now: the ch.17 declaration is rebuilt from the ledger, which no longer holds it (send-on-change inside).
+        if (Logistics::EquipAuthorityLive(id)) DeclareFromLedger(a_follower, "hand yielded to a cast");
         spdlog::info("[equip] {:08X}: {} hold yielded ({}){}", id,
                      right2h ? "two-handed (it takes the left hand too)" : "left-hand", a_why,
                      lastHold ? " -- no hold remains" : "");
