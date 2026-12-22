@@ -680,7 +680,7 @@ namespace Sim {
                 if (keptSig.size() < F.ctl.size()) keptSig.resize(F.ctl.size(), 0); auto& was = keptSig[static_cast<std::size_t>(ci)];
                 if (q.pick.on && !q.pick.fresh && !q.pick.spot && !m.seen && was == sig) { q.pick.askAt = F.now + cfg.commit; if (!q.pick.end) q.pick.until = q.pick.askAt; OracleStats one; one.orderSkip = 1; st.Merge(one); if (subj) stSubj.Merge(one); return; } was = 0; }
             // the pass's own answer, on a copy
-            MV::PartyPicture probe = S.pic; std::vector<MV::Assignment> as; tl_moveFight = &F; MP::Phase3(probe, &MoveProfile, T, as); MP::Adopt(probe, as); MP::Orders(probe, as, T);
+            MV::PartyPicture probe = S.pic; std::vector<MV::Assignment> as; tl_moveFight = &F; SP::Phase3(probe, &MoveProfile, T, as); SP::Adopt(probe, as); SP::Orders(probe, as, T);
             MV::Assignment mine; for (const MV::Assignment& a : as) if (a.who == m.id) mine = a;
             const MV::MoveMode iausMode = probe.party[mi].order.mode;
             // his actions: the three the pass pairs. One that is refused, cooling or only a wish from afar (moveOnly) has no candidate: the order then goes with whatever IAUS does

@@ -8,7 +8,7 @@
 //     --expect-diff   the device side was built with contraction on: the run passes only if the GPU's answers differ
 // Writes "key value" lines to <out>; the last is `verdict PASS|FAIL|SKIPPED ...`. Exit 0 PASS, 1 FAIL, 3 SKIPPED (--gpu off), 2 a HIP error.
 // A launch at or over its limit (kLaunchMs; kSoloMs for ONE long route) is run three times more and judged by the middle time (the desktop's work can
-// land inside a launch's two events: measured, one launch 87 ms and then 11.8 / 12.1 / 11.7). The repeats' answers must be the first launch's, more than
+// land inside a launch: measured, when the two events still stood around it, one launch 87 ms and then 11.8 / 12.1 / 11.7). The repeats' answers must be the first launch's, more than
 // kMaxRepeated repeated launches fail the run, and raw_max_ms / repeated (what was seen first) are in the verdict line.
 // The generator uses no K:: function (both math builds must ask the same questions): a point is a random spot of a random triangle.
 #include "RayCheck.h"
@@ -109,6 +109,7 @@ int main(int argc, char** argv) {
                     // launch: each runs alone (kSoloExpand), judged against kSoloMs. Every launch of more than one query is judged against kLaunchMs (MFO-B1018).
                     std::vector<Query> dq; std::vector<Row> dr(n); std::vector<std::size_t> at0; std::size_t solo = 0;
                     for (int alone = 0; alone < 2; ++alone) for (std::size_t i = 0; i < n; ++i) if ((kind == kPath && one[i].w[8] >= kSoloExpand) == (alone != 0)) { dq.push_back(q[i]); at0.push_back(i); solo += static_cast<std::size_t>(alone); }
+                    if (DevWarm()) Hip("the card does not warm up");   // it idled while the host answered
                     int batch = 1024; const std::size_t many = n - solo;
                     for (std::size_t at = 0; at < n;) {   // the batch grows while a launch stays short (the desktop runs on this GPU)
                         const int room = kind == kPath ? DevLanes() : 1 << 17, m = at >= many ? 1 : static_cast<int>(std::min<std::size_t>({ many - at, static_cast<std::size_t>(batch), static_cast<std::size_t>(room) })); float ms = 0;

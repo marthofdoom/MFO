@@ -15,6 +15,7 @@
 // in reach on the way, and then holds: his own combat movement does not leave the radius. Retreat, flee, a run of card G3 / batch I, a move order and the
 // hold row keep their precedence (today's rules, until G2's one owner): the claim waits under them and its member is not asked.
 #include "iaus_sim/World.h"
+#include "iaus_sim/ShadowPass.h"   // SP: the movement pass, or (run.sh SIM_SHADOW_PASS=1) the pass and its kernel twin compared
 
 namespace Sim {
 
@@ -112,11 +113,11 @@ namespace Sim {
         MoveFill(F); tl_moveFight = &F;
         Tuning t = *ActiveTuning(); if (g_moveFault->noExits) t.spotExitU = 0.0f;
         const EQ::View v = EnvViewOf(F, true);
-        MP::Freeze(S.pic, v, t);
+        SP::Freeze(S.pic, v, t);
         if (g_moveFault->reachBlind || g_moveFault->noPortals) {
-            while (!MP::Phase1(S.pic, v, tl_envScratch, &MoveProfile, t, S.asks, 0.0f)) { if (g_moveFault->reachBlind) for (auto& r : S.pic.work.reach) r.second = Tri::Yes; }
+            while (!SP::Phase1(S.pic, v, tl_envScratch, &MoveProfile, t, S.asks, 0.0f)) { if (g_moveFault->reachBlind) for (auto& r : S.pic.work.reach) r.second = Tri::Yes; }
             if (g_moveFault->noPortals) { for (MV::Spot& s : S.pic.pool) s.portals = {}; for (auto& p : S.pic.work.pairs) p.path.nPortals = 0; for (MV::Member& m : S.pic.party) m.portals = {}; }
-        } else while (!MP::Phase1(S.pic, v, tl_envScratch, &MoveProfile, t, S.asks, MFO::Iaus::kInf)) {}
+        } else while (!SP::Phase1(S.pic, v, tl_envScratch, &MoveProfile, t, S.asks, MFO::Iaus::kInf)) {}
         MFO_G0_SPOTS(S.pic.pool.size(), S.pic.party.size(), S.asks.size())
         if (g_v4.light && g_lightT.sampler && std::any_of(S.pic.party.begin(), S.pic.party.end(), [](const MV::Member& m) { return m.wantsDark; }))   // S4: the point sampler (probe L1), so many spots a window
             for (std::size_t i = 0; i < S.pic.pool.size() && S.pic.light.size() < static_cast<std::size_t>(g_lightT.samples); ++i) { const MV::Spot& s = S.pic.pool[i]; S.pic.light.push_back({ s.key, g_lightScale * F.LightOn(s.p, s.tri) }); }
@@ -141,7 +142,7 @@ namespace Sim {
                 sees = MV::Dist(eye, to) <= T.targetMargin || GeomMemo::CastRay(MemoGeom(F), v, eye, to, tl_envScratch, st, T.targetMargin).clear; }
             out.push_back({ a.spot, a.viewer, sees ? Tri::Yes : Tri::No, F.now, { o->c.x, o->c.y, o->c.z } }); }
         F.t.moveRays += static_cast<long>(out.size()); g_moveRays += static_cast<long long>(out.size());
-        MP::Answer(S.pic, out, *ActiveTuning());
+        SP::Answer(S.pic, out, *ActiveTuning());
         g_moveNs += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
     }
 
@@ -194,12 +195,12 @@ namespace Sim {
         r.mode = m; r.p = stands ? w.p : EQ::Vec3{ x.c.x, x.c.y, x.c.z }; r.tri = stands ? w.tri : x.nav.tri; r.leashR = t.orderLeash; r.arriveR = t.orderArrive; return r; }
     inline void MoveClose(Fight& F) {
         MoveState& S = *F.move.s; const auto t0 = std::chrono::steady_clock::now(); tl_moveFight = &F;
-        std::vector<MV::Assignment> as; PicksBefore(F); MP::Phase3(S.pic, &MoveProfile, *ActiveTuning(), as); PicksAfter(F, as); MP::Adopt(S.pic, as);
+        std::vector<MV::Assignment> as; PicksBefore(F); SP::Phase3(S.pic, &MoveProfile, *ActiveTuning(), as); PicksAfter(F, as); SP::Adopt(S.pic, as);
         g_moveNs += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();
         S.last = as;
         if (g_road == Road::Strict) {
             std::vector<MV::MoveOrder> was; for (const MV::Member& m : S.pic.party) was.push_back(m.order);
-            MP::Orders(S.pic, as, *ActiveTuning());
+            SP::Orders(S.pic, as, *ActiveTuning());
             for (MV::Member& m : S.pic.party) { Body* x = F.Find(m.id); if (!x || x->ctl < 0) continue; MoveClaim& q = S.claim[static_cast<std::size_t>(x->ctl)];
                 if (q.pick.on && q.pick.spot && m.commit.on && m.commit.key == q.pick.key && m.order.mode != q.pick.mode && m.order.mode != MV::MoveMode::Free) { const MV::MoveOrder& w = was[static_cast<std::size_t>(&m - S.pic.party.data())]; m.order.mode = q.pick.mode; m.order.gen = w.gen + (m.order.Same(w) ? 0u : 1u); }   // S5-C: the place, in the mode it was given
                 MV::MoveOrder o = m.order; if (S.force != Force::None && x->ctl == 0) { S.forced = o; if (S.forceRule) S.forceRule(F, S.forced); if (S.forced.mode != MV::MoveMode::Free && S.forced.mode != MV::MoveMode::kCount) ++S.forceUsed; o = S.forced; const MV::MoveOrder& stands = q.nextAt >= 0.0 ? q.next : q.order; o.gen = S.forceGen + (o.Same(stands) && (o.mode == MV::MoveMode::Free || q.phase != StrictPhase::Ended) ? 0u : 1u); S.forceGen = o.gen; }   // an order that ended is filed again when its rule fires again (F9)

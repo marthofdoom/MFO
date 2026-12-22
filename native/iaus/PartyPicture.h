@@ -59,6 +59,12 @@ namespace MFO::Iaus::Move {
         std::vector<RayAsk> asked;                     // filed this window, not answered yet
     };
 
+    // Work's half of what the pass's text calls (the kernel's: kernel/KMoveTypes.h): Work{}, the walks asked for, one more, the candidate points given up.
+    inline void RenewWork(Work& a_w) { a_w = Work{}; }
+    [[nodiscard]] inline bool SetWalks(std::vector<Work::Walked>& a_l, std::size_t a_n) { a_l.assign(a_n, {}); return true; }
+    inline void AddWalk(std::vector<Work::Walked>& a_l, FormID a_who) { a_l.push_back({ a_who, {} }); }
+    inline void DropPoints(Work& a_w) { a_w.points.clear(); }
+
     struct PartyPicture {
         // INPUT, filled by the holder before Freeze
         std::uint64_t envStamp = 0;                    // View::stamp the caches below were made on (Freeze keeps it)
