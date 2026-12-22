@@ -1,0 +1,13 @@
+# A CLASS FIT A FAMILY (Dense.h Fit): every family that has the consideration gets a curve of its own, off class (a mastered ability) and in the strict emergency reading, whose off-class value is the curve at 0
+x.emergencyOnlyMastered=1
+x.emergencyStrictAt=0.1
+t.emergencyHpHigh=0.95
+*:0.21.floor=0.30
+*:1.21.floor=0.55
+*:2.21.floor=0.80
+*:9.21.floor=0.35
+*:10.21.floor=0.45
+*:11.21.floor=0.55
+*:12.21.floor=0.65
+*:13.21.floor=0.75
+*:14.21.floor=0.85
