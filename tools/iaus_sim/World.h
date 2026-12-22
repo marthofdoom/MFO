@@ -510,7 +510,7 @@ namespace Sim {
         std::uint64_t avHold = 0; std::int64_t avHoldWin = -1;   // an oracle stream: the 6 s window whose draws stay the fight's own
         [[nodiscard]] static std::int64_t AvWindow(double t) { return static_cast<std::int64_t>(t / 6.0); }
         std::uint64_t avSeed = 0;                  // ch.32: the per (foe, follower, 6 s window) draws come from a hash of this, never from R
-        bool estimates = true;                     // fill the Snapshot's estimate inputs (iaus/Estimate.h) as the game's gather will   // card I6: the game fills Combatant::taunted
+        bool estimates = g_estimates;              // fill the Snapshot's estimate inputs (iaus/Estimate.h) as the game's gather will   // card I6: the game fills Combatant::taunted
         Tally t;
         std::uint32_t nextId = 1;
         std::FILE* trace = nullptr;   // --trace: one line per event (never set in a rollout copy)

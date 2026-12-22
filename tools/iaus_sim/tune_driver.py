@@ -112,6 +112,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import store as storemod  # noqa: E402  (tools/iaus_sim/store.py: the result store, S1a item 2)
+import ship_config as shipcfg  # noqa: E402  (which game the driver plays: --ship, the configurations' switches)
 import importlib.util as _ilu  # noqa: E402
 _spec = _ilu.spec_from_file_location("mfo_live_table", os.path.join(os.path.dirname(os.path.abspath(__file__)), "live", "table.py"))
 livetab = _ilu.module_from_spec(_spec)   # tools/iaus_sim/live/table.py: THE LIVE TABLE (CA-1), loaded by path so live/ never shadows a module name
@@ -161,7 +162,7 @@ SPEC_RULE_TEXT = """SPECIALIZED RULE (train world L; fixed before any specialize
   built-in world and are PLACEHOLDERS on L until a round measures L's own J spread.
   places (v4): L's train places (the hash split) for every search and gate, L's hash-held-out places and held-out books for the held-out
   checks; L's disjoint held-out places (<L>/heldout) are read by no stage of this round."""
-CONFIGS = {"g3": [], "off": ["--stealth", "off"], "shipped": ["--stealth", "off", "--no-fill-swing", "--no-estimates"]}
+CONFIGS = shipcfg.CONFIGS   # ship_config.py: the one place that states a configuration's switches (g3, off, shipped) and the ship mode
 BETA1_TREE = "melee,ranged,mage,knight,warrior,mercenary,archer,thief,evoker,conjurer,healer,warlock".split(",")
 BASE = ["melee-off", "ranged-off", "mage-off"]
 CELLS = BETA1_TREE + BASE
@@ -310,12 +311,14 @@ def sha(path):
     return _HASH[k]
 
 
-def ident(world, binary=None, loot=False):
+def ident(world, binary=None, loot=False, cfg="g3"):
     """EVERYTHING a result of this world depends on besides its arguments: the simulator binary (PotionWorth.h and every curve are
     compiled into it), the world's .sim.json and .combatmods.json, and its potion-worth table. Part of every cache key, so a result
     measured on another binary, another list extract or another potion table is never replayed as this one's. loot: a run of the loot
     world (`epi:` / `lootrep:`): with --loot-places it also depends on <set>.loot.json and, in every --world, on the library of places."""
-    out = ["bin:" + sha(binary or A.bin)]
+    # The ship mode, the hash of the game's switches and the configuration's expanded switches (sim-matches-game-plan.md 3.7, trap T2): a key holds only the
+    # configuration's NAME. No key from before the ship table has them, so none of its rows is served. Loot episodes hold fights too; logistics rows carry them for one rule.
+    out = ["bin:" + sha(binary or A.bin), shipcfg.identity(), shipcfg.config_ident(cfg)]
     places = (getattr(A, "loot_places", "") or "") if loot else ""
     if getattr(A, "world", "") == "v4" or places:   # the library of places is test input like a list: another library is another world
         out.append("env:" + env_ident())
@@ -414,7 +417,7 @@ def key_of(world, classes, cfg, curves, sets, binary):
         extra = ["loot-places:" + (getattr(A, "loot_places", "") or "fixtures"), "eps:%d" % CFG["loot_eps"]]   # sim v4 batch L: an episode run depends on where it is played
     if classes.startswith(("epi:", "logi:")) and LIVE_LOOT:   # CA-1: the live loot-side values (not in the wrapper, so not in ident)
         extra.append("liveloot:" + hashlib.sha256(LIVE_LOOT.encode()).hexdigest()[:16])
-    return json.dumps([world, classes, cfg, sorted(curves), sets or "", ident(world, binary, loot=classes.startswith("epi:"))] + extra, separators=(",", ":"))
+    return json.dumps([world, classes, cfg, sorted(curves), sets or "", ident(world, binary, loot=classes.startswith("epi:"), cfg=cfg)] + extra, separators=(",", ":"))
 
 
 V4_TRAIN = ["--env-set", "all", "--env-hold", "train", "--books", "field"]   # the tune's world since sim v4 batch C: the library's train places, field-size books
@@ -491,13 +494,15 @@ def env_index():
 
 
 def world_flags(world, sim_flags, env_set="all"):
-    """The simulator switches of every run: `--world <v2|v3|v4>` first, then (v4) the library's TRAIN places and field-size books, then
+    """The simulator switches of every run: `--ship <mode>` (ship_config.py, always said), `--world <v2|v3|v4>`, then (v4) the library's TRAIN places and field-size books, then
     --sim-flags (so `--sim-flags "--books lab"` or "--env-hold all" still wins). --sim-flags may not name the world itself.
     env_set: the set of places (v4). "all" = V4_TRAIN (the generalized round); a specialized round (D4 = A) plays its list's own set."""
     flags = (sim_flags or "").split()
     if "--world" in flags:
         raise SystemExit("--sim-flags may not carry --world: use the driver's own --world v2|v3|v4")
-    return ["--world", world] + ((["--env-set", env_set] + V4_TRAIN[2:]) if world == "v4" else []) + flags
+    if "--ship" in flags or "--ship-set" in flags:
+        raise SystemExit("--sim-flags may not carry --ship or --ship-set: use the driver's own, they are part of the round's identity")
+    return shipcfg.ship_args() + ["--world", world] + ((["--env-set", env_set] + V4_TRAIN[2:]) if world == "v4" else []) + flags
 
 
 def hold_bin(binary=None):
@@ -576,7 +581,8 @@ def run_worker(cmd):
 # A worker's job joins the simulator's stderr to its stdout (sim.cpp main, --serve). A direct run's text is stdout only, so a text run on a
 # worker drops the lines the simulator writes to stderr in a normal run, and its text is the direct run's byte for byte (S1a item 6;
 # proven on every text kind, s1a-driver log). One table: a new stderr line of a normal run is a row here, else it would be stored.
-STDERR_LINES = (re.compile(r"^ENV SKIPPED \d+ anomalous place\(s\):.*\n", re.M),)
+STDERR_LINES = (re.compile(r"^ENV SKIPPED \d+ anomalous place\(s\):.*\n", re.M),
+                re.compile(r"^SHIP mode=\w+ hash=.*\n", re.M))   # Ship.h Line(): every run says which game it played
 
 
 def worker_stdout(out):
@@ -4187,6 +4193,7 @@ def render_md():
     if TW() != "builtin":   # only a specialized round names it: a generalized summary.md is what it was
         L[-1:-1] = ["", "SPECIALIZED for %s (--train-world %s): every value is trained and gated on %s, on its own places and potion table. Rule: summary.json rule_specialized "
                         "(SPEC_RULE_TEXT, train-world plan S1). Not specialized yet: logistics and loot (slice S4). The table ships on %s only after the compare (slice S2)." % (TW(), TW(), TW(), TW())]
+    L += shipcfg.summary_lines(SUMMARY.get("config", {}).get("ship"))
     if "rejudge" in s:
         L += ["## Re-judged values", "", "| Spec | Train | Verdict |", "|---|---|---|"]
         L += ["| `%s` | %+.2f (se %.2f) | %s |" % (r["spec"], r.get("train", [0, 0])[0], r.get("train", [0, 0])[1], r["why"]) for r in s["rejudge"]] + [""]
@@ -4585,8 +4592,9 @@ def wrapper_texts(binary, flags, world):
     with them. CA-1: the live combat values come AFTER the round's switches and BEFORE every command's own (the last value of a knob stands:
     checked on the real binary for --curve and --set); without --live, or with an empty table, the text is byte for byte what it was."""
     flags = list(flags) + live_wrapper_args()
-    body = "#!/bin/sh\n# tune_driver --sim-flags wrapper: binary sha256 %s\nexec %s %s \"$@\"\n" % (sha(binary), binary, " ".join(flags))
-    hbody = "#!/bin/sh\n# tune_driver held-out wrapper: binary sha256 %s\nexec %s %s \"$@\"\n" % (sha(binary), binary, " ".join(flags + (HOLD_FLAGS if world == "v4" else HOLD_FLAGS[2:])))
+    cfgs = shipcfg.configs_hash()   # a configuration edited in Python is another wrapper, so its behaviour ids are measured again
+    body = "#!/bin/sh\n# tune_driver --sim-flags wrapper: configs %s, binary sha256 %s\nexec %s %s \"$@\"\n" % (cfgs, sha(binary), binary, " ".join(flags))
+    hbody = "#!/bin/sh\n# tune_driver held-out wrapper: configs %s, binary sha256 %s\nexec %s %s \"$@\"\n" % (cfgs, sha(binary), binary, " ".join(flags + (HOLD_FLAGS if world == "v4" else HOLD_FLAGS[2:])))
     return body, hbody
 
 
@@ -4636,6 +4644,18 @@ def followup_args(a, default_stages):
     if getattr(a, "builtin_worth", None):
         raise SystemExit("--followup measures the built-in world's potion worth itself (prep, <out>/potworth-builtin.txt, under the round's flags): --builtin-worth is refused")
     a.builtin_worth = os.path.abspath(os.path.join(a.out, "potworth-builtin.txt"))
+
+
+def ship_same_folder(a, ship):
+    """A folder's decisions belong to one game: a resume under another --ship / --ship-set (or, outside legacy, another state of the game) is refused."""
+    p = os.path.join(a.out, "summary.json")
+    try:
+        old = json.load(open(p)).get("config") if os.path.exists(p) else None
+    except ValueError:
+        return   # cut off by a kill: nothing of it is carried over
+    why = shipcfg.same_game(old.get("ship"), ship) if old else ""
+    if why:
+        raise SystemExit("--out %s: %s: give this round its own --out; refused before any work" % (a.out, why))
 
 
 def choosable_cells(binary):
@@ -4708,6 +4728,10 @@ def main():
     ap.add_argument("--oracle-gate", action="store_true", help="CA-1: the joint gate also plays the whole table and its base on the class oracle's gap fights (oracle_gate_check) and fails when the "
                     "oracle gap rises beyond noise (marth 12-15: every round is against the oracle where there is one). The combat rounds' manifests set it")
     ap.add_argument("--emit-redo", action="store_true", help="render again the dashboard files of sweeps whose render was dropped or failed (or, from a driver before S1a, only submitted)")
+    ap.add_argument("--ship", choices=shipcfg.MODES, default="legacy", help="which game the fights play (ship_config.py, shipped/ship_rows.py): legacy (default until slice SG-5) = the lab's own switches; "
+                    "game = every bound switch as the game ships it; target = the game's plus the roads that wait for a field test. Part of every store key; a folder keeps the mode it began with")
+    ap.add_argument("--ship-set", default="", help="one or more of the simulator's switches on top of --ship, e.g. fillSwing=off")
+    ap.add_argument("--ship-accept", metavar="HASH", help="go on with a binary whose game (its hash) is not this tree's any more: a round that began before the tree moved. Recorded in the summary")
     A = ap.parse_args()
     global ALLOW_SIGHT_KNOBS
     ALLOW_SIGHT_KNOBS = bool(A.sight_knobs)
@@ -4728,6 +4752,8 @@ def main():
     A.worlds = A.worlds.split(",")
     check_train_world(A)   # the specialized round's refusals (train-world plan 3.5), before any work
     A.bin = os.path.abspath(A.bin)
+    ship = shipcfg.start(A.bin, A.ship, A.ship_set, A.ship_accept)   # the binary plays the game this tree ships, or nothing runs
+    ship_same_folder(A, ship)
     apply_cells(A)
     if A.world == "v4" and not os.path.exists(env_index()):
         raise SystemExit("--world v4 needs the library of places: %s is missing (tools/envextract builds it; MFO_ENV_CACHE points elsewhere). --world v3 is the plane." % env_index())
@@ -4765,7 +4791,7 @@ def main():
                     log(line)
         except ValueError:
             pass   # cut off by a kill: every stage it held replays from the cache
-    SUMMARY["config"] = dict(CFG, smoke=A.smoke, worlds=A.worlds, bin=A.bin, sim_flags=A.sim_flags, world=A.world, knobs=A.knobs, cells=A.cells, unfinished=A.unfinished, cell_list=list(CELLS), bin_sha=bin_sha, classes=A.classes, stages=A.stages, store=A.store)
+    SUMMARY["config"] = dict(CFG, smoke=A.smoke, worlds=A.worlds, bin=A.bin, sim_flags=A.sim_flags, world=A.world, knobs=A.knobs, cells=A.cells, unfinished=A.unfinished, cell_list=list(CELLS), bin_sha=bin_sha, classes=A.classes, stages=A.stages, store=A.store, ship=ship)
     if TW() != "builtin":   # ONLY when specialized: a generalized summary.json keeps its keys byte for byte
         SUMMARY["config"]["train_world"] = TW()
         SUMMARY["config"]["spec_rule"] = dict(SPEC_RULE)
@@ -4776,6 +4802,7 @@ def main():
                            "newest_round": LIVE["history"][-1]["id"] if LIVE["history"] else None}
     c = STORE.counts()
     log("START%s stages=%s worlds=%s store=%s (%d rows, %d texts)" % (" (SMOKE)" if A.smoke else "", A.stages, ",".join(A.worlds), A.store, c["rows"], c["texts"]))
+    log("SHIP %s: %s; %d switch(es) of the game the simulator does not model (summary.md)" % (shipcfg.identity(), " ".join("%s=%s" % kv for kv in sorted(ship["values"].items())), len(ship["unmodelled"])))
     if LIVE is not None:
         log("LIVE table %s (%d rows, newest round %s)%s: %s" % (livetab.sha(LIVE), len(LIVE["rows"]), SUMMARY["live"]["newest_round"],
             " -- REVALIDATE: the live table against the compiled one, nothing ships" if A.revalidate else "", "every base arm of this round is it (the wrapper)" if not A.revalidate else "the wrapper carries no live value"))

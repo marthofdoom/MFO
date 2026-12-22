@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Build and run the offline IAUS combat simulator v2 with the host compiler. Host-only, never in the DLL.
 # Usage: tools/iaus_sim/run.sh [--list <sim.json>] [--seed N] [--fights N] [--threads N] [--compare <baseline>] [--baseline <out>]
+#        [--ship legacy|game|target] [--ship-set <switch>=<v>[,...]] [--print-shipped] (which game the fights play, shipped/ship_rows.py; default legacy = the lab's own switches. TO ADD A SWITCH: one row there)
 #        [--stealth off|g1|hide|g3] (default g3: every stealth / disengage road of T2 modelled) [--sneak-profile vanilla|steep|list]
 #        T2 batch S (iaus-sim-v2.md section 31), every road ON by default:
 #        [--t2 off] (every road off + the feet stop = the lab of section 30: 78.11 at g3, 76.69 at --stealth off for --classes beta1)

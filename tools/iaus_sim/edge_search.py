@@ -21,8 +21,7 @@ METHOD (one value at a time, so every number in the table has its own evidence):
   accept      the best value is kept only when ALL of these hold:
                 1. train:   d > 2 se and d >= 0.30 J                         (it beats the noise on the seeds it was picked on)
                 2. holdout: on seeds 1001..1000+N, never used to pick, d > 0 and d > 1 se   (the pick is not a selection artefact)
-                3. gates:   on train + holdout seeds, `--stealth off` and the game as shipped (`--stealth off --no-fill-swing
-                            --no-estimates`) lose nothing: d >= -1 se and d >= -0.5 J (Thief and Mercenary -0.25 J)
+                3. gates:   on train + holdout seeds, the configurations `off` and `shipped` (ship_config.py) lose nothing: d >= -1 se and d >= -0.5 J (Thief and Mercenary -0.25 J)
               anything else is reported as "kept: does not beat noise" and the shared value stays.
   progress    after every finished sweep ONE normal results file is written to the simulator's runs directory for the value the sweep
               kept (the winner, else the baseline), its label naming the sweep and its verdict, so the dashboard shows the search
@@ -40,7 +39,10 @@ import subprocess
 import sys
 import threading
 
-CONFIGS = {"g3": [], "off": ["--stealth", "off"], "shipped": ["--stealth", "off", "--no-fill-swing", "--no-estimates"]}
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ship_config as shipcfg  # noqa: E402
+
+CONFIGS = shipcfg.CONFIGS   # ship_config.py: the one place that states a configuration's switches
 BETA1_TREE = "melee,ranged,mage,knight,warrior,mercenary,archer,thief,evoker,conjurer,healer,warlock".split(",")
 BASE = ["melee-off", "ranged-off", "mage-off"]
 CASTERS = {"mage", "evoker", "conjurer", "healer", "warlock", "mage-off"}   # by the cell's FAMILY: a melee / ranged base cell may know a spell, but its resource potion is stamina
@@ -85,7 +87,7 @@ def list_args():
 
 
 def run_sim(extra):
-    cmd = [ARGS.bin, "--no-json", "--threads", "1"] + list_args() + extra
+    cmd = [ARGS.bin] + shipcfg.ship_args() + ["--no-json", "--threads", "1"] + list_args() + extra
     return subprocess.run(cmd, capture_output=True, text=True).stdout
 
 
@@ -96,7 +98,7 @@ def emit_run(classes, label, curves=(), sets=None):
     search runs stay --no-json. Small on purpose: 4 fights per cell, a 2 + 1 fight gap pass."""
     if not ARGS.emit_runs:
         return
-    cmd = [ARGS.bin, "--threads", "2", "--classes", classes, "--fights", "4", "--class-oracle", "2", "--gap-scenarios", "1", "--label", label]
+    cmd = [ARGS.bin] + shipcfg.ship_args() + ["--threads", "2", "--classes", classes, "--fights", "4", "--class-oracle", "2", "--gap-scenarios", "1", "--label", label]
     cmd += list_args()
     for c in curves:
         cmd += ["--curve", c]
@@ -447,7 +449,11 @@ def main():
     ap.add_argument("--jobs", type=int, default=8)
     ap.add_argument("--out")
     ap.add_argument("--no-emit-runs", dest="emit_runs", action="store_false", help="do not write one results JSON per finished sweep")
+    ap.add_argument("--ship", choices=shipcfg.MODES, default="legacy", help="which game the fights play (ship_config.py)")
+    ap.add_argument("--ship-set", default="", help="simulator switches on top of --ship")
+    ap.add_argument("--ship-accept", metavar="HASH", help="go on with a binary whose game is not this tree's any more")
     ARGS = ap.parse_args()
+    shipcfg.start(ARGS.bin, ARGS.ship, ARGS.ship_set, ARGS.ship_accept)   # the binary plays the game this tree ships, or nothing runs
     if ARGS.list and not ARGS.potion_worth:
         ap.error("--list needs --potion-worth <table> (tools/iaus_sim/potion_worth.py --list ... --out <table>) or --potion-worth legacy")
     POOL = cf.ThreadPoolExecutor(max_workers=ARGS.jobs)

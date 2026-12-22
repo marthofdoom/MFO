@@ -11,10 +11,11 @@
 #   --no-tests: skip item 5 (the pass / fail suites, which run on this worktree only).
 #
 # THE ITEMS (the plan's list):
+#   0. the ship check on the binary just built (shipped/ship_table.py --check --bin): fails first, nothing else runs.
 #   1. the committed baselines' shapes (beta1, 8 fights, seed 1): --world v2, v3, v4, v4 --consumables on, and v4 on the position roads
 #      point / pinned / strict, each under --utility v1 and under the default (team). stdout + the --baseline metric file.
 #   2. the tune's J shape (tune_driver.py sim_cmd: --print-switch --fights 48, the v4 train places, --consumables on) for the 15 cells x
-#      the 3 configs (g3, off, shipped), seeds 1 to 8.
+#      the 3 configs of ship_config.py (g3, off, shipped), seeds 1 to 8.
 #   3. the gap oracle shape (tune_driver.py gap_cmd with ORACLE_CUTS, --spell-regret, --gap-dump, --oracle-dump) for knight, archer,
 #      mage, healer, seeds 6001 and 6002, one natural fight each (the driver plays 4 + 1 scenario: the code path is the same).
 #   4. --mode-test (flat and on the places), --spot-test, a loot report, --util-test, --mode-unit, --env-test.
@@ -36,6 +37,12 @@ if [[ -n "${SIM_NEW_BIN:-}" ]]; then NB="$SIM_NEW_BIN"; else NB="$PD/new/sim"; m
 BH="$(sha256sum "$BB" | cut -c1-16)"; NH="$(sha256sum "$NB" | cut -c1-16)"
 echo "PROOF base $BB ($BH)  new $NB ($NH)  quick=$QUICK"
 
+# 0. THE SHIP CHECK (shipped/ship_table.py): the tree's table fits the game's files and the binary just built plays them. A failure ends the battery here.
+python3 -B "$ROOT/tools/iaus_sim/shipped/ship_table.py" --check --bin "$NB" || { echo "PROOF FAIL (item 0: the ship check)"; exit 1; }
+# Every job plays --ship legacy (the committed baselines' world), SAID to a binary that knows the switch.
+ship_of() { "$1" --print-shipped >/dev/null 2>&1 && echo "--ship legacy"; return 0; }
+SHIP_BASE="$(ship_of "$BB")"; SHIP_NEW="$(ship_of "$NB")"; echo "PROOF mode: base '${SHIP_BASE:-(no ship table)}', new '$SHIP_NEW'"
+
 W4="--world v4 --env-set all --env-hold train --books field --consumables on"
 CELLS="melee ranged mage knight warrior mercenary archer thief evoker conjurer healer warlock melee-off ranged-off mage-off"
 SEEDS="1,2,3,4,5,6,7,8"; GAPC="knight archer mage healer"; [[ $QUICK == 1 ]] && { SEEDS="1,2"; GAPC="knight archer"; }
@@ -45,7 +52,8 @@ for u in v1 team; do
     for w in "v2" "v3" "v4" "v4 --consumables on" "v4 --position-road point" "v4 --position-road pinned" "v4 --position-road strict"; do
         J "base.$u.${w// /_}" "--no-json --utility $u --world $w --classes beta1 --fights 8 --seed 1 --baseline @B@"; done; done
 for c in $CELLS; do for cfg in g3 off shipped; do
-    case $cfg in g3) X="";; off) X="--stealth off";; shipped) X="--stealth off --no-fill-swing --no-estimates";; esac
+    X="$(python3 -B "$ROOT/tools/iaus_sim/ship_config.py" --print-config "$cfg")" || exit 1   # the one place that states a configuration's switches
+    X="${X#--ship legacy}"   # the mode itself is said by run1 (ship_of), a base from before the ship table has no such switch
     J "j.$c.$cfg" "--no-json --print-switch --classes $c --fights 48 $W4 --seeds $SEEDS $X"; done; done
 for c in $GAPC; do for s in 6001 6002; do
     J "gap.$c.$s" "--no-json --seed $s --classes $c --fights 1 --rating 0 --class-oracle 1 --gap-scenarios 0 --gap-dump --oracle-subject-only $W4 --spell-regret --oracle-prune target --oracle-pair 0.10 --oracle-nmin 4 --oracle-dump @D@"; done; done
@@ -58,18 +66,18 @@ J "t.util-test" "--no-json --util-test"
 J "t.loot" "--no-json --classes beta1 --loot-report 2 --seeds 1,2"
 
 # one job = one binary, one thread count. Output dir: by binary hash (a base run is reused).
-run1() {   # run1 <bin> <hash> <threads> <name> <args>
+run1() {   # run1 <bin> <hash> <threads> <name> <args> <ship args>
     local d="$PD/out-$2-t$3"; mkdir -p "$d"; local o="$d/$4"
     [[ -s "$o.done" ]] && return 0
     local a="${5//@B@/$o.baseline}"; a="${a//@D@/$o.dump}"; rm -f "$o.baseline" "$o.dump"
     # shellcheck disable=SC2086
-    taskset -c "$CPUS" nice -n 10 "$1" --threads "$3" $a >"$o.out" 2>"$o.err"; echo "rc=$?" > "$o.rc"
+    taskset -c "$CPUS" nice -n 10 "$1" $6 --threads "$3" $a >"$o.out" 2>"$o.err"; echo "rc=$?" > "$o.rc"
     echo 1 > "$o.done"
 }
 export -f run1; export PD CPUS
-while IFS=$'\t' read -r name args; do for t in 1 8; do printf '%s\t%s\t%s\t%s\t%s\n' "$BB" "$BH" "$t" "$name" "$args"; printf '%s\t%s\t%s\t%s\t%s\n' "$NB" "$NH" "$t" "$name" "$args"; done; done < "$JOBS" \
+while IFS=$'\t' read -r name args; do for t in 1 8; do printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$BB" "$BH" "$t" "$name" "$args" "$SHIP_BASE"; printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$NB" "$NH" "$t" "$name" "$args" "$SHIP_NEW"; done; done < "$JOBS" \
     | awk -F'\t' '{ print ($4 ~ /^gap\.mage|^gap\.healer/ ? 0 : 1) "\t" $0 }' | sort -s -k1,1n | cut -f2- \
-    | xargs -d '\n' -P "$NJ" -I{} bash -c 'IFS=$'"'"'\t'"'"' read -r b h t n a <<<"$1"; run1 "$b" "$h" "$t" "$n" "$a"' _ {}
+    | xargs -d '\n' -P "$NJ" -I{} bash -c 'IFS=$'"'"'\t'"'"' read -r b h t n a s <<<"$1"; run1 "$b" "$h" "$t" "$n" "$a" "$s"' _ {}
 
 # THE NORMALISATION (only for comparing, never stored): the wall clock (the DECISIONS table's dec.us column, "ms each", "wall N s") and
 # the per-run file names the battery itself chose (its --baseline / --oracle-dump paths) are blanked. Everything else is compared as printed.
