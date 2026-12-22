@@ -2728,7 +2728,13 @@ Not breaks: the horizon (rollouts run to the fight's end), U at a death, twins a
 - `--oracle-digest <file>` with `--oracle-digest-every N`: one JSON line a watched race of the subject (the race's rollouts only, not the confirmation). The state is digested every 15 ticks and at the end.
 - `--oracle-digest-loose <file>`: a second digest without the fields the file names. It is NOT sound and may never become a cut. It answers "how much more would merge if stale memory were let go, and how often is that wrong".
 - `--digest-test`: 29 rows. Copies equal in digest play on to the same end. One bit planted in any of 813 (road off) or 1289 (strict) fields moves the digest. What the digest leaves out (the report's counters, the movement pass's caches) is replaced and the fight ends the same. **To add a field to a struct the fight holds: the build breaks in `Digest.h` until the field is named there.** Name it, and mark it REPORT only when every reader has been read.
-### 32.3 B1, the verdict from the races: the plan's label is biased, the repaired one holds and is worth 1.64
+### 32.3 B1, the verdict from the races: the plan's label is biased, the repaired one holds and is worth 1.64 against paired fights, 0.92 against what the check reads
+
+**The correction (review, 2026-12-22), read before the ratios.** Every ratio in the two tables below is against the paired uO - uI.
+The check does not compute that. Its lead is the mean oracle score of the Stand arm less the mean oracle score of the Free arm
+(`residue_arms.py`, `ModeSet.h` returns `Utility(F)`), with no IAUS fight subtracted. Pooled inside the cells the variances are:
+uO 2984, uO - uI 5822, `call` 3240, the mix 1941. So against var(uO), in fights: **`call` 0.92 (worse than no label), the mix 1.54**
+(archer 1.67, knight 1.45). The "baseline is worth 1.95" line below is only var(uO - uI) / var(uO), which today's check already has.
 
 **What was run.** The pilot's command with `--oracle-label 32`, one job a fight: archer and knight, generated set, scenarios 0 to 5, lucks 0 to 15, so 192 fights in 12 cells and 35.7 processor hours. The IAUS arm was also played alone on 4096 other lucks a cell (`b1/iaus.txt`). Table script `b1/table.py`, written before the first fight was read. Its output is `b1/t192.out` (all 192) and `b1/t96.out` (lucks 0 to 7). The binary is the one of commit `4359bf34`.
 
@@ -2744,6 +2750,8 @@ Not breaks: the horizon (rollouts run to the fight's end), U at a death, twins a
 
 A bias under 18.1 in `call` would mostly be missed (80 percent power at 2 se). The label rollouts cost 9.5 percent of the race's rollout ticks at N = 32, which is the step from 1.80 to 1.64. At other N the script extrapolates from this run's split of path and label variance (not run): N = 8 gives / 0.69, 16 / 1.13, 64 / 2.03, 128 / 2.12, 256 / 1.85.
 
+**SUPERSEDED as a statement about the check** (the correction above: the denominator is wrong). It is left as it was written.
+
 **The plan assumed 3** (low 1, high 8). The measured 1.64 falls in the plan's "1.5 to 4" line: build it, and 9 days then holds in the middle only with levers B and C beside it. Lever B is dropped (32.4).
 
 By class (`b1/t192.out`):
@@ -2756,7 +2764,9 @@ By class (`b1/t192.out`):
 
 What does not fit:
 
-- **Archer, against the sharper reference.** The registered test is against the paired uO - uI. Against uO minus the mean of 4096 IAUS fights, which carries far less noise, the archer `call` sum is high by 19.81 +- 6.57 (3.0 se). This comparison was not the registered one, and it is one of several in the table. It is not explained. The second set (below) has to look at it.
+- **Archer, against the sharper reference.** The registered test is against the paired uO - uI. Against uO minus the mean of 4096 IAUS fights, which carries far less noise, the archer `call` sum is high by 19.81 +- 6.57 (3.0 se). This comparison was not the registered one, and it is one of several in the table. **The review reads it as chance** (sign-flip p .0036, about p .01 to .02 after the number of looks): the IAUS fights of these 16 lucks are 14.0 under their own long mean (2.0 se), and 40 percent of the figure is one cell, archer scenario 1 (+47.2), where IAUS won 1 of 16 against a long share of .362.
+- **A cell's printed standard error can be far too small.** On that cell it prints 6.1 and is in truth about 17, because in 10 of 16 fights the oracle never changed the end. The same holds for the t values of single cells.
+- **No bias is shown directly, not by the tables.** The review played 18,537 fights with one oracle call each: side A of the label, played on, equals the paired IAUS fight and side B equals the oracle's fight, bit for bit, 18,537 of 18,537. In 49,152 IAUS fights the rollout copies end like the real fight within the noise.
 - **The first 96 fights** (`b1/t96.out`, the size the brief asked for): `call` -8.56 +- 8.86 (agrees), / 2.24 and / 2.05. `held` +30.64 +- 10.95 (disagrees). The ratio moves a good deal between 96 and 192 fights, so its second digit means little.
 - **Single cells** are far apart. Knight scenario 0 has a `held` mean of 302.50 against uO - uI 79.35, and there `call` has more variance than the paired fights (ratio 0.56).
 - **The plan's label could not be rolled** for 1.41 actions a fight (knight 2.82): IAUS's pick had no row (32.1, reason 6).
@@ -2776,9 +2786,30 @@ What does not fit:
 
 1. The weight is 0.5 for the baseline and 0.5 for `call`. It is not fitted again. N = 32 (or 64, chosen before the run).
 2. New scenarios and new lucks: none of scenarios 0 to 5, lucks 0 to 15 or the baseline's lucks 16 to 4111. The calibration table has to be made for the new scenarios. The IAUS baseline is played again for them.
-3. The same agreement test as here: the mix minus the paired uO - uI, by cells, within 2 standard errors on the whole set. The baseline part and the `call` part are also printed against each other, because on the archer they differ by 3.0 se on the first set.
-4. The pass line: the agreement above, and the processor ratio read against the plan's own lines (under 1.5 drop it, 1.5 to 4 build it). The exact line is written into the log before the first fight.
+3. The agreement is read against uO minus the many-luck IAUS mean of the cell, not against the paired uO - uI. The paired difference has a standard deviation of 70.3 U a fight and needs 4.2 times the fights of the other (34.2). (The mix less that reference is half of `call` less that reference.) **The second set confirms the variance ratio only.** The claim of no bias rests on the exactness proof above (18,537 fights, bit for bit), not on this set.
+4. The ratio is read against var(uO), the check's own denominator, in processor time, and against the plan's lines (under 1.5 drop it, 1.5 to 4 build it). On the first set that is about 1.40 for the mix, under the line. The exact line is written into the log before the first fight.
 
+
+**Not measured: the forced arms' own spread and the pairing between two arms.** 2984 is the variance of the unforced oracle arm of B1,
+not of a Stand or Free arm of the check. No stored result can give it (searched `_tuning/gpu-plan/oracle-race` and `ground-up`, and the
+runner's folder `_tuning/s5-f`). `--mode-test` prints only an arm's mean over its fights (`MODESCEN`), the check was never started
+(`s5-f/oracle-arms-1215`), and the small `--mode-test --mode-oracle` jobs of the E1 proofs keep no score per fight. A run that would
+measure it, with the simulator as it is (one fight's score is k x mean(k) - (k-1) x mean(k-1), fights 3 to 8 one by one):
+
+```
+for c in archer knight; do for k in 2 3 4 5 6 7 8; do
+  $SIM --no-json --threads 6 --mode-test --mode-oracle --mode-lines --mode-source gen --mode-family design --seed 1 \
+       --mode-cal $CAL --mode-n 6 --mode-class $c --mode-fights $k --move-caps strict \
+       --oracle-prune target --oracle-pair 0.10 --oracle-nmin 4 --oracle-order-pair 0 > $OUT/$c.$k.txt
+done; done
+```
+
+`$CAL` is the table of `--mode-calib --move-caps strict --mode-family design --seed 1 --mode-n 6` of the same binary. The command was
+read against `sim.cpp` and not run. ESTIMATE: 2 classes x 6 scenarios x 5 arms x 35 fights (2 + 3 + ... + 8) = 2,100 oracle fights at
+750 processor seconds (the figure of `review-s5-f-oracle-arms.md` R2, not measured for these forced arms) = about 440 processor hours, at
+least 27 hours on 16 threads. A print of each fight's score in `ModeSet.h` (a few lines, not written) would need one run of 8 fights an
+arm: 480 fights, about 100 processor hours, about 9 hours on 12 threads. Either gives 30 or more degrees of freedom a class, so a
+variance to about a quarter and a correlation to about 0.17.
 
 ### 32.4 B2, sibling merges: 1.2 percent of the rollout ticks. Nothing is built
 
@@ -2821,4 +2852,4 @@ The first start of this bench was stopped and is not in the numbers: its digest 
 - **Switches off, the outputs equal main's (E1, gpu-sim-plan.md 6).** 23 job shapes at 1 thread and the oracle jobs again at 4 threads, main's build against the branch's. On the merged branch (`27e81579`) against main `9712759a`: 70 outputs the same, 0 different, all 60 runs rc 0 (`_tuning/gpu-plan/ground-up/fin/e1`). Before the merge, the binary of `4359bf34` against `5c48e37f` gave the same 70 and 0 (`ground-up/e1`).
 - **`--digest-test`** on the merged build: 29 rows, 0 failed (`fin/build/digest.log`).
 - **The sim's command line test** (`SIM_CLITEST=1`): `CLI-CHECKS PASS`, one check skipped because a worktree has no field logs (`calib_damage.py`). The driver's tests (`test_tune_driver.py`): 174, OK.
-- **What the merge brought in under the numbers.** B1 and B2 ran on builds from before main raised the candidate cap from 384 to 2048 (MFO-B1053). Between the two mains, 39 of the 40 base outputs that E1 writes are equal and one differs (`v4list`, the run on the game list's world). The benches used no list, and they were not run again.
+- **What the merge brought in under the numbers.** B1 and B2 ran on builds from before main raised the candidate cap from 384 to 2048 (MFO-B1053). Between the two mains, 39 of the 40 base outputs that E1 writes are equal and one differs (`v4list`, the run on the game list's world). The benches used no list. The review then played all 49,152 IAUS baseline fights on the merged source: every one equals `b1/iaus.txt` to 1e-3. The higher cap does not move these numbers.
