@@ -3,7 +3,7 @@
 # check ITSELF and gives the program its name only when both pass ($OUTN.new until then).
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"; DN="${DN:?the build folder, a durable one of your own}"; CPUS="${CPUS:-10-15}"; OUTN="${OUTN:-decide}"; HIP="$ROOT/tools/gpu/w0/hip.sh"; HERE="$ROOT/tools/gpu/dense"
-"$HERE/host.sh"; rm -f "${DN:?}/${OUTN:?}"; CPU=(taskset -c "$CPUS" nice -n 19); INC=(-I "$DN/inc" -I "$ROOT/native")
+"$HERE/host.sh"; rm -f "${DN:?}/${OUTN:?}"; CPU=(taskset -c "$CPUS" nice -n "${NICE:-19}"); INC=(-I "$DN/inc" -I "$ROOT/native")
 "${CPU[@]}" "$HIP" 7 -std=c++20 -O2 -mllvm -disable-lsr -ffp-contract=off -fno-gpu-flush-denormals-to-zero -mllvm -amdgpu-function-calls=false -Wno-unused-result "$@" "${INC[@]}" -c "$HERE/decide_dev.hip" -o "$DN/${OUTN}_dev.o"
 "${CPU[@]}" g++ -std=c++23 -O2 -march=x86-64-v3 -ffp-contract=off -DMFO_K_STD=1 -Wall -Wextra -Wno-misleading-indentation -Wno-parentheses -Wno-missing-field-initializers "${INC[@]}" -c "$HERE/decide.cpp" -o "$DN/${OUTN}_host.o"
 "$HIP" 7 "$DN/${OUTN}_dev.o" "$DN/${OUTN}_host.o" "$DN"/{Curves,Catalogue,ClassCurves,Score,SpellWorth,Explain}.o -pthread -o "$DN/$OUTN.new"

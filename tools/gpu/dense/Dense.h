@@ -27,7 +27,7 @@ namespace Dn {
         // a scored candidate. same: it is the running / the spot action's key although its id is another (two potions of one form)
         DN_FN float Push(float s, u32 id, bool light = false, u32 same = 0) {
             if (id == B.runId) same |= kRun; if (id == B.spotId) same |= kSpot; if (same & kRun) { s *= U.momentum; same = kRun; } else if (same & kSpot) s *= Mx(1.0f, U.spotMom);
-            if (!(light ? s > 0.0f : s >= U.floor)) return s; const int i = p.Take(&w.n); if (i < kList) { w.score[i] = s; w.id[i] = id | same; } if (light) w.lights = 1; return s;
+            if (!(light ? s > 0.0f : s >= U.floor)) return s; const int i = p.Take(&w.n); if (i < kList) { w.score[i] = s; w.id[i] = id | same; } if (same & kRun) p.Take(&w.nRun); if (light) w.lights = 1; return s;
         }
         // ClassFit (ruling Q34): < 0 = off
         [[nodiscard]] DN_FN float ClassS(const Term& c, bool on, bool mast) const { if (on) return U.strict && !mast && w.emergency >= U.strictAt ? c.s0 : -1.0f; return !mast ? c.s0 : S(c, Mn(U.offCap, U.offBase + U.offLift * C01(w.emergency))); }
@@ -38,7 +38,7 @@ namespace Dn {
 
         // ── 1. what the whole board reads ──
         DN_FN void Facts() {
-            p.One([&] { w.n = 0; w.bad = (B.bits & bRefuse) ? static_cast<int>(xRefused) : 0; w.lights = 0; w.cut = w.ask = U.floor; w.bestHeal = 0.0f; w.bestOff = -1.0f; w.under = kInf; w.made = 0; w.total = 0; w.limBook = 0x7FFFFFFF; w.limLeft = 0; w.nOC = 0; w.capped = 0; w.nFar = 0; w.flags = 0; for (int i = 0; i < 8; ++i) w.top[i] = w.rnk[i] = -1; for (int i = 0; i < 4; ++i) { w.farS[i] = 0.0f; w.farId[i] = kNone; w.m[i].reached = 0; } });
+            p.One([&] { w.n = 0; w.bad = (B.bits & bRefuse) ? static_cast<int>(xRefused) : 0; w.lights = 0; w.cut = w.ask = U.floor; w.bestHeal = 0.0f; w.bestOff = -1.0f; w.under = kInf; w.made = 0; w.total = 0; w.limBook = 0x7FFFFFFF; w.limLeft = 0; w.nOC = 0; w.capped = 0; w.nFar = 0; w.nRun = 0; w.flags = 0; for (int i = 0; i < 8; ++i) w.top[i] = w.rnk[i] = -1; for (int i = 0; i < 4; ++i) { w.farS[i] = 0.0f; w.farId[i] = kNone; w.m[i].reached = 0; } });
             const int f0 = Foe0(), nf = B.nFoe;
             p.Each(nf, [&](int i) { const ActorD& f = A[f0 + i]; float s = 1.0f - Mn(Mx(f.dist, 0.0f), 4096.0f) / 4096.0f; if (f0 + i == B.curTgt) s += 3.0f; if (f.bits & aOnPlayer) s += 2.5f; if (f0 + i == B.playerTgt) s += 2.0f; if (f.bits & aOnMe) s += 2.0f; if (f.bits & aOnAlly) s += 1.5f;
                 w.rel[i] = s + 0.5f * (1.0f - C01(f.hp / f.hpMax)) - ((f.bits & aNoAppr) ? 100.0f : 0.0f); });   // past the chase cap: after every other foe
@@ -372,7 +372,11 @@ namespace Dn {
         // a row's score as it is ranked: under a class of damage a buff is never above the best offense
         [[nodiscard]] DN_FN float V(int i) const { const float s = w.score[i]; return w.capped && s > w.bestOff && BuffId(w.id[i]) ? w.bestOff : s; }
         // KDecide.h drops a row that is under the K-th best of the rows scored BEFORE it: what is left of the tail (the ask list reads it) depends on the order
-        [[nodiscard]] DN_FN i32 Order(u32 id) const { const F f = static_cast<F>(id >> 24 & 31u); if (f == F::Retreat || f == F::DrinkHealth) return 0x7FFFFFFF; if (!((f >= F::CastOffense && f <= F::CastWard) || f == F::Scroll)) return 0; const int slot = static_cast<int>(id >> 16 & 0xFFu); return 8 + 8 * T.r.book[row0 + static_cast<int>(id & 0xFFFFu)] + (slot >= Foe0() ? w.rnk[slot - Foe0()] : slot); }
+        // Order: a row's place among the scored ones, KGenerate.h GenerateInto's (swings a foe, hold, step, regroup, ground, disengage, back off, block, bash, decast, drinks, potions, the book), the two that read the best heal last (KDecide.h pass 2)
+        [[nodiscard]] DN_FN i32 Order(u32 id) const { const F f = static_cast<F>(id >> 24 & 31u); const int slot = static_cast<int>(id >> 16 & 0xFFu), row = static_cast<int>(id & 0xFFFFu), k = slot >= Foe0() ? w.rnk[slot - Foe0()] : slot;
+            if ((f >= F::CastOffense && f <= F::CastWard) || f == F::Scroll) return 8 + 8 * T.r.book[row0 + row] + k;
+            switch (f) { case F::Attack: return -9000 + 4 * k; case F::PowerAttack: return -8999 + 4 * k; case F::Taunt: return -8998 + 4 * k; case F::Sneak: return -8000; case F::Step: return -7999; case F::Regroup: return -7900 + slot; case F::GiveGround: return -7800; case F::Disengage: return -7799; case F::BackOff: return -7798; case F::Block: return -7797;
+            case F::Bash: return -7700 + k; case F::Decast: return -7600 + row; case F::DrinkStamina: return -7000; case F::DrinkMagicka: return -6999; case F::DrinkBuff: return -6900 + row; case F::Retreat: return 0x7FFFFFFE; default: return 0x7FFFFFFF; } }
         [[nodiscard]] DN_FN bool Kept(int i) const {
             const u32 id = w.id[i]; if (id & (kRun | kSpot)) return true; const F f = static_cast<F>(id >> 24 & 31u); if (HealId(id) || LightId(id) || (Is(bDamage) && f == F::CastOffense) || (f == F::CastWard && w.lights)) return true; const float s = w.score[i]; const i32 at = Order(id); int c = 0; const int cap = Keep();
             for (int j = 0; j < w.n; ++j) if (w.score[j] - U.tieEps > s && !LightId(w.id[j]) && Order(w.id[j]) < at && ++c >= cap) return false; return true; }
@@ -387,6 +391,7 @@ namespace Dn {
             p.One([&] { if (w.n > kList) { w.bad |= xNonCast; w.n = kList; } });
             if (w.capped) p.Each(w.n, [&](int i) { if (!Kept(i)) w.id[i] |= kGone; });   // a capped buff fell under rows it had already put out
             int have = 0; const float at = Kth(K::Min(6, IMax(3, Keep())), false, have); if (have >= K::Min(6, IMax(3, Keep()))) p.One([&] { w.cut = w.ask = Mx(U.floor, at - U.tieEps); });
+            if (w.nRun > 1 && w.cut > U.floor) { p.One([&] { w.ask = U.floor; }); return; }   // one potion of several kinds has the running key on several rows: the first K hold them all, the movement pass reads one of them and goes on below
             if (!w.nOC || !(w.cut > U.floor)) return;
             // the ask list wants six offense or control rows: where the first few do not hold them, the rows down to the sixth that KDecide.h keeps
             p.One([&] { int c = 0; for (int i = 0; i < w.n; ++i) c += OcId(w.id[i]) && w.score[i] >= w.cut + U.tieEps && !(w.id[i] & kGone); w.have[5] = c; }); if (w.have[5] >= 6 || w.have[5] >= w.nOC) return;

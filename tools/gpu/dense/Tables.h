@@ -106,7 +106,7 @@ namespace Dn {
     struct Work {
         TgtW t[5]; MemW m[4]; float d[5][8]; float score[kList]; u32 id[kList];
         float rel[8]; i32 top[8], rnk[8];
-        i32 n, nTop, bad, lights, made, total, limBook, limLeft, nOC, capped, nFar; float cut, ask, bestHeal, bestOff, under;
+        i32 n, nTop, bad, lights, made, total, limBook, limLeft, nOC, capped, nFar, nRun; float cut, ask, bestHeal, bestOff, under;
         float selfHp, selfTtl, threatTtl, threatOnMe, playerTtl, pressure, emergency, castsWanted, minAllySelf, bySelf, handLost, nearHas; u32 closeRef, hold, strike, quiet, anyReach, party, flags;
         union {
             struct { float rs[kShort], eff[kShort], cost[kShort], key[kShort]; u32 rid[kShort], form[kShort], tid[kShort], fl[kShort]; i32 pos[kShort], ord[kShort], cl[kShort]; };   // the short list
@@ -136,7 +136,9 @@ namespace Dn {
     DN_FN inline float Sb(const Term& c, bool v) { return v ? c.s1 : c.s0; }
     DN_FN inline float Eb(const Term& c, bool v) { return v ? c.e1 : c.e0; }
     // section 4.2 over the considerations that are on (s >= 0): the count first, then the product
-    template <class... A> DN_FN inline float Prod(A... s) { const float n = (... + (s >= 0.0f ? 1.0f : 0.0f)), mod = n > 0.0f ? 1.0f - 1.0f / n : 0.0f; return (... * (s >= 0.0f ? s * (1.0f + mod * (1.0f - s)) : 1.0f)); }
+    // the same operations in the same order as KScore.h Score, and the callers give the factors in the set's order (KCatalogue.h): two rows whose factors are equal must get equal
+    // products here too, for the kernel orders its lights by an exact compare of their scores
+    template <class... A> DN_FN inline float Prod(A... s) { const float n = (... + (s >= 0.0f ? 1.0f : 0.0f)), mod = n > 0.0f ? 1.0f - 1.0f / n : 0.0f; return (... * (s >= 0.0f ? s + (1.0f - s) * mod * s : 1.0f)); }
 
     DN_FN inline float Dist(const ActorD& a, const ActorD& b) { const float x = a.x - b.x, y = a.y - b.y, z = a.z - b.z; return Root(x * x + y * y + z * z); }
     DN_FN inline float DpsOn(const ActorD& f, const ActorD& a) { return f.dps * ((f.bits & aMagic) ? 1.0f : 1.0f - C01(a.armor)); }

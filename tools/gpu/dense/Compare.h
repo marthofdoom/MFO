@@ -34,11 +34,44 @@ namespace Dn {
         d.fire = l.fireRef != l.fireOut; d.caps = l.capRef != l.capOut; d.cut = a.overCap != ((o.flags & oOverCap) != 0) || (a.overCap && a.generated != o.made);
         d.healOff = std::fabs(static_cast<double>(o.bestHeal) - a.bestHeal); d.healPart = d.healOff / HealLimit(B.T, a.bestHeal); d.heal = !(d.healOff <= HealLimit(B.T, a.bestHeal)); d.healSide = HealSide(B.T, o.bestHeal, a.bestHeal); return d;
     }
-    // ON AN EDGE: the board hangs on a rounding of the reference itself, and the dense answer is one the REFERENCE gives, in full (Compare finds nothing), once one of its
-    // four limits moves by a few parts in a million. That the reference moves is not enough (review F2): the answer must be where it moves TO.
-    template <class Unlike> bool OnEdge(Boards& B, std::size_t i, Unlike&& unlike) {
-        const float eps = B.T.tieEps, fl = B.T.actFloor, pre = B.T.preemptMargin; const auto sh = B.T.sharp; bool like = false; Answer c;
+    // ── ON AN EDGE ── the board hangs on a rounding of the REFERENCE itself. Three forms, each its own proof; a board none of them proves is unlike. That the reference moves is
+    // not enough (review F2): the dense answer must be, in full (Compare finds nothing), the one the reference gives
+    //   eLimit  once one of its four limits (tieEps, actFloor, preemptMargin, a rank's floor) moves by a few parts in a million: a score lies on that limit;
+    //   eLight  once the score of ONE LIGHT moves by one unit of its last place. The kernel orders lights by an exact compare of their scores (KDecide.h, a_key and the raised light),
+    //           and a score is a product of rounded factors: its last unit is not determined. Lights only: no other row is ordered by less than tieEps;
+    //   eExact  with its scores put at the value its own formula has WITHOUT rounding (long double, from the reference's inputs, curves and weights): the reference is off by its own
+    //           rounding, the dense form is within kScoreOff of the true value. (1 - u^2 at u = 0.985 loses two parts in a million to the last unit of u^2.)
+    // kEdgeFree, kEdgeMost: more boards than that on edges is no rounding, the run fails. Seen as shipped: README.md.
+    enum EdgeKind : int { eNone = 0, eLimit, eLight, eExact, eKinds };
+    inline constexpr const char* kEdge[eKinds] = { "", "a limit", "a light's last unit", "the reference's own rounding" };
+    inline constexpr long kEdgeFree = 3; inline constexpr double kEdgeMost = 1e-5;
+    // KScore.h Eval without rounding
+    inline long double EvalExact(const Curve& c, long double x) {
+        if (x > c.zeroAbove || x < c.zeroBelow) return 0.0L; const long double u = x < 0.0L ? 0.0L : x > 1.0L ? 1.0L : x, a = c.a, b = c.b; long double y = 0.0L;
+        switch (c.kind) { case CurveKind::Lin: y = a * x + b; break; case CurveKind::Pow: y = std::pow(u, a); break; case CurveKind::Logi: y = 1.0L / (1.0L + std::exp(-a * (x - b))); break; case CurveKind::Inv: y = 1.0L - std::pow(u, a); break; case CurveKind::Bin: y = x >= 0.5L ? b : a; break;
+        case CurveKind::Piece: { const int last = static_cast<int>(c.np) - 1; if (last < 0) break; if (x <= c.px[0]) { y = c.py[0]; break; } if (x >= c.px[last]) { y = c.py[last]; break; } int i = 1; while (x > c.px[i]) ++i; const long double sp = static_cast<long double>(c.px[i]) - c.px[i - 1]; y = c.py[i - 1] + (sp > 0.0L ? (x - c.px[i - 1]) / sp : 1.0L) * (static_cast<long double>(c.py[i]) - c.py[i - 1]); break; } }
+        return std::max(y, static_cast<long double>(c.floor)); }
+    // the score of a candidate without rounding, or `ref` where the reference's own number is not this formula's (a capped, a raised, a yielding row)
+    inline float ScoreExact(const Boards& B, std::size_t i, const CandidateCore& c, float bestHeal, float mom, float ref) {
+        const BoardK& b = B.host[i]; const auto& tv = B.t.tv; const auto set = Kernel::SetOf(B.t.sets, c.family, c.scrollOf); Kernel::TermList tl{}; const auto o = Kernel::Score(c, Kernel::RecentOf(b.mind), b.prof, tv, set, b.in.rapportRank, bestHeal, mom, 0.0f, &tl); if (o.vetoed || o.score != ref) return ref;
+        int n = 0; for (int k = 0; k < tl.count; ++k) n += Kernel::RoleOf(tl.items[k].cons) == MFO::Iaus::Role::Shape; const long double mod = n > 0 ? 1.0L - 1.0L / n : 0.0L; long double p = static_cast<long double>(tv.actionWeight[static_cast<std::size_t>(c.family)]) * b.prof.family[static_cast<std::size_t>(c.family)] * b.prof.role[static_cast<std::size_t>(c.role)] * o.focus * mom * Kernel::SchoolFactor(c, b.prof);
+        for (int k = 0; k < tl.count; ++k) { const auto& t = tl.items[k]; const auto r = Kernel::RoleOf(t.cons); if (r == MFO::Iaus::Role::Gate) continue; const long double y = EvalExact(Kernel::CurveFor(c.family, t.cons, b.prof, tv.curve), t.x); if (r == MFO::Iaus::Role::Boost) { p *= y; continue; } const long double s = std::pow(std::min(y, 1.0L), static_cast<long double>(t.w)); p *= s + (1.0L - s) * mod * s; }
+        return static_cast<float>(p); }
+    // the reference's answer with its scores at their true values. Its order is not touched
+    inline void Unrounded(const Boards& B, std::size_t i, Answer& a) {
+        const BoardK& b = B.host[i]; const float M = B.T.momentum, S = std::max(1.0f, B.T.spotActionMomentum); const auto mom = [&](const Key& k) { return b.mind.hasRunning && k == b.mind.running ? M : b.in.hasSpotAction && k == b.in.spotAction ? S : 1.0f; };
+        for (int k = 0; k < a.nTop; ++k) { MoveRow& m = a.top[k]; const Key q{ m.family, PostureKind::None, m.form, m.target }; for (const CandidateCore& c : m.moveOnly ? a.far : a.acts) if (Kernel::KeyOf(c) == q) { const float v = ScoreExact(B, i, c, m.moveOnly ? 0.0f : a.bestHeal, m.moveOnly ? 1.0f : mom(q), m.score); if (v != m.score) { m.score = v; break; } } }
+        for (Scored& s : a.ranked) { const CandidateCore& c = a.acts[s.idx]; s.score = ScoreExact(B, i, c, a.bestHeal, mom(Kernel::KeyOf(c)), s.score); }
+        if (a.posture >= 0) { const CandidateCore& c = a.post[static_cast<std::size_t>(a.posture)]; const bool run = c.f.postureCurrent || (b.mind.hasPosture && Kernel::KeyOf(c) == b.mind.posture); a.postureScore = ScoreExact(B, i, c, 0.0f, run ? B.T.postureMomentum : 1.0f, a.postureScore); } }
+    template <class Unlike> EdgeKind OnEdge(Boards& B, std::size_t i, Unlike&& unlike) {
+        const float eps = B.T.tieEps, fl = B.T.actFloor, pre = B.T.preemptMargin; const auto sh = B.T.sharp; bool like = false; Answer c; B.Ask(i, c); const Answer plain = c;
+        Unrounded(B, i, c); if (!unlike(c)) return eExact;
         for (int k = 0; k < 8 && !like; ++k) { const float s = (k & 1) ? 1.0f : -1.0f; if (k < 2) B.T.tieEps = eps + s * 3e-6f; else if (k < 4) B.T.actFloor = fl + s * 3e-6f; else if (k < 6) B.T.preemptMargin = pre + s * 1e-5f; else for (auto& q : B.T.sharp) q.floor += s * 1e-5f;
             B.Retune(); B.Ask(i, c); like = !unlike(c); B.T.tieEps = eps; B.T.actFloor = fl; B.T.preemptMargin = pre; B.T.sharp = sh; }
-        B.Retune(); return like; }
+        B.Retune(); if (like) return eLimit;
+        // one light: it gets a role of its own (one no row of the board has), whose weight is the next number above or below its own role's
+        std::array<float, kRoleTags> role; std::copy_n(B.host[i].prof.role, kRoleTags, role.begin()); std::array<bool, kRoleTags> used{}; for (const auto* l : { &plain.acts, &plain.post, &plain.far }) for (const CandidateCore& q : *l) used[static_cast<std::size_t>(q.role)] = true; std::size_t own = 0; while (own < kRoleTags && used[own]) ++own; if (own == kRoleTags) return eNone;
+        const float* const was = B.host[i].prof.role; B.host[i].prof.role = role.data();
+        for (std::size_t k = 0; k < plain.acts.size() && !like; ++k) { const CandidateCore& q = plain.acts[k]; if (!q.f.lightBuff) continue; for (const float to : { 0.0f, 1e30f }) { role[own] = std::nextafter(role[static_cast<std::size_t>(q.role)], to); B.Ask(i, c, 1, static_cast<int>(k), static_cast<RoleTag>(own)); if (!unlike(c)) { like = true; break; } } }
+        B.host[i].prof.role = was; return like ? eLight : eNone; }
 }

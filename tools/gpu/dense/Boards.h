@@ -33,11 +33,13 @@ namespace Dn {
         }
         void Retune() { t.tu = DllEquiv::ViewStore::Of(T); t.dt = DllEquiv::DecideTuningOf(T); t.tv = detail::TuneView(T); t.sets = Kernel::kSetView; }   // after a change of T
         // `times`: how often Generate + Decide run (the reference's own time, CPU ns of the last run)
-        void Ask(std::size_t i, Answer& a, int times = 1) {
+        // roleOf, role: that candidate reads another role's weight (Compare.h eLight)
+        void Ask(std::size_t i, Answer& a, int times = 1, int roleOf = -1, RoleTag role = RoleTag::None) {
             const BoardK& b = host[i]; const Kernel::GenCaps caps = Kernel::CapsFor(Kernel::GenShapeOf(b.sn)); const Kernel::DecideCaps dc = Kernel::CapsFor(caps.actions, t.dt); Kernel::GeneratedK g; Kernel::DecisionK d; Kernel::DecideWorkK w; Kernel::FarWorkK<MoveRow> fw;
             const auto carve = [&](Carver& c) { g = Kernel::CarveGenerated(c, caps); d = Kernel::CarveDecision(c, dc); w = Kernel::CarveDecide(c, dc); fw = Kernel::CarveFar<MoveRow>(c, dc.ranked, caps.moveOnly); }; Carver size; carve(size); one.Size(size.used + 64); Carver c; c.base = one.p; c.room = size.used; carve(c);
             a = Answer{}; bool ok = true; KSpan<const CandidateCore> cs;
             for (int k = 0; k < times; ++k) { const double t0 = CpuNs(); ok = GenK::TryGenerate(b.sn, b.gate, t.tu, g); for (int j = 0; j < g.actions.count && 2 * j + 1 < b.cool.count; ++j) { g.actions.items[j].f.hardCooldownLeft = b.cool[2 * j]; g.actions.items[j].f.sinceFired = b.cool[2 * j + 1]; }
+                if (roleOf >= 0 && roleOf < g.actions.count) g.actions.items[roleOf].role = role;
                 const double t1 = CpuNs(); cs = KSpan<const CandidateCore>(g.actions.items, g.actions.count); ok = ok && Kernel::TryDecide(b.mind, cs, b.prof, t.tv, t.sets, t.dt, b.in, d, w); a.genNs = t1 - t0; a.decNs = CpuNs() - t1; }
             std::size_t nTop = 0; ok = ok && Kernel::TryTopRanked(d, cs, KSpan<const CandidateCore>(g.moveOnly.items, g.moveOnly.count), KSpan<const Sight>(g.moveOnlySight.items, g.moveOnlySight.count), b.mind, b.prof, t.tv, t.sets, t.dt, a.top, 3, nTop, fw); a.nTop = static_cast<int>(nTop); a.whole = ok;
             a.acts.assign(g.actions.items, g.actions.items + g.actions.count); a.post.clear(); for (const CandidateCore& p : g.postures) a.post.push_back(p); a.far.assign(g.moveOnly.items, g.moveOnly.items + g.moveOnly.count);

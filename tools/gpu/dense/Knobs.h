@@ -35,6 +35,6 @@ namespace Dn {
                 for (const ProfileWeight& q : shared) if (!CC::SetWeight(row, q.family, q.cons, q.w)) return no("w.", "refused");   // the shared weights after the class's own, as ClassCurves.h SetSharedWeights says
                 std::vector<ProfileWeight> w; for (const auto& q : row.weights) w.push_back({ q.family, q.cons, q.w }); std::vector<ProfileCurve> c; for (const auto& q : row.curves) c.push_back({ q.family, q.cons, q.curve }); keep.w.push_back(std::move(w)); keep.c.push_back(std::move(c)); keep.f.push_back(fam);
                 it->second.weights = KSpan<const ProfileWeight>(keep.w.back().data(), static_cast<int>(keep.w.back().size())); it->second.curves = KSpan<const ProfileCurve>(keep.c.back().data(), static_cast<int>(keep.c.back().size())); it->second.family = keep.f.back().data(); }
-            b.prof = it->second; }
+            b.prof = it->second; keep.f.emplace_back(); std::copy_n(it->second.family, kFamilies, keep.f.back().begin()); b.prof.family = keep.f.back().data(); }   // his own family weights: Gen.h's Mutate multiplies them in place
         B.Retune(); return true; }
 }
