@@ -309,7 +309,7 @@ namespace MFO::SelfTest {
         void NextAfterGo(RE::Actor* a, ORun& r);
 
         // One GoTo leg's samples and verdict.
-        void TickGoTo(RE::Actor* a, RE::FormID a_id, ORun& r, const APMFBridge::DevHoldInfo& h, RE::Actor* foe, const Body& body, float dt) {
+        void TickGoTo(RE::Actor* a, RE::FormID a_id, ORun& r, const APMFBridge::DevHoldInfo& h, const Body& body, float dt) {
             const auto& v   = h.v;
             const bool  cur = r.gen && !v.ackGenPending && v.gen == r.gen;
             const auto  p   = a->GetPosition();
@@ -405,13 +405,13 @@ namespace MFO::SelfTest {
                 return;
             }
             if (!OrderLive(a_id, r, v, dt)) return;
+            if (!r.gen || v.ackGenPending || v.gen != r.gen) return;
             if (body.down) return Skip(a_id, r, "he was knocked about during the radii check");
             if (ph != APMF_API::kMovePhase_Standing) {
                 if (ph == APMF_API::kMovePhase_Returning && v.displacedCount) return Skip(a_id, r, "his own attack carried him past the leash during the radii check");
                 Part(a_id, r, "radii", Judge::Leg::Fail, std::format("phase {} {:.2f}s after the radii-only order (gen {}, dist {:.0f})",
                                                                       APMFBridge::DevPhaseName(ph), r.atT, r.gen, v.dist));
             } else {
-                if (!r.gen || v.gen != r.gen) return;
                 if ((r.heldT += dt) < kT.radiiSec) return;
                 Part(a_id, r, "radii", Judge::Leg::Pass, std::format("Standing every tick for {:.1f}s (leash {:.0f} arrive {:.0f}, gen {})", r.heldT,
                                                                       kT.radiiLeash, kT.radiiArrive, r.gen));
@@ -571,7 +571,7 @@ namespace MFO::SelfTest {
             Enter(r, At::Settle);
         }
 
-        void TickBlocked(RE::Actor* a, RE::FormID a_id, ORun& r, const APMFBridge::DevHoldInfo& h, const Body& body, float dt) {
+        void TickBlocked(RE::FormID a_id, ORun& r, const APMFBridge::DevHoldInfo& h, const Body& body, float dt) {
             const auto& v = h.v;
             const bool unreachable = std::strcmp(h.state, "Unreachable") == 0;
             if (h.ours) {
@@ -617,7 +617,7 @@ namespace MFO::SelfTest {
             if (Guards(a, a_id, r, h, foe, dt)) return;
             const auto  body = ReadBody(a);
             const auto& v    = h.v;
-            if (row == Row::Blocked) return TickBlocked(a, a_id, r, h, body, dt);
+            if (row == Row::Blocked) return TickBlocked(a_id, r, h, body, dt);
             switch (r.at) {
             case At::File: {
                 if (h.ours && !r.implicitGen) r.implicitGen = v.gen;
@@ -671,7 +671,7 @@ namespace MFO::SelfTest {
             case At::Go:
                 if (!OrderLive(a_id, r, v, dt)) return;
                 if (row == Row::Kite) return TickKite(a, a_id, r, h, foe, body, dt);
-                return TickGoTo(a, a_id, r, h, foe, body, dt);
+                return TickGoTo(a, a_id, r, h, body, dt);
             case At::Radii: return TickRadii(a, a_id, r, h, body, dt);
             case At::Free: return TickFree(a, a_id, r, h, body, dt);
             case At::Refuse: return TickRefuse(a_id, r, h);
