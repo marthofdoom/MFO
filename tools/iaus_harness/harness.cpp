@@ -4950,13 +4950,60 @@ static void MoveOrderRuleRows() {
         row(R::GivesBack(O::Dev, m) && R::GivesBack(O::Gambit, m) && !R::GivesBack(O::Pass, m) && !R::GivesBack(O::Run, m),
             "after a run, mode " + std::to_string(m) + ": dev and gambit come back, the pass decides again, a run never");
     row(!R::GivesBack(O::Dev, R::kModeFree) && !R::GivesBack(O::Gambit, R::kModeFree), "after a run, a Free is not given back: the claim is released");
-    // How a run is carried: valid specs, exact for hiding and cover, loose otherwise.
-    for (const R::RunEnd e : { R::RunEnd::Exact, R::RunEnd::Loose })
+    // The slot while a run has it: the shipped TakeSlot / GiveBack on a stand-in spec.
+    struct Spec { O client; std::uint32_t mode; float x, claimR; };
+    const auto runOver = [](const Spec& a_stood, bool a_refused, Spec& a_after) {   // a run takes over, is re-pointed once, and ends
+        Spec want = a_stood, resume{ O::Run, R::kModeFree, 0.0f, 0.0f };
+        bool has = false;
+        R::TakeSlot(want, resume, has, Spec{ O::Run, R::kModeKite, 500.0f, 90.0f });
+        const bool ran = want.client == O::Run && want.x == 500.0f && want.claimR == a_stood.claimR;
+        R::TakeSlot(want, resume, has, Spec{ O::Run, R::kModeGoTo, 600.0f, 90.0f });
+        const bool back = R::GiveBack(want, resume, has, a_refused);
+        a_after = want;
+        return std::pair{ ran && !(back && has), back };
+    };
+    for (const O c : { O::Dev, O::Gambit }) {
+        Spec after{};
+        const auto [ran, back] = runOver(Spec{ c, R::kModeStand, 7.0f, 64.0f }, false, after);
+        row(ran && back && after.client == c, std::string("after a run, the ") + R::RowOf(c).name + " order comes back with ITS client, not the run's");
+        row(after.mode == R::kModeStand && after.x == 7.0f && after.claimR == 64.0f, "  ... and its own mode, point and claim R");
+    }
+    {
+        Spec after{};
+        row(!runOver(Spec{ O::Pass, R::kModeStand, 7.0f, 64.0f }, false, after).second, "after a run, a pass order: nothing comes back, the claim is released");
+        row(!runOver(Spec{ O::Dev, R::kModeStand, 7.0f, 64.0f }, true, after).second, "after a run, an order Harbinger had refused: nothing comes back");
+        Spec want{ O::Gambit, R::kModeStand, 7.0f, 64.0f }, resume = want;
+        bool has = false;
+        R::TakeSlot(want, resume, has, Spec{ O::Run, R::kModeGoTo, 500.0f, 64.0f });
+        R::TakeSlot(want, resume, has, Spec{ O::Dev, R::kModeStand, 9.0f, 64.0f });
+        row(want.client == O::Dev && !has, "a higher client takes the slot from a run: what the run had kept is void");
+    }
+    row(R::HoldsBody(R::kModeStand, R::kModeStand) && R::HoldsBody(R::kModeGoTo, R::kModeFree) && R::HoldsBody(R::kModeFree, R::kModeGoTo) &&
+            !R::HoldsBody(R::kModeFree, R::kModeFree),
+        "an order holds his body (no ch.1 over it) unless a Free is wanted AND in force");
+    // How a run is carried: valid specs, onto the point for hiding and cover, inside R otherwise.
+    using K = R::RunKind;
+    struct Carried { K kind; const char* name; std::uint32_t mode; float arriveAt90; std::uint32_t blocks; };
+    constexpr Carried kCarried[] = {
+        { K::Hide,    "hide",     R::kModeGoTo, 24.0f, 2 },
+        { K::Step,    "step",     R::kModeGoTo, 24.0f, 1 },
+        { K::Flee,    "flee",     R::kModeGoTo, 90.0f, 2 },
+        { K::BackOff, "back-off", R::kModeKite, 90.0f, 1 },
+    };
+    for (const auto& c : kCarried) {
+        const auto& rr = R::RunRowOf(c.kind);
+        row(rr.mode == c.mode && R::RunArriveR(c.kind, 90.0f) == c.arriveAt90 && R::RunArriveR(c.kind, 16.0f) == 16.0f && rr.maxBlocks == c.blocks,
+            std::string(c.name) + " run: its mode, how near is there (never over the leash), ends at block " + std::to_string(c.blocks));
         for (const float r : { 90.0f, 96.0f })
-            row(R::SpecInvalid(R::RunRowOf(e).mode, 1.0f, 2.0f, 3.0f, r, R::RunArriveR(e, r), r) == nullptr && R::RunRowOf(e).mode == R::kModeGoTo,
-                std::string(e == R::RunEnd::Exact ? "exact" : "loose") + " run, R " + std::to_string(static_cast<int>(r)) + ": a valid GoTo");
-    row(R::RunArriveR(R::RunEnd::Exact, 90.0f) == 24.0f && R::RunArriveR(R::RunEnd::Loose, 90.0f) == 90.0f && R::RunArriveR(R::RunEnd::Exact, 16.0f) == 16.0f,
-        "run: hiding goes onto the point (24), a flee is done inside its R (90), never over the leash");
+            row(R::SpecInvalid(rr.mode, 1.0f, 2.0f, 3.0f, r, R::RunArriveR(c.kind, r), r) == nullptr,
+                std::string(c.name) + " run, R " + std::to_string(static_cast<int>(r)) + ": a valid order");
+        // Which road (the switch on): only a melee back-off with no order standing stays on the plain claim.
+        for (const bool melee : { false, true })
+            for (const bool stands : { false, true })
+                row(R::RunAsOrder(c.kind, melee, stands) == !(c.kind == K::BackOff && melee && !stands),
+                    std::string(c.name) + (melee ? ", melee weapon in hand" : ", bow or spell") + (stands ? ", an order stands" : ", no order") + ": " +
+                        (c.kind == K::BackOff && melee && !stands ? "plain road, he keeps swinging" : "an order"));
+    }
     // What the run's order says this lap.
     R::RunFacts on;
     on.live = on.isRun = on.inForce = true;
@@ -4971,7 +5018,9 @@ static void MoveOrderRuleRows() {
     row(with([](auto& f) { f.phase = R::kPhaseStanding; f.dist = -1.0f; }) == D::Running, "run: standing, distance unknown: not arrived");
     row(with([](auto& f) { f.inForce = false; f.arrivedCount = 1; f.blockedCount = 1; f.phase = R::kPhaseStanding; f.dist = 0.0f; }) == D::Running,
         "run: the counters of the order BEFORE it say nothing (trap T5)");
-    row(with([](auto& f) { f.blockedCount = 1; }) == D::Blocked, "run: one counted block: it ends there, never left standing");
+    row(with([](auto& f) { f.blockedCount = 1; f.maxBlocks = 1; }) == D::Blocked, "run of 1 block: the first ends it, never left standing");
+    row(with([](auto& f) { f.blockedCount = 1; f.maxBlocks = 2; }) == D::Running && with([](auto& f) { f.blockedCount = 2; f.maxBlocks = 2; }) == D::Blocked,
+        "run of 2 blocks: the first is one hiccup, the second ends it");
     row(with([](auto& f) { f.blockedCount = 1; f.arrivedCount = 1; }) == D::Arrived, "run: a block after the arrival does not undo it");
     row(with([](auto& f) { f.uncarried = true; }) == D::Stalled && with([](auto& f) { f.phase = R::kPhaseYielded; }) == D::Stalled &&
             with([](auto& f) { f.phase = R::kPhaseNotCarried; }) == D::Stalled,

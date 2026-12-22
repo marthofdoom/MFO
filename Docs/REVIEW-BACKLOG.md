@@ -5039,3 +5039,6 @@ native/iaus/kernel/KScore.h:212: "IAUS scores a capped spell as emptying the poo
 
 ### MFO-B1069 SEV-5 (raised against 89fcec85, review-spell-cost-r2.md R2)
 native/iaus/kernel/KGenerate.h:1032: "the `spellsHold` re-gate needs pool == mpMax exactly, with no slack. The worst case is that a dagger posture stays a candidate; he can still cast."
+
+### MFO-B1070 SEV-4, pre-existing, both roads (raised against 845ea001, review-move-m2.md F8)
+"Concealment.cpp Phase::Hiding never calls ServiceDisengage. A claim that ends at the hiding place is not noticed for up to 12 s while the ch.7 deny of attacks and casts stands. Backlog; the fix changes the plain road too."

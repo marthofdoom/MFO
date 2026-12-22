@@ -11,10 +11,12 @@
 //     flee files NO ch.7 claim there (logged once). Without a deny he fights the whole way (the give-ground step,
 //     apmf/GroundApproach.cpp).
 // THE ORDER ROAD (M2 = S5b, Docs/research/2026-12/m1-move-order-adoption-plan.md 3.1; [Debug] bIausRunOrderRoad, OFF until
-// strict.run_under_order has passed in the field). The ch.24 half is then a strict GoTo order sent by apmf/MoveOrder.cpp as
-// OrderClient::Run: it takes over whatever order stands and gives it back at the release, and with none standing it files the claim
-// for the run alone. The ch.7 deny is the same on both roads. Which end each run wants is EndOf below; how an end is carried is
-// kRunRows in MoveOrderRules.h. A run that is BLOCKED ends at once, said as a failure, and he is handed back: never left standing.
+// strict.run_under_order has passed in the field). The ch.24 half is then a strict order (GoTo, a back-off Kite) sent by
+// apmf/MoveOrder.cpp as OrderClient::Run: it takes over whatever order stands and gives it back at the release, and with none standing
+// it files the claim for the run alone. The ch.7 deny is the same on both roads. How each kind of run is carried is its kRunRows row in
+// MoveOrderRules.h. A run that is BLOCKED ends at its row's count (1 or 2), said as a failure, and he is handed back: never left standing.
+// ONE RUN STAYS ON THE PLAIN ROAD: a back-off with a melee weapon in his right hand while no order stands (RunAsOrder there). Harbinger
+// refuses melee attacks on the way under every strict mode, and he is to go on swinging while he gives way.
 // A drive remembers the road it began on, so flipping the switch cannot strand one. With the switch OFF, or a Harbinger that serves
 // no orders, everything below is the plain road.
 // NOT CLAIMED: facing. Whether the engine runs him facing forward or keeps him facing his target (a strafe or a
@@ -35,6 +37,7 @@
 #include "APMFBridge_internal.h"
 #include "APMF_API.h"
 #include "Config.h"
+#include "Taunt.h"            // MeleeInRightHand: the one reader of "a melee weapon in his right hand"
 #include "probes/Probes.h"   // N0 [probe-point]: the point claim watched as a general mover
 #include "selftest/SelfTest.h"   // dev builds only: RunNote (the run.* tests)
 
@@ -60,6 +63,7 @@ namespace MFO::APMFBridge {
             float            radius = 0.0f;
             bool             arrived = false;
             bool             asOrder = false;   // the ch.24 half is the move order (approach stays invalid)
+            RunKind          kind = RunKind::Hide;   // its kRunRows row
             std::chrono::steady_clock::time_point stalledAt{};   // asOrder: since when the order is not carried ({} = it is)
             std::chrono::steady_clock::time_point at{};
         };
@@ -93,12 +97,6 @@ namespace MFO::APMFBridge {
                                                                          : "he has no standard combat area (fleeing, or not high process)";
         }
 
-        // Which end a run wants, by the deny its caller declares: a hide run and a hidden step (no attack, no cast) go ONTO the point, a
-        // flee and a back-off are done once inside R.
-        constexpr MoveOrderRules::RunEnd EndOf(DisengageDeny a_deny) {
-            return a_deny == DisengageDeny::OffenseAndCast ? MoveOrderRules::RunEnd::Exact : MoveOrderRules::RunEnd::Loose;
-        }
-
         // The order half of a run's service. Worker.
         DisengageState ServiceOrder(RE::FormID a_follower, const Drive& a_d, std::string& a_why) {
             namespace R = MoveOrderRules;
@@ -113,6 +111,7 @@ namespace MFO::APMFBridge {
             f.phase        = v.phase;
             f.arrivedCount = v.arrivedCount;
             f.blockedCount = v.blockedCount;
+            f.maxBlocks    = R::RunRowOf(a_d.kind).maxBlocks;
             f.dist         = v.dist;
             f.radius       = a_d.radius;
             const R::RunReads r = R::ReadRun(f);
@@ -180,7 +179,8 @@ namespace MFO::APMFBridge {
         return g_drives.contains(a_follower);
     }
 
-    const char* RequestDisengage(RE::Actor* a_follower, const RE::NiPoint3& a_point, float a_radius, DisengageDeny a_deny) {
+    const char* RequestDisengage(RE::Actor* a_follower, const RE::NiPoint3& a_point, float a_radius, DisengageDeny a_deny,
+                                 RunKind a_kind) {
         const auto* api = DisengageApi();
         if (!a_follower) return "no follower";
         if (!api) return "no disengage road (Harbinger absent or older than ABI 39)";
@@ -191,17 +191,24 @@ namespace MFO::APMFBridge {
             return v.by == MoveClaim::Client::Disengage ? "a disengage already stands"
                                                         : "a held heal's walk to its recipient stands (it outranks a disengage)";
         Drive d;
-        d.asOrder = Config::g_runOrderRoad.load(std::memory_order_relaxed) && MoveOrderUnservedWhy() == nullptr;
+        d.kind = a_kind;
+        if (Config::g_runOrderRoad.load(std::memory_order_relaxed) && MoveOrderUnservedWhy() == nullptr) {
+            d.asOrder = MoveOrderRules::RunAsOrder(a_kind, Taunt::MeleeInRightHand(a_follower), MoveOrderStands(id));
+            if (!d.asOrder)
+                spdlog::info("[disengage] {:08X}: a melee weapon in hand and no order stands: this back-off stays on the plain claim, so he can swing on the way", id);
+        }
         if (d.asOrder) {
-            const auto end = EndOf(a_deny);
             OrderSpec  spec;
-            spec.mode    = static_cast<OrderMode>(MoveOrderRules::RunRowOf(end).mode);
+            spec.mode    = static_cast<OrderMode>(MoveOrderRules::RunRowOf(a_kind).mode);
             spec.point   = a_point;
             spec.leashR  = a_radius;
-            spec.arriveR = MoveOrderRules::RunArriveR(end, a_radius);
+            spec.arriveR = MoveOrderRules::RunArriveR(a_kind, a_radius);
             spec.client  = OrderClient::Run;
             spec.claimR  = a_radius;   // only when the run files the claim itself: under a standing order the claim keeps its own R
             if (const char* why = MoveOrderSend(a_follower, spec)) return why;
+            // Sent now, not one lap later: this lap's Service (scheduler/CombatScan.cpp) ran before the scan that began the run. Only a claim
+            // that already stands can be sent to yet; a fresh filing's implicit Stand walks him there meanwhile.
+            MoveOrderService(id);
         } else {
             APMF_API::APMF_Param prm{};
             prm.ival = static_cast<std::int32_t>(APMF_API::kApproach_Point | APMF_API::kApproach_Hold);   // target stays 0

@@ -544,6 +544,8 @@ namespace MFO::SelfTest {
             Enter(r, At::Settle);
         }
 
+        constexpr auto kRunKind = APMFBridge::RunKind::BackOff;   // the run strict.run_under_order asks for (no deny)
+
         // strict.run_under_order, part 1: the production run to P1 on the claim that already stands. The order road is switched on for this ONE
         // call (a drive remembers its road) and put back at once; the INI file is never touched.
         void BeginRun(RE::Actor* a, RE::FormID a_id, ORun& r) {
@@ -554,7 +556,7 @@ namespace MFO::SelfTest {
             r.acked     = false;
             r.ackT = r.genT = r.pendT = 0.0f;
             const bool  was = Config::g_runOrderRoad.exchange(true);
-            const char* no  = APMFBridge::RequestDisengage(a, r.pt, kT.runR, APMFBridge::DisengageDeny::None);
+            const char* no  = APMFBridge::RequestDisengage(a, r.pt, kT.runR, APMFBridge::DisengageDeny::None, kRunKind);
             Config::g_runOrderRoad.store(was);
             if (no) return FailNow(a_id, r, std::string("the run was refused under the standing order: ") + no);
             Enter(r, At::Run);
@@ -575,8 +577,8 @@ namespace MFO::SelfTest {
             const float limit = Judge::ArrivalLimit(r.startD, speed, kT.slack, kT.path, kT.plus);
             const auto  nums  = std::format("dist {:.0f} time {:.2f}s limit {:.2f}s (judged {:.0f} u/s) at {:.0f} walked {:.0f} excluded {:.1f}s gen {} blocks {} h={}",
                                             r.startD, r.clock, limit, speed, v.dist, r.walked, r.excluded, r.gen, v.blockedCount, v.handle);
-            const auto  mode  = back ? APMFBridge::OrderMode::Stand : APMFBridge::OrderMode::GoTo;
-            if (cur && v.mode != static_cast<std::uint32_t>(mode)) return FailNow(a_id, r, std::format("mode {} in force, want {}: {}", v.mode, static_cast<int>(mode), nums));
+            const auto  mode  = back ? MO::kModeStand : MO::RunRowOf(kRunKind).mode;
+            if (cur && v.mode != mode) return FailNow(a_id, r, std::format("mode {} in force, want {}: {}", v.mode, mode, nums));
             bool there = false;
             if (!back) {
                 std::string why;

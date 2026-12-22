@@ -39,7 +39,7 @@
 // (the IAUS did not run for him: another rule won above it, so a movement block must not outlive its decision). Dismissal / MFO
 // off ReleaseHideHold (Followers), a load ClearHideClaims (ClearTransientState; NOTHING IS SAVED, Harbinger drops them).
 //
-// A STRICT MOVE ORDER (M2, plan trap T7). While one of ours stands (apmf/MoveOrder.cpp) no ch.1 block is filed, and a standing one is
+// A STRICT MOVE ORDER (M2, plan trap T7). While one of ours holds his body (MoveOrderHoldsBody: any but a leashed Free) no ch.1 is filed, and a standing one is
 // released: Harbinger does not excuse it, so over a travelling order it counts blocks and ends the claim Unreachable. The order itself
 // keeps him on his point (whoever orders a hidden holder orders a Stand); the ch.7 half is the same as always.
 //
@@ -147,7 +147,7 @@ namespace MFO::APMFBridge {
         // Read BEFORE g_hideMx (these take g_mx; this file never takes g_mx under its own lock).
         const bool ownOffense = a_want && IsOwnedCastActive(fid);
         const bool ownHeal    = a_want && IsHealCastActive(fid);
-        const bool ordered    = a_want && MoveOrderStands(fid);   // g_orderMx, a leaf
+        const bool ordered    = a_want && MoveOrderHoldsBody(fid);   // g_orderMx, a leaf
         std::scoped_lock lk(g_hideMx);
         if (!a_want) {
             const auto it = g_holds.find(fid);

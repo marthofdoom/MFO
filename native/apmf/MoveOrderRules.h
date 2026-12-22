@@ -40,9 +40,6 @@ namespace MFO::APMFBridge::MoveOrderRules {
         std::uint32_t stuckWaitLaps   = 8;
         float         devClaimR       = 64.0f;
         float         defaultClaimR   = 450.0f;   // PLACEHOLDER (sim-derived later)
-        // A run ends at this many counted blocks (Harbinger: a failed path, or 2.5 s without moving). 1: the third inside 10 s would end
-        // the whole claim, and he would stand 1 s after each until then.
-        std::uint32_t runMaxBlocks    = 1;
     };
     inline constexpr OrderTuning kOrderTuning{};
 
@@ -78,30 +75,84 @@ namespace MFO::APMFBridge::MoveOrderRules {
     // Can a run that takes over this order give it back? Not a Free: its leash centre is the LAST order's point, which is the run's by then.
     constexpr bool GivesBack(OrderClient a_client, std::uint32_t a_mode) { return RowOf(a_client).givesBack && a_mode != kModeFree; }
 
+    // THE SLOT WHILE A RUN HAS IT. TakeSlot: the newest spec goes on the standing claim. A run that takes over another client's order keeps that
+    // order in a_resume (a_hasResume = it comes back); a higher client that takes the slot from a run voids what the run had kept. The claim's R
+    // is fixed, so a_want keeps it (a run's own claimR counts only when it files). GiveBack: the run is over; the kept order is a_want again,
+    // with the client that sent it. a_refused = Harbinger refused that order before the run: it is not in force and would not be sent again, so
+    // giving it back would leave the RUN's order holding him. false = nothing comes back, the claim is released.
+    // Templates on the spec (client, mode, claimR) so the harness runs the shipped text without the engine types of OrderSpec.
+    template <class Spec>
+    constexpr void TakeSlot(Spec& a_want, Spec& a_resume, bool& a_hasResume, const Spec& a_newest) {
+        if (a_newest.client != OrderClient::Run) {
+            a_hasResume = false;
+        } else if (a_want.client != OrderClient::Run) {
+            a_hasResume = GivesBack(a_want.client, static_cast<std::uint32_t>(a_want.mode));
+            a_resume    = a_want;
+        }
+        const float claimR = a_want.claimR;
+        a_want        = a_newest;
+        a_want.claimR = claimR;
+    }
+    template <class Spec>
+    constexpr bool GiveBack(Spec& a_want, const Spec& a_resume, bool& a_hasResume, bool a_refused) {
+        if (!a_hasResume || a_refused) return false;
+        a_want      = a_resume;
+        a_hasResume = false;
+        return true;
+    }
+
+    // Does a standing order hold his BODY (so a stand-still block over it would stop its travel)? Not a leashed Free. Both the newest spec
+    // and the one in force are asked: until Harbinger has taken a Free, the order before it still walks him.
+    constexpr bool HoldsBody(std::uint32_t a_wantMode, std::uint32_t a_sentMode) { return a_wantMode != kModeFree || a_sentMode != kModeFree; }
+
     // ── A RUN AS AN ORDER (M2; apmf/Disengage.cpp is the one caller) ─────────────────────────────────────────────────
-    // Exact = the point is the reason (hiding, cover): he goes onto it. Loose = "away from there" (flee, back-off): inside the run's R is
-    // there (marth 2026-12-21: "500u is not a lot. Unless there's a tactical reason to be in exactly one spot").
-    enum class RunEnd : std::uint8_t { Exact = 0, Loose = 1 };
-    // mode: GoTo refuses his new MELEE attacks on the way, shots and casts pass (Harbinger APMF_API-REFERENCE "Attacks on the way"); he
-    // keeps facing his foe. Turn and run (kMove_Disengage) is not served yet: it is this one field when it is. arriveR 0 = the run's R.
-    struct RunRow { RunEnd end; std::uint32_t mode; float arriveR; };
+    enum class RunKind : std::uint8_t { Hide = 0, Step = 1, Flee = 2, BackOff = 3 };
+    // mode: GoTo and Kite both refuse his new MELEE attacks on the way, shots and casts pass (Harbinger APMF_API-REFERENCE "Attacks on the
+    //   way"). Kite = GoTo with the engine's aim kept on his foe: the same walk today, and the one that still faces the foe once Harbinger
+    //   lets GoTo turn away (H-M3; its core/MoveOrder.cpp, above SetOrder). Kite asks for nothing GoTo does not (faceTarget must be 0, no foe
+    //   is tested, both came in one build), so a back-off with no foe to face needs no other mode. Turn and run (kMove_Disengage) is not
+    //   served yet: it is this one field when it is.
+    // arriveR: 24 = the point is the reason (hiding, cover), he goes onto it. 0 = the run's R: "away from there", inside R is there (marth
+    //   2026-12-21: "500u is not a lot. Unless there's a tactical reason to be in exactly one spot").
+    // maxBlocks: the run ends at this many counted blocks. Harbinger counts one for a failed path (core/MoveOrder.cpp, the return path's end)
+    //   or a path that ends outside the leash (core/MoveOrderLogic.h Step), never for standing still: the 2.5 s of its MoveSuppressLogic.h
+    //   kStallMs only allows his attacks again for 4 s. He stands 1 s after each, and the third inside 10 s ends the whole claim, with the
+    //   order to give back. So never over 2. A short run ends at the first; a flee or a hide, which costs a 25 s cooldown, gets a second try.
+    // fights: he goes on fighting on the way (RunAsOrder).
+    struct RunRow { RunKind kind; std::uint32_t mode; float arriveR; std::uint32_t maxBlocks; bool fights; };
     inline constexpr RunRow kRunRows[] = {
-        { RunEnd::Exact, kModeGoTo, kDefaultArriveR },
-        { RunEnd::Loose, kModeGoTo, 0.0f },
+        { RunKind::Hide,    kModeGoTo, kDefaultArriveR, 2, false },
+        { RunKind::Step,    kModeGoTo, kDefaultArriveR, 1, false },
+        { RunKind::Flee,    kModeGoTo, 0.0f,            2, false },
+        { RunKind::BackOff, kModeKite, 0.0f,            1, true  },
     };
-    static_assert(std::size(kRunRows) == 2 && kRunRows[0].end == RunEnd::Exact && kRunRows[1].end == RunEnd::Loose, "kRunRows is indexed by RunEnd");
-    constexpr const RunRow& RunRowOf(RunEnd a_e) { return kRunRows[a_e == RunEnd::Exact ? 0 : 1]; }
+    constexpr bool RunRowsSound() {
+        for (std::size_t i = 0; i < std::size(kRunRows); ++i)
+            if (static_cast<std::size_t>(kRunRows[i].kind) != i || kRunRows[i].maxBlocks < 1 || kRunRows[i].maxBlocks > 2) return false;
+        return std::size(kRunRows) == 4;
+    }
+    static_assert(RunRowsSound(), "kRunRows is indexed by RunKind, and ends a run before the third block ends the claim");
+    constexpr const RunRow& RunRowOf(RunKind a_k) {
+        const auto i = static_cast<std::size_t>(a_k);
+        return kRunRows[i < std::size(kRunRows) ? i : 0];
+    }
     // The order's arriveR for a run of radius a_r (never over the leash, which is a_r).
-    constexpr float RunArriveR(RunEnd a_e, float a_r) {
-        const float want = RunRowOf(a_e).arriveR;
+    constexpr float RunArriveR(RunKind a_k, float a_r) {
+        const float want = RunRowOf(a_k).arriveR;
         return want > 0.0f && want < a_r ? want : a_r;
+    }
+    // WHICH ROAD, once the order road is on and served. A run he fights through stays on the plain claim while a melee weapon is in his hand:
+    // every strict mode refuses his swings on the way, and a man backing off from two foes keeps swinging. A bow or a spell loses nothing.
+    // While an order stands every run is an order: the plain claim would be the later one on the channel and never own him.
+    constexpr bool RunAsOrder(RunKind a_k, bool a_meleeInHand, bool a_orderStands) {
+        return a_orderStands || !(RunRowOf(a_k).fights && a_meleeInHand);
     }
 
     // What a run's order says this lap.
     enum class RunReads : std::uint8_t {
         Running,    // on the way, waiting for the claim or the ack, or held up by a block Harbinger excused
         Arrived,
-        Blocked,    // kOrderTuning.runMaxBlocks counted blocks: the run ends HERE, while the claim lives and what it took over can come back
+        Blocked,    // its row's maxBlocks counted blocks: the run ends HERE, while the claim lives and what it took over can come back
         Stalled,    // something the order never overrides owns him, or his area does not carry the point. The caller gives it a moment
         Refused,    // Harbinger answered SetMoveOrder with a refusal: the run's order never was in force
         Replaced,   // another client's order stands in the slot
@@ -114,6 +165,7 @@ namespace MFO::APMFBridge::MoveOrderRules {
         bool          inForce = false;    // the newest spec was accepted and the record shows ITS gen (trap T5)
         bool          uncarried = false;  // ch.24 reads Yielded, Leashed or Disabled
         std::uint32_t phase = 0, arrivedCount = 0, blockedCount = 0;   // of the run's own gen
+        std::uint32_t maxBlocks = 1;      // its kRunRows row's
         float         dist = -1.0f, radius = 0.0f;
     };
     constexpr RunReads ReadRun(const RunFacts& a) {
@@ -121,7 +173,7 @@ namespace MFO::APMFBridge::MoveOrderRules {
         if (!a.isRun) return RunReads::Replaced;
         if (a.refused) return RunReads::Refused;
         if (a.inForce && (a.arrivedCount != 0 || (a.phase == kPhaseStanding && a.dist >= 0.0f && a.dist <= a.radius))) return RunReads::Arrived;
-        if (a.inForce && a.blockedCount >= kOrderTuning.runMaxBlocks) return RunReads::Blocked;
+        if (a.inForce && a.blockedCount >= a.maxBlocks) return RunReads::Blocked;
         if (a.uncarried || (a.inForce && (a.phase == kPhaseYielded || a.phase == kPhaseNotCarried))) return RunReads::Stalled;
         return RunReads::Running;
     }

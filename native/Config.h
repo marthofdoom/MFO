@@ -618,7 +618,8 @@ namespace MFO::Config {
     // stance claim. Read by iaus/Candidates.cpp on the worker.
     inline std::atomic<bool>  g_iausHideRoad{ false };
     // RUNS AS MOVE ORDERS ([Debug] bIausRunOrderRoad, INI-only; M2 = S5b). 1 = a run (flee, hide, back-off, hidden step: every
-    // RequestDisengage) is a strict GoTo order through apmf/MoveOrder.cpp: it takes over a standing order and gives it back. 0 = the plain
+    // RequestDisengage) is a strict order through apmf/MoveOrder.cpp: it takes over a standing order and gives it back. One exception: a back-off
+    // with a melee weapon in hand and no order standing stays plain, so he can swing on the way (MoveOrderRules.h RunAsOrder). 0 = the plain
     // ch.24 point claim, exactly as before M2. The ruling is "runs always go as orders", but the default flips only after the dev row
     // strict.run_under_order has passed in the field. THE FLIP IS THIS ONE CONSTANT (and the key's line in MFO.ini / Docs/INI-REFERENCE.md).
     // The old road and this switch are kept for one release after it. Read by apmf/Disengage.cpp when a run starts, on the worker.

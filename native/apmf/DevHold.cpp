@@ -1,7 +1,7 @@
 // apmf/DevHold.cpp -- DEV BUILDS ONLY (CMake MFO_DEV_SELFTEST): the strict dev rows' claim road (M-1 slice S2).
 // A THIN CALLER of the one strict sender (apmf/MoveOrder.cpp, OrderClient::Dev): it files, reads and releases nothing of its own, so there is
 // no second strict filer (plan Docs/research/2026-12/m1-move-order-adoption-plan.md sections 2.1, 4). Ported from origin/feat/anim-test's
-// DevHold.cpp strict part, which filed its own RequestEx / Repoint / SetMoveOrder; all of that is now MoveOrderSend / MoveOrderRead / MoveOrderClear.
+// DevHold.cpp strict part, which filed its own RequestEx / Repoint / SetMoveOrder; all of that is now MoveOrderSend / MoveOrderRead / MoveOrderClearBy.
 // The rows (selftest/TestsStrict.cpp) own WHEN; this file owns only the mapping of their spec and the decoding of the read.
 // NOTHING SHIPPED CALLS THIS. A release DLL does not compile it. Threads: the pump worker (as MoveOrderSend). No state, no lock of its own, nothing saved.
 #include "APMFBridge.h"
