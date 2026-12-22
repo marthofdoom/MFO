@@ -260,6 +260,11 @@ namespace MFO::SelfTest {
     void                         RegisterRuns();       // run.backoff / flee / hide / step / ground / bash (called from RegisterAll, after RegisterStrict)
     void                         RunsTick(float a_dt); // TestsRuns.cpp, WORKER, every unpaused pump tick: the per-tick sampler of a watched run
     void                         ClearRunsState();     // every watch and run state (ClearTestState)
+    // TestsEquip.cpp: strict.deny_staff / strict.bow_quiver (called from RegisterAll, after RegisterRuns); its per-tick sampler (WORKER)
+    // and its state (ClearTestState).
+    void                         RegisterEquip();
+    void                         EquipTick(float a_dt);
+    void                         ClearEquipState();
     // NavSpots.cpp, MAIN THREAD: navmesh points he can walk to (around obstacles), nearest walk first. a_why = the counts / why none.
     struct NavPoint { RE::NiPoint3 p{}; float walk = 0.0f; };
     std::vector<NavPoint>        WalkPoints(RE::Actor* a_from, RE::Actor* a_foe, float a_maxWalk, std::string& a_why);
@@ -347,6 +352,7 @@ namespace MFO::SelfTest {
         // later; HarbingerLogFrom: all that was written since. nullopt = not readable, or past the cap ("not judged", never FAIL).
         std::optional<std::uint64_t> HarbingerLogSize();
         std::optional<std::string>   HarbingerLogFrom(std::uint64_t a_mark);
+        std::optional<std::string>   HarbingerLogHead();   // the first 1 MiB: its install lines
     }
 
     // ── shared read helpers (Runner.cpp) ─────────────────────────────────────────────────────────

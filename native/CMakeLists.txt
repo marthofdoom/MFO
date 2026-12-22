@@ -250,6 +250,7 @@ if(MFO_DEV_SELFTEST)
         selftest/TestsStrict.cpp
         selftest/TestsStrictOrders.cpp
         selftest/TestsRuns.cpp
+        selftest/TestsEquip.cpp
         selftest/Setup.cpp
         apmf/DevCarrier.cpp
         apmf/DevHold.cpp

@@ -1079,6 +1079,7 @@ namespace MFO::SelfTest {
         StrictTick(dt);          // M-1 S2: the strict rows' per-tick sampler (an attack edge lasts well under the 0.5 s step), before the followers are served
         StrictOrdersTick(dt);    // M-1 S3: the order rows, the same way
         RunsTick(dt);
+        EquipTick(dt);
         if (auto* pc = RE::PlayerCharacter::GetSingleton()) StrictKit::TrailSample(pc, dt);   // M-1 S3: the trail the order rows pick points from
 
         std::unordered_set<RE::FormID> live;

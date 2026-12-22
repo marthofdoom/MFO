@@ -29,6 +29,7 @@
 #include "iaus/GemWorth.h"    // IAUS gem choice (fix/gem-picker)
 #include "iaus/SkillGrant.h"  // progression auto skill points + auto perk order (fix/progression-auto-skill, marth 11-30)
 #include "selftest/StrictJudge.h" // the movement self-tests' pure judging rules (strict.* melee legs, run.*)
+#include "selftest/EquipJudge.h"
 #include "../gpu/dllequiv/ViewOf.h"  // MFO-B1002: the kernel views' defaults against the host structs' (the one comparison, shared with the dllequiv fuzz)
 
 #include <limits>
@@ -4801,6 +4802,28 @@ static void SelfTestJudgeRows() {
     row(J::HeldLoosely(0.876f, 0.80f, 213.0f, 500.0f, true) && !J::HeldLoosely(0.79f, 0.80f, 213.0f, 500.0f, true), "keep: 87.6% passes the 80% floor, 79% does not");
     row(J::HeldLoosely(0.454f, 0.0f, 300.0f, 500.0f, true) && !J::HeldLoosely(0.454f, 0.0f, 501.0f, 500.0f, true) && !J::HeldLoosely(0.9f, 0.0f, 213.0f, 500.0f, false),
         "stand_melee: no inside floor, never past 500, walks back");
+    // strict.deny_staff / strict.bow_quiver (selftest/EquipJudge.h) on lines of the 12-22 Deck APMF.log (the Harbinger without S1 / S2).
+    namespace E = MFO::SelfTest::EquipJudge;
+    const std::string deny = "[10:59:09.103] [info] [apmf][equip-obs] actor=00015D09 item=8007A79B op=equip path=CombatNode site=38894+0x170 ret=877F1B q=1 f=0 s=1 a=0 tls=0 cat=Left owned=0 black=1 eslot=L verdict=deny name='Staff of Hailstones'\n";
+    const std::string arrows = "[10:59:09.606] [info] [apmf][equip-auth] actor=0x00015D09 set=8 items -> equip 0x0001397D 'Iron Arrow' hand=default\n";
+    E::StaffFacts sf;
+    sf.logRead = true; sf.log = E::ReadStaffLog(deny + deny, "00015D09", "8007A79B"); sf.combatSec = 30.0f; sf.reachSec = 30.0f; sf.attacks = 8;
+    row(sf.log.denies == 2 && sf.log.asked == 0 && E::StaffLegA(sf).v == E::V::Fail, "deny_staff: the 12-22 sink refusals FAIL, no seat line needed");
+    sf.log = {}; sf.log.asked = 1;
+    row(E::StaffLegA(sf).v == E::V::Pass, "deny_staff: asked at the seat, no refusal, 8 attacks: PASS");
+    sf.log.asked = 0;
+    row(E::StaffLegA(sf).v == E::V::Retry, "deny_staff: the AI never offered the staff: RETRY");
+    sf.staffSec = 1.0f;
+    row(E::StaffLegA(sf).v == E::V::Fail && E::StaffLegB(sf).v == E::V::Pass, "deny_staff: staff in hand FAILs leg A; leg B allows it before the flip");
+    E::BowFacts bf;
+    bf.logRead = true; bf.count = E::ReadArrowCount(arrows, "00015D09", "0001397D"); bf.carried = 40; bf.releases = 9; bf.longestGap = 4.0f; bf.laneSec = 40.0f; bf.legSec = 40.0f;
+    row(bf.count == E::kNoCountField && E::BowLeg(bf).v == E::V::Fail, "bow_quiver: the 12-22 equip line has no count: FAIL");
+    bf.count = E::ReadArrowCount(arrows.substr(0, arrows.size() - 1) + " count=40\n", "00015D09", "0001397D");
+    row(bf.count == 40 && E::BowLeg(bf).v == E::V::Pass, "bow_quiver: count=40 and 9 releases: PASS");
+    bf.releases = 1;
+    row(E::BowLeg(bf).v == E::V::Fail, "bow_quiver: one release in 40 s of clear lane: FAIL");
+    bf.laneSec = 10.0f;
+    row(E::BowLeg(bf).v == E::V::Retry, "bow_quiver: lane mostly blocked: RETRY");
 }
 
 // M1 (S5a): the ch.24 precedence table (native/apmf/MoveClaim.h) against the pairwise code it replaced. The expected values are read from

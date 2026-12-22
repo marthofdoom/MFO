@@ -76,6 +76,10 @@ namespace MFO::SelfTest {
     enum class RunEv : std::uint8_t { Offered, Fired, Refused, Pick, Started, Arrived, Ended, DenyFiled, DenyReleased, BashOutcome };
     void RunNote(RE::FormID a_follower, RunEv a_ev, const char* a_road, std::string_view a_text = {}, bool a_flag = false, std::uint32_t a_handle = 0);
 
+    // A ch.17 test (selftest/TestsEquip.cpp) is declaring for this follower itself: RefreshEquipDeclaration sends nothing for him
+    // and forgets what it last sent, so its first rebuild afterwards sends everything again. Any thread (a leaf lock).
+    bool DeclarationHeld(RE::FormID a_follower);
+
     // DEV RANK OVERRIDE (rapport.bias_abilities): the rank RapportBias::Tick uses for this follower INSTEAD of his stored rank, so the check
     // never writes FollowerState::rank (it is serialized and drives slot clamps / OnRankUp). Set per stage by the test, erased by its teardown
     // and by ClearAll. Worker thread (leaf lock). The one reader is RapportBias.cpp, inside #ifdef MFO_DEV_SELFTEST.
