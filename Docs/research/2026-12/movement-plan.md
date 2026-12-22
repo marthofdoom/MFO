@@ -13,6 +13,17 @@ Marks used throughout. **[M]** measured (a field log or a sim run, with its sour
 The owner's direction, 2026-12-21: everything that alters training data is done beside the GPU work and before the first big round, and
 "Surely we'll have movement finished before GPU is ready at this rate". So movement and the sidestep are one package, now.
 
+## Coordinator notes, 2026-12-21 (read before a slice is briefed)
+
+- **F0 has already run.** The Deck dev build was played on 12-14, 12-15 and 12-21, and the strict rows are in its logs. They do not all pass: `strict.stand_melee` held the spot and made
+  0 attacks a minute (43.8 free), `strict.keep` left the circle on one run, `strict.stand_bow` mostly found no point. An Opus diagnosis is running
+  (log `diag-strict-1221.md`). F1, F3, M1 to M4 wait for it. R1, F2 and G1 do not depend on it.
+- **Checked by the coordinator in the code:** the hide, flee, back-off and step roads are on in the simulator (`World.h:115`) and off in the game (`Config.cpp:508`), and the classless flee sits
+  behind the same switch (`Candidates.cpp:609`). So the 12-15 note "classless flee is fixed" is true of the code only: a default install does not do it.
+- **Decisions of section 8:** 1 and 4 are engineering, taken as recommended. 2 (turn and run before the base round) follows from marth's ruling of 12-21, "we wouldnt want a base tune to
+  never do certain things that a master round would": before. 3 (when "dodge now" is asked for) as recommended.
+- **Trailer of the plan's commit** names Fable, its author.
+
 ## 0. The short version
 
 1. The brief's claim "no sender in the game DLL" is half wrong. The ONE strict sender exists on main (`native/apmf/MoveOrder.cpp`, 632 lines) and Harbinger serves
