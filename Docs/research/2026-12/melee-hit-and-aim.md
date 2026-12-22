@@ -1,5 +1,20 @@
 # Who a melee swing hits, and what holds the aim while a path runs (movement slice R1)
 
+## Corrections from the spot check (2026-12-22, 1.6.1170; these win over the text below)
+
+An Opus reviewer re-derived the five main claims from the bytes: all confirmed. Read these with them (log `_agentlogs/mfo/review-move-r1.md`).
+
+- **Only candidate (0x851180):** the rule is "the combat target handle RESOLVES", not "a target is set". Zero or a stale handle falls into the loop at 0x85125F: the smallest
+  angle error over loaded actors with NO hostility test, so allies count. The Sweep loop (0x6B97E0) has no hostility test either and skips only the main victim: a sweeper can hit friends.
+- **Distance (0x851520):** flag 0x400 is swimming. 2D is used when (both swim, OR the single-target call with a height difference >= 48) AND the attacker's top or bottom lies inside the
+  target's height span; otherwise 3D. Reach takes scale once. Each radius carries its own scale once. Mounted 135 replaces reach, unscaled. A miss is a plain "farther than reach".
+- **Heading (0x11AE090 / 0x1228830 / 0x1208670):** highest weight wins, the first wins a tie, no blend. A config override can force the aim to 1.0; the normal motion-driven set writes 0 there.
+- **Aim precedence (0x7F5570):** flag 0x40 (worth 256 priority steps), priority, both 0xC bits, 0x100, 0x4; first added wins a tie. Priority <= 0 never wins, not even with 0x40. A controller
+  needs flag 0x1 set and 0x2 clear. So a disable-aim controller at priority 6 beats melee's 5 and loses to any 0x40 holder (only projectile aim, 0x7F74F7, was found setting it).
+- **Second-chance ray:** reached after any failed pick, cone or distance (0x6B9743 -> 0x6BADD0). For an NPC it must meet the same target, and the first thing on it decides, so a bystander
+  absorbs it unhurt. Lengths 150 / 112 / 64; a bash uses `iActivatePickLength` (150). **K2 must model the ray**, or dagger and fist swings outside the arc miss too often.
+- Not traced: attack data that carries a spell with no victim (0x6B9F10), and 0x662C90 (its true result also sends a victim to the ray).
+
 Research note for `movement-plan.md` slice R1. Feeds F3 (Deck measurement), K2 (simulator) and H3 (Harbinger H-M3).
 Read from the shipped game, 2026-12-22. No product code.
 
