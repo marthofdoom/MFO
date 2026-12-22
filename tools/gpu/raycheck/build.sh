@@ -12,7 +12,7 @@ pids=()
 "${CPU[@]}" "${DEV[@]}" -ffp-contract=fast -c "$P/raycheck_dev.hip" -o "$OUT/dev_fma.o" & pids+=($!)
 "${CPU[@]}" "${HOST[@]}" "${WARN[@]}" -c "$P/raycheck_host.cpp" -o "$OUT/host.o" & pids+=($!)
 for f in EnvQuery PathSearch; do "${CPU[@]}" "${HOST[@]}" -c "$ROOT/native/iaus/$f.cpp" -o "$OUT/$f.o" & pids+=($!); done
-printf '#include "RayCheck.h"\nnamespace RayCheck { const char* DevError() { return "no device"; } int DevInfo(char*, int) { return 1; } int DevPlace(const Env::ViewK&, const float*) { return 1; } int DevLanes() { return 0; } int DevRun(int, const Query*, int, Row*, float*) { return 1; } }\n' > "$OUT/nodev.cpp"
+printf '#include "RayCheck.h"\nnamespace RayCheck { const char* DevError() { return "no device"; } int DevInfo(char*, int) { return 1; } int DevPlace(const Env::ViewK&, const float*) { return 1; } int DevLanes() { return 0; } int DevWarm() { return 1; } int DevRun(int, const Query*, int, Row*, float*) { return 1; } }\n' > "$OUT/nodev.cpp"
 "${CPU[@]}" "${HOST[@]}" -DMFO_K_STD=1 -I "$P" "$P/raycheck_host.cpp" "$OUT/nodev.cpp" "$ROOT/native/iaus/EnvQuery.cpp" "$ROOT/native/iaus/PathSearch.cpp" -o "$OUT/raycheck_std" & pids+=($!)
 for p in "${pids[@]}"; do wait "$p"; done
 for v in "" _fma; do "${CPU[@]}" hipcc --offload-arch=gfx1101 "$OUT/dev$v.o" "$OUT/host.o" "$OUT/EnvQuery.o" "$OUT/PathSearch.o" -pthread -o "$OUT/raycheck$v"; done
