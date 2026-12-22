@@ -86,37 +86,42 @@ namespace Dn {
     enum BoardBit2 : u32 { cGround = 1, cBash = 2, cRegroup = 4, cScroll = 8, cHoldPrev = 16, cBlind = 32, cAmmo = 64, cStaffOk = 128, cKitMelee = 256, cOtherOff = 512, cHardBlock = 1024, cHardDis = 2048, cHardBack = 4096, cHardStep = 8192, cHardGround = 1 << 14, cWindow = 1 << 15 };   // bits 16-19: he owns melee / bow / staff / silver, 20-23: his class lets him draw it, 24-26: the posture he last chose
     struct BoardD {
         u32 bits, bits2; i32 kit, prof, actor0, nAlly, nFoe, rank;
-        i32 rowMask, rowMask2, pair0, pot0, nPot, food, light0, nLight, area0, nArea, soft0, nSoft;   // rowMask, rowMask2: this board's row words (a kit's length each), -1 = all zero. pair0: where its row's pair words go
+        i32 rowMask, rowNo, rowFx, rowYes, pair0, pot0, nPot, food, light0, nLight, area0, nArea, soft0, nSoft;   // rowMask, rowNo, rowFx, rowYes: this board's row words (a kit's length each), -1 = all zero. pair0: where its row's pair words go
         float mp, mpMax, sp, spMax, meleeReach, weaponEdge, comboEdge, chaseCap, combatSec, tauntReach, drinkLine, gold, leftShare, perkMelee, perkBow;   // perk < 0 = not read
         i32 potion[3]; float potionValue[3]; i32 curTgt, playerTgt; u32 recent[4]; u32 runId, runForm, spotId, spotForm, epoch; u32 hardPower, hardTaunt, hardBash, hardRegroup; i32 eq0, eq1, chosen; std::uint64_t seed; };
     struct SoftRow { i32 row; i32 slot; float since; };   // a cast fired lately on somebody
-    enum MaskBit : u32 { mNo = 0, mActive = 8, mRoad = 12, mStream = 16, mSummon = 20 };   // the row word: 8 bits of foes WillWork refused, 4 bits of members a field, the live summon
-    enum Mask2Bit : u32 { nFx = 0, nYes = 8, nStock = 16 };   // the second row word: 8 bits of foes whose live effects replace the spell's, 8 bits of foes WillWork said yes for (a level-capped row), a scroll's count
+    // WHO CAN STAND ON A BOARD. A foe is a bit of one u32 (rowNo, rowFx, rowYes, the hard cooldowns), a member one of kMem bits. The most a fight of the generated set can hold is 25 foes (10
+    // summoners, what each calls and half as many more: ModeGen.h GenSpec, ModeSet.h) and 4 allies (the player and three mates). TO WIDEN: allies: kMem and the fields of MaskBit; foes past 32: the words
+    inline constexpr int kFoes = 32, kAllies = 4, kMem = 1 + kAllies, kTop = static_cast<int>(Prune::kTopFoes);   // kTop: the foes the generator looks at
+    enum MaskBit : u32 { mActive = 0, mRoad = kMem, mStream = 2 * kMem, mSummon = 3 * kMem, mStock = 16 };   // the row word of the party: a bit a member a field, the live summon, a scroll's count. The words of the foes, a bit a foe: rowNo = WillWork refused, rowFx = its live effects replace the spell's, rowYes = WillWork said yes (a level-capped row)
+    static_assert(mSummon < mStock);
     struct Tune {   // every scalar the decision reads
         WorthTable worth; Sharpness sharp[5]; float focus[5]; float emHigh, emLow, castSec, chanSec, redraw, unmeas, waivedX, occlHold, softSec, bowRange, offBase, offLift, offCap, noHealRetreat, noHealDrink, hitsDiv, blockBase, dySelf, dyAlly, dyHits, kite, momentum, preempt, floor, tieEps, strictAt, spotMom, yield, postMom, postDist; i32 strict, maxTries, maxCand; };
-    struct DTab { RowsV r; const Kit* kits; const ProfT* prof; const BoardD* boards; const ActorD* actors; const u32 *rowMask, *rowMask2; const SoftRow* soft; const PotRow* pots; const FoodD* foods; const LightRow* lights; const AreaRow* area; const Tune* tune; u16* pairs; };
+    struct DTab { RowsV r; const Kit* kits; const ProfT* prof; const BoardD* boards; const ActorD* actors; const u32 *rowMask, *rowNo, *rowFx, *rowYes; const SoftRow* soft; const PotRow* pots; const FoodD* foods; const LightRow* lights; const AreaRow* area; const Tune* tune; u16* pairs; };
     // ── the answer ── an id: family << 24 | slot << 16 | row (the kit's row, the potion's place, 1 = food), 0xFFFFFFFF none
     inline constexpr u32 kNone = 0xFFFFFFFFu, kRun = 1u << 31, kSpot = 1u << 30, kGone = 1u << 29, kIdMask = (1u << 29) - 1u;
     enum BadBit : u32 { xShort = 2, xRefused = 4, xRows = 8, xNonCast = 16, xFar = 32 };
     enum OutFlag : u32 { oHold = 1, oOverCap = 2, oFire = 4, oCap = 8, oNew = 16 };   // his spells hold the posture, more were made than are read, the pair words carry fire lines / level-cap questions, a new decision
     struct MoveOut { u32 id; float score; };   // id | kGone = a heal he has to walk for
-    struct Out { u32 verdict, id; float score; u32 bad, n, order[6], made, flags; i32 posture; float postureScore; u32 ask[6], nMove; MoveOut move[3]; float bestHeal; };   // made: how many candidates the generator makes (exact only over the cap). posture: a PostureKind, 0 none. pair words: 8 bits of foes a friend stands in the line of, 8 bits of foes to ask WillWork about
+    struct Out { u32 verdict, id; float score; u32 bad, n, order[6], made, flags; i32 posture; float postureScore; u32 ask[6], nMove; MoveOut move[3]; float bestHeal; u8 top[8]; };   // made: how many candidates the generator makes (exact only over the cap). posture: a PostureKind, 0 none. top: the slots of the foes he looks at, 0xFF none. pair words, a bit a place in top: bits 0-4 a friend stands in the line, bits 8-12 to ask WillWork about
 
     // ── the working memory of one board ──
     inline constexpr int kList = 384, kShort = 64, kCapRows = 768, kFarMax = 96;
     struct TgtW { float dist, hp, hpPct, thrO, thrC, thrS, losO, losC, losS, onPl, plT, cur, onPlS, plTS, curS, bCast, bCastC, bCastS, focus, fMag, fPoi, minAlly, by, byLine, byLineR; float fe[7], re[7]; u32 bits; i32 slot; float best, bestRaw; };   // s-values: < 0 = the consideration is off
     struct MemW { float need, needS, urg, claim, los, losS, boost, boostS, focus, dist, missing, inMelee, light, lRank, lightS, lRankS, best, bestAny; u32 bits, hold, fast, fastAny, reached; i32 tier; };
     struct Work {
-        TgtW t[5]; MemW m[4]; float d[5][8]; float score[kList]; u32 id[kList];
-        float rel[8]; i32 top[8], rnk[8];
+        TgtW t[kTop]; MemW m[kMem]; float score[kList]; u32 id[kList];
+        i32 top[kTop]; u8 rnk[kFoes];   // rnk: a foe's place by relevance
         i32 n, nTop, bad, lights, made, total, limBook, limLeft, nOC, capped, nFar, nRun; float cut, ask, bestHeal, bestOff, under;
         float selfHp, selfTtl, threatTtl, threatOnMe, playerTtl, pressure, emergency, castsWanted, minAllySelf, bySelf, handLost, nearHas; u32 closeRef, hold, strike, quiet, anyReach, party, flags;
         union {
             struct { float rs[kShort], eff[kShort], cost[kShort], key[kShort]; u32 rid[kShort], form[kShort], tid[kShort], fl[kShort]; i32 pos[kShort], ord[kShort], cl[kShort]; };   // the short list
-            u8 cnt[kCapRows];                                       // before it: candidates a row (the cap)
+            float rel[kFoes];                                       // before it: a foe's relevance (Facts)
+            u8 cnt[kCapRows];                                       // then: candidates a row (the cap)
+            float d[kTop][kFoes];                                   // then: from each foe he looks at to every foe (the areas)
             struct { float fs[kFarMax]; u32 fid[kFarMax]; };         // before it: the heals he would have to walk for
         };
-        float top6[6]; i32 have[6]; float farS[4]; u32 farId[4]; i32 ns; u32 farRow[3]; float farOut[3];
+        float top6[6]; i32 have[6]; float farS[kMem]; u32 farId[kMem]; i32 ns; u32 farRow[kAllies]; float farOut[kAllies];
     };
 
     // ── curves ──
