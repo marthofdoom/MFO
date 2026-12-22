@@ -66,8 +66,8 @@ namespace MFO::CostParity {
     // No entry yet, or parity off = the engine cost. A missing or old entry posts one main-thread re-measure (throttled).
     float GateCost(RE::Actor* a_caster, RE::SpellItem* a_spell);
 
-    // ANY THREAD. CapToPool against his FULL magicka (permanent + the temporary modifier, the pair the gates' reserve floor
-    // reads). Reads nothing when a_price <= a_engine.
+    // ANY THREAD. CapToPool against his FULL magicka less the fMagickaReserve share (permanent + the temporary modifier, the pair
+    // the gates' reserve floor reads). Reads nothing when a_price <= a_engine.
     float CappedCost(RE::Actor* a_caster, float a_engine, float a_price);
 
     // WORKER, inside the SpellSink task's PumpTickGate: the engine's AI-fired road just cast `a_spellID` for `a_casterID`. Posts a

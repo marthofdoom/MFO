@@ -306,7 +306,9 @@ namespace MFO::CostParity {
 
     float CappedCost(RE::Actor* a_caster, float a_engine, float a_price) {
         if (!a_caster || !(a_price > a_engine)) return a_price;   // parity off / not applying: no pool read
-        return CapToPool(a_engine, a_price, Vocab::VitalMax(a_caster, RE::ActorValue::kMagicka));
+        // the gates refuse a cast that would end below the reserve floor (fMagickaReserve): cap at what a full pool may spend above it
+        const float usable = Vocab::VitalMax(a_caster, RE::ActorValue::kMagicka) * (1.0f - Config::g_magickaReserve.load());
+        return CapToPool(a_engine, a_price, usable);
     }
 
     float GateCost(RE::Actor* a_caster, RE::SpellItem* a_spell) {

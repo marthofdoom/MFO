@@ -3,6 +3,7 @@
 // SelfTest_internal.h namespace StrictKit. Nothing is persisted. The planner and the heal / toast are MainThread::Posts (FormIDs captured and
 // re-resolved there); the plan answers sit under the LEAF lock g_planMx. A search is spread over main frames (PlanStep). TO CHANGE THE POINT WINDOW: kPlan (SelfTest_internal.h). TO ADD A ROLE: a Who value + a row of LendWho.
 #include "selftest/SelfTest_internal.h"
+#include "selftest/StrictJudge.h"
 #include "MainThread.h"
 #include "Vocabulary.h"
 #include "Sightline.h"   // the bow lane: his own ray to the foe, a teammate in the line
@@ -11,6 +12,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <deque>
+#include <fstream>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -23,6 +26,99 @@ namespace MFO::SelfTest::StrictKit {
         std::unordered_map<std::uint32_t, Plan> g_plans;
         std::uint32_t                           g_ticket = 1;   // WORKER
         std::uint32_t                           g_cleared = 0;  // g_planMx: tickets up to this one were dropped by ClearPlans
+        std::unordered_map<std::uint32_t, Picked> g_picks;      // g_planMx
+
+        struct TrailAt { float t = 0.0f; RE::NiPoint3 p{}; RE::FormID space = 0; };
+        struct Trail { float clock = 0.0f; std::deque<TrailAt> at; };
+        std::unordered_map<RE::FormID, Trail>   g_trails;       // WORKER
+
+        // The interior cell, or outdoors the worldspace: points of another space are not walkable from here.
+        RE::FormID SpaceOf(RE::Actor* a) {
+            auto* cell = a->GetParentCell();
+            if (cell && cell->IsInteriorCell()) return cell->GetFormID();
+            auto* ws = a->GetWorldspace();
+            return ws ? ws->GetFormID() : 0;
+        }
+
+        // MAIN THREAD. The order rows' pick (PickSpec, SelfTest_internal.h).
+        Picked Choose(const PickSpec& s) {
+            Picked out;
+            auto*  f   = RE::TESForm::LookupByID<RE::Actor>(s.follower);
+            auto*  pc  = RE::PlayerCharacter::GetSingleton();
+            if (!f || !pc || f->IsDead() || !f->Is3DLoaded()) { out.why = "the follower is gone"; return out; }
+            auto* foe = s.foe ? RE::TESForm::LookupByID<RE::Actor>(s.foe) : nullptr;
+            if (foe && (foe->IsDead() || !foe->Is3DLoaded())) foe = nullptr;
+            if (s.foeMax > 0.0f && !foe) { out.why = "the foe is gone"; return out; }
+            const auto  me = f->GetPosition();
+            out.runSpeed = f->GetRunSpeed();
+            std::string navWhy;
+            const auto  nav = WalkPoints(f, foe, s.maxD * kPick.maxDetour, navWhy);
+            const auto  walkTo = [&](const RE::NiPoint3& p) {   // -1 = no navmesh point near it
+                float best = kPick.onMesh, walk = -1.0f;
+                for (const auto& n : nav)
+                    if (const float d = n.p.GetDistance(p); d <= best) { best = d; walk = n.walk; }
+                return walk;
+            };
+            const auto inWindow = [&](const RE::NiPoint3& p) {
+                const float d = me.GetDistance(p);
+                if (d < s.minD || d > s.maxD || p.GetDistance(pc->GetPosition()) > kPlan.playerReach) return false;
+                for (const auto& q : s.avoid)
+                    if (p.GetDistance(q) < kPick.apart) return false;
+                for (const auto& q : out.pts)
+                    if (p.GetDistance(q) < kPick.apart) return false;
+                if (s.foeMax <= 0.0f) return true;
+                const float off = p.GetDistance(foe->GetPosition());
+                return off >= s.foeMin && off <= s.foeMax;
+            };
+            RE::NiPoint3 ideal = me;
+            if (s.awayFromFoe && foe) {
+                auto dir = me - foe->GetPosition();
+                dir.z = 0.0f;
+                if (const float len = std::hypot(dir.x, dir.y); len > 1.0f) ideal = me + dir * (s.awayDist / len);
+            }
+            int fromTrail = 0, fromNav = 0, fromOpen = 0;
+            for (int k = 0; k < s.count; ++k) {
+                bool         found = false;
+                float        best  = 1e9f;
+                RE::NiPoint3 pt{};
+                // 0: a trail point the navmesh confirms; 1: a trail point it cannot read; 2: a navmesh point; 3: open ground
+                for (int pass = 0; pass < 4 && !found; ++pass) {
+                    const auto consider = [&](const RE::NiPoint3& p) {
+                        const float score = s.awayFromFoe ? p.GetDistance(ideal) : std::fabs(me.GetDistance(p) - s.prefD);
+                        if (score < best) { best = score; pt = p; found = true; }
+                    };
+                    if (pass < 2) {
+                        for (const auto& p : s.trail) {
+                            if (!inWindow(p)) continue;
+                            const float walk = walkTo(p);
+                            if (pass == 0 ? walk < 0.0f || walk > kPick.maxDetour * me.GetDistance(p) : walk >= 0.0f) continue;
+                            consider(p);
+                        }
+                        if (found) ++fromTrail;
+                    } else if (pass == 2) {
+                        for (const auto& n : nav)
+                            if (inWindow(n.p) && n.walk <= kPick.maxDetour * me.GetDistance(n.p)) consider(n.p);
+                        if (found) ++fromNav;
+                    } else {   // the trail and the navmesh gave none (an idle save): Harbinger's own ray query, as Gather does
+                        for (int i = 0; i < 12; ++i)
+                            for (const float d : { s.prefD, (s.minD + s.prefD) * 0.5f, s.minD + 30.0f }) {
+                                std::uint32_t st = 0;
+                                RE::NiPoint3  p{};
+                                if (APMFBridge::FindStandPoint(s.follower, f->GetAngleZ() + 0.5235988f * static_cast<float>(i), d, 40.0f, p, st) &&
+                                    inWindow(p))
+                                    consider(p);
+                            }
+                        if (found) ++fromOpen;
+                    }
+                }
+                if (!found) break;
+                out.pts.push_back(pt);
+            }
+            out.ok  = static_cast<int>(out.pts.size()) == s.count;
+            out.why = std::format("{} of {} point(s): {} from the trail ({} trail point(s)), {} from the navmesh ({}), {} from open ground",
+                                  out.pts.size(), s.count, fromTrail, s.trail.size(), fromNav, navWhy, fromOpen);
+            return out;
+        }
 
         using Clock = std::chrono::steady_clock;
 
@@ -204,7 +300,82 @@ namespace MFO::SelfTest::StrictKit {
     void ClearPlans() {
         std::lock_guard lk(g_planMx);
         g_plans.clear();
+        g_picks.clear();
         g_cleared = g_ticket - 1;   // a search still running ends at its next frame
+    }
+
+    void TrailSample(RE::Actor* a, float a_dt) {
+        if (!a || !a->Is3DLoaded()) return;
+        auto& t = g_trails[a->GetFormID()];
+        t.clock += a_dt;
+        while (!t.at.empty() && t.clock - t.at.front().t > kTrail.keepSec) t.at.pop_front();
+        if (!t.at.empty() && t.clock - t.at.back().t < kTrail.everySec) return;
+        t.at.push_back({ t.clock, a->GetPosition(), SpaceOf(a) });
+    }
+    std::vector<RE::NiPoint3> TrailPoints(RE::Actor* a) {
+        std::vector<RE::NiPoint3> out;
+        if (!a) return out;
+        const auto space = SpaceOf(a);
+        for (const RE::FormID id : { a->GetFormID(), RE::FormID{ 0x14 } })
+            if (const auto it = g_trails.find(id); it != g_trails.end())
+                for (const auto& s : it->second.at)
+                    if (s.space == space) out.push_back(s.p);
+        return out;
+    }
+    void TrailClear() { g_trails.clear(); }
+
+    std::uint32_t PostPick(PickSpec a_spec) {
+        const auto t = g_ticket++;
+        MainThread::Post([t, s = std::move(a_spec)]() {
+            {
+                std::lock_guard lk(g_planMx);
+                if (t <= g_cleared) return;   // a load replaced the world
+            }
+            auto p = Choose(s);
+            std::lock_guard lk(g_planMx);
+            g_picks[t] = std::move(p);
+        });
+        return t;
+    }
+    std::optional<Picked> TakePick(std::uint32_t a_t) {
+        std::lock_guard lk(g_planMx);
+        const auto it = g_picks.find(a_t);
+        if (it == g_picks.end()) return std::nullopt;
+        auto p = std::move(it->second);
+        g_picks.erase(it);
+        return p;
+    }
+
+    namespace {
+        // Harbinger's own path resolution (core/Log.cpp): game-root relative, else the SKSE log folder.
+        std::ifstream OpenHarbingerLog() {
+            std::ifstream f("Data/SKSE/Plugins/APMF.log", std::ios::binary);
+            if (!f)
+                if (auto dir = SKSE::log::log_directory()) return std::ifstream(*dir / "APMF.log", std::ios::binary);
+            return f;
+        }
+        constexpr std::uint64_t kLogReadCap = 4u << 20;
+    }
+    std::optional<std::uint64_t> HarbingerLogSize() {
+        auto f = OpenHarbingerLog();
+        if (!f) return std::nullopt;
+        f.seekg(0, std::ios::end);
+        const auto n = f.tellg();
+        if (n < 0) return std::nullopt;
+        return static_cast<std::uint64_t>(n);
+    }
+    std::optional<std::string> HarbingerLogFrom(std::uint64_t a_mark) {
+        const auto size = HarbingerLogSize();
+        // shorter than the mark = not the file the mark was taken in; more than the cap past it = the early lines would be missing
+        if (!size || !Judge::LogWhole(*size, a_mark, kLogReadCap)) return std::nullopt;
+        auto f = OpenHarbingerLog();
+        if (!f) return std::nullopt;
+        const auto from = a_mark;
+        std::string out(static_cast<std::size_t>(*size - from), '\0');
+        f.seekg(static_cast<std::streamoff>(from));
+        f.read(out.data(), static_cast<std::streamsize>(out.size()));
+        out.resize(static_cast<std::size_t>(f.gcount()));
+        return out;
     }
 
     // The test must not cost him his life or end in bleedout: damage on his Health is given back while it runs.

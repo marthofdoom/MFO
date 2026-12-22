@@ -5021,6 +5021,9 @@ ignored without a word, neither argument gives an odd text, a knob named twice i
 ### MFO-B1063 SEV-5 (raised against a35e686f, review-move-claim-m1.md F3)
 "OpsSound (MoveClaim.cpp) does not test for a null `stands` / `release`: a kOps row with only `who` compiles and crashes on the first Ask. Fix: add both != nullptr to the loop." Do it in M2, which adds a row.
 
+### MFO-B1064 SEV-5 (raised against ef3cd3d2, review-move-f1.md F13; strict order rows, dev only)
+"Choose runs in one main frame: the trail (up to 240 points) x navmesh points (up to 1500), twice per point wanted. Some ms, once per leg."
+
 ### MFO-B1065 SEV-4 (raised against cc4019d2, review-spell-cost.md F5) -- dual gate: one surcharge for two single casts
 Verbatim (reviewer): "Loadout.cpp:344. Without the perk (mult 2.0) MFO's own comment calls it two independent casts, one a hand. OnObservedCast tops up per spell-cast event, so two fire-and-forget events would bill 2(P - E): the bill is 2P, the gate asks P + E. Whether the engine raises one or two events there is not proven. A concentration pair has ONE channel key = one surcharge = correct. Effect: the second hand is under-charged by the clamp; nobody is refused wrongly. Fix once an event count is seen: surcharge x (perk || concentration ? 1 : 2). Belongs in MFO-B614."
 
@@ -5030,3 +5033,8 @@ Verbatim (reviewer): "Board.cpp:1861/1898 say 27, \"insufficient magicka (needs 
 ### MFO-B1067 SEV-5 (raised against cc4019d2, review-spell-cost.md F7) -- Price evaluates the engine cost twice
 Verbatim (reviewer): "Price calls CalculateMagickaCost, then Compute calls it again, plus two perk probes, for each known spell on each 5 s book. Return p.engine when Evaluate is false." (`fix/iaus-real-spell-cost-r2` adds a third read in `iaus/SpellBook.cpp MakeEntry`, the engine cost `CappedCost` takes.)
 
+### MFO-B1068 SEV-4 (raised against 89fcec85, review-spell-cost-r2.md R3)
+native/iaus/kernel/KScore.h:212: "IAUS scores a capped spell as emptying the pool even when he is full. It is not a veto, but by hand the factor is about 0.47 against 0.89 before, so a weak context may fall under the 0.20 act floor. Not measured." The simulator still prices by the NPC curve: judge it there once its costs match the game.
+
+### MFO-B1069 SEV-5 (raised against 89fcec85, review-spell-cost-r2.md R2)
+native/iaus/kernel/KGenerate.h:1032: "the `spellsHold` re-gate needs pool == mpMax exactly, with no slack. The worst case is that a dagger posture stays a candidate; he can still cast."
