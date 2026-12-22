@@ -1,5 +1,7 @@
 # The GPU simulator from the ground up: what must be computed, the engine, one source of rules, the build
 
+> **2026-12-22: the oracle check's question is redesigned in `base-master-rounds-plan.md`** (decision 11). E0 and Q1 go, O1 shrinks to a label server, and its review adds a "window server" for the movement windows. Read that plan's head note with this one's sections 5, 7 and 9.
+
 Plan only. No code is in this change. Author: Fable (planner), 2026-12-21, against `origin/main` `319ab486`.
 A fresh Opus codes each slice, another Opus reviews it (CLAUDE.md "Fable plans, Opus codes"). Everything here is host-only
 (`tools/`). The shipped DLL's behaviour does not change. Where a slice touches `native/iaus/kernel/` it must prove the DLL

@@ -2,7 +2,9 @@
 // One lane one query. A path lane keeps its search memory (EnvCapsFor(T) rows) in global memory; every launch gives a lane fresh list headers.
 #include <hip/hip_runtime.h>
 #include <algorithm>
+#include <chrono>
 #include <cstring>
+#include <type_traits>
 #include "RayCheck.h"
 
 namespace RayCheck {
@@ -10,6 +12,23 @@ namespace RayCheck {
     static hipError_t g_err = hipSuccess;
     const char* DevError() { return hipGetErrorString(g_err); }
 #define CK(x) do { hipError_t e_ = (x); if (e_ != hipSuccess) { g_err = e_; return static_cast<int>(e_); } } while (0)
+
+    // Timed, KWarm and DevWarm are movecheck_dev.hip's, word for word
+    // One launch, timed by its OWN start and stop: hipEventRecord before and after it also counts the time this thread was off the CPU between the calls (a kernel of
+    // 0.016 ms read as up to 102 ms on a loaded machine, GPU slice D1).
+    template <class... P> static int Timed(void (*fn)(P...), int blocks, int width, float* ms, std::type_identity_t<P>... a) {
+        void* args[] = { static_cast<void*>(&a)... }; hipEvent_t e0, e1; CK(hipEventCreate(&e0)); CK(hipEventCreate(&e1));
+        CK(hipExtLaunchKernel(reinterpret_cast<const void*>(fn), dim3(static_cast<std::uint32_t>(blocks)), dim3(static_cast<std::uint32_t>(width)), args, 0, 0, e0, e1, 0));
+        CK(hipEventSynchronize(e1)); CK(hipEventElapsedTime(ms, e0, e1)); CK(hipEventDestroy(e0)); CK(hipEventDestroy(e1)); return 0;
+    }
+    // An idle card stands at a small part of its clock and needs some 30 ms of work to leave it (tools/gpu/dense/decide_dev.hip): short launches, 60 ms at least and until
+    // five in a row take under 2 ms, for 5 s at most. Not warm by then = an error: no time taken after it would mean anything.
+    __global__ void KWarm(std::uint32_t* o, std::uint32_t seed) { std::uint32_t x = seed + threadIdx.x; for (int i = 0; i < 100000; ++i) x = x * 1664525u + (x >> 13); if (x == 1u && blockIdx.x == 0) *o = x; }
+    int DevWarm() {
+        static std::uint32_t* o = nullptr; if (!o) CK(hipMalloc(&o, 16)); const auto t0 = std::chrono::steady_clock::now(); const auto past = [&](int ms) { return std::chrono::steady_clock::now() - t0 > std::chrono::milliseconds(ms); };
+        for (int good = 0; !past(5000);) { float ms = 0.0f; if (const int e = Timed(&KWarm, 128, 32, &ms, o, static_cast<std::uint32_t>(good))) return e; good = ms < 2.0f ? good + 1 : 0; if (good >= 5 && past(60)) return 0; }
+        g_err = hipErrorNotReady; return static_cast<int>(g_err);
+    }
 
     static Env::ViewK g_view; static unsigned char* g_place = nullptr; static float* g_avoid = nullptr;
     static unsigned char* g_mem = nullptr; static std::size_t g_lane = 0, g_memSize = 0; static int g_lanes = 0;
@@ -50,9 +69,7 @@ namespace RayCheck {
         if (lane * static_cast<std::size_t>(n) > g_memSize) { CK(hipFree(g_mem)); g_memSize = lane * static_cast<std::size_t>(n); CK(hipMalloc(&g_mem, g_memSize)); g_lanes = static_cast<int>(std::min<std::size_t>(8192, g_memSize / g_lane)); }
         if (n > g_qCap) { if (g_q) { CK(hipFree(g_q)); CK(hipFree(g_r)); } CK(hipMalloc(&g_q, static_cast<std::size_t>(n) * sizeof(Query))); CK(hipMalloc(&g_r, static_cast<std::size_t>(n) * sizeof(Row))); g_qCap = n; }
         CK(hipMemcpy(g_q, q, static_cast<std::size_t>(n) * sizeof(Query), hipMemcpyHostToDevice));
-        hipEvent_t e0, e1; CK(hipEventCreate(&e0)); CK(hipEventCreate(&e1)); CK(hipEventRecord(e0));
-        const int block = 64; KAnswer<<<(n + block - 1) / block, block>>>(g_view, kind, g_q, n, g_avoid, g_mem, lane, g_r); CK(hipGetLastError());
-        CK(hipEventRecord(e1)); CK(hipEventSynchronize(e1)); CK(hipEventElapsedTime(ms, e0, e1)); CK(hipEventDestroy(e0)); CK(hipEventDestroy(e1));
+        const int block = 64; if (const int e = Timed(&KAnswer, (n + block - 1) / block, block, ms, g_view, kind, g_q, n, g_avoid, g_mem, lane, g_r)) return e;
         CK(hipMemcpy(out, g_r, static_cast<std::size_t>(n) * sizeof(Row), hipMemcpyDeviceToHost)); return 0;
     }
 }

@@ -51,5 +51,6 @@ namespace RayCheck {
     int DevInfo(char* name, int cap);
     int DevPlace(const Env::ViewK& v, const float* avoid);   // copies the place's arrays (they replace the last place's) and carves the lanes' scratch
     int DevLanes();                                          // how many path lanes the scratch memory gives
+    int DevWarm();   // short launches until the clock is up, before the launches that are timed
     int DevRun(int kind, const Query* q, int n, Row* out, float* ms);   // one launch, n lanes (kPath: at most DevLanes())
 }

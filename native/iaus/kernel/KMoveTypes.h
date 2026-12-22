@@ -228,6 +228,7 @@ namespace MFO::Iaus::Move {
         Kern::SpanVec<SpotHit> hits;
         Kern::SpanVec<SpotOffer> offers;
         Kern::SpanVec<SpotPoint> points; std::int32_t pointsOf = -1;   // ONE member's candidate points (the gen units are member-major), refilled when he changes
+        int genTested = 0, genKept = 0;   // a Generate unit cut between two checks (KernelSide::Pause): how far it was
         Kern::SpanVec<GenUnit> gen;
         Kern::SpanVec<PathUnit> pathUnits;
         Kern::SpanVec<PathPair> pairs;
@@ -242,6 +243,26 @@ namespace MFO::Iaus::Move {
                 || reach.Overflowed() || narrow.Overflowed() || asked.overflow;
         }
     };
+
+    // Work's half of what the pass's text calls (the host's: iaus/PartyPicture.h). The lists keep the storage CarvePicture gave them, each walk its own
+    // rows: `= WorkK{}` or a pushed WalkedK{} would drop it (MFO-B1025). Every flag stays: it is the entry's to read.
+    MFO_HD inline void RenewWork(WorkK& a_w) {
+        a_w.stage = WorkStage::Done; a_w.cursor = 0;
+        a_w.memberFlood.clear(); a_w.foeFlood.clear(); a_w.hits.clear(); a_w.offers.clear(); a_w.points.clear(); a_w.pointsOf = -1; a_w.genTested = a_w.genKept = 0; a_w.gen.clear(); a_w.pathUnits.clear();
+        a_w.pairs.clear(); a_w.reach.clear(); a_w.narrow.clear(); a_w.asked.clear();
+    }
+    MFO_HD inline void RenewWalk(WalkedK& a_w, FormID a_who) { a_w.who = a_who; a_w.f.who = 0; a_w.f.d.clear(); a_w.f.bound = 0.0f; a_w.f.cut = false; }
+    [[nodiscard]] MFO_HD inline bool SetWalks(Kern::SpanVec<WalkedK>& a_l, std::size_t a_n) {
+        if (a_n > static_cast<std::size_t>(a_l.cap)) { a_l.overflow = true; return false; }
+        for (std::size_t i = 0; i < a_n; ++i) RenewWalk(a_l.items[i], 0);
+        a_l.count = static_cast<int>(a_n); a_l.Grew();
+        return true;
+    }
+    MFO_HD inline void AddWalk(Kern::SpanVec<WalkedK>& a_l, FormID a_who) {
+        if (a_l.count >= a_l.cap) { a_l.overflow = true; return; }
+        RenewWalk(a_l.items[a_l.count++], a_who); a_l.Grew();
+    }
+    MFO_HD inline void DropPoints(WorkK& a_w) { a_w.points.clear(); a_w.pointsOf = -1; }
 
     struct PartyPictureK {
         using WorkT = WorkK;
@@ -274,6 +295,29 @@ namespace MFO::Iaus::Move {
                 || facts.Overflowed() || paths.Overflowed() || carried.overflow || late.overflow || pool.overflow || work.Overflowed();
         }
     };
+
+    // A picture copied whole, as the lab's rollouts copy a PartyPicture: the target keeps its own storage, the rows are its own. false = a list of the
+    // target is too small (its flag says which). The view it was frozen on stays shared.
+    MFO_HD inline void CopyWalks(Kern::SpanVec<WalkedK>& a_to, const Kern::SpanVec<WalkedK>& a_from) {
+        if (!SetWalks(a_to, Kern::Count(a_from))) return;
+        for (int i = 0; i < a_from.count; ++i) {
+            WalkedK& t = a_to.items[i]; const WalkedK& f = a_from.items[i];
+            t.who = f.who; t.f.who = f.f.who; t.f.bound = f.f.bound; t.f.cut = f.f.cut; (void)Kern::Copy(t.f.d, f.f.d);
+        }
+    }
+    [[nodiscard]] MFO_HD inline bool CopyPicture(PartyPictureK& a_to, const PartyPictureK& a_from) {
+        a_to.envStamp = a_from.envStamp; a_to.t = a_from.t; a_to.exterior = a_from.exterior; a_to.detect = a_from.detect; a_to.caps = a_from.caps; a_to.sight = a_from.sight;
+        a_to.trustGen = a_from.trustGen; a_to.wallVert = a_from.wallVert; a_to.mesh = a_from.mesh; a_to.window = a_from.window; a_to.counts = a_from.counts;
+        (void)Kern::Copy(a_to.party, a_from.party); (void)Kern::Copy(a_to.foes, a_from.foes); (void)Kern::Copy(a_to.areas, a_from.areas); (void)Kern::Copy(a_to.light, a_from.light);
+        (void)Kern::Copy(a_to.lightField.samples, a_from.lightField.samples); Trust::q::CopyTable(a_to.trust, a_from.trust); Trust::q::CopyTable(a_to.trustNow, a_from.trustNow);
+        (void)Kern::Copy(a_to.avoid, a_from.avoid); (void)Kern::Copy(a_to.facts, a_from.facts); (void)Kern::Copy(a_to.paths, a_from.paths);
+        (void)Kern::Copy(a_to.carried, a_from.carried); (void)Kern::Copy(a_to.late, a_from.late); (void)Kern::Copy(a_to.pool, a_from.pool);
+        WorkK& w = a_to.work; const WorkK& f = a_from.work;
+        w.stage = f.stage; w.cursor = f.cursor; w.pointsOf = f.pointsOf; w.genTested = f.genTested; w.genKept = f.genKept; CopyWalks(w.memberFlood, f.memberFlood); CopyWalks(w.foeFlood, f.foeFlood);
+        (void)Kern::Copy(w.hits, f.hits); (void)Kern::Copy(w.offers, f.offers); (void)Kern::Copy(w.points, f.points); (void)Kern::Copy(w.gen, f.gen);
+        (void)Kern::Copy(w.pathUnits, f.pathUnits); (void)Kern::Copy(w.pairs, f.pairs); (void)Kern::Copy(w.reach, f.reach); (void)Kern::Copy(w.narrow, f.narrow); (void)Kern::Copy(w.asked, f.asked);
+        return !a_to.Overflowed();
+    }
 
     // What Flood, OpenOctants and CheckExit work in. The host's twin is SpotScr (iaus/Spots.cpp, one a thread). It may be kept between calls.
     struct SpotScrK {
@@ -340,6 +384,7 @@ namespace MFO::Iaus::Move {
     //   flood rows  min(b.gatherTris, T) a member's or a foe's; min(96, T) an octant walk; min(256, T) an exit walk.
     //   heap        3 T + 1, best and touched T: as FindPath's.          foe floods  b.foeFloods.
     //   offers      P x 3 x pool.   path units, pairs  P x pool, and P x 3 walks to a target.   reach, narrow  3 P.
+    //   answered    b.answeredSpots, the spots the pass asks about.
     //   asked       b.factsPerWindow.   wanted, carried  3 P + 3 P pool.   late  b.lateAsks + b.factsPerWindow.
     //   triples     6 P + 3 P pool (b.triples marks rows dead, it does not shrink the table).
     //   facts       (b.factsPerWindow + b.lateAsks) new ones a window at most, windows no faster than kMoveDecisionFloorSec, none older than spotFactMaxAgeSec.
@@ -347,7 +392,7 @@ namespace MFO::Iaus::Move {
     // At a bound the list refuses, the kernel entry returns false, and the caller fails the job.
     struct MoveCaps {
         int party = 0, foes = 0, areas = 0, light = 0, lightSamples = 0, tris = 0, pool = 0, gen = 0, hits = 0, points = 0, found = 0, floodRows = 0, octRows = 0, exitRows = 0,
-            heap = 0, foeFloods = 0, offers = 0, pathUnits = 0, pairs = 0, reach = 0, asked = 0, wanted = 0, carried = 0, late = 0, triples = 0, facts = 0, paths = 0;
+            heap = 0, foeFloods = 0, offers = 0, pathUnits = 0, pairs = 0, reach = 0, answered = 0, asked = 0, wanted = 0, carried = 0, late = 0, triples = 0, facts = 0, paths = 0;
         Trust::TrustCaps trust;
         Env::EnvCaps env;
     };
@@ -363,7 +408,7 @@ namespace MFO::Iaus::Move {
         c.floodRows = gather; c.octRows = K::Min(kOctTris, T3); c.exitRows = K::Min(kExitTris, T3);
         c.points = 4 * gather; c.found = c.points; c.heap = 3 * T3 + 1; c.foeFloods = a_b.foeFloods;
         c.offers = acts * c.pool; c.pathUnits = P * c.pool + acts; c.pairs = P * c.pool; c.reach = acts;
-        c.asked = a_b.factsPerWindow; c.wanted = acts + acts * c.pool; c.carried = c.wanted; c.late = a_b.lateAsks + a_b.factsPerWindow; c.triples = 2 * acts + acts * c.pool;
+        c.answered = a_b.answeredSpots; c.asked = a_b.factsPerWindow; c.wanted = acts + acts * c.pool; c.carried = c.wanted; c.late = a_b.lateAsks + a_b.factsPerWindow; c.triples = 2 * acts + acts * c.pool;
         const float windows = K::Ceil(a_t.spotFactMaxAgeSec / kMoveDecisionFloorSec);
         c.facts = (a_b.factsPerWindow + a_b.lateAsks) * ((windows > 0.0f ? (windows < 1.0e4f ? static_cast<int>(windows) : 10000) : 0) + 1);
         const int ceiling = P * (c.points + a_s.foes);

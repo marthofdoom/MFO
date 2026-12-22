@@ -11,9 +11,9 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MSVC_BIN="${MSVC_BIN:-/mnt/gaming/modlists/Projects/_toolchains/msvc/bin/x64}"
 mkdir -p "$OUT"; OUT="$(cd "$OUT" && pwd)"
 python3 -I "$HERE/gen_fill.py" "$TREE/native" "$OUT/fill.inc" > "$OUT/fill.sig"
-cp "$HERE/fuzz.cpp" "$HERE/ViewOf.h" "$HERE/EnvProbe.inc" "$HERE/GenProbe.inc" "$HERE/DecideProbe.inc" "$HERE/SpotProbe.inc" "$HERE/LearnProbe.inc" "$OUT/"   # G4b: ViewOf.h (used only where the tree has kernel/KSnap.h)
+cp "$HERE/fuzz.cpp" "$HERE/ViewOf.h" "$HERE/EnvProbe.inc" "$HERE/GenProbe.inc" "$HERE/DecideProbe.inc" "$HERE/SpotProbe.inc" "$HERE/LearnProbe.inc" "$HERE/MoveProbe.inc" "$HERE/MoveTwin.h" "$OUT/"   # G4b: ViewOf.h (used only where the tree has kernel/KSnap.h)
 SRCS=()
-for f in Curves Catalogue Score Decide Explain SpellWorth Generate EnvQuery PathSearch EnvTrust Spots; do SRCS+=("$TREE/native/iaus/$f.cpp"); done   # G4c2: + Generate, G5a: + EnvQuery, PathSearch, G5b: + EnvTrust, Spots
+for f in Curves Catalogue Score Decide Explain SpellWorth Generate EnvQuery PathSearch EnvTrust Spots MovePass; do SRCS+=("$TREE/native/iaus/$f.cpp"); done   # G4c2: + Generate, G5a: + EnvQuery, PathSearch, G5b: + EnvTrust, Spots, G5c: + MovePass
 CPU=(taskset -c "${CPUS:-0-7}" nice -n 19)
 case "$CC" in
     msvc)

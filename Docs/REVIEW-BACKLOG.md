@@ -4922,6 +4922,7 @@ Reviewer's text: "their plants set them to 0 and 1. A term short by one would pa
 ### MFO-B1020 (SEV-5) -- TryCastRay / TryFindPath clear the scratch's overflow flags first (review F4; a RULE for G5b, G5c, G6)
 Reviewer's text: "A flag raised by an earlier direct `q::CastRay` or `path::FindPath` on the same `ScratchK` is therefore lost. No caller does this today. G5b and G5c: `KernelOps` must go through the `Try*` entries and pass the `false` outward."
 - KEPT by G5b (`feat/gpu-g5b`): `spots::KernelOps::CastRay` goes through `TryCastRay` and keeps a refusal in `SpotScrK::refused` (sticky inside a call). Every `spots::Try*` entry returns it. Open for G5c and G6: they must ask every entry.
+- KEPT by G5c (`feat/gpu-g5c`): `pass::KernelSide` calls only `Try*` entries and puts each answer into `ListsK::refused`, which every entry of the pass returns (plants `g5c-k-ask`, `g5c-k-lists-refused`, `g5c-k-sound`). Still a rule for G6.
 
 ### MFO-B1021 (SEV-5) -- MAP.md G5a entry: EnvCapsFor field names and FactsOf's file are wrong (review F5)
 Reviewer's text: "real ones: tris, heap, corridor, portals, path, cross. `FactsOf` is listed under `EnvQuery.cpp` but lives in `Spots.cpp`."
@@ -4963,18 +4964,40 @@ Reviewer verdict: MERGE, nothing above SEV-4. Ids B1022 to B1024 belong to feat/
 
 ### MFO-B1025 (SEV-4) -- assigning a kernel list shares its memory instead of copying it (review F1; G5c MUST fix it)
 KList.h:47 (`SpanVec`), KTrust.h (`TableK`). Reviewer's text: "`MovePass.cpp:637` does `pic.trustNow = pic.trust`. Written the same way over `TableK`, both tables share the mark rows. A `Trust::Leg` during the window then changes the frozen `trustNow`. No flag is raised, so the result is silently wrong." Host lines that drop the storage `CarvePicture` laid out: `pic.work = Work{}` (:622), `w = Work{}` (:731), `memberFlood.resize` (:705), `foeFlood.push_back({id, {}})` (:723). "Fix in G5c: a `Kern` copy helper and a `WorkK` reset that keeps its storage."
+- CLOSED by G5c (`feat/gpu-g5c`): `Kern::Copy`, `Trust::q::CopyTable`, `Move::RenewWork` / `SetWalks` / `AddWalk` / `CopyPicture` stand in the text for every such assignment (both sides run it); a plant each (`g5c-b1025-*`).
 
 ### MFO-B1026 (SEV-4) -- the `paths` capacity 2P(pool+F) is an estimate, not a bound (review F2; G5c measures, then MoveShape.paths is set)
 KMoveTypes.h:370. Reviewer's text: "`Freeze` drops a spot path only when the member moves, so a standing member collects every spot ever pooled. Highest in the sim: 266 rows, 48% of the default. A synthetic member who never moves [...]: at most 58%. Overflow is loud [...] provided the entry point asks." G5c's shadow run must print how full the list gets.
+- CLOSED by G5c, measured: at most 186 of 568 rows (32.7%) over all 23 movement jobs (6,156,050 windows), 0 refusals; `accept/g5c.sh` prints it first. Kept at 2P(pool+F): the only structural ceiling is P x (4 x flood triangles + F), a member who stands still drops no path, so a smaller STATED bound does not exist without a rule that evicts (a change of the game's decisions). A longer stand than any job's refuses loudly.
 
 ### MFO-B1027 (SEV-5) -- `TableK::Overflowed()` (KTrust.h:99) does not cover `headRoom` (review F3)
 "If the memory block runs out exactly there, `Trust::Of` forgets lived events and the table reports no problem. Only `Carver::overflow` shows it. G5c and G6n entries must check the carver too."
+- CLOSED by G5c: `TryCarveJob` returns the carver's word, and `TableK::Overflowed()` now sees a missing `headRoom`; plants `g5c-k-carve`, `g5c-k-heads`.
 
 ### MFO-B1028 (SEV-5) -- cost of `KMap::try_emplace` (KList.h:153) (review F4)
 "Each insert shifts rows, and a path row is 408 bytes. At 5 members (750 rows) and 80 inserts a window, that is up to about 24 MB of moves a window. Results are unaffected. Measure it in G5c."
+- CLOSED by G5c, measured: 11.8M path rows moved in 6.16M windows, about 2 rows (0.8 KB) a window; the worst single call 1,836 rows (0.75 MB). Not worth a change on the host.
 
 ### MFO-B1029 (SEV-5) -- stale comments in KTypes.h:391 and :397 (review F5)
 "moved verbatim, still point to `iaus/Spots.h kSpotKinds` and `Spots.cpp`."
+- CLOSED by G5c: both comments name `kernel/KSpots.h` and `kernel/KMovePass.h`.
+
+## feat/gpu-g5c (G5c the movement pass), raised by its coder (_agentlogs/mfo/gpu-g5c.md)
+
+### MFO-B1040 (SEV-3 for G6, fixed in every build that exists) -- hipcc 5.7 miscompiles a walk over a table of rows
+Loop strength reduction steps through `kSpotRules` by the address of a BYTE member (`&row.gen`, offset 1) and reads the row's 8-byte member as `s_load_b64 [that address, imm 7]`. A scalar load drops the two low bits of the address and of the immediate each, so it reads 4 bytes too low: no spot was generated on the card, at -O1, -O2 and -O3, with no diagnostic. Every device build now has `-mllvm -disable-lsr` (movecheck, raycheck, the probe, kcheck's hip unit) and `tools/gpu/smemcheck.sh` refuses a program with a scalar load at an offset that is no multiple of 4. EVERY new device build of G6 needs both. The programs of G5a and G5b had no such load (checked). What the flag costs in speed was not measured: with it off the answers are wrong.
+
+### MFO-B1041 (SEV-4, a decision for G6d / G8) -- one window a lane is slower on the card than on one host thread
+`movecheck --measure`, numbers in `gpu-g5-plan.md` G5c. Divergence is a large part: the same median window in every lane reaches x13.9 at 29 lanes a wave, but mixed windows cannot (x0.7 at best) and heavy windows cannot be kept wide under the 20 ms limit. The geometry checks as a flat list, one a lane, gain x14 to x92 (they are only 11% of a window: the walks of Flood and Place need the same cut, Freeze and Close are not measured by item). The pass on the device needs to be cut by item (checks, walks, offers, triples as lists over many windows), with its picture read only. The entries of G5c stay the CPU backend and the oracle for that.
+
+### MFO-B1042 (SEV-3, the acceptance scripts of G5a, G5b and G6n; fixed in g5c.sh) -- a callgrind run that was killed reads as a fast one
+Raised by the repair of G5c. `accept/g5a.sh`, `g5b.sh` and `g6n.sh` start the valgrind runs under `timeout` and end with `wait "${pids[@]}"`, which returns the LAST run's code only and is not read. Valgrind prints its `I refs` line for a run that was killed too (tested: `kill` on a callgrind run, exit 143, the line is there), so a new binary cut off early counts fewer instructions than the base and passes the "not slower" check. `timing` in g1 to g6n drops the exit code of its runs the same way, but only prints. Fix as in g5c.sh: wait for each run and fail on any code. The verdicts already given: nothing says one was cut off, their logs were not re-read.
+
+### MFO-B1043 (SEV-4, tools) -- device builds without the flag or the gate of MFO-B1040
+Without `-mllvm -disable-lsr`: the probe build in `accept/g0.sh`, `g2.sh`, `g5a.sh` and `g5b.sh` (finished slices; g5c.sh builds the same probe with it), and `w0/build.sh` when LSR_ON is set (its own experiment). With the flag but no `smemcheck.sh` in the script: `w0/build.sh`, `w1/build.sh`, `w1/build_found.sh` (also in MFO-B1056).
+
+### MFO-B1044 (SEV-4, tools) -- klint is red on main: 80 findings in tools/gpu/w0 and w1
+`python3 tools/gpu/klint.py` finds 80 `hd-call`, `device-intrinsic` and `builtin-math` uses in `w0/World.h`, `w0/P1.h`, `w1/Dense.h`, `Found.h`, `Snap.h` (merged without it), none in `native/`. So a slice's klint step can only ask for "nothing the base does not have" (g5c.sh does). Direction: allow lines with a why, or a scope for the benches.
 
 ### MFO-B1050 SEV-5 (raised against feat/gpu-g6n 78fc56bb, review-gpu-g6n-finish.md F1)
 tools/gpu/dllequiv/plant.sh:364: "The comment "EraseIf, IsFiniteD themselves: g5b-list-eraseif, g5b-light-add-finite" claims more than the plants cover. No plant changes the body of `K::IsFiniteD` (KCore.h:97)." Reviewer: no real gap today (the ask-live clause is redundant while keepNoSec is finite). Fix: correct the comment, or add one plant that changes the body of K::IsFiniteD.
@@ -5061,3 +5084,16 @@ apmf/Disengage.cpp RequestDisengage: "if that Service finds the standing claim e
 
 ### MFO-B1076 SEV-5 (raised against 54a3b2c8, review-sim-ship-table.md F11)
 "World.h comment \"as Taunt.cpp Gather\": the lab still skips foes already on him (ot == &x), the game counts and rolls them (Taunt.cpp:152-154), so with the cap they take places in the game. Plan M4 leaves it for S-T2. Say it in the comment."
+
+### MFO-B1077 SEV-4 (raised against 94f03fd9, review-gpu-g5c-r2.md F1) tools/gpu/accept/g5c.sh:34-35 -- the tree is checked once, the run reads it live for hours
+HEADF and the dirty check are taken at start only; plant, harness, msvc, dllequiv, raycheck, movecheck build from $ROOT when their step begins. Scenario: a commit or an edit lands in the worktree after `scope`; the later steps prove another text, their .done files carry the OLD HEADF, and VERDICT says PASS G5c <old sha>. A resume at the old SHA then also skips them as green. Fix: before the verdict (better: in step(), before it writes .done) require `git rev-parse HEAD` == HEADF and a clean native/ + tools/, else fail.
+For the current run: the coordinator confirms HEAD == 94f03fd9 and a clean tree when it ends.
+
+### MFO-B1078 SEV-5 (raised against 94f03fd9, review-gpu-g5c-r2.md F2) tools/gpu/dllequiv/plant.sh:567, 568, 800 (and 801 by reading) -- `dies` where a normal verdict exists
+Traced: g5c-b1025-freeze-work and -viewchanged-work print "REFUSED at Freeze" and only then SIGSEGV, because MoveProbe.inc `twin` goes on using a job that refused; learn-caps-seqs refuses 11 times and then SIGABRTs (LearnProbe.inc:61 sets `cap` past the shrunk storage). So a crash is not the only sign. No miss is hidden: the defect was seen before the crash. Risk is only that `dies` takes ANY SEGV/ABRT/BUS, so a later unrelated crash in those rows would read as `refused`. Fix: leave the case on the main job's first refusal, clamp LearnProbe's cap to the carved one, drop `dies` there. path-grow-refused (KPath.h:101) keeps it rightly: the overflow flag is set with or without the early return, so the out-of-bounds use is its only sign.
+
+### MFO-B1079 SEV-5 (raised against 94f03fd9, review-gpu-g5c-r2.md F3) g5c.sh:283, 346 (run1, shadow1) -- a job that was killed is recorded as done
+`.done` is written whatever the exit code, so a job killed once (OOM, a stop) fails every resume until its files are deleted. A false FAIL, never a false PASS. Fix: write .done only on rc 0.
+
+### MFO-B1080 SEV-5 (raised against 94f03fd9, review-gpu-g5c-r2.md F4) movecheck_host.cpp:23,158 -- the allowance of 3 is an absolute count
+Cannot hide a slow program: every launch of an affected batch runs three times and its MIDDLE time over 20 ms fails with 0 allowed, only the first-seen count has slack. The error is the other way: about 0.8 a run seen on ~8,860 launches, so a loaded desktop gives false FAILs, and the replay is judged again in the --measure run. Fix: print the count, do not judge it (or make it a share of the launches).

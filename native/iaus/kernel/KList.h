@@ -12,6 +12,10 @@
 //                  Its rows are trivially copyable. A map's try_emplace / [] past the bound sets `overflow` and answers a spare row no reader finds.
 //   EraseAt, EraseIf   vector::erase(begin + i); std::erase_if (which it calls for a standard container).
 //   Assign / Resize   true when the list now has a_n elements (always on the host), false when it refused. Ask before indexing up to a_n.
+//   Copy           a list, a map: the target keeps its own storage. A SpanVec's `=` SHARES the source's rows (it is a view), so a text that runs on
+//                  both never assigns a list (G5c, MFO-B1025). Too many rows: refused, `overflow` set, the target unchanged.
+//   DropRepeats, DropFront, Has, FindIf, Added   erase(unique), erase(begin, begin + n), find != end, find_if (an index), set.insert().second.
+//   PartialSort    the a_k smallest first, in order. The rest stand in no stated order, as std::partial_sort leaves them.
 //   Sort, StableSort, StablePartition, LowerBound, HeapPush, HeapPop, Reverse   for all three compilers (klint rule std-algo refuses the std
 //                  ones in a kernel file): no allocation, no recursion. Sort is not stable: its comparator must be a total order over the
 //                  distinct elements, or tie only elements that are identical, so ANY correct sort gives the same array. With MFO_SORT_CHECK (the
@@ -50,11 +54,17 @@ namespace MFO::Kern {
         int cap = 0;
         int count = 0;
         bool overflow = false;
+#if defined(MFO_LIST_STATS)   // the shadow run's build (tools/iaus_sim/ShadowPass.h): the most rows this list held, the rows a sorted insert moved
+        int peak = 0; long long moved = 0;
+        constexpr void Grew(int a_moved = 0) { if (count > peak) peak = count; moved += a_moved; }
+#else
+        MFO_HD constexpr void Grew(int = 0) {}
+#endif
         constexpr SpanVec() = default;
         MFO_HD constexpr SpanVec(T* a_mem, int a_cap) : items(a_mem), cap(a_cap) {}
         MFO_HD constexpr bool Push(const T& v) {
             if (count >= cap) { overflow = true; return false; }
-            items[count++] = v;
+            items[count++] = v; Grew();
             return true;
         }
         MFO_HD constexpr void Reset() { count = 0; overflow = false; }
@@ -81,17 +91,17 @@ namespace MFO::Kern {
         MFO_HD constexpr void resize(std::size_t n) {
             if (n > static_cast<std::size_t>(cap)) { overflow = true; return; }
             for (std::size_t i = size(); i < n; ++i) items[i] = T{};
-            count = static_cast<int>(n);
+            count = static_cast<int>(n); Grew();
         }
         MFO_HD constexpr void resize(std::size_t n, const T& v) {
             if (n > static_cast<std::size_t>(cap)) { overflow = true; return; }
             for (std::size_t i = size(); i < n; ++i) items[i] = v;
-            count = static_cast<int>(n);
+            count = static_cast<int>(n); Grew();
         }
         MFO_HD constexpr void assign(std::size_t n, const T& v) {
             if (n > static_cast<std::size_t>(cap)) { overflow = true; return; }
             for (std::size_t i = 0; i < n; ++i) items[i] = v;
-            count = static_cast<int>(n);
+            count = static_cast<int>(n); Grew();
         }
     };
 
@@ -155,7 +165,7 @@ namespace MFO::Kern {
             if (i < rows.count && !(a_k < rows.items[i].first)) return { rows.items + i, false };
             if (rows.count >= rows.cap) { rows.overflow = true; spare = Row{ a_k, a_v }; return { &spare, false }; }
             for (int j = rows.count; j > i; --j) rows.items[j] = rows.items[j - 1];
-            rows.items[i] = Row{ a_k, a_v }; ++rows.count;
+            rows.items[i] = Row{ a_k, a_v }; ++rows.count; rows.Grew(rows.count - 1 - i);
             return { rows.items + i, true };
         }
         MFO_HD constexpr V& operator[](const K& a_k) { return try_emplace(a_k).first->second; }
@@ -184,7 +194,7 @@ namespace MFO::Kern {
             if (i < rows.count && !(a_k < rows.items[i])) return false;
             if (rows.count >= rows.cap) { rows.overflow = true; return false; }
             for (int j = rows.count; j > i; --j) rows.items[j] = rows.items[j - 1];
-            rows.items[i] = a_k; ++rows.count;
+            rows.items[i] = a_k; ++rows.count; rows.Grew(rows.count - 1 - i);
             return true;
         }
     };
@@ -208,6 +218,40 @@ namespace MFO::Kern {
     // Found by the list's own namespace: std::erase_if for std::vector and std::map, the two above for ours.
     template <class L, class Drop>
     MFO_HD constexpr std::size_t EraseIf(L& a_l, Drop a_drop) { return static_cast<std::size_t>(erase_if(a_l, a_drop)); }
+
+    // ── what the movement pass asks of a list (G5c) ──
+    template <class T>
+    MFO_HD constexpr bool Copy(SpanVec<T>& a_to, const SpanVec<T>& a_from) {
+        if (a_from.count > a_to.cap) { a_to.overflow = true; return false; }
+        for (int i = 0; i < a_from.count; ++i) a_to.items[i] = a_from.items[i];
+        a_to.count = a_from.count; a_to.Grew();
+        return true;
+    }
+    template <class K, class V>
+    MFO_HD constexpr bool Copy(KMap<K, V>& a_to, const KMap<K, V>& a_from) { return Copy(a_to.rows, a_from.rows); }
+    template <class L>
+    MFO_HD constexpr bool Copy(L& a_to, const L& a_from) { a_to = a_from; return true; }   // a list that owns its rows: std::vector, std::map
+    // Of neighbours a_same calls the same, the first stays.
+    template <class L, class Same>
+    MFO_HD constexpr void DropRepeats(L& a_l, Same a_same) {
+        std::size_t k = 0;
+        for (std::size_t i = 0; i < Count(a_l); ++i) if (k == 0 || !a_same(a_l[k - 1], a_l[i])) { if (k != i) a_l[k] = a_l[i]; ++k; }
+        a_l.resize(k);
+    }
+    template <class L>
+    MFO_HD constexpr void DropFront(L& a_l, std::size_t a_n) {
+        const std::size_t n = Count(a_l), k = a_n < n ? n - a_n : 0;
+        for (std::size_t i = 0; i < k; ++i) a_l[i] = a_l[a_n + i];
+        a_l.resize(k);
+    }
+    // The first index a_is accepts, a_n when none.
+    template <class T, class Is>
+    [[nodiscard]] MFO_HD constexpr std::size_t FindIf(const T* a_v, std::size_t a_n, Is a_is) { std::size_t i = 0; while (i < a_n && !a_is(a_v[i])) ++i; return i; }
+    template <class T>
+    [[nodiscard]] MFO_HD constexpr bool Has(const T* a_v, std::size_t a_n, const T& a_x) { for (std::size_t i = 0; i < a_n; ++i) if (a_v[i] == a_x) return true; return false; }
+    // Into a set: true when it was not there (std::set answers a pair, KSet the bool).
+    template <class S, class K>
+    MFO_HD constexpr bool Added(S& a_s, const K& a_k) { const auto r = a_s.insert(a_k); if constexpr (requires { r.second; }) return r.second; else return r; }
 
     // ── sorts and heaps ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 #if defined(MFO_SORT_CHECK)
@@ -283,6 +327,14 @@ namespace MFO::Kern {
 #if defined(MFO_SORT_CHECK)
         for (std::size_t i = 1; i < a_n; ++i) CheckTie(a_v[i - 1], a_v[i], a_less);   // klint-allow(hd-call): the fuzz's g++ build only
 #endif
+    }
+    // The first a_k places get the a_k smallest, in order (a_k <= a_n): a max-heap of them, then sorted. The comparator's rule is Sort's.
+    template <class T, class Less>
+    MFO_HD constexpr void PartialSort(T* a_v, std::size_t a_k, std::size_t a_n, Less a_less) {
+        if (a_k == 0) return;
+        for (std::size_t i = a_k / 2; i-- > 0;) SiftDown(a_v, i, a_k, a_less);
+        for (std::size_t i = a_k; i < a_n; ++i) if (a_less(a_v[i], a_v[0])) { const T t = a_v[i]; a_v[i] = a_v[0]; a_v[0] = t; SiftDown(a_v, 0, a_k, a_less); }
+        Sort(a_v, a_k, a_less);
     }
     // The elements a_keep accepts first, each side in its order. a_tmp: room for a_n elements. Returns how many were accepted.
     template <class T, class Keep>
