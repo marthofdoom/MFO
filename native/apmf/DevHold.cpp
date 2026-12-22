@@ -7,6 +7,7 @@
 #include "APMFBridge.h"
 #include "APMF_API.h"
 #include "apmf/MoveOrderRules.h"
+#include "apmf/APMFBridge_internal.h"   // g_apmf
 
 #include <cstring>
 
@@ -86,6 +87,12 @@ namespace MFO::APMFBridge {
             o.otherOwns   = std::strstr(e, "another ch.24 claim") != nullptr;
         }
         return o;
+    }
+
+    bool DevClaimLive(std::uint32_t a_handle) {
+        const auto* api = g_apmf.load(std::memory_order_relaxed);
+        return api && api->abiVersion >= 6 && a_handle != static_cast<std::uint32_t>(APMF_API::kInvalidHandle) &&
+               reinterpret_cast<const APMF_API::APMF_API_v6*>(api)->IsClaimLive(a_handle);
     }
 
     const char* DevPhaseName(std::uint32_t a_p) {

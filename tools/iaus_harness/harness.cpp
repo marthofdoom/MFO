@@ -24,6 +24,7 @@
 #include "iaus/TownNeed.h"    // town redo T1: TownTuning + TownWants
 #include "iaus/GemWorth.h"    // IAUS gem choice (fix/gem-picker)
 #include "iaus/SkillGrant.h"  // progression auto skill points + auto perk order (fix/progression-auto-skill, marth 11-30)
+#include "selftest/StrictJudge.h" // the movement self-tests' pure judging rules (strict.* melee legs, run.*)
 #include "../gpu/dllequiv/ViewOf.h"  // MFO-B1002: the kernel views' defaults against the host structs' (the one comparison, shared with the dllequiv fuzz)
 
 #include <limits>
@@ -4661,6 +4662,86 @@ static void ViewDefaults() {
     Check(bad == 0, "every X-list default of the kernel views (snapshot, kit, perks, tuning) is the host struct's");
 }
 
+// The movement self-tests' judging rules (native/selftest/StrictJudge.h; diag-strict-1221 F1).
+static void SelfTestJudgeRows() {
+    namespace J = MFO::SelfTest::Judge;
+    std::printf("\nSelf-test judging rules (selftest/StrictJudge.h)\n");
+    const auto row = [](bool a_ok, const char* a_what) {
+        std::printf("  %s %s\n", a_ok ? "ok  " : "FAIL", a_what);
+        if (!a_ok) ++g_failed;
+    };
+    row(J::MeleeRate(0.0f, 8.0f, 0, 10.0f) == J::Rate::Invalid, "foe never in reach: INVALID");
+    row(J::MeleeRate(7.9f, 8.0f, 9, 10.0f) == J::Rate::Invalid, "too little time in reach: INVALID, whatever he swung");
+    row(J::MeleeRate(15.0f, 8.0f, 0, 10.0f) == J::Rate::Fail, "in reach and no attacks: FAIL");
+    row(J::MeleeRate(15.0f, 8.0f, 5, 16.0f) == J::Rate::Pass, "good leg (20/min against 16): PASS");
+    row(J::MeleeRate(15.0f, 8.0f, 0, 0.0f) == J::Rate::Unjudged, "no rate asked of the leg: Unjudged");
+
+    J::RunFacts good;
+    good.picked = good.started = good.ended = good.arrived = true;
+    good.denyExpected = good.denyFiled = good.denyLive = good.denyReleased = true;
+    row(J::JudgeRun(good).v == J::Run::Pass, "a run started, arrived, deny seen and released: PASS");
+    row(J::JudgeRun(J::RunFacts{}).v == J::Run::Retry, "never picked: RETRY");
+    J::RunFacts f{};
+    f.picked = true;
+    row(J::JudgeRun(f).v == J::Run::Fail, "picked and never started: FAIL");
+    f = good; f.ended = false;        row(J::JudgeRun(f).v == J::Run::Fail, "never ended: FAIL");
+    f = good; f.failure = true;       row(J::JudgeRun(f).v == J::Run::Fail, "the run failed: FAIL");
+    f = good; f.denyFiled = false;    row(J::JudgeRun(f).v == J::Run::Fail, "no deny filed: FAIL");
+    f = good; f.denyLive = false;     row(J::JudgeRun(f).v == J::Run::Fail, "deny never seen live: FAIL");
+    f = good; f.denyReleased = false; row(J::JudgeRun(f).v == J::Run::Fail, "deny not released: FAIL");
+    f = good; f.attacksUnderDeny = 1; row(J::JudgeRun(f).v == J::Run::Pass, "one swing begun before the claim landed: PASS");
+    f = good; f.attacksUnderDeny = 2; row(J::JudgeRun(f).v == J::Run::Fail, "attacks under the deny: FAIL");
+    f = good; f.arrived = false;      row(J::JudgeRun(f).v == J::Run::Retry, "ended for another reason before arriving: RETRY");
+    f = good; f.ended = false; f.onlyPassingRefusals = true;
+    row(J::JudgeRun(f).v == J::Run::Retry, "bash: only busy / not attack-ready refusals: RETRY, not \"never ended\"");
+    f = good; f.onlyPassingRefusals = true;
+    row(J::JudgeRun(f).v == J::Run::Pass, "bash: a passing refusal, then a bash that started: PASS");
+
+    // A run's arrival (review F6): distance alone is not one.
+    row(!J::RunArrived(false, "the engine reports him out of combat on the way", false, false, 400.0f, 150.0f), "400u run, ended out of combat: not arrived");
+    row(!J::RunArrived(false, "a foe detects him: the step stops (revealed; the engine's verdict)", false, false, 400.0f, 150.0f), "revealed step: not arrived");
+    row(!J::RunArrived(false, "combat ended", false, true, 400.0f, 150.0f), "flee released by combat end: not arrived");
+    row(J::RunArrived(false, "hidden on the way: no foe detects him (G2's verdict)", true, false, 80.0f, 150.0f), "hidden on the way under 150u is hide's success");
+    row(J::RunArrived(false, "healed past the retreat's health line", false, true, 200.0f, 150.0f), "flee healed past after 200u: arrived");
+    row(!J::RunArrived(false, "healed past the retreat's health line", false, true, 40.0f, 150.0f), "flee healed past after 40u: not arrived");
+    row(J::RunArrived(true, "", false, false, 0.0f, 150.0f), "the Arrived event: arrived");
+
+    // The give-ground step (review F2).
+    row(!J::GroundStepFailed(3u, "arrived") && !J::GroundStepFailed(3u, "the step's time is up"), "bound carried, arrival or own time: not a failure");
+    row(J::GroundStepFailed(0u, "the step's time is up and the engine never carried the bound"), "never carried: failure");
+    row(J::GroundStepFailed(0u, "another ch.24 claim owns him (ours never applied)"), "another claim: failure");
+    row(J::GroundStepFailed(3u, "the engine dropped the bound (no path to the point)"), "engine dropped: failure");
+    row(J::GroundStepFailed(0u, "Harbinger is gone"), "Harbinger gone: failure");
+
+    row(J::EndSaysNothing("combat ended") && J::EndSaysNothing("he left the point's cell space") && J::EndSaysNothing("actor gone"),
+        "fight or place over (combat ended / cell space left / actor gone): says nothing about the drive");
+    row(!J::EndSaysNothing("the engine dropped the bound (no path to the point)") && !J::EndSaysNothing("Harbinger is gone") &&
+        !J::EndSaysNothing("he did not reach the point in 5 s"), "any other end still says something");
+
+    row(J::BashUnjudged(0, 0, 1, 3), "bash: one ask, outcome not in yet: unjudged");
+    row(J::BashUnjudged(0, 1, 1, 3) && J::BashUnjudged(0, 2, 2, 3), "bash: 1 or 2 real refusals: unjudged");
+    row(J::BashUnjudged(3, 0, 3, 3) && J::BashUnjudged(1, 2, 5, 3), "bash: passing refusals with under 3 real ones: unjudged");
+    row(!J::BashUnjudged(0, 3, 3, 3), "bash: 3 real refusals: judged");
+    row(!J::BashUnjudged(0, 0, 3, 3), "bash: 3 asks with no answer at all: judged");
+
+    row(J::ArrivedLoosely(true, "he did not reach the point in 5 s", 150.0f, 150.0f) && J::ArrivedLoosely(true, "he did not reach the point in 10 s", 300.0f, 150.0f),
+        "back-off / flee out of time but 150u farther from the foe: arrived");
+    row(!J::ArrivedLoosely(true, "he did not reach the point in 5 s", 149.0f, 150.0f), "short of 150u gained: not arrived");
+    row(!J::ArrivedLoosely(false, "he did not reach the point in 10 s", 300.0f, 150.0f), "hide keeps its point");
+    row(!J::ArrivedLoosely(true, "he did not reach the step's point in 8 s", 300.0f, 150.0f), "step keeps its point");
+    row(!J::ArrivedLoosely(true, "the engine dropped the bound (no path to the point)", 300.0f, 150.0f), "another end is not excused by ground gained");
+    row(J::GroundGave("the step's time is up", 120.0f, 100.0f), "gained 120u from the foe's spot: gave ground");
+    row(!J::GroundGave("the step's time is up", -100.0f, 100.0f), "moved toward the foe: not ground given");
+    row(!J::GroundGave("dismissed", 300.0f, 100.0f), "released from outside: proves nothing");
+
+    // Containment on a leg with too little reach time (review F5).
+    row(J::ContainmentFailed(20.0f, 8.0f, 0.39f, 0.90f, 0.95f, 0), "39% inside, floor 90%: judged, not INVALID");
+    row(J::ContainmentFailed(20.0f, 8.0f, 0.60f, 0.0f, 0.95f, 1), "60% inside and a late walk back: judged");
+    row(!J::ContainmentFailed(20.0f, 8.0f, 0.60f, 0.0f, 0.95f, 0), "lunges all walked back in time: not a containment failure");
+    row(!J::ContainmentFailed(4.0f, 8.0f, 0.39f, 0.90f, 0.95f, 1), "too little held time: stays INVALID-eligible");
+    row(!J::ContainmentFailed(20.0f, 8.0f, 0.97f, 0.90f, 0.95f, 2), "97% inside: contained");
+}
+
 int main() {
     std::printf("IAUS core harness (card I2). Curves and weights = DefaultTuning() (native/iaus/Catalogue.cpp).\n");
     MageLowMagickaFireWeak();
@@ -4702,6 +4783,7 @@ int main() {
     SummonRuleRows();
     SkillGrantRows();
     ViewDefaults();
+    SelfTestJudgeRows();
     g_failed += MoveRows(MOVE_GOLDEN, false);
     std::printf("\n%d check(s) failed\n", g_failed);
     return g_failed;

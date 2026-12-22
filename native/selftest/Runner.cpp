@@ -590,6 +590,21 @@ namespace MFO::SelfTest {
                          kRetestMarker1214c2, cleared, std::size(kRetestIds1214c2));
         }
 
+        // CODE RETEST (12-21 movement fix round, diag-strict-1221): the stored strict.* results predate the reach-time judging, the contact points
+        // and the bow lane search, and the 1214c2 marker above is already spent on them. Same shape as the markers above.
+        constexpr const char*      kRetestMarker1221 = "_retest.1221";
+        constexpr std::string_view kRetestIds1221[]  = {
+            "strict.stand_bow", "strict.stand_melee", "strict.keep", "strict.release", "strict.free" };
+        void ApplyCodeRetest1221() {
+            std::lock_guard lk(g_mx);
+            if (g_results.contains(kRetestMarker1221)) return;
+            std::size_t cleared = 0;
+            for (const auto id : kRetestIds1221) cleared += g_results.erase(std::string(id));
+            g_results[kRetestMarker1221] = { true, 0, "the strict.* results were cleared once (their judging, contact points and lane search changed)", true };
+            spdlog::info("[selftest] code retest {}: cleared {} stale result(s) of {} listed test(s); they run again on this load",
+                         kRetestMarker1221, cleared, std::size(kRetestIds1221));
+        }
+
         // RETIRE a test for this load (the attempt budget, Step::Blocked, or a test the runner can see cannot work here). One WARN line,
         // distinct word, the last reason in it; nothing persisted (the next load tries it again). WORKER-ONLY.
         void Retire(const TestDef* a_def, RE::FormID a_id, const char* a_word, const std::string& a_why) {
@@ -1042,6 +1057,7 @@ namespace MFO::SelfTest {
             ApplyCodeRetest1214b();
             ApplyCodeRetest1214c();
             ApplyCodeRetest1214c2();
+            ApplyCodeRetest1221();
             ApplyCodeRetest1207c();   // to add another one-shot retest: a marker + id list like these two, called here
             LogPending("after load", true);
         }
@@ -1061,6 +1077,7 @@ namespace MFO::SelfTest {
 
         DevClassEquipTick(dt);   // card C5c
         StrictTick(dt);          // M-1 S2: the strict rows' per-tick sampler (an attack edge lasts well under the 0.5 s step), before the followers are served
+        RunsTick(dt);
 
         std::unordered_set<RE::FormID> live;
         for (const auto& h : Followers::g_active) {
@@ -1083,9 +1100,14 @@ namespace MFO::SelfTest {
         }
     }
 
+    namespace { bool g_worldReplacing = false; }   // set only inside ClearAll (pump stopped)
+    bool WorldReplacing() { return g_worldReplacing; }
+
     void ClearAll() {
-        // The world is being replaced (load / revert): no engine call, no table to edit (g_followers is reset too). The one thing that
-        // OUTLIVES a load is a probe flag switched on in memory: put it back before the runs are forgotten.
+        // The world is being replaced (load / revert): no engine write, no table to edit (g_followers is reset too). A test's teardown may
+        // still release its stale Harbinger handles (a harmless no-op on a claim Harbinger no longer has). What OUTLIVES a load is a probe
+        // flag or switch set in memory: put it back before the runs are forgotten.
+        g_worldReplacing = true;
         for (auto& [fid, r] : g_runs) {
             if (r.setup.probes & kProbeAim) Config::g_aimProbe.store(r.setup.probePrev[0]);
             if (r.setup.substrateOff) {   // 86e3e89w7 S1: a summon run's in-memory switch
@@ -1096,6 +1118,7 @@ namespace MFO::SelfTest {
             // store atomics / erase a selftest map (idempotent, no g_followers, no engine call; none writes a co-saved field), so they are safe while the world is replaced.
             if (r.def && r.def->teardown) r.def->teardown(fid, r.s);
         }
+        g_worldReplacing = false;
         RestoreSummonSlotNow("load / revert");   // 86e3e89w7 S1: the process-wide GMST lift (GMSTs are not in the save)
         ClearRapportRankOverrides();
         ClearIausCombatOverrides();

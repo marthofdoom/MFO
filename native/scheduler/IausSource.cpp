@@ -11,6 +11,7 @@
 #include "Loadout.h"
 #include "Targeting.h"
 #include "Vocabulary.h"
+#include "selftest/SelfTest.h"   // dev builds only: IausFamilyMask / RunNote (the run.* tests)
 #include "apmf/APMFBridge.h"
 #include "Concealment.h"   // card G3: the hide run is released with the running decision
 #include "classes/Classes.h"   // batch I item 2: the Thief's free entry is spent by his first blow
@@ -300,6 +301,22 @@ namespace MFO::Scheduler {
 
     }
 
+#ifdef MFO_DEV_SELFTEST
+    namespace {
+        // The name a run test knows a movement candidate by (SelfTest.h RunNote); nullptr = not a movement run.
+        const char* DevRunRoad(const Iaus::Candidate& a_c) {
+            switch (a_c.family) {
+            case Family::Disengage:  return a_c.f.disengageFlee ? "flee" : "hide";
+            case Family::BackOff:    return "back-off";
+            case Family::Step:       return "step";
+            case Family::GiveGround: return "ground";
+            case Family::Bash:       return "bash";
+            default:                 return nullptr;
+            }
+        }
+    }
+#endif
+
     // ── The source ───────────────────────────────────────────────────────────────────────────────────────────
 
     IausSource::IausSource(RE::Actor* a_self, RE::FormID a_id, std::uint8_t a_rapportRank)
@@ -328,8 +345,19 @@ namespace MFO::Scheduler {
             ServiceSpellRange(a_id, m_set.snap, m_set.gate, !m_set.gen.closeRefusing);   // the same tick's Generate answer
         ServiceOccludedApproach(a_id, m_set);
         auto& acts = m_set.gen.actions;
+#ifdef MFO_DEV_SELFTEST
+        // A run test: the families it does not serve leave BEFORE the decision. Decide keeps only maxTries rows, so heals, drinks and attacks
+        // would fill them and the tested move would never be reached (Next keeps the same check as a guard).
+        if (const std::uint64_t mask = SelfTest::IausFamilyMask(a_id))
+            std::erase_if(acts, [mask](const Iaus::Candidate& c) { return c.family != Family::Posture && !((mask >> static_cast<int>(c.family)) & 1u); });
+#endif
         Iaus::Engine::FillCooldowns(a_id, acts, m_tick, T);
         m_d = Iaus::Engine::Decide(a_id, acts, ProfileOf(m_set.gate), T, m_tick, &m_ms);
+#ifdef MFO_DEV_SELFTEST
+        if (SelfTest::IausFamilyMask(a_id))
+            for (const auto& c : acts)
+                if (const char* road = DevRunRoad(c)) SelfTest::RunNote(a_id, SelfTest::RunEv::Offered, road);
+#endif
         // The posture layer needs a fresh book (what he carries) and a readable foe to measure against. Without
         // either it has NO ANSWER, which the reconciliation reads as unknown, never as "no equip order wanted".
         m_postureKnown = m_set.snap.hasBook && !m_set.gen.selfUnreadable && m_set.gen.foesSeen > 0;
@@ -506,6 +534,14 @@ namespace MFO::Scheduler {
     bool IausSource::Next(Eval::Choice& a_out) {
         if (g_followers.find(m_id) == g_followers.end()) return false;   // the record is gone: the scan keeps its last choice
         while (const Item* it = Current()) {
+#ifdef MFO_DEV_SELFTEST
+            // A run test serves the IAUS with its tested families only (SelfTest.h IausFamilyMask): every other action is passed over.
+            if (const std::uint64_t mask = SelfTest::IausFamilyMask(m_id);
+                mask && !it->posture && !((mask >> static_cast<int>(m_set.gen.actions[m_d.order[it->idx].idx].family)) & 1u)) {
+                ++m_pos;
+                continue;
+            }
+#endif
             std::string whyNot;
             if (MakeChoice(*it, a_out, whyNot)) {
                 // G2 hold row (apmf/HideClaims.cpp): the claim follows the item the scan is about to fire, BEFORE it fires. The hold
@@ -558,6 +594,10 @@ namespace MFO::Scheduler {
         }
         const Iaus::Step& step = m_d.order[it->idx];
         const Iaus::Candidate& cand = m_set.gen.actions[step.idx];
+#ifdef MFO_DEV_SELFTEST
+        if (const char* road = DevRunRoad(cand))
+            SelfTest::RunNote(m_id, fired ? SelfTest::RunEv::Fired : SelfTest::RunEv::Refused, road, a_outcome.reason);
+#endif
         if (cand.family == Family::DrinkBuff && Iaus::Engine::Paced(m_id, kChanBuffPotion, kBuffLogSec, m_tick))
             LogBuffPick(m_id, m_set.snap.book.kit, cand, a_outcome);
         else if (cand.form != 0 && (cand.family == Family::DrinkHealth || cand.family == Family::DrinkStamina || cand.family == Family::DrinkMagicka) &&
