@@ -333,7 +333,7 @@ def uses_text():
 class TauntOff(unittest.TestCase):
     """Slice SG-2, the driver's part: a round of a game without the taunt."""
     def setUp(self):
-        self.saved = (dict(C.STATE), T.A, dict(T.CFG), T.POOL, T.text_run, dict(T.NOT_TRAINED), T.LIVE)
+        self.saved = (dict(C.STATE), T.A, T.CFG, T.POOL, T.text_run, dict(T.NOT_TRAINED), T.LIVE)
         T.A = types.SimpleNamespace(bin="/x/sim", world="v3", builtin_worth="", worlds=["builtin"], knobs=None)
         T.CFG = dict(T.CFG or T.FULL, floor_seeds=2)
         T.POOL = T.cf.ThreadPoolExecutor(max_workers=2)
