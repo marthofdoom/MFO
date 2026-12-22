@@ -56,11 +56,11 @@ A board whose two answers differ is UNLIKE, unless `Compare.h` `OnEdge` proves t
 
 | Form | The proof |
 |---|---|
-| a limit | the reference gives the dense answer, in full, once `tieEps`, `actFloor`, `preemptMargin` or a rank's floor moves by 3 to 10 parts in a million, AND the dense text gives the reference's answer once its own copy moves so: both scores lie on the limit. The first half alone excused some 100 boards of a planted error, and so did a floor of 1 pushed past 1 |
+| a limit | the reference gives the dense answer, in full, once `tieEps`, `actFloor`, `preemptMargin` or a rank's floor moves by a hair (3 to 10 parts in a million, or a third or a tenth of that, for two pairs of rows may stand within one hair), AND the dense text gives the reference's answer once its own copy moves so: both scores lie on the limit. The first half alone excused some 100 boards of a planted error, and so did a floor of 1 pushed past 1 |
 | a light's last unit | the same once ONE light's score moves by one unit of its last place. The kernel orders lights by an exact compare of their scores |
 | the reference's own rounding | the dense scores are within the limit of the reference's formula worked out WITHOUT rounding (long double) |
 
-Every such board is printed with its form. A run with more than 3 and one in 100,000 fails (6 on the full set). Seen: 0 of 354,765 as shipped, 0 to 5 under a random tuning. Under a planted
+Every such board is printed with its form. A run with more than 3 and one in 100,000 fails (6 on the full set). Seen: 0 of 354,765 as shipped, 0 to 4 under each of 56 random ones (32 of 20.5 million boards). Under a planted
 defect the rule stays on in `defects.py`: a defect is caught by boards UNLIKE only.
 
 ## What it refuses
@@ -79,6 +79,9 @@ working memory (384 rows, 64 in the short list, 768 book rows, 96 far heals). Ev
 - A class may part the curve or the weight of ONE family: `Fit<f>()` and every term are read a family (`At(family, consideration)`), never one for all casts.
 - One potion of several kinds gives several rows of the RUNNING key. The first K may hold nothing else, the movement pass reads one of them and goes on below (`nRun`).
 - Rows before the casts prune one another too: `Order` gives each its place in `GenerateInto`.
+- A row with no SHAPE term (an invisibility potion, a hold or a step on his class) is never pruned: KScore.h compares inside its walk over the shapes (`Shapeless`).
+- `w.lights` means a light was MADE, vetoed or not (KDecide.h `anyLight`): then no heal and no ward is pruned.
+- `1 - u^a` near `u = 1` goes through `Less2`. The plain difference keeps only the last units: a heal at 0.987 of his health was 3 parts in a million off.
 - Card: an idle card stands at 0 to 80 MHz of 2226, where one board alone passes the limit of a launch (20 ms). `decide` calls `WarmUp`, a kernel of 16,000 clocks, before every file.
 - Card: a launch is timed by its OWN two events. From one record to the next, as `W1::Pieces` does it, a busy processor counts too: 102 ms for a kernel of 0.02 ms.
 - Card: every function is `always_inline` (`DN_FN`). One call left and `Work` is reached by flat addresses, and the object goes into private memory. `build.sh` refuses that.
