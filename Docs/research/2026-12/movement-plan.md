@@ -29,7 +29,8 @@ The owner's direction, 2026-12-21: everything that alters training data is done 
 - **marth, 2026-12-22, on the Deck results** (hold one spot: 88% of the time inside 64 units, farthest 213; the same in close combat: 45%): "I woudl say both of the
   movement ones are close enough for general use. One spot in close combat isnt even really possibel for a player, its likely only a defending knight would succeed. Thus its
   strength". So no engine work to tighten melee holding for everybody. The self-tests `strict.keep` and `strict.stand_melee` get marks for general use (drift of about 500
-  units). In the simulator an ordinary melee fighter must not hold a spot perfectly. Holding firm belongs to a Knight who is guarding.
+  units). In the simulator an ordinary melee fighter must not hold a spot perfectly. Holding firm belongs to the knight line
+  while guarding, and a Great Knight does it at least as well as a Knight ("probably better", marth).
 - **Trailer of the plan's commit** names Fable, its author.
 
 ## 0. The short version
