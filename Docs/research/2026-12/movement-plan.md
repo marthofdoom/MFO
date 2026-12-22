@@ -22,6 +22,10 @@ The owner's direction, 2026-12-21: everything that alters training data is done 
   behind the same switch (`Candidates.cpp:609`). So the 12-15 note "classless flee is fixed" is true of the code only: a default install does not do it.
 - **Decisions of section 8:** 1 and 4 are engineering, taken as recommended. 2 (turn and run before the base round) follows from marth's ruling of 12-21, "we wouldnt want a base tune to
   never do certain things that a master round would": before. 3 (when "dodge now" is asked for) as recommended.
+- **marth, 2026-12-21, on melee drift:** "500u is not a lot. Unless there's a tactical reason to be in exactly one spot, I don't see that as an issue." So the tight leash
+  (`t.orderLeashPin`, `t.orderLeash`) is for spots with such a reason (doorway, cover, hiding, out of an area spell, a clear bow line). Every other spot is loose: drift of about 500 units and
+  walking back is normal fighting, not a defect. Serving `kMove_AttackInPlace` and stopping running attack chains are NOT planned until a tactical spot is shown to need them. K2 must model the
+  same split, or the simulator trains on tighter holding than the game asks for. "He never arrives" is a separate question and stays open.
 - **Trailer of the plan's commit** names Fable, its author.
 
 ## 0. The short version

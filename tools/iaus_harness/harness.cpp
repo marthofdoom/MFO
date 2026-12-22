@@ -631,6 +631,27 @@ namespace {
         Check(us < 500.0, "under fIausBudgetMs = 0.5 ms on the host");
     }
 
+    // MFO-B1053: a big spell book on five foes offers more than 384 candidates, and the best one may be made last. The cut is by push order, so the cap must
+    // be above such a board; where it does bite (a cap set low by hand) it says so.
+    void BigBoard() {
+        const Foe f{ "Foe", 0x00100000u, 400.0f, 1.0f, 0.9f, true, false, false, false, false, false, false, 0.0f, 0.0f, 0.0f };
+        std::vector<Candidate> c;
+        for (std::uint32_t s = 0; s < 480; ++s) c.push_back(Offense("Weak", 0x00200000u + s, RoleTag::Fire, 60, 3000, f, 25.0f, 150, 200));
+        c.push_back(Offense("Strong", 0x00300000u, RoleTag::Fire, 10, 3000, f, 0.0f, 150, 200));
+        const int last = static_cast<int>(c.size()) - 1;
+        Tuning t = DefaultTuning();
+        std::printf("\n=== 7b. A board of %zu candidates, the best made last (MFO-B1053) ===\n", c.size());
+        const auto pick = [](const Decision& d) { return d.order.empty() ? -1 : static_cast<int>(d.order[0].idx); };
+        const Decision d = Decide(Mind{}, c, Profile{}, t, Tick(5));
+        Check(pick(d) == last && !d.overCap, "the best action is taken wherever it stands on the board");
+        t.maxCandidates = 65535;
+        const Decision all = Decide(Mind{}, c, Profile{}, t, Tick(5));
+        Check(pick(all) == last && all.ranked.size() == d.ranked.size(), "the shipped cap answers as no cap does");
+        t.maxCandidates = 384;
+        const Decision cut = Decide(Mind{}, c, Profile{}, t, Tick(5));
+        Check(cut.overCap && pick(cut) >= 0 && pick(cut) != last && cut.generated == c.size(), "a cap set to 384 by hand takes another one, and the decision says it was cut");
+    }
+
     // ── 8. Candidate generation (card I4): the PURE layer, from a hand-built Snapshot ───────────────────────
     // iaus/Generate.cpp is the code the game runs; the engine side only fills the Snapshot. This is also the
     // proof that the pure layer links on the host (the combat simulator card builds on exactly this).
@@ -4713,6 +4734,7 @@ int main() {
     TiesAndPosture();
     ReviewRound1();
     Budget();
+    BigBoard();
     Generation();
     SharedTauntPowerRules();
     ReachLearning();

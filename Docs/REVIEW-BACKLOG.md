@@ -4984,8 +4984,17 @@ tools/gpu/dllequiv/DecideProbe.inc:43-58 (OpenBoard): "The ~1.2k boards that Ope
 ### MFO-B1052 SEV-5 (raised against feat/gpu-g6n 78fc56bb, review-gpu-g6n-finish.md F3)
 native/iaus/ReachBook.h: "`Book::Entry` moved from private to public. The ObserveInto template needs it, and DLL behaviour does not change. It widens the class's API and is missing from the author's out-of-brief list." Fix: keep it private through a friend declaration, or record it as intended.
 
-### MFO-B1053 SEV-3, pre-existing, DLL quality (found by the review of feat/gpu-w1 d4c5f95a)
+### MFO-B1053 (SEV-3, CLOSED b38c6d5c `fix/iaus-candidate-cap` 2026-12-21, pre-existing, DLL quality, found by the review of feat/gpu-w1 d4c5f95a)
+CLOSED: the cap is 2048 (`kMaxCandidates`, native/iaus/kernel/KTypes.h), above any recorded board (480). On 155,201 recorded boards the decision changes on the 172 over 384 and nowhere else, and equals the uncapped one everywhere. Worst recorded board 0.21 -> 0.24 ms. Harness `BigBoard`. The finding as raised:
 native/iaus/Core.h:90 `maxCandidates = 384` (`iIausMaxCandidates`), applied at native/iaus/kernel/KDecide.h:216: "the cap costs quality in the DLL as well. On board 2114 (460 candidates) the capped decision took a 0.32 option while a 1.64 spell sat past the cap." About 1% of recorded boards are over the cap (141 of 16,384), and 79 of them pick differently. The cut is by push order, not by worth. Direction: raise the cap, or cut by a cheap bound instead of by order. Changes DLL behaviour and the sim's baselines: its own brief, with a measured CPU cost and an E1 comparison.
+
+### MFO-B1057 SEV-4 (raised against 308de37b, review-cap-table.md F2)
+The tune store's reuse across binaries checks 4 seeds and one gap fight a cell, which can miss a change as rare as MFO-B1053's; old results would be served until a re-run differs and stops the round.
+Use `--no-reuse` for the caster cells in the first round on the new binary.
+
+### MFO-B1058 SEV-5 (raised against 308de37b and 4935c3ec, review-cap-table.md)
+`gpu-ground-up-plan.md` 2.5 and section 10, `gpu-w1-results.md:16, :179` and `iaus-design.md:191` still give 384 as the cap. `table.py remove()`: an unknown `--file` beside a good `--knob` is
+ignored without a word, neither argument gives an odd text, a knob named twice is listed twice in the evidence. `run_round.py:191` and `MAP.md:9850` do not mention `--knob`.
 
 ### MFO-B1054 SEV-4 (raised against feat/gpu-w1 d4c5f95a, review-gpu-w0-w1.md F6)
 "tallies and profile shares are soft. The 18 ns for tallies is 1.8 ns on a tenth of the text, times 10. The profile shares come from a clock costing 764 to 906 ns a read. The burst inputs are synthetic, which the doc states." The tallies have no planted defect of their own.
