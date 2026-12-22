@@ -5019,3 +5019,6 @@ ignored without a word, neither argument gives an odd text, a knob named twice i
 
 ### MFO-B1063 SEV-5 (raised against a35e686f, review-move-claim-m1.md F3)
 "OpsSound (MoveClaim.cpp) does not test for a null `stands` / `release`: a kOps row with only `who` compiles and crashes on the first Ask. Fix: add both != nullptr to the loop." Do it in M2, which adds a row.
+
+### MFO-B1064 SEV-5 (raised against ef3cd3d2, review-move-f1.md F13; strict order rows, dev only)
+"Choose runs in one main frame: the trail (up to 240 points) x navmesh points (up to 1500), twice per point wanted. Some ms, once per leg."

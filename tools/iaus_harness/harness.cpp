@@ -4750,11 +4750,27 @@ static void SelfTestJudgeRows() {
     row(J::GoToArrived(8.4f, lim, 24.0f, 34.0f, 590.0f, 600.0f) == L::Fail, "goto: late: FAIL");
     row(J::GoToArrived(8.0f, lim, 40.0f, 34.0f, 590.0f, 600.0f) == L::Fail, "goto: stopped 40u short: FAIL");
     row(J::GoToArrived(1.0f, lim, 10.0f, 34.0f, 20.0f, 600.0f) == L::Invalid, "goto: \"arrived\" without the travel: never PASS");
-    row(J::KiteArrived(6.0f, 20.0f, 5.0f, 4.0f, 36, 38, 0.9f, 2, 4.0f) == L::Pass, "kite: facing 95%, 2 shots in 5 s: PASS");
-    row(J::KiteArrived(6.0f, 20.0f, 5.0f, 4.0f, 30, 38, 0.9f, 2, 4.0f) == L::Fail, "kite: facing 79%: FAIL");
-    row(J::KiteArrived(6.0f, 20.0f, 5.0f, 4.0f, 38, 38, 0.9f, 1, 4.0f) == L::Fail, "kite: 1 shot in 5 s: FAIL");
-    row(J::KiteArrived(3.0f, 20.0f, 3.0f, 4.0f, 22, 22, 0.9f, 1, 4.0f) == L::Invalid, "kite: 3 s of travel says nothing about the shot rate: INVALID");
-    row(J::KiteArrived(21.0f, 20.0f, 0.0f, 4.0f, 0, 0, 0.9f, 0, 4.0f) == L::Fail, "kite: not arrived in 20 s: FAIL");
+    row(J::KiteArrived(6.0f, 20.0f, 5.0f, 1.0f, 36, 38, 0.9f, 2, 4.0f) == L::Pass, "kite: facing 95%, 2 shots in 5 s: PASS");
+    row(J::KiteArrived(6.0f, 20.0f, 5.0f, 1.0f, 30, 38, 0.9f, 2, 4.0f) == L::Fail, "kite: facing 79%: FAIL");
+    row(J::KiteArrived(9.0f, 20.0f, 8.5f, 1.0f, 60, 60, 0.9f, 1, 4.0f) == L::Fail, "kite: 1 shot in two whole 4 s windows: FAIL");
+    row(J::KiteArrived(6.0f, 20.0f, 5.0f, 1.0f, 38, 38, 0.9f, 1, 4.0f) == L::Pass, "kite: 1 shot in 5 s, one whole window: PASS");
+    row(J::KiteArrived(3.0f, 20.0f, 3.0f, 1.0f, 22, 22, 0.9f, 0, 4.0f) == L::Pass, "kite: a 3 s leg owes no shot: PASS, not INVALID");
+    row(J::KiteArrived(1.0f, 20.0f, 0.5f, 1.0f, 4, 4, 0.9f, 0, 4.0f) == L::Invalid, "kite: 0.5 s of travel says nothing: INVALID");
+    row(J::KiteRowShort(1, 9.0f, 4.0f) && !J::KiteRowShort(2, 9.0f, 4.0f) && !J::KiteRowShort(0, 3.9f, 4.0f), "kite: the row owes the rate over its summed travel");
+    row(J::KiteArrived(21.0f, 20.0f, 0.0f, 1.0f, 0, 0, 0.9f, 0, 4.0f) == L::Fail, "kite: not arrived in 20 s: FAIL");
+    row(J::PendingWaits(1, 0.25f, 2.0f) && !J::PendingWaits(1, 2.5f, 2.0f) && !J::PendingWaits(3, 0.25f, 2.0f), "order: Pending is waited out for 2 s only");
+    row(J::LogWhole(5000, 1000, 4000) && !J::LogWhole(5001, 1000, 4000) && !J::LogWhole(900, 1000, 4000), "log: past the cap or shorter than the mark: not judged");
+    row(J::LiveTimeout(true, 0) == J::Unanswered::Waiting && J::LiveTimeout(false, 1) == J::Unanswered::NoAnswer &&
+            J::LiveTimeout(false, 2) == J::Unanswered::NeverStood,
+        "order: Waiting at the time limit is not \"never answered\"");
+    row(J::OrderGate(true, true, false) == J::Gate::Dropped && J::OrderGate(true, false, true) == J::Gate::Dropped &&
+            J::OrderGate(false, true, true) == J::Gate::Intruder && J::OrderGate(false, false, true) == J::Gate::Gone &&
+            J::OrderGate(false, false, false) == J::Gate::Tick,
+        "order: EngineDropped is FAIL before an intruder or an unload");
+    row(J::BlockedWatch(false, 14.0f, 15.0f, 21.0f, J::kBlockedWatchSec) == J::Watch::On &&
+            J::BlockedWatch(false, 15.5f, 15.0f, 25.0f, J::kBlockedWatchSec) == J::Watch::Over &&
+            J::BlockedWatch(false, 9.0f, 15.0f, 46.0f, J::kBlockedWatchSec) == J::Watch::TooBusy,
+        "blocked: 6 s of attacks do not turn a never-Unreachable into RETRY");
     row(J::Blocked(false, 1.0f, 3.0f, 4.0f, 15.0f, 2, 2) == L::Pass, "blocked: Blocked then Unreachable: PASS");
     row(J::Blocked(false, -1.0f, 3.0f, 4.0f, 15.0f, 2, 2) == L::Fail, "blocked: never Blocked: FAIL");
     row(J::Blocked(false, 3.5f, 3.0f, 9.0f, 15.0f, 3, 2) == L::Fail, "blocked: first Blocked late: FAIL");

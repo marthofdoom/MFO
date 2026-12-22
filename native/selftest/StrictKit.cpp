@@ -3,6 +3,7 @@
 // SelfTest_internal.h namespace StrictKit. Nothing is persisted. The planner and the heal / toast are MainThread::Posts (FormIDs captured and
 // re-resolved there); the plan answers sit under the LEAF lock g_planMx. A search is spread over main frames (PlanStep). TO CHANGE THE POINT WINDOW: kPlan (SelfTest_internal.h). TO ADD A ROLE: a Who value + a row of LendWho.
 #include "selftest/SelfTest_internal.h"
+#include "selftest/StrictJudge.h"
 #include "MainThread.h"
 #include "Vocabulary.h"
 #include "Sightline.h"   // the bow lane: his own ray to the foe, a teammate in the line
@@ -75,13 +76,13 @@ namespace MFO::SelfTest::StrictKit {
                 dir.z = 0.0f;
                 if (const float len = std::hypot(dir.x, dir.y); len > 1.0f) ideal = me + dir * (s.awayDist / len);
             }
-            int fromTrail = 0, fromNav = 0;
+            int fromTrail = 0, fromNav = 0, fromOpen = 0;
             for (int k = 0; k < s.count; ++k) {
                 bool         found = false;
                 float        best  = 1e9f;
                 RE::NiPoint3 pt{};
-                // 0: a trail point the navmesh confirms; 1: a trail point it cannot read; 2: a navmesh point
-                for (int pass = 0; pass < 3 && !found; ++pass) {
+                // 0: a trail point the navmesh confirms; 1: a trail point it cannot read; 2: a navmesh point; 3: open ground
+                for (int pass = 0; pass < 4 && !found; ++pass) {
                     const auto consider = [&](const RE::NiPoint3& p) {
                         const float score = s.awayFromFoe ? p.GetDistance(ideal) : std::fabs(me.GetDistance(p) - s.prefD);
                         if (score < best) { best = score; pt = p; found = true; }
@@ -94,18 +95,28 @@ namespace MFO::SelfTest::StrictKit {
                             consider(p);
                         }
                         if (found) ++fromTrail;
-                    } else {
+                    } else if (pass == 2) {
                         for (const auto& n : nav)
                             if (inWindow(n.p) && n.walk <= kPick.maxDetour * me.GetDistance(n.p)) consider(n.p);
                         if (found) ++fromNav;
+                    } else {   // the trail and the navmesh gave none (an idle save): Harbinger's own ray query, as Gather does
+                        for (int i = 0; i < 12; ++i)
+                            for (const float d : { s.prefD, (s.minD + s.prefD) * 0.5f, s.minD + 30.0f }) {
+                                std::uint32_t st = 0;
+                                RE::NiPoint3  p{};
+                                if (APMFBridge::FindStandPoint(s.follower, f->GetAngleZ() + 0.5235988f * static_cast<float>(i), d, 40.0f, p, st) &&
+                                    inWindow(p))
+                                    consider(p);
+                            }
+                        if (found) ++fromOpen;
                     }
                 }
                 if (!found) break;
                 out.pts.push_back(pt);
             }
             out.ok  = static_cast<int>(out.pts.size()) == s.count;
-            out.why = std::format("{} of {} point(s): {} from the trail ({} trail point(s)), {} from the navmesh ({})", out.pts.size(), s.count,
-                                  fromTrail, s.trail.size(), fromNav, navWhy);
+            out.why = std::format("{} of {} point(s): {} from the trail ({} trail point(s)), {} from the navmesh ({}), {} from open ground",
+                                  out.pts.size(), s.count, fromTrail, s.trail.size(), fromNav, navWhy, fromOpen);
             return out;
         }
 
@@ -355,10 +366,11 @@ namespace MFO::SelfTest::StrictKit {
     }
     std::optional<std::string> HarbingerLogFrom(std::uint64_t a_mark) {
         const auto size = HarbingerLogSize();
-        if (!size || *size < a_mark) return std::nullopt;   // shorter than the mark = not the file the mark was taken in
+        // shorter than the mark = not the file the mark was taken in; more than the cap past it = the early lines would be missing
+        if (!size || !Judge::LogWhole(*size, a_mark, kLogReadCap)) return std::nullopt;
         auto f = OpenHarbingerLog();
         if (!f) return std::nullopt;
-        const auto from = std::max(a_mark, *size > kLogReadCap ? *size - kLogReadCap : 0);
+        const auto from = a_mark;
         std::string out(static_cast<std::size_t>(*size - from), '\0');
         f.seekg(static_cast<std::streamoff>(from));
         f.read(out.data(), static_cast<std::streamsize>(out.size()));

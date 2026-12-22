@@ -113,13 +113,38 @@ namespace MFO::SelfTest::Judge {
         if (a_walked < 0.5f * a_startDist) return Leg::Invalid;
         return a_sec <= a_limit && a_stopErr <= a_maxStop ? Leg::Pass : Leg::Fail;
     }
-    // Kite: arrived inside a_maxSec, travelled long enough to say anything, the face on the foe, one shot per a_perShot seconds of travel.
+    // Kite: arrived inside a_maxSec, travelled long enough to say anything, the face on the foe, one shot per whole a_perShot s of travel.
     [[nodiscard]] constexpr Leg KiteArrived(float a_sec, float a_maxSec, float a_travelSec, float a_minTravelSec, int a_facingTicks, int a_travelTicks,
                                            float a_minFacing, int a_shots, float a_perShot) {
         if (a_sec > a_maxSec) return Leg::Fail;
         if (a_travelTicks <= 0 || a_travelSec < a_minTravelSec) return Leg::Invalid;
         if (static_cast<float>(a_facingTicks) < a_minFacing * static_cast<float>(a_travelTicks)) return Leg::Fail;
-        return static_cast<float>(a_shots) * a_perShot >= a_travelSec ? Leg::Pass : Leg::Fail;
+        return a_shots >= static_cast<int>(a_travelSec / a_perShot) ? Leg::Pass : Leg::Fail;   // only whole windows owe a shot
+    }
+    // The row's shot rate over the summed travel of its judged legs: true = too few (a leg's part window is not forgiven three times).
+    [[nodiscard]] constexpr bool KiteRowShort(int a_shots, float a_travelSec, float a_perShot) {
+        return a_shots < static_cast<int>(a_travelSec / a_perShot);
+    }
+    // An accepted order's gen is published before his combat thread's next pick: Pending (1) says nothing for up to a_waitSec.
+    [[nodiscard]] constexpr bool PendingWaits(std::uint32_t a_phase, float a_pendSec, float a_waitSec) { return a_phase == 1 && a_pendSec <= a_waitSec; }
+    // The claim's first answer ran out of time. Waiting = Harbinger never began to carry it (RETRY); NoAnswer = FAIL.
+    enum class Unanswered { Waiting, NoAnswer, NeverStood };
+    [[nodiscard]] constexpr Unanswered LiveTimeout(bool a_waiting, std::uint32_t a_phase) {
+        if (a_waiting) return Unanswered::Waiting;
+        return a_phase <= 1 ? Unanswered::NoAnswer : Unanswered::NeverStood;
+    }
+    // What an order run does this tick. EngineDropped comes first: it is ALWAYS a FAIL (marth 2026-12-14), whatever else is true.
+    enum class Gate { Tick, Dropped, Intruder, Gone };
+    [[nodiscard]] constexpr Gate OrderGate(bool a_dropped, bool a_intruder, bool a_gone) {
+        return a_dropped ? Gate::Dropped : a_intruder ? Gate::Intruder : a_gone ? Gate::Gone : Gate::Tick;
+    }
+    // strict.blocked's watch. a_clock = seconds his body was free, a_wall = all seconds. TooBusy = the wall limit ran out first.
+    // The wall limit leaves room for a fighter's attacks on top of the 15 s: a real "never Unreachable" must reach the verdict.
+    inline constexpr float kBlockedWatchSec = 45.0f;
+    enum class Watch { On, TooBusy, Over };
+    [[nodiscard]] constexpr Watch BlockedWatch(bool a_unreachable, float a_clock, float a_unreachBy, float a_wall, float a_wallEnd) {
+        if (a_unreachable || a_clock > a_unreachBy) return Watch::Over;
+        return a_wall > a_wallEnd ? Watch::TooBusy : Watch::On;
     }
     // Blocked: the first Blocked a_blockedAt s and the Unreachable a_unreachAt s after the first non-Pending phase (< 0 = never).
     [[nodiscard]] constexpr Leg Blocked(bool a_dropped, float a_blockedAt, float a_maxBlockedAt, float a_unreachAt, float a_maxUnreachAt,
@@ -166,6 +191,11 @@ namespace MFO::SelfTest::Judge {
             ++n;
         }
         return n ? sum / static_cast<float>(n) : -1.0f;
+    }
+
+    // Everything written since a_mark can be read: the file still reaches the mark and no more than a_cap was added. Else NOT JUDGED.
+    [[nodiscard]] constexpr bool LogWhole(std::uint64_t a_size, std::uint64_t a_mark, std::uint64_t a_cap) {
+        return a_size >= a_mark && a_size - a_mark <= a_cap;
     }
 
     // A log clause: one line of a_text holds every one of a_parts. a_count = how many lines do.

@@ -5,7 +5,7 @@
 // the shot counter, Harbinger's log tail). Pure verdicts: selftest/StrictJudge.h (harness-tabled).
 //   strict.goto    = GoTo legs 1, 2, 3 and 4 -> 4b (a re-point in flight), then radii only, then the leashed Free, then six refusals.
 //   strict.kite    = a bow user told to keep his distance: 3 Kite legs, facing the foe, shooting. Measures kiteSpeed / strafeSpeed / shotStop.
-//   strict.blocked = a point 3000 above him: Blocked, then Unreachable, never EngineDropped.
+//   strict.blocked = a point 1000 above him: Blocked, then Unreachable, never EngineDropped.
 // JUDGING. Every per-order counter is read against the order's gen (OrderView::ackGen, only once !ackGenPending; the filing's implicit order:
 // the first gen read while the claim is ours). A part that could not be set up, or whose subject never happened (combat ended, the foe died,
 // another owner, the leash, an intruder), is SKIP and ends the run as RETRY (FAIL if a part had already failed): never a PASS, never a FAIL.
@@ -47,10 +47,12 @@ namespace MFO::SelfTest {
             float refuseGap = 2.5f, refuseWait = 5.0f;              // Harbinger says one refusal per result per 2 s
             float settle = 1.5f;                                    // its lines are written at its next sweep
             float kiteClose = 300.0f, closeWait = 20.0f, kiteFoeMin = 400.0f, kiteFoeMax = 600.0f, kiteMinD = 350.0f, kiteMaxD = 1200.0f;
-            float kiteAway = 450.0f, kiteSec = 20.0f, facingDeg = 45.0f, facingShare = 0.9f, perShot = 4.0f, kiteMinTravel = 4.0f;
+            float kiteAway = 450.0f, kiteSec = 20.0f, facingDeg = 45.0f, facingShare = 0.9f, perShot = 4.0f, kiteMinTravel = 1.0f;
             float strafeLo = 45.0f, strafeHi = 135.0f, moving = 25.0f, shotHalf = 0.5f;
             int   kiteRedo = 2;
-            float upZ = 3000.0f, blockedBy = 3.0f, unreachBy = 15.0f, blockedEnd = 20.0f;
+            // upZ: inside his ch.23 leash (1600..3008 in the field), else the claim ends Leashed; still no floor within 64.
+            float upZ = 1000.0f, blockedBy = 3.0f, unreachBy = 15.0f, blockedEnd = Judge::kBlockedWatchSec;
+            float pendWait = 2.0f, aggroEvery = 3.0f;               // Pending after a gen; kite: the foe targets somebody else this long
             std::uint32_t blocks = 2;
             float fightWait = 20.0f, roleWait = 25.0f, pickWait = 8.0f, liveWait = 10.0f, ackWait = 5.0f, genWait = 5.0f, roleLost = 2.0f;
             float healEvery = 2.0f, stepMoved = 10.0f, yieldMax = 3.0f;
@@ -84,7 +86,7 @@ namespace MFO::SelfTest {
             // the order under judgement
             std::uint32_t seqBefore = 0, gen = 0, implicitGen = 0;
             bool          acked = false;
-            float         ackT = 0.0f, genT = 0.0f;
+            float         ackT = 0.0f, genT = 0.0f, pendT = 0.0f;
             int           accepted = 0;
             // the leg
             std::uint32_t ticket = 0;
@@ -102,6 +104,8 @@ namespace MFO::SelfTest {
             float         travelSec = 0.0f, travelDist = 0.0f, strafeSec = 0.0f, strafeDist = 0.0f;
             std::vector<Judge::Travel> samples;
             std::vector<float>         shotAt;
+            float         aggroT = 0.0f, rowTravel = 0.0f;
+            int           rowShots = 0;
             std::string   gait, strafeGait;
             // goto's radii / free / refusals
             float         heldT = 0.0f;
@@ -185,6 +189,8 @@ namespace MFO::SelfTest {
             Close(a_id, r, {});
         }
 
+        constexpr const char* kNeverCarried = "Harbinger never began to carry the claim (Waiting)";
+
         void Enter(ORun& r, At a_at) { r.at = a_at; r.atT = 0.0f; }
 
         APMFBridge::OrderSpec Spec(APMFBridge::OrderMode a_mode, const RE::NiPoint3& a_pt, float a_leash, float a_arrive) {
@@ -198,7 +204,7 @@ namespace MFO::SelfTest {
             if (const char* no = APMFBridge::DevOrder(a, a_spec)) { Skip(a_id, r, std::string("the sender did not take the order: ") + no); return false; }
             r.gen = 0;
             r.acked = false;
-            r.ackT = r.genT = 0.0f;
+            r.ackT = r.genT = r.pendT = 0.0f;
             return true;
         }
         void ResetLeg(RE::Actor* a, ORun& r, const RE::NiPoint3& a_to) {
@@ -276,7 +282,11 @@ namespace MFO::SelfTest {
             }
             if (h.leashed && (r.leashT += dt) > 1.0f) { Skip(a_id, r, "the pursuit leash excluded the point (the player moved off)"); return true; }
             if (!h.ours && !h.waiting && h.stands && r.activeT > 1.0f && !h.ended) {
-                if ((r.waitT += dt) > 1.0f) { Skip(a_id, r, "Harbinger's ch.24 record does not name the claim"); return true; }
+                // also a claim Harbinger is not carrying (Waiting / leashed / outranked): it keeps no move record then
+                if ((r.waitT += dt) > 1.0f) {
+                    Skip(a_id, r, std::format("Harbinger's ch.24 record does not name the claim: not carried (phase {})", APMFBridge::DevPhaseName(v.phase)));
+                    return true;
+                }
             } else {
                 r.waitT = 0.0f;
             }
@@ -347,7 +357,8 @@ namespace MFO::SelfTest {
             if (r.part == 3 && !r.repointed) {   // leg 4: 0.6 s after its order, while still far and travelling, send 4b
                 if (cur && v.arrivedCount) return Skip(a_id, r, "he arrived at leg 4's point before the re-point");
                 if (r.clock < kT.repointAt) return;
-                if (cur && v.phase == APMF_API::kMovePhase_Travelling && v.dist > kT.repointDist) {
+                // ... and still far from 4b's point: one lying on his way would be reached at the first pick, with no interrupt
+                if (cur && v.phase == APMF_API::kMovePhase_Travelling && v.dist > kT.repointDist && p.GetDistance(r.ptB) > kT.repointDist) {
                     ++r.orders;
                     r.blockedOrders += r.blockedOrder ? 1 : 0;
                     if (!Send(a, a_id, r, Spec(APMFBridge::OrderMode::GoTo, r.ptB, kT.claimR, MO::kDefaultArriveR))) return;
@@ -356,7 +367,8 @@ namespace MFO::SelfTest {
                     r.used.push_back(r.ptB);
                     ResetLeg(a, r, r.ptB);
                 } else if (r.clock > kT.repointWait) {
-                    Skip(a_id, r, std::format("leg 4 was never in flight far enough (phase {}, dist {:.0f}) for the re-point", APMFBridge::DevPhaseName(ph), v.dist));
+                    Skip(a_id, r, std::format("leg 4 was never in flight far enough (phase {}, dist {:.0f}, {:.0f} to 4b's point) for the re-point",
+                                              APMFBridge::DevPhaseName(ph), v.dist, p.GetDistance(r.ptB)));
                 }
                 return;
             }
@@ -407,6 +419,8 @@ namespace MFO::SelfTest {
             if (!OrderLive(a_id, r, v, dt)) return;
             if (!r.gen || v.ackGenPending || v.gen != r.gen) return;
             if (body.down) return Skip(a_id, r, "he was knocked about during the radii check");
+            if (ph == APMF_API::kMovePhase_Pending) r.pendT += dt;
+            if (Judge::PendingWaits(ph, r.pendT, kT.pendWait)) return;   // published, not yet picked up by his combat thread
             if (ph != APMF_API::kMovePhase_Standing) {
                 if (ph == APMF_API::kMovePhase_Returning && v.displacedCount) return Skip(a_id, r, "his own attack carried him past the leash during the radii check");
                 Part(a_id, r, "radii", Judge::Leg::Fail, std::format("phase {} {:.2f}s after the radii-only order (gen {}, dist {:.0f})",
@@ -432,6 +446,8 @@ namespace MFO::SelfTest {
             if (!OrderLive(a_id, r, v, dt)) return;
             if (!r.gen || v.ackGenPending || v.gen != r.gen) return;
             const auto  ph = std::min<std::uint32_t>(v.phase, 8);
+            if (ph == APMF_API::kMovePhase_Pending) r.pendT += dt;
+            if (Judge::PendingWaits(ph, r.pendT, kT.pendWait)) return;   // as in the radii part
             const float d  = a->GetPosition().GetDistance(r.pt);
             if (!body.down) r.freeMax = std::max(r.freeMax, d);
             r.sawStanding = r.sawStanding || ph == APMF_API::kMovePhase_Standing;
@@ -548,7 +564,7 @@ namespace MFO::SelfTest {
             const bool arrived = cur && v.arrivedCount;
             if (!arrived && r.clock <= kT.kiteSec) return;
             if (!arrived && !cur) return Skip(a_id, r, "the order was not live at its time limit");
-            const auto verdict = Judge::KiteArrived(arrived ? r.clock : kT.kiteSec + 1.0f, kT.kiteSec, r.travelSec, kT.kiteMinTravel, r.facingTicks,
+            auto verdict = Judge::KiteArrived(arrived ? r.clock : kT.kiteSec + 1.0f, kT.kiteSec, r.travelSec, kT.kiteMinTravel, r.facingTicks,
                                                     r.travelTicks, kT.facingShare, r.shots, kT.perShot);
             const auto nums = std::format("{} {:.1f}s from {:.0f}u (dist {:.0f}), travelling {:.1f}s, facing the foe {}/{} ticks, {} shot(s), gen {}",
                                           arrived ? "arrived" : "NOT arrived in", r.clock, r.startD, v.dist, r.travelSec, r.facingTicks, r.travelTicks,
@@ -562,7 +578,15 @@ namespace MFO::SelfTest {
             if (r.travelSec > 0.5f) Residue("kiteSpeed", r.travelDist / r.travelSec, r.travelTicks, r.gait.empty() ? "?" : r.gait.c_str());
             if (r.strafeSec > 0.3f) Residue("strafeSpeed", r.strafeDist / r.strafeSec, r.strafeN, r.strafeGait.c_str());
             if (const float lost = Judge::ShotStop(r.samples, r.shotAt, kT.shotHalf); lost >= 0.0f) Residue("shotStop", lost, r.shots);
-            Part(a_id, r, "kite", verdict, nums);
+            r.rowTravel += r.travelSec;
+            r.rowShots += r.shots;
+            std::string rate;
+            if (r.part + 1 == kRows[r.row].parts) {   // the row's rate over all three legs' travel
+                if (verdict == Judge::Leg::Pass && Judge::KiteRowShort(r.rowShots, r.rowTravel, kT.perShot)) verdict = Judge::Leg::Fail;
+                rate = std::format("; row {} shot(s) in {:.1f}s of travel", r.rowShots, r.rowTravel);
+            }
+            Part(a_id, r, "kite", verdict, nums + rate);
+            if (!rate.empty()) r.summary += rate;   // Part keeps only the head of the numbers
             ++r.orders;
             r.blockedOrders += r.blockedOrder ? 1 : 0;
             ++r.part;
@@ -583,7 +607,10 @@ namespace MFO::SelfTest {
                 if (r.phaseClock < 0.0f && v.phase > APMF_API::kMovePhase_Pending) r.phaseClock = 0.0f;
             }
             if (r.phaseClock < 0.0f && !unreachable) {
-                if (r.atT > kT.liveWait) FailNow(a_id, r, std::format("the order never answered (ch.24 {}, phase {})", h.state, APMFBridge::DevPhaseName(v.phase)));
+                if (r.atT > kT.liveWait) {
+                    if (Judge::LiveTimeout(h.waiting, v.phase) == Judge::Unanswered::Waiting) Skip(a_id, r, kNeverCarried);
+                    else FailNow(a_id, r, std::format("the order never answered (ch.24 {}, phase {})", h.state, APMFBridge::DevPhaseName(v.phase)));
+                }
                 return;
             }
             if (r.blockedAt < 0.0f && v.phase == APMF_API::kMovePhase_Blocked) r.blockedAt = std::max(0.0f, r.phaseClock);
@@ -591,8 +618,9 @@ namespace MFO::SelfTest {
             // his own melee attack, a knock or a stagger excuses a block in Harbinger: that time is not on the clocks
             if (!body.busy) r.phaseClock += dt;
             else r.excluded += dt;
-            if (!unreachable && r.phaseClock <= kT.unreachBy && r.atT <= kT.blockedEnd) return;
-            if (!unreachable && r.atT > kT.blockedEnd && r.phaseClock <= kT.unreachBy)
+            const auto watch = Judge::BlockedWatch(unreachable, r.phaseClock, kT.unreachBy, r.atT, kT.blockedEnd);
+            if (watch == Judge::Watch::On) return;
+            if (watch == Judge::Watch::TooBusy)
                 return Skip(a_id, r, std::format("his body was busy {:.1f}s of the watch: the block times cannot be judged", r.excluded));
             const auto verdict = Judge::Blocked(false, r.blockedAt, kT.blockedBy, r.unreachAt, kT.unreachBy, r.maxBlocks, kT.blocks);
             Part(a_id, r, "blocked", verdict,
@@ -615,6 +643,11 @@ namespace MFO::SelfTest {
                 return;
             }
             if (Guards(a, a_id, r, h, foe, dt)) return;
+            if (row == Row::Kite && foe && !foe->IsDead()) {   // the kite legs are judged against a foe that presses HIM
+                const auto t = foe->GetActorRuntimeData().currentCombatTarget.get();
+                if (t && t->GetFormID() == a_id) r.aggroT = 0.0f;
+                else if ((r.aggroT += dt) >= kT.aggroEvery) { r.aggroT = 0.0f; PostAggro(r.foe, a_id); }
+            }
             const auto  body = ReadBody(a);
             const auto& v    = h.v;
             if (row == Row::Blocked) return TickBlocked(a_id, r, h, body, dt);
@@ -627,7 +660,9 @@ namespace MFO::SelfTest {
                     return;
                 }
                 if (r.atT > kT.liveWait) {
-                    if (v.phase <= APMF_API::kMovePhase_Pending) FailNow(a_id, r, std::format("the order never answered (ch.24 {})", h.state));
+                    const auto why = Judge::LiveTimeout(h.waiting, v.phase);
+                    if (why == Judge::Unanswered::Waiting) Skip(a_id, r, kNeverCarried);
+                    else if (why == Judge::Unanswered::NoAnswer) FailNow(a_id, r, std::format("the order never answered (ch.24 {})", h.state));
                     else Skip(a_id, r, std::format("he never stood on his own spot (phase {})", APMFBridge::DevPhaseName(v.phase)));
                 }
                 return;
@@ -707,8 +742,10 @@ namespace MFO::SelfTest {
             if (t.who == Who::Bow && HeldKind(c.follower) != 1)
                 return (r.waitT += 0.5f) > kT.roleWait ? Step::RetryCant("the bow never came to his right hand (" + Hands(c.follower) + ")") : Step::Continue();
             r.hands = Hands(c.follower);
-            if (APMFBridge::HealApproachStands(c.id) || APMFBridge::DisengageStands(c.id))
-                return (r.lostT += 0.5f) > kT.roleWait ? Step::Retry("a held heal's approach or a disengage run stood") : Step::Continue();
+            // an earlier ch.24 claim keeps the channel at equal basis: do not file behind one
+            if (APMFBridge::HealApproachStands(c.id) || APMFBridge::DisengageStands(c.id) || APMFBridge::OffenseApproachStands(c.id))
+                return (r.lostT += 0.5f) > kT.roleWait ? Step::Retry("a held heal's approach, a disengage run or an offense approach stood")
+                                                       : Step::Continue();
             auto point = c.follower->GetPosition();
             if (t.row == Row::Blocked) point.z += kT.upZ;
             r.logMark = HarbingerLogSize();
@@ -716,6 +753,7 @@ namespace MFO::SelfTest {
                 spdlog::error("[strict] {:08X} {}: served, but NOT FILED: {}", c.id, t.id, no);
                 return Step::Fail(std::string("served, but the strict claim was not filed: ") + no);
             }
+            if (t.row == Row::Kite) PostAggro(r.foe, c.id);
             r.pt     = point;
             r.active = true;
             r.waitT = r.lostT = r.healT = r.activeT = 0.0f;
@@ -775,16 +813,16 @@ namespace MFO::SelfTest {
     void StrictOrdersTick(float a_dt) {
         for (auto& [id, r] : g_orders) {
             if (!r.active || r.done) continue;
-            if (float held = 0.0f; r.token && IntruderHeld(id, r.token, held)) {   // the watch ends the combat: nothing more can be judged
-                Skip(id, r, "an intruder stopped the fight");
-                continue;
+            const bool dropped  = r.at != At::Start && APMFBridge::DevHoldRead(id).dropped;
+            float      held     = 0.0f;
+            const bool intruder = r.token && IntruderHeld(id, r.token, held);
+            auto*      a        = RE::TESForm::LookupByID<RE::Actor>(id);
+            switch (Judge::OrderGate(dropped, intruder, !a || a->IsDead() || !a->Is3DLoaded())) {
+            case Judge::Gate::Dropped: FailNow(id, r, "EngineDropped"); break;
+            case Judge::Gate::Intruder: Skip(id, r, "an intruder stopped the fight"); break;   // the watch ends the combat: nothing more to judge
+            case Judge::Gate::Gone: Skip(id, r, "the follower died or unloaded"); break;
+            case Judge::Gate::Tick: Tick(a, id, r, a_dt); break;
             }
-            auto* a = RE::TESForm::LookupByID<RE::Actor>(id);
-            if (!a || a->IsDead() || !a->Is3DLoaded()) {
-                Skip(id, r, "the follower died or unloaded");
-                continue;
-            }
-            Tick(a, id, r, a_dt);
         }
     }
 

@@ -340,8 +340,8 @@ namespace MFO::SelfTest {
         std::uint32_t          PostPick(PickSpec a_spec);
         std::optional<Picked>  TakePick(std::uint32_t a_ticket);
 
-        // Harbinger's log (another process's file: read only, shared, the tail only; trap T12). HarbingerLogSize: the mark to read from
-        // later; HarbingerLogFrom: what was written since (capped). nullopt = the file could not be read ("not judged", never FAIL).
+        // Harbinger's log (another DLL's file: read only, shared, the tail only; trap T12). HarbingerLogSize: the mark to read from
+        // later; HarbingerLogFrom: all that was written since. nullopt = not readable, or past the cap ("not judged", never FAIL).
         std::optional<std::uint64_t> HarbingerLogSize();
         std::optional<std::string>   HarbingerLogFrom(std::uint64_t a_mark);
     }
