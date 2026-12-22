@@ -101,6 +101,13 @@ namespace K {
     MFO_HD constexpr double Pow2iD(int e) { return FromBitsD(static_cast<std::uint64_t>(e + 1023) << 52); }     // e in [-1022, 1023]
     // static_cast<int>(x), and x86's answer (INT_MIN) where C++ has none: a NaN, or a value no int holds. The device's own conversion saturates.
     MFO_HD constexpr int ToInt(float x) { return x >= -2147483648.0f && x < 2147483648.0f ? static_cast<int>(x) : -2147483647 - 1; }
+    // The same for a double -> std::int64_t (cvttsd2si), and std::floor of a double: exact, so one text for every compiler (G5c, MovePass's Quant).
+    MFO_HD constexpr std::int64_t ToInt64(double x) { return x >= -9223372036854775808.0 && x < 9223372036854775808.0 ? static_cast<std::int64_t>(x) : -9223372036854775807ll - 1; }
+    MFO_HD constexpr double FloorD(double x) {
+        if (!(x > -4503599627370496.0 && x < 4503599627370496.0) || x == 0.0) return x;   // from 2^52 every double is whole. NaN, infinity, -0: themselves
+        const double whole = static_cast<double>(static_cast<std::int64_t>(x));
+        return whole > x ? whole - 1.0 : whole;
+    }
     // std::min as libstdc++ and MSVC write it (b < a ? b : a: the FIRST on a tie or a NaN). hipcc's clang 17 puts its own std::min in front of theirs on the
     // device, and that one returns the SECOND there (cuda_wrappers/algorithm; its std::max agrees): min(+0, -0) and min(1, NaN) differ (raycheck, G5a).
     template <class T>

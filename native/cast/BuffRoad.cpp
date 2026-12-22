@@ -200,6 +200,12 @@ namespace MFO::Actuation {
         // Worker-serial (#4).
         std::unordered_map<RE::FormID, std::unordered_set<std::uint64_t>> g_fired;   // follower -> SK(recipient, spell)
 
+        // D6 (field 2026-12-22, bound_bow.held_hand): a self claim sat 6.5 s with nothing charging while he swung every 0.6 s. The release
+        // line alone cannot tell "the swings held the hands" from "the spell was in a free hand and the caster never charged", so the
+        // claim's laps are tallied and written on that line. Keyed (follower << 32) | spell; a new claim stamp restarts it. Worker only.
+        struct ClaimHands { std::chrono::steady_clock::time_point stamp{}; int laps = 0, attacking = 0, inHand = 0; };
+        std::unordered_map<std::uint64_t, ClaimHands> g_claimHands;
+
         // FIRED BUT NEVER LANDED (review R2-1; marth: every spell is exactly bounded). Per follower, SK(recipient,
         // spell) -> when a fire of this claim was FIRST observed. The refresh lap releases the claim (WARN, held off
         // for the fight) when the up-read has still not said Yes kHoldLastSeenCapMs after that: a claim that fires but
@@ -270,6 +276,7 @@ namespace MFO::Actuation {
         g_fired.clear();
         g_fireSeen.clear();
         g_fireReleased.clear();
+        g_claimHands.clear();
         std::scoped_lock lock(g_upMx);
         g_up.clear();
     }
@@ -899,6 +906,16 @@ namespace MFO::Actuation {
             stamp != std::chrono::steady_clock::time_point{}) {
             const auto ageMs = std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now() - stamp).count();
+            auto& th = g_claimHands[(static_cast<std::uint64_t>(id) << 32) | spellID];
+            if (th.stamp != stamp) th = { stamp };
+            {
+                ++th.laps;
+                const auto* st = a_follower->AsActorState();
+                if (st && st->GetAttackState() != RE::ATTACK_STATE_ENUM::kNone) ++th.attacking;
+                auto* held = a_follower->GetEquippedObject(true);
+                const auto proxy = CastProxyOnHand(id, kHandLeft);
+                if (held && (held->GetFormID() == spellID || (proxy && held->GetFormID() == proxy))) ++th.inHand;
+            }
             if (ageMs >= static_cast<long long>(APMFBridge::kHoldLastSeenCapMs) &&
                 !ComposedCast::ObservedFiring(id, APMFBridge::kApmfHandLeft, spellID,
                                               APMFBridge::kObservedFiringRecencyMs) &&
@@ -918,9 +935,11 @@ namespace MFO::Actuation {
                 spdlog::warn("[buff] {:08X} {} ({:08X}) at {:08X} NEVER FIRED this fight: claimed {} ms ago, "
                              "nothing charging -- claim RELEASED and the rule held off until the next cast-rule "
                              "reset (no direct fallback; the engine's {} caster did not fire it: see "
-                             "Harbinger's [ctcensus] verdict; rule {})",
+                             "Harbinger's [ctcensus] verdict; rule {}); over {} lap(s) of the claim: in an attack on {}, the spell in "
+                             "his left hand on {}",
                              id, a_spell->GetName() ? a_spell->GetName() : "?", spellID, corpseTarget ? corpseTarget : rid, ageMs,
-                             EngineRowName(ClassifyArchetype(a_spell, /*a_seat0=*/other || ExplicitSelfBuff(a_spell)).row), g_firingRule);
+                             EngineRowName(ClassifyArchetype(a_spell, /*a_seat0=*/other || ExplicitSelfBuff(a_spell)).row), g_firingRule,
+                             th.laps, th.attacking, th.inHand);
                 g_neverFired[id].insert(sk);
                 EndBuffClaim(a_follower, a_spell, /*a_takeBack=*/true);
                 return Outcome{ Result::NoOp, "buff claim never fired: released, held off this fight", true };

@@ -61,6 +61,25 @@ namespace MFO::SelfTest {
     // Is this ref a foe a run spawned (g_spawnRef)? EngageOnSight lets an exclusive follower (re)engage the test's own foe: that IS a test action. Any thread.
     bool IsRunSpawn(RE::FormID a_ref);
 
+    // MOVEMENT RUN TESTS (selftest/TestsRuns.cpp, run.*). The IAUS stays gated under exclusive mode EXCEPT for a follower under one of these:
+    // then it is served with only the families in this mask (bit = static_cast<int>(Iaus::Family); 0 = not under such a test).
+    // Read by CombatScan.cpp (serve the IAUS) and IausSource::Next (skip the other families), inside #ifdef MFO_DEV_SELFTEST. Any thread.
+    std::uint64_t IausFamilyMask(RE::FormID a_follower);
+    // A [Debug] road a run test opened for the follower under test ALONE (the INI switch is never written, so nothing is left to restore
+    // and no other follower sees it): Concealment::RoadOpen, the Candidates gather's bash / ground roads,
+    // apmf/Disengage.cpp's run-order road (bIausRunOrderRoad). Any thread.
+    enum class DevRoad : std::uint8_t { Hide, Ground, Bash, RunOrder };
+    bool DevRoadOpen(RE::FormID a_follower, DevRoad a_road);
+    // What a production movement road did for a follower a run test watches (nothing is kept for anybody else). a_road: "hide", "flee",
+    // "back-off", "step", "ground", "bash", or "drive" (apmf/Disengage.cpp, whose caller knows the kind). a_flag: Ended = it was a
+    // failure; Pick = no point; BashOutcome = it did not start. a_handle: the ch.7 deny (0 = none); for BashOutcome, Harbinger's why code. Any thread (a leaf lock, no engine call).
+    enum class RunEv : std::uint8_t { Offered, Fired, Refused, Pick, Started, Arrived, Ended, DenyFiled, DenyReleased, BashOutcome };
+    void RunNote(RE::FormID a_follower, RunEv a_ev, const char* a_road, std::string_view a_text = {}, bool a_flag = false, std::uint32_t a_handle = 0);
+
+    // A ch.17 test (selftest/TestsEquip.cpp) is declaring for this follower itself: RefreshEquipDeclaration sends nothing for him
+    // and forgets what it last sent, so its first rebuild afterwards sends everything again. Any thread (a leaf lock).
+    bool DeclarationHeld(RE::FormID a_follower);
+
     // DEV RANK OVERRIDE (rapport.bias_abilities): the rank RapportBias::Tick uses for this follower INSTEAD of his stored rank, so the check
     // never writes FollowerState::rank (it is serialized and drives slot clamps / OnRankUp). Set per stage by the test, erased by its teardown
     // and by ClearAll. Worker thread (leaf lock). The one reader is RapportBias.cpp, inside #ifdef MFO_DEV_SELFTEST.

@@ -12,10 +12,13 @@
 //                            road (Papyrus::DispatchMoveItem both ways, each hop confirmed from his count), run by Storage::Tick
 //                            while the runner's probe bit kProbeStorageMove arms it. The retrieval hop is the one whose receiver
 //                            (the scriptless chest) needed the binding fix.
+//   storage.material_payment D4 (field 2026-12-22): the off-screen smith's payment road (Papyrus::DispatchRemoveItem, container None)
+//                            on 3 lent Iron Ingots, confirmed from his count. "Dispatched" alone is never a pass.
 
 #include "selftest/SelfTest_internal.h"
 #include "logistics/Storage.h"
 #include "Serialization.h"
+#include "Papyrus.h"
 #include "Forms.h"
 #include "Config.h"
 
@@ -33,6 +36,8 @@ namespace MFO::SelfTest {
         constexpr RE::FormID kIronSwordLocal      = 0x00012EB7;   // WEAP IronSword
         constexpr RE::FormID kIronArmorLocal      = 0x00012E49;   // ARMO ArmorIronCuirass
         constexpr RE::FormID kIronDaggerLocal     = 0x0001397E;   // WEAP IronDagger (the round-trip fixture)
+        constexpr RE::FormID kIronIngotLocal      = 0x0005ACE4;   // MISC IngotIron (the payment fixture; esp_query 2026-12-22)
+        constexpr std::int32_t kPayCount          = 3;
         // Storage.cpp DevStepRoundTrip's hop deadlines (20 s fixture wait + 30 s store + 30 s retrieve, kConfirmWindow) plus a few Tick
         // periods (kTickEvery 2 s): a trip Tick keeps stepping is done by then.
         constexpr double     kRoundTripSpanSec    = 86.0;
@@ -236,6 +241,39 @@ namespace MFO::SelfTest {
             return Step::Retry("the logistics idle tail was not reached often enough to finish the round trip (a Wait / acting row, an errand, a LotD "
                                "deposit or a loot walk held his ticks; Storage::Tick runs only there): " + facts);
         }
+
+        const char* MaterialPaymentPre(Ctx& c) {
+            const RE::FormID ingot = VanillaForm(kIronIngotLocal);
+            if (!ingot) return "Skyrim.esm IngotIron 0005ACE4 resolvable";
+            c.s->set[1] = { ingot };
+            return nullptr;
+        }
+        void MaterialPaymentFix(Ctx& c, FixtureRequest& r) {
+            r.items.push_back({ c.s->set[1][0], CountItem(c.follower, c.s->set[1][0]) + kPayCount });
+        }
+        Step MaterialPaymentStep(Ctx& c) {
+            const RE::FormID ingot = c.s->set[1][0];
+            const auto n = CountItem(c.follower, ingot);
+            if (!c.s->b[0]) {
+                if (n < kPayCount) {
+                    if (c.elapsed > 10.0f) return Step::Retry(std::format("the lent ingots never showed in his pack (count {})", n));
+                    return Step::Continue();
+                }
+                auto* obj = RE::TESForm::LookupByID<RE::TESBoundObject>(ingot);
+                if (!obj || !Papyrus::DispatchRemoveItem(c.follower, obj, kPayCount))
+                    return Step::Fail(std::format("the payment (RemoveItem, container None) could not be dispatched; his count {}", n));
+                c.s->b[0] = true;
+                c.s->n[0] = n;
+                c.s->n[1] = c.elapsed;
+                return Step::Continue();
+            }
+            const auto before = static_cast<std::int32_t>(c.s->n[0]);
+            if (before - n >= kPayCount)
+                return Step::Pass(std::format("payment landed: his Iron Ingot count {} -> {} by Papyrus RemoveItem", before, n));
+            if (c.elapsed - c.s->n[1] > 30.0)
+                return Step::Fail(std::format("the payment was dispatched but did NOT leave his pack in 30 s (count {} -> {}); see Papyrus.0.log", before, n));
+            return Step::Continue();
+        }
     }
 
     void RegisterStorage() {
@@ -250,6 +288,9 @@ namespace MFO::SelfTest {
                    "(self-setup) one Iron Dagger is added to his pack; Storage::Tick moves it into the MFO chest and back by Papyrus RemoveItem, "
                    "each hop confirmed from his count (out of combat, idle)",
                    120.0f, ChestRoundTripPre, ChestRoundTripFix, ChestRoundTripStep, ChestRoundTripTimeout }));
+        Register({ "storage.material_payment", "D4 2026-12-22",
+                   "(self-setup) 3 Iron Ingots are lent; the smith's off-screen payment road (Papyrus RemoveItem) takes them, confirmed from his count",
+                   60.0f, MaterialPaymentPre, MaterialPaymentFix, MaterialPaymentStep, nullptr });
     }
 
 }

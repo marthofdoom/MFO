@@ -39,7 +39,8 @@ namespace MFO::Concealment {
     }
 
     // The road exists: the switch is on, Harbinger serves the disengage drive (ABI >= 39) and the main-thread pump runs.
-    bool RoadOpen();
+    // (Dev builds: a run test may open it for the follower under test alone, SelfTest.h DevRoadOpen.)
+    bool RoadOpen(RE::FormID a_follower);
 
     // WORKER (the IAUS gather, once per lap of a sneak-class follower who is found). True = a fresh concealment point is
     // known for him. Asks the main thread for a new pick when the last answer is stale (rate-limited per follower).

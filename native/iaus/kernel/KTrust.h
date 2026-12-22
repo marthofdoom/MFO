@@ -96,7 +96,7 @@ namespace MFO::Iaus::Trust {
         [[nodiscard]] MFO_HD bool Clean() const { return marks.empty(); }
         [[nodiscard]] MFO_HD Kern::SpanVec<const Mark*> Heads() const { return { headRoom.items, headRoom.cap }; }
         MFO_HD void Say(Region, const Mark&) {}
-        [[nodiscard]] MFO_HD bool Overflowed() const { return marks.overflow || refused.overflow || trail.overflow; }
+        [[nodiscard]] MFO_HD bool Overflowed() const { return marks.overflow || refused.overflow || trail.overflow || headRoom.cap < marks.cap; }   // headRoom: the block ran out there (MFO-B1027)
     };
     struct TrustCaps { int marks = 0, refused = 0, trail = 0; };
     [[nodiscard]] MFO_HD constexpr TrustCaps TrustCapsFor(const Rules& a_r) { return { (std::max)(1, a_r.marks), (std::max)(1, a_r.refused), (std::max)(1, a_r.trail) }; }
@@ -243,6 +243,13 @@ namespace MFO::Iaus::Trust::q {
         if (Kern::EraseIf(t.marks, [&](const Mark& m) { return Crosses(m, a, b, t.rules.clearAheadU, t.rules.clearU, t.rules.clearCos, t.rules); })) ++t.gen;   // the marks it crosses, no other
     }
 
+    // The rules, the rows and the generation. What a host's table has to say (log, said) stays with the one it was said by.
+    template <TrustContract T>
+    MFO_HD inline void CopyTable(T& to, const T& from) {
+        to.rules = from.rules; to.gen = from.gen;
+        (void)Kern::Copy(to.marks, from.marks); (void)Kern::Copy(to.refused, from.refused); (void)Kern::Copy(to.trail, from.trail);   // refused: the target's flag says so
+        if constexpr (requires { to.log.clear(); to.said.clear(); }) { to.log.clear(); to.said.clear(); }
+    }
     template <TrustContract T>
     MFO_HD inline void Forget(T& t) {
         if (!t.marks.empty()) ++t.gen;

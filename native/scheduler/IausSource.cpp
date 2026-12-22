@@ -11,6 +11,7 @@
 #include "Loadout.h"
 #include "Targeting.h"
 #include "Vocabulary.h"
+#include "selftest/SelfTest.h"   // dev builds only: IausFamilyMask / RunNote (the run.* tests)
 #include "apmf/APMFBridge.h"
 #include "Concealment.h"   // card G3: the hide run is released with the running decision
 #include "classes/Classes.h"   // batch I item 2: the Thief's free entry is spent by his first blow
@@ -31,6 +32,7 @@ namespace MFO::Scheduler {
 
         using Iaus::Family;
         using Iaus::PostureKind;
+        namespace MC = APMFBridge::MoveClaim;   // the ch.24 precedence table (apmf/MoveClaim.h)
 
         // The class profile: his class's row of iaus/ClassCurves.h (ruling Q-class-curves), cached per class, never built per tick.
         // The shipped rows override nothing, so every follower still scores with the uncustomised catalogue until the sim fills a row.
@@ -235,8 +237,8 @@ namespace MFO::Scheduler {
             // ONE ch.24 claim per follower (apmf/RangeApproach.cpp banner): the H3 disengage drive holds the channel while it stands, so the
             // offense approach yields to it and is released, never filed over it. (The H4 close is NOT a yield: SIGHT WINS, the lap releases it
             // before this runs, see the constructor.)
-            if (APMFBridge::DisengageStands(a_id)) {
-                APMFBridge::ReleaseOffenseApproach(a_id, "a disengage drive holds the ch.24 channel");
+            if (const auto v = MC::Ask(MC::Client::Offense, MC::When::Lap, a_id)) {   // the table: apmf/MoveClaim.h
+                if (v.drop) APMFBridge::ReleaseOffenseApproach(a_id, "a disengage drive holds the ch.24 channel");
                 return;
             }
             // A touch spell closes to touch range (Evaluator's a_touchSpell): the spell of his hands that IAUS would cast at him.
@@ -300,6 +302,22 @@ namespace MFO::Scheduler {
 
     }
 
+#ifdef MFO_DEV_SELFTEST
+    namespace {
+        // The name a run test knows a movement candidate by (SelfTest.h RunNote); nullptr = not a movement run.
+        const char* DevRunRoad(const Iaus::Candidate& a_c) {
+            switch (a_c.family) {
+            case Family::Disengage:  return a_c.f.disengageFlee ? "flee" : "hide";
+            case Family::BackOff:    return "back-off";
+            case Family::Step:       return "step";
+            case Family::GiveGround: return "ground";
+            case Family::Bash:       return "bash";
+            default:                 return nullptr;
+            }
+        }
+    }
+#endif
+
     // ── The source ───────────────────────────────────────────────────────────────────────────────────────────
 
     IausSource::IausSource(RE::Actor* a_self, RE::FormID a_id, std::uint8_t a_rapportRank)
@@ -322,14 +340,25 @@ namespace MFO::Scheduler {
         // so a flicker of sight does not swap the two claims every lap.
         ReleaseUnreachablePin(a_id, m_set.snap);
         const Iaus::Combatant* occFoe = OccludedFoe(m_set);
-        if (occFoe && !APMFBridge::DisengageStands(a_id) && !APMFBridge::OffenseApproachCannotFile(a_id, occFoe->id))
-            APMFBridge::ReleaseRangeClose(a_id, "sight wins: every foe reads Occluded, the offense approach takes the ch.24 channel");
-        else if (!APMFBridge::OffenseApproachStands(a_id))
+        if (occFoe && !MC::Ask(MC::Client::Offense, MC::When::Lap, a_id) && !APMFBridge::OffenseApproachCannotFile(a_id, occFoe->id))
+            MC::Take(MC::Client::Offense, MC::When::Lap, a_id, "sight wins: every foe reads Occluded, the offense approach takes the ch.24 channel");
+        else if (!MC::Ask(MC::Client::Range, MC::When::Lap, a_id))
             ServiceSpellRange(a_id, m_set.snap, m_set.gate, !m_set.gen.closeRefusing);   // the same tick's Generate answer
         ServiceOccludedApproach(a_id, m_set);
         auto& acts = m_set.gen.actions;
+#ifdef MFO_DEV_SELFTEST
+        // A run test: the families it does not serve leave BEFORE the decision. Decide keeps only maxTries rows, so heals, drinks and attacks
+        // would fill them and the tested move would never be reached (Next keeps the same check as a guard).
+        if (const std::uint64_t mask = SelfTest::IausFamilyMask(a_id))
+            std::erase_if(acts, [mask](const Iaus::Candidate& c) { return c.family != Family::Posture && !((mask >> static_cast<int>(c.family)) & 1u); });
+#endif
         Iaus::Engine::FillCooldowns(a_id, acts, m_tick, T);
         m_d = Iaus::Engine::Decide(a_id, acts, ProfileOf(m_set.gate), T, m_tick, &m_ms);
+#ifdef MFO_DEV_SELFTEST
+        if (SelfTest::IausFamilyMask(a_id))
+            for (const auto& c : acts)
+                if (const char* road = DevRunRoad(c)) SelfTest::RunNote(a_id, SelfTest::RunEv::Offered, road);
+#endif
         // The posture layer needs a fresh book (what he carries) and a readable foe to measure against. Without
         // either it has NO ANSWER, which the reconciliation reads as unknown, never as "no equip order wanted".
         m_postureKnown = m_set.snap.hasBook && !m_set.gen.selfUnreadable && m_set.gen.foesSeen > 0;
@@ -506,6 +535,14 @@ namespace MFO::Scheduler {
     bool IausSource::Next(Eval::Choice& a_out) {
         if (g_followers.find(m_id) == g_followers.end()) return false;   // the record is gone: the scan keeps its last choice
         while (const Item* it = Current()) {
+#ifdef MFO_DEV_SELFTEST
+            // A run test serves the IAUS with its tested families only (SelfTest.h IausFamilyMask): every other action is passed over.
+            if (const std::uint64_t mask = SelfTest::IausFamilyMask(m_id);
+                mask && !it->posture && !((mask >> static_cast<int>(m_set.gen.actions[m_d.order[it->idx].idx].family)) & 1u)) {
+                ++m_pos;
+                continue;
+            }
+#endif
             std::string whyNot;
             if (MakeChoice(*it, a_out, whyNot)) {
                 // G2 hold row (apmf/HideClaims.cpp): the claim follows the item the scan is about to fire, BEFORE it fires. The hold
@@ -558,6 +595,10 @@ namespace MFO::Scheduler {
         }
         const Iaus::Step& step = m_d.order[it->idx];
         const Iaus::Candidate& cand = m_set.gen.actions[step.idx];
+#ifdef MFO_DEV_SELFTEST
+        if (const char* road = DevRunRoad(cand))
+            SelfTest::RunNote(m_id, fired ? SelfTest::RunEv::Fired : SelfTest::RunEv::Refused, road, a_outcome.reason);
+#endif
         if (cand.family == Family::DrinkBuff && Iaus::Engine::Paced(m_id, kChanBuffPotion, kBuffLogSec, m_tick))
             LogBuffPick(m_id, m_set.snap.book.kit, cand, a_outcome);
         else if (cand.form != 0 && (cand.family == Family::DrinkHealth || cand.family == Family::DrinkStamina || cand.family == Family::DrinkMagicka) &&
@@ -571,6 +612,8 @@ namespace MFO::Scheduler {
             // must not start the hard cooldown of the swing it is closing for (the G9 rule, Outcome::approach).
             // The disengage's cooldown counts from the END of its run (Concealment calls NoteDisengageEnded), not from the fire.
             Iaus::Engine::NoteFired(m_id, cand, step, m_tick, /*a_startCooldown=*/!a_outcome.approach && cand.family != Family::Disengage);   // BackOff / Step stamp at the fire: their run is a few seconds
+            if (cand.family == Family::Bash)   // a busy refusal gives it back (apmf/CombatMove.cpp)
+                APMFBridge::NoteBashCooldown(m_id, Cooldowns::Kind::IausAction, Iaus::CooldownId(Iaus::KeyOf(cand)));
             // Card G3 (marth MB5): a blow ends the hide hold's stance. The pick that fired is the blow (the engine's own sneak
             // attack, G2 Layer 1): the blow is ARMED here and the stance claim is released when it RESOLVES (his hit, or the
             // swing's end: Concealment::Service), because the engine reads the stance when the hit lands, not at the pick.

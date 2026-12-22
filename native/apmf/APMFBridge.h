@@ -4,7 +4,10 @@
 #include <optional>   // TakeFireOnceSpent
 #include <string>   // TauntIdleReading::detail
 #include <vector>   // DeclareEquipSet's declared worn set
+#include "Cooldowns.h"   // Cooldowns::Kind -- NoteBashCooldown's argument
 #include "APMF_API.h"   // APMF_EquipEntry -- DeclareEquipSet's entry type (ABI v8); EquipCategory bits (v9)
+#include "MoveClaim.h"   // MoveClaim::Ask / Take -- the ch.24 precedence table (apmf/MoveClaim.cpp)
+#include "MoveOrderRules.h"   // OrderClient (who sends an order, rank) and RunKind (how a run is carried) -- pure
 #include "Loadout.h"   // Loadout::HandPick -- HandFor's argument type below
 #include "Sightline.h"   // Sightline::Verdict -- LosOf's result type (ABI v18, apmf/Los.cpp)
 
@@ -1947,6 +1950,11 @@ namespace MFO::APMFBridge {
     // melee reach asks for a bash every 6 s. Worker road; own leaf mutex, never g_mx; nothing is saved.
     bool          CombatMoveSupported();
     std::uint32_t RequestBash(RE::FormID a_follower, RE::FormID a_foe, bool a_power);
+    // The cooldown a bash request was counted under (a gambit row's, or the IAUS candidate's), said right after the fire. A refusal
+    // because he was BUSY (an attack already running, or the graph not attack-ready) gives it back: nothing happened. Worker.
+    void          NoteBashCooldown(RE::FormID a_follower, Cooldowns::Kind a_kind, std::uint64_t a_id);
+    // True for a short while after such a refusal: no new bash is asked (the rows below run). Worker road.
+    bool          BashBackedOff(RE::FormID a_follower);
     // POWER ATTACK (ABI v44, kCombatMove_PowerAttack; T2 batch M item 2, marth Q82): the engine's real right-hand power
     // attack by the same action road (power damage and stamina are the engine's). PowerAttackRoadSupported: APMF present
     // AND abiVersion >= 44. RequestPowerAttack: the same contract as RequestBash; the outcome lines read "power attack".
@@ -1968,14 +1976,15 @@ namespace MFO::APMFBridge {
     // CALLER, never a second filer. Plan: Docs/research/2026-12/m1-move-order-adoption-plan.md section 2. Nothing is saved.
     // OrderMode values = APMF_API::MoveMode = Iaus::Move::MoveMode (static_assert'ed in MoveOrder.cpp). Free here is Harbinger's
     // LEASHED Free (the claim stays, he fights around the last order's point inside claimR); the PLAIN Free of the lab (no leash)
-    // is MoveOrderClear (marth 2026-12-13 Q1). OrderClient rows (name, rank, restoresPrevious) are kOrderClients in MoveOrder.cpp.
+    // is MoveOrderClearBy (marth 2026-12-13 Q1). OrderClient rows (name, rank, givesBack) are kOrderClients in MoveOrderRules.h.
     // OrderSpec: Stand / GoTo / Kite carry explicit radii (arriveR >= 8, leashR >= arriveR, never 0); Free carries 0 and 0 and its
     // point is not read. claimR (>= 24) is the claim's R: the Free leash and the ch.23 test radius, fixed for the claim's life.
     // THREADS: Send / Service / Clear on the pump worker; Read / Stands / RefusesAttacks / UnservedWhy any thread; ClearAll in
     // ClearTransientState (the drained-pump load window). SetMoveOrder runs on the MAIN thread through one MainThread::RunOrPost
     // closure per follower at a time (INVARIANTS #83). Own LEAF mutex g_orderMx: no Harbinger call and no other lock under it.
     enum class OrderMode : std::uint8_t { Free = 0, Stand = 1, GoTo = 2, Kite = 3 };
-    enum class OrderClient : std::uint8_t { Dev = 0, Run = 1, Pass = 2, Gambit = 3 };
+    using MoveOrderRules::OrderClient;   // Dev, Run, Pass, Gambit
+    using MoveOrderRules::RunKind;       // Hide, Step, Flee, BackOff
     struct OrderSpec {
         OrderMode    mode = OrderMode::Stand;
         RE::NiPoint3 point{};
@@ -1990,7 +1999,8 @@ namespace MFO::APMFBridge {
     // SetMoveOrder road (lastResult -1 = nothing answered yet). ackGen = the gen of the last ACCEPTED order, latched by Service
     // the first lap Harbinger publishes it (its next ch.24 sweep, never inside SetMoveOrder); while ackGenPending it is NOT known
     // yet (0, or the previous accepted order's gen is gone): judge no counter against it then. ended = why the last claim ended
-    // (a string literal), kept until the next Send; nullptr = none.
+    // (a string literal), kept until the next Send; nullptr = none. endState = the ch.24 state it ended in (0 = MFO ended it).
+    // handle = the slot's claim (0 = none). wantInForce / wantRefused = the newest spec is the accepted one / the one Harbinger refused.
     struct OrderView {
         bool          ours = false, live = false;
         std::uint32_t mode = 0, phase = 0, gen = 0, arrivedCount = 0, blockedCount = 0, lastBlockWhy = 0, displacedCount = 0,
@@ -2003,13 +2013,23 @@ namespace MFO::APMFBridge {
         bool          ackGenPending = false;
         OrderClient   client = OrderClient::Dev;
         const char*   ended = nullptr;
+        std::uint32_t endState = 0, handle = 0;
+        bool          wantInForce = false, wantRefused = false;
     };
     const char* MoveOrderUnservedWhy();                                  // any thread. nullptr = served
     const char* MoveOrderSend(RE::Actor* a_follower, const OrderSpec& a_spec);   // WORKER. nullptr = taken, else why not
     void        MoveOrderService(RE::FormID a_follower);                // WORKER, every combat lap of a fighting follower
     OrderView   MoveOrderRead(RE::FormID a_follower);                   // any thread
-    void        MoveOrderClear(RE::FormID a_follower, const char* a_why);   // WORKER. Releases the claim. a_why: a string literal
+    // WORKER, the LIFECYCLE sites only (combat end, retreat, dismissal, source toggle, held heal): releases the claim whoever's order it is.
+    void        MoveOrderClear(RE::FormID a_follower, const char* a_why);   // a_why: a string literal
+    // WORKER. A client ends an order: refused (false, logged) while a higher-ranked client's stands. true = no order stands any more.
+    bool        MoveOrderClearBy(OrderClient a_client, RE::FormID a_follower, const char* a_why);
+    // WORKER. The run's order (client Run) is over: the order it took over comes back with its own client, or the claim is released. A no-op
+    // when no run's order stands. Only apmf/Disengage.cpp calls it.
+    void        MoveOrderRunEnd(RE::FormID a_follower, const char* a_why);
     bool        MoveOrderStands(RE::FormID a_follower);                 // any thread
+    // An order stands and it holds his body, so no ch.1 stand-still may be filed over it (trap T7): any mode but a leashed Free. Any thread.
+    bool        MoveOrderHoldsBody(RE::FormID a_follower);
     // Replaces StrictOrderMoving: ours && mode != Free && phase Travelling / Returning (trap T8: Returning under Free is the engine's
     // own walk and Harbinger refuses no attack then). false when no order of ours stands, without a Harbinger call. Any thread.
     bool        MoveOrderRefusesAttacks(RE::FormID a_follower);
@@ -2064,6 +2084,7 @@ namespace MFO::APMFBridge {
     // ONE outcome line. ReleaseGroundStep: combat end / retreat / dismissal / the source toggle. Worker road; own leaf
     // mutex, never g_mx; nothing is saved.
     bool GroundStepSupported();
+    bool GroundStepStands(RE::FormID a_follower);   // a step back of his stands (its claim is held); takes the ground mutex, worker only
     bool RequestGroundStep(RE::Actor* a_follower, RE::Actor* a_foe);
     void ServiceGroundStep(RE::FormID a_follower);
     void ReleaseGroundStep(RE::FormID a_follower, const char* a_why);
@@ -2089,6 +2110,9 @@ namespace MFO::APMFBridge {
     // the offense approach and the give-ground step first (one ch.24 claim per follower). ServiceDisengage (once per combat
     // service): None = no drive; Running; Arrived = the engine reports him inside the bound (the claims stay until
     // ReleaseDisengage); Failed = Harbinger ended it or it never owned the channel (a_why says which; the caller releases).
+    // Two roads for the ch.24 half ([Debug] bIausRunOrderRoad, M2): the plain claim, or a strict order as OrderClient::Run through
+    // apmf/MoveOrder.cpp (then a_kind's row in MoveOrderRules.h kRunRows says the mode, how near is there and at how many counted blocks it is
+    // Failed, and ReleaseDisengage gives back the order the run took over). a_kind = what the caller's run is; the plain road does not read it.
     // Facing is NOT claimed and not known (Harbinger's "[ch.24] GAIT PROBE" lines answer it in the field); the drive does
     // not depend on it. Worker road; own leaf mutex, never g_mx; nothing is saved.
     // THE ch.7 DENY OF THE LEG (a_deny). marth 2026-11-11: Offense means HOSTILE actions (Harbinger ABI v40: a declared
@@ -2104,7 +2128,7 @@ namespace MFO::APMFBridge {
     enum class DisengageState : std::uint8_t { None, Running, Arrived, Failed };
     bool           DisengageSupported();
     bool           DisengageStands(RE::FormID a_follower);
-    const char*    RequestDisengage(RE::Actor* a_follower, const RE::NiPoint3& a_point, float a_radius, DisengageDeny a_deny);
+    const char*    RequestDisengage(RE::Actor* a_follower, const RE::NiPoint3& a_point, float a_radius, DisengageDeny a_deny, RunKind a_kind);
     DisengageState ServiceDisengage(RE::FormID a_follower, std::string& a_why);
     void           ReleaseDisengage(RE::FormID a_follower, const char* a_why);
     void           ClearDisengage();   // revert / load (pump drained)
@@ -2286,7 +2310,7 @@ namespace MFO::APMFBridge {
     // MoveOrderSend (apmf/MoveOrder.cpp is the only strict filer) with OrderClient::Dev. Worker, except DevHoldRead (any thread).
     //   DevHoldFile: the implicit Stand at a_point with R = a_radius (leash = claim R = a_radius, arrive R = the default 24), exactly what
     //     the old strict rows filed, so no SetMoveOrder follows the filing. nullptr = taken (the claim is filed; Service sends once it is visible), else why not.
-    //   DevOrder: any spec, client forced to Dev. DevHoldRelease: MoveOrderClear (a no-op without a claim).
+    //   DevOrder: any spec, client forced to Dev. DevHoldRelease: MoveOrderClearBy(Dev) (a no-op without a claim).
     //   DevHoldRead: MoveOrderRead decoded for the rows (state names, ended / dropped / waiting / leashed). DevPhaseName: an APMF MovePhase ordinal.
     struct DevHoldInfo {
         OrderView     v;                 // the whole MoveOrderRead
@@ -2305,5 +2329,6 @@ namespace MFO::APMFBridge {
     DevHoldInfo DevHoldRead(RE::FormID a_follower);
     void        DevHoldRelease(RE::FormID a_follower);
     const char* DevPhaseName(std::uint32_t a_phase);
+    bool        DevClaimLive(std::uint32_t a_handle);   // run.* tests: Harbinger's IsClaimLive for a claim handle another road filed
 #endif
 }

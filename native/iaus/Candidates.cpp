@@ -26,6 +26,7 @@
 #include "iaus/SpellBook.h"
 #include "logistics/Logistics.h"
 #include "logistics/PotionFx.h"   // review N1: Logistics::BuffRolesFor (what his class uses, for the buff rule)
+#include "selftest/SelfTest.h"    // dev builds only: DevRoadOpen (the run.* tests)
 
 #include <algorithm>
 #include <chrono>
@@ -320,7 +321,13 @@ namespace MFO::Iaus::Candidates {
         }
         // The Bash family exists only while its road does: Harbinger's combat move (ch.31, ABI v38) and the switch that
         // stays OFF until the field run proves that road ([Debug] bIausBashRoad). Harbinger absent = no candidate.
-        s.bashRoad         = Config::g_iausBashRoad.load(std::memory_order_relaxed) && APMFBridge::CombatMoveSupported();
+        bool bashSwitch    = Config::g_iausBashRoad.load(std::memory_order_relaxed);
+        bool groundSwitch  = Config::g_iausGroundRoad.load(std::memory_order_relaxed);
+#ifdef MFO_DEV_SELFTEST
+        bashSwitch   = bashSwitch || SelfTest::DevRoadOpen(selfID, SelfTest::DevRoad::Bash);       // DEV run.* tests: him alone
+        groundSwitch = groundSwitch || SelfTest::DevRoadOpen(selfID, SelfTest::DevRoad::Ground);
+#endif
+        s.bashRoad         = bashSwitch && APMFBridge::CombatMoveSupported();
         // The held guard (batch I item 4, marth 11-12, MFO-B800): Harbinger serves the move on this game (asked once per load,
         // the ABI v35 dry run) and his hands can block now. The CLASS row decides who may (ClassGate::block); guardHeld is the
         // held-guard gate Generate reads (a guard that stands denies his own offense, marth Q-melee-3).
@@ -329,7 +336,7 @@ namespace MFO::Iaus::Candidates {
                              APMFBridge::CombatMoveUnservedReason(selfID, APMF_API::kCombatMove_Block) == nullptr &&
                              APMFBridge::BlockHandsReason(a_self) == nullptr;
         // The same for a step back: Harbinger's ch.24 on a point (ABI v39) and [Debug] bIausGroundRoad.
-        s.groundRoad       = Config::g_iausGroundRoad.load(std::memory_order_relaxed) && APMFBridge::GroundStepSupported();
+        s.groundRoad       = groundSwitch && APMFBridge::GroundStepSupported();
 
         // The resist actor values the book's offense spells key on (the exploit consideration's read).
         std::vector<int> resistAvs;
@@ -606,7 +613,7 @@ namespace MFO::Iaus::Candidates {
         // one: a sneak class that a foe has found (a hiding place), or a non-sneak disengage class (tree ON or OFF) under the flee's own
         // test (hurt and a foe on him: a point away from the foes). The pick runs on the main thread, spread over frames
         // (Concealment.cpp); `concealPoint` is true once a fresh answer is in. A flee that already runs is a fact, not a pick.
-        a_out.snap.concealRoad  = Concealment::RoadOpen();
+        a_out.snap.concealRoad  = Concealment::RoadOpen(a_out.snap.self.id);
         a_out.snap.concealPoint = false;
         a_out.snap.fleeRun      = a_out.snap.concealRoad && Concealment::FleeRunning(a_out.snap.self.id);
         bool concealWanted      = false;   // batch I: a hide or a flee is wanted this lap (its pick owns the single pick slot)
@@ -627,7 +634,7 @@ namespace MFO::Iaus::Candidates {
         // for only while the generator could use it, and never while a hide run or a flee stands or is wanted (a hide or a flee outranks both).
         {
             Snapshot& sn = a_out.snap;
-            sn.backOffRoad = Concealment::RoadOpen();
+            sn.backOffRoad = Concealment::RoadOpen(sn.self.id);
             sn.stepRoad    = sn.backOffRoad;
             const bool hideOrFlee = concealWanted || sn.fleeRun;
             if (sn.backOffRoad && !hideOrFlee && !sn.foes.empty()) {

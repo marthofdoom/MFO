@@ -7,10 +7,12 @@
 #include "MainThread.h"
 #include "Sightline.h"           // PointSeenNow: MFO's own ray from a foe's eye to a point
 #include "apmf/APMFBridge.h"     // the disengage drive (H3), FindStandPoint, the G1 stance claim
+#include "selftest/SelfTest.h"   // dev builds only: DevRoadOpen (the run.* tests)
 #include "cast/Actuation.h"      // OwnCastInFlight: his own cast is in a live caster state (the one in-flight definition)
 #include "iaus/Disengage.h"       // kFleeHealthLine
 #include "iaus/Engine.h"         // NoteDisengageEnded: the cooldown counts from the end of the run
 #include "iaus/Hide.h"           // G2 Layer 1's verdict: does this foe's group still have him
+#include "selftest/SelfTest.h"   // dev builds only: RunNote (the run.* tests)
 
 #include <chrono>
 #include <cstring>
@@ -180,6 +182,14 @@ namespace MFO::Concealment {
                 p.target  = a_job->target;
                 p.foes    = a_job->foes;
             }
+#ifdef MFO_DEV_SELFTEST
+            SelfTest::RunNote(a_job->follower, SelfTest::RunEv::Pick, KindName(a_job->kind),
+                              a_abort ? std::string(a_abort)
+                                      : fmt::format("{}: standable {}, hidden {}, seen or too little gain {}, ray unknown {}, beside a foe {}, outside the leash {}, no real move {}",
+                                                    a_job->have ? "point" : "NO point", a_job->standable, a_job->hidden, a_job->seen, a_job->unknown, a_job->tooNear,
+                                                    a_job->offLeash, a_job->noMove),
+                              a_abort || !a_job->have);
+#endif
             if (a_abort)
                 spdlog::info("[conceal] {:08X}: pick dropped ({})", a_job->follower, a_abort);
             else if (a_job->kind == Kind::Step)
@@ -490,9 +500,12 @@ namespace MFO::Concealment {
         }
     }
 
-    bool RoadOpen() {
-        return Config::g_iausHideRoad.load(std::memory_order_relaxed) && APMFBridge::DisengageSupported() &&
-               MainThread::IsInstalled();
+    bool RoadOpen(RE::FormID a_follower) {
+        bool on = Config::g_iausHideRoad.load(std::memory_order_relaxed);
+#ifdef MFO_DEV_SELFTEST
+        on = on || SelfTest::DevRoadOpen(a_follower, SelfTest::DevRoad::Hide);   // DEV run.* tests: him alone
+#endif
+        return on && APMFBridge::DisengageSupported() && MainThread::IsInstalled();
     }
 
     bool FleeRunning(RE::FormID a_follower) {
@@ -506,7 +519,7 @@ namespace MFO::Concealment {
     }
 
     bool PrepareKind(RE::Actor* a_actor, const std::vector<RE::FormID>& a_foes, Kind a_kind, RE::FormID a_target, bool a_bow) {
-        if (!a_actor || a_foes.empty() || !RoadOpen()) return false;
+        if (!a_actor || a_foes.empty() || !RoadOpen(a_actor->GetFormID())) return false;
         const bool a_flee = a_kind == Kind::Flee || a_kind == Kind::BackOff;   // the pick shape: a point away from the foes, no cover
         const RE::FormID     a_follower = a_actor->GetFormID();
         const float          leash = Confidence::LeashRadius(a_actor);   // worker read, as the scheduler's own
@@ -542,7 +555,7 @@ namespace MFO::Concealment {
 
     const char* Begin(RE::Actor* a_follower, std::string& a_desc, Kind a_want) {
         if (!a_follower) return "no follower";
-        if (!RoadOpen()) return "no hide road ([Debug] bIausHideRoad off, Harbinger absent or older than ABI 39, or no main-thread pump)";
+        if (!RoadOpen(a_follower->GetFormID())) return "no hide road ([Debug] bIausHideRoad off, Harbinger absent or older than ABI 39, or no main-thread pump)";
         const RE::FormID id = a_follower->GetFormID();
         RE::NiPoint3     pt{};
         bool             flee = false;
@@ -572,7 +585,9 @@ namespace MFO::Concealment {
         // A BackOff denies nothing (he fights while he moves); a Step denies every attack and cast (quiet, never a reveal by design).
         const auto deny = kind == Kind::BackOff ? APMFBridge::DisengageDeny::None
                         : flee ? APMFBridge::DisengageDeny::HostileOffense : APMFBridge::DisengageDeny::OffenseAndCast;
-        if (const char* why = APMFBridge::RequestDisengage(a_follower, pt, kRadius, deny)) return why;
+        const auto runKind = kind == Kind::BackOff ? APMFBridge::RunKind::BackOff : kind == Kind::Step ? APMFBridge::RunKind::Step
+                           : flee ? APMFBridge::RunKind::Flee : APMFBridge::RunKind::Hide;
+        if (const char* why = APMFBridge::RequestDisengage(a_follower, pt, kRadius, deny, runKind)) return why;
         {
             std::scoped_lock lk(g_mx);
             if (const auto p = g_picks.find(id); p != g_picks.end()) p->second.valid = false;   // one run per answer
@@ -585,6 +600,9 @@ namespace MFO::Concealment {
             r.kind      = kind;
             r.foes      = std::move(foes);
         }
+#ifdef MFO_DEV_SELFTEST
+        SelfTest::RunNote(id, SelfTest::RunEv::Started, KindName(kind));
+#endif
         a_desc = fmt::format("{} to a {} point {:.0f}u away ({:.0f},{:.0f},{:.0f})",
                              kind == Kind::BackOff ? "backing off" : kind == Kind::Step ? "stepping hidden" : flee ? "fleeing" : "disengaging",
                              kind == Kind::BackOff ? "back-off" : kind == Kind::Step ? "step" : flee ? "flee" : "concealment",
@@ -642,6 +660,9 @@ namespace MFO::Concealment {
                 g_runs.erase(id);
                 if (a_keepStance) g_stances[id].foes = run.foes;
             }
+#ifdef MFO_DEV_SELFTEST
+            SelfTest::RunNote(id, SelfTest::RunEv::Ended, KindName(run.kind), a_why, a_failure);
+#endif
             APMFBridge::ReleaseDisengage(id, a_why);
             if (!a_keepStance && !run.flee) APMFBridge::ReleaseSneakHide(id, a_why);
             const bool shortRun = run.kind == Kind::BackOff || run.kind == Kind::Step;   // batch I: their families pace themselves (Tuning)
@@ -762,6 +783,15 @@ namespace MFO::Concealment {
                          id, std::chrono::duration<float>(now - run.startedAt).count(), kHideHoldMs.count() / 1000);
         }
 
+        // MFO-B1070: the drive is watched at the hiding place too (not on the lap he arrived, served above). A claim that ended here was
+        // not noticed until the stance check or the hold's cap, up to 12 s, with the ch.7 deny of attacks and casts standing.
+        if (run.arrivedAt != now) {
+            std::string why;
+            const auto  st = APMFBridge::ServiceDisengage(id, why);
+            if (st == APMFBridge::DisengageState::None) return end("the drive is gone (released elsewhere)", true, false);
+            if (st == APMFBridge::DisengageState::Failed) return end(why.c_str(), true, false);
+        }
+
         // Hiding. The stance claim, held through the hide (apmf/SneakClaims.cpp HoldSneakForHide; it overrides bSneakInCombat for
         // this owner and is not aged by table laps). Idempotent each lap.
         if (const char* why = APMFBridge::HoldSneakForHide(a_follower); why && !run.sneakNoteLogged) {
@@ -822,6 +852,10 @@ namespace MFO::Concealment {
             stance = g_stances.erase(a_follower) != 0;
             g_picks.erase(a_follower);
         }
+#ifdef MFO_DEV_SELFTEST
+        // Released from outside the run's own end (combat end, retreat, toggle, the stance not taking: that one is a failure).
+        if (had) SelfTest::RunNote(a_follower, SelfTest::RunEv::Ended, "drive", a_why ? a_why : "", a_stanceFailed);
+#endif
         APMFBridge::ReleaseDisengage(a_follower, a_why);   // idempotent (a drive Begin filed and the run lost track of)
         APMFBridge::ReleaseSneakHide(a_follower, a_why);   // idempotent
         if (had && !shortRun) Iaus::Engine::NoteDisengageEnded(a_follower);   // the cooldown counts from the end, however it ended

@@ -211,6 +211,7 @@ add_commonlibsse_plugin(${PROJECT_NAME} SOURCES
     apmf/StyleClaims.cpp
     apmf/GroundApproach.cpp
     apmf/MoveOrder.cpp
+    apmf/MoveClaim.cpp
     apmf/Disengage.cpp
     apmf/ErrandWork.cpp
     apmf/TauntClaims.cpp
@@ -247,11 +248,21 @@ if(MFO_DEV_SELFTEST)
         selftest/NavSpots.cpp
         selftest/StrictKit.cpp
         selftest/TestsStrict.cpp
+        selftest/TestsStrictOrders.cpp
+        selftest/TestsRuns.cpp
+        selftest/TestsEquip.cpp
         selftest/Setup.cpp
         apmf/DevCarrier.cpp
         apmf/DevHold.cpp
     )
+    # The commit the [residue] lines name. Read at configure time; "unknown" outside a git checkout.
+    execute_process(COMMAND git rev-parse --short=12 HEAD WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+                    OUTPUT_VARIABLE MFO_BUILD_SHA OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+    if(NOT MFO_BUILD_SHA)
+        set(MFO_BUILD_SHA "unknown")
+    endif()
     target_compile_definitions(${PROJECT_NAME} PRIVATE MFO_DEV_SELFTEST=1)
+    set_source_files_properties(selftest/StrictKit.cpp PROPERTIES COMPILE_DEFINITIONS "MFO_BUILD_SHA=\"${MFO_BUILD_SHA}\"")   # that file only: a new commit rebuilds one TU
     message(STATUS "MFO: DEV SELF-TEST BUILD (MFO_DEV_SELFTEST=ON) -- not a release DLL")
 endif()
 

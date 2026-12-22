@@ -422,6 +422,11 @@ namespace MFO::Iaus {
     // Choice.rank for I1 (design 1.3): far above any table index (64 rows max); a newer decision has a LOWER
     // rank, so it outranks an older hold.
     inline constexpr int kRankBase = 1'000'000'000;
+
+    // The candidates one decision reads (Tuning::maxCandidates, DecideTuningView): a SAFETY STOP, not a budget. The cut is by push order, so past it the best
+    // action can be lost (MFO-B1053: at 384 it was, on 1% of the boards). It must stay above any real board: the most ever recorded is 480 (132 spells, five
+    // foes each). The cost is linear, about 0.2 to 0.5 us a candidate (a full list: up to 1 ms, twice the budget). Never above 65535 (Scored::idx, MFO-B643). Hitting it logs one WARN (Engine.cpp Decide).
+    inline constexpr int kMaxCandidates = 2048;
     struct TickIn {
         double        now = 0.0;              // seconds, one monotonic clock for the whole session
         std::uint8_t  rapportRank = 1;        // 1..5 (Rapport::RankFor)
@@ -446,13 +451,13 @@ namespace MFO::Iaus {
     };
 
     // ── movement (S1), MOVED VERBATIM from iaus/Core.h (GPU slice G5b) ──
-    // MOVEMENT (S1): what kind of place a spot is. The rows (name, generator, families, needs) are iaus/Spots.h kSpotKinds. APPEND ONLY:
+    // MOVEMENT (S1): what kind of place a spot is. The rows (generator, check, families, needs) are kernel/KSpots.h kSpotRules, the names iaus/Spots.h kSpotNames. APPEND ONLY:
     // per-class weights, the class masks and iIausSpotKinds index it.
     enum class SpotKind : std::uint8_t { Stay = 0, Firing, Cover, HighGround, Chokepoint, Flank, HealReach, Peel, Kite, Regroup, LootRoute, RetreatExit, ReachUnreach, Hold /* stay, held by a Stand order (S5-A) */, kCount };
     inline constexpr std::size_t kSpotKindCount = static_cast<std::size_t>(SpotKind::kCount);
     inline constexpr std::size_t kHoldFirst = static_cast<std::size_t>(Cons::HoldFoesOn), kHoldCons = static_cast<std::size_t>(Cons::HoldKept) - kHoldFirst + 1;   // the hold's rows, in one run: Profile::hold is indexed by Cons - kHoldFirst
     inline constexpr float kMoveDecisionFloorSec = 0.5f;   // marth: no movement decision faster than 500 ms. The reader (MoveDecisionSec) clamps
-    // MOVEMENT (S1): the facts of one (member, action, spot) triple, filled in ONE place (MovePass.cpp) and read by Spots.cpp ScoreSpot.
+    // MOVEMENT (S1): the facts of one (member, action, spot) triple, filled in ONE place (kernel/KMovePass.h FillStatic, FillMarks, FillHold) and read by kernel/KSpots.h ScoreSpot.
     // A negative float, a Tri::Unknown = NOT APPLICABLE.
     struct SpotFacts {
         float pathSec = -1.0f, pathExposedSec = -1.0f, climb = -1.0f, drop = -1.0f;

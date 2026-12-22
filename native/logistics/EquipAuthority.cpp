@@ -9,6 +9,7 @@
 #include "progression/ProgAllocator.h"   // ReapplyPending: defer the FIRST declaration until his perks are back
 #include "classes/Classes.h"   // card G16: the equipped class's weapon set, SetOffClassWeapon
 #include "i18n/Strings.h"      // card G16: the player notice
+#include "selftest/SelfTest.h"   // dev builds only: DeclarationHeld (the ch.17 self-tests)
 #include <mutex>
 #include <algorithm>     // std::any_of / std::sort in the declaration builder
 #include <unordered_set> // g_playerPicks -- the player-dressed pieces per follower
@@ -1104,6 +1105,9 @@ namespace MFO::Logistics {
             // Game) carries NO set on APMF's side -- the change detector must not
             // answer "unchanged" against it. Forget, so this rebuild is sent.
             if (fresh) g_lastDeclared.erase(id);
+#ifdef MFO_DEV_SELFTEST
+            if (SelfTest::DeclarationHeld(id)) { g_lastDeclared.erase(id); return; }   // a ch.17 self-test declares for him itself
+#endif
 
             // MFO-B63: NEVER DECLARE INTO A 3D-ABSENT ACTOR. APMF's equip pass
             // needs a loaded actor: with the 3D gone it RECORDS the set, skips the

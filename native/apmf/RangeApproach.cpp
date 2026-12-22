@@ -7,7 +7,7 @@
 //
 // WHO CALLS IT: scheduler/IausSource.cpp, once per IAUS lap of a follower in the spell phase, with the foe and the radius
 // Reposition::RangeToHold derived. The call is the refresh: a claim nobody refreshes for kStaleMs is released by ServiceRangeClose.
-// PRECEDENCE (one ch.24 claim per follower, every MFO client files at kOwnBasis, the EARLIER claim keeps the channel): a held-heal approach
+// PRECEDENCE (the table is apmf/MoveClaim.h; one ch.24 claim per follower, every MFO client files at kOwnBasis, the EARLIER claim keeps the channel): a held-heal approach
 // and a standing disengage drive outrank this (never filed while they stand). The EARLIER claim wins, so a standing close is RELEASED by the
 // later filer: ServiceHealApproach (on its filing branch only) and RequestGroundStep release it before they file, and RequestDisengage after
 // Harbinger accepted its drive. The offense approach (occlusion): if it owns the channel ours never applies, which TickRangeClose sees.
@@ -74,7 +74,10 @@ namespace MFO::APMFBridge {
         const auto  now = std::chrono::steady_clock::now();
         // batch I F1: a held heal's approach is filed LATER than a standing close, and Harbinger breaks a same-basis tie for the earlier claim,
         // so the close would starve it for as long as it is refreshed. Release the close (outside our lock) and ask for nothing this lap.
-        if (HealApproachStands(a_follower)) { ReleaseRangeClose(a_follower, "a held heal needs the ch.24 approach"); return; }
+        if (const auto v = MoveClaim::Ask(MoveClaim::Client::Range, MoveClaim::When::Entry, a_follower)) {
+            if (v.drop) ReleaseRangeClose(a_follower, "a held heal needs the ch.24 approach");
+            return;
+        }
         {
             std::scoped_lock lk(g_rangeMx);
             if (const auto it = g_range.find(a_follower); it != g_range.end() && it->second.handle != APMF_API::kInvalidHandle) {
@@ -91,7 +94,7 @@ namespace MFO::APMFBridge {
             }
         }
         if (!a_file) return;                              // nothing stands and the caller does not want one filed yet
-        if (DisengageStands(a_follower)) return;          // so does a standing H3 drive
+        if (MoveClaim::Ask(MoveClaim::Client::Range, MoveClaim::When::File, a_follower)) return;   // a standing H3 drive stops a NEW close
         APMF_API::APMF_Param prm{};
         prm.target = a_foe;
         prm.fval   = radius;

@@ -1,15 +1,31 @@
 #!/usr/bin/env bash
 # tools/gpu/dllequiv/plant.sh -- the dllequiv fuzz's self-test (GPU slice G4): every planted defect in a moved body must change the fuzz's output.
 #   plant.sh <tree root> <out dir> [cases]   exit 0 = every defect was caught, 1 = one was not (or its pattern did not match exactly once)
+#   plant.sh --selftest <tree root> <out dir>   the script on SELF_ROWS: a defect that hangs, one that crashes, one that leaves early must not count as caught
 # For each row of PLANTS: copy <tree>/native and <tree>/tools, apply ONE sed edit to ONE file (the pattern must match exactly one line), build the
 # fuzz with g++ (build.sh gxx, the quick twin of the MSVC check) and compare its output with the unplanted tree's on the same seed. A defect the
 # fuzz does not see is an instrument hole: the equivalence proof of that function means nothing until the fuzz reaches it.
 # Both streams are compared (G4b: the views' check against the real structs prints on stderr; G4c1: the view4c line too; G4c2: the
 # view4c2 and overflow4c2 lines too).
+# The verdict of a row (rows.txt, <verdict> <name>). ONLY the first two count as caught:
+#   caught    the run came to its end (exit 0, its `total cases` line) and its output differs
+#   refused   the run died of SIGSEGV, SIGABRT or SIGBUS, and the row says so in a 4th field, `dies`: the defect takes a list's storage or its bound away, so there
+#             is no output to compare. An edit that stays in bounds is better: use `dies` only when the rule has none
+#   MISSED    the same output          TIMEOUT  over the CPU limit    CRASHED  died of a signal the row does not name (SIGKILL and SIGXCPU cannot be named)
+#   EXIT      another exit code        CUT      exit 0 without its last line    COPY, NOMATCH, BUILD   the row never ran
+# The limit is CPU time (ulimit -t, never wall time: runs are stopped while a game runs and share the machine), 8 times the clean run's, 60 s at least.
 # A row's expression may carry a sed address (`/re/,+2s/.../.../`, G4c1) when the line it edits repeats elsewhere in the file.
 # PAR=<n> builds n rows at once (default 1). ONLY=<regex> runs the rows whose name matches (try new rows before a full run).
-# TO ADD a moved function: one PLANTS row (file|sed expression|name) whose edit changes its result on ordinary inputs.
+# TO ADD a moved function: one PLANTS row (file|sed expression|name, or file|sed expression|name|dies) whose edit changes its result on ordinary inputs.
 set -uo pipefail
+if [[ "${1:-}" == --selftest ]]; then   # the whole script again, on SELF_ROWS: every verdict is the one its row is made for, two of the rows count, and the exit code says no
+    T="${2:?usage: plant.sh --selftest <tree> <out>}"; O="${3:?usage: plant.sh --selftest <tree> <out>}"; mkdir -p "$O" || exit 2
+    ONLY="" PLANT_SELF=1 PLANT_CPU_FLOOR=5 "${BASH_SOURCE[0]}" "$T" "$O" 20 > "$O/selftest.log" 2>&1; rc=$?
+    want=$'CRASHED self-crash\nCRASHED self-trap-named\nCUT self-leaves\nEXIT self-exit3\nMISSED self-same\nTIMEOUT self-hang\ncaught self-changed\nrefused self-abort-named'
+    got="$(awk '{ sub(/:$/, "", $2); print $1, $2 }' "$O/rows.txt" 2>/dev/null | LC_ALL=C sort)"
+    if [[ "$rc" == 1 && "$got" == "$want" ]] && grep -q '^plant: caught 2 of 8 ' "$O/selftest.log"; then echo "plant selftest: PASS (8 rows, 2 count, exit 1)"; exit 0; fi
+    echo "plant selftest: FAIL (exit $rc)"; diff <(echo "$want") <(echo "$got"); tail -3 "$O/selftest.log"; exit 1
+fi
 TREE="$(cd "${1:?usage: plant.sh <tree> <out> [cases]}" && pwd)"; OUT="${2:?usage: plant.sh <tree> <out> [cases]}"; CASES="${3:-5000}"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 mkdir -p "$OUT"; OUT="$(cd "$OUT" && pwd)"
@@ -320,7 +336,7 @@ PLANTS=(
     "native/iaus/kernel/KPath.h|s/if \(nz > z\) a_out\.climb \+= nz - z; else/if (nz > z + 5.0f) a_out.climb += nz - z; else/|path-climb"
     "native/iaus/kernel/KPath.h|s/if \(a_s\.mark\[i\] != gen\) \{ a_s\.mark\[i\] = gen;/if (a_s.mark[i] == 0) { a_s.mark[i] = gen;/|path-generation"
     "native/iaus/kernel/KPath.h|s/\(Kern::Count\(a_q\.avoid\) == n \? a_q\.avoid\[ci\] : 1\.0f\)/1.0f/|path-avoid"
-    "native/iaus/kernel/KPath.h|s/\{ a_s\.mark\.clear\(\); return false; \}/{ a_s.mark.clear(); }/|path-grow-refused"
+    "native/iaus/kernel/KPath.h|s/\{ a_s\.mark\.clear\(\); return false; \}/{ a_s.mark.clear(); }/|path-grow-refused|dies"
     "native/iaus/kernel/KPath.h|s/MFO_HD std::int32_t TriAt\(const V& a_v, Vec3 a_p\) const \{ return q::TriAt\(a_v, a_p\); \}/MFO_HD std::int32_t TriAt(const V\&, Vec3) const { return 0; }/|path-kernelops-triat"
     "native/iaus/kernel/KPath.h|s/return q::WalkLine\(a_v, a_tri, a_from, a_to, a_who\);/return q::WalkLine(a_v, a_tri, a_from, a_from, a_who);/|path-kernelops-walkline"
     "native/iaus/kernel/KPath.h|s/a_s\.DropFlags\(\); a_out\.pts\.Reset\(\);/a_out.pts.Reset();/|path-try-flags"
@@ -342,7 +358,7 @@ PLANTS=(
     "native/iaus/kernel/KList.h|s/if \(c \+ 1 < a_n && a_less\(a_v\[c\], a_v\[c \+ 1\]\)\) \+\+c;/if (c + 1 < a_n) ++c;/|list-siftdown"
     "native/iaus/kernel/KList.h|s/for \(; i > 0; i = \(i - 1\) \/ 2\) \{/for (; i > 2; i = (i - 1) \/ 2) {/|list-heappush"
     "native/iaus/kernel/KList.h|s/for \(std::size_t i = 0; i < r; \+\+i\) a_v\[k \+ i\] = a_tmp\[i\];/for (std::size_t i = 0; i < r; ++i) a_v[k + i] = a_tmp[r - 1 - i];/|list-partition"
-    "native/iaus/kernel/KList.h|s/(a_less\(a_v\[lo \+ half\], a_key\)\) \{ lo \+= half \+ 1; n -= half) \+ 1;/\1;/|list-lowerbound"
+    "native/iaus/kernel/KList.h|s/for \(std::size_t n = a_n; n > 0;\) \{ const std::size_t half/for (std::size_t n = a_n; n > 1;) { const std::size_t half/|list-lowerbound"
     "native/iaus/kernel/KList.h|s/for \(std::size_t i = 0, j = a_n; i \+ 1 < j; \+\+i\)/for (std::size_t i = 0, j = a_n; i + 2 < j; ++i)/|list-reverse"
     "native/iaus/kernel/KList.h|s/if \(count >= cap\) \{ overflow = true; return false; \}/if (count >= cap) { return false; }/|list-spanvec-flag"
     "native/iaus/kernel/KList.h|s/if \(used > room\) \{ overflow = true; return SpanVec<T>\(\); \}/if (used > room) { return SpanVec<T>(); }/|list-carver"
@@ -538,14 +554,219 @@ PLANTS=(
     "native/iaus/kernel/KMoveTypes.h|s/c\.points = 4 \* gather;/c.points = 4 * gather; c.party = P - 1;/|g5b-movecaps-party"
     "native/iaus/kernel/KMoveTypes.h|s/return refused .. heap\.overflow ../return heap.overflow \x7c\x7c/|g5b-spotscr-refused"
     "native/iaus/kernel/KMoveTypes.h|s/\{ best\.clear\(\); touched\.clear\(\); \}/{ touched.clear(); }/|g5b-spotscr-dropflags"
-    "native/iaus/kernel/KList.h|s/(rows\.items\[lo \+ half\]\.first < a_k\) \{ lo \+= half \+ 1; n -= half) \+ 1;/\1;/|g5b-list-map-at"
-    "native/iaus/kernel/KList.h|s/(rows\.items\[lo \+ half\] < a_k\) \{ lo \+= half \+ 1; n -= half) \+ 1;/\1;/|g5b-list-set-at"
+    "native/iaus/kernel/KList.h|s/n > 0;(\) \{ const int half = n \/ 2; if \(rows\.items\[lo \+ half\]\.first < a_k\))/n > 1;\1/|g5b-list-map-at"
+    "native/iaus/kernel/KList.h|s/n > 0;(\) \{ const int half = n \/ 2; if \(rows\.items\[lo \+ half\] < a_k\))/n > 1;\1/|g5b-list-set-at"
     "native/iaus/kernel/KList.h|s/rows\.overflow = true; spare = Row\{ a_k, a_v \};/spare = Row{ a_k, a_v };/|g5b-list-map-flag"
     "native/iaus/kernel/KList.h|s/if \(rows\.count >= rows\.cap\) \{ rows\.overflow = true; return false; \}/if (rows.count >= rows.cap) { return false; }/|g5b-list-set-flag"
     "native/iaus/kernel/KList.h|s/for \(std::size_t j = a_i; j \+ 1 < Count\(a_l\); \+\+j\) a_l\[j\] = a_l\[j \+ 1\];/for (std::size_t j = a_i; j + 2 < Count(a_l); ++j) a_l[j] = a_l[j + 1];/|g5b-list-eraseat"
     "native/iaus/kernel/KList.h|s/\{ if \(k != i\) a_l\.items\[k\] = a_l\.items\[i\]; \+\+k; \}/{ ++k; }/|g5b-list-eraseif"
     "native/iaus/kernel/KList.h|s/for \(std::size_t i = size\(\); i < n; \+\+i\) items\[i\] = v;//|g5b-list-resize-fill"
     "native/iaus/kernel/KTuning.h|s/X\(float, orderLeadSec, 2\.0f\)/X(float, orderLeadSec, 2.5f)/|g5b-movetune-default"
+    # G5c: the movement pass (kernel/KMovePass.h) and its host side, every place the base text assigned a list (MFO-B1025), the list helpers, the capacities.
+    # G5c: regenerated by _agentlogs/mfo/gpu-g5c-scripts/gen_plants.py.
+    "native/iaus/kernel/KMovePass.h|s/RenewWork\(pic\.work\);/pic.work = {};/|g5c-b1025-freeze-work|dies"
+    "native/iaus/kernel/KMovePass.h|s/\{ RenewWork\(w\); pic\.counts\.viewChanged = 1;/{ w = {}; pic.counts.viewChanged = 1;/|g5c-b1025-viewchanged-work|dies"
+    "native/iaus/kernel/KMovePass.h|s/Trust::q::CopyTable\(pic\.trustNow, pic\.trust\);/pic.trustNow = pic.trust;/|g5c-b1025-trustnow"
+    "native/iaus/kernel/KMoveTypes.h|s/RenewWalk\(a_l\.items\[i\], 0\);/a_l.items[i] = WalkedK{};/|g5c-b1025-setwalks"
+    "native/iaus/kernel/KMoveTypes.h|s/RenewWalk\(a_l\.items\[a_l\.count\+\+\], a_who\);/a_l.items[a_l.count++] = WalkedK{ a_who, {} };/|g5c-b1025-addwalk"
+    "native/iaus/kernel/KMovePass.h|s/\(void\)Kern::Copy\(w\.asked, want\);/w.asked = want;/|g5c-b1025-asked"
+    "native/iaus/kernel/KMoveTypes.h|s/\(void\)Kern::Copy\(a_to\.paths, a_from\.paths\);/a_to.paths = a_from.paths;/|g5c-b1025-copypicture"
+    "native/iaus/kernel/KList.h|s/if \(a_from\.count > a_to\.cap\) \{ a_to\.overflow = true; return false; \}/if (a_from.count > a_to.cap) { return false; }/|g5c-list-copy-flag"
+    "native/iaus/kernel/KList.h|s/a_to\.count = a_from\.count; a_to\.Grew\(\);/if (a_from.count) a_to.count = a_from.count; a_to.Grew();/|g5c-list-copy-empty"
+    "native/iaus/kernel/KList.h|s/if \(k == 0 .. !a_same\(a_l\[k - 1\], a_l\[i\]\)\) \{ if \(k != i\) a_l\[k\] = a_l\[i\]; \+\+k; \}/{ if (k != i) a_l[k] = a_l[i]; ++k; }/|g5c-list-droprepeats"
+    "native/iaus/kernel/KList.h|s/a_l\[i\] = a_l\[a_n \+ i\];/a_l[i] = a_l[i];/|g5c-list-dropfront"
+    "native/iaus/kernel/KList.h|s/while \(i < a_n && !a_is\(a_v\[i\]\)\) \+\+i; return i; \}/while (i + 1 < a_n \&\& !a_is(a_v[i])) ++i; return i; }/|g5c-list-findif"
+    "native/iaus/kernel/KList.h|s/if \(a_v\[i\] == a_x\) return true; return false; \}/if (a_v[i] == a_x) return i > 0; return false; }/|g5c-list-has"
+    "native/iaus/kernel/KList.h|s/return r\.second; else return r; \}/return !r.second; else return r; }/|g5c-list-added-host"
+    "native/iaus/kernel/KList.h|s/if \(a_less\(a_v\[i\], a_v\[0\]\)\) \{ const T t/if (i > a_k \&\& a_less(a_v[i], a_v[0])) { const T t/|g5c-list-partialsort"
+    "native/iaus/kernel/KCore.h|s/return whole > x \? whole - 1\.0 : whole;/return whole;/|g5c-floord"
+    "native/iaus/kernel/KCore.h|s/static_cast<std::int64_t>\(x\) : -9223372036854775807ll - 1; \}/static_cast<std::int64_t>(x) : 0; }/|g5c-toint64"
+    "native/iaus/kernel/KMovePass.h|s/\* 4096\.0 \+ 0\.5\)\)/* 4096.0))/|g5c-quant-round"
+    "native/iaus/kernel/KMovePass.h|s/-1\.0e6f, 1\.0e6f\)\) \+ 0\.5\)\) : 1000000; \}/-1.0e6f, 1.0e6f)))) : 1000000; }/|g5c-qdist-round"
+    "native/iaus/kernel/KMovePass.h|s/a\.form == b\.form && a\.target == b\.target; \}/a.target == b.target; }/|g5c-sameact"
+    "native/iaus/kernel/KMovePass.h|s/a\.sight != Sight::None && !a\.melee && a\.target != 0; \}/a.sight != Sight::None \&\& a.target != 0; }/|g5c-sighted"
+    "native/iaus/kernel/KMovePass.h|s/&& v\[i\]\.id == id \? &v\[i\] : nullptr;/? \&v[i] : nullptr;/|g5c-byid"
+    "native/iaus/kernel/KMovePass.h|s/\{ p = f->p; tri = f->tri; return true; \}/{ p = f->p; tri = -1; return true; }/|g5c-actorat"
+    "native/iaus/kernel/KMovePass.h|s/Iaus::Tri::Unknown : it->second\.sees;/Iaus::Tri::No : it->second.sees;/|g5c-sees"
+    "native/iaus/kernel/KMovePass.h|s/- p\.z\) < 128\.0f\) return t;/- p.z) < 512.0f) return t;/|g5c-locate"
+    "native/iaus/kernel/KMovePass.h|s/return m\.decides && !m\.fixed && m\.nTop > 0/return m.decides \&\& m.nTop > 0/|g5c-scores"
+    "native/iaus/kernel/KMovePass.h|s/spots::AllowedKinds\(pic\.caps, t\) & m\.kinds; \}/spots::AllowedKinds(pic.caps, t); }/|g5c-kindsof"
+    "native/iaus/kernel/KMovePass.h|s/.. !\(Dist\(p, f\.actorAt\) <= t\.spotFactMoveU\)\) return true;/\x7c\x7c !(Dist(p, f.actorAt) <= 2.0f * t.spotFactMoveU)) return true;/|g5c-stale-moved"
+    "native/iaus/kernel/KMovePass.h|s/if \(!\(now - f\.t >= 0\.0 && now - f\.t <= static_cast<double>\(t\.spotFactMaxAgeSec\)\)\) return true;/if (!(now - f.t >= 0.0)) return true;/|g5c-stale-age"
+    "native/iaus/kernel/KMovePass.h|s/return !m .. !\(Dist\(m->p, f\.spotAt\) <= t\.spotFactMoveU\); \}/return !m; }/|g5c-stale-stay"
+    "native/iaus/kernel/KMovePass.h|s/if \(!\(u >= 0\.0f && u <= 1\.0f\)\) return kInf;/if (!(u >= 0.0f)) return kInf;/|g5c-segdist"
+    "native/iaus/kernel/KMovePass.h|s/< 0\.0f && side\(c, d, a\) \* side\(c, d, b\) < 0\.0f;/< 0.0f;/|g5c-cross"
+    "native/iaus/kernel/KMovePass.h|s/a\.y \+ \(b\.y - a\.y\) \* k, a\.z \+ \(b\.z - a\.z\) \* k \}; \}/a.y + (b.y - a.y), a.z + (b.z - a.z) * k }; }/|g5c-between"
+    "native/iaus/kernel/KMovePass.h|s/\? K::Min\(1\.0f, l\.level \/ t\.lightLitLevel\) : 0\.0f;/? l.level \/ t.lightLitLevel : 0.0f;/|g5c-litshare"
+    "native/iaus/kernel/KMovePass.h|s/f\.pathSec = pair \? pair->path\.length \/ speed : 0\.0f;/f.pathSec = pair ? pair->path.length \/ m.speed : 0.0f;/|g5c-fill-pathsec"
+    "native/iaus/kernel/KMovePass.h|s/f\.climb = pair \? pair->path\.climb : 0\.0f;/f.climb = pair ? pair->path.drop : 0.0f;/|g5c-fill-climb"
+    "native/iaus/kernel/KMovePass.h|s/f\.drop = pair \? pair->path\.drop : 0\.0f;/f.drop = pair ? pair->path.climb : 0.0f;/|g5c-fill-drop"
+    "native/iaus/kernel/KMovePass.h|s/if \(\(m\.seen & kMarkArrived\) && m\.commit\.on/if ((m.seen \& kMarkSightLost) \&\& m.commit.on/|g5c-fill-arrived"
+    "native/iaus/kernel/KMovePass.h|s/if \(f\.sees == Iaus::Tri::Unknown && \(m\.seen & kMarkSightLost\)/if (f.sees == Iaus::Tri::Unknown \&\& (m.seen \& kMarkArrived)/|g5c-fill-sightlost"
+    "native/iaus/kernel/KMovePass.h|s/else f\.sees = a\.sight == Sight::Visible \? Iaus::Tri::Yes : a\.sight == Sight::Occluded \? Iaus::Tri::No : Iaus::Tri::Unknown;/else f.sees = a.sight == Sight::Visible ? Iaus::Tri::Yes : Iaus::Tri::Unknown;/|g5c-fill-stay-sees"
+    "native/iaus/kernel/KMovePass.h|s/1\.0f \+ \(d - a\.reach\) \/ 3000\.0f\)/1.0f + (d - a.reach) \/ 300.0f)/|g5c-fill-range"
+    "native/iaus/kernel/KMovePass.h|s/f\.foeReachable = it->second;/f.foeReachable = Iaus::Tri::Yes;/|g5c-fill-reachable"
+    "native/iaus/kernel/KMovePass.h|s/s == Iaus::Tri::No \? 0\.0f : t\.spotUnknownExposure;/s == Iaus::Tri::No ? 0.0f : 1.0f;/|g5c-fill-exposure"
+    "native/iaus/kernel/KMovePass.h|s/static_cast<float>\(spot \? spot->exits : m\.exits\); \}/static_cast<float>(m.exits); }/|g5c-fill-exits"
+    "native/iaus/kernel/KMovePass.h|s/if \(Dist\(at, r\.p\) < r\.r\) f\.inHostileArea/if (Dist(m.p, r.p) < r.r) f.inHostileArea/|g5c-fill-area"
+    "native/iaus/kernel/KMovePass.h|s/if \(m\.leash > 0\.0f\) f\.leashX = Dist\(at, m\.anchor\) \/ m\.leash;/if (m.leash > 0.0f) f.leashX = Dist(m.p, m.anchor) \/ m.leash;/|g5c-fill-leash"
+    "native/iaus/kernel/KMovePass.h|s/if \(l\.key == key && l\.level >= 0\.0f\) f\.light = l\.level;/if (l.key == key) f.light = l.level;/|g5c-fill-lightrow"
+    "native/iaus/kernel/KMovePass.h|s/if \(f\.light < 0\.0f\) f\.light = Light::At\(pic\.lightField, at, pic\.t, t\)\.level;/if (f.light < 0.0f) f.light = Light::At(pic.lightField, m.p, pic.t, t).level;/|g5c-fill-light"
+    "native/iaus/kernel/KMovePass.h|s/from = pair->path\.via\[i\]; was = b;/from = pair->path.via[i];/|g5c-fill-pathlit"
+    "native/iaus/kernel/KMovePass.h|s/in\.targetIsOsTarget = e\.target == m\.id;/in.targetIsOsTarget = e.target != m.id;/|g5c-fill-detect-target"
+    "native/iaus/kernel/KMovePass.h|s/in\.losGeom = s != Iaus::Tri::No;/in.losGeom = s == Iaus::Tri::Yes;/|g5c-fill-detect-los"
+    "native/iaus/kernel/KMovePass.h|s/worst = \(std::max\)\(worst, s == Iaus::Tri::Unknown \? x \* t\.spotUnknownExposure : x\);/worst = (std::max)(worst, x);/|g5c-fill-detect-worst"
+    "native/iaus/kernel/KMovePass.h|s/f\.spotRegionTrust = static_cast<float>\(l\);/f.spotRegionTrust = 1.0f;/|g5c-fill-spottrust"
+    "native/iaus/kernel/KMovePass.h|s/l != Trust::Level::Trusted\) f\.pathRegionTrust = static_cast<float>\(l\);/l != Trust::Level::Trusted) f.pathRegionTrust = 0.0f;/|g5c-fill-pathtrust"
+    "native/iaus/kernel/KMovePass.h|s/f\.serves = spot \? Iaus::Tri::Yes : Iaus::Tri::No;/f.serves = Iaus::Tri::Yes;/|g5c-fill-serves"
+    "native/iaus/kernel/KMovePass.h|s/\{ for \(const Foe& e : foes\) if \(e\.target == id\) return true; return false; \}/{ for (const Foe\& e : foes) if (e.target == id) return true; return Kern::Count(foes) > 0; }/|g5c-targeted"
+    "native/iaus/kernel/KMovePass.h|s/spots::HoldPoint\(m, at, tri\) && !m\.commit\.on;/spots::HoldPoint(m, at, tri);/|g5c-hold-kept"
+    "native/iaus/kernel/KMovePass.h|s/if \(!near .. QDist\(d\) < QDist\(nearD\)\)/if (!near)/|g5c-hold-near"
+    "native/iaus/kernel/KMovePass.h|s/if \(e\.reach >= 0\.0f\) \{ \+\+known; if \(d <= e\.reach\) \+\+on; \}/if (e.reach >= 0.0f) { ++known; ++on; }/|g5c-hold-on"
+    "native/iaus/kernel/KMovePass.h|s/if \(contact < 0\.0f .. s < contact\) contact = s; \}/if (contact < 0.0f \x7c\x7c s > contact) contact = s; }/|g5c-hold-contact"
+    "native/iaus/kernel/KMovePass.h|s/e\.speed \/ \(m\.speed > 1\.0f \? m\.speed : 1\.0f\)\);/e.speed \/ 100.0f);/|g5c-hold-pace"
+    "native/iaus/kernel/KMovePass.h|s/if \(e\.ranged == Iaus::Tri::Yes\) \+\+ranged; \}/++ranged; }/|g5c-hold-ranged"
+    "native/iaus/kernel/KMovePass.h|s/\+\+seenKnown; if \(s == Iaus::Tri::No\) \+\+hid; \}/++seenKnown; ++hid; }/|g5c-hold-cover"
+    "native/iaus/kernel/KMovePass.h|s/if \(Sighted\(a\) && a\.sight != Sight::Unknown\) f\.holdSight/if (Sighted(a)) f.holdSight/|g5c-hold-sight"
+    "native/iaus/kernel/KMovePass.h|s/f\.holdNarrowU = it->second;/f.holdNarrowU = 0.5f * it->second;/|g5c-hold-narrow"
+    "native/iaus/kernel/KMovePass.h|s/if \(!\(u > 0\.0f && u < 1\.0f\)\) continue;/if (!(u > 0.0f)) continue;/|g5c-hold-front"
+    "native/iaus/kernel/KMovePass.h|s/pl\.x \+= m\.anchorVel\.x \* t\.orderLeadSec;/pl.x += m.anchorVel.x;/|g5c-hold-lead"
+    "native/iaus/kernel/KMovePass.h|s/const Env::Vec3 body = o\.set \? o\.p : pic\.party\[i\]\.p;/const Env::Vec3 body = pic.party[i].p;/|g5c-marks-body"
+    "native/iaus/kernel/KMovePass.h|s/if \(f\.allyDist < 0\.0f .. d < f\.allyDist\) f\.allyDist = d;/if (f.allyDist < 0.0f \x7c\x7c d > f.allyDist) f.allyDist = d;/|g5c-marks-ally"
+    "native/iaus/kernel/KMovePass.h|s/.. \(lane && Cross\(at, tp, o\.p, o\.to\)\);/\x7c\x7c lane;/|g5c-marks-cross"
+    "native/iaus/kernel/KMovePass.h|s/if \(id && id == pair->path\.portals\[k\]\) busy = true;/if (id \&\& k == 0 \&\& id == pair->path.portals[k]) busy = true;/|g5c-marks-busy"
+    "native/iaus/kernel/KMovePass.h|s/Sees\(pic, key, e\.id\) == Iaus::Tri::Yes\) f\.coversAlly = true;/Sees(pic, key, e.id) != Iaus::Tri::No) f.coversAlly = true;/|g5c-marks-covers"
+    "native/iaus/kernel/KMovePass.h|s/if \(plans\[i\]\.key == s\.key\) return true;/if (plans[i].key == s.key) return i > me;/|g5c-taken-key"
+    "native/iaus/kernel/KMovePass.h|s/if \(a && a == b\) return true;/if (a \&\& a == b) return false;/|g5c-taken-portal"
+    "native/iaus/kernel/KMovePass.h|s/if \(mask & \(1u << k\)\) w = \(std::max\)\(w, p\.spot\[k\]\);/if (mask \& (1u << k)) w = p.spot[k];/|g5c-kindweight"
+    "native/iaus/kernel/KMovePass.h|s/return K::IsFinite\(s\) && s > 0\.0f \? s : 0\.0f;/return s;/|g5c-scoretriple"
+    "native/iaus/kernel/KMovePass.h|s/x\.incumbent = s && m\.commit\.on && m\.commit\.key == s->key;/x.incumbent = s \&\& m.commit.key == s->key \&\& m.nTop > 1;/|g5c-triple-incumbent"
+    "native/iaus/kernel/KMovePass.h|s/x\.scale = !s && m\.top\[ai\]\.moveOnly \? 0\.0f :/x.scale = !s \&\& m.top[ai].moveOnly ? 0.5f :/|g5c-triple-moveonly"
+    "native/iaus/kernel/KMovePass.h|s/x\.scale \*= profiles\(m\.classId\)\.spot\[static_cast<std::size_t>\(SpotKind::Stay\)\]; \}/}/|g5c-triple-hold"
+    "native/iaus/kernel/KMovePass.h|s/if \(a\.member != b\.member\) return a\.member < b\.member;/if (a.member != b.member) return a.member > b.member;/|g5c-before-member"
+    "native/iaus/kernel/KMovePass.h|s/ta != tb\) return ta < tb;/ta != tb) return ta > tb;/|g5c-before-tri"
+    "native/iaus/kernel/KMovePass.h|s/if \(a\.action != b\.action\) return a\.action < b\.action;/if (a.action != b.action) return a.action > b.action;/|g5c-before-action"
+    "native/iaus/kernel/KMovePass.h|s/return a\.kinds < b\.kinds;/return a.kinds > b.kinds;/|g5c-before-kinds"
+    "native/iaus/kernel/KMovePass.h|s/Dist\(it->second\.at\[0\], to\) <= t\.spotFactMoveU\)\)/Dist(it->second.at[0], to) <= 4.0f * t.spotFactMoveU))/|g5c-path-cache"
+    "native/iaus/kernel/KMovePass.h|s/\+\+pic\.counts\.pathsSkipped; return; \}/return; }/|g5c-path-budget"
+    "native/iaus/kernel/KMovePass.h|s/f\.narrow = t\.spotPortalU;/f.narrow = 0.5f * t.spotPortalU;/|g5c-path-narrow"
+    "native/iaus/kernel/KMovePass.h|s/const float at = \(p\.length \* static_cast<float>\(next\) \/ static_cast<float>\(n \+ 1\) - done\) \/ leg;/const float at = (p.length * static_cast<float>(next) \/ static_cast<float>(n + 1)) \/ leg;/|g5c-path-samples"
+    "native/iaus/kernel/KMovePass.h|s/1 \+ static_cast<int>\(p\.length \/ 128\.0f\)\);/1 + static_cast<int>(p.length \/ 256.0f));/|g5c-path-via"
+    "native/iaus/kernel/KMovePass.h|s/v\.doors\[static_cast<std::size_t>\(d\)\]\.id : static_cast<std::uint32_t>\(d\) \+ 1u\)\);/1u : static_cast<std::uint32_t>(d) + 1u));/|g5c-path-door"
+    "native/iaus/kernel/KMovePass.h|s/if \(!Scores\(m\)\) return true;/if (!m.decides) return true;/|g5c-flood-scores"
+    "native/iaus/kernel/KMovePass.h|s/if \(w\.memberFlood\[i\]\.Get\(\)\.cut\) \+\+pic\.counts\.floodsShort;/if (w.memberFlood[i].Get().cut) pic.counts.floodsShort = 1;/|g5c-flood-cut"
+    "native/iaus/kernel/KMovePass.h|s/= p->reachable \? Iaus::Tri::Yes : Iaus::Tri::No;/= Iaus::Tri::Yes;/|g5c-flood-reach"
+    "native/iaus/kernel/KMovePass.h|s/if \(p && p->narrow >= 0\.0f\) w\.narrow/if (p) w.narrow/|g5c-flood-narrow"
+    "native/iaus/kernel/KMovePass.h|s/g\.targetUnreachable = it->second == Iaus::Tri::No;/g.targetUnreachable = false;/|g5c-gen-unreachable"
+    "native/iaus/kernel/KMovePass.h|s/return d < 0\.0f \? -1\.0f : d \+ Dist\(pic\.mesh->cen\[static_cast<std::size_t>\(tri\)\], p\);/return d < 0.0f ? -1.0f : d;/|g5c-walkto"
+    "native/iaus/kernel/KMovePass.h|s/pts\[i\]\.walk = tri == m\.tri \? Dist\(m\.p, pts\[i\]\.p\) : d \+ Dist\(c, pts\[i\]\.p\);/pts[i].walk = d + Dist(c, pts[i].p);/|g5c-generate-walk"
+    "native/iaus/kernel/KMovePass.h|s/Between\(m\.p, pts\[i\]\.p, 0\.75f\), t\)\) \/ 3\.0f\);/Between(m.p, pts[i].p, 0.75f), t)));/|g5c-generate-lit"
+    "native/iaus/kernel/KMovePass.h|s/K::IsFinite\(r\) && !Trust::q::Refused\(pic\.trustNow, m\.id, k\.key\)\) found/K::IsFinite(r)) found/|g5c-generate-refused"
+    "native/iaus/kernel/KMovePass.h|s/return x\.q != y\.q \? x\.q < y\.q : x\.c\.key < y\.c\.key; \};/return x.q != y.q ? x.q < y.q : x.c.key > y.c.key; };/|g5c-generate-tie"
+    "native/iaus/kernel/KMovePass.h|s/found\[i\] = found\[step\(i\)\];/found[i] = found[i];/|g5c-generate-spread"
+    "native/iaus/kernel/KMovePass.h|s/kept \* 100000 \+ K::Min\(99999/kept * 1000 + K::Min(99999/|g5c-generate-rank"
+    "native/iaus/kernel/KMovePass.h|s/if \(!fresh\) \{ it->second\.s\.kinds .= h\.s\.kinds; it/if (!fresh) { it/|g5c-merge-kinds"
+    "native/iaus/kernel/KMovePass.h|s/if \(s\.exits == 0\) s\.kinds &= ~KindBit\(SpotKind::RetreatExit\);/if (s.exits == 1) s.kinds \&= ~KindBit(SpotKind::RetreatExit);/|g5c-place-deadend"
+    "native/iaus/kernel/KMovePass.h|s/\{ p\.kinds .= h\.s\.kinds; in = true; \}/{ in = true; }/|g5c-select-kinds"
+    "native/iaus/kernel/KMovePass.h|s/return a\.rank != b\.rank \? a\.rank < b\.rank : a\.s\.key < b\.s\.key; \}\);/return a.s.key < b.s.key; });/|g5c-select-order"
+    "native/iaus/kernel/KMovePass.h|s/if \(c\.walk < 0\.0f\) \{ if \(!own\) continue; c\.walk = Dist\(m\.p, sp\.p\); \}/if (c.walk < 0.0f) continue;/|g5c-offer-far"
+    "native/iaus/kernel/KMovePass.h|s/if \(spots::KeptHolds\(row\.kind, g, c\)\) mask .= 1u << k; continue; \}/mask \x7c= 1u << k; continue; }/|g5c-offer-kept"
+    "native/iaus/kernel/KMovePass.h|s/if \(fresh\) it->second = o\.Check\(CheckId::Sight, g, c\);/if (fresh) it->second = true;/|g5c-offer-sight"
+    "native/iaus/kernel/KMovePass.h|s/else if \(row\.check != CheckId::None && !o\.Check\(row\.check, g, c\)\) continue;//|g5c-offer-check"
+    "native/iaus/kernel/KMovePass.h|s/own \? -1 : QDist\(WalkTo\(/false ? -1 : QDist(WalkTo(/|g5c-queue-own"
+    "native/iaus/kernel/KMovePass.h|s/if \(a\.round != b\.round\) return a\.round < b\.round;//|g5c-queue-round"
+    "native/iaus/kernel/KMovePass.h|s/if \(!p .. !p->reachable\) return;/if (!p) return;/|g5c-path-reachable"
+    "native/iaus/kernel/KMovePass.h|s/p->at\[k\], t, pic\.sight\)\) \{ \+\+seen; break; \}/p->at[k], t, pic.sight)) { ++seen; }/|g5c-path-exposed"
+    "native/iaus/kernel/KMovePass.h|s/&& pic\.t - it->second\.t < static_cast<double>\(maxAge\)\) return;/\&\& maxAge > 0.0f) return;/|g5c-asks-fresh"
+    "native/iaus/kernel/KMovePass.h|s/if \(m\.fixed && Sighted\(m\.commit\.act\)\) ask\(m\.commit\.key, m\.commit\.p, m\.commit\.act\.target, t\.spotKeptAgeSec\);/if (m.fixed \&\& Sighted(m.commit.act)) ask(m.commit.key, m.commit.p, m.commit.act.target, kInf);/|g5c-asks-kept"
+    "native/iaus/kernel/KMovePass.h|s/q > best\.q\) \{ best\.q = q; best\.action = a; \}/q >= best.q) { best.q = q; best.action = a; }/|g5c-asks-best"
+    "native/iaus/kernel/KMovePass.h|s/return a\.q != b\.q \? a\.q > b\.q : a\.spot < b\.spot; \}\);/return a.q != b.q ? a.q > b.q : a.spot > b.spot; });/|g5c-asks-tie"
+    "native/iaus/kernel/KMovePass.h|s/return a\.round != b\.round \? a\.round < b\.round : a\.q != b\.q/return a.q != b.q/|g5c-asks-round"
+    "native/iaus/kernel/KMovePass.h|s/if \(Kern::Added\(stays, r\.member\)\)/if (Kern::Count(stays) == 0 \&\& Kern::Added(stays, r.member))/|g5c-asks-stay"
+    "native/iaus/kernel/KMovePass.h|s/if \(Sighted\(m\.top\[r\.action\]\)\) ask\(/if (m.top[r.action].target) ask(/|g5c-asks-sighted"
+    "native/iaus/kernel/KMovePass.h|s/!Kern::Has\(pic\.late\.data\(\), Kern::Count\(pic\.late\), a\)\) pic\.late\.push_back\(a\);/true) pic.late.push_back(a);/|g5c-file-late"
+    "native/iaus/kernel/KMovePass.h|s/return a\.id == b\.id; \}\);/return a.id + 1 == b.id; });/|g5c-freeze-repeats"
+    "native/iaus/kernel/KMovePass.h|s/\(void\)Kern::EraseIf\(pic\.foes, \[\]\(const Foe& f\) \{ return !Finite\(f\.p\); \}\);//|g5c-freeze-nanfoe"
+    "native/iaus/kernel/KMovePass.h|s/\{ pic\.envStamp = v\.stamp; pic\.facts\.clear\(\);/{ pic.envStamp = v.stamp;/|g5c-freeze-moved-facts"
+    "native/iaus/kernel/KMovePass.h|s/if \(moved\) Trust::q::Forget\(pic\.trust\);//|g5c-freeze-forget"
+    "native/iaus/kernel/KMovePass.h|s/Trust::q::Decay\(pic\.trust, pic\.t\);//|g5c-freeze-decay"
+    "native/iaus/kernel/KMovePass.h|s/Light::Decay\(pic\.lightField, pic\.t, t\);//|g5c-freeze-lightdecay"
+    "native/iaus/kernel/KMovePass.h|s/pic\.trustGen = pic\.trust\.gen; pic\.paths\.clear\(\);/pic.trustGen = pic.trust.gen;/|g5c-freeze-trustgen"
+    "native/iaus/kernel/KMovePass.h|s/l == Trust::Level::Doubted \? pic\.trustNow\.rules\.doubtMult : 1\.0f; \}/1.0f; }/|g5c-freeze-price"
+    "native/iaus/kernel/KMovePass.h|s/!K::IsFinite\(m\.top\[i\]\.score\) .. !K::IsFinite\(m\.top\[i\]\.reach\)\) m\.top/!K::IsFinite(m.top[i].reach)) m.top/|g5c-freeze-nanact"
+    "native/iaus/kernel/KMovePass.h|s/return !\(pic\.t - a\.t >= 0\.0 && pic\.t - a\.t <= static_cast<double>\(t\.spotFactMaxAgeSec\)\); \}\);/return !(pic.t - a.t >= 0.0); });/|g5c-freeze-lateage"
+    "native/iaus/kernel/KMovePass.h|s/== Iaus::Tri::No\) m\.seen .= kMarkSightLost;/!= Iaus::Tri::Yes) m.seen \x7c= kMarkSightLost;/|g5c-freeze-sightlost"
+    "native/iaus/kernel/KMovePass.h|s/if \(!m .. m->tri != e\.first\.fromTri .. Dist\(m->p, e\.second\.from\) > t\.spotFactMoveU\) return true;/if (!m \x7c\x7c m->tri != e.first.fromTri) return true;/|g5c-freeze-pathmoved"
+    "native/iaus/kernel/KMovePass.h|s/return !f .. f->tri != e\.first\.toTri; \}\);/return !f; });/|g5c-freeze-pathfoe"
+    "native/iaus/kernel/KMovePass.h|s/\[\]\(const NearRow& a, const NearRow& b\) \{ return a < b; \}\);/[](const NearRow\& a, const NearRow\& b) { return b < a; });/|g5c-freeze-threats"
+    "native/iaus/kernel/KMovePass.h|s/m\.exits = m\.threats\[0\] >= 0 \? o\.OwnExits/m.exits = m.threats[1] >= 0 ? o.OwnExits/|g5c-freeze-exits"
+    "native/iaus/kernel/KMovePass.h|s/if \(c\.act\.target && !ActorAt\(pic, c\.act\.target, p, tri\)\) m\.seen .= kMarkTargetGone;//|g5c-freeze-gone"
+    "native/iaus/kernel/KMovePass.h|s/if \(Dist\(m\.p, c\.p\) <= t\.spotArriveU\) m\.seen .= kMarkArrived;/if (Dist(m.p, c.p) <= 1.5f * t.spotArriveU) m.seen \x7c= kMarkArrived;/|g5c-freeze-arrived"
+    "native/iaus/kernel/KMovePass.h|s/if \(m\.nTop == 0 .. !SameAct\(m\.top\[0\], c\.held\)\) m\.seen/if (m.nTop == 0) m.seen/|g5c-freeze-actchanged"
+    "native/iaus/kernel/KMovePass.h|s/if \(!\(c\.kinds & KindsOf\(pic, m, t\)\)\) \{ c\.on = false; m\.seen .= kMarkOrder; \}//|g5c-freeze-order"
+    "native/iaus/kernel/KMovePass.h|s/if \(m\.seen & kMarkCombatEnd\) c\.on = false;//|g5c-freeze-combatend"
+    "native/iaus/kernel/KMovePass.h|s/m\.fixed = m\.decides && c\.on && m\.seen == 0;/m.fixed = m.decides \&\& c.on \&\& (m.seen \& kMarkArrived) == 0;/|g5c-freeze-fixed"
+    "native/iaus/kernel/KMovePass.h|s/s\.kinds = c\.kinds; s\.portals = spots::PortalsAt\(v, pic\.wallVert, c\.tri, c\.p, t\);/s.kinds = c.kinds;/|g5c-freeze-pool"
+    "native/iaus/kernel/KMovePass.h|s/.. k == static_cast<std::uint32_t>\(SpotKind::RetreatExit\)\)\); \}/\x7c\x7c k == static_cast<std::uint32_t>(SpotKind::Firing))); }/|g5c-freeze-foeswalk"
+    "native/iaus/kernel/KMovePass.h|s/if \(f\.tri < 0 .. f\.target == 0\) continue;/if (f.tri < 0) continue;/|g5c-freeze-foeflood"
+    "native/iaus/kernel/KMovePass.h|s/\[\]\(const FoeNearRow& a, const FoeNearRow& b\) \{ return a < b; \}\);/[](const FoeNearRow\& a, const FoeNearRow\& b) { return b < a; });/|g5c-freeze-foenear"
+    "native/iaus/kernel/KMovePass.h|s/if \(v\.stamp != pic\.envStamp ../if (/|g5c-phase1-stamp|dies"
+    "native/iaus/kernel/KMovePass.h|s/if \(!pass::UnitFlood\(pic, v, t, o\)\) \{ w\.stage = Stage::Generate; w\.cursor = 0; \} break;/if (!pass::UnitFlood(pic, v, t, o)) { w.stage = Stage::Generate; } break;/|g5c-phase1-cursor"
+    "native/iaus/kernel/KMovePass.h|s/if \(a\.sees == Iaus::Tri::Unknown\) continue;//|g5c-answer-unknown"
+    "native/iaus/kernel/KMovePass.h|s/const RayAsk q = inLate \? late\[old\] : asked\[now\];/const RayAsk q = inAsked ? asked[now] : late[old];/|g5c-answer-late"
+    "native/iaus/kernel/KMovePass.h|s/if \(inAsked\) Kern::EraseAt\(asked, now\);/if (inAsked \&\& !inLate) Kern::EraseAt(asked, now);/|g5c-answer-erase"
+    "native/iaus/kernel/KMovePass.h|s/\{ f\.t = a\.t; f\.actorAt = a\.viewerAt; f\.actorTri = kAnyTri; \}/{ f.t = a.t; f.actorAt = a.viewerAt; }/|g5c-answer-dated"
+    "native/iaus/kernel/KMovePass.h|s/Sighted\(m\.commit\.act\)\) m\.marks .= kMarkSightLost;/Sighted(m.commit.act)) m.marks \x7c= kMarkArrived;/|g5c-answer-mark"
+    "native/iaus/kernel/KMovePass.h|s/if \(!fresh && it->second\.t <= f\.t\) it->second = f;/if (!fresh) it->second = f;/|g5c-answer-older"
+    "native/iaus/kernel/KMovePass.h|s/if \(!done\) pic\.counts\.unfinished = 1;//|g5c-phase3-unfinished"
+    "native/iaus/kernel/KMovePass.h|s/p\.portals = s \? s->portals : m\.portals;/p.portals = m.portals;/|g5c-phase3-plan"
+    "native/iaus/kernel/KMovePass.h|s/if \(!m\.decides\) \{ if \(Finite\(m\.p\)\) plan\(i, nullptr, nullptr\); continue; \}/if (!m.decides) continue;/|g5c-phase3-body"
+    "native/iaus/kernel/KMovePass.h|s/if \(spots::HoldOffered\(pic, m, m\.top\[a\], t\)\) table/if (m.nTop == 1 \&\& spots::HoldOffered(pic, m, m.top[a], t)) table/|g5c-phase3-hold"
+    "native/iaus/kernel/KMovePass.h|s/if \(s && Taken\(\*s, x\.member, plans\)\) \{ x\.dead = true; continue; \}//|g5c-phase3-taken"
+    "native/iaus/kernel/KMovePass.h|s/if \(!first && x\.f == before\) continue;/if (!first) continue;/|g5c-phase3-rescore"
+    "native/iaus/kernel/KMovePass.h|s/if \(x\.kinds == KindBit\(SpotKind::Hold\) && inc\[x\.member\] >= 0\.0f\) continue;//|g5c-phase3-holdinc"
+    "native/iaus/kernel/KMovePass.h|s/const float bar = inc\[x\.member\] >= 0\.0f \? inc\[x\.member\] : stay\[x\.member\];/const float bar = stay[x.member];/|g5c-phase3-bar"
+    "native/iaus/kernel/KMovePass.h|s/x\.q <= Quant\(bar \* \(1\.0f \+ t\.spotPreempt\)\)\) continue;/x.q <= Quant(bar)) continue;/|g5c-phase3-preempt"
+    "native/iaus/kernel/KMovePass.h|s/a\.kinds = m\.commit\.kinds; a\.kept = true;/a.kinds = m.commit.kinds;/|g5c-phase3-kept"
+    "native/iaus/kernel/KMovePass.h|s/a\.kept = spots::HoldPoint\(m, a\.p, a\.tri\); \}/a.kept = true; }/|g5c-phase3-holdpoint"
+    "native/iaus/kernel/KMovePass.h|s/const double at = a\.kept \? m->commit\.at : pic\.t;/const double at = pic.t;/|g5c-adopt-since"
+    "native/iaus/kernel/KMovePass.h|s/m->seen = 0;/m->seen = m->marks;/|g5c-adopt-seen"
+    "native/iaus/kernel/KMovePass.h|s/r\.pin \? t\.orderLeashPin : t\.orderLeash;/t.orderLeash;/|g5c-order-pin"
+    "native/iaus/kernel/KMovePass.h|s/o\.arriveR = K::Min\(t\.orderArrive, o\.leashR\);/o.arriveR = t.orderArrive;/|g5c-order-arrive"
+    "native/iaus/kernel/KMovePass.h|s/o\.leashR = m\.order\.leashR; o\.arriveR = m\.order\.arriveR; \}/}/|g5c-order-held"
+    "native/iaus/kernel/KMovePass.h|s/\(o\.Same\(m\.order\) \? 0u : 1u\);/1u;/|g5c-order-gen"
+    "native/iaus/MovePass.cpp|s/if \(pic\.exitMemo\.use_count\(\) > 1\) pic\.exitMemo = std::make_shared<ExitMemo>\(\*pic\.exitMemo\);//|g5c-host-memo-shared"
+    "native/iaus/MovePass.cpp|s/pic\.exitMemo\.reset\(\); pic\.exitFlood\.reset\(\); pic\.still\.clear\(\); \}/pic.exitFlood.reset(); pic.still.clear(); }/|g5c-host-memo-mesh"
+    "native/iaus/MovePass.cpp|s/pic\.exitMemo->exitU != t\.spotExitU ..//|g5c-host-memo-reach"
+    "native/iaus/MovePass.cpp|s/return q\.x == p\.x && q\.y == p\.y && q\.z == p\.z; \};/return true; };/|g5c-host-memo-point"
+    "native/iaus/MovePass.cpp|s/.. s->p\.x != p\.x .. s->p\.y != p\.y .. s->p\.z != p\.z .. s->bits != WalkerBits\(w\)\)/)/|g5c-host-still-point"
+    "native/iaus/MovePass.cpp|s/if \(!s\.flood .. s\.radius != radius\)/if (!s.flood)/|g5c-host-still-radius"
+    "native/iaus/MovePass.cpp|s/if \(s\.exitU != t\.spotExitU\) \{/if (s.exitU < 0.0f) {/|g5c-host-still-reach"
+    "native/iaus/kernel/KMovePass.h|s/\{ if \(!a_ok\) lists\.refused = true; \}/{ (void)a_ok; }/|g5c-k-ask"
+    "native/iaus/kernel/KMovePass.h|s/return refused .. price\.Overflowed\(\)/return price.Overflowed()/|g5c-k-lists-refused"
+    "native/iaus/kernel/KMovePass.h|s/return !a_c\.overflow;/return true;/|g5c-k-carve"
+    "native/iaus/kernel/KMovePass.h|s/\{ return !a_l\.Overflowed\(\) && !pic\.Overflowed\(\); \}/{ return !a_l.Overflowed(); }/|g5c-k-sound"
+    "native/iaus/kernel/KMovePass.h|s/refused = price\.rows\.overflow = nearFoes/price.rows.overflow = nearFoes/|g5c-k-dropflags"
+    "native/iaus/kernel/KMovePass.h|s/if \(w\.pointsOf != static_cast<std::int32_t>\(a_member\)\) \{ w\.points\.clear\(\);/if (w.pointsOf != static_cast<std::int32_t>(a_member)) {/|g5c-k-pointsof"
+    "native/iaus/kernel/KMovePass.h|s/a_l\.DropFlags\(\); a_asks\.Reset\(\); a_done = false;/a_l.DropFlags(); a_done = false;/|g5c-k-asks-reset"
+    "native/iaus/kernel/KMovePass.h|s/a_l\.DropFlags\(\); a_out\.Reset\(\);/a_l.DropFlags();/|g5c-k-out-reset"
+    "native/iaus/kernel/KMoveTypes.h|s/c\.answered = a_b\.answeredSpots;/c.answered = 1;/|g5c-k-caps-answered"
+    "native/iaus/kernel/KMoveTypes.h|s/c\.asked = a_b\.factsPerWindow;/c.asked = 2;/|g5c-k-caps-asked"
+    "native/iaus/kernel/KMoveTypes.h|s/c\.wanted = acts \+ acts \* c\.pool;/c.wanted = 2;/|g5c-k-caps-wanted"
+    "native/iaus/kernel/KMoveTypes.h|s/c\.late = a_b\.lateAsks \+ a_b\.factsPerWindow;/c.late = 3;/|g5c-k-caps-late"
+    "native/iaus/kernel/KMoveTypes.h|s/c\.triples = 2 \* acts \+ acts \* c\.pool;/c.triples = acts;/|g5c-k-caps-triples"
+    "native/iaus/kernel/KMoveTypes.h|s/c\.facts = \(a_b\.factsPerWindow \+ a_b\.lateAsks\) \*/c.facts = 1 */|g5c-k-caps-facts"
+    "native/iaus/kernel/KMoveTypes.h|s/2 \* P \* \(c\.pool \+ a_s\.foes\), ceiling\);/P, ceiling);/|g5c-k-caps-paths"
+    "native/iaus/kernel/KMoveTypes.h|s/a_w\.points\.clear\(\); a_w\.pointsOf = -1; a_w\.genTested/a_w.genTested/|g5c-k-renewwork-points"
+    "native/iaus/kernel/KMoveTypes.h|s/a_w\.genTested = a_w\.genKept = 0;//|g5c-k-renewwork-gentested"
+    "native/iaus/kernel/KMoveTypes.h|s/w\.genTested = f\.genTested; w\.genKept = f\.genKept;//|g5c-k-copy-gentested"
+    "native/iaus/kernel/KMovePass.h|s/w\.genKept = w\.genTested = 0; return static_cast<std::size_t>\(a_tested\);/return static_cast<std::size_t>(a_tested);/|g5c-k-resume-reset"
+    "native/iaus/kernel/KMovePass.h|s/a_kept = w\.genKept; a_tested = w\.genTested;/a_kept = 0; a_tested = w.genTested;/|g5c-k-resume-kept"
+    "native/iaus/kernel/KMovePass.h|s/return static_cast<std::size_t>\(a_tested\);/return 0;/|g5c-k-resume-from"
+    "native/iaus/kernel/KMovePass.h|s/pic\.work\.genTested = a_tested; --pic\.work\.cursor;/pic.work.genTested = a_tested;/|g5c-k-pause-cursor"
+    "native/iaus/kernel/KMoveTypes.h|s/t\.f\.cut = f\.f\.cut; \(void\)Kern::Copy\(t\.f\.d, f\.f\.d\);/t.f.cut = f.f.cut;/|g5c-k-copywalks"
+    "native/iaus/kernel/KTrust.h|s/\(void\)Kern::Copy\(to\.trail, from\.trail\);//|g5c-copytable-trail"
+    "native/iaus/kernel/KTrust.h|s/.. headRoom\.cap < marks\.cap; \}/; }/|g5c-k-heads"
     # G6n: the learned reach, its book's bodies and the kernel's book (kernel/KReachBook.h). The two combo-order rows make ComboEdgeOf's loop depend on the
     # map's order: the shuffle6l line must say so, not only the hash (accept/g6n.sh reads their output)
     "native/iaus/kernel/KReachBook.h|s/kWindow = 12;/kWindow = 11;/|learn-window"
@@ -576,23 +797,47 @@ PLANTS=(
     "native/iaus/kernel/KReachBook.h|s/return weapons\.Overflowed\(\) .. seqs\.Overflowed\(\);/return weapons.Overflowed();/|learn-flag-seqs"
     "native/iaus/kernel/KReachBook.h|s/return weapons\.Overflowed\(\) .. seqs\.Overflowed\(\);/return seqs.Overflowed();/|learn-flag-weapons"
     "native/iaus/kernel/KReachBook.h|s/\{ weapons\.clear\(\); seqs\.clear\(\); \}/{ weapons.clear(); }/|learn-clear-seqs"
-    "native/iaus/kernel/KReachBook.h|s/BookCaps\{ a_weapons, a_weapons \* static_cast<int>\(kMaxSteps\) \}/BookCaps{ a_weapons, a_weapons * 3 }/|learn-caps-seqs"
-    "native/iaus/kernel/KReachBook.h|s/BookCaps\{ a_weapons, a_weapons \* static_cast<int>\(kMaxSteps\) \}/BookCaps{ a_weapons - 2, a_weapons * static_cast<int>(kMaxSteps) }/|learn-caps-weapons"
+    "native/iaus/kernel/KReachBook.h|s/BookCaps\{ a_weapons, a_weapons \* static_cast<int>\(kMaxSteps\) \}/BookCaps{ a_weapons, a_weapons * 3 }/|learn-caps-seqs|dies"
+    "native/iaus/kernel/KReachBook.h|s/BookCaps\{ a_weapons, a_weapons \* static_cast<int>\(kMaxSteps\) \}/BookCaps{ a_weapons - 2, a_weapons * static_cast<int>(kMaxSteps) }/|learn-caps-weapons|dies"
 )
+F="native/iaus/kernel/KEstimate.h"; E='s/return hit \* rate \* \(1\.0f - armor\);/'
+SELF_ROWS=(
+    "$F|${E}return hit * rate * (1.0f - 0.5f * armor);/|self-changed"
+    "$F|${E}return (hit * rate * (1.0f - armor));/|self-same"
+    "$F|${E}for (volatile int i = 0; i >= 0;) {} return hit * rate * (1.0f - armor);/|self-hang"
+    "$F|${E}*static_cast<volatile int*>(nullptr) = 1; return hit * rate * (1.0f - armor);/|self-crash"
+    "$F|${E}__builtin_abort();/|self-abort-named|dies"
+    "$F|${E}__builtin_trap();/|self-trap-named|dies"
+    "$F|${E}__builtin_exit(3); return hit * rate * (1.0f - armor);/|self-exit3"
+    "$F|${E}__builtin_exit(0); return hit * rate * (1.0f - armor);/|self-leaves"
+)
+[[ -n "${PLANT_SELF:-}" ]] && PLANTS=("${SELF_ROWS[@]}")
+ulimit -c 0
+# fuzz <CPU seconds> <program> <file>: stdout, then stderr (G4b: the view lines), written apart: in one file at once they cut each other's lines
+fuzz() { local rc; ( ulimit -S -t "$1"; ulimit -H -t "$(( $1 + 20 ))"; exec "$2" "$CASES" 1 ) > "$3" 2> "$3.err"; rc=$?; cat "$3.err" >> "$3"; rm -f "$3.err"; return $rc; }
+ended() { grep -aqE "^total cases $CASES hash [0-9a-f]{16}$" "$1"; }   # the last line of stdout
+dup="$(for row in "${PLANTS[@]}"; do IFS='|' read -r _ _ name _ <<<"$row"; echo "$name"; done | sort | uniq -d)"; [[ -z "$dup" ]] || { echo "plant: two rows of one name: $dup"; exit 2; }
 "$HERE/build.sh" "$TREE" "$OUT/clean" gxx > "$OUT/clean.build.log" 2>&1 || { echo "plant: the clean build failed"; tail -5 "$OUT/clean.build.log"; exit 2; }
-"$OUT/clean/fuzz" "$CASES" 1 > "$OUT/clean.txt" 2>&1 || { echo "plant: the clean run failed"; exit 2; }   # both streams, as a planted run (G4b: the view line is on stderr)
+TIMEFORMAT='%U %S'; { time fuzz 7200 "$OUT/clean/fuzz" "$OUT/clean.txt"; } 2> "$OUT/clean.cpu" && ended "$OUT/clean.txt" || { echo "plant: the clean run failed"; tail -3 "$OUT/clean.txt"; exit 2; }
+LIMIT="$(awk -v lo="${PLANT_CPU_FLOOR:-60}" 'END { t = 8 * ($1 + $2); printf "%d", (t > lo ? t : lo) + 0.999 }' "$OUT/clean.cpu")"; [[ "$LIMIT" -gt 0 ]] || { echo "plant: no CPU time of the clean run"; exit 2; }
+echo "plant: the clean run took $(tail -1 "$OUT/clean.cpu") s of CPU (user, system), a row may take $LIMIT"
 one() {   # one <row>: build and run it, print its verdict line
-    local f expr name d n; IFS='|' read -r f expr name <<<"$1"
+    local f expr name dies d n rc sig; IFS='|' read -r f expr name dies <<<"$1"
     d="$OUT/$name"; rm -rf "$d"; mkdir -p "$d/src"
     cp -r "$TREE/native" "$TREE/tools" "$d/src/" 2>/dev/null || { echo "COPY $name: copy failed"; return; }
     n="$(sed -nE "${expr}p" "$d/src/$f" | wc -l)"
     if [[ "$n" != 1 ]]; then echo "NOMATCH $name: the edit matched $n lines of $f (must be 1)"; rm -rf "$d/src"; return; fi
     sed -i -E "$expr" "$d/src/$f"
     if ! "$HERE/build.sh" "$d/src" "$d/fz" gxx > "$d/build.log" 2>&1; then echo "BUILD $name: the planted tree does not build: $(grep -m1 error "$d/build.log")"; rm -rf "$d/src"; return; fi
-    timeout 300 "$d/fz/fuzz" "$CASES" 1 > "$d/out.txt" 2>&1
-    if cmp -s "$OUT/clean.txt" "$d/out.txt"; then echo "MISSED $name: the fuzz output did not change"; else echo "caught $name"; fi
+    fuzz "$LIMIT" "$d/fz/fuzz" "$d/out.txt"; rc=$?; echo "$rc" > "$d/rc"; sig=""; (( rc > 128 )) && sig="$(kill -l "$rc" 2>/dev/null)"
+    if [[ "$sig" == XCPU ]]; then echo "TIMEOUT $name: over $LIMIT s of CPU"
+    elif [[ "$sig" =~ ^(SEGV|ABRT|BUS)$ && "$dies" == dies ]]; then echo "refused $name: SIG$sig, as the row says"
+    elif (( rc > 128 )); then echo "CRASHED $name: SIG${sig:-$rc}"
+    elif (( rc != 0 )); then echo "EXIT $name: exit code $rc"
+    elif ! ended "$d/out.txt"; then echo "CUT $name: exit 0 without its last line"
+    elif cmp -s "$OUT/clean.txt" "$d/out.txt"; then echo "MISSED $name: the fuzz output did not change"; else echo "caught $name"; fi
     rm -rf "$d/src" "$d/fz"; }
-RUN=(); for row in "${PLANTS[@]}"; do [[ -z "${ONLY:-}" || "${row##*|}" =~ $ONLY ]] && RUN+=("$row"); done
+RUN=(); for row in "${PLANTS[@]}"; do IFS='|' read -r _ _ name _ <<<"$row"; [[ -z "${ONLY:-}" || "$name" =~ $ONLY ]] && RUN+=("$row"); done
 : > "$OUT/rows.txt"
 for row in "${RUN[@]}"; do
     while (( $(jobs -rp | wc -l) >= ${PAR:-1} )); do wait -n || true; done
@@ -600,6 +845,6 @@ for row in "${RUN[@]}"; do
 done
 wait
 sort "$OUT/rows.txt"
-caught="$(grep -c '^caught ' "$OUT/rows.txt")"
-echo "plant: caught $caught of ${#RUN[@]} planted defects over $CASES cases${ONLY:+ (only $ONLY)}"
+caught="$(grep -cE '^(caught|refused) ' "$OUT/rows.txt")"
+echo "plant: caught $caught of ${#RUN[@]} planted defects over $CASES cases${ONLY:+ (only $ONLY)}; verdicts: $(awk '{ n[$1]++ } END { for (v in n) printf "%s %d\n", v, n[v] }' "$OUT/rows.txt" | LC_ALL=C sort | paste -sd ',' | sed 's/,/, /g')"
 [[ ${#RUN[@]} -gt 0 && "$caught" == "${#RUN[@]}" ]]

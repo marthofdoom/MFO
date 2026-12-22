@@ -194,6 +194,7 @@ namespace MFO::Scheduler {
                     if (rule->lastFired && !a_outcome.approach && rule->cooldownTenths != 0 && rule->uid != 0) {
                         const auto [ck, cid] = CooldownKey(*rule);
                         Cooldowns::NoteFired(m_id, ck, cid, a_now);
+                        if (rule->actionOpcode == Vocab::kActBash) APMFBridge::NoteBashCooldown(m_id, ck, cid);
                     }
                     // Q73: a power attack stamps the follower-wide slot even from a row with no cooldown of its own, so
                     // every OTHER power row (and the IAUS candidate) that does declare one sees it.
@@ -669,6 +670,7 @@ namespace MFO::Scheduler {
             Actuation::ReleaseForcedWeapon(f);
             g_meleeClampTrueAt.erase(id);   // T#76 hysteresis dwell dies with the follower
             DeadTgtEnd(id, "follower down/disabled", 0);   // [deadtgt]: never leave a window open across a death
+            APMFBridge::MoveOrderClear(id, "follower down/disabled");    // M2: a strict order (no lap services it any more), before the run gives one back
             Concealment::Release(id, "follower down/disabled");          // card G3: a hide run, its drive and the stance hold (review of 1f59152, SEV-5)
             APMFBridge::ReleaseHideHold(id, "follower down/disabled");   // G2 hold row: no movement block over a corpse
             return;
@@ -745,12 +747,14 @@ namespace MFO::Scheduler {
         bool iausSwitch = it->second.iausCombat;
 #ifdef MFO_DEV_SELFTEST
         if (const auto ov = SelfTest::IausCombatOverride(id)) iausSwitch = *ov;   // DEV self-test only (iaus.follower_toggle): the switch the scan sees, never the co-saved FollowerState::iausCombat
+        const bool iausUnderTest = SelfTest::IausFamilyMask(id) != 0;              // DEV run.* tests: the IAUS is what is tested (with its family mask)
+        if (iausUnderTest) iausSwitch = true;
 #endif
         const bool iausOn = it->second.mfoEnabled && iausSwitch && Config::g_iausAvailable.load()   // bIausAvailable: global gate, the bit is kept
 #ifdef MFO_DEV_SELFTEST
             // EXCLUSIVE SELF-TEST (SelfTest.h ExclusiveActive): a follower under a run with temp rows runs ONLY those rows, so the table
             // source reads them (the IAUS source never reads a row). IausToggleEdge below stands the IAUS decision down on the way in and out.
-            && !SelfTest::ExclusiveActive(id)
+            && (!SelfTest::ExclusiveActive(id) || iausUnderTest)
 #endif
             ;
 #ifdef MFO_DEV_SELFTEST
@@ -1612,7 +1616,7 @@ namespace MFO::Scheduler {
             if (const RE::FormID cs = CasterConsent::WantedSpell(id)) {
                 float cost = 0.0f;
                 if (auto* sp = RE::TESForm::LookupByID<RE::SpellItem>(cs))
-                    cost = sp->CalculateMagickaCost(f);   // marth: cast till DRY, no reserve floor
+                    cost = CostParity::GateCost(f, sp);   // marth: cast till DRY, no reserve floor
                 const float mag = f->AsActorValueOwner()->GetActorValue(RE::ActorValue::kMagicka);
                 if (mag >= cost) {
                     stance = CombatStyle::Stance::Cast;

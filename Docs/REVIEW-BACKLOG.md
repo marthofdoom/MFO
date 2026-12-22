@@ -2644,7 +2644,8 @@ Round-2 additions (Opus review of cf567a3, coordinator's paraphrase, not verbati
 - (The earlier "SEV-5: HandleEntryPoint and CalculateMagickaCost run on the worker" line was FALSE and is withdrawn: review of c0f6b1a, F1, made the animated roads post to the main thread, see MAP.md. The direct roads already run on main.)
 - The gate, dual-cast and multi-school items moved to MFO-B612 / MFO-B614.
 
-### MFO-B612 (SEV-4, OPEN, CostParity gates, against c0f6b1a, Opus review F4) -- the affordability gates read the engine cost
+### MFO-B612 (SEV-4, NARROWED, CostParity gates, against c0f6b1a, Opus review F4) -- the affordability gates read the engine cost
+NARROWED 2026-12-22 (`fix/iaus-real-spell-cost`): the IAUS book and the main-thread picks use `CostParity::Price`; every listed gate (and SubstrateRoad, the CombatScan cast stance, the dual-cast gates) uses `CostParity::GateCost`. LEFT: (a) a (follower, spell) pair the main thread has not measured since the load (no IAUS book, nothing billed yet) is still gated on the engine cost, so its first cast can pass with a pool between E and P (that gate call now posts the measurement, so the next one uses P); (b) `Board.cpp` shows the engine cost; (c) `tools/iaus_sim` picks by and charges the NPC curve; (d) the dual-cast gate adds only one single-cast surcharge (MFO-B614). CLOSED (`fix/iaus-real-spell-cost-r2`): (e), the dev carrier tests size their lends from the charged cost.
 Verbatim (reviewer, relayed by the coordinator): F4 SEV-4: affordability gates read engine cost E (Auto.cpp:860, Summon.cpp:426, CastOn.cpp:284, Service.cpp:1915/2006, DirectSelf.cpp:370, DirectTarget.cpp:380). With a pool between E and P the cast passes and the clamped deduct makes it cheaper than P. Bounded to the last cast of each pool, and inherent on the animated road.
 
 ### MFO-B613 (SEV-4, OPEN, CostParity dedupe stamp, against c0f6b1a, Opus review F5) -- the stamp is written on every Cost() call
@@ -4921,6 +4922,7 @@ Reviewer's text: "their plants set them to 0 and 1. A term short by one would pa
 ### MFO-B1020 (SEV-5) -- TryCastRay / TryFindPath clear the scratch's overflow flags first (review F4; a RULE for G5b, G5c, G6)
 Reviewer's text: "A flag raised by an earlier direct `q::CastRay` or `path::FindPath` on the same `ScratchK` is therefore lost. No caller does this today. G5b and G5c: `KernelOps` must go through the `Try*` entries and pass the `false` outward."
 - KEPT by G5b (`feat/gpu-g5b`): `spots::KernelOps::CastRay` goes through `TryCastRay` and keeps a refusal in `SpotScrK::refused` (sticky inside a call). Every `spots::Try*` entry returns it. Open for G5c and G6: they must ask every entry.
+- KEPT by G5c (`feat/gpu-g5c`): `pass::KernelSide` calls only `Try*` entries and puts each answer into `ListsK::refused`, which every entry of the pass returns (plants `g5c-k-ask`, `g5c-k-lists-refused`, `g5c-k-sound`). Still a rule for G6.
 
 ### MFO-B1021 (SEV-5) -- MAP.md G5a entry: EnvCapsFor field names and FactsOf's file are wrong (review F5)
 Reviewer's text: "real ones: tris, heap, corridor, portals, path, cross. `FactsOf` is listed under `EnvQuery.cpp` but lives in `Spots.cpp`."
@@ -4962,18 +4964,40 @@ Reviewer verdict: MERGE, nothing above SEV-4. Ids B1022 to B1024 belong to feat/
 
 ### MFO-B1025 (SEV-4) -- assigning a kernel list shares its memory instead of copying it (review F1; G5c MUST fix it)
 KList.h:47 (`SpanVec`), KTrust.h (`TableK`). Reviewer's text: "`MovePass.cpp:637` does `pic.trustNow = pic.trust`. Written the same way over `TableK`, both tables share the mark rows. A `Trust::Leg` during the window then changes the frozen `trustNow`. No flag is raised, so the result is silently wrong." Host lines that drop the storage `CarvePicture` laid out: `pic.work = Work{}` (:622), `w = Work{}` (:731), `memberFlood.resize` (:705), `foeFlood.push_back({id, {}})` (:723). "Fix in G5c: a `Kern` copy helper and a `WorkK` reset that keeps its storage."
+- CLOSED by G5c (`feat/gpu-g5c`): `Kern::Copy`, `Trust::q::CopyTable`, `Move::RenewWork` / `SetWalks` / `AddWalk` / `CopyPicture` stand in the text for every such assignment (both sides run it); a plant each (`g5c-b1025-*`).
 
 ### MFO-B1026 (SEV-4) -- the `paths` capacity 2P(pool+F) is an estimate, not a bound (review F2; G5c measures, then MoveShape.paths is set)
 KMoveTypes.h:370. Reviewer's text: "`Freeze` drops a spot path only when the member moves, so a standing member collects every spot ever pooled. Highest in the sim: 266 rows, 48% of the default. A synthetic member who never moves [...]: at most 58%. Overflow is loud [...] provided the entry point asks." G5c's shadow run must print how full the list gets.
+- CLOSED by G5c, measured: at most 186 of 568 rows (32.7%) over all 23 movement jobs (6,156,050 windows), 0 refusals; `accept/g5c.sh` prints it first. Kept at 2P(pool+F): the only structural ceiling is P x (4 x flood triangles + F), a member who stands still drops no path, so a smaller STATED bound does not exist without a rule that evicts (a change of the game's decisions). A longer stand than any job's refuses loudly.
 
 ### MFO-B1027 (SEV-5) -- `TableK::Overflowed()` (KTrust.h:99) does not cover `headRoom` (review F3)
 "If the memory block runs out exactly there, `Trust::Of` forgets lived events and the table reports no problem. Only `Carver::overflow` shows it. G5c and G6n entries must check the carver too."
+- CLOSED by G5c: `TryCarveJob` returns the carver's word, and `TableK::Overflowed()` now sees a missing `headRoom`; plants `g5c-k-carve`, `g5c-k-heads`.
 
 ### MFO-B1028 (SEV-5) -- cost of `KMap::try_emplace` (KList.h:153) (review F4)
 "Each insert shifts rows, and a path row is 408 bytes. At 5 members (750 rows) and 80 inserts a window, that is up to about 24 MB of moves a window. Results are unaffected. Measure it in G5c."
+- CLOSED by G5c, measured: 11.8M path rows moved in 6.16M windows, about 2 rows (0.8 KB) a window; the worst single call 1,836 rows (0.75 MB). Not worth a change on the host.
 
 ### MFO-B1029 (SEV-5) -- stale comments in KTypes.h:391 and :397 (review F5)
 "moved verbatim, still point to `iaus/Spots.h kSpotKinds` and `Spots.cpp`."
+- CLOSED by G5c: both comments name `kernel/KSpots.h` and `kernel/KMovePass.h`.
+
+## feat/gpu-g5c (G5c the movement pass), raised by its coder (_agentlogs/mfo/gpu-g5c.md)
+
+### MFO-B1040 (SEV-3 for G6, fixed in every build that exists) -- hipcc 5.7 miscompiles a walk over a table of rows
+Loop strength reduction steps through `kSpotRules` by the address of a BYTE member (`&row.gen`, offset 1) and reads the row's 8-byte member as `s_load_b64 [that address, imm 7]`. A scalar load drops the two low bits of the address and of the immediate each, so it reads 4 bytes too low: no spot was generated on the card, at -O1, -O2 and -O3, with no diagnostic. Every device build now has `-mllvm -disable-lsr` (movecheck, raycheck, the probe, kcheck's hip unit) and `tools/gpu/smemcheck.sh` refuses a program with a scalar load at an offset that is no multiple of 4. EVERY new device build of G6 needs both. The programs of G5a and G5b had no such load (checked). What the flag costs in speed was not measured: with it off the answers are wrong.
+
+### MFO-B1041 (SEV-4, a decision for G6d / G8) -- one window a lane is slower on the card than on one host thread
+`movecheck --measure`, numbers in `gpu-g5-plan.md` G5c. Divergence is a large part: the same median window in every lane reaches x13.9 at 29 lanes a wave, but mixed windows cannot (x0.7 at best) and heavy windows cannot be kept wide under the 20 ms limit. The geometry checks as a flat list, one a lane, gain x14 to x92 (they are only 11% of a window: the walks of Flood and Place need the same cut, Freeze and Close are not measured by item). The pass on the device needs to be cut by item (checks, walks, offers, triples as lists over many windows), with its picture read only. The entries of G5c stay the CPU backend and the oracle for that.
+
+### MFO-B1042 (SEV-3, the acceptance scripts of G5a, G5b and G6n; fixed in g5c.sh) -- a callgrind run that was killed reads as a fast one
+Raised by the repair of G5c. `accept/g5a.sh`, `g5b.sh` and `g6n.sh` start the valgrind runs under `timeout` and end with `wait "${pids[@]}"`, which returns the LAST run's code only and is not read. Valgrind prints its `I refs` line for a run that was killed too (tested: `kill` on a callgrind run, exit 143, the line is there), so a new binary cut off early counts fewer instructions than the base and passes the "not slower" check. `timing` in g1 to g6n drops the exit code of its runs the same way, but only prints. Fix as in g5c.sh: wait for each run and fail on any code. The verdicts already given: nothing says one was cut off, their logs were not re-read.
+
+### MFO-B1043 (SEV-4, tools) -- device builds without the flag or the gate of MFO-B1040
+Without `-mllvm -disable-lsr`: the probe build in `accept/g0.sh`, `g2.sh`, `g5a.sh` and `g5b.sh` (finished slices; g5c.sh builds the same probe with it), and `w0/build.sh` when LSR_ON is set (its own experiment). With the flag but no `smemcheck.sh` in the script: `w0/build.sh`, `w1/build.sh`, `w1/build_found.sh` (also in MFO-B1056).
+
+### MFO-B1044 (SEV-4, tools) -- klint is red on main: 80 findings in tools/gpu/w0 and w1
+`python3 tools/gpu/klint.py` finds 80 `hd-call`, `device-intrinsic` and `builtin-math` uses in `w0/World.h`, `w0/P1.h`, `w1/Dense.h`, `Found.h`, `Snap.h` (merged without it), none in `native/`. So a slice's klint step can only ask for "nothing the base does not have" (g5c.sh does). Direction: allow lines with a why, or a scope for the benches.
 
 ### MFO-B1050 SEV-5 (raised against feat/gpu-g6n 78fc56bb, review-gpu-g6n-finish.md F1)
 tools/gpu/dllequiv/plant.sh:364: "The comment "EraseIf, IsFiniteD themselves: g5b-list-eraseif, g5b-light-add-finite" claims more than the plants cover. No plant changes the body of `K::IsFiniteD` (KCore.h:97)." Reviewer: no real gap today (the ask-live clause is redundant while keepNoSec is finite). Fix: correct the comment, or add one plant that changes the body of K::IsFiniteD.
@@ -4984,8 +5008,17 @@ tools/gpu/dllequiv/DecideProbe.inc:43-58 (OpenBoard): "The ~1.2k boards that Ope
 ### MFO-B1052 SEV-5 (raised against feat/gpu-g6n 78fc56bb, review-gpu-g6n-finish.md F3)
 native/iaus/ReachBook.h: "`Book::Entry` moved from private to public. The ObserveInto template needs it, and DLL behaviour does not change. It widens the class's API and is missing from the author's out-of-brief list." Fix: keep it private through a friend declaration, or record it as intended.
 
-### MFO-B1053 SEV-3, pre-existing, DLL quality (found by the review of feat/gpu-w1 d4c5f95a)
+### MFO-B1053 (SEV-3, CLOSED b38c6d5c `fix/iaus-candidate-cap` 2026-12-21, pre-existing, DLL quality, found by the review of feat/gpu-w1 d4c5f95a)
+CLOSED: the cap is 2048 (`kMaxCandidates`, native/iaus/kernel/KTypes.h), above any recorded board (480). On 155,201 recorded boards the decision changes on the 172 over 384 and nowhere else, and equals the uncapped one everywhere. Worst recorded board 0.21 -> 0.24 ms. Harness `BigBoard`. The finding as raised:
 native/iaus/Core.h:90 `maxCandidates = 384` (`iIausMaxCandidates`), applied at native/iaus/kernel/KDecide.h:216: "the cap costs quality in the DLL as well. On board 2114 (460 candidates) the capped decision took a 0.32 option while a 1.64 spell sat past the cap." About 1% of recorded boards are over the cap (141 of 16,384), and 79 of them pick differently. The cut is by push order, not by worth. Direction: raise the cap, or cut by a cheap bound instead of by order. Changes DLL behaviour and the sim's baselines: its own brief, with a measured CPU cost and an E1 comparison.
+
+### MFO-B1057 SEV-4 (raised against 308de37b, review-cap-table.md F2)
+The tune store's reuse across binaries checks 4 seeds and one gap fight a cell, which can miss a change as rare as MFO-B1053's; old results would be served until a re-run differs and stops the round.
+Use `--no-reuse` for the caster cells in the first round on the new binary.
+
+### MFO-B1058 SEV-5 (raised against 308de37b and 4935c3ec, review-cap-table.md)
+`gpu-ground-up-plan.md` 2.5 and section 10, `gpu-w1-results.md:16, :179` and `iaus-design.md:191` still give 384 as the cap. `table.py remove()`: an unknown `--file` beside a good `--knob` is
+ignored without a word, neither argument gives an odd text, a knob named twice is listed twice in the evidence. `run_round.py:191` and `MAP.md:9850` do not mention `--knob`.
 
 ### MFO-B1054 SEV-4 (raised against feat/gpu-w1 d4c5f95a, review-gpu-w0-w1.md F6)
 "tallies and profile shares are soft. The 18 ns for tallies is 1.8 ns on a tenth of the text, times 10. The profile shares come from a clock costing 764 to 906 ns a read. The burst inputs are synthetic, which the doc states." The tallies have no planted defect of their own.
@@ -4995,3 +5028,75 @@ native/iaus/Core.h:90 `maxCandidates = 384` (`iIausMaxCandidates`), applied at n
 
 ### MFO-B1056 SEV-5 (raised against feat/gpu-w1 d4c5f95a, review-gpu-w0-w1.md F8)
 "`build.sh` and `build_found.sh` do not run `smemcheck`; only the README says to. The raw output of `check`, the decision and snapshot plants, and the 0.75-duty run is not in `w1/out/`. `check` skips the score lists of 17 boards that do not fit, and the doc does not say so."
+
+### MFO-B1059 SEV-5 (raised against aff79a92, review-move-selftests-r2.md N6)
+"A save made while run.backoff has his weapon off stores it in his pack, and `stowed` is not saved: after that load he is empty-handed until something arms him. The item is not lost."
+
+### MFO-B1060 SEV-4, pre-existing (raised against a35e686f, review-move-claim-m1.md B-a)
+"ServiceHealApproach releases the offense approach and erases its occlusion dwell BEFORE it finds the recipient blocked or inside the 4 s refile gap. While such a heal is held, the 1.5 s dwell restarts every lap, so the offense approach cannot file. Symptom: a healer with a blocked hidden ally and every foe hidden stands still until the heal is released (normally about 4 s). Fix shape: Take at File, like range." (One pin in `apmf/MoveClaim.h`.)
+
+### MFO-B1061 SEV-4, pre-existing (raised against a35e686f, review-move-claim-m1.md B-b; extends MFO-B915)
+"g_steps is not released by ClearTransientState either. Mid-session critical release: a step back stays claimed until Harbinger ends it. After a load the stale entry is dropped on the first combat service, with a spurious [ground] line."
+
+### MFO-B1062 SEV-5, pre-existing (raised against a35e686f, review-move-claim-m1.md B-c, B-d, B-e)
+"Heal -> Disengage / Ground: the heal's claim waits as the later claim, then owns when the run or step ends. Symptom: a delay only. Ground -> Offense / Disengage: the step reports Fired, never owns, is released after 700 ms, and has already released the range close. Symptom: a lost lap. Offense gambit road -> Disengage: files behind a run and owns once it ends. No scan runs during a run, so rare."
+
+### MFO-B1063 SEV-5 (raised against a35e686f, review-move-claim-m1.md F3)
+**CLOSED 2026-12-22 by `feat/move-m2-run-orders`: `OpsSound` refuses a row with a null `stands` or `release`.**
+"OpsSound (MoveClaim.cpp) does not test for a null `stands` / `release`: a kOps row with only `who` compiles and crashes on the first Ask. Fix: add both != nullptr to the loop." Do it in M2, which adds a row.
+
+### MFO-B1064 SEV-5 (raised against ef3cd3d2, review-move-f1.md F13; strict order rows, dev only)
+"Choose runs in one main frame: the trail (up to 240 points) x navmesh points (up to 1500), twice per point wanted. Some ms, once per leg."
+
+### MFO-B1065 SEV-4 (raised against cc4019d2, review-spell-cost.md F5) -- dual gate: one surcharge for two single casts
+Verbatim (reviewer): "Loadout.cpp:344. Without the perk (mult 2.0) MFO's own comment calls it two independent casts, one a hand. OnObservedCast tops up per spell-cast event, so two fire-and-forget events would bill 2(P - E): the bill is 2P, the gate asks P + E. Whether the engine raises one or two events there is not proven. A concentration pair has ONE channel key = one surcharge = correct. Effect: the second hand is under-charged by the clamp; nobody is refused wrongly. Fix once an event count is seen: surcharge x (perk || concentration ? 1 : 2). Belongs in MFO-B614."
+
+### MFO-B1066 SEV-4 (raised against cc4019d2, review-spell-cost.md F6; MFO-B612 (b)) -- the board shows E, the refusal text shows P
+Verbatim (reviewer): "Board.cpp:1861/1898 say 27, \"insufficient magicka (needs 64)\" says 64. Both lines are main thread: CostParity::Price fits as is." (Since `fix/iaus-real-spell-cost-r2` the refusal text shows the capped number.)
+
+### MFO-B1067 SEV-5 (raised against cc4019d2, review-spell-cost.md F7) -- Price evaluates the engine cost twice
+Verbatim (reviewer): "Price calls CalculateMagickaCost, then Compute calls it again, plus two perk probes, for each known spell on each 5 s book. Return p.engine when Evaluate is false." (`fix/iaus-real-spell-cost-r2` adds a third read in `iaus/SpellBook.cpp MakeEntry`, the engine cost `CappedCost` takes.)
+
+### MFO-B1068 SEV-4 (raised against 89fcec85, review-spell-cost-r2.md R3)
+native/iaus/kernel/KScore.h:212: "IAUS scores a capped spell as emptying the pool even when he is full. It is not a veto, but by hand the factor is about 0.47 against 0.89 before, so a weak context may fall under the 0.20 act floor. Not measured." The simulator still prices by the NPC curve: judge it there once its costs match the game.
+
+### MFO-B1069 SEV-5 (raised against 89fcec85, review-spell-cost-r2.md R2)
+native/iaus/kernel/KGenerate.h:1032: "the `spellsHold` re-gate needs pool == mpMax exactly, with no slack. The worst case is that a dagger posture stays a candidate; he can still cast."
+
+### MFO-B1070 SEV-4, pre-existing, both roads (raised against 845ea001, review-move-m2.md F8)
+**FIXED on `fix/deck-1222` (3c7699e6):** `Phase::Hiding` calls `ServiceDisengage` (not on the arrival lap); a None / Failed answer ends the run.
+"Concealment.cpp Phase::Hiding never calls ServiceDisengage. A claim that ends at the hiding place is not noticed for up to 12 s while the ch.7 deny of attacks and casts stands. Backlog; the fix changes the plain road too."
+
+### MFO-B1071 SEV-4, before bTaunt goes ON (raised against 4e7db5c5, review-move-m2-r2.md G2)
+"A taunt's ch.1 filed BEFORE the run stays up until the idle is judged (Taunt.cpp:328 releases it on Played), so a run begun in that window can count a block, and a back-off or step ends at the first." Shape: `ReleaseTauntHold(id)` in TauntClaims.cpp (s_mx; release c.hold, set it invalid, keep holdTried), called in RequestDisengage after an accepted order.
+
+### MFO-B1072 SEV-5 (raised against 4e7db5c5, review-move-m2-r2.md G3)
+apmf/Disengage.cpp RequestDisengage: "if that Service finds the standing claim ended, RequestDisengage still files the ch.7 deny and the drive. The next lap reads Ended and says FAILED, with the flee / hide cooldown." Fix: after `MoveOrderService(id)`: `if (!MoveOrderStands(id)) return "the standing order's claim has just ended";`
+
+### MFO-B1073 SEV-4, before slice SG-4 (raised against 54a3b2c8, review-sim-ship-table.md F5)
+"\"TO FREEZE KNOBS WITH A SWITCH: one row\" is not true: save_summary (tune_driver.py:1131) prints not_trained only for the taunt, and is_on(\"stealth\") is True at 0 (STATE[\"off\"] holds only the text \"off\"); is_on(<unknown name>) is True too. Under --ship game the bash / ground / hide families are searched as dead knobs and never listed as not trained. Fix: off = values in (\"off\", \"0\"), unknown name raises, save_summary loops over FROZEN. Needed by SG-4."
+
+### MFO-B1074 SEV-4 (raised against 54a3b2c8, review-sim-ship-table.md F7)
+"ident() carries the hash in legacy too, so a flip of any game switch ends verified reuse of legacy rows, which that flip cannot change. Safe, only cost. Fix: identity() without the hash when the mode is legacy (then also change the key text test)."
+
+### MFO-B1075 SEV-5 (raised against 54a3b2c8, review-sim-ship-table.md F10)
+"ship hash covers key, value, switch, target, not JOINT / MAP positions. The binary's sha and check 6 cover it."
+
+### MFO-B1076 SEV-5 (raised against 54a3b2c8, review-sim-ship-table.md F11)
+"World.h comment \"as Taunt.cpp Gather\": the lab still skips foes already on him (ot == &x), the game counts and rolls them (Taunt.cpp:152-154), so with the cap they take places in the game. Plan M4 leaves it for S-T2. Say it in the comment."
+
+### MFO-B1077 SEV-4 (raised against 94f03fd9, review-gpu-g5c-r2.md F1) tools/gpu/accept/g5c.sh:34-35 -- the tree is checked once, the run reads it live for hours
+HEADF and the dirty check are taken at start only; plant, harness, msvc, dllequiv, raycheck, movecheck build from $ROOT when their step begins. Scenario: a commit or an edit lands in the worktree after `scope`; the later steps prove another text, their .done files carry the OLD HEADF, and VERDICT says PASS G5c <old sha>. A resume at the old SHA then also skips them as green. Fix: before the verdict (better: in step(), before it writes .done) require `git rev-parse HEAD` == HEADF and a clean native/ + tools/, else fail.
+For the current run: the coordinator confirms HEAD == 94f03fd9 and a clean tree when it ends.
+
+### MFO-B1078 SEV-5 (raised against 94f03fd9, review-gpu-g5c-r2.md F2) tools/gpu/dllequiv/plant.sh:567, 568, 800 (and 801 by reading) -- `dies` where a normal verdict exists
+Traced: g5c-b1025-freeze-work and -viewchanged-work print "REFUSED at Freeze" and only then SIGSEGV, because MoveProbe.inc `twin` goes on using a job that refused; learn-caps-seqs refuses 11 times and then SIGABRTs (LearnProbe.inc:61 sets `cap` past the shrunk storage). So a crash is not the only sign. No miss is hidden: the defect was seen before the crash. Risk is only that `dies` takes ANY SEGV/ABRT/BUS, so a later unrelated crash in those rows would read as `refused`. Fix: leave the case on the main job's first refusal, clamp LearnProbe's cap to the carved one, drop `dies` there. path-grow-refused (KPath.h:101) keeps it rightly: the overflow flag is set with or without the early return, so the out-of-bounds use is its only sign.
+
+### MFO-B1079 SEV-5 (raised against 94f03fd9, review-gpu-g5c-r2.md F3) g5c.sh:283, 346 (run1, shadow1) -- a job that was killed is recorded as done
+`.done` is written whatever the exit code, so a job killed once (OOM, a stop) fails every resume until its files are deleted. A false FAIL, never a false PASS. Fix: write .done only on rc 0.
+
+### MFO-B1080 SEV-5 (raised against 94f03fd9, review-gpu-g5c-r2.md F4) movecheck_host.cpp:23,158 -- the allowance of 3 is an absolute count
+Cannot hide a slow program: every launch of an affected batch runs three times and its MIDDLE time over 20 ms fails with 0 allowed, only the first-seen count has slack. The error is the other way: about 0.8 a run seen on ~8,860 launches, so a loaded desktop gives false FAILs, and the replay is judged again in the --measure run. Fix: print the count, do not judge it (or make it a share of the launches).
+
+### MFO-B1081 SEV-4 (raised against ea3a956e, review-deck-1222.md)
+"storage.material_payment runs on a LOADED follower; the road it stands for is an unloaded one. Not proof of the off-screen case."

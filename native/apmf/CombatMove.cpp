@@ -14,6 +14,7 @@
 #include "APMF_API.h"
 #include "Config.h"
 #include "Cooldowns.h"   // Forget: a power attack that did not happen gives its cooldown back (Q-melee-4)
+#include "selftest/SelfTest.h"   // dev builds only: RunNote (the run.bash test)
 
 #include <atomic>
 #include <chrono>
@@ -31,6 +32,7 @@ namespace MFO::APMFBridge {
         constexpr std::uint32_t kPowerAttackMinAbi = 44;  // the ABI that builds kCombatMove_PowerAttack
         // 11-25 deck-strict: a power attack Harbinger refused or failed is not asked again at once. The back-off is one tunable.
         constexpr std::chrono::milliseconds kPowerBackoff{5000};
+        constexpr std::chrono::milliseconds kBashBackoff{1500};   // a bash refused as busy / not attack-ready is not asked again at once
         constexpr std::chrono::milliseconds kBackoffLogEvery{5000};   // the back-off line, once per this per follower
 
         struct Last {
@@ -41,6 +43,9 @@ namespace MFO::APMFBridge {
             bool          hitLogged = false;     // the hit (or "no hit inside the window") line was written
             std::chrono::steady_clock::time_point at{};
             std::chrono::steady_clock::time_point probeNext{};   // the dev probe's own spacing
+            bool            cooled = false;                      // a bash: the cooldown it was counted under (NoteBashCooldown)
+            Cooldowns::Kind cdKind = Cooldowns::Kind::Rule;
+            std::uint64_t   cdId = 0;
         };
         std::mutex g_moveMx;
         std::unordered_map<RE::FormID, Last> g_last;   // follower -> his last requested move
@@ -49,6 +54,7 @@ namespace MFO::APMFBridge {
             std::chrono::steady_clock::time_point loggedAt{};
         };
         std::unordered_map<RE::FormID, Backoff> g_powerBackoff;   // follower -> no new power attack before `until` (under g_moveMx)
+        std::unordered_map<RE::FormID, Backoff> g_bashBackoff;    // the same for a bash (kBashBackoff)
 
         const char* WhyName(std::uint32_t a_why) {
             switch (a_why) {
@@ -103,6 +109,9 @@ namespace MFO::APMFBridge {
             l.move = a_move;
             l.at = std::chrono::steady_clock::now();
             l.probeNext = probeNext;
+#ifdef MFO_DEV_SELFTEST
+            if (a_move == APMF_API::kCombatMove_Bash) SelfTest::RunNote(a_follower, SelfTest::RunEv::Started, "bash");
+#endif
             return h;
         }
     }
@@ -116,6 +125,15 @@ namespace MFO::APMFBridge {
         const auto* api = g_apmf.load(std::memory_order_relaxed);
         if (!api || api->abiVersion < kCombatMoveMinAbi) return APMF_API::kInvalidHandle;   // no road: the caller makes no move
         return RequestMove(api, a_follower, a_foe, a_power ? APMF_API::kCombatMove_PowerBash : APMF_API::kCombatMove_Bash);
+    }
+
+    void NoteBashCooldown(RE::FormID a_follower, Cooldowns::Kind a_kind, std::uint64_t a_id) {
+        std::scoped_lock lk(g_moveMx);
+        const auto it = g_last.find(a_follower);
+        if (it == g_last.end() || it->second.move != APMF_API::kCombatMove_Bash) return;
+        it->second.cooled = true;
+        it->second.cdKind = a_kind;
+        it->second.cdId   = a_id;
     }
 
     const char* CombatMoveUnservedReason(RE::FormID a_follower, std::uint32_t a_move) {
@@ -176,6 +194,12 @@ namespace MFO::APMFBridge {
         return RequestMove(api, a_follower, a_foe, APMF_API::kCombatMove_PowerAttack);
     }
 
+    bool BashBackedOff(RE::FormID a_follower) {
+        std::scoped_lock lk(g_moveMx);
+        const auto it = g_bashBackoff.find(a_follower);
+        return it != g_bashBackoff.end() && std::chrono::steady_clock::now() < it->second.until;
+    }
+
     bool PowerAttackBackedOff(RE::FormID a_follower) {
         const auto now = std::chrono::steady_clock::now();
         std::scoped_lock lk(g_moveMx);
@@ -220,6 +244,24 @@ namespace MFO::APMFBridge {
             else
                 spdlog::warn("[combat-move] {:08X}: {} h={} has no record in Harbinger any more (a load, or it was read too late)",
                              a_follower, kind, l.handle);
+#ifdef MFO_DEV_SELFTEST
+            if (l.move == APMF_API::kCombatMove_Bash)
+                SelfTest::RunNote(a_follower, SelfTest::RunEv::BashOutcome, "bash",
+                                  st == APMF_API::kCombatMoveState_Started ? std::format("STARTED at {:.0f}u, {:.0f} deg off his heading", info.distance, info.bearingDeg)
+                                                                           : std::string(WhyName(info.why)),
+                                  st != APMF_API::kCombatMoveState_Started, info.why);
+#endif
+            // Field 12-22: a bash refused because he was mid swing had spent its cooldown and he did not bash for 47 s. A busy refusal
+            // did not happen: give the cooldown back (the row's or the IAUS candidate's).
+            if (l.cooled && st == APMF_API::kCombatMoveState_Refused &&
+                (info.why == APMF_API::kCombatMoveWhy_Busy || info.why == APMF_API::kCombatMoveWhy_NotAttackReady)) {
+                Cooldowns::Forget(a_follower, l.cdKind, l.cdId);
+                {   // the cooldown is back, the ask is not: an unready graph would be asked every lap and starve the rows below
+                    std::scoped_lock lk(g_moveMx);
+                    g_bashBackoff[a_follower].until = std::chrono::steady_clock::now() + kBashBackoff;
+                }
+                spdlog::info("[combat-move] {:08X}: bash h={} did not happen (he was busy): its cooldown is given back", a_follower, l.handle);
+            }
             // marth 2026-11-12 (Q-melee-4): a power attack Harbinger refused, or whose read-back failed, did not happen.
             // The gambit counted as fired when MFO asked (cast/Fire.cpp), so its cooldown is given back: the one
             // follower-wide power-attack slot every power row and the IAUS candidate share (Q73).

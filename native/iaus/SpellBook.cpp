@@ -407,7 +407,8 @@ namespace MFO::Iaus::SpellBook {
             const float reach = Actuation::HealReach(a_sp);
             e.reach = (std::isfinite(reach) && reach > 0.0f && reach < 1.0e8f) ? reach : 0.0f;
             if (a_source == Source::Spell) {
-                const float cost = a_sp->CalculateMagickaCost(a_actor);
+                // What he is CHARGED (a stream: per second), capped at his full pool (CostParity.h CapToPool).
+                const float cost = CostParity::CappedCost(a_actor, a_sp->CalculateMagickaCost(a_actor), CostParity::Price(a_actor, a_sp));
                 e.cost = (std::isfinite(cost) && cost > 0.0f) ? cost : 0.0f;
             }
             e.silent = Fills::CastsSilently(a_actor, a_sp);   // G2: the engine's cast-sound entry point (main thread, book cadence)

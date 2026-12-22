@@ -11,6 +11,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import tune_driver as T  # noqa: E402
+from test_ship import ShipBinary, ShipConfig, ShipTable, TauntBinary, TauntOff  # noqa: E402,F401  (the ship table: which game the simulator plays; run with this suite)
 L = T.livetab   # tools/iaus_sim/live/table.py (CA-1), the driver's own copy of the module
 
 
@@ -48,15 +49,15 @@ class SightGate(unittest.TestCase):   # review F11: the knobs that read sight ar
 
 class World(unittest.TestCase):   # the driver always names the world (v4 by default since sim v4 batch C; --world v3 and v2 still work)
     def test_world_is_always_first(self):
-        self.assertEqual(T.world_flags("v2", ""), ["--world", "v2"])
-        self.assertEqual(T.world_flags("v3", "--ranged-perks --point-blank"), ["--world", "v3", "--ranged-perks", "--point-blank"])
+        self.assertEqual(T.world_flags("v2", ""), ["--ship", "legacy", "--world", "v2"])
+        self.assertEqual(T.world_flags("v3", "--ranged-perks --point-blank"), ["--ship", "legacy", "--world", "v3", "--ranged-perks", "--point-blank"])
 
     def test_sim_flags_may_not_name_the_world(self):
         with self.assertRaises(SystemExit):
             T.world_flags("v2", "--world v3")
 
     def test_v4_is_the_train_places_with_field_books_and_sim_flags_come_last(self):   # sim v4 batch C: the tune's world
-        self.assertEqual(T.world_flags("v4", ""), ["--world", "v4", "--env-set", "all", "--env-hold", "train", "--books", "field"])
+        self.assertEqual(T.world_flags("v4", ""), ["--ship", "legacy", "--world", "v4", "--env-set", "all", "--env-hold", "train", "--books", "field"])
         self.assertEqual(T.world_flags("v4", "--books lab")[-2:], ["--books", "lab"])   # the simulator takes the last of a repeated switch
         self.assertEqual(T.HOLD_FLAGS, ["--env-hold", "heldout", "--books", "heldout"])
         self.assertEqual(T.DEFAULT_STAGES.split(",")[2:8], ["classes", "edge", "follow", "spells", "worth", "joint"])   # the gap is the score BEFORE the joint gate judges the table
@@ -2276,10 +2277,10 @@ class TrainWorld(unittest.TestCase):   # train-world plan S1 (card 1dfcuabd3kc):
         self.assertEqual(T.TW(), "LoreRim")
         T.A = types.SimpleNamespace()
         self.assertEqual(T.TW(), "builtin")                      # an A without the argument (an older caller, every older test) is generalized
-        self.assertEqual(T.world_flags("v4", ""), ["--world", "v4"] + T.V4_TRAIN)
+        self.assertEqual(T.world_flags("v4", ""), ["--ship", "legacy", "--world", "v4"] + T.V4_TRAIN)
         self.assertEqual(T.world_flags("v4", "", "all"), T.world_flags("v4", ""))
-        self.assertEqual(T.world_flags("v4", "--books lab", "LoreRim"), ["--world", "v4", "--env-set", "LoreRim", "--env-hold", "train", "--books", "field", "--books", "lab"])
-        self.assertEqual(T.world_flags("v3", "", "LoreRim"), ["--world", "v3"])   # the plane has no places
+        self.assertEqual(T.world_flags("v4", "--books lab", "LoreRim"), ["--ship", "legacy", "--world", "v4", "--env-set", "LoreRim", "--env-hold", "train", "--books", "field", "--books", "lab"])
+        self.assertEqual(T.world_flags("v3", "", "LoreRim"), ["--ship", "legacy", "--world", "v3"])   # the plane has no places
         self.assertEqual(T.SPEC_STAGES.split(","), [x for x in T.DEFAULT_STAGES.split(",") if x not in ("logistics", "loot")])
         self.assertEqual(set(T.FOLLOWUP_STAGES.split(",")) - set(T.SPEC_STAGES.split(",")), {"loot"})   # the follow-up round's default is covered too
 
@@ -2689,6 +2690,18 @@ class LiveTable(unittest.TestCase):   # CA-1: live/table.py, the record of what 
         with self.assertRaises(L.Refused) as e:
             L.check_copy(self.path, copy)
         self.assertIn("NEW --out", str(e.exception))
+
+    def test_remove_takes_single_rows(self):   # marth 12-21: two melee rows leave the table, the class's other rows stay
+        L.seed(self.path, self.src)
+        t = L.load(self.path)
+        base, rows = L.sha(t), {r["knob"] for r in t["rows"]}
+        one = sorted(k for k in rows if k.startswith("melee:"))[0]
+        with self.assertRaises(L.Refused):   # a name that is not there removes nothing, not even the good one beside it
+            L.remove(self.path, [], base, "test", knobs=[one, "melee:99.99.w"])
+        self.assertEqual(L.sha(L.load(self.path)), base)
+        after = L.remove(self.path, [], base, "test", knobs=[one])
+        self.assertEqual({r["knob"] for r in after["rows"]}, rows - {one})
+        self.assertEqual(L.sha(L.drop(self.path, after["history"][-1]["id"])), base)
 
 
 class LiveDriver(unittest.TestCase):   # CA-1: --live in the driver (the wrapper, the loot sites, the candidates, --revalidate, carry_over)

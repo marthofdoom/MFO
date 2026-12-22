@@ -313,6 +313,71 @@ first, so ask each; the capacities only the pass fills are unproven until the sh
 
 ### G5c: the pass (about 1,700 touched, ESTIMATE: 870 moved, 250 new native, 600 tools)
 
+**DONE 2026-12-21 (`feat/gpu-g5c`), MEASURED:** native +1,298 / -869 lines (`KMovePass.h` 1,108, `MovePass.cpp` 920 -> 124), tools about +2,000. The mover's 187
+substitutions are counted. Shadow pass, all 23 movement jobs: 38.8M calls, 6,156,050 windows, 0 differences, 0 refused lists. Fuzz (whole windows): host types
+against kernel twins 0 mismatches, 203 plants. Device replay: 2,042 recorded and golden windows on gfx1101, 0 differences, longest launch 15 ms.
+Instructions on the host: modetest +1.2%, strict +2.6% (seconds +0% to +3%, inside the scatter).
+
+**Repaired 2026-12-21 (`feat/gpu-g5c-r2`), before any merge.** The acceptance of `1e286bd3` ended FAIL and was wrong in the other direction too: `plant.sh` ran a
+planted fuzz under `timeout 300` and took any other output for a catch, so 42 rows killed by the clock and 6 that crashed counted as caught. Now a row counts
+only when its run ended and differs, or died of a signal the row names (`dies`); the limit is CPU time; `plant.sh --selftest` proves a hang, a crash and an
+early exit do not count. Row `g5c-walkto` was a real hole: at the shipped `spotSplitArea` no small mesh of probe 5c offers a point beside a triangle's centre, so the
+rule's term was 0. Probe 5c has one more case a round, on its own stream, where triangles are split. `movecheck` failed on `--measure` alone (no memory for an information row): that part now
+takes what is free at the moment or prints `not measured, memory`, and every launch is timed by its own start and stop events, on a warmed card.
+
+**Found while the short steps ran again (2026-12-22).** `raycheck` timed a launch by events recorded around it and on an idle clock: at a load of 80 two of 30 groups failed on
+repeated launches with 0 differences. It now uses the launch's own events on a warm card, as `movecheck` does (longest launch 13.57 ms, none repeated), two places a run. The local MSVC
+step failed with C1090 when another unit's end took the shared `mspdbsrv.exe` with it: `g5c.sh` asks for a server of its own.
+
+Beside the plan: the `Ops` and `Memo` policies are ONE object (`HostSide` / `KernelSide`); a `Generate` unit can be cut between two checks on the kernel side
+(64 checks of a 256-triangle walk held one lane for 60 ms: the host's memo hides that cost); hipcc 5.7 miscompiles a table walk, so every device build has
+`-mllvm -disable-lsr` and `tools/gpu/smemcheck.sh` behind it (MFO-B1040).
+
+**Fills** (highest share of `CapsFor` over the 23 jobs; a list sized exactly to its input reads 100% and is left out):
+
+| list | most | of | share |
+|---|---|---|---|
+| paths | 186 | 568 | 32.7% |
+| light field | 200 | 256 | 78.1% (its own ring, never refuses) |
+| foe floods | 5 | 8 | 62.5% |
+| gen units | 63 | 132 | 47.7% |
+| pool | 27 | 68 | 39.7% |
+| corridor, portals | 93 | 986 | 33% |
+| points, found | 985 | 3,944 | 25% |
+| pairs, path units | 52 | 272 | 19% |
+| hits | 63 | 396 | 15.9% |
+| triples | 126 | 840 | 15.0% |
+| offers | 108 | 816 | 13.9% |
+| facts | 146 | 1,056 | 13.8% |
+| late | 12 | 96 | 12.5% |
+| wanted | 47 | 612 | 8.2% |
+
+`paths` keeps 2 P (pool + F): its only structural ceiling is P x (points + F), because a member who stands still drops no path. A smaller stated bound needs a
+rule that evicts, which changes the game's decisions too (section 9). An overflow is a loud refusal. A lane is 0.67 MB on the average and 2.68 MB at most, so
+12.9 GB hold about 17,000 of them, not 65,536. `KMap` inserts moved about 2 path rows a window, 1,836 in the worst call: no cost worth a change (B1028).
+
+**Speed: ONE WINDOW A LANE IS SLOWER THAN ONE HOST THREAD** (`movecheck --measure`, RX 7700 XT, 2,042 windows of the strict job, no digests; host 64 to 74 us
+a window on one thread of the loaded machine; the lighter modetest job, 39 us a window, spans x0.16 to x1.4):
+
+| lanes | one lane a wave | up to 8 | up to 32 |
+|---|---|---|---|
+| 1,024 | x0.32 | x0.31 | x0.28 |
+| 4,096 | x0.27 | x0.26 | x0.26 |
+| 16,384 | x0.35 to 0.52 | x0.58 to 0.66 | x0.69 to 0.73 |
+
+- **Divergence is a large part of it, and mixed windows cannot escape it.** The SAME window in every lane: the median window of the strict job gives x13.9
+  when its launches can stay 29 lanes wide, against x0.7 for the best mixed row. Where the 20 ms limit forces the coherent waves down to 3 to 10 lanes
+  the gain falls to x0.8 to x3.0, and the heaviest windows stay at x0.6 to x1.7. So read a coherent row with its "got" width beside it: it is a
+  ceiling only where that is near 32. The windows are picked by measured host time, so a rerun may pick others and its numbers move.
+- **One lane a wave is slow on its own:** the same window at one lane a wave takes x1.0 to x2.9 the time one host thread takes, with about 1,000 waves busy.
+  The rest (lists 0.67 MB from the neighbour's, launches kept short) was not separated from it.
+- **Cut by item it is another machine.** One geometry check a lane, 32 a wave, sorted by check, the picture only read, answers equal to the host's: a sight
+  check 335 to 393 ns on the host and 6 to 9 on the card (x40 to x66), a cover check x54 to x92, an exit walk (256 triangles) 6.7 to 9.4 us and 0.45 to 0.48 (x14 to x21).
+- **Where the time is** (share of the host's window): Generate 30% (Firing 11, Cover 6, RetreatExit 7, HealReach 3), Freeze 17% (with the recorded picture
+  read in), Place 17% (octant walks), Flood 15%, Close 7%, Offer and Paths 4% each, Asks 3.5%. The checks alone are 11% of a window, so they are the proof of the shape and not the gain: Flood, Place and the
+  generators' scan (about 190 points a unit) need the same cut, and Freeze and Close (24%) have not been measured by item.
+- For G6d / G8 (MFO-B1041): keep these entries as the CPU backend and the oracle, and give the device lists of walks, checks, offers and triples over many windows.
+
 - **Native.** `kernel/KMovePass.h`: `Freeze`, `Phase1Units`, `Answer`, `File`, `Phase3`, `Adopt`, `Orders`, `Quant`, templated over
   the picture, the view, the tuning, `PF`, `Ops`, `Memo`; each kernel entry `[[nodiscard]] bool`. `MovePass.cpp` keeps the public
   functions as wrappers, the clock loop and the host `Memo`.

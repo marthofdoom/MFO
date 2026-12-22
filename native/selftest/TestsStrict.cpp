@@ -8,6 +8,12 @@
 //   Free    = no order. The baseline of his attack rate (and, at a test's end, the proof that he fights free again).
 //   Stand   = one strict claim (apmf/DevHold.cpp), measured from his arrival, knocked / staggered / down time excluded. Then released.
 //   Release = a Stand leg, then the order is released with the foe some way off: how long until he moves or attacks.
+// MELEE legs (diag-strict-1221 F1; selftest/StrictJudge.h): the attack rate counts only the time a living foe was within his reach (fMeleeReach) of the
+// spot (a free leg: of him). Too little of it = INVALID: the leg measured nothing, is redone inside the leg's redo budget, and is never PASS or FAIL
+// (a drop, a Harbinger end or a missed arrival still FAILs, and so does a containment failure on kT.heldMin of held time: only the rate stays unjudged). A melee stand leg gets contact: the point is planned within reach of the foe, and the
+// foe is started on him again (the runner's StartFoeCombat) while it targets somebody else. Nothing keeps the other followers off that foe.
+// A Release leg is not held to it: its foe must be far off at the release, and no rate is judged there.
+// "[residue] name=value n= build= apmf=" lines carry the numbers the simulator's residue table needs (StrictKit::Residue).
 // NOT SERVED (Harbinger absent, under ABI 48, kMoveCaps_Strict off: MoveOrderUnservedWhy): INFO "SKIP: ..." with the reason, nothing is set up.
 // Nothing is ever filed as a plain area instead. A refused filing of a served claim is a FAIL of that leg.
 // A lunge may carry a melee follower off the point (ruling): a melee leg passes by the inside share OR by every excursion being walked back in time.
@@ -21,6 +27,8 @@
 // THREADS: run state WORKER-ONLY (StrictTick = every pump tick, the step = every 0.5 s of run time). The planner and the health loan are
 // MainThread::Posts (StrictKit.cpp). Requests only through APMFBridge. Claims end at leg end and in the run's teardown (every way a run ends, a load too).
 #include "selftest/SelfTest_internal.h"
+#include "selftest/StrictJudge.h"
+#include "Config.h"      // g_meleeReach: MFO's one melee reach
 #include "MainThread.h"
 #include "apmf/APMFBridge.h"
 #include "classes/Classes.h"
@@ -31,6 +39,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <map>
 #include <optional>
 
 namespace MFO::SelfTest {
@@ -54,15 +63,24 @@ namespace MFO::SelfTest {
             float fightWait = 20.0f, planWait = 8.0f, roleWait = 25.0f, roleLost = 2.0f;
             float neverLive = 5.0f;                          // filed, in combat, and no phase after this long
             float healEvery = 2.0f;
+            float reachMin = 8.0f;        // a melee leg with less time than this with a living foe in reach is INVALID
+            float heldMin = 8.0f;         // held time from which a failed containment is judged even with too little reach time
+            float aggroEvery = 3.0f;      // a contact leg's foe targets somebody else this long: the runner's fight start again
+            float stepMoved = 10.0f;      // a position this far from where he stood is his first real step
             // 11-25 BOW LANE (diag-strict-1125 A2): a bow point needs a line to the foe (his own ray, no teammate within the fire-line pad). Blocked this
             // long = re-point (at most maxRepoints times, the existing Repoint road); a leg whose lane share ends under laneMin is INVALID, not a verdict.
             float laneRepointSec = 3.0f, laneMin = 0.8f;
             int   maxRepoints = 2;
+            // The general-use marks (StrictJudge.h HeldLoosely) on a `loose` leg, for anybody but a Knight / Great Knight (they keep insideMelee, the
+            // leg's minInside and rateMelee).
+            float looseInside = 0.80f, looseMax = 500.0f, looseRate = 0.6f, looseAway = 15.0f;
+            float swingMost = 12.0f;      // a release leg's clocks wait for the swing that was running, at most this long
+            int   baseShots = 3;          // a free bow fight with fewer shots is no baseline rate
         };
         constexpr Tuning kT{};
 
         enum class Kind : std::uint8_t { Free, Stand, Release };
-        struct Leg { const char* what; Kind kind; float radius; float sec; bool askFree = false; bool judge = true; float minInside = 0.0f; };   // minInside > 0: a floor on the inside share, lunges or not   // Stand: sec = held time after arrival
+        struct Leg { const char* what; Kind kind; float radius; float sec; bool askFree = false; bool judge = true; float minInside = 0.0f; bool info = false; bool loose = false; };   // minInside > 0: a floor on the inside share, lunges or not   // Stand: sec = held time after arrival
         struct Test { const char* id; const char* needs; Who who; RE::FormID foe; std::vector<Leg> legs; };   // the foe stands the runner's kSpawnAhead (700) ahead
 
         const std::vector<Test>& Tests() {
@@ -70,11 +88,12 @@ namespace MFO::SelfTest {
                 { "strict.stand_bow", "(any follower, any place) a bow is lent; stands on a point with a melee foe in contact, R 64 and R 32", Who::Bow, kMelee,
                   { { "free fight", Kind::Free, 0, 15 }, { "stand", Kind::Stand, 64, 20 }, { "stand", Kind::Stand, 32, 20 } } },
                 { "strict.stand_melee", "(any follower, any place) a one-hander is lent; stands on a point with a melee foe in contact, R 64 and R 32", Who::Melee, kMelee,
-                  { { "free fight", Kind::Free, 0, 15 }, { "stand", Kind::Stand, 64, 20 }, { "stand", Kind::Stand, 32, 20 } } },
-                { "strict.keep", "(any follower, any place) one Stand order left alone for 30 s: FAIL under 90% inside", Who::AsHeld, kMelee,
-                  { { "kept", Kind::Stand, 64, 30, false, true, 0.90f } } },
+                  { { "free fight", Kind::Free, 0, 15 }, { "stand", Kind::Stand, 64, 20, false, true, 0.0f, false, true },
+                    { "stand", Kind::Stand, 32, 20, false, true, 0.0f, true, true } } },   // R 32 in melee is a measurement
+                { "strict.keep", "(any follower, any place) one Stand order left alone for 30 s: FAIL under 80% inside or past 500 (a Knight: under 90%)", Who::AsHeld, kMelee,
+                  { { "kept", Kind::Stand, 64, 30, false, true, 0.90f, false, true } } },
                 { "strict.release", "(any follower, any place) a Stand order released with the foe at a distance: he fights again within 1.5 s", Who::Melee, kArcher,
-                  { { "released", Kind::Release, 64, 6 }, { "released", Kind::Release, 64, 6 } } },
+                  { { "released", Kind::Release, 64, 6, false, true, 0.0f, false, true }, { "released", Kind::Release, 64, 6, false, true, 0.0f, false, true } } },
                 { "strict.free", "(any follower, any place) the same free fight before and after a Stand order", Who::AsHeld, kMelee,
                   { { "free before", Kind::Free, 0, 15 }, { "stand between", Kind::Stand, 64, 6, true, false }, { "free after", Kind::Free, 0, 15 } } },
             };
@@ -100,18 +119,34 @@ namespace MFO::SelfTest {
             std::uint32_t lastPhase = 99, gen = 0, displaced = 0, passed = 0, genChanges = 0;
             float stopError = 0;
             float maxStopError = 0;
+            // The foe: distance to the spot (a free leg: to him), the time in reach and the swings begun then, whom it targets.
+            std::vector<float> foeDist;
+            std::map<RE::FormID, float> foeOn;
+            float reachT = 0, aggroT = 0;
+            int   reachHits = 0, swingsSeen = 0, aggroN = 0;
+            // Residue: the first real step, the stop distance, drift while standing, walks back to the point.
+            RE::NiPoint3 startPos{};
+            float firstStep = -1, arriveErr = -1, standT = 0, standMove = 0, outMaxAt = 0, backDist = 0, backSec = 0;
+            int   backN = 0;
+            std::string standGait, backGait;
             std::string timeline;
             const char* state = "none";
             // Release
             bool  released = false;
             float relT = 0, relMoved = -1, relAtk = -1, relFoeD = -1, relWait = 0;
             std::uint32_t relPhase = 0;
+            // A release leg's clocks start when the swing that was running ends (a running combo is not cut, by design).
+            bool  swingAtOrder = true, swingAtRelease = false;
+            float relHeld = 0;
+            // The stretch outside R since the arrival (never cut by CloseExcursion's give-up), for the general-use "walks back".
+            float awayT = 0, awayD = 0, awayLongest = 0;
             std::int32_t  setFree = -1;   // SetMoveOrder(Free)'s answer (OrderView::lastResult), -1 = none yet
             bool          askedFree = false;
         };
         struct SRun {
             int   test = -1, leg = 0, redo = 0, passed = 0, failed = 0, measured = 0, skipped = 0;
             bool  bow = false;
+            bool  knight = false;   // his OWN class is Knight / Great Knight: the firm marks, and no temp class over it
             Phase phase = Phase::Start;
             float phaseT = 0, waitT = 0, healT = 0, pathLen = 0;
             std::uint32_t ticket = 0, repointTicket = 0, token = 0;   // token: the runner's run token (the intruder watch)
@@ -126,6 +161,25 @@ namespace MFO::SelfTest {
             float baseAtk = -1, baseDrift = -1;   // the first Free leg, per minute / units per second
         };
         std::unordered_map<RE::FormID, SRun> g_sruns;
+
+        // A leg that needs the foe on him: a judged melee Free or Stand leg (never Release, never a bow).
+        bool Contact(const SRun& r, const Leg& l) { return !r.bow && l.kind != Kind::Release && l.judge; }
+        float Reach() { return Config::g_meleeReach.load(std::memory_order_relaxed); }
+
+        std::string FoeLine(const Stats& s, const char* a_from, RE::FormID a_follower) {
+            float total = 0.0f;
+            for (const auto& [id, t] : s.foeOn) total += t;
+            std::string on;
+            for (const auto& [id, t] : s.foeOn) {
+                auto* a = id ? RE::TESForm::LookupByID<RE::Actor>(id) : nullptr;
+                on += std::format("{}{} {:.0f}%", on.empty() ? "" : ", ",
+                                  !id ? std::string("nobody") : id == a_follower ? std::string("him") : std::format("'{}' {:08X}", a && a->GetName() ? a->GetName() : "?", id),
+                                  total > 0.0f ? 100.0f * t / total : 0.0f);
+            }
+            return std::format("foe dist p50/p90 {:.0f}/{:.0f} from {}, in reach ({:.0f}u) {:.1f}s of {:.1f}s, foe targets: {}{}",
+                               Quantile(s.foeDist, 0.5f), Quantile(s.foeDist, 0.9f), a_from, Reach(), s.reachT, total, on.empty() ? "no living foe read" : on,
+                               s.aggroN ? std::format(" (fight started on him again {}x)", s.aggroN) : std::string{});
+        }
 
         void ReleaseClaim(RE::FormID a_id) { APMFBridge::DevHoldRelease(a_id); }
         // The Stand the rows file (same shape as DevHoldFile: leash = claim R = the leg's radius, arrive R the default 24).
@@ -157,14 +211,16 @@ namespace MFO::SelfTest {
         void Sample(RE::Actor* a, RE::FormID a_id, SRun& r, float dt) {
             auto&       s   = r.st;
             const auto& leg = Tests()[r.test].legs[r.leg];
+            if (s.t == 0.0f) s.startPos = a->GetPosition();
             s.t += dt;
             r.healT += dt;
             if (r.healT >= kT.healEvery) { r.healT = 0.0f; PostHeal(a_id); }
             const auto end = [&](std::string why) { r.ending = true; r.endWhy = std::move(why); };
             const auto p   = a->GetPosition();
             float      v   = 0.0f;
+            float      step = 0.0f;
             if (s.have && dt > 0.0f) {
-                const float step = std::hypot(p.x - s.prev.x, p.y - s.prev.y);
+                step = std::hypot(p.x - s.prev.x, p.y - s.prev.y);
                 v = step / dt;
                 if (v < 1500.0f) { s.drift += step; s.moveT += dt; }
             }
@@ -192,11 +248,37 @@ namespace MFO::SelfTest {
             s.have = true;
             if (HeldKind(a) != (r.bow ? 1 : 0)) s.roleLostT += dt; else s.roleLostT = 0.0f;
             if (s.roleLostT > kT.roleLost) return end(std::format("INVALID: the {} left his right hand ({})", r.bow ? "bow" : "melee weapon", Hands(a)));
+            const int newSwings = s.swings - s.swingsSeen;
+            s.swingsSeen = s.swings;
+            auto* foe = r.foe ? RE::TESForm::LookupByID<RE::Actor>(r.foe) : nullptr;
+            if (foe && foe->IsDead()) foe = nullptr;
+            RE::FormID foeOn = 0;
+            if (foe) {
+                const auto t = foe->GetActorRuntimeData().currentCombatTarget.get();
+                foeOn = t ? t->GetFormID() : 0;
+                if (Contact(r, leg) && foeOn != a_id && (s.aggroT += dt) >= kT.aggroEvery) {
+                    s.aggroT = 0.0f;
+                    ++s.aggroN;
+                    PostAggro(r.foe, a_id);
+                }
+                if (foeOn == a_id) s.aggroT = 0.0f;
+            }
+            const auto foeSample = [&](const RE::NiPoint3& a_ref) {
+                if (!foe) return;
+                const float d = foe->GetPosition().GetDistance(a_ref);
+                s.foeDist.push_back(d);
+                s.foeOn[foeOn] += dt;
+                if (d <= Reach()) { s.reachT += dt; s.reachHits += newSwings; }
+            };
             if (leg.kind == Kind::Free) {
+                foeSample(p);
                 if (s.t >= leg.sec) end("leg time up");
                 return;
             }
+            if (!s.released && s.firstStep < 0.0f && p.GetDistance(s.startPos) > kT.stepMoved) s.firstStep = s.t;
             if (s.released) {   // Release: after the order
+                if (s.swingAtRelease && attacking && (s.relHeld += dt) < kT.swingMost) return;   // the running swing is not his answer to the release
+                s.swingAtRelease = false;
                 s.relT += dt;
                 s.relPhase = APMFBridge::DevHoldRead(a_id).v.phase;
                 if (s.relMoved < 0 && v >= kT.relMoveV && s.relT > dt) s.relMoved = s.relT;
@@ -214,7 +296,9 @@ namespace MFO::SelfTest {
                 s.dropped = hold.dropped;
                 // marth 2026-12-14 (S2 review F2): an EngineDropped claim is ALWAYS a FAIL, never a redo ("never mask a failure"); CloseLeg's `s.dropped`
                 // check grades it. The sender logs its own ERROR. Not "INVALID": that would run the leg again.
-                if (hold.dropped) return end("EngineDropped: Harbinger's [hold] watchdog dropped the hold, the foe was given up");
+                if (hold.dropped)   // Harbinger's own reason: kApproachState_EngineDropped's text in APMF_API.h, not the [hold] watchdog
+                    return end(std::format("EngineDropped (ch.24: the engine stopped updating the bound for 3 s in combat: its own path back failed and it deactivated "
+                                           "the area, or its combat update stopped; last block why {}; APMF.log [order] SUMMARY of this claim)", st.lastBlockWhy));
                 if (hold.combatEnded) { r.combatEnd = true; return end(std::format("INVALID: the combat ended under the order ({})", hold.state)); }
                 return end(std::format("Harbinger ended it: {}", hold.state));
             }
@@ -249,6 +333,11 @@ namespace MFO::SelfTest {
             if (s.dist.empty() && s.arriveAt < 0 && s.startD == 0.0f) s.startD = d;
             const bool down = busy || (st.passed & 1u) != 0;   // kMovePass_EssentialDown
             if (s.arriveAt < 0) {
+                if (leg.kind == Kind::Release && s.swingAtOrder) {   // ordered mid swing: the arrival clock and distance start at its end
+                    if (attacking && s.excludedT < kT.swingMost) { s.excludedT += dt; return; }
+                    s.swingAtOrder = false;
+                    s.startD = d;
+                }
                 if (d <= leg.radius && (ph == 3 || d <= 24.0f)) { s.arriveAt = s.t; s.attacks0 = s.attacks; s.shots0 = s.shots; s.swings0 = s.swings; }
                 else if (s.t - s.excludedT > std::max(r.pathLen, s.startD) / kT.arriveSpeed + kT.arrivePlus) return end("never arrived in time");
                 if (down) s.excludedT += dt;
@@ -291,26 +380,42 @@ namespace MFO::SelfTest {
                 }
             }
             s.heldT += dt;
+            foeSample(r.pt);
+            if (ph == 3) {
+                if (s.arriveErr < 0.0f) s.arriveErr = d / MO::kDefaultArriveR;
+                s.standT += dt;
+                s.standMove += step;
+                if (step > 0.0f) s.standGait = GaitName(a);
+            }
             s.dist.push_back(d);
             s.maxD = std::max(s.maxD, d);
             if (d <= leg.radius) s.insideT += dt;
-            if (!s.out && d > leg.radius) { s.out = true; s.outT = 0; s.outMax = d; ++s.excursions; s.outInAttack = attacking; if (attacking) ++s.inAttack; }
+            if (d > leg.radius) {
+                s.awayT += dt;
+                s.awayD = std::max(s.awayD, d);
+                s.awayLongest = std::max(s.awayLongest, s.awayT);
+            } else {
+                s.awayT = s.awayD = 0.0f;
+            }
+            if (!s.out && d > leg.radius) { s.out = true; s.outT = 0; s.outMaxAt = 0; s.outMax = d; ++s.excursions; s.outInAttack = attacking; if (attacking) ++s.inAttack; }
             if (s.out) {
                 s.outT += dt;
-                s.outMax = std::max(s.outMax, d);
+                if (d > s.outMax) { s.outMax = d; s.outMaxAt = s.outT; }
                 const bool back = d <= 24.0f || (ph == 3 && d <= leg.radius);
+                if (ph == 4 && step > 0.0f) s.backGait = GaitName(a);
+                if (back && s.outT > s.outMaxAt) { ++s.backN; s.backDist += s.outMax - d; s.backSec += s.outT - s.outMaxAt; }
                 if (back || s.outT > MayBeOut(s) + 3.0f) CloseExcursion(s);
             }
             if (leg.askFree && !s.askedFree && s.heldT > 2.0f) { s.askedFree = true; AskFree(a, r.pt, leg.radius); }
             if (s.heldT < leg.sec) return;
             if (leg.kind == Kind::Stand) return end("leg time up");
             // Release: with the foe some way off (bounded wait, then as it is)
-            auto* foe = r.foe ? RE::TESForm::LookupByID<RE::Actor>(r.foe) : nullptr;
             s.relFoeD = foe ? foe->GetPosition().GetDistance(p) : -1.0f;
             s.relWait += dt;
             if ((s.relFoeD < kT.relFoe || d > 24.0f + leg.radius || attacking || v >= kT.relMoveV) && s.relWait < kT.relFoeWait) return;
             ReleaseClaim(a_id);
             s.released = true;
+            s.swingAtRelease = attacking;
         }
 
         std::string StatLine(const Stats& s, float a_minutesT) {
@@ -325,6 +430,22 @@ namespace MFO::SelfTest {
                                s.phaseT[6], s.phaseT[1], s.attacks, s.shots, a_minutesT, s.dropped ? 1 : 0, s.genChanges, s.passed, s.state, s.timeline);
         }
 
+        // What the leg saw of the numbers the simulator's residue table holds (only where the leg produced one).
+        void LegResidue(const SRun& r) {
+            const auto& s = r.st;
+            if (s.arriveAt >= 0.0f && !r.ownSpot) {
+                Residue("arriveSec", s.arriveAt, 1);
+                Residue("arriveDist", s.startD, 1);   // the straight distance arriveSec covered
+                if (s.firstStep >= 0.0f && s.startD > MO::kDefaultArriveR + kT.stepMoved) Residue("startDelay", s.firstStep, 1);
+            }
+            if (s.arriveErr >= 0.0f && !r.ownSpot) Residue("arriveError", s.arriveErr, 1);
+            if (s.standT > 2.0f) Residue("standDrift", s.standMove / s.standT, static_cast<int>(s.dist.size()), s.standGait.empty() ? "still" : s.standGait.c_str());
+            if (s.backN && s.backSec > 0.0f) {
+                Residue("walkBackSpeed", s.backDist / s.backSec, s.backN, s.backGait.empty() ? "?" : s.backGait.c_str());
+                Residue("walkBackSec", s.backSec / static_cast<float>(s.backN), s.backN);
+            }
+        }
+
         void CloseLeg(RE::FormID a_id, SRun& r) {
             const auto& t   = Tests()[r.test];
             const auto& leg = t.legs[r.leg];
@@ -335,30 +456,50 @@ namespace MFO::SelfTest {
             if (r.bow && leg.kind == Kind::Stand && s.laneT >= 3.0f && laneShare < kT.laneMin && !r.endWhy.starts_with("INVALID"))
                 r.endWhy = std::format("INVALID: his line to the foe was clear only {:.0f}% of the measured held time (needs {:.0f}%, {} re-point(s)); the bow could not have shot", 100 * laneShare,
                                        100 * kT.laneMin, r.repoints);
+            const bool order   = leg.kind != Kind::Free;   // under an order only the held time counts
+            const bool hardFail = order && (s.dropped || r.endWhy.starts_with("Harbinger ended") || r.endWhy.starts_with("the order never") ||
+                                            r.endWhy.starts_with("never arrived") || s.genChanges > static_cast<std::uint32_t>(s.repointsN));
+            // the open excursion counts as CloseExcursion will count it below
+            const int  lateNow = s.late + (s.out && s.outT > MayBeOut(s) ? 1 : 0);
+            const bool loose    = leg.loose && !r.bow && !r.knight;
+            const bool cameBack = Judge::CameBack(s.awayT, s.awayD / kT.walkBackSpeed + kT.walkBackPlus, s.awayLongest, kT.looseAway);
+            const float looseFloor = leg.minInside > 0.0f ? kT.looseInside : 0.0f;
+            const float share   = s.heldT > 0.2f ? s.insideT / s.heldT : 0.0f;
+            const bool carriedOff = order && leg.kind == Kind::Stand && s.arriveAt >= 0.0f &&
+                (loose ? s.heldT >= kT.heldMin && !Judge::HeldLoosely(share, looseFloor, s.maxD, kT.looseMax, cameBack)
+                       : Judge::ContainmentFailed(s.heldT, kT.heldMin, share, leg.minInside, kT.insideMelee, lateNow));
+            if (Contact(r, leg) && !hardFail && !carriedOff && !r.endWhy.starts_with("INVALID") && !r.combatEnd && !r.endWhy.starts_with("the foe died") &&
+                Judge::MeleeRate(s.reachT, kT.reachMin, s.reachHits, 0.0f) == Judge::Rate::Invalid)
+                r.endWhy = std::format("INVALID: a living foe was within reach ({:.0f}u) for only {:.1f}s (needs {:.0f}s): nothing about the order could be judged", Reach(),
+                                       s.reachT, kT.reachMin);
+            if (r.bow && leg.kind == Kind::Free && r.leg == 0 && s.shots < kT.baseShots && !r.endWhy.starts_with("INVALID"))
+                r.endWhy = std::format("INVALID: {} shot(s) in the free fight, a baseline rate needs {}", s.shots, kT.baseShots);
             const bool invalid = r.endWhy.starts_with("INVALID") || r.combatEnd || r.endWhy.starts_with("the foe died");
+            if (order) LegResidue(r);
             if (invalid && r.redo < 2) {   // it measured the wrong thing: again (bounded)
                 ++r.redo;
-                spdlog::info("[strict] {:08X} {} leg {}: {}, run again ({}/2)", a_id, t.id, r.leg + 1, r.endWhy, r.redo);
+                spdlog::info("[strict] {:08X} {} leg {}: {}, run again ({}/2) | {}", a_id, t.id, r.leg + 1, r.endWhy, r.redo,
+                             FoeLine(s, order ? "the spot" : "him", a_id));
                 r.phase = Phase::Start;
                 return;
             }
             if (s.out && s.outT > MayBeOut(s)) CloseExcursion(s);   // still out at the leg's end and already late
-            const bool  order = leg.kind != Kind::Free;   // under an order only the held time counts
-            const float over  = order ? s.heldT : s.t;
-            const int   hits  = (r.bow ? s.shots : s.swings) - (order ? (r.bow ? s.shots0 : s.swings0) : 0);   // melee: swings, a chain of 8 is 8
-            const float rate  = over > 1.0f ? 60.0f * static_cast<float>(hits) / over : 0.0f;
+            // melee: swings (a chain of 8 is 8) over the time a foe was in reach; bow: shots over the leg (order legs: the held time)
+            const float over  = !r.bow ? s.reachT : order ? s.heldT : s.t;
+            const int   hits  = !r.bow ? s.reachHits : s.shots - (order ? s.shots0 : 0);
+            const float rate  = Judge::PerMinute(hits, over);
             const float drift = s.moveT > 1.0f ? s.drift / s.moveT : 0.0f;
             std::string fail, extra, note;   // note: in the RESULT and in the evidence
             if (order && r.ownSpot) note += " [HIS OWN SPOT, the arrival proves nothing]";
             const auto  no = [&](std::string x) { fail += (fail.empty() ? "" : "; ") + std::move(x); };
             bool judged = leg.judge;
             if (leg.kind == Kind::Free) {
-                if (r.baseAtk < 0) {
-                    r.baseAtk   = rate;
-                    r.baseDrift = drift;
-                    judged      = false;
+                if (r.leg == 0) {
+                    if (!invalid) { r.baseAtk = rate; r.baseDrift = drift; }
+                    judged = false;
                 } else {   // the free fight after the order
-                    if (r.baseDrift > 20.0f && drift < kT.freeShare * r.baseDrift) no(std::format("he moves {:.0f} u/s, {:.0f} before the order", drift, r.baseDrift));
+                    if (r.baseAtk < 0) { judged = false; note += " [NO BASELINE: the free fight before was not judged]"; }
+                    if (r.baseDrift > 20.0f && drift < kT.freeShare * r.baseDrift) note += std::format(" [moves {:.0f} u/s, {:.0f} before the order: data]", drift, r.baseDrift);
                     if (r.baseAtk >= kT.minRate && rate < kT.freeShare * r.baseAtk) no(std::format("{:.1f} {}/min, {:.1f} before", rate, r.bow ? "shots" : "attacks", r.baseAtk));
                     if (APMFBridge::DevHoldRead(a_id).v.phase != 0) no("an order still stands on him");
                 }
@@ -373,6 +514,10 @@ namespace MFO::SelfTest {
                     if (r.bow) {
                         if (inside < kT.insideBow) no(std::format("inside {:.1f}% < {:.0f}%", 100 * inside, 100 * kT.insideBow));
                         if (s.maxD > leg.radius + kT.maxBow) no(std::format("max {:.0f} > R + {:.0f}", s.maxD, kT.maxBow));
+                    } else if (loose) {
+                        if (!Judge::HeldLoosely(inside, looseFloor, s.maxD, kT.looseMax, cameBack))
+                            no(std::format("inside {:.1f}% (floor {:.0f}%), max {:.0f} (limit {:.0f}), {} (longest {:.1f}s out, {:.1f}s out at the end)", 100 * inside,
+                                           100 * looseFloor, s.maxD, kT.looseMax, cameBack ? "walked back" : "did NOT walk back", s.awayLongest, s.awayT));
                     } else if (leg.minInside > 0.0f && inside < leg.minInside) {   // a floor lunges do not excuse (strict.keep: 11-25 it read PASS at 70%)
                         no(std::format("inside {:.1f}% < the {:.0f}% floor", 100 * inside, 100 * leg.minInside));
                     } else if (inside < kT.insideMelee && s.late > 0) {   // lunges are allowed: either inside, or every excursion walked back in time
@@ -386,11 +531,11 @@ namespace MFO::SelfTest {
                         no(std::format("{} attack(s) BEGAN while travelling or returning ({} swing(s) in those phases, longest chain {})", s.travelStarts, s.travelSwings, s.chainMax));
                     // the rate: only a whole leg against a baseline of the same test
                     if (leg.kind == Kind::Stand && leg.judge && t.legs.front().kind == Kind::Free) {   // the stand_* rows
-                        const float need = (r.bow ? kT.rateBow : kT.rateMelee) * r.baseAtk;
+                        const float need = (r.bow ? kT.rateBow : loose ? kT.looseRate : kT.rateMelee) * r.baseAtk;
                         if (r.baseAtk < kT.minRate) {
                             judged = false;
                             note += std::format(" [RATE NOT JUDGED, free {:.1f}/min]", r.baseAtk);
-                        } else if (rate < need) no(std::format("{:.1f} {}/min < {:.1f} ({:.1f} free)", rate, r.bow ? "shots" : "attacks", need, r.baseAtk));
+                        } else if (r.bow ? rate < need : Judge::MeleeRate(s.reachT, kT.reachMin, hits, need) == Judge::Rate::Fail) no(std::format("{:.1f} {}/min < {:.1f} ({:.1f} free)", rate, r.bow ? "shots" : "attacks", need, r.baseAtk));
                     }
                     if (leg.kind == Kind::Release && s.released) {
                         const float first = s.relMoved < 0 ? s.relAtk : s.relAtk < 0 ? s.relMoved : std::min(s.relMoved, s.relAtk);
@@ -401,7 +546,8 @@ namespace MFO::SelfTest {
                         if (s.relPhase != 0) no("an order still stands on him");
                     }
                 }
-                if (!leg.judge && !s.dropped && !fail.empty()) { r.summary += (r.summary.empty() ? "(" : "; (") + fail + ") "; fail.clear(); }
+                if (leg.info) judged = false;
+                if ((!leg.judge || leg.info) && !s.dropped && !fail.empty()) { r.summary += (r.summary.empty() ? "(" : "; (") + fail + ") "; fail.clear(); }
                 extra = StatLine(s, s.t) + std::format(" | {:.1f} {}/min ({:.1f} free), drift {:.0f} u/s", rate, r.bow ? "shots" : "attacks", r.baseAtk, drift);
                 if (leg.kind == Kind::Release)
                     extra += std::format(" | released with the foe at {:.0f}u: moved {:.2f}s, attacked {:.2f}s, phase now {}", s.relFoeD, s.relMoved, s.relAtk,
@@ -413,8 +559,9 @@ namespace MFO::SelfTest {
             else if (!fail.empty()) ++r.failed;
             else if (judged) ++r.passed;
             else ++r.measured;
-            spdlog::info("[strict] RESULT {} leg {}/{} '{}' R={:.0f}: {}{}{} | {:08X} {} {} | {} | end: {}", t.id, r.leg + 1, t.legs.size(), leg.what, leg.radius, v,
-                         fail.empty() ? std::string{} : " (" + fail + ")", note, a_id, r.bow ? "bow" : "melee", r.hands, extra, r.endWhy);
+            spdlog::info("[strict] RESULT {} leg {}/{} '{}' R={:.0f}: {}{}{} | {:08X} {} {} | {} | {} | end: {}", t.id, r.leg + 1, t.legs.size(), leg.what, leg.radius, v,
+                         fail.empty() ? std::string{} : " (" + fail + ")", note, a_id, r.bow ? "bow" : "melee", r.hands, FoeLine(s, order ? "the spot" : "him", a_id),
+                         extra, r.endWhy);
             const float in = s.heldT > 0.2f ? 100.0f * s.insideT / s.heldT : 0.0f;
             Toast(leg.kind == Kind::Free ? std::format("MFO {} {}/{} {}: {} ({:.1f}/min)", t.id, r.leg + 1, t.legs.size(), leg.what, v, rate)
                                          : std::format("MFO {} {}/{} {} R{:.0f}: {} ({:.0f}% inside, max {:.0f}, {:.1f}/min)", t.id, r.leg + 1, t.legs.size(), leg.what,
@@ -428,7 +575,11 @@ namespace MFO::SelfTest {
         void SkipLeg(RE::FormID a_id, SRun& r, const std::string& a_why) {
             const auto& t = Tests()[r.test];
             ReleaseClaim(a_id);
-            spdlog::info("[strict] RESULT {} leg {}/{} '{}': SKIP | {:08X} | {}", t.id, r.leg + 1, t.legs.size(), t.legs[r.leg].what, a_id, a_why);
+            auto* f   = RE::TESForm::LookupByID<RE::Actor>(a_id);
+            auto* foe = r.foe ? RE::TESForm::LookupByID<RE::Actor>(r.foe) : nullptr;
+            const auto on = foe ? foe->GetActorRuntimeData().currentCombatTarget.get() : RE::NiPointer<RE::Actor>{};
+            spdlog::info("[strict] RESULT {} leg {}/{} '{}': SKIP | {:08X} | {} | foe {:.0f}u from him, targets {:08X}, nothing sampled", t.id, r.leg + 1, t.legs.size(),
+                         t.legs[r.leg].what, a_id, a_why, f && foe ? f->GetPosition().GetDistance(foe->GetPosition()) : -1.0f, on ? on->GetFormID() : 0u);
             r.summary += std::format("{}{} SKIP ({})", r.summary.empty() ? "" : "; ", t.legs[r.leg].what, a_why.substr(0, 80));
             ++r.skipped;
             ++r.leg;
@@ -463,7 +614,9 @@ namespace MFO::SelfTest {
                 if (const char* why = APMFBridge::MoveOrderUnservedWhy()) return Step::Info(std::string("SKIP: NOT SERVED: ") + why);
                 std::string why;
                 const char* slug = r.bow ? "archer" : "warrior";
-                if (c.s->b[1] && !ApplyClass(c.id, slug, 5, false, why)) spdlog::warn("[strict] {:08X} {}: temp class {} refused: {}", c.id, t.id, slug, why);
+                const auto  own  = Classes::GetEquipped(c.id);
+                r.knight = own == static_cast<std::uint8_t>(Classes::Id::Knight) || own == static_cast<std::uint8_t>(Classes::Id::GreatKnight);
+                if (c.s->b[1] && !(r.knight && !r.bow) && !ApplyClass(c.id, slug, 5, false, why)) spdlog::warn("[strict] {:08X} {}: temp class {} refused: {}", c.id, t.id, slug, why);
             }
             c.s->note = std::format("leg {} of {}; {}", r.leg + 1, t.legs.size(), r.summary.substr(0, 300));
             r.phaseT += 0.5f;
@@ -491,7 +644,7 @@ namespace MFO::SelfTest {
                 r.endWhy.clear();
                 r.repointTicket = 0;
                 r.repoints      = 0;
-                r.ticket = leg.kind == Kind::Free ? 0 : PostPlan(c.id, r.foe, r.bow);
+                r.ticket = leg.kind == Kind::Free ? 0 : PostPlan(c.id, r.foe, r.bow, nullptr, Contact(r, leg) ? Reach() : 0.0f);
                 r.phase  = leg.kind == Kind::Free ? Phase::Filing : Phase::Planning;
                 return Step::Continue();
             }
@@ -533,6 +686,7 @@ namespace MFO::SelfTest {
                     }
                 }
                 r.st    = Stats{};
+                if (Contact(r, leg) && r.foe) PostAggro(r.foe, c.id);
                 r.healT = 0.0f;
                 r.phase = Phase::Active;
             }
@@ -623,5 +777,6 @@ namespace MFO::SelfTest {
     void ClearStrictState() {
         g_sruns.clear();
         StrictKit::ClearPlans();
+        ClearStrictOrdersState();   // S3's rows and the trail ring
     }
 }

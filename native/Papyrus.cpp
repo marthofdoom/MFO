@@ -31,6 +31,36 @@ namespace MFO::Papyrus {
             return true;
         }
 
+        // Packs a_src as an object of the script class a_class, the class the FUNCTION SIGNATURE names. The VM does not widen a
+        // packed argument: RemoveItem(Form, ...) refuses a WEAPON and logs "received incompatible arguments" in Papyrus.0.log
+        // while DispatchMethodCall2 still returns true (field 2026-12-22, D4). MakeFunctionArguments packs by the C++ pointer's
+        // own FORMTYPE, i.e. the concrete class, so the class is named here instead. PackHandle (fork src/RE/P/PackUnpack.cpp)
+        // then finds or creates a bound object of that class and stamps the variable with that class's type; the handle policy
+        // accepts any plain form handle as "Form" (AE 1.6.1170 HandleIsType, id 53505, typeID 0).
+        bool PackAs(RE::BSScript::Variable& a_out, RE::TESForm* a_src, const char* a_class) {
+            auto* vm = VM();
+            RE::VMTypeID id = 0;
+            if (!vm || !a_src || !vm->GetTypeIDForScriptObject(a_class, id)) return false;
+            RE::BSScript::PackHandle(&a_out, a_src, id);
+            return !a_out.IsNoneObject();
+        }
+
+        // ObjectReference.RemoveItem(Form akItemToRemove, int aiCount, bool abSilent, ObjectReference akOtherContainer), the two
+        // object arguments already packed (PackAs). A default `container` is None.
+        struct RemoveItemArgs final : public RE::BSScript::IFunctionArguments {
+            RE::BSScript::Variable item;
+            RE::BSScript::Variable container;
+            std::int32_t           count = 0;
+            bool operator()(RE::BSScrapArray<RE::BSScript::Variable>& a_dst) const override {
+                a_dst.resize(4);
+                a_dst[0] = item;
+                a_dst[1].SetSInt(count);
+                a_dst[2].SetBool(true);   // abSilent
+                a_dst[3] = container;
+                return true;
+            }
+        };
+
     }
 
     bool Available() {
@@ -153,17 +183,15 @@ namespace MFO::Papyrus {
         RE::VMHandle handle{};
         if (!HandleFor(a_ref, handle)) { ++g_failures; return false; }
 
-        // The Form argument is packed with the item's CONCRETE form type (CommonLib packs a bare TESForm* as FormType::None, which
-        // names no VM class): smithing materials (ingots, ore, leather, strips) are MISC. Anything else is refused, not guessed.
-        auto* misc = a_item->As<RE::TESObjectMISC>();
-        if (!misc) { ++g_failures; return false; }
+        // Smithing materials (ingots, ore, leather, strips) are MISC. Anything else is refused, not guessed.
+        if (!a_item->As<RE::TESObjectMISC>()) { ++g_failures; return false; }
         // akOtherContainer = None: the item is destroyed, not moved.
-        RE::TESObjectREFR* none = nullptr;
-        std::unique_ptr<RE::BSScript::IFunctionArguments> args{
-            RE::MakeFunctionArguments(std::move(misc), std::move(a_count), true, std::move(none)) };
+        RemoveItemArgs args;
+        args.count = a_count;
+        if (!PackAs(args.item, a_item, "Form")) { ++g_failures; return false; }
         RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> callback;
 
-        const bool ok = vm->DispatchMethodCall2(handle, "ObjectReference", "RemoveItem", args.get(), callback);
+        const bool ok = vm->DispatchMethodCall2(handle, "ObjectReference", "RemoveItem", &args, callback);
         if (ok) ++g_dispatches;
         else    ++g_failures;
         return ok;
@@ -189,25 +217,13 @@ namespace MFO::Papyrus {
         RE::VMHandle handle{};
         if (!HandleFor(a_from, handle)) { ++g_failures; return false; }
 
-        // Both Form arguments are packed by their STATIC type (PackUnpack.h: decay_pointer_t<T>::FORMTYPE), so each is passed as
-        // its concrete class: the item as Weapon or Armor (Form subclasses, accepted by akItemToRemove), the destination as Actor
-        // (an ObjectReference subclass) or ObjectReference.
-        auto* weap = a_item->As<RE::TESObjectWEAP>();
-        auto* armo = weap ? nullptr : a_item->As<RE::TESObjectARMO>();
-        if (!weap && !armo) { ++g_failures; return false; }
-        auto* toActor = a_to->As<RE::Actor>();
-        std::unique_ptr<RE::BSScript::IFunctionArguments> args;
-        if (weap && toActor)
-            args.reset(RE::MakeFunctionArguments(std::move(weap), std::move(a_count), true, std::move(toActor)));
-        else if (weap)
-            args.reset(RE::MakeFunctionArguments(std::move(weap), std::move(a_count), true, std::move(a_to)));
-        else if (toActor)
-            args.reset(RE::MakeFunctionArguments(std::move(armo), std::move(a_count), true, std::move(toActor)));
-        else
-            args.reset(RE::MakeFunctionArguments(std::move(armo), std::move(a_count), true, std::move(a_to)));
+        if (!a_item->As<RE::TESObjectWEAP>() && !a_item->As<RE::TESObjectARMO>()) { ++g_failures; return false; }
+        RemoveItemArgs args;
+        args.count = a_count;
+        if (!PackAs(args.item, a_item, "Form") || !PackAs(args.container, a_to, "ObjectReference")) { ++g_failures; return false; }
         RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> callback;
 
-        const bool ok = vm->DispatchMethodCall2(handle, "ObjectReference", "RemoveItem", args.get(), callback);
+        const bool ok = vm->DispatchMethodCall2(handle, "ObjectReference", "RemoveItem", &args, callback);
         if (ok) ++g_dispatches;
         else    ++g_failures;
         return ok;

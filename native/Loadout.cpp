@@ -338,6 +338,14 @@ namespace MFO::Loadout {
         // vanilla GMST values elsewhere (Logistics_Economy.cpp) instead of introducing a new live-GMST-read
         // pattern for one call site.
         constexpr float kDualCastCostMult = 2.8f;
+
+        // The engine's two-hand cost (single x mult) plus the parity surcharge of ONE single cast: the top-up MFO adds
+        // is the single-cast delta (dual billing is not modelled, MFO-B614). The total is capped at his full pool too.
+        float DualGateCost(RE::Actor* a_actor, RE::SpellItem* a_spell, float a_mult) {
+            const float engine = a_spell->CalculateMagickaCost(a_actor);
+            const float total  = engine * a_mult + (CostParity::GateCost(a_actor, a_spell) - engine);
+            return CostParity::CappedCost(a_actor, engine * a_mult, total);
+        }
     }
 
     bool CanDualCast(RE::Actor* a_actor, RE::SpellItem* a_spell) {
@@ -347,12 +355,11 @@ namespace MFO::Loadout {
         if (!avo) return false;
 
         // Dual-casting's real cost is CalculateMagickaCost's single-hand
-        // figure (skill-discounted, per-actor, the SAME call every other
-        // affordability gate in this codebase uses) times the vanilla GMST
-        // fMagicDualCastingCostMult (kDualCastCostMult above).
-        const float singleCost = a_spell->CalculateMagickaCost(a_actor);
-        const float have       = avo->GetActorValue(RE::ActorValue::kMagicka);
-        return have >= singleCost * kDualCastCostMult;
+        // figure (skill-discounted, per-actor) times the vanilla GMST
+        // fMagicDualCastingCostMult (kDualCastCostMult above), plus MFO's
+        // parity top-up (DualGateCost).
+        const float have = avo->GetActorValue(RE::ActorValue::kMagicka);
+        return have >= DualGateCost(a_actor, a_spell, kDualCastCostMult);
     }
 
     float DualCastMagickaCost(RE::Actor* a_actor, RE::SpellItem* a_spell, bool& a_perk) {
@@ -361,7 +368,7 @@ namespace MFO::Loadout {
         a_perk = OwnsDualCastPerk(a_actor, a_spell);
         // With the perk: the empowered dual cast, CalculateMagickaCost x the GMST mult (as CanDualCast). Without
         // it a claim on both hands is two independent single-hand casts, one per hand, each at the single cost.
-        return a_spell->CalculateMagickaCost(a_actor) * (a_perk ? kDualCastCostMult : 2.0f);
+        return DualGateCost(a_actor, a_spell, a_perk ? kDualCastCostMult : 2.0f);
     }
 
     HandPick PlanCastHand(RE::Actor* a_actor, RE::SpellItem* a_spell, bool a_weaponHandActive) {

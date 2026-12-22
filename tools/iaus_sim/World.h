@@ -68,7 +68,7 @@ namespace Sim {
         static constexpr float thinkMin = 0.05f, thinkMax = 0.45f;   // the engine AI pause between attacks, / offensive mult. CALIBRATED: field hit cadence p50 1.21 s (calib_logs.py)
         static constexpr float arrowSpeed = 3600.0f, spellSpeed = 2400.0f;
         static constexpr float downSec = 9.5f;         // bleedout before a follower stands again. CALIBRATED: field p50 9.5 s (n=50)
-        static constexpr float tauntDur = 15.0f, tauntCooldown = 30.0f, tauntRadius = 600.0f;   // fTauntDuration 15 s (code); cooldown 30 s (ruling Q69)
+        static constexpr float tauntDur = 15.0f, tauntCooldown = 30.0f;   // fTauntDuration 15 s (code); cooldown 30 s (ruling Q69); the reach and the cap: Data.h g_tauntReach, g_tauntMaxFoes
         static constexpr float retreatSec = 2.0f;
         static constexpr float aimMiss = 0.12f;        // an aimed projectile at a moving target
     };
@@ -510,7 +510,7 @@ namespace Sim {
         std::uint64_t avHold = 0; std::int64_t avHoldWin = -1;   // an oracle stream: the 6 s window whose draws stay the fight's own
         [[nodiscard]] static std::int64_t AvWindow(double t) { return static_cast<std::int64_t>(t / 6.0); }
         std::uint64_t avSeed = 0;                  // ch.32: the per (foe, follower, 6 s window) draws come from a hash of this, never from R
-        bool estimates = true;                     // fill the Snapshot's estimate inputs (iaus/Estimate.h) as the game's gather will   // card I6: the game fills Combatant::taunted
+        bool estimates = g_estimates;              // fill the Snapshot's estimate inputs (iaus/Estimate.h) as the game's gather will   // card I6: the game fills Combatant::taunted
         Tally t;
         std::uint32_t nextId = 1;
         std::FILE* trace = nullptr;   // --trace: one line per event (never set in a rollout copy)
@@ -1308,8 +1308,14 @@ namespace Sim {
                 // ONE attempt rolls on EVERY candidate foe (Taunt.cpp): the foes fighting the party inside the radius that can sense him.
                 // p = 0.5 + 0.05 per level he has over the foe, in [0.1, 0.9] (the executor's own rule, Estimate::TauntChance).
                 bool any = false;
-                for (Body& o : b) { if (o.role != Role::Foe || !Up(o) || Dist(x, o) > TM::tauntRadius || now < o.tauntUntil || !Sees(o, x)) continue;
+                std::vector<Body*> foes;   // Taunt.cpp Gather: the eligible foes; with a cap the chosen one is in whatever its distance, first, then the nearest
+                for (Body& o : b) { const bool chosen = g_tauntMaxFoes > 0 && o.c.id == x.actTarget;
+                    if (o.role != Role::Foe || !Up(o) || (!chosen && Dist(x, o) > g_tauntReach) || now < o.tauntUntil) continue;
                     const Body* ot = Find(o.c.targetId); if (!ot || !ot->Party() || ot == &x) continue;
+                    foes.push_back(&o); }
+                if (g_tauntMaxFoes > 0) { std::stable_sort(foes.begin(), foes.end(), [&](const Body* p, const Body* q) { const bool cp = p->c.id == x.actTarget, cq = q->c.id == x.actTarget; return cp != cq ? cp : Dist(x, *p) < Dist(x, *q); });
+                    if (foes.size() > static_cast<std::size_t>(g_tauntMaxFoes)) foes.resize(static_cast<std::size_t>(g_tauntMaxFoes)); }
+                for (Body* fp : foes) { Body& o = *fp; if (!Sees(o, x)) continue;   // the sense check comes at the roll: a foe who cannot sense him still took a place
                     if (RP(o, 14, std::clamp(0.5f + 0.05f * static_cast<float>(x.c.level - o.c.level), 0.1f, 0.9f))) { o.tauntUntil = now + TM::tauntDur; o.tauntBy = x.c.id; o.c.taunted = true; o.c.targetId = x.c.id; any = true; } }
                 if (any) { x.think = now; if (x.ctl == 0) lastTauntBy0 = now; } else if (x.ctl == 0) ++t.tauntFail;
             }

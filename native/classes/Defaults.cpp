@@ -127,7 +127,7 @@ namespace MFO::Classes {
         // What one spell record says, read once per spell.
         struct SpellFacts {
             RE::SpellItem* spell = nullptr;
-            float cost = 0.0f;                 // magicka cost for THIS caster
+            float cost = 0.0f;                 // magicka he is charged (CostParity::Price)
             bool  offense = false, heal = false, summon = false, selfDelivery = false;
             bool  paralysis = false, demoralize = false, calm = false, turnUndead = false, anyControl = false;
             int   resistAv = -1;               // the costliest hostile effect's resist AV
@@ -141,7 +141,7 @@ namespace MFO::Classes {
             using Arch = RE::EffectArchetypes::ArchetypeID;
             SpellFacts f;
             f.spell = a_sp;
-            f.cost  = a_sp->CalculateMagickaCost(a_caster);
+            f.cost  = CostParity::Price(a_caster, a_sp);
             const auto kind = CasterConsent::ClassifySpell(a_sp);
             f.offense = kind == CasterConsent::SpellKind::Offense;
             f.heal    = kind == CasterConsent::SpellKind::Heal && Actuation::HealsHealth(a_sp);
