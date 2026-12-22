@@ -325,6 +325,10 @@ early exit do not count. Row `g5c-walkto` was a real hole: at the shipped `spotS
 rule's term was 0. Probe 5c has one more case a round, on its own stream, where triangles are split. `movecheck` failed on `--measure` alone (no memory for an information row): that part now
 takes what is free at the moment or prints `not measured, memory`, and every launch is timed by its own start and stop events, on a warmed card.
 
+**Found while the short steps ran again (2026-12-22).** `raycheck` timed a launch by events recorded around it and on an idle clock: at a load of 80 two of 30 groups failed on
+repeated launches with 0 differences. It now uses the launch's own events on a warm card, as `movecheck` does (longest launch 13.57 ms, none repeated), two places a run. The local MSVC
+step failed with C1090 when another unit's end took the shared `mspdbsrv.exe` with it: `g5c.sh` asks for a server of its own.
+
 Beside the plan: the `Ops` and `Memo` policies are ONE object (`HostSide` / `KernelSide`); a `Generate` unit can be cut between two checks on the kernel side
 (64 checks of a 256-triangle walk held one lane for 60 ms: the host's memo hides that cost); hipcc 5.7 miscompiles a table walk, so every device build has
 `-mllvm -disable-lsr` and `tools/gpu/smemcheck.sh` behind it (MFO-B1040).
