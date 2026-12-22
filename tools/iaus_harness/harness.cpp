@@ -18,6 +18,7 @@
 #include "iaus/ClassCurves.h" // per-class curve rows (ruling Q-class-curves)
 #include "cast/PartyGap.h"   // anim-residue A1: the party-fight hold rule
 #include "apmf/CastGuardBits.h"   // MFO-B872 11: the ch.25 guard bits
+#include "apmf/MoveClaim.h"        // M1 (S5a): the ch.24 precedence table
 #include "cast/SeatRows.h"   // ABI v46 adoption: the seated-row rule, the need of a target, the zero-effect reading rules
 #include "cast/SummonRule.h" // 86e3e89w7 S1: the per-gambit summon count judge
 #include "iaus/LootNeed.h"    // IAUS looting: category + consumable scores (ClickUp 1dfcuabd18f)
@@ -4777,6 +4778,109 @@ static void SelfTestJudgeRows() {
         "log clause: every part on ONE line");
 }
 
+// M1 (S5a): the ch.24 precedence table (native/apmf/MoveClaim.h) against the pairwise code it replaced. The expected values are read from
+// that OLD code (main bf9399a8, file:line in each row), never from the table: a row that fails means the table changed a behaviour.
+static void MoveClaimRows() {
+    namespace M = MFO::APMFBridge::MoveClaim;
+    using C = M::Client;
+    using W = M::When;
+    using E = M::Effect;
+    std::printf("\nch.24 precedence table (apmf/MoveClaim.h), one row per ordered pair\n");
+    const auto row = [](bool a_ok, const std::string& a_what) {
+        std::printf("  %s %s\n", a_ok ? "ok  " : "FAIL", a_what.c_str());
+        if (!a_ok) ++g_failed;
+    };
+    constexpr W kWhens[] = { W::Lap, W::Entry, W::File, W::Accepted };
+    constexpr C kAll[] = { C::Heal, C::Disengage, C::Offense, C::Ground, C::Range };
+    static_assert(std::size(kAll) == M::kClientCount);
+    const auto name = [](C a_c) {
+        switch (a_c) {
+        case C::Heal:      return "heal";
+        case C::Disengage: return "disengage";
+        case C::Offense:   return "offense";
+        case C::Ground:    return "ground";
+        case C::Range:     return "range";
+        default:           return "nobody";
+        }
+    };
+    struct Pair { C asker, holder; E effect; W when; const char* old; };
+    const Pair kOld[] = {
+        { C::Heal,      C::Heal,      E::None,          W::Entry,    "refreshes / repoints its own; CombatApproach.cpp:193-233" },
+        { C::Heal,      C::Disengage, E::None,          W::Entry,    "never looked at; CombatApproach.cpp:161-206" },
+        { C::Heal,      C::Offense,   E::Take,          W::Entry,    "released on every call; CombatApproach.cpp:168" },
+        { C::Heal,      C::Ground,    E::None,          W::Entry,    "never looked at; CombatApproach.cpp:161-206" },
+        { C::Heal,      C::Range,     E::Take,          W::File,     "released on the filing branch; CombatApproach.cpp:198" },
+        { C::Disengage, C::Heal,      E::Refuse,        W::Entry,    "Disengage.cpp:100" },
+        { C::Disengage, C::Disengage, E::Refuse,        W::Entry,    "Disengage.cpp:103" },
+        { C::Disengage, C::Offense,   E::Take,          W::Accepted, "Disengage.cpp:117" },
+        { C::Disengage, C::Ground,    E::Take,          W::Accepted, "Disengage.cpp:118" },
+        { C::Disengage, C::Range,     E::Take,          W::Accepted, "Disengage.cpp:119" },
+        { C::Offense,   C::Heal,      E::Refuse,        W::Entry,    "OffenseApproach.cpp:235" },
+        { C::Offense,   C::Disengage, E::RefuseAndDrop, W::Lap,      "IausSource.cpp:239-242 and :342; the service itself never looks" },
+        { C::Offense,   C::Offense,   E::None,          W::Entry,    "refreshes / repoints its own; OffenseApproach.cpp:285-328" },
+        { C::Offense,   C::Ground,    E::None,          W::Entry,    "never looked at; OffenseApproach.cpp:225-266" },
+        { C::Offense,   C::Range,     E::Take,          W::Lap,      "sight wins; IausSource.cpp:343; the service itself never looks" },
+        { C::Ground,    C::Heal,      E::Refuse,        W::Entry,    "GroundApproach.cpp:71" },
+        { C::Ground,    C::Disengage, E::None,          W::Entry,    "never looked at; GroundApproach.cpp:67-89" },
+        { C::Ground,    C::Offense,   E::None,          W::Entry,    "never looked at; GroundApproach.cpp:67-89" },
+        { C::Ground,    C::Ground,    E::Refuse,        W::Entry,    "GroundApproach.cpp:72-76" },
+        { C::Ground,    C::Range,     E::Take,          W::Entry,    "released before the point is known to be valid; GroundApproach.cpp:77" },
+        { C::Range,     C::Heal,      E::RefuseAndDrop, W::Entry,    "RangeApproach.cpp:77" },
+        { C::Range,     C::Disengage, E::Refuse,        W::File,     "a NEW close only; RangeApproach.cpp:94" },
+        { C::Range,     C::Offense,   E::Refuse,        W::Lap,      "IausSource.cpp:344; the service itself never looks" },
+        { C::Range,     C::Ground,    E::None,          W::Entry,    "never looked at; RangeApproach.cpp:69-99" },
+        { C::Range,     C::Range,     E::None,          W::Entry,    "refreshes / repoints its own; RangeApproach.cpp:78-92" },
+    };
+    static_assert(std::size(kOld) == M::kClientCount * M::kClientCount);
+
+    // One pair at a time, at EVERY moment: who is refused, who is released.
+    for (const Pair& p : kOld) {
+        bool ok = true;
+        for (const W w : kWhens) {
+            const bool here = w == p.when;
+            const M::Verdict v = M::AskWith(p.asker, w, [&](C a_c) { return a_c == p.holder; });
+            const bool refuse = here && (p.effect == E::Refuse || p.effect == E::RefuseAndDrop);
+            ok = ok && v.refused == refuse && v.drop == (here && p.effect == E::RefuseAndDrop) && v.by == (refuse ? p.holder : C::kCount);
+            int hits = 0;
+            M::TakeWith(p.asker, w, [&](C a_c) { hits += a_c == p.holder; });
+            ok = ok && hits == (here && p.effect == E::Take ? 1 : 0);
+        }
+        row(ok, std::string(name(p.asker)) + " asks, " + name(p.holder) + " holds: " + p.old);
+    }
+
+    // No holder: nobody is refused. And the calls themselves: which clients' `stands` (= their lock) a moment asks, in order, and whom it
+    // releases, in order, standing or not. Old code's calls, so no lock is taken that was not taken before.
+    struct Calls { C asker; W when; std::vector<C> asked, released; const char* old; };
+    const std::vector<Calls> kCalls = {
+        { C::Heal,      W::Entry,    {},                             { C::Offense },                       "CombatApproach.cpp:168" },
+        { C::Heal,      W::File,     {},                             { C::Range },                         "CombatApproach.cpp:198" },
+        { C::Disengage, W::Entry,    { C::Heal, C::Disengage },      {},                                   "Disengage.cpp:100-104" },
+        { C::Disengage, W::Accepted, {},                             { C::Offense, C::Ground, C::Range },  "Disengage.cpp:117-119" },
+        { C::Offense,   W::Lap,      { C::Disengage },               { C::Range },                         "IausSource.cpp:239, :342-343" },
+        { C::Offense,   W::Entry,    { C::Heal },                    {},                                   "OffenseApproach.cpp:235" },
+        { C::Ground,    W::Entry,    { C::Heal, C::Ground },         { C::Range },                         "GroundApproach.cpp:71-77" },
+        { C::Range,     W::Lap,      { C::Offense },                 {},                                   "IausSource.cpp:344" },
+        { C::Range,     W::Entry,    { C::Heal },                    {},                                   "RangeApproach.cpp:77" },
+        { C::Range,     W::File,     { C::Disengage },               {},                                   "RangeApproach.cpp:94" },
+    };
+    for (const C c : kAll) {
+        bool free = true, calls = true;
+        std::string old;
+        for (const W w : kWhens) {
+            std::vector<C> asked, released, wantAsked, wantReleased;
+            for (const Calls& k : kCalls)
+                if (k.asker == c && k.when == w) { wantAsked = k.asked; wantReleased = k.released; old += std::string(" ") + k.old; }
+            free = free && !M::AskWith(c, w, [&](C a_c) { asked.push_back(a_c); return false; });
+            M::TakeWith(c, w, [&](C a_c) { released.push_back(a_c); });
+            calls = calls && asked == wantAsked && released == wantReleased;
+        }
+        row(free, std::string(name(c)) + " asks, nobody holds: never refused");
+        row(calls, std::string(name(c)) + ": the stands / release calls of each moment and their order:" + old);
+    }
+    // Two hold: the heal answers before the asker's own claim (the disengage's two texts, Disengage.cpp:100 before :103).
+    row(M::AskWith(C::Disengage, W::Entry, [](C) { return true; }).by == C::Heal, "disengage asks, heal and a drive stand: the heal's text");
+}
+
 int main() {
     std::printf("IAUS core harness (card I2). Curves and weights = DefaultTuning() (native/iaus/Catalogue.cpp).\n");
     MageLowMagickaFireWeak();
@@ -4819,6 +4923,7 @@ int main() {
     SkillGrantRows();
     ViewDefaults();
     SelfTestJudgeRows();
+    MoveClaimRows();
     g_failed += MoveRows(MOVE_GOLDEN, false);
     std::printf("\n%d check(s) failed\n", g_failed);
     return g_failed;

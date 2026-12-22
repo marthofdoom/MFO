@@ -5007,3 +5007,15 @@ ignored without a word, neither argument gives an odd text, a knob named twice i
 
 ### MFO-B1059 SEV-5 (raised against aff79a92, review-move-selftests-r2.md N6)
 "A save made while run.backoff has his weapon off stores it in his pack, and `stowed` is not saved: after that load he is empty-handed until something arms him. The item is not lost."
+
+### MFO-B1060 SEV-4, pre-existing (raised against a35e686f, review-move-claim-m1.md B-a)
+"ServiceHealApproach releases the offense approach and erases its occlusion dwell BEFORE it finds the recipient blocked or inside the 4 s refile gap. While such a heal is held, the 1.5 s dwell restarts every lap, so the offense approach cannot file. Symptom: a healer with a blocked hidden ally and every foe hidden stands still until the heal is released (normally about 4 s). Fix shape: Take at File, like range." (One pin in `apmf/MoveClaim.h`.)
+
+### MFO-B1061 SEV-4, pre-existing (raised against a35e686f, review-move-claim-m1.md B-b; extends MFO-B915)
+"g_steps is not released by ClearTransientState either. Mid-session critical release: a step back stays claimed until Harbinger ends it. After a load the stale entry is dropped on the first combat service, with a spurious [ground] line."
+
+### MFO-B1062 SEV-5, pre-existing (raised against a35e686f, review-move-claim-m1.md B-c, B-d, B-e)
+"Heal -> Disengage / Ground: the heal's claim waits as the later claim, then owns when the run or step ends. Symptom: a delay only. Ground -> Offense / Disengage: the step reports Fired, never owns, is released after 700 ms, and has already released the range close. Symptom: a lost lap. Offense gambit road -> Disengage: files behind a run and owns once it ends. No scan runs during a run, so rare."
+
+### MFO-B1063 SEV-5 (raised against a35e686f, review-move-claim-m1.md F3)
+"OpsSound (MoveClaim.cpp) does not test for a null `stands` / `release`: a kOps row with only `who` compiles and crashes on the first Ask. Fix: add both != nullptr to the loop." Do it in M2, which adds a row.

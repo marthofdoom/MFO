@@ -6,7 +6,7 @@
 // carries the bound and ends the claim on arrival; MFO releases it after kHoldMs if it still stands. A point the engine
 // cannot path to ends as EngineDropped in Harbinger (3 s, logged there); MFO releases first at kHoldMs and says so.
 // NOT CLAIMED: facing. The engine may turn him away from the foe to walk there (to be looked at in the field).
-// PRECEDENCE: one ch.24 claim per follower. A held-heal approach wins: no step is filed while it stands. An offense approach
+// PRECEDENCE (the table is apmf/MoveClaim.h): one ch.24 claim per follower. A held-heal approach wins: no step is filed while it stands. An offense approach
 // (same basis, filed earlier) keeps the channel in Harbinger: our claim then never owns, which Service sees and releases.
 // Docs: Harbinger Docs/FACETS.md ch.24 "A point instead of a reference"; MFO Docs/research/2026-11/iaus-sim-v2.md 26.3 / 29.
 // Threads: the pump's AddTask worker; its OWN leaf mutex, never g_mx and never nested with another approach mutex.
@@ -64,17 +64,20 @@ namespace MFO::APMFBridge {
 
     bool GroundStepSupported() { return GroundApi() != nullptr; }
 
+    bool GroundStepStands(RE::FormID a_follower) {
+        std::scoped_lock lk(g_groundMx);
+        const auto it = g_steps.find(a_follower);
+        return it != g_steps.end() && it->second.handle != APMF_API::kInvalidHandle;
+    }
+
     bool RequestGroundStep(RE::Actor* a_follower, RE::Actor* a_foe) {
         const auto* api = GroundApi();
         if (!api || !a_follower || !a_foe) return false;
         const RE::FormID id = a_follower->GetFormID();
-        if (HealApproachStands(id)) return false;   // a held heal's walk to its recipient outranks a step back
-        {
-            std::scoped_lock lk(g_groundMx);
-            if (const auto it = g_steps.find(id); it != g_steps.end() && it->second.handle != APMF_API::kInvalidHandle)
-                return false;   // one step at a time: the standing one is released by Service
-        }
-        ReleaseRangeClose(id, "stepping back");   // batch I F1: a standing spell-range close is the earlier claim and would keep the channel
+        // The table (apmf/MoveClaim.h): a held heal's walk to its recipient outranks a step back; one step at a time (Service releases the
+        // standing one). Then, batch I F1, a standing spell-range close goes: it is the earlier claim and would keep the channel.
+        if (MoveClaim::Ask(MoveClaim::Client::Ground, MoveClaim::When::Entry, id)) return false;
+        MoveClaim::Take(MoveClaim::Client::Ground, MoveClaim::When::Entry, id, "stepping back");
         const RE::NiPoint3 me = a_follower->GetPosition();
         const RE::NiPoint3 fp = a_foe->GetPosition();
         const float dx = me.x - fp.x, dy = me.y - fp.y;
