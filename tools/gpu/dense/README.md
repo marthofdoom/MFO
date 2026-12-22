@@ -56,7 +56,7 @@ A board whose two answers differ is UNLIKE, unless `Compare.h` `OnEdge` proves t
 
 | Form | The proof |
 |---|---|
-| a limit | the reference gives the dense answer, in full, once `tieEps`, `actFloor`, `preemptMargin` or a rank's floor moves by 3 to 10 parts in a million, AND the dense text gives the reference's answer once its own copy moves so: both scores lie on the limit. Either half alone excused some 100 boards of a planted error, as did a floor of 1 pushed past 1 |
+| a limit | the reference gives the dense answer, in full, once `tieEps`, `actFloor`, `preemptMargin` or a rank's floor moves by 3 to 10 parts in a million, AND the dense text gives the reference's answer once its own copy moves so: both scores lie on the limit. The first half alone excused some 100 boards of a planted error, and so did a floor of 1 pushed past 1 |
 | a light's last unit | the same once ONE light's score moves by one unit of its last place. The kernel orders lights by an exact compare of their scores |
 | the reference's own rounding | the dense scores are within the limit of the reference's formula worked out WITHOUT rounding (long double) |
 
@@ -68,7 +68,7 @@ defect the rule stays on in `defects.py`: a defect is caught by boards UNLIKE on
 `Out::bad`, never answered, counted by reason (`Prep.h` `Why`, one word each in the table of `check`): `Tuning::spellWorth.live > 0`, more than 8 foes or 3 allies, a resist
 outside actor values 40 to 45, a body without a health maximum or an id, one form twice in a book, a K outside 3 to 6, a gate curve that does not close at 0, a curve or a tuning
 number that is not one (NaN, infinite, negative where the text needs a sign), a distance, place or price that is not a number, a level of 0, one id twice on a board; and full
-working memory (384 rows, 64 in the short list, 768 book rows, 96 far heals). Each has a plant (`Outside.h`), which must be refused for that reason on every board it changes.
+working memory (384 rows, 64 in the short list, 768 book rows, 96 far heals). Every `Why` has a plant (`Outside.h`), which must be refused for that reason on every board it changes.
 
 ## Traps
 
