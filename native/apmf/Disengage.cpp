@@ -10,6 +10,13 @@
 //     attacks and hostile casts are denied, his own heals land. Below ABI 40 Offense would deny his heals too, so the
 //     flee files NO ch.7 claim there (logged once). Without a deny he fights the whole way (the give-ground step,
 //     apmf/GroundApproach.cpp).
+// THE ORDER ROAD (M2 = S5b, Docs/research/2026-12/m1-move-order-adoption-plan.md 3.1; [Debug] bIausRunOrderRoad, OFF until
+// strict.run_under_order has passed in the field). The ch.24 half is then a strict GoTo order sent by apmf/MoveOrder.cpp as
+// OrderClient::Run: it takes over whatever order stands and gives it back at the release, and with none standing it files the claim
+// for the run alone. The ch.7 deny is the same on both roads. Which end each run wants is EndOf below; how an end is carried is
+// kRunRows in MoveOrderRules.h. A run that is BLOCKED ends at once, said as a failure, and he is handed back: never left standing.
+// A drive remembers the road it began on, so flipping the switch cannot strand one. With the switch OFF, or a Harbinger that serves
+// no orders, everything below is the plain road.
 // NOT CLAIMED: facing. Whether the engine runs him facing forward or keeps him facing his target (a strafe or a
 // backpedal) is NOT known (class-m0-re.md: "Facing: UNPROVEN"). Harbinger's passive gait probe answers it in the field
 // ([ch.24] GAIT PROBE lines, [CombatApproach] bApproachGaitProbe). The drive works either way: arrival is the engine's own
@@ -22,11 +29,12 @@
 // step are released once Harbinger has ACCEPTED this request (never before), so this claim owns. A claim that still never owns reads Failed after 700 ms.
 // Also here: FindStandPoint, the one wrapper of Harbinger's FindEmptySpace space query (ABI v11, MAIN THREAD ONLY).
 // Threads: Request / Service / Release on the pump's AddTask worker; own mutex g_disengageMx, a leaf: nothing is called
-// under it. The one nesting is APMFBridge::ClearTransientState (g_mx -> g_disengageMx, as its siblings); this file never
+// under it (the sender is called before or after it). The one nesting is APMFBridge::ClearTransientState (g_mx -> g_disengageMx, as its siblings); this file never
 // takes g_mx. Nothing is saved.
 #include "APMFBridge.h"
 #include "APMFBridge_internal.h"
 #include "APMF_API.h"
+#include "Config.h"
 #include "probes/Probes.h"   // N0 [probe-point]: the point claim watched as a general mover
 #include "selftest/SelfTest.h"   // dev builds only: RunNote (the run.* tests)
 
@@ -51,6 +59,8 @@ namespace MFO::APMFBridge {
             RE::NiPoint3     point{};
             float            radius = 0.0f;
             bool             arrived = false;
+            bool             asOrder = false;   // the ch.24 half is the move order (approach stays invalid)
+            std::chrono::steady_clock::time_point stalledAt{};   // asOrder: since when the order is not carried ({} = it is)
             std::chrono::steady_clock::time_point at{};
         };
         std::mutex g_disengageMx;
@@ -73,6 +83,86 @@ namespace MFO::APMFBridge {
             case APMF_API::kApproachState_Refused:       return "refused";
             default:                                     return "ended";
             }
+        }
+
+        constexpr auto kStallWait = std::chrono::milliseconds(1500);   // not carried this long = the run fails (both roads)
+
+        const char* StallText(std::uint32_t a_approachState) {
+            return a_approachState == APMF_API::kApproachState_Leashed   ? "the point lies outside his ch.23 leash"
+                   : a_approachState == APMF_API::kApproachState_Yielded ? "a package's hold position outranks the bound"
+                                                                         : "he has no standard combat area (fleeing, or not high process)";
+        }
+
+        // Which end a run wants, by the deny its caller declares: a hide run and a hidden step (no attack, no cast) go ONTO the point, a
+        // flee and a back-off are done once inside R.
+        constexpr MoveOrderRules::RunEnd EndOf(DisengageDeny a_deny) {
+            return a_deny == DisengageDeny::OffenseAndCast ? MoveOrderRules::RunEnd::Exact : MoveOrderRules::RunEnd::Loose;
+        }
+
+        // The order half of a run's service. Worker.
+        DisengageState ServiceOrder(RE::FormID a_follower, const Drive& a_d, std::string& a_why) {
+            namespace R = MoveOrderRules;
+            const OrderView v = MoveOrderRead(a_follower);
+            R::RunFacts f;
+            f.live         = v.live;
+            f.isRun        = v.live && v.client == OrderClient::Run;
+            f.refused      = v.wantRefused;
+            f.inForce      = v.ours && v.wantInForce && !v.ackGenPending && v.gen == v.ackGen;
+            f.uncarried    = v.approachState == APMF_API::kApproachState_Yielded || v.approachState == APMF_API::kApproachState_Leashed ||
+                             v.approachState == APMF_API::kApproachState_Disabled;
+            f.phase        = v.phase;
+            f.arrivedCount = v.arrivedCount;
+            f.blockedCount = v.blockedCount;
+            f.dist         = v.dist;
+            f.radius       = a_d.radius;
+            const R::RunReads r = R::ReadRun(f);
+            const auto now = std::chrono::steady_clock::now();
+            bool first = false, stalledLong = false;
+            {
+                std::scoped_lock lk(g_disengageMx);
+                const auto it = g_drives.find(a_follower);
+                if (it == g_drives.end()) return DisengageState::None;
+                Drive& live = it->second;
+                if (r != R::RunReads::Stalled) live.stalledAt = {};
+                else if (live.stalledAt == std::chrono::steady_clock::time_point{}) live.stalledAt = now;
+                else stalledLong = now - live.stalledAt > kStallWait;
+                if (r == R::RunReads::Arrived && !live.arrived) first = live.arrived = true;
+            }
+            switch (r) {
+            case R::RunReads::Running:
+                return DisengageState::Running;
+            case R::RunReads::Arrived:
+                if (first) {
+#ifdef MFO_DEV_SELFTEST
+                    SelfTest::RunNote(a_follower, SelfTest::RunEv::Arrived, "drive");
+#endif
+                    spdlog::info("[disengage] {:08X}: ARRIVED at the point after {:.1f} s (the order's gen {}, distance {:.0f}, stop error {:.0f}). "
+                                 "The order keeps him there until the run is released.", a_follower,
+                                 std::chrono::duration<float>(now - a_d.at).count(), v.gen, v.dist, v.stopError);
+                }
+                return DisengageState::Arrived;
+            case R::RunReads::Blocked:
+                a_why = fmt::format("his way to the point is blocked ({} counted block(s), why {}, {:.0f}u short): the run ends here", v.blockedCount,
+                                    v.lastBlockWhy, v.dist);
+                return DisengageState::Failed;
+            case R::RunReads::Stalled:
+                if (!stalledLong) return DisengageState::Running;
+                a_why = f.uncarried ? StallText(v.approachState)
+                                    : v.phase == R::kPhaseYielded ? "something the order never overrides owns his movement"
+                                                                  : "his combat area does not carry the point";
+                return DisengageState::Failed;
+            case R::RunReads::Refused:
+                a_why = fmt::format("Harbinger refused the run's order (SetMoveOrder result {})", v.lastResult);
+                return DisengageState::Failed;
+            case R::RunReads::Replaced:
+                a_why = "a higher-ranked client's move order took over";
+                return DisengageState::Failed;
+            case R::RunReads::Ended:
+                break;
+            }
+            a_why = v.endState == APMF_API::kApproachState_Unreachable ? "no path to the point (3 counted blocks)"
+                                                                       : v.ended ? v.ended : "the move order is gone";
+            return DisengageState::Failed;
         }
 
         void ReleaseBoth(const Drive& a_d) {
@@ -100,19 +190,32 @@ namespace MFO::APMFBridge {
         if (const auto v = MoveClaim::Ask(MoveClaim::Client::Disengage, MoveClaim::When::Entry, id))   // the table: apmf/MoveClaim.h
             return v.by == MoveClaim::Client::Disengage ? "a disengage already stands"
                                                         : "a held heal's walk to its recipient stands (it outranks a disengage)";
-        APMF_API::APMF_Param prm{};
-        prm.ival = static_cast<std::int32_t>(APMF_API::kApproach_Point | APMF_API::kApproach_Hold);   // target stays 0
-        prm.fval = a_radius;
-        prm.posX = a_point.x;
-        prm.posY = a_point.y;
-        prm.posZ = a_point.z;
         Drive d;
-        d.approach = api->RequestEx(id, APMF_API::kIntent_CombatApproach, kOwnBasis, &prm);
-        if (d.approach == APMF_API::kInvalidHandle) return "Harbinger refused the point approach at the call (its log says why)";
+        d.asOrder = Config::g_runOrderRoad.load(std::memory_order_relaxed) && MoveOrderUnservedWhy() == nullptr;
+        if (d.asOrder) {
+            const auto end = EndOf(a_deny);
+            OrderSpec  spec;
+            spec.mode    = static_cast<OrderMode>(MoveOrderRules::RunRowOf(end).mode);
+            spec.point   = a_point;
+            spec.leashR  = a_radius;
+            spec.arriveR = MoveOrderRules::RunArriveR(end, a_radius);
+            spec.client  = OrderClient::Run;
+            spec.claimR  = a_radius;   // only when the run files the claim itself: under a standing order the claim keeps its own R
+            if (const char* why = MoveOrderSend(a_follower, spec)) return why;
+        } else {
+            APMF_API::APMF_Param prm{};
+            prm.ival = static_cast<std::int32_t>(APMF_API::kApproach_Point | APMF_API::kApproach_Hold);   // target stays 0
+            prm.fval = a_radius;
+            prm.posX = a_point.x;
+            prm.posY = a_point.y;
+            prm.posZ = a_point.z;
+            d.approach = api->RequestEx(id, APMF_API::kIntent_CombatApproach, kOwnBasis, &prm);
+            if (d.approach == APMF_API::kInvalidHandle) return "Harbinger refused the point approach at the call (its log says why)";
+        }
         // ACCEPTED. Only now does anything of his change: one ch.24 claim per follower, ours must be the standing one, so the
         // offense approach and the give-ground step end here (a refused request above leaves them exactly as they were, which
         // is what keeps cast/Fire.cpp's "transparent" answer true).
-        MoveClaim::Take(MoveClaim::Client::Disengage, MoveClaim::When::Accepted, id, "disengaging");   // offense, ground, then range (H4)
+        MoveClaim::Take(MoveClaim::Client::Disengage, MoveClaim::When::Accepted, id, "disengaging");   // offense, ground, then range (H4). On the order road the filing did it: nothing left to release
         // The ch.7 deny of the leg. `said` is what the start line reports.
         std::string said = "not asked";
         std::uint32_t cats = 0;
@@ -159,10 +262,11 @@ namespace MFO::APMFBridge {
         SelfTest::RunNote(id, SelfTest::RunEv::DenyFiled, "drive", said, false, static_cast<std::uint32_t>(d.deny));
 #endif
         const RE::NiPoint3 me = a_follower->GetPosition();
-        spdlog::info("[disengage] {:08X} '{}': running to {:.0f},{:.0f},{:.0f} ({:.0f}u away, R {:.0f}; ch.24 point+hold h={}, "
+        spdlog::info("[disengage] {:08X} '{}': running to {:.0f},{:.0f},{:.0f} ({:.0f}u away, R {:.0f}; ch.24 {} h={}, "
                      "ch.7 deny: {})",
                      id, a_follower->GetName() ? a_follower->GetName() : "?", a_point.x, a_point.y, a_point.z,
-                     me.GetDistance(a_point), a_radius, d.approach, said);
+                     me.GetDistance(a_point), a_radius, d.asOrder ? "move order" : "point+hold",
+                     d.asOrder ? MoveOrderRead(id).handle : d.approach, said);
         return nullptr;
     }
 
@@ -179,6 +283,7 @@ namespace MFO::APMFBridge {
             a_why = "Harbinger is gone";
             return DisengageState::Failed;
         }
+        if (d.asOrder) return ServiceOrder(a_follower, d, a_why);
         APMF_API::APMF_CombatApproachInfo info{};
         info.size = sizeof(info);
         api->GetCombatApproachState(a_follower, &info);
@@ -212,10 +317,8 @@ namespace MFO::APMFBridge {
             return DisengageState::Arrived;
         }
         if (ours && (info.state == APMF_API::kApproachState_Yielded || info.state == APMF_API::kApproachState_Leashed ||
-                     info.state == APMF_API::kApproachState_Disabled) && age > std::chrono::milliseconds(1500)) {
-            a_why = info.state == APMF_API::kApproachState_Leashed ? "the point lies outside his ch.23 leash"
-                    : info.state == APMF_API::kApproachState_Yielded ? "a package's hold position outranks the bound"
-                                                                     : "he has no standard combat area (fleeing, or not high process)";
+                     info.state == APMF_API::kApproachState_Disabled) && age > kStallWait) {
+            a_why = StallText(info.state);
             return DisengageState::Failed;
         }
         return DisengageState::Running;
@@ -230,13 +333,14 @@ namespace MFO::APMFBridge {
             d = it->second;
             g_drives.erase(it);
         }
-        ReleaseBoth(d);
+        ReleaseBoth(d);   // the ch.7 deny, on every path; the point claim on the plain road
+        if (d.asOrder) MoveOrderRunEnd(a_follower, a_why);   // what the run took over comes back, or the claim is released
 #ifdef MFO_DEV_SELFTEST
         SelfTest::RunNote(a_follower, SelfTest::RunEv::DenyReleased, "drive", a_why ? a_why : "", false, static_cast<std::uint32_t>(d.deny));
 #endif
         Probes::PointClose(a_follower, a_why);   // passive watch, log only
-        spdlog::info("[disengage] {:08X}: drive released (ch.24 h={}, ch.7 h={}; {}) after {:.1f} s{}", a_follower, d.approach,
-                     d.deny, a_why ? a_why : "", std::chrono::duration<float>(std::chrono::steady_clock::now() - d.at).count(),
+        spdlog::info("[disengage] {:08X}: drive released (ch.24 {} h={}, ch.7 h={}; {}) after {:.1f} s{}", a_follower,
+                     d.asOrder ? "move order" : "point+hold", d.approach, d.deny, a_why ? a_why : "", std::chrono::duration<float>(std::chrono::steady_clock::now() - d.at).count(),
                      d.arrived ? ", he had arrived" : ", he had NOT arrived");
     }
 

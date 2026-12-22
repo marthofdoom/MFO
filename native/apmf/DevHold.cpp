@@ -62,7 +62,7 @@ namespace MFO::APMFBridge {
         return MoveOrderSend(a_follower, a_spec);
     }
 
-    void DevHoldRelease(RE::FormID a_follower) { MoveOrderClear(a_follower, "dev release"); }
+    void DevHoldRelease(RE::FormID a_follower) { MoveOrderClearBy(OrderClient::Dev, a_follower, "dev release"); }
 
     DevHoldInfo DevHoldRead(RE::FormID a_follower) {
         DevHoldInfo o;

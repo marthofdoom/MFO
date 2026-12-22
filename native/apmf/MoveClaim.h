@@ -1,6 +1,6 @@
 #pragma once
 // apmf/MoveClaim.h -- WHO MAY HOLD A FOLLOWER'S ONE ch.24 CLAIM (M1 = S5a; Docs/research/2026-12/m1-move-order-adoption-plan.md 3.2).
-// The five plain ch.24 clients ask this ONE table instead of each other. The rules below are PURE (no engine type, no lock, no state):
+// The ch.24 clients (five plain claims and the strict move order) ask this ONE table instead of each other. The rules below are PURE (no engine type, no lock, no state):
 // tools/iaus_harness runs them. The engine half (does a claim stand, release it) is apmf/MoveClaim.cpp.
 //
 // THE RULE: a client that outranks another TAKES the channel from it (the holder is released), a client that is outranked is REFUSED
@@ -26,7 +26,7 @@
 
 namespace MFO::APMFBridge::MoveClaim {
 
-    enum class Client : std::uint8_t { Heal, Disengage, Offense, Ground, Range, kCount };
+    enum class Client : std::uint8_t { Heal, Disengage, Offense, Ground, Range, Order, kCount };   // Order: apmf/MoveOrder.cpp's strict claim, whichever OrderClient sent it
     inline constexpr std::size_t kClientCount = static_cast<std::size_t>(Client::kCount);
 
     // The moment of the asker's own filing road at which a rule is applied.
@@ -65,6 +65,9 @@ namespace MFO::APMFBridge::MoveClaim {
         { Client::Offense,     3, When::Entry, When::Lap,      false, static_cast<std::uint8_t>(Bit(When::Lap) | Bit(When::Entry)), Bit(When::Lap) },
         { Client::Ground,      3, When::Entry, When::Entry,    true,  Bit(When::Entry),                                       Bit(When::Entry) },
         { Client::Range,       1, When::Entry, When::File,     false, static_cast<std::uint8_t>(Bit(When::Lap) | Bit(When::Entry) | Bit(When::File)), 0 },   // the lowest: takes from nobody
+        // M2: the strict move order. Its asker is MoveOrderSend when NOTHING of its own stands (a re-point asks nobody). Who may re-point whose
+        // order is not this table's: kOrderClients in MoveOrderRules.h.
+        { Client::Order,       4, When::File,  When::Accepted, false, Bit(When::File),                                        Bit(When::Accepted) },
     } };
 
     struct Pin { Client asker, holder; Rule rule; };
@@ -86,6 +89,9 @@ namespace MFO::APMFBridge::MoveClaim {
         Pin{ Client::Range, Client::Offense, { Effect::Refuse, When::Lap } },
         // The close files over a step back without looking.
         Pin{ Client::Range, Client::Ground, {} },
+        // An order never files over a run on the plain claim: the run is the earlier claim and would keep the channel. (Order and Disengage are
+        // equal in rank: a run asked for while an order stands either rides it as OrderClient::Run or, on the plain road, files blind as before.)
+        Pin{ Client::Order, Client::Disengage, { Effect::Refuse, When::File } },
     };
 
     constexpr const ClientRow& RowOf(Client a_c) { return kClients[static_cast<std::size_t>(a_c)]; }

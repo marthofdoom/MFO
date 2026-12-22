@@ -4,16 +4,20 @@
 // read the one tuning table from here. Every Harbinger value below is a copy of APMF_API.h's, static_assert'ed in MoveOrder.cpp.
 // Plan: Docs/research/2026-12/m1-move-order-adoption-plan.md section 2.1.
 // TO ADD A MODE: its value here, the OrderMode value in APMFBridge.h, and its row in SpecInvalid. TO RETUNE: a kOrderTuning field.
+// TO ADD A CLIENT: its OrderClient value and its kOrderClients row. TO CHANGE HOW A RUN IS CARRIED: its kRunRows row.
+// tools/iaus_harness/harness.cpp MoveOrderRuleRows tables the rank rule, the restore and the run's reading.
 
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
+#include <iterator>
 
 namespace MFO::APMFBridge::MoveOrderRules {
 
     // APMF_API::MoveMode (the modes the sender sends) and APMF_API::MovePhase.
     inline constexpr std::uint32_t kModeFree = 0, kModeStand = 1, kModeGoTo = 2, kModeKite = 3;
     inline constexpr std::uint32_t kModeCount = 4;   // Free..Kite: the modes OrderMode carries
-    inline constexpr std::uint32_t kPhaseTravelling = 2, kPhaseReturning = 4;
+    inline constexpr std::uint32_t kPhaseTravelling = 2, kPhaseStanding = 3, kPhaseReturning = 4, kPhaseYielded = 6, kPhaseNotCarried = 7;
     inline constexpr std::uint32_t kPhaseCount = 9;  // None..Unreachable
     // APMF_API kMoveMinArriveR / kMoveDefaultArriveR and SetMoveOrder's point bound.
     inline constexpr float kMinArriveR = 8.0f;
@@ -36,8 +40,91 @@ namespace MFO::APMFBridge::MoveOrderRules {
         std::uint32_t stuckWaitLaps   = 8;
         float         devClaimR       = 64.0f;
         float         defaultClaimR   = 450.0f;   // PLACEHOLDER (sim-derived later)
+        // A run ends at this many counted blocks (Harbinger: a failed path, or 2.5 s without moving). 1: the third inside 10 s would end
+        // the whole claim, and he would stand 1 s after each until then.
+        std::uint32_t runMaxBlocks    = 1;
     };
     inline constexpr OrderTuning kOrderTuning{};
+
+    // ── WHO SENDS (M2 = S5b; movement-plan section 8 decision 4) ─────────────────────────────────────────────────────
+    enum class OrderClient : std::uint8_t { Dev = 0, Run = 1, Pass = 2, Gambit = 3 };
+    // rank: tested only between DIFFERENT clients. While one client's order stands, a Send or a Clear by a client of LOWER rank is
+    // refused. The one exception is a Run's Send: it takes over from any client and gives the order back when it ends.
+    // givesBack: whether that client's order comes back after a run (false = the claim is released and the client decides again).
+    // The held heal stands above every client (MoveClaim.h), and the lifecycle sites (MoveOrderClear) never ask.
+    struct ClientRow { OrderClient client; const char* name; std::uint8_t rank; bool givesBack; };
+    inline constexpr ClientRow kOrderClients[] = {
+        { OrderClient::Dev,    "dev",    3, true  },   // dev builds only
+        { OrderClient::Run,    "run",    2, false },
+        { OrderClient::Pass,   "pass",   0, false },
+        { OrderClient::Gambit, "gambit", 1, true  },
+    };
+    constexpr bool ClientRowsSound() {
+        for (std::size_t i = 0; i < std::size(kOrderClients); ++i)
+            if (static_cast<std::size_t>(kOrderClients[i].client) != i) return false;
+        return std::size(kOrderClients) == 4;
+    }
+    static_assert(ClientRowsSound(), "kOrderClients is indexed by OrderClient");
+    constexpr const ClientRow& RowOf(OrderClient a_c) {
+        const auto i = static_cast<std::size_t>(a_c);
+        return kOrderClients[i < std::size(kOrderClients) ? i : 0];
+    }
+    constexpr bool ClearRefused(OrderClient a_asker, OrderClient a_standing) {
+        return a_asker != a_standing && RowOf(a_asker).rank < RowOf(a_standing).rank;
+    }
+    constexpr bool SendRefused(OrderClient a_asker, OrderClient a_standing) {
+        return a_asker != OrderClient::Run && ClearRefused(a_asker, a_standing);
+    }
+    // Can a run that takes over this order give it back? Not a Free: its leash centre is the LAST order's point, which is the run's by then.
+    constexpr bool GivesBack(OrderClient a_client, std::uint32_t a_mode) { return RowOf(a_client).givesBack && a_mode != kModeFree; }
+
+    // ── A RUN AS AN ORDER (M2; apmf/Disengage.cpp is the one caller) ─────────────────────────────────────────────────
+    // Exact = the point is the reason (hiding, cover): he goes onto it. Loose = "away from there" (flee, back-off): inside the run's R is
+    // there (marth 2026-12-21: "500u is not a lot. Unless there's a tactical reason to be in exactly one spot").
+    enum class RunEnd : std::uint8_t { Exact = 0, Loose = 1 };
+    // mode: GoTo refuses his new MELEE attacks on the way, shots and casts pass (Harbinger APMF_API-REFERENCE "Attacks on the way"); he
+    // keeps facing his foe. Turn and run (kMove_Disengage) is not served yet: it is this one field when it is. arriveR 0 = the run's R.
+    struct RunRow { RunEnd end; std::uint32_t mode; float arriveR; };
+    inline constexpr RunRow kRunRows[] = {
+        { RunEnd::Exact, kModeGoTo, kDefaultArriveR },
+        { RunEnd::Loose, kModeGoTo, 0.0f },
+    };
+    static_assert(std::size(kRunRows) == 2 && kRunRows[0].end == RunEnd::Exact && kRunRows[1].end == RunEnd::Loose, "kRunRows is indexed by RunEnd");
+    constexpr const RunRow& RunRowOf(RunEnd a_e) { return kRunRows[a_e == RunEnd::Exact ? 0 : 1]; }
+    // The order's arriveR for a run of radius a_r (never over the leash, which is a_r).
+    constexpr float RunArriveR(RunEnd a_e, float a_r) {
+        const float want = RunRowOf(a_e).arriveR;
+        return want > 0.0f && want < a_r ? want : a_r;
+    }
+
+    // What a run's order says this lap.
+    enum class RunReads : std::uint8_t {
+        Running,    // on the way, waiting for the claim or the ack, or held up by a block Harbinger excused
+        Arrived,
+        Blocked,    // kOrderTuning.runMaxBlocks counted blocks: the run ends HERE, while the claim lives and what it took over can come back
+        Stalled,    // something the order never overrides owns him, or his area does not carry the point. The caller gives it a moment
+        Refused,    // Harbinger answered SetMoveOrder with a refusal: the run's order never was in force
+        Replaced,   // another client's order stands in the slot
+        Ended,      // no claim any more (Unreachable, combat ended, a held heal, ...)
+    };
+    struct RunFacts {
+        bool          live = false;       // an order of ours stands for him
+        bool          isRun = false;      // ... and it is the run's
+        bool          refused = false;    // the newest spec is the one Harbinger refused
+        bool          inForce = false;    // the newest spec was accepted and the record shows ITS gen (trap T5)
+        bool          uncarried = false;  // ch.24 reads Yielded, Leashed or Disabled
+        std::uint32_t phase = 0, arrivedCount = 0, blockedCount = 0;   // of the run's own gen
+        float         dist = -1.0f, radius = 0.0f;
+    };
+    constexpr RunReads ReadRun(const RunFacts& a) {
+        if (!a.live) return RunReads::Ended;
+        if (!a.isRun) return RunReads::Replaced;
+        if (a.refused) return RunReads::Refused;
+        if (a.inForce && (a.arrivedCount != 0 || (a.phase == kPhaseStanding && a.dist >= 0.0f && a.dist <= a.radius))) return RunReads::Arrived;
+        if (a.inForce && a.blockedCount >= kOrderTuning.runMaxBlocks) return RunReads::Blocked;
+        if (a.uncarried || (a.inForce && (a.phase == kPhaseYielded || a.phase == kPhaseNotCarried))) return RunReads::Stalled;
+        return RunReads::Running;
+    }
 
     // Harbinger refuses attacks while a strict order (Stand, GoTo, Kite; never Free) is Travelling or Returning. Under Free,
     // Returning means the engine's own return walk and nothing is refused (APMF_API-REFERENCE "kMove_Free", trap T8).
