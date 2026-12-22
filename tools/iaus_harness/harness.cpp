@@ -4740,6 +4740,41 @@ static void SelfTestJudgeRows() {
     row(!J::ContainmentFailed(20.0f, 8.0f, 0.60f, 0.0f, 0.95f, 0), "lunges all walked back in time: not a containment failure");
     row(!J::ContainmentFailed(4.0f, 8.0f, 0.39f, 0.90f, 0.95f, 1), "too little held time: stays INVALID-eligible");
     row(!J::ContainmentFailed(20.0f, 8.0f, 0.97f, 0.90f, 0.95f, 2), "97% inside: contained");
+
+    // the order rows (strict.goto / kite / blocked)
+    using L = J::Leg;
+    const float lim = J::ArrivalLimit(600.0f, 120.0f, 1.3f, 1.15f, 0.75f);
+    row(std::fabs(lim - 8.225f) < 0.001f, "goto: 600u at 120 u/s is 1.3 x (600 x 1.15) / 120 + 0.75 s");
+    row(J::GoToArrived(8.0f, lim, 24.0f, 34.0f, 590.0f, 600.0f) == L::Pass, "goto: inside limit and stop error: PASS");
+    row(J::GoToArrived(8.4f, lim, 24.0f, 34.0f, 590.0f, 600.0f) == L::Fail, "goto: late: FAIL");
+    row(J::GoToArrived(8.0f, lim, 40.0f, 34.0f, 590.0f, 600.0f) == L::Fail, "goto: stopped 40u short: FAIL");
+    row(J::GoToArrived(1.0f, lim, 10.0f, 34.0f, 20.0f, 600.0f) == L::Invalid, "goto: \"arrived\" without the travel: never PASS");
+    row(J::KiteArrived(6.0f, 20.0f, 5.0f, 4.0f, 36, 38, 0.9f, 2, 4.0f) == L::Pass, "kite: facing 95%, 2 shots in 5 s: PASS");
+    row(J::KiteArrived(6.0f, 20.0f, 5.0f, 4.0f, 30, 38, 0.9f, 2, 4.0f) == L::Fail, "kite: facing 79%: FAIL");
+    row(J::KiteArrived(6.0f, 20.0f, 5.0f, 4.0f, 38, 38, 0.9f, 1, 4.0f) == L::Fail, "kite: 1 shot in 5 s: FAIL");
+    row(J::KiteArrived(3.0f, 20.0f, 3.0f, 4.0f, 22, 22, 0.9f, 1, 4.0f) == L::Invalid, "kite: 3 s of travel says nothing about the shot rate: INVALID");
+    row(J::KiteArrived(21.0f, 20.0f, 0.0f, 4.0f, 0, 0, 0.9f, 0, 4.0f) == L::Fail, "kite: not arrived in 20 s: FAIL");
+    row(J::Blocked(false, 1.0f, 3.0f, 4.0f, 15.0f, 2, 2) == L::Pass, "blocked: Blocked then Unreachable: PASS");
+    row(J::Blocked(false, -1.0f, 3.0f, 4.0f, 15.0f, 2, 2) == L::Fail, "blocked: never Blocked: FAIL");
+    row(J::Blocked(false, 3.5f, 3.0f, 9.0f, 15.0f, 3, 2) == L::Fail, "blocked: first Blocked late: FAIL");
+    row(J::Blocked(false, 1.0f, 3.0f, -1.0f, 15.0f, 2, 2) == L::Fail, "blocked: never Unreachable: FAIL");
+    row(J::Blocked(false, 1.0f, 3.0f, 4.0f, 15.0f, 1, 2) == L::Fail, "blocked: one block seen: FAIL");
+    row(J::Blocked(true, 1.0f, 3.0f, 4.0f, 15.0f, 3, 2) == L::Fail, "blocked: EngineDropped is always FAIL");
+    row(J::FreePhaseOk(3) && J::FreePhaseOk(4) && J::FreePhaseOk(6) && J::FreePhaseOk(7) && !J::FreePhaseOk(2) && !J::FreePhaseOk(5) && !J::FreePhaseOk(1),
+        "free: standing / returning / yielded / uncarried only");
+    row(J::AngleOff(0.0f, 0.0f, 100.0f) < 0.1f && std::fabs(J::AngleOff(0.0f, 100.0f, 0.0f) - 90.0f) < 0.1f &&
+            std::fabs(J::AngleOff(3.14159265f, 0.0f, 100.0f) - 180.0f) < 0.1f && std::fabs(J::AngleOff(6.2f, 0.0f, 100.0f) - 4.77f) < 0.1f,
+        "facing: heading 0 is +y, clockwise, wrapped to 0..180");
+    {
+        std::vector<J::Travel> s;
+        for (int i = 1; i <= 30; ++i) s.push_back({ 0.1f * i, 0.1f, i >= 11 && i <= 20 ? 6.0f : 12.0f });   // half speed for 1 s around the shot
+        const float lost = J::ShotStop(s, { 1.55f }, 0.5f);
+        row(lost > 0.45f && lost < 0.55f, "shotStop: a shot at half speed for 1 s costs about 0.5 s of travel");
+        row(J::ShotStop(s, {}, 0.5f) < 0.0f, "shotStop: no shot, nothing said");
+    }
+    row(J::LogLines("a [move] 0x0001 order #7 took over the point MOVED\n[move] 0x0001 order #8 took over FREE\n", { "order #7 took over", "the point MOVED" }) == 1 &&
+            J::LogLines("order #7 took over\nthe point MOVED\n", { "order #7 took over", "the point MOVED" }) == 0,
+        "log clause: every part on ONE line");
 }
 
 int main() {

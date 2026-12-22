@@ -1077,7 +1077,9 @@ namespace MFO::SelfTest {
 
         DevClassEquipTick(dt);   // card C5c
         StrictTick(dt);          // M-1 S2: the strict rows' per-tick sampler (an attack edge lasts well under the 0.5 s step), before the followers are served
+        StrictOrdersTick(dt);    // M-1 S3: the order rows, the same way
         RunsTick(dt);
+        if (auto* pc = RE::PlayerCharacter::GetSingleton()) StrictKit::TrailSample(pc, dt);   // M-1 S3: the trail the order rows pick points from
 
         std::unordered_set<RE::FormID> live;
         for (const auto& h : Followers::g_active) {
@@ -1090,6 +1092,7 @@ namespace MFO::SelfTest {
             auto rec = g_followers.find(id);
             if (rec == g_followers.end() || !rec->second.mfoEnabled || !HasRunnerRule(rec->second)) continue;
             live.insert(id);
+            StrictKit::TrailSample(a, dt);
             ServiceFollower(a, id, rec->second, dt, orphans);
         }
         for (auto it = g_runs.begin(); it != g_runs.end();) {

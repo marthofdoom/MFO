@@ -249,6 +249,10 @@ namespace MFO::SelfTest {
     void                         RegisterStrict();     // TestsStrict.cpp: strict.stand_bow / stand_melee / keep / release / free (called from RegisterAll, after RegisterCarrier)
     void                         StrictTick(float a_dt);   // TestsStrict.cpp, WORKER, every unpaused pump tick (Runner.cpp Tick): the per-tick sampler of a running strict leg
     void                         ClearStrictState();   // TestsStrict.cpp + StrictKit.cpp: every strict run and plan ticket (ClearTestState)
+    // ── M-1 S3: the order rows (TestsStrictOrders.cpp; strict.goto / kite / blocked) ──
+    void                         RegisterStrictOrders();        // called from RegisterAll, after RegisterStrict
+    void                         StrictOrdersTick(float a_dt);  // WORKER, every unpaused pump tick (Runner.cpp Tick)
+    void                         ClearStrictOrdersState();      // every run and the trail ring (ClearStrictState calls it)
     // ── the movement runs' tests (TestsRuns.cpp; movement-plan 2026-12 slice F2) ──
     void                         RegisterRuns();       // run.backoff / flee / hide / step / ground / bash (called from RegisterAll, after RegisterStrict)
     void                         RunsTick(float a_dt); // TestsRuns.cpp, WORKER, every unpaused pump tick: the per-tick sampler of a watched run
@@ -309,6 +313,37 @@ namespace MFO::SelfTest {
         std::uint32_t        PostPlan(RE::FormID a_follower, RE::FormID a_foe, bool a_bow, const RE::NiPoint3* a_not = nullptr, float a_contactR = 0.0f);
         std::optional<Plan>  TakePlan(std::uint32_t a_ticket);
         void                 ClearPlans();
+
+        // THE TRAIL (plan S3, "trail"): where each rostered follower and the player stood in the last kTrail.keepSec unpaused seconds,
+        // one point per kTrail.everySec. WORKER only. TrailPoints: his own points first, then the player's, only those of the cell
+        // (interior) or worldspace he is in now.
+        struct TrailTuning { float everySec = 0.5f, keepSec = 60.0f; };
+        inline constexpr TrailTuning kTrail{};
+        void                      TrailSample(RE::Actor* a_actor, float a_dt);
+        std::vector<RE::NiPoint3> TrailPoints(RE::Actor* a_follower);
+        void                      TrailClear();
+
+        // THE ORDER ROWS' POINT PICK (MAIN THREAD, posted; TakePick by ticket). A trail point in the window first (dropped when the
+        // navmesh says the walk is over maxDetour x the straight line), else a navmesh point. count 2 = a second, different point.
+        struct PickSpec {
+            RE::FormID follower = 0, foe = 0;
+            std::vector<RE::NiPoint3> trail, avoid;   // avoid: not within kPick.apart of these (the points already used)
+            int   count = 1;
+            float minD = 0.0f, maxD = 0.0f, prefD = 0.0f;   // from him
+            float foeMin = 0.0f, foeMax = 0.0f;             // from the foe (foeMax 0 = no foe window)
+            bool  awayFromFoe = false;                      // the kite fallback: nearest to awayDist beyond him on the foe-to-him line
+            float awayDist = 0.0f;
+        };
+        struct PickTuning { float apart = 150.0f, onMesh = 80.0f, maxDetour = 1.3f; };
+        inline constexpr PickTuning kPick{};
+        struct Picked { bool ok = false; std::vector<RE::NiPoint3> pts; std::string why; float runSpeed = 0.0f; };   // runSpeed: his GetRunSpeed(), read on main
+        std::uint32_t          PostPick(PickSpec a_spec);
+        std::optional<Picked>  TakePick(std::uint32_t a_ticket);
+
+        // Harbinger's log (another process's file: read only, shared, the tail only; trap T12). HarbingerLogSize: the mark to read from
+        // later; HarbingerLogFrom: what was written since (capped). nullopt = the file could not be read ("not judged", never FAIL).
+        std::optional<std::uint64_t> HarbingerLogSize();
+        std::optional<std::string>   HarbingerLogFrom(std::uint64_t a_mark);
     }
 
     // ── shared read helpers (Runner.cpp) ─────────────────────────────────────────────────────────

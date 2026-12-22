@@ -1,10 +1,13 @@
 #pragma once
-// selftest/StrictJudge.h -- the PURE judging rules of the movement self-tests (TestsStrict.cpp, TestsRuns.cpp). No engine type, no
+// selftest/StrictJudge.h -- the PURE judging rules of the movement self-tests (TestsStrict.cpp, TestsStrictOrders.cpp, TestsRuns.cpp). No engine type, no
 // state: tools/iaus_harness/harness.cpp includes it and tables the rules. TO RETUNE: the callers' tuning tables (kT / kR); the numbers
 // come in as arguments here.
 
+#include <cmath>
 #include <cstdint>
+#include <initializer_list>
 #include <string_view>
+#include <vector>
 
 namespace MFO::SelfTest::Judge {
 
@@ -95,5 +98,88 @@ namespace MFO::SelfTest::Judge {
         }
         if (!a.arrived) return { Run::Retry, "the run ended for another reason before he arrived" };
         return { Run::Pass, "" };
+    }
+
+    // ── the order rows (TestsStrictOrders.cpp; strict.goto / kite / blocked, Harbinger's row specs). One leg's verdict: ──
+    //   Invalid = the leg measured nothing (could not be set up, or the thing under test never happened): never a PASS or a FAIL.
+    enum class Leg { Pass, Fail, Invalid };
+
+    // GoTo arrival limit: a_slack x (straight distance x a_path) / judged speed + a_plus.
+    [[nodiscard]] constexpr float ArrivalLimit(float a_dist, float a_speed, float a_slack, float a_path, float a_plus) {
+        return a_speed > 0.0f ? a_slack * (a_dist * a_path) / a_speed + a_plus : 0.0f;
+    }
+    // An arrived GoTo leg: the travel must have happened (a_walked of a_startDist), the stop error inside a_maxStop, the time inside the limit.
+    [[nodiscard]] constexpr Leg GoToArrived(float a_sec, float a_limit, float a_stopErr, float a_maxStop, float a_walked, float a_startDist) {
+        if (a_walked < 0.5f * a_startDist) return Leg::Invalid;
+        return a_sec <= a_limit && a_stopErr <= a_maxStop ? Leg::Pass : Leg::Fail;
+    }
+    // Kite: arrived inside a_maxSec, travelled long enough to say anything, the face on the foe, one shot per a_perShot seconds of travel.
+    [[nodiscard]] constexpr Leg KiteArrived(float a_sec, float a_maxSec, float a_travelSec, float a_minTravelSec, int a_facingTicks, int a_travelTicks,
+                                           float a_minFacing, int a_shots, float a_perShot) {
+        if (a_sec > a_maxSec) return Leg::Fail;
+        if (a_travelTicks <= 0 || a_travelSec < a_minTravelSec) return Leg::Invalid;
+        if (static_cast<float>(a_facingTicks) < a_minFacing * static_cast<float>(a_travelTicks)) return Leg::Fail;
+        return static_cast<float>(a_shots) * a_perShot >= a_travelSec ? Leg::Pass : Leg::Fail;
+    }
+    // Blocked: the first Blocked a_blockedAt s and the Unreachable a_unreachAt s after the first non-Pending phase (< 0 = never).
+    [[nodiscard]] constexpr Leg Blocked(bool a_dropped, float a_blockedAt, float a_maxBlockedAt, float a_unreachAt, float a_maxUnreachAt,
+                                        std::uint32_t a_blocks, std::uint32_t a_minBlocks) {
+        if (a_dropped) return Leg::Fail;
+        const bool ok = a_blockedAt >= 0.0f && a_blockedAt <= a_maxBlockedAt && a_unreachAt >= 0.0f && a_unreachAt <= a_maxUnreachAt && a_blocks >= a_minBlocks;
+        return ok ? Leg::Pass : Leg::Fail;
+    }
+    // Free (leashed): the phases it may show (Standing 3, Returning 4, Yielded 6, NotCarried 7); never Travelling 2 or Blocked 5.
+    [[nodiscard]] constexpr bool FreePhaseOk(std::uint32_t a_phase) { return a_phase == 3 || a_phase == 4 || a_phase == 6 || a_phase == 7; }
+
+    // The angle between his heading (Skyrim: 0 = +y, clockwise) and the direction (a_dx, a_dy), degrees 0..180.
+    [[nodiscard]] inline float AngleOff(float a_heading, float a_dx, float a_dy) {
+        constexpr float kPi = 3.14159265f;
+        float d = std::fmod(std::atan2(a_dx, a_dy) - a_heading, 2.0f * kPi);
+        if (d > kPi) d -= 2.0f * kPi;
+        if (d < -kPi) d += 2.0f * kPi;
+        return std::fabs(d) * 180.0f / kPi;
+    }
+
+    // shotStop (the simulator's residue: seconds of travel one shot costs). Samples of the travel ticks (end time, length, distance) and the
+    // shot times: the reference speed is that of the samples farther than a_half from every shot, a shot's loss the time in its window
+    // minus what that speed needs for the distance made. Mean over the shots; < 0 = nothing to say.
+    struct Travel { float t = 0.0f, dt = 0.0f, dist = 0.0f; };
+    [[nodiscard]] inline float ShotStop(const std::vector<Travel>& a_s, const std::vector<float>& a_shots, float a_half) {
+        const auto near = [&](float t, float shot) { return std::fabs(t - shot) <= a_half; };
+        float refT = 0.0f, refD = 0.0f;
+        for (const auto& s : a_s) {
+            bool shot = false;
+            for (const float at : a_shots) shot = shot || near(s.t, at);
+            if (!shot) { refT += s.dt; refD += s.dist; }
+        }
+        if (refT <= 0.0f || refD <= 0.0f) return -1.0f;
+        const float ref = refD / refT;
+        float sum = 0.0f;
+        int   n   = 0;
+        for (const float at : a_shots) {
+            float t = 0.0f, d = 0.0f;
+            for (const auto& s : a_s)
+                if (near(s.t, at)) { t += s.dt; d += s.dist; }
+            if (t <= 0.0f) continue;
+            const float lost = t - d / ref;
+            sum += lost > 0.0f ? lost : 0.0f;
+            ++n;
+        }
+        return n ? sum / static_cast<float>(n) : -1.0f;
+    }
+
+    // A log clause: one line of a_text holds every one of a_parts. a_count = how many lines do.
+    [[nodiscard]] inline int LogLines(std::string_view a_text, std::initializer_list<std::string_view> a_parts) {
+        int n = 0;
+        for (std::size_t from = 0; from < a_text.size();) {
+            auto end = a_text.find('\n', from);
+            if (end == std::string_view::npos) end = a_text.size();
+            const auto line = a_text.substr(from, end - from);
+            bool all = true;
+            for (const auto p : a_parts) all = all && line.find(p) != std::string_view::npos;
+            if (all) ++n;
+            from = end + 1;
+        }
+        return n;
     }
 }
