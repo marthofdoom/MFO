@@ -37,7 +37,7 @@ int main(int argc, char** argv) {
                 if (o.bad) { ++c.refused; for (int k = 0; k < 8; ++k) badBits[k] += o.bad >> k & 1u; if (bad && show-- > 0) std::printf("%s %zu refused %x n %u made %u\n", B.name.c_str(), from + i, o.bad, o.n, o.made); continue; }
                 if (!a.whole) { std::printf("the reference refused a list\n"); return 2; }
                 PairLists l; const Diff d = Compare(B, D, i, a, o, D.pairs, w[0], &l); worst = std::max(worst, d.scoreOff); worstHeal = std::max(worstHeal, d.healOff); partHeal = std::max(partHeal, d.healPart); if (!d.Any()) continue;
-                const EdgeKind edge = plant && !std::getenv("EDGES") ? eNone : OnEdge(B, from + i, [&](const Answer& q) { return Compare(B, D, i, q, o, D.pairs, w[0]).Any(); });
+                const EdgeKind edge = plant && !std::getenv("EDGES") ? eNone : OnEdge(B, D, from + i, i, w[0], [&](const Answer& q) { return Compare(B, D, i, q, o, D.pairs, w[0]).Any(); });
                 ++edgeOf[edge]; if (edge) ++c.edge; else { ++c.any; const bool f[11] = { d.pick, d.score, d.tries, d.move, d.post, d.ask, d.caps, d.fire, d.cut, d.heal, d.healSide }; for (int k = 0; k < 11; ++k) c.f[k] += f[k]; }
                 if ((show > 0 || edge) && !bad) { --show; if (edge) std::printf("ON AN EDGE (%s) ", kEdge[edge]); Show(D, B, from + i, i, a, o, d, w[0], l); } } } }
     std::printf("| set | boards | refused | on an edge | unlike (any) |"); for (const char* f : kField) std::printf(" %s |", f); std::printf("\n|"); for (int k = 0; k < 16; ++k) std::printf("---|"); std::printf("\n"); long unlike = 0, refused = 0, all = 0, edges = 0;

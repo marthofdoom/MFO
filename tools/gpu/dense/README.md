@@ -56,7 +56,7 @@ A board whose two answers differ is UNLIKE, unless `Compare.h` `OnEdge` proves t
 
 | Form | The proof |
 |---|---|
-| a limit | the reference gives the dense answer, in full, once `tieEps`, `actFloor`, `preemptMargin` or a rank's floor moves by 3 to 10 parts in a million |
+| a limit | the reference gives the dense answer, in full, once `tieEps`, `actFloor`, `preemptMargin` or a rank's floor moves by 3 to 10 parts in a million, AND the dense text gives the reference's answer once its own copy moves so: both scores lie on the limit. Either half alone excused some 100 boards of a planted error, as did a floor of 1 pushed past 1 |
 | a light's last unit | the same once ONE light's score moves by one unit of its last place. The kernel orders lights by an exact compare of their scores |
 | the reference's own rounding | the dense scores are within the limit of the reference's formula worked out WITHOUT rounding (long double) |
 
@@ -79,6 +79,7 @@ working memory (384 rows, 64 in the short list, 768 book rows, 96 far heals). Ea
 - A class may part the curve or the weight of ONE family: `Fit<f>()` and every term are read a family (`At(family, consideration)`), never one for all casts.
 - One potion of several kinds gives several rows of the RUNNING key. The first K may hold nothing else, the movement pass reads one of them and goes on below (`nRun`).
 - Rows before the casts prune one another too: `Order` gives each its place in `GenerateInto`.
-- Card: an idle card stands at 0 to 80 MHz of 2226, and one board alone took 32 ms there, over the limit of a launch. Another program on the card does the same. `decide` waits either out with `WarmUp`, a kernel of 16,000 clocks, before every file.
+- Card: an idle card stands at 0 to 80 MHz of 2226, where one board alone passes the limit of a launch (20 ms). `decide` calls `WarmUp`, a kernel of 16,000 clocks, before every file.
+- Card: a launch is timed by its OWN two events. From one record to the next, as `W1::Pieces` does it, a busy processor counts too: 102 ms for a kernel of 0.02 ms.
 - Card: every function is `always_inline` (`DN_FN`). One call left and `Work` is reached by flat addresses, and the object goes into private memory. `build.sh` refuses that.
 - Card: feed it long lists. Lists of 1,500 boards in pieces of 128 cost four times the time of full ones.

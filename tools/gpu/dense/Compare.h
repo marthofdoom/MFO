@@ -36,7 +36,8 @@ namespace Dn {
     }
     // ── ON AN EDGE ── the board hangs on a rounding of the REFERENCE itself. Three forms, each its own proof; a board none of them proves is unlike. That the reference moves is
     // not enough (review F2): the dense answer must be, in full (Compare finds nothing), the one the reference gives
-    //   eLimit  once one of its four limits (tieEps, actFloor, preemptMargin, a rank's floor) moves by a few parts in a million: a score lies on that limit;
+    //   eLimit  once one of its four limits (tieEps, actFloor, preemptMargin, a rank's floor) moves by a few parts in a million, AND the dense text gives the reference's own answer once ITS copy of that
+    //           limit moves so: both scores lie on that limit. (The reference alone proves half: a score of exactly 0.2 on a floor of 0.2 excused 101 boards of a planted error.)
     //   eLight  once the score of ONE LIGHT moves by one unit of its last place. The kernel orders lights by an exact compare of their scores (KDecide.h, a_key and the raised light),
     //           and a score is a product of rounded factors: its last unit is not determined. Lights only: no other row is ordered by less than tieEps;
     //   eExact  with its scores put at the value its own formula has WITHOUT rounding (long double, from the reference's inputs, curves and weights): the reference is off by its own
@@ -63,12 +64,21 @@ namespace Dn {
         for (int k = 0; k < a.nTop; ++k) { MoveRow& m = a.top[k]; const Key q{ m.family, PostureKind::None, m.form, m.target }; for (const CandidateCore& c : m.moveOnly ? a.far : a.acts) if (Kernel::KeyOf(c) == q) { const float v = ScoreExact(B, i, c, m.moveOnly ? 0.0f : a.bestHeal, m.moveOnly ? 1.0f : mom(q), m.score); if (v != m.score) { m.score = v; break; } } }
         for (Scored& s : a.ranked) { const CandidateCore& c = a.acts[s.idx]; s.score = ScoreExact(B, i, c, a.bestHeal, mom(Kernel::KeyOf(c)), s.score); }
         if (a.posture >= 0) { const CandidateCore& c = a.post[static_cast<std::size_t>(a.posture)]; const bool run = c.f.postureCurrent || (b.mind.hasPosture && Kernel::KeyOf(c) == b.mind.posture); a.postureScore = ScoreExact(B, i, c, 0.0f, run ? B.T.postureMomentum : 1.0f, a.postureScore); } }
-    template <class Unlike> EdgeKind OnEdge(Boards& B, std::size_t i, Unlike&& unlike) {
-        const float eps = B.T.tieEps, fl = B.T.actFloor, pre = B.T.preemptMargin; const auto sh = B.T.sharp; bool like = false; Answer c; B.Ask(i, c); const Answer plain = c;
+    // limit k (0 tieEps, 1 actFloor, 2 preemptMargin, 3 the ranks' floors) moved by a hair of sign s, inside its own range: a floor is never pushed past 1, where the best row would leave
+    // its own pool, which is another rule and no nudge
+    inline void Nudge(int k, float s, float& eps, float& floor, float& pre, Sharpness (&sharp)[5]) {
+        if (k == 0) eps = std::max(0.0f, eps + s * 3e-6f); else if (k == 1) floor = std::max(0.0f, floor + s * 3e-6f); else if (k == 2) pre = std::max(0.0f, pre + s * 1e-5f); else for (auto& q : sharp) q.floor = std::clamp(q.floor + s * 1e-5f, 0.0f, std::max(1.0f, q.floor)); }
+    // the dense text gives `plain` once its own limit k moves. di: the board's place in D
+    inline bool DenseAtLimit(const Boards& B, Dense& D, std::size_t di, const Answer& plain, int k, Work& w) {
+        const Tune was = D.tune; const std::vector<u16> pairs = D.pairs; bool like = false; for (const float s : { -1.0f, 1.0f }) { Nudge(k, s, D.tune.tieEps, D.tune.floor, D.tune.preempt, D.tune.sharp); Out o; std::fill(D.pairs.begin(), D.pairs.end(), u16{ 0 }); Decide(D.T, static_cast<u32>(di), w, o); like = !Compare(B, D, di, plain, o, D.pairs, w).Any(); D.tune = was; if (like) break; }
+        D.pairs = pairs; return like; }
+    // i, di: the board's place in B and in D. unlike(an answer of the reference): is the dense answer under test unlike it?
+    template <class Unlike> EdgeKind OnEdge(Boards& B, Dense& D, std::size_t i, std::size_t di, Work& w, Unlike&& unlike) {
+        bool like = false; Answer c; B.Ask(i, c); const Answer plain = c;
         Unrounded(B, i, c); if (!unlike(c)) return eExact;
-        for (int k = 0; k < 8 && !like; ++k) { const float s = (k & 1) ? 1.0f : -1.0f; if (k < 2) B.T.tieEps = eps + s * 3e-6f; else if (k < 4) B.T.actFloor = fl + s * 3e-6f; else if (k < 6) B.T.preemptMargin = pre + s * 1e-5f; else for (auto& q : B.T.sharp) q.floor += s * 1e-5f;
-            B.Retune(); B.Ask(i, c); like = !unlike(c); B.T.tieEps = eps; B.T.actFloor = fl; B.T.preemptMargin = pre; B.T.sharp = sh; }
-        B.Retune(); if (like) return eLimit;
+        for (int k = 0; k < 8 && !like; ++k) { auto& T = B.T; const float eps = T.tieEps, fl = T.actFloor, pre = T.preemptMargin; const auto sh = T.sharp; Sharpness q[5]; std::copy_n(T.sharp.begin(), 5, q);
+            Nudge(k / 2, (k & 1) ? 1.0f : -1.0f, T.tieEps, T.actFloor, T.preemptMargin, q); std::copy_n(q, 5, T.sharp.begin()); B.Retune(); B.Ask(i, c); like = !unlike(c); T.tieEps = eps; T.actFloor = fl; T.preemptMargin = pre; T.sharp = sh; B.Retune(); like = like && DenseAtLimit(B, D, di, plain, k / 2, w); }
+        if (like) return eLimit;
         // one light: it gets a role of its own (one no row of the board has), whose weight is the next number above or below its own role's
         std::array<float, kRoleTags> role; std::copy_n(B.host[i].prof.role, kRoleTags, role.begin()); std::array<bool, kRoleTags> used{}; for (const auto* l : { &plain.acts, &plain.post, &plain.far }) for (const CandidateCore& q : *l) used[static_cast<std::size_t>(q.role)] = true; std::size_t own = 0; while (own < kRoleTags && used[own]) ++own; if (own == kRoleTags) return eNone;
         const float* const was = B.host[i].prof.role; B.host[i].prof.role = role.data();
