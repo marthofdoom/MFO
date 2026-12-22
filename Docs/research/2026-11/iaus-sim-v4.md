@@ -2683,3 +2683,21 @@ The branch then merged main `a0cfdc92`. Of the sim's inputs main changed `native
 - Section 8's budget is now 3.75 times the plan's first estimate (750 s an oracle fight on the road, not 200).
 - Outside the brief's file list (s5-plan.md 2: `Oracle.h`, `MoveWorld.h`, `sim.cpp`, docs), and not reported as a departure at the time (review F9): `ModeSet.h` (`--mode-lines`, behind the flag, default output unchanged: mode test SAME on 1 and 8 threads) and the new `tools/iaus_sim/residue_arms.py` (section 9's instrument). Both additive.
 - NOT DONE (review F9): plan S5-C item 8, "S5-F prints how often each ext move wins with order options present". It is still owed.
+
+## 31. The simulator plays the game as it ships: the ship table (slices SG-1 and SG-2, branch `feat/sim-ship-table`, 2026-12-22)
+
+Plan: `Docs/research/2026-12/sim-matches-game-plan.md`. The game's switch values are parsed, never typed.
+
+- **The table** is `tools/iaus_sim/shipped/ship_rows.py`: one entry for every key `native/Config.cpp` reads. `fight` = bound to a switch of the simulator, `unmodelled` = a fight reads it and the simulator has no switch (note and date required, listed in every round's summary, `lab=` pins the value the lab plays anyway), `OTHER` = no fight reads it.
+- **The generator and check** is `ship_table.py`: `--write` makes `tools/iaus_sim/ShippedGame.h` with `kShipHash`, `--check [--bin <sim>]` fails with the key's name and both values. The nine checks are in its head.
+- **In the simulator** (`Ship.h`): `--ship legacy | game | target`, `--ship-set <switch>=<v>`, `--print-shipped`. Legacy is the default until slice SG-5, so every baseline stays byte for byte. Every run says its mode and hash first, on stderr (`SHIP mode=... hash=...`). A run that is not plain legacy carries `+ship=...` in its `t2=` text and in a calibration table's identity.
+- **`--ship target` is refused today**: the hide road without the sneak stance is no position of `--stealth` (slice SG-4). `--print-shipped` prints `stealth=unplayable`.
+- **The drivers**: `ship_config.py` is the one place that states a configuration's switches (`g3`, `off`, `shipped`) and the mode. `tune_driver.py`, `edge_search.py`, `proof.sh` and `tools/gpu/dense/rec.py` read it. `tune_driver.py --ship`, `--ship-set`, `--ship-accept <hash>`. The start runs all checks on the binary and stops before any work. A folder keeps the mode it began with.
+- **The store**: `ident` holds `ship:<hash>:<mode>` and the hash of the configuration's expanded switches. No row from before is served.
+- **Under `--ship game` the three configurations are the same game** until SG-4 makes them `shipped` and `target`, so a gate over all three costs three times one.
+
+**TO ADD A SWITCH: one row in `ship_rows.py`** and its line in `Ship.h` `kSwitches`, then `ship_table.py --write` and a rebuild. A key that no fight reads: its name in `OTHER`. The suite (`test_tune_driver.py`, classes in `test_ship.py`), `proof.sh` item 0 and the drivers' start fail until it is there.
+
+**The taunt (slice SG-2).** The game ships `bTaunt` OFF. Three switches: `taunt`, `tauntReach` (`fTauntRadius`, 1024 in the game, 600 in legacy) and `tauntMaxFoes` (`iTauntMaxFoes`, 4 in the game, 0 = no cap in legacy). With a cap the foes are picked as `Taunt.cpp` picks them: his chosen foe first whatever its distance, then the nearest. With the taunt off there is no candidate (so none in the oracle's list), no gambit row, no row in the library and no taunt row in `--print-rows`. `--taunt-hidden` is not the off switch. Foes never taunt in this simulator.
+A round with the taunt off (`tune_driver.py`): `knight_floor` returns `measured: false` and the summary prints guardAll% (his guard over every blow) instead. The bands of `Playstyles.h` `kTauntBands` (`taunt_per_min`, `guard2%`) count neither for nor against a card, in the persona, the shape and the rulings. The weights only the taunt reads (`ship_config.py` `FROZEN`: the Taunt family, `t.tauntCd`, `block.guard_line`) are in no search, keep the live table's value and are listed in the summary as "not trained this round: taunt off". A round WITH the taunt and an empty floor tally still stops.
+**TO FREEZE KNOBS WITH A SWITCH: one row in `FROZEN`. TO ADD A BAND only the taunt can fill: its metric in `kTauntBands`.**

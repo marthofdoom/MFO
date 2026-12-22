@@ -39,6 +39,7 @@
 // Re-measure and rewrite the bounds whenever the world or the oracle changes (they are the oracle's play, not a card value). No oracle-relative band
 // existed before this one; the pattern is: measure with ORCSURV, write oracle + margin into the row, name both in the band's reason.
 // Before this batch no band of a caster measured whether he lived, so a tuning that traded his life for cast time scored as "in class".
+#include "iaus_sim/Data.h"   // g_taunt
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -236,8 +237,13 @@ namespace Sim {
         const double bound = v < b.lo ? b.lo : b.hi;
         return std::max(0.0, 1.0 - viol / std::max(5.0, 0.5 * std::fabs(bound)));
     }
+    // THE BANDS ONLY HIS OWN TAUNT CAN FILL (sim-matches-game-plan.md 3.1): with the taunt off (Data.h g_taunt) they are "not measured: taunt off" and count neither
+    // for nor against his card, in the persona, the shape and the rulings alike. ONE list: tune_driver.py parses it. TO ADD ONE: its metric here.
+    inline constexpr const char* kTauntBands[] = { "taunt_per_min", "guard2%" };
+    [[nodiscard]] inline bool BandMeasured(const char* metric) { if (!g_taunt) for (const char* t : kTauntBands) if (!std::strcmp(t, metric)) return false; return true; }
     // A band's value in a cell: the same rule as the rulings (Results.h RulingValue): a missing a.<family> share is 0, anything else missing or negative is no sample.
     inline bool BandValue(const Band& b, const std::map<std::string, double>& m, double& v) {
+        if (!BandMeasured(b.metric)) return false;
         auto it = m.find(b.metric);
         if (it != m.end()) { v = it->second; return v >= 0; }
         if (!std::strncmp(b.metric, "a.", 2)) { v = 0; return true; }
@@ -272,7 +278,7 @@ namespace Sim {
     // How much of the class's shape IAUS shows, 0..100 (-1 = no sample). Per band of the card: full credit when IAUS is inside the card's bound OR where the
     // oracle is. credit = max(BandCredit(band, I), 1 - |I - O| / max(5, 0.5 * |bound|)), clamped to 0..1, BandCredit's own scale (a two-sided band uses the
     // bound nearer to I). A band IAUS has no sample of is skipped; one the oracle has no sample of is scored on the card alone. Fewer than half the bands
-    // sampled = -1. Works for any list of bands and any reference player (the actor-generic note of the plan's section 5).
+    // sampled (of those the run can measure, BandMeasured) = -1. Works for any list of bands and any reference player (the actor-generic note of the plan's section 5).
     inline double ShapeBandCredit(const Band& b, const std::map<std::string, double>& iaus, const std::map<std::string, double>& oracle) {   // 0..1, -1 = no IAUS sample
         double vi, vo; if (!BandValue(b, iaus, vi)) return -1;
         double c = BandCredit(b, vi);
@@ -282,9 +288,9 @@ namespace Sim {
     }
     inline double ShapeMatchBands(const std::vector<Band>& bands, const std::map<std::string, double>& iaus, const std::map<std::string, double>& oracle) {
         if (bands.empty()) return -1;
-        double sum = 0; int n = 0;
-        for (const Band& b : bands) { const double c = ShapeBandCredit(b, iaus, oracle); if (c < 0) continue; sum += c; ++n; }
-        return n == 0 || 2 * n < static_cast<int>(bands.size()) ? -1 : 100.0 * sum / n;
+        double sum = 0; int n = 0, of = 0;
+        for (const Band& b : bands) { of += BandMeasured(b.metric); const double c = ShapeBandCredit(b, iaus, oracle); if (c < 0) continue; sum += c; ++n; }
+        return n == 0 || 2 * n < of ? -1 : 100.0 * sum / n;
     }
     inline double ShapeMatch(const std::string& cls, const std::map<std::string, double>& iaus, const std::map<std::string, double>& oracle) {
         const Playstyle* p = CardOf(cls); return p ? ShapeMatchBands(p->bands, iaus, oracle) : -1;

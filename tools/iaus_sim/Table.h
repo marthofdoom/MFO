@@ -127,7 +127,7 @@ namespace Sim {
                             t.actSec[static_cast<std::size_t>(k.family)] += k.family == Family::Attack ? TM::pump * static_cast<double>(F.ctl.size()) : std::max(0.0, x.actEnd - F.now); } } };
                 if (r.act == "act.attack") { if (!p.foe || c.steer == p.foe->c.id) continue; k.family = Family::Attack; k.target = p.foe->c.id; fire(); }
                 else if (r.act == "act.power_attack") { if (!p.foe) continue; k.family = Family::PowerAttack; k.target = p.foe->c.id; fire(); }
-                else if (r.act == "act.taunt") { if (!p.foe || F.now < p.foe->tauntUntil || !(c.drawn == PostureKind::Melee || c.drawn == PostureKind::Silver)) continue;
+                else if (r.act == "act.taunt") { if (!g_taunt || !p.foe || F.now < p.foe->tauntUntil || !(c.drawn == PostureKind::Melee || c.drawn == PostureKind::Silver)) continue;
                     bool busy = x.act == Act::Taunt && F.now < x.actEnd; for (const Body& o : F.b) if (o.role == Role::Foe && o.alive && o.tauntBy == x.c.id && F.now < o.tauntUntil) busy = true; if (busy) continue;
                     k.family = Family::Taunt; k.target = p.foe->c.id; fire(); }
                 else if (r.act == "act.flee") { k.family = Family::Retreat; fire(); }

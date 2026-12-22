@@ -36,7 +36,7 @@ def driver(a, extra=()):
 
 def draw_jobs(a):
     """(name, commands in order, every): the accept runs read the table the calibration prints, of the same binary"""
-    out = []; base = [os.path.abspath(a.bin), "--no-json", "--threads", a.draw_threads, "--move-caps", "strict", "--seed", "1", "--mode-n", "120"]; cuts = td.ORACLE_CUTS.split() + td.ORACLE_ORDER_CUTS.split()
+    out = []; base = [os.path.abspath(a.bin), "--no-json", "--threads", a.draw_threads, "--move-caps", "strict", "--seed", "1", "--mode-n", "120"] + td.shipcfg.ship_args(); cuts = td.ORACLE_CUTS.split() + td.ORACLE_ORDER_CUTS.split()
     for fam in a.families.split(","):
         for i, c in enumerate(a.draw_classes.split(",")):
             cal = os.path.join(a.out, "draw.%s.%s.cal" % (fam, c)); one = base + ["--mode-family", fam, "--mode-class", c]; scens = ",".join(str((7 * i + 17 * k) % 120) for k in range(a.scens)); acc = one + ["--mode-accept", "--mode-cal", cal]

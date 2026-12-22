@@ -5,6 +5,7 @@
 // compile_world.py -> ~/.cache/mfo-list-balance/<list>.sim.json). List data is TEST INPUT only; nothing in native/
 // reads it. Models, sources and proof levels: Docs/research/2026-11/iaus-sim-v2.md.
 #include "iaus_sim/Results.h"
+#include "iaus_sim/Ship.h"        // --ship, --ship-set, --print-shipped: the switches at the values the game ships
 #include "iaus_sim/Scenarios.h"
 #include "iaus_sim/Rating.h"
 #include "iaus_sim/Tune.h"
@@ -334,6 +335,7 @@ namespace {
         else { if (!g_t2.feet) o += "feet-stop,"; for (const T2Flag& f : kT2Flags) if (!(g_t2.*(f.m))) o += std::string(f.name) + "=off,"; if (!g_t2.c13built) o += "c13=lever,";
             if (o.empty()) o = "all"; else o.pop_back(); }
         if (g_t2.dnd) o += "+dnd"; if (g_aimMiss != 0.12f) o += "+aim-miss"; if (g_aimScatter > 0.0f) o += "+aim-scatter"; if (g_dodgeFlight != 0.2f) o += "+dodge-flight"; if (!g_teach.empty()) o += "+teach"; if (!g_fillSwing) o += "+no-fill-swing"; if (g_mixPartial) o += "+mix-partial"; if (!g_utilResources) o += "+utility-no-resources"; if (g_potionOver > 0.0f) o += "+potion-over";
+        o += Ship::Tag();   // "" under --ship legacy
         o += g_potTag;   // "" = the built-in potion-worth table; "+potworth=<file>" / "+potworth=legacy" otherwise
         if (g_utilMode == UtilMode::Team) o += "+utility=team"; if (g_consumables && g_kitsAny) o += "+kits=any"; if (g_protectorFights) o += "+protect";   // the follow-up round (nothing under --utility v1: today's text)
         return o;
@@ -739,7 +741,7 @@ namespace {
                                "cond.foe_fleeing", "cond.foe_stronger_than_me", "cond.foe_weaker_than_me", "cond.foe_highest_level" }) add(k, "act.attack");
         add("cond.foe_hp_pct_below", "act.attack", 0.3f);
         if (c.gate.powerAttack) for (const char* k : { "cond.foe_blocking", "cond.foe_stronger_than_me", "cond.foe_attacking_player", "cond.foe_is_caster", "cond.foe_any" }) add(k, "act.power_attack", 0, 0, 10.0f);
-        if (c.gate.taunt) { add("cond.foe_attacking_ally", "act.taunt"); add("cond.foe_attacking_player", "act.taunt"); }
+        if (g_taunt && c.gate.taunt) { add("cond.foe_attacking_ally", "act.taunt"); add("cond.foe_attacking_player", "act.taunt"); }
         add("cond.self_hp_pct_below", "act.drink_health_potion", 0.3f); add("cond.self_hp_pct_below", "act.drink_health_potion", 0.5f);
         add("cond.self_sp_pct_below", "act.drink_stamina_potion", 0.25f);
         if (c.gate.spellsOnClass) {
@@ -873,13 +875,15 @@ static int RealMain(int argc, char** argv) {
     std::vector<std::string> curveSpecs;
     int potCalibN = 0; std::string potWorthPath;
     const char* listPath = nullptr; const char* cmp = nullptr; const char* outBase = nullptr; std::uint64_t seed = 1; int fights = 8, threads = 8; bool optPrefix = false; bool tauntVisible = true, engineCasts = true, estimates = true, scrollRoad = false, g10Sticky = false, legacy = false, mech = false, printClasses = false, printChoosable = false, oracle = false; std::string only, scenario; OracleCfg oc; int trace = -1; std::string jsonPath, label, sets, opt, rowsText, printRows, sneakProfile; bool noJson = false, listParams = false, listUses = false, optRows = false; bool utilGiven = false, kitsGiven = false, protGiven = false, utilTest = false; bool fightsGiven = false; bool noClassRulings = false; int optFights = 0, optPasses = 2, rowCap = 5, rowEvals = 500, headlineOracle = 0, classOracle = -1, gapScen = 2, gapLuck = 1, ratingN = -1; bool ratingOnly = false, gapDump = false, spellRegret = false, gapIausOnly = false; std::vector<std::string> altSets; int logiN = 0, logiK = 8; std::string logiPolicy = "baseline"; std::string logiUses; bool logiScore = false; int declineN = 0, damageN = 0;
+    bool printShipped = false; for (int i = 1; i < argc; ++i) printShipped |= !std::strcmp(argv[i], "--print-shipped");
+    if (!Ship::Begin(argc, argv, printShipped)) return 2;   // the mode is the base; every argument below moves one thing on top of it
     for (int i = 1; i < argc; ++i) {
         // T2 batch S (section 31): `--<road> off|on` per road, `--t2 off` = every road off and the feet stop (the lab of section 30)
         bool t2Arg = false;
         for (const T2Flag& f : kT2Flags) if (!std::strcmp(argv[i] + (argv[i][0] == '-' && argv[i][1] == '-' ? 2 : 0), f.name) && argv[i][0] == '-' && i + 1 < argc && (!std::strcmp(argv[i + 1], "off") || !std::strcmp(argv[i + 1], "on"))) { g_t2.*(f.m) = !std::strcmp(argv[++i], "on"); t2Arg = true; break; }
         if (t2Arg) continue;
         // SIM V3 (iaus-sim-v3.md section 2): --world v2|v3, --v3 <name>=on|off[,...], --waiver, --delivery, --deliver-sec, --block-arc
-        if (!std::strcmp(argv[i], "--world") && i + 1 < argc) { const char* v = argv[++i]; if (!std::strcmp(v, "v2")) { g_v3.AllOff(); g_v4.AllOff(); } else if (!std::strcmp(v, "v3")) { g_v3 = V3{}; g_v4.AllOff(); } else if (!std::strcmp(v, "v4")) { g_v3 = V3{}; g_v4.Defaults(); } else { std::fprintf(stderr, "--world v2|v3|v4\n"); return 2; } }
+        if (!std::strcmp(argv[i], "--world") && i + 1 < argc) { const char* v = argv[++i]; if (!std::strcmp(v, "v2")) { g_v3.AllOff(); g_v4.AllOff(); } else if (!std::strcmp(v, "v3")) { g_v3 = V3{}; g_v4.AllOff(); Ship::Again(); } else if (!std::strcmp(v, "v4")) { g_v3 = V3{}; g_v4.Defaults(); Ship::Again(); } else { std::fprintf(stderr, "--world v2|v3|v4\n"); return 2; } }
         // SIM V4 (iaus-sim-v4.md 1.4): --v4 <name>=on|off[,...], the places (--env <file> | --env-set <set>|all [--env-class <class>]), --sight, --seats, --env-test, --path-report
         else if (!std::strcmp(argv[i], "--v4") && i + 1 < argc) { std::string v = argv[++i]; std::size_t p0 = 0;
             while (p0 <= v.size()) { const std::size_t q = v.find(',', p0); const std::string tok = v.substr(p0, q == std::string::npos ? std::string::npos : q - p0); const std::size_t eq = tok.find('=');
@@ -899,6 +903,9 @@ static int RealMain(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--residue") && i + 1 < argc) { const std::string v = argv[++i]; const auto q = v.find('='); bool known = false; for (const ResidueRow& r : kResidue) if (q != std::string::npos && v.substr(0, q) == r.name) { char* end = nullptr; const float x = std::strtof(v.c_str() + q + 1, &end); if (end != v.c_str() + q + 1 && !*end && std::isfinite(x) && x >= 0.0f) { g_residue.*r.f = x; known = true; } }
             if (!known || g_residue.selectorLag < 0.05f) { std::fprintf(stderr, "--residue <name>=<v >= 0>:"); for (const ResidueRow& r : kResidue) std::fprintf(stderr, " %s (%g, %g to %g, %s)", r.name, static_cast<double>(Residue{}.*r.f), static_cast<double>(r.lo), static_cast<double>(r.hi), r.by); std::fprintf(stderr, "\n"); return 2; } }
         else if (!std::strcmp(argv[i], "--move-caps") && i + 1 < argc) { const std::string v = std::string(",") + argv[++i] + ","; g_moveCaps.kite = v.find(",kite,") != std::string::npos; g_moveCaps.disengage = v.find(",disengage,") != std::string::npos; if (v.find(",strict,") == std::string::npos) { std::fprintf(stderr, "--move-caps strict[,kite][,disengage]\n"); return 2; } }
+        else if (!std::strcmp(argv[i], "--ship") && i + 1 < argc) ++i;                    // read by Ship::Begin
+        else if (!std::strcmp(argv[i], "--ship-set") && i + 1 < argc) { if (!Ship::Set(argv[++i])) return 2; }
+        else if (!std::strcmp(argv[i], "--print-shipped")) {}                             // answered after the arguments
         else if (!std::strcmp(argv[i], "--spot-test")) spotTest = true;
         else if (!std::strcmp(argv[i], "--mode-cover")) modeCover = true;
         else if (!std::strcmp(argv[i], "--mode-test")) modeTest = true;
@@ -978,7 +985,7 @@ static int RealMain(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--side-step") && i + 1 < argc) { const char* v = argv[++i]; g_sideStep = !std::strcmp(v, "random") ? 1 : !std::strcmp(v, "away") ? 2 : 0; if (!g_sideStep) { std::fprintf(stderr, "--side-step random|away (off: --v3 sidestep=off)\n"); return 2; } }
         else if (!std::strcmp(argv[i], "--caster-pressure")) g_casterPressure = true;
         else if (!std::strcmp(argv[i], "--block-arc") && i + 1 < argc) { g_blockArc = static_cast<float>(std::atof(argv[++i])); if (!(g_blockArc > 0.0f && g_blockArc <= 360.0f)) { std::fprintf(stderr, "--block-arc <degrees, 1..360>\n"); return 2; } }
-        else if (!std::strcmp(argv[i], "--t2") && i + 1 < argc) { const char* v = argv[++i]; if (!std::strcmp(v, "off")) g_t2.AllOff(); else if (!std::strcmp(v, "on")) g_t2 = T2{}; else { std::fprintf(stderr, "--t2 off|on\n"); return 2; } }
+        else if (!std::strcmp(argv[i], "--t2") && i + 1 < argc) { const char* v = argv[++i]; if (!std::strcmp(v, "off")) g_t2.AllOff(); else if (!std::strcmp(v, "on")) { g_t2 = T2{}; Ship::Again(); } else { std::fprintf(stderr, "--t2 off|on\n"); return 2; } }
         else if (!std::strcmp(argv[i], "--feet-stop")) g_t2.feet = false;                 // Q-SIM-5: the lab before (a swap, a potion and a cast stop his feet)
         else if (!std::strcmp(argv[i], "--c13") && i + 1 < argc) { const char* v = argv[++i]; if (!std::strcmp(v, "built")) g_t2.c13built = true; else if (!std::strcmp(v, "lever")) g_t2.c13built = false; else { std::fprintf(stderr, "--c13 built|lever\n"); return 2; } }
         else if (!std::strcmp(argv[i], "--disengage-dnd")) g_t2.dnd = true;               // marth 11-12: a disengage drops him as a valid target for 6 s (NOT built in the game)
@@ -986,7 +993,7 @@ static int RealMain(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--aim-scatter") && i + 1 < argc) g_aimScatter = static_cast<float>(std::atof(argv[++i]));
         else if (!std::strcmp(argv[i], "--dodge-flight") && i + 1 < argc) g_dodgeFlight = static_cast<float>(std::atof(argv[++i]));
         else if (!std::strcmp(argv[i], "--mix-partial")) g_mixPartial = true;            // ch.18 denies on a window that is not full yet (not Harbinger's reading)
-        else if (!std::strcmp(argv[i], "--no-fill-swing")) g_fillSwing = false;           // [Debug] bIausFillSwing OFF (the shipped default): no Block candidate
+        else if (!std::strcmp(argv[i], "--no-fill-swing")) g_fillSwing = false;           // [Debug] bIausFillSwing OFF (it ships ON since 11-17b): no Block candidate
         else if (!std::strcmp(argv[i], "--teach") && i + 1 < argc) g_teach.push_back(argv[++i]);
         else if (!std::strcmp(argv[i], "--disengage-report") && i + 1 < argc) disengageReport = std::atoi(argv[++i]);
         else if (!std::strcmp(argv[i], "--steal-lab") && i + 1 < argc) stealLab = std::atoi(argv[++i]);
@@ -1000,7 +1007,7 @@ static int RealMain(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--taunt-hidden")) tauntVisible = false;
         else if (!std::strcmp(argv[i], "--no-engine-casts")) engineCasts = false;
         else if (!std::strcmp(argv[i], "--g10-sticky")) g10Sticky = true;
-        else if (!std::strcmp(argv[i], "--no-estimates")) estimates = false;
+        else if (!std::strcmp(argv[i], "--no-estimates")) g_noEstimates = true;
         else if (!std::strcmp(argv[i], "--calm-holds")) g_calmBreaks = false;
         else if (!std::strcmp(argv[i], "--roads") && i + 1 < argc) { const std::string v = argv[++i]; g_groundRoad = v.find("ground") != std::string::npos; g_blockRoad = v.find("block") != std::string::npos; g_bashRoad = v.find("bash") != std::string::npos; }
         else if (!std::strcmp(argv[i], "--stealth") && i + 1 < argc) { const char* v = argv[++i]; g_stealth = !std::strcmp(v, "off") ? 0 : !std::strcmp(v, "g1") ? 1 : !std::strcmp(v, "hide") ? 2 : (!std::strcmp(v, "g3") || !std::strcmp(v, "aware")) ? 3 : std::clamp(std::atoi(v), 0, 3); }   // the stealth / disengage roads modelled as existing (World.h g_stealth); default g3
@@ -1101,6 +1108,9 @@ static int RealMain(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--oracle-order-sec") && i + 1 < argc) oc.orderSec = std::max(0.5, std::atof(argv[++i]));   // S5-C: how long an order to a place stands before he is asked again (OrderPick)
         else if (!std::strcmp(argv[i], "--oracle-every") && i + 1 < argc) oc.every = std::atof(argv[++i]);   // DIAGNOSTIC: a throttle on his decisions (0 = every decision point)
         else { std::fprintf(stderr, "usage: run.sh [--list sim.json] [--curve <class>:<family>.<cons>.<param>=<v>] [--seed N] [--fights N] [--threads N] [--compare baseline] [--baseline out] [--taunt-visible] [--no-engine-casts] [--g10-sticky] [--classes legacy|real|slug,slug] [--profiles mech] [--print-classes] [--scenario all|name,name [--oracle [--oracle-k N] [--oracle-h S] [--no-ext]] [--trace N]] [--json path|--no-json] [--label text] [--class-oracle N] [--gap-scenarios N] [--rating N] [--rating-only] [--seeds a,b,c] [--opt p,q [--opt-passes N] [--opt-fights N] [--opt-class slug]]\n"); return 2; } }
+    if (printShipped) { Ship::Print(); return 0; }
+    estimates = g_estimates && !g_noEstimates;
+    std::fprintf(stderr, "%s\n", Ship::Line().c_str());   // every run says which game it played (stderr: stdout of --ship legacy stays byte for byte)
     if (listParams) { ListParams(); return 0; }
     if (listUses) {   // one line per (family, consideration) the catalogue scores: what a per-class curve override can reach (tools/iaus_sim/edge_search.py wide)
         static const char* kn[] = { "Lin", "Pow", "Logi", "Inv", "Bin", "Piece" }; const Tuning& t0 = MFO::Iaus::DefaultTuning();
@@ -1144,7 +1154,7 @@ static int RealMain(int argc, char** argv) {
         if (ok) ok = ParseRows(rowsText.substr(eq + 1), rows); bool found = false;
         if (ok) for (SimClass& c : allClasses) if (c.name == rowsText.substr(0, eq)) { c.rows = rows; c.defaults = "lab"; found = true; }
         if (!ok || !found) { std::fprintf(stderr, "bad --rows (use <class>=<cond>|<act>|<param>|<role>|<cooldown>;...)\n"); return 2; } }
-    if (!printRows.empty()) { for (const SimClass& c : allClasses) if (c.name == printRows) { std::vector<GRow> cur; bool any = false; for (const GRow& r : c.rows) any |= r.applied; for (const GRow& r : c.rows) if (r.applied || !any) cur.push_back(r); std::printf("%s\n", RowsText(cur).c_str()); } return 0; }
+    if (!printRows.empty()) { for (const SimClass& c : allClasses) if (c.name == printRows) { std::vector<GRow> cur; bool any = false; for (const GRow& r : c.rows) any |= r.applied; for (const GRow& r : c.rows) if ((r.applied || !any) && (g_taunt || r.act != "act.taunt")) cur.push_back(r); std::printf("%s\n", RowsText(cur).c_str()); } return 0; }
     const std::vector<SimClass> t1(allClasses.begin(), allClasses.begin() + 3);
     if (printClasses) { PrintClassTable(allClasses); return 0; }
     if (printChoosable) { std::string l; for (const SimClass& c : allClasses) if (c.choosable) l += (l.empty() ? "" : ",") + c.name; std::printf("%s\n", l.c_str()); return 0; }
@@ -1153,7 +1163,7 @@ static int RealMain(int argc, char** argv) {
     const bool lootRun = lootOpts.report || lootOpts.oracle || lootOpts.cost || lootOpts.test || !lootOpts.scenario.empty();
     if (lootRun && !g_v4.env) g_v4.Defaults();
     if (!lootList.empty()) { std::string err; if (!Loot::LoadLootList(lootList, &err)) { std::fprintf(stderr, "--loot-list: %s\n", err.c_str()); return 2; } }
-    if (spotTest || modeCover || modeTest || modeRun) { g_v3 = V3{}; g_v4.Defaults(); }
+    if (spotTest || modeCover || modeTest || modeRun) { g_v3 = V3{}; g_v4.Defaults(); Ship::Again(); }
     if ((g_road != Road::Off || g_spotsReplace || g_moveFault != &kMoveFaults[0] || g_spotMeter) && !(g_v4.env && g_v4.path)) { std::fprintf(stderr, "--position-road, --spots-replace and --move-fault need an environment: --world v4\n"); return 2; }
     if ((g_spotsReplace || g_moveFault != &kMoveFaults[0]) && g_road == Road::Off) { std::fprintf(stderr, "--spots-replace and --move-fault need --position-road point|pinned|strict\n"); return 2; }
     if (g_v4.env || envTest || spotTest || modeCover || modeTest || modeRun || envList || pathReport || soloWalk) {
@@ -1170,7 +1180,7 @@ static int RealMain(int argc, char** argv) {
         if (spotTest) return RunSpotTests(D, allClasses, seed, threads);
         modeOpts.real = !envSet.empty() || !envFile.empty();
         if (modeCover) return RunModeCover(D, allClasses, seed, modeOpts.real);
-        g_genIdent = GenIdentOf(D.name, sets + "|pot=" + potWorthPath + "|sneak=" + sneakProfile, curveSpecs);   // review F1: what a calibration table was made with (ModeGen.h)
+        g_genIdent = GenIdentOf(D.name, sets + "|pot=" + potWorthPath + "|sneak=" + sneakProfile + Ship::Tag(), curveSpecs);   // review F1: what a calibration table was made with (ModeGen.h)
         gen.g.seed = seed; gen.n = std::max(1, modeOpts.n); gen.real = modeOpts.real; gen.cls = modeOpts.cls; 
         std::vector<GenPlace> genPlaces;   // --mode-test --mode-source gen: the forced arms on the generator's scenarios (the residue arms of s5-plan.md 9, DESIGN seeds). Difficulty from --mode-cal, else 1.1
         if (modeTest && modeOpts.gen) { if (!GenSetup(D, allClasses, t1, gen, genPlaces, "--mode-test")) return 2; auto cal = std::make_shared<CalTable>(); std::string err; if (!gen.cal.empty() && !GenLoadCal(gen, *cal, err)) { std::fprintf(stderr, "--mode-test: %s\n", err.c_str()); return 2; }
@@ -1345,6 +1355,7 @@ static int RealMain(int argc, char** argv) {
               std::printf("SHAPE %s pers.O %.1f pers.I %.1f shape.I %.1f => %s\n", sc.name.c_str(), cg.persO, pI, cg.shapeI, cg.shapeVerdict.c_str());
               if (const Playstyle* ps = CardOf(sc.name)) for (const Band& b : ps->bands) { double vi = -1, vo = -1; if (!BandValue(b, smI, vi)) vi = -1; if (!BandValue(b, smO, vo)) vo = -1;
                   char lo[24], hi[24]; if (b.lo <= -kOpen) std::snprintf(lo, sizeof lo, "-"); else std::snprintf(lo, sizeof lo, "%g", b.lo); if (b.hi >= kOpen) std::snprintf(hi, sizeof hi, "-"); else std::snprintf(hi, sizeof hi, "%g", b.hi);
+                  if (!BandMeasured(b.metric)) { std::printf("SHAPEBAND %s %s card [%s,%s] not measured: taunt off\n", sc.name.c_str(), b.metric, lo, hi); continue; }
                   std::printf("SHAPEBAND %s %s card [%s,%s] iaus %.2f oracle %.2f credit %.2f\n", sc.name.c_str(), b.metric, lo, hi, vi, vo, ShapeBandCredit(b, smI, smO)); } }
             std::printf("%-17s %7.2f %7.2f %+7.2f  %7.1f %7.1f  %+7.2f %5.2f %6ld\n", sc.name.c_str(), sr.iausU, sr.oracleU, sr.gap, pI, pO, cg.gap, cg.se, cg.fights); R.scen.push_back(std::move(sr)); R.classGaps.push_back(std::move(cg)); }
         for (std::size_t i = 0; i < sj.size(); ++i) { const Scenario& scn = hs[static_cast<std::size_t>(sj[i].first)]; const SO& q = so[i]; const double n = static_cast<double>(gapScen) * gapLuck;
@@ -1374,6 +1385,7 @@ static int RealMain(int argc, char** argv) {
     if (g_postureReport) { std::printf("\nPOSTURE (--posture-report: %% of the time he is up with the bow / a melee weapon drawn; a foe targeting HIM within 256 / 540 units; draws a hit spoiled per fight; shots fired under 256 units)\n%-20s %6s %6s %6s %6s %6s %6s %8s %6s\n", "class|bracket", "bow%", "melee%", "on256", "on540", "contct", "b.mel", "spoil/f", "pb%");
         for (auto& kv : all) { auto& m = kv.second; std::printf("%-20s %6.1f %6.1f %6.1f %6.1f %6.1f %6.1f %8.2f %6.1f\n", kv.first.c_str(), G(m, "pr.bow%"), G(m, "pr.melee%"), G(m, "pr.on256%"), G(m, "pr.on540%"), G(m, "contact%"), G(m, "b.melee"), G(m, "pr.spoiled/f"), G(m, "pr.pointBlank%")); } }
     std::printf("\nGUARD UNDER TAUNT (Q-S-5: share of the melee blows that land on him that meet his guard, while two or more foes are taunted onto him; marth: >= 60%% for the Knight line)\n%-20s %8s %8s\n", "class|bracket", "guard2%", "blows/f");
+    if (!g_taunt) std::printf("not measured: taunt off (guardAll%% is the guard over every blow)\n");
     { std::map<std::string, std::pair<double, double>> agg;   // per class over its brackets (equal fights per bracket): blows-weighted share
       for (auto& kv : all) { auto& m = kv.second; if (G(m, "inc2/f") <= 0.0) continue; std::printf("%-20s %8.1f %8.2f\n", kv.first.c_str(), G(m, "guard2%"), G(m, "inc2/f"));
           auto& a = agg[kv.first.substr(0, kv.first.find('|'))]; a.first += G(m, "guard2%") * G(m, "inc2/f"); a.second += G(m, "inc2/f"); }
