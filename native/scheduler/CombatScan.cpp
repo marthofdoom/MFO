@@ -1615,7 +1615,7 @@ namespace MFO::Scheduler {
             if (const RE::FormID cs = CasterConsent::WantedSpell(id)) {
                 float cost = 0.0f;
                 if (auto* sp = RE::TESForm::LookupByID<RE::SpellItem>(cs))
-                    cost = sp->CalculateMagickaCost(f);   // marth: cast till DRY, no reserve floor
+                    cost = CostParity::GateCost(f, sp);   // marth: cast till DRY, no reserve floor
                 const float mag = f->AsActorValueOwner()->GetActorValue(RE::ActorValue::kMagicka);
                 if (mag >= cost) {
                     stance = CombatStyle::Stance::Cast;

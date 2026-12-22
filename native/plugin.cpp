@@ -279,7 +279,7 @@ namespace {
                     if (!a_spell) return RE::BSContainer::ForEachResult::kContinue;
                     if (!MFO::Vocab::IsCastableSpell(a_spell))
                         return RE::BSContainer::ForEachResult::kContinue;
-                    const float cost = a_spell->CalculateMagickaCost(actor);
+                    const float cost = MFO::CostParity::Price(actor, a_spell);
                     if (cost < best) { best = cost; out = a_spell; }
                     return RE::BSContainer::ForEachResult::kContinue;
                 }

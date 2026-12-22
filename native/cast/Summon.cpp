@@ -414,7 +414,8 @@ namespace MFO::Actuation {
             auto* avo    = f->AsActorValueOwner();
             const float pool = avo ? avo->GetActorValue(RE::ActorValue::kMagicka) : 0.0f;
             const float cost = CostParity::Cost(f, sp);   // parity: the player-curve cost (CostParity.h)
-            if (!caster || (avo && pool < cost)) {
+            // The gate is capped at his full pool like the worker's (CostParity::CappedCost); the charge below is not.
+            if (!caster || (avo && pool < CostParity::CappedCost(f, sp->CalculateMagickaCost(f), cost))) {
                 setVerdict(SummonVerdict::Failed);
                 spdlog::info("[summon] {:08X} {} ({:08X}) rule {} ({}, target {}): not cast -- {}",
                              a_id, name, a_spellID, a_rule, a_table, a_target,
@@ -498,7 +499,7 @@ namespace MFO::Actuation {
         // gate CastOn / CastSelfDirect apply (the same worker-side AV reads they
         // make). Transparent: fall to the next rule.
         if (auto* avo = a_follower->AsActorValueOwner()) {
-            const float cost = a_spell->CalculateMagickaCost(a_follower);
+            const float cost = CostParity::GateCost(a_follower, a_spell);
             const float have = avo->GetActorValue(RE::ActorValue::kMagicka);
             if (cost > have)
                 return { Result::FailedSkill,

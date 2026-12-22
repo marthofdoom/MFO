@@ -1,6 +1,7 @@
 #pragma once
 #include "PCH.h"
 #include "Evaluator.h"
+#include "CostParity.h"   // re-exported: other subsystems price spells through it (Price / GateCost)
 
 // Actuation. DESIGN.md §4.5 Tier A. The ONLY module that mutates actor state.
 // Main thread only.

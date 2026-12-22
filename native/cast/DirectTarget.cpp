@@ -45,7 +45,7 @@ namespace MFO::Actuation {
         // §5.3 COMPETENCE: real cost gates the cast; the reserve floor keeps it from
         // emptying the pool. Unaffordable -> transparent decline (mirrors CastSelfDirect).
         if (auto* avo = a_follower->AsActorValueOwner()) {
-            const float cost = a_spell->CalculateMagickaCost(a_follower);
+            const float cost = CostParity::GateCost(a_follower, a_spell);
             const float have = avo->GetActorValue(RE::ActorValue::kMagicka);
             if (cost > have) return SelfCast::Declined;
             const float reserve = Config::g_magickaReserve.load();
@@ -380,7 +380,7 @@ namespace MFO::Actuation {
                 if (auto* sp = RE::TESForm::LookupByID<RE::SpellItem>(tc.spell)) {
                     if (auto* avo = f->AsActorValueOwner();
                         avo && avo->GetActorValue(RE::ActorValue::kMagicka) <
-                                   sp->CalculateMagickaCost(f))
+                                   CostParity::GateCost(f, sp))
                         magickaDry = true;
                 }
             }
