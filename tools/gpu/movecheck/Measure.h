@@ -23,12 +23,12 @@ namespace MoveCheck::Measure {
     struct Pace { int width = 1, units = 1, checks = 1, topWidth = 32, topUnits = 16, topChecks = 8; };   // top: a launch over 15 ms showed that more is too much for this group
     struct Sweep { double ms[kGroups] = {}, total = 0.0, lanes[kGroups] = {}, waves[kGroups] = {}; int launches = 0, over = 0; float longest = 0.0f; };
     // Every window of `of` once, its lanes already placed. pace: kept from the last sweep, so a row is measured with its launches found.
-    inline Sweep Run(const std::vector<int>& of, int a_width, Pace (&pace)[kGroups], void (*die)(const char*), int a_until = -1) {
+    inline Sweep Run(const std::vector<int>& of, int a_width, Pace (&pace)[kGroups], void (*die)(const char*), int a_until = -1, std::size_t a_waves = 512) {
         Sweep s; const int n = static_cast<int>(of.size()); std::vector<LaneOut> out(of.size());
         const auto go = [&](int what, int g, const std::vector<int>& all) {
             Pace& p = pace[g]; const bool gen = g >= 10, one = g == 0 || g == 1 || g == 7 || g == 9 || gen;   // one: a unit is a walk, a route or every check of a kind
             for (std::size_t i = 0; i < all.size();) {
-                const std::size_t k = std::min(all.size() - i, static_cast<std::size_t>(p.width) * (one ? 512 : 1024)); float ms = 0.0f; const int w = std::min(p.width, static_cast<int>(k));
+                const std::size_t k = std::min(all.size() - i, static_cast<std::size_t>(p.width) * (one ? a_waves : 1024)); float ms = 0.0f; const int w = std::min(p.width, static_cast<int>(k));
                 if (DevRun(what, all.data() + i, static_cast<int>(k), w, p.units, &ms, p.checks, false)) die("a launch"); i += k;
                 s.ms[g] += static_cast<double>(ms); s.total += static_cast<double>(ms); s.lanes[g] += static_cast<double>(k); s.waves[g] += static_cast<double>((k + static_cast<std::size_t>(w) - 1) / static_cast<std::size_t>(w)); ++s.launches; s.over += ms > 20.0f; s.longest = std::max(s.longest, ms);
                 if (ms > 9.0f) { int &x = p.units > 1 ? p.units : gen && p.checks > 1 ? p.checks : p.width, &top = p.units > 1 ? p.topUnits : gen && p.checks > 1 ? p.topChecks : p.topWidth; x = std::max(1, x / 2); if (ms > 15.0f) top = x; }
@@ -42,7 +42,7 @@ namespace MoveCheck::Measure {
         }
         if (a_until < 0) go(kClose, 9, all); return s;
     }
-    inline Sweep Best(const std::vector<int>& of, int a_width, void (*die)(const char*)) { Pace pace[kGroups]; Sweep b; for (int r = 0; r < 4; ++r) { const Sweep s = Run(of, a_width, pace, die); if (r == 1 || (r > 1 && s.total < b.total)) b = s; } return b; }   // the first finds the paces
+    inline Sweep Best(const std::vector<int>& of, int a_width, void (*die)(const char*), std::size_t a_waves = 512) { Pace pace[kGroups]; Sweep b; for (int r = 0; r < 4; ++r) { const Sweep s = Run(of, a_width, pace, die, -1, a_waves); if (r == 1 || (r > 1 && s.total < b.total)) b = s; } return b; }   // the first finds the paces
     inline std::size_t RoomNow(void (*die)(const char*)) { std::size_t r = 0; if (DevRoom(&r)) die("the free memory"); return r; }
     inline bool Place(const std::vector<int>& of, const std::vector<std::size_t>& bytes, void (*die)(const char*)) {   // false = the card has no room for them now
         const std::size_t room = RoomNow(die);
@@ -100,10 +100,11 @@ namespace MoveCheck::Measure {
         // ── coherent: a cheap, a median and a heavy window ──
         std::vector<int> order = each; std::sort(order.begin(), order.end(), [&](int a, int b) { return whole[static_cast<std::size_t>(a)] < whole[static_cast<std::size_t>(b)]; });
         for (const auto& [name, share] : { std::pair{ "cheap", 0.10 }, std::pair{ "median", 0.50 }, std::pair{ "heavy", 0.95 } }) {
+            // 256 waves a launch: every lane meets the window's heaviest unit in the same launch (512 of them: 24 ms)
             const int w = order[static_cast<std::size_t>(share * (nw - 1))]; const std::size_t b = bytes[static_cast<std::size_t>(w)]; int waves = static_cast<int>(std::min<std::size_t>(1024, RoomNow(die) / b / 32));
             std::vector<int> of(static_cast<std::size_t>(waves) * 32, w); while (waves > 0 && !Place(of, bytes, die)) of.resize(static_cast<std::size_t>(waves /= 2) * 32);
             if (waves == 0) { say("coherent %-6s window %4d not measured, memory\n", name, w); continue; }
-            const Sweep a = Best(of, 1, die), c = Best(of, 32, die); double l = 0.0, v = 0.0; for (int g = 0; g < kGroups; ++g) { l += c.lanes[g]; v += c.waves[g]; } const double h = whole[static_cast<std::size_t>(w)] * 1.0e6, n = waves * 32.0;
+            const Sweep a = Best(of, 1, die, 256), c = Best(of, 32, die, 256); double l = 0.0, v = 0.0; for (int g = 0; g < kGroups; ++g) { l += c.lanes[g]; v += c.waves[g]; } const double h = whole[static_cast<std::size_t>(w)] * 1.0e6, n = waves * 32.0;
             say("coherent %-6s window %4d x %5.0f lanes host_ns %.0f device_ns %.0f at one lane a wave, %.0f at 32 (got %.1f) speedup %.2f longest_ms %.1f over_20ms %d\n", name, w, n, h, a.total * 1.0e6 / n, c.total * 1.0e6 / n, l / v, h / (c.total * 1.0e6 / n), static_cast<double>(c.longest), c.over);
         }
         // ── items ──
