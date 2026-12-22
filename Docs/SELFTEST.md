@@ -258,7 +258,7 @@ and starved the rest. What the RUNNER now guarantees for every test, with no opt
   class gets `Actuation::StandDownCasterHands` first (review F6 of 69fd1931). The hold is NOT put back at teardown: like after every load
   (FWPN never repopulates a hold), his own equip row re-takes it on its next fire once exclusive mode ends.
 * **`magickaLendCover` lends for what the product charges**: the larger of the engine cost and the cost-parity price
-  (`CostParity::DevPeekCost`, main thread). Sized from the engine cost alone it left his maximum under the parity price (1214c).
+  (`CostParity::Price`, main thread). Sized from the engine cost alone it left his maximum under the parity price (1214c).
 
 What the AUTHOR must still do:
 

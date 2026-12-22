@@ -273,7 +273,7 @@ namespace MFO::Actuation {
             return SubstrateTry::Refused;
         }
         if (auto* avo = a_follower->AsActorValueOwner()) {
-            const float cost = a_spell->CalculateMagickaCost(a_follower);
+            const float cost = CostParity::GateCost(a_follower, a_spell);
             const float have = avo->GetActorValue(RE::ActorValue::kMagicka);
             if (cost > have) {
                 NoteRefused(fid, a_spell, 5, std::format("magicka {:.0f} is below the cost {:.0f}", have, cost));
