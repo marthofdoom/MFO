@@ -616,6 +616,12 @@ Reading it honestly:
 
 ## 8. Operation
 
+**marth 2026-12-21, on idling while a game runs: "Could be built into the tuner".** Part of the app slice, for every game profile: a switch "Pause while I play" (default on), and
+the first screen says "Paused, <game> is running". The working prototype is the user unit `game-pause` (`_tools/game-pause/game_pause.py`, outside the repo): it sees a Steam launch or a
+known game program, continues 60 s after the game is gone, and holds the card lock meanwhile. The watching belongs to the round runner, not the window, so it works with the app closed. It uses
+the same pause as the button, and a pause by hand is never undone by it. Rule it rests on: no wall-clock limit inside a run that can be paused (a limit keeps counting and
+gives a false result, as `plant.sh` did on 12-21), so a round's limits are CPU time.
+
 > **marth, 2026-12-21: "next time you work on the MFO tuner, simplify the interface to make it easy for a human to know whats tuned, and how to tune whats not tuned.
 > Also we'll be using it for Starfield-MFO tuning in a few weeks as well."** So the app slice starts with one plain list of everything tunable and its state (tuned, needs a
 > retune, running, not tuned, not ready), one button a line that does the right next step, and expert switches out of sight. The game becomes a profile (binary, world data,
