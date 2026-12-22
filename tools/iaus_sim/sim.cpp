@@ -14,6 +14,7 @@
 #include "iaus_sim/Logistics.h"
 #include "iaus_sim/EnvTest.h"     // SIM V4: --env-test
 #include "iaus_sim/ModeAccept.h"  // --mode-cover, --mode-test, --mode-gen, --mode-calib, --mode-accept
+#include "iaus_sim/DigestTest.h"   // --digest-test
 #include "iaus_sim/SpotTest.h"    // S2: --spot-test
 #include "iaus_sim/LootCli.h"     // SIM V4 batch L: looting in the fight world (--loot-*)
 #include "iaus_sim/UtilTest.h"    // the tune's follow-up round: --util-test
@@ -871,7 +872,7 @@ int main(int argc, char** argv) {
 static int RealMain(int argc, char** argv) {
     int disengageReport = 0, stealLab = 0;
     Loot::Opts lootOpts; std::string lootList;   // SIM V4 batch L
-    std::string envFile, envSet, envClass; bool envTest = false, spotTest = false, modeCover = false, modeTest = false; ModeOpts modeOpts; int modeRun = 0; GenRun gen; bool envList = false, pathGate = false; int pathReport = 0, pathOracle = 0, soloWalk = 0;   // SIM V4
+    std::string envFile, envSet, envClass; bool envTest = false, spotTest = false, modeCover = false, modeTest = false, digestTest = false; ModeOpts modeOpts; int modeRun = 0; GenRun gen; bool envList = false, pathGate = false; int pathReport = 0, pathOracle = 0, soloWalk = 0;   // SIM V4
     std::vector<std::string> curveSpecs;
     int potCalibN = 0; std::string potWorthPath;
     const char* listPath = nullptr; const char* cmp = nullptr; const char* outBase = nullptr; std::uint64_t seed = 1; int fights = 8, threads = 8; bool optPrefix = false; bool tauntVisible = true, engineCasts = true, estimates = true, scrollRoad = false, g10Sticky = false, legacy = false, mech = false, printClasses = false, printChoosable = false, oracle = false; std::string only, scenario; OracleCfg oc; int trace = -1; std::string jsonPath, label, sets, opt, rowsText, printRows, sneakProfile; bool noJson = false, listParams = false, listUses = false, optRows = false; bool utilGiven = false, kitsGiven = false, protGiven = false, utilTest = false; bool fightsGiven = false; bool noClassRulings = false; int optFights = 0, optPasses = 2, rowCap = 5, rowEvals = 500, headlineOracle = 0, classOracle = -1, gapScen = 2, gapLuck = 1, ratingN = -1; bool ratingOnly = false, gapDump = false, spellRegret = false, gapIausOnly = false; std::vector<std::string> altSets; int logiN = 0, logiK = 8; std::string logiPolicy = "baseline"; std::string logiUses; bool logiScore = false; int declineN = 0, damageN = 0;
@@ -909,6 +910,7 @@ static int RealMain(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--spot-test")) spotTest = true;
         else if (!std::strcmp(argv[i], "--mode-cover")) modeCover = true;
         else if (!std::strcmp(argv[i], "--mode-test")) modeTest = true;
+        else if (!std::strcmp(argv[i], "--digest-test")) digestTest = true;   // DigestTest.h: the state digest of the oracle's bench B2
         else if (!std::strcmp(argv[i], "--mode-lines")) modeOpts.lines = true;   // S5-F: --mode-test prints a MODESCEN line per (scenario, class) (ModeSet.h; residue_arms.py)
         else if (!std::strcmp(argv[i], "--mode-n") && i + 1 < argc) modeOpts.n = std::max(0, std::atoi(argv[++i]));
         else if (!std::strcmp(argv[i], "--mode-fights") && i + 1 < argc) gen.fights = modeOpts.fights = std::max(2, std::atoi(argv[++i]));
@@ -1092,6 +1094,10 @@ static int RealMain(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--oracle-k") && i + 1 < argc) { oc.K = std::atoi(argv[++i]); }   // DIAGNOSTIC: a fixed ceiling of K streams instead of the stopping rule
         else if (!std::strcmp(argv[i], "--oracle-h") && i + 1 < argc) { oc.H = std::atof(argv[++i]); }   // DIAGNOSTIC below Fight::maxSec: a rollout is cut there
         else if (!std::strcmp(argv[i], "--oracle-dump") && i + 1 < argc) { g_oracleDump = std::fopen(argv[++i], "a"); if (!g_oracleDump) { std::fprintf(stderr, "--oracle-dump: cannot open %s\n", argv[i]); return 2; } }   // DIAGNOSTIC: every option on every stream, per decision of the subject (Oracle.h g_oracleDump; oracle_replay.py)
+        else if (!std::strcmp(argv[i], "--oracle-label") && i + 1 < argc) { oc.label = std::atoi(argv[++i]); if (oc.label < 2) { std::fprintf(stderr, "--oracle-label <streams, 2 or more>\n"); return 2; } }   // BENCH B1 (OracleBench.h): the oracle's gain from its decisions, an ORCLABEL line a fight
+        else if (!std::strcmp(argv[i], "--oracle-digest") && i + 1 < argc) { g_oracleDigest = std::fopen(argv[++i], "a"); if (!g_oracleDigest) { std::fprintf(stderr, "--oracle-digest: cannot open %s\n", argv[i]); return 2; } }   // BENCH B2: sibling merges, a JSON line a race of the subject
+        else if (!std::strcmp(argv[i], "--oracle-digest-every") && i + 1 < argc) { g_oracleDigestEvery = std::atoi(argv[++i]); if (g_oracleDigestEvery < 1) { std::fprintf(stderr, "--oracle-digest-every <N, 1 or more>\n"); return 2; } }   // ... of every N-th race of each kind
+        else if (!std::strcmp(argv[i], "--oracle-digest-loose") && i + 1 < argc) { std::ifstream in(argv[++i]); if (!in) { std::fprintf(stderr, "--oracle-digest-loose: cannot open %s\n", argv[i]); return 2; } g_oracleLoose = std::make_unique<Digest::Loose>(); for (std::string l; std::getline(in, l);) if (!l.empty() && l[0] != '#') g_oracleLoose->Add(l); }   // ... and what would merge without the fields named in a file (not sound: a question, never a cut)
         else if (!std::strcmp(argv[i], "--oracle-dump-only") && i + 1 < argc) { const std::string v = argv[++i]; if (v != "actions" && v != "orders") { std::fprintf(stderr, "--oracle-dump-only actions|orders\n"); return 2; } g_oracleDumpWhat = v == "actions" ? 1 : 2; }   // S5-F DIAGNOSTIC: --oracle-dump writes one kind of race only (Oracle.h g_oracleDumpWhat)
         else if (!std::strcmp(argv[i], "--oracle-order-pair") && i + 1 < argc) { oc.orderPair = std::atof(argv[++i]); if (oc.orderPair < 0.0) { std::fprintf(stderr, "--oracle-order-pair <U >= 0>\n"); return 2; } }   // S5-F: the order race's own pair width (0 = twins only: the width that passes s5-plan.md 7.2 cut 4's table); unset = the action race's
         else if (!std::strcmp(argv[i], "--oracle-pair") && i + 1 < argc) oc.pair = std::atof(argv[++i]);   // the race's pairwise indifference width in U (Oracle.h OracleCfg::pair; < 0 = off, 0 = twins only)
@@ -1163,10 +1169,10 @@ static int RealMain(int argc, char** argv) {
     const bool lootRun = lootOpts.report || lootOpts.oracle || lootOpts.cost || lootOpts.test || !lootOpts.scenario.empty();
     if (lootRun && !g_v4.env) g_v4.Defaults();
     if (!lootList.empty()) { std::string err; if (!Loot::LoadLootList(lootList, &err)) { std::fprintf(stderr, "--loot-list: %s\n", err.c_str()); return 2; } }
-    if (spotTest || modeCover || modeTest || modeRun) { g_v3 = V3{}; g_v4.Defaults(); Ship::Again(); }
+    if (spotTest || modeCover || modeTest || modeRun || digestTest) { g_v3 = V3{}; g_v4.Defaults(); Ship::Again(); }
     if ((g_road != Road::Off || g_spotsReplace || g_moveFault != &kMoveFaults[0] || g_spotMeter) && !(g_v4.env && g_v4.path)) { std::fprintf(stderr, "--position-road, --spots-replace and --move-fault need an environment: --world v4\n"); return 2; }
     if ((g_spotsReplace || g_moveFault != &kMoveFaults[0]) && g_road == Road::Off) { std::fprintf(stderr, "--spots-replace and --move-fault need --position-road point|pinned|strict\n"); return 2; }
-    if (g_v4.env || envTest || spotTest || modeCover || modeTest || modeRun || envList || pathReport || soloWalk) {
+    if (g_v4.env || envTest || spotTest || modeCover || modeTest || modeRun || digestTest || envList || pathReport || soloWalk) {
         if (!LoadFixtures(g_envPool)) { std::fprintf(stderr, "cannot load the fixture environments from %s:", g_envDir.c_str()); for (const EnvSkip& k : g_envPool.skipped) std::fprintf(stderr, " %s (%s)", k.file.c_str(), k.why.c_str()); std::fprintf(stderr, "\n(python3 tools/iaus_sim/envs/make_fixtures.py writes them; SIM_ENV_DIR at build time or MFO_SIM_ENV_DIR at run time points elsewhere)\n"); return 2; }
         if (!envFile.empty() || !envSet.empty()) { g_envPool.draw.clear(); const std::size_t sk0 = g_envPool.skipped.size();
             if (!envFile.empty()) { if (!g_envPool.Add(envFile, true)) { std::fprintf(stderr, "--env %s: %s\n", envFile.c_str(), g_envPool.skipped.back().why.c_str()); return 2; } if (g_envPool.draw.empty()) g_envPool.draw.push_back(g_envPool.all.back().get()); g_envLabel = g_envPool.all.back()->name; }
@@ -1183,6 +1189,7 @@ static int RealMain(int argc, char** argv) {
         g_genIdent = GenIdentOf(D.name, sets + "|pot=" + potWorthPath + "|sneak=" + sneakProfile + Ship::Tag(), curveSpecs);   // review F1: what a calibration table was made with (ModeGen.h)
         gen.g.seed = seed; gen.n = std::max(1, modeOpts.n); gen.real = modeOpts.real; gen.cls = modeOpts.cls; 
         std::vector<GenPlace> genPlaces;   // --mode-test --mode-source gen: the forced arms on the generator's scenarios (the residue arms of s5-plan.md 9, DESIGN seeds). Difficulty from --mode-cal, else 1.1
+        if (digestTest) { if (!LoadGenFixtures(g_envPool)) { std::fprintf(stderr, "--digest-test: cannot load the generator's fixtures\n"); return 2; } return RunDigestTest(D, allClasses, t1, threads); }
         if (modeTest && modeOpts.gen) { if (!GenSetup(D, allClasses, t1, gen, genPlaces, "--mode-test")) return 2; auto cal = std::make_shared<CalTable>(); std::string err; if (!gen.cal.empty() && !GenLoadCal(gen, *cal, err)) { std::fprintf(stderr, "--mode-test: %s\n", err.c_str()); return 2; }
             std::printf("%s cal=%s\n", GenHeader(gen, "MODETESTGEN", seed).c_str(), gen.cal.empty() ? "none" : "table");
             modeOpts.build = [&, cal](int s, std::size_t ci, std::uint64_t& fseed) { const GenScen q = GenDraw(gen.g, s); const auto it = cal->find({ s, kModeClasses[ci] }); const FightSpec fs = GenSpec(D, allClasses, kModeClasses[ci], q, it == cal->end() ? 1.1f : it->second.first, gen.real ? genPlaces[static_cast<std::size_t>(s) % genPlaces.size()].env : nullptr); fseed = fs.seed; return GenBuild(D, fs, q, t1); };
@@ -1321,8 +1328,9 @@ static int RealMain(int argc, char** argv) {
             RunMode(F);
             if (gapIausOnly) { std::scoped_lock lk(mx); double mI = Utility(F), mO = 0; if (!lucked(mI, mO)) continue; std::printf("GAPIAUS %s %s %d %.4f\n", classes[static_cast<std::size_t>(c)].name.c_str(), sidx < 0 ? "nat" : hs[static_cast<std::size_t>(sj[static_cast<std::size_t>(sidx)].first)].name, job, mI); continue; }   // the IAUS arm alone: the same fight, the same seed, no oracle
             RegretLog rl; OraclePolicy O; if (spellRegret) O.reg = &rl; O.cfg = oc; O.cfg.allFollowers = !g_oracleSubjectOnly; std::map<std::string, SitRec> sl; std::array<long, kFamilies> gn{}; std::map<std::string, SitRec> ol; std::vector<std::string> om; if (gapDump) { O.sit = &sl; O.gen = &gn; O.orderSit = &ol; O.orderLines = &om; }
-            RunFight(Gf, O); const double uI = Utility(F), uO = Utility(Gf);
+            RunFight(Gf, O); const double uI = Utility(F), uO = Utility(Gf); const std::string label = oc.label > 0 ? O.lab.Line(oc.label, uI, uO) : std::string();
             std::scoped_lock lk(mx); CO& r = co[static_cast<std::size_t>(c)]; double mI = uI, mO = uO; const bool whole = lucked(mI, mO); if (whole) r.d.push_back(mO - mI); r.st.Merge(O.stSubj); r.stAll.Merge(O.st);
+            if (!label.empty()) std::printf("ORCLABEL %s %s %d %d %s\n", classes[static_cast<std::size_t>(c)].name.c_str(), cellName.c_str(), job, luckIdx, label.c_str());
             for (const std::string& l : om) std::printf("ORCMODE %s %s %d %s\n", classes[static_cast<std::size_t>(c)].name.c_str(), sidx < 0 ? "nat" : hs[static_cast<std::size_t>(sj[static_cast<std::size_t>(sidx)].first)].name, job, l.c_str());
             for (const auto& kv : ol) { SitRec& q = r.ord[kv.first]; q.n += kv.second.n; q.dU += kv.second.dU; }
             if (spellRegret) { r.reg.Merge(rl); std::printf("SPELLFIGHT %s %s %d %ld %.4f", classes[static_cast<std::size_t>(c)].name.c_str(), sidx < 0 ? "nat" : hs[static_cast<std::size_t>(sj[static_cast<std::size_t>(sidx)].first)].name, job, rl.castDecisions, rl.regU);

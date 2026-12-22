@@ -544,6 +544,7 @@ namespace Sim {
         virtual ~Policy() = default;
         virtual void Serve(Fight& F, int ci) = 0;
         virtual void Window(Fight&) {}   // before every step: S5-C, the oracle gives its orders at the end of a movement window
+        [[nodiscard]] virtual std::uint64_t Pending() const { return 0; }   // what the policy itself still holds back and will do later (Digest.h): 0 = nothing
     };
 
     inline void (*&ProfileHook())(Profile&) { static void (*h)(Profile&) = nullptr; return h; }   // weight overrides for every follower (Tune.h)
