@@ -147,13 +147,15 @@ int main(int argc, char** argv) {
         std::vector<int> of; std::size_t sum = 0; double h = 0.0; for (int i = 0; i < n; ++i) { of.push_back(i % nw); sum += bytes[static_cast<std::size_t>(i % nw)]; h += cost[static_cast<std::size_t>(i % nw)]; }
         std::size_t room = 0; if (DevRoom(&room)) Die("the free memory");
         if (sum > room) { Say("lanes %d does not fit: %.1f GB needed, %.1f GB usable, about %zu lanes fit\n", n, static_cast<double>(sum) / 1.0e9, static_cast<double>(room) / 1.0e9, room / (all / static_cast<std::size_t>(nw))); continue; }
-        double best = 1.0e30, wall = 1.0e30; std::size_t plan = 0; float worst = 0.0f; bool noMemory = false; for (int r = 0; r < 3; ++r) { const auto t0 = std::chrono::steady_clock::now(); const Batch b = Run(of, bytes, true); if ((noMemory = b.noMemory)) break; const double w = Ms(t0); if (b.ms < best) { best = b.ms; plan = b.plan.size(); } wall = std::min(wall, w); worst = std::max(worst, b.longest); over += b.over; overFirst += b.overFirst; }
+        double best = 1.0e30, wall = 1.0e30; std::size_t plan = 0; float worst = 0.0f; int rowOver = 0, rowFirst = 0; bool noMemory = false; for (int r = 0; r < 3; ++r) { const auto t0 = std::chrono::steady_clock::now(); const Batch b = Run(of, bytes, true); if ((noMemory = b.noMemory)) break; const double w = Ms(t0); if (b.ms < best) { best = b.ms; plan = b.plan.size(); } wall = std::min(wall, w); worst = std::max(worst, b.longest); rowOver += b.over; rowFirst += b.overFirst; }
+        over += rowOver; overFirst += rowFirst;
         if (noMemory) { Say("lanes %d not measured, memory\n", n); continue; }
-        Say("lanes %d host_ns %.0f device_ns %.0f speedup %.1f (launches %zu, longest %.2f ms, with the driver's own time %.0f ns)\n", n, h * 1.0e6 / n, best * 1.0e6 / n, h / best, plan, static_cast<double>(worst), wall * 1.0e6 / n);
+        Say("lanes %d host_ns %.0f device_ns %.0f speedup %.1f (launches %zu, longest %.2f ms, over_20ms %d, first_seen_over %d, with the driver's own time %.0f ns)\n", n, h * 1.0e6 / n, best * 1.0e6 / n, h / best, plan, static_cast<double>(worst), rowOver, rowFirst, wall * 1.0e6 / n);
     }
     // where the time goes and what lanes, coherence and items change: no threshold (Measure.h). The --lanes rows above carry the replay's digests, these do not
     if (measure) Measure::Report(tape.windows, bytes, lanes, [](const char* f, auto... a) { Say(f, a...); }, [](const char* s) { Die(s); });
     DevFree();
     const bool ok = expectDiff ? differ > 0 : differ == 0 && refused == 0 && devRefused == 0 && badGolden == 0 && over == 0 && overFirst <= kMaxRepeated;
+    if (!expectDiff && (over != 0 || overFirst > kMaxRepeated)) Say("launches over the limit, the lanes rows with it: over_20ms %d (0 allowed), first_seen_over %d (%d allowed)\n", over, overFirst, kMaxRepeated);
     Say("verdict %s%s\n", ok ? "PASS" : "FAIL", expectDiff ? (ok ? " (contraction is seen)" : " (contraction was NOT seen)") : ""); return ok ? 0 : 1;
 }

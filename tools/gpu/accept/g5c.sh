@@ -13,7 +13,7 @@
 # Steps (those marked = are g5b.sh's, on this slice's files):
 #   scope =   regen = (gen_pass.py + its hand-written heads)   klint =   kcheck = (+ unit kg5c_use)   harness =   plant = (+ G5c's rows)   knob =   build =
 #   e1 =   compare =   msvc =   raycheck =   probe =   prof =   caps =   timing =
-#             (klint: nothing the base does not have. plant: its --selftest first, then every row, G6n's too, and the shuffle line of g6n.sh. raycheck: ten places a run)
+#             (klint: nothing the base does not have. plant: its --selftest first, then every row, G6n's too, and the shuffle line of g6n.sh. raycheck: four places a run, an extracted one alone)
 #   dllequiv = and G5c's probe (MoveProbe.inc): whole windows base vs new, view5c, overflow5c, carves, and G6n's lines (view6n .. shuffle6l)
 #   golden    golden_move.txt is the base's and move_rows --write writes the same bytes
 #   shadow    every E1 job on the sim whose movement pass is run twice (run.sh SIM_SHADOW_PASS=1), host's and kernel's: 0 differences, 0 refusals, the output is
@@ -45,9 +45,10 @@ GEN="${G5C_GEN:-/mnt/gaming/modlists/Projects/_agentlogs/mfo/gpu-g5c-scripts}"
 BINS=(base new fast)
 
 # card <name> <command...>: a run on the card, alone (the lock is held while a game runs: it waits) and under the sensor guard (85 C, or no sensor: stopped, exit
-# 85). guard.sh stands under `timeout`, so game_pause.py never stops the shell that watches the heat. The seconds of every run are in card.txt
+# 85). guard.sh stands under `timeout`, so game_pause.py never stops the shell that watches the heat. The seconds of every run are in card.txt,
+# from the guard's own samples: this shell can be stopped by a game while the run ends, and its clock would count the game
 LOCK="${G5C_LOCK:-/mnt/gaming/modlists/Projects/_tuning/gpu-plan/card.lock}"
-card() { local n="$1" t0 rc; shift; ( flock 9 || exit 90; t0=$SECONDS; timeout "${G5C_CARD_S:-600}" "$ROOT/tools/gpu/w0/guard.sh" "$OUTD/logs/guard.$n.log" "${CPU[@]}" "$@" 9>&-; rc=$?; echo "card $n rc=$rc $((SECONDS - t0)) s" | tee -a "$OUTD/card.txt"; exit $rc ) 9>>"$LOCK"; }
+card() { local n="$1" rc; shift; ( flock 9 || exit 90; timeout "${G5C_CARD_S:-600}" "$ROOT/tools/gpu/w0/guard.sh" "$OUTD/logs/guard.$n.log" "${CPU[@]}" "$@" 9>&-; rc=$?; echo "card $n rc=$rc $(awk 'NR == 1 { a = $1 } $1 + 0 > 0 { b = $1 } END { printf "%d", b - a }' "$OUTD/logs/guard.$n.log") s" | tee -a "$OUTD/card.txt"; exit $rc ) 9>>"$LOCK"; }
 
 fail() { { echo "FAIL G5c $SHA: $1"; shift; for l in "$@"; do echo "$l"; done; } | head -28 > "$V"; exit 1; }
 hashof() { cat "$@" 2>/dev/null | sha256sum | cut -c1-16; }
@@ -219,11 +220,11 @@ s_raycheck() { rm -rf "$RAY"; mkdir -p "$RAY"; "$ROOT/tools/gpu/raycheck/build.s
     else for r in interior_large_multilevel exterior_wide_open interior_narrow; do X+=("$(ls "$c/Vanilla.$r."*.mfoenv 2>/dev/null | LC_ALL=C sort | head -1)"); done; fi
     local p; for p in "${X[@]}"; do [[ -f "$p" ]] || { echo "an extracted place is missing: '$p'"; return 1; }; done
     local -a A=(--rays 200000 --points 50000 --segs 100000 --paths 20000)
-    # ten places a run, so that one run holds the card for about a minute; every group has its own verdict line
-    local -a P=("${F[@]}" "${X[@]}"); local g ng=0 rc=0 rf; : > "$RAY/raycheck.txt"
-    for ((g = 0; g < ${#P[@]}; g += 10)); do ng=$((ng + 1))
-        "${CPU[@]}" timeout 7200 "$RAY/raycheck_std" "$RAY/std.out" "${A[@]}" --std-write "$RAY/std.bin" "${P[@]:g:10}" || { echo "raycheck_std failed"; return 2; }
-        card "raycheck$ng" "$RAY/raycheck" "$RAY/part.txt" "${A[@]}" --std "$RAY/std.bin" "${P[@]:g:10}" || rc=1
+    # four places a run and the large extracted ones alone, so that one run holds the card for a minute at most (ten took 60 to 207 s); every group has its own verdict line
+    local -a P; local g k ng=0 rc=0 rf; P=("${F[@]}" "${X[@]}"); : > "$RAY/raycheck.txt"
+    for ((g = 0; g < ${#P[@]}; g += k)); do ng=$((ng + 1)); k=1; ((g < ${#F[@]})) && k=$((${#F[@]} - g < 4 ? ${#F[@]} - g : 4))
+        "${CPU[@]}" timeout 7200 "$RAY/raycheck_std" "$RAY/std.out" "${A[@]}" --std-write "$RAY/std.bin" "${P[@]:g:k}" || { echo "raycheck_std failed"; return 2; }
+        card "raycheck$ng" "$RAY/raycheck" "$RAY/part.txt" "${A[@]}" --std "$RAY/std.bin" "${P[@]:g:k}" || rc=1
         cat "$RAY/part.txt" >> "$RAY/raycheck.txt"; rm -f "$RAY/std.bin" "$RAY/part.txt"; done
     cat "$RAY/raycheck.txt"; [[ "$(grep -c '^verdict PASS' "$RAY/raycheck.txt")" == "$ng" ]] || rc=1
     card raycheck_fma "$RAY/raycheck_fma" "$RAY/fma.txt" --rays 20000 --points 5000 --segs 5000 --paths 1000 --expect-diff "${X[@]}"; rf=$?
