@@ -783,6 +783,15 @@ namespace MFO::Concealment {
                          id, std::chrono::duration<float>(now - run.startedAt).count(), kHideHoldMs.count() / 1000);
         }
 
+        // MFO-B1070: the drive is watched at the hiding place too (not on the lap he arrived, served above). A claim that ended here was
+        // not noticed until the stance check or the hold's cap, up to 12 s, with the ch.7 deny of attacks and casts standing.
+        if (run.arrivedAt != now) {
+            std::string why;
+            const auto  st = APMFBridge::ServiceDisengage(id, why);
+            if (st == APMFBridge::DisengageState::None) return end("the drive is gone (released elsewhere)", true, false);
+            if (st == APMFBridge::DisengageState::Failed) return end(why.c_str(), true, false);
+        }
+
         // Hiding. The stance claim, held through the hide (apmf/SneakClaims.cpp HoldSneakForHide; it overrides bSneakInCombat for
         // this owner and is not aged by table laps). Idempotent each lap.
         if (const char* why = APMFBridge::HoldSneakForHide(a_follower); why && !run.sneakNoteLogged) {

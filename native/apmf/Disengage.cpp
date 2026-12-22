@@ -192,7 +192,11 @@ namespace MFO::APMFBridge {
                                                         : "a held heal's walk to its recipient stands (it outranks a disengage)";
         Drive d;
         d.kind = a_kind;
-        if (Config::g_runOrderRoad.load(std::memory_order_relaxed) && MoveOrderUnservedWhy() == nullptr) {
+        bool orderRoad = Config::g_runOrderRoad.load(std::memory_order_relaxed);
+#ifdef MFO_DEV_SELFTEST
+        orderRoad = orderRoad || SelfTest::DevRoadOpen(id, SelfTest::DevRoad::RunOrder);   // DEV run.*_order tests: him alone
+#endif
+        if (orderRoad && MoveOrderUnservedWhy() == nullptr) {
             auto*      rh = a_follower->GetEquippedObject(false);
             auto*      lh = a_follower->GetEquippedObject(true);
             auto*      rw = rh ? rh->As<RE::TESObjectWEAP>() : nullptr;

@@ -66,8 +66,9 @@ namespace MFO::SelfTest {
     // Read by CombatScan.cpp (serve the IAUS) and IausSource::Next (skip the other families), inside #ifdef MFO_DEV_SELFTEST. Any thread.
     std::uint64_t IausFamilyMask(RE::FormID a_follower);
     // A [Debug] road a run test opened for the follower under test ALONE (the INI switch is never written, so nothing is left to restore
-    // and no other follower sees it): Concealment::RoadOpen, the Candidates gather's bash / ground roads. Any thread.
-    enum class DevRoad : std::uint8_t { Hide, Ground, Bash };
+    // and no other follower sees it): Concealment::RoadOpen, the Candidates gather's bash / ground roads,
+    // apmf/Disengage.cpp's run-order road (bIausRunOrderRoad). Any thread.
+    enum class DevRoad : std::uint8_t { Hide, Ground, Bash, RunOrder };
     bool DevRoadOpen(RE::FormID a_follower, DevRoad a_road);
     // What a production movement road did for a follower a run test watches (nothing is kept for anybody else). a_road: "hide", "flee",
     // "back-off", "step", "ground", "bash", or "drive" (apmf/Disengage.cpp, whose caller knows the kind). a_flag: Ended = it was a
