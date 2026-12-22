@@ -13,7 +13,7 @@
 # Steps (those marked = are g5b.sh's, on this slice's files):
 #   scope =   regen = (gen_pass.py + its hand-written heads)   klint =   kcheck = (+ unit kg5c_use)   harness =   plant = (+ G5c's rows)   knob =   build =
 #   e1 =   compare =   msvc =   raycheck =   probe =   prof =   caps =   timing =
-#             (klint: nothing the base does not have. plant: its --selftest first, then every row, G6n's too, and the shuffle line of g6n.sh. raycheck: four places a run, an extracted one alone)
+#             (klint: nothing the base does not have. plant: its --selftest first, then every row, G6n's too, and the shuffle line of g6n.sh. raycheck: two places a run, an extracted one alone)
 #   dllequiv = and G5c's probe (MoveProbe.inc): whole windows base vs new, view5c, overflow5c, carves, and G6n's lines (view6n .. shuffle6l)
 #   golden    golden_move.txt is the base's and move_rows --write writes the same bytes
 #   shadow    every E1 job on the sim whose movement pass is run twice (run.sh SIM_SHADOW_PASS=1), host's and kernel's: 0 differences, 0 refusals, the output is
@@ -36,6 +36,9 @@ if [[ -n "$(git -C "$ROOT" status --porcelain --untracked-files=normal -- native
 mkdir -p "$OUTD"/{steps,logs,build,tmp}; OUTD="$(cd "$OUTD" && pwd)"
 V="$OUTD/VERDICT"; rm -f "$V"; cd "$OUTD" || exit 2   # a run that drops a file drops it here
 export TMPDIR="$OUTD/tmp"
+# cl.exe writes its PDBs through one mspdbsrv.exe a machine, which dies with the systemd unit that started it: another agent's build ended and this one's failed with
+# C1090 (2026-12-21 23:57:50). An endpoint of its own gives this run a server of its own
+export _MSPDBSRV_ENDPOINT_="g5c-$SHA"
 CPU=(taskset -c 0-7 nice -n 19)
 BASE="${G5C_BASE:-$(git -C "$ROOT" merge-base HEAD origin/main)}"; PAR="${G5C_PAR:-4}"
 FCASES="${G5C_FUZZ_CASES:-50000}"; FSEEDS="${G5C_FUZZ_SEEDS:-1 2 3 4}"
@@ -220,9 +223,9 @@ s_raycheck() { rm -rf "$RAY"; mkdir -p "$RAY"; "$ROOT/tools/gpu/raycheck/build.s
     else for r in interior_large_multilevel exterior_wide_open interior_narrow; do X+=("$(ls "$c/Vanilla.$r."*.mfoenv 2>/dev/null | LC_ALL=C sort | head -1)"); done; fi
     local p; for p in "${X[@]}"; do [[ -f "$p" ]] || { echo "an extracted place is missing: '$p'"; return 1; }; done
     local -a A=(--rays 200000 --points 50000 --segs 100000 --paths 20000)
-    # four places a run and the large extracted ones alone, so that one run holds the card for a minute at most (ten took 60 to 207 s); every group has its own verdict line
+    # two places a run and the large extracted ones alone, so that one run holds the card for a minute at most (ten took 60 to 207 s, four up to 77); every group has its own verdict line
     local -a P; local g k ng=0 rc=0 rf; P=("${F[@]}" "${X[@]}"); : > "$RAY/raycheck.txt"
-    for ((g = 0; g < ${#P[@]}; g += k)); do ng=$((ng + 1)); k=1; ((g < ${#F[@]})) && k=$((${#F[@]} - g < 4 ? ${#F[@]} - g : 4))
+    for ((g = 0; g < ${#P[@]}; g += k)); do ng=$((ng + 1)); k=1; ((g < ${#F[@]})) && k=$((${#F[@]} - g < 2 ? ${#F[@]} - g : 2))
         "${CPU[@]}" timeout 7200 "$RAY/raycheck_std" "$RAY/std.out" "${A[@]}" --std-write "$RAY/std.bin" "${P[@]:g:k}" || { echo "raycheck_std failed"; return 2; }
         card "raycheck$ng" "$RAY/raycheck" "$RAY/part.txt" "${A[@]}" --std "$RAY/std.bin" "${P[@]:g:k}" || rc=1
         cat "$RAY/part.txt" >> "$RAY/raycheck.txt"; rm -f "$RAY/std.bin" "$RAY/part.txt"; done
