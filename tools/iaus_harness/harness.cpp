@@ -18,6 +18,7 @@
 #include "iaus/ClassCurves.h" // per-class curve rows (ruling Q-class-curves)
 #include "cast/PartyGap.h"   // anim-residue A1: the party-fight hold rule
 #include "apmf/CastGuardBits.h"   // MFO-B872 11: the ch.25 guard bits
+#include "apmf/MoveOrderRules.h"
 #include "apmf/MoveClaim.h"        // M1 (S5a): the ch.24 precedence table
 #include "cast/SeatRows.h"   // ABI v46 adoption: the seated-row rule, the need of a target, the zero-effect reading rules
 #include "cast/SummonRule.h" // 86e3e89w7 S1: the per-gambit summon count judge
@@ -4808,7 +4809,7 @@ static void MoveClaimRows() {
         if (!a_ok) ++g_failed;
     };
     constexpr W kWhens[] = { W::Lap, W::Entry, W::File, W::Accepted };
-    constexpr C kAll[] = { C::Heal, C::Disengage, C::Offense, C::Ground, C::Range };
+    constexpr C kAll[] = { C::Heal, C::Disengage, C::Offense, C::Ground, C::Range, C::Order };
     static_assert(std::size(kAll) == M::kClientCount);
     const auto name = [](C a_c) {
         switch (a_c) {
@@ -4817,6 +4818,7 @@ static void MoveClaimRows() {
         case C::Offense:   return "offense";
         case C::Ground:    return "ground";
         case C::Range:     return "range";
+        case C::Order:     return "order";
         default:           return "nobody";
         }
     };
@@ -4847,6 +4849,19 @@ static void MoveClaimRows() {
         { C::Range,     C::Offense,   E::Refuse,        W::Lap,      "IausSource.cpp:344; the service itself never looks" },
         { C::Range,     C::Ground,    E::None,          W::Entry,    "never looked at; RangeApproach.cpp:69-99" },
         { C::Range,     C::Range,     E::None,          W::Entry,    "refreshes / repoints its own; RangeApproach.cpp:78-92" },
+        // M2 (S5b): the strict move order. Its rows are the plan's (m1-move-order-adoption-plan.md section 3, movement-plan decision 4), except
+        // the heal's, which is CombatApproach.cpp:202's explicit clear on the filing branch before M2.
+        { C::Heal,      C::Order,     E::Take,          W::File,     "the held heal wins, on the filing branch; CombatApproach.cpp:202" },
+        { C::Disengage, C::Order,     E::None,          W::Entry,    "a run rides the order (OrderClient::Run); the plain road never looked at one" },
+        { C::Offense,   C::Order,     E::Refuse,        W::Entry,    "plan 3: not filed while an order stands" },
+        { C::Ground,    C::Order,     E::Refuse,        W::Entry,    "plan 3: refused, a strict order stands" },
+        { C::Range,     C::Order,     E::Refuse,        W::Entry,    "plan 3: not filed while an order stands" },
+        { C::Order,     C::Heal,      E::Refuse,        W::File,     "the held heal outranks every order client" },
+        { C::Order,     C::Disengage, E::Refuse,        W::File,     "a run on the plain claim is the earlier claim" },
+        { C::Order,     C::Offense,   E::Take,          W::Accepted, "plan 3.2: above the offense approach" },
+        { C::Order,     C::Ground,    E::Take,          W::Accepted, "plan 3.2: above give ground" },
+        { C::Order,     C::Range,     E::Take,          W::Accepted, "plan 3.2: above the range close" },
+        { C::Order,     C::Order,     E::None,          W::Entry,    "re-points its own; who may is MoveOrderRules.h" },
     };
     static_assert(std::size(kOld) == M::kClientCount * M::kClientCount);
 
@@ -4870,15 +4885,17 @@ static void MoveClaimRows() {
     struct Calls { C asker; W when; std::vector<C> asked, released; const char* old; };
     const std::vector<Calls> kCalls = {
         { C::Heal,      W::Entry,    {},                             { C::Offense },                       "CombatApproach.cpp:168" },
-        { C::Heal,      W::File,     {},                             { C::Range },                         "CombatApproach.cpp:198" },
+        { C::Heal,      W::File,     {},                             { C::Range, C::Order },               "CombatApproach.cpp:198, :202" },
         { C::Disengage, W::Entry,    { C::Heal, C::Disengage },      {},                                   "Disengage.cpp:100-104" },
         { C::Disengage, W::Accepted, {},                             { C::Offense, C::Ground, C::Range },  "Disengage.cpp:117-119" },
         { C::Offense,   W::Lap,      { C::Disengage },               { C::Range },                         "IausSource.cpp:239, :342-343" },
-        { C::Offense,   W::Entry,    { C::Heal },                    {},                                   "OffenseApproach.cpp:235" },
-        { C::Ground,    W::Entry,    { C::Heal, C::Ground },         { C::Range },                         "GroundApproach.cpp:71-77" },
+        { C::Offense,   W::Entry,    { C::Heal, C::Order },          {},                                   "OffenseApproach.cpp:235; M2" },
+        { C::Ground,    W::Entry,    { C::Heal, C::Order, C::Ground }, { C::Range },                       "GroundApproach.cpp:71-77; M2" },
         { C::Range,     W::Lap,      { C::Offense },                 {},                                   "IausSource.cpp:344" },
-        { C::Range,     W::Entry,    { C::Heal },                    {},                                   "RangeApproach.cpp:77" },
+        { C::Range,     W::Entry,    { C::Heal, C::Order },          {},                                   "RangeApproach.cpp:77; M2" },
         { C::Range,     W::File,     { C::Disengage },               {},                                   "RangeApproach.cpp:94" },
+        { C::Order,     W::File,     { C::Heal, C::Disengage },      {},                                   "M2, MoveOrderSend" },
+        { C::Order,     W::Accepted, {},                             { C::Offense, C::Ground, C::Range },  "M2, MoveOrderSend" },
     };
     for (const C c : kAll) {
         bool free = true, calls = true;
@@ -4896,6 +4913,69 @@ static void MoveClaimRows() {
     }
     // Two hold: the heal answers before the asker's own claim (the disengage's two texts, Disengage.cpp:100 before :103).
     row(M::AskWith(C::Disengage, W::Entry, [](C) { return true; }).by == C::Heal, "disengage asks, heal and a drive stand: the heal's text");
+}
+
+// M2 (S5b): who may send over whom, what a run gives back, how a run is carried and what its order says (native/apmf/MoveOrderRules.h).
+static void MoveOrderRuleRows() {
+    namespace R = MFO::APMFBridge::MoveOrderRules;
+    using O = R::OrderClient;
+    using D = R::RunReads;
+    std::printf("\nmove orders: the rank rule, the restore, the run's reading (apmf/MoveOrderRules.h)\n");
+    const auto row = [](bool a_ok, const std::string& a_what) {
+        std::printf("  %s %s\n", a_ok ? "ok  " : "FAIL", a_what.c_str());
+        if (!a_ok) ++g_failed;
+    };
+    constexpr O kAll[] = { O::Dev, O::Run, O::Pass, O::Gambit };
+    // decision 4, written out: Dev above Run above Gambit above Pass; only between DIFFERENT clients; a run's Send takes over from any.
+    //                              standing:   Dev    Run    Pass   Gambit
+    constexpr bool kSendRefused[4][4] = {  { false, false, false, false },     // Dev asks
+                                           { false, false, false, false },     // Run asks
+                                           { true,  true,  false, true  },     // Pass asks
+                                           { true,  true,  false, false } };   // Gambit asks
+    constexpr bool kClearRefused[4][4] = { { false, false, false, false },
+                                           { true,  false, false, false },
+                                           { true,  true,  false, true  },
+                                           { true,  true,  false, false } };
+    for (const O a : kAll)
+        for (const O s : kAll) {
+            const auto i = static_cast<std::size_t>(a), j = static_cast<std::size_t>(s);
+            const std::string who = std::string(R::RowOf(a).name) + " asks, " + R::RowOf(s).name + " stands: ";
+            row(R::SendRefused(a, s) == kSendRefused[i][j], who + "send " + (kSendRefused[i][j] ? "refused" : "taken"));
+            row(R::ClearRefused(a, s) == kClearRefused[i][j], who + "clear " + (kClearRefused[i][j] ? "refused" : "done"));
+        }
+    // The restore: whose order comes back after a run, and never a leashed Free (its centre is the LAST order's point, the run's by then).
+    for (const std::uint32_t m : { R::kModeStand, R::kModeGoTo, R::kModeKite })
+        row(R::GivesBack(O::Dev, m) && R::GivesBack(O::Gambit, m) && !R::GivesBack(O::Pass, m) && !R::GivesBack(O::Run, m),
+            "after a run, mode " + std::to_string(m) + ": dev and gambit come back, the pass decides again, a run never");
+    row(!R::GivesBack(O::Dev, R::kModeFree) && !R::GivesBack(O::Gambit, R::kModeFree), "after a run, a Free is not given back: the claim is released");
+    // How a run is carried: valid specs, exact for hiding and cover, loose otherwise.
+    for (const R::RunEnd e : { R::RunEnd::Exact, R::RunEnd::Loose })
+        for (const float r : { 90.0f, 96.0f })
+            row(R::SpecInvalid(R::RunRowOf(e).mode, 1.0f, 2.0f, 3.0f, r, R::RunArriveR(e, r), r) == nullptr && R::RunRowOf(e).mode == R::kModeGoTo,
+                std::string(e == R::RunEnd::Exact ? "exact" : "loose") + " run, R " + std::to_string(static_cast<int>(r)) + ": a valid GoTo");
+    row(R::RunArriveR(R::RunEnd::Exact, 90.0f) == 24.0f && R::RunArriveR(R::RunEnd::Loose, 90.0f) == 90.0f && R::RunArriveR(R::RunEnd::Exact, 16.0f) == 16.0f,
+        "run: hiding goes onto the point (24), a flee is done inside its R (90), never over the leash");
+    // What the run's order says this lap.
+    R::RunFacts on;
+    on.live = on.isRun = on.inForce = true;
+    on.phase = R::kPhaseTravelling;
+    on.dist = 300.0f;
+    on.radius = 90.0f;
+    const auto with = [&](auto&& a_change) { R::RunFacts f = on; a_change(f); return R::ReadRun(f); };
+    row(R::ReadRun(on) == D::Running, "run: travelling: running");
+    row(with([](auto& f) { f.arrivedCount = 1; }) == D::Arrived, "run: arrivedCount on its own gen: arrived");
+    row(with([](auto& f) { f.phase = R::kPhaseStanding; f.dist = 80.0f; }) == D::Arrived, "run: standing inside R: arrived");
+    row(with([](auto& f) { f.phase = R::kPhaseStanding; f.dist = 200.0f; }) == D::Running, "run: standing outside R: not arrived");
+    row(with([](auto& f) { f.phase = R::kPhaseStanding; f.dist = -1.0f; }) == D::Running, "run: standing, distance unknown: not arrived");
+    row(with([](auto& f) { f.inForce = false; f.arrivedCount = 1; f.blockedCount = 1; f.phase = R::kPhaseStanding; f.dist = 0.0f; }) == D::Running,
+        "run: the counters of the order BEFORE it say nothing (trap T5)");
+    row(with([](auto& f) { f.blockedCount = 1; }) == D::Blocked, "run: one counted block: it ends there, never left standing");
+    row(with([](auto& f) { f.blockedCount = 1; f.arrivedCount = 1; }) == D::Arrived, "run: a block after the arrival does not undo it");
+    row(with([](auto& f) { f.uncarried = true; }) == D::Stalled && with([](auto& f) { f.phase = R::kPhaseYielded; }) == D::Stalled &&
+            with([](auto& f) { f.phase = R::kPhaseNotCarried; }) == D::Stalled,
+        "run: leashed, yielded or not carried: stalled (the drive fails after its wait)");
+    row(with([](auto& f) { f.refused = true; f.inForce = false; }) == D::Refused, "run: SetMoveOrder refused: said, not waited out");
+    row(with([](auto& f) { f.isRun = false; }) == D::Replaced && with([](auto& f) { f.live = false; }) == D::Ended, "run: another client's order / no claim: over");
 }
 
 int main() {
@@ -4941,6 +5021,7 @@ int main() {
     ViewDefaults();
     SelfTestJudgeRows();
     MoveClaimRows();
+    MoveOrderRuleRows();
     g_failed += MoveRows(MOVE_GOLDEN, false);
     std::printf("\n%d check(s) failed\n", g_failed);
     return g_failed;
