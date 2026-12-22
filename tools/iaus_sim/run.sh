@@ -20,6 +20,7 @@
 #        [--curve <class>:<family>.<cons>.w=<v> | <class>:family.<family>=<v> | <class>:<family>.<cons>.py<i>=<v>]; the run: tools/iaus_sim/tune_driver.py
 #        [--steal-lab N] (cards G13 / G14: the witness pre-check against the engine's detection formula)
 #        Oracle (iaus-sim-v3.md 14): [--oracle-ceiling N] [--gap-bracket natural|strong1|...] and the diagnostics [--oracle-k N] [--oracle-h S] [--oracle-every S] [--oracle-shared-stream] [--no-class-rulings]
+#        The oracle's benches (iaus-sim-v4.md 31, off by default): [--oracle-label N] (an ORCLABEL line a fight) [--oracle-digest <file> [--oracle-digest-every N] [--oracle-digest-loose <file>]] [--digest-test]
 #        Field damage read (section 15): [--damage-report N [--damage-bracket <name>]]; the field side: tools/iaus_sim/calib_damage.py <run-dir> ...
 #        SIM V4 batch L, looting in the fight world (iaus-sim-v4.md 14; any of these turns --world v4 on):
 #        [--loot-report N [--loot-score]] [--loot-scenario all|<name> [--loot-trace 0]] [--loot-test] [--loot-oracle N] [--loot-cost N]
