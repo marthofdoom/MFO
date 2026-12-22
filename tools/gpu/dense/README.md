@@ -12,10 +12,11 @@ only allowed to exist while `check` says it answers like them. Nothing here is p
 | `Boards.h` | loads a recorded file and asks the sim's own text for the answer (`Boards::Ask`) |
 | `Gen.h` | generated boards (`gen:<seed>:<file>`): recorded ones changed at random, for rules no recording reaches; `Rare` = the one situation in which a rule decides, `Exact` = numbers equal to the bit and the other edges of a rule. `wild:<seed>:<spec>` = a random tuning beyond the driver's lists |
 | `Knobs.h`, `knobs.py` | `knobs:<file>:<spec>`: a random tuning drawn from `tune_driver.py`'s whole knob table (`k*.txt`), or past its lists where its edge stage looks (`e*.txt`) |
-| `knobs/*.txt` | tunings kept because a mistake shows under them alone (`defects.py` runs them): `prod`, `less2`, `classfit`, `spot`, `bash` (the last for `gen:` seeds with bit 8) |
-| `Compare.h` | THE ONE COMPARISON of an answer with the sim's own text's, its limits, and what counts as "on an edge" |
+| `knobs/*.txt` | tunings kept because a mistake shows under them alone (`defects.py` runs them): `prod`, `less2`, `classfit`, `spot`, `light`, `far`, `bash` (the last for `gen:` seeds with bit 8) |
+| `Compare.h` | THE ONE COMPARISON of an answer with the sim's own text's, its limits, what counts as "on an edge", and the named boards |
 | `Outside.h` | boards put outside the text's domain or past one of its capacities, each must be refused for its own reason (`check` or `decide --outside N`) |
 | `check.cpp` | host proof against the sim's own text, and one host thread's time (`--time`) |
+| `bits.cpp` | every light's score and every score of a heal to walk for: equal to the reference's TO THE BIT, or exit 3 |
 | `cover.cpp` | boards by rule and family. Exit 3 when a rule has no board |
 | `Plants.h`, `plants.sh` | planted defects in the tables, host (`check`) or card (`decide`) |
 | `defects.py` | planted defects in the text of `Dense.h` and `Tables.h`, the reviews' too |
@@ -27,11 +28,11 @@ only allowed to exist while `check` says it answers like them. Nothing here is p
 ## Run
 
 ```
-D=_tuning/gpu-plan/d1            # boards are game data: never in git
+D=_tuning/gpu-plan/d2            # boards are game data: never in git
 export DN=<a build folder of your own> CPUS=0-7 NICE=10      # no default: a build never lands in another slice's folder
 SIM_OUT=$D/bin/rec SIM_CXXFLAGS=-DSIM_GPU_REC tools/iaus_sim/run.sh --help
 python3 tools/gpu/dense/rec.py --bin $D/bin/rec --out $D/rec
-tools/gpu/dense/host.sh check cover
+tools/gpu/dense/host.sh check cover bits
 $D/b/cover $D/rec/*.bin gen:1:$D/rec/tune.knight.bin ...
 tools/gpu/dense/shards.sh $D/b/check <list file>        # the specs, by blanks
 tools/gpu/dense/knobs.py --bin $D/bin/rec --out $D/knobs --seeds 1-30 --edges 6
@@ -49,25 +50,30 @@ tools/gpu/dense/build.sh && tools/gpu/w0/guard.sh <log> $D/b/decide $D/rec/tune.
    `w.made`; its form in `FormOf`, its reach in `Move`; its key in `Prep.h IdOf`.
 4. A row in `cover.cpp Rules()`. No recorded board: a road in `rec.py EXTRA`, or a line in `Gen.h Mutate`.
 5. A row in `Plants.h`.
-6. `cover`, `check`, `plants.sh`, `defects.py`, `decide`: all PASS.
+6. If the kernel orders two rows of the family by an EXACT compare of their scores (`==`, `<`, no tie width), the score must come from `ProdX` like `LightX` and `FarX`, factor by factor in the kernel's order, and `bits.cpp` must see it.
+7. `cover`, `check`, `bits`, `plants.sh`, `defects.py`, `decide`: all PASS.
 
 ## What counts as "on an edge"
 
-A board whose two answers differ is UNLIKE, unless `Compare.h` `OnEdge` proves the difference to be a rounding of the reference itself. Three proofs, nothing else:
+A board whose two answers differ is UNLIKE, unless `Compare.h` `OnEdge` proves the difference to be a rounding of the reference itself. Two proofs, nothing else:
 
 | Form | The proof |
 |---|---|
 | a limit | the reference gives the dense answer, in full, once `tieEps`, `actFloor`, `preemptMargin` or a rank's floor moves by a hair (3 to 10 parts in a million, or a third or a tenth of that, for two pairs of rows may stand within one hair), AND the dense text gives the reference's answer once its own copy moves so: both scores lie on the limit. The first half alone excused some 100 boards of a planted error, and so did a floor of 1 pushed past 1 |
-| a light's last unit | the reference gives the dense answer once ONE light's score moves by one unit of its last place (the kernel orders lights by an exact compare of their scores), AND the dense text gives the reference's once one of its own does, AND the two texts order that light and another one unlike. Without the last, a planted rule for two lights that are EQUAL in both texts passed as a rounding |
 | the reference's own rounding | the dense scores are within the limit of the reference's formula worked out WITHOUT rounding (long double) |
 
-Every such board is printed with its form. A run with more than 3 and one in 100,000 fails (6 on the full set). Seen: 0 of 354,765 as shipped, 0 to 4 under each of 56 random ones (32 of 20.5 million boards). Under a planted
-defect the rule stays on in `defects.py`: a defect is caught by boards UNLIKE only.
-Three rows ("the rows before the casts have no order", "a light counts only when it is wanted", "a row without a shape term is pruned") decide once in some hundred thousand boards: give them a million, many `gen:` seeds of the
-`tune` and `extra` recordings. The `gen:` seeds with bit 8 hold heals of a scratch, where the reference's own rounding is seen far more often than on played boards: their list must be 0 unlike, its edges do not fit the allowance and are only counted.
+Every such board is printed with its form. A run with more than 3 and one in 100,000 fails. SEENEDGES Under a planted defect the rule stays on in `defects.py`: a defect is caught by boards UNLIKE only.
 
-KNOWN AND OPEN: under random tunings (none as shipped) a board in some ten million is unlike by the last unit of a float and no edge form proves it: two lights two units apart (eLight moves one by one unit), two heals to
-walk for, which the kernel also orders by an exact compare (no form at all), and a roll that falls within 5e-7 of the line between two actions (none either). Compare.h was not widened for them.
+**Two scores have no edge at all.** The kernel orders its lights (`OrderLights`) and its heals to walk for (`TopRankedFarInto`) by an exact compare, so one unit of the last place there is another answer. D1 excused a light that was one unit off,
+and under random tunings five boards came up that no proof covered (lights two units apart, two far heals one unit apart). They are not excused now: `LightX` and `FarX` work those two scores out with the kernel's own powers in the kernel's own
+order, and the edge form for lights is gone. `bits.cpp` holds them to it.
+
+**Named boards** (`Compare.h kNamed`). One board is unlike and stays so, by name and by board number: a ROLL between two actions that falls within the last unit of its score from the line between them. The two actions are both in the lottery, and the
+roll picks the other one of them. It costs what any other roll of the same lottery costs. `RollOnBorder` proves it each time: a width of the lottery moved by at most one part in 100,000 makes each text give the other's answer. `check` fails if a named board is unlike in
+any other way, and if it stops being unlike (then take its name out). A new unlike board is never added here without its numbers.
+
+**Boards a defect needs.** Three rows of `defects.py` ("the rows before the casts have no order", "a light counts only when it is wanted", "a row without a shape term is pruned") decide once in some hundred thousand boards: give them a million, many
+`gen:` seeds of the `tune` and `extra` recordings. The `gen:` seeds with bit 8 hold heals of a scratch, where the reference's own rounding is seen far more often than on played boards: their list must be 0 unlike, its edges do not fit the allowance and are only counted.
 
 ## What it refuses
 
@@ -100,6 +106,9 @@ working memory (`Tables.h kList`: 640 rows over the floor, 96 in the short list,
 - `1 - u^a` near `u = 1` goes through `Less2`. The plain difference keeps only the last units: a heal at 0.987 of his health was 3 parts in a million off.
 - Card: an idle card stands at 0 to 80 MHz of 2226, where one board alone passes the limit of a launch (20 ms). `decide` calls `WarmUp`, a kernel of 16,000 clocks, before every file.
 - Card: a launch is timed by its OWN two events. From one record to the next, as `W1::Pieces` does it, a busy processor counts too: 102 ms for a kernel of 0.02 ms.
+- The two scores to the bit are ONE loop over the considerations out of a switch (`ProdX`). Written out as a product like the others, sixteen copies of the kernel's pow cost the card 204 spilled registers. The inliner also stops at 1,100 blocks, with
+  "conflicting attributes" as its only word: hence `-amdgpu-inline-max-bb=0` in `build.sh`.
+- Card: SLOWLAUNCH
 - Card: every function is `always_inline` (`DN_FN`). One call left and `Work` is reached by flat addresses, and the object goes into private memory. `build.sh` refuses that.
 - Card: the size of `Work` is speed: how many boards stand on the card at once hangs on it. The full lists (11 KB) cost every board 30% more than the 7.6 KB of D1. So `RunDecide` runs all boards with small lists
   (`kListS`, `kShortS`), and those that overflow them (about 2% on the lists with the largest books, none elsewhere) again with the full ones. What the full ones cannot hold is refused.
