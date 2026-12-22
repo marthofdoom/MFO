@@ -12,7 +12,7 @@ on (apply() refuses another base).
 usage: table.py --table <table.json> seed --from <MFO_Tuning dir> [--skip <file,...>] [--force]
        table.py --table <table.json> show
        table.py --table <table.json> drop --round <id> [--dest <dir>]
-       table.py --table <table.json> remove --file <name,...> --base <sha> --why <text> [--dest <dir>]
+       table.py --table <table.json> remove [--file <name,...>] [--knob <knob,...>] --base <sha> --why <text> [--dest <dir>]
        table.py --table <table.json> write [--dest <dir>] [--headers <dir>]
   --table defaults to $MFO_LIVE_TABLE. --dest defaults to <table dir>/MFO_Tuning. apply / remove / drop rewrite that folder from the table
   under the same lock (apply when run_round gives it a dest); seed writes no game files, run `write` after it. The files are built and
@@ -330,20 +330,23 @@ def apply(path, round_name, round_id, delta, base_sha, evidence, oracle_gap=None
     return t
 
 
-def remove(path, files, base_sha, why, dest=None, headers=None):
-    """Take every row of the named files out of the live table (trap 4 of the plan: a seed's rows that fail revalidation). Recorded as a history
+def remove(path, files, base_sha, why, dest=None, headers=None, knobs=()):
+    """Take every row of the named files, and the single rows named in knobs (each must be there), out of the live table (trap 4 of the plan: a seed's rows that fail revalidation). Recorded as a history
     entry like a round (id remove-<n>), so drop() can undo it. Refused on a stale base, like apply. dest: the game files rewritten, same lock."""
     with locked(path):
         t = load(path)
         if sha(t) != base_sha:
             raise Refused("the live table is %s, not %s: look at it again (table.py show) before removing rows" % (sha(t), base_sha))
-        gone = [r for r in t["rows"] if r["file"] in files]
+        absent = sorted(set(knobs) - {r["knob"] for r in t["rows"]})
+        if absent:
+            raise Refused("no row %s in the live table" % ", ".join(absent))
+        gone = [r for r in t["rows"] if r["file"] in files or r["knob"] in knobs]
         if not gone:
             raise Refused("no row of %s in the live table" % ", ".join(files))
-        t["rows"] = [r for r in t["rows"] if r["file"] not in files]
+        t["rows"] = [r for r in t["rows"] if r not in gone]
         rid = "remove-%d" % (1 + sum(1 for h in t["history"] if h["round"] == "remove"))
         t["history"].append({"round": "remove", "id": rid, "date": time.strftime("%Y-%m-%d %H:%M:%S"), "base": base_sha, "after": sha(t),
-                             "evidence": {"why": why, "files": sorted(files)}, "replaced": [{"knob": r["knob"], "old": r} for r in gone]})
+                             "evidence": {"why": why, "files": sorted(files), "knobs": sorted(knobs)}, "replaced": [{"knob": r["knob"], "old": r} for r in gone]})
         _commit(path, t, dest, headers)
     return t
 
@@ -481,7 +484,8 @@ def main(argv=None):
     p.add_argument("--round", required=True)
     p.add_argument("--dest")
     p = sub.add_parser("remove")
-    p.add_argument("--file", required=True)
+    p.add_argument("--file", default="")
+    p.add_argument("--knob", default="")
     p.add_argument("--base", required=True)
     p.add_argument("--why", required=True)
     p.add_argument("--dest")
@@ -500,7 +504,7 @@ def main(argv=None):
             t = drop(a.table, a.round, dest)
             print("table.py: game files rewritten -> %s" % dest)
         elif a.cmd == "remove":
-            t = remove(a.table, [x for x in a.file.split(",") if x], a.base, a.why, dest)
+            t = remove(a.table, [x for x in a.file.split(",") if x], a.base, a.why, dest, knobs=[x for x in a.knob.split(",") if x])
             print("table.py: game files rewritten -> %s" % dest)
         elif a.cmd == "write":
             t, man = rewrite(a.table, dest, a.headers)

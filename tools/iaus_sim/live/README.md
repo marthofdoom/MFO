@@ -130,7 +130,7 @@ number a round compares with.
 ```
 tools/iaus_sim/live/table.py --table <root>/live/table.json seed --from <MFO_Tuning dir>     # once: the record of what ships today
 tools/iaus_sim/live/run_round.py --round revalidate --table <root>/live/table.json --out <root>/rounds/r0   # then worth, loot, ...
-tools/iaus_sim/live/table.py --table <root>/live/table.json show | drop --round <id> | remove --file <cells> --base <sha> --why <text>
+tools/iaus_sim/live/table.py --table <root>/live/table.json show | drop --round <id> | remove [--file <cells>] [--knob <knob,...>] --base <sha> --why <text>
 ```
 
 Pass `--table` explicitly (its default is `<parent of --out>/live/table.json`). Every round gets its OWN `--out`: a `--out` whose
