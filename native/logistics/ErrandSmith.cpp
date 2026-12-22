@@ -58,6 +58,7 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <deque>
 #include <format>
 #include <mutex>
 #include <string>
@@ -83,6 +84,7 @@ namespace MFO::Logistics::Errand::Smith {
         constexpr double     kRealCapSec        = 150.0;        // the work never takes more real seconds than this (a slow timescale)
         constexpr double     kApplyWaitSec      = 10.0;         // a dispatched temper that has not read back after this did not take (for the WORK; the ledger keeps waiting)
         constexpr double     kLedgerExpirySec   = 600.0;        // a dispatched temper that never read back in this long is dropped from the ledger (never charged)
+        constexpr double     kSimPayWindowSec   = 30.0;         // off screen: a dispatched material removal that has not shown in his count in this long failed
 
         using Clock = std::chrono::steady_clock;
 
@@ -140,6 +142,10 @@ namespace MFO::Logistics::Errand::Smith {
         // is SEEN, by whichever main-thread pass sees it first (Verify, the next want-list build), even after the errand ended.
         struct Pend { Line line; double at = 0.0; };
         std::unordered_map<RE::FormID, std::vector<Pend>> g_ledger;
+        // OFF SCREEN the payment is a VM RemoveItem: "dispatched" is never "paid". SimFinish queues a fully paid-for line here and
+        // SimSettle gives its temper only once HIS count shows every material gone. One line per follower is in flight at a time.
+        struct SimPay { Line line; std::string who; std::vector<std::int32_t> before; bool sent = false; double at = 0.0; };
+        std::unordered_map<RE::FormID, std::deque<SimPay>> g_simPay;
         std::unordered_map<RE::FormID, Have>         g_boughtTrip;   // what this trip's trade REPORTS said was bought (real stock off screen)
         std::atomic<unsigned>                        g_gen{ 0 };     // bumped by ClearTransientState: a build posted before it never stores
         std::unordered_map<RE::FormID, std::string>  g_lastSummary;   // the want-list line last logged per follower: a rebuild that changes nothing is silent
@@ -1012,10 +1018,10 @@ namespace MFO::Logistics::Errand::Smith {
         }
         // REAL STOCK ONLY (marth: "real stock and real gold"). No inventory is read off screen, so his stock is what he carried at the plan
         // (those materials are held from sale, Economy.cpp) PLUS what the trade reports of this trip said was actually bought -- never the
-        // plan's wish. A line is applied only when it is FULLY paid and every removal was accepted by the VM.
+        // plan's wish. A line is queued only when it is FULLY paid for; SimSettle pays it and gives the temper.
         Have have = plan.have;
         for (const auto& [form, n] : bought) have[form] += n;
-        int applied = 0, deferred = 0, skipped = 0;
+        int queued = 0, deferred = 0, skipped = 0;
         for (const auto& l : plan.lines) {
             if (l.weapon) {   // R0-5: a weapon is matched through the actor's process, which an unloaded follower may not have (P-SMITH-W)
                 ++deferred;
@@ -1024,12 +1030,10 @@ namespace MFO::Logistics::Errand::Smith {
                 continue;
             }
             bool fits = true;
-            std::vector<RE::TESBoundObject*> objs;
             for (const auto& c : l.comps) {
                 if (have[c.form] < c.count) fits = false;
                 auto* obj = RE::TESForm::LookupByID<RE::TESBoundObject>(c.form);
                 if (!obj || !obj->As<RE::TESObjectMISC>()) fits = false;   // DispatchRemoveItem packs MISC only: a material it would refuse is not paid
-                objs.push_back(obj);
             }
             if (!fits) {
                 ++skipped;
@@ -1038,22 +1042,110 @@ namespace MFO::Logistics::Errand::Smith {
                 continue;
             }
             bool paid = true;
-            for (std::size_t k = 0; k < l.comps.size(); ++k) paid = Papyrus::DispatchRemoveItem(f, objs[k], l.comps[k].count) && paid;
-            if (!paid) {
-                ++skipped;
-                spdlog::warn("[smith] {:08X} '{}': off screen -- {} NOT tempered: a material removal was refused at dispatch (a partial payment may have been "
-                             "taken; no temper is given)", a_follower, a_followerName, LineText(l));
-                continue;
-            }
             for (const auto& c : l.comps) have[c.form] -= c.count;
-            const bool ok = Papyrus::DispatchWornHealth(f, 0, static_cast<std::int32_t>(l.slot), l.target);
-            ++applied;
-            spdlog::info("[smith] {:08X} '{}': off screen -- {} paid, temper {} (armor is pure inventory data, R0-5)", a_follower, a_followerName,
-                         LineText(l), ok ? "DISPATCHED" : "FAILED to dispatch");
+            {
+                std::scoped_lock lk(g_mx);
+                g_simPay[a_follower].push_back(SimPay{ l, a_followerName });
+            }
+            ++queued;
         }
-        const std::string s = std::format("{} armor piece(s) tempered, {} weapon(s) deferred, {} skipped", applied, deferred, skipped);
+        const std::string s = std::format("{} armor piece(s) queued (tempered once his materials are seen to leave), {} weapon(s) deferred, {} skipped",
+                                          queued, deferred, skipped);
         spdlog::info("[smith] {:08X} '{}': OFF-SCREEN smithing done -- {}", a_follower, a_followerName, s);
         return s;
+    }
+
+    void SimSettle() {
+        std::vector<RE::FormID> ids;
+        {
+            std::scoped_lock lk(g_mx);
+            if (g_simPay.empty()) return;
+            for (const auto& [id, q] : g_simPay) ids.push_back(id);
+        }
+        auto* ui = RE::UI::GetSingleton();
+        const bool paused = ui && ui->GameIsPaused();   // the VM does not run under a paused menu: no window runs out
+        for (const auto fid : ids) {
+            SimPay p;
+            {
+                std::scoped_lock lk(g_mx);
+                const auto it = g_simPay.find(fid);
+                if (it == g_simPay.end() || it->second.empty()) continue;
+                p = it->second.front();
+            }
+            const Line& l = p.line;
+            auto put  = [&] { std::scoped_lock lk(g_mx); if (const auto it = g_simPay.find(fid); it != g_simPay.end() && !it->second.empty()) it->second.front() = p; };
+            auto done = [&] {
+                std::scoped_lock lk(g_mx);
+                if (const auto it = g_simPay.find(fid); it != g_simPay.end() && !it->second.empty()) {
+                    it->second.pop_front();
+                    if (it->second.empty()) g_simPay.erase(it);
+                }
+            };
+            auto* f = RE::TESForm::LookupByID<RE::Actor>(fid);
+            if (!f) {
+                spdlog::warn("[smith] {:08X} '{}': off screen -- {} NOT tempered: he is gone", fid, p.who, LineText(l));
+                done();
+                continue;
+            }
+            if (p.at == 0.0 || paused) { p.at = NowSec(); put(); }
+            const bool late = NowSec() - p.at > kSimPayWindowSec;
+            const auto snap = InvSnap::Get(f);
+            std::vector<RE::TESBoundObject*> objs;
+            for (const auto& c : l.comps) objs.push_back(RE::TESForm::LookupByID<RE::TESBoundObject>(c.form));
+            if (!snap) {   // "not yet": asked for, a later tick has it
+                if (late) {
+                    spdlog::warn("[smith] {:08X} '{}': off screen -- {} NOT tempered: his inventory could not be read in {:.0f} s ({})", fid, p.who,
+                                 LineText(l), kSimPayWindowSec, p.sent ? "the removal was dispatched, its result is unknown" : "nothing was taken");
+                    done();
+                }
+                continue;
+            }
+            if (!p.sent) {
+                bool fits = true;
+                p.before.clear();
+                for (std::size_t k = 0; k < l.comps.size(); ++k) {
+                    p.before.push_back(snap->Count(objs[k]));
+                    if (p.before.back() < l.comps[k].count) fits = false;
+                }
+                if (!fits) {
+                    spdlog::warn("[smith] {:08X} '{}': off screen -- {} NOT tempered: he does not carry the materials now (nothing taken)", fid, p.who, LineText(l));
+                    done();
+                    continue;
+                }
+                bool ok = true;
+                for (std::size_t k = 0; k < l.comps.size(); ++k) {
+                    ok = Papyrus::DispatchRemoveItem(f, objs[k], l.comps[k].count) && ok;
+                    InvSnap::Touch(f);
+                }
+                if (!ok) {
+                    spdlog::warn("[smith] {:08X} '{}': off screen -- {} NOT tempered: a material removal was refused at dispatch (a partial payment may have "
+                                 "been taken)", fid, p.who, LineText(l));
+                    done();
+                    continue;
+                }
+                p.sent = true;
+                p.at = NowSec();
+                put();
+                continue;
+            }
+            bool paid = true;
+            std::string counts;
+            for (std::size_t k = 0; k < l.comps.size() && k < p.before.size(); ++k) {
+                const auto n = snap->Count(objs[k]);
+                if (p.before[k] - n < l.comps[k].count) paid = false;
+                counts += std::format("{}{} {} -> {}", k ? ", " : "", NameOf(objs[k]), p.before[k], n);
+            }
+            if (paid) {
+                const bool ok = Papyrus::DispatchWornHealth(f, 0, static_cast<std::int32_t>(l.slot), l.target);
+                spdlog::info("[smith] {:08X} '{}': off screen -- {} PAID ({}), temper {} (armor is pure inventory data, R0-5)", fid, p.who, LineText(l),
+                             counts, ok ? "DISPATCHED" : "FAILED to dispatch");
+                done();
+            } else if (late) {
+                spdlog::warn("[smith] {:08X} '{}': off screen -- {} NOT tempered: the materials did NOT leave his pack in {:.0f} s ({}); see Papyrus.0.log", fid,
+                             p.who, LineText(l), kSimPayWindowSec, counts);
+                done();
+            }
+        }
     }
 
     void NoteBought(RE::FormID a_follower, const std::vector<TradeBridge::SmithMat>& a_bought) {
@@ -1080,6 +1172,7 @@ namespace MFO::Logistics::Errand::Smith {
         g_lastSummary.clear();
         g_ledger.clear();
         g_boughtTrip.clear();
+        g_simPay.clear();
         ++g_gen;   // (under g_mx: a StoreWant already past its check holds the same lock)
     }
 

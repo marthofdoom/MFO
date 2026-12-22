@@ -610,6 +610,8 @@ namespace MFO::Logistics::Errand::Smith {
     // what the trades of this trip reported bought (NoteBought); a line is applied only when fully paid. Returns the one-line summary.
     double SimWorkDays();
     std::string SimFinish(RE::FormID a_follower, const std::string& a_followerName);
+    // Pays the lines SimFinish queued and gives each temper once his count shows the materials gone (worker, every Sim::Sweep).
+    void SimSettle();
     void ClearTransientState();   // revert / load (pump drained)
     // A trade's report said these materials were bought (TradeOutcome::smithBought, physical or simulated): the off-screen stage's
     // ledger of REAL stock (it never reads an unloaded inventory). Worker.

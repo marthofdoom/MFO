@@ -856,6 +856,7 @@ namespace MFO::Logistics::Errand::Sim {
 
     void Sweep() {
         AdoptPending();   // R2: entries restored from the save (a no-op once adopted)
+        Smith::SimSettle();   // R8: off-screen temper payments outlive the sim record that queued them
         std::vector<RE::FormID> ids;
         {
             std::scoped_lock lk(g_mx);
