@@ -149,7 +149,13 @@ namespace MFO::SelfTest {
             switch (ev) {
             case RunEv::Offered: ++w.offered; break;
             case RunEv::Fired:   ++w.picked; break;
-            case RunEv::Refused: ++w.picked; ++w.refused; w.lastRefusal = std::string(text); break;
+            case RunEv::Refused:
+                w.lastRefusal = std::string(text);
+                // a bash not asked because he was mid swing passes by itself: not a pick that failed to drive
+                if (w.test->which == Which::Bash && text.find("attack is in progress") != std::string_view::npos) { ++w.passing; break; }
+                ++w.picked;
+                ++w.refused;
+                break;
             case RunEv::Pick:    ++w.picks; if (flag) ++w.noPoint; w.lastPick = std::string(text); break;
             case RunEv::Started:
                 if (w.ended) break;   // the first run is the judged one

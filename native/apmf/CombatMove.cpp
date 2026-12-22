@@ -42,6 +42,9 @@ namespace MFO::APMFBridge {
             bool          hitLogged = false;     // the hit (or "no hit inside the window") line was written
             std::chrono::steady_clock::time_point at{};
             std::chrono::steady_clock::time_point probeNext{};   // the dev probe's own spacing
+            bool            cooled = false;                      // a bash: the cooldown it was counted under (NoteBashCooldown)
+            Cooldowns::Kind cdKind = Cooldowns::Kind::Rule;
+            std::uint64_t   cdId = 0;
         };
         std::mutex g_moveMx;
         std::unordered_map<RE::FormID, Last> g_last;   // follower -> his last requested move
@@ -120,6 +123,15 @@ namespace MFO::APMFBridge {
         const auto* api = g_apmf.load(std::memory_order_relaxed);
         if (!api || api->abiVersion < kCombatMoveMinAbi) return APMF_API::kInvalidHandle;   // no road: the caller makes no move
         return RequestMove(api, a_follower, a_foe, a_power ? APMF_API::kCombatMove_PowerBash : APMF_API::kCombatMove_Bash);
+    }
+
+    void NoteBashCooldown(RE::FormID a_follower, Cooldowns::Kind a_kind, std::uint64_t a_id) {
+        std::scoped_lock lk(g_moveMx);
+        const auto it = g_last.find(a_follower);
+        if (it == g_last.end() || it->second.move != APMF_API::kCombatMove_Bash) return;
+        it->second.cooled = true;
+        it->second.cdKind = a_kind;
+        it->second.cdId   = a_id;
     }
 
     const char* CombatMoveUnservedReason(RE::FormID a_follower, std::uint32_t a_move) {
@@ -231,6 +243,13 @@ namespace MFO::APMFBridge {
                                                                            : std::string(WhyName(info.why)),
                                   st != APMF_API::kCombatMoveState_Started, info.why);
 #endif
+            // Field 12-22: a bash refused because he was mid swing had spent its cooldown and he did not bash for 47 s. A busy refusal
+            // did not happen: give the cooldown back (the row's or the IAUS candidate's).
+            if (l.cooled && st == APMF_API::kCombatMoveState_Refused &&
+                (info.why == APMF_API::kCombatMoveWhy_Busy || info.why == APMF_API::kCombatMoveWhy_NotAttackReady)) {
+                Cooldowns::Forget(a_follower, l.cdKind, l.cdId);
+                spdlog::info("[combat-move] {:08X}: bash h={} did not happen (he was busy): its cooldown is given back", a_follower, l.handle);
+            }
             // marth 2026-11-12 (Q-melee-4): a power attack Harbinger refused, or whose read-back failed, did not happen.
             // The gambit counted as fired when MFO asked (cast/Fire.cpp), so its cooldown is given back: the one
             // follower-wide power-attack slot every power row and the IAUS candidate share (Q73).

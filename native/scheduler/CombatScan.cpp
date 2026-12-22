@@ -194,6 +194,7 @@ namespace MFO::Scheduler {
                     if (rule->lastFired && !a_outcome.approach && rule->cooldownTenths != 0 && rule->uid != 0) {
                         const auto [ck, cid] = CooldownKey(*rule);
                         Cooldowns::NoteFired(m_id, ck, cid, a_now);
+                        if (rule->actionOpcode == Vocab::kActBash) APMFBridge::NoteBashCooldown(m_id, ck, cid);
                     }
                     // Q73: a power attack stamps the follower-wide slot even from a row with no cooldown of its own, so
                     // every OTHER power row (and the IAUS candidate) that does declare one sees it.
