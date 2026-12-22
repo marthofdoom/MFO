@@ -2690,6 +2690,18 @@ class LiveTable(unittest.TestCase):   # CA-1: live/table.py, the record of what 
             L.check_copy(self.path, copy)
         self.assertIn("NEW --out", str(e.exception))
 
+    def test_remove_takes_single_rows(self):   # marth 12-21: two melee rows leave the table, the class's other rows stay
+        L.seed(self.path, self.src)
+        t = L.load(self.path)
+        base, rows = L.sha(t), {r["knob"] for r in t["rows"]}
+        one = sorted(k for k in rows if k.startswith("melee:"))[0]
+        with self.assertRaises(L.Refused):   # a name that is not there removes nothing, not even the good one beside it
+            L.remove(self.path, [], base, "test", knobs=[one, "melee:99.99.w"])
+        self.assertEqual(L.sha(L.load(self.path)), base)
+        after = L.remove(self.path, [], base, "test", knobs=[one])
+        self.assertEqual({r["knob"] for r in after["rows"]}, rows - {one})
+        self.assertEqual(L.sha(L.drop(self.path, after["history"][-1]["id"])), base)
+
 
 class LiveDriver(unittest.TestCase):   # CA-1: --live in the driver (the wrapper, the loot sites, the candidates, --revalidate, carry_over)
     NAMES = ("A", "LIVE", "LIVE_LOOT", "CFG")

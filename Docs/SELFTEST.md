@@ -94,7 +94,17 @@ Pick order is the order below. **Setup** is what the runner puts in place and re
 | `strict.stand_melee` | M-1 S2 | as above with a one-hander lent and equipped | free fight, Stand R 64, Stand R 32: inside >= 95% OR every excursion walked back in time, attacks >= 80% of the free rate, at most 1 attack BEGAN while travelling / returning | as above |
 | `strict.keep` | M-1 S2 | any follower, what he holds, kMelee foe | one Stand R 64 left alone 30 s: FAIL under 90% inside | as above |
 | `strict.release` | M-1 S2 | a one-hander, kArcher foe (0x0002D1FC) | two legs: a Stand R 64 released with the foe >= 250 off: he moves or attacks within 1.5 s, no order left | as above |
-| `strict.free` | M-1 S2 | any follower, what he holds, kMelee foe | the same free fight before and after a Stand R 64 (the middle leg, not judged, asks Harbinger's Free once and prints its answer: the LEASHED Free); after the order he fights free again (drift and attacks >= 50% of before, no order stands) | as above |
+| `strict.free` | M-1 S2 | any follower, what he holds, kMelee foe | the same free fight before and after a Stand R 64 (the middle leg, not judged, asks Harbinger's Free once and prints its answer: the LEASHED Free); after the order he fights free again (attacks >= 50% of before, no order stands; a drift under 50% of before is printed as data, never a failure) | as above |
+| `strict.goto` | M-1 S3 (movement-plan F1; Harbinger's row spec) | any follower, what he holds; kMelee foe; exclusive | 3 GoTo legs to points 300..900 away that he or the player just stood on; leg 4 re-pointed in flight (4b); then the same point with leashR 96 / arriveR 32; then Free for 5 s; then six invalid `SetMoveOrder` calls. Each leg: `arrivedCount` on its own gen inside 1.3 x (distance x 1.15) / speed + 0.75 s, stop error <= 34. Harbinger's log lines are checked when APMF.log is readable and has a `[move]` line for him, else "NOT JUDGED" | FAIL a late / short leg, a wrong phase, a wrong refusal code, a missing line, EngineDropped (at once). RETRY: a leg that could not be set up or whose travel never happened. INFO `SKIP: NOT SERVED` |
+| `strict.kite` | M-1 S3 | any follower, a bow lent and equipped; kMelee foe (waited to within 300); exclusive | 3 Kite legs 400..600 from the foe: facing it within 45 degrees on >= 90% of travelling ticks, >= 1 shot per whole 4 s of travel in the leg and over the three legs' summed travel, arrival within 20 s. The foe is started on him again when it targets somebody else for 3 s | FAIL as said; a leg with under 1 s of travel is run again (2), then RETRY; under 4 s of travel in the whole row and no shot = RETRY; no point = RETRY (cannot run here) |
+| `strict.blocked` | M-1 S3 | any follower; kMelee foe; exclusive | one order on a point 1000 above him (inside his ch.23 leash): Blocked within 3 s, Unreachable within 15 s, >= 2 counted blocks, never EngineDropped (time his body is busy attacking / knocked / staggered is off the clocks: Harbinger excuses those blocks; the watch ends after 45 s of wall time) | FAIL; RETRY when the fight ends first or he is busy the whole watch |
+| `strict.run_under_order` | M-1 S5b / M2 | any follower, what he holds; kMelee foe; exclusive | he stands on a dev order at P0; the production `RequestDisengage(P1, R 96, no deny, BackOff)` with the order road switched on in memory for that one call (never the INI); P1 is 300..600 away. Part 1: the SAME claim handle, client Run, the back-off row's mode (`kRunRows`: Kite) on its own gen, `ServiceDisengage` Arrived inside the goto time rule. Part 2: `ReleaseDisengage`, then the dev order is back (same handle, client Dev, mode Stand, a new gen) and he stands at P0 inside the time rule, stop <= 34. Two `took over` log clauses, judged as in `strict.goto` | FAIL: another ch.24 claim owns him, the claim was released or re-filed, wrong client or mode, a refused run, late or not there, EngineDropped. RETRY: the run was blocked (it then ends by contract), something the order never overrides had him, a held heal, combat end, foe dead, leash, intruder, no point (cannot run here). INFO `SKIP: NOT SERVED` |
+| `run.backoff` | movement-plan F2 | any follower; Firebolt, a magicka lend and the mage class | the IAUS back-off under `bIausHideRoad`: started, the Arrived event, not failed; a non-staff right-hand weapon is taken off for the run, Firebolt goes in that hand, and the weapon is given back; out of time short of the point but >= 150 u farther from the foe = arrived | RETRY if the IAUS never picked it |
+| `run.flee` | movement-plan F2 | an essential or protected follower; classes OFF, hurt 80% | the classless flee (`FleeWanted`) under `bIausHideRoad`: as above (or "healed past" after >= 150 u, or out of time but >= 150 u farther from the foe), plus its ch.7 deny filed, seen live, released, fewer than 2 attacks begun under it | as above |
+| `run.hide` | movement-plan F2 | any follower, thief class lent, a place with cover | the hide run under `bIausHideRoad`: as `run.flee`; arrived = the Arrived event or "hidden on the way" | no hiding point here = RETRY (cannot run here) |
+| `run.step` | movement-plan F2 | as `run.hide`; the hide must happen first | the hidden step under `bIausHideRoad`: as `run.flee`, arrived = the Arrived event only; 75 s wait for the pick | as `run.hide` |
+| `run.ground` | movement-plan F2 | an essential or protected follower; bow lent, archer class, hurt 80% | give-ground under `bIausGroundRoad`: started; failed unless the area carried the bound and it ended by arrival or its own time; PASS = 100 u farther from where the foe stood | never picked = RETRY |
+| `run.bash` | movement-plan F2 | any follower; one-hander lent, warrior class | bash under `bIausBashRoad`: a bash STARTED; 3 refused or failed asks and none started = FAIL, as are 3 asks with no answer ("attack in progress" / "not attack-ready" do not count) | never picked, or no bash with fewer real refusals than 3 (unless 3 asks went unanswered) = RETRY |
 | `prog.perk_entries_unique` | 1dfcuabcrqq | none | no entry-point entry live more than once on two reads 2 s apart | FAIL: a duplicate, naming the worst perk |
 | `census.shape_ran` | bbf90fd | none | the shape census reached its totals line at load (`DevShapeCensus`: castable total > 0, buckets > 0) | INFO when `bSpellShapeCensus = 0`; FAIL if it is on and never finished |
 | `census.hidden_perk_ran` | 92604e0 | none | **INFO** with the counts (summaries, treePerksHeld of tree size, held-in-no-tree) once the census summary is logged: BRING THE LIST TO MARTH before card C2 | FAIL when `treePerksHeld = 0` (an invalid census); RETRY when no summary in 90 s |
@@ -130,6 +140,29 @@ Pick order is the order below. **Setup** is what the runner puts in place and re
 | `carrier.deny_leftover` | M-C0 | a carried native-row self buff of 5-60 s | after the copy fired and its claim ended (the buff road releases a landed buff): his spell list no longer holds the copy 2 s later (a main-thread read) and no copy cast for 10 s | FAIL: the copy still taught, or cast after the claim ended |
 | `carrier.attribution` | M-C0 (APMF-B206 check) | a carried native-row self buff | the magicka drop around the copy's cast equals the SOURCE's cost for him (or the parity cost P when a parity bill applies) within 7 + 10% | FAIL: billed under the COPY's id, or the drop equals the copy's cost where it differs from the source's. INFO: the drop matched neither |
 | `perk.effects_table` | 1dfcuabd2pk (feat/perk-effects) | none (read-only: nothing is given or changed) | his perk-effect table (`iaus/PerkEffects.h`) arrives from the main-thread build; every group is read and every multiplier is finite and inside 0..100; a multiplier that is not 1.00 has at least one entry of its entry point (35 / 85 / 38 / 29 / 39) in his base perks; the real `Generate` + `ScoreOne` on a synthetic one-spell fight score by the live `spell_perks` curve and an unread spell group changes nothing | FAIL names the group, the orphan multiplier or the score that is off, with his whole `[perk-fx]` table as evidence |
+
+- 2026-12-22 (review F1): the `strict.blocked` point is 1000 above him, not 3000: a point 3000 up is outside the ch.23 leash seen in the field (1984..3008), so Harbinger ended the claim as Leashed and the row never ran.
+- 2026-12-22 (review F3): `strict.kite` owes shots per whole 4 s window, per leg and over the summed travel: a normal leg is 2 to 3 s of travel, so the old 4 s minimum ended the row INVALID.
+
+### Movement rows: `strict.*` legs and `run.*`
+
+**INVALID** (strict legs, `selftest/StrictJudge.h`, harness-tabled) means the leg measured nothing: it is redone inside the leg's redo budget (2), then
+counted as skipped, and is never PASS or FAIL. A judged melee leg (`stand_melee`, `keep`, `free`) is INVALID when a living foe was within `fMeleeReach`
+of the spot (free leg: of him) for under 8 s; its attack rate counts only that time. A drop, an end by Harbinger, a missed arrival or a replaced order
+still FAIL, and so does a containment failure (the floor, or late walk backs under the melee share) on 8 s or more of held time: a follower carried
+off the point takes the foe with him, so only the rate stays unjudged there. `release` legs are not held to it (their foe must be far off at the release, and no rate is judged). Every result line prints foe distance
+p50 / p90, seconds in reach and whom the foe targets. A contact leg's point is planned within reach of the foe, and the foe is started on him again
+when it targets somebody else; nothing keeps the other followers off that foe.
+
+The order rows (`selftest/TestsStrictOrders.cpp`) pick points from the trail: where he, then the player, stood in the last 60 s (`StrictKit::TrailPoints`), navmesh points when the trail has none. Every number is in its `kT` table. A part that could not be judged is `SKIP` and ends the run RETRY (FAIL if a part had failed): never PASS.
+
+**`run.*`** (`selftest/TestsRuns.cpp`) open one `[Debug]` road in memory for their own run and put it back on every end. The follower is exclusive (one
+inert temp row) AND served by the IAUS with the posture layer and the tested families only (`SelfTest::IausFamilyMask`). The production roads report
+through `SelfTest::RunNote`. They are quiet tests (the switches are process wide). The verdict is `Judge::JudgeRun`. An end by "combat ended", "he left
+the point's cell space" or "actor gone" is never a run failure (`Judge::EndSaysNothing`; `run.ground` also when he is out of combat at the step's end).
+
+**Residue lines:** `[residue] <name>=<value> n=<count> build=<sha> apmf=<abi>` (speed lines end in `gait=<state>`): arriveSec, arriveDist, arriveError
+(in arrive radii of 24 u), startDelay, blockedShare (orders with a counted block / orders), kiteSpeed and strafeSpeed (u/s backing away / across), shotStop (seconds of travel one shot costs), standDrift, walkBackSpeed, walkBackSec, runSpeed.<road>. `build` is the commit read at CMake configure time.
 
 ### MANUAL (listed, counted in ALL DONE, never run)
 
@@ -226,7 +259,7 @@ and starved the rest. What the RUNNER now guarantees for every test, with no opt
   class gets `Actuation::StandDownCasterHands` first (review F6 of 69fd1931). The hold is NOT put back at teardown: like after every load
   (FWPN never repopulates a hold), his own equip row re-takes it on its next fire once exclusive mode ends.
 * **`magickaLendCover` lends for what the product charges**: the larger of the engine cost and the cost-parity price
-  (`CostParity::DevPeekCost`, main thread). Sized from the engine cost alone it left his maximum under the parity price (1214c).
+  (`CostParity::Price`, main thread). Sized from the engine cost alone it left his maximum under the parity price (1214c).
 
 What the AUTHOR must still do:
 
@@ -293,6 +326,7 @@ Layout (`selftest/Record.cpp` header; `Serialization.h` `kRecSelfTest` / `kSelfT
 | `progression/ProgAllocator.h`, `progression/Inherit.cpp` | `ReadInheritCensusStats()` (atomics set where the census logs its summary) | `census.hidden_perk_ran` |
 | `progression/ProgAllocator.h` (existing) | `ReadHmsCapView`, `ReadPerkEntryView` | `hms.*`, `prog.perk_entries_unique` |
 | `Serialization.cpp` | the FLWR writer skips run rows (`SelfTest::HasRunRows / IsRunRow`) | section 6 |
+- `SelfTest::IausFamilyMask` / `RunNote` (`SelfTest.h`, the run.* tests): read by `CombatScan.cpp` and `IausSource.cpp`; `RunNote` is called by `Concealment.cpp`, `apmf/Disengage.cpp`, `apmf/GroundApproach.cpp`, `apmf/CombatMove.cpp`. `APMFBridge::DevClaimLive` (`apmf/DevHold.cpp`). `Sightline::TeammateInFireLineFrom` reports who and where through optional out arguments (null by default; the whole function is dev-only).
 
 ## 12. Dev class equip (card C5c)
 

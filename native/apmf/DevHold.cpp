@@ -1,12 +1,15 @@
 // apmf/DevHold.cpp -- DEV BUILDS ONLY (CMake MFO_DEV_SELFTEST): the strict dev rows' claim road (M-1 slice S2).
 // A THIN CALLER of the one strict sender (apmf/MoveOrder.cpp, OrderClient::Dev): it files, reads and releases nothing of its own, so there is
 // no second strict filer (plan Docs/research/2026-12/m1-move-order-adoption-plan.md sections 2.1, 4). Ported from origin/feat/anim-test's
-// DevHold.cpp strict part, which filed its own RequestEx / Repoint / SetMoveOrder; all of that is now MoveOrderSend / MoveOrderRead / MoveOrderClear.
+// DevHold.cpp strict part, which filed its own RequestEx / Repoint / SetMoveOrder; all of that is now MoveOrderSend / MoveOrderRead / MoveOrderClearBy.
 // The rows (selftest/TestsStrict.cpp) own WHEN; this file owns only the mapping of their spec and the decoding of the read.
 // NOTHING SHIPPED CALLS THIS. A release DLL does not compile it. Threads: the pump worker (as MoveOrderSend). No state, no lock of its own, nothing saved.
 #include "APMFBridge.h"
 #include "APMF_API.h"
 #include "apmf/MoveOrderRules.h"
+#include "apmf/APMFBridge_internal.h"   // g_apmf
+#include "apmf/DevHold.h"
+#include "MainThread.h"
 
 #include <cstring>
 
@@ -59,7 +62,7 @@ namespace MFO::APMFBridge {
         return MoveOrderSend(a_follower, a_spec);
     }
 
-    void DevHoldRelease(RE::FormID a_follower) { MoveOrderClear(a_follower, "dev release"); }
+    void DevHoldRelease(RE::FormID a_follower) { MoveOrderClearBy(OrderClient::Dev, a_follower, "dev release"); }
 
     DevHoldInfo DevHoldRead(RE::FormID a_follower) {
         DevHoldInfo o;
@@ -86,6 +89,36 @@ namespace MFO::APMFBridge {
             o.otherOwns   = std::strstr(e, "another ch.24 claim") != nullptr;
         }
         return o;
+    }
+
+    std::shared_ptr<std::atomic<std::int32_t>> DevRawSetMoveOrder(RE::FormID a_follower, const DevRawOrder& a_order) {
+        auto out = std::make_shared<std::atomic<std::int32_t>>(kDevRawPending);
+        MainThread::Post([a_follower, a_order, out]() {
+            const auto* api = g_apmf.load(std::memory_order_relaxed);
+            if (!api || api->abiVersion < 48 || !MoveOrderRead(a_follower).ours) { out->store(kDevRawNotOurs); return; }
+            const auto* v48 = reinterpret_cast<const APMF_API::APMF_API_v48*>(api);
+            APMF_API::APMF_CombatApproachInfo info{};
+            info.size = sizeof(info);
+            v48->GetCombatApproachState(a_follower, &info);
+            APMF_API::APMF_MoveOrder o{};
+            o.size          = sizeof(o);
+            o.mode          = a_order.mode;
+            o.flags         = a_order.flags;
+            o.pos[0]        = a_order.pos[0];
+            o.pos[1]        = a_order.pos[1];
+            o.pos[2]        = a_order.pos[2];
+            o.leashR        = a_order.leashR;
+            o.arriveR       = a_order.arriveR;
+            o.waypointCount = a_order.waypointCount;
+            out->store(static_cast<std::int32_t>(v48->SetMoveOrder(info.ownerHandle, &o)));
+        });
+        return out;
+    }
+
+    bool DevClaimLive(std::uint32_t a_handle) {
+        const auto* api = g_apmf.load(std::memory_order_relaxed);
+        return api && api->abiVersion >= 6 && a_handle != static_cast<std::uint32_t>(APMF_API::kInvalidHandle) &&
+               reinterpret_cast<const APMF_API::APMF_API_v6*>(api)->IsClaimLive(a_handle);
     }
 
     const char* DevPhaseName(std::uint32_t a_p) {

@@ -11,6 +11,7 @@
 #include "iaus/Disengage.h"       // kFleeHealthLine
 #include "iaus/Engine.h"         // NoteDisengageEnded: the cooldown counts from the end of the run
 #include "iaus/Hide.h"           // G2 Layer 1's verdict: does this foe's group still have him
+#include "selftest/SelfTest.h"   // dev builds only: RunNote (the run.* tests)
 
 #include <chrono>
 #include <cstring>
@@ -180,6 +181,14 @@ namespace MFO::Concealment {
                 p.target  = a_job->target;
                 p.foes    = a_job->foes;
             }
+#ifdef MFO_DEV_SELFTEST
+            SelfTest::RunNote(a_job->follower, SelfTest::RunEv::Pick, KindName(a_job->kind),
+                              a_abort ? std::string(a_abort)
+                                      : fmt::format("{}: standable {}, hidden {}, seen or too little gain {}, ray unknown {}, beside a foe {}, outside the leash {}, no real move {}",
+                                                    a_job->have ? "point" : "NO point", a_job->standable, a_job->hidden, a_job->seen, a_job->unknown, a_job->tooNear,
+                                                    a_job->offLeash, a_job->noMove),
+                              a_abort || !a_job->have);
+#endif
             if (a_abort)
                 spdlog::info("[conceal] {:08X}: pick dropped ({})", a_job->follower, a_abort);
             else if (a_job->kind == Kind::Step)
@@ -572,7 +581,9 @@ namespace MFO::Concealment {
         // A BackOff denies nothing (he fights while he moves); a Step denies every attack and cast (quiet, never a reveal by design).
         const auto deny = kind == Kind::BackOff ? APMFBridge::DisengageDeny::None
                         : flee ? APMFBridge::DisengageDeny::HostileOffense : APMFBridge::DisengageDeny::OffenseAndCast;
-        if (const char* why = APMFBridge::RequestDisengage(a_follower, pt, kRadius, deny)) return why;
+        const auto runKind = kind == Kind::BackOff ? APMFBridge::RunKind::BackOff : kind == Kind::Step ? APMFBridge::RunKind::Step
+                           : flee ? APMFBridge::RunKind::Flee : APMFBridge::RunKind::Hide;
+        if (const char* why = APMFBridge::RequestDisengage(a_follower, pt, kRadius, deny, runKind)) return why;
         {
             std::scoped_lock lk(g_mx);
             if (const auto p = g_picks.find(id); p != g_picks.end()) p->second.valid = false;   // one run per answer
@@ -585,6 +596,9 @@ namespace MFO::Concealment {
             r.kind      = kind;
             r.foes      = std::move(foes);
         }
+#ifdef MFO_DEV_SELFTEST
+        SelfTest::RunNote(id, SelfTest::RunEv::Started, KindName(kind));
+#endif
         a_desc = fmt::format("{} to a {} point {:.0f}u away ({:.0f},{:.0f},{:.0f})",
                              kind == Kind::BackOff ? "backing off" : kind == Kind::Step ? "stepping hidden" : flee ? "fleeing" : "disengaging",
                              kind == Kind::BackOff ? "back-off" : kind == Kind::Step ? "step" : flee ? "flee" : "concealment",
@@ -642,6 +656,9 @@ namespace MFO::Concealment {
                 g_runs.erase(id);
                 if (a_keepStance) g_stances[id].foes = run.foes;
             }
+#ifdef MFO_DEV_SELFTEST
+            SelfTest::RunNote(id, SelfTest::RunEv::Ended, KindName(run.kind), a_why, a_failure);
+#endif
             APMFBridge::ReleaseDisengage(id, a_why);
             if (!a_keepStance && !run.flee) APMFBridge::ReleaseSneakHide(id, a_why);
             const bool shortRun = run.kind == Kind::BackOff || run.kind == Kind::Step;   // batch I: their families pace themselves (Tuning)
@@ -822,6 +839,10 @@ namespace MFO::Concealment {
             stance = g_stances.erase(a_follower) != 0;
             g_picks.erase(a_follower);
         }
+#ifdef MFO_DEV_SELFTEST
+        // Released from outside the run's own end (combat end, retreat, toggle, the stance not taking: that one is a failure).
+        if (had) SelfTest::RunNote(a_follower, SelfTest::RunEv::Ended, "drive", a_why ? a_why : "", a_stanceFailed);
+#endif
         APMFBridge::ReleaseDisengage(a_follower, a_why);   // idempotent (a drive Begin filed and the run lost track of)
         APMFBridge::ReleaseSneakHide(a_follower, a_why);   // idempotent
         if (had && !shortRun) Iaus::Engine::NoteDisengageEnded(a_follower);   // the cooldown counts from the end, however it ended

@@ -857,7 +857,7 @@ namespace MFO::Actuation {
             auto* avo = a_follower->AsActorValueOwner();
             if (!avo) return { Result::FailedOther, "no magicka pool", true };
             float       budget  = avo->GetActorValue(RE::ActorValue::kMagicka);
-            const float cost    = spell->CalculateMagickaCost(a_follower);
+            const float cost    = CostParity::GateCost(a_follower, spell);
             const float reserve = Config::g_magickaReserve.load();
             const float mx      = avo->GetPermanentActorValue(RE::ActorValue::kMagicka) +
                 a_follower->GetActorValueModifier(RE::ACTOR_VALUE_MODIFIER::kTemporary,

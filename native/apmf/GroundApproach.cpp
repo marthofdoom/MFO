@@ -6,7 +6,7 @@
 // carries the bound and ends the claim on arrival; MFO releases it after kHoldMs if it still stands. A point the engine
 // cannot path to ends as EngineDropped in Harbinger (3 s, logged there); MFO releases first at kHoldMs and says so.
 // NOT CLAIMED: facing. The engine may turn him away from the foe to walk there (to be looked at in the field).
-// PRECEDENCE: one ch.24 claim per follower. A held-heal approach wins: no step is filed while it stands. An offense approach
+// PRECEDENCE (the table is apmf/MoveClaim.h): one ch.24 claim per follower. A held-heal approach wins: no step is filed while it stands. An offense approach
 // (same basis, filed earlier) keeps the channel in Harbinger: our claim then never owns, which Service sees and releases.
 // Docs: Harbinger Docs/FACETS.md ch.24 "A point instead of a reference"; MFO Docs/research/2026-11/iaus-sim-v2.md 26.3 / 29.
 // Threads: the pump's AddTask worker; its OWN leaf mutex, never g_mx and never nested with another approach mutex.
@@ -14,6 +14,10 @@
 #include "APMFBridge_internal.h"
 #include "APMF_API.h"
 #include "probes/Probes.h"   // N0 [probe-point]: the point claim watched as a general mover
+#include "selftest/SelfTest.h"   // dev builds only: RunNote (the run.* tests)
+#ifdef MFO_DEV_SELFTEST
+#include "selftest/StrictJudge.h"   // GroundStepFailed
+#endif
 
 #include <chrono>
 #include <cmath>
@@ -60,17 +64,20 @@ namespace MFO::APMFBridge {
 
     bool GroundStepSupported() { return GroundApi() != nullptr; }
 
+    bool GroundStepStands(RE::FormID a_follower) {
+        std::scoped_lock lk(g_groundMx);
+        const auto it = g_steps.find(a_follower);
+        return it != g_steps.end() && it->second.handle != APMF_API::kInvalidHandle;
+    }
+
     bool RequestGroundStep(RE::Actor* a_follower, RE::Actor* a_foe) {
         const auto* api = GroundApi();
         if (!api || !a_follower || !a_foe) return false;
         const RE::FormID id = a_follower->GetFormID();
-        if (HealApproachStands(id)) return false;   // a held heal's walk to its recipient outranks a step back
-        {
-            std::scoped_lock lk(g_groundMx);
-            if (const auto it = g_steps.find(id); it != g_steps.end() && it->second.handle != APMF_API::kInvalidHandle)
-                return false;   // one step at a time: the standing one is released by Service
-        }
-        ReleaseRangeClose(id, "stepping back");   // batch I F1: a standing spell-range close is the earlier claim and would keep the channel
+        // The table (apmf/MoveClaim.h): a held heal's walk to its recipient outranks a step back; one step at a time (Service releases the
+        // standing one). Then, batch I F1, a standing spell-range close goes: it is the earlier claim and would keep the channel.
+        if (MoveClaim::Ask(MoveClaim::Client::Ground, MoveClaim::When::Entry, id)) return false;
+        MoveClaim::Take(MoveClaim::Client::Ground, MoveClaim::When::Entry, id, "stepping back");
         const RE::NiPoint3 me = a_follower->GetPosition();
         const RE::NiPoint3 fp = a_foe->GetPosition();
         const float dx = me.x - fp.x, dy = me.y - fp.y;
@@ -92,6 +99,9 @@ namespace MFO::APMFBridge {
             g_steps[id] = Step{ h, a_foe->GetFormID(), std::chrono::steady_clock::now() };
         }
         Probes::PointOpen(id, "give-ground", RE::NiPoint3{ prm.posX, prm.posY, prm.posZ }, kRadius);   // passive watch, log only
+#ifdef MFO_DEV_SELFTEST
+        SelfTest::RunNote(id, SelfTest::RunEv::Started, "ground");
+#endif
         spdlog::info("[ground] {:08X} '{}': step back from {:08X} '{}' ({:.0f}u away) to {:.0f},{:.0f},{:.0f} (R {:.0f}, h={})", id,
                      a_follower->GetName() ? a_follower->GetName() : "?", a_foe->GetFormID(), a_foe->GetName() ? a_foe->GetName() : "?",
                      len, prm.posX, prm.posY, prm.posZ, kRadius, h);
@@ -135,6 +145,11 @@ namespace MFO::APMFBridge {
             if (it != g_steps.end() && it->second.handle == s.handle) g_steps.erase(it);
         }
         Probes::PointClose(a_follower, why);   // passive watch, log only
+#ifdef MFO_DEV_SELFTEST
+        auto* dev = RE::TESForm::LookupByID<RE::Actor>(a_follower);
+        const bool fightOver = !dev || !InCombat(dev);   // the foe died in the step: the bound may never have been carried, and that says nothing
+        SelfTest::RunNote(a_follower, SelfTest::RunEv::Ended, "ground", why, !fightOver && SelfTest::Judge::GroundStepFailed(applied, why));
+#endif
         spdlog::info("[ground] {:08X}: step back h={} over: {} (the area carried the bound {} time(s), last distance to the point {:.0f})",
                      a_follower, s.handle, why, applied, dist);
     }
@@ -151,6 +166,9 @@ namespace MFO::APMFBridge {
         if (s.handle == APMF_API::kInvalidHandle) return;
         if (const auto* api = g_apmf.load(std::memory_order_relaxed)) api->Release(s.handle);
         Probes::PointClose(a_follower, a_why);   // passive watch, log only
+#ifdef MFO_DEV_SELFTEST
+        SelfTest::RunNote(a_follower, SelfTest::RunEv::Ended, "ground", a_why ? a_why : "", false);
+#endif
         spdlog::info("[ground] {:08X}: step back h={} released ({})", a_follower, s.handle, a_why ? a_why : "");
     }
 }

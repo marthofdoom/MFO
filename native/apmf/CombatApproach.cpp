@@ -163,9 +163,10 @@ namespace MFO::APMFBridge {
         const auto* api = ApproachApi();
         if (!api || g_approachSeatRefused.load(std::memory_order_relaxed)) return;
         if (a_follower == 0 || a_recipient == 0 || a_recipient == a_follower) return;
-        // ONE ch.24 claim per follower: a held heal outranks the offense approach (apmf/OffenseApproach.cpp).
-        // Released BEFORE g_approachMx is taken (the two tables never nest).
-        ReleaseOffenseApproach(a_follower, "a held heal needs the ch.24 approach");
+        // ONE ch.24 claim per follower: who yields and who is released is the table's (apmf/MoveClaim.h). Here, on every call and
+        // BEFORE g_approachMx is taken, that is the offense approach. Nothing outranks the heal today, so the ask refuses nothing.
+        if (MoveClaim::Ask(MoveClaim::Client::Heal, MoveClaim::When::Entry, a_follower)) return;
+        MoveClaim::Take(MoveClaim::Client::Heal, MoveClaim::When::Entry, a_follower, "a held heal needs the ch.24 approach");
         const float radius = Config::g_healApproachRadius.load();
         if (!(radius > 0.0f) || !std::isfinite(radius)) return;   // Harbinger refuses these; never send one
 
@@ -194,11 +195,10 @@ namespace MFO::APMFBridge {
             // batch I F1 (re-check of b0b7bb0): the spell-range close is the EARLIER same-basis claim and would keep the channel, so it ends
             // HERE, on the branch that really files a heal approach, never on the early returns above (no approach is filed there, and the
             // close would re-file every lap). The nesting g_approachMx -> g_rangeMx is safe: apmf/RangeApproach.cpp never takes g_approachMx
-            // while holding g_rangeMx (it asks HealApproachStands before its lock) and ReleaseRangeClose calls Harbinger outside its own.
-            ReleaseRangeClose(a_follower, "a held heal needs the ch.24 approach");
-            // M-1: the held heal wins over a strict order too (plan 3). Same branch, same reason: only where a heal approach is really
-            // filed. g_approachMx -> g_orderMx is safe: MoveOrder.cpp's g_orderMx is a leaf and it never takes g_approachMx.
-            MoveOrderClear(a_follower, "a held heal needs the ch.24 approach");
+            // while holding g_rangeMx (it asks the table before its lock) and ReleaseRangeClose calls Harbinger outside its own.
+            // The held heal wins over a strict order too, on the same branch (the table's Order row, by rank). g_approachMx -> g_orderMx is
+            // safe: g_orderMx is a leaf and MoveOrder.cpp never takes g_approachMx.
+            MoveClaim::Take(MoveClaim::Client::Heal, MoveClaim::When::File, a_follower, "a held heal needs the ch.24 approach");
             APMF_API::APMF_Param prm{};
             prm.target = a_recipient;                 // X
             prm.fval   = TightRadius(a_follower, a_recipient, radius);   // R, game units (tightened: see kApproachMinRadius)

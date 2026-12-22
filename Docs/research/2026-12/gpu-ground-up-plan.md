@@ -22,7 +22,16 @@ about 60 to 170 ns, not 17.7. W0's world slice holds at 29 ns.
 
 > **Coordinator notes, 2026-12-21.** (1) Decision 4 is already answered: marth ruled "Two-way, all 16 rows" for S5-F, so the check stays 17 arms (16 residue rows
 > and the default) x 2 classes (archer, knight). The 6-arm lines of section 7 do not apply. "16-class check" in earlier notes was a wrong name for it.
-> (2) W0 and W1 are merged with the review's fixes (main 2be30210). (3) Started: B1 + B2 and D1. Decisions 1, 2, 3 go to marth with B1's result.
+> **marth, 2026-12-21, on which classes: "yes we need classless, and all finished classes. The other classes will be run
+> as we finish them."** So the check's class list becomes the three classless cells (`melee-off`, `ranged-off`, `mage-off`) first, then every class `Classes::Choosable`
+> allows, read from the binary and never a hand list; `ModeSet.h kModeClasses` has no classless cell today and needs them. Every day figure below is for two classes only
+> and scales with the list. **marth, 2026-12-21, on round types: "Lets have it design base rounds, and master rounds. the oracle can do so as well. we can stop at
+> diminishing returns. then run a master round from that point."** Base = informed, believable play, big gaps only, ends when the gain an hour falls off. Master = continues from
+> the base round's saved end point. Every finished class: the three classless cells, archer and knight get all 17 runs in the base check, the others the default run. The
+> design is a follow-up section of this plan (Fable, after bench B1 reports). Slices that write checkpoints or provenance must allow for it. **And: "Right we wouldnt want a base tune to never do certain things that a master round would."** A base round is less precise, never narrower: same options,
+> orders and fight kinds; a tie is stored as unresolved, not as worse; a coverage gate fails a base table that never does something the oracle does; rare decisive actions get
+> fights made for them; the master round also searches away from the base point. **B2's result: sibling merges cover 1.2% of ticks, lever B is dropped (its rows in section 7
+> are 1.0).** **D1's result: the whole CPU tick gains only about 1.1x, so slice C1 is not started and P is about 1.1, not 1.66.** (2) W0 and W1 are merged with the review's fixes (main 2be30210). (3) Started: B1 + B2 and D1. Decisions 1, 2, 3 go to marth with B1's result.
 
 ## 0. The answer in short
 
@@ -303,7 +312,7 @@ Reference for every one of them: `KMovePass.h` of slice G5c and its tape of 2,00
 
 ### 2.5 The 384-candidate cap, exactly
 
-The cap is the DLL's: `maxCandidates = 384` (`Core.h:90`, `iIausMaxCandidates`), read as tuning (`KDecide.h:43`). It keeps the FIRST
+The cap is the DLL's: `kMaxCandidates` (`KTypes.h:429`, `iIausMaxCandidates`), 2048 since 2026-12-21 and 384 when this was written, read as tuning (`KDecide.h:43`). It keeps the FIRST
 `min(count, maxCandidates)` candidates and sets `overCap` (`KDecide.h:125`, `:216-217`). W1's dense form had no cap, which is the whole
 of its 79 unlike picks (and 25 later tries) on the 141 boards past the cap. W1's line "it is the sim's cap" is wrong (review F3).
 
@@ -322,6 +331,11 @@ Acceptance: the 141 boards past the cap give the kernel text's pick and tries, 0
 
 The review also saw that the cap costs the DLL quality (board 2114: a 0.32 option taken while a 1.64 spell sat past the cap). That is
 a matter for the DLL and its own ruling. The simulator follows the DLL as shipped, whatever the cap does.
+
+**Slice D2 (12-22): the size of a board.** D1 took 8 foes and 3 allies. The oracle check's generated fights go past that on 17.6% of their boards (`draw.design.iaus`, up to 17 foes), the played ones never do. D2 takes 32 foes and 4 allies:
+of 331.9 million recorded boards none is larger (`_tuning/gpu-plan/d2/n/shares.txt`). The card keeps two sizes of working memory: small lists for every board, full ones for those that overflow them. Card time a decision, both texts measured
+in turn on the same boards (`d2/n/cost.txt`): 182 to 185 ns before and 139 to 140 after on the tune's, 177 to 178 before and 128 to 129 after on the strict oracle's. The two scores the kernel orders by an exact compare (lights, heals to
+walk for) come to the last bit, so nothing about them is excused as a rounding. How: `tools/gpu/dense/README.md`.
 
 ### 2.6 Randomness
 
@@ -606,6 +620,17 @@ Reading it honestly:
 - The G9 loop may well find more, as marth expects. It is left out because a plan may not count what it cannot name.
 
 ## 8. Operation
+
+**marth 2026-12-21, on idling while a game runs: "Could be built into the tuner".** Part of the app slice, for every game profile: a switch "Pause while I play" (default on), and
+the first screen says "Paused, <game> is running". The working prototype is the user unit `game-pause` (`_tools/game-pause/game_pause.py`, outside the repo): it sees a Steam launch or a
+known game program, continues 60 s after the game is gone, and holds the card lock meanwhile. The watching belongs to the round runner, not the window, so it works with the app closed. It uses
+the same pause as the button, and a pause by hand is never undone by it. Rule it rests on: no wall-clock limit inside a run that can be paused (a limit keeps counting and
+gives a false result, as `plant.sh` did on 12-21), so a round's limits are CPU time.
+
+> **marth, 2026-12-21: "next time you work on the MFO tuner, simplify the interface to make it easy for a human to know whats tuned, and how to tune whats not tuned.
+> Also we'll be using it for Starfield-MFO tuning in a few weeks as well."** So the app slice starts with one plain list of everything tunable and its state (tuned, needs a
+> retune, running, not tuned, not ready), one button a line that does the right next step, and expert switches out of sight. The game becomes a profile (binary, world data,
+> class list, rounds, deploy target); the engine, driver, store and app keep nothing Skyrim-specific outside it, and results of two games never share a store.
 
 - **The worker.** One process owns the card. It polls `control.json` between launch groups and writes `status.json` once a second.
 - **Heat guard (ruling 5).** Before each launch group: hotspot, memory temperature and power from the card's sensors (W0's `Sensors.h`).
