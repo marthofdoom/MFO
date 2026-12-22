@@ -5019,6 +5019,7 @@ ignored without a word, neither argument gives an odd text, a knob named twice i
 "Heal -> Disengage / Ground: the heal's claim waits as the later claim, then owns when the run or step ends. Symptom: a delay only. Ground -> Offense / Disengage: the step reports Fired, never owns, is released after 700 ms, and has already released the range close. Symptom: a lost lap. Offense gambit road -> Disengage: files behind a run and owns once it ends. No scan runs during a run, so rare."
 
 ### MFO-B1063 SEV-5 (raised against a35e686f, review-move-claim-m1.md F3)
+**CLOSED 2026-12-22 by `feat/move-m2-run-orders`: `OpsSound` refuses a row with a null `stands` or `release`.**
 "OpsSound (MoveClaim.cpp) does not test for a null `stands` / `release`: a kOps row with only `who` compiles and crashes on the first Ask. Fix: add both != nullptr to the loop." Do it in M2, which adds a row.
 
 ### MFO-B1064 SEV-5 (raised against ef3cd3d2, review-move-f1.md F13; strict order rows, dev only)
@@ -5038,3 +5039,12 @@ native/iaus/kernel/KScore.h:212: "IAUS scores a capped spell as emptying the poo
 
 ### MFO-B1069 SEV-5 (raised against 89fcec85, review-spell-cost-r2.md R2)
 native/iaus/kernel/KGenerate.h:1032: "the `spellsHold` re-gate needs pool == mpMax exactly, with no slack. The worst case is that a dagger posture stays a candidate; he can still cast."
+
+### MFO-B1070 SEV-4, pre-existing, both roads (raised against 845ea001, review-move-m2.md F8)
+"Concealment.cpp Phase::Hiding never calls ServiceDisengage. A claim that ends at the hiding place is not noticed for up to 12 s while the ch.7 deny of attacks and casts stands. Backlog; the fix changes the plain road too."
+
+### MFO-B1071 SEV-4, before bTaunt goes ON (raised against 4e7db5c5, review-move-m2-r2.md G2)
+"A taunt's ch.1 filed BEFORE the run stays up until the idle is judged (Taunt.cpp:328 releases it on Played), so a run begun in that window can count a block, and a back-off or step ends at the first." Shape: `ReleaseTauntHold(id)` in TauntClaims.cpp (s_mx; release c.hold, set it invalid, keep holdTried), called in RequestDisengage after an accepted order.
+
+### MFO-B1072 SEV-5 (raised against 4e7db5c5, review-move-m2-r2.md G3)
+apmf/Disengage.cpp RequestDisengage: "if that Service finds the standing claim ended, RequestDisengage still files the ch.7 deny and the drive. The next lap reads Ended and says FAILED, with the flee / hide cooldown." Fix: after `MoveOrderService(id)`: `if (!MoveOrderStands(id)) return "the standing order's claim has just ended";`

@@ -187,9 +187,12 @@ namespace MFO::APMFBridge {
         // already Confirmed files none (the clip is over by the time the roll runs). A refused idle never reaches here, so it never holds him.
         if (!c.holdTried && st == APMF_API::kIdleState_Accepted) {
             c.holdTried = true;
+            // Not over a strict move order that holds his body (MoveOrder.cpp, trap T7): Harbinger does not excuse a stand-still, so the order
+            // would count blocks and end. The rest of the taunt goes on. g_orderMx is a leaf under s_mx.
+            const bool ordered = MoveOrderHoldsBody(a_taunter);
             APMF_API::APMF_Param hp{};
-            c.hold = api->RequestEx(a_taunter, APMF_API::kIntent_MovementBlock, kOwnBasis, &hp);
-            if (c.hold == APMF_API::kInvalidHandle)
+            if (!ordered) c.hold = api->RequestEx(a_taunter, APMF_API::kIntent_MovementBlock, kOwnBasis, &hp);
+            if (!ordered && c.hold == APMF_API::kInvalidHandle)
                 spdlog::warn("[taunt] {:08X}: ch.1 hold REFUSED by Harbinger -- the taunt idle plays without a "
                              "stand-still (APMF.log names the reason)", a_taunter);
         }

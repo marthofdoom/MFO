@@ -1,4 +1,4 @@
-// STRICT MOVEMENT ORDER TESTS, THE ORDER ROWS (DEV BUILDS ONLY): strict.goto / strict.kite / strict.blocked. M-1 slice S3 (movement-plan F1).
+// STRICT MOVEMENT ORDER TESTS, THE ORDER ROWS (DEV BUILDS ONLY): strict.goto / strict.kite / strict.blocked / strict.run_under_order. M-1 slice S3 (movement-plan F1).
 // The row specs are Harbinger's (its Docs/STATUS.md "MFO ROW SPECS" and the strict.blocked paragraph above them), their numbers verbatim; the
 // plan is Docs/research/2026-12/m1-move-order-adoption-plan.md section 4. Dev claim road: apmf/DevHold.cpp (DevHoldFile / DevOrder ->
 // the one sender apmf/MoveOrder.cpp; the six refusals: apmf/DevHold.h). Shared kit: selftest/StrictKit.cpp (roles, the trail, the point pick,
@@ -6,6 +6,8 @@
 //   strict.goto    = GoTo legs 1, 2, 3 and 4 -> 4b (a re-point in flight), then radii only, then the leashed Free, then six refusals.
 //   strict.kite    = a bow user told to keep his distance: 3 Kite legs, facing the foe, shooting. Measures kiteSpeed / strafeSpeed / shotStop.
 //   strict.blocked = a point 1000 above him: Blocked, then Unreachable, never EngineDropped.
+//   strict.run_under_order (M-1 S5b / M2) = he stands on the dev order at P0; a run to P1 (the production RequestDisengage, the order road
+//     switched on for that one call) rides the SAME claim, arrives, and its release gives the dev order at P0 back.
 // JUDGING. Every per-order counter is read against the order's gen (OrderView::ackGen, only once !ackGenPending; the filing's implicit order:
 // the first gen read while the claim is ours). A part that could not be set up, or whose subject never happened (combat ended, the foe died,
 // another owner, the leash, an intruder), is SKIP and ends the run as RETRY (FAIL if a part had already failed): never a PASS, never a FAIL.
@@ -21,6 +23,7 @@
 #include "apmf/APMFBridge.h"
 #include "apmf/DevHold.h"
 #include "apmf/MoveOrderRules.h"
+#include "Config.h"   // the run road's switch
 #include "classes/Classes.h"
 
 #include <algorithm>
@@ -55,22 +58,25 @@ namespace MFO::SelfTest {
             float pendWait = 2.0f, aggroEvery = 3.0f;               // Pending after a gen; kite: the foe targets somebody else this long
             std::uint32_t blocks = 2;
             float fightWait = 20.0f, roleWait = 25.0f, pickWait = 8.0f, liveWait = 10.0f, ackWait = 5.0f, genWait = 5.0f, roleLost = 2.0f;
+            float runR = 96.0f, runMin = 300.0f, runMax = 600.0f, runPref = 450.0f, runStop = 106.0f;   // the run under an order: its R, P1's window, R + 10
             float healEvery = 2.0f, stepMoved = 10.0f, yieldMax = 3.0f;
         };
         constexpr Tuning kT{};
 
-        enum class Row : std::uint8_t { GoTo, Kite, Blocked };
+        enum class Row : std::uint8_t { GoTo, Kite, Blocked, RunUnder };
         struct RowInfo { Row row; const char* id; const char* needs; Who who; int parts; float timeout; };
         constexpr RowInfo kRows[] = {
             { Row::GoTo, "strict.goto", "(any follower, any place) GoTo orders to places he or the player just stood, a re-point, radii, Free, refusals", Who::AsHeld, 7, 240.0f },
             { Row::Kite, "strict.kite", "(any follower, any place) a bow is lent; Kite orders away from a melee foe: faces it and shoots", Who::Bow, 3, 240.0f },
             { Row::Blocked, "strict.blocked", "(any follower, any place) an order on a point nobody can reach ends Unreachable", Who::AsHeld, 1, 100.0f },
+            { Row::RunUnder, "strict.run_under_order", "(any follower, any place) a run away while a move order stands, and the order given back after it", Who::AsHeld, 2, 120.0f },
         };
 
         //   File   = claim filed, waiting for the implicit Stand (goto, kite) / watching it (blocked)
         //   Close  = kite: the foe comes to kiteClose. Pick = the main thread picks. Go = a GoTo / Kite order runs.
+        //   Run = a disengage run under the standing order; Back = the order given back, he walks home (run_under_order).
         //   Radii / Free / Refuse = goto's last three parts. Settle = Harbinger's lines are written, then the log clauses and the verdict.
-        enum class At : std::uint8_t { Start, File, Close, Pick, Go, Radii, Free, Refuse, Settle };
+        enum class At : std::uint8_t { Start, File, Close, Pick, Go, Radii, Free, Refuse, Run, Back, Settle };
 
         struct Clause { std::string name; std::uint64_t mark = 0; std::string a, b; int lines = 1; };
         struct ORun {
@@ -116,6 +122,9 @@ namespace MFO::SelfTest {
             std::string   answers;
             bool          refuseBad = false;
             std::shared_ptr<std::atomic<std::int32_t>> raw;
+            // run under an order
+            RE::NiPoint3  home{};               // P0
+            std::uint32_t handle = 0;           // the one claim: it must survive the run and the way back
             // blocked
             float         phaseClock = -1.0f, blockedAt = -1.0f, unreachAt = -1.0f;
             std::uint32_t maxBlocks = 0, blockWhy = 0;
@@ -134,6 +143,7 @@ namespace MFO::SelfTest {
             return text;
         }
         void Finish(RE::FormID a_id, ORun& r, Step a_result) {
+            if (kRows[r.row].row == Row::RunUnder) APMFBridge::ReleaseDisengage(a_id, "self-test over");   // the run first: it gives the dev order back
             Release(a_id);
             if (r.ticket) { TakePick(r.ticket); r.ticket = 0; }
             r.done   = true;
@@ -228,6 +238,8 @@ namespace MFO::SelfTest {
                 s.foeMin = kT.kiteFoeMin; s.foeMax = kT.kiteFoeMax;
                 s.awayFromFoe = true; s.awayDist = kT.kiteAway;
                 s.avoid.clear();   // each leg is away from where the foe is NOW
+            } else if (kRows[r.row].row == Row::RunUnder) {
+                s.minD = kT.runMin; s.maxD = kT.runMax; s.prefD = kT.runPref;
             } else {
                 const bool repoint = r.part == 3;
                 s.count = repoint ? 2 : 1;
@@ -266,17 +278,19 @@ namespace MFO::SelfTest {
                 FailNow(a_id, r, std::string("not served after an accepted order: ") + why);
                 return true;
             }
+            // the held heal first here: it ends the order on purpose, and the ended claim below would read as a fault
+            if (row == Row::RunUnder && APMFBridge::HealApproachStands(a_id)) { Skip(a_id, r, "a held heal's approach outranks the run and the order"); return true; }
             const bool unreachableIsIt = row == Row::Blocked && std::strcmp(h.state, "Unreachable") == 0;
             if (h.ended && !unreachableIsIt) {
                 if (h.combatEnded) Skip(a_id, r, std::format("the combat ended under the order ({})", h.state));
-                else if (h.otherOwns) Skip(a_id, r, "another ch.24 claim owns him");
+                else if (h.otherOwns && row != Row::RunUnder) Skip(a_id, r, "another ch.24 claim owns him");
                 else FailNow(a_id, r, std::format("Harbinger ended the claim: {}", h.state));
                 return true;
             }
             if (unreachableIsIt) return false;   // the expected end
             if (!APMFBridge::InCombat(a)) { Skip(a_id, r, "he left the combat"); return true; }
             if (row != Row::Blocked && (!foe || foe->IsDead())) { Skip(a_id, r, "the foe died"); return true; }
-            if (APMFBridge::HealApproachStands(a_id) || APMFBridge::DisengageStands(a_id)) {
+            if (APMFBridge::HealApproachStands(a_id) || (row != Row::RunUnder && APMFBridge::DisengageStands(a_id))) {
                 Skip(a_id, r, "a held heal's approach or a disengage run outranks the test");
                 return true;
             }
@@ -318,10 +332,8 @@ namespace MFO::SelfTest {
 
         void NextAfterGo(RE::Actor* a, ORun& r);
 
-        // One GoTo leg's samples and verdict.
-        void TickGoTo(RE::Actor* a, RE::FormID a_id, ORun& r, const APMFBridge::DevHoldInfo& h, const Body& body, float dt) {
-            const auto& v   = h.v;
-            const bool  cur = r.gen && !v.ackGenPending && v.gen == r.gen;
+        // One tick of a leg's clock and way: what is excluded, and the speed the time limit is judged with (goto, run_under_order).
+        void LegClock(RE::Actor* a, ORun& r, const APMFBridge::OrderView& v, bool cur, const Body& body, float dt) {
             const auto  p   = a->GetPosition();
             const auto  ph  = std::min<std::uint32_t>(v.phase, 8);
             const float step = r.have ? std::hypot(p.x - r.prev.x, p.y - r.prev.y) : 0.0f;
@@ -343,6 +355,15 @@ namespace MFO::SelfTest {
                 r.clock += dt;
                 r.speedT += dt * (near ? kT.backpedal : r.runSpeed > 0.0f ? r.runSpeed : kT.backpedal);
             }
+        }
+
+        // One GoTo leg's samples and verdict.
+        void TickGoTo(RE::Actor* a, RE::FormID a_id, ORun& r, const APMFBridge::DevHoldInfo& h, const Body& body, float dt) {
+            const auto& v   = h.v;
+            const bool  cur = r.gen && !v.ackGenPending && v.gen == r.gen;
+            const auto  p   = a->GetPosition();
+            const auto  ph  = std::min<std::uint32_t>(v.phase, 8);
+            LegClock(a, r, v, cur, body, dt);
             if (r.yielded > kT.yieldMax) return Skip(a_id, r, "something the order never overrides owned his movement (Yielded)");
             const float speed = r.clock > 0.0f ? r.speedT / r.clock : kT.backpedal;
             const float limit = Judge::ArrivalLimit(r.startD, speed, kT.slack, kT.path, kT.plus);
@@ -523,6 +544,83 @@ namespace MFO::SelfTest {
             Enter(r, At::Settle);
         }
 
+        constexpr auto kRunKind = APMFBridge::RunKind::BackOff;   // the run strict.run_under_order asks for (no deny)
+
+        // strict.run_under_order, part 1: the production run to P1 on the claim that already stands. The order road is switched on for this ONE
+        // call (a drive remembers its road) and put back at once; the INI file is never touched.
+        void BeginRun(RE::Actor* a, RE::FormID a_id, ORun& r) {
+            const auto v = APMFBridge::DevHoldRead(a_id).v;
+            r.handle    = v.handle;
+            r.seqBefore = v.sentSeq;
+            r.gen       = 0;
+            r.acked     = false;
+            r.ackT = r.genT = r.pendT = 0.0f;
+            const bool  was = Config::g_runOrderRoad.exchange(true);
+            const char* no  = APMFBridge::RequestDisengage(a, r.pt, kT.runR, APMFBridge::DisengageDeny::None, kRunKind);
+            Config::g_runOrderRoad.store(was);
+            if (no) return FailNow(a_id, r, std::string("the run was refused under the standing order: ") + no);
+            Enter(r, At::Run);
+        }
+
+        // Parts 1 (Run) and 2 (Back): the same claim, the right client and mode on the order's own gen, there inside the goto time rule.
+        void TickRunUnder(RE::Actor* a, RE::FormID a_id, ORun& r, const APMFBridge::DevHoldInfo& h, const Body& body, float dt) {
+            const auto& v    = h.v;
+            const bool  back = r.at == At::Back;
+            const auto  want = back ? APMFBridge::OrderClient::Dev : APMFBridge::OrderClient::Run;
+            if (v.handle != r.handle)
+                return FailNow(a_id, r, std::format("the strict claim did not survive {} (h={}, was {})", back ? "the way back" : "the run", v.handle, r.handle));
+            if (v.client != want) return FailNow(a_id, r, std::format("client {} holds the order, want {}", static_cast<int>(v.client), static_cast<int>(want)));
+            const bool cur = r.gen && !v.ackGenPending && v.gen == r.gen;
+            LegClock(a, r, v, cur, body, dt);
+            if (r.yielded > kT.yieldMax) return Skip(a_id, r, "something the order never overrides owned his movement (Yielded)");
+            const float speed = r.clock > 0.0f ? r.speedT / r.clock : kT.backpedal;
+            const float limit = Judge::ArrivalLimit(r.startD, speed, kT.slack, kT.path, kT.plus);
+            const auto  nums  = std::format("dist {:.0f} time {:.2f}s limit {:.2f}s (judged {:.0f} u/s) at {:.0f} walked {:.0f} excluded {:.1f}s gen {} blocks {} h={}",
+                                            r.startD, r.clock, limit, speed, v.dist, r.walked, r.excluded, r.gen, v.blockedCount, v.handle);
+            const auto  mode  = back ? MO::kModeStand : MO::RunRowOf(kRunKind).mode;
+            if (cur && v.mode != mode) return FailNow(a_id, r, std::format("mode {} in force, want {}: {}", v.mode, mode, nums));
+            bool there = false;
+            if (!back) {
+                std::string why;
+                const auto  st = APMFBridge::ServiceDisengage(a_id, why);   // no concealment run stands: this row is its one reader
+                if (st == APMFBridge::DisengageState::Failed) {
+                    // a counted block ends a run by contract, and says nothing about the road under test
+                    if (cur && v.blockedCount) return Skip(a_id, r, "the run was blocked and ended, as it must: " + why + "; " + nums);
+                    if (v.phase == APMF_API::kMovePhase_Yielded || v.phase == APMF_API::kMovePhase_NotCarried || v.approachState == APMF_API::kApproachState_Yielded ||
+                        v.approachState == APMF_API::kApproachState_Disabled)
+                        return Skip(a_id, r, "something the order never overrides had him: " + why + "; " + nums);
+                    return FailNow(a_id, r, "the run failed: " + why + "; " + nums);
+                }
+                if (st == APMFBridge::DisengageState::None) return FailNow(a_id, r, "the drive is gone; " + nums);
+                there = st == APMFBridge::DisengageState::Arrived && cur;   // judged only on the run's own gen, as every counter
+            } else {
+                there = cur && v.phase == APMF_API::kMovePhase_Standing && v.dist >= 0.0f;
+            }
+            if (there) {
+                const auto verdict = Judge::GoToArrived(r.clock, limit, a->GetPosition().GetDistance(back ? r.home : r.pt), back ? kT.maxStop : kT.runStop,
+                                                        r.walked, r.startD);
+                if (verdict == Judge::Leg::Invalid) return Skip(a_id, r, "there without the travel: " + nums);
+                Part(a_id, r, back ? "given back" : "run", verdict, nums);
+                r.clauses.push_back({ back ? "back took over" : "run took over", r.mark, TookOver(a_id, r.gen), {} });
+                ++r.orders;
+                r.blockedOrders += r.blockedOrder ? 1 : 0;
+                ++r.part;
+                if (back) return Enter(r, At::Settle);
+                r.mark      = MarkNow();
+                r.seqBefore = v.sentSeq;
+                r.gen       = 0;
+                r.acked     = false;
+                r.ackT = r.genT = r.pendT = 0.0f;
+                ResetLeg(a, r, r.home);
+                APMFBridge::ReleaseDisengage(a_id, "self-test: the run is over");
+                return Enter(r, At::Back);
+            }
+            if (r.clock <= limit) return;
+            if (!cur) return Skip(a_id, r, "the order was not live at its time limit: " + nums);
+            Part(a_id, r, back ? "given back" : "run", Judge::Leg::Fail, "not there inside the limit: " + nums);
+            Close(a_id, r, {});
+        }
+
         void TickKite(RE::Actor* a, RE::FormID a_id, ORun& r, const APMFBridge::DevHoldInfo& h, RE::Actor* foe, const Body& body, float dt) {
             const auto& v   = h.v;
             const bool  cur = r.gen && !v.ackGenPending && v.gen == r.gen;
@@ -701,6 +799,7 @@ namespace MFO::SelfTest {
                 r.shotAt.clear();
                 spdlog::info("[strict] {:08X} {} leg {}: point {:.0f},{:.0f},{:.0f}, {:.0f}u ({})", a_id, kRows[r.row].id, r.part + 1, r.pt.x, r.pt.y,
                              r.pt.z, r.startD, p->why);
+                if (row == Row::RunUnder) return BeginRun(a, a_id, r);
                 const auto mode = row == Row::Kite ? APMFBridge::OrderMode::Kite : APMFBridge::OrderMode::GoTo;
                 if (Send(a, a_id, r, Spec(mode, r.pt, kT.claimR, MO::kDefaultArriveR))) Enter(r, At::Go);
                 return;
@@ -709,6 +808,10 @@ namespace MFO::SelfTest {
                 if (!OrderLive(a_id, r, v, dt)) return;
                 if (row == Row::Kite) return TickKite(a, a_id, r, h, foe, body, dt);
                 return TickGoTo(a, a_id, r, h, body, dt);
+            case At::Run:
+            case At::Back:
+                if (OrderLive(a_id, r, v, dt)) TickRunUnder(a, a_id, r, h, body, dt);
+                return;
             case At::Radii: return TickRadii(a, a_id, r, h, body, dt);
             case At::Free: return TickFree(a, a_id, r, h, body, dt);
             case At::Refuse: return TickRefuse(a_id, r, h);
@@ -756,7 +859,7 @@ namespace MFO::SelfTest {
                 return Step::Fail(std::string("served, but the strict claim was not filed: ") + no);
             }
             if (t.row == Row::Kite) PostAggro(r.foe, c.id);
-            r.pt     = point;
+            r.pt = r.home = point;
             r.active = true;
             r.waitT = r.lostT = r.healT = r.activeT = 0.0f;
             r.phaseClock = -1.0f;
@@ -793,8 +896,10 @@ namespace MFO::SelfTest {
         }
         // EVERY end of a run: the dev claim released, the run forgotten. Idempotent.
         void TeardownOrders(RE::FormID a_id, Scratch&) {
+            const auto it = g_orders.find(a_id);
+            if (it != g_orders.end() && it->second.active && kRows[it->second.row].row == Row::RunUnder) APMFBridge::ReleaseDisengage(a_id, "self-test over");
             Release(a_id);
-            if (const auto it = g_orders.find(a_id); it != g_orders.end()) {
+            if (it != g_orders.end()) {
                 if (it->second.ticket) TakePick(it->second.ticket);
                 g_orders.erase(it);
             }

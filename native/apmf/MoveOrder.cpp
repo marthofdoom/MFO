@@ -12,15 +12,23 @@
 // real fault, never retried. T4 a spec bit-identical to the one in force is never re-sent. T5 counters belong to `gen`, and an accepted order's gen is
 // published at Harbinger's NEXT ch.24 sweep (ackGen pending until Service sees it). T6
 // Unreachable ends the whole claim. T8 Returning under Free is not travel (MoveOrderRefusesAttacks).
-// THREADS. Send / Service / Clear: the pump's AddTask worker (as every other ch.24 client). The SetMoveOrder closure: the MAIN
+// A RUN UNDER AN ORDER (M2 = S5b, plan 3.1): a Send by OrderClient::Run (apmf/Disengage.cpp, the one caller) takes over from any client. The
+// order it replaced is kept in the slot (`resume`) and MoveOrderRunEnd sends it back with the client it had; with nothing to give back the
+// claim is released. `resume` is a field of the slot, so it cannot outlive the claim. Rank and the run rows: MoveOrderRules.h.
+// WHO ELSE HOLDS ch.24: apmf/MoveClaim.h, client Order (Send asks before it files and releases the lower clients once accepted).
+// HIS HIDE HOLD (plan trap T7, read in Harbinger core/MoveOrderLogic.h BodyBits): a block of the path is excused only by a melee attack, a
+// knock, a stagger or a scripted move. The G2 hold's ch.1 movement block is NOT an excuse: over a travelling order it would count three
+// blocks and end the claim Unreachable. So filing an order releases his hold, and ServiceHideHold and the taunt (TauntClaims.cpp) file no
+// ch.1 while one holds his body (MoveOrderHoldsBody: any but a leashed Free, which counts no block).
+// THREADS. Send / Service / Clear / RunEnd: the pump's AddTask worker (as every other ch.24 client). The SetMoveOrder closure: the MAIN
 // thread (MainThread::RunOrPost; the worker tick always posts), at most ONE per follower in flight, newest spec wins, so nothing
-// piles up before a save (INVARIANTS #83; plugin.cpp's kSaveGame drains the queue). Read / Stands / RefusesAttacks /
+// piles up before a save (INVARIANTS #83; plugin.cpp's kSaveGame drains the queue). Read / Stands / HoldsBody / RefusesAttacks /
 // UnservedWhy: any thread (GetMoveOrderState and GetCombatApproachState are lock-free / own-lock reads in Harbinger). ClearAll:
 // ClearTransientState, under g_mx (lock order g_mx -> g_orderMx). g_orderMx is a LEAF: no Harbinger call, no log, no other
 // lock while it is held. Copy out, call, write back.
 // NOTHING IS SAVED. Harbinger drops every claim at its own kPreLoadGame; ClearAll empties the table on the same boundary and
 // releases every handle (it also runs mid-session, Diagnostics PostCriticalRelease, where Harbinger drops nothing).
-// TO ADD A CLIENT: one row of kOrderClients + its OrderClient value (APMFBridge.h). TO ADD A MODE: MoveOrderRules.h.
+// TO ADD A CLIENT: one row of kOrderClients + its OrderClient value. TO ADD A MODE. Both: MoveOrderRules.h.
 #include "APMFBridge.h"
 #include "APMFBridge_internal.h"
 #include "APMF_API.h"
@@ -52,29 +60,16 @@ namespace MFO::APMFBridge {
     static_assert(static_cast<std::uint32_t>(Iaus::Move::MoveMode::GoTo)  == APMF_API::kMove_GoTo);
     static_assert(static_cast<std::uint32_t>(Iaus::Move::MoveMode::Kite)  == APMF_API::kMove_Kite);
     static_assert(R::kPhaseTravelling == APMF_API::kMovePhase_Travelling && R::kPhaseReturning == APMF_API::kMovePhase_Returning);
+    static_assert(R::kPhaseStanding == APMF_API::kMovePhase_Standing && R::kPhaseYielded == APMF_API::kMovePhase_Yielded &&
+                  R::kPhaseNotCarried == APMF_API::kMovePhase_NotCarried);
     static_assert(R::kPhaseCount == APMF_API::kMovePhase_Unreachable + 1);
     static_assert(R::kMinArriveR == APMF_API::kMoveMinArriveR && R::kDefaultArriveR == APMF_API::kMoveDefaultArriveR);
 
     namespace {
         constexpr std::uint32_t kOrderMinAbi = 48;   // kApproach_Strict, SetMoveOrder, GetMoveOrderState, ServeInfo::moveCaps
 
-        // THE CLIENT TABLE. rank: while one client's order stands, a Send from a client of LOWER rank is refused (named in the
-        // answer); equal or higher replaces it (the newest spec wins). restoresPrevious: whether S5's run under an order sends
-        // this client's order back when the run ends (false = the client decides again: the pass sends Free at its next window).
-        struct ClientRow { OrderClient client; const char* name; std::uint8_t rank; bool restoresPrevious; };
-        constexpr ClientRow kOrderClients[] = {
-            { OrderClient::Dev,    "dev",    2, true  },
-            { OrderClient::Run,    "run",    3, false },
-            { OrderClient::Pass,   "pass",   0, false },
-            { OrderClient::Gambit, "gambit", 1, true  },
-        };
-        static_assert(static_cast<std::size_t>(OrderClient::Dev) == 0 && static_cast<std::size_t>(OrderClient::Run) == 1 &&
-                      static_cast<std::size_t>(OrderClient::Pass) == 2 && static_cast<std::size_t>(OrderClient::Gambit) == 3 &&
-                      std::size(kOrderClients) == 4, "kOrderClients is indexed by OrderClient");
-        const ClientRow& Row(OrderClient a_c) {
-            const auto i = static_cast<std::size_t>(a_c);
-            return kOrderClients[i < std::size(kOrderClients) ? i : 0];
-        }
+        // The client table (rank, giving back) is MoveOrderRules.h kOrderClients.
+        using R::RowOf;
 
         const char* ModeName(OrderMode a_m) {
             switch (a_m) {
@@ -108,6 +103,8 @@ namespace MFO::APMFBridge {
             OrderSpec     flying{};             // the spec of the closure in flight
             OrderSpec     refused{};            // the last spec Harbinger answered non-zero: never sent again (no retry)
             bool          hasRefused = false;
+            OrderSpec     resume{};             // M2: want.client is Run and it took over THIS order, given back when the run ends
+            bool          hasResume = false;
             std::uint32_t inFlightSeq = 0;      // 0 = no closure in flight
             std::chrono::steady_clock::time_point sentAt{};   // when inFlightSeq was posted
             std::uint32_t inFlightLaps = 0;     // Service laps while it is in flight (F6 detector)
@@ -124,7 +121,9 @@ namespace MFO::APMFBridge {
             std::uint32_t hiddenLaps = 0;       // Service laps before it did
             std::chrono::steady_clock::time_point filedAt{};
         };
-        struct Ended { const char* why = nullptr; OrderClient client = OrderClient::Dev; };
+        struct Ended { const char* why = nullptr; OrderClient client = OrderClient::Dev; std::uint32_t state = 0; };   // state: the ch.24 end state, 0 = MFO ended it
+        // Whose order the claim is: a run's end is news for the client whose order it carried.
+        OrderClient Owner(const Slot& a_s) { return a_s.hasResume ? a_s.resume.client : a_s.want.client; }
 
         std::mutex                            g_orderMx;   // LEAF. Guards everything below but the atomics
         std::unordered_map<RE::FormID, Slot>  g_orders;
@@ -172,10 +171,10 @@ namespace MFO::APMFBridge {
         }
 
         // Erase his slot when it still holds a_handle, and keep why it ended. Under g_orderMx.
-        void DropLocked(RE::FormID a_id, APMF_API::Handle a_handle, const char* a_why, OrderClient a_client) {
+        void DropLocked(RE::FormID a_id, APMF_API::Handle a_handle, const char* a_why, OrderClient a_client, std::uint32_t a_state = 0) {
             const auto it = g_orders.find(a_id);
             if (it != g_orders.end() && it->second.handle == a_handle) g_orders.erase(it);
-            g_ended[a_id] = Ended{ a_why, a_client };
+            g_ended[a_id] = Ended{ a_why, a_client, a_state };
         }
 
         // The SetMoveOrder closure (MAIN thread). It re-finds the slot by FormID and drops itself when the handle or the send
@@ -279,7 +278,7 @@ namespace MFO::APMFBridge {
         const auto* api = OrderApi();
         if (!api) return "Harbinger absent or older than ABI 48 (no strict move orders)";
         const RE::FormID id = a_follower->GetFormID();
-        const ClientRow& row = Row(a_spec.client);
+        const R::ClientRow& row = RowOf(a_spec.client);
         if (const char* bad = R::SpecInvalid(static_cast<std::uint32_t>(a_spec.mode), a_spec.point.x, a_spec.point.y, a_spec.point.z,
                                               a_spec.leashR, a_spec.arriveR, a_spec.claimR)) {
             spdlog::warn("[order] {:08X}: REFUSED {} for {}: {} (point {:.0f},{:.0f},{:.0f} leash {} arrive {} claimR {})", id,
@@ -291,17 +290,24 @@ namespace MFO::APMFBridge {
         APMF_API::Handle old = APMF_API::kInvalidHandle;
         float oldClaimR = 0.0f;
         const char* outranked = nullptr;
+        const char* tookOver = nullptr;   // M2: the client whose standing order a run just took over
+        bool        givesBack = false;
+        bool        taken = false, stood = false;
         {
             std::scoped_lock lk(g_orderMx);
             const auto it = g_orders.find(id);
             if (it != g_orders.end()) {
                 Slot& s = it->second;
-                if (row.rank < Row(s.want.client).rank) {
-                    outranked = Row(s.want.client).name;
-                } else if (SameBits(s.want.claimR, a_spec.claimR)) {
-                    s.want = a_spec;   // the same claim: the newest spec wins, Service sends it once the claim is visible
+                stood = true;
+                const bool isRun = a_spec.client == OrderClient::Run;
+                if (R::SendRefused(a_spec.client, s.want.client)) {
+                    outranked = RowOf(s.want.client).name;
+                } else if (isRun || SameBits(s.want.claimR, a_spec.claimR)) {
+                    if (isRun && s.want.client != OrderClient::Run) tookOver = RowOf(s.want.client).name;
+                    R::TakeSlot(s.want, s.resume, s.hasResume, a_spec);   // the same claim: the newest spec wins, Service sends it once the claim is visible
+                    givesBack = s.hasResume;
                     g_ended.erase(id);
-                    return nullptr;
+                    taken = true;
                 } else {
                     old = s.handle;
                     oldClaimR = s.want.claimR;
@@ -309,6 +315,22 @@ namespace MFO::APMFBridge {
                 }
             }
             if (!outranked) g_ended.erase(id);
+        }
+        if (taken) {
+            if (tookOver)
+                spdlog::info("[order] {:08X}: a run takes over the {} order on the same claim ({} to {:.0f},{:.0f},{:.0f}); {}", id, tookOver,
+                             ModeName(a_spec.mode), a_spec.point.x, a_spec.point.y, a_spec.point.z,
+                             givesBack ? "it is given back when the run ends" : "it is NOT given back: the claim ends with the run and that client decides again");
+            return nullptr;
+        }
+        // Nothing of ours stands: the ch.24 precedence table (apmf/MoveClaim.h). An earlier claim that outranks an order would keep the channel.
+        if (!stood) {
+            if (const auto v = MoveClaim::Ask(MoveClaim::Client::Order, MoveClaim::When::File, id)) {
+                const char* why = v.by == MoveClaim::Client::Heal ? "a held heal's walk to its recipient stands (it outranks a move order)"
+                                                                  : "a disengage run stands (on the plain claim, or its own order has just ended)";
+                spdlog::info("[order] {:08X}: REFUSED {} for {}: {}", id, ModeName(a_spec.mode), row.name, why);
+                return why;
+            }
         }
         if (outranked) {
             spdlog::info("[order] {:08X}: REFUSED {} for {}: a {} order stands (it outranks {})", id, ModeName(a_spec.mode), row.name,
@@ -359,6 +381,9 @@ namespace MFO::APMFBridge {
             std::scoped_lock lk(g_orderMx);
             g_orders[id] = s;
         }
+        // ACCEPTED. Only now does anything of his change: the lower ch.24 clients end (the EARLIER claim would keep the channel), and his hide hold.
+        MoveClaim::Take(MoveClaim::Client::Order, MoveClaim::When::Accepted, id, "a move order takes the ch.24 channel");
+        ReleaseHideHold(id, "a move order takes his movement");
         spdlog::info("[order] {:08X}: FILED h={} at {:.0f},{:.0f},{:.0f} claimR {:.0f} for {} (wants {})", id, h, at.x, at.y, at.z,
                      a_spec.claimR, row.name, ModeName(a_spec.mode));
         return nullptr;
@@ -376,10 +401,10 @@ namespace MFO::APMFBridge {
         if (!api) {
             {
                 std::scoped_lock lk(g_orderMx);
-                DropLocked(a_follower, s.handle, "Harbinger is gone", s.want.client);
+                DropLocked(a_follower, s.handle, "Harbinger is gone", Owner(s));
             }
             spdlog::warn("[order] {:08X}: ENDED h={}: Harbinger is gone after {:.1f} s ({})", a_follower, s.handle, AgeS(s),
-                         Row(s.want.client).name);
+                         RowOf(s.want.client).name);
             return;
         }
         const char* endWhy = nullptr;
@@ -437,19 +462,19 @@ namespace MFO::APMFBridge {
             api->Release(s.handle);   // a no-op on a claim Harbinger already ended
             {
                 std::scoped_lock lk(g_orderMx);
-                DropLocked(a_follower, s.handle, endWhy, s.want.client);
+                DropLocked(a_follower, s.handle, endWhy, Owner(s), mine ? info.state : 0u);
             }
             if (endIsError)
                 spdlog::error("[order] {:08X}: ENDED h={} {} after {:.1f} s ({}; ch.24 state {}, owner h={})", a_follower, s.handle, endWhy,
-                              AgeS(s), Row(s.want.client).name, info.state, info.ownerHandle);
+                              AgeS(s), RowOf(s.want.client).name, info.state, info.ownerHandle);
             else if (endIsWarn)   // the winner as Harbinger's record names it (handle, flags, target / point, R)
                 spdlog::warn("[order] {:08X}: ENDED h={} {} after {:.1f} s ({}; the winner is h={} flags {:#x}{} target {:08X} R {:.0f}, "
                              "ch.24 state {}; ours is released, nothing re-filed)", a_follower, s.handle, endWhy, AgeS(s),
-                             Row(s.want.client).name, info.ownerHandle, info.flags,
+                             RowOf(s.want.client).name, info.ownerHandle, info.flags,
                              (info.flags & APMF_API::kApproach_Strict) != 0 ? " (strict)" : "", info.target, info.radius, info.state);
             else
                 spdlog::info("[order] {:08X}: ENDED h={} {} after {:.1f} s ({})", a_follower, s.handle, endWhy, AgeS(s),
-                             Row(s.want.client).name);
+                             RowOf(s.want.client).name);
             return;
         }
         // 3. The accepted order's gen (T5, review F1): the first lap Harbinger's record names our handle with a gen other than
@@ -521,7 +546,7 @@ namespace MFO::APMFBridge {
                           a_follower, stuckSeq, stuckS, stuckLaps);
         if (!send) return;
         spdlog::info("[order] {:08X}: SENT #{} {} at {:.0f},{:.0f},{:.0f} leash {:.0f} arrive {:.0f} ({})", a_follower, seq,
-                     ModeName(spec.mode), spec.point.x, spec.point.y, spec.point.z, spec.leashR, spec.arriveR, Row(spec.client).name);
+                     ModeName(spec.mode), spec.point.x, spec.point.y, spec.point.z, spec.leashR, spec.arriveR, RowOf(spec.client).name);
         const APMF_API::Handle h = s.handle;
         const RE::FormID id = a_follower;
         const APMF_API::APMF_MoveOrder wire = ToWire(spec);
@@ -542,10 +567,14 @@ namespace MFO::APMFBridge {
                 v.lastResult = s.lastResult;
                 v.ackGen     = s.ackGen;
                 v.ackGenPending = s.genPending;
+                v.handle     = s.handle;
+                v.wantInForce = s.inFlightSeq == 0 && Same(s.want, s.sent);
+                v.wantRefused = s.hasRefused && Same(s.want, s.refused);
                 h            = s.handle;
             }
             if (const auto eit = g_ended.find(a_follower); eit != g_ended.end()) {
                 v.ended = eit->second.why;
+                v.endState = eit->second.state;
                 if (!v.live) v.client = eit->second.client;
             }
         }
@@ -574,6 +603,8 @@ namespace MFO::APMFBridge {
         return v;
     }
 
+    // The LIFECYCLE clear (combat end, retreat, dismissal, the source toggle, the held heal through MoveClaim): whoever's order it is, a
+    // run's and what it kept included. A client that only wants its own order gone calls MoveOrderClearBy.
     void MoveOrderClear(RE::FormID a_follower, const char* a_why) {
         Slot s;
         {
@@ -582,16 +613,63 @@ namespace MFO::APMFBridge {
             if (it == g_orders.end()) return;   // no order: no call, no line
             s = it->second;
             g_orders.erase(it);
-            g_ended[a_follower] = Ended{ a_why, s.want.client };
+            g_ended[a_follower] = Ended{ a_why, Owner(s) };
         }
         if (const auto* api = OrderApi()) api->Release(s.handle);
         spdlog::info("[order] {:08X}: CLEARED h={} ({}) after {:.1f} s ({})", a_follower, s.handle, a_why ? a_why : "", AgeS(s),
-                     Row(s.want.client).name);
+                     RowOf(s.want.client).name);
+    }
+
+    // Worker only, as every writer of a slot's client: nothing can change it between the test and the clear.
+    bool MoveOrderClearBy(OrderClient a_client, RE::FormID a_follower, const char* a_why) {
+        const char* standing = nullptr;
+        {
+            std::scoped_lock lk(g_orderMx);
+            const auto it = g_orders.find(a_follower);
+            if (it == g_orders.end()) return true;
+            if (R::ClearRefused(a_client, it->second.want.client)) standing = RowOf(it->second.want.client).name;
+        }
+        if (standing) {
+            spdlog::info("[order] {:08X}: the {} client's clear is REFUSED: a {} order stands ({})", a_follower, RowOf(a_client).name, standing,
+                         a_why ? a_why : "");
+            return false;
+        }
+        MoveOrderClear(a_follower, a_why);
+        return true;
+    }
+
+    // The run is over (arrived, failed, given up): the order it took over comes back with its own client, sent by the next Service like any
+    // newest spec (nothing is posted here). Nothing to give back: the claim is released and the engine's movement is his own again.
+    void MoveOrderRunEnd(RE::FormID a_follower, const char* a_why) {
+        Slot s;
+        bool back = false;
+        {
+            std::scoped_lock lk(g_orderMx);
+            const auto it = g_orders.find(a_follower);
+            if (it == g_orders.end() || it->second.want.client != OrderClient::Run) return;   // the claim ended, or another client has the slot
+            Slot& live = it->second;
+            back = R::GiveBack(live.want, live.resume, live.hasResume, live.hasRefused && Same(live.resume, live.refused));
+            s = live;
+        }
+        if (!back) {
+            spdlog::info("[order] {:08X}: the run is over ({}): no order to give back, the claim is released", a_follower, a_why ? a_why : "");
+            MoveOrderClear(a_follower, "the run is over");   // a literal: g_ended keeps the pointer, and a run's own reason may be a temporary
+            return;
+        }
+        spdlog::info("[order] {:08X}: the run is over ({}): the {} order comes back ({} at {:.0f},{:.0f},{:.0f}, h={})", a_follower,
+                     a_why ? a_why : "", RowOf(s.want.client).name, ModeName(s.want.mode), s.want.point.x, s.want.point.y, s.want.point.z, s.handle);
     }
 
     bool MoveOrderStands(RE::FormID a_follower) {
         std::scoped_lock lk(g_orderMx);
         return g_orders.find(a_follower) != g_orders.end();
+    }
+
+    bool MoveOrderHoldsBody(RE::FormID a_follower) {
+        std::scoped_lock lk(g_orderMx);
+        const auto it = g_orders.find(a_follower);
+        return it != g_orders.end() &&
+               R::HoldsBody(static_cast<std::uint32_t>(it->second.want.mode), static_cast<std::uint32_t>(it->second.sent.mode));
     }
 
     bool MoveOrderRefusesAttacks(RE::FormID a_follower) {
