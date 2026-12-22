@@ -200,7 +200,7 @@ booleans can be read at runtime on any actor. Which attacks set them, and when, 
 | watch or track target, advance, chase, stalk, close and ranged movement, face angle, **Flank's disable aim** | 2 |
 | melee attack, wait behind cover | 3 |
 | melee attack when the foe is near (reach + 128) | 5 |
-| projectile aim | set by its caller. Only this class was seen setting flag 0x40 (0x7F74F0) |
+| projectile aim | set by its caller. Only this class was seen setting flag 0x40 (0x7F74F0, together with its shot offset) |
 
 **The weights** [R]
 - Aim: `MovementAgentActorState` planner slot 2, 0x11AE090. Weight 1.0 if all four strafe speeds are above zero, or if the
@@ -221,7 +221,7 @@ Candidates only. None may be built before the probe below has seen its path run.
 | # | Seat | What else goes through it | Holes |
 |---|---|---|---|
 | **C1** | Add the engine's own `CombatDisableAimController` (vtable 0x18C5A08, constructor 0x7F51C0, flags 0x11) to his combat controller for the order's life, remove it at the end | Only this actor's combat aim. Nothing global | Flank's priority 2 loses to melee 3 and 5, so it needs more than 5. Projectile aim's flag 0x40 beats any priority, so it needs that flag too, or ranged held. Package procedures bypass it (below). It is a combat object with a save factory, so it may be written into a save: remove it before saving |
-| **C2** | The call at 0x55BEE6: for an actor under a travelling Disengage order, call the clear instead | Every combat aim source, all classes, in one place | Package procedures bypass it. The same call serves every fighting actor, so the per-actor gate must be exact |
+| **C2** | The call at 0x55BEE6: for an actor under a travelling Disengage order, call the clear instead | Every combat aim source, all classes, in one place | Package procedures bypass it. The same call serves every fighting actor, so the per-actor gate must be exact. The selector acts only when the winner changes or refreshes, so the turn can start up to 0.25 s late |
 | C3 | The aim agent's offer, 0x11AE090: weight 0 for this actor | Every aim source, packages included. The most complete deny | Runs for every moving actor on the movement path. The rest of the engine still believes he is aiming (query slot 0x11AE4D0) |
 | C4 | The set-aim entry 0x693FA0, refused for this actor | Combat and packages | Also used by package magic, weapon and shout procedures, whose waits may depend on it. Needs one explicit clear at the start |
 | not advised | Suspend each controller (flag 0x2), or clear the aim every tick | | New controllers keep appearing, and it fights a 0.1 to 0.33 s refresh. It would mask a failure |
@@ -272,7 +272,7 @@ How each was checked:
 - **1.7.104**: hit function, pick, reach, distance, cone, selector, melee aim and the two mode functions match 1.6.1170
   instruction for instruction (mnemonics and structure offsets). The aim agent, arbiter and ray differ slightly. In the
   aim agent and the path offer the weights were read again and are the same.
-- **1.5.97**: pick, reach, distance, cone, the aim agent and the path offer's weight were read and follow the same rule. The
-  hit function, ray, arbiter, selector and mode functions were matched by their settings, vtables and shape, not read line
+- **1.5.97**: pick, reach, distance, cone, the selector's set / clear choice, the aim agent and the path offer's weight were
+  read and follow the same rule. The hit function, ray, arbiter and mode functions were matched by their settings, vtables and shape, not read line
   by line. Actor offsets are 8 lower.
 - The three agent sets of section 3 were read on 1.6.1170 only.
