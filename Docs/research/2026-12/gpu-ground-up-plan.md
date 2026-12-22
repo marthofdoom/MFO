@@ -616,6 +616,11 @@ Reading it honestly:
 
 ## 8. Operation
 
+> **marth, 2026-12-21: "next time you work on the MFO tuner, simplify the interface to make it easy for a human to know whats tuned, and how to tune whats not tuned.
+> Also we'll be using it for Starfield-MFO tuning in a few weeks as well."** So the app slice starts with one plain list of everything tunable and its state (tuned, needs a
+> retune, running, not tuned, not ready), one button a line that does the right next step, and expert switches out of sight. The game becomes a profile (binary, world data,
+> class list, rounds, deploy target); the engine, driver, store and app keep nothing Skyrim-specific outside it, and results of two games never share a store.
+
 - **The worker.** One process owns the card. It polls `control.json` between launch groups and writes `status.json` once a second.
 - **Heat guard (ruling 5).** Before each launch group: hotspot, memory temperature and power from the card's sensors (W0's `Sensors.h`).
   Hotspot over 85 C: no launch until it is under 75 C, with a line in the log. Sensors unreadable: the worker stops with that reason. It
