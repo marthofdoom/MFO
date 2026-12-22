@@ -581,7 +581,9 @@ namespace MFO::Concealment {
         // A BackOff denies nothing (he fights while he moves); a Step denies every attack and cast (quiet, never a reveal by design).
         const auto deny = kind == Kind::BackOff ? APMFBridge::DisengageDeny::None
                         : flee ? APMFBridge::DisengageDeny::HostileOffense : APMFBridge::DisengageDeny::OffenseAndCast;
-        if (const char* why = APMFBridge::RequestDisengage(a_follower, pt, kRadius, deny)) return why;
+        const auto runKind = kind == Kind::BackOff ? APMFBridge::RunKind::BackOff : kind == Kind::Step ? APMFBridge::RunKind::Step
+                           : flee ? APMFBridge::RunKind::Flee : APMFBridge::RunKind::Hide;
+        if (const char* why = APMFBridge::RequestDisengage(a_follower, pt, kRadius, deny, runKind)) return why;
         {
             std::scoped_lock lk(g_mx);
             if (const auto p = g_picks.find(id); p != g_picks.end()) p->second.valid = false;   // one run per answer

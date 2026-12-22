@@ -617,6 +617,14 @@ namespace MFO::Config {
     // concealPoint) while Harbinger serves ABI v39; a chosen run goes through apmf/Disengage.cpp (card H3), then the G1
     // stance claim. Read by iaus/Candidates.cpp on the worker.
     inline std::atomic<bool>  g_iausHideRoad{ false };
+    // RUNS AS MOVE ORDERS ([Debug] bIausRunOrderRoad, INI-only; M2 = S5b). 1 = a run (flee, hide, back-off, hidden step: every
+    // RequestDisengage) is a strict order through apmf/MoveOrder.cpp: it takes over a standing order and gives it back. One exception: a back-off
+    // with a melee weapon in hand and no order standing stays plain, so he can swing on the way (MoveOrderRules.h RunAsOrder). 0 = the plain
+    // ch.24 point claim, exactly as before M2. The ruling is "runs always go as orders", but the default flips only after the dev row
+    // strict.run_under_order has passed in the field. THE FLIP IS THIS ONE CONSTANT (and the key's line in MFO.ini / Docs/INI-REFERENCE.md).
+    // The old road and this switch are kept for one release after it. Read by apmf/Disengage.cpp when a run starts, on the worker.
+    inline constexpr bool     kRunOrderRoadDefault = false;
+    inline std::atomic<bool>  g_runOrderRoad{ kRunOrderRoadDefault };
     // IAUS SPELL RANGE ([Debug] bIausSpellRange, INI-only, default ON; batch I item 1 / card H4). 1 = a caster in the spell phase gets a ch.24
     // approach to the foe he casts at, bounded by the range of the spell in his hand (apmf/RangeApproach.cpp; ch.24 on a foe is field-proven for
     // healers). 0 = off: the engine's own combat movement alone. The back-off half of H4, the Mercenary's back-off and the hidden step ride the

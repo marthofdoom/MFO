@@ -39,6 +39,10 @@
 // (the IAUS did not run for him: another rule won above it, so a movement block must not outlive its decision). Dismissal / MFO
 // off ReleaseHideHold (Followers), a load ClearHideClaims (ClearTransientState; NOTHING IS SAVED, Harbinger drops them).
 //
+// A STRICT MOVE ORDER (M2, plan trap T7). While one of ours holds his body (MoveOrderHoldsBody: any but a leashed Free) no ch.1 is filed, and a standing one is
+// released: Harbinger does not excuse it, so over a travelling order it counts blocks and ends the claim Unreachable. The order itself
+// keeps him on his point (whoever orders a hidden holder orders a Stand); the ch.7 half is the same as always.
+//
 // THREADS. ServiceHideHold, ReleaseHideHold and the sweep run on the pump's AddTask worker. ClearHideClaims runs in the
 // drained-pump load window. Own leaf mutex g_hideMx: this file never takes g_mx or g_sneakMx while holding it (the sweep reads
 // the sneak claim BEFORE it locks). ClearTransientState takes g_hideMx under g_mx (order g_mx -> g_hideMx, never the reverse).
@@ -143,6 +147,7 @@ namespace MFO::APMFBridge {
         // Read BEFORE g_hideMx (these take g_mx; this file never takes g_mx under its own lock).
         const bool ownOffense = a_want && IsOwnedCastActive(fid);
         const bool ownHeal    = a_want && IsHealCastActive(fid);
+        const bool ordered    = a_want && MoveOrderHoldsBody(fid);   // g_orderMx, a leaf
         std::scoped_lock lk(g_hideMx);
         if (!a_want) {
             const auto it = g_holds.find(fid);
@@ -156,7 +161,12 @@ namespace MFO::APMFBridge {
         h.quietSweeps = 0;
         const bool hadMove = h.move.h != APMF_API::kInvalidHandle;
         bool       hadDeny = h.deny.h != APMF_API::kInvalidHandle;
-        const bool okMove = EnsureLocked(api, fid, h.move, APMF_API::kIntent_MovementBlock, 0, "ch.1 movement block");
+        if (ordered && hadMove) {
+            api->Release(h.move.h);
+            h.move = One{};
+            spdlog::info("[hide] {:08X}: ch.1 movement block RELEASED (a move order stands and holds him; T7)", fid);
+        }
+        const bool okMove = ordered || EnsureLocked(api, fid, h.move, APMF_API::kIntent_MovementBlock, 0, "ch.1 movement block");
         const DenyMode mode = ownOffense ? DenyMode::StoodDown
                             : !ownHeal   ? DenyMode::Full
                             : api->abiVersion >= kHostileOffenseMinAbi ? DenyMode::OffenseOnly : DenyMode::StoodDown;
@@ -203,7 +213,7 @@ namespace MFO::APMFBridge {
             return;
         }
         h.refusedLogged = false;
-        if (!hadMove || !hadDeny)
+        if ((!hadMove && !ordered) || !hadDeny)
             spdlog::info("[hide] {:08X}: ch.1 movement block (h={}) + ch.7 {} deny (h={}) FILED", fid, h.move.h,
                          mode == DenyMode::Full ? "offense/cast" : "offense-only", h.deny.h);
     }
