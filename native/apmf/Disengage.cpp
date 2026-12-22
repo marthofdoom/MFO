@@ -29,8 +29,8 @@
 // step are released once Harbinger has ACCEPTED this request (never before), so this claim owns. A claim that still never owns reads Failed after 700 ms.
 // Also here: FindStandPoint, the one wrapper of Harbinger's FindEmptySpace space query (ABI v11, MAIN THREAD ONLY).
 // Threads: Request / Service / Release on the pump's AddTask worker; own mutex g_disengageMx, a leaf: nothing is called
-// under it (the sender is called before or after it). The one nesting is APMFBridge::ClearTransientState (g_mx -> g_disengageMx, as its siblings); this file never
-// takes g_mx. Nothing is saved.
+// under it (the sender is called before or after it). The one nesting is APMFBridge::ClearTransientState
+// (g_mx -> g_disengageMx, as its siblings); this file never takes g_mx. Nothing is saved.
 #include "APMFBridge.h"
 #include "APMFBridge_internal.h"
 #include "APMF_API.h"
@@ -215,7 +215,7 @@ namespace MFO::APMFBridge {
         // ACCEPTED. Only now does anything of his change: one ch.24 claim per follower, ours must be the standing one, so the
         // offense approach and the give-ground step end here (a refused request above leaves them exactly as they were, which
         // is what keeps cast/Fire.cpp's "transparent" answer true).
-        MoveClaim::Take(MoveClaim::Client::Disengage, MoveClaim::When::Accepted, id, "disengaging");   // offense, ground, then range (H4). On the order road the filing did it: nothing left to release
+        MoveClaim::Take(MoveClaim::Client::Disengage, MoveClaim::When::Accepted, id, "disengaging");   // offense, ground, then range (H4). Order road: the filing did it already
         // The ch.7 deny of the leg. `said` is what the start line reports.
         std::string said = "not asked";
         std::uint32_t cats = 0;
@@ -339,8 +339,9 @@ namespace MFO::APMFBridge {
         SelfTest::RunNote(a_follower, SelfTest::RunEv::DenyReleased, "drive", a_why ? a_why : "", false, static_cast<std::uint32_t>(d.deny));
 #endif
         Probes::PointClose(a_follower, a_why);   // passive watch, log only
-        spdlog::info("[disengage] {:08X}: drive released (ch.24 {} h={}, ch.7 h={}; {}) after {:.1f} s{}", a_follower,
-                     d.asOrder ? "move order" : "point+hold", d.approach, d.deny, a_why ? a_why : "", std::chrono::duration<float>(std::chrono::steady_clock::now() - d.at).count(),
+        spdlog::info("[disengage] {:08X}: drive released (ch.24 {}, ch.7 h={}; {}) after {:.1f} s{}", a_follower,
+                     d.asOrder ? std::string("move order") : fmt::format("h={}", d.approach), d.deny, a_why ? a_why : "",
+                     std::chrono::duration<float>(std::chrono::steady_clock::now() - d.at).count(),
                      d.arrived ? ", he had arrived" : ", he had NOT arrived");
     }
 
