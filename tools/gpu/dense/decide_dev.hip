@@ -3,6 +3,7 @@
 #include "gpu/dense/Dense.h"
 #include "gpu/dense/Decide.h"
 #include <chrono>
+#include <cstdlib>
 #ifndef DN_WAVES
 #define DN_WAVES 1
 #endif
@@ -15,12 +16,16 @@ namespace Dn {
     // launch. Measured with a kernel of 0.02 ms on loaded cores: up to 102 ms so, 0.09 ms in 999 of 1000 by its own events.)
     struct Own { hipEvent_t a, b; }; static constexpr int kOwn = 128;
     static Own* Events() { static Own ev[kOwn]; static bool have = false; if (!have) { for (auto& e : ev) if (hipEventCreate(&e.a) != hipSuccess || hipEventCreate(&e.b) != hipSuccess) return nullptr; have = true; } return ev; }
+    static std::chrono::steady_clock::time_point g_warm;   // when the last warm-up ended
+    // a slow launch says where it stood: DN_SLOW=<ms> prints every one from there on, the refusal always does
+    static void Slow(const char* what, int i, int k, const float* ms, u32 boards, double sent) { std::fprintf(stderr, "%s: launch %d of %d in its group, %u boards, %.2f ms (the one before %.2f, the next %.2f, the group's last %.2f); the group was sent %.1f ms after the warm-up\n", what, i, k, boards, ms[i], i ? ms[i - 1] : 0.0f, i + 1 < k ? ms[i + 1] : 0.0f, ms[k - 1], sent); }
     static bool Send(const void* k, u32 groups, void** args, const Own& e) { return hipExtLaunchKernel(k, dim3(groups), dim3(32), args, 0, nullptr, e.a, e.b, 0) == hipSuccess; }
     // one run: n boards in launches of `piece`, queued together. The piece is halved for the next group when a launch passed 12 ms; false = one over 20 ms (refused: the card draws the desktop) or an error
-    static bool Run(const void* kernel, const DTab* t, const u32* list, const u32* again, u32 n, Out* out, u32& piece, W1::Launches& l) { Own* ev = Events(); if (!ev) return false;
-        for (u32 at = 0; at < n;) { int k = 0; u32 c[kOwn]; for (; at < n && k < kOwn; at += c[k++]) { c[k] = std::min(piece, n - at); void* args[] = { &t, &list, &again, &at, &c[k], &out }; if (!Send(kernel, c[k], args, ev[k])) return false; }
+    static bool Run(const void* kernel, const DTab* t, const u32* list, const u32* again, u32 n, Out* out, u32& piece, W1::Launches& l) { Own* ev = Events(); if (!ev) return false; static const float slow = std::getenv("DN_SLOW") ? std::strtof(std::getenv("DN_SLOW"), nullptr) : 1e30f;
+        for (u32 at = 0; at < n;) { int k = 0; u32 c[kOwn]; const double sent = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - g_warm).count(); for (; at < n && k < kOwn; at += c[k++]) { c[k] = std::min(piece, n - at); void* args[] = { &t, &list, &again, &at, &c[k], &out }; if (!Send(kernel, c[k], args, ev[k])) return false; }
             if (hipDeviceSynchronize() != hipSuccess) return false; bool halve = false;
-            for (int i = 0; i < k; ++i) { float ms = 0; if (hipEventElapsedTime(&ms, ev[i].a, ev[i].b) != hipSuccess) return false; l.ms += ms; l.longest = std::max(l.longest, static_cast<double>(ms)); ++l.n; halve |= ms > 12.0f; if (ms > 20.0f) { std::fprintf(stderr, "a launch of %u boards took %.1f ms: refused\n", c[i], ms); return false; } }
+            float all[kOwn]; for (int i = 0; i < k; ++i) if (hipEventElapsedTime(&all[i], ev[i].a, ev[i].b) != hipSuccess) return false;
+            for (int i = 0; i < k; ++i) { const float ms = all[i]; if (ms >= slow) Slow("slow", i, k, all, c[i], sent); l.ms += ms; l.longest = std::max(l.longest, static_cast<double>(ms)); ++l.n; halve |= ms > 12.0f; if (ms > 20.0f) { Slow("REFUSED, a launch over 20 ms", i, k, all, c[i], sent); return false; } }
             if (halve && piece > 64) piece /= 2; }
         return true; }
     // the small lists first, then the boards that overflowed them with the full ones (Tables.h kListS). second: how many those were
@@ -34,7 +39,7 @@ namespace Dn {
     __global__ void kWarm(u32* o, u32 seed) { u32 x = seed + threadIdx.x; for (int i = 0; i < 2000; ++i) x = x * 1664525u + (x >> 13); if (x == 1u && blockIdx.x == 0) *o = x; }
     bool WarmUp() { static u32* o = static_cast<u32*>(W1::CardAlloc(sizeof(u32))); Own* ev = Events(); if (!o || !ev) return false; const auto now = [] { return std::chrono::steady_clock::now(); }; const auto t0 = now();
         while (now() - t0 < std::chrono::seconds(5)) { for (u32 k = 0; k < kOwn; ++k) { void* args[] = { &o, &k }; if (!Send(reinterpret_cast<const void*>(kWarm), 128, args, ev[k])) return false; }
-            float ms = 0; if (hipDeviceSynchronize() != hipSuccess || hipEventElapsedTime(&ms, ev[kOwn - 1].a, ev[kOwn - 1].b) != hipSuccess) return false; if (ms < 0.04f && now() - t0 > std::chrono::milliseconds(60)) return true; }
+            float ms = 0; if (hipDeviceSynchronize() != hipSuccess || hipEventElapsedTime(&ms, ev[kOwn - 1].a, ev[kOwn - 1].b) != hipSuccess) return false; if (ms < 0.04f && now() - t0 > std::chrono::milliseconds(60)) { g_warm = now(); return true; } }
         return false; }
     int WorkBytes(bool small) { return static_cast<int>(small ? sizeof(WorkS) : sizeof(Work)); }
 }

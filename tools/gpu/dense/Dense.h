@@ -32,9 +32,15 @@ namespace Dn {
             if (!(light ? s > 0.0f : s >= U.floor)) return s; const int i = p.Take(&w.n); if (i < Wk::kL) { w.score[i] = s; w.id[i] = id | same; } if (same & kRun) p.Take(&w.nRun); return s;
         }
         // ClassFit (ruling Q34): < 0 = off
-        template <bool X = false> [[nodiscard]] DN_FN float ClassS(const Term& c, bool on, bool mast) const { const auto shut = [&] { if constexpr (X) return S<true>(c, 0.0f); else return c.s0; }; if (on) return U.strict && !mast && w.emergency >= U.strictAt ? shut() : -1.0f; return !mast ? shut() : S<X>(c, Mn(U.offCap, U.offBase + U.offLift * C01(w.emergency))); }
+        [[nodiscard]] DN_FN float ClassS(const Term& c, bool on, bool mast) const { if (on) return U.strict && !mast && w.emergency >= U.strictAt ? c.s0 : -1.0f; return !mast ? c.s0 : S(c, Mn(U.offCap, U.offBase + U.offLift * C01(w.emergency))); }
         // one family's own (a class row may part two families of one set): a blow is always on class, a scroll always but of a mastered class or not
-        template <F f, F of = F::kCount, bool X = false> [[nodiscard]] DN_FN float Fit() const { constexpr bool cast = f >= F::CastOffense && f <= F::CastWard, scroll = f == F::Scroll; return ClassS<X>(Tm<f, C::ClassFit, of>(), !cast || Is(bOnClass), (cast || scroll) && Is(bMastered)); }
+        template <F f, F of = F::kCount> [[nodiscard]] DN_FN float Fit() const { constexpr bool cast = f >= F::CastOffense && f <= F::CastWard, scroll = f == F::Scroll; return ClassS(Tm<f, C::ClassFit, of>(), !cast || Is(bOnClass), (cast || scroll) && Is(bMastered)); }
+        // ── A SCORE TO THE BIT (Tables.h E) ── for the two kinds of row the kernel orders by an exact compare, LightX and FarX. The considerations come one by one out of a switch, in the set's order: the
+        // kernel's pow is large, and one copy of it a consideration cost the card more registers than it has. fac(k) = the k-th one's curve and input, no curve = it is off
+        struct Fac { const Term* t; float x; };
+        [[nodiscard]] DN_FN static Fac If(bool on, const Term& t, float x) { return Fac{ on ? &t : nullptr, x }; }
+        template <class Fn> [[nodiscard]] DN_FN static float ProdX(int n, Fn&& fac) { int on = 0; for (int k = 0; k < n; ++k) on += fac(k).t != nullptr; const float mod = on > 0 ? 1.0f - 1.0f / static_cast<float>(on) : 0.0f; float q = 1.0f; for (int k = 0; k < n; ++k) { const Fac a = fac(k); if (!a.t) continue; const float s = S<true>(*a.t, a.x); q *= s + (1.0f - s) * mod * s; } return q; }
+        [[nodiscard]] DN_FN Fac FitX(const Term& c, bool scroll) const { const bool on = scroll || Is(bOnClass), mast = Is(bMastered); return on ? If(U.strict && !mast && w.emergency >= U.strictAt, c, 0.0f) : If(true, c, mast ? Mn(U.offCap, U.offBase + U.offLift * C01(w.emergency)) : 0.0f); }   // Fit's, of a cast
         [[nodiscard]] DN_FN float Danger(float ranged, float nearHas) const { const float hp = C01(w.selfHp), byHp = hp <= 0.30f ? 1.0f - hp * hp * hp : 0.0f, byTtl = w.selfTtl < kInf ? C01(1.0f - w.selfTtl / 8.0f) : 0.0f; float kite = 0.0f;
             if (U.kite > 0.0f && ranged > 0.0f && nearHas < kInf && w.threatTtl < kInf) kite = C01(1.0f - nearHas / U.kite) * C01((20.0f - w.threatTtl) / 12.0f); return Mx(Mx(byHp, byTtl), kite); }
 
@@ -234,7 +240,7 @@ namespace Dn {
         [[nodiscard]] DN_FN float Rate(u32 bits, float v) const { return !(v > 0.0f) || !(bits & kMeas) ? 0.0f : (bits & kConc) || !(U.castSec > 0.0f) ? v : v / U.castSec; }
         [[nodiscard]] DN_FN float RawOn(u32 bits, float dmg, const TgtW& t) const { const u32 e = bits >> 12 & 7u, prim = (bits & kPoison) ? 1u : 5u; return dmg * (e == prim ? 1.0f : t.fe[e]) * ((bits & kPoison) ? t.fPoi : t.fMag); }
         struct Self { float aff, res; };   // the spell's own part of a cast's considerations
-        template <F f, bool X = false> [[nodiscard]] DN_FN Self Own(float cost) const { Self s{ -1.0f, -1.0f }; if (cost > 0.0f && B.mpMax > 0.0f) { const float x = (B.mp - cost) / B.mpMax; s.aff = S<X>(Tm<f, C::Affordable>(), x); s.res = S<X>(Tm<f, C::MpReserve>(), x); } return s; }
+        template <F f> [[nodiscard]] DN_FN Self Own(float cost) const { Self s{ -1.0f, -1.0f }; if (cost > 0.0f && B.mpMax > 0.0f) { const float x = (B.mp - cost) / B.mpMax; s.aff = S(Tm<f, C::Affordable>(), x); s.res = S(Tm<f, C::MpReserve>(), x); } return s; }
         template <F f> [[nodiscard]] DN_FN float Cool(int row, int slot) const { const Term& c = Tm<f, C::CooldownSoft>(); if (!(U.softSec > 0.0f)) return -1.0f; for (int i = 0; i < B.nSoft; ++i) { const SoftRow& q = T.soft[B.soft0 + i]; if (q.row == row && q.slot == slot) return S(c, Mn(1.0f, Mx(0.0f, q.since) / U.softSec)); } return c.s1; }
         // the scroll rows' own two considerations, and their stock (0 = he has none, or no road: the row is not made)
         [[nodiscard]] DN_FN int Stock(int i) const { return static_cast<int>(Dyn(i) >> mStock); }
@@ -321,13 +327,14 @@ namespace Dn {
         }
         // a heal on a member he would have to walk to, as he would cast it there: to the bit (Tables.h E), for the kernel keeps the best of each member by an exact compare
         [[nodiscard]] DN_FN float FarX(int i, u32 b, int m, bool scroll) const {
-            const int r = row0 + i; const MemW& q = w.m[m]; if (Dyn(i) >> (mStream + m) & 1u) return 0.0f; const float down = (q.bits & aDowned) ? 1.0f : 0.0f;
-            if (scroll) { constexpr F f = F::Scroll, h = F::CastHeal; return T.r.fw[r] * q.focus * (E<true>(Tm<f, C::BoostDowned, h>(), down) * E<true>(Tm<f, C::BoostFleeHeal, h>(), 0.0f))
-                     * Prod(S<true>(Tm<f, C::Los, h>(), 1.0f), S<true>(Tm<f, C::HealNeed, h>(), q.hp), Fit<f, h, true>(), S<true>(Tm<f, C::ScrollStock, h>(), static_cast<float>(Stock(i)) / 5.0f), S<true>(Tm<f, C::ScrollMpLow, h>(), Pool(2))); }
-            constexpr F f = F::CastHeal; const Self o = Own<f, true>(T.r.cost[r]); const float heal = (b & kMeas) ? T.r.heal[r] : 0.0f, rate = Rate(b, T.r.heal[r]);
-            return T.r.fw[r] * q.focus * (E<true>(Tm<f, C::BoostDowned>(), down) * E<true>(Tm<f, C::BoostFleeHeal>(), 0.0f) * E<true>(Tm<f, C::BoostRecipientDying>(), q.dying ? 1.0f : 0.0f) * T.r.perk[r]) * T.r.school[r]
-                 * Prod(S<true>(Tm<f, C::Los>(), 1.0f), S<true>(Tm<f, C::HealNeed>(), q.hp), o.aff, o.res, Fit<f, F::kCount, true>(), heal > 0.0f ? S<true>(Tm<f, C::HealSize>(), C01(q.missing / heal)) : -1.0f, (q.bits & aHealed) ? S<true>(Tm<f, C::HealClaimed>(), 1.0f) : -1.0f,
-                        q.urgX >= 0.0f ? S<true>(Tm<f, C::HealUrgency>(), q.urgX) : -1.0f, rate > 0.0f && q.bestAny > 0.0f ? S<true>(Tm<f, C::HealRate>(), C01(rate / q.bestAny)) : -1.0f); }
+            constexpr F f = F::CastHeal, z = F::Scroll; const int r = row0 + i; const MemW& q = w.m[m]; if (Dyn(i) >> (mStream + m) & 1u) return 0.0f;
+            const float c = T.r.cost[r], x = (B.mp - c) / B.mpMax, heal = (b & kMeas) ? T.r.heal[r] : 0.0f, rate = Rate(b, T.r.heal[r]); const bool pay = !scroll && c > 0.0f && B.mpMax > 0.0f, down = q.bits & aDowned;
+            const float p = ProdX(11, [&](int k) DN_LAMBDA -> Fac { switch (k) {
+                case 0: return If(true, scroll ? Tm<z, C::Los, f>() : Tm<f, C::Los>(), 1.0f); case 1: return If(true, scroll ? Tm<z, C::HealNeed, f>() : Tm<f, C::HealNeed>(), q.hp); case 2: return If(pay, Tm<f, C::Affordable>(), x); case 3: return If(pay, Tm<f, C::MpReserve>(), x);
+                case 4: return FitX(scroll ? Tm<z, C::ClassFit, f>() : Tm<f, C::ClassFit>(), scroll); case 5: return If(!scroll && heal > 0.0f, Tm<f, C::HealSize>(), C01(q.missing / heal)); case 6: return If(!scroll && (q.bits & aHealed), Tm<f, C::HealClaimed>(), 1.0f); case 7: return If(!scroll && q.urgX >= 0.0f, Tm<f, C::HealUrgency>(), q.urgX);
+                case 8: return If(!scroll && rate > 0.0f && q.bestAny > 0.0f, Tm<f, C::HealRate>(), C01(rate / q.bestAny)); case 9: return If(scroll, Tm<z, C::ScrollStock, f>(), static_cast<float>(Stock(i)) / 5.0f); default: return If(scroll, Tm<z, C::ScrollMpLow, f>(), Pool(2)); } });
+            if (scroll) return T.r.fw[r] * q.focus * (Eb(Tm<z, C::BoostDowned, f>(), down) * Eb(Tm<z, C::BoostFleeHeal, f>(), false)) * p;
+            return T.r.fw[r] * q.focus * (Eb(Tm<f, C::BoostDowned>(), down) * Eb(Tm<f, C::BoostFleeHeal>(), false) * Eb(Tm<f, C::BoostRecipientDying>(), q.dying) * T.r.perk[r]) * T.r.school[r] * p; }
         // one heal on one member he reaches from here, without the running decision's bonus
         [[nodiscard]] DN_FN float HealS(int i, u32 b, int m, bool scroll, float los, float best) const {
             const int r = row0 + i; const MemW& q = w.m[m]; if (Dyn(i) >> (mStream + m) & 1u) return 0.0f;
@@ -348,12 +355,14 @@ namespace Dn {
         }
         // a light on one member, to the bit (Tables.h E): the kernel ranks its lights by an exact compare. `same`: Stick's
         [[nodiscard]] DN_FN float LightX(int i, u32 b, int m, bool scroll, u32 same) const {
-            constexpr F f = F::CastBuff, q_ = F::Scroll; const int r = row0 + i; const MemW& q = w.m[m]; const float l = A[m].light, rk = static_cast<float>(A[m].bits >> 26 & 3u), dark = (A[m].bits & aDark) ? 1.0f : 0.0f, in = q.inMelee, t = Mx(0.0f, B.combatSec) / 20.0f; const bool mel = b & kMeleeB;
-            if (scroll) { if (!(E(Tm<q_, C::LightVeto, f>(), dark) > 0.0f)) return 0.0f;
-                return T.r.fw[r] * q.focus * Mom(same) * Prod(S<true>(Tm<q_, C::BuffEarly, f>(), t), mel ? S<true>(Tm<q_, C::BuffMelee, f>(), in) : -1.0f, Fit<q_, f, true>(), l >= 0.0f ? S<true>(Tm<q_, C::LightNeed, f>(), l) : -1.0f, S<true>(Tm<q_, C::LightRank, f>(), rk), S<true>(Tm<q_, C::ScrollStock, f>(), static_cast<float>(Stock(i)) / 5.0f), S<true>(Tm<q_, C::ScrollMpLow, f>(), Pool(2))); }
-            if (!(E(Tm<f, C::LightVeto>(), dark) > 0.0f)) return 0.0f; const Self o = Own<f, true>(T.r.cost[r]);
-            return T.r.fw[r] * q.focus * (E<true>(Tm<f, C::BoostBuffThreat>(), static_cast<float>(K::Min(B.nFoe, 4)) / 4.0f) * T.r.perk[r]) * Mom(same) * T.r.school[r]
-                 * Prod(S<true>(Tm<f, C::BuffEarly>(), t), mel ? S<true>(Tm<f, C::BuffMelee>(), in) : -1.0f, o.aff, o.res, Fit<f, F::kCount, true>(), (b & kConc) && w.handLost >= 0.0f ? S<true>(Tm<f, C::HandLost>(), w.handLost) : -1.0f, l >= 0.0f ? S<true>(Tm<f, C::LightNeed>(), l) : -1.0f, S<true>(Tm<f, C::LightRank>(), rk)); }
+            constexpr F f = F::CastBuff, z = F::Scroll; const int r = row0 + i; const MemW& q = w.m[m]; const float l = A[m].light, c = T.r.cost[r], x = (B.mp - c) / B.mpMax; const bool dark = A[m].bits & aDark, pay = !scroll && c > 0.0f && B.mpMax > 0.0f; if (!(Eb(scroll ? Tm<z, C::LightVeto, f>() : Tm<f, C::LightVeto>(), dark) > 0.0f)) return 0.0f;
+            const float p = ProdX(10, [&](int k) DN_LAMBDA -> Fac { switch (k) {
+                case 0: return If(true, scroll ? Tm<z, C::BuffEarly, f>() : Tm<f, C::BuffEarly>(), Mx(0.0f, B.combatSec) / 20.0f); case 1: return If(b & kMeleeB, scroll ? Tm<z, C::BuffMelee, f>() : Tm<f, C::BuffMelee>(), q.inMelee);
+                case 2: return If(pay, Tm<f, C::Affordable>(), x); case 3: return If(pay, Tm<f, C::MpReserve>(), x); case 4: return FitX(scroll ? Tm<z, C::ClassFit, f>() : Tm<f, C::ClassFit>(), scroll); case 5: return If(!scroll && (b & kConc) && w.handLost >= 0.0f, Tm<f, C::HandLost>(), w.handLost);
+                case 6: return If(l >= 0.0f, scroll ? Tm<z, C::LightNeed, f>() : Tm<f, C::LightNeed>(), l); case 7: return If(true, scroll ? Tm<z, C::LightRank, f>() : Tm<f, C::LightRank>(), static_cast<float>(A[m].bits >> 26 & 3u));
+                case 8: return If(scroll, Tm<z, C::ScrollStock, f>(), static_cast<float>(Stock(i)) / 5.0f); default: return If(scroll, Tm<z, C::ScrollMpLow, f>(), Pool(2)); } });
+            if (scroll) return T.r.fw[r] * q.focus * Mom(same) * p;
+            return T.r.fw[r] * q.focus * (E<true>(Tm<f, C::BoostBuffThreat>(), static_cast<float>(K::Min(B.nFoe, 4)) / 4.0f) * T.r.perk[r]) * Mom(same) * T.r.school[r] * p; }
         DN_FN void Buffs() {
             const int n0 = K.at[gBuff], nb = K.at[gSum] - n0, n = nb + K.at[gN] - K.at[gScBuff]; if (n <= 0) return; const int np = static_cast<int>(w.party); constexpr F f = F::CastBuff, q_ = F::Scroll;
             const float fit = Fit<f>(), fitS = Fit<q_, f>(), early = S(Tm<f, C::BuffEarly>(), Mx(0.0f, B.combatSec) / 20.0f), thr = E(Tm<f, C::BoostBuffThreat>(), static_cast<float>(K::Min(B.nFoe, 4)) / 4.0f), hand = w.handLost >= 0.0f ? S(Tm<f, C::HandLost>(), w.handLost) : -1.0f;

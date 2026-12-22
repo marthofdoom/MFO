@@ -18,8 +18,10 @@
 // every function of the dense text is inlined on the card: a call would hide that Work is shared memory (flat, slow access) and put the Decider into private memory
 #if defined(__HIP_DEVICE_COMPILE__)
 #define DN_FN MFO_HD __attribute__((always_inline))
+#define DN_LAMBDA __attribute__((always_inline))
 #else
 #define DN_FN MFO_HD
+#define DN_LAMBDA
 #endif
 namespace Dn {
     using namespace MFO::Iaus;
