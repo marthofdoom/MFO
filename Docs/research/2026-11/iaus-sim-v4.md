@@ -2684,12 +2684,29 @@ The branch then merged main `a0cfdc92`. Of the sim's inputs main changed `native
 - Outside the brief's file list (s5-plan.md 2: `Oracle.h`, `MoveWorld.h`, `sim.cpp`, docs), and not reported as a departure at the time (review F9): `ModeSet.h` (`--mode-lines`, behind the flag, default output unchanged: mode test SAME on 1 and 8 threads) and the new `tools/iaus_sim/residue_arms.py` (section 9's instrument). Both additive.
 - NOT DONE (review F9): plan S5-C item 8, "S5-F prints how often each ext move wins with order options present". It is still owed.
 
+## 31. The simulator plays the game as it ships: the ship table (slices SG-1 and SG-2, branch `feat/sim-ship-table`, 2026-12-22)
 
-## 31. The two processor benches of the ground-up GPU plan: labels (B1) and sibling merges (B2) (branch `feat/oracle-label`, 2026-12-21)
+Plan: `Docs/research/2026-12/sim-matches-game-plan.md`. The game's switch values are parsed, never typed.
+
+- **The table** is `tools/iaus_sim/shipped/ship_rows.py`: one entry for every key `native/Config.cpp` reads. `fight` = bound to a switch of the simulator, `unmodelled` = a fight reads it and the simulator has no switch (note and date required, listed in every round's summary, `lab=` pins the value the lab plays anyway), `OTHER` = no fight reads it.
+- **The generator and check** is `ship_table.py`: `--write` makes `tools/iaus_sim/ShippedGame.h` with `kShipHash`, `--check [--bin <sim>]` fails with the key's name and both values. The nine checks are in its head.
+- **In the simulator** (`Ship.h`): `--ship legacy | game | target`, `--ship-set <switch>=<v>`, `--print-shipped`. Legacy is the default until slice SG-5, so every baseline stays byte for byte. Every run says its mode and hash first, on stderr (`SHIP mode=... hash=...`). A run that is not plain legacy carries `+ship=...` in its `t2=` text and in a calibration table's identity.
+- **`--ship target` is refused today**: the hide road without the sneak stance is no position of `--stealth` (slice SG-4). `--print-shipped` prints `stealth=unplayable`.
+- **The drivers**: `ship_config.py` is the one place that states a configuration's switches (`g3`, `off`, `shipped`) and the mode. `tune_driver.py`, `edge_search.py`, `proof.sh` and `tools/gpu/dense/rec.py` read it. `tune_driver.py --ship`, `--ship-set`, `--ship-accept <hash>`. The start runs all checks on the binary and stops before any work. A folder keeps the mode it began with.
+- **The store**: `ident` holds `ship:<hash>:<mode>` and the hash of the configuration's expanded switches. No row from before is served.
+- **Under `--ship game` the three configurations are the same game** until SG-4 makes them `shipped` and `target`, so a gate over all three costs three times one.
+
+**TO ADD A SWITCH: one row in `ship_rows.py`** and its line in `Ship.h` `kSwitches`, then `ship_table.py --write` and a rebuild. A key that no fight reads: its name in `OTHER`. The suite (`test_tune_driver.py`, classes in `test_ship.py`), `proof.sh` item 0 and the drivers' start fail until it is there.
+
+**The taunt (slice SG-2).** The game ships `bTaunt` OFF. Three switches: `taunt`, `tauntReach` (`fTauntRadius`, 1024 in the game, 600 in legacy) and `tauntMaxFoes` (`iTauntMaxFoes`, 4 in the game, 0 = no cap in legacy). With a cap the foes are picked as `Taunt.cpp` picks them: his chosen foe first whatever its distance, then the nearest. With the taunt off there is no candidate (so none in the oracle's list), no gambit row, no row in the library and no taunt row in `--print-rows`. `--taunt-hidden` is not the off switch. Foes never taunt in this simulator.
+A round with the taunt off (`tune_driver.py`): `knight_floor` returns `measured: false` and the summary prints guardAll% (his guard over every blow) instead. The bands of `Playstyles.h` `kTauntBands` (`taunt_per_min`, `guard2%`) count neither for nor against a card, in the persona, the shape and the rulings. The weights only the taunt reads (`ship_config.py` `FROZEN`: the Taunt family, `t.tauntCd`, `block.guard_line`) are in no search, keep the live table's value and are listed in the summary as "not trained this round: taunt off". A round WITH the taunt and an empty floor tally still stops.
+**TO FREEZE KNOBS WITH A SWITCH: one row in `FROZEN`. TO ADD A BAND only the taunt can fill: its metric in `kTauntBands`.**
+
+## 32. The two processor benches of the ground-up GPU plan: labels (B1) and sibling merges (B2) (branch `feat/oracle-label`, 2026-12-21)
 
 The questions are gpu-ground-up-plan.md 5. Code: `tools/iaus_sim/OracleBench.h`, `Digest.h`, `DigestTest.h`, small hooks in `Oracle.h`. Everything is off by default. Scripts, raw output and tables: `_tuning/gpu-plan/ground-up/b1` and `b2`.
 
-### 31.1 The identity against the code (written before anything was run)
+### 32.1 The identity against the code (written before anything was run)
 
 The claim: the oracle's gain over IAUS in a fight equals, on average, the sum over its decisions of (value of the option it played - value of IAUS's pick). That is exact when "value" means "this one call, then IAUS for everybody to the end", when both sides start from the same state, and when EVERY call of the oracle's policy that differs from IAUS's is in the sum. The race's own leads do not mean that. Where it breaks:
 
@@ -2705,13 +2722,13 @@ Not breaks: the horizon (rollouts run to the fight's end), U at a death, twins a
 
 **The repair of all seven is to label the CALL and not the option**: copy the fight before the oracle's call. Side B is the fight as the oracle's call left it. Side A is the copy after `IausPolicy::Serve`. Both move the pump on and are then played by plain IAUS on N fresh paired streams. This at every lap that serves him, busy ones included, and at every movement window he gives an order in. Its sum has the mean of `uO - uI` exactly. Both sums are printed: `held` (the plan's) and `call` (the exact one).
 
-### 31.2 The switches
+### 32.2 The switches
 
 - `--oracle-label N` (2 or more): one `ORCLABEL` line a fight in `--mode-accept` and in the class report's oracle pass. `dU` = uO - uI of the pair, `held=sum/error`, `call=sum/error`, then the parts as `sum/error/labelled/could not be labelled`: `heldAct`, `heldOrd` (the plan's label on actions and orders), `same` (he played IAUS's pick), `other`, `busy` (3 and 4 above), `order`. `alike` = calls that left the very state IAUS's does (worth 0, nothing played). `ticks` = world steps of the races with their confirmation, of the mode leads, of the two labels. Label streams are never the race's, its confirmation's or the mode leads', and the fight itself is unchanged (`run.sh` test).
 - `--oracle-digest <file>` with `--oracle-digest-every N`: one JSON line a watched race of the subject (the race's rollouts only, not the confirmation). The state is digested every 15 ticks and at the end.
 - `--oracle-digest-loose <file>`: a second digest without the fields the file names. It is NOT sound and may never become a cut. It answers "how much more would merge if stale memory were let go, and how often is that wrong".
 - `--digest-test`: 29 rows. Copies equal in digest play on to the same end. One bit planted in any of 813 (road off) or 1289 (strict) fields moves the digest. What the digest leaves out (the report's counters, the movement pass's caches) is replaced and the fight ends the same. **To add a field to a struct the fight holds: the build breaks in `Digest.h` until the field is named there.** Name it, and mark it REPORT only when every reader has been read.
-### 31.3 B1, the verdict from the races: the plan's label is biased, the repaired one holds and is worth 1.64
+### 32.3 B1, the verdict from the races: the plan's label is biased, the repaired one holds and is worth 1.64
 
 **What was run.** The pilot's command with `--oracle-label 32`, one job a fight: archer and knight, generated set, scenarios 0 to 5, lucks 0 to 15, so 192 fights in 12 cells and 35.7 processor hours. The IAUS arm was also played alone on 4096 other lucks a cell (`b1/iaus.txt`). Table script `b1/table.py`, written before the first fight was read. Its output is `b1/t192.out` (all 192) and `b1/t96.out` (lucks 0 to 7). The binary is the one of commit `4359bf34`.
 
@@ -2727,7 +2744,7 @@ Not breaks: the horizon (rollouts run to the fight's end), U at a death, twins a
 
 A bias under 18.1 in `call` would mostly be missed (80 percent power at 2 se). The label rollouts cost 9.5 percent of the race's rollout ticks at N = 32, which is the step from 1.80 to 1.64. At other N the script extrapolates from this run's split of path and label variance (not run): N = 8 gives / 0.69, 16 / 1.13, 64 / 2.03, 128 / 2.12, 256 / 1.85.
 
-**The plan assumed 3** (low 1, high 8). The measured 1.64 falls in the plan's "1.5 to 4" line: build it, and 9 days then holds in the middle only with levers B and C beside it. Lever B is dropped (31.4).
+**The plan assumed 3** (low 1, high 8). The measured 1.64 falls in the plan's "1.5 to 4" line: build it, and 9 days then holds in the middle only with levers B and C beside it. Lever B is dropped (32.4).
 
 By class (`b1/t192.out`):
 
@@ -2742,7 +2759,7 @@ What does not fit:
 - **Archer, against the sharper reference.** The registered test is against the paired uO - uI. Against uO minus the mean of 4096 IAUS fights, which carries far less noise, the archer `call` sum is high by 19.81 +- 6.57 (3.0 se). This comparison was not the registered one, and it is one of several in the table. It is not explained. The second set (below) has to look at it.
 - **The first 96 fights** (`b1/t96.out`, the size the brief asked for): `call` -8.56 +- 8.86 (agrees), / 2.24 and / 2.05. `held` +30.64 +- 10.95 (disagrees). The ratio moves a good deal between 96 and 192 fights, so its second digit means little.
 - **Single cells** are far apart. Knight scenario 0 has a `held` mean of 302.50 against uO - uI 79.35, and there `call` has more variance than the paired fights (ratio 0.56).
-- **The plan's label could not be rolled** for 1.41 actions a fight (knight 2.82): IAUS's pick had no row (31.1, reason 6).
+- **The plan's label could not be rolled** for 1.41 actions a fight (knight 2.82): IAUS's pick had no row (32.1, reason 6).
 
 **POST HOC: a mix with the cheap IAUS baseline. Chosen after the data was seen, so it decides nothing until a second set confirms it.** `b1/mix_posthoc.py`, output `b1/mix.out`, variance pooled inside the cells:
 
@@ -2763,7 +2780,7 @@ What does not fit:
 4. The pass line: the agreement above, and the processor ratio read against the plan's own lines (under 1.5 drop it, 1.5 to 4 build it). The exact line is written into the log before the first fight.
 
 
-### 31.4 B2, sibling merges: 1.2 percent of the rollout ticks. Nothing is built
+### 32.4 B2, sibling merges: 1.2 percent of the rollout ticks. Nothing is built
 
 273 races of the subject (every 4th race of each kind, 8 classes, seeds 11 and 12 strict, 6001 and 6002 road off, the tune's cuts), 246,440 rollouts. A rollout merges at the first 15-tick mark where its digest is an earlier option's on the same stream. After a merge the two were compared again at every mark and at the end: no pair ever parted (`broken` 0).
 
@@ -2799,7 +2816,7 @@ At the plan's own ticks (0, 15, 30, 60, 150, 300) the share is 1.1 percent. Leav
 
 The first start of this bench was stopped and is not in the numbers: its digest still held fields only the report reads (leg measurements, log readouts). They were found by planting a change in every field, confirmed by reading their readers, and marked REPORT.
 
-### 31.5 Proof
+### 32.5 Proof
 
 - **Switches off, the outputs equal main's (E1, gpu-sim-plan.md 6).** 23 job shapes at 1 thread and the oracle jobs again at 4 threads, main's build against the branch's. On the merged branch (`27e81579`) against main `9712759a`: 70 outputs the same, 0 different, all 60 runs rc 0 (`_tuning/gpu-plan/ground-up/fin/e1`). Before the merge, the binary of `4359bf34` against `5c48e37f` gave the same 70 and 0 (`ground-up/e1`).
 - **`--digest-test`** on the merged build: 29 rows, 0 failed (`fin/build/digest.log`).

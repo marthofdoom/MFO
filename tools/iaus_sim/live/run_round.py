@@ -254,6 +254,9 @@ def ship_round(out, man, table, dest, smoke_ok=False, unshipped=False, accept_lo
         rid = "%s@%s" % (man["name"], os.path.basename(os.path.abspath(out)))
         ev = {"summary": p, "summary_sha256_16": hashlib.sha256(raw).hexdigest()[:16], "out": out, "bin_sha": (S.get("config") or {}).get("bin_sha"),
               "verdict": verdict, "smoke": bool((S.get("config") or {}).get("smoke"))}
+        ship = (S.get("config") or {}).get("ship")
+        if ship:   # which game the round's fights played (ship_config.py); a summary from before the ship table has none
+            ev["ship"] = {k: ship.get(k) for k in ("mode", "set", "hash")}
         t = lt.apply(table, man["name"], rid, delta, S["live"]["sha"], ev, oracle_gap=round_record(S, delta), dest=dest)   # the files under the same lock (F10)
     except Refused as e:
         say("NOTHING SHIPPED: %s" % e)

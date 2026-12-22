@@ -46,7 +46,7 @@ about 60 to 170 ns, not 17.7. W0's world slice holds at 29 ns.
    the raw end score of a few fights (ASSUMED 3 times fewer oracle fights, bench B1). (b) Sibling rollouts that have become the same
    state are played once (MEASURED 40% duplicates, ASSUMED half of their ticks saved, bench B2). (c) Luck is keyed by event, so paired
    options stay paired longer (ASSUMED 1.15, tested in slice W-a).
-   **Measured since (2026-12-22, `iaus-sim-v4.md` 31):** (a) is worth 1.6 in processor time, not 3, and about 2.7 if a mix found after
+   **Measured since (2026-12-22, `iaus-sim-v4.md` 32):** (a) is worth 1.6 in processor time, not 3, and about 2.7 if a mix found after
    the fact holds on a second set (B1). (b) merges 1.2 percent of the rollout ticks and is dropped (B2). (c) is still ASSUMED.
 4. **The card is a screen, the processor is the judge.** The real fight stays on the processor in the reference text. The card plays the
    race's rollouts from roots the processor sends. Every option the oracle actually plays in place of IAUS's pick is confirmed on fresh
@@ -498,11 +498,11 @@ proven unchanged by E1 on the 23 jobs): at each decision where the played option
 - under 1.5, or the means disagree: drop it. Then 9 days is out of reach on one card without the arm ruling (decision 4). Say so
   that day.
 
-**B1's outcome (2026-12-22, `iaus-sim-v4.md` 31.3).** 192 fights. The label described above (the plan's, printed as `held`) is biased
-by +42.1 +- 8.4 and is rejected. The repaired label (`call`: the whole call, not the option, `iaus-sim-v4.md` 31.1) agrees with uO - uI
+**B1's outcome (2026-12-22, `iaus-sim-v4.md` 32.3).** 192 fights. The label described above (the plan's, printed as `held`) is biased
+by +42.1 +- 8.4 and is rejected. The repaired label (`call`: the whole call, not the option, `iaus-sim-v4.md` 32.1) agrees with uO - uI
 within -0.1 +- 6.5. At N = 32 it needs 1.80 times fewer fights and 1.64 times less processor time. That is the "1.5 to 4" line above,
 without lever B beside it. A half-and-half mix with the cheap IAUS baseline read about 3.0 times fewer fights (about 2.7 in processor
-time), chosen after the data was seen: it needs a second set (31.3 says how it must be run).
+time), chosen after the data was seen: it needs a second set (32.3 says how it must be run).
 
 **B2. Sibling merges (lever B). Processor only.** A diagnostic digest of the rollout's `Fight` at fixed ticks, on about 200 decisions
 with the race's own cuts. Report the share of rollout ticks after a merge point, by road and class, and the share already equal at
@@ -511,7 +511,7 @@ tick 0.
 - 10 to 25%: build only "equal at tick 0 or 15 is raced once" on the processor side of the race.
 - under 10%: nothing is built, the time table's merge row is 1.0.
 
-**B2's outcome (2026-12-22, `iaus-sim-v4.md` 31.4).** 1.2 +- 0.1 percent of the rollout ticks lie after a merge (273 races, 246,440
+**B2's outcome (2026-12-22, `iaus-sim-v4.md` 32.4).** 1.2 +- 0.1 percent of the rollout ticks lie after a merge (273 races, 246,440
 rollouts). This is the "under 10%" line: nothing is built and the merge row is 1.0.
 
 **B3. The unmeasured half of the strict tick. Card.** In the reviewer's order: first the window's Open and Place (with Paths, Asks and
@@ -540,12 +540,12 @@ slow spot" as a standing tool.
 
 | Slice | What | Files | Tier | Acceptance | Needs |
 |---|---|---|---|---|---|
-| **B1, B2** | the two processor benches of section 5 | `Oracle.h` (switches, default off), scripts under `_tuning/gpu-plan/ground-up/` | B | E1: 23 jobs unchanged with the switches off. The reports | nothing. **Start now**. **DONE 2026-12-22** (`iaus-sim-v4.md` 31): B1 1.64 at N = 32, B2 nothing to build |
+| **B1, B2** | the two processor benches of section 5 | `Oracle.h` (switches, default off), scripts under `_tuning/gpu-plan/ground-up/` | B | E1: 23 jobs unchanged with the switches off. The reports | nothing. **Start now**. **DONE 2026-12-22** (`iaus-sim-v4.md` 32): B1 1.64 at N = 32, B2 nothing to build |
 | **D1** | the dense decision made complete: drinks, buff potions, food, the move-only heal list, the ranked list for the window, the posture layer, `moveAsk` and the other refused roads, the cap of 2.5. Moved to `tools/gpu/dense/`. Boards re-recorded with the tune's flags, strict included | `tools/gpu/dense/*`, the recorder | A | level D on the tune's boards with at most 1% refused. Time a decision printed, card and one host thread | W0 + W1 merged with the review's fixes |
 | **R1** | the drift gate of 3.3 around it. `klint` rule "no formula in the dense text" | `tools/gpu/accept/dense.sh`, `tools/gpu/klint.py`, `dllequiv` fill table | A (it guards the DLL's rules) | coverage complete, all D and gate plants caught | D1 (may be one pass with it if D1 is small) |
 | **C1** | **the first usable speed-up:** dense decision and complete dense snapshot in the CPU sim behind `--decide dense`, used for ROLLOUTS only. The real fight, `Choose` and `FreshOf` stay on the kernel text. Refused boards fall to the kernel text | `Policy.h`, `Oracle.h` (which text a rollout uses), `sim.cpp` | B | level F on 8 classes, level R on the 172 dumped roots + 2,000 new ones, time printed against base | R1 |
 | **E0** | the race's seam: `RunRace`'s cell loop (`Oracle.h:583-587`) becomes "ask a look of cells, get utilities". Processor backend = today's loop. A thread a fight in flight | `Oracle.h`, `sim.cpp`, `ModeSet.h` (a job plays its fights in flight, not serially: review R5 of the arms) | A (threading) | E1: outputs bit equal at 1 and 16 threads on the 23 jobs | B1 merged |
-| **Q1** | lever A in the judge: labels, the IAUS baseline, the sequential cell, `mode_accept.py` reading. **Processor only, so it can run before any device slice** | `Oracle.h`, `ModeSet.h`, `mode_accept.py`, `residue_arms.py` | B | B1's identity again on a second set. Old and new reading side by side on one arm | B1's result, decision 2. **After B1:** the reading is the mix of the `call` label and the IAUS baseline, weight fixed at 0.5 beforehand, N = 32 or 64, used only after a second set confirms it (`iaus-sim-v4.md` 31.3) |
+| **Q1** | lever A in the judge: labels, the IAUS baseline, the sequential cell, `mode_accept.py` reading. **Processor only, so it can run before any device slice** | `Oracle.h`, `ModeSet.h`, `mode_accept.py`, `residue_arms.py` | B | B1's identity again on a second set. Old and new reading side by side on one arm | B1's result, decision 2. **After B1:** the reading is the mix of the `call` label and the IAUS baseline, weight fixed at 0.5 beforehand, N = 32 or 64, used only after a second set confirms it (`iaus-sim-v4.md` 32.3) |
 | **W-a** | the batch world's frame: `Schema.h`, the import from `Fight`, the digest, Philox keys (both keyings), `Stages.h`, the timed launch layer with the guard and duty of section 8 and a hard 20 ms check on every launch, `stages.tsv`, tapes. W0's stages moved in | `tools/gpu/engine/*` (new), from `tools/gpu/w0`, `w1/Dev.h` | A | level S on W0's 1,618 fight starts. Cells bit equal across slot, batch, duty, pause. Guard plants | B3's report |
 | **W-b** | the mechanics W0 left out: effects, spells and areas, shots, hazards, summons and late spawns, potions, downs and claims, commands, detection, the env step. One mechanism scene each against `World.h` | `tools/gpu/engine/stages/*` | A | level S. Each scene inside its registered bound. S and F plants | W-a |
 | **W-c** | the complete snapshot, the dense decision, act start and postures as stages 4 to 6. Lean tallies, `Utility`, end, retire and refill | the same | A | level D inside the engine, level F on 8 classes road off | W-b, R1 |
@@ -625,7 +625,7 @@ In build order of the device road:
 | luck by event, and the G9 loop | 38 | **5.9** | 1.0 | lever C. G9's own gain is NOT counted: nobody can promise it |
 | the same with 6 arms in place of 17 (decision 4) | 13 | **2.1** | 0.4 | scope, marth's |
 
-**Recomputed 2026-12-22 with what is measured** (B1, B2: `iaus-sim-v4.md` 31. D1: the coordinator's note at the top).
+**Recomputed 2026-12-22 with what is measured** (B1, B2: `iaus-sim-v4.md` 32. D1: the coordinator's note at the top).
 
 `T = (R + C) / (S + P)`, `R = 84.6 / (F_out x F_in)`, `C = 89 x k / F_out`, k = 0.11 with labels, 0.06 without.
 F_in of merges = 1.0 (measured). F_out = 1.6 (measured), or 2.7 (the mix, post hoc, not confirmed). P = 1.1 (measured) in all three
@@ -732,8 +732,8 @@ gives a false result, as `plant.sh` did on 12-21), so a round's limits are CPU t
 ## 10. Not verified, and where I am least sure
 
 - **Lever A's size.** The identity is standard. Whether the commitment, the pending option and the incumbent rule keep it exact here,
-  and how noisy the sum is across fights, is not measured. It carries the middle column. B1 first. (Measured since: `iaus-sim-v4.md` 31.3.)
-- **How early twins merge.** 40% is the share of equal END scores. The saving is in ticks after the states became equal. (Measured since: 1.2 percent, 31.4.)
+  and how noisy the sum is across fights, is not measured. It carries the middle column. B1 first. (Measured since: `iaus-sim-v4.md` 32.3.)
+- **How early twins merge.** 40% is the share of equal END scores. The saving is in ticks after the states became equal. (Measured since: 1.2 percent, 32.4.)
 - **S.** About two thirds of the strict tick on the card is still assumed, and the review already took a third off W1's figure.
 - **The complete dense decision's time** (160 ns is the reviewer's guess) and whether D1 reaches 1% refusals.
 - **The import of a `World.h` fight into another world model** before slice Z. If level R fails there, O1 waits for Z.

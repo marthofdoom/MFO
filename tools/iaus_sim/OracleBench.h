@@ -1,5 +1,5 @@
 #pragma once
-// iaus_sim/OracleBench.h -- the two processor benches of the ground-up GPU plan (Docs/research/2026-12/gpu-ground-up-plan.md 5; the identity checked, the results: iaus-sim-v4.md 31). HOST-ONLY,
+// iaus_sim/OracleBench.h -- the two processor benches of the ground-up GPU plan (Docs/research/2026-12/gpu-ground-up-plan.md 5; the identity checked, the results: iaus-sim-v4.md 32). HOST-ONLY,
 // both OFF by default. Neither changes a pick, a draw or a line of the ordinary output: they play extra rollouts on streams nobody else reads, or only look.
 //
 // B1, `--oracle-label N`: THE ORACLE'S GAIN READ FROM ITS DECISIONS. Two sums a fight, printed as one ORCLABEL line, each with its error:
@@ -9,7 +9,7 @@
 //          V(the same fight as IAUS's own call would have left it), V = IAUS for everybody to the end. So the CALL is labelled, not the option: at every lap that serves
 //          a follower the oracle drives and at every movement window it orders at. Split by what the call was: same (he played IAUS's pick), other, busy (his body was
 //          not free: the oracle leaves him be, IAUS decides), order. A call that leaves the very state IAUS's does (Digest.h) is worth 0 and plays nothing.
-//   Why held is not exact: iaus-sim-v4.md 31.1.
+//   Why held is not exact: iaus-sim-v4.md 32.1.
 // B2, `--oracle-digest <file>` [`--oracle-digest-every N`]: SIBLING MERGES. The rollouts of the subject's races are digested every kEvery ticks and at the end (MergeWatch),
 // one JSON line a race: how many ticks lie after the point where a rollout is the same fight as an earlier option's on the same stream.
 #include "iaus_sim/Digest.h"

@@ -231,7 +231,7 @@ namespace Sim {
         sn.blockRoad = g_blockRoad || (g_t2.block && sn.meleeInRightHand && self.spec->melee.Has());
         sn.guardHeld = g_t2.block && self.act == Act::Block && self.actIaus && F.now < self.blockUntil;
         sn.equippedSpell = g_t2.range ? c.handSpell : 0u; sn.equippedSpellOther = g_t2.range && g_t2.hands ? c.handSpell2 : 0u; sn.touchSpent = g_t2.range && F.TouchSpent(c); sn.chosenCast = g_t2.range && g_t2.hands ? c.chosenForm : 0u;   // card H4: Snapshot::equippedSpell (MODEL: the last book spell he cast is the one in his hand)
-        sn.tauntEnabled = c.gate.taunt; sn.tauntReach = 600; sn.combatSec = static_cast<float>(F.now); sn.scrollRoad = F.scrollRoad;
+        sn.tauntEnabled = g_taunt && c.gate.taunt; sn.tauntReach = g_tauntReach; sn.combatSec = static_cast<float>(F.now); sn.scrollRoad = F.scrollRoad;
         // card I6: no taunt candidate while his attempt is in flight or a foe is still pinned to him (Taunt::Busy)
         if (F.tauntVisible) { sn.tauntBusy = self.act == Act::Taunt && F.now < self.actEnd; for (const Body& o : F.b) if (o.role == Role::Foe && o.alive && o.tauntBy == self.c.id && F.now < o.tauntUntil) sn.tauntBusy = true; }
         // a heal of his own in flight: the hand it stands on is held, and the stream is live on its recipient
@@ -409,7 +409,7 @@ namespace Sim {
             F.StartSwing(x, *tg, Act::Power, true); return Fired::Yes; }
         case Family::Taunt: {
             if (bodyHeld) return Fired::Declined;
-            if (Fight::Dist(x, *tg) > 600.0f) return Fired::Declined;
+            if (Fight::Dist(x, *tg) > g_tauntReach) return Fired::Declined;
             take(Act::Taunt, TM::taunt, TM::taunt * 0.7); peel();
             if (subj) { ++t.taunts; if (F.now < tg->tauntUntil) ++t.tauntRedundant;
                 if (static_cast<float>(tg->c.level) > 1.3f * static_cast<float>(x.c.level)) ++t.tauntsOutmatched;

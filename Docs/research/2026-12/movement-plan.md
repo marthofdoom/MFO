@@ -26,6 +26,11 @@ The owner's direction, 2026-12-21: everything that alters training data is done 
   (`t.orderLeashPin`, `t.orderLeash`) is for spots with such a reason (doorway, cover, hiding, out of an area spell, a clear bow line). Every other spot is loose: drift of about 500 units and
   walking back is normal fighting, not a defect. Serving `kMove_AttackInPlace` and stopping running attack chains are NOT planned until a tactical spot is shown to need them. K2 must model the
   same split, or the simulator trains on tighter holding than the game asks for. "He never arrives" is a separate question and stays open.
+- **marth, 2026-12-22, on the Deck results** (hold one spot: 88% of the time inside 64 units, farthest 213; the same in close combat: 45%): "I woudl say both of the
+  movement ones are close enough for general use. One spot in close combat isnt even really possibel for a player, its likely only a defending knight would succeed. Thus its
+  strength". So no engine work to tighten melee holding for everybody. The self-tests `strict.keep` and `strict.stand_melee` get marks for general use (drift of about 500
+  units). In the simulator an ordinary melee fighter must not hold a spot perfectly. Holding firm belongs to the knight line
+  while guarding, and a Great Knight does it at least as well as a Knight ("probably better", marth).
 - **Trailer of the plan's commit** names Fable, its author.
 
 ## 0. The short version

@@ -112,6 +112,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import store as storemod  # noqa: E402  (tools/iaus_sim/store.py: the result store, S1a item 2)
+import ship_config as shipcfg  # noqa: E402  (which game the driver plays: --ship, the configurations' switches)
 import importlib.util as _ilu  # noqa: E402
 _spec = _ilu.spec_from_file_location("mfo_live_table", os.path.join(os.path.dirname(os.path.abspath(__file__)), "live", "table.py"))
 livetab = _ilu.module_from_spec(_spec)   # tools/iaus_sim/live/table.py: THE LIVE TABLE (CA-1), loaded by path so live/ never shadows a module name
@@ -161,7 +162,7 @@ SPEC_RULE_TEXT = """SPECIALIZED RULE (train world L; fixed before any specialize
   built-in world and are PLACEHOLDERS on L until a round measures L's own J spread.
   places (v4): L's train places (the hash split) for every search and gate, L's hash-held-out places and held-out books for the held-out
   checks; L's disjoint held-out places (<L>/heldout) are read by no stage of this round."""
-CONFIGS = {"g3": [], "off": ["--stealth", "off"], "shipped": ["--stealth", "off", "--no-fill-swing", "--no-estimates"]}
+CONFIGS = shipcfg.CONFIGS   # ship_config.py: the one place that states a configuration's switches (g3, off, shipped) and the ship mode
 BETA1_TREE = "melee,ranged,mage,knight,warrior,mercenary,archer,thief,evoker,conjurer,healer,warlock".split(",")
 BASE = ["melee-off", "ranged-off", "mage-off"]
 CELLS = BETA1_TREE + BASE
@@ -310,12 +311,14 @@ def sha(path):
     return _HASH[k]
 
 
-def ident(world, binary=None, loot=False):
+def ident(world, binary=None, loot=False, cfg="g3"):
     """EVERYTHING a result of this world depends on besides its arguments: the simulator binary (PotionWorth.h and every curve are
     compiled into it), the world's .sim.json and .combatmods.json, and its potion-worth table. Part of every cache key, so a result
     measured on another binary, another list extract or another potion table is never replayed as this one's. loot: a run of the loot
     world (`epi:` / `lootrep:`): with --loot-places it also depends on <set>.loot.json and, in every --world, on the library of places."""
-    out = ["bin:" + sha(binary or A.bin)]
+    # The ship mode, the hash of the game's switches and the configuration's expanded switches (sim-matches-game-plan.md 3.7, trap T2): a key holds only the
+    # configuration's NAME. No key from before the ship table has them, so none of its rows is served. Loot episodes hold fights too; logistics rows carry them for one rule.
+    out = ["bin:" + sha(binary or A.bin), shipcfg.identity(), shipcfg.config_ident(cfg)]
     places = (getattr(A, "loot_places", "") or "") if loot else ""
     if getattr(A, "world", "") == "v4" or places:   # the library of places is test input like a list: another library is another world
         out.append("env:" + env_ident())
@@ -409,12 +412,13 @@ def pooled(classes):
 
 def key_of(world, classes, cfg, curves, sets, binary):
     classes = pooled(classes)
+    cfg = shipcfg.same_as(cfg)   # two names with the same switches are one run and one row (ship_config.py)
     extra = ["uses:" + sha(uses_path())] if classes.startswith("logi:") else []   # a loot run also depends on the combat world's use counts
     if classes.startswith("epi:"):
         extra = ["loot-places:" + (getattr(A, "loot_places", "") or "fixtures"), "eps:%d" % CFG["loot_eps"]]   # sim v4 batch L: an episode run depends on where it is played
     if classes.startswith(("epi:", "logi:")) and LIVE_LOOT:   # CA-1: the live loot-side values (not in the wrapper, so not in ident)
         extra.append("liveloot:" + hashlib.sha256(LIVE_LOOT.encode()).hexdigest()[:16])
-    return json.dumps([world, classes, cfg, sorted(curves), sets or "", ident(world, binary, loot=classes.startswith("epi:"))] + extra, separators=(",", ":"))
+    return json.dumps([world, classes, cfg, sorted(curves), sets or "", ident(world, binary, loot=classes.startswith("epi:"), cfg=cfg)] + extra, separators=(",", ":"))
 
 
 V4_TRAIN = ["--env-set", "all", "--env-hold", "train", "--books", "field"]   # the tune's world since sim v4 batch C: the library's train places, field-size books
@@ -491,13 +495,15 @@ def env_index():
 
 
 def world_flags(world, sim_flags, env_set="all"):
-    """The simulator switches of every run: `--world <v2|v3|v4>` first, then (v4) the library's TRAIN places and field-size books, then
+    """The simulator switches of every run: `--ship <mode>` (ship_config.py, always said), `--world <v2|v3|v4>`, then (v4) the library's TRAIN places and field-size books, then
     --sim-flags (so `--sim-flags "--books lab"` or "--env-hold all" still wins). --sim-flags may not name the world itself.
     env_set: the set of places (v4). "all" = V4_TRAIN (the generalized round); a specialized round (D4 = A) plays its list's own set."""
     flags = (sim_flags or "").split()
     if "--world" in flags:
         raise SystemExit("--sim-flags may not carry --world: use the driver's own --world v2|v3|v4")
-    return ["--world", world] + ((["--env-set", env_set] + V4_TRAIN[2:]) if world == "v4" else []) + flags
+    if "--ship" in flags or "--ship-set" in flags:
+        raise SystemExit("--sim-flags may not carry --ship or --ship-set: use the driver's own, they are part of the round's identity")
+    return shipcfg.ship_args() + ["--world", world] + ((["--env-set", env_set] + V4_TRAIN[2:]) if world == "v4" else []) + flags
 
 
 def hold_bin(binary=None):
@@ -576,7 +582,8 @@ def run_worker(cmd):
 # A worker's job joins the simulator's stderr to its stdout (sim.cpp main, --serve). A direct run's text is stdout only, so a text run on a
 # worker drops the lines the simulator writes to stderr in a normal run, and its text is the direct run's byte for byte (S1a item 6;
 # proven on every text kind, s1a-driver log). One table: a new stderr line of a normal run is a row here, else it would be stored.
-STDERR_LINES = (re.compile(r"^ENV SKIPPED \d+ anomalous place\(s\):.*\n", re.M),)
+STDERR_LINES = (re.compile(r"^ENV SKIPPED \d+ anomalous place\(s\):.*\n", re.M),
+                re.compile(r"^SHIP mode=\w+ hash=.*\n", re.M))   # Ship.h Line(): every run says which game it played
 
 
 def worker_stdout(out):
@@ -607,10 +614,12 @@ def jmany(reqs):
     """reqs: list of (world, classes, cfg, curves, sets, binary, seeds). Runs what the cache lacks, all at once; returns per-request
     lists of (J, switches, minutes), in seed order."""
     futs, served = [], []
+    asked = {}   # key -> {seed this batch looked for: (source, value) served from another binary, or None}. A key asked twice (two configurations, one command) runs once
     for world, classes, cfg, curves, sets, binary, seeds in reqs:
         k = key_of(world, classes, cfg, curves, sets, binary)
+        done = asked.setdefault(k, {})
         have = STORE.rows(k, seeds)
-        miss = [s for s in seeds if s not in have]
+        miss = [s for s in seeds if s not in have and s not in done]
         reused, checks = (REUSER.rows(k, miss, binary or A.bin) if miss and REUSER else ({}, []))   # S1a item 3: another binary's rows of the same behaviour
         if reused and getattr(REUSE_SEEN, "srcs", None) is not None:
             REUSE_SEEN.srcs.update(y for y, _ in reused.values())   # review-s1a F3: the liveness carry records what fed it
@@ -627,15 +636,16 @@ def jmany(reqs):
             raise RuntimeError("--store-only: %d seed(s) of %s are not in the store" % (len(run), k[:300]))
         for i in range(0, len(run), 8):
             futs.append(POOL.submit(run_chunk, k, cmd, sorted(run[i:i + 8])))
-        served.append((k, seeds, reused, checks))
+        done.update({s: reused.get(s) for s in miss})
+        served.append((k, seeds, done, checks, reused))
     for f in futs:
         f.result()
     out = []
-    for k, seeds, reused, checks in served:
+    for k, seeds, done, checks, reused in served:
         got = STORE.rows(k, seeds)
         if checks:
             REUSER.confirm(k, {s: (reused[s][0], reused[s][1], got[s]) for s in checks})   # exact equality, or the pair is poisoned and the run STOPS
-        out.append([got[s] if s in got else reused[s][1] for s in seeds])
+        out.append([got[s] if s in got else done[s][1] for s in seeds])
     return out
 
 
@@ -1122,6 +1132,9 @@ def finish_emits():
 
 def save_summary():
     SUMMARY["sight_skipped"] = [] if ALLOW_SIGHT_KNOBS else sorted(set(SIGHT_SKIPPED))   # review F11: what the skip list kept out of this run's search
+    if not shipcfg.is_on("taunt"):   # ONLY then (a round with every road keeps its summary's keys)
+        SUMMARY["not_trained"] = {why: sorted(set(NOT_TRAINED.get(why, ())) | set(SUMMARY.get("not_trained", {}).get(why, []))) for why in sorted(set(NOT_TRAINED) | set(SUMMARY.get("not_trained", {})) | {"taunt off"})}
+        SUMMARY["bands_not_measured"] = {"taunt off": sorted(taunt_bands())}
     json.dump(SUMMARY, open(os.path.join(A.out, "summary.json"), "w"), indent=1)
     open(os.path.join(A.out, "summary.md"), "w").write(render_md())
 
@@ -1247,6 +1260,25 @@ def load_cards():
     return CARDS
 
 
+_TAUNT_BANDS = []
+
+
+def taunt_bands():
+    """The bands only his own taunt can fill, parsed from Playstyles.h kTauntBands (the simulator's own list, never copied here)."""
+    if not _TAUNT_BANDS:
+        m = re.search(r"kTauntBands\[\] = \{([^}]*)\}", open(os.path.join(HERE, "Playstyles.h")).read())
+        names = re.findall(r'"([^"]+)"', m.group(1)) if m else []
+        if not names:
+            raise RuntimeError("Playstyles.h kTauntBands: not found: the card parser needs updating")
+        _TAUNT_BANDS.extend(names)
+    return _TAUNT_BANDS
+
+
+def band_measured(metric):
+    """Playstyles.h BandMeasured: with the taunt off its bands are judged neither for nor against."""
+    return shipcfg.is_on("taunt") or metric not in taunt_bands()
+
+
 def band_viol(v, lo, hi):
     return lo - v if v < lo else v - hi if v > hi else 0.0
 
@@ -1277,7 +1309,7 @@ def persona(cls, m):
         raise RuntimeError("persona: class %s (%s) has no row in Playstyles.h" % (cls, card_alias().get(cls, cls)))
     tot, var, n = 0.0, 0.0, 0
     for metric, lo, hi, _ in card["bands"]:
-        x = pm_get(m, SCHEMA_RAW.get(metric, metric))
+        x = pm_get(m, SCHEMA_RAW.get(metric, metric)) if band_measured(metric) else None
         if x is None:
             continue
         c, scale = band_credit(x[0], lo, hi)
@@ -1386,6 +1418,9 @@ def card_potion_read(cls, a, n):
         raise RuntimeError("card_potion_gate: class %s (%s) has no row in Playstyles.h: its identity cannot be gated" % (cls, card_alias().get(cls, cls)))
     fails, crow, prow = [], [], []
     for metric, lo, hi, ln in card["bands"]:   # THE PER-BAND ROWS: informational since sim batch T2 (the card's description; `ok` = within CARD_SLACK of the start)
+        if not band_measured(metric):
+            crow.append({"metric": metric, "line": ln, "verdict": "not measured: taunt off"})
+            continue
         raw = SCHEMA_RAW.get(metric, metric)
         x, y = pm_get(a, raw), pm_get(n, raw)
         if x is None and y is None:
@@ -1523,6 +1558,20 @@ def sight_gated(name):
     return len(parts) >= 2 and not name.startswith("t.") and parts[1] in SIGHT_GATED_CONS
 
 
+NOT_TRAINED = {}   # why -> the knobs kept out of this run's searches (ship_config.py FROZEN); in the summary, so nobody reads their live values as tuned here
+
+
+def not_searched(name):
+    """The one filter of every search: the sight list, and the weights of a road this round's game does not have (frozen at the live value)."""
+    if sight_gated(name):
+        SIGHT_SKIPPED.append(name)
+        return True
+    why = shipcfg.frozen(name)
+    if why:
+        NOT_TRAINED.setdefault(why, set()).add(name)
+    return bool(why)
+
+
 def all_knobs():
     """Every knob a class row can carry, each with its candidate values INSIDE its valid range. From the simulator's --list-uses."""
     txt = text_run("list-uses", [A.bin, "--list-uses"])
@@ -1541,8 +1590,7 @@ def all_knobs():
                 continue
             seen.add((f, c))
             name, pre = "%s.%s" % (fn, cn), "{c}:%d.%d." % (f, c)
-            if sight_gated(name):
-                SIGHT_SKIPPED.append(name)
+            if not_searched(name):
                 continue
             def add(suffix, param, shared, vals, meta):
                 if uniq(vals, shared):
@@ -1583,7 +1631,7 @@ def all_knobs():
                 # two SetCurveParam lines). A single midpoint moves the crossover only half way, so coordinate descent cannot reach a far edge.
                 knobs.append(("equip.crossover", "{c}:equip.crossover={v}", b, [round(b * k, 5) for k in (0.25, 0.35, 0.5, 0.75, 1.33)]))
                 KNOB_META["equip.crossover"] = ("mul", 0.02, 1.0, False)
-        elif len(p) == 4 and p[0] == "FAMILY" and float(p[3]) > 0.0 and p[2] not in ("use_scroll", "equip"):
+        elif len(p) == 4 and p[0] == "FAMILY" and float(p[3]) > 0.0 and p[2] not in ("use_scroll", "equip") and not not_searched("family." + p[2]):
             knobs.append(("family." + p[2], "{c}:family.%s={v}" % p[1], 1.0, [0.75, 0.87, 1.15, 1.33]))   # the class's multiplier on a whole family: small on purpose (the class card)
             KNOB_META["family." + p[2]] = ("mul", -INF, INF, False)
     return knobs, gates
@@ -1606,11 +1654,16 @@ def class_knobs(cls, knobs):
 
 
 # ── the acceptance path (one place: sweeps, re-judgements and re-confirmations all go through it) ────────────────────────────
-def knight_floor(world, cls, curves, sets=None):
-    out = {}
+def knight_floor(world, cls, curves, sets=None, report=False):
+    """His guard under two or more foes HE taunted. With the taunt off there is no such blow: {"measured": False, "why": ...}, never a number (and no run, unless
+    report: then guardAll, the share of ALL the blows on him that meet his guard, per config). A round WITH the taunt and an empty tally still stops (trap T7)."""
+    taunt = shipcfg.is_on("taunt")
+    if not taunt and not report:
+        return {"measured": False, "why": "taunt off"}
+    out = {} if taunt else {"measured": False, "why": "taunt off", "guardAll": {}}
     for cfg in ("g3", "shipped"):
         num = den = 0.0
-        why = [0.0] * 6
+        why, all_rows = [0.0] * 6, []
         def one(seed):
             cmd = [A.bin, "--no-json", "--threads", "1", "--classes", cls, "--seed", str(seed), "--fights", "8", "--rating", "0", "--guard-why", "--baseline", "/dev/stdout"] + world_args(world) + CONFIGS[cfg]
             for c in curves:
@@ -1620,18 +1673,36 @@ def knight_floor(world, cls, curves, sets=None):
             return text_run("floor:" + json.dumps(cmd[1:]), cmd, world)
         for txt in list(POOL.map(one, range(1, CFG["floor_seeds"] + 1))):   # all seeds at once; a failed run raises here
             rows = {}
-            for m in re.finditer(r"^%s\|([^|]+)\|(guard2%%|inc2/f|ung2[a-z]+%%)=([-0-9.e]+)" % re.escape(cls), txt, re.M):
+            for m in re.finditer(r"^%s\|([^|]+)\|(guard2%%|inc2/f|guardAll%%|inc/f|ung2[a-z]+%%)=([-0-9.e]+)" % re.escape(cls), txt, re.M):
                 rows.setdefault(m.group(1), {})[m.group(2)] = float(m.group(3))
+            all_rows += rows.values()
             for r in rows.values():
                 n = r.get("inc2/f", 0.0)
                 num += r.get("guard2%", 0.0) * n
                 den += n
                 for i, nm in enumerate(("ung2stagger%", "ung2rest%", "ung2hurt%", "ung2drink%", "ung2busy%", "ung2free%")):
                     why[i] += r.get(nm, 0.0) * n
+        if not taunt:
+            blows = sum(r.get("inc/f", 0.0) for r in all_rows)
+            out["guardAll"][cfg] = round(sum(max(0.0, r.get("guardAll%", 0.0)) * r.get("inc/f", 0.0) for r in all_rows) / blows, 1) if blows > 0.0 else None
+            continue
         if not den > 0.0:   # no blow under two or more own-taunted foes in any fight: the tally measured nothing, and "nothing" must never read as a floor that holds
             raise RuntimeError("Knight floor: %s on %s (%s) has no blow under 2+ own-taunted foes in %d seeds: the tally is empty (wrong class, a broken taunt road, or a changed output format)" % (cls, world, cfg, CFG["floor_seeds"]))
         out[cfg] = round(num / den, 1)
         out[cfg + "_why"] = dict(zip(("staggered", "rest_after_hold", "hurt_drinks_first", "drinking", "mid_action", "free"), [round(x / den, 1) for x in why]))
+    return out
+
+
+def floor_fails(o, n, row, key, say):
+    """The floor rule on two knight_floor reads (start, new): fills row[key/config], returns the failures (say(config, start, new) = the text). Not measured: said, no verdict."""
+    if n.get("measured") is False:
+        row[key] = "not measured: " + n["why"]
+        return []
+    out = []
+    for g in ("g3", "shipped"):
+        row["%s/%s" % (key, g)] = [o[g], n[g]]
+        if n[g] < 60.0 and (o[g] >= 60.0 or n[g] < o[g] - 0.5):
+            out.append(say(g, o[g], n[g]))
     return out
 
 
@@ -1712,10 +1783,7 @@ def judge(cls, kept, spec, train_d=None, forced=False, fresh0=4001, sets=None, b
         for kc in ([cls] if cls in KNIGHTS else ["knight"]):
             for w in A.worlds:
                 o, n = knight_floor(w, kc, kept, base_sets), knight_floor(w, kc, cur, sets)
-                for g in ("g3", "shipped"):
-                    fl["%s/%s/%s" % (kc, w, g)] = [o[g], n[g]]
-                    if n[g] < 60.0 and (o[g] >= 60.0 or n[g] < o[g] - 0.5):
-                        fails.append("Knight guard floor: %s on %s %s %.1f -> %.1f" % (kc, w, g, o[g], n[g]))
+                fails += floor_fails(o, n, fl, "%s/%s" % (kc, w), lambda g, a, b: "Knight guard floor: %s on %s %s %.1f -> %.1f" % (kc, w, g, a, b))
         row["steps"]["knight_floor"] = fl
     row["accepted"] = not fails
     row["why"] = ("FENCE HOLDS: holdout, many-seed gates, cross-world on fresh seeds" if fence else "ACCEPTED: holdout, many-seed gates, cross-world on fresh seeds") if not fails else "; ".join(fails)
@@ -4002,8 +4070,7 @@ def stage_globals():
     seeds = range(5001, 5001 + CFG["global_seeds"])
     rows = []
     for name, shipped, vals in (GLOBALS[:1] if CFG["force"] else GLOBALS):
-        if sight_gated(name):
-            SIGHT_SKIPPED.append(name)
+        if not_searched(name):
             continue
         for v in (vals[:1] if CFG["force"] else vals):
             st = "%s=%s" % (name, v)
@@ -4049,10 +4116,7 @@ def stage_globals():
                 kf = {}
                 for w in A.worlds:   # a shared value moves the Knight's fights too: his guard floor must hold with it
                     o, n = knight_floor(w, "knight", curves), knight_floor(w, "knight", curves, st)
-                    for g in ("g3", "shipped"):
-                        kf["%s/%s" % (w, g)] = [o[g], n[g]]
-                        if n[g] < 60.0 and (o[g] >= 60.0 or n[g] < o[g] - 0.5):
-                            fails.append("Knight guard floor on %s %s %.1f -> %.1f" % (w, g, o[g], n[g]))
+                    fails += floor_fails(o, n, kf, w, lambda g, a, b: "Knight guard floor on %s %s %.1f -> %.1f" % (w, g, a, b))
                 row["knight_floor"] = kf
                 if fails:
                     row["verdict"] = "REJECTED: " + "; ".join(fails)
@@ -4110,7 +4174,10 @@ def stage_floor():
     out = {}
     for w in A.worlds:
         for cls in (KNIGHTS[:1] if CFG["force"] else KNIGHTS):
-            out["%s/%s" % (cls, w)] = fl = knight_floor(w, cls, curves, final_sets())
+            out["%s/%s" % (cls, w)] = fl = knight_floor(w, cls, curves, final_sets(), report=True)
+            if fl.get("measured") is False:   # no taunted foe in this round's game: his whole guard is reported, no floor is claimed
+                log("floor %s on %s: not measured: %s; guard over every blow: %s" % (cls, w, fl["why"], fl["guardAll"]))
+                continue
             log("floor %s on %s: default %.1f, as shipped %.1f  (why, as shipped: %s)" % (cls, w, fl["g3"], fl["shipped"], fl["shipped_why"]))
             if min(fl["g3"], fl["shipped"]) < 60.0:
                 open_decision("Knight guard floor under 60%%: %s on %s" % (cls, w), "default %.1f, as shipped %.1f; unguarded blows by cause (%% of all blows under 2+ own-taunted foes), as shipped: %s. marth's floor is a hard requirement (Q-S-5): the fix is a mechanism change (the hold / renewal / rest of the guard, or a taunt-count term), not a table value" % (fl["g3"], fl["shipped"], fl["shipped_why"]))
@@ -4187,6 +4254,7 @@ def render_md():
     if TW() != "builtin":   # only a specialized round names it: a generalized summary.md is what it was
         L[-1:-1] = ["", "SPECIALIZED for %s (--train-world %s): every value is trained and gated on %s, on its own places and potion table. Rule: summary.json rule_specialized "
                         "(SPEC_RULE_TEXT, train-world plan S1). Not specialized yet: logistics and loot (slice S4). The table ships on %s only after the compare (slice S2)." % (TW(), TW(), TW(), TW())]
+    L += shipcfg.summary_lines(SUMMARY.get("config", {}).get("ship"))
     if "rejudge" in s:
         L += ["## Re-judged values", "", "| Spec | Train | Verdict |", "|---|---|---|"]
         L += ["| `%s` | %+.2f (se %.2f) | %s |" % (r["spec"], r.get("train", [0, 0])[0], r.get("train", [0, 0])[1], r["why"]) for r in s["rejudge"]] + [""]
@@ -4256,7 +4324,12 @@ def render_md():
     if "consts" in s:
         L += ["## Compile-time constants", "", "| Constant | Shipped -> probed | g3 | off | shipped | Verdict |", "|---|---|---|---|---|---|"]
         L += ["| %s | %s -> %s | %+.2f (se %.2f) | %+.2f | %+.2f | %s |" % (r["const"], r.get("was"), r["value"], r["g3"][0], r["g3"][1], r["off"][0], r["shipped"][0], r["verdict"]) if "g3" in r else "| %s | %s | | | | %s |" % (r["const"], r["value"], r["verdict"]) for r in s["consts"]] + [""]
-    if "floor" in s:
+    unmeasured = {k: v for k, v in s.get("floor", {}).items() if v.get("measured") is False}
+    if unmeasured:
+        L += ["## Knight line guard floor: not measured (%s)" % ", ".join(sorted({v["why"] for v in unmeasured.values()})), "", "The floor is his guard under two or more foes he taunted himself. Reported instead: the share of ALL the blows on him that meet his guard (guardAll%).", "",
+              "| Class / world | Default | As shipped |", "|---|---|---|"]
+        L += ["| %s | %s | %s |" % (k, v["guardAll"].get("g3"), v["guardAll"].get("shipped")) for k, v in unmeasured.items()] + [""]
+    elif "floor" in s:
         L += ["## Knight line guard floor (>= 60%)", "", "| Class / world | Default | As shipped | Unguarded as shipped, by cause |", "|---|---|---|---|"]
         L += ["| %s | %.1f | %.1f | %s |" % (k, v["g3"], v["shipped"], ", ".join("%s %.1f" % kv for kv in v["shipped_why"].items())) for k, v in s["floor"].items()] + [""]
     if "rating" in s:
@@ -4314,6 +4387,9 @@ def render_md():
             L.append("| %d | `%s` | %g -> %g | %+.3f (%.3f) | %s | %s | %s |" % (r["round"], r["knob"], r["shipped"], r["value"], r["screen"][0], r["screen"][1], "%+.3f (%.3f)" % tuple(r["fresh"]) if "fresh" in r else "-",
                      "%+.3f (%.3f)" % tuple(r["held_out"]) if "held_out" in r else "-", r["why"]))
         L += ["", "Not searched (SpellWorth, see SW_NOT_SEARCHED): %s" % ", ".join(sorted(sp.get("not_searched", {}))), ""]
+    for why, names in sorted(SUMMARY.get("not_trained", {}).items()):
+        L += ["## Not trained this round: %s" % why, "", "Weights only that road reads. They were in no search and ship at the value of the table this round started from, which is NOT a value this round tuned: " + (", ".join("`%s`" % n for n in names) or "(no search ran)"), "",
+              "Bands of the class cards not measured: %s (they count neither for nor against a class)." % ", ".join("`%s`" % b for b in SUMMARY.get("bands_not_measured", {}).get(why, [])), ""]
     if SUMMARY.get("sight_skipped"):
         L += ["## Not searched: knobs that read sight", "", "The lab's sight is geometry whose error against the engine's rays is not measured (no parity probe yet), so these were kept out of every stage (`--sight-knobs` lifts it): " + ", ".join("`%s`" % k for k in SUMMARY["sight_skipped"]), ""]
     L += ["## AUTOMATIC DECISIONS (--decisions %s; the rule and the numbers are in summary.json auto_decisions)" % A.decisions, "", "| Kind | Verdict | What | Evidence |", "|---|---|---|---|"]
@@ -4585,8 +4661,9 @@ def wrapper_texts(binary, flags, world):
     with them. CA-1: the live combat values come AFTER the round's switches and BEFORE every command's own (the last value of a knob stands:
     checked on the real binary for --curve and --set); without --live, or with an empty table, the text is byte for byte what it was."""
     flags = list(flags) + live_wrapper_args()
-    body = "#!/bin/sh\n# tune_driver --sim-flags wrapper: binary sha256 %s\nexec %s %s \"$@\"\n" % (sha(binary), binary, " ".join(flags))
-    hbody = "#!/bin/sh\n# tune_driver held-out wrapper: binary sha256 %s\nexec %s %s \"$@\"\n" % (sha(binary), binary, " ".join(flags + (HOLD_FLAGS if world == "v4" else HOLD_FLAGS[2:])))
+    cfgs = shipcfg.configs_hash()   # a configuration edited in Python is another wrapper, so its behaviour ids are measured again
+    body = "#!/bin/sh\n# tune_driver --sim-flags wrapper: configs %s, binary sha256 %s\nexec %s %s \"$@\"\n" % (cfgs, sha(binary), binary, " ".join(flags))
+    hbody = "#!/bin/sh\n# tune_driver held-out wrapper: configs %s, binary sha256 %s\nexec %s %s \"$@\"\n" % (cfgs, sha(binary), binary, " ".join(flags + (HOLD_FLAGS if world == "v4" else HOLD_FLAGS[2:])))
     return body, hbody
 
 
@@ -4636,6 +4713,18 @@ def followup_args(a, default_stages):
     if getattr(a, "builtin_worth", None):
         raise SystemExit("--followup measures the built-in world's potion worth itself (prep, <out>/potworth-builtin.txt, under the round's flags): --builtin-worth is refused")
     a.builtin_worth = os.path.abspath(os.path.join(a.out, "potworth-builtin.txt"))
+
+
+def ship_same_folder(a, ship):
+    """A folder's decisions belong to one game: a resume under another --ship / --ship-set (or, outside legacy, another state of the game) is refused."""
+    p = os.path.join(a.out, "summary.json")
+    try:
+        old = json.load(open(p)).get("config") if os.path.exists(p) else None
+    except ValueError:
+        return   # cut off by a kill: nothing of it is carried over
+    why = shipcfg.same_game(old.get("ship"), ship) if old else ""
+    if why:
+        raise SystemExit("--out %s: %s: give this round its own --out; refused before any work" % (a.out, why))
 
 
 def choosable_cells(binary):
@@ -4708,6 +4797,10 @@ def main():
     ap.add_argument("--oracle-gate", action="store_true", help="CA-1: the joint gate also plays the whole table and its base on the class oracle's gap fights (oracle_gate_check) and fails when the "
                     "oracle gap rises beyond noise (marth 12-15: every round is against the oracle where there is one). The combat rounds' manifests set it")
     ap.add_argument("--emit-redo", action="store_true", help="render again the dashboard files of sweeps whose render was dropped or failed (or, from a driver before S1a, only submitted)")
+    ap.add_argument("--ship", choices=shipcfg.MODES, default="legacy", help="which game the fights play (ship_config.py, shipped/ship_rows.py): legacy (default until slice SG-5) = the lab's own switches; "
+                    "game = every bound switch as the game ships it; target = the game's plus the roads that wait for a field test. Part of every store key; a folder keeps the mode it began with")
+    ap.add_argument("--ship-set", default="", help="one or more of the simulator's switches on top of --ship, e.g. fillSwing=off")
+    ap.add_argument("--ship-accept", metavar="HASH", help="go on with a binary whose game (its hash) is not this tree's any more: a round that began before the tree moved. Recorded in the summary")
     A = ap.parse_args()
     global ALLOW_SIGHT_KNOBS
     ALLOW_SIGHT_KNOBS = bool(A.sight_knobs)
@@ -4728,6 +4821,8 @@ def main():
     A.worlds = A.worlds.split(",")
     check_train_world(A)   # the specialized round's refusals (train-world plan 3.5), before any work
     A.bin = os.path.abspath(A.bin)
+    ship = shipcfg.start(A.bin, A.ship, A.ship_set, A.ship_accept)   # the binary plays the game this tree ships, or nothing runs
+    ship_same_folder(A, ship)
     apply_cells(A)
     if A.world == "v4" and not os.path.exists(env_index()):
         raise SystemExit("--world v4 needs the library of places: %s is missing (tools/envextract builds it; MFO_ENV_CACHE points elsewhere). --world v3 is the plane." % env_index())
@@ -4748,6 +4843,11 @@ def main():
                     f.write(text)
                 os.chmod(wrap, 0o755)
             setattr(A, which, wrap)
+    if A.ship != "legacy":   # the game's switches are asked again of the command every fight runs: the check above saw the binary without --sim-flags and --world
+        real = shipcfg.ship_table.ask(A.bin, ())["values"]
+        moved = ["%s %s -> %s" % (k, ship["values"].get(k), v) for k, v in sorted(real.items()) if ship["values"].get(k) != v]
+        if moved:
+            raise SystemExit("--sim-flags / --world move the game's switches (%s): use --ship-set; refused before any work" % ", ".join(moved))
     POOL = cf.ThreadPoolExecutor(max_workers=A.jobs)
     global EMIT, STORE
     A.store = os.path.abspath(A.store or storemod.default_path(A.out))
@@ -4765,7 +4865,7 @@ def main():
                     log(line)
         except ValueError:
             pass   # cut off by a kill: every stage it held replays from the cache
-    SUMMARY["config"] = dict(CFG, smoke=A.smoke, worlds=A.worlds, bin=A.bin, sim_flags=A.sim_flags, world=A.world, knobs=A.knobs, cells=A.cells, unfinished=A.unfinished, cell_list=list(CELLS), bin_sha=bin_sha, classes=A.classes, stages=A.stages, store=A.store)
+    SUMMARY["config"] = dict(CFG, smoke=A.smoke, worlds=A.worlds, bin=A.bin, sim_flags=A.sim_flags, world=A.world, knobs=A.knobs, cells=A.cells, unfinished=A.unfinished, cell_list=list(CELLS), bin_sha=bin_sha, classes=A.classes, stages=A.stages, store=A.store, ship=ship)
     if TW() != "builtin":   # ONLY when specialized: a generalized summary.json keeps its keys byte for byte
         SUMMARY["config"]["train_world"] = TW()
         SUMMARY["config"]["spec_rule"] = dict(SPEC_RULE)
@@ -4776,6 +4876,7 @@ def main():
                            "newest_round": LIVE["history"][-1]["id"] if LIVE["history"] else None}
     c = STORE.counts()
     log("START%s stages=%s worlds=%s store=%s (%d rows, %d texts)" % (" (SMOKE)" if A.smoke else "", A.stages, ",".join(A.worlds), A.store, c["rows"], c["texts"]))
+    log("SHIP %s: %s; %d switch(es) of the game the simulator does not model (summary.md)" % (shipcfg.identity(), " ".join("%s=%s" % kv for kv in sorted(ship["values"].items())), len(ship["unmodelled"])))
     if LIVE is not None:
         log("LIVE table %s (%d rows, newest round %s)%s: %s" % (livetab.sha(LIVE), len(LIVE["rows"]), SUMMARY["live"]["newest_round"],
             " -- REVALIDATE: the live table against the compiled one, nothing ships" if A.revalidate else "", "every base arm of this round is it (the wrapper)" if not A.revalidate else "the wrapper carries no live value"))
