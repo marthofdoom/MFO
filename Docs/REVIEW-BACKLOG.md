@@ -2645,7 +2645,7 @@ Round-2 additions (Opus review of cf567a3, coordinator's paraphrase, not verbati
 - The gate, dual-cast and multi-school items moved to MFO-B612 / MFO-B614.
 
 ### MFO-B612 (SEV-4, NARROWED, CostParity gates, against c0f6b1a, Opus review F4) -- the affordability gates read the engine cost
-NARROWED 2026-12-22 (`fix/iaus-real-spell-cost`): the IAUS book and the main-thread picks use `CostParity::Price`; every listed gate (and SubstrateRoad, the CombatScan cast stance, the dual-cast gates) uses `CostParity::GateCost`. LEFT: (a) a (follower, spell) pair the main thread has not measured since the load (no IAUS book, nothing billed yet) is still gated on the engine cost, so its first cast can pass with a pool between E and P; (b) `Board.cpp` shows the engine cost; (c) `tools/iaus_sim` picks by and charges the NPC curve; (d) the dual-cast gate adds only one single-cast surcharge (MFO-B614); (e) the dev carrier tests size their lends from the engine cost (`selftest/TestsCarrier.cpp`).
+NARROWED 2026-12-22 (`fix/iaus-real-spell-cost`): the IAUS book and the main-thread picks use `CostParity::Price`; every listed gate (and SubstrateRoad, the CombatScan cast stance, the dual-cast gates) uses `CostParity::GateCost`. LEFT: (a) a (follower, spell) pair the main thread has not measured since the load (no IAUS book, nothing billed yet) is still gated on the engine cost, so its first cast can pass with a pool between E and P (that gate call now posts the measurement, so the next one uses P); (b) `Board.cpp` shows the engine cost; (c) `tools/iaus_sim` picks by and charges the NPC curve; (d) the dual-cast gate adds only one single-cast surcharge (MFO-B614). CLOSED (`fix/iaus-real-spell-cost-r2`): (e), the dev carrier tests size their lends from the charged cost.
 Verbatim (reviewer, relayed by the coordinator): F4 SEV-4: affordability gates read engine cost E (Auto.cpp:860, Summon.cpp:426, CastOn.cpp:284, Service.cpp:1915/2006, DirectSelf.cpp:370, DirectTarget.cpp:380). With a pool between E and P the cast passes and the clamped deduct makes it cheaper than P. Bounded to the last cast of each pool, and inherent on the animated road.
 
 ### MFO-B613 (SEV-4, OPEN, CostParity dedupe stamp, against c0f6b1a, Opus review F5) -- the stamp is written on every Cost() call
@@ -5020,3 +5020,13 @@ ignored without a word, neither argument gives an odd text, a knob named twice i
 
 ### MFO-B1063 SEV-5 (raised against a35e686f, review-move-claim-m1.md F3)
 "OpsSound (MoveClaim.cpp) does not test for a null `stands` / `release`: a kOps row with only `who` compiles and crashes on the first Ask. Fix: add both != nullptr to the loop." Do it in M2, which adds a row.
+
+### MFO-B1065 SEV-4 (raised against cc4019d2, review-spell-cost.md F5) -- dual gate: one surcharge for two single casts
+Verbatim (reviewer): "Loadout.cpp:344. Without the perk (mult 2.0) MFO's own comment calls it two independent casts, one a hand. OnObservedCast tops up per spell-cast event, so two fire-and-forget events would bill 2(P - E): the bill is 2P, the gate asks P + E. Whether the engine raises one or two events there is not proven. A concentration pair has ONE channel key = one surcharge = correct. Effect: the second hand is under-charged by the clamp; nobody is refused wrongly. Fix once an event count is seen: surcharge x (perk || concentration ? 1 : 2). Belongs in MFO-B614."
+
+### MFO-B1066 SEV-4 (raised against cc4019d2, review-spell-cost.md F6; MFO-B612 (b)) -- the board shows E, the refusal text shows P
+Verbatim (reviewer): "Board.cpp:1861/1898 say 27, \"insufficient magicka (needs 64)\" says 64. Both lines are main thread: CostParity::Price fits as is." (Since `fix/iaus-real-spell-cost-r2` the refusal text shows the capped number.)
+
+### MFO-B1067 SEV-5 (raised against cc4019d2, review-spell-cost.md F7) -- Price evaluates the engine cost twice
+Verbatim (reviewer): "Price calls CalculateMagickaCost, then Compute calls it again, plus two perk probes, for each known spell on each 5 s book. Return p.engine when Evaluate is false." (`fix/iaus-real-spell-cost-r2` adds a third read in `iaus/SpellBook.cpp MakeEntry`, the engine cost `CappedCost` takes.)
+

@@ -340,10 +340,11 @@ namespace MFO::Loadout {
         constexpr float kDualCastCostMult = 2.8f;
 
         // The engine's two-hand cost (single x mult) plus the parity surcharge of ONE single cast: the top-up MFO adds
-        // is the single-cast delta (dual billing is not modelled, MFO-B614).
+        // is the single-cast delta (dual billing is not modelled, MFO-B614). The total is capped at his full pool too.
         float DualGateCost(RE::Actor* a_actor, RE::SpellItem* a_spell, float a_mult) {
             const float engine = a_spell->CalculateMagickaCost(a_actor);
-            return engine * a_mult + (CostParity::GateCost(a_actor, a_spell) - engine);
+            const float total  = engine * a_mult + (CostParity::GateCost(a_actor, a_spell) - engine);
+            return CostParity::CappedCost(a_actor, engine * a_mult, total);
         }
     }
 

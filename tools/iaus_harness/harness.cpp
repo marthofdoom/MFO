@@ -7,6 +7,8 @@
 // list with every consideration ([iaus-why] format), so a curve change can be judged before a field cycle. The
 // CHECKs at the end assert the properties the design promises; the exit code is the number that failed.
 #include "iaus/Core.h"
+#define MFO_COSTPARITY_PURE_ONLY
+#include "cast/CostParity.h"   // the charged-cost cap (no engine part)
 #include "iaus/Estimate.h"
 #include "iaus/Reach.h"      // ruling Q68: the learned swing reach
 #include "iaus/ReachBook.h"  // marth 2026-11-17: the per-weapon / per-sequence reach book and its one reader
@@ -4846,6 +4848,28 @@ static void MoveClaimRows() {
     row(M::AskWith(C::Disengage, W::Entry, [](C) { return true; }).by == C::Heal, "disengage asks, heal and a drive stand: the heal's text");
 }
 
+namespace {
+
+    // ── follower spell cost: the gates judge the charged cost, capped at the full pool (cast/CostParity.h) ──
+    void CostCapRows() {
+        using namespace MFO::CostParity;
+        std::printf("\n== cost cap ==\n");
+        // The gates refuse on cost > pool.
+        const auto casts = [](float a_engine, float a_real, float a_full, float a_pool) {
+            return !(CapToPool(a_engine, a_real, a_full) > a_pool);
+        };
+        Check(casts(40.0f, 70.0f, 60.0f, 60.0f) && !casts(40.0f, 70.0f, 60.0f, 59.0f), "engine under the pool, real over it: castable only at full");
+        Check(casts(40.0f, 70.0f, 60.0f, 59.9999f), "a full pool is not missed by a fraction of a point");
+        Check(CapToPool(20.0f, 30.0f, 60.0f) == 30.0f && casts(20.0f, 30.0f, 60.0f, 30.0f) && !casts(20.0f, 30.0f, 60.0f, 29.0f),
+              "both under the pool: judged by the real cost");
+        Check(!casts(70.0f, 150.0f, 60.0f, 60.0f) && CapToPool(70.0f, 150.0f, 60.0f) == 70.0f, "engine cost over the full pool: refused");
+        Check(CapToPool(40.0f, 40.0f, 30.0f) == 40.0f && CapToPool(40.0f, 40.0f, 200.0f) == 40.0f, "parity off (price = engine): the engine cost");
+        Check(CapToPool(59.8f, 90.0f, 60.0f) == 59.8f, "engine cost within the slack of the pool: the engine cost");
+        Check(RatioPrice(40.0f, 1.0f) == 40.0f && RatioPrice(40.0f, 0.5f) == 40.0f && RatioPrice(40.0f, 2.5f) == 100.0f,
+              "the ratio is never applied below 1");
+    }
+}   // namespace
+
 int main() {
     std::printf("IAUS core harness (card I2). Curves and weights = DefaultTuning() (native/iaus/Catalogue.cpp).\n");
     MageLowMagickaFireWeak();
@@ -4889,6 +4913,7 @@ int main() {
     ViewDefaults();
     SelfTestJudgeRows();
     MoveClaimRows();
+    CostCapRows();
     g_failed += MoveRows(MOVE_GOLDEN, false);
     std::printf("\n%d check(s) failed\n", g_failed);
     return g_failed;
