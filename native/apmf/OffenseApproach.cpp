@@ -22,8 +22,8 @@
 // claim keeps tightening and stops at the first point with sight (the sight dwell releases it); the 15 s regular-movement release is the
 // true floor only. (c) A block (g_offBlocked) is scoped: it lapses when the follower's leash radius has grown, or he has moved more than
 // kBlockMoveUnits, since it was made (the ch.23 leash that blocked it was a verdict about THAT radius at THAT place).
-// PRECEDENCE: a held-heal approach on the same follower wins (ONE ch.24 claim per follower): this file never files
-// while apmf/CombatApproach.cpp's table holds one, and ServiceHealApproach releases ours first.
+// PRECEDENCE: the one table, apmf/MoveClaim.h. A held-heal approach on the same follower wins (ONE ch.24 claim per follower): this file
+// never files while one stands, and ServiceHealApproach releases ours first.
 // Threads: the pump's AddTask worker; its OWN mutex, never g_mx and never nested with g_approachMx.
 #include "APMFBridge.h"
 #include "APMFBridge_internal.h"
@@ -232,7 +232,7 @@ namespace MFO::APMFBridge {
         if (a_follower == 0 || a_foe == 0 || a_foe == a_follower) return;
         const float radius = Config::g_healApproachRadius.load();
         if (!(radius > 0.0f) || !std::isfinite(radius)) return;
-        if (HealApproachStands(a_follower)) return;   // taken BEFORE g_offMx: the held heal owns the one ch.24 claim
+        if (MoveClaim::Ask(MoveClaim::Client::Offense, MoveClaim::When::Entry, a_follower)) return;   // BEFORE g_offMx: a held heal owns the one ch.24 claim (apmf/MoveClaim.h)
         const bool blocked = BlockStands(a_follower, a_foe);   // BEFORE g_offMx: a stamped block reads the leash radius
 
         const auto now = std::chrono::steady_clock::now();

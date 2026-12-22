@@ -32,6 +32,7 @@ namespace MFO::Scheduler {
 
         using Iaus::Family;
         using Iaus::PostureKind;
+        namespace MC = APMFBridge::MoveClaim;   // the ch.24 precedence table (apmf/MoveClaim.h)
 
         // The class profile: his class's row of iaus/ClassCurves.h (ruling Q-class-curves), cached per class, never built per tick.
         // The shipped rows override nothing, so every follower still scores with the uncustomised catalogue until the sim fills a row.
@@ -236,8 +237,8 @@ namespace MFO::Scheduler {
             // ONE ch.24 claim per follower (apmf/RangeApproach.cpp banner): the H3 disengage drive holds the channel while it stands, so the
             // offense approach yields to it and is released, never filed over it. (The H4 close is NOT a yield: SIGHT WINS, the lap releases it
             // before this runs, see the constructor.)
-            if (APMFBridge::DisengageStands(a_id)) {
-                APMFBridge::ReleaseOffenseApproach(a_id, "a disengage drive holds the ch.24 channel");
+            if (const auto v = MC::Ask(MC::Client::Offense, MC::When::Lap, a_id)) {   // the table: apmf/MoveClaim.h
+                if (v.drop) APMFBridge::ReleaseOffenseApproach(a_id, "a disengage drive holds the ch.24 channel");
                 return;
             }
             // A touch spell closes to touch range (Evaluator's a_touchSpell): the spell of his hands that IAUS would cast at him.
@@ -339,9 +340,9 @@ namespace MFO::Scheduler {
         // so a flicker of sight does not swap the two claims every lap.
         ReleaseUnreachablePin(a_id, m_set.snap);
         const Iaus::Combatant* occFoe = OccludedFoe(m_set);
-        if (occFoe && !APMFBridge::DisengageStands(a_id) && !APMFBridge::OffenseApproachCannotFile(a_id, occFoe->id))
-            APMFBridge::ReleaseRangeClose(a_id, "sight wins: every foe reads Occluded, the offense approach takes the ch.24 channel");
-        else if (!APMFBridge::OffenseApproachStands(a_id))
+        if (occFoe && !MC::Ask(MC::Client::Offense, MC::When::Lap, a_id) && !APMFBridge::OffenseApproachCannotFile(a_id, occFoe->id))
+            MC::Take(MC::Client::Offense, MC::When::Lap, a_id, "sight wins: every foe reads Occluded, the offense approach takes the ch.24 channel");
+        else if (!MC::Ask(MC::Client::Range, MC::When::Lap, a_id))
             ServiceSpellRange(a_id, m_set.snap, m_set.gate, !m_set.gen.closeRefusing);   // the same tick's Generate answer
         ServiceOccludedApproach(a_id, m_set);
         auto& acts = m_set.gen.actions;
