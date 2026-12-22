@@ -1,0 +1,31 @@
+// tools/gpu/dense/decide_dev.hip -- the dense decision on the card: one wave of 32 lanes a board, its working memory shared (LDS). decide.cpp drives it.
+#include "gpu/w1/DevCore.hip.h"
+#include "gpu/dense/Dense.h"
+#include "gpu/dense/Decide.h"
+#include <chrono>
+#ifndef DN_WAVES
+#define DN_WAVES 1
+#endif
+namespace Dn {
+    __global__ __launch_bounds__(32) __attribute__((amdgpu_waves_per_eu(DN_WAVES))) void kDense(const DTab* t, const u32* list, u32 from, u32 n, Out* out) { __shared__ Work w; if (blockIdx.x >= n) return; const u32 i = from + blockIdx.x; W1::WaveP p{ static_cast<int>(threadIdx.x) }; Decider<W1::WaveP> d(p, *t, list[i], w); d.Run(out[i]); }
+    // One launch between two events of its OWN: its time on the card. (W1::Pieces reads from one record to the next: on an empty queue that counts how long the processor took to send the
+    // launch. Measured with a kernel of 0.02 ms on loaded cores: up to 102 ms so, 0.09 ms in 999 of 1000 by its own events.)
+    struct Own { hipEvent_t a, b; }; static constexpr int kOwn = 128;
+    static Own* Events() { static Own ev[kOwn]; static bool have = false; if (!have) { for (auto& e : ev) if (hipEventCreate(&e.a) != hipSuccess || hipEventCreate(&e.b) != hipSuccess) return nullptr; have = true; } return ev; }
+    static bool Send(const void* k, u32 groups, void** args, const Own& e) { return hipExtLaunchKernel(k, dim3(groups), dim3(32), args, 0, nullptr, e.a, e.b, 0) == hipSuccess; }
+    // n boards in launches of `piece`, queued together. The piece is halved for the next group when a launch passed 12 ms; false = one over 20 ms (refused: the card draws the desktop) or an error
+    bool RunDecide(const DTab* t, const u32* list, u32 n, Out* out, u32& piece, W1::Launches& l) { Own* ev = Events(); if (!ev) return false;
+        for (u32 at = 0; at < n;) { int k = 0; u32 c[kOwn]; for (; at < n && k < kOwn; at += c[k++]) { c[k] = std::min(piece, n - at); void* args[] = { &t, &list, &at, &c[k], &out }; if (!Send(reinterpret_cast<const void*>(kDense), c[k], args, ev[k])) return false; }
+            if (hipDeviceSynchronize() != hipSuccess) return false; bool halve = false;
+            for (int i = 0; i < k; ++i) { float ms = 0; if (hipEventElapsedTime(&ms, ev[i].a, ev[i].b) != hipSuccess) return false; l.ms += ms; l.longest = std::max(l.longest, static_cast<double>(ms)); ++l.n; halve |= ms > 12.0f; if (ms > 20.0f) { std::fprintf(stderr, "a launch of %u boards took %.1f ms: refused\n", c[i], ms); return false; } }
+            if (halve && piece > 64) piece /= 2; }
+        return true; }
+    // An idle card stands at 0 to 80 MHz of 2226, where one board, 0.4 ms at work, takes over 20 ms. This kernel is about 16,000 clocks and nothing else (0.016 ms at the working clock), no
+    // load at any clock. 128 of them at a time, for 60 ms at least (the clock takes 30 to climb) and until the last of a group takes 0.04 ms, for 5 s at most
+    __global__ void kWarm(u32* o, u32 seed) { u32 x = seed + threadIdx.x; for (int i = 0; i < 2000; ++i) x = x * 1664525u + (x >> 13); if (x == 1u && blockIdx.x == 0) *o = x; }
+    bool WarmUp() { static u32* o = static_cast<u32*>(W1::CardAlloc(sizeof(u32))); Own* ev = Events(); if (!o || !ev) return false; const auto now = [] { return std::chrono::steady_clock::now(); }; const auto t0 = now();
+        while (now() - t0 < std::chrono::seconds(5)) { for (u32 k = 0; k < kOwn; ++k) { void* args[] = { &o, &k }; if (!Send(reinterpret_cast<const void*>(kWarm), 128, args, ev[k])) return false; }
+            float ms = 0; if (hipDeviceSynchronize() != hipSuccess || hipEventElapsedTime(&ms, ev[kOwn - 1].a, ev[kOwn - 1].b) != hipSuccess) return false; if (ms < 0.04f && now() - t0 > std::chrono::milliseconds(60)) return true; }
+        return false; }
+    int WorkBytes() { return static_cast<int>(sizeof(Work)); }
+}
