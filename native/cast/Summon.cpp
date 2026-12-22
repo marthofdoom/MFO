@@ -498,7 +498,7 @@ namespace MFO::Actuation {
         // gate CastOn / CastSelfDirect apply (the same worker-side AV reads they
         // make). Transparent: fall to the next rule.
         if (auto* avo = a_follower->AsActorValueOwner()) {
-            const float cost = a_spell->CalculateMagickaCost(a_follower);
+            const float cost = CostParity::GateCost(a_follower, a_spell);
             const float have = avo->GetActorValue(RE::ActorValue::kMagicka);
             if (cost > have)
                 return { Result::FailedSkill,

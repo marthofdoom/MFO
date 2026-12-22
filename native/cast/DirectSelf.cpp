@@ -41,7 +41,7 @@ namespace MFO::Actuation {
         // §5.3 COMPETENCE: real cost gates the cast; the reserve floor keeps a
         // self-heal from emptying the pool. Unaffordable -> transparent decline.
         if (auto* avo = a_follower->AsActorValueOwner()) {
-            const float cost = a_spell->CalculateMagickaCost(a_follower);
+            const float cost = CostParity::GateCost(a_follower, a_spell);
             const float have = avo->GetActorValue(RE::ActorValue::kMagicka);
             if (cost > have) return SelfCast::Declined;
             const float reserve = Config::g_magickaReserve.load();
@@ -388,7 +388,7 @@ namespace MFO::Actuation {
                         // afford the next beat, instead of re-applying for free at 0.
                         if (auto* avo = a->AsActorValueOwner();
                             avo && avo->GetActorValue(RE::ActorValue::kMagicka) <
-                                       sp->CalculateMagickaCost(a))
+                                       CostParity::GateCost(a, sp))
                             magickaDry = true;
                     }
                 }

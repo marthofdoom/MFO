@@ -318,7 +318,7 @@ namespace MFO::Actuation {
             auto* avo = a_follower->AsActorValueOwner();
             float cost = 0.0f;
             if (avo) {
-                cost = spell->CalculateMagickaCost(a_follower);
+                cost = CostParity::GateCost(a_follower, spell);
                 const float have = avo->GetActorValue(RE::ActorValue::kMagicka);
                 if (cost > have) {
                     // Take it back. The rule keeps winning while the condition

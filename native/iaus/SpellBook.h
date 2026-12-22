@@ -12,7 +12,7 @@
 // WHAT IT HOLDS, per follower: every castable spell he knows (Actor::VisitSpells), every scroll and staff he
 // carries (count, staff charge), and the small KIT facts that need an inventory walk (potion stock, which weapon
 // categories he carries, ammunition). Each spell entry caches what the record says: nature (the action family it
-// is a candidate for), element (the costliest hostile effect's resistVariable), magicka cost for THIS caster,
+// is a candidate for), element (the costliest hostile effect's resistVariable), the magicka THIS caster is charged (CostParity::Price),
 // reach, area, the class bits, whether only the unanimated road can cast it, whether its summon is alive and on
 // which party members its effect is already running.
 //

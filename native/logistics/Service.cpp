@@ -2273,7 +2273,7 @@ namespace MFO::Logistics {
                     // do: re-resolve by FormID inside (never carry an Actor* across
                     // threads) and clamp the deduct to the main-thread pool so it can
                     // never drive magicka negative.
-                    const float cost = sp->CalculateMagickaCost(a_follower);
+                    const float cost = CostParity::GateCost(a_follower, sp);
                     auto* avo = a_follower->AsActorValueOwner();
                     if (avo && avo->GetActorValue(RE::ActorValue::kMagicka) < cost) {
                         start = choice.rank + 1; continue;   // can't afford it
@@ -2364,7 +2364,7 @@ namespace MFO::Logistics {
                     if (!acted &&
                         Sightline::Check(id, tgt->GetFormID(), Sightline::Basis::Own) != Sightline::Verdict::Occluded &&
                         !Sightline::TeammateInFireLine(id, tgt->GetFormID())) {
-                        const float cost = sp->CalculateMagickaCost(a_follower);
+                        const float cost = CostParity::GateCost(a_follower, sp);
                         auto* avo = a_follower->AsActorValueOwner();
                         if (!avo || avo->GetActorValue(RE::ActorValue::kMagicka) >= cost) {
                             auto doCast = [casterID = id, tgtID = tgt->GetFormID(),

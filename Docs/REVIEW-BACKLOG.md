@@ -2644,7 +2644,8 @@ Round-2 additions (Opus review of cf567a3, coordinator's paraphrase, not verbati
 - (The earlier "SEV-5: HandleEntryPoint and CalculateMagickaCost run on the worker" line was FALSE and is withdrawn: review of c0f6b1a, F1, made the animated roads post to the main thread, see MAP.md. The direct roads already run on main.)
 - The gate, dual-cast and multi-school items moved to MFO-B612 / MFO-B614.
 
-### MFO-B612 (SEV-4, OPEN, CostParity gates, against c0f6b1a, Opus review F4) -- the affordability gates read the engine cost
+### MFO-B612 (SEV-4, NARROWED, CostParity gates, against c0f6b1a, Opus review F4) -- the affordability gates read the engine cost
+NARROWED 2026-12-22 (`fix/iaus-real-spell-cost`): the IAUS book and the main-thread picks use `CostParity::Price`; every listed gate (and SubstrateRoad, the CombatScan cast stance, the dual-cast gates) uses `CostParity::GateCost`. LEFT: (a) a (follower, spell) pair the main thread has not measured since the load (no IAUS book, nothing billed yet) is still gated on the engine cost, so its first cast can pass with a pool between E and P; (b) `Board.cpp` shows the engine cost; (c) `tools/iaus_sim` picks by and charges the NPC curve; (d) the dual-cast gate adds only one single-cast surcharge (MFO-B614); (e) the dev carrier tests size their lends from the engine cost (`selftest/TestsCarrier.cpp`).
 Verbatim (reviewer, relayed by the coordinator): F4 SEV-4: affordability gates read engine cost E (Auto.cpp:860, Summon.cpp:426, CastOn.cpp:284, Service.cpp:1915/2006, DirectSelf.cpp:370, DirectTarget.cpp:380). With a pool between E and P the cast passes and the clamped deduct makes it cheaper than P. Bounded to the last cast of each pool, and inherent on the animated road.
 
 ### MFO-B613 (SEV-4, OPEN, CostParity dedupe stamp, against c0f6b1a, Opus review F5) -- the stamp is written on every Cost() call

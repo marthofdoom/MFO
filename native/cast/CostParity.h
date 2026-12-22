@@ -12,6 +12,7 @@
 //     P = perk( playerFactor(skill) * base )        engine E = perk( npcFactor(skill) * base )
 // MFO never needs `base`: the entry point is probed twice to get its affine form perk(v) = a*v + b, so
 //     P = a * (x * pf / nf) + b   with   x = (E - b) / a      (x = the NPC-curved, pre-perk cost).
+// PICKS AND GATES judge the same P, never the engine cost: Price() on the main thread, GateCost() anywhere else.
 // DIRECT road: the deduct sites charge Cost() = P instead of the engine cost. ANIMATED road: the engine has already charged E;
 // OnObservedCast tops up P - E (a concentration spell per second, Tick). Never below 0 magicka. Only for a follower MFO manages.
 // THREADING: Cost() runs on whatever thread its (main-thread posted) deduct site runs on. OnObservedCast and Tick do worker bookkeeping
@@ -30,6 +31,15 @@ namespace MFO::CostParity {
     // this follower and spell, else exactly the engine cost. Records that MFO billed this (caster, spell) itself, so the
     // animated top-up does not bill the same cast again.
     float Cost(RE::Actor* a_caster, RE::SpellItem* a_spell);
+
+    // MAIN THREAD ONLY (Compute runs the perk entry point). What Cost() would charge, with no side effect: no direct-bill
+    // stamp (a pick must never swallow an animated top-up), no log line. Parity off / not applying = the engine cost.
+    float Price(RE::Actor* a_caster, RE::SpellItem* a_spell);
+
+    // ANY THREAD. What an affordability gate compares the pool with: the engine cost (the read the gates always made) times
+    // the P / E ratio the main thread last measured for this (caster, spell) in Price / Cost / a top-up. No entry yet, or
+    // parity off = the engine cost.
+    float GateCost(RE::Actor* a_caster, RE::SpellItem* a_spell);
 
     // WORKER, inside the SpellSink task's PumpTickGate: the engine's AI-fired road just cast `a_spellID` for `a_casterID`. Posts a
     // main-thread top-up of P - E (fire-and-forget) or opens a per-second channel (concentration). Skips an MFO-billed direct cast.
@@ -55,9 +65,5 @@ namespace MFO::CostParity {
         float         parity = 0.0f, engine = 0.0f, spent = 0.0f, sec = 0.0f;
     };
     std::vector<DevEvent> DevEvents();
-    // DEV BUILDS ONLY (selftest/Fixtures.cpp magickaLendCover, field 1214c): what Cost() WOULD charge a_caster for one cast (one second of a
-    // concentration spell) of a_spell, with NO side effect: no direct-bill stamp, no DevEvent, no log line. MAIN THREAD ONLY (Compute runs
-    // the perk entry point, which is main-thread only).
-    float DevPeekCost(RE::Actor* a_caster, RE::SpellItem* a_spell);
 #endif
 }
