@@ -261,7 +261,15 @@ namespace MFO::SelfTest {
         // WEAP IronSword / HuntingBow, AMMO IronArrow. Resolved with VanillaForm (load-order agnostic).
         inline constexpr RE::FormID kMelee = 0x0002D1DE, kArcher = 0x0002D1FC, kIronSword = 0x00012EB7, kHuntingBow = 0x00013985, kIronArrow = 0x0001397D;
         // The point planner's window (TO RETUNE: here). The point is 130..320 from him, within playerReach of the player, foeGap off the foe.
-        struct PlanTuning { float startMin = 130.0f, startMax = 320.0f, foeGap = 130.0f, playerReach = 1200.0f; };
+        // A CONTACT point (a melee stand leg) is instead contactMin..his reach off the foe, and his own spot counts when the foe is in reach.
+        // lanePerFrame: lane reads (three rays each) a main frame makes; retrySec: how long a search with no point is repeated (the foe and the
+        // teammates move) before it says why; roundGapSec: the pause between two searches.
+        struct PlanTuning {
+            float startMin = 130.0f, startMax = 320.0f, foeGap = 130.0f, playerReach = 1200.0f;
+            float contactMin = 60.0f;
+            int   lanePerFrame = 4;
+            float retrySec = 4.0f, roundGapSec = 0.5f;
+        };
         inline constexpr PlanTuning kPlan{};
 
         // 1 = bow / crossbow in the right hand, 0 = melee weapon or fists, -1 = something else (staff, spell)
@@ -269,6 +277,11 @@ namespace MFO::SelfTest {
         std::string Hands(RE::Actor* a_actor);
         float       Quantile(std::vector<float> a_v, float a_q);
         void        Toast(std::string a_text);      // on-screen notice (posted)
+        // One line for the simulator's residue table (tools/iaus_sim/Move.h names where one exists):
+        // "[residue] <name>=<value> n=<count> build=<sha> apmf=<abi>"; a_gait (every speed line) is appended as " gait=<state>".
+        void        Residue(const char* a_name, float a_value, int a_n, const char* a_gait = nullptr);
+        // The movement state a speed is sampled in: "sprint", "run", "walk", "still" (+"+sneak").
+        std::string GaitName(RE::Actor* a_actor);
         void        PostHeal(RE::FormID a_follower);// damage on his Health given back (posted): the test must not cost him his life
         // What the runner must lend for a_who: items (a bow + 200 arrows, or an iron sword) and the equip / attack temp rows. Returns whether the run is a bow run.
         // The rows make the run EXCLUSIVE (his IAUS, own rows and logistics gated; the attack row keeps the fight going).
@@ -284,9 +297,10 @@ namespace MFO::SelfTest {
             Edge Sample(int a_attackState);
         };
         // The point planner: a main-thread plan (PostPlan), its answer by ticket (TakePlan). WORKER for both calls. A bow run asks for a point with a
-        // line to the foe (his own ray, no teammate in the fire line); a_not: a re-point must differ from the point he stands on.
+        // line to the foe (his own ray, no teammate in the fire line); a_not: a re-point must differ from the point he stands on;
+        // a_contactR > 0: a contact point, at most that far from the foe.
         struct Plan { bool ok = false; RE::NiPoint3 pt{}; float walk = 0.0f; std::string why; bool ownSpot = false; };
-        std::uint32_t        PostPlan(RE::FormID a_follower, RE::FormID a_foe, bool a_bow, const RE::NiPoint3* a_not = nullptr);
+        std::uint32_t        PostPlan(RE::FormID a_follower, RE::FormID a_foe, bool a_bow, const RE::NiPoint3* a_not = nullptr, float a_contactR = 0.0f);
         std::optional<Plan>  TakePlan(std::uint32_t a_ticket);
         void                 ClearPlans();
     }

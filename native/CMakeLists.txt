@@ -247,11 +247,18 @@ if(MFO_DEV_SELFTEST)
         selftest/NavSpots.cpp
         selftest/StrictKit.cpp
         selftest/TestsStrict.cpp
+        selftest/TestsRuns.cpp
         selftest/Setup.cpp
         apmf/DevCarrier.cpp
         apmf/DevHold.cpp
     )
-    target_compile_definitions(${PROJECT_NAME} PRIVATE MFO_DEV_SELFTEST=1)
+    # The commit the [residue] lines name. Read at configure time; "unknown" outside a git checkout.
+    execute_process(COMMAND git rev-parse --short=12 HEAD WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+                    OUTPUT_VARIABLE MFO_BUILD_SHA OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+    if(NOT MFO_BUILD_SHA)
+        set(MFO_BUILD_SHA "unknown")
+    endif()
+    target_compile_definitions(${PROJECT_NAME} PRIVATE MFO_DEV_SELFTEST=1 "MFO_BUILD_SHA=\"${MFO_BUILD_SHA}\"")
     message(STATUS "MFO: DEV SELF-TEST BUILD (MFO_DEV_SELFTEST=ON) -- not a release DLL")
 endif()
 
