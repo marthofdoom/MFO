@@ -4,6 +4,7 @@
 // A line that names nothing is an error, never skipped. HOST ONLY. The lines:
 //   t.<name>=v  sw.<name>=v  worth.<name>=v  aw.<family>=v  c.<cons>.a|b=v  w.<family>.<cons>=v         shared (the driver's --set)
 //   *:<family>.<cons>.<param>=v  *:family.<family>=v  *:equip.crossover=v  *:scalar.drinkHealthLine=v     every class's row (the driver's --curve; one file of boards is one class)
+//   x.<name>=v  a field of Tuning no knob of the driver names (kXKnobs)
 #include "gpu/dense/Boards.h"
 #include "iaus/ClassCurves.h"
 #include "iaus/ConsumableWorth.h"
@@ -12,12 +13,16 @@
 #include <map>
 namespace Dn {
     struct KnobStore { std::deque<std::vector<ProfileWeight>> w; std::deque<std::vector<ProfileCurve>> c; std::deque<std::array<float, kFamilies>> f; };
+    // fields the text reads and no knob of the driver names: x.<name>=v, for the tunings of knobs/ alone. TO ADD ONE: a row
+    struct XKnob { const char* name; void (*f)(Tuning&, float); };
+    inline constexpr XKnob kXKnobs[] = { { "x.emergencyOnlyMastered", [](Tuning& t, float v) { t.emergencyOnlyMastered = v != 0.0f; } }, { "x.emergencyStrictAt", [](Tuning& t, float v) { t.emergencyStrictAt = v; } }, { "x.maxCandidates", [](Tuning& t, float v) { t.maxCandidates = static_cast<int>(v); } } };
     inline bool ApplyKnobs(Boards& B, const std::string& path, KnobStore& keep) {
         namespace CC = MFO::Iaus::ClassCurves; struct Line { std::string key; float v; }; std::vector<Line> cls; std::vector<ProfileWeight> shared; std::ifstream in(path); if (!in) { std::fprintf(stderr, "%s: cannot be read\n", path.c_str()); return false; }
         const auto no = [&](const std::string& l, const std::string& why) { std::fprintf(stderr, "%s: '%s': %s\n", path.c_str(), l.c_str(), why.c_str()); return false; };
         const auto two = [](const std::string& s, std::size_t at, std::size_t& f, std::size_t& c, std::string& rest) { char* e = nullptr; const char* p = s.c_str() + at; f = std::strtoul(p, &e, 10); if (e == p || *e != '.') return false; p = e + 1; c = std::strtoul(p, &e, 10); if (e == p) return false; rest = *e == '.' ? e + 1 : e; return f < kFamilies && c < kCons; };
         for (std::string l; std::getline(in, l);) { if (l.empty() || l[0] == '#') continue; const auto eq = l.find('='); if (eq == std::string::npos) return no(l, "no value"); const std::string k = l.substr(0, eq); const float v = std::strtof(l.c_str() + eq + 1, nullptr); std::string why; std::size_t f = 0, c = 0; std::string rest;
             if (k.rfind("*:", 0) == 0) { cls.push_back({ k.substr(2), v }); continue; }
+            if (k.rfind("x.", 0) == 0) { bool is = false; for (const XKnob& x : kXKnobs) if (k == x.name) { x.f(B.T, v); is = true; } if (!is) return no(l, "no such field"); continue; }
             if (k.rfind("t.", 0) == 0 || k.rfind("sw.", 0) == 0) { if (!SetTuningScalar(B.T, k, v, &why)) return no(l, why); continue; }
             if (k.rfind("worth.", 0) == 0) { if (!SetWorthKnob(B.T.worth, k.substr(6), v, &why)) return no(l, why); if (k == "worth.floor") B.T.curve[static_cast<std::size_t>(Cons::ConsumableWorth)].zeroBelow = v; /* Tune.h SetParam does the same */ continue; }
             if (k.rfind("aw.", 0) == 0) { f = std::strtoul(k.c_str() + 3, nullptr, 10); if (f >= kFamilies) return no(l, "no such family"); B.T.actionWeight[f] = v; continue; }

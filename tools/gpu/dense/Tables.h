@@ -18,8 +18,10 @@
 // every function of the dense text is inlined on the card: a call would hide that Work is shared memory (flat, slow access) and put the Decider into private memory
 #if defined(__HIP_DEVICE_COMPILE__)
 #define DN_FN MFO_HD __attribute__((always_inline))
+#define DN_LAMBDA __attribute__((always_inline))
 #else
 #define DN_FN MFO_HD
+#define DN_LAMBDA
 #endif
 namespace Dn {
     using namespace MFO::Iaus;
@@ -68,7 +70,8 @@ namespace Dn {
     // ── the kit ── its rows by GROUP; within a group in book order
     enum Grp : int { gOff = 0, gCtl, gHeal, gBuff, gSum, gWard, gScOff, gScCtl, gScHeal, gScBuff, gN };
     enum RowBit : u32 { kConc = 1, kTouch = 2, kSelf = 4, kTwo = 8, kUndead = 16, kSilent = 32, kMeas = 64, kHostile = 128, kMeleeB = 256, kLight = 512, kRoad = 1024, kPoison = 2048, kWall = 1 << 15, kWide = 1 << 16 };   // bits 12-14: the element (0 none, 1..6 = av 40..45). kWide: a wall or a hazard, the wide bystander margin
-    struct RowsV { const u32 *form, *bits; const float *base, *reach, *area, *foeU, *cost, *dmg, *heal, *ctl, *cap; const u16 *byCost, *book; };   // byCost: the offense and control rows, cheapest first. book: the row's place in the book's order (the order candidates are made in)
+    struct RowsV { const u32 *form, *bits; const float *base, *reach, *area, *foeU, *cost, *dmg, *heal, *ctl, *cap, *fw, *perk, *school; const u16 *byCost, *book; };   // byCost: the offense and control rows, cheapest first. book: the row's place in the book's order (the order candidates are made in).
+                                                                                                                                 // base = fw (action x family x role weight) x school x perk; the three apart, for a score to the bit (Dense.h LightX, FarX)
     struct Kit { i32 row0, at[gN + 1]; i32 nCost; float bestDmg, bestHeal; i32 farRow; u32 anyArea, anyUnmeas, anyCap, anyLight; };
     // a buff potion he can drink, in the order they are offered. use: when it is useful (PotUse)
     enum PotUse : u32 { uAlways = 0, uWeapon, uBlade, uBow, uSneak };
@@ -86,61 +89,76 @@ namespace Dn {
     enum BoardBit2 : u32 { cGround = 1, cBash = 2, cRegroup = 4, cScroll = 8, cHoldPrev = 16, cBlind = 32, cAmmo = 64, cStaffOk = 128, cKitMelee = 256, cOtherOff = 512, cHardBlock = 1024, cHardDis = 2048, cHardBack = 4096, cHardStep = 8192, cHardGround = 1 << 14, cWindow = 1 << 15 };   // bits 16-19: he owns melee / bow / staff / silver, 20-23: his class lets him draw it, 24-26: the posture he last chose
     struct BoardD {
         u32 bits, bits2; i32 kit, prof, actor0, nAlly, nFoe, rank;
-        i32 rowMask, rowMask2, pair0, pot0, nPot, food, light0, nLight, area0, nArea, soft0, nSoft;   // rowMask, rowMask2: this board's row words (a kit's length each), -1 = all zero. pair0: where its row's pair words go
+        i32 rowMask, rowNo, rowFx, rowYes, pair0, pot0, nPot, food, light0, nLight, area0, nArea, soft0, nSoft;   // rowMask, rowNo, rowFx, rowYes: this board's row words (a kit's length each), -1 = all zero. pair0: where its row's pair words go
         float mp, mpMax, sp, spMax, meleeReach, weaponEdge, comboEdge, chaseCap, combatSec, tauntReach, drinkLine, gold, leftShare, perkMelee, perkBow;   // perk < 0 = not read
         i32 potion[3]; float potionValue[3]; i32 curTgt, playerTgt; u32 recent[4]; u32 runId, runForm, spotId, spotForm, epoch; u32 hardPower, hardTaunt, hardBash, hardRegroup; i32 eq0, eq1, chosen; std::uint64_t seed; };
     struct SoftRow { i32 row; i32 slot; float since; };   // a cast fired lately on somebody
-    enum MaskBit : u32 { mNo = 0, mActive = 8, mRoad = 12, mStream = 16, mSummon = 20 };   // the row word: 8 bits of foes WillWork refused, 4 bits of members a field, the live summon
-    enum Mask2Bit : u32 { nFx = 0, nYes = 8, nStock = 16 };   // the second row word: 8 bits of foes whose live effects replace the spell's, 8 bits of foes WillWork said yes for (a level-capped row), a scroll's count
+    // WHO CAN STAND ON A BOARD. A foe is a bit of one u32 (rowNo, rowFx, rowYes, the hard cooldowns), a member one of kMem bits. The most a fight of the generated set can hold is 25 foes (10
+    // summoners, what each calls and half as many more: ModeGen.h GenSpec, ModeSet.h) and 4 allies (the player and three mates). TO WIDEN: allies: kMem and the fields of MaskBit; foes past 32: the words
+    inline constexpr int kFoes = 32, kAllies = 4, kMem = 1 + kAllies, kTop = static_cast<int>(Prune::kTopFoes);   // kTop: the foes the generator looks at
+    enum MaskBit : u32 { mActive = 0, mRoad = kMem, mStream = 2 * kMem, mSummon = 3 * kMem, mStock = 16 };   // the row word of the party: a bit a member a field, the live summon, a scroll's count. The words of the foes, a bit a foe: rowNo = WillWork refused, rowFx = its live effects replace the spell's, rowYes = WillWork said yes (a level-capped row)
+    static_assert(mSummon < mStock);
     struct Tune {   // every scalar the decision reads
         WorthTable worth; Sharpness sharp[5]; float focus[5]; float emHigh, emLow, castSec, chanSec, redraw, unmeas, waivedX, occlHold, softSec, bowRange, offBase, offLift, offCap, noHealRetreat, noHealDrink, hitsDiv, blockBase, dySelf, dyAlly, dyHits, kite, momentum, preempt, floor, tieEps, strictAt, spotMom, yield, postMom, postDist; i32 strict, maxTries, maxCand; };
-    struct DTab { RowsV r; const Kit* kits; const ProfT* prof; const BoardD* boards; const ActorD* actors; const u32 *rowMask, *rowMask2; const SoftRow* soft; const PotRow* pots; const FoodD* foods; const LightRow* lights; const AreaRow* area; const Tune* tune; u16* pairs; };
+    struct DTab { RowsV r; const Kit* kits; const ProfT* prof; const BoardD* boards; const ActorD* actors; const u32 *rowMask, *rowNo, *rowFx, *rowYes; const SoftRow* soft; const PotRow* pots; const FoodD* foods; const LightRow* lights; const AreaRow* area; const Tune* tune; u16* pairs; };
     // ── the answer ── an id: family << 24 | slot << 16 | row (the kit's row, the potion's place, 1 = food), 0xFFFFFFFF none
     inline constexpr u32 kNone = 0xFFFFFFFFu, kRun = 1u << 31, kSpot = 1u << 30, kGone = 1u << 29, kIdMask = (1u << 29) - 1u;
     enum BadBit : u32 { xShort = 2, xRefused = 4, xRows = 8, xNonCast = 16, xFar = 32 };
     enum OutFlag : u32 { oHold = 1, oOverCap = 2, oFire = 4, oCap = 8, oNew = 16 };   // his spells hold the posture, more were made than are read, the pair words carry fire lines / level-cap questions, a new decision
     struct MoveOut { u32 id; float score; };   // id | kGone = a heal he has to walk for
-    struct Out { u32 verdict, id; float score; u32 bad, n, order[6], made, flags; i32 posture; float postureScore; u32 ask[6], nMove; MoveOut move[3]; float bestHeal; };   // made: how many candidates the generator makes (exact only over the cap). posture: a PostureKind, 0 none. pair words: 8 bits of foes a friend stands in the line of, 8 bits of foes to ask WillWork about
+    struct Out { u32 verdict, id; float score; u32 bad, n, order[6], made, flags; i32 posture; float postureScore; u32 ask[6], nMove; MoveOut move[3]; float bestHeal; u8 top[8]; };   // made: how many candidates the generator makes (exact only over the cap). posture: a PostureKind, 0 none. top: the slots of the foes he looks at, 0xFF none. pair words, a bit a place in top: bits 0-4 a friend stands in the line, bits 8-12 to ask WillWork about
 
     // ── the working memory of one board ──
-    inline constexpr int kList = 384, kShort = 64, kCapRows = 768, kFarMax = 96;
+    // what one board can fill, each refused by name past it (BadBit). Measured on the 16,384 boards of the largest books recorded (468 made) under the cap of 2048 (KTypes.h) and an act floor of 0.1, the lowest the
+    // search offers, shipped and under 56 random tunings: at most 396 rows over the floor and 57 in the short list, one board of 917,504 past 64 there
+    inline constexpr int kList = 640, kShort = 96, kCapRows = 768, kFarMax = 96;
+    // TWO SIZES ON THE CARD: how many boards it works on at once hangs on the size of Work, and the full lists cost every board a quarter more. So a board runs with the small lists first, and the few
+    // that overflow them once more with the full ones (decide_dev.hip RunDecide). The answer is the same: a list that is long enough has no other effect. The host has the full ones only
+    inline constexpr int kListS = 128, kShortS = 40;
+    inline constexpr u32 kRoomBits = xShort | xNonCast;   // the refusals a larger Work can lift
     struct TgtW { float dist, hp, hpPct, thrO, thrC, thrS, losO, losC, losS, onPl, plT, cur, onPlS, plTS, curS, bCast, bCastC, bCastS, focus, fMag, fPoi, minAlly, by, byLine, byLineR; float fe[7], re[7]; u32 bits; i32 slot; float best, bestRaw; };   // s-values: < 0 = the consideration is off
-    struct MemW { float need, needS, urg, claim, los, losS, boost, boostS, focus, dist, missing, inMelee, light, lRank, lightS, lRankS, best, bestAny; u32 bits, hold, fast, fastAny, reached; i32 tier; };
-    struct Work {
-        TgtW t[5]; MemW m[4]; float d[5][8]; float score[kList]; u32 id[kList];
-        float rel[8]; i32 top[8], rnk[8];
+    struct MemW { float need, needS, urg, claim, los, losS, boost, boostS, focus, dist, missing, inMelee, hp, urgX, best, bestAny; u32 bits, hold, fast, fastAny, reached, dying; i32 tier; };
+    template <int L, int S_> struct WorkT {
+        static constexpr int kL = L, kS = S_;
+        TgtW t[kTop]; MemW m[kMem]; float score[L]; u32 id[L];
+        i32 top[kTop]; u8 rnk[kFoes];   // rnk: a foe's place by relevance
         i32 n, nTop, bad, lights, made, total, limBook, limLeft, nOC, capped, nFar, nRun; float cut, ask, bestHeal, bestOff, under;
         float selfHp, selfTtl, threatTtl, threatOnMe, playerTtl, pressure, emergency, castsWanted, minAllySelf, bySelf, handLost, nearHas; u32 closeRef, hold, strike, quiet, anyReach, party, flags;
         union {
-            struct { float rs[kShort], eff[kShort], cost[kShort], key[kShort]; u32 rid[kShort], form[kShort], tid[kShort], fl[kShort]; i32 pos[kShort], ord[kShort], cl[kShort]; };   // the short list
-            u8 cnt[kCapRows];                                       // before it: candidates a row (the cap)
+            struct { float rs[S_], eff[S_], cost[S_], key[S_]; u32 rid[S_], form[S_], tid[S_], fl[S_]; i32 pos[S_], ord[S_], cl[S_]; };   // the short list
+            float rel[kFoes];                                       // before it: a foe's relevance (Facts)
+            u8 cnt[kCapRows];                                       // then: candidates a row (the cap)
+            float d[kTop][kFoes];                                   // then: from each foe he looks at to every foe (the areas)
             struct { float fs[kFarMax]; u32 fid[kFarMax]; };         // before it: the heals he would have to walk for
         };
-        float top6[6]; i32 have[6]; float farS[4]; u32 farId[4]; i32 ns; u32 farRow[3]; float farOut[3];
+        float top6[6]; i32 have[6]; float farS[kMem]; u32 farId[kMem]; i32 ns; u32 farRow[kAllies]; float farOut[kAllies];
     };
+    using Work = WorkT<kList, kShort>; using WorkS = WorkT<kListS, kShortS>;
 
     // ── curves ──
-    template <class T> DN_FN inline float E(const T& c, float x) {   // KScore.h Eval
+    // X = TO THE BIT: the kernel's own pow and exp (K::) and nothing else, in its own order. The kernel orders two kinds of row by an EXACT compare of their scores, the lights among themselves and the
+    // heals he would have to walk for, so those two are worked out this way (Dense.h LightX, FarX) and every other score with the fast ones: they are only compared inside tieEps
+    template <bool X = false> DN_FN inline float E(const Term& c, float x) {   // KScore.h Eval
         if (!(x <= c.zA) || !(x >= c.zB)) return 0.0f;
         float y = 0.0f;
         switch (c.kind) {
         case 0: y = c.a * x + c.b; break;
-        case 1: { const float u = C01(x); y = u > 0.0f ? Exp2(c.a * Log2(u)) : (c.a == 0.0f ? 1.0f : 0.0f); break; }
-        case 2: y = 1.0f / (1.0f + Exp2(-c.a * 1.44269504f * (x - c.b))); break;
-        case 3: { const float u = C01(x); y = u > 0.0f ? Less2(c.a * Log2(u)) : (c.a == 0.0f ? 0.0f : 1.0f); break; }
+        case 1: { const float u = C01(x); if constexpr (X) y = K::Pow(u, c.a); else y = u > 0.0f ? Exp2(c.a * Log2(u)) : (c.a == 0.0f ? 1.0f : 0.0f); break; }
+        case 2: if constexpr (X) y = 1.0f / (1.0f + K::Exp(-c.a * (x - c.b))); else y = 1.0f / (1.0f + Exp2(-c.a * 1.44269504f * (x - c.b))); break;
+        case 3: { const float u = C01(x); if constexpr (X) y = 1.0f - K::Pow(u, c.a); else y = u > 0.0f ? Less2(c.a * Log2(u)) : (c.a == 0.0f ? 0.0f : 1.0f); break; }
         case 4: y = x >= 0.5f ? c.b : c.a; break;
         case 5: { const int last = c.np - 1; if (last < 0) break; if (x <= c.px[0]) { y = c.py[0]; break; } if (x >= c.px[last]) { y = c.py[last]; break; }
             int i = 1; while (i < last && x > c.px[i]) ++i; const float x0 = c.px[i - 1], sp = c.px[i] - x0, y0 = c.py[i - 1]; y = y0 + (sp > 0.0f ? (x - x0) / sp : 1.0f) * (c.py[i] - y0); break; }
         }
         return Mx(y, c.floor);
     }
-    DN_FN inline float PowW(float y, float w) { y = Mn(y, 1.0f); return !(y > 0.0f) ? 0.0f : w == 1.0f ? y : Exp2(w * Log2(y)); }
-    DN_FN inline float S(const Term& c, float x) { return PowW(E(c, x), c.w); }   // a shape consideration's s, 0 = veto
+    template <bool X = false> DN_FN inline float PowW(float y, float w) { y = Mn(y, 1.0f); if (!(y > 0.0f)) return 0.0f; if (w == 1.0f) return y; if constexpr (X) return K::Pow(y, w); else return Exp2(w * Log2(y)); }
+    template <bool X = false> DN_FN inline float S(const Term& c, float x) { return PowW<X>(E<X>(c, x), c.w); }   // a shape consideration's s, 0 = veto
     DN_FN inline float Sb(const Term& c, bool v) { return v ? c.s1 : c.s0; }
     DN_FN inline float Eb(const Term& c, bool v) { return v ? c.e1 : c.e0; }
     // section 4.2 over the considerations that are on (s >= 0): the count first, then the product
     // the same operations in the same order as KScore.h Score, and the callers give the factors in the set's order (KCatalogue.h): two rows whose factors are equal must get equal
-    // products here too, for the kernel orders its lights by an exact compare of their scores
+    // products here too. What the kernel orders by an exact compare (lights, heals to walk for) does not come from here but from Dense.h ProdX
     template <class... A> DN_FN inline float Prod(A... s) { const float n = (... + (s >= 0.0f ? 1.0f : 0.0f)), mod = n > 0.0f ? 1.0f - 1.0f / n : 0.0f; return (... * (s >= 0.0f ? s + (1.0f - s) * mod * s : 1.0f)); }
 
     DN_FN inline float Dist(const ActorD& a, const ActorD& b) { const float x = a.x - b.x, y = a.y - b.y, z = a.z - b.z; return Root(x * x + y * y + z * z); }

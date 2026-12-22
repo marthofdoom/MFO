@@ -1,0 +1,2 @@
+# the spot action's bonus is never a malus: a momentum under 1 counts as 1 (KDecide.h)
+t.spotActionMomentum=0.7
