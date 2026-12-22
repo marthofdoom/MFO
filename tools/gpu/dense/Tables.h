@@ -47,6 +47,9 @@ namespace Dn {
         return static_cast<float>(e) + t * (2.88539008f + q * (0.961800545f + q * (0.576584342f + q * 0.434259751f))); }
     inline float Root(float x) { return std::sqrt(x); }
 #endif
+    // 1 - 2^x for x <= 0. Near 0 the power is near 1 and the difference would keep only the last units of it (a heal at 0.987 of his health: 3 parts in a million), so there it is
+    // the series without its 1: the dense value is then the true one, and what is left between the two texts is the reference's own rounding
+    DN_FN inline float Less2(float x) { return x < -0.5f ? 1.0f - Exp2(x) : -x * (0.693147180f + x * (0.240226507f + x * (0.0555041087f + x * (0.00961812911f + x * (0.00133335581f + x * 0.000154353139f))))); }
     DN_FN inline float Mx(float a, float b) { return a > b ? a : b; }
     DN_FN inline float Mn(float a, float b) { return a < b ? a : b; }
     DN_FN inline int IMax(int a, int b) { return a > b ? a : b; }
@@ -124,7 +127,7 @@ namespace Dn {
         case 0: y = c.a * x + c.b; break;
         case 1: { const float u = C01(x); y = u > 0.0f ? Exp2(c.a * Log2(u)) : (c.a == 0.0f ? 1.0f : 0.0f); break; }
         case 2: y = 1.0f / (1.0f + Exp2(-c.a * 1.44269504f * (x - c.b))); break;
-        case 3: { const float u = C01(x); y = 1.0f - (u > 0.0f ? Exp2(c.a * Log2(u)) : (c.a == 0.0f ? 1.0f : 0.0f)); break; }
+        case 3: { const float u = C01(x); y = u > 0.0f ? Less2(c.a * Log2(u)) : (c.a == 0.0f ? 0.0f : 1.0f); break; }
         case 4: y = x >= 0.5f ? c.b : c.a; break;
         case 5: { const int last = c.np - 1; if (last < 0) break; if (x <= c.px[0]) { y = c.py[0]; break; } if (x >= c.px[last]) { y = c.py[last]; break; }
             int i = 1; while (i < last && x > c.px[i]) ++i; const float x0 = c.px[i - 1], sp = c.px[i] - x0, y0 = c.py[i - 1]; y = y0 + (sp > 0.0f ? (x - x0) / sp : 1.0f) * (c.py[i] - y0); break; }

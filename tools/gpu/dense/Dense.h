@@ -27,7 +27,7 @@ namespace Dn {
         // a scored candidate. same: it is the running / the spot action's key although its id is another (two potions of one form)
         DN_FN float Push(float s, u32 id, bool light = false, u32 same = 0) {
             if (id == B.runId) same |= kRun; if (id == B.spotId) same |= kSpot; if (same & kRun) { s *= U.momentum; same = kRun; } else if (same & kSpot) s *= Mx(1.0f, U.spotMom);
-            if (!(light ? s > 0.0f : s >= U.floor)) return s; const int i = p.Take(&w.n); if (i < kList) { w.score[i] = s; w.id[i] = id | same; } if (same & kRun) p.Take(&w.nRun); if (light) w.lights = 1; return s;
+            if (!(light ? s > 0.0f : s >= U.floor)) return s; const int i = p.Take(&w.n); if (i < kList) { w.score[i] = s; w.id[i] = id | same; } if (same & kRun) p.Take(&w.nRun); return s;
         }
         // ClassFit (ruling Q34): < 0 = off
         [[nodiscard]] DN_FN float ClassS(const Term& c, bool on, bool mast) const { if (on) return U.strict && !mast && w.emergency >= U.strictAt ? c.s0 : -1.0f; return !mast ? c.s0 : S(c, Mn(U.offCap, U.offBase + U.offLift * C01(w.emergency))); }
@@ -339,7 +339,7 @@ namespace Dn {
             const float fit = Fit<f>(), fitS = Fit<q_, f>(), early = S(Tm<f, C::BuffEarly>(), Mx(0.0f, B.combatSec) / 20.0f), thr = E(Tm<f, C::BoostBuffThreat>(), static_cast<float>(K::Min(B.nFoe, 4)) / 4.0f), hand = w.handLost >= 0.0f ? S(Tm<f, C::HandLost>(), w.handLost) : -1.0f;
             const float earlyS = S(Tm<q_, C::BuffEarly, f>(), Mx(0.0f, B.combatSec) / 20.0f), low = S(Tm<q_, C::ScrollMpLow, f>(), Pool(2));
             p.Each(n, [&](int i0) { const bool sc = i0 >= nb; const int i = sc ? i0 - nb + K.at[gScBuff] : n0 + i0, r = row0 + i; const u32 b = T.r.bits[r]; if (!RowOk(i, b, sc)) return; const Self o = Own<f>(T.r.cost[r]); const bool li = b & kLight;
-                for (int m = 0; m < np; ++m) { const MemW& q = w.m[m]; if (!MadeBuff(i, b, m) || ((w.flags & oOverCap) && !InCap(i, m))) continue; const bool in = q.inMelee > 0.0f;
+                for (int m = 0; m < np; ++m) { const MemW& q = w.m[m]; if (!MadeBuff(i, b, m) || ((w.flags & oOverCap) && !InCap(i, m))) continue; if (li) w.lights = 1; const bool in = q.inMelee > 0.0f;   // KDecide.h anyLight: one was MADE, whether or not it scored
                     const float s = sc ? Prod(earlyS, (b & kMeleeB) ? Sb(Tm<q_, C::BuffMelee, f>(), in) : -1.0f, fitS, li ? q.lightS : -1.0f, li ? q.lRankS : -1.0f, S(Tm<q_, C::ScrollStock, f>(), static_cast<float>(Stock(i)) / 5.0f), low)
                                        : Prod(early, (b & kMeleeB) ? Sb(Tm<f, C::BuffMelee>(), in) : -1.0f, o.aff, o.res, fit, (b & kConc) ? hand : -1.0f, li ? q.light : -1.0f, li ? q.lRank : -1.0f) * thr;
                     const float v = Push(s * q.focus * T.r.base[r], Id(sc ? q_ : f, m, i), li); if (Is(bDamage) && w.bestOff >= 0.0f && v > w.bestOff) w.capped = 1; } });
@@ -377,8 +377,12 @@ namespace Dn {
             if ((f >= F::CastOffense && f <= F::CastWard) || f == F::Scroll) return 8 + 8 * T.r.book[row0 + row] + k;
             switch (f) { case F::Attack: return -9000 + 4 * k; case F::PowerAttack: return -8999 + 4 * k; case F::Taunt: return -8998 + 4 * k; case F::Sneak: return -8000; case F::Step: return -7999; case F::Regroup: return -7900 + slot; case F::GiveGround: return -7800; case F::Disengage: return -7799; case F::BackOff: return -7798; case F::Block: return -7797;
             case F::Bash: return -7700 + k; case F::Decast: return -7600 + row; case F::DrinkStamina: return -7000; case F::DrinkMagicka: return -6999; case F::DrinkBuff: return -6900 + row; case F::Retreat: return 0x7FFFFFFE; default: return 0x7FFFFFFF; } }
+        // KScore.h compares with the K-th best inside its walk over the SHAPE terms: a row none of whose shapes is on is never pruned. Three can be so: a potion that is no resist, no fortify
+        // and no regen (invisibility), the hold on his class with his light unread, the step on his class
+        [[nodiscard]] DN_FN bool Shapeless(u32 id) const { const F f = static_cast<F>(id >> 24 & 31u); if (f == F::DrinkBuff) { const BuffKind k = static_cast<BuffKind>(T.pots[B.pot0 + static_cast<int>(id & 0xFFFFu)].bits & 31u); return !IsResist(k) && !IsFortify(k) && !IsRegen(k); }
+            return f == F::Sneak ? Fit<F::Sneak>() < 0.0f && !(A[0].light >= 0.0f) : f == F::Step && Fit<F::Step>() < 0.0f; }
         [[nodiscard]] DN_FN bool Kept(int i) const {
-            const u32 id = w.id[i]; if (id & (kRun | kSpot)) return true; const F f = static_cast<F>(id >> 24 & 31u); if (HealId(id) || LightId(id) || (Is(bDamage) && f == F::CastOffense) || (f == F::CastWard && w.lights)) return true; const float s = w.score[i]; const i32 at = Order(id); int c = 0; const int cap = Keep();
+            const u32 id = w.id[i]; if (id & (kRun | kSpot)) return true; const F f = static_cast<F>(id >> 24 & 31u); if (HealId(id) || LightId(id) || (Is(bDamage) && f == F::CastOffense) || (f == F::CastWard && w.lights) || Shapeless(id)) return true; const float s = w.score[i]; const i32 at = Order(id); int c = 0; const int cap = Keep();
             for (int j = 0; j < w.n; ++j) if (w.score[j] - U.tieEps > s && !LightId(w.id[j]) && Order(w.id[j]) < at && ++c >= cap) return false; return true; }
         // the k-th best score: k rounds of "the best below the last one", equal scores counted. oc: of the offense and control rows only
         DN_FN float Kth(int k, bool oc, int& have) {

@@ -14,6 +14,8 @@ ROWS = [
     ("a taunt that cools is not counted by the cap", "p.Take(&w.made); if ((f.bits & aTaunted) || (B.hardTaunt & fs)) return;", "if ((f.bits & aTaunted) || (B.hardTaunt & fs)) return; p.Take(&w.made);"),
     ("one potion of several kinds fills the first few", "if (w.nRun > 1 && w.cut > U.floor)", "if (false)"),
     ("the rows before the casts have no order", "switch (f) { case F::Attack: return -9000", "if (f != F::Retreat && f != F::DrinkHealth) return 0; switch (f) { case F::Attack: return -9000"),
+    ("a light counts only when it is wanted", "if (li) w.lights = 1;", "if (li && q.light != 0.0f && q.lRank != 0.0f) w.lights = 1;"),
+    ("a row without a shape term is pruned", "|| Shapeless(id)) return true;", ") return true;"),
     ("one ClassFit for every cast family", "fit = Fit<F::CastSummon>()", "fit = Fit<F::CastOffense>()"),
     ("review R2: healer 0.6 line", "C01((0.6f - w.selfHp) / 0.6f)", "C01((0.5f - w.selfHp) / 0.6f)"),
     ("review R3: regroup margin 150", "d + 150.0f) safer", "d + 100.0f) safer"),

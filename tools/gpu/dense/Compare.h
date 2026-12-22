@@ -61,23 +61,28 @@ namespace Dn {
     // the reference's answer with its scores at their true values. Its order is not touched
     inline void Unrounded(const Boards& B, std::size_t i, Answer& a) {
         const BoardK& b = B.host[i]; const float M = B.T.momentum, S = std::max(1.0f, B.T.spotActionMomentum); const auto mom = [&](const Key& k) { return b.mind.hasRunning && k == b.mind.running ? M : b.in.hasSpotAction && k == b.in.spotAction ? S : 1.0f; };
-        for (int k = 0; k < a.nTop; ++k) { MoveRow& m = a.top[k]; const Key q{ m.family, PostureKind::None, m.form, m.target }; for (const CandidateCore& c : m.moveOnly ? a.far : a.acts) if (Kernel::KeyOf(c) == q) { const float v = ScoreExact(B, i, c, m.moveOnly ? 0.0f : a.bestHeal, m.moveOnly ? 1.0f : mom(q), m.score); if (v != m.score) { m.score = v; break; } } }
-        for (Scored& s : a.ranked) { const CandidateCore& c = a.acts[s.idx]; s.score = ScoreExact(B, i, c, a.bestHeal, mom(Kernel::KeyOf(c)), s.score); }
+        // the best heal: over every heal that was scored, those under the floor too (KDecide.h scoreOne). Put at its true value only where the rows found here give the reference's own number
+        float ref = 0.0f, tru = 0.0f; for (const CandidateCore& c : a.acts) if (MFO::Iaus::detail::IsHeal(c)) { const float aw = B.t.tv.actionWeight[static_cast<std::size_t>(c.family)], m = mom(Kernel::KeyOf(c)); if (!(aw > 0.0f)) continue;
+            const auto o = Kernel::Score(c, Kernel::RecentOf(b.mind), b.prof, B.t.tv, Kernel::SetOf(B.t.sets, c.family, c.scrollOf), b.in.rapportRank, 0.0f, m, 0.0f, nullptr); if (o.vetoed) continue; ref = std::max(ref, o.score / m / aw); tru = std::max(tru, ScoreExact(B, i, c, 0.0f, m, o.score) / m / aw); }
+        const float heal = a.bestHeal; if (ref == a.bestHeal) a.bestHeal = tru;
+        for (int k = 0; k < a.nTop; ++k) { MoveRow& m = a.top[k]; const Key q{ m.family, PostureKind::None, m.form, m.target }; for (const CandidateCore& c : m.moveOnly ? a.far : a.acts) if (Kernel::KeyOf(c) == q) { const float v = ScoreExact(B, i, c, m.moveOnly ? 0.0f : heal, m.moveOnly ? 1.0f : mom(q), m.score); if (v != m.score) { m.score = v; break; } } }
+        for (Scored& s : a.ranked) { const CandidateCore& c = a.acts[s.idx]; s.score = ScoreExact(B, i, c, heal, mom(Kernel::KeyOf(c)), s.score); }
         if (a.posture >= 0) { const CandidateCore& c = a.post[static_cast<std::size_t>(a.posture)]; const bool run = c.f.postureCurrent || (b.mind.hasPosture && Kernel::KeyOf(c) == b.mind.posture); a.postureScore = ScoreExact(B, i, c, 0.0f, run ? B.T.postureMomentum : 1.0f, a.postureScore); } }
-    // limit k (0 tieEps, 1 actFloor, 2 preemptMargin, 3 the ranks' floors) moved by a hair of sign s, inside its own range: a floor is never pushed past 1, where the best row would leave
+    // limit k (0 tieEps, 1 actFloor, 2 preemptMargin, 3 the ranks' floors) moved by s hairs (kHairs: a whole one, a third, a tenth, for two rows may stand within one), inside its own range: a floor is never pushed past 1, where the best row would leave
     // its own pool, which is another rule and no nudge
+    inline constexpr float kHairs[6] = { -1.0f, 1.0f, -0.3f, 0.3f, -0.1f, 0.1f };
     inline void Nudge(int k, float s, float& eps, float& floor, float& pre, Sharpness (&sharp)[5]) {
         if (k == 0) eps = std::max(0.0f, eps + s * 3e-6f); else if (k == 1) floor = std::max(0.0f, floor + s * 3e-6f); else if (k == 2) pre = std::max(0.0f, pre + s * 1e-5f); else for (auto& q : sharp) q.floor = std::clamp(q.floor + s * 1e-5f, 0.0f, std::max(1.0f, q.floor)); }
     // the dense text gives `plain` once its own limit k moves. di: the board's place in D
     inline bool DenseAtLimit(const Boards& B, Dense& D, std::size_t di, const Answer& plain, int k, Work& w) {
-        const Tune was = D.tune; const std::vector<u16> pairs = D.pairs; bool like = false; for (const float s : { -1.0f, 1.0f }) { Nudge(k, s, D.tune.tieEps, D.tune.floor, D.tune.preempt, D.tune.sharp); Out o; std::fill(D.pairs.begin(), D.pairs.end(), u16{ 0 }); Decide(D.T, static_cast<u32>(di), w, o); like = !Compare(B, D, di, plain, o, D.pairs, w).Any(); D.tune = was; if (like) break; }
+        const Tune was = D.tune; const std::vector<u16> pairs = D.pairs; bool like = false; for (const float s : kHairs) { Nudge(k, s, D.tune.tieEps, D.tune.floor, D.tune.preempt, D.tune.sharp); Out o; std::fill(D.pairs.begin(), D.pairs.end(), u16{ 0 }); Decide(D.T, static_cast<u32>(di), w, o); like = !Compare(B, D, di, plain, o, D.pairs, w).Any(); D.tune = was; if (like) break; }
         D.pairs = pairs; return like; }
     // i, di: the board's place in B and in D. unlike(an answer of the reference): is the dense answer under test unlike it?
     template <class Unlike> EdgeKind OnEdge(Boards& B, Dense& D, std::size_t i, std::size_t di, Work& w, Unlike&& unlike) {
         bool like = false; Answer c; B.Ask(i, c); const Answer plain = c;
         Unrounded(B, i, c); if (!unlike(c)) return eExact;
-        for (int k = 0; k < 8 && !like; ++k) { auto& T = B.T; const float eps = T.tieEps, fl = T.actFloor, pre = T.preemptMargin; const auto sh = T.sharp; Sharpness q[5]; std::copy_n(T.sharp.begin(), 5, q);
-            Nudge(k / 2, (k & 1) ? 1.0f : -1.0f, T.tieEps, T.actFloor, T.preemptMargin, q); std::copy_n(q, 5, T.sharp.begin()); B.Retune(); B.Ask(i, c); like = !unlike(c); T.tieEps = eps; T.actFloor = fl; T.preemptMargin = pre; T.sharp = sh; B.Retune(); like = like && DenseAtLimit(B, D, di, plain, k / 2, w); }
+        for (int k = 0; k < 24 && !like; ++k) { auto& T = B.T; const float eps = T.tieEps, fl = T.actFloor, pre = T.preemptMargin; const auto sh = T.sharp; Sharpness q[5]; std::copy_n(T.sharp.begin(), 5, q);
+            Nudge(k / 6, kHairs[k % 6], T.tieEps, T.actFloor, T.preemptMargin, q); std::copy_n(q, 5, T.sharp.begin()); B.Retune(); B.Ask(i, c); like = !unlike(c); T.tieEps = eps; T.actFloor = fl; T.preemptMargin = pre; T.sharp = sh; B.Retune(); like = like && DenseAtLimit(B, D, di, plain, k / 6, w); }
         if (like) return eLimit;
         // one light: it gets a role of its own (one no row of the board has), whose weight is the next number above or below its own role's
         std::array<float, kRoleTags> role; std::copy_n(B.host[i].prof.role, kRoleTags, role.begin()); std::array<bool, kRoleTags> used{}; for (const auto* l : { &plain.acts, &plain.post, &plain.far }) for (const CandidateCore& q : *l) used[static_cast<std::size_t>(q.role)] = true; std::size_t own = 0; while (own < kRoleTags && used[own]) ++own; if (own == kRoleTags) return eNone;
