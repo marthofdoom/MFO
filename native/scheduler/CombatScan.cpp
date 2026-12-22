@@ -745,12 +745,14 @@ namespace MFO::Scheduler {
         bool iausSwitch = it->second.iausCombat;
 #ifdef MFO_DEV_SELFTEST
         if (const auto ov = SelfTest::IausCombatOverride(id)) iausSwitch = *ov;   // DEV self-test only (iaus.follower_toggle): the switch the scan sees, never the co-saved FollowerState::iausCombat
+        const bool iausUnderTest = SelfTest::IausFamilyMask(id) != 0;              // DEV run.* tests: the IAUS is what is tested (with its family mask)
+        if (iausUnderTest) iausSwitch = true;
 #endif
         const bool iausOn = it->second.mfoEnabled && iausSwitch && Config::g_iausAvailable.load()   // bIausAvailable: global gate, the bit is kept
 #ifdef MFO_DEV_SELFTEST
             // EXCLUSIVE SELF-TEST (SelfTest.h ExclusiveActive): a follower under a run with temp rows runs ONLY those rows, so the table
             // source reads them (the IAUS source never reads a row). IausToggleEdge below stands the IAUS decision down on the way in and out.
-            && !SelfTest::ExclusiveActive(id)
+            && (!SelfTest::ExclusiveActive(id) || iausUnderTest)
 #endif
             ;
 #ifdef MFO_DEV_SELFTEST
@@ -1612,7 +1614,7 @@ namespace MFO::Scheduler {
             if (const RE::FormID cs = CasterConsent::WantedSpell(id)) {
                 float cost = 0.0f;
                 if (auto* sp = RE::TESForm::LookupByID<RE::SpellItem>(cs))
-                    cost = sp->CalculateMagickaCost(f);   // marth: cast till DRY, no reserve floor
+                    cost = CostParity::GateCost(f, sp);   // marth: cast till DRY, no reserve floor
                 const float mag = f->AsActorValueOwner()->GetActorValue(RE::ActorValue::kMagicka);
                 if (mag >= cost) {
                     stance = CombatStyle::Stance::Cast;

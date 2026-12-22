@@ -47,7 +47,7 @@ struct SpellEntry {
         RoleTag       role = RoleTag::None;
         std::int8_t   school = -1;              // magic school of the costliest effect, School identity (iaus/Core.h); -1 = none
         int           resistAv = -1;            // actor value of the costliest hostile effect's resist; -1 none
-        float         cost = 0.0f;              // magicka cost for THIS caster (0 for scrolls and staves)
+        float         cost = 0.0f;              // magicka THIS caster is charged, a stream per second (0 for scrolls and staves)
         float         reach = 0.0f;             // aimed reach in units; 0 = no cap of its own
         float         areaUnits = 0.0f;         // max effect area in units; 0 = single target. What the GUARD (AreaCensus) reads: the widest of the spell's areas
         float         blastFoeUnits = 0.0f;     // M4, a Self blast only: the HOSTILE effect's own radius (where the harm lands), <= areaUnits; 0 = areaUnits (Prune::SelfBlastRadii)

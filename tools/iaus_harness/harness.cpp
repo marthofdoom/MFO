@@ -7,6 +7,8 @@
 // list with every consideration ([iaus-why] format), so a curve change can be judged before a field cycle. The
 // CHECKs at the end assert the properties the design promises; the exit code is the number that failed.
 #include "iaus/Core.h"
+#define MFO_COSTPARITY_PURE_ONLY
+#include "cast/CostParity.h"   // the charged-cost cap (no engine part)
 #include "iaus/Estimate.h"
 #include "iaus/Reach.h"      // ruling Q68: the learned swing reach
 #include "iaus/ReachBook.h"  // marth 2026-11-17: the per-weapon / per-sequence reach book and its one reader
@@ -18,12 +20,14 @@
 #include "iaus/ClassCurves.h" // per-class curve rows (ruling Q-class-curves)
 #include "cast/PartyGap.h"   // anim-residue A1: the party-fight hold rule
 #include "apmf/CastGuardBits.h"   // MFO-B872 11: the ch.25 guard bits
+#include "apmf/MoveClaim.h"        // M1 (S5a): the ch.24 precedence table
 #include "cast/SeatRows.h"   // ABI v46 adoption: the seated-row rule, the need of a target, the zero-effect reading rules
 #include "cast/SummonRule.h" // 86e3e89w7 S1: the per-gambit summon count judge
 #include "iaus/LootNeed.h"    // IAUS looting: category + consumable scores (ClickUp 1dfcuabd18f)
 #include "iaus/TownNeed.h"    // town redo T1: TownTuning + TownWants
 #include "iaus/GemWorth.h"    // IAUS gem choice (fix/gem-picker)
 #include "iaus/SkillGrant.h"  // progression auto skill points + auto perk order (fix/progression-auto-skill, marth 11-30)
+#include "selftest/StrictJudge.h" // the movement self-tests' pure judging rules (strict.* melee legs, run.*)
 #include "../gpu/dllequiv/ViewOf.h"  // MFO-B1002: the kernel views' defaults against the host structs' (the one comparison, shared with the dllequiv fuzz)
 
 #include <limits>
@@ -4661,6 +4665,268 @@ static void ViewDefaults() {
     Check(bad == 0, "every X-list default of the kernel views (snapshot, kit, perks, tuning) is the host struct's");
 }
 
+// The movement self-tests' judging rules (native/selftest/StrictJudge.h; diag-strict-1221 F1).
+static void SelfTestJudgeRows() {
+    namespace J = MFO::SelfTest::Judge;
+    std::printf("\nSelf-test judging rules (selftest/StrictJudge.h)\n");
+    const auto row = [](bool a_ok, const char* a_what) {
+        std::printf("  %s %s\n", a_ok ? "ok  " : "FAIL", a_what);
+        if (!a_ok) ++g_failed;
+    };
+    row(J::MeleeRate(0.0f, 8.0f, 0, 10.0f) == J::Rate::Invalid, "foe never in reach: INVALID");
+    row(J::MeleeRate(7.9f, 8.0f, 9, 10.0f) == J::Rate::Invalid, "too little time in reach: INVALID, whatever he swung");
+    row(J::MeleeRate(15.0f, 8.0f, 0, 10.0f) == J::Rate::Fail, "in reach and no attacks: FAIL");
+    row(J::MeleeRate(15.0f, 8.0f, 5, 16.0f) == J::Rate::Pass, "good leg (20/min against 16): PASS");
+    row(J::MeleeRate(15.0f, 8.0f, 0, 0.0f) == J::Rate::Unjudged, "no rate asked of the leg: Unjudged");
+
+    J::RunFacts good;
+    good.picked = good.started = good.ended = good.arrived = true;
+    good.denyExpected = good.denyFiled = good.denyLive = good.denyReleased = true;
+    row(J::JudgeRun(good).v == J::Run::Pass, "a run started, arrived, deny seen and released: PASS");
+    row(J::JudgeRun(J::RunFacts{}).v == J::Run::Retry, "never picked: RETRY");
+    J::RunFacts f{};
+    f.picked = true;
+    row(J::JudgeRun(f).v == J::Run::Fail, "picked and never started: FAIL");
+    f = good; f.ended = false;        row(J::JudgeRun(f).v == J::Run::Fail, "never ended: FAIL");
+    f = good; f.failure = true;       row(J::JudgeRun(f).v == J::Run::Fail, "the run failed: FAIL");
+    f = good; f.denyFiled = false;    row(J::JudgeRun(f).v == J::Run::Fail, "no deny filed: FAIL");
+    f = good; f.denyLive = false;     row(J::JudgeRun(f).v == J::Run::Fail, "deny never seen live: FAIL");
+    f = good; f.denyReleased = false; row(J::JudgeRun(f).v == J::Run::Fail, "deny not released: FAIL");
+    f = good; f.attacksUnderDeny = 1; row(J::JudgeRun(f).v == J::Run::Pass, "one swing begun before the claim landed: PASS");
+    f = good; f.attacksUnderDeny = 2; row(J::JudgeRun(f).v == J::Run::Fail, "attacks under the deny: FAIL");
+    f = good; f.arrived = false;      row(J::JudgeRun(f).v == J::Run::Retry, "ended for another reason before arriving: RETRY");
+    f = good; f.ended = false; f.onlyPassingRefusals = true;
+    row(J::JudgeRun(f).v == J::Run::Retry, "bash: only busy / not attack-ready refusals: RETRY, not \"never ended\"");
+    f = good; f.onlyPassingRefusals = true;
+    row(J::JudgeRun(f).v == J::Run::Pass, "bash: a passing refusal, then a bash that started: PASS");
+
+    // A run's arrival (review F6): distance alone is not one.
+    row(!J::RunArrived(false, "the engine reports him out of combat on the way", false, false, 400.0f, 150.0f), "400u run, ended out of combat: not arrived");
+    row(!J::RunArrived(false, "a foe detects him: the step stops (revealed; the engine's verdict)", false, false, 400.0f, 150.0f), "revealed step: not arrived");
+    row(!J::RunArrived(false, "combat ended", false, true, 400.0f, 150.0f), "flee released by combat end: not arrived");
+    row(J::RunArrived(false, "hidden on the way: no foe detects him (G2's verdict)", true, false, 80.0f, 150.0f), "hidden on the way under 150u is hide's success");
+    row(J::RunArrived(false, "healed past the retreat's health line", false, true, 200.0f, 150.0f), "flee healed past after 200u: arrived");
+    row(!J::RunArrived(false, "healed past the retreat's health line", false, true, 40.0f, 150.0f), "flee healed past after 40u: not arrived");
+    row(J::RunArrived(true, "", false, false, 0.0f, 150.0f), "the Arrived event: arrived");
+
+    // The give-ground step (review F2).
+    row(!J::GroundStepFailed(3u, "arrived") && !J::GroundStepFailed(3u, "the step's time is up"), "bound carried, arrival or own time: not a failure");
+    row(J::GroundStepFailed(0u, "the step's time is up and the engine never carried the bound"), "never carried: failure");
+    row(J::GroundStepFailed(0u, "another ch.24 claim owns him (ours never applied)"), "another claim: failure");
+    row(J::GroundStepFailed(3u, "the engine dropped the bound (no path to the point)"), "engine dropped: failure");
+    row(J::GroundStepFailed(0u, "Harbinger is gone"), "Harbinger gone: failure");
+
+    row(J::EndSaysNothing("combat ended") && J::EndSaysNothing("he left the point's cell space") && J::EndSaysNothing("actor gone"),
+        "fight or place over (combat ended / cell space left / actor gone): says nothing about the drive");
+    row(!J::EndSaysNothing("the engine dropped the bound (no path to the point)") && !J::EndSaysNothing("Harbinger is gone") &&
+        !J::EndSaysNothing("he did not reach the point in 5 s"), "any other end still says something");
+
+    row(J::BashUnjudged(0, 0, 1, 3), "bash: one ask, outcome not in yet: unjudged");
+    row(J::BashUnjudged(0, 1, 1, 3) && J::BashUnjudged(0, 2, 2, 3), "bash: 1 or 2 real refusals: unjudged");
+    row(J::BashUnjudged(3, 0, 3, 3) && J::BashUnjudged(1, 2, 5, 3), "bash: passing refusals with under 3 real ones: unjudged");
+    row(!J::BashUnjudged(0, 3, 3, 3), "bash: 3 real refusals: judged");
+    row(!J::BashUnjudged(0, 0, 3, 3), "bash: 3 asks with no answer at all: judged");
+
+    row(J::ArrivedLoosely(true, "he did not reach the point in 5 s", 150.0f, 150.0f) && J::ArrivedLoosely(true, "he did not reach the point in 10 s", 300.0f, 150.0f),
+        "back-off / flee out of time but 150u farther from the foe: arrived");
+    row(!J::ArrivedLoosely(true, "he did not reach the point in 5 s", 149.0f, 150.0f), "short of 150u gained: not arrived");
+    row(!J::ArrivedLoosely(false, "he did not reach the point in 10 s", 300.0f, 150.0f), "hide keeps its point");
+    row(!J::ArrivedLoosely(true, "he did not reach the step's point in 8 s", 300.0f, 150.0f), "step keeps its point");
+    row(!J::ArrivedLoosely(true, "the engine dropped the bound (no path to the point)", 300.0f, 150.0f), "another end is not excused by ground gained");
+    row(J::GroundGave("the step's time is up", 120.0f, 100.0f), "gained 120u from the foe's spot: gave ground");
+    row(!J::GroundGave("the step's time is up", -100.0f, 100.0f), "moved toward the foe: not ground given");
+    row(!J::GroundGave("dismissed", 300.0f, 100.0f), "released from outside: proves nothing");
+
+    // Containment on a leg with too little reach time (review F5).
+    row(J::ContainmentFailed(20.0f, 8.0f, 0.39f, 0.90f, 0.95f, 0), "39% inside, floor 90%: judged, not INVALID");
+    row(J::ContainmentFailed(20.0f, 8.0f, 0.60f, 0.0f, 0.95f, 1), "60% inside and a late walk back: judged");
+    row(!J::ContainmentFailed(20.0f, 8.0f, 0.60f, 0.0f, 0.95f, 0), "lunges all walked back in time: not a containment failure");
+    row(!J::ContainmentFailed(4.0f, 8.0f, 0.39f, 0.90f, 0.95f, 1), "too little held time: stays INVALID-eligible");
+    row(!J::ContainmentFailed(20.0f, 8.0f, 0.97f, 0.90f, 0.95f, 2), "97% inside: contained");
+
+    // the order rows (strict.goto / kite / blocked)
+    using L = J::Leg;
+    const float lim = J::ArrivalLimit(600.0f, 120.0f, 1.3f, 1.15f, 0.75f);
+    row(std::fabs(lim - 8.225f) < 0.001f, "goto: 600u at 120 u/s is 1.3 x (600 x 1.15) / 120 + 0.75 s");
+    row(J::GoToArrived(8.0f, lim, 24.0f, 34.0f, 590.0f, 600.0f) == L::Pass, "goto: inside limit and stop error: PASS");
+    row(J::GoToArrived(8.4f, lim, 24.0f, 34.0f, 590.0f, 600.0f) == L::Fail, "goto: late: FAIL");
+    row(J::GoToArrived(8.0f, lim, 40.0f, 34.0f, 590.0f, 600.0f) == L::Fail, "goto: stopped 40u short: FAIL");
+    row(J::GoToArrived(1.0f, lim, 10.0f, 34.0f, 20.0f, 600.0f) == L::Invalid, "goto: \"arrived\" without the travel: never PASS");
+    row(J::KiteArrived(6.0f, 20.0f, 5.0f, 1.0f, 36, 38, 0.9f, 2, 4.0f) == L::Pass, "kite: facing 95%, 2 shots in 5 s: PASS");
+    row(J::KiteArrived(6.0f, 20.0f, 5.0f, 1.0f, 30, 38, 0.9f, 2, 4.0f) == L::Fail, "kite: facing 79%: FAIL");
+    row(J::KiteArrived(9.0f, 20.0f, 8.5f, 1.0f, 60, 60, 0.9f, 1, 4.0f) == L::Fail, "kite: 1 shot in two whole 4 s windows: FAIL");
+    row(J::KiteArrived(6.0f, 20.0f, 5.0f, 1.0f, 38, 38, 0.9f, 1, 4.0f) == L::Pass, "kite: 1 shot in 5 s, one whole window: PASS");
+    row(J::KiteArrived(3.0f, 20.0f, 3.0f, 1.0f, 22, 22, 0.9f, 0, 4.0f) == L::Pass, "kite: a 3 s leg owes no shot: PASS, not INVALID");
+    row(J::KiteArrived(1.0f, 20.0f, 0.5f, 1.0f, 4, 4, 0.9f, 0, 4.0f) == L::Invalid, "kite: 0.5 s of travel says nothing: INVALID");
+    row(J::KiteRowShort(1, 9.0f, 4.0f) && !J::KiteRowShort(2, 9.0f, 4.0f) && !J::KiteRowShort(0, 3.9f, 4.0f), "kite: the row owes the rate over its summed travel");
+    row(J::KiteRowUntested(0, 3.9f, 4.0f) && !J::KiteRowUntested(1, 3.9f, 4.0f) && !J::KiteRowUntested(0, 4.0f, 4.0f), "kite: no shot in less than one window of travel is untested, not a PASS");
+    row(J::KiteArrived(21.0f, 20.0f, 0.0f, 1.0f, 0, 0, 0.9f, 0, 4.0f) == L::Fail, "kite: not arrived in 20 s: FAIL");
+    row(J::PendingWaits(1, 0.25f, 2.0f) && !J::PendingWaits(1, 2.5f, 2.0f) && !J::PendingWaits(3, 0.25f, 2.0f), "order: Pending is waited out for 2 s only");
+    row(J::LogWhole(5000, 1000, 4000) && !J::LogWhole(5001, 1000, 4000) && !J::LogWhole(900, 1000, 4000), "log: past the cap or shorter than the mark: not judged");
+    row(J::LiveTimeout(true, 0) == J::Unanswered::Waiting && J::LiveTimeout(false, 1) == J::Unanswered::NoAnswer &&
+            J::LiveTimeout(false, 2) == J::Unanswered::NeverStood,
+        "order: Waiting at the time limit is not \"never answered\"");
+    row(J::OrderGate(true, true, false) == J::Gate::Dropped && J::OrderGate(true, false, true) == J::Gate::Dropped &&
+            J::OrderGate(false, true, true) == J::Gate::Intruder && J::OrderGate(false, false, true) == J::Gate::Gone &&
+            J::OrderGate(false, false, false) == J::Gate::Tick,
+        "order: EngineDropped is FAIL before an intruder or an unload");
+    row(J::BlockedWatch(false, 14.0f, 15.0f, 21.0f, J::kBlockedWatchSec) == J::Watch::On &&
+            J::BlockedWatch(false, 15.5f, 15.0f, 25.0f, J::kBlockedWatchSec) == J::Watch::Over &&
+            J::BlockedWatch(false, 9.0f, 15.0f, 46.0f, J::kBlockedWatchSec) == J::Watch::TooBusy,
+        "blocked: 6 s of attacks do not turn a never-Unreachable into RETRY");
+    row(J::Blocked(false, 1.0f, 3.0f, 4.0f, 15.0f, 2, 2) == L::Pass, "blocked: Blocked then Unreachable: PASS");
+    row(J::Blocked(false, -1.0f, 3.0f, 4.0f, 15.0f, 2, 2) == L::Fail, "blocked: never Blocked: FAIL");
+    row(J::Blocked(false, 3.5f, 3.0f, 9.0f, 15.0f, 3, 2) == L::Fail, "blocked: first Blocked late: FAIL");
+    row(J::Blocked(false, 1.0f, 3.0f, -1.0f, 15.0f, 2, 2) == L::Fail, "blocked: never Unreachable: FAIL");
+    row(J::Blocked(false, 1.0f, 3.0f, 4.0f, 15.0f, 1, 2) == L::Fail, "blocked: one block seen: FAIL");
+    row(J::Blocked(true, 1.0f, 3.0f, 4.0f, 15.0f, 3, 2) == L::Fail, "blocked: EngineDropped is always FAIL");
+    row(J::FreePhaseOk(3) && J::FreePhaseOk(4) && J::FreePhaseOk(6) && J::FreePhaseOk(7) && !J::FreePhaseOk(2) && !J::FreePhaseOk(5) && !J::FreePhaseOk(1),
+        "free: standing / returning / yielded / uncarried only");
+    row(J::AngleOff(0.0f, 0.0f, 100.0f) < 0.1f && std::fabs(J::AngleOff(0.0f, 100.0f, 0.0f) - 90.0f) < 0.1f &&
+            std::fabs(J::AngleOff(3.14159265f, 0.0f, 100.0f) - 180.0f) < 0.1f && std::fabs(J::AngleOff(6.2f, 0.0f, 100.0f) - 4.77f) < 0.1f,
+        "facing: heading 0 is +y, clockwise, wrapped to 0..180");
+    {
+        std::vector<J::Travel> s;
+        for (int i = 1; i <= 30; ++i) s.push_back({ 0.1f * i, 0.1f, i >= 11 && i <= 20 ? 6.0f : 12.0f });   // half speed for 1 s around the shot
+        const float lost = J::ShotStop(s, { 1.55f }, 0.5f);
+        row(lost > 0.45f && lost < 0.55f, "shotStop: a shot at half speed for 1 s costs about 0.5 s of travel");
+        row(J::ShotStop(s, {}, 0.5f) < 0.0f, "shotStop: no shot, nothing said");
+    }
+    row(J::LogLines("a [move] 0x0001 order #7 took over the point MOVED\n[move] 0x0001 order #8 took over FREE\n", { "order #7 took over", "the point MOVED" }) == 1 &&
+            J::LogLines("order #7 took over\nthe point MOVED\n", { "order #7 took over", "the point MOVED" }) == 0,
+        "log clause: every part on ONE line");
+}
+
+// M1 (S5a): the ch.24 precedence table (native/apmf/MoveClaim.h) against the pairwise code it replaced. The expected values are read from
+// that OLD code (main bf9399a8, file:line in each row), never from the table: a row that fails means the table changed a behaviour.
+static void MoveClaimRows() {
+    namespace M = MFO::APMFBridge::MoveClaim;
+    using C = M::Client;
+    using W = M::When;
+    using E = M::Effect;
+    std::printf("\nch.24 precedence table (apmf/MoveClaim.h), one row per ordered pair\n");
+    const auto row = [](bool a_ok, const std::string& a_what) {
+        std::printf("  %s %s\n", a_ok ? "ok  " : "FAIL", a_what.c_str());
+        if (!a_ok) ++g_failed;
+    };
+    constexpr W kWhens[] = { W::Lap, W::Entry, W::File, W::Accepted };
+    constexpr C kAll[] = { C::Heal, C::Disengage, C::Offense, C::Ground, C::Range };
+    static_assert(std::size(kAll) == M::kClientCount);
+    const auto name = [](C a_c) {
+        switch (a_c) {
+        case C::Heal:      return "heal";
+        case C::Disengage: return "disengage";
+        case C::Offense:   return "offense";
+        case C::Ground:    return "ground";
+        case C::Range:     return "range";
+        default:           return "nobody";
+        }
+    };
+    struct Pair { C asker, holder; E effect; W when; const char* old; };
+    const Pair kOld[] = {
+        { C::Heal,      C::Heal,      E::None,          W::Entry,    "refreshes / repoints its own; CombatApproach.cpp:193-233" },
+        { C::Heal,      C::Disengage, E::None,          W::Entry,    "never looked at; CombatApproach.cpp:161-206" },
+        { C::Heal,      C::Offense,   E::Take,          W::Entry,    "released on every call; CombatApproach.cpp:168" },
+        { C::Heal,      C::Ground,    E::None,          W::Entry,    "never looked at; CombatApproach.cpp:161-206" },
+        { C::Heal,      C::Range,     E::Take,          W::File,     "released on the filing branch; CombatApproach.cpp:198" },
+        { C::Disengage, C::Heal,      E::Refuse,        W::Entry,    "Disengage.cpp:100" },
+        { C::Disengage, C::Disengage, E::Refuse,        W::Entry,    "Disengage.cpp:103" },
+        { C::Disengage, C::Offense,   E::Take,          W::Accepted, "Disengage.cpp:117" },
+        { C::Disengage, C::Ground,    E::Take,          W::Accepted, "Disengage.cpp:118" },
+        { C::Disengage, C::Range,     E::Take,          W::Accepted, "Disengage.cpp:119" },
+        { C::Offense,   C::Heal,      E::Refuse,        W::Entry,    "OffenseApproach.cpp:235" },
+        { C::Offense,   C::Disengage, E::RefuseAndDrop, W::Lap,      "IausSource.cpp:239-242 and :342; the service itself never looks" },
+        { C::Offense,   C::Offense,   E::None,          W::Entry,    "refreshes / repoints its own; OffenseApproach.cpp:285-328" },
+        { C::Offense,   C::Ground,    E::None,          W::Entry,    "never looked at; OffenseApproach.cpp:225-266" },
+        { C::Offense,   C::Range,     E::Take,          W::Lap,      "sight wins; IausSource.cpp:343; the service itself never looks" },
+        { C::Ground,    C::Heal,      E::Refuse,        W::Entry,    "GroundApproach.cpp:71" },
+        { C::Ground,    C::Disengage, E::None,          W::Entry,    "never looked at; GroundApproach.cpp:67-89" },
+        { C::Ground,    C::Offense,   E::None,          W::Entry,    "never looked at; GroundApproach.cpp:67-89" },
+        { C::Ground,    C::Ground,    E::Refuse,        W::Entry,    "GroundApproach.cpp:72-76" },
+        { C::Ground,    C::Range,     E::Take,          W::Entry,    "released before the point is known to be valid; GroundApproach.cpp:77" },
+        { C::Range,     C::Heal,      E::RefuseAndDrop, W::Entry,    "RangeApproach.cpp:77" },
+        { C::Range,     C::Disengage, E::Refuse,        W::File,     "a NEW close only; RangeApproach.cpp:94" },
+        { C::Range,     C::Offense,   E::Refuse,        W::Lap,      "IausSource.cpp:344; the service itself never looks" },
+        { C::Range,     C::Ground,    E::None,          W::Entry,    "never looked at; RangeApproach.cpp:69-99" },
+        { C::Range,     C::Range,     E::None,          W::Entry,    "refreshes / repoints its own; RangeApproach.cpp:78-92" },
+    };
+    static_assert(std::size(kOld) == M::kClientCount * M::kClientCount);
+
+    // One pair at a time, at EVERY moment: who is refused, who is released.
+    for (const Pair& p : kOld) {
+        bool ok = true;
+        for (const W w : kWhens) {
+            const bool here = w == p.when;
+            const M::Verdict v = M::AskWith(p.asker, w, [&](C a_c) { return a_c == p.holder; });
+            const bool refuse = here && (p.effect == E::Refuse || p.effect == E::RefuseAndDrop);
+            ok = ok && v.refused == refuse && v.drop == (here && p.effect == E::RefuseAndDrop) && v.by == (refuse ? p.holder : C::kCount);
+            int hits = 0;
+            M::TakeWith(p.asker, w, [&](C a_c) { hits += a_c == p.holder; });
+            ok = ok && hits == (here && p.effect == E::Take ? 1 : 0);
+        }
+        row(ok, std::string(name(p.asker)) + " asks, " + name(p.holder) + " holds: " + p.old);
+    }
+
+    // No holder: nobody is refused. And the calls themselves: which clients' `stands` (= their lock) a moment asks, in order, and whom it
+    // releases, in order, standing or not. Old code's calls, so no lock is taken that was not taken before.
+    struct Calls { C asker; W when; std::vector<C> asked, released; const char* old; };
+    const std::vector<Calls> kCalls = {
+        { C::Heal,      W::Entry,    {},                             { C::Offense },                       "CombatApproach.cpp:168" },
+        { C::Heal,      W::File,     {},                             { C::Range },                         "CombatApproach.cpp:198" },
+        { C::Disengage, W::Entry,    { C::Heal, C::Disengage },      {},                                   "Disengage.cpp:100-104" },
+        { C::Disengage, W::Accepted, {},                             { C::Offense, C::Ground, C::Range },  "Disengage.cpp:117-119" },
+        { C::Offense,   W::Lap,      { C::Disengage },               { C::Range },                         "IausSource.cpp:239, :342-343" },
+        { C::Offense,   W::Entry,    { C::Heal },                    {},                                   "OffenseApproach.cpp:235" },
+        { C::Ground,    W::Entry,    { C::Heal, C::Ground },         { C::Range },                         "GroundApproach.cpp:71-77" },
+        { C::Range,     W::Lap,      { C::Offense },                 {},                                   "IausSource.cpp:344" },
+        { C::Range,     W::Entry,    { C::Heal },                    {},                                   "RangeApproach.cpp:77" },
+        { C::Range,     W::File,     { C::Disengage },               {},                                   "RangeApproach.cpp:94" },
+    };
+    for (const C c : kAll) {
+        bool free = true, calls = true;
+        std::string old;
+        for (const W w : kWhens) {
+            std::vector<C> asked, released, wantAsked, wantReleased;
+            for (const Calls& k : kCalls)
+                if (k.asker == c && k.when == w) { wantAsked = k.asked; wantReleased = k.released; old += std::string(" ") + k.old; }
+            free = free && !M::AskWith(c, w, [&](C a_c) { asked.push_back(a_c); return false; });
+            M::TakeWith(c, w, [&](C a_c) { released.push_back(a_c); });
+            calls = calls && asked == wantAsked && released == wantReleased;
+        }
+        row(free, std::string(name(c)) + " asks, nobody holds: never refused");
+        row(calls, std::string(name(c)) + ": the stands / release calls of each moment and their order:" + old);
+    }
+    // Two hold: the heal answers before the asker's own claim (the disengage's two texts, Disengage.cpp:100 before :103).
+    row(M::AskWith(C::Disengage, W::Entry, [](C) { return true; }).by == C::Heal, "disengage asks, heal and a drive stand: the heal's text");
+}
+
+namespace {
+
+    // ── follower spell cost: the gates judge the charged cost, capped at the full pool (cast/CostParity.h) ──
+    void CostCapRows() {
+        using namespace MFO::CostParity;
+        std::printf("\n== cost cap ==\n");
+        // The gates refuse on cost > pool.
+        const auto casts = [](float a_engine, float a_real, float a_full, float a_pool) {
+            return !(CapToPool(a_engine, a_real, a_full) > a_pool);
+        };
+        Check(casts(40.0f, 70.0f, 60.0f, 60.0f) && !casts(40.0f, 70.0f, 60.0f, 59.0f), "engine under the pool, real over it: castable only at full");
+        Check(casts(40.0f, 70.0f, 60.0f, 59.9999f), "a full pool is not missed by a fraction of a point");
+        Check(CapToPool(20.0f, 30.0f, 60.0f) == 30.0f && casts(20.0f, 30.0f, 60.0f, 30.0f) && !casts(20.0f, 30.0f, 60.0f, 29.0f),
+              "both under the pool: judged by the real cost");
+        Check(!casts(70.0f, 150.0f, 60.0f, 60.0f) && CapToPool(70.0f, 150.0f, 60.0f) == 70.0f, "engine cost over the full pool: refused");
+        Check(CapToPool(40.0f, 40.0f, 30.0f) == 40.0f && CapToPool(40.0f, 40.0f, 200.0f) == 40.0f, "parity off (price = engine): the engine cost");
+        Check(CapToPool(59.8f, 90.0f, 60.0f) == 59.8f, "engine cost within the slack of the pool: the engine cost");
+        const auto reserved = [](float a_engine, float a_real, float a_full, float a_r) {   // at full magicka, with a reserve floor a_r
+            return !(a_full - CapToPool(a_engine, a_real, a_full * (1.0f - a_r)) < a_r * a_full);
+        };
+        Check(reserved(40.0f, 70.0f, 60.0f, 0.25f) && reserved(40.0f, 50.0f, 60.0f, 0.25f) && !reserved(46.0f, 70.0f, 60.0f, 0.25f),
+              "a reserve of 25%: castable at full exactly where the engine cost leaves the reserve");
+        Check(RatioPrice(40.0f, 1.0f) == 40.0f && RatioPrice(40.0f, 0.5f) == 40.0f && RatioPrice(40.0f, 2.5f) == 100.0f,
+              "the ratio is never applied below 1");
+    }
+}   // namespace
+
 int main() {
     std::printf("IAUS core harness (card I2). Curves and weights = DefaultTuning() (native/iaus/Catalogue.cpp).\n");
     MageLowMagickaFireWeak();
@@ -4702,6 +4968,9 @@ int main() {
     SummonRuleRows();
     SkillGrantRows();
     ViewDefaults();
+    SelfTestJudgeRows();
+    MoveClaimRows();
+    CostCapRows();
     g_failed += MoveRows(MOVE_GOLDEN, false);
     std::printf("\n%d check(s) failed\n", g_failed);
     return g_failed;

@@ -5,6 +5,7 @@
 #include "MainThread.h"
 #include "Runtime.h"
 #include "State.h"
+#include "Vocabulary.h"
 #include <cmath>
 #include <chrono>
 #include <mutex>
@@ -32,6 +33,17 @@ namespace MFO::CostParity {
         std::unordered_map<std::uint64_t, Clock::time_point> g_directBill;
         // Rate limit for the per-key log line.
         std::unordered_map<std::uint64_t, Clock::time_point> g_lastLog;
+        // (caster << 32 | spell) -> P / E as the main thread last measured it (1 where parity does not apply): GateCost. A
+        // RATIO, not P, so a perk or fortify that moves the engine cost moves the gate with it. P / E itself moves with the
+        // school skill (a fortify ending leaves the old ratio too high), so GateCost asks for a re-measure of an old entry.
+        struct Ratio {
+            float             r = 1.0f;
+            Clock::time_point at{}, asked{};     // last measured / last re-measure posted
+            bool              pending = false;   // a posted re-measure has not run yet
+        };
+        std::unordered_map<std::uint64_t, Ratio> g_ratio;
+        constexpr auto kRatioOld = std::chrono::seconds(5);
+        constexpr auto kAskGap   = std::chrono::seconds(3);
 
 #ifdef MFO_DEV_SELFTEST
         std::vector<DevEvent> g_devEvents;   // guarded by g_mx
@@ -111,6 +123,18 @@ namespace MFO::CostParity {
             return true;
         }
 
+        // MAIN THREAD. Compute, remembered for the gates off the main thread.
+        bool Evaluate(RE::Actor* a_caster, RE::SpellItem* a_spell, Parity& o) {
+            const bool applies = Compute(a_caster, a_spell, o);
+            if (!a_caster || !a_spell) return applies;
+            const auto key = Key(a_caster->GetFormID(), a_spell->GetFormID());
+            std::scoped_lock lk(g_mx);
+            auto& e = g_ratio[key];
+            e.r  = applies ? o.parity / o.engine : 1.0f;   // Compute refuses engine <= 0
+            e.at = Clock::now();
+            return applies;
+        }
+
         bool LogDue(std::uint64_t a_key) {
             std::scoped_lock lk(g_mx);
             const auto now = Clock::now();
@@ -153,13 +177,13 @@ namespace MFO::CostParity {
             if (!Followers::IsTrackedFast(a_casterID)) return;   // dismissed between the post and now
             Parity p;
 #ifdef MFO_DEV_SELFTEST
-            const bool devApplies = Compute(actor, spell, p);
+            const bool devApplies = Evaluate(actor, spell, p);
             if (!devApplies) {
                 DevNote(a_casterID, a_spellID, a_sec > 0.0f ? DevRoad::AnimatedSlice : DevRoad::AnimatedOnce, false, 0.0f, p.engine, 0.0f, a_sec);
                 return;
             }
 #else
-            if (!Compute(actor, spell, p)) return;
+            if (!Evaluate(actor, spell, p)) return;
 #endif
             const float delta = p.parity - p.engine;
             const float spent = Deduct(actor, a_sec > 0.0f ? delta * a_sec : delta);
@@ -180,6 +204,7 @@ namespace MFO::CostParity {
         std::scoped_lock lk(g_mx);
         g_directBill.clear();
         g_lastLog.clear();
+        g_ratio.clear();
         g_channels.clear();
     }
 
@@ -255,13 +280,13 @@ namespace MFO::CostParity {
             g_directBill[key] = Clock::now();
         }
 #ifdef MFO_DEV_SELFTEST
-        if (!Compute(a_caster, a_spell, p)) {
+        if (!Evaluate(a_caster, a_spell, p)) {
             DevNote(a_caster->GetFormID(), a_spell->GetFormID(), DevRoad::Direct, false, 0.0f, engine, 0.0f, 0.0f);
             return engine;
         }
         DevNote(a_caster->GetFormID(), a_spell->GetFormID(), DevRoad::Direct, true, p.parity, p.engine, 0.0f, 0.0f);
 #else
-        if (!Compute(a_caster, a_spell, p)) return engine;
+        if (!Evaluate(a_caster, a_spell, p)) return engine;
 #endif
         if (LogDue(key))
             spdlog::info("[costparity] {:08X} direct {} ({:08X}): skill {:.0f} in {}, player cost {:.2f}, engine cost {:.2f}, "
@@ -271,15 +296,51 @@ namespace MFO::CostParity {
         return p.parity;
     }
 
-#ifdef MFO_DEV_SELFTEST
-    float DevPeekCost(RE::Actor* a_caster, RE::SpellItem* a_spell) {
+    float Price(RE::Actor* a_caster, RE::SpellItem* a_spell) {
         if (!a_caster || !a_spell) return 0.0f;
         const float engine = a_spell->CalculateMagickaCost(a_caster);
         if (!Active() || !Followers::IsTrackedFast(a_caster->GetFormID())) return engine;
         Parity p;
-        return Compute(a_caster, a_spell, p) ? p.parity : engine;
+        return Evaluate(a_caster, a_spell, p) ? p.parity : engine;
     }
-#endif
+
+    float CappedCost(RE::Actor* a_caster, float a_engine, float a_price) {
+        if (!a_caster || !(a_price > a_engine)) return a_price;   // parity off / not applying: no pool read
+        // the gates refuse a cast that would end below the reserve floor (fMagickaReserve): cap at what a full pool may spend above it
+        const float usable = Vocab::VitalMax(a_caster, RE::ActorValue::kMagicka) * (1.0f - Config::g_magickaReserve.load());
+        return CapToPool(a_engine, a_price, usable);
+    }
+
+    float GateCost(RE::Actor* a_caster, RE::SpellItem* a_spell) {
+        if (!a_caster || !a_spell) return 0.0f;
+        const float engine = a_spell->CalculateMagickaCost(a_caster);
+        if (!Active()) return engine;
+        const RE::FormID casterID = a_caster->GetFormID(), spellID = a_spell->GetFormID();
+        float ratio = 1.0f;
+        bool  ask = false;
+        {
+            std::scoped_lock lk(g_mx);
+            auto& e = g_ratio[Key(casterID, spellID)];
+            ratio = e.r;
+            const auto now = Clock::now();
+            // No pump (VR) = Post drops it: never mark it pending.
+            ask = MainThread::IsInstalled() && !e.pending && now - e.at > kRatioOld && now - e.asked > kAskGap;
+            if (ask) { e.pending = true; e.asked = now; }
+        }
+        // Actor-value reads and a cache write only. A save drains it (INVARIANTS #83 rule 8); a load drops it (MainThread::Clear)
+        // and Reset() then erases the entry, so `pending` cannot stick.
+        if (ask)
+            MainThread::Post([casterID, spellID]() {
+                {
+                    std::scoped_lock lk(g_mx);
+                    if (const auto it = g_ratio.find(Key(casterID, spellID)); it != g_ratio.end()) it->second.pending = false;
+                }
+                auto* actor = RE::TESForm::LookupByID<RE::Actor>(casterID);
+                auto* spell = RE::TESForm::LookupByID<RE::SpellItem>(spellID);
+                if (actor && spell) Price(actor, spell);
+            });
+        return CappedCost(a_caster, engine, RatioPrice(engine, ratio));
+    }
 
     void OnObservedCast(RE::FormID a_casterID, RE::FormID a_spellID) {
         if (!Active()) return;

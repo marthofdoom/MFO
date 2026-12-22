@@ -129,7 +129,9 @@ namespace MFO::Sightline {
     bool TeammateInFireLine(RE::FormID a_caster, RE::FormID a_target);
 #ifdef MFO_DEV_SELFTEST
     // The same test with the caster standing at a_from instead of where he is (a point still to be taken). Any thread. Fails open.
-    bool TeammateInFireLineFrom(RE::FormID a_caster, const RE::NiPoint3& a_from, RE::FormID a_target);
+    // a_who / a_offset (optional): the first body found in the line and where it stands relative to a_from (the self-test's reason line).
+    bool TeammateInFireLineFrom(RE::FormID a_caster, const RE::NiPoint3& a_from, RE::FormID a_target, RE::FormID* a_who = nullptr,
+                                RE::NiPoint3* a_offset = nullptr);
 #endif
 
     // Session teardown, same shape as every sibling module: the cache keys are

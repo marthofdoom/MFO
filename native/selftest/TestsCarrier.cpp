@@ -111,11 +111,13 @@ namespace MFO::SelfTest {
         }
 
         // ── main-thread reads (posted; a step polls the answer) ─────────────────────────────────────
-        // Real costs for him (MagicItem::CalculateMagickaCost walks his perks) and whether he knows a form (his spell list).
+        // Real costs for him (MagicItem::CalculateMagickaCost walks his perks), what he is CHARGED (CostParity::Price: the gates
+        // judge it, so the lends are sized by it) and whether he knows a form (his spell list).
         struct MainRead {
             bool                         done = false;
             double                       atMs = 0;
-            std::map<RE::FormID, float>  cost;
+            std::map<RE::FormID, float>  cost;    // the engine cost E
+            std::map<RE::FormID, float>  price;   // the charged cost P
             std::map<RE::FormID, bool>   knows;
         };
         std::mutex                                g_readMx;   // leaf
@@ -130,7 +132,11 @@ namespace MFO::SelfTest {
             MainThread::Post([a_follower, cost = std::move(a_cost), knows = std::move(a_knows)]() {
                 MainRead r;
                 if (auto* a = RE::TESForm::LookupByID<RE::Actor>(a_follower)) {
-                    for (const auto id : cost) if (auto* sp = Sp(id)) r.cost[id] = sp->CalculateMagickaCost(a);
+                    for (const auto id : cost)
+                        if (auto* sp = Sp(id)) {
+                            r.cost[id]  = sp->CalculateMagickaCost(a);
+                            r.price[id] = CostParity::Price(a, sp);
+                        }
                     for (const auto id : knows) if (auto* sp = Sp(id)) r.knows[id] = a->HasSpell(sp);
                 }
                 r.done = true;
@@ -209,7 +215,8 @@ namespace MFO::SelfTest {
             for (const auto id : a_pool) {
                 const auto it = a_r.cost.find(id);
                 auto*      sp = Sp(id);
-                if (!sp || it == a_r.cost.end() || !(it->second > 0.0f) || it->second * 3.0f > kT.lendMax) continue;
+                const auto pit = a_r.price.find(id);
+                if (!sp || it == a_r.cost.end() || pit == a_r.price.end() || !(it->second > 0.0f) || pit->second * 3.0f > kT.lendMax) continue;
                 if (Duration(sp) > a_maxDuration) continue;
                 const float key = a_short ? Duration(sp) * 10000.0f + it->second : it->second;
                 if (key < bk) { bk = key; best = id; }
@@ -422,7 +429,7 @@ namespace MFO::SelfTest {
             const auto id = Pick(a_pool, r, a_short, a_maxDur);
             if (!id) { c.s->set[0].clear(); c.s->note = std::string(a_none) + " (none within the lend cap / duration bound)"; return nullptr; }
             c.s->set[0] = { id };
-            c.s->n[2]   = r.cost[id];
+            c.s->n[2]   = r.price[id];
             return nullptr;
         }
         // a_carry: the wish is set HERE, before the rows exist, so no claim of the spell is ever filed without it by accident (the first
@@ -504,7 +511,7 @@ namespace MFO::SelfTest {
             MainRead r;
             if (const char* why = NeedRead(c, { o }, r)) return why;
             c.s->set[0] = { o };
-            c.s->n[2]   = r.cost[o];
+            c.s->n[2]   = r.price[o];
             return nullptr;
         }
         // the caster foe (kCasterFoe, as the ward tests) outlasts the party where the Mudcrab died before the follower cast (12-06 Deck RETRY)
@@ -635,7 +642,7 @@ namespace MFO::SelfTest {
             RE::FormID mixed = Pick(g_pools.mixed, r, true, 30.0f);
             if (!mixed) mixed = Pick(g_pools.mixed, r, false);
             c.s->set[0] = mixed ? std::vector<RE::FormID>{ mixed, ward } : std::vector<RE::FormID>{ ward };   // the F&F row first: a ward is never "up"
-            c.s->n[2]   = std::max(r.cost[ward], mixed ? r.cost[mixed] : 0.0f);
+            c.s->n[2]   = std::max(r.price[ward], mixed ? r.price[mixed] : 0.0f);
             c.s->note   = mixed ? std::string{} : std::format("no mixed Armor / Script self buff in this load order ({} scanned): the ward half only",
                                                               g_pools.native.size() + g_pools.mixed.size());
             return nullptr;
@@ -689,7 +696,7 @@ namespace MFO::SelfTest {
             MainRead r;
             if (const char* why = NeedRead(c, { d }, r)) return why;
             c.s->set[0] = { d };
-            c.s->n[2]   = r.cost[d] * 10.0f;   // a concentration cost is per second: a 10 s hold
+            c.s->n[2]   = r.price[d] * 10.0f;   // a concentration cost is per second: a 10 s hold
             return nullptr;
         }
         void RowlessFix(Ctx& c, FixtureRequest& r) { SpellFix(c, r, false, false); }
@@ -758,6 +765,7 @@ namespace MFO::SelfTest {
             c.s->set[0] = { best };
             c.s->n[2]   = bc;
             c.s->n[3]   = perm;
+            c.s->n[4]   = r.price[best];   // the pool half 1 lends for is the gate's (charged) cost
             return nullptr;
         }
         void CapFix(Ctx& c, FixtureRequest& r) {
@@ -772,7 +780,7 @@ namespace MFO::SelfTest {
             r.spawn.respawns = 6;
             const float maxPool = Perm(c.follower) + c.follower->GetActorValueModifier(RE::ACTOR_VALUE_MODIFIER::kTemporary, RE::ActorValue::kMagicka);
             // TEMPORARY only: his pool affords the cast, his permanent magicka (what the engine's item admission reads) stays below it
-            r.magickaLendTemp = std::clamp(std::ceil(cost * 2.0f - maxPool), 0.0f, kT.lendMax);
+            r.magickaLendTemp = std::clamp(std::ceil(static_cast<float>(c.s->n[4]) * 2.0f - maxPool), 0.0f, kT.lendMax);
             r.fillMagicka     = true;
         }
         Step CapStep(Ctx& c) {

@@ -1,0 +1,217 @@
+#pragma once
+// selftest/StrictJudge.h -- the PURE judging rules of the movement self-tests (TestsStrict.cpp, TestsStrictOrders.cpp, TestsRuns.cpp). No engine type, no
+// state: tools/iaus_harness/harness.cpp includes it and tables the rules. TO RETUNE: the callers' tuning tables (kT / kR); the numbers
+// come in as arguments here.
+
+#include <cmath>
+#include <cstdint>
+#include <initializer_list>
+#include <string_view>
+#include <vector>
+
+namespace MFO::SelfTest::Judge {
+
+    // A MELEE leg's attack rate counts only the time a living foe was within his reach of the spot (diag-strict-1221 F1: a foe
+    // that fights somebody else is never in reach, and "0 attacks" or "kept the point" then say nothing about the order).
+    //   Invalid  = too little time in reach: the leg measured nothing (never PASS or FAIL; redone inside the attempt budget)
+    //   Unjudged = in reach long enough, but no rate is asked of this leg (a_needPerMin <= 0)
+    enum class Rate { Invalid, Unjudged, Fail, Pass };
+    [[nodiscard]] constexpr float PerMinute(int a_attacks, float a_reachSec) {
+        return a_reachSec > 1.0f ? 60.0f * static_cast<float>(a_attacks) / a_reachSec : 0.0f;
+    }
+    [[nodiscard]] constexpr Rate MeleeRate(float a_reachSec, float a_minReachSec, int a_attacksInReach, float a_needPerMin) {
+        if (a_reachSec < a_minReachSec) return Rate::Invalid;
+        if (a_needPerMin <= 0.0f) return Rate::Unjudged;
+        return PerMinute(a_attacksInReach, a_reachSec) < a_needPerMin ? Rate::Fail : Rate::Pass;
+    }
+
+    // A melee stand leg's CONTAINMENT already failed on enough held time (the same two rules CloseLeg fails it by: a floor on the inside
+    // share, else under the melee share with an excursion walked back late). Such a leg is judged even when the foe was too little in reach:
+    // a follower who is carried off the point takes the foe with him, so INVALID would hide that defect. Only the rate stays unjudged then.
+    [[nodiscard]] constexpr bool ContainmentFailed(float a_heldSec, float a_minHeldSec, float a_inside, float a_floor, float a_need, int a_late) {
+        if (a_heldSec < a_minHeldSec) return false;
+        if (a_floor > 0.0f && a_inside < a_floor) return true;
+        return a_inside < a_need && a_late > 0;
+    }
+
+    // The production end reasons the run tests read (Concealment.cpp Service, apmf/GroundApproach.cpp). A changed text reads RETRY, never PASS.
+    inline constexpr std::string_view kEndHiddenOnWay   = "hidden on the way";
+    inline constexpr std::string_view kEndHealedPast    = "healed past";
+    inline constexpr std::string_view kEndStepArrived   = "arrived";
+    inline constexpr std::string_view kEndStepTimeUp    = "the step's time is up";
+    inline constexpr std::string_view kEndPointTimeUp   = "he did not reach the point in";   // Concealment.cpp; the seconds follow
+
+    // The fight or the place ended, not the drive: such an end is never held against it.
+    [[nodiscard]] constexpr bool EndSaysNothing(std::string_view w) {
+        return w == "combat ended" || w == "he left the point's cell space" || w == "actor gone";
+    }
+
+    // Did a disengage-drive run get where it was going? The Arrived event; or (hide) he was hidden before the point; or (flee) healed past
+    // the retreat line after really running. Distance run alone proves nothing: many ends that are not an arrival cover ground too.
+    [[nodiscard]] constexpr bool RunArrived(bool a_arrivedEv, std::string_view a_endWhy, bool a_hide, bool a_flee, float a_travel, float a_fleeTravel) {
+        if (a_arrivedEv) return true;
+        if (a_hide) return a_endWhy.starts_with(kEndHiddenOnWay);
+        return a_flee && a_endWhy.starts_with(kEndHealedPast) && a_travel >= a_fleeTravel;
+    }
+    // Back-off / flee only (loose): "farther away", not one spot. Out of time short of the point, but a_gain >= a_need farther from the foe.
+    [[nodiscard]] constexpr bool ArrivedLoosely(bool a_loose, std::string_view a_endWhy, float a_gain, float a_need) {
+        return a_loose && a_endWhy.starts_with(kEndPointTimeUp) && a_gain >= a_need;
+    }
+    // The give-ground step (ch.24 point) failed unless the area carried the bound and it ended by arrival or by its own time.
+    [[nodiscard]] constexpr bool GroundStepFailed(std::uint32_t a_applied, std::string_view a_why) {
+        return a_applied == 0 || (a_why != kEndStepArrived && a_why != kEndStepTimeUp);
+    }
+    // He gave ground: the step ended on its own AND he is farther from where the foe stood when it began. An outside release proves nothing.
+    [[nodiscard]] constexpr bool GroundGave(std::string_view a_endWhy, float a_gain, float a_need) {
+        return (a_endWhy == kEndStepArrived || a_endWhy == kEndStepTimeUp) && a_gain >= a_need;
+    }
+
+    // An IAUS-fired movement run (run.*). picked = the IAUS chose the move and asked for it at least once; started = the production
+    // drive was filed; ended / failure = the production end and its own verdict.
+    //   Retry = the situation the test needs never existed, or the run ended for a reason that says nothing about the drive.
+    enum class Run { Retry, Fail, Pass };
+    struct RunFacts {
+        bool picked = false, started = false, ended = false, failure = false, arrived = false;
+        bool denyExpected = false, denyFiled = false, denyLive = false, denyReleased = false;
+        int  attacksUnderDeny = 0;
+        bool onlyPassingRefusals = false;   // run.bash: no bash and too few real refusals to judge the road (BashUnjudged)
+    };
+    // run.bash without an outcome says nothing: under a_limit real refusals, and a passing one, a real one or under a_limit asks. a_limit asks
+    // with no answer at all stay a failure.
+    [[nodiscard]] constexpr bool BashUnjudged(int a_passing, int a_fails, int a_asks, int a_limit) {
+        return a_fails < a_limit && (a_passing + a_fails > 0 || a_asks < a_limit);
+    }
+    struct RunVerdict { Run v; const char* why; };
+    inline constexpr int kDeniedAttacksFail = 2;   // one may be a swing that began before the claim landed (the strict rows' review B2)
+    [[nodiscard]] constexpr RunVerdict JudgeRun(const RunFacts& a) {
+        if (!a.started)
+            return a.picked ? RunVerdict{ Run::Fail, "the IAUS picked the move and no drive ever started" }
+                            : RunVerdict{ Run::Retry, "the IAUS never picked the move (need or point never true)" };
+        if (!a.ended && a.onlyPassingRefusals) return { Run::Retry, "no bash started, and too few real refusals to judge the road" };
+        if (!a.ended) return { Run::Fail, "the run never ended" };
+        if (a.failure) return { Run::Fail, "the run failed" };
+        if (a.denyExpected) {
+            if (!a.denyFiled) return { Run::Fail, "the ch.7 deny of the leg was not filed" };
+            if (!a.denyLive) return { Run::Fail, "the ch.7 deny was filed and Harbinger never showed it live" };
+            if (!a.denyReleased) return { Run::Fail, "the ch.7 deny was not released after the run" };
+            if (a.attacksUnderDeny >= kDeniedAttacksFail) return { Run::Fail, "attacks began under the ch.7 deny" };
+        }
+        if (!a.arrived) return { Run::Retry, "the run ended for another reason before he arrived" };
+        return { Run::Pass, "" };
+    }
+
+    // ── the order rows (TestsStrictOrders.cpp; strict.goto / kite / blocked, Harbinger's row specs). One leg's verdict: ──
+    //   Invalid = the leg measured nothing (could not be set up, or the thing under test never happened): never a PASS or a FAIL.
+    enum class Leg { Pass, Fail, Invalid };
+
+    // GoTo arrival limit: a_slack x (straight distance x a_path) / judged speed + a_plus.
+    [[nodiscard]] constexpr float ArrivalLimit(float a_dist, float a_speed, float a_slack, float a_path, float a_plus) {
+        return a_speed > 0.0f ? a_slack * (a_dist * a_path) / a_speed + a_plus : 0.0f;
+    }
+    // An arrived GoTo leg: the travel must have happened (a_walked of a_startDist), the stop error inside a_maxStop, the time inside the limit.
+    [[nodiscard]] constexpr Leg GoToArrived(float a_sec, float a_limit, float a_stopErr, float a_maxStop, float a_walked, float a_startDist) {
+        if (a_walked < 0.5f * a_startDist) return Leg::Invalid;
+        return a_sec <= a_limit && a_stopErr <= a_maxStop ? Leg::Pass : Leg::Fail;
+    }
+    // Kite: arrived inside a_maxSec, travelled long enough to say anything, the face on the foe, one shot per whole a_perShot s of travel.
+    [[nodiscard]] constexpr Leg KiteArrived(float a_sec, float a_maxSec, float a_travelSec, float a_minTravelSec, int a_facingTicks, int a_travelTicks,
+                                           float a_minFacing, int a_shots, float a_perShot) {
+        if (a_sec > a_maxSec) return Leg::Fail;
+        if (a_travelTicks <= 0 || a_travelSec < a_minTravelSec) return Leg::Invalid;
+        if (static_cast<float>(a_facingTicks) < a_minFacing * static_cast<float>(a_travelTicks)) return Leg::Fail;
+        return a_shots >= static_cast<int>(a_travelSec / a_perShot) ? Leg::Pass : Leg::Fail;   // only whole windows owe a shot
+    }
+    // The row's shot rate over the summed travel of its judged legs: true = too few (a leg's part window is not forgiven three times).
+    [[nodiscard]] constexpr bool KiteRowShort(int a_shots, float a_travelSec, float a_perShot) {
+        return a_shots < static_cast<int>(a_travelSec / a_perShot);
+    }
+    // Not one whole window over the whole row and no shot seen: "he shoots while he travels" was never tested. RETRY, never PASS.
+    [[nodiscard]] constexpr bool KiteRowUntested(int a_shots, float a_travelSec, float a_perShot) { return a_shots == 0 && a_travelSec < a_perShot; }
+    // An accepted order's gen is published before his combat thread's next pick: Pending (1) says nothing for up to a_waitSec.
+    [[nodiscard]] constexpr bool PendingWaits(std::uint32_t a_phase, float a_pendSec, float a_waitSec) { return a_phase == 1 && a_pendSec <= a_waitSec; }
+    // The claim's first answer ran out of time. Waiting = Harbinger never began to carry it (RETRY); NoAnswer = FAIL.
+    enum class Unanswered { Waiting, NoAnswer, NeverStood };
+    [[nodiscard]] constexpr Unanswered LiveTimeout(bool a_waiting, std::uint32_t a_phase) {
+        if (a_waiting) return Unanswered::Waiting;
+        return a_phase <= 1 ? Unanswered::NoAnswer : Unanswered::NeverStood;
+    }
+    // What an order run does this tick. EngineDropped comes first: it is ALWAYS a FAIL (marth 2026-12-14), whatever else is true.
+    enum class Gate { Tick, Dropped, Intruder, Gone };
+    [[nodiscard]] constexpr Gate OrderGate(bool a_dropped, bool a_intruder, bool a_gone) {
+        return a_dropped ? Gate::Dropped : a_intruder ? Gate::Intruder : a_gone ? Gate::Gone : Gate::Tick;
+    }
+    // strict.blocked's watch. a_clock = seconds his body was free, a_wall = all seconds. TooBusy = the wall limit ran out first.
+    // The wall limit leaves room for a fighter's attacks on top of the 15 s: a real "never Unreachable" must reach the verdict.
+    inline constexpr float kBlockedWatchSec = 45.0f;
+    enum class Watch { On, TooBusy, Over };
+    [[nodiscard]] constexpr Watch BlockedWatch(bool a_unreachable, float a_clock, float a_unreachBy, float a_wall, float a_wallEnd) {
+        if (a_unreachable || a_clock > a_unreachBy) return Watch::Over;
+        return a_wall > a_wallEnd ? Watch::TooBusy : Watch::On;
+    }
+    // Blocked: the first Blocked a_blockedAt s and the Unreachable a_unreachAt s after the first non-Pending phase (< 0 = never).
+    [[nodiscard]] constexpr Leg Blocked(bool a_dropped, float a_blockedAt, float a_maxBlockedAt, float a_unreachAt, float a_maxUnreachAt,
+                                        std::uint32_t a_blocks, std::uint32_t a_minBlocks) {
+        if (a_dropped) return Leg::Fail;
+        const bool ok = a_blockedAt >= 0.0f && a_blockedAt <= a_maxBlockedAt && a_unreachAt >= 0.0f && a_unreachAt <= a_maxUnreachAt && a_blocks >= a_minBlocks;
+        return ok ? Leg::Pass : Leg::Fail;
+    }
+    // Free (leashed): the phases it may show (Standing 3, Returning 4, Yielded 6, NotCarried 7); never Travelling 2 or Blocked 5.
+    [[nodiscard]] constexpr bool FreePhaseOk(std::uint32_t a_phase) { return a_phase == 3 || a_phase == 4 || a_phase == 6 || a_phase == 7; }
+
+    // The angle between his heading (Skyrim: 0 = +y, clockwise) and the direction (a_dx, a_dy), degrees 0..180.
+    [[nodiscard]] inline float AngleOff(float a_heading, float a_dx, float a_dy) {
+        constexpr float kPi = 3.14159265f;
+        float d = std::fmod(std::atan2(a_dx, a_dy) - a_heading, 2.0f * kPi);
+        if (d > kPi) d -= 2.0f * kPi;
+        if (d < -kPi) d += 2.0f * kPi;
+        return std::fabs(d) * 180.0f / kPi;
+    }
+
+    // shotStop (the simulator's residue: seconds of travel one shot costs). Samples of the travel ticks (end time, length, distance) and the
+    // shot times: the reference speed is that of the samples farther than a_half from every shot, a shot's loss the time in its window
+    // minus what that speed needs for the distance made. Mean over the shots; < 0 = nothing to say.
+    struct Travel { float t = 0.0f, dt = 0.0f, dist = 0.0f; };
+    [[nodiscard]] inline float ShotStop(const std::vector<Travel>& a_s, const std::vector<float>& a_shots, float a_half) {
+        const auto near = [&](float t, float shot) { return std::fabs(t - shot) <= a_half; };
+        float refT = 0.0f, refD = 0.0f;
+        for (const auto& s : a_s) {
+            bool shot = false;
+            for (const float at : a_shots) shot = shot || near(s.t, at);
+            if (!shot) { refT += s.dt; refD += s.dist; }
+        }
+        if (refT <= 0.0f || refD <= 0.0f) return -1.0f;
+        const float ref = refD / refT;
+        float sum = 0.0f;
+        int   n   = 0;
+        for (const float at : a_shots) {
+            float t = 0.0f, d = 0.0f;
+            for (const auto& s : a_s)
+                if (near(s.t, at)) { t += s.dt; d += s.dist; }
+            if (t <= 0.0f) continue;
+            const float lost = t - d / ref;
+            sum += lost > 0.0f ? lost : 0.0f;
+            ++n;
+        }
+        return n ? sum / static_cast<float>(n) : -1.0f;
+    }
+
+    // Everything written since a_mark can be read: the file still reaches the mark and no more than a_cap was added. Else NOT JUDGED.
+    [[nodiscard]] constexpr bool LogWhole(std::uint64_t a_size, std::uint64_t a_mark, std::uint64_t a_cap) {
+        return a_size >= a_mark && a_size - a_mark <= a_cap;
+    }
+
+    // A log clause: one line of a_text holds every one of a_parts. a_count = how many lines do.
+    [[nodiscard]] inline int LogLines(std::string_view a_text, std::initializer_list<std::string_view> a_parts) {
+        int n = 0;
+        for (std::size_t from = 0; from < a_text.size();) {
+            auto end = a_text.find('\n', from);
+            if (end == std::string_view::npos) end = a_text.size();
+            const auto line = a_text.substr(from, end - from);
+            bool all = true;
+            for (const auto p : a_parts) all = all && line.find(p) != std::string_view::npos;
+            if (all) ++n;
+            from = end + 1;
+        }
+        return n;
+    }
+}

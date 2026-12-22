@@ -249,6 +249,14 @@ namespace MFO::SelfTest {
     void                         RegisterStrict();     // TestsStrict.cpp: strict.stand_bow / stand_melee / keep / release / free (called from RegisterAll, after RegisterCarrier)
     void                         StrictTick(float a_dt);   // TestsStrict.cpp, WORKER, every unpaused pump tick (Runner.cpp Tick): the per-tick sampler of a running strict leg
     void                         ClearStrictState();   // TestsStrict.cpp + StrictKit.cpp: every strict run and plan ticket (ClearTestState)
+    // ── M-1 S3: the order rows (TestsStrictOrders.cpp; strict.goto / kite / blocked) ──
+    void                         RegisterStrictOrders();        // called from RegisterAll, after RegisterStrict
+    void                         StrictOrdersTick(float a_dt);  // WORKER, every unpaused pump tick (Runner.cpp Tick)
+    void                         ClearStrictOrdersState();      // every run and the trail ring (ClearStrictState calls it)
+    // ── the movement runs' tests (TestsRuns.cpp; movement-plan 2026-12 slice F2) ──
+    void                         RegisterRuns();       // run.backoff / flee / hide / step / ground / bash (called from RegisterAll, after RegisterStrict)
+    void                         RunsTick(float a_dt); // TestsRuns.cpp, WORKER, every unpaused pump tick: the per-tick sampler of a watched run
+    void                         ClearRunsState();     // every watch and run state (ClearTestState)
     // NavSpots.cpp, MAIN THREAD: navmesh points he can walk to (around obstacles), nearest walk first. a_why = the counts / why none.
     struct NavPoint { RE::NiPoint3 p{}; float walk = 0.0f; };
     std::vector<NavPoint>        WalkPoints(RE::Actor* a_from, RE::Actor* a_foe, float a_maxWalk, std::string& a_why);
@@ -261,14 +269,29 @@ namespace MFO::SelfTest {
         // WEAP IronSword / HuntingBow, AMMO IronArrow. Resolved with VanillaForm (load-order agnostic).
         inline constexpr RE::FormID kMelee = 0x0002D1DE, kArcher = 0x0002D1FC, kIronSword = 0x00012EB7, kHuntingBow = 0x00013985, kIronArrow = 0x0001397D;
         // The point planner's window (TO RETUNE: here). The point is 130..320 from him, within playerReach of the player, foeGap off the foe.
-        struct PlanTuning { float startMin = 130.0f, startMax = 320.0f, foeGap = 130.0f, playerReach = 1200.0f; };
+        // A CONTACT point (a melee stand leg) is instead contactMin..his reach off the foe, and his own spot counts when the foe is in reach.
+        // lanePerFrame: lane reads (three rays each) a main frame makes; retrySec: how long a search with no point is repeated (the foe and the
+        // teammates move) before it says why; roundGapSec: the pause between two searches.
+        struct PlanTuning {
+            float startMin = 130.0f, startMax = 320.0f, foeGap = 130.0f, playerReach = 1200.0f;
+            float contactMin = 60.0f;
+            int   lanePerFrame = 4;
+            float retrySec = 4.0f, roundGapSec = 0.5f;
+        };
         inline constexpr PlanTuning kPlan{};
 
         // 1 = bow / crossbow in the right hand, 0 = melee weapon or fists, -1 = something else (staff, spell)
         int         HeldKind(RE::Actor* a_actor);
         std::string Hands(RE::Actor* a_actor);
+        // The runner's own fight start, on the main thread: the foe on him (and him on it). Any thread (posted).
+        void        PostAggro(RE::FormID a_foe, RE::FormID a_follower);
         float       Quantile(std::vector<float> a_v, float a_q);
         void        Toast(std::string a_text);      // on-screen notice (posted)
+        // One line for the simulator's residue table (tools/iaus_sim/Move.h names where one exists):
+        // "[residue] <name>=<value> n=<count> build=<sha> apmf=<abi>"; a_gait (every speed line) is appended as " gait=<state>".
+        void        Residue(const char* a_name, float a_value, int a_n, const char* a_gait = nullptr);
+        // The movement state a speed is sampled in: "sprint", "run", "walk", "still" (+"+sneak").
+        std::string GaitName(RE::Actor* a_actor);
         void        PostHeal(RE::FormID a_follower);// damage on his Health given back (posted): the test must not cost him his life
         // What the runner must lend for a_who: items (a bow + 200 arrows, or an iron sword) and the equip / attack temp rows. Returns whether the run is a bow run.
         // The rows make the run EXCLUSIVE (his IAUS, own rows and logistics gated; the attack row keeps the fight going).
@@ -284,11 +307,43 @@ namespace MFO::SelfTest {
             Edge Sample(int a_attackState);
         };
         // The point planner: a main-thread plan (PostPlan), its answer by ticket (TakePlan). WORKER for both calls. A bow run asks for a point with a
-        // line to the foe (his own ray, no teammate in the fire line); a_not: a re-point must differ from the point he stands on.
+        // line to the foe (his own ray, no teammate in the fire line); a_not: a re-point must differ from the point he stands on;
+        // a_contactR > 0: a contact point, at most that far from the foe.
         struct Plan { bool ok = false; RE::NiPoint3 pt{}; float walk = 0.0f; std::string why; bool ownSpot = false; };
-        std::uint32_t        PostPlan(RE::FormID a_follower, RE::FormID a_foe, bool a_bow, const RE::NiPoint3* a_not = nullptr);
+        std::uint32_t        PostPlan(RE::FormID a_follower, RE::FormID a_foe, bool a_bow, const RE::NiPoint3* a_not = nullptr, float a_contactR = 0.0f);
         std::optional<Plan>  TakePlan(std::uint32_t a_ticket);
         void                 ClearPlans();
+
+        // THE TRAIL (plan S3, "trail"): where each rostered follower and the player stood in the last kTrail.keepSec unpaused seconds,
+        // one point per kTrail.everySec. WORKER only. TrailPoints: his own points first, then the player's, only those of the cell
+        // (interior) or worldspace he is in now.
+        struct TrailTuning { float everySec = 0.5f, keepSec = 60.0f; };
+        inline constexpr TrailTuning kTrail{};
+        void                      TrailSample(RE::Actor* a_actor, float a_dt);
+        std::vector<RE::NiPoint3> TrailPoints(RE::Actor* a_follower);
+        void                      TrailClear();
+
+        // THE ORDER ROWS' POINT PICK (MAIN THREAD, posted; TakePick by ticket). A trail point in the window first (dropped when the
+        // navmesh says the walk is over maxDetour x the straight line), else a navmesh point. count 2 = a second, different point.
+        struct PickSpec {
+            RE::FormID follower = 0, foe = 0;
+            std::vector<RE::NiPoint3> trail, avoid;   // avoid: not within kPick.apart of these (the points already used)
+            int   count = 1;
+            float minD = 0.0f, maxD = 0.0f, prefD = 0.0f;   // from him
+            float foeMin = 0.0f, foeMax = 0.0f;             // from the foe (foeMax 0 = no foe window)
+            bool  awayFromFoe = false;                      // the kite fallback: nearest to awayDist beyond him on the foe-to-him line
+            float awayDist = 0.0f;
+        };
+        struct PickTuning { float apart = 150.0f, onMesh = 80.0f, maxDetour = 1.3f; };
+        inline constexpr PickTuning kPick{};
+        struct Picked { bool ok = false; std::vector<RE::NiPoint3> pts; std::string why; float runSpeed = 0.0f; };   // runSpeed: his GetRunSpeed(), read on main
+        std::uint32_t          PostPick(PickSpec a_spec);
+        std::optional<Picked>  TakePick(std::uint32_t a_ticket);
+
+        // Harbinger's log (another DLL's file: read only, shared, the tail only; trap T12). HarbingerLogSize: the mark to read from
+        // later; HarbingerLogFrom: all that was written since. nullopt = not readable, or past the cap ("not judged", never FAIL).
+        std::optional<std::uint64_t> HarbingerLogSize();
+        std::optional<std::string>   HarbingerLogFrom(std::uint64_t a_mark);
     }
 
     // ── shared read helpers (Runner.cpp) ─────────────────────────────────────────────────────────
@@ -404,6 +459,8 @@ namespace MFO::SelfTest {
     // The runner's own fight start (Fixtures.cpp StartCombatOn: the seat-verified Probe.StartCombat call), BOTH ways since 1214b: the foe on
     // a_target and a_target (the follower) on the foe. Returns whether the foe's side was issued. MAIN THREAD.
     bool  StartFoeCombat(RE::Actor* a_foe, RE::Actor* a_target);
+    // Runner.cpp: true while ClearAll (load / revert) runs the teardowns: the world is being replaced, a teardown makes no engine write.
+    bool  WorldReplacing();
     // INTRUDER WATCH (Intruder.cpp; marth 2026-12-08 ruling in that file's header).
     // WORKER: once per tick of a spawn run whose fixtures are in; rate-limited, the work posts to the main thread.
     void IntruderTick(RE::FormID a_follower, std::uint32_t a_token, RE::FormID a_foe, const char* a_testId);

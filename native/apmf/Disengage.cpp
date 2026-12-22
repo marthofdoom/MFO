@@ -17,7 +17,7 @@
 // backpedal).
 // MFO DECLARES the point; Harbinger does not test it. A point the engine cannot path to ends in Harbinger as
 // EngineDropped (3 s, a warning there) and reads Failed here.
-// PRECEDENCE (one ch.24 claim per follower, every MFO client files at kOwnBasis, the EARLIER claim keeps the channel):
+// PRECEDENCE (the table is apmf/MoveClaim.h; one ch.24 claim per follower, every MFO client files at kOwnBasis, the EARLIER claim keeps the channel):
 // a held-heal approach outranks a disengage (never filed while it stands). The offense approach and the give-ground
 // step are released once Harbinger has ACCEPTED this request (never before), so this claim owns. A claim that still never owns reads Failed after 700 ms.
 // Also here: FindStandPoint, the one wrapper of Harbinger's FindEmptySpace space query (ABI v11, MAIN THREAD ONLY).
@@ -28,6 +28,7 @@
 #include "APMFBridge_internal.h"
 #include "APMF_API.h"
 #include "probes/Probes.h"   // N0 [probe-point]: the point claim watched as a general mover
+#include "selftest/SelfTest.h"   // dev builds only: RunNote (the run.* tests)
 
 #include <chrono>
 #include <cmath>
@@ -96,11 +97,9 @@ namespace MFO::APMFBridge {
         if (!std::isfinite(a_point.x) || !std::isfinite(a_point.y) || !std::isfinite(a_point.z) || !(a_radius > 0.0f))
             return "the declared point or radius is not a finite number";
         const RE::FormID id = a_follower->GetFormID();
-        if (HealApproachStands(id)) return "a held heal's walk to its recipient stands (it outranks a disengage)";
-        {
-            std::scoped_lock lk(g_disengageMx);
-            if (g_drives.contains(id)) return "a disengage already stands";
-        }
+        if (const auto v = MoveClaim::Ask(MoveClaim::Client::Disengage, MoveClaim::When::Entry, id))   // the table: apmf/MoveClaim.h
+            return v.by == MoveClaim::Client::Disengage ? "a disengage already stands"
+                                                        : "a held heal's walk to its recipient stands (it outranks a disengage)";
         APMF_API::APMF_Param prm{};
         prm.ival = static_cast<std::int32_t>(APMF_API::kApproach_Point | APMF_API::kApproach_Hold);   // target stays 0
         prm.fval = a_radius;
@@ -113,9 +112,7 @@ namespace MFO::APMFBridge {
         // ACCEPTED. Only now does anything of his change: one ch.24 claim per follower, ours must be the standing one, so the
         // offense approach and the give-ground step end here (a refused request above leaves them exactly as they were, which
         // is what keeps cast/Fire.cpp's "transparent" answer true).
-        ReleaseOffenseApproach(id, "disengaging");
-        ReleaseGroundStep(id, "disengaging");
-        ReleaseRangeClose(id, "disengaging");   // H4: the drive owns the one ch.24 claim now
+        MoveClaim::Take(MoveClaim::Client::Disengage, MoveClaim::When::Accepted, id, "disengaging");   // offense, ground, then range (H4)
         // The ch.7 deny of the leg. `said` is what the start line reports.
         std::string said = "not asked";
         std::uint32_t cats = 0;
@@ -158,6 +155,9 @@ namespace MFO::APMFBridge {
             g_drives[id] = d;
         }
         Probes::PointOpen(id, "disengage", a_point, a_radius);   // passive watch, log only
+#ifdef MFO_DEV_SELFTEST
+        SelfTest::RunNote(id, SelfTest::RunEv::DenyFiled, "drive", said, false, static_cast<std::uint32_t>(d.deny));
+#endif
         const RE::NiPoint3 me = a_follower->GetPosition();
         spdlog::info("[disengage] {:08X} '{}': running to {:.0f},{:.0f},{:.0f} ({:.0f}u away, R {:.0f}; ch.24 point+hold h={}, "
                      "ch.7 deny: {})",
@@ -202,6 +202,9 @@ namespace MFO::APMFBridge {
                     first = true;
                 }
             }
+#ifdef MFO_DEV_SELFTEST
+            if (first) SelfTest::RunNote(a_follower, SelfTest::RunEv::Arrived, "drive");
+#endif
             if (first)
                 spdlog::info("[disengage] {:08X}: ARRIVED at the point after {:.1f} s (the engine's own inside-the-area answer; "
                              "distance {:.0f}, the area carried the bound {} time(s)). The hold keeps him inside R {:.0f}.",
@@ -228,6 +231,9 @@ namespace MFO::APMFBridge {
             g_drives.erase(it);
         }
         ReleaseBoth(d);
+#ifdef MFO_DEV_SELFTEST
+        SelfTest::RunNote(a_follower, SelfTest::RunEv::DenyReleased, "drive", a_why ? a_why : "", false, static_cast<std::uint32_t>(d.deny));
+#endif
         Probes::PointClose(a_follower, a_why);   // passive watch, log only
         spdlog::info("[disengage] {:08X}: drive released (ch.24 h={}, ch.7 h={}; {}) after {:.1f} s{}", a_follower, d.approach,
                      d.deny, a_why ? a_why : "", std::chrono::duration<float>(std::chrono::steady_clock::now() - d.at).count(),

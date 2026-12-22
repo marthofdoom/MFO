@@ -5,6 +5,7 @@
 #include <string>   // TauntIdleReading::detail
 #include <vector>   // DeclareEquipSet's declared worn set
 #include "APMF_API.h"   // APMF_EquipEntry -- DeclareEquipSet's entry type (ABI v8); EquipCategory bits (v9)
+#include "MoveClaim.h"   // MoveClaim::Ask / Take -- the ch.24 precedence table (apmf/MoveClaim.cpp)
 #include "Loadout.h"   // Loadout::HandPick -- HandFor's argument type below
 #include "Sightline.h"   // Sightline::Verdict -- LosOf's result type (ABI v18, apmf/Los.cpp)
 
@@ -2064,6 +2065,7 @@ namespace MFO::APMFBridge {
     // ONE outcome line. ReleaseGroundStep: combat end / retreat / dismissal / the source toggle. Worker road; own leaf
     // mutex, never g_mx; nothing is saved.
     bool GroundStepSupported();
+    bool GroundStepStands(RE::FormID a_follower);   // a step back of his stands (its claim is held); takes the ground mutex, worker only
     bool RequestGroundStep(RE::Actor* a_follower, RE::Actor* a_foe);
     void ServiceGroundStep(RE::FormID a_follower);
     void ReleaseGroundStep(RE::FormID a_follower, const char* a_why);
@@ -2305,5 +2307,6 @@ namespace MFO::APMFBridge {
     DevHoldInfo DevHoldRead(RE::FormID a_follower);
     void        DevHoldRelease(RE::FormID a_follower);
     const char* DevPhaseName(std::uint32_t a_phase);
+    bool        DevClaimLive(std::uint32_t a_handle);   // run.* tests: Harbinger's IsClaimLive for a claim handle another road filed
 #endif
 }
