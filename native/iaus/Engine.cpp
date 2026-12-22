@@ -95,7 +95,7 @@ namespace MFO::Iaus::Engine {
             auto [it, fresh] = g_budgetWarnedAt.try_emplace(a_actor, t1);
             if (fresh || t1 - it->second >= std::chrono::seconds(10)) {
                 it->second = t1;
-                spdlog::warn("[iaus] {:08X}: decision took {:.3f} ms, over fIausBudgetMs {:.2f} ({} candidates, {} "
+                spdlog::warn("[iaus] {:08X}: decision took {:.3f} ms, over the {:.2f} ms budget ({} candidates, {} "
                              "evaluated, {} pruned)", a_actor, ms, a_t.budgetMs, d.generated, d.evaluated, d.pruned);
             }
         }
@@ -108,8 +108,8 @@ namespace MFO::Iaus::Engine {
             std::string counts;
             for (std::size_t i = 0; i < kFamilies; ++i)
                 if (n[i]) counts += std::format(" {}={}", Name(static_cast<Family>(i)), n[i]);
-            spdlog::warn("[iaus] {:08X}: {} candidates offered, over iIausMaxCandidates {}: only the first {} are "
-                         "scored (once per session).{}", a_actor, d.generated, a_t.maxCandidates, a_t.maxCandidates,
+            spdlog::warn("[iaus] {:08X}: {} candidates offered, over the safety stop of {}: only the first {} were "
+                         "scored, his best action may be missed; please report this line (once per session).{}", a_actor, d.generated, a_t.maxCandidates, a_t.maxCandidates,
                          counts);
         }
         if (d.badFacts && g_badFactWarned.insert(a_actor).second) {

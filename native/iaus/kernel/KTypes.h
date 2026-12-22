@@ -425,7 +425,7 @@ namespace MFO::Iaus {
 
     // The candidates one decision reads (Tuning::maxCandidates, DecideTuningView): a SAFETY STOP, not a budget. The cut is by push order, so past it the best
     // action can be lost (MFO-B1053: at 384 it was, on 1% of the boards). It must stay above any real board: the most ever recorded is 480 (132 spells, five
-    // foes each). The cost is linear, about 0.2 to 0.5 us a candidate. Never above 65535 (Scored::idx, MFO-B643). Hitting it logs one WARN (Engine.cpp Decide).
+    // foes each). The cost is linear, about 0.2 to 0.5 us a candidate (a full list: up to 1 ms, twice the budget). Never above 65535 (Scored::idx, MFO-B643). Hitting it logs one WARN (Engine.cpp Decide).
     inline constexpr int kMaxCandidates = 2048;
     struct TickIn {
         double        now = 0.0;              // seconds, one monotonic clock for the whole session
