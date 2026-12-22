@@ -5004,3 +5004,6 @@ ignored without a word, neither argument gives an odd text, a knob named twice i
 
 ### MFO-B1056 SEV-5 (raised against feat/gpu-w1 d4c5f95a, review-gpu-w0-w1.md F8)
 "`build.sh` and `build_found.sh` do not run `smemcheck`; only the README says to. The raw output of `check`, the decision and snapshot plants, and the 0.75-duty run is not in `w1/out/`. `check` skips the score lists of 17 boards that do not fit, and the doc does not say so."
+
+### MFO-B1059 SEV-5 (raised against aff79a92, review-move-selftests-r2.md N6)
+"A save made while run.backoff has his weapon off stores it in his pack, and `stowed` is not saved: after that load he is empty-handed until something arms him. The item is not lost."

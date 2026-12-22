@@ -36,6 +36,12 @@ namespace MFO::SelfTest::Judge {
     inline constexpr std::string_view kEndHealedPast    = "healed past";
     inline constexpr std::string_view kEndStepArrived   = "arrived";
     inline constexpr std::string_view kEndStepTimeUp    = "the step's time is up";
+    inline constexpr std::string_view kEndPointTimeUp   = "he did not reach the point in";   // Concealment.cpp; the seconds follow
+
+    // The fight or the place ended, not the drive: such an end is never held against it.
+    [[nodiscard]] constexpr bool EndSaysNothing(std::string_view w) {
+        return w == "combat ended" || w == "he left the point's cell space" || w == "actor gone";
+    }
 
     // Did a disengage-drive run get where it was going? The Arrived event; or (hide) he was hidden before the point; or (flee) healed past
     // the retreat line after really running. Distance run alone proves nothing: many ends that are not an arrival cover ground too.
@@ -43,6 +49,10 @@ namespace MFO::SelfTest::Judge {
         if (a_arrivedEv) return true;
         if (a_hide) return a_endWhy.starts_with(kEndHiddenOnWay);
         return a_flee && a_endWhy.starts_with(kEndHealedPast) && a_travel >= a_fleeTravel;
+    }
+    // Back-off / flee only (loose): "farther away", not one spot. Out of time short of the point, but a_gain >= a_need farther from the foe.
+    [[nodiscard]] constexpr bool ArrivedLoosely(bool a_loose, std::string_view a_endWhy, float a_gain, float a_need) {
+        return a_loose && a_endWhy.starts_with(kEndPointTimeUp) && a_gain >= a_need;
     }
     // The give-ground step (ch.24 point) failed unless the area carried the bound and it ended by arrival or by its own time.
     [[nodiscard]] constexpr bool GroundStepFailed(std::uint32_t a_applied, std::string_view a_why) {
@@ -61,15 +71,20 @@ namespace MFO::SelfTest::Judge {
         bool picked = false, started = false, ended = false, failure = false, arrived = false;
         bool denyExpected = false, denyFiled = false, denyLive = false, denyReleased = false;
         int  attacksUnderDeny = 0;
-        bool onlyPassingRefusals = false;   // run.bash: every refusal was a passing one (busy / not attack-ready), and no other failure
+        bool onlyPassingRefusals = false;   // run.bash: no bash and too few real refusals to judge the road (BashUnjudged)
     };
+    // run.bash without an outcome says nothing: under a_limit real refusals, and a passing one, a real one or under a_limit asks. a_limit asks
+    // with no answer at all stay a failure.
+    [[nodiscard]] constexpr bool BashUnjudged(int a_passing, int a_fails, int a_asks, int a_limit) {
+        return a_fails < a_limit && (a_passing + a_fails > 0 || a_asks < a_limit);
+    }
     struct RunVerdict { Run v; const char* why; };
     inline constexpr int kDeniedAttacksFail = 2;   // one may be a swing that began before the claim landed (the strict rows' review B2)
     [[nodiscard]] constexpr RunVerdict JudgeRun(const RunFacts& a) {
         if (!a.started)
             return a.picked ? RunVerdict{ Run::Fail, "the IAUS picked the move and no drive ever started" }
                             : RunVerdict{ Run::Retry, "the IAUS never picked the move (need or point never true)" };
-        if (!a.ended && a.onlyPassingRefusals) return { Run::Retry, "every refusal was a passing one (an attack in progress / not attack-ready)" };
+        if (!a.ended && a.onlyPassingRefusals) return { Run::Retry, "no bash started, and too few real refusals to judge the road" };
         if (!a.ended) return { Run::Fail, "the run never ended" };
         if (a.failure) return { Run::Fail, "the run failed" };
         if (a.denyExpected) {

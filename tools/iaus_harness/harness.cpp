@@ -4712,6 +4712,24 @@ static void SelfTestJudgeRows() {
     row(J::GroundStepFailed(0u, "another ch.24 claim owns him (ours never applied)"), "another claim: failure");
     row(J::GroundStepFailed(3u, "the engine dropped the bound (no path to the point)"), "engine dropped: failure");
     row(J::GroundStepFailed(0u, "Harbinger is gone"), "Harbinger gone: failure");
+
+    row(J::EndSaysNothing("combat ended") && J::EndSaysNothing("he left the point's cell space") && J::EndSaysNothing("actor gone"),
+        "fight or place over (combat ended / cell space left / actor gone): says nothing about the drive");
+    row(!J::EndSaysNothing("the engine dropped the bound (no path to the point)") && !J::EndSaysNothing("Harbinger is gone") &&
+        !J::EndSaysNothing("he did not reach the point in 5 s"), "any other end still says something");
+
+    row(J::BashUnjudged(0, 0, 1, 3), "bash: one ask, outcome not in yet: unjudged");
+    row(J::BashUnjudged(0, 1, 1, 3) && J::BashUnjudged(0, 2, 2, 3), "bash: 1 or 2 real refusals: unjudged");
+    row(J::BashUnjudged(3, 0, 3, 3) && J::BashUnjudged(1, 2, 5, 3), "bash: passing refusals with under 3 real ones: unjudged");
+    row(!J::BashUnjudged(0, 3, 3, 3), "bash: 3 real refusals: judged");
+    row(!J::BashUnjudged(0, 0, 3, 3), "bash: 3 asks with no answer at all: judged");
+
+    row(J::ArrivedLoosely(true, "he did not reach the point in 5 s", 150.0f, 150.0f) && J::ArrivedLoosely(true, "he did not reach the point in 10 s", 300.0f, 150.0f),
+        "back-off / flee out of time but 150u farther from the foe: arrived");
+    row(!J::ArrivedLoosely(true, "he did not reach the point in 5 s", 149.0f, 150.0f), "short of 150u gained: not arrived");
+    row(!J::ArrivedLoosely(false, "he did not reach the point in 10 s", 300.0f, 150.0f), "hide keeps its point");
+    row(!J::ArrivedLoosely(true, "he did not reach the step's point in 8 s", 300.0f, 150.0f), "step keeps its point");
+    row(!J::ArrivedLoosely(true, "the engine dropped the bound (no path to the point)", 300.0f, 150.0f), "another end is not excused by ground gained");
     row(J::GroundGave("the step's time is up", 120.0f, 100.0f), "gained 120u from the foe's spot: gave ground");
     row(!J::GroundGave("the step's time is up", -100.0f, 100.0f), "moved toward the foe: not ground given");
     row(!J::GroundGave("dismissed", 300.0f, 100.0f), "released from outside: proves nothing");

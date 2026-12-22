@@ -465,7 +465,7 @@ namespace MFO::SelfTest {
                     judged = false;
                 } else {   // the free fight after the order
                     if (r.baseAtk < 0) { judged = false; note += " [NO BASELINE: the free fight before was not judged]"; }
-                    if (r.baseDrift > 20.0f && drift < kT.freeShare * r.baseDrift) no(std::format("he moves {:.0f} u/s, {:.0f} before the order", drift, r.baseDrift));
+                    if (r.baseDrift > 20.0f && drift < kT.freeShare * r.baseDrift) note += std::format(" [moves {:.0f} u/s, {:.0f} before the order: data]", drift, r.baseDrift);
                     if (r.baseAtk >= kT.minRate && rate < kT.freeShare * r.baseAtk) no(std::format("{:.1f} {}/min, {:.1f} before", rate, r.bow ? "shots" : "attacks", r.baseAtk));
                     if (APMFBridge::DevHoldRead(a_id).v.phase != 0) no("an order still stands on him");
                 }

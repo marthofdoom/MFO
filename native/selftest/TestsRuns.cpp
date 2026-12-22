@@ -22,6 +22,7 @@
 #include "Config.h"
 #include "EngineOps.h"
 #include "Followers.h"
+#include "Loadout.h"
 #include "Vocabulary.h"
 #include "apmf/APMFBridge.h"
 #include "classes/Classes.h"
@@ -52,7 +53,7 @@ namespace MFO::SelfTest {
             float fightWait = 20.0f;     // no fight for this long = RETRY
             float settle = 1.5f;         // after the run's end: the deny release is waited for
             float stepMoved = 10.0f;     // a position this far from the start is the first real step
-            float ranTravel = 150.0f;    // a flee that ended "healed past" ran at least this far
+            float ranTravel = 150.0f;    // a flee that ended "healed past" ran at least this far; a back-off / flee out of time gained this from the foe
             float gaveGround = 100.0f;   // run.ground: the distance gained from where the foe stood at the start
             float facingDeg = 60.0f;     // "facing" = within this of the foe / of his travel
             int   bashRefusals = 3;      // run.bash: this many refused / failed asks and no bash = FAIL
@@ -126,6 +127,7 @@ namespace MFO::SelfTest {
             float fightT = 0.0f, noFightT = 0.0f, sinceEnd = 0.0f, aggroT = 0.0f, unequipT = kR.unequipEvery;
             RE::FormID foe = 0, stowed = 0;   // stowed: the first weapon run.backoff took out of his right hand (given back at teardown)
             bool classed = false;
+            bool bolted = false, boltWasLeft = false;   // run.backoff put Firebolt in his right hand / it was in his left when the run began
             std::string why, hands;
         };
         std::unordered_map<RE::FormID, RunState> g_rstate;
@@ -163,7 +165,7 @@ namespace MFO::SelfTest {
             case RunEv::Ended:
                 if (!w.started || w.ended) break;
                 w.ended   = true;
-                w.failure = flag;
+                w.failure = flag && !Judge::EndSaysNothing(text);
                 w.endWhy  = std::string(text);
                 w.endAt   = w.t;
                 break;
@@ -195,11 +197,15 @@ namespace MFO::SelfTest {
             switch (w.test->which) {
             case Which::Bash:   f.arrived = true; break;
             case Which::Ground: f.arrived = Judge::GroundGave(w.endWhy, Gain(w), kR.gaveGround); break;
-            default:
-                f.arrived = Judge::RunArrived(w.arrivedEv, w.endWhy, w.test->which == Which::Hide, w.test->which == Which::Flee, travel, kR.ranTravel);
+            default: {
+                const bool loose = w.test->which == Which::BackOff || w.test->which == Which::Flee;
+                const bool gave  = Judge::ArrivedLoosely(loose, w.endWhy, Gain(w), kR.ranTravel);
+                if (gave) f.failure = false;
+                f.arrived = gave || Judge::RunArrived(w.arrivedEv, w.endWhy, w.test->which == Which::Hide, w.test->which == Which::Flee, travel, kR.ranTravel);
                 break;
             }
-            f.onlyPassingRefusals = w.passing > 0 && w.bashFails == 0;
+            }
+            f.onlyPassingRefusals = w.test->which == Which::Bash && Judge::BashUnjudged(w.passing, w.bashFails, w.picked, kR.bashRefusals);
             f.denyExpected     = w.test->deny;
             f.denyFiled        = w.denyFiled;
             f.denyLive         = w.denyLive;
@@ -272,6 +278,10 @@ namespace MFO::SelfTest {
                 if (!Classes::ClearEquipped(c.id)) return Step::RetryCant("classes could not be switched OFF for him (read-only class record)");
                 Followers::RepublishActiveMirror();
             }
+            if (t.which == Which::BackOff) {
+                auto* bolt     = RE::TESForm::LookupByID<RE::SpellItem>(VanillaForm(kFirebolt));
+                rs.boltWasLeft = bolt && c.follower->GetEquippedObject(true) == bolt;
+            }
             c.s->b[0] = true;
             c.s->b[1] = Switch(t.sw).exchange(true);
             {
@@ -339,11 +349,21 @@ namespace MFO::SelfTest {
             }
             // A weapon in the right hand reads as the melee / bow posture (no back-off candidate) and sends the lent cast LEFT, so nothing
             // else ever takes it out. Asked off (posted by EngineOps), rate limited, within pickWait; teardown gives the first one back.
-            if (held && (rs.unequipT += 0.5f) >= kR.unequipEvery) {
+            // With the weapon off his hands are empty and give no spell range (no back-off need), so Firebolt goes in the right one behind it.
+            auto* bolt = t.which == Which::BackOff && !w->started ? RE::TESForm::LookupByID<RE::SpellItem>(VanillaForm(kFirebolt)) : nullptr;
+            const bool boltDue = bolt && rs.stowed && c.follower->GetEquippedObject(false) != bolt;
+            if ((held || boltDue) && (rs.unequipT += 0.5f) >= kR.unequipEvery) {
                 rs.unequipT = 0.0f;
-                if (!rs.stowed) rs.stowed = held->GetFormID();
-                spdlog::info("[run] {} {:08X}: taking '{}' out of his right hand for the run", t.id, c.id, held->GetName() ? held->GetName() : "?");
-                EngineOps::Unequip(c.follower, held);
+                if (held) {
+                    if (!rs.stowed) rs.stowed = held->GetFormID();
+                    spdlog::info("[run] {} {:08X}: taking '{}' out of his right hand for the run", t.id, c.id, held->GetName() ? held->GetName() : "?");
+                    EngineOps::Unequip(c.follower, held);
+                }
+                if (bolt) {
+                    rs.bolted = true;
+                    spdlog::info("[run] {} {:08X}: putting Firebolt in his right hand for the run", t.id, c.id);
+                    EngineOps::EquipSpell(c.follower, bolt, Loadout::RightHandSlot());
+                }
             }
             c.s->note = std::format("offered {}, picked {}, started {}", w->offered, w->picked, w->started);
             return Step::Continue();
@@ -412,6 +432,12 @@ namespace MFO::SelfTest {
             if (const auto it = g_rstate.find(a_id); it != g_rstate.end() && it->second.stowed && !WorldReplacing()) {
                 auto* actor  = RE::TESForm::LookupByID<RE::Actor>(a_id);
                 auto* weapon = RE::TESForm::LookupByID<RE::TESObjectWEAP>(it->second.stowed);
+                if (actor && it->second.bolted) {   // the run's own Firebolt first; a deselect names a spell, not a hand, so his left one goes back
+                    if (auto* bolt = RE::TESForm::LookupByID<RE::SpellItem>(VanillaForm(kFirebolt))) {
+                        EngineOps::DeselectSpell(actor, bolt);
+                        if (it->second.boltWasLeft) EngineOps::EquipSpell(actor, bolt, Loadout::LeftHandSlot());
+                    }
+                }
                 if (actor && weapon) EngineOps::Equip(actor, weapon);   // never on the load path: the save being loaded has its own equipment
             }
             g_rstate.erase(a_id);
