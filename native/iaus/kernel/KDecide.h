@@ -40,7 +40,7 @@
     X(float, actFloor, 0.20f) \
     X(float, tieEps, 0.005f) \
     X(int, maxTries, 6) \
-    X(int, maxCandidates, 384) \
+    X(int, maxCandidates, kMaxCandidates) \
     X(float, concChannelSec, 11.5f) \
     X(float, moveHealYield, 0.0f) \
     X(float, spotActionMomentum, 1.0f) \
