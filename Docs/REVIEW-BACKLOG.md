@@ -4984,7 +4984,8 @@ tools/gpu/dllequiv/DecideProbe.inc:43-58 (OpenBoard): "The ~1.2k boards that Ope
 ### MFO-B1052 SEV-5 (raised against feat/gpu-g6n 78fc56bb, review-gpu-g6n-finish.md F3)
 native/iaus/ReachBook.h: "`Book::Entry` moved from private to public. The ObserveInto template needs it, and DLL behaviour does not change. It widens the class's API and is missing from the author's out-of-brief list." Fix: keep it private through a friend declaration, or record it as intended.
 
-### MFO-B1053 SEV-3, pre-existing, DLL quality (found by the review of feat/gpu-w1 d4c5f95a)
+### MFO-B1053 (SEV-3, CLOSED b38c6d5c `fix/iaus-candidate-cap` 2026-12-21, pre-existing, DLL quality, found by the review of feat/gpu-w1 d4c5f95a)
+CLOSED: the cap is 2048 (`kMaxCandidates`, native/iaus/kernel/KTypes.h), above any recorded board (480). On 155,201 recorded boards the decision changes on the 172 over 384 and nowhere else, and equals the uncapped one everywhere. Worst recorded board 0.21 -> 0.24 ms. Harness `BigBoard`. The finding as raised:
 native/iaus/Core.h:90 `maxCandidates = 384` (`iIausMaxCandidates`), applied at native/iaus/kernel/KDecide.h:216: "the cap costs quality in the DLL as well. On board 2114 (460 candidates) the capped decision took a 0.32 option while a 1.64 spell sat past the cap." About 1% of recorded boards are over the cap (141 of 16,384), and 79 of them pick differently. The cut is by push order, not by worth. Direction: raise the cap, or cut by a cheap bound instead of by order. Changes DLL behaviour and the sim's baselines: its own brief, with a measured CPU cost and an E1 comparison.
 
 ### MFO-B1054 SEV-4 (raised against feat/gpu-w1 d4c5f95a, review-gpu-w0-w1.md F6)
