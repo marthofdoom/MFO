@@ -28,7 +28,10 @@ about 60 to 170 ns, not 17.7. W0's world slice holds at 29 ns.
 > and scales with the list. **marth, 2026-12-21, on round types: "Lets have it design base rounds, and master rounds. the oracle can do so as well. we can stop at
 > diminishing returns. then run a master round from that point."** Base = informed, believable play, big gaps only, ends when the gain an hour falls off. Master = continues from
 > the base round's saved end point. Every finished class: the three classless cells, archer and knight get all 17 runs in the base check, the others the default run. The
-> design is a follow-up section of this plan (Fable, after bench B1 reports). Slices that write checkpoints or provenance must allow for it. (2) W0 and W1 are merged with the review's fixes (main 2be30210). (3) Started: B1 + B2 and D1. Decisions 1, 2, 3 go to marth with B1's result.
+> design is a follow-up section of this plan (Fable, after bench B1 reports). Slices that write checkpoints or provenance must allow for it. **And: "Right we wouldnt want a base tune to never do certain things that a master round would."** A base round is less precise, never narrower: same options,
+> orders and fight kinds; a tie is stored as unresolved, not as worse; a coverage gate fails a base table that never does something the oracle does; rare decisive actions get
+> fights made for them; the master round also searches away from the base point. **B2's result: sibling merges cover 1.2% of ticks, lever B is dropped (its rows in section 7
+> are 1.0).** **D1's result: the whole CPU tick gains only about 1.1x, so slice C1 is not started and P is about 1.1, not 1.66.** (2) W0 and W1 are merged with the review's fixes (main 2be30210). (3) Started: B1 + B2 and D1. Decisions 1, 2, 3 go to marth with B1's result.
 
 ## 0. The answer in short
 
