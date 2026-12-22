@@ -4727,6 +4727,8 @@ static void SelfTestJudgeRows() {
     row(J::BashUnjudged(0, 1, 1, 3) && J::BashUnjudged(0, 2, 2, 3), "bash: 1 or 2 real refusals: unjudged");
     row(J::BashUnjudged(3, 0, 3, 3) && J::BashUnjudged(1, 2, 5, 3), "bash: passing refusals with under 3 real ones: unjudged");
     row(!J::BashUnjudged(0, 3, 3, 3), "bash: 3 real refusals: judged");
+    row(J::BashAskPasses("bash: an attack is in progress") && J::BashAskPasses("bash: waiting after a refusal") &&
+            !J::BashAskPasses("bash refused by Harbinger at the call"), "bash: mid swing and the wait after a refusal pass by themselves");
     row(!J::BashUnjudged(0, 0, 3, 3), "bash: 3 asks with no answer at all: judged");
 
     row(J::ArrivedLoosely(true, "he did not reach the point in 5 s", 150.0f, 150.0f) && J::ArrivedLoosely(true, "he did not reach the point in 10 s", 300.0f, 150.0f),
@@ -4813,8 +4815,12 @@ static void SelfTestJudgeRows() {
     row(E::StaffLegA(sf).v == E::V::Pass, "deny_staff: asked at the seat, no refusal, 8 attacks: PASS");
     sf.log.asked = 0;
     row(E::StaffLegA(sf).v == E::V::Retry, "deny_staff: the AI never offered the staff: RETRY");
-    sf.staffSec = 1.0f;
+    sf.staffSec = 1.0f; sf.heldBefore = true;
     row(E::StaffLegA(sf).v == E::V::Fail && E::StaffLegB(sf).v == E::V::Pass, "deny_staff: staff in hand FAILs leg A; leg B allows it before the flip");
+    sf.heldBefore = false;
+    row(E::StaffLegB(sf).v == E::V::Retry, "deny_staff: leg B without the staff ever held: RETRY");
+    sf.heldBefore = true; sf.combatSec = 5.0f;
+    row(E::StaffLegB(sf).v == E::V::Retry, "deny_staff: leg B with the fight over: RETRY");
     E::BowFacts bf;
     bf.logRead = true; bf.count = E::ReadArrowCount(arrows, "00015D09", "0001397D"); bf.carried = 40; bf.releases = 9; bf.longestGap = 4.0f; bf.laneSec = 40.0f; bf.legSec = 40.0f;
     row(bf.count == E::kNoCountField && E::BowLeg(bf).v == E::V::Fail, "bow_quiver: the 12-22 equip line has no count: FAIL");

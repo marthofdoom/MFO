@@ -159,8 +159,8 @@ namespace MFO::SelfTest {
             case RunEv::Fired:   ++w.picked; break;
             case RunEv::Refused:
                 w.lastRefusal = std::string(text);
-                // a bash not asked because he was mid swing passes by itself: not a pick that failed to drive
-                if (w.test->which == Which::Bash && text.find("attack is in progress") != std::string_view::npos) { ++w.passing; break; }
+                // a bash not asked for a passing reason (mid swing, or just after a busy refusal): not a pick that failed to drive
+                if (w.test->which == Which::Bash && Judge::BashAskPasses(text)) { ++w.passing; break; }
                 ++w.picked;
                 ++w.refused;
                 break;

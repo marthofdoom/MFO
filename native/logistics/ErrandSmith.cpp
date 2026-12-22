@@ -1041,7 +1041,6 @@ namespace MFO::Logistics::Errand::Smith {
                              "item the VM removal accepts)", a_follower, a_followerName, LineText(l));
                 continue;
             }
-            bool paid = true;
             for (const auto& c : l.comps) have[c.form] -= c.count;
             {
                 std::scoped_lock lk(g_mx);
@@ -1088,19 +1087,27 @@ namespace MFO::Logistics::Errand::Smith {
                 continue;
             }
             if (p.at == 0.0 || paused) { p.at = NowSec(); put(); }
-            const bool late = NowSec() - p.at > kSimPayWindowSec;
+            // A SENT removal waits as long as the on-screen ledger: a backed-up VM that removes late must still get the temper.
+            const double window = p.sent ? kLedgerExpirySec : kSimPayWindowSec;
+            const bool late = NowSec() - p.at > window;
             const auto snap = InvSnap::Get(f);
             std::vector<RE::TESBoundObject*> objs;
             for (const auto& c : l.comps) objs.push_back(RE::TESForm::LookupByID<RE::TESBoundObject>(c.form));
             if (!snap) {   // "not yet": asked for, a later tick has it
                 if (late) {
-                    spdlog::warn("[smith] {:08X} '{}': off screen -- {} NOT tempered: his inventory could not be read in {:.0f} s ({})", fid, p.who,
-                                 LineText(l), kSimPayWindowSec, p.sent ? "the removal was dispatched, its result is unknown" : "nothing was taken");
+                    spdlog::log(p.sent ? spdlog::level::err : spdlog::level::warn,
+                                "[smith] {:08X} '{}': off screen -- {} NOT tempered: his inventory could not be read in {:.0f} s ({})", fid, p.who,
+                                LineText(l), window, p.sent ? "MATERIALS MAY BE LOST: the removal was dispatched, its result is unknown" : "nothing was taken");
                     done();
                 }
                 continue;
             }
             if (!p.sent) {
+                if (!snap->WornArmor(l.item)) {   // the temper is written by slot: it must still be the piece he planned on
+                    spdlog::warn("[smith] {:08X} '{}': off screen -- {} NOT tempered: that piece is no longer worn (nothing taken)", fid, p.who, LineText(l));
+                    done();
+                    continue;
+                }
                 bool fits = true;
                 p.before.clear();
                 for (std::size_t k = 0; k < l.comps.size(); ++k) {
@@ -1113,13 +1120,20 @@ namespace MFO::Logistics::Errand::Smith {
                     continue;
                 }
                 bool ok = true;
+                std::string sentMats;
                 for (std::size_t k = 0; k < l.comps.size(); ++k) {
-                    ok = Papyrus::DispatchRemoveItem(f, objs[k], l.comps[k].count) && ok;
+                    const bool sent = Papyrus::DispatchRemoveItem(f, objs[k], l.comps[k].count);
+                    if (sent) sentMats += std::format("{}{} x{}", sentMats.empty() ? "" : ", ", NameOf(objs[k]), l.comps[k].count);
+                    ok = sent && ok;
                     InvSnap::Touch(f);
                 }
                 if (!ok) {
-                    spdlog::warn("[smith] {:08X} '{}': off screen -- {} NOT tempered: a material removal was refused at dispatch (a partial payment may have "
-                                 "been taken)", fid, p.who, LineText(l));
+                    if (sentMats.empty())
+                        spdlog::warn("[smith] {:08X} '{}': off screen -- {} NOT tempered: the material removal was refused at dispatch (nothing taken)", fid,
+                                     p.who, LineText(l));
+                    else
+                        spdlog::error("[smith] {:08X} '{}': off screen -- {} NOT tempered and MATERIALS LOST: {} sent for removal, the rest was refused at "
+                                      "dispatch", fid, p.who, LineText(l), sentMats);
                     done();
                     continue;
                 }
@@ -1128,21 +1142,30 @@ namespace MFO::Logistics::Errand::Smith {
                 put();
                 continue;
             }
-            bool paid = true;
+            bool paid = true, taken = false;
             std::string counts;
             for (std::size_t k = 0; k < l.comps.size() && k < p.before.size(); ++k) {
                 const auto n = snap->Count(objs[k]);
                 if (p.before[k] - n < l.comps[k].count) paid = false;
+                if (n < p.before[k]) taken = true;
                 counts += std::format("{}{} {} -> {}", k ? ", " : "", NameOf(objs[k]), p.before[k], n);
             }
-            if (paid) {
+            if (paid && !snap->WornArmor(l.item)) {   // changed while the removal was in the VM: never write the target on another piece
+                spdlog::error("[smith] {:08X} '{}': off screen -- {} NOT tempered and MATERIALS LOST: paid ({}), but that piece is no longer worn", fid, p.who,
+                              LineText(l), counts);
+                done();
+            } else if (paid) {
                 const bool ok = Papyrus::DispatchWornHealth(f, 0, static_cast<std::int32_t>(l.slot), l.target);
                 spdlog::info("[smith] {:08X} '{}': off screen -- {} PAID ({}), temper {} (armor is pure inventory data, R0-5)", fid, p.who, LineText(l),
                              counts, ok ? "DISPATCHED" : "FAILED to dispatch");
                 done();
             } else if (late) {
-                spdlog::warn("[smith] {:08X} '{}': off screen -- {} NOT tempered: the materials did NOT leave his pack in {:.0f} s ({}); see Papyrus.0.log", fid,
-                             p.who, LineText(l), kSimPayWindowSec, counts);
+                if (taken)
+                    spdlog::error("[smith] {:08X} '{}': off screen -- {} NOT tempered and MATERIALS LOST: only part left his pack in {:.0f} s ({}); see "
+                                  "Papyrus.0.log", fid, p.who, LineText(l), window, counts);
+                else
+                    spdlog::warn("[smith] {:08X} '{}': off screen -- {} NOT tempered: the materials did NOT leave his pack in {:.0f} s ({}); see Papyrus.0.log",
+                                 fid, p.who, LineText(l), window, counts);
                 done();
             }
         }

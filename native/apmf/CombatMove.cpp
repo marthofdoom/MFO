@@ -32,6 +32,7 @@ namespace MFO::APMFBridge {
         constexpr std::uint32_t kPowerAttackMinAbi = 44;  // the ABI that builds kCombatMove_PowerAttack
         // 11-25 deck-strict: a power attack Harbinger refused or failed is not asked again at once. The back-off is one tunable.
         constexpr std::chrono::milliseconds kPowerBackoff{5000};
+        constexpr std::chrono::milliseconds kBashBackoff{1500};   // a bash refused as busy / not attack-ready is not asked again at once
         constexpr std::chrono::milliseconds kBackoffLogEvery{5000};   // the back-off line, once per this per follower
 
         struct Last {
@@ -53,6 +54,7 @@ namespace MFO::APMFBridge {
             std::chrono::steady_clock::time_point loggedAt{};
         };
         std::unordered_map<RE::FormID, Backoff> g_powerBackoff;   // follower -> no new power attack before `until` (under g_moveMx)
+        std::unordered_map<RE::FormID, Backoff> g_bashBackoff;    // the same for a bash (kBashBackoff)
 
         const char* WhyName(std::uint32_t a_why) {
             switch (a_why) {
@@ -192,6 +194,12 @@ namespace MFO::APMFBridge {
         return RequestMove(api, a_follower, a_foe, APMF_API::kCombatMove_PowerAttack);
     }
 
+    bool BashBackedOff(RE::FormID a_follower) {
+        std::scoped_lock lk(g_moveMx);
+        const auto it = g_bashBackoff.find(a_follower);
+        return it != g_bashBackoff.end() && std::chrono::steady_clock::now() < it->second.until;
+    }
+
     bool PowerAttackBackedOff(RE::FormID a_follower) {
         const auto now = std::chrono::steady_clock::now();
         std::scoped_lock lk(g_moveMx);
@@ -248,6 +256,10 @@ namespace MFO::APMFBridge {
             if (l.cooled && st == APMF_API::kCombatMoveState_Refused &&
                 (info.why == APMF_API::kCombatMoveWhy_Busy || info.why == APMF_API::kCombatMoveWhy_NotAttackReady)) {
                 Cooldowns::Forget(a_follower, l.cdKind, l.cdId);
+                {   // the cooldown is back, the ask is not: an unready graph would be asked every lap and starve the rows below
+                    std::scoped_lock lk(g_moveMx);
+                    g_bashBackoff[a_follower].until = std::chrono::steady_clock::now() + kBashBackoff;
+                }
                 spdlog::info("[combat-move] {:08X}: bash h={} did not happen (he was busy): its cooldown is given back", a_follower, l.handle);
             }
             // marth 2026-11-12 (Q-melee-4): a power attack Harbinger refused, or whose read-back failed, did not happen.

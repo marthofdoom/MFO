@@ -35,6 +35,7 @@ namespace MFO::SelfTest::EquipJudge {
         int      attacks = 0;
         float    combatSec = 0.0f, reachSec = 0.0f;
         float    heldAfterFlip = 0.0f;   // leg B: how long after the flip the staff was last seen in a hand
+        bool     heldBefore = false;     // leg B: the allowed staff was in a hand before the flip
     };
     inline constexpr float kStaffCombatSec = 15.0f;
     inline constexpr int   kStaffAttacks = 5;
@@ -58,6 +59,8 @@ namespace MFO::SelfTest::EquipJudge {
         if (f.log.denies >= 2) return { V::Fail, "two or more sink refusals of the staff after the flip" };
         if (f.log.loops > 0) return { V::Fail, "Harbinger's equip sink reports a LOOP on him after the flip" };
         if (f.heldAfterFlip > kStaffOutSec) return { V::Fail, "the staff was still in his hand 3 s after the deny" };
+        if (!f.heldBefore) return { V::Retry, "the allowed staff was never in his hand before the flip" };
+        if (f.combatSec < kStaffCombatSec) return { V::Retry, "too little live combat after the flip" };
         return { V::Pass, "" };
     }
 

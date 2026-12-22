@@ -11,10 +11,13 @@
 #include "selftest/EquipJudge.h"
 #include "APMF_API.h"
 #include "Followers.h"
+#include "State.h"
 #include "MainThread.h"
 #include "Sightline.h"
 #include "Vocabulary.h"
 #include "apmf/APMFBridge.h"
+#include "cast/Actuation.h"
+#include "logistics/Logistics.h"
 
 #include <algorithm>
 #include <format>
@@ -65,7 +68,7 @@ namespace MFO::SelfTest {
             float         laneSec = 0.0f, legSec = 0.0f, badFoeSec = 0.0f, gap = 0.0f, longestGap = 0.0f;
             AttackSampler atk;
             std::optional<std::uint64_t> mark;
-            bool          flipped = false, added = false, absent = false, inRedo = false;
+            bool          flipped = false, added = false, absent = false, inRedo = false, heldBefore = false;
             int           redo = 0, arrows = 0, arrowsBefore = -1, count = J::kNoEquipLine, releases = 0, releases2 = 0;
             std::string   legA, note;
         };
@@ -116,6 +119,7 @@ namespace MFO::SelfTest {
             f.combatSec = r.combatSec;
             f.reachSec = r.reachSec;
             f.heldAfterFlip = r.lastHeld < 0.0f ? 0.0f : r.lastHeld;
+            f.heldBefore = r.heldBefore;
             if (r.mark)
                 if (const auto log = HarbingerLogFrom(*r.mark)) {
                     f.logRead = true;
@@ -238,6 +242,7 @@ namespace MFO::SelfTest {
                 if (!Declare(c.id, kHands, { Staff() }, { Entry(Sword(), APMF_API::kEquipSlot_Right) }))
                     return Step::Retry("the ch.17 declaration could not be sent (the flip); " + r.legA);
                 r.flipped = true;
+                r.heldBefore = r.staffSec > 0.0f;
                 ResetCounters(r);   // every counter of leg B runs from the flip
                 return Step::Continue();
             }
@@ -339,8 +344,23 @@ namespace MFO::SelfTest {
         void TeardownEquip(RE::FormID a_id, Scratch& s) {
             if (!s.b[0]) return;
             s.b[0] = false;
-            Hold(a_id, false);   // MFO's next rebuild sends his whole declaration again (scope, never-wield list, set)
+            Hold(a_id, false);
             g_eruns.erase(a_id);
+            // Exclusive mode: no rebuild ran while held, so the change detector still names the pre-test set and an unchanged set
+            // would never be sent. Forget it, and rebuild NOW (no service runs for him in his own combat).
+            Logistics::ResendEquipDeclaration(a_id);
+            bool now = false;
+            if (!WorldReplacing() && APMFBridge::IsEquipAuthorityClaimed(a_id)) {
+                auto* a = RE::TESForm::LookupByID<RE::Actor>(a_id);
+                if (const auto rec = g_followers.find(a_id); a && rec != g_followers.end()) {
+                    const auto [right, left] = Actuation::ForcedHoldFor(a_id);
+                    const bool leftReserved = APMFBridge::IsHealCastActive(a_id) || APMFBridge::IsOwnedCastActiveOnHand(a_id, APMFBridge::kApmfHandLeft);
+                    Logistics::RefreshEquipDeclaration(a, rec->second, right, left, leftReserved, /*judgeArmor*/true, "self-test over");
+                    now = true;
+                }
+            }
+            spdlog::info("[strict] {:08X}: self-test over, his own ch.17 declaration is sent again ({})", a_id,
+                         now ? "rebuilt now" : "at the next rebuild");
         }
     }
 
@@ -381,7 +401,7 @@ namespace MFO::SelfTest {
             r.releases += shot;
             r.legSec += a_dt;
             if (!live || dist < kE.onTop) r.badFoeSec += a_dt;
-            const bool lane = fighting && dist >= kE.onTop && Sightline::CheckWithin(id, r.foe, 1.5f, Sightline::Basis::Own) != Sightline::Verdict::Occluded;
+            const bool lane = fighting && dist >= kE.onTop && Sightline::CheckWithin(id, r.foe, 1.5f, Sightline::Basis::Own) == Sightline::Verdict::Visible;
             if (lane) r.laneSec += a_dt;
             if (shot > 0) r.gap = 0.0f;
             else if (lane) r.longestGap = std::max(r.longestGap, r.gap += a_dt);

@@ -680,6 +680,8 @@ namespace MFO::Actuation {
             // Mid swing Harbinger refuses it (Busy): not asked, so no cooldown is spent and the rows below run (the Block test below).
             if (a_follower->AsActorState()->GetAttackState() != RE::ATTACK_STATE_ENUM::kNone)
                 return { Result::FailedOther, "bash: an attack is in progress", true };
+            if (APMFBridge::BashBackedOff(a_follower->GetFormID()))
+                return { Result::FailedOther, "bash: waiting after a refusal", true };
             const std::uint32_t h = APMFBridge::RequestBash(a_follower->GetFormID(), foe->GetFormID(), /*a_power=*/false);
             if (h == 0) return { Result::FailedOther, "bash refused by Harbinger at the call", true };
             return { Result::Fired, std::format("bash requested -> {} (h={})", foe->GetName() ? foe->GetName() : "?", h) };

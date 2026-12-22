@@ -86,6 +86,10 @@ namespace MFO::SelfTest::Judge {
         int  attacksUnderDeny = 0;
         bool onlyPassingRefusals = false;   // run.bash: no bash and too few real refusals to judge the road (BashUnjudged)
     };
+    // A bash not asked, for a reason that passes by itself (cast/Fire.cpp's two texts).
+    [[nodiscard]] constexpr bool BashAskPasses(std::string_view a_why) {
+        return a_why.find("attack is in progress") != std::string_view::npos || a_why.find("waiting after a refusal") != std::string_view::npos;
+    }
     // run.bash without an outcome says nothing: under a_limit real refusals, and a passing one, a real one or under a_limit asks. a_limit asks
     // with no answer at all stay a failure.
     [[nodiscard]] constexpr bool BashUnjudged(int a_passing, int a_fails, int a_asks, int a_limit) {
