@@ -5097,3 +5097,6 @@ Traced: g5c-b1025-freeze-work and -viewchanged-work print "REFUSED at Freeze" an
 
 ### MFO-B1080 SEV-5 (raised against 94f03fd9, review-gpu-g5c-r2.md F4) movecheck_host.cpp:23,158 -- the allowance of 3 is an absolute count
 Cannot hide a slow program: every launch of an affected batch runs three times and its MIDDLE time over 20 ms fails with 0 allowed, only the first-seen count has slack. The error is the other way: about 0.8 a run seen on ~8,860 launches, so a loaded desktop gives false FAILs, and the replay is judged again in the --measure run. Fix: print the count, do not judge it (or make it a share of the launches).
+
+### MFO-B1081 SEV-4 (raised against ea3a956e, review-deck-1222.md)
+"storage.material_payment runs on a LOADED follower; the road it stands for is an unloaded one. Not proof of the off-screen case."
