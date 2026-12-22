@@ -38,8 +38,9 @@ namespace Dn {
     DN_FN inline float Root(float x) { return __builtin_sqrtf(x); }
 #else
     // the host's: a bit trick and a short polynomial, about 1e-7 relative (glibc's calls cost four times as much and stop the compiler from vectorising)
+    // clamped on BOTH sides: past 128 it is infinite, as the card's own (without the upper clamp the exponent wraps: a curve far beyond its middle read 1 for 0)
     inline float Exp2(float x) {
-        x = x < -126.0f ? -126.0f : x; const float f = x + 12582912.0f; const i32 n = std::bit_cast<i32>(f) - 0x4B400000; const float r = x - static_cast<float>(n);   // r in [-0.5, 0.5]
+        x = x < -126.0f ? -126.0f : x > 128.0f ? 128.0f : x; const float f = x + 12582912.0f; const i32 n = std::bit_cast<i32>(f) - 0x4B400000; const float r = x - static_cast<float>(n);   // r in [-0.5, 0.5]
         const float p = 1.0f + r * (0.693147180f + r * (0.240226507f + r * (0.0555041087f + r * (0.00961812911f + r * (0.00133335581f + r * 0.000154353139f))))); return std::bit_cast<float>(std::bit_cast<i32>(p) + (n << 23)); }
     inline float Log2(float x) {
         const i32 i = std::bit_cast<i32>(x) - 0x3F3504F3, e = i >> 23; const float m = std::bit_cast<float>((i & 0x7FFFFF) + 0x3F3504F3), t = (m - 1.0f) / (m + 1.0f), q = t * t;
@@ -76,14 +77,14 @@ namespace Dn {
 
     enum ActorBit : u32 { aPlayer = 1, aDowned = 2, aPar = 4, aFlee = 8, aBlocking = 16, aCaster = 32, aRanged = 64, aMagic = 128, aUndead = 256, aTaunted = 512, aTauntMe = 1024, aNoMelee = 2048, aWaived = 4096, aNoAppr = 8192,
                           aHealed = 1 << 14, aSwing = 1 << 15, aOnMe = 1 << 16, aOnPlayer = 1 << 17, aOnAlly = 1 << 18, aDark = 1 << 19, aHealer = 1 << 28, aCasting = 1 << 29, aUnholy = 1 << 30 };   // bits 20-21 sight, 22-23 the engine's sight, 24-25 detects me, 26-27 the light rank
-    struct ActorD { float x, y, z, dist, hp, hpMax, level, dps, armor, loss, maxHit, light, res[6], occl, occlE, radius, height; u32 bits, id; i32 tgt, inAv; u32 pad[2]; };   // res: av 40..45, [4] = the primary magic resist. tgt: the slot he targets, -1 none of the party. 112 bytes
+    struct ActorD { float x, y, z, dist, hp, hpMax, level, dps, armor, loss, maxHit, light, res[6], occl, occlE, radius, height; u32 bits, id; i32 tgt, inAv; float mres; u32 pad; };   // res: av 40..45 of the resist list; mres: Combatant::magicResist, the primary magic resist (the kernel reads two numbers for av 44). tgt: the slot he targets, -1 none of the party. 112 bytes
     enum BoardBit : u32 { bSneak = 1, bHide = 2, bHandL = 4, bHandR = 8, bStep = 16, bBackOff = 32, bConceal = 64, bBlockRoad = 128, bMeleeOnly = 256, bTauntOk = 512, bGuard = 1024, bFlee = 2048, bPower = 4096, bDiseng = 8192, bBlock = 1 << 14, bSneakCls = 1 << 15,
                           bCasterLine = 1 << 16, bOnClass = 1 << 17, bMastered = 1 << 18, bDamage = 1 << 19, bPressed = 1 << 20, bMortal = 1 << 21, bTouchSpent = 1 << 22, bNoSpells = 1 << 23, bBook = 1 << 24, bMoveAsk = 1 << 25, bRefuse = 1u << 31 };   // bits 26-28: drawn
-    enum BoardBit2 : u32 { cGround = 1, cBash = 2, cRegroup = 4, cScroll = 8, cHoldPrev = 16, cBlind = 32, cAmmo = 64, cStaffOk = 128, cKitMelee = 256, cOtherOff = 512, cHardBlock = 1024, cHardDis = 2048, cHardBack = 4096, cHardStep = 8192, cHardGround = 1 << 14 };   // bits 16-19: he owns melee / bow / staff / silver, 20-23: his class lets him draw it, 24-26: the posture he last chose
+    enum BoardBit2 : u32 { cGround = 1, cBash = 2, cRegroup = 4, cScroll = 8, cHoldPrev = 16, cBlind = 32, cAmmo = 64, cStaffOk = 128, cKitMelee = 256, cOtherOff = 512, cHardBlock = 1024, cHardDis = 2048, cHardBack = 4096, cHardStep = 8192, cHardGround = 1 << 14, cWindow = 1 << 15 };   // bits 16-19: he owns melee / bow / staff / silver, 20-23: his class lets him draw it, 24-26: the posture he last chose
     struct BoardD {
         u32 bits, bits2; i32 kit, prof, actor0, nAlly, nFoe, rank;
         i32 rowMask, rowMask2, pair0, pot0, nPot, food, light0, nLight, area0, nArea, soft0, nSoft;   // rowMask, rowMask2: this board's row words (a kit's length each), -1 = all zero. pair0: where its row's pair words go
-        float mp, mpMax, sp, spMax, meleeReach, weaponEdge, comboEdge, chaseCap, combatSec, sinceFired, window, tauntReach, drinkLine, gold, leftShare, perkMelee, perkBow;   // perk < 0 = not read
+        float mp, mpMax, sp, spMax, meleeReach, weaponEdge, comboEdge, chaseCap, combatSec, tauntReach, drinkLine, gold, leftShare, perkMelee, perkBow;   // perk < 0 = not read
         i32 potion[3]; float potionValue[3]; i32 curTgt, playerTgt; u32 recent[4]; u32 runId, runForm, spotId, spotForm, epoch; u32 hardPower, hardTaunt, hardBash, hardRegroup; i32 eq0, eq1, chosen; std::uint64_t seed; };
     struct SoftRow { i32 row; i32 slot; float since; };   // a cast fired lately on somebody
     enum MaskBit : u32 { mNo = 0, mActive = 8, mRoad = 12, mStream = 16, mSummon = 20 };   // the row word: 8 bits of foes WillWork refused, 4 bits of members a field, the live summon
@@ -106,7 +107,7 @@ namespace Dn {
         TgtW t[5]; MemW m[4]; float d[5][8]; float score[kList]; u32 id[kList];
         float rel[8]; i32 top[8], rnk[8];
         i32 n, nTop, bad, lights, made, total, limBook, limLeft, nOC, capped, nFar; float cut, ask, bestHeal, bestOff, under;
-        float selfHp, selfTtl, threatTtl, threatOnMe, playerTtl, pressure, emergency, castsWanted, sClassB, sClassC, sClassS, minAllySelf, bySelf, handLost, nearHas; u32 closeRef, hold, strike, quiet, anyReach, party, flags;
+        float selfHp, selfTtl, threatTtl, threatOnMe, playerTtl, pressure, emergency, castsWanted, minAllySelf, bySelf, handLost, nearHas; u32 closeRef, hold, strike, quiet, anyReach, party, flags;
         union {
             struct { float rs[kShort], eff[kShort], cost[kShort], key[kShort]; u32 rid[kShort], form[kShort], tid[kShort], fl[kShort]; i32 pos[kShort], ord[kShort], cl[kShort]; };   // the short list
             u8 cnt[kCapRows];                                       // before it: candidates a row (the cap)

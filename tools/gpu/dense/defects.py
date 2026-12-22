@@ -11,7 +11,7 @@ ROWS = [
     ("a taunt that cools is not counted by the cap", "p.Take(&w.made); if ((f.bits & aTaunted) || (B.hardTaunt & fs)) return;", "if ((f.bits & aTaunted) || (B.hardTaunt & fs)) return; p.Take(&w.made);"),
 ]
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
-DN = os.environ.get("DN", "/mnt/gaming/modlists/Projects/_tuning/gpu-plan/d1/b"); PRE = ["taskset", "-c", os.environ.get("CPUS", "10-15"), "nice", "-n", "19"]
+DN = os.environ["DN"]; PRE = ["taskset", "-c", os.environ.get("CPUS", "10-15"), "nice", "-n", "19"]
 here, w = f"{ROOT}/tools/gpu/dense", f"{DN}/defects"; inc = f"{w}/inc/gpu"; os.makedirs(f"{inc}/dense", exist_ok=True)
 def link(src, dst):
     if os.path.lexists(dst): os.unlink(dst)
