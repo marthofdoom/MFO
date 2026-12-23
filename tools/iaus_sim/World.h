@@ -545,6 +545,7 @@ namespace Sim {
             const Ctl& c = ctl[static_cast<std::size_t>(x.ctl)];
             int stance = (c.drawn == PostureKind::Melee || c.drawn == PostureKind::Silver) ? 0 : c.drawn == PostureKind::Bow ? 1 : (c.gate.spellsOnClass || c.drawn == PostureKind::Staff) ? 2 : 0;
             // SIM V3 (stance): hands on spells and nothing he can pay for = the cast latch reads DRY and the stance is MELEE (CombatScan.cpp:1512-1576)
+            // `<style>-off` cells = the class tree off AND the Gambit tab on Auto (a style picked there forces the stance too, ClassResolve.cpp:93).
             // SG-3: that latch is asked of a follower WITHOUT a class only (CombatScan.cpp:1603: a base class forces its stance, no magicka read); a mage by class stays a caster and his own AI casts on at the engine's price (EngineGate)
             if (g_v3.stance && stance == 2 && (LabCosts() || !c.gate.treeOn) && c.drawn == PostureKind::None && !CanAffordOffense(c, x) && !x.stream.live && x.act != Act::Cast) stance = 0;
             return c.pkg[stance];
@@ -1395,7 +1396,7 @@ namespace Sim {
             const SimSpell* s = SpellOf(x, x.stream.spell); Ctl& c = ctl[static_cast<std::size_t>(x.ctl)]; if (!s) { EndStream(x, false); return; }
             const std::size_t si = static_cast<std::size_t>(x.stream.spell);
             float cost = 0.5f * ChargeOf(c, si);   // the lab's entry is a 2 s lump (Data.h): one beat is half of it
-            float gate = LabCosts() ? cost : PickCost(c, x, si);   // cast/DirectTarget.cpp:381: the stream ends when he cannot pay the next beat, judged as every gate judges
+            float gate = LabCosts() ? cost : x.stream.iaus ? PickCost(c, x, si) : EngineGate(c, si);   // cast/DirectTarget.cpp:381: the stream ends when he cannot pay the next beat, judged as every gate judges; one his OWN AI began runs on the engine's price and is topped up (CostParity.cpp Tick)
             if (const float m = SchoolCostMult(x, c.book.entries[si].school); m != 1.0f) { cost *= m; gate *= m; }   // --kits any: a fortify-school potion
             if (gate > x.c.mp) { EndStream(x, false); return; }
             const bool subj = x.ctl == 0 && x.stream.iaus;

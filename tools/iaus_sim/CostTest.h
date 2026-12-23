@@ -96,6 +96,9 @@ namespace Sim {
           row("... his own AI compares the engine's 20 a second; the 2 s the lab plays at once are charged 60", F.EngineGate(F.ctl[0], si) == 20.0f && F.ChargeOf(F.ctl[0], si) == 60.0f && TrueSpell(F, F.ctl[0], F.b[static_cast<std::size_t>(F.ctl[0].body)], k).mp == 60.0); }
         { auto [F, si] = stream(Prune::Nature::Offense, 30, 100); auto [G, sj] = stream(Prune::Nature::Offense, 29, 100); const Ran a = run(F, si, Prune::Nature::Offense, 2), b = run(G, sj, Prune::Nature::Offense, 1);
           row("... it starts at 30 magicka, not at 29, takes 30 for the first second and ends when he cannot pay the next", a.began && !b.began && a.release == 0.0f && a.sec[0] == 30.0f && a.sec[1] == 0.0f && !a.up); }
+        { bool own[2]; float took[2]; for (const bool iaus : { false, true }) { auto [F, si] = stream(Prune::Nature::Offense, 100, 100); (void)run(F, si, Prune::Nature::Offense, 0); Body& x = F.b[static_cast<std::size_t>(F.ctl[0].body)];
+              x.stream.iaus = iaus; x.c.mp = 25; F.StreamStep(x); own[iaus] = x.stream.live; took[iaus] = 25 - x.c.mp; }
+          row("... at 25 magicka a stream his own AI began runs on (engine's price 20, topped up to what he has), one IAUS began ends", own[0] && took[0] == 25.0f && !own[1] && took[1] == 0.0f); }
         { auto [F, si] = stream(Prune::Nature::Offense, 25, 25); const Ran a = run(F, si, Prune::Nature::Offense, 1); row("... a second that costs more than his whole pool is judged by the cap, for the pick and for the beat alike", F.ctl[0].book.entries[si].cost == 24.5f && a.began && a.sec[0] == 25.0f); }
         { auto [F, si] = stream(Prune::Nature::Ward, 100, 100); const Ran a = run(F, si, Prune::Nature::Ward, 5);
           row("a concentration ward: nothing at the release, 30 for each second it stands, and it ends dry (3 seconds of 100)", a.began && a.release == 0.0f && a.sec == std::vector<float>({ 30, 30, 30, 0, 0 }) && !a.up); }

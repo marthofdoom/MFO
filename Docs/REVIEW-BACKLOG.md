@@ -5107,3 +5107,6 @@ Not small: the simulator has no two-hand cast at all, so its strength, the perk 
 
 ### MFO-B1098 SEV-4 (sim-ship-cost fix round) a concentration ward's effect does not end with its stream in the simulator
 `World.h ReleaseCast`: the effect is laid for its lab duration at the release, `StreamStep` bills the seconds. A ward that ends dry after 3 s keeps protecting him. Fix: end the armor buff in `EndStream`, under the game's costs only.
+
+### MFO-B1099 SEV-4 (review-sim-ship-cost-2.md, against d44762e4) three small silent gaps in the cost data
+"`compile_world.py:979` skips function-14 perk entries uncounted (no caster NPC holds an affected one today); rejected novice perks are not counted; `Data.h:530` uses the spell's cast type instead of each effect's (one pool spell each on Tuxborn and LoreRim)."

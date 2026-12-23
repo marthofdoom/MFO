@@ -2999,8 +2999,11 @@ The shipped game lets him cast on below the player's price. The road:
 MFO's own gates (`cast/CastOn.cpp:321` and the direct roads) are not on that road. Field log 12-22, Tuxborn: 57 of 116 logged top-ups were cut short by an empty pool (Incinerate, player 58.97, engine 17.13, topped up 9.59).
 The simulator now does the same: `World.h` `StyleOf` asks the dry latch only of a follower without a class. Whether the game SHOULD allow it is a rule question for marth: as it is, a class mage low on magicka pays about the engine's price, so parity stops counting for him there.
 
-**The test** is `--cost-test` (`CostTest.h`, 38 rows, on the built-in data and on any `--list`), in `run.sh`'s `SIM_CLITEST` and in `test_ship.py` `CostBinary`. It is its own flag because `proof.sh` compares `--util-test`'s text byte for byte.
+**The test** is `--cost-test` (`CostTest.h`, 39 rows, on the built-in data and on any `--list`), in `run.sh`'s `SIM_CLITEST` and in `test_ship.py` `CostBinary`. It is its own flag because `proof.sh` compares `--util-test`'s text byte for byte.
 **TO CHANGE A PRICE: `Data.h` `EffectCost` (the record), `SpellPrices` (the numbers), `World.h` `PickCost` / `ChargeOf` / `EngineGate` / `CostOf` (who reads them). TO ADD A PERK CONDITION: `compile_world.py` `entry_applies`. TO ADD A RULE OF THE ENGINE WITH NO INI KEY: one entry in `ship_rows.py` `MODEL` and its line in `kSwitches`.**
+
+A `<style>-off` cell stands for a follower with the class tree off and the Gambit tab on Auto. With a style picked there the game forces its stance too (`ClassResolve.cpp:93`); measured effect 0.2 points of win rate or less (re-check R2).
+A stream his own AI began is judged each beat at the engine's price, as at its start, and topped up; one IAUS began at the player's (re-check R1).
 
 ### 34.7 What it does to a fight: a LOOK, not a result
 
