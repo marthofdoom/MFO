@@ -3270,9 +3270,9 @@ The table under test dresses the measured follower alone. His companions, the pl
 
 ### 38.3 Where the table goes
 
-The potion search plays followers dressed by it. Nothing that decides what ships does: `final_sets()` holds only what ships, so the joint's cells, class card, held-out check and oracle gate all play the potions on followers the SHIPPED judge dresses, because that is what the game does until EQ-6. Potions and gear together are played once more on the held-out places as a report (`stages.joint.with_gear`). When no potion value is kept, nothing would ship and the joint plays nothing. `<round>/gear.txt` holds the table and the summary says why it is not live: no shipped game reads it before EQ-5 (loader) and EQ-6 (judge). `live/table.py` refuses a `gear.*` row, `rounds/worth.json` does not list it under `ships`.
+Nothing that searches or decides what ships plays it: `final_sets()` holds only what ships, so the potion search and the joint's cells, class card, held-out check and oracle gate all play the potions on followers the SHIPPED judge dresses, because that is what the game does until EQ-6. Potions and gear together are played once more on the held-out places as a report (`stages.joint.with_gear`). When no potion value is kept, nothing would ship and the joint plays nothing. `<round>/gear.txt` holds the table and the summary says why it is not live: no shipped game reads it before EQ-5 (loader) and EQ-6 (judge). `live/table.py` refuses a `gear.*` row, `rounds/worth.json` does not list it under `ships`.
 
-A limit: the potion search trains on the built-in world, where nobody is dressed. There the gear table changes nothing, and potions meet it in the cross-world and held-out checks on the lists.
+When the gear table ships (EQ-6), the potions need a new search on followers dressed by it: a value found with gear that does not ship could cost every potion value at the joint (review-eq4-2 R1).
 
 A round that moved a switch (`--ship-set`) or went on over a moved tree (`--ship-accept`) runs and reports and never ships (`wrong_mode`, `round_delta`).
 

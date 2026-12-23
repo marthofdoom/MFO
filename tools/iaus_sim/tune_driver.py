@@ -2279,7 +2279,7 @@ def ship_state():
     out = {"table": fin if not need else [], "withheld": wh, "joint": j or "not run", "needs_joint_rerun": need, "sets": fs.split(",") if fs and not need else [],
            "note": "ship.table and ship.sets (the shared spells / worth values) are non-empty only when the joint gate PASSED on exactly this table (the accepted values less the withheld ones) with exactly these shared values; otherwise both are empty and needs_joint_rerun says why"}
     if "gear" in SUMMARY["stages"]:   # EQ-4: the gear table is a result, never part of what goes into the live files
-        out["gear"] = {"values": gear, "file": os.path.join(A.out, "gear.txt") if gear else None, "verdict": SUMMARY["stages"]["gear"].get("verdict"), "in_live_files": False, "why_not": gear_round.NOT_SHIPPED}
+        out["gear"] = {"values": gear, "file": os.path.join(A.out, "gear.txt") if gear else None, "verdict": SUMMARY["stages"]["gear"].get("verdict"), "in_live_files": False, "why_not": gear_round.NOT_SHIPPED, "report_only": wrong_mode()}
     if LIVE is not None:   # CA-1: the base this round measured its delta on (live/table.py apply refuses any other)
         out["live_base"] = livetab.sha(LIVE)
     if revalidating():   # the joint graded the live table itself against the compiled one: a verdict, never a delta
@@ -3475,7 +3475,7 @@ def spell_sets():
 
 
 def gear_sets():
-    """The table the gear stage kept (gear_round.py), as --set entries: the potion search dresses the followers by it. It ships nowhere (final_sets)."""
+    """The table the gear stage kept (gear_round.py), as --set entries. It ships nowhere (final_sets): only the joint's with_gear report plays it."""
     return list(SUMMARY["stages"].get("gear", {}).get("kept", []))
 
 
@@ -3837,8 +3837,8 @@ def revalidating():
 
 def final_sets():
     """The accepted SHARED values THAT SHIP (the spells stage, then the worth stage), as one --set string, or None: what every stage after them plays and every gate grades. The gear
-    stage's table is not in it, because no shipped game reads it (gear_round.py NOT_SHIPPED); only the potion search (stage_worth) and the joint's with_gear report play it.
-    TO SHIP THE GEAR TABLE (EQ-6): add gear_sets() here. --revalidate: the live table's combat shared values (the worth.* a fight reads, t.* w.* aw.* c.* sw.*)."""
+    stage's table is not in it, because no shipped game reads it (gear_round.py NOT_SHIPPED); only the joint's with_gear report plays it.
+    TO SHIP THE GEAR TABLE (EQ-6): add gear_sets() here and in stage_worth's base_sets, then search the potions again. --revalidate: the live table's combat shared values (the worth.* a fight reads, t.* w.* aw.* c.* sw.*)."""
     if revalidating():
         return livetab.combat_args(LIVE)[1]
     kept = spell_sets() + worth_sets()
@@ -3936,7 +3936,7 @@ def stage_worth():
     curves = final_curves()
     def judge_one(bs, ns, forced):
         return judge("beta1", curves, None, forced=forced, sets=ns, base_sets=bs)
-    kept, rows = shared_search("worth", WORTH_KNOBS, "beta1", range(1, CFG["train"] + 1), judge_one, base_sets=",".join(spell_sets() + gear_sets()) or None)   # EQ-4: what a potion is worth to a follower dressed by the fitted table
+    kept, rows = shared_search("worth", WORTH_KNOBS, "beta1", range(1, CFG["train"] + 1), judge_one, base_sets=",".join(spell_sets()) or None)   # no gear_sets(): the search plays what ships, like every gate after it (review-eq4-2 R1)
     tried = {n: knob_candidates(n, sh, vals)[1] for n, sh, vals in WORTH_KNOBS}   # the same list the search raced (CA-1)
     for r in rows:
         if r["accepted"] and (r["best"] in (min(tried[r["knob"]]), max(tried[r["knob"]]))):

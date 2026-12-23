@@ -17,7 +17,7 @@ WHAT A TABLE UNDER TEST DRESSES: the measured subject alone. The player and the 
 
 HOW A TABLE RIDES THROUGH THE DRIVER. A shared-value string (`sets`) may hold `gear.<row>=<v>` (the table) and `gearrun.<what>=<v>` (this run only); sets_args is
 the ONE place that turns the string into switches, so a table reaches every stage and every store key that carries `sets`, and no second road exists.
-WHO PLAYS THE KEPT TABLE: the potion search and the joint's report. No gate that decides what ships does, because the table itself does not ship (tune_driver.py final_sets).
+WHO PLAYS THE KEPT TABLE: the joint's report alone. No search and no gate that decides what ships does, because the table itself does not ship (tune_driver.py final_sets).
 TO FIT ANOTHER ROW: its column in GearFacts.h and its range in RANGES. TO CHANGE A SIZE: SIZES. TO ADD A REPORT: reports().
 """
 import functools
@@ -847,8 +847,8 @@ def md(st):
     if st.get("rows"):
         L += ["| Row | Default | Fitted | Says, J a unit | Measured, J a unit (error) | Verdict | Why |", "|---|---|---|---|---|---|---|"] + ["| %s | %g | %g | %s | %s | %s | %s |" % (
             r, x["default"], x["fitted"], "%.2g" % x["worth_J"] if x.get("worth_J") is not None else "-", "%+.2g (%.2g)" % tuple(x["slope"]) if x["slope"] else "-", x["verdict"], x["why"]) for r, x in st["rows"].items()]
-        L += ["", "What goes on: **%s**%s." % (st["goes_on"], ": " + st["why_default"] if st["why_default"] else "")]
-        if st["scale"]:
+        L += ["", "What goes on: **%s**%s." % (st.get("goes_on", "not recorded"), ": " + st["why_default"] if st.get("why_default") else "")]
+        if st.get("scale"):
             L += ["\"Says\" is the row's value over the common factor (%g%s): what the fitted table claims a unit is worth. For a row that kept its default that is a claim nobody measured, compare it with the slope beside it." % (
                 st["scale"]["used"], "; wanted %g, lowered because %s" % (st["scale"]["wanted"], st["scale"]["why"]) if st["scale"]["why"] else "")]
         L += ["", "Held by rule: " + "; ".join("%s (%s)" % kv for kv in st["fixed"].items()) + ".", "Swap margin %g: the smallest without a flip." % st["margin"], ""]

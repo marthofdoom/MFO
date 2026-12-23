@@ -320,6 +320,14 @@ class GearRound(unittest.TestCase):
             T.SUMMARY.update({"stages": {"gear": {"kept": ["gear.unitHealth=2"], "verdict": "PASS"}, "worth": {"kept": ["worth.ratioCap=3"]}}, "open_decisions": [], "auto_decisions": []})
             T.shipcfg.STATE["mode"], T.A = "game", types.SimpleNamespace(out="/r")
             self.assertEqual((T.final_sets(), T.gear_sets()), ("worth.ratioCap=3", ["gear.unitHealth=2"]))       # what every gate plays is what ships
+            seen, search, cfg = [], T.shared_search, T.CFG                                                                   # and what the potion search plays (review-eq4-2 R1)
+            T.shared_search, T.A.sim_flags = lambda *a, **k: (seen.append(k["base_sets"]), ([], []))[1], "--consumables on"
+            try:
+                T.CFG = {"train": 1}
+                T.stage_worth()
+            finally:
+                T.shared_search, T.CFG = search, cfg
+            self.assertEqual(seen, [None])
             T.SUMMARY["stages"]["joint"] = {"verdict": "PASS", "table": T.final_curves(), "sets": T.final_sets()}
             sh = T.ship_state()
             self.assertEqual((sh["needs_joint_rerun"], sh["sets"]), ("", ["worth.ratioCap=3"]))

@@ -5313,3 +5313,9 @@ CLOSED by the owner's ruling of 2026-12-23, another way than written above: the 
 Open during EQ-4: both arms of every comparison have the same follower, so it moves no comparison, only how strong he is in it. Before round 2 as written.
 
 ### MFO-B1147 SEV-4 (review-eq3.md F4 to F7) `compile_world.py:77` counts encounter NPCs and ignores SPID; the player uses `followerReads`; the boss test reads worn health; overlapping hooded robes on 3 to 4 foes a list
+
+### MFO-B1153 SEV-4 (review-eq4-2.md R2, against b457cf83) a gear row under its range floor goes back to its default, far above what was measured
+`gear_round.py:228`: only `armorWeight` has a floor above 0 (0.25), hit when another row is worth more than 16 to 32 times as much a unit (the pilot has 18 and 7.9). The gates play the table as written, so no false win, but much of the gain is lost. Fix: use the floor, the nearest value to the measurement, and say so. Before EQ-6.
+
+### MFO-B1154 SEV-4 (coder and review-eq4-2.md) the gear table's common factor counts unmeasured rows for more when it is lowered
+`gear_round.py:216-228`: set the factor from the unfitted rows' own measured slopes. Before EQ-6.

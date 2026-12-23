@@ -1,11 +1,11 @@
 {
  "name": "worth",
- "area": "gear value (KGear.h GearTuning), then potion worth (WorthTable, potions.txt) on followers dressed by the table found",
+ "area": "gear value (KGear.h GearTuning), then potion worth (WorthTable, potions.txt) on followers dressed as the shipped game dresses them",
  "driver_args": ["--followup", "--ship", "game", "--cells", "15", "--oracle-gate", "--stages", "prep,gear,worth,joint,recalib,summary", "--worlds", "builtin,LoreRim,Tuxborn,Vanilla"],
  "needs": ["revalidate"],
  "ships": ["potions"],
  "oracle": "class oracle (gap fights)",
  "gear": "gear.txt is written into the round's folder and stays there: no shipped game reads it before EQ-5 and EQ-6, so gear is not among ships and the live table refuses gear.* rows",
- "gate": "Gear: measured on paired seeds, fitted, then no cell worse on held-out places (gear_round.py). Potions: searched on followers dressed by that table, then EVERY gate of the joint plays them without it, as the game does. Searched against its own base (the live table, played in this round): beats noise on train, holdout, every cell at three configs, cross-world on fresh seeds. Shipped only when the joint passes on the whole table against the live one AND the oracle gap does not rise on any cell AND no cell leaves its class's shape (the oracle gate and the shape gate). Never compared with an older round's numbers.",
+ "gate": "Gear: measured on paired seeds, fitted, then no cell worse on held-out places (gear_round.py). Potions: searched and judged WITHOUT that table, because it does not ship yet. Searched against its own base (the live table, played in this round): beats noise on train, holdout, every cell at three configs, cross-world on fresh seeds. Shipped only when the joint passes on the whole table against the live one AND the oracle gap does not rise on any cell AND no cell leaves its class's shape (the oracle gate and the shape gate). Never compared with an older round's numbers.",
  "knobs": "gear_round.py RANGES; tune_driver.py WORTH_KNOBS (knob_candidates: the live value is the start, the compiled default is offered back)"
 }
