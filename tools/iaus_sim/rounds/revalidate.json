@@ -1,7 +1,7 @@
 {
  "name": "revalidate",
  "area": "the live table as a whole (its class rows and the shared values a fight reads)",
- "driver_args": ["--followup", "--cells", "15", "--revalidate", "--oracle-gate", "--stages", "prep,joint,summary", "--worlds", "builtin,LoreRim,Tuxborn,Vanilla"],
+ "driver_args": ["--followup", "--ship", "game", "--cells", "15", "--revalidate", "--oracle-gate", "--stages", "prep,joint,summary", "--worlds", "builtin,LoreRim,Tuxborn,Vanilla"],
  "needs": [],
  "ships": [],
  "oracle": "class oracle (gap fights)",

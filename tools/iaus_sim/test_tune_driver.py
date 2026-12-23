@@ -974,8 +974,10 @@ class ShipState(unittest.TestCase):   # backlog 2026-11-19: needs_joint_rerun st
         T.SUMMARY.clear()
         T.SUMMARY.update({"stages": {"classes": {"mercenary": {"kept": ["mercenary:0.7.a=0.931", "mercenary:family.0=1.2"]}, "knight": {"kept": ["knight:0.8.a=1.0"]}}}, "open_decisions": [], "auto_decisions": []})
         self.full = ["mercenary:0.7.a=0.931", "mercenary:family.0=1.2", "knight:0.8.a=1.0"]
+        self.mode, T.shipcfg.STATE["mode"] = T.shipcfg.STATE["mode"], "game"   # MFO-B1103: only such a round ships
 
     def tearDown(self):
+        T.shipcfg.STATE["mode"] = self.mode
         T.SUMMARY.clear()
         T.SUMMARY.update(self.saved)
 
@@ -984,6 +986,18 @@ class ShipState(unittest.TestCase):   # backlog 2026-11-19: needs_joint_rerun st
         self.assertEqual(T.final_curves(), self.full)
         self.assertEqual(T.ship_state()["needs_joint_rerun"], "")
         self.assertEqual(T.ship_state()["table"], self.full)
+
+    def test_a_round_in_another_mode_ships_nothing_and_a_live_one_does_not_start(self):   # MFO-B1103
+        T.SUMMARY["stages"]["joint"] = {"verdict": "PASS", "table": T.final_curves()}
+        for mode in ("legacy", "target"):
+            T.shipcfg.STATE["mode"] = mode
+            sh = T.ship_state()
+            self.assertEqual((sh["table"], sh["sets"], sh["needs_joint_rerun"]), ([], [], "played under --ship %s: only a --ship game round ships its values" % mode))
+            with self.assertRaises(SystemExit) as e:
+                T.check_start(types.SimpleNamespace(stages="prep,joint,summary", live="/x", ship=mode, sim_flags=""))
+            self.assertIn("--ship game", str(e.exception))
+        T.check_start(types.SimpleNamespace(stages="prep,joint,summary", live="/x", ship="game", sim_flags=""))
+        T.check_start(types.SimpleNamespace(stages="prep,joint,summary", live=None, ship="legacy", sim_flags=""))   # a run that ships nowhere may still be the lab's
 
     def test_a_withheld_value_asks_for_the_joint_once_and_a_passing_rerun_clears_it(self):
         T.SUMMARY["stages"]["joint"] = {"verdict": "PASS", "table": list(self.full)}
@@ -2974,10 +2988,10 @@ class LiveDriver(unittest.TestCase):   # CA-1: --live in the driver (the wrapper
     def test_revalidate_refuses_a_search_stage_and_needs_live(self):
         for st in T.REVALIDATE_REFUSES:
             with self.assertRaises(SystemExit, msg=st):
-                T.check_start(types.SimpleNamespace(stages="prep,%s,joint,summary" % st, revalidate=True, live="/x", sim_flags="--consumables on", loot_places="Tuxborn", loot_world="episodes"))
+                T.check_start(types.SimpleNamespace(stages="prep,%s,joint,summary" % st, revalidate=True, live="/x", ship="game", sim_flags="--consumables on", loot_places="Tuxborn", loot_world="episodes"))
         with self.assertRaises(SystemExit):
             T.check_start(types.SimpleNamespace(stages="prep,joint,summary", revalidate=True, live=None, sim_flags="", loot_places="", loot_world="episodes"))
-        T.check_start(types.SimpleNamespace(stages="prep,joint,floor,rating,summary", revalidate=True, live="/x", sim_flags="", loot_places="", loot_world="episodes"))
+        T.check_start(types.SimpleNamespace(stages="prep,joint,floor,rating,summary", revalidate=True, live="/x", ship="game", sim_flags="", loot_places="", loot_world="episodes"))
 
     def test_revalidate_grades_the_live_table_against_the_compiled_one(self):
         base = self.none()

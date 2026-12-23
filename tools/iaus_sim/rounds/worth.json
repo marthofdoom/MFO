@@ -1,7 +1,7 @@
 {
  "name": "worth",
  "area": "potion worth (WorthTable, potions.txt): every fight reads it",
- "driver_args": ["--followup", "--cells", "15", "--oracle-gate", "--stages", "prep,worth,joint,recalib,summary", "--worlds", "builtin,LoreRim,Tuxborn,Vanilla"],
+ "driver_args": ["--followup", "--ship", "game", "--cells", "15", "--oracle-gate", "--stages", "prep,worth,joint,recalib,summary", "--worlds", "builtin,LoreRim,Tuxborn,Vanilla"],
  "needs": ["revalidate"],
  "ships": ["potions"],
  "oracle": "class oracle (gap fights)",

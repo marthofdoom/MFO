@@ -1,7 +1,7 @@
 {
  "name": "globals",
  "area": "the Tuning globals (shared.txt)",
- "driver_args": ["--followup", "--cells", "15", "--oracle-gate", "--stages", "prep,globals,joint,summary", "--worlds", "builtin,LoreRim,Tuxborn,Vanilla"],
+ "driver_args": ["--followup", "--ship", "game", "--cells", "15", "--oracle-gate", "--stages", "prep,globals,joint,summary", "--worlds", "builtin,LoreRim,Tuxborn,Vanilla"],
  "needs": ["base-off"],
  "ships": ["shared"],
  "oracle": "class oracle (the oracle gate and the shape gate)",

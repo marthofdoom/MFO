@@ -639,7 +639,7 @@ class LiveRound(unittest.TestCase):   # CA-1: run_round.py --round <manifest>: t
         self.man = R.load_manifest("worth")
 
     def S(self, sets=("worth.ratioCap=3.0",), table=(), joint="PASS", oracle=True, live=True, loot=None, revalidate=None, smoke=False):
-        S = {"config": {"smoke": smoke, "bin_sha": "b" * 16}, "stages": {"joint": {"verdict": joint, "oracle": {"ok": bool(oracle)}}}, "ship": {"table": list(table), "sets": list(sets), "joint": joint}}
+        S = {"config": {"smoke": smoke, "bin_sha": "b" * 16, "ship": {"mode": "game", "set": "", "hash": "h"}}, "stages": {"joint": {"verdict": joint, "oracle": {"ok": bool(oracle)}}}, "ship": {"table": list(table), "sets": list(sets), "joint": joint}}
         if live:
             S["live"] = {"sha": "a" * 16, "oracle_gate": oracle, "revalidate": revalidate is not None}
         if revalidate is not None:
@@ -660,6 +660,7 @@ class LiveRound(unittest.TestCase):   # CA-1: run_round.py --round <manifest>: t
             if set(m["ships"]) - {"looting"} or n == "revalidate":   # a combat file (or the whole table): the oracle gate, marth 12-15
                 self.assertIn("--oracle-gate", m["driver_args"], n)
             self.assertIn("--followup", m["driver_args"])
+            self.assertEqual(R.ship_mode(m["driver_args"]), "game", n)   # MFO-B1103
         self.assertIn("--revalidate", R.load_manifest("revalidate")["driver_args"])
         self.assertTrue(R.load_manifest("base-off").get("blocked") and R.load_manifest("globals").get("blocked"))
 
@@ -681,6 +682,29 @@ class LiveRound(unittest.TestCase):   # CA-1: run_round.py --round <manifest>: t
             self.assertIn(why, str(e.exception))
         with self.assertRaises(self.lt.Refused):
             R.round_delta(self.S(sets=("worth.ratioCap=3;x",)), self.man, self.lt)
+
+    def test_a_manifest_names_its_mode_and_only_that_mode_ships(self):   # MFO-B1103
+        src = json.load(open(os.path.join(R.ROUNDS_DIR, "worth.json")))
+        d, keep = tempfile.mkdtemp(dir=BASE.name), R.ROUNDS_DIR
+        try:
+            R.ROUNDS_DIR = d
+            for args, ok in ((src["driver_args"], True), ([x for x in src["driver_args"] if x not in ("--ship", "game")], False),
+                             (["legacy" if x == "game" else x for x in src["driver_args"]], False), (src["driver_args"] + ["--ship=target"], False)):
+                json.dump(dict(src, driver_args=args), open(os.path.join(d, "x.json"), "w"))
+                if ok:
+                    self.assertEqual(R.load_manifest("x")["name"], "worth")
+                else:
+                    with self.assertRaises(SystemExit) as e:
+                        R.load_manifest("x")
+                    self.assertIn("B1103", str(e.exception))
+        finally:
+            R.ROUNDS_DIR = keep
+        for ship, why in (({"mode": "legacy"}, "legacy"), ({"mode": "target"}, "target"), (None, "legacy")):   # None: a summary from before the ship table
+            S = self.S()
+            S["config"]["ship"] = ship
+            with self.assertRaises(R.Refused) as e:
+                R.round_delta(S, self.man, self.lt)
+            self.assertIn("--ship " + why, str(e.exception))
 
     def test_a_revalidation_records_only_a_pass(self):
         rv = R.load_manifest("revalidate")
@@ -730,6 +754,7 @@ class LiveRound(unittest.TestCase):   # CA-1: run_round.py --round <manifest>: t
                 T.gap_runs, T.CFG = runs, dict(T.FULL, follow_seeds=4)
                 T.A = types.SimpleNamespace(worlds=["builtin", "Vanilla"], out=tempfile.mkdtemp(dir=d), live=table, revalidate=False, oracle_gate=True, loot_places="", world="v4")
                 T.load_live(T.A)
+                T.shipcfg.STATE["mode"] = "game"
                 T.SUMMARY.clear()
                 T.SUMMARY.update({"open_decisions": [], "auto_decisions": [], "withheld": [], "stages": {"worth": {"kept": ["worth.ratioCap=3.0"]}}})
                 og = T.oracle_gate_check([], [], ["melee", "mage"], None, "worth.ratioCap=3.0")   # what stage_joint calls, the base = the live table (the wrapper)
@@ -737,6 +762,7 @@ class LiveRound(unittest.TestCase):   # CA-1: run_round.py --round <manifest>: t
                 T.SUMMARY["stages"]["joint"] = {"table": T.final_curves(), "sets": T.final_sets(), "oracle": og, "verdict": "PASS" if not fails else "FAIL: " + "; ".join(fails)}
                 T.SUMMARY["ship"] = T.ship_state()
                 T.SUMMARY["live"] = {"identity": T.live_identity(), "sha": self.lt.sha(T.LIVE), "revalidate": False, "oracle_gate": True}
+                T.SUMMARY["config"] = {"ship": {"mode": T.shipcfg.STATE["mode"]}}
                 S = json.loads(json.dumps(T.SUMMARY))                    # the summary.json shape
                 self.assertEqual(S["live"]["identity"], self.lt.sha(self.lt.load(table)) + ":oracle-gate")
                 delta, verdict = R.round_delta(S, self.man, self.lt)
@@ -755,6 +781,7 @@ class LiveRound(unittest.TestCase):   # CA-1: run_round.py --round <manifest>: t
                     self.assertIn("mage", S["stages"]["joint"]["verdict"])
                     self.assertEqual(rec["after_arm"], "base")
         finally:
+            T.shipcfg.STATE["mode"] = "legacy"
             for k, v in keep.items():
                 setattr(T, k, v)
             T.SUMMARY.clear()
@@ -773,7 +800,7 @@ spec = importlib.util.spec_from_file_location("t", %r); t = importlib.util.modul
 out, live = a[a.index("--out") + 1], a[a.index("--live") + 1]
 if not os.path.exists(os.path.join(out, "live-base.json")):
     t._write(os.path.join(out, "live-base.json"), t.load(live))
-S = {"config": {"smoke": False, "bin_sha": "b" * 16}, "stages": {}, "live": {"sha": t.sha(t.load(live)), "oracle_gate": "--oracle-gate" in a, "revalidate": "--revalidate" in a},
+S = {"config": {"smoke": False, "bin_sha": "b" * 16, "ship": {"mode": "game"}}, "stages": {}, "live": {"sha": t.sha(t.load(live)), "oracle_gate": "--oracle-gate" in a, "revalidate": "--revalidate" in a},
      "ship": {"table": [], "sets": %r, "joint": "PASS"}}
 S["stages"]["joint"] = {"verdict": "PASS", "oracle": {"ok": "--oracle-gate" in a}}
 json.dump(S, open(os.path.join(out, "summary.json"), "w"))

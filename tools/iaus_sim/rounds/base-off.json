@@ -1,7 +1,7 @@
 {
  "name": "base-off",
  "area": "the three tree-OFF base cells (melee-off, ranged-off, mage-off): the followers of a player WITHOUT the classes add-on (marth 12-15: those first, the classes later)",
- "driver_args": ["--followup", "--cells", "15", "--oracle-gate", "--classes", "melee-off,ranged-off,mage-off", "--stages", "prep,classes,edge,follow,joint,recalib,summary", "--worlds", "builtin,LoreRim,Tuxborn,Vanilla"],
+ "driver_args": ["--followup", "--ship", "game", "--cells", "15", "--oracle-gate", "--classes", "melee-off,ranged-off,mage-off", "--stages", "prep,classes,edge,follow,joint,recalib,summary", "--worlds", "builtin,LoreRim,Tuxborn,Vanilla"],
  "needs": ["worth"],
  "ships": ["melee-off", "ranged-off", "mage-off"],
  "oracle": "class oracle (the follow stage's score, then the oracle gate)",

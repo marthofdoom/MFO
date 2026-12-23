@@ -2231,6 +2231,15 @@ def final_curves(with_withheld=False):
     return out
 
 
+SHIP_MODE = "game"   # MFO-B1103: the one mode whose numbers may ship. live/run_round.py round_delta says the same of a finished round
+
+
+def wrong_mode():
+    """"" when this round's fights play every switch as the game ships it, else why nothing it finds ships."""
+    m = shipcfg.STATE["mode"]
+    return "" if m == SHIP_MODE else "played under --ship %s: only a --ship %s round ships its values" % (m, SHIP_MODE)
+
+
 def ship_state():
     """summary.json ship: the table and the shared values (sets) ship only when the joint gate PASSED on exactly the final table (final_curves():
     the accepted values less the withheld ones) WITH exactly the accepted shared values (final_sets(): driver P4). Both or neither: the joint gate
@@ -2246,6 +2255,7 @@ def ship_state():
         "recalib withheld %d value(s) after the joint gate graded the larger table: re-run the joint stage on the table without them" % len(wh) if wh and set(jt.get("table", [])) == set(fin) | set(wh) else
         "the joint gate graded a different table than the final one (%d vs %d values): re-run the joint stage" % (len(jt.get("table", [])), len(fin)) if jt.get("table") != fin else
         "the joint gate graded other shared values (%s) than the accepted ones (%s): re-run the joint stage" % (jt.get("sets") or "none", fs or "none"))
+    need = wrong_mode() or need
     out = {"table": fin if not need else [], "withheld": wh, "joint": j or "not run", "needs_joint_rerun": need, "sets": (fs or "").split(",") if fs and not need else [],
            "note": "ship.table and ship.sets (the shared spells / worth values) are non-empty only when the joint gate PASSED on exactly this table (the accepted values less the withheld ones) with exactly these shared values; otherwise both are empty and needs_joint_rerun says why"}
     if LIVE is not None:   # CA-1: the base this round measured its delta on (live/table.py apply refuses any other)
@@ -4850,6 +4860,8 @@ def check_start(a):
     ones, and adding the flag then changes every cache key, so the whole run was lost): --sim-flags "--consumables on" for worth and loot (both read
     the consumables kit), and for the loot episodes --loot-places <set> with its compiled <set>.loot.json (no held-out places = no table is kept)."""
     stages = a.stages.split(",")
+    if getattr(a, "live", None) and a.ship != SHIP_MODE:   # MFO-B1103: said now, not after the hours it takes
+        raise SystemExit("--live is a round whose values go onto the live table: it needs --ship %s (this one is --ship %s), else nothing it finds could ship; refused before any work" % (SHIP_MODE, a.ship))
     if getattr(a, "revalidate", False):   # CA-1: the live table itself against the compiled one; a search would grade a table nobody asked about
         if not getattr(a, "live", None):
             raise SystemExit("--revalidate grades the live table: it needs --live <table.json>; refused before any work")
