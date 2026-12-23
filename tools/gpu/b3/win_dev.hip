@@ -1,16 +1,7 @@
 // tools/gpu/b3/win_dev.hip -- the window's stages as kernels: a wave a window, member or unit, or a lane an item. win.cpp drives it.
-#include <hip/hip_runtime.h>
+#include "gpu/b3/Launch.h"   // first: the HIP runtime
 #include "gpu/b3/WinDev.h"
-#include <algorithm>
-#include <chrono>
-#include <cstdio>
 namespace B3 {
-#define CK(x) do { const hipError_t e_ = (x); if (e_ != hipSuccess) { std::fprintf(stderr, "%s: %s\n", #x, hipGetErrorString(e_)); return false; } } while (0)
-    void* CardAlloc(std::size_t n) { void* p = nullptr; return hipMalloc(&p, std::max<std::size_t>(n, 16)) == hipSuccess ? p : nullptr; }
-    bool CardPut(void* d, const void* h, std::size_t n) { CK(hipMemcpy(d, h, n, hipMemcpyHostToDevice)); return true; }
-    bool CardGet(void* h, const void* d, std::size_t n) { CK(hipMemcpy(h, d, n, hipMemcpyDeviceToHost)); return true; }
-    void CardFree(void* p) { (void)hipFree(p); }
-    double CardFreeGB() { std::size_t a = 0, b = 0; (void)hipMemGetInfo(&a, &b); return static_cast<double>(a) / 1e9; }
     struct WaveP { int lane;
         template <class Fn> __device__ void Each(int n, Fn&& f) { for (int i = lane; i < n; i += 32) f(i); __syncthreads(); }
         template <class Fn> __device__ void While(int n, Fn&& f) { for (int i = lane; i < n; i += 32) if (!f(i)) break; __syncthreads(); }
@@ -47,11 +38,5 @@ namespace B3 {
         case sLook: KLook<<<g, 32>>>(W, PL, static_cast<const LookIn*>(in), static_cast<u8*>(out), at, c, plant); break; case sAnswer: KAnswer<<<c, 32>>>(W, PL, static_cast<AnswerO*>(out), at, c, plant); break;
         case sClose: KClose<<<c, 32>>>(W, PL, room, static_cast<CloseO*>(out), at, c, plant); break; default: break; } }
     bool CardRun(int stage, const WinK* w, const PlaceD* places, const void* in, int n, void* out, Trip* room, bool plant, u32& piece, Launches& t) {
-        constexpr int kEv = 65; static hipEvent_t ev[kEv]; static bool have = false; if (!have) { have = true; for (auto& e : ev) CK(hipEventCreate(&e)); } const u32 cap = stage == sClose ? 4096u : 1u << 18;   // Close: the room holds so many windows at once
-        static double sent[kEv]; const auto now = [] { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
-        for (u32 at = 0; at < static_cast<u32>(n);) { int k = 0; const int most = piece < cap && t.longest < 4.0 ? 1 : kEv - 1; CK(hipEventRecord(ev[0])); sent[0] = now();   // while it grows: one launch, looked at, before a larger one
-            while (at < static_cast<u32>(n) && k < most) { const u32 c = std::min(piece, static_cast<u32>(n) - at); Go(stage, w, places, in, out, room, at, c, plant); CK(hipGetLastError()); at += c; CK(hipEventRecord(ev[++k])); sent[k] = now(); }
-            CK(hipEventSynchronize(ev[k])); float worst = 0; for (int i = 0; i < k; ++i) { float ms = 0; CK(hipEventElapsedTime(&ms, ev[i], ev[i + 1])); t.ms += ms; ++t.n; worst = std::max(worst, ms); } t.longest = std::max(t.longest, static_cast<double>(worst));
-            if (worst > 20.0f) { for (int i = 0; i < k; ++i) { float ms = 0; CK(hipEventElapsedTime(&ms, ev[i], ev[i + 1])); std::fprintf(stderr, "  launch %d of %d: %.3f ms between its events, the host took %.3f ms to submit it\n", i, k, ms, sent[i + 1] - sent[i]); } std::fprintf(stderr, "%s: a launch of %u took %.1f ms: refused\n", kStageOf[stage], piece, worst); return false; } if (worst > 12.0f && piece > 64) piece /= 2; else if (worst < 4.0f && piece < cap) piece = std::min(cap, piece * 2); }
-        return true; }
+        return Launched(kStageOf[stage], n, stage == sClose ? 4096u : 1u << 18, piece, t, [&](u32 at, u32 c) { Go(stage, w, places, in, out, room, at, c, plant); }); }   // Close: the room holds so many windows at once
 }

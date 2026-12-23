@@ -188,7 +188,7 @@ namespace B3S {
         for (int k = 0; k < q.n; ++k) { const Row& r = W[k]; const u32 b = r.bits; if ((b & rParty) && !(b & rSummon) && (b & rAlive) && r.hp < 0.01f * static_cast<float>(q.partyPct ? q.partyPct : 70) * r.hpMax) partyOk = false; if (!(b & rUp)) continue;
             if (b & rFoe) { foe = true; if (r.tgt == pl.id && DistR(r, pl) < 1500.0f) pressed = true; const float d = DistR(x, r); if (d < 260.0f) { contact = true; if (d < cd) { cd = d; cf = k; } } if (d < 400.0f) near400 = true; if (r.tgt == x.id) { onHim = true; nd = Mn(nd, d); } if (!(b & rCtrl)) ctlAll = false; } else if (!(b & rSummon)) party = true; }
         const auto add = [&](int i, float v) { o.f[i] += v; }; constexpr float dt = kDt; o.on = (q.bits & hContactOn) != 0; o.cause = q.cause; const float hf = x.hp / Mx(1.0f, x.hpMax), mf = q.mpMax > 0 ? q.mp / q.mpMax : 1.0f;
-        if (pressed) add(tPressure, dt); o.f[tMinHp] = (pl.bits & rAlive) ? Mn(q.minHpWas, pl.hp / Mx(1.0f, pl.hpMax)) : 0.0f; o.f[tMinTgt] = q.minTgtWas;
+        if (pressed) add(tPressure, dt); o.f[tMinHp] = (pl.bits & rAlive) ? Mn(q.minHpWas, pl.hp / Mx(1.0f, pl.hpMax)) : 0.0f; o.f[tMinTgt] = q.minTgtWas; o.f[tStrikeGap] = q.gapWas;
         if (self) { add(tUp, dt); const int ai = q.actEnd > 0.0f ? q.act : 0; add(tBody + ai, dt); if (ai && (q.bits & hActIaus)) add(tBodyIaus + ai, dt); float last = q.strikeLast; if (q.bits & hStrike) { add(tStrikes, 1); last = 0.0f; } o.f[tStrikeGap] = Mx(q.gapWas, -last); }
         if ((q.bits & hRunMeas) && !(q.bits & hRunSafe) && self && !(-q.runAt > 20.0f) && !near400) { add(tRunsSafe, 1); add(tRunSafeSec, -q.runAt); }
         if (self && !(q.bits & hLean)) { add(tPosN, 1); add(tPlayerDist, DistR(x, pl));
