@@ -362,6 +362,7 @@ Each with a recommended answer. Per the standing rule they go to him as an inter
 ## Owner's ruling 2026-12-22: a posture meter in every world
 
 "Id implement the same system lorerim uses in the sim for EVERY game. Which is essentially a posture meter, it takes stamina and posture to block."
+Clarified right after: "Sorry not to blovck, to take a hit while blocking": the cost falls due per blocked HIT. Holding the guard up costs nothing.
 - Under `--ship game` every world runs `PoiseRules` (Data.h, World.h `PoiseHit`): a list with its own poise config keeps its numbers, the others use LoreRim's as a labelled default. Legacy stays as it is.
 - Missing today and added with it: a blocked blow costs stamina (amount read from the mods LoreRim really runs, with its source), and empty stamina or posture breaks the guard. Foes and followers alike.
 - Why: without a poise mod a blocked power attack never staggers the blocker (World.h:1000), so a raised shield looks free.
