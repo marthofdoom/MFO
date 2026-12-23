@@ -97,7 +97,7 @@ namespace Sim::Digest {
     SIM_DIG(MI::LiveLight, spell, caster, fromItem);
     SIM_DIG(Sim::ActorSpec, name, race, level, hp, mp, sp, hpR, mpR, spR, skill, melee, ranged, staff, shield, ammoDmg, unarmed, unarmedReach, atkDmgMult,
         ar, pieces, rFire, rFrost, rShock, rMagic, rPoison, spells, spellPerk, st, hasStyle, conf, aggr, run, mass, undead, dragon, daedra, animal, creature, immunePar,
-        atkMult, powMult, rangedAtkMult);
+        atkMult, powMult, rangedAtkMult, rateMult, strHp, strDps);
     SIM_DIG(Sim::Weapon, name, dmg, speed, reach, stagger, crit, weight, anim, skill, silver);
     SIM_DIG(Sim::Style, off, def, groupOff, wMelee, wMagic, wRanged, wShout, wUnarmed, wStaff, avoidThreat, atkStaggered, powStaggered, powBlocking, bash,
         bashRecoil, bashAtk, bashPow, special, circle, fallback, flankDist, stalk, strafe, dueling, flanking, dualWield);

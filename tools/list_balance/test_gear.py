@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The gear rows, end to end on a made-up plugin: extract_world.py over a tiny list folder, then compile_world.gear_table.
 usage: python3 tools/list_balance/test_gear.py"""
-import contextlib, io, json, os, struct, sys, tempfile, unittest
+import contextlib, io, json, os, re, struct, sys, tempfile, unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import compile_world, extract_world
@@ -142,6 +142,84 @@ class Gear(unittest.TestCase):
         self.assertEqual(ids(dict(base, id='clean', value=11), dict(base, id='odd', fx=[odd])), ['clean', 'odd'])
         self.assertEqual(ids(dict(base, id='clean'), dict(base, id='odd', value=11, fx=[odd])), ['clean', 'odd'])   # odd may be a curse
         self.assertEqual(ids(dict(base, id='b'), dict(base, id='a')), ['a'])
+
+    def test_a_rating_far_outside_its_group_is_left_out(self):
+        base = dict(level=1, slots=0x4, type=1, weight=1.0, value=10, socketable=False, fx=[])
+        body = [dict(base, id='b%d' % i, ar=30.0 + i, value=10 + i) for i in range(20)]
+        self.assertEqual(compile_world.outliers(body + [dict(base, id='joke', ar=500.0), dict(base, id='best', ar=90.0)]), {'joke'})   # 2 x the 95th percentile = 96
+        self.assertEqual(compile_world.outliers(body + [dict(base, id='s%d' % i, ar=20.0, slots=0x200) for i in range(18)] + [dict(base, id='shield', ar=500.0, slots=0x200)]), set())   # another group, too small to have a normal
+        ids = [r['id'] for r in compile_world.gear_table(body + [dict(base, id='joke', ar=500.0)])[1]]
+        self.assertNotIn('joke', ids); self.assertIn('b19', ids)
+
+    def test_reader_rows(self):
+        e = lambda *conds, **k: dict(dict(type=2, rank=0, ep=38, fn=14, v=110.0, v2=-0.01, conds=list(conds)), **k)
+        school = [696, 20, 0, 0, 1.0, 0, 1]
+        rows = lambda *entries: compile_world.reader_rows(dict(conds=[], entries=list(entries)))
+        self.assertEqual(rows(e(school)), [dict(av=110, ep=38, on=20, per=-0.01)])
+        self.assertEqual(rows(e([14, 110, 0, 4, 80.0, 0, 0], school), e([14, 110, 0, 3, 80.0, 0, 0], school, fn=3, v=0.2)),
+                         [dict(av=110, ep=38, on=20, per=-0.01, hi=80.0), dict(av=110, ep=38, on=20, times=0.2, lo=80.0)])
+        sword = [[560, k, 0, 0, 1.0, 1, 1] for k in ('WeapTypeDagger', 'WeapTypeSword')]
+        self.assertEqual(rows(e(*sword, ep=35, v=96.0, v2=0.01)), [dict(av=96, ep=35, on=6, per=0.01)])
+        self.assertEqual(rows(e(school, [693, 'NoScaling', 0, 0, 0.0, 0, 1])), [dict(av=110, ep=38, on=20, per=-0.01)])   # leaves out some spells: still played
+        self.assertEqual(rows(e(school, [72, 'OneSpell', 0, 0, 1.0, 0, 1])), [dict(av=110, ep=38, on=20, per=-0.01, partial=True)])
+        self.assertEqual(rows(e(v=12.0), e(fn=3, v=0.5)), [])   # the skill itself, and a plain multiplier, read no such value
+        self.assertEqual(compile_world.reader_rows(None), [])
+
+    def test_the_simulator_reads_this_schema(self):
+        dress = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'iaus_sim', 'Dress.h')).read()
+        self.assertEqual(re.findall(r'kGearSchema = (\d+);', dress), [str(compile_world.GEAR_SCHEMA)])
+
+    def test_worn_of(self):
+        hood = dict(slots=0x2, ar=0.0, id='hood'); helmet = dict(slots=0x2, ar=9.0, id='helmet'); ring = dict(slots=0x40, ar=0.0, id='ring')
+        self.assertEqual([p['id'] for p in compile_world.worn_of([hood, ring, helmet])], ['helmet', 'ring'])
+        self.assertEqual([p['id'] for p in compile_world.worn_of([helmet, hood])], ['helmet'])
+
+
+ROBE_FX = dict(id='m.esm:1', mag=50.0, archetype=34, av=156, av2=-1, flags=0, school=-1, kw=[], conds=0)
+RING_FX = dict(id='m.esm:2', mag=20.0, archetype=34, av=110, av2=-1, flags=0, school=-1, kw=[], conds=0)
+
+
+def small_world(enchanted):
+    """The least a world.json can hold: two foes of one race, a robed one with a ring and a bare one, met in one place. Only the first holds the reading perk."""
+    race = dict(edid='R', playable=True, hp=50, mp=50, sp=50, hpRegen=0.7, mpRegen=3.0, spRegen=5.0, unarmedDmg=4, unarmedReach=96, run=370, mass=1, flags=0)
+    clas = dict(edid='CombatWarrior1H', hW=1, mW=1, sW=1, skillW=[1] * 18)
+    def armor(slots, fx): return dict(edid='A', ar=0.0, slots=slots, type=2, weight=1.0, value=5, shield=False, ench=bool(fx), playable=True, kw=[], **({'enchFx': fx} if fx else {}))
+    def npc(name, outfit, perks):
+        return dict(edid=name, race=0, clas=0, level=10, cmin=0, cmax=0, pcMult=False, autocalc=True, hpOff=0, mpOff=0, spOff=0, speed=100, skills=None, skillOff=None, hpD=0, mpD=0, spD=0,
+                    spells=[], perks=perks, aggr=1, conf=2, csty=-1, flags=0, items=[], outfit=outfit, kw=[], tpl=None, tflags=0)
+    entry = dict(type=2, rank=0, ep=38, fn=14, v=110.0, v2=-0.01, conds=[[696, 20, 0, 0, 1.0, 0, 1]])
+    return dict(list='small', gmst={}, races=[race], classes=[clas], cstyles=[], weapons=[], ammo=[], lvli=[], lvln=[], spells=[], potions=[], spellPlaced={'x': 0}, plugins=1,
+                armors=[armor(0x4, [ROBE_FX] if enchanted else []), armor(0x40, [RING_FX] if enchanted else [])],
+                perks=[dict(edid='P', playable=True, conds=[], ranks=1, entries=[entry])],
+                npcs=[npc('Robed', [['a', 0], ['a', 1]], [0]), npc('Bare', [], [])],
+                encounters=[dict(cell='c', interior=True, zone=None, m=[['n', 0, 0, 0], ['n', 1, 50, 0]])], gear=[])
+
+
+def compiled(world):
+    with tempfile.TemporaryDirectory() as d:
+        with open(os.path.join(d, 'W.world.json'), 'w') as f: json.dump(world, f)
+        old = sys.argv; sys.argv = ['compile_world.py', '--name', 'W', '--cache', d]
+        try:
+            with contextlib.redirect_stdout(io.StringIO()): compile_world.main()
+        finally: sys.argv = old
+        with open(os.path.join(d, 'W.sim.json')) as f, open(os.path.join(d, 'W.gear.json')) as g: return f.read(), json.load(g)
+
+
+class Worn(unittest.TestCase):
+    def test_what_a_foe_wears(self):
+        sim, gear = compiled(small_world(True)); plain, none = compiled(small_world(False))
+        self.assertEqual(sim, plain)   # the world file does not know of it
+        self.assertEqual((none['schema'], none['worn'], none['specs']), (compile_world.GEAR_SCHEMA, [], 2))
+        self.assertEqual(gear['worn'], [dict(spec=0, name='Robed', level=10, reads=[0], fx=[dict(kind='MagickaRateMult', mag=50.0, id='m.esm:1'),
+                                                                                         dict(kind='SchoolCost', mag=20.0, id='m.esm:2', school=20)])])
+        self.assertEqual(json.loads(sim)['specs'][0]['name'], 'Robed')
+        self.assertEqual(gear['av'], {'m.esm:1': [34, 156, -1], 'm.esm:2': [34, 110, -1]})
+        self.assertEqual(gear['readers'], [dict(av=110, ep=38, on=20, per=-0.01)])
+        self.assertEqual(gear['followerReads'], [0])   # one of the two people of a playable race holds it: exactly half
+
+    def test_a_perk_few_people_hold_is_no_followers(self):
+        w = small_world(True); w['npcs'].append(dict(w['npcs'][1], edid='Third'))
+        self.assertEqual(compiled(w)[1]['followerReads'], [])
 
 
 if __name__ == '__main__':

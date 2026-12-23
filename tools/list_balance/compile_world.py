@@ -69,6 +69,15 @@ STAT_ARCH = (0, 5, 34)   # ValueModifier, DualValueModifier, PeakValueModifier
 # slot and effect kind with its school or skill ('Other': per effect record). A magnitude of 0 or below (a drain) is not ranked.
 # A rated piece worth no gold is ranked by its rating per slot and armor type instead of its price (for every piece that would empty the early slots).
 GEAR_LEVEL = dict(base=1, span=49)
+# A piece rated above `times` x the `share` percentile of its slot and armor type is not normal gear of the list (a joke or test record) and is left out.
+# Read off the records, never a name. A group under `least` pieces has no normal to speak of and is left alone.
+GEAR_OUTLIER = dict(share=0.95, times=2.0, least=20)
+# WHO CARRIES A PERK THAT READS A SKILL'S MODIFIER OR POWER MODIFIER VALUE. Without one a Fortify Destruction ring does nothing. A MODEL: a follower counts as
+# holding a perk when at least this share of the list's NPC records with a playable race holds it.
+FOLLOWER_HOLDS = 0.5
+GEAR_SCHEMA = 2   # 2 = av, readers, followerReads, worn, summonWorn (EQ-3)
+READS_AV = set(range(96, 114)) | set(range(135, 153))   # the 18 skills' Modifier and PowerModifier values
+WEAPON_KW = {'WeapTypeDagger': 6, 'WeapTypeSword': 6, 'WeapTypeWarAxe': 6, 'WeapTypeMace': 6, 'WeapTypeBattleaxe': 7, 'WeapTypeGreatsword': 7, 'WeapTypeWarhammer': 7, 'WeapTypeBow': 8}
 
 
 def fortifies(e):
@@ -134,12 +143,62 @@ def set_levels(slots):
             r['level'] = max(r['listLevel'], round(GEAR_LEVEL['base'] + GEAR_LEVEL['span'] * top))
 
 
+def gear_slot(g): return next((n for mask, n in GEAR_SLOTS if g['slots'] & mask), None)
+
+
+def outliers(gear):
+    """extract_world.py's gear rows -> the ids GEAR_OUTLIER leaves out."""
+    groups = {}
+    for g in gear:
+        if g['ar'] > 0: groups.setdefault((gear_slot(g), g['type']), []).append(g)
+    out = set()
+    for rows in groups.values():
+        r = sorted(g['ar'] for g in rows)
+        if len(r) >= GEAR_OUTLIER['least']: out |= {g['id'] for g in rows if g['ar'] > GEAR_OUTLIER['times'] * r[int(GEAR_OUTLIER['share'] * (len(r) - 1))]}
+    return out
+
+
+def reader_rows(perk):
+    """One perk (extract_world.py) -> what it makes of a skill's Modifier / PowerModifier value: rows of av, ep (the entry point), on (the skill or school it
+    holds for, None = any), and either per (the entry multiplies by 1 + value x per) or times (a plain multiplier while the value is in lo <= value < hi).
+    partial = the entry asks for more than this function reads: the simulator must not play it. A condition that only leaves out spells of one keyword is not
+    counted as partial (the simulator does not know those keywords)."""
+    out = []
+    for e in perk['entries'] if perk else ():
+        if e['type'] != 2 or e.get('fn') not in (3, 14) or 'v' not in e: continue
+        av = int(e['v']) if e['fn'] == 14 else next((c[1] for c in e['conds'] if c[0] == 14 and c[1] in READS_AV), -1)
+        if av not in READS_AV: continue
+        r = dict(av=av, ep=e.get('ep'), on=None, **(dict(per=e['v2']) if e['fn'] == 14 else dict(times=e['v']))); on = set(); partial = bool(perk['conds'])
+        for c in e['conds']:
+            if c[0] == 14 and c[1] == av and c[3] in (3, 4): r['lo' if c[3] == 3 else 'hi'] = c[4]
+            elif c[0] == 696 and c[3] == 0 and c[4] == 1.0: on.add(c[1])
+            elif c[0] == 109 and c[3] == 0 and c[4] == 1.0: on.add(c[1])
+            elif c[0] == 560 and c[1] in WEAPON_KW and c[3] == 0 and c[4] == 1.0: on.add(WEAPON_KW[c[1]])
+            elif c[0] in (560, 596, 693) and c[3] == 0 and c[4] == 0.0: pass
+            else: partial = True
+        if len(on) == 1: r['on'] = on.pop()
+        elif on: partial = True
+        if partial: r['partial'] = True
+        out.append(r)
+    return out
+
+
+def worn_of(pieces):
+    """The pieces of an inventory an actor wears: of two on one body part the better rated."""
+    seen = {}
+    for p in pieces:
+        key = p['slots'] & 0x3BF or p['slots']
+        if key in seen and seen[key]['ar'] >= p['ar']: continue
+        seen[key] = p
+    return list(seen.values())
+
+
 def gear_table(gear):
     """extract_world.py's gear rows -> [7 slot lists] of PieceFacts rows, without the pieces another of their slot makes pointless."""
-    slots = [[] for _ in range(7)]
+    slots = [[] for _ in range(7)]; odd = outliers(gear)
     for g in gear:
-        slot = next((n for mask, n in GEAR_SLOTS if g['slots'] & mask), None)
-        if slot is None: continue
+        slot = gear_slot(g)
+        if slot is None or g['id'] in odd: continue
         r = dict(id=g['id'], listLevel=g['level'], rating=round(g['ar'], 2), type=g['type'], weight=round(g['weight'], 3), value=g['value'],
                  slots=g['slots'], gemHost=bool(g['socketable']), fx=[effect_fact(e) for e in g['fx']])
         v = r['_v'] = {}
@@ -300,18 +359,29 @@ def main():
         return dict(name=w['edid'], weight=w['weight'], dmg=w['dmg'], speed=w['speed'], reach=w['reach'], stagger=w['stagger'], anim=w['anim'], skill=w['skill'], crit=w['crit'], silver=w['silver'], value=w['value'])
 
     def armor_rating(pieces, sk):   # displayed rating: each piece x lerp(fArmorRatingBase, fArmorRatingMax, its skill / 100)
-        lo, hi = G('fArmorRatingBase', 1.0), G('fArmorRatingMax', 2.5); ar = 0.0; n = 0; shield = False; seen = {}
-        for p in pieces:
-            key = p['slots'] & 0x3BF or p['slots']
-            if key in seen and seen[key]['ar'] >= p['ar']: continue
-            seen[key] = p
-        for p in seen.values():
+        lo, hi = G('fArmorRatingBase', 1.0), G('fArmorRatingMax', 2.5); ar = 0.0; n = 0; shield = False
+        for p in worn_of(pieces):
             if p['ar'] <= 0: continue
             s = sk[SK(AV_HEAVY)] if p['type'] == 1 else sk[SK(AV_LIGHT)] if p['type'] == 0 else 0
             ar += p['ar'] * (lo + (hi - lo) * s / 100.0); n += 1; shield |= p['shield']
         return ar, n, shield
 
     spec_ix = {}; cost_seen = {}; specs = []; fspell_ix = {}; fspells = []
+
+    # ── the perks that read a skill's Modifier / PowerModifier value, and what a foe wears (the side file; README) ──
+    readers = []; perk_reads = {}
+    for i, p in enumerate(perks):
+        for r in reader_rows(p): perk_reads.setdefault(i, []).append(len(readers)); readers.append(r)
+    foe_worn = {}; fx_av = {}; wstats = dict(specs=0, effects=0, merged=0)   # spec index -> its row
+
+    def note_worn(ix, e, arm, new):
+        fx = []
+        for p in worn_of(arm):
+            for x in p.get('enchFx', []): fx.append(effect_fact(x)); fx_av[x['id']] = [x['archetype'], x['av'], x['av2']]
+        row = dict(fx=fx, reads=sorted({r for pi in e['perks'] for r in perk_reads.get(pi, ())}))
+        if new:   # two actors alike in every number of the world file keep the first one's (counted), as with costPerk
+            foe_worn[ix] = row; wstats['specs'] += bool(fx); wstats['effects'] += len(fx)
+        else: wstats['merged'] += foe_worn[ix] != row
 
     def spell_ref(si):
         if si not in fspell_ix: fspell_ix[si] = len(fspells); fspells.append(spell_row(spells[si]))
@@ -357,7 +427,9 @@ def main():
                     undead='ActorTypeUndead' in kws, dragon='ActorTypeDragon' in kws, daedra='ActorTypeDaedra' in kws, animal='ActorTypeAnimal' in kws,
                     creature='ActorTypeNPC' not in kws, immunePar='ImmuneParalysis' in kws, race=race['edid'], atkMult=round(atk, 3), powMult=round(pw, 3))
         key = json.dumps(spec, sort_keys=True)
-        if key not in spec_ix: spec_ix[key] = len(specs); specs.append(spec)
+        new = key not in spec_ix
+        if new: spec_ix[key] = len(specs); specs.append(spec)
+        note_worn(spec_ix[key], e, arm, new)   # never part of the key: the world file does not know of it
         if CP:   # never part of the key: which specs there are, and their numbers, are those of before SG-3. Two actors alike in all but this keep the first one's (counted)
             cp = npc_cost_perks(e['perks'], e['edid'], race['edid'], arm, cast_ix[:8]); have = specs[spec_ix[key]]
             if key in cost_seen: stats['costPerkMerged'] += cost_seen[key] != cp
@@ -549,7 +621,7 @@ def main():
         for s in pool:   # a taught spell that names a school's novice mastery perk: that school's AV
             if MASTERY.get(CP['key'].get(s['key'], 0), (0, -1))[1] == 0: s['novicePerk'] = MASTERY[CP['key'][s['key']]][0]
         stats['novicePerkSpells'] = sum(1 for s in pool if 'novicePerk' in s)
-    ss_ix = {}; sspecs = []; memo = {}
+    ss_ix = {}; sspecs = []; memo = {}; summon_worn = []
 
     def summon_specs(ref):
         k = tuple(ref)
@@ -560,7 +632,7 @@ def main():
                 ni = pick_actor(ref, b); si = build_spec(ni, b) if ni is not None else -1
                 if si < 0: row = None; break
                 key = json.dumps({k: v for k, v in specs[si].items() if k != 'costPerk'}, sort_keys=True)
-                if key not in ss_ix: ss_ix[key] = len(sspecs); sspecs.append(specs[si])
+                if key not in ss_ix: ss_ix[key] = len(sspecs); sspecs.append(specs[si]); summon_worn.append(foe_worn[si])
                 row.append(ss_ix[key])
             memo[k] = row
         return memo[k]
@@ -585,11 +657,25 @@ def main():
     print('   stealth perks:', json.dumps(stab)[:900])
     if 'gear' not in W:
         print('   no gear file: %s.world.json was extracted before the gear rows, run extract_world.py again' % a.name); return
-    slots = gear_table(W['gear']); path = cache + a.name + '.gear.json'
-    with open(path, 'w') as f: json.dump(dict(list=W['list'], schema=1, slots=slots), f, separators=(',', ':'), sort_keys=True)
+    slots = gear_table(W['gear']); path = cache + a.name + '.gear.json'; odd = outliers(W['gear'])
+    for g in W['gear']:
+        for x in g['fx']: fx_av[x['id']] = [x['archetype'], x['av'], x['av2']]
+    people = [n for n in npcs if n and n['race'] >= 0 and races[n['race']] and races[n['race']]['playable']]; held = {}
+    for n in people:
+        for pi in set(n['perks']): held[pi] = held.get(pi, 0) + 1
+    follower_reads = [r for pi, rs in sorted(perk_reads.items()) if held.get(pi, 0) >= FOLLOWER_HOLDS * max(1, len(people)) for r in rs]
+    # a row names its spec, so a reader can tell a file that belongs to another world file
+    worn = lambda table, rows: [dict(spec=i, name=table[i]['name'], level=table[i]['level'], **r) for i, r in rows if r['fx']]
+    out_worn = worn(specs, sorted((i, r) for i, r in foe_worn.items() if i < nspec)); out_summon = worn(sspecs, enumerate(summon_worn))
+    used = {f['id'] for rows in slots for r in rows for f in r['fx']} | {f['id'] for r in out_worn + out_summon for f in r['fx']}
+    with open(path, 'w') as f:
+        json.dump(dict(list=W['list'], schema=GEAR_SCHEMA, slots=slots, av={k: v for k, v in fx_av.items() if k in used}, readers=readers, followerReads=follower_reads,
+                       specs=nspec, worn=out_worn, summonWorn=out_summon), f, separators=(',', ':'), sort_keys=True)
     fx = [f for rows in slots for r in rows for f in r['fx']]
     print(path, 'rows per slot', [len(s) for s in slots], 'of', len(W['gear']), 'reached; effects %d, Other %d, conditioned %d, most on one piece %d; MB %.2f'
           % (len(fx), sum(f['kind'] == 'Other' for f in fx), sum('cond' in f for f in fx), max([len(r['fx']) for s in slots for r in s] or [0]), os.path.getsize(path) / 1e6))
+    print('   left out as outliers:', sorted((gear_slot(g), g['ar']) for g in W['gear'] if g['id'] in odd), ' reader rows', len(readers), ' a follower holds', len(follower_reads), 'of them')
+    print('   foes with worn enchantments: %d of %d specs, %d effects (%d merged actors wear something else), summoned %d of %d' % (len(out_worn), nspec, sum(len(r['fx']) for r in out_worn), wstats['merged'], len(out_summon), len(sspecs)))
 
 
 if __name__ == '__main__':

@@ -5245,7 +5245,8 @@ A failing cell without a value of its own "keeps the incumbent rows it plays alr
 ### MFO-B1126 SEV-4 (review-eq1.md F6, against 5fdc2eb6) templated pieces whose rating differs from their template
 "templated pieces with a rating unlike their template: LoreRim 231, Tuxborn 162. Whether the engine takes the template's numbers was not verified."
 
-### MFO-B1127 SEV-4 (review-eq1-fix.md, against 7c5f8f7c) one absurdly rated piece in a list's data
+### MFO-B1127 SEV-4 (review-eq1-fix.md, against 7c5f8f7c) one absurdly rated piece in a list's data, CLOSED by `feat/gear-dressing` (EQ-3)
+CLOSED: `compile_world.py` `outliers` leaves out a piece rated above twice the 95th percentile of its slot and type (groups of 20 or more); two Tuxborn bodies (500 and 150), none elsewhere.
 Tuxborn has a heavy body rated 500 where the normal maximum is 52, open at level 30. EQ-3 / EQ-4: leave out or cap a rating far outside its slot and type (from the records, no names).
 
 ### MFO-B1128 SEV-4 (review-eq1-fix.md, against 7c5f8f7c) gear levels: small groups, and clauses no test holds
@@ -5258,7 +5259,8 @@ Tuxborn has a heavy body rated 500 where the normal maximum is 52, open at level
 "the harness's "copy of the rated slate" leaves out the ArmorIsBetter gate (EquipAuthority.cpp) and the pick accepted before the slate (RefreshEquipDeclaration). KGear.h names the gate as the host's, not the pick. With the gate in the copy 327 of 20000 armored inventories differ, 0 without. EQ-5's shadow count is not 0 unless the host filters first."
 So EQ-5 filters the candidates by `ArmorIsBetter` (or already worn in that slot) before it calls `PickOutfit`, and compares the slate, not the pick.
 
-### MFO-B1131 SEV-4 (review-eq2.md F6, against ef943104) `PieceFacts` holds no level, listLevel or effect id; CLOSE WITH EQ-3
+### MFO-B1131 SEV-4 (review-eq2.md F6, against ef943104) `PieceFacts` holds no level, listLevel or effect id, CLOSED by `feat/gear-dressing` (EQ-3)
+CLOSED: `tools/iaus_sim/Dress.h` `GearPiece` and `GearEffect` carry them beside the facts.
 "PieceFacts lacks gear.json's level, listLevel and effect id (row "every field" overclaims); the judge does not need them, EQ-3 must carry them beside."
 
 ### MFO-B1132 SEV-4 (review-eq2-fix.md, against 2bd513e3) `castingLead`: range, and it nearly duplicates the magicka units. BEFORE EQ-4 fits
@@ -5273,7 +5275,6 @@ So EQ-5 filters the candidates by `ArmorIsBetter` (or already worn in that slot)
 ### MFO-B1135 SEV-3 (owner's ruling 2026-12-23, review F6 of SG-3; TASK, native) a mage with a class must not cast below the player's price
 "No cast without the full price." Today `scheduler/CombatScan.cpp` (about :1603) forces a class follower's stance with no look at his magicka, the dry latch (about :1614 to :1628, on `GateCost`) is asked only of a follower without a class, and his own AI compares with the engine's lower price (iaus-sim-v4.md 34.6). Wanted: with a class too, a spell he cannot pay in full is not offered to his own AI, a cheaper one he can pay stays allowed, and with none he does what a sensible mage does (potion, distance, weapon) until his magicka is back. No flip-flop at the edge (hysteresis as the latch has it). Then the simulator's `World.h` `StyleOf` latch covers classes too, as a ship row. Before round 2.
 
-(B1136 to B1138 are taken by feat/gear-dressing.)
 
 ### MFO-B1139 SEV-4 (review-orders-reason.md F4, against 31b69ef6) a bound weapon stuck in his hand without its effect stays declared
 `logistics/EquipAuthority.cpp` LiveBoundWeapons counts any `IsBound()` weapon in the hand. Without its effect it stays declared until he wants the other weapon kind. The comment at `Logistics.h:404` also understates what the reader reads now.
@@ -5287,3 +5288,11 @@ So EQ-5 filters the candidates by `ArmorIsBetter` (or already worn in that slot)
 `selftest/TestsStrictOrders.cpp:755`. NOT COUNTED, at worst RETRY, never a false PASS. Fix: wait until he stands there first.
 
 ### MFO-B1143 SEV-5 (review-orders-reason.md F7) no test drives the bar itself
+### MFO-B1136 SEV-4 (coder of EQ-3) the level a follower joined at is a guess, and it moves his pools
+`Dress.h` `kDress.joinLevel` = 15: before it a follower's pools are his record's, after it the class split's. Three followers on the field's `[hms]` lines joined at 14 or later. A lower number takes health from every class (the extra health an NPC gets a level is withheld from then on). Close it with the join levels of more field logs, before EQ-4 prices health.
+
+### MFO-B1137 SEV-5 (coder of EQ-3) what he wears does not weigh on his sneaking
+`Setup.h` `c.armorWeight` is still the number of pieces x 9 or 3, not the weight of the pieces he picked, and nothing else in the lab reads weight. A fit of `armorWeight` / `unitCarry` has no signal.
+
+### MFO-B1138 SEV-4 (coder of EQ-3) weapon and block Modifier effects are not played on LoreRim
+Their perks read the value at entry points the lab does not play (37 kModTargetDamageResistance for the weapons: there the value pierces armor; 39 kModPercentBlocked and 26 kModBashingDamage for block), mostly under conditions `reader_rows` does not read: listed as unmodelled in every run's header, about 50 pieces each. EQ-4 must hold `unitSkill` for them. The same value is a damage bonus on Tuxborn and Vanilla (entry point 35), so one unit cannot serve all lists. Close it by playing entry points 37 and 39 where a blow meets armor and a guard.

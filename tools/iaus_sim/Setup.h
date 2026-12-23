@@ -2,6 +2,7 @@
 // iaus_sim/Setup.h -- who is in a fight: the class cells, the party, the foes from the list's real encounters
 // (or the fixture groups), and the relative-strength brackets. HOST-ONLY.
 #include "iaus_sim/Table.h"
+#include "iaus_sim/Dress.h"
 #include "iaus/ClassCurves.h"
 
 namespace Sim {
@@ -113,7 +114,18 @@ namespace Sim {
         auto sp = [&](const SimSpell& s, float cost) { if (s.e.nature == Prune::Nature::Offense && cost <= a.mp) dps = std::max(dps, (s.dmg + s.dot * s.dotDur) / (s.castSec + TM::castRecover + 0.5f + s.recovery)); };
         for (int si : a.spells) sp(D.foeSpells[static_cast<std::size_t>(si)], D.foeSpells[static_cast<std::size_t>(si)].e.cost);
         if (own) for (const SimSpell& s : *own) sp(s, s.e.cost);
-        p.dps = std::max(0.5f, dps); return p;
+        p.dps = std::max(0.5f, dps);
+        p.hpEff = static_cast<float>(static_cast<double>(p.hpEff) * a.strHp); p.dps = static_cast<float>(static_cast<double>(p.dps) * a.strDps);   // nor must they move with his clothes or his attribute split (Dress.h)
+        return p;
+    }
+    // The last step of a build: his attribute split and his clothes (Dress.h). who: his place in the fight (0 the player, 1 the subject, 2 .. the others), a constant key of
+    // its own beside the fight's seed, so no draw of the fight moves and every arm is offered the same pieces. named: his body is a record's.
+    inline void DressBuild(const Data& D, FollowerBuild& fb, Cls fam, const KitChoice& kc, bool casts, std::uint64_t seed, int who, bool named = false, Dressed* out = nullptr) {
+        const bool split = g_hmsSplit && who > 0 && !named, gear = g_gear && D.gear; if (!split && !gear) return;
+        const std::vector<SimSpell>* own = casts && who > 0 ? &fb.spells : nullptr; const Power p0 = PowerOf(D, fb.spec, own);
+        if (split) { float pool[3] = { fb.spec.hp, fb.spec.mp, fb.spec.sp }; SplitHms(D, fb, fam, pool); fb.spec.hp = pool[0]; fb.spec.mp = pool[1]; fb.spec.sp = pool[2]; }
+        if (gear) Dress(D, fb, fam, kc, casts, GearMix(seed ^ GearMix(0x6EA2ULL + static_cast<std::uint64_t>(who))), who == 1, named, out);
+        const Power p1 = PowerOf(D, fb.spec, own); fb.spec.strHp = static_cast<double>(p0.hpEff) / static_cast<double>(p1.hpEff); fb.spec.strDps = static_cast<double>(p0.dps) / static_cast<double>(p1.dps);
     }
 
     struct FightSpec {           // everything a fight is built from (the scenarios fill it by hand)
@@ -196,7 +208,8 @@ namespace Sim {
             const auto it = D.named.find(g_namedFollower);
             if (it == D.named.end() || it->second.empty()) { std::fprintf(stderr, "--named-follower %s: not in this world's sim.json (compile_world.py with extract_world.py --named)\n", g_namedFollower.c_str()); std::exit(2); }
             int best = -1, bd = 1 << 30; for (const auto& [lv, si] : it->second) if (si >= 0 && std::abs(lv - level) < bd) { bd = std::abs(lv - level); best = si; }
-            const ActorSpec& ns = D.specs[static_cast<std::size_t>(best)]; ActorSpec& a = fb->spec; Kit& k = fb->book.kit;
+            const auto undressed = D.gear ? D.gear->bare.find(best) : std::map<int, ActorSpec>::const_iterator{};
+            const ActorSpec& ns = D.gear && undressed != D.gear->bare.end() ? undressed->second : D.specs[static_cast<std::size_t>(best)]; ActorSpec& a = fb->spec; Kit& k = fb->book.kit;
             a.race = ns.race; a.hp = ns.hp; a.mp = ns.mp; a.sp = ns.sp; a.hpR = ns.hpR; a.mpR = ns.mpR; a.spR = ns.spR; a.skill = ns.skill; a.run = ns.run; a.mass = ns.mass;
             if (ns.melee.Has()) { a.melee = ns.melee; k.melee = true; }
             if (ns.ranged.Has()) { a.ranged = ns.ranged; if (ns.ammoDmg > 0.0f) a.ammoDmg = ns.ammoDmg; k.bow = ns.ranged.anim != 9; k.crossbow = ns.ranged.anim == 9; if (k.arrows + k.bolts <= 0) k.arrows = R.I(20, 80); }
@@ -207,6 +220,7 @@ namespace Sim {
             a.powMult = a.melee.Has() ? PerkBest(D.pPower, std::to_string(a.melee.skill), a.Skill(a.melee.skill)) : 1.0f;
             a.rangedAtkMult = a.ranged.Has() ? PerkBest(D.pAttack, std::to_string(a.ranged.skill), a.Skill(a.ranged.skill)) : -1.0f;
         }
+        DressBuild(D, *fb, sc.fam, sc.kit, sc.gate.spellsOnClass, F.avSeed, static_cast<int>(F.ctl.size()) + 1, F.ctl.empty() && !g_namedFollower.empty());
         auto spec = std::make_shared<ActorSpec>(fb->spec); spec->name = F.ctl.empty() ? "Follower" : "Follower" + std::to_string(F.ctl.size() + 1);
         Body& b = F.Add(Role::Follower, spec, x, y); b.ctl = static_cast<int>(F.ctl.size()); b.arrows = fb->book.kit.arrows + fb->book.kit.bolts;
         if (worn > 0) { b.c.hp *= R.U(1.0f - worn, 1.0f); b.c.mp *= R.U(1.0f - worn, 1.0f); }
@@ -376,7 +390,7 @@ namespace Sim {
         Fight F; F.D = &D; F.dg = Detect::Load(D); F.R.g.seed(fs.seed); F.V.g.seed(fs.seed * 0xA24BAED4963EE407ULL + 0x9FB21C651E98DF25ULL); Rng& R = F.R; F.avSeed = fs.seed * 0xD6E8FEB86659FD93ULL + 0x2545F4914F6CDD1DULL; F.raceSeed = Fight::Mix64(fs.seed ^ 0x94D049BB133111EBULL);
         // the player model: a T1 kit of his own, run by the same engine-AI model (no IAUS)
         const SimClass& pc = t1[static_cast<std::size_t>(fs.playerFam)];
-        { auto pb = BuildFollower(D, pc.fam, pc.kit, pc.gate, fs.level, R); auto ps = std::make_shared<ActorSpec>(pb.spec); ps->name = "Player"; ps->spells.clear();
+        { auto pb = BuildFollower(D, pc.fam, pc.kit, pc.gate, fs.level, R); DressBuild(D, pb, pc.fam, pc.kit, pc.gate.spellsOnClass, F.avSeed, 0); auto ps = std::make_shared<ActorSpec>(pb.spec); ps->name = "Player"; ps->spells.clear();
           Body& p = F.Add(Role::Player, ps, 0, 0); p.arrows = 80; p.potions = 4; if (fs.worn > 0) p.c.hp *= R.U(1.0f - fs.worn * 0.5f, 1.0f); }
         auto place = [&](Cls f) { return std::pair<float, float>{ f == Cls::Melee ? 220.0f : f == Cls::Ranged ? -300.0f : -250.0f, R.U(-220, 220) }; };
         { auto [x, y] = place(fs.cls->fam); AddFollower(F, D, *fs.cls, fs.level, fs.rank, x, y, R, fs.worn, fs.ensure.empty() ? nullptr : &fs.ensure); }

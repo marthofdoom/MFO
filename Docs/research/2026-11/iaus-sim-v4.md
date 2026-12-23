@@ -3193,3 +3193,53 @@ Melee blows that met a guard, out of all that landed on a man with something to 
 ### 36.8 MFO's held guard and stamina
 
 Harbinger's hold asks for no stamina at the raise (`CombatMoveBlock.cpp` `CannotGuard`) and ends when the guard is down and stamina is 0 (`:447`). The simulator now does the same: the raise is free, the blow that leaves none drops the guard, then MFO's 1.5 s rest. No dead loop: at no stamina for a whole minute, with a blow a second, he raises 30 times and all 30 meet a blow (`ShipTest.h`). A guard of his own AI that breaks starts no rest: that rest is MFO's rule.
+
+## 37. What the fighters wear, and where a follower's attribute points go (slice EQ-3, branch `feat/gear-dressing`, 2026-12-23)
+
+Plan: `Docs/research/2026-12/equipment-round-plan.md` 2.2 to 2.4. Code: `tools/iaus_sim/Dress.h` (everything), `GearReport.h` (what it says), `GearTest.h` (`--gear-test`, 36 rows). Three ship switches, off in legacy. Ship hash `d08dec46d8c27ac1`.
+
+| switch | `--ship game` | what it does |
+|---|---|---|
+| `gear` | on (MODEL) | followers and the player wear pieces of their list and level, picked by the DLL's own judge (`KGear.h` `PickOutfit`); foes and summoned creatures wear the enchantments of their records |
+| `gearJudge` | `shipped` (MODEL) | the judge's table: `GearTuning{}`, today the dearest piece for a mage. `fitted` = `--gear-set`, until `gear.txt` exists |
+| `hmsSplit` | on = `bHmsRedistribute` | from the level he joined on, his points go to the pools below his class's share (`progression/HmsRows.h`, the converge rule of `Hms.cpp`) |
+
+### 37.1 How a follower is dressed
+
+He is built bare as before, with every draw of before. Then, out of a hash of the fight's seed and his place in it, each slot is offered `--gear-k` pieces (4, MODEL) at or below his level that he could wear; a larger k only adds pieces, and every arm of a paired comparison is offered the same. The plain pieces of his kit are offered as worn. The judge sees him bare (trap T6). His armor type is his kit's (MODEL). The strength bands read everybody bare, so the same seed is the same fight, foes and places, with gear on or off and with either judge.
+
+With no pieces in the file he is the build of before to the bit, and every number of the run is the number of `gear=off` (checked on LoreRim and Tuxborn, four classes). The built-in world has no gear data: gear on is gear off there.
+
+### 37.2 What is played, what is not
+
+Played: the three pools, their recovery (flat on the rate, percent on the multiplier), fire, frost, shock, poison and magic resistance, armor rating, a skill itself, and a skill's Modifier and PowerModifier values where a perk of the wearer reads them (`readers` of the gear file) for spell cost, spell magnitude, spell duration or attack damage. An effect no perk of his reads is listed as `dead`. On Vanilla that is every school cost ring: followers hold none of those perks.
+
+NOT played, printed as `gear unmodelled` in the header of every run with gear on: conditioned effects, scripts and other archetypes, the values the lab has no use for (movement, reflect, ward, noise and the like), LoreRim's weapon and block Modifiers (MFO-B1138), the second value of an effect with two, gem sockets, the race flag for health recovery in a fight (bit 19, not in the world's data). The weight of what he wears reaches nothing (MFO-B1137). `--steal-lab` and `--cost-test` build their men bare.
+
+### 37.3 The dry rate of a mage (owner, 2026-12-22)
+
+Share of his time he cannot pay his cheapest spell, classless mage, percent, 12 seeds x 480 fights, mean of the six brackets, in brackets the paired move and its standard error. Sensible = `clothingByValue 0, goldTie 1, ratedEffects 1, fromWearer 1, wholeOutfit 1, swapMargin 0.05`.
+
+| | before | split only | gear only | shipped judge | sensible table |
+|---|---|---|---|---|---|
+| LoreRim | 13.2 | 11.1 (-2.1, 0.4) | 11.5 (-1.7, 0.4) | 10.3 (-2.9, 0.4) | 7.7 (-5.5, 0.3) |
+| Tuxborn | 4.1 | 3.1 (-1.0, 0.1) | 3.5 (-0.6, 0.2) | 2.5 (-1.6, 0.2) | 2.2 (-1.9, 0.1) |
+| Vanilla | 3.6 | 2.5 (-1.1, 0.2) | 2.7 (-0.9, 0.1) | 1.9 (-1.6, 0.1) | 1.3 (-2.3, 0.2) |
+
+The shipped judge gives him clothes of the highest price, mostly without an effect; only ring and amulet do something. The sensible table gives him robes with magicka recovery: LoreRim 1.14 magicka a second in a fight bare, 1.68 shipped, 2.48 sensible. His spells cost hardly less either way (111 to 108): a piece takes 5 to 17% off ONE school (median 10), and the shipped judge does not look for it. So on LoreRim gear covers the steep costs by recovery and pool, not by price.
+
+### 37.4 How the fights moved (a look, no verdict)
+
+J of the classless followers, 24 paired seeds, `--ship game` with and without the three switches. The player is dressed too.
+
+| | LoreRim | Tuxborn | Vanilla |
+|---|---|---|---|
+| melee | +2.7 (1.3) | -0.2 (0.8) | +0.9 (0.6) |
+| ranged | +2.7 (0.7) | -0.6 (0.8) | +0.7 (0.7) |
+| mage | +4.5 (1.4) | -0.8 (1.2) | +0.0 (0.6) |
+
+The split alone costs health (melee on Vanilla 370 to 293 on average over levels 12 to 45) and moves J by -1.4 to +1.4, within two standard errors everywhere. The foes' enchantments alone move nothing beyond a standard error: 862 of 6778 records on LoreRim, 201 of 7582 on Tuxborn, 577 of 5753 on Vanilla have one the lab plays, mostly magicka recovery on robes.
+
+### 37.5 For EQ-4
+
+`--gear-swap <slot>=<piece id|none>` puts one piece on the subject, or nothing, after the judge has chosen; what the piece covers comes off; his offers, the other slots, the party and the fight stay. `--gear-report <class>` prints every offer and pick with its id. The world part of the ship line, and so every key made from it, names the file, k, the fitted table and the swap. The driver keys every result by the gear file and refuses a list without one.

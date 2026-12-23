@@ -339,6 +339,8 @@ namespace Sim {
         bool  undead = false, dragon = false, daedra = false, animal = false, creature = false, immunePar = false;
         float atkMult = 1, powMult = 1;  // perk multipliers (ModAttackDamage / ModPowerAttackDamage)
         float rangedAtkMult = -1;        // ModAttackDamage at the BOW's skill (a follower build only; -1 = not computed): --ranged-perks
+        std::array<float, 3> rateMult{ 1, 1, 1 };   // the engine's HealRateMult / MagickaRateMult / StaminaRateMult, from what he wears (Dress.h). World.h Regen
+        double strHp = 1, strDps = 1;    // what the strength bands divide out (Setup.h PowerOf): his bare self over his dressed one. 1 = as he stands
         [[nodiscard]] float Skill(int av) const { return av >= 6 && av < 24 ? skill[static_cast<std::size_t>(av - 6)] : 15.0f; }
         [[nodiscard]] float Resist(int av) const {
             return av == kAvResistFire ? rFire : av == kAvResistFrost ? rFrost : av == kAvResistShock ? rShock : av == kAvResistMagic ? rMagic : av == kAvPoisonResist ? rPoison : 0.0f; }
@@ -400,8 +402,10 @@ namespace Sim {
     struct FollowerScaling { bool on = false; int mode = 1; float reduction = 0; };
     // One stealth perk row (tools/list_balance/compile_world.py "STEALTH perk tables"): a skill gate, a value, its ranked chain.
     struct StealthRow { int av = 15; float thr = 0, v = 1; std::string chain; };
+    struct GearWorld;   // Dress.h
     struct Data {
         std::string name = "builtin";
+        std::shared_ptr<const GearWorld> gear;   // <World>.gear.json (Dress.h LoadGear). null = gear off, or a world with none
         PoiseRules poise; FollowerScaling dfs;
         std::map<std::string, double> gmst;
         Rules rules;
