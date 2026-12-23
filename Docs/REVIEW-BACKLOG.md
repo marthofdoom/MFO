@@ -5201,8 +5201,30 @@ Recorded in `tools/gpu/w0/WorldFile.h` `RulesR` (layout `W0WORLD3`, an older fil
 ### MFO-B1112 SEV-4 (coder of slice A) how long a poise stagger lasts is the lab's
 `tools/iaus_sim/World.h` `PoiseHit`: 0.5 to 1.5 s by the size of the blow. Chocolate Poise plays its own stagger levels. Break Stagger's shrinking times (4000 ms less 1000 a stagger for an NPC) are in the extract and not played. The Deck lines of the plan's section 5 settle both.
 
-### MFO-B1113 SEV-5 (coder of slice A) how long a foe holds his guard is the lab's
-`tools/iaus_sim/World.h` `StartSwing`: until 0.15 s after the blow. The engine holds it `fCombatBlock*` seconds (LoreRim 1.25 / 2.5 / 5).
+### MFO-B1113 SEV-5 (coder of slice A) CLOSED under `--ship game` by `ownGuard=engine` (fix round, iaus-sim-v4.md 36.7)
+Was: how long a foe holds his guard is the lab's (`tools/iaus_sim/World.h` `StartSwing`: until 0.15 s after the blow). Now the engine's time under a cap. What is left of it is MFO-B1119 and MFO-B1120.
 
 ### MFO-B1114 SEV-4 (coder of slice A) the stagger part of a blocked hit's cost is 0
 `blockStaggerTerm`. The engine's figure (`0x1407db9e0`, `0x140418260`) is the weapon's stagger x the attack's stagger offset over the target's mass, less the block's resistance. A plain swing's offset is 0, a power attack's is not, so a blocked power attack is too cheap by 5 x that figure. Needs the attack records in the extract, or the Deck line.
+
+### MFO-B1115 SEV-4 (Opus review of 5a4b0c35, F6) a stagger spell throws dragons and giants down under `posture=all`
+Verbatim: "F6 SEV-4 (backlog, before round 2 if cheap) World.h:928: under posture=all the "mass 6 and more does not stagger" rule is off in every world, so a stagger SPELL (:1074, no meter involved) staggers dragons and giants in Vanilla and Tuxborn. Fix: keep the mass rule for spell staggers when poise.byDefault."
+
+### MFO-B1116 SEV-5 (Opus review of 5a4b0c35, F8) the oracle can offer a guard that Fire refuses
+Verbatim: "F8 SEV-5 (backlog) Oracle.h:208 offers a guard after asking CanGuard about his target only; Policy.h:447 asks about the nearest foe when he has none: the oracle can offer what Fire refuses."
+After the fix round MFO's own guard asks for no stamina at the raise, in `Policy.h` and in `Oracle.h` alike, so this pair can no longer part. Closes when the reviewer agrees.
+
+### MFO-B1117 SEV-5 (Opus review of 5a4b0c35, F9) without the table a weapon has no weight in the posture meter
+Verbatim: "F9 SEV-5 (backlog) Load.h ReadPoise / World.h:940: without the table the weapon weight factor 1.4 is not applied (hasWeap false), so "no race or weapon table" is also 1.4x lighter blows. Labelled, driver passes the table."
+
+### MFO-B1118 SEV-5 (Opus review of 5a4b0c35, F10) `ship_state` does not ask that posturecheck ran
+Verbatim: "F10 SEV-5 (backlog) ship_state does not ask that posturecheck ran: a --stages list without it ships unchecked."
+
+### MFO-B1119 SEV-3 (coder of the posture fix round; TASK, native, a dev build) log when a fighter's own AI raises and drops his guard
+The simulator's `ownGuard` holds two labelled models (one try per 0.75 s of his last blow, held at most 2.5 s) fitted to two followers of one Deck session. One session with this line settles both. Wanted, passive, dev build only, no hook: from the per-follower poll and for his current target, a line at each change of the actor's blocking state: `[own-guard] <id> start|end t=<ms> held=<ms> shield=<0|1> stamina=<n> target=<id> dist=<n> targetFacing=<deg> targetSwing=<0|1> owner=<engine|MFO>` (owner = MFO while its own Block hold stands), and one count a fight of melee hits met and blocked, for him and for his target. The poll is coarse (133 ms), enough for holds of a second. Read from it: guards a minute, the spread of the holds, the share that ends early and at which distance.
+
+### MFO-B1120 SEV-4 (coder of the posture fix round) how often the engine asks for a guard, and the guard as an answer to a blow, are not read
+1.6.1170 tree builder `0x14086b780`: Block Context > Block Repeat > Block Selector > Block Attack (chance `0x1408dce30` = lerp(`fCombatBlockAttackChanceMin`, Max, defence)), Offensive Bash, Block, Block Idle (0.25 s). `World.h` `OwnGuard` plays the plain Block leaf before each blow, one try per `ownGuardAsk` 0.75 s of his last one. Not modelled: Block Attack (enter `0x14086b4a0`), its bash child, and how the block slot shares the body with the melee slot (`0x14085e0a0`, `0x14085ddc0`, `0x14086a6b0`). LoreRim sets the Block Attack chance to 0.1 to 1.
+
+### MFO-B1121 SEV-4 (coder of the posture fix round) the GPU bench w0 does not play a fighter's own guard
+`tools/gpu/w0` plays neither `ownGuard` nor the recoil's own end stamp. With MFO-B1111, for the re-record of SG-5.
