@@ -3185,8 +3185,8 @@ Melee blows that met a guard, out of all that landed on a man with something to 
 | Tuxborn | 26.7% | 6.9% | 25.2% | 5.6% | 3.4% | 4.7% |
 | LoreRim | 31.1% | 14.6% | 22.6% | 17.6% | 11.7% | 9.9% |
 
-**The fit.** The classless cell carries a one-handed weapon, so a private build gave it a two-handed one (`look2h.txt`): on Tuxborn **6.5%** of the melee blows on it meet a guard (Deck 2026-12-22: 5 to 9%, Adelinda 8.8%, Cicero 4.4%). Vanilla 5.6%, LoreRim 11.3%, built-in 7.4%. The Deck fixes one number, not two: a cap of 1.5 s with a try each 0.5 s gives 5.3%, 4 s with a try a second 6.0%.
-- What it moves: the shipped knight loses 0.7 to 3 J, about 5 standard errors on Tuxborn. Likely cause: he gives up blows for guards, with tables made without them. The classless cells gain on the built-in world and stay near their errors on the lists.
+**The fit.** The classless cell carries a one-handed weapon, so a private build gave it a two-handed one (`look2h.txt`): on Tuxborn **6.5%** of the melee blows on it meet a guard (Deck 2026-12-22: 5 to 9%, Adelinda 8.8%, Cicero 4.4%). Vanilla 5.6%, LoreRim 11.3%, built-in 7.4%. That is one seed of 256 fights with about 13 blocked blows on the subject, and the Deck's 8.8% is 28 of 320 (standard error 1.6): a rough fit, not a measurement. The Deck fixes one number, not two: a cap of 1.5 s with a try each 0.5 s gives 5.3%, 4 s with a try a second 6.0%.
+- What it moves: the shipped knight loses 0.7 to 3 J, about 5 standard errors on Tuxborn. The guard itself costs it (Opus re-check, 12 seeds, Tuxborn): he guards 16% of his time, deals 20% less and takes 12% less; with only the party guarding he loses 5.2 (0.9), with only the foes guarding he gains 2.3 (1.1). So what a shield is worth hangs on the two models below the fit, not on the blocked share alone (MFO-B1122). The classless cells gain on the built-in world and stay near their errors on the lists.
 
 **The recoil off a shield is no stagger:** it has its own path (`Stagger(.., recoil)`), and Break Stagger's bar counts from `staggerEnd`, which only a real stagger writes. So blocking a man no longer makes him immune for 2 s.
 

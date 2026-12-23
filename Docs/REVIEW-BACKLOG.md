@@ -5228,3 +5228,10 @@ The simulator's `ownGuard` holds two labelled models (one try per 0.75 s of his 
 
 ### MFO-B1121 SEV-4 (coder of the posture fix round) the GPU bench w0 does not play a fighter's own guard
 `tools/gpu/w0` plays neither `ownGuard` nor the recoil's own end stamp. With MFO-B1111, for the re-record of SG-5.
+
+### MFO-B1122 SEV-3 (Opus re-check of ee0312e2, S2) the Deck fit of `ownGuard` fixes the blocked share, not what guarding is worth. BEFORE the gear round prices shields
+Knight, J minus lab, 12 seeds: Tuxborn shipped -2.0 (0.9), hold 4 / ask 1 -8.6 (1.0), hold 1.5 / ask 0.5 -3.6 (1.7), all with 25 to 27% blocked. A shield could be priced negative from an unmeasured hold time.
+Close it with either: the gear round (EQ-4) also plays hold 4 / ask 1, hold 1.5 / ask 0.5 and no stamina refusal (S3: `World.h` `CanGuard` in `OwnGuard`, the engine's start test as read has none; J 70.7 to 67.5 on Tuxborn), and HOLDS any shield, armor or stamina value that changes sign or order between them; or the Deck line of MFO-B1119 first.
+
+### MFO-B1123 SEV-5 (Opus re-check of ee0312e2, S6) `stage_posturecheck` does not name the shared values that still ship for a failing cell
+A failing cell without a value of its own "keeps the incumbent rows it plays already", but accepted shared values (`final_sets`) still ship for it. The open decision should name them.
