@@ -1,4 +1,5 @@
 // STRICT MOVEMENT ORDER TESTS, THE ORDER ROWS (DEV BUILDS ONLY): strict.goto / strict.kite / strict.blocked / strict.run_under_order. M-1 slice S3 (movement-plan F1).
+// Also strict.reorder (orders-never-start, M1).
 // The row specs are Harbinger's (its Docs/STATUS.md "MFO ROW SPECS" and the strict.blocked paragraph above them), their numbers verbatim; the
 // plan is Docs/research/2026-12/m1-move-order-adoption-plan.md section 4. Dev claim road: apmf/DevHold.cpp (DevHoldFile / DevOrder ->
 // the one sender apmf/MoveOrder.cpp; the six refusals: apmf/DevHold.h). Shared kit: selftest/StrictKit.cpp (roles, the trail, the point pick,
@@ -8,6 +9,10 @@
 //   strict.blocked = a point 1000 above him: Blocked, then Unreachable, never EngineDropped.
 //   strict.run_under_order (M-1 S5b / M2) = he stands on the dev order at P0; a run to P1 (the production RequestDisengage, the order road
 //     switched on for that one call) rides the SAME claim, arrives, and its release gives the dev order at P0 back.
+//   strict.reorder = five rounds: a Stand on a point 1000 above him, released on the first tick that reads him Travelling to it (that path
+//     fails about 0.22 s after he sets off: AFTER the release, which is what switched the combat area off, Deck 12-22), then at once a
+//     Stand on a walkable point: carried inside 1 s. A round counts only when APMF.log shows the old walk failing after the release
+//     (Judge::OldWalkFailed); else no walk was open, it is said and done again on his next walk (kT.reorderRedo per run, then RETRY).
 // JUDGING. Every per-order counter is read against the order's gen (OrderView::ackGen, only once !ackGenPending; the filing's implicit order:
 // the first gen read while the claim is ours). A part that could not be set up, or whose subject never happened (combat ended, the foe died,
 // another owner, the leash, an intruder), is SKIP and ends the run as RETRY (FAIL if a part had already failed): never a PASS, never a FAIL.
@@ -62,23 +67,28 @@ namespace MFO::SelfTest {
             float fightWait = 20.0f, roleWait = 25.0f, pickWait = 8.0f, liveWait = 10.0f, ackWait = 5.0f, genWait = 5.0f, roleLost = 2.0f;
             float runR = 96.0f, runMin = 300.0f, runMax = 600.0f, runPref = 450.0f, runStop = 106.0f;   // the run under an order: its R, P1's window, R + 10
             float healEvery = 2.0f, stepMoved = 10.0f, yieldMax = 3.0f;
+            float carryWithin = 1.0f;                               // reorder: the next order is carried inside this
+            int   reorderRedo = 10;                                 // reorder: rounds that hit no open walk, over the whole run
+            float nextMin = 200.0f, nextMax = 600.0f, nextPref = 350.0f;                            // reorder: the walkable point's window
         };
         constexpr Tuning kT{};
 
-        enum class Row : std::uint8_t { GoTo, Kite, Blocked, RunUnder };
+        enum class Row : std::uint8_t { GoTo, Kite, Blocked, RunUnder, Reorder };
         struct RowInfo { Row row; const char* id; const char* needs; Who who; int parts; float timeout; };
         constexpr RowInfo kRows[] = {
             { Row::GoTo, "strict.goto", "(any follower, any place) GoTo orders to places he or the player just stood, a re-point, radii, Free, refusals", Who::AsHeld, 7, 240.0f },
             { Row::Kite, "strict.kite", "(any follower, any place) a bow is lent; Kite orders away from a melee foe: faces it and shoots", Who::Bow, 3, 240.0f },
             { Row::Blocked, "strict.blocked", "(any follower, any place) an order on a point nobody can reach ends Unreachable", Who::AsHeld, 1, 100.0f },
             { Row::RunUnder, "strict.run_under_order", "(any follower, any place) a run away while a move order stands, and the order given back after it", Who::AsHeld, 2, 120.0f },
+            { Row::Reorder, "strict.reorder", "(any follower, any place) an order released mid-walk; the next one must be carried at once", Who::AsHeld, 5, 180.0f },
         };
 
         //   File   = claim filed, waiting for the implicit Stand (goto, kite) / watching it (blocked)
         //   Close  = kite: the foe comes to kiteClose. Pick = the main thread picks. Go = a GoTo / Kite order runs.
         //   Run = a disengage run under the standing order; Back = the order given back, he walks home (run_under_order).
         //   Radii / Free / Refuse = goto's last three parts. Settle = Harbinger's lines are written, then the log clauses and the verdict.
-        enum class At : std::uint8_t { Start, File, Close, Pick, Go, Radii, Free, Refuse, Run, Back, Settle };
+        //   Up = reorder: the order on the unreachable point, until it is released. Again = the next order, until it is carried.
+        enum class At : std::uint8_t { Start, File, Close, Pick, Go, Radii, Free, Refuse, Run, Back, Up, Again, Settle };
 
         struct Clause { std::string name; std::uint64_t mark = 0; std::string a, b; int lines = 1; };
         struct ORun {
@@ -129,6 +139,7 @@ namespace MFO::SelfTest {
             // run under an order
             RE::NiPoint3  home{};               // P0
             std::uint32_t handle = 0;           // the one claim: it must survive the run and the way back
+            std::uint32_t cutMs = 0;            // reorder: how long he had been Travelling when the order was released
             // blocked
             float         phaseClock = -1.0f, blockedAt = -1.0f, unreachAt = -1.0f;
             std::uint32_t maxBlocks = 0, blockWhy = 0;
@@ -246,6 +257,9 @@ namespace MFO::SelfTest {
                 s.avoid.clear();   // each leg is away from where the foe is NOW
             } else if (kRows[r.row].row == Row::RunUnder) {
                 s.minD = kT.runMin; s.maxD = kT.runMax; s.prefD = kT.runPref;
+            } else if (kRows[r.row].row == Row::Reorder) {
+                s.minD = kT.nextMin; s.maxD = kT.nextMax; s.prefD = kT.nextPref;
+                s.avoid.clear();   // the same ground every round will do
             } else {
                 const bool repoint = r.part == 3;
                 s.count = repoint ? 2 : 1;
@@ -292,6 +306,8 @@ namespace MFO::SelfTest {
                 if (std::strcmp(h.state, "combat source changed") == 0) Skip(a_id, r, "MFO's own clear took the claim (combat source changed)");
                 else if (h.combatEnded) Skip(a_id, r, std::format("the combat ended under the order ({})", h.state));
                 else if (h.otherOwns && row != Row::RunUnder) Skip(a_id, r, "another ch.24 claim owns him");
+                else if (row == Row::Reorder && r.at == At::Up && std::strcmp(h.state, "Unreachable") == 0)
+                    Skip(a_id, r, "his walks to the unreachable point were over before a tick saw one (the order ended Unreachable)");
                 else FailNow(a_id, r, std::format("the order's claim ended: {}", h.state));
                 return true;
             }
@@ -722,6 +738,67 @@ namespace MFO::SelfTest {
             Enter(r, At::Settle);
         }
 
+        // strict.reorder: the claim is released and filed again in one call (the filing IS a Stand on a_pt), so no tick has no order.
+        bool Refile(RE::Actor* a, RE::FormID a_id, ORun& r, const RE::NiPoint3& a_pt, const char* a_which) {
+            Release(a_id);
+            if (const char* no = APMFBridge::DevHoldFile(a, a_pt, kT.claimR)) {
+                FailNow(a_id, r, std::format("the order on the {} point was not filed: {}", a_which, no));
+                return false;
+            }
+            r.activeT = r.waitT = 0.0f;
+            return true;
+        }
+        void BeginReorder(RE::Actor* a, RE::FormID a_id, ORun& r) {
+            auto up = a->GetPosition();
+            up.z += kT.upZ;   // nobody can walk there (strict.blocked's point)
+            if (!Refile(a, a_id, r, up, "unreachable")) return;
+            Enter(r, At::Up);
+        }
+        void TickReorder(RE::Actor* a, RE::FormID a_id, ORun& r, const APMFBridge::DevHoldInfo& h) {
+            const auto& v = h.v;
+            if (r.at == At::Up) {
+                // Blocked: that path is already over and he stands about 1 s: his next walk, not this one
+                if (!h.ours || v.phase != APMF_API::kMovePhase_Travelling) {
+                    if (r.atT > kT.liveWait)
+                        Skip(a_id, r, std::format("he was never seen on his way to the unreachable point (phase {})", APMFBridge::DevPhaseName(v.phase)));
+                    return;
+                }
+                const auto mark = HarbingerLogSize();
+                if (!mark) return Skip(a_id, r, "APMF.log is not readable: whether the walk was open could not be proven");
+                r.mark  = *mark;
+                r.cutMs = v.sinceMs;
+                spdlog::info("[strict] {:08X} strict.reorder round {}: released {} ms into his walk (phase {}, h={}), ordering the walkable point", a_id,
+                             r.part + 1, r.cutMs, APMFBridge::DevPhaseName(v.phase), v.handle);
+                if (Refile(a, a_id, r, r.pt, "walkable")) Enter(r, At::Again);
+                return;
+            }
+            const bool carried = h.ours && (v.phase == APMF_API::kMovePhase_Travelling || v.phase == APMF_API::kMovePhase_Standing ||
+                                            v.phase == APMF_API::kMovePhase_Returning);
+            if (!carried && r.atT <= kT.carryWithin) return;
+            const auto  log  = HarbingerLogFrom(r.mark);
+            const char* open = log ? Judge::OldWalkFailed(*log, std::format("{:08X}", a_id)) : nullptr;
+            const auto  verdict = Judge::ReorderRound(carried, r.atT, kT.carryWithin, open != nullptr);
+            // the walk first: the row's summary keeps only the head of this line
+            const auto nums = std::format("old walk {} (cut at {} ms); next order {} after {:.2f}s (limit {:.1f}s): phase {}, not-carried reason {}, h={}",
+                                          open ? std::format("OPEN at the release ({})", open) : std::string(log ? "NOT PROVEN open" : "not judged, no APMF.log"),
+                                          r.cutMs, carried ? "carried" : "NOT carried", r.atT, kT.carryWithin, APMFBridge::DevPhaseName(v.phase),
+                                          v.notCarriedWhy, v.handle);
+            if (verdict == Judge::Reorder::NotCounted) {
+                if (!log) return Skip(a_id, r, "APMF.log is not readable: whether the walk was open could not be proven");
+                if (r.redo >= kT.reorderRedo) return Skip(a_id, r, std::format("{} releases hit no open walk: {}", r.redo + 1, nums));
+                ++r.redo;
+                spdlog::info("[strict] {:08X} strict.reorder round {}: NOT COUNTED, no open walk was hit ({}), run again ({}/{})", a_id, r.part + 1, nums,
+                             r.redo, kT.reorderRedo);
+                return PickLeg(a, r);
+            }
+            const bool ok = verdict == Judge::Reorder::Pass;
+            Part(a_id, r, "reorder", ok ? Judge::Leg::Pass : Judge::Leg::Fail, nums);
+            ++r.part;
+            if (!ok) return Close(a_id, r, {});   // the area is not to be trusted after this: no further round
+            if (r.part < kRows[r.row].parts) return PickLeg(a, r);
+            Enter(r, At::Settle);
+        }
+
         void TickBlocked(RE::FormID a_id, ORun& r, const APMFBridge::DevHoldInfo& h, const Body& body, float dt) {
             const auto& v = h.v;
             const bool unreachable = std::strcmp(h.state, "Unreachable") == 0;
@@ -827,6 +904,7 @@ namespace MFO::SelfTest {
                 spdlog::info("[strict] {:08X} {} leg {}: point {:.0f},{:.0f},{:.0f}, {:.0f}u ({})", a_id, kRows[r.row].id, r.part + 1, r.pt.x, r.pt.y,
                              r.pt.z, r.startD, p->why);
                 if (row == Row::RunUnder) return BeginRun(a, a_id, r);
+                if (row == Row::Reorder) return BeginReorder(a, a_id, r);
                 const auto mode = row == Row::Kite ? APMFBridge::OrderMode::Kite : APMFBridge::OrderMode::GoTo;
                 if (Send(a, a_id, r, Spec(mode, r.pt, kT.claimR, MO::kDefaultArriveR))) Enter(r, At::Go);
                 return;
@@ -839,6 +917,8 @@ namespace MFO::SelfTest {
             case At::Back:
                 if (OrderLive(a_id, r, v, dt)) TickRunUnder(a, a_id, r, h, body, dt);
                 return;
+            case At::Up:
+            case At::Again: return TickReorder(a, a_id, r, h);
             case At::Radii: return TickRadii(a, a_id, r, h, body, dt);
             case At::Free: return TickFree(a, a_id, r, h, body, dt);
             case At::Refuse: return TickRefuse(a_id, r, h);

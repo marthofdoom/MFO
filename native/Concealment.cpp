@@ -161,7 +161,13 @@ namespace MFO::Concealment {
         std::unordered_map<RE::FormID, Run>  g_runs;
         std::unordered_map<RE::FormID, Stance> g_stances;
         std::unordered_set<RE::FormID>       g_stanceFailed;   // A1d: the stance did not take in this fight (cleared by Release at the fight's end / ClearTransientState)
+        std::unordered_set<RE::FormID>       g_noStrictOrder;  // M1: a strict order could not start in this fight (cleared as g_stanceFailed)
         std::uint64_t                        g_epoch = 0;   // bumped by ClearTransientState: a pick of the old world is dropped
+
+        APMFBridge::RunKind RunKindOf(Kind a_kind) {
+            return a_kind == Kind::BackOff ? APMFBridge::RunKind::BackOff : a_kind == Kind::Step ? APMFBridge::RunKind::Step
+                 : a_kind == Kind::Flee ? APMFBridge::RunKind::Flee : APMFBridge::RunKind::Hide;
+        }
 
         struct Job {
             RE::FormID              follower = 0;
@@ -592,6 +598,16 @@ namespace MFO::Concealment {
         return on && APMFBridge::DisengageSupported() && MainThread::IsInstalled();
     }
 
+    void BarStrictOrders(RE::FormID a_follower) {
+        std::scoped_lock lk(g_mx);
+        g_noStrictOrder.insert(a_follower);
+    }
+
+    bool StrictOrdersBarred(RE::FormID a_follower) {
+        std::scoped_lock lk(g_mx);
+        return g_noStrictOrder.contains(a_follower);
+    }
+
     bool FleeRunning(RE::FormID a_follower) {
         std::scoped_lock lk(g_mx);
         const auto it = g_runs.find(a_follower);
@@ -606,6 +622,8 @@ namespace MFO::Concealment {
         if (!a_actor || a_foes.empty() || !RoadOpen(a_actor->GetFormID())) return false;
         const bool a_flee = a_kind == Kind::Flee || a_kind == Kind::BackOff;   // the pick shape: a point away from the foes, no cover
         const RE::FormID     a_follower = a_actor->GetFormID();
+        // M1: a run that would be a strict order is off the menu (no point, so the IAUS does not generate it). A plain one stays.
+        if (StrictOrdersBarred(a_follower) && APMFBridge::DisengageWouldOrder(a_actor, RunKindOf(a_kind))) return false;
         const float          leash = Confidence::LeashRadius(a_actor);   // worker read, as the scheduler's own
         std::shared_ptr<Job> job;
         bool                 fresh = false;
@@ -669,8 +687,9 @@ namespace MFO::Concealment {
         // A BackOff denies nothing (he fights while he moves); a Step denies every attack and cast (quiet, never a reveal by design).
         const auto deny = kind == Kind::BackOff ? APMFBridge::DisengageDeny::None
                         : flee ? APMFBridge::DisengageDeny::HostileOffense : APMFBridge::DisengageDeny::OffenseAndCast;
-        const auto runKind = kind == Kind::BackOff ? APMFBridge::RunKind::BackOff : kind == Kind::Step ? APMFBridge::RunKind::Step
-                           : flee ? APMFBridge::RunKind::Flee : APMFBridge::RunKind::Hide;
+        const auto runKind = RunKindOf(kind);
+        if (StrictOrdersBarred(id) && APMFBridge::DisengageWouldOrder(a_follower, runKind))
+            return "a move order of his could not start in this fight (no strict orders until it ends)";
         if (const char* why = APMFBridge::RequestDisengage(a_follower, pt, kRadius, deny, runKind)) return why;
         {
             std::scoped_lock lk(g_mx);
@@ -926,12 +945,13 @@ namespace MFO::Concealment {
     }
     namespace {
     void ReleaseImpl(RE::FormID a_follower, const char* a_why, bool a_stanceFailed, bool a_forget) {
-        bool had = false, stance = false, shortRun = false;
+        bool had = false, stance = false, shortRun = false, unbarred = false;
         {
             std::scoped_lock lk(g_mx);
             if (a_stanceFailed) g_stanceFailed.insert(a_follower); else if (a_forget) g_stanceFailed.erase(a_follower);
             if (const auto r = g_runs.find(a_follower); r != g_runs.end())
                 shortRun = r->second.kind == Kind::BackOff || r->second.kind == Kind::Step;   // batch I: no hide cooldown stamp
+            if (a_forget) unbarred = g_noStrictOrder.erase(a_follower) != 0;
             had    = g_runs.erase(a_follower) != 0;
             stance = g_stances.erase(a_follower) != 0;
             g_picks.erase(a_follower);
@@ -942,6 +962,7 @@ namespace MFO::Concealment {
 #endif
         APMFBridge::ReleaseDisengage(a_follower, a_why);   // idempotent (a drive Begin filed and the run lost track of)
         APMFBridge::ReleaseSneakHide(a_follower, a_why);   // idempotent
+        if (unbarred) spdlog::info("[order] {:08X}: strict orders are back on the menu ({})", a_follower, a_why ? a_why : "");
         if (had && !shortRun) Iaus::Engine::NoteDisengageEnded(a_follower);   // the cooldown counts from the end, however it ended
         if (had) spdlog::info("[conceal] {:08X}: {} released ({})", a_follower, shortRun ? "short run" : "hide run", a_why ? a_why : "");
         if (stance) spdlog::info("[conceal] {:08X}: the hide hold's stance is released ({})", a_follower, a_why ? a_why : "");
@@ -955,5 +976,7 @@ namespace MFO::Concealment {
         g_runs.clear();
         g_stances.clear();
         g_stanceFailed.clear();
+        for (const RE::FormID id : g_noStrictOrder) spdlog::info("[order] {:08X}: strict orders are back on the menu (load / revert)", id);
+        g_noStrictOrder.clear();
     }
 }

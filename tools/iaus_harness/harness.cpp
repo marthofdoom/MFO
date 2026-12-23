@@ -4683,6 +4683,21 @@ static void SelfTestJudgeRows() {
     row(J::MeleeRate(15.0f, 8.0f, 5, 16.0f) == J::Rate::Pass, "good leg (20/min against 16): PASS");
     row(J::MeleeRate(15.0f, 8.0f, 0, 0.0f) == J::Rate::Unjudged, "no rate asked of the leg: Unjudged");
 
+    // strict.reorder (review F1): PASS only for an open walk that was replaced, the next order carried in time.
+    row(J::ReorderRound(true, 0.4f, 1.0f, true) == J::Reorder::Pass, "reorder: open walk, carried in 0.4 s: PASS");
+    row(J::ReorderRound(true, 0.4f, 1.0f, false) == J::Reorder::NotCounted, "reorder: no open walk hit: never a PASS, done again");
+    row(J::ReorderRound(false, 1.1f, 1.0f, true) == J::Reorder::Fail && J::ReorderRound(true, 1.1f, 1.0f, true) == J::Reorder::Fail &&
+            J::ReorderRound(false, 1.1f, 1.0f, false) == J::Reorder::Fail,
+        "reorder: not carried inside 1 s: FAIL, open walk or not");
+    {
+        const char* tail = "[info] [ch.24] 0x0009BCB0 LEAF TAIL: his walk to the point of a claim that is over FAILED (path status 5)\n";
+        const char* off  = "[info] [ch.24] 0x0009BCB0 AREA FOUND OFF at the start of claim h=71: his standard combat area was switched off\n";
+        const char* seen = "[ch.24] seat OBSERVED: a return leaf outlived the bound it set out for, on 0x0009BCB0 (first of the session)\n";
+        row(J::OldWalkFailed(tail, "0009BCB0") && J::OldWalkFailed(off, "0009BCB0"), "reorder: a tail line or an area found off proves the open walk");
+        row(!J::OldWalkFailed(tail, "00015D09") && !J::OldWalkFailed(seen, "0009BCB0") && !J::OldWalkFailed("", "0009BCB0"),
+            "reorder: another follower's line, the once-per-session line or nothing does not");
+    }
+
     J::RunFacts good;
     good.picked = good.started = good.ended = good.arrived = true;
     good.denyExpected = good.denyFiled = good.denyLive = good.denyReleased = true;
@@ -5084,6 +5099,19 @@ static void MoveOrderRuleRows() {
         "run: leashed, yielded or not carried: stalled (the drive fails after its wait)");
     row(with([](auto& f) { f.refused = true; f.inForce = false; }) == D::Refused, "run: SetMoveOrder refused: said, not waited out");
     row(with([](auto& f) { f.isRun = false; }) == D::Replaced && with([](auto& f) { f.live = false; }) == D::Ended, "run: another client's order / no claim: over");
+    // M1: the reason. Only "no standard area" and "area off" are never cured by waiting; 0 is an older Harbinger, as before.
+    for (std::uint32_t why = 0; why <= 7; ++why)
+        row(R::CannotStartWhy(why) == (why == R::kWhyNoArea || why == R::kWhyAreaOff),
+            "not-carried reason " + std::to_string(why) + (R::CannotStartWhy(why) ? ": cannot start, at once" : ": the usual timing"));
+    row(!R::WhyName(0) && R::WhyName(R::kWhyOtherArea) && R::WhyName(R::kWhyStoodDown) && R::WhyName(R::kWhyAreaDisabled) && !R::WhyName(5) && !R::WhyName(7),
+        "a reason is named for 1 2 3 4 6; none, waiting and not asked are not");
+    // F2: the reason was missed. Harbinger's stall floor (3 s) cannot end a claim this young, so only "cannot start" did; an older end,
+    // another end state or an older Harbinger bars nothing.
+    row(R::CannotStartMissed(true, 51, 1.1f) && R::CannotStartMissed(true, 52, 2.7f), "dropped 1.1 / 2.7 s after filing: cannot start, barred");
+    row(!R::CannotStartMissed(true, 51, 3.0f) && !R::CannotStartMissed(true, 51, 3.1f) && !R::CannotStartMissed(true, 51, 12.0f),
+        "dropped after 3 s or more: may be the stall floor (a paused combat update), never barred");
+    row(!R::CannotStartMissed(false, 51, 1.1f) && !R::CannotStartMissed(true, 50, 1.1f), "another end, or a Harbinger under v51: not barred");
+    row(with([](auto& f) { f.cannotStart = true; f.phase = R::kPhaseNotCarried; f.inForce = false; }) == D::CannotStart, "run: cannot start: fails on the first read, order not yet in force");
 }
 namespace {
 

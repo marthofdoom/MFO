@@ -1045,11 +1045,17 @@ namespace MFO::Logistics {
         std::vector<RE::FormID> LiveBoundWeapons(RE::Actor* a_follower) {
             std::vector<RE::FormID> out;
             if (!a_follower) return out;
+            // M2 (orders-never-start 3): a bound weapon already in his hand counts from the equip on, not from the mirror's next build.
+            // GetEquippedObject is the worker read rule 1b makes below (no inventory or effect-list walk, #84).
+            for (const bool left : { false, true }) {
+                auto* held = a_follower->GetEquippedObject(left);
+                auto* w = held ? held->As<RE::TESObjectWEAP>() : nullptr;
+                if (w && w->IsBound()) out.push_back(w->GetFormID());
+            }
             // INVARIANTS #84: the main-built effect mirror (iaus/EffectMirror.h), never the live list on the worker. Not yet (never
-            // for a party member inside a tick: the tick gate) = no bound weapon known this tick.
+            // for a party member inside a tick: the tick gate) = only the hand is known this tick.
             const auto fx = EffectMirror::Get(a_follower);
-            if (!fx) return out;
-            for (const auto& f : fx->fx) {
+            if (fx) for (const auto& f : fx->fx) {
                 if (!f.base) continue;
                 if (!f.Live()) continue;
                 const auto& d = f.base->data;
@@ -1064,7 +1070,7 @@ namespace MFO::Logistics {
             if (const auto g = g_boundLetGo.find(a_follower->GetFormID()); g != g_boundLetGo.end()) {
                 const auto at = std::find(out.begin(), out.end(), g->second.first);
                 if (at == out.end()) {
-                    g_boundLetGo.erase(g);   // the effect has ended
+                    if (fx) g_boundLetGo.erase(g);   // the effect has ended (without the mirror nothing says so)
                 } else if (std::chrono::steady_clock::now() - g->second.second < kBoundLetGoWait) {
                     out.erase(at);
                 } else {

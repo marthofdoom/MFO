@@ -85,6 +85,12 @@ namespace MFO::Concealment {
     // stance failed in this fight: no new Hide / Step run (both need the stance) is prepared or begun for him until Release at the fight's end (combat ended / dismissed / down).
     void AbortHide(RE::FormID a_follower, const char* a_why);
 
+    // M1. WORKER (apmf/MoveOrder.cpp). One of his strict move orders CANNOT START (a reason no waiting cures): until Release at the fight's
+    // end (combat ended / dismissed / down) or a load, no run that would be a strict order is prepared or begun, and the sender takes no
+    // strict order for him. Free orders, plain-claim runs and everything else stay.
+    void BarStrictOrders(RE::FormID a_follower);
+    [[nodiscard]] bool StrictOrdersBarred(RE::FormID a_follower);
+
     // revert / load (pump drained).
     void ClearTransientState();
 }
