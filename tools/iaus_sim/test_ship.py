@@ -423,6 +423,22 @@ class ShipConfig(unittest.TestCase):
 
 
 @unittest.skipUnless(SIM_BIN, "MFO_SIM_BIN names no simulator")
+class GuardSettings(unittest.TestCase):
+    def test_a_list_without_the_guard_settings_is_refused_under_game_and_plays_under_legacy(self):
+        """Load.h: how a fighter guards himself is the list's own (fCombatBlock*), never a default played in silence."""
+        with tempfile.TemporaryDirectory() as d:
+            f = os.path.join(list_cache(d), "Vanilla.sim.json")
+            b = json.load(open(f))
+            os.remove(f)   # the link, not this machine's file
+            del b["gmst"]["fCombatBlockChanceMax"]
+            json.dump(b, open(f, "w"))
+            run = lambda ship: subprocess.run([SIM_BIN, "--ship", ship, "--list", f, "--potion-worth", "legacy", "--classes", "knight", "--seeds", "1", "--fights", "1", "--no-json"], capture_output=True, text=True)
+            r = run("game")
+            self.assertEqual((r.returncode, "does not hold fCombatBlockChanceMax" in r.stderr), (2, True), r.stderr[-300:])
+            self.assertEqual(run("legacy").returncode, 0)
+
+
+@unittest.skipUnless(SIM_BIN, "MFO_SIM_BIN names no simulator")
 class ShipBinary(unittest.TestCase):
     """On the built simulator."""
     def sim(self, *a, rc=0):

@@ -11,7 +11,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import tune_driver as T  # noqa: E402
-from test_ship import CostBinary, ShipBinary, ShipConfig, ShipTable, TauntBinary, TauntOff  # noqa: E402,F401  (the ship table: which game the simulator plays; run with this suite)
+from test_ship import CostBinary, GuardSettings, ShipBinary, ShipConfig, ShipTable, TauntBinary, TauntOff  # noqa: E402,F401  (the ship table: which game the simulator plays; run with this suite)
 L = T.livetab   # tools/iaus_sim/live/table.py (CA-1), the driver's own copy of the module
 
 
@@ -880,6 +880,8 @@ class PostureCheck(unittest.TestCase):   # posture-and-chaos-plan.md 1.4: the fi
         self.assertEqual((min(seeds), len(seeds)), (T.POSTURE0, 16))
         src = open(T.__file__, encoding="utf-8").read()
         self.assertEqual([x for x in re.findall(r"(?:range\(|= )(1[0-9]{4})\b", src) if x != str(T.POSTURE0)], [])
+        starts = [int(x) for x in re.findall(r"(?:range\(|SEEDS0 = |FINAL0 = |GATE0 = )([1-9][0-9]{3})\b", src)]   # the other stages' ranges, each under a thousand seeds long
+        self.assertTrue(starts and T.POSTURE0 > max(starts) + 1000, (T.POSTURE0, starts))
         T.A.worlds, self.asked = ["LoreRim"], []
         T.stage_posturecheck()
         self.assertEqual((self.asked, T.SUMMARY["stages"]["posturecheck"]["verdict"][:16]), ([], "nothing to check"))
