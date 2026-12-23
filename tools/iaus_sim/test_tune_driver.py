@@ -11,7 +11,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import tune_driver as T  # noqa: E402
-from test_ship import CostBinary, ShipBinary, ShipConfig, ShipTable, TauntBinary, TauntOff  # noqa: E402,F401  (the ship table: which game the simulator plays; run with this suite)
+from test_ship import CostBinary, GuardSettings, ShipBinary, ShipConfig, ShipTable, TauntBinary, TauntOff  # noqa: E402,F401  (the ship table: which game the simulator plays; run with this suite)
 L = T.livetab   # tools/iaus_sim/live/table.py (CA-1), the driver's own copy of the module
 
 
@@ -786,6 +786,165 @@ class NewTables(unittest.TestCase):   # tune 2.11.1: one knob = one native membe
         self.assertEqual(cmd[1:], ["--no-json", "--logistics", "8", "--logi-policy", "iaus", "--logi-score", "--logi-consumables", "--logi-uses", T.uses_path(), "--classes", "melee,mage", "--set", "loot.healthTarget=8"])
         self.assertIn("uses:", T.key_of("builtin", "logi:melee", "g3", [], None, None))
         self.assertNotIn("uses:", T.key_of("builtin", "melee", "g3", [], None, None))
+
+
+class PostureCheck(unittest.TestCase):   # posture-and-chaos-plan.md 1.4: the final table once more with nobody's stagger rules but the engine's
+    def setUp(self):
+        self.saved, self.was, self.st = dict(T.SUMMARY), {k: getattr(T, k) for k in ("jmany", "guard_report", "cells", "log", "CFG")}, dict(T.shipcfg.STATE)
+        self.a = T.A
+        T.SUMMARY.clear()
+        T.SUMMARY.update({"stages": {"classes": {"knight": {"kept": ["knight:family.7=0.2"]}, "mage": {"kept": ["mage:0.7.a=0.9"]}}}, "open_decisions": [], "auto_decisions": []})
+        T.shipcfg.STATE["mode"], T.CFG = "game", {"train": 8, "hold": 8}
+        T.A = types.SimpleNamespace(worlds=["builtin", "Vanilla"], decisions="auto", stages="")
+        T.cells, T.log = (lambda: ["knight", "mage", "ranged"]), lambda *a, **k: None
+        T.guard_report = lambda w, c, s: {"guarded%": 40.0, "blocked_hits/f": 2.0, "stamina_at_hit%": 55.0, "stamina_paid": 3.0, "breaks/f": 0.1, "breaks%": 5.0, "breaks_all/f": 0.2, "refused/f": 0.3, "cells": 3}
+        self.asked, self.lose = [], {}
+
+        def jmany(reqs):
+            self.asked += reqs
+            return [[((self.lose.get((w, c), 0.0) if curves else 0.0) + 0.1 * (s % 3) * (1 if curves else 0.5), 0.0) for s in seeds] for w, c, cfg, curves, sets, b, seeds in reqs]
+        T.jmany = jmany
+        self.dir, self.cache, self.mine = tempfile.mkdtemp(), T.CACHE_DIR, set()
+        T.CACHE_DIR = self.dir + "/"
+        for w in ("Vanilla", "LoreRim"):
+            json.dump({"list": w, "modsSchema": 2, "poise": {"present": w == "LoreRim"}}, open(T.CACHE_DIR + w + ".combatmods.json", "w"))
+
+    def tearDown(self):
+        T.CACHE_DIR = self.cache
+        shutil.rmtree(self.dir)
+        T.SUMMARY.clear()
+        T.SUMMARY.update(self.saved)
+        for k, v in self.was.items():
+            setattr(T, k, v)
+        T.shipcfg.STATE.clear()
+        T.shipcfg.STATE.update(self.st)
+        T.A = self.a
+
+    def test_a_table_made_worse_on_purpose_is_flagged_and_its_cell_held(self):
+        """A knight value that loses in one world. The incumbent and the final table, never one of them twice."""
+        T.cells = lambda: ["knight", "mage", "ranged"] + ["c%d" % i for i in range(20)]
+        self.lose[("Vanilla", "knight")] = -0.5
+        T.stage_posturecheck()
+        st = T.SUMMARY["stages"]["posturecheck"]
+        self.assertTrue(st["verdict"].startswith("FAIL: knight on Vanilla"), st["verdict"])
+        self.assertEqual((st["held"], st["withheld"], st["whole"], T.final_curves()), (["knight"], ["knight:family.7=0.2"], [], ["mage:0.7.a=0.9"]))
+        self.assertEqual({r[2] for r in self.asked}, {T.TR() + "+posture=off"})
+        self.assertEqual({r[3] for r in self.asked}, {(), ("knight:family.7=0.2", "mage:0.7.a=0.9")})
+        self.assertIn("POSTURE CHECK FAILED: knight", json.dumps(T.SUMMARY["auto_decisions"]))
+        self.assertEqual(T.rerun_after("posturecheck", ["joint", "posturecheck"], ["summary"])[0], ["joint", "posturecheck"])
+        self.lose.clear()   # the second pass, on the table without it
+        T.stage_posturecheck()
+        self.assertEqual((T.SUMMARY["stages"]["posturecheck"]["verdict"], T.final_curves()), ("PASS", ["mage:0.7.a=0.9"]))
+        self.assertEqual(T.rerun_after("posturecheck", ["joint", "posturecheck"], ["summary"])[0], [])
+
+    def test_a_cell_that_loses_with_no_value_of_its_own_keeps_its_incumbent_and_the_rest_ships(self):
+        T.SUMMARY["stages"]["joint"] = {"verdict": "PASS", "table": T.final_curves(), "sets": T.final_sets()}
+        self.assertEqual(T.ship_state()["needs_joint_rerun"], "")
+        T.cells = lambda: ["knight", "mage", "ranged"] + ["c%d" % i for i in range(20)]   # one cell of many: its world as a whole does not lose
+        self.lose.update({("builtin", "ranged"): -0.5, ("builtin", "knight"): 0.5})
+        T.stage_posturecheck()
+        st = T.SUMMARY["stages"]["posturecheck"]
+        self.assertEqual((st["held"], st["withheld"], st["incumbent"], st["whole"]), ([], [], ["ranged"], []))
+        self.assertTrue(st["verdict"].startswith("FAIL: ranged on builtin"))
+        self.assertIn("keeps the incumbent", json.dumps(T.SUMMARY["auto_decisions"]))
+        self.assertIn("ranged", "\n".join(T.guard_md(st)))
+        self.assertEqual((T.ship_state()["needs_joint_rerun"], T.ship_state()["table"]), ("", T.final_curves()))
+
+    def test_a_world_that_loses_as_a_whole_holds_the_table(self):
+        """Every cell a little worse, none of them by enough to be flagged alone."""
+        T.SUMMARY["stages"]["joint"] = {"verdict": "PASS", "table": T.final_curves(), "sets": T.final_sets()}
+        self.lose.update({("Vanilla", c): -0.14 for c in T.cells()})
+        T.stage_posturecheck()
+        st = T.SUMMARY["stages"]["posturecheck"]
+        self.assertEqual((st["held"], st["incumbent"], st["whole"]), ([], [], ["Vanilla"]))
+        self.assertIn("Vanilla", T.ship_state()["needs_joint_rerun"])
+        self.assertEqual(T.ship_state()["table"], [])
+
+    def test_the_rule_is_holms_and_the_floor(self):
+        """60 truly equal cells: one at 2.2 se is no finding, one at 4 se is. A loss under ACCEPT_MIN_J is none however sure it is."""
+        even = {("Vanilla", "c%d" % i): (0.0, 0.3) for i in range(60)}
+        j = lambda **kw: T.posture_judge({**even, **{("Vanilla", k): v for k, v in kw.items()}}, {"c1"}, {"Vanilla": (0.0, 0.1)})
+        self.assertEqual(j(c1=(-0.66, 0.3)), ([], [], [], []))
+        self.assertEqual(j(c1=(-1.2, 0.3), c2=(-1.2, 0.3))[1:], (["c1"], ["c2"], []))
+        self.assertEqual(j(c1=(-0.14, 0.01)), ([], [], [], []))
+        self.assertEqual(T.posture_judge(even, set(), {"Vanilla": (-0.1, 0.04), "builtin": (-0.1, 0.06)})[3], ["Vanilla"])
+
+    def test_a_list_with_its_own_meter_is_left_out_and_the_seeds_are_its_own(self):
+        T.A.worlds = ["builtin", "LoreRim"]
+        self.lose[("LoreRim", "knight")] = -5.0
+        T.stage_posturecheck()
+        st = T.SUMMARY["stages"]["posturecheck"]
+        self.assertEqual((st["verdict"], st["skipped"], {r[0] for r in self.asked}), ("PASS", ["LoreRim"], {"builtin"}))
+        self.assertIn("LoreRim", "\n".join(T.guard_md(st)))
+        seeds = {s for r in self.asked for s in r[6]}
+        self.assertEqual((min(seeds), len(seeds)), (T.POSTURE0, 16))
+        src = open(T.__file__, encoding="utf-8").read()
+        self.assertEqual([x for x in re.findall(r"(?:range\(|= )(1[0-9]{4})\b", src) if x != str(T.POSTURE0)], [])
+        starts = [int(x) for x in re.findall(r"(?:range\(|SEEDS0 = |FINAL0 = |GATE0 = )([1-9][0-9]{3})\b", src)]   # the other stages' ranges, each under a thousand seeds long
+        self.assertTrue(starts and T.POSTURE0 > max(starts) + 1000, (T.POSTURE0, starts))
+        T.A.worlds, self.asked = ["LoreRim"], []
+        T.stage_posturecheck()
+        self.assertEqual((self.asked, T.SUMMARY["stages"]["posturecheck"]["verdict"][:16]), ([], "nothing to check"))
+
+    def test_nothing_runs_under_legacy_and_the_arm_is_a_switch(self):
+        self.assertEqual(T.shipcfg.config_flags("shipped+posture=off")[-2:], ["--ship-set", "posture=off"])
+        self.assertNotEqual(T.shipcfg.config_ident("shipped+posture=off"), T.shipcfg.config_ident("shipped"))
+        T.shipcfg.STATE["mode"] = "legacy"
+        T.stage_posturecheck()
+        self.assertEqual((self.asked, T.SUMMARY["stages"]["posturecheck"]["verdict"][:7]), ([], "not run"))
+
+    def test_the_potion_worth_is_measured_with_the_rounds_posture_tables(self):
+        """Its command, its stamp, and what potion_worth.py asks the simulator."""
+        import potion_worth
+        tab, ran = os.path.join(self.dir, "potworth-Vanilla.txt"), []
+        open(os.path.join(self.dir, "Vanilla.sim.json"), "w").write("{}")
+        T.A = types.SimpleNamespace(bin=__file__, jobs=2)
+        T.CFG = {"calib_fights": 5}
+
+        def run(cmd, **kw):
+            ran.append(cmd)
+            open(cmd[cmd.index("--out") + 1], "w").write("t")
+            return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+        was = T.subprocess
+        T.subprocess = types.SimpleNamespace(run=run)
+        try:
+            T.measure_worth(tab, "Vanilla", 3)
+            T.measure_worth(tab, "Vanilla", 3)
+            self.assertEqual(len(ran), 1)
+            lore = T.CACHE_DIR + "LoreRim.combatmods.json"
+            self.assertEqual(ran[0][ran[0].index("--posture-default") + 1], lore)
+            self.assertIn("posture:" + T.sha(lore), json.loads(open(tab + ".inputs").read()))
+            json.dump({"list": "LoreRim", "modsSchema": 2, "poise": {"present": True, "toNPC": 1.3}}, open(lore, "w"))
+            getattr(T.sha, "cache_clear", lambda: None)()
+            T.measure_worth(tab, "Vanilla", 3)   # another table: measured again
+            self.assertEqual(len(ran), 2)
+            T.shipcfg.STATE["mode"] = "legacy"
+            T.measure_worth(tab, "Vanilla", 3)
+            self.assertNotIn("--posture-default", ran[-1])
+        finally:
+            T.subprocess = was
+        seen = []
+        was, potion_worth.subprocess = potion_worth.subprocess, types.SimpleNamespace(run=lambda cmd, **kw: seen.append(cmd) or types.SimpleNamespace(stdout="POTCAL knight 0 1 9 0 0 0 1 0 0 0 0\n"))
+        try:
+            potion_worth.measure(types.SimpleNamespace(bin="sim", jobs=1, seed0=1, seeds=1, fights=1, list=None, classes=None, curves="", set=None, out=tab, reuse_raw=False, posture_default="L.json"))
+        finally:
+            potion_worth.subprocess = was
+        self.assertEqual(seen[0][seen[0].index("--posture-default") + 1], "L.json")
+
+    def test_the_summary_prints_the_guard_and_the_verdict(self):
+        T.SUMMARY["stages"] = {"posturecheck": {"guard": {"Vanilla": T.guard_report("", [], None)}, "verdict": "PASS", "withheld": []}}
+        self.assertIn("| Vanilla | 40.0% | 2.00 | 55.0% | 3.0 | 0.100 | 5.0% | 0.200 | 0.300 |", "\n".join(T.guard_md(T.SUMMARY["stages"]["posturecheck"])))
+
+    def test_the_guard_table_reads_the_simulators_rows(self):
+        T.guard_report = self.was["guard_report"]
+        was, T.text_run, T.world_args = (T.text_run, T.world_args), lambda key, cmd, world=None: "".join("%s|natural|%s=%s\n" % (c, k, v) for c, vals in (
+            ("knight", (4, 50, 2, 40, 6, 1, 1.5, 3, 0)), ("mage", (0, -1, 0, -1, -1, 0, 0.5, 1, 0))) for k, v in zip(T.GUARD_ROWS, vals)), lambda w: []
+        T.A = types.SimpleNamespace(bin="sim", jobs=2)
+        try:
+            g = T.guard_report("builtin", [], None)
+        finally:
+            T.text_run, T.world_args = was
+        self.assertEqual((g["guarded%"], g["blocked_hits/f"], g["stamina_at_hit%"], g["stamina_paid"], g["breaks%"], g["cells"]), (50.0, 1.0, 40.0, 6.0, 50.0, 2))
 
 
 class ShipState(unittest.TestCase):   # backlog 2026-11-19: needs_joint_rerun stayed set after a passing joint on the reduced table
@@ -2458,6 +2617,7 @@ class TrainWorld(unittest.TestCase):   # train-world plan S1 (card 1dfcuabd3kc):
             "stage_spells": 2,        # the lists, else builtin
             "stage_logistics": 2, "loot_judge": 5, "stage_loot": 2, "loot_report": 1, "loot_values": 1, "shared_search": 1,   # the loot world, built-in until S4 (3.2)
             "stage_recalib": 3,       # the built-in branch, untouched (3.3)
+            "own_meter": 1,           # the built-in world has no combatmods.json (stage_posturecheck)
             "same_behaviour": 1,      # reads old summaries (3.2)
         })
 

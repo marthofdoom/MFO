@@ -205,6 +205,8 @@ namespace Sim {
         std::uint32_t swFoe = 0; bool swWalk = false, backing = false; double swSince = -1;   // SIM V4: the sight dwell of his walk-in on swFoe (Fight::SightWalk) and the back-off's hysteresis (Fight::BackOff)
         struct Stream { bool live = false; int spell = -1; std::uint32_t target = 0; double end = 0, nextBeat = 0, hazardAt = 0; bool iaus = false, beats = false; } stream;   // hands: a concentration stream on his left hand
         double reDrawUntil = 0;                                      // hands: his two-handed weapon / bow is being drawn again until then
+        double staggerEnd = 0;                                       // when his last REAL stagger ends (staggerUntil is also a recoil's): what Break Stagger's bar counts from
+        std::uint32_t ownAsks = 0; bool ownGuarded = false; float ownBlow = 0;   // OwnGuard: how often his own AI has asked for a guard (the draw's event number) / it guarded since his last blow, so the blow comes now / how long that blow took
         Nav    nav;                                                  // SIM V4: his triangle and his route (Env.h). Untouched without an environment
         [[nodiscard]] bool Party() const { return role != Role::Foe; }
     };
@@ -238,7 +240,7 @@ namespace Sim {
         long   foeCasts = 0, foeCastsInterrupted = 0, interruptsByFollowers = 0;
         long   elemCasts = 0, resistedCasts = 0, weakCasts = 0, weakOpp = 0, immuneCasts = 0;
         long   splashAllyHits = 0, areaCasts = 0;
-        long   ung2[6] = {};   // the unguarded ones by cause (World.h, the tally)
+        long   ung2[7] = {};   // the unguarded ones by cause (World.h, the tally)
         long   inc2 = 0, guard2 = 0;   // Q-S-5: melee blows that LAND on the subject while two or more foes are taunted onto him, and how many met his guard
         long   ctrlCasts = 0, ctrlFails = 0, ctrlOnControlled = 0, hitsOnControlled = 0, powOnControlled = 0, powerAttacks = 0, powerWhiffs = 0, regroups = 0, grounds = 0, blocks = 0, bashes = 0;
         // SIM BATCH T2 (iaus-sim-v4.md 29.2), the subject's: attacks he STARTED (swing + power, the unit of the ch.18 window), power attacks his row or IAUS
@@ -316,6 +318,11 @@ namespace Sim {
         // GUARD BY DIRECTION: melee blows by a foe that land on him (inc), met by his guard inside its arc (incGuard), guard up but the
         // blow came from outside the arc (incArc), no guard up when it landed (incDown).
         long   inc = 0, incGuard = 0, incArc = 0, incDown = 0;
+        // THE PRICE OF A BLOCKED HIT (PayBlock): blows met by his guard, his stamina share when they landed, the stamina they took, the guards that broke; blkAll / brkAll the same for
+        // everybody in the fight; blkNoSp: guards his own AI wanted and could not pay (OwnGuard). Printed only with blockStamina or guardBreak on.
+        long   blk = 0, brk = 0, blkAll = 0, brkAll = 0, blkNoSp = 0; double blkSp = 0, blkCost = 0;
+        // HIS OWN AI'S GUARD (g_ownGuard): the guards the subject's AI raised; melee blows that landed on a man with something to block with, and those a guard met: followers, then foes, each with a shield / two-handed / one-handed.
+        long   ownGuards = 0, metN[6] = {}, metG[6] = {};
         // HANDS: seconds his two-handed weapon / bow was denied by a cast, a stream or the re-draw, and the weapon damage that time was worth at his rate.
         double handLostSec = 0, handLostDmg = 0; long reDraws = 0;
         // AREAS: seconds an area of his was up, foe-seconds inside his hostile area, ally-seconds inside it, seconds he stood outside his own protective one, casts of an area spell while one of his was still up.
@@ -921,12 +928,14 @@ namespace Sim {
             if (x.c.downed && x.c.hp > 0.1f * x.c.hpMax) { x.c.downed = false; x.downUntil = 0; }
             if (fromIaus && by && by->ctl == 0) { t.healTotal += amt; t.overheal += amt - used; t.healDone += used; }
         }
-        void Stagger(Body& x, float sec, Body* by) {
+        // recoil: his blow was thrown back by a shield. Another event than a stagger in the engine, so Break Stagger's bar neither refuses it nor starts after it.
+        void Stagger(Body& x, float sec, Body* by, bool recoil = false) {
             if (!Up(x) || (!D->poise.on && x.spec->mass >= 6.0f)) return;   // dragons and the like do not stagger (MODEL); under a poise mod the race's meter decides
+            if (const float im = x.role == Role::Player ? D->poise.immunePc : D->poise.immuneNpc; !recoil && im > 0.0f && x.staggerEnd > 0 && now >= x.staggerEnd && now < x.staggerEnd + static_cast<double>(im)) return;   // Break Stagger (Data.h PoiseRules::immuneNpc): his last stagger has only just ended
             if (x.act == Act::Cast && x.hitAt >= 0) { if (x.role == Role::Foe) { ++t.foeCastsInterrupted; if (by && by->role == Role::Follower) ++t.interruptsByFollowers; } }
             if (x.act == Act::Cast && x.ctl == 0 && x.actIaus && (x.hitAt >= 0 || now < x.actEnd) && g_v3.delivery) ++t.castLost;
             if (x.stream.live) EndStream(x, true);
-            x.act = Act::None; x.hitAt = -1; x.staggerUntil = now + sec; x.actEnd = now + sec; x.blockUntil = 0;
+            x.act = Act::None; x.hitAt = -1; x.staggerUntil = now + sec; x.actEnd = now + sec; x.blockUntil = 0; if (!recoil) x.staggerEnd = now + sec;
             if (move && x.ctl >= 0 && g_road == Road::Strict) StrictPushed(*this, x, by, false);
         }
         // Chocolate Poise, HitEventHandler::RecalculateStagger: the poise damage of one weapon hit. A weapon: lerp(type base, weapon
@@ -955,6 +964,63 @@ namespace Sim {
             amt *= d.role == Role::Player ? p.toPC : p.toNPC;
             d.poise -= amt;
             if (d.poise <= 0.0f) { d.poise = d.poiseMax; Stagger(d, 0.5f + 1.0f * std::clamp(amt / d.poiseMax, 0.0f, 1.0f), &a); }
+        }
+        // ── the guard: what it covers, what a hit behind it costs, when it is not raised (Data.h g_blockStamina, g_guardBreak). Followers and foes alike: nothing here reads whose body it is ──
+        // MODEL block: shield 0.45 + 0.30 x skill, weapon 0.30 + 0.20 x skill; a power attack halves it (fBlockPowerAttackMult)
+        [[nodiscard]] bool ShieldUp(const Body& d) const { return d.spec->shield && !LeftHeld(d); }   // SIM V3 (hands): a spell on his left hand = no shield on that arm
+        [[nodiscard]] float BlockShare(const Body& d, bool power) const {
+            const float sk = d.spec->Skill(kAvBlock) / 100.0f; float bf = ShieldUp(d) ? 0.45f + 0.30f * sk : 0.30f + 0.20f * sk;
+            if (power) bf *= D->rules.blockPowMult;
+            return std::min(0.85f, bf);
+        }
+        // Stamina for a hit of `dmg` (the real blow: with the attacker's dmgScale, before the block and before armor) of which `share` is blocked.
+        [[nodiscard]] float BlockCost(float dmg, float share) const { const Rules& r = D->rules; return r.staBlockBase + r.staBlockDmg * share * dmg + r.staBlockStagger * g_blockStaggerTerm; }
+        [[nodiscard]] float BashCost() const { return g_blockStamina ? D->rules.staBash : 20.0f; }
+        // May his OWN AI raise a guard against that foe (OwnGuard, the lab's roll in StartSwing)? MODEL guardBreak: not without stamina for one plain blow of it. MFO's held guard does not ask (Policy.h Family::Block).
+        [[nodiscard]] bool CanGuard(const Body& d, const Body* foe) const {
+            if (!g_guardBreak) return true;
+            if (!(d.c.sp > 0.0f)) return false;
+            return !g_blockStamina || !foe || d.c.sp >= BlockCost(WeaponDamage(D->rules, *foe->spec, foe->spec->melee, false) * FortifyDmg(*foe, false, TwoHandWeapon(*foe)) * foe->dmgScale, BlockShare(d, false));
+        }
+        void PayBlock(Body& d, float dmg, float share) {
+            const float before = d.c.sp; ++t.blkAll; if (d.ctl == 0) { ++t.blk; t.blkSp += static_cast<double>(before / std::max(1.0f, d.c.spMax)); }
+            if (g_blockStamina && before > 0.0f) {   // the engine asks first whether he has any (0x1406b86f0)
+                d.c.sp = std::max(0.0f, before - BlockCost(dmg, share)); d.regenAt[2] = std::max(d.regenAt[2], now + D->rules.delaySp); if (d.ctl == 0) t.blkCost += static_cast<double>(before - d.c.sp); }
+            if (g_guardBreak && !(d.c.sp > 0.0f)) {   // MODEL: the guard drops. No stagger of its own (T3); a follower rests as after any hold
+                d.blockUntil = now; d.c.blocking = false; if (d.act == Act::Block) { d.act = Act::None; d.actEnd = now; }
+                if (d.ctl >= 0 && d.actIaus) ctl[static_cast<std::size_t>(d.ctl)].blockRestUntil = now + 1.5;   // only MFO's own guard: its rest is no rule of the engine's
+                ++t.brkAll; if (d.ctl == 0) ++t.brk; if (trace) std::fprintf(trace, "%7.2f  GUARD BROKEN %s (%u)\n", now, d.c.name.c_str(), d.c.id); }
+        }
+        // HIS OWN AI'S GUARD (Data.h g_ownGuard: what is read, what is a model). TO CHANGE WHEN A FIGHTER GUARDS BY HIMSELF: OwnGuard. HOW LONG: OwnHold. WHAT ENDS IT EARLY: OwnGuardStep.
+        // A draw no R / V stream carries (trap T1 of the posture plan): a hash of the fight, the body, the quantity and its own event number, never the clock, so two arms keep their pairing.
+        [[nodiscard]] float EventUnit(const Body& x, std::uint64_t quantity, std::uint32_t k) const { return static_cast<float>(Mix64(avSeed ^ Mix64((static_cast<std::uint64_t>(x.c.id) << 32 | k) ^ Mix64(quantity))) >> 40) * (1.0f / 16777216.0f); }
+        [[nodiscard]] float OwnChance(const Body& x) const { const Rules& r = D->rules; return std::clamp((r.ownMin + (r.ownMax - r.ownMin) * StyleOf(x).def) * (ShieldUp(x) ? 1.0f : r.ownWeap), 0.0f, 1.0f); }
+        [[nodiscard]] float OwnHold(const Body& x) const { const float* m = D->rules.ownTime; const float t = 2.0f * StyleOf(x).def - 1.0f; return std::min(t > 0.0f ? m[1] + (m[2] - m[1]) * t : m[0] + (m[1] - m[0]) * (t + 1.0f), g_ownGuardHold); }
+        // Has he something to block with? A shield or a weapon in his hand. A cast or a stream on his left hand takes the block item away, as in the game; so do hands on spells and a drawn bow.
+        [[nodiscard]] bool OwnBlocks(const Body& x) const {
+            if (!g_ownGuard || x.role == Role::Player || !x.spec->hasStyle || !(x.spec->shield || x.spec->melee.Has()) || LeftHeld(x)) return false;
+            if (x.ctl < 0) return true;
+            const PostureKind h = ctl[static_cast<std::size_t>(x.ctl)].drawn; return h == PostureKind::Melee || h == PostureKind::Silver;
+        }
+        // The chance over his last blow's length: one roll per g_ownGuardAsk seconds of it, at least one. TO CHANGE HOW OFTEN HE ASKS: here.
+        [[nodiscard]] float OwnAskChance(const Body& x) const { return 1.0f - std::pow(1.0f - OwnChance(x), std::max(1.0f, x.ownBlow / g_ownGuardAsk)); }
+        // Asked before each blow of his (Brain). true: he guards now, and the blow comes after it (the engine's block and melee slots run side by side, so even a chance of 1 never ends his blows).
+        bool OwnGuard(Body& x, const Body& tg) {
+            if (x.ownGuarded || !OwnBlocks(x)) return false;
+            if (tg.rangedMode || tg.casterMode || now < tg.blockUntil || tg.c.fleeing || !InArc(tg, x)) return false;
+            if (!(EventUnit(x, 1, x.ownAsks++) < OwnAskChance(x))) return false;
+            if (!CanGuard(x, &tg)) { if (x.ctl == 0) ++t.blkNoSp; return false; }
+            x.act = Act::Block; x.blockUntil = x.actEnd = now + static_cast<double>(OwnHold(x)); x.hitAt = -1; x.actIaus = false; x.c.blocking = true; x.ownGuarded = true;
+            if (x.ctl == 0) ++t.ownGuards; if (trace) std::fprintf(trace, "%7.2f  OWN GUARD %s (%u) for %.2f s\n", now, x.c.name.c_str(), x.c.id, x.blockUntil - now);
+            return true;
+        }
+        // Every step: a guard ends when his body does something else (MFO's own guard, a cast, a weapon swap: they take it over), when the foe is gone or past the engine's stop distance.
+        void OwnGuardStep(Body& x) {
+            if (!(now < x.blockUntil)) return;
+            if (x.act != Act::Block) { x.blockUntil = now; return; }
+            if (x.actIaus || x.role == Role::Player) return;
+            const Ctl* c = x.ctl >= 0 ? &ctl[static_cast<std::size_t>(x.ctl)] : nullptr; const Body* tg = Find(c && c->steer ? c->steer : x.c.targetId); const float* m = D->rules.ownStop;
+            if (!tg || !Up(*tg) || Dist(x, *tg) > m[0] + (m[1] - m[0]) * StyleOf(x).def + Reach(*tg)) x.blockUntil = x.actEnd = now;
         }
         // Dynamic Follower Scaling: the multiplier on a follower's weapon hit (1 when the list has no such mod).
         [[nodiscard]] float FollowerScale() const {
@@ -998,18 +1064,19 @@ namespace Sim {
             if (a.ctl == 0) { ++t.wpnHits; if (sneakAtk) ++t.sneakHits; if (flankAtk) ++t.flankHits; if (!t.firstHits) { t.firstHits = 1; t.sneakOpens = sneakAtk ? 1 : 0; } }
             if (d.ctl == 0 && !ranged && a.role == Role::Foe) { int held = 0; for (const Body& o : b) if (o.role == Role::Foe && Up(o) && o.tauntBy == d.c.id && now < o.tauntUntil) ++held;
                 if (held >= 2) { ++t.inc2; if (now < d.blockUntil) ++t.guard2;
-                    else { const Ctl& dc = ctl[0];   // WHY the blow found no guard (--guard-why): 0 staggered, 1 the rest after a hold, 2 hurt with a potion (drink first), 3 drinking, 4 mid blow / other action, 5 free
-                        const int why = now < d.staggerUntil ? 0 : now < dc.blockRestUntil ? 1 : d.act == Act::Drink && now < d.actEnd ? 3 : (d.c.hp < dc.gate.drinkHealthLine * d.c.hpMax && dc.book.kit.potionsHealth > 0) ? 2 : now < d.actEnd ? 4 : 5;
+                    else { const Ctl& dc = ctl[0];   // WHY the blow found no guard (--guard-why): 0 staggered, 1 the rest after a hold, 2 hurt with a potion (drink first), 3 drinking, 4 mid blow / other action, 5 free, 6 free, but his stamina is empty (guardBreak)
+                        const int why = now < d.staggerUntil ? 0 : now < dc.blockRestUntil ? 1 : d.act == Act::Drink && now < d.actEnd ? 3 : (d.c.hp < dc.gate.drinkHealthLine * d.c.hpMax && dc.book.kit.potionsHealth > 0) ? 2 : now < d.actEnd ? 4 : !g_guardBreak || d.c.sp > 0.0f ? 5 : 6;
                         ++t.ung2[why]; } } }   // Q-S-5 tally (the guard is up when the blow lands: the same test as the block below)
             // SIM V3 (blockdir): the guard covers an arc in front of him (InArc). Every melee blow a foe lands on the subject is tallied by what it met.
             const bool guardUp = now < d.blockUntil && !ranged, inArc = !g_v3.blockdir || InArc(d, a);
             if (d.ctl == 0 && !ranged && a.role == Role::Foe) { ++t.inc; if (guardUp && inArc) ++t.incGuard; else if (guardUp) ++t.incArc; else ++t.incDown; }
-            if (guardUp && inArc) {   // MODEL block: shield 0.45 + 0.30 x skill, weapon 0.30 + 0.20 x skill; a power attack halves it (fBlockPowerAttackMult)
-                const bool shieldUp = d.spec->shield && !LeftHeld(d);   // SIM V3 (hands): a spell on his left hand = no shield on that arm
-                const float sk = d.spec->Skill(kAvBlock) / 100.0f; float bf = shieldUp ? 0.45f + 0.30f * sk : 0.30f + 0.20f * sk;
-                if (power) bf *= r.blockPowMult;
-                blockedFrac = std::min(0.85f, bf); dmg *= 1.0f - blockedFrac; blocked = true;
-                if (!power && shieldUp && RP(d, 8, 0.25f)) Stagger(a, TM::recoil, &d);
+            if (g_ownGuard && !ranged && (d.ctl >= 0 || d.role == Role::Foe) && (d.spec->shield || d.spec->melee.Has())) {   // how often a blow finds a guard, by what he holds
+                const std::size_t k = (d.ctl >= 0 ? 0u : 3u) + (d.spec->shield ? 0u : d.spec->melee.TwoH() ? 1u : 2u); ++t.metN[k]; if (guardUp && inArc) ++t.metG[k]; }
+            if (guardUp && inArc) {
+                const bool shieldUp = ShieldUp(d); blockedFrac = BlockShare(d, power); blocked = true;
+                if (g_blockStamina || g_guardBreak) PayBlock(d, dmg * a.dmgScale, blockedFrac);
+                dmg *= 1.0f - blockedFrac;
+                if (!power && shieldUp && RP(d, 8, 0.25f)) Stagger(a, TM::recoil, &d, true);
             }
             dmg *= a.dmgScale * (1.0f - ArmorMitigation(r, ArmorOf(d), d.spec->pieces));
             if (d.role == Role::Player) dmg *= r.diffToPC;
@@ -1260,20 +1327,20 @@ namespace Sim {
             ++t.prioActs; if (PrioTag(tg.tag)) ++t.prioOnPrio;
         }
         void StartSwing(Body& x, Body& tg, Act kind, bool fromIaus) {
-            const Weapon& w = x.spec->melee; const bool power = kind == Act::Power;
+            const Weapon& w = x.spec->melee; const bool power = kind == Act::Power; x.ownGuarded = false;
             float base = !w.Has() ? TM::swingCreature : w.TwoH() ? TM::swing2H : TM::swing1H;
             float dur = base / std::max(0.3f, w.Has() ? w.speed : 1.0f), hf = TM::hitFrac;
             if (power) { dur *= TM::powerMult; hf = TM::powerHitFrac; x.c.sp = std::max(0.0f, x.c.sp - PowerStamina(D->rules, w)); x.regenAt[2] = now + D->rules.delaySp + dur; if (x.ctl == 0) { ++t.powerAttacks; if (fromIaus) ++t.powIaus; } }
-            if (kind == Act::Bash) { dur = TM::bash; hf = TM::bashHitFrac; x.c.sp = std::max(0.0f, x.c.sp - 20.0f); }
-            x.act = kind; x.actTarget = tg.c.id; x.hitAt = now + dur * hf; x.actEnd = now + dur; x.actIaus = fromIaus; x.swingDist = Dist(x, tg);
+            if (kind == Act::Bash) { dur = TM::bash; hf = TM::bashHitFrac; x.c.sp = std::max(0.0f, x.c.sp - BashCost()); }
+            x.act = kind; x.actTarget = tg.c.id; x.hitAt = now + dur * hf; x.actEnd = now + dur; x.ownBlow = dur; x.actIaus = fromIaus; x.swingDist = Dist(x, tg);
             if (x.ctl == 0 && kind != Act::Bash) { ++t.atkStarted; NotePrio(x, tg); }   // sim batch T2: powShare% and prio% count STARTED attacks
             if (x.ctl >= 0 && kind != Act::Bash) { Ctl& c = ctl[static_cast<std::size_t>(x.ctl)]; c.atkWin[c.atkAt] = power ? 1 : 0; c.atkAt = (c.atkAt + 1) % 8; c.atkN = std::min(8, c.atkN + 1); }   // ch.18: one STARTED attack
             Action(x, w.anim == 2 ? dg.soundSilent : dg.soundNormal);   // MODEL: a dagger's detection sound level is Silent, any other swing Normal
             if (move && x.ctl >= 0 && g_road == Road::Strict) StrictLunge(*this, x, tg, power);
-            // the defender may read the swing and block it (MODEL: 0.20 x defensive mult, + 0.25 with a shield)
-            if (kind != Act::Bash && Up(tg) && !Busy(tg) && tg.spec->hasStyle && (tg.spec->shield || tg.spec->melee.Has()) && !tg.rangedMode && !tg.casterMode && tg.c.targetId == x.c.id) {
+            // the defender may read the swing and block it (MODEL: 0.20 x defensive mult, + 0.25 with a shield). Under g_ownGuard the player model only: everyone else's AI asks for itself (OwnGuard)
+            if (kind != Act::Bash && (!g_ownGuard || tg.role == Role::Player) && Up(tg) && !Busy(tg) && tg.spec->hasStyle && (tg.spec->shield || tg.spec->melee.Has()) && !tg.rangedMode && !tg.casterMode && tg.c.targetId == x.c.id) {
                 const float p = std::clamp(0.20f * StyleOf(tg).def + (tg.spec->shield && !LeftHeld(tg) ? 0.25f : 0.0f), 0.0f, 0.75f);
-                if (RP(tg, 13, p)) { tg.act = Act::Block; tg.blockUntil = x.hitAt + 0.15; tg.actEnd = tg.blockUntil; tg.c.blocking = true; }
+                if (RP(tg, 13, p) && CanGuard(tg, &x)) { tg.act = Act::Block; tg.blockUntil = x.hitAt + 0.15; tg.actEnd = tg.blockUntil; tg.c.blocking = true; }
             }
         }
         // Releases the pending action of x at its hit frame.
@@ -1849,13 +1916,14 @@ namespace Sim {
             if (d > reach * 0.9f || tg->c.outOfMeleeReach || (env && !EnvMeleeClear(*this, x, *tg))) { if (!tg->c.outOfMeleeReach) Move(x, slotX, slotY, x.spec->run, false, tg); else if (d > 400) Move(x, tg->c.x, tg->c.y, x.spec->run * 0.5f, false, tg); return; }
             if (now < x.think) { if ((slotX != tg->c.x || slotY != tg->c.y) && std::hypot(slotX - x.c.x, slotY - x.c.y) > 60.0f) Move(x, slotX, slotY, x.spec->run * 0.55f, false, tg); return; }
             const bool tgBlocking = now < tg->blockUntil, tgStag = now < tg->staggerUntil, tgCasting = tg->act == Act::Cast && tg->hitAt >= 0;
+            if (OwnGuard(x, *tg)) return;
             const Weapon& w = x.spec->melee;
             Act kind = Act::Swing;
             // Before batch S the lab let only a class with a power row or share power attack on its own. Card C8 as built (apmf/AttackMix.cpp):
             // a class with NO ch.18 rule files nothing, so the engine draws its own power attacks; a rule only denies (MixGate).
             const bool mix = c && g_t2.c8;
             const bool engPower = mix || !c || c->gate.powerAttack || !c->gate.resolved;
-            if (x.spec->shield && (tgCasting || tgBlocking) && RP(x, 32, std::clamp(0.18f * st.bash, 0.0f, 0.6f)) && x.c.sp >= 20) kind = Act::Bash;
+            if (x.spec->shield && (tgCasting || tgBlocking) && RP(x, 32, std::clamp(0.18f * st.bash, 0.0f, 0.6f)) && x.c.sp >= BashCost()) kind = Act::Bash;
             else if (engPower && x.c.sp >= PowerStamina(r, w) && RP(x, 33, std::clamp(0.12f * st.off * (c ? c->powerShare : 1.0f) * (tgBlocking ? 1.5f * st.powBlocking : 1.0f) * (tgStag ? 1.3f * st.powStaggered : 1.0f), 0.0f, 0.6f))) kind = Act::Power;
             if (mix && kind != Act::Bash) kind = MixGate(x, *c, kind, w);
             if (x.ctl == 0 && kind == Act::Power) ++t.engPower;
@@ -2029,6 +2097,7 @@ namespace Sim {
                 if (x.role == Role::Foe && now < x.fleeUntil && Dist(x, b[0]) > 4096.0f) { x.alive = false; ++t.escaped; if (trace) std::fprintf(trace, "%7.2f  ESCAPED %s (%u)\n", now, x.c.name.c_str(), x.c.id); continue; }   // a routed foe past the chase cap has left the fight
                 if (now >= x.ctrlUntil) x.c.paralysed = false;
                 if (now >= x.fleeUntil) x.c.fleeing = now < x.retreatUntil;
+                if (g_ownGuard) OwnGuardStep(x);
                 if (now >= x.blockUntil) x.c.blocking = false;
                 if (now >= x.tauntUntil) x.c.taunted = false;
                 // field 1117 A2 (cast/HealRoad.cpp: "the recipient is at full health"): a heal claim is RELEASED when its recipient is full, unless a cast is
@@ -2065,7 +2134,7 @@ namespace Sim {
                 if (Busy(x)) {
                     if (g_v3.blockdir && x.act == Act::Block && now < x.blockUntil) { const Ctl* bc = x.ctl >= 0 ? &ctl[static_cast<std::size_t>(x.ctl)] : nullptr;   // SIM V3: behind his guard he keeps facing his combat target (MODEL)
                         if (const Body* bt = Find(bc && bc->steer ? bc->steer : x.c.targetId); bt && Up(*bt)) Face(x, bt->c.x, bt->c.y); }
-                    if (x.ctl >= 0 && ((now < x.actEnd && (x.act == Act::Swap || x.act == Act::Drink || x.act == Act::Cast)) || x.stream.live || now < x.reDrawUntil) && now >= x.staggerUntil && now >= x.ctrlUntil) {
+                    if (x.ctl >= 0 && ((now < x.actEnd && (x.act == Act::Swap || x.act == Act::Drink || x.act == Act::Cast || (g_ownGuard && x.act == Act::Block && !x.actIaus))) || x.stream.live || now < x.reDrawUntil) && now >= x.staggerUntil && now >= x.ctrlUntil) {
                         if (g_t2.feet) Feet(x);                                                           // Q-SIM-5: his feet go on under every deliberate movement
                         else if (ctl[static_cast<std::size_t>(x.ctl)].runPhase) RunMove(x, ctl[static_cast<std::size_t>(x.ctl)]);   // --feet-stop: only a G3 run did (section 30.2)
                     }

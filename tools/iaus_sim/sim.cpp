@@ -72,7 +72,7 @@ namespace {
             S(overkill); S(iausDmg); S(overheal); S(healTotal); S(healCasts); S(doubleHeals);
             S(foeCasts); S(foeCastsInterrupted); S(interruptsByFollowers);
             S(elemCasts); S(resistedCasts); S(weakCasts); S(weakOpp); S(immuneCasts); S(splashAllyHits); S(areaCasts);
-            S(ctrlCasts); S(ctrlFails); S(ctrlFailFirst); S(ctrlFailRepeat); S(ctrlFailRider); S(atkStarted); S(powIaus); S(prioActs); S(prioOnPrio); S(contactCornerSec); S(contactRushSec); S(contactChosenSec); S(contactUnknownSec); S(ctrlOnControlled); S(hitsOnControlled); S(powOnControlled); S(powerAttacks); S(powerWhiffs); S(inc2); S(guard2); for (int k = 0; k < 6; ++k) S(ung2[k]); S(regroups); S(grounds); S(blocks); S(bashes);
+            S(ctrlCasts); S(ctrlFails); S(ctrlFailFirst); S(ctrlFailRepeat); S(ctrlFailRider); S(atkStarted); S(powIaus); S(prioActs); S(prioOnPrio); S(contactCornerSec); S(contactRushSec); S(contactChosenSec); S(contactUnknownSec); S(ctrlOnControlled); S(hitsOnControlled); S(powOnControlled); S(powerAttacks); S(powerWhiffs); S(inc2); S(guard2); for (int k = 0; k < 7; ++k) S(ung2[k]); S(regroups); S(grounds); S(blocks); S(bashes);
             S(playerPressureSec); S(peelSum); S(peelN); S(peelMiss); S(tgtSwitches); S(tauntsOutmatched); S(tauntThenDown); S(tauntSaves);
             S(arrowsShot); S(arrowsHit); S(dodgeTries); S(dodges); S(aimCorrected); S(blockRenewals); S(powRefused); S(backOffs); S(backOffArrived); S(steps); S(stepArrived); S(stepRevealed); S(averted); S(avertKept); S(raises); S(mixPowerDenied); S(mixNormalDenied); S(mixFloorLifted); S(leashTurns); S(engPower); S(dndRuns); S(guardSec); S(feetSec); S(runsBegun); S(runsSafe); S(runDmg); S(runSafeSec); S(runLenSec); S(runDmgAfter5); S(wpnHits); S(sneakHits); S(flankHits); S(hides); S(hideOk); S(hideFail); S(flees); S(fleeHealed); S(fleeArrived); S(fleeFail); S(runDowns); S(stealthTry); S(stealthMiss); S(runSec); S(holdSec); S(fleeHpGain); S(firstHits); S(sneakOpens); S(healAtN); S(sneakDmg); S(hiddenSec); S(sneakSec); S(tgtDistSum); S(playerDistSum); S(contactSec); S(goInBadSec); S(summonSec); S(undeadDmg); S(healAtSum); S(cloakSec); S(posN); S(tgtDistN);
             for (std::size_t i = 0; i < 10; ++i) { s.decBandSec[i] += t.decBandSec[i]; s.decBandLoss[i] += t.decBandLoss[i]; s.decLethal[i] += t.decLethal[i]; s.decToDownSec[i] += t.decToDownSec[i]; s.decCross[i] += t.decCross[i]; s.decDownAfter[i] += t.decDownAfter[i]; }
@@ -80,7 +80,7 @@ namespace {
             for (int k = 0; k < 4; ++k) S(drawnSec[k]); for (int k = 0; k < 3; ++k) S(nearOnMeSec[k]); S(drawSpoiled); S(pointBlankShots);
             // sim v3
             S(castPick); S(castFired); S(castNoLos); S(castLofHeld); S(castLofExpired); S(castNotBuilt); S(castDirect); S(castThrash); S(castLost); S(beats); S(beatLof); S(beatNoLos); S(streams); S(castLofSec); S(claimSec); S(streamSec);
-            S(capLaps); S(capDropLaps); S(capStarveLaps); S(capWaived); S(capSum); S(inc); S(incGuard); S(incArc); S(incDown); S(handLostSec); S(handLostDmg); S(reDraws);
+            S(capLaps); S(capDropLaps); S(capStarveLaps); S(capWaived); S(capSum); S(inc); S(incGuard); S(incArc); S(incDown); S(blk); S(brk); S(blkAll); S(brkAll); S(blkNoSp); S(blkSp); S(blkCost); S(ownGuards); for (std::size_t k = 0; k < 6; ++k) { S(metN[k]); S(metG[k]); } S(handLostSec); S(handLostDmg); S(reDraws);
             S(castUnfired); S(castRepeat); S(castDeferred); S(healFullExit); S(unfiredSec); S(capKept); S(selfHealN); S(selfHealLowN); S(healLateN); S(selfHealAtSum); S(healYield); S(firstHitN); S(firstHitSum); S(offPickN); S(offPickDmg); S(offPickCost); S(healPickN); S(healPickSize); S(healPickConc); S(healPickSelf);   // sim mirror batch 11-17
             S(areaUpSec); S(areaFoeSec); S(areaAllySec); S(areaOutSec); S(areaRecast); S(areaOwnCasts); S(strafes);
             if (t.minTgtDist < 1e8) { minTgtSum += t.minTgtDist; ++minTgtN; }
@@ -147,7 +147,7 @@ namespace {
           m["hideOk%"] = pct(double(s.hideOk), double(s.hides)); m["hideFail%"] = pct(double(s.hideFail), double(s.hides)); m["flee/f"] = double(s.flees) / n; m["fleeHealed%"] = pct(double(s.fleeHealed), double(s.flees)); m["fleeFail%"] = pct(double(s.fleeFail), double(s.flees));
           // T2 batch S (section 31)
           m["dodge%"] = pct(double(s.dodges), double(s.dodgeTries)); m["dodge/f"] = double(s.dodges) / n; m["aimFix%"] = pct(double(s.aimCorrected), double(s.arrowsShot)); m["arrowHit%"] = pct(double(s.arrowsHit), double(s.arrowsShot));
-          m["guard2%"] = pct(double(s.guard2), double(s.inc2)); { static const char* kn[6] = { "ung2stagger%", "ung2rest%", "ung2hurt%", "ung2drink%", "ung2busy%", "ung2free%" }; if (g_guardWhy) for (int k = 0; k < 6; ++k) m[kn[k]] = pct(double(s.ung2[k]), double(s.inc2)); } m["inc2/f"] = double(s.inc2) / n; m["guard%"] = 100.0 * s.guardSec / up; m["block/f"] = double(s.blocks) / n; m["powRefused/f"] = double(s.powRefused) / n; m["backOff/f"] = double(s.backOffs) / n; m["backOffOk%"] = pct(double(s.backOffArrived), double(s.backOffs));
+          m["guard2%"] = pct(double(s.guard2), double(s.inc2)); { static const char* kn[7] = { "ung2stagger%", "ung2rest%", "ung2hurt%", "ung2drink%", "ung2busy%", "ung2free%", "ung2pay%" }; if (g_guardWhy) for (int k = 0; k < (g_guardBreak ? 7 : 6); ++k) m[kn[k]] = pct(double(s.ung2[k]), double(s.inc2)); } m["inc2/f"] = double(s.inc2) / n; m["guard%"] = 100.0 * s.guardSec / up; m["block/f"] = double(s.blocks) / n; m["powRefused/f"] = double(s.powRefused) / n; m["backOff/f"] = double(s.backOffs) / n; m["backOffOk%"] = pct(double(s.backOffArrived), double(s.backOffs));
           m["step/f"] = double(s.steps) / n; m["stepOk%"] = pct(double(s.stepArrived), double(s.steps)); m["stepSeen%"] = pct(double(s.stepRevealed), double(s.steps)); m["averted/f"] = double(s.averted) / n; m["avertKept/f"] = double(s.avertKept) / n;
           m["raise/f"] = double(s.raises) / n; m["mixPowDeny/f"] = double(s.mixPowerDenied) / n; m["mixNormDeny/f"] = double(s.mixNormalDenied) / n; m["mixLift/f"] = double(s.mixFloorLifted) / n; m["leashTurn/f"] = double(s.leashTurns) / n; m["engPower/f"] = double(s.engPower) / n; m["feet%"] = 100.0 * s.feetSec / up;
           m["run/f"] = double(s.runsBegun) / n; m["runSafe%"] = pct(double(s.runsSafe), double(s.runsBegun)); m["runSafe.s"] = s.runsSafe ? s.runSafeSec / double(s.runsSafe) : -1; m["runLen.s"] = s.runsBegun ? s.runLenSec / double(s.runsBegun) : -1;
@@ -179,6 +179,11 @@ namespace {
           m["dl.claim.s"] = s.castFired ? s.claimSec / double(s.castFired) : -1; m["dl.beatLof%"] = pct(double(s.beatLof), double(s.beats + s.beatLof + s.beatNoLos)); m["dl.stream.s"] = s.streams ? s.streamSec / double(s.streams) : -1;
           m["cap.mean"] = s.capLaps ? s.capSum / double(s.capLaps) : -1; m["cap.drop%"] = pct(double(s.capDropLaps), double(s.capLaps)); m["cap.starve%"] = pct(double(s.capStarveLaps), double(s.capLaps)); m["cap.waived/f"] = double(s.capWaived) / n;
           m["inc/f"] = double(s.inc) / n; m["guardAll%"] = pct(double(s.incGuard), double(s.inc)); m["arcMiss%"] = pct(double(s.incArc), double(s.inc)); m["guardDown%"] = pct(double(s.incDown), double(s.inc));
+          if (g_blockStamina || g_guardBreak) {   // the price of a blocked hit (World.h PayBlock): per fight, his stamina when it lands, what it took, the guards that broke (a MODEL: guardBreak) as a share of his blocked hits
+              m["blk/f"] = double(s.blk) / n; m["blkSp%"] = pct(s.blkSp, double(s.blk)); m["blkCost"] = s.blk ? s.blkCost / double(s.blk) : -1; m["guardBrk/f"] = double(s.brk) / n; m["guardBrk%"] = pct(double(s.brk), double(s.blk));
+              m["blkAll/f"] = double(s.blkAll) / n; m["guardBrkAll/f"] = double(s.brkAll) / n; m["blkNoSp/f"] = double(s.blkNoSp) / n; }
+          if (g_ownGuard) { m["ownGuard/f"] = double(s.ownGuards) / n;   // his own AI's guards, and the share of the melee blows a guard met, by what the man holds
+              static const char* kn[6] = { "met.fol.shield%", "met.fol.2h%", "met.fol.1h%", "met.foe.shield%", "met.foe.2h%", "met.foe.1h%" }; for (std::size_t k = 0; k < 6; ++k) m[kn[k]] = pct(double(s.metG[k]), double(s.metN[k])); }
           const double up = std::max(1e-9, s.upSec);
           m["handLost%"] = 100.0 * s.handLostSec / up; m["handLostDmg/f"] = s.handLostDmg / n; m["reDraw/f"] = double(s.reDraws) / n;
           m["area.up%"] = 100.0 * s.areaUpSec / up; m["area.foe.s/f"] = s.areaFoeSec / n; m["area.ally.s/f"] = s.areaAllySec / n; m["area.out%"] = pct(s.areaOutSec, s.areaUpSec); m["area.recast%"] = pct(double(s.areaRecast), double(s.areaOwnCasts));
@@ -876,7 +881,7 @@ static int RealMain(int argc, char** argv) {
     Loot::Opts lootOpts; std::string lootList;   // SIM V4 batch L
     std::string envFile, envSet, envClass; bool envTest = false, spotTest = false, modeCover = false, modeTest = false, digestTest = false; ModeOpts modeOpts; int modeRun = 0; GenRun gen; bool envList = false, pathGate = false; int pathReport = 0, pathOracle = 0, soloWalk = 0;   // SIM V4
     std::vector<std::string> curveSpecs;
-    int potCalibN = 0; std::string potWorthPath;
+    int potCalibN = 0; std::string potWorthPath, postureDefault;
     const char* listPath = nullptr; const char* cmp = nullptr; const char* outBase = nullptr; std::uint64_t seed = 1; int fights = 8, threads = 8; bool optPrefix = false; bool tauntVisible = true, engineCasts = true, estimates = true, scrollRoad = false, g10Sticky = false, legacy = false, mech = false, printClasses = false, printChoosable = false, oracle = false; std::string only, scenario; OracleCfg oc; int trace = -1; std::string jsonPath, label, sets, opt, rowsText, printRows, sneakProfile; bool noJson = false, listParams = false, listUses = false, optRows = false; bool utilGiven = false, kitsGiven = false, protGiven = false, utilTest = false, costTest = false, shipTest = false; bool fightsGiven = false; bool noClassRulings = false; int optFights = 0, optPasses = 2, rowCap = 5, rowEvals = 500, headlineOracle = 0, classOracle = -1, gapScen = 2, gapLuck = 1, ratingN = -1; bool ratingOnly = false, gapDump = false, spellRegret = false, gapIausOnly = false; std::vector<std::string> altSets; int logiN = 0, logiK = 8; std::string logiPolicy = "baseline"; std::string logiUses; bool logiScore = false; int declineN = 0, damageN = 0;
     bool printShipped = false; for (int i = 1; i < argc; ++i) printShipped |= !std::strcmp(argv[i], "--print-shipped");
     if (!Ship::Begin(argc, argv, printShipped)) return 2;   // the mode is the base; every argument below moves one thing on top of it
@@ -907,6 +912,7 @@ static int RealMain(int argc, char** argv) {
             if (!known || g_residue.selectorLag < 0.05f) { std::fprintf(stderr, "--residue <name>=<v >= 0>:"); for (const ResidueRow& r : kResidue) std::fprintf(stderr, " %s (%g, %g to %g, %s)", r.name, static_cast<double>(Residue{}.*r.f), static_cast<double>(r.lo), static_cast<double>(r.hi), r.by); std::fprintf(stderr, "\n"); return 2; } }
         else if (!std::strcmp(argv[i], "--move-caps") && i + 1 < argc) { const std::string v = std::string(",") + argv[++i] + ","; g_moveCaps.kite = v.find(",kite,") != std::string::npos; g_moveCaps.disengage = v.find(",disengage,") != std::string::npos; if (v.find(",strict,") == std::string::npos) { std::fprintf(stderr, "--move-caps strict[,kite][,disengage]\n"); return 2; } }
         else if (!std::strcmp(argv[i], "--ship") && i + 1 < argc) ++i;                    // read by Ship::Begin
+        else if (!std::strcmp(argv[i], "--posture-default") && i + 1 < argc) postureDefault = argv[++i];   // LoreRim.combatmods.json: the race and weapon tables a world without a posture meter of its own is given under posture=all (Load.h ApplyPosture). Unused otherwise
         else if (!std::strcmp(argv[i], "--ship-set") && i + 1 < argc) { if (!Ship::Set(argv[++i])) return 2; }
         else if (!std::strcmp(argv[i], "--print-shipped")) {}                             // answered after the arguments
         else if (!std::strcmp(argv[i], "--spot-test")) spotTest = true;
@@ -1120,7 +1126,8 @@ static int RealMain(int argc, char** argv) {
         else { std::fprintf(stderr, "usage: run.sh [--list sim.json] [--curve <class>:<family>.<cons>.<param>=<v>] [--seed N] [--fights N] [--threads N] [--compare baseline] [--baseline out] [--taunt-visible] [--no-engine-casts] [--g10-sticky] [--classes legacy|real|slug,slug] [--profiles mech] [--print-classes] [--scenario all|name,name [--oracle [--oracle-k N] [--oracle-h S] [--no-ext]] [--trace N]] [--json path|--no-json] [--label text] [--class-oracle N] [--gap-scenarios N] [--rating N] [--rating-only] [--seeds a,b,c] [--opt p,q [--opt-passes N] [--opt-fights N] [--opt-class slug]]\n"); return 2; } }
     if (printShipped) { Ship::Print(); return 0; }
     estimates = !g_noEstimates;
-    std::fprintf(stderr, "%s\n", Ship::Line().c_str());   // every run says which game it played (stderr: stdout of --ship legacy stays byte for byte)
+    const bool sayLater = g_posture == 2 && !listParams && !listUses;   // the line then names the posture meter the world was given, so its data is read first
+    if (!sayLater) std::fprintf(stderr, "%s\n", Ship::Line().c_str());   // every run says which game it played (stderr: stdout of --ship legacy stays byte for byte)
     if (listParams) { ListParams(); return 0; }
     if (listUses) {   // one line per (family, consideration) the catalogue scores: what a per-class curve override can reach (tools/iaus_sim/edge_search.py wide)
         static const char* kn[] = { "Lin", "Pow", "Logi", "Inv", "Bin", "Piece" }; const Tuning& t0 = MFO::Iaus::DefaultTuning();
@@ -1147,6 +1154,8 @@ static int RealMain(int argc, char** argv) {
     if (logiScore && logiPolicy != "iaus") { std::fprintf(stderr, "--logi-score needs --logi-policy iaus\n"); return 2; }
     if (Logi::g_logiConsumables && (logiUses.empty() || !Logi::LoadUses(logiUses))) { std::fprintf(stderr, "--logi-consumables needs a readable --logi-uses <file> (the combat world's uses per fight, CONSUSE)\n"); return 2; }
     Data Dm = listPath ? LoadData(listPath) : BuiltinData();
+    if (!ApplyPosture(Dm, postureDefault)) return 2;
+    Ship::g_ship.world = PostureLabel(Dm); if (sayLater) std::fprintf(stderr, "%s\n", Ship::Line().c_str());
     // The potion-worth table of this world: the committed built-in one, a list's own (--potion-worth <file>), or the older fixed rate.
     // A list run WITHOUT its table is refused a silent fallback: it prices potions with the built-in world's worth and says so in the headline.
     if (!potWorthPath.empty()) { const auto sl = potWorthPath.find_last_of('/'); g_potTag = "+potworth=" + (sl == std::string::npos ? potWorthPath : potWorthPath.substr(sl + 1)); }

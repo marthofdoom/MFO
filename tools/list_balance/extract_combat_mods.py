@@ -7,9 +7,12 @@ usage: extract_combat_mods.py --list /mnt/gaming/modlists/LoreRim --profile Ultr
 
 Modelled today (Docs/research/2026-11/iaus-sim-v2.md section 21):
   Chocolate Poise        ChocolatePoise.dll + .ini + .json  (formula: the mod's own source, doodlum/skyrim-poise)
+  Break Stagger          BreakStagger.dll + StaggerBreak.json  (its settings only; read as part of the posture meter: how long after a
+                         stagger no new one is accepted. The other timers are written down in "breakStagger" and not modelled)
   Dynamic Follower Scaling  FollowerScaling.dll + .ini       (formula: the mod's own description + its hit hook)
 A mod counts only when its DLL is in an ENABLED mod of the profile; a settings file is taken from the enabled mod with
 the highest priority that carries it (modlist.txt lists the highest priority first).
+modsSchema: 2 = the file says what Break Stagger does (iaus_sim/Load.h refuses an older one under posture=all).
 """
 import argparse
 import configparser
@@ -71,7 +74,7 @@ def main():
     name = a.name or (os.path.basename(a.list.rstrip("/")) if a.list else None)
     if not name:
         sys.exit("--name is needed with --none")
-    out = {"list": name, "poise": {"present": False}, "followerScaling": {"present": False}, "sources": {}}
+    out = {"list": name, "poise": {"present": False}, "followerScaling": {"present": False}, "breakStagger": {"present": False}, "sources": {}, "modsSchema": 2}
     if not a.none:
         mods = enabled_mods(a.list, a.profile)
         dll, m = winner(a.list, mods, "SKSE/Plugins/ChocolatePoise.dll")
@@ -100,6 +103,17 @@ def main():
                 "magicHealth": float(mag.get("Health", 0.0)),
             }
             out["sources"]["poise"] = {"dll": m, "ini": mi, "json": mj}
+        dll, m = winner(a.list, mods, "SKSE/Plugins/BreakStagger.dll")
+        if dll:
+            js, mj = winner(a.list, mods, "SKSE/Plugins/StaggerBreak.json")
+            if not js:
+                sys.exit("Break Stagger is enabled (%s) and no StaggerBreak.json was found: its own defaults are not known here" % m)
+            j = loose_json(js)
+            out["breakStagger"] = dict(j, present=True)
+            out["sources"]["breakStagger"] = {"dll": m, "json": mj}
+            sec = lambda who: float(j[who + "ImmunityTimeMs"]) / 1000.0 if j.get(who + "Enabled") else 0.0
+            if out["poise"]["present"]:
+                out["poise"].update(immuneNpcSec=sec("npc"), immunePcSec=sec("player"))
         dll, m = winner(a.list, mods, "SKSE/Plugins/FollowerScaling.dll")
         if dll:
             ini, mi = winner(a.list, mods, "SKSE/Plugins/FollowerScaling.ini")
@@ -115,7 +129,8 @@ def main():
     with open(path, "w", encoding="utf-8") as f:
         json.dump(out, f, indent=1)
     p, s = out["poise"], out["followerScaling"]
-    print(f"{path}: poise {'ON base %.1f regen %.3f weight %.2f races %d' % (p['baseMult'], p['regenRate'], p['weight'], len(p['races'])) if p['present'] else 'absent'}; "
+    b = out["breakStagger"]
+    print(f"{path}: break stagger {'npc %d ms, player %d ms' % (b.get('npcImmunityTimeMs', 0), b.get('playerImmunityTimeMs', 0)) if b['present'] else 'absent'}; poise {'ON base %.1f regen %.3f weight %.2f races %d' % (p['baseMult'], p['regenRate'], p['weight'], len(p['races'])) if p['present'] else 'absent'}; "
           f"follower scaling {'ON mode %d reduction %.0f%%' % (s['mode'], s['reduction']) if s['present'] else 'absent'}")
 
 
