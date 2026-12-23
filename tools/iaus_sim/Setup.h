@@ -121,8 +121,8 @@ namespace Sim {
     // The last step of a build: his attribute split and his clothes (Dress.h). who: his place in the fight (0 the player, 1 the subject, 2 .. the others), a constant key of
     // its own beside the fight's seed, so no draw of the fight moves and every arm is offered the same pieces. named: his body is a record's.
     inline void DressBuild(const Data& D, FollowerBuild& fb, Cls fam, const KitChoice& kc, bool casts, std::uint64_t seed, int who, bool named = false, Dressed* out = nullptr) {
-        const bool split = g_hmsSplit && who > 0 && !named, gear = g_gear && D.gear; if (!split && !gear) return;
-        const std::vector<SimSpell>* own = casts && who > 0 ? &fb.spells : nullptr; const Power p0 = PowerOf(D, fb.spec, own);
+        const bool mate = who > 0 || g_playerFollower, split = g_hmsSplit && mate && !named, gear = g_gear && D.gear; if (!split && !gear) return;
+        const std::vector<SimSpell>* own = casts && mate ? &fb.spells : nullptr; const Power p0 = PowerOf(D, fb.spec, own);
         if (split) { float pool[3] = { fb.spec.hp, fb.spec.mp, fb.spec.sp }; SplitHms(D, fb, fam, pool); fb.spec.hp = pool[0]; fb.spec.mp = pool[1]; fb.spec.sp = pool[2]; }
         if (gear) { Dressed own1; const bool note = g_gearFacts && who == 1; if (note && !out) out = &own1; Dress(D, fb, fam, kc, casts, GearMix(seed ^ GearMix(0x6EA2ULL + static_cast<std::uint64_t>(who))), who, named, out); if (note) NoteOutfit(D, *out, kc.heavy); }
         const Power p1 = PowerOf(D, fb.spec, own); fb.spec.strHp = static_cast<double>(p0.hpEff) / static_cast<double>(p1.hpEff); fb.spec.strDps = static_cast<double>(p0.dps) / static_cast<double>(p1.dps);
@@ -144,7 +144,8 @@ namespace Sim {
         std::vector<std::pair<double, std::shared_ptr<const ActorSpec>>> late;   // (seconds, spec): foes that join later
         std::vector<std::string> lateTags;
         float playerHp = 1, subjectHp = 1, subjectMp = 1;   // scenario start fractions
-        int   playerPotions = 4; int subjectPotionsH = -1;  // -1 = the random kit
+        static constexpr int kPlayerPotions = 4;            // the scripted player's bag
+        int   playerPotions = kPlayerPotions; int subjectPotionsH = -1;  // -1 = the random kit
         // The rating battery (Rating.h): everything a fight draws that must NOT depend on the rated class.
         int   subjectPotionsM = -1, subjectPotionsS = -1, subjectArrows = -1;   // -1 = the random kit
         const SimClass* refCls = nullptr;                   // targetRatio is met against a REFERENCE party whose subject is this class (same level, same seed), so the foes' scale never reads the rated class
@@ -200,11 +201,14 @@ namespace Sim {
     // unlock. g_rowPrefix > 0 forces the prefix length for every follower (the prefix search), g_forceRank the subject's rank.
     inline int g_rowPrefix = 0, g_forceRank = 0;
     [[nodiscard]] inline int CombatSlotsForRank(int rank) { static constexpr int k[6] = { 0, 3, 5, 7, 9, 12 }; return k[std::clamp(rank, 1, 5)]; }
-    inline void AddFollower(Fight& F, const Data& D, const SimClass& sc, int level, int rank, float x, float y, Rng& R, float worn, const std::vector<std::string>* ensure = nullptr) {
+    // ONE MEMBER OF THE PARTY: his body into the fight, his controller back. Every follower is built here, and so is the player under g_playerFollower (player = true: he is F.b[0],
+    // never the subject). S: the draws after his build (how worn he is, his seed, his window). TO CHANGE WHAT A FOLLOWER IS: here, and the player changes with him.
+    [[nodiscard]] inline Ctl MakeFollower(Fight& F, const Data& D, const SimClass& sc, int level, int rank, float x, float y, Rng& R, Rng& S, float worn, const std::vector<std::string>* ensure = nullptr, bool player = false) {
+        const bool subject = F.ctl.empty() && !player; const int who = player ? 0 : static_cast<int>(F.ctl.size()) + 1;
         std::vector<std::string> taught;   // --teach: the subject only, a casting class only
-        if (F.ctl.empty() && !g_teach.empty() && sc.gate.spellsOnClass) { if (ensure) taught = *ensure; for (const std::string& t : g_teach) taught.push_back(t); ensure = &taught; }
-        auto fb = std::make_shared<FollowerBuild>(BuildFollower(D, sc.fam, sc.kit, sc.gate, level, R, true, ensure));
-        if (F.ctl.empty() && !g_namedFollower.empty()) {   // batch 3 sanity cell: the subject from a named record (the spec compiled nearest his level)
+        if (subject && !g_teach.empty() && sc.gate.spellsOnClass) { if (ensure) taught = *ensure; for (const std::string& t : g_teach) taught.push_back(t); ensure = &taught; }
+        auto fb = std::make_shared<FollowerBuild>(BuildFollower(D, sc.fam, sc.kit, sc.gate, level, R, true, ensure, player));
+        if (subject && !g_namedFollower.empty()) {   // batch 3 sanity cell: the subject from a named record (the spec compiled nearest his level)
             const auto it = D.named.find(g_namedFollower);
             if (it == D.named.end() || it->second.empty()) { std::fprintf(stderr, "--named-follower %s: not in this world's sim.json (compile_world.py with extract_world.py --named)\n", g_namedFollower.c_str()); std::exit(2); }
             int best = -1, bd = 1 << 30; for (const auto& [lv, si] : it->second) if (si >= 0 && std::abs(lv - level) < bd) { bd = std::abs(lv - level); best = si; }
@@ -220,11 +224,11 @@ namespace Sim {
             a.powMult = a.melee.Has() ? PerkBest(D.pPower, std::to_string(a.melee.skill), a.Skill(a.melee.skill)) : 1.0f;
             a.rangedAtkMult = a.ranged.Has() ? PerkBest(D.pAttack, std::to_string(a.ranged.skill), a.Skill(a.ranged.skill)) : -1.0f;
         }
-        DressBuild(D, *fb, sc.fam, sc.kit, sc.gate.spellsOnClass, F.avSeed, static_cast<int>(F.ctl.size()) + 1, F.ctl.empty() && !g_namedFollower.empty());
-        auto spec = std::make_shared<ActorSpec>(fb->spec); spec->name = F.ctl.empty() ? "Follower" : "Follower" + std::to_string(F.ctl.size() + 1);
-        Body& b = F.Add(Role::Follower, spec, x, y); b.ctl = static_cast<int>(F.ctl.size()); b.arrows = fb->book.kit.arrows + fb->book.kit.bolts;
-        if (worn > 0) { b.c.hp *= R.U(1.0f - worn, 1.0f); b.c.mp *= R.U(1.0f - worn, 1.0f); }
-        Ctl c; c.body = static_cast<int>(F.b.size()) - 1; c.fam = sc.fam; c.gate = sc.gate; c.profile = sc.profile; if (ProfileHook()) ProfileHook()(c.profile);
+        DressBuild(D, *fb, sc.fam, sc.kit, sc.gate.spellsOnClass, F.avSeed, who, subject && !g_namedFollower.empty());
+        auto spec = std::make_shared<ActorSpec>(fb->spec); spec->name = player ? "Player" : subject ? "Follower" : "Follower" + std::to_string(F.ctl.size() + 1);
+        Body& b = F.Add(player ? Role::Player : Role::Follower, spec, x, y); b.ctl = static_cast<int>(F.ctl.size()); b.arrows = fb->book.kit.arrows + fb->book.kit.bolts;
+        if (worn > 0) { b.c.hp *= S.U(1.0f - worn, 1.0f); b.c.mp *= S.U(1.0f - worn, 1.0f); }
+        Ctl c; c.body = static_cast<int>(F.b.size()) - 1; c.fam = sc.fam; c.gate = sc.gate; c.profile = sc.profile; if (ProfileHook() && !player) ProfileHook()(c.profile);
         c.forbid = sc.forbid; c.sneakClass = sc.sneakAlways; c.flank = sc.flank; c.cloak = sc.cloak; c.nearPlayer = sc.nearPlayer; c.entryOdds = sc.entryOdds; c.goIn = sc.goIn; c.partyPct = sc.partyPct; c.sneakAtkClass = sc.sneakAtkClass; c.noiseClass = sc.noiseClass;
         if (StealthModel() && sc.sneakAlways) { b.stealthy = true; b.sneaking = g_sneakInCombat; b.rec.sp = F.dg.spMax; }   // G1: the sneak classes hold the stance for the whole fight
         c.armorWeight = static_cast<float>(fb->spec.pieces) * (sc.kit.heavy ? 9.0f : 3.0f);   // MODEL (Detect.h In::weight)
@@ -238,15 +242,21 @@ namespace Sim {
                 c.reach.Observe(b.c.id, kReachWeapon, kReachSeedEdge, 1u, std::max(0.0f, d - MFO::Iaus::ReachBook::kRefRadius), hit); }
         }
         MfoPackage(sc, c);
-        if (PackageHook() && F.ctl.empty()) PackageHook()(c);   // the package under search (the subject only)
+        if (PackageHook() && subject) PackageHook()(c);   // the package under search (the subject only)
+        if (player) c.leash = c.leashScale = 0.0f;        // nobody leads him: the leash is measured from him
         c.build = fb; c.book = fb->book; Fight::RepriceBook(c, b);
-        c.active.resize(fb->spells.size()); c.summonUntil.assign(fb->spells.size(), 0.0); c.rank = static_cast<std::uint8_t>(rank); c.seed = R.g();
-        c.window = static_cast<double>(g_suppressWindow) * (0.88 + 0.24 * R.U(0.0f, 1.0f));   // g_suppressWindow x (0.88 + 0.24 Temperament), Engine::MakeTick
+        c.active.resize(fb->spells.size()); c.summonUntil.assign(fb->spells.size(), 0.0); c.rank = static_cast<std::uint8_t>(rank); c.seed = S.g();
+        c.window = static_cast<double>(g_suppressWindow) * (0.88 + 0.24 * S.U(0.0f, 1.0f));   // g_suppressWindow x (0.88 + 0.24 Temperament), Engine::MakeTick
         c.drawn = sc.fam == Cls::Ranged && fb->spec.ranged.Has() ? PostureKind::Bow : sc.fam == Cls::Mage ? PostureKind::None : fb->spec.melee.Has() ? PostureKind::Melee : PostureKind::None;
         c.potH = fb->potH; c.potM = fb->potM; c.potS = fb->potS; for (int i = 0; i < 3; ++i) c.potDur[i] = fb->potDur[i];
         c.worth = PotWorthFor(sc.name);
-        F.ctl.push_back(std::move(c));
+        return c;
     }
+    inline void AddFollower(Fight& F, const Data& D, const SimClass& sc, int level, int rank, float x, float y, Rng& R, float worn, const std::vector<std::string>* ensure = nullptr) {
+        Ctl c = MakeFollower(F, D, sc, level, rank, x, y, R, R, worn, ensure); F.ctl.push_back(std::move(c));
+    }
+    // THE PLAYER'S THREE CELLS (melee, ranged, mage): the class table's first three as the game ships them, whatever row --curve or --rows searches (sim.cpp fills it). Empty = the run's own.
+    inline std::vector<SimClass> g_playerCells;
 
     inline void TagFoe(const Data& D, Body& f) {
         bool healer = false, caster = false;
@@ -388,14 +398,18 @@ namespace Sim {
 
     inline Fight BuildFight(const Data& D, const FightSpec& fs, const std::vector<SimClass>& t1) {
         Fight F; F.D = &D; F.dg = Detect::Load(D); F.R.g.seed(fs.seed); F.V.g.seed(fs.seed * 0xA24BAED4963EE407ULL + 0x9FB21C651E98DF25ULL); Rng& R = F.R; F.avSeed = fs.seed * 0xD6E8FEB86659FD93ULL + 0x2545F4914F6CDD1DULL; F.raceSeed = Fight::Mix64(fs.seed ^ 0x94D049BB133111EBULL);
-        // the player model: a T1 kit of his own, run by the same engine-AI model (no IAUS)
-        const SimClass& pc = t1[static_cast<std::size_t>(fs.playerFam)];
-        { auto pb = BuildFollower(D, pc.fam, pc.kit, pc.gate, fs.level, R); DressBuild(D, pb, pc.fam, pc.kit, pc.gate.spellsOnClass, F.avSeed, 0); auto ps = std::make_shared<ActorSpec>(pb.spec); ps->name = "Player"; ps->spells.clear();
+        // THE PLAYER, b[0]. g_playerFollower: a classless follower mate on the shipped table (Data.h lists what stays his). His controller joins F.ctl LAST, after the followers' (Fight::Followers),
+        // so ctl[0] is the subject in every fight. His draws after the build come from a stream of their own: the followers and the foes of a seed are the same with the switch on or off.
+        // Off: the script of before, a T1 kit of his own run by the engine-AI model (no IAUS).
+        const SimClass& pc = t1[static_cast<std::size_t>(fs.playerFam)]; std::vector<Ctl> led;
+        if (g_playerFollower) { Rng S; S.g.seed(fs.seed * 0x94D049BB133111EBULL + 0x9E3779B97F4A7C15ULL); led.push_back(MakeFollower(F, D, g_playerCells.size() == 3 ? g_playerCells[static_cast<std::size_t>(fs.playerFam)] : pc, fs.level, 3, 0, 0, R, S, fs.worn, nullptr, true)); if (fs.worn > 0) (void)R.U(0.0f, 1.0f); }
+        else { auto pb = BuildFollower(D, pc.fam, pc.kit, pc.gate, fs.level, R); DressBuild(D, pb, pc.fam, pc.kit, pc.gate.spellsOnClass, F.avSeed, 0); auto ps = std::make_shared<ActorSpec>(pb.spec); ps->name = "Player"; ps->spells.clear();
           Body& p = F.Add(Role::Player, ps, 0, 0); p.arrows = 80; p.potions = 4; if (fs.worn > 0) p.c.hp *= R.U(1.0f - fs.worn * 0.5f, 1.0f); }
         auto place = [&](Cls f) { return std::pair<float, float>{ f == Cls::Melee ? 220.0f : f == Cls::Ranged ? -300.0f : -250.0f, R.U(-220, 220) }; };
         { auto [x, y] = place(fs.cls->fam); AddFollower(F, D, *fs.cls, fs.level, fs.rank, x, y, R, fs.worn, fs.ensure.empty() ? nullptr : &fs.ensure); }
         Rng Gs; if (fs.geoSeed) Gs.g.seed(fs.geoSeed); Rng& G = fs.geoSeed ? Gs : R;   // the rating battery: a stream the subject's build never draws from
         for (const SimClass* o : fs.others) { auto [x, y] = place(o->fam); AddFollower(F, D, *o, fs.level, 3, x, y, G, fs.worn, fs.ensureOthers.empty() ? nullptr : &fs.ensureOthers); }
+        for (Ctl& c : led) { F.b[0].ctl = static_cast<int>(F.ctl.size()); F.ctl.push_back(std::move(c)); }
         const float ang = G.U(-0.4f, 0.4f), cx = fs.foeDist * std::cos(ang), cy = fs.foeDist * std::sin(ang);
         std::size_t ti = 0;
         auto addFoe = [&](std::shared_ptr<const ActorSpec> sp, float dx, float dy) {
@@ -427,7 +441,7 @@ namespace Sim {
         for (const Body& x : F.b) if (x.role == Role::Foe) { F.foeHpTotal += x.c.hpMax; ++F.t.foesFaced; }
         F.t.foesFaced += static_cast<long>(F.late.size());
         for (const Spawn& s : F.late) F.foeHpTotal += s.spec->hp;
-        F.b[0].c.hp *= fs.playerHp; F.b[0].potions = fs.playerPotions;
+        F.b[0].c.hp *= fs.playerHp; if (!F.PlayerLed()) F.b[0].potions = fs.playerPotions; else if (fs.playerPotions != FightSpec::kPlayerPotions) F.ctl.back().book.kit.potionsHealth = fs.playerPotions;   // a scenario that names his bag means his health potions; else it is the mate's kit
         { Body& s0 = F.b[static_cast<std::size_t>(F.ctl[0].body)]; s0.c.hp *= fs.subjectHp; s0.c.mp *= fs.subjectMp; if (fs.subjectPotionsH >= 0) F.ctl[0].book.kit.potionsHealth = fs.subjectPotionsH;
           if (fs.subjectPotionsM >= 0) F.ctl[0].book.kit.potionsMagicka = fs.subjectPotionsM; if (fs.subjectPotionsS >= 0) F.ctl[0].book.kit.potionsStamina = fs.subjectPotionsS; if (fs.subjectArrows >= 0 && s0.arrows > 0) s0.arrows = fs.subjectArrows; }
         { Kit& k0 = F.ctl[0].book.kit; if (g_forcePot[0] >= 0) k0.potionsHealth = g_forcePot[0]; if (g_forcePot[1] >= 0) k0.potionsMagicka = g_forcePot[1]; if (g_forcePot[2] >= 0) k0.potionsStamina = g_forcePot[2]; }   // --potion-calib

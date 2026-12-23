@@ -84,7 +84,7 @@ namespace Sim::Loot {
         // ── the start ──
         void Begin(const std::vector<SimClass>& all) {
             Fix(); W.R = sp.rules ? *sp.rules : g_rules; W.T = sp.tuning ? sp.tuning : &Tune().loot; W.oracleWide = sp.wide; R.g.seed(sp.seed * 0x9E3779B97F4A7C15ULL + 0xB5297A4D3F84D5B5ULL);
-            for (std::size_t ci = 0; ci < F.ctl.size(); ++ci) { FState f; f.ci = static_cast<int>(ci); const Ctl& c = F.ctl[ci]; const Body& x = F.b[Z(c.body)];
+            for (std::size_t ci = 0; ci < F.Followers().size(); ++ci) { FState f; f.ci = static_cast<int>(ci); const Ctl& c = F.ctl[ci]; const Body& x = F.b[Z(c.body)];
                 const SimClass* sc = nullptr; for (const SimClass& s : all) if (s.fam == c.fam && (!sc || s.name == x.c.name)) sc = &s;
                 f.who.fam = c.fam; f.who.cls = sc ? sc->name : "?"; f.who.worth = c.worth; f.thief = x.stealthy; f.stealTier = sc ? sc->tier : MFO::Iaus::kStealNoClassGate;
                 f.inv = Logi::StartKit(f.who); f.inv.s.erase(std::remove_if(f.inv.s.begin(), f.inv.s.end(), [](const Stack& s) { const Kind k = Items()[Z(s.item)].kind; return k == Kind::PotionH || k == Kind::PotionM || k == Kind::PotionS; }), f.inv.s.end());
@@ -205,7 +205,7 @@ namespace Sim::Loot {
             double fightT0 = F.now; bool inFight = AnyFoe(); if (inFight) { W.combat = true; combatStart = F.now; }
             for (;;) {
                 if (inFight) {
-                    if (F.now >= F.nextPump && !F.ctl.empty()) { F.nextPump += TM::pump; P.Serve(F, F.rr); F.rr = (F.rr + 1) % static_cast<int>(F.ctl.size()); }
+                    Pump(F, P);
                     F.StepWorld();
                     if (F.over || !AnyFoe()) { const bool lost = F.t.lost || !F.b[0].alive || AnyFoe(); /* lost, or timed out with foes standing: no looting follows */ EndFight(fightT0); if (lost) lostFight = true; inFight = false; if (fights == 1) lootStart = F.now; phaseStart = F.now; if (stopAfterFight) return; if (lost || !sp.looting) break; if (fights == 1) lootStart = F.now; phaseStart = F.now; quietSince = -1; W.nextPump = F.now; }
                 } else {

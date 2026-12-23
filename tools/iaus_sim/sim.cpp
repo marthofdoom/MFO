@@ -570,12 +570,12 @@ namespace {
             R.g.seed(seed * 1000003ULL + std::uint64_t(gi) * 7919 + 15485863ULL * std::uint64_t(1 + f % 5) + std::uint64_t(f) * 32452843ULL);   // the natural fights of the gap pass
             Fight F = RandomFight(D, sc, g_forceRank ? g_forceRank : 1 + f % 5, kBrackets[g_damageBracket], R, t1); F.estimates = estimates; F.scrollRoad = scrollRoad;
             struct FS { std::vector<std::pair<double, float>> ring; double nextSense = 0, lastCalm = -1, last75 = 0, lastSenseLoss = -1; int lastFoes = 0; bool up = true; std::vector<std::pair<double, float>> sec; float peak = 0; };
-            std::vector<FS> fs(F.ctl.size()); for (std::size_t i = 0; i < fs.size(); ++i) fs[i].nextSense = 1.1 * double(i);
+            std::vector<FS> fs(F.Followers().size()); for (std::size_t i = 0; i < fs.size(); ++i) fs[i].nextSense = 1.1 * double(i);
             DA a; IausPolicy P; F.SetArena();
-            for (const Ctl& c : F.ctl) { const Body& x = F.b[static_cast<std::size_t>(c.body)]; const int fm = static_cast<int>(c.fam); a.fHp[fm] += x.c.hpMax; a.fAr[fm] += ArmorMitigation(D.rules, x.spec->ar, x.spec->pieces); a.fLvl[fm] += x.c.level; ++a.fN[fm]; }
+            for (const Ctl& c : F.Followers()) { const Body& x = F.b[static_cast<std::size_t>(c.body)]; const int fm = static_cast<int>(c.fam); a.fHp[fm] += x.c.hpMax; a.fAr[fm] += ArmorMitigation(D.rules, x.spec->ar, x.spec->pieces); a.fLvl[fm] += x.c.level; ++a.fN[fm]; }
             for (const Body& o : F.b) if (o.role == Sim::Role::Foe) { a.foeLvl += o.c.level; a.foeHp += o.c.hpMax; ++a.foeN; }
             while (!F.over) {
-                if (F.now >= F.nextPump && !F.ctl.empty()) { F.nextPump += TM::pump; const int c = F.rr; P.Serve(F, c); F.rr = (F.rr + 1) % static_cast<int>(F.ctl.size());
+                if (const int c = Pump(F, P); c >= 0) {
                     FS& q = fs[static_cast<std::size_t>(c)]; const Body& x = F.b[static_cast<std::size_t>(F.ctl[static_cast<std::size_t>(c)].body)]; const float hp = std::max(0.0f, x.c.hp) / std::max(1.0f, x.c.hpMax);
                     if (q.ring.empty() || F.now - q.ring.back().first >= kMinStep) { q.ring.push_back({ F.now, hp }); if (q.ring.size() > 32) q.ring.erase(q.ring.begin()); }   // Confidence::NoteHealth: once per own service
                     if (F.now >= q.nextSense) { q.nextSense += kStep; int foes = 0, onHim = 0; for (const Body& o : F.b) if (o.role == Sim::Role::Foe && Fight::Up(o) && o.airUntil >= 0) { ++foes; onHim += o.c.targetId == x.c.id; }
@@ -1201,6 +1201,7 @@ static int RealMain(int argc, char** argv) {
         if (!ok || !found) { std::fprintf(stderr, "bad --rows (use <class>=<cond>|<act>|<param>|<role>|<cooldown>;...)\n"); return 2; } }
     if (!printRows.empty()) { for (const SimClass& c : allClasses) if (c.name == printRows) { std::vector<GRow> cur; bool any = false; for (const GRow& r : c.rows) any |= r.applied; for (const GRow& r : c.rows) if ((r.applied || !any) && (g_taunt || r.act != "act.taunt")) cur.push_back(r); std::printf("%s\n", RowsText(cur).c_str()); } return 0; }
     const std::vector<SimClass> t1(allClasses.begin(), allClasses.begin() + 3);
+    if (!legacy) { const auto live = g_curveTable; g_curveTable = MFO::Iaus::ClassCurves::Defaults(); g_playerCells = RealClasses(mech); g_playerCells.resize(3); g_curveTable = live; }   // the player's cells: no --curve and no --rows reaches them
     if (printClasses) { PrintClassTable(allClasses); return 0; }
     if (printChoosable) { std::string l; for (const SimClass& c : allClasses) if (c.choosable) l += (l.empty() ? "" : ",") + c.name; std::printf("%s\n", l.c_str()); return 0; }
     if (costTest) return RunCostTest(D, allClasses);   // CostTest.h

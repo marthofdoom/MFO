@@ -299,7 +299,7 @@ namespace Sim {
             const int sc = s.EngSchool(); const float c = ReadBy(G, G.followerReads, sum, kEpSpellCost, sc), m = ReadBy(G, G.followerReads, sum, kEpSpellMagnitude, sc), l = ReadBy(G, G.followerReads, sum, kEpSpellDuration, sc);
             const bool skilled = (sc >= 18 && sc <= 22 && sum.skill[sc - 6] != 0.0f) || (s.school >= 18 && s.school <= 22 && sum.skill[s.school - 6] != 0.0f);
             if (c != 1.0f || skilled) { s.e.cost = s.cost0 * SkillCostMult(r, a.Skill(s.school)) * s.perkCost * c;   // Load.h costOf, with what he wears
-                const Prices p = SpellPrices(r, s, a.Skill(g_costCurve == 1 ? sc : s.school), s.perkCost * c, s.e.cost); s.costEngine = p.engine; s.price = p.charge; }
+                const Prices p = SpellPrices(r, s, a.Skill(g_costCurve == 1 ? sc : s.school), s.perkCost * c, s.e.cost, fb.player); s.costEngine = p.engine; s.price = p.charge; }
             WearSpell(s, m, l); fb.book.entries[i].cost = s.e.cost; }
         if (out) out->sum = sum;
     }

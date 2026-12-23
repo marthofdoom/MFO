@@ -273,6 +273,7 @@ namespace Sim {
         float potH = 100, potM = 100, potS = 100;
         float potDur[3] = { 0, 0, 0 };   // health / magicka / stamina: 0 = the potion restores at once, else pot* per second for this many seconds (the record's duration)
         int   staffIdx = -1;
+        bool  player = false;           // his spells cost what they cost the player (Data.h SpellPrices)
         float base[3] = {}, perLevel[3] = {};   // his pools by his record: at level 1, and what a level adds (Dress.h SplitHms)
     };
 
@@ -297,8 +298,8 @@ namespace Sim {
     // The built-in potions are at once and LoreRim's are 100 over 10 s: this separates "the potion's delivery" from "the list's foes"
     // when a drink line behaves differently on two worlds. 0 = the world's own potions.
     inline float g_potionOver = 0.0f;
-    inline FollowerBuild BuildFollower(const Data& D, Cls fam, const KitChoice& kc, const ClassGate& gate, int level, Rng& R, bool withKit = true, const std::vector<std::string>* ensure = nullptr) {
-        FollowerBuild fb; ActorSpec& a = fb.spec; const Rules& r = D.rules;
+    inline FollowerBuild BuildFollower(const Data& D, Cls fam, const KitChoice& kc, const ClassGate& gate, int level, Rng& R, bool withKit = true, const std::vector<std::string>* ensure = nullptr, bool player = false) {
+        FollowerBuild fb; fb.player = player; ActorSpec& a = fb.spec; const Rules& r = D.rules;
         const FRace& rc = D.races[static_cast<std::size_t>(R.I(0, static_cast<int>(D.races.size()) - 1))]; FClass c = D.cls[static_cast<int>(fam)];
         if (kc.mageBlend > 0) { const FClass& m = D.cls[2]; auto norm = [](const FClass& k) { float s = 0; for (float w : k.skillW) s += w; return std::max(1.0f, s); };
             const float ns = norm(c), nm = norm(m), th = std::max(1.0f, c.hW + c.mW + c.sW), tm = std::max(1.0f, m.hW + m.mW + m.sW), q = kc.mageBlend;
@@ -400,7 +401,7 @@ namespace Sim {
               s.e.school = s.school >= 18 && s.school <= 22 ? kId[s.school - 18] : static_cast<std::int8_t>(-1); }
             if (static_cast<int>(i) != fb.staffIdx && i < firstScroll) {
                 s.e.cost = costOf(s); s.perkCost = perkCostOf(s);
-                { const Prices p = SpellPrices(r, s, a.Skill(g_costCurve == 1 ? s.EngSchool() : s.school), s.perkCost, s.e.cost); s.costEngine = p.engine; s.price = p.charge; }
+                { const Prices p = SpellPrices(r, s, a.Skill(g_costCurve == 1 ? s.EngSchool() : s.school), s.perkCost, s.e.cost, player); s.costEngine = p.engine; s.price = p.charge; }
                 static const char* sn[5] = { "Alteration", "Conjuration", "Destruction", "Illusion", "Restoration" };
                 if (s.school >= 18 && s.school <= 22) {   // ModSpellMagnitude perks of his school (and element)
                     const float sk = a.Skill(s.school); const std::string sc = sn[s.school - 18];

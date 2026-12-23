@@ -147,7 +147,7 @@ namespace Sim {
         // ── protector fights ──
         if (const SimClass* k = clsNamed("knight"); k && clsNamed("archer")) { const SimClass* a = clsNamed("archer");
             g_protectorFights = true; bool mate = true, onAlly = true, onePlus = false;
-            for (int f = 0; f < 40; ++f) { Rng R; R.g.seed(1000 + static_cast<std::uint64_t>(f)); const Fight F = RandomFight(D, *k, 3, kBrackets[0], R, t1); mate = mate && F.ctl.size() >= 2; int foes = 0, on = 0;
+            for (int f = 0; f < 40; ++f) { Rng R; R.g.seed(1000 + static_cast<std::uint64_t>(f)); const Fight F = RandomFight(D, *k, 3, kBrackets[0], R, t1); mate = mate && F.Followers().size() >= 2; int foes = 0, on = 0;
                 for (const Body& x : F.b) if (x.role == Role::Foe) { ++foes; const Body* t = F.Find(x.c.targetId); on += t && (t->role == Role::Player || (t->role == Role::Follower && t->ctl > 0)); }
                 if (foes >= 2) { onePlus = true; onAlly = onAlly && on >= 1; } }
             row("a protector's natural fight has another follower, and with two foes or more one opens on an ally", mate && onAlly && onePlus && GenProtects(*k));
@@ -155,7 +155,7 @@ namespace Sim {
                 g_protectorFights = false; const Fight B = RandomFight(D, *a, 3, kBrackets[0], R2, t1); same = same && A.b.size() == B.b.size() && A.ctl.size() == B.ctl.size();
                 for (std::size_t i = 0; same && i < A.b.size(); ++i) same = A.b[i].c.targetId == B.b[i].c.targetId && A.b[i].c.hpMax == B.b[i].c.hpMax; }
             row("a non-protector's natural fight is main's with the switch on or off", same && !GenProtects(*a));
-            g_protectorFights = false; bool solo = false; for (int f = 0; f < 40 && !solo; ++f) { Rng R; R.g.seed(1000 + static_cast<std::uint64_t>(f)); solo = RandomFight(D, *k, 3, kBrackets[0], R, t1).ctl.size() == 1; }
+            g_protectorFights = false; bool solo = false; for (int f = 0; f < 40 && !solo; ++f) { Rng R; R.g.seed(1000 + static_cast<std::uint64_t>(f)); solo = RandomFight(D, *k, 3, kBrackets[0], R, t1).Followers().size() == 1; }
             row("--protector-fights off is main's draw (a Knight is alone with the player in some)", solo); }
         else row("the knight and archer classes are in the table", false);
 

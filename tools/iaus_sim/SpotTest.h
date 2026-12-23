@@ -440,7 +440,7 @@ namespace Sim {
                     Fight F = BuildFight(D, fs, t1); F.SetArena(); if (c.setup) c.setup(F); if (traced && std::string(traced) == std::string(c.name) + ":" + char('0' + arm) + ":" + std::to_string(f)) F.trace = stdout;
                     IausPolicy P; P.T = &t; SpotProbe& p = res[static_cast<std::size_t>(f)];
                     while (!F.over && F.now < c.sec) {
-                        if (F.now >= F.nextPump && !F.ctl.empty()) { F.nextPump += TM::pump; P.Serve(F, F.rr); F.rr = (F.rr + 1) % static_cast<int>(F.ctl.size()); }
+                        Pump(F, P);
                         if (c.script) c.script(F);
                         F.StepWorld(); if (F.move && c.watch) c.watch(F, p); } } };
                 { std::vector<std::thread> th; for (int i = 0; i < std::max(1, threads); ++i) th.emplace_back(work); for (auto& x : th) x.join(); }

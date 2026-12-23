@@ -140,7 +140,7 @@ namespace Sim {
             // then a block. A route that ends at a door he cannot open is the same undone path (native has no ending called "a door"), so it takes
             // the same road and is no longer a block for the fight at the first try. The block is scoped to where and when it was made (EnvApprBlocked).
             if (g_v4.caststart && (how == LegEnd::Unreachable || (how == LegEnd::Blocked && n.blocked)) && n.goalBody && EnvClaimWalker(F, x)) { Ctl& c = F.ctl[static_cast<std::size_t>(x.ctl)]; const Body* gb = F.Find(n.goalBody);
-                if (gb && gb->role == Role::Foe) { const Tuning& lt = *ActiveTuning(); int* cnt = nullptr; for (auto& kv : c.apprDrops) if (kv.first == n.goalBody) cnt = &kv.second;
+                if (gb && gb->role == Role::Foe) { const Tuning& lt = TableOf(x); int* cnt = nullptr; for (auto& kv : c.apprDrops) if (kv.first == n.goalBody) cnt = &kv.second;
                     if (!cnt) { c.apprDrops.push_back({ n.goalBody, 0 }); cnt = &c.apprDrops.back().second; }
                     if (++*cnt > static_cast<int>(lt.offenseApproachDropCap)) { if (std::none_of(c.apprBlocked.begin(), c.apprBlocked.end(), [&](const Ctl::ApprBlock& q) { return q.foe == n.goalBody; })) { c.apprBlocked.push_back({ n.goalBody, x.c.x, x.c.y, F.doorStamp }); if (subj) ++F.t.apprBlocked; } }
                     else { n.holdUntil = F.now + static_cast<double>(std::max(0.0f, lt.offenseApproachBackoffSec)); if (subj) ++F.t.apprDrops; } } }

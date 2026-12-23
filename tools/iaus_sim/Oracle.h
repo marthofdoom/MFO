@@ -71,8 +71,8 @@ namespace Sim {
         const Body& pl = F.b[0];
         if (!pl.alive) return 10.0 * removed;
         const bool win = foeHp <= 0.0;
-        double partyHp = 0, res = 0, mp = 0, cost = 0; const double nf = std::max<double>(1, double(F.ctl.size()));
-        for (const Ctl& c : F.ctl) { const Body& x = F.b[static_cast<std::size_t>(c.body)];
+        double partyHp = 0, res = 0, mp = 0, cost = 0; const double nf = std::max<double>(1, double(F.Followers().size()));
+        for (const Ctl& c : F.Followers()) { const Body& x = F.b[static_cast<std::size_t>(c.body)];
             partyHp += Fight::Up(x) ? x.c.hp / std::max(1.0f, x.c.hpMax) : 0.0;
             const int pots = c.book.kit.potionsHealth + c.book.kit.potionsMagicka + c.book.kit.potionsStamina;
             const double mpf = x.c.mpMax > 0 && Casts(c) ? x.c.mp / x.c.mpMax : 1.0; mp += mpf; /* review F3 (11-17): magicka left is a resource only for a follower who can spend it */ if (chargePotions) { cost += PotionCost(c); if (g_consumables) cost += GoldJOf(c.worth) * c.consumedGold; }
@@ -117,15 +117,15 @@ namespace Sim {
     struct PartyDowns { double self = 0, ally = 0; int allies = 0; };
     [[nodiscard]] inline PartyDowns DownsOf(const Fight& F) {
         PartyDowns d; d.self = double(F.t.downs) + 2.0 * double(F.t.selfDeaths); d.ally = double(F.t.allyDowns) + 2.0 * double(F.t.allyDeaths);
-        d.allies = std::max(0, static_cast<int>(F.ctl.size()) - 1); return d;
+        d.allies = std::max(0, static_cast<int>(F.Followers().size()) - 1); return d;
     }
     inline double UtilityTeam(const Fight& F, bool chargePotions, const UtilityWeights& w) {
         double foeHp = 0; for (const Body& x : F.b) if (x.role == Role::Foe && x.alive && x.airUntil >= 0) foeHp += std::max(0.0f, x.c.hp);
         for (const Spawn& s : F.late) foeHp += s.spec->hp;
         const double removed = F.foeHpTotal > 0 ? std::clamp(1.0 - foeHp / F.foeHpTotal, 0.0, 1.0) : 1.0;
         if (F.b.empty()) return w.deadCap * (removed - 2.0);
-        double partyHp = 0, res = 0, mp = 0, cost = 0; const double nf = std::max<double>(1, double(F.ctl.size()));
-        for (const Ctl& c : F.ctl) { const Body& x = F.b[static_cast<std::size_t>(c.body)];
+        double partyHp = 0, res = 0, mp = 0, cost = 0; const double nf = std::max<double>(1, double(F.Followers().size()));
+        for (const Ctl& c : F.Followers()) { const Body& x = F.b[static_cast<std::size_t>(c.body)];
             partyHp += Fight::Up(x) ? x.c.hp / std::max(1.0f, x.c.hpMax) : 0.0;
             const int pots = c.book.kit.potionsHealth + c.book.kit.potionsMagicka + c.book.kit.potionsStamina;
             mp += x.c.mpMax > 0 && Casts(c) ? x.c.mp / x.c.mpMax : 1.0; if (chargePotions) { cost += PotionCost(c); if (g_consumables) cost += GoldJOf(c.worth) * c.consumedGold; }
@@ -510,7 +510,7 @@ namespace Sim {
         static void RunFor(Fight& G, Policy& P, double until) { SIM_PROF_SCOPE(Rollout);   // until < 0: to the fight's end
             while (!G.over && (until < 0 || G.now < until)) {
                 ++tl_rollTicks; if (tl_watch) tl_watch->Tick(G, P);
-                if (G.now >= G.nextPump && !G.ctl.empty()) { G.nextPump += TM::pump; P.Serve(G, G.rr); G.rr = (G.rr + 1) % static_cast<int>(G.ctl.size()); }
+                Pump(G, P);
                 G.StepWorld();
             }
         }
@@ -626,7 +626,7 @@ namespace Sim {
             for (int k = 0; k < cfg.label; ++k) { Fight A = Stream(F, s0, kLabelK + k), B = Stream(F, s0, kLabelK + k); if (!roll(A, played) || !roll(B, iausPick)) { d.clear(); break; } d.push_back(Utility(A) - Utility(B)); }
             lab.sum[static_cast<std::size_t>(kind)].Add(d); lab.held += tl_rollTicks - t0; }
         // S: the fight before the call. E: after it. ci < 0: a movement window (IAUS's own call there does nothing). RunFight moves the pump on after a lap, so both sides do.
-        void LabelCall(const Fight& S, const Fight& E, int ci, LabelKind kind) { Fight A = S, B = E; A.trace = B.trace = nullptr; if (ci >= 0) { iaus.Serve(A, ci); A.rr = B.rr = (S.rr + 1) % static_cast<int>(S.ctl.size()); }
+        void LabelCall(const Fight& S, const Fight& E, int ci, LabelKind kind) { Fight A = S, B = E; A.trace = B.trace = nullptr; if (ci >= 0) { iaus.Serve(A, ci); A.rr = B.rr = S.rr; NextFollower(A); NextFollower(B); }
             if (Digest::Of(A).Same(Digest::Of(B))) { ++lab.alike; return; }
             const long t0 = tl_rollTicks; std::vector<double> d; const std::uint64_t s0 = Fight::Mix64(S.raceSeed ^ Fight::Mix64(static_cast<std::uint64_t>(S.now * 1000.0 + 0.5) * 31 + 0x1ABE1ULL) ^ Fight::Mix64(static_cast<std::uint64_t>(ci + 2) + 0x94D049BB133111EBULL));
             const auto play = [&](const Fight& X, int k) { Fight G = Stream(X, s0, kLabelK + k); IausPolicy P; P.T = iaus.T; RunFor(G, P, until(X)); return Utility(G); };
@@ -671,7 +671,7 @@ namespace Sim {
         std::vector<OrderPick> wonOrder; std::vector<std::pair<bool, Key>> wonAct;   // the order / action that won over IAUS's own, per follower, while it stands (Choose)
         std::vector<std::uint64_t> keptSig;   // a Free or Hold that was kept, per follower: what it was decided on (kCutSkip)
         [[nodiscard]] static std::string KindName(const OrderPick& p) { return !p.spot ? (p.kinds & MV::KindBit(MFO::Iaus::SpotKind::Hold) ? "hold" : p.end ? "own_end" : "own") : MV::kSpotKinds[static_cast<std::size_t>(MV::OrderRowOf(p.kinds).kind)].name; }
-        void Window(Fight& F) override { for (int ci = 0; ci < static_cast<int>(F.ctl.size()); ++ci) if ((cfg.allFollowers || ci == 0) && Asked(F, ci)) { if (cfg.label <= 0) { Order(F, ci); continue; } const Fight S = F; Order(F, ci); LabelCall(S, F, -1, kLabOrder); } }
+        void Window(Fight& F) override { for (int ci = 0; ci < static_cast<int>(F.Followers().size()); ++ci) if ((cfg.allFollowers || ci == 0) && Asked(F, ci)) { if (cfg.label <= 0) { Order(F, ci); continue; } const Fight S = F; Order(F, ci); LabelCall(S, F, -1, kLabOrder); } }
         void Order(Fight& F, int ci) {
             using MFO::Iaus::SpotKind; MoveState& S = *F.move.s; MoveClaim& q = S.claim[static_cast<std::size_t>(ci)]; Ctl& c = F.ctl[static_cast<std::size_t>(ci)]; const Body& x = F.b[static_cast<std::size_t>(c.body)]; const bool subj = ci == 0;
             const Tuning& T = *iaus.T; std::size_t mi = 0; while (S.pic.party[mi].id != x.c.id) ++mi; const MV::Member& m = S.pic.party[mi];
@@ -770,7 +770,7 @@ namespace Sim {
             if (!opt[best].pass) LabelHeld(F, seed, roll, best, static_cast<std::size_t>(ii), kLabHeldOrd);
             const OrdOpt& w = opt[best]; const bool same = w.pass || w.pick.SameOrder(opt[0].pick); won = w.pass ? OrderPick{} : w.pick;   // an order that is given left the pass on a lead
             { OracleStats one; one.orders = 1; one.orderOpts = static_cast<long>(N); one.orderRolls = rolls; one.unpaired = !w.paired; one.orderKept = static_cast<int>(best) == last; one.orderPass = w.pass; one.freshN = pk.drawn; one.freshU = pk.fresh; one.orderBound = R.live > 1; one.orderClust = clustered; if (!w.pass) ++one.modeWin[static_cast<std::size_t>(w.pick.mode)]; ++one.modeIaus[static_cast<std::size_t>(iausMode)];
-              { auto& l = one.party[static_cast<int>(F.ctl.size())]; l.n = 1; l.same = same; l.sum = same ? 0.0 : pk.left ? pk.won : Lead(U, best, 0, nullptr); }
+              { auto& l = one.party[static_cast<int>(F.Followers().size())]; l.n = 1; l.same = same; l.sum = same ? 0.0 : pk.left ? pk.won : Lead(U, best, 0, nullptr); }
               st.Merge(one); if (subj) stSubj.Merge(one); }
             if (subj && modeLines) { const long t0 = tl_rollTicks;
                 std::vector<int> mode; std::vector<std::vector<double>> A, B; const std::uint64_t sm = Fight::Mix64(seed ^ 0x5D5D5D5DULL);
@@ -973,7 +973,7 @@ namespace Sim {
             if (subj) {
                 if (o.ext != Ext::None) ++t.extActions;
                 if (k) { ++t.fired; if (k->family != Family::Posture) { ++t.hist[static_cast<std::size_t>(k->family)];
-                        t.actSec[static_cast<std::size_t>(k->family)] += k->family == Family::Attack ? std::max(cfg.every, double(TM::pump) * double(F.ctl.size())) : k->family == Family::Retreat ? TM::retreatSec : std::max(0.0, x.actEnd - F.now); } else ++t.postureSwaps;
+                        t.actSec[static_cast<std::size_t>(k->family)] += k->family == Family::Attack ? std::max(cfg.every, double(TM::pump) * double(F.Followers().size())) : k->family == Family::Retreat ? TM::retreatSec : std::max(0.0, x.actEnd - F.now); } else ++t.postureSwaps;
                     if ((k->family == Family::DrinkHealth || k->family == Family::CastHeal) && c.lowSince >= 0 && !c.lowHealed && c.lowHadCand) { c.lowHealed = true; ++t.lowHealed; t.lowHealSecSum += F.now - c.lowSince; } }
                 if (!c.hasLastKey || !(c.lastKey == key)) ++t.switches;
             }
