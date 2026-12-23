@@ -345,47 +345,87 @@ namespace MFO::Sightline {
         constexpr std::int8_t kBroadPhasePhantom = 2;   // hkpWorldObject::BroadPhaseType (Harbinger core/Sightline.cpp:276)
     }
 
+#ifdef MFO_DEV_SELFTEST
+    namespace {
+        // RC-G1 names the thing a ray hit. TESHavokUtilities::FindCollidableRef is called only on 1.6.1170 and only when the
+        // library resolves it to the address verified there (0x3FD3D0, the row Harbinger verifies for the same id 26003).
+        void NameHit(const RE::hkpCollidable& a_coll, SolidHit& a_out) {
+            static const bool s_ok = REL::Module::IsExactly(SKSE::RUNTIME_SSE_1_6_1170) &&
+                                     REL::Relocation<std::uintptr_t>{ RE::Offset::TESHavokUtilities::FindCollidableRef }.address() -
+                                             REL::Module::get().base() == 0x3FD3D0;
+            if (!s_ok) return;
+            if (auto* r = RE::TESHavokUtilities::FindCollidableRef(a_coll)) {
+                a_out.ref = r->GetFormID();
+                const auto* bo = r->GetBaseObject();
+                a_out.base = bo ? bo->GetFormID() : 0;
+            }
+        }
+    }
+#endif
+
+    std::uint32_t PointRayFilter(RE::Actor* a_who) {
+        std::uint32_t f = 0;
+        if (auto* cc = a_who ? a_who->GetCharController() : nullptr) cc->GetCollisionFilterInfo(f);
+        return ((f >> 16) << 16) | static_cast<std::uint32_t>(RE::COL_LAYER::kCharController);
+    }
+
+    SolidHit SolidRayNow(RE::bhkWorld& a_world, const RE::NiPoint3& a_from, const RE::NiPoint3& a_to, std::uint32_t a_filter) {
+        SolidHit     out;
+        const float  scale = RE::bhkWorld::GetWorldScale();
+        const float  whole = (a_to - a_from).Length();
+        RE::NiPoint3 from = a_from;
+        RE::BSReadLockGuard lock(a_world.worldLock);
+        for (int pass = 0; pass < 6; ++pass) {
+            const RE::NiPoint3 seg = a_to - from;
+            const float        len = seg.Length();
+            if (len <= 8.0f) break;
+            RE::bhkPickData pick;
+            pick.rayInput.from = from * scale;
+            pick.rayInput.to   = a_to * scale;
+            pick.rayInput.enableShapeCollectionFilter = false;
+            pick.rayInput.filterInfo = a_filter;
+            { Probes::RayTimer rt(Probes::RaySite::PointRay); a_world.PickObject(pick); }
+            ++out.passes;
+            if (!pick.rayOutput.HasHit()) break;   // nothing (more) on the way
+            const auto* coll  = pick.rayOutput.rootCollidable;
+            const auto  layer = static_cast<std::uint32_t>(coll->GetCollisionLayer());
+            if (coll->broadPhaseHandle.type != kBroadPhasePhantom && layer < 64 && (kCover & (1ull << layer)) != 0) {
+                const float h = pick.rayOutput.hitFraction;
+                out.blocked  = true;
+                out.layer    = layer;
+                out.at       = { from.x + seg.x * h, from.y + seg.y * h, from.z + seg.z * h };
+                out.fraction = whole > 0.0f ? (out.at - a_from).Length() / whole : 0.0f;
+#ifdef MFO_DEV_SELFTEST
+                NameHit(*coll, out);
+#endif
+                break;
+            }
+            const float f = pick.rayOutput.hitFraction + 8.0f / len;
+            if (!(f < 1.0f)) break;                // what was hit stands at the end itself
+            from = { from.x + seg.x * f, from.y + seg.y * f, from.z + seg.z * f };
+        }
+        return out;
+    }
+
     bool GroundAtNow(RE::Actor* a_who, const RE::NiPoint3& a_point, float a_reach, float& a_groundZ) {
         if (!Runtime::Known() || !a_who) return false;
         auto* cell  = a_who->GetParentCell();
         auto* world = cell ? cell->GetbhkWorld() : nullptr;
         if (!world) return false;
-        std::uint32_t whoFilter = 0;
-        if (auto* cc = a_who->GetCharController()) cc->GetCollisionFilterInfo(whoFilter);
-        const std::uint32_t rayFilter = ((whoFilter >> 16) << 16) | static_cast<std::uint32_t>(RE::COL_LAYER::kCharController);
-        const float scale = RE::bhkWorld::GetWorldScale();
-        const float end   = a_point.z - a_reach;
-        float       from  = a_point.z + a_reach;
-        RE::BSReadLockGuard lock(world->worldLock);
-        for (int pass = 0; pass < 6 && from - end > 8.0f; ++pass) {   // anything else on the way is passed through, as in PointSeenNow
-            RE::bhkPickData pick;
-            pick.rayInput.from = RE::NiPoint3{ a_point.x, a_point.y, from } * scale;
-            pick.rayInput.to   = RE::NiPoint3{ a_point.x, a_point.y, end } * scale;
-            pick.rayInput.enableShapeCollectionFilter = false;
-            pick.rayInput.filterInfo = rayFilter;
-            { Probes::RayTimer rt(Probes::RaySite::PointRay); world->PickObject(pick); }
-            if (!pick.rayOutput.HasHit()) return false;
-            const auto* coll  = pick.rayOutput.rootCollidable;
-            const auto  layer = static_cast<std::uint32_t>(coll->GetCollisionLayer());
-            const float hit   = from - (from - end) * pick.rayOutput.hitFraction;
-            if (coll->broadPhaseHandle.type != kBroadPhasePhantom && layer < 64 && (kCover & (1ull << layer)) != 0) {
-                a_groundZ = hit;
-                return true;
-            }
-            from = hit - 8.0f;
-        }
-        return false;
+        const auto hit = SolidRayNow(*world, { a_point.x, a_point.y, a_point.z + a_reach }, { a_point.x, a_point.y, a_point.z - a_reach },
+                                     PointRayFilter(a_who));
+        if (!hit.blocked) return false;
+        a_groundZ = hit.at.z;
+        return true;
     }
 
-    PointSight PointSeenNow(RE::Actor* a_viewer, const RE::NiPoint3& a_point, float a_bodyHeight) {
+    PointSight PointSeenNow(RE::Actor* a_viewer, const RE::NiPoint3& a_point, float a_bodyHeight, SolidHit* a_heights) {
         if (!Runtime::Known() || !a_viewer || a_viewer->IsDead() || !a_viewer->Is3DLoaded()) return PointSight::Unavailable;
         auto* cell = a_viewer->GetParentCell();
         if (!cell) return PointSight::Unavailable;
         auto* world = cell->GetbhkWorld();
         if (!world) return PointSight::Unavailable;
-        std::uint32_t viewerFilter = 0;
-        if (auto* cc = a_viewer->GetCharController()) cc->GetCollisionFilterInfo(viewerFilter);
-        const std::uint32_t rayFilter = ((viewerFilter >> 16) << 16) | static_cast<std::uint32_t>(RE::COL_LAYER::kCharController);
+        const std::uint32_t rayFilter = PointRayFilter(a_viewer);
         RE::NiPoint3 eye{}, dir{};
         a_viewer->GetEyeVector(eye, dir, false);
         const float h = a_bodyHeight > 1.0f ? a_bodyHeight : 120.0f;
@@ -394,44 +434,25 @@ namespace MFO::Sightline {
             { a_point.x, a_point.y, a_point.z + h * 0.35f },   // a crouched torso
             { a_point.x, a_point.y, a_point.z + h * 0.65f },   // a crouched head
         };
-        const float scale = RE::bhkWorld::GetWorldScale();
-        RE::BSReadLockGuard lock(world->worldLock);
-        for (const auto& pt : samples) {
-            // ONLY SOLID WORLD GEOMETRY IS COVER. The character-controller ray also meets things that hide nobody:
-            // other actors' capsules (the follower himself often stands between the viewer and a point behind him),
-            // trigger and trap volumes, actor zones, stair helpers, collision boxes, invisible walls, glass. Harbinger's
-            // line of sight learned this in the field (its core/Sightline.cpp "THE HIT FILTER": stair helpers and overlap
-            // volumes read as walls). Here the rule is an ALLOW-LIST, because a point wrongly read as hidden is the
-            // defect and a point wrongly read as seen only costs a candidate: a hit is a wall only on STATIC,
-            // ANIMSTATIC, TREES, PROPS, TERRAIN or GROUND, and never when it is a phantom (an overlap volume). Any
-            // other hit is passed through: the ray goes on from 8 units past it. Six hits in a row without a wall read
-            // as Seen. PickObject's output is the CLOSEST hit (Harbinger core/SpaceQuery.cpp reads it the same way).
-            RE::NiPoint3 from = eye;
-            bool         wall = false;
-            for (int pass = 0; pass < 6; ++pass) {
-                const RE::NiPoint3 seg = pt - from;
-                const float        len = seg.Length();
-                if (len <= 8.0f) break;
-                RE::bhkPickData pick;
-                pick.rayInput.from = from * scale;
-                pick.rayInput.to   = pt * scale;
-                pick.rayInput.enableShapeCollectionFilter = false;
-                pick.rayInput.filterInfo = rayFilter;
-                { Probes::RayTimer rt(Probes::RaySite::PointRay); world->PickObject(pick); }
-                if (!pick.rayOutput.HasHit()) break;   // nothing (more) between the eye and that part of him
-                const auto* coll  = pick.rayOutput.rootCollidable;
-                const auto  layer = static_cast<std::uint32_t>(coll->GetCollisionLayer());
-                if (coll->broadPhaseHandle.type != kBroadPhasePhantom && layer < 64 && (kCover & (1ull << layer)) != 0) {
-                    wall = true;
-                    break;
-                }
-                const float f = pick.rayOutput.hitFraction + 8.0f / len;
-                if (!(f < 1.0f)) break;                // what was hit stands at the point itself
-                from = { from.x + seg.x * f, from.y + seg.y * f, from.z + seg.z * f };
+        // ONLY SOLID WORLD GEOMETRY IS COVER. The character-controller ray also meets things that hide nobody:
+        // other actors' capsules (the follower himself often stands between the viewer and a point behind him),
+        // trigger and trap volumes, actor zones, stair helpers, collision boxes, invisible walls, glass. Harbinger's
+        // line of sight learned this in the field (its core/Sightline.cpp "THE HIT FILTER": stair helpers and overlap
+        // volumes read as walls). Here the rule is an ALLOW-LIST, because a point wrongly read as hidden is the
+        // defect and a point wrongly read as seen only costs a candidate: a hit is a wall only on STATIC,
+        // ANIMSTATIC, TREES, PROPS, TERRAIN or GROUND, and never when it is a phantom (an overlap volume). Any
+        // other hit is passed through: the ray goes on from 8 units past it. Six hits in a row without a wall read
+        // as Seen. PickObject's output is the CLOSEST hit (Harbinger core/SpaceQuery.cpp reads it the same way).
+        bool seen = false;
+        for (int i = 0; i < 3; ++i) {
+            const auto hit = SolidRayNow(*world, eye, samples[i], rayFilter);
+            if (a_heights) a_heights[i] = hit;
+            if (!hit.blocked) {
+                seen = true;
+                if (!a_heights) break;
             }
-            if (!wall) return PointSight::Seen;
         }
-        return PointSight::Hidden;
+        return seen ? PointSight::Seen : PointSight::Hidden;
     }
 
     Verdict MeasureNow(RE::FormID a_viewer, RE::FormID a_target, Basis a_basis) {
