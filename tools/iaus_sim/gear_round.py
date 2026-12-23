@@ -8,7 +8,8 @@ THE STAGE, a pure function of the result store (a stopped round resumes by the s
   3 blocking   what stamina and armor are worth, played again under three other blocking models (MFO-B1122). A value that changes sign or order is held
   4 margin     the smallest swap margin without a flip (GearReport.h --gear-flip)
   5 regret     on seeds no fit read: the best measured piece a slot, played whole, against what each judge picks out of the same pieces
-  (1 to 5 again around the fitted outfits; kept only when it lowers the regret by more than its own error)
+  (1 to 5 again around the outfits of the table that goes on; kept only when it lowers the regret by more than its own error)
+  A fitted table goes on only when it beats the DEFAULT WEIGHTS (the same switches) there by more than its error, else the default weights go on (beats_default)
   6 reports    regret at 2, 4 and 8 pieces a slot; joining level 10 and 25; the whole party by the table; the mages' dry time. Never a gate
   7 gate       every cell at every configuration on held-out places and seeds, no cell worse; the built-in world unchanged to the bit
 THE CELLS are the three followers without the classes add-on. "Default" is no cell of the simulator: it is their mean (one table dresses all three).
@@ -16,6 +17,7 @@ WHAT A TABLE UNDER TEST DRESSES: the measured subject alone. The player and the 
 
 HOW A TABLE RIDES THROUGH THE DRIVER. A shared-value string (`sets`) may hold `gear.<row>=<v>` (the table) and `gearrun.<what>=<v>` (this run only); sets_args is
 the ONE place that turns the string into switches, so a table reaches every stage and every store key that carries `sets`, and no second road exists.
+WHO PLAYS THE KEPT TABLE: the potion search and the joint's report. No gate that decides what ships does, because the table itself does not ship (tune_driver.py final_sets).
 TO FIT ANOTHER ROW: its column in GearFacts.h and its range in RANGES. TO CHANGE A SIZE: SIZES. TO ADD A REPORT: reports().
 """
 import functools
@@ -83,12 +85,6 @@ def sets_args(sets):
         if xs:
             out += ["--gear-" + what, ",".join(xs)]
     return (["--set", ",".join(rest)] if rest else []) + out
-
-
-def split_gear(sets):
-    """(the values a shipped game reads, the gear table's) of a list of --set entries."""
-    sets = list(sets or [])
-    return [s for s in sets if not s.startswith("gear.")], [s for s in sets if s.startswith("gear.")]
 
 
 def defaults():
@@ -202,13 +198,14 @@ def verdicts(f, per_cell, held=None):
 
 def make_table(f, v, clusters):
     """The fitted table: J's slopes brought to the judge's units by ONE factor, so that over the measured outfits the fitted rows spread his worths as widely as their defaults
-    do. A linear judge only ranks, so the factor changes no pick among the fitted rows; it keeps them comparable with the rows that stay at their default.
-    -> (table, notes)"""
+    do. THE RATIOS BETWEEN THE FITTED ROWS ARE THE RESULT, so no row is ever cut at an end of its range alone: the factor is lowered for all of them until the largest fits. A row
+    that is then below its lower end has no value that keeps its ratio, so it is held at its default and named.
+    -> (table, scale {"wanted", "used", "why"}, held {row: why})"""
     d = defaults()
     sig = [r for r in RANGES if v[r][0] == "signal"]
-    table, notes = {r: d[r] for r in RANGES}, {}
+    table, scale, held = {r: d[r] for r in RANGES}, None, {}
     if not sig:
-        return table, notes
+        return table, scale, held
     idx = {r: COLUMNS.index(r) for r in sig}
     was = now = 0.0
     for c in clusters:
@@ -220,13 +217,18 @@ def make_table(f, v, clusters):
                 was += s
             else:
                 now += s
-    k = math.sqrt(was / now) if now > 0 else 1.0
+    want = math.sqrt(was / now) if now > 0 else 1.0
+    top = min(sig, key=lambda r: RANGES[r][1] / f["rows"][r]["b"])   # a signal's slope is above 0 (verdicts)
+    k = min(want, RANGES[top][1] / f["rows"][top]["b"])
+    scale = {"wanted": float(num(want)), "used": float(num(k)), "why": "" if k == want else "%s would be %s and its range ends at %g, so every fitted row is lowered by the same factor (%.3g)" % (
+        top, num(want * f["rows"][top]["b"]), RANGES[top][1], k / want)}
     for r in sig:
         x, (lo, hi) = f["rows"][r]["b"] * k, RANGES[r]
-        table[r] = float(num(min(max(x, lo), hi)))
-        if x < lo or x > hi:
-            notes[r] = "the fit asks for %.3g, the range ends at %g" % (x, table[r])
-    return table, notes
+        if x < lo * (1 - 1e-9):
+            held[r] = "its ratio to %s asks for %s and its range starts at %g: no value in its range says what was measured" % (top, num(x), lo)
+        else:
+            table[r] = float(num(min(x, hi)))
+    return table, scale, held
 
 
 def blocking_holds(main, variants, v):
@@ -423,13 +425,22 @@ class Progress:
     def __init__(self, T, planned):
         self.T, self.planned, self.done, self.pace = T, max(1, planned), 0, []
 
-    def run(self, step, reqs):
+    def run(self, step, reqs, facts=True):
+        """facts: the arms carry gearrun.facts (run_sets), so their rows hold the columns behind the six numbers."""
         T, out = self.T, []
         size = max(24, 4 * T.A.jobs)
         for i in range(0, len(reqs), size):
             batch = reqs[i:i + size]
             t0, cached0 = T.time.time(), T.SUMMARY.get("cache_stats", {}).get("gear", {}).get("from_cache", 0)
-            out += T.jmany(batch)
+            got = T.jmany(batch)
+            for r, rows in zip(batch, got):   # before anything reads them: a row the store holds damaged is named, so it can be taken out and played again
+                want = 6 + (len(COLUMNS) + 1 if facts else 0)
+                bad = [j for j, row in enumerate(rows) if len(row) != want]
+                if bad:
+                    key, seed = T.row_of(r, bad[0])
+                    raise RuntimeError("a result row of the gear stage holds %d numbers, not %d: it is damaged in the store, or the simulator did not answer --gear-facts or --utility team. Seed %d of the key %s "
+                                       "(%d such row(s) of this key). Take it out (store.py del_row) and run the same command: only that row is played again" % (len(rows[bad[0]]), want, seed, key, len(bad)))
+            out += got
             n = sum(len(rows) for rows in out[i:])
             fresh = n - (T.SUMMARY.get("cache_stats", {}).get("gear", {}).get("from_cache", 0) - cached0)
             self.done += n
@@ -463,25 +474,25 @@ def pair(a, b):
     return [y[0] - x[0] for x, y in zip(a, b)]
 
 
-def alone(base, empty, slot, rows, x, meets):
-    """What a piece does by itself, per seed: J over his own outfit. A PIECE THAT TAKES ANOTHER SLOT'S PIECE OFF TOO (a hood where he wore a hooded robe) is two swaps in one arm.
-    A seed is the mean of many fights, so that happens in a share of them: the share of the other slot's columns that is missing from the arm. That share of what emptying the
-    other slot did is given back, so the loss of the robe is never charged to the hood; the outfit oracle pays it where it belongs, in the body slot, which it can then only fill
-    with a piece the hood leaves alone. empty: {slot: rows of that slot emptied}; x: the piece's columns; meets: the slots whose pieces can lie on its body parts.
-    -> (paired J, {slot: share})"""
-    mean = lambda rs: [sum(q) / len(rs) for q in zip(*[facts_of(r)[0] for r in rs])]
-    out, share = pair(base, rows), {}
-    mb, short = mean(base), [e + p - g for e, p, g in zip(mean(empty[slot]), x, mean(rows))]
-    for t in meets:
-        if t == slot or t not in empty:
-            continue
-        worn = [p - q for p, q in zip(mb, mean(empty[t]))]
-        use = [k for k in range(len(worn)) if abs(worn[k]) > 1e-6]
-        phi = min(1.0, max(0.0, sorted(short[k] / worn[k] for k in use)[len(use) // 2])) if use else 0.0   # the middle column's share: the kit's own cap may be in one of them
-        if phi > 0.01:
-            share[t] = phi
-            out = [d + phi * (b[0] - e[0]) for d, b, e in zip(out, base, empty[t])]
-    return out, share
+def columns_of(rows):
+    """The mean columns of an arm's seeds."""
+    return [sum(q) / len(rows) for q in zip(*[facts_of(r)[0] for r in rows])]
+
+
+def taken_off(base, empty, slot, rows, x, meets):
+    """What a piece took off his OTHER slots, in columns (a hood where he wore a hooded robe is two swaps in one arm). What he wears there is a mix over the fights and only some of
+    it goes, so it is counted column by column: what the arm is short of (the slot emptied, plus the piece, less what he had), never more than the other slots gave him of it (the
+    kit's own cap makes an arm short too). The fit prices it and it is given back (Round.settle), so the loss of the robe is never charged to the hood; the outfit oracle pays it
+    where it belongs, in the body slot, which it can then only fill with a piece the hood leaves alone.
+    base: his own outfit's rows; empty: {slot: rows of that slot emptied}; x: the piece's columns; meets: the slots whose pieces can lie on its body parts."""
+    mb, out = columns_of(base), [0.0] * len(COLUMNS)
+    others = [columns_of(empty[t]) for t in meets if t != slot and t in empty]
+    if not others:
+        return out
+    for k, (e, p, g) in enumerate(zip(columns_of(empty[slot]), x, columns_of(rows))):
+        gave = sum(mb[k] - o[k] for o in others)
+        out[k] = min(max(e + p - g, 0.0), gave) if gave > 0 else max(min(e + p - g, 0.0), gave)
+    return out
 
 
 class Round:
@@ -492,7 +503,7 @@ class Round:
         self.bar = Progress(T, sum(sum(a.values()) + sum(b.values()) for _, a, b in plan(T)))
         self.st = T.SUMMARY["stages"]["gear"] = {"kept": [], "complete": False, "cells": list(CELLS), "default_is": "the mean of the three cells: one table dresses every follower", "worlds": self.worlds,
                                                  "bands": ["%d-%d" % b for b in self.bands], "sizes": dict(self.z), "fixed": dict(FIXED), "passes": []}
-        self.chosen, self.cover, self.clusters, self.gain, self.worn, self.said = {}, {}, {}, {}, {}, {}
+        self.chosen, self.cover, self.clusters, self.arms, self.gain, self.said = {}, {}, {}, {}, {}, {}
 
     def seeds(self, use, n=None, skip=0):
         s = SEED0[use] + skip
@@ -541,18 +552,28 @@ class Round:
         return out
 
     def note_gain(self, got):
-        """What each piece did over his own outfit (alone), pooled over the passes: {place: {slot: {id or None: [paired J]}}}"""
+        """What each arm did over his own outfit, kept for settle: {place: {slot: {id or None: [(paired J, the columns that moved, the columns of other slots it took off)]}}}, a pass each"""
         for at, arms in got.items():
             base, empty = arms[0][2], {s: rows for s, pid, rows in arms[1:] if pid is None}
-            by = {(s, p["id"]): p for s, ps in self.chosen[at].items() for p in ps}
-            for s, rows in empty.items():   # what he wears there on average: a piece's gain is over that
-                self.worn.setdefault(at, {}).setdefault(s, []).append([sum(q) / len(rows) for q in zip(*[[p - e for p, e in zip(facts_of(b)[0], facts_of(r)[0])] for b, r in zip(base, rows)])])
+            by, mb = {(s, p["id"]): p for s, ps in self.chosen[at].items() for p in ps}, columns_of(base)
             for s, pid, rows in arms[1:]:
                 p = by.get((s, pid))
-                d, share = (pair(base, rows), {}) if p is None else alone(base, empty, s, rows, p["x"], [t for t, m in self.cover[at].items() if m & p["parts"]])
-                self.gain.setdefault(at, {}).setdefault(s, {}).setdefault(pid, []).extend(d)
-                for t, q in share.items():
-                    self.st.setdefault("takes_off_too", {})["%s/%s/%d-%d %s %s" % (at[:2] + at[2] + (s, pid))] = {t: round(q, 2)}
+                off = taken_off(base, empty, s, rows, p["x"], [t for t, m in self.cover[at].items() if m & p["parts"]]) if p else [0.0] * len(COLUMNS)
+                self.arms.setdefault(at, {}).setdefault(s, {}).setdefault(pid, []).append((pair(base, rows), [g - q for g, q in zip(columns_of(rows), mb)], off))
+
+    def settle(self, f):
+        """The arms of every pass so far, priced by the fit. gain: J over his own outfit, with what the piece took off his other slots given back; said: the fit's own answer, from
+        the columns the arm really moved (the piece's listed armor is far more than he gets of it under the armor cap)."""
+        b = [f["rows"].get(c, {"b": 0.0})["b"] for c in COLUMNS]
+        j = lambda x: sum(p * q for p, q in zip(b, x))
+        for at, slots in self.arms.items():
+            self.gain[at] = {s: {pid: [d + j(off) for ds, _, off in ps for d in ds] for pid, ps in opts.items()} for s, opts in slots.items()}
+            self.said[at] = {s: {pid: sum(j(moved) + j(off) for _, moved, off in ps) / len(ps) for pid, ps in opts.items()} for s, opts in slots.items()}
+            for s, opts in slots.items():
+                for pid, ps in opts.items():
+                    off = [sum(q) / len(ps) for q in zip(*[o for _, _, o in ps])]
+                    if any(abs(q) > 1e-6 for q in off):
+                        self.st.setdefault("takes_off_too", {})["%s/%s/%d-%d %s %s" % (at[:2] + at[2] + (s, pid))] = dict({c: float(num(q)) for c, q in zip(COLUMNS, off) if abs(q) > 1e-6}, J=round(j(off), 3))
 
     def oracle(self, at, chosen):
         g = steadied({s: {pid: self.T.mse(d) for pid, d in opts.items()} for s, opts in self.gain[at].items()}, self.said[at])
@@ -610,11 +631,7 @@ class Round:
         self.clusters.update(self.as_clusters(got, p))
         every = list(self.clusters.values())
         f = fit(every)
-        b = [f["rows"].get(c, {"b": 0.0})["b"] for c in COLUMNS]
-        for at, slots in self.worn.items():
-            j = lambda x: sum(p * q for p, q in zip(b, x))
-            base = {s: j([sum(q) / len(ws) for q in zip(*ws)]) for s, ws in slots.items()}
-            self.said[at] = {s: dict({None: -base[s]}, **{p["id"]: j(p["x"]) - base[s] for p in self.chosen[at][s]}) for s in slots}
+        self.settle(f)
         cells = {c: fit([v for k, v in self.clusters.items() if k[1][1] == c]) for c in CELLS}
         if p == 0:
             self.blocking(got, seeds, table, margin)
@@ -623,15 +640,20 @@ class Round:
         v = verdicts(f, cells, held)
         for r, why in held.items():
             T.log("gear  HELD at its default: %s, %s" % (r, why))
-        new, notes = make_table(f, v, every)
-        rows = {r: {"default": defaults()[r], "fitted": new[r], "verdict": v[r][0], "why": v[r][1] + ("; " + notes[r] if r in notes else ""),
+        new, scale, out = make_table(f, v, every)
+        for r, why in out.items():
+            v[r] = ("held", why + "; " + v[r][1])
+            T.log("gear  HELD at its default: %s, %s" % (r, why))
+        if scale and scale["why"]:
+            T.log("gear  the common factor is lowered from %g to %g: %s" % (scale["wanted"], scale["used"], scale["why"]))
+        rows = {r: {"default": defaults()[r], "fitted": new[r], "verdict": v[r][0], "why": v[r][1], "worth_J": float(num(new[r] / scale["used"])) if scale else None,
                     "slope": [float(num(f["rows"][r]["b"])), float(num(f["rows"][r]["se"]))] if r in f["rows"] else None,
                     "cells": {c: [float(num(g["rows"][r]["b"])), float(num(g["rows"][r]["se"]))] for c, g in cells.items() if r in g["rows"]}} for r in RANGES}
         for r in RANGES:
             g = f["rows"].get(r)   # the row shape of the shared stages (the tuner's SHARED_ROW_RE): old -> new  train [slope, error]  verdict
             T.log("gear  pass %d  %-20s %-6g -> %-6g train %s  %s: %s" % (p + 1, r, rows[r]["default"], rows[r]["fitted"], "[%+.5f, %.5f]" % (g["b"], g["se"]) if g else "None",
                                                                           {"signal": "ACCEPTED"}.get(rows[r]["verdict"], rows[r]["verdict"]), rows[r]["why"]))
-        return new, rows, {"pass": p + 1, "arms": f["arms"], "clusters": f["n"], "rows": rows}
+        return new, rows, {"pass": p + 1, "arms": f["arms"], "clusters": f["n"], "rows": rows, "scale": scale}
 
     def blocking(self, got, seeds, table, margin):
         """MFO-B1122: every stamina and armor row again under the other blocking models, on the first pass's arms. Only where armor is worn, and only the pieces that carry stamina or
@@ -677,7 +699,7 @@ class Round:
         reqs = [self.req(k, s, seeds(k[1]), binary=hold, cfg=k[2]) for k in keys for s in ("", fitted)]
         extra = [(w, c) for w in self.worlds for c in CELLS]
         reqs += [self.req(k, ",".join(table_sets(*dflt)), seeds(k[1]), binary=hold) for k in extra]
-        got = self.bar.run("gate", reqs)
+        got = self.bar.run("gate", reqs, facts=False)
         a = {k: got[2 * i] for i, k in enumerate(keys)}
         b = {k: got[2 * i + 1] for i, k in enumerate(keys)}
         d0 = dict(zip(extra, got[2 * len(keys):]))
@@ -704,7 +726,7 @@ class Round:
         if T.worse(*over):
             why.append("worse than the same switches at their default weights (%+.2f, error %.2f)" % over)
         same = [T.req("builtin", c, self.cfg, [], range(1, z["same"] + 1), sets=s) for c in CELLS for s in (None, fitted)]
-        rows = self.bar.run("gate, built-in world", same)
+        rows = self.bar.run("gate, built-in world", same, facts=False)
         moved = [c for i, c in enumerate(CELLS) if [list(r) for r in rows[2 * i]] != [list(r) for r in rows[2 * i + 1]]]
         if moved:
             why.append("the built-in world has no gear and still moved: %s" % ", ".join(moved))
@@ -713,40 +735,61 @@ class Round:
                 "classless": {g: r3(v) for g, v in mean.items()}, "over_default_weights": r3(over), "builtin_same": not moved}
 
 
+def beats_default(signal, same, over):
+    """Does the fitted table go on, or the default weights with the same switches? Only a gain on the regret seeds above its own error is a reason to leave the defaults: the gate
+    asks for a gain over the SHIPPED judge, which the switches alone can give, and for "not worse" than the default weights. -> (yes, why not)"""
+    if not signal:
+        return False, "no effect stands out of the noise"
+    if same:
+        return False, "%s alone has a signal, and one row has nothing to be compared with, so its value is its default" % signal[0] if len(signal) == 1 else "the fit gives the default values back"
+    if over[0] > over[1]:
+        return True, ""
+    return False, "on the regret seeds the fitted weights change J by %+.2f against the default weights (error %.2f), no gain above the error" % tuple(over)
+
+
 def stage(T):
-    """Stage `gear`. Leaves SUMMARY.stages.gear; .kept (gear.<row>=<v>) is what the later stages dress the subject by, empty when nothing passed."""
+    """Stage `gear`. Leaves SUMMARY.stages.gear; .kept (gear.<row>=<v>) is what the potion search and the joint's report dress the subject by, empty when nothing passed."""
     R = Round(T)
     st, d = R.st, defaults()
     R.pieces()
     start = {r: d[r] for r in RANGES}
     dm, flips = R.margin(start)
     st["default_weights"] = {"margin": dm, "flips": flips}
-    table, margin, best = start, dm, None
+    best = None      # the pass whose verdicts stand, and the table that goes on: its own, or the default weights
     for p in range(R.z["passes"]):
-        new, rows, rec = R.fit_pass(p, table, margin)
+        new, rows, rec = R.fit_pass(p, best["table"] if best else start, best["margin"] if best else dm)
         signal = [r for r in RANGES if rows[r]["verdict"] == "signal"]
         nm, flips = R.margin(new)
         tables = {"shipped": (None, None), "default weights": (start, dm), "fitted": (new, nm)}
-        if best:
+        if best and best["fitted"]:
             tables["fitted before"] = (best["table"], best["margin"])
         rec.update({"margin": nm, "flips": flips, "signal": signal, "regret": R.regret("regret %d" % (p + 1), tables)})
         st["passes"].append(rec)
         g = rec["regret"]["judges"]
         T.log("gear  pass %d  regret: %s" % (p + 1, "; ".join("%s %.2f (error %.2f)" % ((n,) + tuple(x["regret"])) for n, x in g.items())))
-        if best:
+        over = R.between("default weights", "fitted")
+        beats, why = beats_default(signal, new == start, over)
+        rec["kept"], rec["goes_on"] = True, "fitted" if beats else "default weights"
+        if best and best["fitted"]:
             gain, se = R.between("fitted before", "fitted")
             rec["over_the_pass_before"] = [round(gain, 3), round(se, 3)]
             if not gain > se:
                 T.log("gear  pass %d changes the regret by %+.2f (error %.2f): not more than its own error, the table of pass %d stands" % (p + 1, -gain, se, p))
                 rec["kept"] = False
-                break
-        rec["kept"] = True
-        best = {"table": new, "margin": nm, "rows": rows, "signal": signal, "over": R.between("default weights", "fitted")}
-        table, margin = new, nm
+            elif not beats:
+                T.log("gear  pass %d: %s; the table of pass %d stands" % (p + 1, why, p))
+                rec["kept"] = False
+        elif best and best["signal"] and not signal:   # nothing new to say: the verdicts of the pass before stand. A pass before WITHOUT a signal never stands in this one's way
+            rec["kept"] = False
+        if rec["kept"]:
+            best = {"table": new if beats else start, "margin": nm if beats else dm, "rows": rows, "signal": signal, "over": over, "fitted": beats, "why": why, "scale": rec["scale"]}
+            if signal and not beats:
+                T.log("gear  pass %d  THE DEFAULT WEIGHTS GO ON, not the fitted ones: %s" % (p + 1, why))
         T.save_summary()
     R.bar.skip(R.bar.planned - R.bar.done - sum(sum(a.values()) + sum(b.values()) for s, a, b in plan(T) if s in ("reports", "gate")))
     st.update({"rows": best["rows"], "margin": best["margin"], "signal": best["signal"], "held": {r: x["why"] for r, x in best["rows"].items() if x["verdict"] == "held"},
-               "no_signal": {r: x["why"] for r, x in best["rows"].items() if x["verdict"] == "no signal"}, "over_default_weights": [round(x, 3) for x in best["over"]]})
+               "no_signal": {r: x["why"] for r, x in best["rows"].items() if x["verdict"] == "no signal"}, "over_default_weights": [round(x, 3) for x in best["over"]],
+               "goes_on": "fitted" if best["fitted"] else "default weights", "why_default": "" if best["fitted"] else best["why"], "scale": best["scale"]})
     force = bool(T.A.smoke)   # a smoke round walks every later road with the table it has; its numbers are not results and never ship
     if not best["signal"] and not force:
         st["verdict"], st["complete"] = "NOTHING SHIPS: no effect stands out of the noise on these seeds", True
@@ -755,7 +798,8 @@ def stage(T):
         st["gate"] = R.gate(best["table"], best["margin"], (start, dm))
         if st["gate"]["ok"] or force:
             st["kept"] = table_sets(best["table"], best["margin"])
-        st["verdict"], st["complete"] = ("PASS" if st["gate"]["ok"] else "NOTHING SHIPS: " + st["gate"]["why"]) + (" (SMOKE: carried on whatever the gate says)" if force else ""), True
+        st["verdict"], st["complete"] = ("PASS" if st["gate"]["ok"] else "NOTHING SHIPS: " + st["gate"]["why"]) + ("" if best["fitted"] else "; the table is the DEFAULT WEIGHTS with the ruled switches: " + best["why"]) + (
+            " (SMOKE: carried on whatever the gate says)" if force else ""), True
     write_file(T, st["kept"])
     T.save_summary()
     T.log("gear  %s" % st["verdict"])
@@ -801,7 +845,12 @@ def md(st):
     L = ["## What gear is worth (stage gear)", "", "Verdict: **%s**" % st.get("verdict", "running"), "",
          "Followers without the classes add-on: %s. \"Default\" is their mean. Worlds: %s, levels %s. The table under test dresses the measured follower alone." % (", ".join(st["cells"]), ", ".join(st["worlds"]), ", ".join(st["bands"])), ""]
     if st.get("rows"):
-        L += ["| Row | Default | Fitted | Verdict | Why |", "|---|---|---|---|---|"] + ["| %s | %g | %g | %s | %s |" % (r, x["default"], x["fitted"], x["verdict"], x["why"]) for r, x in st["rows"].items()]
+        L += ["| Row | Default | Fitted | Says, J a unit | Measured, J a unit (error) | Verdict | Why |", "|---|---|---|---|---|---|---|"] + ["| %s | %g | %g | %s | %s | %s | %s |" % (
+            r, x["default"], x["fitted"], "%.2g" % x["worth_J"] if x.get("worth_J") is not None else "-", "%+.2g (%.2g)" % tuple(x["slope"]) if x["slope"] else "-", x["verdict"], x["why"]) for r, x in st["rows"].items()]
+        L += ["", "What goes on: **%s**%s." % (st["goes_on"], ": " + st["why_default"] if st["why_default"] else "")]
+        if st["scale"]:
+            L += ["\"Says\" is the row's value over the common factor (%g%s): what the fitted table claims a unit is worth. For a row that kept its default that is a claim nobody measured, compare it with the slope beside it." % (
+                st["scale"]["used"], "; wanted %g, lowered because %s" % (st["scale"]["wanted"], st["scale"]["why"]) if st["scale"]["why"] else "")]
         L += ["", "Held by rule: " + "; ".join("%s (%s)" % kv for kv in st["fixed"].items()) + ".", "Swap margin %g: the smallest without a flip." % st["margin"], ""]
     for p in st["passes"]:
         L += ["Pass %d%s: regret (J the best measured outfit is ahead by, on seeds no fit read): %s." % (p["pass"], "" if p.get("kept") else " (not kept)", "; ".join("%s %.2f (error %.2f)" % ((n,) + tuple(x["regret"])) for n, x in p["regret"]["judges"].items()))]

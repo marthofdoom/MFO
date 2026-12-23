@@ -95,6 +95,9 @@ class Lab:
                 worn.append(pick)
         return worn
 
+    def row_of(self, r, i):
+        return "|".join(map(str, r[:3] + r[4:])), r[3][i]
+
     def fight(self, r, seed):
         world, cls, cfg, _, sets, binary = r
         bare = world == "builtin"
@@ -176,6 +179,62 @@ class GearRound(unittest.TestCase):
         self.assertEqual({r: x["fitted"] for r, x in st["rows"].items()}, {r: x["fitted"] for r, x in st["passes"][0]["rows"].items()})
         self.assertGreater(st["passes"][1]["arms"], st["passes"][0]["arms"])                               # fitted on both passes together
         self.assertEqual(st["verdict"], "PASS")
+
+    def test_fitted_weights_that_do_not_beat_the_default_weights_do_not_go_on(self):   # review EQ-4 F3: the switches alone win over the shipped judge and carried a bad table through
+        fight, make = Lab.fight, G.make_table
+
+        def switched(self, r, seed):      # the ruled switches are worth 1.5 J, whatever the weights
+            row = fight(self, r, seed)
+            return (row[0] + (1.5 if r[0] != "builtin" and "gear.wholeOutfit=1" in r[4] else 0.0),) + row[1:]
+
+        def bad(f, v, c):                 # a real signal, and a table that takes the pieces worth nothing instead: a loss of about 0.1 J, inside the gate's "not worse"
+            t, *rest = make(f, v, c)
+            t.update(unitMagicka=4.0)
+            return (t,) + tuple(rest)
+        try:
+            Lab.fight, G.make_table = switched, bad
+            lab, st = run({"unitStamina": 0.006}, sizes=dict(seeds=64, regret=96, gate=24, gate_own=40), noise=0.6)
+        finally:
+            Lab.fight, G.make_table = fight, make
+        self.assertEqual(st["signal"], ["unitStamina"])
+        self.assertTrue(st["gate"]["ok"], st["verdict"])                                     # the switches do win ...
+        self.assertEqual(st["kept"], list(G.SWITCHES) + ["gear.swapMargin=0.05"])            # ... and they go on at the default weights
+        self.assertEqual(st["goes_on"], "default weights")
+        self.assertIn("the table is the DEFAULT WEIGHTS with the ruled switches: on the regret seeds the fitted weights change J by", st["verdict"])
+        self.assertEqual(self.st["goes_on"], "fitted")                                       # the good table of the planted truth does go on
+        self.assertNotIn("DEFAULT WEIGHTS", self.st["verdict"])
+
+    def test_the_bar_of_the_default_weights(self):
+        self.assertEqual(G.beats_default(["a", "b"], False, (0.3, 0.1)), (True, ""))
+        for signal, same, over, why in (([], True, (0.0, 0.0), "no effect stands out"), (["a"], True, (0.0, 0.0), "a alone has a signal"), (["a", "b"], False, (0.1, 0.1), "no gain above the error"),
+                                        (["a", "b"], False, (-0.2, 0.1), "no gain above the error")):
+            ok, said = G.beats_default(signal, same, over)
+            self.assertFalse(ok)
+            self.assertIn(why, said)
+
+    def test_a_signal_first_seen_in_the_second_pass_is_not_lost(self):   # review EQ-4 F6
+        lab, st = run({"unitHealth": 0.016}, sizes=dict(seeds=12, regret=12, passes=2, gate=6, gate_own=12), noise=0.6)
+        self.assertEqual([p["signal"] for p in st["passes"]], [[], ["unitHealth"]])           # the case this test needs
+        self.assertEqual((st["signal"], st["rows"]["unitHealth"]["verdict"]), (["unitHealth"], "signal"))
+        self.assertNotIn("no effect stands out", st["verdict"])
+        self.assertIn("unitHealth alone has a signal", st["why_default"])
+        self.assertIn("gate", st)                                                              # judged, not dropped
+
+    def test_a_damaged_row_of_the_store_is_named(self):   # review EQ-4 F7
+        fight = Lab.fight
+        for cut in (8, 6):
+            def damaged(self, r, seed):
+                row = fight(self, r, seed)
+                return row[:cut] if "gearrun.swap.ring" in r[4] and seed == G.SEED0["marginal"] + 5 else row
+            try:
+                Lab.fight = damaged
+                with self.assertRaises(RuntimeError) as e:
+                    run(TRUTH, noise=0.5)
+            finally:
+                Lab.fight = fight
+            self.assertIn("holds %d numbers, not %d" % (cut, 7 + len(G.COLUMNS)), str(e.exception))
+            self.assertIn("Seed %d of the key LoreRim|melee-off|g3|" % (G.SEED0["marginal"] + 5), str(e.exception))
+            self.assertIn("gearrun.swap.ring=", str(e.exception))
 
     def test_too_much_noise_ships_nothing(self):
         lab, st = run({"unitHealth": 0.002}, noise=6.0)
@@ -260,7 +319,7 @@ class GearRound(unittest.TestCase):
             T.SUMMARY.clear()
             T.SUMMARY.update({"stages": {"gear": {"kept": ["gear.unitHealth=2"], "verdict": "PASS"}, "worth": {"kept": ["worth.ratioCap=3"]}}, "open_decisions": [], "auto_decisions": []})
             T.shipcfg.STATE["mode"], T.A = "game", types.SimpleNamespace(out="/r")
-            self.assertEqual(T.final_sets(), "gear.unitHealth=2,worth.ratioCap=3")       # potions and the joint play it
+            self.assertEqual((T.final_sets(), T.gear_sets()), ("worth.ratioCap=3", ["gear.unitHealth=2"]))       # what every gate plays is what ships
             T.SUMMARY["stages"]["joint"] = {"verdict": "PASS", "table": T.final_curves(), "sets": T.final_sets()}
             sh = T.ship_state()
             self.assertEqual((sh["needs_joint_rerun"], sh["sets"]), ("", ["worth.ratioCap=3"]))
@@ -319,19 +378,73 @@ class GearParts(unittest.TestCase):
         self.assertEqual(max(got, key=got.get), "lucky")                # a sure measurement stands, whatever the columns say
         self.assertAlmostEqual(got["lucky"], 9.0, delta=0.2)
 
-    def test_a_hood_over_a_hooded_robe_does_not_pay_for_the_robe(self):
-        k = len(G.COLUMNS)
+    @staticmethod
+    def table_of(b, spread, n=40):
+        """make_table on planted slopes b {row: J a unit} with outfits whose columns spread as `spread` says."""
+        rng, cl = random.Random(3), []
+        for i in range(n):
+            cl.append([([rng.gauss(0, spread[c]) if c in spread else 0.0 for c in G.COLUMNS], 0.0) for _ in range(6)])
+        return G.make_table({"rows": {r: {"b": x} for r, x in b.items()}}, {r: ("signal" if r in b else "no signal", "") for r in G.RANGES}, cl)
+
+    def test_the_measured_ratios_survive_the_common_factor(self):   # review EQ-4 F2: the pilot's slopes and spreads; armor carried the spread and skill was cut from 16.5 to 8
+        b = {"armorWeight": 0.00274, "unitSkill": 0.04995, "unitArmorRating": 0.00197, "unitMagicka": 0.02152}
+        spread = {"armorWeight": 64.0, "unitSkill": 1.66, "unitArmorRating": 40.0, "unitMagicka": 4.57}
+        for rows in (("armorWeight", "unitSkill"), ("armorWeight", "unitMagicka"), tuple(b)):
+            t, scale, held = self.table_of({r: b[r] for r in rows}, spread)
+            top = "unitSkill" if "unitSkill" in rows else "unitMagicka"
+            self.assertEqual((held, t[top]), ({}, G.RANGES[top][1]))                         # the largest sits at its end, nothing is cut below it
+            for r in rows:
+                self.assertAlmostEqual(t[top] / t[r] / (b[top] / b[r]), 1.0, delta=0.002, msg=r)
+                self.assertTrue(G.RANGES[r][0] <= t[r] <= G.RANGES[r][1], r)
+            self.assertLess(scale["used"], scale["wanted"])
+            self.assertIn("%s would be" % top, scale["why"])
+        t, scale, held = self.table_of({"unitSkill": 0.05, "unitMagicka": 0.0215}, spread)   # where everything fits, the factor is what it was
+        self.assertEqual((scale["used"], scale["why"], held), (scale["wanted"], "", {}))
+        self.assertAlmostEqual(t["unitSkill"] / t["unitMagicka"], 0.05 / 0.0215, delta=0.005)
+
+    def test_a_row_under_its_lower_end_is_held_and_named(self):   # skill 40 times armor: 8 to 0.2, and armor's range starts at 0.25
+        t, scale, held = self.table_of({"armorWeight": 0.001, "unitSkill": 0.04}, {"armorWeight": 64.0, "unitSkill": 1.66})
+        self.assertEqual((t["unitSkill"], t["armorWeight"]), (8.0, G.defaults()["armorWeight"]))
+        self.assertEqual(list(held), ["armorWeight"])
+        self.assertIn("asks for 0.2 and its range starts at 0.25", held["armorWeight"])
+
+    @staticmethod
+    def hood_case():
+        """A mage's pilot case (review EQ-4 F5): his own robe is a mix over the fights, one in five of them hooded, and only the hooded ones come off under a hood."""
         v = lambda **q: [q.get(c, 0.0) for c in G.COLUMNS]
         row = lambda j, x: (j, 5.0, 1.0, 0.1, 0.1, 0.5, 0.0) + tuple(x)
-        robe, hood = v(unitMagicka=20.0, unitMagickaRate=4.0), v(unitSchoolCost=2.0)
         add = lambda a, b, s=1.0: [p + s * q for p, q in zip(a, b)]
-        base, naked = [row(50.0 + i, robe) for i in range(6)], [row(40.0 + i, [0.0] * k) for i in range(6)]     # the robe is worth 10
-        both = [row(50.0 + i + 3.0 - 5.0, add(add(hood, robe), robe, -0.5)) for i in range(6)]                    # the hood 3, and in half the fights it takes the robe off
-        d, share = G.alone(base, {"head": base, "body": naked}, "head", both, hood, ["body"])
-        self.assertAlmostEqual(share["body"], 0.5)
-        self.assertAlmostEqual(sum(d) / 6, 3.0)
-        d, share = G.alone(base, {"head": base, "body": naked}, "head", both, hood, [])                           # the planted failure: counted as one swap, a good hood looks bad
-        self.assertAlmostEqual(sum(d) / 6, -2.0)
+        hooded, plain, hood = v(unitMagickaRateMult=100.0), v(unitMagickaRateMult=100.0, unitSchoolCost=4.0, unitResistElement=3.0), v(unitMagicka=20.0)
+        worn = add([0.2 * q for q in hooded], plain, 0.8)
+        base, bare = [row(50.0 + i, worn) for i in range(6)], [row(40.0 + i, v()) for i in range(6)]     # what he wears there is worth 10
+        both = [row(50.0 + i + 3.0 - 2.0, add(add(hood, worn), hooded, -0.2)) for i in range(6)]          # the hood does 3, and loses him the hooded robes: a fifth of the 10
+        return base, bare, both, hood
+
+    def test_a_hood_over_a_hooded_robe_does_not_pay_for_the_robe(self):
+        base, bare, both, hood = self.hood_case()
+        off = G.taken_off(base, {"head": base, "body": bare}, "head", both, hood, ["body"])
+        self.assertEqual({c: round(q, 6) for c, q in zip(G.COLUMNS, off) if abs(q) > 1e-9}, {"unitMagickaRateMult": 20.0})      # the other columns of the mix lost nothing
+        self.assertFalse(any(G.taken_off(base, {"head": base, "body": bare}, "head", both, hood, [])))
+        got = {("LoreRim", "mage-off", (23, 33)): [(None, None, base), ("head", None, base), ("body", None, bare), ("head", "hood", both)]}
+        R = types.SimpleNamespace(arms={}, gain={}, said={}, st={}, chosen={at: {"head": [{"id": "hood", "x": hood, "parts": 3}], "body": []} for at in got}, cover={at: {"head": 1, "body": 6} for at in got})
+        G.Round.note_gain(R, got)
+        G.Round.settle(R, {"rows": {"unitMagickaRateMult": {"b": 0.1}, "unitMagicka": {"b": 0.15}}})
+        at = next(iter(got))
+        self.assertAlmostEqual(sum(R.gain[at]["head"]["hood"]) / 6, 3.0)                      # 1 as played, and the fit's price of the missing columns, 20 x 0.1
+        self.assertAlmostEqual(R.said[at]["head"]["hood"], 3.0)                               # the fit says the same of the hood alone
+        self.assertAlmostEqual(R.said[at]["body"][None], -10.0)
+        self.assertEqual(R.st["takes_off_too"], {"LoreRim/mage-off/23-33 head hood": {"unitMagickaRateMult": 20.0, "J": 2.0}})
+
+    def test_the_fit_speaks_of_what_he_got_and_not_of_what_is_listed(self):   # review EQ-4 F5: a fighter's armor is capped, 220 listed and 10 received
+        v = lambda q: [q if c == "armorWeight" else 0.0 for c in G.COLUMNS]
+        row = lambda j, x: (j, 5.0, 1.0, 0.1, 0.1, 0.5, 0.0) + tuple(x)
+        base, bare, plate = [row(50.0, v(300.0))] * 4, [row(49.0, v(280.0))] * 4, [row(50.0, v(310.0))] * 4
+        at = ("LoreRim", "melee-off", (23, 33))
+        R = types.SimpleNamespace(arms={}, gain={}, said={}, st={}, chosen={at: {"body": [{"id": "plate", "x": v(220.0), "parts": 4}]}}, cover={at: {"body": 4}})
+        G.Round.note_gain(R, {at: [(None, None, base), ("body", None, bare), ("body", "plate", plate)]})
+        G.Round.settle(R, {"rows": {"armorWeight": {"b": 0.01}}})
+        self.assertAlmostEqual(R.said[at]["body"]["plate"], 0.1)                              # 10 more than his own outfit, not 200
+        self.assertAlmostEqual(R.said[at]["body"][None], -0.2)
 
     def test_the_measured_pieces_are_his_and_no_two_the_same(self):
         x = lambda c, q: [q if n == c else 0.0 for n in G.COLUMNS]

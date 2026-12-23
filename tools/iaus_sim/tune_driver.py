@@ -720,6 +720,11 @@ def req(world, classes, cfg, curves, seeds, sets=None, binary=None):
     return (world, classes, cfg, tuple(curves), sets, binary, list(seeds))
 
 
+def row_of(rq, i):
+    """(the store's key, the seed) of row i of a request's answer: what a message about a damaged row names."""
+    return key_of(*rq[:6]), rq[6][i]
+
+
 def text_run(key, cmd, world=None, check=None):
     """A cached text run. The key carries the identity of the binary and the world (ident). A run that fails is NEVER cached and
     never read as an empty result: it stops the driver with the command and the simulator's own message."""
@@ -2240,10 +2245,18 @@ SHIP_MODE = "game"   # MFO-B1103: the one mode whose numbers may ship. live/run_
 
 def wrong_mode():
     """"" when this round's fights played every switch as the game ships it, else why nothing it found ships. The mode is the one its summary RECORDS: a finished round is read
-    again in another process (live/gen_class_files.py), whose own mode says nothing of it. A summary that names its binary and no mode is from before the ship table: the lab's."""
+    again in another process (live/gen_class_files.py), whose own mode says nothing of it. A summary that names its binary and no mode is from before the ship table: the lab's.
+    A round that moved a switch (--ship-set) or went on although the tree had moved from its binary's game (--ship-accept) runs and reports, and ships nothing either."""
     cfg = SUMMARY.get("config")
     m = shipcfg.STATE["mode"] if cfg is None else (cfg.get("ship") or {}).get("mode") or ("legacy" if cfg.get("bin_sha") else SHIP_MODE)
-    return "" if m == SHIP_MODE else "played under --ship %s: only a --ship %s round ships its values" % (m, SHIP_MODE)
+    if m != SHIP_MODE:
+        return "played under --ship %s: only a --ship %s round ships its values" % (m, SHIP_MODE)
+    rec = shipcfg.STATE if cfg is None else cfg.get("ship") or {}
+    if rec.get("set"):
+        return "played with --ship-set %s: another game than the one that ships, so the round is a report" % rec["set"]
+    if rec.get("accepted"):
+        return "played with --ship-accept: the tree had moved from this simulator's game (%s), so the round is a report" % rec["accepted"][0]
+    return ""
 
 
 def ship_state():
@@ -2262,8 +2275,8 @@ def ship_state():
         "the joint gate graded a different table than the final one (%d vs %d values): re-run the joint stage" % (len(jt.get("table", [])), len(fin)) if jt.get("table") != fin else
         "the joint gate graded other shared values (%s) than the accepted ones (%s): re-run the joint stage" % (jt.get("sets") or "none", fs or "none"))
     need = wrong_mode() or need
-    ships, gear = gear_round.split_gear((fs or "").split(",") if fs else [])
-    out = {"table": fin if not need else [], "withheld": wh, "joint": j or "not run", "needs_joint_rerun": need, "sets": ships if not need else [],
+    gear = gear_sets()
+    out = {"table": fin if not need else [], "withheld": wh, "joint": j or "not run", "needs_joint_rerun": need, "sets": fs.split(",") if fs and not need else [],
            "note": "ship.table and ship.sets (the shared spells / worth values) are non-empty only when the joint gate PASSED on exactly this table (the accepted values less the withheld ones) with exactly these shared values; otherwise both are empty and needs_joint_rerun says why"}
     if "gear" in SUMMARY["stages"]:   # EQ-4: the gear table is a result, never part of what goes into the live files
         out["gear"] = {"values": gear, "file": os.path.join(A.out, "gear.txt") if gear else None, "verdict": SUMMARY["stages"]["gear"].get("verdict"), "in_live_files": False, "why_not": gear_round.NOT_SHIPPED}
@@ -2280,7 +2293,9 @@ def stage_joint():
     """THE WHOLE FINAL TABLE against the shipped one, once more, on every cell: the values were accepted one at a time, each in the
     table that existed when it was searched, and the companions' rows (T1) move everyone's fights. On the 128 train + holdout seeds, at
     the default roads, with stealth off and as shipped: no cell may be worse (the all-cells-at-once bar), no pooled mean may be worse. And
-    each T1 value is left out in turn: the table without it must not be better than the table with it."""
+    each T1 value is left out in turn: the table without it must not be better than the table with it.
+    EVERY GATE HERE PLAYS EXACTLY WHAT SHIPS (final_sets()). A gear table the round kept does not ship (gear_round.py NOT_SHIPPED), so it is in no gate: it could hide a potion value
+    that fails without it, or refuse a good one by itself. The potions on followers dressed by it are played once more as a report (with_gear)."""
     curves, fsets = final_curves(), final_sets()   # THE WHOLE SHIPPED TABLE (choice review R2): the class rows AND the accepted shared values (spells, worth) are graded together
     st = {"table": curves, "sets": fsets, "cells": {}, "pooled": {}, "leave_one_out": [], "verdict": "no accepted value: nothing to gate"}
     if curves or fsets:
@@ -2326,11 +2341,9 @@ def stage_joint():
         st["held_out"] = ho
         if not ho["ok"]:
             fails.append("held-out places and books, the whole table against the shipped one: " + ho["why"])
-        ships = ",".join(gear_round.split_gear((fsets or "").split(","))[0]) or None
-        if ships != fsets and (ships or curves):   # EQ-4: the gear table stays behind, so what goes live must also hold on followers the shipped judge dresses
-            al = st["without_gear"] = held_out_check([], curves, cells(), None, ships)
-            if not al["ok"]:
-                fails.append("without the gear table, as the game would play it now: " + al["why"])
+        if gear_sets() and fsets and not revalidating():   # EQ-4: a report, never a gate
+            both = ",".join(spell_sets() + gear_sets() + worth_sets())
+            st["with_gear"] = dict(held_out_check([], curves, cells(), None, both), sets=both, note="a REPORT, never a gate: the round's shared values on followers dressed by its gear table, which does not ship")
         if getattr(A, "oracle_gate", False):   # CA-1, marth 12-15 "every round is always against oracles": the class oracle on the whole table
             og = oracle_gate_check([], curves, cells(), None, fsets)
             st["oracle"] = og
@@ -3462,8 +3475,13 @@ def spell_sets():
 
 
 def gear_sets():
-    """The table the gear stage kept (gear_round.py), as --set entries: the followers of every later stage are dressed by it."""
+    """The table the gear stage kept (gear_round.py), as --set entries: the potion search dresses the followers by it. It ships nowhere (final_sets)."""
     return list(SUMMARY["stages"].get("gear", {}).get("kept", []))
+
+
+def worth_sets():
+    """The worth stage's accepted potion values, as --set entries."""
+    return list(SUMMARY["stages"].get("worth", {}).get("kept", []))
 
 
 def stage_gear():
@@ -3818,12 +3836,12 @@ def revalidating():
 
 
 def final_sets():
-    """The accepted SHARED values (the spells stage, the gear stage's table, then the worth stage), as one --set string, or None. gear.* is graded with the rest and is
-    never shipped by this round (ship_state). --revalidate: the live table's
-    combat shared values (the worth.* a fight reads, t.* w.* aw.* c.* sw.*)."""
+    """The accepted SHARED values THAT SHIP (the spells stage, then the worth stage), as one --set string, or None: what every stage after them plays and every gate grades. The gear
+    stage's table is not in it, because no shipped game reads it (gear_round.py NOT_SHIPPED); only the potion search (stage_worth) and the joint's with_gear report play it.
+    TO SHIP THE GEAR TABLE (EQ-6): add gear_sets() here. --revalidate: the live table's combat shared values (the worth.* a fight reads, t.* w.* aw.* c.* sw.*)."""
     if revalidating():
         return livetab.combat_args(LIVE)[1]
-    kept = spell_sets() + gear_sets() + SUMMARY["stages"].get("worth", {}).get("kept", [])
+    kept = spell_sets() + worth_sets()
     return ",".join(kept) or None
 
 
@@ -4524,6 +4542,9 @@ def render_md():
         if j["pooled"]:
             L += ["Mean over the %d cells: " % len({k.split("/")[0] for k in j.get("cells", {})}) + ", ".join("%s %+.2f (se %.2f)" % (g, v[0], v[1]) for g, v in j["pooled"].items()), ""]
             L += ["- without `%s`: the table with it is %s" % (r["spec"], ", ".join("%s %+.2f (se %.2f)" % (g, v[0], v[1]) for g, v in r["contribution"].items())) for r in j["leave_one_out"]] + [""]
+        if j.get("with_gear"):
+            wg = j["with_gear"]
+            L += ["Every gate above played what ships. A report, never a gate: the same values on followers dressed by the round's gear table, held out: %+.2f (se %.2f)%s." % (wg["pooled"][0], wg["pooled"][1], "" if wg["ok"] else ", " + wg["why"]), ""]
     if "edge" in s:
         L += ["## Accepted values at the edge of their range, searched past it (x4 / x0.25)", "", "| Class | Knob | Shared | Accepted (side) | Widened | Train (best widened vs accepted) | Verdict |", "|---|---|---|---|---|---|---|"]
         L += ["| %s | %s | %g | %g (%s) | %s | %s | %s |" % (e["class"], e["knob"], e["shared"], e["accepted"], e["side"], " ".join("%g" % v for v in e["widened"]) or "-",

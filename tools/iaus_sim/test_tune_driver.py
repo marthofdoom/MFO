@@ -140,6 +140,47 @@ class ChoiceBatch(unittest.TestCase):   # sim v4 batch C (iaus-sim-v4.md 15): th
             for k, v in saved.items():
                 setattr(T, k, v)
 
+    def joint_with_gear(self, held_bad, oracle_bad, cell_bad=lambda s: False, card_bad=lambda s: False, gear=("gear.unitHealth=2", "gear.swapMargin=0.05"), worth=("worth.ratioCap=3",)):
+        """The real stage_joint and ship_state over stand-in gates that fail by the --set string they are asked with. -> (joint, ship, {gate: the sets it graded})"""
+        names, mode = ("jmany", "held_out_check", "oracle_gate_check", "card_potion_gate", "cells", "final_curves"), T.shipcfg.STATE["mode"]
+        saved, asked = {k: getattr(T, k) for k in names}, {"cells": set(), "card": set(), "held out": [], "oracle": []}
+        try:
+            T.shipcfg.STATE["mode"], T.A.oracle_gate = "game", True
+            T.SUMMARY["stages"] = {"gear": {"kept": list(gear), "verdict": "PASS"}, "worth": {"kept": list(worth)}}
+            T.cells, T.final_curves = lambda: ["melee-off", "warrior"], lambda: []
+            T.jmany = lambda rs: (asked["cells"].update(r[4] for r in rs if r[4]), [[(40.0 if r[4] and cell_bad(r[4]) else 50.0, 1, 1, .1, .1, .5)] * len(r[6]) for r in rs])[1]
+            T.card_potion_gate = lambda c, a, b, s=None: (asked["card"].add(s), {"fails": ["card"] if card_bad(s) else []})[1]
+            T.held_out_check = lambda a, b, who, sa=None, sb=None: (asked["held out"].append(sb), {"ok": not held_bad(sb), "why": "held" if held_bad(sb) else "", "pooled": [0.0, 0.1], "cells": {}, "seeds": [1, 2]})[1]
+            T.oracle_gate_check = lambda a, b, who, sa=None, sb=None: (asked["oracle"].append(sb), {"ok": not oracle_bad(sb), "why": "gap rose" if oracle_bad(sb) else ""})[1]
+            T.stage_joint()
+            return T.SUMMARY["stages"]["joint"], T.ship_state(), asked
+        finally:
+            T.shipcfg.STATE["mode"] = mode
+            for k, v in saved.items():
+                setattr(T, k, v)
+
+    def test_bad_potions_do_not_ship_behind_the_gear_table(self):   # review EQ-4 F1
+        no = lambda s: False
+        alone = lambda s: "gear." not in s                            # the potions fail by themselves, the gear hides it
+        for gate in (dict(held_bad=no, oracle_bad=alone), dict(held_bad=alone, oracle_bad=no), dict(held_bad=no, oracle_bad=no, cell_bad=alone), dict(held_bad=no, oracle_bad=no, card_bad=alone)):
+            jo, sh, _ = self.joint_with_gear(**gate)
+            self.assertTrue(jo["verdict"].startswith("FAIL"), (gate, jo["verdict"]))
+            self.assertEqual((sh["table"], sh["sets"]), ([], []))
+
+    def test_the_gear_table_alone_does_not_block_good_potions(self):   # review EQ-4 F1
+        no, geared = lambda s: False, lambda s: "gear." in s
+        jo, sh, asked = self.joint_with_gear(geared, geared, geared, geared)
+        self.assertEqual((jo["verdict"], sh["needs_joint_rerun"], sh["sets"]), ("PASS", "", ["worth.ratioCap=3"]))
+        self.assertEqual((asked["cells"], asked["card"], asked["oracle"]), ({"worth.ratioCap=3"}, {"worth.ratioCap=3"}, ["worth.ratioCap=3"]))   # every gate on exactly what ships
+        both = "gear.unitHealth=2,gear.swapMargin=0.05,worth.ratioCap=3"
+        self.assertEqual(asked["held out"], ["worth.ratioCap=3", both])
+        self.assertEqual((jo["sets"], jo["with_gear"]["sets"], jo["with_gear"]["ok"]), ("worth.ratioCap=3", both, False))                           # the report says it, nothing else reads it
+        self.assertEqual((sh["gear"]["values"], sh["gear"]["in_live_files"]), (["gear.unitHealth=2", "gear.swapMargin=0.05"], False))
+        jo, sh, asked = self.joint_with_gear(no, no, gear=())
+        self.assertEqual((jo["verdict"], asked["held out"], "with_gear" in jo), ("PASS", ["worth.ratioCap=3"], False))
+        jo, sh, asked = self.joint_with_gear(no, no, worth=())       # a gear table alone: nothing would ship, so nothing is gated and nothing is spent
+        self.assertEqual((jo["verdict"], asked["oracle"], sh["sets"]), ("no accepted value: nothing to gate", [], []))
+
     def test_follow_drops_a_set_that_is_worse_held_out(self):
         self.plant({"evoker:9.1.a=2.0": 1.5})
         self.setgain = {"evoker:9.1.a=2.0": -3.0}
@@ -999,6 +1040,22 @@ class ShipState(unittest.TestCase):   # backlog 2026-11-19: needs_joint_rerun st
             self.assertIn("--ship game", str(e.exception))
         T.check_start(types.SimpleNamespace(stages="prep,joint,summary", live="/x", ship="game", sim_flags=""))
         T.check_start(types.SimpleNamespace(stages="prep,joint,summary", live=None, ship="legacy", sim_flags=""))   # a run that ships nowhere may still be the lab's
+
+    def test_a_round_that_moved_a_switch_or_ran_over_a_moved_tree_ships_nothing(self):   # review EQ-4 F4
+        T.SUMMARY["stages"]["joint"] = {"verdict": "PASS", "table": T.final_curves()}
+        rec = {"mode": "game", "set": "", "accepted": []}
+        for ship, why in ((rec, ""), (dict(rec, set="guardBreak=off,blockStamina=off"), "--ship-set guardBreak=off,blockStamina=off"), (dict(rec, accepted=["the table moved"]), "--ship-accept"),
+                          (dict(rec, mode="legacy"), "--ship legacy"), (dict(rec, mode="target"), "--ship target"), (None, "--ship legacy")):
+            T.SUMMARY["config"] = dict({"bin_sha": "b" * 16}, **({"ship": ship} if ship else {}))
+            sh = T.ship_state()
+            self.assertEqual(sh["table"], [] if why else self.full, ship)
+            self.assertIn(why, sh["needs_joint_rerun"])
+        del T.SUMMARY["config"]                                        # the process's own mode, before the summary has a record
+        T.shipcfg.STATE["set"] = "guardBreak=off"
+        try:
+            self.assertEqual(T.ship_state()["table"], [])
+        finally:
+            T.shipcfg.STATE["set"] = ""
 
     def test_a_withheld_value_asks_for_the_joint_once_and_a_passing_rerun_clears_it(self):
         T.SUMMARY["stages"]["joint"] = {"verdict": "PASS", "table": list(self.full)}

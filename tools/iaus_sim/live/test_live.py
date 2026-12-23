@@ -714,6 +714,34 @@ class LiveRound(unittest.TestCase):   # CA-1: run_round.py --round <manifest>: t
                 R.round_delta(S, self.man, self.lt)
             self.assertIn("--ship " + why, str(e.exception))
 
+    def test_a_round_that_moved_a_switch_or_ran_over_a_moved_tree_is_a_report(self):   # review EQ-4 F4
+        rec = {"mode": "game", "set": "", "hash": "h", "accepted": []}
+        rv = R.load_manifest("revalidate")
+        for ship, why in ((dict(rec, set="guardBreak=off"), "--ship-set guardBreak=off"), (dict(rec, accepted=["posture moved"]), "--ship-accept; posture moved")):
+            for S, man in ((self.S(), self.man), (self.S(sets=(), revalidate="PASS"), rv)):   # a revalidation of another game records nothing either
+                S["config"]["ship"] = rec
+                R.round_delta(S, man, self.lt)
+                S["config"]["ship"] = ship
+                with self.assertRaises(R.Refused) as e:
+                    R.round_delta(S, man, self.lt)
+                self.assertIn(why, str(e.exception))
+
+    def test_planted_rounds_of_another_game_leave_the_live_table_alone(self):   # MFO-B1103 and review EQ-4 F4, through the whole of run_round.py
+        d = tempfile.mkdtemp(dir=BASE.name)
+        table = os.path.join(d, "live", "table.json")
+        os.makedirs(os.path.dirname(table))
+        self.lt._write(table, self.lt.empty())
+        was = open(table, "rb").read()
+        for ship, args, rc, why in (({"mode": "legacy"}, [], 2, "--ship legacy"), ({"mode": "target"}, [], 2, "--ship target"), ({"mode": "game", "set": "guardBreak=off"}, ["--ship-set", "guardBreak=off"], 2, "--ship-set guardBreak=off"),
+                                    ({"mode": "game", "set": "", "accepted": ["x moved"]}, ["--ship-accept", "h"], 2, "--ship-accept"), ({"mode": "game"}, ["--ship", "legacy"], 1, "--ship legacy after the manifest's"),
+                                    ({"mode": "game", "set": "", "accepted": []}, [], 0, "SHIPPED 1 value")):   # the last one is the same round of the shipped game: it does ship
+            out, cmd, env = self.fake(table, ["worth.ratioCap=3.0"], ship)
+            r = subprocess.run(cmd + ["--ignore-needs"] + (["--"] + args if args else []), env=env, capture_output=True, text=True)
+            self.assertEqual(r.returncode, rc, r.stdout + r.stderr)
+            self.assertIn(why, r.stdout + r.stderr)
+            self.assertEqual(open(table, "rb").read() == was, rc != 0, ship)
+            self.assertEqual("A REPORT ONLY" in r.stdout, bool(args) and rc == 2)
+
     def test_a_revalidation_records_only_a_pass(self):
         rv = R.load_manifest("revalidate")
         self.assertEqual(R.round_delta(self.S(sets=(), revalidate="PASS"), rv, self.lt), ([], "revalidate PASS"))
@@ -795,7 +823,7 @@ class LiveRound(unittest.TestCase):   # CA-1: run_round.py --round <manifest>: t
             T.SUMMARY.clear()
             T.SUMMARY.update(ksum)
 
-    def fake(self, table, sets, extra_live=None):
+    def fake(self, table, sets, ship=None):
         """A round directory and a stand-in driver that writes the summary a --live worth round would: its live sha read from the table it was given."""
         out = tempfile.mkdtemp(dir=BASE.name)
         binary = os.path.join(out, "fake-sim")
@@ -808,11 +836,11 @@ spec = importlib.util.spec_from_file_location("t", %r); t = importlib.util.modul
 out, live = a[a.index("--out") + 1], a[a.index("--live") + 1]
 if not os.path.exists(os.path.join(out, "live-base.json")):
     t._write(os.path.join(out, "live-base.json"), t.load(live))
-S = {"config": {"smoke": False, "bin_sha": "b" * 16, "ship": {"mode": "game"}}, "stages": {}, "live": {"sha": t.sha(t.load(live)), "oracle_gate": "--oracle-gate" in a, "revalidate": "--revalidate" in a},
+S = {"config": {"smoke": False, "bin_sha": "b" * 16, "ship": %r}, "stages": {}, "live": {"sha": t.sha(t.load(live)), "oracle_gate": "--oracle-gate" in a, "revalidate": "--revalidate" in a},
      "ship": {"table": [], "sets": %r, "joint": "PASS"}}
 S["stages"]["joint"] = {"verdict": "PASS", "oracle": {"ok": "--oracle-gate" in a}}
 json.dump(S, open(os.path.join(out, "summary.json"), "w"))
-""" % (os.path.join(HERE, "table.py"), list(sets)))
+""" % (os.path.join(HERE, "table.py"), ship or {"mode": "game"}, list(sets)))
         env = dict(os.environ, MFO_LIVE_TEST_DRIVER=drv)
         return out, [sys.executable, os.path.join(HERE, "run_round.py"), "--out", out, "--bin", binary, "--round", "worth", "--table", table], env
 
