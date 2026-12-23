@@ -463,7 +463,7 @@ namespace Sim {
     [[nodiscard]] inline SpellTruth TrueSpell(const Fight& F, const Ctl& c, const Body& x, const Candidate& k) {
         SpellTruth o; const int si = BookIndex(c, k.form); if (si < 0 || static_cast<std::size_t>(si) >= c.build->spells.size()) return o;
         const SimSpell& s = c.build->spells[static_cast<std::size_t>(si)]; const SpellEntry& e = c.book.entries[static_cast<std::size_t>(si)];
-        o.sec = static_cast<double>(s.castSec) + TM::castRecover; o.mp = e.cost; const Body* tg = F.Find(k.target);
+        o.sec = static_cast<double>(s.castSec) + TM::castRecover; o.mp = Fight::ChargeOf(c, static_cast<std::size_t>(si)); const Body* tg = F.Find(k.target);
         auto hit = [&](const Body& d) { const float el = std::clamp(F.ResistOf(d, s.e.resistAv) / 100.0f, -1.0f, 1.0f), mr = std::clamp(F.ResistOf(d, kAvResistMagic) / 100.0f, -1.0f, 1.0f);   // World.h SpellHit
             return static_cast<double>(std::min(std::max(0.0f, d.c.hp), (s.dmg + s.dot * s.dotDur) * x.dmgScale * (1.0f - el) * (1.0f - mr))); };
         if (k.family == Family::CastOffense && tg) { o.effect = hit(*tg);

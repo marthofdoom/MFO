@@ -1323,11 +1323,14 @@ namespace Sim {
         // WHO PAYS WHAT (SG-3, plan 3.2). A follower: PickCost = what IAUS, the gambit rows and the gates compare his pool with, ChargeOf = what is taken from him,
         // EngineGate = what his OWN AI compares (the engine knows nothing of the player's price: CostParity.cpp tops the cast up afterwards). Anyone else: CostOf. Under
         // the lab's costs all of them are the one number of before. RepriceBook keeps every entry of his live book at PickCost (his pool of the moment, trap T5).
+        // A STREAM: the game prices it per SECOND (iaus/SpellBook.cpp MakeEntry, KSpellWorth.h `cost * held`, cast/DirectTarget.cpp's start gate). Data.h Classify made it a 2 s
+        // lump, so PickCost and EngineGate are one second of it (PerSecond) and ChargeOf stays the whole lump: StreamStep takes half of that each beat.
+        [[nodiscard]] static float PerSecond(const SimSpell& s) { return s.e.concentration ? 0.5f : 1.0f; }
         [[nodiscard]] static float PickCost(const Ctl& c, const Body& x, std::size_t i) {
             const SpellEntry& e = c.book.entries[i]; const SimSpell& s = c.build->spells[i];
-            return LabCosts() || e.source != SpellSource::Spell || s.price < 0.0f ? e.cost : CappedPrice(s.costEngine, s.price, x.c.mpMax); }
+            return LabCosts() || e.source != SpellSource::Spell || s.price < 0.0f ? e.cost : CappedPrice(PerSecond(s) * s.costEngine, PerSecond(s) * s.price, x.c.mpMax); }
         [[nodiscard]] static float ChargeOf(const Ctl& c, std::size_t i) { const SimSpell& s = c.build->spells[i]; return LabCosts() || s.price < 0.0f ? c.book.entries[i].cost : s.price; }
-        [[nodiscard]] static float EngineGate(const Ctl& c, std::size_t i) { const SimSpell& s = c.build->spells[i]; return LabCosts() || s.price < 0.0f ? c.book.entries[i].cost : s.costEngine; }
+        [[nodiscard]] static float EngineGate(const Ctl& c, std::size_t i) { const SimSpell& s = c.build->spells[i]; return LabCosts() || s.price < 0.0f ? c.book.entries[i].cost : PerSecond(s) * s.costEngine; }
         [[nodiscard]] float CostOf(const Body& x, const SimSpell& s) const {
             if (g_costCurve != 1) return s.e.cost;
             const float sk = x.spec->Skill(s.school);
@@ -1391,7 +1394,7 @@ namespace Sim {
             const SimSpell* s = SpellOf(x, x.stream.spell); Ctl& c = ctl[static_cast<std::size_t>(x.ctl)]; if (!s) { EndStream(x, false); return; }
             const std::size_t si = static_cast<std::size_t>(x.stream.spell);
             float cost = 0.5f * ChargeOf(c, si);   // the lab's entry is a 2 s lump (Data.h): one beat is half of it
-            float gate = LabCosts() ? cost : CappedPrice(0.5f * EngineGate(c, si), cost, x.c.mpMax);   // cast/DirectTarget.cpp:381: the stream ends when he cannot pay the next beat, judged as every gate judges
+            float gate = LabCosts() ? cost : PickCost(c, x, si);   // cast/DirectTarget.cpp:381: the stream ends when he cannot pay the next beat, judged as every gate judges
             if (const float m = SchoolCostMult(x, c.book.entries[si].school); m != 1.0f) { cost *= m; gate *= m; }   // --kits any: a fortify-school potion
             if (gate > x.c.mp) { EndStream(x, false); return; }
             const bool subj = x.ctl == 0 && x.stream.iaus;

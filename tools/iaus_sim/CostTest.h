@@ -11,7 +11,7 @@ namespace Sim {
 
     inline int RunCostTest(const Data& D, const std::vector<SimClass>& classes) {
         int n = 0, bad = 0; const auto row = [&](const char* what, bool ok) { ++n; if (!ok) ++bad; std::printf("%s  %s\n", ok ? "ok  " : "FAIL", what); };
-        const int curve0 = g_costCurve; const bool par0 = g_costParity, cons0 = g_consumables; const float res0 = g_reserve;
+        const int curve0 = g_costCurve; const float res0 = g_reserve; const bool par0 = g_costParity, cons0 = g_consumables; const V3 v30 = g_v3;
         const auto play = [](int curve, bool parity, float reserve = 0.0f) { g_costCurve = curve; g_costParity = parity; g_reserve = reserve; };
         using MFO::CostParity::Curve; using MFO::CostParity::Factor; using MFO::CostParity::CapToPool;
         const auto near = [](double a, double b, double e) { return std::fabs(a - b) <= e; };
@@ -78,6 +78,26 @@ namespace Sim {
             row("... parity on or off", a == b); row("... the lab took the record cost from him", c.first && c.second == 100.0f); row("... and he casts with 26 magicka, not with 24", e.first && !d.first);
             play(1, true); Fight F = fight(11); F.D = &E; Body& pl = F.b[0]; auto sp = std::make_shared<ActorSpec>(*pl.spec); sp->skill[static_cast<std::size_t>(kAvDestruction - 6)] = 50; pl.spec = sp;
             row("the player model pays the player's curve", F.CostOf(pl, z) == 100.0f * Factor(PlayerCurve(D.rules), 50)); }
+
+        // ── a stream: the game's price is per SECOND (review F1, F2) ──
+        // The same mage with a stream of E 20 / P 30 a second (Data.h holds 2 s of it: 40 / 60).
+        const auto stream = [&](Prune::Nature na, float mp, float mpMax) { auto [F, si] = armed(40, 60, mp); Ctl& c = F.ctl[0]; auto bl = std::make_shared<FollowerBuild>(*c.build); SimSpell& q = bl->spells[si];
+            q.e.concentration = true; q.e.nature = na; q.e.selfDelivery = na == Prune::Nature::Ward; q.castSec = 2.0f; q.e.reach = 6000; q.e.touch = false; q.e.areaUnits = 0; q.areaKind = 0; q.hazard.reset(); q.ctrl = false; q.stagger = false; if (na == Prune::Nature::Ward) q.armor = 40;
+            c.book.entries[si] = q.e; c.build = bl; Body& x = F.b[static_cast<std::size_t>(c.body)]; x.c.mpMax = mpMax; x.ctrlLive = true; F.RepriceBook(c, x); F.env = nullptr; F.occ.clear(); Body& o = foeOf(F); o.c.x = x.c.x + 200; o.c.y = x.c.y; o.c.z = x.c.z; o.c.hp = o.c.hpMax = 1e6f; return std::pair{ std::move(F), si }; };
+        // Cast it and let it run: what the release took, then what each of the first `n` seconds took (a second = StreamStep at its beat), and whether the stream still stands.
+        struct Ran { bool began = false, up = false; float release = 0; std::vector<float> sec; };
+        const auto run = [&](Fight& F, std::size_t si, Prune::Nature na, int n) { Ran o; Body& x = F.b[static_cast<std::size_t>(F.ctl[0].body)]; MFO::Iaus::Candidate k; k.family = na == Prune::Nature::Ward ? Family::CastWard : Family::CastOffense; k.form = F.ctl[0].book.entries[si].form; k.target = na == Prune::Nature::Ward ? x.c.id : foeOf(F).c.id;
+            o.began = FireRaw(F, 0, k) == Fired::Yes; if (!o.began) return o; float m = x.c.mp; F.ReleaseCast(x, na == Prune::Nature::Ward ? &x : &foeOf(F)); o.release = m - x.c.mp; const double t0 = F.now; x.stream.end = t0 + 60.0;
+            for (int i = 0; i < n; ++i) { m = x.c.mp; F.now = t0 + i; if (x.stream.live) F.StreamStep(x); o.sec.push_back(m - x.c.mp); } o.up = x.stream.live; return o; };
+        play(1, true); g_v3.hands = true;
+        { auto [F, si] = stream(Prune::Nature::Offense, 100, 100); Snapshot sn; MakeSnapshot(F, 0, sn); MFO::Iaus::Candidate k; k.family = Family::CastOffense; k.form = F.ctl[0].book.entries[si].form; k.target = foeOf(F).c.id;
+          row("a stream of 30 a second: IAUS is told 30, beside an effect that is per second too", sn.book.entries[si].cost == 30.0f && F.ctl[0].book.entries[si].cost == 30.0f);
+          row("... his own AI compares the engine's 20 a second; the 2 s the lab plays at once are charged 60", F.EngineGate(F.ctl[0], si) == 20.0f && F.ChargeOf(F.ctl[0], si) == 60.0f && TrueSpell(F, F.ctl[0], F.b[static_cast<std::size_t>(F.ctl[0].body)], k).mp == 60.0); }
+        { auto [F, si] = stream(Prune::Nature::Offense, 30, 100); auto [G, sj] = stream(Prune::Nature::Offense, 29, 100); const Ran a = run(F, si, Prune::Nature::Offense, 2), b = run(G, sj, Prune::Nature::Offense, 1);
+          row("... it starts at 30 magicka, not at 29, takes 30 for the first second and ends when he cannot pay the next", a.began && !b.began && a.release == 0.0f && a.sec[0] == 30.0f && a.sec[1] == 0.0f && !a.up); }
+        { auto [F, si] = stream(Prune::Nature::Offense, 25, 25); const Ran a = run(F, si, Prune::Nature::Offense, 1); row("... a second that costs more than his whole pool is judged by the cap, for the pick and for the beat alike", F.ctl[0].book.entries[si].cost == 24.5f && a.began && a.sec[0] == 25.0f); }
+        g_v3 = v30;
+
 
         // ── the books (trap T4) ──
         bool same = true; long spells = 0; const std::vector<std::string> ensure = { "stream", "healStream" };
