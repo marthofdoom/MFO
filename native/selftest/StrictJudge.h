@@ -25,13 +25,11 @@ namespace MFO::SelfTest::Judge {
         return PerMinute(a_attacksInReach, a_reachSec) < a_needPerMin ? Rate::Fail : Rate::Pass;
     }
 
-    // A melee stand leg's CONTAINMENT already failed on enough held time (the same two rules CloseLeg fails it by: a floor on the inside
-    // share, else under the melee share with an excursion walked back late). Such a leg is judged even when the foe was too little in reach:
-    // a follower who is carried off the point takes the foe with him, so INVALID would hide that defect. Only the rate stays unjudged then.
-    [[nodiscard]] constexpr bool ContainmentFailed(float a_heldSec, float a_minHeldSec, float a_inside, float a_floor, float a_need, int a_late) {
-        if (a_heldSec < a_minHeldSec) return false;
-        if (a_floor > 0.0f && a_inside < a_floor) return true;
-        return a_inside < a_need && a_late > 0;
+    // Too little time in reach VOIDS a leg whose question is the attack rate (the free fight), never a stand leg: there the rate is data, he
+    // arrived and stood or he did not (the owner's pass rule, MeasureStats.h RoughlyThere), and the short reach is a note.
+    [[nodiscard]] constexpr bool ShortReach(float a_reachSec, float a_minReachSec) { return MeleeRate(a_reachSec, a_minReachSec, 0, 0.0f) == Rate::Invalid; }
+    [[nodiscard]] constexpr bool VoidsForReach(bool a_contact, bool a_stand, float a_reachSec, float a_minReachSec) {
+        return a_contact && !a_stand && ShortReach(a_reachSec, a_minReachSec);
     }
 
     // The GENERAL-USE holding mark (marth 2026-12-22: "close enough for general use"; holding one spot firmly in melee is the guarding knight

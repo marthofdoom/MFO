@@ -4759,12 +4759,10 @@ static void SelfTestJudgeRows() {
     row(!J::GroundGave("the step's time is up", -100.0f, 100.0f), "moved toward the foe: not ground given");
     row(!J::GroundGave("dismissed", 300.0f, 100.0f), "released from outside: proves nothing");
 
-    // Containment on a leg with too little reach time (review F5).
-    row(J::ContainmentFailed(20.0f, 8.0f, 0.39f, 0.90f, 0.95f, 0), "39% inside, floor 90%: judged, not INVALID");
-    row(J::ContainmentFailed(20.0f, 8.0f, 0.60f, 0.0f, 0.95f, 1), "60% inside and a late walk back: judged");
-    row(!J::ContainmentFailed(20.0f, 8.0f, 0.60f, 0.0f, 0.95f, 0), "lunges all walked back in time: not a containment failure");
-    row(!J::ContainmentFailed(4.0f, 8.0f, 0.39f, 0.90f, 0.95f, 1), "too little held time: stays INVALID-eligible");
-    row(!J::ContainmentFailed(20.0f, 8.0f, 0.97f, 0.90f, 0.95f, 2), "97% inside: contained");
+    // Too little time in reach: a free leg is void, a stand leg is judged (the rate only is left out).
+    row(J::VoidsForReach(true, false, 4.0f, 8.0f), "reach: a free leg with 4 s of 8 in reach is void");
+    row(!J::VoidsForReach(true, true, 0.0f, 8.0f), "reach: a stand leg with no foe in reach at all is judged");
+    row(!J::VoidsForReach(true, false, 9.0f, 8.0f) && !J::VoidsForReach(false, false, 0.0f, 8.0f), "reach: enough time, or a leg without contact, is not voided");
 
     // the order rows (strict.goto / kite / blocked)
     using L = J::Leg;

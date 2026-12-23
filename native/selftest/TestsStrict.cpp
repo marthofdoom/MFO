@@ -9,8 +9,8 @@
 //   Stand   = one strict claim (apmf/DevHold.cpp), measured from his arrival, knocked / staggered / down time excluded. Then released.
 //   Release = a Stand leg, then the order is released with the foe some way off: how long until he moves or attacks.
 // MELEE legs (diag-strict-1221 F1; selftest/StrictJudge.h): the attack rate counts only the time a living foe was within his reach (fMeleeReach) of the
-// spot (a free leg: of him). Too little of it = INVALID: the leg measured nothing, is redone inside the leg's redo budget, and is never PASS or FAIL
-// (a drop, a Harbinger end or a missed arrival still FAILs, and so does a containment failure on kT.heldMin of held time: only the rate stays unjudged). A melee stand leg gets contact: the point is planned within reach of the foe, and the
+// spot (a free leg: of him). Too little of it in a FREE leg = INVALID: the leg measured nothing, is redone inside the leg's redo budget, and is never PASS or FAIL
+// (a drop, a Harbinger end or a missed arrival still FAILs). A STAND leg is not voided by it: a note, and only the rate stays unjudged. A melee stand leg gets contact: the point is planned within reach of the foe, and the
 // foe is started on him again (the runner's StartFoeCombat) while it targets somebody else. Nothing keeps the other followers off that foe.
 // A Release leg is not held to it: its foe must be far off at the release, and no rate is judged there.
 // "[residue] name=value n= build= apmf=" lines carry the numbers the simulator's residue table needs (StrictKit::Residue).
@@ -65,7 +65,7 @@ namespace MFO::SelfTest {
             float fightWait = 20.0f, planWait = 8.0f, roleWait = 25.0f, roleLost = 2.0f;
             float neverLive = 5.0f;                          // filed, in combat, and no phase after this long
             float healEvery = 2.0f;
-            float reachMin = 8.0f;        // a melee leg with less time than this with a living foe in reach is INVALID
+            float reachMin = 8.0f;        // a melee leg with less time than this with a living foe in reach: rate unjudged (a free leg: INVALID)
             float heldMin = 8.0f;         // held time from which a failed containment is judged even with too little reach time
             float aggroEvery = 3.0f;      // a contact leg's foe targets somebody else this long: the runner's fight start again
             float stepMoved = 10.0f;      // a position this far from where he stood is his first real step
@@ -469,15 +469,9 @@ namespace MFO::SelfTest {
             const bool order   = leg.kind != Kind::Free;   // under an order only the held time counts
             const bool hardFail = order && (s.dropped || r.endWhy.starts_with("Harbinger ended") || r.endWhy.starts_with("the order never") ||
                                             r.endWhy.starts_with("never arrived") || s.genChanges > static_cast<std::uint32_t>(s.repointsN));
-            // the open excursion counts as CloseExcursion will count it below
-            const int  lateNow = s.late + (s.out && s.outT > MayBeOut(s) ? 1 : 0);
             const bool loose    = leg.loose && !r.bow && !r.knight;
-            const float share   = s.heldT > 0.2f ? s.insideT / s.heldT : 0.0f;
-            const bool carriedOff = order && leg.kind == Kind::Stand && s.arriveAt >= 0.0f &&
-                (loose ? s.heldT >= kT.heldMin && !Judge::HeldLoosely(s.maxD, kT.looseMax)
-                       : Judge::ContainmentFailed(s.heldT, kT.heldMin, share, leg.minInside, kT.insideMelee, lateNow));
-            if (Contact(r, leg) && !hardFail && !carriedOff && !r.endWhy.starts_with("INVALID") && !r.combatEnd && !r.endWhy.starts_with("the foe died") &&
-                Judge::MeleeRate(s.reachT, kT.reachMin, s.reachHits, 0.0f) == Judge::Rate::Invalid)
+            if (!hardFail && !r.endWhy.starts_with("INVALID") && !r.combatEnd && !r.endWhy.starts_with("the foe died") &&
+                Judge::VoidsForReach(Contact(r, leg), leg.kind == Kind::Stand, s.reachT, kT.reachMin))
                 r.endWhy = std::format("INVALID: a living foe was within reach ({:.0f}u) for only {:.1f}s (needs {:.0f}s): nothing about the order could be judged", Reach(),
                                        s.reachT, kT.reachMin);
             if (r.bow && leg.kind == Kind::Free && r.leg == 0 && s.shots < kT.baseShots && !r.endWhy.starts_with("INVALID"))
@@ -503,6 +497,8 @@ namespace MFO::SelfTest {
             if (r.bow && leg.kind == Kind::Stand && s.laneT >= 3.0f && laneShare < kT.laneMin)
                 note += std::format(" [line to the foe clear {:.0f}% of the held time: data]", 100 * laneShare);
             if (order && r.ownSpot) note += " [HIS OWN SPOT, the arrival proves nothing]";
+            if (leg.kind == Kind::Stand && Contact(r, leg) && Judge::ShortReach(s.reachT, kT.reachMin))
+                note += std::format(" [a foe in reach only {:.1f}s: data]", s.reachT);
             const auto  no = [&](std::string x) { fail += (fail.empty() ? "" : "; ") + std::move(x); };
             bool judged = leg.judge;
             if (leg.kind == Kind::Free) {
