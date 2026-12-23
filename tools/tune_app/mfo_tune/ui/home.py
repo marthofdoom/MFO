@@ -114,6 +114,7 @@ class Sheet(QDialog):
         self.cores.addItem("All", "")
         for n in range(1, (os.cpu_count() or 1)):
             self.cores.addItem(str(n), str(n))
+        self.cores.setCurrentIndex(max(0, self.cores.findData(board.default_cores())))
         for key, text in (("", "Only when the computer is idle"), ("low", "Low"), ("normal", "Normal"), ("high", "High")):
             self.priority.addItem(text, key)
         for i, (text, box) in enumerate((("Practise against", self.world), ("Processor cores", self.cores), ("Priority", self.priority))):

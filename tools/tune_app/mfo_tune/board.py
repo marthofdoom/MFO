@@ -17,6 +17,7 @@ import time
 
 from . import commands, prio, procs as procmod, results, resume, runreader
 
+SHARE = 75       # percent of the processor a new round may use (marth 12-22); the running round's slider changes it
 GRACE_SEC = 20   # a just-launched round has no process to see for a moment
 NEEDS = {"worth": "Gear value has to be tuned first, then this can start.",          # a manifest's "needs", in plain words
          "revalidate": "The whole table has to be checked first. That is done from the expert tools."}
@@ -29,6 +30,11 @@ def _day(text):
         return "%d %s" % (int(text[8:10]), ("Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split())[int(text[5:7]) - 1])
     except (ValueError, IndexError, TypeError):
         return ""
+
+
+def default_cores():
+    """A new round's share of the processor: SHARE percent of the threads."""
+    return str(max(1, round((os.cpu_count() or 1) * SHARE / 100)))
 
 
 def write_text(path, text):
@@ -411,8 +417,9 @@ class Board:
         write_text(os.path.join(out, "app.json"), json.dumps({"game": self.profile.key, "followers": list(man["ships"]) or ids, "asked": ids,
                                                              "launched": time.time()}, indent=1))
         write_text(os.path.join(out, "launch-command.txt"), commands.shell(argv) + "\n")
-        if o.get("cores"):
-            write_text(os.path.join(out, "cores"), "%s\n" % o["cores"])
+        cores = o.get("cores", default_cores())      # "" = all, chosen under Advanced
+        if cores:
+            write_text(os.path.join(out, "cores"), "%s\n" % cores)
         self.launch(argv, out, self.s["repo"])
         return out
 
