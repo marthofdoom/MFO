@@ -128,6 +128,12 @@ namespace Sim {
                     else if (n1) { ++other; moved += x.perkCost != 1.0f; } } } }
             row("a novice spell pays with the novice perk of the school it names (its book cost too)", nov > 0 && right == nov); row("... and without it when the switch is off", other > 0 && moved == 0); g_novicePerk = false; }
 
+        // ── the stance of a mage who cannot pay (review F6): CombatScan.cpp:1603 forces a class's stance with no look at his magicka, :1614 asks it of a follower without a class only ──
+        {   g_v3.stance = true; const auto cast = [&](bool cls, float mp) { auto [F, si] = armed(20, 30, mp); Ctl& c = F.ctl[0]; c.gate.treeOn = cls; c.gate.spellsOnClass = true; c.drawn = PostureKind::None; for (std::size_t i = 0; i < c.book.entries.size(); ++i) if (i != si) c.book.entries[i].drop = Prune::Drop::Unweighted;
+                c.book.entries[si].nature = Prune::Nature::Offense; Body& x = F.b[static_cast<std::size_t>(c.body)]; x.act = Act::None; x.stream.live = false; return &F.StyleOf(x) == &c.pkg[2]; };
+            play(1, true); row("a mage by class keeps the caster's stance with 25 magicka of 30: his own AI casts on at the engine's 20, as the field log shows", cast(true, 25));
+            row("... a follower without a class turns to his blade there, and not while he can pay", !cast(false, 25) && cast(false, 30)); play(0, false); row("... under the lab's costs both do", !cast(true, 19)); g_v3 = v30; play(1, true); }
+
         // ── the books (trap T4) ──
         bool same = true; long spells = 0; const std::vector<std::string> ensure = { "stream", "healStream" };
         for (const SimClass& c : classes) for (int lv = 5; lv <= 65; lv += 15) for (std::uint64_t sd = 1; sd <= 4; ++sd) { std::vector<std::string> got[3];

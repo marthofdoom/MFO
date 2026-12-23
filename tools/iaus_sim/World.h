@@ -545,7 +545,8 @@ namespace Sim {
             const Ctl& c = ctl[static_cast<std::size_t>(x.ctl)];
             int stance = (c.drawn == PostureKind::Melee || c.drawn == PostureKind::Silver) ? 0 : c.drawn == PostureKind::Bow ? 1 : (c.gate.spellsOnClass || c.drawn == PostureKind::Staff) ? 2 : 0;
             // SIM V3 (stance): hands on spells and nothing he can pay for = the cast latch reads DRY and the stance is MELEE (CombatScan.cpp:1512-1576)
-            if (g_v3.stance && stance == 2 && c.drawn == PostureKind::None && !CanAffordOffense(c, x) && !x.stream.live && x.act != Act::Cast) stance = 0;
+            // SG-3: that latch is asked of a follower WITHOUT a class only (CombatScan.cpp:1603: a base class forces its stance, no magicka read); a mage by class stays a caster and his own AI casts on at the engine's price (EngineGate)
+            if (g_v3.stance && stance == 2 && (LabCosts() || !c.gate.treeOn) && c.drawn == PostureKind::None && !CanAffordOffense(c, x) && !x.stream.live && x.act != Act::Cast) stance = 0;
             return c.pkg[stance];
         }
         [[nodiscard]] bool Busy(const Body& x) const { return now < x.actEnd || now < x.staggerUntil || now < x.ctrlUntil || now < x.downUntil || (x.stream.live && StreamHolds(x)) || now < x.reDrawUntil; }
