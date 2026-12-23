@@ -11,6 +11,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import tune_driver as T  # noqa: E402
+from test_gear_round import GearParts, GearRound  # noqa: E402,F401  (the gear value round, EQ-4)
 from test_ship import CostBinary, GuardSettings, ShipBinary, ShipConfig, ShipTable, TauntBinary, TauntOff  # noqa: E402,F401  (the ship table: which game the simulator plays; run with this suite)
 L = T.livetab   # tools/iaus_sim/live/table.py (CA-1), the driver's own copy of the module
 

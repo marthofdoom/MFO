@@ -116,6 +116,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import store as storemod  # noqa: E402  (tools/iaus_sim/store.py: the result store, S1a item 2)
+import gear_round  # noqa: E402  (stage gear, EQ-4, and sets_args: the one road of a shared-value string into a command)
 import ship_config as shipcfg  # noqa: E402  (which game the driver plays: --ship, the configurations' switches)
 import importlib.util as _ilu  # noqa: E402
 _spec = _ilu.spec_from_file_location("mfo_live_table", os.path.join(os.path.dirname(os.path.abspath(__file__)), "live", "table.py"))
@@ -596,16 +597,16 @@ def live_loot_args():
 def sim_cmd(world, classes, cfg, curves, sets, binary):
     if classes.startswith("epi:"):   # sim v4 batch L: the loot world (Loot.h): the mean episode value per seed (fights + potion worth + GoldJ x gold), mean over the classes
         cmd = [binary or A.bin, "--no-json", "--threads", "1", "--loot-report", str(CFG["loot_eps"]), "--loot-score", "--classes", classes[4:]] + loot_world_args()
-        return cmd + live_loot_args() + (["--set", sets] if sets else [])
+        return cmd + live_loot_args() + gear_round.sets_args(sets)
     if classes.startswith("logi:"):   # tune 2.11.1: the logistics world's IAUS arm, J_log per seed (Logistics.h Run, --logi-score), mean over the classes
         cmd = [binary or A.bin, "--no-json", "--logistics", str(CFG["logi_eps"]), "--logi-policy", "iaus", "--logi-score", "--logi-consumables",
                "--logi-uses", uses_path(), "--classes", classes[5:]]
-        return cmd + live_loot_args() + (["--set", sets] if sets else [])
+        return cmd + live_loot_args() + gear_round.sets_args(sets)
     cmd = [binary or A.bin, "--no-json", "--threads", "1", "--print-switch", "--classes", pooled(classes), "--fights", "48"] + world_args(world) + CONFIGS[cfg]
     for c in curves:
         cmd += ["--curve", c]
     if sets:
-        cmd += ["--set", sets]
+        cmd += gear_round.sets_args(sets)
     return cmd
 
 
@@ -668,9 +669,12 @@ def run_chunk(k, cmd, seeds):
     js = {int(m.group(1)): float(m.group(2)) for m in re.finditer(r"^SEED (\d+)  J=([-0-9.]+)", out, re.M)}
     sw = {int(m.group(1)): (float(m.group(2)), float(m.group(3))) for m in re.finditer(r"^SWITCH (\d+) (\d+) ([0-9.]+)", out, re.M)}
     pa = {int(m.group(1)): (float(m.group(2)), float(m.group(3)), float(m.group(4))) for m in re.finditer(r"^PARTY (\d+) ([0-9.]+) ([0-9.]+) ([0-9.]+) \d+", out, re.M)}   # --utility team: allyDn/f, pdead/f, teamWin/f
+    gx = {int(m.group(1)): tuple(float(x) for x in m.group(2).split()) for m in re.finditer(r"^GEARX (\d+) \d+ (.*)$", out, re.M)}   # --gear-facts (gear_round.py): behind the six numbers
+    if gx and set(gx) != set(pa):
+        raise RuntimeError("the gear facts need the PARTY line of every seed (--utility team): %s" % " ".join(cmd))
     if set(js) != set(seeds) or set(sw) != set(seeds):
         raise RuntimeError("sim gave seeds %s for %s: %s\n%s" % (sorted(js), seeds, " ".join(cmd), out[-600:]))
-    STORE.put_rows(k, {s: (js[s], sw.get(s, (0.0, 0.0))[0], sw.get(s, (0.0, 0.0))[1]) + (pa[s] if s in pa else ()) for s in seeds}, storemod.tag_of_key(k))   # one transaction per finished job
+    STORE.put_rows(k, {s: (js[s], sw.get(s, (0.0, 0.0))[0], sw.get(s, (0.0, 0.0))[1]) + (pa[s] if s in pa else ()) + gx.get(s, ()) for s in seeds}, storemod.tag_of_key(k))   # one transaction per finished job
 
 
 def jmany(reqs):
@@ -1176,7 +1180,7 @@ def emit_run(classes, label, curves=(), sets=None):
     for c in curves:
         cmd += ["--curve", c]
     if sets:
-        cmd += ["--set", sets]
+        cmd += gear_round.sets_args(sets)
     was = emit_state(label)
     if was == "done" or (was is not None and not getattr(A, "emit_redo", False)):
         return   # a resumed run replays its sweeps from the cache: a sweep's dashboard file is written once, a dropped one again only with --emit-redo
@@ -1392,7 +1396,7 @@ def play_metrics(cls, curves, sets=None, world="builtin"):
         for c in curves:
             cmd += ["--curve", c]
         if sets:
-            cmd += ["--set", sets]
+            cmd += gear_round.sets_args(sets)
         t = text_run("card%s:%s:%d:%d:%s%s" % ("" if world == "builtin" else "@" + world, cls, sd, CFG["card_fights"], " ".join(curves), "|set:" + sets if sets else ""), cmd, world)
         return {m.group(1): float(m.group(2)) for m in re.finditer(r"^%s\|natural\|([^=]+)=([-0-9.e+]+)" % re.escape(cls), t, re.M)}
     runs = list(POOL.map(one, range(1, CFG["card_seeds"] + 1)))
@@ -1733,7 +1737,7 @@ def knight_floor(world, cls, curves, sets=None, report=False):
             for c in curves:
                 cmd += ["--curve", c]
             if sets:
-                cmd += ["--set", sets]
+                cmd += gear_round.sets_args(sets)
             return text_run("floor:" + json.dumps(cmd[1:]), cmd, world)
         for txt in list(POOL.map(one, range(1, CFG["floor_seeds"] + 1))):   # all seeds at once; a failed run raises here
             rows = {}
@@ -2258,8 +2262,11 @@ def ship_state():
         "the joint gate graded a different table than the final one (%d vs %d values): re-run the joint stage" % (len(jt.get("table", [])), len(fin)) if jt.get("table") != fin else
         "the joint gate graded other shared values (%s) than the accepted ones (%s): re-run the joint stage" % (jt.get("sets") or "none", fs or "none"))
     need = wrong_mode() or need
-    out = {"table": fin if not need else [], "withheld": wh, "joint": j or "not run", "needs_joint_rerun": need, "sets": (fs or "").split(",") if fs and not need else [],
+    ships, gear = gear_round.split_gear((fs or "").split(",") if fs else [])
+    out = {"table": fin if not need else [], "withheld": wh, "joint": j or "not run", "needs_joint_rerun": need, "sets": ships if not need else [],
            "note": "ship.table and ship.sets (the shared spells / worth values) are non-empty only when the joint gate PASSED on exactly this table (the accepted values less the withheld ones) with exactly these shared values; otherwise both are empty and needs_joint_rerun says why"}
+    if "gear" in SUMMARY["stages"]:   # EQ-4: the gear table is a result, never part of what goes into the live files
+        out["gear"] = {"values": gear, "file": os.path.join(A.out, "gear.txt") if gear else None, "verdict": SUMMARY["stages"]["gear"].get("verdict"), "in_live_files": False, "why_not": gear_round.NOT_SHIPPED}
     if LIVE is not None:   # CA-1: the base this round measured its delta on (live/table.py apply refuses any other)
         out["live_base"] = livetab.sha(LIVE)
     if revalidating():   # the joint graded the live table itself against the compiled one: a verdict, never a delta
@@ -2319,6 +2326,11 @@ def stage_joint():
         st["held_out"] = ho
         if not ho["ok"]:
             fails.append("held-out places and books, the whole table against the shipped one: " + ho["why"])
+        ships = ",".join(gear_round.split_gear((fsets or "").split(","))[0]) or None
+        if ships != fsets and (ships or curves):   # EQ-4: the gear table stays behind, so what goes live must also hold on followers the shipped judge dresses
+            al = st["without_gear"] = held_out_check([], curves, cells(), None, ships)
+            if not al["ok"]:
+                fails.append("without the gear table, as the game would play it now: " + al["why"])
         if getattr(A, "oracle_gate", False):   # CA-1, marth 12-15 "every round is always against oracles": the class oracle on the whole table
             og = oracle_gate_check([], curves, cells(), None, fsets)
             st["oracle"] = og
@@ -2517,7 +2529,7 @@ def gap_cmd(world, cls, curves, seed, subject_only=True, arm="both", sets=None, 
     for c in table_slice(cls, curves):
         cmd += ["--curve", c]
     if sets:
-        cmd += ["--set", sets]
+        cmd += gear_round.sets_args(sets)
     for a in alts:
         cmd += ["--regret-alt", a]
     return cmd
@@ -3449,6 +3461,16 @@ def spell_sets():
     return list(SUMMARY["stages"].get("spells", {}).get("kept", []))
 
 
+def gear_sets():
+    """The table the gear stage kept (gear_round.py), as --set entries: the followers of every later stage are dressed by it."""
+    return list(SUMMARY["stages"].get("gear", {}).get("kept", []))
+
+
+def stage_gear():
+    """WHAT GEAR IS WORTH (EQ-4): gear_round.py's docstring."""
+    gear_round.stage(sys.modules[__name__])
+
+
 def cells_mean(per):
     """per: {cell: [values]} -> the equal-weight mean over the cells of each cell's mean, and its se."""
     ms = [mse(v) for v in per.values() if v]
@@ -3796,11 +3818,12 @@ def revalidating():
 
 
 def final_sets():
-    """The accepted SHARED values (the spells stage, then the worth stage), as one --set string, or None. --revalidate: the live table's
+    """The accepted SHARED values (the spells stage, the gear stage's table, then the worth stage), as one --set string, or None. gear.* is graded with the rest and is
+    never shipped by this round (ship_state). --revalidate: the live table's
     combat shared values (the worth.* a fight reads, t.* w.* aw.* c.* sw.*)."""
     if revalidating():
         return livetab.combat_args(LIVE)[1]
-    kept = spell_sets() + SUMMARY["stages"].get("worth", {}).get("kept", [])
+    kept = spell_sets() + gear_sets() + SUMMARY["stages"].get("worth", {}).get("kept", [])
     return ",".join(kept) or None
 
 
@@ -3895,7 +3918,7 @@ def stage_worth():
     curves = final_curves()
     def judge_one(bs, ns, forced):
         return judge("beta1", curves, None, forced=forced, sets=ns, base_sets=bs)
-    kept, rows = shared_search("worth", WORTH_KNOBS, "beta1", range(1, CFG["train"] + 1), judge_one, base_sets=",".join(spell_sets()) or None)
+    kept, rows = shared_search("worth", WORTH_KNOBS, "beta1", range(1, CFG["train"] + 1), judge_one, base_sets=",".join(spell_sets() + gear_sets()) or None)   # EQ-4: what a potion is worth to a follower dressed by the fitted table
     tried = {n: knob_candidates(n, sh, vals)[1] for n, sh, vals in WORTH_KNOBS}   # the same list the search raced (CA-1)
     for r in rows:
         if r["accepted"] and (r["best"] in (min(tried[r["knob"]]), max(tried[r["knob"]]))):
@@ -3963,7 +3986,7 @@ def stage_loot():
         for cv in curves:
             cmd += ["--curve", cv]
         if final_sets():
-            cmd += ["--set", final_sets()]
+            cmd += gear_round.sets_args(final_sets())
         def chk(t):
             if "CONSUSE" not in t:
                 raise RuntimeError("no CONSUSE line for %s (is --consumables on in --sim-flags?):\n%s" % (c, t[-400:]))
@@ -3991,7 +4014,7 @@ def stage_loot():
 def loot_report(sets, heldout):
     """One --loot-report run of every cell on the loot world's places (or the set's held-out places): the value per episode and the gate rows that fail."""
     cmd = [A.bin, "--no-json", "--threads", str(max(1, min(8, os.cpu_count() or 1))), "--loot-report", str(CFG["loot_eps"]), "--classes", ",".join(CELLS),
-           "--seeds", ",".join(str(x) for x in range(9501, 9501 + CFG["loot_gate_seeds"]))] + loot_world_args(heldout) + live_loot_args() + (["--set", sets] if sets else [])
+           "--seeds", ",".join(str(x) for x in range(9501, 9501 + CFG["loot_gate_seeds"]))] + loot_world_args(heldout) + live_loot_args() + gear_round.sets_args(sets)
     asked = list(range(9501, 9501 + CFG["loot_gate_seeds"]))
     return loot_report_parse(text_run("lootrep:" + json.dumps(cmd[1:]), cmd, "builtin", check=lambda t: loot_report_parse(t, asked)), asked)
 
@@ -4020,7 +4043,7 @@ def loot_values(sets, heldout, which="value"):
     whose value is their mean). Crimes and guard-seen takes are not in it: loot_gate_check judges those. which="value_no_gold": the same runs'
     value WITHOUT the gold term (the gold fence, marth 12-15; read from the same report text, so no new run and no new key)."""
     def one(s):
-        cmd = [A.bin, "--no-json", "--threads", "1", "--loot-report", str(CFG["loot_eps"]), "--classes", ",".join(CELLS), "--seeds", str(s)] + loot_world_args(heldout) + live_loot_args() + (["--set", sets] if sets else [])
+        cmd = [A.bin, "--no-json", "--threads", "1", "--loot-report", str(CFG["loot_eps"]), "--classes", ",".join(CELLS), "--seeds", str(s)] + loot_world_args(heldout) + live_loot_args() + gear_round.sets_args(sets)
         return s, loot_report_parse(text_run("lootrep:" + json.dumps(cmd[1:]), cmd, "builtin", check=lambda t: loot_report_parse(t, [s])), [s])[which]
     return dict(POOL.map(one, range(9501, 9501 + CFG["loot_gate_seeds"])))
 
@@ -4275,7 +4298,7 @@ def guard_report(world, curves, sets):
     for c in curves:
         cmd += ["--curve", c]
     if sets:
-        cmd += ["--set", sets]
+        cmd += gear_round.sets_args(sets)
     rows = {}
     for m in re.finditer(r"^([^|\n]+)\|natural\|([^=\n]+)=([-0-9.e+]+)$", text_run("guard:" + json.dumps(cmd[1:]), cmd, world), re.M):
         if m.group(2) in GUARD_ROWS:
@@ -4377,7 +4400,7 @@ def stage_rating():
         for c in curves:
             cmd += ["--curve", c]
         if final_sets():
-            cmd += ["--set", final_sets()]
+            cmd += gear_round.sets_args(final_sets())
         txt = text_run("rating:" + json.dumps(cmd[1:]), cmd, w)
         rows = []
         for m in re.finditer(r"^(\S+)\s+T(\d)\s+([-0-9.]+)\s+([-0-9.]+)\s+(\d+)/(\d+)\s+([-+0-9.]+)\s*(BELOW)?", txt, re.M):
@@ -4493,6 +4516,8 @@ def render_md():
                     ev += ", fresh seeds %+.3f (se %.3f)" % tuple(st["fresh"])
                 L.append("%s = %s;   // SEARCHED (tune 2.11.1): placeholder %g; train d %+.3f (se %.3f), %s" % (row["knob"].split(".", 1)[1], row["best"], row["shipped"], row["train"][0], row["train"][1], ev))
         L += ["```", ""]
+    if "gear" in s:
+        L += gear_round.md(s["gear"])
     if "joint" in s:
         j = s["joint"]
         L += ["## The whole final table against the shipped one (joint gate)", "", "Verdict: **%s**" % j["verdict"], ""]
@@ -4670,7 +4695,7 @@ def rerun_after(name, done, rest):
         return ["joint", "posturecheck"], "the posture check held %d value(s), the table changed" % len(SUMMARY["stages"]["posturecheck"]["withheld"])
     if name == "follow" and SUMMARY["stages"].get("follow", {}).get("changed") and "joint" in done and "joint" not in rest:
         return ["joint"], "the follow stage moved the table after the joint gate graded it"
-    if name in ("spells", "worth") and "joint" in done and "joint" not in rest and SUMMARY["stages"].get("joint", {}).get("sets") != final_sets():
+    if name in ("spells", "gear", "worth") and "joint" in done and "joint" not in rest and SUMMARY["stages"].get("joint", {}).get("sets") != final_sets():
         return ["joint"], "the %s stage moved the shared values after the joint gate graded them" % name
     if name == "gap" and SUMMARY["stages"].get("gap", {}).get("search_changed"):
         again = [x for x in ("joint", "floor", "rating", "recalib") if x in done and x not in rest]   # joint FIRST: the gap search moved the table it graded (the default order runs it before gap)
@@ -4805,7 +4830,7 @@ def check_train_world(a):
             raise SystemExit("--train-world %s: the set has %d train place(s) and %d hash-held-out place(s); a specialized round needs both (tools/envextract)" % (tw, n[0], n[1]))
 
 
-REVALIDATE_REFUSES = ("rejudge", "classes", "edge", "follow", "spells", "worth", "gap", "globals", "consts", "recalib", "logistics", "loot")   # every stage that searches or re-judges values
+REVALIDATE_REFUSES = ("rejudge", "classes", "edge", "follow", "spells", "gear", "worth", "gap", "globals", "consts", "recalib", "logistics", "loot")   # every stage that searches or re-judges values
 
 
 def load_live(a):
@@ -4870,6 +4895,8 @@ def check_start(a):
         searched = [s for s in stages if s in REVALIDATE_REFUSES]
         if searched:
             raise SystemExit("--revalidate runs no search stage (it grades the live table as it is): remove %s from --stages; refused before any work" % ",".join(searched))
+    if "gear" in stages:
+        gear_round.check(a)
     for st in ("worth", "loot"):
         if st in stages and "--consumables on" not in (a.sim_flags or ""):
             raise SystemExit("--stages has %s, which needs --sim-flags \"--consumables on\" (the consumables kit is what its values are worth against); refused before any work" % st)
@@ -4992,6 +5019,7 @@ def main():
     ap.add_argument("--ship", choices=shipcfg.MODES, default="legacy", help="which game the fights play (ship_config.py, shipped/ship_rows.py): legacy (default until slice SG-5) = the lab's own switches; "
                     "game = every bound switch as the game ships it; target = the game's plus the roads that wait for a field test. Part of every store key; a folder keeps the mode it began with")
     ap.add_argument("--ship-set", default="", help="one or more of the simulator's switches on top of --ship, e.g. fillSwing=off")
+    ap.add_argument("--estimate", action="store_true", help="a round with the gear stage: print what it costs (hours on 12 and on 7 cores) and end before the first fight")
     ap.add_argument("--ship-accept", metavar="HASH", help="go on with a binary whose game (its hash) is not this tree's any more: a round that began before the tree moved. Recorded in the summary")
     A = ap.parse_args()
     global ALLOW_SIGHT_KNOBS
@@ -5074,10 +5102,15 @@ def main():
             " -- REVALIDATE: the live table against the compiled one, nothing ships" if A.revalidate else "", "every base arm of this round is it (the wrapper)" if not A.revalidate else "the wrapper carries no live value"))
         if live_given_sha != livetab.sha(LIVE):   # cannot happen after check_copy unless the table moved between the two reads
             raise SystemExit("--live: %s moved while this round started (now %s, the copy %s): run it in a new --out" % (A.live, live_given_sha, livetab.sha(LIVE)))
+    if "gear" in A.stages.split(","):
+        for line in gear_round.estimate_lines(sys.modules[__name__], A.stages.split(",")):
+            log(line)
+        if A.estimate:
+            return 0
     if TW() != "builtin":
         log("SPECIALIZED round: --train-world %s (SPEC_RULE %s); %s; logistics and loot are not specialized until slice S4"
             % (TW(), json.dumps(SPEC_RULE, sort_keys=True), "the stages are the specialized default %s" % SPEC_STAGES if spec_default else "the stages as given"))
-    stages = {"prep": stage_prep, "rejudge": stage_rejudge, "classes": stage_classes, "joint": stage_joint, "edge": stage_edge, "globals": stage_globals, "consts": stage_consts, "floor": stage_floor, "posturecheck": stage_posturecheck, "rating": stage_rating, "recalib": stage_recalib, "gap": stage_gap, "follow": stage_follow, "spells": stage_spells, "logistics": stage_logistics, "worth": stage_worth, "loot": stage_loot}
+    stages = {"prep": stage_prep, "rejudge": stage_rejudge, "classes": stage_classes, "joint": stage_joint, "edge": stage_edge, "gear": stage_gear, "globals": stage_globals, "consts": stage_consts, "floor": stage_floor, "posturecheck": stage_posturecheck, "rating": stage_rating, "recalib": stage_recalib, "gap": stage_gap, "follow": stage_follow, "spells": stage_spells, "logistics": stage_logistics, "worth": stage_worth, "loot": stage_loot}
     order = A.stages.split(",")
     done = []
     i = 0
