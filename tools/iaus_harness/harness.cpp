@@ -4683,6 +4683,21 @@ static void SelfTestJudgeRows() {
     row(J::MeleeRate(15.0f, 8.0f, 5, 16.0f) == J::Rate::Pass, "good leg (20/min against 16): PASS");
     row(J::MeleeRate(15.0f, 8.0f, 0, 0.0f) == J::Rate::Unjudged, "no rate asked of the leg: Unjudged");
 
+    // strict.reorder (review F1): PASS only for an open walk that was replaced, the next order carried in time.
+    row(J::ReorderRound(true, 0.4f, 1.0f, true) == J::Reorder::Pass, "reorder: open walk, carried in 0.4 s: PASS");
+    row(J::ReorderRound(true, 0.4f, 1.0f, false) == J::Reorder::NotCounted, "reorder: no open walk hit: never a PASS, done again");
+    row(J::ReorderRound(false, 1.1f, 1.0f, true) == J::Reorder::Fail && J::ReorderRound(true, 1.1f, 1.0f, true) == J::Reorder::Fail &&
+            J::ReorderRound(false, 1.1f, 1.0f, false) == J::Reorder::Fail,
+        "reorder: not carried inside 1 s: FAIL, open walk or not");
+    {
+        const char* tail = "[info] [ch.24] 0x0009BCB0 LEAF TAIL: his walk to the point of a claim that is over FAILED (path status 5)\n";
+        const char* off  = "[info] [ch.24] 0x0009BCB0 AREA FOUND OFF at the start of claim h=71: his standard combat area was switched off\n";
+        const char* seen = "[ch.24] seat OBSERVED: a return leaf outlived the bound it set out for, on 0x0009BCB0 (first of the session)\n";
+        row(J::OldWalkFailed(tail, "0009BCB0") && J::OldWalkFailed(off, "0009BCB0"), "reorder: a tail line or an area found off proves the open walk");
+        row(!J::OldWalkFailed(tail, "00015D09") && !J::OldWalkFailed(seen, "0009BCB0") && !J::OldWalkFailed("", "0009BCB0"),
+            "reorder: another follower's line, the once-per-session line or nothing does not");
+    }
+
     J::RunFacts good;
     good.picked = good.started = good.ended = good.arrived = true;
     good.denyExpected = good.denyFiled = good.denyLive = good.denyReleased = true;
@@ -5090,6 +5105,12 @@ static void MoveOrderRuleRows() {
             "not-carried reason " + std::to_string(why) + (R::CannotStartWhy(why) ? ": cannot start, at once" : ": the usual timing"));
     row(!R::WhyName(0) && R::WhyName(R::kWhyOtherArea) && R::WhyName(R::kWhyStoodDown) && R::WhyName(R::kWhyAreaDisabled) && !R::WhyName(5) && !R::WhyName(7),
         "a reason is named for 1 2 3 4 6; none, waiting and not asked are not");
+    // F2: the reason was missed. Harbinger's stall floor (3 s) cannot end a claim this young, so only "cannot start" did; an older end,
+    // another end state or an older Harbinger bars nothing.
+    row(R::CannotStartMissed(true, 51, 1.1f) && R::CannotStartMissed(true, 52, 2.7f), "dropped 1.1 / 2.7 s after filing: cannot start, barred");
+    row(!R::CannotStartMissed(true, 51, 3.0f) && !R::CannotStartMissed(true, 51, 3.1f) && !R::CannotStartMissed(true, 51, 12.0f),
+        "dropped after 3 s or more: may be the stall floor (a paused combat update), never barred");
+    row(!R::CannotStartMissed(false, 51, 1.1f) && !R::CannotStartMissed(true, 50, 1.1f), "another end, or a Harbinger under v51: not barred");
     row(with([](auto& f) { f.cannotStart = true; f.phase = R::kPhaseNotCarried; f.inForce = false; }) == D::CannotStart, "run: cannot start: fails on the first read, order not yet in force");
 }
 namespace {
@@ -5105,12 +5126,6 @@ namespace {
         Check(casts(40.0f, 70.0f, 60.0f, 60.0f) && !casts(40.0f, 70.0f, 60.0f, 59.0f), "engine under the pool, real over it: castable only at full");
         Check(casts(40.0f, 70.0f, 60.0f, 59.9999f), "a full pool is not missed by a fraction of a point");
         Check(CapToPool(20.0f, 30.0f, 60.0f) == 30.0f && casts(20.0f, 30.0f, 60.0f, 30.0f) && !casts(20.0f, 30.0f, 60.0f, 29.0f),
-    // F2: the reason was missed. Harbinger's stall floor (3 s) cannot end a claim this young, so only "cannot start" did; an older end,
-    // another end state or an older Harbinger bars nothing.
-    row(R::CannotStartMissed(true, 51, 1.1f) && R::CannotStartMissed(true, 52, 2.7f), "dropped 1.1 / 2.7 s after filing: cannot start, barred");
-    row(!R::CannotStartMissed(true, 51, 3.0f) && !R::CannotStartMissed(true, 51, 3.1f) && !R::CannotStartMissed(true, 51, 12.0f),
-        "dropped after 3 s or more: may be the stall floor (a paused combat update), never barred");
-    row(!R::CannotStartMissed(false, 51, 1.1f) && !R::CannotStartMissed(true, 50, 1.1f), "another end, or a Harbinger under v51: not barred");
               "both under the pool: judged by the real cost");
         Check(!casts(70.0f, 150.0f, 60.0f, 60.0f) && CapToPool(70.0f, 150.0f, 60.0f) == 70.0f, "engine cost over the full pool: refused");
         Check(CapToPool(40.0f, 40.0f, 30.0f) == 40.0f && CapToPool(40.0f, 40.0f, 200.0f) == 40.0f, "parity off (price = engine): the engine cost");

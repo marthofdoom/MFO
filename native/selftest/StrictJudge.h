@@ -145,6 +145,13 @@ namespace MFO::SelfTest::Judge {
     [[nodiscard]] constexpr bool KiteRowUntested(int a_shots, float a_travelSec, float a_perShot) { return a_shots == 0 && a_travelSec < a_perShot; }
     // An accepted order's gen is published before his combat thread's next pick: Pending (1) says nothing for up to a_waitSec.
     [[nodiscard]] constexpr bool PendingWaits(std::uint32_t a_phase, float a_pendSec, float a_waitSec) { return a_phase == 1 && a_pendSec <= a_waitSec; }
+    // strict.reorder: one round. A round counts only when the release really hit an OPEN walk (OldWalkFailed); an order that is not
+    // carried in time is a FAIL either way.
+    enum class Reorder { Fail, NotCounted, Pass };
+    [[nodiscard]] constexpr Reorder ReorderRound(bool a_carried, float a_sec, float a_within, bool a_walkWasOpen) {
+        if (!a_carried || a_sec > a_within) return Reorder::Fail;
+        return a_walkWasOpen ? Reorder::Pass : Reorder::NotCounted;
+    }
     // The claim's first answer ran out of time. Waiting = Harbinger never began to carry it (RETRY); NoAnswer = FAIL.
     enum class Unanswered { Waiting, NoAnswer, NeverStood };
     [[nodiscard]] constexpr Unanswered LiveTimeout(bool a_waiting, std::uint32_t a_phase) {
@@ -229,5 +236,14 @@ namespace MFO::SelfTest::Judge {
             from = end + 1;
         }
         return n;
+    }
+
+    // strict.reorder: APMF.log since the release. The walk to the released point failed AFTER its claim was over: Harbinger caught it
+    // ("LEAF TAIL"), or found his area switched off when the next claim began ("AREA FOUND OFF"). He was on that walk at the release,
+    // with the area on, so either line proves the walk was open then. nullptr = neither. a_him: 8 hex digits, upper case.
+    [[nodiscard]] inline const char* OldWalkFailed(std::string_view a_log, std::string_view a_him) {
+        const std::string who = "[ch.24] 0x" + std::string(a_him) + " ";
+        if (LogLines(a_log, { who, "LEAF TAIL:" }) > 0) return "LEAF TAIL";
+        return LogLines(a_log, { who, "AREA FOUND OFF" }) > 0 ? "AREA FOUND OFF" : nullptr;
     }
 }
