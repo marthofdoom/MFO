@@ -352,10 +352,15 @@ The same dev DLL can put a follower into a class by hand: `[Debug] sDevClassEqui
 
 ## 13. The Deck measuring session (dev builds only)
 
-Load the save and leave it running. Everything is passive: main-thread reads and log lines, no hook, no write, nothing saved.
+Load the save and leave it running. The measuring is passive: main-thread reads and log lines, no hook, nothing saved. The one write: once a
+follower holds the self-test rule, a player under 40% health is filled up (`[session] player topped up #n`; damage restored, no god mode, no setting;
+a single blow from above 40% can still kill).
 
-**Order of play.** `dev.ray_census` once (out of combat), then the ten strict movement tests again and again until each has 20 counted legs, then the
-rest of the registry. `selftest/Repeat.cpp` holds the plan's state, `MeasureStats.h` the plan: `kRepeat` (test, legs a run), `kRepeatTuning` (target 20,
+**On screen.** A message at the start, at each further tenth of the session, when the repeated tests are through, and, repeated once a minute, when
+he can quit: "everything is complete" (repeats through and no run for 3 min) or "nothing more is running (N% done)" (no run at all for 10 min).
+
+**Order of play.** `dev.ray_census` once (out of combat), then `run.hide`, `run.hide_order` and `run.step` (they make the hiding searches, so a session
+stopped early has `[hide-ray]` lines), then the ten strict movement tests again and again until each has 20 counted legs, then the rest of the registry. `selftest/Repeat.cpp` holds the plan's state, `MeasureStats.h` the plan: `kRepeat` (test, legs a run), `kRepeatTuning` (target 20,
 rounds of 10%, a test closes after `MaxRuns` runs, 4 runs in a row with no leg, or 30 min of runs; everything closes at 180 min of runs). The test
 furthest behind goes first; followers take turns. Counts are per load (a load starts them again). TO ADD a repeated test: a row of `kRepeat` and a
 `Repeat::Leg` call where its leg is judged. Lines: `[session] START`, one after every run, one with every test's count every 5 min, and last
@@ -365,13 +370,15 @@ furthest behind goes first; followers take turns. Counts are per load (a load st
 |---|---|---|
 | `[hit]` | weapon hit on a follower or on a follower's current target | 300 ms later: `sp` / `hp` = the last sample before > first after (`gap` ms apart), `stag` / `recoil` then and `after`, `guard` still up, `hd[...]` = HitData (1.6.1170 only; `none` = it did not name this pair) |
 | `[own-guard]` | change of blocking state; one summary a fight | `owner=MFO` while a Block hold stands |
-| `[push]` | stagger, recoil, knockdown, own attack | `moved`, `dir` (degrees off his heading at the start, + right), `peak`, gap to his target before > after |
-| `[weapon-out]` | weapon leaving a drawn hand | `cause` disarmed / bound-ended / spell-in-hand / other-item-in-hand / hand-empty / swapped, `by` mfo-cast / mfo-block / foe / unknown |
+| `[push]` | stagger, recoil, knockdown, own attack | `moved`, `dir` (degrees off his heading at the start, + right), `peak`, gap to his target before > after, `also` = other push kinds that ran at the same time (their lines cover the same travel: do not add them up) |
+| `[weapon-out]` | weapon leaving a drawn hand | `cause` disarmed / bound-ended / spell-in-hand / other-item-in-hand / hand-empty / swapped, `by` mfo-cast / mfo-block / foe / unknown; `inferred=1`: both are read off the hand's state, not observed |
 | `[no-start]` | move order not under way after 3 s, or gone before it was | `cause` = Harbinger's `notCarriedWhy` name (`none` = it gave none) |
-| `[foe-cover]` | episode of a foe behind something solid; one summary a fight | 3 heights of his standing body from the follower's eye, about twice a second; `by` foe / follower / both / pushed / unknown |
+| `[foe-cover]` | episode of a foe behind something solid; one summary a fight | 3 heights of his standing body (feet, torso, head) from the follower's eye, about twice a second; behind cover needs the torso hidden; `hidden` / `always` = heights hidden at any / every sample; the summary counts samples per height, `low` = hidden without the torso; `by` foe / follower / both / pushed / unknown |
 | `[hide-ray]`, `[hide-sum]` | tested hiding place and foe; hiding search | each height: `L<layer>@<fraction> ref base n=<passes>` or `clear`; first 8,000 per game session |
 | `[census]` | point pair of `dev.ray_census` | the same three heights |
 | `[measure]` | minute | lines written, lines dropped by the budget |
+
+A throw inside the sampler is logged (`[measure] the sampler threw`) and measuring goes on; 10 frames in a row stop it for the load.
 
 **Cost.** Measure lines are capped at 40 a second (160 burst; dropped ones are counted). `[hide-ray]` / `[hide-sum]` and `[census]` are outside that cap
 and bounded by 8,000 lines a game session and 1,000 lines once.

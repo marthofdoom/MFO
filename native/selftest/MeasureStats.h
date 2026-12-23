@@ -30,7 +30,7 @@ namespace MFO::SelfTest::Calc {
         return s;
     }
 
-    // THE LINE BUDGET (the Deck is slow and the log is buffered): a_perSec lines a second, a_burst held over. false = drop it.
+    // THE LINE BUDGET (the Deck is slow and every log line is flushed): a_perSec lines a second, a_burst held over. false = drop it.
     struct LineBudget {
         float perSec = 40.0f, burst = 160.0f, have = 160.0f;
         double atSec = 0.0;
@@ -74,6 +74,16 @@ namespace MFO::SelfTest::Calc {
         constexpr const char* k[8] = { "none", "feet", "torso", "feet+torso", "head", "feet+head", "torso+head", "feet+torso+head" };
         return k[a_mask & 7u];
     }
+
+    // ── A THROW IN THE SAMPLER: logged, and measuring goes on; kFaultRow frames in a row end it for the load.
+    inline constexpr int kFaultRow = 10;
+    struct Faults { int row = 0, total = 0; };
+    [[nodiscard]] constexpr bool Faulted(Faults& a_f) {   // true = stop measuring
+        ++a_f.total;
+        return ++a_f.row >= kFaultRow;
+    }
+    constexpr void Sampled(Faults& a_f) { a_f.row = 0; }
+    [[nodiscard]] constexpr bool Stopped(const Faults& a_f) { return a_f.row >= kFaultRow; }
 
     // ── THE IDLE PLAYER (nobody is at the pad): under this share of his health he is filled up again.
     inline constexpr float kTopUpShare = 0.4f;

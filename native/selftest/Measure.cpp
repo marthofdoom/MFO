@@ -95,6 +95,7 @@ namespace MFO::SelfTest::Measure {
             RE::NiPoint3 pos0{};
             float        heading0 = 0.0f, peak = 0.0f, gap0 = -1.0f;
             int          state = 0;   // the highest attack / knock / recoil state seen
+            unsigned     also = 0;    // bits of the OTHER push kinds seen while this one ran: the lines share that travel
             RE::FormID   target = 0;
         };
         struct Hand {
@@ -282,23 +283,28 @@ namespace MFO::SelfTest::Measure {
                 if (p.on) {
                     p.state = std::max(p.state, state[k]);
                     p.peak  = std::max(p.peak, s.pos.GetDistance(p.pos0));
+                    for (int j = 0; j < kPushKinds; ++j)
+                        if (j != k && state[j] != 0) p.also |= 1u << j;
                 }
                 if (state[k] == 0 && p.on) {
                     p.on = false;
                     const float dx = s.pos.x - p.pos0.x, dy = s.pos.y - p.pos0.y, moved = std::hypot(dx, dy);
                     const float gap1 = Gap(s.pos, p.target);
+                    std::string also;
+                    for (int j = 0; j < kPushKinds; ++j)
+                        if (p.also & (1u << j)) also += (also.empty() ? "" : "+") + std::string(kPushName[j]);
                     Emit("[push] {:08X} kind={} {} state={} start={:.0f} end={:.0f} ms={:.0f} moved={:.0f} dir={:.0f} peak={:.0f} target={:08X} "
-                         "gap={:.0f}>{:.0f}",
+                         "gap={:.0f}>{:.0f} also={}",
                          a_id, kPushName[k], Who(w), p.state, p.t0, s.t, s.t - p.t0, moved, moved > 1.0f ? Off(p.heading0, dx, dy) : 0.0f, p.peak,
-                         p.target, p.gap0, gap1);
+                         p.target, p.gap0, gap1, also.empty() ? "-" : also.c_str());
                 }
             }
         }
 
-        // ── [weapon-out] ──
+        // ── [weapon-out] ── (cause and by are read off the hand's state, not observed: every line says inferred=1)
         void WeaponLine(RE::Actor* a, RE::FormID a_id, Hand& h, int a_hand, double a_now, const char* a_end) {
             auto* o = a->GetEquippedObject(a_hand == 1);
-            Emit("[weapon-out] {:08X} hand={} weapon='{}' {:08X} t={:.0f} ms={:.0f} cause={} by={} now='{}' end={}", a_id, a_hand ? "L" : "R",
+            Emit("[weapon-out] {:08X} hand={} weapon='{}' {:08X} t={:.0f} ms={:.0f} cause={} by={} inferred=1 now='{}' end={}", a_id, a_hand ? "L" : "R",
                  h.name, h.weapon, h.t0, a_now - h.t0, h.cause, h.by, o ? NameOf(o) : "-", a_end);
         }
         void Weapons(RE::Actor* a, RE::FormID a_id, Watch& w) {
@@ -314,7 +320,7 @@ namespace MFO::SelfTest::Measure {
                         h.out = false;
                         WeaponLine(a, a_id, h, i, w.cur.t, weap->GetFormID() == h.weapon ? "back" : "another-weapon");
                     } else if (h.weapon && h.weapon != weap->GetFormID() && drawn) {
-                        Emit("[weapon-out] {:08X} hand={} weapon='{}' {:08X} t={:.0f} ms=0 cause=swapped by={} now='{}' end=another-weapon", a_id,
+                        Emit("[weapon-out] {:08X} hand={} weapon='{}' {:08X} t={:.0f} ms=0 cause=swapped by={} inferred=1 now='{}' end=another-weapon", a_id,
                              i ? "L" : "R", h.name, h.weapon, w.cur.t, CastingPublished(a_id) ? "mfo-cast" : "unknown", NameOf(weap));
                     }
                     h.weapon = weap->GetFormID();
@@ -550,6 +556,7 @@ namespace MFO::SelfTest::Measure {
                            : foeDid && meDid                            ? "both"
                            : foeDid                                     ? "foe"
                            : meDid                                      ? "follower"
+                           : c.foeMoved < kM.coverMoved && c.myMoved < kM.coverMoved ? "unknown"   // neither moved: a pose
                                                                         : "both";   // neither alone hides him: it took both
                 }
                 ++(std::string_view(c.by) == "foe" ? c.byFoe : std::string_view(c.by) == "follower" ? c.byMe
@@ -613,11 +620,8 @@ namespace MFO::SelfTest::Measure {
         std::atomic<std::uint32_t> g_clearGen{ 0 };
         double             g_orderAt = 0.0, g_beatAt = 0.0;
 
-        void Frame(std::uint64_t a_epoch) {
-            if (a_epoch != g_epoch) return;
-            const auto again = [a_epoch] { MainThread::Post([a_epoch]() { Frame(a_epoch); }); };
-            if (auto* ui = RE::UI::GetSingleton(); ui && ui->GameIsPaused()) return again();
-            TopUpPlayer();
+        Calc::Faults g_faults;   // main thread
+        void SampleFrame() {
             const double now = NowMs();
             const auto   snap = Followers::ActiveSnapshot();
             const std::vector<RE::FormID> party = snap ? *snap : std::vector<RE::FormID>{};
@@ -671,7 +675,28 @@ namespace MFO::SelfTest::Measure {
                              g_budget.dropped, g_budget.dropped - g_droppedSaid, g_budget.perSec);
                 g_droppedSaid = g_budget.dropped;
             }
-            again();
+        }
+
+        void Frame(std::uint64_t a_epoch) {
+            if (a_epoch != g_epoch) return;
+            MainThread::Post([a_epoch]() { Frame(a_epoch); });   // FIRST: nothing below can end the chain
+            if (auto* ui = RE::UI::GetSingleton(); ui && ui->GameIsPaused()) return;
+            TopUpPlayer();   // before the sampler, and it goes on when the sampler has stopped
+            if (Calc::Stopped(g_faults)) return;
+            const auto fault = [](const char* a_what) {
+                const bool stop = Calc::Faulted(g_faults);
+                if (g_faults.total <= 20 || stop)
+                    spdlog::error("[measure] the sampler threw ({} in a row, {} in all): {}{}", g_faults.row, g_faults.total, a_what,
+                                  stop ? "; measuring STOPPED for this load" : "");
+            };
+            try {
+                SampleFrame();
+                Calc::Sampled(g_faults);
+            } catch (const std::exception& e) {
+                fault(e.what());
+            } catch (...) {
+                fault("not a std::exception");
+            }
         }
     }
 
@@ -700,6 +725,7 @@ namespace MFO::SelfTest::Measure {
         g_cover.clear();
         g_orderWatch.clear();
         g_orderAt = g_beatAt = 0.0;
+        g_faults  = {};
         for (auto& c : g_casting) c.store(0);
         std::lock_guard lk(g_sinkMx);
         g_raw.clear();
