@@ -12,10 +12,10 @@ Notes on `gear.json`:
 - `level` is a MODEL, not a game fact, because a de-levelled list hands nearly everything out through level 1 entries:
   `max(listLevel, 1 + 49 x highest rank)` over the piece's gold value (among its slot and armor type) and each effect's magnitude
   (among the same kind in its slot), ranked 0 to 1 over all reached pieces before pruning. Ties share a rank, a group with one number
-  ranks 0, drains are not ranked. The numbers are `GEAR_LEVEL` in `compile_world.py`, the rule is `set_levels`.
-- `fx` school kinds can differ from native on purpose: the record's school field is not read (`fortifies`). Native
-  `EffectBoostSchool` reads it. On the vanilla records plain health or resist enchantment effects carry one; on the other lists read
-  so far that is rare.
+  ranks 0, drains are not ranked. A rated piece worth no gold is ranked by its rating instead of its price. The numbers are `GEAR_LEVEL` in `compile_world.py`, the rule is `set_levels`.
+- `fx` school kinds: the record's school field is not read (`fortifies`), because plain health or resist enchantment effects can carry
+  one (nearly all on the vanilla records, rarely on the other lists read so far). Native `EffectBoostSchool` reads it only where the
+  effect has no primary actor value.
 - `Other` and conditioned (`cond`) effects have no known direction: pruning only drops a piece for one that holds the same amount.
 - A piece can have more than 8 effects.
 

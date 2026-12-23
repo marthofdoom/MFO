@@ -5191,3 +5191,9 @@ Until then `sim_ready` is off and the tuner holds every round.
 
 ### MFO-B1126 SEV-4 (review-eq1.md F6, against 5fdc2eb6) templated pieces whose rating differs from their template
 "templated pieces with a rating unlike their template: LoreRim 231, Tuxborn 162. Whether the engine takes the template's numbers was not verified."
+
+### MFO-B1127 SEV-4 (review-eq1-fix.md, against 7c5f8f7c) one absurdly rated piece in a list's data
+Tuxborn has a heavy body rated 500 where the normal maximum is 52, open at level 30. EQ-3 / EQ-4: leave out or cap a rating far outside its slot and type (from the records, no names).
+
+### MFO-B1128 SEV-4 (review-eq1-fix.md, against 7c5f8f7c) gear levels: small groups, and clauses no test holds
+(a) A group of 2 or 3 distinct values jumps to level 50 (LoreRim 40 pieces, Tuxborn 27, Vanilla 13): rank a group of 3 or fewer within the same kind across all slots. (b) `test_gear.py` stays green without the rating or the type clause of `gear_beats`, and with three grouping defects in `set_levels` (listed in the review log).

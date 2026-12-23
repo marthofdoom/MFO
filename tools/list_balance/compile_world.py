@@ -67,6 +67,7 @@ STAT_ARCH = (0, 5, 34)   # ValueModifier, DualValueModifier, PeakValueModifier
 # A rank (0 to 1) is the place of a number among the DISTINCT numbers of its group over ALL reached pieces, before pruning (ties share
 # one; a group with a single number ranks 0, so the list level stands). The groups: gold value per slot and armor type; magnitude per
 # slot and effect kind with its school or skill ('Other': per effect record). A magnitude of 0 or below (a drain) is not ranked.
+# A rated piece worth no gold is ranked by its rating per slot and armor type instead of its price (for every piece that would empty the early slots).
 GEAR_LEVEL = dict(base=1, span=49)
 
 
@@ -74,7 +75,7 @@ def fortifies(e):
     """One enchantment effect -> (kind, {school: AV} or {skill: AV}) or None. The primary actor value speaks first; where it names
     nothing, a DualValueModifier's second value can still name a school, and, only on an effect with no primary actor value (-1), a
     school keyword. The record's school field is NOT read: on some records a plain health or resist effect carries one, so it says
-    nothing about what is raised. Native EffectBoostSchool is a separate reader (logistics/Cast.cpp) and does read it (README)."""
+    nothing about what is raised. Native EffectBoostSchool is a separate reader (logistics/Cast.cpp) and reads it only where the effect has no primary actor value (README)."""
     if e['av'] in SKILL_AV:
         av, part = SKILL_AV[e['av']]
         if av not in SCHOOL or part == 0: return 'SkillFortify', dict(skill=av)
@@ -124,10 +125,12 @@ def set_levels(slots):
     for n, rows in enumerate(slots):
         for r in rows:
             for k, x in numbers(n, r): groups.setdefault(k, []).append(x)
+            if r['rating'] > 0: groups.setdefault((n, 'rating', r['type']), []).append(r['rating'])
     groups = {k: ranks(v) for k, v in groups.items()}
     for n, rows in enumerate(slots):
         for r in rows:
             top = max(groups[k][x] for k, x in numbers(n, r))
+            if r['value'] <= 0 and r['rating'] > 0: top = max(top, groups[(n, 'rating', r['type'])][r['rating']])   # no price says nothing: its rating speaks instead
             r['level'] = max(r['listLevel'], round(GEAR_LEVEL['base'] + GEAR_LEVEL['span'] * top))
 
 

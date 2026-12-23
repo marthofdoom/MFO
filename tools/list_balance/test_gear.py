@@ -102,10 +102,10 @@ class Gear(unittest.TestCase):
 
     def test_level_model(self):
         fx = lambda av, mag, flags=0: dict(id='e%d' % av, mag=mag, archetype=0, av=av, av2=-1, flags=flags, school=-1, kw=[], conds=0)
-        def piece(i, value=10, level=1, slots=RING, type=2, fx=()):
-            return dict(id=i, level=level, ar=0.0, slots=slots, type=type, weight=1.0, value=value, socketable=False, fx=list(fx))
+        def piece(i, value=10, level=1, slots=RING, type=2, fx=(), ar=0.0):
+            return dict(id=i, level=level, ar=ar, slots=slots, type=type, weight=1.0, value=value, socketable=False, fx=list(fx))
         def levels(*g):
-            slots = [[dict(listLevel=x['level'], type=x['type'], value=x['value'], id=x['id'], fx=[compile_world.effect_fact(e) for e in x['fx']])
+            slots = [[dict(listLevel=x['level'], rating=x['ar'], type=x['type'], value=x['value'], id=x['id'], fx=[compile_world.effect_fact(e) for e in x['fx']])
                       for x in g if x['slots'] == m] for m in (RING, AMULET)]
             compile_world.set_levels(slots)
             return {r['id']: r['level'] for rows in slots for r in rows}
@@ -115,6 +115,8 @@ class Gear(unittest.TestCase):
         self.assertEqual(levels(piece('r', 10), piece('am', 99, slots=AMULET), piece('cloth', 99, type=0)), dict(r=1, am=1, cloth=1))
         self.assertEqual(levels(piece('s', fx=[fx(24, 10)]), piece('b', fx=[fx(24, 40)]), piece('m', fx=[fx(25, 90)])), dict(s=1, b=50, m=1))
         self.assertEqual(levels(piece('drain', fx=[fx(24, 90, 4)]), piece('gain', fx=[fx(24, 5)])), dict(drain=1, gain=1))
+        # no price: the rating ranks it, among the priced ones too; a priced piece is never ranked by its rating
+        self.assertEqual(levels(piece('free', 0, ar=30.0), piece('weak', 10, ar=10.0), piece('strong', 10, ar=50.0), piece('mid', 20, ar=20.0)), dict(free=34, weak=26, strong=26, mid=50))
 
     def test_beats_every_clause(self):
         base = dict(level=1, type=2, slots=RING, rating=0.0, weight=1.0, value=10, gemHost=False, _v={})
