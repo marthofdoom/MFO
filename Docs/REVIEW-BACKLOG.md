@@ -5116,3 +5116,17 @@ Cannot hide a slow program: every launch of an affected batch runs three times a
 ### MFO-B1086 SEV-4 (raised against c16e2d48, review-tuner-ui.md SEV-4)
 "board.py:99-105 (stage names, \"looting\", \"potions\", \"shared\"), results.py (\"/g3\", \"loot.\", \"worth.\") are MFO driver shape, not Skyrim text."
 
+
+## fix/deck-1222b, noted by its coder (_agentlogs/mfo/fix-deck-1222b.md)
+
+### MFO-B1087 SEV-4 (tools/iaus_sim Policy.h PreparePick)
+"The sim's hide pick still models the two rings (24 candidates); the DLL now searches navmesh points 160 to 700 units of walk." Mirror with the next sim round.
+
+### MFO-B1088 SEV-4 (cast/EquipSilver.cpp)
+"The silver gambit does not ask BoundWeaponInHand: a silver switch could replace a live bound weapon."
+
+### MFO-B1089 SEV-4 (cast/Equip.cpp EquipWeapon, bWeaponStyleControl=0)
+"With the switch off there is no hold, so a rule of the other kind cannot be told from a standing one and replaces a bound weapon."
+
+### MFO-B1090 SEV-3 (Harbinger, from diag-selftest-1222b item 10)
+"Harbinger should not count down time toward no path progress." MFO only stops giving the target up; the ended pin or entry still drops.
