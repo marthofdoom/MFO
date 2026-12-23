@@ -5260,3 +5260,12 @@ So EQ-5 filters the candidates by `ArmorIsBetter` (or already worn in that slot)
 
 ### MFO-B1131 SEV-4 (review-eq2.md F6, against ef943104) `PieceFacts` holds no level, listLevel or effect id; CLOSE WITH EQ-3
 "PieceFacts lacks gear.json's level, listLevel and effect id (row "every field" overclaims); the judge does not need them, EQ-3 must carry them beside."
+
+### MFO-B1132 SEV-4 (review-eq2-fix.md, against 2bd513e3) `castingLead`: range, and it nearly duplicates the magicka units. BEFORE EQ-4 fits
+`KGear.h:128`: a lead below 1 lets the fit rank casting behind health, against the owner's rule: range 1..8. EQ-4 must hold either the lead or the magicka units fixed, the two move nearly the same thing.
+
+### MFO-B1133 SEV-4 (review-eq2-fix.md, against 2bd513e3) a school's SkillFortify ignores `schoolShare`
+`KGear.h:206`: a school he uses for 3% of his actions counts like one he uses for 95%. Use the share, as SchoolCost does. No current list has such a piece.
+
+### MFO-B1134 SEV-4 (review-eq2-fix.md, against 2bd513e3) unknown `*Fight` facts are safe but not neutral. EQ-5
+`KGear.h:164`: an unknown `healthFight` counts as 0.33 while the simulator plays 0.7. EQ-5 fills every fact or refuses `fromWearer`. What actor value 134 holds on NPCs is unverified (one Deck log line), and a race with flag bit 19 has share 1.
