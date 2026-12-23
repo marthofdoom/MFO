@@ -73,9 +73,10 @@ namespace Sim {
             Data E = D; SimSpell z; z.e.name = "bolt"; z.e.nature = Prune::Nature::Offense; z.e.reach = 6000; z.school = kAvDestruction; z.cost0 = z.e.cost = 100; z.dmg = 10; z.castSec = 0.5f; const int id = static_cast<int>(E.foeSpells.size()); E.foeSpells.push_back(z);
             const auto foe = [&](int curve, bool parity, float mp) { play(curve, parity); Fight F = fight(11); F.D = &E; Body& o = foeOf(F); auto sp = std::make_shared<ActorSpec>(*o.spec); sp->spells = { id }; sp->skill[static_cast<std::size_t>(kAvDestruction - 6)] = 50.9f; o.spec = sp;
                 o.spellReady.assign(1, 0.0); o.c.mpMax = 200; o.c.mp = mp; o.act = Act::None; Body& t = F.b[0]; t.c.x = o.c.x + 200; t.c.y = o.c.y; t.c.z = o.c.z; F.env = nullptr; F.occ.clear(); const bool did = F.BrainCast(o, &t); return std::pair{ did, did ? o.actCost : -1.0f }; };
-            const auto a = foe(1, true, 200), b = foe(1, false, 200), c = foe(0, false, 200), d = foe(1, true, 24), e = foe(1, true, 26);
-            row("a foe at skill 50 pays the engine's price (25 of 100), never the player's", a.first && a.second == 100.0f * Factor(NpcCurve(D.rules), 50));
-            row("... parity on or off", a == b); row("... the lab took the record cost from him", c.first && c.second == 100.0f); row("... and he casts with 26 magicka, not with 24", e.first && !d.first);
+            const float due = 100.0f * Factor(NpcCurve(D.rules), 50);   // 25 of 100 with Skyrim.esm's curve, another number on a list (review F7)
+            const auto a = foe(1, true, 200), b = foe(1, false, 200), c = foe(0, false, 200), d = foe(1, true, due - 1.0f), e = foe(1, true, due + 1.0f);
+            row("a foe at skill 50 pays the engine's price (25 of 100 on Skyrim.esm), never the player's", a.first && a.second == due);
+            row("... parity on or off", a == b); row("... the lab took the record cost from him", c.first && c.second == 100.0f); row("... and he casts with a point more than that, not with a point less", e.first && !d.first);
             play(1, true); Fight F = fight(11); F.D = &E; Body& pl = F.b[0]; auto sp = std::make_shared<ActorSpec>(*pl.spec); sp->skill[static_cast<std::size_t>(kAvDestruction - 6)] = 50; pl.spec = sp;
             row("the player model pays the player's curve", F.CostOf(pl, z, 0) == 100.0f * Factor(PlayerCurve(D.rules), 50)); }
 
