@@ -200,6 +200,7 @@ namespace {
         }
         return v;
     }
+    float Worth(const PieceFacts& a_p, const WearerFacts& a_w, const GearTuning& a_t) { return PieceWorth(a_p, a_w, a_t).worth; }   // of a sound piece. The refused ones: NothingLost()
     Outfit Pick(const std::vector<PieceFacts>& a_v, const WearerFacts& a_w, const GearTuning& a_t) { return PickOutfit({ a_v.data(), static_cast<int>(a_v.size()) }, a_w, a_t); }
 
     // How often the kernel and the shipped judges disagree under a table.
@@ -209,7 +210,7 @@ namespace {
         for (int i = 0; i < a_pieces; ++i) {
             const Shipped::Actor a = RandomActor(); const Item it = RandomItem(static_cast<std::uint32_t>(i + 1), false);
             const float want = it.slot > 3 ? Shipped::JewelryScore(a, it) : it.rating > 0.0f ? Shipped::ArmorScoreOf(it.rating, it.type, a.heavyBias, a.lightBias) : static_cast<float>((std::max)(it.value, 0));
-            ++m.pieces; m.worth += !Same(PieceWorth(Facts(it), Wearer(a), a_t), want);
+            ++m.pieces; m.worth += !Same(Worth(Facts(it), Wearer(a), a_t), want);
         }
         for (int i = 0; i < a_inventories; ++i) {
             const Shipped::Actor a = RandomActor(); const std::vector<Item> inv = RandomInventory(); std::vector<PieceFacts> f; for (const Item& it : inv) f.push_back(Facts(it));
@@ -224,8 +225,8 @@ namespace {
 #define G(n) { #n, &GearTuning::n }
     const TableRow kRows[] = { G(unitHealth), G(unitStamina), G(unitMagicka), G(unitHealRate), G(unitStaminaRate), G(unitMagickaRate), G(unitHealRateMult), G(unitStaminaRateMult),
         G(unitMagickaRateMult), G(unitSchoolCost), G(unitSchoolPower), G(unitSkill), G(unitOtherSkill), G(unitResistElement), G(unitResistMagic), G(unitResistPoison), G(unitResistDisease),
-        G(unitArmorRating), G(unitCarry), G(standingCap), G(harmful), G(conditioned), G(emptyHostScore), G(armorWeight), G(weightPenalty), G(swapMargin), G(clothingByValue), G(goldTie),
-        G(ratedEffects), G(fromWearer), G(wholeOutfit), G(refPool), G(refBack), G(refPrice), G(refArmorPct) };
+        G(unitArmorRating), G(unitCarry), G(castingLead), G(castNeedCap), G(standingCap), G(harmful), G(conditioned), G(emptyHostScore), G(armorWeight), G(weightPenalty), G(swapMargin), G(clothingByValue), G(goldTie),
+        G(ratedEffects), G(fromWearer), G(wholeOutfit), G(refPool), G(refBack), G(refFight), G(refPrice), G(refArmorPct) };
 #undef G
     static_assert(std::size(kRows) * sizeof(float) == sizeof(GearTuning), "a new GearTuning row needs its line in kRows");
 
@@ -250,7 +251,7 @@ namespace {
         Row(m.pick == 0, "...and the shipped choice: " + std::to_string(m.picks) + " random inventories, the same piece in every slot (" + std::to_string(m.pick) + " differ)");
         std::string quiet;   // THE PLANT: one row moved at a time must be seen
         for (const TableRow& r : kRows) {
-            if (!std::strncmp(r.name, "ref", 3)) continue;   // read only with fromWearer = 1: Computed()
+            if (!std::strncmp(r.name, "ref", 3) || !std::strcmp(r.name, "castNeedCap")) continue;   // read only with fromWearer = 1: Computed()
             GearTuning t; t.*(r.at) = t.*(r.at) > 0.0f ? t.*(r.at) * 0.5f : 1.0f;
             if (!std::strcmp(r.name, "clothingByValue")) t.clothingByValue = 0.0f;
             // standard rows of an effect or a piece show in the worth, the choosing ones in the pick. fromWearer needs a wearer with known facts: Computed()
@@ -263,7 +264,7 @@ namespace {
     }
 
     void NothingLost() {
-        // one piece with every field of <World>.gear.json at once and 13 effects, the most the lists read hold
+        // one piece with every field of <World>.gear.json the judge reads (not level, listLevel and the effect ids: MFO-B1131) at once and 13 effects, the most the lists read hold
         PieceFacts p = Piece(0x39d22, kBody, 0x4, 150, {}, 25.0f); p.type = ArmorType::Heavy; p.weight = 4.0f; p.gemHost = true;
         const EffectFact fx[13] = { Fx(EffectKind::SchoolCost, 25, kAlteration), Fx(EffectKind::SchoolCost, 25, kConjuration), Fx(EffectKind::SchoolCost, 25, kDestruction), Fx(EffectKind::SchoolCost, 25, kRestoration),
             Fx(EffectKind::SchoolPower, 25, kIllusion), Fx(EffectKind::MagickaRateMult, 250), Fx(EffectKind::Health, 25), Fx(EffectKind::CarryWeight, 35), Fx(EffectKind::Stamina, -25), Fx(EffectKind::Magicka, 200),
@@ -273,15 +274,15 @@ namespace {
         for (int i = 0; same && i < 13; ++i) same = p.fx[i].kind == fx[i].kind && Same(p.fx[i].magnitude, fx[i].magnitude) && p.fx[i].skill == fx[i].skill && p.fx[i].cond == fx[i].cond;
         Row(same, "13 effects on one piece are all held (kind, magnitude with its sign, school or skill, conditions)");
         GearTuning t = Useful(); t.ratedEffects = 1.0f; WearerFacts w = Mage(); w.wearsClothing = false;
-        const float all = PieceWorth(p, w, t); float seen = 0; int silent = 0;
-        for (int i = 0; i < 13; ++i) { PieceFacts q = p; q.fx[i].magnitude = 0.0f; const float d = all - PieceWorth(q, w, t); seen += d; silent += !(d > 0.0f); }
+        const float all = Worth(p, w, t); float seen = 0; int silent = 0;
+        for (int i = 0; i < 13; ++i) { PieceFacts q = p; q.fx[i].magnitude = 0.0f; const float d = all - Worth(q, w, t); seen += d; silent += !(d > 0.0f); }
         Row(silent == 3 && std::fabs(seen + 25.0f - all) < 1e-3f, "...and each of them counts (but the harmful one, the unknown one and the craft skill)");
 
         PieceFacts full = Piece(1, kRing, 0x40, 10); for (int i = 0; i < kMaxEffects; ++i) full.fx.Push(Fx(EffectKind::Health, 1));
         PieceFacts over = full; over.id = 2; over.value = 9999; over.fx.Push(Fx(EffectKind::Health, 1000));
         const std::vector<PieceFacts> v{ over, full }; const Outfit o = Pick(v, WearerFacts{}, GearTuning{});
-        Row(WhyRefused(full) == Refusal::None && PieceWorth(full, WearerFacts{}, GearTuning{}) == 16.0f, "a piece at the limit of " + std::to_string(kMaxEffects) + " effects is judged in full");
-        Row(WhyRefused(over) == Refusal::TooManyEffects && PieceWorth(over, WearerFacts{}, GearTuning{}) == kRefusedWorth && o.pick[kRing] == 1 && o.refused == 1 && o.firstRefused == 0 && o.why == Refusal::TooManyEffects,
+        Row(WhyRefused(full) == Refusal::None && Worth(full, WearerFacts{}, GearTuning{}) == 16.0f, "a piece at the limit of " + std::to_string(kMaxEffects) + " effects is judged in full");
+        Row(WhyRefused(over) == Refusal::TooManyEffects && PieceWorth(over, WearerFacts{}, GearTuning{}).why == Refusal::TooManyEffects && o.pick[kRing] == 1 && o.refused == 1 && o.firstRefused == 0 && o.why == Refusal::TooManyEffects,
             "one effect more: the piece is refused with its reason and counted, not cut to what fits");
         const auto why = [](auto a_f) { PieceFacts q = Piece(1, kRing, 0x40, 10, { Fx(EffectKind::SchoolCost, 5, kIllusion) }); a_f(q); return WhyRefused(q); };
         const float nan = std::numeric_limits<float>::quiet_NaN();
@@ -289,6 +290,30 @@ namespace {
             && why([](PieceFacts& q) { q.fx[0].skill = kBlock; }) == Refusal::BadEffect && why([](PieceFacts& q) { q.fx[0].skill = kNoSkill; }) == Refusal::BadEffect && why([](PieceFacts& q) { q.fx[0].kind = EffectKind::kCount; }) == Refusal::BadEffect
             && why([&](PieceFacts& q) { q.fx[0].magnitude = nan; }) == Refusal::BadNumber && why([&](PieceFacts& q) { q.rating = nan; }) == Refusal::BadNumber,
             "a piece without a slot, with a kind or school that does not exist, or a number that is none is refused with its reason");
+    }
+
+    // A piece nobody can judge must not look worthless: he keeps it.
+    void Refused() {
+        GearTuning own = Useful(); own.fromWearer = 1.0f; const WearerFacts w = Mage(); const GearTuning ships{};
+        PieceFacts bad = Piece(1, kRing, 0x40, 5000, { Fx(EffectKind::Health, std::numeric_limits<float>::quiet_NaN()) }); PieceFacts drain = Piece(2, kRing, 0x40, 1, { Fx(EffectKind::Health, -90) });
+        GearTuning harm = own; harm.harmful = 1.0f; const PieceFacts dull = Piece(3, kRing, 0x40, 1), fine = Piece(4, kRing, 0x40, 1, { Fx(EffectKind::Health, 30) });
+        // a seller as EQ-6 will write one: of what he does not keep, the piece of the least worth goes first
+        const std::vector<PieceFacts> bag{ fine, bad, drain, dull };
+        const auto sold = [&](bool a_asks) { int first = -1; float least = 0.0f; for (std::size_t i = 0; i < bag.size(); ++i) { const PieceVerdict v = PieceWorth(bag[i], w, harm); const float x = v.Keep() ? -1.0e30f : v.worth;
+            if ((a_asks && v.Keep()) || (first >= 0 && x >= least)) continue; first = static_cast<int>(i); least = x; } return first; };
+        bool clear = true; for (const GearTuning& t : { ships, own, harm }) clear = clear && PieceWorth(bad, w, t).Keep() && PieceWorth(bad, w, t).why == Refusal::BadNumber && PieceWorth(bad, w, t).worth == 0.0f && !PieceWorth(fine, w, t).Keep() && !PieceWorth(dull, w, t).Keep() && !PieceWorth(drain, w, t).Keep();
+        Row(clear, "a refused piece answers KEEP with its reason and no worth, a judged one never does, not even one worth less than nothing");
+        Row(sold(true) == 2, "...so a seller lets the harmful ring go and keeps the one nobody can judge");
+        Row(sold(false) == 1, "planted: with the old worth of -1e30 the seller sells that one first");
+
+        GearTuning t = own; const auto why = [](GearTuning a_t, auto a_f) { a_f(a_t); return WhyInvalid(a_t); };
+        t.swapMargin = 0.05f; const float nan = std::numeric_limits<float>::quiet_NaN();
+        Row(WhyInvalid(ships) == TableFault::None && WhyInvalid(Useful()) == TableFault::None && WhyInvalid(t) == TableFault::None, "the shipped table, the owner's switches and his own numbers with a margin may be loaded");
+        Row(WhyInvalid(own) == TableFault::NoMargin && why(t, [&](GearTuning& x) { x.swapMargin = nan; }) == TableFault::NoMargin && why(ships, [](GearTuning& x) { x.swapMargin = -0.1f; }) == TableFault::NoMargin,
+            "his own numbers WITHOUT a margin are refused, and a margin below 0 or that is no number under any table");
+        Row(why(t, [](GearTuning& x) { x.refPool = 0.0f; }) == TableFault::BadReference && why(t, [](GearTuning& x) { x.refBack = 0.0f; }) == TableFault::BadReference && why(t, [](GearTuning& x) { x.refFight = 0.0f; }) == TableFault::BadReference
+            && why(t, [](GearTuning& x) { x.refPrice = 0.0f; }) == TableFault::BadReference && why(t, [&](GearTuning& x) { x.refArmorPct = nan; }) == TableFault::BadReference && why(t, [](GearTuning& x) { x.castNeedCap = 0.0f; }) == TableFault::BadReference
+            && why(t, [&](GearTuning& x) { x.fromWearer = nan; }) == TableFault::BadReference, "...as is one with a reference he cannot be measured by");
     }
 
     void DeadEffects() {
@@ -318,24 +343,56 @@ namespace {
         bool unknown = true; for (int k = 1; k < static_cast<int>(EffectKind::kCount); ++k) if (const auto e = static_cast<EffectKind>(k); e != EffectKind::SchoolCost && e != EffectKind::SchoolPower)
             unknown = unknown && Same(EffectWorth(Fx(e, 7, kSneak), w, t), EffectWorth(Fx(e, 7, kSneak), w, flat));
         Row(unknown && worth(EffectKind::SchoolCost, 10, w, kIllusion) == 10.0f, "facts nobody filled leave the flat weight, never a 0");
-        w.health = 100; w.stamina = 100; w.magicka = 100; w.healthBack = w.staminaBack = w.magickaBack = 1; w.spellPrice = 50; w.armorPct = 0.12f;
+        w.health = 100; w.stamina = 100; w.magicka = 100; w.healthBack = w.staminaBack = w.magickaBack = 1; w.healthFight = w.staminaFight = w.magickaFight = 0.33f; w.spellPrice = 50; w.armorPct = 0.12f;
         Casts(w, 0.75f, 0.25f);
+        const EffectKind kMana[] = { EffectKind::Magicka, EffectKind::MagickaRate, EffectKind::MagickaRateMult };
         WearerFacts deep = w; deep.magicka = 300; WearerFacts steep = w; steep.spellPrice = 100; WearerFacts quick = w; quick.magickaBack = 2;
         Row(worth(EffectKind::SchoolCost, 10, w, kDestruction) == 3.0f * worth(EffectKind::SchoolCost, 10, w, kIllusion) && worth(EffectKind::SchoolCost, 10, w, kAlteration) == 0.0f, "a cheaper school is worth its share of what he casts");
-        Row(worth(EffectKind::SchoolCost, 10, deep, kDestruction) == 3.0f * worth(EffectKind::SchoolCost, 10, w, kDestruction) && worth(EffectKind::MagickaRate, 1, deep) == 3.0f * worth(EffectKind::MagickaRate, 1, w)
-            && worth(EffectKind::Magicka, 10, deep) == worth(EffectKind::Magicka, 10, w), "cost cuts and recovery points grow with his own pool, a point of magicka does not");
+        // THE OWNER'S RULE (2026-12-22): steep prices make a mage need MORE magicka, recovery and cheaper spells. (EQ-2 had this row the wrong way round.)
+        bool rises = worth(EffectKind::SchoolCost, 10, steep, kDestruction) == 2.0f * worth(EffectKind::SchoolCost, 10, w, kDestruction); for (const EffectKind k : kMana) rises = rises && worth(k, 10, steep) == 2.0f * worth(k, 10, w);
+        Row(rises, "at twice the spell price magicka, its recovery (points and percent) and cheaper spells are worth twice as much");
+        Row(worth(EffectKind::Magicka, 30, deep) == worth(EffectKind::Magicka, 10, w) && std::fabs(worth(EffectKind::MagickaRateMult, 30, deep) - worth(EffectKind::MagickaRateMult, 10, w)) < 1e-4f,
+            "a point of magicka, and of what he recovers, is worth less the larger his pool: at three times the pool a third");   // (this one too)
+        Row(std::fabs(worth(EffectKind::SchoolCost, 10, deep, kDestruction) - worth(EffectKind::SchoolCost, 10, w, kDestruction)) < 1e-4f, "...a cost cut saves the same magicka at any pool");
+        Row(worth(EffectKind::SchoolPower, 10, w, kDestruction) == 7.5f && worth(EffectKind::SchoolPower, 10, steep, kDestruction) == 7.5f && worth(EffectKind::SchoolPower, 10, deep, kDestruction) == 7.5f, "stronger spells count by the school's share alone, whatever they cost");
         Row(worth(EffectKind::MagickaRateMult, 50, quick) == 2.0f * worth(EffectKind::MagickaRateMult, 50, w), "percent on the recovery counts by what he recovers");
-        Row(worth(EffectKind::Magicka, 10, steep) == 0.5f * worth(EffectKind::Magicka, 10, w) && worth(EffectKind::SchoolCost, 10, steep, kDestruction) == 0.5f * worth(EffectKind::SchoolCost, 10, w, kDestruction),
-            "magicka is counted in casts: at twice the price a point buys half");
+        // the edges of the need
+        const auto need = [&](float a_price, float a_pool) { WearerFacts x = w; x.spellPrice = a_price; x.magicka = a_pool; return CastNeed(x, t); };
+        Row(need(-1, 100) == 1.0f && need(50, -1) == 1.0f && need(100, -1) == 2.0f && need(-1, 200) == 0.5f && need(-1, -1) == 1.0f, "a price or a pool nobody knows counts as the reference one");
+        Row(need(5000, 100) == 4.0f && need(50, 0) == 4.0f && need(50, 0.001f) == 4.0f && need(-1, 0) == 4.0f, "...no price and no pool, not even one of 0, lifts magicka past castNeedCap");
+        Row(need(1, 100) > 0.0f && need(1, 100) < 0.03f && need(0, 100) == 0.0f && need(0, 0) == 0.0f, "...and very cheap spells make it worth next to nothing, free ones nothing");
+        WearerFacts none = w; none.magicka = 0; Row(worth(EffectKind::MagickaRate, 10, none) == 0.0f && worth(EffectKind::SchoolCost, 10, none, kDestruction) == 0.0f && worth(EffectKind::Magicka, 10, none) == 20.0f, "...a caster with no pool wants magicka, not a percent of nothing");
+
+        // 0 IS 0 (review F2), and what kills the flat rate is the fight, not a race that recovers nothing (the engine's sum: KGear.h WearerFacts)
+        struct Rate { EffectKind points, percent; float WearerFacts::*back; float WearerFacts::*fight; };
+        bool zero = true, flatLives = true, both = true, unk = true;
+        for (const Rate& q : { Rate{ EffectKind::HealRate, EffectKind::HealRateMult, &WearerFacts::healthBack, &WearerFacts::healthFight }, Rate{ EffectKind::StaminaRate, EffectKind::StaminaRateMult, &WearerFacts::staminaBack, &WearerFacts::staminaFight },
+                               Rate{ EffectKind::MagickaRate, EffectKind::MagickaRateMult, &WearerFacts::magickaBack, &WearerFacts::magickaFight } }) {
+            WearerFacts x = w; x.*(q.back) = 0.0f; zero = zero && worth(q.percent, 40, x) == 0.0f; flatLives = flatLives && worth(q.points, 1, x) == worth(q.points, 1, w) && worth(q.points, 1, x) > 0.0f;
+            x.*(q.fight) = 0.0f; both = both && worth(q.points, 1, x) == 0.0f && worth(q.percent, 40, x) == 0.0f;
+            x.*(q.back) = x.*(q.fight) = -1.0f; unk = unk && worth(q.points, 1, x) == 5.0f && worth(q.percent, 40, x) == 40.0f;
+        }
+        Row(zero, "percent on a recovery of 0 is worth 0, for health, stamina and magicka");
+        Row(flatLives, "...flat points of recovery still count for him: they add to the rate, the percent multiplies it");
+        Row(both, "...where a fight leaves nothing of the recovery neither does anything");
+        Row(unk, "...and -1 is not known: the flat weight");
+
+        // castingLead: one who wears clothing, and nobody else
+        GearTuning lead = t; lead.castingLead = 3.0f; WearerFacts plate = w; plate.wearsClothing = false; bool led = true, others = true;
+        const EffectFact serves[] = { Fx(EffectKind::Magicka, 9), Fx(EffectKind::MagickaRate, 9), Fx(EffectKind::MagickaRateMult, 9), Fx(EffectKind::SchoolCost, 9, kIllusion), Fx(EffectKind::SchoolPower, 9, kIllusion), Fx(EffectKind::SkillFortify, 9, kIllusion) };
+        for (const EffectFact& e : serves) { led = led && EffectWorth(e, w, lead) == 3.0f * EffectWorth(e, w, t) && EffectWorth(e, w, t) > 0.0f; others = others && EffectWorth(e, plate, lead) == EffectWorth(e, plate, t); }
+        for (int k = 1; k < static_cast<int>(EffectKind::kCount); ++k) if (const EffectFact e = Fx(static_cast<EffectKind>(k), 9, kOneHanded); !ServesCasting(e) && e.kind != EffectKind::SchoolCost && e.kind != EffectKind::SchoolPower) others = others && EffectWorth(e, w, lead) == EffectWorth(e, w, t);
+        Row(led, "castingLead lifts all six casting kinds of one who wears clothing"); Row(others, "...none of an armored caster's, and none of anybody's other effects");
         const auto beats = [&](const WearerFacts& a_w) { return EffectWorth(Fx(EffectKind::SchoolCost, 25, kDestruction), a_w, t) > EffectWorth(Fx(EffectKind::Magicka, 60), a_w, t); };
         Row(!beats(w) && beats(deep), "so the ring he wants depends on him: 60 magicka at a small pool, 25% cheaper Destruction at a large one");
-        WearerFacts hard = w; hard.armorPct = 0.06f; hard.armorRoom = 40.0f; const PieceFacts plate = Piece(1, kBody, 0x4, 1, {}, 100.0f);
+        WearerFacts hard = w; hard.wearsClothing = false; hard.armorPct = 0.06f; hard.armorRoom = 40.0f; const PieceFacts cuirass = Piece(1, kBody, 0x4, 1, {}, 100.0f);
         WearerFacts capped = w; capped.armorRoom = 0.0f;
-        Row(PieceWorth(plate, w, t) == 100.0f && PieceWorth(plate, hard, t) == 20.0f && PieceWorth(plate, capped, t) == 0.0f && PieceWorth(plate, hard, GearTuning{}) == 100.0f, "a point of armor counts by what the list makes it stop, and only up to the list's ceiling");
+        Row(Worth(cuirass, w, t) == 100.0f && Worth(cuirass, hard, t) == 20.0f && Worth(cuirass, capped, t) == 0.0f && Worth(cuirass, hard, GearTuning{}) == 100.0f, "a point of armor counts by what the list makes it stop, and only up to the list's ceiling");
         std::string quiet; WearerFacts full = w; full.armorPct = 0.1f;
-        const PieceFacts all = Piece(1, kRing, 0x40, 1, { Fx(EffectKind::Magicka, 10), Fx(EffectKind::MagickaRateMult, 10), Fx(EffectKind::SchoolCost, 10, kDestruction), Fx(EffectKind::ArmorRating, 10) });
-        for (const TableRow& r : kRows) if (!std::strncmp(r.name, "ref", 3)) { GearTuning p = t; p.*(r.at) *= 2.0f; if (Same(PieceWorth(all, full, p), PieceWorth(all, full, t))) quiet += std::string(" ") + r.name; }
-        Row(quiet.empty() && !Same(PieceWorth(all, full, t), PieceWorth(all, full, flat)), "planted: each reference row and fromWearer itself moved alone is seen" + quiet);
+        const PieceFacts all = Piece(1, kRing, 0x40, 1, { Fx(EffectKind::Magicka, 10), Fx(EffectKind::MagickaRateMult, 10), Fx(EffectKind::SchoolCost, 10, kDestruction), Fx(EffectKind::ArmorRating, 10), Fx(EffectKind::MagickaRate, 3) });
+        for (const TableRow& r : kRows) if (!std::strncmp(r.name, "ref", 3)) { GearTuning p = t; p.*(r.at) *= 2.0f; if (Same(Worth(all, full, p), Worth(all, full, t))) quiet += std::string(" ") + r.name; }
+        { WearerFacts poor = full; poor.spellPrice = 5000; GearTuning p = t; p.castNeedCap *= 0.5f; if (Same(Worth(all, poor, p), Worth(all, poor, t))) quiet += " castNeedCap"; }
+        Row(quiet.empty() && !Same(Worth(all, full, t), Worth(all, full, flat)), "planted: each reference row and fromWearer itself moved alone is seen" + quiet);
 
         // THE READER'S TRAP (T6): 100 magicka against 20% cheaper spells for one with a bare pool of 200. Read bare, one answer whatever he wears.
         const auto wearOut = [&](bool a_live) {   // 20 builds, he puts on what the judge says, the reader reads his pool again
@@ -350,6 +407,37 @@ namespace {
         };
         Row(wearOut(false) == 0, "the wearer read WITHOUT his worn pieces: he settles on one ring");
         Row(wearOut(true) > 10, "planted, the reader's trap: read with the worn ring in his pool he swaps for ever");
+    }
+
+    // FOUR WORKED WEARERS and the ring each picks: health, magicka, magicka recovery or cheaper spells. The rings are the lists' own of about level 30
+    // (<World>.gear.json). The mages are the simulator's mage at level 30 as shipped, the mean of 400 books (pool, recovery, the price he pays: BuildFollower).
+    void Wearers() {
+        GearTuning t = Useful(); t.fromWearer = 1.0f; t.swapMargin = 0.05f;
+        struct Rings { float health, magicka, recovery, cost, blade; };
+        const Rings vanilla{ 50, 50, 80, 20, 30 }, lorerim{ 70, 70, 140, 14, 15 };   // points, points, percent, percent of Restoration, points of One-Handed
+        struct Who { const char* name; bool mage, caster; float health, magicka, back, price, one; float share[kSchoolCount]; Rings r; };
+        const Who all[4] = { { "Vanilla mage", true, true, 292, 243, 2.41f, 50.8f, 0.18f, { 0.14f, 0.11f, 0.24f, 0.10f, 0.41f }, vanilla }, { "LoreRim mage", true, true, 226, 216, 1.17f, 94.8f, 0.18f, { 0.13f, 0.16f, 0.29f, 0.03f, 0.39f }, lorerim },
+                             { "fighter", false, false, 388, 50, 0.50f, -1.0f, 0.81f, {}, vanilla }, { "fighter with one heal", false, true, 388, 50, 0.50f, 49.5f, 0.81f, { 0, 0, 0, 0, 0.05f }, vanilla } };   // MODEL: 1 action in 20 is the heal
+        const auto facts = [](const Who& a_h) { WearerFacts w; w.caster = a_h.caster; w.wearsClothing = a_h.mage; w.health = a_h.health; w.magicka = a_h.magicka; w.magickaBack = a_h.back; w.spellPrice = a_h.price; w.skill[kOneHanded] = a_h.one;
+            for (int i = 0; i < kSchoolCount; ++i) w.schoolShare[i] = a_h.share[i]; return w; };
+        const auto rings = [](const Rings& r) { return std::vector<PieceFacts>{ Piece(1, kRing, 0x40, 100, { Fx(EffectKind::Health, r.health) }), Piece(2, kRing, 0x40, 100, { Fx(EffectKind::Magicka, r.magicka) }), Piece(3, kRing, 0x40, 100, { Fx(EffectKind::MagickaRateMult, r.recovery) }),
+            Piece(4, kRing, 0x40, 100, { Fx(EffectKind::SchoolCost, r.cost, kRestoration) }), Piece(5, kRing, 0x40, 100, { Fx(EffectKind::SkillFortify, r.blade, kOneHanded) }) }; };
+        int pick[4]; float worth[4][5];
+        for (int i = 0; i < 4; ++i) {
+            const WearerFacts w = facts(all[i]); std::vector<PieceFacts> v = rings(all[i].r); for (int k = 0; k < 5; ++k) worth[i][k] = Worth(v[static_cast<std::size_t>(k)], w, t);
+            v.pop_back(); pick[i] = Pick(v, w, t).pick[kRing];
+            static const char* const kName[] = { "health", "magicka", "recovery", "cost" };
+            std::printf("       %-22s health +%.0f %5.1f   magicka +%.0f %5.1f   recovery +%.0f%% %6.1f   Restoration -%.0f%% %5.1f   (One-Handed +%.0f %4.1f)   picks %s\n", all[i].name, static_cast<double>(all[i].r.health), static_cast<double>(worth[i][0]), static_cast<double>(all[i].r.magicka), static_cast<double>(worth[i][1]),
+                static_cast<double>(all[i].r.recovery), static_cast<double>(worth[i][2]), static_cast<double>(all[i].r.cost), static_cast<double>(worth[i][3]), static_cast<double>(all[i].r.blade), static_cast<double>(worth[i][4]), pick[i] < 0 ? "none" : kName[pick[i]]);
+        }
+        Row(pick[0] == 2 && pick[1] == 2 && pick[2] == 0 && pick[3] == 0, "four wearers under the default units: both mages take the recovery ring, both fighters health");
+        bool more = true; for (const EffectFact& e : { Fx(EffectKind::Magicka, 50), Fx(EffectKind::SchoolCost, 20, kRestoration), Fx(EffectKind::SchoolCost, 20, kDestruction) }) more = more && EffectWorth(e, facts(all[1]), t) > 1.5f * EffectWorth(e, facts(all[0]), t);
+        const EffectFact point = Fx(EffectKind::MagickaRateMult, 80); const float per0 = EffectWorth(point, facts(all[0]), t) / all[0].back, per1 = EffectWorth(point, facts(all[1]), t) / all[1].back;
+        Row(more && per1 > 1.5f * per0, "the same magicka, the same point of recovery and the same cost cut are worth over half as much again to the LoreRim mage as to the Vanilla one");
+        Row(worth[1][1] / worth[1][0] > worth[0][1] / worth[0][0] && worth[1][2] / worth[1][0] > worth[0][2] / worth[0][0], "...with each list's own rings he leans further from health to magicka and to recovery");
+        Row(worth[2][1] == 0.0f && worth[2][2] == 0.0f && worth[2][3] == 0.0f && worth[3][1] < 0.2f * worth[3][0] && worth[3][2] < 0.2f * worth[3][0] && worth[3][3] < 0.2f * worth[3][4], "the fighters lean to none of the three, and the one heal does not buy a cost ring over a weapon bonus");
+        Who counted = all[3]; counted.share[4] = 1.0f; std::vector<PieceFacts> v = rings(vanilla); v.pop_back();
+        Row(Pick(v, facts(counted), t).pick[kRing] == 2, "planted: with his one heal read as all of his casting he dresses as a mage");
     }
 
     void MageClothing() {
@@ -368,7 +456,7 @@ namespace {
         for (int i = 0; i < 200; ++i) {
             PieceFacts x = Piece(9, kHead, 0x2, 40), y = Piece(1, kHead, 0x2, 41); for (const auto& e : fx) x.fx.Push(e);
             std::shuffle(fx.begin(), fx.end(), g_rng); for (const auto& e : fx) y.fx.Push(e);
-            const std::vector<PieceFacts> v{ x, y }; tied += Pick(v, m, t).pick[kHead] == 1; broken += !Same(PieceWorth(x, m, raw), PieceWorth(y, m, raw));
+            const std::vector<PieceFacts> v{ x, y }; tied += Pick(v, m, t).pick[kHead] == 1; broken += !Same(Worth(x, m, raw), Worth(y, m, raw));
         }
         Row(tied == 200 && broken > 0, "the same effects in another order are an exact tie, the dearer wins 200 of 200 (planted: summed as written " + std::to_string(broken) + " are not)");
         const std::vector<PieceFacts> plain{ Piece(1, kFeet, 0x80, 0), Piece(2, kFeet, 0x80, 0, {}, 12.0f), Piece(3, kRing, 0x40, 5), Piece(4, kRing, 0x40, 6) };
@@ -399,6 +487,53 @@ namespace {
         Row(flips(t, 0.02f) == 0, "inputs that wobble by 2% under a margin of 5%: 0 swaps in 100 builds");
         Row(flips(none, 0.02f) > 90, "planted: without the margin he swaps nearly every build");
         Row(flips(t, 0.4f) > 0, "...and a piece better by more than the margin is still put on");
+
+        // an exactly equal piece gets the worn one's bonus too: gold still decides a true tie under a margin (planted: goldTie off, he keeps what he wears)
+        const auto equal = [&](float a_gold, float a_other) { GearTuning g = t; g.goldTie = a_gold; PieceFacts on = Piece(1, kRing, 0x40, 5, { Fx(EffectKind::Health, 40) }), dear = Piece(2, kRing, 0x40, 500, { Fx(EffectKind::Health, a_other) }); on.worn = true;
+            int picks = 0; for (const float whole : { 0.0f, 1.0f }) { g.wholeOutfit = whole; picks = picks * 2 + Pick({ on, dear }, Mage(), g).pick[kRing]; } return picks; };
+        Row(equal(1.0f, 40.0f) == 3 && equal(0.0f, 40.0f) == 0, "a dearer ring of exactly the worn one's worth is put on under a margin, by gold");
+        Row(equal(1.0f, 39.9f) == 0 && equal(1.0f, 40.1f) == 0, "...one a hair better or worse is not: the margin holds");
+    }
+
+    // THE ARMOR CEILING caps the outfit, not each piece.
+    void Ceiling() {
+        GearTuning t = Useful(); t.fromWearer = t.ratedEffects = t.wholeOutfit = 1.0f; WearerFacts w; w.armorPct = 0.12f; w.armorRoom = 100.0f;
+        const int slotOf[4] = { kBody, kHead, kHands, kFeet }; const std::uint32_t maskOf[4] = { 0x4, 0x2, 0x8, 0x80 };
+        std::vector<PieceFacts> v; for (int i = 0; i < 4; ++i) { v.push_back(Piece(static_cast<std::uint32_t>(i + 1), slotOf[i], maskOf[i], 5, {}, 90.0f)); v.push_back(Piece(static_cast<std::uint32_t>(i + 11), slotOf[i], maskOf[i], 5, { Fx(EffectKind::Health, 60) }, 30.0f)); }
+        const auto light = [&](const Outfit& o) { int n = 0; for (const int s : slotOf) n += o.pick[s] >= 0 ? (o.pick[s] & 1 ? 1 : 100) : 0; return n; };   // 1 = the 30 rating piece with health, 100 = the 90 one
+        WearerFacts open = w; open.armorRoom = -1.0f; GearTuning slots = t; slots.wholeOutfit = 0.0f;
+        Row(light(Pick(v, open, t)) == 400 && light(Pick(v, w, t)) == 4, "room for 100: four pieces of 30 with 60 health each, not four of 90 (alone each of the 90 is worth more)");
+        Row(light(Pick(v, w, slots)) == 103, "...slot by slot: the 90 on his body, and in the 10 that are left the health pieces");
+        WearerFacts full = w; full.armorRoom = 0.0f; const std::vector<PieceFacts> two{ v[0], v[2], Piece(9, kRing, 0x40, 5) }; const Outfit b = Pick(two, full, t), c = Pick(two, full, slots);
+        Row(b.pick[kBody] == 0 && b.pick[kHead] == 1 && b.pick[kRing] == -1 && c.pick[kBody] == 0 && c.pick[kHead] == 1 && c.pick[kRing] == -1, "...with no room left a piece of armor still fills a bare slot, a useless ring does not");
+
+        // against every combination
+        g_rng.seed(41); int wrong = 0, perPiece = 0, moved = 0, bound = 0;
+        for (int i = 0; i < 3000; ++i) {
+            GearTuning q = t; q.goldTie = static_cast<float>(Roll(2)); q.harmful = static_cast<float>(Roll(2)); q.armorWeight = 0.5f * static_cast<float>(1 + Roll(3)); q.swapMargin = 0.0f;
+            WearerFacts who = w; who.heavyBias = 1.25f; who.armorRoom = static_cast<float>(Roll(12)) * 10.0f; std::vector<PieceFacts> z; const int n = Roll(12);
+            for (int k = 0; k < n; ++k) { PieceFacts p = Piece(static_cast<std::uint32_t>(k + 1), Roll(4), 1u << Roll(7), Roll(3) * 10, {}, static_cast<float>(1 + Roll(6)) * 10.0f, Roll(4) == 0); if (Roll(2)) p.slots |= 1u << Roll(7); p.type = static_cast<ArmorType>(Roll(3));
+                if (Roll(2)) p.fx.Push(Fx(EffectKind::Health, static_cast<float>(Roll(9) - 1) * 10.0f)); z.push_back(p); }
+            GearTuning bare = q; bare.armorWeight = 0.0f;
+            struct Sum { double worth = 0; long long gold = 0; int filled = 0; bool operator<(const Sum& o) const { return worth != o.worth ? worth < o.worth : gold != o.gold ? gold < o.gold : filled < o.filled; } };
+            const auto sum = [&](const std::vector<int>& s, bool a_each) { Sum r; double armor = 0; const double room = static_cast<double>(who.armorRoom) * static_cast<double>(q.armorWeight);
+                for (const int k : s) { const auto& p = z[static_cast<std::size_t>(k)]; r.worth += static_cast<double>(Worth(p, who, bare)); const double a = static_cast<double>(ArmorScore(p.rating, p.type, who.heavyBias, who.lightBias) * q.armorWeight); armor += a_each ? std::min(a, room) : a; r.gold += q.goldTie > 0.0f ? Gold(p) : 0; r.filled += p.worn ? 3 : 2; }
+                bound += armor > room; r.worth += a_each ? armor : std::min(armor, room); return r; };
+            Sum best, each; std::vector<int> bestEach;
+            for (int set = 1; set < 1 << n; ++set) {
+                std::vector<int> s; bool ok = true;
+                for (int k = 0; ok && k < n; ++k) if (set >> k & 1) { const auto& p = z[static_cast<std::size_t>(k)]; ok = Worth(p, who, q) >= 0.0f; for (const int o : s) ok = ok && !(PartsOf(z[static_cast<std::size_t>(o)].slots) & PartsOf(p.slots)) && z[static_cast<std::size_t>(o)].slot != p.slot; s.push_back(k); }
+                if (!ok) continue;
+                if (const Sum x = sum(s, false); best < x) best = x;
+                if (const Sum x = sum(s, true); each < x) { each = x; bestEach = s; }
+            }
+            const auto chosen = [](const Outfit& o) { std::vector<int> s; for (const int k : o.pick) if (k >= 0) s.push_back(k); return s; };
+            const Outfit o = Pick(z, who, q); const Sum g = sum(chosen(o), false); wrong += best < g || g < best; perPiece += sum(bestEach, false) < best;
+            std::vector<PieceFacts> mixed = z; std::shuffle(mixed.begin(), mixed.end(), g_rng); const Outfit m = Pick(mixed, who, q); const Sum h = [&] { std::vector<int> s; for (const int k : m.pick) if (k >= 0) s.push_back(static_cast<int>(mixed[static_cast<std::size_t>(k)].id) - 1); return sum(s, false); }(); moved += h < g || g < h;
+        }
+        Row(wrong == 0 && bound > 1000, "3000 random wardrobes under a ceiling: the chosen outfit is the best of every combination (" + std::to_string(wrong) + " are not)");
+        Row(perPiece > 100, "planted: capped piece by piece, as it was, it misses the best " + std::to_string(perPiece) + " times");
+        Row(moved == 0, "...and the order of the candidates changes nothing");
     }
 
     void SeveralParts() {
@@ -422,8 +557,8 @@ namespace {
             const WearerFacts who = Wearer(a); std::vector<PieceFacts> v; const int n = Roll(13);
             for (int k = 0; k < n; ++k) { Item it = RandomItem(static_cast<std::uint32_t>(k + 1), true); it.slot = Roll(7); it.slots = 1u << Roll(7); if (Roll(2)) it.slots |= 1u << Roll(7); if (Roll(4) == 0) it.slots |= 0x1000; it.worn = Roll(4) == 0; if (it.slot == 6 && Roll(2)) it.rating = 20.0f; v.push_back(Facts(it)); }
             struct Sum { double worth = 0; long long gold = 0; int filled = 0; bool operator<(const Sum& o) const { return worth != o.worth ? worth < o.worth : gold != o.gold ? gold < o.gold : filled < o.filled; } };
-            const auto sum = [&](const std::vector<int>& s) { Sum r; for (const int k : s) { const auto& p = v[static_cast<std::size_t>(k)]; r.worth += static_cast<double>(PieceWorth(p, who, t)); r.gold += t.goldTie > 0.0f ? Gold(p) : 0; r.filled += p.worn ? 3 : 2; } return r; };
-            const auto may = [&](const PieceFacts& p) { const float x = PieceWorth(p, who, t); return Eligible(p, who) && (x > 0.0f || (who.wearsClothing && x == 0.0f)); };
+            const auto sum = [&](const std::vector<int>& s) { Sum r; for (const int k : s) { const auto& p = v[static_cast<std::size_t>(k)]; r.worth += static_cast<double>(Worth(p, who, t)); r.gold += t.goldTie > 0.0f ? Gold(p) : 0; r.filled += p.worn ? 3 : 2; } return r; };
+            const auto may = [&](const PieceFacts& p) { const float x = Worth(p, who, t); return Eligible(p, who) && (x > 0.0f || (who.wearsClothing && x == 0.0f)); };
             Sum best; for (int set = 1; set < 1 << n; ++set) {
                 std::vector<int> s; bool ok = true;
                 for (int k = 0; ok && k < n; ++k) if (set >> k & 1) { const auto& p = v[static_cast<std::size_t>(k)]; ok = may(p); for (const int o : s) ok = ok && !conflict(v[static_cast<std::size_t>(o)], p) && v[static_cast<std::size_t>(o)].slot != p.slot; s.push_back(k); }
@@ -442,6 +577,16 @@ namespace {
         Row(shared == 0, "no two chosen pieces share a body part, under either rule");
         Row(moved == 0, "the order of the candidates changes nothing");
 
+        // the slot by slot order: hands before feet, as the declaration accepts them (Shipped::Slate has the same order, but no random piece covers both)
+        const PieceFacts gloves = Piece(1, kHands, 0x8 | 0x80, 5, {}, 10.0f), boots = Piece(2, kFeet, 0x80, 5, {}, 50.0f); const WearerFacts tank;
+        const Outfit hf = Pick({ boots, gloves }, tank, ships); GearTuning sum = ships; sum.wholeOutfit = 1.0f; const Outfit hw = Pick({ boots, gloves }, tank, sum);
+        std::vector<Item> inv(2); inv[0].id = 2; inv[0].slot = kFeet; inv[0].slots = 0x80; inv[0].rating = 50.0f; inv[0].type = 1; inv[1] = inv[0]; inv[1].id = 1; inv[1].slot = kHands; inv[1].slots = 0x88; inv[1].rating = 10.0f;
+        const std::vector<int> old = Shipped::Slate(Shipped::Actor{}, inv);
+        Row(hf.pick[kHands] == 1 && hf.pick[kFeet] == -1 && old[2] == 1 && old[3] == -1, "long gauntlets that cover the feet too: hands are taken before feet, as shipped, and the better boots are dropped");
+        Row(hw.pick[kHands] == -1 && hw.pick[kFeet] == 0, "...by the total the better boots win");
+
+        Ceiling();
+
         std::vector<PieceFacts> many;   // the body and two of nine more parts: 36 shapes, none inside another
         for (int i = 0; i < 9; ++i) for (int j = 0; j < i; ++j) if (static_cast<int>(many.size()) <= kMaxShapes) many.push_back(Piece(static_cast<std::uint32_t>(many.size() + 1), kBody, 0x4u | 1u << (16 + i) | 1u << (16 + j), 5, { Fx(EffectKind::Magicka, 10) }));
         const Outfit o = Pick(many, w, use); many.pop_back(); const Outfit fits = Pick(many, w, use); bool none = true; for (const int k : o.pick) none = none && k < 0;
@@ -451,13 +596,16 @@ namespace {
         for (int s = 0; s < kSlots; ++s) for (int k = 0; k < kMaxShapes; ++k) worst.push_back(Piece(static_cast<std::uint32_t>(s * 100 + k + 1), s, (1u << (s + 2)) | (1u << Roll(24)) | (1u << Roll(24)) | (1u << Roll(24)), 5, { Fx(EffectKind::Magicka, 10.0f + static_cast<float>(Roll(900)) * 0.01f) }, s == kShield ? 5.0f : 0.0f));
         use.ratedEffects = 1.0f; const auto t0 = std::chrono::steady_clock::now(); const Outfit slow = Pick(worst, w, use);
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        WearerFacts armored; armored.armorPct = 0.12f; armored.armorRoom = 200.0f; use.fromWearer = 1.0f; std::vector<PieceFacts> heavy = worst; for (PieceFacts& p : heavy) { p.fx[0].kind = EffectKind::Health; if (p.slot <= kFeet || p.slot == kShield) p.rating = static_cast<float>(20 + Roll(60)); }
+        const auto t1 = std::chrono::steady_clock::now(); const Outfit slower = Pick(heavy, armored, use); const double ms1 = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t1).count();
+        Row(slower.why == Refusal::None && ms1 < 250.0, "...and one of armor under a ceiling: " + std::to_string(ms1) + " ms");
         Row(slow.why == Refusal::None && ms < 250.0, "a hostile wardrobe (224 pieces, each over four parts) is still answered in time: " + std::to_string(ms) + " ms");
     }
 }
 
 int GearRows() {
     g_bad = 0; std::printf("\nThe gear judge (kernel/KGear.h, EQ-2)\n");
-    Defaults(); NothingLost(); DeadEffects(); Computed(); MageClothing(); Ties(); SeveralParts();
+    Defaults(); NothingLost(); Refused(); DeadEffects(); Computed(); Wearers(); MageClothing(); Ties(); SeveralParts();
     const MFO::Iaus::Kernel::GearTuningView v; Row(Same(v.gear.unitHealth, GearTuning{}.unitHealth), "KTuning.h carries the table");
     return g_bad;
 }
