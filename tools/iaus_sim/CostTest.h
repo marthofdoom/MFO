@@ -77,7 +77,7 @@ namespace Sim {
             row("a foe at skill 50 pays the engine's price (25 of 100), never the player's", a.first && a.second == 100.0f * Factor(NpcCurve(D.rules), 50));
             row("... parity on or off", a == b); row("... the lab took the record cost from him", c.first && c.second == 100.0f); row("... and he casts with 26 magicka, not with 24", e.first && !d.first);
             play(1, true); Fight F = fight(11); F.D = &E; Body& pl = F.b[0]; auto sp = std::make_shared<ActorSpec>(*pl.spec); sp->skill[static_cast<std::size_t>(kAvDestruction - 6)] = 50; pl.spec = sp;
-            row("the player model pays the player's curve", F.CostOf(pl, z) == 100.0f * Factor(PlayerCurve(D.rules), 50)); }
+            row("the player model pays the player's curve", F.CostOf(pl, z, 0) == 100.0f * Factor(PlayerCurve(D.rules), 50)); }
 
         // ── a stream: the game's price is per SECOND (review F1, F2) ──
         // The same mage with a stream of E 20 / P 30 a second (Data.h holds 2 s of it: 40 / 60).
@@ -113,6 +113,12 @@ namespace Sim {
           s = b; s.price = s.costEngine = -1; play(1, true); const Prices p = SpellPrices(D.rules, s, 50.0f, 1.0f, 1.0f); play(0, false); const Prices l = SpellPrices(D.rules, s, 50.0f, 1.0f, 77.0f); play(1, true);
           row("... it is the base of what a follower pays and of what a foe pays; the lab's own number is untouched", near(p.engine, 51.73 * Factor(NpcCurve(D.rules), 50), 0.05) && EngineCost(D.rules, s, 50.0f) == p.engine && l.engine == 77.0f && l.charge == 77.0f); }
 
+        // ── cost perks (review F4, F3) ──
+        {   Data E = D; SimSpell z; z.e.name = "bolt"; z.e.nature = Prune::Nature::Offense; z.e.reach = 6000; z.school = kAvDestruction; z.cost0 = z.e.cost = 100; z.dmg = 10; z.castSec = 0.5f; const int id = static_cast<int>(E.foeSpells.size()); E.foeSpells.push_back(z);
+            const auto paid = [&](std::vector<float> perk, int curve) { play(curve, true); Fight F = fight(11); F.D = &E; Body& o = foeOf(F); auto sp = std::make_shared<ActorSpec>(*o.spec); sp->spells = { id }; sp->spellPerk = std::move(perk); sp->skill[static_cast<std::size_t>(kAvDestruction - 6)] = 50; o.spec = sp;
+                o.spellReady.assign(1, 0.0); o.c.mpMax = o.c.mp = 200; o.act = Act::None; Body& t = F.b[0]; t.c.x = o.c.x + 200; t.c.y = o.c.y; t.c.z = o.c.z; F.env = nullptr; F.occ.clear(); return F.BrainCast(o, &t) ? o.actCost : -1.0f; };
+            const float full = 100.0f * Factor(NpcCurve(D.rules), 50);
+            row("a foe whose own perks halve the spell's cost pays half", paid({ 0.5f }, 1) == 0.5f * full && paid({}, 1) == full); row("... not under the lab's curve", paid({ 0.5f }, 0) == 100.0f); play(1, true); }
 
         // ── the books (trap T4) ──
         bool same = true; long spells = 0; const std::vector<std::string> ensure = { "stream", "healStream" };

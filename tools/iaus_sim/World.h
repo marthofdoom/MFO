@@ -1331,10 +1331,10 @@ namespace Sim {
             return LabCosts() || e.source != SpellSource::Spell || s.price < 0.0f ? e.cost : CappedPrice(PerSecond(s) * s.costEngine, PerSecond(s) * s.price, x.c.mpMax); }
         [[nodiscard]] static float ChargeOf(const Ctl& c, std::size_t i) { const SimSpell& s = c.build->spells[i]; return LabCosts() || s.price < 0.0f ? c.book.entries[i].cost : s.price; }
         [[nodiscard]] static float EngineGate(const Ctl& c, std::size_t i) { const SimSpell& s = c.build->spells[i]; return LabCosts() || s.price < 0.0f ? c.book.entries[i].cost : PerSecond(s) * s.costEngine; }
-        [[nodiscard]] float CostOf(const Body& x, const SimSpell& s) const {
+        [[nodiscard]] float CostOf(const Body& x, const SimSpell& s, std::size_t i) const {   // i = its place in his spec's list: his own cost perks (they are in the engine's price of an NPC's cast)
             if (g_costCurve != 1) return s.e.cost;
-            const float sk = x.spec->Skill(s.EngSchool());
-            return x.role == Role::Player ? std::max(0.0f, s.EngBase() * CurveOf(PlayerCurve(D->rules), s.EngSchool(), sk)) : EngineCost(D->rules, s, sk); }
+            const float perk = x.spec->PerkOf(i), sk = x.spec->Skill(s.EngSchool());
+            return x.role == Role::Player ? std::max(0.0f, s.EngBase() * CurveOf(PlayerCurve(D->rules), s.EngSchool(), sk) * perk) : EngineCost(D->rules, s, sk, perk); }
         static void RepriceBook(Ctl& c, const Body& x) { if (!LabCosts()) for (std::size_t i = 0; i < c.book.entries.size(); ++i) c.book.entries[i].cost = PickCost(c, x, i); }
         // The gates refuse a cast that would end below the reserve floor (cast/DirectTarget.cpp:51 and its siblings).
         [[nodiscard]] static bool UnderReserve(const Body& x, float cost) { return g_reserve > 0.0f && x.c.mp - cost < g_reserve * x.c.mpMax; }
@@ -1668,7 +1668,7 @@ namespace Sim {
             int best = -1; float bw = 0; std::uint32_t btgt = 0; float bcost = 0;
             for (std::size_t i = 0; i < n; ++i) {
                 const SimSpell* s = SpellOf(x, static_cast<int>(i)); if (!s || now < x.spellReady[i]) continue;
-                float cost = x.ctl >= 0 ? 0.0f : CostOf(x, *s), pay = cost;
+                float cost = x.ctl >= 0 ? 0.0f : CostOf(x, *s, i), pay = cost;
                 if (x.ctl >= 0) { const SpellEntry& e = ctl[static_cast<std::size_t>(x.ctl)].book.entries[i]; if (e.source != SpellSource::Spell) continue; if (!ctl[static_cast<std::size_t>(x.ctl)].gate.spellsOnClass) continue; const Ctl& oc = ctl[static_cast<std::size_t>(x.ctl)]; cost = EngineGate(oc, i); pay = ChargeOf(oc, i); }
                 if (cost > x.c.mp) continue;
                 float w = 0; std::uint32_t tid = 0;
@@ -1773,7 +1773,7 @@ namespace Sim {
                 if (now >= x.think && BrainCast(x, tg)) { x.think = x.actEnd + RU(x, 29, TM::thinkMin, TM::thinkMax) / std::max(0.25f, st.off); return; }
                 // nothing castable now: keep the standoff, or fall back to the blade when out of magicka (a dagger)
                 bool anyAfford = false; { const std::size_t n = x.ctl >= 0 ? c->build->spells.size() : x.spec->spells.size();
-                    for (std::size_t i = 0; i < n; ++i) { const SimSpell* s = SpellOf(x, static_cast<int>(i)); const float cost = x.ctl >= 0 ? EngineGate(*c, i) : (s ? CostOf(x, *s) : 1e9f);
+                    for (std::size_t i = 0; i < n; ++i) { const SimSpell* s = SpellOf(x, static_cast<int>(i)); const float cost = x.ctl >= 0 ? EngineGate(*c, i) : (s ? CostOf(x, *s, i) : 1e9f);
                         if (s && s->e.nature == Prune::Nature::Offense && cost <= x.c.mp && !(x.ctl >= 0 && c->book.entries[i].source != SpellSource::Spell)) anyAfford = true; } }
                 if (anyAfford || (x.Party() && x.c.mp > 0.15f * x.c.mpMax)) {
                     const float want = 750.0f;

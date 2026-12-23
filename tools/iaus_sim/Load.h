@@ -43,6 +43,7 @@ namespace Sim {
         const J& root = pre != PreloadedJson().end() ? pre->second : parsed;
         b.name = root["list"].s;
         if (!root["spells"].a.empty() && root["placedSchema"].num(0) < 2) { std::fprintf(stderr, "%s was compiled before placed-spells L1 (placedSchema 2): no spell row says what native's book reads (impact hazard, projectile, explosion), so the lab's books would not be the game's. Run extract.py, extract_world.py and compile_world.py again\n", path); std::exit(2); }
+        if (!LabCosts() && root["costSchema"].num(0) < 1) { std::fprintf(stderr, "%s holds no cost perks (costSchema 1): under costCurve engine / costParity its fighters would pay prices the game does not charge. Run extract_cast_perks.py and compile_world.py again, or play --ship legacy\n", path); std::exit(2); }
         for (const auto& kv : root["gmst"].o) b.gmst[kv.first] = kv.second.num();
         ApplyRules(b);
         for (const J& s : root["foeSpells"].a) { SimSpell x; Classify(s, x); b.foeSpells.push_back(std::move(x)); }
@@ -57,7 +58,8 @@ namespace Sim {
             a.ar = static_cast<float>(s["ar"].num()); a.pieces = static_cast<int>(s["pieces"].num());
             const J& r = s["resist"]; a.rFire = static_cast<float>(r["fire"].num()); a.rFrost = static_cast<float>(r["frost"].num()); a.rShock = static_cast<float>(r["shock"].num());
             a.rMagic = static_cast<float>(r["magic"].num()); a.rPoison = static_cast<float>(r["poison"].num());
-            for (const J& si : s["spells"].a) { const int i = static_cast<int>(si.num(-1)); if (i >= 0 && i < static_cast<int>(b.foeSpells.size()) && b.foeSpells[static_cast<std::size_t>(i)].foeDrop == Prune::Drop::Keep) a.spells.push_back(i); }
+            const auto& cp = s["costPerk"].a; if (!cp.empty() && cp.size() != s["spells"].a.size()) { std::fprintf(stderr, "%s: costPerk and spells of %s are not the same length\n", path, a.name.c_str()); std::exit(2); }
+            for (const J& si : s["spells"].a) { const int i = static_cast<int>(si.num(-1)); if (i >= 0 && i < static_cast<int>(b.foeSpells.size()) && b.foeSpells[static_cast<std::size_t>(i)].foeDrop == Prune::Drop::Keep) { a.spells.push_back(i); if (!cp.empty()) a.spellPerk.push_back(static_cast<float>(cp[static_cast<std::size_t>(&si - s["spells"].a.data())].num(1))); } }
             const J& st = s["style"];
             if (st.has()) { a.hasStyle = true; Style& y = a.st; const J& g = st["general"]; const J& m = st["melee"]; const J& c = st["close"];
                 auto fv = [](const J& arr, std::size_t i, float d) { return i < arr.a.size() ? static_cast<float>(arr.a[i].num(d)) : d; };

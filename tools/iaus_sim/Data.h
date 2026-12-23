@@ -293,6 +293,8 @@ namespace Sim {
         float ar = 0; int pieces = 0;
         float rFire = 0, rFrost = 0, rShock = 0, rMagic = 0, rPoison = 0;
         std::vector<int> spells;         // into Data::foeSpells (foes) -- followers carry their own SimSpell list
+        std::vector<float> spellPerk;    // SG-3, beside `spells`: what his own cost perks make of each (compile_world.py costPerk). Empty = none. Read under costCurve engine only
+        [[nodiscard]] float PerkOf(std::size_t i) const { return i < spellPerk.size() ? spellPerk[i] : 1.0f; }
         Style st; bool hasStyle = false;
         int   conf = 2, aggr = 1;
         float run = 370, mass = 1;

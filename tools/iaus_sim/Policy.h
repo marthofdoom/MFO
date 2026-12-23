@@ -39,7 +39,7 @@ namespace Sim {
         if (o.casterMode) {
             float best = 0, cast = 1.0f; const std::size_t n = c ? c->build->spells.size() : sp.spells.size();
             for (std::size_t i = 0; i < n; ++i) { const SimSpell* s = F.SpellOf(o, static_cast<int>(i)); if (!s || s->e.nature != Prune::Nature::Offense) continue;
-                const float cost = c ? Fight::PickCost(*c, o, i) : F.CostOf(o, *s); if (cost > o.c.mp) continue; const float dm = s->dmg + s->dot * s->dotDur; if (dm > best) { best = dm; cast = s->castSec; } }
+                const float cost = c ? Fight::PickCost(*c, o, i) : F.CostOf(o, *s, i); if (cost > o.c.mp) continue; const float dm = s->dmg + s->dot * s->dotDur; if (dm > best) { best = dm; cast = s->castSec; } }
             if (best > 0) { k.hit = best * o.dmgScale; k.hitsPerSec = 1.0f / (cast + TM::castRecover + 0.25f); k.hitIsMagic = true; }
         }
         if (!(k.hit > 0)) {

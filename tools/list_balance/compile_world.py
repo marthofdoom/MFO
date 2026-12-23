@@ -4,6 +4,8 @@
   ~/.cache/mfo-list-balance/<name>.world.json   (extract_world.py: raw winning records)
   ~/.cache/mfo-list-balance/<name>.json         (extract.py: the taught spell pool, potions)      [optional]
   ~/.cache/mfo-list-balance/gmst_defaults.json  (gmst_defaults.py: the executable's code defaults) [optional]
+  ~/.cache/mfo-list-balance/<name>.castperks.json (extract_cast_perks.py: the mastery perk each spell names) [optional: without it the
+                                                 file is the one of before slice SG-3 and the simulator refuses to play `--ship game` on it]
     -> ~/.cache/mfo-list-balance/<name>.sim.json  (never committed; TEST INPUT ONLY)
 
 What is resolved here (every formula and its proof level is in Docs/research/2026-11/iaus-sim-v2.md):
@@ -25,6 +27,28 @@ RESIST_AV = {39: 'armor', 40: 'poison', 41: 'fire', 42: 'shock', 43: 'frost', 44
 SCHOOL = {18: 'Alteration', 19: 'Conjuration', 20: 'Destruction', 21: 'Illusion', 22: 'Restoration'}
 DELIVERY = ['Self', 'Touch', 'Aimed', 'TargetActor', 'TargetLocation']
 CASTTYPE = ['ConstantEffect', 'FireAndForget', 'Concentration', 'Scroll']
+# Skyrim.esm's 25 mastery perks, the engine's own names for a spell's school and tier (SPIT's perk; condition 713 asks for one): local FormID -> (school AV, tier)
+MASTERY = {0xF2CA6 + i: (18 + i, 0) for i in range(5)}
+MASTERY.update({0xC44B7 + 4 * i + j: (18 + i, 25 * (j + 1)) for i in range(5) for j in range(4)})
+
+
+def effect_cost(e, conc):   # the engine's cost of one effect (id 26504 @0x41A990, Data.h EffectCost)
+    return max(0.0, e['baseCost']) * ((1.0 if conc or e['dur'] < 1 else e['dur'] * 0.1) * max(1.0, e['mag'])) ** 1.1
+
+
+def entry_applies(conds, fact):
+    """A perk entry's conditions (extract_world.py ctda rows) for one caster and one spell: True, False, or None = something this file cannot tell.
+    fact(function, parameter) = the function's value, or None. A row whose OR flag is set is joined with the next one of its
+    tab (tab 0 = the caster's conditions, 1 = the spell's: two lists in the engine); the groups are ANDed."""
+    ops = (lambda a, b: a == b, lambda a, b: a != b, lambda a, b: a > b, lambda a, b: a >= b, lambda a, b: a < b, lambda a, b: a <= b)
+    out = True; group = []
+    for i, c in enumerate(conds):
+        v = fact(c[0], c[1]); group.append(None if v is None or c[3] > 5 else ops[c[3]](v, c[4]))
+        if c[5] and i + 1 < len(conds) and conds[i + 1][6] == c[6]: continue
+        got = True if True in group else None if None in group else False; group = []
+        if got is False: return False
+        if got is None: out = None
+    return out
 
 
 def main():
@@ -39,6 +63,8 @@ def main():
     races, classes, cstyles, weapons, armors, ammo, lvli, lvln, npcs, spells, perks = (W[k] for k in ('races', 'classes', 'cstyles', 'weapons', 'armors', 'ammo', 'lvli', 'lvln', 'npcs', 'spells', 'perks'))
     rng = random.Random(a.seed)
     stats = dict(perkEntries=0, perkEntriesSkippedConds=0, selfcheck=[])
+    CP = json.load(open(cache + a.name + '.castperks.json')) if os.path.exists(cache + a.name + '.castperks.json') else None
+    if CP: stats.update(costPerkSpecs=0, costPerkApplied=0, costPerkUnknown={}, costPerkMerged=0)
 
     # ── leveled lists ──
     def pick(entries, flags, level):
@@ -120,6 +146,37 @@ def main():
                     else: pw *= e['v']
         return atk, pw
 
+    # WHAT HIS OWN PERKS DO TO THE COST OF EACH OF HIS SPELLS (entry point 38, multiply), SG-3. Asked at the start of a fight: no school cost gear or potion (the
+    # <School>Modifier values 108 to 112 are 0), no effect on him, not dual casting. An entry
+    # that asks for anything else (his stamina of the moment, a global) is left out and counted.
+    def npc_cost_perks(pids, npc, race, arm, cast_ix):
+        out = []; have = set(pids)
+        for si in cast_ix:
+            s = spells[si]; top = max(s['effects'], key=lambda e: effect_cost(e, s['castType'] == 2)); kws = {k for e in s['effects'] for k in e['kw']}
+            mine = CP['edid'].get(s['edid'], -1); m = 1.0
+
+            def fact(fn, p):
+                if fn == 713: return None if mine < 0 else float(p == mine)
+                if fn == 696: return float(p == top['school'])
+                if fn in (560, 596, 693): return float(p in kws)
+                if fn == 448: return float(p in have)
+                if fn == 432: return float(p == (100 if s.get('shout') else 15))   # GetIsObjectType, the CK's menu: 15 = a spell, 100 = a shout (ASSUMPTION: read off the entries every list writes for "any spell")
+                if fn == 69: return float(p == race)
+                if fn == 72: return float(p in (s['edid'], npc))
+                if fn == 682 and p in ('ArmorHeavy', 'ArmorLight'): return float(any(x['type'] == (p == 'ArmorHeavy') for x in arm))
+                if fn == 14 and p in (61, 108, 109, 110, 111, 112): return 0.0   # 61 = Infamy: nothing gives an actor any
+                if fn in (214, 627): return 0.0
+                return None
+            for pi in pids:
+                p = perks[pi] if 0 <= pi < len(perks) else None
+                for e in p['entries'] if p else ():
+                    if e['type'] != 2 or e.get('ep') != 38 or 'v' not in e or e.get('fn') == 14: continue   # 14 = 1 + a school modifier x v2, and those are 0
+                    ok = entry_applies(e['conds'], fact) if e.get('fn') == 3 else None
+                    if ok is None and entry_applies(e['conds'], fact) is not False: stats['costPerkUnknown'][p['edid']] = stats['costPerkUnknown'].get(p['edid'], 0) + 1
+                    if ok: m *= max(0.0, e['v']); stats['costPerkApplied'] += 1
+            out.append(round(m, 5))
+        return out
+
     def hms(race, clas, level, off, which):
         w = (clas['hW'], clas['mW'], clas['sW']) if clas else (1, 1, 1); tot = max(1, sum(w))
         base = (race['hp'], race['mp'], race['sp'])[which]
@@ -146,7 +203,7 @@ def main():
             ar += p['ar'] * (lo + (hi - lo) * s / 100.0); n += 1; shield |= p['shield']
         return ar, n, shield
 
-    spec_ix = {}; specs = []; fspell_ix = {}; fspells = []
+    spec_ix = {}; cost_seen = {}; specs = []; fspell_ix = {}; fspells = []
 
     def spell_ref(si):
         if si not in fspell_ix: fspell_ix[si] = len(fspells); fspells.append(spell_row(spells[si]))
@@ -175,7 +232,8 @@ def main():
             p = perks[pi] if 0 <= pi < len(perks) else None
             if p: passive([en['spell'] for en in p['entries'] if en['type'] == 1 and en.get('spell', -1) >= 0], res)
         atk, pw = npc_perk_mults(e['perks'])
-        cast = [spell_ref(si) for si in e['spells'] if 0 <= si < len(spells) and spells[si] and (spells[si]['type'] == 0 or spells[si].get('shout')) and spells[si]['effects']]
+        cast_ix = [si for si in e['spells'] if 0 <= si < len(spells) and spells[si] and (spells[si]['type'] == 0 or spells[si].get('shout')) and spells[si]['effects']]
+        cast = [spell_ref(si) for si in cast_ix]
         natk = [x for x in race.get('attacks', []) if not (x[2] & 0x4) and x[1] > 0] or race.get('attacks', [])
         cs = cstyles[e['csty']] if e['csty'] >= 0 and cstyles[e['csty']] else None
         kws = set(race.get('kw', [])) | set(e.get('kw', []))
@@ -192,6 +250,12 @@ def main():
                     creature='ActorTypeNPC' not in kws, immunePar='ImmuneParalysis' in kws, race=race['edid'], atkMult=round(atk, 3), powMult=round(pw, 3))
         key = json.dumps(spec, sort_keys=True)
         if key not in spec_ix: spec_ix[key] = len(specs); specs.append(spec)
+        if CP:   # never part of the key: which specs there are, and their numbers, are those of before SG-3. Two actors alike in all but this keep the first one's (counted)
+            cp = npc_cost_perks(e['perks'], e['edid'], race['edid'], arm, cast_ix[:8]); have = specs[spec_ix[key]]
+            if key in cost_seen: stats['costPerkMerged'] += cost_seen[key] != cp
+            else:
+                cost_seen[key] = cp
+                if any(x != 1.0 for x in cp): have['costPerk'] = cp; stats['costPerkSpecs'] += 1
         return spec_ix[key]
 
     # self-check of the auto-calc formula against the values the CK stored (static, auto-calc actors with DNAM health)
@@ -361,6 +425,7 @@ def main():
     if not pb: sys.exit('%s.world.json holds no spellPlaced: it was extracted before placed-spells L1, run extract_world.py again' % a.name)
     for s in pool + out['scrolls']: s['placed'] = pb[s['key']]   # a taught spell and a scroll: by the record's key (every one has an EFID, or extract.py left it out)
     out['placedSchema'] = 2   # 2 = hostImpact / hostPayload (review F4)
+    if CP: out['costSchema'] = 1   # SG-3: specs' costPerk (what an actor's own perks make of each of his spells' cost)
     ss_ix = {}; sspecs = []; memo = {}
 
     def summon_specs(ref):
@@ -371,7 +436,7 @@ def main():
             for b in BUCKETS:
                 ni = pick_actor(ref, b); si = build_spec(ni, b) if ni is not None else -1
                 if si < 0: row = None; break
-                key = json.dumps(specs[si], sort_keys=True)
+                key = json.dumps({k: v for k, v in specs[si].items() if k != 'costPerk'}, sort_keys=True)
                 if key not in ss_ix: ss_ix[key] = len(sspecs); sspecs.append(specs[si])
                 row.append(ss_ix[key])
             memo[k] = row
