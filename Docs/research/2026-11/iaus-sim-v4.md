@@ -3226,7 +3226,7 @@ Share of his time he cannot pay his cheapest spell, classless mage, percent, 12 
 | Tuxborn | 4.1 | 3.1 (-1.0, 0.1) | 3.5 (-0.6, 0.2) | 2.5 (-1.6, 0.2) | 2.2 (-1.9, 0.1) |
 | Vanilla | 3.6 | 2.5 (-1.1, 0.2) | 2.7 (-0.9, 0.1) | 1.9 (-1.6, 0.1) | 1.3 (-2.3, 0.2) |
 
-The shipped judge gives him clothes of the highest price, mostly without an effect; only ring and amulet do something. The sensible table gives him robes with magicka recovery: LoreRim 1.14 magicka a second in a fight bare, 1.68 shipped, 2.48 sensible. His spells cost hardly less either way (111 to 108): the pieces offered up to level 45 take 4 to 10% off one school.
+The shipped judge gives him clothes of the highest price, mostly without an effect; only ring and amulet do something. The sensible table gives him robes with magicka recovery: LoreRim 1.14 magicka a second in a fight bare, 1.68 shipped, 2.48 sensible. His spells cost hardly less either way (111 to 108): a piece takes 5 to 17% off ONE school (median 10), and the shipped judge does not look for it. So on LoreRim gear covers the steep costs by recovery and pool, not by price.
 
 ### 37.4 How the fights moved (a look, no verdict)
 

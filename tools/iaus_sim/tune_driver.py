@@ -404,6 +404,19 @@ def gear_ident(world):
     return ["gear:" + sha(gear_file(world))] if gear_file(world) else []
 
 
+_GEAR = {}
+
+
+def stale_gear(path):
+    """A gear file the simulator refuses under gear=on (Dress.h LoadGear), or none at all. Once per file version."""
+    if not os.path.exists(path):
+        return True
+    k = (path, os.stat(path).st_mtime_ns)
+    if k not in _GEAR:
+        _GEAR[k] = json.load(open(path)).get("schema", 0) < 2
+    return _GEAR[k]
+
+
 def check_world(world, need_worth=True):
     """Review F8: EVERY stage that reads a list checks its companion files here (world_args and ident call it), not only stage_prep.
     The simulator reads <list>.combatmods.json BESIDE the .sim.json and takes "absent" for "no such mod", so a missing file would
@@ -421,7 +434,7 @@ def check_world(world, need_worth=True):
     if shipcfg.STATE["mode"] != "legacy" and stale_mods(CACHE_DIR + world + ".combatmods.json"):
         raise SystemExit("%s was written before the posture slice (modsSchema 2): it does not say how long the list bars a new stagger. Run extract_combat_mods.py for %s again" % (CACHE_DIR + world + ".combatmods.json", world))
     gear = gear_file(world)
-    if gear and not (os.path.exists(gear) and json.load(open(gear)).get("schema", 0) >= 2):
+    if gear and stale_gear(gear):
         raise SystemExit("%s is missing or older than schema 2: what the fighters of %s wear is not known. Run compile_world.py for this list again" % (gear, world))
     if stale_spawns(CACHE_DIR + world + ".sim.json"):
         raise SystemExit("%s was compiled before sim bundle A: no Summon effect names its actor, every summon would silently be the generic creature. Run extract.py, extract_world.py and compile_world.py again" % (CACHE_DIR + world + ".sim.json"))

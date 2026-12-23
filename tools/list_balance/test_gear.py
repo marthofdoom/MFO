@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The gear rows, end to end on a made-up plugin: extract_world.py over a tiny list folder, then compile_world.gear_table.
 usage: python3 tools/list_balance/test_gear.py"""
-import contextlib, io, json, os, struct, sys, tempfile, unittest
+import contextlib, io, json, os, re, struct, sys, tempfile, unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import compile_world, extract_world
@@ -147,7 +147,7 @@ class Gear(unittest.TestCase):
         base = dict(level=1, slots=0x4, type=1, weight=1.0, value=10, socketable=False, fx=[])
         body = [dict(base, id='b%d' % i, ar=30.0 + i, value=10 + i) for i in range(20)]
         self.assertEqual(compile_world.outliers(body + [dict(base, id='joke', ar=500.0), dict(base, id='best', ar=90.0)]), {'joke'})   # 2 x the 95th percentile = 96
-        self.assertEqual(compile_world.outliers(body + [dict(base, id='shield', ar=500.0, slots=0x200)]), set())   # another group, too small to have a normal
+        self.assertEqual(compile_world.outliers(body + [dict(base, id='s%d' % i, ar=20.0, slots=0x200) for i in range(18)] + [dict(base, id='shield', ar=500.0, slots=0x200)]), set())   # another group, too small to have a normal
         ids = [r['id'] for r in compile_world.gear_table(body + [dict(base, id='joke', ar=500.0)])[1]]
         self.assertNotIn('joke', ids); self.assertIn('b19', ids)
 
@@ -164,6 +164,10 @@ class Gear(unittest.TestCase):
         self.assertEqual(rows(e(school, [72, 'OneSpell', 0, 0, 1.0, 0, 1])), [dict(av=110, ep=38, on=20, per=-0.01, partial=True)])
         self.assertEqual(rows(e(v=12.0), e(fn=3, v=0.5)), [])   # the skill itself, and a plain multiplier, read no such value
         self.assertEqual(compile_world.reader_rows(None), [])
+
+    def test_the_simulator_reads_this_schema(self):
+        dress = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'iaus_sim', 'Dress.h')).read()
+        self.assertEqual(re.findall(r'kGearSchema = (\d+);', dress), [str(compile_world.GEAR_SCHEMA)])
 
     def test_worn_of(self):
         hood = dict(slots=0x2, ar=0.0, id='hood'); helmet = dict(slots=0x2, ar=9.0, id='helmet'); ring = dict(slots=0x40, ar=0.0, id='ring')
