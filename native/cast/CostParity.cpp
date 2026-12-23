@@ -170,7 +170,8 @@ namespace MFO::CostParity {
     namespace {
         // MAIN THREAD (MainThread::Post). Re-resolve by FormID, re-check the follower is still tracked, compute P and deduct `a_sec`
         // seconds of (P - E). `a_sec` 0 = a one-shot (fire-and-forget) top-up of exactly P - E. a_label names the road in the log.
-        void BillOnMain(RE::FormID a_casterID, RE::FormID a_spellID, float a_sec, const char* a_label) {
+        void BillOnMain(RE::FormID a_casterID, RE::FormID a_spellID, float a_sec, const char* a_label, RE::FormID a_logAs = 0) {
+            const RE::FormID named = a_logAs ? a_logAs : a_spellID;   // the log and the dev counter only, never the money
             auto* actor = RE::TESForm::LookupByID<RE::Actor>(a_casterID);
             auto* spell = RE::TESForm::LookupByID<RE::SpellItem>(a_spellID);
             if (!actor || !spell) return;
@@ -179,7 +180,7 @@ namespace MFO::CostParity {
 #ifdef MFO_DEV_SELFTEST
             const bool devApplies = Evaluate(actor, spell, p);
             if (!devApplies) {
-                DevNote(a_casterID, a_spellID, a_sec > 0.0f ? DevRoad::AnimatedSlice : DevRoad::AnimatedOnce, false, 0.0f, p.engine, 0.0f, a_sec);
+                DevNote(a_casterID, named, a_sec > 0.0f ? DevRoad::AnimatedSlice : DevRoad::AnimatedOnce, false, 0.0f, p.engine, 0.0f, a_sec);
                 return;
             }
 #else
@@ -188,11 +189,11 @@ namespace MFO::CostParity {
             const float delta = p.parity - p.engine;
             const float spent = Deduct(actor, a_sec > 0.0f ? delta * a_sec : delta);
 #ifdef MFO_DEV_SELFTEST
-            DevNote(a_casterID, a_spellID, a_sec > 0.0f ? DevRoad::AnimatedSlice : DevRoad::AnimatedOnce, true, p.parity, p.engine, spent, a_sec);
+            DevNote(a_casterID, named, a_sec > 0.0f ? DevRoad::AnimatedSlice : DevRoad::AnimatedOnce, true, p.parity, p.engine, spent, a_sec);
 #endif
             if (LogDue(Key(a_casterID, a_spellID) ^ 0x8000000000000000ull))
                 spdlog::info("[costparity] {:08X} animated {} ({:08X}) {}: skill {:.0f} in {}, player cost {:.2f}, engine cost {:.2f}, "
-                             "delta {:.2f}{} -- topped up {:.2f}", a_casterID, spell->GetName() ? spell->GetName() : "?", a_spellID,
+                             "delta {:.2f}{} -- topped up {:.2f}", a_casterID, spell->GetName() ? spell->GetName() : "?", named,
                              a_label, p.skill, static_cast<int>(p.school), p.parity, p.engine, delta,
                              a_sec > 0.0f ? std::format("/s x {:.2f}s", a_sec) : std::string(), spent);
         }
@@ -342,7 +343,7 @@ namespace MFO::CostParity {
         return CappedCost(a_caster, engine, RatioPrice(engine, ratio));
     }
 
-    void OnObservedCast(RE::FormID a_casterID, RE::FormID a_spellID) {
+    void OnObservedCast(RE::FormID a_casterID, RE::FormID a_spellID, RE::FormID a_logAs) {
         if (!Active()) return;
         // WORKER bookkeeping only: the managed test, the dedupe stamp and the channel list. Every engine evaluation (Compute =
         // CalculateMagickaCost + HandleEntryPoint) and the magicka write are posted to the MAIN thread (house rule: the perk entry
@@ -370,7 +371,7 @@ namespace MFO::CostParity {
             g_channels.push_back({ a_casterID, a_spellID, now, now });
             return;   // Tick bills it per second from here
         }
-        MainThread::Post([a_casterID, a_spellID]() { BillOnMain(a_casterID, a_spellID, 0.0f, "fire-and-forget"); });
+        MainThread::Post([a_casterID, a_spellID, a_logAs]() { BillOnMain(a_casterID, a_spellID, 0.0f, "fire-and-forget", a_logAs); });
     }
 
     void Tick() {

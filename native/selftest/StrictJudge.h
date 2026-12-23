@@ -90,6 +90,14 @@ namespace MFO::SelfTest::Judge {
         return a_fails < a_limit && (a_passing + a_fails > 0 || a_asks < a_limit);
     }
     struct RunVerdict { Run v; const char* why; };
+
+    // The searches behind a hide that never started. a_noPoint: searches that had points to test and found none; a_broken: searches that
+    // read nothing or were dropped. NoCover = the place has none (trying again from the same spot says nothing new). Broken = the search itself.
+    enum class Search { On, NoCover, Broken };
+    [[nodiscard]] constexpr Search JudgeSearches(int a_picks, int a_noPoint, int a_broken, int a_min) {
+        if (a_broken >= a_min && a_broken == a_picks) return Search::Broken;
+        return a_noPoint >= a_min && a_noPoint + a_broken == a_picks ? Search::NoCover : Search::On;
+    }
     inline constexpr int kDeniedAttacksFail = 2;   // one may be a swing that began before the claim landed (the strict rows' review B2)
     [[nodiscard]] constexpr RunVerdict JudgeRun(const RunFacts& a) {
         if (!a.started)

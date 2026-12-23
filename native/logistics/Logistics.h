@@ -404,6 +404,9 @@ namespace MFO::Logistics {
     // (sorted, deduped; worker, read-only). The declaration carries them while
     // live; Actuation's in-combat lap compares this to trigger a re-declaration.
     std::vector<RE::FormID> LiveBoundWeapons(RE::Actor* a_follower);
+    // cast/Equip.cpp just asked this bound weapon OFF (which ends its effect): LiveBoundWeapons leaves it out until the effect is
+    // over, so it is not declared back into his hand meanwhile. Worker.
+    void NoteBoundLetGo(RE::FormID a_follower, RE::FormID a_weapon);
     void ResendEquipDeclaration(RE::FormID a_follower);   // drop ONLY the change detector so the next rebuild is sent (MFO-B41); player picks kept
 
     // ── THE LOADED-WORLD REFERENCE WALK (logistics/LootScan.cpp; ENGINE_NOTES §0.30, corrected 2026-10-20) ──

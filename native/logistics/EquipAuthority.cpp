@@ -564,6 +564,10 @@ namespace MFO::Logistics {
             // Once-per-deferral latch for the "declaration DEFERRED" line (equip-self-violations); erased when a
             // declaration is actually sent and on forget/revert, so every load logs it again. Worker-serial.
             std::unordered_set<RE::FormID> g_deferLogged;
+            // The bound weapon MFO asked off, and when (NoteBoundLetGo). The wait covers an engine-queued unequip (he finishes the
+            // swing or shot he is in). Worker-serial.
+            std::unordered_map<RE::FormID, std::pair<RE::FormID, std::chrono::steady_clock::time_point>> g_boundLetGo;
+            constexpr auto kBoundLetGoWait = std::chrono::seconds(3);
             // Once per (follower, item) latch for "hold not declared: no longer carried" (key = id<<32 | form).
             // Worker-serial; erased per follower on forget, cleared on revert.
             std::unordered_set<std::uint64_t> g_uncarriedLogged;
@@ -1007,12 +1011,12 @@ namespace MFO::Logistics {
 
         void ForgetEquipDeclaration(RE::FormID a_follower) {
             g_lastDeclared.erase(a_follower); g_playerPicks.erase(a_follower); g_lastDeclSentAt.erase(a_follower);
-            g_lastWithheld.erase(a_follower); g_deferLogged.erase(a_follower);
+            g_lastWithheld.erase(a_follower); g_deferLogged.erase(a_follower); g_boundLetGo.erase(a_follower);
             std::erase_if(g_uncarriedLogged, [a_follower](std::uint64_t k) { return static_cast<RE::FormID>(k >> 32) == a_follower; });
         }
         void ResendEquipDeclaration(RE::FormID a_follower) { g_lastDeclared.erase(a_follower); }   // MFO-B41: the change detector only
         void ClearEquipDeclarations() {
-            g_lastDeclared.clear(); g_playerPicks.clear(); g_lastDeclSentAt.clear(); g_lastWithheld.clear(); g_deferLogged.clear(); g_uncarriedLogged.clear();
+            g_lastDeclared.clear(); g_playerPicks.clear(); g_lastDeclSentAt.clear(); g_lastWithheld.clear(); g_deferLogged.clear(); g_uncarriedLogged.clear(); g_boundLetGo.clear();
         }
 
         bool IsPlayerPick(RE::FormID a_follower, RE::FormID a_form) {
@@ -1034,6 +1038,10 @@ namespace MFO::Logistics {
         // read-only; a dispelled/inactive effect is over. Sorted, deduped: the
         // combat road compares it lap to lap to trigger a declaration (a bound
         // cast is the AI's own as often as MFO's, and neither passes EquipWeapon).
+        void NoteBoundLetGo(RE::FormID a_follower, RE::FormID a_weapon) {
+            g_boundLetGo[a_follower] = { a_weapon, std::chrono::steady_clock::now() };
+        }
+
         std::vector<RE::FormID> LiveBoundWeapons(RE::Actor* a_follower) {
             std::vector<RE::FormID> out;
             if (!a_follower) return out;
@@ -1052,6 +1060,19 @@ namespace MFO::Logistics {
             }
             std::sort(out.begin(), out.end());
             out.erase(std::unique(out.begin(), out.end()), out.end());
+            // The one MFO asked off is over for him, though the posted unequip and the mirror are a few ticks behind.
+            if (const auto g = g_boundLetGo.find(a_follower->GetFormID()); g != g_boundLetGo.end()) {
+                const auto at = std::find(out.begin(), out.end(), g->second.first);
+                if (at == out.end()) {
+                    g_boundLetGo.erase(g);   // the effect has ended
+                } else if (std::chrono::steady_clock::now() - g->second.second < kBoundLetGoWait) {
+                    out.erase(at);
+                } else {
+                    spdlog::warn("[equip-auth] {:08X}: bound weapon {:08X} was asked off {} s ago and its effect still lives -- it counts "
+                                 "as his weapon again", a_follower->GetFormID(), g->second.first, kBoundLetGoWait.count());
+                    g_boundLetGo.erase(g);
+                }
+            }
             return out;
         }
 

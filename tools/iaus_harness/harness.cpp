@@ -18,6 +18,7 @@
 #include "iaus/Disengage.h"  // card G3: the pure questions the disengage gate asks
 #include "iaus/Reposition.h" // batch I: spell range, back-off, hidden step
 #include "iaus/ClassCurves.h" // per-class curve rows (ruling Q-class-curves)
+#include "cast/BoundKeep.h"    // the conjured weapon in his hand: kept or let go
 #include "cast/PartyGap.h"   // anim-residue A1: the party-fight hold rule
 #include "apmf/CastGuardBits.h"   // MFO-B872 11: the ch.25 guard bits
 #include "apmf/MoveOrderRules.h"
@@ -4802,6 +4803,21 @@ static void SelfTestJudgeRows() {
     // The general-use holding marks (marth 2026-12-22), on the 12-22 Deck figures.
     row(J::HeldLoosely(364.0f, 500.0f) && J::HeldLoosely(500.0f, 500.0f) && !J::HeldLoosely(501.0f, 500.0f),
         "general holding: up to 500 units of drift is close enough");
+    // The hide searches behind a run that never started (review F5 of 14b638f4).
+    row(J::JudgeSearches(5, 5, 0, 5) == J::Search::NoCover && J::JudgeSearches(7, 5, 2, 5) == J::Search::NoCover, "searches: five that looked and found none = no hiding place here");
+    row(J::JudgeSearches(5, 0, 5, 5) == J::Search::Broken, "searches: five with nothing to test = a broken search, never a missing hiding place");
+    row(J::JudgeSearches(1, 1, 0, 5) == J::Search::On && J::JudgeSearches(6, 5, 0, 5) == J::Search::On, "searches: one empty search, or one that found a point, says nothing yet");
+    // The conjured weapon (cast/BoundKeep.h, review F1 of 14b638f4). The rule index is "standing" throughout, as for IAUS postures (one rank).
+    {
+        namespace B = MFO::BoundKeep;
+        B::Served s;
+        row(B::Keeps(s, 1, false, true) && B::Keeps(s, 1, false, true), "bound: the melee rule that already stood when he conjured the bow does not take it");
+        row(B::Keeps(s, 1, true, true) && B::Keeps(s, 1, true, false), "bound: a ranged rule is served by the bow");
+        row(!B::Keeps(s, 1, false, true), "bound: the posture flips to melee after the bow has served = he lets it go, standing hold or not");
+        row(B::Keeps(s, 2, false, true), "bound: a newly conjured weapon starts unserved");
+        B::Served n;
+        row(!B::Keeps(n, 1, false, false), "bound: a melee rule that has newly come true takes it at once");
+    }
     // strict.deny_staff / strict.bow_quiver (selftest/EquipJudge.h) on lines of the 12-22 Deck APMF.log (the Harbinger without S1 / S2).
     namespace E = MFO::SelfTest::EquipJudge;
     const std::string deny = "[10:59:09.103] [info] [apmf][equip-obs] actor=00015D09 item=8007A79B op=equip path=CombatNode site=38894+0x170 ret=877F1B q=1 f=0 s=1 a=0 tls=0 cat=Left owned=0 black=1 eslot=L verdict=deny name='Staff of Hailstones'\n";

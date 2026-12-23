@@ -7,6 +7,7 @@
 #include "EngineOps.h"     // INVARIANTS #83: every engine equip / spell-hand / draw call goes through here (main thread)
 #include "Runtime.h"      // CastPathsVerified(): the ONE exact-version gate the cast paths share
 #include "apmf/APMFBridge.h"   // Phase 3: APMF cast-selection assist (additive, guarded)
+#include "cast/BoundKeep.h"     // the pure rule: does the conjured weapon in his hand stay
 #include "ComposedCast.h" // WatchClaim/ClearWatch -- the shared [cfc] silent-claim diagnostic
                           // (feat/offense-cast-seats: reused here, NOT routed through Try())
 #include "logistics/Lotd.h"   // HoldFromSale: a museum relic is never the combat pick while another weapon serves
@@ -396,6 +397,9 @@ namespace MFO::Actuation {
         // Bound Sword the AI (or MFO) just cast, and its expiry, each trigger ONE
         // re-declaration (the set itself is rebuilt by Logistics). Worker-serial.
         std::unordered_map<RE::FormID, std::vector<RE::FormID>> g_boundSeen;
+        // The bound weapon in his hand and whether it has served a rule of its OWN kind (cast/BoundKeep.h). Worker-serial; an entry goes
+        // on the first lap with none in hand (ReconcileForcedWeapon).
+        std::unordered_map<RE::FormID, BoundKeep::Served> g_boundServed;
 
         // The live BOUND weapon in either of his hands, or null. The bound test is
         // the one shared reader, Logistics::LiveBoundWeapons (the set rule 1b
@@ -574,19 +578,37 @@ namespace MFO::Actuation {
             // (whatever the mage-dagger or ammo terms say: he conjured it on
             // purpose). Of the OTHER kind it satisfies a rule that was already
             // holding his hands when it was conjured (the hold carries this rule's
-            // index) -- that order is not a new want. A rule with no standing hold
-            // (its condition has newly come true) truly wants the other kind and
-            // picks below. It all ends with the spell's effect.
-            if (auto* bw = BoundWeaponInHand(a_follower)) {
+            // index) -- that order is not a new want, until the bound weapon has
+            // served its own kind once (cast/BoundKeep.h: the hold outlives such
+            // laps and every IAUS posture has one rank, so the index alone would
+            // read "standing" for good). Any other rule truly wants the other kind:
+            // it picks below and letBoundGo takes the bound weapon off first.
+            auto* const bw = BoundWeaponInHand(a_follower);
+            if (bw) {
                 bool standing = false;
                 {
                     std::scoped_lock lk(g_forcedMx);
                     auto h = g_forcedWeapon.find(a_follower->GetFormID());
                     standing = h != g_forcedWeapon.end() && h->second.rule == g_firingRule;
                 }
-                if ((bw->IsBow() || bw->IsCrossbow()) == a_ranged || standing)
+                if (BoundKeep::Keeps(g_boundServed[a_follower->GetFormID()], bw->GetFormID(),
+                                     (bw->IsBow() || bw->IsCrossbow()) == a_ranged, standing))
                     return { Result::NoOp, "a bound weapon is in hand", true };
             }
+            // LETTING IT GO (review F2 of 14b638f4). While its effect lives the bound weapon is the declared one (rule 1b) and nothing
+            // else is let into its hands, so the pick alone would change nothing. The unequip ENDS THE EFFECT, by the engine's own hand:
+            // AIProcess's equipped-object setter (1.6.1170 0x70DC00) raises ActorInventoryEvent kWeaponChanged for the hand (for both
+            // hands when a two-hander or bow leaves the right), BoundItemEffect::ProcessEvent (0x5B4A90; 1.5.97 0x545900) answers by
+            // dispelling its own spell. Unequips are not seated by Harbinger. NoteBoundLetGo: not declared again meanwhile.
+            const auto letBoundGo = [&] {
+                if (!bw) return;
+                const bool leftOnly = heldRight != bw;
+                EngineOps::Unequip(a_follower, bw, 1, leftOnly ? Loadout::LeftHandSlot() : nullptr, true, true);
+                Logistics::NoteBoundLetGo(a_follower->GetFormID(), bw->GetFormID());
+                g_boundServed.erase(a_follower->GetFormID());
+                spdlog::info("[equip] {:08X}: letting the bound '{}' go -- a {} weapon is wanted now", a_follower->GetFormID(),
+                             bw->GetName() ? bw->GetName() : "?", a_ranged ? "ranged" : "melee");
+            };
             if (rightSatisfies || leftSatisfies) {
                 // ── OFF-HAND TOP-UP on the satisfied lap (2026-09-13) ─────────
                 // Melee, style control ON, a one-hander in the RIGHT hand, no
@@ -841,6 +863,7 @@ namespace MFO::Actuation {
                         EngineOps::Unequip(a_follower, oldLeft, 1, Loadout::LeftHandSlot(), true, true);
                     if (oldForced && canReplace)
                         EngineOps::Unequip(a_follower, oldForced, 1, nullptr, true, true);
+                    letBoundGo();
                     if (!authority)
                         EngineOps::Equip(a_follower, best, 1, nullptr, true, true);
                     {
@@ -850,7 +873,7 @@ namespace MFO::Actuation {
                         if (fresh) {   // what his hands held before this hold (StandDownCasterHands puts it back)
                             const auto gear = [&](bool a_left) -> RE::FormID {
                                 auto* o = a_follower->GetEquippedObject(a_left);
-                                return o && (o->As<RE::TESObjectWEAP>() || o->As<RE::TESObjectARMO>()) && o != best ? o->GetFormID() : 0;
+                                return o && (o->As<RE::TESObjectWEAP>() || o->As<RE::TESObjectARMO>()) && o != best && o != bw ? o->GetFormID() : 0;
                             };
                             hold.prevRight = gear(false);
                             hold.prevLeft  = gear(true);
@@ -875,6 +898,7 @@ namespace MFO::Actuation {
                     }
                 } else if (WeighingEquips()) {
                     // W1: kill switch off = one plain equip, no ledger, no preference. Harbinger places it (ch.17).
+                    if (APMFBridge::ClaimEquipAuthority(a_follower->GetFormID())) letBoundGo();   // refused = nothing could replace it
                     WantPlacement(a_follower->GetFormID(), best->GetFormID(), PlacementSlotFor(best, false),
                                   "gambit equip, bWeaponStyleControl off");
                     DeclareFromLedger(a_follower, "gambit equip placement");
@@ -1333,6 +1357,8 @@ namespace MFO::Actuation {
 
     void ReconcileForcedWeapon(RE::Actor* a_follower, int a_wantStance, bool a_condKnownFalse) {
         if (!a_follower) return;
+        if (g_boundServed.contains(a_follower->GetFormID()) && !BoundWeaponInHand(a_follower))
+            g_boundServed.erase(a_follower->GetFormID());   // it left his hand: the next conjured one starts unserved
         // BOUND WEAPONS under the APMF equip authority (round 4): this runs every
         // in-combat lap for every serviced follower, hold or no hold -- the one
         // per-lap seat Actuation owns -- so it is where a Bound Sword/Bow the
@@ -1464,6 +1490,7 @@ namespace MFO::Actuation {
         g_leftHeldRefusal.clear();
         g_lastLedgerDeclared.clear();   // round 4: the declaration road's ledger mirror + bound set
         g_boundSeen.clear();
+        g_boundServed.clear();
         g_lastB41At.clear();
         ClearSilverEpisodes();      // the silver gambit's episodes (cast/EquipSilver.cpp), session-scoped like the ledger
         ClearWeighing();            // W1: the one-shot placements + the escalation watch (cast/EquipWeigh.cpp)

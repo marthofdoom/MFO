@@ -55,7 +55,7 @@ namespace MFO::SelfTest {
             float ranTravel = 150.0f;    // a flee that ended "healed past" ran at least this far; a back-off / flee out of time gained this from the foe
             float gaveGround = 100.0f;   // run.ground: the distance gained from where the foe stood at the start
             float facingDeg = 60.0f;     // "facing" = within this of the foe / of his travel
-            int   noCoverSearches = 5;   // run.hide / run.step: this many searches with no point and no run = no hiding place here
+            int   noCoverSearches = 5;   // run.hide / run.step: this many searches and no run = the verdict (no hiding place here, or a broken search)
             int   bashRefusals = 3;      // run.bash: this many refused / failed asks and no bash = FAIL
         };
         inline constexpr Tuning kR{};
@@ -104,7 +104,7 @@ namespace MFO::SelfTest {
         struct Watch {
             const Test* test = nullptr;
             // told by the roads (RunNote)
-            int         offered = 0, picked = 0, refused = 0, picks = 0, noPoint = 0, bashFails = 0;
+            int         offered = 0, picked = 0, refused = 0, picks = 0, noPoint = 0, brokenPicks = 0, bashFails = 0;
             bool        anyStarted = false;   // any road's drive (run.step: the hide before the step): no more re-engaging after it
             int         passing = 0;          // run.bash: refusals that pass by themselves (not counted in bashFails)
             bool        started = false, arrivedEv = false, ended = false, failure = false, denyFiled = false, denyReleased = false;
@@ -166,7 +166,7 @@ namespace MFO::SelfTest {
                 ++w.picked;
                 ++w.refused;
                 break;
-            case RunEv::Pick:    ++w.picks; if (flag) ++w.noPoint; w.lastPick = std::string(text); break;
+            case RunEv::Pick:    ++w.picks; if (handle) ++w.brokenPicks; else if (flag) ++w.noPoint; w.lastPick = std::string(text); break;
             case RunEv::Started:
                 if (w.ended) break;   // the first run is the judged one
                 w.started = true;
@@ -226,17 +226,18 @@ namespace MFO::SelfTest {
             return Judge::JudgeRun(f);
         }
 
-        // Every search of a hide (or of the hide a step waits for) found nothing, at least a_min of them: there is no cover here,
-        // and trying again from the same spot says nothing new.
-        bool NoCover(const Watch& w, int a_min) {
-            return (w.test->which == Which::Hide || w.test->which == Which::Step) && !w.started && !w.anyStarted && w.picks >= a_min &&
-                   w.noPoint == w.picks;
+        // The searches of a hide (or of the hide a step waits for) while no run ever started: no cover here, or a search that does not work.
+        Judge::Search Searches(const Watch& w) {
+            if ((w.test->which != Which::Hide && w.test->which != Which::Step) || w.started || w.anyStarted) return Judge::Search::On;
+            return Judge::JudgeSearches(w.picks, w.noPoint, w.brokenPicks, kR.noCoverSearches);
         }
 
         Step Finish(RE::FormID a_id, const Watch& w, RunState& rs) {
             auto        v      = Judged(w);
             if (w.test->order && v.v == Judge::Run::Pass && !w.orderSeen)
                 v = { Judge::Run::Retry, "the run passed on the plain claim: no strict order ever stood on him, so the order road is not judged" };
+            const auto  search = Searches(w);
+            if (search == Judge::Search::Broken) v = { Judge::Run::Fail, "no hide search ever had a point to test: the search is broken" };
             const float ran    = w.started ? (w.ended ? w.endAt : w.t) - w.startAt : 0.0f;
             const float travel = w.ended ? w.startPos.GetDistance(w.endPos) : 0.0f;
             std::string speeds;
@@ -244,10 +245,10 @@ namespace MFO::SelfTest {
                 if (g.sec > 0.3f) speeds += std::format(" {} {:.0f}u/s over {:.1f}s;", name, g.dist / g.sec, g.sec);
             const auto pct = [](float a, float b) { return b > 0.0f ? 100.0f * a / b : 0.0f; };
             const auto ev  = std::format(
-                "offered {}, picked {}, refused {}{}; picks {} (no point {}){}; {} after {:.1f}s, ran {:.1f}s, {} ({:.0f}u from the start), end: {}; "
+                "offered {}, picked {}, refused {}{}; picks {} (no point {}, broken {}){}; {} after {:.1f}s, ran {:.1f}s, {} ({:.0f}u from the start), end: {}; "
                 "speed:{}; facing the foe {:.0f}%, facing his travel {:.0f}% of the moving time (moving back {:.0f}%, sideways {:.0f}%); attacks begun {} shots {}; "
                 "deny {}{}; {}",
-                w.offered, w.picked, w.refused, w.lastRefusal.empty() ? std::string{} : " (last: " + w.lastRefusal + ")", w.picks, w.noPoint,
+                w.offered, w.picked, w.refused, w.lastRefusal.empty() ? std::string{} : " (last: " + w.lastRefusal + ")", w.picks, w.noPoint, w.brokenPicks,
                 w.lastPick.empty() ? std::string{} : " last: " + w.lastPick, w.started ? "STARTED" : "not started", std::max(0.0f, w.startAt), ran,
                 w.arrivedEv ? "ARRIVED" : "no arrival line", travel, w.endWhy.empty() ? "none" : w.endWhy, speeds.empty() ? " none" : speeds,
                 pct(w.faceFoeSec, w.runSec), pct(w.faceTravelSec, w.travelSec), pct(w.backSec, w.travelSec), pct(w.sideSec, w.travelSec), w.attacksRun, w.shotsRun,
@@ -270,7 +271,7 @@ namespace MFO::SelfTest {
             if (v.v == Judge::Run::Pass) return Step::Pass(ev + more);
             const auto said = std::string(v.why) + " | " + ev + more;
             if (v.v == Judge::Run::Fail) return Step::Fail(said);
-            if (NoCover(w, 1)) return Step::Blocked(std::format("no hiding place here ({} searches, none found one) | ", w.picks) + said);
+            if (search == Judge::Search::NoCover) return Step::Blocked(std::format("no hiding place here ({} searches, none found one) | ", w.noPoint) + said);
             return w.noPoint && !w.started ? Step::RetryCant("no point for the run here: " + said) : Step::Retry(said);
         }
 
@@ -375,7 +376,7 @@ namespace MFO::SelfTest {
                 return w->started ? Finish(c.id, *w, rs) : Step::Retry("no fight (the foe is blocked, dead, or never engaged him)");
             }
             rs.noFightT = 0.0f;
-            if (NoCover(*w, kR.noCoverSearches)) return Finish(c.id, *w, rs);
+            if (Searches(*w) != Judge::Search::On) return Finish(c.id, *w, rs);
             // run.bash: "started" is only the request filed, so its wait runs until an outcome ends it.
             const float pickWait = t.which == Which::Step ? kR.stepPickWait : kR.pickWait;
             auto* held = t.which == Which::BackOff && !w->started ? RightWeapon(c.follower) : nullptr;

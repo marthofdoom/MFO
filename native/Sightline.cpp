@@ -336,6 +336,47 @@ namespace MFO::Sightline {
     }
 
     // Card G3 (Concealment.cpp). MAIN THREAD ONLY. The picks are CustomRay's: the same filter, the same world lock.
+    namespace {
+        // What stops MFO's own point rays (the reason for each layer: PointSeenNow's comment). One list for PointSeenNow and GroundAtNow.
+        constexpr std::uint64_t kCover =
+            (1ull << static_cast<int>(RE::COL_LAYER::kStatic)) | (1ull << static_cast<int>(RE::COL_LAYER::kAnimStatic)) |
+            (1ull << static_cast<int>(RE::COL_LAYER::kTrees)) | (1ull << static_cast<int>(RE::COL_LAYER::kProps)) |
+            (1ull << static_cast<int>(RE::COL_LAYER::kTerrain)) | (1ull << static_cast<int>(RE::COL_LAYER::kGround));
+        constexpr std::int8_t kBroadPhasePhantom = 2;   // hkpWorldObject::BroadPhaseType (Harbinger core/Sightline.cpp:276)
+    }
+
+    bool GroundAtNow(RE::Actor* a_who, const RE::NiPoint3& a_point, float a_reach, float& a_groundZ) {
+        if (!Runtime::Known() || !a_who) return false;
+        auto* cell  = a_who->GetParentCell();
+        auto* world = cell ? cell->GetbhkWorld() : nullptr;
+        if (!world) return false;
+        std::uint32_t whoFilter = 0;
+        if (auto* cc = a_who->GetCharController()) cc->GetCollisionFilterInfo(whoFilter);
+        const std::uint32_t rayFilter = ((whoFilter >> 16) << 16) | static_cast<std::uint32_t>(RE::COL_LAYER::kCharController);
+        const float scale = RE::bhkWorld::GetWorldScale();
+        const float end   = a_point.z - a_reach;
+        float       from  = a_point.z + a_reach;
+        RE::BSReadLockGuard lock(world->worldLock);
+        for (int pass = 0; pass < 6 && from - end > 8.0f; ++pass) {   // anything else on the way is passed through, as in PointSeenNow
+            RE::bhkPickData pick;
+            pick.rayInput.from = RE::NiPoint3{ a_point.x, a_point.y, from } * scale;
+            pick.rayInput.to   = RE::NiPoint3{ a_point.x, a_point.y, end } * scale;
+            pick.rayInput.enableShapeCollectionFilter = false;
+            pick.rayInput.filterInfo = rayFilter;
+            { Probes::RayTimer rt(Probes::RaySite::PointRay); world->PickObject(pick); }
+            if (!pick.rayOutput.HasHit()) return false;
+            const auto* coll  = pick.rayOutput.rootCollidable;
+            const auto  layer = static_cast<std::uint32_t>(coll->GetCollisionLayer());
+            const float hit   = from - (from - end) * pick.rayOutput.hitFraction;
+            if (coll->broadPhaseHandle.type != kBroadPhasePhantom && layer < 64 && (kCover & (1ull << layer)) != 0) {
+                a_groundZ = hit;
+                return true;
+            }
+            from = hit - 8.0f;
+        }
+        return false;
+    }
+
     PointSight PointSeenNow(RE::Actor* a_viewer, const RE::NiPoint3& a_point, float a_bodyHeight) {
         if (!Runtime::Known() || !a_viewer || a_viewer->IsDead() || !a_viewer->Is3DLoaded()) return PointSight::Unavailable;
         auto* cell = a_viewer->GetParentCell();
@@ -365,11 +406,6 @@ namespace MFO::Sightline {
             // ANIMSTATIC, TREES, PROPS, TERRAIN or GROUND, and never when it is a phantom (an overlap volume). Any
             // other hit is passed through: the ray goes on from 8 units past it. Six hits in a row without a wall read
             // as Seen. PickObject's output is the CLOSEST hit (Harbinger core/SpaceQuery.cpp reads it the same way).
-            constexpr std::uint64_t kCover =
-                (1ull << static_cast<int>(RE::COL_LAYER::kStatic)) | (1ull << static_cast<int>(RE::COL_LAYER::kAnimStatic)) |
-                (1ull << static_cast<int>(RE::COL_LAYER::kTrees)) | (1ull << static_cast<int>(RE::COL_LAYER::kProps)) |
-                (1ull << static_cast<int>(RE::COL_LAYER::kTerrain)) | (1ull << static_cast<int>(RE::COL_LAYER::kGround));
-            constexpr std::int8_t kBroadPhasePhantom = 2;   // hkpWorldObject::BroadPhaseType (Harbinger core/Sightline.cpp:276)
             RE::NiPoint3 from = eye;
             bool         wall = false;
             for (int pass = 0; pass < 6; ++pass) {
