@@ -5253,3 +5253,10 @@ Tuxborn has a heavy body rated 500 where the normal maximum is 52, open at level
 
 ### MFO-B1129 SEV-4 (merge of 8ad2bb57) test_live.py's core test fails under a CPU affinity
 `test_a_paused_round_can_be_stopped_and_resumed_with_its_cores` expects the top cores of `os.cpu_count()` (`live/priority.py` `cpu_list`), the round got the top cores of the affinity. `proof.sh`'s default `PROOF_CPUS=0-7` therefore fails item 5 twice (also through SIM_CLITEST) on a 16 thread machine. Fix: the test computes its expectation from the affinity, or proof.sh runs item 5 unpinned.
+
+### MFO-B1130 SEV-4 (review-eq2.md F5, against ef943104) the harness copy of the rated slate leaves out the `ArmorIsBetter` gate; CLOSE WITH EQ-5
+"the harness's "copy of the rated slate" leaves out the ArmorIsBetter gate (EquipAuthority.cpp) and the pick accepted before the slate (RefreshEquipDeclaration). KGear.h names the gate as the host's, not the pick. With the gate in the copy 327 of 20000 armored inventories differ, 0 without. EQ-5's shadow count is not 0 unless the host filters first."
+So EQ-5 filters the candidates by `ArmorIsBetter` (or already worn in that slot) before it calls `PickOutfit`, and compares the slate, not the pick.
+
+### MFO-B1131 SEV-4 (review-eq2.md F6, against ef943104) `PieceFacts` holds no level, listLevel or effect id; CLOSE WITH EQ-3
+"PieceFacts lacks gear.json's level, listLevel and effect id (row "every field" overclaims); the judge does not need them, EQ-3 must carry them beside."

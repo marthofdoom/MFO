@@ -13,6 +13,7 @@
 // EmergencyLevelOf: the body of iaus/Core.h's EmergencyLevel (Catalogue.cpp), MOVED as a template over this contract (Generate calls it; the host
 // EmergencyLevel is a one-line call of it, so there is one text).
 #include "iaus/kernel/KCore.h"
+#include "iaus/kernel/KGear.h"         // Gear::GearTuning
 #include "iaus/kernel/KScore.h"        // Kernel::Clamp (EmergencyLevel's)
 #include "iaus/kernel/KSpellWorth.h"   // SpellWorth
 #include "iaus/kernel/KWorth.h"        // WorthTable
@@ -93,6 +94,16 @@ namespace MFO::Iaus::Kernel {
 #undef MFO_K_TDECL
     static_assert(TuningContract<TuningView>, "TuningView breaks the Tuning contract");
     static_assert(std::is_trivially_copyable_v<TuningView>, "a kernel view is trivially copyable");
+
+    // ── the gear judge's table (EQ-2, kernel/KGear.h) ──
+    // Its own view, not a member of TuningView: the generator reads no gear, and TuningContract is what the host's Tuning must satisfy, which has no
+    // `gear` until the slice that loads gear.txt adds `Gear::GearTuning gear{};` to iaus/Core.h and asserts GearTuningContract<Tuning> there.
+    // (That line, not this one, changes sizeof(Tuning), which tools/gpu/w0/BoardFile.h writes into a recorded board file: old files are then refused.)
+    template <class TU>
+    concept GearTuningContract = requires(const TU& c) { requires std::same_as<decltype(c.gear), Gear::GearTuning>; };
+    struct GearTuningView { Gear::GearTuning gear{}; };
+    static_assert(GearTuningContract<GearTuningView>, "GearTuningView breaks the gear tuning contract");
+    static_assert(std::is_trivially_copyable_v<GearTuningView>, "a kernel view is trivially copyable");
 
     // ── the movement pass's tuning (G5b): its scalars and the shared curve table (kCons curves; a class's own come with its ScoreProfile) ──
     template <class TU>

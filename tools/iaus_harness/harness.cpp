@@ -43,6 +43,7 @@
 #include <vector>
 
 int MoveRows(const char* a_golden, bool a_write);   // move_rows.cpp: the movement pass (S1)
+int GearRows();                                     // gear_rows.cpp: the gear judge (EQ-2)
 
 using namespace MFO::Iaus;
 
@@ -5157,6 +5158,7 @@ int main() {
     MoveOrderRuleRows();
     CostCapRows();
     g_failed += MoveRows(MOVE_GOLDEN, false);
+    g_failed += GearRows();
     std::printf("\n%d check(s) failed\n", g_failed);
     return g_failed;
 }
