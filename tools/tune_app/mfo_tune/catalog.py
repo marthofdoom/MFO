@@ -5,7 +5,7 @@ import subprocess
 
 # the driver's stages in the driver's DEFAULT order (tune_driver.py DEFAULT_STAGES, which is what runs when no --stages is sent); "summary" last
 STAGES = ["prep", "rejudge", "classes", "edge", "follow", "spells", "worth", "joint", "gap", "globals", "consts", "floor", "rating", "recalib", "logistics",
-          "loot", "summary"]
+          "loot", "posturecheck", "summary"]
 DEFAULT_STAGES = ",".join(STAGES)
 WORLDS = ["builtin", "LoreRim", "Tuxborn", "Vanilla"]
 CLASSES_FALLBACK = ("melee ranged mage knight warrior mercenary archer thief evoker conjurer healer warlock melee-off ranged-off mage-off").split()

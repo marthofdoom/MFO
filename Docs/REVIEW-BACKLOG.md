@@ -5336,3 +5336,6 @@ F14 SEV-5 Times count menu pauses (steady clock) in [push] ms and [no-start] wai
 
 ### MFO-B1154 SEV-4 (coder and review-eq4-2.md) the gear table's common factor counts unmeasured rows for more when it is lowered
 `gear_round.py:216-228`: set the factor from the unfitted rows' own measured slopes. Before EQ-6.
+
+### MFO-B1155 SEV-4/5 (review-tuner-gear.md findings 9 to 13, against f9814448) leftovers of the Gear value card
+(9) a round whose stages come in another order, or without a gear stage, shows the wrong part as working. (10) the percent dips for a moment after Continue. (11) "can go into your game" also shows where there is no button for it. (12) the trial run is not named and its scale is not explained. (13) the expert tab warns about a held round but does not refuse it. From the fix round (8953806c): the last checks log nothing until they end, so a round continued there shows no time left for hours; of two bonuses that could not be separated only one is marked.

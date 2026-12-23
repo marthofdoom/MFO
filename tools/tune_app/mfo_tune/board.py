@@ -114,8 +114,8 @@ def covered(profile, s, args):
     if {"classes", "follow", "edge", "gap"} & set(stages):
         named = _arg(args, "--classes")
         ids += named.split(",") if named else [f.id for f in profile.followers(s) if f.id not in ("shared", "looting", "town", "potions")]
-    for stage, i in (("loot", "looting"), ("worth", "potions"), ("globals", "shared")):
-        if stage in stages and _arg(args, "--stages"):
+    for stage, i in (("loot", "looting"), ("gear", "potions"), ("worth", "potions"), ("globals", "shared")):
+        if stage in stages and _arg(args, "--stages") and i not in ids:
             ids.append(i)
     return ids
 
@@ -144,6 +144,7 @@ class Round:
         self.interrupted = not self.alive and not self.failed and not stopped_by_user and bool(self.rj) and state in ("", "running", "stopped")
         smoke = "--smoke" in args
         self.finished = not self.alive and state in ("done", "refused") and not smoke and "--revalidate" not in args
+        self.state_done = not self.alive and state in ("done", "refused")   # it ran to its end, a quick trial too
         self.ended = self.rs.get("updated") or ""
         self.started = self.rj.get("started") or ""   # the simulator is built then: a rule change after it was not in the fights
         self.refused = state == "refused"
@@ -218,6 +219,8 @@ class Board:
             for r in table.get("rows", []):
                 if r.get("file") == f.id:
                     seed = r.get("round") == "seed"
+                    if seed and f.id == self.profile.card_id:
+                        continue    # the card's line is tuned by its own round only: the table's starting potion values are not one
                     out = (r.get("evidence") or {}).get("out")
                     when = prio.read_json(out, "round-status.json").get("updated") if out else None
                     started = prio.read_json(out, "round.json").get("started") if out else None
@@ -330,8 +333,53 @@ class Board:
         return pm
 
     def gate(self, ids):
-        """Why a start of these lines is held back by the profile's one setting (every round alike), or ''."""
-        return "" if self.profile.sim_ready else self.profile.sim_not_ready
+        """Why a start of these lines is held back by the profile's setting for that kind of round, or ''."""
+        return self.profile.held(ids)
+
+    def extra_gate(self, args, extra):
+        """Why the extra options turn a round with the driver arguments `args` into one that is held back, or ''. Only the options that change
+        the stages, classes or cells count, written in full, shortened or with "=" (the driver takes all three)."""
+        hit = lambda x, *full: x.startswith("--") and len(x) > 2 and any(f.startswith(x.split("=", 1)[0]) for f in full)
+        kinds = []
+        for i, x in enumerate(extra):
+            if hit(x, "--classes", "--for-class", "--cells", "--unfinished"):
+                kinds.append("shared")      # class fights: held with the fighting rounds
+            elif hit(x, "--stages"):
+                value = x.split("=", 1)[1] if "=" in x else "".join(extra[i + 1:i + 2])
+                for stage in set(value.split(",")) - set((_arg(args, "--stages") or "").split(",")) - {"prep", "summary", ""}:
+                    kinds.append(self.profile.card_id if stage in ("gear", "worth") else "looting" if stage == "loot" else "shared")
+        held = next((h for h in (self.profile.held([k]) for k in kinds) if h), "")
+        return "More options would turn this into a round that is held back. %s" % held if held else ""
+
+    def blocker(self, ids, opts=None):
+        """Why a start of these lines would be refused right now, or ''. Nothing is made or changed."""
+        try:
+            self.start_command(ids, opts)
+        except (ValueError, OSError) as e:
+            return str(e)
+        return ""
+
+    # ---- the card -------------------------------------------------------------------------------------------------------------------------------
+
+    def is_card(self, r):
+        return r.ids == [self.profile.card_id]
+
+    def card_progress(self, r):
+        try:
+            pm = self.pm()
+            cores = pm.read_cores(r.dir)
+            cores = pm.nproc(r.dir) if cores == "all" else int(cores)
+        except (OSError, ImportError, ValueError):
+            cores = int(default_cores())
+        entries = runreader.parse_log(os.path.join(r.dir, "progress.log"))
+        return self.profile.card_progress(entries, runreader.summary(r.dir), cores, paused=runreader.pauses(r.dir),
+                                          now=None if r.alive or not entries else entries[-1]["t"],   # a cut off round stopped counting then
+                                          ran_secs=r.rs.get("run_seconds") or 0)
+
+    def last_card_round(self):
+        """The newest finished round of the card's line that left its gear numbers, or None."""
+        return next((r for r in reversed(self.rounds) if r.state_done and self.profile.card_id in r.ids
+                     and "gear" in (runreader.summary(r.dir).get("stages") or {})), None)
 
     def start_command(self, ids, opts=None):
         """-> (argv, out, manifest) of a new round, or raises ValueError with a plain reason. Nothing is written."""
@@ -363,6 +411,8 @@ class Board:
             extra += ["--store", os.path.join(out, "store", "results.sqlite"), "--no-reuse"]
         if o.get("extra"):
             extra += shlex.split(o["extra"])
+        if held := self.extra_gate(man["driver_args"], extra):
+            raise ValueError(held)
         return argv + ["--"] + extra, out, man
 
     @contextlib.contextmanager
@@ -463,6 +513,8 @@ class Board:
         s = self.s
         if not self.on_table(r.dir, missing=True):
             raise ValueError("Another result went into use since this round began, so it cannot go on. Tune again: finished work is reused.")
+        if r.ids and (held := self.gate(r.ids)):    # a check of the table tunes no line and is never held
+            raise ValueError(held)
         argv, why = resume.resume_argv(s, r.dir) if r.rj else (resume._recorded_command(r.dir), "")
         if not argv:
             raise ValueError(why or "The command of this round was not recorded, so it cannot be continued from here.")

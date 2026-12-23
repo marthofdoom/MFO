@@ -24,6 +24,7 @@ def _specs_of(S, lt, fid):
         for c in (st.get("classes") or {}).values():
             specs += [x for x in c.get("kept", []) if x not in specs]
         specs += list((st.get("loot") or {}).get("kept") or [])
+        specs += [x for x in str((st.get("joint") or {}).get("sets") or "").split(",") if x and x not in specs]   # the shared values it graded
     out = []
     for x in specs:
         try:
@@ -41,6 +42,9 @@ def _old_values(S):
         for row in c.get("rows", []):
             if "shared" in row and row.get("knob"):
                 old["%s:%s" % (cls, row["knob"])] = row["shared"]
+    for row in (st.get("worth") or {}).get("rows", []):
+        if "shipped" in row and row.get("knob"):
+            old[row["knob"]] = row["shipped"]
     return old
 
 
@@ -83,7 +87,12 @@ def sentence(profile, names, spec, old=None):
     if knob.startswith("loot."):
         return "A looting choice changes%s." % nums
     if knob.startswith("worth."):
-        return "What potions and gear are worth to him changes%s." % nums
+        name = getattr(profile, "potion_rules", {}).get(knob[len("worth."):])
+        if not name:
+            return "A rule for how much a potion is worth changes%s." % nums
+        return "Potion rule changed: %s%s%s." % (name[0].lower(), name[1:], nums)
+    if knob.startswith("gear."):
+        return "How much one kind of gear bonus counts changes%s. Your game gets it with its next version." % nums
     return "One finer setting of his timing changes%s." % nums
 
 
@@ -163,7 +172,8 @@ def read(profile, s, round_dir, fid, names):
     if not mine:
         return Result(fid, "same", "No clear change", "The new version and the old one do about equally well. Keeping the old one is the safe choice.",
                       [], False, passed=True)
-    cell = ((((S.get("stages") or {}).get("joint") or {}).get("cells")) or {}).get(fid + "/g3")
+    cells = (((S.get("stages") or {}).get("joint") or {}).get("cells")) or {}
+    cell = cells.get(fid + "/shipped") or cells.get(fid + "/g3")   # the name of the configuration a round judges by (--ship game, legacy)
     if cell and cell[0] > 2 * cell[1]:
         head, why = "Better", "Does better in the practice fights, by more than chance would give."
     else:
