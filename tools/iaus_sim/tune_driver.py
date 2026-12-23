@@ -50,8 +50,8 @@ STAGES    prep      the world inputs exist, each list's potion-worth table is me
           consts    the compile-time constants never probed (const_probe.sh variants).
           floor     the Knight line's guard floor per world with the final table, and why the unguarded blows found no guard.
           posturecheck  the round is fought with a posture meter in every world (owner, 12-22) and most lists have none: the final table and the incumbent
-                    play the same paired seeds once more with --ship-set posture=off; a cell under the incumbent by 2 se has its values HELD and the joint runs
-                    again. Also the guard table of the summary (its breaks are a MODEL). Nothing under --ship legacy.
+                    play the same paired seeds once more with --ship-set posture=off; a cell worse beyond Holm at 0.05 and by 0.15 J has its values HELD and the
+                    joint runs again; a world worse over all its cells holds the table; a list with a meter of its own is left out. Also the guard table of the summary (its breaks are a MODEL). Nothing under --ship legacy.
           rating    the rating battery per world with the final table, classes under their tier flagged.
           recalib   the built-in potion-worth table re-measured under the accepted values; each accepted value confirmed again with it.
           gap       the oracle gap per class and world on the shipped and the final table, the divergences classified (a) curve /
@@ -1262,7 +1262,7 @@ RULES = {   # kind -> the rule that replaces asking marth (the text is also in D
     "oracle": "report-only: a ledger row (b-d divergences are not tunable); never a blocker",
     "joint": "the final table must pass the joint gate and the card + potion gates against the shipped table; a failing table is withheld (summary.json ship)",
     "withheld": "a value that loses on re-measure is withheld from the table (summary.json ship.withheld)",
-    "posture": "a cell whose final table loses to the incumbent by 2 se under the vanilla stagger rules (posture=off) has its values held; with none of its own the whole table is held",
+    "posture": "in the worlds without a posture meter of their own, a cell whose final table loses to the incumbent under the vanilla stagger rules (posture=off) beyond Holm at 0.05 and by at least ACCEPT_MIN_J has its values held; one with no value of its own keeps the incumbent it plays already and the loss is said; a world whose cells lose together (pooled, 2 se) holds the whole table",
     "held-out set": "an accepted set (a class's follow values, the spells stage's values, the whole table at the joint gate) is played start against final on the held-out places and books, on seeds nothing else read; a set worse beyond HOLD_SET_SE se, or with one cell worse beyond the many-comparisons bar, is dropped whole",
     "loot gate": "a loot candidate is refused, and a kept loot table rejected whole, when it commits one more crime or guard-seen take than the shipped table, or when leftRR, goldLeftRR, roadLeft% or dibsNear is worse beyond noise, paired per seed (LOOT_ROW_SE); a kept table that loses value on the held-out places beyond HOLD_SET_SE se, paired per seed, is rejected whole; without held-out places (no --loot-places, or the stops lab) no table is kept",
     "note": "report-only: nothing is written from it; never a blocker",
@@ -2213,7 +2213,7 @@ def ship_state():
     j = SUMMARY["stages"].get("joint", {}).get("verdict", "")
     fin, wh, jt, fs = final_curves(), SUMMARY.get("withheld", []), SUMMARY["stages"].get("joint", {}), final_sets()
     whole = SUMMARY["stages"].get("posturecheck", {}).get("whole", [])
-    need = "posture check: %s lose(s) under the vanilla stagger rules with no value of its own to hold: the shared or the companions' values do it" % ", ".join(whole) if whole else \
+    need = "posture check: the cells of %s lose together under the vanilla stagger rules (posture=off)" % ", ".join(whole) if whole else \
         "" if j == "PASS" and jt.get("table") == fin and jt.get("sets") == fs else (
         "joint gate: %s" % (j or "not run") if j != "PASS" else
         "recalib withheld %d value(s) after the joint gate graded the larger table: re-run the joint stage on the table without them" % len(wh) if wh and set(jt.get("table", [])) == set(fin) | set(wh) else
@@ -4250,19 +4250,32 @@ def guard_report(world, curves, sets):
             "breaks_all/f": round(s["guardBrkAll/f"] / len(rows), 3), "refused/f": round(s["blkNoSp/f"] / len(rows), 3), "cells": len(rows)}
 
 
-def posture_judge(cell_of, own, shared):
-    """The verdict of stage_posturecheck. cell_of: {(world, cell): (final - incumbent J, se)}. own: the cells with a value of their own.
-    -> (failing [(world, cell, d, se)], the cells whose values are held, the failing cells with nothing of their own to hold: the shared or the companions' values lose there)."""
-    bad = [(w, c, d, se) for (w, c), (d, se) in cell_of.items() if d < -2.0 * se]   # the plan's rule: 2 standard errors of the paired difference, no floor
+POSTURE0 = 11001   # stage_posturecheck's own seeds: nothing else reads them (1.. to 9501.. are the other stages', see GAP_SEEDS0)
+POSTURE_ALPHA, POSTURE_POOLED_Z = 0.05, 2.0   # Holm over every (world, cell) tested; the pooled mean of one world, no floor
+
+
+def own_meter(world):
+    """The list has a posture meter of its own in the game (its combatmods.json): posture=off is a rule nobody there plays, so it holds nothing."""
+    return world != "builtin" and bool(json.load(open(CACHE_DIR + world + ".combatmods.json")).get("poise", {}).get("present"))
+
+
+def posture_judge(cell_of, own, pooled_of):
+    """The verdict of stage_posturecheck. cell_of: {(world, cell): (final - incumbent J, se)}. own: the cells with a value of their own. pooled_of: {world: the same over its cells}.
+    -> (failing [(world, cell, d, se)], the cells whose values are held, the failing cells with nothing of their own to hold, the worlds that lose as a whole).
+    A CELL fails like the oracle gate's: HOLM at POSTURE_ALPHA over every cell tested AND a loss of at least ACCEPT_MIN_J (2 se without either flagged a truly equal table in three rounds of four)."""
+    low = holm({k: p_rise(-d, se) for k, (d, se) in cell_of.items()}, POSTURE_ALPHA)
+    bad = [(w, c, d, se) for (w, c), (d, se) in cell_of.items() if (w, c) in low and d <= -ACCEPT_MIN_J]
     names = sorted({c for _, c, _, _ in bad})
-    return bad, [c for c in names if c in own], [c for c in names if c not in own]
+    return bad, [c for c in names if c in own], [c for c in names if c not in own], sorted(w for w, (d, se) in pooled_of.items() if d < -POSTURE_POOLED_Z * se)
 
 
 def stage_posturecheck():
     """THE FINAL CHECK UNDER THE GAME'S OWN STAGGER RULES (posture-and-chaos-plan.md 1.4): the round is fought with a posture meter in every world, and most lists have none. Every final
-    table and the incumbent play the same paired seeds with --ship-set posture=off. A cell under the incumbent by more than 2 se: its values are HELD (withheld from the table, said in the
-    summary), and the joint gate then grades the table without them. A failing cell without a value of its own holds the whole table. Not under --ship legacy: no meter was given to anyone."""
-    st = {"cells": {}, "held": [], "withheld": [], "whole": [], "guard": {}, "verdict": ""}
+    table and the incumbent play the same paired seeds with --ship-set posture=off. A cell that fails posture_judge: its values are HELD (withheld from the table, said in the
+    summary), and the joint gate then grades the table without them. A failing cell without a value of its own has nothing to hold: it keeps the incumbent rows it plays already, the rest of the table
+    ships and the loss is an open decision (the shared or the companions' values do it). Only a world whose cells lose together holds the whole table. A list with a meter of its own is
+    left out: nobody there plays without it. Not under --ship legacy: no meter was given to anyone."""
+    st = {"cells": {}, "pooled": {}, "held": [], "withheld": [], "incumbent": [], "whole": [], "skipped": [], "guard": {}, "verdict": ""}
     if shipcfg.STATE["mode"] == "legacy":
         st["verdict"] = "not run: --ship legacy plays no posture default"
         SUMMARY["stages"]["posturecheck"] = st
@@ -4276,20 +4289,30 @@ def stage_posturecheck():
         SUMMARY["stages"]["posturecheck"] = st
         return
     arm = shipcfg.with_set(TR(), "posture=off")
-    seeds = list(range(1, CFG["train"] + 1)) + list(range(1001, 1001 + CFG["hold"]))
-    keys = [(w, c) for w in A.worlds for c in cells()]
+    st["skipped"] = [w for w in A.worlds if own_meter(w)]
+    worlds = [w for w in A.worlds if w not in st["skipped"]]
+    if not worlds:
+        st["verdict"] = "nothing to check: every list has a posture meter of its own"
+        SUMMARY["stages"]["posturecheck"] = st
+        return
+    seeds = list(range(POSTURE0, POSTURE0 + CFG["train"] + CFG["hold"]))
+    keys = [(w, c) for w in worlds for c in cells()]
     res = jmany([r for w, c in keys for r in (req(w, c, arm, [], seeds), req(w, c, arm, curves, seeds, sets=fsets))])
     got = {k: paired(res[2 * i], res[2 * i + 1]) for i, k in enumerate(keys)}
     own = {c.split(":")[0] for c in curves}
-    bad, held, whole = posture_judge(got, own, fsets)
+    each = {k: [y[0] - x[0] for x, y in zip(res[2 * i], res[2 * i + 1])] for i, k in enumerate(keys)}
+    pooled_of = {w: mse([sum(v) / len(v) for v in zip(*(each[(w, c)] for c in cells()))]) for w in worlds}   # one number a seed: the mean over the world's cells
+    bad, held, none, whole = posture_judge(got, own, pooled_of)
     st["cells"] = {"%s/%s" % (c, w): [round(d, 3), round(se, 3)] for (w, c), (d, se) in got.items()}
-    st["held"], st["whole"], st["withheld"] = held, whole, [c for c in curves if c.split(":")[0] in held]
+    st["pooled"] = {w: [round(d, 3), round(se, 3)] for w, (d, se) in pooled_of.items()}
+    st["held"], st["incumbent"], st["whole"], st["withheld"] = held, none, whole, [c for c in curves if c.split(":")[0] in held]
     SUMMARY["withheld"] = SUMMARY.get("withheld", []) + [c for c in st["withheld"] if c not in SUMMARY.get("withheld", [])]
-    st["verdict"] = "PASS" if not bad else "FAIL: " + "; ".join("%s on %s %+.2f (se %.2f)" % (c, w, d, se) for w, c, d, se in bad)
+    st["verdict"] = "PASS" if not (bad or whole) else "FAIL: " + "; ".join(["%s on %s %+.2f (se %.2f)" % (c, w, d, se) for w, c, d, se in bad] + ["every cell of %s together %+.2f (se %.2f)" % ((w,) + tuple(pooled_of[w])) for w in whole])
     log("posturecheck (%s): %s" % (arm, st["verdict"]))
-    if bad:
-        open_decision("POSTURE CHECK FAILED: %s" % ", ".join(held + whole), "worse than the incumbent under the vanilla stagger rules (posture=off): %s. Held: %s%s" % (
-            st["verdict"][6:], " ".join(st["withheld"]) or "no value of its own", "; the whole table is held for %s" % ", ".join(whole) if whole else ""), kind="posture", verdict="rejected")
+    if bad or whole:
+        open_decision("POSTURE CHECK FAILED: %s" % ", ".join(held + none + whole), "worse than the incumbent under the vanilla stagger rules (posture=off): %s. Held: %s%s%s" % (
+            st["verdict"][6:], " ".join(st["withheld"]) or "no value", "; %s no value of its own, it keeps the incumbent rows it plays already and the rest ships: the shared or the companions' values lose there" % (
+                ", ".join(none) + (" has" if len(none) == 1 else " have")) if none else "", "; the whole table is held for %s" % ", ".join(whole) if whole else ""), kind="posture", verdict="rejected")
     SUMMARY["stages"]["posturecheck"] = st
 
 
@@ -4300,6 +4323,10 @@ def guard_md(pc):
     pct = lambda v: "-" if v is None else "%.1f%%" % v
     L += ["| %s | %s | %.2f | %s | %s | %.3f | %s | %.3f | %.3f |" % (w, pct(g["guarded%"]), g["blocked_hits/f"], pct(g["stamina_at_hit%"]), g["stamina_paid"], g["breaks/f"], pct(g["breaks%"]), g["breaks_all/f"], g["refused/f"]) for w, g in pc["guard"].items()]
     L += ["", "Played with `posture=off` against the incumbent: **%s**%s" % (pc["verdict"], ". Held: " + ", ".join("`%s`" % x for x in pc["withheld"]) if pc["withheld"] else ""), ""]
+    if pc.get("incumbent"):
+        L += ["Worse with no value of its own, so it keeps the incumbent rows it plays already: %s. The shared or the companions' values do it." % ", ".join(pc["incumbent"]), ""]
+    if pc.get("skipped"):
+        L += ["Not checked, because the list has a posture meter of its own in the game: %s." % ", ".join(pc["skipped"]), ""]
     return L
 
 

@@ -804,8 +804,14 @@ class PostureCheck(unittest.TestCase):   # posture-and-chaos-plan.md 1.4: the fi
             self.asked += reqs
             return [[((self.lose.get((w, c), 0.0) if curves else 0.0) + 0.1 * (s % 3) * (1 if curves else 0.5), 0.0) for s in seeds] for w, c, cfg, curves, sets, b, seeds in reqs]
         T.jmany = jmany
+        self.dir, self.cache, self.mine = tempfile.mkdtemp(), T.CACHE_DIR, set()
+        T.CACHE_DIR = self.dir + "/"
+        for w in ("Vanilla", "LoreRim"):
+            json.dump({"list": w, "modsSchema": 2, "poise": {"present": w == "LoreRim"}}, open(T.CACHE_DIR + w + ".combatmods.json", "w"))
 
     def tearDown(self):
+        T.CACHE_DIR = self.cache
+        shutil.rmtree(self.dir)
         T.SUMMARY.clear()
         T.SUMMARY.update(self.saved)
         for k, v in self.was.items():
@@ -816,7 +822,8 @@ class PostureCheck(unittest.TestCase):   # posture-and-chaos-plan.md 1.4: the fi
 
     def test_a_table_made_worse_on_purpose_is_flagged_and_its_cell_held(self):
         """A knight value that loses in one world. The incumbent and the final table, never one of them twice."""
-        self.lose[("Vanilla", "knight")] = -2.0
+        T.cells = lambda: ["knight", "mage", "ranged"] + ["c%d" % i for i in range(20)]
+        self.lose[("Vanilla", "knight")] = -0.5
         T.stage_posturecheck()
         st = T.SUMMARY["stages"]["posturecheck"]
         self.assertTrue(st["verdict"].startswith("FAIL: knight on Vanilla"), st["verdict"])
@@ -830,15 +837,52 @@ class PostureCheck(unittest.TestCase):   # posture-and-chaos-plan.md 1.4: the fi
         self.assertEqual((T.SUMMARY["stages"]["posturecheck"]["verdict"], T.final_curves()), ("PASS", ["mage:0.7.a=0.9"]))
         self.assertEqual(T.rerun_after("posturecheck", ["joint", "posturecheck"], ["summary"])[0], [])
 
-    def test_a_cell_that_loses_with_no_value_of_its_own_holds_the_whole_table(self):
+    def test_a_cell_that_loses_with_no_value_of_its_own_keeps_its_incumbent_and_the_rest_ships(self):
         T.SUMMARY["stages"]["joint"] = {"verdict": "PASS", "table": T.final_curves(), "sets": T.final_sets()}
         self.assertEqual(T.ship_state()["needs_joint_rerun"], "")
-        self.lose[("builtin", "ranged")] = -2.0
+        T.cells = lambda: ["knight", "mage", "ranged"] + ["c%d" % i for i in range(20)]   # one cell of many: its world as a whole does not lose
+        self.lose.update({("builtin", "ranged"): -0.5, ("builtin", "knight"): 0.5})
         T.stage_posturecheck()
-        self.assertEqual(T.SUMMARY["stages"]["posturecheck"]["whole"], ["ranged"])
-        sh = T.ship_state()
-        self.assertIn("ranged", sh["needs_joint_rerun"])
-        self.assertEqual((sh["table"], sh["sets"]), ([], []))
+        st = T.SUMMARY["stages"]["posturecheck"]
+        self.assertEqual((st["held"], st["withheld"], st["incumbent"], st["whole"]), ([], [], ["ranged"], []))
+        self.assertTrue(st["verdict"].startswith("FAIL: ranged on builtin"))
+        self.assertIn("keeps the incumbent", json.dumps(T.SUMMARY["auto_decisions"]))
+        self.assertIn("ranged", "\n".join(T.guard_md(st)))
+        self.assertEqual((T.ship_state()["needs_joint_rerun"], T.ship_state()["table"]), ("", T.final_curves()))
+
+    def test_a_world_that_loses_as_a_whole_holds_the_table(self):
+        """Every cell a little worse, none of them by enough to be flagged alone."""
+        T.SUMMARY["stages"]["joint"] = {"verdict": "PASS", "table": T.final_curves(), "sets": T.final_sets()}
+        self.lose.update({("Vanilla", c): -0.14 for c in T.cells()})
+        T.stage_posturecheck()
+        st = T.SUMMARY["stages"]["posturecheck"]
+        self.assertEqual((st["held"], st["incumbent"], st["whole"]), ([], [], ["Vanilla"]))
+        self.assertIn("Vanilla", T.ship_state()["needs_joint_rerun"])
+        self.assertEqual(T.ship_state()["table"], [])
+
+    def test_the_rule_is_holms_and_the_floor(self):
+        """60 truly equal cells: one at 2.2 se is no finding, one at 4 se is. A loss under ACCEPT_MIN_J is none however sure it is."""
+        even = {("Vanilla", "c%d" % i): (0.0, 0.3) for i in range(60)}
+        j = lambda **kw: T.posture_judge({**even, **{("Vanilla", k): v for k, v in kw.items()}}, {"c1"}, {"Vanilla": (0.0, 0.1)})
+        self.assertEqual(j(c1=(-0.66, 0.3)), ([], [], [], []))
+        self.assertEqual(j(c1=(-1.2, 0.3), c2=(-1.2, 0.3))[1:], (["c1"], ["c2"], []))
+        self.assertEqual(j(c1=(-0.14, 0.01)), ([], [], [], []))
+        self.assertEqual(T.posture_judge(even, set(), {"Vanilla": (-0.1, 0.04), "builtin": (-0.1, 0.06)})[3], ["Vanilla"])
+
+    def test_a_list_with_its_own_meter_is_left_out_and_the_seeds_are_its_own(self):
+        T.A.worlds = ["builtin", "LoreRim"]
+        self.lose[("LoreRim", "knight")] = -5.0
+        T.stage_posturecheck()
+        st = T.SUMMARY["stages"]["posturecheck"]
+        self.assertEqual((st["verdict"], st["skipped"], {r[0] for r in self.asked}), ("PASS", ["LoreRim"], {"builtin"}))
+        self.assertIn("LoreRim", "\n".join(T.guard_md(st)))
+        seeds = {s for r in self.asked for s in r[6]}
+        self.assertEqual((min(seeds), len(seeds)), (T.POSTURE0, 16))
+        src = open(T.__file__, encoding="utf-8").read()
+        self.assertEqual([x for x in re.findall(r"(?:range\(|= )(1[0-9]{4})\b", src) if x != str(T.POSTURE0)], [])
+        T.A.worlds, self.asked = ["LoreRim"], []
+        T.stage_posturecheck()
+        self.assertEqual((self.asked, T.SUMMARY["stages"]["posturecheck"]["verdict"][:16]), ([], "nothing to check"))
 
     def test_nothing_runs_under_legacy_and_the_arm_is_a_switch(self):
         self.assertEqual(T.shipcfg.config_flags("shipped+posture=off")[-2:], ["--ship-set", "posture=off"])
@@ -2533,6 +2577,7 @@ class TrainWorld(unittest.TestCase):   # train-world plan S1 (card 1dfcuabd3kc):
             "stage_spells": 2,        # the lists, else builtin
             "stage_logistics": 2, "loot_judge": 5, "stage_loot": 2, "loot_report": 1, "loot_values": 1, "shared_search": 1,   # the loot world, built-in until S4 (3.2)
             "stage_recalib": 3,       # the built-in branch, untouched (3.3)
+            "own_meter": 1,           # the built-in world has no combatmods.json (stage_posturecheck)
             "same_behaviour": 1,      # reads old summaries (3.2)
         })
 
