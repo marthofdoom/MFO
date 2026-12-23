@@ -62,13 +62,19 @@ AV_KIND = {24: 'Health', 25: 'Magicka', 26: 'Stamina', 27: 'HealRate', 28: 'Magi
 # the three actor values of each of the 18 skills (the value itself, its Modifier, its PowerModifier) -> (skill AV, which of the three)
 SKILL_AV = {base + i: (6 + i, n) for n, base in enumerate((6, 96, 135)) for i in range(18)}
 STAT_ARCH = (0, 5, 34)   # ValueModifier, DualValueModifier, PeakValueModifier
+# The level a piece opens at is a MODEL, not a game fact: a de-levelled list hands everything out through level 1 entries, so
+#   level = max(the leveled lists' level, base + span x the piece's highest rank)
+# A rank (0 to 1) is the place of a number among the DISTINCT numbers of its group over ALL reached pieces, before pruning (ties share
+# one; a group with a single number ranks 0, so the list level stands). The groups: gold value per slot and armor type; magnitude per
+# slot and effect kind with its school or skill ('Other': per effect record). A magnitude of 0 or below (a drain) is not ranked.
+GEAR_LEVEL = dict(base=1, span=49)
 
 
 def fortifies(e):
     """One enchantment effect -> (kind, {school: AV} or {skill: AV}) or None. The primary actor value speaks first; where it names
-    nothing, a DualValueModifier's second value and then a school keyword can still name a school. The record's school field is NOT
-    read: enchantment effects carry one for pricing (a plain health or resist effect too), so it says nothing about what is raised.
-    Native EffectBoostSchool does read it (cast/Cast.cpp), so the two disagree on such effects (README)."""
+    nothing, a DualValueModifier's second value can still name a school, and, only on an effect with no primary actor value (-1), a
+    school keyword. The record's school field is NOT read: on some records a plain health or resist effect carries one, so it says
+    nothing about what is raised. Native EffectBoostSchool is a separate reader (logistics/Cast.cpp) and does read it (README)."""
     if e['av'] in SKILL_AV:
         av, part = SKILL_AV[e['av']]
         if av not in SCHOOL or part == 0: return 'SkillFortify', dict(skill=av)
@@ -76,7 +82,7 @@ def fortifies(e):
     if e['av'] in AV_KIND: return AV_KIND[e['av']], {}
     s = SKILL_AV.get(e['av2']) if e['archetype'] == 5 else None
     if s and s[0] in SCHOOL: return ('SchoolPower' if s[1] == 2 else 'SchoolCost'), dict(school=s[0])
-    for av, nm in SCHOOL.items():
+    for av, nm in SCHOOL.items() if e['av'] == -1 else ():   # an effect with a value of its own (learns a skill faster) is not a cost cut
         if any(nm.lower() in k.lower() for k in e['kw']): return 'SchoolCost', dict(school=av)
     return None
 
@@ -102,13 +108,36 @@ def gear_beats(a, b):
     return True
 
 
+def ranks(numbers):
+    """-> {number: its rank 0..1 among the distinct ones}; a lone number ranks 0 (GEAR_LEVEL)."""
+    s = sorted(set(numbers))
+    return {x: i / (len(s) - 1) if len(s) > 1 else 0.0 for i, x in enumerate(s)}
+
+
+def set_levels(slots):
+    """[7 slot lists] of rows holding listLevel: give each its `level` by the MODEL at GEAR_LEVEL."""
+    def numbers(n, r):   # (group, number) for everything of a piece that is ranked
+        yield (n, 'value', r['type']), r['value']
+        for f in r['fx']:
+            if f['mag'] > 0: yield (n, f['kind'], f['id'] if f['kind'] == 'Other' else f.get('school', f.get('skill', -1))), f['mag']
+    groups = {}
+    for n, rows in enumerate(slots):
+        for r in rows:
+            for k, x in numbers(n, r): groups.setdefault(k, []).append(x)
+    groups = {k: ranks(v) for k, v in groups.items()}
+    for n, rows in enumerate(slots):
+        for r in rows:
+            top = max(groups[k][x] for k, x in numbers(n, r))
+            r['level'] = max(r['listLevel'], round(GEAR_LEVEL['base'] + GEAR_LEVEL['span'] * top))
+
+
 def gear_table(gear):
     """extract_world.py's gear rows -> [7 slot lists] of PieceFacts rows, without the pieces another of their slot makes pointless."""
     slots = [[] for _ in range(7)]
     for g in gear:
         slot = next((n for mask, n in GEAR_SLOTS if g['slots'] & mask), None)
         if slot is None: continue
-        r = dict(id=g['id'], level=g['level'], rating=round(g['ar'], 2), type=g['type'], weight=round(g['weight'], 3), value=g['value'],
+        r = dict(id=g['id'], listLevel=g['level'], rating=round(g['ar'], 2), type=g['type'], weight=round(g['weight'], 3), value=g['value'],
                  slots=g['slots'], gemHost=bool(g['socketable']), fx=[effect_fact(e) for e in g['fx']])
         v = r['_v'] = {}
         for f, e in zip(r['fx'], g['fx']):
@@ -117,6 +146,7 @@ def gear_table(gear):
             k = ('?', f['id'], f.get('cond', 0)) if unknown else (f['kind'], f.get('school', f.get('skill', -1)))
             v[k] = v.get(k, 0.0) + f['mag'] + (1.0 if unknown and not f['mag'] else 0.0)   # a magnitude-less effect is still there
         slots[slot].append(r)
+    set_levels(slots)
     out = []
     for rows in slots:
         rows.sort(key=lambda r: (r['level'], -r['value'], -r['rating'], r['weight'], r['id']))

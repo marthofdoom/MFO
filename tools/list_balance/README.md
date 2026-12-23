@@ -5,13 +5,17 @@ Nothing in `native/` reads these files, and they are never committed. How each f
 
 | File | Written by | What it holds | To extend |
 |---|---|---|---|
-| `<World>.gear.json` | `compile_world.py`, from the `gear` rows of `extract_world.py` | per gear slot (0 head, 1 body, 2 hands, 3 feet, 4 ring, 5 amulet, 6 shield) the pieces a leveled list reaches, each with the level it opens at, rating, type, weight, value, biped slots, gem host and effects (`fx`); pieces another beats or equals on every field are left out | a field: `extract_world.py` (`gear.append`), then `gear_table` AND `gear_beats` in `compile_world.py`. A slot: `GEAR_SLOTS`. An effect kind: `AV_KIND` (or `fortifies`) |
+| `<World>.gear.json` | `compile_world.py`, from the `gear` rows of `extract_world.py` | per gear slot (0 head, 1 body, 2 hands, 3 feet, 4 ring, 5 amulet, 6 shield) the pieces a leveled list reaches, each with the level it opens at (`level`) and the leveled lists' own (`listLevel`), rating, type, weight, value, biped slots, gem host and effects (`fx`); pieces another beats or equals on every field are left out | a field: `extract_world.py` (`gear.append`), then `gear_table` AND `gear_beats` in `compile_world.py`. A slot: `GEAR_SLOTS`. An effect kind: `AV_KIND` (or `fortifies`) |
 
 Notes on `gear.json`:
-- `level` is the lowest entry level on any way into the piece. Chance none, list globals and "highest level only" are not read, and a
-  unique handed out through a level 1 list counts as level 1.
-- `fx` school kinds differ from native on purpose: the record's school field is not read (`fortifies`). Native `EffectBoostSchool`
-  reads it, and enchantment effects such as plain health or resists carry one.
+- `listLevel` is the lowest entry level on any way into the piece. Chance none, list globals and "highest level only" are not read.
+- `level` is a MODEL, not a game fact, because a de-levelled list hands nearly everything out through level 1 entries:
+  `max(listLevel, 1 + 49 x highest rank)` over the piece's gold value (among its slot and armor type) and each effect's magnitude
+  (among the same kind in its slot), ranked 0 to 1 over all reached pieces before pruning. Ties share a rank, a group with one number
+  ranks 0, drains are not ranked. The numbers are `GEAR_LEVEL` in `compile_world.py`, the rule is `set_levels`.
+- `fx` school kinds can differ from native on purpose: the record's school field is not read (`fortifies`). Native
+  `EffectBoostSchool` reads it. On the vanilla records plain health or resist enchantment effects carry one; on the other lists read
+  so far that is rare.
 - `Other` and conditioned (`cond`) effects have no known direction: pruning only drops a piece for one that holds the same amount.
 - A piece can have more than 8 effects.
 

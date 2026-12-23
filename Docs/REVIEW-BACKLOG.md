@@ -5182,3 +5182,12 @@ Until then `sim_ready` is off and the tuner holds every round.
 
 ### MFO-B1106 SEV-5 (coordinator, SG-3 data install) compile_world.py writes its output in an order that can change from run to run
 `Tuxborn.sim.json` `follower.perks.stealth` has a key order that depends on PYTHONHASHSEED (the values are identical), so a rebuild can change the file's hash and with it every result key. Fix: sort it.
+
+### MFO-B1124 SEV-4 (review-eq1.md F4, against 5fdc2eb6) a weapon skill's Modifier and PowerModifier share one kind
+"compile_world.py:73 weapon skill Modifier and PowerModifier become one SkillFortify kind and one prune key; different values in the engine. LoreRim skills 6,7,8,14, Tuxborn 6,7,8,9,14,15,17 have both."
+
+### MFO-B1125 SEV-4 (review-eq1.md F5, against 5fdc2eb6) an enchanted piece with no effect rows is no gem host
+"ench= is \"EITM present\": LoreRim 106, Tuxborn 10, Vanilla 2 pieces have the flag and no effect rows, so gemHost is false. Cause not established (every EITM read does resolve to an ENCH)."
+
+### MFO-B1126 SEV-4 (review-eq1.md F6, against 5fdc2eb6) templated pieces whose rating differs from their template
+"templated pieces with a rating unlike their template: LoreRim 231, Tuxborn 162. Whether the engine takes the template's numbers was not verified."

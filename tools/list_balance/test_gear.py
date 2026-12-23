@@ -63,8 +63,8 @@ def extract():
 def key(fid): return '%s:%x' % (PLUGIN.lower(), fid)
 
 
-def row(fid, level, value, slots, fx):
-    return dict(id=key(fid), level=level, rating=0.0, type=2, weight=0.25, value=value, slots=slots, gemHost=not fx, fx=fx)
+def row(fid, level, value, slots, fx, listLevel=1):
+    return dict(id=key(fid), level=level, listLevel=listLevel, rating=0.0, type=2, weight=0.25, value=value, slots=slots, gemHost=not fx, fx=fx)
 
 
 def offered(slots, level): return [r['id'] for rows in slots for r in rows if r['level'] <= level]
@@ -80,20 +80,58 @@ class Gear(unittest.TestCase):
         cost = dict(kind='SchoolCost', mag=12.0, id=key(0x13), school=20)
         magicka = dict(kind='Magicka', mag=40.0, id=key(0x11))
         drain = dict(kind='Stamina', mag=-15.0, id=key(0x12))
-        self.assertEqual(self.slots[4], [row(0x100, 1, 500, RING, []), row(0x101, 1, 90, RING, [health, cost])])
-        self.assertEqual(self.slots[5], [row(0x102, 4, 80, AMULET, [magicka, drain])])
+        small = dict(health, mag=10.0)
+        # ring values 60 < 70 < 90 < 500 rank 0, 1/3, 2/3, 1; ring Health 10 < 30 rank 0, 1. 105 stays: it opens long before 101.
+        self.assertEqual(self.slots[4], [row(0x105, 1, 60, RING, [small]), row(0x100, 50, 500, RING, []), row(0x101, 50, 90, RING, [health, cost])])
+        # the only amulet: every group of it holds one number, so the list level stands (and the drain is not ranked)
+        self.assertEqual(self.slots[5], [row(0x102, 4, 80, AMULET, [magicka, drain], listLevel=4)])
 
     def test_no_list_no_piece(self):
         self.assertFalse({key(0x103), key(0x106)} & {g['id'] for g in self.world['gear']})
 
     def test_level(self):
         self.assertEqual({g['id']: g['level'] for g in self.world['gear']}[key(0x104)], 12)
-        # 104 is beaten by 101 (same facts, dearer, earlier): make it the only one of its effects to see the level gate
+        # 104 is beaten by 101 (same facts, dearer, as early): alone, every rank is 0 and the list level is its level
         only = compile_world.gear_table([g for g in self.world['gear'] if g['id'] == key(0x104)])
         self.assertEqual(offered(only, 8), []); self.assertEqual(offered(only, 12), [key(0x104)])
 
+    def test_outside_name_opens_a_held_list(self):
+        lists = dict(a=[(20, 'b')], b=[(1, 'x')])
+        self.assertEqual(extract_world.reach_levels(lists, set()), dict(x=20))
+        self.assertEqual(extract_world.reach_levels(lists, {'b'}), dict(x=1))
+
+    def test_level_model(self):
+        fx = lambda av, mag, flags=0: dict(id='e%d' % av, mag=mag, archetype=0, av=av, av2=-1, flags=flags, school=-1, kw=[], conds=0)
+        def piece(i, value=10, level=1, slots=RING, type=2, fx=()):
+            return dict(id=i, level=level, ar=0.0, slots=slots, type=type, weight=1.0, value=value, socketable=False, fx=list(fx))
+        def levels(*g):
+            slots = [[dict(listLevel=x['level'], type=x['type'], value=x['value'], id=x['id'], fx=[compile_world.effect_fact(e) for e in x['fx']])
+                      for x in g if x['slots'] == m] for m in (RING, AMULET)]
+            compile_world.set_levels(slots)
+            return {r['id']: r['level'] for rows in slots for r in rows}
+        self.assertEqual(levels(piece('lone', fx=[fx(24, 100)])), dict(lone=1))
+        self.assertEqual(levels(piece('a'), piece('b', 20), piece('c', 20), piece('d', 30)), dict(a=1, b=26, c=26, d=50))   # ties share
+        self.assertEqual(levels(piece('low', level=40), piece('high', 20, level=3)), dict(low=40, high=50))
+        self.assertEqual(levels(piece('r', 10), piece('am', 99, slots=AMULET), piece('cloth', 99, type=0)), dict(r=1, am=1, cloth=1))
+        self.assertEqual(levels(piece('s', fx=[fx(24, 10)]), piece('b', fx=[fx(24, 40)]), piece('m', fx=[fx(25, 90)])), dict(s=1, b=50, m=1))
+        self.assertEqual(levels(piece('drain', fx=[fx(24, 90, 4)]), piece('gain', fx=[fx(24, 5)])), dict(drain=1, gain=1))
+
+    def test_beats_every_clause(self):
+        base = dict(level=1, type=2, slots=RING, rating=0.0, weight=1.0, value=10, gemHost=False, _v={})
+        beats = compile_world.gear_beats
+        self.assertTrue(beats(base, base))
+        self.assertFalse(beats(dict(base, level=2), base))
+        self.assertFalse(beats(dict(base, slots=RING | AMULET), base))
+        self.assertFalse(beats(base, dict(base, gemHost=True)))
+        self.assertFalse(beats(base, dict(base, value=11)))
+
+    def test_school_keyword_only_without_a_value(self):
+        e = dict(id='k', mag=20.0, archetype=0, av=129, av2=-1, flags=0, school=-1, kw=['MagicRestorationCost'], conds=0)
+        self.assertEqual(compile_world.effect_fact(e)['kind'], 'Other')
+        self.assertEqual(compile_world.effect_fact(dict(e, av=-1))['kind'], 'SchoolCost')
+
     def test_ahead_in_one_field_stays(self):
-        base = dict(level=1, ar=0.0, slots=RING, type=2, weight=1.0, value=10, socketable=False, fx=[])
+        base = dict(level=50, ar=0.0, slots=RING, type=2, weight=1.0, value=10, socketable=False, fx=[])
         drain = dict(id='d', mag=5.0, archetype=0, av=26, av2=-1, flags=4, school=-1, kw=[], conds=0)
         odd = dict(drain, id='o', av=57, flags=0)
         ids = lambda *g: sorted(r['id'] for r in compile_world.gear_table(list(g))[4])
