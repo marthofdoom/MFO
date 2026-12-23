@@ -96,7 +96,7 @@ MODEL = {"costCurve": ("engine", 1, "the engine's skill cost curve (id 26505, ca
          "leash": ("confidence", 1, "the pursuit leash is his confidence between fLeashMin and fLeashMax (Confidence.h LeashRadius), times the class factor; lab = 2256 all fight")}
 
 # ONE SWITCH OF THE SIMULATOR FOR SEVERAL KEYS: sim name -> {the keys' values, in ROWS order: the switch's value}. A combination that is not
-# here cannot be played: the check fails for the game's own values, and `--ship game | target` refuses to run. Slice SG-4 splits all of them.
+# here cannot be played: the check fails for the game's own values, and `--ship game | target` refuses to run. (SG-4 split the stealth roads and the estimates.)
 JOINT = {
     "classStyles": {(ON, ON): ON, (OFF, OFF): OFF},                                    # Data.h T2::c8 is the class style and the power share in one
 }

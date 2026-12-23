@@ -15,7 +15,7 @@ HOST-ONLY, standard library only. Drives the built simulator binary; never read 
 
 METHOD (one value at a time, so every number in the table has its own evidence):
   objective   J of `--classes <slug>` (the class's own scenarios and its natural fights), 48 fights per scenario and 24 natural
-              fights per seed, at the tuning target (the default roads, --stealth g3).
+              fights per seed, at the tuning target (ship_config.py train()).
   train       seeds 1..N (default 48). For each candidate value the per-seed J is compared with the baseline's per-seed J on
               the SAME seeds: mean paired difference d and its standard error se.
   accept      the best value is kept only when ALL of these hold:
@@ -151,11 +151,11 @@ def search_class(cls):
     train, hold = list(range(1, ARGS.seeds + 1)), list(range(1001, 1001 + ARGS.seeds))
     kept, rows = [], []   # kept = the --curve specs accepted so far
     for name, tmpl, shared, values in class_params(cls):
-        base_t = j_per_seed(cls, train, "g3", kept)
+        base_t = j_per_seed(cls, train, shipcfg.train(), kept)
         cands = []
         for v in values:
             spec = tmpl.format(c=cls, v=v)
-            d, se = paired(base_t, j_per_seed(cls, train, "g3", kept + [spec]))
+            d, se = paired(base_t, j_per_seed(cls, train, shipcfg.train(), kept + [spec]))
             cands.append((d, se, v, spec))
         cands.sort(key=lambda x: -x[0])
         d, se, v, spec = cands[0]
@@ -164,13 +164,13 @@ def search_class(cls):
         if not (d > 2 * se and d >= 0.30):
             row["why"] = "train: over 2 se but under the 0.30 J floor" if d > 2 * se else "train: does not beat noise"
         else:
-            hd, hse = paired(j_per_seed(cls, hold, "g3", kept), j_per_seed(cls, hold, "g3", kept + [spec]))
+            hd, hse = paired(j_per_seed(cls, hold, shipcfg.train(), kept), j_per_seed(cls, hold, shipcfg.train(), kept + [spec]))
             row["hold_d"], row["hold_se"] = round(hd, 3), round(hse, 3)
             if not (hd > 0 and hd > hse):
                 row["why"] = "holdout: not confirmed"
             else:
                 ok, allseeds = True, train + hold
-                for cfg in ("off", "shipped"):
+                for cfg in shipcfg.gates():
                     gd, gse = paired(j_per_seed(cls, allseeds, cfg, kept), j_per_seed(cls, allseeds, cfg, kept + [spec]))
                     row[cfg + "_d"], row[cfg + "_se"] = round(gd, 3), round(gse, 3)
                     if gd < -gse or gd < (-0.25 if cls in TIGHT else -0.5):
@@ -187,7 +187,7 @@ def search_class(cls):
         emit_run(cls, "sweep %s %s %s best %s (%s; train %+.2f J, se %.2f)" % (world_name(), cls, name, v, "passes on this world only" if row["accepted"] else "rejected: " + row["why"], d, se), kept)
         print("%-11s %-26s shared %-6s best %-6s train %+6.2f (se %.2f)%s  %s" % (
             cls, name, shared, v, d, se, ("  hold %+5.2f (se %.2f)" % (row["hold_d"], row["hold_se"])) if "hold_d" in row else "",
-            row["why"] + ("  off %+.2f shipped %+.2f" % (row.get("off_d", 0), row.get("shipped_d", 0)) if "off_d" in row else "")), flush=True)
+            row["why"] + "".join("  %s %+.2f" % (g, row[g + "_d"]) for g in shipcfg.gates() if g + "_d" in row)), flush=True)
     return {"class": cls, "kept": kept, "rows": rows, "values_tried": sum(len(p[3]) for p in class_params(cls))}
 
 
@@ -197,7 +197,7 @@ def knight_floor(cls, curves):
     if not shipcfg.is_on("taunt"):   # no foe is ever taunted: nothing to measure, never a number (tune_driver.py knight_floor reports guardAll%)
         return None
     out = {}
-    for cfg in ("g3", "shipped"):
+    for cfg in shipcfg.pair():
         num = den = 0.0
         for seed in range(1, 7):
             extra = ["--classes", cls, "--seed", str(seed), "--fights", "8", "--rating", "0"] + CONFIGS[cfg]
@@ -264,12 +264,12 @@ def moved(v, k):
 def wide_class(cls):
     knobs, _, _ = KNOBS
     probe = [1, 2, 3, 4, 5, 6]
-    base = j_per_seed(cls, probe, "g3")
+    base = j_per_seed(cls, probe, shipcfg.train())
     live = []
     for name, tmpl, v in knobs:   # LIVENESS: does moving the knob change ANY of six seeds' J, and by how much
         best = 0.0
         for k in (0.67, 1.5):
-            d = [y - x for x, y in zip(base, j_per_seed(cls, probe, "g3", [tmpl.format(c=cls, v=moved(v, k))]))]
+            d = [y - x for x, y in zip(base, j_per_seed(cls, probe, shipcfg.train(), [tmpl.format(c=cls, v=moved(v, k))]))]
             if any(abs(x) > 1e-9 for x in d):
                 best = max(best, abs(sum(d) / len(d)), 1e-6)
         if best > 0.0:
@@ -279,12 +279,12 @@ def wide_class(cls):
     train, hold = list(range(1, ARGS.seeds + 1)), list(range(1001, 1001 + ARGS.seeds))
     kept, rows = [], []
     for sens, name, tmpl, v in live[:ARGS.top]:   # most sensitive first; an accepted value is carried into the next sweep
-        base_t = j_per_seed(cls, train, "g3", kept)
+        base_t = j_per_seed(cls, train, shipcfg.train(), kept)
         cands = []
         for k in (0.5, 0.75, 1.33, 2.0):
             nv = moved(v, k)
             spec = tmpl.format(c=cls, v=nv)
-            d, se = paired(base_t, j_per_seed(cls, train, "g3", kept + [spec]))
+            d, se = paired(base_t, j_per_seed(cls, train, shipcfg.train(), kept + [spec]))
             cands.append((d, se, nv, spec))
         cands.sort(key=lambda x: -x[0])
         d, se, nv, spec = cands[0]
@@ -293,13 +293,13 @@ def wide_class(cls):
         if not (d > 2 * se and d >= 0.30):
             row["why"] = "train: over 2 se but under the 0.30 J floor" if (d > 2 * se and se > 0) else "train: does not beat noise"
         else:
-            hd, hse = paired(j_per_seed(cls, hold, "g3", kept), j_per_seed(cls, hold, "g3", kept + [spec]))
+            hd, hse = paired(j_per_seed(cls, hold, shipcfg.train(), kept), j_per_seed(cls, hold, shipcfg.train(), kept + [spec]))
             row["hold_d"], row["hold_se"] = round(hd, 3), round(hse, 3)
             if not (hd > 0 and hd > hse):
                 row["why"] = "holdout: not confirmed"
             else:
                 ok, allseeds = True, train + hold
-                for cfg in ("off", "shipped"):
+                for cfg in shipcfg.gates():
                     gd, gse = paired(j_per_seed(cls, allseeds, cfg, kept), j_per_seed(cls, allseeds, cfg, kept + [spec]))
                     row[cfg + "_d"], row[cfg + "_se"] = round(gd, 3), round(gse, 3)
                     if gd < -gse or gd < (-0.25 if cls in TIGHT else -0.5):
@@ -316,7 +316,7 @@ def wide_class(cls):
         emit_run(cls, "wide %s %s %s %s -> %s (%s; train %+.2f J, se %.2f)" % (world_name(), cls, name, v, nv, "passes here only" if row["accepted"] else "rejected: " + row["why"], d, se), kept)
         print("%-11s %-34s probe %5.2f  shared %-8g best %-8g train %+6.2f (se %.2f)%s  %s" % (
             cls, name, sens, v, nv, d, se, ("  hold %+5.2f (se %.2f)" % (row["hold_d"], row["hold_se"])) if "hold_d" in row else "",
-            row["why"] + ("  off %+.2f shipped %+.2f" % (row.get("off_d", 0), row.get("shipped_d", 0)) if "off_d" in row else "")), flush=True)
+            row["why"] + "".join("  %s %+.2f" % (g, row[g + "_d"]) for g in shipcfg.gates() if g + "_d" in row)), flush=True)
     return {"class": cls, "kept": kept, "rows": rows, "knobs": len(knobs), "dead": dead, "live": [[n, round(x, 3)] for x, n, _, _ in live],
             "searched": len(rows), "values_tried": 4 * len(rows)}
 
@@ -362,31 +362,31 @@ def cmd_global():
 
     def one(name):
         shared, values = GLOBAL_PARAMS[name]
-        base = j_per_seed(scope, train, "g3", curves)
+        base = j_per_seed(scope, train, shipcfg.train(), curves)
         cands = []
         for v in values:
-            d, se = paired(base, j_per_seed(scope, train, "g3", curves, "%s=%s" % (name, v)))
+            d, se = paired(base, j_per_seed(scope, train, shipcfg.train(), curves, "%s=%s" % (name, v)))
             cands.append((d, se, v))
         best = max(cands)
         row = {"param": name, "shared": shared, "best": best[2], "train_d": round(best[0], 3), "train_se": round(best[1], 3),
                "sweep": [[c[2], round(c[0], 3), round(c[1], 3)] for c in sorted(cands, key=lambda x: x[2])], "verdict": "kept: does not beat noise"}
         if best[0] > 2 * best[1] and best[0] >= 0.30:   # the SAME rule as a per-class value (the docstring's): 2 se and 0.30 J
             st = "%s=%s" % (name, best[2])
-            hd, hse = paired(j_per_seed(scope, hold, "g3", curves), j_per_seed(scope, hold, "g3", curves, st))
+            hd, hse = paired(j_per_seed(scope, hold, shipcfg.train(), curves), j_per_seed(scope, hold, shipcfg.train(), curves, st))
             row["hold_d"], row["hold_se"] = round(hd, 3), round(hse, 3)
             row["verdict"] = "holdout: not confirmed"
             if hd > 0 and hd > hse:
-                row["verdict"] = "BEATS NOISE at g3"
-                for cfg in ("off", "shipped"):
+                row["verdict"] = "BEATS NOISE at %s" % shipcfg.train()
+                for cfg in shipcfg.gates():
                     gd, gse = paired(j_per_seed(scope, train + hold, cfg, curves), j_per_seed(scope, train + hold, cfg, curves, st))
                     row[cfg + "_d"], row[cfg + "_se"] = round(gd, 3), round(gse, 3)
                     if gd < -gse or gd < -0.5:
-                        row["verdict"] = "beats noise at g3 but LOSES at %s" % cfg
+                        row["verdict"] = "beats noise at %s but LOSES at %s" % (shipcfg.train(), cfg)
         emit_run(scope, "sweep %s global %s best %s (%s; train %+.2f J, se %.2f)" % (world_name(), name, best[2], row["verdict"], best[0], best[1]),
                  curves, "%s=%s" % (name, best[2]) if row["verdict"].startswith("BEATS") else None)
         print("%-20s shipped %-7s best %-7s train %+5.2f (se %.2f)%s  %s   sweep %s" % (
             name, shared, best[2], best[0], best[1], ("  hold %+5.2f (se %.2f)" % (row["hold_d"], row["hold_se"])) if "hold_d" in row else "",
-            row["verdict"] + ("  off %+.2f shipped %+.2f" % (row.get("off_d", 0), row.get("shipped_d", 0)) if "off_d" in row else ""),
+            row["verdict"] + "".join("  %s %+.2f" % (g, row[g + "_d"]) for g in shipcfg.gates() if g + "_d" in row),
             " ".join("%s:%+.2f" % (c[0], c[1]) for c in row["sweep"])), flush=True)
         return row
     res = list(POOL.map(one, params))
@@ -435,7 +435,7 @@ def cmd_floor():
     for cls in sorted(KNIGHTS):
         own = [c for c in curves]
         o, w = knight_floor(cls, []), knight_floor(cls, own)
-        print("%-14s guard under 2+ own-taunted foes: default %5.1f -> %5.1f   as shipped %5.1f -> %5.1f" % (cls, o["g3"], w["g3"], o["shipped"], w["shipped"]))
+        print("%-14s guard under 2+ own-taunted foes: %s %5.1f -> %5.1f   %s %5.1f -> %5.1f" % ((cls,) + sum(((n, o[g], w[g]) for g, n in zip(shipcfg.pair(), ("default", "as shipped") if shipcfg.train() == "g3" else shipcfg.pair())), ())))
         ok &= min(w.values()) >= 60.0
     print("KNIGHT FLOOR (>= 60%%) %s" % ("PASS" if ok else "FAIL"))
     return 0 if ok else 1

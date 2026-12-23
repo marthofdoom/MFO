@@ -22,7 +22,7 @@ only allowed to exist while `check` says it answers like them. Nothing here is p
 | `defects.py` | planted defects in the text of `Dense.h` and `Tables.h`, the reviews' too. A row is judged by `check`, or by `bits` where the row says so |
 | `shards.sh` | `check` on a list of specs in shards, one table, the edges judged over all shards AND, by `check` itself, in each one (3 and one in 100,000 of its own boards): stricter than one run |
 | `decide.cpp`, `decide_dev.hip`, `Decide.h` | the card against the host, and its time held (`--hold 60 --duty 0.75`) |
-| `rec.py` | records the boards with the tune's and the oracle's own commands, built from `tune_driver.py`, and the oracle check's generated set (`--groups draw`) |
+| `rec.py` | records the boards with the tune's and the oracle's own commands, built from `tune_driver.py`, and the oracle check's generated set (`--groups draw`). `--ship game` by default: every cell as the game ships, the pooled runs at `target`, and `extra.taunt*` / `extra.legacy-roads` for the rules of roads that ship OFF. `--ship legacy` is the old corpus |
 | `host.sh`, `build.sh`, `smemcheck.sh` | builds. `build.sh` runs smemcheck and the private memory gate itself |
 
 ## Run
