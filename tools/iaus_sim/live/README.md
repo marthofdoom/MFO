@@ -6,6 +6,7 @@ Host-only. Nothing here is in the DLL. Four small programs around `tools/iaus_si
 |---|---|
 | `run_round.py` | starts or resumes one tune round, inside one systemd user scope, and writes the tuning files when it ends. `--round <name>` runs a manifest of `../rounds/` on the live table |
 | `table.py` | THE LIVE TABLE (CA-1): the record of what ships and the base every round's delta is applied onto. Seed, show, apply, drop, remove, write the game files |
+| `playpause.py` | pause while a game runs, and the pause by hand: held by `run_round.py`, from `<out>/pause_while_play` and `<out>/hand_pause` |
 | `priority.py` | the priority level table, and get / set of a round's level, cores and pause while it runs |
 | `gen_class_files.py` | a finished round's `summary.json` to per-class `MFO_Tuning/<class>.txt` files |
 | `watch.py` | prints what a round is doing. Read-only |

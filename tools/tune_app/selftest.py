@@ -19,6 +19,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--runs", nargs="*", default=[])
     ap.add_argument("--shot")
+    ap.add_argument("--shots", help="directory for the simple window's screenshots (every view, light and dark)")
+    ap.add_argument("--home-only", action="store_true", help="only the simple window's checks (selftest_home.py)")
     A = ap.parse_args()
     ok = True
 
@@ -27,6 +29,11 @@ def main():
         ok &= bool(cond)
         print(("PASS " if cond else "FAIL ") + name + (" " + str(extra) if extra else ""))
 
+    import selftest_home
+    if A.home_only:
+        selftest_home.run(check, A.shots)
+        print("ALL PASS" if ok else "FAILED")
+        sys.exit(0 if ok else 1)
     for d in A.runs:
         e = runreader.parse_log(os.path.join(d, "progress.log"))
         s = runreader.summary(d)
@@ -541,6 +548,7 @@ def main():
             w.grab().save("%s-%d-%s.png" % (base, i, w.tabs.tabText(i).split()[0].lower()))
     for d in (scope_out, rem, nu, fresh, ref, wd):
         shutil.rmtree(d, ignore_errors=True)
+    selftest_home.run(check, A.shots)
     sys.exit(0 if ok else 1)
 
 

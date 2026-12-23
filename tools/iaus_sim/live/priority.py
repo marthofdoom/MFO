@@ -109,7 +109,7 @@ def nproc(out=None):
 def parse_ranges(rng):
     """A systemd CPU range ("0-7", "0,2-3") -> sorted list of ints. ValueError when malformed."""
     cpus = set()
-    for part in str(rng).split(","):
+    for part in str(rng).replace(" ", ",").split(","):   # `systemctl show` separates the ranges of EffectiveCPUs with spaces
         a, _, b = part.strip().partition("-")
         lo, hi = int(a), int(b or a)
         if lo > hi or lo < 0:

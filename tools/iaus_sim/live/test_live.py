@@ -21,6 +21,9 @@ import tune_driver as T  # noqa: E402
 L = T.livetab   # tools/iaus_sim/live/table.py (CA-1), the driver's own copy of the module
 
 CELLS38 = T.CELLS15 + T.NEW_CELLS
+# a game really running on this machine, or a hand pause, must not freeze the stand-in rounds (playpause.py)
+os.environ["MFO_PLAY_DETECT"] = "0"
+os.environ["MFO_PAUSE_ALL"] = "/nonexistent/no-pause"
 BASE = tempfile.TemporaryDirectory(prefix="mfo-live-test-")   # every directory a test makes lives here and goes with the process
 
 
