@@ -31,6 +31,8 @@ def measure(a):
     cmd = [a.bin, "--no-json", "--threads", str(a.jobs), "--seeds", ",".join(str(s) for s in range(a.seed0, a.seed0 + a.seeds)), "--potion-calib", str(a.fights)]
     if a.list:
         cmd += ["--list", a.list]
+    if a.posture_default:
+        cmd += ["--posture-default", a.posture_default]
     if a.classes:
         cmd += ["--classes", a.classes]
     for c in (a.curves or "").split():
@@ -70,6 +72,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--bin", required=True)
     ap.add_argument("--list")
+    ap.add_argument("--posture-default", help="LoreRim.combatmods.json, as the round's own runs name it (tune_driver.py posture_args): the race and weapon tables of a world without a posture meter")
     ap.add_argument("--classes", help="comma list; default every class cell")
     ap.add_argument("--curves", help="space-separated --curve specs (the drink behaviour the table is measured under)")
     ap.add_argument("--set", help="a --set string")

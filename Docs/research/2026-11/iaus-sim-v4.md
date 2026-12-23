@@ -3073,3 +3073,123 @@ A configuration IS a mode: `target` is `--ship target` after the round's own `--
 
 **The test**: `--ship-test` (`ShipTest.h`, 30 rows, on the built-in data or any `--list`), in `SIM_CLITEST` and `test_ship.py`.
 **TO MIRROR ANOTHER NUMBER:** a global in `Data.h`, one `SHIP_NUM` / `SHIP_INT` line in `Ship.h`, one `fight` row in `ship_rows.py`, `ship_table.py --write`, a row in `ShipTest.h` that moves it. A number without a key: one row of `CONSTS`.
+
+## 36. The price of a blocked hit and a posture meter in every world (posture-and-chaos-plan.md slice A, branch `feat/sim-posture`, 2026-12-23)
+
+marth, 2026-12-22: "Id implement the same system lorerim uses in the sim for EVERY game. Which is essentially a posture meter, it takes stamina and posture to block", then "Sorry not to blovck, to take a hit while blocking". So raising and holding a guard is free, and a HIT taken behind it costs stamina and posture.
+
+### 36.1 The switches (`Ship.h`, start values in `Data.h`)
+
+| Switch | `--ship legacy` | `--ship game` | What it is |
+|---|---|---|---|
+| `blockStamina` | off | engine | A blocked hit costs `fStaminaBlockBase + fStaminaBlockDmgMult x blocked share x damage + fStaminaBlockStaggerMult x stagger`. A bash costs `fStaminaBashBase` (20 before) |
+| `blockStaggerTerm` | 0 | 0 | MODEL. The stagger figure of that formula: a plain swing has none, a power attack's is not modelled |
+| `guardBreak` | off | model | MODEL, the owner's rule: a blocked hit that leaves no stamina drops the guard. His own AI raises none without stamina for one plain blow of the foe he faces. MFO's held guard asks for none at the raise, as in the game (36.8) |
+| `ownGuard` | lab | engine | A fighter's own AI raises his guard at the engine's chance, followers and foes alike (36.7). lab = a roll of the lab's own when a foe's swing starts |
+| `ownGuardHold` | 2.5 | 2.5 | MODEL. The cap in seconds on how long that guard is held |
+| `ownGuardAsk` | 0.75 | 0.75 | MODEL. He rolls for it once per so many seconds of his last blow |
+| `posture` | list | all | off = the vanilla stagger model. list = a list's own Chocolate Poise, nothing elsewhere. all = a world without one plays LoreRim's figures |
+
+`legacy` plays `list`, not `off`: the lab before already gave LoreRim its meter.
+
+### 36.2 The engine's formula, and what was wrong in the plan
+
+FACT by reading 1.6.1170 (not yet seen running): `0x1404184d0`, called once, at `0x1406b86f9`, only while the blocker has stamina. AE 44014 (`0x1407dbd20`) writes the damage it reads (`HitData +0x54`) before armor (`0x1407dbebd`) and before the block (`0x1407dc183`). `+0x5C` is the blocked share, `+0x68` the blow's stagger after the block's own resistance.
+
+The winning values, from each list's compiled GMSTs (the plan's table took 10 for a base that Skyrim.esm sets to 0):
+
+| | base | x damage | x stagger | bash | a blow of 40, 60% blocked, stagger 0.25 |
+|---|---|---|---|---|---|
+| Skyrim.esm | 0 | 0.25 | 5 | 35 | 7.25 |
+| Tuxborn | 10 | 0.25 | 5 | 39.99 | 17.25 |
+| LoreRim | 0 | 0.10 | 5 | 20 | 3.65 |
+
+So on LoreRim the stamina side is cheap (2.4 for that blow without a stagger figure) and its posture meter does the work.
+
+### 36.3 The posture meter
+
+`Load.h` `ApplyPosture`, once, after the world's data. A list's own settings always stand. A world without a meter gets `Data.h` `kPostureDefault` (LoreRim's fourteen numbers) and, with `--posture-default <LoreRim.combatmods.json>`, its race and weapon tables. The driver passes that file and its hash is in the store key. The mode line and the headline say `posture=default(LoreRim)`, or `(LoreRim, no race or weapon table)`.
+Under `all` LoreRim's Break Stagger bars a new stagger for 2.0 s after one ended (2.5 s for the player). MODEL: only the settings were read.
+A `.combatmods.json` from before this slice (no `modsSchema` 2) is refused under `all`, by the simulator and by the driver, and still plays under `legacy`.
+
+### 36.4 The round
+
+- **`posturecheck`**, after the last stage: the final table and the incumbent play the same paired seeds (its own, from 11001) once more with `posture=off`. A list with a posture meter of its own is left out: nobody there plays without it.
+  - **A cell fails** when Holm at 0.05 over every cell tested finds it worse AND it loses at least 0.15 J. Its values are held, and the joint gate runs again without them.
+  - **A failing cell with no value of its own** has nothing to hold. It keeps the incumbent rows it plays already, the rest of the table ships, and the loss is an open decision (the shared or the companions' values do it).
+  - **A world fails** when its cells together, one mean a seed, lose by more than 2 standard errors. Only that holds the whole table.
+- `potion_worth.py` takes `--posture-default` like every other run of the round, and the file's hash is in the worth table's stamp.
+- The summary prints the guard table per world: blows met by the guard, stamina when one lands, what it takes, guard breaks as a share of the blocked hits.
+- With either switch on, `--baseline` rows `blk/f`, `blkSp%`, `blkCost`, `guardBrk/f`, `guardBrk%`, `blkAll/f`, `guardBrkAll/f`, `blkNoSp/f`, and with `--guard-why` a seventh reason `ung2pay%`.
+
+### 36.5 A look, not a result (before the fix round: the numbers of 36.7 replace the guard columns)
+
+16 seeds a cell, `--world v4`, train places, field books, legacy potion prices, the shipped table. "On" is `--ship game`, "off" takes all three switches back (`blockStamina=off,guardBreak=off,posture=list`). J is on minus off, paired, with its standard error. The knight's guard columns, over 96 natural fights:
+
+| World | melee-off | ranged-off | mage-off | knight | Knight: blows guarded, on / off | blocked hits a fight | stamina when one lands | it takes | guard breaks |
+|---|---|---|---|---|---|---|---|---|---|
+| built-in | +1.48 (1.99) | +0.64 (2.42) | +2.24 (2.20) | +0.26 (1.01) | 3.4% / 4.4% | 0.12 | 49% | 6.1 | 0 |
+| Vanilla | +0.93 (1.16) | -0.20 (0.84) | +1.73 (0.81) | +2.20 (0.69) | 4.4% / 2.2% | 0.05 | 52% | 4.7 | 0 |
+| Tuxborn | -1.00 (1.37) | +0.77 (1.75) | +1.75 (2.08) | +2.24 (0.66) | 4.4% / 4.4% | 0.08 | 43% | 14.4 | 0.006 a fight (7.7% of them) |
+| LoreRim | -0.02 (0.74) | +0.77 (0.96) | -1.45 (1.26) | -1.09 (0.69) | 9.0% / 10.3% | 0.17 | 60% | 4.4 | 0.002 a fight (1.2%) |
+
+- **Guards are rare here**: a classless follower blocks 0 to 0.02 hits a fight, a knight 0.05 to 0.17, everybody together 0.15 to 0.7. So the price of a blocked hit and the guard break (at most 0.4 J, inside its error) decide next to nothing today. What moves a knight in a list without a meter is the meter itself.
+- `posturecheck` on real fights, the shipped knight table made worse, 192 paired seeds: his attack weight at 0.3 is flagged (-1.26, se 0.27). His Block weight at 0.2 is not, because it costs him nothing (+0.05, se 0.03).
+
+### 36.6 Not in the simulator
+
+The block share from the list's GMSTs (MFO-B1107), Parrying RPG (B1108), the poise perks (B1109), the posture fact for IAUS (B1110), w0's cost (B1111), the length of a poise stagger (B1112), the stagger figure of a power attack (B1114), a stagger spell on a dragon (B1115), the engine's guard as an ANSWER to a blow and its real asking rate (B1120), w0's own guard (B1121).
+**TO CHANGE WHAT A BLOCKED HIT COSTS:** `World.h` `PayBlock` / `BlockCost`. **WHEN A GUARD IS REFUSED:** `CanGuard` (his own AI's). **WHEN HE GUARDS BY HIMSELF:** `OwnGuard`, how long `OwnHold`, what ends it `OwnGuardStep`. **THE DEFAULT METER:** `Data.h` `kPostureDefault`. Tests: `ShipTest.h`, the block "the price of a blocked hit".
+
+### 36.7 A fighter's own guard (`ownGuard`, the fix round, 2026-12-23)
+
+READ in 1.6.1170 (sha256 f40f02fa...), not yet seen running:
+
+| What | Where | Rule |
+|---|---|---|
+| Chance | `0x1408dce60`, rolled at `0x14041fd40` | lerp(`fCombatBlockChanceMin`, `Max`, the style's defence) x (a shield ? 1 : `fCombatBlockChanceWeaponMult`) |
+| Start test | `0x14086ae30` | the target fights hand to hand (`0x140853d80`), faces him (`0x140852c30`), is not blocking (`0x14069c3e0`, by its use), is not backing off, and is near enough (`0x1408dcec0`) |
+| Time | `0x1408dcfe0` | lerp over `fCombatBlockTimeMin` / `Mid` / `Max` by 2 x defence - 1 |
+| Early end | `0x14086b0e0`, `0x1408dcf50` | past lerp(`fCombatBlockStopDistanceMin`, `Max`, defence) + radii + reach |
+| Asking | tree builder `0x14086b780` | a repeat with a 0.25 s idle, in a slot BESIDE the melee slot |
+
+| | chance min / max | x without a shield | time min / mid / max |
+|---|---|---|---|
+| Vanilla | 0 / 1 | 0.25 | 4 / 8 / 10000 |
+| Tuxborn | 0 / 1 | 0.25 | 4 / 8 / 16 |
+| LoreRim | 0.4 / 0.5 | 1 | 1.25 / 2.5 / 5 |
+
+**Two MODELS, because how the block slot and the melee slot share his body was not read:** before each blow he rolls once per 0.75 s that his last blow took (at least once), and the time is capped at 2.5 s. One Deck log line settles both (MFO-B1119).
+- The time of the blow matters: asked once a blow, whatever its length, a two-handed follower on Tuxborn blocked 2.7% and a one-handed one 5.3%.
+- One place for everybody: `World.h` `OwnGuard`, called from `Brain` before the blow is chosen. The player model keeps the lab's roll.
+- After a guard comes the blow, so a chance of 1 never ends his blows.
+- A cast or a stream on his left hand, a bow drawn or spells in his hands: no guard. MFO's own held guard takes over his, and so does any other action.
+- The draw is a hash of the fight, the body and his own count of asks: no new draw site, nothing taken from the fight's streams, and two arms that part in time still draw alike.
+- A list file without these settings is refused under `engine`, like the stamina settings.
+
+**A look, not a result** (`_tuning/posture/look2.py`, 16 seeds a cell, `--ship game`, `ownGuard=engine` minus `lab`, paired, standard error in brackets):
+
+| World | melee-off | ranged-off | mage-off | knight |
+|---|---|---|---|---|
+| built-in | +2.82 (1.58) | +5.15 (1.35) | +5.63 (1.41) | -2.46 (0.92) |
+| Vanilla | +1.00 (0.57) | +0.64 (0.51) | -0.96 (0.85) | -0.74 (0.49) |
+| Tuxborn | -0.30 (1.15) | -0.69 (0.75) | -0.29 (1.41) | -2.98 (0.53) |
+| LoreRim | -0.03 (1.60) | +1.03 (1.46) | -0.08 (1.18) | -0.89 (1.42) |
+
+Melee blows that met a guard, out of all that landed on a man with something to block with (256 natural fights). Followers without a shield are the classless melee cell's party, with a shield the knight; foes are those of the classless melee cell:
+
+| World | follower, shield | follower, no shield | foe, shield | foe, two-handed | foe, one-handed | the knight before (`lab`, all blows on him) |
+|---|---|---|---|---|---|---|
+| built-in | 34.3% | 7.9% | none | 27.5% | 18.6% | 3.8% |
+| Vanilla | 29.2% | 6.4% | 15.2% | 7.2% | 4.0% | 4.1% |
+| Tuxborn | 26.7% | 6.9% | 25.2% | 5.6% | 3.4% | 4.7% |
+| LoreRim | 31.1% | 14.6% | 22.6% | 17.6% | 11.7% | 9.9% |
+
+**The fit.** The classless cell carries a one-handed weapon, so a private build gave it a two-handed one (`look2h.txt`): on Tuxborn **6.5%** of the melee blows on it meet a guard (Deck 2026-12-22: 5 to 9%, Adelinda 8.8%, Cicero 4.4%). Vanilla 5.6%, LoreRim 11.3%, built-in 7.4%. That is one seed of 256 fights with about 13 blocked blows on the subject, and the Deck's 8.8% is 28 of 320 (standard error 1.6): a rough fit, not a measurement. The Deck fixes one number, not two: a cap of 1.5 s with a try each 0.5 s gives 5.3%, 4 s with a try a second 6.0%.
+- What it moves: the shipped knight loses 0.7 to 3 J, about 5 standard errors on Tuxborn. The guard itself costs it (Opus re-check, 12 seeds, Tuxborn): he guards 16% of his time, deals 20% less and takes 12% less; with only the party guarding he loses 5.2 (0.9), with only the foes guarding he gains 2.3 (1.1). So what a shield is worth hangs on the two models below the fit, not on the blocked share alone (MFO-B1122). The classless cells gain on the built-in world and stay near their errors on the lists.
+
+**The recoil off a shield is no stagger:** it has its own path (`Stagger(.., recoil)`), and Break Stagger's bar counts from `staggerEnd`, which only a real stagger writes. So blocking a man no longer makes him immune for 2 s.
+
+### 36.8 MFO's held guard and stamina
+
+Harbinger's hold asks for no stamina at the raise (`CombatMoveBlock.cpp` `CannotGuard`) and ends when the guard is down and stamina is 0 (`:447`). The simulator now does the same: the raise is free, the blow that leaves none drops the guard, then MFO's 1.5 s rest. No dead loop: at no stamina for a whole minute, with a blow a second, he raises 30 times and all 30 meet a blow (`ShipTest.h`). A guard of his own AI that breaks starts no rest: that rest is MFO's rule.

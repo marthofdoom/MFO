@@ -444,6 +444,7 @@ namespace Sim {
             const float dx = x.c.x - tg->c.x, dy = x.c.y - tg->c.y, l = std::max(1.0f, std::hypot(dx, dy));
             c.goalX = x.c.x + dx / l * 500.0f; c.goalY = x.c.y + dy / l * 500.0f; c.moveUntil = F.now + 2.0; c.sprint = false; c.moveFight = false; if (subj) ++t.grounds; return Fired::Yes; }
         case Family::Block: {
+            // No stamina is asked at the raise: MFO's hold asks none (Harbinger CombatMoveBlock.cpp CannotGuard), and it ends when a blow leaves him none (World.h PayBlock). No dead loop: each raise meets one blow, then the rest.
             if (!g_t2.block) { if (bodyHeld) return Fired::Declined; x.act = Act::Block; x.blockUntil = F.now + 1.5; x.actEnd = x.blockUntil; x.hitAt = -1; x.actIaus = true; x.c.blocking = true; if (subj) ++t.blocks; return Fired::Yes; }   // the lab's own 1.5 s guard of section 26 (--roads block before batch S)
             // THE HELD GUARD (Harbinger ch.31 kCombatMove_Block, ABI v43; apmf/BlockClaims.cpp, Q-melee-1 / Q-melee-3). FACT (that file and
             // MFO.ini): one raise holds fBlockHoldSeconds (Data.h g_blockHold); asking again past 60% of the window renews it, at most once
@@ -465,7 +466,7 @@ namespace Sim {
             return Fired::Yes; }
         case Family::BackOff: return BeginShortRun(F, ci, 2) ? Fired::Yes : Fired::Declined;
         case Family::Step:    return BeginShortRun(F, ci, 3) ? Fired::Yes : Fired::Declined;
-        case Family::Bash: { if (!tg || !Fight::Up(*tg) || tg->Party()) return Fired::Invalid; if (bodyHeld || x.c.sp < 20.0f || Fight::Dist(x, *tg) > F.Reach(x) * 1.1f) return Fired::Declined;
+        case Family::Bash: { if (!tg || !Fight::Up(*tg) || tg->Party()) return Fired::Invalid; if (bodyHeld || x.c.sp < F.BashCost() || Fight::Dist(x, *tg) > F.Reach(x) * 1.1f) return Fired::Declined;
             F.StartSwing(x, *tg, Act::Bash, true); if (subj) ++t.bashes; return Fired::Yes; }
         case Family::Regroup: { if (!tg || !Fight::Up(*tg) || !tg->Party()) return Fired::Invalid; if (bodyHeld) return Fired::Declined;
             c.goalX = tg->c.x - 110.0f; c.goalY = tg->c.y + (x.c.y > tg->c.y ? 100.0f : -100.0f); c.moveUntil = F.now + 4.0; c.sprint = false; c.moveFight = true; if (subj) ++t.regroups; return Fired::Yes; }

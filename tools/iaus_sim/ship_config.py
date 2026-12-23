@@ -82,16 +82,25 @@ def pair():
 def config_flags(name, mode=None):
     """THE switches of a configuration (on top of the ship mode's). A target that is the game itself is the game's command, so it runs once (same_as)."""
     m = mode or STATE["mode"]
+    name, _, extra = name.partition("+")   # with_set
+    if extra:
+        return config_flags(name, m) + ["--ship-set", extra]
     if name not in names(m):
         raise SystemExit("unknown configuration %r under --ship %s (%s)" % (name, m, ", ".join(names(m))))
     return list(LEGACY[name] if m == "legacy" else SHIPPED["shipped" if STATE["one"] else name])
 
 
+def with_set(name, sets):
+    """A configuration with one of the simulator's switches moved on top (`shipped+posture=off`): the name of a check's arm, never of a round's."""
+    return "%s+%s" % (name, sets)
+
+
 def same_as(name):
     """The first configuration with the same switches as `name` in the mode in force. Equal switches are ONE command: it is run once and filed
     under that name (the store key), and its result counts for every name."""
+    name, plus, extra = name.partition("+")
     mine = config_flags(name)
-    return next(n for n in names() if config_flags(n) == mine)
+    return next(n for n in names() if config_flags(n) == mine) + plus + extra
 
 
 def shared_names():

@@ -76,7 +76,8 @@ namespace Sim::GpuRec {
             for (const Body& x : F.b) if (x.nav.tri < 0 || x.airborne || x.perch || x.spec->dragon) return;   // the slice has no flight
             if (F.b.size() > 24) return;
             if (!haveRules) { haveRules = true; const Rules& r = F.D->rules; const PoiseRules& p = F.D->poise;
-                rules = { r.armorScale, r.armorMax, r.armorBasePiece, r.diffToPC, r.diffByPC, r.blockPowMult, r.bleedoutDefault, r.delayHp, r.delayMp, r.delaySp, r.rangedMin, r.rangedDist, r.maxResist, p.regen, p.toPC, p.toNPC, p.on ? 1 : 0 }; }
+                rules = { r.armorScale, r.armorMax, r.armorBasePiece, r.diffToPC, r.diffByPC, r.blockPowMult, r.bleedoutDefault, r.delayHp, r.delayMp, r.delaySp, r.rangedMin, r.rangedDist, r.maxResist, p.regen, p.toPC, p.toNPC, p.on ? 1 : 0,
+                          g_blockStamina ? r.staBlockBase : 0.0f, g_blockStamina ? r.staBlockDmg : 0.0f, g_blockStamina ? r.staBlockStagger : 0.0f, F.BashCost(), p.immuneNpc, p.immunePc, g_guardBreak }; }
             const auto [it, fresh] = places.try_emplace(F.env, static_cast<int>(placeList.size())); if (fresh) placeList.push_back(F.env);
             W0::FightR f; f.place = it->second; f.body0 = static_cast<std::int32_t>(bodies.size()); f.bodies = static_cast<std::int32_t>(F.b.size());
             for (const Body& x : F.b) { W0::BodyR b; b.spec = Spec(F, x); b.x = x.c.x; b.y = x.c.y; b.z = x.c.z; b.tri = x.nav.tri; b.dmgScale = x.dmgScale; b.potions = x.role == Role::Player ? x.potions : 0; bodies.push_back(b); }

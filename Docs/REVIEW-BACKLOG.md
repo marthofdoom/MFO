@@ -5183,6 +5183,59 @@ Until then `sim_ready` is off and the tuner holds every round.
 ### MFO-B1106 SEV-5 (coordinator, SG-3 data install) compile_world.py writes its output in an order that can change from run to run
 `Tuxborn.sim.json` `follower.perks.stealth` has a key order that depends on PYTHONHASHSEED (the values are identical), so a rebuild can change the file's hash and with it every result key. Fix: sort it.
 
+### MFO-B1107 SEV-4 (coder of slice A, `feat/sim-posture`) the blocked share is the lab's own, not the list's
+`tools/iaus_sim/World.h` `BlockShare` (0.45 + 0.30 x skill with a shield, 0.30 + 0.20 without). The engine's is `0x140418150` in 1.6.1170: `fShieldBaseFactor` / `fShieldScalingFactor` with the shield's rating, `fBlockWeaponBase` / `fBlockWeaponScaling` with the weapon's damage, x `fBlockPowerAttackMult`, perk entry 0x27, cap `fPlayerMaxResistance`. All of these GMSTs are in the compiled lists already (weapon base .5 LoreRim, .2 Tuxborn, .3 vanilla). It moves every fight with a guard: its own slice.
+
+### MFO-B1108 SEV-5 (coder of slice A) Parrying RPG is not in the simulator
+LoreRim's timed blocks and what they give back. Its plugin was not read.
+
+### MFO-B1109 SEV-5 (coder of slice A) poise perks and the KID file are not in the posture meter
+LoreRim adds poise through perks and keywords on top of race and armor. `extract_combat_mods.py` reads the settings and the race and weapon tables only, so an armored specialist has less posture here than in the game.
+
+### MFO-B1110 SEV-4 (coder of slice A) IAUS cannot see posture
+His and his foe's meter decide whether the next blow staggers. The fact needs a Harbinger reader of Chocolate Poise. The simulator tells IAUS nothing about it either, so nothing is tuned on a fact the game lacks.
+
+### MFO-B1111 SEV-4 (coder of slice A) the GPU bench w0 does not play the cost of a blocked hit, the guard break or the bar on staggers
+Recorded in `tools/gpu/w0/WorldFile.h` `RulesR` (layout `W0WORLD3`, an older file is refused), not read by `w0/World.h`. To close with the re-record of SG-5.
+
+### MFO-B1112 SEV-4 (coder of slice A) how long a poise stagger lasts is the lab's
+`tools/iaus_sim/World.h` `PoiseHit`: 0.5 to 1.5 s by the size of the blow. Chocolate Poise plays its own stagger levels. Break Stagger's shrinking times (4000 ms less 1000 a stagger for an NPC) are in the extract and not played. The Deck lines of the plan's section 5 settle both.
+
+### MFO-B1113 SEV-5 (coder of slice A) CLOSED under `--ship game` by `ownGuard=engine` (fix round, iaus-sim-v4.md 36.7)
+Was: how long a foe holds his guard is the lab's (`tools/iaus_sim/World.h` `StartSwing`: until 0.15 s after the blow). Now the engine's time under a cap. What is left of it is MFO-B1119 and MFO-B1120.
+
+### MFO-B1114 SEV-4 (coder of slice A) the stagger part of a blocked hit's cost is 0
+`blockStaggerTerm`. The engine's figure (`0x1407db9e0`, `0x140418260`) is the weapon's stagger x the attack's stagger offset over the target's mass, less the block's resistance. A plain swing's offset is 0, a power attack's is not, so a blocked power attack is too cheap by 5 x that figure. Needs the attack records in the extract, or the Deck line.
+
+### MFO-B1115 SEV-4 (Opus review of 5a4b0c35, F6) a stagger spell throws dragons and giants down under `posture=all`
+Verbatim: "F6 SEV-4 (backlog, before round 2 if cheap) World.h:928: under posture=all the "mass 6 and more does not stagger" rule is off in every world, so a stagger SPELL (:1074, no meter involved) staggers dragons and giants in Vanilla and Tuxborn. Fix: keep the mass rule for spell staggers when poise.byDefault."
+
+### MFO-B1116 SEV-5 (Opus review of 5a4b0c35, F8) the oracle can offer a guard that Fire refuses
+Verbatim: "F8 SEV-5 (backlog) Oracle.h:208 offers a guard after asking CanGuard about his target only; Policy.h:447 asks about the nearest foe when he has none: the oracle can offer what Fire refuses."
+After the fix round MFO's own guard asks for no stamina at the raise, in `Policy.h` and in `Oracle.h` alike, so this pair can no longer part. Closes when the reviewer agrees.
+
+### MFO-B1117 SEV-5 (Opus review of 5a4b0c35, F9) without the table a weapon has no weight in the posture meter
+Verbatim: "F9 SEV-5 (backlog) Load.h ReadPoise / World.h:940: without the table the weapon weight factor 1.4 is not applied (hasWeap false), so "no race or weapon table" is also 1.4x lighter blows. Labelled, driver passes the table."
+
+### MFO-B1118 SEV-5 (Opus review of 5a4b0c35, F10) `ship_state` does not ask that posturecheck ran
+Verbatim: "F10 SEV-5 (backlog) ship_state does not ask that posturecheck ran: a --stages list without it ships unchecked."
+
+### MFO-B1119 SEV-3 (coder of the posture fix round; TASK, native, a dev build) log when a fighter's own AI raises and drops his guard
+The simulator's `ownGuard` holds two labelled models (one try per 0.75 s of his last blow, held at most 2.5 s) fitted to two followers of one Deck session. One session with this line settles both. Wanted, passive, dev build only, no hook: from the per-follower poll and for his current target, a line at each change of the actor's blocking state: `[own-guard] <id> start|end t=<ms> held=<ms> shield=<0|1> stamina=<n> target=<id> dist=<n> targetFacing=<deg> targetSwing=<0|1> owner=<engine|MFO>` (owner = MFO while its own Block hold stands), and one count a fight of melee hits met and blocked, for him and for his target. The poll is coarse (133 ms), enough for holds of a second. Read from it: guards a minute, the spread of the holds, the share that ends early and at which distance.
+
+### MFO-B1120 SEV-4 (coder of the posture fix round) how often the engine asks for a guard, and the guard as an answer to a blow, are not read
+1.6.1170 tree builder `0x14086b780`: Block Context > Block Repeat > Block Selector > Block Attack (chance `0x1408dce30` = lerp(`fCombatBlockAttackChanceMin`, Max, defence)), Offensive Bash, Block, Block Idle (0.25 s). `World.h` `OwnGuard` plays the plain Block leaf before each blow, one try per `ownGuardAsk` 0.75 s of his last one. Not modelled: Block Attack (enter `0x14086b4a0`), its bash child, and how the block slot shares the body with the melee slot (`0x14085e0a0`, `0x14085ddc0`, `0x14086a6b0`). LoreRim sets the Block Attack chance to 0.1 to 1.
+
+### MFO-B1121 SEV-4 (coder of the posture fix round) the GPU bench w0 does not play a fighter's own guard
+`tools/gpu/w0` plays neither `ownGuard` nor the recoil's own end stamp. With MFO-B1111, for the re-record of SG-5.
+
+### MFO-B1122 SEV-3 (Opus re-check of ee0312e2, S2) the Deck fit of `ownGuard` fixes the blocked share, not what guarding is worth. BEFORE the gear round prices shields
+Knight, J minus lab, 12 seeds: Tuxborn shipped -2.0 (0.9), hold 4 / ask 1 -8.6 (1.0), hold 1.5 / ask 0.5 -3.6 (1.7), all with 25 to 27% blocked. A shield could be priced negative from an unmeasured hold time.
+Close it with either: the gear round (EQ-4) also plays hold 4 / ask 1, hold 1.5 / ask 0.5 and no stamina refusal (S3: `World.h` `CanGuard` in `OwnGuard`, the engine's start test as read has none; J 70.7 to 67.5 on Tuxborn), and HOLDS any shield, armor or stamina value that changes sign or order between them; or the Deck line of MFO-B1119 first.
+
+### MFO-B1123 SEV-5 (Opus re-check of ee0312e2, S6) `stage_posturecheck` does not name the shared values that still ship for a failing cell
+A failing cell without a value of its own "keeps the incumbent rows it plays already", but accepted shared values (`final_sets`) still ship for it. The open decision should name them.
+
 ### MFO-B1124 SEV-4 (review-eq1.md F4, against 5fdc2eb6) a weapon skill's Modifier and PowerModifier share one kind
 "compile_world.py:73 weapon skill Modifier and PowerModifier become one SkillFortify kind and one prune key; different values in the engine. LoreRim skills 6,7,8,14, Tuxborn 6,7,8,9,14,15,17 have both."
 
@@ -5197,3 +5250,6 @@ Tuxborn has a heavy body rated 500 where the normal maximum is 52, open at level
 
 ### MFO-B1128 SEV-4 (review-eq1-fix.md, against 7c5f8f7c) gear levels: small groups, and clauses no test holds
 (a) A group of 2 or 3 distinct values jumps to level 50 (LoreRim 40 pieces, Tuxborn 27, Vanilla 13): rank a group of 3 or fewer within the same kind across all slots. (b) `test_gear.py` stays green without the rating or the type clause of `gear_beats`, and with three grouping defects in `set_levels` (listed in the review log).
+
+### MFO-B1129 SEV-4 (merge of 8ad2bb57) test_live.py's core test fails under a CPU affinity
+`test_a_paused_round_can_be_stopped_and_resumed_with_its_cores` expects the top cores of `os.cpu_count()` (`live/priority.py` `cpu_list`), the round got the top cores of the affinity. `proof.sh`'s default `PROOF_CPUS=0-7` therefore fails item 5 twice (also through SIM_CLITEST) on a 16 thread machine. Fix: the test computes its expectation from the affinity, or proof.sh runs item 5 unpinned.

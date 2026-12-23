@@ -9,27 +9,49 @@ namespace Sim {
 
     inline Thr ReadThr(const J& a) { Thr t; for (const J& p : a.a) t.emplace_back(static_cast<float>(p[0].num()), static_cast<float>(p[1].num())); return t; }
 
+    // The posture meter of one combatmods.json ("poise").
+    inline void ReadPoise(const J& po, PoiseRules& q) {
+        if (!po["present"].yes()) return;
+        q.on = true; auto g = [&](const char* k, float d) { return static_cast<float>(po[k].num(d)); };
+        q.staggerMode = static_cast<int>(po["staggerMode"].num(1)); q.baseMult = g("baseMult", q.baseMult); q.armorMult = g("armorMult", q.armorMult); q.regen = g("regenRate", q.regen);
+        q.bash = g("bash", q.bash); q.bow = g("bow", q.bow); q.creature = g("creature", q.creature); q.melee = g("melee", q.melee); q.unarmed = g("unarmed", q.unarmed);
+        q.toPC = g("toPC", q.toPC); q.toNPC = g("toNPC", q.toNPC); q.weight = g("weight", q.weight); q.magicHealth = g("magicHealth", 0);
+        for (const auto& kv : po["races"].o) q.races[kv.first] = static_cast<float>(kv.second.num(1));
+        static const std::pair<const char*, int> kTypes[] = { {"Sword", 1}, {"Dagger", 2}, {"WarAxe", 3}, {"Mace", 4}, {"Greatsword", 5}, {"Battleaxe", 6}, {"Bow", 7}, {"Crossbow", 9} };
+        for (const auto& t : kTypes) if (po["weapons"][t.first].has()) { q.weap[t.second] = static_cast<float>(po["weapons"][t.first].num()); q.hasWeap[t.second] = true; }
+        if (po["weapons"]["Shield"].has()) { q.shield = static_cast<float>(po["weapons"]["Shield"].num()); q.hasShield = true; }
+        q.immuneNpc = g("immuneNpcSec", 0); q.immunePc = g("immunePcSec", 0);
+    }
     // <list>.combatmods.json beside the .sim.json (extract_combat_mods.py). Absent file = no such mod.
     inline void LoadCombatMods(Data& b, const char* simPath) {
         std::string p = simPath; const std::string tail = ".sim.json";
         if (p.size() < tail.size() || p.compare(p.size() - tail.size(), tail.size(), tail) != 0) return;
         p.replace(p.size() - tail.size(), tail.size(), ".combatmods.json");
-        std::ifstream f(p); if (!f) return;
+        std::ifstream f(p); if (!f) { b.poise.stale = p + " is missing: whether the list has a posture meter of its own is not known"; return; }
         std::stringstream ss; ss << f.rdbuf(); const std::string txt = ss.str(); JP jp{ txt }; const J root = jp.val();
-        const J& po = root["poise"];
-        if (po["present"].yes()) {
-            PoiseRules& q = b.poise; q.on = true; auto g = [&](const char* k, float d) { return static_cast<float>(po[k].num(d)); };
-            q.staggerMode = static_cast<int>(po["staggerMode"].num(1)); q.baseMult = g("baseMult", q.baseMult); q.armorMult = g("armorMult", q.armorMult); q.regen = g("regenRate", q.regen);
-            q.bash = g("bash", q.bash); q.bow = g("bow", q.bow); q.creature = g("creature", q.creature); q.melee = g("melee", q.melee); q.unarmed = g("unarmed", q.unarmed);
-            q.toPC = g("toPC", q.toPC); q.toNPC = g("toNPC", q.toNPC); q.weight = g("weight", q.weight); q.magicHealth = g("magicHealth", 0);
-            for (const auto& kv : po["races"].o) q.races[kv.first] = static_cast<float>(kv.second.num(1));
-            static const std::pair<const char*, int> kTypes[] = { {"Sword", 1}, {"Dagger", 2}, {"WarAxe", 3}, {"Mace", 4}, {"Greatsword", 5}, {"Battleaxe", 6}, {"Bow", 7}, {"Crossbow", 9} };
-            for (const auto& t : kTypes) if (po["weapons"][t.first].has()) { q.weap[t.second] = static_cast<float>(po["weapons"][t.first].num()); q.hasWeap[t.second] = true; }
-            if (po["weapons"]["Shield"].has()) { q.shield = static_cast<float>(po["weapons"]["Shield"].num()); q.hasShield = true; }
-        }
+        ReadPoise(root["poise"], b.poise);
+        if (root["modsSchema"].num(0) < 2) b.poise.stale = p + " was written before the posture slice (modsSchema 2): it does not say how long the list bars a new stagger";
         const J& fs = root["followerScaling"];
         if (fs["present"].yes()) { b.dfs.on = true; b.dfs.mode = static_cast<int>(fs["mode"].num(1)); b.dfs.reduction = static_cast<float>(fs["reduction"].num()) / 100.0f; }
     }
+    // Which posture meter this world plays (Data.h g_posture), once, after its data is read. defaults: LoreRim.combatmods.json for a world that has none of its own ("" = its numbers
+    // without the race and weapon tables: a race then counts its mass, a weapon its weight). false: it cannot be played as asked, said on stderr.
+    inline bool ApplyPosture(Data& d, const std::string& defaults) {
+        PoiseRules& q = d.poise;
+        if (g_posture == 0) { q = PoiseRules{}; return true; }
+        if (g_posture == 1) { q.immuneNpc = q.immunePc = 0; return true; }
+        if (!q.stale.empty()) { std::fprintf(stderr, "%s. Run extract_combat_mods.py for this list again, or play --ship legacy\n", q.stale.c_str()); return false; }
+        if (q.on) return true;
+        for (const PostureNum& n : kPostureDefault) q.*n.at = n.v;
+        q.on = q.byDefault = true; if (defaults.empty()) return true;
+        std::ifstream f(defaults); if (!f) { std::fprintf(stderr, "--posture-default: cannot open %s\n", defaults.c_str()); return false; }
+        std::stringstream ss; ss << f.rdbuf(); const std::string txt = ss.str(); JP jp{ txt }; const J root = jp.val(); PoiseRules own; ReadPoise(root["poise"], own);
+        if (root["list"].s != "LoreRim" || !own.on || root["modsSchema"].num(0) < 2) { std::fprintf(stderr, "--posture-default %s: not LoreRim's combatmods.json of modsSchema 2. Run extract_combat_mods.py for LoreRim again\n", defaults.c_str()); return false; }
+        for (const PostureNum& n : kPostureDefault) if (own.*n.at != n.v) { std::fprintf(stderr, "--posture-default %s: %s is %g, the copy in Data.h kPostureDefault says %g: change it there\n", defaults.c_str(), n.key, static_cast<double>(own.*n.at), static_cast<double>(n.v)); return false; }
+        own.byDefault = own.defaultRaces = true; q = std::move(own); return true;
+    }
+    // For the mode line and the run's label: "" when the world plays what it has.
+    [[nodiscard]] inline std::string PostureLabel(const Data& d) { return !d.poise.byDefault ? "" : d.poise.defaultRaces ? "posture=default(LoreRim)" : "posture=default(LoreRim, no race or weapon table)"; }
     inline std::map<std::string, J>& PreloadedJson() { static std::map<std::string, J> m; return m; }
     inline void PreloadJson(const char* path) { std::ifstream f(path); if (!f) { std::fprintf(stderr, "cannot open %s\n", path); std::exit(2); }
         std::stringstream ss; ss << f.rdbuf(); const std::string txt = ss.str(); JP p{ txt }; PreloadedJson()[path] = p.val(); }
@@ -45,6 +67,9 @@ namespace Sim {
         if (!root["spells"].a.empty() && root["placedSchema"].num(0) < 2) { std::fprintf(stderr, "%s was compiled before placed-spells L1 (placedSchema 2): no spell row says what native's book reads (impact hazard, projectile, explosion), so the lab's books would not be the game's. Run extract.py, extract_world.py and compile_world.py again\n", path); std::exit(2); }
         if ((!LabCosts() || g_novicePerk) && root["costSchema"].num(0) < 2) { std::fprintf(stderr, "%s holds no cost perks (costSchema 2): under costCurve engine / costParity / novicePerk its fighters would pay prices the game does not charge. Run extract_cast_perks.py and compile_world.py again, or play --ship legacy\n", path); std::exit(2); }
         for (const auto& kv : root["gmst"].o) b.gmst[kv.first] = kv.second.num();
+        if (g_blockStamina) for (const char* k : { "fStaminaBlockBase", "fStaminaBlockDmgMult", "fStaminaBlockStaggerMult", "fStaminaBashBase" }) if (!b.gmst.count(k)) { std::fprintf(stderr, "%s does not hold %s: what a blocked hit costs on this list is not known. Run gmst_defaults.py, extract_world.py and compile_world.py again, or play --ship legacy\n", path, k); std::exit(2); }
+        if (g_ownGuard) for (const char* k : { "fCombatBlockChanceMin", "fCombatBlockChanceMax", "fCombatBlockChanceWeaponMult", "fCombatBlockTimeMin", "fCombatBlockTimeMid", "fCombatBlockTimeMax", "fCombatBlockStopDistanceMin", "fCombatBlockStopDistanceMax" })
+            if (!b.gmst.count(k)) { std::fprintf(stderr, "%s does not hold %s: how a fighter guards himself on this list is not known. Run gmst_defaults.py, extract_world.py and compile_world.py again, or play --ship legacy\n", path, k); std::exit(2); }
         ApplyRules(b);
         for (const J& s : root["foeSpells"].a) { SimSpell x; Classify(s, x); b.foeSpells.push_back(std::move(x)); }
         auto readSpec = [&](const J& s) {   // ONE builder: the foes and what a spell summons
