@@ -3,6 +3,8 @@
 // state: tools/iaus_harness/harness.cpp includes it and tables the rules. TO RETUNE: the callers' tuning tables (kT / kR); the numbers
 // come in as arguments here.
 
+#include "selftest/MeasureStats.h"   // RoughlyThere (pure too)
+
 #include <cmath>
 #include <cstdint>
 #include <initializer_list>
@@ -25,13 +27,11 @@ namespace MFO::SelfTest::Judge {
         return PerMinute(a_attacksInReach, a_reachSec) < a_needPerMin ? Rate::Fail : Rate::Pass;
     }
 
-    // A melee stand leg's CONTAINMENT already failed on enough held time (the same two rules CloseLeg fails it by: a floor on the inside
-    // share, else under the melee share with an excursion walked back late). Such a leg is judged even when the foe was too little in reach:
-    // a follower who is carried off the point takes the foe with him, so INVALID would hide that defect. Only the rate stays unjudged then.
-    [[nodiscard]] constexpr bool ContainmentFailed(float a_heldSec, float a_minHeldSec, float a_inside, float a_floor, float a_need, int a_late) {
-        if (a_heldSec < a_minHeldSec) return false;
-        if (a_floor > 0.0f && a_inside < a_floor) return true;
-        return a_inside < a_need && a_late > 0;
+    // Too little time in reach VOIDS a leg whose question is the attack rate (the free fight), never a stand leg: there the rate is data, he
+    // arrived and stood or he did not (the owner's pass rule, MeasureStats.h RoughlyThere), and the short reach is a note.
+    [[nodiscard]] constexpr bool ShortReach(float a_reachSec, float a_minReachSec) { return MeleeRate(a_reachSec, a_minReachSec, 0, 0.0f) == Rate::Invalid; }
+    [[nodiscard]] constexpr bool VoidsForReach(bool a_contact, bool a_stand, float a_reachSec, float a_minReachSec) {
+        return a_contact && !a_stand && ShortReach(a_reachSec, a_minReachSec);
     }
 
     // The GENERAL-USE holding mark (marth 2026-12-22: "close enough for general use"; holding one spot firmly in melee is the guarding knight
@@ -129,6 +129,11 @@ namespace MFO::SelfTest::Judge {
         if (a_walked < 0.5f * a_startDist) return Leg::Invalid;
         return a_sec <= a_limit && a_stopErr <= a_maxStop ? Leg::Pass : Leg::Fail;
     }
+    // THE OWNER'S PASS RULE over a movement leg's older marks: they are data, near decides. A leg that measured nothing stays that.
+    [[nodiscard]] constexpr Leg Ruled(Leg a_marks, bool a_setOff, float a_startD, float a_bestD) {
+        if (a_marks == Leg::Invalid) return a_marks;
+        return Calc::RoughlyThere(a_setOff, a_startD, a_bestD) ? Leg::Pass : Leg::Fail;
+    }
     // Kite: arrived inside a_maxSec, travelled long enough to say anything, the face on the foe, one shot per whole a_perShot s of travel.
     [[nodiscard]] constexpr Leg KiteArrived(float a_sec, float a_maxSec, float a_travelSec, float a_minTravelSec, int a_facingTicks, int a_travelTicks,
                                            float a_minFacing, int a_shots, float a_perShot) {
@@ -194,7 +199,9 @@ namespace MFO::SelfTest::Judge {
     // shot times: the reference speed is that of the samples farther than a_half from every shot, a shot's loss the time in its window
     // minus what that speed needs for the distance made. Mean over the shots; < 0 = nothing to say.
     struct Travel { float t = 0.0f, dt = 0.0f, dist = 0.0f; };
-    [[nodiscard]] inline float ShotStop(const std::vector<Travel>& a_s, const std::vector<float>& a_shots, float a_half) {
+    // a_each (optional): each shot's own loss, for the spread.
+    [[nodiscard]] inline float ShotStop(const std::vector<Travel>& a_s, const std::vector<float>& a_shots, float a_half,
+                                        std::vector<float>* a_each = nullptr) {
         const auto near = [&](float t, float shot) { return std::fabs(t - shot) <= a_half; };
         float refT = 0.0f, refD = 0.0f;
         for (const auto& s : a_s) {
@@ -213,6 +220,7 @@ namespace MFO::SelfTest::Judge {
             if (t <= 0.0f) continue;
             const float lost = t - d / ref;
             sum += lost > 0.0f ? lost : 0.0f;
+            if (a_each) a_each->push_back(lost > 0.0f ? lost : 0.0f);
             ++n;
         }
         return n ? sum / static_cast<float>(n) : -1.0f;

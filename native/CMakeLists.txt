@@ -246,6 +246,9 @@ if(MFO_DEV_SELFTEST)
         selftest/TestsChecks.cpp
         selftest/TestsSweep.cpp
         selftest/Intruder.cpp
+        selftest/Measure.cpp
+        selftest/MeasureRays.cpp
+        selftest/Repeat.cpp
         selftest/StrictKit.cpp
         selftest/TestsStrict.cpp
         selftest/TestsStrictOrders.cpp
@@ -262,7 +265,7 @@ if(MFO_DEV_SELFTEST)
         set(MFO_BUILD_SHA "unknown")
     endif()
     target_compile_definitions(${PROJECT_NAME} PRIVATE MFO_DEV_SELFTEST=1)
-    set_source_files_properties(selftest/StrictKit.cpp PROPERTIES COMPILE_DEFINITIONS "MFO_BUILD_SHA=\"${MFO_BUILD_SHA}\"")   # that file only: a new commit rebuilds one TU
+    set_source_files_properties(selftest/StrictKit.cpp selftest/MeasureRays.cpp PROPERTIES COMPILE_DEFINITIONS "MFO_BUILD_SHA=\"${MFO_BUILD_SHA}\"")   # those two only: a new commit rebuilds two TUs
     message(STATUS "MFO: DEV SELF-TEST BUILD (MFO_DEV_SELFTEST=ON) -- not a release DLL")
 endif()
 

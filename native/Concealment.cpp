@@ -15,6 +15,7 @@
 #include "iaus/Hide.h"           // G2 Layer 1's verdict: does this foe's group still have him
 #include "selftest/SelfTest.h"   // dev builds only: RunNote (the run.* tests)
 
+#include <bit>
 #include <chrono>
 #include <cstring>
 #include <cmath>
@@ -189,7 +190,76 @@ namespace MFO::Concealment {
             float                   bestFoeDist = 0.0f;   // flee: the nearest-foe distance of the best point (the farthest wins)
             std::vector<NavWalk::NavPoint> cand;           // a Hide's candidates, nearest walk first (read on the pick's first frame)
             std::string             nav;                   // ... and what the navmesh read said
+#ifdef MFO_DEV_SELFTEST
+            // RC-G1, LOG ONLY: nothing here is read by the search.
+            std::uint32_t             search = 0;       // the search's number in the [hide-ray] / [hide-sum] lines
+            int                       hidAt[4]{};       // tested places hidden at 0, 1, 2, 3 heights
+            std::vector<RE::NiPoint3> leftOut;          // places left out "beside someone", rayed after the search (count only)
+            std::size_t               leftNext = 0;
+            int                       leftRayed = 0, leftAt[4]{};
+#endif
         };
+
+#ifdef MFO_DEV_SELFTEST
+        // RC-G1 (Docs/research/2026-12/real-cover-plan.md 3.1): what each height of each tested place read. The line cap is per session.
+        constexpr int         kRayLineCap = 8000;
+        constexpr std::size_t kLeftOutMax = 96;
+        constexpr int         kLeftOutPerFrame = 4;
+        int           g_rayLines = 0;     // main thread
+        std::uint32_t g_searchNo = 0;     // main thread
+
+        std::string HeightText(const Sightline::SolidHit& h) {
+            return h.blocked ? fmt::format("L{}@{:.2f} ref={:08X} base={:08X} n={}", h.layer, h.fraction, h.ref, h.base, h.passes)
+                             : fmt::format("clear n={}", h.passes);
+        }
+        void LogPlace(const Job& a_job, const RE::NiPoint3& a_pt, RE::FormID a_foe, const Sightline::SolidHit (&a_h)[3]) {
+            if (g_rayLines > kRayLineCap) return;
+            if (g_rayLines++ == kRayLineCap) {
+                spdlog::info("[hide-ray] the session's {} per-place lines are written: only the [hide-sum] lines follow", kRayLineCap);
+                return;
+            }
+            spdlog::info("[hide-ray] {:08X} s={} p={:.0f},{:.0f},{:.0f} foe={:08X} ground[{}] torso[{}] head[{}]", a_job.follower, a_job.search,
+                         a_pt.x, a_pt.y, a_pt.z, a_foe, HeightText(a_h[0]), HeightText(a_h[1]), HeightText(a_h[2]));
+        }
+
+        // MAIN THREAD, after the search: the left-out places rayed (never a choice), then the search's one summary line.
+        void LeftOutStep(std::shared_ptr<Job> a_job) {
+            {
+                std::scoped_lock lk(g_mx);
+                if (a_job->epoch != g_epoch) return;
+            }
+            std::vector<RE::Actor*> foes;
+            for (const RE::FormID id : a_job->foes)
+                if (auto* a = RE::TESForm::LookupByID<RE::Actor>(id); a && !a->IsDead() && a->Is3DLoaded()) foes.push_back(a);
+            auto* f = RE::TESForm::LookupByID<RE::Actor>(a_job->follower);
+            float height = f ? f->GetHeight() : 0.0f;
+            if (!(height > 1.0f)) height = 120.0f;
+            for (int n = 0; !foes.empty() && n < kLeftOutPerFrame && a_job->leftNext < a_job->leftOut.size(); ++n, ++a_job->leftNext) {
+                const auto& pt = a_job->leftOut[a_job->leftNext];
+                unsigned mask = 7u;   // heights hidden from every foe read
+                bool     read = true;
+                for (RE::Actor* foe : foes) {
+                    Sightline::SolidHit h[3];
+                    if (Sightline::PointSeenNow(foe, pt, height, h) == Sightline::PointSight::Unavailable) { read = false; break; }
+                    for (int i = 0; i < 3; ++i)
+                        if (!h[i].blocked) mask &= ~(1u << i);
+                    if (!mask) break;
+                }
+                if (!read) continue;
+                ++a_job->leftRayed;
+                ++a_job->leftAt[std::popcount(mask)];
+            }
+            if (!foes.empty() && a_job->leftNext < a_job->leftOut.size()) {
+                MainThread::Post([a_job]() { LeftOutStep(a_job); });
+                return;
+            }
+            spdlog::info("[hide-sum] {:08X} s={} point={} candidates={} tested={} hidden-at-heights 0/1/2/3={}/{}/{}/{} seen={} unknown={} | left out "
+                         "beside someone={} rayed={} hidden-at-heights 0/1/2/3={}/{}/{}/{} | outside leash={} no move={}",
+                         a_job->follower, a_job->search, a_job->have ? "yes" : "no", a_job->cand.size(), a_job->standable, a_job->hidAt[0],
+                         a_job->hidAt[1], a_job->hidAt[2], a_job->hidAt[3], a_job->seen, a_job->unknown, a_job->tooNear, a_job->leftRayed,
+                         a_job->leftAt[0], a_job->leftAt[1], a_job->leftAt[2], a_job->leftAt[3], a_job->offLeash, a_job->noMove);
+        }
+#endif
 
         void Finish(const std::shared_ptr<Job>& a_job, const char* a_abort) {
             {
@@ -206,6 +276,7 @@ namespace MFO::Concealment {
                 p.foes    = a_job->foes;
             }
 #ifdef MFO_DEV_SELFTEST
+            if (a_job->kind == Kind::Hide && a_job->walked >= 0) MainThread::Post([a_job]() { LeftOutStep(a_job); });
             SelfTest::RunNote(a_job->follower, SelfTest::RunEv::Pick, KindName(a_job->kind),
                               a_abort ? std::string(a_abort)
                               : a_job->kind == Kind::Hide
@@ -353,6 +424,9 @@ namespace MFO::Concealment {
                 const auto* cell  = f->GetParentCell();
                 const float water = cell ? cell->GetExteriorWaterHeight() : -RE::NI_INFINITY;
                 if (a_job->next == 0 && a_job->cand.empty()) {
+#ifdef MFO_DEV_SELFTEST
+                    a_job->search = ++g_searchNo;
+#endif
                     RE::Actor* nearest = foes.front();
                     for (RE::Actor* foe : foes)
                         if (foe->GetPosition().GetDistance(me) < nearest->GetPosition().GetDistance(me)) nearest = foe;
@@ -367,7 +441,13 @@ namespace MFO::Concealment {
                         if (water > pt.z + height * 0.65f) { ++a_job->tooDeep; continue; }
                         bool beside = shared(pt) || (pc && pc->GetPosition().GetDistance(pt) < kClearance);
                         for (RE::Actor* foe : foes) beside = beside || foe->GetPosition().GetDistance(pt) < kMinFoeDist;
-                        if (beside) { ++a_job->tooNear; continue; }
+                        if (beside) {
+#ifdef MFO_DEV_SELFTEST
+                            if (a_job->leftOut.size() < kLeftOutMax) a_job->leftOut.push_back(pt);
+#endif
+                            ++a_job->tooNear;
+                            continue;
+                        }
                         if (std::any_of(kept.begin(), kept.end(), [&](const NavWalk::NavPoint& k) { return k.p.GetDistance(pt) < kHideSpread; })) continue;
                         kept.push_back(n);
                     }
@@ -384,11 +464,27 @@ namespace MFO::Concealment {
                     if (shared(c.p)) { ++a_job->tooNear; continue; }   // taken since the list was made
                     ++a_job->standable;
                     bool seen = false, unknown = false;
+#ifdef MFO_DEV_SELFTEST
+                    unsigned hidMask = 7u;   // heights hidden from every foe read for this place
+#endif
                     for (RE::Actor* foe : foes) {
+#ifdef MFO_DEV_SELFTEST
+                        Sightline::SolidHit h[3];
+                        const auto ps = Sightline::PointSeenNow(foe, c.p, height, h);
+                        if (ps != Sightline::PointSight::Unavailable) {
+                            for (int i = 0; i < 3; ++i)
+                                if (!h[i].blocked) hidMask &= ~(1u << i);
+                            LogPlace(*a_job, c.p, foe->GetFormID(), h);
+                        }
+#else
                         const auto ps = Sightline::PointSeenNow(foe, c.p, height);
+#endif
                         if (ps == Sightline::PointSight::Seen) { seen = true; break; }
                         if (ps == Sightline::PointSight::Unavailable) { unknown = true; break; }   // never read as hidden
                     }
+#ifdef MFO_DEV_SELFTEST
+                    if (!unknown) ++a_job->hidAt[std::popcount(hidMask)];
+#endif
                     if (seen) { ++a_job->seen; continue; }
                     if (unknown) { ++a_job->unknown; continue; }
                     // The navmesh can lie off the real ground, and a point under a slope reads as hidden.

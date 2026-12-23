@@ -114,7 +114,26 @@ namespace MFO::Sightline {
     // caller must NOT read that as hidden. Nothing is cached and nothing is written. Each call is at most 3 picks
     // under the world's read lock (as Measure); the caller bounds how many it makes per frame.
     enum class PointSight : std::uint8_t { Hidden, Seen, Unavailable };
-    PointSight PointSeenNow(RE::Actor* a_viewer, const RE::NiPoint3& a_point, float a_bodyHeight);
+    // ONE HEIGHT of a point read (the dev build's per-place log, RC-G1): what SolidRayNow below answered for it.
+    struct SolidHit {
+        bool          blocked = false;   // a wall stopped the ray
+        std::uint32_t layer = 0;         // its collision layer (blocked only)
+        float         fraction = 1.0f;   // how far along the whole segment it stands, 0..1 (blocked only)
+        int           passes = 0;        // picks made
+        RE::NiPoint3  at{};              // where it stands (blocked only)
+#ifdef MFO_DEV_SELFTEST
+        RE::FormID    ref = 0, base = 0; // the hit ref and its base (0 = none, or the engine call was refused)
+#endif
+    };
+    // MAIN THREAD ONLY. THE ONE RAY BODY: a_from to a_to in a_world, stopped only by solid world geometry (PointSeenNow's
+    // allow-list; everything else is passed through, six picks at most). Takes the world's read lock itself. PointSeenNow,
+    // GroundAtNow and the dev build's census and foe-cover measure all call it, so a proof made with it tests the search's code.
+    SolidHit SolidRayNow(RE::bhkWorld& a_world, const RE::NiPoint3& a_from, const RE::NiPoint3& a_to, std::uint32_t a_filter);
+    // The filter PointSeenNow casts with for a_who (the character-controller layer, his own capsule skipped).
+    std::uint32_t PointRayFilter(RE::Actor* a_who);
+    // a_heights (optional): three entries filled with what each height's ray hit (ground, torso, head). With it every height is
+    // cast even after a clear one; the answer is the same either way.
+    PointSight PointSeenNow(RE::Actor* a_viewer, const RE::NiPoint3& a_point, float a_bodyHeight, SolidHit* a_heights = nullptr);
 
     // MAIN THREAD ONLY. One ray straight down through a_point in a_who's cell (a_reach above to a_reach below), stopped by the same
     // solid world geometry as PointSeenNow. True = ground found, a_groundZ its height. False = none, or the ray could not run.

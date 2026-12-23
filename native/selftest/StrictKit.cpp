@@ -4,6 +4,7 @@
 // re-resolved there); the plan answers sit under the LEAF lock g_planMx. A search is spread over main frames (PlanStep). TO CHANGE THE POINT WINDOW: kPlan (SelfTest_internal.h). TO ADD A ROLE: a Who value + a row of LendWho.
 #include "selftest/SelfTest_internal.h"
 #include "selftest/StrictJudge.h"
+#include "selftest/MeasureStats.h"
 #include "MainThread.h"
 #include "Vocabulary.h"
 #include "Sightline.h"   // the bow lane: his own ray to the foe, a teammate in the line
@@ -277,9 +278,13 @@ namespace MFO::SelfTest::StrictKit {
         return t;
     }
 
-    void Residue(const char* a_name, float a_value, int a_n, const char* a_gait) {
-        spdlog::info("[residue] {}={:.2f} n={} build={} apmf={}{}{}", a_name, a_value, a_n, MFO_BUILD_SHA, APMFBridge::AbiVersion(),
-                     a_gait ? " gait=" : "", a_gait ? a_gait : "");
+    void Residue(const char* a_name, float a_value, int a_n, const char* a_gait, const std::vector<float>* a_samples) {
+        std::vector<float> one;
+        if (!a_samples && a_n == 1) one.push_back(a_value);
+        const auto  s    = Calc::SpreadOf(a_samples ? *a_samples : one);
+        const auto  tail = s.n ? std::format(" min={:.2f} med={:.2f} p90={:.2f} max={:.2f}", s.min, s.med, s.p90, s.max) : std::string{};
+        spdlog::info("[residue] {}={:.2f} n={} build={} apmf={}{}{}{}", a_name, a_value, a_n, MFO_BUILD_SHA, APMFBridge::AbiVersion(),
+                     a_gait ? " gait=" : "", a_gait ? a_gait : "", tail);
     }
     std::string GaitName(RE::Actor* a) {
         const auto* as = a ? a->AsActorState() : nullptr;

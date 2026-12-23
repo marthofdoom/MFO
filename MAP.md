@@ -3550,6 +3550,7 @@ the AI can't re-arm magic over a forced weapon.
 ### Sightline.cpp — line-of-sight split across threads (NOT a hook)
 
 - **`NavWalk.{h,cpp}` (field 1222b; was `selftest/NavSpots.cpp`):** the walkable navmesh points within N units of walk, MAIN THREAD ONLY. Readers: the hide search (`Concealment.cpp PickStep`), the dev strict / spawn point pickers. To change the density or reach: `kNav`.
+- **`SolidRayNow` (RC-G1, 2026-12-23):** the ONE point-ray body (allow-list, six passes, its own read lock), main thread. `PointSeenNow`, `GroundAtNow`, and the dev `dev.ray_census` and `[foe-cover]` call it; a change to what counts as cover is made there and moves all four. Dev builds also name the hit ref (`FindCollidableRef`, 1.6.1170 only) and `Concealment.cpp` logs every tested and left-out hiding place (`[hide-ray]` / `[hide-sum]`); the search reads none of that.
 - **`PointSeenNow` (card G3, 2026-11-11):** viewer -> a POINT, MAIN THREAD ONLY, uncached, no Harbinger call; consumer `Concealment.cpp`. See section 11 "THE DISENGAGE DRIVE + THE HIDE RUN".
 Raycast runs only on the main thread, results cached, worker reads the cache.
 - **TWO BASES (2026-09-30, `fix/mfo-heal-field0930`, marth: every spell and bow gets our LoS).** The engine's
@@ -9603,6 +9604,18 @@ Design: `Docs/research/2026-11/g2-hide-design.md` (section 2 = this layer, 3 = t
 situation comes up, logs PASS / FAIL with evidence, never re-runs a complete test, spawns missing test gear
 and removes only what it added, and logs which tests are still pending. User doc + how to add a test:
 `Docs/SELFTEST.md`.
+
+**The Deck measuring part (`feat/deck-measure`, 2026-12-23; NOT field-run; Docs/SELFTEST.md section 13).** `selftest/Measure.cpp` = one main-thread
+closure that posts itself every frame (`Frame`; started by `Measure::Tick` from `Runner.cpp`, again after a `MainThread::Clear`), plus a passive
+`TESHitEvent` sink. Tags `[hit] [own-guard] [push] [weapon-out] [no-start] [foe-cover] [measure]`; numbers in its `kM` table. `MeasureStats.h` = the
+pure parts (spread, line budget, movement pass rule, pick order `PickRank`, refusal budget, repeat plan, on-screen message and end rules, cover
+heights, sampler faults, player top-up mark; harness `MeasureStatsRows`). `Repeat.{h,cpp}` = the session's repeats of the strict
+movement tests (worker only). `MeasureRays.cpp` = `dev.ray_census`. TO ADD A MEASURE: a member of `Watch`, filled in `Frame`, written with `Emit`.
+**What breaks:** `HitData` is read on the hit's own thread and on 1.6.1170 only (`process->middleHigh->lastHitData`, verified in the executable);
+a strict leg's counted verdict feeds `Repeat::Leg` (a new verdict path must call it or the test never closes by count, only by runs);
+`Runner.cpp` orders picks by `Repeat::Rank`. `Frame` is the MAIN thread: it must never call into worker-only state (`cast/`'s `g_castLock` is one);
+read it in `Measure::Tick` (worker) and publish it (`g_casting`). The one write is `TopUpPlayer` (after `Measure::SessionOn`). No decision, no
+movement and no save reads any of it. Open backlog: MFO-B1150, B1151.
 
 **Build gate.** CMake `option(MFO_DEV_SELFTEST ... OFF)` (`native/CMakeLists.txt`) adds `selftest/Runner.cpp`,
 `Fixtures.cpp`, `Record.cpp`, `Tests.cpp`, `TestsDrive.cpp`, `TestsT2.cpp`, `Setup.cpp` (and the later test files, `TestsPerkEffects.cpp`: `perk.effects_table`, ClickUp 1dfcuabd2pk, section 11 "PERK EFFECTS"; the newest `TestsCarrier.cpp`: the M-C0 `carrier.*` driver of Harbinger's ABI v50 carrier row, with its one bridge hook `apmf/DevCarrier.cpp` (dev-only file: a self-test's carrier wish per (follower, spell); `Bridge.cpp` `BuildCastRequestLocked` ORs `kCastFlag_CarrierRow` from `DevCarrierWish`, `CastClaim::carrier` is part of the claim identity via `DevCarrierSame`, always true in a release build; the runner's `Finish` clears the wish; Docs/SELFTEST.md section 4 rows `carrier.*`); also the newest `TestsSummon.cpp`: `summon.count_one_holds` / `summon.count_two_oneshot` (observes engine fact F2) / `summon.count_capped`, ClickUp 86e3e89w7 S1, a temp LOGISTICS row with a summon count on the direct one-shot road; its run switches, all memory only and put back by the cleanup closure / `ClearAll`: `SummonSpec` (GMST `iMaxSummonedCreatures` lifted when the limit is below 2, one summon run at a time via `g_summonSlot`, Magicka damage restored every step, `bSubstrateCasts` off, the run's creatures dispelled in the closure that unteaches the spell); nothing in any co-save) and defines `MFO_DEV_SELFTEST`. CI job `build-dev`

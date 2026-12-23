@@ -31,6 +31,7 @@
 #include "iaus/SkillGrant.h"  // progression auto skill points + auto perk order (fix/progression-auto-skill, marth 11-30)
 #include "selftest/StrictJudge.h" // the movement self-tests' pure judging rules (strict.* melee legs, run.*)
 #include "selftest/EquipJudge.h"
+#include "selftest/MeasureStats.h" // the Deck measuring build's pure parts (spread, line budget, pass rule, repeat plan)
 #include "../gpu/dllequiv/ViewOf.h"  // MFO-B1002: the kernel views' defaults against the host structs' (the one comparison, shared with the dllequiv fuzz)
 
 #include <limits>
@@ -4758,12 +4759,10 @@ static void SelfTestJudgeRows() {
     row(!J::GroundGave("the step's time is up", -100.0f, 100.0f), "moved toward the foe: not ground given");
     row(!J::GroundGave("dismissed", 300.0f, 100.0f), "released from outside: proves nothing");
 
-    // Containment on a leg with too little reach time (review F5).
-    row(J::ContainmentFailed(20.0f, 8.0f, 0.39f, 0.90f, 0.95f, 0), "39% inside, floor 90%: judged, not INVALID");
-    row(J::ContainmentFailed(20.0f, 8.0f, 0.60f, 0.0f, 0.95f, 1), "60% inside and a late walk back: judged");
-    row(!J::ContainmentFailed(20.0f, 8.0f, 0.60f, 0.0f, 0.95f, 0), "lunges all walked back in time: not a containment failure");
-    row(!J::ContainmentFailed(4.0f, 8.0f, 0.39f, 0.90f, 0.95f, 1), "too little held time: stays INVALID-eligible");
-    row(!J::ContainmentFailed(20.0f, 8.0f, 0.97f, 0.90f, 0.95f, 2), "97% inside: contained");
+    // Too little time in reach: a free leg is void, a stand leg is judged (the rate only is left out).
+    row(J::VoidsForReach(true, false, 4.0f, 8.0f), "reach: a free leg with 4 s of 8 in reach is void");
+    row(!J::VoidsForReach(true, true, 0.0f, 8.0f), "reach: a stand leg with no foe in reach at all is judged");
+    row(!J::VoidsForReach(true, false, 9.0f, 8.0f) && !J::VoidsForReach(false, false, 0.0f, 8.0f), "reach: enough time, or a leg without contact, is not voided");
 
     // the order rows (strict.goto / kite / blocked)
     using L = J::Leg;
@@ -4781,7 +4780,13 @@ static void SelfTestJudgeRows() {
     row(J::KiteArrived(1.0f, 20.0f, 0.5f, 1.0f, 4, 4, 0.9f, 0, 4.0f) == L::Invalid, "kite: 0.5 s of travel says nothing: INVALID");
     row(J::KiteRowShort(1, 9.0f, 4.0f) && !J::KiteRowShort(2, 9.0f, 4.0f) && !J::KiteRowShort(0, 3.9f, 4.0f), "kite: the row owes the rate over its summed travel");
     row(J::KiteRowUntested(0, 3.9f, 4.0f) && !J::KiteRowUntested(1, 3.9f, 4.0f) && !J::KiteRowUntested(0, 4.0f, 4.0f), "kite: no shot in less than one window of travel is untested, not a PASS");
-    row(J::KiteArrived(21.0f, 20.0f, 0.0f, 1.0f, 0, 0, 0.9f, 0, 4.0f) == L::Fail, "kite: not arrived in 20 s: FAIL");
+    row(J::KiteArrived(21.0f, 20.0f, 0.0f, 1.0f, 0, 0, 0.9f, 0, 4.0f) == L::Fail, "kite: not arrived in 20 s: FAIL (a mark)");
+    // The owner's near rule over a leg's marks (Judge::Ruled): kite, goto and run_under_order are ruled by it.
+    row(J::Ruled(L::Fail, true, 900.0f, 420.0f) == L::Pass, "near rule: marks missed (not arrived in time), set off and came within 500: PASS");
+    row(J::Ruled(L::Fail, true, 400.0f, 200.0f) == L::Pass && J::Ruled(L::Fail, true, 400.0f, 300.0f) == L::Fail, "near rule: started inside 500, halving the way decides");
+    row(J::Ruled(L::Pass, false, 400.0f, 400.0f) == L::Fail, "near rule: no attempt: FAIL whatever the marks say");
+    row(J::Ruled(L::Pass, true, 900.0f, 700.0f) == L::Fail, "near rule: ended nowhere near: FAIL");
+    row(J::Ruled(L::Invalid, true, 900.0f, 0.0f) == L::Invalid, "near rule: a leg that measured nothing stays INVALID");
     row(J::PendingWaits(1, 0.25f, 2.0f) && !J::PendingWaits(1, 2.5f, 2.0f) && !J::PendingWaits(3, 0.25f, 2.0f), "order: Pending is waited out for 2 s only");
     row(J::LogWhole(5000, 1000, 4000) && !J::LogWhole(5001, 1000, 4000) && !J::LogWhole(900, 1000, 4000), "log: past the cap or shorter than the mark: not judged");
     row(J::LiveTimeout(true, 0) == J::Unanswered::Waiting && J::LiveTimeout(false, 1) == J::Unanswered::NoAnswer &&
@@ -5140,6 +5145,112 @@ namespace {
     }
 }   // namespace
 
+// The Deck measuring build's pure parts (native/selftest/MeasureStats.h).
+static void MeasureStatsRows() {
+    namespace C = MFO::SelfTest::Calc;
+    std::printf("\nDeck measuring (selftest/MeasureStats.h)\n");
+    const auto row = [](bool a_ok, const char* a_what) {
+        std::printf("  %s %s\n", a_ok ? "ok  " : "FAIL", a_what);
+        if (!a_ok) ++g_failed;
+    };
+    {
+        const auto s = C::SpreadOf({ 5, 1, 3, 2, 4, 6, 7, 8, 9, 10, 11 });
+        row(s.n == 11 && s.mean == 6.0f && s.min == 1.0f && s.med == 6.0f && s.p90 == 10.0f && s.max == 11.0f, "spread of 1..11: mean 6, median 6, p90 10");
+        const auto one = C::SpreadOf({ 4.5f });
+        row(one.n == 1 && one.min == 4.5f && one.med == 4.5f && one.p90 == 4.5f && one.max == 4.5f, "spread of one value: all of them it");
+        row(C::SpreadOf({}).n == 0, "spread of nothing: n 0");
+    }
+    {
+        C::LineBudget b{ 10.0f, 20.0f, 20.0f };
+        int took = 0;
+        for (int i = 0; i < 100; ++i) took += b.Take(0.0) ? 1 : 0;
+        row(took == 20 && b.dropped == 80, "line budget: the burst, then dropped and counted");
+        for (int i = 0; i < 100; ++i) took += b.Take(1.0) ? 1 : 0;
+        row(took == 30, "line budget: one second refills the rate");
+    }
+    row(C::RoughlyThere(true, 900.0f, 420.0f), "pass rule: set off, came within 500 of a far point");
+    row(!C::RoughlyThere(true, 900.0f, 501.0f), "pass rule: never within 500: FAIL");
+    row(!C::RoughlyThere(false, 400.0f, 400.0f), "pass rule: no attempt: FAIL");
+    row(C::RoughlyThere(false, 20.0f, 20.0f), "pass rule: he stood there already");
+    row(C::RoughlyThere(true, 400.0f, 200.0f) && !C::RoughlyThere(true, 400.0f, 300.0f), "pass rule: a short order has to halve the way");
+    {
+        const auto* g = C::RepeatOf("strict.goto");
+        row(g && g->legs == 4 && C::RepeatOf("dev.ray_census") == nullptr, "repeat plan: goto gives 4 legs a run, the census is not repeated");
+        C::Tally t;
+        int runs = 0;
+        while (!C::Over(t, *g) && runs < 100) {
+            C::RunStarted(t);
+            for (int i = 0; i < g->legs; ++i) C::Leg(t, i % 2 == 0);
+            C::RunEnded(t, 60.0f);
+            ++runs;
+        }
+        row(runs == 5 && t.counted == 20 && t.passed == 10 && t.failed == 10, "repeat plan: 5 goto runs give 20 counted legs");
+        C::Tally dead;
+        runs = 0;
+        while (!C::Over(dead, *g) && runs < 100) { C::RunStarted(dead); C::RunEnded(dead, 1.0f); ++runs; }
+        row(runs == C::kRepeatTuning.emptyRow, "repeat plan: runs with no leg close the test");
+        C::Tally slow;
+        C::RunStarted(slow);
+        C::Leg(slow, true);
+        C::RunEnded(slow, C::kRepeatTuning.testSec);
+        row(C::Over(slow, *g) != nullptr, "repeat plan: the time limit closes the test");
+        C::Tally trickle;
+        runs = 0;
+        while (!C::Over(trickle, *g) && runs < 100) { C::RunStarted(trickle); if (runs % 2 == 0) C::Leg(trickle, true); C::RunEnded(trickle, 1.0f); ++runs; }
+        row(runs == C::MaxRuns(*g), "repeat plan: the run limit closes a test that trickles");
+        C::Tally a, b;
+        a.counted = 4;
+        b.counted = 1;
+        row(C::Round(b) < C::Round(a), "repeat plan: the test furthest behind goes first");
+    }
+    {
+        const int census = C::PickRank("dev.ray_census", 0), hide = C::PickRank("run.hide", 0), goto0 = C::PickRank("strict.goto", 0),
+                  goto9 = C::PickRank("strict.goto", C::kRepeatTuning.rounds), rest = C::PickRank("run.bash", 0);
+        row(census < hide && hide < goto0, "pick order: census, then the hiding tests, then the repeats");
+        row(C::PickRank("run.hide_order", 0) == hide && C::PickRank("run.step", 0) == hide, "pick order: all three hiding tests are early");
+        row(goto0 < goto9 && goto9 < rest, "pick order: the rest of the registry after the last round of repeats");
+    }
+    {
+        C::Refusals r;
+        bool closed = false;
+        for (int run = 0; run < 6; ++run) {   // 4 passers-by, then the run starts
+            for (int i = 0; i < 4; ++i) closed = C::Refused(r) || closed;
+            C::RunBegan(r);
+        }
+        row(!closed && r.total == 24 && r.row == 0, "refusals: a run that starts clears the count, 24 in all close nothing");
+        for (int i = 0; i < C::kRefusalRow - 1; ++i) closed = C::Refused(r) || closed;
+        row(!closed && C::Refused(r), "refusals: kRefusalRow in a row close the test");
+        C::Refusals all;
+        int n = 1;
+        for (; !C::Refused(all) && n < 1000; ++n)
+            if (n % 2 == 0) C::RunBegan(all);
+        row(n == C::kRefusalAll, "refusals: bounded over the load however many runs start between them");
+        C::Tally t;
+        C::RunStarted(t);
+        C::RunRefused(t);
+        row(t.runs == 0 && t.empty == 0, "refusals: a refused start uses no run of a repeat");
+    }
+    row(C::BehindCover(C::kHidTorso) && C::BehindCover(7u), "cover: torso hidden counts as behind cover");
+    row(!C::BehindCover(C::kHidFeet) && !C::BehindCover(C::kHidFeet | C::kHidHead) && !C::BehindCover(0u), "cover: feet or head without the torso do not");
+    row(std::string_view(C::HeightNames(C::kHidFeet | C::kHidTorso)) == "feet+torso" && std::string_view(C::HeightNames(0u)) == "none", "cover: heights named");
+    {
+        int said = 0, n = 0;
+        for (const int pct : { 0, 5, 9, 10, 14, 27, 27, 100 }) n += C::NewStep(said, pct) ? 1 : 0;
+        row(n == 3, "screen: one message a tenth passed, none twice");
+        row(C::EndOf(true, 179.0f) == C::End::None && C::EndOf(true, 180.0f) == C::End::Complete, "screen: complete after 3 quiet minutes with the repeats through");
+        row(C::EndOf(false, 599.0f) == C::End::None && C::EndOf(false, 600.0f) == C::End::Stuck, "screen: 10 quiet minutes with repeats open says nothing more runs");
+    }
+    row(C::NeedsTopUp(39.0f, 100.0f) && !C::NeedsTopUp(40.0f, 100.0f) && !C::NeedsTopUp(0.0f, 0.0f), "idle player: topped up under 40% only");
+    {
+        C::Faults f;
+        bool stop = false;
+        for (int i = 0; i < 100; ++i) { stop = C::Faulted(f) || stop; C::Sampled(f); }
+        row(!stop && !C::Stopped(f) && f.total == 100, "sampler faults: single throws never stop it");
+        for (int i = 0; i < C::kFaultRow - 1; ++i) stop = C::Faulted(f) || stop;
+        row(!stop && C::Faulted(f) && C::Stopped(f), "sampler faults: 10 in a row stop it");
+    }
+}
+
 int main() {
     std::printf("IAUS core harness (card I2). Curves and weights = DefaultTuning() (native/iaus/Catalogue.cpp).\n");
     MageLowMagickaFireWeak();
@@ -5182,6 +5293,7 @@ int main() {
     SkillGrantRows();
     ViewDefaults();
     SelfTestJudgeRows();
+    MeasureStatsRows();
     MoveClaimRows();
     MoveOrderRuleRows();
     CostCapRows();

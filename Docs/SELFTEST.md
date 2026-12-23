@@ -96,7 +96,7 @@ Pick order is the order below. **Setup** is what the runner puts in place and re
 | `strict.release` | M-1 S2 | a one-hander, kArcher foe (0x0002D1FC) | two legs: a Stand R 64 released with the foe >= 250 off: he moves or attacks within 1.5 s, no order left. An order filed or released mid swing: the clocks start when that swing ends (at most 12 s); a running combo is not cut | as above |
 | `strict.free` | M-1 S2 | any follower, what he holds, kMelee foe | the same free fight before and after a Stand R 64 (the middle leg, not judged, asks Harbinger's Free once and prints its answer: the LEASHED Free); after the order he fights free again (attacks >= 50% of before, no order stands; a drift under 50% of before is printed as data, never a failure) | as above |
 | `strict.goto` | M-1 S3 (movement-plan F1; Harbinger's row spec) | any follower, what he holds; kMelee foe; exclusive | 3 GoTo legs to points 300..900 away that he or the player just stood on; leg 4 re-pointed in flight (4b); then the same point with leashR 96 / arriveR 32; then Free for 5 s; then six invalid `SetMoveOrder` calls. Each leg: `arrivedCount` on its own gen inside 1.3 x (distance x 1.15) / speed + 1.5 s (time a hand caster of his is casting is not travel time), stop error <= 34. Harbinger's log lines are checked when APMF.log is readable and has a `[move]` line for him, else "NOT JUDGED" | FAIL a late / short leg, a wrong phase, a wrong refusal code, a missing line, EngineDropped (at once). RETRY: a leg that could not be set up or whose travel never happened. INFO `SKIP: NOT SERVED` |
-| `strict.kite` | M-1 S3 | any follower, a bow lent and equipped; kMelee foe (waited to within 300); exclusive | 3 Kite legs 400..600 from the foe: facing it within 45 degrees on >= 90% of travelling ticks, >= 1 shot per whole 4 s of travel in the leg and over the three legs' summed travel, arrival within 20 s. The foe is started on him again when it targets somebody else for 3 s | FAIL as said; a leg with under 1 s of travel is run again (2), then RETRY; under 4 s of travel in the whole row and no shot = RETRY; no point = RETRY (cannot run here) |
+| `strict.kite` | M-1 S3 | any follower, a bow lent and equipped; kMelee foe (waited to within 300); exclusive | 3 Kite legs 400..600 from the foe: facing it within 45 degrees on >= 90% of travelling ticks, >= 1 shot per whole 4 s of travel in the leg and over the three legs' summed travel, arrival within 20 s: all of these are data (`[marks missed]`), each leg PASSES by the owner's near rule (set off and came within 500 u, or halved the way when it began inside that; the leg still ends at 20 s). The foe is started on him again when it targets somebody else for 3 s | FAIL only for no attempt or never near; an arrived leg with under 1 s of travel is run again (2), then RETRY; no shot seen = noted; no point = RETRY (cannot run here) |
 | `strict.blocked` | M-1 S3 | any follower; kMelee foe; exclusive | one order on a point 1000 above him (inside his ch.23 leash): Blocked within 3 s, Unreachable within 15 s, >= 2 counted blocks, never EngineDropped (time his body is busy attacking / knocked / staggered is off the clocks: Harbinger excuses those blocks; the watch ends after 45 s of wall time). The order is filed only after his combat source left the IAUS (exclusive mode switches it, and the switch clears every order); MFO's own clear redoes the leg | FAIL; RETRY when the fight ends first or he is busy the whole watch |
 | `strict.run_under_order` | M-1 S5b / M2 | any follower, what he holds; kMelee foe; exclusive | he stands on a dev order at P0; the production `RequestDisengage(P1, R 96, no deny, BackOff)` with the order road switched on in memory for that one call (never the INI); P1 is 300..600 away. Part 1: the SAME claim handle, client Run, the back-off row's mode (`kRunRows`: Kite) on its own gen, `ServiceDisengage` Arrived inside the goto time rule. Part 2: `ReleaseDisengage`, then the dev order is back (same handle, client Dev, mode Stand, a new gen) and he stands at P0 inside the time rule, stop <= 34. Two `took over` log clauses, judged as in `strict.goto` | FAIL: another ch.24 claim owns him, the claim was released or re-filed, wrong client or mode, a refused run, late or not there, EngineDropped. RETRY: the run was blocked (it then ends by contract), something the order never overrides had him, a held heal, combat end, foe dead, leash, intruder, no point (cannot run here). INFO `SKIP: NOT SERVED` |
 | `strict.reorder` | orders-never-start (M1) | any follower, what he holds; kMelee foe; exclusive | 5 rounds: a Stand on a point 1000 above him, released on the first tick that reads him Travelling to it (a claim release and a re-file in one step; that path fails about 0.22 s after he sets off, so after the release), then at once a Stand on a walkable point 200..600 away | PASS: five times the old walk was OPEN at the release (APMF.log then has `LEAF TAIL` or `AREA FOUND OFF` for him; the line says which) and the next order is carried (Travelling / Standing) inside 1 s. A release that hit no open walk is `NOT COUNTED` and done again, at most 10 times a run. FAIL: not carried inside 1 s (the line names phase and reason), the order not filed (a "cannot start" bars it), EngineDropped. RETRY: he was never seen on his way to the unreachable point, too many releases hit no open walk, APMF.log not readable, no walkable points, combat ended, foe died, intruder. INFO `SKIP: NOT SERVED` |
@@ -152,10 +152,10 @@ Pick order is the order below. **Setup** is what the runner puts in place and re
 ### Movement rows: `strict.*` legs and `run.*`
 
 **INVALID** (strict legs, `selftest/StrictJudge.h`, harness-tabled) means the leg measured nothing: it is redone inside the leg's redo budget (2), then
-counted as skipped, and is never PASS or FAIL. A judged melee leg (`stand_melee`, `keep`, `free`) is INVALID when a living foe was within `fMeleeReach`
-of the spot (free leg: of him) for under 8 s; its attack rate counts only that time. A drop, an end by Harbinger, a missed arrival or a replaced order
-still FAIL, and so does a containment failure (the floor, or late walk backs under the melee share) on 8 s or more of held time: a follower carried
-off the point takes the foe with him, so only the rate stays unjudged there. `release` legs are not held to it (their foe must be far off at the release, and no rate is judged). Every result line prints foe distance
+counted as skipped, and is never PASS or FAIL. A judged melee FREE leg (`strict.free`, `stand_melee`'s baseline) is INVALID when a living foe was within `fMeleeReach`
+of him for under 8 s. A stand leg is not: it is judged by the near rule, the short reach is a note and only the rate stays unjudged. The attack
+rate counts only the time in reach. A drop, an end by Harbinger or a replaced order
+still FAILs. `release` legs are not held to it (their foe must be far off at the release, and no rate is judged). Every result line prints foe distance
 p50 / p90, seconds in reach and whom the foe targets. A contact leg's point is planned within reach of the foe, and the foe is started on him again
 when it targets somebody else; nothing keeps the other followers off that foe.
 
@@ -166,7 +166,15 @@ inert temp row) AND served by the IAUS with the posture layer and the tested fam
 through `SelfTest::RunNote`. They are quiet tests. The verdict is `Judge::JudgeRun`. An end by "combat ended", "he left
 the point's cell space" or "actor gone" is never a run failure (`Judge::EndSaysNothing`; `run.ground` also when he is out of combat at the step's end).
 
-**Residue lines:** `[residue] <name>=<value> n=<count> build=<sha> apmf=<abi>` (speed lines end in `gait=<state>`): arriveSec, arriveDist, arriveError
+**The pass rule of a movement leg (marth 2026-12-23; `MeasureStats.h` `RoughlyThere`).** PASS = he set off and came within 500 u of the point (a leg
+that starts inside 500 u must also halve the way), even if a swing or a stagger throws him off after. FAIL = no attempt, or he never came near. It decides
+the Stand legs (`stand_*`, `keep`, the middle leg of `free`), the arrival of every `goto` and `kite` leg, and each `run_under_order` part; the older marks
+(share inside R, max distance, attack rate, arrival time, stop error) are printed as `marks missed` and decide nothing. Unchanged: a dropped, ended or
+replaced order still FAILs, `release` keeps its own question (does he fight again), `blocked` and `reorder` keep their verdicts. A blocked line to
+the foe no longer voids a bow leg. A stagger or a block recoil, and 0.5 s after it, is left out of the held time and the leg clock.
+
+**Residue lines:** `[residue] <name>=<value> n=<count> build=<sha> apmf=<abi>` (speed lines then `gait=<state>`, then ` min= med= p90= max=` of the
+samples; `walkBackSec`, speeds and `shotStop` carry their samples, a one-value line repeats it, a mean without samples carries none): arriveSec, arriveDist, arriveError
 (in arrive radii of 24 u), startDelay, blockedShare (orders with a counted block / orders), kiteSpeed and strafeSpeed (u/s backing away / across), shotStop (seconds of travel one shot costs), standDrift, walkBackSpeed, walkBackSec, runSpeed.<road>. `build` is the commit read at CMake configure time.
 
 ### MANUAL (listed, counted in ALL DONE, never run)
@@ -230,7 +238,8 @@ The 1214b field round started 13 of 56 tests in 15 minutes: eight tests cycled (
 and starved the rest. What the RUNNER now guarantees for every test, with no opt-in (`Runner.cpp`):
 
 * **Bounded attempts.** Every end that is not PASS / FAIL / INFO counts (RETRY of any kind, RetryCant, ABORT, timeout, an intruder hold past the
-  timeout): `kAttemptCap` = 3 per test per load, all followers. A t=0 spawn-gate refusal counts toward `kRefusalCap` = 5 instead. On exhaustion the
+  timeout): `kAttemptCap` = 3 per test per load, all followers. A t=0 spawn-gate refusal has its own budget instead
+  (`MeasureStats.h Refusals`: 40 in a row, cleared by any run of the test that starts, and 200 in the whole load; it uses no run of a repeat's limit). On exhaustion the
   test is **RETIRED** for the load: one `[selftest] RETIRED <id> ...` WARN line naming the last reason; not persisted, the next load tries again.
   `Step::Blocked(why)` retires at once with the word **BLOCKED** (an input of this game / load order the runner cannot supply).
 * **No starvation.** The pick takes the test with the FEWEST attempts this load first; a test that has never run always goes before a re-try.
@@ -340,3 +349,37 @@ The same dev DLL can put a follower into a class by hand: `[Debug] sDevClassEqui
 * Runs on the pump worker from `SelfTest::Tick` (`Runner.cpp`, `DevClassEquipTick`), once per entry per game load, as soon as the follower is a live managed follower and `Classes::Active()`. `ClearAll` (every load) re-arms it.
 * It unlocks with `SetUnlocked`, equips through `Classes::EquipClass` (card C12, the road the board card C10 will use, so the class's default or remembered gambit tables are laid down too and `[classes] ... -> <class> -- combat table ...` lines follow), and levels with `ApplyLevel`. Several entries for ONE follower apply in order in the same tick, which walks a class switch (for example `Lydia|...:knight:1,Lydia|...:warrior:1,Lydia|...:knight:1`). Log lines (all WARN): `[classes] DEV equip ...`.
 * A release DLL has no `sDevClassEquip`, no `DevClassEquipTick` and no `[classes] DEV equip` string.
+
+## 13. The Deck measuring session (dev builds only)
+
+Load the save and leave it running. The measuring is passive: main-thread reads and log lines, no hook, nothing saved. The one write: once a
+follower holds the self-test rule, a player under 40% health is filled up (`[session] player topped up #n`; damage restored, no god mode, no setting;
+a single blow from above 40% can still kill).
+
+**On screen.** A message at the start, at each further tenth of the session, when the repeated tests are through, and, repeated once a minute, when
+he can quit: "everything is complete" (repeats through and no run for 3 min) or "nothing more is running (N% done)" (no run at all for 10 min).
+
+**Order of play.** `dev.ray_census` once (out of combat), then `run.hide`, `run.hide_order` and `run.step` (they make the hiding searches, so a session
+stopped early has `[hide-ray]` lines), then the ten strict movement tests again and again until each has 20 counted legs, then the rest of the registry. `selftest/Repeat.cpp` holds the plan's state, `MeasureStats.h` the plan: `kRepeat` (test, legs a run), `kRepeatTuning` (target 20,
+rounds of 10%, a test closes after `MaxRuns` runs, 4 runs in a row with no leg, or 30 min of runs; everything closes at 180 min of runs). The test
+furthest behind goes first; followers take turns. Counts are per load (a load starts them again). TO ADD a repeated test: a row of `kRepeat` and a
+`Repeat::Leg` call where its leg is judged. Lines: `[session] START`, one after every run, one with every test's count every 5 min, and last
+`[session] COMPLETE`. Stored results of earlier sessions are counted apart (`this load:` in the totals).
+
+| Tag | One line per | Fields to know |
+|---|---|---|
+| `[hit]` | weapon hit on a follower or on a follower's current target | 300 ms later: `sp` / `hp` = the last sample before > first after (`gap` ms apart), `stag` / `recoil` then and `after`, `guard` still up, `hd[...]` = HitData (1.6.1170 only; `none` = it did not name this pair) |
+| `[own-guard]` | change of blocking state; one summary a fight | `owner=MFO` while a Block hold stands |
+| `[push]` | stagger, recoil, knockdown, own attack | `moved`, `dir` (degrees off his heading at the start, + right), `peak`, gap to his target before > after, `also` = other push kinds that ran at the same time (their lines cover the same travel: do not add them up) |
+| `[weapon-out]` | weapon leaving a drawn hand | `cause` disarmed / bound-ended / spell-in-hand / other-item-in-hand / hand-empty / swapped, `by` mfo-cast / mfo-block / foe / unknown; `inferred=1`: both are read off the hand's state, not observed |
+| `[no-start]` | move order not under way after 3 s, or gone before it was | `cause` = Harbinger's `notCarriedWhy` name (`none` = it gave none) |
+| `[foe-cover]` | episode of a foe behind something solid; one summary a fight | 3 heights of his standing body (feet, torso, head) from the follower's eye, about twice a second; behind cover needs the torso hidden; `hidden` / `always` = heights hidden at any / every sample; the summary counts samples per height, `low` = hidden without the torso; `by` foe / follower / both / pushed / unknown |
+| `[hide-ray]`, `[hide-sum]` | tested hiding place and foe; hiding search | each height: `L<layer>@<fraction> ref base n=<passes>` or `clear`; first 8,000 per game session |
+| `[census]` | point pair of `dev.ray_census` | the same three heights |
+| `[measure]` | minute | lines written, lines dropped by the budget |
+
+A throw inside the sampler is logged (`[measure] the sampler threw`) and measuring goes on; 10 frames in a row stop it for the load.
+
+**Cost.** Measure lines are capped at 40 a second (160 burst; dropped ones are counted). `[hide-ray]` / `[hide-sum]` and `[census]` are outside that cap
+and bounded by 8,000 lines a game session and 1,000 lines once.
+
