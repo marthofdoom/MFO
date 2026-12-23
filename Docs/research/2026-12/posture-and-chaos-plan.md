@@ -277,3 +277,6 @@ block cost. Chocolate Poise's stagger length. `fCombatBlock*` (LoreRim guards 1.
   `gmst_block.py`, `gmst_xref.py`, `gmst_site.py`, `callers.py` (a list's GMSTs to a path you name, engine references of a setting).
 - Not read: the poise perk plugins, Parrying RPG and Break Stagger beyond their settings, the proxy cast's cost, `KCatalogue.h`'s
   consideration lists, the 1.5.97 and 1.7 binaries. Next: A to a fresh Opus (sections 0, 1, 6), the Deck logging task, the two questions.
+
+## Owner's rulings 2026-12-23 (they answer section 8)
+Question 2: yes, one long Deck session with each strict test about 20 times. Question 1 stays as built: the guard breaks at empty stamina, a labelled model, from his rule of 12-22.
