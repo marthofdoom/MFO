@@ -43,6 +43,7 @@ namespace Sim {
         const J& root = pre != PreloadedJson().end() ? pre->second : parsed;
         b.name = root["list"].s;
         if (!root["spells"].a.empty() && root["placedSchema"].num(0) < 2) { std::fprintf(stderr, "%s was compiled before placed-spells L1 (placedSchema 2): no spell row says what native's book reads (impact hazard, projectile, explosion), so the lab's books would not be the game's. Run extract.py, extract_world.py and compile_world.py again\n", path); std::exit(2); }
+        if ((!LabCosts() || g_novicePerk) && root["costSchema"].num(0) < 2) { std::fprintf(stderr, "%s holds no cost perks (costSchema 2): under costCurve engine / costParity / novicePerk its fighters would pay prices the game does not charge. Run extract_cast_perks.py and compile_world.py again, or play --ship legacy\n", path); std::exit(2); }
         for (const auto& kv : root["gmst"].o) b.gmst[kv.first] = kv.second.num();
         ApplyRules(b);
         for (const J& s : root["foeSpells"].a) { SimSpell x; Classify(s, x); b.foeSpells.push_back(std::move(x)); }
@@ -57,7 +58,8 @@ namespace Sim {
             a.ar = static_cast<float>(s["ar"].num()); a.pieces = static_cast<int>(s["pieces"].num());
             const J& r = s["resist"]; a.rFire = static_cast<float>(r["fire"].num()); a.rFrost = static_cast<float>(r["frost"].num()); a.rShock = static_cast<float>(r["shock"].num());
             a.rMagic = static_cast<float>(r["magic"].num()); a.rPoison = static_cast<float>(r["poison"].num());
-            for (const J& si : s["spells"].a) { const int i = static_cast<int>(si.num(-1)); if (i >= 0 && i < static_cast<int>(b.foeSpells.size()) && b.foeSpells[static_cast<std::size_t>(i)].foeDrop == Prune::Drop::Keep) a.spells.push_back(i); }
+            const auto& cp = s["costPerk"].a; if (!cp.empty() && cp.size() != s["spells"].a.size()) { std::fprintf(stderr, "%s: costPerk and spells of %s are not the same length\n", path, a.name.c_str()); std::exit(2); }
+            for (const J& si : s["spells"].a) { const int i = static_cast<int>(si.num(-1)); if (i >= 0 && i < static_cast<int>(b.foeSpells.size()) && b.foeSpells[static_cast<std::size_t>(i)].foeDrop == Prune::Drop::Keep) { a.spells.push_back(i); if (!cp.empty()) a.spellPerk.push_back(static_cast<float>(cp[static_cast<std::size_t>(&si - s["spells"].a.data())].num(1))); } }
             const J& st = s["style"];
             if (st.has()) { a.hasStyle = true; Style& y = a.st; const J& g = st["general"]; const J& m = st["melee"]; const J& c = st["close"];
                 auto fv = [](const J& arr, std::size_t i, float d) { return i < arr.a.size() ? static_cast<float>(arr.a[i].num(d)) : d; };
@@ -101,6 +103,7 @@ namespace Sim {
         for (const auto& kv : pt["power"].o) b.pPower[kv.first] = ReadThr(kv.second);
         for (const auto& kv : pt["spellMag"].o) b.pSpellMag[kv.first] = ReadThr(kv.second);
         for (const auto& kv : pt["spellCost"].o) b.pSpellCost[kv.first] = ReadThr(kv.second);
+        for (const auto& kv : pt["spellCostNovice"].o) b.pSpellCostNovice[kv.first] = static_cast<float>(kv.second.num(1));
         for (const J& r : pt["summonLimit"]["Conjuration"].a) b.summonLimitRows.push_back({ static_cast<float>(r[0].num()), static_cast<float>(r[1].num()), static_cast<float>(r[2].num(2)) });
         for (const auto& kv : pt["armor"].o) b.pArmor[kv.first] = ReadThr(kv.second);
         { const J& st = pt["stealth"];   // absent in a sim.json compiled before the class lab: the stealth perks are then none
@@ -302,14 +305,21 @@ namespace Sim {
         k.potionsHealth = R.I(0, 4); k.potionsStamina = R.I(0, 2); k.potionsMagicka = R.I(0, 3);
         for (int i = 0; i < 3; ++i) if (!D.pots[i].empty()) { const auto& pt = LadderAt(D.pots[i], level, 0.9f); (i == 0 ? fb.potH : i == 1 ? fb.potM : fb.potS) = pt.first; fb.potDur[i] = pt.second;
             if (g_potionOver > 0.0f && !(fb.potDur[i] > 0.0f)) { (i == 0 ? fb.potH : i == 1 ? fb.potM : fb.potS) = pt.first / g_potionOver; fb.potDur[i] = g_potionOver; } }   // (magnitude, duration): a restore-over-time potion is magnitude PER SECOND for its duration (sim batch: the duration was dropped, so a list's 5-per-second potion healed 5)
-        // spells: what he could plausibly have learnt (tier within reach of his skill, affordable), as sim v1 chose them
-        auto costOf = [&](const SimSpell& s) { const float sk = s.school >= 0 ? a.Skill(s.school) : 15.0f;
+        // spells: what he could plausibly have learnt (tier within reach of his skill, affordable), as sim v1 chose them. costOf is the LAB's cost under every
+        // `costCurve`: the book is a model of what he knows, and a cost fix must not change which spells that is (trap T4). What he PAYS is SpellPrices, below.
+        // SG-3: the novice perk of the school the spell names (it asks for no skill, so he holds it). 1 = none, or the switch is off.
+        auto noviceOf = [&](const SimSpell& s) { static const char* sn[5] = { "Alteration", "Conjuration", "Destruction", "Illusion", "Restoration" };
+            if (!g_novicePerk || s.novicePerk < 18 || s.novicePerk > 22) return 1.0f;
+            const auto i = D.pSpellCostNovice.find(sn[s.novicePerk - 18]); return i != D.pSpellCostNovice.end() ? i->second : 1.0f; };
+        auto costOf = [&](const SimSpell& s) { if (const float nv = noviceOf(s); nv != 1.0f) return s.cost0 * SkillCostMult(r, a.Skill(s.school)) * nv;
+            const float sk = s.school >= 0 ? a.Skill(s.school) : 15.0f;
             float m = SkillCostMult(r, sk);
             if (s.school >= 18 && s.school <= 22) { static const char* sn[5] = { "Alteration", "Conjuration", "Destruction", "Illusion", "Restoration" };
                 auto i = D.pSpellCost.find(sn[s.school - 18]); if (i != D.pSpellCost.end()) for (const auto& p : i->second) if (p.first <= sk && std::fabs(p.first - static_cast<float>(s.skillReq)) < 1.0f) { m *= p.second; break; } }
             return s.cost0 * m; };
         // SIM V3 (perk-effects.md 9): the ModSpellCost share of costOf alone (the perk row of his school at this spell's tier), for Snapshot::perks.spellCost
-        auto perkCostOf = [&](const SimSpell& s) { const float sk = s.school >= 0 ? a.Skill(s.school) : 15.0f;
+        auto perkCostOf = [&](const SimSpell& s) { if (const float nv = noviceOf(s); nv != 1.0f) return nv;
+            const float sk = s.school >= 0 ? a.Skill(s.school) : 15.0f;
             if (s.school >= 18 && s.school <= 22) { static const char* sn[5] = { "Alteration", "Conjuration", "Destruction", "Illusion", "Restoration" };
                 auto i = D.pSpellCost.find(sn[s.school - 18]); if (i != D.pSpellCost.end()) for (const auto& p : i->second) if (p.first <= sk && std::fabs(p.first - static_cast<float>(s.skillReq)) < 1.0f) return p.second; }
             return 1.0f; };
@@ -363,6 +373,7 @@ namespace Sim {
               s.e.school = s.school >= 18 && s.school <= 22 ? kId[s.school - 18] : static_cast<std::int8_t>(-1); }
             if (static_cast<int>(i) != fb.staffIdx && i < firstScroll) {
                 s.e.cost = costOf(s); s.perkCost = perkCostOf(s);
+                { const Prices p = SpellPrices(r, s, a.Skill(g_costCurve == 1 ? s.EngSchool() : s.school), s.perkCost, s.e.cost); s.costEngine = p.engine; s.price = p.charge; }
                 static const char* sn[5] = { "Alteration", "Conjuration", "Destruction", "Illusion", "Restoration" };
                 if (s.school >= 18 && s.school <= 22) {   // ModSpellMagnitude perks of his school (and element)
                     const float sk = a.Skill(s.school); const std::string sc = sn[s.school - 18];

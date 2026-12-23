@@ -5150,3 +5150,13 @@ From review-deck-1222b.md, raised against 14b638f4:
 
 ### MFO-B1096 SEV-4 (Concealment.cpp PickStep, the hide's water check; found in the fix round)
 The depth test reads the exterior water plane of HIS cell only. A placed water body (some rivers and pools) and a neighbour cell with another water height are not seen.
+
+### MFO-B1097 SEV-3 (raised against 792e6132, review-sim-ship-cost.md F8) dual casting has no cost in the simulator, and the DLL's multiplier is hard-coded
+"dual cast is not modelled in the sim (engine: x fMagicDualCastingCostMult: 2.8 Vanilla, 3.0 Tuxborn, 2.0 LoreRim). Native note: Loadout.cpp:340 hard-codes 2.8, wrong on both lists. Backlog."
+Not small: the simulator has no two-hand cast at all, so its strength, the perk and the claim on both hands come with it. Fix in the DLL: read the game setting live, as `CostParity.cpp` reads its six.
+
+### MFO-B1098 SEV-4 (sim-ship-cost fix round) a concentration ward's effect does not end with its stream in the simulator
+`World.h ReleaseCast`: the effect is laid for its lab duration at the release, `StreamStep` bills the seconds. A ward that ends dry after 3 s keeps protecting him. Fix: end the armor buff in `EndStream`, under the game's costs only.
+
+### MFO-B1099 SEV-4 (review-sim-ship-cost-2.md, against d44762e4) three small silent gaps in the cost data
+"`compile_world.py:979` skips function-14 perk entries uncounted (no caster NPC holds an affected one today); rejected novice perks are not counted; `Data.h:530` uses the spell's cast type instead of each effect's (one pool spell each on Tuxborn and LoreRim)."

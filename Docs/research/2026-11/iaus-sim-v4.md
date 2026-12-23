@@ -2927,3 +2927,96 @@ The pass's share of one oracle fight's processor time (MEASURED: 8 s a class, fi
 They come back in every stage, on every longer run: Offer 330 ms, Reach 48 ms with 64 items, Gen 435, Route 115. The same launch takes 1 to 3 ms before and after, and the processor hands it over
 in microseconds. The cause is open (see the review note). One guess: the card serves the desktop at those moments (a browser, Steam and the desktop were drawing). The 20 ms
 refusal stays. A server on this card would have to live with such stalls.
+
+## 34. What a spell costs (slice SG-3, branch `feat/sim-ship-cost`, 2026-12-22)
+
+Plan: `Docs/research/2026-12/sim-matches-game-plan.md` 3.2 (audit rows M5 and M6). Default stays legacy: every price is the lab's one number of before.
+Second half (the fix round after `review-sim-ship-cost.md`): 34.2 to 34.5.
+
+### 34.1 The curve, the switches, who reads which number
+
+- **The curve is the DLL's own text.** `Curve` and `Factor` moved from `native/cast/CostParity.cpp` into the pure part of `CostParity.h`. The simulator includes that part. Nothing else in the DLL changed.
+- **Four switches** (`Ship.h`): `costCurve` = `lab` or `engine` and `novicePerk` (no INI key: rules of the engine and of the list's perk tree, `ship_rows.py` `MODEL`), `costParity` (`bFollowerSpellCostParity`, ships ON), `reserve` (`fMagickaReserve`, ships 0).
+- **Under `lab`** a follower pays `max(0, 1 - Mult*(Base*skill)^Scale)` of the record cost. Everyone else pays the whole record cost: the lab never applied a skill to a foe. The plan's table says a foe paid 0.750 at skill 50. The code took 1.000, so the error was four times, not three.
+- **Under `engine`** every body pays `(1 - (Base*skill)^Scale) * Mult` with the skill cut to a whole number, floored at 0. A spell of no skill (actor values 6 to 23) has no curve.
+- **With parity** a follower is charged the player's curve where it is the costlier one, under `CostParity.cpp` `Compute`'s own conditions. Foes and summons never are. The player model casts nothing today; `CostOf` gives him his own curve for the day he does.
+- **Who reads which number** (`World.h`): `PickCost` = what IAUS, the gambit rows and the gates compare with the pool (the charge, capped at his full pool of the moment less the reserve and half a point; a stream: ONE SECOND of it). `ChargeOf` = what is taken, never under 0 left (a stream: the 2 s the lab plays at once). `EngineGate` = what his OWN AI compares: the engine knows only its own price and the DLL tops the cast up afterwards. `CostOf` = everyone else. `RepriceBook` writes `PickCost` into the live book each step, so a reader of the book is right by itself.
+- **A stream** is priced per second beside an effect that is per second (`iaus/SpellBook.cpp:410`), starts when he can pay one second, pays every second and ends when he cannot pay the next (`cast/DirectTarget.cpp:381`). A concentration ward or buff is billed the same way: nothing at the release, a second at each beat.
+- **The card's copy** (`GpuRec.h`, `tools/gpu/w0`) holds one cost a spell: the pick's, for a stream the 2 s of it. A follower whose price is above his full pool is charged the capped price there until slice SG-4 gives `SpellR` its charge.
+
+### 34.2 What the record costs: auto-calc spells
+
+A spell without the manual cost flag pays what the engine works out from its effects when the game loads. The number stored in the record is never read. `Data.h EffectCost`, read off 1.6.1170 (id 26504 @0x41A990, summed per effect by id 11321 @0x14C1F0):
+
+`base x max(1, fMagicAreaBaseCostMult x area) x (D x max(1, magnitude)) ^ fMagicCostScale x (Aimed ? fMagicRangeTargetCostMult : 1)`, `D` = duration / 10, and 1 for no duration or a CONCENTRATION effect.
+
+The area and target factors are 1 on all three lists. The review could not reproduce concentration spells because it read their duration of 1 as a tenth: with `D` = 1 they fit, so they are computed too.
+
+| Auto-calc spells whose stored cost equals the formula | Vanilla | Tuxborn | LoreRim |
+|---|---|---|---|
+| fire and forget | 352 of 388 | 1443 of 1709 | 1486 of 1692 |
+| concentration | 96 of 116 | 305 of 368 | 271 of 327 |
+
+The rest are stale or 0 in the record. The Tuxborn field log settles which number the game takes: Mystic Wind (stored 58) was priced from 58.73, Longstride (concentration, stored 13) from 13.49.
+
+| Pool spells the change moves by over 25%: fire and forget / concentration, then those stored as 0 | Vanilla | Tuxborn | LoreRim |
+|---|---|---|---|
+| followers' pool | 36 / 17, 86 / 10 | 217 / 41, 525 / 100 | 159 / 51, 1090 / 164 |
+| foes' | 20 / 8, 2 / 0 | 29 / 6, 14 / 0 | 25 / 3, 1 / 2 |
+
+The lab's own number (`cost0`, a duration not divided by 10) stays as it was: it picks school, tier and row, so the books. The engine's number has its own fields (`costEng0`, `costSchool`).
+
+### 34.3 Perks
+
+- **Foes (`costPerk`).** `extract_cast_perks.py` reads which mastery perk each spell names. `compile_world.py` `npc_cost_perks` then evaluates every EP 38 entry of an actor's perks for each of his spells (armor, race, school, the spell's perk, not dual casting) and writes the product beside his spell list. Vanilla 0 actors of the pool, Tuxborn 379, LoreRim 1646. An entry with a condition the compiler cannot tell is left out and counted (`stats.costPerkUnknown`): on LoreRim the penalty for a stamina under 10 and the one for casting in heavy armor.
+- **Followers' novice perks (`spellCostNovice`, switch `novicePerk`).** The perk table skipped every perk without a skill requirement, so no novice spell found its perk. x0.5 on Vanilla, x0.75 on Tuxborn, x0.4 on LoreRim, for a spell that names the novice mastery perk of its school (18, 230 and 211 pool spells).
+- **This one moves the books**, because what he can afford decides what he knows. It is a switch of its own for that. `costCurve` and `costParity` alone still fight the same fights with the same spells (trap T4: `Load.h` `costOf` stays the lab's, and so do the strength bands).
+
+### 34.4 The compiled data
+
+`<list>.sim.json` gains `costSchema` (2), `costPerk` per actor, `novicePerk` per spell and `follower.perks.spellCostNovice`. Every field of before is byte for byte the same, and the legacy mode plays the same fights on the old and the new file. The file's hash changes, so every result key of a list changes once: old results of a list are not reused, legacy ones included. Under `costCurve=engine`, `costParity` or `novicePerk` the simulator refuses a file without `costSchema` 2 (exit 2).
+TO MAKE THE DATA: `extract_cast_perks.py` for the list, then `compile_world.py --name <list>`.
+
+### 34.5 Still missing: he is NOT the game's mage yet
+
+- **Enchanted gear.** He wears none: no magicka, no regeneration, no school cost from robes, rings and amulets, and no MEO gems. The game's followers do. This is the largest gap and it makes him poorer than the game's.
+- **MFO's 15 / 80 / 5 split** of a mage's level points (`progression/Hms.cpp`, on by default). His pool is the record's class share.
+- **Dual casting**: neither its cost nor its strength (MFO-B1097).
+- **Foes' streams** pay 2 s at once and are gated on 2 s, as before.
+- **The effect of a concentration ward or buff** lasts its lab duration from the release and does not end with the stream. Only its price is per second.
+- **School-wide cost perks** (Tuxborn's `MAG_*` lines that cover every tier) count for a follower only where the table by school and tier finds them. 9 Tuxborn and 55 LoreRim spells name a mastery perk of another plugin and find none.
+- **An auto-calc spell of two schools** takes the curve of its costliest effect for the whole price, the same shortcut `CostParity.cpp` takes.
+
+### 34.6 When he cannot pay (review F6)
+
+The shipped game lets him cast on below the player's price. The road:
+
+1. `CombatStyle` stance: a follower with a class has his stance forced (`scheduler/CombatScan.cpp:1603`) with no look at his magicka. The latch that turns a dry caster to his blade (`:1614` to `:1628`, on `GateCost`) is asked only of a follower without a class.
+2. The spell stays in his hands and on the allow list (`CasterConsent.cpp:1362`, and `:778` lets any gambit spell through). Neither list knows a price.
+3. His own AI starts the cast and compares his pool with the ENGINE's price.
+4. `Diagnostics.cpp:631` reports the cast, `CostParity.cpp` `BillOnMain` tops it up and `Deduct` stops at 0.
+
+MFO's own gates (`cast/CastOn.cpp:321` and the direct roads) are not on that road. Field log 12-22, Tuxborn: 57 of 116 logged top-ups were cut short by an empty pool (Incinerate, player 58.97, engine 17.13, topped up 9.59).
+The simulator now does the same: `World.h` `StyleOf` asks the dry latch only of a follower without a class. Whether the game SHOULD allow it is a rule question for marth: as it is, a class mage low on magicka pays about the engine's price, so parity stops counting for him there.
+
+**The test** is `--cost-test` (`CostTest.h`, 39 rows, on the built-in data and on any `--list`), in `run.sh`'s `SIM_CLITEST` and in `test_ship.py` `CostBinary`. It is its own flag because `proof.sh` compares `--util-test`'s text byte for byte.
+**TO CHANGE A PRICE: `Data.h` `EffectCost` (the record), `SpellPrices` (the numbers), `World.h` `PickCost` / `ChargeOf` / `EngineGate` / `CostOf` (who reads them). TO ADD A PERK CONDITION: `compile_world.py` `entry_applies`. TO ADD A RULE OF THE ENGINE WITH NO INI KEY: one entry in `ship_rows.py` `MODEL` and its line in `kSwitches`.**
+
+A `<style>-off` cell stands for a follower with the class tree off and the Gambit tab on Auto. With a style picked there the game forces its stance too (`ClassResolve.cpp:93`); measured effect 0.2 points of win rate or less (re-check R2).
+A stream his own AI began is judged each beat at the engine's price, as at its start, and topped up; one IAUS began at the player's (re-check R1).
+
+### 34.7 What it does to a fight: a LOOK, not a result
+
+`--world v3`, default tables (made under the old costs), `--potion-worth legacy`, 48 fights in each of the six brackets, seeds 1 to 4, so 1,152 fights a cell and about 1.4 points of noise on a win rate. Every other switch at legacy.
+Each cell reads: legacy / `costCurve=engine,costParity=on` / the same with `novicePerk=on` (what the game ships). `dry%` = the share of the fight he cannot pay for his cheapest spell, for a stream one second of it (legacy asks two).
+
+| Class | Vanilla win% | Vanilla dry% | LoreRim win% | LoreRim dry% | Tuxborn win% | Tuxborn dry% |
+|---|---|---|---|---|---|---|
+| mage | 70.8 / 67.1 / 67.7 | 6.5 / 7.2 / 3.8 | 40.0 / 39.0 / 39.5 | 8.0 / 15.9 / 11.9 | 49.1 / 46.6 / 46.9 | 9.6 / 5.8 / 4.8 |
+| evoker | 70.5 / 66.7 / 67.9 | 4.2 / 4.9 / 2.7 | 40.2 / 39.4 / 39.4 | 7.1 / 16.0 / 12.6 | 49.4 / 46.6 / 46.9 | 7.1 / 5.6 / 5.0 |
+| healer | 74.7 / 71.4 / 71.9 | 6.0 / 6.8 / 3.8 | 41.6 / 40.5 / 40.8 | 7.5 / 16.4 / 12.5 | 52.4 / 49.3 / 49.3 | 8.5 / 5.6 / 4.9 |
+| conjurer | 70.4 / 67.1 / 67.9 | 4.6 / 5.2 / 2.9 | 41.3 / 40.9 / 40.4 | 6.6 / 14.7 / 10.8 | 49.1 / 46.9 / 47.2 | 6.4 / 4.2 / 3.5 |
+| knight | 80.1 / 76.5 / 76.7 | 0.0 / 0.0 / 0.0 | 47.7 / 46.9 / 46.8 | 0.0 / 0.0 / 0.0 | 65.9 / 61.6 / 61.5 | 0.0 / 0.0 / 0.0 |
+
+- The knight casts nothing, so his row is the foes alone: enemy casters who pay the engine's price and count their own perks cost him about 3.5 points on Vanilla, 1 on LoreRim and 4.5 on Tuxborn. The mages lose about the same, so most of their loss is the foes, not their own bill.
+- On LoreRim a mage stands dry about half again as long as in legacy (it was three times before this round's fixes). He wears no enchanted gear here (34.5), so the game's mage is better off than this.

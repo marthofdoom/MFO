@@ -107,6 +107,9 @@ DEFECTS = [
     ("17 a second write after the files are read", lambda d: edit(d, CPP, "ReadFile(kClassesMCMPath);", "ReadFile(kClassesMCMPath);\n        g_taunt = true;"), "writes g_taunt in 2 places"),
     ("18 a fight value moved in kMcmDefaults", lambda d: edit(d, CPP, '{ "bEngageOnSight", "0" }', '{ "bEngageOnSight", "1" }'), "bEngageOnSight"),
     ("19 a lab value moved in kMcmDefaults", lambda d: edit(d, CPP, '{ "bJoinPartyFights", "1" }', '{ "bJoinPartyFights", "0" }'), "bJoinPartyFights"),
+    ("21 the player's price switched off in one layer", set_ini("bFollowerSpellCostParity", "0"), "bFollowerSpellCostParity"),
+    ("22 the reserve moved in one layer", set_ini("fMagickaReserve", "0.25"), "fMagickaReserve"),
+    ("23 a rule of the engine moved in the table alone", lambda d: edit(d, ROWS, '("engine", 1,', '("engine", 0,'), "costCurve"),
     ("20 the MCM settings.ini missing", lambda d: os.remove(os.path.join(d, "out/MCM/Config/MFO/settings.ini")), "out/MCM/Config/MFO/settings.ini"),
 ]
 
@@ -476,6 +479,25 @@ class TauntOff(unittest.TestCase):
                 self.assertIn("| knight/builtin | 45.0 | 44.0 |", md)
             finally:
                 T.SUMMARY = was
+
+
+@unittest.skipUnless(SIM_BIN, "MFO_SIM_BIN names no simulator")
+class CostBinary(unittest.TestCase):
+    """Slice SG-3 on the built simulator. The numbers themselves: --cost-test (CostTest.h)."""
+
+    def test_the_rows(self):
+        r = subprocess.run([SIM_BIN, "--no-json", "--cost-test"], capture_output=True, text=True)
+        self.assertEqual((r.returncode, r.stdout.count("FAIL")), (0, 0), r.stdout)
+
+    def test_the_switches_by_word_and_by_share(self):
+        ask = lambda *a: ST.ask(SIM_BIN, a)["values"]
+        old, new = ask("--ship", "legacy"), ask("--ship", "game")
+        self.assertEqual([old[k] for k in ("costCurve", "costParity", "novicePerk", "reserve")], ["lab", "off", "off", "0"])
+        self.assertEqual([new[k] for k in ("costCurve", "costParity", "novicePerk", "reserve")], ["engine", "on", "on", "0"])
+        v = ask("--ship", "game", "--ship-set", "costCurve=lab,reserve=0.25")
+        self.assertEqual((v["costCurve"], v["costParity"], v["reserve"]), ("lab", "on", "0.25"))
+        for bad in ("costCurve=other", "reserve=0.95", "reserve=x", "tauntMaxFoes=1.5"):
+            self.assertEqual(subprocess.run([SIM_BIN, "--ship-set", bad, "--print-shipped"], capture_output=True).returncode, 2, bad)
 
 
 @unittest.skipUnless(SIM_BIN, "MFO_SIM_BIN names no simulator")

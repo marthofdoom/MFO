@@ -20,13 +20,16 @@ namespace Sim::Ship {
     inline constexpr const char* kModeName[] = { "legacy", "game", "target" };
 
     // One switch: its name in ship_rows.py, where it lives, the values it takes. onOff: printed as on / off.
-    struct Switch { const char* name; bool onOff; double lo, hi; double (*get)(); void (*set)(double); };
+    struct Switch { const char* name; bool onOff; double lo, hi; double (*get)(); void (*set)(double); const char* const* words = nullptr; };   // words: the values' names, lo to hi
 #define SHIP_BOOL(NAME, VAR) Switch{ NAME, true, 0, 1, [] { return VAR ? 1.0 : 0.0; }, [](double v) { VAR = v != 0.0; } }
+    inline constexpr const char* kCurveWords[] = { "lab", "engine" };
     inline const Switch kSwitches[] = {
         SHIP_BOOL("aimBudget", g_t2.aim),
         SHIP_BOOL("aversion", g_t2.aversion),
         SHIP_BOOL("bashRoad", g_bashRoad),
         SHIP_BOOL("classStyles", g_t2.c8),
+        { "costCurve", false, 0, 1, [] { return static_cast<double>(g_costCurve); }, [](double v) { g_costCurve = static_cast<int>(v); }, kCurveWords },
+        SHIP_BOOL("costParity", g_costParity),
         SHIP_BOOL("engageOnSight", g_engageOnSight),
         { "estimates", true, 0, 1, [] { return g_estimates && !g_noEstimates ? 1.0 : 0.0; }, [](double v) { g_estimates = v != 0.0; g_noEstimates = false; } },
         SHIP_BOOL("fillMortal", g_mortalKnown),
@@ -34,6 +37,8 @@ namespace Sim::Ship {
         SHIP_BOOL("groundRoad", g_groundRoad),
         SHIP_BOOL("lineOfFire", g_v3.lof),
         { "reachLearn", false, 0, 2, [] { return static_cast<double>(g_learnReach); }, [](double v) { g_learnReach = static_cast<int>(v); } },
+        { "reserve", false, 0, 0.9, [] { return static_cast<double>(g_reserve); }, [](double v) { g_reserve = static_cast<float>(v); } },
+        SHIP_BOOL("novicePerk", g_novicePerk),
         SHIP_BOOL("spellRange", g_t2.range),
         SHIP_BOOL("taunt", g_taunt),
         { "tauntMaxFoes", false, 0, 6, [] { return static_cast<double>(g_tauntMaxFoes); }, [](double v) { g_tauntMaxFoes = static_cast<int>(v); } },   // 0 = no cap (the lab before)
@@ -45,7 +50,7 @@ namespace Sim::Ship {
     struct State { Mode mode = Mode::Legacy; std::vector<std::pair<const Switch*, double>> sets; std::string said; };
     inline State g_ship;
 
-    [[nodiscard]] inline std::string Text(const Switch& s, double v) { if (s.onOff) return v != 0.0 ? "on" : "off"; char b[32]; std::snprintf(b, sizeof b, "%g", v); return b; }
+    [[nodiscard]] inline std::string Text(const Switch& s, double v) { if (s.onOff) return v != 0.0 ? "on" : "off"; if (s.words) return s.words[static_cast<int>(v - s.lo)]; char b[32]; std::snprintf(b, sizeof b, "%g", v); return b; }
     [[nodiscard]] inline const Shipped::Row* RowOf(const char* name) { for (const Shipped::Row& r : Shipped::kRows) if (!std::strcmp(r.sim, name)) return &r; return nullptr; }
 
     // The mode's values into the globals. Legacy touches nothing. False: a switch cannot be played as the mode asks (said on stderr): never a silent stand-in.
@@ -79,7 +84,8 @@ namespace Sim::Ship {
             const std::string name = tok.substr(0, eq), val = eq == std::string::npos ? "" : tok.substr(eq + 1); const Switch* s = nullptr;
             for (const Switch& x : kSwitches) if (name == x.name) s = &x;
             char* end = nullptr; double v = val == "on" ? 1.0 : val == "off" ? 0.0 : std::strtod(val.c_str(), &end);
-            if (!s || val.empty() || (end && *end) || !(v >= s->lo && v <= s->hi) || v != static_cast<double>(static_cast<long>(v))) {
+            if (s && s->words) for (int k = 0; k <= static_cast<int>(s->hi - s->lo); ++k) if (val == s->words[k]) { v = s->lo + k; end = nullptr; }
+            if (!s || val.empty() || (end && *end) || !(v >= s->lo && v <= s->hi) || (s->hi >= 1.0 && v != static_cast<double>(static_cast<long>(v)))) {
                 std::fprintf(stderr, "--ship-set %s: <switch>=<v>. Switches:", tok.c_str()); for (const Switch& x : kSwitches) std::fprintf(stderr, x.onOff ? " %s (on|off)" : " %s (%g to %g)", x.name, x.lo, x.hi); std::fprintf(stderr, "\n"); return false; }
             s->set(v); g_ship.sets.push_back({ s, v }); g_ship.said += (g_ship.said.empty() ? "" : ",") + name + "=" + Text(*s, v);
             if (q == std::string::npos) break; p = q + 1;

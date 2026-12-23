@@ -16,16 +16,8 @@ namespace MFO::CostParity {
     namespace {
         using Clock = std::chrono::steady_clock;
 
-        struct Curve { float base = 0, scale = 1, mult = 1; };
         std::atomic<bool> g_active{ false };
         Curve             g_pc, g_np;   // written once at kDataLoaded, read-only afterwards
-
-        // The engine's skill cost curve, as disassembled (AE 1.6.1170 id 26505 @0x41AA40):
-        //   (1 - powf(Base * skill, Scale)) * Mult      applied to the cost, NO clamp (the engine clamps the final cost at 0)
-        // The skill is the school's actor value truncated to an int and floored at 0 (0x14FF30 / 0x14C2xx: cvttss2si, cmovg).
-        float Factor(const Curve& c, int a_skill) {
-            return (1.0f - std::pow(c.base * static_cast<float>(a_skill < 0 ? 0 : a_skill), c.scale)) * c.mult;
-        }
 
         // Leaf mutex over everything below.
         std::mutex g_mx;

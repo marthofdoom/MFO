@@ -136,9 +136,9 @@ namespace Sim {
                 else if (p.corpse && r.role == kRoleReanimate && r.act == "act.cast_target") {   // card G7: the Reanimate spell is cast AT the corpse (Harbinger ABI v42 kCastFlag_CorpseTarget)
                     if (!c.gate.spellsOnClass && !c.gate.spellsFromMastered) continue;
                     int si = -1; for (std::size_t i = 0; i < c.book.entries.size(); ++i) { const SimSpell& s = c.build->spells[i];
-                        if (s.reanimate && c.book.entries[i].cost <= x.c.mp && c.summonUntil[i] <= F.now && static_cast<float>(p.corpse->c.level) <= s.ctrlMaxLevel && (si < 0 || s.ctrlMaxLevel > c.build->spells[static_cast<std::size_t>(si)].ctrlMaxLevel)) si = static_cast<int>(i); }
+                        if (s.reanimate && c.book.entries[i].cost <= x.c.mp && !Fight::UnderReserve(x, c.book.entries[i].cost) && c.summonUntil[i] <= F.now && static_cast<float>(p.corpse->c.level) <= s.ctrlMaxLevel && (si < 0 || s.ctrlMaxLevel > c.build->spells[static_cast<std::size_t>(si)].ctrlMaxLevel)) si = static_cast<int>(i); }
                     if (si < 0 || x.hitAt >= 0 || F.now < x.staggerUntil || F.now < x.ctrlUntil || (x.actIaus && F.now < x.actEnd)) continue;
-                    F.StartCast(x, si, c.build->spells[static_cast<std::size_t>(si)], p.corpse->c.id, c.book.entries[static_cast<std::size_t>(si)].cost, true); fired = true;
+                    F.StartCast(x, si, c.build->spells[static_cast<std::size_t>(si)], p.corpse->c.id, Fight::ChargeOf(c, static_cast<std::size_t>(si)), true); fired = true;
                     if (subj) { ++t.fired; ++t.hist[static_cast<std::size_t>(Family::CastSummon)]; } }
                 else if (r.act == "act.drink_health_potion") { if (c.book.kit.potionsHealth <= 0) continue; k.family = Family::DrinkHealth; fire(); }
                 else if (r.act == "act.drink_stamina_potion") { if (c.book.kit.potionsStamina <= 0) continue; k.family = Family::DrinkStamina; fire(); }
