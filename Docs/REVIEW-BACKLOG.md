@@ -5272,3 +5272,18 @@ So EQ-5 filters the candidates by `ArmorIsBetter` (or already worn in that slot)
 
 ### MFO-B1135 SEV-3 (owner's ruling 2026-12-23, review F6 of SG-3; TASK, native) a mage with a class must not cast below the player's price
 "No cast without the full price." Today `scheduler/CombatScan.cpp` (about :1603) forces a class follower's stance with no look at his magicka, the dry latch (about :1614 to :1628, on `GateCost`) is asked only of a follower without a class, and his own AI compares with the engine's lower price (iaus-sim-v4.md 34.6). Wanted: with a class too, a spell he cannot pay in full is not offered to his own AI, a cheaper one he can pay stays allowed, and with none he does what a sensible mage does (potion, distance, weapon) until his magicka is back. No flip-flop at the edge (hysteresis as the latch has it). Then the simulator's `World.h` `StyleOf` latch covers classes too, as a ship row. Before round 2.
+
+(B1136 to B1138 are taken by feat/gear-dressing.)
+
+### MFO-B1139 SEV-4 (review-orders-reason.md F4, against 31b69ef6) a bound weapon stuck in his hand without its effect stays declared
+`logistics/EquipAuthority.cpp` LiveBoundWeapons counts any `IsBound()` weapon in the hand. Without its effect it stays declared until he wants the other weapon kind. The comment at `Logistics.h:404` also understates what the reader reads now.
+
+### MFO-B1140 SEV-4 (review-orders-reason.md F5) the bar on strict orders lasts for the party's fight, not his own
+
+### MFO-B1141 SEV-4 (review-orders-reason.md F6) on a latched claim a Free is "taken" but never sent
+`apmf/MoveOrder.cpp:550`. No shipped client does this.
+
+### MFO-B1142 SEV-4 (review-orders-reason-2.md, against bc313872) `strict.reorder` from round 2: the release can hit his walk to the reachable point
+`selftest/TestsStrictOrders.cpp:755`. NOT COUNTED, at worst RETRY, never a false PASS. Fix: wait until he stands there first.
+
+### MFO-B1143 SEV-5 (review-orders-reason.md F7) no test drives the bar itself
