@@ -3196,7 +3196,7 @@ Harbinger's hold asks for no stamina at the raise (`CombatMoveBlock.cpp` `Cannot
 
 ## 37. What the fighters wear, and where a follower's attribute points go (slice EQ-3, branch `feat/gear-dressing`, 2026-12-23)
 
-Plan: `Docs/research/2026-12/equipment-round-plan.md` 2.2 to 2.4. Code: `tools/iaus_sim/Dress.h` (everything), `GearReport.h` (what it says), `GearTest.h` (`--gear-test`, 36 rows). Three ship switches, off in legacy. Ship hash `d08dec46d8c27ac1`.
+Plan: `Docs/research/2026-12/equipment-round-plan.md` 2.2 to 2.4. Code: `tools/iaus_sim/Dress.h` (everything), `GearReport.h` (what it says), `GearTest.h` (`--gear-test`, 36 rows). Three ship switches, off in legacy. Ship hash `d08dec46d8c27ac1`. (With section 39's switch: `eca249ab6ab67f62`.)
 
 | switch | `--ship game` | what it does |
 |---|---|---|
@@ -3298,3 +3298,54 @@ Blocking: armorWeight keeps sign and order under all three other models (+0.0028
 ### 38.5 Cost
 
 Printed by the driver at the start, or alone with `--estimate`. From timed runs of 2026-12-23. CPU hours: prep 18, gear 38.6 (marginal 7.3 a pass, blocking 14.6, regret 1.1 a pass, reports 3.1, gate 4.2), worth 25, joint 80 (its oracle gate, casters above all), recalib about 0. In all about 13.5 h on 12 cores and 23 h on 7.
+
+## 39. The player is one more follower (backlog B1148, branch `feat/player-as-follower`, 2026-12-23)
+
+The owner, 2026-12-23: the player should not be treated "any differently to another follower for all purposes, they learn to fight together the same way they learn to fight with the player." Before, he was a script: weapons only, 80 arrows, four potions at 35% of his health, a guard rule of the lab's own, and foes who liked him 1.25 times better.
+
+One ship switch, `playerFollower`: on under `--ship game` (MODEL), off in legacy, which is unchanged byte for byte. With it off, `--ship game` is the game mode of before. Ship hash `eca249ab6ab67f62`.
+
+### 39.1 What he is now
+
+He is a classless follower mate, made by the followers' own code (`Setup.h` `MakeFollower`; `AddFollower` is that and a push). Same draws, same man: pools, skills, weapon, armor, spells, kit, potions, gate, style, attribute points and clothes (`ShipTest.h` compares them field by field). His family is drawn as before; melee, ranged and mage were all three in the draw already.
+
+He runs the followers' brain (`Policy.h` `PlayerBrain`), their engine AI beneath it, and their guard. He casts what he knows. Foes pick him as they pick a mate: the factor 1.25 had no source.
+
+His controller is the LAST of `Fight::ctl`. `Fight::Followers()` is the list without him. So `ctl[0]` stays the measured subject.
+
+**His rhythm.** The game's scheduler serves one follower a tick (0.133 s) and never the player. So he takes no tick of theirs, and each follower waits exactly as long as in the game. His own turn comes every n + 1 ticks beside n followers, which is what a follower has in a party with one more in it. A turn each lap was built first: beside one follower he then decided each 0.133 s, twice as often as any second man in a party, and cost twice as much (39.4).
+
+### 39.2 What stays his
+
+Facts of the game only. The list with its places is at `Data.h` `g_playerFollower`.
+
+| What | Why |
+|---|---|
+| the difficulty multipliers | the engine applies them to the player reference, both ways |
+| the resistance cap | `fPlayerMaxResistance` reads a player target only |
+| the stagger immunity | the posture mod has its own figure for the player |
+| the price of his spells | the engine prices his casts on the player's skill curve; nothing is topped up afterwards |
+| his death ends the fight | a player has no downed state. His brain knows it (`Snapshot::mortal`) |
+| no leash | the leash is measured from the player |
+| he is not counted as a follower | Dynamic Follower Scaling, a lap of the pump and the reports count the followers |
+| some hazards hurt only him | the record's own flag |
+
+In his own picture nobody is "the player": his mates are allies, like any others. That follows from the rule and costs nothing: he is never his own anchor.
+
+### 39.3 The subject stays the subject
+
+- J and its parts, downs, spent potions and gold, guard meters and the DAMAGE report count `Followers()`. He enters J where he did before: his death loses the fight.
+- He plays the shipped table in every arm, whatever is searched: `--set`, `--curve`, `--rows`, weights, a fitted gear table, the gambit rows. The other followers do play a searched `--set` table, as before this slice; he is stricter than they are. Two things are shared by the whole party and still read the searched table: the moments of a party burst and the movement pass (off in the rounds' J runs).
+- The oracle never controls him, by its turns or by its orders. He plays on with his brain inside its rollouts.
+- Followers, foes and places of a seed are the same with the switch on or off (his extra draws have a stream of their own), so before and after are paired.
+- His spells count in the party's strength as a mate's do, so a fight drawn to a strength ratio meets foes to match.
+
+Staged scenes (`--spot-test`) keep the scripted player: there he is a prop on a mark. `--mode-*` fights use the switch; their "passive" player still hits for almost nothing.
+
+COST_HERE
+
+### 39.5 Tests
+
+`--ship-test` has 25 rows for him (93 in all), checked by COUNT_PLANTS planted faults, one a rule, each in its own copy of the tools: every one turns its own row red.
+
+RESULT_HERE

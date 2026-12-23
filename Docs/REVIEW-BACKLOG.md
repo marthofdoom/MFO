@@ -5313,3 +5313,6 @@ CLOSED by the owner's ruling of 2026-12-23, another way than written above: the 
 Open during EQ-4: both arms of every comparison have the same follower, so it moves no comparison, only how strong he is in it. Before round 2 as written.
 
 ### MFO-B1147 SEV-4 (review-eq3.md F4 to F7) `compile_world.py:77` counts encounter NPCs and ignores SPID; the player uses `followerReads`; the boss test reads worn health; overlapping hooded robes on 3 to 4 foes a list
+
+### MFO-B1148 done on `feat/player-as-follower` (2026-12-23): the simulator's player is one more follower
+Ship switch `playerFollower`, `iaus-sim-v4.md` 39. The entry itself is on main. B1144's note holds: he wears the shipped table's pick in every arm.
