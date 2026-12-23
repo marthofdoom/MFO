@@ -67,6 +67,22 @@ namespace MFO::SelfTest::Calc {
     }
     constexpr void RunBegan(Refusals& a_r) { a_r.row = 0; }
 
+    // ── THE ON-SCREEN MESSAGES (the owner watches nothing but the screen) ──
+    inline constexpr int   kSayEveryPct = 10;       // a progress message each time the session passes another tenth
+    inline constexpr float kQuietDoneSec = 180.0f;  // repeats through and no run this long (longer than the 120 s refusal delay): complete
+    inline constexpr float kQuietStuckSec = 600.0f; // no run this long with repeats still open: nothing more is coming
+    inline constexpr float kSayEndSec = 60.0f;      // the last message again this often, he may be away when it first shows
+    [[nodiscard]] constexpr bool NewStep(int& a_said, int a_pct) {
+        if (a_pct / kSayEveryPct <= a_said) return false;
+        a_said = a_pct / kSayEveryPct;
+        return true;
+    }
+    enum class End { None, Complete, Stuck };
+    [[nodiscard]] constexpr End EndOf(bool a_repeatsDone, float a_quietSec) {
+        if (a_repeatsDone) return a_quietSec >= kQuietDoneSec ? End::Complete : End::None;
+        return a_quietSec >= kQuietStuckSec ? End::Stuck : End::None;
+    }
+
     // ── THE REPEAT PLAN (the strict movement tests, about kRepeatTuning.target counted legs each in one session) ──
     struct RepeatRow { std::string_view id; int legs; };   // legs: the counted legs one whole run gives
     inline constexpr RepeatRow kRepeat[] = {

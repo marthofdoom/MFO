@@ -1153,7 +1153,7 @@ namespace MFO::SelfTest {
         StrictOrdersTick(dt);    // M-1 S3: the order rows, the same way
         RunsTick(dt);
         EquipTick(dt);
-        Repeat::Tick(dt);        // the session's progress and last line
+        Repeat::Tick(dt, !g_runs.empty());   // the session's progress and on-screen messages
         if (auto* pc = RE::PlayerCharacter::GetSingleton()) StrictKit::TrailSample(pc, dt);   // M-1 S3: the trail the order rows pick points from
 
         std::unordered_set<RE::FormID> live;
