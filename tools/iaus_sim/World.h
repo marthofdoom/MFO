@@ -1333,8 +1333,8 @@ namespace Sim {
         [[nodiscard]] static float EngineGate(const Ctl& c, std::size_t i) { const SimSpell& s = c.build->spells[i]; return LabCosts() || s.price < 0.0f ? c.book.entries[i].cost : PerSecond(s) * s.costEngine; }
         [[nodiscard]] float CostOf(const Body& x, const SimSpell& s) const {
             if (g_costCurve != 1) return s.e.cost;
-            const float sk = x.spec->Skill(s.school);
-            return x.role == Role::Player ? std::max(0.0f, s.cost0 * CurveOf(PlayerCurve(D->rules), s.school, sk)) : EngineCost(D->rules, s, sk); }
+            const float sk = x.spec->Skill(s.EngSchool());
+            return x.role == Role::Player ? std::max(0.0f, s.EngBase() * CurveOf(PlayerCurve(D->rules), s.EngSchool(), sk)) : EngineCost(D->rules, s, sk); }
         static void RepriceBook(Ctl& c, const Body& x) { if (!LabCosts()) for (std::size_t i = 0; i < c.book.entries.size(); ++i) c.book.entries[i].cost = PickCost(c, x, i); }
         // The gates refuse a cast that would end below the reserve floor (cast/DirectTarget.cpp:51 and its siblings).
         [[nodiscard]] static bool UnderReserve(const Body& x, float cost) { return g_reserve > 0.0f && x.c.mp - cost < g_reserve * x.c.mpMax; }

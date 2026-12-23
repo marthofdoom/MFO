@@ -364,7 +364,7 @@ namespace Sim {
               s.e.school = s.school >= 18 && s.school <= 22 ? kId[s.school - 18] : static_cast<std::int8_t>(-1); }
             if (static_cast<int>(i) != fb.staffIdx && i < firstScroll) {
                 s.e.cost = costOf(s); s.perkCost = perkCostOf(s);
-                { const Prices p = SpellPrices(r, s, s.school >= 0 ? a.Skill(s.school) : 15.0f, s.perkCost, s.e.cost); s.costEngine = p.engine; s.price = p.charge; }
+                { const Prices p = SpellPrices(r, s, a.Skill(g_costCurve == 1 ? s.EngSchool() : s.school), s.perkCost, s.e.cost); s.costEngine = p.engine; s.price = p.charge; }
                 static const char* sn[5] = { "Alteration", "Conjuration", "Destruction", "Illusion", "Restoration" };
                 if (s.school >= 18 && s.school <= 22) {   // ModSpellMagnitude perks of his school (and element)
                     const float sk = a.Skill(s.school); const std::string sc = sn[s.school - 18];

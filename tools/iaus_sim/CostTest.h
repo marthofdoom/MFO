@@ -101,6 +101,18 @@ namespace Sim {
         { play(0, false); auto [F, si] = stream(Prune::Nature::Ward, 100, 100); F.ctl[0].book.entries[si].cost = 60; const Ran a = run(F, si, Prune::Nature::Ward, 5); row("... the lab took 2 s at the release and nothing after it", a.began && a.release == 60.0f && a.sec == std::vector<float>(5, 0.0f) && a.up); play(1, true); }
         g_v3 = v30;
 
+        // ── what the record costs (review F5): Classify on records of Skyrim.esm ──
+        const auto record = [](const char* cast, int stored, bool autoCalc, const char* base, const char* mag, const char* dur) { const std::string t = std::string("{\"edid\":\"x\",\"cost\":") + std::to_string(stored) + ",\"castType\":\"" + cast + "\",\"delivery\":\"Aimed\",\"chargeTime\":0.5,\"range\":0,\"autoCalc\":" + (autoCalc ? "true" : "false")
+              + ",\"effects\":[{\"mag\":" + mag + ",\"area\":0,\"dur\":" + dur + ",\"hostile\":true,\"detrimental\":true,\"skill\":\"Destruction\",\"resist\":41,\"minSkill\":25,\"archetype\":0,\"av\":24,\"baseCost\":" + base + "}]}"; JP p{ t }; const J j = p.val(); SimSpell x; Classify(j, x); return x; };
+        const auto engineOf = [&](const SimSpell& x) { return x.EngBase() * (x.e.concentration ? 0.5f : 1.0f); };
+        { const char* ff = "FireAndForget"; const SimSpell a = record(ff, 41, true, "1.2", "25", "0"), b = record(ff, 655, true, "1.5", "25", "0"), c = record(ff, 655, false, "1.5", "25", "0"), d = record(ff, 0, true, "0.25", "40", "60"), e = record("Concentration", 0, true, "1", "10", "1"), f = record("Concentration", 0, true, "25", "0", "10");
+          row("an auto-calc spell costs base x magnitude^1.1: Firebolt 41.4 (stored 41); LightningBoltLeftHand 51.7, whatever the record says (655)", near(engineOf(a), 41.38, 0.05) && near(engineOf(b), 51.73, 0.05) && b.cost0 == 655.0f);
+          row("... a spell with the manual cost flag keeps the stored cost", engineOf(c) == 655.0f);
+          row("... a duration counts a tenth: Oakflesh is 103.79 (the lab's fallback made it 12.6 times that)", near(engineOf(d), 103.79, 0.02 * 103.79) && d.cost0 > 12.0f * engineOf(d));
+          row("... a stream's duration is not read: Healing 12.6 a second (stored 12), Detect Life 25 x 1 whatever its duration", near(engineOf(e), 12.59, 0.02) && near(engineOf(f), 25.0, 1e-3));
+          s = b; s.price = s.costEngine = -1; play(1, true); const Prices p = SpellPrices(D.rules, s, 50.0f, 1.0f, 1.0f); play(0, false); const Prices l = SpellPrices(D.rules, s, 50.0f, 1.0f, 77.0f); play(1, true);
+          row("... it is the base of what a follower pays and of what a foe pays; the lab's own number is untouched", near(p.engine, 51.73 * Factor(NpcCurve(D.rules), 50), 0.05) && EngineCost(D.rules, s, 50.0f) == p.engine && l.engine == 77.0f && l.charge == 77.0f); }
+
 
         // ── the books (trap T4) ──
         bool same = true; long spells = 0; const std::vector<std::string> ensure = { "stream", "healStream" };

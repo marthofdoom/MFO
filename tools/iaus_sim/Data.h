@@ -235,6 +235,11 @@ namespace Sim {
         int   school = -1;          // skill AV of the costliest effect
         int   skillReq = 0;         // that effect's minimum skill (the spell's tier)
         float cost0 = 0;            // record cost before the caster's skill
+        // SG-3, the same number as the ENGINE has it (Data.h EffectCost; a stream: 2 s of it, as cost0): an auto-calc spell's stored cost is never read by the game.
+        // < 0 = not read off a record (a built-in or a hand-made spell): cost0. costSchool = the school the engine's own cost picks, < 0 = school.
+        float costEng0 = -1; int costSchool = -2;
+        [[nodiscard]] float EngBase() const { return costEng0 < 0.0f ? cost0 : costEng0; }
+        [[nodiscard]] int EngSchool() const { return costSchool < -1 ? school : costSchool; }
         float castSec = 0.5f;       // charge time before release (concentration: the stream's length)
         float dmg = 0;              // health damage at impact
         float dot = 0, dotDur = 0;  // health damage per second, for dotDur
@@ -430,13 +435,22 @@ namespace Sim {
     [[nodiscard]] inline bool CurveReads(int school) { return school >= 6 && school <= 23; }
     [[nodiscard]] inline float CurveOf(const MFO::CostParity::Curve& c, int school, float skill) { return CurveReads(school) ? MFO::CostParity::Factor(c, static_cast<int>(skill)) : 1.0f; }
     // What the engine takes from a body the player does not own (a foe, a summon, a follower before parity). It clamps the final cost at 0.
-    [[nodiscard]] inline float EngineCost(const Rules& r, const SimSpell& s, float skill, float perk = 1.0f) { return std::max(0.0f, s.cost0 * CurveOf(NpcCurve(r), s.school, skill) * perk); }
+    [[nodiscard]] inline float EngineCost(const Rules& r, const SimSpell& s, float skill, float perk = 1.0f) { return std::max(0.0f, s.EngBase() * CurveOf(NpcCurve(r), s.EngSchool(), skill) * perk); }
+    // THE COST OF ONE EFFECT, as the engine works it out when the record is loaded (1.6.1170 id 26504 @0x41A990, called by 0x143660 with the MGEF's data; it is stored at
+    // Effect+0x18 and id 11321 @0x14C1F0 sums it over an auto-calc spell's effects):
+    //   base cost x max(1, fMagicAreaBaseCostMult x area) x pow(D x max(1, magnitude), fMagicCostScale) x (delivery Aimed ? fMagicRangeTargetCostMult : 1)
+    //   D = duration x fMagicDurMagBaseCostMult (0.1), and 1 for a duration of 0 or a CONCENTRATION effect (the record's duration is not read)
+    // Skyrim.esm sets the area mult to 0 and the target mult to 1, and all three lists keep both; they are left out here. Not read: the MGEF flags No Magnitude and No Duration
+    // (the extract does not hold them; 0 / 3 / 5 auto-calc spells of Vanilla / Tuxborn / LoreRim have one beside a number that would count).
+    [[nodiscard]] inline double EffectCost(double base, double mag, double dur, bool conc) { return std::max(0.0, base) * std::pow((conc || dur < 1.0 ? 1.0 : dur * 0.1) * std::max(1.0, mag), 1.1); }
+
     // A follower's two numbers. labCost = the lab's own (Load.h costOf). The conditions for the player's price are Compute's, one by one.
     struct Prices { float engine = 0, charge = 0; };
     [[nodiscard]] inline Prices SpellPrices(const Rules& r, const SimSpell& s, float skill, float perk, float labCost) {
         Prices p; p.engine = g_costCurve == 1 ? EngineCost(r, s, skill, perk) : labCost; p.charge = p.engine;
-        if (!g_costParity || !CurveReads(s.school)) return p;
-        const float pf = CurveOf(PlayerCurve(r), s.school, skill), nf = g_costCurve == 1 ? CurveOf(NpcCurve(r), s.school, skill) : SkillCostMult(r, skill);
+        const int sc = g_costCurve == 1 ? s.EngSchool() : s.school;
+        if (!g_costParity || !CurveReads(sc)) return p;
+        const float pf = CurveOf(PlayerCurve(r), sc, skill), nf = g_costCurve == 1 ? CurveOf(NpcCurve(r), sc, skill) : SkillCostMult(r, skill);
         if (!(nf > 1.0e-4f) || !(pf > nf + 1.0e-6f)) return p;
         const float P = MFO::CostParity::RatioPrice(p.engine, pf / nf); if (P > p.engine + 1.0e-3f) p.charge = P;
         return p;
@@ -510,7 +524,7 @@ namespace Sim {
         const auto& fx = sp["effects"].a; SpellEntry& e = out.e;
         const auto archs = [&](int a) { return std::any_of(fx.begin(), fx.end(), [a](const J& x) { return static_cast<int>(x["archetype"].num()) == a; }); };
         bool summon = false, reanimate = false, ward = false, control = false, cloak = false, hostileAny = false, heal = false, weighable = false, anyLight = false, healthAv = false;
-        double autoCost = 0, topCost = -1, topHostCost = -1, rowCost = -1; int topArch = -1, resist = -1;
+        double autoCost = 0, engCost = 0, topEng = -1, topCost = -1, topHostCost = -1, rowCost = -1; int topArch = -1, resist = -1;
         const std::string& dl = sp["delivery"].s; const bool self = dl == "Self";
         const bool conc = sp["castType"].s == "Concentration";
         static const std::map<std::string, int> kSchool = { {"Alteration", 18}, {"Conjuration", 19}, {"Destruction", 20}, {"Illusion", 21}, {"Restoration", 22} };
@@ -519,6 +533,7 @@ namespace Sim {
             const double mag = x["mag"].num(), d = x["dur"].num();
             const double ec = x["baseCost"].num() * std::pow(std::max(mag, 1.0) * std::max(d, 1.0), 1.1);
             autoCost += ec;
+            { const double en = EffectCost(x["baseCost"].num(), mag, d, conc); engCost += en; if (en > topEng) { topEng = en; const auto si = kSchool.find(x["skill"].s); out.costSchool = si == kSchool.end() ? -1 : si->second; } }   // SG-3: the engine's own number; ec stays the lab's (it picks school, tier and row: the books)
             const bool host = x["hostile"].yes(), detr = x["detrimental"].yes();
             if (ec > topCost) { topCost = ec; topArch = arch; out.skillReq = static_cast<int>(x["minSkill"].num());
                 auto si = kSchool.find(x["skill"].s); out.school = si == kSchool.end() ? -1 : si->second; }
@@ -620,11 +635,12 @@ namespace Sim {
         out.healOther = heal && !self;
         out.cost0 = static_cast<float>(sp["cost"].num());
         if (out.cost0 <= 0 && sp["autoCalc"].yes()) out.cost0 = static_cast<float>(autoCost);   // APPROXIMATION, only when the record stores 0 and does not override
+        out.costEng0 = sp["autoCalc"].yes() ? static_cast<float>(engCost) : static_cast<float>(sp["cost"].num());
         e.cost = out.cost0;
         out.recovery = static_cast<float>(sp["recovery"].num());
         // Timing: a fire-and-forget spell charges for SPIT chargeTime (0.5 s is the usual record value); a concentration
         // spell is modelled as a 2 s stream (its per-second magnitude and cost x 2: MODEL).
-        if (conc) { out.castSec = 2.0f; out.dmg *= 2.0f; out.heal *= 2.0f; out.mpDmg *= 2.0f; out.spDmg *= 2.0f; out.cost0 *= 2.0f; e.cost = out.cost0; }
+        if (conc) { out.castSec = 2.0f; out.dmg *= 2.0f; out.heal *= 2.0f; out.mpDmg *= 2.0f; out.spDmg *= 2.0f; out.cost0 *= 2.0f; out.costEng0 *= 2.0f; e.cost = out.cost0; }
         else out.castSec = std::clamp(static_cast<float>(sp["chargeTime"].num(0.5)), 0.25f, 4.0f);
         e.name = sp["edid"].s;
     }
