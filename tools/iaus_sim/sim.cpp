@@ -918,6 +918,7 @@ static int RealMain(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--gear-k") && i + 1 < argc) { g_gearK = std::atoi(argv[++i]); if (g_gearK < 0) { std::fprintf(stderr, "--gear-k: 0 or more pieces a slot\n"); return 2; } }
         else if (!std::strcmp(argv[i], "--gear-set") && i + 1 < argc) { if (!SetGearTable(argv[++i])) return 2; }   // the table of gearJudge=fitted
         else if (!std::strcmp(argv[i], "--gear-swap") && i + 1 < argc) { if (!SetGearSwap(argv[++i])) return 2; }   // the subject's one slot, for EQ-4
+        else if (!std::strcmp(argv[i], "--gear-party") && i + 1 < argc) { const std::string v = argv[++i]; if (v != "subject" && v != "same") { std::fprintf(stderr, "--gear-party subject|same\n"); return 2; } g_gearParty = v == "same"; }
         else if (!std::strcmp(argv[i], "--gear-test")) gearTest = true;   // GearTest.h (rows; exit 1 on a failed row)
         else if (!std::strcmp(argv[i], "--gear-report") && i + 1 < argc) gearReport = argv[++i];            // GearReport.h
         else if (!std::strcmp(argv[i], "--posture-default") && i + 1 < argc) postureDefault = argv[++i];   // LoreRim.combatmods.json: the race and weapon tables a world without a posture meter of its own is given under posture=all (Load.h ApplyPosture). Unused otherwise

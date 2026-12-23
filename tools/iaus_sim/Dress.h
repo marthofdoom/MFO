@@ -33,6 +33,7 @@ namespace Sim {
     inline int  g_gearK = 4;                           // MODEL (trap T3): pieces a slot he has had the chance to own. --gear-k
     inline GJ::GearTuning g_gearFitted{};              // gearJudge fitted: --gear-set <row>=<v>,...
     inline bool g_gearFittedGiven = false;
+    inline bool g_gearParty = false;                   // ... for the whole party, not the subject alone (Dress). --gear-party subject|same
     // EQ-4's measure: ONE slot of the SUBJECT holds this piece (or nothing) whatever the judge said. Everything else, his offers and the fight are the same. --gear-swap
     struct GearSwap { int slot = -1; std::string id; };   // id "" = left empty
     inline GearSwap g_gearSwap;
@@ -236,11 +237,13 @@ namespace Sim {
     }
 
     inline constexpr std::uint32_t kSlotBits[GJ::kSlots] = { 0x2, 0x4, 0x8, 0x80, 0x40, 0x20, 0x200 };   // the biped slots of his plain kit
-    // Dresses a bare follower. key = the fight's seed and his place in it: the same offers in every arm. swap: --gear-swap acts on him (the subject).
+    // Dresses a bare follower. key = the fight's seed and his place in it: the same offers in every arm. who: his place, 0 the player, 1 the subject (--gear-swap acts on him), 2 .. the others.
+    // THE TABLE UNDER TEST DRESSES THE SUBJECT ALONE (MFO-B1144, the owner 2026-12-23): his companions, the player and the followers alike, wear what one table that is the same in
+    // every arm picks (the shipped one), so what two tables differ by is his clothes and never theirs. --gear-party same: the whole party by the subject's table.
     // named = his body is a record's (--named-follower): what armor that is made of is not known, so only a ring and an amulet are offered.
-    inline void Dress(const Data& D, FollowerBuild& fb, Cls fam, const KitChoice& kc, bool casts, std::uint64_t key, bool swap, bool named, Dressed* out = nullptr) {
+    inline void Dress(const Data& D, FollowerBuild& fb, Cls fam, const KitChoice& kc, bool casts, std::uint64_t key, int who, bool named, Dressed* out = nullptr) {
         const GearWorld& G = *D.gear; const Rules& r = D.rules; ActorSpec& a = fb.spec; const bool cloth = !kc.heavy && !kc.light;
-        const GJ::WearerFacts w = FactsOf(D, fb, fam, kc, casts); const GJ::GearTuning t = g_gearJudge == 1 ? g_gearFitted : GJ::GearTuning{};
+        const GJ::WearerFacts w = FactsOf(D, fb, fam, kc, casts); const GJ::GearTuning t = g_gearJudge == 1 && (who == 1 || g_gearParty) ? g_gearFitted : GJ::GearTuning{}; const bool swap = who == 1;
         std::vector<GJ::PieceFacts> cand; std::vector<const GearPiece*> of;   // of: null = his plain kit
         if (!cloth && !named) {   // the plain pieces he was built with (Load.h BuildFollower), worn
             const std::string ty = kc.heavy ? "heavy" : "light";
@@ -315,7 +318,7 @@ namespace Sim {
     [[nodiscard]] inline std::string GearLabel(const Data& D) {
         if (!g_gear || !D.gear) return g_gear ? "gear=none(no gear data)" : "";
         std::string s = "gear=" + D.gear->file + ",k=" + std::to_string(g_gearK);
-        if (g_gearJudge == 1) { const GJ::GearTuning d; s += ",table["; bool first = true; for (const GearRowName& r : kGearRows) if (g_gearFitted.*(r.at) != d.*(r.at)) { char b[64]; std::snprintf(b, sizeof b, "%s%s=%g", first ? "" : ";", r.name, static_cast<double>(g_gearFitted.*(r.at))); s += b; first = false; } s += "]"; }
+        if (g_gearJudge == 1) { const GJ::GearTuning d; s += ",table["; bool first = true; for (const GearRowName& r : kGearRows) if (g_gearFitted.*(r.at) != d.*(r.at)) { char b[64]; std::snprintf(b, sizeof b, "%s%s=%g", first ? "" : ";", r.name, static_cast<double>(g_gearFitted.*(r.at))); s += b; first = false; } s += g_gearParty ? "],party=same" : "]"; }
         if (g_gearSwap.slot >= 0) s += std::string(",swap[") + SlotName(g_gearSwap.slot) + "=" + (g_gearSwap.id.empty() ? "none" : g_gearSwap.id) + "]";
         return s;
     }

@@ -89,6 +89,13 @@ namespace Sim {
         {   g_gearSwap = { GJ::kBody, "b-hood" }; const Sample s = sample(mage); g_gearSwap = { GJ::kRing, "" }; const Sample e = sample(mage); Rng R; R.g.seed(kSeed); FollowerBuild o = BuildFollower(X, mage.fam, mage.kit, mage.gate, 30, R); Dressed od; g_gearSwap = { GJ::kBody, "b-hood" }; DressBuild(X, o, mage.fam, mage.kit, true, GearMix(kSeed), 2, false, &od); g_gearSwap = GearSwap{};
             row("--gear-swap: the subject wears the named piece, and loses what it covers", s.d.worn[GJ::kBody] == "b-hood" && s.d.worn[GJ::kHead].empty() && s.d.worn[GJ::kRing] == "r-cost" && near(s.worn.spec.mp, s.bare.spec.mp + 10.0f, 1e-3));
             row("... or nothing there, the rest as before", e.d.worn[GJ::kRing].empty() && e.d.worn[GJ::kBody] == "b-robe" && e.worn.spec.mp == f.worn.spec.mp); row("... and nobody but the subject", od.worn[GJ::kBody] != "b-hood"); }
+        {   const auto as = [&](int judge, int who) { g_gearJudge = judge; Rng R; R.g.seed(kSeed); FollowerBuild o = BuildFollower(X, mage.fam, mage.kit, mage.gate, 30, R); Dressed od; DressBuild(X, o, mage.fam, mage.kit, true, GearMix(kSeed), who, false, &od); g_gearJudge = 1; return od.worn[GJ::kBody]; };
+            bool others = true, him = false; int followers = 0;   // every body of the same fights but the subject's, the player's and the foes' among them
+            const auto fight = [&](int judge, std::uint64_t sd) { g_gearJudge = judge; Rng R; R.g.seed(sd); Fight F = RandomFight(X, mage, 3, kBrackets[0], R, t1); g_gearJudge = 1; return F; };
+            for (std::uint64_t sd = 1; sd <= 20; ++sd) { const Fight a = fight(0, sd), b = fight(1, sd); followers += static_cast<int>(a.ctl.size()) - 1; others = others && a.b.size() == b.b.size();
+                for (std::size_t i = 0; others && i < a.b.size(); ++i) { const bool same = dig(*a.b[i].spec) == dig(*b.b[i].spec); if (static_cast<int>(i) == a.ctl[0].body) him = him || !same; else others = same; } }
+            row("changing the subject's table changes nobody else's outfit: the player's and the followers' stay the shipped table's", as(1, 1) == "b-robe" && as(1, 0) == "b-silk" && as(1, 2) == "b-silk" && as(0, 0) == "b-silk" && as(0, 2) == "b-silk" && others && him && followers > 5);
+            g_gearParty = true; row("--gear-party same: the whole party by the subject's table, the player like any other", as(1, 0) == "b-robe" && as(1, 2) == "b-robe" && as(0, 0) == "b-silk"); g_gearParty = false; }
         g_gearJudge = 0;
 
         // ── the attribute split ──

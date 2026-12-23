@@ -124,7 +124,7 @@ namespace Sim {
         const bool split = g_hmsSplit && who > 0 && !named, gear = g_gear && D.gear; if (!split && !gear) return;
         const std::vector<SimSpell>* own = casts && who > 0 ? &fb.spells : nullptr; const Power p0 = PowerOf(D, fb.spec, own);
         if (split) { float pool[3] = { fb.spec.hp, fb.spec.mp, fb.spec.sp }; SplitHms(D, fb, fam, pool); fb.spec.hp = pool[0]; fb.spec.mp = pool[1]; fb.spec.sp = pool[2]; }
-        if (gear) Dress(D, fb, fam, kc, casts, GearMix(seed ^ GearMix(0x6EA2ULL + static_cast<std::uint64_t>(who))), who == 1, named, out);
+        if (gear) Dress(D, fb, fam, kc, casts, GearMix(seed ^ GearMix(0x6EA2ULL + static_cast<std::uint64_t>(who))), who, named, out);
         const Power p1 = PowerOf(D, fb.spec, own); fb.spec.strHp = static_cast<double>(p0.hpEff) / static_cast<double>(p1.hpEff); fb.spec.strDps = static_cast<double>(p0.dps) / static_cast<double>(p1.dps);
     }
 
