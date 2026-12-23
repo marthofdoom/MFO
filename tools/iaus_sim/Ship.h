@@ -29,6 +29,7 @@ namespace Sim::Ship {
     inline constexpr const char* kBlockWords[] = { "off", "engine" };
     inline constexpr const char* kPostureWords[] = { "off", "list", "all" };
     inline constexpr const char* kBreakWords[] = { "off", "model" };
+    inline constexpr const char* kOwnWords[] = { "lab", "engine" };
     inline const Switch kSwitches[] = {
         SHIP_BOOL("aimBudget", g_t2.aim),
         SHIP_BOOL("aversion", g_t2.aversion),
@@ -70,6 +71,8 @@ namespace Sim::Ship {
         { "blockStamina", false, 0, 1, [] { return static_cast<double>(g_blockStamina); }, [](double v) { g_blockStamina = static_cast<int>(v); }, kBlockWords },
         SHIP_NUM("blockStaggerTerm", g_blockStaggerTerm, 0, 5),
         { "guardBreak", false, 0, 1, [] { return static_cast<double>(g_guardBreak); }, [](double v) { g_guardBreak = static_cast<int>(v); }, kBreakWords },
+        { "ownGuard", false, 0, 1, [] { return static_cast<double>(g_ownGuard); }, [](double v) { g_ownGuard = static_cast<int>(v); }, kOwnWords },
+        SHIP_NUM("ownGuardHold", g_ownGuardHold, 0.25, 10),
         { "posture", false, 0, 2, [] { return static_cast<double>(g_posture); }, [](double v) { g_posture = static_cast<int>(v); }, kPostureWords },
         SHIP_NUM("tauntDuration", g_tauntDuration, 5, 60),
         SHIP_NUM("suppressWindow", g_suppressWindow, 0, 60),

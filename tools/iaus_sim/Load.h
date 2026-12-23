@@ -68,6 +68,8 @@ namespace Sim {
         if ((!LabCosts() || g_novicePerk) && root["costSchema"].num(0) < 2) { std::fprintf(stderr, "%s holds no cost perks (costSchema 2): under costCurve engine / costParity / novicePerk its fighters would pay prices the game does not charge. Run extract_cast_perks.py and compile_world.py again, or play --ship legacy\n", path); std::exit(2); }
         for (const auto& kv : root["gmst"].o) b.gmst[kv.first] = kv.second.num();
         if (g_blockStamina) for (const char* k : { "fStaminaBlockBase", "fStaminaBlockDmgMult", "fStaminaBlockStaggerMult", "fStaminaBashBase" }) if (!b.gmst.count(k)) { std::fprintf(stderr, "%s does not hold %s: what a blocked hit costs on this list is not known. Run gmst_defaults.py, extract_world.py and compile_world.py again, or play --ship legacy\n", path, k); std::exit(2); }
+        if (g_ownGuard) for (const char* k : { "fCombatBlockChanceMin", "fCombatBlockChanceMax", "fCombatBlockChanceWeaponMult", "fCombatBlockTimeMin", "fCombatBlockTimeMid", "fCombatBlockTimeMax", "fCombatBlockStopDistanceMin", "fCombatBlockStopDistanceMax" })
+            if (!b.gmst.count(k)) { std::fprintf(stderr, "%s does not hold %s: how a fighter guards himself on this list is not known. Run gmst_defaults.py, extract_world.py and compile_world.py again, or play --ship legacy\n", path, k); std::exit(2); }
         ApplyRules(b);
         for (const J& s : root["foeSpells"].a) { SimSpell x; Classify(s, x); b.foeSpells.push_back(std::move(x)); }
         auto readSpec = [&](const J& s) {   // ONE builder: the foes and what a spell summons

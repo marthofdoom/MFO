@@ -182,6 +182,14 @@ namespace Sim {
     // g_guardBreak 1 = MODEL, the owner's rule and no engine source: a blocked hit that leaves him no stamina drops the guard, and no guard goes up while he cannot pay one plain blow.
     inline int   g_blockStamina = 0, g_posture = 1, g_guardBreak = 0;
     inline float g_blockStaggerTerm = 0.0f;
+    // A FIGHTER'S OWN GUARD (iaus-sim-v4.md 36.7), followers and foes alike; the player model is a person, his is the lab's. 0 = lab: a roll of the lab's own when a foe's swing starts at an idle
+    // man, up until that blow. 1 = engine: before he chooses his own blow his AI may raise his guard first (World.h OwnGuard, one place). PROVEN by reading 1.6.1170, not seen running:
+    //   the chance (0x1408dce60) = lerp(fCombatBlockChanceMin, Max, the style's defence) x (a shield in hand ? 1 : fCombatBlockChanceWeaponMult); the start test (0x14086ae30): the target
+    //   fights hand to hand, faces him, is not blocking and not backing off; the time (0x1408dcfe0) = fCombatBlockTimeMin / Mid / Max by the same defence; it ends early past the stop distance (0x1408dcf50).
+    // MODEL, two labels: he asks ONCE before each blow of his (the engine's block slot runs beside the melee slot and rolls again every 0.25 s; how the two share his body is not read), and
+    // g_ownGuardHold caps the time (8 s at defence 0.5 on Vanilla and Tuxborn is a ceiling nobody was seen to reach). The two together fit the Deck: 5 to 9% of melee blows on a two-handed follower.
+    inline int   g_ownGuard = 0;
+    inline float g_ownGuardHold = 2.5f;
     // THE GAME'S NUMBERS a fight reads (native/Config.h, one INI key each; the row in shipped/ship_rows.py names it, `ship_table.py --check` fails when one moves).
     // The start values are the game's of today, so they are the same in every mode. TO ADD ONE: a line here, its reader, its row, its line in Ship.h kSwitches.
     inline float g_chaseMin = 600.0f, g_chaseMax = 3000.0f;        // fChaseMin / fChaseMax: Confidence.h ChaseRadius (World.h ChaseCap)
@@ -363,6 +371,8 @@ namespace Sim {
         float bleedoutDefault = 0.15f;                                        // fBleedoutDefault
         float staBlockBase = 0, staBlockDmg = 0.25f, staBlockStagger = 5;     // fStaminaBlockBase / DmgMult / StaggerMult (g_blockStamina)
         float staBash = 35;                                                   // fStaminaBashBase (g_blockStamina; the lab before typed 20)
+        float ownMin = 0, ownMax = 1, ownWeap = 0.25f;                        // fCombatBlockChanceMin / Max / WeaponMult (g_ownGuard)
+        float ownTime[3] = { 4, 8, 10000 }, ownStop[2] = { 128, 384 };        // fCombatBlockTimeMin / Mid / Max, fCombatBlockStopDistanceMin / Max (g_ownGuard)
     };
 
     // Chocolate Poise as the list configures it (tools/list_balance/extract_combat_mods.py; formula = the mod's own source,
@@ -719,6 +729,9 @@ namespace Sim {
         r.blockPowMult = g("fBlockPowerAttackMult", v.blockPowMult); r.rangedMin = g("fCombatRangedMinimumRange", v.rangedMin); r.rangedDist = g("fCombatRangedDistance", v.rangedDist);
         r.bleedoutDefault = g("fBleedoutDefault", v.bleedoutDefault);
         r.staBlockBase = g("fStaminaBlockBase", v.staBlockBase); r.staBlockDmg = g("fStaminaBlockDmgMult", v.staBlockDmg); r.staBlockStagger = g("fStaminaBlockStaggerMult", v.staBlockStagger); r.staBash = g("fStaminaBashBase", v.staBash);
+        r.ownMin = g("fCombatBlockChanceMin", v.ownMin); r.ownMax = g("fCombatBlockChanceMax", v.ownMax); r.ownWeap = g("fCombatBlockChanceWeaponMult", v.ownWeap);
+        r.ownTime[0] = g("fCombatBlockTimeMin", v.ownTime[0]); r.ownTime[1] = g("fCombatBlockTimeMid", v.ownTime[1]); r.ownTime[2] = g("fCombatBlockTimeMax", v.ownTime[2]);
+        r.ownStop[0] = g("fCombatBlockStopDistanceMin", v.ownStop[0]); r.ownStop[1] = g("fCombatBlockStopDistanceMax", v.ownStop[1]);
     }
 
     inline void AddPoolSpell(Data& b, SimSpell&& s) {

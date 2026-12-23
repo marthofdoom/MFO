@@ -87,7 +87,7 @@ namespace Sim::Digest {
         groundUntil, armorBuff, calmed, poise, poiseMax, dmgScale, tag, stealthy, sneaking, lit, darkAt, rec, pairLvl, movedAt, cloakUntil, cloakReady,
         holdUntil, standUntil, noiseUntil, invisUntil, noise, ranLast, dndUntil, corpseUsed, hx, hy, perchPath, climbAt, airborne, perch, fcx, fcy, fr0,
         frFar, fAlt, fTh0, fDir, fZ0, fT0, fT, claimAt, claimUntil, ctrlLive, lofWaited, castStarted, strafeUntil, sgx, sgy, swFoe, swWalk, backing, swSince,
-        stream, reDrawUntil, nav);
+        stream, reDrawUntil, staggerEnd, ownAsks, ownGuarded, nav);
     SIM_DIG(MI::Combatant, id, liveFx, name, hp, hpMax, mp, mpMax, sp, spMax, x, y, z, dist, bodyRadius, bodyHeight, level, targetId, targetIsAlly, isPlayer,
         downed, paralysed, fleeing, blocking, caster, rangedWeapon, swinging, casting, healer, undead, unholy, taunted, tauntedByMe, outOfMeleeReach,
         chaseWaived, noApproach, detectsMe, hit, hitsPerSec, hitIsMagic, incomingAv, weaponLeftShare, armor, magicResist, lossPerSec, grossPerSec, maxHit,
