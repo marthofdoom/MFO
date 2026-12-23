@@ -3,6 +3,8 @@
 // PASSIVE: reads and log lines only. No hook, no engine seat, no write, nothing saved.
 //
 // THREADS: everything is sampled and written by ONE closure on the MAIN thread that posts itself again every frame (Frame).
+// The one fact that lives in worker-only state (a follower's own cast in flight, cast/Actuation.h) is read by Tick on the worker
+// and published in g_casting; Frame never calls into cast/.
 // The hit sink (any thread) copies ids and the target's HitData into a small queue under a leaf lock; Frame takes it.
 // COST: one pass over the followers and their targets a frame (6 + 6 at most in play); the order read 4 times a second; at most
 // one follower's foe-cover rays (5 rays) a frame. LINES: at most kBudget a second (dropped ones are counted and said).
@@ -15,9 +17,10 @@
 #include "MainThread.h"
 #include "Sightline.h"
 #include "apmf/APMFBridge.h"
-#include "cast/Actuation.h"         // OwnCastInFlight: who took the weapon out of the hand
+#include "cast/Actuation.h"         // OwnCastInFlight (WORKER ONLY, PublishCasting): who took the weapon out of the hand
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -55,6 +58,23 @@ namespace MFO::SelfTest::Measure {
             if (!g_budget.Take(NowMs() / 1000.0)) return;
             ++g_lines;
             spdlog::info("{}", std::format(a_fmt, std::forward<A>(a_args)...));
+        }
+
+        // ── own casts in flight (worker -> frame) ──
+        std::array<std::atomic<RE::FormID>, 16> g_casting{};   // followers whose own cast is in a live caster state
+        void PublishCasting() {   // WORKER: OwnCastInFlight reads the worker-serial cast locks
+            std::size_t n = 0;
+            for (const auto& h : Followers::g_active) {
+                auto  ptr = h.get();
+                auto* a   = ptr.get();
+                if (a && n < g_casting.size() && Actuation::OwnCastInFlight(a)) g_casting[n++].store(a->GetFormID());
+            }
+            for (; n < g_casting.size(); ++n) g_casting[n].store(0);
+        }
+        bool CastingPublished(RE::FormID a_id) {
+            for (const auto& c : g_casting)
+                if (c.load() == a_id) return true;
+            return false;
         }
 
         // ── one watched actor ──
@@ -294,7 +314,7 @@ namespace MFO::SelfTest::Measure {
                         WeaponLine(a, a_id, h, i, w.cur.t, weap->GetFormID() == h.weapon ? "back" : "another-weapon");
                     } else if (h.weapon && h.weapon != weap->GetFormID() && drawn) {
                         Emit("[weapon-out] {:08X} hand={} weapon='{}' {:08X} t={:.0f} ms=0 cause=swapped by={} now='{}' end=another-weapon", a_id,
-                             i ? "L" : "R", h.name, h.weapon, w.cur.t, Actuation::OwnCastInFlight(a) ? "mfo-cast" : "unknown", NameOf(weap));
+                             i ? "L" : "R", h.name, h.weapon, w.cur.t, CastingPublished(a_id) ? "mfo-cast" : "unknown", NameOf(weap));
                     }
                     h.weapon = weap->GetFormID();
                     h.name   = NameOf(weap);
@@ -310,7 +330,7 @@ namespace MFO::SelfTest::Measure {
                               : o && o->As<RE::SpellItem>()       ? "spell-in-hand"
                               : o                                 ? "other-item-in-hand"
                                                                   : "hand-empty";
-                    h.by = Actuation::OwnCastInFlight(a)        ? "mfo-cast"
+                    h.by = CastingPublished(a_id)               ? "mfo-cast"
                            : APMFBridge::BlockHoldLive(a_id)    ? "mfo-block"
                            : w.cur.t - w.disarmAt < 1000.0      ? "foe"
                                                                 : "unknown";
@@ -622,6 +642,7 @@ namespace MFO::SelfTest::Measure {
     }
 
     void Tick() {
+        PublishCasting();
         const auto gen = MainThread::ClearGeneration();
         if (g_running.load() && g_clearGen.load() == gen) return;
         g_running.store(true);
@@ -641,6 +662,7 @@ namespace MFO::SelfTest::Measure {
         g_cover.clear();
         g_orderWatch.clear();
         g_orderAt = g_beatAt = 0.0;
+        for (auto& c : g_casting) c.store(0);
         std::lock_guard lk(g_sinkMx);
         g_raw.clear();
         g_wanted.clear();
