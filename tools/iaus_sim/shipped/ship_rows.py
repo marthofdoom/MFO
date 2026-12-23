@@ -90,7 +90,8 @@ ROWS = [
 
 # A SWITCH OF THE SIMULATOR WITH NO INI KEY: a rule of the engine the lab had wrong, kept switchable so that legacy stays what it was and the fix can be measured alone.
 # sim name -> (the engine's value as the simulator prints it, the number ShippedGame.h holds, why). `--ship game` and `--ship target` both play it.
-MODEL = {"costCurve": ("engine", 1, "the engine's skill cost curve (id 26505, cast/CostParity.h Factor) for every caster; lab = the shape before SG-3")}
+MODEL = {"costCurve": ("engine", 1, "the engine's skill cost curve (id 26505, cast/CostParity.h Factor) for every caster; lab = the shape before SG-3"),
+         "novicePerk": ("on", 1, "the novice cost perk of a school asks for no skill, so a follower holds it (moves his book too); off = the lab before SG-3")}
 
 # ONE SWITCH OF THE SIMULATOR FOR SEVERAL KEYS: sim name -> {the keys' values, in ROWS order: the switch's value}. A combination that is not
 # here cannot be played: the check fails for the game's own values, and `--ship game | target` refuses to run. Slice SG-4 splits all of them.

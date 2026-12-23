@@ -167,6 +167,9 @@ namespace Sim {
     // his full pool less g_reserve (fMagickaReserve). TO CHANGE A PRICE: SpellPrices (below) for the numbers, World.h PickCost / ChargeOf / EngineGate / CostOf for who reads which.
     inline int   g_costCurve = 0;
     inline bool  g_costParity = false;
+    // g_novicePerk: a follower holds the NOVICE cost perk of a school (it asks for no skill), so a spell that names it pays less. Off = the lab before SG-3, whose perk table left
+    // out every perk without a skill requirement. It moves his BOOK as well (Load.h costOf decides what he can afford to know), so it is a switch of its own.
+    inline bool  g_novicePerk = false;
     inline float g_reserve = 0.0f;
     [[nodiscard]] inline bool LabCosts() { return g_costCurve == 0 && !g_costParity; }   // every price is the one number of the lab before SG-3
     // The four estimate fills (bIausFillArmor / Hit / Loss / Spells) in every fight: Ship.h `estimates`. g_noEstimates: the diagnostic flag --no-estimates, which
@@ -270,6 +273,7 @@ namespace Sim {
         int   areaKind = 0; float areaDps = 0, areaArmor = 0, areaDur = 0;
         // The perk-effect mirror (perk-effects.md 9): what his perks multiply this spell's cost and magnitude by (ModSpellCost / ModSpellMagnitude), set when a follower is built.
         float perkCost = 1, perkMag = 1;
+        int   novicePerk = -1;           // SG-3: the school (AV) whose novice mastery perk the record names, -1 = none
         // SG-3, set when a follower is built (Load.h), < 0 = not priced (his entry's own cost then): what the ENGINE takes from him, and what he is CHARGED
         // (>= costEngine). e.cost stays the lab's number: his book was drawn by it and the strength bands read it (trap T4).
         float costEngine = -1, price = -1;
@@ -371,6 +375,7 @@ namespace Sim {
         std::vector<float> arrows, bolts;
         std::vector<std::pair<float, float>> pots[3];      // health / magicka / stamina: (magnitude, duration)
         std::map<std::string, Thr> pAttack, pPower, pSpellMag, pSpellCost, pArmor;
+        std::map<std::string, float> pSpellCostNovice;   // SG-3: school -> the novice cost perk's multiplier (g_novicePerk)
         std::map<std::string, std::vector<StealthRow>> sneakAtk;          // EP 18 ModSneakAttackMult rows by weapon kind
         std::vector<StealthRow> sneakSkillRows, sneakNoiseRows;            // EP 57 ModDetectionSneakSkill (add), EP 48 ModDetectionMovement (multiply)
         int natures[7] = {};
@@ -637,6 +642,7 @@ namespace Sim {
         out.healOther = heal && !self;
         out.cost0 = static_cast<float>(sp["cost"].num());
         if (out.cost0 <= 0 && sp["autoCalc"].yes()) out.cost0 = static_cast<float>(autoCost);   // APPROXIMATION, only when the record stores 0 and does not override
+        out.novicePerk = static_cast<int>(sp["novicePerk"].num(-1));
         out.costEng0 = sp["autoCalc"].yes() ? static_cast<float>(engCost) : static_cast<float>(sp["cost"].num());
         e.cost = out.cost0;
         out.recovery = static_cast<float>(sp["recovery"].num());

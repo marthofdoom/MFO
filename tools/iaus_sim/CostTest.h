@@ -11,7 +11,7 @@ namespace Sim {
 
     inline int RunCostTest(const Data& D, const std::vector<SimClass>& classes) {
         int n = 0, bad = 0; const auto row = [&](const char* what, bool ok) { ++n; if (!ok) ++bad; std::printf("%s  %s\n", ok ? "ok  " : "FAIL", what); };
-        const int curve0 = g_costCurve; const float res0 = g_reserve; const bool par0 = g_costParity, cons0 = g_consumables; const V3 v30 = g_v3;
+        const int curve0 = g_costCurve; const float res0 = g_reserve; const bool par0 = g_costParity, cons0 = g_consumables, nov0 = g_novicePerk; const V3 v30 = g_v3; g_novicePerk = false;
         const auto play = [](int curve, bool parity, float reserve = 0.0f) { g_costCurve = curve; g_costParity = parity; g_reserve = reserve; };
         using MFO::CostParity::Curve; using MFO::CostParity::Factor; using MFO::CostParity::CapToPool;
         const auto near = [](double a, double b, double e) { return std::fabs(a - b) <= e; };
@@ -119,6 +119,14 @@ namespace Sim {
                 o.spellReady.assign(1, 0.0); o.c.mpMax = o.c.mp = 200; o.act = Act::None; Body& t = F.b[0]; t.c.x = o.c.x + 200; t.c.y = o.c.y; t.c.z = o.c.z; F.env = nullptr; F.occ.clear(); return F.BrainCast(o, &t) ? o.actCost : -1.0f; };
             const float full = 100.0f * Factor(NpcCurve(D.rules), 50);
             row("a foe whose own perks halve the spell's cost pays half", paid({ 0.5f }, 1) == 0.5f * full && paid({}, 1) == full); row("... not under the lab's curve", paid({ 0.5f }, 0) == 100.0f); play(1, true); }
+        {   Data E = D; const float v = 0.4f; E.pSpellCostNovice.clear(); for (const char* sc : { "Alteration", "Conjuration", "Destruction", "Illusion", "Restoration" }) E.pSpellCostNovice[sc] = v;
+            for (SimSpell& x : E.spells) x.novicePerk = x.school >= 18 && x.school <= 22 && x.skillReq <= 0 ? x.school : -1;
+            for (auto& kv : E.pSpellCost) std::erase_if(kv.second, [](const auto& t) { return t.first < 1.0f; });   // as compile_world.py writes it: no row for a perk without a skill requirement
+            long nov = 0, right = 0, other = 0, moved = 0;
+            for (int on = 0; on < 2; ++on) { g_novicePerk = on; play(1, true); for (std::uint64_t sd = 1; sd <= 12; ++sd) { Rng R; R.g.seed(sd); const FollowerBuild f = BuildFollower(E, mage->fam, mage->kit, mage->gate, 10, R, true, nullptr);
+                for (const SimSpell& x : f.spells) if (x.e.source == SpellSource::Spell) { const bool n1 = x.novicePerk >= 18; if (on && n1) { ++nov; const float sk = f.spec.Skill(x.EngSchool()); right += x.perkCost == v && x.costEngine == EngineCost(E.rules, x, sk, v) && near(x.e.cost, x.cost0 * SkillCostMult(E.rules, sk) * v, 1e-3); }
+                    else if (n1) { ++other; moved += x.perkCost != 1.0f; } } } }
+            row("a novice spell pays with the novice perk of the school it names (its book cost too)", nov > 0 && right == nov); row("... and without it when the switch is off", other > 0 && moved == 0); g_novicePerk = false; }
 
         // ── the books (trap T4) ──
         bool same = true; long spells = 0; const std::vector<std::string> ensure = { "stream", "healStream" };
@@ -127,7 +135,7 @@ namespace Sim {
             same = same && got[0] == got[1] && got[0] == got[2]; spells += static_cast<long>(got[0].size()) - 1; }
         std::printf("      (%ld spells in the books compared)\n", spells);
         row("every class knows the same spells, and draws the same numbers, under lab, engine, and engine with parity", same && spells > 0);
-        play(curve0, par0, res0); g_consumables = cons0;
+        g_novicePerk = nov0; play(curve0, par0, res0); g_consumables = cons0;
         std::printf("COST-TEST %d rows, failed %d\n", n, bad); return bad != 0;
     }
 

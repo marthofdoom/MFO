@@ -349,6 +349,17 @@ def main():
             elif ep == 85 and av in (11, 12) and v > 1: ptab['armor'].setdefault(str(av), []).append([thr, v])
     for t in ptab.values():
         for k in t: t[k] = sorted(t[k])
+    # NOVICE COST PERKS (SG-3): the table above skips a perk with no skill requirement, so no novice spell ever found its perk. Its own table, school -> multiplier, read
+    # by the simulator's switch novicePerk alone. The tree's novice perk is told from quest rewards and gear (a playable flag says nothing) by its entry: it asks for the
+    # school's NOVICE mastery perk on the spell and for nothing else but, on some lists, the school.
+    if CP:
+        nov = ptab['spellCostNovice'] = {}
+        for p in perks:
+            if not p or not p['playable'] or any(c[0] == 277 for c in p['conds']): continue
+            for e in p['entries']:
+                if e['type'] != 2 or e.get('ep') != 38 or e.get('fn') != 3 or not 0 < e.get('v', 0) < 1: continue
+                asks = [c for c in e['conds'] if c[0] == 713]; av, tier = MASTERY.get(asks[0][1], (0, -1)) if len(asks) == 1 else (0, -1)
+                if tier == 0 and all(c is asks[0] or c[:2] == [696, av] for c in e['conds']) and all(c[3] == 0 and c[4] == 1.0 for c in e['conds']): nov[SCHOOL[av]] = min(nov.get(SCHOOL[av], 1.0), e['v'])
     # STEALTH perk tables (the class playstyle lab, iaus-classes.md "Stealth model"). Rows are [skill AV, threshold, value, chain]:
     # a chain is one ranked perk line (the EditorID without its trailing digits); the sim takes the best row of a chain the
     # follower's skill qualifies for and combines chains (sneak attack: multiply; sneak skill: add; noise: multiply).
@@ -425,7 +436,11 @@ def main():
     if not pb: sys.exit('%s.world.json holds no spellPlaced: it was extracted before placed-spells L1, run extract_world.py again' % a.name)
     for s in pool + out['scrolls']: s['placed'] = pb[s['key']]   # a taught spell and a scroll: by the record's key (every one has an EFID, or extract.py left it out)
     out['placedSchema'] = 2   # 2 = hostImpact / hostPayload (review F4)
-    if CP: out['costSchema'] = 1   # SG-3: specs' costPerk (what an actor's own perks make of each of his spells' cost)
+    if CP:
+        out['costSchema'] = 2   # SG-3. 1 = specs' costPerk (what an actor's own perks make of each of his spells' cost); 2 = and follower.perks.spellCostNovice, spells' novicePerk
+        for s in pool:   # a taught spell that names a school's novice mastery perk: that school's AV
+            if MASTERY.get(CP['key'].get(s['key'], 0), (0, -1))[1] == 0: s['novicePerk'] = MASTERY[CP['key'][s['key']]][0]
+        stats['novicePerkSpells'] = sum(1 for s in pool if 'novicePerk' in s)
     ss_ix = {}; sspecs = []; memo = {}
 
     def summon_specs(ref):
@@ -458,7 +473,7 @@ def main():
     print(path, 'specs', len(specs), 'encounters', len(encounters), 'spells', len(out['spells']), 'MB %.1f' % (os.path.getsize(path) / 1e6))
     print('  ', stats)
     print('   follower classes:', {k: (v['edid'] if v else None) for k, v in fclass.items()}, 'weapon ladders:', {k: len(v) for k, v in wl.items()},
-          'perk tables:', {k: {kk: len(vv) for kk, vv in v.items()} for k, v in ptab.items()})
+          'perk tables:', {k: {kk: vv if isinstance(vv, float) else len(vv) for kk, vv in v.items()} for k, v in ptab.items()})
     print('   stealth perks:', json.dumps(stab)[:900])
 
 

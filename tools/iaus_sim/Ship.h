@@ -38,6 +38,7 @@ namespace Sim::Ship {
         SHIP_BOOL("lineOfFire", g_v3.lof),
         { "reachLearn", false, 0, 2, [] { return static_cast<double>(g_learnReach); }, [](double v) { g_learnReach = static_cast<int>(v); } },
         { "reserve", false, 0, 0.9, [] { return static_cast<double>(g_reserve); }, [](double v) { g_reserve = static_cast<float>(v); } },
+        SHIP_BOOL("novicePerk", g_novicePerk),
         SHIP_BOOL("spellRange", g_t2.range),
         SHIP_BOOL("taunt", g_taunt),
         { "tauntMaxFoes", false, 0, 6, [] { return static_cast<double>(g_tauntMaxFoes); }, [](double v) { g_tauntMaxFoes = static_cast<int>(v); } },   // 0 = no cap (the lab before)
