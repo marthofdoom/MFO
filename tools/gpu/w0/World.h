@@ -151,7 +151,7 @@ namespace W0 {
         const State& s = c.s; const int i = c.i; if (!ResolveDue(c)) return; s.hitAt[i] = kNever; const int to = s.actTo[i]; if (to < 0) return; const int o = s.Id(c.w, to); const int act = s.act[i]; const SpecR& p = c.p;
         if (act == aSwing || act == aPower || act == aBash) { if (!Up(s, o) || Dist(s, i, o) > p.reach * 1.2f || !MeleeClear(c, o)) return; Say(c, 0, act == aSwing ? 1 : act == aPower ? 2 : 3, to, -1, act == aPower ? p.hitPower : act == aSwing ? p.hit : 3.0f); }
         else if (act == aShoot) Launch(c, to, -1, 3600.0f);
-        else if (act == aCast) { const SpellR& q = c.T.spells[p.spell0 + s.actSpell[i]]; s.mp[i] = (std::max)(0.0f, s.mp[i] - q.cost); s.mpAt[i] = c.t + Tk(c.T.r.delayMp);
+        else if (act == aCast) { const SpellR& q = c.T.spells[p.spell0 + s.actSpell[i]]; s.mp[i] = (std::max)(0.0f, s.mp[i] - q.charge); s.mpAt[i] = c.t + Tk(c.T.r.delayMp);
             if (q.nature == kHeal) Say(c, 0, 6, to, s.actSpell[i], q.heal); else Launch(c, to, s.actSpell[i], (q.flags & (kConc | kTouch)) ? 0.0f : 2400.0f); }
     }
     // ── STAGE 3, land: a projectile whose time has come: is the way clear, did he step out of it (Land) ──
