@@ -22,11 +22,28 @@ import esp_inspect as ei
 from extract import find_plugins, Blob, f32, u32, i32
 
 FLAT = {b'GMST', b'KYWD', b'FACT', b'RACE', b'CLAS', b'CSTY', b'MOVT', b'WEAP', b'ARMO', b'AMMO', b'OTFT', b'LVLI',
-        b'LVLN', b'NPC_', b'SPEL', b'SHOU', b'MGEF', b'ALCH', b'PERK', b'ECZN', b'LCTN', b'ENCH', b'HAZD', b'IPDS', b'IPCT', b'SCRL', b'PROJ', b'EXPL'}
+        b'LVLN', b'NPC_', b'SPEL', b'SHOU', b'MGEF', b'ALCH', b'PERK', b'ECZN', b'LCTN', b'ENCH', b'HAZD', b'IPDS', b'IPCT', b'SCRL', b'PROJ', b'EXPL', b'CONT'}
 u16 = lambda b, o: struct.unpack_from('<H', b, o)[0]
 i16 = lambda b, o: struct.unpack_from('<h', b, o)[0]
 PLAYER_FACTION = ('skyrim.esm', 0xDB1)
 PLAYER_REF_BASE = ('skyrim.esm', 0x7)
+
+
+def reach_levels(lists, outside):
+    """lists: leveled list key -> [(entry level, key)]; outside: the keys something other than a leveled list names (container,
+    actor inventory, death item, outfit). -> item key -> the lowest level at which a list reaches it: the highest entry level on
+    the way, over the best way. A walk starts at a list no other list holds, or one named from outside. A ring of lists that
+    nothing enters reaches nothing."""
+    held = {c for k, es in lists.items() for _, c in es if c in lists and c != k}
+    best = {k: 1 for k in lists if k not in held or k in outside}
+    todo = list(best); items = {}
+    while todo:
+        k = todo.pop()
+        for lv, c in lists[k]:
+            n = max(best[k], lv)
+            if c not in lists: items[c] = min(items.get(c, n), n)
+            elif n < best.get(c, 1 << 30): best[c] = n; todo.append(c)
+    return items
 
 
 def scan(path):
@@ -245,6 +262,21 @@ def main():
             elif t == 'CTDA' and cur is not None: cur['conds'] += 1
         return out
 
+    def ench_fx(key, subs):   # EITM -> the enchantment's effects, one row per EFID, as the records hold them (no classification here)
+        d = sub(subs, 'EITM')
+        ek = key(u32(d, 0)) if d and len(d) >= 4 else None
+        if ek not in by.get('ENCH', {}): return []
+        ekey, efl, esubs = by['ENCH'][ek]; out = []; cur = None
+        for t, dd in esubs:
+            if t == 'EFID':
+                mk = ekey(u32(dd, 0)); m = mgef.get(mk); cur = None
+                if m:
+                    cur = dict(id='%s:%x' % mk, mag=0.0, archetype=m['arch'], av=m['av'], av2=m['av2'], flags=m['fl'], school=m['school'], kw=m['kw'], conds=0)
+                    out.append(cur)
+            elif t == 'EFIT' and cur is not None and len(dd) >= 12: cur['mag'] = f32(dd, 0)
+            elif t == 'CTDA' and cur is not None: cur['conds'] += 1
+        return out
+
     # ── index tables (only what is referenced gets exported) ──
     tabs = {s: {} for s in ('race', 'clas', 'csty', 'weap', 'armo', 'ammo', 'lvli', 'lvln', 'npc', 'spel', 'perk')}
     rows = {s: [] for s in tabs}
@@ -334,7 +366,8 @@ def main():
         key, fl, subs = by['WEAP'][k]; d = sub(subs, 'DATA'); n = sub(subs, 'DNAM')
         if d is None or n is None or len(d) < 10 or len(n) < 100: return None
         kws = kwlist(key, subs); cr = sub(subs, 'CRDT')
-        return dict(edid=edid(subs), value=u32(d, 0), weight=f32(d, 4), dmg=u16(d, 8), anim=n[0], speed=f32(n, 4), reach=f32(n, 8),
+        ex = dict(enchFx=ench_fx(key, subs)) if sub(subs, 'EITM') is not None else {}
+        return dict(**ex, edid=edid(subs), value=u32(d, 0), weight=f32(d, 4), dmg=u16(d, 8), anim=n[0], speed=f32(n, 4), reach=f32(n, 8),
                     flags=u16(n, 12), flags2=u32(n, 40), minRange=f32(n, 28), maxRange=f32(n, 32), skill=i32(n, 76), stagger=f32(n, 96),
                     crit=u16(cr, 0) if cr and len(cr) >= 2 else 0, ench=sub(subs, 'EITM') is not None, silver='WeapMaterialSilver' in kws,
                     playable=not (u16(n, 12) & 0x80) and not (fl & 0x4), kw=[x for x in kws if x])
@@ -344,7 +377,8 @@ def main():
         slots = u32(b2, 0) if b2 and len(b2) >= 8 else u32(bt, 0) if bt and len(bt) >= 4 else 0
         typ = u32(b2, 4) if b2 and len(b2) >= 8 else u32(bt, 8) if bt and len(bt) >= 12 else 2
         kws = kwlist(key, subs)
-        return dict(edid=edid(subs), ar=i32(n, 0) / 100.0 if n and len(n) >= 4 else 0.0, slots=slots, type=typ, value=i32(d, 0) if d and len(d) >= 8 else 0,
+        ex = dict(enchFx=ench_fx(key, subs)) if sub(subs, 'EITM') is not None else {}
+        return dict(**ex, weight=f32(d, 4) if d and len(d) >= 8 else 0.0, edid=edid(subs), ar=i32(n, 0) / 100.0 if n and len(n) >= 4 else 0.0, slots=slots, type=typ, value=i32(d, 0) if d and len(d) >= 8 else 0,
                     shield='ArmorShield' in kws, ench=sub(subs, 'EITM') is not None, playable=not (fl & 0x4), kw=[x for x in kws if x])
 
     def b_ammo(k):
@@ -630,6 +664,19 @@ def main():
     nsum = sum(1 for k, (key, fl, subs) in by.get('SPEL', {}).items() if any(m and m['arch'] == 18 for m in (mgef.get(key(u32(d, 0))) for t, d in subs if t == 'EFID')))
     print('spells that spawn something (castable SPEL): %r; SPEL records with a Summon effect: %d' % (road, nsum))
 
+    # ── gear a follower can come by: every playable ARMO a leveled list reaches, with the level it opens at (compile_world.py -> <name>.gear.json) ──
+    lists = {k: [(u16(d, 0), key(u32(d, 4))) for d in subsall(subs, 'LVLO') if len(d) >= 12] for k, (key, fl, subs) in by.get('LVLI', {}).items()}
+    outside = {key(u32(d, 0)) for sg in ('CONT', 'NPC_') for key, fl, subs in by.get(sg, {}).values() for t, d in subs if t in ('CNTO', 'INAM') and len(d) >= 4}
+    outside |= {key(u32(d, i)) for key, fl, subs in by.get('OTFT', {}).values() for d in subsall(subs, 'INAM') for i in range(0, len(d) - 3, 4)}
+    gear = []
+    for k, lv in sorted(reach_levels(lists, outside).items()):
+        if k not in by.get('ARMO', {}) or by['ARMO'][k][1] & 0x4: continue   # 0x4 = not playable
+        r = b_armo(k)   # not through idx(): the indexed tables, and with them <name>.sim.json, stay as they were
+        gear.append(dict(id='%s:%x' % k, level=lv, ar=r['ar'], slots=r['slots'], type=r['type'], weight=r['weight'], value=r['value'],
+                         socketable=not r['ench'] and 'MagicDisallowEnchanting' not in r['kw'], fx=r.get('enchFx', [])))
+    reach = dict(lists=len(lists), armoAll=len(by.get('ARMO', {})), armoReached=len(gear), armoEnchanted=sum(1 for r in gear if r['fx']))
+    print('gear reach: %r' % reach)
+
     selfcheck = []
 
     def ck(what, got, want):
@@ -661,7 +708,8 @@ def main():
     out = dict(list=name, profile=a.profile, plugins=len(order), pluginsMissing=missing, gmst=dict(sorted(gmst.items())),
                races=rows['race'], classes=rows['clas'], cstyles=rows['csty'], weapons=rows['weap'], armors=rows['armo'], ammo=rows['ammo'],
                lvli=rows['lvli'], lvln=rows['lvln'], npcs=rows['npc'], spells=rows['spel'], perks=rows['perk'], potions=potions,
-               encounters=encounters, selfcheck=selfcheck, named=named, spellFx=spell_fx, spellPlaced=spell_placed)
+               encounters=encounters, selfcheck=selfcheck, named=named, spellFx=spell_fx, spellPlaced=spell_placed,
+               gear=gear, gearReach=reach)
     path = a.out or os.path.expanduser('~/.cache/mfo-list-balance/%s.world.json' % name)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, 'w') as f: json.dump(out, f, separators=(',', ':'))
