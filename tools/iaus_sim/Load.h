@@ -302,7 +302,8 @@ namespace Sim {
         k.potionsHealth = R.I(0, 4); k.potionsStamina = R.I(0, 2); k.potionsMagicka = R.I(0, 3);
         for (int i = 0; i < 3; ++i) if (!D.pots[i].empty()) { const auto& pt = LadderAt(D.pots[i], level, 0.9f); (i == 0 ? fb.potH : i == 1 ? fb.potM : fb.potS) = pt.first; fb.potDur[i] = pt.second;
             if (g_potionOver > 0.0f && !(fb.potDur[i] > 0.0f)) { (i == 0 ? fb.potH : i == 1 ? fb.potM : fb.potS) = pt.first / g_potionOver; fb.potDur[i] = g_potionOver; } }   // (magnitude, duration): a restore-over-time potion is magnitude PER SECOND for its duration (sim batch: the duration was dropped, so a list's 5-per-second potion healed 5)
-        // spells: what he could plausibly have learnt (tier within reach of his skill, affordable), as sim v1 chose them
+        // spells: what he could plausibly have learnt (tier within reach of his skill, affordable), as sim v1 chose them. costOf is the LAB's cost under every
+        // `costCurve`: the book is a model of what he knows, and a cost fix must not change which spells that is (trap T4). What he PAYS is SpellPrices, below.
         auto costOf = [&](const SimSpell& s) { const float sk = s.school >= 0 ? a.Skill(s.school) : 15.0f;
             float m = SkillCostMult(r, sk);
             if (s.school >= 18 && s.school <= 22) { static const char* sn[5] = { "Alteration", "Conjuration", "Destruction", "Illusion", "Restoration" };
@@ -363,6 +364,7 @@ namespace Sim {
               s.e.school = s.school >= 18 && s.school <= 22 ? kId[s.school - 18] : static_cast<std::int8_t>(-1); }
             if (static_cast<int>(i) != fb.staffIdx && i < firstScroll) {
                 s.e.cost = costOf(s); s.perkCost = perkCostOf(s);
+                { const Prices p = SpellPrices(r, s, s.school >= 0 ? a.Skill(s.school) : 15.0f, s.perkCost, s.e.cost); s.costEngine = p.engine; s.price = p.charge; }
                 static const char* sn[5] = { "Alteration", "Conjuration", "Destruction", "Illusion", "Restoration" };
                 if (s.school >= 18 && s.school <= 22) {   // ModSpellMagnitude perks of his school (and element)
                     const float sk = a.Skill(s.school); const std::string sc = sn[s.school - 18];

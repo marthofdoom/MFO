@@ -102,6 +102,7 @@ namespace Sim {
     inline constexpr int kNB = 6;
 
     // ── strength estimate (for the brackets only): effective health and damage per second of one actor ──
+    // The costs in here are the LAB's under every `costCurve`: which fights a band draws must not move with a cost fix.
     struct Power { float hpEff = 1, dps = 1; };
     inline Power PowerOf(const Data& D, const ActorSpec& a, const std::vector<SimSpell>* own = nullptr) {
         Power p; const Rules& r = D.rules;
@@ -224,7 +225,7 @@ namespace Sim {
         }
         MfoPackage(sc, c);
         if (PackageHook() && F.ctl.empty()) PackageHook()(c);   // the package under search (the subject only)
-        c.build = fb; c.book = fb->book;
+        c.build = fb; c.book = fb->book; Fight::RepriceBook(c, b);
         c.active.resize(fb->spells.size()); c.summonUntil.assign(fb->spells.size(), 0.0); c.rank = static_cast<std::uint8_t>(rank); c.seed = R.g();
         c.window = 1.5 * (0.88 + 0.24 * R.U(0.0f, 1.0f));   // g_suppressWindow x (0.88 + 0.24 Temperament), Engine::MakeTick
         c.drawn = sc.fam == Cls::Ranged && fb->spec.ranged.Has() ? PostureKind::Bow : sc.fam == Cls::Mage ? PostureKind::None : fb->spec.melee.Has() ? PostureKind::Melee : PostureKind::None;

@@ -2927,3 +2927,21 @@ The pass's share of one oracle fight's processor time (MEASURED: 8 s a class, fi
 They come back in every stage, on every longer run: Offer 330 ms, Reach 48 ms with 64 items, Gen 435, Route 115. The same launch takes 1 to 3 ms before and after, and the processor hands it over
 in microseconds. The cause is open (see the review note). One guess: the card serves the desktop at those moments (a browser, Steam and the desktop were drawing). The 20 ms
 refusal stays. A server on this card would have to live with such stalls.
+
+## 34. What a spell costs (slice SG-3, branch `feat/sim-ship-cost`, 2026-12-22)
+
+Plan: `Docs/research/2026-12/sim-matches-game-plan.md` 3.2 (audit rows M5 and M6). Default stays legacy: every price is the lab's one number of before.
+
+- **The curve is the DLL's own text.** `Curve` and `Factor` moved from `native/cast/CostParity.cpp` into the pure part of `CostParity.h`. The simulator includes that part. Nothing else in the DLL changed.
+- **Three switches** (`Ship.h`): `costCurve` = `lab` or `engine` (no INI key: a rule of the engine, `ship_rows.py` `MODEL`), `costParity` (`bFollowerSpellCostParity`, ships ON), `reserve` (`fMagickaReserve`, ships 0).
+- **Under `lab`** a follower pays `max(0, 1 - Mult*(Base*skill)^Scale)` of the record cost. Everyone else pays the whole record cost: the lab never applied a skill to a foe. The plan's table says a foe paid 0.750 at skill 50. The code took 1.000, so the error was four times, not three.
+- **Under `engine`** every body pays `(1 - (Base*skill)^Scale) * Mult` with the skill cut to a whole number, floored at 0. A spell of no skill (actor values 6 to 23) has no curve.
+- **With parity** a follower is charged the player's curve where it is the costlier one, under `CostParity.cpp` `Compute`'s own conditions. Foes and summons never are. The player model casts nothing today; `CostOf` gives him his own curve for the day he does.
+- **Who reads which number** (`World.h`): `PickCost` = what IAUS, the gambit rows and the gates compare with the pool (the charge, capped at his full pool of the moment less the reserve and half a point). `ChargeOf` = what is taken, never under 0 left. `EngineGate` = what his OWN AI compares: the engine knows only its own price and the DLL tops the cast up afterwards. `CostOf` = everyone else. `RepriceBook` writes `PickCost` into the live book each step, so a reader of the book is right by itself.
+- **A stream** ends when he cannot pay the next beat, judged by the capped price of one beat (`cast/DirectTarget.cpp:381`).
+- **The books do not move** (trap T4): `Load.h` `costOf` stays the lab's cost under both curves, and so do the strength bands (`Setup.h` `PowerOf`), so both curves fight the same fights with the same spells.
+- **The card's copy** (`GpuRec.h`, `tools/gpu/w0`) holds one cost a spell: the pick's. A follower whose price is above his full pool is charged the capped price there until slice SG-4 gives `SpellR` its charge.
+
+**The test** is `--cost-test` (`CostTest.h`), in `run.sh`'s `SIM_CLITEST` and in `test_ship.py` `CostBinary`. It is its own flag because `proof.sh` compares `--util-test`'s text byte for byte.
+**TO CHANGE A PRICE: `Data.h` `SpellPrices` (the numbers), `World.h` `PickCost` / `ChargeOf` / `EngineGate` / `CostOf` (who reads them). TO ADD A RULE OF THE ENGINE WITH NO INI KEY: one entry in `ship_rows.py` `MODEL` and its line in `kSwitches`.**
+

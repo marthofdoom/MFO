@@ -10,6 +10,8 @@
 #include "iaus/Snapshot.h"
 #include "iaus_sim/Json.h"
 #include "gpu/probe/SimMaxima.h"   // G0 (gpu-sim-plan.md 8): the slot maxima counters, nothing unless built with -DMFO_SIM_MAXIMA
+#define MFO_COSTPARITY_PURE_ONLY
+#include "cast/CostParity.h"   // SG-3: the game's own skill cost curve, the player-price ratio and the cap at the full pool (its pure part, standard types only)
 #include "cast/SeatRows.h"   // SIM V4: native's own pure seat table and zero-effect rules (standard types only; the harness reads the same file)
 
 #include <algorithm>
@@ -159,6 +161,14 @@ namespace Sim {
     inline bool  g_taunt = true;
     inline float g_tauntReach = 600.0f;
     inline int   g_tauntMaxFoes = 0;
+    // WHAT A SPELL COSTS (plan 3.2; Ship.h `costCurve`, `costParity`, `reserve`).
+    // g_costCurve 0 = lab: SkillCostMult below for a follower and the RECORD cost, no skill at all, for everyone else. 1 = engine: CostParity.h Factor for every caster.
+    // g_costParity = the game's bFollowerSpellCostParity: a follower is charged the PLAYER's curve where it is the costlier one, his picks judge that price capped at
+    // his full pool less g_reserve (fMagickaReserve). TO CHANGE A PRICE: SpellPrices (below) for the numbers, World.h PickCost / ChargeOf / EngineGate / CostOf for who reads which.
+    inline int   g_costCurve = 0;
+    inline bool  g_costParity = false;
+    inline float g_reserve = 0.0f;
+    [[nodiscard]] inline bool LabCosts() { return g_costCurve == 0 && !g_costParity; }   // every price is the one number of the lab before SG-3
     // The four estimate fills (bIausFillArmor / Hit / Loss / Spells) in every fight: Ship.h `estimates`. g_noEstimates: the diagnostic flag --no-estimates, which
     // only reaches the runs that hand their own `estimates` to a fight (as before the ship table).
     inline bool  g_estimates = true, g_noEstimates = false;
@@ -255,6 +265,9 @@ namespace Sim {
         int   areaKind = 0; float areaDps = 0, areaArmor = 0, areaDur = 0;
         // The perk-effect mirror (perk-effects.md 9): what his perks multiply this spell's cost and magnitude by (ModSpellCost / ModSpellMagnitude), set when a follower is built.
         float perkCost = 1, perkMag = 1;
+        // SG-3, set when a follower is built (Load.h), < 0 = not priced (his entry's own cost then): what the ENGINE takes from him, and what he is CHARGED
+        // (>= costEngine). e.cost stays the lab's number: his book was drawn by it and the strength bands read it (trap T4).
+        float costEngine = -1, price = -1;
     };
 
     struct Style {   // CSTY (CSGD / CSME / CSCR / CSLR / DATA)
@@ -302,6 +315,7 @@ namespace Sim {
         float combatMp = 0.33f, combatSp = 0.35f, combatHp = 0.7f;            // fCombatMagicka/StaminaRegenRateMult; health: AV CombatHealthRegenMult (UNPROVEN)
         float delayHp = 0.5f, delayMp = 0.5f, delaySp = 0.5f;                 // fDamaged*RegenDelay
         float costBase = 0.005f, costMult = 0.5f, costScale = 0.5f;           // fMagicCasterSkillCostBase/Mult, fMagicSkillCostScale (NPC)
+        float pcCostBase = 0.0025f, pcCostMult = 1.0f, pcCostScale = 0.65f;   // fMagicCasterPCSkillCostBase/Mult, fMagicPCSkillCostScale (the player's curve)
         float bowDraw = 1.6667f;                                              // fBowDrawTime
         float diffToPC = 1, diffByPC = 1;                                     // fDiffMultHPToPCN, fDiffMultHPByPCN
         float hpPerLevel = 5, hmsPerLevel = 10, skillPerLevel = 8, skillStart = 15;   // fNPCHealthLevelBonus, iAVDhmsLevelUp, iAVDSkillsLevelUp, iAVDSkillStart
@@ -409,6 +423,26 @@ namespace Sim {
     [[nodiscard]] inline float SkillCostMult(const Rules& r, float skill) {
         return std::max(0.0f, 1.0f - r.costMult * std::pow(std::max(0.0f, r.costBase * skill), r.costScale));
     }
+    // SG-3. The two curves of the engine (CostParity.h Factor, the DLL's own text). The skill is truncated to an int; the curve reads only the skill actor values
+    // 6 to 23 (CostParity.cpp Compute): a spell of no school has none.
+    [[nodiscard]] inline MFO::CostParity::Curve NpcCurve(const Rules& r) { return { r.costBase, r.costScale, r.costMult }; }
+    [[nodiscard]] inline MFO::CostParity::Curve PlayerCurve(const Rules& r) { return { r.pcCostBase, r.pcCostScale, r.pcCostMult }; }
+    [[nodiscard]] inline bool CurveReads(int school) { return school >= 6 && school <= 23; }
+    [[nodiscard]] inline float CurveOf(const MFO::CostParity::Curve& c, int school, float skill) { return CurveReads(school) ? MFO::CostParity::Factor(c, static_cast<int>(skill)) : 1.0f; }
+    // What the engine takes from a body the player does not own (a foe, a summon, a follower before parity). It clamps the final cost at 0.
+    [[nodiscard]] inline float EngineCost(const Rules& r, const SimSpell& s, float skill, float perk = 1.0f) { return std::max(0.0f, s.cost0 * CurveOf(NpcCurve(r), s.school, skill) * perk); }
+    // A follower's two numbers. labCost = the lab's own (Load.h costOf). The conditions for the player's price are Compute's, one by one.
+    struct Prices { float engine = 0, charge = 0; };
+    [[nodiscard]] inline Prices SpellPrices(const Rules& r, const SimSpell& s, float skill, float perk, float labCost) {
+        Prices p; p.engine = g_costCurve == 1 ? EngineCost(r, s, skill, perk) : labCost; p.charge = p.engine;
+        if (!g_costParity || !CurveReads(s.school)) return p;
+        const float pf = CurveOf(PlayerCurve(r), s.school, skill), nf = g_costCurve == 1 ? CurveOf(NpcCurve(r), s.school, skill) : SkillCostMult(r, skill);
+        if (!(nf > 1.0e-4f) || !(pf > nf + 1.0e-6f)) return p;
+        const float P = MFO::CostParity::RatioPrice(p.engine, pf / nf); if (P > p.engine + 1.0e-3f) p.charge = P;
+        return p;
+    }
+    // What a follower's pick and the gates compare the pool with: the charge, capped at what a full pool may spend above the reserve (CostParity.cpp CappedCost).
+    [[nodiscard]] inline float CappedPrice(float engine, float charge, float mpMax) { return charge > engine ? MFO::CostParity::CapToPool(engine, charge, mpMax * (1.0f - g_reserve)) : charge; }
     [[nodiscard]] inline float PowerStamina(const Rules& r, const Weapon& w) { return (r.powStaBase + w.weight * r.powStaMult) * r.powStaPenalty; }
 
     // SIM V4: THE ENGINE ROWS THE LAB TELLS APART (native cast/Actuation.h EngineRow, cast/Archetype.cpp kRows). Seated = any row Harbinger seats a
@@ -617,6 +651,7 @@ namespace Sim {
         r.combatMp = g("fCombatMagickaRegenRateMult", v.combatMp); r.combatSp = g("fCombatStaminaRegenRateMult", v.combatSp);
         r.delayHp = g("fDamagedHealthRegenDelay", v.delayHp); r.delayMp = g("fDamagedMagickaRegenDelay", v.delayMp); r.delaySp = g("fDamagedStaminaRegenDelay", v.delaySp);
         r.costBase = g("fMagicCasterSkillCostBase", v.costBase); r.costMult = g("fMagicCasterSkillCostMult", v.costMult); r.costScale = g("fMagicSkillCostScale", v.costScale);
+        r.pcCostBase = g("fMagicCasterPCSkillCostBase", v.pcCostBase); r.pcCostMult = g("fMagicCasterPCSkillCostMult", v.pcCostMult); r.pcCostScale = g("fMagicPCSkillCostScale", v.pcCostScale);
         r.holdMinDist = g("fCombatRangedAttackHoldTimeMinDistance", v.holdMinDist); r.holdAbsMin = g("fCombatRangedAttackHoldTimeAbsoluteMin", v.holdAbsMin); r.bowDraw = g("fBowDrawTime", v.bowDraw); r.diffToPC = g("fDiffMultHPToPCN", v.diffToPC); r.diffByPC = g("fDiffMultHPByPCN", v.diffByPC);
         r.hpPerLevel = g("fNPCHealthLevelBonus", v.hpPerLevel); r.hmsPerLevel = g("iAVDhmsLevelUp", v.hmsPerLevel); r.skillPerLevel = g("iAVDSkillsLevelUp", v.skillPerLevel);
         r.skillStart = g("iAVDSkillStart", v.skillStart); r.maxResist = g("fPlayerMaxResistance", v.maxResist); r.combatDistance = g("fCombatDistance", v.combatDistance);

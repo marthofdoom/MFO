@@ -5,6 +5,7 @@ EVERY key native/Config.cpp reads has exactly one entry here, or the check fails
   fight       a fight decision, or its outcome, reads it AND the simulator has a switch for it. `sim` = that switch's name in Ship.h kSwitches.
   unmodelled  a fight reads it and the simulator has no switch for it. A note and a date are required; the list is printed in every round's summary.
               lab=<v>: the value the simulator plays anyway (a constant, a missing road). The check fails when the game's value leaves it.
+  MODEL       (below ROWS) a switch of the simulator with no key: a rule of the engine, not a setting of the game.
   OTHER       no fight decision of the tables reads it (loot, town, UI, probes, progression, the gambit path): names only.
   OTHER_READERS  a key of a shipped INI that Config.cpp does not read, with the file that does.
 
@@ -43,6 +44,8 @@ ROWS = [
     Row("fTauntRadius", "fight", sim="tauntReach"),
     Row("iTauntMaxFoes", "fight", sim="tauntMaxFoes"),
     Row("bFriendlyFireHold", "fight", sim="lineOfFire"),
+    Row("bFollowerSpellCostParity", "fight", sim="costParity"),
+    Row("fMagickaReserve", "fight", sim="reserve"),
     Row("bEngageOnSight", "fight", sim="engageOnSight"),
     Row("bClassAversion", "fight", sim="aversion"),
     Row("bAimBudget", "fight", sim="aimBudget"),
@@ -51,8 +54,6 @@ ROWS = [
 
     # -- unmodelled: no switch in the simulator (yet) -----------------------------------------------------------------------------
     Row("bIausFillCasting", "unmodelled", note="the lab always fills it (Policy.h MakeSnapshot); inert while the bash road is OFF; its switch is slice SG-4", since=D),
-    Row("bFollowerSpellCostParity", "unmodelled", note="the lab charges the NPC curve only; slice SG-3", since=D),
-    Row("fMagickaReserve", "unmodelled", note="the lab's pick has no reserve; slice SG-3", since=D, lab="0"),
     Row("fLeashMin", "unmodelled", note="the lab's leash is a constant 2256 (Setup.h kLeashBase), this number is its floor; slice SG-4", since=D, lab="512"),
     Row("fLeashMax", "unmodelled", note="the lab's leash is a constant 2256, the middle of the game's range; slice SG-4", since=D, lab="4000"),
     Row("fClassLeashMult", "unmodelled", note="a copy in Setup.h kClassLeashMult; slice SG-4", since=D, lab="0.5"),
@@ -86,6 +87,10 @@ ROWS = [
     Row("bHmsCapToPlayerTotal", "unmodelled", note="as bHmsRedistribute", since=D),
     Row("fHmsSkewMax", "unmodelled", note="as bHmsRedistribute", since=D),
 ]
+
+# A SWITCH OF THE SIMULATOR WITH NO INI KEY: a rule of the engine the lab had wrong, kept switchable so that legacy stays what it was and the fix can be measured alone.
+# sim name -> (the engine's value as the simulator prints it, the number ShippedGame.h holds, why). `--ship game` and `--ship target` both play it.
+MODEL = {"costCurve": ("engine", 1, "the engine's skill cost curve (id 26505, cast/CostParity.h Factor) for every caster; lab = the shape before SG-3")}
 
 # ONE SWITCH OF THE SIMULATOR FOR SEVERAL KEYS: sim name -> {the keys' values, in ROWS order: the switch's value}. A combination that is not
 # here cannot be played: the check fails for the game's own values, and `--ship game | target` refuses to run. Slice SG-4 splits all of them.

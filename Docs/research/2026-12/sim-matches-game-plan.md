@@ -1,6 +1,6 @@
 # Plan: the fight simulator matches the game as it ships
 
-Status: PLAN COMPLETE, 2026-12-22. No code was written. Read against MFO `origin/main` 3b4681f6.
+Status: PLAN COMPLETE, 2026-12-22. SG-1 and SG-2 are merged (`iaus-sim-v4.md` 31), SG-3 is built on `feat/sim-ship-cost` (`iaus-sim-v4.md` 34; it found that foes paid the WHOLE record cost, not the 0.750 of row M6). No code was written with the plan. Read against MFO `origin/main` 3b4681f6.
 Author: Fable (plan). An Opus agent codes each slice, another Opus reviews it.
 Every file:line below was read in `origin/main` on that SHA. Tags: [R] read in the source, [C] computed here from read values, [I] inferred, [?] not established.
 Slice names of this plan are SG-1 to SG-5 (other plans already use S, G, K, R, M, F). "GPU-R1" is the drift gate of `gpu-ground-up-plan.md`. "R1" alone is the movement plan's research note.

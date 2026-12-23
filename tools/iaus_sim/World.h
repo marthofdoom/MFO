@@ -1320,6 +1320,21 @@ namespace Sim {
                 if (any) { x.think = now; if (x.ctl == 0) lastTauntBy0 = now; } else if (x.ctl == 0) ++t.tauntFail;
             }
         }
+        // WHO PAYS WHAT (SG-3, plan 3.2). A follower: PickCost = what IAUS, the gambit rows and the gates compare his pool with, ChargeOf = what is taken from him,
+        // EngineGate = what his OWN AI compares (the engine knows nothing of the player's price: CostParity.cpp tops the cast up afterwards). Anyone else: CostOf. Under
+        // the lab's costs all of them are the one number of before. RepriceBook keeps every entry of his live book at PickCost (his pool of the moment, trap T5).
+        [[nodiscard]] static float PickCost(const Ctl& c, const Body& x, std::size_t i) {
+            const SpellEntry& e = c.book.entries[i]; const SimSpell& s = c.build->spells[i];
+            return LabCosts() || e.source != SpellSource::Spell || s.price < 0.0f ? e.cost : CappedPrice(s.costEngine, s.price, x.c.mpMax); }
+        [[nodiscard]] static float ChargeOf(const Ctl& c, std::size_t i) { const SimSpell& s = c.build->spells[i]; return LabCosts() || s.price < 0.0f ? c.book.entries[i].cost : s.price; }
+        [[nodiscard]] static float EngineGate(const Ctl& c, std::size_t i) { const SimSpell& s = c.build->spells[i]; return LabCosts() || s.price < 0.0f ? c.book.entries[i].cost : s.costEngine; }
+        [[nodiscard]] float CostOf(const Body& x, const SimSpell& s) const {
+            if (g_costCurve != 1) return s.e.cost;
+            const float sk = x.spec->Skill(s.school);
+            return x.role == Role::Player ? std::max(0.0f, s.cost0 * CurveOf(PlayerCurve(D->rules), s.school, sk)) : EngineCost(D->rules, s, sk); }
+        static void RepriceBook(Ctl& c, const Body& x) { if (!LabCosts()) for (std::size_t i = 0; i < c.book.entries.size(); ++i) c.book.entries[i].cost = PickCost(c, x, i); }
+        // The gates refuse a cast that would end below the reserve floor (cast/DirectTarget.cpp:51 and its siblings).
+        [[nodiscard]] static bool UnderReserve(const Body& x, float cost) { return g_reserve > 0.0f && x.c.mp - cost < g_reserve * x.c.mpMax; }
         [[nodiscard]] const SimSpell* SpellOf(const Body& x, int idx) const {
             if (idx < 0) return nullptr;
             if (x.ctl >= 0) { const auto& sp = ctl[static_cast<std::size_t>(x.ctl)].build->spells; return static_cast<std::size_t>(idx) < sp.size() ? &sp[static_cast<std::size_t>(idx)] : nullptr; }
@@ -1374,15 +1389,17 @@ namespace Sim {
             if (!x.stream.beats || now < x.stream.nextBeat) return;
             x.stream.nextBeat += 1.0;
             const SimSpell* s = SpellOf(x, x.stream.spell); Ctl& c = ctl[static_cast<std::size_t>(x.ctl)]; if (!s) { EndStream(x, false); return; }
-            float cost = 0.5f * c.book.entries[static_cast<std::size_t>(x.stream.spell)].cost;   // the lab's entry is a 2 s lump (Data.h): one beat is half of it
-            if (const float m = SchoolCostMult(x, c.book.entries[static_cast<std::size_t>(x.stream.spell)].school); m != 1.0f) cost *= m;   // --kits any: a fortify-school potion
-            if (cost > x.c.mp) { EndStream(x, false); return; }
+            const std::size_t si = static_cast<std::size_t>(x.stream.spell);
+            float cost = 0.5f * ChargeOf(c, si);   // the lab's entry is a 2 s lump (Data.h): one beat is half of it
+            float gate = LabCosts() ? cost : CappedPrice(0.5f * EngineGate(c, si), cost, x.c.mpMax);   // cast/DirectTarget.cpp:381: the stream ends when he cannot pay the next beat, judged as every gate judges
+            if (const float m = SchoolCostMult(x, c.book.entries[si].school); m != 1.0f) { cost *= m; gate *= m; }   // --kits any: a fortify-school potion
+            if (gate > x.c.mp) { EndStream(x, false); return; }
             const bool subj = x.ctl == 0 && x.stream.iaus;
             Body* tg = Find(x.stream.target);
             if (s->e.nature == Prune::Nature::Heal) {
                 Body* r = (tg && !s->e.selfDelivery && tg->alive) ? tg : &x;
                 if (r->c.hp >= 0.9995f * r->c.hpMax || (r != &x && !Sees(x, *r))) { EndStream(x, false); return; }   // the heal stops at full (Actuation: 0.9995); an occluded recipient is released
-                x.c.mp -= cost; x.regenAt[1] = now + D->rules.delayMp; if (subj) ++t.beats;
+                x.c.mp = std::max(0.0f, x.c.mp - cost); x.regenAt[1] = now + D->rules.delayMp; if (subj) ++t.beats;
                 Heal(*r, 0.5f * s->heal, &x, x.stream.iaus); return;
             }
             if (!tg || !Up(*tg)) { EndStream(x, false); return; }
@@ -1390,7 +1407,7 @@ namespace Sim {
             if (!Sees(x, *tg)) { if (subj) ++t.beatNoLos; EndStream(x, false); return; }
             if (LofGuarded(x, *s)) if (const Body* blocker = LofBlocker(x, *tg, s->e.areaUnits)) { if (subj) ++t.beatLof; StrafeFrom(x, *tg, *blocker); EndStream(x, false); return; }
             if (s->e.reach > 0.0f && Dist(x, *tg) > s->e.reach * 1.15f) { EndStream(x, false); return; }
-            x.c.mp -= cost; x.regenAt[1] = now + D->rules.delayMp; if (subj) ++t.beats;
+            x.c.mp = std::max(0.0f, x.c.mp - cost); x.regenAt[1] = now + D->rules.delayMp; if (subj) ++t.beats;
             SpellHit(x, *s, *tg, x.stream.iaus, 0.5f);
         }
         // ── BUNDLE A: HAZARDS (iaus-sim-v4.md 16.3) ── placed by a spell that spawns one, ticked on whoever is hostile to its owner's side inside it (MODEL: the engine's hit anyone).
@@ -1645,8 +1662,8 @@ namespace Sim {
             int best = -1; float bw = 0; std::uint32_t btgt = 0; float bcost = 0;
             for (std::size_t i = 0; i < n; ++i) {
                 const SimSpell* s = SpellOf(x, static_cast<int>(i)); if (!s || now < x.spellReady[i]) continue;
-                float cost = s->e.cost;
-                if (x.ctl >= 0) { const SpellEntry& e = ctl[static_cast<std::size_t>(x.ctl)].book.entries[i]; if (e.source != SpellSource::Spell) continue; if (!ctl[static_cast<std::size_t>(x.ctl)].gate.spellsOnClass) continue; cost = e.cost; }
+                float cost = x.ctl >= 0 ? 0.0f : CostOf(x, *s), pay = cost;
+                if (x.ctl >= 0) { const SpellEntry& e = ctl[static_cast<std::size_t>(x.ctl)].book.entries[i]; if (e.source != SpellSource::Spell) continue; if (!ctl[static_cast<std::size_t>(x.ctl)].gate.spellsOnClass) continue; const Ctl& oc = ctl[static_cast<std::size_t>(x.ctl)]; cost = EngineGate(oc, i); pay = ChargeOf(oc, i); }
                 if (cost > x.c.mp) continue;
                 float w = 0; std::uint32_t tid = 0;
                 if (s->e.nature == Prune::Nature::Heal && OwnAi(x)) {   // foes heal themselves and each other; a follower's heals are IAUS's to cast
@@ -1661,7 +1678,7 @@ namespace Sim {
                     w = s->dmg + s->dot * s->dotDur; tid = tg->c.id;
                 }
                 w *= RU(x, 24, 0.6f, 1.4f);
-                if (w > bw) { bw = w; best = static_cast<int>(i); btgt = tid; bcost = cost; }
+                if (w > bw) { bw = w; best = static_cast<int>(i); btgt = tid; bcost = pay; }
             }
             if (best < 0) return false;
             StartCast(x, best, *SpellOf(x, best), btgt, bcost, false); return true;
@@ -1750,7 +1767,7 @@ namespace Sim {
                 if (now >= x.think && BrainCast(x, tg)) { x.think = x.actEnd + RU(x, 29, TM::thinkMin, TM::thinkMax) / std::max(0.25f, st.off); return; }
                 // nothing castable now: keep the standoff, or fall back to the blade when out of magicka (a dagger)
                 bool anyAfford = false; { const std::size_t n = x.ctl >= 0 ? c->build->spells.size() : x.spec->spells.size();
-                    for (std::size_t i = 0; i < n; ++i) { const SimSpell* s = SpellOf(x, static_cast<int>(i)); const float cost = x.ctl >= 0 ? c->book.entries[i].cost : (s ? s->e.cost : 1e9f);
+                    for (std::size_t i = 0; i < n; ++i) { const SimSpell* s = SpellOf(x, static_cast<int>(i)); const float cost = x.ctl >= 0 ? EngineGate(*c, i) : (s ? CostOf(x, *s) : 1e9f);
                         if (s && s->e.nature == Prune::Nature::Offense && cost <= x.c.mp && !(x.ctl >= 0 && c->book.entries[i].source != SpellSource::Spell)) anyAfford = true; } }
                 if (anyAfford || (x.Party() && x.c.mp > 0.15f * x.c.mpMax)) {
                     const float want = 750.0f;
@@ -1962,6 +1979,7 @@ namespace Sim {
         // ring, a dodge step stops at the wall like every other move). No room = nothing.
         void IntoRoom(Body& o, float r) { if (!(arenaR > 0.0f)) return; const float ox = o.c.x - arenaX, oy = o.c.y - arenaY, od = std::hypot(ox, oy); if (od > r) { o.c.x = arenaX + ox * r / od; o.c.y = arenaY + oy * r / od; } }
         void StepWorld() { SIM_PROF_SCOPE(StepWorld);
+            if (!LabCosts()) for (Ctl& c : ctl) RepriceBook(c, b[static_cast<std::size_t>(c.body)]);
             SetArena(); MFO_G0_STEP(*this)
             if (!commanded.empty()) CommandedStep();
             if (env && (g_road != Road::Off || g_spotMeter)) MoveStep(*this);   // S2

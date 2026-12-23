@@ -39,7 +39,7 @@ namespace Sim {
         if (o.casterMode) {
             float best = 0, cast = 1.0f; const std::size_t n = c ? c->build->spells.size() : sp.spells.size();
             for (std::size_t i = 0; i < n; ++i) { const SimSpell* s = F.SpellOf(o, static_cast<int>(i)); if (!s || s->e.nature != Prune::Nature::Offense) continue;
-                const float cost = c ? c->book.entries[i].cost : s->e.cost; if (cost > o.c.mp) continue; const float dm = s->dmg + s->dot * s->dotDur; if (dm > best) { best = dm; cast = s->castSec; } }
+                const float cost = c ? Fight::PickCost(*c, o, i) : F.CostOf(o, *s); if (cost > o.c.mp) continue; const float dm = s->dmg + s->dot * s->dotDur; if (dm > best) { best = dm; cast = s->castSec; } }
             if (best > 0) { k.hit = best * o.dmgScale; k.hitsPerSec = 1.0f / (cast + TM::castRecover + 0.25f); k.hitIsMagic = true; }
         }
         if (!(k.hit > 0)) {
@@ -200,7 +200,7 @@ namespace Sim {
         sn.playerId = pl.c.id; sn.currentTargetId = sn.self.targetId; sn.playerTargetId = pl.alive ? pl.c.targetId : 0;
         sn.hasBook = true; sn.book = c.book; sn.buffRoles = SimBuffRoles(c);
         for (std::size_t i = 0; i < sn.book.entries.size(); ++i) {
-            SpellEntry& e = sn.book.entries[i]; e.activeOn.clear();
+            SpellEntry& e = sn.book.entries[i]; e.activeOn.clear(); e.cost = Fight::PickCost(c, self, i);
             for (const auto& pr : c.active[i]) if (pr.second > F.now) e.activeOn.push_back(pr.first);
             e.liveSummon = c.summonUntil[i] > F.now;
             if (g_v4.light && c.build->spells[i].lights) {   // S4: a light spell, and whom the claim road's proxy serves (the player and every follower; native asks per recipient in G6)
@@ -483,6 +483,7 @@ namespace Sim {
             if (fam == Family::Scroll) { if (e.source != SpellSource::Scroll || e.count <= 0 || !c.gate.scrollUser) return Fired::Invalid; }
             else if (fam == Family::CastSummon && g_v4.summons && F.SummonGate(x, si) != Fight::kSummonClear) return Fired::Declined;   // native's gate at the cast (cast/Summon.cpp SummonGate)
             else if (e.cost > x.c.mp + 0.5f || !(c.gate.spellsOnClass || c.gate.spellsFromMastered)) return Fired::Invalid;
+            if (e.source == SpellSource::Spell && Fight::UnderReserve(x, e.cost)) return Fired::Declined;
             // field 1117 A6 / the disengage ruling (cast/CastOn.cpp): with NO combat controller a combat-table SELF buff / ward is DEFERRED (transparent,
             // asked again every lap; never the unanimated direct cast), and so is a heal while a disengage runs. Other casts keep the direct road.
             if (g_v3.delivery && g_mirror && !g_deliveryOld && !x.ctrlLive && fam != Family::Scroll
@@ -519,7 +520,7 @@ namespace Sim {
                 }
             }
             if (thrashed && subj) ++t.castThrash;   // the waiting claim is dropped; the new one starts its own wait
-            F.StartCast(x, si, s, target, e.source == SpellSource::Staff ? 0.0f : e.cost, true); if (hostile) { c.lastTarget = tg->c.id; peel(); }
+            F.StartCast(x, si, s, target, e.source == SpellSource::Staff ? 0.0f : Fight::ChargeOf(c, static_cast<std::size_t>(si)), true); if (hostile) { c.lastTarget = tg->c.id; peel(); }
             return Fired::Yes; }
         default: return Fired::Invalid;
         }
