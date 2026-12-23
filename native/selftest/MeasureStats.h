@@ -92,6 +92,15 @@ namespace MFO::SelfTest::Calc {
         ++a_t.counted;
         ++(a_pass ? a_t.passed : a_t.failed);
     }
+    // THE PICK ORDER (lower first): the ray census, then the tests that make hiding searches (they end by their own attempt budget,
+    // and a session stopped early still has [hide-ray] lines), then the repeats round by round, then the rest of the registry.
+    inline constexpr std::string_view kEarly[] = { "run.hide", "run.hide_order", "run.step" };
+    [[nodiscard]] constexpr int PickRank(std::string_view a_id, int a_round) {
+        if (a_id == "dev.ray_census") return 0;
+        for (const auto e : kEarly)
+            if (a_id == e) return 1;
+        return RepeatOf(a_id) ? 2 + a_round : 3 + kRepeatTuning.rounds;
+    }
     // Why no further run starts; nullptr = it may. Every direction is bounded: legs, runs, empty runs in a row, seconds.
     [[nodiscard]] constexpr const char* Over(const Tally& a_t, const RepeatRow& a_r) {
         if (a_t.counted >= kRepeatTuning.target) return "the target of counted legs is reached";

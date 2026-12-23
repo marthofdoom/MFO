@@ -10,7 +10,7 @@ namespace MFO::SelfTest::Repeat {
 
     bool Is(const char* a_id);                              // a repeated test (a kRepeat row)
     bool Closed(const char* a_id);                          // no further run of it starts this load
-    int  Rank(const char* a_id);                            // pick order: dev.ray_census, then the repeats round by round, then the rest
+    int  Rank(const char* a_id);                            // pick order (MeasureStats.h PickRank): the census, the hiding tests, the repeats, the rest
     void Started(const char* a_id);
     void Ended(const char* a_id, float a_sec);
     void Leg(const char* a_id, bool a_pass);                // one counted leg (TestsStrict.cpp / TestsStrictOrders.cpp)

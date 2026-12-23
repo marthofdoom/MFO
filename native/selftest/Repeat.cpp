@@ -43,9 +43,8 @@ namespace MFO::SelfTest::Repeat {
         return r && Why(*r) != nullptr;
     }
     int Rank(const char* a_id) {
-        if (std::string_view(a_id) == "dev.ray_census") return 0;
         const auto* r = RepeatOf(a_id);
-        return r ? 1 + Round(g_tally[std::string(r->id)]) : 2 + kRepeatTuning.rounds;
+        return PickRank(a_id, r ? Round(g_tally[std::string(r->id)]) : 0);
     }
     void Started(const char* a_id) {
         if (Is(a_id)) RunStarted(g_tally[a_id]);

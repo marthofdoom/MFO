@@ -775,7 +775,7 @@ namespace MFO::SelfTest {
                     const auto a = g_attempts.find(t->id), f = g_refusals.find(t->id);
                     return (a == g_attempts.end() ? 0 : a->second) + (f == g_refusals.end() ? 0 : f->second);
                 };
-                // The measuring session (Repeat.h): the census, then the repeated tests round by round (the one furthest behind first).
+                // The measuring session (MeasureStats.h PickRank): the census, the hiding tests, then the repeated tests round by round.
                 std::stable_sort(order.begin(), order.end(), [&](const TestDef* x, const TestDef* y) {
                     const int rx = Repeat::Rank(x->id), ry = Repeat::Rank(y->id);
                     return rx != ry ? rx < ry : tries(x) < tries(y);
