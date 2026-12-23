@@ -82,13 +82,13 @@ namespace {
         std::vector<int> Slate(const Actor& a, const std::vector<Item>& inv) {
             std::vector<int> slot(6, -1);
             const auto wornIn = [&](int s) { for (std::size_t i = 0; i < inv.size(); ++i) if (inv[i].worn && inv[i].slot == s) return static_cast<int>(i); return -1; };
-            const int n = static_cast<int>(inv.size());
+            const int n = static_cast<int>(inv.size()); const auto gold = [](const Item& i) { return (std::max)(i.value, 0); };
             if (a.mage) {   // MageBestPerSlot: value, then the higher FormID
                 for (int i = 0; i < n; ++i) {
                     const Item& it = inv[i];
                     if (it.rating > 0.0f || it.slot > 5) continue;
                     int& b = slot[it.slot];
-                    if (b < 0 || it.value > inv[b].value || (it.value == inv[b].value && it.id > inv[b].id)) b = i;
+                    if (b < 0 || gold(it) > gold(inv[b]) || (gold(it) == gold(inv[b]) && it.id > inv[b].id)) b = i;
                 }
             } else {   // the rated slate, then its incumbents
                 float bestScore[4] = {};
@@ -178,7 +178,7 @@ namespace {
     Item RandomItem(std::uint32_t a_id, bool a_coarse) {   // a_coarse: few different numbers, so ties are common
         Item it; it.id = a_id; it.slot = Roll(6); it.slots = kMasks[it.slot][Roll(4)]; it.socketable = Roll(3) == 0;
         it.rating = it.slot > 3 ? (Roll(8) ? 0.0f : 7.0f) : Roll(2) ? static_cast<float>(1 + Roll(a_coarse ? 3 : 900)) * (a_coarse ? 10.0f : 0.1f) : 0.0f;
-        it.type = it.rating > 0.0f ? Roll(3) : 2; it.weight = static_cast<float>(Roll(200)) * 0.1f; it.value = a_coarse ? Roll(4) * 50 : Roll(4000);
+        it.type = it.rating > 0.0f ? Roll(3) : 2; it.weight = static_cast<float>(Roll(200)) * 0.1f; it.value = a_coarse ? Roll(4) * 50 - 50 : Roll(4000) - 40;   // some below 0: MageApparelBuyKey reads those as 0
         const int n = a_coarse ? Roll(3) : Roll(14); it.enchanted = n > 0;
         for (int i = 0; i < n; ++i) {
             Shipped::Effect e; e.av = a_coarse ? (Roll(2) ? 24 : 25) : kAvs[Roll(static_cast<int>(std::size(kAvs)))]; e.mag = a_coarse ? 10.0f : static_cast<float>(Roll(10000)) / 97.0f;
@@ -208,7 +208,7 @@ namespace {
         g_rng.seed(1222); Misses m;
         for (int i = 0; i < a_pieces; ++i) {
             const Shipped::Actor a = RandomActor(); const Item it = RandomItem(static_cast<std::uint32_t>(i + 1), false);
-            const float want = it.slot > 3 ? Shipped::JewelryScore(a, it) : it.rating > 0.0f ? Shipped::ArmorScoreOf(it.rating, it.type, a.heavyBias, a.lightBias) : static_cast<float>(it.value);
+            const float want = it.slot > 3 ? Shipped::JewelryScore(a, it) : it.rating > 0.0f ? Shipped::ArmorScoreOf(it.rating, it.type, a.heavyBias, a.lightBias) : static_cast<float>((std::max)(it.value, 0));
             ++m.pieces; m.worth += !Same(PieceWorth(Facts(it), Wearer(a), a_t), want);
         }
         for (int i = 0; i < a_inventories; ++i) {
@@ -330,7 +330,8 @@ namespace {
         const auto beats = [&](const WearerFacts& a_w) { return EffectWorth(Fx(EffectKind::SchoolCost, 25, kDestruction), a_w, t) > EffectWorth(Fx(EffectKind::Magicka, 60), a_w, t); };
         Row(!beats(w) && beats(deep), "so the ring he wants depends on him: 60 magicka at a small pool, 25% cheaper Destruction at a large one");
         WearerFacts hard = w; hard.armorPct = 0.06f; hard.armorRoom = 40.0f; const PieceFacts plate = Piece(1, kBody, 0x4, 1, {}, 100.0f);
-        Row(PieceWorth(plate, w, t) == 100.0f && PieceWorth(plate, hard, t) == 20.0f && PieceWorth(plate, hard, GearTuning{}) == 100.0f, "a point of armor counts by what the list makes it stop, and only up to the list's ceiling");
+        WearerFacts capped = w; capped.armorRoom = 0.0f;
+        Row(PieceWorth(plate, w, t) == 100.0f && PieceWorth(plate, hard, t) == 20.0f && PieceWorth(plate, capped, t) == 0.0f && PieceWorth(plate, hard, GearTuning{}) == 100.0f, "a point of armor counts by what the list makes it stop, and only up to the list's ceiling");
         std::string quiet; WearerFacts full = w; full.armorPct = 0.1f;
         const PieceFacts all = Piece(1, kRing, 0x40, 1, { Fx(EffectKind::Magicka, 10), Fx(EffectKind::MagickaRateMult, 10), Fx(EffectKind::SchoolCost, 10, kDestruction), Fx(EffectKind::ArmorRating, 10) });
         for (const TableRow& r : kRows) if (!std::strncmp(r.name, "ref", 3)) { GearTuning p = t; p.*(r.at) *= 2.0f; if (Same(PieceWorth(all, full, p), PieceWorth(all, full, t))) quiet += std::string(" ") + r.name; }
@@ -421,7 +422,7 @@ namespace {
             const WearerFacts who = Wearer(a); std::vector<PieceFacts> v; const int n = Roll(13);
             for (int k = 0; k < n; ++k) { Item it = RandomItem(static_cast<std::uint32_t>(k + 1), true); it.slot = Roll(7); it.slots = 1u << Roll(7); if (Roll(2)) it.slots |= 1u << Roll(7); if (Roll(4) == 0) it.slots |= 0x1000; it.worn = Roll(4) == 0; if (it.slot == 6 && Roll(2)) it.rating = 20.0f; v.push_back(Facts(it)); }
             struct Sum { double worth = 0; long long gold = 0; int filled = 0; bool operator<(const Sum& o) const { return worth != o.worth ? worth < o.worth : gold != o.gold ? gold < o.gold : filled < o.filled; } };
-            const auto sum = [&](const std::vector<int>& s) { Sum r; for (const int k : s) { const auto& p = v[static_cast<std::size_t>(k)]; r.worth += static_cast<double>(PieceWorth(p, who, t)); r.gold += t.goldTie > 0.0f ? p.value : 0; r.filled += p.worn ? 3 : 2; } return r; };
+            const auto sum = [&](const std::vector<int>& s) { Sum r; for (const int k : s) { const auto& p = v[static_cast<std::size_t>(k)]; r.worth += static_cast<double>(PieceWorth(p, who, t)); r.gold += t.goldTie > 0.0f ? Gold(p) : 0; r.filled += p.worn ? 3 : 2; } return r; };
             const auto may = [&](const PieceFacts& p) { const float x = PieceWorth(p, who, t); return Eligible(p, who) && (x > 0.0f || (who.wearsClothing && x == 0.0f)); };
             Sum best; for (int set = 1; set < 1 << n; ++set) {
                 std::vector<int> s; bool ok = true;

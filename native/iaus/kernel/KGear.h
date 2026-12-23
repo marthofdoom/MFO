@@ -84,7 +84,7 @@ namespace MFO::Iaus::Gear {
         float skill[kSkills] = {};       // base skill / 100
         float heavyBias = 1.0f, lightBias = 1.0f;   // ArmorPref's two multipliers
 
-        // Read only by a table with fromWearer = 1. 0 (or every bit set) = NOT KNOWN: the effect keeps its flat weight, it is never scored as useless.
+        // Read only by a table with fromWearer = 1. The default (0, a full share, every bit set) = NOT KNOWN: the effect keeps its flat weight, it is never scored as useless.
         float health = 0.0f, stamina = 0.0f, magicka = 0.0f;                     // his pools
         float healthBack = 0.0f, staminaBack = 0.0f, magickaBack = 0.0f;         // points he recovers a second in a fight
         float spellPrice = 0.0f;                                                 // the mean magicka price of the spells he uses, his perks included
@@ -92,7 +92,7 @@ namespace MFO::Iaus::Gear {
         std::uint8_t  costPerks = 0x1f, powerPerks = 0x1f;                       // bit = school: he has a perk that READS the school's cost / power value. Without it the effect does nothing
         std::uint32_t usesSkill = kAllSkills;                                    // bit = skill: he uses it
         float armorPct = 0.0f;           // percent of a blow one point of rating stops under the list's settings (fArmorScalingFactor)
-        float armorRoom = 0.0f;          // the rating he can still use before the list's ceiling (fMaxArmorRating)
+        float armorRoom = -1.0f;         // the rating he can still use before the list's ceiling (fMaxArmorRating). Below 0 = not known, 0 = he is at it
     };
 
     // ── THE TABLE. The defaults are what ships. MFO_Tuning/gear.txt (EQ-5) and the round (EQ-4) name the rows `gear.<row>`; the range of a fitted row is beside it ──
@@ -226,6 +226,8 @@ namespace MFO::Iaus::Gear {
     [[nodiscard]] MFO_HD inline bool IsJewelry(const PieceFacts& a_p) { return a_p.slot == kRing || a_p.slot == kAmulet; }
     [[nodiscard]] MFO_HD inline bool IsClothing(const PieceFacts& a_p) { return a_p.slot <= kFeet && !(a_p.rating > 0.0f); }   // head, body, hands, feet without a rating
 
+    [[nodiscard]] MFO_HD inline std::int32_t Gold(const PieceFacts& a_p) { return a_p.value > 0 ? a_p.value : 0; }   // a price below 0 is none, as shipped
+
     // The sum of his effects, in the piece's own order (the shipped sum). Under goldTie the smallest first, so two pieces with the same effects
     // written in another order are EXACTLY equal and gold can break the tie.
     [[nodiscard]] MFO_HD inline float EffectSum(const PieceFacts& a_p, const WearerFacts& a_w, const GearTuning& a_t) {
@@ -246,12 +248,12 @@ namespace MFO::Iaus::Gear {
 
     [[nodiscard]] MFO_HD inline float PieceWorth(const PieceFacts& a_p, const WearerFacts& a_w, const GearTuning& a_t) {
         if (WhyRefused(a_p) != Refusal::None) return kRefusedWorth;
-        if (IsClothing(a_p) && a_t.clothingByValue > 0.0f) return static_cast<float>(a_p.value);   // the dearest-piece rule: its gold and nothing else
+        if (IsClothing(a_p) && a_t.clothingByValue > 0.0f) return static_cast<float>(Gold(a_p));   // the dearest-piece rule: its gold and nothing else
         const bool both = a_t.ratedEffects > 0.0f, jewelry = IsJewelry(a_p);
         float worth = 0.0f;
         if (!jewelry || both) {
             const bool own = a_t.fromWearer > 0.0f;
-            const float rating = own && a_w.armorRoom > 0.0f && a_p.rating > a_w.armorRoom ? a_w.armorRoom : a_p.rating;
+            const float rating = own && a_w.armorRoom >= 0.0f && a_p.rating > a_w.armorRoom ? a_w.armorRoom : a_p.rating;
             worth = ArmorScore(rating, a_p.type, a_w.heavyBias, a_w.lightBias) * a_t.armorWeight * (own ? Relative(a_w.armorPct, a_t.refArmorPct) : 1.0f);
         }
         if (jewelry || both || IsClothing(a_p))
@@ -368,10 +370,10 @@ namespace MFO::Iaus::Gear {
             // THE WORN PIECE'S BONUS (swapMargin). A piece of exactly its worth gets it too, so gold still decides a true tie.
             const double bonus = has[p.slot] && w == held[p.slot] ? static_cast<double>(a_t.swapMargin) * static_cast<double>(K::Abs(w)) : 0.0;
             o.worth = static_cast<double>(w) + bonus;
-            o.gold = gold || byGold ? p.value : 0;
+            o.gold = gold || byGold ? Gold(p) : 0;
             o.filled = p.worn && !byGold ? 3 : 2;
             if (fallback) {   // the dearest: by gold, then the id
-                Option d = o; d.worth = static_cast<double>(p.value); d.gold = 0; d.filled = 0;
+                Option d = o; d.worth = static_cast<double>(Gold(p)); d.gold = 0; d.filled = 0;
                 if (dear[p.slot].index < 0 || Better(d, dear[p.slot])) { dear[p.slot] = d; dearUse[p.slot] = o.worth; }
             }
             if (!(w > 0.0f) && !(a_w.wearsClothing && !fallback && w == 0.0f)) continue;
