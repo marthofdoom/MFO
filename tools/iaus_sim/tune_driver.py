@@ -2235,8 +2235,10 @@ SHIP_MODE = "game"   # MFO-B1103: the one mode whose numbers may ship. live/run_
 
 
 def wrong_mode():
-    """"" when this round's fights play every switch as the game ships it, else why nothing it finds ships."""
-    m = shipcfg.STATE["mode"]
+    """"" when this round's fights played every switch as the game ships it, else why nothing it found ships. The mode is the one its summary RECORDS: a finished round is read
+    again in another process (live/gen_class_files.py), whose own mode says nothing of it. A summary that names its binary and no mode is from before the ship table: the lab's."""
+    cfg = SUMMARY.get("config")
+    m = shipcfg.STATE["mode"] if cfg is None else (cfg.get("ship") or {}).get("mode") or ("legacy" if cfg.get("bin_sha") else SHIP_MODE)
     return "" if m == SHIP_MODE else "played under --ship %s: only a --ship %s round ships its values" % (m, SHIP_MODE)
 
 

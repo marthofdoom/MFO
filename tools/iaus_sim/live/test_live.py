@@ -188,6 +188,14 @@ class Generator(unittest.TestCase):
         self.assertEqual(G.main(["--out", d, "--unshipped"]), 0)
         self.assertIn("NOT JOINT-GATED (the joint stage never ran)", open(os.path.join(d, "MFO_Tuning", "knight.txt")).read())
 
+    def test_the_mode_is_the_rounds_own_and_not_this_process(self):   # MFO-B1103: the generator runs under the driver's default mode, which is still legacy
+        for ship, rc in (({"mode": "game"}, 0), ({"mode": "legacy"}, 2), ({"mode": "target"}, 2), (None, 2)):
+            S = summary(CELLS38, KEPT38, recalib_accepted=[s for v in KEPT38.values() for s in v])
+            S["config"] = dict(S.get("config") or {}, bin_sha="b" * 16, **({"ship": ship} if ship else {}))
+            d = round_dir(S, log_for(KEPT38))
+            self.assertEqual(G.main(["--out", d]), rc, ship)
+            self.assertEqual(bool(self.files(d)), rc == 0, ship)
+
     def test_a_partial_round_writes_nothing(self):
         part = {c: KEPT38[c] for c in CELLS38[:30]}                                        # 8 cells of the run's scope never searched
         d = round_dir(summary(CELLS38, part), log_for(part))
