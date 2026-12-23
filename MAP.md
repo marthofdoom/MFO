@@ -4290,6 +4290,8 @@ module. Module layout:
   BOUND WEAPONS (round 4): `LiveBoundWeapons(actor)` = the WEAP `associatedForm` of every live
   (not dispelled/inactive) ActiveEffect whose base MGEF `data.archetype == kBoundWeapon`
   (`RE/E/EffectSetting.h:71` / `:88`; the `CasterHasLiveSummon` road, worker, read-only);
+  and, since M2 (`feat/orders-reason`), any weapon in either hand whose form `IsBound()`, so a fresh bound bow is declared before
+  the effect mirror has it (`NoteBoundLetGo`'s exclusion covers the hand too);
   each is declared while live with the hand it is actually held in, else Right for a one-hander
   unless `a_holdLeft` names it, Default for a bow/two-hander, and REPLACES the ledger's entry for
   that hand (`EquipDecl::DropHand`) — v9: ONLY INTO AN OWNED HAND (a one-hander needs its hand
