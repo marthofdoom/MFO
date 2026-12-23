@@ -10,5 +10,6 @@ namespace B3 {
     void* CardAlloc(std::size_t n); bool CardPut(void* d, const void* h, std::size_t n); bool CardGet(void* h, const void* d, std::size_t n); void CardFree(void* p); double CardFreeGB();
     // items: one input struct each (null for a stage that takes a window an item). out: one output struct each. n items in launches that grow from `piece`; false = a launch over 20 ms or an error
     bool CardRun(int stage, const WinK* w, const PlaceD* places, const void* in, int n, void* out, Trip* room, bool plant, u32& piece, Launches& t);
+    inline constexpr u32 kLanes = 8192; bool CardLanes();   // the rooms of the searches: so many at once
     std::size_t InBytes(int stage); std::size_t OutBytes(int stage);
 }

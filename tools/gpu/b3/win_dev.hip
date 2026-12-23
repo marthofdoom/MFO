@@ -17,11 +17,14 @@ namespace B3 {
 #define ITEM const u32 b = blockIdx.x * 32u + threadIdx.x; if (b >= n) return; const u32 id = from + b
     KERNEL(KFreeze, FreezeO* out) { __shared__ FreezeO s; UNIT; const WinK& w = W[id]; Freeze(p, w, PL[w.place], s, out[id], plant && id % 97 == 0); }
     KERNEL(KExits, const ExitIn* in, ExitO* out) { __shared__ ExitS s; UNIT; const ExitIn q = in[id]; const WinK& w = W[q.w]; Exits(p, w, PL[w.place], q.m, s, out[id], plant && id % 97 == 0); }
-    KERNEL(KReach, const ReachIn* in, ReachO* out) { ITEM; const ReachIn q = in[id]; const WinK& w = W[q.w]; ReachO o; Reach(w, PL[w.place], q, o); if (plant && id % 97 == 0) o.narrow = 1.0f; out[id] = o; }
+    KERNEL(KReach, const ReachIn* in, ReachO* out, unsigned char* lanes, MV::PathFact* facts) { ITEM; const ReachIn q = in[id]; const WinK& w = W[q.w]; Reach(w, PL[w.place], q, *reinterpret_cast<LaneK*>(lanes + static_cast<std::size_t>(b) * LaneRoom()), facts[b], out[id], plant && id % 97 == 0); }
     KERNEL(KGen, const GenIn* in, GenO* out) { __shared__ GenS s; UNIT; const GenIn q = in[id]; const WinK& w = W[q.w]; Gen(p, w, PL[w.place], q, s, out[id], plant && id % 97 == 0); }
     KERNEL(KPool, PoolO* out) { __shared__ PoolS s; UNIT; const WinK& w = W[id]; Pool(p, w, PL[w.place], s, out[id], plant && id % 97 == 0); }
     KERNEL(KOffer, const OfferIn* in, u32* out) { __shared__ float ct[32][kC]; ITEM; const OfferIn q = in[id]; const WinK& w = W[q.w]; out[id] = Offer(w, PL[w.place], q, ct[threadIdx.x], plant && id % 97 == 0); }
-    KERNEL(KRoute, const RouteIn* in, RouteO* out) { __shared__ RouteS s[32]; ITEM; const RouteIn q = in[id]; const WinK& w = W[q.w]; RouteO& o = out[id]; Route(w, PL[w.place], q, s[threadIdx.x], o, plant && id % 97 == 0); }
+    KERNEL(KRoute, const RouteIn* in, RouteO* out, unsigned char* lanes) { __shared__ float ct[32][kC]; ITEM; const RouteIn q = in[id]; const WinK& w = W[q.w]; Route(w, PL[w.place], q, *reinterpret_cast<LaneK*>(lanes + static_cast<std::size_t>(b) * LaneRoom()), ct[threadIdx.x], out[id], plant && id % 97 == 0); }
+    __global__ __launch_bounds__(32) void KLanes(unsigned char* lanes, u32 n) { const u32 b = blockIdx.x * 32u + threadIdx.x; if (b < n) LaneInit(lanes + static_cast<std::size_t>(b) * LaneRoom()); }
+    static unsigned char* g_lanes; static MV::PathFact* g_facts;
+    bool CardLanes() { g_lanes = static_cast<unsigned char*>(CardAlloc(static_cast<std::size_t>(kLanes) * LaneRoom())); g_facts = static_cast<MV::PathFact*>(CardAlloc(static_cast<std::size_t>(kLanes) * sizeof(MV::PathFact))); if (!g_lanes || !g_facts) return false; CK(hipMemset(g_lanes, 0, static_cast<std::size_t>(kLanes) * LaneRoom())); KLanes<<<(kLanes + 31) / 32, 32>>>(g_lanes, kLanes); CK(hipGetLastError()); CK(hipDeviceSynchronize()); return true; }
     KERNEL(KAsks, AskO* out) { __shared__ AskS s; UNIT; Asks(p, W[id], s, out[id], plant && id % 97 == 0); }
     KERNEL(KLook, const LookIn* in, u8* out) { __shared__ float ct[32][kC]; ITEM; const LookIn q = in[id]; const WinK& w = W[q.w]; const u8 r = Look(PL[w.place], w.asks[q.a], ct[threadIdx.x]); out[id] = plant && id % 97 == 0 ? static_cast<u8>(r ^ 1u) : r; }
     KERNEL(KAnswer, AnswerO* out) { __shared__ AnswerS s; UNIT; Answer(p, W[id], s, out[id], plant && id % 97 == 0); }
@@ -32,11 +35,11 @@ namespace B3 {
     static void Go(int s, const WinK* W, const PlaceD* PL, const void* in, void* out, Trip* room, u32 at, u32 c, bool plant) {
         const u32 g = (c + 31) / 32; switch (s) {
         case sFreeze: KFreeze<<<c, 32>>>(W, PL, static_cast<FreezeO*>(out), at, c, plant); break; case sExits: KExits<<<c, 32>>>(W, PL, static_cast<const ExitIn*>(in), static_cast<ExitO*>(out), at, c, plant); break;
-        case sReach: KReach<<<g, 32>>>(W, PL, static_cast<const ReachIn*>(in), static_cast<ReachO*>(out), at, c, plant); break; case sGen: KGen<<<c, 32>>>(W, PL, static_cast<const GenIn*>(in), static_cast<GenO*>(out), at, c, plant); break;
+        case sReach: KReach<<<g, 32>>>(W, PL, static_cast<const ReachIn*>(in), static_cast<ReachO*>(out), g_lanes, g_facts, at, c, plant); break; case sGen: KGen<<<c, 32>>>(W, PL, static_cast<const GenIn*>(in), static_cast<GenO*>(out), at, c, plant); break;
         case sPool: KPool<<<c, 32>>>(W, PL, static_cast<PoolO*>(out), at, c, plant); break; case sOffer: KOffer<<<g, 32>>>(W, PL, static_cast<const OfferIn*>(in), static_cast<u32*>(out), at, c, plant); break;
-        case sRoute: KRoute<<<g, 32>>>(W, PL, static_cast<const RouteIn*>(in), static_cast<RouteO*>(out), at, c, plant); break; case sAsks: KAsks<<<c, 32>>>(W, PL, static_cast<AskO*>(out), at, c, plant); break;
+        case sRoute: KRoute<<<g, 32>>>(W, PL, static_cast<const RouteIn*>(in), static_cast<RouteO*>(out), g_lanes, at, c, plant); break; case sAsks: KAsks<<<c, 32>>>(W, PL, static_cast<AskO*>(out), at, c, plant); break;
         case sLook: KLook<<<g, 32>>>(W, PL, static_cast<const LookIn*>(in), static_cast<u8*>(out), at, c, plant); break; case sAnswer: KAnswer<<<c, 32>>>(W, PL, static_cast<AnswerO*>(out), at, c, plant); break;
         case sClose: KClose<<<c, 32>>>(W, PL, room, static_cast<CloseO*>(out), at, c, plant); break; default: break; } }
     bool CardRun(int stage, const WinK* w, const PlaceD* places, const void* in, int n, void* out, Trip* room, bool plant, u32& piece, Launches& t) {
-        return Launched(kStageOf[stage], n, stage == sClose ? 4096u : 1u << 18, piece, t, [&](u32 at, u32 c) { Go(stage, w, places, in, out, room, at, c, plant); }); }   // Close: the room holds so many windows at once
+        return Launched(kStageOf[stage], n, stage == sClose ? 4096u : stage == sReach || stage == sRoute ? kLanes : 1u << 18, piece, t, [&](u32 at, u32 c) { Go(stage, w, places, in, out, room, at, c, plant); }); }   // Close, Reach, Route: the rooms hold so many at once
 }

@@ -90,4 +90,9 @@ namespace B3 {
             else { if (Cross2(rx - px, ry - py, ax - px, ay - py) >= 0.0f) { rx = ax; ry = ay; rz = az; rt = next; } if (Cross2(lx - px, ly - py, cx - px, cy - py) <= 0.0f) { lx = cx; ly = cy; lz = cz; lt = next; } }
             cur = next; }
         return false; }
+    // WalkFrom's length added up in the flood's own order, edge after edge from him: the last bit decides a rank that is rounded to a unit
+    MFO_HD inline float WalkSum(const PlaceD& p, const Src& s, i32 to) {
+        if (s.tri == to) return 0.0f; const std::size_t n = static_cast<std::size_t>(p.T.n); float best = 1e30f; for (int k = 0; k < 3; ++k) { i32 c = k == 0 ? s.n0 : k == 1 ? s.n1 : s.n2; float d = k == 0 ? s.a0 : k == 1 ? s.a1 : s.a2; if (c < 0 || d + p.T.dist[static_cast<std::size_t>(c) * n + static_cast<std::size_t>(to)] > best + 1.0f) continue;
+            int it = 0; for (; c != to && it < 4096; ++it) { const int h = HopOf(p, c, to); if (h == 3) break; d = d + p.v.in[static_cast<std::size_t>(c)][h] + p.v.out[static_cast<std::size_t>(c)][h]; c = NbOf(p, c, h); } if (c == to) best = K::Min(best, d); }
+        return best; }
 }

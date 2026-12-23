@@ -2,7 +2,7 @@
 // tools/gpu/b3/Win.h -- THE MOVEMENT WINDOW IN BATCH FORM (bench B3, part 1). One text for the card and the host. What each stage computes is kernel/KMovePass.h's; the
 // small leaf functions (GenOf's rules, FillStatic, FillMarks, ScoreSpot, OrderOf) ARE its text, called here. What is replaced is the machinery between them:
 //   floods (a member's, a spot's exits)   the walk table from the three edges of his triangle, over the near list (Place.h)
-//   path searches                         the next-edge table, the string pulled                       path cache: none, a way costs less than its row
+//   path searches                         kept: the pass's own search, one a lane (part 1's next-edge table took other ways)
 //   sorted lists, heaps, maps             ranks counted by the lanes of one wave
 // Stages (one kernel each): Freeze, Exits, Reach, Gen, Pool, Offer, Route, Asks, Look (the rays the asks buy), Answer, Close.
 // P = the lane policy (Each / While / One / Take / Or / Max / Min): a wave on the card, a plain loop on the host.
@@ -54,7 +54,7 @@ namespace B3 {
         if (!w.moved) p.Each(w.marks0.count, [&](int i) { const TR::Mark& m = w.marks0[i]; if (m.sign < TR::Sign::kCount && now - m.t >= 0.0 && now - m.t < static_cast<double>(TR::q::RowOf(m.sign).decaySec)) (void)P::TakeU(&s.marks); });
         p.Each(np, [&](int i) { const MV::Member& m = w.party0[i]; auto& o = s.m[i]; const MV::Commit& c = m.commit; i32 a = -1, b = -1, qa = 0, qb = 0;
             for (int k = 0; k < nf; ++k) { if (w.foes0[k].target != m.id) continue; const i32 q = pass::QDist(D3(w.foes0[k].p, m.p)); if (a < 0 || q < qa) { b = a; qb = qa; a = k; qa = q; } else if (b < 0 || q < qb) { b = k; qb = q; } }
-            o.threat[0] = a; o.threat[1] = b; PortalsP(pl, s.tri[i], m.p, t.spotPortalStandU, o.portal[0], o.portal[1]); u32 seen = m.seen | m.marks; bool on = c.on;
+            o.threat[0] = plant ? -1 : a; o.threat[1] = b; PortalsP(pl, s.tri[i], m.p, t.spotPortalStandU, o.portal[0], o.portal[1]); u32 seen = m.seen | m.marks; bool on = c.on;
             if (on && pass::Sighted(c.act) && !w.moved) for (int k = 0; k < ne; ++k) if (w.facts0[k].first.first == c.key && w.facts0[k].first.second == c.act.target && w.facts0[k].second.sees == MFO::Iaus::Tri::No) seen |= MV::kMarkSightLost;
             if (on) { if (w.moved && (c.tri < 0 || c.tri >= pl.T.n || LocateP(pl, c.p) != c.tri)) { on = false; seen |= MV::kMarkPathBlocked; } if (c.act.target && body(c.act.target) < 0) seen |= MV::kMarkTargetGone; if (D3(m.p, c.p) <= t.spotArriveU) seen |= MV::kMarkArrived; if (m.nTop == 0 || !pass::SameAct(m.top[0], c.held)) seen |= MV::kMarkActionChanged;
                 if (!(c.kinds & w.allowed & m.kinds)) { on = false; seen |= MV::kMarkOrder; } if (!w.moved && RefusedIn(w.refused0.data, w.refused0.count, m.id, c.key)) { bool live = false; for (int k = 0; k < w.refused0.count; ++k) { const TR::Refusal& r = w.refused0[k]; live = live || (r.who == m.id && r.spot == c.key && now - r.t >= 0.0 && now - r.t < static_cast<double>(w.trust.rules.refusedSec)); } if (live) { on = false; seen |= MV::kMarkPathBlocked; } } if (seen & MV::kMarkCombatEnd) on = false; }
@@ -81,12 +81,34 @@ namespace B3 {
         if (!s.open && full) p.Each(n, [&](int i) { if (s.d[i] >= 0.8f * s.far) P::Or(&s.open, OctOf(pl.v.cen[s.at[i]], at)); });
         p.One([&] { out.exits = spots::ExitsOf(static_cast<u8>(plant ? s.open | 1u : s.open), at, w.pic.foes, w.t); out.flag = s.n >= kRing ? 1 : 0; }); }   // 1: more triangles near him than the ring holds. The 96 nearest are inside it unless they are tiny
 
+    // ── a way: the pass's own search (kernel/KPath.h), one a lane, its lists in the lane's room of the card's memory. The next-edge table is NOT used here: it knows neither
+    // water, preferred floor, nor where he stands in his triangle, and took another way in 8 of 100 (part 1) ──
+    struct LaneK { EQ::ScratchK s; EQ::PathK p; };
+    inline constexpr EQ::EnvCaps kLaneCaps{ 8192, 6144, 2048, 2048, 1024, 1 };   // triangles, heap, corridor, portals, corners. A place or a search past them: the window goes to the processor
+    MFO_HD inline std::size_t LaneRoom() { Kern::Carver c{}; (void)EQ::CarveScratch(c, kLaneCaps); (void)EQ::CarvePath(c, kLaneCaps); return Up16(sizeof(LaneK)) + Up16(c.used); }
+    MFO_HD inline void LaneInit(unsigned char* m) { Kern::Carver c{ m + Up16(sizeof(LaneK)), LaneRoom() - Up16(sizeof(LaneK)) }; LaneK& l = *reinterpret_cast<LaneK*>(m); l.s = EQ::CarveScratch(c, kLaneCaps); l.p = EQ::CarvePath(c, kLaneCaps); }
+    // MovePass PathTo: the cache of earlier windows, else the search and what the pass keeps of it. flag 1 = past the lane's room
+    MFO_HD inline void WayTo(const WinK& w, const PlaceD& pl, const MV::Member& m, const MV::PathKey& k, const V3& to, LaneK& L, MV::PathFact& f, i32& flag, i32& cached, bool plant) {
+        const auto& pic = w.pic; const EQ::ViewK& v = pl.v; const auto& t = w.t; cached = 0;
+        if (const auto it = pic.paths.find(k); it != pic.paths.end() && D3(it->second.from, m.p) <= t.spotFactMoveU && (!k.actor || D3(it->second.at[0], to) <= t.spotFactMoveU)) { f = it->second; cached = 1; return; }
+        f.reachable = false; f.nAt = f.nPortals = f.nVia = 0; f.narrow = -1.0f; f.from = m.p; for (int i = 0; i < 8; ++i) f.at[static_cast<std::size_t>(i)] = V3{}; for (int i = 0; i < 6; ++i) f.portals[static_cast<std::size_t>(i)] = 0; for (int i = 0; i < 16; ++i) f.via[static_cast<std::size_t>(i)] = V3{};
+        if (v.tris.count > kLaneCaps.tris) { flag = 1; return; } bool found = false; EQ::PathTuning pt = EQ::kPathTuning; if (plant) pt.cornerInset = 0.0f;
+        if (!EQ::path::TryFindPath(v, EQ::PathQueryK{ m.p, to, m.tri, k.toTri, m.who, Kern::KSpan<const float>(pic.avoid.items, pic.avoid.count) }, L.s, L.p, found, pt)) { flag = 1; return; }
+        const auto& p = L.p; const auto& cor = L.s.corridor; f.reachable = found && p.reachable; f.length = p.length; f.climb = p.climb; f.drop = p.fall;
+        if (k.actor) { f.at[0] = to; f.nAt = 1; if (f.reachable && pic.caps.strict) { f.narrow = t.spotPortalU; if (m.tri != k.toTri) for (int i = 0; i + 1 < cor.count; ++i) { const EQ::Tri& T = v.tris[static_cast<std::size_t>(cor.items[i].tri)];
+                for (int e = 0; e < 3; ++e) if (T.nb[e] == cor.items[i + 1].tri && (pl.T.wayBits[cor.items[i].tri] >> e & 1u)) { const V3 &q = v.verts[T.v[e]], &r = v.verts[T.v[(e + 1) % 3]]; f.narrow = K::Min(f.narrow, K::Sqrt((q.x - r.x) * (q.x - r.x) + (q.y - r.y) * (q.y - r.y))); } } } return; }
+        if (!f.reachable) return; const int n = K::Min(MV::kMoveBudget.pathSamples, 8), nv = K::Min(16, 1 + static_cast<int>(p.length / 128.0f)); V3 prev = m.p; float done = 0.0f; int next = 1, nx = 1;
+        for (int c = 0; c < p.pts.count; ++c) { const V3 cp = p.pts.items[c].p; const float leg = D3(prev, cp);
+            while (next <= n && leg > 0.0f && p.length * static_cast<float>(next) <= (done + leg) * static_cast<float>(n + 1)) { const float at = (p.length * static_cast<float>(next) / static_cast<float>(n + 1) - done) / leg; f.at[f.nAt++] = { prev.x + (cp.x - prev.x) * at, prev.y + (cp.y - prev.y) * at, prev.z + (cp.z - prev.z) * at }; ++next; }
+            while (nx < nv && leg > 0.0f && p.length * static_cast<float>(nx) <= (done + leg) * static_cast<float>(nv)) { const float at = (p.length * static_cast<float>(nx) / static_cast<float>(nv) - done) / leg; f.via[f.nVia++] = { prev.x + (cp.x - prev.x) * at, prev.y + (cp.y - prev.y) * at, prev.z + (cp.z - prev.z) * at }; ++nx; }
+            done += leg; prev = cp; } f.via[f.nVia++] = to;
+        if (m.tri != k.toTri) { const auto add = [&](u64 id) { if (!id || f.nPortals >= 6) return; for (int q = 0; q < f.nPortals; ++q) if (f.portals[static_cast<std::size_t>(q)] == id) return; f.portals[f.nPortals++] = id; };
+            for (int i = 0; i + 1 < cor.count && f.nPortals < 6; ++i) { const i32 a = cor.items[i].tri, b = cor.items[i + 1].tri; const EQ::Tri& T = v.tris[static_cast<std::size_t>(a)]; for (int e = 0; e < 3; ++e) if (T.nb[e] == b && (pl.T.wayBits[a] >> e & 1u)) add(static_cast<u64>(K::Min(a, b) + 1) << 32 | static_cast<u64>((std::max)(a, b) + 1)); add(pl.T.door[b]); } } }
+
     // ── Reach: can he walk to that foe, and how narrow is the way (the hold's fact) ──
-    struct ReachIn { i32 w, m, f; }; struct ReachO { float narrow = -1.0f; i32 yes = 0; };
-    MFO_HD inline void Reach(const WinK& w, const PlaceD& pl, const ReachIn& q, ReachO& o) {
-        const i32 a = w.pic.party.items[q.m].tri, b = w.pic.foes.items[q.f].tri; o = {}; o.yes = a == b || pl.T.dist[static_cast<std::size_t>(a) * static_cast<std::size_t>(pl.T.n) + static_cast<std::size_t>(b)] < kFar; if (!o.yes || !w.pic.caps.strict) return; float best = w.t.spotPortalU;
-        for (i32 c = a, it = 0; c != b && it < 4096; ++it) { const int k = HopOf(pl, c, b); if (k == 3) break; if (pl.T.wayBits[c] >> k & 1u) { const MeshF& M = pl.T.mf[c]; const V3 x = k == 0 ? M.p[0] : k == 1 ? M.p[1] : M.p[2], y = k == 0 ? M.p[1] : k == 1 ? M.p[2] : M.p[0]; best = K::Min(best, K::Sqrt((x.x - y.x) * (x.x - y.x) + (x.y - y.y) * (x.y - y.y))); } c = NbOf(pl, c, k); }
-        o.narrow = best; }
+    struct ReachIn { i32 w, m, f; }; struct ReachO { float narrow; i32 yes, flag, cached; };
+    MFO_HD inline void Reach(const WinK& w, const PlaceD& pl, const ReachIn& q, LaneK& L, MV::PathFact& f, ReachO& o, bool plant) {   // f: the fact, which the next window's cache keeps
+        const MV::Member& m = w.pic.party.items[q.m]; const MV::Foe& e = w.pic.foes.items[q.f]; o.flag = 0; WayTo(w, pl, m, { m.id, m.tri, e.id, e.tri, true }, e.p, L, f, o.flag, o.cached, false); o.yes = f.reachable; o.narrow = plant ? 1.0f : f.narrow; }
 
     // ── Gen: one wave a (member, action, kind): his reachable points, their rank, the first that pass the kind's ray test ──
     inline constexpr int kList = 1536, kChunk = 128;
@@ -119,7 +141,7 @@ namespace B3 {
         for (int at = 0; at < first && kept < 3; at += 32) { p.One([&] { s.pass = 0; });
             p.Each(K::Min(32, first - at), [&](int j) { const u32 key = s.sorted[at + j] & 0x7FFFu; bool ok = true, whole = true; if (check != MV::CheckId::None) { const V3 q = PointP(pl, key); float* ct = s.ct[P::Slot(j)]; if (check == MV::CheckId::Sight) ok = SeesP(pl, g.target, q, t.spotEyeU, ct, whole); else for (int k = 0; k < 2 && ok; ++k) if (const MV::Foe* f = spots::ThreatOf(g, static_cast<std::size_t>(k))) ok = !SeesP(pl, f->p, q, t.spotEyeU, ct, whole); }
                 if (ok) P::Or(&s.pass, 1u << j); if (!whole) P::Or(&s.flag, 2u); });
-            const u32 bits = s.pass; p.One([&] { u32 b = bits; for (int k = kept; k < 3 && b; ++k, b &= b - 1) { const int j = LowBit(b); const u32 key = s.sorted[at + j] & 0x7FFFu; const i32 bt = static_cast<i32>(key >> 2); const V3 q = PointP(pl, key); const float walk = bt == tri ? D3(m.p, q) : WalkFrom(pl, src, bt) + D3(pl.v.cen[static_cast<std::size_t>(bt)], q); out.key[k] = key; out.rank[k] = k * 100000 + K::Min(99999, pass::QDist(walk)); } });
+            const u32 bits = s.pass; p.One([&] { u32 b = bits; for (int k = kept; k < 3 && b; ++k, b &= b - 1) { const int j = LowBit(b); const u32 key = s.sorted[at + j] & 0x7FFFu; const i32 bt = static_cast<i32>(key >> 2); const V3 q = PointP(pl, key); const float walk = bt == tri ? D3(m.p, q) : WalkSum(pl, src, bt) + D3(pl.v.cen[static_cast<std::size_t>(bt)], q); out.key[k] = key; out.rank[k] = k * 100000 + K::Min(99999, pass::QDist(walk)); } });
             int c = 0; for (u32 b = bits; b; b &= b - 1) ++c; kept = K::Min(3, kept + c); tested += K::Min(32, first - at); }
         p.One([&] { out.n = static_cast<u16>(kept); out.flag = static_cast<u16>(s.flag | (s.n > kList ? 1u : 0u)); out.tested = static_cast<u16>(check == MV::CheckId::None ? 0 : tested); out.looked = static_cast<u16>(K::Min(looked, nn)); }); }
 
@@ -142,29 +164,21 @@ namespace B3 {
     MFO_HD inline u32 Offer(const WinK& w, const PlaceD& pl, const OfferIn& q, float* ct, bool plant) {
         const auto& pic = w.pic; const auto& t = w.t; const MV::Spot& sp = pic.pool.items[q.spot]; const MV::Member& m = pic.party.items[q.m]; if (RefusedIn(w.trust.refused.items, w.trust.refused.count, m.id, sp.key)) return 0; const bool own = m.commit.on && m.commit.key == sp.key;
         MV::Cand c{ sp.key, sp.p, sp.tri, WalkToP(pl, SrcOf(pl, m.tri, m.p), m.p, sp.tri, sp.p, t.spotRadius), 0.0f }; if (c.walk < 0.0f) { if (!own) return 0; c.walk = D3(m.p, sp.p); }
-        const MFO::Iaus::RankedAction& a = m.top[q.a]; const auto g = pass::MakeGen(pic, pl.v, t, q.m, q.a); const bool same = own && a.family == m.commit.act.family && a.target == m.commit.act.target; u32 want = 0, mask = 0; bool look = false, hide = false;
+        const MFO::Iaus::RankedAction& a = m.top[q.a]; const auto g = pass::MakeGen(pic, pl.v, t, q.m, q.a); const bool same = own && a.family == m.commit.act.family && a.target == m.commit.act.target; u32 want = 0, mask = 0; bool look = false, hide = false, whole = true;
         for (u32 k = 1; k < kSpotKindCount; ++k) { const MV::SpotRule& row = MV::kSpotRules[k]; if (!((plant ? ~0u : sp.kinds) & w.allowed & m.kinds & (1u << k)) || !row.gen || !MV::Pairs(row.kind, a)) continue; if (same && (m.commit.kinds & (1u << k))) { if (spots::KeptHolds(row.kind, g, c)) mask |= 1u << k; continue; }
+            if (row.kind == SpotKind::Kite || row.kind == SpotKind::RetreatExit) { whole = false; continue; }   // not in the dense form: the window goes to the processor
             float r = 0.0f; if (!RankOf(row.kind, g, pl, c, r) || !K::IsFinite(r)) continue; if (row.check == MV::CheckId::None) mask |= 1u << k; else { want |= 1u << k; look = look || row.check == MV::CheckId::Sight; hide = hide || row.check == MV::CheckId::Cover; } }
-        bool whole = true; if (look) look = SeesP(pl, g.target, sp.p, t.spotEyeU, ct, whole); if (hide) for (std::size_t k = 0; k < 2 && hide; ++k) if (const MV::Foe* f = spots::ThreatOf(g, k)) hide = !SeesP(pl, f->p, sp.p, t.spotEyeU, ct, whole);
+        if (look) look = SeesP(pl, g.target, sp.p, t.spotEyeU, ct, whole); if (hide) for (std::size_t k = 0; k < 2 && hide; ++k) if (const MV::Foe* f = spots::ThreatOf(g, k)) hide = !SeesP(pl, f->p, sp.p, t.spotEyeU, ct, whole);
         for (u32 k = 1; k < kSpotKindCount; ++k) if (want & (1u << k)) { const bool sight = MV::kSpotRules[k].check == MV::CheckId::Sight; if (sight ? look : hide) mask |= 1u << k; }
         return whole ? mask : mask | 0x80000000u; }
 
     // ── Route: the way to a spot, its length, climb, doorways, and how much of it his foes see ──
     struct RouteIn { i32 w; i16 m, spot; };
-    struct RouteO { float len = -1, climb = 0, drop = 0, exposedSec = 0; u64 portal[6]; i32 nPortal = 0, flag = 0; };
-    struct RouteS { float ct[kC]; float at[4][3]; u64 portal[6]; };
-    MFO_HD inline void Route(const WinK& w, const PlaceD& pl, const RouteIn& q, RouteS& s, RouteO& o, bool plant) {
-        const MV::Member& m = w.pic.party.items[q.m]; const MV::Spot& sp = w.pic.pool.items[q.spot]; const V3 to = sp.p; const float inset = EQ::kPathTuning.cornerInset * m.who.radius; o = {}; int np = 0;
-        float z = m.p.z, up = 0.0f, dn = 0.0f; const auto rise = [&](float nz) { if (nz > z) up += nz - z; else dn += z - nz; z = nz; };
-        const auto add = [&](u64 id) { if (!id || np >= 6) return; for (int k = 0; k < np; ++k) if (s.portal[k] == id) return; s.portal[np++] = id; };
-        for (i32 c = m.tri, it = 0; c != sp.tri && it < 4096; ++it) { const int k = HopOf(pl, c, sp.tri); if (k == 3) return; const MeshF& M = pl.T.mf[c]; const i32 nb = k == 0 ? M.nb[0] : k == 1 ? M.nb[1] : M.nb[2]; if (nb < 0) return; rise(0.5f * ((k == 0 ? M.p[0].z : k == 1 ? M.p[1].z : M.p[2].z) + (k == 0 ? M.p[1].z : k == 1 ? M.p[2].z : M.p[0].z)));
-            if (pl.T.wayBits[c] >> k & 1u) add(static_cast<u64>(K::Min(c, nb) + 1) << 32 | static_cast<u64>((std::max)(c, nb) + 1)); if (!plant) add(pl.T.door[nb]); c = nb; }
-        if (m.tri != sp.tri) rise(to.z); else { up = 0.0f; dn = 0.0f; }   // one triangle: the search says neither
-        float L = 0.0f; V3 at = m.p; i32 tri = m.tri; int legs = 0; for (; legs < 128; ++legs) { V3 n; i32 nt = tri; if (!CornerP(pl, tri, at, sp.tri, to, inset, n, nt)) return; L += D3(at, n); at = n; tri = nt; if (n.x == to.x && n.y == to.y) break; }
-        if (legs >= 128) { o.flag = 1; return; } int k = 0; float done = 0.0f; at = m.p; tri = m.tri;
-        for (int i = 0; i <= legs && k < 4; ++i) { V3 n; i32 nt = tri; if (!CornerP(pl, tri, at, sp.tri, to, inset, n, nt)) return; const float leg = D3(at, n); while (k < 4 && leg > 0.0f && L * static_cast<float>(k + 1) <= (done + leg) * 5.0f) { const float f = (L * static_cast<float>(k + 1) / 5.0f - done) / leg; s.at[k][0] = at.x + (n.x - at.x) * f; s.at[k][1] = at.y + (n.y - at.y) * f; s.at[k][2] = at.z + (n.z - at.z) * f; ++k; } done += leg; at = n; tri = nt; }
-        int seen = 0; bool whole = true; for (int i = 0; i < k; ++i) for (int f = 0; f < 2; ++f) { const i32 e = m.threats[static_cast<std::size_t>(f)]; if (e >= 0 && SeesP(pl, w.pic.foes.items[e].p, { s.at[i][0], s.at[i][1], s.at[i][2] }, w.t.spotEyeU, s.ct, whole)) { ++seen; break; } }
-        o.len = L; o.climb = up; o.drop = dn; o.exposedSec = k ? static_cast<float>(seen) / static_cast<float>(k) * (L / (m.speed > 1.0f ? m.speed : 1.0f)) : 0.0f; o.nPortal = np; for (int i = 0; i < np; ++i) o.portal[i] = s.portal[i]; if (!whole) o.flag = 2; }
+    struct RouteO { MV::PathPair p; i32 have, flag, cached; };   // have 0 = no way there. flag 1: past the lane's room, 2: a ray over its walls
+    MFO_HD inline void Route(const WinK& w, const PlaceD& pl, const RouteIn& q, LaneK& L, float* ct, RouteO& o, bool plant) {
+        const MV::Member& m = w.pic.party.items[q.m]; const MV::Spot& sp = w.pic.pool.items[q.spot]; o.flag = 0; o.p.member = static_cast<u32>(q.m); o.p.spot = q.spot; o.p.exposedSec = 0.0f; MV::PathFact& f = o.p.path; WayTo(w, pl, m, { m.id, m.tri, sp.key, sp.tri, false }, sp.p, L, f, o.flag, o.cached, plant); o.have = f.reachable && !o.flag; if (!o.have) return;
+        int seen = 0; bool whole = true; for (int i = 0; i < f.nAt; ++i) for (int k = 0; k < 2; ++k) { const i32 e = m.threats[static_cast<std::size_t>(k)]; if (e >= 0 && SeesP(pl, w.pic.foes.items[e].p, f.at[static_cast<std::size_t>(i)], w.t.spotEyeU, ct, whole)) { ++seen; break; } }
+        if (f.nAt) o.p.exposedSec = static_cast<float>(seen) / static_cast<float>(f.nAt) * (f.length / (m.speed > 1.0f ? m.speed : 1.0f)); if (!whole) o.flag = 2; }
 
     // ── Asks: which sight questions the window buys: each member's best places in rounds, what is known already left out, last window's leftovers first ──
     inline constexpr int kPairs = 64, kAskSlots = kMem + 5 * kPairs;
