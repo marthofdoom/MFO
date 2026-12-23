@@ -18,6 +18,7 @@
 #include "iaus_sim/SpotTest.h"    // S2: --spot-test
 #include "iaus_sim/LootCli.h"     // SIM V4 batch L: looting in the fight world (--loot-*)
 #include "iaus_sim/CostTest.h"    // SG-3, what a spell costs: --cost-test
+#include "iaus_sim/ShipTest.h"    // SG-4, the stealth switches, the fills, the leash, the numbers: --ship-test
 #include "iaus_sim/UtilTest.h"    // the tune's follow-up round: --util-test
 #include "iaus/Iaus_internal.h"   // detail::SetFor: which considerations a family reads (--list-uses, for the per-class curve search)
 #include "iaus_sim/Arena.h"       // G1: the global operator new / delete from per-thread free lists (this TU only; -DSIM_NO_ARENA = off)
@@ -876,7 +877,7 @@ static int RealMain(int argc, char** argv) {
     std::string envFile, envSet, envClass; bool envTest = false, spotTest = false, modeCover = false, modeTest = false, digestTest = false; ModeOpts modeOpts; int modeRun = 0; GenRun gen; bool envList = false, pathGate = false; int pathReport = 0, pathOracle = 0, soloWalk = 0;   // SIM V4
     std::vector<std::string> curveSpecs;
     int potCalibN = 0; std::string potWorthPath;
-    const char* listPath = nullptr; const char* cmp = nullptr; const char* outBase = nullptr; std::uint64_t seed = 1; int fights = 8, threads = 8; bool optPrefix = false; bool tauntVisible = true, engineCasts = true, estimates = true, scrollRoad = false, g10Sticky = false, legacy = false, mech = false, printClasses = false, printChoosable = false, oracle = false; std::string only, scenario; OracleCfg oc; int trace = -1; std::string jsonPath, label, sets, opt, rowsText, printRows, sneakProfile; bool noJson = false, listParams = false, listUses = false, optRows = false; bool utilGiven = false, kitsGiven = false, protGiven = false, utilTest = false, costTest = false; bool fightsGiven = false; bool noClassRulings = false; int optFights = 0, optPasses = 2, rowCap = 5, rowEvals = 500, headlineOracle = 0, classOracle = -1, gapScen = 2, gapLuck = 1, ratingN = -1; bool ratingOnly = false, gapDump = false, spellRegret = false, gapIausOnly = false; std::vector<std::string> altSets; int logiN = 0, logiK = 8; std::string logiPolicy = "baseline"; std::string logiUses; bool logiScore = false; int declineN = 0, damageN = 0;
+    const char* listPath = nullptr; const char* cmp = nullptr; const char* outBase = nullptr; std::uint64_t seed = 1; int fights = 8, threads = 8; bool optPrefix = false; bool tauntVisible = true, engineCasts = true, estimates = true, scrollRoad = false, g10Sticky = false, legacy = false, mech = false, printClasses = false, printChoosable = false, oracle = false; std::string only, scenario; OracleCfg oc; int trace = -1; std::string jsonPath, label, sets, opt, rowsText, printRows, sneakProfile; bool noJson = false, listParams = false, listUses = false, optRows = false; bool utilGiven = false, kitsGiven = false, protGiven = false, utilTest = false, costTest = false, shipTest = false; bool fightsGiven = false; bool noClassRulings = false; int optFights = 0, optPasses = 2, rowCap = 5, rowEvals = 500, headlineOracle = 0, classOracle = -1, gapScen = 2, gapLuck = 1, ratingN = -1; bool ratingOnly = false, gapDump = false, spellRegret = false, gapIausOnly = false; std::vector<std::string> altSets; int logiN = 0, logiK = 8; std::string logiPolicy = "baseline"; std::string logiUses; bool logiScore = false; int declineN = 0, damageN = 0;
     bool printShipped = false; for (int i = 1; i < argc; ++i) printShipped |= !std::strcmp(argv[i], "--print-shipped");
     if (!Ship::Begin(argc, argv, printShipped)) return 2;   // the mode is the base; every argument below moves one thing on top of it
     for (int i = 1; i < argc; ++i) {
@@ -1052,6 +1053,7 @@ static int RealMain(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--utility") && i + 1 < argc) { const std::string v = argv[++i]; if (v != "v1" && v != "team") { std::fprintf(stderr, "--utility v1|team\n"); return 2; } g_utilMode = v == "v1" ? UtilMode::V1 : UtilMode::Team; utilGiven = true; }   // the follow-up round (Oracle.h): team = U in marth's order (default); v1 = the J before it, with main's kits, Drink and natural fights unless --kits / --protector-fights are named
         else if (!std::strcmp(argv[i], "--kits") && i + 1 < argc) { const std::string v = argv[++i]; if (v != "v1" && v != "any") { std::fprintf(stderr, "--kits v1|any\n"); return 2; } g_kitsAny = v == "any"; kitsGiven = true; }   // Setup.h KitDraws (needs --consumables on to draw anything)
         else if (!std::strcmp(argv[i], "--protector-fights") && i + 1 < argc) { const std::string v = argv[++i]; if (v != "on" && v != "off") { std::fprintf(stderr, "--protector-fights on|off\n"); return 2; } g_protectorFights = v == "on"; protGiven = true; }   // Setup.h RandomFight
+        else if (!std::strcmp(argv[i], "--ship-test")) shipTest = true;   // ShipTest.h: the switches of the ship table at their readers (rows; exit 1 on a failed row)
         else if (!std::strcmp(argv[i], "--cost-test")) costTest = true;   // CostTest.h: the engine curve, who pays what, the books (rows; exit 1 on a failed row)
         else if (!std::strcmp(argv[i], "--util-test")) utilTest = true;   // UtilTest.h: U's order, the kit draws, the potion effects, the protector fights (rows; exit 1 on a failed row)
         else if (!std::strcmp(argv[i], "--utility-no-resources")) g_utilResources = false;                              // DIAGNOSTIC: Utility without its "resources left" term (Oracle.h); never a gate, never a baseline
@@ -1167,6 +1169,7 @@ static int RealMain(int argc, char** argv) {
     if (printClasses) { PrintClassTable(allClasses); return 0; }
     if (printChoosable) { std::string l; for (const SimClass& c : allClasses) if (c.choosable) l += (l.empty() ? "" : ",") + c.name; std::printf("%s\n", l.c_str()); return 0; }
     if (costTest) return RunCostTest(D, allClasses);   // CostTest.h
+    if (shipTest) return RunShipTest(D, allClasses);   // ShipTest.h
     if (utilTest) return RunUtilTest(D, allClasses);   // UtilTest.h
     // SIM V4: the places of this run. The fixtures are always loaded (the scenarios name them). --env / --env-set replace what an ordinary fight draws from.
     const bool lootRun = lootOpts.report || lootOpts.oracle || lootOpts.cost || lootOpts.test || !lootOpts.scenario.empty();
