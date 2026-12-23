@@ -1,16 +1,20 @@
-// WALKABLE POINTS AROUND A FOLLOWER (DEV BUILDS ONLY; the strict rows' point search). PORTED VERBATIM from origin/feat/anim-test (M-1 S2).
+// WALKABLE POINTS AROUND AN ACTOR (NavWalk.h). PORTED VERBATIM from origin/feat/anim-test (M-1 S2) for the self-tests; the hide
+// search (Concealment.cpp) reads it too, so it builds in every flavour.
 // A stand point must be found AROUND obstacles, not along one straight clear walk (Deck 2026-11-24: a cover row stayed pending a whole
 // session in a room with pillars). This walks the decoded navmesh the way logistics/LootReach.cpp does (same reads, MAIN THREAD ONLY, only the
 // meshes of the attached cells named below), as a shortest-path search from his triangle, and samples each reached triangle on a grid.
 // MODEL: a step is the line from where a triangle was entered to the next edge's middle. Good enough to sort by distance walked. Ledges and
 // enable / disable portals are NOT crossed. Nothing is kept: no pointer outlives the call. To change the density or the reach: kNav.
-#include "selftest/SelfTest_internal.h"
+#include "PCH.h"
+#include "NavWalk.h"
+
 
 #include <cmath>
+#include <format>
 #include <queue>
 #include <unordered_set>
 
-namespace MFO::SelfTest {
+namespace MFO::NavWalk {
 
     namespace {
         using TriFlag = RE::BSNavmeshTriangle::TriangleFlag;

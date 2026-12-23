@@ -185,6 +185,7 @@ add_commonlibsse_plugin(${PROJECT_NAME} SOURCES
     CombatStyle.cpp
     Sightline.cpp
     Concealment.cpp
+    NavWalk.cpp
     ItemCatalog.cpp
     MEOBridge.cpp
     apmf/Bridge.cpp
@@ -245,7 +246,6 @@ if(MFO_DEV_SELFTEST)
         selftest/TestsChecks.cpp
         selftest/TestsSweep.cpp
         selftest/Intruder.cpp
-        selftest/NavSpots.cpp
         selftest/StrictKit.cpp
         selftest/TestsStrict.cpp
         selftest/TestsStrictOrders.cpp

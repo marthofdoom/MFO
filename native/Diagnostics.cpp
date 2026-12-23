@@ -628,7 +628,12 @@ namespace MFO::Diagnostics {
                             if (form && form->Is(RE::FormType::Spell)) {
                                 // COST PARITY (CostParity.h): the engine has charged its own NPC-curve cost for an AI-fired cast;
                                 // top up to the player-curve cost (skips a cast MFO's direct road billed itself).
-                                CostParity::OnObservedCast(casterID, spellID);
+                                // A claim's copy of the spell (carrier / proxy, a 0xFF form) is billed and logged under its SOURCE.
+                                // Not a concentration one: its channel is billed by what the caster is casting, the copy.
+                                const auto* cast = form->As<RE::SpellItem>();
+                                const bool  channel = cast && cast->GetCastingType() == RE::MagicSystem::CastingType::kConcentration;
+                                const RE::FormID source = channel ? 0 : APMFBridge::CastCopySource(casterID, spellID);
+                                CostParity::OnObservedCast(casterID, source ? source : spellID);
                                 CasterConsent::NoteCast(casterID, spellID);
                                 Packages::NotifyCast(casterID, spellID);
                             }

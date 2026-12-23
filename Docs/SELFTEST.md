@@ -235,7 +235,7 @@ and starved the rest. What the RUNNER now guarantees for every test, with no opt
 * **No starvation.** The pick takes the test with the FEWEST attempts this load first; a test that has never run always goes before a re-try.
 * **A finite timeout.** `Register()` refuses (ERROR, first pump tick) a test whose timeout is not finite, > 0 and <= `kMaxTimeoutSec` (900 s), or
   that has no `ref` / `needs` text.
-* **A real fight for every spawn run.** The foe is placed on the follower's walkable navmesh (`NavSpots.cpp WalkPoints`, nearest to the old
+* **A real fight for every spawn run.** The foe is placed on the follower's walkable navmesh (`NavWalk.cpp WalkPoints`, nearest to the old
   straight-ahead point, walk 0.6-1.5 x 700 u), and the fight is started BOTH ways (the foe on him, him on the foe; exclusive mode gates his own
   engage-on-sight). A follower still never in combat when the walk-up grace ends is a **FIXTURE** RETRY judged by the runner, before `step()`
   could misread it as "the fight ended".

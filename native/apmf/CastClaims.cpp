@@ -101,6 +101,19 @@ namespace MFO::APMFBridge {
         return c.proxy;
     }
 
+    RE::FormID CastCopySource(RE::FormID a_follower, RE::FormID a_copy) {
+        if (a_follower == 0 || a_copy == 0) return 0;
+        std::scoped_lock lock(g_mx);
+        const auto it = g_owned.find(a_follower);
+        if (it == g_owned.end()) return 0;
+        for (const auto hand : { kApmfHandLeft, kApmfHandRight }) {
+            const CastClaim& c = it->second.offense[OffenseSlot(hand)];
+            if (c.handle != APMF_API::kInvalidHandle && c.proxy == a_copy) return c.spell;
+            if (const CastClaim* h = HealSlotLocked(it->second, hand); h && h->proxy == a_copy) return h->spell;
+        }
+        return 0;
+    }
+
     // ── offense-cast (per-cast, TTL-bounded, PER-HAND, ch.8b, kIntent_Cast/RequestCast) ──
     // PORTED feat/offense-cast-seats (2026-09-05) off the retired ch.8
     // kIntent_SelectSpell gate-only claim (ClaimCasting/ReleaseCasting, removed)

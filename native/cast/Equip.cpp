@@ -397,6 +397,21 @@ namespace MFO::Actuation {
         // re-declaration (the set itself is rebuilt by Logistics). Worker-serial.
         std::unordered_map<RE::FormID, std::vector<RE::FormID>> g_boundSeen;
 
+        // The live BOUND weapon in either of his hands, or null. The bound test is
+        // the one shared reader, Logistics::LiveBoundWeapons (the set rule 1b
+        // declares from). A bound weapon is DESTROYED when anything replaces it, so
+        // nothing on this road may declare a carried weapon over it while it lives.
+        RE::TESObjectWEAP* BoundWeaponInHand(RE::Actor* a_follower) {
+            const auto bound = Logistics::LiveBoundWeapons(a_follower);
+            if (bound.empty()) return nullptr;
+            for (const bool left : { false, true }) {
+                auto* held = a_follower->GetEquippedObject(left);
+                auto* w = held ? held->As<RE::TESObjectWEAP>() : nullptr;
+                if (w && std::binary_search(bound.begin(), bound.end(), w->GetFormID())) return w;
+            }
+            return nullptr;
+        }
+
         void DeclareFromLedger(RE::Actor* a_follower, const char* a_why) {
             if (!a_follower) return;
             const auto id = a_follower->GetFormID();
@@ -422,8 +437,12 @@ namespace MFO::Actuation {
                 auto* hr = a_follower->GetEquippedObject(false);
                 auto* hl = a_follower->GetEquippedObject(true);
                 const auto heldId = [](RE::TESForm* f) { return f ? f->GetFormID() : 0u; };
-                const bool rightGone = right && heldId(hr) != right && heldId(hl) != right;
-                const bool leftGone  = left  && heldId(hl) != left  && heldId(hr) != left;
+                // A hand a live bound weapon took is not "gone": re-sending there
+                // puts the carried weapon back over it and destroys it.
+                auto* bw = BoundWeaponInHand(a_follower);
+                const bool bwBoth = bw && TakesBothHands(bw);
+                const bool rightGone = right && heldId(hr) != right && heldId(hl) != right && !bwBoth && !(bw && hr == bw);
+                const bool leftGone  = left  && heldId(hl) != left  && heldId(hr) != left  && !bwBoth && !(bw && hl == bw);
                 const auto now = std::chrono::steady_clock::now();
                 auto at = g_lastB41At.find(id);
                 if ((rightGone || leftGone) && (at == g_lastB41At.end() || now - at->second >= kB41Hold)) {
@@ -551,6 +570,23 @@ namespace MFO::Actuation {
                                         !emptyWhileAmmoElsewhere(heldRight);
             const bool leftSatisfies  = holdsCategory(heldLeft) && !relicWithAlternative(heldLeft) &&
                                         !emptyWhileAmmoElsewhere(heldLeft);
+            // A LIVE BOUND WEAPON IN HAND. Of the rule's own kind it satisfies it
+            // (whatever the mage-dagger or ammo terms say: he conjured it on
+            // purpose). Of the OTHER kind it satisfies a rule that was already
+            // holding his hands when it was conjured (the hold carries this rule's
+            // index) -- that order is not a new want. A rule with no standing hold
+            // (its condition has newly come true) truly wants the other kind and
+            // picks below. It all ends with the spell's effect.
+            if (auto* bw = BoundWeaponInHand(a_follower)) {
+                bool standing = false;
+                {
+                    std::scoped_lock lk(g_forcedMx);
+                    auto h = g_forcedWeapon.find(a_follower->GetFormID());
+                    standing = h != g_forcedWeapon.end() && h->second.rule == g_firingRule;
+                }
+                if ((bw->IsBow() || bw->IsCrossbow()) == a_ranged || standing)
+                    return { Result::NoOp, "a bound weapon is in hand", true };
+            }
             if (rightSatisfies || leftSatisfies) {
                 // ── OFF-HAND TOP-UP on the satisfied lap (2026-09-13) ─────────
                 // Melee, style control ON, a one-hander in the RIGHT hand, no
@@ -1394,8 +1430,19 @@ namespace MFO::Actuation {
             // else: scan stopped early -> UNKNOWN -> keep the hold this tick.
             if (!release && primary) heldWeaponForm = primary->GetFormID();
         }
+        // A live bound weapon has taken the held weapon's hand: the ch.15 claim
+        // admits only the carried form, so keeping it would invite the engine to
+        // re-equip that over the bound one. It is re-engaged the first lap after.
+        bool boundHoldsIt = false;
+        if (!release && heldWeaponForm != 0 && BoundWeaponInHand(a_follower)) {
+            auto* hr = a_follower->GetEquippedObject(false);
+            auto* hl = a_follower->GetEquippedObject(true);
+            boundHoldsIt = !(hr && hr->GetFormID() == heldWeaponForm) && !(hl && hl->GetFormID() == heldWeaponForm);
+        }
         if (release) {
             ReleaseForcedWeapon(a_follower);
+        } else if (boundHoldsIt) {
+            APMFBridge::ReleaseEquipment(a_follower->GetFormID());
         } else if (heldWeaponForm != 0) {
             // APMF ch.15: keep the equipment claim alive for as long as the
             // force-hold holds the hands. ClaimEquipment both ENGAGES it (the
