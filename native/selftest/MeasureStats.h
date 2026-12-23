@@ -57,8 +57,8 @@ namespace MFO::SelfTest::Calc {
 
     // ── SPAWN-GATE REFUSALS of one test. A refusal is about WHERE the follower stands (a passer-by), so the count that closes a test
     // is of refusals IN A ROW: a run that starts clears it. kRefusalAll bounds the whole load.
-    inline constexpr int kRefusalRow = 5;    // 120 s backoff each: about 10 min of trying
-    inline constexpr int kRefusalAll = 40;
+    inline constexpr int kRefusalRow = 40;   // the 120 s backoff is per follower, not per test: 5 closed every spawn test in 4 to 8 min beside one resident NPC (review 2)
+    inline constexpr int kRefusalAll = 200;
     struct Refusals { int row = 0, total = 0; };
     [[nodiscard]] constexpr bool Refused(Refusals& a_r) {   // true = close the test for this load
         ++a_r.row;

@@ -5219,7 +5219,7 @@ static void MeasureStatsRows() {
         }
         row(!closed && r.total == 24 && r.row == 0, "refusals: a run that starts clears the count, 24 in all close nothing");
         for (int i = 0; i < C::kRefusalRow - 1; ++i) closed = C::Refused(r) || closed;
-        row(!closed && C::Refused(r), "refusals: 5 in a row close the test");
+        row(!closed && C::Refused(r), "refusals: kRefusalRow in a row close the test");
         C::Refusals all;
         int n = 1;
         for (; !C::Refused(all) && n < 1000; ++n)

@@ -239,7 +239,7 @@ and starved the rest. What the RUNNER now guarantees for every test, with no opt
 
 * **Bounded attempts.** Every end that is not PASS / FAIL / INFO counts (RETRY of any kind, RetryCant, ABORT, timeout, an intruder hold past the
   timeout): `kAttemptCap` = 3 per test per load, all followers. A t=0 spawn-gate refusal has its own budget instead
-  (`MeasureStats.h Refusals`: 5 in a row, cleared by any run of the test that starts, and 40 in the whole load; it uses no run of a repeat's limit). On exhaustion the
+  (`MeasureStats.h Refusals`: 40 in a row, cleared by any run of the test that starts, and 200 in the whole load; it uses no run of a repeat's limit). On exhaustion the
   test is **RETIRED** for the load: one `[selftest] RETIRED <id> ...` WARN line naming the last reason; not persisted, the next load tries again.
   `Step::Blocked(why)` retires at once with the word **BLOCKED** (an input of this game / load order the runner cannot supply).
 * **No starvation.** The pick takes the test with the FEWEST attempts this load first; a test that has never run always goes before a re-try.
