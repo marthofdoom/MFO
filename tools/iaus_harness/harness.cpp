@@ -5203,6 +5203,52 @@ static void MeasureStatsRows() {
         b.counted = 1;
         row(C::Round(b) < C::Round(a), "repeat plan: the test furthest behind goes first");
     }
+    {
+        const int census = C::PickRank("dev.ray_census", 0), hide = C::PickRank("run.hide", 0), goto0 = C::PickRank("strict.goto", 0),
+                  goto9 = C::PickRank("strict.goto", C::kRepeatTuning.rounds), rest = C::PickRank("run.bash", 0);
+        row(census < hide && hide < goto0, "pick order: census, then the hiding tests, then the repeats");
+        row(C::PickRank("run.hide_order", 0) == hide && C::PickRank("run.step", 0) == hide, "pick order: all three hiding tests are early");
+        row(goto0 < goto9 && goto9 < rest, "pick order: the rest of the registry after the last round of repeats");
+    }
+    {
+        C::Refusals r;
+        bool closed = false;
+        for (int run = 0; run < 6; ++run) {   // 4 passers-by, then the run starts
+            for (int i = 0; i < 4; ++i) closed = C::Refused(r) || closed;
+            C::RunBegan(r);
+        }
+        row(!closed && r.total == 24 && r.row == 0, "refusals: a run that starts clears the count, 24 in all close nothing");
+        for (int i = 0; i < C::kRefusalRow - 1; ++i) closed = C::Refused(r) || closed;
+        row(!closed && C::Refused(r), "refusals: 5 in a row close the test");
+        C::Refusals all;
+        int n = 1;
+        for (; !C::Refused(all) && n < 1000; ++n)
+            if (n % 2 == 0) C::RunBegan(all);
+        row(n == C::kRefusalAll, "refusals: bounded over the load however many runs start between them");
+        C::Tally t;
+        C::RunStarted(t);
+        C::RunRefused(t);
+        row(t.runs == 0 && t.empty == 0, "refusals: a refused start uses no run of a repeat");
+    }
+    row(C::BehindCover(C::kHidTorso) && C::BehindCover(7u), "cover: torso hidden counts as behind cover");
+    row(!C::BehindCover(C::kHidFeet) && !C::BehindCover(C::kHidFeet | C::kHidHead) && !C::BehindCover(0u), "cover: feet or head without the torso do not");
+    row(std::string_view(C::HeightNames(C::kHidFeet | C::kHidTorso)) == "feet+torso" && std::string_view(C::HeightNames(0u)) == "none", "cover: heights named");
+    {
+        int said = 0, n = 0;
+        for (const int pct : { 0, 5, 9, 10, 14, 27, 27, 100 }) n += C::NewStep(said, pct) ? 1 : 0;
+        row(n == 3, "screen: one message a tenth passed, none twice");
+        row(C::EndOf(true, 179.0f) == C::End::None && C::EndOf(true, 180.0f) == C::End::Complete, "screen: complete after 3 quiet minutes with the repeats through");
+        row(C::EndOf(false, 599.0f) == C::End::None && C::EndOf(false, 600.0f) == C::End::Stuck, "screen: 10 quiet minutes with repeats open says nothing more runs");
+    }
+    row(C::NeedsTopUp(39.0f, 100.0f) && !C::NeedsTopUp(40.0f, 100.0f) && !C::NeedsTopUp(0.0f, 0.0f), "idle player: topped up under 40% only");
+    {
+        C::Faults f;
+        bool stop = false;
+        for (int i = 0; i < 100; ++i) { stop = C::Faulted(f) || stop; C::Sampled(f); }
+        row(!stop && !C::Stopped(f) && f.total == 100, "sampler faults: single throws never stop it");
+        for (int i = 0; i < C::kFaultRow - 1; ++i) stop = C::Faulted(f) || stop;
+        row(!stop && C::Faulted(f) && C::Stopped(f), "sampler faults: 10 in a row stop it");
+    }
 }
 
 int main() {
