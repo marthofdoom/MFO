@@ -368,3 +368,12 @@ Clarified right after: "Sorry not to blovck, to take a hit while blocking": the 
 - Why: without a poise mod a blocked power attack never staggers the blocker (World.h:1000), so a raised shield looks free.
 - Check: the final tables of a round are played once more under vanilla stagger rules; nothing may be clearly worse there.
 - Slice SG-4, before round 1.
+
+## Owner's ruling 2026-12-22: as much chaos as a real fight
+
+"And the sim needs to have as much chaos as a real fight in that manner."
+- `Move.h` `Residue` / `kResidue` names most of it, but the rows are placeholders and mostly one fixed value. They become SPREADS drawn per event, fitted to the Deck logs ([residue] lines and the P4 attack lines): attack lunge (118 u median, 325 u p90, today's upper end is 120), start delay, stop error, walk back, stagger and recoil, pushes, a blocked line of fire.
+- Rare bad cases stay in, at their measured rate: an order that is never carried (about 7 s), a stall and a swing that throws him back, a weapon taken out of his hand. A bug that gets fixed in the game leaves the table again.
+- Foes get the same treatment. Comparisons stay paired (same luck on both sides). Legacy unchanged.
+- Acceptance: the strict tests played in the simulator show the Deck's spread (median and p90), not only its average.
+- Slice SG-4, before round 2.
