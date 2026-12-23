@@ -10,8 +10,12 @@ ROW_RE = re.compile(r"^(classes|edge|gap)\s+(\S+)\s+pass\s+(\d+)\s+(\S+)\s+(\S+)
 # the rows the other searching stages log (tune_driver.py): follow, spells and the shared-value stages worth and loot. Same dict as a classes row.
 FOLLOW_ROW_RE = re.compile(r"^(follow)\s+(\S+)\s+(\S+)\s+->\s+(\S+)\s+d\s+([+-][\d.]+)\s+\(se\s+([\d.]+)\)\s+(.*)$")
 SPELLS_ROW_RE = re.compile(r"^(spells)\s+round\s+(\d+)\s+(\S+)\s+(\S+)\s+->\s+(\S+)\s+screen\s+([+-][\d.]+)\s+\(se\s+([\d.]+)\)\s+(.*)$")
-SHARED_ROW_RE = re.compile(r"^(worth|loot)\s+pass\s+(\d+)\s+(\S+)\s+(\S+)\s+->\s+(\S+)\s+train\s+(?:\[([+-]?[\d.]+),\s*([\d.]+)\]|None)\s+(.*)$")
+SHARED_ROW_RE = re.compile(r"^(worth|loot|gear)\s+pass\s+(\d+)\s+(\S+)\s+(\S+)\s+->\s+(\S+)\s+train\s+(?:\[([+-]?[\d.]+),\s*([\d.]+)\]|None)\s+(.*)$")
 STAGE_DONE_RE = re.compile(r"^STAGE (\S+) done(?: \((\d+) s)?")
+# the gear stage's own progress line and the driver's cost lines (tools/iaus_sim/gear_round.py Progress.run and estimate_lines)
+GEAR_PROGRESS_RE = re.compile(r"^gear\s+(.+?)\s\s(\d+)/(\d+) seed runs, (\d+)% of the stage, (?:about (\d+) min left|all from the store so far)$")
+ESTIMATE_RE = re.compile(r"^ESTIMATE (\S+) ([\d.]+) CPU hours")
+ESTIMATE_TOTAL_RE = re.compile(r"^ESTIMATE total ([\d.]+) h on 12 cores \(75%\), ([\d.]+) h on 7 \(45%\)")
 
 
 _JSON_CACHE = {}
@@ -89,7 +93,7 @@ def parse_log(path, year=None):
         elif msg.startswith("OPEN DECISION"):
             e["kind"] = "decision"
         else:
-            m2 = re.match(r"^(classes|edge|gap|rejudge|follow|spells|worth|loot)\s+(\S+)", msg)
+            m2 = re.match(r"^(classes|edge|gap|rejudge|follow|spells|worth|loot|gear)\s+(\S+)", msg)
             if m2:
                 e["stage"] = m2.group(1)
                 e["cls"] = m2.group(2).rstrip(":")
@@ -149,6 +153,26 @@ def start_stages(entry):
         return []
     m = re.search(r"stages=(\S+)", entry["msg"])
     return m.group(1).split(",") if m else []
+
+
+def gear_progress(entries, since=0):
+    """The newest progress line of the gear stage since `since`: {step, done, planned, percent, left (seconds or None)}, or None."""
+    for e in reversed(entries):
+        if e["t"] >= since and (m := GEAR_PROGRESS_RE.match(e["msg"])):
+            step, done, planned, pct, left = m.groups()
+            return {"step": step, "done": int(done), "planned": int(planned), "percent": min(100, int(pct)), "left": None if left is None else int(left) * 60}
+    return None
+
+
+def estimates(lines):
+    """The driver's ESTIMATE lines -> {"cpu": {stage: CPU hours}, "hours75": h or None, "hours45": h or None}."""
+    out = {"cpu": {}, "hours75": None, "hours45": None}
+    for ln in lines:
+        if m := ESTIMATE_TOTAL_RE.match(ln):
+            out["hours75"], out["hours45"] = float(m.group(1)), float(m.group(2))
+        elif m := ESTIMATE_RE.match(ln):
+            out["cpu"][m.group(1)] = float(m.group(2))
+    return out
 
 
 def current_activity(entries):

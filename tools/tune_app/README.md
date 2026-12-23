@@ -25,9 +25,14 @@ What opens: one list of everything that can be tuned (`ui/home.py`, the approved
   A seeded value only has the day it was seeded ("in use since"). The rules are compared from the day the round STARTED (its simulator is built
   then). A kept old version counts as tuned only when the round had passed its checks.
 - **Start** writes `<runs root>/rounds/app-.../manifest.json` and runs `run_round.py --round <manifest> --no-generate`: nothing reaches the live
-  table by itself. A class round also searches Melee, Ranged and Mage class first; the basic followers' round does not. EVERY round is held back
-  by `sim_ready` in `mfo_tune/games/skyrim.py` (THE ONE SETTING; the expert Launch tab warns and may still start one), and Default by
-  `shared_ready` beside it. Also refused while a round runs or a result waits for a decision. One window at a time (`rounds/.start.lock`).
+  table by itself. A class round also searches Melee, Ranged and Mage class first; the basic followers' round does not. Each KIND of round is held back by its own
+  setting in `mfo_tune/games/skyrim.py`, each with its own plain reason: `gear_ready` (Gear value), `loot_ready` (Looting), `fights_ready` (every
+  fighting round; the expert Launch tab warns and may still start one), and Default by `shared_ready` beside them. Also refused while a round runs or a result waits for a decision. One window at a time (`rounds/.start.lock`).
+- **The Gear value card** (`ui/home.py` `draw_card`, texts and readers in `games/skyrim.py`): the one line with a page of its own. Three parts
+  (gear numbers, potions, summary), the driver's own time estimate before the start (`gear_round.estimate_lines`, asked in a process of its
+  own), progress from the gear stage's lines and the driver's CPU hours, and the result from `summary.json` in plain words. Gear numbers are
+  never used or copied (`gear.txt` "waits for the next game version", `tuningfiles.WAITS`); only potion rules can go into the game. To add a row
+  of the gear table, add its name to `gear_rows`; a new reason a row is held goes in `_HELD`.
 - **Use this version** (`mfo_tune/results.py`) applies that line's values with `table.apply`, after `run_round.round_delta`'s gates and
   `gen_class_files`' refusals, and rewrites `live/MFO_Tuning`; copying into a game folder is the expert "Tuning files" tab. A delta that holds a
   Melee / Ranged / Mage class value or a shared value was tested as a whole and goes in as a whole (`results.bundle`, the one rule). Refused when

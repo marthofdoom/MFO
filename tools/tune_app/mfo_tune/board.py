@@ -114,8 +114,8 @@ def covered(profile, s, args):
     if {"classes", "follow", "edge", "gap"} & set(stages):
         named = _arg(args, "--classes")
         ids += named.split(",") if named else [f.id for f in profile.followers(s) if f.id not in ("shared", "looting", "town", "potions")]
-    for stage, i in (("loot", "looting"), ("worth", "potions"), ("globals", "shared")):
-        if stage in stages and _arg(args, "--stages"):
+    for stage, i in (("loot", "looting"), ("gear", "potions"), ("worth", "potions"), ("globals", "shared")):
+        if stage in stages and _arg(args, "--stages") and i not in ids:
             ids.append(i)
     return ids
 
@@ -144,6 +144,7 @@ class Round:
         self.interrupted = not self.alive and not self.failed and not stopped_by_user and bool(self.rj) and state in ("", "running", "stopped")
         smoke = "--smoke" in args
         self.finished = not self.alive and state in ("done", "refused") and not smoke and "--revalidate" not in args
+        self.state_done = not self.alive and state in ("done", "refused")   # it ran to its end, a quick trial too
         self.ended = self.rs.get("updated") or ""
         self.started = self.rj.get("started") or ""   # the simulator is built then: a rule change after it was not in the fights
         self.refused = state == "refused"
@@ -330,8 +331,37 @@ class Board:
         return pm
 
     def gate(self, ids):
-        """Why a start of these lines is held back by the profile's one setting (every round alike), or ''."""
-        return "" if self.profile.sim_ready else self.profile.sim_not_ready
+        """Why a start of these lines is held back by the profile's setting for that kind of round, or ''."""
+        return self.profile.held(ids)
+
+    def blocker(self, ids):
+        """Why a start of these lines would be refused right now, or ''. Nothing is made or changed."""
+        try:
+            self.start_command(ids)
+        except (ValueError, OSError) as e:
+            return str(e)
+        return ""
+
+    # ---- the card -------------------------------------------------------------------------------------------------------------------------------
+
+    def is_card(self, r):
+        return r.ids == [self.profile.card_id]
+
+    def card_progress(self, r):
+        try:
+            pm = self.pm()
+            cores = pm.read_cores(r.dir)
+            cores = pm.nproc(r.dir) if cores == "all" else int(cores)
+        except (OSError, ImportError, ValueError):
+            cores = int(default_cores())
+        entries = runreader.parse_log(os.path.join(r.dir, "progress.log"))
+        return self.profile.card_progress(entries, runreader.summary(r.dir), cores, paused=runreader.pauses(r.dir),
+                                          now=None if r.alive or not entries else entries[-1]["t"])   # a cut off round stopped counting then
+
+    def last_card_round(self):
+        """The newest finished round of the card's line that left its gear numbers, or None."""
+        return next((r for r in reversed(self.rounds) if r.state_done and self.profile.card_id in r.ids
+                     and "gear" in (runreader.summary(r.dir).get("stages") or {})), None)
 
     def start_command(self, ids, opts=None):
         """-> (argv, out, manifest) of a new round, or raises ValueError with a plain reason. Nothing is written."""

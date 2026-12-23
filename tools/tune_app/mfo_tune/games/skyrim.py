@@ -2,6 +2,11 @@
 import json
 import os
 import re
+import subprocess
+import sys
+import time
+
+from .. import runreader
 
 WORLDS = ["builtin", "LoreRim", "Tuxborn", "Vanilla"]   # "practise against": the standard set, or one list
 WORLD_NAMES = {"": "The standard set of worlds", "builtin": "Only the plain practice world", "LoreRim": "My LoreRim list", "Tuxborn": "My Tuxborn list",
@@ -22,9 +27,22 @@ class Skyrim:
     worlds = WORLDS
     world_names = WORLD_NAMES
 
-    # THE ONE SETTING for every Start of a round: the new method is being built. A later slice sets this True.
-    sim_ready = False
-    sim_not_ready = "Not ready yet: the simulator is still being matched to the game."
+    # WHICH ROUNDS MAY BE STARTED, one setting for each kind of round (held()). The gear value round is opened after a trial run by setting
+    # gear_ready True; nothing else has to change.
+    gear_ready = False
+    gear_not_ready = "Not ready yet: one short trial run of this round has to go well first."
+    loot_ready = False
+    loot_not_ready = "Not ready yet: looting in the practice worlds is still being matched to the game."
+    fights_ready = False
+    fights_not_ready = "Not ready yet: followers must first see real walls and rocks in the practice fights."
+
+    def held(self, ids):
+        """Why a round for these lines is held back, or ''. (Town visits are never offered: their line says why.)"""
+        if ids == [self.card_id]:
+            return "" if self.gear_ready else self.gear_not_ready
+        if ids == ["looting"]:
+            return "" if self.loot_ready else self.loot_not_ready
+        return "" if self.fights_ready else self.fights_not_ready
 
     groups = [("basic", "Basic followers", "the first round"), ("class", "Classes", ""), ("extra", "Everything else", "")]
     first_round = ["shared", "ranged-off", "melee-off", "mage-off"]
@@ -53,7 +71,7 @@ class Skyrim:
     extras = [
         Follower("looting", "Looting", "extra", "what to pick up and keep", manifest="loot"),
         Follower("town", "Town visits", "extra", why_not="Town visits cannot be practised yet, so there is nothing to tune."),
-        Follower("potions", "Gear value", "extra", "what potions and gear are worth", manifest="worth"),
+        Follower("potions", "Gear value", "extra", "what potions and gear are worth. Gear numbers wait for the next game version", manifest="worth"),
     ]
 
     # ---- paths ------------------------------------------------------------------------------------------------------------------------------
@@ -131,6 +149,7 @@ class Skyrim:
         stages = "prep,classes,edge,follow,%sjoint,recalib,summary" % ("globals," if shared else "")
         args = ["--followup", "--cells", "all" if any(self.tier3(s, x) for x in slugs) else "15", "--oracle-gate", "--classes", ",".join(searched),
                 "--stages", stages]
+        args += ["--ship", "game"]   # only fights played as the game ships them may go into the game (the driver refuses otherwise)
         if world and world != "builtin":
             args += ["--worlds", world, "--train-world", world]
         else:
@@ -143,7 +162,7 @@ class Skyrim:
              "edge": "Looking further where a change was still gaining", "follow": "Comparing with the best possible play",
              "joint": "Checking the winners together, in fights they have never seen", "recalib": "Checking potion use again",
              "summary": "Writing up what changed", "worth": "Weighing what potions and gear are worth", "loot": "Practising looting",
-             "globals": "Trying the shared values", "gap": "Looking for what is still missed"}
+             "globals": "Trying the shared values", "gap": "Looking for what is still missed", "gear": "Measuring what gear is worth"}
 
     acts = {"attack": "attacks", "power_attack": "uses a power attack", "taunt": "taunts", "sneak": "sneaks", "flee": "runs away",
             "drink_health": "drinks a health potion", "drink_stamina": "drinks a stamina potion", "drink_magicka": "drinks a magicka potion",
@@ -162,6 +181,190 @@ class Skyrim:
                "ammo": "arrows left", "need": "how much it is needed", "danger": "how much danger he is in", "damage": "the damage it does",
                "mortal_danger": "a risk of dying", "outnumbered": "being outnumbered", "foe_stronger": "a stronger foe",
                "foe_blocking": "a foe that is blocking", "player_dying": "you being near death"}
+
+    # ---- the Gear value card ------------------------------------------------------------------------------------------------------------------
+    # The one line with a page of its own (ui/home.py): its parts, its time and its result, all in plain words. The numbers are read from what
+    # tools/iaus_sim/gear_round.py writes; a field that is not there (an older round) is left out, never guessed.
+
+    card_id = "potions"
+    card_about = ("The first training round. Thousands of practice fights find out how much each kind of bonus on gear counts when a follower "
+                  "picks what to wear, and what potions are worth. One table serves all your followers.")
+    card_pause = ("A round you start pauses while a game is running and goes on by itself about a minute after you close the game. You can "
+                  "switch that off while it runs.")
+    card_parts = (("gear", "Gear numbers", ("gear",), "how much each kind of bonus on a piece of gear counts"),
+                  ("potions", "Potions", ("worth", "joint", "recalib"), "what a potion is worth, checked in fights"),
+                  ("summary", "Summary", ("summary",), "the result, written up for you"))
+    card_doing = {"prep": "Getting the practice worlds ready", "gear": "Fighting with one piece of gear changed at a time",
+                  "worth": "Trying other potion rules", "joint": "Checking the winners in fights they have never seen",
+                  "recalib": "Checking potion use again", "summary": "Writing it up"}
+    # the gear table's rows (native/iaus/kernel/KGear.h GearTuning) as a player knows them
+    gear_rows = {"unitHealth": "Extra health", "unitStamina": "Extra stamina", "unitMagicka": "Extra magicka",
+                 "unitHealRate": "Health that comes back each second", "unitStaminaRate": "Stamina that comes back each second",
+                 "unitMagickaRate": "Magicka that comes back each second", "unitHealRateMult": "Faster health recovery",
+                 "unitStaminaRateMult": "Faster stamina recovery", "unitMagickaRateMult": "Faster magicka recovery",
+                 "unitSchoolCost": "Cheaper spells", "unitSchoolPower": "Stronger spells", "unitSkill": "Better fighting and magic skills",
+                 "unitResistElement": "Resisting fire, frost and shock", "unitResistMagic": "Resisting magic", "unitResistPoison": "Resisting poison",
+                 "unitArmorRating": "Armor added by an enchantment", "armorWeight": "The armor of the piece itself"}
+    gear_unmeasured = ("Not measured, because no practice fight can show it: carrying weight, skills outside fighting, resisting disease, and "
+                       "how much more a caster's own bonuses count.")
+    gear_waits = "Your game does not read gear numbers yet. They wait for the next game version."
+
+    def estimate(self, s):
+        """The driver's own cost estimate of the round (gear_round.estimate_lines, what --estimate prints), before any simulator is built.
+        -> runreader.estimates(), or None when the driver cannot be asked."""
+        sim = os.path.join(s["repo"], "tools", "iaus_sim")
+        try:
+            files = [self.manifest_path(s, "worth")] + [os.path.join(sim, n) for n in ("tune_driver.py", "gear_round.py", "ship_config.py")]
+            key = tuple((f, os.path.getmtime(f)) for f in files)
+            if key not in _ESTIMATES:
+                with open(files[0]) as f:
+                    args = json.load(f)["driver_args"]
+                p = subprocess.run([sys.executable, "-c", _ESTIMATE, sim, json.dumps(args)], capture_output=True, text=True, timeout=60,
+                                   env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
+                got = runreader.estimates(p.stdout.splitlines())
+                _ESTIMATES[key] = got if p.returncode == 0 and got["hours75"] is not None else None
+            return _ESTIMATES[key]
+        except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+            return None
+
+    def card_progress(self, entries, summary, cores, paused=(), now=None):
+        """The running (or cut off) round: {"parts": [{key, name, about, state, detail}], "fraction", "left" (seconds or None)}. The gear part's
+        time is the stage's own; the rest is the driver's CPU hours over the cores the round may use, less what the part has already run."""
+        now = now or time.time()
+        start = runreader.last_start(entries)
+        since = start["t"] if start else 0
+        ends = {e["stage"]: e["t"] for e in entries if e["t"] >= since and e["kind"] == "stage" and "secs" in e}
+        stages = [x for x in ["prep"] + [y for p in self.card_parts for y in p[2]] if x != "summary"]
+        current = next((x for x in stages if x not in ends), "summary")
+        cpu = runreader.estimates([e["msg"] for e in entries if e["t"] >= since])["cpu"]
+        nothing_kept = _stage(summary, "worth").get("kept") == [] and "worth" in ends
+        if nothing_kept:
+            cpu = dict(cpu, joint=0.0, recalib=0.0)
+        bar = runreader.gear_progress(entries, since)
+        secs = lambda names: sum(cpu.get(x, 0.0) for x in names) * 3600.0 / max(1, cores)
+        ran = lambda a: max(0.0, now - a - runreader.paused_within(paused, a, now))
+        parts, left, done, total = [], 0.0, 0.0, secs(stages)
+        for key, name, mine, about in self.card_parts:
+            all_of = [x for x in mine if x != "summary"]
+            working = current in mine or (key == "gear" and current == "prep")
+            if key != "summary" and all(x in ends for x in mine):
+                state, detail = "Done", ""
+                done += secs(mine) + (secs(["prep"]) if key == "gear" else 0)
+            elif not working:
+                state, detail = "Waiting", ""
+                left = None if left is None or (all_of and not secs(all_of)) else left + secs(all_of)
+            else:
+                state, detail, own = "Working", self.card_doing.get(current, "Working"), None
+                if current == "gear" and bar:
+                    own = bar["left"]
+                    detail = "%s. %d%% of this part." % (detail, bar["percent"])
+                    done += secs(["prep"]) + secs(["gear"]) * bar["percent"] / 100.0
+                elif current in ("prep", "gear"):
+                    want, used = secs(["prep", "gear"]), ran(since)
+                    own = want - used if want > used else None
+                    detail += "."
+                    done += min(used, 0.9 * want)
+                elif key == "potions":
+                    want, used = secs(mine), ran(ends.get("gear", since))
+                    own = 0.0 if nothing_kept else want - used if want > used else None
+                    detail += "."
+                    done += min(used, 0.9 * want)
+                else:
+                    own, detail = 0.0, detail + "."
+                left = None if left is None or own is None else left + own
+            parts.append({"key": key, "name": name, "about": about, "state": state, "detail": detail,
+                          "left": own if working and key == "gear" else None})
+        if all(p["state"] != "Working" for p in parts):
+            left = None
+        return {"parts": parts, "fraction": min(1.0, done / total) if total else 0.0, "left": left}
+
+    def card_report(self, summary, value):
+        """A finished round's summary.json in plain words. value(spec, old) -> one sentence about a changed potion value.
+        -> {"parts", "notes", "gear", "rows": [(name, before, after, why)], "mage": [...], "potions", "values": [...]}"""
+        g, w = _stage(summary, "gear"), _stage(summary, "worth")
+        cfg, ship = summary.get("config") or {}, summary.get("ship") or {}
+        notes = []
+        if cfg.get("smoke"):
+            notes.append("This was a quick trial. Its numbers are not results.")
+        if (ship.get("gear") or {}).get("report_only"):
+            notes.append("This round played a changed game, so it is only a report. Nothing from it can be used.")
+        rows, gear, gear_state = self._gear_report(g)
+        mage = ["%s: %.1f%% of a fight before, %.1f%% after." % (WORLD_NAMES.get(k, k), v["shipped"], v["fitted"])
+                for k, v in sorted((g.get("mage_dry") or {}).items()) if "shipped" in v and "fitted" in v]
+        kept = [x for x in w.get("kept") or [] if x.startswith("worth.")]
+        passed = [x for x in ship.get("sets") or [] if x.startswith("worth.")]
+        old = {"worth." + str(r.get("knob", "")).replace("worth.", ""): r.get("shipped") for r in w.get("rows") or []}
+        if not w:
+            potions, state = "Potions were not part of this round.", "Not in this round"
+        elif not kept:
+            potions, state = "No other potion rule did better than today's.", "Nothing better found"
+        elif not passed:
+            potions, state = "Some potion rules looked better, but they did not pass the final checks. None of them can be used.", "Did not pass the checks"
+        else:
+            potions, state = "These passed the checks and can go into your game.", "Passed"
+        states = {"gear": gear_state, "potions": state, "summary": "Written"}
+        return {"parts": [{"key": k, "name": n, "about": a, "state": states[k], "detail": ""} for k, n, _, a in self.card_parts],
+                "notes": notes, "gear": gear, "rows": rows, "mage": mage, "potions": potions,
+                "values": [value(x, old.get(x.split("=", 1)[0])) for x in (passed or kept)]}
+
+    def _gear_report(self, g):
+        """stages.gear -> (rows, one sentence, the part's state)."""
+        if not g:
+            return [], "Gear was not part of this round.", "Not in this round"
+        if not g.get("complete"):
+            return [], "The gear numbers were not finished.", "Not finished"
+        fitted = g.get("goes_on") == "fitted"
+        gate = g.get("gate") or {}
+        alone = "alone has a signal" in str(g.get("why_default", ""))
+        rows = []
+        for key, row in (g.get("rows") or {}).items():
+            before, verdict, why = _number(row.get("default")), row.get("verdict"), str(row.get("why", ""))
+            if verdict == "held":
+                after, note = "held at %s" % before, next((t for n, t in _HELD if n in why), "Held by a rule of the round.")
+            elif verdict != "signal":
+                after, note = "no clear effect", "No gear tried here has it." if why == "no measured piece moves it" else ""
+            elif fitted:
+                after, note = _number(row.get("fitted")), ""
+            else:
+                after = "stays %s" % before
+                note = ("Only this one showed an effect, so there is nothing to weigh it against." if alone
+                        else "It showed an effect, but the new numbers did not win more than the old ones.")
+            rows.append((self.gear_rows.get(key, "Another kind of bonus"), before, after, note))
+        if "signal" in g and not g["signal"] and str(g.get("verdict", "")).startswith("NOTHING"):
+            return rows, "No kind of bonus made a clear difference in these fights.", "No clear effect found"
+        if gate and not gate.get("ok"):
+            return rows, "The gear numbers did not pass their final checks, so they will not be used.", "Did not pass the checks"
+        said = ("The new gear numbers passed their checks. " if fitted else
+                "The fights did not show better numbers than the starting ones, so the starting ones stand. ")
+        return rows, said + self.gear_waits, "Waits for the next game version"
+
+
+def _stage(summary, name):
+    got = (summary.get("stages") or {}).get(name)
+    return got if isinstance(got, dict) else {}
+
+
+def _number(v):
+    return "%.3g" % v if isinstance(v, (int, float)) else "not recorded"
+
+
+# why a row is held (gear_round.py verdicts, blocking_holds, make_table) -> what that means
+_HELD = (("measured as harmful", "It seemed to make him worse, which points to a fault more than a fact."),
+         ("helps one follower and harms another", "It helped one kind of follower and hurt another, and there is only one table."),
+         ("depends on the blocking model", "The answer changes with how blocking is practised, so it cannot be trusted."),
+         ("its ratio to", "What was measured is lower than the lowest number the game allows."))
+
+_ESTIMATES = {}
+# run in its own process: the driver's module keeps its state in globals
+_ESTIMATE = """
+import argparse, json, sys
+sys.path.insert(0, sys.argv[1])
+import tune_driver as T
+a = json.loads(sys.argv[2])
+arg = lambda n: a[a.index(n) + 1]
+T.A = argparse.Namespace(smoke=False, worlds=arg("--worlds").split(","), classes=None, for_class=None)
+print("\\n".join(T.gear_round.estimate_lines(T, arg("--stages").split(","))))
+"""
 
 
 PROFILE = Skyrim()

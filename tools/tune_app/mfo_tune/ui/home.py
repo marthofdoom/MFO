@@ -6,7 +6,7 @@ from PySide6.QtCore import QEvent, Qt, QTimer
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMainWindow,
                                QProgressBar, QPushButton, QScrollArea, QSlider, QVBoxLayout, QWidget)
 
-from .. import board, games, meters, names, results, settings
+from .. import board, games, meters, names, results, runreader, settings
 from . import theme
 
 
@@ -135,6 +135,14 @@ class Sheet(QDialog):
         self.adv.setVisible(show)
         self.toggle.setText("Advanced ▾" if show else "Advanced ▸")
         self.adjustSize()
+
+    def drop_world(self):
+        """A round with a fixed set of worlds (a manifest's own): the choice would change nothing, so it is not shown."""
+        if self.adv:
+            for i in range(self.adv.layout().count()):
+                w = self.adv.layout().itemAt(i).widget()
+                if w is self.world or (isinstance(w, QLabel) and w.text() == "Practise against"):
+                    w.hide()
 
     def options(self):
         if not self.adv:
@@ -270,7 +278,13 @@ class HomeWindow(QMainWindow):
             return (self.profile.key,)
         sig = [self.profile.key, self.view, self.current, self.note, self.stop_armed, self.undo_armed,
                tuple((r.id, r.state, r.when, r.note, r.paused, bool(r.pending), bool(r.problem)) for r in b.rows)]
+        if self.view == "card":
+            sig += [b.blocker([self.profile.card_id])]
         r = b.running() if self.view == "run" else None
+        if r and b.is_card(r):
+            c = b.card_progress(r)
+            sig += [tuple((x["state"], x["detail"], None if x["left"] is None else hours(x["left"])) for x in c["parts"]),
+                    int(100 * c["fraction"]), None if c["left"] is None else hours(c["left"])]
         if r:
             p = b.progress(r)
             sig += [r.dir, r.alive, r.failed, b.refusal(r), b.paused_why(r) if r.alive else "", self.game_running(r), p["done"], p["step"],
@@ -306,6 +320,8 @@ class HomeWindow(QMainWindow):
             self.draw_missing(lay)
         elif self.view == "run" and self.board.running():
             self.draw_run(lay, self.board.running())
+        elif self.view == "card" and self.board.row(self.profile.card_id):
+            self.draw_card(lay, self.board.row(self.profile.card_id))
         elif self.view == "result" and self.board.row(self.current):
             self.draw_result(lay, self.board.row(self.current))
         else:
@@ -403,6 +419,8 @@ class HomeWindow(QMainWindow):
         g.addLayout(st, 0, 1)
         g.addWidget(label(row.when, "dim"), 0, 2)
         text, key, action, main = row_button(row)
+        if row.id == self.profile.card_id and action == "tune":
+            text, action = "Open", "card"
         btn = button(text, key, lambda a=action, i=row.id: self.act(a, i), main=main)
         btn.setFixedWidth(108)
         g.addWidget(btn, 0, 3)
@@ -416,6 +434,8 @@ class HomeWindow(QMainWindow):
             self.open_sheet(fid)
         elif action == "result":
             self.show_view("result", fid)
+        elif action == "card":
+            self.show_view("card")
         else:
             self.show_view("run")
 
@@ -446,7 +466,15 @@ class HomeWindow(QMainWindow):
             two = "%s %s searched first, so %s a result too. %s" % (joined, "is" if len(also) == 1 else "are",
                                                                    "it gets" if len(also) == 1 else "they get", two)
         sec = b.measured_seconds(ids)
-        return Sheet(self, ids, title, [one, two], hours(sec) if sec else "not measured yet")
+        how = hours(sec) if sec else "not measured yet"
+        if fid == p.card_id:
+            est = p.estimate(self.get_settings())
+            how = hours(sec) if sec else hours(est["hours75"] * 3600) if est else "not known"
+            one, two = p.card_about, "%s %s" % (p.card_pause, two)
+        sheet = Sheet(self, ids, title, [one, two], how)
+        if row is not None and row.f.manifest:
+            sheet.drop_world()
+        return sheet
 
     def open_sheet(self, fid):
         self.sheet = self.make_sheet(fid)
@@ -496,20 +524,28 @@ class HomeWindow(QMainWindow):
             f.setStyleSheet("QFrame[role=\"banner\"] { border: 2px solid %s; }" % color)
             v.addWidget(label(banner))
             lay.addWidget(f)
-        p = b.progress(r)
+        gear = b.is_card(r)
+        p = b.card_progress(r) if gear else b.progress(r)
         card, v = frame("card")
-        total = p["total"]
-        v.addWidget(label("Step %d of %d" % (min(p["done"] + 1, total), total) if total else "Getting ready", "big"))
+        if gear:
+            v.addWidget(label("%d%% done" % int(100 * p["fraction"]), "big"))
+        else:
+            total = p["total"]
+            v.addWidget(label("Step %d of %d" % (min(p["done"] + 1, total), total) if total else "Getting ready", "big"))
         bar = QProgressBar()
         bar.setRange(0, 1000)
         bar.setValue(int(1000 * p["fraction"]))
         bar.setTextVisible(False)
         bar.setProperty("stopped", bool(why or not r.alive))
-        bar.setAccessibleName("Steps finished")
+        bar.setAccessibleName("Part of the round finished" if gear else "Steps finished")
         v.addWidget(bar)
         left = "Time left: not measured yet" if p["left"] is None else "%s left%s" % (hours(p["left"]), " once it runs again" if why or not r.alive else "")
         v.addWidget(label(left[0].upper() + left[1:], "h3"))
-        v.addWidget(label(p["step"] + "."))
+        if gear:
+            v.addWidget(label("An estimate. The last checks differ a lot from fight to fight.", "dim"))
+            self.draw_parts(v, p["parts"], stopped="Stopped" if not r.alive else "Paused" if why else "")
+        else:
+            v.addWidget(label(p["step"] + "."))
         h = QHBoxLayout()
         if not r.alive:
             h.addWidget(button("Try again" if r.failed else "Continue", "retry", lambda: self.do(lambda: b.retry(r)), main=True))
@@ -598,6 +634,120 @@ class HomeWindow(QMainWindow):
             # redraw after the signal that called us has returned: its widget is about to be replaced
             QTimer.singleShot(0, lambda: (self.board.refresh(), self.render(force=True)))
 
+    # ---- the card ---------------------------------------------------------------------------------------------------------------------------------
+
+    def draw_parts(self, lay, parts, stopped=""):
+        for part in parts:
+            rule, _ = frame("rule")
+            lay.addWidget(rule)
+            h = QHBoxLayout()
+            h.addWidget(label(part["name"], "h3"), 1)
+            state = stopped if stopped and part["state"] == "Working" else part["state"]
+            w = label(state, "h3", wrap=False)
+            w.setObjectName("part:" + part["key"])
+            h.addWidget(w)
+            lay.addLayout(h)
+            said = [part["detail"] or part["about"][0].upper() + part["about"][1:] + "."]
+            if part.get("left") is not None:
+                said.append("%s left for this part." % hours(part["left"]).capitalize())
+            lay.addWidget(label(" ".join(said), "dim"))
+
+    def draw_report(self, lay, round_dir, buttons=None):
+        """A finished round's gear numbers, the mage's magicka and the potions. buttons(layout): the decision, under the potions."""
+        p, c = self.profile, self.colors
+        rep = p.card_report(runreader.summary(round_dir), lambda spec, old: results.sentence(p, names, spec, old))
+        for note in rep["notes"]:
+            lay.addWidget(label(note, color=c["warn"]))
+        card, v = frame("card")
+        v.addWidget(label("Gear numbers", "h3"))
+        v.addWidget(label(rep["gear"]))
+        if rep["rows"]:
+            g = QGridLayout()
+            g.setHorizontalSpacing(16)
+            g.setVerticalSpacing(2)
+            for col, text in enumerate(("How much one point counts", "Before", "This round")):
+                g.addWidget(label(text, "dim"), 0, col)
+            line = 1
+            for name, before, after, why in rep["rows"]:
+                g.addWidget(label(name), line, 0)
+                g.addWidget(label(before, wrap=False), line, 1)
+                g.addWidget(label(after, wrap=False), line, 2)
+                line += 1
+                if why:
+                    g.addWidget(label(why, "dim"), line, 0, 1, 3)
+                    line += 1
+            g.setColumnStretch(0, 1)
+            v.addLayout(g)
+            v.addWidget(label(p.gear_unmeasured, "dim"))
+        if rep["mage"]:
+            v.addWidget(label("How often the mage ran out of magicka", "h3"))
+            for t in rep["mage"]:
+                v.addWidget(label(t))
+        lay.addWidget(card)
+        card, v = frame("card")
+        v.addWidget(label("Potions", "h3"))
+        v.addWidget(label(rep["potions"]))
+        for t in rep["values"][:8]:
+            v.addWidget(label("•  " + t))
+        if len(rep["values"]) > 8:
+            v.addWidget(label("and %d smaller changes" % (len(rep["values"]) - 8), "dim"))
+        if buttons:
+            buttons(v)
+        lay.addWidget(card)
+
+    def draw_card(self, lay, row):
+        b, p, c = self.board, self.profile, self.colors
+        lay.addWidget(button("← Back to the list", "back", lambda: self.show_view("list"), quiet=True), 0, Qt.AlignLeft)
+        lay.addWidget(label(row.name, "h2"))
+        lay.addWidget(label(p.card_about))
+        running = b.running()
+        running = running if running and b.is_card(running) else None
+        last = b.last_card_round()
+        card, v = frame("card")
+        v.addWidget(label("Before you start", "h3"))
+        est = p.estimate(self.get_settings())
+        if est:
+            v.addWidget(label("How long: %s at full load (75%% of the processor), %s at 45%% of the processor, beside a game. About half of that "
+                              "if no potion rule turns out better." % (hours(est["hours75"] * 3600), hours(est["hours45"] * 3600))))
+        else:
+            v.addWidget(label("How long: not known, the simulator tools could not be asked."))
+        v.addWidget(label(p.card_pause))
+        v.addWidget(label("Nothing changes until you choose to use it."))
+        if not running and not row.pending:
+            self.draw_parts(v, [{"key": k, "name": n, "about": a, "state": "Not started", "detail": ""} for k, n, _, a in p.card_parts])
+        blocker = "" if running or row.pending else b.blocker([row.id])
+        if blocker:
+            w = label(blocker, color=c["warn"])
+            w.setObjectName("blocker")
+            v.addWidget(w)
+        h = QHBoxLayout()
+        if running:
+            h.addWidget(button("Show the running round", "showrunning", lambda: self.show_view("run"), main=True))
+        elif row.pending:
+            h.addWidget(button("Show the new result", "showresult", lambda: self.show_view("result", row.id), main=True))
+        else:
+            start = button("Start", "start", self.start_card, main=not blocker)
+            start.setEnabled(not blocker)
+            h.addWidget(start)
+            h.addWidget(button("More options", "options", lambda: self.open_sheet(row.id), quiet=True))
+        h.addStretch(1)
+        v.addLayout(h)
+        if self.note:
+            v.addWidget(label(self.note, color=c["bad"]))
+        lay.addWidget(card)
+        if last and not row.pending:
+            lay.addWidget(label("The last round", "h2"))
+            self.draw_report(lay, last.dir)
+
+    def start_card(self):
+        try:
+            self.board.start([self.profile.card_id])
+        except (ValueError, OSError) as e:
+            self.note = str(e)
+            self.render(force=True)
+            return
+        QTimer.singleShot(0, lambda: self.show_view("run"))
+
     # ---- results ----------------------------------------------------------------------------------------------------------------------------------
 
     def result_of(self, row):
@@ -621,6 +771,9 @@ class HomeWindow(QMainWindow):
             self.draw_list(lay)
             return
         res = self.result_of(row)
+        if row.id == self.profile.card_id and "gear" in (runreader.summary(row.pending.dir).get("stages") or {}):
+            self.draw_report(lay, row.pending.dir, buttons=lambda v: self.decision(v, row, res))
+            return
         card, v = frame("card")
         v.addWidget(label("Did he get better?", "dim"))
         col = c[{"better": "good", "same": "warn", "worse": "bad", "blocked": "warn"}[res.verdict]]
@@ -635,20 +788,31 @@ class HomeWindow(QMainWindow):
                 v.addWidget(label("•  " + t))
             if len(res.changes) > 8:
                 v.addWidget(label("and %d smaller changes" % (len(res.changes) - 8), "dim"))
+        self.decision(v, row, res)
+        lay.addWidget(card)
+
+    def decision(self, v, row, res):
+        """The two buttons of a waiting result, and what each means."""
+        c, gear = self.colors, row.id == self.profile.card_id
+        trial = gear and bool((runreader.summary(row.pending.dir).get("config") or {}).get("smoke"))   # a quick trial is never used
+        can = res.can_use and not trial
+        if gear and not res.can_use and res.verdict != "same":
+            v.addWidget(label(res.why, color=c["warn"]))
         h = QHBoxLayout()
-        use = button("Use all of them" if res.together else "Use this version", "use", lambda: self.use(row), main=res.can_use)
-        use.setEnabled(res.can_use)
+        text = "Use the potion rules" if gear else "Use all of them" if res.together else "Use this version"
+        use = button(text, "use", lambda: self.use(row), main=can)
+        use.setEnabled(can)
         h.addWidget(use)
-        h.addWidget(button("Keep the old ones" if res.together else "Keep the old one", "keep", lambda: self.keep(row), main=not res.can_use))
+        text = "Keep the old potion rules" if gear else "Keep the old ones" if res.together else "Keep the old one"
+        h.addWidget(button(text, "keep", lambda: self.keep(row), main=not can))
         h.addStretch(1)
         v.addLayout(h)
-        if res.can_use:
+        if can:
             v.addWidget(label(results.USED, "dim"))
         if self.note:
             v.addWidget(label(self.note, color=c["bad"]))
         old = "The old one is how he behaves today, without tuning. " if row.state == "not" else ""
         v.addWidget(label(old + "You can tune again at any time.", "dim"))
-        lay.addWidget(card)
 
     def use(self, row):
         d = row.pending.dir

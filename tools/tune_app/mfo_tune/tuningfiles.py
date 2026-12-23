@@ -17,6 +17,9 @@ import time
 from . import names
 
 SHARED_NAMES = ("shared.txt", "potions.txt", "looting.txt")
+# found by a round, read by no shipped game yet: never written into a set of files, never copied to a game
+WAITS_FILE = "gear.txt"
+WAITS = "gear.txt waits for the next game version: the game does not read it yet, so it is never written or copied to a game"
 FLOAT_MAX = 3.4028235e38
 NUM_RE = re.compile(r"^(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$")
 SCALARS = ("drinkHealthLine", "touchSpentSec", "schoolPeak", "schoolFloor", "schoolShape", "schoolMasteredBump")
@@ -273,6 +276,8 @@ def kind_of(filename):
 
 def validate_text(filename, text):
     """-> list of (lineno, message). An unknown file name (not a class slug or shared / potions / looting) is flagged at line 0."""
+    if filename == WAITS_FILE:
+        return [(0, WAITS)]
     errs = []
     stem = filename[:-4] if filename.endswith(".txt") else filename
     if not filename.endswith(".txt") or stem not in KNOWN_STEMS:
@@ -298,6 +303,8 @@ def generate(kept_specs, sets, header, covered=()):
     groups = {"shared.txt": [], "potions.txt": [], "looting.txt": []}
     for s in sets:
         n = s.split("=", 1)[0]
+        if n.startswith("gear."):
+            continue
         groups["potions.txt" if n.startswith("worth.") else "looting.txt" if n.startswith("loot.") else "shared.txt"].append(s)
     for fn, lst in groups.items():
         if lst:

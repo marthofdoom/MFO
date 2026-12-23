@@ -342,8 +342,8 @@ class LaunchTab(QWidget):
             return
         ask = "Launch this run detached?\n\n" + commands.shell(argv)
         p = games.PROFILES[0]
-        if not p.sim_ready:     # the simple window starts nothing then; here it stays the expert's call
-            ask = "WARNING. %s What this run finds may not hold in the game.\n\n%s" % (p.sim_not_ready, ask)
+        if not p.fights_ready:     # the simple window starts no fighting round then; here it stays the expert's call
+            ask = "WARNING. %s What this run finds may not hold in the game.\n\n%s" % (p.fights_not_ready, ask)
         if QMessageBox.question(self, "Launch run", ask, QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
             return
         log = os.path.join(o["out"], "driver.out")
