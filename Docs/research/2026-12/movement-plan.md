@@ -464,3 +464,7 @@ The engine's flee and hide refused under every order (12-08). The oracle's numbe
 - Swing wind-up times and the foe run speed in 3.3 are assumptions. R1 and F3 replace them.
 - Harbinger's probe P3 result (what holds the aim) was not found in STATUS.md. R1 takes the question.
 - `strict.*` field results after the merges: I searched `_agentlogs/mfo` by file name and found none. A result may exist in a Deck evidence folder I did not open.
+
+## Owner's ruling 2026-12-22: the Deck numbers are the ceiling
+
+"as far as the moving to target, and holding position its very likely what you are seeing in game testing is the absolute best one can do in combat." No further work to hold or reach a spot more tightly. Pass marks follow the Deck; the simulator takes the measured numbers (an attack moves him 118 u at the median, 325 u at p90) so that training never expects more than the game allows.
