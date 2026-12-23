@@ -187,7 +187,7 @@ class Skyrim:
     # tools/iaus_sim/gear_round.py writes; a field that is not there (an older round) is left out, never guessed.
 
     card_id = "potions"
-    card_about = ("The first training round. Thousands of practice fights find out how much each kind of bonus on gear counts when a follower "
+    card_about = ("Thousands of practice fights find out how much each kind of bonus on gear counts when a follower "
                   "picks what to wear, and what potions are worth. One table serves all your followers.")
     card_pause = ("A round you start pauses while a game is running and goes on by itself about a minute after you close the game. You can "
                   "switch that off while it runs.")
@@ -283,7 +283,7 @@ class Skyrim:
         -> {"parts", "notes", "gear", "rows": [(name, before, after, why)], "mage": [...], "potions", "values": [...]}"""
         g, w = _stage(summary, "gear"), _stage(summary, "worth")
         cfg, ship = summary.get("config") or {}, summary.get("ship") or {}
-        notes = []
+        notes = []   # why this round's numbers do not count
         if cfg.get("smoke"):
             notes.append("This was a quick trial. Its numbers are not results.")
         if (ship.get("gear") or {}).get("report_only"):
@@ -303,6 +303,10 @@ class Skyrim:
         else:
             potions, state = "These passed the checks and can go into your game.", "Passed"
         states = {"gear": gear_state, "potions": state, "summary": "Written"}
+        if notes:    # a trial or a report: nothing below may read as a result that counts
+            states.update(gear="Trial only", potions="Trial only")
+            gear = "These are trial numbers, to show that the round runs from start to end."
+            potions = "Trial only. No potion rule from this round can be used."
         return {"parts": [{"key": k, "name": n, "about": a, "state": states[k], "detail": ""} for k, n, _, a in self.card_parts],
                 "notes": notes, "gear": gear, "rows": rows, "mage": mage, "potions": potions,
                 "values": [value(x, old.get(x.split("=", 1)[0])) for x in (passed or kept)]}

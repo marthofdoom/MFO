@@ -709,6 +709,9 @@ def gear_card(check, board, games, results, lt, P, s, top):
     check("gear card: failed, empty and default-weight rounds say so", state(P.card_report(gear_summary(gate_ok=False), value)) == "Did not pass the checks"
           and state(P.card_report(gear_summary(signal=()), value)) == "No clear effect found"
           and "starting ones stand" in P.card_report(gear_summary(goes_on="default weights"), value)["gear"])
+    trial = P.card_report(gear_summary(smoke=True), value)
+    check("gear card, planted: a quick trial that passed everything still reads as a trial", [x["state"] for x in trial["parts"][:2]] == ["Trial only"] * 2
+          and "can go into your game" not in trial["potions"] and "passed" not in trial["gear"], trial)
     d = gear_round(root, "app-gear", gear_summary(lt.sha(lt.load(table))))
     b.refresh()
     res = results.read(P, s2, d, "potions", names)
@@ -866,7 +869,8 @@ def card_screens(check, shot, w, board, lt, P, table, root, units, have, theme, 
     settle()
     read("26-gear-finished")
     check("%s gear card finished: numbers, potions, both buttons" % theme, "Extra health" in text() and "no clear effect" in text()
-          and "ran out of magicka" in text() and btn("use").text() == "Use the potion rules" and btn("use").isEnabled() and btn("keep"))
+          and "ran out of magicka" in text() and w.scroll.widget().findChild(QLabel, "part:gear").text() == "Waits for the next game version"
+          and w.scroll.widget().findChild(QLabel, "part:summary").text() == "Written" and btn("use").text() == "Use the potion rules" and btn("use").isEnabled() and btn("keep"))
     btn("keep").click()
     settle()
     w.show_view("card")

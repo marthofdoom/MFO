@@ -87,7 +87,7 @@ def sentence(profile, names, spec, old=None):
     if knob.startswith("loot."):
         return "A looting choice changes%s." % nums
     if knob.startswith("worth."):
-        return "A rule for what a potion is worth to him changes%s." % nums
+        return "A rule for how much a potion is worth changes%s." % nums
     if knob.startswith("gear."):
         return "How much one kind of gear bonus counts changes%s. Your game gets it with its next version." % nums
     return "One finer setting of his timing changes%s." % nums

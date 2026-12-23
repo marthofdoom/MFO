@@ -659,6 +659,15 @@ class HomeWindow(QMainWindow):
         for note in rep["notes"]:
             lay.addWidget(label(note, color=c["warn"]))
         card, v = frame("card")
+        for part in rep["parts"]:
+            h = QHBoxLayout()
+            h.addWidget(label(part["name"], "h3"), 1)
+            w = label(part["state"], "h3", wrap=False)
+            w.setObjectName("part:" + part["key"])
+            h.addWidget(w)
+            v.addLayout(h)
+        lay.addWidget(card)
+        card, v = frame("card")
         v.addWidget(label("Gear numbers", "h3"))
         v.addWidget(label(rep["gear"]))
         if rep["rows"]:
@@ -707,8 +716,8 @@ class HomeWindow(QMainWindow):
         v.addWidget(label("Before you start", "h3"))
         est = p.estimate(self.get_settings())
         if est:
-            v.addWidget(label("How long: %s at full load (75%% of the processor), %s at 45%% of the processor, beside a game. About half of that "
-                              "if no potion rule turns out better." % (hours(est["hours75"] * 3600), hours(est["hours45"] * 3600))))
+            v.addWidget(label("How long: %s at full load (75%% of the processor). If you let it run beside a game at 45%%, %s. About half as "
+                              "long if no potion rule turns out better." % (hours(est["hours75"] * 3600), hours(est["hours45"] * 3600))))
         else:
             v.addWidget(label("How long: not known, the simulator tools could not be asked."))
         v.addWidget(label(p.card_pause))
@@ -811,7 +820,7 @@ class HomeWindow(QMainWindow):
             v.addWidget(label(results.USED, "dim"))
         if self.note:
             v.addWidget(label(self.note, color=c["bad"]))
-        old = "The old one is how he behaves today, without tuning. " if row.state == "not" else ""
+        old = "The old one is how he behaves today, without tuning. " if row.state == "not" and not gear else ""
         v.addWidget(label(old + "You can tune again at any time.", "dim"))
 
     def use(self, row):
