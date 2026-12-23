@@ -182,6 +182,19 @@ class Skyrim:
                "mortal_danger": "a risk of dying", "outnumbered": "being outnumbered", "foe_stronger": "a stronger foe",
                "foe_blocking": "a foe that is blocking", "player_dying": "you being near death"}
 
+    # one line for each potion rule a round searches (native/iaus/kernel/KWorth.h WorthTable; the driver's WORTH_KNOBS); results.sentence reads it
+    potion_rules = {"ratioCap": "How much stronger than him a foe must be to count in full", "pressureFull": "How much opposition makes a hard fight",
+                    "dangerSpan": "How far from empty he starts to think of a potion", "hurtWeight": "How much being a little hurt counts in a fight",
+                    "magickaWinLine": "How low a caster's magicka is before he must drink to fight on",
+                    "staminaWinLine": "How low a melee fighter's stamina is before he must drink to fight on",
+                    "winNeed": "How urgent a potion is when he cannot win without it", "ttlFloorSec": "How close to death makes a health potion a must",
+                    "ttlSpanSec": "How early, before death is near, he starts to want a health potion",
+                    "wealthFrac": "How much of his gold one potion may cost before it feels dear", "wealthFloor": "The price a poor follower finds dear",
+                    "costWeight": "How much a potion's price holds him back", "scarcityRate": "How freely he uses a potion he has many of",
+                    "restoreCostScale": "How much the price holds him back from a potion that restores",
+                    "restoreUseWeight": "How much running low alone makes him want to restore",
+                    "floor": "How worthwhile a potion must be before he uses it", "foodMinGain": "How much a food must restore for him to eat it for that"}
+
     # ---- the Gear value card ------------------------------------------------------------------------------------------------------------------
     # The one line with a page of its own (ui/home.py): its parts, its time and its result, all in plain words. The numbers are read from what
     # tools/iaus_sim/gear_round.py writes; a field that is not there (an older round) is left out, never guessed.
@@ -207,6 +220,7 @@ class Skyrim:
                  "unitArmorRating": "Armor added by an enchantment", "armorWeight": "The armor of the piece itself"}
     gear_unmeasured = ("Not measured, because no practice fight can show it: carrying weight, skills outside fighting, resisting disease, and "
                        "how much more a caster's own bonuses count.")
+    gear_passed = "Waits for the next game version"   # the part's state when its numbers passed
     gear_waits = "Your game does not read gear numbers yet. They wait for the next game version."
 
     def estimate(self, s):
@@ -227,12 +241,15 @@ class Skyrim:
         except (OSError, ValueError, KeyError, subprocess.SubprocessError):
             return None
 
-    def card_progress(self, entries, summary, cores, paused=(), now=None):
-        """The running (or cut off) round: {"parts": [{key, name, about, state, detail}], "fraction", "left" (seconds or None)}. The gear part's
-        time is the stage's own; the rest is the driver's CPU hours over the cores the round may use, less what the part has already run."""
+    def card_progress(self, entries, summary, cores, paused=(), now=None, ran_secs=0):
+        """The running (or cut off) round: {"parts": [{key, name, about, state, detail}], "fraction", "left" (seconds or None), "why"}. The gear
+        part's time is the stage's own; the rest is the driver's CPU hours over the cores the round may use, less what the part has already run,
+        in this attempt and the ones before. why, when no time is left to show: "redo" (a continued round is still going over finished work),
+        "over" (the estimate is used up) or "". ran_secs: what the runner counted over all attempts (round-status.json run_seconds)."""
         now = now or time.time()
         start = runreader.last_start(entries)
         since = start["t"] if start else 0
+        paused = runreader.live_pauses(paused, since)
         ends = {e["stage"]: e["t"] for e in entries if e["t"] >= since and e["kind"] == "stage" and "secs" in e}
         stages = [x for x in ["prep"] + [y for p in self.card_parts for y in p[2]] if x != "summary"]
         current = next((x for x in stages if x not in ends), "summary")
@@ -242,7 +259,14 @@ class Skyrim:
             cpu = dict(cpu, joint=0.0, recalib=0.0)
         bar = runreader.gear_progress(entries, since)
         secs = lambda names: sum(cpu.get(x, 0.0) for x in names) * 3600.0 / max(1, cores)
-        ran = lambda a: max(0.0, now - a - runreader.paused_within(paused, a, now))
+        spent = lambda a, b: max(0.0, b - a - runreader.paused_within(paused, a, b))
+        ran = lambda a: spent(a, now)
+        runs, other, had = runreader.attempts(entries), 0.0, 0.0   # the earlier attempts' seconds before the potion part, and in it
+        for run in runs[:-1]:
+            at = next((e["t"] for e in run if e["kind"] == "stage" and e.get("stage") == "gear" and "secs" in e), None)
+            other += spent(run[0]["t"], at or run[-1]["t"])
+            had += spent(at, run[-1]["t"]) if at else 0.0
+        redo, over = runreader.redoing(entries), False
         parts, left, done, total = [], 0.0, 0.0, secs(stages)
         for key, name, mine, about in self.card_parts:
             all_of = [x for x in mine if x != "summary"]
@@ -261,22 +285,28 @@ class Skyrim:
                     done += secs(["prep"]) + secs(["gear"]) * bar["percent"] / 100.0
                 elif current in ("prep", "gear"):
                     want, used = secs(["prep", "gear"]), ran(since)
-                    own = want - used if want > used else None
+                    own, over = (want - used, False) if want > used else (None, True)
                     detail += "."
                     done += min(used, 0.9 * want)
                 elif key == "potions":
-                    want, used = secs(mine), ran(ends.get("gear", since))
+                    want, used = secs(mine), had + ran(ends.get("gear", since))
+                    if len(runs) > 1 and ran_secs:    # the hours an attempt ran without logging (the last checks) are only in the runner's count
+                        used = max(used, ran_secs - other - spent(since, ends.get("gear", since)))
                     own = 0.0 if nothing_kept else want - used if want > used else None
+                    over = own is None
                     detail += "."
                     done += min(used, 0.9 * want)
                 else:
                     own, detail = 0.0, detail + "."
+                if redo and key != "summary":
+                    own, over, detail = None, False, "Going over finished work, then on where it was."
                 left = None if left is None or own is None else left + own
             parts.append({"key": key, "name": name, "about": about, "state": state, "detail": detail,
                           "left": own if working and key == "gear" else None})
         if all(p["state"] != "Working" for p in parts):
             left = None
-        return {"parts": parts, "fraction": min(1.0, done / total) if total else 0.0, "left": left}
+        why = "redo" if redo and left is None else "over" if over and left is None else ""
+        return {"parts": parts, "fraction": min(1.0, done / total) if total else 0.0, "left": left, "why": why}
 
     def card_report(self, summary, value):
         """A finished round's summary.json in plain words. value(spec, old) -> one sentence about a changed potion value.
@@ -289,7 +319,10 @@ class Skyrim:
         if (ship.get("gear") or {}).get("report_only"):
             notes.append("This round played a changed game, so it is only a report. Nothing from it can be used.")
         rows, gear, gear_state = self._gear_report(g)
-        mage = ["%s: %.1f%% of a fight before, %.1f%% after." % (WORLD_NAMES.get(k, k), v["shipped"], v["fitted"])
+        # "before and after" reads as a gain, so only for numbers that count
+        said = ("%s: %.1f%% of a fight before, %.1f%% after." if gear_state == self.gear_passed and not notes else
+                "%s: %.1f%% of a fight with today's gear choice, %.1f%% with the numbers that were tried. Those are not used.")
+        mage = [said % (WORLD_NAMES.get(k, k), v["shipped"], v["fitted"])
                 for k, v in sorted((g.get("mage_dry") or {}).items()) if "shipped" in v and "fitted" in v]
         kept = [x for x in w.get("kept") or [] if x.startswith("worth.")]
         passed = [x for x in ship.get("sets") or [] if x.startswith("worth.")]
@@ -318,13 +351,16 @@ class Skyrim:
         if not g.get("complete"):
             return [], "The gear numbers were not finished.", "Not finished"
         fitted = g.get("goes_on") == "fitted"
-        gate = g.get("gate") or {}
+        gate = g.get("gate") if isinstance(g.get("gate"), dict) else {}
         alone = "alone has a signal" in str(g.get("why_default", ""))
         rows = []
         for key, row in (g.get("rows") or {}).items():
             before, verdict, why = _number(row.get("default")), row.get("verdict"), str(row.get("why", ""))
             if verdict == "held":
                 after, note = "held at %s" % before, next((t for n, t in _HELD if n in why), "Held by a rule of the round.")
+            elif verdict != "signal" and "cannot be told apart" in why:
+                after, note = "not separated", ("Two kinds of bonus could not be separated: on the gear tried, this one only ever came together "
+                                                "with another.")
             elif verdict != "signal":
                 after, note = "no clear effect", "No gear tried here has it." if why == "no measured piece moves it" else ""
             elif fitted:
@@ -336,11 +372,13 @@ class Skyrim:
             rows.append((self.gear_rows.get(key, "Another kind of bonus"), before, after, note))
         if "signal" in g and not g["signal"] and str(g.get("verdict", "")).startswith("NOTHING"):
             return rows, "No kind of bonus made a clear difference in these fights.", "No clear effect found"
-        if gate and not gate.get("ok"):
+        if gate.get("ok") is False:
             return rows, "The gear numbers did not pass their final checks, so they will not be used.", "Did not pass the checks"
+        if gate.get("ok") is not True or g.get("goes_on") not in ("fitted", "default weights"):
+            return rows, "The checks of the gear numbers were not recorded, so they do not count as passed.", "Not recorded"
         said = ("The new gear numbers passed their checks. " if fitted else
                 "The fights did not show better numbers than the starting ones, so the starting ones stand. ")
-        return rows, said + self.gear_waits, "Waits for the next game version"
+        return rows, said + self.gear_waits, self.gear_passed
 
 
 def _stage(summary, name):

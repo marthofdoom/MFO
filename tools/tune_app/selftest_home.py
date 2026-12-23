@@ -734,6 +734,9 @@ def gear_card(check, board, games, results, lt, P, s, top):
     check("gear card: potion rules that failed the checks cannot be used, and are not called no change", res.verdict == "blocked" and not res.can_use,
           (res.verdict, res.why))
 
+    gear_fixes(check, board, games, results, lt, P, s, top)
+    P.gear_ready = True
+
     # plain words only
     said = [P.card_about, P.card_pause, P.gear_unmeasured, P.gear_waits, P.gear_not_ready, P.loot_not_ready, P.fights_not_ready]
     for summ in (gear_summary(), gear_summary(gate_ok=False, passed=False), gear_summary(signal=(), smoke=True), gear_summary(goes_on="default weights")):
@@ -746,6 +749,185 @@ def gear_card(check, board, games, results, lt, P, s, top):
     check("gear card, planted: the word check catches internal names", all(JARGON.search(t) for t in
           ("unitHealth rose", "+2 J", "the joint gate", "worth.ratioCap", "stage gear", "kept_specs")))
     open_rounds(P, False)
+
+
+def cut_log(now, *attempts):
+    """A progress.log of a continued round. Each attempt: [(hours ago, message), ...], its START first."""
+    t = lambda h: time.strftime("%m-%d %H:%M:%S", time.localtime(now - h * 3600))
+    return "".join("%s  %s\n" % (t(h), m) for a in attempts for h, m in a)
+
+
+def gear_fixes(check, board, games, results, lt, P, s, top):
+    """One row for each thing the review of the card found, each failing on the card as it was."""
+    from mfo_tune import names, runreader
+
+    def row(name, fn):
+        try:
+            got = fn()
+        except Exception as e:     # noqa: BLE001 - a row that cannot run has failed
+            got = (False, repr(e))
+        check(name, *(got if isinstance(got, tuple) else (got,)))
+
+    now = time.time()
+    path = os.path.join(top, "cut.log")
+    head = lambda h: [(h, "START stages=prep,gear,worth,joint,recalib,summary worlds=builtin,LoreRim")] + [(h, m) for m in (
+        "ESTIMATE prep 18.0 CPU hours (x)", "ESTIMATE gear 40.0 CPU hours: m", "ESTIMATE worth 24.0 CPU hours (x)", "ESTIMATE joint 84.0 CPU hours (x)")]
+    done = lambda h, stage, secs=100: (h, "STAGE %s done (%d s; seed runs 1, 0 of them served from the cache = 0.0%%)" % (stage, secs))
+    bar = lambda h, pct, left: (h, "gear  marginal 1  %d/1000 seed runs, %d%% of the stage, %s" % (10 * pct, pct, left))
+    worth = lambda h, knob: (h, "worth pass 1  worth.%-20s 1        -> 2        train [0.1, 0.05]  train: does not beat noise" % knob)
+    # 16 h ago started; prep 1.5 h, gear 3.5 h, potion rules 2 h, then 8 h of last checks that log nothing; stopped
+    first = head(16) + [done(14.5, "prep"), bar(13, 40, "about 120 min left"), done(11, "gear"), worth(10, "floor"), worth(9, "winNeed"), done(9, "worth")]
+    again = head(.05) + [done(.049, "prep"), bar(.045, 100, "all from the store so far"), done(.04, "gear"), worth(.035, "floor"), worth(.035, "winNeed"),
+                         done(.03, "worth")]
+    ran = 15 * 3600 + 3 * 60    # what the runner counted: 15 h before the stop, 3 minutes since
+
+    def progress(*attempts, **kw):
+        dump(path, cut_log(now, *attempts))
+        return P.card_progress(runreader.parse_log(path), {}, 12, now=kw.pop("now", now), **kw)
+
+    def working(g):
+        return next(p for p in g["parts"] if p["state"] == "Working")
+
+    def replaying():
+        g = progress(first, again, ran_secs=ran)
+        return g["left"] is None and g.get("why") == "redo" and "finished work" in working(g)["detail"], (g["left"], working(g)["detail"])
+    row("fix 1: a continued round going over finished work shows no time left and says so", replaying)
+
+    def replaying_gear():
+        g = progress(first, again[:7], ran_secs=ran)
+        return g["left"] is None and "finished work" in working(g)["detail"], (g["left"], working(g)["detail"])
+    row("fix 1: the same while it goes over the gear fights", replaying_gear)
+
+    def percent():
+        before = progress(first, now=now - 3600, ran_secs=ran - 180)["fraction"]
+        after = progress(first, again, ran_secs=ran)["fraction"]
+        return after > before - 0.02, (before, after)
+    row("fix 1: the part done does not fall back after Stop and Continue", percent)
+
+    def new_work():
+        cut = head(16) + [done(14.5, "prep"), done(11, "gear"), worth(10, "floor"), worth(6, "winNeed")]     # 5 h of potion rules, then stopped
+        more = head(.05) + [done(.049, "prep"), done(.04, "gear"), worth(.035, "floor"), worth(.035, "winNeed"), worth(.01, "costWeight")]
+        g = progress(cut, more)
+        # the potion part is 108 CPU hours = 9 h on 12 cores; 5 h were done, and a few minutes since
+        return g.get("why") == "" and g["left"] is not None and 3.8 * 3600 < g["left"] < 4.1 * 3600, (g["left"], g.get("why"))
+    row("fix 1: new work brings the time back, counting the hours before the stop", new_work)
+
+    def stale_pause():
+        d = os.path.join(top, "cut-pause")
+        dump(os.path.join(d, "pauses.jsonl"), '{"start": 100}\n{"start": 5000}\n{"end": 5100}\n')
+        return runreader.pauses(d) == [(5000, 5100)], runreader.pauses(d)
+    row("fix 2: a newer pause replaces one a power cut left open", stale_pause)
+
+    def open_pause():
+        one = head(8) + [done(6.5, "prep"), done(3, "gear"), worth(2.5, "floor")]
+        clean, stale = progress(one), progress(one, paused=[(now - 20 * 3600, float("inf"))])
+        return clean["left"] is not None and stale["left"] == clean["left"] and stale["fraction"] == clean["fraction"], (clean["left"], stale["left"])
+    row("fix 2: a pause left open from before the last start does not count the round as paused", open_pause)
+
+    def open_pause_eta():
+        dump(path, cut_log(now, [(3, "START stages=classes"), (2, "classes a pass 1  x 1 -> 2 train +1 (se 0.1) ACCEPTED"),
+                                 (1, "classes a pass 1  y 1 -> 2 train +1 (se 0.1) ACCEPTED"), (.5, "classes b pass 1  x 1 -> 2 train +1 (se 0.1) ACCEPTED")]))
+        e = runreader.parse_log(path)
+        a, b = runreader.eta(e, 3, now=now)[0], runreader.eta(e, 3, now=now, paused=[(now - 9 * 3600, float("inf"))])[0]
+        return a == b, (a, b)
+    row("fix 2: the same for the time left of the other rounds", open_pause_eta)
+
+    def used_up():
+        g = progress(head(30) + [done(28.5, "prep"), done(25, "gear")])
+        return g["left"] is None and g.get("why") == "over", (g["left"], g.get("why"))
+    row("gear card: a used-up estimate is called longer than estimated, not unmeasured", used_up)
+
+    # 3: the table's starting potion values are not a round of the card's line
+    root = os.path.join(top, "fixes")
+    s2 = dict(s, runs_root=root)
+    table = fixture(root, lt)
+    t = lt.load(table)
+    t["rows"].append(dict(next(r for r in t["rows"] if r["round"] == "seed"), file="potions", knob="worth.floor", value="0.3"))
+    dump(table, t)
+    b = board.Board(P, lambda: s2, clock=Clock(), scan=lambda: [])
+    b.refresh()
+
+    def never_ran():
+        r = b.row("potions")
+        return r.state == "not" and r.when == "no round yet" and b.row("knight").state == "tuned", (r.state, r.when)
+    row("fix 3: seeded potion values do not say the Gear value round was run", never_ran)
+
+    # 4: more options
+    P.gear_ready = True
+    lt.apply(table, "revalidate", "test-revalidate", [], lt.sha(lt.load(table)), {"verdict": "test"})
+
+    def why(extra):
+        return b.blocker(["potions"], {"extra": extra})
+
+    def refused():
+        bad = ("--stages prep,classes,joint,summary --classes knight", "--classes knight", "--class=knight", "--cells all", "--unfinished",
+               "--for-class knight", "--stages=prep,loot,summary", "--stag prep,globals,summary")
+        got = {x: why(x) for x in bad}
+        return all("held back" in v for v in got.values()) and P.fights_not_ready in got[bad[0]] and P.loot_not_ready in got[bad[6]], got
+    row("fix 4: options that make a held round of the Gear value round are refused, with the reason", refused)
+
+    def allowed():
+        got = [why(x) for x in ("", "--jobs 4", "--stages prep,gear,summary", "--store-only")]
+        return got == [""] * 4 and b.gate(["potions"]) == "", got
+    row("fix 4: options that change neither stages, classes nor cells pass", allowed)
+
+    def open_allows():
+        P.fights_ready = True
+        try:
+            return why("--classes knight") == "", why("--classes knight")
+        finally:
+            P.fights_ready = False
+    row("fix 4: once the fighting rounds are open the same options pass", open_allows)
+
+    # 5: Continue obeys the holds
+    d = gear_round(root, "app-gear-cut", None, state="running")
+    b.refresh()
+    P.gear_ready = False
+
+    def held_retry():
+        real, b.launch = b.launch, lambda *a: (_ for _ in ()).throw(AssertionError("started"))
+        try:
+            b.retry(next(r for r in b.rounds if r.dir == d))
+            return False, "not refused"
+        except ValueError as e:
+            return str(e) == P.gear_not_ready, str(e)
+        finally:
+            b.launch = real
+    row("fix 5: a held round cannot be continued", held_retry)
+    shutil.rmtree(d)
+
+    # 6, 7, 8: the result page
+    value = lambda spec, old: results.sentence(P, names, spec, old)
+
+    def unrecorded(summ):
+        rep = P.card_report(summ, value)
+        return rep["parts"][0]["state"] == "Not recorded" and "passed their" not in rep["gear"] and "not recorded" in rep["gear"], (rep["parts"][0]["state"], rep["gear"])
+    bare = gear_summary()
+    del bare["stages"]["gear"]["gate"]
+    row("fix 6: fitted numbers without a recorded check do not read as passed", lambda: unrecorded(bare))
+    row("fix 6: an almost empty gear record reads as not recorded", lambda: unrecorded({"stages": {"gear": {"complete": True}}}))
+
+    def mage():
+        got = P.card_report(gear_summary(gate_ok=False), value)["mage"]
+        return bool(got) and "before" not in got[0] and "after" not in got[0] and "not used" in got[0], got
+    row("fix 7: under numbers that failed, the mage's figures are not a before and after", mage)
+
+    def apart():
+        summ = gear_summary()
+        summ["stages"]["gear"]["rows"]["unitMagicka"]["why"] = "always together with another effect: the two cannot be told apart"
+        got = next(x for x in P.card_report(summ, value)["rows"] if x[0] == "Extra magicka")
+        return got[2] != "no clear effect" and "could not be separated" in got[3], got
+    row("fix 8: two bonuses that could not be separated are not called no clear effect", apart)
+
+    def rule_names():
+        with open(os.path.join(REPO, "tools", "iaus_sim", "tune_driver.py"), encoding="utf-8") as f:
+            text = f.read()
+        block = text[text.index("WORTH_KNOBS = ["):text.index("# WorthTable members the search leaves alone")]
+        knobs = re.findall(r'\("worth\.(\w+)"', block)
+        said = [results.sentence(P, names, "worth.%s=1" % k, 2.0) for k in knobs]
+        hits = [t for t in said if JARGON.search(t) or t.startswith("A rule for")]
+        return len(knobs) > 10 and len(set(said)) == len(knobs) and not hits, (len(knobs), hits[:3])
+    row("fix 9: every potion rule a round searches has its own plain name", rule_names)
 
 
 def runner_accepts(P, s, argv, out, man):
@@ -819,6 +1001,13 @@ def card_screens(check, shot, w, board, lt, P, table, root, units, have, theme, 
     read("20-gear-card-held")
     check("%s gear card: held, says why, Start is off, shows the time and the pause rule" % theme, w.view == "card" and not btn("start").isEnabled()
           and P.gear_not_ready in text() and "at full load" in text() and P.card_pause in text() and "Not started" in text(), text()[:300])
+    btn("options").click()
+    settle()
+    shot("20b-gear-card-held-options", w.sheet)
+    check("%s gear card: under More options, Start is off too while held, with the reason" % theme, not w.sheet.start.isEnabled()
+          and w.sheet.message.text() == P.gear_not_ready and not w.sheet.message.isHidden())
+    w.sheet.reject()
+    settle()
     P.gear_ready = True
     lt.apply(table, "revalidate", "test-revalidate", [], lt.sha(lt.load(table)), {"verdict": "test"})
     w.show_view("card")
@@ -831,6 +1020,15 @@ def card_screens(check, shot, w, board, lt, P, table, root, units, have, theme, 
     read("22-gear-card-options", w.sheet)
     check("%s gear card: more options offers no choice of world, which this round would ignore" % theme,
           all(x.isHidden() or x is not w.sheet.world for x in w.sheet.findChildren(QComboBox)) and w.sheet.world.isHidden())
+    was = w.sheet.start.isEnabled()
+    w.sheet.extra.setText("--classes knight")
+    settle()
+    read("22b-gear-card-options-refused", w.sheet)
+    refused = not w.sheet.start.isEnabled() and P.fights_not_ready in w.sheet.message.text()
+    w.sheet.extra.setText("")
+    settle()
+    check("%s gear card: typing an option that makes a held round turns Start off, taking it out turns it on" % theme,
+          was and refused and w.sheet.start.isEnabled() and w.sheet.message.isHidden())
     w.sheet.reject()
     settle()
 
@@ -851,6 +1049,16 @@ def card_screens(check, shot, w, board, lt, P, table, root, units, have, theme, 
     w.show_view("run")
     read("24-gear-running-potions")
     check("%s gear card running: the potion part" % theme, "Trying other potion rules" in text())
+    once = gear_log(time.time() - 1800, "worth")
+    stamp = time.strftime("%m-%d %H:%M:%S", time.localtime(time.time() - 60))   # the same lines again: what a replay logs
+    again = "".join(stamp + re.sub(r"about \d+ min left", "all from the store so far", x[14:]) for x in once.splitlines(True))
+    dump(os.path.join(d, "progress.log"), once + again)
+    w.show_view("run")
+    read("24b-gear-continued")
+    check("%s gear card continued after a stop: says it goes over finished work, no time left" % theme,
+          "Going over finished work" in text() and "not shown while it goes over finished work" in text(), text()[:500])
+    dump(os.path.join(d, "progress.log"), gear_log(time.time(), "worth"))
+    w.show_view("run")
     if have:
         btn("pause").click()
         time.sleep(0.3)

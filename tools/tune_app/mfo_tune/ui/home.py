@@ -144,6 +144,23 @@ class Sheet(QDialog):
                 if w is self.world or (isinstance(w, QLabel) and w.text() == "Practise against"):
                     w.hide()
 
+    def guard(self):
+        """Start is off while the round would be refused, the reason above it; read again when an option changes."""
+        self.extra.textChanged.connect(lambda *_: self.recheck())
+        self.quick.toggled.connect(lambda *_: self.recheck())
+        self.recheck()
+
+    def recheck(self):
+        why = self.home.board.blocker(self.ids, self.options())
+        self.start.setEnabled(not why)
+        self.start.setProperty("main", not why)
+        self.start.style().unpolish(self.start)
+        self.start.style().polish(self.start)
+        self.message.setText(why)
+        self.message.setVisible(bool(why))
+        self.layout().activate()
+        self.resize(self.width(), self.layout().totalHeightForWidth(self.width()))    # adjustSize leaves a wrapped reason no room
+
     def options(self):
         if not self.adv:
             return {}
@@ -284,7 +301,7 @@ class HomeWindow(QMainWindow):
         if r and b.is_card(r):
             c = b.card_progress(r)
             sig += [tuple((x["state"], x["detail"], None if x["left"] is None else hours(x["left"])) for x in c["parts"]),
-                    int(100 * c["fraction"]), None if c["left"] is None else hours(c["left"])]
+                    int(100 * c["fraction"]), None if c["left"] is None else hours(c["left"]), c["why"]]
         if r:
             p = b.progress(r)
             sig += [r.dir, r.alive, r.failed, b.refusal(r), b.paused_why(r) if r.alive else "", self.game_running(r), p["done"], p["step"],
@@ -474,6 +491,8 @@ class HomeWindow(QMainWindow):
         sheet = Sheet(self, ids, title, [one, two], how)
         if row is not None and row.f.manifest:
             sheet.drop_world()
+        if fid == p.card_id:
+            sheet.guard()
         return sheet
 
     def open_sheet(self, fid):
@@ -539,10 +558,12 @@ class HomeWindow(QMainWindow):
         bar.setProperty("stopped", bool(why or not r.alive))
         bar.setAccessibleName("Part of the round finished" if gear else "Steps finished")
         v.addWidget(bar)
-        left = "Time left: not measured yet" if p["left"] is None else "%s left%s" % (hours(p["left"]), " once it runs again" if why or not r.alive else "")
+        unknown = {"redo": "not shown while it goes over finished work", "over": "longer than estimated"}.get(p.get("why"), "not measured yet")
+        left = "Time left: %s" % unknown if p["left"] is None else "%s left%s" % (hours(p["left"]), " once it runs again" if why or not r.alive else "")
         v.addWidget(label(left[0].upper() + left[1:], "h3"))
         if gear:
-            v.addWidget(label("An estimate. The last checks differ a lot from fight to fight.", "dim"))
+            if p["why"] != "redo":
+                v.addWidget(label("An estimate. The last checks differ a lot from fight to fight.", "dim"))
             self.draw_parts(v, p["parts"], stopped="Stopped" if not r.alive else "Paused" if why else "")
         else:
             v.addWidget(label(p["step"] + "."))
