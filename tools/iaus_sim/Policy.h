@@ -439,7 +439,7 @@ namespace Sim {
                 const Body& pl = F.b[0]; if (tg->c.targetId == pl.c.id && pl.c.hp < 0.4f * pl.c.hpMax) ++t.tauntSaves; }
             return Fired::Yes; }
         case Family::Retreat: x.retreatUntil = F.now + TM::retreatSec; return Fired::Yes;
-        case Family::Sneak: x.holdUntil = F.now + TM::pump * static_cast<double>(F.Followers().size()) + 0.05; c.steer = 0; return Fired::Yes;   // the hold row: still and quiet until his next lap
+        case Family::Sneak: x.holdUntil = F.now + TM::pump * static_cast<double>(F.LapTicks(x)) + 0.05; c.steer = 0; return Fired::Yes;   // the hold row: still and quiet until his next lap
         case Family::Disengage: return BeginRun(F, ci, k.f.disengageFlee) ? Fired::Yes : Fired::Declined;
         case Family::GiveGround: { if (!tg || !Fight::Up(*tg)) return Fired::Invalid; if (bodyHeld) return Fired::Declined;
             const float dx = x.c.x - tg->c.x, dy = x.c.y - tg->c.y, l = std::max(1.0f, std::hypot(dx, dy));
@@ -677,8 +677,8 @@ namespace Sim {
     // So two arms differ by the followers alone. TO GIVE HIM ANOTHER TABLE: here (and World.h TableOf).
     [[nodiscard]] inline IausPolicy& PlayerBrain() { thread_local IausPolicy p; p.T = &DefaultTuning(); return p; }
     // THE ROUND ROBIN, the one place: one follower a tick of the pump. The player takes no tick of theirs (the game's scheduler does not serve him, so a follower waits for no longer than in
-    // the game): he decides when their lap ends, as often as each of them does.
-    inline void NextFollower(Fight& F) { const int n = static_cast<int>(F.Followers().size()); F.rr = n > 0 ? (F.rr + 1) % n : 0; if (F.rr == 0 && F.PlayerLed()) PlayerBrain().Serve(F, F.b[0].ctl); }
+    // the game). His own turn comes as often as a follower's in a party with one more in it: every n + 1 ticks beside n followers (World.h LapTicks).
+    inline void NextFollower(Fight& F) { const int n = static_cast<int>(F.Followers().size()); F.rr = n > 0 ? (F.rr + 1) % n : 0; if (F.PlayerLed() && std::llround(F.nextPump / TM::pump) % F.LapTicks(F.b[0]) == 0) PlayerBrain().Serve(F, F.b[0].ctl); }
     inline int Pump(Fight& F, Policy& P) {   // -> the follower served, < 0 = it was not time
         if (!(F.now >= F.nextPump) || F.ctl.empty()) return -1;
         F.nextPump += TM::pump; const int ci = F.rr; if (static_cast<std::size_t>(ci) < F.Followers().size()) P.Serve(F, ci);

@@ -548,6 +548,7 @@ namespace Sim {
         // lap is, reads this. A loop over `ctl` itself is for what every brain needs. b[0].ctl is his controller, < 0 = the script.
         [[nodiscard]] bool PlayerLed() const { return !b.empty() && b[0].role == Role::Player && b[0].ctl >= 0; }
         [[nodiscard]] std::span<const Ctl> Followers() const { return { ctl.data(), ctl.size() - (PlayerLed() ? 1u : 0u) }; }
+        [[nodiscard]] long long LapTicks(const Body& x) const { return static_cast<long long>(Followers().size()) + (x.role == Role::Player ? 1 : 0); }   // ticks of the pump between two turns of his (Policy.h NextFollower)
         // SIM V3 (height): 3D between the two origins whenever either stands off the ground (the game's GetPosition().GetDistance,
         // iaus/Candidates.cpp:344). With every z at 0 (v2, or a fight with nobody in the air) it is the 2D value of v2, bit for bit.
         [[nodiscard]] static float Dist(const Body& a, const Body& o) { return a.c.z == 0.0f && o.c.z == 0.0f ? std::hypot(a.c.x - o.c.x, a.c.y - o.c.y) : std::hypot(a.c.x - o.c.x, a.c.y - o.c.y, a.c.z - o.c.z); }
