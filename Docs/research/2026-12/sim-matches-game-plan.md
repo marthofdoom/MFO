@@ -358,3 +358,12 @@ Each with a recommended answer. Per the standing rule they go to him as an inter
 - step 7, GPU: `rec.py` builds its commands from the driver. `cover.cpp` has taunt and disengage rules that need boards. `w0/World.h:154`, `:213` read one cost for two purposes.
 - step 8, INI layers compared by script: 0 differences, 208 chain keys, 27 in no INI, 12 INI keys read elsewhere.
 - step 9, plan written. HANDOFF above.
+
+## Owner's ruling 2026-12-22: a posture meter in every world
+
+"Id implement the same system lorerim uses in the sim for EVERY game. Which is essentially a posture meter, it takes stamina and posture to block."
+- Under `--ship game` every world runs `PoiseRules` (Data.h, World.h `PoiseHit`): a list with its own poise config keeps its numbers, the others use LoreRim's as a labelled default. Legacy stays as it is.
+- Missing today and added with it: a blocked blow costs stamina (amount read from the mods LoreRim really runs, with its source), and empty stamina or posture breaks the guard. Foes and followers alike.
+- Why: without a poise mod a blocked power attack never staggers the blocker (World.h:1000), so a raised shield looks free.
+- Check: the final tables of a round are played once more under vanilla stagger rules; nothing may be clearly worse there.
+- Slice SG-4, before round 1.
