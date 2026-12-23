@@ -116,7 +116,7 @@ class Lab:
 def run(truth, sizes=None, **kw):
     """The stage over a lab. -> (lab, stage record)"""
     out = tempfile.mkdtemp(prefix="gear-", dir=os.environ.get("TMPDIR"))
-    was, G.SIZES[False] = G.SIZES[False], dict(G.SIZES[False], **dict(dict(seeds=24, pieces=9, bands=1, regret=24, report=4, gate=24, passes=1, same=2), **(sizes or {})))
+    was, G.SIZES[False] = G.SIZES[False], dict(G.SIZES[False], **dict(dict(seeds=24, pieces=9, bands=1, regret=24, report=4, gate=24, gate_own=24, passes=1, same=2), **(sizes or {})))
     try:
         lab = Lab(truth, out, **kw)
         G.stage(lab)
@@ -218,7 +218,7 @@ class GearRound(unittest.TestCase):
 
     def test_the_seeds_of_two_uses_never_meet(self):
         for z in G.SIZES.values():
-            spans = {"marginal": z["seeds"] * z["passes"], "regret": z["regret"], "report": z["report"], "gate": z["gate"]}
+            spans = {"marginal": z["seeds"] * z["passes"], "regret": z["regret"], "report": z["report"], "gate": max(z["gate"], z["gate_own"])}
             at = sorted((G.SEED0[u], G.SEED0[u] + n) for u, n in spans.items())
             self.assertTrue(all(a[1] <= b[0] for a, b in zip(at, at[1:])))
 
@@ -345,6 +345,16 @@ class GearParts(unittest.TestCase):
         ch = {"ring": [{"id": str(i)} for i in range(8)]}
         ids = [{p["id"] for p in G.fewer(ch, k, "x")["ring"]} for k in (2, 4, 8)]
         self.assertTrue(ids[0] < ids[1] < ids[2])
+
+    def test_the_cost_is_said_for_12_and_for_7_cores(self):
+        T1 = types.SimpleNamespace(A=types.SimpleNamespace(smoke=False, worlds="builtin,LoreRim,Tuxborn,Vanilla"), CONFIGS={"a": [], "b": []}, cells=lambda: list(G.CELLS) + ["c%d" % i for i in range(12)])
+        got = G.estimate_lines(T1, "prep,gear,worth,joint,recalib,summary".split(","))
+        self.assertEqual([l.split()[1] for l in got], ["prep", "gear", "worth", "joint", "total"])
+        hours = [float(re.search(r" ([\d.]+) CPU hours", l).group(1)) for l in got[:-1]]
+        m = re.match(r"ESTIMATE total ([\d.]+) h on 12 cores \(75%\), ([\d.]+) h on 7 \(45%\)", got[-1])
+        self.assertAlmostEqual(float(m.group(1)), sum(hours) / 12, delta=0.1)
+        self.assertAlmostEqual(float(m.group(2)), sum(hours) / 7, delta=0.1)
+        self.assertLess(float(m.group(1)), 24)                          # the brief's ceiling: above it something has to go
 
     def test_what_the_stage_needs_is_said_at_the_start(self):
         ok = dict(ship="game", worlds="builtin,LoreRim", sim_flags="--utility team")

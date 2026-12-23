@@ -3243,3 +3243,58 @@ The split alone costs health (melee on Vanilla 370 to 293 on average over levels
 ### 37.5 For EQ-4
 
 `--gear-swap <slot>=<piece id|none>` puts one piece on the subject, or nothing, after the judge has chosen; what the piece covers comes off; his offers, the other slots, the party and the fight stay. `--gear-report <class>` prints every offer and pick with its id. The world part of the ship line, and so every key made from it, names the file, k, the fitted table and the swap. The driver keys every result by the gear file and refuses a list without one.
+
+## 38. What gear is worth, measured in fights (slice EQ-4, branch `feat/gear-round`, 2026-12-23)
+
+Stage `gear` of `tune_driver.py`, code `tools/iaus_sim/gear_round.py`, first search stage of `rounds/worth.json` (`prep,gear,worth,joint,recalib,summary`). Lists only: the built-in world has no gear. It is a function of the result store, so a stopped round goes on with the same command.
+
+### 38.1 The steps
+
+1. **Marginal table.** Three followers without the classes add-on, three level bands (12-22, 23-33, 34-45), three lists. On the same fights: his own outfit, each slot emptied, and one piece in one slot, up to 8 pieces a slot. Every piece is one that everybody in the band may wear. The strongest of each effect comes first, then pieces spread over the rest.
+2. **Fit.** The simulator says what the judge saw of every outfit (`--gear-facts`, one column a row of the judge's table, unit x column = the judge's worth). J is fitted to those columns within each set of shared fights, errors by set of fights. A row is fitted when its slope is 3 errors above 0. A slope 3 errors BELOW 0, or two followers with opposite clear signs, is held at its default and named. Everything else is "no signal" and keeps its default. It is never read as worth 0. One factor brings J to the judge's units: the fitted rows spread his worths as widely as their defaults did.
+3. **Blocking (MFO-B1122).** The stamina and armor rows with a signal are fitted again with hold 4 / ask 1, hold 1.5 / ask 0.5 and without the stamina refusal, on the same arms. A sign or an order that turns holds the row.
+4. **Margin.** The smallest swap margin without a flip when his numbers move by 3% (`--gear-flip`, MODEL).
+5. **Outfit oracle and regret**, on seeds no fit read. The best measured outfit is played whole, and every judge picks from the same measured pieces. A hood that takes a hooded robe off is charged for the hood alone, the robe is paid in the body slot. The best of many noisy means is mostly luck, so each gain is drawn towards what the fit says of the piece by its own noise (`steadied`).
+6. **Second pass** around the fitted outfits, both passes fitted together, kept only when it lowers the regret by more than its error.
+7. **Reports, never a gate:** regret at 2, 4 and 8 pieces a slot, joining level 10 and 25, the whole party by the table, the mage's dry time.
+8. **Gate:** all 15 cells on the lists, both configurations, held-out places and seeds. No cell worse, the party rows, the three followers gain beyond 2 errors at the round's configuration, not worse than the same switches at default weights, the built-in world the same to the bit.
+
+"Default" (the tuner's shared line) is no cell of the simulator. It is the mean of the three followers, and there is ONE table for everybody.
+
+The table under test dresses the measured follower alone. His companions, the player among them, wear the shipped judge's pick in every arm (owner, 2026-12-23, MFO-B1144).
+
+### 38.2 What is not fitted
+
+`castingLead` is held at 1, it moves the magicka and school rows together (MFO-B1132). Carry weight, the other skills and disease resistance are read by no fight. A shield has no price from this round: no classless cell carries one.
+
+### 38.3 Where the table goes
+
+`final_sets()` carries it, so potions, the joint and its oracle gate play followers dressed by it. The joint also checks the potions on followers the SHIPPED judge dresses, because that is what the game does until EQ-6. `<round>/gear.txt` holds the table and the summary says why it is not live: no shipped game reads it before EQ-5 (loader) and EQ-6 (judge). `live/table.py` refuses a `gear.*` row, `rounds/worth.json` does not list it under `ships`.
+
+A limit: the potion search trains on the built-in world, where nobody is dressed. There the gear table changes nothing, and potions meet it in the cross-world and held-out checks on the lists.
+
+### 38.4 The pilot (2026-12-23, no result)
+
+LoreRim, levels 23 to 33, 120 pieces, 64 seeds, one pass, 30,560 seed runs. Slopes in J a unit of the judge's worth, error in brackets.
+
+| Row | Slope | Errors above 0 | Verdict |
+|---|---|---|---|
+| armorWeight | +0.0027 (0.0006) | 4.4 | signal (fighter +0.0068, archer +0.0020) |
+| unitSkill | +0.050 (0.020) | 2.6 | no signal yet |
+| unitArmorRating | +0.0020 (0.0009) | 2.3 | no signal yet |
+| unitStaminaRateMult | +0.0007 (0.0003) | 2.0 | no signal yet |
+| unitMagicka | +0.022 (0.013) | 1.6 | no signal yet |
+| the other nine measured | | below 1.4 | no signal |
+| flat health, stamina and magicka rates | | | no piece there has them |
+
+The full round has 18 times these fights, so errors about 4 times smaller: 1.6 becomes about 6.8 if the effect is real.
+
+Regret, the best measured outfit ahead by: shipped judge 0.71 J (0.39), the ruled switches at default weights 0.50 (0.37). With one row fitted the table IS the default weights, because a single row has nothing to be compared with. So the pilot says nothing of what the fit adds. The switches over the shipped judge: +0.21 (0.28) on the measured pieces, +0.08 (0.28) on his own offers, joined at 25 +0.78 (0.28), at 10 +0.22 (0.29). The mage is out of magicka 7.0% of a fight with the shipped judge, 5.9% with the switches. Gate at 16 seeds: not passed (-0.06, 0.66).
+
+Gear moves J by a few tenths. The gate sees a gain of about 0.2 J at its 288 seeds a follower. A smaller one does not ship, and the report says so.
+
+Blocking: armorWeight keeps sign and order under all three other models (+0.0028, +0.0023, +0.0028), nothing held.
+
+### 38.5 Cost
+
+Printed by the driver at the start, or alone with `--estimate`. From timed runs of 2026-12-23. CPU hours: prep 18, gear 38.6 (marginal 7.3 a pass, blocking 14.6, regret 1.1 a pass, reports 3.1, gate 4.2), worth 25, joint 80 (its oracle gate, casters above all), recalib about 0. In all about 13.5 h on 12 cores and 23 h on 7.

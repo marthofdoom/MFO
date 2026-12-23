@@ -44,9 +44,10 @@ BLOCKING = {"hold4-ask1": ("gearrun.ship.ownGuardHold=4", "gearrun.ship.ownGuard
 GUARD_ROWS = ("unitStamina", "unitStaminaRate", "unitStaminaRateMult", "unitArmorRating", "armorWeight")   # what blocking can move: stamina, armor and shield (no classless cell carries a shield)
 SIGNAL_Z = 3.0          # a row is fitted when its slope is this many errors above 0: with 17 rows about 1 chance in 40 that one of them is noise
 FLIP_FALLBACK = 0.3     # the widest margin the flip test tries; used, and said, when even it flips
-# seeds: the marginal arms a pass; pieces: the most a slot; regret, report, gate: seeds of those arms. Seeds of one use are read by no other.
-SIZES = {False: dict(seeds=64, pieces=8, bands=3, regret=128, report=128, gate=96, passes=2, same=8),
-         True: dict(seeds=3, pieces=1, bands=1, regret=3, report=2, gate=2, passes=1, same=1)}
+# seeds: the marginal arms a pass; pieces: the most a slot; regret, report, gate: seeds of those arms (gate_own: of the three followers, whose GAIN the gate asks for: the pilot's
+# error says 288 seeds on three lists see a gain of about 0.2 J). Seeds of one use are read by no other.
+SIZES = {False: dict(seeds=64, pieces=8, bands=3, regret=128, report=128, gate=96, gate_own=288, passes=2, same=8),
+         True: dict(seeds=3, pieces=1, bands=1, regret=3, report=2, gate=2, gate_own=2, passes=1, same=1)}
 SEED0 = {"marginal": 20001, "regret": 24001, "report": 26001, "gate": 28001}
 NOT_SHIPPED = ("gear.txt is written beside this summary and NOT into the live tuning files: no shipped game reads it before EQ-5 (the loader of gear.txt) and EQ-6 (the judge in the "
                "game). A file the game ignores would look like a change that did nothing.")
@@ -354,8 +355,9 @@ def fewer(chosen, k, key):
 # CPU seconds of one seed (48 fights), of a classless cell and of a class cell (the evoker alone costs 4 to 5), MEASURED 2026-12-23 on this machine with 13 runs side by side.
 # Tuxborn was not measured: LoreRim's.
 SEED_CPU = {"LoreRim": (0.31, 0.80), "Tuxborn": (0.31, 0.80), "Vanilla": (0.21, 0.91), "builtin": (0.19, 0.69)}
-# CPU hours of the round's other stages at 15 cells and four worlds (estimate_lines), with where each number is from.
-OTHER_HOURS = {}
+# CPU hours of the round's other stages at 15 cells and four worlds (estimate_lines). prep: two seeds of the potion table timed, times its seeds. worth: the 70000 fresh seed runs of
+# the round of 2026-11-25 at today's cost of a seed. joint: nearly all of it is the oracle gate, 720 oracle runs, one of each cell and world timed.
+OTHER_HOURS = {"prep": 18.0, "worth": 25.0, "joint": 80.0}
 SLOTS_WORN = 6                                        # no classless cell carries a shield
 
 
@@ -374,7 +376,7 @@ def plan(T):
         out += [("regret %d" % (p + 1), each(base * 4 * z["regret"]), {})]
     out += [("reports", each(base * 9 * z["report"] + len(CELLS) * 8 * z["report"]), {})]
     cfg = len(T.CONFIGS)
-    out += [("gate", each(len(CELLS) * (2 * cfg + 1) * z["gate"]), each(others * 2 * cfg * z["gate"]))]
+    out += [("gate", each(len(CELLS) * (2 * cfg + 1) * z["gate_own"]), each(others * 2 * cfg * z["gate"]))]
     return out
 
 
@@ -392,13 +394,13 @@ def estimate_lines(T, stages):
             out.append("ESTIMATE gear %.1f CPU hours: %s" % (h, ", ".join("%s %.1f" % (n, c / 3600.0) for n, c in steps)))
         elif s in OTHER_HOURS and not T.A.smoke:
             h = OTHER_HOURS[s]
-            out.append("ESTIMATE %s %.1f CPU hours (measured in an earlier round)" % (s, h))
+            out.append("ESTIMATE %s %.1f CPU hours (from timed samples)" % (s, h))
         else:
             continue
         out[-1] += "; %.1f h on 12 cores, %.1f h on 7" % (h / 12.0, h / 7.0)
         total += h
     if out:
-        out.append("ESTIMATE total %.1f h on 12 cores (75%%), %.1f h on 7 (45%%)%s" % (total / 12.0, total / 7.0, "" if T.A.smoke else "; the longest it can take: a second pass that is not needed is not played"))
+        out.append("ESTIMATE total %.1f h on 12 cores (75%%), %.1f h on 7 (45%%)%s" % (total / 12.0, total / 7.0, "" if T.A.smoke else "; about: the oracle runs of the joint differ a lot from fight to fight"))
     return out
 
 
@@ -669,20 +671,19 @@ class Round:
         """THE EXISTING GATE'S RULES ON THE LISTS (the driver's own judge and joint train on the built-in world, where nobody is dressed): held-out places and books, fresh seeds, every
         cell of the round at every configuration, the subject alone changing his table. -> {"ok", "why", ...}"""
         T, z, why = self.T, self.z, []
-        fitted, seeds = ",".join(table_sets(table, margin)), self.seeds("gate")
+        fitted, seeds = ",".join(table_sets(table, margin)), lambda c: self.seeds("gate", z["gate_own" if c in CELLS else "gate"])
         hold, names = T.hold_bin(), list(T.CONFIGS)
         keys = [(w, c, g) for w in self.worlds for c in T.cells() for g in names]
-        reqs = [self.req(k, s, seeds, binary=hold, cfg=k[2]) for k in keys for s in ("", fitted)]
+        reqs = [self.req(k, s, seeds(k[1]), binary=hold, cfg=k[2]) for k in keys for s in ("", fitted)]
         extra = [(w, c) for w in self.worlds for c in CELLS]
-        reqs += [self.req(k, ",".join(table_sets(*dflt)), seeds, binary=hold) for k in extra]
+        reqs += [self.req(k, ",".join(table_sets(*dflt)), seeds(k[1]), binary=hold) for k in extra]
         got = self.bar.run("gate", reqs)
         a = {k: got[2 * i] for i, k in enumerate(keys)}
         b = {k: got[2 * i + 1] for i, k in enumerate(keys)}
         d0 = dict(zip(extra, got[2 * len(keys):]))
         per = {(c, g): [x for w in self.worlds for x in pair(a[(w, c, g)], b[(w, c, g)])] for c in T.cells() for g in names}
-        by_world = {(c, w): [x for g in names for x in pair(a[(w, c, g)], b[(w, c, g)])] for c in T.cells() for w in self.worlds}
         cells = {k: T.mse(v) for k, v in per.items()}
-        worlds = {(c, w): T.mse([sum(x) / len(x) for x in zip(*[pair(a[(w, c, g)], b[(w, c, g)]) for g in names])]) for c, w in by_world}
+        worlds = {(c, w): T.mse([sum(x) / len(x) for x in zip(*[pair(a[(w, c, g)], b[(w, c, g)]) for g in names])]) for c in T.cells() for w in self.worlds}
         for fam in (cells, worlds):   # Holm over each family, so many quiet cells do not refuse a good table by chance; the hard band as everywhere
             low = T.holm({k: T.p_rise(-d, se) for k, (d, se) in fam.items()}, T.ORACLE_GATE_ALPHA)
             for k, (d, se) in sorted(fam.items()):
@@ -708,7 +709,7 @@ class Round:
         if moved:
             why.append("the built-in world has no gear and still moved: %s" % ", ".join(moved))
         r3 = lambda v: [round(x, 3) for x in v]
-        return {"ok": not why, "why": "; ".join(why), "seeds": [seeds[0], seeds[-1]], "places": "held out", "cells": {"/".join(k): r3(v) for k, v in cells.items()}, "worlds": {"/".join(k): r3(v) for k, v in worlds.items()},
+        return {"ok": not why, "why": "; ".join(why), "seeds": [seeds(CELLS[0])[0], seeds(CELLS[0])[-1]], "places": "held out", "cells": {"/".join(k): r3(v) for k, v in cells.items()}, "worlds": {"/".join(k): r3(v) for k, v in worlds.items()},
                 "classless": {g: r3(v) for g, v in mean.items()}, "over_default_weights": r3(over), "builtin_same": not moved}
 
 
