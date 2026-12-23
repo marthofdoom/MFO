@@ -1,5 +1,7 @@
 # The GPU simulator from the ground up: what must be computed, the engine, one source of rules, the build
 
+> **OWNER 2026-12-22, after bench B3: "Processor first, card later".** The first base round runs on the processor. W-a to W-c, T1, M1, M2 and O1 are PARKED until the pilot has measured the real times. R1 and the fit on the dense text go on, processor first with the card as a switch. The window server, E0, Q1, Q2 and C1 are dropped. Numbers: `iaus-sim-v4.md` 33.
+
 > **2026-12-22: the oracle check's question is redesigned in `base-master-rounds-plan.md`** (decision 11). E0 and Q1 go, O1 shrinks to a label server, and its review adds a "window server" for the movement windows. Read that plan's head note with this one's sections 5, 7 and 9.
 
 Plan only. No code is in this change. Author: Fable (planner), 2026-12-21, against `origin/main` `319ab486`.
