@@ -233,7 +233,7 @@ class ShipConfig(unittest.TestCase):
             for name, l in lines[mode].items():
                 self.assertEqual(l[l.index("--ship") + 1], mode, name)
                 sets = l[l.index("--ship-set") + 1] if "--ship-set" in l else ""
-                self.assertEqual(sets, {"extra.taunt": "taunt=on", "extra.taunt-mortal": "taunt=on", "extra.legacy-roads": "sneakInCombat=on,hideRoad=on"}.get(name, ""), name)
+                self.assertEqual(sets, {"extra.taunt": "taunt=on", "extra.taunt-mortal": "taunt=on,fillMortal=on", "extra.legacy-roads": "sneakInCombat=on,hideRoad=on"}.get(name, ""), name)
         last = lambda l: [y for x, y in zip(l, l[1:]) if x == "--ship"][-1]
         for mode, gate in (("game", "target"), ("target", "game")):
             for name, l in lines[mode].items():

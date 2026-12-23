@@ -24,7 +24,7 @@ TANKS = "knight,great-knight,warrior,mercenary,templar,melee-off"   # the cells 
 EXTRA = {                                                           # name: (cells, switches of the lab[, switches of the ship table])
     "scroll": (MIXED, ["--scroll-road"]), "roads": (MIXED, ["--roads", "ground,block,bash"]), "regroup": (MIXED, ["--regroup-road"]), "decast": (MIXED, ["--decast-road"]),
     "mortal": (MIXED, ["--follower-death"]), "all": (MIXED, ["--scroll-road", "--roads", "ground,block,bash", "--regroup-road", "--decast-road", "--follower-death"]),
-    "taunt": (TANKS, [], "taunt=on"), "taunt-mortal": (TANKS, ["--follower-death"], "taunt=on"),   # bTaunt ships OFF: "foe taunted", "taunt busy", "mortal taunt"
+    "taunt": (TANKS, [], "taunt=on"), "taunt-mortal": (TANKS, ["--follower-death"], "taunt=on,fillMortal=on"),   # bTaunt and bIausFillMortal ship OFF: "foe taunted", "taunt busy", "mortal", "mortal taunt"
     "legacy-roads": (MIXED + ",mage,conjurer,warlock", [], "sneakInCombat=on,hideRoad=on"),                     # both stealth keys ship OFF: "disengage: hide run", "disengage: flee", the hold row
     "allstrict": (MIXED, ["--scroll-road", "--roads", "ground,block,bash", "--regroup-road", "--decast-road", "--follower-death"] + STRICT),
 }
