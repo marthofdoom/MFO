@@ -746,7 +746,7 @@ namespace MFO::SelfTest {
             }
             PostFixtureCleanup(a_run.token, d->id);
             if (a_step.v == Verdict::Info && a_step.evidence.starts_with("SKIP: NOT SERVED")) Repeat::Give(d->id, a_step.evidence);
-            Repeat::Ended(d->id, a_run.elapsed);
+            if (a_countRetry) Repeat::Ended(d->id, a_run.elapsed);   // a spawn-gate refusal is about the place: its own cap (kRefusalCap) retires it
             if (retireWord) {
                 Retire(d, a_id, retireWord, retireWhy);
                 LogPending(std::format("after {} was retired", d->id).c_str(), false);
