@@ -444,9 +444,8 @@ namespace Sim {
             const float dx = x.c.x - tg->c.x, dy = x.c.y - tg->c.y, l = std::max(1.0f, std::hypot(dx, dy));
             c.goalX = x.c.x + dx / l * 500.0f; c.goalY = x.c.y + dy / l * 500.0f; c.moveUntil = F.now + 2.0; c.sprint = false; c.moveFight = false; if (subj) ++t.grounds; return Fired::Yes; }
         case Family::Block: {
-            const auto pays = [&]() { const Body* f = F.Find(c.steer ? c.steer : x.c.targetId); if (!f || f->Party() || !Fight::Up(*f)) { f = nullptr; for (const Body& o : F.b) if (o.role == Role::Foe && Fight::Up(o) && (!f || Fight::Dist(x, o) < Fight::Dist(x, *f))) f = &o; }
-                const bool ok = F.CanGuard(x, f); if (!ok && subj) ++t.blkNoSp; return ok; };   // guardBreak: the foe he faces, else the nearest. Another reason than the rest after a hold (T4)
-            if (!g_t2.block) { if (bodyHeld || !pays()) return Fired::Declined; x.act = Act::Block; x.blockUntil = F.now + 1.5; x.actEnd = x.blockUntil; x.hitAt = -1; x.actIaus = true; x.c.blocking = true; if (subj) ++t.blocks; return Fired::Yes; }   // the lab's own 1.5 s guard of section 26 (--roads block before batch S)
+            // No stamina is asked at the raise: MFO's hold asks none (Harbinger CombatMoveBlock.cpp CannotGuard), and it ends when a blow leaves him none (World.h PayBlock). No dead loop: each raise meets one blow, then the rest.
+            if (!g_t2.block) { if (bodyHeld) return Fired::Declined; x.act = Act::Block; x.blockUntil = F.now + 1.5; x.actEnd = x.blockUntil; x.hitAt = -1; x.actIaus = true; x.c.blocking = true; if (subj) ++t.blocks; return Fired::Yes; }   // the lab's own 1.5 s guard of section 26 (--roads block before batch S)
             // THE HELD GUARD (Harbinger ch.31 kCombatMove_Block, ABI v43; apmf/BlockClaims.cpp, Q-melee-1 / Q-melee-3). FACT (that file and
             // MFO.ini): one raise holds fBlockHoldSeconds (Data.h g_blockHold); asking again past 60% of the window renews it, at most once
             // (kMaxRenewals), and after ANY hold ends no new guard is asked for 1.5 s (kRest). While it stands his own offense does not
@@ -456,7 +455,7 @@ namespace Sim {
                 if (c.blockRenewals >= 1 || F.now < x.blockUntil - 0.4 * static_cast<double>(g_blockHold)) return Fired::Declined;
                 ++c.blockRenewals; x.blockUntil = F.now + static_cast<double>(g_blockHold); x.actEnd = x.blockUntil; c.blockRestUntil = x.blockUntil + 1.5; if (subj) ++t.blockRenewals; return Fired::Yes;
             }
-            if (bodyHeld || F.now < c.blockRestUntil || !x.spec->melee.Has() || !pays()) return Fired::Declined;
+            if (bodyHeld || F.now < c.blockRestUntil || !x.spec->melee.Has()) return Fired::Declined;
             x.act = Act::Block; x.blockUntil = F.now + static_cast<double>(g_blockHold); x.actEnd = x.blockUntil; x.hitAt = -1; x.actIaus = true; x.c.blocking = true; c.blockRenewals = 0; c.blockRestUntil = x.blockUntil + 1.5;
             if (subj) ++t.blocks; return Fired::Yes; }
         case Family::Decast: {   // S4: the light is ended at once (MODEL of the G6 call), hands free

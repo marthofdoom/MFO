@@ -179,7 +179,7 @@ namespace Sim {
     //   fStaminaBlockBase + fStaminaBlockDmgMult x blocked share x that damage + fStaminaBlockStaggerMult x the blow's stagger, taken only while the blocker has stamina. Not yet seen running in the game.
     // g_blockStaggerTerm = that stagger figure. MODEL 0: a plain swing's attack record has none, a power attack's is not modelled (the Deck line of the plan's section 5 settles it).
     // g_posture 0 = off, the vanilla stagger model everywhere; 1 = list, a list's own Chocolate Poise and nothing elsewhere; 2 = all, a world without one gets LoreRim's (kPostureDefault).
-    // g_guardBreak 1 = MODEL, the owner's rule and no engine source: a blocked hit that leaves him no stamina drops the guard, and no guard goes up while he cannot pay one plain blow.
+    // g_guardBreak 1 = MODEL, the owner's rule and no engine source: a blocked hit that leaves him no stamina drops the guard, and his own AI raises none while he cannot pay one plain blow. The drop at 0 is also what Harbinger calls the engine's own rule (CombatMoveBlock.cpp:447); MFO's held guard asks no stamina at the raise there, nor here.
     inline int   g_blockStamina = 0, g_posture = 1, g_guardBreak = 0;
     inline float g_blockStaggerTerm = 0.0f;
     // A FIGHTER'S OWN GUARD (iaus-sim-v4.md 36.7), followers and foes alike; the player model is a person, his is the lab's. 0 = lab: a roll of the lab's own when a foe's swing starts at an idle

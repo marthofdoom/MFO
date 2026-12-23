@@ -1701,7 +1701,7 @@ def knight_floor(world, cls, curves, sets=None, report=False):
     out = {} if taunt else {"measured": False, "why": "taunt off", "guardAll": {}}
     for cfg in shipcfg.pair():
         num = den = 0.0
-        why, all_rows = [0.0] * (6 if shipcfg.STATE["mode"] == "legacy" else 7), []   # the 7th: guardBreak, no stamina to pay a blow with
+        why, all_rows = [0.0] * (6 if shipcfg.STATE["mode"] == "legacy" else 7), []   # the 7th: guardBreak, free but his stamina is empty
         def one(seed):
             cmd = [A.bin, "--no-json", "--threads", "1", "--classes", cls, "--seed", str(seed), "--fights", "8", "--rating", "0", "--guard-why", "--baseline", "/dev/stdout"] + world_args(world) + CONFIGS[cfg]
             for c in curves:

@@ -319,7 +319,7 @@ namespace Sim {
         // blow came from outside the arc (incArc), no guard up when it landed (incDown).
         long   inc = 0, incGuard = 0, incArc = 0, incDown = 0;
         // THE PRICE OF A BLOCKED HIT (PayBlock): blows met by his guard, his stamina share when they landed, the stamina they took, the guards that broke; blkAll / brkAll the same for
-        // everybody in the fight; blkNoSp: guards he asked for and could not pay (Policy.h Family::Block). Printed only with blockStamina or guardBreak on.
+        // everybody in the fight; blkNoSp: guards his own AI wanted and could not pay (OwnGuard). Printed only with blockStamina or guardBreak on.
         long   blk = 0, brk = 0, blkAll = 0, brkAll = 0, blkNoSp = 0; double blkSp = 0, blkCost = 0;
         // HIS OWN AI'S GUARD (g_ownGuard): the guards the subject's AI raised; melee blows that landed on a man with something to block with, and those a guard met: followers, then foes, each with a shield / two-handed / one-handed.
         long   ownGuards = 0, metN[6] = {}, metG[6] = {};
@@ -976,7 +976,7 @@ namespace Sim {
         // Stamina for a hit of `dmg` (the real blow: with the attacker's dmgScale, before the block and before armor) of which `share` is blocked.
         [[nodiscard]] float BlockCost(float dmg, float share) const { const Rules& r = D->rules; return r.staBlockBase + r.staBlockDmg * share * dmg + r.staBlockStagger * g_blockStaggerTerm; }
         [[nodiscard]] float BashCost() const { return g_blockStamina ? D->rules.staBash : 20.0f; }
-        // May he raise a guard against that foe (none = nobody he faces)? MODEL guardBreak: not without stamina for one plain blow of it.
+        // May his OWN AI raise a guard against that foe (OwnGuard, the lab's roll in StartSwing)? MODEL guardBreak: not without stamina for one plain blow of it. MFO's held guard does not ask (Policy.h Family::Block).
         [[nodiscard]] bool CanGuard(const Body& d, const Body* foe) const {
             if (!g_guardBreak) return true;
             if (!(d.c.sp > 0.0f)) return false;
@@ -1062,8 +1062,8 @@ namespace Sim {
             if (a.ctl == 0) { ++t.wpnHits; if (sneakAtk) ++t.sneakHits; if (flankAtk) ++t.flankHits; if (!t.firstHits) { t.firstHits = 1; t.sneakOpens = sneakAtk ? 1 : 0; } }
             if (d.ctl == 0 && !ranged && a.role == Role::Foe) { int held = 0; for (const Body& o : b) if (o.role == Role::Foe && Up(o) && o.tauntBy == d.c.id && now < o.tauntUntil) ++held;
                 if (held >= 2) { ++t.inc2; if (now < d.blockUntil) ++t.guard2;
-                    else { const Ctl& dc = ctl[0];   // WHY the blow found no guard (--guard-why): 0 staggered, 1 the rest after a hold, 2 hurt with a potion (drink first), 3 drinking, 4 mid blow / other action, 5 free, 6 no stamina to pay a blow with (guardBreak)
-                        const int why = now < d.staggerUntil ? 0 : now < dc.blockRestUntil ? 1 : d.act == Act::Drink && now < d.actEnd ? 3 : (d.c.hp < dc.gate.drinkHealthLine * d.c.hpMax && dc.book.kit.potionsHealth > 0) ? 2 : now < d.actEnd ? 4 : CanGuard(d, &a) ? 5 : 6;
+                    else { const Ctl& dc = ctl[0];   // WHY the blow found no guard (--guard-why): 0 staggered, 1 the rest after a hold, 2 hurt with a potion (drink first), 3 drinking, 4 mid blow / other action, 5 free, 6 free, but his stamina is empty (guardBreak)
+                        const int why = now < d.staggerUntil ? 0 : now < dc.blockRestUntil ? 1 : d.act == Act::Drink && now < d.actEnd ? 3 : (d.c.hp < dc.gate.drinkHealthLine * d.c.hpMax && dc.book.kit.potionsHealth > 0) ? 2 : now < d.actEnd ? 4 : !g_guardBreak || d.c.sp > 0.0f ? 5 : 6;
                         ++t.ung2[why]; } } }   // Q-S-5 tally (the guard is up when the blow lands: the same test as the block below)
             // SIM V3 (blockdir): the guard covers an arc in front of him (InArc). Every melee blow a foe lands on the subject is tallied by what it met.
             const bool guardUp = now < d.blockUntil && !ranged, inArc = !g_v3.blockdir || InArc(d, a);
