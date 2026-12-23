@@ -28,16 +28,17 @@ D = "2026-12-22"
 
 ROWS = [
     # -- fight: bound to a switch of the simulator --------------------------------------------------------------------------------
-    Row("bIausHideRoad", "fight", sim="stealth", target=ON, needs="F2b"),            # hide run, flee, back-off, step
-    Row("bSneakInCombat", "fight", sim="stealth"),                                   # card G1: the stance held through a fight
+    Row("bIausHideRoad", "fight", sim="hideRoad", target=ON, needs="F2b"),            # hide run, flee, back-off, step
+    Row("bSneakInCombat", "fight", sim="sneakInCombat"),                             # card G1: the stance held through a fight
     Row("bIausBashRoad", "fight", sim="bashRoad", requires=("bIausFillCasting",)),   # the bash's main input is "the foe is casting"
     Row("bIausGroundRoad", "fight", sim="groundRoad"),
     Row("bIausSpellRange", "fight", sim="spellRange"),
     Row("bIausFillSwing", "fight", sim="fillSwing"),
-    Row("bIausFillArmor", "fight", sim="estimates"),
-    Row("bIausFillHit", "fight", sim="estimates"),
-    Row("bIausFillLoss", "fight", sim="estimates"),
-    Row("bIausFillSpells", "fight", sim="estimates"),
+    Row("bIausFillCasting", "fight", sim="fillCasting"),                             # inert while the bash road is OFF
+    Row("bIausFillArmor", "fight", sim="fillArmor"),
+    Row("bIausFillHit", "fight", sim="fillHit"),
+    Row("bIausFillLoss", "fight", sim="fillLoss"),
+    Row("bIausFillSpells", "fight", sim="fillSpells"),
     Row("bIausFillMortal", "fight", sim="fillMortal"),
     Row("bIausReachLearn", "fight", sim="reachLearn"),
     Row("bTaunt", "fight", sim="taunt"),                                             # OFF: the engine refuses the idle; ON with the shield bash (diag-taunt.md S-T2)
@@ -51,25 +52,25 @@ ROWS = [
     Row("bAimBudget", "fight", sim="aimBudget"),
     Row("bClassStyles", "fight", sim="classStyles"),
     Row("bClassAttackMix", "fight", sim="classStyles"),
+    # numbers the simulator holds itself (Data.h); a change in the game fails the check until the table is written again
+    Row("fChaseMin", "fight", sim="chaseMin"),
+    Row("fChaseMax", "fight", sim="chaseMax"),
+    Row("fLeashMin", "fight", sim="leashMin"),
+    Row("fLeashMax", "fight", sim="leashMax"),
+    Row("fClassLeashMult", "fight", sim="classLeash"),
+    Row("fAversionConjurer", "fight", sim="aversionConjurer"),
+    Row("fAversionHealer", "fight", sim="aversionHealer"),
+    Row("iAimBudgetArcher", "fight", sim="aimArcher"),
+    Row("iAimBudgetScout", "fight", sim="aimScout"),
+    Row("iAimBudgetWitchhunter", "fight", sim="aimWitchhunter"),
+    Row("iAimBudgetRanger", "fight", sim="aimRanger"),
+    Row("iAimBudgetJaqspur", "fight", sim="aimJaqspur"),
+    Row("fBlockHoldSeconds", "fight", sim="blockHold"),
+    Row("fTauntDuration", "fight", sim="tauntDuration"),
+    Row("fSuppressWindow", "fight", sim="suppressWindow"),
 
     # -- unmodelled: no switch in the simulator (yet) -----------------------------------------------------------------------------
-    Row("bIausFillCasting", "unmodelled", note="the lab always fills it (Policy.h MakeSnapshot); inert while the bash road is OFF; its switch is slice SG-4", since=D),
-    Row("fLeashMin", "unmodelled", note="the lab's leash is a constant 2256 (Setup.h kLeashBase), this number is its floor; slice SG-4", since=D, lab="512"),
-    Row("fLeashMax", "unmodelled", note="the lab's leash is a constant 2256, the middle of the game's range; slice SG-4", since=D, lab="4000"),
-    Row("fClassLeashMult", "unmodelled", note="a copy in Setup.h kClassLeashMult; slice SG-4", since=D, lab="0.5"),
-    Row("fChaseMin", "unmodelled", note="a copy in World.h ChaseCap; slice SG-4", since=D, lab="600"),
-    Row("fChaseMax", "unmodelled", note="a copy in World.h ChaseCap; slice SG-4", since=D, lab="3000"),
-    Row("fAversionConjurer", "unmodelled", note="a copy in RealClasses.cpp; slice SG-4", since=D, lab="0.25"),
-    Row("fAversionHealer", "unmodelled", note="a copy in RealClasses.cpp; slice SG-4", since=D, lab="0.25"),
-    Row("iAimBudgetArcher", "unmodelled", note="a copy in RealClasses.cpp; slice SG-4", since=D, lab="5"),
-    Row("iAimBudgetScout", "unmodelled", note="a copy in RealClasses.cpp; slice SG-4", since=D, lab="4"),
-    Row("iAimBudgetWitchhunter", "unmodelled", note="a copy in RealClasses.cpp; slice SG-4", since=D, lab="4"),
-    Row("iAimBudgetRanger", "unmodelled", note="a copy in RealClasses.cpp; slice SG-4", since=D, lab="3"),
-    Row("iAimBudgetJaqspur", "unmodelled", note="a copy in RealClasses.cpp; slice SG-4", since=D, lab="1"),
-    Row("fBlockHoldSeconds", "unmodelled", note="a copy in Policy.h (Family::Block); slice SG-4", since=D, lab="2.5"),
-    Row("fTauntDuration", "unmodelled", note="a copy in World.h TM::tauntDur; slice SG-4", since=D, lab="15"),
     Row("fMeleeReach", "unmodelled", note="a copy in World.h kReachSeedEdge; the snapshot's own meleeReach default", since=D, lab="200"),
-    Row("fSuppressWindow", "unmodelled", note="the IAUS commitment window (iaus/Engine.cpp MakeTick); a copy in Setup.h (c.window); slice SG-4", since=D, lab="1.5"),
     Row("fHealApproachRadius", "unmodelled", note="the heal walk's radius (CombatApproach.cpp); the lab's World / Policy / Setup / Data have no such number", since=D, lab="384"),
     Row("bIausRunOrderRoad", "unmodelled", note="M2: a run played as a strict move order; the lab plays its runs the plain way (K2 owns the model)", since=D, lab=OFF),
     Row("bPowerAttackEngineRoad", "unmodelled", note="the engine's real power attack; the lab's power attack is always the real one", since=D, lab=ON),
@@ -91,13 +92,12 @@ ROWS = [
 # A SWITCH OF THE SIMULATOR WITH NO INI KEY: a rule of the engine the lab had wrong, kept switchable so that legacy stays what it was and the fix can be measured alone.
 # sim name -> (the engine's value as the simulator prints it, the number ShippedGame.h holds, why). `--ship game` and `--ship target` both play it.
 MODEL = {"costCurve": ("engine", 1, "the engine's skill cost curve (id 26505, cast/CostParity.h Factor) for every caster; lab = the shape before SG-3"),
-         "novicePerk": ("on", 1, "the novice cost perk of a school asks for no skill, so a follower holds it (moves his book too); off = the lab before SG-3")}
+         "novicePerk": ("on", 1, "the novice cost perk of a school asks for no skill, so a follower holds it (moves his book too); off = the lab before SG-3"),
+         "leash": ("confidence", 1, "the pursuit leash is his confidence between fLeashMin and fLeashMax (Confidence.h LeashRadius), times the class factor; lab = 2256 all fight")}
 
 # ONE SWITCH OF THE SIMULATOR FOR SEVERAL KEYS: sim name -> {the keys' values, in ROWS order: the switch's value}. A combination that is not
-# here cannot be played: the check fails for the game's own values, and `--ship game | target` refuses to run. Slice SG-4 splits all of them.
+# here cannot be played: the check fails for the game's own values, and `--ship game | target` refuses to run. (SG-4 split the stealth roads and the estimates.)
 JOINT = {
-    "stealth": {(OFF, OFF): "0", (OFF, ON): "2", (ON, ON): "3"},                      # (bIausHideRoad, bSneakInCombat) -> World.h g_stealth. Hide road ON with sneak OFF: SG-4
-    "estimates": {(ON,) * 4: ON, (OFF,) * 4: OFF},                                     # Policy.h F.estimates fills all four or none
     "classStyles": {(ON, ON): ON, (OFF, OFF): OFF},                                    # Data.h T2::c8 is the class style and the power share in one
 }
 
@@ -126,6 +126,32 @@ bSpeechPricing bMerchantPerkBypass xMerchantPerkID bMageWearRobes bWearHelmets b
 bAutoRetreat bEngageOnSightSneaking fEngageOnSightRange sEngageOnSightSkip bMagicLoadout bMageDaggersOnly bBeastHeadFix
 bRapportToasts iMinPotionMag fTravelRadius fLooseAcquireDist fBatchLinger fExcursionMax fNavmeshGate iTravelGait iErrandGait
 """.split()
+
+# RULES OF THE GAME WITH NO INI KEY whose numbers the simulator copies: (native file, the text with one group, the number copied, where the simulator has it).
+# The check fails when the native number moves or the text is gone: change the simulator THERE, then the number here. TO ADD A COPIED CONSTANT: one row.
+_N = r"(-?[0-9.]+)f?"
+CONSTS = [
+    ("native/Confidence.h", r"kFightMultMax\s*=\s*" + _N, 0.90, "World.h ConfidenceOf"),
+    ("native/Confidence.h", r"kFightMultMin\s*=\s*" + _N, 0.15, "World.h ConfidenceOf"),
+    ("native/Confidence.h", r"kFightLoadStep\s*=\s*" + _N, 0.25, "World.h ConfidenceOf"),
+    ("native/Confidence.h", r"return " + _N + r" \* hp \+ 0\.25f \* st;", 0.75, "World.h ConfidenceOf"),
+    ("native/Confidence.h", r"kTrendRing\s*=\s*" + _N, 32, "World.h NoteTrend, ConfidenceOf"),
+    ("native/Confidence.h", r"kTrendMinStep\s*=\s*" + _N, 0.25, "World.h NoteTrend"),
+    ("native/Confidence.h", r"kTrendMaxGap\s*=\s*" + _N, 10, "World.h NoteTrend"),
+    ("native/Confidence.h", r"kTrendWindow\s*=\s*" + _N, 5, "World.h ConfidenceOf"),
+    ("native/Confidence.h", r"max\(kTrendWindow, " + _N + r" \* \(nw\.t - nw1\.t\)\)", 2.5, "World.h ConfidenceOf"),
+    ("native/Confidence.h", r"kTrendMinSpan\s*=\s*" + _N, 1, "World.h ConfidenceOf"),
+    ("native/Confidence.h", r"kTrendTtdSafe\s*=\s*" + _N, 20, "World.h ConfidenceOf"),
+    ("native/Confidence.h", r"kTrendFloor\s*=\s*" + _N, 0.30, "World.h ConfidenceOf"),
+    ("native/Confidence.h", r"kTrendBurstCap\s*=\s*" + _N, 0.25, "World.h ConfidenceOf"),
+    ("native/Confidence.h", r"kTrendRateEps\s*=\s*" + _N, 0.002, "World.h ConfidenceOf"),
+    ("native/CombatSense.h", r"kFoeWeightMin\s*=\s*" + _N, 0.5, "World.h ConfidenceOf"),
+    ("native/CombatSense.h", r"kFoeWeightMax\s*=\s*" + _N, 2, "World.h ConfidenceOf"),
+    ("native/iaus/Engine.cpp", r"\(" + _N + r" \+ 0\.24 \* static_cast<double>\(Temperament\(", 0.88, "Setup.h, the commitment window"),
+    ("native/apmf/BlockClaims.cpp", r"kMaxRenewals\s*=\s*" + _N, 1, "Policy.h Family::Block"),
+    ("native/apmf/BlockClaims.cpp", r"elapsed < r\.holdS \* " + _N, 0.6, "Policy.h Family::Block (0.4 of the hold left)"),
+    ("native/Concealment.cpp", r"kBlowFlightMs\{ (\d+) \}", 1500, "Policy.h ServiceBlow"),
+]
 
 OTHER_READERS = {
     "bHealAnimMigrated": "native/Config.cpp (a one-shot migration mark)", "bHotkeyUnbindMigrated": "native/Config.cpp (a one-shot migration mark)",

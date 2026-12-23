@@ -7,7 +7,9 @@ namespace W0 {
     enum SpellNature : std::int32_t { kOffense = 0, kHeal = 1 };
     enum SpellFlag : std::uint32_t { kTouch = 1, kConc = 2, kHealOther = 4, kSpellStagger = 8, kPar = 16, kFear = 32 };
     // One spell a fighter's own combat AI may cast (offense and heals: BrainCast reads no other).
-    struct SpellR { std::int32_t nature = 0; std::uint32_t flags = 0; float cost = 0, castSec = 0, recovery = 0, reach = 0, area = 0, dmg = 0, dot = 0, dotDur = 0, heal = 0, hot = 0, hotDur = 0, ctrlDur = 0, ctrlMaxLevel = 0; std::int32_t resist = -1; };   // resist 0 fire 1 frost 2 shock 3 poison
+    // cost = what his AI compares his magicka with, charge = what the cast takes (World.h EngineGate / ChargeOf; the same number for anyone but a follower). Both for the
+    // whole cast: a stream is played as its 2 s at once.
+    struct SpellR { std::int32_t nature = 0; std::uint32_t flags = 0; float cost = 0, charge = 0, castSec = 0, recovery = 0, reach = 0, area = 0, dmg = 0, dot = 0, dotDur = 0, heal = 0, hot = 0, hotDur = 0, ctrlDur = 0, ctrlMaxLevel = 0; std::int32_t resist = -1; };   // resist 0 fire 1 frost 2 shock 3 poison
     // One fighter's numbers, every derived one computed by the sim's own functions (WeaponDamage, Reach, PowerStamina, PoiseDamage).
     struct SpecR {
         std::uint32_t flags = 0; std::int32_t level = 1, conf = 2, spell0 = 0, spells = 0;
@@ -22,5 +24,5 @@ namespace W0 {
     struct FightR { std::int32_t place = 0, body0 = 0, bodies = 0; };
     // The place's rows follow it in the file: verts, tris, doors, walls, weak, walk, triStart, triItems, wallStart, wallItems (kernel/KEnv.h's own types).
     struct PlaceR { std::int32_t n[10] = {}; float x0 = 0, y0 = 0, cell = 0; std::int32_t nx = 0, ny = 0, interior = 0, crossCap = 0; };
-    struct WorldHead { char magic[8] = { 'W', '0', 'W', 'O', 'R', 'L', 'D', '1' }; std::int32_t specs = 0, spells = 0, bodies = 0, fights = 0, places = 0; RulesR rules; };
+    struct WorldHead { char magic[8] = { 'W', '0', 'W', 'O', 'R', 'L', 'D', '2' }; std::int32_t specs = 0, spells = 0, bodies = 0, fights = 0, places = 0; RulesR rules; };
 }

@@ -68,7 +68,7 @@ namespace Sim {
         static constexpr float thinkMin = 0.05f, thinkMax = 0.45f;   // the engine AI pause between attacks, / offensive mult. CALIBRATED: field hit cadence p50 1.21 s (calib_logs.py)
         static constexpr float arrowSpeed = 3600.0f, spellSpeed = 2400.0f;
         static constexpr float downSec = 9.5f;         // bleedout before a follower stands again. CALIBRATED: field p50 9.5 s (n=50)
-        static constexpr float tauntDur = 15.0f, tauntCooldown = 30.0f;   // fTauntDuration 15 s (code); cooldown 30 s (ruling Q69); the reach and the cap: Data.h g_tauntReach, g_tauntMaxFoes
+        static constexpr float tauntCooldown = 30.0f;   // cooldown 30 s (ruling Q69); the duration, the reach and the cap: Data.h g_tauntDuration, g_tauntReach, g_tauntMaxFoes
         static constexpr float retreatSec = 2.0f;
         static constexpr float aimMiss = 0.12f;        // an aimed projectile at a moving target
     };
@@ -112,7 +112,17 @@ namespace Sim {
     //            own rules; IAUS reads the verdict (Combatant::detectsMe, Snapshot::selfSneaking) but has no hold row.
     //   2 hide : + G2 Layer 1's hold row (Snapshot::hideRoad) and the free stealth entry of card C13.
     //   3 g3   : + card G3 (Snapshot::concealRoad): the hide run of a sneak class and the flee of every other disengage class.
-    inline int g_stealth = 3;   // the lab's default is every road T2 builds (the tuning target); --stealth off is the game with its switches at their defaults
+    // SG-4: the game has TWO switches, so the lab has two, and the levels are names for pairs of them (--stealth, SetStealthLevel):
+    //   g_sneakInCombat  [Debug] bSneakInCombat  the stance held all fight, with the hold row, the flank bonus, the cloak, the free entry and the stealth scenarios
+    //   g_hideRoad       [Debug] bIausHideRoad   the four short runs: hide, flee, back-off, hidden step
+    //   g_stealthG1      LAB ONLY (level 1): the stance alone, without what came after card G1. No key of the game; --stealth g1 sets it.
+    // HIDE ROAD ON, SNEAK OFF (no level had it): he fights standing. The hide run starts from standing and takes the stance by its own claim (Concealment.cpp
+    // HoldSneakForHide): at the point, or when he is hidden on the way, or on a hidden step. It stands until the blow from stealth RESOLVES, a reveal, or he
+    // goes down (Fight::InStance, Ctl::blow). While it stands the hold row is his (native: hideRoad follows the stance, whoever holds it).
+    inline bool g_sneakInCombat = true, g_hideRoad = true, g_stealthG1 = false;   // the lab's default is every road T2 builds (the tuning target)
+    [[nodiscard]] inline bool StealthModel() { return g_sneakInCombat || g_hideRoad; }                 // is detection modelled at all (level > 0 before SG-4)
+    [[nodiscard]] inline bool SneakExtras() { return g_sneakInCombat && !g_stealthG1; }                // flank, cloak, free entry (level >= 2)
+    inline void SetStealthLevel(int v) { g_sneakInCombat = v >= 1; g_stealthG1 = v == 1; g_hideRoad = v >= 3; }   // the old combinations, bit for bit
     // --blow-stands: a reading the game does NOT have (MFO-B784). Main's 3db7882 keeps the hide hold's stance claim until the blow
     // RESOLVES (scheduler/IausSource.cpp NoteBlow), so false (default) is the game: the stance outlives the blow. true measures what an
     // early release would cost: he stands before the hit lands and the engine's sneak attack (attacker sneaking) does not apply.
@@ -168,7 +178,7 @@ namespace Sim {
         float poise = 0, poiseMax = 0;   // Chocolate Poise meter (0 max = the list has no poise mod)
         float dmgScale = 1;              // scenario strength scaling of a foe's damage (Setup.h targetRatio)
         std::string tag;                 // scenario role ("healer", "archer", "boss" ...)
-        // stealth (g_stealth > 0 and a sneak class): his stance, the foes' group record of him and the per-pair levels
+        // stealth (StealthModel() and a sneak class): his stance, the foes' group record of him and the per-pair levels
         bool  stealthy = false, sneaking = false;
         struct Lit { std::uint32_t spell = 0, caster = 0; double until = 0.0; }; std::vector<Lit> lit;   // S4: the light effects live on him
         double darkAt = -1e9;             // S4: when he last wanted the dark
@@ -366,7 +376,9 @@ namespace Sim {
         MFO::Iaus::ReachBook::Book reach;     // the learned EDGE reach of his melee weapon (iaus/ReachBook.h: the weapon's learner + the sequence learners; no light / power key)
         // THE CLASS PACKAGE (card C8): the combat style the DLL swaps on per stance (0 melee, 1 ranged, 2 cast), the ch.18
         // power-attack share (a scale on the engine AI's own power attacks) and the ch.23 pursuit leash (units from the player, 0 = none).
-        Style pkg[3]; float powerShare = 1.0f, leash = 0.0f;
+        // leash 0 = none; leashScale 0 = `leash` is the radius itself (the lab's constant, a searched pk.leash, a test's), above 0 = the game's: his confidence between
+        // fLeashMin and fLeashMax, times this class factor. EVERY reader goes through Fight::LeashOf.
+        Style pkg[3]; float powerShare = 1.0f, leash = 0.0f, leashScale = 0.0f;
         // T2 batch S (section 31). The ch.18 rule of his class (-1 = none declared) and the window of his last 8 STARTED attacks
         // (apmf/AttackMix.cpp: Power / (Power + Normal)); the ch.32 aversion weight; the ch.29 miss budget (-1 = none) and the
         // outcome ring of his last 10 shots; whether a class package (tier 2+) is in force (the class CSTY applies in full, Q-melee-6).
@@ -410,6 +422,7 @@ namespace Sim {
         struct Pick { bool valid = false, flee = false; float x = 0, y = 0; double readyAt = -1e9, askedAt = -1e9; int kind = 0; std::uint32_t target = 0; };   // kind (batch I, Concealment::Kind): 0 hide, 1 flee, 2 back-off, 3 step. ONE slot per follower (MFO-B830)
         mutable Pick pick;
         int    runPhase = 0 /* 4 back-off, 5 hidden step (batch I) */, hiddenReads = 0; bool stanceHeld = false, runFromOracle = false;
+        int    blow = 0; double blowAt = 0;   // sneak OFF only, the blow from stealth (Concealment.cpp NoteBlow): 0 none, 1 picked, 2 seen live, 3 a shot or a cast seen live, 4 it hit. blowAt = the last lap it was live. Policy.h ServiceBlow
         double runStart = 0, runArrive = 0, runServedAt = -1; float runX = 0, runY = 0, runHp = 0, fleeLine = 0.30f; bool runServedHold = false;
         // SIM V3. The HP trend ring of Confidence.h (NoteHealth: one sample per own service, 0.25 s minimum step, 32 kept) and the
         // posture latch of Candidates::Build (last decision's Generated::spellsHold).
@@ -510,7 +523,7 @@ namespace Sim {
         std::uint64_t avHold = 0; std::int64_t avHoldWin = -1;   // an oracle stream: the 6 s window whose draws stay the fight's own
         [[nodiscard]] static std::int64_t AvWindow(double t) { return static_cast<std::int64_t>(t / 6.0); }
         std::uint64_t avSeed = 0;                  // ch.32: the per (foe, follower, 6 s window) draws come from a hash of this, never from R
-        bool estimates = g_estimates;              // fill the Snapshot's estimate inputs (iaus/Estimate.h) as the game's gather will   // card I6: the game fills Combatant::taunted
+        bool estimates = true;              // fill the Snapshot's estimate inputs (iaus/Estimate.h) as the game's gather will   // card I6: the game fills Combatant::taunted
         Tally t;
         std::uint32_t nextId = 1;
         std::FILE* trace = nullptr;   // --trace: one line per event (never set in a rollout copy)
@@ -583,6 +596,8 @@ namespace Sim {
             return l;
         }
         // Who wants the dark right now (native: Light::WantsNow over what the fillers read).
+        // Does anything hold his sneak stance: G1's fight-long claim, or the hide run's own (at the point, on a hidden step, after a hidden end)?
+        [[nodiscard]] bool InStance(const Body& x) const { if (g_sneakInCombat) return true; const Ctl& c = ctl[static_cast<std::size_t>(x.ctl)]; return c.runPhase == 2 || c.runPhase == 5 || c.stanceHeld; }
         [[nodiscard]] bool WantsDarkNow(const Body& x) const { return x.sneaking || now < x.cloakUntil || (x.ctl >= 0 && (ctl[static_cast<std::size_t>(x.ctl)].runPhase == 1 || ctl[static_cast<std::size_t>(x.ctl)].runPhase == 5)); }
         // The engine's level of (observer o, target x) right now: every input of calculate-detection-re.md section 4 the lab has.
         [[nodiscard]] Detect::Out Level(const Body& o, const Body& x) const {
@@ -607,6 +622,7 @@ namespace Sim {
         // detection pass scores the pair again by the formula, so a blow from the dark at range can be lost again at once.
         void ForceDetect(Body& x, const Body& o) {
             if (!x.stealthy) return;
+            if (x.ctl >= 0 && ctl[static_cast<std::size_t>(x.ctl)].blow != 0) ctl[static_cast<std::size_t>(x.ctl)].blow = 4;   // the hit sink's mark: released at his next lap, after the hit was scored
             x.rec.level = 100; x.rec.sp = 0.0f; x.rec.known = true; x.rec.lost = false; x.rec.lastKnown = now; x.rec.lx = x.c.x; x.rec.ly = x.c.y;
             bool f = false; for (auto& k : x.pairLvl) if (k.first == o.c.id) { k.second = 100; f = true; } if (!f) x.pairLvl.push_back({ o.c.id, 100 });
         }
@@ -632,7 +648,7 @@ namespace Sim {
                 if (trace && std::getenv("SIM_DETECT")) { std::fprintf(trace, "%7.2f  DETECT %s: max level %d  record level %d sp %.0f known %d lost %d  sneaking %d  |", now, x.c.name.c_str(), maxLvl, r.level, r.sp, int(r.known), int(r.lost), int(x.sneaking));
                     for (const Body& o : b) if (o.role == Role::Foe && Up(o)) { const Detect::Out d = Level(o, x); std::fprintf(trace, " %u: d %.0f ang %.0f los %d cone %d sound %.1f light %.1f skill %.1f = %.1f", o.c.id, Dist(o, x), AngleDeg(o, x), int(d.los), int(d.inViewCone), d.sound, d.light, d.skill, d.score); }
                     std::fprintf(trace, "\n"); }
-                if (c.cloak && g_stealth >= 2 && now > 4.0 && now >= x.cloakReady && GroupDetects(x)) { x.cloakUntil = now + 3.0; x.cloakReady = now + 30.0; r.lost = true; r.lostAt = now; r.level = -1; x.pairLvl.clear(); }   // H10: once per 30 s, invisible for 3 s (an invisible target is lost at once even when known)
+                if (c.cloak && SneakExtras() && now > 4.0 && now >= x.cloakReady && GroupDetects(x)) { x.cloakUntil = now + 3.0; x.cloakReady = now + 30.0; r.lost = true; r.lostAt = now; r.level = -1; x.pairLvl.clear(); }   // H10: once per 30 s, invisible for 3 s (an invisible target is lost at once even when known)
             }
         }
         // ── card G3's concealment pick (native/Concealment.cpp PickStep, mirrored): 12 bearings on rings of 320 and 600 units, each
@@ -647,7 +663,7 @@ namespace Sim {
         }
         [[nodiscard]] bool Standable(float px, float py, const Body* who = nullptr) const { if (env) return who && EnvStandable(*this, *who, px, py); for (const Occluder& oc : occ) if (std::hypot(px - oc.x, py - oc.y) < oc.r + 40.0f) return false; return true; }
         [[nodiscard]] bool ConcealPick(const Body& x, const Ctl& c, bool flee, float& gx, float& gy) const {
-            std::vector<const Body*> foes; float nearestNow = 1e9f;
+            std::vector<const Body*> foes; float nearestNow = 1e9f; const float leash = LeashOf(x, c, false);
             for (const Body& o : b) if (o.role == Role::Foe && Up(o) && foes.size() < 6) { foes.push_back(&o); nearestNow = std::min(nearestNow, Dist(o, x)); }
             if (foes.empty()) return false;
             bool have = false; float bestCost = 0, bestFoe = 0;
@@ -656,7 +672,7 @@ namespace Sim {
                 float cost = 0; while (cost + 20.0f <= want && Standable(x.c.x + ux * (cost + 20.0f), x.c.y + uy * (cost + 20.0f), &x)) cost += 20.0f;   // FindEmptySpace: the walk stops at the wall
                 if (cost < 160.0f) continue;
                 const float px = x.c.x + ux * cost, py = x.c.y + uy * cost;
-                if (c.leash > 0.0f && std::hypot(px - b[0].c.x, py - b[0].c.y) > c.leash - 200.0f) continue;
+                if (leash > 0.0f && std::hypot(px - b[0].c.x, py - b[0].c.y) > leash - 200.0f) continue;
                 float nearest = 1e9f; bool seen = false;
                 for (const Body* o : foes) { nearest = std::min(nearest, std::hypot(o->c.x - px, o->c.y - py)); if (!flee && !PointHidden(px, py, *o, &x)) seen = true; }
                 if (nearest < 250.0f) continue;
@@ -672,7 +688,7 @@ namespace Sim {
         // of fire); a blade takes the point nearest the foe.
         [[nodiscard]] bool StepPick(const Body& x, const Ctl& c, std::uint32_t target, bool bow, float& gx, float& gy) const {
             const Body* tf = Find(target); if (!tf || !Up(*tf)) return false;
-            const float targetNow = Dist(x, *tf), base = std::atan2(tf->c.y - x.c.y, tf->c.x - x.c.x);
+            const float leash = LeashOf(x, c, false), targetNow = Dist(x, *tf), base = std::atan2(tf->c.y - x.c.y, tf->c.x - x.c.x);
             static constexpr float kOff[5] = { 0.0f, 0.4363f, -0.4363f, 0.8727f, -0.8727f };
             bool have = false; float bestCost = 0, bestFoe = 0;
             for (int i = 0; i < 10; ++i) {
@@ -680,7 +696,7 @@ namespace Sim {
                 float cost = 0; while (cost + 20.0f <= want && Standable(x.c.x + ux * (cost + 20.0f), x.c.y + uy * (cost + 20.0f), &x)) cost += 20.0f;
                 if (cost < 160.0f) continue;
                 const float px = x.c.x + ux * cost, py = x.c.y + uy * cost;
-                if (c.leash > 0.0f && std::hypot(px - b[0].c.x, py - b[0].c.y) > c.leash - 200.0f) continue;
+                if (leash > 0.0f && std::hypot(px - b[0].c.x, py - b[0].c.y) > leash - 200.0f) continue;
                 const float toTarget = std::hypot(tf->c.x - px, tf->c.y - py);
                 if (toTarget > targetNow - 100.0f) continue;
                 bool beside = false; for (const Body& o : b) if (o.role == Role::Foe && Up(o) && &o != tf && std::hypot(o.c.x - px, o.c.y - py) < 250.0f) { beside = true; break; }
@@ -718,11 +734,21 @@ namespace Sim {
         }
         // CHASE CAP (native/Confidence.h ChaseRadius, mirrored constant for constant): fChaseMin 600 + Of x (fChaseMax 3000 - 600),
         // Of = Vitality (0.75 hp + 0.25 stamina) x Trend x FoeMultiplier(load). Called once per own service: it also pushes the trend sample (NoteHealth).
-        [[nodiscard]] float ChaseCap(const Body& x, const Ctl& c) const {
-            const float hp = x.c.hpMax > 0.0f ? std::clamp(x.c.hp / x.c.hpMax, 0.0f, 1.0f) : 0.0f, st = x.c.spMax > 0.0f ? std::clamp(x.c.sp / x.c.spMax, 0.0f, 1.0f) : 1.0f;
-            constexpr std::size_t kRing = 32; bool push = true;
+        // The same confidence draws the ch.23 leash (LeashOf). NoteTrend = NoteHealth, once per service of his; ConfidenceOf = Of(), a pure read.
+        [[nodiscard]] float ChaseCap(const Body& x, const Ctl& c) const { NoteTrend(x, c); return g_chaseMin + ConfidenceOf(x, c) * (g_chaseMax - g_chaseMin); }
+        // Confidence.h LeashRadius, and Scheduler.cpp ServiceLeashWithReachHold's class factor (never under fLeashMin). classFactor false: Concealment.cpp:525,
+        // the runs' picks read the radius without it. NOT MODELLED: the reach HOLD (fLeashMin while a melee-only follower has only foes in the air out of reach).
+        [[nodiscard]] float LeashOf(const Body& x, const Ctl& c, bool classFactor = true) const {
+            if (!(c.leash > 0.0f) || !(c.leashScale > 0.0f)) return c.leash;
+            const float r = g_leashMin + ConfidenceOf(x, c) * std::max(0.0f, g_leashMax - g_leashMin);
+            return classFactor && c.leashScale < 1.0f ? std::max(g_leashMin, r * c.leashScale) : r; }
+        void NoteTrend(const Body& x, const Ctl& c) const {
+            const float hp = x.c.hpMax > 0.0f ? std::clamp(x.c.hp / x.c.hpMax, 0.0f, 1.0f) : 0.0f; constexpr std::size_t kRing = 32; bool push = true;
             if (c.trendCount > 0) { const double dt = now - c.trend[c.trendHead].first; if (dt < 0.0 || dt > 10.0) c.trendCount = 0; else if (dt < 0.25) push = false; }   // kTrendMaxGap / kTrendMinStep
             if (push) { c.trendHead = c.trendCount == 0 ? 0 : (c.trendHead + 1) % kRing; c.trend[c.trendHead] = { now, hp }; c.trendCount = std::min(c.trendCount + 1, kRing); }
+        }
+        [[nodiscard]] float ConfidenceOf(const Body& x, const Ctl& c) const {
+            const float hp = x.c.hpMax > 0.0f ? std::clamp(x.c.hp / x.c.hpMax, 0.0f, 1.0f) : 0.0f, st = x.c.spMax > 0.0f ? std::clamp(x.c.sp / x.c.spMax, 0.0f, 1.0f) : 1.0f; constexpr std::size_t kRing = 32;
             float rate = 0.0f;   // HpLossRate
             if (c.trendCount >= 2) { const auto& nw = c.trend[c.trendHead]; const auto& nw1 = c.trend[(c.trendHead + kRing - 1) % kRing];
                 const double window = std::max(5.0, 2.5 * (nw.first - nw1.first)); const std::pair<double, float>* old = &nw1;
@@ -734,8 +760,7 @@ namespace Sim {
             for (const Body& o : b) if (o.role == Role::Foe && Up(o)) { ++n;
                 load += std::clamp(std::sqrt(static_cast<float>(std::max(1, o.c.level)) / static_cast<float>(std::max(1, x.c.level)) * std::max(0.0f, o.c.hp) / std::max(1.0f, x.c.hpMax)), 0.5f, 2.0f); }
             if (n == 0) load = 1.0f;
-            const float of = std::clamp((0.75f * hp + 0.25f * st) * trend * std::clamp(0.90f / (1.0f + 0.25f * load), 0.15f, 0.90f), 0.0f, 1.0f);
-            return 600.0f + of * (3000.0f - 600.0f);   // Config.h g_chaseMin / g_chaseMax (the INI defaults)
+            return std::clamp((0.75f * hp + 0.25f * st) * trend * std::clamp(0.90f / (1.0f + 0.25f * load), 0.15f, 0.90f), 0.0f, 1.0f);
         }
         // LINE OF FIRE (native/Sightline.cpp:429-477 TeammateInFireLine, kFireLinePad 80; APMF_API.h:801 kCastGuard_LineOfFire): a friendly
         // (anyone not hostile to the caster: the player, a follower, a summon; not the caster, not the target) within 80 units of the segment caster -> aim, measured in 3D and
@@ -841,7 +866,7 @@ namespace Sim {
         // SIM V3 `burst`: the game's hit sink (iaus/Fills.cpp, TESHitEvent on a follower or the player that no party member caused) and the per-lap sample.
         // Called where the lab lands a HIT (a weapon blow, a spell's impact, a bash); a tick of a lasting effect raises no event and shows as the net drop.
         void NoteHit(Body& x, const Body& by) {
-            if (!g_v3.burst || !estimates || by.Party() || !x.Party() || x.role == Role::Summon) return;
+            if (!g_v3.burst || !estimates || !g_fillLoss || by.Party() || !x.Party() || x.role == Role::Summon) return;
             Combatant ae, xe; FillEstimate(*this, by, ae); FillEstimate(*this, x, xe);
             const float est = ae.hitIsMagic ? ae.hit * (std::max)(0.0f, 1.0f - xe.magicResist / 100.0f) : ae.hit * (1.0f - xe.armor);
             ++x.burstN; if (std::isfinite(est) && est > 0.0f) x.burstFloor += est;
@@ -965,7 +990,7 @@ namespace Sim {
                 const float sm = SneakAttackMult(*D, *a.spec, ranged ? a.spec->ranged : a.spec->melee) * ac.sneakAtkClass;
                 const bool groupUnaware = a.sneaking && !GroupDetects(a);   // what MFO read when it named this blow (Facts::foeUnaware)
                 if (a.sneaking && (now < a.cloakUntil || now < a.invisUntil || PairLevel(d, a) <= 0)) { dmg *= sm; sneakAtk = true; }
-                else if (ac.flank && g_stealth >= 2) { const Body* dt = Find(d.c.targetId); if (dt && dt != &a && dt->Party()) { dmg *= 1.0f + 0.5f * (sm - 1.0f); flankAtk = true; } }   // G4: half the bonus on a foe engaged with an ally
+                else if (ac.flank && SneakExtras()) { const Body* dt = Find(d.c.targetId); if (dt && dt != &a && dt->Party()) { dmg *= 1.0f + 0.5f * (sm - 1.0f); flankAtk = true; } }   // G4: half the bonus on a foe engaged with an ally
                 if (a.ctl == 0 && groupUnaware) { ++t.stealthTry; if (!sneakAtk) ++t.stealthMiss; }   // the group record said unaware, the pair level refused the multiplier
                 if (a.cloakUntil > now) a.cloakUntil = now;   // the blow ends the free entry / the cloak
                 ForceDetect(a, d);
@@ -1175,8 +1200,8 @@ namespace Sim {
         // ch.23 PURSUIT LEASH (apmf/PursuitLeash.cpp: anchor the player, no pursuit past the radius). true = he is outside it and so is
         // his target: he walks back toward the player instead of closing.
         [[nodiscard]] bool LeashTurn(Body& x, const Ctl* c, const Body& tg) {
-            if (!c || !(c->leash > 0.0f) || Dist(x, b[0]) <= c->leash || Dist(tg, b[0]) <= c->leash) return false;
-            if (env && Dist(x, b[0]) <= c->leash + kLeashStandU) return true;   // SIM V4: just past the radius he STANDS (the engine does not pursue past it). The plane's rule steps in and out of it every third of a second
+            if (!c || !(c->leash > 0.0f)) return false; const float leash = LeashOf(x, *c); if (Dist(x, b[0]) <= leash || Dist(tg, b[0]) <= leash) return false;
+            if (env && Dist(x, b[0]) <= leash + kLeashStandU) return true;   // SIM V4: just past the radius he STANDS (the engine does not pursue past it). The plane's rule steps in and out of it every third of a second
             Move(x, b[0].c.x, b[0].c.y, x.spec->run, false, &b[0]); if (x.ctl == 0) ++t.leashTurns; return true;
         }
         // Card H4 (native/iaus/Reposition.h SpellRange, the game's own function): the distance the spell in his hand is fought at. 0 = none
@@ -1318,7 +1343,7 @@ namespace Sim {
                 if (g_tauntMaxFoes > 0) { std::stable_sort(foes.begin(), foes.end(), [&](const Body* p, const Body* q) { const bool cp = p->c.id == x.actTarget, cq = q->c.id == x.actTarget; return cp != cq ? cp : Dist(x, *p) < Dist(x, *q); });
                     if (foes.size() > static_cast<std::size_t>(g_tauntMaxFoes)) foes.resize(static_cast<std::size_t>(g_tauntMaxFoes)); }
                 for (Body* fp : foes) { Body& o = *fp; if (!Sees(o, x)) continue;   // the sense check comes at the roll: a foe who cannot sense him still took a place
-                    if (RP(o, 14, std::clamp(0.5f + 0.05f * static_cast<float>(x.c.level - o.c.level), 0.1f, 0.9f))) { o.tauntUntil = now + TM::tauntDur; o.tauntBy = x.c.id; o.c.taunted = true; o.c.targetId = x.c.id; any = true; } }
+                    if (RP(o, 14, std::clamp(0.5f + 0.05f * static_cast<float>(x.c.level - o.c.level), 0.1f, 0.9f))) { o.tauntUntil = now + g_tauntDuration; o.tauntBy = x.c.id; o.c.taunted = true; o.c.targetId = x.c.id; any = true; } }
                 if (any) { x.think = now; if (x.ctl == 0) lastTauntBy0 = now; } else if (x.ctl == 0) ++t.tauntFail;
             }
         }
@@ -1812,7 +1837,7 @@ namespace Sim {
             if ((g_foeStyles || g_v3.stance) && OwnAi(x) && now < x.backUntil) { Move(x, x.c.x + (x.c.x - tg->c.x), x.c.y + (x.c.y - tg->c.y), x.spec->run * 0.55f, true); return; }
             // melee
             const float reach = Reach(x);
-            if (c && c->leash > 0.0f && d > reach && Dist(x, b[0]) > c->leash && Dist(*tg, b[0]) > c->leash) { if (!(env && Dist(x, b[0]) <= c->leash + kLeashStandU)) Move(x, b[0].c.x, b[0].c.y, x.spec->run, false, &b[0]); return; }   // ch.23: no pursuit past the leash (SIM V4: just past it he stands)
+            if (const float leash = c && c->leash > 0.0f && d > reach ? LeashOf(x, *c) : 0.0f; leash > 0.0f && Dist(x, b[0]) > leash && Dist(*tg, b[0]) > leash) { if (!(env && Dist(x, b[0]) <= leash + kLeashStandU)) Move(x, b[0].c.x, b[0].c.y, x.spec->run, false, &b[0]); return; }   // ch.23: no pursuit past the leash (SIM V4: just past it he stands)
             // THE 128 APPROACH UP A LEDGE (field 11-17, scheduler/IausSource.cpp: when every foe is out of the blade's reach the offense approach is filed at the
             // touch standoff 128 on the foe's reference and the ENGINE paths it, "which is what climbs a tower"). MODEL: a ledge with a way up
             // (FightSpec::perchPath) is climbed once he is within 128 units of the point under it, along a path three times its height (ASSUMPTION: a
@@ -1876,7 +1901,7 @@ namespace Sim {
                 else if (BackOff(x, d, r.rangedMin, los) && StyleOf(x).fallback > 0.05f) Move(x, x.c.x + (x.c.x - tg->c.x), x.c.y + (x.c.y - tg->c.y), x.spec->run * 0.55f, true, tg);
             } else if (c.drawn != PostureKind::Staff) {   // Melee, Silver, or bare hands (Brain's hasMelee)
                 const float reach = Reach(x);
-                if (c.leash > 0.0f && d > reach && Dist(x, b[0]) > c.leash && Dist(*tg, b[0]) > c.leash) { if (!(env && Dist(x, b[0]) <= c.leash + kLeashStandU)) Move(x, b[0].c.x, b[0].c.y, x.spec->run, false, &b[0]); return; }
+                if (const float leash = c.leash > 0.0f && d > reach ? LeashOf(x, c) : 0.0f; leash > 0.0f && Dist(x, b[0]) > leash && Dist(*tg, b[0]) > leash) { if (!(env && Dist(x, b[0]) <= leash + kLeashStandU)) Move(x, b[0].c.x, b[0].c.y, x.spec->run, false, &b[0]); return; }
                 if (d > reach * 0.9f && !tg->c.outOfMeleeReach) Move(x, tg->c.x, tg->c.y, x.spec->run, false, tg);
             }
         }
@@ -1991,7 +2016,7 @@ namespace Sim {
             SetArena(); MFO_G0_STEP(*this)
             if (!commanded.empty()) CommandedStep();
             if (env && (g_road != Road::Off || g_spotMeter)) MoveStep(*this);   // S2
-            if (g_v3.burst && estimates && now >= burstAt) { burstAt += TM::pump; SampleBursts(); }
+            if (g_v3.burst && estimates && g_fillLoss && now >= burstAt) { burstAt += TM::pump; SampleBursts(); }
             for (std::size_t i = 0; i < b.size(); ++i) {
                 Body& x = b[i]; if (!x.alive) continue;
                 if (x.c.downed) { if (now >= x.downUntil) { x.c.downed = false; x.c.hp = std::max(x.c.hp, D->rules.bleedoutDefault * x.c.hpMax); } continue; }
@@ -2027,8 +2052,9 @@ namespace Sim {
             for (std::size_t i = 0; i < late.size();) { if (late[i].at <= now) { const Spawn sp = late[i]; late[i] = late.back(); late.pop_back(); Body& n = Add(Role::Foe, sp.spec, sp.x, sp.y); n.tag = sp.tag; n.dmgScale = sp.dmgScale; IntoRoom(n, std::max(0.5f * arenaR, arenaR - 50.0f));
                     if (!ctl.empty() && t.mpAtLate < 0) { const Body& s0 = b[static_cast<std::size_t>(ctl[0].body)]; t.mpAtLate = s0.c.mpMax > 0 ? s0.c.mp / s0.c.mpMax : 1.0; } } else ++i; }
             if (g_v4.light) for (Body& x : b) if (WantsDarkNow(x)) x.darkAt = now;   // S4
-            if (g_stealth > 0) {
-                for (Body& x : b) if (x.stealthy && x.ctl >= 0) x.sneaking = Up(x) && now >= x.standUntil;   // G1 holds the stance all fight, the hide run included (a crouched run: the drive asks for the run speed, the stance is the claim's)
+            if (StealthModel()) {
+                if (!g_sneakInCombat) for (Body& x : b) if (x.stealthy && x.ctl >= 0 && !Up(x)) { Ctl& c = ctl[static_cast<std::size_t>(x.ctl)]; c.stanceHeld = false; c.blow = 0; }   // CombatScan.cpp: a downed follower's claims are released
+                for (Body& x : b) if (x.stealthy && x.ctl >= 0) x.sneaking = Up(x) && now >= x.standUntil && InStance(x);   // G1 holds the stance all fight, the hide run included (a crouched run: the drive asks for the run speed, the stance is the claim's)
                 if (now >= nextDetect) { nextDetect = now + static_cast<double>(dg.updateMin); DetectPass(); }
             }
             for (std::size_t i = 0; i < shots.size();) { if (shots[i].at <= now) { const Shot s = shots[i]; shots[i] = shots.back(); shots.pop_back(); Land(s); } else ++i; }

@@ -10,6 +10,7 @@ Results: `Docs/research/2026-12/gpu-w0-results.md`. Nothing here ships and nothi
 | `guard.sh <log> <cmd>` / `Sensors.h` | the card's sensors: stops above 85 C hotspot or memory, or when they cannot be read |
 | `P1.h p1_dev.hip p1_host.cpp patch_gen.py BoardFile.h` | question B, a decision as items |
 | `World.h W0Dev.h world_dev.hip world_host.cpp WorldFile.h` | questions C and E, the world as stages |
+| `charge_check.cpp` | host only, no card: his AI's price (`SpellR::cost`) and what the cast takes (`SpellR::charge`) are two numbers; with a recorded worlds file and `same` or `apart` it reads the file's own |
 
 ## Recording the inputs
 

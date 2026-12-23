@@ -31,6 +31,8 @@ import threading
 import time
 import zlib
 
+import ship_config as shipcfg
+
 SCHEMA = 1
 PAGE_CACHE_MB = 64   # the CT's budget (sim-plan S1c): SQLite's page cache per connection
 KEY_LRU = 8192
@@ -100,7 +102,7 @@ def bin_of_ident(ident):
 # THE REUSE SCOPE (review-s1a F2). A behaviour id, a reuse pair's check count and a poison are per SCOPE, not per class: the class cell,
 # the WORLD it is played in and the J CONFIG (CONFIGS in tune_driver), written "<cell>@<world>/<cfg>". A change that only shows on a list
 # world (its spells, combat mods, potion worth) or only under the "off" / "shipped" config then gets its own witness (run with that world's
-# and config's arguments) and its own first min_checked checks. Text runs play the default config ("g3"); card and metrics1 runs play
+# and config's arguments) and its own first min_checked checks. Text runs play the training config (default_cfg: "g3" in legacy); card and metrics1 runs play
 # the built-in world. One writer (scope_of), one reader (parse_scope).
 SCOPE_VERSION = "2"   # meta 'tagver': the bincells counts of a store tagged before scopes are counted again on open
 
@@ -158,6 +160,12 @@ def cell_of_text(kind, body):
     return None
 
 
+def default_cfg(ident):
+    """The configuration a text run (no config named) played: the training arm of the mode its key's ident says (a key from before the ship table: legacy)."""
+    m = re.search(r"(?:^|\|)ship:[^:|]*:(\w+)", ident)
+    return shipcfg.ROLES.get(m.group(1) if m else "legacy", shipcfg.ROLES["legacy"])[0]
+
+
 def tag_of_text(key):
     """(bin, scope, level) of a text key '<kind>:<body>#<ident>', or None."""
     kind, _, rest = key.partition(":")
@@ -166,7 +174,7 @@ def tag_of_text(key):
     body, _, ident = rest.rpartition("#")
     b = bin_of_ident(ident)
     cw = cell_of_text(kind, body)
-    return (b, scope_of(cw[0], cw[1]), REUSE_KINDS[kind]) if b and cw else None
+    return (b, scope_of(cw[0], cw[1], default_cfg(ident)), REUSE_KINDS[kind]) if b and cw else None
 
 
 def swap_bin(key, cur, src):

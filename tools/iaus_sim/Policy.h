@@ -52,6 +52,15 @@ namespace Sim {
         if (g_v3.burst) { k.grossPerSec = o.burstGross; k.maxHit = o.burstMax; }
     }
 
+    // WHAT THE SNAPSHOT IS TOLD of it: only the fills that are on (Fills.cpp `write what is switched on`). FillEstimate itself always measures all: the hit
+    // sink reads it whatever is told (World.h NoteHit). TO ADD A FILL: its g_fill switch (Data.h), a line here, its row in shipped/ship_rows.py and Ship.h.
+    inline void TellEstimate(const Fight& F, const Body& o, Combatant& k) {
+        FillEstimate(F, o, k); static const Combatant none{};
+        if (!g_fillArmor) { k.armor = none.armor; k.magicResist = none.magicResist; }
+        if (!g_fillHit) { k.hit = none.hit; k.hitsPerSec = none.hitsPerSec; k.hitIsMagic = none.hitIsMagic; }
+        if (!g_fillLoss) { k.lossPerSec = none.lossPerSec; k.grossPerSec = none.grossPerSec; k.maxHit = none.maxHit; }
+    }
+
     // Concealment::Prepare: true when a FRESH point is known (younger than 3 s, of the kind asked). At most one pick per 1.5 s;
     // its answer lands a few frames later (0.1 s), so the lap that asks never has it.
     // kind (Concealment::Kind, batch I): 0 hide, 1 flee, 2 back-off (picked like a flee: a point away, no cover), 3 the hidden step
@@ -128,7 +137,7 @@ namespace Sim {
         const Ctl& c = F.ctl[static_cast<std::size_t>(ci)]; const Body& self = F.b[static_cast<std::size_t>(c.body)];
         sn.self = self.c; sn.self.dist = 0; sn.self.targetId = c.steer ? c.steer : self.c.targetId;
         sn.drawn = c.drawn;   // before the foes: Reposition::InWeaponRange reads it (iaus/Candidates.cpp fills the posture first too)
-        if (F.estimates) FillEstimate(F, self, sn.self);
+        if (F.estimates) TellEstimate(F, self, sn.self);
         // 1dfcuabd22x (iaus/Fills.cpp:345): the share of his weapon damage that needs the LEFT hand, 1 = a bow / crossbow / two-hander (the lab carries no
         // second melee weapon: no 0.5 row). Filled with `hit`, and only where a stream HOLDS a hand (the `hands` switch): the v2 world has no such cost.
         if (F.estimates && g_v3.hands && g_mirror && !self.casterMode && sn.self.hit > 0.0f && F.TwoHandWeapon(self)) sn.self.weaponLeftShare = 1.0f;
@@ -137,9 +146,9 @@ namespace Sim {
         const Body& pl = F.b[0];
         // G2 Layer 1 (iaus/Candidates.cpp): each foe's GROUP record of him. One foe group in the lab, so every foe carries the same
         // answer, as every member of one group does in the game. Stealth off: not read (Unknown), as before the stealth model.
-        const Tri detects = g_stealth > 0 ? (F.GroupDetects(self) ? Tri::Yes : Tri::No) : Tri::Unknown;
+        const Tri detects = StealthModel() ? (F.GroupDetects(self) ? Tri::Yes : Tri::No) : Tri::Unknown;
         // SIM V3 (chase): the game's confidence cap (Confidence::ChaseRadius), in 3D, and the held-foe waiver of iaus/Candidates.cpp:345-353.
-        if (g_v3.chase) sn.chaseCap = F.ChaseCap(self, c);
+        if (g_v3.chase) sn.chaseCap = F.ChaseCap(self, c); else if (c.leashScale > 0.0f) F.NoteTrend(self, c);   // his leash reads the trend too
         int capLive = 0, capDropped = 0, capWaived = 0, capKept = 0;
         if (g_v3.chase && g_mirror && F.entryRoad && !c.entryEnded) {   // the Standing entry foe (World.h Ctl::entryFoe, MODEL)
             if (c.entryFoe == 0) { const Body* e = F.Find(self.c.targetId); if (e && e->role == Role::Foe && Fight::Up(*e)) c.entryFoe = e->c.id; }
@@ -162,7 +171,7 @@ namespace Sim {
                     else if (g_v3.chase && g_mirror && (Reposition::InWeaponRange(sn, k.dist, a_t.bowWeaponRange) || o.c.targetId == self.c.id)) { ++capKept; k.noApproach = true; }
                     else { ++capDropped; continue; }
                 }
-                k.rangedWeapon = o.rangedMode; k.swinging = g_fillSwing && (o.act == Act::Swing || o.act == Act::Power) && o.hitAt >= 0; k.casting = o.act == Act::Cast && o.hitAt >= 0;   // swinging: [Debug] bIausFillSwing (--no-fill-swing = the shipped default)
+                k.rangedWeapon = o.rangedMode && (g_fillHit || !F.estimates); k.swinging = g_fillSwing && (o.act == Act::Swing || o.act == Act::Power) && o.hitAt >= 0; k.casting = g_fillCasting && o.act == Act::Cast && o.hitAt >= 0;   // swinging: [Debug] bIausFillSwing (--no-fill-swing = the shipped default)
                 if (!F.tauntVisible) k.taunted = false;
                 k.tauntedByMe = F.tauntVisible && o.tauntBy == self.c.id && F.now < o.tauntUntil;   // Taunt::TauntedBy(foe, self)
                 k.detectsMe = detects;
@@ -176,11 +185,11 @@ namespace Sim {
                 else c.occSince.erase(k.id);
                 k.occludedSecEngine = k.occludedSec;
                 k.resists.clear(); for (int av : elems) k.resists.push_back({ av, F.ResistOf(o, av) });
-                if (F.estimates) FillEstimate(F, o, k);
+                if (F.estimates) TellEstimate(F, o, k);
                 sn.foes.push_back(std::move(k));
             } else if (o.role == Role::Player || o.role == Role::Follower) {
                 Combatant k = o.c; k.dist = Fight::Dist(self, o); k.sight = F.Sees(self, o) ? Sight::Visible : Sight::Occluded; k.sightEngine = k.sight;
-                if (F.estimates) FillEstimate(F, o, k);
+                if (F.estimates) TellEstimate(F, o, k);
                 if (F.estimates) for (const Body& h : F.b) if (&h != &self && h.role == Role::Follower && h.act == Act::Cast && h.hitAt >= 0 && h.actTarget == o.c.id) { const SimSpell* hs = F.SpellOf(h, h.actSpell); if (hs && hs->e.nature == Prune::Nature::Heal) k.beingHealed = true; }
                 if (o.ctl >= 0) { const Ctl& oc = F.ctl[static_cast<std::size_t>(o.ctl)]; if (oc.gate.spellsOnClass) for (const SimSpell& hs : oc.build->spells) k.healer |= hs.healOther; }
                 sn.allies.push_back(std::move(k));
@@ -205,7 +214,7 @@ namespace Sim {
             e.liveSummon = c.summonUntil[i] > F.now;
             if (g_v4.light && c.build->spells[i].lights) {   // S4: a light spell, and whom the claim road's proxy serves (the player and every follower; native asks per recipient in G6)
                 e.light = true; e.lightRadius = g_lightT.buffRadiusU; e.allyRoadOn.clear(); for (const Combatant& a : sn.allies) e.allyRoadOn.push_back(a.id); }
-            if (F.estimates) FillSpellEstimate(c.build->spells[i], e);
+            if (F.estimates && g_fillSpells) FillSpellEstimate(c.build->spells[i], e);
         }
         sn.book.kit.arrows = self.spec->ranged.anim == 7 ? self.arrows : 0; sn.book.kit.bolts = self.spec->ranged.anim == 9 ? self.arrows : 0;
         {   // batch 3 part C: what his perks multiply (Snapshot::PerkRead), from the lab's perk chain (Load.h: atkMult at the melee weapon's skill,
@@ -241,9 +250,9 @@ namespace Sim {
             sn.handBusyLeft = true; const SimSpell* s = F.SpellOf(self, self.stream.spell);
             if (s && s->e.nature == Prune::Nature::Heal) sn.liveStreams.push_back({ s->e.form, self.stream.target == self.c.id ? 0u : self.stream.target, Tri::Yes }); }
         if (g_v3.casterhold) sn.spellsHoldPrev = c.spellsHold;   // Candidates::Build: the posture latch carries over
-        if (g_stealth > 0) {   // the stance, the hold road, card G3's road and its point (iaus/Candidates.cpp Prepare, mirrored)
-            sn.selfSneaking = self.stealthy && self.sneaking; sn.hideRoad = g_stealth >= 2 && sn.selfSneaking;
-            sn.concealRoad = g_stealth >= 3; sn.fleeRun = sn.concealRoad && c.runPhase == 3;
+        if (StealthModel()) {   // the stance, the hold road, card G3's road and its point (iaus/Candidates.cpp Prepare, mirrored)
+            sn.selfSneaking = self.stealthy && self.sneaking; sn.hideRoad = !g_stealthG1 && sn.selfSneaking;   // Candidates.cpp: selfSneaking = IsSneaking && (bSneakInCombat || the hide's claim)
+            sn.concealRoad = g_hideRoad; sn.fleeRun = sn.concealRoad && c.runPhase == 3;
             bool hideOrFlee = false;
             if (sn.concealRoad && c.runPhase == 0 && !c.stanceHeld) {
                 const float hpPct = self.c.hpMax > 0.0f ? self.c.hp / self.c.hpMax : 1.0f;
@@ -339,9 +348,22 @@ namespace Sim {
         if (c.runServedAt != F.now) { c.runServedAt = F.now; c.runServedHold = ServiceRunOnce(F, ci); }
         return c.runServedHold;
     }
+    // Concealment.cpp Service, the blow from stealth: the hide's stance stands from the pick until the blow resolves: his hit (the mark of ForceDetect), or the swing
+    // seen live and then over, a shot or a cast 1.5 s later (kBlowFlightMs). Not seen live yet = he walks to his target: the hold stands as it was, a reveal ends it.
+    // Not mirrored: kBlowCapMs (6 s of one live engine action): no act of the lab is that long. Only with sneak OFF: under G1 the fight-long claim has the stance anyway.
+    inline void ServiceBlow(Fight& F, Ctl& c, const Body& x) {
+        if (c.blow == 0) return;
+        const bool melee = x.act == Act::Swing || x.act == Act::Power || x.act == Act::Bash;
+        const bool live = x.stream.live || ((melee || x.act == Act::Shoot || x.act == Act::Cast) && (x.hitAt >= 0 || F.now < x.actEnd));
+        if (live && c.blow != 4) { c.blow = melee && !x.stream.live ? 2 : 3; c.blowAt = F.now; return; }
+        if (c.blow == 1 && c.stanceHeld && !F.GroupDetects(x)) return;
+        if ((c.blow == 2 || c.blow == 3) && F.now - c.blowAt <= (c.blow == 3 ? 1.5 : 0.0)) return;
+        c.blow = 0; c.stanceHeld = false;
+    }
     inline bool ServiceRunOnce(Fight& F, int ci) {
         Ctl& c = F.ctl[static_cast<std::size_t>(ci)]; Body& x = F.b[static_cast<std::size_t>(c.body)];
-        if (c.runPhase == 0) { if (c.stanceHeld && F.GroupDetects(x)) c.stanceHeld = false; return false; }   // a reveal ends the hide hold's claim
+        ServiceBlow(F, c, x);
+        if (c.runPhase == 0) { if (c.stanceHeld && c.blow == 0 && F.GroupDetects(x)) c.stanceHeld = false; return false; }   // a reveal ends the hide hold's claim
         if (!Fight::Up(x)) { if (c.runPhase >= 4) EndShortRun(F, ci, false, "he went down"); else EndRun(F, ci, false, 3); return false; }
         const float d = std::hypot(c.runX - x.c.x, c.runY - x.c.y);
         if (c.runPhase == 4) {   // BACK-OFF: his scan is NOT skipped (he keeps fighting on the way). Ends on arrival or at the 5 s cap (kBackOffMaxMs)
@@ -424,16 +446,16 @@ namespace Sim {
         case Family::Block: {
             if (!g_t2.block) { if (bodyHeld) return Fired::Declined; x.act = Act::Block; x.blockUntil = F.now + 1.5; x.actEnd = x.blockUntil; x.hitAt = -1; x.actIaus = true; x.c.blocking = true; if (subj) ++t.blocks; return Fired::Yes; }   // the lab's own 1.5 s guard of section 26 (--roads block before batch S)
             // THE HELD GUARD (Harbinger ch.31 kCombatMove_Block, ABI v43; apmf/BlockClaims.cpp, Q-melee-1 / Q-melee-3). FACT (that file and
-            // MFO.ini): one raise holds fBlockHoldSeconds = 2.5 s; asking again past 60% of the window renews it, at most once
+            // MFO.ini): one raise holds fBlockHoldSeconds (Data.h g_blockHold); asking again past 60% of the window renews it, at most once
             // (kMaxRenewals), and after ANY hold ends no new guard is asked for 1.5 s (kRest). While it stands his own offense does not
             // run: his body is busy until blockUntil (World.h Busy) and Generate offers nothing that would drop it (Snapshot::guardHeld).
             const bool live = x.act == Act::Block && x.actIaus && F.now < x.blockUntil;
             if (live) {
-                if (c.blockRenewals >= 1 || F.now < x.blockUntil - 0.4 * 2.5) return Fired::Declined;
-                ++c.blockRenewals; x.blockUntil = F.now + 2.5; x.actEnd = x.blockUntil; c.blockRestUntil = x.blockUntil + 1.5; if (subj) ++t.blockRenewals; return Fired::Yes;
+                if (c.blockRenewals >= 1 || F.now < x.blockUntil - 0.4 * static_cast<double>(g_blockHold)) return Fired::Declined;
+                ++c.blockRenewals; x.blockUntil = F.now + static_cast<double>(g_blockHold); x.actEnd = x.blockUntil; c.blockRestUntil = x.blockUntil + 1.5; if (subj) ++t.blockRenewals; return Fired::Yes;
             }
             if (bodyHeld || F.now < c.blockRestUntil || !x.spec->melee.Has()) return Fired::Declined;
-            x.act = Act::Block; x.blockUntil = F.now + 2.5; x.actEnd = x.blockUntil; x.hitAt = -1; x.actIaus = true; x.c.blocking = true; c.blockRenewals = 0; c.blockRestUntil = x.blockUntil + 1.5;
+            x.act = Act::Block; x.blockUntil = F.now + static_cast<double>(g_blockHold); x.actEnd = x.blockUntil; x.hitAt = -1; x.actIaus = true; x.c.blocking = true; c.blockRenewals = 0; c.blockRestUntil = x.blockUntil + 1.5;
             if (subj) ++t.blocks; return Fired::Yes; }
         case Family::Decast: {   // S4: the light is ended at once (MODEL of the G6 call), hands free
             Body* r = F.Find(k.target); if (!r) return Fired::Invalid;
@@ -531,7 +553,8 @@ namespace Sim {
         if (r == Fired::Yes) switch (k.family) {   // scheduler/IausSource.cpp NoteBlow: the pick that fired is the blow, the hide hold's stance claim is released
         case Family::Attack: case Family::PowerAttack: case Family::CastOffense: case Family::CastControl: case Family::Bash: {
             Ctl& c = F.ctl[static_cast<std::size_t>(ci)];
-            if (c.stanceHeld) { c.stanceHeld = false; if (g_blowStands) F.b[static_cast<std::size_t>(c.body)].standUntil = F.now + 2.5; }   // --blow-stands: nothing else holds the stance, he is on his feet when the hit lands (MODEL 2.5 s until the class's own row crouches him again)
+            if (c.stanceHeld && !g_sneakInCombat && !g_blowStands) { if (c.blow == 0) c.blow = 1; }   // SG-4: this claim is all that holds the stance, so it outlives the pick (ServiceBlow)
+            else if (c.stanceHeld) { c.stanceHeld = false; if (g_blowStands) F.b[static_cast<std::size_t>(c.body)].standUntil = F.now + 2.5; }   // --blow-stands: nothing else holds the stance, he is on his feet when the hit lands (MODEL 2.5 s until the class's own row crouches him again)
             break; }
         default: break; }
         return r;

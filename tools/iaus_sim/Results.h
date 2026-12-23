@@ -205,7 +205,7 @@ namespace Sim {
         std::vector<RatingRow> ratings; int ratingFights = 0, ratingCells = 0;      // schema 2: the rating battery (fights per cell)
         std::vector<ClassGapRow> classGaps;                        // schema 2: the gap pass
         std::map<std::string, std::vector<std::string>> groups;    // schema 2: a gap ledger group name ("knight line", "casters" ...) -> the slugs of this run it covers
-        std::string stealth = "off", sneakProfile = "list";   // the stealth / disengage roads modelled (World.h g_stealth) and the sneak data profile (Detect.h)   // the headline: J = half scenario + half natural-bracket utility, in this run's mode
+        std::string stealth = "off", sneakProfile = "list";   // the stealth / disengage roads modelled (World.h StealthModel) and the sneak data profile (Detect.h)   // the headline: J = half scenario + half natural-bracket utility, in this run's mode
         void Write(std::string path) const {
             namespace fs = std::filesystem;
             const std::string id = !runId.empty() ? runId : RunId(list);

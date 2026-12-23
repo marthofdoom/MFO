@@ -3020,3 +3020,56 @@ Each cell reads: legacy / `costCurve=engine,costParity=on` / the same with `novi
 
 - The knight casts nothing, so his row is the foes alone: enemy casters who pay the engine's price and count their own perks cost him about 3.5 points on Vanilla, 1 on LoreRim and 4.5 on Tuxborn. The mages lose about the same, so most of their loss is the foes, not their own bill.
 - On LoreRim a mage stands dry about half again as long as in legacy (it was three times before this round's fixes). He wears no enchanted gear here (34.5), so the game's mage is better off than this.
+
+## 35. The rest of the shipped game (slice SG-4, branch `feat/sim-ship-rest`, 2026-12-22)
+
+Plan: `Docs/research/2026-12/sim-matches-game-plan.md` 3.3 to 3.6. `--ship legacy` is unchanged, byte for byte. Everything below is a row of the ship table (section 31), so a value that moves in `native/` or in an INI fails `ship_table.py --check`.
+
+### 35.1 Two stealth roads instead of one level
+
+| Switch | Key | What it holds |
+|---|---|---|
+| `sneakInCombat` | `bSneakInCombat` (ships OFF) | the stance all fight, the hold row, the flank bonus, the cloak, the free entry, the stealth scenarios |
+| `hideRoad` | `bIausHideRoad` (ships OFF, `target` ON) | the four short runs: hide, flee, back-off, hidden step |
+
+`--stealth off | g1 | hide | g3` stay as names for the four old combinations.
+**Hide road ON, sneak OFF** (the game after the movement plan's F2b) is new. He fights standing. A hide run starts from standing and takes the stance by its own claim, at the point or on the way when nobody sees him any more. The claim outlives the pick: it stands until the blow from stealth resolves (a shot or a cast 1.5 s longer), a foe sees him, or he goes down (`World.h` `InStance`, `Ctl::blow`, `Policy.h` `ServiceBlow`, after `Concealment.cpp` `NoteBlow`). A class that does not sneak flees and backs off, and never crouches.
+With sneak OFF the stealth SCENARIOS are not in the bracket set, so such a class is measured without them.
+
+### 35.2 The fills
+
+`fillArmor`, `fillHit`, `fillLoss`, `fillSpells`, `fillCasting`, each on its own key (`Data.h` `g_fill*`, `Policy.h` `TellEstimate`). `--no-estimates` still means the four estimates off. **The game ships `bIausFillCasting` OFF**: IAUS is not told that a foe is casting, so under `--ship game` nothing answers an open cast.
+
+### 35.3 The leash, the chase cap and the hand-copied numbers
+
+The leash was one constant (2256). `leash=confidence` is the game's (`Confidence.h` `LeashRadius`): `fLeashMin` + confidence x (`fLeashMax` - `fLeashMin`), x `fClassLeashMult` for a short-leash class, never under `fLeashMin`. One reader: `World.h` `LeashOf`. The chase cap reads the same confidence (`ChaseCap`).
+Against one EVEN foe confidence is at most 0.72 (0.90 / 1.25), so the leash is at most 3023 of 4000; one weak or nearly dead foe (weight 0.5) gives 3302. At 20% health with no stamina it is 889, bleeding fast 625.
+Read from the table too: `fChaseMin`, `fChaseMax`, `fAversionConjurer`, `fAversionHealer`, the five `iAimBudget*`, `fBlockHoldSeconds`, `fTauntDuration`, `fSuppressWindow`.
+**Copied rules without a key** (the confidence and trend formula, the foe weight, one block renewal at 60%, the temperament, the 1.5 s of a shot in the air) are rows of `ship_rows.py` `CONSTS`: check 10 fails when the native number moves or its text is gone.
+
+### 35.4 Configurations
+
+`ship_config.py` `ROLES` says which configuration trains and which may lose nothing. No driver types a name.
+
+| Mode | Trains, holdout, confirm | Gate |
+|---|---|---|
+| `--ship legacy` (default until SG-5) | `g3` | `off`, `shipped` (the lab of before) |
+| `--ship game` | `shipped` | `target` |
+| `--ship target` | `target` | `shipped` |
+
+A configuration IS a mode: `target` is `--ship target` after the round's own `--ship game`, and the last one on a line stands. A `--ship-set` stands on top of both. When the two games are the same switches, the pair runs once. The driver refuses at the start a gate the simulator cannot play. The rule texts in `summary.md` still say "g3", "off" and "as shipped" in places, and the summary's first lines say how to read them.
+**`target` differs from `shipped` by the hide road alone today.** A row's `target=` in `ship_rows.py` adds the next one.
+
+### 35.5 The GPU benches
+
+- `tools/gpu/dense/rec.py` records `--ship game` by default: each cell at `shipped`, the pooled runs at `target`. New rows for rules whose roads ship OFF: `extra.taunt`, `extra.taunt-mortal` (with `fillMortal`), `extra.legacy-roads`. A recorder of another game records nothing. The old corpus: `--ship legacy`. The full re-record is SG-5's.
+- `tools/gpu/w0`: `SpellR` has two prices, `cost` (what his AI compares his magicka with) and `charge` (what the cast takes). A worlds file of the old layout is refused. Test: `charge_check.cpp`, no card needed.
+
+### 35.6 Known differences that stay
+
+- **A healer is worth less here than in the game.** The game offers a self-delivery HEAL to an ally wherever a proxy road serves it (`iaus/Candidates.cpp` `HealServedAtAlly`). The lab sets the ally road for LIGHTS only (`Policy.h`), `Load.h` has no such field, and `KGenerate.h` `HealCastableOn` then refuses the heal for anyone but the caster. This answers the plan's open question. MFO-B1100.
+- **The melee HOLD of the leash** (`Scheduler.cpp` `ServiceLeashWithReachHold`: a melee-only follower without a reachable foe is held at `fLeashMin`) has no counterpart. MFO-B1101.
+- `kBlowCapMs` (6 s cap of one blow from stealth) is not in the lab: no act there is that long. MFO-B1102.
+
+**The test**: `--ship-test` (`ShipTest.h`, 30 rows, on the built-in data or any `--list`), in `SIM_CLITEST` and `test_ship.py`.
+**TO MIRROR ANOTHER NUMBER:** a global in `Data.h`, one `SHIP_NUM` / `SHIP_INT` line in `Ship.h`, one `fight` row in `ship_rows.py`, `ship_table.py --write`, a row in `ShipTest.h` that moves it. A number without a key: one row of `CONSTS`.

@@ -79,7 +79,7 @@ namespace Sim {
         Body& p = F.b[0]; const Body& s = F.b[static_cast<std::size_t>(F.ctl[0].body)];
         if (cell.player == 2) p.retreatUntil = 10.0;   // he walks off for ten seconds
         if (cell.player != 1) return;
-        const float want = std::min(900.0f, F.ctl[0].leash > 0.0f ? 0.8f * F.ctl[0].leash : 900.0f); const EQ::View v = EnvViewOf(F); MV::Work::Flood f; Env::Walker who; const std::int32_t t0 = s.nav.tri; if (t0 < 0) return;
+        const float want = std::min(900.0f, F.ctl[0].leash > 0.0f ? 0.8f * F.LeashOf(s, F.ctl[0]) : 900.0f); const EQ::View v = EnvViewOf(F); MV::Work::Flood f; Env::Walker who; const std::int32_t t0 = s.nav.tri; if (t0 < 0) return;
         MV::Flood(v, { s.c.x, s.c.y, s.c.z }, t0, who, 1800.0f, 4096, f); float best = 1e9f; EQ::Vec3 at; std::int32_t bt = -1;
         for (const auto& [t, d] : f.d) { const EQ::Vec3 q = EQ::Centroid(v, t); float foe = 1e9f; for (const Body& o : F.b) if (!o.Party()) foe = std::min(foe, std::hypot(o.c.x - q.x, o.c.y - q.y)); const float c = std::fabs(d - want) + (foe < 500.0f ? 2.0f * (500.0f - foe) : 0.0f); if (c < best) { best = c; at = q; bt = t; } }
         if (bt >= 0) { p.c.x = at.x; p.c.y = at.y; p.c.z = at.z; p.nav = Nav{}; p.nav.tri = bt; }
@@ -156,7 +156,7 @@ namespace Sim {
         inline bool Away(const Fight& F, const Body& x, float reach, bool sight, EQ::Vec3& out, std::int32_t& tri) {
             const EQ::View v = EnvViewOf(F, true); if (x.nav.tri < 0) return false; MV::Work::Flood f; MV::Flood(v, { x.c.x, x.c.y, x.c.z }, x.nav.tri, WalkerOf(x), reach, 2048, f);
             const Ctl& c = F.ctl[static_cast<std::size_t>(x.ctl)]; const Body* tg = F.Find(c.steer ? c.steer : x.c.targetId); float best = -1e9f; bool have = false;
-            for (const auto& [t, d] : f.d) { if (d < 100.0f) continue; const EQ::Vec3 p = EQ::Centroid(v, t); if (c.leash > 0.0f && std::hypot(p.x - F.b[0].c.x, p.y - F.b[0].c.y) > c.leash) continue; float foe = 1e9f; for (const Body& o : F.b) if (o.role == Role::Foe && Fight::Up(o)) foe = std::min(foe, std::hypot(o.c.x - p.x, o.c.y - p.y));
+            for (const auto& [t, d] : f.d) { if (d < 100.0f) continue; const EQ::Vec3 p = EQ::Centroid(v, t); if (c.leash > 0.0f && std::hypot(p.x - F.b[0].c.x, p.y - F.b[0].c.y) > F.LeashOf(F.b[static_cast<std::size_t>(c.body)], c)) continue; float foe = 1e9f; for (const Body& o : F.b) if (o.role == Role::Foe && Fight::Up(o)) foe = std::min(foe, std::hypot(o.c.x - p.x, o.c.y - p.y));
                 float s = foe - 0.35f * d; if (s <= best) continue; if (sight && tg && Fight::Up(*tg) && !EnvSeesPoint(F, { p.x, p.y, p.z + g_envT.eyeFrac * g_envT.bodyH }, *tg)) { s -= 400.0f; if (s <= best) continue; } best = s; out = p; tri = t; have = true; }
             return have; }
         inline float Nearest(const Fight& F, const Body& x, bool onHim) { float d = 1e9f; for (const Body& o : F.b) if (o.role == Role::Foe && Fight::Up(o) && (!onHim || o.c.targetId == x.c.id)) d = std::min(d, Fight::Dist(x, o)); return d; }

@@ -24,6 +24,7 @@ ROOT = ST.ROOT
 SIM_BIN = os.environ.get("MFO_SIM_BIN")
 FILES = ["native/Config.cpp", "native/Config.h", "out/SKSE/Plugins/MFO.ini", "out/MCM/Settings/MFO.ini", "tools/iaus_sim/ShippedGame.h",
          "tools/iaus_sim/shipped/ship_rows.py", "tools/iaus_sim/shipped/ship_table.py", "tools/iaus_sim/ship_config.py", "tools/iaus_sim/proof.sh"]
+FILES += sorted({c[0] for c in ST.load_rows(ROOT).CONSTS})
 
 
 def tree(d):
@@ -42,12 +43,12 @@ def edit(d, rel, a, b, n=1):
     open(p, "w", encoding="utf-8").write(s.replace(a, b, n))
 
 
-def fake_sim(path, ship_hash, game, legacy=None, ran=None):
-    """A simulator that only answers --print-shipped (any other call is written down in `ran`)."""
-    open(path, "w").write("#!%s\nimport sys\na = sys.argv[1:]\nm = a[a.index('--ship') + 1] if '--ship' in a else 'legacy'\n"
-                          "if '--print-shipped' in a:\n    print('SHIP mode=%%s hash=%s' %% m)\n    v = %r if m != 'legacy' else %r\n"
+def fake_sim(path, ship_hash, game, legacy=None, ran=None, target=None):
+    """A simulator that only answers --print-shipped (any other call is written down in `ran`). The last --ship of a line stands, as in the real one."""
+    open(path, "w").write("#!%s\nimport sys\na = sys.argv[1:]\nm = ([y for x, y in zip(a, a[1:]) if x == '--ship'] or ['legacy'])[-1]\n"
+                          "if '--print-shipped' in a:\n    print('SHIP mode=%%s hash=%s' %% m)\n    v = {'legacy': %r, 'game': %r, 'target': %r}[m]\n"
                           "    print('\\n'.join('%%s=%%s' %% kv for kv in sorted(v.items())))\n    sys.exit(0)\nopen(%r, 'a').write(' '.join(a) + '\\n')\nsys.exit(9)\n"
-                          % (sys.executable, ship_hash, game, legacy or game, ran or path + ".ran"))
+                          % (sys.executable, ship_hash, legacy or game, game, target or game, ran or path + ".ran"))
     os.chmod(path, 0o755)
     return path
 
@@ -74,7 +75,7 @@ def set_default(var, v):
     """ResetToDefaults' literal."""
     def f(d):
         s = open(os.path.join(d, CPP), encoding="utf-8").read()
-        s, n = re.subn(r"(\b%s\s*=\s*)(?:true|false);" % var, r"\g<1>%s;" % v, s)
+        s, n = re.subn(r"(\b%s\s*=\s*)(?:true|false|[\d.]+f?);" % var, r"\g<1>%s;" % v, s)
         if n != 1:
             raise AssertionError("%s is reset in %d places" % (var, n))
         open(os.path.join(d, CPP), "w", encoding="utf-8").write(s)
@@ -98,8 +99,8 @@ DEFECTS = [
     ("8 a stale header", lambda d: edit(d, "tools/iaus_sim/ShippedGame.h", '"fillSwing", 1', '"fillSwing", 0'), "fillSwing"),
     ("9 a key the game lost", lambda d: edit(d, ROWS, "OTHER = \"\"\"\n", "OTHER = \"\"\"\nbGoneKey "), "bGoneKey"),
     ("10 an unmodelled row without a note", lambda d: edit(d, ROWS, 'Row("bRapportBias", "unmodelled", note="raises', 'Row("bRapportBias", "unmodelled", target="raises'), "bRapportBias"),
-    ("11 a value the lab copied moved", lambda d: edit(d, ROWS, 'lab="3000"', 'lab="2500"'), "fChaseMax"),
-    ("12 a combination it cannot play", set_default("g_iausHideRoad", "true"), "bIausHideRoad"),
+    ("11 a value the lab copied moved", lambda d: edit(d, ROWS, 'lab="200"', 'lab="150"'), "fMeleeReach"),
+    ("12 a combination it cannot play", set_default("g_classAttackMix", "false"), "bClassAttackMix"),
     ("13 the commitment window moved", set_ini("fSuppressWindow", "0.5", True), "fSuppressWindow"),
     ("14 the heal walk's radius moved", set_ini("fHealApproachRadius", "600.0", True), "fHealApproachRadius"),
     ("15 a key read through a helper", lambda d: edit(d, CPP, 'else if (a_key == "bIausFillSwing")', 'else if (Is(a_key, "bHelperFight"))  setB(g_iausFillSwing);\n            else if (a_key == "bIausFillSwing")'), "bHelperFight"),
@@ -110,6 +111,14 @@ DEFECTS = [
     ("21 the player's price switched off in one layer", set_ini("bFollowerSpellCostParity", "0"), "bFollowerSpellCostParity"),
     ("22 the reserve moved in one layer", set_ini("fMagickaReserve", "0.25"), "fMagickaReserve"),
     ("23 a rule of the engine moved in the table alone", lambda d: edit(d, ROWS, '("engine", 1,', '("engine", 0,'), "costCurve"),
+] + [("24 a mirrored value moved: " + k, set_ini(k, v, True), k) for k, v in (   # SG-4: every number and road the lab mirrors
+    ("fLeashMin", "600.0"), ("fLeashMax", "3500.0"), ("fAversionConjurer", "0.3"), ("fAversionHealer", "0.3"),
+    ("iAimBudgetArcher", "6"), ("iAimBudgetScout", "5"), ("iAimBudgetWitchhunter", "5"), ("iAimBudgetRanger", "4"), ("iAimBudgetJaqspur", "2"), ("fBlockHoldSeconds", "3.0"), ("fTauntDuration", "12.0"),
+    ("bSneakInCombat", "1"), ("bIausFillArmor", "0"), ("bIausFillHit", "0"), ("bIausFillLoss", "0"), ("bIausFillSpells", "0"), ("bIausFillCasting", "1"))] + [("24 a mirrored value moved: " + k, set_default(var, v), k) for k, var, v in (   # the keys no INI ships: the compiled default is the game's value
+    ("fChaseMin", "g_chaseMin", "700.0f"), ("fChaseMax", "g_chaseMax", "2500.0f"), ("fClassLeashMult", "g_classLeashMult", "0.6f"), ("bIausHideRoad", "g_iausHideRoad", "true"))] + [
+    ("25 a copied constant moved: the fight's share", lambda d: edit(d, "native/Confidence.h", "kFightMultMax  = 0.90f", "kFightMultMax  = 0.95f"), "World.h ConfidenceOf"),
+    ("26 a copied constant moved: a shot's flight", lambda d: edit(d, "native/Concealment.cpp", "kBlowFlightMs{ 1500 }", "kBlowFlightMs{ 2500 }"), "Policy.h ServiceBlow"),
+    ("27 a copied constant renamed", lambda d: edit(d, "native/apmf/BlockClaims.cpp", "kMaxRenewals = 1", "kMostRenewals = 1"), "cannot be checked"),
     ("20 the MCM settings.ini missing", lambda d: os.remove(os.path.join(d, "out/MCM/Config/MFO/settings.ini")), "out/MCM/Config/MFO/settings.ini"),
 ]
 
@@ -158,9 +167,9 @@ class ShipTable(unittest.TestCase):
             self.assertIn("fillSwing: the simulator plays off under --ship game, the game ships on (bIausFillSwing=on)", f)
             self.assertIn("rebuild it", f)
             less = dict(t.game, extra="on")
-            del less["stealth"]
+            del less["hideRoad"]
             f = "\n".join(ST.check(d, fake_sim(os.path.join(d, "less"), t.hash, less)))
-            self.assertIn("the switch stealth", f)
+            self.assertIn("the switch hideRoad", f)
             self.assertIn("a switch extra with no fight row", f)
             old = os.path.join(d, "old")
             open(old, "w").write("#!/bin/sh\necho usage >&2\nexit 2\n")
@@ -203,11 +212,49 @@ class ShipConfig(unittest.TestCase):
     def test_legacy_is_the_lab_of_today_and_nothing_else_types_a_configuration(self):
         self.assertEqual({n: T.CONFIGS[n] for n in T.CONFIGS}, {"g3": [], "off": ["--stealth", "off"], "shipped": ["--stealth", "off", "--no-fill-swing", "--no-estimates"]})
         C.use("game")
-        self.assertEqual([T.CONFIGS[n] for n in T.CONFIGS], [[], [], []])   # the mode says every switch: no stale "shipped"
+        self.assertEqual({n: T.CONFIGS[n] for n in T.CONFIGS}, {"shipped": ["--ship", "game"], "target": ["--ship", "target"]})   # the mode says every switch: no stale "shipped"
+        self.assertEqual((C.train(), C.gates(), C.pair()), ("shipped", ("target",), ("shipped", "target")))
+        with self.assertRaises(SystemExit):
+            C.config_flags("g3")                                                # an old name is refused, never a stand-in
+        C.use("target")
+        self.assertEqual((C.train(), C.gates(), C.pair()), ("target", ("shipped",), ("target", "shipped")))
+        C.use("legacy")
+        self.assertEqual((C.train(), C.gates(), C.pair()), ("g3", ("off", "shipped"), ("g3", "shipped")))
+        for f in ("tune_driver.py", "edge_search.py", "../gpu/dense/rec.py"):   # no driver types a configuration's NAME either
+            s = open(os.path.join(HERE, f), encoding="utf-8").read()
+            self.assertNotRegex(s, r"CONFIGS\[[\"']|mean/(?:g3|shipped|target)|pooled_(?:g3|off|shipped)|(?:req|key_of|scope_of|j_per_seed)\((?:\"builtin\"|[^\n\",]+), [^\n\",]+, \"(?:g3|off|shipped|target)\"", f)
+            self.assertNotRegex(s, r"\"(?:g3|off)\", \"(?:off|shipped)\"|cfg = \"|\btune\([^\n]*\"(?:g3|off|shipped|target)\"", f)
         for f in ("tune_driver.py", "edge_search.py", "proof.sh", "../gpu/dense/rec.py"):
             self.assertNotRegex(open(os.path.join(HERE, f), encoding="utf-8").read(), r"--no-fill-swing[\"', ]+--no-estimates", f)
         r = subprocess.run([sys.executable, "-B", os.path.join(HERE, "ship_config.py"), "--print-config", "off"], capture_output=True, text=True)
         self.assertEqual(r.stdout.strip(), "--ship legacy --stealth off")
+
+    def test_the_recorder_of_proof_boards_plays_the_games_configurations(self):
+        """tools/gpu/dense/rec.py --print: every command says the mode, the cells train, the pooled runs are the gates, and the rules no shipped road reaches have a row."""
+        for w in ("builtin", "LoreRim", "Tuxborn", "Vanilla"):
+            open(os.path.join(self.d, "potworth-%s.txt" % w), "w").close()
+        two = fake_sim(os.path.join(self.d, "two"), self.t.hash, self.t.game, target=self.t.target)
+        lines = {}
+        for mode in C.MODES:
+            r = subprocess.run([sys.executable, "-B", os.path.join(HERE, "../gpu/dense/rec.py"), "--bin", two, "--out", self.d, "--ship", mode, "--print"], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, r.stderr[-400:])
+            lines[mode] = {l.split()[0]: l.split() for l in r.stdout.splitlines()}
+            for name, l in lines[mode].items():
+                self.assertEqual(l[l.index("--ship") + 1], mode, name)
+                sets = l[l.index("--ship-set") + 1] if "--ship-set" in l else ""
+                self.assertEqual(sets, {"extra.taunt": "taunt=on", "extra.taunt-mortal": "taunt=on,fillMortal=on", "extra.legacy-roads": "sneakInCombat=on,hideRoad=on"}.get(name, ""), name)
+        last = lambda l: [y for x, y in zip(l, l[1:]) if x == "--ship"][-1]
+        for mode, gate in (("game", "target"), ("target", "game")):
+            for name, l in lines[mode].items():
+                pooled = name in ("tune.LoreRim", "tune.Tuxborn", "tune.Vanilla", "tune.target", "tune.shipped")
+                self.assertEqual(last(l), gate if pooled else mode, name)
+            self.assertIn("tune." + ("target" if mode == "game" else "shipped"), lines[mode])
+        self.assertIn("--follower-death", lines["game"]["extra.taunt-mortal"])
+        self.assertIn("--no-estimates", lines["legacy"]["tune.shipped"])            # the old corpus is still there
+        old = fake_sim(os.path.join(self.d, "older"), "a" * 16, dict(self.t.game, fillSwing="off"))
+        r = subprocess.run([sys.executable, "-B", os.path.join(HERE, "../gpu/dense/rec.py"), "--bin", old, "--out", self.d, "--print"], capture_output=True, text=True)
+        self.assertNotEqual(r.returncode, 0)                                        # a recorder of another game records nothing
+        self.assertIn("fillSwing", r.stdout + r.stderr)
 
     def test_every_road_to_the_simulator_says_the_mode(self):
         import edge_search as E
@@ -222,7 +269,7 @@ class ShipConfig(unittest.TestCase):
 
     def test_a_key_holds_the_mode_the_hash_and_the_expanded_switches(self):
         T.A = types.SimpleNamespace(bin=self.sim, world="v3", builtin_worth="", worlds=["builtin"])
-        key = lambda cfg="off": T.key_of("builtin", "knight", cfg, [], None, None)
+        key = lambda: T.key_of("builtin", "knight", C.gates()[0], [], None, None)
         C.use("legacy", "", "h1")
         k0 = key()
         self.assertIn("|ship:h1:legacy|cfg:", k0)
@@ -262,8 +309,9 @@ class ShipConfig(unittest.TestCase):
         said = []
         rec = C.start(self.sim, "game", "", say=said.append)
         self.assertEqual((rec["mode"], rec["hash"], rec["accepted"], C.STATE["mode"]), ("game", self.t.hash, [], "game"))
-        self.assertIn("bIausFillCasting", [x["key"] for x in rec["unmodelled"]])
-        self.assertIn("bIausFillCasting", "\n".join(C.summary_lines(rec)))
+        self.assertIn("bIausRunOrderRoad", [x["key"] for x in rec["unmodelled"]])
+        self.assertIn("bIausRunOrderRoad", "\n".join(C.summary_lines(rec)))
+        self.assertIn("`shipped` trains", "\n".join(C.summary_lines(rec)))
         stale = fake_sim(os.path.join(self.d, "stale"), "a" * 16, dict(self.t.game, fillSwing="off"))
         with self.assertRaises(SystemExit):
             C.start(stale, "game", "", accept="b" * 16, say=said.append)        # another hash accepts nothing
@@ -273,10 +321,12 @@ class ShipConfig(unittest.TestCase):
         with self.assertRaises(SystemExit):
             C.start(self.sim, "game", "", accept="a" * 16, say=said.append)     # an accept nobody needs is a mistake
         dead = fake_sim(os.path.join(self.d, "dead"), self.t.hash, self.t.game)
-        s = open(dead).read().replace("sorted(v.items())", "sorted(dict(v, **({'stealth': 'unplayable'} if m == 'target' else {})).items())")
+        s = open(dead).read().replace("sorted(v.items())", "sorted(dict(v, **({'hideRoad': 'unplayable'} if m == 'target' else {})).items())")
         open(dead, "w").write(s)
-        with self.assertRaisesRegex(SystemExit, "stealth"):
+        with self.assertRaisesRegex(SystemExit, "hideRoad"):
             C.start(dead, "target", "", say=said.append)
+        with self.assertRaisesRegex(SystemExit, "gate configuration `target`.*hideRoad"):   # found at the start, not hours in at the first gate
+            C.start(dead, "game", "", say=said.append)
         self.assertEqual(C.same_game(rec, rec), "")
         self.assertIn("--ship legacy", C.same_game(None, rec))                   # a folder from before the table is a legacy one
         self.assertEqual(C.same_game(None, dict(rec, mode="legacy")), "")
@@ -329,19 +379,19 @@ class ShipConfig(unittest.TestCase):
             T.A = types.SimpleNamespace(bin=self.sim, world="v3", builtin_worth="", worlds=["builtin"], store_only=False)
             T.run_chunk, T.REUSER, T.SUMMARY = chunk, None, {}
             T.POOL = T.cf.ThreadPoolExecutor(max_workers=2)
-            for mode, runs in (("legacy", 3), ("game", 1)):
-                C.use(mode, "", "h1")
-                T.STORE = storemod.Store(os.path.join(self.d, mode + ".sqlite"))
+            for mode, one, runs in (("legacy", False, 3), ("game", False, 2), ("game", True, 1)):
+                C.use(mode, "", "h1", one=one)
+                T.STORE = storemod.Store(os.path.join(self.d, "%s%d.sqlite" % (mode, one)))
                 del ran[:]
                 got = T.jmany([T.req("builtin", "knight", g, [], (1, 2)) for g in T.CONFIGS])
                 self.assertEqual(len(ran), runs, mode)
-                self.assertEqual(got, [got[0]] * 3)
+                self.assertEqual(got, [got[0]] * len(T.CONFIGS))
                 self.assertEqual([x[0] for x in got[0]], [1.0, 2.0])
-            self.assertEqual({T.key_of("builtin", "knight", g, [], None, None) for g in T.CONFIGS}, {T.key_of("builtin", "knight", "g3", [], None, None)})
-            self.assertEqual(C.shared_names(), {"off": "g3", "shipped": "g3"})
-            rec = C.start(self.sim, "game", "", say=lambda m: None)
-            self.assertEqual(rec["same_run"], {"off": "g3", "shipped": "g3"})
-            self.assertIn("`off` is `g3`", "\n".join(C.summary_lines(rec)))
+            self.assertEqual({T.key_of("builtin", "knight", g, [], None, None) for g in T.CONFIGS}, {T.key_of("builtin", "knight", "shipped", [], None, None)})
+            self.assertEqual(C.shared_names(), {"target": "shipped"})
+            self.assertEqual(C.start(self.sim, "game", "", say=lambda m: None)["same_run"], {"target": "shipped"})   # a target with nothing more than the game: one run
+            two = fake_sim(os.path.join(self.d, "two"), self.t.hash, self.t.game, target=self.t.target)
+            self.assertNotIn("same_run", C.start(two, "game", "", say=lambda m: None))
             self.assertNotIn("same_run", C.start(self.sim, "legacy", "", say=lambda m: None))
         finally:
             if T.POOL is not saved[1]:
@@ -371,12 +421,33 @@ class ShipBinary(unittest.TestCase):
 
     def test_a_later_flag_and_a_set_stand_on_top_of_the_mode(self):
         v = lambda *a: ST.ask(SIM_BIN, a)["values"]
-        self.assertEqual(v("--ship", "game", "--stealth", "g3")["stealth"], "3")
+        x = v("--ship", "game", "--stealth", "g3")
+        self.assertEqual((x["hideRoad"], x["sneakInCombat"]), ("on", "on"))
         self.assertEqual(v("--ship-set", "lineOfFire=off", "--world", "v4", "--t2", "on")["lineOfFire"], "off")   # a rebuilt switch struct does not lose it
-        self.assertEqual(v("--no-estimates")["estimates"], "off")
+        x = v("--no-estimates")
+        self.assertEqual({x[k] for k in ("fillArmor", "fillHit", "fillLoss", "fillSpells")}, {"off"})
+        x = v("--ship", "game", "--ship-set", "chaseMax=2500", "--ship", "target")   # the gate configuration of a round with --ship-set
+        self.assertEqual((x["chaseMax"], x["hideRoad"]), ("2500", "on"))
         self.sim("--ship", "bogus", rc=2)
         self.sim("--ship-set", "nope=1", rc=2)
-        self.sim("--ship", "target", "--print-choosable", rc=2)    # the hide road alone: not playable until slice SG-4, never a silent stand-in
+        for bad in ("chaseMax=1.5", "chaseMax=-1", "aimScout=2.5", "taunt=maybe"):
+            self.sim("--ship-set", bad, rc=2)
+        self.sim("--ship", "target", "--print-choosable")
+
+    def test_the_split_roads_the_numbers_and_the_charges(self):
+        """--ship-test (ShipTest.h): one row per part of SG-4, on the binary itself."""
+        for mode in ("legacy", "game"):
+            r = self.sim("--no-json", "--ship", mode, "--ship-test")
+            self.assertRegex(r.stdout, r"SHIP-TEST \d{2,} rows, failed 0")
+
+    def test_two_switches_say_what_one_stealth_level_said(self):
+        a = ("--no-json", "--classes", "thief", "--fights", "6", "--seeds", "1,2", "--world", "v3")
+        out = lambda *x: storemod.norm_output(self.sim(*(a + x)).stdout)
+        body = lambda s: [l for l in s.splitlines() if l.startswith("SEED")]
+        for level, sets in (("off", "hideRoad=off,sneakInCombat=off"), ("hide", "hideRoad=off,sneakInCombat=on"), ("g3", "hideRoad=on,sneakInCombat=on")):
+            x, y = body(out("--stealth", level)), body(out("--ship-set", sets))
+            self.assertEqual(len(x), 2)
+            self.assertEqual(x, y, level)
 
 
 def uses_text():

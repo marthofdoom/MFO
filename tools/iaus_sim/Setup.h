@@ -48,7 +48,7 @@ namespace Sim {
     // --teach <token>: card "Teach Spells" (Board_Classes.cpp, batch I item 7). MODEL of its effect only: the subject of a casting class
     // also knows one spell of that token, drawn from the pool IAUS would weigh (an unweighable spell is never in the pool, so it cannot be taught).
     inline std::vector<std::string> g_teach;
-    inline constexpr float kLeashBase = 2256.0f, kLeashMin = 512.0f, kClassLeashMult = 0.5f;   // Confidence::LeashRadius at mid confidence between fLeashMin 512 and fLeashMax 4000 (MODEL: the lab has no confidence value); Config fClassLeashMult
+    inline constexpr float kLeashBase = 2256.0f;   // the lab's leash (g_leashModel 0): Confidence::LeashRadius at mid confidence between 512 and 4000, for the whole fight. The game's own: World.h LeashOf
 
     inline ClassGate MkGate(bool treeOn, bool spells, bool power, bool taunt, bool dis, bool melee, bool bow, bool xbow, bool staff) {
         ClassGate g; g.resolved = true; g.treeOn = treeOn; g.strict = false; g.spellsOnClass = spells; g.scrollUser = spells; g.powerAttack = power;
@@ -173,10 +173,10 @@ namespace Sim {
             // claimed, whatever his class; marth 11-12: for a follower with no class style the list's own dodge rules already stop a heavy
             // dodger, so 0 there too). The kit's `heavy` is his cuirass (MODEL: RealClasses.cpp dresses a class by its card).
             if (g_t2.c8 && sc.avoidThreat >= 0.0f && sc.kit.heavy) y.avoidThreat = 0.0f; }
-        c.powerShare = 1.0f; c.leash = 0.0f;
+        c.powerShare = 1.0f; c.leash = c.leashScale = 0.0f;
         if (g_t2.c8) {   // card C8: the ch.18 rule and the ch.23 leash (every managed follower is leashed to the player; a wall or near-player class at half the radius, never under fLeashMin)
             c.shareMax = sc.shareMax; c.shareMin = sc.shareMin;
-            c.leash = std::max(kLeashMin, kLeashBase * (sc.leashScaled ? kClassLeashMult : 1.0f));
+            const float scale = sc.leashScaled ? g_classLeash : 1.0f; c.leash = std::max(g_leashMin, kLeashBase * scale); if (g_leashModel) c.leashScale = scale;
         }
         c.pkgClass = sc.tier >= 2;   // Classes::PackageClass: tier 1 has no package ("t1 behaves vanilla")
         c.aversion = sc.aversion; c.aimBudget = sc.aimBudget;
@@ -212,7 +212,7 @@ namespace Sim {
         if (worn > 0) { b.c.hp *= R.U(1.0f - worn, 1.0f); b.c.mp *= R.U(1.0f - worn, 1.0f); }
         Ctl c; c.body = static_cast<int>(F.b.size()) - 1; c.fam = sc.fam; c.gate = sc.gate; c.profile = sc.profile; if (ProfileHook()) ProfileHook()(c.profile);
         c.forbid = sc.forbid; c.sneakClass = sc.sneakAlways; c.flank = sc.flank; c.cloak = sc.cloak; c.nearPlayer = sc.nearPlayer; c.entryOdds = sc.entryOdds; c.goIn = sc.goIn; c.partyPct = sc.partyPct; c.sneakAtkClass = sc.sneakAtkClass; c.noiseClass = sc.noiseClass;
-        if (g_stealth > 0 && sc.sneakAlways) { b.stealthy = true; b.sneaking = true; b.rec.sp = F.dg.spMax; }   // G1: the sneak classes hold the stance for the whole fight
+        if (StealthModel() && sc.sneakAlways) { b.stealthy = true; b.sneaking = g_sneakInCombat; b.rec.sp = F.dg.spMax; }   // G1: the sneak classes hold the stance for the whole fight
         c.armorWeight = static_cast<float>(fb->spec.pieces) * (sc.kit.heavy ? 9.0f : 3.0f);   // MODEL (Detect.h In::weight)
         { bool anyApplied = false; for (const GRow& r : sc.rows) anyApplied |= r.applied; for (const GRow& r : sc.rows) if (r.applied || !anyApplied) c.rows.push_back(r); }   /* T1: its data-only rows stand in for the kit of today */
         { const std::size_t cap = static_cast<std::size_t>(g_rowPrefix > 0 ? g_rowPrefix : CombatSlotsForRank(rank)); if (c.rows.size() > cap) c.rows.resize(cap); }   /* ruling Q74 */
@@ -227,7 +227,7 @@ namespace Sim {
         if (PackageHook() && F.ctl.empty()) PackageHook()(c);   // the package under search (the subject only)
         c.build = fb; c.book = fb->book; Fight::RepriceBook(c, b);
         c.active.resize(fb->spells.size()); c.summonUntil.assign(fb->spells.size(), 0.0); c.rank = static_cast<std::uint8_t>(rank); c.seed = R.g();
-        c.window = 1.5 * (0.88 + 0.24 * R.U(0.0f, 1.0f));   // g_suppressWindow x (0.88 + 0.24 Temperament), Engine::MakeTick
+        c.window = static_cast<double>(g_suppressWindow) * (0.88 + 0.24 * R.U(0.0f, 1.0f));   // g_suppressWindow x (0.88 + 0.24 Temperament), Engine::MakeTick
         c.drawn = sc.fam == Cls::Ranged && fb->spec.ranged.Has() ? PostureKind::Bow : sc.fam == Cls::Mage ? PostureKind::None : fb->spec.melee.Has() ? PostureKind::Melee : PostureKind::None;
         c.potH = fb->potH; c.potM = fb->potM; c.potS = fb->potS; for (int i = 0; i < 3; ++i) c.potDur[i] = fb->potDur[i];
         c.worth = PotWorthFor(sc.name);
@@ -428,10 +428,10 @@ namespace Sim {
             F.t.typeOpen0 = open0; }
         for (Ctl& c : F.ctl) { c.potions0 = c.book.kit.potionsHealth + c.book.kit.potionsMagicka + c.book.kit.potionsStamina; c.pot0[0] = c.book.kit.potionsHealth; c.pot0[1] = c.book.kit.potionsMagicka; c.pot0[2] = c.book.kit.potionsStamina; }
         F.interior = fs.interior; F.entryRoad = fs.engageOnSight || g_engageOnSight;
-        if (g_stealth > 0) {   // drawn from a stream of their own, so a fight is the same fight in every stealth mode (and mode 0 is main's, draw for draw)
+        if (StealthModel()) {   // drawn from a stream of their own, so a fight is the same fight in every stealth mode (and mode 0 is main's, draw for draw)
             Rng S; S.g.seed(fs.seed * 0x9E3779B97F4A7C15ULL + 77u);
             F.light = fs.light >= 0 ? fs.light : fs.interior ? S.U(0.15f, 0.6f) : S.P(0.35f) ? 0.2f : 0.9f;
-            for (std::size_t i = 0; i < F.ctl.size(); ++i) { const Ctl& c = F.ctl[i]; Body& x = F.b[static_cast<std::size_t>(c.body)]; if (!x.stealthy || c.entryOdds <= 0 || g_stealth < 2) continue;
+            for (std::size_t i = 0; i < F.ctl.size(); ++i) { const Ctl& c = F.ctl[i]; Body& x = F.b[static_cast<std::size_t>(c.body)]; if (!x.stealthy || c.entryOdds <= 0 || !SneakExtras()) continue;
                 const bool free = i == 0 && fs.freeEntry >= 0 ? fs.freeEntry == 1 : S.P(1.0f / static_cast<float>(c.entryOdds));
                 // Card C13 AS BUILT (classes/StealthEntry.cpp, Q112): the engine has no lever, so the counted fight changes only how MFO reads a foe
                 // with no combat group yet. The lab has no such foe (one group, a record from the first pass), so as built the entry does

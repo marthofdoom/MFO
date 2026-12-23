@@ -63,7 +63,8 @@ CELLS     15 by default (the Beta 1 cells: 12 tree-ON classes and the 3 tree-OFF
           (cells, unfinished, cell_list).
 
 RULE (fixed before any result of this driver was read; a number is ACCEPTED only when every line holds):
-  train        built-in world, the default roads (g3), seeds 1..N: the best value of a sweep has paired d > 2.5 se and d >= 0.15 J.
+  train        built-in world, the training configuration (ship_config.py ROLES: g3 = the lab's old default roads in legacy, `shipped` = the game as it ships under --ship game;
+               the "stealth off and as shipped" gates below are then the one gate `target`), seeds 1..N: the best value of a sweep has paired d > 2.5 se and d >= 0.15 J.
   holdout      seeds 1001.., never used to pick: d > 1.5 se.
   gates        marth, Q-gate-rule "Gate on many seeds": judged on the train + holdout seeds, never on a six-seed set. With stealth
                off and as shipped, no class may get WORSE, and a drop counts only beyond noise: worse = d < -2 se and d < -0.05 J
@@ -162,7 +163,24 @@ SPEC_RULE_TEXT = """SPECIALIZED RULE (train world L; fixed before any specialize
   built-in world and are PLACEHOLDERS on L until a round measures L's own J spread.
   places (v4): L's train places (the hash split) for every search and gate, L's hash-held-out places and held-out books for the held-out
   checks; L's disjoint held-out places (<L>/heldout) are read by no stage of this round."""
-CONFIGS = shipcfg.CONFIGS   # ship_config.py: the one place that states a configuration's switches (g3, off, shipped) and the ship mode
+CONFIGS = shipcfg.CONFIGS   # ship_config.py: the one place that states a configuration's switches and the ship mode
+
+
+def TR():
+    """The configuration a value is trained in (ship_config.py ROLES: g3 in legacy, shipped under --ship game)."""
+    return shipcfg.train()
+
+
+def arms_text(get):
+    """One line of a pooled result: the training arm with its error, then each gate. get(config) -> (d, se)."""
+    return "%s %+.2f (se %.2f)" % ((TR(),) + tuple(get(TR())[:2])) + "".join(" %s %+.2f" % (g, get(g)[0]) for g in shipcfg.gates())
+
+
+def floor_names():
+    """What the Knight floor's two columns are called: the training arm, the other one."""
+    return ("Default", "As shipped") if TR() == "g3" else tuple("`%s`" % x for x in shipcfg.pair())
+
+
 BETA1_TREE = "melee,ranged,mage,knight,warrior,mercenary,archer,thief,evoker,conjurer,healer,warlock".split(",")
 BASE = ["melee-off", "ranged-off", "mage-off"]
 CELLS = BETA1_TREE + BASE
@@ -311,14 +329,14 @@ def sha(path):
     return _HASH[k]
 
 
-def ident(world, binary=None, loot=False, cfg="g3"):
+def ident(world, binary=None, loot=False, cfg=None):
     """EVERYTHING a result of this world depends on besides its arguments: the simulator binary (PotionWorth.h and every curve are
     compiled into it), the world's .sim.json and .combatmods.json, and its potion-worth table. Part of every cache key, so a result
     measured on another binary, another list extract or another potion table is never replayed as this one's. loot: a run of the loot
     world (`epi:` / `lootrep:`): with --loot-places it also depends on <set>.loot.json and, in every --world, on the library of places."""
     # The ship mode, the hash of the game's switches and the configuration's expanded switches (sim-matches-game-plan.md 3.7, trap T2): a key holds only the
     # configuration's NAME. No key from before the ship table has them, so none of its rows is served. Loot episodes hold fights too; logistics rows carry them for one rule.
-    out = ["bin:" + sha(binary or A.bin), shipcfg.identity(), shipcfg.config_ident(cfg)]
+    out = ["bin:" + sha(binary or A.bin), shipcfg.identity(), shipcfg.config_ident(cfg or TR())]
     places = (getattr(A, "loot_places", "") or "") if loot else ""
     if getattr(A, "world", "") == "v4" or places:   # the library of places is test input like a list: another library is another world
         out.append("env:" + env_ident())
@@ -729,10 +747,10 @@ def bin_live(path, b):
 
 def witness_cmds(path, scope, level):
     """The witness battery of a SCOPE (store.scope_of: cell@world/cfg, review-s1a F2) on a binary (REUSE): every command whose stdout makes
-    its behaviour id, played in that world (world_args) and, for the J battery, under that config (CONFIGS). A bare class = builtin/g3."""
+    its behaviour id, played in that world (world_args) and, for the J battery, under that config (CONFIGS). A bare class = builtin / the training configuration."""
     cell, world, cfg = storemod.parse_scope(scope)
     wa = world_args(world or "builtin")
-    base = [path, "--no-json", "--threads", "1", "--print-switch", "--classes", cell, "--fights", "48", "--seeds", REUSE["witness_seeds"]] + wa + CONFIGS[cfg or "g3"]
+    base = [path, "--no-json", "--threads", "1", "--print-switch", "--classes", cell, "--fights", "48", "--seeds", REUSE["witness_seeds"]] + wa + CONFIGS[cfg or TR()]
     cmds = [base, base + ["--curve", REUSE["witness_curve"].format(c=cell)]]
     if level == "oracle":
         cmds.append([path, "--no-json", "--threads", "1", "--classes", cell] + REUSE["witness_gap"] + oracle_cut_args(REUSE["witness_gap"] + wa, ORACLE_CUTS) + wa)
@@ -1661,7 +1679,7 @@ def knight_floor(world, cls, curves, sets=None, report=False):
     if not taunt and not report:
         return {"measured": False, "why": "taunt off"}
     out = {} if taunt else {"measured": False, "why": "taunt off", "guardAll": {}}
-    for cfg in ("g3", "shipped"):
+    for cfg in shipcfg.pair():
         num = den = 0.0
         why, all_rows = [0.0] * 6, []
         def one(seed):
@@ -1699,7 +1717,7 @@ def floor_fails(o, n, row, key, say):
         row[key] = "not measured: " + n["why"]
         return []
     out = []
-    for g in ("g3", "shipped"):
+    for g in shipcfg.pair():
         row["%s/%s" % (key, g)] = [o[g], n[g]]
         if n[g] < 60.0 and (o[g] >= 60.0 or n[g] < o[g] - 0.5):
             out.append(say(g, o[g], n[g]))
@@ -1717,7 +1735,7 @@ def judge(cls, kept, spec, train_d=None, forced=False, fresh0=4001, sets=None, b
     row = {"class": cls, "spec": spec or sets, "accepted": False, "why": "", "steps": {}}
     fails = []
     hold = range(1001, 1001 + CFG["hold"])
-    b, v = jmany([req(TW(), cls, "g3", kept, hold, base_sets), req(TW(), cls, "g3", cur, hold, sets)])
+    b, v = jmany([req(TW(), cls, TR(), kept, hold, base_sets), req(TW(), cls, TR(), cur, hold, sets)])
     hd, hse = paired(b, v)
     row["steps"]["holdout"] = [round(hd, 3), round(hse, 3)]
     if (worse(hd, hse) if fence else not hd > 1.5 * hse):
@@ -1728,7 +1746,7 @@ def judge(cls, kept, spec, train_d=None, forced=False, fresh0=4001, sets=None, b
     # gates, on the train + holdout seeds (Q-gate-rule: many seeds)
     seeds = list(range(1, CFG["train"] + 1)) + list(hold)
     gated = cells() if cls in T1 or cls == "beta1" else [cls]   # a T1 value moves every class it is a companion of, a new class too
-    cfgs = ("g3", "off", "shipped") if len(gated) > 1 else ("off", "shipped")
+    cfgs = shipcfg.names() if len(gated) > 1 else shipcfg.gates()
     reqs = [req(TW(), c, g, kept if x == 0 else cur, seeds, base_sets if x == 0 else sets) for c in gated for g in cfgs for x in (0, 1)]
     res = jmany(reqs)
     gate, party = {}, {}
@@ -1751,7 +1769,7 @@ def judge(cls, kept, spec, train_d=None, forced=False, fresh0=4001, sets=None, b
     fresh = range(fresh0, fresh0 + CFG["confirm"])
     target = cls if cls != "beta1" else None
     conf = {}
-    for g in ("g3", "shipped"):
+    for g in shipcfg.pair():
         ds = []
         for w in A.worlds:
             if target:
@@ -1765,15 +1783,15 @@ def judge(cls, kept, spec, train_d=None, forced=False, fresh0=4001, sets=None, b
                 se = math.sqrt(sum((x - d) ** 2 for x in dd) / (len(dd) - 1) / len(dd)) if len(dd) > 1 else 0.0
             conf["%s/%s" % (w, g)] = [round(d, 3), round(se, 3)]
             ds.append((d, se))
-            if g == "g3" and worse(d, se):
+            if g == TR() and worse(d, se):
                 fails.append("cross-world: worse on %s (%+.2f, se %.2f)" % (w, d, se))
         md = sum(x[0] for x in ds) / len(ds)
         mse = math.sqrt(sum(x[1] ** 2 for x in ds)) / len(ds)
         conf["mean/" + g] = [round(md, 3), round(mse, 3)]
-        if g == "g3" and (worse(md, mse) if fence else not md > 2.0 * mse):
+        if g == TR() and (worse(md, mse) if fence else not md > 2.0 * mse):
             fails.append("cross-world: the mean over the worlds does not beat noise (%+.2f, se %.2f)" % (md, mse))
-        if g == "shipped" and (worse(md, mse) or out_of_band(cls, md, mse)):
-            fails.append("cross-world: worse as shipped (%+.2f, se %.2f)" % (md, mse))
+        if g != TR() and (worse(md, mse) or out_of_band(cls, md, mse)):
+            fails.append("cross-world: worse %s (%+.2f, se %.2f)" % ("as shipped" if g == "shipped" else "at %s" % g, md, mse))
     row["steps"]["cross_world"] = conf
     if fails and not forced:
         row["why"] = fails[0]
@@ -1848,7 +1866,7 @@ def stage_rejudge():
     for spec in A.rejudge.split():
         cls = spec.split(":")[0]
         train = range(1, CFG["train"] + 1)
-        b, v = jmany([req(TW(), cls, "g3", [], train), req(TW(), cls, "g3", [spec], train)])
+        b, v = jmany([req(TW(), cls, TR(), [], train), req(TW(), cls, TR(), [spec], train)])
         d, se = paired(b, v)
         row = judge(cls, [], spec, train_d=[round(d, 3), round(se, 3)], forced=True, fresh0=8001)
         if not (d > 2.5 * se and d >= ACCEPT_MIN_J):
@@ -1918,7 +1936,7 @@ def search_class(cls, knobs):
         for sens, name, tmpl, shared, vals in live[:CFG["max_knobs"]]:
             if name in done or any(k.split("=")[0] == tmpl.format(c=cls, v=0).split("=")[0] for k in kept):
                 continue   # a knob that took a value is not searched twice
-            b0, rr = race(req(TW(), cls, "g3", base + kept, train), [req(TW(), cls, "g3", base + kept + [tmpl.format(c=cls, v=v)], train) for v in vals], train)
+            b0, rr = race(req(TW(), cls, TR(), base + kept, train), [req(TW(), cls, TR(), base + kept + [tmpl.format(c=cls, v=v)], train) for v in vals], train)
             raced = [(v, n) for (r, n), v in zip(rr, vals) if r is None]
             cands = sorted([(paired(b0, r) + (v,)) for (r, n), v in zip(rr, vals) if r is not None], key=lambda x: -x[0]) or [(-INF, 0.0, vals[0])]
             d, se, v = cands[0]
@@ -2010,8 +2028,8 @@ REUSE_SEEN = threading.local()   # .srcs: a set jmany adds the source binaries o
 
 def liveness_scope(cls):
     """The reuse scope whose behaviour id keys a class's liveness screen: the probes play the train world (TW, the built-in one in a generalized
-    round), config g3. Keyed on TW so a list screen is never keyed in, nor served from, the built-in scope (train-world plan 3.1)."""
-    return storemod.scope_of(cls, TW(), "g3")
+    round), the training configuration. Keyed on TW so a list screen is never keyed in, nor served from, the built-in scope (train-world plan 3.1)."""
+    return storemod.scope_of(cls, TW(), TR())
 
 
 def liveness_ctx(cls, base, probe, kn=()):
@@ -2043,10 +2061,10 @@ def liveness(cls, kn, base, probe):
         skip, note = set(), ""
 
     def probe_knobs(sub):
-        reqs = [req(TW(), cls, "g3", base, probe)]
+        reqs = [req(TW(), cls, TR(), base, probe)]
         for name, tmpl, shared, vals in sub:
             for v in (vals[0], vals[-1]):
-                reqs.append(req(TW(), cls, "g3", base + [tmpl.format(c=cls, v=v)], probe))
+                reqs.append(req(TW(), cls, TR(), base + [tmpl.format(c=cls, v=v)], probe))
         res = jmany(reqs)
         out = []
         for i, (name, tmpl, shared, vals) in enumerate(sub):
@@ -2249,7 +2267,7 @@ def stage_joint():
             st["failing_cells"] = sorted({c for c in cells() if any(f.startswith(c + "/") or f.startswith(c + ":") or f.startswith(c + " ") for f in fails)}
                                          | set(st.get("oracle", {}).get("bad", [])) | set(st.get("oracle", {}).get("rising", [])) | {c for c, v in ho.get("cells", {}).items() if worse(v[0], v[1], True)})
         st["verdict"] = "PASS" if not fails else "FAIL: " + "; ".join(fails)
-        log("joint: %d values, pooled g3 %+.2f (se %.2f) off %+.2f shipped %+.2f  %s" % (len(curves), pooled["g3"][0], pooled["g3"][1], pooled["off"][0], pooled["shipped"][0], st["verdict"]))
+        log("joint: %d values, pooled %s  %s" % (len(curves), arms_text(pooled.get), st["verdict"]))
         if fails:
             open_decision("JOINT GATE FAILED: the final table as a whole", "write NO value from this run: %s" % "; ".join(fails), kind="joint", verdict="rejected")
     SUMMARY["stages"]["joint"] = st
@@ -2337,7 +2355,7 @@ def stage_edge():
                             e["verdict"] += "; the range's valid limit is reached"
                             break
                     base = r["base"] + r["kept"]
-                    res = jmany([req(TW(), cls, "g3", base, train)] + [req(TW(), cls, "g3", [k for k in base if k != row["spec"]] + [tmpl.format(c=cls, v=v)], train) for v in vals])
+                    res = jmany([req(TW(), cls, TR(), base, train)] + [req(TW(), cls, TR(), [k for k in base if k != row["spec"]] + [tmpl.format(c=cls, v=v)], train) for v in vals])
                     cands = sorted(((paired(res[0], x) + (v,)) for x, v in zip(res[1:], vals)), key=lambda c: -c[0])
                     e["sweep"] += [[c[2], round(c[0], 3), round(c[1], 3)] for c in sorted(cands, key=lambda c: c[2])]
                     d, se, v = cands[0]
@@ -2357,7 +2375,7 @@ def stage_edge():
                         if j["accepted"] and A.decisions == "auto":   # the wider value replaces the accepted one in the class's table
                             r["kept"] = [spec if k == row["spec"] else k for k in r["kept"]]
                             auto_decision("edge", "%s %s %g -> %g (past the edge)" % (cls, row["knob"], row["best"], v), "accepted",
-                                          "shared %g, edge (%s) %g, widened %g: train %+.2f (se %.2f) over the previous value, holdout %+.2f, cross-world mean %+.2f (se %.2f); card and potion gates hold" % (shared, side, row["best"], v, d, se, j["steps"]["holdout"][0], j["steps"]["cross_world"]["mean/g3"][0], j["steps"]["cross_world"]["mean/g3"][1]),
+                                          "shared %g, edge (%s) %g, widened %g: train %+.2f (se %.2f) over the previous value, holdout %+.2f, cross-world mean %+.2f (se %.2f); card and potion gates hold" % (shared, side, row["best"], v, d, se, j["steps"]["holdout"][0], j["steps"]["cross_world"]["mean/" + TR()][0], j["steps"]["cross_world"]["mean/" + TR()][1]),
                                           cls=cls, gate=e["card_potion"], round=rnd + 1)
                             row["spec"], row["best"] = spec, v
                             e["accepted_now"], e["verdict"] = v, "WIDER VALUE ACCEPTED (round %d): judge + card + potion gates hold; it replaces the edge value" % (rnd + 1)
@@ -2370,7 +2388,7 @@ def stage_edge():
                         if j["accepted"]:   # ask mode: reported, never shipped
                             e["verdict"] = "WIDER VALUE PASSES THE RULE: reported, never shipped (far from the shared curve)"
                             open_decision("%s %s: a value past the edge passes the rule" % (cls, row["knob"]), "shared %g, accepted (edge, %s) %g, widened %g: train %+.2f (se %.2f) over the accepted value, holdout %+.2f, cross-world mean %+.2f (se %.2f). Far from the shared curve: marth or the coordinator decides; the accepted %g stays written until then (summary.json stages.edge)"
-                                          % (shared, side, row["best"], v, d, se, j["steps"]["holdout"][0], j["steps"]["cross_world"]["mean/g3"][0], j["steps"]["cross_world"]["mean/g3"][1], row["best"]), cls=cls)
+                                          % (shared, side, row["best"], v, d, se, j["steps"]["holdout"][0], j["steps"]["cross_world"]["mean/" + TR()][0], j["steps"]["cross_world"]["mean/" + TR()][1], row["best"]), cls=cls)
                         else:
                             e["verdict"] = "the accepted %sedge value holds (%s: %s)" % ("(widened) " if rnd else "", "a wider value beat it on train only" if passed else "SMOKE: judged without a train pass", j["why"])
                     else:
@@ -3509,7 +3527,7 @@ def gap_search(st, order):
             if not vals:
                 continue
             base = final_curves()
-            res = jmany([req(TW(), c, "g3", base, train)] + [req(TW(), c, "g3", base + [tmpl.format(c=c, v=v)], train) for v in vals])
+            res = jmany([req(TW(), c, TR(), base, train)] + [req(TW(), c, TR(), base + [tmpl.format(c=c, v=v)], train) for v in vals])
             cands = sorted(((paired(res[0], x) + (v,)) for x, v in zip(res[1:], vals)), key=lambda x: -x[0])
             sweep = [[x[2], round(x[0], 3), round(x[1], 3)] for x in sorted(cands, key=lambda x: x[2])]
             # G1 (review of 7e883a9a): the best IN-RANGE value and the best WIDENED value are judged separately, so a far value that wins
@@ -3534,10 +3552,10 @@ def gap_search(st, order):
                             auto_decision("gap far" if far else "class card", "gap search %s %s %g -> %g" % (c, name, shared, v), "rejected", row["why"], cls=c, gate=g)
                         elif far:
                             auto_decision("gap far", "gap search %s %s %g -> %g (past the range tried)" % (c, name, shared, v), "accepted",
-                                          "train %+.2f (se %.2f), holdout %+.2f, cross-world mean %+.2f; card and potion gates hold" % (d, se, j["steps"]["holdout"][0], j["steps"]["cross_world"]["mean/g3"][0]), cls=c, gate=g)
+                                          "train %+.2f (se %.2f), holdout %+.2f, cross-world mean %+.2f; card and potion gates hold" % (d, se, j["steps"]["holdout"][0], j["steps"]["cross_world"]["mean/" + TR()][0]), cls=c, gate=g)
                     if ok and far and A.decisions == "ask":
                         row["why"] = "PASSES THE RULE PAST THE RANGE TRIED: reported, never shipped"
-                        open_decision("gap search %s %s %g -> %g (past the range tried)" % (c, name, shared, v), "train %+.2f (se %.2f), holdout %+.2f, cross-world mean %+.2f: far from the shared curve, marth or the coordinator decides (summary.json stages.gap.search.%s)" % (d, se, j["steps"]["holdout"][0], j["steps"]["cross_world"]["mean/g3"][0], c), cls=c)
+                        open_decision("gap search %s %s %g -> %g (past the range tried)" % (c, name, shared, v), "train %+.2f (se %.2f), holdout %+.2f, cross-world mean %+.2f: far from the shared curve, marth or the coordinator decides (summary.json stages.gap.search.%s)" % (d, se, j["steps"]["holdout"][0], j["steps"]["cross_world"]["mean/" + TR()][0], c), cls=c)
                     elif ok:
                         row["accepted"] = True
                         if far:
@@ -3754,7 +3772,7 @@ def shared_search(stage, knobs, pooled, train, judge_one, base_sets=None):
     sweep; a second pass only after something changed. Rows like the classes stage's. A row's "shipped" is the value the search started
     from: the live table's under --live (knob_candidates), else the compiled default."""
     curves = final_curves() if stage == "worth" else []
-    cfg = "g3"
+    cfg = TR()
     probe = range(train[0], train[0] + CFG["probe_seeds"])
     kn = knobs[:1] if CFG["force"] else knobs
     kn = [k for k in ((n,) + tuple(knob_candidates(n, sh, vals)) for n, sh, vals in kn) if k[2]]
@@ -3837,7 +3855,7 @@ def loot_judge(bs, ns, forced):
     fails = []
     pooled = LOOT_PREFIX + ",".join(CELLS)
     hold = range(8001, 8001 + CFG["hold"])
-    b, v = jmany([req("builtin", pooled, "g3", [], hold, bs), req("builtin", pooled, "g3", [], hold, ns)])
+    b, v = jmany([req("builtin", pooled, TR(), [], hold, bs), req("builtin", pooled, TR(), [], hold, ns)])
     hd, hse = paired(b, v)
     row["steps"]["holdout"] = [round(hd, 3), round(hse, 3)]
     if not hd > 1.5 * hse:
@@ -3849,7 +3867,7 @@ def loot_judge(bs, ns, forced):
             fails.append("loot gate: " + why)
     if not fails or forced:
         seeds = list(range(7001, 7001 + CFG["train"])) + list(hold)
-        res = jmany([req("builtin", LOOT_PREFIX + c, "g3", [], seeds, x) for c in CELLS for x in (bs, ns)])
+        res = jmany([req("builtin", LOOT_PREFIX + c, TR(), [], seeds, x) for c in CELLS for x in (bs, ns)])
         gate = {}
         for i, c in enumerate(CELLS):
             d, se = paired(res[2 * i], res[2 * i + 1])
@@ -3859,7 +3877,7 @@ def loot_judge(bs, ns, forced):
         row["steps"]["gates"] = gate
     if not fails or forced:
         fresh = range(9001, 9001 + CFG["confirm"])
-        b, v = jmany([req("builtin", pooled, "g3", [], fresh, bs), req("builtin", pooled, "g3", [], fresh, ns)])
+        b, v = jmany([req("builtin", pooled, TR(), [], fresh, bs), req("builtin", pooled, TR(), [], fresh, ns)])
         fd, fse = paired(b, v)
         row["steps"]["fresh"] = [round(fd, 3), round(fse, 3)]
         if not fd > 2.0 * fse:
@@ -4086,14 +4104,14 @@ def stage_globals():
                     pooled.setdefault(g, []).append([y[0] - x[0] for x, y in zip(b, n)])
                     if worse(d, se, True) or out_of_band(c, d, se):
                         fails.append("%s worse at %s (%+.2f, se %.2f)" % (c, g, d, se))
-                    if g == "g3":
+                    if g == TR():
                         row["switch_per_min"][c] = [round(sw_rate(b), 1), round(sw_rate(n), 1)]
             for g in CONFIGS:
                 dd = [sum(col) / len(col) for col in zip(*pooled[g])]
                 d = sum(dd) / len(dd)
                 se = math.sqrt(sum((x - d) ** 2 for x in dd) / (len(dd) - 1) / len(dd)) if len(dd) > 1 else 0.0
                 row["pooled_" + g] = [round(d, 3), round(se, 3)]
-            d, se = row["pooled_g3"]
+            d, se = row["pooled_" + TR()]
             rise = max((n / o - 1.0) if o > 0 else 0.0 for o, n in row["switch_per_min"].values())
             row["max_switch_rise_pct"] = round(100.0 * rise, 1)
             if not (d > 2.5 * se and d >= ACCEPT_MIN_J):
@@ -4104,7 +4122,7 @@ def stage_globals():
                 lists = {}
                 for w in [w for w in A.worlds if w != TW()]:   # the other worlds (a generalized round: the lists; a specialized one: none, D2 = A)
                     ls = range(5001, 5001 + CFG["list_global_seeds"])
-                    r2 = jmany([req(w, c, "g3", curves, ls, s) for c in CELLS for s in (None, st)])
+                    r2 = jmany([req(w, c, TR(), curves, ls, s) for c in CELLS for s in (None, st)])
                     per = [[y[0] - x[0] for x, y in zip(r2[2 * k], r2[2 * k + 1])] for k in range(len(CELLS))]
                     dd = [sum(col) / len(col) for col in zip(*per)]
                     ld = sum(dd) / len(dd)
@@ -4112,7 +4130,7 @@ def stage_globals():
                     lists[w] = [round(ld, 3), round(lse, 3)]
                     if worse(ld, lse):
                         fails.append("worse on %s (%+.2f, se %.2f)" % (w, ld, lse))
-                row["lists_g3"] = lists
+                row["lists_" + TR()] = lists
                 kf = {}
                 for w in A.worlds:   # a shared value moves the Knight's fights too: his guard floor must hold with it
                     o, n = knight_floor(w, "knight", curves), knight_floor(w, "knight", curves, st)
@@ -4126,12 +4144,12 @@ def stage_globals():
                     row["verdict"] = "PASSES RULE"
             rows.append(row)
             emit_run("beta1", "tune global %s (%s; pooled %+.2f J, se %.2f)" % (st, row["verdict"][:40], d, se), curves, st)
-            log("globals %s: pooled g3 %+.2f (se %.2f) off %+.2f shipped %+.2f  max switching rise %.0f%%  %s" % (st, d, se, row["pooled_off"][0], row["pooled_shipped"][0], 100.0 * rise, row["verdict"]))
+            log("globals %s: pooled %s  max switching rise %.0f%%  %s" % (st, arms_text(lambda x: row["pooled_" + x]), 100.0 * rise, row["verdict"]))
             SUMMARY["stages"]["globals"] = rows
             save_summary()
     for r in rows:
         if r["verdict"].startswith("PASSES") or r["verdict"].startswith("BEATS"):
-            open_decision("global %s" % r["set"], "%s; pooled g3 %+.2f (se %.2f), switching rise %.0f%%. A shared default is a design value: marth or the coordinator decides (t.powerCd is also a ruling: 10 s rows; t.momentum is the anti-thrash term)" % (r["verdict"], r["pooled_g3"][0], r["pooled_g3"][1], r["max_switch_rise_pct"]))
+            open_decision("global %s" % r["set"], "%s; pooled %s %+.2f (se %.2f), switching rise %.0f%%. A shared default is a design value: marth or the coordinator decides (t.powerCd is also a ruling: 10 s rows; t.momentum is the anti-thrash term)" % (r["verdict"], TR(), r["pooled_" + TR()][0], r["pooled_" + TR()][1], r["max_switch_rise_pct"]))
     SUMMARY["stages"]["globals"] = rows
 
 
@@ -4158,12 +4176,12 @@ def stage_consts():
                 d = sum(dd) / len(dd)
                 se = math.sqrt(sum((x - d) ** 2 for x in dd) / (len(dd) - 1) / len(dd)) if len(dd) > 1 else 0.0
                 row[g] = [round(d, 3), round(se, 3)]
-            d, se = row["g3"]
-            row["verdict"] = "NO EFFECT IN THE LAB: every fight is identical (nothing reads it here, or the probe did not reach it)" if same else "BEATS NOISE" if d > 2.5 * se and d >= ACCEPT_MIN_J and row["off"][0] > -2 * row["off"][1] and row["shipped"][0] > -2 * row["shipped"][1] else "the shipped value holds"
+            d, se = row[TR()]
+            row["verdict"] = "NO EFFECT IN THE LAB: every fight is identical (nothing reads it here, or the probe did not reach it)" if same else "BEATS NOISE" if d > 2.5 * se and d >= ACCEPT_MIN_J and all(row[x][0] > -2 * row[x][1] for x in shipcfg.gates()) else "the shipped value holds"
             if row["verdict"] == "BEATS NOISE":
-                open_decision("constant %s %s -> %s" % (name, shipped, v), "pooled g3 %+.2f (se %.2f): a constexpr in native/iaus, changed only by its own reviewed edit (kRangeVeto also exists as literals in three Catalogue.cpp curves)" % (d, se))
+                open_decision("constant %s %s -> %s" % (name, shipped, v), "pooled %s %+.2f (se %.2f): a constexpr in native/iaus, changed only by its own reviewed edit (kRangeVeto also exists as literals in three Catalogue.cpp curves)" % (TR(), d, se))
             rows.append(row)
-            log("consts %s=%s: g3 %+.2f (se %.2f) off %+.2f shipped %+.2f  %s" % (name, v, d, se, row["off"][0], row["shipped"][0], row["verdict"]))
+            log("consts %s=%s: %s  %s" % (name, v, arms_text(row.get), row["verdict"]))
             SUMMARY["stages"]["consts"] = rows
             save_summary()
     SUMMARY["stages"]["consts"] = rows
@@ -4178,9 +4196,11 @@ def stage_floor():
             if fl.get("measured") is False:   # no taunted foe in this round's game: his whole guard is reported, no floor is claimed
                 log("floor %s on %s: not measured: %s; guard over every blow: %s" % (cls, w, fl["why"], fl["guardAll"]))
                 continue
-            log("floor %s on %s: default %.1f, as shipped %.1f  (why, as shipped: %s)" % (cls, w, fl["g3"], fl["shipped"], fl["shipped_why"]))
-            if min(fl["g3"], fl["shipped"]) < 60.0:
-                open_decision("Knight guard floor under 60%%: %s on %s" % (cls, w), "default %.1f, as shipped %.1f; unguarded blows by cause (%% of all blows under 2+ own-taunted foes), as shipped: %s. marth's floor is a hard requirement (Q-S-5): the fix is a mechanism change (the hold / renewal / rest of the guard, or a taunt-count term), not a table value" % (fl["g3"], fl["shipped"], fl["shipped_why"]))
+            a, b = shipcfg.pair()
+            na, nb = (x.lower() for x in floor_names())
+            log("floor %s on %s: %s %.1f, %s %.1f  (why, %s: %s)" % (cls, w, na, fl[a], nb, fl[b], nb, fl[b + "_why"]))
+            if min(fl[a], fl[b]) < 60.0:
+                open_decision("Knight guard floor under 60%%: %s on %s" % (cls, w), "%s %.1f, %s %.1f; unguarded blows by cause (%% of all blows under 2+ own-taunted foes), %s: %s. marth's floor is a hard requirement (Q-S-5): the fix is a mechanism change (the hold / renewal / rest of the guard, or a taunt-count term), not a table value" % (na, fl[a], nb, fl[b], nb, fl[b + "_why"]))
     SUMMARY["stages"]["floor"] = out
 
 
@@ -4218,7 +4238,7 @@ def stage_recalib():
         for spec in curves:
             cls = spec.split(":")[0]
             rest = [c for c in curves if c != spec]
-            b, v = jmany([req(world, cls, "g3", rest, seeds, sets=final_sets()), req(world, cls, "g3", curves, seeds, sets=final_sets())])   # both arms in the table that ships (choice review R2)
+            b, v = jmany([req(world, cls, TR(), rest, seeds, sets=final_sets()), req(world, cls, TR(), curves, seeds, sets=final_sets())])   # both arms in the table that ships (choice review R2)
             d, se = paired(b, v)
             ok = not worse(d, se)
             st["rows"].append({"spec": spec, "d": round(d, 3), "se": round(se, 3), "holds": ok})
@@ -4263,20 +4283,20 @@ def render_md():
         L += ["## Per class", "", "| Class | Knobs live / dead | Sweeps | Accepted (write these) |", "|---|---|---|---|"]
         for c, r in s["classes"].items():
             L.append("| %s%s | %d / %d | %d | %s |" % (c, "" if r.get("complete") else " (running)", len(r["live"]), len(r["dead"]), len(r["rows"]), " ".join("`%s`" % k for k in r["kept"]) or "none"))
-        L += ["", "### Accepted values, with their evidence", "", "| Class | Knob | Shared -> new | Train | Holdout | Cross-world mean (g3) | As shipped |", "|---|---|---|---|---|---|---|"]
+        L += ["", "### Accepted values, with their evidence", "", "| Class | Knob | Shared -> new | Train | Holdout | Cross-world mean (%s) | %s |" % (TR(), floor_names()[1]), "|---|---|---|---|---|---|---|"]
         for c, r in s["classes"].items():
             for row in r["rows"]:
                 if row["accepted"]:
                     st = row["steps"]
                     L.append("| %s | %s | %g -> %g | %+.2f (se %.2f) | %+.2f (se %.2f) | %+.2f (se %.2f) | %+.2f (se %.2f) |" % (c, row["knob"], row["shared"], row["best"], row["train"][0], row["train"][1],
-                             st["holdout"][0], st["holdout"][1], st["cross_world"]["mean/g3"][0], st["cross_world"]["mean/g3"][1], st["cross_world"]["mean/shipped"][0], st["cross_world"]["mean/shipped"][1]))
+                             st["holdout"][0], st["holdout"][1], st["cross_world"]["mean/" + TR()][0], st["cross_world"]["mean/" + TR()][1], st["cross_world"]["mean/" + shipcfg.pair()[1]][0], st["cross_world"]["mean/" + shipcfg.pair()[1]][1]))
         L += ["", "### Lines for ClassCurves.cpp (SeedSearchedValues), one per accepted value", "", "```cpp"]
         for c, r in s["classes"].items():
             for row in r["rows"]:
                 if row["accepted"]:
                     st = row["steps"]
-                    L.append("// %s %s %g -> %g: J %+.2f (se %.2f) on %d train seeds, holdout %+.2f (se %.2f), fresh-seed mean over %s %+.2f (se %.2f), as shipped %+.2f" % (c, row["knob"], row["shared"], row["best"],
-                             row["train"][0], row["train"][1], CFG["train"], st["holdout"][0], st["holdout"][1], "/".join(A.worlds), st["cross_world"]["mean/g3"][0], st["cross_world"]["mean/g3"][1], st["cross_world"]["mean/shipped"][0]))
+                    L.append("// %s %s %g -> %g: J %+.2f (se %.2f) on %d train seeds, holdout %+.2f (se %.2f), fresh-seed mean over %s %+.2f (se %.2f), %s %+.2f" % (c, row["knob"], row["shared"], row["best"],
+                             row["train"][0], row["train"][1], CFG["train"], st["holdout"][0], st["holdout"][1], "/".join(A.worlds), st["cross_world"]["mean/" + TR()][0], st["cross_world"]["mean/" + TR()][1], floor_names()[1].lower(), st["cross_world"]["mean/" + shipcfg.pair()[1]][0]))
                     L.append(cpp_line(row["spec"]))
         L += ["```"]
         L += ["", "### Closest rejected (train passed, a later step failed)", ""]
@@ -4303,7 +4323,7 @@ def render_md():
                 st = row["steps"]
                 ev = "holdout %+.3f (se %.3f)" % tuple(st["holdout"])
                 if "cross_world" in st:
-                    ev += ", fresh-seed mean over %s %+.3f (se %.3f), as shipped %+.3f" % ("/".join(A.worlds), st["cross_world"]["mean/g3"][0], st["cross_world"]["mean/g3"][1], st["cross_world"]["mean/shipped"][0])
+                    ev += ", fresh-seed mean over %s %+.3f (se %.3f), %s %+.3f" % ("/".join(A.worlds), st["cross_world"]["mean/" + TR()][0], st["cross_world"]["mean/" + TR()][1], floor_names()[1].lower(), st["cross_world"]["mean/" + shipcfg.pair()[1]][0])
                 if "fresh" in st:
                     ev += ", fresh seeds %+.3f (se %.3f)" % tuple(st["fresh"])
                 L.append("%s = %s;   // SEARCHED (tune 2.11.1): placeholder %g; train d %+.3f (se %.3f), %s" % (row["knob"].split(".", 1)[1], row["best"], row["shipped"], row["train"][0], row["train"][1], ev))
@@ -4319,19 +4339,19 @@ def render_md():
         L += ["| %s | %s | %g | %g (%s) | %s | %s | %s |" % (e["class"], e["knob"], e["shared"], e["accepted"], e["side"], " ".join("%g" % v for v in e["widened"]) or "-",
                                                     "%+.2f (se %.2f)" % tuple(e["train"]) if "train" in e else "-", e["verdict"]) for e in s["edge"]] + ([] if s["edge"] else ["| none | | | | | | |"]) + [""]
     if "globals" in s:
-        L += ["## Shared Tuning scalars (fresh seeds 5001..)", "", "| Set | Pooled g3 | off | shipped | Max switching rise | Verdict |", "|---|---|---|---|---|---|"]
-        L += ["| `%s` | %+.2f (se %.2f) | %+.2f | %+.2f | %.0f%% | %s |" % (r["set"], r["pooled_g3"][0], r["pooled_g3"][1], r["pooled_off"][0], r["pooled_shipped"][0], r["max_switch_rise_pct"], r["verdict"]) for r in s["globals"]] + [""]
+        L += ["## Shared Tuning scalars (fresh seeds 5001..)", "", "| Set | Pooled %s | Max switching rise | Verdict |" % " | ".join(shipcfg.names()), "|---|" + "---|" * len(shipcfg.names()) + "---|---|"]
+        L += ["| `%s` | %+.2f (se %.2f)%s | %.0f%% | %s |" % (r["set"], r["pooled_" + TR()][0], r["pooled_" + TR()][1], "".join(" | %+.2f" % r["pooled_" + g][0] for g in shipcfg.gates()), r["max_switch_rise_pct"], r["verdict"]) for r in s["globals"]] + [""]
     if "consts" in s:
-        L += ["## Compile-time constants", "", "| Constant | Shipped -> probed | g3 | off | shipped | Verdict |", "|---|---|---|---|---|---|"]
-        L += ["| %s | %s -> %s | %+.2f (se %.2f) | %+.2f | %+.2f | %s |" % (r["const"], r.get("was"), r["value"], r["g3"][0], r["g3"][1], r["off"][0], r["shipped"][0], r["verdict"]) if "g3" in r else "| %s | %s | | | | %s |" % (r["const"], r["value"], r["verdict"]) for r in s["consts"]] + [""]
+        L += ["## Compile-time constants", "", "| Constant | Shipped -> probed | %s | Verdict |" % " | ".join(shipcfg.names()), "|---|---|" + "---|" * len(shipcfg.names()) + "---|"]
+        L += ["| %s | %s -> %s | %+.2f (se %.2f)%s | %s |" % (r["const"], r.get("was"), r["value"], r[TR()][0], r[TR()][1], "".join(" | %+.2f" % r[g][0] for g in shipcfg.gates()), r["verdict"]) if TR() in r else "| %s | %s |%s %s |" % (r["const"], r["value"], " |" * len(shipcfg.names()), r["verdict"]) for r in s["consts"]] + [""]
     unmeasured = {k: v for k, v in s.get("floor", {}).items() if v.get("measured") is False}
     if unmeasured:
         L += ["## Knight line guard floor: not measured (%s)" % ", ".join(sorted({v["why"] for v in unmeasured.values()})), "", "The floor is his guard under two or more foes he taunted himself. Reported instead: the share of ALL the blows on him that meet his guard (guardAll%).", "",
-              "| Class / world | Default | As shipped |", "|---|---|---|"]
-        L += ["| %s | %s | %s |" % (k, v["guardAll"].get("g3"), v["guardAll"].get("shipped")) for k, v in unmeasured.items()] + [""]
+              "| Class / world | %s | %s |" % floor_names(), "|---|---|---|"]
+        L += ["| %s | %s | %s |" % (k, v["guardAll"].get(shipcfg.pair()[0]), v["guardAll"].get(shipcfg.pair()[1])) for k, v in unmeasured.items()] + [""]
     elif "floor" in s:
-        L += ["## Knight line guard floor (>= 60%)", "", "| Class / world | Default | As shipped | Unguarded as shipped, by cause |", "|---|---|---|---|"]
-        L += ["| %s | %.1f | %.1f | %s |" % (k, v["g3"], v["shipped"], ", ".join("%s %.1f" % kv for kv in v["shipped_why"].items())) for k, v in s["floor"].items()] + [""]
+        L += ["## Knight line guard floor (>= 60%)", "", "| Class / world | %s | %s | Unguarded %s, by cause |" % (floor_names() + (floor_names()[1].lower(),)), "|---|---|---|---|"]
+        L += ["| %s | %.1f | %.1f | %s |" % (k, v[shipcfg.pair()[0]], v[shipcfg.pair()[1]], ", ".join("%s %.1f" % kv for kv in v[shipcfg.pair()[1] + "_why"].items())) for k, v in s["floor"].items()] + [""]
     if "rating" in s:
         L += ["## Rating (Tx) per world", ""]
         for w, rows in s["rating"].items():
@@ -4503,8 +4523,8 @@ def same_behaviour(old):
     differ = []
     worlds = old.get("config", {}).get("worlds") or ["builtin"]
     for c in old.get("config", {}).get("cell_list") or list(CELLS):
-        for lv in levels:   # review-s1a F2: per SCOPE: every world of the old run (config g3), and every other scope the old binary measured the cell in
-            for sc in sorted({storemod.scope_of(c, w) for w in worlds} | set(STORE.scopes_of(ob, c, lv))):
+        for lv in levels:   # review-s1a F2: per SCOPE: every world of the old run (the training configuration), and every other scope the old binary measured the cell in
+            for sc in sorted({storemod.scope_of(c, w, TR()) for w in worlds} | set(STORE.scopes_of(ob, c, lv))):
                 was = STORE.bid(ob, sc, lv)
                 try:
                     now = REUSER.bid(nb, A.bin, sc, lv) if was else None

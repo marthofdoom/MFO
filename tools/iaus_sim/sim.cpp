@@ -18,6 +18,7 @@
 #include "iaus_sim/SpotTest.h"    // S2: --spot-test
 #include "iaus_sim/LootCli.h"     // SIM V4 batch L: looting in the fight world (--loot-*)
 #include "iaus_sim/CostTest.h"    // SG-3, what a spell costs: --cost-test
+#include "iaus_sim/ShipTest.h"    // SG-4, the stealth switches, the fills, the leash, the numbers: --ship-test
 #include "iaus_sim/UtilTest.h"    // the tune's follow-up round: --util-test
 #include "iaus/Iaus_internal.h"   // detail::SetFor: which considerations a family reads (--list-uses, for the per-class curve search)
 #include "iaus_sim/Arena.h"       // G1: the global operator new / delete from per-thread free lists (this TU only; -DSIM_NO_ARENA = off)
@@ -245,7 +246,7 @@ namespace {
     // ── the named scenarios: IAUS, and (with --oracle) the expert oracle on the SAME fights ──
     int RunScenarios(const Data& D, const std::vector<SimClass>& classes, const std::string& which, std::uint64_t seed, int fights, int threads, bool oracle, const OracleCfg& oc, bool g10Sticky, int trace, Results& out, bool estimates, bool scrollRoad) {
         const std::vector<Scenario> all = AllScenarios(true, true, true); std::vector<const Scenario*> pick;   // "all" = the 17 of the headline; "stealth" = the stealth lab's; "field" = sim v3's field failures; "all,stealth" = both
-        for (const Scenario& s : all) if (!(s.parked && !g_parked) && ((!s.field && std::strncmp(s.name, "dive-", 5) != 0 && (!s.stealth || g_stealth > 0) && ("," + which + ",").find(",all,") != std::string::npos) || (s.stealth && ("," + which + ",").find(",stealth,") != std::string::npos) || (s.field && !s.env && ("," + which + ",").find(",field,") != std::string::npos) || (s.env && ("," + which + ",").find(",env,") != std::string::npos) || (!std::strncmp(s.name, "dive-", 5) && ("," + which + ",").find(",pressure,") != std::string::npos) || ("," + which + ",").find(std::string(",") + s.name + ",") != std::string::npos)) pick.push_back(&s);
+        for (const Scenario& s : all) if (!(s.parked && !g_parked) && ((!s.field && std::strncmp(s.name, "dive-", 5) != 0 && (!s.stealth || g_sneakInCombat) && ("," + which + ",").find(",all,") != std::string::npos) || (s.stealth && ("," + which + ",").find(",stealth,") != std::string::npos) || (s.field && !s.env && ("," + which + ",").find(",field,") != std::string::npos) || (s.env && ("," + which + ",").find(",env,") != std::string::npos) || (!std::strncmp(s.name, "dive-", 5) && ("," + which + ",").find(",pressure,") != std::string::npos) || ("," + which + ",").find(std::string(",") + s.name + ",") != std::string::npos)) pick.push_back(&s);
         if (pick.empty()) { std::fprintf(stderr, "unknown scenario '%s'. Known:", which.c_str()); for (const Scenario& s : all) std::fprintf(stderr, " %s", s.name); std::fprintf(stderr, "\n"); return 2; }
         for (const Scenario* s : pick) if (s->env && !g_v4.env) { std::fprintf(stderr, "scenario '%s' needs an environment: --world v4 (or --v4 env=on)\n", s->name); return 2; }
         pick.erase(std::remove_if(pick.begin(), pick.end(), [&](const Scenario* s) { return !ScenarioRuns(*s, D, classes); }), pick.end());   // item C: a scenario of a class that is not finished
@@ -304,8 +305,8 @@ namespace {
         std::fprintf(stderr, "MOVECOST %lld fights  %.2f ms a fight  %.3f ms a window (worst %.2f)  %.1f windows and %.0f rays a fight\n", g_moveFights.load(), 1e-6 * double(g_moveNs) / double(g_moveFights), 1e-6 * double(g_moveNs) / double(std::max<long long>(1, g_moveWindows)), 1e-6 * double(g_moveWorstNs), double(g_moveWindows) / double(g_moveFights), double(g_moveRays) / double(g_moveFights)); }
     // The headline's scenarios: the 17 of main, and while a stealth road is modelled (--stealth g1|hide|g3, the default is g3) the
     // stealth / disengage scenarios that are not parked. The 17 keep their indexes, so their fights are the same in every mode.
-    std::vector<Scenario> HeadlineScenarios() { std::vector<Scenario> v; for (Scenario& s : AllScenarios(g_stealth > 0, false, g_casterPressure)) if (!s.parked || g_parked) v.push_back(std::move(s)); return v; }
-    const char* StealthName() { static const char* n[] = { "off", "g1", "hide", "g3" }; return n[std::clamp(g_stealth, 0, 3)]; }
+    std::vector<Scenario> HeadlineScenarios() { std::vector<Scenario> v; for (Scenario& s : AllScenarios(g_sneakInCombat, false, g_casterPressure)) if (!s.parked || g_parked) v.push_back(std::move(s)); return v; }
+    const char* StealthName() { static const char* n[] = { "off", "g1", "hide", "g3" }; return g_sneakInCombat ? n[g_stealthG1 ? 1 : g_hideRoad ? 3 : 2] : g_hideRoad ? "runs" : n[0]; }   // runs: the hide road with sneak OFF
     // The T2 batch S switches of this run (section 31): "all" (the default), "off" (--t2 off), else what differs from the default.
     struct T2Flag { const char* name; bool T2::* m; };
     inline constexpr T2Flag kT2Flags[] = { { "c8", &T2::c8 }, { "dodge", &T2::dodge }, { "aversion", &T2::aversion }, { "aim", &T2::aim }, { "block", &T2::block }, { "range", &T2::range }, { "hands", &T2::hands },
@@ -404,10 +405,10 @@ namespace {
     struct DRow { double u = 0; bool won = false, lost = false; long downs = 0, runs = 0, safe = 0, runDowns = 0, flees = 0, fleeHealed = 0, fleeArrived = 0, fleeFail = 0, hides = 0, hideOk = 0; double runDmg = 0, safeSec = 0, runLen = 0, taken = 0, dur = 0, late = 0; };
     int DisengageReport(const Data& D, const std::vector<SimClass>& classes, const std::string& only, const std::vector<std::uint64_t>& seeds, int n, int threads, bool estimates, bool scrollRoad) {
         const std::vector<SimClass> t1(classes.begin(), classes.begin() + 3);
-        const int keepStealth = g_stealth; const bool keepDnd = g_t2.dnd;
+        const bool keepSneak = g_sneakInCombat, keepHide = g_hideRoad, keepG1 = g_stealthG1; const bool keepDnd = g_t2.dnd;
         std::vector<int> cls; for (std::size_t i = 0; i < classes.size(); ++i) { const SimClass& c = classes[i];
             if (only.empty() ? (c.gate.disengage && c.tier <= 2 && RunsAsCell(c)) : ("," + only + ",").find("," + c.name + ",") != std::string::npos) cls.push_back(static_cast<int>(i)); }
-        g_stealth = 3; const std::vector<Scenario> all = AllScenarios(true);
+        SetStealthLevel(3); const std::vector<Scenario> all = AllScenarios(true);
         std::printf("DISENGAGE REPORT (card G3)  list=%s  seeds=%zu  n=%d natural fights + n of each own scenario per seed  t2=%s\n", D.name.c_str(), seeds.size(), n, T2Name().c_str());
         std::printf("modes: none = g3 without the hide run and the flee, g3 = the run as built, dnd = g3 + --disengage-dnd (not a valid target for 6 s; NOT built)\n\n");
         std::printf("%-10s %-5s %6s %6s %6s %7s %6s | %6s %7s %7s %8s %8s %7s %7s | %7s %7s %7s %7s\n", "class", "mode", "U", "win%", "dn/f", "tkn/s", "dur.s", "run/f", "len.s", "safe%", "safe.s", "runDmg%", "late%", "runDn%", "touch%", "dU.tch", "flip%", "dDn.tch");
@@ -437,7 +438,7 @@ namespace {
                 if (mode > 0) std::printf(" %7.1f %+7.2f %7.1f %+7.2f\n", 100.0 * double(touched) / nj, touched ? dU / double(touched) : 0.0, touched ? 100.0 * double(flips) / double(touched) : 0.0, touched ? dDn / double(touched) : 0.0); else std::printf("\n"); }
         }
         std::printf("\ncolumns: run/f runs begun per fight; len.s mean run length; safe%% runs after which no foe stood within 400 units inside 20 s (he still up); safe.s the mean time to that; runDmg%% the share of his health lost on the run; late%% of it after the run's 5th second; runDn%% runs he went down on;\n         touch%% fights with a run; dU.tch mean utility change of those fights against 'none'; flip%% touched fights whose result or down count differs; dDn.tch mean change of his downs in them\n");
-        g_stealth = keepStealth; g_t2.dnd = keepDnd; g_noG3 = false; return 0;
+        g_sneakInCombat = keepSneak; g_hideRoad = keepHide; g_stealthG1 = keepG1; g_t2.dnd = keepDnd; g_noG3 = false; return 0;
     }
 
     // ── WHAT A POTION IS WORTH: THE MEASUREMENT (marth 11-12, Q-potion-value "Sim calibrates it") ────────────────────────────────
@@ -876,7 +877,7 @@ static int RealMain(int argc, char** argv) {
     std::string envFile, envSet, envClass; bool envTest = false, spotTest = false, modeCover = false, modeTest = false, digestTest = false; ModeOpts modeOpts; int modeRun = 0; GenRun gen; bool envList = false, pathGate = false; int pathReport = 0, pathOracle = 0, soloWalk = 0;   // SIM V4
     std::vector<std::string> curveSpecs;
     int potCalibN = 0; std::string potWorthPath;
-    const char* listPath = nullptr; const char* cmp = nullptr; const char* outBase = nullptr; std::uint64_t seed = 1; int fights = 8, threads = 8; bool optPrefix = false; bool tauntVisible = true, engineCasts = true, estimates = true, scrollRoad = false, g10Sticky = false, legacy = false, mech = false, printClasses = false, printChoosable = false, oracle = false; std::string only, scenario; OracleCfg oc; int trace = -1; std::string jsonPath, label, sets, opt, rowsText, printRows, sneakProfile; bool noJson = false, listParams = false, listUses = false, optRows = false; bool utilGiven = false, kitsGiven = false, protGiven = false, utilTest = false, costTest = false; bool fightsGiven = false; bool noClassRulings = false; int optFights = 0, optPasses = 2, rowCap = 5, rowEvals = 500, headlineOracle = 0, classOracle = -1, gapScen = 2, gapLuck = 1, ratingN = -1; bool ratingOnly = false, gapDump = false, spellRegret = false, gapIausOnly = false; std::vector<std::string> altSets; int logiN = 0, logiK = 8; std::string logiPolicy = "baseline"; std::string logiUses; bool logiScore = false; int declineN = 0, damageN = 0;
+    const char* listPath = nullptr; const char* cmp = nullptr; const char* outBase = nullptr; std::uint64_t seed = 1; int fights = 8, threads = 8; bool optPrefix = false; bool tauntVisible = true, engineCasts = true, estimates = true, scrollRoad = false, g10Sticky = false, legacy = false, mech = false, printClasses = false, printChoosable = false, oracle = false; std::string only, scenario; OracleCfg oc; int trace = -1; std::string jsonPath, label, sets, opt, rowsText, printRows, sneakProfile; bool noJson = false, listParams = false, listUses = false, optRows = false; bool utilGiven = false, kitsGiven = false, protGiven = false, utilTest = false, costTest = false, shipTest = false; bool fightsGiven = false; bool noClassRulings = false; int optFights = 0, optPasses = 2, rowCap = 5, rowEvals = 500, headlineOracle = 0, classOracle = -1, gapScen = 2, gapLuck = 1, ratingN = -1; bool ratingOnly = false, gapDump = false, spellRegret = false, gapIausOnly = false; std::vector<std::string> altSets; int logiN = 0, logiK = 8; std::string logiPolicy = "baseline"; std::string logiUses; bool logiScore = false; int declineN = 0, damageN = 0;
     bool printShipped = false; for (int i = 1; i < argc; ++i) printShipped |= !std::strcmp(argv[i], "--print-shipped");
     if (!Ship::Begin(argc, argv, printShipped)) return 2;   // the mode is the base; every argument below moves one thing on top of it
     for (int i = 1; i < argc; ++i) {
@@ -1013,7 +1014,7 @@ static int RealMain(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--no-estimates")) g_noEstimates = true;
         else if (!std::strcmp(argv[i], "--calm-holds")) g_calmBreaks = false;
         else if (!std::strcmp(argv[i], "--roads") && i + 1 < argc) { const std::string v = argv[++i]; g_groundRoad = v.find("ground") != std::string::npos; g_blockRoad = v.find("block") != std::string::npos; g_bashRoad = v.find("bash") != std::string::npos; }
-        else if (!std::strcmp(argv[i], "--stealth") && i + 1 < argc) { const char* v = argv[++i]; g_stealth = !std::strcmp(v, "off") ? 0 : !std::strcmp(v, "g1") ? 1 : !std::strcmp(v, "hide") ? 2 : (!std::strcmp(v, "g3") || !std::strcmp(v, "aware")) ? 3 : std::clamp(std::atoi(v), 0, 3); }   // the stealth / disengage roads modelled as existing (World.h g_stealth); default g3
+        else if (!std::strcmp(argv[i], "--stealth") && i + 1 < argc) { const char* v = argv[++i]; SetStealthLevel(!std::strcmp(v, "off") ? 0 : !std::strcmp(v, "g1") ? 1 : !std::strcmp(v, "hide") ? 2 : (!std::strcmp(v, "g3") || !std::strcmp(v, "aware")) ? 3 : std::clamp(std::atoi(v), 0, 3)); }   // the stealth / disengage roads modelled as existing (World.h SetStealthLevel); default g3. Hide road without sneak: --ship-set sneakInCombat=off,hideRoad=on
         else if (!std::strcmp(argv[i], "--sneak-profile") && i + 1 < argc) sneakProfile = argv[++i];   // vanilla | steep (lorerim-like) | list: synthetic sneak data laid over the loaded world (Detect.h ApplyProfile)
         else if (!std::strcmp(argv[i], "--light-scale") && i + 1 < argc) g_lightScale = static_cast<float>(std::atof(argv[++i]));   // the light level of full daylight (World.h g_lightScale, MODEL 100)
         else if (!std::strcmp(argv[i], "--blow-stands")) g_blowStands = true;         // the blow from stealth is struck standing (World.h g_blowStands)
@@ -1052,6 +1053,7 @@ static int RealMain(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--utility") && i + 1 < argc) { const std::string v = argv[++i]; if (v != "v1" && v != "team") { std::fprintf(stderr, "--utility v1|team\n"); return 2; } g_utilMode = v == "v1" ? UtilMode::V1 : UtilMode::Team; utilGiven = true; }   // the follow-up round (Oracle.h): team = U in marth's order (default); v1 = the J before it, with main's kits, Drink and natural fights unless --kits / --protector-fights are named
         else if (!std::strcmp(argv[i], "--kits") && i + 1 < argc) { const std::string v = argv[++i]; if (v != "v1" && v != "any") { std::fprintf(stderr, "--kits v1|any\n"); return 2; } g_kitsAny = v == "any"; kitsGiven = true; }   // Setup.h KitDraws (needs --consumables on to draw anything)
         else if (!std::strcmp(argv[i], "--protector-fights") && i + 1 < argc) { const std::string v = argv[++i]; if (v != "on" && v != "off") { std::fprintf(stderr, "--protector-fights on|off\n"); return 2; } g_protectorFights = v == "on"; protGiven = true; }   // Setup.h RandomFight
+        else if (!std::strcmp(argv[i], "--ship-test")) shipTest = true;   // ShipTest.h: the switches of the ship table at their readers (rows; exit 1 on a failed row)
         else if (!std::strcmp(argv[i], "--cost-test")) costTest = true;   // CostTest.h: the engine curve, who pays what, the books (rows; exit 1 on a failed row)
         else if (!std::strcmp(argv[i], "--util-test")) utilTest = true;   // UtilTest.h: U's order, the kit draws, the potion effects, the protector fights (rows; exit 1 on a failed row)
         else if (!std::strcmp(argv[i], "--utility-no-resources")) g_utilResources = false;                              // DIAGNOSTIC: Utility without its "resources left" term (Oracle.h); never a gate, never a baseline
@@ -1117,7 +1119,7 @@ static int RealMain(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--oracle-every") && i + 1 < argc) oc.every = std::atof(argv[++i]);   // DIAGNOSTIC: a throttle on his decisions (0 = every decision point)
         else { std::fprintf(stderr, "usage: run.sh [--list sim.json] [--curve <class>:<family>.<cons>.<param>=<v>] [--seed N] [--fights N] [--threads N] [--compare baseline] [--baseline out] [--taunt-visible] [--no-engine-casts] [--g10-sticky] [--classes legacy|real|slug,slug] [--profiles mech] [--print-classes] [--scenario all|name,name [--oracle [--oracle-k N] [--oracle-h S] [--no-ext]] [--trace N]] [--json path|--no-json] [--label text] [--class-oracle N] [--gap-scenarios N] [--rating N] [--rating-only] [--seeds a,b,c] [--opt p,q [--opt-passes N] [--opt-fights N] [--opt-class slug]]\n"); return 2; } }
     if (printShipped) { Ship::Print(); return 0; }
-    estimates = g_estimates && !g_noEstimates;
+    estimates = !g_noEstimates;
     std::fprintf(stderr, "%s\n", Ship::Line().c_str());   // every run says which game it played (stderr: stdout of --ship legacy stays byte for byte)
     if (listParams) { ListParams(); return 0; }
     if (listUses) {   // one line per (family, consideration) the catalogue scores: what a per-class curve override can reach (tools/iaus_sim/edge_search.py wide)
@@ -1167,6 +1169,7 @@ static int RealMain(int argc, char** argv) {
     if (printClasses) { PrintClassTable(allClasses); return 0; }
     if (printChoosable) { std::string l; for (const SimClass& c : allClasses) if (c.choosable) l += (l.empty() ? "" : ",") + c.name; std::printf("%s\n", l.c_str()); return 0; }
     if (costTest) return RunCostTest(D, allClasses);   // CostTest.h
+    if (shipTest) return RunShipTest(D, allClasses);   // ShipTest.h
     if (utilTest) return RunUtilTest(D, allClasses);   // UtilTest.h
     // SIM V4: the places of this run. The fixtures are always loaded (the scenarios name them). --env / --env-set replace what an ordinary fight draws from.
     const bool lootRun = lootOpts.report || lootOpts.oracle || lootOpts.cost || lootOpts.test || !lootOpts.scenario.empty();

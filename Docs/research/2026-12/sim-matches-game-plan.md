@@ -1,6 +1,6 @@
 # Plan: the fight simulator matches the game as it ships
 
-Status: PLAN COMPLETE, 2026-12-22. SG-1 and SG-2 are merged (`iaus-sim-v4.md` 31), SG-3 is built on `feat/sim-ship-cost` (`iaus-sim-v4.md` 34; it found that foes paid the WHOLE record cost, not the 0.750 of row M6). No code was written with the plan. Read against MFO `origin/main` 3b4681f6.
+Status: PLAN COMPLETE, 2026-12-22. SG-1 and SG-2 are merged (`iaus-sim-v4.md` 31), SG-4 is built on `feat/sim-ship-rest` (`iaus-sim-v4.md` 35), SG-3 is merged (`iaus-sim-v4.md` 34; it found that foes paid the WHOLE record cost, not the 0.750 of row M6). No code was written with the plan. Read against MFO `origin/main` 3b4681f6.
 Author: Fable (plan). An Opus agent codes each slice, another Opus reviews it.
 Every file:line below was read in `origin/main` on that SHA. Tags: [R] read in the source, [C] computed here from read values, [I] inferred, [?] not established.
 Slice names of this plan are SG-1 to SG-5 (other plans already use S, G, K, R, M, F). "GPU-R1" is the drift gate of `gpu-ground-up-plan.md`. "R1" alone is the movement plan's research note.
@@ -73,7 +73,7 @@ Rapport rates and ranks, UI and hotkeys, every probe and log key, loot and econo
 
 ### 1.4 What I could not establish
 
-- [?] Whether the lab gives a self-delivery heal or buff an ally road. The game asks Harbinger's proxy each lap (`Candidates.cpp:269`, `:286`). The simulator sets `allyRoadOn` for light spells only (`Policy.h:207`). If the lab never serves a self spell at an ally, healers are under-valued there. Needs a read of `Load.h` and `KGenerate.h:950-970` by the SG-4 coder.
+- [?] Whether the lab gives a self-delivery heal or buff an ally road. The game asks Harbinger's proxy each lap (`Candidates.cpp:269`, `:286`). The simulator sets `allyRoadOn` for light spells only (`Policy.h:207`). If the lab never serves a self spell at an ally, healers are under-valued there. Needs a read of `Load.h` and `KGenerate.h:950-970` by the SG-4 coder. **Answered in SG-4 [R]: NO.** `Load.h` has no ally road, only lights get one, and `KGenerate.h` `HealCastableOn` refuses the heal for anyone but the caster. Not built here: MFO-B1100.
 - [?] Whether `g_t2.range` moves a mage back in the WORLD step outside the snapshot roads when `--stealth off`. I read the snapshot side only.
 - [?] The engine's own Confidence and Assistance values, which `bRapportBias` raises (`RapportBias.cpp:136`). I found no engine-flee model in the lab to compare.
 - [?] `iCastControl` and the consent hook against the lab's `engineCasts = true` (`World.h:504`, `:1730`): what a follower's own AI casts beside IAUS was not compared.
