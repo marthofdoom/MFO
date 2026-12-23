@@ -492,8 +492,8 @@ class CostBinary(unittest.TestCase):
     def test_the_switches_by_word_and_by_share(self):
         ask = lambda *a: ST.ask(SIM_BIN, a)["values"]
         old, new = ask("--ship", "legacy"), ask("--ship", "game")
-        self.assertEqual([old[k] for k in ("costCurve", "costParity", "reserve")], ["lab", "off", "0"])
-        self.assertEqual([new[k] for k in ("costCurve", "costParity", "reserve")], ["engine", "on", "0"])
+        self.assertEqual([old[k] for k in ("costCurve", "costParity", "novicePerk", "reserve")], ["lab", "off", "off", "0"])
+        self.assertEqual([new[k] for k in ("costCurve", "costParity", "novicePerk", "reserve")], ["engine", "on", "on", "0"])
         v = ask("--ship", "game", "--ship-set", "costCurve=lab,reserve=0.25")
         self.assertEqual((v["costCurve"], v["costParity"], v["reserve"]), ("lab", "on", "0.25"))
         for bad in ("costCurve=other", "reserve=0.95", "reserve=x", "tauntMaxFoes=1.5"):
