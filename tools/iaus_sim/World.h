@@ -968,14 +968,14 @@ namespace Sim {
             if (power) bf *= D->rules.blockPowMult;
             return std::min(0.85f, bf);
         }
-        // Stamina for a hit of `dmg` (before the block and before armor) of which `share` is blocked.
+        // Stamina for a hit of `dmg` (the real blow: with the attacker's dmgScale, before the block and before armor) of which `share` is blocked.
         [[nodiscard]] float BlockCost(float dmg, float share) const { const Rules& r = D->rules; return r.staBlockBase + r.staBlockDmg * share * dmg + r.staBlockStagger * g_blockStaggerTerm; }
         [[nodiscard]] float BashCost() const { return g_blockStamina ? D->rules.staBash : 20.0f; }
         // May he raise a guard against that foe (none = nobody he faces)? MODEL guardBreak: not without stamina for one plain blow of it.
         [[nodiscard]] bool CanGuard(const Body& d, const Body* foe) const {
             if (!g_guardBreak) return true;
             if (!(d.c.sp > 0.0f)) return false;
-            return !g_blockStamina || !foe || d.c.sp >= BlockCost(WeaponDamage(D->rules, *foe->spec, foe->spec->melee, false) * FortifyDmg(*foe, false, TwoHandWeapon(*foe)), BlockShare(d, false));
+            return !g_blockStamina || !foe || d.c.sp >= BlockCost(WeaponDamage(D->rules, *foe->spec, foe->spec->melee, false) * FortifyDmg(*foe, false, TwoHandWeapon(*foe)) * foe->dmgScale, BlockShare(d, false));
         }
         void PayBlock(Body& d, float dmg, float share) {
             const float before = d.c.sp; ++t.blkAll; if (d.ctl == 0) { ++t.blk; t.blkSp += static_cast<double>(before / std::max(1.0f, d.c.spMax)); }
@@ -1036,7 +1036,7 @@ namespace Sim {
             if (d.ctl == 0 && !ranged && a.role == Role::Foe) { ++t.inc; if (guardUp && inArc) ++t.incGuard; else if (guardUp) ++t.incArc; else ++t.incDown; }
             if (guardUp && inArc) {
                 const bool shieldUp = ShieldUp(d); blockedFrac = BlockShare(d, power); blocked = true;
-                if (g_blockStamina || g_guardBreak) PayBlock(d, dmg, blockedFrac);
+                if (g_blockStamina || g_guardBreak) PayBlock(d, dmg * a.dmgScale, blockedFrac);
                 dmg *= 1.0f - blockedFrac;
                 if (!power && shieldUp && RP(d, 8, 0.25f)) Stagger(a, TM::recoil, &d);
             }
