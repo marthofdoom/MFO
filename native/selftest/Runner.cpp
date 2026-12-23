@@ -776,7 +776,8 @@ namespace MFO::SelfTest {
                 order.reserve(Reg().size());
                 for (const auto& d : Reg()) order.push_back(&d);
                 const auto tries = [](const TestDef* t) {
-                    const auto a = g_attempts.find(t->id), f = g_refusals.find(t->id);
+                    const auto a = g_attempts.find(t->id);
+                    const auto f = g_refusals.find(t->id);
                     return (a == g_attempts.end() ? 0 : a->second) + (f == g_refusals.end() ? 0 : f->second.total);
                 };
                 // The measuring session (MeasureStats.h PickRank): the census, the hiding tests, then the repeated tests round by round.
