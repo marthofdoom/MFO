@@ -1832,13 +1832,14 @@ def judge(cls, kept, spec, train_d=None, forced=False, fresh0=4001, sets=None, b
 
 def measure_worth(tab, world, seeds, curves=()):
     """A potion-worth table, measured once and reused ONLY while everything it was measured from is the same (the binary, the world's
-    .sim.json and .combatmods.json, the seeds and fights, the curves): the stamp beside it says what that was."""
+    .sim.json and .combatmods.json, the posture default it was given, the seeds and fights, the curves): the stamp beside it says what that was."""
     src = None if world == "builtin" else CACHE_DIR + world + ".sim.json"
-    stamp = json.dumps(["bin:" + sha(A.bin)] + ([] if src is None else ["sim:" + sha(src), "mods:" + sha(CACHE_DIR + world + ".combatmods.json")]) + [seeds, CFG["calib_fights"], sorted(curves)])
+    stamp = json.dumps(["bin:" + sha(A.bin)] + ([] if src is None else ["sim:" + sha(src), "mods:" + sha(CACHE_DIR + world + ".combatmods.json")]) + (["posture:" + sha(posture_args()[1])] if posture_args() else [])
+                       + [seeds, CFG["calib_fights"], sorted(curves)])
     if os.path.exists(tab) and os.path.exists(tab + ".inputs") and open(tab + ".inputs").read() == stamp:
         return
     log("measuring the potion worth of %s%s" % (world, " (its inputs changed: the table on disk is not reused)" if os.path.exists(tab) else ""))
-    cmd = [sys.executable, os.path.join(HERE, "potion_worth.py"), "--bin", A.bin, "--seeds", str(seeds), "--fights", str(CFG["calib_fights"]), "--jobs", str(A.jobs), "--out", tab + ".tmp"]
+    cmd = [sys.executable, os.path.join(HERE, "potion_worth.py"), "--bin", A.bin, "--seeds", str(seeds), "--fights", str(CFG["calib_fights"]), "--jobs", str(A.jobs), "--out", tab + ".tmp"] + posture_args()
     if src:
         cmd += ["--list", src]
     if curves:

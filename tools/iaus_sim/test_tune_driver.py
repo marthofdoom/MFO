@@ -891,6 +891,44 @@ class PostureCheck(unittest.TestCase):   # posture-and-chaos-plan.md 1.4: the fi
         T.stage_posturecheck()
         self.assertEqual((self.asked, T.SUMMARY["stages"]["posturecheck"]["verdict"][:7]), ([], "not run"))
 
+    def test_the_potion_worth_is_measured_with_the_rounds_posture_tables(self):
+        """Its command, its stamp, and what potion_worth.py asks the simulator."""
+        import potion_worth
+        tab, ran = os.path.join(self.dir, "potworth-Vanilla.txt"), []
+        open(os.path.join(self.dir, "Vanilla.sim.json"), "w").write("{}")
+        T.A = types.SimpleNamespace(bin=__file__, jobs=2)
+        T.CFG = {"calib_fights": 5}
+
+        def run(cmd, **kw):
+            ran.append(cmd)
+            open(cmd[cmd.index("--out") + 1], "w").write("t")
+            return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+        was = T.subprocess
+        T.subprocess = types.SimpleNamespace(run=run)
+        try:
+            T.measure_worth(tab, "Vanilla", 3)
+            T.measure_worth(tab, "Vanilla", 3)
+            self.assertEqual(len(ran), 1)
+            lore = T.CACHE_DIR + "LoreRim.combatmods.json"
+            self.assertEqual(ran[0][ran[0].index("--posture-default") + 1], lore)
+            self.assertIn("posture:" + T.sha(lore), json.loads(open(tab + ".inputs").read()))
+            json.dump({"list": "LoreRim", "modsSchema": 2, "poise": {"present": True, "toNPC": 1.3}}, open(lore, "w"))
+            getattr(T.sha, "cache_clear", lambda: None)()
+            T.measure_worth(tab, "Vanilla", 3)   # another table: measured again
+            self.assertEqual(len(ran), 2)
+            T.shipcfg.STATE["mode"] = "legacy"
+            T.measure_worth(tab, "Vanilla", 3)
+            self.assertNotIn("--posture-default", ran[-1])
+        finally:
+            T.subprocess = was
+        seen = []
+        was, potion_worth.subprocess = potion_worth.subprocess, types.SimpleNamespace(run=lambda cmd, **kw: seen.append(cmd) or types.SimpleNamespace(stdout="POTCAL knight 0 1 9 0 0 0 1 0 0 0 0\n"))
+        try:
+            potion_worth.measure(types.SimpleNamespace(bin="sim", jobs=1, seed0=1, seeds=1, fights=1, list=None, classes=None, curves="", set=None, out=tab, reuse_raw=False, posture_default="L.json"))
+        finally:
+            potion_worth.subprocess = was
+        self.assertEqual(seen[0][seen[0].index("--posture-default") + 1], "L.json")
+
     def test_the_summary_prints_the_guard_and_the_verdict(self):
         T.SUMMARY["stages"] = {"posturecheck": {"guard": {"Vanilla": T.guard_report("", [], None)}, "verdict": "PASS", "withheld": []}}
         self.assertIn("| Vanilla | 40.0% | 2.00 | 55.0% | 3.0 | 0.100 | 5.0% | 0.200 | 0.300 |", "\n".join(T.guard_md(T.SUMMARY["stages"]["posturecheck"])))
