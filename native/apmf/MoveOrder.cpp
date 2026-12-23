@@ -32,6 +32,7 @@
 #include "APMFBridge.h"
 #include "APMFBridge_internal.h"
 #include "APMF_API.h"
+#include "Concealment.h"   // M1: BarStrictOrders / StrictOrdersBarred, the per-fight "off the menu" set
 #include "MainThread.h"
 #include "apmf/MoveOrderRules.h"
 #include "iaus/PartyPicture.h"   // Iaus::Move::MoveMode: the lab's order vocabulary, asserted equal below
@@ -64,6 +65,9 @@ namespace MFO::APMFBridge {
                   R::kPhaseNotCarried == APMF_API::kMovePhase_NotCarried);
     static_assert(R::kPhaseCount == APMF_API::kMovePhase_Unreachable + 1);
     static_assert(R::kMinArriveR == APMF_API::kMoveMinArriveR && R::kDefaultArriveR == APMF_API::kMoveDefaultArriveR);
+    static_assert(R::kWhyNoArea == APMF_API::kMoveNotCarried_NoArea && R::kWhyOtherArea == APMF_API::kMoveNotCarried_OtherArea &&
+                  R::kWhyAreaOff == APMF_API::kMoveNotCarried_AreaOff && R::kWhyAreaDisabled == APMF_API::kMoveNotCarried_AreaDisabled &&
+                  R::kWhyStoodDown == APMF_API::kMoveNotCarried_StoodDown);
 
     namespace {
         constexpr std::uint32_t kOrderMinAbi = 48;   // kApproach_Strict, SetMoveOrder, GetMoveOrderState, ServeInfo::moveCaps
@@ -120,6 +124,8 @@ namespace MFO::APMFBridge {
             bool          visible = false;      // GetCombatApproachState has named our handle
             std::uint32_t hiddenLaps = 0;       // Service laps before it did
             std::chrono::steady_clock::time_point filedAt{};
+            std::uint32_t cannotStartWhy = 0;   // M1: the CannotStartWhy read on this claim (0 = none); nothing more is sent on it
+            std::uint32_t whySaid = 0;          // M1: bit per MoveNotCarriedWhy already named in the log for this claim
         };
         struct Ended { const char* why = nullptr; OrderClient client = OrderClient::Dev; std::uint32_t state = 0; };   // state: the ch.24 end state, 0 = MFO ended it
         // Whose order the claim is: a run's end is news for the client whose order it carried.
@@ -286,6 +292,9 @@ namespace MFO::APMFBridge {
                          a_spec.arriveR, a_spec.claimR);
             return bad;
         }
+        // M1: after a "cannot start" his strict orders are off the menu until the fight ends. A Free is not one.
+        if (a_spec.mode != OrderMode::Free && Concealment::StrictOrdersBarred(id))
+            return "an order of his could not start in this fight (no strict orders until it ends)";
         // Decide under the leaf lock; every Harbinger call after it.
         APMF_API::Handle old = APMF_API::kInvalidHandle;
         float oldClaimR = 0.0f;
@@ -479,21 +488,27 @@ namespace MFO::APMFBridge {
         }
         // 3. The accepted order's gen (T5, review F1): the first lap Harbinger's record names our handle with a gen other than
         // the one read before the send. Out of the live window (not in combat, leashed) nothing is published and it stays pending.
+        // M1: the same read says why his area does not carry the order (ABI v51; an older Harbinger leaves 0).
         std::uint32_t seenGen = 0;
         bool          genSeen = false;
-        if (s.genPending) {
+        std::uint32_t why = 0;
+        {
             APMF_API::APMF_MoveOrderInfo mi{};
             mi.size = sizeof(mi);
             api->GetMoveOrderState(a_follower, &mi);
-            if (mi.ownerHandle == s.handle && mi.gen != s.preGen) {
-                seenGen = mi.gen;
-                genSeen = true;
+            if (mi.ownerHandle == s.handle) {
+                why = mi.notCarriedWhy;
+                if (s.genPending && mi.gen != s.preGen) {
+                    seenGen = mi.gen;
+                    genSeen = true;
+                }
             }
         }
         // 4. Write back what this lap learnt, and take the send when one is due: visible, nothing in flight, the newest spec is
         // not the one in force (T4) and not one Harbinger already refused (no retry).
         bool send = false;
         bool genLatched = false, stuck = false;
+        bool cannotStart = false, nameWhy = false;
         std::uint32_t seq = 0, stuckSeq = 0, stuckLaps = 0;
         float stuckS = 0.0f;
         OrderSpec spec{};
@@ -510,6 +525,15 @@ namespace MFO::APMFBridge {
                 live.genPending = false;
                 genLatched = true;
             }
+            if (R::WhyName(why)) {
+                if (R::CannotStartWhy(why)) {
+                    cannotStart = live.cannotStartWhy == 0;
+                    live.cannotStartWhy = why;
+                } else if ((live.whySaid & (1u << why)) == 0) {
+                    live.whySaid |= 1u << why;
+                    nameWhy = true;
+                }
+            }
             // F6: a detector only (no retry, no clearing): the closure in flight has not run after the tuned wait.
             if (live.inFlightSeq != 0) {
                 ++live.inFlightLaps;
@@ -523,7 +547,7 @@ namespace MFO::APMFBridge {
                     stuckS = waitedS;
                 }
             }
-            if (live.visible && live.inFlightSeq == 0 && !live.ackPending && !Same(live.want, live.sent) &&
+            if (live.cannotStartWhy == 0 && live.visible && live.inFlightSeq == 0 && !live.ackPending && !Same(live.want, live.sent) &&
                 !(live.hasRefused && Same(live.want, live.refused))) {
                 seq = ++g_seq;
                 if (seq == 0) seq = ++g_seq;   // 0 means "none in flight"
@@ -540,6 +564,14 @@ namespace MFO::APMFBridge {
         if (genLatched)
             spdlog::info("[order] {:08X}: GEN #{} = {} (Harbinger published the accepted order; it replaced gen {})", a_follower, s.genSeq,
                          seenGen, s.preGen);
+        if (nameWhy)
+            spdlog::info("[order] {:08X}: h={} is not carried: {} (the usual wait applies)", a_follower, s.handle, R::WhyName(why));
+        if (cannotStart) {   // loud, and no retry (principle 7): the claim is left to end as Harbinger ends it, or with its run
+            spdlog::error("[order] {:08X}: CANNOT START: the {} client's {} order at {:.0f},{:.0f},{:.0f} (h={}): {}. No waiting cures "
+                          "that: his strict orders are off the menu until this fight ends.", a_follower, RowOf(s.want.client).name,
+                          ModeName(s.want.mode), s.want.point.x, s.want.point.y, s.want.point.z, s.handle, R::WhyName(why));
+            Concealment::BarStrictOrders(a_follower);
+        }
         if (stuck)
             spdlog::error("[order] {:08X}: SENT #{} never ran on the main thread after {:.1f} s and {} laps (a lost post: MainThread not "
                           "live, or the closure threw). No later order is sent for him while it stands; nothing is retried or cleared.",
@@ -570,6 +602,7 @@ namespace MFO::APMFBridge {
                 v.handle     = s.handle;
                 v.wantInForce = s.inFlightSeq == 0 && Same(s.want, s.sent);
                 v.wantRefused = s.hasRefused && Same(s.want, s.refused);
+                v.cannotStartWhy = s.cannotStartWhy;
                 h            = s.handle;
             }
             if (const auto eit = g_ended.find(a_follower); eit != g_ended.end()) {
@@ -591,6 +624,7 @@ namespace MFO::APMFBridge {
         v.displacedCount = mi.displacedCount;
         v.sinceMs        = mi.sinceMs;
         v.passed         = mi.passedThrough;
+        v.notCarriedWhy  = mi.notCarriedWhy;
         v.dist           = mi.dist;
         v.stopError      = mi.stopError;
         v.ours = v.live && h != APMF_API::kInvalidHandle && mi.ownerHandle == h;
@@ -643,12 +677,13 @@ namespace MFO::APMFBridge {
     void MoveOrderRunEnd(RE::FormID a_follower, const char* a_why) {
         Slot s;
         bool back = false;
+        const bool barred = Concealment::StrictOrdersBarred(a_follower);   // M1: a strict order is not given back into a barred fight
         {
             std::scoped_lock lk(g_orderMx);
             const auto it = g_orders.find(a_follower);
             if (it == g_orders.end() || it->second.want.client != OrderClient::Run) return;   // the claim ended, or another client has the slot
             Slot& live = it->second;
-            back = R::GiveBack(live.want, live.resume, live.hasResume, live.hasRefused && Same(live.resume, live.refused));
+            back = R::GiveBack(live.want, live.resume, live.hasResume, barred || (live.hasRefused && Same(live.resume, live.refused)));
             s = live;
         }
         if (!back) {

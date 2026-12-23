@@ -5084,6 +5084,13 @@ static void MoveOrderRuleRows() {
         "run: leashed, yielded or not carried: stalled (the drive fails after its wait)");
     row(with([](auto& f) { f.refused = true; f.inForce = false; }) == D::Refused, "run: SetMoveOrder refused: said, not waited out");
     row(with([](auto& f) { f.isRun = false; }) == D::Replaced && with([](auto& f) { f.live = false; }) == D::Ended, "run: another client's order / no claim: over");
+    // M1: the reason. Only "no standard area" and "area off" are never cured by waiting; 0 is an older Harbinger, as before.
+    for (std::uint32_t why = 0; why <= 7; ++why)
+        row(R::CannotStartWhy(why) == (why == R::kWhyNoArea || why == R::kWhyAreaOff),
+            "not-carried reason " + std::to_string(why) + (R::CannotStartWhy(why) ? ": cannot start, at once" : ": the usual timing"));
+    row(!R::WhyName(0) && R::WhyName(R::kWhyOtherArea) && R::WhyName(R::kWhyStoodDown) && R::WhyName(R::kWhyAreaDisabled) && !R::WhyName(5) && !R::WhyName(7),
+        "a reason is named for 1 2 3 4 6; none, waiting and not asked are not");
+    row(with([](auto& f) { f.cannotStart = true; f.phase = R::kPhaseNotCarried; f.inForce = false; }) == D::CannotStart, "run: cannot start: fails on the first read, order not yet in force");
 }
 namespace {
 

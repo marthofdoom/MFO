@@ -19,6 +19,21 @@ namespace MFO::APMFBridge::MoveOrderRules {
     inline constexpr std::uint32_t kModeCount = 4;   // Free..Kite: the modes OrderMode carries
     inline constexpr std::uint32_t kPhaseTravelling = 2, kPhaseStanding = 3, kPhaseReturning = 4, kPhaseYielded = 6, kPhaseNotCarried = 7;
     inline constexpr std::uint32_t kPhaseCount = 9;  // None..Unreachable
+    // APMF_API::MoveNotCarriedWhy (ABI v51). 0 = carried, or a Harbinger older than v51 (no reason known).
+    inline constexpr std::uint32_t kWhyNoArea = 1, kWhyOtherArea = 2, kWhyAreaOff = 3, kWhyAreaDisabled = 4, kWhyStoodDown = 6;
+    // M1: no waiting cures these two. The order CANNOT START at the first read of one (apmf/MoveOrder.cpp MoveOrderService).
+    constexpr bool CannotStartWhy(std::uint32_t a_why) { return a_why == kWhyNoArea || a_why == kWhyAreaOff; }
+    // ... and these keep the usual timing, with the reason named in the log. Waiting and NotAsked say nothing new.
+    constexpr const char* WhyName(std::uint32_t a_why) {
+        switch (a_why) {
+        case kWhyNoArea:       return "he has no standard combat area of his own";
+        case kWhyOtherArea:    return "another combat area is current (a package's hold position)";
+        case kWhyAreaOff:      return "his standard combat area is off and could not be repaired";
+        case kWhyAreaDisabled: return "the engine disabled his combat area (fleeing, or not high process)";
+        case kWhyStoodDown:    return "the claim does not outrank the area's source (APMF_Sources.ini)";
+        default:               return nullptr;
+        }
+    }
     // APMF_API kMoveMinArriveR / kMoveDefaultArriveR and SetMoveOrder's point bound.
     inline constexpr float kMinArriveR = 8.0f;
     inline constexpr float kDefaultArriveR = 24.0f;
@@ -157,6 +172,7 @@ namespace MFO::APMFBridge::MoveOrderRules {
         Blocked,    // its row's maxBlocks counted blocks: the run ends HERE, while the claim lives and what it took over can come back
         Stalled,    // something the order never overrides owns him, or his area does not carry the point. The caller gives it a moment
         Refused,    // Harbinger answered SetMoveOrder with a refusal: the run's order never was in force
+        CannotStart,   // M1: the sender read a reason no waiting cures (CannotStartWhy): the run fails now
         Replaced,   // another client's order stands in the slot
         Ended,      // no claim any more (Unreachable, combat ended, a held heal, ...)
     };
@@ -166,6 +182,7 @@ namespace MFO::APMFBridge::MoveOrderRules {
         bool          refused = false;    // the newest spec is the one Harbinger refused
         bool          inForce = false;    // the newest spec was accepted and the record shows ITS gen (trap T5)
         bool          uncarried = false;  // ch.24 reads Yielded, Leashed or Disabled
+        bool          cannotStart = false;   // the sender latched a CannotStartWhy on this claim
         std::uint32_t phase = 0, arrivedCount = 0, blockedCount = 0;   // of the run's own gen
         std::uint32_t maxBlocks = 1;      // its kRunRows row's
         float         dist = -1.0f, radius = 0.0f;
@@ -174,6 +191,7 @@ namespace MFO::APMFBridge::MoveOrderRules {
         if (!a.live) return RunReads::Ended;
         if (!a.isRun) return RunReads::Replaced;
         if (a.refused) return RunReads::Refused;
+        if (a.cannotStart) return RunReads::CannotStart;
         if (a.inForce && (a.arrivedCount != 0 || (a.phase == kPhaseStanding && a.dist >= 0.0f && a.dist <= a.radius))) return RunReads::Arrived;
         if (a.inForce && a.blockedCount >= a.maxBlocks) return RunReads::Blocked;
         if (a.uncarried || (a.inForce && (a.phase == kPhaseYielded || a.phase == kPhaseNotCarried))) return RunReads::Stalled;

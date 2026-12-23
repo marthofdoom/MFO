@@ -91,6 +91,27 @@ namespace MFO::APMFBridge {
 
         constexpr auto kStallWait = std::chrono::milliseconds(1500);   // not carried this long = the run fails (both roads)
 
+        // M2: the order road for him now (the switch or a dev test's road, and a Harbinger that serves orders).
+        bool OrderRoadOpen(RE::FormID a_follower) {
+            bool on = Config::g_runOrderRoad.load(std::memory_order_relaxed);
+#ifdef MFO_DEV_SELFTEST
+            on = on || SelfTest::DevRoadOpen(a_follower, SelfTest::DevRoad::RunOrder);   // DEV run.*_order tests: him alone
+#else
+            (void)a_follower;
+#endif
+            return on && MoveOrderUnservedWhy() == nullptr;
+        }
+
+        // Would this run of his be a strict order (the road open), or stay on the plain claim (RunAsOrder there)?
+        bool RunIsOrder(RE::Actor* a_follower, RunKind a_kind) {
+            auto*      rh = a_follower->GetEquippedObject(false);
+            auto*      lh = a_follower->GetEquippedObject(true);
+            auto*      rw = rh ? rh->As<RE::TESObjectWEAP>() : nullptr;
+            const bool swings = MoveOrderRules::SwingsOnTheWay(Taunt::MeleeInRightHand(a_follower), !rh || (rw && rw->IsHandToHandMelee()),
+                                                               lh && lh->Is(RE::FormType::Spell));
+            return MoveOrderRules::RunAsOrder(a_kind, swings, MoveOrderStands(a_follower->GetFormID()));
+        }
+
         const char* StallText(std::uint32_t a_approachState) {
             return a_approachState == APMF_API::kApproachState_Leashed   ? "the point lies outside his ch.23 leash"
                    : a_approachState == APMF_API::kApproachState_Yielded ? "a package's hold position outranks the bound"
@@ -108,6 +129,7 @@ namespace MFO::APMFBridge {
             f.inForce      = v.ours && v.wantInForce && !v.ackGenPending && v.gen == v.ackGen;
             f.uncarried    = v.approachState == APMF_API::kApproachState_Yielded || v.approachState == APMF_API::kApproachState_Leashed ||
                              v.approachState == APMF_API::kApproachState_Disabled;
+            f.cannotStart  = v.cannotStartWhy != 0;
             f.phase        = v.phase;
             f.arrivedCount = v.arrivedCount;
             f.blockedCount = v.blockedCount;
@@ -153,6 +175,9 @@ namespace MFO::APMFBridge {
             case R::RunReads::Refused:
                 a_why = fmt::format("Harbinger refused the run's order (SetMoveOrder result {})", v.lastResult);
                 return DisengageState::Failed;
+            case R::RunReads::CannotStart:
+                a_why = fmt::format("the run's order CANNOT START: {}", R::WhyName(v.cannotStartWhy));
+                return DisengageState::Failed;
             case R::RunReads::Replaced:
                 a_why = "a higher-ranked client's move order took over";
                 return DisengageState::Failed;
@@ -174,6 +199,10 @@ namespace MFO::APMFBridge {
 
     bool DisengageSupported() { return DisengageApi() != nullptr; }
 
+    bool DisengageWouldOrder(RE::Actor* a_follower, RunKind a_kind) {
+        return a_follower && OrderRoadOpen(a_follower->GetFormID()) && RunIsOrder(a_follower, a_kind);
+    }
+
     bool DisengageStands(RE::FormID a_follower) {
         std::scoped_lock lk(g_disengageMx);
         return g_drives.contains(a_follower);
@@ -192,17 +221,8 @@ namespace MFO::APMFBridge {
                                                         : "a held heal's walk to its recipient stands (it outranks a disengage)";
         Drive d;
         d.kind = a_kind;
-        bool orderRoad = Config::g_runOrderRoad.load(std::memory_order_relaxed);
-#ifdef MFO_DEV_SELFTEST
-        orderRoad = orderRoad || SelfTest::DevRoadOpen(id, SelfTest::DevRoad::RunOrder);   // DEV run.*_order tests: him alone
-#endif
-        if (orderRoad && MoveOrderUnservedWhy() == nullptr) {
-            auto*      rh = a_follower->GetEquippedObject(false);
-            auto*      lh = a_follower->GetEquippedObject(true);
-            auto*      rw = rh ? rh->As<RE::TESObjectWEAP>() : nullptr;
-            const bool swings = MoveOrderRules::SwingsOnTheWay(Taunt::MeleeInRightHand(a_follower), !rh || (rw && rw->IsHandToHandMelee()),
-                                                               lh && lh->Is(RE::FormType::Spell));
-            d.asOrder = MoveOrderRules::RunAsOrder(a_kind, swings, MoveOrderStands(id));
+        if (OrderRoadOpen(id)) {
+            d.asOrder = RunIsOrder(a_follower, a_kind);
             if (!d.asOrder)
                 spdlog::info("[disengage] {:08X}: a melee weapon or bare fists and no order stands: this back-off stays on the plain claim, so he can swing on the way", id);
         }

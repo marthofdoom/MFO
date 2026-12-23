@@ -2019,6 +2019,8 @@ namespace MFO::APMFBridge {
         const char*   ended = nullptr;
         std::uint32_t endState = 0, handle = 0;
         bool          wantInForce = false, wantRefused = false;
+        std::uint32_t notCarriedWhy = 0;    // APMF_MoveOrderInfo's (ABI v51 MoveNotCarriedWhy; 0 = carried, or an older Harbinger)
+        std::uint32_t cannotStartWhy = 0;   // M1: the MoveNotCarriedWhy this claim CANNOT START on (MoveOrderRules.h CannotStartWhy); 0 = none
     };
     const char* MoveOrderUnservedWhy();                                  // any thread. nullptr = served
     const char* MoveOrderSend(RE::Actor* a_follower, const OrderSpec& a_spec);   // WORKER. nullptr = taken, else why not
@@ -2132,6 +2134,8 @@ namespace MFO::APMFBridge {
     enum class DisengageState : std::uint8_t { None, Running, Arrived, Failed };
     bool           DisengageSupported();
     bool           DisengageStands(RE::FormID a_follower);
+    // M1. WORKER. Would RequestDisengage send this run as a strict move order (the order road open and RunAsOrder)? False = the plain claim.
+    bool           DisengageWouldOrder(RE::Actor* a_follower, RunKind a_kind);
     const char*    RequestDisengage(RE::Actor* a_follower, const RE::NiPoint3& a_point, float a_radius, DisengageDeny a_deny, RunKind a_kind);
     DisengageState ServiceDisengage(RE::FormID a_follower, std::string& a_why);
     void           ReleaseDisengage(RE::FormID a_follower, const char* a_why);
