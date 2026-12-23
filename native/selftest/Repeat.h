@@ -1,0 +1,22 @@
+#pragma once
+// INTERNAL to native/selftest/ (dev builds only): the strict movement tests run again and again in one session, until each has
+// about Calc::kRepeatTuning.target counted legs (MeasureStats.h kRepeat / kRepeatTuning; Docs/SELFTEST.md section 13).
+// WORKER ONLY, per load: nothing is persisted (a load starts the count again).
+#include "PCH.h"
+
+#include <string>
+
+namespace MFO::SelfTest::Repeat {
+
+    bool Is(const char* a_id);                              // a repeated test (a kRepeat row)
+    bool Closed(const char* a_id);                          // no further run of it starts this load
+    int  Rank(const char* a_id);                            // pick order: dev.ray_census, then the repeats round by round, then the rest
+    void Started(const char* a_id);
+    void Ended(const char* a_id, float a_sec);
+    void Leg(const char* a_id, bool a_pass);                // one counted leg (TestsStrict.cpp / TestsStrictOrders.cpp)
+    void Give(const char* a_id, const std::string& a_why);  // it cannot run here (not served, BLOCKED, the gate's refusal cap)
+    void Tick(float a_dt);                                  // the progress line and, once, the last line
+    std::string Progress();                                 // "session N% (legs a/b, c of d tests closed)"
+    void Clear();
+
+}

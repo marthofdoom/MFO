@@ -24,6 +24,8 @@
 // sends are MainThread::Posts. Claims end with the part that ends the run and in the run's teardown (every way a run ends, a load too).
 #include "selftest/SelfTest_internal.h"
 #include "selftest/StrictJudge.h"
+#include "selftest/MeasureStats.h"
+#include "selftest/Repeat.h"
 #include "APMF_API.h"   // the refusals' modes and flags
 #include "apmf/APMFBridge.h"
 #include "apmf/DevHold.h"
@@ -69,6 +71,7 @@ namespace MFO::SelfTest {
             float healEvery = 2.0f, stepMoved = 10.0f, yieldMax = 3.0f;
             float carryWithin = 1.0f;                               // reorder: the next order is carried inside this
             int   reorderRedo = 10;                                 // reorder: rounds that hit no open walk, over the whole run
+            float arriveWait = 40.0f;                               // reorder: between rounds he must stand at the walkable point within this (B1142)
             float nextMin = 200.0f, nextMax = 600.0f, nextPref = 350.0f;                            // reorder: the walkable point's window
         };
         constexpr Tuning kT{};
@@ -80,7 +83,7 @@ namespace MFO::SelfTest {
             { Row::Kite, "strict.kite", "(any follower, any place) a bow is lent; Kite orders away from a melee foe: faces it and shoots", Who::Bow, 3, 240.0f },
             { Row::Blocked, "strict.blocked", "(any follower, any place) an order on a point nobody can reach ends Unreachable", Who::AsHeld, 1, 100.0f },
             { Row::RunUnder, "strict.run_under_order", "(any follower, any place) a run away while a move order stands, and the order given back after it", Who::AsHeld, 2, 120.0f },
-            { Row::Reorder, "strict.reorder", "(any follower, any place) an order released mid-walk; the next one must be carried at once", Who::AsHeld, 5, 180.0f },
+            { Row::Reorder, "strict.reorder", "(any follower, any place) an order released mid-walk; the next one must be carried at once", Who::AsHeld, 5, 300.0f },
         };
 
         //   File   = claim filed, waiting for the implicit Stand (goto, kite) / watching it (blocked)
@@ -88,7 +91,8 @@ namespace MFO::SelfTest {
         //   Run = a disengage run under the standing order; Back = the order given back, he walks home (run_under_order).
         //   Radii / Free / Refuse = goto's last three parts. Settle = Harbinger's lines are written, then the log clauses and the verdict.
         //   Up = reorder: the order on the unreachable point, until it is released. Again = the next order, until it is carried.
-        enum class At : std::uint8_t { Start, File, Close, Pick, Go, Radii, Free, Refuse, Run, Back, Up, Again, Settle };
+        //   Arrive = reorder: he walks that order to its end before the next round (B1142).
+        enum class At : std::uint8_t { Start, File, Close, Pick, Go, Radii, Free, Refuse, Run, Back, Up, Again, Arrive, Settle };
 
         struct Clause { std::string name; std::uint64_t mark = 0; std::string a, b; int lines = 1; };
         struct ORun {
@@ -115,6 +119,9 @@ namespace MFO::SelfTest {
             float         swingT = 0.0f;
             float         runSpeed = 0.0f, startD = 0.0f, clock = 0.0f, speedT = 0.0f, walked = 0.0f, excluded = 0.0f, yielded = 0.0f, firstStep = -1.0f;
             float         lastDist = -1.0f;
+            RE::NiPoint3  goal{};                        // the leg's point (ResetLeg)
+            float         bestD = 1.0e9f, tailT = 0.0f;   // nearest he came to it; a stagger's / recoil's tail
+            bool          redoRound = false;             // reorder: the round after the arrival is the same one again
             std::uint64_t mark = 0;
             std::uint32_t phases[9]{};
             int           orders = 0, blockedOrders = 0;
@@ -123,6 +130,7 @@ namespace MFO::SelfTest {
             int           travelTicks = 0, facingTicks = 0, shots = 0, strafeN = 0;
             float         travelSec = 0.0f, travelDist = 0.0f, strafeSec = 0.0f, strafeDist = 0.0f;
             std::vector<Judge::Travel> samples;
+            std::vector<float>         travelSpeeds, strafeSpeeds, blockedEach;   // the [residue] spreads
             std::vector<float>         shotAt;
             float         aggroT = 0.0f, rowTravel = 0.0f;
             int           rowShots = 0;
@@ -174,6 +182,8 @@ namespace MFO::SelfTest {
             spdlog::info("[strict] RESULT {} leg {}/{} {} {}: {} | {:08X} {}", kRows[r.row].id, r.part + 1, kRows[r.row].parts, a_name, v, a_numbers, a_id, r.hands);
             if (a_v == Judge::Leg::Pass) ++r.passed;
             else if (a_v == Judge::Leg::Fail) ++r.failed;
+            // the session's counted legs: a verdict of a leg (goto's radii / Free / refusal parts are not movement)
+            if (a_v != Judge::Leg::Invalid && (kRows[r.row].row != Row::GoTo || r.part < 4)) Repeat::Leg(kRows[r.row].id, a_v == Judge::Leg::Pass);
             r.summary += std::format("{}{} {}: {}", r.summary.empty() ? "" : "; ", a_name, v, a_numbers.substr(0, 110));
         }
 
@@ -197,7 +207,7 @@ namespace MFO::SelfTest {
             if (r.notJudged)
                 r.summary += std::format("; {} log clause(s) NOT JUDGED ({})", r.notJudged,
                                          whole ? "APMF.log has no [move] line for him" : "APMF.log not readable");
-            if (r.orders > 0) Residue("blockedShare", static_cast<float>(r.blockedOrders) / static_cast<float>(r.orders), r.orders);
+            if (r.orders > 0) Residue("blockedShare", static_cast<float>(r.blockedOrders) / static_cast<float>(r.orders), r.orders, nullptr, &r.blockedEach);
             if (r.failed) return Finish(a_id, r, Step::Fail(Summary(r)));
             if (!a_skip.empty()) return Finish(a_id, r, Step::Retry(a_skip + " | " + Summary(r)));
             if (r.passed != kRows[r.row].parts)
@@ -236,6 +246,9 @@ namespace MFO::SelfTest {
             r.startPos = r.prev = a->GetPosition();
             r.have = false;
             r.startD = r.startPos.GetDistance(a_to);
+            r.goal = a_to;
+            r.bestD = r.startD;
+            r.tailT = 0.0f;
             r.clock = r.speedT = r.walked = r.excluded = r.yielded = 0.0f;
             r.firstStep = -1.0f;
             r.lastDist = -1.0f;
@@ -272,11 +285,12 @@ namespace MFO::SelfTest {
         std::string TookOver(RE::FormID a_id, std::uint32_t a_gen) { return std::format("[move] 0x{:08X} order #{} took over", a_id, a_gen); }
 
         // The tick's own facts.
-        struct Body { bool down = false, busy = false; int attack = 0; };
+        struct Body { bool down = false, busy = false, hit = false; int attack = 0; };
         Body ReadBody(RE::Actor* a) {
             Body b;
             if (auto* as = a->AsActorState()) {
                 b.attack = static_cast<int>(as->GetAttackState());
+                b.hit    = as->actorState2.staggered != 0 || as->actorState2.recoil != 0;
                 b.down   = as->GetKnockState() != RE::KNOCK_STATE_ENUM::kNormal || as->actorState2.staggered != 0 || as->IsBleedingOut();
             }
             b.down = b.down || a->IsInKillMove();
@@ -374,6 +388,7 @@ namespace MFO::SelfTest {
             const float step = r.have ? std::hypot(p.x - r.prev.x, p.y - r.prev.y) : 0.0f;
             r.prev = p;
             r.have = true;
+            r.bestD = std::min(r.bestD, p.GetDistance(r.goal));
             if (step < 1500.0f * dt) r.walked += step;
             if (r.firstStep < 0.0f && p.GetDistance(r.startPos) > kT.stepMoved) r.firstStep = r.clock;
             if (cur) {
@@ -396,6 +411,16 @@ namespace MFO::SelfTest {
                 r.clock += dt;
                 r.speedT += dt * (near ? kT.backpedal : r.runSpeed > 0.0f ? r.runSpeed : kT.backpedal);
             }
+        }
+
+        // THE OWNER'S PASS RULE for a movement leg (2026-12-23, MeasureStats.h RoughlyThere): the older arrival marks are data.
+        Judge::Leg Movement(const ORun& r, Judge::Leg a_marks, std::string& a_numbers) {
+            if (a_marks == Judge::Leg::Invalid) return a_marks;
+            const bool setOff = r.walked > kT.stepMoved;
+            const bool ok = Calc::RoughlyThere(setOff, r.startD, r.bestD);
+            a_numbers = std::format("nearest {:.0f}u{}{}; ", r.bestD, setOff ? "" : " (no attempt)",
+                                    a_marks == Judge::Leg::Fail ? " [marks missed]" : "") + a_numbers;
+            return ok ? Judge::Leg::Pass : Judge::Leg::Fail;
         }
 
         // One GoTo leg's samples and verdict.
@@ -423,6 +448,7 @@ namespace MFO::SelfTest {
                 if (cur && v.phase == APMF_API::kMovePhase_Travelling && v.dist > kT.repointDist && p.GetDistance(r.ptB) > kT.repointDist) {
                     ++r.orders;
                     r.blockedOrders += r.blockedOrder ? 1 : 0;
+                    r.blockedEach.push_back(r.blockedOrder ? 1.0f : 0.0f);
                     if (!Send(a, a_id, r, Spec(APMFBridge::OrderMode::GoTo, r.ptB, kT.claimR, MO::kDefaultArriveR))) return;
                     r.repointed = true;
                     r.pt = r.ptB;
@@ -445,7 +471,9 @@ namespace MFO::SelfTest {
                 Residue("arriveDist", r.startD, 1);
                 if (r.firstStep >= 0.0f) Residue("startDelay", r.firstStep, 1);
                 Residue("arriveError", stop / MO::kDefaultArriveR, 1);
-                Part(a_id, r, name, verdict, nums(stop));
+                auto text = nums(stop);
+                const auto ruled = Movement(r, verdict, text);
+                Part(a_id, r, name, ruled, text);
                 if (r.part == 3) {
                     r.clauses.push_back({ "4b RE-POINT IN FLIGHT", r.mark, std::format("[move] 0x{:08X} RE-POINT IN FLIGHT", a_id), {} });
                     r.clauses.push_back({ "4b took over, the point MOVED", r.mark, TookOver(a_id, r.gen), "the point MOVED" });
@@ -454,7 +482,9 @@ namespace MFO::SelfTest {
             }
             if (r.clock > limit) {
                 if (!cur) return Skip(a_id, r, "the order was not live at its time limit: " + nums(v.dist));
-                Part(a_id, r, name, Judge::Leg::Fail, "not arrived inside the limit: " + nums(v.dist));
+                auto text = "not arrived inside the limit: " + nums(v.dist);
+                const auto ruled = Movement(r, Judge::Leg::Fail, text);
+                Part(a_id, r, name, ruled, text);
                 return NextAfterGo(a, r);
             }
         }
@@ -462,6 +492,7 @@ namespace MFO::SelfTest {
         void NextAfterGo(RE::Actor* a, ORun& r) {
             ++r.orders;
             r.blockedOrders += r.blockedOrder ? 1 : 0;
+            r.blockedEach.push_back(r.blockedOrder ? 1.0f : 0.0f);
             ++r.part;
             if (r.part < 4) return PickLeg(a, r);
             r.heldT = 0.0f;
@@ -643,10 +674,13 @@ namespace MFO::SelfTest {
                 const auto verdict = Judge::GoToArrived(r.clock, limit, a->GetPosition().GetDistance(back ? r.home : r.pt), back ? kT.maxStop : kT.runStop,
                                                         r.walked, r.startD);
                 if (verdict == Judge::Leg::Invalid) return Skip(a_id, r, "there without the travel: " + nums);
-                Part(a_id, r, back ? "given back" : "run", verdict, nums);
+                auto text = nums;
+                const auto ruled = Movement(r, verdict, text);
+                Part(a_id, r, back ? "given back" : "run", ruled, text);
                 r.clauses.push_back({ back ? "back took over" : "run took over", r.mark, TookOver(a_id, r.gen), {} });
                 ++r.orders;
                 r.blockedOrders += r.blockedOrder ? 1 : 0;
+                r.blockedEach.push_back(r.blockedOrder ? 1.0f : 0.0f);
                 ++r.part;
                 if (back) return Enter(r, At::Settle);
                 r.mark      = MarkNow();
@@ -660,7 +694,9 @@ namespace MFO::SelfTest {
             }
             if (r.clock <= limit) return;
             if (!cur) return Skip(a_id, r, "the order was not live at its time limit: " + nums);
-            Part(a_id, r, back ? "given back" : "run", Judge::Leg::Fail, "not there inside the limit: " + nums);
+            auto text = "not there inside the limit: " + nums;
+            const auto ruled = Movement(r, Judge::Leg::Fail, text);
+            Part(a_id, r, back ? "given back" : "run", ruled, text);
             Close(a_id, r, {});
         }
 
@@ -691,11 +727,13 @@ namespace MFO::SelfTest {
                 if (Judge::AngleOff(a->GetAngleZ(), fp.x - p.x, fp.y - p.y) <= kT.facingDeg) ++r.facingTicks;
                 if (step < 1500.0f * dt) {
                     r.travelDist += step;
+                    if (dt > 0.0f) r.travelSpeeds.push_back(step / dt);
                     r.gait = GaitName(a);
                     const float off = Judge::AngleOff(a->GetAngleZ(), dx, dy);
                     if (step > kT.moving * dt && off >= kT.strafeLo && off <= kT.strafeHi) {
                         r.strafeSec += dt;
                         r.strafeDist += step;
+                        if (dt > 0.0f) r.strafeSpeeds.push_back(step / dt);
                         ++r.strafeN;
                         r.strafeGait = r.gait;
                     }
@@ -716,9 +754,10 @@ namespace MFO::SelfTest {
                 spdlog::info("[strict] {:08X} strict.kite leg {}: travel too short to judge ({}), run again ({}/{})", a_id, r.part + 1, nums, r.redo, kT.kiteRedo);
                 return PickLeg(a, r);
             }
-            if (r.travelSec > 0.5f) Residue("kiteSpeed", r.travelDist / r.travelSec, r.travelTicks, r.gait.empty() ? "?" : r.gait.c_str());
-            if (r.strafeSec > 0.3f) Residue("strafeSpeed", r.strafeDist / r.strafeSec, r.strafeN, r.strafeGait.c_str());
-            if (const float lost = Judge::ShotStop(r.samples, r.shotAt, kT.shotHalf); lost >= 0.0f) Residue("shotStop", lost, r.shots);
+            if (r.travelSec > 0.5f) Residue("kiteSpeed", r.travelDist / r.travelSec, r.travelTicks, r.gait.empty() ? "?" : r.gait.c_str(), &r.travelSpeeds);
+            if (r.strafeSec > 0.3f) Residue("strafeSpeed", r.strafeDist / r.strafeSec, r.strafeN, r.strafeGait.c_str(), &r.strafeSpeeds);
+            std::vector<float> stops;
+            if (const float lost = Judge::ShotStop(r.samples, r.shotAt, kT.shotHalf, &stops); lost >= 0.0f) Residue("shotStop", lost, r.shots, nullptr, &stops);
             r.rowTravel += r.travelSec;
             r.rowShots += r.shots;
             std::string rate;
@@ -732,6 +771,7 @@ namespace MFO::SelfTest {
             if (!rate.empty()) r.summary += rate;   // Part keeps only the head of the numbers
             ++r.orders;
             r.blockedOrders += r.blockedOrder ? 1 : 0;
+            r.blockedEach.push_back(r.blockedOrder ? 1.0f : 0.0f);
             ++r.part;
             r.redo = 0;
             if (r.part < kRows[r.row].parts) return PickLeg(a, r);
@@ -756,6 +796,14 @@ namespace MFO::SelfTest {
         }
         void TickReorder(RE::Actor* a, RE::FormID a_id, ORun& r, const APMFBridge::DevHoldInfo& h) {
             const auto& v = h.v;
+            // B1142: the next round starts only once he STANDS at the walkable point: a release made while he still walks there would
+            // hit that walk, not the walk to the unreachable point.
+            if (r.at == At::Arrive) {
+                if (h.ours && v.phase == APMF_API::kMovePhase_Standing) return PickLeg(a, r);
+                if (r.atT > kT.arriveWait)
+                    Skip(a_id, r, std::format("he never stood at the walkable point within {:.0f}s (phase {})", kT.arriveWait, APMFBridge::DevPhaseName(v.phase)));
+                return;
+            }
             if (r.at == At::Up) {
                 // Blocked: that path is already over and he stands about 1 s: his next walk, not this one
                 if (!h.ours || v.phase != APMF_API::kMovePhase_Travelling) {
@@ -789,13 +837,13 @@ namespace MFO::SelfTest {
                 ++r.redo;
                 spdlog::info("[strict] {:08X} strict.reorder round {}: NOT COUNTED, no open walk was hit ({}), run again ({}/{})", a_id, r.part + 1, nums,
                              r.redo, kT.reorderRedo);
-                return PickLeg(a, r);
+                return Enter(r, At::Arrive);
             }
             const bool ok = verdict == Judge::Reorder::Pass;
             Part(a_id, r, "reorder", ok ? Judge::Leg::Pass : Judge::Leg::Fail, nums);
             ++r.part;
             if (!ok) return Close(a_id, r, {});   // the area is not to be trusted after this: no further round
-            if (r.part < kRows[r.row].parts) return PickLeg(a, r);
+            if (r.part < kRows[r.row].parts) return Enter(r, At::Arrive);
             Enter(r, At::Settle);
         }
 
@@ -852,7 +900,10 @@ namespace MFO::SelfTest {
                 if (t && t->GetFormID() == a_id) r.aggroT = 0.0f;
                 else if ((r.aggroT += dt) >= kT.aggroEvery) { r.aggroT = 0.0f; PostAggro(r.foe, a_id); }
             }
-            const auto  body = ReadBody(a);
+            auto body = ReadBody(a);
+            if (body.hit) r.tailT = Calc::kHitTailSec;   // a stagger or block recoil, and 0.5 s after it, is not the leg's time
+            else if (r.tailT > 0.0f) r.tailT -= dt;
+            if (body.hit || r.tailT > 0.0f) body.down = true;
             const auto& v    = h.v;
             if (row == Row::Blocked) return TickBlocked(a_id, r, h, body, dt);
             switch (r.at) {
@@ -900,6 +951,8 @@ namespace MFO::SelfTest {
                 r.travelTicks = r.facingTicks = r.shots = r.strafeN = 0;
                 r.travelSec = r.travelDist = r.strafeSec = r.strafeDist = 0.0f;
                 r.samples.clear();
+                r.travelSpeeds.clear();
+                r.strafeSpeeds.clear();
                 r.shotAt.clear();
                 spdlog::info("[strict] {:08X} {} leg {}: point {:.0f},{:.0f},{:.0f}, {:.0f}u ({})", a_id, kRows[r.row].id, r.part + 1, r.pt.x, r.pt.y,
                              r.pt.z, r.startD, p->why);
@@ -918,7 +971,8 @@ namespace MFO::SelfTest {
                 if (OrderLive(a_id, r, v, dt)) TickRunUnder(a, a_id, r, h, body, dt);
                 return;
             case At::Up:
-            case At::Again: return TickReorder(a, a_id, r, h);
+            case At::Again:
+            case At::Arrive: return TickReorder(a, a_id, r, h);
             case At::Radii: return TickRadii(a, a_id, r, h, body, dt);
             case At::Free: return TickFree(a, a_id, r, h, body, dt);
             case At::Refuse: return TickRefuse(a_id, r, h);

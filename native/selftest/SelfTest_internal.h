@@ -250,6 +250,7 @@ namespace MFO::SelfTest {
     const std::vector<ManualItem>& CarrierManualItems();   // TestsCarrier.cpp: carrier.save (appended to ManualItems())
 
     // ── M-1 S2: the strict dev rows (TestsStrict.cpp, StrictKit.cpp, ../NavWalk.cpp; plan 2026-12 m1-move-order-adoption-plan.md section 4) ──
+    void                         RegisterRayCensus();  // MeasureRays.cpp: dev.ray_census
     void                         RegisterStrict();     // TestsStrict.cpp: strict.stand_bow / stand_melee / keep / release / free (called from RegisterAll, after RegisterCarrier)
     void                         StrictTick(float a_dt);   // TestsStrict.cpp, WORKER, every unpaused pump tick (Runner.cpp Tick): the per-tick sampler of a running strict leg
     void                         ClearStrictState();   // TestsStrict.cpp + StrictKit.cpp: every strict run and plan ticket (ClearTestState)
@@ -298,8 +299,10 @@ namespace MFO::SelfTest {
         float       Quantile(std::vector<float> a_v, float a_q);
         void        Toast(std::string a_text);      // on-screen notice (posted)
         // One line for the simulator's residue table (tools/iaus_sim/Move.h names where one exists):
-        // "[residue] <name>=<value> n=<count> build=<sha> apmf=<abi>"; a_gait (every speed line) is appended as " gait=<state>".
-        void        Residue(const char* a_name, float a_value, int a_n, const char* a_gait = nullptr);
+        // "[residue] <name>=<value> n=<count> build=<sha> apmf=<abi>"; a_gait (every speed line) is appended as " gait=<state>". After
+        // those, the spread of a_samples (" min= med= p90= max="); without samples a line of one value (n = 1) repeats it, and a line of
+        // several carries none. The older fields keep their place (the simulator's readers).
+        void        Residue(const char* a_name, float a_value, int a_n, const char* a_gait = nullptr, const std::vector<float>* a_samples = nullptr);
         // The movement state a speed is sampled in: "sprint", "run", "walk", "still" (+"+sneak").
         std::string GaitName(RE::Actor* a_actor);
         void        PostHeal(RE::FormID a_follower);// damage on his Health given back (posted): the test must not cost him his life

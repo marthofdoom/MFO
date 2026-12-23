@@ -34,6 +34,8 @@
 // ledger, acks) is under the LEAF lock g_mx, never held across an engine call.
 
 #include "selftest/SelfTest_internal.h"
+#include "selftest/Measure.h"
+#include "selftest/Repeat.h"
 #include "logistics/InvSnapshot.h"   // INVARIANTS #84
 #include "Followers.h"
 #include "Vocabulary.h"
@@ -114,6 +116,10 @@ namespace MFO::SelfTest {
         // for this long (refreshed on each 1 s pick pass of that follower), so the running tests drain and the quiet one gets its window.
         // 5 s = five pick passes: one missed pass never drops the hold. WORKER-only.
         constexpr auto  kQuietHoldSec   = std::chrono::seconds(5);
+        std::set<std::string, std::less<>> g_thisLoad;       // tests completed this load (the stored ones are counted apart)
+        std::map<RE::FormID, int>          g_repeatRuns;     // repeated-test runs begun per follower this load
+        std::map<RE::FormID, int>          g_yields;         // picks a follower has waited for another to take a repeat
+        constexpr int                      kYieldMax = 5;
         Clock::time_point g_quietHoldUntil{};
         constexpr float kStepEverySec   = 0.5f;
         constexpr float kFixtureWaitSec = 10.0f;
@@ -188,12 +194,16 @@ namespace MFO::SelfTest {
             });
             if (a_detail && orphanCount)
                 spdlog::info("[selftest]   {} stored result(s) belong to tests this DLL does not register (another build's), not counted: {}", orphanCount, orphans);
-            int pass = 0, fail = 0, info = 0;
-            for (const auto& [id, r] : results) (r.info ? info : (r.pass ? pass : fail))++;
+            int pass = 0, fail = 0, info = 0, npass = 0, nfail = 0, ninfo = 0;
+            for (const auto& [id, r] : results) {
+                if (id.starts_with("_")) continue;
+                (r.info ? info : (r.pass ? pass : fail))++;
+                if (g_thisLoad.contains(id)) (r.info ? ninfo : (r.pass ? npass : nfail))++;
+            }
             std::string ids;
             std::string retired;   // retired for THIS load (the attempt budget / BLOCKED): not pending, not a result
             for (const auto& d : Reg()) {
-                if (results.contains(d.id)) continue;
+                if (Repeat::Is(d.id) ? Repeat::Closed(d.id) : results.contains(d.id)) continue;
                 if (g_retired.contains(d.id)) { retired += (retired.empty() ? "" : ", ") + std::string(d.id); continue; }
                 pending.push_back(&d);
                 ids += (ids.empty() ? "" : ", ") + std::string(d.id);
@@ -203,9 +213,9 @@ namespace MFO::SelfTest {
             for (const auto& [fid, st] : g_followers)
                 if (HasRunnerRule(st)) ++holders;
             spdlog::info("[selftest] pending ({} of {}, {}): {} | complete {}: PASS {}, FAIL {}, INFO {} | {} follower(s) "
-                         "hold the 'DEV: run self-tests' rule",
+                         "hold the 'DEV: run self-tests' rule | of those this load: PASS {}, FAIL {}, INFO {} | {}",
                          pending.size(), Reg().size(), a_why, ids.empty() ? "none" : ids, results.size(), pass, fail, info,
-                         holders);
+                         holders, npass, nfail, ninfo, Repeat::Progress());
             if (a_detail) {
                 for (const auto* d : pending)
                     spdlog::info("[selftest]   pending {} ({}): needs {}", d->id, d->ref, d->needs);
@@ -220,8 +230,9 @@ namespace MFO::SelfTest {
             std::string manual;
             for (const auto& m : ManualItems()) manual += (manual.empty() ? "" : ", ") + std::string(m.id);
             if (pending.empty()) {
-                spdlog::info("[selftest] ALL DONE{}: PASS {}, FAIL {}, MANUAL {} ({}), INFO {}{}", g_retired.empty() ? "" : " THIS LOAD", pass, fail,
-                             ManualItems().size(), manual.empty() ? "none" : manual, info,
+                spdlog::info("[selftest] ALL DONE{}: this load PASS {}, FAIL {}, INFO {} (with stored: PASS {}, FAIL {}, INFO {}), MANUAL {} ({}){}",
+                             g_retired.empty() ? "" : " THIS LOAD", npass, nfail, ninfo, pass, fail, info, ManualItems().size(),
+                             manual.empty() ? "none" : manual,
                              g_retired.empty() ? std::string{} : std::format(" | RETIRED {} (they run again after the next load): {}", g_retired.size(), retired));
             }
         }
@@ -247,7 +258,7 @@ namespace MFO::SelfTest {
             {
                 std::lock_guard lk(g_mx);
                 for (const auto& d : Reg()) {
-                    if (g_results.contains(d.id) || g_retired.contains(d.id)) continue;
+                    if ((Repeat::Is(d.id) ? Repeat::Closed(d.id) : g_results.contains(d.id)) || g_retired.contains(d.id)) continue;
                     const auto  it  = g_lastPre.find(d.id);
                     std::string why = it == g_lastPre.end() ? std::string("not asked yet") : it->second;
                     if (g_gateRefused.contains(d.id)) why = "refused by the spawn gate (another place or a later try)";
@@ -283,15 +294,15 @@ namespace MFO::SelfTest {
                 if (!v.key.empty()) return;   // another follower's tests can still start
             g_doneSaid = true;
             LogPending("nothing more can start", true);
-            int pass = 0, fail = 0, info = 0;
+            int pass = 0, fail = 0, info = 0;   // THIS LOAD only: stored results of earlier sessions are on LogPending's line
             {
                 std::lock_guard lk(g_mx);
                 for (const auto& [id, r] : g_results)
-                    if (!id.starts_with("_")) (r.info ? info : (r.pass ? pass : fail))++;
+                    if (!id.starts_with("_") && g_thisLoad.contains(id)) (r.info ? info : (r.pass ? pass : fail))++;
             }
             std::string manual;
             for (const auto& m : ManualItems()) manual += (manual.empty() ? "" : ", ") + std::string(m.id);
-            spdlog::info("[selftest] ALL RUNNABLE DONE: PASS {}, FAIL {}, MANUAL {} ({}), INFO {} | BLOCKED {}: {}", pass, fail,
+            spdlog::info("[selftest] ALL RUNNABLE DONE: this load PASS {}, FAIL {}, MANUAL {} ({}), INFO {} | BLOCKED {}: {}", pass, fail,
                          ManualItems().size(), manual.empty() ? "none" : manual, info, nBlocked, blocked);
         }
 
@@ -662,6 +673,7 @@ namespace MFO::SelfTest {
         // RETIRE a test for this load (the attempt budget, Step::Blocked, or a test the runner can see cannot work here). One WARN line,
         // distinct word, the last reason in it; nothing persisted (the next load tries it again). WORKER-ONLY.
         void Retire(const TestDef* a_def, RE::FormID a_id, const char* a_word, const std::string& a_why) {
+            Repeat::Give(a_def->id, std::string(a_word) + ": " + a_why);
             g_retired.insert(a_def->id);
             g_retiredWhy[a_def->id] = std::format("{} on {:08X}: {}", a_word, a_id, a_why);
             spdlog::warn("[selftest] {} {} {:08X} (retired for THIS LOAD, not persisted; it runs again after the next load): {} | attempts this load {} of {}, "
@@ -686,7 +698,7 @@ namespace MFO::SelfTest {
                 if (a_step.blocked) {
                     retireWord = "BLOCKED";
                     retireWhy  = std::format("the test cannot run in this game / load order: {}", a_step.evidence);
-                } else if (a_countRetry && n >= kAttemptCap) {
+                } else if (a_countRetry && n >= kAttemptCap && !Repeat::Is(d->id)) {   // a repeat has its own limits (Repeat.cpp)
                     retireWord = "RETIRED";
                     retireWhy  = std::format("{} non-complete end(s) this load (cap {}); last: {} {}", n, kAttemptCap, a_word, a_step.evidence);
                 } else if (!a_countRetry && n >= kRefusalCap) {
@@ -728,10 +740,13 @@ namespace MFO::SelfTest {
             {
                 std::lock_guard lk(g_mx);
                 if (done) g_results[d->id] = { a_step.v != Verdict::Fail, a_id, a_step.evidence, a_step.v == Verdict::Info };
+                if (done) g_thisLoad.insert(d->id);
                 g_acks.erase(a_run.token);
                 g_spawnRef.erase(a_run.token);
             }
             PostFixtureCleanup(a_run.token, d->id);
+            if (a_step.v == Verdict::Info && a_step.evidence.starts_with("SKIP: NOT SERVED")) Repeat::Give(d->id, a_step.evidence);
+            Repeat::Ended(d->id, a_run.elapsed);
             if (retireWord) {
                 Retire(d, a_id, retireWord, retireWhy);
                 LogPending(std::format("after {} was retired", d->id).c_str(), false);
@@ -760,13 +775,27 @@ namespace MFO::SelfTest {
                     const auto a = g_attempts.find(t->id), f = g_refusals.find(t->id);
                     return (a == g_attempts.end() ? 0 : a->second) + (f == g_refusals.end() ? 0 : f->second);
                 };
-                std::stable_sort(order.begin(), order.end(), [&](const TestDef* x, const TestDef* y) { return tries(x) < tries(y); });
+                // The measuring session (Repeat.h): the census, then the repeated tests round by round (the one furthest behind first).
+                std::stable_sort(order.begin(), order.end(), [&](const TestDef* x, const TestDef* y) {
+                    const int rx = Repeat::Rank(x->id), ry = Repeat::Rank(y->id);
+                    return rx != ry ? rx < ry : tries(x) < tries(y);
+                });
+                // SPREAD the repeats over the followers: the one with more of them waits (at most kYieldMax picks) while another rule
+                // holder has no run.
+                bool yield = false;
+                for (const auto& [fid, n] : g_repeatRuns)
+                    yield = yield || (fid != a_id && !g_runs.contains(fid) && g_pick.contains(fid) && n < g_repeatRuns[a_id]);
+                for (const auto& [fid, t] : g_pick)
+                    yield = yield || (fid != a_id && !g_runs.contains(fid) && !g_repeatRuns.contains(fid) && g_repeatRuns[a_id] > 0);
+                if (!yield) g_yields[a_id] = 0;
+                else if (++g_yields[a_id] > kYieldMax) yield = false;
                 for (const TestDef* dp : order) {
                     const TestDef& d = *dp;
                     {
                         std::lock_guard lk(g_mx);
-                        if (g_results.contains(d.id) || g_retired.contains(d.id)) continue;
+                        if ((!Repeat::Is(d.id) && g_results.contains(d.id)) || g_retired.contains(d.id)) continue;
                     }
+                    if (Repeat::Is(d.id) && (yield || Repeat::Closed(d.id))) continue;
                     bool claimed = false;
                     for (const auto& [fid, r] : g_runs)
                         if (r.def == &d) { claimed = true; break; }
@@ -837,6 +866,8 @@ namespace MFO::SelfTest {
                                  d.id, d.ref, a_id, NameOf(a), d.timeoutSec, req.items.size(), req.spells.size(), req.rows.size(),
                                  req.cls.snapshot ? "yes" : "no", req.spawn.on ? "yes" : "no",
                                  req.spawn.hurtPct > 0 ? std::format(" (follower hurt {:.0f}%)", req.spawn.hurtPct) : std::string{}, req.probes);
+                    Repeat::Started(d.id);
+                    if (Repeat::Is(d.id)) ++g_repeatRuns[a_id];
                     r.req = req;
                     if (req.items.empty() && req.spells.empty() && !req.spawn.on && req.spawn.hurtPct <= 0.0f && !req.summon.on) {
                         r.fixturesReady = true;
@@ -1059,6 +1090,7 @@ namespace MFO::SelfTest {
                          Reg().size());
         }
         RegisterSinks();   // posted once (retried every 5 s until live; a revert can drop the Post)
+        Measure::Tick();   // the per-frame measuring closure (posted again after a load)
         const auto now = Clock::now();
         float      dt  = g_last.time_since_epoch().count() != 0
                              ? std::chrono::duration<float>(now - g_last).count()
@@ -1116,6 +1148,7 @@ namespace MFO::SelfTest {
         StrictOrdersTick(dt);    // M-1 S3: the order rows, the same way
         RunsTick(dt);
         EquipTick(dt);
+        Repeat::Tick(dt);        // the session's progress and last line
         if (auto* pc = RE::PlayerCharacter::GetSingleton()) StrictKit::TrailSample(pc, dt);   // M-1 S3: the trail the order rows pick points from
 
         std::unordered_set<RE::FormID> live;
@@ -1165,6 +1198,10 @@ namespace MFO::SelfTest {
         IntruderForget(0);
         g_runs.clear();
         g_quietHoldUntil = {};
+        g_thisLoad.clear();
+        g_repeatRuns.clear();
+        g_yields.clear();
+        Repeat::Clear();
         g_seen.clear();
         g_pick.clear();
         g_backoff.clear();

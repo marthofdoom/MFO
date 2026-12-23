@@ -194,7 +194,9 @@ namespace MFO::SelfTest::Judge {
     // shot times: the reference speed is that of the samples farther than a_half from every shot, a shot's loss the time in its window
     // minus what that speed needs for the distance made. Mean over the shots; < 0 = nothing to say.
     struct Travel { float t = 0.0f, dt = 0.0f, dist = 0.0f; };
-    [[nodiscard]] inline float ShotStop(const std::vector<Travel>& a_s, const std::vector<float>& a_shots, float a_half) {
+    // a_each (optional): each shot's own loss, for the spread.
+    [[nodiscard]] inline float ShotStop(const std::vector<Travel>& a_s, const std::vector<float>& a_shots, float a_half,
+                                        std::vector<float>* a_each = nullptr) {
         const auto near = [&](float t, float shot) { return std::fabs(t - shot) <= a_half; };
         float refT = 0.0f, refD = 0.0f;
         for (const auto& s : a_s) {
@@ -213,6 +215,7 @@ namespace MFO::SelfTest::Judge {
             if (t <= 0.0f) continue;
             const float lost = t - d / ref;
             sum += lost > 0.0f ? lost : 0.0f;
+            if (a_each) a_each->push_back(lost > 0.0f ? lost : 0.0f);
             ++n;
         }
         return n ? sum / static_cast<float>(n) : -1.0f;
