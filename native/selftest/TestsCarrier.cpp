@@ -450,7 +450,8 @@ namespace MFO::SelfTest {
         }
 
         // The single-window tests: the window opens on the first step and is judged by Judge(); a_label says what PASS means.
-        Step OneWindow(Ctx& c, const char* a_id, bool a_carry, const char* a_harbingerLines) {
+        // a_knownNo: a window that filed and did not fire is this known engine refusal (INFO with the reason), not a FAIL.
+        Step OneWindow(Ctx& c, const char* a_id, bool a_carry, const char* a_harbingerLines, const char* a_knownNo = nullptr) {
             auto& s = *c.s;
             if (s.set[0].empty()) return Skip(c, a_id, s.note.empty() ? std::string("no spell of the shape in this load order") : s.note);
             if (a_carry) if (auto ns = NotServed(c, a_id)) return *ns;
@@ -476,6 +477,9 @@ namespace MFO::SelfTest {
             case WV::NoFire:
                 if (RunDelta(c, w).plain + RunDelta(c, w).filed <= 0)
                     return Done(c, a_id, Step::Fail(std::format("no claim filed in {:.0f} combat seconds: {}. APMF.log: {}", kT.noClaimWait, s.note, a_harbingerLines)));
+                if (a_knownNo)
+                    return Done(c, a_id, Step::Info(std::format("NOT FIRED in {} attempt(s) of {:.0f} s each, {}: {}. APMF.log: {}", w.attempts, kT.fireWait,
+                                                                a_knownNo, s.note, a_harbingerLines)));
                 return Done(c, a_id, Step::Fail(std::format("NOT FIRED in {} attempt(s) of {:.0f} s each: {}. APMF.log: {}", w.attempts, kT.fireWait, s.note,
                                                             a_harbingerLines)));
             case WV::NeverUp: return Done(c, a_id, NeverUpStep(w, s.note + ". APMF.log: " + a_harbingerLines));
@@ -701,8 +705,11 @@ namespace MFO::SelfTest {
         }
         void RowlessFix(Ctx& c, FixtureRequest& r) { SpellFix(c, r, false, false); }
         Step RowlessStep(Ctx& c) {
+            // Field 1222b: the engine's Script caster refuses the item at its "applies to target" check. Harbinger admits a CARRIED copy past
+            // that check, not a rowless claim's own spell (APMF_API.h, ABI v50), and nothing on MFO's side can.
             return OneWindow(c, "carrier.conc_rowless", false,
-                             "'[ch.8b seat 0] ... rowless ... Script' (ServeRowless, unchanged), the Script item line, '[carrier P1] Script timer' (0.00 s so far)");
+                             "'[ch.8b seat 0] ... rowless ... Script' (ServeRowless, unchanged), the Script item line, '[carrier P1] Script timer' (0.00 s so far)",
+                             "the engine refuses the rowless Script item (seat 0x0F NO, applies-to-target 0x81E290: a Harbinger limit)");
         }
         const char* ConcPre(Ctx& c) {
             const char* why = PickPre(c, (ScanPools(), g_pools.conc), false, 1e9f, "no self concentration buff with a native row");
