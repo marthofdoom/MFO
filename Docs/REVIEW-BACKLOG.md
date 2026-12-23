@@ -5296,3 +5296,14 @@ CLOSED: `tools/iaus_sim/Dress.h` `GearPiece` and `GearEffect` carry them beside 
 
 ### MFO-B1138 SEV-4 (coder of EQ-3) weapon and block Modifier effects are not played on LoreRim
 Their perks read the value at entry points the lab does not play (37 kModTargetDamageResistance for the weapons: there the value pierces armor; 39 kModPercentBlocked and 26 kModBashingDamage for block), mostly under conditions `reader_rows` does not read: listed as unmodelled in every run's header, about 50 pieces each. EQ-4 must hold `unitSkill` for them. The same value is a damage bonus on Tuxborn and Vanilla (entry point 35), so one unit cannot serve all lists. Close it by playing entry points 37 and 39 where a blow meets armor and a guard.
+
+### MFO-B1144 SEV-3 (review-eq3.md F1, against 6f1e6c42) `gearJudge=fitted` dresses the player with the fitted table too. FIRST in EQ-4
+`tools/iaus_sim/Dress.h:243`: MFO never dresses the player, so fitted against shipped credits the table with his clothes. `who == 0` always uses `GearTuning{}`, plus a GearTest row.
+
+### MFO-B1145 SEV-3 (review-eq3.md F2; TASK, native) a mage without a class and without a cast gambit row is dressed as a fighter. Before round 2
+`logistics/Cast.cpp:104`, `:138` (IsCasterFollower): he goes the ARMOR path and his magicka jewelry scores 0, also when Sentient AI casts for him. The simulator dresses him in cloth. Read only, not seen in the field.
+
+### MFO-B1146 SEV-4 (review-eq3.md F3) the skew ceiling is 20%, not 0 to 3%, and the player-total cap is not modelled
+`Dress.h:196`: the lab's follower is slightly too strong on LoreRim. Correct the comment, model the cap. Before round 2.
+
+### MFO-B1147 SEV-4 (review-eq3.md F4 to F7) `compile_world.py:77` counts encounter NPCs and ignores SPID; the player uses `followerReads`; the boss test reads worn health; overlapping hooded robes on 3 to 4 foes a list
