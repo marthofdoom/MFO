@@ -358,7 +358,11 @@ namespace MFO::Logistics {
         // modlist (LoreRim) re-authors robe enchantments, and the deck log
         // showed Marcurio's valid Destruction robe scoring 0 (never preferred)
         // while a plain circlet won as "best". The school is now the FIRST of
-        // these that resolves (all pure form-DATA reads, worker-safe):
+        // these that resolves (all pure form-DATA reads, worker-safe). (b) and
+        // (d) apply only when primaryAV is kNone (-1 in the record): an effect
+        // with a value of its own says what it raises, and vanilla fortify
+        // health / resist enchantment effects carry Restoration as their
+        // "Magic Skill", which made JewelryScore take them for a school boost.
         //   (a) primaryAV                -- the vanilla wiring (unchanged);
         //   (b) associatedSkill          -- the MGEF "Magic Skill" field, the
         //       SAME read TargetMagicSchool already trusts on the spell side;
@@ -369,12 +373,14 @@ namespace MFO::Logistics {
         RE::ActorValue EffectBoostSchool(const RE::EffectSetting* a_mgef) {
             if (!a_mgef) return RE::ActorValue::kNone;
             if (auto s = SchoolOfBoostAV(a_mgef->data.primaryAV); s != RE::ActorValue::kNone) return s;
-            if (auto s = SchoolOfBoostAV(a_mgef->data.associatedSkill); s != RE::ActorValue::kNone) return s;
+            const bool noPrimary = a_mgef->data.primaryAV == RE::ActorValue::kNone;
+            if (noPrimary)
+                if (auto s = SchoolOfBoostAV(a_mgef->data.associatedSkill); s != RE::ActorValue::kNone) return s;
             using Arch = RE::EffectArchetypes::ArchetypeID;
             const auto arch = a_mgef->data.archetype;
             if (arch == Arch::kValueModifier || arch == Arch::kDualValueModifier ||
                 arch == Arch::kPeakValueModifier)
                 if (auto s = SchoolOfBoostAV(a_mgef->data.secondaryAV); s != RE::ActorValue::kNone) return s;
-            return SchoolFromKeywords(a_mgef);
+            return noPrimary ? SchoolFromKeywords(a_mgef) : RE::ActorValue::kNone;
         }
 }
