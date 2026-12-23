@@ -715,7 +715,7 @@ namespace Sim {
                 if (cut(kCutCluster) && !first0(si) && twin(si)) { ++clustered; continue; }
                 std::uint32_t any = 0; for (std::uint8_t a = 0; a < m.nTop; ++a) any |= S.pic.work.Offered(static_cast<std::int32_t>(si), static_cast<std::uint32_t>(mi), a);
                 const bool stands = m.commit.on && m.commit.key == sp.key; OrderAsk ask; ask.kinds = sp.kinds;
-                ask.leash = c.leash > 0.0f && std::hypot(sp.p.x - F.b[0].c.x, sp.p.y - F.b[0].c.y) > c.leash + kLeashStandU;
+                ask.leash = c.leash > 0.0f && std::hypot(sp.p.x - F.b[0].c.x, sp.p.y - F.b[0].c.y) > F.LeashOf(F.b[static_cast<std::size_t>(c.body)], c) + kLeashStandU;
                 ask.refused = !g_moveFault->oracleDistrusted && TR::Refused(S.pic.trustNow, m.id, sp.key);
                 for (std::size_t o = 0; o < S.pic.party.size(); ++o) { const MV::Member& w = S.pic.party[o]; if (o == mi || (!w.fixed && w.decides && w.nTop)) continue;   // MovePass Taken, for those who are planned before anybody
                     const std::array<std::uint64_t, 2>* po = &w.portals; if (w.fixed) { ask.taken = ask.taken || w.commit.key == sp.key; for (const MV::Spot& z : S.pic.pool) if (z.key == w.commit.key) po = &z.portals; }

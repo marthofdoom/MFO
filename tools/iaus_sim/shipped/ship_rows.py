@@ -52,24 +52,25 @@ ROWS = [
     Row("bAimBudget", "fight", sim="aimBudget"),
     Row("bClassStyles", "fight", sim="classStyles"),
     Row("bClassAttackMix", "fight", sim="classStyles"),
+    # numbers the simulator holds itself (Data.h); a change in the game fails the check until the table is written again
+    Row("fChaseMin", "fight", sim="chaseMin"),
+    Row("fChaseMax", "fight", sim="chaseMax"),
+    Row("fLeashMin", "fight", sim="leashMin"),
+    Row("fLeashMax", "fight", sim="leashMax"),
+    Row("fClassLeashMult", "fight", sim="classLeash"),
+    Row("fAversionConjurer", "fight", sim="aversionConjurer"),
+    Row("fAversionHealer", "fight", sim="aversionHealer"),
+    Row("iAimBudgetArcher", "fight", sim="aimArcher"),
+    Row("iAimBudgetScout", "fight", sim="aimScout"),
+    Row("iAimBudgetWitchhunter", "fight", sim="aimWitchhunter"),
+    Row("iAimBudgetRanger", "fight", sim="aimRanger"),
+    Row("iAimBudgetJaqspur", "fight", sim="aimJaqspur"),
+    Row("fBlockHoldSeconds", "fight", sim="blockHold"),
+    Row("fTauntDuration", "fight", sim="tauntDuration"),
+    Row("fSuppressWindow", "fight", sim="suppressWindow"),
 
     # -- unmodelled: no switch in the simulator (yet) -----------------------------------------------------------------------------
-    Row("fLeashMin", "unmodelled", note="the lab's leash is a constant 2256 (Setup.h kLeashBase), this number is its floor; slice SG-4", since=D, lab="512"),
-    Row("fLeashMax", "unmodelled", note="the lab's leash is a constant 2256, the middle of the game's range; slice SG-4", since=D, lab="4000"),
-    Row("fClassLeashMult", "unmodelled", note="a copy in Setup.h kClassLeashMult; slice SG-4", since=D, lab="0.5"),
-    Row("fChaseMin", "unmodelled", note="a copy in World.h ChaseCap; slice SG-4", since=D, lab="600"),
-    Row("fChaseMax", "unmodelled", note="a copy in World.h ChaseCap; slice SG-4", since=D, lab="3000"),
-    Row("fAversionConjurer", "unmodelled", note="a copy in RealClasses.cpp; slice SG-4", since=D, lab="0.25"),
-    Row("fAversionHealer", "unmodelled", note="a copy in RealClasses.cpp; slice SG-4", since=D, lab="0.25"),
-    Row("iAimBudgetArcher", "unmodelled", note="a copy in RealClasses.cpp; slice SG-4", since=D, lab="5"),
-    Row("iAimBudgetScout", "unmodelled", note="a copy in RealClasses.cpp; slice SG-4", since=D, lab="4"),
-    Row("iAimBudgetWitchhunter", "unmodelled", note="a copy in RealClasses.cpp; slice SG-4", since=D, lab="4"),
-    Row("iAimBudgetRanger", "unmodelled", note="a copy in RealClasses.cpp; slice SG-4", since=D, lab="3"),
-    Row("iAimBudgetJaqspur", "unmodelled", note="a copy in RealClasses.cpp; slice SG-4", since=D, lab="1"),
-    Row("fBlockHoldSeconds", "unmodelled", note="a copy in Policy.h (Family::Block); slice SG-4", since=D, lab="2.5"),
-    Row("fTauntDuration", "unmodelled", note="a copy in World.h TM::tauntDur; slice SG-4", since=D, lab="15"),
     Row("fMeleeReach", "unmodelled", note="a copy in World.h kReachSeedEdge; the snapshot's own meleeReach default", since=D, lab="200"),
-    Row("fSuppressWindow", "unmodelled", note="the IAUS commitment window (iaus/Engine.cpp MakeTick); a copy in Setup.h (c.window); slice SG-4", since=D, lab="1.5"),
     Row("fHealApproachRadius", "unmodelled", note="the heal walk's radius (CombatApproach.cpp); the lab's World / Policy / Setup / Data have no such number", since=D, lab="384"),
     Row("bIausRunOrderRoad", "unmodelled", note="M2: a run played as a strict move order; the lab plays its runs the plain way (K2 owns the model)", since=D, lab=OFF),
     Row("bPowerAttackEngineRoad", "unmodelled", note="the engine's real power attack; the lab's power attack is always the real one", since=D, lab=ON),
@@ -91,7 +92,8 @@ ROWS = [
 # A SWITCH OF THE SIMULATOR WITH NO INI KEY: a rule of the engine the lab had wrong, kept switchable so that legacy stays what it was and the fix can be measured alone.
 # sim name -> (the engine's value as the simulator prints it, the number ShippedGame.h holds, why). `--ship game` and `--ship target` both play it.
 MODEL = {"costCurve": ("engine", 1, "the engine's skill cost curve (id 26505, cast/CostParity.h Factor) for every caster; lab = the shape before SG-3"),
-         "novicePerk": ("on", 1, "the novice cost perk of a school asks for no skill, so a follower holds it (moves his book too); off = the lab before SG-3")}
+         "novicePerk": ("on", 1, "the novice cost perk of a school asks for no skill, so a follower holds it (moves his book too); off = the lab before SG-3"),
+         "leash": ("confidence", 1, "the pursuit leash is his confidence between fLeashMin and fLeashMax (Confidence.h LeashRadius), times the class factor; lab = 2256 all fight")}
 
 # ONE SWITCH OF THE SIMULATOR FOR SEVERAL KEYS: sim name -> {the keys' values, in ROWS order: the switch's value}. A combination that is not
 # here cannot be played: the check fails for the game's own values, and `--ship game | target` refuses to run. Slice SG-4 splits all of them.

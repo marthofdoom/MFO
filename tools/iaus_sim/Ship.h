@@ -20,8 +20,11 @@ namespace Sim::Ship {
     inline constexpr const char* kModeName[] = { "legacy", "game", "target" };
 
     // One switch: its name in ship_rows.py, where it lives, the values it takes. onOff: printed as on / off.
-    struct Switch { const char* name; bool onOff; double lo, hi; double (*get)(); void (*set)(double); const char* const* words = nullptr; };   // words: the values' names, lo to hi
+    struct Switch { const char* name; bool onOff; double lo, hi; double (*get)(); void (*set)(double); const char* const* words = nullptr; bool fraction = false; };   // words: the values' names, lo to hi. fraction: takes 2.5, not whole numbers only
 #define SHIP_BOOL(NAME, VAR) Switch{ NAME, true, 0, 1, [] { return VAR ? 1.0 : 0.0; }, [](double v) { VAR = v != 0.0; } }
+#define SHIP_INT(NAME, VAR, LO, HI) Switch{ NAME, false, LO, HI, [] { return static_cast<double>(VAR); }, [](double v) { VAR = static_cast<int>(v); } }
+#define SHIP_NUM(NAME, VAR, LO, HI) Switch{ NAME, false, LO, HI, [] { return static_cast<double>(VAR); }, [](double v) { VAR = static_cast<float>(v); }, nullptr, true }
+    inline constexpr const char* kLeashWords[] = { "lab", "confidence" };
     inline constexpr const char* kCurveWords[] = { "lab", "engine" };
     inline const Switch kSwitches[] = {
         SHIP_BOOL("aimBudget", g_t2.aim),
@@ -45,11 +48,30 @@ namespace Sim::Ship {
         { "reachLearn", false, 0, 2, [] { return static_cast<double>(g_learnReach); }, [](double v) { g_learnReach = static_cast<int>(v); } },
         { "reserve", false, 0, 0.9, [] { return static_cast<double>(g_reserve); }, [](double v) { g_reserve = static_cast<float>(v); } },
         SHIP_BOOL("novicePerk", g_novicePerk),
+        { "leash", false, 0, 1, [] { return static_cast<double>(g_leashModel); }, [](double v) { g_leashModel = static_cast<int>(v); }, kLeashWords },
+        // the game's own numbers (Data.h): lo and hi = the key chain's clamp in native/Config.cpp
+        SHIP_NUM("chaseMin", g_chaseMin, 64, 8192),
+        SHIP_NUM("chaseMax", g_chaseMax, 64, 8192),
+        SHIP_NUM("leashMin", g_leashMin, 64, 8192),
+        SHIP_NUM("leashMax", g_leashMax, 64, 8192),
+        SHIP_NUM("classLeash", g_classLeash, 0.1, 1),
+        SHIP_NUM("aversionConjurer", g_aversionConjurer, 0, 0.95),
+        SHIP_NUM("aversionHealer", g_aversionHealer, 0, 0.95),
+        SHIP_INT("aimArcher", g_aimArcher, 0, 10),
+        SHIP_INT("aimScout", g_aimScout, 0, 10),
+        SHIP_INT("aimWitchhunter", g_aimWitchhunter, 0, 10),
+        SHIP_INT("aimRanger", g_aimRanger, 0, 10),
+        SHIP_INT("aimJaqspur", g_aimJaqspur, 0, 10),
+        SHIP_NUM("blockHold", g_blockHold, 0.25, 10),
+        SHIP_NUM("tauntDuration", g_tauntDuration, 5, 60),
+        SHIP_NUM("suppressWindow", g_suppressWindow, 0, 60),
         SHIP_BOOL("spellRange", g_t2.range),
         SHIP_BOOL("taunt", g_taunt),
         { "tauntMaxFoes", false, 0, 6, [] { return static_cast<double>(g_tauntMaxFoes); }, [](double v) { g_tauntMaxFoes = static_cast<int>(v); } },   // 0 = no cap (the lab before)
         { "tauntReach", false, 0, 100000, [] { return static_cast<double>(g_tauntReach); }, [](double v) { g_tauntReach = static_cast<float>(v); } },
     };
+#undef SHIP_NUM
+#undef SHIP_INT
 #undef SHIP_BOOL
 
     struct State { Mode mode = Mode::Legacy; std::vector<std::pair<const Switch*, double>> sets; std::string said; };
@@ -90,7 +112,7 @@ namespace Sim::Ship {
             for (const Switch& x : kSwitches) if (name == x.name) s = &x;
             char* end = nullptr; double v = val == "on" ? 1.0 : val == "off" ? 0.0 : std::strtod(val.c_str(), &end);
             if (s && s->words) for (int k = 0; k <= static_cast<int>(s->hi - s->lo); ++k) if (val == s->words[k]) { v = s->lo + k; end = nullptr; }
-            if (!s || val.empty() || (end && *end) || !(v >= s->lo && v <= s->hi) || (s->hi >= 1.0 && v != static_cast<double>(static_cast<long>(v)))) {
+            if (!s || val.empty() || (end && *end) || !(v >= s->lo && v <= s->hi) || (!s->fraction && s->hi >= 1.0 && v != static_cast<double>(static_cast<long>(v)))) {
                 std::fprintf(stderr, "--ship-set %s: <switch>=<v>. Switches:", tok.c_str()); for (const Switch& x : kSwitches) std::fprintf(stderr, x.onOff ? " %s (on|off)" : " %s (%g to %g)", x.name, x.lo, x.hi); std::fprintf(stderr, "\n"); return false; }
             s->set(v); g_ship.sets.push_back({ s, v }); g_ship.said += (g_ship.said.empty() ? "" : ",") + name + "=" + Text(*s, v);
             if (q == std::string::npos) break; p = q + 1;

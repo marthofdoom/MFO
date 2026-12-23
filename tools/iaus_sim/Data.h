@@ -172,6 +172,18 @@ namespace Sim {
     inline bool  g_novicePerk = false;
     inline float g_reserve = 0.0f;
     [[nodiscard]] inline bool LabCosts() { return g_costCurve == 0 && !g_costParity; }   // every price is the one number of the lab before SG-3
+    // THE GAME'S NUMBERS a fight reads (native/Config.h, one INI key each; the row in shipped/ship_rows.py names it, `ship_table.py --check` fails when one moves).
+    // The start values are the game's of today, so they are the same in every mode. TO ADD ONE: a line here, its reader, its row, its line in Ship.h kSwitches.
+    inline float g_chaseMin = 600.0f, g_chaseMax = 3000.0f;        // fChaseMin / fChaseMax: Confidence.h ChaseRadius (World.h ChaseCap)
+    inline float g_leashMin = 512.0f, g_leashMax = 4000.0f;        // fLeashMin / fLeashMax: Confidence.h LeashRadius (World.h LeashOf)
+    inline float g_classLeash = 0.5f;                              // fClassLeashMult: a short-leash or near-player class (Classes::PackageLeashScale)
+    inline float g_aversionConjurer = 0.25f, g_aversionHealer = 0.25f;   // fAversionConjurer / fAversionHealer (RealClasses.cpp)
+    inline int   g_aimArcher = 5, g_aimScout = 4, g_aimWitchhunter = 4, g_aimRanger = 3, g_aimJaqspur = 1;   // iAimBudget*: misses allowed in 10 (RealClasses.cpp)
+    inline float g_blockHold = 2.5f;                               // fBlockHoldSeconds: one raise of the held guard (Policy.h Family::Block)
+    inline float g_tauntDuration = 15.0f;                          // fTauntDuration (World.h Resolve)
+    inline float g_suppressWindow = 1.5f;                          // fSuppressWindow: the commitment window's base (Setup.h, iaus/Engine.cpp MakeTick)
+    // How the pursuit leash is worked out: 0 = lab, one constant for the whole fight (Setup.h kLeashBase); 1 = confidence, the game's (World.h LeashOf). No INI key.
+    inline int   g_leashModel = 0;
     // THE FILLS (native/iaus/Fills.cpp:586-592, one switch each, [Debug] bIausFillArmor / Hit / Loss / Spells / Casting): which facts about an actor IAUS is told.
     //   armor: armor, magicResist   hit: hit, hitsPerSec, hitIsMagic, rangedWeapon, weaponLeftShare   loss: lossPerSec, grossPerSec, maxHit
     //   spells: everything measured of a spell (Policy.h FillSpellEstimate)   casting: a foe's cast in the air (the Bash candidate's main input)

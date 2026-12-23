@@ -24,7 +24,7 @@ namespace Sim {
     [[nodiscard]] inline float StrictHash(const Fight& F, const Body& x, std::uint64_t salt) { return static_cast<float>(Fight::Mix64(F.avSeed ^ Fight::Mix64(salt ^ (static_cast<std::uint64_t>(x.c.id) << 32))) >> 40) / 16777216.0f; }
 
     // ch.23: a leash wins over a point. The order is not carried while its point lies past it.
-    [[nodiscard]] inline bool StrictLeashed(const Fight& F, const Body& x, const MoveClaim& q) { if (g_moveFault->noLeash) return false; const Ctl& c = F.ctl[static_cast<std::size_t>(x.ctl)]; return c.leash > 0.0f && std::hypot(q.order.p.x - F.b[0].c.x, q.order.p.y - F.b[0].c.y) > c.leash + kLeashStandU; }
+    [[nodiscard]] inline bool StrictLeashed(const Fight& F, const Body& x, const MoveClaim& q) { if (g_moveFault->noLeash) return false; const Ctl& c = F.ctl[static_cast<std::size_t>(x.ctl)]; return c.leash > 0.0f && std::hypot(q.order.p.x - F.b[0].c.x, q.order.p.y - F.b[0].c.y) > F.LeashOf(x, c) + kLeashStandU; }
     // An order that is filed on this body now, and one that is carried too (a fear effect suspends it, Residue::fearUncarried).
     [[nodiscard]] inline bool StrictFiled(const Fight& F, const Body& x) {
         const MoveClaim* q = StrictClaim(F, x); if (!q || q->order.mode == MV::MoveMode::Free || q->phase == StrictPhase::Ended) return false;

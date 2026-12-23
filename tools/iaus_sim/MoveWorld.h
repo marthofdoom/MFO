@@ -81,7 +81,7 @@ namespace Sim {
             m.id = x.c.id; m.p = { x.c.x, x.c.y, x.c.z }; m.who = WalkerOf(x); m.speed = x.spec->run * (x.sneaking ? g_moveT.sneakX : 1.0f); m.nTop = 0; m.decides = false;
             m.anchor = { F.b[0].c.x, F.b[0].c.y, F.b[0].c.z }; m.leash = 0.0f; m.anchorMoves = S.playerSeen > 0.0 && F.now > S.playerSeen; m.anchorVel = {}; if (m.anchorMoves) { const float dt = static_cast<float>(F.now - S.playerSeen); m.anchorVel = { (m.anchor.x - S.playerWas.x) / dt, (m.anchor.y - S.playerWas.y) / dt, (m.anchor.z - S.playerWas.z) / dt }; }
             if (x.ctl >= 0) { const Ctl& c = F.ctl[static_cast<std::size_t>(x.ctl)]; MoveClaim& q = S.claim[static_cast<std::size_t>(x.ctl)];
-                m.leash = c.leash; m.classId = static_cast<std::uint8_t>(x.ctl); m.kinds = MV::SpotKindsFor(c.gate) & ~g_moveFault->kinds; m.decides = !MoveBodyTaken(F, x);
+                m.leash = F.LeashOf(x, c); m.classId = static_cast<std::uint8_t>(x.ctl); m.kinds = MV::SpotKindsFor(c.gate) & ~g_moveFault->kinds; m.decides = !MoveBodyTaken(F, x);
                 if (S.force != Force::None && x.ctl == 0 && !(S.force == Force::Stand && S.forceVar == 1)) m.kinds = MV::KindBit(MFO::Iaus::SpotKind::Stay); else if (S.force == Force::Stand && x.ctl == 0) m.kinds &= ~(MV::KindBit(MFO::Iaus::SpotKind::Kite) | MV::KindBit(MFO::Iaus::SpotKind::RetreatExit) | MV::KindBit(MFO::Iaus::SpotKind::Regroup) | MV::KindBit(MFO::Iaus::SpotKind::Flank));
                 m.top = q.top; m.nTop = q.nTop; if (g_moveFault->meleeHands) for (auto& a : m.top) a.melee = a.target != 0; m.ageSec = static_cast<float>(F.now - q.topAt);
                 // what the holder finds: he was hit hard, and a place the leash no longer lets him stand on (a leash wins over a point, kLeashStandU past it he still stands)
@@ -264,7 +264,7 @@ namespace Sim {
         MoveClaim& q = F.move->claim[static_cast<std::size_t>(x.ctl)]; if (!q.on || MoveBodyTaken(F, x)) return false;
         const Ctl& c = F.ctl[static_cast<std::size_t>(x.ctl)];
         const float d = std::hypot(q.p.x - x.c.x, q.p.y - x.c.y), dz = std::fabs(q.p.z - x.c.z); const bool near = dz < g_envT.storeyU;
-        if (c.leash > 0.0f && std::hypot(q.p.x - F.b[0].c.x, q.p.y - F.b[0].c.y) > c.leash + kLeashStandU) return false;   // a leash wins over a point (the pass is told at the next window)
+        if (c.leash > 0.0f && std::hypot(q.p.x - F.b[0].c.x, q.p.y - F.b[0].c.y) > F.LeashOf(x, c) + kLeashStandU) return false;   // a leash wins over a point (the pass is told at the next window)
         if (near && d <= g_moveT.insideU) { if (!q.arrived) { q.arrived = true; MoveTrustLeg(F, x, TR::End::Arrived, true, q.p); q.len = 0.0f; if (x.ctl == 0) ++F.t.spotArrived; if (F.trace) std::fprintf(F.trace, "%7.2f  SPOT REACHED %s\n", F.now, x.c.name.c_str()); } }
         else if (q.arrived && (!near || d > MoveRadius())) q.arrived = false;   // pushed out of the radius: he walks back in
         auto step = [&](float tx, float ty, float speed, const EnvPoint* pt) { x.ranLast = speed >= 0.9f * x.spec->run; EnvMove(F, x, tx, ty, x.sneaking ? speed * g_moveT.sneakX : speed, false, nullptr, pt); };
@@ -294,7 +294,7 @@ namespace Sim {
     inline bool MoveBounds(const Fight& F, const Body& x, float tx, float ty, bool away) {
         if (g_road == Road::Strict) return StrictLive(F, x);   // under an order no movement is his own
         const MoveClaim& q = F.move->claim[static_cast<std::size_t>(x.ctl)]; if (!q.on || MoveBodyTaken(F, x)) return false;
-        const Ctl& c = F.ctl[static_cast<std::size_t>(x.ctl)]; if (c.leash > 0.0f && std::hypot(q.p.x - F.b[0].c.x, q.p.y - F.b[0].c.y) > c.leash + kLeashStandU) return false;
+        const Ctl& c = F.ctl[static_cast<std::size_t>(x.ctl)]; if (c.leash > 0.0f && std::hypot(q.p.x - F.b[0].c.x, q.p.y - F.b[0].c.y) > F.LeashOf(x, c) + kLeashStandU) return false;
         return away || g_road == Road::Pinned || std::hypot(tx - q.p.x, ty - q.p.y) > MoveRadius();
     }
 

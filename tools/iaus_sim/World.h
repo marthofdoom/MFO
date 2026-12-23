@@ -68,7 +68,7 @@ namespace Sim {
         static constexpr float thinkMin = 0.05f, thinkMax = 0.45f;   // the engine AI pause between attacks, / offensive mult. CALIBRATED: field hit cadence p50 1.21 s (calib_logs.py)
         static constexpr float arrowSpeed = 3600.0f, spellSpeed = 2400.0f;
         static constexpr float downSec = 9.5f;         // bleedout before a follower stands again. CALIBRATED: field p50 9.5 s (n=50)
-        static constexpr float tauntDur = 15.0f, tauntCooldown = 30.0f;   // fTauntDuration 15 s (code); cooldown 30 s (ruling Q69); the reach and the cap: Data.h g_tauntReach, g_tauntMaxFoes
+        static constexpr float tauntCooldown = 30.0f;   // cooldown 30 s (ruling Q69); the duration, the reach and the cap: Data.h g_tauntDuration, g_tauntReach, g_tauntMaxFoes
         static constexpr float retreatSec = 2.0f;
         static constexpr float aimMiss = 0.12f;        // an aimed projectile at a moving target
     };
@@ -376,7 +376,9 @@ namespace Sim {
         MFO::Iaus::ReachBook::Book reach;     // the learned EDGE reach of his melee weapon (iaus/ReachBook.h: the weapon's learner + the sequence learners; no light / power key)
         // THE CLASS PACKAGE (card C8): the combat style the DLL swaps on per stance (0 melee, 1 ranged, 2 cast), the ch.18
         // power-attack share (a scale on the engine AI's own power attacks) and the ch.23 pursuit leash (units from the player, 0 = none).
-        Style pkg[3]; float powerShare = 1.0f, leash = 0.0f;
+        // leash 0 = none; leashScale 0 = `leash` is the radius itself (the lab's constant, a searched pk.leash, a test's), above 0 = the game's: his confidence between
+        // fLeashMin and fLeashMax, times this class factor. EVERY reader goes through Fight::LeashOf.
+        Style pkg[3]; float powerShare = 1.0f, leash = 0.0f, leashScale = 0.0f;
         // T2 batch S (section 31). The ch.18 rule of his class (-1 = none declared) and the window of his last 8 STARTED attacks
         // (apmf/AttackMix.cpp: Power / (Power + Normal)); the ch.32 aversion weight; the ch.29 miss budget (-1 = none) and the
         // outcome ring of his last 10 shots; whether a class package (tier 2+) is in force (the class CSTY applies in full, Q-melee-6).
@@ -661,7 +663,7 @@ namespace Sim {
         }
         [[nodiscard]] bool Standable(float px, float py, const Body* who = nullptr) const { if (env) return who && EnvStandable(*this, *who, px, py); for (const Occluder& oc : occ) if (std::hypot(px - oc.x, py - oc.y) < oc.r + 40.0f) return false; return true; }
         [[nodiscard]] bool ConcealPick(const Body& x, const Ctl& c, bool flee, float& gx, float& gy) const {
-            std::vector<const Body*> foes; float nearestNow = 1e9f;
+            std::vector<const Body*> foes; float nearestNow = 1e9f; const float leash = LeashOf(x, c, false);
             for (const Body& o : b) if (o.role == Role::Foe && Up(o) && foes.size() < 6) { foes.push_back(&o); nearestNow = std::min(nearestNow, Dist(o, x)); }
             if (foes.empty()) return false;
             bool have = false; float bestCost = 0, bestFoe = 0;
@@ -670,7 +672,7 @@ namespace Sim {
                 float cost = 0; while (cost + 20.0f <= want && Standable(x.c.x + ux * (cost + 20.0f), x.c.y + uy * (cost + 20.0f), &x)) cost += 20.0f;   // FindEmptySpace: the walk stops at the wall
                 if (cost < 160.0f) continue;
                 const float px = x.c.x + ux * cost, py = x.c.y + uy * cost;
-                if (c.leash > 0.0f && std::hypot(px - b[0].c.x, py - b[0].c.y) > c.leash - 200.0f) continue;
+                if (leash > 0.0f && std::hypot(px - b[0].c.x, py - b[0].c.y) > leash - 200.0f) continue;
                 float nearest = 1e9f; bool seen = false;
                 for (const Body* o : foes) { nearest = std::min(nearest, std::hypot(o->c.x - px, o->c.y - py)); if (!flee && !PointHidden(px, py, *o, &x)) seen = true; }
                 if (nearest < 250.0f) continue;
@@ -686,7 +688,7 @@ namespace Sim {
         // of fire); a blade takes the point nearest the foe.
         [[nodiscard]] bool StepPick(const Body& x, const Ctl& c, std::uint32_t target, bool bow, float& gx, float& gy) const {
             const Body* tf = Find(target); if (!tf || !Up(*tf)) return false;
-            const float targetNow = Dist(x, *tf), base = std::atan2(tf->c.y - x.c.y, tf->c.x - x.c.x);
+            const float leash = LeashOf(x, c, false), targetNow = Dist(x, *tf), base = std::atan2(tf->c.y - x.c.y, tf->c.x - x.c.x);
             static constexpr float kOff[5] = { 0.0f, 0.4363f, -0.4363f, 0.8727f, -0.8727f };
             bool have = false; float bestCost = 0, bestFoe = 0;
             for (int i = 0; i < 10; ++i) {
@@ -694,7 +696,7 @@ namespace Sim {
                 float cost = 0; while (cost + 20.0f <= want && Standable(x.c.x + ux * (cost + 20.0f), x.c.y + uy * (cost + 20.0f), &x)) cost += 20.0f;
                 if (cost < 160.0f) continue;
                 const float px = x.c.x + ux * cost, py = x.c.y + uy * cost;
-                if (c.leash > 0.0f && std::hypot(px - b[0].c.x, py - b[0].c.y) > c.leash - 200.0f) continue;
+                if (leash > 0.0f && std::hypot(px - b[0].c.x, py - b[0].c.y) > leash - 200.0f) continue;
                 const float toTarget = std::hypot(tf->c.x - px, tf->c.y - py);
                 if (toTarget > targetNow - 100.0f) continue;
                 bool beside = false; for (const Body& o : b) if (o.role == Role::Foe && Up(o) && &o != tf && std::hypot(o.c.x - px, o.c.y - py) < 250.0f) { beside = true; break; }
@@ -732,11 +734,21 @@ namespace Sim {
         }
         // CHASE CAP (native/Confidence.h ChaseRadius, mirrored constant for constant): fChaseMin 600 + Of x (fChaseMax 3000 - 600),
         // Of = Vitality (0.75 hp + 0.25 stamina) x Trend x FoeMultiplier(load). Called once per own service: it also pushes the trend sample (NoteHealth).
-        [[nodiscard]] float ChaseCap(const Body& x, const Ctl& c) const {
-            const float hp = x.c.hpMax > 0.0f ? std::clamp(x.c.hp / x.c.hpMax, 0.0f, 1.0f) : 0.0f, st = x.c.spMax > 0.0f ? std::clamp(x.c.sp / x.c.spMax, 0.0f, 1.0f) : 1.0f;
-            constexpr std::size_t kRing = 32; bool push = true;
+        // The same confidence draws the ch.23 leash (LeashOf). NoteTrend = NoteHealth, once per service of his; ConfidenceOf = Of(), a pure read.
+        [[nodiscard]] float ChaseCap(const Body& x, const Ctl& c) const { NoteTrend(x, c); return g_chaseMin + ConfidenceOf(x, c) * (g_chaseMax - g_chaseMin); }
+        // Confidence.h LeashRadius, and Scheduler.cpp ServiceLeashWithReachHold's class factor (never under fLeashMin). classFactor false: Concealment.cpp:525,
+        // the runs' picks read the radius without it. NOT MODELLED: the reach HOLD (fLeashMin while a melee-only follower has only foes in the air out of reach).
+        [[nodiscard]] float LeashOf(const Body& x, const Ctl& c, bool classFactor = true) const {
+            if (!(c.leash > 0.0f) || !(c.leashScale > 0.0f)) return c.leash;
+            const float r = g_leashMin + ConfidenceOf(x, c) * std::max(0.0f, g_leashMax - g_leashMin);
+            return classFactor && c.leashScale < 1.0f ? std::max(g_leashMin, r * c.leashScale) : r; }
+        void NoteTrend(const Body& x, const Ctl& c) const {
+            const float hp = x.c.hpMax > 0.0f ? std::clamp(x.c.hp / x.c.hpMax, 0.0f, 1.0f) : 0.0f; constexpr std::size_t kRing = 32; bool push = true;
             if (c.trendCount > 0) { const double dt = now - c.trend[c.trendHead].first; if (dt < 0.0 || dt > 10.0) c.trendCount = 0; else if (dt < 0.25) push = false; }   // kTrendMaxGap / kTrendMinStep
             if (push) { c.trendHead = c.trendCount == 0 ? 0 : (c.trendHead + 1) % kRing; c.trend[c.trendHead] = { now, hp }; c.trendCount = std::min(c.trendCount + 1, kRing); }
+        }
+        [[nodiscard]] float ConfidenceOf(const Body& x, const Ctl& c) const {
+            const float hp = x.c.hpMax > 0.0f ? std::clamp(x.c.hp / x.c.hpMax, 0.0f, 1.0f) : 0.0f, st = x.c.spMax > 0.0f ? std::clamp(x.c.sp / x.c.spMax, 0.0f, 1.0f) : 1.0f; constexpr std::size_t kRing = 32;
             float rate = 0.0f;   // HpLossRate
             if (c.trendCount >= 2) { const auto& nw = c.trend[c.trendHead]; const auto& nw1 = c.trend[(c.trendHead + kRing - 1) % kRing];
                 const double window = std::max(5.0, 2.5 * (nw.first - nw1.first)); const std::pair<double, float>* old = &nw1;
@@ -748,8 +760,7 @@ namespace Sim {
             for (const Body& o : b) if (o.role == Role::Foe && Up(o)) { ++n;
                 load += std::clamp(std::sqrt(static_cast<float>(std::max(1, o.c.level)) / static_cast<float>(std::max(1, x.c.level)) * std::max(0.0f, o.c.hp) / std::max(1.0f, x.c.hpMax)), 0.5f, 2.0f); }
             if (n == 0) load = 1.0f;
-            const float of = std::clamp((0.75f * hp + 0.25f * st) * trend * std::clamp(0.90f / (1.0f + 0.25f * load), 0.15f, 0.90f), 0.0f, 1.0f);
-            return 600.0f + of * (3000.0f - 600.0f);   // Config.h g_chaseMin / g_chaseMax (the INI defaults)
+            return std::clamp((0.75f * hp + 0.25f * st) * trend * std::clamp(0.90f / (1.0f + 0.25f * load), 0.15f, 0.90f), 0.0f, 1.0f);
         }
         // LINE OF FIRE (native/Sightline.cpp:429-477 TeammateInFireLine, kFireLinePad 80; APMF_API.h:801 kCastGuard_LineOfFire): a friendly
         // (anyone not hostile to the caster: the player, a follower, a summon; not the caster, not the target) within 80 units of the segment caster -> aim, measured in 3D and
@@ -1189,8 +1200,8 @@ namespace Sim {
         // ch.23 PURSUIT LEASH (apmf/PursuitLeash.cpp: anchor the player, no pursuit past the radius). true = he is outside it and so is
         // his target: he walks back toward the player instead of closing.
         [[nodiscard]] bool LeashTurn(Body& x, const Ctl* c, const Body& tg) {
-            if (!c || !(c->leash > 0.0f) || Dist(x, b[0]) <= c->leash || Dist(tg, b[0]) <= c->leash) return false;
-            if (env && Dist(x, b[0]) <= c->leash + kLeashStandU) return true;   // SIM V4: just past the radius he STANDS (the engine does not pursue past it). The plane's rule steps in and out of it every third of a second
+            if (!c || !(c->leash > 0.0f)) return false; const float leash = LeashOf(x, *c); if (Dist(x, b[0]) <= leash || Dist(tg, b[0]) <= leash) return false;
+            if (env && Dist(x, b[0]) <= leash + kLeashStandU) return true;   // SIM V4: just past the radius he STANDS (the engine does not pursue past it). The plane's rule steps in and out of it every third of a second
             Move(x, b[0].c.x, b[0].c.y, x.spec->run, false, &b[0]); if (x.ctl == 0) ++t.leashTurns; return true;
         }
         // Card H4 (native/iaus/Reposition.h SpellRange, the game's own function): the distance the spell in his hand is fought at. 0 = none
@@ -1332,7 +1343,7 @@ namespace Sim {
                 if (g_tauntMaxFoes > 0) { std::stable_sort(foes.begin(), foes.end(), [&](const Body* p, const Body* q) { const bool cp = p->c.id == x.actTarget, cq = q->c.id == x.actTarget; return cp != cq ? cp : Dist(x, *p) < Dist(x, *q); });
                     if (foes.size() > static_cast<std::size_t>(g_tauntMaxFoes)) foes.resize(static_cast<std::size_t>(g_tauntMaxFoes)); }
                 for (Body* fp : foes) { Body& o = *fp; if (!Sees(o, x)) continue;   // the sense check comes at the roll: a foe who cannot sense him still took a place
-                    if (RP(o, 14, std::clamp(0.5f + 0.05f * static_cast<float>(x.c.level - o.c.level), 0.1f, 0.9f))) { o.tauntUntil = now + TM::tauntDur; o.tauntBy = x.c.id; o.c.taunted = true; o.c.targetId = x.c.id; any = true; } }
+                    if (RP(o, 14, std::clamp(0.5f + 0.05f * static_cast<float>(x.c.level - o.c.level), 0.1f, 0.9f))) { o.tauntUntil = now + g_tauntDuration; o.tauntBy = x.c.id; o.c.taunted = true; o.c.targetId = x.c.id; any = true; } }
                 if (any) { x.think = now; if (x.ctl == 0) lastTauntBy0 = now; } else if (x.ctl == 0) ++t.tauntFail;
             }
         }
@@ -1826,7 +1837,7 @@ namespace Sim {
             if ((g_foeStyles || g_v3.stance) && OwnAi(x) && now < x.backUntil) { Move(x, x.c.x + (x.c.x - tg->c.x), x.c.y + (x.c.y - tg->c.y), x.spec->run * 0.55f, true); return; }
             // melee
             const float reach = Reach(x);
-            if (c && c->leash > 0.0f && d > reach && Dist(x, b[0]) > c->leash && Dist(*tg, b[0]) > c->leash) { if (!(env && Dist(x, b[0]) <= c->leash + kLeashStandU)) Move(x, b[0].c.x, b[0].c.y, x.spec->run, false, &b[0]); return; }   // ch.23: no pursuit past the leash (SIM V4: just past it he stands)
+            if (const float leash = c && c->leash > 0.0f && d > reach ? LeashOf(x, *c) : 0.0f; leash > 0.0f && Dist(x, b[0]) > leash && Dist(*tg, b[0]) > leash) { if (!(env && Dist(x, b[0]) <= leash + kLeashStandU)) Move(x, b[0].c.x, b[0].c.y, x.spec->run, false, &b[0]); return; }   // ch.23: no pursuit past the leash (SIM V4: just past it he stands)
             // THE 128 APPROACH UP A LEDGE (field 11-17, scheduler/IausSource.cpp: when every foe is out of the blade's reach the offense approach is filed at the
             // touch standoff 128 on the foe's reference and the ENGINE paths it, "which is what climbs a tower"). MODEL: a ledge with a way up
             // (FightSpec::perchPath) is climbed once he is within 128 units of the point under it, along a path three times its height (ASSUMPTION: a
@@ -1890,7 +1901,7 @@ namespace Sim {
                 else if (BackOff(x, d, r.rangedMin, los) && StyleOf(x).fallback > 0.05f) Move(x, x.c.x + (x.c.x - tg->c.x), x.c.y + (x.c.y - tg->c.y), x.spec->run * 0.55f, true, tg);
             } else if (c.drawn != PostureKind::Staff) {   // Melee, Silver, or bare hands (Brain's hasMelee)
                 const float reach = Reach(x);
-                if (c.leash > 0.0f && d > reach && Dist(x, b[0]) > c.leash && Dist(*tg, b[0]) > c.leash) { if (!(env && Dist(x, b[0]) <= c.leash + kLeashStandU)) Move(x, b[0].c.x, b[0].c.y, x.spec->run, false, &b[0]); return; }
+                if (const float leash = c.leash > 0.0f && d > reach ? LeashOf(x, c) : 0.0f; leash > 0.0f && Dist(x, b[0]) > leash && Dist(*tg, b[0]) > leash) { if (!(env && Dist(x, b[0]) <= leash + kLeashStandU)) Move(x, b[0].c.x, b[0].c.y, x.spec->run, false, &b[0]); return; }
                 if (d > reach * 0.9f && !tg->c.outOfMeleeReach) Move(x, tg->c.x, tg->c.y, x.spec->run, false, tg);
             }
         }

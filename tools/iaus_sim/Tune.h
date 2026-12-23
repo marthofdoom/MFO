@@ -155,7 +155,7 @@ namespace Sim {
     // The package overrides onto a follower (st.<0 melee|1 ranged|2 cast>.<off|def|avoid|fallback|circle|powBlock|powStag|bash>, pk.power, pk.leash).
     inline void ApplyPackage(Ctl& c) {
         for (const auto& kv : Tune().pkg) { const std::string& n = kv.first; const float v = kv.second;
-            if (n == "pk.power") { c.powerShare = v; continue; } if (n == "pk.leash") { c.leash = v; continue; }
+            if (n == "pk.power") { c.powerShare = v; continue; } if (n == "pk.leash") { c.leash = v; c.leashScale = 0.0f; continue; }
             if (n.rfind("row.", 0) == 0) { const std::size_t ri = static_cast<std::size_t>(std::atoi(n.c_str() + 4)); if (ri < c.rows.size()) c.rows[ri].param = v; continue; }   // a default row's threshold
             const int s = n.size() > 3 ? n[3] - '0' : -1; if (s < 0 || s > 2 || n.size() < 6) continue; Style& y = c.pkg[s]; const std::string f = n.substr(5);
             if (f == "off") y.off = v; else if (f == "def") y.def = v; else if (f == "avoid") y.avoidThreat = v; else if (f == "fallback") y.fallback = v; else if (f == "circle") y.circle = v;

@@ -148,7 +148,7 @@ namespace Sim {
         // answer, as every member of one group does in the game. Stealth off: not read (Unknown), as before the stealth model.
         const Tri detects = StealthModel() ? (F.GroupDetects(self) ? Tri::Yes : Tri::No) : Tri::Unknown;
         // SIM V3 (chase): the game's confidence cap (Confidence::ChaseRadius), in 3D, and the held-foe waiver of iaus/Candidates.cpp:345-353.
-        if (g_v3.chase) sn.chaseCap = F.ChaseCap(self, c);
+        if (g_v3.chase) sn.chaseCap = F.ChaseCap(self, c); else if (c.leashScale > 0.0f) F.NoteTrend(self, c);   // his leash reads the trend too
         int capLive = 0, capDropped = 0, capWaived = 0, capKept = 0;
         if (g_v3.chase && g_mirror && F.entryRoad && !c.entryEnded) {   // the Standing entry foe (World.h Ctl::entryFoe, MODEL)
             if (c.entryFoe == 0) { const Body* e = F.Find(self.c.targetId); if (e && e->role == Role::Foe && Fight::Up(*e)) c.entryFoe = e->c.id; }
@@ -446,16 +446,16 @@ namespace Sim {
         case Family::Block: {
             if (!g_t2.block) { if (bodyHeld) return Fired::Declined; x.act = Act::Block; x.blockUntil = F.now + 1.5; x.actEnd = x.blockUntil; x.hitAt = -1; x.actIaus = true; x.c.blocking = true; if (subj) ++t.blocks; return Fired::Yes; }   // the lab's own 1.5 s guard of section 26 (--roads block before batch S)
             // THE HELD GUARD (Harbinger ch.31 kCombatMove_Block, ABI v43; apmf/BlockClaims.cpp, Q-melee-1 / Q-melee-3). FACT (that file and
-            // MFO.ini): one raise holds fBlockHoldSeconds = 2.5 s; asking again past 60% of the window renews it, at most once
+            // MFO.ini): one raise holds fBlockHoldSeconds (Data.h g_blockHold); asking again past 60% of the window renews it, at most once
             // (kMaxRenewals), and after ANY hold ends no new guard is asked for 1.5 s (kRest). While it stands his own offense does not
             // run: his body is busy until blockUntil (World.h Busy) and Generate offers nothing that would drop it (Snapshot::guardHeld).
             const bool live = x.act == Act::Block && x.actIaus && F.now < x.blockUntil;
             if (live) {
-                if (c.blockRenewals >= 1 || F.now < x.blockUntil - 0.4 * 2.5) return Fired::Declined;
-                ++c.blockRenewals; x.blockUntil = F.now + 2.5; x.actEnd = x.blockUntil; c.blockRestUntil = x.blockUntil + 1.5; if (subj) ++t.blockRenewals; return Fired::Yes;
+                if (c.blockRenewals >= 1 || F.now < x.blockUntil - 0.4 * static_cast<double>(g_blockHold)) return Fired::Declined;
+                ++c.blockRenewals; x.blockUntil = F.now + static_cast<double>(g_blockHold); x.actEnd = x.blockUntil; c.blockRestUntil = x.blockUntil + 1.5; if (subj) ++t.blockRenewals; return Fired::Yes;
             }
             if (bodyHeld || F.now < c.blockRestUntil || !x.spec->melee.Has()) return Fired::Declined;
-            x.act = Act::Block; x.blockUntil = F.now + 2.5; x.actEnd = x.blockUntil; x.hitAt = -1; x.actIaus = true; x.c.blocking = true; c.blockRenewals = 0; c.blockRestUntil = x.blockUntil + 1.5;
+            x.act = Act::Block; x.blockUntil = F.now + static_cast<double>(g_blockHold); x.actEnd = x.blockUntil; x.hitAt = -1; x.actIaus = true; x.c.blocking = true; c.blockRenewals = 0; c.blockRestUntil = x.blockUntil + 1.5;
             if (subj) ++t.blocks; return Fired::Yes; }
         case Family::Decast: {   // S4: the light is ended at once (MODEL of the G6 call), hands free
             Body* r = F.Find(k.target); if (!r) return Fired::Invalid;
