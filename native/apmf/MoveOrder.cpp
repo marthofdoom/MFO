@@ -468,6 +468,8 @@ namespace MFO::APMFBridge {
             }
         }
         if (endWhy) {
+            const bool missed = mine && s.cannotStartWhy == 0 &&
+                                R::CannotStartMissed(info.state == APMF_API::kApproachState_EngineDropped, api->abiVersion, AgeS(s));
             api->Release(s.handle);   // a no-op on a claim Harbinger already ended
             {
                 std::scoped_lock lk(g_orderMx);
@@ -484,6 +486,13 @@ namespace MFO::APMFBridge {
             else
                 spdlog::info("[order] {:08X}: ENDED h={} {} after {:.1f} s ({})", a_follower, s.handle, endWhy, AgeS(s),
                              RowOf(s.want.client).name);
+            if (missed) {   // M1, the same bar: Harbinger ended it between two laps, its reason went with it (APMF.log has it)
+                spdlog::error("[order] {:08X}: CANNOT START: the {} client's {} order at {:.0f},{:.0f},{:.0f} (h={}): Harbinger ended it "
+                              "{:.1f} s after filing, sooner than its 3 s stall floor can (the reason was missed, APMF.log names it). No "
+                              "waiting cures that: his strict orders are off the menu until this fight ends.", a_follower,
+                              RowOf(s.want.client).name, ModeName(s.want.mode), s.want.point.x, s.want.point.y, s.want.point.z, s.handle, AgeS(s));
+                Concealment::BarStrictOrders(a_follower);
+            }
             return;
         }
         // 3. The accepted order's gen (T5, review F1): the first lap Harbinger's record names our handle with a gen other than

@@ -34,6 +34,16 @@ namespace MFO::APMFBridge::MoveOrderRules {
         default:               return nullptr;
         }
     }
+    // The reason was MISSED: the claim (ABI v51 on) ended EngineDropped before a lap read it. Harbinger ends a claim so in two cases
+    // (channels/CombatApproach.cpp Poll): the order cannot start (1 s of NoArea / AreaOff its repair refused), or its stall floor: more
+    // than 3 s without an update of his area, which a paused combat update does too and which says nothing about the next order. The
+    // end state does not tell them apart, the claim's age does: the floor counts from the claim's first sweep at the earliest, on a
+    // clock never faster than ours, so a claim that ends younger than that could not start. An older one is left unjudged (never barred).
+    inline constexpr std::uint32_t kWhyMinAbi = 51;
+    inline constexpr float         kStallFloorS = 2.8f;   // Harbinger's 3 s, less what filing takes before our own clock starts
+    constexpr bool CannotStartMissed(bool a_engineDropped, std::uint32_t a_abi, float a_ageS) {
+        return a_engineDropped && a_abi >= kWhyMinAbi && a_ageS < kStallFloorS;
+    }
     // APMF_API kMoveMinArriveR / kMoveDefaultArriveR and SetMoveOrder's point bound.
     inline constexpr float kMinArriveR = 8.0f;
     inline constexpr float kDefaultArriveR = 24.0f;

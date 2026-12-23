@@ -5105,6 +5105,12 @@ namespace {
         Check(casts(40.0f, 70.0f, 60.0f, 60.0f) && !casts(40.0f, 70.0f, 60.0f, 59.0f), "engine under the pool, real over it: castable only at full");
         Check(casts(40.0f, 70.0f, 60.0f, 59.9999f), "a full pool is not missed by a fraction of a point");
         Check(CapToPool(20.0f, 30.0f, 60.0f) == 30.0f && casts(20.0f, 30.0f, 60.0f, 30.0f) && !casts(20.0f, 30.0f, 60.0f, 29.0f),
+    // F2: the reason was missed. Harbinger's stall floor (3 s) cannot end a claim this young, so only "cannot start" did; an older end,
+    // another end state or an older Harbinger bars nothing.
+    row(R::CannotStartMissed(true, 51, 1.1f) && R::CannotStartMissed(true, 52, 2.7f), "dropped 1.1 / 2.7 s after filing: cannot start, barred");
+    row(!R::CannotStartMissed(true, 51, 3.0f) && !R::CannotStartMissed(true, 51, 3.1f) && !R::CannotStartMissed(true, 51, 12.0f),
+        "dropped after 3 s or more: may be the stall floor (a paused combat update), never barred");
+    row(!R::CannotStartMissed(false, 51, 1.1f) && !R::CannotStartMissed(true, 50, 1.1f), "another end, or a Harbinger under v51: not barred");
               "both under the pool: judged by the real cost");
         Check(!casts(70.0f, 150.0f, 60.0f, 60.0f) && CapToPool(70.0f, 150.0f, 60.0f) == 70.0f, "engine cost over the full pool: refused");
         Check(CapToPool(40.0f, 40.0f, 30.0f) == 40.0f && CapToPool(40.0f, 40.0f, 200.0f) == 40.0f, "parity off (price = engine): the engine cost");
