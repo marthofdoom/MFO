@@ -3335,17 +3335,50 @@ In his own picture nobody is "the player": his mates are allies, like any others
 ### 39.3 The subject stays the subject
 
 - J and its parts, downs, spent potions and gold, guard meters and the DAMAGE report count `Followers()`. He enters J where he did before: his death loses the fight.
-- He plays the shipped table in every arm, whatever is searched: `--set`, `--curve`, `--rows`, weights, a fitted gear table, the gambit rows. The other followers do play a searched `--set` table, as before this slice; he is stricter than they are. Two things are shared by the whole party and still read the searched table: the moments of a party burst and the movement pass (off in the rounds' J runs).
+- He plays the shipped table in every arm, whatever is searched: `--set`, `--curve`, `--rows`, weights, a fitted gear table, the gambit rows. The other followers do play a searched `--set` table, as before this slice; he is stricter than they are. Two things are shared by the whole party and still read the searched table: the moments of a party burst and the movement pass (off in the rounds' J runs). "Shipped" is the table compiled into the program (`DefaultTuning()`), so after a round he follows only when its values are in the code.
 - The oracle never controls him, by its turns or by its orders. He plays on with his brain inside its rollouts.
 - Followers, foes and places of a seed are the same with the switch on or off (his extra draws have a stream of their own), so before and after are paired.
 - His spells count in the party's strength as a mate's do, so a fight drawn to a strength ratio meets foes to match.
 
 Staged scenes (`--spot-test`) keep the scripted player: there he is a prop on a mark. `--mode-*` fights use the switch; their "passive" player still hits for almost nothing.
 
-COST_HERE
+### 39.4 Cost
+
+CPU seconds, the same binary and commands with the switch off and on, run side by side.
+
+| Run | Before | After | Factor |
+|---|---|---|---|
+| J runs, 15 cells on three worlds, 8 seeds of 48 fights each | 231 s | 269 s | 1.17 |
+| of these: built-in / LoreRim / Vanilla | 67 / 80 / 84 s | 81 / 95 / 94 s | 1.20 / 1.19 / 1.12 |
+| oracle gap runs, 15 pairs, three lists | | | 1.5 (90% range 1.2 to 1.9) |
+
+A gap run's cost swings by a factor of two either way from seed to seed, because a handful of long fights carry it. Per rollout it is about 1.35.
+
+Turning each lap instead of each n + 1 ticks cost 1.27 on the J runs and about 2 on the gap runs seen. A profile of the J runs put nearly all of it in his decisions: twice as many of them. That was the avoidable part and is gone. What is left is one more brain. He moves like a mate of his family (share of the time, distance to the nearest foe), so he does not roam for want of a leash.
+
+For the round's estimate of 13.5 hours: about 82 of its 162 CPU hours are J runs and 80 the joint stage with its oracle gate. At 1.17 and 1.5 that is a factor of about 1.3, so about 18 hours; between 1.2 and 1.5 with the range above.
 
 ### 39.5 Tests
 
-`--ship-test` has 25 rows for him (93 in all), checked by COUNT_PLANTS planted faults, one a rule, each in its own copy of the tools: every one turns its own row red.
+`--ship-test` has 26 rows for him (94 in all), checked by 30 planted faults, one a rule, each in its own copy of the tools: every one turns its own row red.
 
-RESULT_HERE
+### 39.6 Before and after
+
+The switch off against on, `--ship game`, the shipped live table, 128 paired seeds of 48 fights a cell. Difference with its standard error. "Default" is the mean of the three classless cells of a seed.
+
+| List | Cell | J before | J after | J difference | wins (points) | player deaths (points) |
+|---|---|---|---|---|---|---|
+| LoreRim | default | 85.4 | 88.4 | +3.1 (0.5) | +1.6 (0.3) | -1.7 (0.3) |
+| | ranged | 84.3 | 86.8 | +2.4 (0.8) | +1.2 (0.6) | -1.2 (0.6) |
+| | melee | 90.7 | 97.3 | +6.6 (0.8) | +3.8 (0.6) | -4.0 (0.6) |
+| | mage | 81.0 | 81.3 | +0.2 (0.8) | -0.1 (0.5) | 0.0 (0.5) |
+| Tuxborn | default | 108.4 | 111.4 | +3.1 (0.5) | +1.5 (0.3) | -1.5 (0.3) |
+| | ranged | 102.9 | 106.0 | +3.1 (0.8) | +1.5 (0.6) | -1.5 (0.6) |
+| | melee | 111.4 | 116.5 | +5.1 (0.7) | +2.7 (0.5) | -2.8 (0.5) |
+| | mage | 110.9 | 111.8 | +1.0 (0.8) | +0.2 (0.5) | -0.2 (0.5) |
+| Vanilla | default | 127.2 | 128.0 | +0.8 (0.3) | 0.0 (0.2) | 0.0 (0.2) |
+| | ranged | 125.3 | 126.2 | +0.9 (0.6) | +0.1 (0.4) | -0.1 (0.4) |
+| | melee | 129.1 | 129.7 | +0.6 (0.5) | -0.2 (0.3) | +0.2 (0.3) |
+| | mage | 127.3 | 128.1 | +0.8 (0.6) | +0.1 (0.4) | 0.0 (0.4) |
+
+He is a better companion where fights are hard, most of all beside a melee follower. Other followers go down more often (LoreRim 0.08 to 0.20 a fight, Tuxborn 0.02 to 0.05): foes no longer prefer him. Nothing was tuned against this. A J from before this switch is not comparable with one after it.
