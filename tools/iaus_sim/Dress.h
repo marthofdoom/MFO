@@ -33,12 +33,17 @@ namespace Sim {
     inline int  g_gearK = 4;                           // MODEL (trap T3): pieces a slot he has had the chance to own. --gear-k
     inline GJ::GearTuning g_gearFitted{};              // gearJudge fitted: --gear-set <row>=<v>,...
     inline bool g_gearFittedGiven = false;
-    // EQ-4's measure: ONE slot of the SUBJECT holds this piece (or nothing) whatever the judge said. Everything else, his offers and the fight are the same. --gear-swap
+    inline bool g_gearParty = false;                   // ... for the whole party, not the subject alone (Dress). --gear-party subject|same
+    // EQ-4's measure: these slots of the SUBJECT hold these pieces (or nothing) whatever the judge said. Everything else, his offers and the fight are the same. --gear-swap
     struct GearSwap { int slot = -1; std::string id; };   // id "" = left empty
-    inline GearSwap g_gearSwap;
+    inline std::vector<GearSwap> g_gearSwaps;
+    // ... and THE SUBJECT is offered exactly these pieces (those at or below his level that he could wear), no draw. A slot not named offers nothing but his kit. --gear-offer
+    struct GearOffer { bool on = false; std::vector<std::string> ids[GJ::kSlots]; };
+    inline GearOffer g_gearOffer;
+    inline int g_joinLevel = 15;   // hmsSplit: the level he joined the player at (DressModel's note). --gear-join
 
     struct DressModel {
-        int   joinLevel = 15;          // hmsSplit: the level he joined the player at. Before it his pools are his record's. Three followers in the field logs ([hms] lines: held pools
+        // g_joinLevel (15), hmsSplit: the level he joined the player at. Before it his pools are his record's. Three followers in the field logs ([hms] lines: held pools
                                        // against the split of their class) had joined at 14 or later
         float classBias = 2.0f, perkBias = 1.25f;   // logistics/Logistics_internal.h kArmorClassBias, kArmorPerkBias (ship_rows.py CONSTS holds them equal)
         // The share of his fight actions that are casts, by what he is (WearerFacts::schoolShare). Read by a table with fromWearer = 1 only
@@ -140,12 +145,12 @@ namespace Sim {
     // The gear file beside <list>.sim.json into Data::gear, and the foes dressed. Nothing with gear off, or in the built-in world (it has no gear data). strength = Setup.h
     // PowerOf, for the bands. false: it cannot be played as asked, said on stderr: never a quiet stand-in.
     template <class Strength> bool LoadGear(Data& D, const std::string& simPath, const std::string& gearPath, const Strength& strength) {
-        const bool swap = g_gearSwap.slot >= 0;
-        if (!g_gear) { if (swap || g_gearFittedGiven || !gearPath.empty()) { std::fprintf(stderr, "--gear-swap, --gear-set and --gear-file need --ship-set gear=on\n"); return false; } return true; }
+        const bool swap = !g_gearSwaps.empty();
+        if (!g_gear) { if (swap || g_gearOffer.on || g_gearFittedGiven || !gearPath.empty()) { std::fprintf(stderr, "--gear-swap, --gear-offer, --gear-set and --gear-file need --ship-set gear=on\n"); return false; } return true; }
         if (g_gearJudge == 1 && !g_gearFittedGiven) { std::fprintf(stderr, "gearJudge=fitted: there is no fitted table to read yet (gear.txt comes with EQ-5). Give one: --gear-set <row>=<v>,...\n"); return false; }
         if (g_gearJudge == 0 && g_gearFittedGiven) { std::fprintf(stderr, "--gear-set gives the table of gearJudge=fitted, this run dresses by the shipped one\n"); return false; }
         if (g_gearJudge == 1 && GJ::WhyInvalid(g_gearFitted) != GJ::TableFault::None) { std::fprintf(stderr, "--gear-set: %s\n", GJ::WhyInvalid(g_gearFitted) == GJ::TableFault::NoMargin ? "swapMargin must be above 0 in a table with fromWearer=1" : "a reference value of the table is not above 0"); return false; }
-        if (simPath.empty() && gearPath.empty()) { if (swap) { std::fprintf(stderr, "--gear-swap: the built-in world has no gear\n"); return false; } return true; }
+        if (simPath.empty() && gearPath.empty()) { if (swap || g_gearOffer.on) { std::fprintf(stderr, "--gear-swap, --gear-offer: the built-in world has no gear\n"); return false; } return true; }
         std::string p = gearPath; if (p.empty()) { p = simPath; const std::string tail = ".sim.json";
             if (p.size() < tail.size() || p.compare(p.size() - tail.size(), tail.size(), tail) != 0) { std::fprintf(stderr, "gear=on: %s is not a <list>.sim.json, so its gear file is not known. Give it: --gear-file <list>.gear.json\n", p.c_str()); return false; }
             p.replace(p.size() - tail.size(), tail.size(), ".gear.json"); }
@@ -173,7 +178,11 @@ namespace Sim {
                 const int av = static_cast<int>(x["school"].has() ? x["school"].num() : x["skill"].num(-1)); ef.skill = av >= GJ::kFirstSkillAv && av < GJ::kFirstSkillAv + GJ::kSkills ? static_cast<std::uint8_t>(av - GJ::kFirstSkillAv) : static_cast<std::uint8_t>(GJ::kNoSkill);
                 q.f.fx.Push(ef); note(e, G.followerReads, false); }
             G.slot[s].push_back(std::move(q)); }
-        if (swap && !g_gearSwap.id.empty() && !G.Find(g_gearSwap.id, g_gearSwap.slot)) { std::fprintf(stderr, "--gear-swap: %s has no piece %s for the slot %s\n", G.file.c_str(), g_gearSwap.id.c_str(), SlotName(g_gearSwap.slot)); return false; }
+        const auto known = [&](const char* sw, const std::string& id, int s) { if (id.empty() || G.Find(id, s)) return true; std::fprintf(stderr, "%s: %s has no piece %s for the slot %s\n", sw, G.file.c_str(), id.c_str(), SlotName(s)); return false; };
+        std::uint32_t taken = 0;
+        for (const GearSwap& w : g_gearSwaps) { if (!known("--gear-swap", w.id, w.slot)) return false; if (w.id.empty()) continue;
+            const std::uint32_t parts = GJ::PartsOf(G.Find(w.id, w.slot)->f.slots); if (taken & parts) { std::fprintf(stderr, "--gear-swap: %s covers a body part of another piece named with it\n", w.id.c_str()); return false; } taken |= parts; }
+        for (int s = 0; s < GJ::kSlots; ++s) for (const std::string& id : g_gearOffer.ids[s]) if (!known("--gear-offer", id, s)) return false;
         // the foes. A row names its spec: a file that belongs to another world file is refused, not half applied
         if (static_cast<std::size_t>(root["specs"].num(-1)) != D.specs.size()) { std::fprintf(stderr, "gear=on: %s was compiled beside another world file (%d specs, this one has %zu)\n", p.c_str(), static_cast<int>(root["specs"].num(-1)), D.specs.size()); return false; }
         auto dress = [&](const char* key, std::vector<ActorSpec>& to, int& n, bool keep) {
@@ -195,17 +204,17 @@ namespace Sim {
     // over the pools that are below their share of the new total, by how far below; a pool is never lowered. Mirrored for the levels after he joined.
     // Not mirrored: the pull towards an off-class pool he really uses (fHmsSkewMax: 0 to 3% on the field lines) and the cap at the player's total (it does not bind from here).
     inline void SplitHms(const Data& D, const FollowerBuild& fb, Cls fam, float (&pool)[3]) {
-        const Rules& r = D.rules; const int level = fb.spec.level; if (level <= kDress.joinLevel || !(r.hmsPerLevel > 0.0f)) return;
+        const Rules& r = D.rules; const int level = fb.spec.level; if (level <= g_joinLevel || !(r.hmsPerLevel > 0.0f)) return;
         const MFO::ProgAllocator::BaseHmsRow& row = MFO::ProgAllocator::kBaseHmsByClass[static_cast<int>(fam)]; const float sum = row.w[0] + row.w[1] + row.w[2];
-        for (int p = 0; p < 3; ++p) pool[p] = fb.base[p] + static_cast<float>(kDress.joinLevel - 1) * fb.perLevel[p];
-        for (int lv = kDress.joinLevel; lv < level; ++lv) {
+        for (int p = 0; p < 3; ++p) pool[p] = fb.base[p] + static_cast<float>(g_joinLevel - 1) * fb.perLevel[p];
+        for (int lv = g_joinLevel; lv < level; ++lv) {
             const float budget = r.hmsPerLevel; float total = budget, short_[3], S = 0.0f; for (float x : pool) total += x;
             for (int p = 0; p < 3; ++p) { short_[p] = std::max(0.0f, row.w[p] / sum * total - pool[p]); S += short_[p]; }
             for (int p = 0; p < 3; ++p) pool[p] += S > 1e-4f ? budget * (short_[p] / S) : budget * row.w[p] / sum;
         }
     }
 
-    struct Dressed { std::vector<std::string> offers[GJ::kSlots]; std::string worn[GJ::kSlots]; GearSum sum; GJ::WearerFacts w; GJ::Refusal why = GJ::Refusal::None; int refused = 0; };   // for the report. worn: "" empty, "kit" his plain piece, else the id
+    struct Dressed { std::vector<std::string> offers[GJ::kSlots]; std::string worn[GJ::kSlots]; float plain[GJ::kSlots] = {}; GearSum sum; GJ::WearerFacts w; GJ::Refusal why = GJ::Refusal::None; int refused = 0; };   // for the report. worn: "" empty, "kit" his plain piece (its rating in plain), else the id
 
     // Everything the judge asks about him, off his BARE build (trap T6). TO CHANGE WHAT HE KNOWS OF HIMSELF: here.
     [[nodiscard]] inline GJ::WearerFacts FactsOf(const Data& D, const FollowerBuild& fb, Cls fam, const KitChoice& kc, bool casts) {
@@ -236,28 +245,36 @@ namespace Sim {
     }
 
     inline constexpr std::uint32_t kSlotBits[GJ::kSlots] = { 0x2, 0x4, 0x8, 0x80, 0x40, 0x20, 0x200 };   // the biped slots of his plain kit
-    // Dresses a bare follower. key = the fight's seed and his place in it: the same offers in every arm. swap: --gear-swap acts on him (the subject).
-    // named = his body is a record's (--named-follower): what armor that is made of is not known, so only a ring and an amulet are offered.
-    inline void Dress(const Data& D, FollowerBuild& fb, Cls fam, const KitChoice& kc, bool casts, std::uint64_t key, bool swap, bool named, Dressed* out = nullptr) {
-        const GearWorld& G = *D.gear; const Rules& r = D.rules; ActorSpec& a = fb.spec; const bool cloth = !kc.heavy && !kc.light;
-        const GJ::WearerFacts w = FactsOf(D, fb, fam, kc, casts); const GJ::GearTuning t = g_gearJudge == 1 ? g_gearFitted : GJ::GearTuning{};
-        std::vector<GJ::PieceFacts> cand; std::vector<const GearPiece*> of;   // of: null = his plain kit
+    // WHAT HE CHOOSES FROM: his plain kit (worn), then the offer. of: null = his plain kit. -> how many of them are his kit.
+    inline std::size_t CandidatesOf(const Data& D, const FollowerBuild& fb, const KitChoice& kc, const GJ::WearerFacts& w, std::uint64_t key, int who, bool named, std::vector<GJ::PieceFacts>& cand, std::vector<const GearPiece*>& of, Dressed* out) {
+        const GearWorld& G = *D.gear; const ActorSpec& a = fb.spec; const bool cloth = !kc.heavy && !kc.light;
         if (!cloth && !named) {   // the plain pieces he was built with (Load.h BuildFollower), worn
             const std::string ty = kc.heavy ? "heavy" : "light";
             for (int s : { GJ::kBody, GJ::kHead, GJ::kHands, GJ::kFeet, GJ::kShield }) { if (s == GJ::kShield && !a.shield) continue; const auto i = D.armor.find(ty + "_" + SlotName(s)); if (i == D.armor.end() || i->second.empty()) continue;
                 GJ::PieceFacts p; p.slot = static_cast<std::uint8_t>(s); p.slots = kSlotBits[s]; p.type = kc.heavy ? GJ::ArmorType::Heavy : GJ::ArmorType::Light; p.worn = true; p.rating = LadderAt(i->second, a.level); cand.push_back(p); of.push_back(nullptr); }
         }
-        const std::size_t kit = cand.size();
+        const std::size_t kit = cand.size(); const bool exact = who == 1 && g_gearOffer.on;
         for (int s = 0; s < GJ::kSlots; ++s) {   // THE OFFER: of the pieces at or below his level that he could wear, the g_gearK a hash ranks lowest. A larger K only adds pieces
             const bool jewel = s == GJ::kRing || s == GJ::kAmulet; if ((named && !jewel) || (s == GJ::kShield && !a.shield)) continue;
-            std::vector<std::pair<std::uint64_t, const GearPiece*>> can;
-            for (const GearPiece& p : G.slot[s]) { if (p.level > a.level) continue;
+            std::vector<std::pair<std::uint64_t, const GearPiece*>> can; const std::vector<std::string>& only = g_gearOffer.ids[s];
+            for (const GearPiece& p : G.slot[s]) { if (p.level > a.level || (exact && std::find(only.begin(), only.end(), p.id) == only.end())) continue;
                 if (!jewel && (cloth ? p.f.rating > 0.0f : !(p.f.rating > 0.0f) || p.f.type != (kc.heavy ? GJ::ArmorType::Heavy : GJ::ArmorType::Light))) continue;   // MODEL: his armor type is his class card's
                 if (jewel && !GJ::Eligible(p.f, w)) continue;
                 can.emplace_back(GearMix(key ^ GearMix((static_cast<std::uint64_t>(s) << 32) | p.f.id)), &p); }
-            const std::size_t n = std::min(can.size(), static_cast<std::size_t>(std::max(0, g_gearK))); std::partial_sort(can.begin(), can.begin() + static_cast<std::ptrdiff_t>(n), can.end(), [](const auto& x, const auto& y) { return x.first != y.first ? x.first < y.first : x.second->id < y.second->id; });
+            const std::size_t n = exact ? can.size() : std::min(can.size(), static_cast<std::size_t>(std::max(0, g_gearK))); std::partial_sort(can.begin(), can.begin() + static_cast<std::ptrdiff_t>(n), can.end(), [](const auto& x, const auto& y) { return x.first != y.first ? x.first < y.first : x.second->id < y.second->id; });
             for (std::size_t i = 0; i < n; ++i) { cand.push_back(can[i].second->f); of.push_back(can[i].second); if (out) out->offers[s].push_back(can[i].second->id); }
         }
+        return kit;
+    }
+
+    // Dresses a bare follower. key = the fight's seed and his place in it: the same offers in every arm. who: his place, 0 the player, 1 the subject (--gear-swap acts on him), 2 .. the others.
+    // THE TABLE UNDER TEST DRESSES THE SUBJECT ALONE (MFO-B1144, the owner 2026-12-23): his companions, the player and the followers alike, wear what one table that is the same in
+    // every arm picks (the shipped one), so what two tables differ by is his clothes and never theirs. --gear-party same: the whole party by the subject's table.
+    // named = his body is a record's (--named-follower): what armor that is made of is not known, so only a ring and an amulet are offered.
+    inline void Dress(const Data& D, FollowerBuild& fb, Cls fam, const KitChoice& kc, bool casts, std::uint64_t key, int who, bool named, Dressed* out = nullptr) {
+        const GearWorld& G = *D.gear; const Rules& r = D.rules; ActorSpec& a = fb.spec; const bool cloth = !kc.heavy && !kc.light;
+        const GJ::WearerFacts w = FactsOf(D, fb, fam, kc, casts); const GJ::GearTuning t = g_gearJudge == 1 && (who == 1 || g_gearParty) ? g_gearFitted : GJ::GearTuning{};
+        std::vector<GJ::PieceFacts> cand; std::vector<const GearPiece*> of; const std::size_t kit = CandidatesOf(D, fb, kc, w, key, who, named, cand, of, out);
         const GJ::Outfit o = GJ::PickOutfit({ cand.data(), static_cast<int>(cand.size()) }, w, t);
         if (out) { out->w = w; out->why = o.why; out->refused = o.refused; }
         const GearPiece* wear[GJ::kSlots] = {}; float plain[GJ::kSlots]; std::fill(std::begin(plain), std::end(plain), 0.0f);
@@ -265,10 +282,10 @@ namespace Sim {
         for (int s = 0; s < GJ::kSlots; ++s) { const int i = o.pick[s]; if (!none && i >= 0) { wear[s] = of[static_cast<std::size_t>(i)]; if (!wear[s]) plain[s] = cand[static_cast<std::size_t>(i)].rating; } }
         if (none) for (std::size_t i = 0; i < kit; ++i) plain[cand[i].slot] = cand[i].rating;
         bool changed = false;
-        if (swap && g_gearSwap.slot >= 0) { const int s = g_gearSwap.slot; changed = true; wear[s] = g_gearSwap.id.empty() ? nullptr : G.Find(g_gearSwap.id, s); plain[s] = 0.0f;
+        if (who == 1) for (const GearSwap& sw : g_gearSwaps) { const int s = sw.slot; changed = true; wear[s] = sw.id.empty() ? nullptr : G.Find(sw.id, s); plain[s] = 0.0f;
             if (wear[s]) for (int q = 0; q < GJ::kSlots; ++q) { if (q == s) continue; const std::uint32_t parts = wear[q] ? wear[q]->f.slots : plain[q] > 0.0f ? kSlotBits[q] : 0u; if (GJ::PartsOf(parts) & GJ::PartsOf(wear[s]->f.slots)) { wear[q] = nullptr; plain[q] = 0.0f; } } }   // it covers that part too
         for (const GearPiece* p : wear) changed |= p != nullptr;
-        if (out) for (int s = 0; s < GJ::kSlots; ++s) out->worn[s] = wear[s] ? wear[s]->id : plain[s] > 0.0f ? "kit" : "";
+        if (out) for (int s = 0; s < GJ::kSlots; ++s) out->plain[s] = wear[s] ? 0.0f : plain[s], out->worn[s] = wear[s] ? wear[s]->id : plain[s] > 0.0f ? "kit" : "";
         if (!changed) return;   // his plain kit and nothing else: the build of before, to the bit
         GearSum sum; for (const GearPiece* p : wear) if (p) Sum(G, p->fx, G.followerReads, sum);
         // Armor: each piece's base rating x his skill in its type (a fortified skill counts) x the perk his own skill reaches; an effect on the rating comes on top
@@ -305,18 +322,33 @@ namespace Sim {
             g_gearFitted.*(row->at) = v; g_gearFittedGiven = true; p = q + 1; }
         return true;
     }
-    // --gear-swap <slot>=<piece id | none>
+    [[nodiscard]] inline int SlotOf(const std::string& name) { for (int s = 0; s < GJ::kSlots; ++s) if (name == SlotName(s)) return s; return -1; }
+    // <slot>=<value>[,<slot>=<value>...] (no piece id of a list holds a comma): each(slot, value) says whether it takes it
+    template <class Each> bool SlotList(const char* sw, const char* what, const std::string& text, const Each& each) {
+        std::size_t p = 0;
+        while (p <= text.size()) { const std::size_t q = std::min(text.find(',', p), text.size()); const std::string tok = text.substr(p, q - p); const std::size_t eq = tok.find('='); const int s = SlotOf(tok.substr(0, eq)); const std::string v = eq == std::string::npos ? "" : tok.substr(eq + 1);
+            if (s < 0 || v.empty() || !each(s, v)) { std::fprintf(stderr, "%s %s: <head|body|hands|feet|ring|amulet|shield>=<%s>, a slot once\n", sw, tok.c_str(), what); return false; }
+            p = q + 1; }
+        return true;
+    }
+    // --gear-swap <slot>=<piece id | none>[,...]
     inline bool SetGearSwap(const std::string& text) {
-        const std::size_t eq = text.find('='); const std::string v = eq == std::string::npos ? "" : text.substr(eq + 1); GearSwap g; for (int s = 0; s < GJ::kSlots; ++s) if (text.substr(0, eq) == SlotName(s)) g.slot = s;
-        if (g.slot < 0 || v.empty()) { std::fprintf(stderr, "--gear-swap %s: <head|body|hands|feet|ring|amulet|shield>=<piece id of the gear file | none>\n", text.c_str()); return false; }
-        g.id = v == "none" ? "" : v; g_gearSwap = g; return true;
+        return SlotList("--gear-swap", "piece id of the gear file | none", text, [](int s, const std::string& v) { for (const GearSwap& g : g_gearSwaps) if (g.slot == s) return false; g_gearSwaps.push_back({ s, v == "none" ? "" : v }); return true; });
+    }
+    // --gear-offer <slot>=<id>[|<id>...][,...]
+    inline bool SetGearOffer(const std::string& text) {
+        return SlotList("--gear-offer", "piece id[|piece id...]", text, [](int s, const std::string& v) { std::vector<std::string>& to = g_gearOffer.ids[s]; if (!to.empty()) return false; g_gearOffer.on = true;
+            for (std::size_t p = 0; p <= v.size();) { const std::size_t q = std::min(v.find('|', p), v.size()); if (q > p) to.push_back(v.substr(p, q - p)); p = q + 1; } return !to.empty(); });
     }
     // For the run's label (Ship.h State::world): what of the clothes the ship switches do not say. "" with gear off.
     [[nodiscard]] inline std::string GearLabel(const Data& D) {
         if (!g_gear || !D.gear) return g_gear ? "gear=none(no gear data)" : "";
         std::string s = "gear=" + D.gear->file + ",k=" + std::to_string(g_gearK);
-        if (g_gearJudge == 1) { const GJ::GearTuning d; s += ",table["; bool first = true; for (const GearRowName& r : kGearRows) if (g_gearFitted.*(r.at) != d.*(r.at)) { char b[64]; std::snprintf(b, sizeof b, "%s%s=%g", first ? "" : ";", r.name, static_cast<double>(g_gearFitted.*(r.at))); s += b; first = false; } s += "]"; }
-        if (g_gearSwap.slot >= 0) s += std::string(",swap[") + SlotName(g_gearSwap.slot) + "=" + (g_gearSwap.id.empty() ? "none" : g_gearSwap.id) + "]";
+        if (g_gearJudge == 1) { const GJ::GearTuning d; s += ",table["; bool first = true; for (const GearRowName& r : kGearRows) if (g_gearFitted.*(r.at) != d.*(r.at)) { char b[64]; std::snprintf(b, sizeof b, "%s%s=%g", first ? "" : ";", r.name, static_cast<double>(g_gearFitted.*(r.at))); s += b; first = false; } s += g_gearParty ? "],party=same" : "]"; }
+        for (const GearSwap& w : g_gearSwaps) s += std::string(",swap[") + SlotName(w.slot) + "=" + (w.id.empty() ? "none" : w.id) + "]";
+        if (g_gearOffer.on) { s += ",offer["; for (int q = 0; q < GJ::kSlots; ++q) for (const std::string& id : g_gearOffer.ids[q]) s += std::string(s.back() == '[' ? "" : ";") + SlotName(q) + "=" + id; s += "]"; }
+        if (!g_guardRefuse) s += ",refusal=off";
+        if (g_joinLevel != 15) s += ",join=" + std::to_string(g_joinLevel);
         return s;
     }
 

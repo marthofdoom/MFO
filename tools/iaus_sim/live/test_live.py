@@ -188,6 +188,14 @@ class Generator(unittest.TestCase):
         self.assertEqual(G.main(["--out", d, "--unshipped"]), 0)
         self.assertIn("NOT JOINT-GATED (the joint stage never ran)", open(os.path.join(d, "MFO_Tuning", "knight.txt")).read())
 
+    def test_the_mode_is_the_rounds_own_and_not_this_process(self):   # MFO-B1103: the generator runs under the driver's default mode, which is still legacy
+        for ship, rc in (({"mode": "game"}, 0), ({"mode": "legacy"}, 2), ({"mode": "target"}, 2), (None, 2)):
+            S = summary(CELLS38, KEPT38, recalib_accepted=[s for v in KEPT38.values() for s in v])
+            S["config"] = dict(S.get("config") or {}, bin_sha="b" * 16, **({"ship": ship} if ship else {}))
+            d = round_dir(S, log_for(KEPT38))
+            self.assertEqual(G.main(["--out", d]), rc, ship)
+            self.assertEqual(bool(self.files(d)), rc == 0, ship)
+
     def test_a_partial_round_writes_nothing(self):
         part = {c: KEPT38[c] for c in CELLS38[:30]}                                        # 8 cells of the run's scope never searched
         d = round_dir(summary(CELLS38, part), log_for(part))
@@ -639,7 +647,7 @@ class LiveRound(unittest.TestCase):   # CA-1: run_round.py --round <manifest>: t
         self.man = R.load_manifest("worth")
 
     def S(self, sets=("worth.ratioCap=3.0",), table=(), joint="PASS", oracle=True, live=True, loot=None, revalidate=None, smoke=False):
-        S = {"config": {"smoke": smoke, "bin_sha": "b" * 16}, "stages": {"joint": {"verdict": joint, "oracle": {"ok": bool(oracle)}}}, "ship": {"table": list(table), "sets": list(sets), "joint": joint}}
+        S = {"config": {"smoke": smoke, "bin_sha": "b" * 16, "ship": {"mode": "game", "set": "", "hash": "h"}}, "stages": {"joint": {"verdict": joint, "oracle": {"ok": bool(oracle)}}}, "ship": {"table": list(table), "sets": list(sets), "joint": joint}}
         if live:
             S["live"] = {"sha": "a" * 16, "oracle_gate": oracle, "revalidate": revalidate is not None}
         if revalidate is not None:
@@ -660,6 +668,7 @@ class LiveRound(unittest.TestCase):   # CA-1: run_round.py --round <manifest>: t
             if set(m["ships"]) - {"looting"} or n == "revalidate":   # a combat file (or the whole table): the oracle gate, marth 12-15
                 self.assertIn("--oracle-gate", m["driver_args"], n)
             self.assertIn("--followup", m["driver_args"])
+            self.assertEqual(R.ship_mode(m["driver_args"]), "game", n)   # MFO-B1103
         self.assertIn("--revalidate", R.load_manifest("revalidate")["driver_args"])
         self.assertTrue(R.load_manifest("base-off").get("blocked") and R.load_manifest("globals").get("blocked"))
 
@@ -681,6 +690,57 @@ class LiveRound(unittest.TestCase):   # CA-1: run_round.py --round <manifest>: t
             self.assertIn(why, str(e.exception))
         with self.assertRaises(self.lt.Refused):
             R.round_delta(self.S(sets=("worth.ratioCap=3;x",)), self.man, self.lt)
+
+    def test_a_manifest_names_its_mode_and_only_that_mode_ships(self):   # MFO-B1103
+        src = json.load(open(os.path.join(R.ROUNDS_DIR, "worth.json")))
+        d, keep = tempfile.mkdtemp(dir=BASE.name), R.ROUNDS_DIR
+        try:
+            R.ROUNDS_DIR = d
+            for args, ok in ((src["driver_args"], True), ([x for x in src["driver_args"] if x not in ("--ship", "game")], False),
+                             (["legacy" if x == "game" else x for x in src["driver_args"]], False), (src["driver_args"] + ["--ship=target"], False)):
+                json.dump(dict(src, driver_args=args), open(os.path.join(d, "x.json"), "w"))
+                if ok:
+                    self.assertEqual(R.load_manifest("x")["name"], "worth")
+                else:
+                    with self.assertRaises(SystemExit) as e:
+                        R.load_manifest("x")
+                    self.assertIn("B1103", str(e.exception))
+        finally:
+            R.ROUNDS_DIR = keep
+        for ship, why in (({"mode": "legacy"}, "legacy"), ({"mode": "target"}, "target"), (None, "legacy")):   # None: a summary from before the ship table
+            S = self.S()
+            S["config"]["ship"] = ship
+            with self.assertRaises(R.Refused) as e:
+                R.round_delta(S, self.man, self.lt)
+            self.assertIn("--ship " + why, str(e.exception))
+
+    def test_a_round_that_moved_a_switch_or_ran_over_a_moved_tree_is_a_report(self):   # review EQ-4 F4
+        rec = {"mode": "game", "set": "", "hash": "h", "accepted": []}
+        rv = R.load_manifest("revalidate")
+        for ship, why in ((dict(rec, set="guardBreak=off"), "--ship-set guardBreak=off"), (dict(rec, accepted=["posture moved"]), "--ship-accept; posture moved")):
+            for S, man in ((self.S(), self.man), (self.S(sets=(), revalidate="PASS"), rv)):   # a revalidation of another game records nothing either
+                S["config"]["ship"] = rec
+                R.round_delta(S, man, self.lt)
+                S["config"]["ship"] = ship
+                with self.assertRaises(R.Refused) as e:
+                    R.round_delta(S, man, self.lt)
+                self.assertIn(why, str(e.exception))
+
+    def test_planted_rounds_of_another_game_leave_the_live_table_alone(self):   # MFO-B1103 and review EQ-4 F4, through the whole of run_round.py
+        d = tempfile.mkdtemp(dir=BASE.name)
+        table = os.path.join(d, "live", "table.json")
+        os.makedirs(os.path.dirname(table))
+        self.lt._write(table, self.lt.empty())
+        was = open(table, "rb").read()
+        for ship, args, rc, why in (({"mode": "legacy"}, [], 2, "--ship legacy"), ({"mode": "target"}, [], 2, "--ship target"), ({"mode": "game", "set": "guardBreak=off"}, ["--ship-set", "guardBreak=off"], 2, "--ship-set guardBreak=off"),
+                                    ({"mode": "game", "set": "", "accepted": ["x moved"]}, ["--ship-accept", "h"], 2, "--ship-accept"), ({"mode": "game"}, ["--ship", "legacy"], 1, "--ship legacy after the manifest's"),
+                                    ({"mode": "game", "set": "", "accepted": []}, [], 0, "SHIPPED 1 value")):   # the last one is the same round of the shipped game: it does ship
+            out, cmd, env = self.fake(table, ["worth.ratioCap=3.0"], ship)
+            r = subprocess.run(cmd + ["--ignore-needs"] + (["--"] + args if args else []), env=env, capture_output=True, text=True)
+            self.assertEqual(r.returncode, rc, r.stdout + r.stderr)
+            self.assertIn(why, r.stdout + r.stderr)
+            self.assertEqual(open(table, "rb").read() == was, rc != 0, ship)
+            self.assertEqual("A REPORT ONLY" in r.stdout, bool(args) and rc == 2)
 
     def test_a_revalidation_records_only_a_pass(self):
         rv = R.load_manifest("revalidate")
@@ -730,6 +790,7 @@ class LiveRound(unittest.TestCase):   # CA-1: run_round.py --round <manifest>: t
                 T.gap_runs, T.CFG = runs, dict(T.FULL, follow_seeds=4)
                 T.A = types.SimpleNamespace(worlds=["builtin", "Vanilla"], out=tempfile.mkdtemp(dir=d), live=table, revalidate=False, oracle_gate=True, loot_places="", world="v4")
                 T.load_live(T.A)
+                T.shipcfg.STATE["mode"] = "game"
                 T.SUMMARY.clear()
                 T.SUMMARY.update({"open_decisions": [], "auto_decisions": [], "withheld": [], "stages": {"worth": {"kept": ["worth.ratioCap=3.0"]}}})
                 og = T.oracle_gate_check([], [], ["melee", "mage"], None, "worth.ratioCap=3.0")   # what stage_joint calls, the base = the live table (the wrapper)
@@ -737,6 +798,7 @@ class LiveRound(unittest.TestCase):   # CA-1: run_round.py --round <manifest>: t
                 T.SUMMARY["stages"]["joint"] = {"table": T.final_curves(), "sets": T.final_sets(), "oracle": og, "verdict": "PASS" if not fails else "FAIL: " + "; ".join(fails)}
                 T.SUMMARY["ship"] = T.ship_state()
                 T.SUMMARY["live"] = {"identity": T.live_identity(), "sha": self.lt.sha(T.LIVE), "revalidate": False, "oracle_gate": True}
+                T.SUMMARY["config"] = {"ship": {"mode": T.shipcfg.STATE["mode"]}}
                 S = json.loads(json.dumps(T.SUMMARY))                    # the summary.json shape
                 self.assertEqual(S["live"]["identity"], self.lt.sha(self.lt.load(table)) + ":oracle-gate")
                 delta, verdict = R.round_delta(S, self.man, self.lt)
@@ -755,12 +817,13 @@ class LiveRound(unittest.TestCase):   # CA-1: run_round.py --round <manifest>: t
                     self.assertIn("mage", S["stages"]["joint"]["verdict"])
                     self.assertEqual(rec["after_arm"], "base")
         finally:
+            T.shipcfg.STATE["mode"] = "legacy"
             for k, v in keep.items():
                 setattr(T, k, v)
             T.SUMMARY.clear()
             T.SUMMARY.update(ksum)
 
-    def fake(self, table, sets, extra_live=None):
+    def fake(self, table, sets, ship=None):
         """A round directory and a stand-in driver that writes the summary a --live worth round would: its live sha read from the table it was given."""
         out = tempfile.mkdtemp(dir=BASE.name)
         binary = os.path.join(out, "fake-sim")
@@ -773,11 +836,11 @@ spec = importlib.util.spec_from_file_location("t", %r); t = importlib.util.modul
 out, live = a[a.index("--out") + 1], a[a.index("--live") + 1]
 if not os.path.exists(os.path.join(out, "live-base.json")):
     t._write(os.path.join(out, "live-base.json"), t.load(live))
-S = {"config": {"smoke": False, "bin_sha": "b" * 16}, "stages": {}, "live": {"sha": t.sha(t.load(live)), "oracle_gate": "--oracle-gate" in a, "revalidate": "--revalidate" in a},
+S = {"config": {"smoke": False, "bin_sha": "b" * 16, "ship": %r}, "stages": {}, "live": {"sha": t.sha(t.load(live)), "oracle_gate": "--oracle-gate" in a, "revalidate": "--revalidate" in a},
      "ship": {"table": [], "sets": %r, "joint": "PASS"}}
 S["stages"]["joint"] = {"verdict": "PASS", "oracle": {"ok": "--oracle-gate" in a}}
 json.dump(S, open(os.path.join(out, "summary.json"), "w"))
-""" % (os.path.join(HERE, "table.py"), list(sets)))
+""" % (os.path.join(HERE, "table.py"), ship or {"mode": "game"}, list(sets)))
         env = dict(os.environ, MFO_LIVE_TEST_DRIVER=drv)
         return out, [sys.executable, os.path.join(HERE, "run_round.py"), "--out", out, "--bin", binary, "--round", "worth", "--table", table], env
 

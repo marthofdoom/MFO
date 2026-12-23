@@ -144,6 +144,7 @@ def ensure_bin(out, given):
 
 
 ROUNDS_DIR = os.path.join(SIM_DIR, "rounds")
+SHIP_MODE = "game"   # the one mode whose numbers may ship (MFO-B1103): the fights play every switch as the game ships it
 EXIT_GATE = 4   # --round: the round's own gate did not pass (revalidate FAIL), nothing recorded
 
 
@@ -159,6 +160,17 @@ def livetab():
     return m
 
 
+def ship_mode(args):
+    """The --ship mode a driver argument list names (the last one stands, as in argparse), "" when it names none."""
+    got = ""
+    for i, x in enumerate(args):
+        if x == "--ship" and i + 1 < len(args):
+            got = args[i + 1]
+        elif x.startswith("--ship="):
+            got = x.split("=", 1)[1]
+    return got
+
+
 def load_manifest(name):
     """tools/iaus_sim/rounds/<name>.json (or a path to one): the round's area, driver arguments, needs, ships, gate sentence, knob table."""
     p = name if name.endswith(".json") else os.path.join(ROUNDS_DIR, name + ".json")
@@ -171,6 +183,12 @@ def load_manifest(name):
             raise SystemExit("run_round: manifest %s has no %r" % (p, k))
     if any(x in ("--live", "--bin", "--out") or x.startswith(("--live=", "--bin=", "--out=")) for x in m["driver_args"]):
         raise SystemExit("run_round: manifest %s may not name --live, --bin or --out (this command owns them)" % p)
+    # MFO-B1103: a round says which game its fights play. The project's own manifests must; the app's own (another path) are refused by the driver at its
+    # start (--live needs --ship game), so nothing runs for hours to be refused at the end.
+    mode = ship_mode(m["driver_args"])
+    if mode != SHIP_MODE and (mode or os.path.dirname(os.path.realpath(p)) == os.path.realpath(ROUNDS_DIR)):
+        raise SystemExit("run_round: manifest %s names %s: a round's values ship only from fights played as the game ships them (--ship %s in driver_args, MFO-B1103)"
+                         % (p, "--ship " + mode if mode else "no --ship mode", SHIP_MODE))
     return m
 
 
@@ -181,10 +199,22 @@ def round_delta(S, man, lt):
     (its base is not the record), a combat value from a round run without the oracle gate (marth 12-15: every round is against the oracle
     where there is one), a value in a file the manifest does not ship, a revalidation that did not pass or holds no passing oracle line
     (review F7), a summary with OPEN DECISIONS (review F3: under --decisions ask the gold fence, the held-out loss and worth's edge check
-    become open decisions; the runner never takes them)."""
+    become open decisions; the runner never takes them), a round whose fights did not play the shipped game (MFO-B1103): another --ship, a switch
+    moved by --ship-set, or a tree that had moved from the simulator's game (--ship-accept)."""
     live = S.get("live")
     if not live or not live.get("sha"):
         raise Refused("the round ran without --live: its base is not the live table, so nothing it found may be applied onto it")
+    # MFO-B1103: the mode the fights WERE played in. The driver has written config.ship since the ship table; a driver's summary (it names its binary)
+    # without one is from before it, so it played the lab's own switches.
+    cfg = S.get("config") or {}
+    mode = (cfg.get("ship") or {}).get("mode") or ("legacy" if cfg.get("bin_sha") or ship_mode(man["driver_args"]) else SHIP_MODE)
+    if mode != SHIP_MODE:
+        raise Refused("the round was played under --ship %s: only values from fights played as the game ships them go onto the live table (--ship %s, MFO-B1103)" % (mode, SHIP_MODE))
+    moved = cfg.get("ship") or {}
+    if moved.get("set"):
+        raise Refused("the round moved switches of the game (--ship-set %s): it is a report, nothing it found goes onto the live table (MFO-B1103)" % moved["set"])
+    if moved.get("accepted"):
+        raise Refused("the round went on although the tree had moved from its simulator's game (--ship-accept; %s): it is a report, nothing it found goes onto the live table (MFO-B1103)" % moved["accepted"][0])
     ship, st = S.get("ship") or {}, S.get("stages") or {}
     if S.get("open_decisions"):
         raise Refused("the round has %d OPEN DECISION(S) (%s): a gate the runner does not take, so nothing ships; run it with --decisions auto"
@@ -390,8 +420,12 @@ def main(argv):
         if missing and not a.ignore_needs:
             raise SystemExit("run_round: the %s round needs %s in the live table's history (has: %s); --ignore-needs to mean it" % (man["name"], ", ".join(missing), ", ".join(sorted(have))))
         drv = list(man["driver_args"]) + ["--live", table] + drv
+        if ship_mode(drv) not in ("", SHIP_MODE):   # the arguments after -- stand last
+            raise SystemExit("run_round: --ship %s after the manifest's: a round's values ship only from --ship %s (MFO-B1103)" % (ship_mode(drv), SHIP_MODE))
         say("ROUND %s on the live table %s (%s): %s" % (man["name"], lt.sha(t), table, man.get("area", "")))
         say("GATE: %s" % man["gate"])
+        if any(x.split("=", 1)[0] in ("--ship-set", "--ship-accept") for x in drv):   # said now, not after the hours it takes
+            say("A REPORT ONLY: this round moves the game's switches (--ship-set) or goes on over a moved tree (--ship-accept), so nothing it finds will ship (MFO-B1103)")
     elif a.table or a.ignore_needs or a.ignore_blocked:
         raise SystemExit("run_round: --table, --ignore-needs and --ignore-blocked go with --round")
     out = os.path.abspath(a.out)

@@ -1,7 +1,7 @@
 {
  "name": "loot",
  "area": "looting (LootTuning, looting.txt): no fight reads it",
- "driver_args": ["--followup", "--cells", "15", "--stages", "prep,loot,summary", "--worlds", "builtin", "--loot-places", "Tuxborn"],
+ "driver_args": ["--followup", "--ship", "game", "--cells", "15", "--stages", "prep,loot,summary", "--worlds", "builtin", "--loot-places", "Tuxborn"],
  "needs": ["worth"],
  "ships": ["looting"],
  "oracle": "none: pass / fail",

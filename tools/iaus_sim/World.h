@@ -978,7 +978,7 @@ namespace Sim {
         [[nodiscard]] float BashCost() const { return g_blockStamina ? D->rules.staBash : 20.0f; }
         // May his OWN AI raise a guard against that foe (OwnGuard, the lab's roll in StartSwing)? MODEL guardBreak: not without stamina for one plain blow of it. MFO's held guard does not ask (Policy.h Family::Block).
         [[nodiscard]] bool CanGuard(const Body& d, const Body* foe) const {
-            if (!g_guardBreak) return true;
+            if (!g_guardBreak || !g_guardRefuse) return true;
             if (!(d.c.sp > 0.0f)) return false;
             return !g_blockStamina || !foe || d.c.sp >= BlockCost(WeaponDamage(D->rules, *foe->spec, foe->spec->melee, false) * FortifyDmg(*foe, false, TwoHandWeapon(*foe)) * foe->dmgScale, BlockShare(d, false));
         }

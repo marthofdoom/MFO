@@ -24,6 +24,9 @@ import os
 import subprocess
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gear_round  # noqa: E402  (sets_args)
+
 CHAIN = 8   # fights between two restocks (a dungeon). The table is reported at 4 and 16 too (--sensitivity).
 
 
@@ -38,7 +41,7 @@ def measure(a):
     for c in (a.curves or "").split():
         cmd += ["--curve", c]
     if a.set:
-        cmd += ["--set", a.set]
+        cmd += gear_round.sets_args(a.set)
     raw = a.out + ".raw"
     if a.reuse_raw and os.path.exists(raw):
         out = open(raw).read()

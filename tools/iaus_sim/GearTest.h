@@ -2,6 +2,7 @@
 // iaus_sim/GearTest.h -- THE CLOTHES (EQ-3, Dress.h), its rows: `--gear-test` prints one line per row and "GEAR-TEST <n> rows, failed <k>" (exit 1 on a failed row). HOST-ONLY.
 // The gear here is made up (no game data in git): a small <list>.gear.json written into the temp folder for the built-in world's foes and read back by the real LoadGear.
 //   file     what LoadGear refuses, what it lists as unmodelled and dead, what a foe's worn effects do to his record and to nobody else's
+//   round    what EQ-4 asks for: several slots held, an exact offer, the columns, the level band, the flip count
 //   build    the offer, the judge's two tables, each effect on the body and on the prices, --gear-swap, the attribute split
 //   fight    no draw moves: the same fights with gear on or off; the recovery multiplier reaches World.h Regen
 // TO ADD AN EFFECT THE LAB PLAYS: a piece of it below and a row that sees its number move.
@@ -18,8 +19,8 @@ namespace Sim {
         int n = 0, bad = 0; const auto row = [&](const char* what, bool ok) { ++n; if (!ok) ++bad; std::printf("%s  %s\n", ok ? "ok  " : "FAIL", what); };
         const auto near = [](double a, double b, double e) { return std::fabs(a - b) <= e; };
         const auto dig = [](const ActorSpec& a) { Digest::HashV h; Digest::Walk(h, a); return h.s; };
-        const auto keep = std::make_tuple(g_gear, g_gearJudge, g_gearK, g_gearFitted, g_gearFittedGiven, g_gearSwap, g_hmsSplit); const auto keep2 = std::make_tuple(g_costCurve, g_costParity, g_v3, g_v4);
-        g_gear = true; g_gearJudge = 0; g_gearK = 4; g_gearFitted = GJ::GearTuning{}; g_gearFittedGiven = false; g_gearSwap = GearSwap{}; g_hmsSplit = false; g_costCurve = 1; g_costParity = false; g_v4.env = false;
+        const auto keep = std::make_tuple(g_gear, g_gearJudge, g_gearK, g_gearFitted, g_gearFittedGiven, g_gearSwaps, g_hmsSplit); const auto keep2 = std::make_tuple(g_costCurve, g_costParity, g_v3, g_v4);
+        g_gear = true; g_gearJudge = 0; g_gearK = 4; g_gearFitted = GJ::GearTuning{}; g_gearFittedGiven = false; g_gearSwaps.clear(); g_hmsSplit = false; g_costCurve = 1; g_costParity = false; g_v4.env = false;
         const std::vector<SimClass> t1(classes.begin(), classes.begin() + 3);
         const auto cls = [&](const char* name) -> const SimClass& { for (const SimClass& c : classes) if (c.name == name) return c; std::printf("FAIL  no class %s in the table\n", name); std::exit(1); };
         Data D = D0; D.gear = nullptr; const auto power = [](const Data& d, const ActorSpec& a) { return PowerOf(d, a, nullptr); };
@@ -49,7 +50,7 @@ namespace Sim {
             r[0] = quiet([&] { return load(old, X); }); r[1] = quiet([&] { return load(other1, X); }); r[2] = quiet([&] { return load(wrong, X); }); r[3] = quiet([&] { return LoadGear(X, dir + "/none.sim.json", "", power); });
             row("refused: a file of an older schema", !r[0]); row("... of another world file, by its number of foes and by a foe's name", !r[1] && !r[2]); row("... and a missing one", !r[3]);
             g_gearJudge = 1; r[4] = quiet([&] { return load(base, X); }); g_gearJudge = 0; row("refused: the fitted judge without a table", !r[4]);
-            g_gearSwap = { GJ::kRing, "no-such-piece" }; r[5] = quiet([&] { return load(base, X); }); g_gearSwap = GearSwap{}; row("refused: a swap to a piece the file does not hold", !r[5]); }
+            g_gearSwaps = { { GJ::kRing, "no-such-piece" } }; r[5] = quiet([&] { return load(base, X); }); g_gearSwaps.clear(); row("refused: a swap to a piece the file does not hold", !r[5]); }
         {   Doc d = base; const std::string fc = "{\"id\":\"hp\",\"mag\":40},{\"id\":\"mr\",\"mag\":50},{\"id\":\"ff\",\"mag\":30},{\"id\":\"fc\",\"mag\":25},{\"id\":\"zz\",\"mag\":1}"; d.worn = wornRow(cast, D.specs[cast].name, fc.c_str(), "4"); Data X = D; const bool ok = load(d, X); const ActorSpec& a = X.specs[cast]; const ActorSpec& b = D.specs[cast];
             row("a foe's worn effects show in his record: magicka recovery x1.5, fire resistance +30, health +40", ok && a.hp == b.hp + 40.0f && near(a.rateMult[1], 1.5, 1e-6) && near(a.rFire, b.rFire + 30.0f, 1e-4));
             row("... his spells cost him a quarter less, by the perk he holds", ok && a.spellPerk.size() == a.spells.size() && near(a.spellPerk[0], (b.spellPerk.empty() ? 1.0f : b.spellPerk[0]) * 0.75f, 1e-6) && near(X.foeSpells[static_cast<std::size_t>(a.spells[0])].e.cost, 0.75f * D.foeSpells[static_cast<std::size_t>(b.spells[0])].e.cost, 1e-3));
@@ -86,17 +87,45 @@ namespace Sim {
         {   const Sample w = sample(war); row("a fighter in heavy armor takes the plate and is offered neither the robe nor the hide", w.d.worn[GJ::kBody] == "b-plate" && w.d.offers[GJ::kBody] == std::vector<std::string>{ "b-plate" }); const float up = w.worn.spec.ar / std::max(1.0f, w.bare.spec.ar);
             row("... his armor and health rise, his plain helmet and boots stay on", w.worn.spec.hp == w.bare.spec.hp + 40.0f && up > 1.2f && w.worn.spec.pieces == w.bare.spec.pieces && (w.d.worn[GJ::kFeet] == "kit" || X.armor.find("heavy_feet") == X.armor.end()));
             row("... a fifty percent one-handed effect on his gloves is half more damage with his one-handed weapon", w.d.worn[GJ::kHands] == "g-one" && w.bare.spec.melee.skill == 6 && near(w.worn.spec.melee.dmg, w.bare.spec.melee.dmg * 1.5f, 1e-3)); row("... and the effect on his block no lab blow reads is listed, not dropped", X.gear->unmodelled.count("block modifier") + X.gear->dead.count("block modifier") == 1); }
-        {   g_gearSwap = { GJ::kBody, "b-hood" }; const Sample s = sample(mage); g_gearSwap = { GJ::kRing, "" }; const Sample e = sample(mage); Rng R; R.g.seed(kSeed); FollowerBuild o = BuildFollower(X, mage.fam, mage.kit, mage.gate, 30, R); Dressed od; g_gearSwap = { GJ::kBody, "b-hood" }; DressBuild(X, o, mage.fam, mage.kit, true, GearMix(kSeed), 2, false, &od); g_gearSwap = GearSwap{};
+        {   g_gearSwaps = { { GJ::kBody, "b-hood" } }; const Sample s = sample(mage); g_gearSwaps = { { GJ::kRing, "" } }; const Sample e = sample(mage); Rng R; R.g.seed(kSeed); FollowerBuild o = BuildFollower(X, mage.fam, mage.kit, mage.gate, 30, R); Dressed od; g_gearSwaps = { { GJ::kBody, "b-hood" } }; DressBuild(X, o, mage.fam, mage.kit, true, GearMix(kSeed), 2, false, &od); g_gearSwaps.clear();
             row("--gear-swap: the subject wears the named piece, and loses what it covers", s.d.worn[GJ::kBody] == "b-hood" && s.d.worn[GJ::kHead].empty() && s.d.worn[GJ::kRing] == "r-cost" && near(s.worn.spec.mp, s.bare.spec.mp + 10.0f, 1e-3));
             row("... or nothing there, the rest as before", e.d.worn[GJ::kRing].empty() && e.d.worn[GJ::kBody] == "b-robe" && e.worn.spec.mp == f.worn.spec.mp); row("... and nobody but the subject", od.worn[GJ::kBody] != "b-hood"); }
+        {   const auto as = [&](int judge, int who) { g_gearJudge = judge; Rng R; R.g.seed(kSeed); FollowerBuild o = BuildFollower(X, mage.fam, mage.kit, mage.gate, 30, R); Dressed od; DressBuild(X, o, mage.fam, mage.kit, true, GearMix(kSeed), who, false, &od); g_gearJudge = 1; return od.worn[GJ::kBody]; };
+            bool others = true, him = false; int followers = 0;   // every body of the same fights but the subject's, the player's and the foes' among them
+            const auto fight = [&](int judge, std::uint64_t sd) { g_gearJudge = judge; Rng R; R.g.seed(sd); Fight F = RandomFight(X, mage, 3, kBrackets[0], R, t1); g_gearJudge = 1; return F; };
+            for (std::uint64_t sd = 1; sd <= 20; ++sd) { const Fight a = fight(0, sd), b = fight(1, sd); followers += static_cast<int>(a.ctl.size()) - 1; others = others && a.b.size() == b.b.size();
+                for (std::size_t i = 0; others && i < a.b.size(); ++i) { const bool same = dig(*a.b[i].spec) == dig(*b.b[i].spec); if (static_cast<int>(i) == a.ctl[0].body) him = him || !same; else others = same; } }
+            row("changing the subject's table changes nobody else's outfit: the player's and the followers' stay the shipped table's", as(1, 1) == "b-robe" && as(1, 0) == "b-silk" && as(1, 2) == "b-silk" && as(0, 0) == "b-silk" && as(0, 2) == "b-silk" && others && him && followers > 5);
+            g_gearParty = true; row("--gear-party same: the whole party by the subject's table, the player like any other", as(1, 0) == "b-robe" && as(1, 2) == "b-robe" && as(0, 0) == "b-silk"); g_gearParty = false; }
+        // ── what the gear round reads and asks for (EQ-4, GearFacts.h) ──
+        {   g_gearSwaps = { { GJ::kBody, "b-robe" }, { GJ::kRing, "" } }; const Sample a = sample(mage); g_gearSwaps = { { GJ::kBody, "b-hood" }, { GJ::kHead, "h-dear" } }; Data Y = D; const bool clash = !quiet([&] { return load(d, Y); }); g_gearSwaps.clear();
+            row("--gear-swap holds several slots; two pieces on one body part are refused", a.d.worn[GJ::kBody] == "b-robe" && a.d.worn[GJ::kRing].empty() && clash); }
+        {   g_gearOffer.on = true; g_gearOffer.ids[GJ::kBody] = { "b-silk", "b-plate" }; g_gearOffer.ids[GJ::kRing] = { "r-gold", "r-late" }; const Sample a = sample(mage); Rng R; R.g.seed(kSeed); FollowerBuild o = BuildFollower(X, mage.fam, mage.kit, mage.gate, 30, R); Dressed od; DressBuild(X, o, mage.fam, mage.kit, true, GearMix(kSeed), 2, false, &od); g_gearOffer = GearOffer{};
+            row("--gear-offer: the subject chooses from exactly these, at or below his level and of his kind, no other slot, and nobody else does", a.d.offers[GJ::kBody] == std::vector<std::string>{ "b-silk" } && a.d.offers[GJ::kRing] == std::vector<std::string>{ "r-gold" } && a.d.offers[GJ::kHead].empty() && a.d.worn[GJ::kHead].empty() && od.offers[GJ::kHead].size() == 1);
+            const bool ok3 = SetGearOffer("ring=r-gold|r-cost,body=b-silk") && g_gearOffer.ids[GJ::kRing].size() == 2 && g_gearOffer.ids[GJ::kBody].size() == 1; const bool bad3 = !quiet([&] { return SetGearOffer("ring=r-gold"); }) && !quiet([&] { return SetGearOffer("tail=x"); }); g_gearOffer = GearOffer{}; row("... its words: slot=id|id, a slot once", ok3 && bad3); }
+        {   // the columns ARE the table: his outfit's worth by the judge is the sum of unit x column, for a mage and for a fighter under his ceiling
+            const auto col = [](const char* n) { for (std::size_t i = 0; i < std::size(kGearColumns); ++i) if (!std::strcmp(kGearColumns[i].name, n)) return i; return std::size(kGearColumns); };
+            const auto sum = [&](const SimClass& c, bool heavy, double& worth) { GJ::GearTuning t = ComputedSwitches(); t.unitHealth = 0.7f; t.unitMagicka = 1.3f; t.unitMagickaRateMult = 2.1f; t.unitSchoolCost = 0.9f; t.armorWeight = 1.7f; const GJ::GearTuning keep3 = g_gearFitted; g_gearFitted = t; const Sample a = SampleOf(X, c, 30, kSeed); g_gearFitted = keep3;
+                g_gearFacts = true; NoteOutfit(X, a.d, heavy); g_gearFacts = false; double v = 0, armor = 0, rest = 0; for (std::size_t i = 0; i < std::size(kGearColumns); ++i) v += static_cast<double>(t.*(kGearColumns[i].at)) * g_gearFactLast.x[i];
+                for (int q = 0; q < GJ::kSlots; ++q) { if (const GearPiece* p = X.gear->Find(a.d.worn[q], q)) { const GJ::WorthHalves h = GJ::HalvesOf(p->f, a.d.w, t); armor += static_cast<double>(h.armor); rest += static_cast<double>(h.rest); } else if (a.d.plain[q] > 0) armor += static_cast<double>(GJ::ArmorScore(a.d.plain[q], GJ::ArmorType::Heavy, a.d.w.heavyBias, a.d.w.lightBias) * GJ::ArmorUnit(a.d.w, t)); }
+                worth = std::min(armor, static_cast<double>(a.d.w.armorRoom) * static_cast<double>(GJ::ArmorUnit(a.d.w, t))) + rest; return v; };
+            double wm = 0, wf = 0; const double vm = sum(mage, false, wm); const GearFactRow mg = g_gearFactLast; const double vf = sum(war, true, wf); const GearFactRow fg = g_gearFactLast;
+            row("--gear-facts: unit x column adds up to the judge's worth of the outfit", wm > 10.0 && near(vm, wm, 1e-3 * wm) && wf > 10.0 && near(vf, wf, 1e-3 * wf));
+            row("... a mage's robe is in the magicka columns, a fighter's plate in the armor's and the health's, and an effect the lab does not play is in none", mg.x[col("unitMagicka")] > 0 && mg.x[col("unitMagickaRateMult")] > 0 && mg.x[col("unitSchoolCost")] > 0 && mg.x[col("armorWeight")] == 0.0 && fg.x[col("armorWeight")] > 0 && fg.x[col("unitHealth")] == 40.0 && fg.x[col("unitMagicka")] == 0.0 && fg.x[col("unitSkill")] == 0.0); }
+        {   const int lo = g_levelLo, hi = g_levelHi; bool in = SetLevels("23:25"); for (std::uint64_t sd = 1; sd <= 12; ++sd) { Rng R; R.g.seed(sd); const Fight F = RandomFight(X, mage, 3, kBrackets[0], R, t1); for (std::size_t i = 0; i < F.ctl.size(); ++i) { const int lv = F.b[static_cast<std::size_t>(F.ctl[i].body)].spec->level; in = in && lv >= 23 && lv <= 25; } }
+            const bool bad3 = !quiet([&] { return SetLevels("30:20"); }) && !quiet([&] { return SetLevels("20"); }) && !quiet([&] { return SetLevels("0:5"); }); g_levelLo = lo; g_levelHi = hi; row("--levels keeps the natural fights in its band, a band upside down is refused", in && bad3 && lo == 12 && hi == 45); }
+        {   Doc e = base; e.slots[GJ::kRing] = piece("r-a", 1, 2, 0, 10, "64", "{\"id\":\"mp\",\"kind\":\"Magicka\",\"mag\":60}") + "," + piece("r-b", 1, 2, 0, 10, "64", "{\"id\":\"dc\",\"kind\":\"SchoolCost\",\"school\":20,\"mag\":20}"); Data Y = D; const bool ok3 = load(e, Y); GJ::GearTuning t = ComputedSwitches(); const Sample a = SampleOf(Y, mage, 30, kSeed);
+            const GearPiece* p[2] = { Y.gear ? Y.gear->Find("r-a", GJ::kRing) : nullptr, Y.gear ? Y.gear->Find("r-b", GJ::kRing) : nullptr }; int tight = 0, wide = 0;
+            if (ok3 && p[0] && p[1]) { const float x = GJ::PieceWorth(p[0]->f, a.d.w, t).worth, y = GJ::PieceWorth(p[1]->f, a.d.w, t).worth; t.unitSchoolCost *= x / std::max(1e-6f, y); tight = CountFlips(Y, mage, t, 0.0001f, kSeed); wide = CountFlips(Y, mage, t, 0.3f, kSeed); }
+            row("--gear-flip: two rings of nearly the same worth change places for ever without a margin, and not with a wide one", tight > 0 && wide == 0); }
         g_gearJudge = 0;
 
         // ── the attribute split ──
         {   g_hmsSplit = true; g_gear = false; const auto pools = [&](int lv, bool split) { g_hmsSplit = split; Rng R; R.g.seed(kSeed); FollowerBuild b = BuildFollower(D, mage.fam, mage.kit, mage.gate, lv, R); DressBuild(D, b, mage.fam, mage.kit, true, 1, 1); return std::array<float, 3>{ b.spec.hp, b.spec.mp, b.spec.sp }; };
-            const auto a = pools(kDress.joinLevel, true), r = pools(kDress.joinLevel, false), b = pools(kDress.joinLevel + 1, true), c = pools(45, true); const float per = D.rules.hmsPerLevel;
+            const auto a = pools(g_joinLevel, true), r = pools(g_joinLevel, false), b = pools(g_joinLevel + 1, true), c = pools(45, true); const float per = D.rules.hmsPerLevel;
             row("the split starts at the level he joined: that level is his record's", a == r); const float w[3] = { 0.15f, 0.80f, 0.05f }; float tot = per, sum = 0, s[3]; for (float x : a) tot += x; for (int p = 0; p < 3; ++p) { s[p] = std::max(0.0f, w[p] * tot - a[static_cast<std::size_t>(p)]); sum += s[p]; }
             bool one = true; for (std::size_t p = 0; p < 3; ++p) one = one && near(b[p] - a[p], per * s[p] / sum, 1e-3); row("the next level's points go to the pools below 15 / 80 / 5, by how far", one);
-            row("no level gives more than the player's rate, and a mage's go to magicka", near(c[0] + c[1] + c[2] - a[0] - a[1] - a[2], per * static_cast<float>(45 - kDress.joinLevel), 0.05) && c[1] - a[1] > 0.7f * per * static_cast<float>(45 - kDress.joinLevel) && c[0] >= a[0] && c[2] >= a[2]);
+            row("no level gives more than the player's rate, and a mage's go to magicka", near(c[0] + c[1] + c[2] - a[0] - a[1] - a[2], per * static_cast<float>(45 - g_joinLevel), 0.05) && c[1] - a[1] > 0.7f * per * static_cast<float>(45 - g_joinLevel) && c[0] >= a[0] && c[2] >= a[2]);
             g_gear = true; g_hmsSplit = false; }
 
         // ── fight ──
@@ -109,7 +138,7 @@ namespace Sim {
             const double one = gain(1), two = gain(2); row("a magicka recovery multiplier of two brings back twice as much a step", one > 0 && near(two, 2 * one, 1e-5)); }
 
         std::filesystem::remove_all(dir);
-        std::tie(g_gear, g_gearJudge, g_gearK, g_gearFitted, g_gearFittedGiven, g_gearSwap, g_hmsSplit) = keep; std::tie(g_costCurve, g_costParity, g_v3, g_v4) = keep2;
+        std::tie(g_gear, g_gearJudge, g_gearK, g_gearFitted, g_gearFittedGiven, g_gearSwaps, g_hmsSplit) = keep; std::tie(g_costCurve, g_costParity, g_v3, g_v4) = keep2;
         std::printf("GEAR-TEST %d rows, failed %d\n", n, bad); return bad ? 1 : 0;
     }
 

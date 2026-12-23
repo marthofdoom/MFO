@@ -5173,6 +5173,7 @@ The game serves it through a proxy (`native/iaus/Candidates.cpp:262-272`, `Actua
 ### MFO-B1103 SEV-2 (review-sim-ship-rest.md F1, against 9db394c0) a round started today would train on the old lab; CLOSE WITH SG-5, before any round
 "tune_driver.py:4820 defaults to `--ship legacy`, and none of the 5 manifests in tools/iaus_sim/rounds/ names a mode (base-off.json:4). `run_round.py --round base-off` today would train on the old lab (taunt on, stealth roads on, old costs) and nothing refuses it. Fix: put `--ship game` in the manifests or do SG-5 first. Also make run_round refuse to ship combat values from a round whose mode is not `game` (run_round.py:257 only records it)."
 Until then `sim_ready` is off and the tuner holds every round.
+FIRST PART DONE (EQ-4, 25d4c80b): every manifest says `--ship game`; `run_round.py` refuses a repo manifest without it, another `--ship` after `--`, and to ship from a finished round played in another mode; the driver ships nothing from such a round and does not start one with `--live`. A round with `--ship-set`, or one that went on over a moved tree (`--ship-accept`), runs and reports and never ships either (review-eq4.md F4; planted refusals in `test_live.py`, `test_tune_driver.py`). STILL OPEN for SG-5: the simulator's and the driver's own default, and the re-recorded baselines.
 
 ### MFO-B1104 SEV-4 (review-sim-ship-rest.md F4) no list board at `shipped`
 "rec.py:71: no list board at `shipped`. Add three commands in SG-5's re-record."
@@ -5233,6 +5234,7 @@ The simulator's `ownGuard` holds two labelled models (one try per 0.75 s of his 
 ### MFO-B1122 SEV-3 (Opus re-check of ee0312e2, S2) the Deck fit of `ownGuard` fixes the blocked share, not what guarding is worth. BEFORE the gear round prices shields
 Knight, J minus lab, 12 seeds: Tuxborn shipped -2.0 (0.9), hold 4 / ask 1 -8.6 (1.0), hold 1.5 / ask 0.5 -3.6 (1.7), all with 25 to 27% blocked. A shield could be priced negative from an unmeasured hold time.
 Close it with either: the gear round (EQ-4) also plays hold 4 / ask 1, hold 1.5 / ask 0.5 and no stamina refusal (S3: `World.h` `CanGuard` in `OwnGuard`, the engine's start test as read has none; J 70.7 to 67.5 on Tuxborn), and HOLDS any shield, armor or stamina value that changes sign or order between them; or the Deck line of MFO-B1119 first.
+PLAYED BY THE ROUND (EQ-4, `gear_round.py` BLOCKING, `blocking_holds`; `--no-guard-refusal`): the stamina and armor rows are fitted again under the three other blocking models and a row whose sign or order turns is held and named. A SHIELD IS NOT PRICED: no classless cell carries one, so the round says nothing of its worth. That part stays open for a round with the knight (or MFO-B1119's Deck line).
 
 ### MFO-B1123 SEV-5 (Opus re-check of ee0312e2, S6) `stage_posturecheck` does not name the shared values that still ship for a failing cell
 A failing cell without a value of its own "keeps the incumbent rows it plays already", but accepted shared values (`final_sets`) still ship for it. The open decision should name them.
@@ -5266,9 +5268,11 @@ CLOSED: `tools/iaus_sim/Dress.h` `GearPiece` and `GearEffect` carry them beside 
 
 ### MFO-B1132 SEV-4 (review-eq2-fix.md, against 2bd513e3) `castingLead`: range, and it nearly duplicates the magicka units. BEFORE EQ-4 fits
 `KGear.h:128`: a lead below 1 lets the fit rank casting behind health, against the owner's rule: range 1..8. EQ-4 must hold either the lead or the magicka units fixed, the two move nearly the same thing.
+DONE in EQ-4: the lead is held at 1, the magicka and school rows are fitted (`gear_round.py` FIXED, RANGES).
 
 ### MFO-B1133 SEV-4 (review-eq2-fix.md, against 2bd513e3) a school's SkillFortify ignores `schoolShare`
 `KGear.h:206`: a school he uses for 3% of his actions counts like one he uses for 95%. Use the share, as SchoolCost does. No current list has such a piece.
+EQ-4 looked: `unitSkill` is measured like every row and ships only with a signal. The formula is unchanged (kernel, not EQ-4's).
 
 ### MFO-B1134 SEV-4 (review-eq2-fix.md, against 2bd513e3) unknown `*Fight` facts are safe but not neutral. EQ-5
 `KGear.h:164`: an unknown `healthFight` counts as 0.33 while the simulator plays 0.7. EQ-5 fills every fact or refuses `fromWearer`. What actor value 134 holds on NPCs is unverified (one Deck log line), and a race with flag bit 19 has share 1.
@@ -5301,12 +5305,14 @@ Their perks read the value at entry points the lab does not play (37 kModTargetD
 
 ### MFO-B1144 SEV-3 (review-eq3.md F1, against 6f1e6c42) `gearJudge=fitted` dresses the player with the fitted table too. FIRST in EQ-4
 `tools/iaus_sim/Dress.h:243`: MFO never dresses the player, so fitted against shipped credits the table with his clothes. `who == 0` always uses `GearTuning{}`, plus a GearTest row.
+CLOSED by the owner's ruling of 2026-12-23, another way than written above: the player is treated like any other follower, so there is no rule for `who == 0`. A table under test dresses the MEASURED SUBJECT alone; the player and the other followers wear the shipped table's pick in every arm (`Dress.h` Dress, 895349ca; GearTest "changing the subject's table changes nobody else's outfit"). `--gear-party same` dresses the whole party by it, reported beside the gate.
 
 ### MFO-B1145 SEV-3 (review-eq3.md F2; TASK, native) a mage without a class and without a cast gambit row is dressed as a fighter. Before round 2
 `logistics/Cast.cpp:104`, `:138` (IsCasterFollower): he goes the ARMOR path and his magicka jewelry scores 0, also when Sentient AI casts for him. The simulator dresses him in cloth. Read only, not seen in the field.
 
 ### MFO-B1146 SEV-4 (review-eq3.md F3) the skew ceiling is 20%, not 0 to 3%, and the player-total cap is not modelled
 `Dress.h:196`: the lab's follower is slightly too strong on LoreRim. Correct the comment, model the cap. Before round 2.
+Open during EQ-4: both arms of every comparison have the same follower, so it moves no comparison, only how strong he is in it. Before round 2 as written.
 
 ### MFO-B1147 SEV-4 (review-eq3.md F4 to F7) `compile_world.py:77` counts encounter NPCs and ignores SPID; the player uses `followerReads`; the boss test reads worn health; overlapping hooded robes on 3 to 4 foes a list
 
@@ -5324,3 +5330,9 @@ Done: every `[weapon-out]` line carries `inferred=1` and the doc says so. Open: 
 
 ### MFO-B1151 SEV-5 (review-deck-measure.md F14, against 3c7802b0) menu pauses are inside the measured times
 F14 SEV-5 Times count menu pauses (steady clock) in [push] ms and [no-start] waited.
+
+### MFO-B1153 SEV-4 (review-eq4-2.md R2, against b457cf83) a gear row under its range floor goes back to its default, far above what was measured
+`gear_round.py:228`: only `armorWeight` has a floor above 0 (0.25), hit when another row is worth more than 16 to 32 times as much a unit (the pilot has 18 and 7.9). The gates play the table as written, so no false win, but much of the gain is lost. Fix: use the floor, the nearest value to the measurement, and say so. Before EQ-6.
+
+### MFO-B1154 SEV-4 (coder and review-eq4-2.md) the gear table's common factor counts unmeasured rows for more when it is lowered
+`gear_round.py:216-228`: set the factor from the unfitted rows' own measured slopes. Before EQ-6.

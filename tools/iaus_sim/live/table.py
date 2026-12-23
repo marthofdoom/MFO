@@ -91,6 +91,8 @@ def file_of(knob):
         return "town"
     if knob.startswith(SHARED_PREFIXES):
         return "shared"
+    if knob.startswith("gear."):   # EQ-4: found by the gear round, in <round>/gear.txt. EQ-5 brings the loader, EQ-6 the judge: until then a live gear.txt would change nothing and look as if it did
+        raise Refused("%r: the game does not read gear.txt yet (EQ-5, EQ-6), so it is no live value; the round's own folder holds it" % knob)
     raise Refused("%r: no game tuning file takes it (a simulator-only knob is never a live value)" % knob)
 
 

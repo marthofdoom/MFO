@@ -383,6 +383,13 @@ namespace {
     }
 
     std::string g_objScope;   // --classes a,b: the headline J and the --opt objective cover those classes only (empty = all; --opt-class wins)
+    struct GearFight { GearFactRow worn; double dry = 0; }; std::vector<GearFight> g_gearFactRows;   // --gear-facts: the last seed's natural fights
+    void PrintGearFacts(std::uint64_t seed) {
+        std::printf("GEARX %llu %zu", static_cast<unsigned long long>(seed), g_gearFactRows.size()); const double n = std::max<double>(1.0, static_cast<double>(g_gearFactRows.size()));
+        double dry = 0; for (const GearFight& f : g_gearFactRows) dry += f.dry; std::printf(" %.6g", dry / n);
+        for (int c = 0; c < kGearCols; ++c) { double s = 0; for (const GearFight& f : g_gearFactRows) s += f.worn.x[c]; std::printf(" %.6g", s / n); }
+        std::printf("\n");
+    }
     double Objective(const Data& D, const std::vector<SimClass>& classes, std::uint64_t seed, int fights, int threads, double* scenU = nullptr, double* natU = nullptr) {
         if (!g_optClass.empty()) return ObjectiveClass(D, classes, seed, fights, threads, scenU, natU);
         const std::vector<Scenario> all0 = HeadlineScenarios(); const std::vector<SimClass> t1(classes.begin(), classes.begin() + 3);
@@ -393,12 +400,13 @@ namespace {
         else { Rng R0; R0.g.seed(1); for (std::size_t i = 0; i < all0.size(); ++i) { FightSpec fs = all0[i].make(D, classes, R0); if (inScope(fs.cls->name)) { all.push_back(all0[i]); allIdx.push_back(static_cast<int>(i)); } }
             for (std::size_t i = 0; i < classes.size(); ++i) if (inScope(classes[i].name)) cls.push_back(static_cast<int>(i)); }
         const int ns = static_cast<int>(all.size()) * fights, nb = static_cast<int>(cls.size()) * std::max(1, fights / 2); std::atomic<int> next{ 0 };
-        std::vector<double> u(static_cast<std::size_t>(ns + nb), 0.0);
+        std::vector<double> u(static_cast<std::size_t>(ns + nb), 0.0); if (g_gearFacts) g_gearFactRows.assign(static_cast<std::size_t>(nb), {});
         auto work = [&]() { for (;;) { const int job = next.fetch_add(1); if (job >= ns + nb) return; Rng R;
             if (job < ns) { const int si = job / fights, f = job % fights; R.g.seed(seed * 2654435761ULL + std::uint64_t(allIdx[static_cast<std::size_t>(si)]) * 97 + std::uint64_t(f) * 7919);   // the ORIGINAL scenario index, so a scoped run replays the all-class fights (B714)
                 FightSpec fs = all[static_cast<std::size_t>(si)].make(D, classes, R); fs.seed = R.g(); fs.rank = g_forceRank ? g_forceRank : 1 + f % 5; Fight F = BuildFight(D, fs, t1); F.estimates = g_objEstimates; F.scrollRoad = g_objScrollRoad; RunMode(F); NoteSwitch(F); u[static_cast<std::size_t>(job)] = Utility(F); }
             else { const int k = job - ns, c = cls[static_cast<std::size_t>(k / std::max(1, fights / 2))], f = k % std::max(1, fights / 2); R.g.seed(seed * 1000003ULL + std::uint64_t(c) * 7919 + std::uint64_t(f) * 32452843ULL);
-                Fight F = RandomFight(D, classes[static_cast<std::size_t>(c)], g_forceRank ? g_forceRank : 1 + f % 5, kBrackets[0], R, t1); F.estimates = g_objEstimates; F.scrollRoad = g_objScrollRoad; RunMode(F); NoteSwitch(F); u[static_cast<std::size_t>(job)] = Utility(F); } } };
+                Fight F = RandomFight(D, classes[static_cast<std::size_t>(c)], g_forceRank ? g_forceRank : 1 + f % 5, kBrackets[0], R, t1); const GearFactRow worn = g_gearFactLast; F.estimates = g_objEstimates; F.scrollRoad = g_objScrollRoad; RunMode(F); NoteSwitch(F); u[static_cast<std::size_t>(job)] = Utility(F);
+                if (g_gearFacts) g_gearFactRows[static_cast<std::size_t>(job - ns)] = { worn, 100.0 * F.t.mpDrySec / std::max(1e-9, F.t.dur) }; } } };
         { std::vector<std::thread> th; for (int i = 0; i < threads; ++i) th.emplace_back(work); for (auto& x : th) x.join(); }
         double a = 0, b = 0; for (int i = 0; i < ns; ++i) a += u[static_cast<std::size_t>(i)]; for (int i = ns; i < ns + nb; ++i) b += u[static_cast<std::size_t>(i)];
         a /= std::max(1, ns); b /= std::max(1, nb); if (scenU) *scenU = a; if (natU) *natU = b; return ns ? 0.5 * (a + b) : b;   // a scope with no scenario is natural only (as ObjectiveClass), never half of it
@@ -883,7 +891,7 @@ static int RealMain(int argc, char** argv) {
     Loot::Opts lootOpts; std::string lootList;   // SIM V4 batch L
     std::string envFile, envSet, envClass; bool envTest = false, spotTest = false, modeCover = false, modeTest = false, digestTest = false; ModeOpts modeOpts; int modeRun = 0; GenRun gen; bool envList = false, pathGate = false; int pathReport = 0, pathOracle = 0, soloWalk = 0;   // SIM V4
     std::vector<std::string> curveSpecs;
-    int potCalibN = 0; std::string potWorthPath, postureDefault, gearFile, gearReport;
+    int potCalibN = 0; std::string potWorthPath, postureDefault, gearFile, gearReport, gearList, gearFlip;
     const char* listPath = nullptr; const char* cmp = nullptr; const char* outBase = nullptr; std::uint64_t seed = 1; int fights = 8, threads = 8; bool optPrefix = false; bool tauntVisible = true, engineCasts = true, estimates = true, scrollRoad = false, g10Sticky = false, legacy = false, mech = false, printClasses = false, printChoosable = false, oracle = false; std::string only, scenario; OracleCfg oc; int trace = -1; std::string jsonPath, label, sets, opt, rowsText, printRows, sneakProfile; bool noJson = false, listParams = false, listUses = false, optRows = false; bool utilGiven = false, kitsGiven = false, protGiven = false, utilTest = false, costTest = false, shipTest = false, gearTest = false; bool fightsGiven = false; bool noClassRulings = false; int optFights = 0, optPasses = 2, rowCap = 5, rowEvals = 500, headlineOracle = 0, classOracle = -1, gapScen = 2, gapLuck = 1, ratingN = -1; bool ratingOnly = false, gapDump = false, spellRegret = false, gapIausOnly = false; std::vector<std::string> altSets; int logiN = 0, logiK = 8; std::string logiPolicy = "baseline"; std::string logiUses; bool logiScore = false; int declineN = 0, damageN = 0;
     bool printShipped = false; for (int i = 1; i < argc; ++i) printShipped |= !std::strcmp(argv[i], "--print-shipped");
     if (!Ship::Begin(argc, argv, printShipped)) return 2;   // the mode is the base; every argument below moves one thing on top of it
@@ -918,6 +926,14 @@ static int RealMain(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--gear-k") && i + 1 < argc) { g_gearK = std::atoi(argv[++i]); if (g_gearK < 0) { std::fprintf(stderr, "--gear-k: 0 or more pieces a slot\n"); return 2; } }
         else if (!std::strcmp(argv[i], "--gear-set") && i + 1 < argc) { if (!SetGearTable(argv[++i])) return 2; }   // the table of gearJudge=fitted
         else if (!std::strcmp(argv[i], "--gear-swap") && i + 1 < argc) { if (!SetGearSwap(argv[++i])) return 2; }   // the subject's one slot, for EQ-4
+        else if (!std::strcmp(argv[i], "--gear-offer") && i + 1 < argc) { if (!SetGearOffer(argv[++i])) return 2; }
+        else if (!std::strcmp(argv[i], "--gear-party") && i + 1 < argc) { const std::string v = argv[++i]; if (v != "subject" && v != "same") { std::fprintf(stderr, "--gear-party subject|same\n"); return 2; } g_gearParty = v == "same"; }
+        else if (!std::strcmp(argv[i], "--gear-join") && i + 1 < argc) { g_joinLevel = std::atoi(argv[++i]); if (g_joinLevel < 1) { std::fprintf(stderr, "--gear-join: a level, 1 or more\n"); return 2; } }
+        else if (!std::strcmp(argv[i], "--gear-facts")) g_gearFacts = true;                                // GearFacts.h: the gear round's readings
+        else if (!std::strcmp(argv[i], "--gear-list") && i + 1 < argc) gearList = argv[++i];
+        else if (!std::strcmp(argv[i], "--gear-flip") && i + 1 < argc) gearFlip = argv[++i];
+        else if (!std::strcmp(argv[i], "--levels") && i + 1 < argc) { if (!SetLevels(argv[++i])) return 2; }
+        else if (!std::strcmp(argv[i], "--no-guard-refusal")) g_guardRefuse = false;
         else if (!std::strcmp(argv[i], "--gear-test")) gearTest = true;   // GearTest.h (rows; exit 1 on a failed row)
         else if (!std::strcmp(argv[i], "--gear-report") && i + 1 < argc) gearReport = argv[++i];            // GearReport.h
         else if (!std::strcmp(argv[i], "--posture-default") && i + 1 < argc) postureDefault = argv[++i];   // LoreRim.combatmods.json: the race and weapon tables a world without a posture meter of its own is given under posture=all (Load.h ApplyPosture). Unused otherwise
@@ -1189,6 +1205,8 @@ static int RealMain(int argc, char** argv) {
     if (printChoosable) { std::string l; for (const SimClass& c : allClasses) if (c.choosable) l += (l.empty() ? "" : ",") + c.name; std::printf("%s\n", l.c_str()); return 0; }
     if (costTest) return RunCostTest(D, allClasses);   // CostTest.h
     if (shipTest) return RunShipTest(D, allClasses);   // ShipTest.h
+    if (!gearList.empty()) return GearListReport(D, allClasses, gearList, seed);     // GearReport.h
+    if (!gearFlip.empty()) return GearFlipReport(D, allClasses, gearFlip, seed);
     if (gearTest) return RunGearTest(D, allClasses);   // GearTest.h
     if (!gearReport.empty()) { std::vector<SimClass> v; for (const SimClass& c : allClasses) if (gearReport == "all" ? RunsAsCell(c) : ("," + gearReport + ",").find("," + c.name + ",") != std::string::npos) v.push_back(c);
         if (v.empty()) { std::fprintf(stderr, "no class matches --gear-report %s\n", gearReport.c_str()); return 2; } GearHeader(D, v, seed, true); return 0; }
@@ -1277,6 +1295,7 @@ static int RealMain(int argc, char** argv) {
     if (!g_seeds.empty()) {   // J per seed, mean and standard error; no full tables
         std::vector<double> js; for (std::uint64_t sd : g_seeds) { double a = 0, b = 0; js.push_back(Objective(D, allClasses, sd, hf, threads, &a, &b)); std::printf("SEED %llu  J=%.2f (scenarios %.2f, natural %.2f)\n", (unsigned long long)sd, js.back(), a, b); if (g_printSwitch) { std::printf("SWITCH %llu %ld %.3f\n", (unsigned long long)sd, g_swCount.exchange(0), double(g_swMs.exchange(0)) / 60000.0);
             const long pf = g_paFights.exchange(0), pa = g_paAlly.exchange(0), pd = g_paDead.exchange(0), pw = g_paWon.exchange(0); if (g_utilMode == UtilMode::Team) std::printf("PARTY %llu %.4f %.4f %.4f %ld\n", (unsigned long long)sd, double(pa) / std::max(1L, pf), double(pd) / std::max(1L, pf), double(pw) / std::max(1L, pf), pf); }
+            if (g_gearFacts) PrintGearFacts(sd);
             if (g_printConsume) { std::printf("CONSUSE %llu %ld", (unsigned long long)sd, g_conFights.exchange(0)); for (auto& u : g_conUses) std::printf(" %ld", u.exchange(0)); std::printf("\n"); } }
         double m = 0; for (double x : js) m += x; m /= double(js.size()); double v = 0; for (double x : js) v += (x - m) * (x - m);
         const double se = js.size() > 1 ? std::sqrt(v / double(js.size() - 1) / double(js.size())) : -1.0;   // n=1 has no spread: print n/a

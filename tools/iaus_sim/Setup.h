@@ -2,7 +2,7 @@
 // iaus_sim/Setup.h -- who is in a fight: the class cells, the party, the foes from the list's real encounters
 // (or the fixture groups), and the relative-strength brackets. HOST-ONLY.
 #include "iaus_sim/Table.h"
-#include "iaus_sim/Dress.h"
+#include "iaus_sim/GearFacts.h"
 #include "iaus/ClassCurves.h"
 
 namespace Sim {
@@ -124,7 +124,7 @@ namespace Sim {
         const bool split = g_hmsSplit && who > 0 && !named, gear = g_gear && D.gear; if (!split && !gear) return;
         const std::vector<SimSpell>* own = casts && who > 0 ? &fb.spells : nullptr; const Power p0 = PowerOf(D, fb.spec, own);
         if (split) { float pool[3] = { fb.spec.hp, fb.spec.mp, fb.spec.sp }; SplitHms(D, fb, fam, pool); fb.spec.hp = pool[0]; fb.spec.mp = pool[1]; fb.spec.sp = pool[2]; }
-        if (gear) Dress(D, fb, fam, kc, casts, GearMix(seed ^ GearMix(0x6EA2ULL + static_cast<std::uint64_t>(who))), who == 1, named, out);
+        if (gear) { Dressed own1; const bool note = g_gearFacts && who == 1; if (note && !out) out = &own1; Dress(D, fb, fam, kc, casts, GearMix(seed ^ GearMix(0x6EA2ULL + static_cast<std::uint64_t>(who))), who, named, out); if (note) NoteOutfit(D, *out, kc.heavy); }
         const Power p1 = PowerOf(D, fb.spec, own); fb.spec.strHp = static_cast<double>(p0.hpEff) / static_cast<double>(p1.hpEff); fb.spec.strDps = static_cast<double>(p0.dps) / static_cast<double>(p1.dps);
     }
 
@@ -474,7 +474,7 @@ namespace Sim {
     // random, and the headline J must stay comparable with main. The class playstyle report runs with it ON.
     inline bool g_classKit = false;
     inline Fight RandomFight(const Data& D, const SimClass& cls, int rank, const Bracket& br, Rng& R, const std::vector<SimClass>& t1, bool* forced = nullptr) {
-        FightSpec fs; fs.cls = &cls; fs.rank = rank; fs.level = R.I(12, 45); fs.seed = R.g();
+        FightSpec fs; fs.cls = &cls; fs.rank = rank; fs.level = R.I(g_levelLo, g_levelHi); fs.seed = R.g();
         if (g_classKit) fs.ensure = cls.ensure;
         fs.playerFam = static_cast<Cls>(R.I(0, 2));
         for (int i = R.I(0, 2); i > 0; --i) fs.others.push_back(&t1[static_cast<std::size_t>(R.I(0, 2))]);
