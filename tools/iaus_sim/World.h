@@ -206,7 +206,7 @@ namespace Sim {
         struct Stream { bool live = false; int spell = -1; std::uint32_t target = 0; double end = 0, nextBeat = 0, hazardAt = 0; bool iaus = false, beats = false; } stream;   // hands: a concentration stream on his left hand
         double reDrawUntil = 0;                                      // hands: his two-handed weapon / bow is being drawn again until then
         double staggerEnd = 0;                                       // when his last REAL stagger ends (staggerUntil is also a recoil's): what Break Stagger's bar counts from
-        std::uint32_t ownAsks = 0; bool ownGuarded = false;          // OwnGuard: how often his own AI has asked for a guard (the draw's event number) / it guarded since his last blow, so the blow comes now
+        std::uint32_t ownAsks = 0; bool ownGuarded = false; float ownBlow = 0;   // OwnGuard: how often his own AI has asked for a guard (the draw's event number) / it guarded since his last blow, so the blow comes now / how long that blow took
         Nav    nav;                                                  // SIM V4: his triangle and his route (Env.h). Untouched without an environment
         [[nodiscard]] bool Party() const { return role != Role::Foe; }
     };
@@ -1002,11 +1002,13 @@ namespace Sim {
             if (x.ctl < 0) return true;
             const PostureKind h = ctl[static_cast<std::size_t>(x.ctl)].drawn; return h == PostureKind::Melee || h == PostureKind::Silver;
         }
-        // Asked once before each blow of his (Brain). true: he guards now, and the blow comes after it (the engine's block and melee slots run side by side, so even a chance of 1 never ends his blows).
+        // The chance over his last blow's length: one roll per g_ownGuardAsk seconds of it, at least one. TO CHANGE HOW OFTEN HE ASKS: here.
+        [[nodiscard]] float OwnAskChance(const Body& x) const { return 1.0f - std::pow(1.0f - OwnChance(x), std::max(1.0f, x.ownBlow / g_ownGuardAsk)); }
+        // Asked before each blow of his (Brain). true: he guards now, and the blow comes after it (the engine's block and melee slots run side by side, so even a chance of 1 never ends his blows).
         bool OwnGuard(Body& x, const Body& tg) {
             if (x.ownGuarded || !OwnBlocks(x)) return false;
             if (tg.rangedMode || tg.casterMode || now < tg.blockUntil || tg.c.fleeing || !InArc(tg, x)) return false;
-            if (!(EventUnit(x, 1, x.ownAsks++) < OwnChance(x))) return false;
+            if (!(EventUnit(x, 1, x.ownAsks++) < OwnAskChance(x))) return false;
             if (!CanGuard(x, &tg)) { if (x.ctl == 0) ++t.blkNoSp; return false; }
             x.act = Act::Block; x.blockUntil = x.actEnd = now + static_cast<double>(OwnHold(x)); x.hitAt = -1; x.actIaus = false; x.c.blocking = true; x.ownGuarded = true;
             if (x.ctl == 0) ++t.ownGuards; if (trace) std::fprintf(trace, "%7.2f  OWN GUARD %s (%u) for %.2f s\n", now, x.c.name.c_str(), x.c.id, x.blockUntil - now);
@@ -1330,7 +1332,7 @@ namespace Sim {
             float dur = base / std::max(0.3f, w.Has() ? w.speed : 1.0f), hf = TM::hitFrac;
             if (power) { dur *= TM::powerMult; hf = TM::powerHitFrac; x.c.sp = std::max(0.0f, x.c.sp - PowerStamina(D->rules, w)); x.regenAt[2] = now + D->rules.delaySp + dur; if (x.ctl == 0) { ++t.powerAttacks; if (fromIaus) ++t.powIaus; } }
             if (kind == Act::Bash) { dur = TM::bash; hf = TM::bashHitFrac; x.c.sp = std::max(0.0f, x.c.sp - BashCost()); }
-            x.act = kind; x.actTarget = tg.c.id; x.hitAt = now + dur * hf; x.actEnd = now + dur; x.actIaus = fromIaus; x.swingDist = Dist(x, tg);
+            x.act = kind; x.actTarget = tg.c.id; x.hitAt = now + dur * hf; x.actEnd = now + dur; x.ownBlow = dur; x.actIaus = fromIaus; x.swingDist = Dist(x, tg);
             if (x.ctl == 0 && kind != Act::Bash) { ++t.atkStarted; NotePrio(x, tg); }   // sim batch T2: powShare% and prio% count STARTED attacks
             if (x.ctl >= 0 && kind != Act::Bash) { Ctl& c = ctl[static_cast<std::size_t>(x.ctl)]; c.atkWin[c.atkAt] = power ? 1 : 0; c.atkAt = (c.atkAt + 1) % 8; c.atkN = std::min(8, c.atkN + 1); }   // ch.18: one STARTED attack
             Action(x, w.anim == 2 ? dg.soundSilent : dg.soundNormal);   // MODEL: a dagger's detection sound level is Silent, any other swing Normal

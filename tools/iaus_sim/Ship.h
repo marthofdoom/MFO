@@ -73,6 +73,7 @@ namespace Sim::Ship {
         { "guardBreak", false, 0, 1, [] { return static_cast<double>(g_guardBreak); }, [](double v) { g_guardBreak = static_cast<int>(v); }, kBreakWords },
         { "ownGuard", false, 0, 1, [] { return static_cast<double>(g_ownGuard); }, [](double v) { g_ownGuard = static_cast<int>(v); }, kOwnWords },
         SHIP_NUM("ownGuardHold", g_ownGuardHold, 0.25, 10),
+        SHIP_NUM("ownGuardAsk", g_ownGuardAsk, 0.25, 10),
         { "posture", false, 0, 2, [] { return static_cast<double>(g_posture); }, [](double v) { g_posture = static_cast<int>(v); }, kPostureWords },
         SHIP_NUM("tauntDuration", g_tauntDuration, 5, 60),
         SHIP_NUM("suppressWindow", g_suppressWindow, 0, 60),

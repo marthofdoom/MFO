@@ -15,7 +15,7 @@ namespace Sim {
         const auto near = [](double a, double b, double e) { return std::fabs(a - b) <= e; };
         const auto keep = std::make_tuple(g_sneakInCombat, g_hideRoad, g_stealthG1, g_fillArmor, g_fillHit, g_fillLoss, g_fillSpells, g_fillCasting, g_leashModel, g_chaseMin, g_chaseMax, g_leashMin, g_leashMax, g_classLeash);
         const auto keep2 = std::make_tuple(g_aversionConjurer, g_aversionHealer, g_aimArcher, g_aimScout, g_aimWitchhunter, g_aimRanger, g_aimJaqspur, g_blockHold, g_tauntDuration, g_suppressWindow, g_v3, g_t2);
-        const auto keep3 = std::make_tuple(g_blockStamina, g_blockStaggerTerm, g_guardBreak, g_posture, g_ownGuard, g_ownGuardHold);
+        const auto keep3 = std::make_tuple(g_blockStamina, g_blockStaggerTerm, g_guardBreak, g_posture, g_ownGuard, g_ownGuardHold, g_ownGuardAsk);
         g_fillArmor = g_fillHit = g_fillLoss = g_fillSpells = g_fillCasting = true; g_chaseMin = 600; g_chaseMax = 3000; g_leashMin = 512; g_leashMax = 4000; g_classLeash = 0.5f; g_leashModel = 1; g_v3.chase = true; g_t2.c8 = g_t2.range = g_t2.block = true; g_suppressWindow = 1.5f; SetStealthLevel(3);
         const std::vector<SimClass> t1(classes.begin(), classes.begin() + 3);
         const auto cls = [&](const char* name) -> const SimClass& { for (const SimClass& c : classes) if (c.name == name) return c; std::printf("FAIL  no class %s in the table\n", name); std::exit(1); };
@@ -57,7 +57,7 @@ namespace Sim {
         { const double a = fight(cls("warrior"), 7).ctl[0].window; g_suppressWindow = 3.0f; row("the commitment window is fSuppressWindow x his temperament (0.88 to 1.12)", a >= 1.5 * 0.88 && a <= 1.5 * 1.12 && near(fight(cls("warrior"), 7).ctl[0].window, 2 * a, 1e-9)); g_suppressWindow = 1.5f; }
 
         // ── the price of a blocked hit and the posture meter (posture-and-chaos-plan.md 1.6; World.h PayBlock, CanGuard; Load.h ApplyPosture) ──
-        {   g_blockStamina = 1; g_blockStaggerTerm = 0; g_guardBreak = 0; g_posture = 2; g_ownGuard = 0; g_ownGuardHold = 2.5f; const bool tail = g_v3.hittail, arc = g_v3.blockdir; g_v3.hittail = false; g_v3.blockdir = true;
+        {   g_blockStamina = 1; g_blockStaggerTerm = 0; g_guardBreak = 0; g_posture = 2; g_ownGuard = 0; g_ownGuardHold = 2.5f; g_ownGuardAsk = 1.0f; const bool tail = g_v3.hittail, arc = g_v3.blockdir; g_v3.hittail = false; g_v3.blockdir = true;
             Data W = D; W.poise = PoiseRules{}; W.dfs.on = false;
             const auto rules = [&](float base, float dmg, float stg, float bash) { W.gmst["fStaminaBlockBase"] = base; W.gmst["fStaminaBlockDmgMult"] = dmg; W.gmst["fStaminaBlockStaggerMult"] = stg; W.gmst["fStaminaBashBase"] = bash; ApplyRules(W); };
             // two men face to face, a shield and Block 50 each (blocked share 0.45 + 0.30 x 0.50 = 0.60), 100 stamina of 100, no recovery
@@ -120,6 +120,8 @@ namespace Sim {
                 const auto arm = [&](Two& w, float def, bool shield) { for (Body* x : { &w.m(), &w.f() }) { auto s = std::make_shared<ActorSpec>(*x->spec); s->st.def = def; s->shield = shield; x->spec = s; } for (Style& y : w.F.ctl[0].pkg) y.def = def; };
                 const auto share = [&](float def, bool shield, bool foe) { Two w = two(100); arm(w, def, shield); Body& x = foe ? w.f() : w.m(); Body& o = foe ? w.m() : w.f(); int up2 = 0; for (int i = 0; i < 20000; ++i) { x.ownGuarded = false; if (w.F.OwnGuard(x, o)) ++up2; x.act = Act::None; x.actEnd = x.blockUntil = 0; } return up2 / 20000.0; };
                 own(0, 1, 0.25f, 4, 8, 10000); bool c = true; for (bool foe : { false, true }) c = c && near(share(0.5f, true, foe), 0.5, 0.015) && near(share(0.5f, false, foe), 0.125, 0.01) && near(share(0.24f, false, foe), 0.06, 0.008) && share(0, true, foe) == 0.0; row("his own AI guards at the engine's chance, Vanilla's numbers: 50% with a shield, 12.5% with a weapon at defence 0.5, follower and foe alike", c);
+                { Two w = two(100); arm(w, 0.5f, false); Body& x = w.m(); const float none = w.F.OwnAskChance(x); w.F.StartSwing(x, w.f(), Act::Swing, false); const float one = w.F.OwnAskChance(x); const float len = x.ownBlow; g_ownGuardAsk = len / 2; const float twice = w.F.OwnAskChance(x); g_ownGuardAsk = 99; const float least = w.F.OwnAskChance(x); g_ownGuardAsk = 1.0f;
+                  row("a longer blow gives more tries: two at half its length, never less than one", len > 0.3f && near(none, 0.125, 1e-5) && near(least, 0.125, 1e-5) && near(twice, 1 - 0.875 * 0.875, 1e-5) && one >= none); }
                 { Two w = two(100); arm(w, 0.5f, false); Body& x = w.m(); const float cap = w.F.OwnHold(x); own(0.4f, 0.5f, 1, 1.25f, 2.5f, 5); const float mid = w.F.OwnHold(x); arm(w, 0, false); const float lo = w.F.OwnHold(x); g_ownGuardHold = 10; arm(w, 1, false); const float hi = w.F.OwnHold(x); g_ownGuardHold = 2.5f;
                   row("... LoreRim's: 45% either way, for 1.25 to 5 s by his defence under the cap of 2.5 s", near(share(0.5f, true, false), 0.45, 0.015) && near(share(0.5f, false, true), 0.45, 0.015) && cap == 2.5f && mid == 2.5f && lo == 1.25f && hi == 5.0f); }
                 own(1, 1, 1, 4, 8, 10000);   // he always wants to: what keeps him from it
@@ -172,7 +174,7 @@ namespace Sim {
             { g_sneakInCombat = true; auto [F, ok] = hidden(); row("with sneak ON the claim ends at the pick, as before SG-4 (the fight-long stance is what stands)", ok && !F.ctl[0].stanceHeld && F.ctl[0].blow == 0 && F.InStance(me(F))); g_sneakInCombat = false; } }
 
         std::tie(g_sneakInCombat, g_hideRoad, g_stealthG1, g_fillArmor, g_fillHit, g_fillLoss, g_fillSpells, g_fillCasting, g_leashModel, g_chaseMin, g_chaseMax, g_leashMin, g_leashMax, g_classLeash) = keep;
-        std::tie(g_blockStamina, g_blockStaggerTerm, g_guardBreak, g_posture, g_ownGuard, g_ownGuardHold) = keep3;
+        std::tie(g_blockStamina, g_blockStaggerTerm, g_guardBreak, g_posture, g_ownGuard, g_ownGuardHold, g_ownGuardAsk) = keep3;
         std::tie(g_aversionConjurer, g_aversionHealer, g_aimArcher, g_aimScout, g_aimWitchhunter, g_aimRanger, g_aimJaqspur, g_blockHold, g_tauntDuration, g_suppressWindow, g_v3, g_t2) = keep2;
         std::printf("SHIP-TEST %d rows, failed %d\n", n, bad); return bad != 0;
     }

@@ -186,10 +186,11 @@ namespace Sim {
     // man, up until that blow. 1 = engine: before he chooses his own blow his AI may raise his guard first (World.h OwnGuard, one place). PROVEN by reading 1.6.1170, not seen running:
     //   the chance (0x1408dce60) = lerp(fCombatBlockChanceMin, Max, the style's defence) x (a shield in hand ? 1 : fCombatBlockChanceWeaponMult); the start test (0x14086ae30): the target
     //   fights hand to hand, faces him, is not blocking and not backing off; the time (0x1408dcfe0) = fCombatBlockTimeMin / Mid / Max by the same defence; it ends early past the stop distance (0x1408dcf50).
-    // MODEL, two labels: he asks ONCE before each blow of his (the engine's block slot runs beside the melee slot and rolls again every 0.25 s; how the two share his body is not read), and
-    // g_ownGuardHold caps the time (8 s at defence 0.5 on Vanilla and Tuxborn is a ceiling nobody was seen to reach). The two together fit the Deck: 5 to 9% of melee blows on a two-handed follower.
+    // MODEL, two labels. g_ownGuardAsk: the engine's block slot runs beside the melee slot and rolls again every 0.25 s, but how the two share his body is not read. Here he rolls once for each
+    // g_ownGuardAsk seconds his last blow took (at least once), before the next one. g_ownGuardHold caps the time (8 s at defence 0.5 on Vanilla and Tuxborn is a ceiling nobody was seen to
+    // reach). The two are fitted to the Deck (2026-12-22): 5 to 9% of the melee blows on a classless two-handed follower meet a guard.
     inline int   g_ownGuard = 0;
-    inline float g_ownGuardHold = 2.5f;
+    inline float g_ownGuardHold = 2.5f, g_ownGuardAsk = 0.75f;
     // THE GAME'S NUMBERS a fight reads (native/Config.h, one INI key each; the row in shipped/ship_rows.py names it, `ship_table.py --check` fails when one moves).
     // The start values are the game's of today, so they are the same in every mode. TO ADD ONE: a line here, its reader, its row, its line in Ship.h kSwitches.
     inline float g_chaseMin = 600.0f, g_chaseMax = 3000.0f;        // fChaseMin / fChaseMax: Confidence.h ChaseRadius (World.h ChaseCap)
