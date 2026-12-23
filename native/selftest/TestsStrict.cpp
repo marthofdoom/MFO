@@ -66,7 +66,6 @@ namespace MFO::SelfTest {
             float neverLive = 5.0f;                          // filed, in combat, and no phase after this long
             float healEvery = 2.0f;
             float reachMin = 8.0f;        // a melee leg with less time than this with a living foe in reach: rate unjudged (a free leg: INVALID)
-            float heldMin = 8.0f;         // held time from which a failed containment is judged even with too little reach time
             float aggroEvery = 3.0f;      // a contact leg's foe targets somebody else this long: the runner's fight start again
             float stepMoved = 10.0f;      // a position this far from where he stood is his first real step
             // 11-25 BOW LANE (diag-strict-1125 A2): a bow point needs a line to the foe (his own ray, no teammate within the fire-line pad). Blocked this
