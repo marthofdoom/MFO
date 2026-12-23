@@ -34,10 +34,11 @@ ROWS = [
     Row("bIausGroundRoad", "fight", sim="groundRoad"),
     Row("bIausSpellRange", "fight", sim="spellRange"),
     Row("bIausFillSwing", "fight", sim="fillSwing"),
-    Row("bIausFillArmor", "fight", sim="estimates"),
-    Row("bIausFillHit", "fight", sim="estimates"),
-    Row("bIausFillLoss", "fight", sim="estimates"),
-    Row("bIausFillSpells", "fight", sim="estimates"),
+    Row("bIausFillCasting", "fight", sim="fillCasting"),                             # inert while the bash road is OFF
+    Row("bIausFillArmor", "fight", sim="fillArmor"),
+    Row("bIausFillHit", "fight", sim="fillHit"),
+    Row("bIausFillLoss", "fight", sim="fillLoss"),
+    Row("bIausFillSpells", "fight", sim="fillSpells"),
     Row("bIausFillMortal", "fight", sim="fillMortal"),
     Row("bIausReachLearn", "fight", sim="reachLearn"),
     Row("bTaunt", "fight", sim="taunt"),                                             # OFF: the engine refuses the idle; ON with the shield bash (diag-taunt.md S-T2)
@@ -53,7 +54,6 @@ ROWS = [
     Row("bClassAttackMix", "fight", sim="classStyles"),
 
     # -- unmodelled: no switch in the simulator (yet) -----------------------------------------------------------------------------
-    Row("bIausFillCasting", "unmodelled", note="the lab always fills it (Policy.h MakeSnapshot); inert while the bash road is OFF; its switch is slice SG-4", since=D),
     Row("fLeashMin", "unmodelled", note="the lab's leash is a constant 2256 (Setup.h kLeashBase), this number is its floor; slice SG-4", since=D, lab="512"),
     Row("fLeashMax", "unmodelled", note="the lab's leash is a constant 2256, the middle of the game's range; slice SG-4", since=D, lab="4000"),
     Row("fClassLeashMult", "unmodelled", note="a copy in Setup.h kClassLeashMult; slice SG-4", since=D, lab="0.5"),
@@ -96,7 +96,6 @@ MODEL = {"costCurve": ("engine", 1, "the engine's skill cost curve (id 26505, ca
 # ONE SWITCH OF THE SIMULATOR FOR SEVERAL KEYS: sim name -> {the keys' values, in ROWS order: the switch's value}. A combination that is not
 # here cannot be played: the check fails for the game's own values, and `--ship game | target` refuses to run. Slice SG-4 splits all of them.
 JOINT = {
-    "estimates": {(ON,) * 4: ON, (OFF,) * 4: OFF},                                     # Policy.h F.estimates fills all four or none
     "classStyles": {(ON, ON): ON, (OFF, OFF): OFF},                                    # Data.h T2::c8 is the class style and the power share in one
 }
 

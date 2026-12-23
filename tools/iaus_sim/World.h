@@ -521,7 +521,7 @@ namespace Sim {
         std::uint64_t avHold = 0; std::int64_t avHoldWin = -1;   // an oracle stream: the 6 s window whose draws stay the fight's own
         [[nodiscard]] static std::int64_t AvWindow(double t) { return static_cast<std::int64_t>(t / 6.0); }
         std::uint64_t avSeed = 0;                  // ch.32: the per (foe, follower, 6 s window) draws come from a hash of this, never from R
-        bool estimates = g_estimates;              // fill the Snapshot's estimate inputs (iaus/Estimate.h) as the game's gather will   // card I6: the game fills Combatant::taunted
+        bool estimates = true;              // fill the Snapshot's estimate inputs (iaus/Estimate.h) as the game's gather will   // card I6: the game fills Combatant::taunted
         Tally t;
         std::uint32_t nextId = 1;
         std::FILE* trace = nullptr;   // --trace: one line per event (never set in a rollout copy)
@@ -855,7 +855,7 @@ namespace Sim {
         // SIM V3 `burst`: the game's hit sink (iaus/Fills.cpp, TESHitEvent on a follower or the player that no party member caused) and the per-lap sample.
         // Called where the lab lands a HIT (a weapon blow, a spell's impact, a bash); a tick of a lasting effect raises no event and shows as the net drop.
         void NoteHit(Body& x, const Body& by) {
-            if (!g_v3.burst || !estimates || by.Party() || !x.Party() || x.role == Role::Summon) return;
+            if (!g_v3.burst || !estimates || !g_fillLoss || by.Party() || !x.Party() || x.role == Role::Summon) return;
             Combatant ae, xe; FillEstimate(*this, by, ae); FillEstimate(*this, x, xe);
             const float est = ae.hitIsMagic ? ae.hit * (std::max)(0.0f, 1.0f - xe.magicResist / 100.0f) : ae.hit * (1.0f - xe.armor);
             ++x.burstN; if (std::isfinite(est) && est > 0.0f) x.burstFloor += est;
@@ -2005,7 +2005,7 @@ namespace Sim {
             SetArena(); MFO_G0_STEP(*this)
             if (!commanded.empty()) CommandedStep();
             if (env && (g_road != Road::Off || g_spotMeter)) MoveStep(*this);   // S2
-            if (g_v3.burst && estimates && now >= burstAt) { burstAt += TM::pump; SampleBursts(); }
+            if (g_v3.burst && estimates && g_fillLoss && now >= burstAt) { burstAt += TM::pump; SampleBursts(); }
             for (std::size_t i = 0; i < b.size(); ++i) {
                 Body& x = b[i]; if (!x.alive) continue;
                 if (x.c.downed) { if (now >= x.downUntil) { x.c.downed = false; x.c.hp = std::max(x.c.hp, D->rules.bleedoutDefault * x.c.hpMax); } continue; }

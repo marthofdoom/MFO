@@ -52,6 +52,15 @@ namespace Sim {
         if (g_v3.burst) { k.grossPerSec = o.burstGross; k.maxHit = o.burstMax; }
     }
 
+    // WHAT THE SNAPSHOT IS TOLD of it: only the fills that are on (Fills.cpp `write what is switched on`). FillEstimate itself always measures all: the hit
+    // sink reads it whatever is told (World.h NoteHit). TO ADD A FILL: its g_fill switch (Data.h), a line here, its row in shipped/ship_rows.py and Ship.h.
+    inline void TellEstimate(const Fight& F, const Body& o, Combatant& k) {
+        FillEstimate(F, o, k); static const Combatant none{};
+        if (!g_fillArmor) { k.armor = none.armor; k.magicResist = none.magicResist; }
+        if (!g_fillHit) { k.hit = none.hit; k.hitsPerSec = none.hitsPerSec; k.hitIsMagic = none.hitIsMagic; }
+        if (!g_fillLoss) { k.lossPerSec = none.lossPerSec; k.grossPerSec = none.grossPerSec; k.maxHit = none.maxHit; }
+    }
+
     // Concealment::Prepare: true when a FRESH point is known (younger than 3 s, of the kind asked). At most one pick per 1.5 s;
     // its answer lands a few frames later (0.1 s), so the lap that asks never has it.
     // kind (Concealment::Kind, batch I): 0 hide, 1 flee, 2 back-off (picked like a flee: a point away, no cover), 3 the hidden step
@@ -128,7 +137,7 @@ namespace Sim {
         const Ctl& c = F.ctl[static_cast<std::size_t>(ci)]; const Body& self = F.b[static_cast<std::size_t>(c.body)];
         sn.self = self.c; sn.self.dist = 0; sn.self.targetId = c.steer ? c.steer : self.c.targetId;
         sn.drawn = c.drawn;   // before the foes: Reposition::InWeaponRange reads it (iaus/Candidates.cpp fills the posture first too)
-        if (F.estimates) FillEstimate(F, self, sn.self);
+        if (F.estimates) TellEstimate(F, self, sn.self);
         // 1dfcuabd22x (iaus/Fills.cpp:345): the share of his weapon damage that needs the LEFT hand, 1 = a bow / crossbow / two-hander (the lab carries no
         // second melee weapon: no 0.5 row). Filled with `hit`, and only where a stream HOLDS a hand (the `hands` switch): the v2 world has no such cost.
         if (F.estimates && g_v3.hands && g_mirror && !self.casterMode && sn.self.hit > 0.0f && F.TwoHandWeapon(self)) sn.self.weaponLeftShare = 1.0f;
@@ -162,7 +171,7 @@ namespace Sim {
                     else if (g_v3.chase && g_mirror && (Reposition::InWeaponRange(sn, k.dist, a_t.bowWeaponRange) || o.c.targetId == self.c.id)) { ++capKept; k.noApproach = true; }
                     else { ++capDropped; continue; }
                 }
-                k.rangedWeapon = o.rangedMode; k.swinging = g_fillSwing && (o.act == Act::Swing || o.act == Act::Power) && o.hitAt >= 0; k.casting = o.act == Act::Cast && o.hitAt >= 0;   // swinging: [Debug] bIausFillSwing (--no-fill-swing = the shipped default)
+                k.rangedWeapon = o.rangedMode && (g_fillHit || !F.estimates); k.swinging = g_fillSwing && (o.act == Act::Swing || o.act == Act::Power) && o.hitAt >= 0; k.casting = g_fillCasting && o.act == Act::Cast && o.hitAt >= 0;   // swinging: [Debug] bIausFillSwing (--no-fill-swing = the shipped default)
                 if (!F.tauntVisible) k.taunted = false;
                 k.tauntedByMe = F.tauntVisible && o.tauntBy == self.c.id && F.now < o.tauntUntil;   // Taunt::TauntedBy(foe, self)
                 k.detectsMe = detects;
@@ -176,11 +185,11 @@ namespace Sim {
                 else c.occSince.erase(k.id);
                 k.occludedSecEngine = k.occludedSec;
                 k.resists.clear(); for (int av : elems) k.resists.push_back({ av, F.ResistOf(o, av) });
-                if (F.estimates) FillEstimate(F, o, k);
+                if (F.estimates) TellEstimate(F, o, k);
                 sn.foes.push_back(std::move(k));
             } else if (o.role == Role::Player || o.role == Role::Follower) {
                 Combatant k = o.c; k.dist = Fight::Dist(self, o); k.sight = F.Sees(self, o) ? Sight::Visible : Sight::Occluded; k.sightEngine = k.sight;
-                if (F.estimates) FillEstimate(F, o, k);
+                if (F.estimates) TellEstimate(F, o, k);
                 if (F.estimates) for (const Body& h : F.b) if (&h != &self && h.role == Role::Follower && h.act == Act::Cast && h.hitAt >= 0 && h.actTarget == o.c.id) { const SimSpell* hs = F.SpellOf(h, h.actSpell); if (hs && hs->e.nature == Prune::Nature::Heal) k.beingHealed = true; }
                 if (o.ctl >= 0) { const Ctl& oc = F.ctl[static_cast<std::size_t>(o.ctl)]; if (oc.gate.spellsOnClass) for (const SimSpell& hs : oc.build->spells) k.healer |= hs.healOther; }
                 sn.allies.push_back(std::move(k));
@@ -205,7 +214,7 @@ namespace Sim {
             e.liveSummon = c.summonUntil[i] > F.now;
             if (g_v4.light && c.build->spells[i].lights) {   // S4: a light spell, and whom the claim road's proxy serves (the player and every follower; native asks per recipient in G6)
                 e.light = true; e.lightRadius = g_lightT.buffRadiusU; e.allyRoadOn.clear(); for (const Combatant& a : sn.allies) e.allyRoadOn.push_back(a.id); }
-            if (F.estimates) FillSpellEstimate(c.build->spells[i], e);
+            if (F.estimates && g_fillSpells) FillSpellEstimate(c.build->spells[i], e);
         }
         sn.book.kit.arrows = self.spec->ranged.anim == 7 ? self.arrows : 0; sn.book.kit.bolts = self.spec->ranged.anim == 9 ? self.arrows : 0;
         {   // batch 3 part C: what his perks multiply (Snapshot::PerkRead), from the lab's perk chain (Load.h: atkMult at the melee weapon's skill,

@@ -172,9 +172,12 @@ namespace Sim {
     inline bool  g_novicePerk = false;
     inline float g_reserve = 0.0f;
     [[nodiscard]] inline bool LabCosts() { return g_costCurve == 0 && !g_costParity; }   // every price is the one number of the lab before SG-3
-    // The four estimate fills (bIausFillArmor / Hit / Loss / Spells) in every fight: Ship.h `estimates`. g_noEstimates: the diagnostic flag --no-estimates, which
-    // only reaches the runs that hand their own `estimates` to a fight (as before the ship table).
-    inline bool  g_estimates = true, g_noEstimates = false;
+    // THE FILLS (native/iaus/Fills.cpp:586-592, one switch each, [Debug] bIausFillArmor / Hit / Loss / Spells / Casting): which facts about an actor IAUS is told.
+    //   armor: armor, magicResist   hit: hit, hitsPerSec, hitIsMagic, rangedWeapon, weaponLeftShare   loss: lossPerSec, grossPerSec, maxHit
+    //   spells: everything measured of a spell (Policy.h FillSpellEstimate)   casting: a foe's cast in the air (the Bash candidate's main input)
+    // g_noEstimates: the diagnostic flag --no-estimates, "the first four off" for old command lines: it reaches the runs that hand their own `estimates` to a fight
+    // and leaves rangedWeapon and casting told, as before the fills had switches of their own.
+    inline bool  g_fillArmor = true, g_fillHit = true, g_fillLoss = true, g_fillSpells = true, g_fillCasting = true, g_noEstimates = false;
     inline bool  g_fillSwing = true;      // --no-fill-swing: Combatant::swinging is not filled ([Debug] bIausFillSwing ships ON since 11-17b, as Armor / Hit / Loss / Spells: the lab's default is the shipped one; without it no Block candidate exists)
 
     // Actor values (CommonLib RE::ActorValue, the same numbers the records store).
