@@ -55,6 +55,7 @@ namespace MFO::SelfTest {
             float ranTravel = 150.0f;    // a flee that ended "healed past" ran at least this far; a back-off / flee out of time gained this from the foe
             float gaveGround = 100.0f;   // run.ground: the distance gained from where the foe stood at the start
             float facingDeg = 60.0f;     // "facing" = within this of the foe / of his travel
+            int   noCoverSearches = 5;   // run.hide / run.step: this many searches with no point and no run = no hiding place here
             int   bashRefusals = 3;      // run.bash: this many refused / failed asks and no bash = FAIL
         };
         inline constexpr Tuning kR{};
@@ -137,7 +138,8 @@ namespace MFO::SelfTest {
         std::unordered_map<RE::FormID, RunState> g_rstate;
 
         void Note(Watch& w, RunEv ev, std::string_view road, std::string_view text, bool flag, std::uint32_t handle) {
-            const bool mine = road == w.test->road;
+            // run.step needs him sneaking first, which only a hide run gives: until one starts, the hide's searches are its own.
+            const bool mine = road == w.test->road || (w.test->which == Which::Step && ev == RunEv::Pick && road == "hide" && !w.anyStarted);
             const bool drive = road == "drive";
             if (ev == RunEv::Started) w.anyStarted = true;
             switch (ev) {
@@ -224,6 +226,13 @@ namespace MFO::SelfTest {
             return Judge::JudgeRun(f);
         }
 
+        // Every search of a hide (or of the hide a step waits for) found nothing, at least a_min of them: there is no cover here,
+        // and trying again from the same spot says nothing new.
+        bool NoCover(const Watch& w, int a_min) {
+            return (w.test->which == Which::Hide || w.test->which == Which::Step) && !w.started && !w.anyStarted && w.picks >= a_min &&
+                   w.noPoint == w.picks;
+        }
+
         Step Finish(RE::FormID a_id, const Watch& w, RunState& rs) {
             auto        v      = Judged(w);
             if (w.test->order && v.v == Judge::Run::Pass && !w.orderSeen)
@@ -261,6 +270,7 @@ namespace MFO::SelfTest {
             if (v.v == Judge::Run::Pass) return Step::Pass(ev + more);
             const auto said = std::string(v.why) + " | " + ev + more;
             if (v.v == Judge::Run::Fail) return Step::Fail(said);
+            if (NoCover(w, 1)) return Step::Blocked(std::format("no hiding place here ({} searches, none found one) | ", w.picks) + said);
             return w.noPoint && !w.started ? Step::RetryCant("no point for the run here: " + said) : Step::Retry(said);
         }
 
@@ -365,6 +375,7 @@ namespace MFO::SelfTest {
                 return w->started ? Finish(c.id, *w, rs) : Step::Retry("no fight (the foe is blocked, dead, or never engaged him)");
             }
             rs.noFightT = 0.0f;
+            if (NoCover(*w, kR.noCoverSearches)) return Finish(c.id, *w, rs);
             // run.bash: "started" is only the request filed, so its wait runs until an outcome ends it.
             const float pickWait = t.which == Which::Step ? kR.stepPickWait : kR.pickWait;
             auto* held = t.which == Which::BackOff && !w->started ? RightWeapon(c.follower) : nullptr;
@@ -412,7 +423,7 @@ namespace MFO::SelfTest {
             if (!c.follower->Is3DLoaded()) return "the follower loaded";
             if (c.inCombat || !pc || pc->IsInCombat()) return "out of combat";
             if (c.follower->IsOnMount()) return "the follower on foot";
-            if (pc->GetPosition().GetDistance(c.follower->GetPosition()) > kPlan.playerReach * 0.6f) return "the player near the follower";
+            if (pc->GetPosition().GetDistance(c.follower->GetPosition()) > kPlan.startNear) return "the player near the follower";
             if (!Config::g_iausAvailable.load()) return "the IAUS available (bIausAvailable)";
             if (t.hurt && !c.follower->IsEssential() && !c.follower->IsProtected()) return "an essential or protected follower (the test hurts him)";
             return nullptr;

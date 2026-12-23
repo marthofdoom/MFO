@@ -283,6 +283,7 @@ namespace MFO::SelfTest {
         // teammates move) before it says why; roundGapSec: the pause between two searches.
         struct PlanTuning {
             float startMin = 130.0f, startMax = 320.0f, foeGap = 130.0f, playerReach = 1200.0f;
+            float startNear = 1070.0f;   // the strict / run rows start with him this close to the player (playerReach - 130; field 1222b: 720 stalled 9 min)
             float contactMin = 60.0f;
             int   lanePerFrame = 4;
             float retrySec = 4.0f, roundGapSec = 0.5f;

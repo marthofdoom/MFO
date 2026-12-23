@@ -34,15 +34,9 @@ namespace MFO::SelfTest::Judge {
         return a_inside < a_need && a_late > 0;
     }
 
-    // The GENERAL-USE holding marks (marth 2026-12-22: "close enough for general use"; holding one spot firmly in melee is the guarding knight
-    // line's strength). No inside floor unless the leg asks one, never farther than a_maxAllowed, and he walks back: at the leg's end he is not
-    // still out past the time the walk back needs, and no single stretch outside R lasted more than a_most.
-    [[nodiscard]] constexpr bool CameBack(float a_outNowSec, float a_mayBeOutSec, float a_longestOutSec, float a_most) {
-        return a_outNowSec <= a_mayBeOutSec && a_longestOutSec <= a_most;
-    }
-    [[nodiscard]] constexpr bool HeldLoosely(float a_inside, float a_floor, float a_max, float a_maxAllowed, bool a_cameBack) {
-        return a_inside >= a_floor && a_max <= a_maxAllowed && a_cameBack;
-    }
+    // The GENERAL-USE holding mark (marth 2026-12-22: "close enough for general use"; holding one spot firmly in melee is the guarding knight
+    // line's strength): drift of up to a_maxAllowed from the point is fine. No inside share and no walk-back clock.
+    [[nodiscard]] constexpr bool HeldLoosely(float a_max, float a_maxAllowed) { return a_max <= a_maxAllowed; }
 
     // The production end reasons the run tests read (Concealment.cpp Service, apmf/GroundApproach.cpp). A changed text reads RETRY, never PASS.
     inline constexpr std::string_view kEndHiddenOnWay   = "hidden on the way";

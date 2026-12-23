@@ -96,14 +96,19 @@ namespace MFO::SelfTest::EquipJudge {
     inline constexpr float kBowLaneNeed = 20.0f, kBowGapMost = 12.0f, kBowLaneShare = 0.8f;
     inline constexpr int   kBowReleases = 4;
     constexpr Out BowLeg(const BowFacts& f) {
+        // He cannot release more arrows than were there.
+        const int need = f.carried > 0 && f.carried < kBowReleases ? f.carried : kBowReleases;
         if (f.logRead && f.carried > 1 && (f.count == kNoCountField || f.count == 1))
             return { V::Fail, "Harbinger equipped the arrows with no count or a count of 1 while he carried more" };
-        if (f.laneSec >= kBowLaneNeed && (f.releases < kBowReleases || f.longestGap > kBowGapMost))
+        if (f.laneSec >= kBowLaneNeed && (f.releases < need || f.longestGap > kBowGapMost))
             return { V::Fail, "with a clear lane he stopped shooting (the plan's passive probe is the next step)" };
         if (f.legSec > 0.0f && f.badFoeSec >= 0.5f * f.legSec) return { V::Retry, "the foe was dead or on top of him for half the leg" };
         if (f.laneSec < kBowLaneShare * f.legSec) return { V::Retry, "the lane to the foe was clear for under 80% of the leg" };
-        if (f.logRead && f.count == kNoEquipLine) return { V::Retry, "no ch.17 equip line for the arrows (already worn)" };
-        if (f.releases < kBowReleases || f.longestGap > kBowGapMost) return { V::Retry, "too little clear lane to judge the shooting" };
+        // No equip line = the engine had put them on already. Two shots from more than one arrow show the stack was worn:
+        // the count clause has nothing to read and is skipped.
+        if (f.logRead && f.count == kNoEquipLine && !(f.releases >= 2 && f.carried > 1))
+            return { V::Retry, "no ch.17 equip line for the arrows (already worn)" };
+        if (f.releases < need || f.longestGap > kBowGapMost) return { V::Retry, "too little clear lane to judge the shooting" };
         return { V::Pass, "" };
     }
 

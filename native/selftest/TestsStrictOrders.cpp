@@ -46,6 +46,7 @@ namespace MFO::SelfTest {
             float slack = 1.3f, path = 1.15f, plus = 1.5f;          // the arrival limit (start delay; casting time is excluded)
             float maxStop = 34.0f;                                  // arriveR 24 + 10
             float repointAt = 0.6f, repointDist = 200.0f, repointWait = 3.0f;
+            float swingMost = 12.0f;                                // 4b allows the swing he is in at the re-point, at most this long
             float radiiLeash = 96.0f, radiiArrive = 32.0f, radiiSec = 2.0f, standWait = 3.0f;
             float freeSec = 5.0f, freeExtra = 150.0f;               // inside claimR + freeExtra of the point
             float refuseGap = 2.5f, refuseWait = 5.0f;              // Harbinger says one refusal per result per 2 s
@@ -100,6 +101,8 @@ namespace MFO::SelfTest {
             std::vector<RE::NiPoint3> used;
             RE::NiPoint3  pt{}, ptB{}, prev{}, startPos{};
             bool          have = false, repointed = false, blockedOrder = false;
+            bool          swinging = false;   // 4b: the swing he was in at the re-point has not ended (its time is not travel time)
+            float         swingT = 0.0f;
             float         runSpeed = 0.0f, startD = 0.0f, clock = 0.0f, speedT = 0.0f, walked = 0.0f, excluded = 0.0f, yielded = 0.0f, firstStep = -1.0f;
             float         lastDist = -1.0f;
             std::uint64_t mark = 0;
@@ -226,6 +229,8 @@ namespace MFO::SelfTest {
             r.firstStep = -1.0f;
             r.lastDist = -1.0f;
             r.blockedOrder = false;
+            r.swinging = false;
+            r.swingT = 0.0f;
             std::fill(std::begin(r.phases), std::end(r.phases), 0u);
         }
         void PickLeg(RE::Actor* a, ORun& r) {
@@ -359,7 +364,12 @@ namespace MFO::SelfTest {
                 ++r.phases[ph];
                 if (v.blockedCount && !r.blockedOrder) r.blockedOrder = true;
             }
+            if (r.swinging) {
+                const auto* as = a->AsActorState();
+                r.swinging = as && as->GetAttackState() != RE::ATTACK_STATE_ENUM::kNone && (r.swingT += dt) <= kT.swingMost;
+            }
             if (body.down || (v.passed & 1u) != 0) r.excluded += dt;   // kMovePass_EssentialDown
+            else if (r.swinging) r.excluded += dt;   // 4b: the swing in progress, then the walk
             else if (Casting(a)) r.excluded += dt;   // his own cast passes under an order by design: it is not travel time
             else if (cur && ph == APMF_API::kMovePhase_Yielded) {
                 r.excluded += dt;
@@ -402,6 +412,8 @@ namespace MFO::SelfTest {
                     r.pt = r.ptB;
                     r.used.push_back(r.ptB);
                     ResetLeg(a, r, r.ptB);
+                    const auto* as = a->AsActorState();
+                    r.swinging = as && as->GetAttackState() != RE::ATTACK_STATE_ENUM::kNone;
                 } else if (r.clock > kT.repointWait) {
                     Skip(a_id, r, std::format("leg 4 was never in flight far enough (phase {}, dist {:.0f}, {:.0f} to 4b's point) for the re-point",
                                               APMFBridge::DevPhaseName(ph), v.dist, p.GetDistance(r.ptB)));
@@ -893,7 +905,7 @@ namespace MFO::SelfTest {
             if (!c.follower->Is3DLoaded()) return "the follower loaded";
             if (c.inCombat || !pc || pc->IsInCombat()) return "out of combat";
             if (c.follower->IsOnMount()) return "the follower on foot";
-            if (pc->GetPosition().GetDistance(c.follower->GetPosition()) > kPlan.playerReach * 0.6f) return "the player near the follower";
+            if (pc->GetPosition().GetDistance(c.follower->GetPosition()) > kPlan.startNear) return "the player near the follower";
             return nullptr;
         }
         void FixOrders(Ctx& c, FixtureRequest& q, int a_row) {

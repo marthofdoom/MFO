@@ -134,14 +134,14 @@ namespace MFO::SelfTest::StrictKit {
             std::vector<bool>     byNav;
             std::size_t   next = 0;
             bool          gathered = false;
-            int           rounds = 0, seen = 0, window = 0, wall = 0, mate = 0, rayUnavailable = 0, unread = 0;
+            int           rounds = 0, seen = 0, window = 0, leash = 0, wall = 0, mate = 0, rayUnavailable = 0, unread = 0;
             std::map<RE::FormID, std::pair<int, RE::NiPoint3>> mates;   // who stood in the lane: points, his offset from the last one
             std::string   nav;
         };
 
         std::string Reasons(const Search& s) {
-            std::string out = std::format("{} point(s) in {} search(es): distance window {}, wall {}, teammate {}, not read {}, ray unavailable {}",
-                                          s.seen, s.rounds, s.window, s.wall, s.mate, s.unread, s.rayUnavailable);
+            std::string out = std::format("{} point(s) in {} search(es): distance window {}, too far from the player {}, wall {}, teammate {}, not read "
+                                          "{}, ray unavailable {}", s.seen, s.rounds, s.window, s.leash, s.wall, s.mate, s.unread, s.rayUnavailable);
             for (const auto& [id, m] : s.mates) {
                 auto* a = RE::TESForm::LookupByID<RE::Actor>(id);
                 out += std::format("; '{}' {:08X} in {} lane(s), offset {:.0f},{:.0f},{:.0f}", a && a->GetName() ? a->GetName() : "?", id, m.first,
@@ -152,9 +152,8 @@ namespace MFO::SelfTest::StrictKit {
 
         // MAIN THREAD. The window a point must be in (no ray).
         bool InWindow(const Search& s, RE::Actor* f, RE::Actor* foe, const RE::NiPoint3& p) {
-            auto* pc = RE::PlayerCharacter::GetSingleton();
             const float d = f->GetPosition().GetDistance(p);
-            if (d < kPlan.startMin || d > kPlan.startMax || (pc && p.GetDistance(pc->GetPosition()) > kPlan.playerReach)) return false;
+            if (d < kPlan.startMin || d > kPlan.startMax) return false;
             if (s.haveNot && p.GetDistance(s.notPt) < 60.0f) return false;
             if (!foe) return true;
             const float off = p.GetDistance(foe->GetPosition());
@@ -184,6 +183,7 @@ namespace MFO::SelfTest::StrictKit {
             std::vector<std::pair<NavPoint, bool>> sector[8];
             const auto put = [&](const NavPoint& n, bool nav) {
                 ++s.seen;
+                if (auto* pc = RE::PlayerCharacter::GetSingleton(); pc && n.p.GetDistance(pc->GetPosition()) > kPlan.playerReach) { ++s.leash; return; }
                 if (!InWindow(s, f, foe, n.p)) { ++s.window; return; }
                 const float a = std::atan2(n.p.x - me.x, n.p.y - me.y) + 3.14159265f;
                 sector[static_cast<int>(a / 6.2831853f * 8.0f) & 7].push_back({ n, nav });
