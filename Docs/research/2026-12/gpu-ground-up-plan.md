@@ -541,6 +541,9 @@ Close: 28.6 of 50.5 us of host text a window), then the 3.0 us of `StepWorld` ou
   about 1.5 times on the oracle, and it is the tuner that justifies the engine.
 - either under 5 times: that part gets a redesign round before slice M2, and the report says which table would remove it.
 
+**B3 RAN, 2026-12-22 (`Docs/research/2026-11/iaus-sim-v4.md` 33):** both halves are about 15 times one thread at batches of 4,096, transfers included, so the middle rule
+above applies. A window server would give 1.2 to 1.8 times on a labelled moment at the very most. Not worth building.
+
 Smaller, run inside slices: B4 (the tree of fights for the tuner, on recorded boards), the two luck keyings (W-a), the value guess as a
 correction (after B1, on its logged rollouts, expect a kill).
 

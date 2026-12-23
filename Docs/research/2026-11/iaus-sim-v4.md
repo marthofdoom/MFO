@@ -2854,3 +2854,76 @@ The first start of this bench was stopped and is not in the numbers: its digest 
 - **The sim's command line test** (`SIM_CLITEST=1`): `CLI-CHECKS PASS`, one check skipped because a worktree has no field logs (`calib_damage.py`). The driver's tests (`test_tune_driver.py`): 174, OK.
 - **What the merge brought in under the numbers.** B1 and B2 ran on builds from before main raised the candidate cap from 384 to 2048 (MFO-B1053). Between the two mains, 39 of the 40 base outputs that E1 writes are equal and one differs (`v4list`, the run on the game list's world). The benches used no list. The review then played all 49,152 IAUS baseline fights on the merged source: every one equals `b1/iaus.txt` to 1e-3. The higher cap does not move these numbers.
 - **The second merge** (main `36411903`, the ship table of section 31, merge `f8fb96b8`): one line of `sim.cpp` needed both sides (`--digest-test` also gets `Ship::Again()`), and `Digest.h` needed no new field. E1 against main `36411903`: 70 outputs the same, 0 different, all 60 runs rc 0 (`ground-up/fin2/e1`). `--digest-test` 29 rows, 0 failed. `ship_table.py --check --bin` passes. The driver's tests: 199, OK.
+
+## 33. Bench B3: the movement window and the rest of `StepWorld` as stages on the card (branch `feat/gpu-b3`, 2026-12-22)
+
+`tools/gpu/b3`, tools only. Raw output: `_tuning/gpu-plan/b3/out`. Card: RX 7800 XT at 75% duty, shared with the desktop. One launch over 20 ms stops a run.
+
+**Verdict: do not build the window server.** Its ceiling is 1.2 to 1.8 times on a labelled moment, before the parts that are not built.
+
+> **Review (Opus, 2026-12-22, `_agentlogs/mfo/review-gpu-b3.md`), read with the tables below.**
+> - The "against" column of 33.2 is at full duty and against ONE thread. Against the whole processor (ESTIMATE: 16 threads = about 10 quiet ones, 5.85 us a window) and at 75%
+>   duty the card alone is 0.3 / 0.8 / 1.1 / 1.3 times at batches of 256 / 1,024 / 4,096 / 16,384.
+> - 33.4's cause is OPEN. The launches are timed record to record, which D1 saw read 102 ms on a 0.02 ms kernel (`dense/decide_dev.hip:14-16`), and this bench has no warm-up.
+> - The one Body difference is explained (from reading): the foe was airborne, the recorder reads his place before `FlightStep`, the simulator tests the escape after it
+>   (`World.h:1978`). W-b must put flight before the escape test.
+> - "85 times" was also inflated by a loaded reference (98.9 us). The table form was about 50 times one quiet thread. Table ways changed 14 of 19,519 picks (0.07%): a later choice.
+> - Whole engine, ESTIMATE low / middle / high: card alone 0.7 / 1.3 / 2.3 times the processor, both 1.7 / 2.3 / 3.2. Base round 7.3 days becomes 4.7 / 3.7 / 2.9, a master round 2.5
+>   days a class becomes 1.6 / 1.3 / 1.0. The tuner's fit alone saves 0.1 to 0.2 days of a base round.
+
+### 33.1 The answers are right, stage by stage
+
+| Set | Windows | Sent to the processor by a stage's own flag | Differing at any stage, host and card |
+|---|---|---|---|
+| strict tune tapes, 38 classes | 10,134 | 0 | 0 |
+| G5c's shadow windows and the 42 golden ones | 4,042 | 38 (kite and retreat kinds, over 80 walks, too many pairs) | 0 of the other 4,004 |
+
+- A planted defect in every stage shows in 132 of those 4,004 windows.
+- The first version of this bench was compared too and was NOT equal: Route differed on 7.95% of its items and Reach on 0.92%. It took the ways from tables, and its
+  reference ran without the path cache. Its 1,157 ns a window and "85 times one thread" are withdrawn. Reach and Route now run the pass's own search.
+- `StepWorld` stages (Choose, Tally, Burst, Away, Hide) over 1,005,960 ticks of the tune road, not the strict one: 0 differ. Body: 1 of 68,877 differs, not explained. 883 choices
+  (orders, staves, a dragon) are left out.
+- **What this does not prove.** Every stage reads the serial text's own input for it. The glue that turns one stage's rows into the next one's
+  lists is not built, so no window has run from end to end on the card.
+
+### 33.2 A round trip, real windows (MEASURED)
+
+ns a window. "Card" is wall clock from the start of the upload to the end of the download, all 11 stages with a wait after each. "CPU" is packing and unpacking on one thread.
+
+| Batch | Up | Compute | Down | Card | CPU | One trip | Against the serial text, 58.5 us on one quiet thread |
+|---|---|---|---|---|---|---|---|
+| 256 | 1,158 | 12,104 | 382 | 13,645 | 1,582 | 3.5 ms | 4.3 times |
+| 1,024 | 541 | 4,618 | 347 | 5,506 | 1,658 | 5.6 ms | 10.6 |
+| 4,096 | 430 | 3,187 | 334 | 3,951 | 1,671 | 16.2 ms | 14.8 |
+| 16,384 | 338 | 2,711 | 331 | 3,380 | 1,512 | 55.4 ms | 17.3 |
+
+- A window is 9.3 KB up and 9.4 KB down. At 75% duty the card column costs a third more: 5.3 us at 4,096.
+- The stages' inputs were already on the card. The same bytes were moved there and back once and are in "compute", as a stand-in for the glue. The real glue will cost more.
+- The table is one trip that opens AND closes a window. The simulator casts the rays over the half second between, against foes who move. To keep its results a server needs
+  two trips, or the close stays on the processor.
+- The other half, `StepWorld` outside W0's slice: 55.5 ns a tick held against 822 for the same dense text on one thread, 14.8 times. Longest hold 40 s; no hold reached 60 s (33.4).
+
+### 33.3 What it buys
+
+The pass's share of one oracle fight's processor time (MEASURED: 8 s a class, first strict fight of D1's lines, races included; 25 s and 150 s runs of the archer agree within 0.03).
+
+| Class | Open | Close | Together | Open on the card | Both on the card |
+|---|---|---|---|---|---|
+| archer | 0.341 | 0.106 | 0.447 | 1.50 times | 1.76 |
+| evoker | 0.315 | 0.038 | 0.353 | 1.43 | 1.48 |
+| healer | 0.278 | 0.045 | 0.324 | 1.36 | 1.42 |
+| knight | 0.183 | 0.049 | 0.232 | 1.19 | 1.23 |
+
+- The speed-ups are ESTIMATES: the measured share, 1.6 us of packing a trip, a card that is never waited for, no glue. So they are ceilings. "About half of a strict tick" holds for the archer only.
+- With all 16 threads feeding it, a knight's windows arrive every 6 to 8 us and the card needs 5.3 (one trip) at 4,096. A second trip brings it to about 6.6 and the card becomes the limit there.
+- **Rollouts in flight (ESTIMATE).** A rollout has one open window at a time, so a batch of 4,096 needs about 8,200 fights alive: one batch filling, one on the card. An open
+  call's whole race is about 900 to 1,050 rollouts, played in rounds that each wait for the last, so that is dozens of moments at once. At 256, which one race could fill, the card is 4 times one thread, less than the processor's own cores.
+- **A base round (ESTIMATE).** Weighted by the seconds a moment of these four classes: 1.37 (open) to 1.47 (both). Labels are about 77% of the 7.3 days, so 1.5 to 1.8 days at the very most. The
+  rounds plan guessed 1.7 to 2.5. Against that stand the glue, a simulator that suspends thousands of fights in mid tick, and 33.4.
+- By B3's own rule (ground-up plan section 7) both halves land between 5 and 20 times one thread.
+
+### 33.4 Launches that take 25 to 435 ms
+
+They come back in every stage, on every longer run: Offer 330 ms, Reach 48 ms with 64 items, Gen 435, Route 115. The same launch takes 1 to 3 ms before and after, and the processor hands it over
+in microseconds. The cause is open (see the review note). One guess: the card serves the desktop at those moments (a browser, Steam and the desktop were drawing). The 20 ms
+refusal stays. A server on this card would have to live with such stalls.
