@@ -96,6 +96,9 @@ namespace Sim {
         { auto [F, si] = stream(Prune::Nature::Offense, 30, 100); auto [G, sj] = stream(Prune::Nature::Offense, 29, 100); const Ran a = run(F, si, Prune::Nature::Offense, 2), b = run(G, sj, Prune::Nature::Offense, 1);
           row("... it starts at 30 magicka, not at 29, takes 30 for the first second and ends when he cannot pay the next", a.began && !b.began && a.release == 0.0f && a.sec[0] == 30.0f && a.sec[1] == 0.0f && !a.up); }
         { auto [F, si] = stream(Prune::Nature::Offense, 25, 25); const Ran a = run(F, si, Prune::Nature::Offense, 1); row("... a second that costs more than his whole pool is judged by the cap, for the pick and for the beat alike", F.ctl[0].book.entries[si].cost == 24.5f && a.began && a.sec[0] == 25.0f); }
+        { auto [F, si] = stream(Prune::Nature::Ward, 100, 100); const Ran a = run(F, si, Prune::Nature::Ward, 5);
+          row("a concentration ward: nothing at the release, 30 for each second it stands, and it ends dry (3 seconds of 100)", a.began && a.release == 0.0f && a.sec == std::vector<float>({ 30, 30, 30, 0, 0 }) && !a.up); }
+        { play(0, false); auto [F, si] = stream(Prune::Nature::Ward, 100, 100); F.ctl[0].book.entries[si].cost = 60; const Ran a = run(F, si, Prune::Nature::Ward, 5); row("... the lab took 2 s at the release and nothing after it", a.began && a.release == 60.0f && a.sec == std::vector<float>(5, 0.0f) && a.up); play(1, true); }
         g_v3 = v30;
 
 

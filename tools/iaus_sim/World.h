@@ -1376,7 +1376,7 @@ namespace Sim {
             StrafeFrom(x, *tg, *blocker);
         }
         // SIM V3 (hands): a concentration spell of a follower is a STREAM on his left hand. Length: cast/Actuation_internal.h DrawConcCap
-        // (offense 2..6 s, heal and utility 8..15 s). beats = its effect and its cost come per 1 s beat (kConcApplyPeriod).
+        // (offense 2..6 s, heal and utility 8..15 s). beats = its cost, and an offense's or a heal's effect, come per 1 s beat (kConcApplyPeriod).
         void StartStream(Body& x, std::uint32_t target, int idx, bool iaus, bool beats, bool offense) {
             x.stream.live = true; x.stream.spell = idx; x.stream.target = target; x.stream.iaus = iaus; x.stream.beats = beats;
             x.stream.hazardAt = now; x.stream.end = now + static_cast<double>(offense ? VU(x, 15, 2.0f, 6.0f) : VU(x, 16, 8.0f, 15.0f)); x.stream.nextBeat = now;
@@ -1398,6 +1398,8 @@ namespace Sim {
             if (const float m = SchoolCostMult(x, c.book.entries[si].school); m != 1.0f) { cost *= m; gate *= m; }   // --kits any: a fortify-school potion
             if (gate > x.c.mp) { EndStream(x, false); return; }
             const bool subj = x.ctl == 0 && x.stream.iaus;
+            if (s->e.nature != Prune::Nature::Heal && s->e.nature != Prune::Nature::Offense && s->e.nature != Prune::Nature::Control) {   // a ward, a buff (SG-3; never under the lab's costs): its effect is up since the release, the second is billed (CostParity.cpp Tick, cast/Direct.cpp)
+                x.c.mp = std::max(0.0f, x.c.mp - cost); x.regenAt[1] = now + D->rules.delayMp; if (subj) ++t.beats; return; }
             Body* tg = Find(x.stream.target);
             if (s->e.nature == Prune::Nature::Heal) {
                 Body* r = (tg && !s->e.selfDelivery && tg->alive) ? tg : &x;
@@ -1508,10 +1510,11 @@ namespace Sim {
             if (x.ctl >= 0) { Ctl& c = ctl[static_cast<std::size_t>(x.ctl)]; SpellEntry& e = c.book.entries[static_cast<std::size_t>(x.actSpell)];
                 if (e.source == SpellSource::Staff) { e.charge -= 1.0f; e.charged = e.charge > 0.5f; c.book.kit.staffCharged = e.charged; }
                 else if (e.source == SpellSource::Scroll) { e.count = std::max(0, e.count - 1); if (x.ctl == 0) ++t.scrollsUsed; }
+                else if (stream && !LabCosts()) {}   // SG-3: every second of it is billed by StreamStep, nothing here
                 else { float cost = x.actCost; if (const float m = SchoolCostMult(x, e.school); m != 1.0f) cost *= m; x.c.mp = std::max(0.0f, x.c.mp - cost); x.regenAt[1] = now + D->rules.delayMp; } }
             else { x.c.mp = std::max(0.0f, x.c.mp - x.actCost); x.regenAt[1] = now + D->rules.delayMp; }
             const bool iaus = x.actIaus; const Prune::Nature na = s->e.nature;
-            if (stream) StartStream(x, x.c.id, x.actSpell, iaus, false, false);   // a concentration buff / utility: its effect below, then the hand is held for the stream (field 11-12, Auri)
+            if (stream) StartStream(x, x.c.id, x.actSpell, iaus, !LabCosts(), false);   // a concentration buff / utility: its effect below, then the hand is held for the stream (field 11-12, Auri)
             else if (g_v3.hands && TwoHandWeapon(x)) { x.reDrawUntil = x.actEnd + 0.65; if (x.ctl == 0) ++t.reDraws; }   // the bow / two-hander comes back after the cast (ASSUMPTION 0.65 s)
             if (g_v4.hazards && s->hazard && !s->hazard->viaImpact && !s->e.concentration && LaysHazard(*s)) { const Body& at = (!s->e.selfDelivery && tg) ? *tg : x; SpawnHazard(x, *s, at.c.x, at.c.y, at.c.z); }   // a spawned hazard: round the caster, or where he aims
             if (g_v3.areas && s->areaKind != 0) {   // an ACTIVE area: a cloak moves with him, a circle / rune / wall stays at the cast point
