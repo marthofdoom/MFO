@@ -458,10 +458,12 @@ namespace MFO::SelfTest::Measure {
             // the episode
             double       t0 = 0.0;
             bool         full = false;
+            unsigned     anyMask = 0, allMask = 0;   // heights hidden at any / at every sample of the episode
             const char*  by = "?";
             float        foeMoved = 0.0f, myMoved = 0.0f;
             std::uint32_t layer = 0;
             // the fight
+            int                feet = 0, torso = 0, head = 0, low = 0;   // samples with that height hidden; low = hidden, not the torso
             int                samples = 0, covered = 0, partial = 0, byFoe = 0, byMe = 0, byBoth = 0, byPush = 0, byUnknown = 0;
             std::vector<float> durations;
         };
@@ -472,8 +474,9 @@ namespace MFO::SelfTest::Measure {
             if (!c.on) return;
             c.on = false;
             c.durations.push_back(static_cast<float>(a_now - c.t0));
-            Emit("[foe-cover] {:08X} foe={:08X} t={:.0f} ms={:.0f} full={} by={} foeMoved={:.0f} followerMoved={:.0f} layer={} end={}", a_id, c.foe,
-                 c.t0, a_now - c.t0, c.full ? 1 : 0, c.by, c.foeMoved, c.myMoved, c.layer, a_why);
+            Emit("[foe-cover] {:08X} foe={:08X} t={:.0f} ms={:.0f} full={} hidden={} always={} by={} foeMoved={:.0f} followerMoved={:.0f} layer={} end={}",
+                 a_id, c.foe, c.t0, a_now - c.t0, c.full ? 1 : 0, Calc::HeightNames(c.anyMask), Calc::HeightNames(c.allMask), c.by, c.foeMoved,
+                 c.myMoved, c.layer, a_why);
         }
         // Mask of the three heights of the foe's standing body a wall stops, seen from a_eye.
         unsigned Blocked(RE::bhkWorld& a_world, const RE::NiPoint3& a_eye, const RE::NiPoint3& a_foe, float a_h, std::uint32_t a_filter,
@@ -516,15 +519,22 @@ namespace MFO::SelfTest::Measure {
             std::uint32_t layer = 0;
             const unsigned mask = Blocked(*world, eye, at, h, filter, &layer);
             ++c.samples;
+            const bool behind = Calc::BehindCover(mask);
+            c.feet += (mask & Calc::kHidFeet) ? 1 : 0;
+            c.torso += (mask & Calc::kHidTorso) ? 1 : 0;
+            c.head += (mask & Calc::kHidHead) ? 1 : 0;
             if (mask == 7u) ++c.covered;
-            else if (mask) ++c.partial;
+            else if (behind) ++c.partial;
+            else if (mask) ++c.low;
             const auto fw = g_watch.find(c.foe);
             const bool pushed = fw != g_watch.end() && (fw->second.cur.staggered || fw->second.cur.knock != 0);
             c.pushedSince = c.pushedSince || pushed;
-            if (mask && !c.on) {
+            if (behind && !c.on) {
                 c.on   = true;
                 c.t0   = a_now;
                 c.full = false;
+                c.anyMask = 0;
+                c.allMask = 7u;
                 c.layer = layer;
                 c.by    = "unknown";   // already behind something at the first sample
                 c.foeMoved = c.myMoved = 0.0f;
@@ -533,8 +543,8 @@ namespace MFO::SelfTest::Measure {
                     c.myMoved  = mine.GetDistance(c.myAt);
                     // Where the follower WAS, is the foe now hidden (the foe's doing)? Where the foe WAS, is he hidden from the
                     // follower NOW (the follower's doing)?
-                    const bool foeDid = c.foeMoved >= kM.coverMoved && Blocked(*world, c.eye, at, h, filter) != 0;
-                    const bool meDid  = c.myMoved >= kM.coverMoved && Blocked(*world, eye, c.foeAt, c.foeHeight, filter) != 0;
+                    const bool foeDid = c.foeMoved >= kM.coverMoved && Calc::BehindCover(Blocked(*world, c.eye, at, h, filter));
+                    const bool meDid  = c.myMoved >= kM.coverMoved && Calc::BehindCover(Blocked(*world, eye, c.foeAt, c.foeHeight, filter));
                     c.by = c.pushedSince && c.foeMoved >= kM.coverMoved ? "pushed"
                            : foeDid && meDid                            ? "both"
                            : foeDid                                     ? "foe"
@@ -545,7 +555,10 @@ namespace MFO::SelfTest::Measure {
                    : std::string_view(c.by) == "both" ? c.byBoth : std::string_view(c.by) == "pushed" ? c.byPush : c.byUnknown);
             }
             if (mask == 7u) c.full = true;
-            if (!mask) EndEpisode(a_id, c, a_now, "in-sight");
+            if (behind) {
+                c.anyMask |= mask;
+                c.allMask &= mask;
+            } else EndEpisode(a_id, c, a_now, "in-sight");
             c.have = true;
             c.eye = eye;
             c.foeAt = at;
@@ -566,10 +579,10 @@ namespace MFO::SelfTest::Measure {
             EndEpisode(a_id, c, a_now, "fight-over");
             if (c.samples) {
                 const auto s = Calc::SpreadOf(c.durations);
-                Emit("[foe-cover] {:08X} fight samples={} full={} partial={} episodes={} ms mean={:.0f} min={:.0f} med={:.0f} p90={:.0f} "
-                     "max={:.0f} by foe={} follower={} both={} pushed={} unknown={}",
-                     a_id, c.samples, c.covered, c.partial, s.n, s.mean, s.min, s.med, s.p90, s.max, c.byFoe, c.byMe, c.byBoth, c.byPush,
-                     c.byUnknown);
+                Emit("[foe-cover] {:08X} fight samples={} full={} partial={} low={} hidden feet={} torso={} head={} episodes={} ms mean={:.0f} "
+                     "min={:.0f} med={:.0f} p90={:.0f} max={:.0f} by foe={} follower={} both={} pushed={} unknown={}",
+                     a_id, c.samples, c.covered, c.partial, c.low, c.feet, c.torso, c.head, s.n, s.mean, s.min, s.med, s.p90, s.max, c.byFoe,
+                     c.byMe, c.byBoth, c.byPush, c.byUnknown);
             }
             g_cover.erase(it);
         }

@@ -67,6 +67,14 @@ namespace MFO::SelfTest::Calc {
     }
     constexpr void RunBegan(Refusals& a_r) { a_r.row = 0; }
 
+    // ── HALF COVER: which of the foe's three heights a wall stops. "Behind cover" needs at least the torso; feet alone is a bump.
+    inline constexpr unsigned kHidFeet = 1u, kHidTorso = 2u, kHidHead = 4u;
+    [[nodiscard]] constexpr bool BehindCover(unsigned a_mask) { return (a_mask & kHidTorso) != 0; }
+    [[nodiscard]] constexpr const char* HeightNames(unsigned a_mask) {
+        constexpr const char* k[8] = { "none", "feet", "torso", "feet+torso", "head", "feet+head", "torso+head", "feet+torso+head" };
+        return k[a_mask & 7u];
+    }
+
     // ── THE ON-SCREEN MESSAGES (the owner watches nothing but the screen) ──
     inline constexpr int   kSayEveryPct = 10;       // a progress message each time the session passes another tenth
     inline constexpr float kQuietDoneSec = 180.0f;  // repeats through and no run this long (longer than the 120 s refusal delay): complete
