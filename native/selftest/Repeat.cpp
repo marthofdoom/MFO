@@ -49,6 +49,9 @@ namespace MFO::SelfTest::Repeat {
     void Started(const char* a_id) {
         if (Is(a_id)) RunStarted(g_tally[a_id]);
     }
+    void Refused(const char* a_id) {
+        if (Is(a_id)) RunRefused(g_tally[a_id]);
+    }
     void Ended(const char* a_id, float a_sec) {
         if (!Is(a_id)) return;
         RunEnded(g_tally[a_id], a_sec);

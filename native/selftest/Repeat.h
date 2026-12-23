@@ -12,6 +12,7 @@ namespace MFO::SelfTest::Repeat {
     bool Closed(const char* a_id);                          // no further run of it starts this load
     int  Rank(const char* a_id);                            // pick order (MeasureStats.h PickRank): the census, the hiding tests, the repeats, the rest
     void Started(const char* a_id);
+    void Refused(const char* a_id);                         // the spawn gate refused the run that Started counted
     void Ended(const char* a_id, float a_sec);
     void Leg(const char* a_id, bool a_pass);                // one counted leg (TestsStrict.cpp / TestsStrictOrders.cpp)
     void Give(const char* a_id, const std::string& a_why);  // it cannot run here (not served, BLOCKED, the gate's refusal cap)

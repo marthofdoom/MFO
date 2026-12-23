@@ -55,6 +55,18 @@ namespace MFO::SelfTest::Calc {
     }
     inline constexpr float kHitTailSec = 0.5f;   // a stagger's or block recoil's time, and this long after it, is not hold time
 
+    // ── SPAWN-GATE REFUSALS of one test. A refusal is about WHERE the follower stands (a passer-by), so the count that closes a test
+    // is of refusals IN A ROW: a run that starts clears it. kRefusalAll bounds the whole load.
+    inline constexpr int kRefusalRow = 5;    // 120 s backoff each: about 10 min of trying
+    inline constexpr int kRefusalAll = 40;
+    struct Refusals { int row = 0, total = 0; };
+    [[nodiscard]] constexpr bool Refused(Refusals& a_r) {   // true = close the test for this load
+        ++a_r.row;
+        ++a_r.total;
+        return a_r.row >= kRefusalRow || a_r.total >= kRefusalAll;
+    }
+    constexpr void RunBegan(Refusals& a_r) { a_r.row = 0; }
+
     // ── THE REPEAT PLAN (the strict movement tests, about kRepeatTuning.target counted legs each in one session) ──
     struct RepeatRow { std::string_view id; int legs; };   // legs: the counted legs one whole run gives
     inline constexpr RepeatRow kRepeat[] = {
@@ -84,6 +96,7 @@ namespace MFO::SelfTest::Calc {
     };
     [[nodiscard]] constexpr int  MaxRuns(const RepeatRow& a_r) { return 2 * ((kRepeatTuning.target + a_r.legs - 1) / a_r.legs) + kRepeatTuning.spareRuns; }
     constexpr void RunStarted(Tally& a_t) { ++a_t.runs; a_t.atStart = a_t.counted; }
+    constexpr void RunRefused(Tally& a_t) { if (a_t.runs > 0) --a_t.runs; }   // the spawn gate refused it: no run happened
     constexpr void RunEnded(Tally& a_t, float a_sec) {
         a_t.sec += a_sec;
         a_t.empty = a_t.counted == a_t.atStart ? a_t.empty + 1 : 0;

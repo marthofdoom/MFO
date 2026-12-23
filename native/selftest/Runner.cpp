@@ -19,7 +19,7 @@
 //             follower. Every end removes the run's fixtures (only what it added).
 //   budget -- THE ATTEMPT BUDGET (marth 2026-12-14: "i dont want to run into this again, make sure opus fixes every current and future
 //             test"). EVERY end that is not complete counts, whatever its kind (RETRY, RetryCant, ABORT, timeout, intruder hold): a test
-//             gets kAttemptCap of them per load (all followers), a t=0 spawn-gate refusal counts toward kRefusalCap instead, and
+//             gets kAttemptCap of them per load (all followers), a t=0 spawn-gate refusal counts toward its own budget (MeasureStats.h Refusals) instead, and
 //             Step::Blocked retires at once. On exhaustion the test is RETIRED for this load with one WARN line naming the last reason
 //             (not persisted: the next load tries it again). No test opts in: Finish() is the only end, so every test inherits it.
 // A run whose follower leaves the party, dies, or loses the rule is aborted the same way.
@@ -35,6 +35,7 @@
 
 #include "selftest/SelfTest_internal.h"
 #include "selftest/Measure.h"
+#include "selftest/MeasureStats.h"   // Refusals
 #include "selftest/Repeat.h"
 #include "logistics/InvSnapshot.h"   // INVARIANTS #84
 #include "Followers.h"
@@ -102,12 +103,12 @@ namespace MFO::SelfTest {
         bool                                                   g_doneSaid = false;
         // THE ATTEMPT BUDGET (see the header): per TEST across every follower, one load, cleared by ClearAll. WORKER-ONLY.
         //   g_attempts  every non-complete end of a run that got past the spawn gate (RETRY of ANY kind, ABORT, timeout, intruder hold);
-        //   g_refusals  t=0 spawn-gate refusals (WHERE the follower stands, not the test: a separate, larger budget);
+        //   g_refusals  t=0 spawn-gate refusals (WHERE the follower stands, not the test: a separate budget, MeasureStats.h Refusals);
         //   g_retired   tests retired for THIS LOAD ONLY (no persisted result), g_retiredWhy the line that retired each.
         // 1214b: costparity.concentration x11, summon.count_one_holds x9 starved 43 tests, because only RetryCant counted (the old kRetryCap)
         // and the pick took the first test in registry order, so a re-try always went before a test that had never run.
         std::map<std::string, int>                             g_attempts;
-        std::map<std::string, int>                             g_refusals;
+        std::map<std::string, Calc::Refusals>                  g_refusals;
         std::set<std::string>                                  g_retired;
         std::map<std::string, std::string>                     g_retiredWhy;
 
@@ -125,7 +126,6 @@ namespace MFO::SelfTest {
         constexpr float kFixtureWaitSec = 10.0f;
         constexpr auto  kBackoff        = std::chrono::seconds(30);
         constexpr int   kAttemptCap     = 3;   // non-complete ends of one test (all followers, every kind) before it is retired for this load
-        constexpr int   kRefusalCap     = 5;   // t=0 spawn-gate refusals of one test (120 s backoff each: ~10 min of trying) before it is retired
         // Registration guard (Register): a timeout must be finite and inside (0, kMaxTimeoutSec]; the run's own bound is what makes every
         // attempt end, so a test without one is refused at registration (ERROR), never discovered in a field round.
         constexpr float kMaxTimeoutSec  = 900.0f;
@@ -677,14 +677,15 @@ namespace MFO::SelfTest {
             g_retired.insert(a_def->id);
             g_retiredWhy[a_def->id] = std::format("{} on {:08X}: {}", a_word, a_id, a_why);
             spdlog::warn("[selftest] {} {} {:08X} (retired for THIS LOAD, not persisted; it runs again after the next load): {} | attempts this load {} of {}, "
-                         "gate refusals {} of {}", a_word, a_def->id, a_id, a_why, g_attempts[a_def->id], kAttemptCap, g_refusals[a_def->id], kRefusalCap);
+                         "gate refusals {} of {} in a row ({} of {} in all)", a_word, a_def->id, a_id, a_why, g_attempts[a_def->id], kAttemptCap, g_refusals[a_def->id].row,
+                         Calc::kRefusalRow, g_refusals[a_def->id].total, Calc::kRefusalAll);
         }
 
         // One end for every way a run stops. a_complete = PASS / FAIL / INFO (persisted); else RETRY / ABORT.
         // EVERY end tears the run's setup down first (rows, class state, probes), then removes its fixtures / spawn / damage.
         // THE ATTEMPT BUDGET lives here and only here, so every test, current and future, inherits it without opting in: every non-complete
         // end counts. a_countRetry = false marks a t=0 spawn-gate refusal (the bystander / essential gate, Fixtures.cpp "refused, ..."): it is
-        // about WHERE the follower stands, so it counts toward kRefusalCap, not kAttemptCap. Step::Blocked retires at once.
+        // about WHERE the follower stands, so it counts toward its own budget (Calc::Refusals), not kAttemptCap. Step::Blocked retires at once.
         void Finish(RE::FormID a_id, Run& a_run, const Step& a_stepIn, const char* a_word, bool a_error = false,
                     std::chrono::seconds a_backoff = std::chrono::seconds(30), bool a_countRetry = true) {
             const Step& a_step = a_stepIn;
@@ -694,16 +695,18 @@ namespace MFO::SelfTest {
             const char* retireWord = nullptr;
             std::string retireWhy;
             if (!done) {
-                const int n = a_countRetry ? ++g_attempts[d->id] : ++g_refusals[d->id];
+                const int  n      = a_countRetry ? ++g_attempts[d->id] : 0;
+                const bool closed = !a_countRetry && Calc::Refused(g_refusals[d->id]);
                 if (a_step.blocked) {
                     retireWord = "BLOCKED";
                     retireWhy  = std::format("the test cannot run in this game / load order: {}", a_step.evidence);
                 } else if (a_countRetry && n >= kAttemptCap && !Repeat::Is(d->id)) {   // a repeat has its own limits (Repeat.cpp)
                     retireWord = "RETIRED";
                     retireWhy  = std::format("{} non-complete end(s) this load (cap {}); last: {} {}", n, kAttemptCap, a_word, a_step.evidence);
-                } else if (!a_countRetry && n >= kRefusalCap) {
+                } else if (closed) {
                     retireWord = "RETIRED";
-                    retireWhy  = std::format("refused by the spawn gate {} time(s) this load (cap {}); last: {}", n, kRefusalCap, a_step.evidence);
+                    retireWhy  = std::format("refused by the spawn gate {} time(s) in a row (cap {}), {} this load (cap {}); last: {}", g_refusals[d->id].row,
+                                             Calc::kRefusalRow, g_refusals[d->id].total, Calc::kRefusalAll, a_step.evidence);
                 }
             }
             auto*       a    = RE::TESForm::LookupByID<RE::Actor>(a_id);
@@ -746,7 +749,8 @@ namespace MFO::SelfTest {
             }
             PostFixtureCleanup(a_run.token, d->id);
             if (a_step.v == Verdict::Info && a_step.evidence.starts_with("SKIP: NOT SERVED")) Repeat::Give(d->id, a_step.evidence);
-            if (a_countRetry) Repeat::Ended(d->id, a_run.elapsed);   // a spawn-gate refusal is about the place: its own cap (kRefusalCap) retires it
+            if (a_countRetry) Repeat::Ended(d->id, a_run.elapsed);
+            else Repeat::Refused(d->id);   // a spawn-gate refusal is about the place: its own budget closes the test, not the run limit
             if (retireWord) {
                 Retire(d, a_id, retireWord, retireWhy);
                 LogPending(std::format("after {} was retired", d->id).c_str(), false);
@@ -773,7 +777,7 @@ namespace MFO::SelfTest {
                 for (const auto& d : Reg()) order.push_back(&d);
                 const auto tries = [](const TestDef* t) {
                     const auto a = g_attempts.find(t->id), f = g_refusals.find(t->id);
-                    return (a == g_attempts.end() ? 0 : a->second) + (f == g_refusals.end() ? 0 : f->second);
+                    return (a == g_attempts.end() ? 0 : a->second) + (f == g_refusals.end() ? 0 : f->second.total);
                 };
                 // The measuring session (MeasureStats.h PickRank): the census, the hiding tests, then the repeated tests round by round.
                 std::stable_sort(order.begin(), order.end(), [&](const TestDef* x, const TestDef* y) {
@@ -907,6 +911,7 @@ namespace MFO::SelfTest {
                 }
                 if (ack) {
                     g_gateRefused.erase(r.def->id);
+                    Calc::RunBegan(g_refusals[r.def->id]);
                     r.fixturesReady = true;
                     r.fixtureNote   = ack->note;
                     r.startedAt     = Clock::now();
