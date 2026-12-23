@@ -5221,6 +5221,7 @@ Verbatim: "F9 SEV-5 (backlog) Load.h ReadPoise / World.h:940: without the table 
 Verbatim: "F10 SEV-5 (backlog) ship_state does not ask that posturecheck ran: a --stages list without it ships unchecked."
 
 ### MFO-B1119 SEV-3 (coder of the posture fix round; TASK, native, a dev build) log when a fighter's own AI raises and drops his guard
+CLOSED on `feat/deck-measure` (the line is written, `selftest/Measure.cpp` `[own-guard]`, sampled every frame; NOT field-run: the Deck numbers are still to be read).
 The simulator's `ownGuard` holds two labelled models (one try per 0.75 s of his last blow, held at most 2.5 s) fitted to two followers of one Deck session. One session with this line settles both. Wanted, passive, dev build only, no hook: from the per-follower poll and for his current target, a line at each change of the actor's blocking state: `[own-guard] <id> start|end t=<ms> held=<ms> shield=<0|1> stamina=<n> target=<id> dist=<n> targetFacing=<deg> targetSwing=<0|1> owner=<engine|MFO>` (owner = MFO while its own Block hold stands), and one count a fight of melee hits met and blocked, for him and for his target. The poll is coarse (133 ms), enough for holds of a second. Read from it: guards a minute, the spread of the holds, the share that ends early and at which distance.
 
 ### MFO-B1120 SEV-4 (coder of the posture fix round) how often the engine asks for a guard, and the guard as an answer to a blow, are not read
@@ -5285,5 +5286,6 @@ So EQ-5 filters the candidates by `ArmorIsBetter` (or already worn in that slot)
 
 ### MFO-B1142 SEV-4 (review-orders-reason-2.md, against bc313872) `strict.reorder` from round 2: the release can hit his walk to the reachable point
 `selftest/TestsStrictOrders.cpp:755`. NOT COUNTED, at worst RETRY, never a false PASS. Fix: wait until he stands there first.
+CLOSED on `feat/deck-measure` (`At::Arrive`: the next round waits for phase Standing, 40 s at most; NOT field-run).
 
 ### MFO-B1143 SEV-5 (review-orders-reason.md F7) no test drives the bar itself

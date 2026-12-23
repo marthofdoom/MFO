@@ -31,6 +31,7 @@
 #include "iaus/SkillGrant.h"  // progression auto skill points + auto perk order (fix/progression-auto-skill, marth 11-30)
 #include "selftest/StrictJudge.h" // the movement self-tests' pure judging rules (strict.* melee legs, run.*)
 #include "selftest/EquipJudge.h"
+#include "selftest/MeasureStats.h" // the Deck measuring build's pure parts (spread, line budget, pass rule, repeat plan)
 #include "../gpu/dllequiv/ViewOf.h"  // MFO-B1002: the kernel views' defaults against the host structs' (the one comparison, shared with the dllequiv fuzz)
 
 #include <limits>
@@ -5140,6 +5141,66 @@ namespace {
     }
 }   // namespace
 
+// The Deck measuring build's pure parts (native/selftest/MeasureStats.h).
+static void MeasureStatsRows() {
+    namespace C = MFO::SelfTest::Calc;
+    std::printf("\nDeck measuring (selftest/MeasureStats.h)\n");
+    const auto row = [](bool a_ok, const char* a_what) {
+        std::printf("  %s %s\n", a_ok ? "ok  " : "FAIL", a_what);
+        if (!a_ok) ++g_failed;
+    };
+    {
+        const auto s = C::SpreadOf({ 5, 1, 3, 2, 4, 6, 7, 8, 9, 10, 11 });
+        row(s.n == 11 && s.mean == 6.0f && s.min == 1.0f && s.med == 6.0f && s.p90 == 10.0f && s.max == 11.0f, "spread of 1..11: mean 6, median 6, p90 10");
+        const auto one = C::SpreadOf({ 4.5f });
+        row(one.n == 1 && one.min == 4.5f && one.med == 4.5f && one.p90 == 4.5f && one.max == 4.5f, "spread of one value: all of them it");
+        row(C::SpreadOf({}).n == 0, "spread of nothing: n 0");
+    }
+    {
+        C::LineBudget b{ 10.0f, 20.0f, 20.0f };
+        int took = 0;
+        for (int i = 0; i < 100; ++i) took += b.Take(0.0) ? 1 : 0;
+        row(took == 20 && b.dropped == 80, "line budget: the burst, then dropped and counted");
+        for (int i = 0; i < 100; ++i) took += b.Take(1.0) ? 1 : 0;
+        row(took == 30, "line budget: one second refills the rate");
+    }
+    row(C::RoughlyThere(true, 900.0f, 420.0f), "pass rule: set off, came within 500 of a far point");
+    row(!C::RoughlyThere(true, 900.0f, 501.0f), "pass rule: never within 500: FAIL");
+    row(!C::RoughlyThere(false, 400.0f, 400.0f), "pass rule: no attempt: FAIL");
+    row(C::RoughlyThere(false, 20.0f, 20.0f), "pass rule: he stood there already");
+    row(C::RoughlyThere(true, 400.0f, 200.0f) && !C::RoughlyThere(true, 400.0f, 300.0f), "pass rule: a short order has to halve the way");
+    {
+        const auto* g = C::RepeatOf("strict.goto");
+        row(g && g->legs == 4 && C::RepeatOf("dev.ray_census") == nullptr, "repeat plan: goto gives 4 legs a run, the census is not repeated");
+        C::Tally t;
+        int runs = 0;
+        while (!C::Over(t, *g) && runs < 100) {
+            C::RunStarted(t);
+            for (int i = 0; i < g->legs; ++i) C::Leg(t, i % 2 == 0);
+            C::RunEnded(t, 60.0f);
+            ++runs;
+        }
+        row(runs == 5 && t.counted == 20 && t.passed == 10 && t.failed == 10, "repeat plan: 5 goto runs give 20 counted legs");
+        C::Tally dead;
+        runs = 0;
+        while (!C::Over(dead, *g) && runs < 100) { C::RunStarted(dead); C::RunEnded(dead, 1.0f); ++runs; }
+        row(runs == C::kRepeatTuning.emptyRow, "repeat plan: runs with no leg close the test");
+        C::Tally slow;
+        C::RunStarted(slow);
+        C::Leg(slow, true);
+        C::RunEnded(slow, C::kRepeatTuning.testSec);
+        row(C::Over(slow, *g) != nullptr, "repeat plan: the time limit closes the test");
+        C::Tally trickle;
+        runs = 0;
+        while (!C::Over(trickle, *g) && runs < 100) { C::RunStarted(trickle); if (runs % 2 == 0) C::Leg(trickle, true); C::RunEnded(trickle, 1.0f); ++runs; }
+        row(runs == C::MaxRuns(*g), "repeat plan: the run limit closes a test that trickles");
+        C::Tally a, b;
+        a.counted = 4;
+        b.counted = 1;
+        row(C::Round(b) < C::Round(a), "repeat plan: the test furthest behind goes first");
+    }
+}
+
 int main() {
     std::printf("IAUS core harness (card I2). Curves and weights = DefaultTuning() (native/iaus/Catalogue.cpp).\n");
     MageLowMagickaFireWeak();
@@ -5182,6 +5243,7 @@ int main() {
     SkillGrantRows();
     ViewDefaults();
     SelfTestJudgeRows();
+    MeasureStatsRows();
     MoveClaimRows();
     MoveOrderRuleRows();
     CostCapRows();

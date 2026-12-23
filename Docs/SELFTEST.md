@@ -166,7 +166,15 @@ inert temp row) AND served by the IAUS with the posture layer and the tested fam
 through `SelfTest::RunNote`. They are quiet tests. The verdict is `Judge::JudgeRun`. An end by "combat ended", "he left
 the point's cell space" or "actor gone" is never a run failure (`Judge::EndSaysNothing`; `run.ground` also when he is out of combat at the step's end).
 
-**Residue lines:** `[residue] <name>=<value> n=<count> build=<sha> apmf=<abi>` (speed lines end in `gait=<state>`): arriveSec, arriveDist, arriveError
+**The pass rule of a movement leg (marth 2026-12-23; `MeasureStats.h` `RoughlyThere`).** PASS = he set off and came within 500 u of the point (a leg
+that starts inside 500 u must also halve the way), even if a swing or a stagger throws him off after. FAIL = no attempt, or he never came near. It decides
+the Stand legs (`stand_*`, `keep`, the middle leg of `free`) and the arrival of every `goto`, `kite` excepted, and `run_under_order` part; the older marks
+(share inside R, max distance, attack rate, arrival time, stop error) are printed as `marks missed` and decide nothing. Unchanged: a dropped, ended or
+replaced order still FAILs, `release` keeps its own question (does he fight again), `kite`, `blocked` and `reorder` keep their verdicts. A blocked line to
+the foe no longer voids a bow leg. A stagger or a block recoil, and 0.5 s after it, is left out of the held time and the leg clock.
+
+**Residue lines:** `[residue] <name>=<value> n=<count> build=<sha> apmf=<abi>` (speed lines then `gait=<state>`, then ` min= med= p90= max=` of the
+samples; `walkBackSec`, speeds and `shotStop` carry their samples, a one-value line repeats it, a mean without samples carries none): arriveSec, arriveDist, arriveError
 (in arrive radii of 24 u), startDelay, blockedShare (orders with a counted block / orders), kiteSpeed and strafeSpeed (u/s backing away / across), shotStop (seconds of travel one shot costs), standDrift, walkBackSpeed, walkBackSec, runSpeed.<road>. `build` is the commit read at CMake configure time.
 
 ### MANUAL (listed, counted in ALL DONE, never run)
@@ -340,3 +348,30 @@ The same dev DLL can put a follower into a class by hand: `[Debug] sDevClassEqui
 * Runs on the pump worker from `SelfTest::Tick` (`Runner.cpp`, `DevClassEquipTick`), once per entry per game load, as soon as the follower is a live managed follower and `Classes::Active()`. `ClearAll` (every load) re-arms it.
 * It unlocks with `SetUnlocked`, equips through `Classes::EquipClass` (card C12, the road the board card C10 will use, so the class's default or remembered gambit tables are laid down too and `[classes] ... -> <class> -- combat table ...` lines follow), and levels with `ApplyLevel`. Several entries for ONE follower apply in order in the same tick, which walks a class switch (for example `Lydia|...:knight:1,Lydia|...:warrior:1,Lydia|...:knight:1`). Log lines (all WARN): `[classes] DEV equip ...`.
 * A release DLL has no `sDevClassEquip`, no `DevClassEquipTick` and no `[classes] DEV equip` string.
+
+## 13. The Deck measuring session (dev builds only)
+
+Load the save and leave it running. Everything is passive: main-thread reads and log lines, no hook, no write, nothing saved.
+
+**Order of play.** `dev.ray_census` once (out of combat), then the ten strict movement tests again and again until each has 20 counted legs, then the
+rest of the registry. `selftest/Repeat.cpp` holds the plan's state, `MeasureStats.h` the plan: `kRepeat` (test, legs a run), `kRepeatTuning` (target 20,
+rounds of 10%, a test closes after `MaxRuns` runs, 4 runs in a row with no leg, or 30 min of runs; everything closes at 180 min of runs). The test
+furthest behind goes first; followers take turns. Counts are per load (a load starts them again). TO ADD a repeated test: a row of `kRepeat` and a
+`Repeat::Leg` call where its leg is judged. Lines: `[session] START`, one after every run, one with every test's count every 5 min, and last
+`[session] COMPLETE`. Stored results of earlier sessions are counted apart (`this load:` in the totals).
+
+| Tag | One line per | Fields to know |
+|---|---|---|
+| `[hit]` | weapon hit on a follower or on a follower's current target | 300 ms later: `sp` / `hp` = the last sample before > first after (`gap` ms apart), `stag` / `recoil` then and `after`, `guard` still up, `hd[...]` = HitData (1.6.1170 only; `none` = it did not name this pair) |
+| `[own-guard]` | change of blocking state; one summary a fight | `owner=MFO` while a Block hold stands |
+| `[push]` | stagger, recoil, knockdown, own attack | `moved`, `dir` (degrees off his heading at the start, + right), `peak`, gap to his target before > after |
+| `[weapon-out]` | weapon leaving a drawn hand | `cause` disarmed / bound-ended / spell-in-hand / other-item-in-hand / hand-empty / swapped, `by` mfo-cast / mfo-block / foe / unknown |
+| `[no-start]` | move order not under way after 3 s, or gone before it was | `cause` = Harbinger's `notCarriedWhy` name (`none` = it gave none) |
+| `[foe-cover]` | episode of a foe behind something solid; one summary a fight | 3 heights of his standing body from the follower's eye, about twice a second; `by` foe / follower / both / pushed / unknown |
+| `[hide-ray]`, `[hide-sum]` | tested hiding place and foe; hiding search | each height: `L<layer>@<fraction> ref base n=<passes>` or `clear`; first 8,000 per game session |
+| `[census]` | point pair of `dev.ray_census` | the same three heights |
+| `[measure]` | minute | lines written, lines dropped by the budget |
+
+**Cost.** Measure lines are capped at 40 a second (160 burst; dropped ones are counted). `[hide-ray]` / `[hide-sum]` and `[census]` are outside that cap
+and bounded by 8,000 lines a game session and 1,000 lines once.
+
