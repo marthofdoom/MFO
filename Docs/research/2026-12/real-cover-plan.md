@@ -336,3 +336,7 @@ Conflicts:
 2. Foes and cover in the simulator: they get the same physics in any case. Should they also SEEK cover? Recommendation: NOT YET. Vanilla foes
    rarely do, and a simulator foe smarter than the game's would train followers for fights that do not happen. RC-G1 logs how often a foe ends
    a fight behind something. If that is common on the Deck, it joins the chaos slice as a measured spread.
+
+## Owner's rulings 2026-12-23 (they answer section 7)
+1. Ducking uses the sneak pose. A Harbinger crouch facet only if it reads wrong on the Deck.
+2. Enemies: "No, MFO doesnt touch enemies, and its doubtful they exhibit ideal behaviour. But you can catch them for the sim". No steering of enemies in the game and no ideal cover seeking in the simulator. RC-G1 logs how often and how a foe ends up behind something, and the simulator copies the measured spread.

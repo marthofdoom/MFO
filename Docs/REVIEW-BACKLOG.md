@@ -5272,6 +5272,9 @@ CLOSED: `tools/iaus_sim/Dress.h` `GearPiece` and `GearEffect` carry them beside 
 ### MFO-B1134 SEV-4 (review-eq2-fix.md, against 2bd513e3) unknown `*Fight` facts are safe but not neutral. EQ-5
 `KGear.h:164`: an unknown `healthFight` counts as 0.33 while the simulator plays 0.7. EQ-5 fills every fact or refuses `fromWearer`. What actor value 134 holds on NPCs is unverified (one Deck log line), and a race with flag bit 19 has share 1.
 
+### MFO-B1135 SEV-3 (owner's ruling 2026-12-23, review F6 of SG-3; TASK, native) a mage with a class must not cast below the player's price
+"No cast without the full price." Today `scheduler/CombatScan.cpp` (about :1603) forces a class follower's stance with no look at his magicka, the dry latch (about :1614 to :1628, on `GateCost`) is asked only of a follower without a class, and his own AI compares with the engine's lower price (iaus-sim-v4.md 34.6). Wanted: with a class too, a spell he cannot pay in full is not offered to his own AI, a cheaper one he can pay stays allowed, and with none he does what a sensible mage does (potion, distance, weapon) until his magicka is back. No flip-flop at the edge (hysteresis as the latch has it). Then the simulator's `World.h` `StyleOf` latch covers classes too, as a ship row. Before round 2.
+
 ### MFO-B1136 SEV-4 (coder of EQ-3) the level a follower joined at is a guess, and it moves his pools
 `Dress.h` `kDress.joinLevel` = 15: before it a follower's pools are his record's, after it the class split's. Three followers on the field's `[hms]` lines joined at 14 or later. A lower number takes health from every class (the extra health an NPC gets a level is withheld from then on). Close it with the join levels of more field logs, before EQ-4 prices health.
 
