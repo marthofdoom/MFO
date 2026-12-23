@@ -273,6 +273,7 @@ namespace Sim {
         float potH = 100, potM = 100, potS = 100;
         float potDur[3] = { 0, 0, 0 };   // health / magicka / stamina: 0 = the potion restores at once, else pot* per second for this many seconds (the record's duration)
         int   staffIdx = -1;
+        float base[3] = {}, perLevel[3] = {};   // his pools by his record: at level 1, and what a level adds (Dress.h SplitHms)
     };
 
     template <class T> const T& LadderAt(const std::vector<T>& v, int level, float top = 0.75f) {
@@ -305,6 +306,7 @@ namespace Sim {
             c.hW = (1 - q) * c.hW / th + q * m.hW / tm; c.mW = (1 - q) * c.mW / th + q * m.mW / tm; c.sW = (1 - q) * c.sW / th + q * m.sW / tm; }
         a.name = "Follower"; a.race = rc.edid; a.level = level; const float L1 = static_cast<float>(level - 1), tot = std::max(1.0f, c.hW + c.mW + c.sW);
         a.hp = rc.hp + L1 * (r.hpPerLevel + r.hmsPerLevel * c.hW / tot); a.mp = rc.mp + L1 * r.hmsPerLevel * c.mW / tot; a.sp = rc.sp + L1 * r.hmsPerLevel * c.sW / tot;
+        fb.base[0] = rc.hp; fb.base[1] = rc.mp; fb.base[2] = rc.sp; fb.perLevel[0] = r.hpPerLevel + r.hmsPerLevel * c.hW / tot; fb.perLevel[1] = r.hmsPerLevel * c.mW / tot; fb.perLevel[2] = r.hmsPerLevel * c.sW / tot;
         a.hpR = rc.hpR; a.mpR = rc.mpR; a.spR = rc.spR; a.unarmed = rc.unarmed; a.run = rc.run > 40 ? rc.run : 370; a.mass = rc.mass > 0 ? rc.mass : 1;
         float wsum = 0; for (float w : c.skillW) wsum += w; wsum = std::max(1.0f, wsum);
         for (std::size_t i = 0; i < 18; ++i) { float boost = 0; for (const auto& bo : rc.boosts) if (bo.first == static_cast<int>(i) + 6) boost = static_cast<float>(bo.second);

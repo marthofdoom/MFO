@@ -8,6 +8,7 @@
 // TO ADD A SWITCH: its row in shipped/ship_rows.py, one line in kSwitches below, `ship_table.py --write`. The check refuses a switch that has only one of the two.
 #include "iaus_sim/ShippedGame.h"
 #include "iaus_sim/World.h"
+#include "iaus_sim/Dress.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -30,6 +31,7 @@ namespace Sim::Ship {
     inline constexpr const char* kPostureWords[] = { "off", "list", "all" };
     inline constexpr const char* kBreakWords[] = { "off", "model" };
     inline constexpr const char* kOwnWords[] = { "lab", "engine" };
+    inline constexpr const char* kJudgeWords[] = { "shipped", "fitted" };
     inline const Switch kSwitches[] = {
         SHIP_BOOL("aimBudget", g_t2.aim),
         SHIP_BOOL("aversion", g_t2.aversion),
@@ -45,6 +47,10 @@ namespace Sim::Ship {
         SHIP_BOOL("fillMortal", g_mortalKnown),
         { "fillSpells", true, 0, 1, [] { return g_fillSpells && !g_noEstimates ? 1.0 : 0.0; }, [](double v) { g_fillSpells = v != 0.0; g_noEstimates = false; } },
         SHIP_BOOL("fillSwing", g_fillSwing),
+        // what the fighters wear and where a follower's attribute points go (Dress.h)
+        SHIP_BOOL("gear", g_gear),
+        { "gearJudge", false, 0, 1, [] { return static_cast<double>(g_gearJudge); }, [](double v) { g_gearJudge = static_cast<int>(v); }, kJudgeWords },
+        SHIP_BOOL("hmsSplit", g_hmsSplit),
         SHIP_BOOL("groundRoad", g_groundRoad),
         SHIP_BOOL("lineOfFire", g_v3.lof),
         SHIP_BOOL("hideRoad", g_hideRoad),

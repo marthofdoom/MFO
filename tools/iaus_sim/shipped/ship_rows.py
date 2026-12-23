@@ -68,6 +68,7 @@ ROWS = [
     Row("fBlockHoldSeconds", "fight", sim="blockHold"),
     Row("fTauntDuration", "fight", sim="tauntDuration"),
     Row("fSuppressWindow", "fight", sim="suppressWindow"),
+    Row("bHmsRedistribute", "fight", sim="hmsSplit"),                                # EQ-3: his attribute points go by his class (Dress.h SplitHms, progression/HmsRows.h)
 
     # -- unmodelled: no switch in the simulator (yet) -----------------------------------------------------------------------------
     Row("fMeleeReach", "unmodelled", note="a copy in World.h kReachSeedEdge; the snapshot's own meleeReach default", since=D, lab="200"),
@@ -84,9 +85,8 @@ ROWS = [
     Row("fPriestSunPerSec", "unmodelled", note="class passive (classes/Auras.cpp); not compared with the lab's parked T3+ rows", since=D),
     Row("fSaintHealPerSec", "unmodelled", note="as fPriestSunPerSec", since=D),
     Row("fSaintUndeadPerSec", "unmodelled", note="as fPriestSunPerSec", since=D),
-    Row("bHmsRedistribute", "unmodelled", note="how a follower's pools are built in the game; not compared with the lab's builds", since=D),
-    Row("bHmsCapToPlayerTotal", "unmodelled", note="as bHmsRedistribute", since=D),
-    Row("fHmsSkewMax", "unmodelled", note="as bHmsRedistribute", since=D),
+    Row("bHmsCapToPlayerTotal", "unmodelled", note="the cap at the player's three pools; from the level a follower joins at (Dress.h kDress) it does not bind, so hmsSplit plays without it", since=D),
+    Row("fHmsSkewMax", "unmodelled", note="the pull of a pool he really uses against his class's split: 0 to 3% on the field's [hms] lines, not mirrored by hmsSplit", since=D),
 ]
 
 # A SWITCH OF THE SIMULATOR WITH NO INI KEY: a rule of the engine the lab had wrong, kept switchable so that legacy stays what it was and the fix can be measured alone.
@@ -100,6 +100,8 @@ MODEL = {"costCurve": ("engine", 1, "the engine's skill cost curve (id 26505, ca
          "ownGuardHold": ("2.5", 2.5, "MODEL, a label and not a finding: the cap on how long that guard is held (the engine's fCombatBlockTime* under it), fitted to the Deck's blocked share of 2026-12-22"),
          "ownGuardAsk": ("0.75", 0.75, "MODEL, a label and not a finding: he rolls for that guard once per so many seconds of his last blow (the engine's tree idles 0.25 s between two tries), fitted like the cap"),
          "posture": ("all", 2, "a posture meter in every world (owner, 2026-12-22): a list's own Chocolate Poise, else LoreRim's figures (Data.h kPostureDefault), labelled; list = the lab before; off = the vanilla stagger model"),
+         "gear": ("on", 1, "EQ-3: followers wear pieces of their list and level, picked by the DLL's own gear judge, and foes wear the enchantments of their records (Dress.h; <World>.gear.json). MODEL: how many pieces he was offered (--gear-k, 4). off = the lab's plain kits. The built-in world has no gear data"),
+         "gearJudge": ("shipped", 0, "the table the judge reads: shipped = GearTuning{} (native/iaus/kernel/KGear.h), what the DLL picks by today; fitted = --gear-set, until gear.txt exists (EQ-5)"),
          "leash": ("confidence", 1, "the pursuit leash is his confidence between fLeashMin and fLeashMax (Confidence.h LeashRadius), times the class factor; lab = 2256 all fight")}
 
 # ONE SWITCH OF THE SIMULATOR FOR SEVERAL KEYS: sim name -> {the keys' values, in ROWS order: the switch's value}. A combination that is not
@@ -157,6 +159,9 @@ CONSTS = [
     ("native/iaus/Engine.cpp", r"\(" + _N + r" \+ 0\.24 \* static_cast<double>\(Temperament\(", 0.88, "Setup.h, the commitment window"),
     ("native/apmf/BlockClaims.cpp", r"kMaxRenewals\s*=\s*" + _N, 1, "Policy.h Family::Block"),
     ("native/apmf/BlockClaims.cpp", r"elapsed < r\.holdS \* " + _N, 0.6, "Policy.h Family::Block (0.4 of the hold left)"),
+    ("native/logistics/Logistics_internal.h", r"kArmorClassBias\s*=\s*" + _N, 2, "Dress.h kDress.classBias"),
+    ("native/logistics/Logistics_internal.h", r"kArmorPerkBias\s*=\s*" + _N, 1.25, "Dress.h kDress.perkBias"),
+    ("native/progression/Hms.cpp", r"award\[p\] = \(D > (1e-4)f\) \? budget \* \(deficit\[p\] / D\) : budget \* eprof\[p\];", 1e-4, "Dress.h SplitHms (the converge rule)"),
     ("native/Concealment.cpp", r"kBlowFlightMs\{ (\d+) \}", 1500, "Policy.h ServiceBlow"),
 ]
 

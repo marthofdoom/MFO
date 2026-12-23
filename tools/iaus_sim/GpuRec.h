@@ -46,7 +46,7 @@ namespace Sim::GpuRec {
         int Spec(const Fight& F, const Body& x) {
             const Data& D = *F.D; const Rules& r = D.rules; const ActorSpec& a = *x.spec; const Ctl* c = x.ctl >= 0 ? &F.ctl[static_cast<std::size_t>(x.ctl)] : nullptr; W0::SpecR s; const Style& st = F.StyleOf(x); const float dt = TM::dt;
             s.level = x.c.level; s.conf = a.conf; s.hpMax = x.c.hpMax; s.mpMax = x.c.mpMax; s.spMax = x.c.spMax;
-            s.hpTick = x.c.hpMax * a.hpR / 100.0f * r.combatHp * dt; s.mpTick = x.c.mpMax * a.mpR / 100.0f * r.combatMp * dt; s.spTick = x.c.spMax * a.spR / 100.0f * r.combatSp * dt;
+            s.hpTick = x.c.hpMax * a.hpR / 100.0f * r.combatHp * dt * a.rateMult[0]; s.mpTick = x.c.mpMax * a.mpR / 100.0f * r.combatMp * dt * a.rateMult[1]; s.spTick = x.c.spMax * a.spR / 100.0f * r.combatSp * dt * a.rateMult[2];
             const float spd = std::max(0.3f, a.melee.Has() ? a.melee.speed : 1.0f); s.swingSec = (!a.melee.Has() ? TM::swingCreature : a.melee.TwoH() ? TM::swing2H : TM::swing1H) / spd; s.powerSec = s.swingSec * TM::powerMult;
             s.hit = WeaponDamage(r, a, a.melee, false); s.hitPower = WeaponDamage(r, a, a.melee, true); s.hitBow = WeaponDamage(r, a, a.ranged, false); s.powCost = PowerStamina(r, a.melee);
             s.drawSec = a.ranged.anim == 9 ? TM::crossbowReload : TM::bowNock + r.bowDraw / std::max(0.3f, a.ranged.speed) * 0.6f; s.reach = F.Reach(x); s.run = a.run; s.radius = EnvRadius(x); s.mass = a.mass;

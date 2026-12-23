@@ -51,6 +51,7 @@ def list_cache(d):
         if not os.path.exists(os.path.join(out, w + ".sim.json")):
             os.symlink(os.path.join(src, w + ".sim.json"), os.path.join(out, w + ".sim.json"))
         json.dump({"list": w, "modsSchema": 2, "poise": {"present": False}, "followerScaling": {"present": False}}, open(os.path.join(out, w + ".combatmods.json"), "w"))
+        json.dump({"schema": 2}, open(os.path.join(out, w + ".gear.json"), "w"))
     return out
 
 
@@ -130,6 +131,11 @@ DEFECTS = [
     ("25 a copied constant moved: the fight's share", lambda d: edit(d, "native/Confidence.h", "kFightMultMax  = 0.90f", "kFightMultMax  = 0.95f"), "World.h ConfidenceOf"),
     ("26 a copied constant moved: a shot's flight", lambda d: edit(d, "native/Concealment.cpp", "kBlowFlightMs{ 1500 }", "kBlowFlightMs{ 2500 }"), "Policy.h ServiceBlow"),
     ("27 a copied constant renamed", lambda d: edit(d, "native/apmf/BlockClaims.cpp", "kMaxRenewals = 1", "kMostRenewals = 1"), "cannot be checked"),
+    ("28 the attribute split switched off in the game", set_ini("bHmsRedistribute", "0", True), "bHmsRedistribute"),
+    ("29 the attribute split's rule changed", lambda d: edit(d, "native/progression/Hms.cpp", "budget * (deficit[p] / D) : budget * eprof[p]", "budget * eprof[p] : budget * eprof[p]"), "Dress.h SplitHms"),
+    ("30 the armor bias of the gear pick moved", lambda d: edit(d, "native/logistics/Logistics_internal.h", "kArmorClassBias = 2.0f", "kArmorClassBias = 3.0f"), "kDress.classBias"),
+    ("31 the split bound to the wrong value", lambda d: edit(d, "tools/iaus_sim/ShippedGame.h", '"hmsSplit", 1', '"hmsSplit", 0'), "hmsSplit"),
+    ("32 the gear judge that ships moved in the table alone", lambda d: edit(d, ROWS, '("shipped", 0,', '("shipped", 1,'), "gearJudge"),
     ("20 the MCM settings.ini missing", lambda d: os.remove(os.path.join(d, "out/MCM/Config/MFO/settings.ini")), "out/MCM/Config/MFO/settings.ini"),
 ]
 
@@ -478,6 +484,18 @@ class ShipBinary(unittest.TestCase):
         for mode in ("legacy", "game"):
             r = self.sim("--no-json", "--ship", mode, "--ship-test")
             self.assertRegex(r.stdout, r"SHIP-TEST \d{2,} rows, failed 0")
+
+    def test_the_clothes_and_the_attribute_split(self):
+        """--gear-test (GearTest.h), and what the command line refuses. The built-in world has no gear data: gear on is gear off there."""
+        for mode in ("legacy", "game"):
+            self.assertRegex(self.sim("--no-json", "--ship", mode, "--gear-test").stdout, r"GEAR-TEST \d{2,} rows, failed 0")
+        for bad in (("--gear-swap", "nose=none"), ("--gear-swap", "ring"), ("--gear-set", "nope=1"), ("--gear-k", "-1"), ("--gear-swap", "ring=none"), ("--ship-set", "gear=on,gearJudge=fitted"),
+                    ("--ship-set", "gear=on", "--gear-set", "goldTie=1"), ("--ship-set", "gear=on,gearJudge=fitted", "--gear-set", "fromWearer=1"), ("--ship-set", "gear=on", "--gear-file", "/nonexistent.gear.json")):
+            self.sim(*bad, "--classes", "mage", "--seeds", "1", "--fights", "1", "--no-json", rc=2)
+        a = ("--no-json", "--classes", "mage-off", "--fights", "6", "--seeds", "1,2")
+        body = lambda *x: [l for l in self.sim(*(a + x)).stdout.splitlines() if l.startswith("SEED")]
+        self.assertEqual(body("--ship-set", "gear=on"), body())
+        self.assertNotEqual(body("--ship-set", "hmsSplit=on"), body())
 
     def test_two_switches_say_what_one_stealth_level_said(self):
         a = ("--no-json", "--classes", "thief", "--fights", "6", "--seeds", "1,2", "--world", "v3")

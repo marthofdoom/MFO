@@ -1977,7 +1977,7 @@ namespace Sim {
         // ── one 30 Hz step of the world (the followers' decision layer is served by the caller's policy) ──
         void Regen(Body& x) {
             const Rules& r = D->rules;
-            float rm[3] = { 1.0f, 1.0f, 1.0f }; bool boosted = false;   // --kits any: a Regenerate potion multiplies the pool's own rate (effect 8), the engine's HealRateMult / MagickaRateMult / StaminaRateMult
+            float rm[3] = { x.spec->rateMult[0], x.spec->rateMult[1], x.spec->rateMult[2] }; bool boosted = rm[0] != 1.0f || rm[1] != 1.0f || rm[2] != 1.0f;   // what he wears (Dress.h) and, --kits any: a Regenerate potion multiplies the pool's own rate (effect 8), the engine's HealRateMult / MagickaRateMult / StaminaRateMult
             for (const Effect& e : x.fx) if (e.kind == 8 && e.until > now && e.av >= 0 && e.av < 3) { rm[e.av] += e.v / 100.0f; boosted = true; }
             if (!boosted) {   // main's arithmetic, untouched
                 if (now >= x.regenAt[0]) x.c.hp = std::min(x.c.hpMax, x.c.hp + x.c.hpMax * x.spec->hpR / 100.0f * r.combatHp * TM::dt);

@@ -407,6 +407,19 @@ class CheckWorld(unittest.TestCase):   # review F8
         T.check_world("L")
         self.assertIn("--list", T.world_args("L"))
         T.check_world("builtin")
+        was = T.shipcfg.STATE["mode"]
+        self.addCleanup(lambda: T.shipcfg.STATE.update(mode=was))
+        T.shipcfg.STATE["mode"] = "game"   # the ship modes dress the fighters: the gear file must be there and of schema 2
+        json.dump({"modsSchema": 2}, open(os.path.join(d, "L.combatmods.json"), "w"))
+        gear = os.path.join(d, "L.gear.json")
+        for text in (None, '{"schema": 1}'):
+            if text:
+                open(gear, "w").write(text)
+            with self.assertRaises(SystemExit) as e:
+                T.check_world("L")
+            self.assertIn("gear.json", str(e.exception))
+        open(gear, "w").write('{"schema": 2}')
+        T.check_world("L")
 
 
 class Gap(unittest.TestCase):
@@ -808,6 +821,7 @@ class PostureCheck(unittest.TestCase):   # posture-and-chaos-plan.md 1.4: the fi
         T.CACHE_DIR = self.dir + "/"
         for w in ("Vanilla", "LoreRim"):
             json.dump({"list": w, "modsSchema": 2, "poise": {"present": w == "LoreRim"}}, open(T.CACHE_DIR + w + ".combatmods.json", "w"))
+            json.dump({"schema": 2}, open(T.CACHE_DIR + w + ".gear.json", "w"))
 
     def tearDown(self):
         T.CACHE_DIR = self.cache
@@ -918,9 +932,16 @@ class PostureCheck(unittest.TestCase):   # posture-and-chaos-plan.md 1.4: the fi
             getattr(T.sha, "cache_clear", lambda: None)()
             T.measure_worth(tab, "Vanilla", 3)   # another table: measured again
             self.assertEqual(len(ran), 2)
+            gear = T.CACHE_DIR + "Vanilla.gear.json"
+            self.assertIn("gear:" + T.sha(gear), json.loads(open(tab + ".inputs").read()))
+            json.dump({"schema": 2, "specs": 5}, open(gear, "w"))
+            getattr(T.sha, "cache_clear", lambda: None)()
+            T.measure_worth(tab, "Vanilla", 3)   # other clothes: measured again
+            self.assertEqual(len(ran), 3)
             T.shipcfg.STATE["mode"] = "legacy"
             T.measure_worth(tab, "Vanilla", 3)
             self.assertNotIn("--posture-default", ran[-1])
+            self.assertFalse([x for x in json.loads(open(tab + ".inputs").read()) if str(x).startswith("gear:")])
         finally:
             T.subprocess = was
         seen = []

@@ -18,6 +18,8 @@
 #include "iaus_sim/SpotTest.h"    // S2: --spot-test
 #include "iaus_sim/LootCli.h"     // SIM V4 batch L: looting in the fight world (--loot-*)
 #include "iaus_sim/CostTest.h"    // SG-3, what a spell costs: --cost-test
+#include "iaus_sim/GearReport.h"  // what the followers wear: a gear=on run's header, --gear-report
+#include "iaus_sim/GearTest.h"    // EQ-3, the clothes and the attribute split: --gear-test
 #include "iaus_sim/ShipTest.h"    // SG-4, the stealth switches, the fills, the leash, the numbers: --ship-test
 #include "iaus_sim/UtilTest.h"    // the tune's follow-up round: --util-test
 #include "iaus/Iaus_internal.h"   // detail::SetFor: which considerations a family reads (--list-uses, for the per-class curve search)
@@ -881,8 +883,8 @@ static int RealMain(int argc, char** argv) {
     Loot::Opts lootOpts; std::string lootList;   // SIM V4 batch L
     std::string envFile, envSet, envClass; bool envTest = false, spotTest = false, modeCover = false, modeTest = false, digestTest = false; ModeOpts modeOpts; int modeRun = 0; GenRun gen; bool envList = false, pathGate = false; int pathReport = 0, pathOracle = 0, soloWalk = 0;   // SIM V4
     std::vector<std::string> curveSpecs;
-    int potCalibN = 0; std::string potWorthPath, postureDefault;
-    const char* listPath = nullptr; const char* cmp = nullptr; const char* outBase = nullptr; std::uint64_t seed = 1; int fights = 8, threads = 8; bool optPrefix = false; bool tauntVisible = true, engineCasts = true, estimates = true, scrollRoad = false, g10Sticky = false, legacy = false, mech = false, printClasses = false, printChoosable = false, oracle = false; std::string only, scenario; OracleCfg oc; int trace = -1; std::string jsonPath, label, sets, opt, rowsText, printRows, sneakProfile; bool noJson = false, listParams = false, listUses = false, optRows = false; bool utilGiven = false, kitsGiven = false, protGiven = false, utilTest = false, costTest = false, shipTest = false; bool fightsGiven = false; bool noClassRulings = false; int optFights = 0, optPasses = 2, rowCap = 5, rowEvals = 500, headlineOracle = 0, classOracle = -1, gapScen = 2, gapLuck = 1, ratingN = -1; bool ratingOnly = false, gapDump = false, spellRegret = false, gapIausOnly = false; std::vector<std::string> altSets; int logiN = 0, logiK = 8; std::string logiPolicy = "baseline"; std::string logiUses; bool logiScore = false; int declineN = 0, damageN = 0;
+    int potCalibN = 0; std::string potWorthPath, postureDefault, gearFile, gearReport;
+    const char* listPath = nullptr; const char* cmp = nullptr; const char* outBase = nullptr; std::uint64_t seed = 1; int fights = 8, threads = 8; bool optPrefix = false; bool tauntVisible = true, engineCasts = true, estimates = true, scrollRoad = false, g10Sticky = false, legacy = false, mech = false, printClasses = false, printChoosable = false, oracle = false; std::string only, scenario; OracleCfg oc; int trace = -1; std::string jsonPath, label, sets, opt, rowsText, printRows, sneakProfile; bool noJson = false, listParams = false, listUses = false, optRows = false; bool utilGiven = false, kitsGiven = false, protGiven = false, utilTest = false, costTest = false, shipTest = false, gearTest = false; bool fightsGiven = false; bool noClassRulings = false; int optFights = 0, optPasses = 2, rowCap = 5, rowEvals = 500, headlineOracle = 0, classOracle = -1, gapScen = 2, gapLuck = 1, ratingN = -1; bool ratingOnly = false, gapDump = false, spellRegret = false, gapIausOnly = false; std::vector<std::string> altSets; int logiN = 0, logiK = 8; std::string logiPolicy = "baseline"; std::string logiUses; bool logiScore = false; int declineN = 0, damageN = 0;
     bool printShipped = false; for (int i = 1; i < argc; ++i) printShipped |= !std::strcmp(argv[i], "--print-shipped");
     if (!Ship::Begin(argc, argv, printShipped)) return 2;   // the mode is the base; every argument below moves one thing on top of it
     for (int i = 1; i < argc; ++i) {
@@ -912,6 +914,12 @@ static int RealMain(int argc, char** argv) {
             if (!known || g_residue.selectorLag < 0.05f) { std::fprintf(stderr, "--residue <name>=<v >= 0>:"); for (const ResidueRow& r : kResidue) std::fprintf(stderr, " %s (%g, %g to %g, %s)", r.name, static_cast<double>(Residue{}.*r.f), static_cast<double>(r.lo), static_cast<double>(r.hi), r.by); std::fprintf(stderr, "\n"); return 2; } }
         else if (!std::strcmp(argv[i], "--move-caps") && i + 1 < argc) { const std::string v = std::string(",") + argv[++i] + ","; g_moveCaps.kite = v.find(",kite,") != std::string::npos; g_moveCaps.disengage = v.find(",disengage,") != std::string::npos; if (v.find(",strict,") == std::string::npos) { std::fprintf(stderr, "--move-caps strict[,kite][,disengage]\n"); return 2; } }
         else if (!std::strcmp(argv[i], "--ship") && i + 1 < argc) ++i;                    // read by Ship::Begin
+        else if (!std::strcmp(argv[i], "--gear-file") && i + 1 < argc) gearFile = argv[++i];               // Dress.h: <list>.gear.json when it is not beside the .sim.json
+        else if (!std::strcmp(argv[i], "--gear-k") && i + 1 < argc) { g_gearK = std::atoi(argv[++i]); if (g_gearK < 0) { std::fprintf(stderr, "--gear-k: 0 or more pieces a slot\n"); return 2; } }
+        else if (!std::strcmp(argv[i], "--gear-set") && i + 1 < argc) { if (!SetGearTable(argv[++i])) return 2; }   // the table of gearJudge=fitted
+        else if (!std::strcmp(argv[i], "--gear-swap") && i + 1 < argc) { if (!SetGearSwap(argv[++i])) return 2; }   // the subject's one slot, for EQ-4
+        else if (!std::strcmp(argv[i], "--gear-test")) gearTest = true;   // GearTest.h (rows; exit 1 on a failed row)
+        else if (!std::strcmp(argv[i], "--gear-report") && i + 1 < argc) gearReport = argv[++i];            // GearReport.h
         else if (!std::strcmp(argv[i], "--posture-default") && i + 1 < argc) postureDefault = argv[++i];   // LoreRim.combatmods.json: the race and weapon tables a world without a posture meter of its own is given under posture=all (Load.h ApplyPosture). Unused otherwise
         else if (!std::strcmp(argv[i], "--ship-set") && i + 1 < argc) { if (!Ship::Set(argv[++i])) return 2; }
         else if (!std::strcmp(argv[i], "--print-shipped")) {}                             // answered after the arguments
@@ -1126,7 +1134,7 @@ static int RealMain(int argc, char** argv) {
         else { std::fprintf(stderr, "usage: run.sh [--list sim.json] [--curve <class>:<family>.<cons>.<param>=<v>] [--seed N] [--fights N] [--threads N] [--compare baseline] [--baseline out] [--taunt-visible] [--no-engine-casts] [--g10-sticky] [--classes legacy|real|slug,slug] [--profiles mech] [--print-classes] [--scenario all|name,name [--oracle [--oracle-k N] [--oracle-h S] [--no-ext]] [--trace N]] [--json path|--no-json] [--label text] [--class-oracle N] [--gap-scenarios N] [--rating N] [--rating-only] [--seeds a,b,c] [--opt p,q [--opt-passes N] [--opt-fights N] [--opt-class slug]]\n"); return 2; } }
     if (printShipped) { Ship::Print(); return 0; }
     estimates = !g_noEstimates;
-    const bool sayLater = g_posture == 2 && !listParams && !listUses;   // the line then names the posture meter the world was given, so its data is read first
+    const bool sayLater = (g_posture == 2 || g_gear) && !listParams && !listUses;   // the line then names the posture meter the world was given, so its data is read first
     if (!sayLater) std::fprintf(stderr, "%s\n", Ship::Line().c_str());   // every run says which game it played (stderr: stdout of --ship legacy stays byte for byte)
     if (listParams) { ListParams(); return 0; }
     if (listUses) {   // one line per (family, consideration) the catalogue scores: what a per-class curve override can reach (tools/iaus_sim/edge_search.py wide)
@@ -1155,7 +1163,9 @@ static int RealMain(int argc, char** argv) {
     if (Logi::g_logiConsumables && (logiUses.empty() || !Logi::LoadUses(logiUses))) { std::fprintf(stderr, "--logi-consumables needs a readable --logi-uses <file> (the combat world's uses per fight, CONSUSE)\n"); return 2; }
     Data Dm = listPath ? LoadData(listPath) : BuiltinData();
     if (!ApplyPosture(Dm, postureDefault)) return 2;
-    Ship::g_ship.world = PostureLabel(Dm); if (sayLater) std::fprintf(stderr, "%s\n", Ship::Line().c_str());
+    if (!LoadGear(Dm, listPath ? listPath : "", gearFile, [](const Data& d, const ActorSpec& a) { return PowerOf(d, a, nullptr); })) return 2;   // Dress.h
+    Ship::g_ship.world = PostureLabel(Dm); if (const std::string g = GearLabel(Dm); !g.empty()) Ship::g_ship.world += (Ship::g_ship.world.empty() ? "" : "+") + g;
+    if (sayLater) std::fprintf(stderr, "%s\n", Ship::Line().c_str());
     // The potion-worth table of this world: the committed built-in one, a list's own (--potion-worth <file>), or the older fixed rate.
     // A list run WITHOUT its table is refused a silent fallback: it prices potions with the built-in world's worth and says so in the headline.
     if (!potWorthPath.empty()) { const auto sl = potWorthPath.find_last_of('/'); g_potTag = "+potworth=" + (sl == std::string::npos ? potWorthPath : potWorthPath.substr(sl + 1)); }
@@ -1179,6 +1189,9 @@ static int RealMain(int argc, char** argv) {
     if (printChoosable) { std::string l; for (const SimClass& c : allClasses) if (c.choosable) l += (l.empty() ? "" : ",") + c.name; std::printf("%s\n", l.c_str()); return 0; }
     if (costTest) return RunCostTest(D, allClasses);   // CostTest.h
     if (shipTest) return RunShipTest(D, allClasses);   // ShipTest.h
+    if (gearTest) return RunGearTest(D, allClasses);   // GearTest.h
+    if (!gearReport.empty()) { std::vector<SimClass> v; for (const SimClass& c : allClasses) if (gearReport == "all" ? RunsAsCell(c) : ("," + gearReport + ",").find("," + c.name + ",") != std::string::npos) v.push_back(c);
+        if (v.empty()) { std::fprintf(stderr, "no class matches --gear-report %s\n", gearReport.c_str()); return 2; } GearHeader(D, v, seed, true); return 0; }
     if (utilTest) return RunUtilTest(D, allClasses);   // UtilTest.h
     // SIM V4: the places of this run. The fixtures are always loaded (the scenarios name them). --env / --env-set replace what an ordinary fight draws from.
     const bool lootRun = lootOpts.report || lootOpts.oracle || lootOpts.cost || lootOpts.test || !lootOpts.scenario.empty();
@@ -1289,6 +1302,7 @@ static int RealMain(int argc, char** argv) {
     const Rules& r = D.rules;
     std::printf("rules: dmgSkill %.2f..%.2f  armor %.3f/pt max %.0f%% +%.1f%%/piece  armorSkill %.2f..%.2f  power x%.2f  regen(combat) mp %.2f sp %.2f  cost(base %.4f mult %.2f scale %.2f)  hp/level %.1f  toPC x%.2f byPC x%.2f\n",
                 r.dmgSkillMin, r.dmgSkillMax, r.armorScale, r.armorMax, r.armorBasePiece * 100, r.armorSkillLo, r.armorSkillHi, 1 + r.powBonus, r.combatMp, r.combatSp, r.costBase, r.costMult, r.costScale, r.hpPerLevel, r.diffToPC, r.diffByPC);
+    GearHeader(D, classes, seed);   // nothing with gear and hmsSplit off
 
     const int nc = static_cast<int>(classes.size());
     std::vector<Agg> cell(static_cast<std::size_t>(nc * kNB)); std::vector<Agg> rankCell(static_cast<std::size_t>(nc * 5));
