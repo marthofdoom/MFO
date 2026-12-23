@@ -5100,3 +5100,10 @@ Cannot hide a slow program: every launch of an affected batch runs three times a
 
 ### MFO-B1081 SEV-4 (raised against ea3a956e, review-deck-1222.md)
 "storage.material_payment runs on a LOADED follower; the road it stands for is an unloaded one. Not proof of the off-screen case."
+
+### MFO-B1097 SEV-3 (raised against 792e6132, review-sim-ship-cost.md F8) dual casting has no cost in the simulator, and the DLL's multiplier is hard-coded
+"dual cast is not modelled in the sim (engine: x fMagicDualCastingCostMult: 2.8 Vanilla, 3.0 Tuxborn, 2.0 LoreRim). Native note: Loadout.cpp:340 hard-codes 2.8, wrong on both lists. Backlog."
+Not small: the simulator has no two-hand cast at all, so its strength, the perk and the claim on both hands come with it. Fix in the DLL: read the game setting live, as `CostParity.cpp` reads its six.
+
+### MFO-B1098 SEV-4 (sim-ship-cost fix round) a concentration ward's effect does not end with its stream in the simulator
+`World.h ReleaseCast`: the effect is laid for its lab duration at the release, `StreamStep` bills the seconds. A ward that ends dry after 3 s keeps protecting him. Fix: end the armor buff in `EndStream`, under the game's costs only.
