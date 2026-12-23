@@ -4780,7 +4780,13 @@ static void SelfTestJudgeRows() {
     row(J::KiteArrived(1.0f, 20.0f, 0.5f, 1.0f, 4, 4, 0.9f, 0, 4.0f) == L::Invalid, "kite: 0.5 s of travel says nothing: INVALID");
     row(J::KiteRowShort(1, 9.0f, 4.0f) && !J::KiteRowShort(2, 9.0f, 4.0f) && !J::KiteRowShort(0, 3.9f, 4.0f), "kite: the row owes the rate over its summed travel");
     row(J::KiteRowUntested(0, 3.9f, 4.0f) && !J::KiteRowUntested(1, 3.9f, 4.0f) && !J::KiteRowUntested(0, 4.0f, 4.0f), "kite: no shot in less than one window of travel is untested, not a PASS");
-    row(J::KiteArrived(21.0f, 20.0f, 0.0f, 1.0f, 0, 0, 0.9f, 0, 4.0f) == L::Fail, "kite: not arrived in 20 s: FAIL");
+    row(J::KiteArrived(21.0f, 20.0f, 0.0f, 1.0f, 0, 0, 0.9f, 0, 4.0f) == L::Fail, "kite: not arrived in 20 s: FAIL (a mark)");
+    // The owner's near rule over a leg's marks (Judge::Ruled): kite, goto and run_under_order are ruled by it.
+    row(J::Ruled(L::Fail, true, 900.0f, 420.0f) == L::Pass, "near rule: marks missed (not arrived in time), set off and came within 500: PASS");
+    row(J::Ruled(L::Fail, true, 400.0f, 200.0f) == L::Pass && J::Ruled(L::Fail, true, 400.0f, 300.0f) == L::Fail, "near rule: started inside 500, halving the way decides");
+    row(J::Ruled(L::Pass, false, 400.0f, 400.0f) == L::Fail, "near rule: no attempt: FAIL whatever the marks say");
+    row(J::Ruled(L::Pass, true, 900.0f, 700.0f) == L::Fail, "near rule: ended nowhere near: FAIL");
+    row(J::Ruled(L::Invalid, true, 900.0f, 0.0f) == L::Invalid, "near rule: a leg that measured nothing stays INVALID");
     row(J::PendingWaits(1, 0.25f, 2.0f) && !J::PendingWaits(1, 2.5f, 2.0f) && !J::PendingWaits(3, 0.25f, 2.0f), "order: Pending is waited out for 2 s only");
     row(J::LogWhole(5000, 1000, 4000) && !J::LogWhole(5001, 1000, 4000) && !J::LogWhole(900, 1000, 4000), "log: past the cap or shorter than the mark: not judged");
     row(J::LiveTimeout(true, 0) == J::Unanswered::Waiting && J::LiveTimeout(false, 1) == J::Unanswered::NoAnswer &&

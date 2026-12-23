@@ -3,6 +3,8 @@
 // state: tools/iaus_harness/harness.cpp includes it and tables the rules. TO RETUNE: the callers' tuning tables (kT / kR); the numbers
 // come in as arguments here.
 
+#include "selftest/MeasureStats.h"   // RoughlyThere (pure too)
+
 #include <cmath>
 #include <cstdint>
 #include <initializer_list>
@@ -126,6 +128,11 @@ namespace MFO::SelfTest::Judge {
     [[nodiscard]] constexpr Leg GoToArrived(float a_sec, float a_limit, float a_stopErr, float a_maxStop, float a_walked, float a_startDist) {
         if (a_walked < 0.5f * a_startDist) return Leg::Invalid;
         return a_sec <= a_limit && a_stopErr <= a_maxStop ? Leg::Pass : Leg::Fail;
+    }
+    // THE OWNER'S PASS RULE over a movement leg's older marks: they are data, near decides. A leg that measured nothing stays that.
+    [[nodiscard]] constexpr Leg Ruled(Leg a_marks, bool a_setOff, float a_startD, float a_bestD) {
+        if (a_marks == Leg::Invalid) return a_marks;
+        return Calc::RoughlyThere(a_setOff, a_startD, a_bestD) ? Leg::Pass : Leg::Fail;
     }
     // Kite: arrived inside a_maxSec, travelled long enough to say anything, the face on the foe, one shot per whole a_perShot s of travel.
     [[nodiscard]] constexpr Leg KiteArrived(float a_sec, float a_maxSec, float a_travelSec, float a_minTravelSec, int a_facingTicks, int a_travelTicks,

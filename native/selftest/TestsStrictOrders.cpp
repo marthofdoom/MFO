@@ -417,10 +417,10 @@ namespace MFO::SelfTest {
         Judge::Leg Movement(const ORun& r, Judge::Leg a_marks, std::string& a_numbers) {
             if (a_marks == Judge::Leg::Invalid) return a_marks;
             const bool setOff = r.walked > kT.stepMoved;
-            const bool ok = Calc::RoughlyThere(setOff, r.startD, r.bestD);
+            const auto ruled  = Judge::Ruled(a_marks, setOff, r.startD, r.bestD);
             a_numbers = std::format("nearest {:.0f}u{}{}; ", r.bestD, setOff ? "" : " (no attempt)",
                                     a_marks == Judge::Leg::Fail ? " [marks missed]" : "") + a_numbers;
-            return ok ? Judge::Leg::Pass : Judge::Leg::Fail;
+            return ruled;
         }
 
         // One GoTo leg's samples and verdict.
@@ -710,6 +710,8 @@ namespace MFO::SelfTest {
             const float step = std::hypot(dx, dy);
             r.prev = p;
             r.have = true;
+            r.bestD = std::min(r.bestD, p.GetDistance(r.goal));   // the owner's near rule reads both (Movement)
+            if (step < 1500.0f * dt) r.walked += step;
             const int  shotsBefore = r.atk.shots;
             r.atk.Sample(body.attack);
             if (cur && v.blockedCount) r.blockedOrder = true;
@@ -743,7 +745,7 @@ namespace MFO::SelfTest {
             const bool arrived = cur && v.arrivedCount;
             if (!arrived && r.clock <= kT.kiteSec) return;
             if (!arrived && !cur) return Skip(a_id, r, "the order was not live at its time limit");
-            auto verdict = Judge::KiteArrived(arrived ? r.clock : kT.kiteSec + 1.0f, kT.kiteSec, r.travelSec, kT.kiteMinTravel, r.facingTicks,
+            const auto verdict = Judge::KiteArrived(arrived ? r.clock : kT.kiteSec + 1.0f, kT.kiteSec, r.travelSec, kT.kiteMinTravel, r.facingTicks,
                                                     r.travelTicks, kT.facingShare, r.shots, kT.perShot);
             const auto nums = std::format("{} {:.1f}s from {:.0f}u (dist {:.0f}), travelling {:.1f}s, facing the foe {}/{} ticks, {} shot(s), gen {}",
                                           arrived ? "arrived" : "NOT arrived in", r.clock, r.startD, v.dist, r.travelSec, r.facingTicks, r.travelTicks,
@@ -761,13 +763,15 @@ namespace MFO::SelfTest {
             r.rowTravel += r.travelSec;
             r.rowShots += r.shots;
             std::string rate;
-            if (r.part + 1 == kRows[r.row].parts) {   // the row's rate over all three legs' travel
-                if (verdict == Judge::Leg::Pass && Judge::KiteRowShort(r.rowShots, r.rowTravel, kT.perShot)) verdict = Judge::Leg::Fail;
-                rate = std::format("; row {} shot(s) in {:.1f}s of travel", r.rowShots, r.rowTravel);
-                if (verdict == Judge::Leg::Pass && Judge::KiteRowUntested(r.rowShots, r.rowTravel, kT.perShot))
-                    return Skip(a_id, r, "too little travel to judge the shooting: " + nums + rate);
+            if (r.part + 1 == kRows[r.row].parts) {   // the row's rate over all three legs' travel: data, as the leg's facing and shots are
+                rate = std::format("; row {} shot(s) in {:.1f}s of travel{}", r.rowShots, r.rowTravel,
+                                   Judge::KiteRowShort(r.rowShots, r.rowTravel, kT.perShot)      ? " [marks missed: shot rate]"
+                                   : Judge::KiteRowUntested(r.rowShots, r.rowTravel, kT.perShot) ? " [shooting not seen]"
+                                                                                                 : "");
             }
-            Part(a_id, r, "kite", verdict, nums + rate);
+            auto       text  = nums + rate;
+            const auto ruled = Movement(r, verdict, text);
+            Part(a_id, r, "kite", ruled, text);
             if (!rate.empty()) r.summary += rate;   // Part keeps only the head of the numbers
             ++r.orders;
             r.blockedOrders += r.blockedOrder ? 1 : 0;
