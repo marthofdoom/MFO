@@ -11,6 +11,7 @@ namespace B3 {
     void* CardAlloc(std::size_t n) { void* p = nullptr; return hipMalloc(&p, std::max<std::size_t>(n, 16)) == hipSuccess ? p : nullptr; }
     bool CardPut(void* d, const void* h, std::size_t n) { CK(hipMemcpy(d, h, n, hipMemcpyHostToDevice)); return true; }
     bool CardGet(void* h, const void* d, std::size_t n) { CK(hipMemcpy(h, d, n, hipMemcpyDeviceToHost)); return true; }
+    void* HostPinned(std::size_t n) { void* p = nullptr; return hipHostMalloc(&p, std::max<std::size_t>(n, 16), 0) == hipSuccess ? p : nullptr; }
     void CardFree(void* p) { (void)hipFree(p); }
     double CardFreeGB() { std::size_t a = 0, b = 0; (void)hipMemGetInfo(&a, &b); return static_cast<double>(a) / 1e9; }
     template <class T, class F> inline bool Launched(const char* who, int n, std::uint32_t cap, std::uint32_t& piece, T& t, F&& go) {

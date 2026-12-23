@@ -30,6 +30,10 @@ namespace B3 {
     KERNEL(KAnswer, AnswerO* out) { __shared__ AnswerS s; UNIT; Answer(p, W[id], s, out[id], plant && id % 97 == 0); }
     KERNEL(KClose, Trip* room, CloseO* out) { __shared__ CloseS s; UNIT; Close(p, W[id], s, room + static_cast<std::size_t>(b) * kTrip, out[id], plant && id % 97 == 0); }
 
+    __global__ __launch_bounds__(32) void KMove(const Slot* S, const unsigned char* from, unsigned char* to, const WinK* H, WinK* HT, u32 n) { const u32 b = blockIdx.x; if (b >= n) return; const Slot s = S[b]; const u32* a = reinterpret_cast<const u32*>(from + s.from); u32* o = reinterpret_cast<u32*>(to + s.to); for (u32 i = threadIdx.x; i < s.bytes / 4; i += 32) o[i] = a[i];
+        if (H) { const u32* h = reinterpret_cast<const u32*>(H + b); u32* t = reinterpret_cast<u32*>(HT + b); for (u32 i = threadIdx.x; i < sizeof(WinK) / 4; i += 32) t[i] = h[i]; } }
+    bool CardMove(const Slot* s, const unsigned char* from, unsigned char* to, const WinK* heads, WinK* headsTo, int n) { KMove<<<n, 32>>>(s, from, to, heads, headsTo, static_cast<u32>(n)); CK(hipGetLastError()); CK(hipDeviceSynchronize()); return true; }
+
     std::size_t InBytes(int s) { switch (s) { case sExits: return sizeof(ExitIn); case sReach: return sizeof(ReachIn); case sGen: return sizeof(GenIn); case sOffer: return sizeof(OfferIn); case sRoute: return sizeof(RouteIn); case sLook: return sizeof(LookIn); default: return 0; } }
     std::size_t OutBytes(int s) { switch (s) { case sFreeze: return sizeof(FreezeO); case sExits: return sizeof(ExitO); case sReach: return sizeof(ReachO); case sGen: return sizeof(GenO); case sPool: return sizeof(PoolO); case sOffer: return 4; case sRoute: return sizeof(RouteO); case sAsks: return sizeof(AskO); case sLook: return 1; case sAnswer: return sizeof(AnswerO); default: return sizeof(CloseO); } }
     static void Go(int s, const WinK* W, const PlaceD* PL, const void* in, void* out, Trip* room, u32 at, u32 c, bool plant) {
