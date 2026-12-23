@@ -1,6 +1,7 @@
 // THE DECK MEASURING PART (dev builds only; Docs/SELFTEST.md section 13). Numbers for the combat simulator, gathered from whatever
 // the followers and their foes do, tests or not. Tags: [hit] [own-guard] [push] [weapon-out] [no-start] [foe-cover] [measure].
-// PASSIVE: reads and log lines only. No hook, no engine seat, no write, nothing saved.
+// PASSIVE: reads and log lines only, but for one write: once a self-test session runs, the idle player is filled up when his health falls
+// under Calc::kTopUpShare (TopUpPlayer; damage is restored, no god mode, nothing that stays). No hook, no engine seat.
 //
 // THREADS: everything is sampled and written by ONE closure on the MAIN thread that posts itself again every frame (Frame).
 // The one fact that lives in worker-only state (a follower's own cast in flight, cast/Actuation.h) is read by Tick on the worker
@@ -587,6 +588,25 @@ namespace MFO::SelfTest::Measure {
             g_cover.erase(it);
         }
 
+        // ── the idle player ──
+        std::atomic<bool> g_session{ false };
+        int               g_topUps = 0;    // main thread
+        void TopUpPlayer() {
+            if (!g_session.load()) return;
+            auto* pc = RE::PlayerCharacter::GetSingleton();
+            if (!pc || pc->IsDead() || !pc->Is3DLoaded()) return;
+            auto* avo = pc->AsActorValueOwner();
+            if (!avo) return;
+            const float health = avo->GetActorValue(RE::ActorValue::kHealth);
+            const float max    = avo->GetPermanentActorValue(RE::ActorValue::kHealth) +
+                                 pc->GetActorValueModifier(RE::ACTOR_VALUE_MODIFIER::kTemporary, RE::ActorValue::kHealth);
+            if (!Calc::NeedsTopUp(health, max)) return;
+            const float lost = -pc->GetActorValueModifier(RE::ACTOR_VALUE_MODIFIER::kDamage, RE::ActorValue::kHealth);
+            if (lost <= 0.0f) return;
+            avo->RestoreActorValue(RE::ACTOR_VALUE_MODIFIER::kDamage, RE::ActorValue::kHealth, lost);
+            spdlog::info("[session] player topped up #{}: health {:.0f} of {:.0f}, restored {:.0f}", ++g_topUps, health, max, lost);
+        }
+
         // ── the frame ──
         std::uint64_t      g_epoch = 0;          // main thread
         std::atomic<bool>  g_running{ false };
@@ -597,6 +617,7 @@ namespace MFO::SelfTest::Measure {
             if (a_epoch != g_epoch) return;
             const auto again = [a_epoch] { MainThread::Post([a_epoch]() { Frame(a_epoch); }); };
             if (auto* ui = RE::UI::GetSingleton(); ui && ui->GameIsPaused()) return again();
+            TopUpPlayer();
             const double now = NowMs();
             const auto   snap = Followers::ActiveSnapshot();
             const std::vector<RE::FormID> party = snap ? *snap : std::vector<RE::FormID>{};
@@ -667,7 +688,11 @@ namespace MFO::SelfTest::Measure {
         });
     }
 
+    void SessionOn() { g_session.store(true); }
+
     void Clear() {
+        g_session.store(false);
+        g_topUps = 0;
         ++g_epoch;
         g_running.store(false);
         g_watch.clear();

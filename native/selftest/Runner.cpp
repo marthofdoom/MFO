@@ -1167,6 +1167,7 @@ namespace MFO::SelfTest {
             auto rec = g_followers.find(id);
             if (rec == g_followers.end() || !rec->second.mfoEnabled || !HasRunnerRule(rec->second)) continue;
             live.insert(id);
+            Measure::SessionOn();   // the player is kept alive from here on (the session is unattended)
             StrictKit::TrailSample(a, dt);
             ServiceFollower(a, id, rec->second, dt, orphans);
         }

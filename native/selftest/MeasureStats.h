@@ -75,6 +75,10 @@ namespace MFO::SelfTest::Calc {
         return k[a_mask & 7u];
     }
 
+    // ── THE IDLE PLAYER (nobody is at the pad): under this share of his health he is filled up again.
+    inline constexpr float kTopUpShare = 0.4f;
+    [[nodiscard]] constexpr bool NeedsTopUp(float a_health, float a_max) { return a_max > 0.0f && a_health < kTopUpShare * a_max; }
+
     // ── THE ON-SCREEN MESSAGES (the owner watches nothing but the screen) ──
     inline constexpr int   kSayEveryPct = 10;       // a progress message each time the session passes another tenth
     inline constexpr float kQuietDoneSec = 180.0f;  // repeats through and no run this long (longer than the 120 s refusal delay): complete
