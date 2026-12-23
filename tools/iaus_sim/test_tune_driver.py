@@ -790,11 +790,11 @@ class NewTables(unittest.TestCase):   # tune 2.11.1: one knob = one native membe
 
 class PostureCheck(unittest.TestCase):   # posture-and-chaos-plan.md 1.4: the final table once more with nobody's stagger rules but the engine's
     def setUp(self):
-        self.saved, self.was, self.st = dict(T.SUMMARY), {k: getattr(T, k) for k in ("jmany", "guard_report", "cells", "log")}, dict(T.shipcfg.STATE)
+        self.saved, self.was, self.st = dict(T.SUMMARY), {k: getattr(T, k) for k in ("jmany", "guard_report", "cells", "log", "CFG")}, dict(T.shipcfg.STATE)
         self.a = T.A
         T.SUMMARY.clear()
         T.SUMMARY.update({"stages": {"classes": {"knight": {"kept": ["knight:family.7=0.2"]}, "mage": {"kept": ["mage:0.7.a=0.9"]}}}, "open_decisions": [], "auto_decisions": []})
-        T.shipcfg.STATE["mode"] = "game"
+        T.shipcfg.STATE["mode"], T.CFG = "game", {"train": 8, "hold": 8}
         T.A = types.SimpleNamespace(worlds=["builtin", "Vanilla"], decisions="auto", stages="")
         T.cells, T.log = (lambda: ["knight", "mage", "ranged"]), lambda *a, **k: None
         T.guard_report = lambda w, c, s: {"guarded%": 40.0, "blocked_hits/f": 2.0, "stamina_at_hit%": 55.0, "stamina_paid": 3.0, "breaks/f": 0.1, "breaks%": 5.0, "breaks_all/f": 0.2, "refused/f": 0.3, "cells": 3}
@@ -815,7 +815,7 @@ class PostureCheck(unittest.TestCase):   # posture-and-chaos-plan.md 1.4: the fi
         T.A = self.a
 
     def test_a_table_made_worse_on_purpose_is_flagged_and_its_cell_held(self):
-        """The Block weight of the knight row taken down: he loses in one world. The incumbent and the final table, never one of them twice."""
+        """A knight value that loses in one world. The incumbent and the final table, never one of them twice."""
         self.lose[("Vanilla", "knight")] = -2.0
         T.stage_posturecheck()
         st = T.SUMMARY["stages"]["posturecheck"]

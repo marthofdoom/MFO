@@ -1262,6 +1262,7 @@ RULES = {   # kind -> the rule that replaces asking marth (the text is also in D
     "oracle": "report-only: a ledger row (b-d divergences are not tunable); never a blocker",
     "joint": "the final table must pass the joint gate and the card + potion gates against the shipped table; a failing table is withheld (summary.json ship)",
     "withheld": "a value that loses on re-measure is withheld from the table (summary.json ship.withheld)",
+    "posture": "a cell whose final table loses to the incumbent by 2 se under the vanilla stagger rules (posture=off) has its values held; with none of its own the whole table is held",
     "held-out set": "an accepted set (a class's follow values, the spells stage's values, the whole table at the joint gate) is played start against final on the held-out places and books, on seeds nothing else read; a set worse beyond HOLD_SET_SE se, or with one cell worse beyond the many-comparisons bar, is dropped whole",
     "loot gate": "a loot candidate is refused, and a kept loot table rejected whole, when it commits one more crime or guard-seen take than the shipped table, or when leftRR, goldLeftRR, roadLeft% or dibsNear is worse beyond noise, paired per seed (LOOT_ROW_SE); a kept table that loses value on the held-out places beyond HOLD_SET_SE se, paired per seed, is rejected whole; without held-out places (no --loot-places, or the stops lab) no table is kept",
     "note": "report-only: nothing is written from it; never a blocker",

@@ -5182,3 +5182,27 @@ Until then `sim_ready` is off and the tuner holds every round.
 
 ### MFO-B1106 SEV-5 (coordinator, SG-3 data install) compile_world.py writes its output in an order that can change from run to run
 `Tuxborn.sim.json` `follower.perks.stealth` has a key order that depends on PYTHONHASHSEED (the values are identical), so a rebuild can change the file's hash and with it every result key. Fix: sort it.
+
+### MFO-B1107 SEV-4 (coder of slice A, `feat/sim-posture`) the blocked share is the lab's own, not the list's
+`tools/iaus_sim/World.h` `BlockShare` (0.45 + 0.30 x skill with a shield, 0.30 + 0.20 without). The engine's is `0x140418150` in 1.6.1170: `fShieldBaseFactor` / `fShieldScalingFactor` with the shield's rating, `fBlockWeaponBase` / `fBlockWeaponScaling` with the weapon's damage, x `fBlockPowerAttackMult`, perk entry 0x27, cap `fPlayerMaxResistance`. All of these GMSTs are in the compiled lists already (weapon base .5 LoreRim, .2 Tuxborn, .3 vanilla). It moves every fight with a guard: its own slice.
+
+### MFO-B1108 SEV-5 (coder of slice A) Parrying RPG is not in the simulator
+LoreRim's timed blocks and what they give back. Its plugin was not read.
+
+### MFO-B1109 SEV-5 (coder of slice A) poise perks and the KID file are not in the posture meter
+LoreRim adds poise through perks and keywords on top of race and armor. `extract_combat_mods.py` reads the settings and the race and weapon tables only, so an armored specialist has less posture here than in the game.
+
+### MFO-B1110 SEV-4 (coder of slice A) IAUS cannot see posture
+His and his foe's meter decide whether the next blow staggers. The fact needs a Harbinger reader of Chocolate Poise. The simulator tells IAUS nothing about it either, so nothing is tuned on a fact the game lacks.
+
+### MFO-B1111 SEV-4 (coder of slice A) the GPU bench w0 does not play the cost of a blocked hit, the guard break or the bar on staggers
+Recorded in `tools/gpu/w0/WorldFile.h` `RulesR` (layout `W0WORLD3`, an older file is refused), not read by `w0/World.h`. To close with the re-record of SG-5.
+
+### MFO-B1112 SEV-4 (coder of slice A) how long a poise stagger lasts is the lab's
+`tools/iaus_sim/World.h` `PoiseHit`: 0.5 to 1.5 s by the size of the blow. Chocolate Poise plays its own stagger levels. Break Stagger's shrinking times (4000 ms less 1000 a stagger for an NPC) are in the extract and not played. The Deck lines of the plan's section 5 settle both.
+
+### MFO-B1113 SEV-5 (coder of slice A) how long a foe holds his guard is the lab's
+`tools/iaus_sim/World.h` `StartSwing`: until 0.15 s after the blow. The engine holds it `fCombatBlock*` seconds (LoreRim 1.25 / 2.5 / 5).
+
+### MFO-B1114 SEV-4 (coder of slice A) the stagger part of a blocked hit's cost is 0
+`blockStaggerTerm`. The engine's figure (`0x1407db9e0`, `0x140418260`) is the weapon's stagger x the attack's stagger offset over the target's mass, less the block's resistance. A plain swing's offset is 0, a power attack's is not, so a blocked power attack is too cheap by 5 x that figure. Needs the attack records in the extract, or the Deck line.
