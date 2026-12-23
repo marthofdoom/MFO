@@ -72,7 +72,8 @@ namespace MFO::CostParity {
 
     // WORKER, inside the SpellSink task's PumpTickGate: the engine's AI-fired road just cast `a_spellID` for `a_casterID`. Posts a
     // main-thread top-up of P - E (fire-and-forget) or opens a per-second channel (concentration). Skips an MFO-billed direct cast.
-    void OnObservedCast(RE::FormID a_casterID, RE::FormID a_spellID);
+    // a_logAs: the spell a fire-and-forget bill is NAMED under (a claim's copy is billed as cast and logged as its source); 0 = itself.
+    void OnObservedCast(RE::FormID a_casterID, RE::FormID a_spellID, RE::FormID a_logAs = 0);
 
     // WORKER (the follower sweep): once per call posts one main-thread job that bills the per-second delta of every open animated
     // channel for the elapsed time (capped, none while the game is paused) and closes the ended ones.

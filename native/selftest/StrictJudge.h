@@ -34,15 +34,9 @@ namespace MFO::SelfTest::Judge {
         return a_inside < a_need && a_late > 0;
     }
 
-    // The GENERAL-USE holding marks (marth 2026-12-22: "close enough for general use"; holding one spot firmly in melee is the guarding knight
-    // line's strength). No inside floor unless the leg asks one, never farther than a_maxAllowed, and he walks back: at the leg's end he is not
-    // still out past the time the walk back needs, and no single stretch outside R lasted more than a_most.
-    [[nodiscard]] constexpr bool CameBack(float a_outNowSec, float a_mayBeOutSec, float a_longestOutSec, float a_most) {
-        return a_outNowSec <= a_mayBeOutSec && a_longestOutSec <= a_most;
-    }
-    [[nodiscard]] constexpr bool HeldLoosely(float a_inside, float a_floor, float a_max, float a_maxAllowed, bool a_cameBack) {
-        return a_inside >= a_floor && a_max <= a_maxAllowed && a_cameBack;
-    }
+    // The GENERAL-USE holding mark (marth 2026-12-22: "close enough for general use"; holding one spot firmly in melee is the guarding knight
+    // line's strength): drift of up to a_maxAllowed from the point is fine. No inside share and no walk-back clock.
+    [[nodiscard]] constexpr bool HeldLoosely(float a_max, float a_maxAllowed) { return a_max <= a_maxAllowed; }
 
     // The production end reasons the run tests read (Concealment.cpp Service, apmf/GroundApproach.cpp). A changed text reads RETRY, never PASS.
     inline constexpr std::string_view kEndHiddenOnWay   = "hidden on the way";
@@ -96,6 +90,14 @@ namespace MFO::SelfTest::Judge {
         return a_fails < a_limit && (a_passing + a_fails > 0 || a_asks < a_limit);
     }
     struct RunVerdict { Run v; const char* why; };
+
+    // The searches behind a hide that never started. a_noPoint: searches that had points to test and found none; a_broken: searches that
+    // read nothing or were dropped. NoCover = the place has none (trying again from the same spot says nothing new). Broken = the search itself.
+    enum class Search { On, NoCover, Broken };
+    [[nodiscard]] constexpr Search JudgeSearches(int a_picks, int a_noPoint, int a_broken, int a_min) {
+        if (a_broken >= a_min && a_broken == a_picks) return Search::Broken;
+        return a_noPoint >= a_min && a_noPoint + a_broken == a_picks ? Search::NoCover : Search::On;
+    }
     inline constexpr int kDeniedAttacksFail = 2;   // one may be a swing that began before the claim landed (the strict rows' review B2)
     [[nodiscard]] constexpr RunVerdict JudgeRun(const RunFacts& a) {
         if (!a.started)

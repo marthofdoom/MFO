@@ -8,6 +8,7 @@
 #include "PCH.h"
 #include "State.h"
 #include "selftest/SelfTest.h"
+#include "NavWalk.h"
 
 #include <map>
 #include <unordered_set>
@@ -248,7 +249,7 @@ namespace MFO::SelfTest {
     void                         ClearCarrierState();  // TestsCarrier.cpp: its session caches and every dev carrier wish (called by ClearTestState)
     const std::vector<ManualItem>& CarrierManualItems();   // TestsCarrier.cpp: carrier.save (appended to ManualItems())
 
-    // ── M-1 S2: the strict dev rows (TestsStrict.cpp, StrictKit.cpp, NavSpots.cpp; plan 2026-12 m1-move-order-adoption-plan.md section 4) ──
+    // ── M-1 S2: the strict dev rows (TestsStrict.cpp, StrictKit.cpp, ../NavWalk.cpp; plan 2026-12 m1-move-order-adoption-plan.md section 4) ──
     void                         RegisterStrict();     // TestsStrict.cpp: strict.stand_bow / stand_melee / keep / release / free (called from RegisterAll, after RegisterCarrier)
     void                         StrictTick(float a_dt);   // TestsStrict.cpp, WORKER, every unpaused pump tick (Runner.cpp Tick): the per-tick sampler of a running strict leg
     void                         ClearStrictState();   // TestsStrict.cpp + StrictKit.cpp: every strict run and plan ticket (ClearTestState)
@@ -265,9 +266,9 @@ namespace MFO::SelfTest {
     void                         RegisterEquip();
     void                         EquipTick(float a_dt);
     void                         ClearEquipState();
-    // NavSpots.cpp, MAIN THREAD: navmesh points he can walk to (around obstacles), nearest walk first. a_why = the counts / why none.
-    struct NavPoint { RE::NiPoint3 p{}; float walk = 0.0f; };
-    std::vector<NavPoint>        WalkPoints(RE::Actor* a_from, RE::Actor* a_foe, float a_maxWalk, std::string& a_why);
+    // NavWalk.cpp, MAIN THREAD: navmesh points he can walk to (around obstacles), nearest walk first. a_why = the counts / why none.
+    using NavWalk::NavPoint;
+    using NavWalk::WalkPoints;
 
     // StrictKit.cpp: what every strict row shares (S3's rows use the same kit: no second copy of the point planner, the roles or the shot counter).
     // Nothing here is persisted: the lent items ride the fixture ledger, the plan answers are session maps cleared by ClearStrictState.
@@ -282,6 +283,7 @@ namespace MFO::SelfTest {
         // teammates move) before it says why; roundGapSec: the pause between two searches.
         struct PlanTuning {
             float startMin = 130.0f, startMax = 320.0f, foeGap = 130.0f, playerReach = 1200.0f;
+            float startNear = 1070.0f;   // the strict / run rows start with him this close to the player (playerReach - 130; field 1222b: 720 stalled 9 min)
             float contactMin = 60.0f;
             int   lanePerFrame = 4;
             float retrySec = 4.0f, roundGapSec = 0.5f;
@@ -457,7 +459,7 @@ namespace MFO::SelfTest {
     // false + a_why when refused. Call only after the run's ClassSpec snapshot. WORKER.
     bool ApplyClass(RE::FormID a_follower, const char* a_slug, std::uint8_t a_level, bool a_mastered, std::string& a_why);
     // The IDEAL spawn point: kSpawnAhead units ahead of the follower, on his own heading. SpawnHostile places the foe on the walkable navmesh
-    // point nearest to it (NavSpots.cpp WalkPoints, 1214b), this point itself only when no navmesh is read. MAIN THREAD.
+    // point nearest to it (NavWalk.cpp WalkPoints, 1214b), this point itself only when no navmesh is read. MAIN THREAD.
     inline constexpr float kSpawnAhead = 700.0f;
     RE::NiPoint3 SpawnPointFor(RE::Actor* a_follower);
     // true = the situation is safe for a spawned hostile; else a short reason. MAIN THREAD.

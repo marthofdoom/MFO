@@ -22,7 +22,7 @@ marth 2026-11-10 (v2, this document):
 3. **Add ONE rule to ONE follower:** open the board on him, **Combat** page, add a rule, set **DO** to **"DEV: run self-tests"**, keep it enabled. The WHEN cell is not read.
 4. **Play normally or just stand around.** Stand somewhere quiet and open (a field, a road): **not in a town, inn or house** (it refuses there), nobody essential or friendly nearby. Each pending test sets itself up, runs, judges, cleans up and logs. Do not open menus for long (a paused game freezes the run).
 5. **Read the result:** `grep '\[selftest\]' MFO.log`. The last line when everything is judged is
-   `[selftest] ALL DONE: PASS n, FAIL n, MANUAL n (ids), INFO n`. If some test is waiting on an input the runner cannot supply (no class add-on, no second ally, no Harbinger), the same line is printed as `ALL RUNNABLE DONE: ... | BLOCKED n: <id> (needs ...)` once everything else is judged.
+   `[selftest] ALL DONE: PASS n, FAIL n, MANUAL n (ids), INFO n`. If some test is waiting on an input the runner cannot supply (no class add-on, no second ally, no Harbinger), the same line is printed as `ALL RUNNABLE DONE: ... | BLOCKED n: <id> (needs ...)` once everything else is judged. While a test can still start the runner says `WAITING on <follower>: n test(s): <reason> (count)` instead, once per change of reasons.
    The log also lists, after each load and after each completion, which tests are still pending and why, and one `MANUAL` line per thing a human has to look at, with the exact thing to look at.
 
 To run them again: `Data/SKSE/Plugins/MFO_SelfTest.ini`, section 7.
@@ -235,7 +235,7 @@ and starved the rest. What the RUNNER now guarantees for every test, with no opt
 * **No starvation.** The pick takes the test with the FEWEST attempts this load first; a test that has never run always goes before a re-try.
 * **A finite timeout.** `Register()` refuses (ERROR, first pump tick) a test whose timeout is not finite, > 0 and <= `kMaxTimeoutSec` (900 s), or
   that has no `ref` / `needs` text.
-* **A real fight for every spawn run.** The foe is placed on the follower's walkable navmesh (`NavSpots.cpp WalkPoints`, nearest to the old
+* **A real fight for every spawn run.** The foe is placed on the follower's walkable navmesh (`NavWalk.cpp WalkPoints`, nearest to the old
   straight-ahead point, walk 0.6-1.5 x 700 u), and the fight is started BOTH ways (the foe on him, him on the foe; exclusive mode gates his own
   engage-on-sight). A follower still never in combat when the walk-up grace ends is a **FIXTURE** RETRY judged by the runner, before `step()`
   could misread it as "the fight ended".

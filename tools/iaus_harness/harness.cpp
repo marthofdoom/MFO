@@ -18,6 +18,7 @@
 #include "iaus/Disengage.h"  // card G3: the pure questions the disengage gate asks
 #include "iaus/Reposition.h" // batch I: spell range, back-off, hidden step
 #include "iaus/ClassCurves.h" // per-class curve rows (ruling Q-class-curves)
+#include "cast/BoundKeep.h"    // the conjured weapon in his hand: kept or let go
 #include "cast/PartyGap.h"   // anim-residue A1: the party-fight hold rule
 #include "apmf/CastGuardBits.h"   // MFO-B872 11: the ch.25 guard bits
 #include "apmf/MoveOrderRules.h"
@@ -4800,10 +4801,23 @@ static void SelfTestJudgeRows() {
             J::LogLines("order #7 took over\nthe point MOVED\n", { "order #7 took over", "the point MOVED" }) == 0,
         "log clause: every part on ONE line");
     // The general-use holding marks (marth 2026-12-22), on the 12-22 Deck figures.
-    row(J::CameBack(0.0f, 1.2f, 9.2f, 15.0f) && !J::CameBack(4.0f, 2.5f, 4.0f, 15.0f) && !J::CameBack(0.0f, 1.0f, 16.0f, 15.0f), "held loosely: still out past the walk back, or one stretch too long, did not come back");
-    row(J::HeldLoosely(0.876f, 0.80f, 213.0f, 500.0f, true) && !J::HeldLoosely(0.79f, 0.80f, 213.0f, 500.0f, true), "keep: 87.6% passes the 80% floor, 79% does not");
-    row(J::HeldLoosely(0.454f, 0.0f, 300.0f, 500.0f, true) && !J::HeldLoosely(0.454f, 0.0f, 501.0f, 500.0f, true) && !J::HeldLoosely(0.9f, 0.0f, 213.0f, 500.0f, false),
-        "stand_melee: no inside floor, never past 500, walks back");
+    row(J::HeldLoosely(364.0f, 500.0f) && J::HeldLoosely(500.0f, 500.0f) && !J::HeldLoosely(501.0f, 500.0f),
+        "general holding: up to 500 units of drift is close enough");
+    // The hide searches behind a run that never started (review F5 of 14b638f4).
+    row(J::JudgeSearches(5, 5, 0, 5) == J::Search::NoCover && J::JudgeSearches(7, 5, 2, 5) == J::Search::NoCover, "searches: five that looked and found none = no hiding place here");
+    row(J::JudgeSearches(5, 0, 5, 5) == J::Search::Broken, "searches: five with nothing to test = a broken search, never a missing hiding place");
+    row(J::JudgeSearches(1, 1, 0, 5) == J::Search::On && J::JudgeSearches(6, 5, 0, 5) == J::Search::On, "searches: one empty search, or one that found a point, says nothing yet");
+    // The conjured weapon (cast/BoundKeep.h, review F1 of 14b638f4). The rule index is "standing" throughout, as for IAUS postures (one rank).
+    {
+        namespace B = MFO::BoundKeep;
+        B::Served s;
+        row(B::Keeps(s, 1, false, true) && B::Keeps(s, 1, false, true), "bound: the melee rule that already stood when he conjured the bow does not take it");
+        row(B::Keeps(s, 1, true, true) && B::Keeps(s, 1, true, false), "bound: a ranged rule is served by the bow");
+        row(!B::Keeps(s, 1, false, true), "bound: the posture flips to melee after the bow has served = he lets it go, standing hold or not");
+        row(B::Keeps(s, 2, false, true), "bound: a newly conjured weapon starts unserved");
+        B::Served n;
+        row(!B::Keeps(n, 1, false, false), "bound: a melee rule that has newly come true takes it at once");
+    }
     // strict.deny_staff / strict.bow_quiver (selftest/EquipJudge.h) on lines of the 12-22 Deck APMF.log (the Harbinger without S1 / S2).
     namespace E = MFO::SelfTest::EquipJudge;
     const std::string deny = "[10:59:09.103] [info] [apmf][equip-obs] actor=00015D09 item=8007A79B op=equip path=CombatNode site=38894+0x170 ret=877F1B q=1 f=0 s=1 a=0 tls=0 cat=Left owned=0 black=1 eslot=L verdict=deny name='Staff of Hailstones'\n";
@@ -4830,6 +4844,12 @@ static void SelfTestJudgeRows() {
     row(E::BowLeg(bf).v == E::V::Fail, "bow_quiver: one release in 40 s of clear lane: FAIL");
     bf.laneSec = 10.0f;
     row(E::BowLeg(bf).v == E::V::Retry, "bow_quiver: lane mostly blocked: RETRY");
+    bf.laneSec = 40.0f; bf.releases = 9; bf.count = E::kNoEquipLine;
+    row(E::BowLeg(bf).v == E::V::Pass, "bow_quiver: no equip line, 9 shots from 40 arrows: the count clause is skipped");
+    bf.releases = 1; bf.laneSec = 5.0f; bf.legSec = 5.0f;
+    row(E::BowLeg(bf).v == E::V::Retry, "bow_quiver: no equip line and one shot: RETRY");
+    bf.count = 2; bf.carried = 2; bf.releases = 2; bf.laneSec = 6.0f; bf.legSec = 6.0f;
+    row(E::BowLeg(bf).v == E::V::Pass, "bow_quiver: two arrows there, both shot: PASS");
 }
 
 // M1 (S5a): the ch.24 precedence table (native/apmf/MoveClaim.h) against the pairwise code it replaced. The expected values are read from

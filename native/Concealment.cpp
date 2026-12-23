@@ -5,6 +5,7 @@
 #include "Config.h"
 #include "Followers.h"          // IsTrackedFast: the any-thread FormID mirror the hit sink filters on (#74)
 #include "MainThread.h"
+#include "NavWalk.h"             // the hide search's candidates
 #include "Sightline.h"           // PointSeenNow: MFO's own ray from a foe's eye to a point
 #include "apmf/APMFBridge.h"     // the disengage drive (H3), FindStandPoint, the G1 stance claim
 #include "selftest/SelfTest.h"   // dev builds only: DevRoadOpen (the run.* tests)
@@ -24,10 +25,14 @@
 #include <unordered_set>
 
 // Card G3. The header has the contract. What each constant is sized from:
-//   kRing / kBearings     the candidates: 12 bearings on two rings around him. FindEmptySpace walks a straight chest-height
-//                         ray from him, so every candidate is a point he can walk to in a line (a corner, a pillar, a
-//                         rock, a doorway). Points around a second corner are NOT found (a stated limit).
-//   kPerFrame             candidates tested per frame: at most 4 x (one FindEmptySpace of <= 14 rays + 6 foes x 3 rays).
+//   kHideMin/MaxWalk      the HIDE candidates: navmesh points (NavWalk.h) this far from him, so a spot AROUND a rock or a corner is
+//                         a candidate too. They are thinned to kHideSpread apart and tested nearest walk first; the first hidden one
+//                         is taken. (Field 1222b: 24 fixed spots on two rings found nothing in 341 picks, beside real cover.)
+//   kHideRaysPerPick/Frame  the hide pick's ray bound, charged at the worst case (3 rays per foe per candidate): at most 756 rays
+//                         a pick and 108 a frame, under the 24 x (14 + 18) = 768 and 4 x 32 = 128 of the ring pick it replaces.
+//   kRing / kBearings     the FLEE and BACK-OFF candidates: 12 bearings on two rings around him. FindEmptySpace walks a straight
+//                         chest-height ray from him, so each is a point he can walk to in a line.
+//   kPerFrame             ring candidates tested per frame.
 //   kRepickMs / kFreshMs  one pick per 1.5 s per follower at most; an answer is used for 3 s (he and the foes move).
 //   kRunMaxMs             the run's ceiling. 600 u at the engine's run speed is under 2 s; 10 s covers a path around
 //                         furniture. Past it the run is a FAILURE, said out loud (principle 7), never retried silently.
@@ -63,6 +68,15 @@ namespace MFO::Concealment {
         constexpr float kRing[2]  = { 320.0f, 600.0f };
         constexpr int   kCandidates = kBearings * 2;
         constexpr int   kPerFrame = 4;
+        constexpr float kHideMinWalk = 160.0f;
+        constexpr float kHideMaxWalk = 700.0f;
+        constexpr float kHideSpread  = 100.0f;    // candidates at least this far apart
+        constexpr float kHideGroundReach   = 64.0f;   // the down ray under a hidden point: this far above and below it
+        constexpr float kHideGroundOff     = 32.0f;   // the real ground may differ from the navmesh by this much, else the point is not taken
+        constexpr int   kHideMaxTested     = 96;
+        constexpr int   kHideMaxPerFrame   = 12;
+        constexpr int   kHideRaysPerPick   = 756;
+        constexpr int   kHideRaysPerFrame  = 108;
         constexpr std::size_t kMaxFoes = 6;
         constexpr float kClearance  = 40.0f;    // the free radius wanted around the point
         constexpr float kMinMove    = 160.0f;   // a walk clamped by a wall beside him is not a move
@@ -161,11 +175,14 @@ namespace MFO::Concealment {
             float                   nearestNow = 0.0f;   // flee: his own distance to the nearest foe when the pick began
             std::uint64_t           epoch = 0;
             int                     next = 0;
-            int                     standable = 0, hidden = 0, seen = 0, unknown = 0, tooNear = 0, offLeash = 0, noMove = 0;
+            int                     standable = 0, hidden = 0, seen = 0, unknown = 0, tooNear = 0, offLeash = 0, noMove = 0, badGround = 0, tooDeep = 0;
+            int                     walked = -1;           // a Hide: the points the navmesh read gave (-1 = not read yet)
             bool                    have = false;
             RE::NiPoint3            best{};
             float                   bestCost = 0.0f;
             float                   bestFoeDist = 0.0f;   // flee: the nearest-foe distance of the best point (the farthest wins)
+            std::vector<NavWalk::NavPoint> cand;           // a Hide's candidates, nearest walk first (read on the pick's first frame)
+            std::string             nav;                   // ... and what the navmesh read said
         };
 
         void Finish(const std::shared_ptr<Job>& a_job, const char* a_abort) {
@@ -185,10 +202,16 @@ namespace MFO::Concealment {
 #ifdef MFO_DEV_SELFTEST
             SelfTest::RunNote(a_job->follower, SelfTest::RunEv::Pick, KindName(a_job->kind),
                               a_abort ? std::string(a_abort)
+                              : a_job->kind == Kind::Hide
+                                      ? fmt::format("{}: {} navmesh points, {} candidates: tested {}, hidden {}, seen {}, ray unknown {}, no ground {}, deep water {}, beside "
+                                                    "someone {}, outside the leash {}, no real move {}; navmesh: {}",
+                                                    a_job->have ? "point" : "NO point", a_job->walked, a_job->cand.size(), a_job->standable, a_job->hidden, a_job->seen,
+                                                    a_job->unknown, a_job->badGround, a_job->tooDeep, a_job->tooNear, a_job->offLeash, a_job->noMove, a_job->nav)
                                       : fmt::format("{}: standable {}, hidden {}, seen or too little gain {}, ray unknown {}, beside a foe {}, outside the leash {}, no real move {}",
                                                     a_job->have ? "point" : "NO point", a_job->standable, a_job->hidden, a_job->seen, a_job->unknown, a_job->tooNear,
                                                     a_job->offLeash, a_job->noMove),
-                              a_abort || !a_job->have);
+                              a_abort || !a_job->have,
+                              a_abort ? SelfTest::kPickAborted : a_job->kind == Kind::Hide && a_job->walked <= 0 ? SelfTest::kPickNothingRead : 0u);
 #endif
             if (a_abort)
                 spdlog::info("[conceal] {:08X}: pick dropped ({})", a_job->follower, a_abort);
@@ -223,17 +246,36 @@ namespace MFO::Concealment {
                              a_job->follower, kRing[1], a_job->foes.size(), kCandidates, a_job->standable, a_job->tooNear, a_job->seen,
                              a_job->offLeash, a_job->noMove);
             else if (a_job->have)
-                spdlog::info("[conceal] {:08X}: concealment point {:.0f},{:.0f},{:.0f} ({:.0f}u from him), hidden from all {} foe(s) by "
-                             "MFO's own rays | {} candidates: standable {}, hidden {}, seen {}, ray unknown {}, beside a foe {}, "
-                             "outside the leash {}, no real move {}",
+                spdlog::info("[conceal] {:08X}: concealment point {:.0f},{:.0f},{:.0f} ({:.0f}u of walk), hidden from all {} foe(s) by "
+                             "MFO's own rays | {} candidates, {} tested: hidden {}, seen {}, ray unknown {}, no ground {}, deep "
+                             "water {} | left out: beside a foe or one of the party {}, outside the leash {}, no real move {} | navmesh: {}",
                              a_job->follower, a_job->best.x, a_job->best.y, a_job->best.z, a_job->bestCost, a_job->foes.size(),
-                             kCandidates, a_job->standable, a_job->hidden, a_job->seen, a_job->unknown, a_job->tooNear,
-                             a_job->offLeash, a_job->noMove);
+                             a_job->cand.size(), a_job->standable, a_job->hidden, a_job->seen, a_job->unknown, a_job->badGround,
+                             a_job->tooDeep, a_job->tooNear, a_job->offLeash, a_job->noMove, a_job->nav);
             else
-                spdlog::info("[conceal] {:08X}: NO concealment point within {:.0f}u ({} foe(s)) | {} candidates: standable {}, hidden "
-                             "{}, seen {}, ray unknown {}, beside a foe {}, outside the leash {}, no real move {}",
-                             a_job->follower, kRing[1], a_job->foes.size(), kCandidates, a_job->standable, a_job->hidden,
-                             a_job->seen, a_job->unknown, a_job->tooNear, a_job->offLeash, a_job->noMove);
+                spdlog::info("[conceal] {:08X}: NO concealment point within {:.0f}u of walk ({} foe(s)) | {} candidates, {} tested: "
+                             "hidden {}, seen {}, ray unknown {}, no ground {}, deep water {} | left out: beside a foe or one of the party {}, outside the leash {}, no "
+                             "real move {} | navmesh: {}",
+                             a_job->follower, kHideMaxWalk, a_job->foes.size(), a_job->cand.size(), a_job->standable, a_job->hidden,
+                             a_job->seen, a_job->unknown, a_job->badGround, a_job->tooDeep, a_job->tooNear, a_job->offLeash, a_job->noMove, a_job->nav);
+        }
+
+        // MAIN THREAD. Where the others of the party are or are about to be: every loaded follower's own spot, the point a run of
+        // another one goes to, and a hiding point just picked for another one (his run starts a tick later).
+        std::vector<RE::NiPoint3> TeamSpots(RE::FormID a_self) {
+            std::vector<RE::NiPoint3> out;
+            if (const auto party = Followers::ActiveSnapshot())
+                for (const RE::FormID id : *party) {
+                    if (id == a_self) continue;
+                    if (auto* a = RE::TESForm::LookupByID<RE::Actor>(id); a && !a->IsDead() && a->Is3DLoaded()) out.push_back(a->GetPosition());
+                }
+            const auto now = Clock::now();
+            std::scoped_lock lk(g_mx);
+            for (const auto& [id, r] : g_runs)
+                if (id != a_self && r.phase != Phase::None) out.push_back(r.point);
+            for (const auto& [id, p] : g_picks)
+                if (id != a_self && p.valid && p.kind == Kind::Hide && now - p.at < kFreshMs) out.push_back(p.point);
+            return out;
         }
 
         // MAIN THREAD. kPerFrame candidates, then itself again on the next frame until all are tested.
@@ -295,6 +337,67 @@ namespace MFO::Concealment {
                 MainThread::Post([a_job]() { PickStep(a_job); });
                 return;
             }
+            if (a_job->kind == Kind::Hide) {
+                const int rays = 3 * static_cast<int>(foes.size());   // the worst case of one candidate
+                const auto team   = TeamSpots(a_job->follower);
+                const auto shared = [&](const RE::NiPoint3& a_pt) {
+                    return std::any_of(team.begin(), team.end(), [&](const RE::NiPoint3& q) { return q.GetDistance(a_pt) < kHideSpread; });
+                };
+                // Water over a crouched man's head is no place to hide. His cell's own water plane (a plain cell read; none indoors).
+                const auto* cell  = f->GetParentCell();
+                const float water = cell ? cell->GetExteriorWaterHeight() : -RE::NI_INFINITY;
+                if (a_job->next == 0 && a_job->cand.empty()) {
+                    RE::Actor* nearest = foes.front();
+                    for (RE::Actor* foe : foes)
+                        if (foe->GetPosition().GetDistance(me) < nearest->GetPosition().GetDistance(me)) nearest = foe;
+                    // The cheap checks first, then thinned (nearest walk first).
+                    std::vector<NavWalk::NavPoint> kept;
+                    const auto walk = NavWalk::WalkPoints(f, nearest, kHideMaxWalk, a_job->nav);
+                    a_job->walked   = static_cast<int>(walk.size());
+                    for (const auto& n : walk) {
+                        const RE::NiPoint3 pt = n.p;
+                        if (n.walk < kHideMinWalk || me.GetDistance(pt) < kMinMove) { ++a_job->noMove; continue; }
+                        if (pc && leash > 0.0f && pc->GetPosition().GetDistance(pt) > leash - kLeashMargin) { ++a_job->offLeash; continue; }
+                        if (water > pt.z + height * 0.65f) { ++a_job->tooDeep; continue; }
+                        bool beside = shared(pt) || (pc && pc->GetPosition().GetDistance(pt) < kClearance);
+                        for (RE::Actor* foe : foes) beside = beside || foe->GetPosition().GetDistance(pt) < kMinFoeDist;
+                        if (beside) { ++a_job->tooNear; continue; }
+                        if (std::any_of(kept.begin(), kept.end(), [&](const NavWalk::NavPoint& k) { return k.p.GetDistance(pt) < kHideSpread; })) continue;
+                        kept.push_back(n);
+                    }
+                    // Over the ray bound: every k-th, so the far ones are still tried.
+                    const std::size_t room = static_cast<std::size_t>(std::clamp(kHideRaysPerPick / rays, 1, kHideMaxTested));
+                    if (kept.size() > room)
+                        for (std::size_t i = 0; i < room; ++i) a_job->cand.push_back(kept[i * kept.size() / room]);
+                    else
+                        a_job->cand = std::move(kept);
+                }
+                const int perFrame = std::clamp(kHideRaysPerFrame / rays, 1, kHideMaxPerFrame);
+                for (int n = 0; n < perFrame && a_job->next < static_cast<int>(a_job->cand.size()); ++n, ++a_job->next) {
+                    const NavWalk::NavPoint& c = a_job->cand[a_job->next];
+                    if (shared(c.p)) { ++a_job->tooNear; continue; }   // taken since the list was made
+                    ++a_job->standable;
+                    bool seen = false, unknown = false;
+                    for (RE::Actor* foe : foes) {
+                        const auto ps = Sightline::PointSeenNow(foe, c.p, height);
+                        if (ps == Sightline::PointSight::Seen) { seen = true; break; }
+                        if (ps == Sightline::PointSight::Unavailable) { unknown = true; break; }   // never read as hidden
+                    }
+                    if (seen) { ++a_job->seen; continue; }
+                    if (unknown) { ++a_job->unknown; continue; }
+                    // The navmesh can lie off the real ground, and a point under a slope reads as hidden.
+                    float ground = 0.0f;
+                    if (!Sightline::GroundAtNow(f, c.p, kHideGroundReach, ground) || std::fabs(ground - c.p.z) > kHideGroundOff) { ++a_job->badGround; continue; }
+                    ++a_job->hidden;
+                    a_job->have     = true;   // the nearest hidden point: the shortest time in the open
+                    a_job->best     = { c.p.x, c.p.y, ground };
+                    a_job->bestCost = c.walk;
+                    return Finish(a_job, nullptr);
+                }
+                if (a_job->next >= static_cast<int>(a_job->cand.size())) return Finish(a_job, nullptr);
+                MainThread::Post([a_job]() { PickStep(a_job); });
+                return;
+            }
             if (a_job->flee && a_job->next == 0) {
                 float nearest = (std::numeric_limits<float>::max)();
                 for (RE::Actor* foe : foes) nearest = (std::min)(nearest, foe->GetPosition().GetDistance(me));
@@ -311,37 +414,18 @@ namespace MFO::Concealment {
                 const float cost = me.GetDistance(pt);
                 if (cost < kMinMove) { ++a_job->noMove; continue; }
                 if (pc && leash > 0.0f && pc->GetPosition().GetDistance(pt) > leash - kLeashMargin) { ++a_job->offLeash; continue; }
-                if (a_job->flee) {
-                    // A flee needs no cover: a point standing clearly farther from every foe than he does now. `seen` counts
-                    // the points that gain too little.
-                    float nearest = (std::numeric_limits<float>::max)();
-                    for (RE::Actor* foe : foes) nearest = (std::min)(nearest, foe->GetPosition().GetDistance(pt));
-                    if (nearest < kMinFoeDist) { ++a_job->tooNear; continue; }
-                    if (nearest < a_job->nearestNow + kFleeGain) { ++a_job->seen; continue; }
-                    ++a_job->hidden;
-                    if (!a_job->have || nearest > a_job->bestFoeDist) {   // the farthest from the foes
-                        a_job->have        = true;
-                        a_job->best        = pt;
-                        a_job->bestCost    = cost;
-                        a_job->bestFoeDist = nearest;
-                    }
-                    continue;
-                }
-                bool beside = false, seen = false, unknown = false;
-                for (RE::Actor* foe : foes) {
-                    if (foe->GetPosition().GetDistance(pt) < kMinFoeDist) { beside = true; break; }
-                    const auto ps = Sightline::PointSeenNow(foe, pt, height);
-                    if (ps == Sightline::PointSight::Seen) { seen = true; break; }
-                    if (ps == Sightline::PointSight::Unavailable) { unknown = true; break; }   // never read as hidden
-                }
-                if (beside) { ++a_job->tooNear; continue; }
-                if (seen) { ++a_job->seen; continue; }
-                if (unknown) { ++a_job->unknown; continue; }
+                // A flee needs no cover: a point standing clearly farther from every foe than he does now. `seen` counts
+                // the points that gain too little.
+                float nearest = (std::numeric_limits<float>::max)();
+                for (RE::Actor* foe : foes) nearest = (std::min)(nearest, foe->GetPosition().GetDistance(pt));
+                if (nearest < kMinFoeDist) { ++a_job->tooNear; continue; }
+                if (nearest < a_job->nearestNow + kFleeGain) { ++a_job->seen; continue; }
                 ++a_job->hidden;
-                if (!a_job->have || cost < a_job->bestCost) {   // the nearest hidden point: the shortest time in the open
-                    a_job->have     = true;
-                    a_job->best     = pt;
-                    a_job->bestCost = cost;
+                if (!a_job->have || nearest > a_job->bestFoeDist) {   // the farthest from the foes
+                    a_job->have        = true;
+                    a_job->best        = pt;
+                    a_job->bestCost    = cost;
+                    a_job->bestFoeDist = nearest;
                 }
             }
             if (a_job->next >= kCandidates) return Finish(a_job, nullptr);

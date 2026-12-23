@@ -69,6 +69,7 @@ namespace MFO::SelfTest {
             AttackSampler atk;
             std::optional<std::uint64_t> mark;
             bool          flipped = false, added = false, absent = false, inRedo = false, heldBefore = false;
+            bool          emptied = false;        // bow leg 1: his quiver ran dry (the leg ends there)
             int           redo = 0, arrows = 0, arrowsBefore = -1, count = J::kNoEquipLine, releases = 0, releases2 = 0;
             std::string   legA, note;
         };
@@ -104,6 +105,7 @@ namespace MFO::SelfTest {
             r.lastHeld = -1.0f;
             r.laneSec = r.legSec = r.badFoeSec = r.gap = r.longestGap = 0.0f;
             r.releases = 0;
+            r.emptied = false;
             r.atk = AttackSampler{};
         }
         void Enter(Run& r, Phase p) {
@@ -273,6 +275,9 @@ namespace MFO::SelfTest {
             r.arrowsBefore = static_cast<int>(c.s->n[0]);
             if (r.foe) Sightline::Want(c.id, { r.foe }, Sightline::Basis::Own);
             if (r.phase == Phase::Start) {
+                // A redo starts on a full quiver again: the leg before it shot some away.
+                if (const int want = kArrowsLent + std::max(0, r.arrowsBefore), have = CountItem(c.follower, Arrow()); r.redo > 0 && have < want)
+                    PostArrows(c.id, want - have);
                 if (!Declare(c.id, kBowCats, {}, { Entry(Bow(), APMF_API::kEquipSlot_Default) }))   // no arrows yet: a worn one is taken off
                     return Step::Retry("the ch.17 declaration could not be sent");
                 Enter(r, Phase::WornOff);
@@ -293,7 +298,7 @@ namespace MFO::SelfTest {
                 return Step::Continue();
             }
             if (r.phase == Phase::A) {
-                if (r.t < kE.bowLeg) return Step::Continue();
+                if (r.t < kE.bowLeg && !r.emptied) return Step::Continue();
                 J::BowFacts f;
                 if (r.mark)
                     if (const auto log = HarbingerLogFrom(*r.mark)) {
@@ -399,6 +404,11 @@ namespace MFO::SelfTest {
             }
             if (r.phase != Phase::A && r.phase != Phase::Quiver) continue;
             r.releases += shot;
+            // An empty quiver ends leg 1: the time after it is no gap and no lane time.
+            if (r.phase == Phase::A && r.arrows > 0 && r.releases > 0 && CountItem(a, Arrow()) == 0) {
+                r.emptied = true;
+                continue;
+            }
             r.legSec += a_dt;
             if (!live || dist < kE.onTop) r.badFoeSec += a_dt;
             const bool lane = fighting && dist >= kE.onTop && Sightline::CheckWithin(id, r.foe, 1.5f, Sightline::Basis::Own) == Sightline::Verdict::Visible;

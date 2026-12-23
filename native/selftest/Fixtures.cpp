@@ -99,7 +99,7 @@ namespace MFO::SelfTest {
             }
             // REACHABLE PLACEMENT (1214b: the foe stood 258-402 units ABOVE the follower, SetPosition does no ground / navmesh snap, so a straight-ahead
             // point inside a slope put him on a ledge he could not walk off; his controller dropped after ~12 s and the fight never began). The point is
-            // taken from the follower's own walkable navmesh (NavSpots.cpp WalkPoints: ledges are not crossed), as close as possible to the old
+            // taken from the follower's own walkable navmesh (NavWalk.cpp WalkPoints: ledges are not crossed), as close as possible to the old
             // straight-ahead point, with a walk between 0.6 and 1.5 x kSpawnAhead. No navmesh read = the old point, said in the note (never masked).
             const RE::NiPoint3 ideal = SpawnPointFor(a_follower);
             RE::NiPoint3       at    = ideal;

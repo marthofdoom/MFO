@@ -116,6 +116,10 @@ namespace MFO::Sightline {
     enum class PointSight : std::uint8_t { Hidden, Seen, Unavailable };
     PointSight PointSeenNow(RE::Actor* a_viewer, const RE::NiPoint3& a_point, float a_bodyHeight);
 
+    // MAIN THREAD ONLY. One ray straight down through a_point in a_who's cell (a_reach above to a_reach below), stopped by the same
+    // solid world geometry as PointSeenNow. True = ground found, a_groundZ its height. False = none, or the ray could not run.
+    bool GroundAtNow(RE::Actor* a_who, const RE::NiPoint3& a_point, float a_reach, float& a_groundZ);
+
     // LINE OF FIRE (concentration streams). True when the PLAYER or any
     // active teammate -- other than the caster and the intended target --
     // stands within ~a body's width of the caster->target segment. Pure

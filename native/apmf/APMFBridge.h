@@ -253,6 +253,10 @@ namespace MFO::APMFBridge {
     // ComposedCast::WatchClaim so the silent-claim diagnostic recognises a cast
     // of the proxy, not only the original spell, as this claim actually firing.
     RE::FormID GetOffenseCastProxy(RE::FormID a_follower, std::int32_t a_hand);
+    // Worker- AND combat-thread-safe. The spell a live cast claim of a_follower (offense or heal, either hand) minted the
+    // copy a_copy FOR (a delivery-flip proxy or carrier copy); 0 = a_copy is no live claim's known copy. Reads only what
+    // the claim has already learned (GetOffenseCastProxy does the reading).
+    RE::FormID CastCopySource(RE::FormID a_follower, RE::FormID a_copy);
 
     // ── offense-cast facet CLAIM: PER-CAST, TTL-bounded, PER-HAND (ch.8b, APMF v5) ──
     // PORTED (feat/offense-cast-seats, 2026-09-05) off the retired ch.8

@@ -72,7 +72,9 @@ namespace MFO::SelfTest {
     bool DevRoadOpen(RE::FormID a_follower, DevRoad a_road);
     // What a production movement road did for a follower a run test watches (nothing is kept for anybody else). a_road: "hide", "flee",
     // "back-off", "step", "ground", "bash", or "drive" (apmf/Disengage.cpp, whose caller knows the kind). a_flag: Ended = it was a
-    // failure; Pick = no point; BashOutcome = it did not start. a_handle: the ch.7 deny (0 = none); for BashOutcome, Harbinger's why code. Any thread (a leaf lock, no engine call).
+    // failure; Pick = no point (a_handle: kPick*, 0 = it really searched); BashOutcome = it did not start. a_handle: the ch.7 deny (0 = none); for BashOutcome, Harbinger's why code. Any thread (a leaf lock, no engine call).
+    inline constexpr std::uint32_t kPickAborted = 1;       // Pick: dropped before it could search (no loaded foe, he is gone)
+    inline constexpr std::uint32_t kPickNothingRead = 2;   // Pick: the navmesh read gave no points at all
     enum class RunEv : std::uint8_t { Offered, Fired, Refused, Pick, Started, Arrived, Ended, DenyFiled, DenyReleased, BashOutcome };
     void RunNote(RE::FormID a_follower, RunEv a_ev, const char* a_road, std::string_view a_text = {}, bool a_flag = false, std::uint32_t a_handle = 0);
 

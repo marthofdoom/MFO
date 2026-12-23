@@ -712,10 +712,14 @@ namespace MFO::EngageOnSight {
                 if (!notEngaged) note.givenUp[et] = note.postedSeq;
                 const bool pinCleared = note.pinned == et && ReleaseOwnPin(note, a_id);
                 APMFBridge::ForgetCombatEntry(a_id);
+                // A "no path progress" end of a follower who is down gives nothing up (apmf/CombatEntry.cpp).
+                const bool down = endWhy == APMF_API::kClaimEnd_NoPathProgress && a_f->AsActorState() &&
+                                  a_f->AsActorState()->IsBleedingOut();
                 if (notEngaged)
-                    spdlog::info("[engage-on-sight] {} ({:08X}): entry on {:08X} ended, {}. Given up until it moves, "
-                                 "he closes in, or it turns on the party{}",
+                    spdlog::info("[engage-on-sight] {} ({:08X}): entry on {:08X} ended, {}. {}{}",
                                  NameOf(a_f), a_id, et, APMFBridge::ClaimEndReasonName(endWhy),
+                                 down ? "He is down: not given up"
+                                      : "Given up until it moves, he closes in, or it turns on the party",
                                  pinCleared ? ", its pin released" : "");
                 else
                     spdlog::info("[engage-on-sight] {} ({:08X}): entry on {:08X} is over ({}). Target given up until "

@@ -5116,3 +5116,37 @@ Cannot hide a slow program: every launch of an affected batch runs three times a
 ### MFO-B1086 SEV-4 (raised against c16e2d48, review-tuner-ui.md SEV-4)
 "board.py:99-105 (stage names, \"looting\", \"potions\", \"shared\"), results.py (\"/g3\", \"loot.\", \"worth.\") are MFO driver shape, not Skyrim text."
 
+
+## fix/deck-1222b, noted by its coder (_agentlogs/mfo/fix-deck-1222b.md)
+
+### MFO-B1087 SEV-4 (tools/iaus_sim Policy.h PreparePick)
+"The sim's hide pick still models the two rings (24 candidates); the DLL now searches navmesh points 160 to 700 units of walk." Mirror with the next sim round.
+
+### MFO-B1088 SEV-4 (cast/EquipSilver.cpp)
+"The silver gambit does not ask BoundWeaponInHand: a silver switch could replace a live bound weapon."
+
+### MFO-B1089 SEV-4 (cast/Equip.cpp EquipWeapon, bWeaponStyleControl=0)
+"With the switch off there is no hold, so a rule of the other kind cannot be told from a standing one and replaces a bound weapon."
+
+### MFO-B1090 SEV-3 (Harbinger, from diag-selftest-1222b item 10)
+"Harbinger should not count down time toward no path progress." MFO only stops giving the target up; the ended pin or entry still drops.
+
+From review-deck-1222b.md, raised against 14b638f4:
+
+### MFO-B1091 SEV-3 (NavWalk.cpp cell pool, review F6)
+"The pool is his cell, the nearest foe's and the player's. Outdoors with all three in one cell the walk stops at the border (portal target not in the pool), so near a border up to half (at a corner three quarters) of the 700 u is not searched." Fix: also Collect the attached exterior neighbours of his cell (3 x 3 of the loaded grid).
+
+### MFO-B1092 SEV-4 (cast/Equip.cpp EquipWeapon)
+"The early return skips the off-hand top-up, so a bound one-hander gets no shield / second weapon while it lives."
+
+### MFO-B1093 SEV-4 (selftest/TestsStrictOrders.cpp LegClock)
+""the swing he is in" is any unbroken attack state up to 12 s, so a whole chain is excluded. It hides the known Harbinger chain problem. Print the excluded swing seconds in the verdict."
+
+### MFO-B1094 SEV-4 (selftest/Runner.cpp ReportIdle; log only)
+"`asked` is written, never read; a follower not yet asked is not in g_idle, so ALL RUNNABLE DONE can come one pass early." Also: "a gate-refused test always counts as WAITING even if this follower's precondition can never be met."
+
+### MFO-B1095 SEV-4 (EngageOnSight.cpp, apmf/CombatEntry.cpp; log only)
+"read "down" at different moments; the log can say "not given up" when it was."
+
+### MFO-B1096 SEV-4 (Concealment.cpp PickStep, the hide's water check; found in the fix round)
+The depth test reads the exterior water plane of HIS cell only. A placed water body (some rivers and pools) and a neighbour cell with another water height are not seen.

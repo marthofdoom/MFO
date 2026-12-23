@@ -392,6 +392,13 @@ namespace MFO::APMFBridge {
         auto* t = RE::TESForm::LookupByID<RE::Actor>(target);
         if (!t || t->IsDead() || t->IsDisabled()) return;   // nothing left to give up
         auto* f = RE::TESForm::LookupByID<RE::Actor>(follower);
+        // Down (bleedout or essential-down) he walks no path: a "no path progress" end then says nothing about the
+        // target, which stays eligible for when he is up (field 1222b).
+        if (reason == APMF_API::kClaimEnd_NoPathProgress && f && f->AsActorState() && f->AsActorState()->IsBleedingOut()) {
+            spdlog::info("[engage-give-up] {} ({:08X}): the {} on {:08X} ended as no path progress while down. NOT given up.",
+                         GiveUpName(f), follower, road, target);
+            return;
+        }
         GiveUp g{};
         g.target   = target;
         g.pos      = t->GetPosition();

@@ -95,7 +95,9 @@ namespace MFO::SelfTest {
         // ally, Harbinger) must not keep the final line from ever printing. WORKER-ONLY.
         std::map<std::string, std::string>                     g_lastPre;
         std::set<std::string>                                  g_gateRefused;   // WORKER: tests whose last start was refused by the spawn gate (bystander / location); cleared when one starts or completes
-        bool                                                   g_blockedAnnounced = false;
+        struct IdleSaid { std::string key; bool asked = false; };   // the WAITING reasons last said for a follower
+        std::map<RE::FormID, IdleSaid>                         g_idle;
+        bool                                                   g_doneSaid = false;
         // THE ATTEMPT BUDGET (see the header): per TEST across every follower, one load, cleared by ClearAll. WORKER-ONLY.
         //   g_attempts  every non-complete end of a run that got past the spawn gate (RETRY of ANY kind, ABORT, timeout, intruder hold);
         //   g_refusals  t=0 spawn-gate refusals (WHERE the follower stands, not the test: a separate, larger budget);
@@ -221,24 +223,76 @@ namespace MFO::SelfTest {
                 spdlog::info("[selftest] ALL DONE{}: PASS {}, FAIL {}, MANUAL {} ({}), INFO {}{}", g_retired.empty() ? "" : " THIS LOAD", pass, fail,
                              ManualItems().size(), manual.empty() ? "none" : manual, info,
                              g_retired.empty() ? std::string{} : std::format(" | RETIRED {} (they run again after the next load): {}", g_retired.size(), retired));
-            } else {
-                // every pending test is waiting on an input the runner cannot supply (its last precondition answer): say so, once
-                std::string blocked;
-                bool        all = true;
-                int gated = 0;
-                for (const auto* d : pending) {
-                    const auto it = g_lastPre.find(d->id);
-                    if (g_gateRefused.contains(d->id)) { ++gated; blocked += (blocked.empty() ? "" : "; ") + std::string(d->id) + " (refused by the spawn gate)"; continue; }
-                    if (it == g_lastPre.end() || it->second.empty()) { all = false; break; }
-                    blocked += (blocked.empty() ? "" : "; ") + std::string(d->id) + " (needs " + it->second + ")";
-                }
-                if (all && gated > 0)   // 12-07d: "ALL RUNNABLE DONE" read as finished while the spawn gate was holding tests back
-                    spdlog::info("[selftest] nothing runnable here now ({} refused by the gate): PASS {}, FAIL {}, MANUAL {} ({}), INFO {} | pending {}: {}", gated, pass, fail,
-                                 ManualItems().size(), manual.empty() ? "none" : manual, info, pending.size(), blocked);
-                else if (all)
-                    spdlog::info("[selftest] ALL RUNNABLE DONE: PASS {}, FAIL {}, MANUAL {} ({}), INFO {} | BLOCKED {}: {}", pass, fail,
-                                 ManualItems().size(), manual.empty() ? "none" : manual, info, pending.size(), blocked);
             }
+        }
+
+        // A precondition answer that passes by itself or with ordinary play: the test WAITS. Any other answer names something
+        // the runner cannot get (a spell, a record, a switch): the test is BLOCKED. A new transient answer is a row here.
+        bool Waits(std::string_view a_why) {
+            static constexpr std::string_view kWaits[] = {
+                "5 s in the party", "the follower loaded", "the follower on foot", "out of combat", "the follower out of combat",
+                "the player out of combat", "the player near the follower", "waiting for", "held:", "the follower in the party for",
+                "the self-test hit sink", "the main-thread", "no other summon run", "no summoned", "a middle-high",
+                "his active effects", "a readable list", "a Progression record (reading", "a captured HMS record (reading",
+            };
+            return std::any_of(std::begin(kWaits), std::end(kWaits), [&](std::string_view w) { return a_why.starts_with(w); });
+        }
+
+        // The runner found nothing to start on a_id and no run is active. Says WHY, once per change of the reasons: WAITING
+        // while any pending test can still start on any follower, ALL RUNNABLE DONE only when none can. WORKER-ONLY.
+        void ReportIdle(RE::FormID a_id) {
+            std::map<std::string, int> waiting;
+            std::string                blocked;
+            int                        nBlocked = 0;
+            {
+                std::lock_guard lk(g_mx);
+                for (const auto& d : Reg()) {
+                    if (g_results.contains(d.id) || g_retired.contains(d.id)) continue;
+                    const auto  it  = g_lastPre.find(d.id);
+                    std::string why = it == g_lastPre.end() ? std::string("not asked yet") : it->second;
+                    if (g_gateRefused.contains(d.id)) why = "refused by the spawn gate (another place or a later try)";
+                    else if (g_backoff.contains({ a_id, d.id })) why = "the delay after its last try";
+                    else if (why.empty()) why = "not asked yet";
+                    else if (!Waits(why)) {
+                        ++nBlocked;
+                        blocked += (blocked.empty() ? "" : "; ") + std::string(d.id) + " (needs " + why + ")";
+                        continue;
+                    }
+                    ++waiting[why];
+                }
+            }
+            std::erase_if(g_idle, [](const auto& kv) { return !g_followers.contains(kv.first); });
+            auto&       mine = g_idle[a_id];
+            std::string key, text;
+            int         n = 0;
+            for (const auto& [why, count] : waiting) {
+                key += why + "|";
+                text += std::format("{}{} ({})", text.empty() ? "" : "; ", why, count);
+                n += count;
+            }
+            const bool changed = key != mine.key;
+            mine.key           = key;
+            mine.asked         = true;
+            if (n > 0) {
+                g_doneSaid = false;
+                if (changed) spdlog::info("[selftest] WAITING on {:08X}: {} test(s): {}", a_id, n, text);
+                return;
+            }
+            if (g_doneSaid || nBlocked == 0) return;
+            for (const auto& [fid, v] : g_idle)
+                if (!v.key.empty()) return;   // another follower's tests can still start
+            g_doneSaid = true;
+            LogPending("nothing more can start", true);
+            int pass = 0, fail = 0, info = 0;
+            {
+                std::lock_guard lk(g_mx);
+                for (const auto& [id, r] : g_results)
+                    if (!id.starts_with("_")) (r.info ? info : (r.pass ? pass : fail))++;
+            }
+            std::string manual;
+            for (const auto& m : ManualItems()) manual += (manual.empty() ? "" : ", ") + std::string(m.id);
+            spdlog::info("[selftest] ALL RUNNABLE DONE: PASS {}, FAIL {}, MANUAL {} ({}), INFO {} | BLOCKED {}: {}", pass, fail,
+                         ManualItems().size(), manual.empty() ? "none" : manual, info, nBlocked, blocked);
         }
 
         std::string Trim(std::string a_s) {
@@ -678,7 +732,6 @@ namespace MFO::SelfTest {
                 g_spawnRef.erase(a_run.token);
             }
             PostFixtureCleanup(a_run.token, d->id);
-            g_blockedAnnounced = false;
             if (retireWord) {
                 Retire(d, a_id, retireWord, retireWhy);
                 LogPending(std::format("after {} was retired", d->id).c_str(), false);
@@ -733,8 +786,6 @@ namespace MFO::SelfTest {
                     const char* why = d.precondition ? d.precondition(c) : nullptr;
                     g_lastPre[d.id] = why ? why : "";
                     if (why) continue;
-                    g_blockedAnnounced = false;
-
                     Run r;
                     r.def       = &d;
                     r.token     = g_nextToken++;
@@ -797,22 +848,7 @@ namespace MFO::SelfTest {
                     g_runs.emplace(a_id, std::move(r));
                     return;
                 }
-                if (!g_blockedAnnounced) {   // nothing started this pass: if every pending test is blocked on a missing input, say so once
-                    bool anyPending = false, allBlocked = true;
-                    {
-                        std::lock_guard lk(g_mx);
-                        for (const auto& d : Reg()) {
-                            if (g_results.contains(d.id) || g_retired.contains(d.id)) continue;
-                            anyPending = true;
-                            const auto it = g_lastPre.find(d.id);
-                            if (it == g_lastPre.end() || it->second.empty()) allBlocked = false;
-                        }
-                    }
-                    if (anyPending && allBlocked && g_runs.empty()) {
-                        g_blockedAnnounced = true;
-                        LogPending("every pending test is blocked", true);
-                    }
-                }
+                if (g_runs.empty()) ReportIdle(a_id);   // nothing started this pass: say why
                 return;
             }
 
@@ -1141,7 +1177,8 @@ namespace MFO::SelfTest {
         g_classWait  = 0.0f;
         g_lastPre.clear();
         g_gateRefused.clear();
-        g_blockedAnnounced = false;
+        g_idle.clear();
+        g_doneSaid = false;
         g_devEntries.clear();   // card C5c: applied once per load
         g_devParsed         = false;
         g_devWaited         = 0.0f;

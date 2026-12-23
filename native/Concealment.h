@@ -2,8 +2,9 @@
 // Concealment.h -- card G3: DISENGAGE TO OUT OF SIGHT, THEN SNEAK (class plan G3; Docs/research/2026-11/g3-disengage.md).
 // A sneak class that a foe has found runs to a point no foe can see and crouches there. The engine then loses him by
 // its own rules (G2 Layer 1): MFO writes no detection state and no actor value.
-//   1. THE PICK (main thread, spread over frames). Candidate points around the follower from Harbinger's FindEmptySpace
-//      (standable, empty, in a straight walk from him), each tested with MFO's OWN rays from every listed foe's eye
+//   1. THE PICK (main thread, spread over frames). A hide's candidates are navmesh points a walk from him (NavWalk.h, so also
+//      around corners and rocks), nearest first; a flee's or back-off's are Harbinger's FindEmptySpace (standable, empty, in a
+//      straight walk). A hiding place is tested with MFO's OWN rays from every listed foe's eye
 //      (Sightline::PointSeenNow, marth 2026-11-11: "MFO's own rays", not a new Harbinger query). A point is taken only
 //      when EVERY foe's rays to it are stopped by geometry. Unknown is never read as hidden.
 //   2. THE RUN. apmf/Disengage.cpp (card H3): Harbinger ch.24 on that point with the hold bit, plus a ch.7 Offense deny.
