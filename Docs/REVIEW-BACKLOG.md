@@ -5182,3 +5182,18 @@ Until then `sim_ready` is off and the tuner holds every round.
 
 ### MFO-B1106 SEV-5 (coordinator, SG-3 data install) compile_world.py writes its output in an order that can change from run to run
 `Tuxborn.sim.json` `follower.perks.stealth` has a key order that depends on PYTHONHASHSEED (the values are identical), so a rebuild can change the file's hash and with it every result key. Fix: sort it.
+
+### MFO-B1124 SEV-4 (review-eq1.md F4, against 5fdc2eb6) a weapon skill's Modifier and PowerModifier share one kind
+"compile_world.py:73 weapon skill Modifier and PowerModifier become one SkillFortify kind and one prune key; different values in the engine. LoreRim skills 6,7,8,14, Tuxborn 6,7,8,9,14,15,17 have both."
+
+### MFO-B1125 SEV-4 (review-eq1.md F5, against 5fdc2eb6) an enchanted piece with no effect rows is no gem host
+"ench= is \"EITM present\": LoreRim 106, Tuxborn 10, Vanilla 2 pieces have the flag and no effect rows, so gemHost is false. Cause not established (every EITM read does resolve to an ENCH)."
+
+### MFO-B1126 SEV-4 (review-eq1.md F6, against 5fdc2eb6) templated pieces whose rating differs from their template
+"templated pieces with a rating unlike their template: LoreRim 231, Tuxborn 162. Whether the engine takes the template's numbers was not verified."
+
+### MFO-B1127 SEV-4 (review-eq1-fix.md, against 7c5f8f7c) one absurdly rated piece in a list's data
+Tuxborn has a heavy body rated 500 where the normal maximum is 52, open at level 30. EQ-3 / EQ-4: leave out or cap a rating far outside its slot and type (from the records, no names).
+
+### MFO-B1128 SEV-4 (review-eq1-fix.md, against 7c5f8f7c) gear levels: small groups, and clauses no test holds
+(a) A group of 2 or 3 distinct values jumps to level 50 (LoreRim 40 pieces, Tuxborn 27, Vanilla 13): rank a group of 3 or fewer within the same kind across all slots. (b) `test_gear.py` stays green without the rating or the type clause of `gear_beats`, and with three grouping defects in `set_levels` (listed in the review log).

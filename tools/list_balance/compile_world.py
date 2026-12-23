@@ -51,6 +51,114 @@ def entry_applies(conds, fact):
     return out
 
 
+# ── GEAR (<name>.gear.json) ──
+# Slot numbers are the gear judge's (native ArmorBuySlot's order for the worn mask, then ring, amulet): 0 head, 1 body, 2 hands, 3 feet,
+# 4 ring, 5 amulet, 6 shield. The first row whose biped bits the piece holds names its slot; a piece with none is not gear here.
+GEAR_SLOTS = ((0x4, 1), (0x1003, 0), (0x8, 2), (0x80, 3), (0x200, 6), (0x40, 4), (0x20, 5))
+# Actor value -> effect kind (native JewelryScore's cases, EquipAuthority.cpp). Skills and schools are told apart in effect_fact.
+AV_KIND = {24: 'Health', 25: 'Magicka', 26: 'Stamina', 27: 'HealRate', 28: 'MagickaRate', 29: 'StaminaRate', 32: 'CarryWeight', 39: 'ArmorRating',
+           40: 'ResistPoison', 41: 'ResistFire', 42: 'ResistShock', 43: 'ResistFrost', 44: 'ResistMagic', 45: 'ResistDisease',
+           155: 'HealRateMult', 156: 'MagickaRateMult', 157: 'StaminaRateMult'}
+# the three actor values of each of the 18 skills (the value itself, its Modifier, its PowerModifier) -> (skill AV, which of the three)
+SKILL_AV = {base + i: (6 + i, n) for n, base in enumerate((6, 96, 135)) for i in range(18)}
+STAT_ARCH = (0, 5, 34)   # ValueModifier, DualValueModifier, PeakValueModifier
+# The level a piece opens at is a MODEL, not a game fact: a de-levelled list hands everything out through level 1 entries, so
+#   level = max(the leveled lists' level, base + span x the piece's highest rank)
+# A rank (0 to 1) is the place of a number among the DISTINCT numbers of its group over ALL reached pieces, before pruning (ties share
+# one; a group with a single number ranks 0, so the list level stands). The groups: gold value per slot and armor type; magnitude per
+# slot and effect kind with its school or skill ('Other': per effect record). A magnitude of 0 or below (a drain) is not ranked.
+# A rated piece worth no gold is ranked by its rating per slot and armor type instead of its price (for every piece that would empty the early slots).
+GEAR_LEVEL = dict(base=1, span=49)
+
+
+def fortifies(e):
+    """One enchantment effect -> (kind, {school: AV} or {skill: AV}) or None. The primary actor value speaks first; where it names
+    nothing, a DualValueModifier's second value can still name a school, and, only on an effect with no primary actor value (-1), a
+    school keyword. The record's school field is NOT read: on some records a plain health or resist effect carries one, so it says
+    nothing about what is raised. Native EffectBoostSchool is a separate reader (logistics/Cast.cpp) and reads it only where the effect has no primary actor value (README)."""
+    if e['av'] in SKILL_AV:
+        av, part = SKILL_AV[e['av']]
+        if av not in SCHOOL or part == 0: return 'SkillFortify', dict(skill=av)
+        return ('SchoolCost', 'SchoolPower')[part - 1], dict(school=av)
+    if e['av'] in AV_KIND: return AV_KIND[e['av']], {}
+    s = SKILL_AV.get(e['av2']) if e['archetype'] == 5 else None
+    if s and s[0] in SCHOOL: return ('SchoolPower' if s[1] == 2 else 'SchoolCost'), dict(school=s[0])
+    for av, nm in SCHOOL.items() if e['av'] == -1 else ():   # an effect with a value of its own (learns a skill faster) is not a cost cut
+        if any(nm.lower() in k.lower() for k in e['kw']): return 'SchoolCost', dict(school=av)
+    return None
+
+
+def effect_fact(e):
+    """One enchantment effect (extract_world.py ench_fx) -> a gear EffectFact. A detrimental effect keeps its kind with a minus sign.
+    'Other' = nothing here can say what it is worth: not a stat change, a hostile one, or an actor value with no kind."""
+    detr = bool(e['flags'] & 4); f = dict(kind='Other', mag=round(-e['mag'] if detr else e['mag'], 4), id=e['id'])
+    if e['conds']: f['cond'] = e['conds']
+    got = fortifies(e) if e['archetype'] in STAT_ARCH and (detr or not e['flags'] & 1) else None
+    if got: f['kind'] = got[0]; f.update(got[1])
+    return f
+
+
+def gear_beats(a, b):
+    """True if piece a beats or equals piece b on every field, opens no later and takes no body part b leaves free."""
+    if a['level'] > b['level'] or a['type'] != b['type'] or a['slots'] & ~b['slots']: return False
+    if a['rating'] < b['rating'] or a['weight'] > b['weight'] or a['value'] < b['value'] or a['gemHost'] < b['gemHost']: return False
+    x, y = a['_v'], b['_v']
+    for k in x.keys() | y.keys():
+        p, q = x.get(k, 0.0), y.get(k, 0.0)
+        if (p != q) if k[0] == '?' else (p < q): return False   # '?' = the direction of "better" is unknown: only an equal value will do
+    return True
+
+
+def ranks(numbers):
+    """-> {number: its rank 0..1 among the distinct ones}; a lone number ranks 0 (GEAR_LEVEL)."""
+    s = sorted(set(numbers))
+    return {x: i / (len(s) - 1) if len(s) > 1 else 0.0 for i, x in enumerate(s)}
+
+
+def set_levels(slots):
+    """[7 slot lists] of rows holding listLevel: give each its `level` by the MODEL at GEAR_LEVEL."""
+    def numbers(n, r):   # (group, number) for everything of a piece that is ranked
+        yield (n, 'value', r['type']), r['value']
+        for f in r['fx']:
+            if f['mag'] > 0: yield (n, f['kind'], f['id'] if f['kind'] == 'Other' else f.get('school', f.get('skill', -1))), f['mag']
+    groups = {}
+    for n, rows in enumerate(slots):
+        for r in rows:
+            for k, x in numbers(n, r): groups.setdefault(k, []).append(x)
+            if r['rating'] > 0: groups.setdefault((n, 'rating', r['type']), []).append(r['rating'])
+    groups = {k: ranks(v) for k, v in groups.items()}
+    for n, rows in enumerate(slots):
+        for r in rows:
+            top = max(groups[k][x] for k, x in numbers(n, r))
+            if r['value'] <= 0 and r['rating'] > 0: top = max(top, groups[(n, 'rating', r['type'])][r['rating']])   # no price says nothing: its rating speaks instead
+            r['level'] = max(r['listLevel'], round(GEAR_LEVEL['base'] + GEAR_LEVEL['span'] * top))
+
+
+def gear_table(gear):
+    """extract_world.py's gear rows -> [7 slot lists] of PieceFacts rows, without the pieces another of their slot makes pointless."""
+    slots = [[] for _ in range(7)]
+    for g in gear:
+        slot = next((n for mask, n in GEAR_SLOTS if g['slots'] & mask), None)
+        if slot is None: continue
+        r = dict(id=g['id'], listLevel=g['level'], rating=round(g['ar'], 2), type=g['type'], weight=round(g['weight'], 3), value=g['value'],
+                 slots=g['slots'], gemHost=bool(g['socketable']), fx=[effect_fact(e) for e in g['fx']])
+        v = r['_v'] = {}
+        for f, e in zip(r['fx'], g['fx']):
+            if e['archetype'] == 5: v[('?', 'second', f['id'])] = f['mag']   # a DualValueModifier's second value is in no fact
+            unknown = f['kind'] == 'Other' or 'cond' in f   # a conditioned effect may be dead, so it only stands for itself
+            k = ('?', f['id'], f.get('cond', 0)) if unknown else (f['kind'], f.get('school', f.get('skill', -1)))
+            v[k] = v.get(k, 0.0) + f['mag'] + (1.0 if unknown and not f['mag'] else 0.0)   # a magnitude-less effect is still there
+        slots[slot].append(r)
+    set_levels(slots)
+    out = []
+    for rows in slots:
+        rows.sort(key=lambda r: (r['level'], -r['value'], -r['rating'], r['weight'], r['id']))
+        # of two pieces that beat each other (equal on every field) the first in this order stays
+        out.append([{k: v for k, v in r.items() if k != '_v'} for i, r in enumerate(rows)
+                    if not any(j != i and gear_beats(q, r) and (j < i or not gear_beats(r, q)) for j, q in enumerate(rows))])
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser(); ap.add_argument('--name', required=True); ap.add_argument('--seed', type=int, default=1)
     ap.add_argument('--cache', help='the directory holding <name>.world.json / <name>.json / gmst_defaults.json and receiving <name>.sim.json (default ~/.cache/mfo-list-balance/)')
@@ -475,6 +583,13 @@ def main():
     print('   follower classes:', {k: (v['edid'] if v else None) for k, v in fclass.items()}, 'weapon ladders:', {k: len(v) for k, v in wl.items()},
           'perk tables:', {k: {kk: vv if isinstance(vv, float) else len(vv) for kk, vv in v.items()} for k, v in ptab.items()})
     print('   stealth perks:', json.dumps(stab)[:900])
+    if 'gear' not in W:
+        print('   no gear file: %s.world.json was extracted before the gear rows, run extract_world.py again' % a.name); return
+    slots = gear_table(W['gear']); path = cache + a.name + '.gear.json'
+    with open(path, 'w') as f: json.dump(dict(list=W['list'], schema=1, slots=slots), f, separators=(',', ':'), sort_keys=True)
+    fx = [f for rows in slots for r in rows for f in r['fx']]
+    print(path, 'rows per slot', [len(s) for s in slots], 'of', len(W['gear']), 'reached; effects %d, Other %d, conditioned %d, most on one piece %d; MB %.2f'
+          % (len(fx), sum(f['kind'] == 'Other' for f in fx), sum('cond' in f for f in fx), max([len(r['fx']) for s in slots for r in s] or [0]), os.path.getsize(path) / 1e6))
 
 
 if __name__ == '__main__':
