@@ -2945,3 +2945,17 @@ Plan: `Docs/research/2026-12/sim-matches-game-plan.md` 3.2 (audit rows M5 and M6
 **The test** is `--cost-test` (`CostTest.h`), in `run.sh`'s `SIM_CLITEST` and in `test_ship.py` `CostBinary`. It is its own flag because `proof.sh` compares `--util-test`'s text byte for byte.
 **TO CHANGE A PRICE: `Data.h` `SpellPrices` (the numbers), `World.h` `PickCost` / `ChargeOf` / `EngineGate` / `CostOf` (who reads them). TO ADD A RULE OF THE ENGINE WITH NO INI KEY: one entry in `ship_rows.py` `MODEL` and its line in `kSwitches`.**
 
+**What it does to a fight: a LOOK, not a result.** `--world v3`, default tables (made under the old costs), `--potion-worth legacy`, 48 fights in each of the six brackets, seeds 1 to 4, so 1,152 fights a cell and about 1.4 points of noise on a win rate.
+Every other switch at legacy. Each cell reads: legacy / `costCurve=engine` / the same with `costParity=on` (what the game ships). `dry%` = the share of the fight he cannot pay for his cheapest spell.
+
+| Class | Vanilla win% | Vanilla dry% | LoreRim win% | LoreRim dry% |
+|---|---|---|---|---|
+| mage | 70.8 / 69.7 / 68.3 | 6.5 / 0.2 / 6.3 | 40.0 / 40.1 / 39.3 | 8.0 / 7.9 / 22.4 |
+| evoker | 70.5 / 68.9 / 67.4 | 4.2 / 0.1 / 4.3 | 40.2 / 40.0 / 39.5 | 7.1 / 7.0 / 22.1 |
+| healer | 74.7 / 73.3 / 71.8 | 6.0 / 0.3 / 6.1 | 41.6 / 41.3 / 40.7 | 7.5 / 7.3 / 22.5 |
+| conjurer | 70.4 / 70.0 / 67.6 | 4.6 / 0.1 / 5.0 | 41.3 / 41.1 / 41.1 | 6.6 / 6.7 / 20.6 |
+| knight | 80.1 / 77.2 / 76.6 | 0 / 0 / 0 | 47.7 / 47.0 / 46.9 | 0 / 0 / 0 |
+
+- The knight casts nothing, so his column is the foes alone: enemy casters who no longer run dry cost him about 3 points on Vanilla.
+- On Vanilla the shipped setting gives a follower back about his old price. His curve alone would have made his spells cost 40% of it.
+- On LoreRim a spell costs him about 1.8 times the lab's old price and he stands dry three times as long. The tables were tuned on the cheap price: a round with the real one has something to find.
