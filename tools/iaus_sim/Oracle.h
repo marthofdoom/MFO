@@ -205,8 +205,8 @@ namespace Sim {
         // SIM V3 (lof): a friend stands in his line to the target and his hands are on spells: a short side step to a clear line (the catalogue has no family for it: design note N4)
         if (g_v3.lof && tg && Fight::Up(*tg) && F.Sees(x, *tg) && c.gate.spellsOnClass && (c.drawn == PostureKind::None || c.drawn == PostureKind::Staff) && F.LofBlocker(x, *tg, 0.0f)) out.push_back({ nullptr, Ext::ClearLine, -1, tg->c.id });
         const bool blade = c.drawn == PostureKind::Melee || c.drawn == PostureKind::Silver;
-        if (blade && F.now >= c.blockRestUntil && Cooled(F, c, Family::Block, BlockCooldown(c))) out.push_back({ nullptr, Ext::Block, -1, 0 });   // the guard has no target
-        if (blade && x.c.sp >= 20.0f && Cooled(F, c, Family::Bash, std::max(0.0f, ActiveTuning()->bashCooldownSec)))
+        if (blade && F.now >= c.blockRestUntil && F.CanGuard(x, tg && Fight::Up(*tg) && !tg->Party() ? tg : nullptr) && Cooled(F, c, Family::Block, BlockCooldown(c))) out.push_back({ nullptr, Ext::Block, -1, 0 });   // the guard has no target
+        if (blade && x.c.sp >= F.BashCost() && Cooled(F, c, Family::Bash, std::max(0.0f, ActiveTuning()->bashCooldownSec)))
             for (const Body& o : F.b) if (o.role == Role::Foe && Fight::Up(o) && Fight::Dist(x, o) <= F.Reach(x) * 1.1f) out.push_back({ nullptr, Ext::Bash, -1, o.c.id });
         if (c.gate.scrollUser) for (std::size_t i = 0; i < c.book.entries.size(); ++i) {   // a scroll: on every foe it can work on, every hurt friend, or himself
             const SpellEntry& e = c.book.entries[i]; if (e.source != SpellSource::Scroll || e.count <= 0) continue;
@@ -540,7 +540,7 @@ namespace Sim {
                 if (held || !Cooled(G, c, Family::Block, BlockCooldown(c))) return false;
                 Candidate bk; bk.family = Family::Block; if (Fire(G, ci, bk) != Fired::Yes) return false;
                 c.firedAt[CooldownId(KeyOf(bk))] = G.now; c.commitUntil = x.actEnd; return true; }
-            case Ext::Bash: { Body* tg = G.Find(o.target); if (held || !tg || !Fight::Up(*tg) || x.c.sp < 20.0f || Fight::Dist(x, *tg) > G.Reach(x) * 1.1f || !Cooled(G, c, Family::Bash, std::max(0.0f, ActiveTuning()->bashCooldownSec))) return false;
+            case Ext::Bash: { Body* tg = G.Find(o.target); if (held || !tg || !Fight::Up(*tg) || x.c.sp < G.BashCost() || Fight::Dist(x, *tg) > G.Reach(x) * 1.1f || !Cooled(G, c, Family::Bash, std::max(0.0f, ActiveTuning()->bashCooldownSec))) return false;
                 G.StartSwing(x, *tg, Act::Bash, true); c.firedAt[CooldownId(FamilyKey(Family::Bash))] = G.now; c.commitUntil = x.actEnd; return true; }
             case Ext::Scroll: { if (held || o.idx < 0 || c.book.entries[static_cast<std::size_t>(o.idx)].count <= 0) return false;
                 G.StartCast(x, o.idx, c.build->spells[static_cast<std::size_t>(o.idx)], o.target, 0.0f, true); c.commitUntil = x.actEnd; return true; }

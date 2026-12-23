@@ -26,6 +26,9 @@ namespace Sim::Ship {
 #define SHIP_NUM(NAME, VAR, LO, HI) Switch{ NAME, false, LO, HI, [] { return static_cast<double>(VAR); }, [](double v) { VAR = static_cast<float>(v); }, nullptr, true }
     inline constexpr const char* kLeashWords[] = { "lab", "confidence" };
     inline constexpr const char* kCurveWords[] = { "lab", "engine" };
+    inline constexpr const char* kBlockWords[] = { "off", "engine" };
+    inline constexpr const char* kPostureWords[] = { "off", "list", "all" };
+    inline constexpr const char* kBreakWords[] = { "off", "model" };
     inline const Switch kSwitches[] = {
         SHIP_BOOL("aimBudget", g_t2.aim),
         SHIP_BOOL("aversion", g_t2.aversion),
@@ -63,6 +66,11 @@ namespace Sim::Ship {
         SHIP_INT("aimRanger", g_aimRanger, 0, 10),
         SHIP_INT("aimJaqspur", g_aimJaqspur, 0, 10),
         SHIP_NUM("blockHold", g_blockHold, 0.25, 10),
+        // what a hit behind the guard costs, and the posture meter (Data.h g_blockStamina)
+        { "blockStamina", false, 0, 1, [] { return static_cast<double>(g_blockStamina); }, [](double v) { g_blockStamina = static_cast<int>(v); }, kBlockWords },
+        SHIP_NUM("blockStaggerTerm", g_blockStaggerTerm, 0, 5),
+        { "guardBreak", false, 0, 1, [] { return static_cast<double>(g_guardBreak); }, [](double v) { g_guardBreak = static_cast<int>(v); }, kBreakWords },
+        { "posture", false, 0, 2, [] { return static_cast<double>(g_posture); }, [](double v) { g_posture = static_cast<int>(v); }, kPostureWords },
         SHIP_NUM("tauntDuration", g_tauntDuration, 5, 60),
         SHIP_NUM("suppressWindow", g_suppressWindow, 0, 60),
         SHIP_BOOL("spellRange", g_t2.range),
@@ -74,7 +82,7 @@ namespace Sim::Ship {
 #undef SHIP_INT
 #undef SHIP_BOOL
 
-    struct State { Mode mode = Mode::Legacy; std::vector<std::pair<const Switch*, double>> sets; std::string said; };
+    struct State { Mode mode = Mode::Legacy; std::vector<std::pair<const Switch*, double>> sets; std::string said, world; };   // world: what the world itself was given (Load.h PostureLabel), "" when it plays what it has
     inline State g_ship;
 
     [[nodiscard]] inline std::string Text(const Switch& s, double v) { if (s.onOff) return v != 0.0 ? "on" : "off"; if (s.words) return s.words[static_cast<int>(v - s.lo)]; char b[32]; std::snprintf(b, sizeof b, "%g", v); return b; }
@@ -123,11 +131,11 @@ namespace Sim::Ship {
     // sets go on top again. Nothing under legacy without a set.
     inline void Again() { (void)Apply(g_ship.mode, true); for (const auto& [s, v] : g_ship.sets) s->set(v); }
 
-    [[nodiscard]] inline std::string Line() { return std::string("SHIP mode=") + kModeName[static_cast<int>(g_ship.mode)] + " hash=" + Shipped::kShipHash + (g_ship.said.empty() ? "" : " set=" + g_ship.said); }
+    [[nodiscard]] inline std::string Line() { return std::string("SHIP mode=") + kModeName[static_cast<int>(g_ship.mode)] + " hash=" + Shipped::kShipHash + (g_ship.said.empty() ? "" : " set=" + g_ship.said) + (g_ship.world.empty() ? "" : " " + g_ship.world); }
     // For a label or an identity: "" in legacy without a set (every text of today), else what makes this run another world.
     [[nodiscard]] inline std::string Tag() {
-        if (g_ship.mode == Mode::Legacy && g_ship.said.empty()) return "";
-        return std::string("+ship=") + kModeName[static_cast<int>(g_ship.mode)] + (g_ship.said.empty() ? "" : "[" + g_ship.said + "]"); }
+        if (g_ship.mode == Mode::Legacy && g_ship.said.empty()) return "";   // no posture default either: only posture=all gives one
+        return std::string("+ship=") + kModeName[static_cast<int>(g_ship.mode)] + (g_ship.said.empty() ? "" : "[" + g_ship.said + "]") + (g_ship.world.empty() ? "" : "+" + g_ship.world); }
     inline void Print() {
         std::printf("%s\n", Line().c_str());
         for (const Switch& s : kSwitches) {

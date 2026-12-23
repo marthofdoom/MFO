@@ -43,6 +43,17 @@ def edit(d, rel, a, b, n=1):
     open(p, "w", encoding="utf-8").write(s.replace(a, b, n))
 
 
+def list_cache(d):
+    """A folder of compiled lists as the driver wants them now: this machine's .sim.json files with a combat mods file of modsSchema 2 (the tests ask which commands are made, no list is played)."""
+    src, out = os.path.expanduser("~/.cache/mfo-list-balance"), os.path.join(d, "lists")
+    os.makedirs(out, exist_ok=True)
+    for w in ("LoreRim", "Tuxborn", "Vanilla"):
+        if not os.path.exists(os.path.join(out, w + ".sim.json")):
+            os.symlink(os.path.join(src, w + ".sim.json"), os.path.join(out, w + ".sim.json"))
+        json.dump({"list": w, "modsSchema": 2, "poise": {"present": False}, "followerScaling": {"present": False}}, open(os.path.join(out, w + ".combatmods.json"), "w"))
+    return out
+
+
 def fake_sim(path, ship_hash, game, legacy=None, ran=None, target=None):
     """A simulator that only answers --print-shipped (any other call is written down in `ran`). The last --ship of a line stands, as in the real one."""
     open(path, "w").write("#!%s\nimport sys\na = sys.argv[1:]\nm = ([y for x, y in zip(a, a[1:]) if x == '--ship'] or ['legacy'])[-1]\n"
@@ -133,6 +144,17 @@ class ShipTable(unittest.TestCase):
     def test_this_tree_passes(self):
         """A failure HERE is the game having moved: tools/iaus_sim/shipped/ship_rows.py, then ship_table.py --write, then a new simulator."""
         self.assertEqual(ST.check(), [])
+
+    def test_the_posture_default_is_lorerims(self):
+        """Data.h kPostureDefault is a copy of LoreRim's own settings (list data, not in git): compared here where the list was extracted, and by Load.h ApplyPosture in every run that names the file."""
+        mine = dict(re.findall(r'\{ "(\w+)", &PoiseRules::\w+, ([0-9.]+)f \}', open(os.path.join(HERE, "Data.h"), encoding="utf-8").read()))
+        self.assertEqual(len(mine), 14)
+        f = os.path.join(os.environ.get("MFO_LIST_CACHE") or os.path.expanduser("~/.cache/mfo-list-balance"), "LoreRim.combatmods.json")
+        if not os.path.exists(f):
+            self.skipTest("LoreRim is not extracted on this machine")
+        po = json.load(open(f, encoding="utf-8"))["poise"]
+        self.assertTrue(po["present"])
+        self.assertEqual({k: float(v) for k, v in mine.items() if k in po}, {k: float(po[k]) for k in mine if k in po})
 
     def test_every_planted_defect_fails_at_every_place(self):
         for name, plant, names in DEFECTS:
@@ -233,10 +255,11 @@ class ShipConfig(unittest.TestCase):
         """tools/gpu/dense/rec.py --print: every command says the mode, the cells train, the pooled runs are the gates, and the rules no shipped road reaches have a row."""
         for w in ("builtin", "LoreRim", "Tuxborn", "Vanilla"):
             open(os.path.join(self.d, "potworth-%s.txt" % w), "w").close()
+        env = dict(os.environ, MFO_LIST_CACHE=list_cache(self.d))
         two = fake_sim(os.path.join(self.d, "two"), self.t.hash, self.t.game, target=self.t.target)
         lines = {}
         for mode in C.MODES:
-            r = subprocess.run([sys.executable, "-B", os.path.join(HERE, "../gpu/dense/rec.py"), "--bin", two, "--out", self.d, "--ship", mode, "--print"], capture_output=True, text=True)
+            r = subprocess.run([sys.executable, "-B", os.path.join(HERE, "../gpu/dense/rec.py"), "--bin", two, "--out", self.d, "--ship", mode, "--print"], capture_output=True, text=True, env=env)
             self.assertEqual(r.returncode, 0, r.stderr[-400:])
             lines[mode] = {l.split()[0]: l.split() for l in r.stdout.splitlines()}
             for name, l in lines[mode].items():
@@ -252,7 +275,7 @@ class ShipConfig(unittest.TestCase):
         self.assertIn("--follower-death", lines["game"]["extra.taunt-mortal"])
         self.assertIn("--no-estimates", lines["legacy"]["tune.shipped"])            # the old corpus is still there
         old = fake_sim(os.path.join(self.d, "older"), "a" * 16, dict(self.t.game, fillSwing="off"))
-        r = subprocess.run([sys.executable, "-B", os.path.join(HERE, "../gpu/dense/rec.py"), "--bin", old, "--out", self.d, "--print"], capture_output=True, text=True)
+        r = subprocess.run([sys.executable, "-B", os.path.join(HERE, "../gpu/dense/rec.py"), "--bin", old, "--out", self.d, "--print"], capture_output=True, text=True, env=env)
         self.assertNotEqual(r.returncode, 0)                                        # a recorder of another game records nothing
         self.assertIn("fillSwing", r.stdout + r.stderr)
 

@@ -93,6 +93,10 @@ ROWS = [
 # sim name -> (the engine's value as the simulator prints it, the number ShippedGame.h holds, why). `--ship game` and `--ship target` both play it.
 MODEL = {"costCurve": ("engine", 1, "the engine's skill cost curve (id 26505, cast/CostParity.h Factor) for every caster; lab = the shape before SG-3"),
          "novicePerk": ("on", 1, "the novice cost perk of a school asks for no skill, so a follower holds it (moves his book too); off = the lab before SG-3"),
+         "blockStamina": ("engine", 1, "a hit taken behind the guard costs stamina (1.6.1170 0x1404184d0: base + mult x blocked share x damage before block and armor + mult x stagger); holding it is free; off = the lab before"),
+         "blockStaggerTerm": ("0", 0, "MODEL, a label and not a finding: the stagger figure of that formula. A plain swing has none, a power attack's is not modelled until the Deck line prints it"),
+         "guardBreak": ("model", 1, "MODEL, the owner's rule (2026-12-22), no engine source: a blocked hit that empties stamina drops the guard, and none is raised without stamina for one plain blow"),
+         "posture": ("all", 2, "a posture meter in every world (owner, 2026-12-22): a list's own Chocolate Poise, else LoreRim's figures (Data.h kPostureDefault), labelled; list = the lab before; off = the vanilla stagger model"),
          "leash": ("confidence", 1, "the pursuit leash is his confidence between fLeashMin and fLeashMax (Confidence.h LeashRadius), times the class factor; lab = 2256 all fight")}
 
 # ONE SWITCH OF THE SIMULATOR FOR SEVERAL KEYS: sim name -> {the keys' values, in ROWS order: the switch's value}. A combination that is not

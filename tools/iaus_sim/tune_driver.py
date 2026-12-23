@@ -49,6 +49,9 @@ STAGES    prep      the world inputs exist, each list's potion-worth table is me
                     and the decision-switching rate next to J.
           consts    the compile-time constants never probed (const_probe.sh variants).
           floor     the Knight line's guard floor per world with the final table, and why the unguarded blows found no guard.
+          posturecheck  the round is fought with a posture meter in every world (owner, 12-22) and most lists have none: the final table and the incumbent
+                    play the same paired seeds once more with --ship-set posture=off; a cell under the incumbent by 2 se has its values HELD and the joint runs
+                    again. Also the guard table of the summary (its breaks are a MODEL). Nothing under --ship legacy.
           rating    the rating battery per world with the final table, classes under their tier flagged.
           recalib   the built-in potion-worth table re-measured under the accepted values; each accepted value confirmed again with it.
           gap       the oracle gap per class and world on the shipped and the final table, the divergences classified (a) curve /
@@ -121,11 +124,11 @@ _spec.loader.exec_module(livetab)
 
 INF = float("inf")
 # G2 (review of 7e883a9a): gap runs before the stages that describe the final table, because its (a) search can move the table
-DEFAULT_STAGES = "prep,rejudge,classes,edge,follow,spells,worth,joint,gap,globals,consts,floor,rating,recalib,logistics,loot,summary"
+DEFAULT_STAGES = "prep,rejudge,classes,edge,follow,spells,worth,joint,gap,globals,consts,floor,rating,recalib,logistics,loot,posturecheck,summary"
 # THE FOLLOW-UP ROUND (iaus-sim-v4.md 25; marth 11-29): U in marth's order (sim --utility team), any-class kits (--kits any, needs --consumables on), protector
 # fights. Every stage whose numbers are U or read the kits reruns; logistics is the loot world's own objective (not U, its kits are the bags) and is left out;
 # rating reruns for free. --followup sets these stages and adds the sim switches below to --sim-flags (a binary without them fails its first run, loudly).
-FOLLOWUP_STAGES = "prep,rejudge,classes,edge,follow,spells,worth,joint,gap,globals,consts,floor,rating,recalib,loot,summary"
+FOLLOWUP_STAGES = "prep,rejudge,classes,edge,follow,spells,worth,joint,gap,globals,consts,floor,rating,recalib,loot,posturecheck,summary"
 FOLLOWUP_FLAGS = ["--utility", "team", "--kits", "any", "--protector-fights", "on", "--consumables", "on"]
 # MIXED STOCK (review N4 of bdad70d2; marth 11-30 "Mixed stock"): the follow-up round's kits draw 1 to about 20 potions PER TYPE (Setup.h KitDraws countLo /
 # countHi, drawn per kind), so the per-type rule's unlocked range (more than WorthTable::buffTypeReserve of a type) is really played. `--set <name>=<v>` pairs,
@@ -139,7 +142,7 @@ FOLLOWUP_SETS = ["kit.countLo=1", "kit.countHi=20"]
 # G1 (review of c7da0250; marth 11-30 verbatim: "Noise only, no floor"): the player's deaths have NO floor, any rise beyond noise is refused. The ally-downs floor stays.
 PARTY_GATE = {"allyDn/f": (3, 0.02), "pdead/f": (4, 0.0)}   # metric -> (index in the cached tuple, floor per fight; 0 = noise only)
 PARTY_WIN = ("teamWin/f", 5)                                  # the team's win rate per fight: (name, index in the cached tuple); it excuses an ally rise, never refuses
-FOR_CLASS_STAGES = "prep,classes,edge,follow,joint,gap,floor,summary"
+FOR_CLASS_STAGES = "prep,classes,edge,follow,joint,gap,floor,posturecheck,summary"
 # THE TRAIN WORLD (train-world plan S1, Docs/research/2026-12/train-world-plan.md; card 1dfcuabd3kc). --train-world <list> makes a SPECIALIZED round: every
 # site that proposes or trains a value plays that list (TW()), on the list's own places and potion table. Default builtin = the generalized round, byte for
 # byte. marth's decisions of 2026-12-07 are the rows of SPEC_RULE (a change of mind is a one-line edit; a value nothing implements yet is refused at start).
@@ -197,7 +200,7 @@ POOLED = {}   # {"beta1": "<comma list>"} under --cells all: the sim's `beta1` p
 T1 = {"melee", "ranged", "mage"}                 # also the companions in every other class's fights
 KNIGHTS = ["knight", "great-knight", "ebony-warrior"]
 TIGHT = {"thief", "mercenary", "master-thief", "nightingale", "nightblade", "listener"}   # marth 11-19: the thief line T3+ classes are held as strict as Thief ("Strict of course.")
-CACHE_DIR = os.path.expanduser("~/.cache/mfo-list-balance/")
+CACHE_DIR = os.path.join(os.environ.get("MFO_LIST_CACHE") or os.path.expanduser("~/.cache/mfo-list-balance"), "")   # MFO_LIST_CACHE: another folder of compiled lists (a look at new extracts, a test)
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 FULL = dict(probe_seeds=6, train=64, hold=64, confirm=96, max_knobs=250, passes=2, min_probe=0.0, global_seeds=96, list_global_seeds=48,
@@ -349,6 +352,8 @@ def ident(world, binary=None, loot=False, cfg=None):
         out += ["sim:" + sha(CACHE_DIR + world + ".sim.json"), "mods:" + sha(CACHE_DIR + world + ".combatmods.json"), "worth:" + sha(worth_path(world))]
     if places:
         out.append("loot:" + sha(loot_table(places)))
+    if posture_args():
+        out.append("posture:" + sha(posture_args()[1]))
     return "|".join(out)
 
 
@@ -384,6 +389,11 @@ def stale_placed(path):
     return _PLACED[k]
 
 
+def stale_mods(path):
+    """A combat mods file the simulator refuses under posture=all (Load.h LoadCombatMods)."""
+    return json.load(open(path)).get("modsSchema", 0) < 2
+
+
 def check_world(world, need_worth=True):
     """Review F8: EVERY stage that reads a list checks its companion files here (world_args and ident call it), not only stage_prep.
     The simulator reads <list>.combatmods.json BESIDE the .sim.json and takes "absent" for "no such mod", so a missing file would
@@ -398,6 +408,8 @@ def check_world(world, need_worth=True):
     for f in (CACHE_DIR + world + ".sim.json", CACHE_DIR + world + ".combatmods.json"):
         if not os.path.exists(f):
             raise SystemExit("missing %s (tools/list_balance/compile_world.py / extract_combat_mods.py): a list is never run without its companion files" % f)
+    if shipcfg.STATE["mode"] != "legacy" and stale_mods(CACHE_DIR + world + ".combatmods.json"):
+        raise SystemExit("%s was written before the posture slice (modsSchema 2): it does not say how long the list bars a new stagger. Run extract_combat_mods.py for %s again" % (CACHE_DIR + world + ".combatmods.json", world))
     if stale_spawns(CACHE_DIR + world + ".sim.json"):
         raise SystemExit("%s was compiled before sim bundle A: no Summon effect names its actor, every summon would silently be the generic creature. Run extract.py, extract_world.py and compile_world.py again" % (CACHE_DIR + world + ".sim.json"))
     if stale_placed(CACHE_DIR + world + ".sim.json"):
@@ -419,8 +431,15 @@ def worth_stamp_names_bin(tab):
 def world_args(world):
     check_world(world)
     if world == "builtin":
-        return ["--potion-worth", A.builtin_worth] if A.builtin_worth else []
-    return ["--list", CACHE_DIR + world + ".sim.json", "--potion-worth", worth_path(world)]
+        return (["--potion-worth", A.builtin_worth] if A.builtin_worth else []) + posture_args()
+    return ["--list", CACHE_DIR + world + ".sim.json", "--potion-worth", worth_path(world)] + posture_args()
+
+
+def posture_args():
+    """The race and weapon tables a world without a posture meter of its own is given (Load.h ApplyPosture; a world that has one ignores them): LoreRim's file when it is there, else
+    the simulator says `no race or weapon table` in its mode line. Nothing under --ship legacy."""
+    f = CACHE_DIR + "LoreRim.combatmods.json"
+    return ["--posture-default", f] if shipcfg.STATE["mode"] != "legacy" and os.path.exists(f) else []
 
 
 def pooled(classes):
@@ -1681,7 +1700,7 @@ def knight_floor(world, cls, curves, sets=None, report=False):
     out = {} if taunt else {"measured": False, "why": "taunt off", "guardAll": {}}
     for cfg in shipcfg.pair():
         num = den = 0.0
-        why, all_rows = [0.0] * 6, []
+        why, all_rows = [0.0] * (6 if shipcfg.STATE["mode"] == "legacy" else 7), []   # the 7th: guardBreak, no stamina to pay a blow with
         def one(seed):
             cmd = [A.bin, "--no-json", "--threads", "1", "--classes", cls, "--seed", str(seed), "--fights", "8", "--rating", "0", "--guard-why", "--baseline", "/dev/stdout"] + world_args(world) + CONFIGS[cfg]
             for c in curves:
@@ -1698,7 +1717,7 @@ def knight_floor(world, cls, curves, sets=None, report=False):
                 n = r.get("inc2/f", 0.0)
                 num += r.get("guard2%", 0.0) * n
                 den += n
-                for i, nm in enumerate(("ung2stagger%", "ung2rest%", "ung2hurt%", "ung2drink%", "ung2busy%", "ung2free%")):
+                for i, nm in enumerate(("ung2stagger%", "ung2rest%", "ung2hurt%", "ung2drink%", "ung2busy%", "ung2free%", "ung2pay%")[:len(why)]):
                     why[i] += r.get(nm, 0.0) * n
         if not taunt:
             blows = sum(r.get("inc/f", 0.0) for r in all_rows)
@@ -1707,7 +1726,7 @@ def knight_floor(world, cls, curves, sets=None, report=False):
         if not den > 0.0:   # no blow under two or more own-taunted foes in any fight: the tally measured nothing, and "nothing" must never read as a floor that holds
             raise RuntimeError("Knight floor: %s on %s (%s) has no blow under 2+ own-taunted foes in %d seeds: the tally is empty (wrong class, a broken taunt road, or a changed output format)" % (cls, world, cfg, CFG["floor_seeds"]))
         out[cfg] = round(num / den, 1)
-        out[cfg + "_why"] = dict(zip(("staggered", "rest_after_hold", "hurt_drinks_first", "drinking", "mid_action", "free"), [round(x / den, 1) for x in why]))
+        out[cfg + "_why"] = dict(zip(("staggered", "rest_after_hold", "hurt_drinks_first", "drinking", "mid_action", "free", "cannot_pay"), [round(x / den, 1) for x in why]))
     return out
 
 
@@ -2192,7 +2211,9 @@ def ship_state():
     reduced table clears it (backlog 2026-11-19: the flag stayed set because the withheld list alone kept it)."""
     j = SUMMARY["stages"].get("joint", {}).get("verdict", "")
     fin, wh, jt, fs = final_curves(), SUMMARY.get("withheld", []), SUMMARY["stages"].get("joint", {}), final_sets()
-    need = "" if j == "PASS" and jt.get("table") == fin and jt.get("sets") == fs else (
+    whole = SUMMARY["stages"].get("posturecheck", {}).get("whole", [])
+    need = "posture check: %s lose(s) under the vanilla stagger rules with no value of its own to hold: the shared or the companions' values do it" % ", ".join(whole) if whole else \
+        "" if j == "PASS" and jt.get("table") == fin and jt.get("sets") == fs else (
         "joint gate: %s" % (j or "not run") if j != "PASS" else
         "recalib withheld %d value(s) after the joint gate graded the larger table: re-run the joint stage on the table without them" % len(wh) if wh and set(jt.get("table", [])) == set(fin) | set(wh) else
         "the joint gate graded a different table than the final one (%d vs %d values): re-run the joint stage" % (len(jt.get("table", [])), len(fin)) if jt.get("table") != fin else
@@ -4204,6 +4225,83 @@ def stage_floor():
     SUMMARY["stages"]["floor"] = out
 
 
+GUARD_ROWS = ("inc/f", "guardAll%", "blk/f", "blkSp%", "blkCost", "guardBrk/f", "guardBrkAll/f", "blkAll/f", "blkNoSp/f")   # sim.cpp Metrics, the price of a blocked hit
+
+
+def guard_report(world, curves, sets):
+    """What the guard cost the followers of the final table in this world: means over the cells' natural brackets, per blow or per blocked hit where the row is one. The guard breaks are a
+    MODEL (ship_rows.py guardBreak), so their share is printed in every round summary."""
+    cmd = [A.bin, "--no-json", "--threads", str(A.jobs), "--classes", pooled("beta1"), "--seed", "1", "--fights", "8", "--rating", "0", "--baseline", "/dev/stdout"] + world_args(world) + CONFIGS[TR()]
+    for c in curves:
+        cmd += ["--curve", c]
+    if sets:
+        cmd += ["--set", sets]
+    rows = {}
+    for m in re.finditer(r"^([^|\n]+)\|natural\|([^=\n]+)=([-0-9.e+]+)$", text_run("guard:" + json.dumps(cmd[1:]), cmd, world), re.M):
+        if m.group(2) in GUARD_ROWS:
+            rows.setdefault(m.group(1), {})[m.group(2)] = float(m.group(3))
+    s = {k: sum(r.get(k, 0.0) for r in rows.values()) for k in GUARD_ROWS}
+    if not rows or not s["inc/f"] > 0.0:
+        raise RuntimeError("guard report on %s: no blow landed on any follower, or the simulator printed no guard rows" % world)
+    by = lambda k, n: round(sum(max(0.0, r.get(k, 0.0)) * r.get(n, 0.0) for r in rows.values()) / s[n], 1) if s[n] > 0.0 else None
+    return {"guarded%": by("guardAll%", "inc/f"), "blocked_hits/f": round(s["blk/f"] / len(rows), 2), "stamina_at_hit%": by("blkSp%", "blk/f"), "stamina_paid": by("blkCost", "blk/f"),
+            "breaks/f": round(s["guardBrk/f"] / len(rows), 3), "breaks%": round(100.0 * s["guardBrk/f"] / s["blk/f"], 1) if s["blk/f"] > 0.0 else None,
+            "breaks_all/f": round(s["guardBrkAll/f"] / len(rows), 3), "refused/f": round(s["blkNoSp/f"] / len(rows), 3), "cells": len(rows)}
+
+
+def posture_judge(cell_of, own, shared):
+    """The verdict of stage_posturecheck. cell_of: {(world, cell): (final - incumbent J, se)}. own: the cells with a value of their own.
+    -> (failing [(world, cell, d, se)], the cells whose values are held, the failing cells with nothing of their own to hold: the shared or the companions' values lose there)."""
+    bad = [(w, c, d, se) for (w, c), (d, se) in cell_of.items() if d < -2.0 * se]   # the plan's rule: 2 standard errors of the paired difference, no floor
+    names = sorted({c for _, c, _, _ in bad})
+    return bad, [c for c in names if c in own], [c for c in names if c not in own]
+
+
+def stage_posturecheck():
+    """THE FINAL CHECK UNDER THE GAME'S OWN STAGGER RULES (posture-and-chaos-plan.md 1.4): the round is fought with a posture meter in every world, and most lists have none. Every final
+    table and the incumbent play the same paired seeds with --ship-set posture=off. A cell under the incumbent by more than 2 se: its values are HELD (withheld from the table, said in the
+    summary), and the joint gate then grades the table without them. A failing cell without a value of its own holds the whole table. Not under --ship legacy: no meter was given to anyone."""
+    st = {"cells": {}, "held": [], "withheld": [], "whole": [], "guard": {}, "verdict": ""}
+    if shipcfg.STATE["mode"] == "legacy":
+        st["verdict"] = "not run: --ship legacy plays no posture default"
+        SUMMARY["stages"]["posturecheck"] = st
+        return
+    curves, fsets = final_curves(), final_sets()
+    for w in A.worlds:
+        st["guard"][w] = g = guard_report(w, curves, fsets)
+        log("guard on %s: %s" % (w, " ".join("%s=%s" % kv for kv in g.items())))
+    if not (curves or fsets):
+        st["verdict"] = "no accepted value: nothing to check"
+        SUMMARY["stages"]["posturecheck"] = st
+        return
+    arm = shipcfg.with_set(TR(), "posture=off")
+    seeds = list(range(1, CFG["train"] + 1)) + list(range(1001, 1001 + CFG["hold"]))
+    keys = [(w, c) for w in A.worlds for c in cells()]
+    res = jmany([r for w, c in keys for r in (req(w, c, arm, [], seeds), req(w, c, arm, curves, seeds, sets=fsets))])
+    got = {k: paired(res[2 * i], res[2 * i + 1]) for i, k in enumerate(keys)}
+    own = {c.split(":")[0] for c in curves}
+    bad, held, whole = posture_judge(got, own, fsets)
+    st["cells"] = {"%s/%s" % (c, w): [round(d, 3), round(se, 3)] for (w, c), (d, se) in got.items()}
+    st["held"], st["whole"], st["withheld"] = held, whole, [c for c in curves if c.split(":")[0] in held]
+    SUMMARY["withheld"] = SUMMARY.get("withheld", []) + [c for c in st["withheld"] if c not in SUMMARY.get("withheld", [])]
+    st["verdict"] = "PASS" if not bad else "FAIL: " + "; ".join("%s on %s %+.2f (se %.2f)" % (c, w, d, se) for w, c, d, se in bad)
+    log("posturecheck (%s): %s" % (arm, st["verdict"]))
+    if bad:
+        open_decision("POSTURE CHECK FAILED: %s" % ", ".join(held + whole), "worse than the incumbent under the vanilla stagger rules (posture=off): %s. Held: %s%s" % (
+            st["verdict"][6:], " ".join(st["withheld"]) or "no value of its own", "; the whole table is held for %s" % ", ".join(whole) if whole else ""), kind="posture", verdict="rejected")
+    SUMMARY["stages"]["posturecheck"] = st
+
+
+def guard_md(pc):
+    """The summary's table of stage_posturecheck."""
+    L = ["## The guard, and the table under the vanilla stagger rules", "", "Means over the cells with the final table. The guard breaks are a MODEL (the owner's rule; no engine source): read their share before a blocking value is believed.", "",
+          "| World | Blows met by the guard | Blocked hits a fight | Stamina when one lands | Stamina it takes | Guard breaks a fight | of the blocked hits | everybody's a fight | Guards refused, no stamina |", "|---|---|---|---|---|---|---|---|---|"]
+    pct = lambda v: "-" if v is None else "%.1f%%" % v
+    L += ["| %s | %s | %.2f | %s | %s | %.3f | %s | %.3f | %.3f |" % (w, pct(g["guarded%"]), g["blocked_hits/f"], pct(g["stamina_at_hit%"]), g["stamina_paid"], g["breaks/f"], pct(g["breaks%"]), g["breaks_all/f"], g["refused/f"]) for w, g in pc["guard"].items()]
+    L += ["", "Played with `posture=off` against the incumbent: **%s**%s" % (pc["verdict"], ". Held: " + ", ".join("`%s`" % x for x in pc["withheld"]) if pc["withheld"] else ""), ""]
+    return L
+
+
 def stage_rating():
     curves = final_curves()
     out = {}
@@ -4352,6 +4450,8 @@ def render_md():
     elif "floor" in s:
         L += ["## Knight line guard floor (>= 60%)", "", "| Class / world | %s | %s | Unguarded %s, by cause |" % (floor_names() + (floor_names()[1].lower(),)), "|---|---|---|---|"]
         L += ["| %s | %.1f | %.1f | %s |" % (k, v[shipcfg.pair()[0]], v[shipcfg.pair()[1]], ", ".join("%s %.1f" % kv for kv in v[shipcfg.pair()[1] + "_why"].items())) for k, v in s["floor"].items()] + [""]
+    if "posturecheck" in s and s["posturecheck"].get("guard"):
+        L += guard_md(s["posturecheck"])
     if "rating" in s:
         L += ["## Rating (Tx) per world", ""]
         for w, rows in s["rating"].items():
@@ -4493,11 +4593,14 @@ def rerun_after(name, done, rest):
     -> (stages, why).
       recalib withheld a value after the joint gate graded the larger table: joint, on the table without it, in this same run, so the
         round ends with a verdict on exactly the table it would ship and the caller never changes its arguments (backlog 2026-11-19).
+      posturecheck held a cell's values: joint on the table without them, then the check again on that table.
       spells or worth left other shared values than the joint gate graded (driver P4): joint.
       the gap search moved the table (G2, review of 7e883a9a): a stage that reads the final table and already ran describes the table
         from before it, joint first (the default order runs joint BEFORE gap, so without it ship.table stays empty at the end of an unattended run)."""
     if name == "recalib" and SUMMARY.get("withheld") and "joint" in done and "joint" not in rest:
         return ["joint"], "recalib withheld %d value(s), the table changed" % len(SUMMARY["withheld"])
+    if name == "posturecheck" and SUMMARY["stages"].get("posturecheck", {}).get("withheld") and "joint" in done and "joint" not in rest:   # ends: each pass holds at least one value more
+        return ["joint", "posturecheck"], "the posture check held %d value(s), the table changed" % len(SUMMARY["stages"]["posturecheck"]["withheld"])
     if name == "follow" and SUMMARY["stages"].get("follow", {}).get("changed") and "joint" in done and "joint" not in rest:
         return ["joint"], "the follow stage moved the table after the joint gate graded it"
     if name in ("spells", "worth") and "joint" in done and "joint" not in rest and SUMMARY["stages"].get("joint", {}).get("sets") != final_sets():
@@ -4905,7 +5008,7 @@ def main():
     if TW() != "builtin":
         log("SPECIALIZED round: --train-world %s (SPEC_RULE %s); %s; logistics and loot are not specialized until slice S4"
             % (TW(), json.dumps(SPEC_RULE, sort_keys=True), "the stages are the specialized default %s" % SPEC_STAGES if spec_default else "the stages as given"))
-    stages = {"prep": stage_prep, "rejudge": stage_rejudge, "classes": stage_classes, "joint": stage_joint, "edge": stage_edge, "globals": stage_globals, "consts": stage_consts, "floor": stage_floor, "rating": stage_rating, "recalib": stage_recalib, "gap": stage_gap, "follow": stage_follow, "spells": stage_spells, "logistics": stage_logistics, "worth": stage_worth, "loot": stage_loot}
+    stages = {"prep": stage_prep, "rejudge": stage_rejudge, "classes": stage_classes, "joint": stage_joint, "edge": stage_edge, "globals": stage_globals, "consts": stage_consts, "floor": stage_floor, "posturecheck": stage_posturecheck, "rating": stage_rating, "recalib": stage_recalib, "gap": stage_gap, "follow": stage_follow, "spells": stage_spells, "logistics": stage_logistics, "worth": stage_worth, "loot": stage_loot}
     order = A.stages.split(",")
     done = []
     i = 0

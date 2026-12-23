@@ -172,6 +172,16 @@ namespace Sim {
     inline bool  g_novicePerk = false;
     inline float g_reserve = 0.0f;
     [[nodiscard]] inline bool LabCosts() { return g_costCurve == 0 && !g_costParity; }   // every price is the one number of the lab before SG-3
+    // THE PRICE OF A BLOCKED HIT AND THE POSTURE METER (Docs/research/2026-12/posture-and-chaos-plan.md slice A, iaus-sim-v4.md 36). Raising or holding a guard is free, a
+    // HIT taken behind it is not. Off / list / off / 0 = the lab before, byte for byte. Readers: World.h PayBlock, CanGuard, BashCost, Stagger; ApplyPosture below.
+    // TO ADD A COST OR A LIMIT OF THE GUARD: World.h PayBlock (what the hit does) and CanGuard (when no guard is raised), one place each for followers and foes.
+    // g_blockStamina 1 = engine: PROVEN by reading 1.6.1170 (AE 44014 writes HitData +0x54 = the damage before armor and before the block, +0x5C = the blocked share; 0x1404184d0):
+    //   fStaminaBlockBase + fStaminaBlockDmgMult x blocked share x that damage + fStaminaBlockStaggerMult x the blow's stagger, taken only while the blocker has stamina. Not yet seen running in the game.
+    // g_blockStaggerTerm = that stagger figure. MODEL 0: a plain swing's attack record has none, a power attack's is not modelled (the Deck line of the plan's section 5 settles it).
+    // g_posture 0 = off, the vanilla stagger model everywhere; 1 = list, a list's own Chocolate Poise and nothing elsewhere; 2 = all, a world without one gets LoreRim's (kPostureDefault).
+    // g_guardBreak 1 = MODEL, the owner's rule and no engine source: a blocked hit that leaves him no stamina drops the guard, and no guard goes up while he cannot pay one plain blow.
+    inline int   g_blockStamina = 0, g_posture = 1, g_guardBreak = 0;
+    inline float g_blockStaggerTerm = 0.0f;
     // THE GAME'S NUMBERS a fight reads (native/Config.h, one INI key each; the row in shipped/ship_rows.py names it, `ship_table.py --check` fails when one moves).
     // The start values are the game's of today, so they are the same in every mode. TO ADD ONE: a line here, its reader, its row, its line in Ship.h kSwitches.
     inline float g_chaseMin = 600.0f, g_chaseMax = 3000.0f;        // fChaseMin / fChaseMax: Confidence.h ChaseRadius (World.h ChaseCap)
@@ -351,6 +361,8 @@ namespace Sim {
         float rangedMin = 256, rangedDist = 1024;                             // fCombatRangedMinimumRange, fCombatRangedDistance
         float holdMinDist = 256, holdAbsMin = 0.1f;                           // fCombatRangedAttackHoldTimeMinDistance, fCombatRangedAttackHoldTimeAbsoluteMin (--point-blank)
         float bleedoutDefault = 0.15f;                                        // fBleedoutDefault
+        float staBlockBase = 0, staBlockDmg = 0.25f, staBlockStagger = 5;     // fStaminaBlockBase / DmgMult / StaggerMult (g_blockStamina)
+        float staBash = 35;                                                   // fStaminaBashBase (g_blockStamina; the lab before typed 20)
     };
 
     // Chocolate Poise as the list configures it (tools/list_balance/extract_combat_mods.py; formula = the mod's own source,
@@ -361,7 +373,17 @@ namespace Sim {
         std::map<std::string, float> races;        // race EditorID -> the multiplier that replaces the race's mass
         float weap[10] = {}; bool hasWeap[10] = {}; // by Weapon::anim: the "Weapons.Damage" base the weight is lerped from
         float shield = 0; bool hasShield = false;
+        float immuneNpc = 0, immunePc = 0;         // Break Stagger (its settings; the logic is in its DLL: MODEL): no new stagger for this many seconds after one ended. Played only under g_posture 2
+        bool byDefault = false, defaultRaces = false; std::string stale;   // ApplyPosture: this is kPostureDefault, with the race and weapon tables or without; why this list's file cannot be played under g_posture 2
     };
+    // LoreRim's posture figures (its ChocolatePoise.ini and StaggerBreak.json, 2026-12-23), for a world that has none of its own (g_posture 2). The race and weapon tables are
+    // the list's data and not in git: --posture-default <LoreRim.combatmods.json> brings them, and every number here is compared with that file (LoadPostureDefault).
+    struct PostureNum { const char* key; float PoiseRules::* at; float v; };
+    inline constexpr PostureNum kPostureDefault[] = {
+        { "baseMult", &PoiseRules::baseMult, 25.0f }, { "armorMult", &PoiseRules::armorMult, 0.02f }, { "regenRate", &PoiseRules::regen, 0.05f }, { "bash", &PoiseRules::bash, 1.0f },
+        { "bow", &PoiseRules::bow, 0.5f }, { "creature", &PoiseRules::creature, 2.0f }, { "melee", &PoiseRules::melee, 1.0f }, { "unarmed", &PoiseRules::unarmed, 2.5f },
+        { "toPC", &PoiseRules::toPC, 0.8f }, { "toNPC", &PoiseRules::toNPC, 1.2f }, { "weight", &PoiseRules::weight, 1.4f }, { "magicHealth", &PoiseRules::magicHealth, 0.2f },
+        { "immuneNpcSec", &PoiseRules::immuneNpc, 2.0f }, { "immunePcSec", &PoiseRules::immunePc, 2.5f } };
     // Dynamic Follower Scaling (FollowerScaling.dll): every weapon hit of an actor in CurrentFollowerFaction is scaled by the
     // number of LOADED actors in that faction. mode 1: (1 - reduction)^(n - 1); mode 2: 1 / n.
     struct FollowerScaling { bool on = false; int mode = 1; float reduction = 0; };
@@ -696,6 +718,7 @@ namespace Sim {
         r.skillStart = g("iAVDSkillStart", v.skillStart); r.maxResist = g("fPlayerMaxResistance", v.maxResist); r.combatDistance = g("fCombatDistance", v.combatDistance);
         r.blockPowMult = g("fBlockPowerAttackMult", v.blockPowMult); r.rangedMin = g("fCombatRangedMinimumRange", v.rangedMin); r.rangedDist = g("fCombatRangedDistance", v.rangedDist);
         r.bleedoutDefault = g("fBleedoutDefault", v.bleedoutDefault);
+        r.staBlockBase = g("fStaminaBlockBase", v.staBlockBase); r.staBlockDmg = g("fStaminaBlockDmgMult", v.staBlockDmg); r.staBlockStagger = g("fStaminaBlockStaggerMult", v.staBlockStagger); r.staBash = g("fStaminaBashBase", v.staBash);
     }
 
     inline void AddPoolSpell(Data& b, SimSpell&& s) {
