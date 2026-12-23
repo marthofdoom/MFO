@@ -147,7 +147,7 @@ class CurrentTab(QWidget):
             ents = self.entries(d)
             running = self.ctx.round_procs_for(d)
             act = runreader.current_activity(ents)
-            e, _ = runreader.eta(ents, self.planned(d))
+            e, _ = runreader.eta(ents, self.planned(d), paused=runreader.pauses(d))
             cores = sum(self.ctx.cpu_rate.get(g, 0) for g in {p["pgid"] for p in running})
             st = runreader.last_start(ents)
             last = ents[-1]["t"] if ents else 0
@@ -184,7 +184,7 @@ class CurrentTab(QWidget):
             return
         ents = self.entries(d)
         running = self.ctx.round_procs_for(d)
-        e, note = runreader.eta(ents, self.planned(d))
+        e, note = runreader.eta(ents, self.planned(d), paused=runreader.pauses(d))
         st = runreader.last_start(ents)
         self.head.setText("<b>%s</b>  %s<br>%s<br>%s" % (os.path.basename(d), ("PAUSED (frozen), pid %s" if self._paused.get(d) else "RUNNING (pid %s)") % ",".join(str(p["pid"]) for p in running) if running else "not running",
                                                           "ETA %s (%s)" % (widgets.age(e), note) if running and e else (st["msg"][:200] if st else ""),

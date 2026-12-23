@@ -45,7 +45,9 @@ WHAT IT DOES, IN ORDER
      remembered cores. A paused round is thawed before it is stopped (systemd refuses to stop a frozen unit).
      NO SYSTEMD USER MANAGER: the round runs at nice 19 in its own process group and says loudly that live change is off (<out>/unit = none).
   5. When the driver ends with 0: gen_class_files.py writes <dest> (default <out>/MFO_Tuning). Its refusals are this command's exit code 2.
-  6. <out>/round-status.json: state (running / stopped / failed / done / refused), the unit, the level, times, the driver's exit code.
+  6. <out>/round-status.json: state (running / stopped / failed / done / refused), the unit, the level, times, the driver's exit code,
+     paused_by ("hand" / "game" / "") and run_seconds (time actually running). PAUSE WHILE I PLAY and the pause by hand are held here
+     (playpause.py), so they work with the tune app closed.
      A round stopped from outside (`systemctl --user stop <unit>`, a kill of the driver) is recorded as stopped, like a signal to this process.
 
 Exit codes: 0 done, 2 the generator refused, 3 another runner holds this round, 130 / 143 stopped, else the driver's.
@@ -65,6 +67,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 SIM_DIR = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 import priority as P  # noqa: E402
+import playpause  # noqa: E402
 
 
 def say(msg):
@@ -289,6 +292,58 @@ def runner_args_of(own):
     return keep
 
 
+def wait_child(out, child, unit, stopped, poll=4.0):
+    """child.wait(), holding the pause rules (playpause.Keeper) on the way and counting the seconds the round really ran. No unit (no systemd):
+    nothing to freeze, no pause. -> the child's exit code."""
+    keeper = playpause.Keeper(out, unit) if unit else None
+    ran = read_status(out).get("run_seconds") or 0
+    status(out, pause_aware=bool(keeper), paused_by="")
+    said, last, written = "", time.time(), time.time()
+    while True:
+        why = said
+        if keeper and not stopped["sig"]:
+            try:
+                why = keeper.step()
+            except (RuntimeError, OSError, subprocess.SubprocessError) as e:
+                say("COULD NOT PAUSE OR RESUME: %s" % e)
+        now = time.time()
+        if not said:
+            ran += now - last
+        last = now
+        if why != said or now - written > 60:
+            if bool(why) != bool(said):
+                note_pause(out, "start" if why else "end", now)
+            if why != said:
+                say("paused (%s)" % ("by hand" if why == "hand" else "a game is running") if why else "goes on")
+            status(out, paused_by=why, run_seconds=round(ran))
+            said, written = why, now
+        try:
+            rc = child.wait(timeout=poll)
+            status(out, paused_by="", run_seconds=round(ran + (0 if said else time.time() - last)))
+            if said:
+                note_pause(out, "end", time.time())
+            return rc
+        except subprocess.TimeoutExpired:
+            pass
+
+
+def note_pause(out, what, at):
+    """<out>/pauses.jsonl, one {"start": t} / {"end": t} a line: the time-left estimate takes the paused hours out (tune_app runreader.py)."""
+    try:
+        with open(os.path.join(out, "pauses.jsonl"), "a") as f:
+            f.write(json.dumps({what: round(at)}) + "\n")
+    except OSError as e:
+        say("could not note the pause: %s" % e)
+
+
+def read_status(out):
+    try:
+        with open(os.path.join(out, "round-status.json")) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
 def main(argv):
     own, drv = split_args(argv[1:])
     user_drv = list(drv)   # as given (with --round, drv below gets the manifest's arguments in front)
@@ -439,7 +494,12 @@ def main(argv):
                     say("the round was paused: thawed it to stop it")
             except (RuntimeError, OSError, subprocess.SubprocessError) as e:
                 say("COULD NOT THAW the paused round (%s): the stop below may be refused; run: systemctl --user thaw %s" % (e, unit))
-            subprocess.run(["systemctl", "--user", "stop", unit], capture_output=True)
+            if subprocess.run(["systemctl", "--user", "stop", unit], capture_output=True).returncode != 0:
+                try:                  # the runner's own freeze may have landed between the thaw and the stop: once more
+                    P.thaw(unit)
+                except (RuntimeError, OSError, subprocess.SubprocessError) as e:
+                    say("COULD NOT THAW the paused round (%s)" % e)
+                subprocess.run(["systemctl", "--user", "stop", unit], capture_output=True)
         else:
             try:
                 os.killpg(child.pid, signal.SIGTERM)
@@ -448,7 +508,7 @@ def main(argv):
 
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
-    rc = child.wait()
+    rc = wait_child(out, child, unit if use_systemd else None, stopped)
     if stopped["sig"]:
         status(out, state="stopped", driver_exit=rc, stopped=time.strftime("%Y-%m-%d %H:%M:%S"))
         say("STOPPED. Resume with the same command.")

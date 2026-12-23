@@ -14,7 +14,34 @@ The default runs root is `/mnt/gaming/modlists/Projects/_tuning` when it exists 
 Settings live in `~/.config/mfo-tune-app/settings.json` (`MFO_TUNE_CONF` overrides the directory). Run dirs are found under the "runs root" and any
 "extra run roots" (a directory holding `progress.log` or `summary.json`), plus the `--out` of every running driver.
 
-## Tabs
+## The simple window
+
+What opens: one list of everything that can be tuned (`ui/home.py`, the approved mock-up of 2026-12-22), from real state only.
+
+- **A line's state** (`mfo_tune/board.py`): Running (a round that covers it is alive, however it was started) > Not ready (an unfinished class of
+  `ClassTable.cpp`, Town visits, and Default: the driver's `globals` winners cannot ship yet) > Needs a retune / Tuned > Not tuned. "Last tuned" is
+  the newest of its value in the live table and a finished round somebody answered. **Needs a retune** = a file that decides how followers fight
+  (`native/iaus/`, the class table) differs from the last commit before that date, comments ignored (git; when git cannot tell, nothing is claimed).
+  A seeded value only has the day it was seeded ("in use since"). The rules are compared from the day the round STARTED (its simulator is built
+  then). A kept old version counts as tuned only when the round had passed its checks.
+- **Start** writes `<runs root>/rounds/app-.../manifest.json` and runs `run_round.py --round <manifest> --no-generate`: nothing reaches the live
+  table by itself. A class round also searches Melee, Ranged and Mage class first; the basic followers' round does not. EVERY round is held back
+  by `sim_ready` in `mfo_tune/games/skyrim.py` (THE ONE SETTING; the expert Launch tab warns and may still start one), and Default by
+  `shared_ready` beside it. Also refused while a round runs or a result waits for a decision. One window at a time (`rounds/.start.lock`).
+- **Use this version** (`mfo_tune/results.py`) applies that line's values with `table.apply`, after `run_round.round_delta`'s gates and
+  `gen_class_files`' refusals, and rewrites `live/MFO_Tuning`; copying into a game folder is the expert "Tuning files" tab. A delta that holds a
+  Melee / Ranged / Mage class value or a shared value was tested as a whole and goes in as a whole (`results.bundle`, the one rule). Refused when
+  another result went in since the round measured, and while a round runs or can still be continued. **Undo** takes back the newest use only.
+- **Pause**: the runner holds it (`tools/iaus_sim/live/playpause.py`), so it works with the app closed. `<out>/hand_pause` = by hand (a game that
+  ends never lifts it); `<out>/pause_while_play` = `off` to run during a game. The computer-wide `game-pause` hand pause is honoured and never
+  touched. A round started by an older `run_round.py` can be paused but does not pause itself. Paused time is left out of the time-left estimate
+  (`<out>/pauses.jsonl`).
+- Nothing restarts a round after a reboot: the window shows it and offers Continue.
+- **Another game** = a module in `mfo_tune/games/` and its line in `PROFILES`. No game text belongs in `ui/` or `board.py`.
+- Keys: Up / Down walk, Enter presses, Escape goes back. No gamepad support.
+- Checks: `selftest.py` (all), `selftest.py --home-only --shots <dir>` (this window on fixtures, every view light and dark). `MFO_TUNE_THEME` forces a theme.
+
+## Expert tools (the former window; "Expert tools" on the list, or "Advanced" in the Tune sheet)
 
 | Tab | What it does |
 |---|---|

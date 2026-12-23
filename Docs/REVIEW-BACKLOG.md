@@ -5100,3 +5100,19 @@ Cannot hide a slow program: every launch of an affected batch runs three times a
 
 ### MFO-B1081 SEV-4 (raised against ea3a956e, review-deck-1222.md)
 "storage.material_payment runs on a LOADED follower; the road it stands for is an unloaded one. Not proof of the off-screen case."
+
+### MFO-B1082 SEV-3 (raised against c16e2d48, review-tuner-ui.md F19) tools/tune_app/mfo_tune/ui/home.py Sheet
+"The approved mock has \"Kind of round: Basic / Master\" and \"Only these parts\". Both are missing in the sheet." Master rounds do not exist in the driver yet, so the choice has nothing to run; add both when the driver has master rounds.
+
+### MFO-B1083 SEV-3 (raised against c16e2d48, review-tuner-ui.md F7, the part outside the branch) _tools/game-pause/game_pause.py hold()
+"Rounds started inside a mfo-*.service ... game_pause.py --pause freezes the whole unit when it holds no `timeout`: run_round.py is frozen before its keeper can freeze the scope. The simulators in the .scope run on at full load. Fix (game_pause.py hold()): skip a unit whose processes include run_round.py." The app now says a pause is asked for and not taken.
+
+### MFO-B1084 SEV-4 (raised against c16e2d48, review-tuner-ui.md SEV-4)
+"After user Stop the simple window has no way back to that round (expert tools do); a new Tune reuses the store."
+
+### MFO-B1085 SEV-4 (raised against c16e2d48, review-tuner-ui.md SEV-4)
+"watch.py prints \"STALLED?\" for a moment after a long pause ends. Text only."
+
+### MFO-B1086 SEV-4 (raised against c16e2d48, review-tuner-ui.md SEV-4)
+"board.py:99-105 (stage names, \"looting\", \"potions\", \"shared\"), results.py (\"/g3\", \"loot.\", \"worth.\") are MFO driver shape, not Skyrim text."
+

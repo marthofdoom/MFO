@@ -109,7 +109,7 @@ def nproc(out=None):
 def parse_ranges(rng):
     """A systemd CPU range ("0-7", "0,2-3") -> sorted list of ints. ValueError when malformed."""
     cpus = set()
-    for part in str(rng).split(","):
+    for part in str(rng).replace(" ", ",").split(","):   # `systemctl show` separates the ranges of EffectiveCPUs with spaces
         a, _, b = part.strip().partition("-")
         lo, hi = int(a), int(b or a)
         if lo > hi or lo < 0:
@@ -271,13 +271,21 @@ def freezer_state(unit):
 
 
 def pause(out):
-    """Freeze the running round (every process of its scope). RuntimeError when there is no running systemd unit or systemd refuses. -> get(out)."""
+    """Freeze the running round (every process of its scope) and leave <out>/hand_pause: THE ONE ROAD of a pause by hand, so the round's runner
+    (playpause.py) never lifts it. RuntimeError when there is no running systemd unit or systemd refuses. -> get(out)."""
     unit = unit_of(out)
     if not unit or unit == "none":
         raise RuntimeError("this round has no systemd unit (it was not started by run_round.py, or ran without systemd): it cannot be paused")
     if not unit_active(unit):
         raise RuntimeError("the round is not running (unit %s)" % unit)
-    _systemctl(["freeze", unit], "pause")
+    had = os.path.exists(os.path.join(out, "hand_pause"))
+    _atomic_write(out, "hand_pause", "paused by hand")   # before the freeze: the runner must never see a frozen unit without the claim
+    try:
+        _systemctl(["freeze", unit], "pause")
+    except RuntimeError:
+        if not had:
+            os.remove(os.path.join(out, "hand_pause"))
+        raise
     for _ in range(50):                      # the freeze completes at once on a healthy cgroup; give a slow one 5 s, then report what it says
         if freezer_state(unit) == "frozen":
             break
@@ -295,15 +303,26 @@ def thaw(unit):
 
 
 def resume(out):
-    """Thaw a paused round. RuntimeError when there is no running unit. -> get(out). A round that is not paused is left as it is."""
+    """Lift the pause by hand (<out>/hand_pause) and thaw a paused round. RuntimeError when there is no running unit. -> get(out). A round that
+    is not paused is left as it is."""
     unit = unit_of(out)
     if not unit or unit == "none":
         raise RuntimeError("this round has no systemd unit: it cannot be paused or resumed")
     if not unit_active(unit):
         raise RuntimeError("the round is not running (unit %s)" % unit)
+    try:
+        os.remove(os.path.join(out, "hand_pause"))
+    except FileNotFoundError:
+        pass
+    _thaw_apply(out)
+    return get(out)
+
+
+def _thaw_apply(out):
+    """resume() without touching hand_pause: the runner's own thaw."""
+    unit = unit_of(out)
     if thaw(unit):
         _reapply(out, unit)      # a set-property made while frozen is recorded by systemd but never reaches the cgroup: apply the remembered level + cores now
-    return get(out)
 
 
 def _reapply(out, unit):

@@ -6,7 +6,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFormLayout, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPlainTextEdit,
                                QPushButton, QScrollArea, QSpinBox, QSplitter, QVBoxLayout, QWidget)
 
-from .. import catalog, commands, prio, specset
+from .. import catalog, commands, games, prio, specset
 from . import bg, widgets
 
 
@@ -340,7 +340,11 @@ class LaunchTab(QWidget):
         if why:
             QMessageBox.critical(self, "run_round.py would refuse this resume", "Nothing was started.\n\n" + "\n\n".join(why))
             return
-        if QMessageBox.question(self, "Launch run", "Launch this run detached?\n\n" + commands.shell(argv)) != QMessageBox.Yes:
+        ask = "Launch this run detached?\n\n" + commands.shell(argv)
+        p = games.PROFILES[0]
+        if not p.sim_ready:     # the simple window starts nothing then; here it stays the expert's call
+            ask = "WARNING. %s What this run finds may not hold in the game.\n\n%s" % (p.sim_not_ready, ask)
+        if QMessageBox.question(self, "Launch run", ask, QMessageBox.Yes | QMessageBox.No, QMessageBox.No) != QMessageBox.Yes:
             return
         log = os.path.join(o["out"], "driver.out")
         try:

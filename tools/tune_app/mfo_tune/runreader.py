@@ -107,12 +107,35 @@ def parse_phases(path):
     return res
 
 
-def stage_timings(entries):
+def pauses(run_dir):
+    """run_round.py's <out>/pauses.jsonl -> [(start, end)]; a pause still open has end = infinity."""
+    out, start = [], None
+    for ln in read_text(os.path.join(run_dir, "pauses.jsonl")).splitlines():
+        try:
+            d = json.loads(ln)
+        except ValueError:
+            continue
+        if "start" in d and start is None:
+            start = d["start"]
+        elif "end" in d and start is not None:
+            out.append((start, d["end"]))
+            start = None
+    if start is not None:
+        out.append((start, float("inf")))
+    return out
+
+
+def paused_within(paused, a, b):
+    return sum(max(0.0, min(b, e) - max(a, s)) for s, e in paused)
+
+
+def stage_timings(entries, paused=()):
     """STAGE ... done lines -> {stage: secs}: the LONGEST occurrence (a resumed round replays finished work in seconds)."""
     d = {}
     for e in entries:
         if e["kind"] == "stage" and "secs" in e:
-            d[e["stage"]] = max(d.get(e["stage"], 0), e["secs"])
+            secs = e["secs"] - paused_within(paused, e["t"] - e["secs"], e["t"])
+            d[e["stage"]] = max(d.get(e["stage"], 0), secs)
     return d
 
 
@@ -148,7 +171,7 @@ def class_spans(entries, start_t=0):
     return spans
 
 
-def eta(entries, planned_classes=0, now=None):
+def eta(entries, planned_classes=0, now=None, paused=()):
     """Rough seconds left. Stages of the START line not yet done cost their longest measured time in this log; the 'classes' stage is
     estimated from the classes already finished in this round: (classes still to do) x (mean span of finished classes longer than a minute),
     minus what the class in progress has already used. -> (seconds or None, explanation)"""
@@ -159,7 +182,7 @@ def eta(entries, planned_classes=0, now=None):
         return None, "no START line"
     st = start["t"]
     done_now = {e["stage"] for e in entries if e["t"] >= st and e["kind"] == "stage" and "secs" in e}
-    hist = stage_timings(entries)
+    hist = stage_timings(entries, paused)
     left = [s for s in planned if s not in done_now and s != "summary"]
     if not left:
         return 0, "all planned stages done"
@@ -168,10 +191,11 @@ def eta(entries, planned_classes=0, now=None):
         if s == "classes":
             sp = class_spans(entries, st)
             order = list(sp)
-            fin = [sp[c][1] - sp[c][0] for c in order[:-1] if sp[c][1] - sp[c][0] > 60]
+            ran = lambda c: sp[c][1] - sp[c][0] - paused_within(paused, sp[c][0], sp[c][1])
+            fin = [ran(c) for c in order[:-1] if ran(c) > 60]
             if fin and planned_classes:
                 mean = sum(fin) / len(fin)
-                cur = (sp[order[-1]][1] - sp[order[-1]][0]) if order else 0
+                cur = ran(order[-1]) if order else 0
                 todo = max(0, planned_classes - len(order))
                 total += todo * mean + max(0.0, mean - cur)
                 notes.append("classes: %d left x %.0f min (mean of %d finished)" % (todo, mean / 60, len(fin)))

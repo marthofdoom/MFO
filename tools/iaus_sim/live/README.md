@@ -6,6 +6,7 @@ Host-only. Nothing here is in the DLL. Four small programs around `tools/iaus_si
 |---|---|
 | `run_round.py` | starts or resumes one tune round, inside one systemd user scope, and writes the tuning files when it ends. `--round <name>` runs a manifest of `../rounds/` on the live table |
 | `table.py` | THE LIVE TABLE (CA-1): the record of what ships and the base every round's delta is applied onto. Seed, show, apply, drop, remove, write the game files |
+| `playpause.py` | pause while a game runs, and the pause by hand: held by `run_round.py`, from `<out>/pause_while_play` and `<out>/hand_pause` |
 | `priority.py` | the priority level table, and get / set of a round's level, cores and pause while it runs |
 | `gen_class_files.py` | a finished round's `summary.json` to per-class `MFO_Tuning/<class>.txt` files |
 | `watch.py` | prints what a round is doing. Read-only |
@@ -72,8 +73,8 @@ marth, 2026-11-30: "I also need to be able to adjust the number of cores live in
 - **Changes while paused.** A level or cores change made on a frozen round is remembered and reported as `pending_resume` (not `applied`); `--resume` thaws, re-applies the remembered
   level and cores, and checks the cgroup took them (EffectiveCPUs). systemd records a set-property on a frozen unit but the cgroup does not take it, so this is not optional.
 - **Pause / resume.** `priority.py <out> --pause` runs `systemctl --user freeze <unit>`: the cgroup freezer stops every process of the round (driver and simulators), memory stays, and
-  `--resume` (`thaw`) continues exactly where it was. No driver or simulator call uses a wall-clock timeout, so a pause does not time anything out. A pause is not remembered:
-  a round started or resumed later runs. `priority.py <out>` shows `paused`, `cores` and the live `AllowedCPUs` / `EffectiveCPUs` / `FreezerState` in its JSON.
+  `--resume` (`thaw`) continues exactly where it was. No driver or simulator call uses a wall-clock timeout, so a pause does not time anything out. A pause leaves `<out>/hand_pause`, which `--resume` removes: a round
+  stopped while paused and started again starts paused. `priority.py <out>` shows `paused`, `cores` and the live `AllowedCPUs` / `EffectiveCPUs` / `FreezerState` in its JSON.
 - **watch.py** shows `PAUSED` for a frozen round (never `STALLED?`), and the cores.
 - **Stopping a paused round.** systemd REFUSES `systemctl stop` on a frozen unit ("Cannot perform operation on frozen unit"), and a SIGTERM to a frozen process waits. So `run_round.py`'s
   stop handler and the tune app's Stop thaw first (`priority.thaw(unit)`). A stop typed by hand on a paused round fails with that message: `priority.py <out> --resume` first.

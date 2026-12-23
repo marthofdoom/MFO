@@ -21,6 +21,9 @@ import tune_driver as T  # noqa: E402
 L = T.livetab   # tools/iaus_sim/live/table.py (CA-1), the driver's own copy of the module
 
 CELLS38 = T.CELLS15 + T.NEW_CELLS
+# a game really running on this machine, or a hand pause, must not freeze the stand-in rounds (playpause.py)
+os.environ["MFO_PLAY_DETECT"] = "0"
+os.environ["MFO_PAUSE_ALL"] = "/nonexistent/no-pause"
 BASE = tempfile.TemporaryDirectory(prefix="mfo-live-test-")   # every directory a test makes lives here and goes with the process
 
 
@@ -110,6 +113,25 @@ class Generator(unittest.TestCase):
         finally:
             T.SUMMARY.clear()
             T.SUMMARY.update(saved)
+
+    def test_the_classless_followers_alone_are_a_round_on_a_live_table(self):
+        saved = (T.A, T.LIVE, T.all_knobs, T.search_class, dict(T.SUMMARY))
+        ran = []
+        try:
+            T.A = types.SimpleNamespace(classes="melee-off,ranged-off,mage-off", smoke=False)
+            T.all_knobs, T.search_class = lambda: ({}, []), lambda c, k: ran.append(c)
+            T.SUMMARY.clear()
+            T.SUMMARY["stages"] = {}
+            T.LIVE = None
+            with self.assertRaises(SystemExit):
+                T.stage_classes()
+            T.LIVE = {"rows": []}
+            T.stage_classes()
+            self.assertEqual(sorted(ran), sorted(T.BASE))
+        finally:
+            T.A, T.LIVE, T.all_knobs, T.search_class = saved[:4]
+            T.SUMMARY.clear()
+            T.SUMMARY.update(saved[4])
 
     def test_a_withheld_value_is_left_out_and_named(self):
         full = [s for v in KEPT38.values() for s in v]
