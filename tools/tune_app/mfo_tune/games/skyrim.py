@@ -22,22 +22,34 @@ class Skyrim:
     worlds = WORLDS
     world_names = WORLD_NAMES
 
-    # THE ONE SETTING for the first round (and every basic-follower Start): the new method is being built. A later slice sets this True.
+    # THE ONE SETTING for every Start of a round: the new method is being built. A later slice sets this True.
     sim_ready = False
     sim_not_ready = "Not ready yet: the simulator is still being matched to the game."
 
     groups = [("basic", "Basic followers", "the first round"), ("class", "Classes", ""), ("extra", "Everything else", "")]
     first_round = ["shared", "ranged-off", "melee-off", "mage-off"]
-    first_round_names = "Default, Ranged, Melee, Mage"
+
+    # THE ONE SETTING for Default (the values every follower shares): a later slice builds the driver's stage and sets this True.
+    shared_ready = False
+    shared_not_ready = "The values every follower shares cannot be tuned on their own yet: the simulator can try them, but nothing it finds can be kept."
     class_round_base = ["melee", "ranged", "mage"]   # the driver searches these three before any other row (tune_driver.py stage_classes)
 
-    basics = [
-        Follower("shared", "Default", "basic", "used when nothing else fits",
-                 why_not="The values every follower shares cannot be tuned on their own yet: the simulator can try them, but nothing it finds can be kept."),
-        Follower("ranged-off", "Ranged", "basic"),
-        Follower("melee-off", "Melee", "basic"),
-        Follower("mage-off", "Mage", "basic"),
-    ]
+    @property
+    def basics(self):
+        return [Follower("shared", "Default", "basic", "used when nothing else fits", why_not="" if self.shared_ready else self.shared_not_ready),
+                Follower("ranged-off", "Ranged", "basic"),
+                Follower("melee-off", "Melee", "basic"),
+                Follower("mage-off", "Mage", "basic")]
+
+    def first_ids(self):
+        """The lines of the first round that can be tuned today."""
+        why = {f.id for f in self.basics if f.why_not}
+        return [i for i in self.first_round if i not in why]
+
+    def first_names(self):
+        by = {f.id: f.name for f in self.basics}
+        return ", ".join(by[i] for i in self.first_ids())
+
     extras = [
         Follower("looting", "Looting", "extra", "what to pick up and keep", manifest="loot"),
         Follower("town", "Town visits", "extra", why_not="Town visits cannot be practised yet, so there is nothing to tune."),
@@ -97,7 +109,7 @@ class Skyrim:
 
     def manifest(self, s, ids, world="", quick=False):
         """-> the round manifest (live/run_round.py --round <file>) that tunes these lines, or raises ValueError with a plain reason. The round
-        is run with --no-generate, so nothing reaches the live table until "Use it in the game"."""
+        is run with --no-generate, so nothing reaches the live table until "Use this version"."""
         fs = {f.id: f for f in self.followers(s)}
         picked = [fs[i] for i in ids]
         named = [f.manifest for f in picked if f.manifest]
@@ -106,17 +118,24 @@ class Skyrim:
                 m = json.load(fh)
             m.pop("blocked", None)
             return m
+        shared = "shared" in ids
+        if shared and not self.shared_ready:
+            raise ValueError(self.shared_not_ready)
         slugs = [i for i in ids if i != "shared"]
         if not slugs:
-            raise ValueError(picked[0].why_not)
-        searched = self.class_round_base + [x for x in slugs if x not in self.class_round_base]
+            raise ValueError("Default is tuned as part of the first round.")
+        # a class round searches the three T1 class rows first (they are its companions); the classless followers need only the live table's
+        searched = slugs
+        if any(f.group == "class" for f in picked):
+            searched = self.class_round_base + [x for x in slugs if x not in self.class_round_base]
+        stages = "prep,classes,edge,follow,%sjoint,recalib,summary" % ("globals," if shared else "")
         args = ["--followup", "--cells", "all" if any(self.tier3(s, x) for x in slugs) else "15", "--oracle-gate", "--classes", ",".join(searched),
-                "--stages", "prep,classes,edge,follow,joint,recalib,summary"]
+                "--stages", stages]
         if world and world != "builtin":
             args += ["--worlds", world, "--train-world", world]
         else:
             args += ["--worlds", world or ",".join(WORLDS)]
-        return {"name": "app-" + "-".join(slugs)[:40], "driver_args": args, "needs": [], "ships": searched, "gate": "the joint gate and the oracle gate"}
+        return {"name": "app-" + "-".join(slugs)[:40], "driver_args": args, "needs": [], "ships": searched + (["shared"] if shared else []), "gate": "the joint gate and the oracle gate"}
 
     # ---- plain words ------------------------------------------------------------------------------------------------------------------------
 

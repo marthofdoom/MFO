@@ -114,6 +114,25 @@ class Generator(unittest.TestCase):
             T.SUMMARY.clear()
             T.SUMMARY.update(saved)
 
+    def test_the_classless_followers_alone_are_a_round_on_a_live_table(self):
+        saved = (T.A, T.LIVE, T.all_knobs, T.search_class, dict(T.SUMMARY))
+        ran = []
+        try:
+            T.A = types.SimpleNamespace(classes="melee-off,ranged-off,mage-off", smoke=False)
+            T.all_knobs, T.search_class = lambda: ({}, []), lambda c, k: ran.append(c)
+            T.SUMMARY.clear()
+            T.SUMMARY["stages"] = {}
+            T.LIVE = None
+            with self.assertRaises(SystemExit):
+                T.stage_classes()
+            T.LIVE = {"rows": []}
+            T.stage_classes()
+            self.assertEqual(sorted(ran), sorted(T.BASE))
+        finally:
+            T.A, T.LIVE, T.all_knobs, T.search_class = saved[:4]
+            T.SUMMARY.clear()
+            T.SUMMARY.update(saved[4])
+
     def test_a_withheld_value_is_left_out_and_named(self):
         full = [s for v in KEPT38.values() for s in v]
         wh = ["knight:0.8.a=1.3"]

@@ -169,6 +169,7 @@ class HomeWindow(QMainWindow):
         self.view, self.current = "list", None
         self.note = ""
         self.stop_armed = False
+        self.undo_armed = None
         self.sheet = None
         self._sig = None
         self._expert = None
@@ -220,7 +221,7 @@ class HomeWindow(QMainWindow):
         self.render()
 
     def show_view(self, view, current=None):
-        self.view, self.current, self.note, self.stop_armed = view, current, "", False
+        self.view, self.current, self.note, self.stop_armed, self.undo_armed = view, current, "", False, None
         if self.profile.ready:
             self.board.refresh()
         self.render(force=True)
@@ -266,12 +267,12 @@ class HomeWindow(QMainWindow):
         b = self.board
         if not self.profile.ready:
             return (self.profile.key,)
-        sig = [self.profile.key, self.view, self.current, self.note, self.stop_armed,
+        sig = [self.profile.key, self.view, self.current, self.note, self.stop_armed, self.undo_armed,
                tuple((r.id, r.state, r.when, r.note, r.paused, bool(r.pending), bool(r.problem)) for r in b.rows)]
         r = b.running() if self.view == "run" else None
         if r:
             p = b.progress(r)
-            sig += [r.dir, r.alive, r.failed, b.paused_why(r) if r.alive else "", self.game_running(r), p["done"], p["step"],
+            sig += [r.dir, r.alive, r.failed, b.refusal(r), b.paused_why(r) if r.alive else "", self.game_running(r), p["done"], p["step"],
                     None if p["left"] is None else hours(p["left"]), b.pp().while_play(r.dir)]
         return tuple(sig)
 
@@ -332,14 +333,22 @@ class HomeWindow(QMainWindow):
         top = QHBoxLayout()
         top.addWidget(label(b.summary_line(), "lead"), 1)
         r = b.running()
-        first = [b.row(i) for i in p.first_round]
+        first = [b.row(i) for i in p.first_ids()]
         if r and r.alive:
             top.addWidget(button("Show the running round", "showrun", lambda: self.show_view("run"), main=True))
         elif r:
             top.addWidget(button("See what went wrong" if r.failed else "Show the unfinished round", "showrun", lambda: self.show_view("run"), main=True))
         elif any(x and x.state == "not" and not x.pending for x in first):
-            top.addWidget(button("Start the first round: %s" % p.first_round_names, "first", lambda: self.open_sheet("first"), main=True))
+            top.addWidget(button("Start the first round: %s" % p.first_names(), "first", lambda: self.open_sheet("first"), main=True))
         lay.addLayout(top)
+        if self.note:
+            lay.addWidget(label(self.note, color=c["bad"]))
+        last = results.last_use(p, self.get_settings())
+        if last:
+            h = QHBoxLayout()
+            h.addWidget(label(last["text"], "dim"), 1)
+            h.addWidget(button("Press again to undo" if self.undo_armed == last["id"] else "Undo", "undo", lambda: self.undo(last), quiet=True))
+            lay.addLayout(h)
         first_done = all(x.state in ("tuned", "retune", "notready") for x in first if x)
         for key, title, sub in p.groups:
             rows = [x for x in b.rows if x.group == key]
@@ -414,21 +423,24 @@ class HomeWindow(QMainWindow):
     def make_sheet(self, fid):
         b, p = self.board, self.profile
         first = fid == "first"
-        ids = list(p.first_round) if first else [fid]
+        ids = p.first_ids() if first else [fid]
         row = None if first else b.row(fid)
         if row is not None and row.state == "notready":
             return Sheet(self, ids, "%s is not ready" % row.name, [row.f.why_not], "", can_start=False, advanced=False)
         if any(r.alive for r in b.rounds):
             return Sheet(self, ids, "One round at a time", ["A round is running now. Start this one when it is finished, or stop the other first."], "",
                          can_start=False, show_running=True, advanced=False)
-        name = p.first_round_names if first else row.name
+        name = p.first_names() if first else row.name
         title = "Start the first round" if first else "%s %s" % ("Retune" if row.state == "retune" else "Tune", row.name)
         one = "%s will fight thousands of practice fights on this computer, trying small changes and keeping what works." % name
         if not first and row.group == "extra":
             one = "%s will be practised many times on this computer, trying small changes and keeping what works." % name
-        two = "Nothing changes in your game until you say so."
-        if not first and row.group == "class":
-            also = [b.row(i).name for i in p.class_round_base if i != fid and b.row(i)]
+        two = "Nothing changes until you choose to use it."
+        try:
+            also = [b.row(i).name for i in p.manifest(self.get_settings(), ids)["ships"] if i not in ids and b.row(i)]
+        except (ValueError, OSError):
+            also = []
+        if also:
             joined = ", ".join(also[:-1]) + " and " + also[-1] if len(also) > 1 else "".join(also)
             two = "%s %s searched first, so %s a result too. %s" % (joined, "is" if len(also) == 1 else "are",
                                                                    "it gets" if len(also) == 1 else "they get", two)
@@ -450,11 +462,14 @@ class HomeWindow(QMainWindow):
         pm = b.pm()
         unit = pm.unit_of(r.dir)
         controllable = bool(r.alive and unit and unit != "none")
+        asked, why = why == "asked", "" if why == "asked" else why
         banner, color = "", c["run"]
         if r.failed:
             head, banner, color = "Stopped with a problem", "%s\nNothing is lost: finished work is kept. Try again goes on where it was." % b.failure_text(r), c["bad"]
         elif not r.alive:
             head, banner, color = "Stopped before it finished", "The computer was restarted or the round was cut off. It continues where it was.", c["warn"]
+            if os.path.exists(os.path.join(r.dir, "hand_pause")):
+                banner += "\nPaused by you: after Continue it stays paused until you press Continue again."
         elif why == "hand":
             head, color = "Paused by you", c["warn"]
             banner = "You paused this. It stays paused until you press Continue, even after a game closes." + (" A game is running right now." if playing else "")
@@ -470,6 +485,10 @@ class HomeWindow(QMainWindow):
                 banner = ('A game is running and "Pause while I play" is off, so both share the computer.' if not b.pp().while_play(r.dir)
                           else "A game is running. This round pauses in a few seconds." if r.rs.get("pause_aware")
                           else "A game is running. This round does not pause by itself.")
+            if asked:
+                banner, color = "A pause is asked for, this round has not taken it.", c["warn"]
+        if not r.alive and b.refusal(r):
+            banner, color = "%s\nIt did not go on: %s" % (banner, b.refusal(r)), c["bad"]
         lay.addWidget(label("%s: %s" % (head, b.names(r.ids)), "h2"))
         if banner:
             f, v = frame("banner")
@@ -616,12 +635,14 @@ class HomeWindow(QMainWindow):
             if len(res.changes) > 8:
                 v.addWidget(label("and %d smaller changes" % (len(res.changes) - 8), "dim"))
         h = QHBoxLayout()
-        use = button("Use it in the game", "use", lambda: self.use(row), main=res.can_use)
+        use = button("Use all of them" if res.together else "Use this version", "use", lambda: self.use(row), main=res.can_use)
         use.setEnabled(res.can_use)
         h.addWidget(use)
-        h.addWidget(button("Keep the old one", "keep", lambda: self.keep(row), main=not res.can_use))
+        h.addWidget(button("Keep the old ones" if res.together else "Keep the old one", "keep", lambda: self.keep(row), main=not res.can_use))
         h.addStretch(1)
         v.addLayout(h)
+        if res.can_use:
+            v.addWidget(label(results.USED, "dim"))
         if self.note:
             v.addWidget(label(self.note, color=c["bad"]))
         old = "The old one is how he behaves today, without tuning. " if row.state == "not" else ""
@@ -629,8 +650,15 @@ class HomeWindow(QMainWindow):
         lay.addWidget(card)
 
     def use(self, row):
+        d = row.pending.dir
+        self.board.refresh()
         try:
-            results.use(self.profile, self.get_settings(), row.pending.dir, row.id, names)
+            if held := self.board.hold_use():
+                raise ValueError(held)
+            results.use(self.profile, self.get_settings(), d, row.id, names)
+        except results.PartlyDone as e:
+            self.say_on_list(str(e))
+            return
         except (ValueError, OSError) as e:
             self.note = "Nothing was changed. %s" % e
             self.render(force=True)
@@ -638,8 +666,35 @@ class HomeWindow(QMainWindow):
         self.next_result()
 
     def keep(self, row):
-        results.decide(row.pending.dir, row.id, "keep")
+        try:
+            results.keep(self.profile, self.get_settings(), row.pending.dir, row.id, names)
+        except (ValueError, OSError) as e:
+            self.note = "That did not work: %s" % e
+            self.render(force=True)
+            return
         self.next_result()
+
+    def undo(self, last):
+        if self.undo_armed != last["id"]:
+            self.undo_armed, self.note = last["id"], ""
+            QTimer.singleShot(0, lambda: self.render(force=True))
+            return
+        self.board.refresh()
+        said = ""
+        try:
+            if held := self.board.hold_use():
+                raise ValueError(held)
+            results.undo(self.profile, self.get_settings(), last)
+        except results.PartlyDone as e:
+            said = str(e)
+        except (ValueError, OSError) as e:
+            said = "Nothing was changed. %s" % e
+        QTimer.singleShot(0, lambda: self.say_on_list(said))
+
+    def say_on_list(self, text):
+        self.show_view("list")
+        self.note = text
+        self.render(force=True)
 
     def next_result(self):
         self.board.refresh()

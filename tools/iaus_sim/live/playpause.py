@@ -6,7 +6,8 @@ Two files in the round dir, written by the app (or by hand):
   <out>/pause_while_play  "off" = keep running during a game. Anything else, or no file = pause while a game runs (the default).
 The computer-wide hand pause of the run-idler (PAUSE_ALL, read only) counts as a pause by hand too.
 
-The runner freezes its own unit (priority.py's cgroup freezer) and thaws ONLY what it froze: a pause made with priority.py --pause stays.
+The runner freezes its own unit (priority.py's cgroup freezer) and thaws ONLY what it froze. Every pause by hand (the app, priority.py --pause)
+leaves hand_pause, so it stays.
 The run-idler unit on this machine touches gu-* / mfo-* SERVICES only, a round is a .scope, so the two never act on one unit."""
 import os
 import re
@@ -75,10 +76,10 @@ class Keeper:
             if not frozen:
                 P._systemctl(["freeze", self.unit], "pause")
                 self.froze = True
-            elif why == "hand" and by_hand(self.out):
-                self.froze = True     # the app froze it at the click: the hand_pause file is the claim, lifting it thaws
+            else:
+                self.froze = True     # frozen at the click, or a pause by hand during a game: the reason is still there, so its end thaws
         elif frozen and self.froze:
-            P.resume(self.out)        # thaws, then applies the level and cores set while it was frozen
+            P._thaw_apply(self.out)   # thaws, then applies the level and cores set while it was frozen; leaves hand_pause alone
             self.froze = False
         elif not frozen:
             self.froze = False

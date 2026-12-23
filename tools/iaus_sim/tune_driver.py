@@ -2089,7 +2089,7 @@ def stage_classes():
     for cls in order:   # what this stage is about to decide again is forgotten first, so a resumed run meets the same baselines as the first one
         SUMMARY["stages"].get("classes", {}).pop(cls, None)
     missing = [t for t in sorted(T1) if t not in order and not SUMMARY["stages"].get("classes", {}).get(t, {}).get("complete")]
-    if missing and not A.smoke:
+    if missing and not A.smoke and LIVE is None:   # with --live the table's T1 rows are already in every fight
         raise SystemExit("--classes without %s: the T1 rows are searched first (their accepted values are every other class's baseline). Run them in this --out first, or include them." % ", ".join(missing))
     for cls in order:
         search_class(cls, knobs)

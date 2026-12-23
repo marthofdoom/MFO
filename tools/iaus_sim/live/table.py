@@ -173,6 +173,10 @@ def _write(path, t):
     with open(tmp, "w") as f:
         json.dump(t, f, indent=1, sort_keys=True)
         f.write("\n")
+        f.flush()
+        os.fsync(f.fileno())        # a power cut right after the rename must not leave an empty table
+    if os.path.exists(path):
+        shutil.copyfile(path, path + ".prev")
     os.replace(tmp, path)
 
 

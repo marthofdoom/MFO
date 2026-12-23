@@ -1,5 +1,6 @@
 """A finished round's result, per line: the verdict, what he does differently (sentences from the round's own numbers) and the two buttons.
-"Use it in the game" is the live table's own road: run_round.round_delta (the gates), then table.apply with this line's values only."""
+"Use this version" is the live table's own road: run_round.round_delta (the gates), then table.apply. WHAT GOES IN TOGETHER is bundle(), the one
+place: a line's values alone, or the round's whole delta when it moves values the other lines were tested with. Undo takes the newest use back."""
 import json
 import os
 
@@ -86,9 +87,34 @@ def sentence(profile, names, spec, old=None):
     return "One finer setting of his timing changes%s." % nums
 
 
+USED = "Saved as the version to use. Your game gets it when you copy the tuning files to it (Expert tools)."
+
+
+class PartlyDone(Exception):
+    """Something WAS saved, and something after it failed: never to be reported as "nothing was changed"."""
+
+
 class Result:
-    def __init__(self, fid, verdict, headline, why, changes, can_use, delta=()):
+    def __init__(self, fid, verdict, headline, why, changes, can_use, delta=(), lines=(), together=(), passed=False):
         self.id, self.verdict, self.headline, self.why, self.changes, self.can_use, self.delta = fid, verdict, headline, why, changes, can_use, list(delta)
+        self.lines = list(lines) or [fid]       # the lines one decision here settles
+        self.together = list(together)          # more than this line's own values go in: whose (empty = this line alone)
+        self.passed = passed                    # the round's checks passed (only then does keeping the old one count as tuned)
+
+
+def bundle(profile, lt, delta, fid):
+    """The values that go in together with this line's. The T1 class rows are the companions in every other class's fights and the base of their
+    search, and the shared values are in everybody's: a delta holding one of them was tested as a whole and goes in as a whole."""
+    f = lambda x: lt.file_of(x.split("=", 1)[0])
+    moves_others = set(profile.class_round_base) | {"shared"}
+    if any(f(x) in moves_others for x in delta):
+        return list(delta)
+    return [x for x in delta if f(x) == fid]
+
+
+def _names(profile, s, ids):
+    by = {x.id: x.name for x in profile.followers(s)}
+    return ", ".join(by.get(i, i) for i in ids)
 
 
 def _stale(lt, table_path, S, round_name):
@@ -125,38 +151,55 @@ def read(profile, s, round_dir, fid, names):
     if refused or verdict.upper().startswith("FAIL"):
         if not specs:
             return Result(fid, "same", "No clear change", "The round found nothing that does better. Keep the old one.", [], False)
-        if fid in (joint.get("failing_cells") or []) or "value %s:" % fid in verdict:
+        fails = verdict.split(":", 1)[-1].strip().split("; ")
+        if fid in (joint.get("failing_cells") or []) or any(x.startswith(fid + "/") for x in fails):
             return Result(fid, "worse", "Worse", "Loses more of the practice fights than before. Keep the old one.", changes, False)
         return Result(fid, "blocked", "Did not pass the checks",
                       "The round as a whole failed its final checks, so none of it can be used. Keep the old one.", changes, False)
-    mine = [x for x in delta if lt.file_of(x.split("=", 1)[0]) == fid]
+    lines = list(man.get("ships") or [fid])
+    mine = bundle(profile, lt, delta, fid)
+    # tested together with other lines: one decision settles all of them
+    grouped = len(lines) > 1 and any(lt.file_of(x.split("=", 1)[0]) in set(profile.class_round_base) | {"shared"} for x in mine)
     if not mine:
         return Result(fid, "same", "No clear change", "The new version and the old one do about equally well. Keeping the old one is the safe choice.",
-                      [], False)
+                      [], False, passed=True)
     cell = ((((S.get("stages") or {}).get("joint") or {}).get("cells")) or {}).get(fid + "/g3")
     if cell and cell[0] > 2 * cell[1]:
-        why = "Does better in the practice fights, by more than chance would give."
+        head, why = "Better", "Does better in the practice fights, by more than chance would give."
     else:
-        why = "Passed the checks: it does at least as well in the practice fights as before."
-    changes = [sentence(profile, names, x, old.get(x.split("=", 1)[0])) for x in mine]
+        head, why = "Passed", "As good or a little better: it passed the checks in the practice fights."
+    files = list(dict.fromkeys(lt.file_of(x.split("=", 1)[0]) for x in mine))
+    changes, together = [], []
+    for x in mine:
+        t = sentence(profile, names, x, old.get(x.split("=", 1)[0]))
+        changes.append("%s: %s" % (_names(profile, s, [lt.file_of(x.split("=", 1)[0])]), t) if grouped else t)
+    if grouped:
+        together = files
+        why += (" These were tested together, so they go in together: %s." if len(files) > 1
+                else " This was tested together with a change to %s, which goes in with it.") % _names(profile, s, files)
+    kw = dict(delta=mine, lines=lines if grouped else [fid], together=together, passed=True)
     if _stale(lt, profile.live_table(s), S, os.path.basename(round_dir)):
-        return Result(fid, "better", "Better", "Another result went into the game after this round was measured, so it cannot be used now. Tune again.",
-                      changes, False, mine)
-    return Result(fid, "better", "Better", why, changes, True, mine)
+        return Result(fid, "better", head, "Another result went into use after this round was measured, so it cannot be used now. Tune again.",
+                      changes, False, **kw)
+    return Result(fid, "better", head, why, changes, True, **kw)
 
 
 def decide(round_dir, fid, what):
-    p = os.path.join(round_dir, "decided.json")
     d = prio.read_json(round_dir, "decided.json")
     d[fid] = what
+    _write_decided(round_dir, d)
+
+
+def _write_decided(round_dir, d):
+    p = os.path.join(round_dir, "decided.json")
     with open(p + ".tmp", "w") as f:
         json.dump(d, f, indent=1)
     os.replace(p + ".tmp", p)
 
 
 def use(profile, s, round_dir, fid, names):
-    """Put this line's values into the live table (and its game files). -> the count of values. Raises ValueError with a plain reason; nothing
-    is written then."""
+    """Put this line's version (bundle()) into the live table and its tuning files. -> the count of values. Raises ValueError with a plain
+    reason, nothing written then; PartlyDone when the table was saved and something after it failed."""
     r = read(profile, s, round_dir, fid, names)
     if not r.can_use:
         raise ValueError(r.why)
@@ -178,10 +221,77 @@ def use(profile, s, round_dir, fid, names):
     name = os.path.basename(round_dir)
     ev = {"summary": os.path.join(round_dir, "summary.json"), "summary_sha256_16": hashlib.sha256(raw).hexdigest()[:16], "out": round_dir,
           "bin_sha": (S.get("config") or {}).get("bin_sha"), "verdict": "used from the tune app"}
+    saved = None
     try:
         base = lt.sha(lt.load(table))      # _stale() has just allowed this: the round's base, or it plus this round's own lines
-        lt.apply(table, man["name"], "app@%s#%s" % (name, fid), r.delta, base, ev, oracle_gap=rr.round_record(S, r.delta), dest=lt.default_dest(table))
-    except (lt.Refused, lt.FilesNotWritten) as e:
+        lt.apply(table, man["name"], "app@%s#%s" % (name, "all" if r.together else fid), r.delta, base, ev, oracle_gap=rr.round_record(S, r.delta),
+                 dest=lt.default_dest(table))
+    except lt.FilesNotWritten as e:      # the table IS saved (table.py _commit)
+        saved = "The result is saved, but its files could not be written: %s. Expert tools, or table.py write, writes them again." % e
+    except (lt.Refused, RuntimeError) as e:
         raise ValueError(str(e))
-    decide(round_dir, fid, "use")
+    try:
+        for i in r.lines:
+            decide(round_dir, i, "use")
+    except OSError as e:
+        saved = saved or "The result is saved, but the round could not be marked as decided: %s" % e
+    if saved:
+        raise PartlyDone(saved)
     return len(r.delta)
+
+
+def keep(profile, s, round_dir, fid, names):
+    """Keep the old version. A passed round that found no change is also recorded in the table's history (an empty apply): a later round that
+    needs this one (the looting round needs "worth") then knows it ran."""
+    r = read(profile, s, round_dir, fid, names)
+    for i in r.lines:
+        decide(round_dir, i, {"what": "keep", "verdict": r.verdict, "passed": r.passed})
+    if not r.passed or r.delta:
+        return
+    lt = _mod(profile, s, "table")
+    S = runreader.read_json(os.path.join(round_dir, "summary.json"))
+    man = prio.read_json(round_dir, "manifest.json")
+    table = profile.live_table(s)
+    try:
+        t = lt.load(table)
+        if (S.get("config") or {}).get("smoke") or man["name"] in {h.get("round") for h in t["history"]} or lt.sha(t) != (S.get("live") or {}).get("sha"):
+            return
+        lt.apply(table, man["name"], "app@%s#%s" % (os.path.basename(round_dir), fid), [], lt.sha(t), {"out": round_dir, "verdict": "no change, kept"})
+    except lt.Refused as e:
+        raise ValueError(str(e))
+
+
+def last_use(profile, s):
+    """What Undo would take back: the table's newest entry when this window's "Use this version" made it. None otherwise."""
+    lt = _mod(profile, s, "table")
+    try:
+        h = lt.load(profile.live_table(s))["history"][-1]
+        if not str(h.get("id", "")).startswith("app@") or not h.get("replaced"):
+            return None
+        files = list(dict.fromkeys(lt.file_of(x["knob"]) for x in h["replaced"]))
+    except (lt.Refused, IndexError, KeyError):
+        return None
+    n = len(h["replaced"])
+    return {"id": h["id"], "out": (h.get("evidence") or {}).get("out"),
+            "text": "Undo takes back the last use: %s (%d value%s)." % (_names(profile, s, files), n, "" if n == 1 else "s")}
+
+
+def undo(profile, s, last):
+    """table.py drop of that entry, and its result waits for a decision again."""
+    lt = _mod(profile, s, "table")
+    table = profile.live_table(s)
+    saved = None
+    try:
+        lt.drop(table, last["id"], dest=lt.default_dest(table))
+    except lt.FilesNotWritten as e:
+        saved = "The last use is taken back, but the files could not be written: %s. Expert tools, or table.py write, writes them again." % e
+    except (lt.Refused, RuntimeError) as e:
+        raise ValueError(str(e))
+    out, rid = last["out"], last["id"].rsplit("#", 1)[-1]
+    if out and os.path.isdir(out):
+        d = prio.read_json(out, "decided.json")
+        for k in [k for k, v in d.items() if (v == "use" if rid == "all" else k == rid)]:
+            del d[k]
+        _write_decided(out, d)
+    if saved:
+        raise PartlyDone(saved)

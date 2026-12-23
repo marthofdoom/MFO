@@ -311,6 +311,8 @@ def wait_child(out, child, unit, stopped, poll=4.0):
             ran += now - last
         last = now
         if why != said or now - written > 60:
+            if bool(why) != bool(said):
+                note_pause(out, "start" if why else "end", now)
             if why != said:
                 say("paused (%s)" % ("by hand" if why == "hand" else "a game is running") if why else "goes on")
             status(out, paused_by=why, run_seconds=round(ran))
@@ -318,9 +320,20 @@ def wait_child(out, child, unit, stopped, poll=4.0):
         try:
             rc = child.wait(timeout=poll)
             status(out, paused_by="", run_seconds=round(ran + (0 if said else time.time() - last)))
+            if said:
+                note_pause(out, "end", time.time())
             return rc
         except subprocess.TimeoutExpired:
             pass
+
+
+def note_pause(out, what, at):
+    """<out>/pauses.jsonl, one {"start": t} / {"end": t} a line: the time-left estimate takes the paused hours out (tune_app runreader.py)."""
+    try:
+        with open(os.path.join(out, "pauses.jsonl"), "a") as f:
+            f.write(json.dumps({what: round(at)}) + "\n")
+    except OSError as e:
+        say("could not note the pause: %s" % e)
 
 
 def read_status(out):
@@ -481,7 +494,12 @@ def main(argv):
                     say("the round was paused: thawed it to stop it")
             except (RuntimeError, OSError, subprocess.SubprocessError) as e:
                 say("COULD NOT THAW the paused round (%s): the stop below may be refused; run: systemctl --user thaw %s" % (e, unit))
-            subprocess.run(["systemctl", "--user", "stop", unit], capture_output=True)
+            if subprocess.run(["systemctl", "--user", "stop", unit], capture_output=True).returncode != 0:
+                try:                  # the runner's own freeze may have landed between the thaw and the stop: once more
+                    P.thaw(unit)
+                except (RuntimeError, OSError, subprocess.SubprocessError) as e:
+                    say("COULD NOT THAW the paused round (%s)" % e)
+                subprocess.run(["systemctl", "--user", "stop", unit], capture_output=True)
         else:
             try:
                 os.killpg(child.pid, signal.SIGTERM)

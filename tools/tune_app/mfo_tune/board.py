@@ -1,8 +1,13 @@
 """What the simple window shows, read from real state only (the live table, the round folders on disk, the running processes, the class table),
 and the few things it does to a round (start, pause, continue, stop, power). No Qt here, so selftest_home.py proves it on fixture folders.
 
+A round is held back (start_command) while results wait, and a result's use (hold_use) while a round runs or can still go on: each moves the
+table the other stands on.
+
 A line's state: running (a round that covers it is alive) > not ready (the profile says why) > needs a retune / tuned (when it was last tuned,
 RulesClock) > not tuned. A finished round of this window's that nobody decided on is a waiting result (results.py)."""
+import contextlib
+import fcntl
 import json
 import os
 import shlex
@@ -10,9 +15,12 @@ import signal
 import subprocess
 import time
 
-from . import commands, prio, procs as procmod, resume, runreader
+from . import commands, prio, procs as procmod, results, resume, runreader
 
 GRACE_SEC = 20   # a just-launched round has no process to see for a moment
+NEEDS = {"worth": "Gear value has to be tuned first, then this can start.",          # a manifest's "needs", in plain words
+         "revalidate": "The whole table has to be checked first. That is done from the expert tools."}
+HOLD_USE = "A round is running on the values used today. Use this when it is finished, or stop that round first."
 
 
 def _day(text):
@@ -126,12 +134,13 @@ class Round:
         state = self.rs.get("state") or ""
         stopped_by_user = os.path.exists(os.path.join(d, "stopped_by_user"))
         self.failed = not self.alive and not stopped_by_user and (state == "failed" or bool(self.app and not self.rs and not self.rj))
-        # interrupted: it says running and nothing runs (power cut), or a round of this window's was stopped and nobody pressed Stop (a shutdown)
-        self.interrupted = not self.alive and not self.failed and not stopped_by_user and bool(self.rj) and (
-            state in ("", "running") or (state == "stopped" and bool(self.app)))
+        # interrupted: it says running and nothing runs (power cut), or it was stopped and nobody pressed Stop (a shutdown)
+        self.interrupted = not self.alive and not self.failed and not stopped_by_user and bool(self.rj) and state in ("", "running", "stopped")
         smoke = "--smoke" in args
         self.finished = not self.alive and state in ("done", "refused") and not smoke and "--revalidate" not in args
         self.ended = self.rs.get("updated") or ""
+        self.started = self.rj.get("started") or ""   # the simulator is built then: a rule change after it was not in the fights
+        self.refused = state == "refused"
 
     def decided(self):
         return prio.read_json(self.dir, "decided.json")
@@ -153,6 +162,7 @@ class Board:
     def __init__(self, profile, get_settings, clock=None, scan=procmod.scan):
         self.profile, self.get_settings, self.clock, self.scan = profile, get_settings, clock or RulesClock(), scan
         self.rows, self.rounds = [], []
+        self.launched = {}   # round dir -> (Popen, driver.out size, round-status.json mtime) of what this window started
 
     @property
     def s(self):
@@ -185,6 +195,9 @@ class Board:
         procs = self.scan()
         rounds = [Round(self.profile, s, d, procs) for d in self.round_dirs(procs)]
         rounds = [r for r in rounds if r.app.get("game", self.profile.key) == self.profile.key]   # never another game's results
+        for r in rounds:
+            if r.starting and self.refusal(r):
+                r.starting, r.alive, r.failed = False, False, True
         rounds.sort(key=lambda r: r.ended or r.name)
         self.rounds = rounds
         table = self.table()
@@ -201,19 +214,22 @@ class Board:
                     seed = r.get("round") == "seed"
                     out = (r.get("evidence") or {}).get("out")
                     when = prio.read_json(out, "round-status.json").get("updated") if out else None
-                    last.append((when or r.get("date", ""), "seed" if seed else "round"))
+                    started = prio.read_json(out, "round.json").get("started") if out else None
+                    last.append((when or r.get("date", ""), "seed" if seed else "round", started or when or r.get("date", "")))
             for r in rounds:
-                if r.finished and f.id in r.ids and f.id in r.decided():
-                    last.append((r.ended, "round"))
+                if r.finished and f.id in r.ids:
+                    d = r.decided().get(f.id)   # keeping the old one counts only when the new one had passed its checks
+                    if d == "use" or (isinstance(d, dict) and d.get("passed")):
+                        last.append((r.ended, "round", r.started or r.ended))
             if f.why_not:
                 row.state = "notready"
             elif last:
-                when, kind = max(last)
-                changed = self.clock.changed_since(s["repo"], self.profile.rule_paths, when)
+                when, kind, rules_when = max(last)
+                changed = self.clock.changed_since(s["repo"], self.profile.rule_paths, rules_when)
                 row.state = "retune" if changed else "tuned"
                 row.when = ("in use since %s" if kind == "seed" else "%s, basic round") % _day(when)
                 if changed:
-                    row.note = "fighting rules changed since"
+                    row.note = "The fighting rules may have changed since"
             for r in rounds:            # oldest first: the newest wins
                 if f.id not in r.ids:
                     continue
@@ -224,9 +240,12 @@ class Board:
                     row.problem, row.pending = r, None
                 elif r.finished and r.app and r.dir not in applied:
                     row.problem = None
-                    row.pending = None if (f.id in r.decided() or "app@%s#%s" % (r.name, f.id) in ended) else r
+                    row.pending = None if (f.id in r.decided() or "app@%s#%s" % (r.name, f.id) in ended or "app@%s#all" % r.name in ended) else r
+                elif r.finished and r.refused and r.dir not in applied:
+                    row.problem = None
+                    row.note = "The last round from the command line was refused, nothing of it is used"
             if row.pending:
-                row.note = "New result, not in the game yet"
+                row.note = "New result, not decided yet"
             elif row.problem:
                 row.note = "Last try stopped with a problem" if row.problem.failed else "Stopped before it finished"
             rows.append(row)
@@ -280,7 +299,7 @@ class Board:
                 frac += max(0, len(spans) - 1) / float(len(classes))
                 who = self.names([spans[-1]])
                 step = "%s: %s" % (who, step[0].lower() + step[1:])
-        left, why = runreader.eta(entries, len(classes) if classes[0] else 0)
+        left, why = runreader.eta(entries, len(classes) if classes[0] else 0, paused=runreader.pauses(r.dir))
         if "no timing" in why or "no finished class" in why:
             left = None
         return {"done": len(done), "total": len(planned), "fraction": frac / len(planned) if planned else 0.0, "step": step, "left": left}
@@ -305,9 +324,8 @@ class Board:
         return pm
 
     def gate(self, ids):
-        """Why a start of these lines is held back by the profile's one setting, or ''."""
-        basic = {f.id for f in self.profile.basics}
-        return "" if self.profile.sim_ready or not (basic & set(ids)) else self.profile.sim_not_ready
+        """Why a start of these lines is held back by the profile's one setting (every round alike), or ''."""
+        return "" if self.profile.sim_ready else self.profile.sim_not_ready
 
     def start_command(self, ids, opts=None):
         """-> (argv, out, manifest) of a new round, or raises ValueError with a plain reason. Nothing is written."""
@@ -317,13 +335,16 @@ class Board:
             raise ValueError("A round is running now. Start this one when it is finished, or stop the other first.")
         if held := self.gate(ids):
             raise ValueError(held)
+        if any(r.pending for r in self.rows):
+            raise ValueError("New results are waiting. Decide on them first, the next round builds on them.")
         table = self.table()
         if not os.path.isfile(self.profile.live_table(s)):
             raise ValueError("The table of tuned values does not exist yet. It has to be made first (expert tools).")
         man = self.profile.manifest(s, ids, o.get("world", ""), o.get("quick", False))
         have = {h.get("round") for h in table.get("history", [])}
-        if [n for n in man.get("needs", []) if n not in have]:
-            raise ValueError("The whole table has to be checked first. That is done from the expert tools.")
+        missing = [n for n in man.get("needs", []) if n not in have]
+        if missing:
+            raise ValueError(" ".join(NEEDS.get(n, "Something else has to be tuned or checked first (%s)." % n) for n in missing))
         out = os.path.join(self.profile.rounds_dir(s), "app-%s-%s" % (ids[0] if len(ids) == 1 else "first", time.strftime("%m%d-%H%M%S")))
         argv = ["python3", prio.run_round_path(s), "--out", out, "--round", os.path.join(out, "manifest.json"), "--table", self.profile.live_table(s),
                 "--no-generate"]
@@ -338,7 +359,51 @@ class Board:
             extra += shlex.split(o["extra"])
         return argv + ["--"] + extra, out, man
 
+    @contextlib.contextmanager
+    def start_lock(self):
+        """One window at a time starts or continues a round: the rounds are read again under it."""
+        base = self.profile.rounds_dir(self.s)
+        os.makedirs(base, exist_ok=True)
+        with open(os.path.join(base, ".start.lock"), "a+") as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            self.refresh()
+            yield
+
+    def launch(self, argv, out, cwd):
+        log = os.path.join(out, "driver.out")
+        size = os.path.getsize(log) if os.path.exists(log) else 0
+        stamp = self._stamp(out)
+        proc = commands.launch_detached_proc(argv, log, cwd=cwd)
+        self.launched[os.path.abspath(out)] = (proc, size, stamp)
+        return proc
+
+    @staticmethod
+    def _stamp(out):
+        try:
+            return os.stat(os.path.join(out, "round-status.json")).st_mtime_ns
+        except OSError:
+            return 0
+
+    def refusal(self, r):
+        """What run_round.py said when what this window started ended before it took the round up (it wrote no status), or ''."""
+        hit = self.launched.get(r.dir)
+        if not hit or hit[0].poll() in (None, 0) or self._stamp(r.dir) != hit[2]:
+            return ""
+        try:
+            with open(os.path.join(r.dir, "driver.out"), errors="replace") as f:
+                f.seek(hit[1])
+                said = [x[len("run_round:"):].strip() for x in f.read().splitlines() if x.startswith("run_round:")]
+        except OSError:
+            said = []
+        return said[-1] if said else "it ended at once (the expert tools show what it printed)"
+
     def start(self, ids, opts=None):
+        if held := self.gate(ids):
+            raise ValueError(held)      # before anything is made on disk
+        with self.start_lock():
+            return self._start(ids, opts)
+
+    def _start(self, ids, opts):
         o = opts or {}
         argv, out, man = self.start_command(ids, o)
         os.makedirs(out, exist_ok=True)
@@ -348,7 +413,7 @@ class Board:
         write_text(os.path.join(out, "launch-command.txt"), commands.shell(argv) + "\n")
         if o.get("cores"):
             write_text(os.path.join(out, "cores"), "%s\n" % o["cores"])
-        commands.launch_detached_proc(argv, os.path.join(out, "driver.out"), cwd=self.s["repo"])
+        self.launch(argv, out, self.s["repo"])
         return out
 
     def pause(self, r):
@@ -389,22 +454,48 @@ class Board:
     def retry(self, r):
         """Run the same command again: a failed or interrupted round goes on where it was."""
         s = self.s
+        if not self.on_table(r.dir, missing=True):
+            raise ValueError("Another result went into use since this round began, so it cannot go on. Tune again: finished work is reused.")
         argv, why = resume.resume_argv(s, r.dir) if r.rj else (resume._recorded_command(r.dir), "")
         if not argv:
             raise ValueError(why or "The command of this round was not recorded, so it cannot be continued from here.")
         cwd = resume.resume_cwd(s, r.dir)
+        with self.start_lock():
+            if any(x.alive for x in self.rounds):
+                raise ValueError("A round is running now. Continue this one when it is finished, or stop the other first.")
+            try:
+                os.remove(os.path.join(r.dir, "stopped_by_user"))
+            except FileNotFoundError:
+                pass
+            proc = self.launch(argv, r.dir, cwd)
+            end = time.time() + 5        # keep the lock until the runner holds the round, so a second window sees it
+            while time.time() < end and proc.poll() is None and not prio.lock_held(r.dir):
+                time.sleep(0.05)
+
+    def on_table(self, d, missing):
+        """Was the round in d measured on the live table's values of today (run_round.py's own rule, table.check_copy)? missing: the answer
+        for a round that holds no copy of a table (it was not begun on one, or not yet)."""
+        copy, table = os.path.join(d, "live-base.json"), self.profile.live_table(self.s)
+        if not os.path.exists(copy) or not os.path.isfile(table):
+            return missing
+        lt = results._mod(self.profile, self.s, "table")
         try:
-            os.remove(os.path.join(r.dir, "stopped_by_user"))
-        except FileNotFoundError:
-            pass
-        commands.launch_detached_proc(argv, os.path.join(r.dir, "driver.out"), cwd=cwd)
+            lt.check_copy(table, copy)
+        except lt.Refused:
+            return False
+        return True
+
+    def hold_use(self):
+        """Why no result may be used (or a use undone) now, or ''."""
+        busy = any(r.alive or (r.interrupted and self.on_table(r.dir, missing=False)) for r in self.rounds)
+        return HOLD_USE if busy else ""
 
     def failure_text(self, r):
         tail = runreader.read_text(os.path.join(r.dir, "driver.out"), 6000)
         for needle, text in (("No space left", "The computer ran out of free disk space."),
                              ("did not build", "The practice-fight program could not be built."),
                              ("BLOCKED", "This round is held back until something else is finished."),
-                             ("needs", "Something else has to be tuned or checked first.")):
+                             ("round needs", "Something else has to be tuned or checked first.")):
             if needle in tail:
                 return text
         return "The round ended with an error. The expert tools show what it printed."
@@ -423,13 +514,14 @@ class Board:
         write_text(os.path.join(r.dir, "pause_while_play"), "on\n" if on else "off\n")
 
     def paused_why(self, r):
-        """'' | 'hand' | 'game' | 'all' (the computer-wide pause)."""
+        """'' | 'hand' | 'game' | 'all' (the computer-wide pause) | 'asked' (that pause is on, this round runs on regardless)."""
         if os.path.exists(os.path.join(r.dir, "hand_pause")):
             return "hand"
-        if os.path.exists(self.profile.pause_all_file):
-            return "all"
         pm = self.pm()
         unit = pm.unit_of(r.dir)
-        if pm.unit_active(unit) and pm.freezer_state(unit) in ("frozen", "freezing"):
+        frozen = pm.unit_active(unit) and pm.freezer_state(unit) in ("frozen", "freezing")
+        if os.path.exists(self.profile.pause_all_file):
+            return "all" if frozen else "asked"
+        if frozen:
             return r.rs.get("paused_by") or "hand"
         return ""

@@ -63,7 +63,7 @@ def finished_round(root, lt, table, name, followers, specs, joint="PASS", game="
         "live": {"sha": sha, "oracle_gate": True}, "config": {"classes": ",".join(followers), "cell_list": followers},
         "ship": {"table": specs if ok else [], "sets": [], "joint": joint},
         "stages": {"classes": classes, "joint": {"verdict": joint, "table": specs, "oracle": {"ok": ok},
-                                                 "cells": {c + "/g3": [3.0, 0.5] for c in followers}, "failing_cells": [] if ok else [followers[0]]}}})
+                                                 "cells": {c + "/g3": [3.0, 0.5] for c in followers}, "failing_cells": []}}})
     return d
 
 
@@ -151,7 +151,9 @@ def _run(check, shots, top, units, board, games, names, prio, results, settings)
     os.remove(os.path.join(live, "round.json"))
     os.remove(os.path.join(cut, "round.json"))
 
-    # the one setting of the first round, and the command of a class round
+    # the one setting of the rounds, and the command of a class round
+    for name in ("app-first", "app-other-game"):
+        shutil.move(os.path.join(root, "rounds", name), os.path.join(top, "aside-" + name))
     r = st()
     before = sorted(os.listdir(os.path.join(root, "rounds")))
     try:
@@ -160,6 +162,12 @@ def _run(check, shots, top, units, board, games, names, prio, results, settings)
     except ValueError as e:
         check("the first round starts nothing while the simulator is being matched", str(e) == P.sim_not_ready
               and sorted(os.listdir(os.path.join(root, "rounds"))) == before, e)
+    try:
+        b.start(["knight"])
+        check("F10: no round at all starts while sim_ready is False, class rounds included", False)
+    except ValueError as e:
+        check("F10: no round at all starts while sim_ready is False, class rounds included", str(e) == P.sim_not_ready and b.gate(["looting"]))
+    P.sim_ready = True
     argv, out, man = b.start_command(["knight"], {"priority": "low", "quick": True})
     j = argv.index("--")
     check("class round: run by --round with --no-generate (nothing reaches the table by itself), on the live table", "--no-generate" in argv[:j]
@@ -171,6 +179,19 @@ def _run(check, shots, top, units, board, games, names, prio, results, settings)
     dump(mp, man)
     check("run_round.py reads the manifest the app writes", rr.load_manifest(mp)["ships"] == man["ships"])
 
+    basic = P.manifest(s, P.first_ids())
+    check("F9: the first round names only what it does, and Default says why not", P.first_ids() == ["ranged-off", "melee-off", "mage-off"]
+          and P.first_names() == "Ranged, Melee, Mage" and r["shared"].note and r["shared"].state == "notready" and r["shared"].f.why_not
+          and basic["ships"] == P.first_ids() and "melee,ranged,mage" not in " ".join(basic["driver_args"]), basic["ships"])
+    P.shared_ready = True
+    m = P.manifest(s, P.first_ids())
+    check("F9: one setting brings Default into the first round", P.first_names() == "Default, Ranged, Melee, Mage" and "shared" in m["ships"]
+          and "globals" in m["driver_args"][m["driver_args"].index("--stages") + 1])
+    P.shared_ready = False
+    P.sim_ready = False
+    for name in ("app-first", "app-other-game"):
+        shutil.move(os.path.join(top, "aside-" + name), os.path.join(root, "rounds", name))
+
     # sentences
     one = results.sentence(P, names, "ranged-off:family.0=1.33", None)
     two = results.sentence(P, names, "knight:0.2.w=0.5", 1.0)
@@ -180,7 +201,28 @@ def _run(check, shots, top, units, board, games, names, prio, results, settings)
     # a result into a COPY of a table
     r = st()
     res = results.read(P, s, win, "ranged-off", names)
-    check("result: better, usable", res.verdict == "better" and res.can_use and res.delta == ["ranged-off:family.0=1.33"], (res.verdict, res.why))
+    check("result: better, usable", res.verdict == "better" and res.can_use and res.delta == ["ranged-off:family.0=1.33"] and not res.together,
+          (res.verdict, res.why))
+    P.sim_ready = True
+    try:
+        b.start_command(["knight"])
+        check("F2: no new round while results wait", False)
+    except ValueError as e:
+        check("F2: no new round while results wait", "Decide on them first" in str(e), e)
+    P.sim_ready = False
+    other = os.path.join(root, "rounds", "cli-other")
+    dump(os.path.join(other, "round.json"), {"driver_args": ["--classes", "thief", "--stages", "classes"]})
+    dump(os.path.join(other, "round-status.json"), {"state": "stopped", "updated": "2026-12-21 11:00:00"})
+    dump(os.path.join(other, "live-base.json"), lt.load(table))
+    r = st()
+    check("F16: a command line round stopped from outside is shown as unfinished", r["thief"].problem and not r["thief"].problem.failed,
+          r["thief"].note)
+    check("F2: no use while a round can still go on from today's values", b.hold_use() == board.HOLD_USE)
+    held = lock(other)
+    st()
+    check("F2: no use while a round runs", b.hold_use() == board.HOLD_USE)
+    held.close()
+    st()
     n = results.use(P, s, win, "ranged-off", names)
     t = lt.load(table)
     rows = {x["knob"]: x["value"] for x in t["rows"]}
@@ -189,8 +231,65 @@ def _run(check, shots, top, units, board, games, names, prio, results, settings)
     r = st()
     check("use: the line is tuned and no longer waiting; the round's other line still waits and is still usable",
           not r["ranged-off"].pending and r["mage-off"].pending and results.read(P, s, win, "mage-off", names).can_use, r["ranged-off"].state)
+    check("F2: a round the table has moved past no longer holds anything back", not b.hold_use())
+    try:
+        b.retry(r["thief"].problem)
+        check("F4: Continue of a round the table moved past says why", False)
+    except ValueError as e:
+        check("F4: Continue of a round the table moved past says why", "cannot go on" in str(e), e)
+    shutil.rmtree(other)
     results.use(P, s, win, "mage-off", names)
     check("use: the second line of one round goes in too", {x["knob"] for x in lt.load(table)["rows"]} >= {"mage-off:0.2.py0", "ranged-off:family.0"})
+
+    # F17: undo the newest use
+    last = results.last_use(P, s)
+    check("F17: Undo says what it takes back", last and "Mage (1 value)" in last["text"], last)
+    results.undo(P, s, last)
+    r = st()
+    check("F17: the value goes and the result waits again; the earlier use stays", r["mage-off"].pending
+          and {x["knob"] for x in lt.load(table)["rows"]} >= {"ranged-off:family.0"}
+          and "mage-off:0.2.py0" not in {x["knob"] for x in lt.load(table)["rows"]} and not r["ranged-off"].pending)
+    results.use(P, s, win, "mage-off", names)
+
+    # F3: the table saved, its files not
+    half = finished_round(root, lt, table, "app-half", ["scout"], ["scout:family.0=1.2"])
+    write = lt.write_files
+
+    def no_space(t, dest, headers=None):
+        if os.path.basename(dest) == "MFO_Tuning":
+            raise OSError(28, "No space left on device")
+        return write(t, dest, headers)
+    lt.write_files = no_space
+    mod, results._mod = results._mod, lambda p, x, n: lt if n == "table" else mod(p, x, n)
+    try:
+        results.use(P, s, half, "scout", names)
+        check("F3: a saved table is never reported as nothing changed", False)
+    except results.PartlyDone as e:
+        check("F3: a saved table is never reported as nothing changed", "result is saved" in str(e)
+              and "scout:family.0" in {x["knob"] for x in lt.load(table)["rows"]} and prio.read_json(half, "decided.json") == {"scout": "use"}, e)
+    finally:
+        lt.write_files, results._mod = write, mod
+    lt.rewrite(table, lt.default_dest(table))
+
+    # F1: a delta that moves the companions goes in whole
+    both = finished_round(root, lt, table, "app-t1", ["melee", "ranged", "knight"], ["melee:family.0=1.25", "knight:family.0=1.1"])
+    res = results.read(P, s, both, "knight", names)
+    also = results.read(P, s, both, "ranged", names)
+    check("F1: a Melee class value and Knight go in together, on every line of the round", res.together == ["melee", "knight"] == also.together
+          and res.delta == ["melee:family.0=1.25", "knight:family.0=1.1"] and "tested together" in res.why
+          and res.lines == ["melee", "ranged", "knight"], (res.why, res.lines))
+    results.use(P, s, both, "knight", names)
+    t = lt.load(table)
+    r = st()
+    check("F1: one apply, and every line of the round is decided", t["history"][-1]["id"] == "app@app-t1#all"
+          and {"melee:family.0", "knight:family.0"} <= {x["knob"] for x in t["rows"]}
+          and not any(r[i].pending for i in ("melee", "ranged", "knight")))
+    os.remove(os.path.join(both, "decided.json"))
+    r = st()
+    check("F1: the #all entry alone reads as decided", not any(r[i].pending for i in ("melee", "ranged", "knight")))
+    check("F1: a basic line's own values stay its own", results.bundle(P, lt, ["ranged-off:family.0=1", "mage-off:family.0=1"], "mage-off")
+          == ["mage-off:family.0=1"])
+
     stale = finished_round(root, lt, table, "app-stale", ["healer"], ["healer:family.0=1.2"])
     lt.remove(table, ["knight"], lt.sha(lt.load(table)), "test")
     keep = open(table).read()
@@ -200,19 +299,84 @@ def _run(check, shots, top, units, board, games, names, prio, results, settings)
         check("use: refused when another result went in since", False)
     except ValueError:
         check("use: refused when another result went in since", not res.can_use and open(table).read() == keep, res.why)
-    worse = finished_round(root, lt, table, "app-worse", ["warlock"], ["warlock:family.0=0.5"], joint="FAIL: value warlock:family.0=0.5 is worse")
+    worse = finished_round(root, lt, table, "app-worse", ["warlock"], ["warlock:family.0=0.5"], joint="FAIL: warlock/g3 worse (-2.00, se 0.10)")
     res = results.read(P, s, worse, "warlock", names)
-    check("result: a failed round offers no Use button", res.verdict == "worse" and not res.can_use and res.changes, res.headline)
+    check("F13: a line the joint names is Worse, with no Use button", res.verdict == "worse" and not res.can_use and res.changes, res.headline)
+    results.keep(P, s, worse, "warlock", names)
+    b.clock = Clock()
+    r = st()
+    check("F12: keeping the old one after failed checks does not count as tuned", not r["warlock"].pending and r["warlock"].state == "not",
+          r["warlock"].state)
+    flat = finished_round(root, lt, table, "app-flat", ["evoker"], ["evoker:family.0=1.1"])
+    S = prio.read_json(flat, "summary.json")
+    S["stages"]["joint"]["cells"]["evoker/g3"] = [0.1, 0.5]
+    dump(os.path.join(flat, "summary.json"), S)
+    res = results.read(P, s, flat, "evoker", names)
+    check("F14: no clear gain is Passed, not Better", res.headline == "Passed" and "As good or a little better" in res.why, res.headline)
+    results.keep(P, s, flat, "evoker", names)
+    shutil.rmtree(os.path.join(root, "rounds", "app-bad"))
     same = finished_round(root, lt, table, "app-same", ["scout"], [])
     res = results.read(P, s, same, "scout", names)
     check("result: nothing found -> no clear change", res.verdict == "same" and not res.can_use)
-    results.decide(same, "scout", "keep")
-    b.clock = Clock()
+    lt.remove(table, ["scout"], lt.sha(lt.load(table)), "test")
+    shutil.rmtree(half)
+    results.keep(P, s, same, "scout", names)
     r = st()
     check("keep: no longer waiting, and the line counts as tuned on that date", not r["scout"].pending and r["scout"].state == "tuned"
           and r["scout"].when == "20 Dec, basic round", (r["scout"].state, r["scout"].when))
 
+    # F5: the rules are compared from the round's start
+    dump(os.path.join(same, "round.json"), {"driver_args": [], "started": "2026-12-18 00:00:00"})
+    b.clock = Clock("2026-12-19")
+    r = st()
+    check("F5: a rule change during a round marks it for a retune", r["scout"].state == "retune" and r["scout"].when == "20 Dec, basic round"
+          and r["scout"].note == "The fighting rules may have changed since", (r["scout"].state, r["scout"].note))
+    b.clock = Clock()
+
+    # F15: an empty, passed Gear value round is recorded, so Looting can follow
+    P.sim_ready = True
+    for n in ("app-t1", "app-stale"):
+        shutil.rmtree(os.path.join(root, "rounds", n))
+    st()
+    try:
+        b.start_command(["looting"])
+        check("F15: what is missing is named", False)
+    except ValueError as e:
+        check("F15: what is missing is named", "Gear value has to be tuned first" in str(e), e)
+    gear = finished_round(root, lt, table, "app-gear", ["potions"], [])
+    dump(os.path.join(gear, "manifest.json"), {"name": "worth", "driver_args": [], "needs": [], "ships": ["potions"], "gate": "t"})
+    keep = lt.sha(lt.load(table))
+    results.keep(P, s, gear, "potions", names)
+    st()
+    check("F15: keeping a passed round with no change records it", lt.load(table)["history"][-1]["round"] == "worth" and lt.sha(lt.load(table)) == keep
+          and b.start_command(["looting"])[2]["name"] == "loot" and results.last_use(P, s) is None)
+
+    # F11: a second window reads the rounds again under the lock
+    b2 = board.Board(P, get, clock=Clock(), scan=lambda: [])
+    b2.refresh()
+    fake = []
+    b.launch = b2.launch = lambda argv, out, cwd: fake.append(out)
+    b.start(["knight"])
+    try:
+        b2.start(["healer"])
+        check("F11: two windows cannot both start a round", False)
+    except ValueError as e:
+        check("F11: two windows cannot both start a round", "running now" in str(e) and len(fake) == 1, e)
+    del b.launch
+    shutil.rmtree(fake[0])
+
+    # F4: a refusal that writes no status is shown
+    no = os.path.join(root, "rounds", "app-no")
+    dump(os.path.join(no, "app.json"), {"game": "skyrim", "followers": ["knight"], "launched": time.time()})
+    b.launch([sys.executable, "-c", "print('run_round: the round is BLOCKED'); raise SystemExit(1)"], no, top).wait()
+    r = st()
+    rd = r["knight"].problem
+    check("F4: what run_round said is kept for the page", rd and rd.failed and b.refusal(rd) == "the round is BLOCKED", rd and b.refusal(rd))
+    shutil.rmtree(no)
+    P.sim_ready = False
+
     rules_clock(check, board, top)
+    time_left(check)
     have = prio.load(s).have_systemd()
     if have:
         pauses(check, board, games, P, s, top, units)
@@ -220,6 +384,16 @@ def _run(check, shots, top, units, board, games, names, prio, results, settings)
     else:
         print("SKIP pause checks: no systemd user manager here")
     screens(check, shots, board, P, s, get, lt, top, units, have)
+
+
+def time_left(check):
+    """F18: paused hours are no working hours."""
+    from mfo_tune import runreader
+    e = lambda t, kind, **kw: dict({"t": t, "kind": kind, "stage": "classes", "cls": "", "msg": "START stages=classes"}, **kw)
+    log = [e(0, "start"), e(100, "row", cls="a"), e(100 + 7200 + 600, "row", cls="a"), e(8000, "row", cls="b")]
+    slow = runreader.eta(log, 3, now=8000)[0]
+    fair = runreader.eta(log, 3, now=8000, paused=[(200, 7400)])[0]
+    check("F18: time left leaves the paused hours out", slow > 10000 and abs(fair - 1200) < 1, (slow, fair))
 
 
 def rules_clock(check, board, top):
@@ -288,6 +462,27 @@ def pauses(check, board, games, P, s, top, units):
     k2.step()
     check("a pause made elsewhere (priority.py --pause) is left alone", frozen())
     pm.resume(d)
+    flag = os.path.join(d, "hand_pause")
+    os.remove(os.path.join(d, "pause_while_play"))
+    game[0] = "Skyrim"
+    k.step()
+    pm.pause(d)
+    game[0] = None
+    now[0] += 3600
+    check("F6: priority.py --pause during a game is not lifted by the game's end", os.path.exists(flag) and k.step() == "hand" and frozen())
+    pm.resume(d)
+    check("F6: priority.py --resume lifts a pause, and the runner does not freeze it again", not os.path.exists(flag) and k.step() == "" and not frozen())
+    game[0] = "Skyrim"
+    k3 = pp.Keeper(d, u, find_game=lambda: game[0], clock=lambda: now[0])
+    subprocess.run(["systemctl", "--user", "freeze", u], check=True)
+    k3.step()          # frozen already and a game running: the runner takes it over
+    game[0] = None
+    now[0] += 3600
+    check("F6: a unit found frozen during a game goes on after it", k3.step() == "" and not frozen())
+    dump(os.environ["MFO_PAUSE_ALL"], "")
+    pb = board.Round(P, s, d, [])
+    check("F7: a computer-wide pause this round has not taken is not called a pause", b.paused_why(pb) == "asked", b.paused_why(pb))
+    os.remove(os.environ["MFO_PAUSE_ALL"])
     dump(os.environ["MFO_PAUSE_ALL"], "")
     pp.PAUSE_ALL = os.environ["MFO_PAUSE_ALL"]
     check("the computer-wide hand pause holds it too", k.step() == "hand" and frozen())
@@ -329,6 +524,9 @@ def runner(check, board, P, s, get, top, units):
         r.rs = dict(r.rs, pause_aware=False)
         b.cont(r)
         check("runner: Continue lifts it", until(lambda: status().get("paused_by") == "") and pm.freezer_state(pm.unit_of(d)) != "frozen", status().get("paused_by"))
+        from mfo_tune import runreader
+        got = runreader.pauses(d)
+        check("F18: the runner notes the pause's start and end", len(got) == 1 and got[0][0] <= got[0][1] < float("inf"), got)
         b.pause(r)
         check("runner: Pause holds it", pm.freezer_state(pm.unit_of(d)) == "frozen" and b.paused_why(r) == "hand")
         b.stop(r)
@@ -358,11 +556,28 @@ def prio_read(d, name):
     return prio.read_json(d, name)
 
 
+def expert_warning(check, window, P):
+    """F10: the expert Launch tab may start a round while sim_ready is False, after a warning whose default answer is No."""
+    from PySide6.QtWidgets import QMessageBox
+    from mfo_tune.ui.launch_tab import LaunchTab
+    tab = window.findChild(LaunchTab)
+    asked, real = [], (QMessageBox.question, QMessageBox.critical)
+    QMessageBox.question = staticmethod(lambda *a: asked.append(a) or QMessageBox.No)
+    QMessageBox.critical = staticmethod(lambda *a: asked.append(a))
+    try:
+        tab.launch()
+    finally:
+        QMessageBox.question, QMessageBox.critical = real
+    check("F10: the expert Launch tab warns first", asked and asked[0][2].startswith("WARNING. " + P.sim_not_ready) and asked[0][-1] == QMessageBox.No,
+          asked and asked[0][2][:120])
+
+
 def screens(check, shots, board, P, s, get, lt, top, units, have):
     from PySide6.QtCore import QEvent, Qt
     from PySide6.QtGui import QKeyEvent
     from PySide6.QtWidgets import QApplication, QCheckBox, QLabel, QPushButton, QSlider
     from mfo_tune.ui.home import HomeWindow
+    from mfo_tune import results
     app = QApplication.instance() or QApplication([])
 
     def settle():
@@ -391,7 +606,8 @@ def screens(check, shots, board, P, s, get, lt, top, units, have):
         btn = lambda name: w.scroll.widget().findChild(QPushButton, name)
         w.show_view("list")
         shot("01-list")
-        check("%s list: first round button; classes folded" % theme, btn("first") and btn("fold") and not btn("tune:healer"))
+        check("%s list: first round button (only what it does); classes folded" % theme, btn("first") and btn("first").text() ==
+              "Start the first round: Ranged, Melee, Mage" and btn("fold") and not btn("tune:healer"))
         btn("fold").click()
         settle()
         shot("02-list-classes")
@@ -413,6 +629,10 @@ def screens(check, shots, board, P, s, get, lt, top, units, have):
                 shot("04-sheet-advanced", sh)
             else:
                 shot(name, sh)
+            if fid != "wizard":
+                said = " ".join(x.text() for x in sh.findChildren(QLabel))
+                check("%s F8 sheet: names what else the round searches, and only when it does (%s)" % (theme, fid),
+                      ("Melee class, Ranged class and Mage class are searched first" in said) == (fid == "knight"), said[:300])
             sh.reject()
             settle()
 
@@ -442,10 +662,11 @@ def screens(check, shots, board, P, s, get, lt, top, units, have):
         shot("07-list-results")
         btn("result:ranged-off").click()
         shot("08-result-better")
-        check("%s result: verdict, sentences, both buttons" % theme, "Better" in text() and "He attacks more readily" in text() and btn("use") and btn("keep"))
+        check("%s result: verdict, sentences, both buttons" % theme, "Better" in text() and "He attacks more readily" in text()
+              and btn("use").text() == "Use this version" and btn("keep") and results.USED in text())
         key(Qt.Key_Escape)
         check("%s keyboard: Escape goes back to the list" % theme, w.view == "list")
-        finished_round(root, lt, table, "app-worse", ["mage-off"], ["mage-off:family.0=0.5"], joint="FAIL: value mage-off:family.0=0.5 is worse",
+        finished_round(root, lt, table, "app-worse", ["mage-off"], ["mage-off:family.0=0.5"], joint="FAIL: mage-off/g3 worse (-2.00, se 0.10)",
                        ended="2026-12-21 10:00:00")
         w.show_view("result", "mage-off")
         shot("09-result-worse")
@@ -453,6 +674,25 @@ def screens(check, shots, board, P, s, get, lt, top, units, have):
         btn("keep").click()
         settle()
         check("%s result: Keep removes it" % theme, not w.board.row("mage-off").pending)
+        shutil.rmtree(d)
+        d = finished_round(root, lt, table, "app-pair", ["melee", "ranged", "knight"], ["melee:family.0=1.25", "knight:family.0=1.1"],
+                           ended="2026-12-22 10:00:00")
+        w.show_view("result", "knight")
+        shot("09b-result-together")
+        check("%s F1 page: says what goes in together" % theme, "tested together" in text() and btn("use").text() == "Use all of them"
+              and btn("keep").text() == "Keep the old ones")
+        btn("use").click()
+        settle()
+        w.show_view("list")
+        settle()
+        shot("09c-list-undo")
+        check("%s F17 list: the newest use can be taken back" % theme, btn("undo") and "takes back the last use" in text())
+        btn("undo").click()
+        settle()
+        check("%s F17 list: Undo asks once more" % theme, btn("undo").text() == "Press again to undo")
+        btn("undo").click()
+        settle()
+        check("%s F17 list: taken back" % theme, not btn("undo") and w.board.row("knight").pending)
         shutil.rmtree(d)
 
         live = os.path.join(root, "rounds", "app-live")
@@ -518,6 +758,7 @@ def screens(check, shots, board, P, s, get, lt, top, units, have):
             w.expert()
             settle()
             check("the expert tools still open, with their seven tabs", w._expert.tabs.count() == 7)
+            expert_warning(check, w._expert, P)
             w._expert.timer.stop()
             w._expert.close()
         w.pick_game("starfield")
