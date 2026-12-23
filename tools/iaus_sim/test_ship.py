@@ -24,6 +24,7 @@ ROOT = ST.ROOT
 SIM_BIN = os.environ.get("MFO_SIM_BIN")
 FILES = ["native/Config.cpp", "native/Config.h", "out/SKSE/Plugins/MFO.ini", "out/MCM/Settings/MFO.ini", "tools/iaus_sim/ShippedGame.h",
          "tools/iaus_sim/shipped/ship_rows.py", "tools/iaus_sim/shipped/ship_table.py", "tools/iaus_sim/ship_config.py", "tools/iaus_sim/proof.sh"]
+FILES += sorted({c[0] for c in ST.load_rows(ROOT).CONSTS})
 
 
 def tree(d):
@@ -74,7 +75,7 @@ def set_default(var, v):
     """ResetToDefaults' literal."""
     def f(d):
         s = open(os.path.join(d, CPP), encoding="utf-8").read()
-        s, n = re.subn(r"(\b%s\s*=\s*)(?:true|false);" % var, r"\g<1>%s;" % v, s)
+        s, n = re.subn(r"(\b%s\s*=\s*)(?:true|false|[\d.]+f?);" % var, r"\g<1>%s;" % v, s)
         if n != 1:
             raise AssertionError("%s is reset in %d places" % (var, n))
         open(os.path.join(d, CPP), "w", encoding="utf-8").write(s)
@@ -110,6 +111,14 @@ DEFECTS = [
     ("21 the player's price switched off in one layer", set_ini("bFollowerSpellCostParity", "0"), "bFollowerSpellCostParity"),
     ("22 the reserve moved in one layer", set_ini("fMagickaReserve", "0.25"), "fMagickaReserve"),
     ("23 a rule of the engine moved in the table alone", lambda d: edit(d, ROWS, '("engine", 1,', '("engine", 0,'), "costCurve"),
+] + [("24 a mirrored value moved: " + k, set_ini(k, v, True), k) for k, v in (   # SG-4: every number and road the lab mirrors
+    ("fLeashMin", "600.0"), ("fLeashMax", "3500.0"), ("fAversionConjurer", "0.3"), ("fAversionHealer", "0.3"),
+    ("iAimBudgetArcher", "6"), ("iAimBudgetScout", "5"), ("iAimBudgetWitchhunter", "5"), ("iAimBudgetRanger", "4"), ("iAimBudgetJaqspur", "2"), ("fBlockHoldSeconds", "3.0"), ("fTauntDuration", "12.0"),
+    ("bSneakInCombat", "1"), ("bIausFillArmor", "0"), ("bIausFillHit", "0"), ("bIausFillLoss", "0"), ("bIausFillSpells", "0"), ("bIausFillCasting", "1"))] + [("24 a mirrored value moved: " + k, set_default(var, v), k) for k, var, v in (   # the keys no INI ships: the compiled default is the game's value
+    ("fChaseMin", "g_chaseMin", "700.0f"), ("fChaseMax", "g_chaseMax", "2500.0f"), ("fClassLeashMult", "g_classLeashMult", "0.6f"), ("bIausHideRoad", "g_iausHideRoad", "true"))] + [
+    ("25 a copied constant moved: the fight's share", lambda d: edit(d, "native/Confidence.h", "kFightMultMax  = 0.90f", "kFightMultMax  = 0.95f"), "World.h ConfidenceOf"),
+    ("26 a copied constant moved: a shot's flight", lambda d: edit(d, "native/Concealment.cpp", "kBlowFlightMs{ 1500 }", "kBlowFlightMs{ 2500 }"), "Policy.h ServiceBlow"),
+    ("27 a copied constant renamed", lambda d: edit(d, "native/apmf/BlockClaims.cpp", "kMaxRenewals = 1", "kMostRenewals = 1"), "cannot be checked"),
     ("20 the MCM settings.ini missing", lambda d: os.remove(os.path.join(d, "out/MCM/Config/MFO/settings.ini")), "out/MCM/Config/MFO/settings.ini"),
 ]
 

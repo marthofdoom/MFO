@@ -5110,3 +5110,12 @@ Not small: the simulator has no two-hand cast at all, so its strength, the perk 
 
 ### MFO-B1099 SEV-4 (review-sim-ship-cost-2.md, against d44762e4) three small silent gaps in the cost data
 "`compile_world.py:979` skips function-14 perk entries uncounted (no caster NPC holds an affected one today); rejected novice perks are not counted; `Data.h:530` uses the spell's cast type instead of each effect's (one pool spell each on Tuxborn and LoreRim)."
+
+### MFO-B1100 SEV-3 (coder of SG-4, `feat/sim-ship-rest`) the simulator never heals an ally with a self-delivery heal
+The game serves it through a proxy (`native/iaus/Candidates.cpp:262-272`, `Actuation::HealServedAtAlly`). `tools/iaus_sim/Policy.h` sets `allyRoadOn` for lights only and `Load.h` never sets it, so `KGenerate.h` `HealCastableOn` drops the heal for an ally. Healers are undervalued in every round until it is built. It needs which delivery flips Harbinger serves (concentration, duration, school) and the cost of the flipped cast. Buffs (`BuffServedAtAlly`, `:286`) the same.
+
+### MFO-B1101 SEV-4 (coder of SG-4) the simulator has no melee HOLD of the leash
+`native/Scheduler.cpp` `ServiceLeashWithReachHold`: a melee-only follower without a reachable foe is held inside `fLeashMin`. The lab leaves him on his leash (`tools/iaus_sim/World.h` `LeashOf`).
+
+### MFO-B1102 SEV-5 (coder of SG-4) the cap of the blow from stealth is not in the simulator
+`native/Concealment.cpp` `kBlowCapMs` (6 s of one live engine action). No act of the lab lasts that long today. A longer one (a held bow, a long stream) would need it in `tools/iaus_sim/Policy.h` `ServiceBlow`.

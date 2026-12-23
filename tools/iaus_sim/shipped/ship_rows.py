@@ -127,6 +127,32 @@ bAutoRetreat bEngageOnSightSneaking fEngageOnSightRange sEngageOnSightSkip bMagi
 bRapportToasts iMinPotionMag fTravelRadius fLooseAcquireDist fBatchLinger fExcursionMax fNavmeshGate iTravelGait iErrandGait
 """.split()
 
+# RULES OF THE GAME WITH NO INI KEY whose numbers the simulator copies: (native file, the text with one group, the number copied, where the simulator has it).
+# The check fails when the native number moves or the text is gone: change the simulator THERE, then the number here. TO ADD A COPIED CONSTANT: one row.
+_N = r"(-?[0-9.]+)f?"
+CONSTS = [
+    ("native/Confidence.h", r"kFightMultMax\s*=\s*" + _N, 0.90, "World.h ConfidenceOf"),
+    ("native/Confidence.h", r"kFightMultMin\s*=\s*" + _N, 0.15, "World.h ConfidenceOf"),
+    ("native/Confidence.h", r"kFightLoadStep\s*=\s*" + _N, 0.25, "World.h ConfidenceOf"),
+    ("native/Confidence.h", r"return " + _N + r" \* hp \+ 0\.25f \* st;", 0.75, "World.h ConfidenceOf"),
+    ("native/Confidence.h", r"kTrendRing\s*=\s*" + _N, 32, "World.h NoteTrend, ConfidenceOf"),
+    ("native/Confidence.h", r"kTrendMinStep\s*=\s*" + _N, 0.25, "World.h NoteTrend"),
+    ("native/Confidence.h", r"kTrendMaxGap\s*=\s*" + _N, 10, "World.h NoteTrend"),
+    ("native/Confidence.h", r"kTrendWindow\s*=\s*" + _N, 5, "World.h ConfidenceOf"),
+    ("native/Confidence.h", r"max\(kTrendWindow, " + _N + r" \* \(nw\.t - nw1\.t\)\)", 2.5, "World.h ConfidenceOf"),
+    ("native/Confidence.h", r"kTrendMinSpan\s*=\s*" + _N, 1, "World.h ConfidenceOf"),
+    ("native/Confidence.h", r"kTrendTtdSafe\s*=\s*" + _N, 20, "World.h ConfidenceOf"),
+    ("native/Confidence.h", r"kTrendFloor\s*=\s*" + _N, 0.30, "World.h ConfidenceOf"),
+    ("native/Confidence.h", r"kTrendBurstCap\s*=\s*" + _N, 0.25, "World.h ConfidenceOf"),
+    ("native/Confidence.h", r"kTrendRateEps\s*=\s*" + _N, 0.002, "World.h ConfidenceOf"),
+    ("native/CombatSense.h", r"kFoeWeightMin\s*=\s*" + _N, 0.5, "World.h ConfidenceOf"),
+    ("native/CombatSense.h", r"kFoeWeightMax\s*=\s*" + _N, 2, "World.h ConfidenceOf"),
+    ("native/iaus/Engine.cpp", r"\(" + _N + r" \+ 0\.24 \* static_cast<double>\(Temperament\(", 0.88, "Setup.h, the commitment window"),
+    ("native/apmf/BlockClaims.cpp", r"kMaxRenewals\s*=\s*" + _N, 1, "Policy.h Family::Block"),
+    ("native/apmf/BlockClaims.cpp", r"elapsed < r\.holdS \* " + _N, 0.6, "Policy.h Family::Block (0.4 of the hold left)"),
+    ("native/Concealment.cpp", r"kBlowFlightMs\{ (\d+) \}", 1500, "Policy.h ServiceBlow"),
+]
+
 OTHER_READERS = {
     "bHealAnimMigrated": "native/Config.cpp (a one-shot migration mark)", "bHotkeyUnbindMigrated": "native/Config.cpp (a one-shot migration mark)",
     "iLevelsPerPerkPoint": "native/progression", "iSkillPointsPerLevel": "native/progression", "iManualSkillPointsPerLevel": "native/progression",

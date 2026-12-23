@@ -17,6 +17,7 @@ THE CHECKS (plan 2.2; the numbers are in the messages):
     layer too, and so is Config.cpp's kMcmDefaults: a value moved    8 an unmodelled row has no note or no date, or the game left the value the lab plays (lab=)
     in one place only)
   4 ShippedGame.h is not what the generator writes now               9 the simulator has no switch position for the game's values (JOINT)
+                                                                    10 a constant of native/ the simulator copies has moved (CONSTS)
 A chain line this parser cannot read is a failure with its line number, never a skip. A key Apply names and does not read as a key, and a second
 write of a fight or lab= variable in Config.cpp, are failures too: the value read here would not be the one the game plays.
 """
@@ -259,6 +260,12 @@ class Table:
             if s in self.keys:
                 self.fails.append("check 5: ship_rows.py MODEL names the switch %s, which a fight row has" % s)
             self.game[s] = self.target[s] = word
+        for rel, pat, lab, where in r.CONSTS:
+            m = re.findall(pat, _uncomment(_read(root, rel)))
+            if len(m) != 1:
+                self.fails.append("check 10: %s: %d places read `%s`: the constant the simulator copied (%g, %s) cannot be checked" % (rel, len(m), pat, lab, where))
+            elif abs(float(m[0]) - lab) > 1e-9:
+                self.fails.append("check 10: %s has %s where the simulator copied %g (`%s`): change %s, then ship_rows.py CONSTS" % (rel, m[0], lab, pat, where))
         self.goal = goal
         self.hash = hashlib.sha256("\n".join(sorted("%s=%s|%s|%s" % (x.key, self.values[x.key], x.sim, x.target or "") for x in self.fight) + ["|%s|%s|%g" % (s, m[0], m[1]) for s, m in sorted(r.MODEL.items())]).encode()).hexdigest()[:16]
 
