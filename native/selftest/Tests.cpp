@@ -12,6 +12,7 @@
 // IDS ARE FROZEN once a dev build ships them: they are the 'MFST' result keys (#10).
 
 #include "selftest/SelfTest_internal.h"
+#include "selftest/Measure.h"
 #include "Config.h"
 #include "Followers.h"
 #include "Vocabulary.h"
@@ -724,6 +725,7 @@ namespace MFO::SelfTest {
             if (auto* holder = RE::ScriptEventSourceHolder::GetSingleton()) {
                 holder->AddEventSink<RE::TESHitEvent>(ShotSink::GetSingleton());
                 RegisterCarrierSinks();   // M-C0: the TESSpellCastEvent sink of the carrier tests
+                Measure::RegisterSink();   // the Deck measuring part's [hit] sink
                 g_sinkLive.store(true);
                 spdlog::info("[selftest] passive hit sink registered (bound_bow.fires shot signal)");
             }
@@ -731,6 +733,7 @@ namespace MFO::SelfTest {
     }
 
     void ClearTestState() {
+        Measure::Clear();
         {
             std::lock_guard lk(g_shotMx);
             g_shots.clear();
@@ -822,6 +825,7 @@ namespace MFO::SelfTest {
         RegisterEquip();        // TestsEquip.cpp: strict.deny_staff / strict.bow_quiver
         RegisterSweep();        // TestsSweep.cpp: the 1208 sweep (fortify health, dual-wield gate, IAUS per-follower toggle)
         RegisterSummon();       // TestsSummon.cpp: summon.count_* (86e3e89w7 S1, the per-gambit summon count on the one-shot road)
+        RegisterRayCensus();    // MeasureRays.cpp: dev.ray_census (RC-G1)
         RegisterTown();         // TestsTown.cpp: town.needs_from_stock, town.plan_switch_parity, town.plan_reads_table, town.table_hot_values (town redo T1, through the Town::DevNeeds / DevPlanTown seams; no walk)
     }
 
