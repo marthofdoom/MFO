@@ -116,7 +116,7 @@ namespace Sim::Digest {
         runSafeAt, runMeasured, rows, drawn, firedAt, wants, askList, asked, wwMirror, steer, rank, seed, window, potH, potM, potS, potDur, consumedGold,
         buffUses, foodUses, buffMag, buffDur, lowSince, lowHealed, lowHadCand, pressureSince, commitUntil, goalX, goalY, moveUntil, sprint, moveFight,
         potions0, pot0, worth, lastKey, hasLastKey, lastTarget, forbid, sneakAtkClass, noiseClass, flank, cloak, sneakClass, nearPlayer, entryOdds, goIn,
-        partyPct, armorWeight, pick, runPhase, hiddenReads, stanceHeld, runFromOracle, runStart, runArrive, runServedAt, runX, runY, runHp, fleeLine,
+        partyPct, armorWeight, pick, runPhase, hiddenReads, stanceHeld, runFromOracle, blow, blowAt, runStart, runArrive, runServedAt, runX, runY, runHp, fleeLine,
         runServedHold, trend, trendHead, trendCount, spellsHold, lastFireForm, lastFireTarget, lastFireAt, csHeld, csOnce, apprDrops, apprBlocked, nzZeros,
         nzHeld, steerNoApproach, fireRefused, healerThreat, entryFoe, entryEnded);
     SIM_DIG(MI::ClassGate, schoolBump, resolved, treeOn, strict, spellsOnClass, casterLine, spellsFromMastered, scrollUser, powerAttack, powerCooldownSec,

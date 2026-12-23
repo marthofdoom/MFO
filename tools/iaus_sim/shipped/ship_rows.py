@@ -28,8 +28,8 @@ D = "2026-12-22"
 
 ROWS = [
     # -- fight: bound to a switch of the simulator --------------------------------------------------------------------------------
-    Row("bIausHideRoad", "fight", sim="stealth", target=ON, needs="F2b"),            # hide run, flee, back-off, step
-    Row("bSneakInCombat", "fight", sim="stealth"),                                   # card G1: the stance held through a fight
+    Row("bIausHideRoad", "fight", sim="hideRoad", target=ON, needs="F2b"),            # hide run, flee, back-off, step
+    Row("bSneakInCombat", "fight", sim="sneakInCombat"),                             # card G1: the stance held through a fight
     Row("bIausBashRoad", "fight", sim="bashRoad", requires=("bIausFillCasting",)),   # the bash's main input is "the foe is casting"
     Row("bIausGroundRoad", "fight", sim="groundRoad"),
     Row("bIausSpellRange", "fight", sim="spellRange"),
@@ -96,7 +96,6 @@ MODEL = {"costCurve": ("engine", 1, "the engine's skill cost curve (id 26505, ca
 # ONE SWITCH OF THE SIMULATOR FOR SEVERAL KEYS: sim name -> {the keys' values, in ROWS order: the switch's value}. A combination that is not
 # here cannot be played: the check fails for the game's own values, and `--ship game | target` refuses to run. Slice SG-4 splits all of them.
 JOINT = {
-    "stealth": {(OFF, OFF): "0", (OFF, ON): "2", (ON, ON): "3"},                      # (bIausHideRoad, bSneakInCombat) -> World.h g_stealth. Hide road ON with sneak OFF: SG-4
     "estimates": {(ON,) * 4: ON, (OFF,) * 4: OFF},                                     # Policy.h F.estimates fills all four or none
     "classStyles": {(ON, ON): ON, (OFF, OFF): OFF},                                    # Data.h T2::c8 is the class style and the power share in one
 }

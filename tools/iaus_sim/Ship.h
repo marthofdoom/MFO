@@ -36,6 +36,8 @@ namespace Sim::Ship {
         SHIP_BOOL("fillSwing", g_fillSwing),
         SHIP_BOOL("groundRoad", g_groundRoad),
         SHIP_BOOL("lineOfFire", g_v3.lof),
+        SHIP_BOOL("hideRoad", g_hideRoad),
+        SHIP_BOOL("sneakInCombat", g_sneakInCombat),
         { "reachLearn", false, 0, 2, [] { return static_cast<double>(g_learnReach); }, [](double v) { g_learnReach = static_cast<int>(v); } },
         { "reserve", false, 0, 0.9, [] { return static_cast<double>(g_reserve); }, [](double v) { g_reserve = static_cast<float>(v); } },
         SHIP_BOOL("novicePerk", g_novicePerk),
@@ -43,7 +45,6 @@ namespace Sim::Ship {
         SHIP_BOOL("taunt", g_taunt),
         { "tauntMaxFoes", false, 0, 6, [] { return static_cast<double>(g_tauntMaxFoes); }, [](double v) { g_tauntMaxFoes = static_cast<int>(v); } },   // 0 = no cap (the lab before)
         { "tauntReach", false, 0, 100000, [] { return static_cast<double>(g_tauntReach); }, [](double v) { g_tauntReach = static_cast<float>(v); } },
-        { "stealth", false, 0, 3, [] { return static_cast<double>(g_stealth); }, [](double v) { g_stealth = static_cast<int>(v); } },
     };
 #undef SHIP_BOOL
 

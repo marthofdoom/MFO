@@ -212,7 +212,7 @@ namespace Sim {
         if (worn > 0) { b.c.hp *= R.U(1.0f - worn, 1.0f); b.c.mp *= R.U(1.0f - worn, 1.0f); }
         Ctl c; c.body = static_cast<int>(F.b.size()) - 1; c.fam = sc.fam; c.gate = sc.gate; c.profile = sc.profile; if (ProfileHook()) ProfileHook()(c.profile);
         c.forbid = sc.forbid; c.sneakClass = sc.sneakAlways; c.flank = sc.flank; c.cloak = sc.cloak; c.nearPlayer = sc.nearPlayer; c.entryOdds = sc.entryOdds; c.goIn = sc.goIn; c.partyPct = sc.partyPct; c.sneakAtkClass = sc.sneakAtkClass; c.noiseClass = sc.noiseClass;
-        if (g_stealth > 0 && sc.sneakAlways) { b.stealthy = true; b.sneaking = true; b.rec.sp = F.dg.spMax; }   // G1: the sneak classes hold the stance for the whole fight
+        if (StealthModel() && sc.sneakAlways) { b.stealthy = true; b.sneaking = g_sneakInCombat; b.rec.sp = F.dg.spMax; }   // G1: the sneak classes hold the stance for the whole fight
         c.armorWeight = static_cast<float>(fb->spec.pieces) * (sc.kit.heavy ? 9.0f : 3.0f);   // MODEL (Detect.h In::weight)
         { bool anyApplied = false; for (const GRow& r : sc.rows) anyApplied |= r.applied; for (const GRow& r : sc.rows) if (r.applied || !anyApplied) c.rows.push_back(r); }   /* T1: its data-only rows stand in for the kit of today */
         { const std::size_t cap = static_cast<std::size_t>(g_rowPrefix > 0 ? g_rowPrefix : CombatSlotsForRank(rank)); if (c.rows.size() > cap) c.rows.resize(cap); }   /* ruling Q74 */
@@ -428,10 +428,10 @@ namespace Sim {
             F.t.typeOpen0 = open0; }
         for (Ctl& c : F.ctl) { c.potions0 = c.book.kit.potionsHealth + c.book.kit.potionsMagicka + c.book.kit.potionsStamina; c.pot0[0] = c.book.kit.potionsHealth; c.pot0[1] = c.book.kit.potionsMagicka; c.pot0[2] = c.book.kit.potionsStamina; }
         F.interior = fs.interior; F.entryRoad = fs.engageOnSight || g_engageOnSight;
-        if (g_stealth > 0) {   // drawn from a stream of their own, so a fight is the same fight in every stealth mode (and mode 0 is main's, draw for draw)
+        if (StealthModel()) {   // drawn from a stream of their own, so a fight is the same fight in every stealth mode (and mode 0 is main's, draw for draw)
             Rng S; S.g.seed(fs.seed * 0x9E3779B97F4A7C15ULL + 77u);
             F.light = fs.light >= 0 ? fs.light : fs.interior ? S.U(0.15f, 0.6f) : S.P(0.35f) ? 0.2f : 0.9f;
-            for (std::size_t i = 0; i < F.ctl.size(); ++i) { const Ctl& c = F.ctl[i]; Body& x = F.b[static_cast<std::size_t>(c.body)]; if (!x.stealthy || c.entryOdds <= 0 || g_stealth < 2) continue;
+            for (std::size_t i = 0; i < F.ctl.size(); ++i) { const Ctl& c = F.ctl[i]; Body& x = F.b[static_cast<std::size_t>(c.body)]; if (!x.stealthy || c.entryOdds <= 0 || !SneakExtras()) continue;
                 const bool free = i == 0 && fs.freeEntry >= 0 ? fs.freeEntry == 1 : S.P(1.0f / static_cast<float>(c.entryOdds));
                 // Card C13 AS BUILT (classes/StealthEntry.cpp, Q112): the engine has no lever, so the counted fight changes only how MFO reads a foe
                 // with no combat group yet. The lab has no such foe (one group, a record from the first pass), so as built the entry does

@@ -245,7 +245,7 @@ namespace {
     // ── the named scenarios: IAUS, and (with --oracle) the expert oracle on the SAME fights ──
     int RunScenarios(const Data& D, const std::vector<SimClass>& classes, const std::string& which, std::uint64_t seed, int fights, int threads, bool oracle, const OracleCfg& oc, bool g10Sticky, int trace, Results& out, bool estimates, bool scrollRoad) {
         const std::vector<Scenario> all = AllScenarios(true, true, true); std::vector<const Scenario*> pick;   // "all" = the 17 of the headline; "stealth" = the stealth lab's; "field" = sim v3's field failures; "all,stealth" = both
-        for (const Scenario& s : all) if (!(s.parked && !g_parked) && ((!s.field && std::strncmp(s.name, "dive-", 5) != 0 && (!s.stealth || g_stealth > 0) && ("," + which + ",").find(",all,") != std::string::npos) || (s.stealth && ("," + which + ",").find(",stealth,") != std::string::npos) || (s.field && !s.env && ("," + which + ",").find(",field,") != std::string::npos) || (s.env && ("," + which + ",").find(",env,") != std::string::npos) || (!std::strncmp(s.name, "dive-", 5) && ("," + which + ",").find(",pressure,") != std::string::npos) || ("," + which + ",").find(std::string(",") + s.name + ",") != std::string::npos)) pick.push_back(&s);
+        for (const Scenario& s : all) if (!(s.parked && !g_parked) && ((!s.field && std::strncmp(s.name, "dive-", 5) != 0 && (!s.stealth || g_sneakInCombat) && ("," + which + ",").find(",all,") != std::string::npos) || (s.stealth && ("," + which + ",").find(",stealth,") != std::string::npos) || (s.field && !s.env && ("," + which + ",").find(",field,") != std::string::npos) || (s.env && ("," + which + ",").find(",env,") != std::string::npos) || (!std::strncmp(s.name, "dive-", 5) && ("," + which + ",").find(",pressure,") != std::string::npos) || ("," + which + ",").find(std::string(",") + s.name + ",") != std::string::npos)) pick.push_back(&s);
         if (pick.empty()) { std::fprintf(stderr, "unknown scenario '%s'. Known:", which.c_str()); for (const Scenario& s : all) std::fprintf(stderr, " %s", s.name); std::fprintf(stderr, "\n"); return 2; }
         for (const Scenario* s : pick) if (s->env && !g_v4.env) { std::fprintf(stderr, "scenario '%s' needs an environment: --world v4 (or --v4 env=on)\n", s->name); return 2; }
         pick.erase(std::remove_if(pick.begin(), pick.end(), [&](const Scenario* s) { return !ScenarioRuns(*s, D, classes); }), pick.end());   // item C: a scenario of a class that is not finished
@@ -304,8 +304,8 @@ namespace {
         std::fprintf(stderr, "MOVECOST %lld fights  %.2f ms a fight  %.3f ms a window (worst %.2f)  %.1f windows and %.0f rays a fight\n", g_moveFights.load(), 1e-6 * double(g_moveNs) / double(g_moveFights), 1e-6 * double(g_moveNs) / double(std::max<long long>(1, g_moveWindows)), 1e-6 * double(g_moveWorstNs), double(g_moveWindows) / double(g_moveFights), double(g_moveRays) / double(g_moveFights)); }
     // The headline's scenarios: the 17 of main, and while a stealth road is modelled (--stealth g1|hide|g3, the default is g3) the
     // stealth / disengage scenarios that are not parked. The 17 keep their indexes, so their fights are the same in every mode.
-    std::vector<Scenario> HeadlineScenarios() { std::vector<Scenario> v; for (Scenario& s : AllScenarios(g_stealth > 0, false, g_casterPressure)) if (!s.parked || g_parked) v.push_back(std::move(s)); return v; }
-    const char* StealthName() { static const char* n[] = { "off", "g1", "hide", "g3" }; return n[std::clamp(g_stealth, 0, 3)]; }
+    std::vector<Scenario> HeadlineScenarios() { std::vector<Scenario> v; for (Scenario& s : AllScenarios(g_sneakInCombat, false, g_casterPressure)) if (!s.parked || g_parked) v.push_back(std::move(s)); return v; }
+    const char* StealthName() { static const char* n[] = { "off", "g1", "hide", "g3" }; return g_sneakInCombat ? n[g_stealthG1 ? 1 : g_hideRoad ? 3 : 2] : g_hideRoad ? "runs" : n[0]; }   // runs: the hide road with sneak OFF
     // The T2 batch S switches of this run (section 31): "all" (the default), "off" (--t2 off), else what differs from the default.
     struct T2Flag { const char* name; bool T2::* m; };
     inline constexpr T2Flag kT2Flags[] = { { "c8", &T2::c8 }, { "dodge", &T2::dodge }, { "aversion", &T2::aversion }, { "aim", &T2::aim }, { "block", &T2::block }, { "range", &T2::range }, { "hands", &T2::hands },
@@ -404,10 +404,10 @@ namespace {
     struct DRow { double u = 0; bool won = false, lost = false; long downs = 0, runs = 0, safe = 0, runDowns = 0, flees = 0, fleeHealed = 0, fleeArrived = 0, fleeFail = 0, hides = 0, hideOk = 0; double runDmg = 0, safeSec = 0, runLen = 0, taken = 0, dur = 0, late = 0; };
     int DisengageReport(const Data& D, const std::vector<SimClass>& classes, const std::string& only, const std::vector<std::uint64_t>& seeds, int n, int threads, bool estimates, bool scrollRoad) {
         const std::vector<SimClass> t1(classes.begin(), classes.begin() + 3);
-        const int keepStealth = g_stealth; const bool keepDnd = g_t2.dnd;
+        const bool keepSneak = g_sneakInCombat, keepHide = g_hideRoad, keepG1 = g_stealthG1; const bool keepDnd = g_t2.dnd;
         std::vector<int> cls; for (std::size_t i = 0; i < classes.size(); ++i) { const SimClass& c = classes[i];
             if (only.empty() ? (c.gate.disengage && c.tier <= 2 && RunsAsCell(c)) : ("," + only + ",").find("," + c.name + ",") != std::string::npos) cls.push_back(static_cast<int>(i)); }
-        g_stealth = 3; const std::vector<Scenario> all = AllScenarios(true);
+        SetStealthLevel(3); const std::vector<Scenario> all = AllScenarios(true);
         std::printf("DISENGAGE REPORT (card G3)  list=%s  seeds=%zu  n=%d natural fights + n of each own scenario per seed  t2=%s\n", D.name.c_str(), seeds.size(), n, T2Name().c_str());
         std::printf("modes: none = g3 without the hide run and the flee, g3 = the run as built, dnd = g3 + --disengage-dnd (not a valid target for 6 s; NOT built)\n\n");
         std::printf("%-10s %-5s %6s %6s %6s %7s %6s | %6s %7s %7s %8s %8s %7s %7s | %7s %7s %7s %7s\n", "class", "mode", "U", "win%", "dn/f", "tkn/s", "dur.s", "run/f", "len.s", "safe%", "safe.s", "runDmg%", "late%", "runDn%", "touch%", "dU.tch", "flip%", "dDn.tch");
@@ -437,7 +437,7 @@ namespace {
                 if (mode > 0) std::printf(" %7.1f %+7.2f %7.1f %+7.2f\n", 100.0 * double(touched) / nj, touched ? dU / double(touched) : 0.0, touched ? 100.0 * double(flips) / double(touched) : 0.0, touched ? dDn / double(touched) : 0.0); else std::printf("\n"); }
         }
         std::printf("\ncolumns: run/f runs begun per fight; len.s mean run length; safe%% runs after which no foe stood within 400 units inside 20 s (he still up); safe.s the mean time to that; runDmg%% the share of his health lost on the run; late%% of it after the run's 5th second; runDn%% runs he went down on;\n         touch%% fights with a run; dU.tch mean utility change of those fights against 'none'; flip%% touched fights whose result or down count differs; dDn.tch mean change of his downs in them\n");
-        g_stealth = keepStealth; g_t2.dnd = keepDnd; g_noG3 = false; return 0;
+        g_sneakInCombat = keepSneak; g_hideRoad = keepHide; g_stealthG1 = keepG1; g_t2.dnd = keepDnd; g_noG3 = false; return 0;
     }
 
     // ── WHAT A POTION IS WORTH: THE MEASUREMENT (marth 11-12, Q-potion-value "Sim calibrates it") ────────────────────────────────
@@ -1013,7 +1013,7 @@ static int RealMain(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--no-estimates")) g_noEstimates = true;
         else if (!std::strcmp(argv[i], "--calm-holds")) g_calmBreaks = false;
         else if (!std::strcmp(argv[i], "--roads") && i + 1 < argc) { const std::string v = argv[++i]; g_groundRoad = v.find("ground") != std::string::npos; g_blockRoad = v.find("block") != std::string::npos; g_bashRoad = v.find("bash") != std::string::npos; }
-        else if (!std::strcmp(argv[i], "--stealth") && i + 1 < argc) { const char* v = argv[++i]; g_stealth = !std::strcmp(v, "off") ? 0 : !std::strcmp(v, "g1") ? 1 : !std::strcmp(v, "hide") ? 2 : (!std::strcmp(v, "g3") || !std::strcmp(v, "aware")) ? 3 : std::clamp(std::atoi(v), 0, 3); }   // the stealth / disengage roads modelled as existing (World.h g_stealth); default g3
+        else if (!std::strcmp(argv[i], "--stealth") && i + 1 < argc) { const char* v = argv[++i]; SetStealthLevel(!std::strcmp(v, "off") ? 0 : !std::strcmp(v, "g1") ? 1 : !std::strcmp(v, "hide") ? 2 : (!std::strcmp(v, "g3") || !std::strcmp(v, "aware")) ? 3 : std::clamp(std::atoi(v), 0, 3)); }   // the stealth / disengage roads modelled as existing (World.h SetStealthLevel); default g3. Hide road without sneak: --ship-set sneakInCombat=off,hideRoad=on
         else if (!std::strcmp(argv[i], "--sneak-profile") && i + 1 < argc) sneakProfile = argv[++i];   // vanilla | steep (lorerim-like) | list: synthetic sneak data laid over the loaded world (Detect.h ApplyProfile)
         else if (!std::strcmp(argv[i], "--light-scale") && i + 1 < argc) g_lightScale = static_cast<float>(std::atof(argv[++i]));   // the light level of full daylight (World.h g_lightScale, MODEL 100)
         else if (!std::strcmp(argv[i], "--blow-stands")) g_blowStands = true;         // the blow from stealth is struck standing (World.h g_blowStands)

@@ -137,7 +137,7 @@ namespace Sim {
         const Body& pl = F.b[0];
         // G2 Layer 1 (iaus/Candidates.cpp): each foe's GROUP record of him. One foe group in the lab, so every foe carries the same
         // answer, as every member of one group does in the game. Stealth off: not read (Unknown), as before the stealth model.
-        const Tri detects = g_stealth > 0 ? (F.GroupDetects(self) ? Tri::Yes : Tri::No) : Tri::Unknown;
+        const Tri detects = StealthModel() ? (F.GroupDetects(self) ? Tri::Yes : Tri::No) : Tri::Unknown;
         // SIM V3 (chase): the game's confidence cap (Confidence::ChaseRadius), in 3D, and the held-foe waiver of iaus/Candidates.cpp:345-353.
         if (g_v3.chase) sn.chaseCap = F.ChaseCap(self, c);
         int capLive = 0, capDropped = 0, capWaived = 0, capKept = 0;
@@ -241,9 +241,9 @@ namespace Sim {
             sn.handBusyLeft = true; const SimSpell* s = F.SpellOf(self, self.stream.spell);
             if (s && s->e.nature == Prune::Nature::Heal) sn.liveStreams.push_back({ s->e.form, self.stream.target == self.c.id ? 0u : self.stream.target, Tri::Yes }); }
         if (g_v3.casterhold) sn.spellsHoldPrev = c.spellsHold;   // Candidates::Build: the posture latch carries over
-        if (g_stealth > 0) {   // the stance, the hold road, card G3's road and its point (iaus/Candidates.cpp Prepare, mirrored)
-            sn.selfSneaking = self.stealthy && self.sneaking; sn.hideRoad = g_stealth >= 2 && sn.selfSneaking;
-            sn.concealRoad = g_stealth >= 3; sn.fleeRun = sn.concealRoad && c.runPhase == 3;
+        if (StealthModel()) {   // the stance, the hold road, card G3's road and its point (iaus/Candidates.cpp Prepare, mirrored)
+            sn.selfSneaking = self.stealthy && self.sneaking; sn.hideRoad = !g_stealthG1 && sn.selfSneaking;   // Candidates.cpp: selfSneaking = IsSneaking && (bSneakInCombat || the hide's claim)
+            sn.concealRoad = g_hideRoad; sn.fleeRun = sn.concealRoad && c.runPhase == 3;
             bool hideOrFlee = false;
             if (sn.concealRoad && c.runPhase == 0 && !c.stanceHeld) {
                 const float hpPct = self.c.hpMax > 0.0f ? self.c.hp / self.c.hpMax : 1.0f;
@@ -339,9 +339,22 @@ namespace Sim {
         if (c.runServedAt != F.now) { c.runServedAt = F.now; c.runServedHold = ServiceRunOnce(F, ci); }
         return c.runServedHold;
     }
+    // Concealment.cpp Service, the blow from stealth: the hide's stance stands from the pick until the blow resolves: his hit (the mark of ForceDetect), or the swing
+    // seen live and then over, a shot or a cast 1.5 s later (kBlowFlightMs). Not seen live yet = he walks to his target: the hold stands as it was, a reveal ends it.
+    // Not mirrored: kBlowCapMs (6 s of one live engine action): no act of the lab is that long. Only with sneak OFF: under G1 the fight-long claim has the stance anyway.
+    inline void ServiceBlow(Fight& F, Ctl& c, const Body& x) {
+        if (c.blow == 0) return;
+        const bool melee = x.act == Act::Swing || x.act == Act::Power || x.act == Act::Bash;
+        const bool live = x.stream.live || ((melee || x.act == Act::Shoot || x.act == Act::Cast) && (x.hitAt >= 0 || F.now < x.actEnd));
+        if (live && c.blow != 4) { c.blow = melee && !x.stream.live ? 2 : 3; c.blowAt = F.now; return; }
+        if (c.blow == 1 && c.stanceHeld && !F.GroupDetects(x)) return;
+        if ((c.blow == 2 || c.blow == 3) && F.now - c.blowAt <= (c.blow == 3 ? 1.5 : 0.0)) return;
+        c.blow = 0; c.stanceHeld = false;
+    }
     inline bool ServiceRunOnce(Fight& F, int ci) {
         Ctl& c = F.ctl[static_cast<std::size_t>(ci)]; Body& x = F.b[static_cast<std::size_t>(c.body)];
-        if (c.runPhase == 0) { if (c.stanceHeld && F.GroupDetects(x)) c.stanceHeld = false; return false; }   // a reveal ends the hide hold's claim
+        ServiceBlow(F, c, x);
+        if (c.runPhase == 0) { if (c.stanceHeld && c.blow == 0 && F.GroupDetects(x)) c.stanceHeld = false; return false; }   // a reveal ends the hide hold's claim
         if (!Fight::Up(x)) { if (c.runPhase >= 4) EndShortRun(F, ci, false, "he went down"); else EndRun(F, ci, false, 3); return false; }
         const float d = std::hypot(c.runX - x.c.x, c.runY - x.c.y);
         if (c.runPhase == 4) {   // BACK-OFF: his scan is NOT skipped (he keeps fighting on the way). Ends on arrival or at the 5 s cap (kBackOffMaxMs)
@@ -531,7 +544,8 @@ namespace Sim {
         if (r == Fired::Yes) switch (k.family) {   // scheduler/IausSource.cpp NoteBlow: the pick that fired is the blow, the hide hold's stance claim is released
         case Family::Attack: case Family::PowerAttack: case Family::CastOffense: case Family::CastControl: case Family::Bash: {
             Ctl& c = F.ctl[static_cast<std::size_t>(ci)];
-            if (c.stanceHeld) { c.stanceHeld = false; if (g_blowStands) F.b[static_cast<std::size_t>(c.body)].standUntil = F.now + 2.5; }   // --blow-stands: nothing else holds the stance, he is on his feet when the hit lands (MODEL 2.5 s until the class's own row crouches him again)
+            if (c.stanceHeld && !g_sneakInCombat && !g_blowStands) { if (c.blow == 0) c.blow = 1; }   // SG-4: this claim is all that holds the stance, so it outlives the pick (ServiceBlow)
+            else if (c.stanceHeld) { c.stanceHeld = false; if (g_blowStands) F.b[static_cast<std::size_t>(c.body)].standUntil = F.now + 2.5; }   // --blow-stands: nothing else holds the stance, he is on his feet when the hit lands (MODEL 2.5 s until the class's own row crouches him again)
             break; }
         default: break; }
         return r;

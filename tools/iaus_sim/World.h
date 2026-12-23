@@ -112,7 +112,17 @@ namespace Sim {
     //            own rules; IAUS reads the verdict (Combatant::detectsMe, Snapshot::selfSneaking) but has no hold row.
     //   2 hide : + G2 Layer 1's hold row (Snapshot::hideRoad) and the free stealth entry of card C13.
     //   3 g3   : + card G3 (Snapshot::concealRoad): the hide run of a sneak class and the flee of every other disengage class.
-    inline int g_stealth = 3;   // the lab's default is every road T2 builds (the tuning target); --stealth off is the game with its switches at their defaults
+    // SG-4: the game has TWO switches, so the lab has two, and the levels are names for pairs of them (--stealth, SetStealthLevel):
+    //   g_sneakInCombat  [Debug] bSneakInCombat  the stance held all fight, with the hold row, the flank bonus, the cloak, the free entry and the stealth scenarios
+    //   g_hideRoad       [Debug] bIausHideRoad   the four short runs: hide, flee, back-off, hidden step
+    //   g_stealthG1      LAB ONLY (level 1): the stance alone, without what came after card G1. No key of the game; --stealth g1 sets it.
+    // HIDE ROAD ON, SNEAK OFF (no level had it): he fights standing. The hide run starts from standing and takes the stance by its own claim (Concealment.cpp
+    // HoldSneakForHide): at the point, or when he is hidden on the way, or on a hidden step. It stands until the blow from stealth RESOLVES, a reveal, or he
+    // goes down (Fight::InStance, Ctl::blow). While it stands the hold row is his (native: hideRoad follows the stance, whoever holds it).
+    inline bool g_sneakInCombat = true, g_hideRoad = true, g_stealthG1 = false;   // the lab's default is every road T2 builds (the tuning target)
+    [[nodiscard]] inline bool StealthModel() { return g_sneakInCombat || g_hideRoad; }                 // is detection modelled at all (level > 0 before SG-4)
+    [[nodiscard]] inline bool SneakExtras() { return g_sneakInCombat && !g_stealthG1; }                // flank, cloak, free entry (level >= 2)
+    inline void SetStealthLevel(int v) { g_sneakInCombat = v >= 1; g_stealthG1 = v == 1; g_hideRoad = v >= 3; }   // the old combinations, bit for bit
     // --blow-stands: a reading the game does NOT have (MFO-B784). Main's 3db7882 keeps the hide hold's stance claim until the blow
     // RESOLVES (scheduler/IausSource.cpp NoteBlow), so false (default) is the game: the stance outlives the blow. true measures what an
     // early release would cost: he stands before the hit lands and the engine's sneak attack (attacker sneaking) does not apply.
@@ -168,7 +178,7 @@ namespace Sim {
         float poise = 0, poiseMax = 0;   // Chocolate Poise meter (0 max = the list has no poise mod)
         float dmgScale = 1;              // scenario strength scaling of a foe's damage (Setup.h targetRatio)
         std::string tag;                 // scenario role ("healer", "archer", "boss" ...)
-        // stealth (g_stealth > 0 and a sneak class): his stance, the foes' group record of him and the per-pair levels
+        // stealth (StealthModel() and a sneak class): his stance, the foes' group record of him and the per-pair levels
         bool  stealthy = false, sneaking = false;
         struct Lit { std::uint32_t spell = 0, caster = 0; double until = 0.0; }; std::vector<Lit> lit;   // S4: the light effects live on him
         double darkAt = -1e9;             // S4: when he last wanted the dark
@@ -410,6 +420,7 @@ namespace Sim {
         struct Pick { bool valid = false, flee = false; float x = 0, y = 0; double readyAt = -1e9, askedAt = -1e9; int kind = 0; std::uint32_t target = 0; };   // kind (batch I, Concealment::Kind): 0 hide, 1 flee, 2 back-off, 3 step. ONE slot per follower (MFO-B830)
         mutable Pick pick;
         int    runPhase = 0 /* 4 back-off, 5 hidden step (batch I) */, hiddenReads = 0; bool stanceHeld = false, runFromOracle = false;
+        int    blow = 0; double blowAt = 0;   // sneak OFF only, the blow from stealth (Concealment.cpp NoteBlow): 0 none, 1 picked, 2 seen live, 3 a shot or a cast seen live, 4 it hit. blowAt = the last lap it was live. Policy.h ServiceBlow
         double runStart = 0, runArrive = 0, runServedAt = -1; float runX = 0, runY = 0, runHp = 0, fleeLine = 0.30f; bool runServedHold = false;
         // SIM V3. The HP trend ring of Confidence.h (NoteHealth: one sample per own service, 0.25 s minimum step, 32 kept) and the
         // posture latch of Candidates::Build (last decision's Generated::spellsHold).
@@ -583,6 +594,8 @@ namespace Sim {
             return l;
         }
         // Who wants the dark right now (native: Light::WantsNow over what the fillers read).
+        // Does anything hold his sneak stance: G1's fight-long claim, or the hide run's own (at the point, on a hidden step, after a hidden end)?
+        [[nodiscard]] bool InStance(const Body& x) const { if (g_sneakInCombat) return true; const Ctl& c = ctl[static_cast<std::size_t>(x.ctl)]; return c.runPhase == 2 || c.runPhase == 5 || c.stanceHeld; }
         [[nodiscard]] bool WantsDarkNow(const Body& x) const { return x.sneaking || now < x.cloakUntil || (x.ctl >= 0 && (ctl[static_cast<std::size_t>(x.ctl)].runPhase == 1 || ctl[static_cast<std::size_t>(x.ctl)].runPhase == 5)); }
         // The engine's level of (observer o, target x) right now: every input of calculate-detection-re.md section 4 the lab has.
         [[nodiscard]] Detect::Out Level(const Body& o, const Body& x) const {
@@ -607,6 +620,7 @@ namespace Sim {
         // detection pass scores the pair again by the formula, so a blow from the dark at range can be lost again at once.
         void ForceDetect(Body& x, const Body& o) {
             if (!x.stealthy) return;
+            if (x.ctl >= 0 && ctl[static_cast<std::size_t>(x.ctl)].blow != 0) ctl[static_cast<std::size_t>(x.ctl)].blow = 4;   // the hit sink's mark: released at his next lap, after the hit was scored
             x.rec.level = 100; x.rec.sp = 0.0f; x.rec.known = true; x.rec.lost = false; x.rec.lastKnown = now; x.rec.lx = x.c.x; x.rec.ly = x.c.y;
             bool f = false; for (auto& k : x.pairLvl) if (k.first == o.c.id) { k.second = 100; f = true; } if (!f) x.pairLvl.push_back({ o.c.id, 100 });
         }
@@ -632,7 +646,7 @@ namespace Sim {
                 if (trace && std::getenv("SIM_DETECT")) { std::fprintf(trace, "%7.2f  DETECT %s: max level %d  record level %d sp %.0f known %d lost %d  sneaking %d  |", now, x.c.name.c_str(), maxLvl, r.level, r.sp, int(r.known), int(r.lost), int(x.sneaking));
                     for (const Body& o : b) if (o.role == Role::Foe && Up(o)) { const Detect::Out d = Level(o, x); std::fprintf(trace, " %u: d %.0f ang %.0f los %d cone %d sound %.1f light %.1f skill %.1f = %.1f", o.c.id, Dist(o, x), AngleDeg(o, x), int(d.los), int(d.inViewCone), d.sound, d.light, d.skill, d.score); }
                     std::fprintf(trace, "\n"); }
-                if (c.cloak && g_stealth >= 2 && now > 4.0 && now >= x.cloakReady && GroupDetects(x)) { x.cloakUntil = now + 3.0; x.cloakReady = now + 30.0; r.lost = true; r.lostAt = now; r.level = -1; x.pairLvl.clear(); }   // H10: once per 30 s, invisible for 3 s (an invisible target is lost at once even when known)
+                if (c.cloak && SneakExtras() && now > 4.0 && now >= x.cloakReady && GroupDetects(x)) { x.cloakUntil = now + 3.0; x.cloakReady = now + 30.0; r.lost = true; r.lostAt = now; r.level = -1; x.pairLvl.clear(); }   // H10: once per 30 s, invisible for 3 s (an invisible target is lost at once even when known)
             }
         }
         // ── card G3's concealment pick (native/Concealment.cpp PickStep, mirrored): 12 bearings on rings of 320 and 600 units, each
@@ -965,7 +979,7 @@ namespace Sim {
                 const float sm = SneakAttackMult(*D, *a.spec, ranged ? a.spec->ranged : a.spec->melee) * ac.sneakAtkClass;
                 const bool groupUnaware = a.sneaking && !GroupDetects(a);   // what MFO read when it named this blow (Facts::foeUnaware)
                 if (a.sneaking && (now < a.cloakUntil || now < a.invisUntil || PairLevel(d, a) <= 0)) { dmg *= sm; sneakAtk = true; }
-                else if (ac.flank && g_stealth >= 2) { const Body* dt = Find(d.c.targetId); if (dt && dt != &a && dt->Party()) { dmg *= 1.0f + 0.5f * (sm - 1.0f); flankAtk = true; } }   // G4: half the bonus on a foe engaged with an ally
+                else if (ac.flank && SneakExtras()) { const Body* dt = Find(d.c.targetId); if (dt && dt != &a && dt->Party()) { dmg *= 1.0f + 0.5f * (sm - 1.0f); flankAtk = true; } }   // G4: half the bonus on a foe engaged with an ally
                 if (a.ctl == 0 && groupUnaware) { ++t.stealthTry; if (!sneakAtk) ++t.stealthMiss; }   // the group record said unaware, the pair level refused the multiplier
                 if (a.cloakUntil > now) a.cloakUntil = now;   // the blow ends the free entry / the cloak
                 ForceDetect(a, d);
@@ -2027,8 +2041,9 @@ namespace Sim {
             for (std::size_t i = 0; i < late.size();) { if (late[i].at <= now) { const Spawn sp = late[i]; late[i] = late.back(); late.pop_back(); Body& n = Add(Role::Foe, sp.spec, sp.x, sp.y); n.tag = sp.tag; n.dmgScale = sp.dmgScale; IntoRoom(n, std::max(0.5f * arenaR, arenaR - 50.0f));
                     if (!ctl.empty() && t.mpAtLate < 0) { const Body& s0 = b[static_cast<std::size_t>(ctl[0].body)]; t.mpAtLate = s0.c.mpMax > 0 ? s0.c.mp / s0.c.mpMax : 1.0; } } else ++i; }
             if (g_v4.light) for (Body& x : b) if (WantsDarkNow(x)) x.darkAt = now;   // S4
-            if (g_stealth > 0) {
-                for (Body& x : b) if (x.stealthy && x.ctl >= 0) x.sneaking = Up(x) && now >= x.standUntil;   // G1 holds the stance all fight, the hide run included (a crouched run: the drive asks for the run speed, the stance is the claim's)
+            if (StealthModel()) {
+                if (!g_sneakInCombat) for (Body& x : b) if (x.stealthy && x.ctl >= 0 && !Up(x)) { Ctl& c = ctl[static_cast<std::size_t>(x.ctl)]; c.stanceHeld = false; c.blow = 0; }   // CombatScan.cpp: a downed follower's claims are released
+                for (Body& x : b) if (x.stealthy && x.ctl >= 0) x.sneaking = Up(x) && now >= x.standUntil && InStance(x);   // G1 holds the stance all fight, the hide run included (a crouched run: the drive asks for the run speed, the stance is the claim's)
                 if (now >= nextDetect) { nextDetect = now + static_cast<double>(dg.updateMin); DetectPass(); }
             }
             for (std::size_t i = 0; i < shots.size();) { if (shots[i].at <= now) { const Shot s = shots[i]; shots[i] = shots.back(); shots.pop_back(); Land(s); } else ++i; }
