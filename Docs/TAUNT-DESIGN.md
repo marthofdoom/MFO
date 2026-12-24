@@ -88,19 +88,21 @@ target (+0x2C) is also scored when it carries `kTargetKnown` (bit 0). Each candi
 
 | Term | Value | What feeds it | Tag |
 |---|---|---|---|
-| Recent hostile act by T | +1000 if a record from `0x68F7A0(self, T)` is < 2 s old and its byte +0x15 is set, or T is cur and its +0x18 stamp is < 2 s old. +100 more if byte +0x14 is set | a per-(self, T) record found through `self->currentProcess->middleHigh` (+0xF8 then +0x10, map lookup `0x70B5C0`) | Terms PROVEN. That the record means "T hit or attacked me" is INFERRED |
+| Self sees T (corrected 2026-12-23) | +1000 if self had a clear eye ray to T in its last detection pass (DetectionState `0x68F7A0(self, T)`, byte +0x15) and that pass is < 2 s old, or T is cur and was last in sight (+0x18) < 2 s ago. +100 more if T is in self's view cone (byte +0x14) | the detection job is the only regular writer (`0x7B1AF0`, id 42760; also "force known") | READ on 1.6.1170 and 1.5.97 by two independent readings. **Not a hit: being hit adds no score.** The older text here read it as a hostile act (INFERRED), wrongly |
 | Stickiness | +100 if T is cur | the current target | PROVEN |
-| Same state | +100 if `0x853D80(T) == 0x853D80(self)` | an actor boolean, not identified | value PROVEN, meaning INFERRED |
+| Same weapon class | +100 if `0x853D80(T) == 0x853D80(self)` | "melee weapon or bare hands", equal on both sides | READ |
 | Proximity | +1000 x (1 - min(dist, 2048)/2048). Another cell counts as 2048 (0 for cur) | distance | PROVEN |
 | Crowding | + a runtime float (BSS 0x31AB8C8) if `attackerCount` (+0xA4) > (T is cur ? 1 : 0) | how many group members already attack T | term PROVEN. The value is set at runtime, sign unread |
 | Unreachable | -2000 if the melee reach test `0x55B310` fails. It is skipped for a ranged attacker (reach >= `fCombatRangedDistance` = 1024) in the same cell | pathing / reach | PROVEN |
 | Other cell, no path | -2500 if T is in another cell and `0x853F10` fails | cross-cell reach | PROVEN |
-| T state A | -500 if T's vfunc +0x4C8 (arg 0) is true | an actor state | value PROVEN, meaning INFERRED |
-| T state B | -500 if `0x67EFE0(T)` is true | an actor state | value PROVEN, meaning INFERRED |
+| T state A | -500 if T's vfunc +0x4C8 (arg 0) is true | T is dead | READ |
+| T state B | -500 if `0x67EFE0(T)` is true | T is fleeing | READ |
 
 **What is NOT in it (PROVEN by absence in the scorer):** accumulated damage, a threat table, faction
-or "attacked by" history older than 2 s, and the detection level beyond the > 0 gate. The vanilla
-engine has **no aggro memory**. Its "threat" is proximity, a 2 s recent-attack bump and stickiness.
+or any "attacked by" history, and the detection level beyond the > 0 gate. The vanilla
+engine has **no aggro memory**. Its "threat" is sight, proximity and stickiness. In the open, a foe
+switches only for a visible target more than 204.8 units nearer (view cone and weapon class shift that by 100 points each),
+re-scored after 1 s, or 3 s after a change.
 SmartNPCTargetSelector exists to add a hate table on top of this (its INI: `fHateHalfLife = 30`,
 `fTauntBonus = 1000` "for targets under the effect of Courage or Ally spells").
 
@@ -160,8 +162,8 @@ stops nothing.
 
 - (b) Biasing the per-candidate score: weighting. marth ruled it gains nothing here, and it would be
   a new tier-A seat on the scorer.
-- (c) The engine's own aggro events: the only one is the 2 s recent-hostile-act +1000. It fades in
-  2 s, so it cannot hold for 15 s.
+- (c) The engine's own aggro events: there are none. A hit adds no score (1.3); it only makes an
+  unknown attacker known.
 - (d) Bare `StartCombat(taunter)` (Provoke): it adds the target and keeps the current one, so it
   does not re-target. It survives only as the helper in 2.2.
 
@@ -275,9 +277,9 @@ MFO releases the foe's pin (and the 2.2 helper, if used) when the first of these
    treats this as the taunt ending, logs it, and does not re-pin.
 
 **Hand-back:** release only. MFO writes no target. The engine's selector answers on the next
-update. Because the taunter is now the controller's current target, it gets the +100 stickiness,
-plus +1000 if it hit the foe in the last 2 s. If the taunter is close and keeps fighting, the foe
-often stays on it naturally. If the selector cache still holds the old pick, the foe may snap back
+update. Because the taunter is now the controller's current target, it gets the +100 stickiness.
+Hitting the foe earns it nothing (1.3). In melee, where rivals are no more than about 200 units
+nearer, the foe usually stays on it (INFERRED). If the selector cache still holds the old pick, the foe may snap back
 straight away (1.2, INFERRED). Either is the engine's choice, which is the point.
 
 ## 5. Interaction with the engagement hold (APMF `52d55c4`+, INVARIANTS #0 (i))

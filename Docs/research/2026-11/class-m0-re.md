@@ -95,8 +95,8 @@ Terms:
 
 | Term | Value | Condition |
 |---|---|---|
-| Combat memory (AE 0x68F7A0(attacker, target)) | +1000 | hit within 2 s, or current target attacked within 2 s |
-| Combat memory | +100 | memory flag +0x14 |
+| Sight (AE 0x68F7A0(attacker, target), DetectionState; corrected 2026-12-23, TAUNT-DESIGN 1.3) | +1000 | clear eye ray in the last pass (< 2 s old), or current target seen within 2 s. NOT a hit |
+| View cone | +100 | DetectionState +0x14 |
 | Current target (stickiness) | +100 | |
 | AE 0x853D80 same-state test | +100 | attacker and target give the same result. Meaning UNPROVEN |
 | Proximity | +(1 - min(d, 2048) / 2048) x 1000 | |

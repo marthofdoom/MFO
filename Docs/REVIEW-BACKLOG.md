@@ -5368,3 +5368,6 @@ The code is right (probed); five planted faults pass the suites: the oracle's su
 
 ### MFO-B1163 SEV-5 (review-mates-base-table.md, against 9e69ccc0) small ones
 `stage_consts` (`tune_driver.py`): `const.*` are process globals, so the companions would play the candidate; no manifest runs it, refuse or note it when it comes back. `ShipTest.h:238` leftover debug `SHIP_TEST_WHY`. `proof.sh` with PROOF_CPUS=0-7 fails one `live/test_live` test (a paused round compares cores 6-7 with 14-15): run it with 0-15 or let the test read its affinity.
+
+### MFO-B1164 SEV-4 (target scorer re-read, 2026-12-23) a passive `[foe-switch]` line for the next Deck test build
+Two readings of the binary say that a hit adds no score to a foe's choice of target (TAUNT-DESIGN 1.3); the Deck logs can't decide it, because hits and distance go together. Dev build only, for each change of a foe's target: old and new target, seconds since the last change, and for both distance, in sight, in view cone, age of sight, weapon class, age of the last hit; plus the same line with `kept=1` when somebody else hits the foe and its target is unchanged 4.5 s later. Every switch should be explained by distance, sight, cone or class, none by the hit alone.
