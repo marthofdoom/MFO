@@ -1,6 +1,7 @@
 #pragma once
 // iaus_sim/Load.h -- reading <list>.sim.json, the built-in fixture set, and building a follower. HOST-ONLY.
 #include "iaus_sim/Data.h"
+#include "iaus_sim/FoeAi.h"
 
 #include <cstdio>
 #include <tuple>
@@ -70,6 +71,7 @@ namespace Sim {
         if (g_blockStamina) for (const char* k : { "fStaminaBlockBase", "fStaminaBlockDmgMult", "fStaminaBlockStaggerMult", "fStaminaBashBase" }) if (!b.gmst.count(k)) { std::fprintf(stderr, "%s does not hold %s: what a blocked hit costs on this list is not known. Run gmst_defaults.py, extract_world.py and compile_world.py again, or play --ship legacy\n", path, k); std::exit(2); }
         if (g_ownGuard) for (const char* k : { "fCombatBlockChanceMin", "fCombatBlockChanceMax", "fCombatBlockChanceWeaponMult", "fCombatBlockTimeMin", "fCombatBlockTimeMid", "fCombatBlockTimeMax", "fCombatBlockStopDistanceMin", "fCombatBlockStopDistanceMax" })
             if (!b.gmst.count(k)) { std::fprintf(stderr, "%s does not hold %s: how a fighter guards himself on this list is not known. Run gmst_defaults.py, extract_world.py and compile_world.py again, or play --ship legacy\n", path, k); std::exit(2); }
+        if (const std::string k = FoeMissing([&](const std::string& n) { return b.gmst.count(n) != 0; }); !k.empty()) { std::fprintf(stderr, "%s does not hold %s: how a foe decides on this list is not known (%s). Run gmst_defaults.py, extract_world.py and compile_world.py again, or play --ship legacy\n", path, k.c_str(), FoeLine().c_str()); std::exit(2); }
         ApplyRules(b);
         for (const J& s : root["foeSpells"].a) { SimSpell x; Classify(s, x); b.foeSpells.push_back(std::move(x)); }
         auto readSpec = [&](const J& s) {   // ONE builder: the foes and what a spell summons

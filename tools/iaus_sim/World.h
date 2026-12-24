@@ -208,6 +208,7 @@ namespace Sim {
         double reDrawUntil = 0;                                      // hands: his two-handed weapon / bow is being drawn again until then
         double staggerEnd = 0;                                       // when his last REAL stagger ends (staggerUntil is also a recoil's): what Break Stagger's bar counts from
         std::uint32_t ownAsks = 0; bool ownGuarded = false; float ownBlow = 0;   // OwnGuard: how often his own AI has asked for a guard (the draw's event number) / it guarded since his last blow, so the blow comes now / how long that blow took
+        std::uint32_t foePick = 0, foeWas = 0; double sawTargetAt = -1e9;   // FoeAi.h: his selector's cached pick (retargetAt = when it is asked again) / the meter's last target / when he last saw his current target
         Nav    nav;                                                  // SIM V4: his triangle and his route (Env.h). Untouched without an environment
         [[nodiscard]] bool Party() const { return role != Role::Foe; }
     };
@@ -278,6 +279,7 @@ namespace Sim {
         // T2 batch S tallies of the subject (section 31)
         long   dodgeTries = 0, dodges = 0, aimCorrected = 0, blockRenewals = 0, powRefused = 0, backOffs = 0, backOffArrived = 0, steps = 0, stepArrived = 0, stepRevealed = 0;
         long   averted = 0, avertKept = 0, raises = 0, mixPowerDenied = 0, mixNormalDenied = 0, mixFloorLifted = 0, leashTurns = 0, engPower = 0, dndRuns = 0;
+        long   foeSw = 0; double foeOn[4] = {};    // FoeAi.h FoeMeter: how often a foe changed whom he fights; seconds on the player / the subject / another follower / a summon
         double guardSec = 0, feetSec = 0;
         // card G3's usefulness (section 31.9): per run of the subject, the damage he took on it and how long until no foe stood within 400 units of him
         long   runsBegun = 0, runsSafe = 0; double runDmg = 0, runSafeSec = 0, runLenSec = 0, runDmgAfter5 = 0;
@@ -1017,7 +1019,7 @@ namespace Sim {
         bool OwnGuard(Body& x, const Body& tg) {
             if (x.ownGuarded || !OwnBlocks(x)) return false;
             if (tg.rangedMode || tg.casterMode || now < tg.blockUntil || tg.c.fleeing || !InArc(tg, x)) return false;
-            if (!(EventUnit(x, 1, x.ownAsks++) < OwnAskChance(x))) return false;
+            if (!(EventUnit(x, kDrawOwnGuard, x.ownAsks++) < OwnAskChance(x))) return false;
             if (!CanGuard(x, &tg)) { if (x.ctl == 0) ++t.blkNoSp; return false; }
             x.act = Act::Block; x.blockUntil = x.actEnd = now + static_cast<double>(OwnHold(x)); x.hitAt = -1; x.actIaus = false; x.c.blocking = true; x.ownGuarded = true;
             if (x.ctl == 0) ++t.ownGuards; if (trace) std::fprintf(trace, "%7.2f  OWN GUARD %s (%u) for %.2f s\n", now, x.c.name.c_str(), x.c.id, x.blockUntil - now);
@@ -1217,7 +1219,7 @@ namespace Sim {
             if (arenaR > 0.0f) { const float ax = x.c.x - arenaX, ay = x.c.y - arenaY, ad = std::hypot(ax, ay);   // --space: a wall stops him (backpedal, kite, flee)
                 if (ad > arenaR) { x.c.x = arenaX + ax * arenaR / ad; x.c.y = arenaY + ay * arenaR / ad; } }
         }
-        // WHO A FIGHTER PICKS. UNSOURCED (review F6 of d44d42a3): the weights below (nearness, x1.8 for his last attacker, x1.25 for the player,
+        // WHO A FIGHTER PICKS under foeTarget=lab (engine: FoeAi.h FoeTarget). UNSOURCED (review F6 of d44d42a3): the weights below (nearness, x1.8 for his last attacker, x1.25 for the player,
         // the +-15% draw) are v2's MODEL of the engine's target selection, which is not decoded. They decide how often a foe goes for a
         // caster, and so what a blade in a caster's hand costs him (iaus-sim-v3.md 12.1). --caster-pressure adds fights where they do.
         [[nodiscard]] Body* PickTarget(Body& x) {
@@ -1849,15 +1851,17 @@ namespace Sim {
             const bool taunted = now < x.tauntUntil;
             if (taunted) { Body* tb = Find(x.tauntBy); if (tb && Up(*tb)) tg = tb; else x.tauntUntil = 0; }
             else if (c && c->steer) { Body* s = Find(c->steer); if (s && Up(*s) && !s->Party()) tg = s; else c->steer = 0; }
+            if (FoeTargetOn(*this, x)) tg = FoeTarget(*this, x, taunted && now < x.tauntUntil ? tg : c && c->steer ? tg : nullptr);   // the game's own selector
+            else {
             if (tg && x.role == Role::Foe && !taunted && !GroupHas(*tg)) tg = nullptr;   // its group lost him
             if (tg && x.role == Role::Foe && !taunted && g_t2.dnd && now < tg->dndUntil) x.retargetAt = now;   // --disengage-dnd: he is no valid target now, the foe selects again (PickTarget keeps him only when nobody else stands)
             if (!tg || !Up(*tg) || (tg->Party() == x.Party() && now >= x.frenzyUntil) || (!taunted && !(c && c->steer) && now >= x.retargetAt)) {
                 tg = PickTarget(x); x.retargetAt = now + RU(x, 27, 3, 7);
-            }
+            } }
             if (!tg) return;
             if (x.c.targetId != tg->c.id) { x.c.targetId = tg->c.id; if (x.ctl == 0) ++t.tgtSwitches; }
             Face(x, tg->c.x, tg->c.y);   // a fighter faces his combat target (the view cone of Detect.h)
-            const float d = Dist(x, *tg); const bool los = Sees(x, *tg);
+            const float d = Dist(x, *tg); const bool los = Sees(x, *tg); if (los && g_foeTarget) x.sawTargetAt = now;
             // mode: what the combat style and the kit favour at this distance
             const bool canCast = (x.ctl < 0 || engineCasts) && (x.ctl >= 0 ? !ctl[static_cast<std::size_t>(x.ctl)].build->spells.empty() && c->drawn != PostureKind::Melee && c->drawn != PostureKind::Bow && c->drawn != PostureKind::Silver : !x.spec->spells.empty());
             const bool hasRanged = x.spec->ranged.Has() && x.arrows > 0 && (!c || c->drawn == PostureKind::Bow);
@@ -2174,6 +2178,7 @@ namespace Sim {
                 if (pressed && c0.pressureSince < 0) c0.pressureSince = now; if (!pressed) c0.pressureSince = -1;
                 t.mpSum += s0.c.mpMax > 0 ? s0.c.mp / s0.c.mpMax : 1; t.hpSum += s0.c.hp / std::max(1.0f, s0.c.hpMax); t.spSum += s0.c.spMax > 0 ? s0.c.sp / s0.c.spMax : 1; ++t.resN;
                 if (c0.gate.spellsOnClass && Up(s0)) { float cheapest = 1e9f; for (const auto& e : c0.book.entries) if (e.source == SpellSource::Spell && e.cost > 0 && e.drop == Prune::Drop::Keep) cheapest = std::min(cheapest, e.cost); if (cheapest < 1e8f && s0.c.mp < cheapest) t.mpDrySec += TM::dt; } }
+            if (!lean) FoeMeter(*this, TM::dt);
             now += TM::dt;
             if (!anyFoe && late.empty()) { over = true; t.won = true; }
             else if (!pl.alive || !anyParty) { over = true; t.lost = true; }

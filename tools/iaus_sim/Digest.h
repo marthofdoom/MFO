@@ -81,13 +81,13 @@ namespace Sim::Digest {
 #define SIM_DIG_R(T, REPORT, ...) template <> struct Dig<T> { template <class V> static void Go(V& vis_, const T& x_) { const auto& [__VA_ARGS__] = x_; Each<#__VA_ARGS__, REPORT>(vis_, __VA_ARGS__); } }
 
     // ── the structs, in the order a Fight reaches them (field order = the struct's) ──
-    SIM_DIG_R(Sim::Body, "dmgDealt, lofWaited", c, spec, role, ctl, alive, act, actEnd, hitAt, actTarget, actSpell, actIaus, actCost, swingDist, think, retargetAt, blockUntil,
+    SIM_DIG_R(Sim::Body, "dmgDealt, lofWaited, foeWas", c, spec, role, ctl, alive, act, actEnd, hitAt, actTarget, actSpell, actIaus, actCost, swingDist, think, retargetAt, blockUntil,
         staggerUntil, ctrlUntil, tauntUntil, fleeUntil, fearUntil, downUntil, frenzyUntil, retreatUntil, backUntil, tauntBy, lastAttacker, regenAt, fx,
         spellReady, recentDmg, burst, burstHp, burstN, burstFloor, burstGross, burstMax, dmgDealt, arrows, potions, rangedMode, casterMode, airUntil,
         groundUntil, armorBuff, calmed, poise, poiseMax, dmgScale, tag, stealthy, sneaking, lit, darkAt, rec, pairLvl, movedAt, cloakUntil, cloakReady,
         holdUntil, standUntil, noiseUntil, invisUntil, noise, ranLast, dndUntil, corpseUsed, hx, hy, perchPath, climbAt, airborne, perch, fcx, fcy, fr0,
         frFar, fAlt, fTh0, fDir, fZ0, fT0, fT, claimAt, claimUntil, ctrlLive, lofWaited, castStarted, strafeUntil, sgx, sgy, swFoe, swWalk, backing, swSince,
-        stream, reDrawUntil, staggerEnd, ownAsks, ownGuarded, ownBlow, nav);
+        stream, reDrawUntil, staggerEnd, ownAsks, ownGuarded, ownBlow, foePick, foeWas, sawTargetAt, nav);
     SIM_DIG(MI::Combatant, id, liveFx, name, hp, hpMax, mp, mpMax, sp, spMax, x, y, z, dist, bodyRadius, bodyHeight, level, targetId, targetIsAlly, isPlayer,
         downed, paralysed, fleeing, blocking, caster, rangedWeapon, swinging, casting, healer, undead, unholy, taunted, tauntedByMe, outOfMeleeReach,
         chaseWaived, noApproach, detectsMe, hit, hitsPerSec, hitIsMagic, incomingAv, weaponLeftShare, armor, magicResist, lossPerSec, grossPerSec, maxHit,

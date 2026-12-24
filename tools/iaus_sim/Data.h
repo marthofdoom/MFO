@@ -209,6 +209,9 @@ namespace Sim {
     // NOT per man, so a candidate must not hold one: util.* and kit.* (the world), const.* (one global each), loot.* (the loot world has one table), the three sampling windows (World.h SampleBursts), the movement pass (one order table a party).
     inline bool  g_matesBase = false;
     inline float g_ownGuardHold = 2.5f, g_ownGuardAsk = 0.75f;
+    // THE FOES' OWN RULES (FoeAi.h: the table, the addresses, what is read and what is a stand-in). One switch per rule. 0 = lab: the simulator's guess; 1 = engine.
+    inline int   g_foeTarget = 0;         // whom he fights: the lab's PickTarget (World.h) or the game's selector
+    inline bool  g_foeMeter = false;      // --foe-meter: print whom the foes were on, whichever rule chose
     // THE GAME'S NUMBERS a fight reads (native/Config.h, one INI key each; the row in shipped/ship_rows.py names it, `ship_table.py --check` fails when one moves).
     // The start values are the game's of today, so they are the same in every mode. TO ADD ONE: a line here, its reader, its row, its line in Ship.h kSwitches.
     inline float g_chaseMin = 600.0f, g_chaseMax = 3000.0f;        // fChaseMin / fChaseMax: Confidence.h ChaseRadius (World.h ChaseCap)
@@ -394,6 +397,7 @@ namespace Sim {
         float staBash = 35;                                                   // fStaminaBashBase (g_blockStamina; the lab before typed 20)
         float ownMin = 0, ownMax = 1, ownWeap = 0.25f;                        // fCombatBlockChanceMin / Max / WeaponMult (g_ownGuard)
         float ownTime[3] = { 4, 8, 10000 }, ownStop[2] = { 128, 384 };        // fCombatBlockTimeMin / Mid / Max, fCombatBlockStopDistanceMin / Max (g_ownGuard)
+        float selSame = 1, selSwitch = 3;                                     // fCombatSelectTargetUpdateTime, fCombatSelectTargetSwitchUpdateTime (g_foeTarget)
     };
 
     // Chocolate Poise as the list configures it (tools/list_balance/extract_combat_mods.py; formula = the mod's own source,
@@ -757,6 +761,7 @@ namespace Sim {
         r.staBlockBase = g("fStaminaBlockBase", v.staBlockBase); r.staBlockDmg = g("fStaminaBlockDmgMult", v.staBlockDmg); r.staBlockStagger = g("fStaminaBlockStaggerMult", v.staBlockStagger); r.staBash = g("fStaminaBashBase", v.staBash);
         r.ownMin = g("fCombatBlockChanceMin", v.ownMin); r.ownMax = g("fCombatBlockChanceMax", v.ownMax); r.ownWeap = g("fCombatBlockChanceWeaponMult", v.ownWeap);
         r.ownTime[0] = g("fCombatBlockTimeMin", v.ownTime[0]); r.ownTime[1] = g("fCombatBlockTimeMid", v.ownTime[1]); r.ownTime[2] = g("fCombatBlockTimeMax", v.ownTime[2]);
+        r.selSame = g("fCombatSelectTargetUpdateTime", v.selSame); r.selSwitch = g("fCombatSelectTargetSwitchUpdateTime", v.selSwitch);
         r.ownStop[0] = g("fCombatBlockStopDistanceMin", v.ownStop[0]); r.ownStop[1] = g("fCombatBlockStopDistanceMax", v.ownStop[1]);
     }
 

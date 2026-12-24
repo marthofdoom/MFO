@@ -78,6 +78,7 @@ namespace Sim::Ship {
         SHIP_NUM("blockStaggerTerm", g_blockStaggerTerm, 0, 5),
         { "guardBreak", false, 0, 1, [] { return static_cast<double>(g_guardBreak); }, [](double v) { g_guardBreak = static_cast<int>(v); }, kBreakWords },
         { "ownGuard", false, 0, 1, [] { return static_cast<double>(g_ownGuard); }, [](double v) { g_ownGuard = static_cast<int>(v); }, kOwnWords },
+        { "foeTarget", false, 0, 1, [] { return static_cast<double>(g_foeTarget); }, [](double v) { g_foeTarget = static_cast<int>(v); }, kOwnWords },   // FoeAi.h
         SHIP_NUM("ownGuardHold", g_ownGuardHold, 0.25, 10),
         SHIP_NUM("ownGuardAsk", g_ownGuardAsk, 0.25, 10),
         SHIP_BOOL("playerFollower", g_playerFollower),   // the player is one more follower (Data.h)
@@ -143,7 +144,7 @@ namespace Sim::Ship {
     // sets go on top again. Nothing under legacy without a set.
     inline void Again() { (void)Apply(g_ship.mode, true); for (const auto& [s, v] : g_ship.sets) s->set(v); }
 
-    [[nodiscard]] inline std::string Line() { return std::string("SHIP mode=") + kModeName[static_cast<int>(g_ship.mode)] + " hash=" + Shipped::kShipHash + (g_ship.said.empty() ? "" : " set=" + g_ship.said) + (g_ship.world.empty() ? "" : " " + g_ship.world); }
+    [[nodiscard]] inline std::string Line() { return std::string("SHIP mode=") + kModeName[static_cast<int>(g_ship.mode)] + " hash=" + Shipped::kShipHash + (g_ship.said.empty() ? "" : " set=" + g_ship.said) + (g_ship.world.empty() ? "" : " " + g_ship.world) + (FoeLine().empty() ? "" : " foes=" + FoeLine()); }
     // For a label or an identity: "" in legacy without a set (every text of today), else what makes this run another world.
     [[nodiscard]] inline std::string Tag() {
         if (g_ship.mode == Mode::Legacy && g_ship.said.empty()) return "";   // no posture default either: only posture=all gives one
