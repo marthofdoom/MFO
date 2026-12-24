@@ -3647,3 +3647,31 @@ A first version of this section set 3.15 / 3.17 / 3.41 s beside the rule and cal
 - Play the tables of 41.4 again.
 - `tools/gpu` refuses any foe rule under `engine` already (`StepRec.h`, `FoeLine`).
 
+## 42. When a foe shoots, casts and runs, as the game does (slice F4, branch `feat/foe-ranged`, 2026-12-24)
+
+Three more switches of `FoeAi.h`, `lab` in every mode: `foeRanged`, `foeCast`, `foeFlee`. For foes and summons (`Fight::OwnAi`), never for a follower. **Written and compiled, no fight played yet** (a training check ran). `--foe-rules` prints every term with its mark.
+
+### 42.1 The rules
+
+| Switch | What it does | Mark |
+|---|---|---|
+| `foeRanged` | He asks at the end of a shot and 0.25 s after each miss. The chance is 0.05 to 1 by his style's offense (with `foeGroup`'s part), up to half as much again over the 10 s since his last shot left. He holds the drawn bow 0.1 s up to 1.5 (offense 0) or 0.25 (offense 1), nearer than 256 and both radii never over 0.25. The lab's pause and hold are gone with it | READ. That a crossbow is held too is INFERRED. Nock and draw are the lab's, MODEL |
+| `foeCast` | A bolt: chance 0.05 to 0.75 by his offense, held 0.1 s up to 1.5 or 0.5. A stream: chance 0.25 to 1, 4 s up to 4 or 10, then that spell rests 0.5 s up to 2.5 or 0.5. No bonus for the time since his last cast. Heals are not rolled, their casters answer 1 | READ. A stream in whole parts of 2 s and its end when the target is out of sight or reach: MODEL. Which spell he takes stays the lab's (slice F5) |
+| `foeFlee` | He runs while T(confidence + nerve) is over the ratio of his side's strength to the other's. T is 1000 / 0.375 / 0.15 / 0.0375 / 0 for coward to foolhardy, straight lines between. Nerve is one draw a fight, -0.25 to 1, none for the two ends. Strength is the damage a second of what he holds, a bow's x 0.2, times his health of the moment, over 1 less his armor. The ratio is asked every 5 s, and not again while he runs and has a way. It stays 100 for aggression 3 and for one whom nobody has hurt for 120 s | READ. "Hurt" is INFERRED from the only other reader of that time. A side as one group, fresh strengths, his best spell for the one in his hand, "has a way" as "still moves": MODEL |
+
+The settings above are the lists' own, Vanilla's too. The image's built-in defaults differ for the three middle confidences (2 / 1 / 0.5), the nerve (-0.5 to 0.5) and the armor (0.15). The golden cases use those.
+
+**His side stands on top.** So health is no threshold. One of average confidence at 5% health runs when he stands alone against his equal (ratio 0.05 under T 0.15). With two sound friends of his strength the ratio is 2.05 and he stays. The plan's line "5% with a strong side: no flee" holds for that reason, not because health is left out. Two of average confidence with a nerve of -0.4 and 0.4 run below 0.24 and 0.105.
+
+### 42.2 Not played
+
+The 0.25 s wait for a free line with the bow drawn and its 10 s end. The strafe between shots. A dual cast. Bleeding out and children (a foe here dies at 0). The distances and places he runs to: he runs from the nearest one as in the lab and is out of the fight past 4096 units.
+
+### 42.3 What runs in every mode
+
+Named because `--ship legacy` must stay as it was. Each is the old expression while the switches are 0: `CutShort` (asks the switch of what he holds), its two new callers (a spoiled draw, a cast broken off by a control spell), `Hurt` (writes `hurtAt` only under `foeFlee`), `BrainCast`, the flee and bow blocks of `Brain`, and the reset of `c.fleeing` in `StepWorld` (`|| x.foeFled`, never true without the rule). `kDrawSites` is 37 as before. New rolls are `EventUnit`, quantities 7 to 14.
+
+### 42.4 Tests
+
+- **Ran:** `--foe-golden`: 882 cases over 17 formulas whose answers the engine's own code gave, 0 differ, and 11 rows of the pure formulas behind them. `ship_table.py --check --bin`.
+- **Open, they play:** the rows of `--ship-test` (`FoeTest.h`: the bow, the spell, the flight), `proof.sh` in `--ship legacy`, 1 against 8 threads with all eight rules on, the suites, the cost, 44 + 31 planted faults, the tables of 41.4 once more with these three beside them.

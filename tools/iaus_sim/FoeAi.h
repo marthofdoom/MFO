@@ -8,7 +8,7 @@
 // The settings a rule reads are named in its row: Load.h refuses a list that lacks one while the rule plays, so a default is never played in silence.
 //
 // Who, foeTarget: everybody whose choice is his own AI's. Foes, summons, and a follower (the player among them) where no order names a foe: in the game that is one selector for all. Only the lab's scripted player keeps the lab's roll.
-// Who, the attack rules (foeAttack, foeAttackPick, foeGroup, foeBash): those who fight by an actor's own style, Fight::OwnAi: foes and summons. A follower's own blows stay the lab's.
+// Who, the other rules (foeAttack, foeAttackPick, foeGroup, foeBash, foeRanged, foeCast, foeFlee): those who fight by an actor's own style, Fight::OwnAi: foes and summons. A follower's own blows stay the lab's.
 // No rule here reads who is the player but where the engine does: the group rule and the crowd it counts (foeGroup), nothing else.
 // KNOWN GAPS of foeTarget: (1) his clocks stand still while he is busy: the selector is asked from Brain, which a body in the middle of a blow, a cast or a stagger does not run, so a
 // due ask waits for its end (the game asks from the combat update, whatever the body does), and "in sight under 2 s ago" ages meanwhile. (2) A target his group has lost is dropped at once and
@@ -28,7 +28,8 @@
 namespace Sim {
 
     // The `quantity` of Fight::EventUnit, one per kind of roll, never used twice. The guard is the first (World.h OwnGuard).
-    enum FoeDraw : std::uint64_t { kDrawOwnGuard = 1, kDrawAttack = 2, kDrawPickOne = 3, kDrawPickRoll = 4, kDrawBash = 5, kDrawOffBash = 6 };
+    enum FoeDraw : std::uint64_t { kDrawOwnGuard = 1, kDrawAttack = 2, kDrawPickOne = 3, kDrawPickRoll = 4, kDrawBash = 5, kDrawOffBash = 6,
+                                   kDrawShot = 7, kDrawBowHold = 8, kDrawSpell = 9, kDrawCast = 10, kDrawCastHold = 11, kDrawStream = 12, kDrawStreamWait = 13, kDrawNerve = 14 };
 
     enum class FoeMark { Read, Inferred, Model };
     inline constexpr const char* kFoeMarkName[] = { "READ", "INFERRED", "MODEL" };
@@ -49,6 +50,12 @@ namespace Sim {
         { "foeGroup", [] { return g_foeGroup != 0; }, "0x8DBFD0 (50637), the count 0x763C60 (41238); 1.5.97 0x844C70 (49710), 0x6CF960 (40235)", "fCombatGroupOffensiveMultMin fCombatActiveCombatantLastSeenTime fCombatActiveCombatantAttackRangeDistance", FoeMark::Read, false },
         { "foeBash", [] { return g_foeBash != 0; }, "0x8DD020 / 0x8DD080 (50682 / 50683), mult 0x8DD0E0 (50684), tree 0x86B780 (47843), leaf 0x86C3B0 (47860); 1.5.97 0x845E20 / 0x845E80 (49755 / 49756), 0x845EE0 (49757), tree 0x7D4620 (46640)",
           "fCombatBashChanceMin fCombatBashChanceMax fCombatOffensiveBashChanceMin fCombatOffensiveBashChanceMax fCombatBashTargetBlockingMult fCombatBashReach", FoeMark::Read, false },
+        { "foeRanged", [] { return g_foeRanged != 0; }, "chance 0x8DD860 (50700), hold 0x8DD8F0 (50701), tree 0x556880 (33149), leaf 0x556390 (33145); 1.5.97 0x846580 (49772), 0x846610 (49773), tree not read",
+          "fCombatRangedAttackChanceMin fCombatRangedAttackChanceMax fCombatRangedAttackChanceLastAttackBonus fCombatRangedAttackChanceLastAttackBonusTime fCombatRangedAttackHoldTimeMax fCombatRangedAttackHoldTimeMin fCombatRangedAttackHoldTimeAbsoluteMin fCombatRangedAttackHoldTimeMinDistance", FoeMark::Read, false },
+        { "foeCast", [] { return g_foeCast != 0; }, "by kind 0x81E810 (45353); a bolt 0x8DC9C0 / 0x8DC9F0 (50667 / 50668), a stream 0x8DCAA0 / 0x8DCAD0 / 0x8DCB30 (50669 / 50670 / 50671), start and stop 0x81E7B0 / 0x81E7F0 / 0x81EA30 / 0x81EB10 (45351 / 45352 / 45355 / 45356), tree 0x8A0720 (49112); 1.5.97 0x782520 (43961), 0x845710 / 0x845740 (49740 / 49741), 0x845820 / 0x845850 / 0x8458F0, tree not read",
+          "fCombatCastImmediateOffensiveMagicChanceMin fCombatCastImmediateOffensiveMagicChanceMax fCombatCastImmediateOffensiveMagicHoldTimeMax fCombatCastImmediateOffensiveMagicHoldTimeMin fCombatCastImmediateOffensiveMagicHoldTimeAbsoluteMin fCombatCastImmediateOffensiveMagicHoldTimeMinDistance fCombatCastConcentrationOffensiveMagicChanceMin fCombatCastConcentrationOffensiveMagicChanceMax fCombatCastConcentrationOffensiveMagicCastTimeMin fCombatCastConcentrationOffensiveMagicCastTimeMax fCombatCastConcentrationOffensiveMagicWaitTimeMin fCombatCastConcentrationOffensiveMagicWaitTimeMax", FoeMark::Read, false },
+        { "foeFlee", [] { return g_foeFlee != 0; }, "0x841DE0 (46957), ratio 0x841C90 (46956), sides 0x80A950 / 0x80A5F0 (44780 / 44778), strength 0x6B66B0 (38558), threshold 0x1D9380 (14456), nerve 0x840A90 (46937); 1.5.97 0x7AAD70 (45660), 0x7AAC00 (45659), sides not read, 0x624F20 (37605), 0x18DE40 (14324)",
+          "fConfidenceCowardly fConfidenceCautious fConfidenceAverage fConfidenceBrave fConfidenceFoolhardy fCombatConfidenceModifierMin fCombatConfidenceModifierMax fCombatThreatRatioUpdateTime fCombatDPSMeleeSpeedMult fCombatDPSBowSpeedMult fArmorScalingFactor fArmorBaseFactor", FoeMark::Read, false },
     };
     struct FoeTerm { const char* rule; const char* what; FoeMark mark; const char* stand; };   // stand: what the simulator puts there
     inline constexpr FoeTerm kFoeTerms[] = {
@@ -89,6 +96,30 @@ namespace Sim {
         { "foeBash", "x the style's bash, then the first that holds: target recoiling, in a power swing, in a swing, guarding and facing him (x 0). A casting target counts for nothing", FoeMark::Read, "BashMult" },
         { "foeBash", "then the pick loop over the race's bash attacks", FoeMark::Read, "FoePick; needs stamina and something to bash with; a power bash is a bash (MODEL)" },
         { "foeBash", "reach: fCombatBashReach + both radii", FoeMark::Read, "with the lab's radii and its 0.9" },
+        { "foeRanged", "chance = min + (max - min) x offensive mult, x up to 1.5 over the 10 s since his last shot left", FoeMark::Read, "ShotChance, held against the engine's own numbers (--foe-golden); the offensive mult with foeGroup's part" },
+        { "foeRanged", "asked 0.25 s after a miss (Ranged Attack Idle), at once after a shot", FoeMark::Read, "Body::think. The lab's pause is not played beside it" },
+        { "foeRanged", "the drawn bow (attack state 10) is held U(0.1, 1.5 down to 0.25 by his offense) s; nearer than 256 + both radii the upper end is 0.25", FoeMark::Read, "HoldTime. Nock and draw before it are the lab's (MODEL). A crossbow: behind the lab's reload (INFERRED: that it is held too)" },
+        { "foeRanged", "when the hold is over and the line or the 30 degree arc is not free: asked again every 0.25 s, let down after 10 s", FoeMark::Read, "NOT PLAYED: the arrow leaves, and what stands in its way stops it" },
+        { "foeRanged", "the strafe between two shots", FoeMark::Read, "NOT PLAYED: his feet are the lab's" },
+        { "foeCast", "a bolt: chance 0.05 to 0.75 by his offense; a stream: 0.25 to 1. No bonus for the time since his last cast, that is the bow's and the blade's alone", FoeMark::Read, "CastChance" },
+        { "foeCast", "the tree asks that chance of the caster in his hand, 0.25 s after a miss, at once after a cast", FoeMark::Read, "Body::think" },
+        { "foeCast", "the casters that heal, ward and the rest: chance 1, no hold (0x81E000 / 0x81E010 (45334 / 45335) in their tables)", FoeMark::Read, "FoeCastAsk: a heal is not rolled. The gates in front of them are slice F5's" },
+        { "foeCast", "a charged bolt is held U(0.1, 1.5 down to 0.5 by his offense) s; nearer than 256 + both radii the upper end is 0.5", FoeMark::Read, "HoldTime, behind the record's charge time" },
+        { "foeCast", "a stream lasts U(4, 4 to 10 by his offense) s + its charge time, or until he cannot pay", FoeMark::Read, "whole 2 s parts, the unit of the simulator's streams (Data.h Classify), rounded to the nearest (MODEL); it ends too when the target is out of sight or reach (MODEL). Charge time of a stream: 0 (MODEL: the world data drops it)" },
+        { "foeCast", "after a stream that caster starts none for max(0.5, U(0.5, 2.5 down to 0.5 by his offense) - charge time) s", FoeMark::Read, "Body::spellReady of that spell; also after one that was broken off (INFERRED)" },
+        { "foeCast", "which spell he takes", FoeMark::Model, "the lab's choice, with the lab's spread, rolled by EventUnit: slice F5" },
+        { "foeCast", "one cast in three with both hands (fCombatMagicDualCastChance), the spread of his aim", FoeMark::Read, "NOT PLAYED" },
+        { "foeFlee", "he flees while T(confidence + nerve) > ratio; T: 1000 at 0, then the list's four settings, a straight line between", FoeMark::Read, "WantsFlee, FleeThreshold" },
+        { "foeFlee", "nerve = U(fCombatConfidenceModifierMin, Max), drawn once a fight, none for a coward (0) or the foolhardy (4)", FoeMark::Read, "Nerve: one EventUnit, always the same number" },
+        { "foeFlee", "ratio = his side's strength / the other side's; every 5 s; 100 while there is nothing to compare", FoeMark::Read, "FleeRatio. His own side counts himself and everybody of it who does not flee, the other everybody his side has for a target and who does not flee (MODEL: a side is one combat group)" },
+        { "foeFlee", "strength = what he holds in damage a second x his health of the moment / (1 - min(0.99, armor))", FoeMark::Read, "Strength. No health threshold anywhere: health acts through this" },
+        { "foeFlee", "the strengths themselves are 1 s (his) and 2 s (the group's) old", FoeMark::Read, "NOT PLAYED: fresh at each ask (MODEL)" },
+        { "foeFlee", "damage a second: weapon damage x speed x 1, a bow x 0.2; a spell the sum of its effects, a bolt over charge time + 1", FoeMark::Read, "HeldDps. Damage and damage over time count, the best spell he has stands for the one in his hand (MODEL)" },
+        { "foeFlee", "the ratio stays 100 while state+0x28 is 120 s old or more; it starts at minus infinity", FoeMark::Inferred, "the time he was last hurt (Body::hurtAt): the only other reader found compares it with fCombatAdvanceLastDamagedThreshold. So one whom nobody has hurt runs only as a coward" },
+        { "foeFlee", "aggression 3: the ratio stays 100", FoeMark::Read, "ActorSpec::aggr" },
+        { "foeFlee", "no target: no. Bleeding out or a child: yes", FoeMark::Read, "the target he has; the other two NOT PLAYED (a foe here dies at 0)" },
+        { "foeFlee", "while he flees and has a path the ratio is not asked again", FoeMark::Read, "as long as his feet carry him: at a wall it is asked again (MODEL of the path test 0x693E10 (37828))" },
+        { "foeFlee", "where he runs, to 4096 units outside and 2048 inside, to cover, through a door", FoeMark::Read, "NOT PLAYED: away from the nearest foe as in the lab, out of the fight past 4096" },
     };
 
     // The rules in force, for the line every run says ("" = none): foeTarget:engine(unfitted).
@@ -252,6 +283,60 @@ namespace Sim {
         using A = decltype(x.act); A kind = A::Swing; const AttackRow* row = nullptr;   // foeAttackPick=lab: out of his guard a plain one (MODEL: the lab's guard never struck)
         if (!FoeBlow(f, x, *tg, kind, row)) return;
         x.act = A::None; x.c.blocking = false; x.blockUntil = f.now; f.StartSwing(x, *tg, kind, false, row); x.think = x.actEnd; }
+
+    // ── foeRanged, foeCast ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+    [[nodiscard]] inline float ShotChance(const Rules& r, float off, double sinceShot) { return FoeLerp(off, r.bowMin, r.bowMax) * (1.0f + r.bowBonus * (std::clamp(static_cast<float>(sinceShot), 0.0f, r.bowBonusSec) / r.bowBonusSec)); }   // 0x8DD860 (50700)
+    // 0x8DD8F0 (50701) and 0x8DC9F0 (50668), the same shape: how long the drawn bow or the charged spell is held. u: the roll.
+    [[nodiscard]] inline float HoldTime(float off, float dist, float radii, float nearAt, float longest, float shortest, float least, float u) { return FoeLerp(u, least, FoeLerp(dist < nearAt + radii ? 1.0f : off, longest, shortest)); }
+    [[nodiscard]] inline float BowHold(const Rules& r, float off, float dist, float radii, float u) { return HoldTime(off, dist, radii, r.holdMinDist, r.bowHoldMax, r.bowHoldMin, r.holdAbsMin, u); }
+    [[nodiscard]] inline float BoltHold(const Rules& r, float off, float dist, float radii, float u) { return HoldTime(off, dist, radii, r.ffHoldDist, r.ffHoldMax, r.ffHoldMin, r.ffHoldAbs, u); }
+    [[nodiscard]] inline float CastChance(const Rules& r, float off, bool stream) { return stream ? FoeLerp(off, r.conMin, r.conMax) : FoeLerp(off, r.ffMin, r.ffMax); }   // 0x8DC9C0 (50667) / 0x8DCAA0 (50669)
+    [[nodiscard]] inline float StreamTime(const Rules& r, float off, float charge, float u) { return FoeLerp(u, r.conCastMin, FoeLerp(off, r.conCastMin, r.conCastMax)) + charge; }                             // 0x8DCAD0 (50670)
+    [[nodiscard]] inline float StreamWait(const Rules& r, float off, float charge, float u) { return std::max(r.conWaitMin, FoeLerp(u, r.conWaitMin, FoeLerp(off, r.conWaitMax, r.conWaitMin)) - charge); }      // 0x8DCB30 (50671)
+    template <class F, class B> [[nodiscard]] float FoeRadii(const F& f, const B& x) { return f.Reach(x) - (x.spec->melee.Has() ? f.D->rules.combatDistance * x.spec->melee.reach : std::max(96.0f, x.spec->unarmedReach)); }   // the two bodies' radii inside Fight::Reach
+    template <class F, class B> [[nodiscard]] bool FoeShotAsk(const F& f, B& x, const B& tg) { return ShotChance(f.D->rules, FoeOff(f, x, tg), f.now - x.hitFrameAt) >= f.EventUnit(x, kDrawShot, x.foeAsks++); }
+    template <class F, class B> [[nodiscard]] float FoeBowHold(const F& f, B& x, const B& tg) { return BowHold(f.D->rules, FoeOff(f, x, tg), F::Dist(x, tg), FoeRadii(f, x), f.EventUnit(x, kDrawBowHold, x.foeAsks++)); }
+    // The spell he has taken: does he start it now? Only a hostile one is rolled.
+    template <class F, class B, class S> [[nodiscard]] bool FoeCastAsk(const F& f, B& x, const B* tg, const S& s) {
+        return s.e.nature != Prune::Nature::Offense || !tg || CastChance(f.D->rules, FoeOff(f, x, *tg), s.e.concentration) >= f.EventUnit(x, kDrawCast, x.foeAsks++); }
+    // This part of the stream is one of several: the next begins the moment it ends.
+    template <class B> void FoeStreamPart(B& x) { x.castBeat = x.hitAt; if (x.hitAt < x.castUntil - 1.0) x.actEnd = x.hitAt; }
+    // He has begun it: the hold of a bolt, the length of a stream.
+    template <class F, class B> void FoeCastTimes(const F& f, B& x, int i, const B* tg) {
+        const auto* s = f.SpellOf(x, i); x.castSpell = -1; if (!s || !tg || s->e.nature != Prune::Nature::Offense) return; const Rules& r = f.D->rules; const float off = FoeOff(f, x, *tg);
+        if (s->e.concentration) { x.castSpell = i; x.castUntil = f.now + static_cast<double>(StreamTime(r, off, 0.0f, f.EventUnit(x, kDrawStream, x.foeAsks++))); FoeStreamPart(x); return; }
+        const double hold = static_cast<double>(BoltHold(r, off, F::Dist(x, *tg), FoeRadii(f, x), f.EventUnit(x, kDrawCastHold, x.foeAsks++))); x.hitAt += hold; x.actEnd += hold; }
+    // He is free again behind a part of his stream. true: the next part has begun. false: the stream is over, and its spell waits.
+    template <class F, class B> bool FoeStreamOn(F& f, B& x, B* tg) {
+        const int i = x.castSpell; const auto k = static_cast<std::size_t>(i); const auto* s = f.SpellOf(x, i);
+        if (s && tg && std::fabs(f.now - x.castBeat) < 0.1 && f.now < x.castUntil - 1.0) { const float cost = f.CostOf(x, *s, k), d = F::Dist(x, *tg);
+            if (cost <= x.c.mp && f.Sees(x, *tg) && (s->e.touch ? d <= f.Reach(x) : !(s->e.reach > 0.0f) || d <= s->e.reach)) { f.StartCast(x, i, *s, tg->c.id, cost, false); FoeStreamPart(x); return true; } }
+        x.castSpell = -1; if (k < x.spellReady.size()) x.spellReady[k] = std::max(x.spellReady[k], f.now + static_cast<double>(StreamWait(f.D->rules, tg ? FoeOff(f, x, *tg) : f.StyleOf(x).off, 0.0f, f.EventUnit(x, kDrawStreamWait, x.foeAsks++))));
+        return false; }
+
+    // ── foeFlee ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+    [[nodiscard]] inline float Strength(const Rules& r, float dps, float hp, float armor, float armorBase) { return dps * hp / (1.0f - std::min(0.99f, r.armorScale * 0.01f * armor + armorBase)); }   // 0x6B66B0 (38558). hp: his health of the moment
+    [[nodiscard]] inline float FleeThreshold(const Rules& r, float c) { const float k = std::clamp(c, 0.0f, 4.0f); const int i = std::min(3, static_cast<int>(k)); return FoeLerp(k - static_cast<float>(i), r.confT[i], r.confT[i + 1]); }   // 0x1D9380 (14456)
+    // 0x841C90 (46956). keep: he is running and has a way.
+    [[nodiscard]] inline float FleeRatio(float was, bool keep, double sinceHurt, int aggression, float own, float other) { return keep ? was : sinceHurt >= 120.0 || aggression == 3 || !(own >= 0.0f && other > 0.0f) ? 100.0f : own / other; }
+    [[nodiscard]] inline bool WantsFlee(const Rules& r, int confidence, float nerve, float ratio) { return FleeThreshold(r, static_cast<float>(confidence) + (confidence > 0 && confidence < 4 ? nerve : 0.0f)) > ratio; }   // 0x841DE0 (46957)
+    template <class F, class B> [[nodiscard]] float Nerve(const F& f, const B& x) { return FoeLerp(f.EventUnit(x, kDrawNerve, 0), f.D->rules.confModMin, f.D->rules.confModMax); }   // once a fight, so by no count
+    // 0x855E50 (47334) over what he holds (0x679560 (37531)).
+    template <class F, class B> [[nodiscard]] float HeldDps(const F& f, const B& x) {
+        const Rules& r = f.D->rules; const ActorSpec& a = *x.spec; const bool set = x.ctl >= 0 || x.stanceSet, magic = set ? HoldsMagic(f, x) : !a.spells.empty() && f.StyleOf(x).wMagic >= 0.9f;
+        if (magic) { float best = 0.0f; for (int i = 0; const auto* s = f.SpellOf(x, i); ++i) if (s->e.nature == Prune::Nature::Offense) { const float sum = s->dmg + s->dot * s->dotDur; best = std::max(best, s->e.concentration ? sum * 0.5f : sum / (s->castSec + 1.0f)); }   // * 0.5: a stream is written down for 2 s
+            if (best > 0.0f) return best; }
+        const bool bow = !magic && a.ranged.Has() && (x.ctl < 0 && set ? x.rangedMode : !MeleeArmed(f, x)); const Weapon& w = bow ? a.ranged : a.melee;
+        return WeaponDamage(r, a, w, false) * (w.Has() ? w.speed : 1.0f) * (bow ? r.dpsBow : r.dpsMelee); }
+    template <class F, class B> [[nodiscard]] float StrengthOf(const F& f, const B& x) { return Strength(f.D->rules, HeldDps(f, x), std::max(0.0f, x.c.hp), x.spec->ar + x.armorBuff, static_cast<float>(x.spec->pieces) * f.D->rules.armorBasePiece); }
+    // Asked when he is free to act; between two asks the answer stands for kFoeAskSec (World.h Brain, fleeUntil).
+    template <class F, class B> [[nodiscard]] bool FoeFlees(const F& f, B& x) {
+        const B* tg = f.Find(x.c.targetId); if (!tg || !F::Up(*tg)) { x.foeFled = false; return false; }
+        if (f.now > x.ratioAt) { x.ratioAt = f.now + static_cast<double>(f.D->rules.ratioSec);
+            const bool path = f.now - x.movedAt < 0.5 && !(f.arenaR > 0.0f && std::hypot(x.c.x - f.arenaX, x.c.y - f.arenaY) >= f.arenaR - 1.0f); float own = 0.0f, other = 0.0f; const auto runs = [](const B& o) { return o.c.fleeing || o.foeFled; };
+            for (const B& o : f.b) { if (!F::Up(o)) continue; if (o.Party() == x.Party()) { if (&o == &x || !runs(o)) own += StrengthOf(f, o); } else if (!runs(o) && (x.Party() || f.GroupHas(o))) other += StrengthOf(f, o); }
+            x.foeRatio = FleeRatio(x.foeRatio, x.foeFled && path, f.now - x.hurtAt, x.spec->aggr, own, other); }
+        x.foeFled = WantsFlee(f.D->rules, x.spec->conf, Nerve(f, x), x.foeRatio); return x.foeFled; }
 
     // What the report counts of the foes' choices, whichever rule makes them (Tally::foeSw, foeOn).
     template <class F> void FoeMeter(F& f, double dt) {

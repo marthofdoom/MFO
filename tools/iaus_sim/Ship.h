@@ -83,6 +83,9 @@ namespace Sim::Ship {
         { "foeAttackPick", false, 0, 1, [] { return static_cast<double>(g_foeAttackPick); }, [](double v) { g_foeAttackPick = static_cast<int>(v); }, kOwnWords },
         { "foeGroup", false, 0, 1, [] { return static_cast<double>(g_foeGroup); }, [](double v) { g_foeGroup = static_cast<int>(v); }, kBlockWords },
         { "foeBash", false, 0, 1, [] { return static_cast<double>(g_foeBash); }, [](double v) { g_foeBash = static_cast<int>(v); }, kOwnWords },
+        { "foeRanged", false, 0, 1, [] { return static_cast<double>(g_foeRanged); }, [](double v) { g_foeRanged = static_cast<int>(v); }, kOwnWords },
+        { "foeCast", false, 0, 1, [] { return static_cast<double>(g_foeCast); }, [](double v) { g_foeCast = static_cast<int>(v); }, kOwnWords },
+        { "foeFlee", false, 0, 1, [] { return static_cast<double>(g_foeFlee); }, [](double v) { g_foeFlee = static_cast<int>(v); }, kOwnWords },
         SHIP_NUM("ownGuardHold", g_ownGuardHold, 0.25, 10),
         SHIP_NUM("ownGuardAsk", g_ownGuardAsk, 0.25, 10),
         SHIP_BOOL("playerFollower", g_playerFollower),   // the player is one more follower (Data.h)

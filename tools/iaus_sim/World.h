@@ -208,7 +208,9 @@ namespace Sim {
         double reDrawUntil = 0;                                      // hands: his two-handed weapon / bow is being drawn again until then
         double staggerEnd = 0;                                       // when his last REAL stagger ends (staggerUntil is also a recoil's): what Break Stagger's bar counts from
         std::uint32_t ownAsks = 0; bool ownGuarded = false; float ownBlow = 0;   // OwnGuard: how often his own AI has asked for a guard (the draw's event number) / it guarded since his last blow, so the blow comes now / how long that blow took
-        std::uint32_t foePick = 0, foeWas = 0; double sawTargetAt = -1e9; bool stanceSet = false; double hitFrameAt = -1e9, nextBash = 0; std::uint32_t foeAsks = 0; std::vector<std::pair<int, double>> cool;   // FoeAi.h: his selector's cached pick (retargetAt = when it is asked again) / the meter's last target / when he last saw his current target / Brain has set his stance once / his own last hit frame / when he may ask for a bash again / his rolls so far / attacks in their own cooldown (index, until)
+        std::uint32_t foePick = 0, foeWas = 0; double sawTargetAt = -1e9; bool stanceSet = false; double hitFrameAt = -1e9, nextBash = 0; std::uint32_t foeAsks = 0; std::vector<std::pair<int, double>> cool;
+        float foeRatio = 100.0f; double ratioAt = -1e9, hurtAt = -1e9; bool foeFled = false; int castSpell = -1; double castUntil = 0, castBeat = 0;   // FoeAi.h foeFlee: his side's strength over the other's, when it is asked again, when he was last hurt, he runs by that rule / foeCast: his stream's spell, how long he means to keep it up, when its present part ends
+        // The line before those, FoeAi.h: his selector's cached pick (retargetAt = when it is asked again) / the meter's last target / when he last saw his current target / Brain has set his stance once / his own last hit frame / when he may ask for a bash again / his rolls so far / attacks in their own cooldown (index, until)
         Nav    nav;                                                  // SIM V4: his triangle and his route (Env.h). Untouched without an environment
         [[nodiscard]] bool Party() const { return role != Role::Foe; }
     };
@@ -911,7 +913,7 @@ namespace Sim {
         float Hurt(Body& x, float dmg, Body* by, bool fromIaus = false) {
             if (g_calmBreaks && x.calmed && by && by->Party() && dmg > 0.0f && now < x.ctrlUntil) { x.ctrlUntil = now; x.calmed = false; }
             if (!x.alive || x.c.downed || dmg <= 0) return 0;
-            const float before = x.c.hp; x.c.hp -= dmg; x.regenAt[0] = now + D->rules.delayHp; x.recentDmg += dmg;
+            const float before = x.c.hp; x.c.hp -= dmg; x.regenAt[0] = now + D->rules.delayHp; x.recentDmg += dmg; if (g_foeFlee) x.hurtAt = now;
             const float dealt = std::min(before, dmg);
             if (by) { by->dmgDealt += dealt; x.lastAttacker = by->c.id; if (by->ctl == 0 && x.role == Role::Foe && dealt > 0.0f && t.firstHitN == 0) { t.firstHitN = 1; t.firstHitSum = now; }
             if (by->ctl == 0) { t.dmgDone += dealt; if (x.spec->undead) t.undeadDmg += dealt; } }
@@ -940,7 +942,7 @@ namespace Sim {
             if (fromIaus && by && by->ctl == 0) { t.healTotal += amt; t.overheal += amt - used; t.healDone += used; }
         }
         // Something has ended what a foe was doing: he asks again when his body is free, not when the blow would have been over (the engine's trees run with the body). Only under the rule whose clock that is.
-        void CutShort(Body& x, double free) { if (g_foeAttack && OwnAi(x) && !x.rangedMode && !x.casterMode) x.think = std::min(x.think, free); }
+        void CutShort(Body& x, double free) { if ((x.casterMode ? g_foeCast : x.rangedMode ? g_foeRanged : g_foeAttack) && OwnAi(x)) x.think = std::min(x.think, free); }
         // recoil: his blow was thrown back by a shield. Another event than a stagger in the engine, so Break Stagger's bar neither refuses it nor starts after it.
         void Stagger(Body& x, float sec, Body* by, bool recoil = false) {
             if (!Up(x) || (!D->poise.on && x.spec->mass >= 6.0f)) return;   // dragons and the like do not stagger (MODEL); under a poise mod the race's meter decides
@@ -1100,7 +1102,7 @@ namespace Sim {
             const float dealt = Hurt(d, dmg, &a, fromIaus);
             // --draw-spoil P (MODEL, no engine source: whether a plain hit interrupts an NPC's draw is not decoded; a stagger already does):
             // a melee hit that lands on a body mid-draw spoils the draw with chance P (the arrow is not fired, he starts again).
-            if (g_drawSpoil > 0.0f && !ranged && Up(d) && d.act == Act::Shoot && d.hitAt >= 0 && RP(d, 9, g_drawSpoil)) { d.act = Act::None; d.hitAt = -1; d.actEnd = now; if (d.ctl == 0) ++t.drawSpoiled; }
+            if (g_drawSpoil > 0.0f && !ranged && Up(d) && d.act == Act::Shoot && d.hitAt >= 0 && RP(d, 9, g_drawSpoil)) { d.act = Act::None; d.hitAt = -1; d.actEnd = now; CutShort(d, now); if (d.ctl == 0) ++t.drawSpoiled; }
             if (sneakAtk && a.ctl == 0) t.sneakDmg += dealt;
             if (trace) std::fprintf(trace, "%7.2f  hit  %s -> %s (%u) %.0f%s%s%s%s%s  hp %.0f/%.0f\n", now, a.c.name.c_str(), d.c.name.c_str(), d.c.id, dealt, power ? " POWER" : "", blocked ? " blocked" : "", ranged ? " arrow" : "", sneakAtk ? " SNEAK" : "", flankAtk ? " flank" : "", d.c.hp, d.c.hpMax);
             if (D->poise.on) PoiseHit(a, d, PoiseDamage(a, d, rawDmg, power, ranged, false, blockedFrac));
@@ -1138,7 +1140,7 @@ namespace Sim {
                     if (!works) { if (!tried) ++t.ctrlFailFirst; else if (wwNow == Tri::No) ++t.ctrlFailRepeat; else ++t.ctrlFailRider; } }
                 if (works) { const double until = now + std::clamp<double>(s.ctrlDur, 1.0, 60.0);
                     if (g_v4.interrupt && d.act == Act::Cast && d.hitAt >= 0) { if (d.role == Role::Foe) ++t.foeCastInterrupted; else if (d.ctl == 0 && d.actIaus) ++t.castInterrupted;   // SIM V4: a control effect ends a charge in flight (5.3). Counted
-                        if (!s.ctrlPar && !s.ctrlCalm) { d.act = Act::None; d.hitAt = -1; d.actEnd = now; } }   // ... and a fear ends it too (it ran on to its release before)
+                        if (!s.ctrlPar && !s.ctrlCalm) { d.act = Act::None; d.hitAt = -1; d.actEnd = now; CutShort(d, now); } }   // ... and a fear ends it too (it ran on to its release before)
                     if (s.ctrlPar) { d.ctrlUntil = until; d.c.paralysed = true; d.act = Act::None; d.hitAt = -1; CutShort(d, now); if (move && d.ctl >= 0 && g_road == Road::Strict) StrictPushed(*this, d, &a, true); }
                     else if (s.ctrlCalm) { d.ctrlUntil = until; d.calmed = true; d.act = Act::None; d.hitAt = -1; CutShort(d, now); }
                     else if (s.ctrlFrenzy) d.frenzyUntil = until;
@@ -1774,6 +1776,7 @@ namespace Sim {
         [[nodiscard]] bool BrainCast(Body& x, Body* tg) {
             const std::size_t n = x.ctl >= 0 ? ctl[static_cast<std::size_t>(x.ctl)].build->spells.size() : x.spec->spells.size();
             if (x.spellReady.size() < n) x.spellReady.resize(n, 0.0);
+            const bool rule = g_foeCast && OwnAi(x); if (rule && x.castSpell >= 0 && FoeStreamOn(*this, x, tg)) return true;   // FoeAi.h: the stream he is in goes on
             int best = -1; float bw = 0; std::uint32_t btgt = 0; float bcost = 0;
             for (std::size_t i = 0; i < n; ++i) {
                 const SimSpell* s = SpellOf(x, static_cast<int>(i)); if (!s || now < x.spellReady[i]) continue;
@@ -1792,11 +1795,12 @@ namespace Sim {
                     if (tg->c.outOfMeleeReach && s->e.touch) continue;
                     w = s->dmg + s->dot * s->dotDur; tid = tg->c.id;
                 }
-                w *= RU(x, 24, 0.6f, 1.4f);
+                w *= rule ? 0.6f + 0.8f * EventUnit(x, kDrawSpell, x.foeAsks++) : RU(x, 24, 0.6f, 1.4f);
                 if (w > bw) { bw = w; best = static_cast<int>(i); btgt = tid; bcost = pay; }
             }
             if (best < 0) return false;
-            StartCast(x, best, *SpellOf(x, best), btgt, bcost, false); return true;
+            if (rule && !FoeCastAsk(*this, x, tg, *SpellOf(x, best))) { x.think = now + kFoeAskSec; return false; }
+            StartCast(x, best, *SpellOf(x, best), btgt, bcost, false); if (rule) FoeCastTimes(*this, x, best, tg); return true;
         }
         [[nodiscard]] float FleeBelow(const Body& x) const {   // AIDT confidence: 0 cowardly .. 4 foolhardy (MODEL thresholds)
             if (x.Party()) return 0.0f;
@@ -1824,8 +1828,9 @@ namespace Sim {
             Body* threat = nullptr; { float bd = 1e9f; for (auto& o : b) if (Up(o) && o.Party() != x.Party()) { const float d = Dist(x, o); if (d < bd) { bd = d; threat = &o; } } }
             if (!threat) return;
             const bool barred = c && move && StrictBars(*this, x);   // a strict order beats the engine's flee
-            if ((!barred && (now < x.fleeUntil || (x.c.hp < FleeBelow(x) * x.c.hpMax && now >= x.think))) || now < x.retreatUntil) {
-                if (now >= x.fleeUntil && now >= x.retreatUntil) { x.fleeUntil = now + RU(x, 26, 4, 7); x.c.fleeing = true; }
+            const bool rule = g_foeFlee && OwnAi(x);   // FoeAi.h: strength against strength, no health threshold
+            if ((!barred && (now < x.fleeUntil || (rule ? FoeFlees(*this, x) : x.c.hp < FleeBelow(x) * x.c.hpMax && now >= x.think))) || now < x.retreatUntil) {
+                if (now >= x.fleeUntil && now >= x.retreatUntil) { x.fleeUntil = rule ? now + kFoeAskSec : now + RU(x, 26, 4, 7); x.c.fleeing = true; }
                 Move(x, x.c.x + (x.c.x - threat->c.x), x.c.y + (x.c.y - threat->c.y), x.spec->run, true); Face(x, x.c.x + (x.c.x - threat->c.x), x.c.y + (x.c.y - threat->c.y));
                 if (now < x.retreatUntil && x.ctl == 0) t.retreatSec += TM::dt;
                 return;
@@ -1881,7 +1886,7 @@ namespace Sim {
                     StartCast(x, static_cast<int>(i), c->build->spells[i], tg->c.id, 0.0f, false); x.think = x.actEnd + RU(x, 28, TM::thinkMin, TM::thinkMax); return; }
             }
             if (x.casterMode) {
-                if (now >= x.think && BrainCast(x, tg)) { x.think = x.actEnd + RU(x, 29, TM::thinkMin, TM::thinkMax) / std::max(0.25f, st.off); return; }
+                if (now >= x.think && BrainCast(x, tg)) { x.think = g_foeCast && OwnAi(x) ? x.actEnd : x.actEnd + RU(x, 29, TM::thinkMin, TM::thinkMax) / std::max(0.25f, st.off); return; }
                 // nothing castable now: keep the standoff, or fall back to the blade when out of magicka (a dagger)
                 bool anyAfford = false; { const std::size_t n = x.ctl >= 0 ? c->build->spells.size() : x.spec->spells.size();
                     for (std::size_t i = 0; i < n; ++i) { const SimSpell* s = SpellOf(x, static_cast<int>(i)); const float cost = x.ctl >= 0 ? EngineGate(*c, i) : (s ? CostOf(x, *s, i) : 1e9f);
@@ -1906,13 +1911,16 @@ namespace Sim {
                 if (!far && !held && (SightWalk(x, *tg, los) || d > r.rangedDist * 1.6f)) { if (g_t2.c8 && LeashTurn(x, c, *tg)) return; Move(x, tg->c.x, tg->c.y, x.spec->run, false, tg); return; }
                 if (BackOff(x, d, r.rangedMin, los) && st.fallback > 0.05f) { Move(x, x.c.x + (x.c.x - tg->c.x), x.c.y + (x.c.y - tg->c.y), x.spec->run * 0.55f, true, tg); }
                 if (now >= x.think) {
-                    const Weapon& w = x.spec->ranged; float draw = w.anim == 9 ? TM::crossbowReload : TM::bowNock + r.bowDraw / std::max(0.3f, w.speed) * 0.6f + RU(x, 30, TM::bowHoldMin, TM::bowHoldMax) * 0.5f;
+                    const bool rule = g_foeRanged && OwnAi(x);   // FoeAi.h: the game's chance, and its own hold in place of the lab's
+                    if (rule && !FoeShotAsk(*this, x, *tg)) { x.think = now + kFoeAskSec; return; }
+                    const Weapon& w = x.spec->ranged; float draw = w.anim == 9 ? TM::crossbowReload : TM::bowNock + r.bowDraw / std::max(0.3f, w.speed) * 0.6f + (rule ? 0.0f : RU(x, 30, TM::bowHoldMin, TM::bowHoldMax) * 0.5f);
                     // --point-blank (GMST: the hold time has a minimum DISTANCE, 256, and an absolute minimum, 0.1 s; how the engine blends
                     // them is not decoded, so MODEL: under the distance the hold is the absolute minimum). The draw above already took its R.U.
-                    if (g_pointBlank && w.anim != 9 && d < r.holdMinDist) draw = TM::bowNock + r.bowDraw / std::max(0.3f, w.speed) * 0.6f + r.holdAbsMin * 0.5f;
+                    if (rule) draw += FoeBowHold(*this, x, *tg);
+                    else if (g_pointBlank && w.anim != 9 && d < r.holdMinDist) draw = TM::bowNock + r.bowDraw / std::max(0.3f, w.speed) * 0.6f + r.holdAbsMin * 0.5f;
                     x.act = Act::Shoot; x.actTarget = tg->c.id; x.hitAt = now + draw; x.actEnd = x.hitAt + TM::bowRecover; x.actIaus = false; Action(x, dg.soundSilent);   // MODEL: a bow is Silent
                     NotePrio(x, *tg);   // sim batch T2: prio% counts the shots he starts
-                    x.think = x.actEnd + RU(x, 31, TM::thinkMin, TM::thinkMax) * 0.5f / std::max(0.25f, st.off);
+                    x.think = rule ? x.actEnd : x.actEnd + RU(x, 31, TM::thinkMin, TM::thinkMax) * 0.5f / std::max(0.25f, st.off);
                 }
                 return;
             }
@@ -2118,7 +2126,7 @@ namespace Sim {
                     if (x.lastAttacker) x.ctrlLive = true; else for (const Body& o : b) if (o.role == Role::Foe && Up(o) && Dist(x, o) < 2000.0f && Sees(x, o)) { x.ctrlLive = true; break; } }
                 if (x.role == Role::Foe && now < x.fleeUntil && Dist(x, b[0]) > 4096.0f) { x.alive = false; ++t.escaped; if (trace) std::fprintf(trace, "%7.2f  ESCAPED %s (%u)\n", now, x.c.name.c_str(), x.c.id); continue; }   // a routed foe past the chase cap has left the fight
                 if (now >= x.ctrlUntil) x.c.paralysed = false;
-                if (now >= x.fleeUntil) x.c.fleeing = now < x.retreatUntil;
+                if (now >= x.fleeUntil) x.c.fleeing = now < x.retreatUntil || x.foeFled;   // foeFled: only under FoeAi.h's rule, he runs on until it says otherwise
                 if (g_ownGuard) OwnGuardStep(x);
                 if (now >= x.blockUntil) x.c.blocking = false;
                 if (now >= x.tauntUntil) x.c.taunted = false;

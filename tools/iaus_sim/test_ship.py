@@ -473,8 +473,8 @@ class GuardSettings(unittest.TestCase):
             self.assertEqual(run("foeAttack=engine").returncode, 0)
 
     def test_the_mode_line_names_the_foe_rules_in_force(self):
-        r = subprocess.run([SIM_BIN, "--ship-set", "foeTarget=engine,foeAttack=engine,foeAttackPick=engine,foeGroup=engine,foeBash=engine", "--classes", "knight", "--seeds", "1", "--fights", "1", "--no-json"], capture_output=True, text=True)
-        self.assertIn(" foes=" + ",".join(n + ":engine(unfitted)" for n in ("foeTarget", "foeAttack", "foeAttackPick", "foeGroup", "foeBash")), r.stderr)
+        r = subprocess.run([SIM_BIN, "--ship-set", "foeTarget=engine,foeAttack=engine,foeAttackPick=engine,foeGroup=engine,foeBash=engine,foeRanged=engine,foeCast=engine,foeFlee=engine", "--classes", "knight", "--seeds", "1", "--fights", "1", "--no-json"], capture_output=True, text=True)
+        self.assertIn(" foes=" + ",".join(n + ":engine(unfitted)" for n in ("foeTarget", "foeAttack", "foeAttackPick", "foeGroup", "foeBash", "foeRanged", "foeCast", "foeFlee")), r.stderr)
 
 
 @unittest.skipUnless(SIM_BIN, "MFO_SIM_BIN names no simulator")
