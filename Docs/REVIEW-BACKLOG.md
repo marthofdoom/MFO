@@ -5369,11 +5369,11 @@ The code is right (probed); five planted faults pass the suites: the oracle's su
 ### MFO-B1163 SEV-5 (review-mates-base-table.md, against 9e69ccc0) small ones
 `stage_consts` (`tune_driver.py`): `const.*` are process globals, so the companions would play the candidate; no manifest runs it, refuse or note it when it comes back. `ShipTest.h:238` leftover debug `SHIP_TEST_WHY`. `proof.sh` with PROOF_CPUS=0-7 fails one `live/test_live` test (a paused round compares cores 6-7 with 14-15): run it with 0-15 or let the test read its affinity.
 
-### MFO-B1164 SEV-3 (review-player-counts.md F5, against 04558c26) the GPU replicas are behind the kernel. BEFORE their next use
+### MFO-B1165 SEV-3 (review-player-counts.md F5, against 04558c26) the GPU replicas are behind the kernel. BEFORE their next use
 `tools/gpu/dense`, `tools/gpu/w1`, `tools/gpu/dllequiv` (`plant.sh` still plants `in.onAlly`) read the old names and the old rules (focus, top-five cut with the own attacker's place, the taunt's `playerTtl`). Port them, then run `check`.
 
-### MFO-B1165 SEV-4 (review-player-counts.md "Tables", against 04558c26) `knight:0.7.a=1.0` changed its meaning
+### MFO-B1166 SEV-4 (review-player-counts.md "Tables", against 04558c26) `knight:0.7.a=1.0` changed its meaning
 Reviewer: "only knight:0.7.a=1.0 changes meaning (0.7 floor off = indifferent to every companion's target)." It was searched when slot 7 was the player's target. Search it again in a later round.
 
-### MFO-B1166 SEV-4 (the coordinator's question from the review round, 2026-12-23) should casters weigh foes on companions?
+### MFO-B1167 SEV-4 (the coordinator's question from the review round, 2026-12-23) should casters weigh foes on companions?
 The offense, exploit and scroll sets carry no `engaged` (`Cons::FoeEngaged`), so a caster gives a foe on a companion no extra weight; before the player became one companion a foe on the player did count there. `FoeEngaged` also covers a foe on himself, so adding it changes both. A tuning question for the simulator, not a code fix.
