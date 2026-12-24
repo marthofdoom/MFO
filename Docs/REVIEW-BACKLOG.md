@@ -5385,3 +5385,7 @@ Reviewer: "the 0.810 / 0.795 is in no backlog entry. [...] With the shipped tabl
 The legacy numbers move on this branch. CI does not run these checks, so they would stay red in silence. New reference values are needed for `tools/iaus_sim/baseline_builtin.txt`, `baseline_v3_builtin.txt`, `baseline_v4_builtin.txt` and for the J pins at `tools/iaus_sim/run.sh:131`, `:132`, `:134`. Run each comparison against main's binary first (whether they are green on main today was not checked):
 `tools/iaus_sim/run.sh --ship legacy --utility v1 --world v2 --classes beta1 --compare tools/iaus_sim/baseline_builtin.txt`
 (the same with `--world v3` / `baseline_v3_builtin.txt` and `--world v4` / `baseline_v4_builtin.txt`), then `--baseline <file>` to rewrite; then `SIM_CLITEST=1 tools/iaus_sim/run.sh` for the pins.
+
+### MFO-B1170 SEV-3 (closing review of 3240e593, 2026-12-24; BEFORE round 2, together with the merge) the far attacker of a dying player can miss the top five
+native/iaus/kernel/KGenerate.h:1453: "an attacker of the dying player past the chase cap is cut behind five near foes. An unwaived foe on the player is kept there only for a drawn bow within 3000 units, so the archer could shoot it. The cap (600-3000) shrinks as foes crowd him. Fix: in both ternaries use `foes[i]->noApproach && !rel[i].onDyingPlayer`, plus one harness row. He still never walks or casts there." Older than that diff, so it did not block it.
+Same review, SEV-5, goes with B1165: no hipcc compile of KPrune.h found; run `tools/gpu/kcheck.sh <out> hip`.
