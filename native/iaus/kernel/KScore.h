@@ -109,13 +109,13 @@ namespace MFO::Iaus::Kernel {
                !K::IsNan(f.recipientTtl) && !K::IsNan(f.recipientHitsToDown) && !K::IsNan(f.meleeThreatDist) && !K::IsNan(f.threatTtl);
     }
 
-    // Player focus relevance (section 5.2): heals or buffs the player, protects the player, or attacks the
-    // player's target. Capped at one application.
-    MFO_HD inline bool PlayerRelevant(const CandidateCore& c) {
+    // Focus relevance (section 5.2): heals or buffs the player (his death ends the game), or acts on a companion's
+    // target. Capped at one application.
+    MFO_HD inline bool FocusRelevant(const CandidateCore& c) {
         const bool support = c.family == Family::CastHeal || c.family == Family::CastBuff ||
                              (c.family == Family::Scroll &&
                               (c.scrollOf == Family::CastHeal || c.scrollOf == Family::CastBuff));
-        return (support && c.f.recipientIsPlayer) || c.f.foeOnPlayer || c.f.playerTarget;
+        return (support && c.f.recipientIsPlayer) || c.f.companionTarget;
     }
 
     MFO_HD inline std::size_t RankRow(std::uint8_t a_rank) {
@@ -201,9 +201,9 @@ namespace MFO::Iaus::Kernel {
             return In::Off();
         case Cons::FoeThreat:     return Clamp(f.foeLevelRatio, 0.0f, 2.0f) / 2.0f;
         case Cons::FoeOnMe:       return B(f.foeOnMe);
-        case Cons::FoeOnPlayer:   return B(f.foeOnPlayer);
-        case Cons::FoeOnAlly:     return B(f.foeOnAlly);
-        case Cons::PlayerTarget:  return B(f.playerTarget);
+        case Cons::OnPlayerRetired: return B(false);   // KTypes.h: the retired slot
+        case Cons::FoeOnCompanion:  return B(f.foeOnCompanion);
+        case Cons::CompanionTarget: return B(f.companionTarget);
         case Cons::CurrentTarget: return B(f.currentTarget);
         case Cons::FoeFinish:     return Clamp(f.foeHpPct, 0.0f, 1.0f);
         case Cons::Affordable:
@@ -300,11 +300,10 @@ namespace MFO::Iaus::Kernel {
         case Cons::ScrollStock:   return f.stock < 0 ? In::Off() : In(static_cast<float>(f.stock) / 5.0f);
         case Cons::ScrollMpLow:   return f.selfMagicka;
         case Cons::FoeEngaged:
-            // One foe has ONE combat target, so on_player / on_me / on_ally are exclusive: coded 1 / 2/3 / 1/3,
-            // 0 = it targets none of us.
-            if (f.foeOnPlayer) return 1.0f;
+            // One foe has ONE combat target, so on_me / on_companion are exclusive: coded 2/3 / 1/3,
+            // 0 = it targets none of us. (1 was the player's own code; the curve keeps the point, nothing reads it.)
             if (f.foeOnMe) return 2.0f / 3.0f;
-            if (f.foeOnAlly) return 1.0f / 3.0f;
+            if (f.foeOnCompanion) return 1.0f / 3.0f;
             return 0.0f;
         case Cons::BoostCaster:   return B(f.foeCaster);
         case Cons::BoostDowned:   return B(f.recipientDowned);
@@ -500,7 +499,7 @@ namespace MFO::Iaus::Kernel {
 
         const auto fi = static_cast<std::size_t>(c.family);
         const float aw = fi < kFamilies ? t.actionWeight[fi] : 0.0f;
-        out.focus = PlayerRelevant(c) ? t.focus[RankRow(rank)] : 1.0f;
+        out.focus = FocusRelevant(c) ? t.focus[RankRow(rank)] : 1.0f;
         // School affinity: a multiplier only (1.0 when flat or no school), never a veto of its own.
         const float schoolW = SchoolFactor(c, p);
         const float base = aw * ClassWeight(c, p) * out.focus * boost * momentum * schoolW;

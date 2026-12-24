@@ -2,7 +2,7 @@
 // iaus/Iaus_internal.h -- state shared by the iaus/ core files only (Catalogue, Score, Decide, Explain, Generate).
 // PURE like Core.h: standard headers only. Nothing outside native/iaus/ (and the harness) includes this.
 // GPU slice G3: Use, In and ScoreOut are in kernel/KTypes.h, the scorer's bodies (Kernel::Input, Score, ClassWeight, SchoolFactor, WeightFor, CurveFor,
-// PlayerRelevant, RankRow) in kernel/KScore.h. The functions here are the HOST signatures the DLL and the sim call: thin adapters that build
+// FocusRelevant, RankRow) in kernel/KScore.h. The functions here are the HOST signatures the DLL and the sim call: thin adapters that build
 // the kernel's views (ProfileView, TuneView) and forward, so there is one body of each.
 #include "iaus/Core.h"
 #include "iaus/kernel/KCatalogue.h"
@@ -43,7 +43,7 @@ namespace MFO::Iaus::detail {
 
     // Player focus relevance (section 5.2): heals or buffs the player, protects the player, or attacks the
     // player's target. Capped at one application. kernel/KScore.h.
-    using Kernel::PlayerRelevant;
+    using Kernel::FocusRelevant;
     using Kernel::RankRow;
 
     // classWeight(candidate) = Profile::family[f] x Profile::role[tag] (section 4.9).

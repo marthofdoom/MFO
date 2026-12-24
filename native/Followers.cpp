@@ -82,6 +82,9 @@ namespace MFO::Followers {
         // same sweep, same domain and same lifetime as g_lastCombat (session-only, cleared with it, never saved). The IAUS gem choice's
         // undead context (iaus/GemWorth.h UndeadContext, marth 2026-11-30 "Undead location or recent fight").
         std::unordered_map<RE::FormID, std::chrono::steady_clock::time_point> g_lastUndeadFight;
+        // The living target each follower was fighting on that sweep (none = no row), same domain and lifetime. The IAUS snapshot's
+        // companion targets (iaus/Candidates.cpp): kept from the read below, so no second engine read is made.
+        std::unordered_map<RE::FormID, RE::FormID> g_combatTarget;
 
         // Consecutive sweeps a follower may be missing before we believe it.
         // FIELD-FOUND 2026-07-21: the log showed `- id` then `+ id` 117ms apart,
@@ -277,6 +280,7 @@ namespace MFO::Followers {
         FollowerCatchUp::Reset();   // no pre-transition sample across a load
         g_lastCombat.clear();
         g_lastUndeadFight.clear();
+        g_combatTarget.clear();
         g_stateSample.clear();   // [follower] state-line sample (position + time)
         g_activeIds.clear();
         CostParity::Reset();   // direct-bill dedupe + open animated channels are per session
@@ -296,6 +300,11 @@ namespace MFO::Followers {
         const auto it = g_lastUndeadFight.find(a_actorID);
         if (it == g_lastUndeadFight.end()) return 1.0e9f;
         return std::chrono::duration<float>(std::chrono::steady_clock::now() - it->second).count();
+    }
+
+    RE::FormID CombatTargetOf(RE::FormID a_actorID) {
+        const auto it = g_combatTarget.find(a_actorID);
+        return it == g_combatTarget.end() ? 0 : it->second;
     }
 
     int QuirksActive()   { return g_quirksActive; }
@@ -647,6 +656,7 @@ namespace MFO::Followers {
             g_missStreak.erase(v.id);
             g_lastCombat.erase(v.id);
             g_lastUndeadFight.erase(v.id);
+            g_combatTarget.erase(v.id);
             g_stateSample.erase(v.id);
             Logistics::ForgetStockGear(v.id);
             PlayerGiven::Forget(v.id);
@@ -726,6 +736,10 @@ namespace MFO::Followers {
                 // His current combat target, the read Evaluator / EquipSilver make on this worker; IsUnholy is any-thread (Silver.cpp).
                 auto tp = a->GetActorRuntimeData().currentCombatTarget.get();
                 if (auto* tgt = tp.get(); tgt && !tgt->IsDead() && Logistics::IsUnholy(tgt)) g_lastUndeadFight[id] = seen;
+                if (auto* tgt = tp.get(); tgt && !tgt->IsDead()) g_combatTarget[id] = tgt->GetFormID();
+                else g_combatTarget.erase(id);
+            } else {
+                g_combatTarget.erase(id);
             }
             if (std::find(before.begin(), before.end(), id) == before.end()) {
                 const bool isSummon    = a->IsCommandedActor();

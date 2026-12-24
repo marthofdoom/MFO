@@ -71,6 +71,9 @@ namespace MFO::Followers {
     // (INVARIANTS #46).
     void Refresh();
 
+    // The living target a roster follower was fighting on the last Refresh, 0 = none. Same thread rule as g_active.
+    RE::FormID CombatTargetOf(RE::FormID a_actorID);
+
     // T#78: release every bit of engine/session state MFO holds on a follower
     // (forced equip, AI-package aliases, cast/retreat/target latches, stance,
     // MFO-equipped gear) so he reverts to a vanilla/engine-default follower.

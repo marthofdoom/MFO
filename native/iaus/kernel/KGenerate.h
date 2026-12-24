@@ -366,9 +366,8 @@ namespace MFO::Iaus {
                 f.foeHpPct = Pct(a_foe.hp, a_foe.hpMax);
                 f.foeCaster = a_foe.caster;
                 f.foeOnMe = a_foe.targetId != 0 && a_foe.targetId == s.self.id;
-                f.foeOnPlayer = a_foe.targetId != 0 && a_foe.targetId == s.playerId;
-                f.foeOnAlly = a_foe.targetIsAlly;
-                f.playerTarget = s.playerTargetId != 0 && a_foe.id == s.playerTargetId;
+                f.foeOnCompanion = Kernel::FoeOnCompanion(a_foe);
+                f.companionTarget = Kernel::IsCompanionTarget(s, a_foe.id);
                 f.currentTarget = s.currentTargetId != 0 && a_foe.id == s.currentTargetId;
                 f.foeBlocking = a_foe.blocking;
                 f.foeStronger = a_foe.level > s.self.level;
@@ -432,7 +431,7 @@ namespace MFO::Iaus {
                     c.f.hardCooldownSec = rowCd > 0.0f ? rowCd : (std::max)(0.0f, Finite(x.t.rowlessPowerCooldownSec, 0.0f));
                     x.Push(c);
                 }
-                const bool onParty = foe->targetIsAlly || (foe->targetId != 0 && foe->targetId == s.playerId);
+                const bool onParty = Kernel::FoeOnCompanion(*foe);
                 // Card I6 (sim finding R1): no candidate while his own taunt is in flight or still holds a foe (the
                 // executor refuses then), the FoeTaunted gate reads Combatant::taunted (filled from the Taunt
                 // module's own pins), and the taunt carries a HARD cooldown: the class row's, else the tuning floor.
@@ -1439,10 +1438,9 @@ namespace MFO::Iaus::GenK {
             in.dist = f.dist;
             in.hpPct = Pct(f.hp, f.hpMax);
             in.onMe = f.targetId != 0 && f.targetId == a_s.self.id;
-            in.onPlayer = f.targetId != 0 && f.targetId == a_s.playerId;
-            in.onAlly = f.targetIsAlly;
+            in.onCompanion = Kernel::FoeOnCompanion(f);
             in.current = a_s.currentTargetId != 0 && f.id == a_s.currentTargetId;
-            in.playerTarget = a_s.playerTargetId != 0 && f.id == a_s.playerTargetId;
+            in.companionTarget = Kernel::IsCompanionTarget(a_s, f.id);
             rel.push_back(in);
         }
         x.foeCount = static_cast<int>(foes.size());   // klint-allow(list-size): a GenList (std::size_t on the host's vector and on the kernel's lists), not a contracted member

@@ -44,22 +44,20 @@ namespace MFO::Iaus::Prune {
         float dist = 0.0f;
         float hpPct = 1.0f;
         bool  onMe = false;
-        bool  onPlayer = false;
-        bool  onAlly = false;
+        bool  onCompanion = false;       // its target is a companion, the player one of them (Kernel::FoeOnCompanion)
         bool  current = false;        // Targeting::Current (or the engine's current combat target)
-        bool  playerTarget = false;
+        bool  companionTarget = false;   // some companion fights it (Kernel::IsCompanionTarget)
     };
     // Higher is more relevant. Distance is the base (0..1 over 4096 units, near = high); who the foe is on, the
-    // follower's own target and the player's target each add more than the whole distance span, so an engaged
+    // follower's own target and a companion's target each add more than the whole distance span, so an engaged
     // foe always outranks a merely near one; a nearly dead foe gets a small finish bonus.
     [[nodiscard]] MFO_HD inline float FoeRelevance(const FoeIn& a_f) {
         const float d = ClampStd(Finite(a_f.dist, 4096.0f), 0.0f, 4096.0f);
         float s = 1.0f - d / 4096.0f;
         if (a_f.current) s += 3.0f;
-        if (a_f.onPlayer) s += 2.5f;
-        if (a_f.playerTarget) s += 2.0f;
+        if (a_f.companionTarget) s += 2.0f;
         if (a_f.onMe) s += 2.0f;
-        if (a_f.onAlly) s += 1.5f;
+        if (a_f.onCompanion) s += 1.5f;
         s += 0.5f * (1.0f - ClampStd(Finite(a_f.hpPct, 1.0f), 0.0f, 1.0f));
         return s;
     }

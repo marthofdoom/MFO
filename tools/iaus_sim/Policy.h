@@ -165,7 +165,7 @@ namespace Sim {
                     // foe (APMFBridge::CombatEntryStateOf): MODEL, the foe his combat was entered on (World.h Ctl::entryFoe).
                     // --waiver self = the game of 10-19 (it must fight HIM); --waiver none = no waiver. v2 has no waiver.
                     const std::uint32_t heldId = g_v3.chase ? c.steer : 0u, entryId = g_v3.chase && F.entryRoad ? c.entryFoe : 0u;
-                    const bool fights = g_waiver == 2 ? (o.c.targetId == self.c.id || o.c.targetId == pl.c.id) : g_waiver == 1 ? o.c.targetId == self.c.id : false;
+                    const bool fights = g_waiver == 2 ? (o.c.targetId == self.c.id || (F.Find(o.c.targetId) && F.Find(o.c.targetId)->Party())) : g_waiver == 1 ? o.c.targetId == self.c.id : false;
                     if (ChaseWaived(o.c.id, heldId, entryId, fights)) { ++capWaived; k.chaseWaived = g_mirror; }   // act.attack scores it at the cap's edge (Catalogue.cpp ChaseX), no veto
                     // 11-17 A3 (iaus/Candidates.cpp): the cap limits MOVEMENT, not shots and not the threat read. Kept, marked noApproach: a foe inside
                     // his bow's range (Reposition::InWeaponRange, Tuning::bowWeaponRange) and any foe that targets HIM. v2 keeps none.
@@ -177,7 +177,7 @@ namespace Sim {
                 k.tauntedByMe = F.tauntVisible && o.tauntBy == self.c.id && F.now < o.tauntUntil;   // Taunt::TauntedBy(foe, self)
                 k.detectsMe = detects;
                 const Body* tg = F.Find(o.c.targetId);
-                k.targetIsAlly = tg && tg->Party() && tg->c.id != self.c.id && tg->role != Role::Player;
+                k.targetIsCompanion = tg && tg->Party() && tg->c.id != self.c.id;
                 k.paralysed = F.now < o.ctrlUntil; k.fleeing = F.now < o.fleeUntil; k.blocking = F.now < o.blockUntil;
                 k.sight = F.Sees(self, o) ? Sight::Visible : Sight::Occluded; k.sightEngine = k.sight;
                 // One ray model in the sim (sightEngine = sight), so one age serves both bases. The 1 ms floor is the
@@ -207,7 +207,7 @@ namespace Sim {
             fill(sn.self, self); for (Combatant& a : sn.allies) if (const Body* o = F.Find(a.id)) fill(a, *o);
             sn.decastRoad = g_decastRoad; }
         sn.moveAsk = F.move && !g_moveFault->noMoveHeal;   // the movement pass pairs his ranking with places
-        sn.playerId = his ? 0u : pl.c.id; sn.currentTargetId = sn.self.targetId; sn.playerTargetId = pl.alive && !his ? pl.c.targetId : 0;
+        sn.playerId = his ? 0u : pl.c.id; sn.currentTargetId = sn.self.targetId;
         sn.hasBook = true; sn.book = c.book; sn.buffRoles = SimBuffRoles(c);
         for (std::size_t i = 0; i < sn.book.entries.size(); ++i) {
             SpellEntry& e = sn.book.entries[i]; e.activeOn.clear(); e.cost = Fight::PickCost(c, self, i);

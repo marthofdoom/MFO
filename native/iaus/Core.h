@@ -45,6 +45,7 @@ namespace MFO::Iaus {
 
     [[nodiscard]] std::string_view Name(Family a_f);
     [[nodiscard]] std::string_view Name(Cons a_c);
+    [[nodiscard]] std::string_view ConsToken(std::string_view a_token);   // a tuning file's consideration token as Name() spells it now
     [[nodiscard]] std::string_view Name(PostureKind a_p);
     using Kernel::RoleOf;   // kernel/KScore.h
 

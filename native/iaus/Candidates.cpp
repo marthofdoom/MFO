@@ -351,8 +351,9 @@ namespace MFO::Iaus::Candidates {
         // ── targets ──────────────────────────────────────────────────────────────────────────────────────
         if (auto cur = Targeting::Current(selfID).get(); cur) s.currentTargetId = cur->GetFormID();
         else if (auto eng = a_self->GetActorRuntimeData().currentCombatTarget.get(); eng) s.currentTargetId = eng->GetFormID();
+        RE::FormID playerTarget = 0;   // goes onto the player's own ally row below, like any companion's
         if (player)
-            if (auto pt = player->GetActorRuntimeData().currentCombatTarget.get(); pt) s.playerTargetId = pt->GetFormID();
+            if (auto pt = player->GetActorRuntimeData().currentCombatTarget.get(); pt) playerTarget = pt->GetFormID();
 
         // ── foes: P3's gates, the SAME set and order of tests as Evaluator's PickFoe ─────────────────────
         // Everything that takes another lock is read BEFORE the combat group's read lock (#23: ChaseRadius ->
@@ -391,9 +392,9 @@ namespace MFO::Iaus::Candidates {
             bool waived = false, noApproach = false;
             if (dist > s.chaseCap) {
                 // The chase cap waiver (marth 2026-10-19): kept while Harbinger holds the engagement on it AND
-                // it is fighting this follower OR the player (marth 2026-11-13: "fighting the player is enough doesnt need
-                // to be HIM"; Jesper dropped a circling dragon that targeted the player).
-                waived = ChaseWaived(fid, heldFoeID, entryFoeID, tgt.get() == a_self || (tgt && tgt->IsPlayerRef()));
+                // it is fighting this follower OR a companion (marth 2026-11-13: "fighting the player is enough doesnt need
+                // to be HIM"; Jesper dropped a circling dragon that targeted the player. 2026-12-23: the player is one companion).
+                waived = ChaseWaived(fid, heldFoeID, entryFoeID, tgt.get() == a_self || Taunt::IsPartyMember(tgt.get()));
                 if (!waived) {
                     // 11-17 A3 (Adelinda: sense foes=5, iaus-gen foes 0/0, idle while hit): the cap limits MOVEMENT, not shots and not the threat read.
                     // Kept, marked noApproach: a foe inside the bow's own range, and any foe that targets HIM (the Retreat family must see it).
@@ -407,7 +408,7 @@ namespace MFO::Iaus::Candidates {
             u.chaseWaived = waived;   // act.attack must not veto it for the very cap the waiver lifted (Catalogue.cpp ChaseX)
             if (tgt) {
                 u.targetId = tgt->GetFormID();
-                u.targetIsAlly = tgt.get() != a_self && !tgt->IsPlayerRef() && Taunt::IsPartyMember(tgt.get());
+                u.targetIsCompanion = tgt.get() != a_self && Taunt::IsPartyMember(tgt.get());
             }
             auto* avo = foe->AsActorValueOwner();
             u.liveFx = SpellBook::FoeFx(fid);   // the main-thread mirror's last read (empty until the first one lands)
@@ -469,6 +470,7 @@ namespace MFO::Iaus::Candidates {
             u.sight = ToSight(Sightline::Check(selfID, u.id, Sightline::Basis::Own));
             u.sightEngine = u.sight;
             fills.Unit(u, a, Fills::Role::Ally);
+            u.targetId = a == player ? playerTarget : Followers::CombatTargetOf(u.id);   // Kernel::IsCompanionTarget reads it
             wantAllies.push_back(u.id);
             s.allies.push_back(std::move(u));
         };

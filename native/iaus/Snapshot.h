@@ -215,9 +215,9 @@ struct SpellEntry {
 
     // The chase cap waiver (marth 2026-10-19 / 11-13), the ONE reader of its rule: Candidates.cpp keeps a foe past the cap in the snapshot
     // by it and marks Combatant::chaseWaived from it; the range inputs (Catalogue.cpp ChaseX) read only that mark. a_heldId / a_entryId are
-    // Harbinger's pinned and Standing-entry foes (0 = none); a_fightsHimOrPlayer = its combat target is the follower or the player.
-    [[nodiscard]] inline bool ChaseWaived(std::uint32_t a_foeId, std::uint32_t a_heldId, std::uint32_t a_entryId, bool a_fightsHimOrPlayer) {
-        return a_foeId != 0 && (a_foeId == a_heldId || a_foeId == a_entryId) && a_fightsHimOrPlayer;
+    // Harbinger's pinned and Standing-entry foes (0 = none); a_fightsHimOrCompanion = its combat target is the follower or a companion.
+    [[nodiscard]] inline bool ChaseWaived(std::uint32_t a_foeId, std::uint32_t a_heldId, std::uint32_t a_entryId, bool a_fightsHimOrCompanion) {
+        return a_foeId != 0 && (a_foeId == a_heldId || a_foeId == a_entryId) && a_fightsHimOrCompanion;
     }
 
     // LiveLight (S4, iaus/Light.h MayEnd): iaus/kernel/KSnap.h (GPU slice G4b, moved verbatim).
@@ -236,7 +236,7 @@ struct SpellEntry {
         float bodyHeight = 0.0f;            // CombatSense::BodyHeight (0 = not read: the nominal 120 is used); the vertical-reach line reads it
         int   level = 1;
         std::uint32_t targetId = 0;         // its current combat target, 0 = none
-        bool  targetIsAlly = false;         // ...and that target is a party member other than the follower and the player
+        bool  targetIsCompanion = false;    // ...and that target is a party member other than the follower, the player one of them
         bool  isPlayer = false;
         bool  downed = false;               // bleedout
         bool  paralysed = false;
@@ -303,7 +303,6 @@ struct SpellEntry {
                                       // (bSneakInCombat on, or G1's stance claim live): with the defaults it stays false, as on main
         bool  hideRoad = false;       // G2: Harbinger can hold him still and quiet (ch.1 + ch.7). false: no hold row is generated
         std::uint32_t currentTargetId = 0;   // Targeting::Current, else his engine combat target
-        std::uint32_t playerTargetId = 0;    // the player's combat target (design fact 8)
 
         bool hasBook = false;       // false: no fresh SpellBook yet -- no cast, drink or posture candidates
         Book book;

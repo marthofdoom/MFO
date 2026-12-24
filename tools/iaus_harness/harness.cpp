@@ -88,7 +88,7 @@ namespace {
     // ── fact builders ────────────────────────────────────────────────────────────────────────────────────
     struct Foe {
         const char* name; std::uint32_t id; float dist; float levelRatio; float hp;
-        bool onMe, onPlayer, onAlly, playerTarget, current, caster, unholy;
+        bool onMe, onCompanion, companionTarget, current, caster, unholy;
         float resistFire, resistFrost, resistShock;
     };
 
@@ -100,8 +100,8 @@ namespace {
         auto& f = c.f;
         f.dist = foe.dist; f.reach = reach; f.sight = Sight::Visible;
         f.foeLevelRatio = foe.levelRatio; f.foeHpPct = foe.hp; f.foeCaster = foe.caster;
-        f.foeOnMe = foe.onMe; f.foeOnPlayer = foe.onPlayer; f.foeOnAlly = foe.onAlly;
-        f.playerTarget = foe.playerTarget; f.currentTarget = foe.current;
+        f.foeOnMe = foe.onMe; f.foeOnCompanion = foe.onCompanion;
+        f.companionTarget = foe.companionTarget; f.currentTarget = foe.current;
         f.cost = cost; f.magicka = mp; f.magickaMax = mpMax; f.selfMagicka = mp / mpMax;
         f.resist = resist;
         return c;
@@ -113,8 +113,8 @@ namespace {
         auto& f = c.f;
         f.dist = foe.dist; f.reach = reach; f.meleeRange = melee; f.sight = Sight::Visible;
         f.foeLevelRatio = foe.levelRatio; f.foeHpPct = foe.hp; f.foeCaster = foe.caster;
-        f.foeOnMe = foe.onMe; f.foeOnPlayer = foe.onPlayer; f.foeOnAlly = foe.onAlly;
-        f.playerTarget = foe.playerTarget; f.currentTarget = foe.current;
+        f.foeOnMe = foe.onMe; f.foeOnCompanion = foe.onCompanion;
+        f.companionTarget = foe.companionTarget; f.currentTarget = foe.current;
         f.foeStronger = foe.levelRatio > 1.0f;
         return c;
     }
@@ -150,9 +150,9 @@ namespace {
         // her, and a Bandit on the player. Firebolt costs 30, Ice Spike 48 (cannot afford), Flames/Frostbite 14
         // (650 reach), a Fireball scroll, two magicka potions.
         const float mp = 35.0f, mpMax = 200.0f;
-        const Foe wraith{ "Ice Wraith", 0x00023ABE, 900.0f, 1.0f, 0.9f, true, false, false, false, true, false, false,
+        const Foe wraith{ "Ice Wraith", 0x00023ABE, 900.0f, 1.0f, 0.9f, true, false, false, true, false, false,
                           -50.0f, 100.0f, 0.0f };
-        const Foe bandit{ "Bandit", 0x0003DF21, 600.0f, 0.8f, 0.6f, false, true, false, true, false, false, false,
+        const Foe bandit{ "Bandit", 0x0003DF21, 600.0f, 0.8f, 0.6f, false, true, true, false, false, false,
                           0.0f, 0.0f, 0.0f };
         std::vector<Candidate> c;
         c.push_back(Offense("Firebolt", 0x0012FCD0, RoleTag::Fire, 30, 3000, wraith, wraith.resistFire, mp, mpMax));
@@ -181,13 +181,14 @@ namespace {
               "full magicka, rank I: Firebolt on the fire-weak Ice Wraith ranks first");
         const Decision d3 = Show("1c. Same at rank III: player focus x1.2 on the Bandit attacking the player", c,
                                  Mind{}, Profile{}, Tick(3), false);
-        Check(!d3.ranked.empty() && c[d3.ranked[0].idx].target == bandit.id,
-              "rank III: protecting the player outweighs the weakness (focus x1.2 + on_player + player_target)");
+        const auto bestOn = [&](const Decision& d, std::uint32_t id) { for (const auto& r : d.ranked) if (c[r.idx].target == id) return r.score; return 0.0f; };
+        Check(!d3.ranked.empty() && c[d3.ranked[0].idx].target == wraith.id && bestOn(d3, bandit.id) > bestOn(d1, bandit.id) * 1.19f && bestOn(d3, wraith.id) == bestOn(d1, wraith.id),
+              "rank III: the focus x1.2 lifts the Bandit a companion fights, but attacking the player no longer outweighs the weakness");
     }
 
     void MeleeLowHpHeal() {
         // Lydia, T1 Warrior (tree OFF), rank IV, 22% HP, 50% stamina, 50/50 magicka; a Draugr on her.
-        const Foe draugr{ "Draugr Wight", 0x0003B547, 120.0f, 1.2f, 0.7f, true, false, false, true, true, false, true,
+        const Foe draugr{ "Draugr Wight", 0x0003B547, 120.0f, 1.2f, 0.7f, true, false, true, true, false, true,
                           0.0f, 0.0f, 0.0f };
         const float hp = 0.22f;
         const float emergency = EmergencyLevel(hp);
@@ -247,8 +248,8 @@ namespace {
         Check(std::abs(pI0 - 52.0) < 1.0 && std::abs(pIV0 - 98.0) < 1.0, "SharpPick reproduces the design's table");
 
         // (b) a real near-equal fight: two Bandits a step apart, both on the player; Firebolt for either.
-        const Foe b1{ "Bandit", 0x0003DF21, 700.0f, 1.0f, 0.8f, false, true, false, false, true, false, false, 0, 0, 0 };
-        const Foe b2{ "Bandit Outlaw", 0x0003DF22, 760.0f, 1.0f, 0.75f, false, true, false, true, false, false, false, 0, 0, 0 };
+        const Foe b1{ "Bandit", 0x0003DF21, 700.0f, 1.0f, 0.8f, false, true, false, true, false, false, 0, 0, 0 };
+        const Foe b2{ "Bandit Outlaw", 0x0003DF22, 760.0f, 1.0f, 0.75f, false, true, true, false, false, false, 0, 0, 0 };
         std::vector<Candidate> c;
         c.push_back(Offense("Firebolt", 0x0012FCD0, RoleTag::Fire, 30, 3000, b1, 0, 150, 200));
         c.push_back(Offense("Firebolt", 0x0012FCD0, RoleTag::Fire, 30, 3000, b2, 0, 150, 200));
@@ -289,7 +290,7 @@ namespace {
         std::printf("\n=== 5. Momentum and the commitment window (rank V, window 1.5 s) ===\n");
         const Tuning& t = DefaultTuning();
         Tuning noMom = t; noMom.momentum = 1.0f;
-        const Foe fa{ "Bandit", 0x0003DF21, 120.0f, 1.0f, 0.8f, true, false, false, false, false, false, false, 0, 0, 0 };
+        const Foe fa{ "Bandit", 0x0003DF21, 120.0f, 1.0f, 0.8f, true, false, false, false, false, false, 0, 0, 0 };
         Foe fb = fa; fb.name = "Bandit Chief"; fb.id = 0x0003DF30;
         std::vector<Candidate> c{ Attack(Family::Attack, fa, 160, true), Attack(Family::Attack, fb, 160, true) };
         auto line = [&](const char* what, const Decision& d) {
@@ -318,7 +319,7 @@ namespace {
         line("t=12.0 same, momentum OFF, window over", d);
         Check(d.verdict == Verdict::Act && d.newDecision && S0(d).idx == 1, "after the window the better one is picked");
 
-        c[1].f.foeHpPct = 0.02f; c[1].f.foeOnPlayer = true; c[1].f.playerTarget = true;   // a big, urgent gain
+        c[1].f.foeHpPct = 0.02f; c[1].f.foeOnCompanion = true; c[1].f.companionTarget = true;   // a big, urgent gain
         d = Decide(m, c, Profile{}, t, Tick(5, 10.6));
         line("t=10.6 Chief nearly dead and on the player", d);
         Check(d.newDecision && S0(d).idx == 1, "in the window a gain above momentum x margin preempts");
@@ -352,7 +353,7 @@ namespace {
     void TiesAndPosture() {
         std::printf("\n=== 6. Ties and the posture layer ===\n");
         const Tuning& t = DefaultTuning();
-        const Foe a{ "Skeever", 0x00023AB7, 300.0f, 0.5f, 1.0f, true, false, false, false, false, false, false, 0, 0, 0 };
+        const Foe a{ "Skeever", 0x00023AB7, 300.0f, 0.5f, 1.0f, true, false, false, false, false, false, 0, 0, 0 };
         Foe b = a; b.name = "Skeever"; b.id = 0x00023AB8; b.current = true;   // otherwise identical
         std::vector<Candidate> c{ Attack(Family::Attack, a, 400, false), Attack(Family::Attack, b, 400, false) };
         const Decision d = Decide(Mind{}, c, Profile{}, t, Tick(5));
@@ -449,7 +450,7 @@ namespace {
             Candidate h = Heal("Healing", 9, 10, 100, 100, 8, "Ally", 0.2f, false);
             h.f.recipientHp = NAN;
             Candidate dk = Drink(Family::DrinkHealth, "Potion", 5, 2, NAN, 1, 1);
-            const Foe foe{ "Foe", 1, 500, 1, 1, true, false, false, false, true, false, false, 0, 0, 0 };
+            const Foe foe{ "Foe", 1, 500, 1, 1, true, false, false, true, false, false, 0, 0, 0 };
             Candidate mi = Offense("Firebolt", 7, RoleTag::Fire, 10, 3000, foe, 0, 100, 100);
             mi.f.magicka = INFINITY;
             Candidate dn = PlainAttack(3, 1.0f, 0.5f);
@@ -472,8 +473,8 @@ namespace {
         }
         // F3 (SEV-3): outside the window, low rapport is NOT the most stubborn: a normal 5.1 roll over the pool.
         {
-            const Foe weak{ "Ice Wraith", 0x23ABE, 900, 1.0f, 0.9f, true, false, false, false, true, false, false, -50, 0, 0 };
-            const Foe plain{ "Bandit", 0x3DF21, 500, 0.6f, 1.0f, false, false, false, false, false, false, false, 0, 0, 0 };
+            const Foe weak{ "Ice Wraith", 0x23ABE, 900, 1.0f, 0.9f, true, false, false, true, false, false, -50, 0, 0 };
+            const Foe plain{ "Bandit", 0x3DF21, 500, 0.6f, 1.0f, false, false, false, false, false, false, 0, 0, 0 };
             const std::vector<Candidate> c{ Offense("Flames", 0x12FCD, RoleTag::Fire, 14, 650, plain, 0, 150, 200),
                                             Offense("Firebolt", 0x12FCD0, RoleTag::Fire, 30, 3000, weak, -50, 150, 200) };
             const float sf = ScoreOne(c[0], Mind{}, Profile{}, t, 1, 0, nullptr);
@@ -540,11 +541,11 @@ namespace {
                     Candidate edge = farC; edge.f.dist = 4096.0f;
                     const float sHeld = ScoreOne(held, Mind{}, Profile{}, t, 1, 0, nullptr), sHeldFar = ScoreOne(heldFar, Mind{}, Profile{}, t, 1, 0, nullptr);
                     Check(sHeld > 0.0f && sHeldFar > 0.0f, "N6: a chase-waived foe past the cap gets an act.attack score (no cap veto)");
-                    // A dragon-like foe (twice his level, on the player, the player's target) past the cap must clear the act floor on BOTH
+                    // A dragon-like foe (twice his level, on a companion, a companion's target) past the cap must clear the act floor on BOTH
                     // roads: melee (RangeChase) and a drawn bow / staff (RangeSpell, whose own curve is ~0.18 at the cap).
                     for (int rng = 0; rng < 2; ++rng) {
                         Candidate dr = PlainAttack(1, 2.0f, 0.9f);
-                        dr.f.foeOnMe = false; dr.f.foeOnPlayer = true; dr.f.playerTarget = true; dr.f.foeChaseWaived = true; dr.f.dist = 6000.0f;
+                        dr.f.foeOnMe = false; dr.f.foeOnCompanion = true; dr.f.companionTarget = true; dr.f.foeChaseWaived = true; dr.f.dist = 6000.0f;
                         if (rng) { dr.f.meleeRange = false; dr.f.chase = 0.0f; dr.f.reach = 4096.0f; } else dr.f.chase = 4096.0f;
                         const float sd = ScoreOne(dr, Mind{}, Profile{}, t, 1, 0, nullptr);
                         std::printf("   N6 waived dragon %s = %.3f (floor %.2f)\n", rng ? "ranged" : "melee", sd, t.actFloor);
@@ -616,7 +617,7 @@ namespace {
         for (int foe = 0; foe < 5; ++foe) {
             const float ff = static_cast<float>(foe);
             const Foe f{ "Foe", 0x00100000u + static_cast<std::uint32_t>(foe), 400.0f + 150.0f * ff, 1.0f, 0.9f,
-                         foe == 0, foe == 1, foe == 2, foe == 1, foe == 0, foe == 3, false,
+                         foe == 0, foe == 1 || foe == 2, foe == 1, foe == 0, foe == 3, false,
                          -25.0f * ff, 10.0f * ff, 0.0f };
             for (int s = 0; s < 12; ++s)
                 c.push_back(Offense("Spell", 0x00200000u + static_cast<std::uint32_t>(s), RoleTag::Fire,
@@ -642,7 +643,7 @@ namespace {
     // MFO-B1053: a big spell book on five foes offers more than 384 candidates, and the best one may be made last. The cut is by push order, so the cap must
     // be above such a board; where it does bite (a cap set low by hand) it says so.
     void BigBoard() {
-        const Foe f{ "Foe", 0x00100000u, 400.0f, 1.0f, 0.9f, true, false, false, false, false, false, false, 0.0f, 0.0f, 0.0f };
+        const Foe f{ "Foe", 0x00100000u, 400.0f, 1.0f, 0.9f, true, false, false, false, false, false, 0.0f, 0.0f, 0.0f };
         std::vector<Candidate> c;
         for (std::uint32_t s = 0; s < 480; ++s) c.push_back(Offense("Weak", 0x00200000u + s, RoleTag::Fire, 60, 3000, f, 25.0f, 150, 200));
         c.push_back(Offense("Strong", 0x00300000u, RoleTag::Fire, 10, 3000, f, 0.0f, 150, 200));
@@ -689,7 +690,7 @@ namespace {
             Combatant f = Actor("Draugr", 0x3B500u + static_cast<std::uint32_t>(i), 80, 100, 600.0f + 150.0f * static_cast<float>(i), 0);
             f.undead = i < 2;
             f.resists = { { Prune::kAvResistFire, i == 0 ? -50.0f : 0.0f } };
-            if (i == 3) f.targetId = 0x14;
+            if (i == 3) { f.targetId = 0x14; f.targetIsCompanion = true; }
             s.foes.push_back(f);
         }
         s.foes.push_back(Actor("Unloaded", 0x3B5FF, 0, 0, 500, 0));   // maxima read 0: must be skipped
@@ -723,6 +724,83 @@ namespace {
         return s;
     }
     std::size_t CountFam(const Generated& g, Family f) { return g.perFamily[static_cast<std::size_t>(f)]; }
+
+    // ── marth 2026-12-23: the player is one more companion (kernel/KSnap.h FoeOnCompanion / IsCompanionTarget). Only his closeness to death,
+    // regrouping on him and lighting his way still name him.
+    void PartyRows() {
+        std::printf("\n=== the player is one companion ===\n");
+        const Tuning& t = DefaultTuning();
+        ClassGate g; g.resolved = true; g.spellsOnClass = true; g.taunt = true; g.powerAttack = true;
+        constexpr std::uint32_t kPc = 0x14, kLydia = 0xA2C94, kOn = 0x3B506, kFought = 0x3B505;   // the two farthest foes: only a relation keeps them in the top five
+        const auto base = [] {
+            Snapshot s = MageFight();
+            for (auto& f : s.foes) { f.targetId = 0; f.targetIsCompanion = false; }
+            s.drawn = PostureKind::Melee; s.meleeInRightHand = true; s.tauntEnabled = true; s.tauntReach = 4096.0f;
+            return s;
+        };
+        const auto foeOf = [](Snapshot& s, std::uint32_t id) -> Combatant& { for (auto& f : s.foes) if (f.id == id) return f; return s.foes.back(); };
+        const auto allyOf = [](Snapshot& s, std::uint32_t id) -> Combatant& { for (auto& a : s.allies) if (a.id == id) return a; return s.allies.back(); };
+        // one foe attacks `who`, the same `who` fights another
+        const auto party = [&](std::uint32_t who) {
+            Snapshot s = base();
+            foeOf(s, kOn).targetId = who; foeOf(s, kOn).targetIsCompanion = true;
+            allyOf(s, who).targetId = kFought;
+            return s;
+        };
+        struct Line { Family fam; std::uint32_t form, target; float score; bool on, fought; };
+        const auto foeLines = [&](const Snapshot& s) {
+            std::vector<Line> out;
+            const Generated gen = Generate(s, g, t);
+            for (const auto& c : gen.actions)
+                if (c.target >= 0x3B500 && c.target <= 0x3B5FF)
+                    out.push_back({ c.family, c.form, c.target, ScoreOne(c, Mind{}, Profile{}, t, 3, 0.0f, nullptr), c.f.foeOnCompanion, c.f.companionTarget });
+            return out;
+        };
+        const auto pc = foeLines(party(kPc)), ly = foeLines(party(kLydia));
+        bool same = pc.size() == ly.size() && !pc.empty(), seen = false, taunt = false, marks = true;
+        for (std::size_t i = 0; same && i < pc.size(); ++i) {
+            same = pc[i].fam == ly[i].fam && pc[i].form == ly[i].form && pc[i].target == ly[i].target && pc[i].score == ly[i].score &&
+                   pc[i].on == ly[i].on && pc[i].fought == ly[i].fought;
+            marks = marks && pc[i].on == (pc[i].target == kOn) && pc[i].fought == (pc[i].target == kFought);
+            seen = seen || (pc[i].target == kFought && pc[i].score > 0.0f);
+            taunt = taunt || (pc[i].fam == Family::Taunt && pc[i].target == kOn);
+        }
+        Check(same && seen && taunt, "a foe on the player and the foe he fights score exactly as another companion's do (same candidates, same order, same scores)");
+        Check(marks, "foe_on_companion and companion_target mark exactly those two foes");
+        {
+            Snapshot s = base();
+            s.self.targetId = kFought; s.currentTargetId = kFought;
+            Combatant me = s.self; s.allies.push_back(me);   // even listed among the allies he is not his own companion
+            foeOf(s, kOn).targetId = s.self.id;              // the builder leaves targetIsCompanion false for a foe on him
+            bool none = true, any = false;
+            for (const auto& l : foeLines(s)) { none = none && !l.on && !l.fought; any = any || l.target == kOn; }
+            Check(none && any, "the follower himself is no companion: a foe on him and his own target mark nothing");
+            Snapshot down = party(kLydia); allyOf(down, kLydia).downed = true;
+            bool fought = false;
+            for (const auto& l : foeLines(down)) fought = fought || l.fought;
+            Check(!fought, "a companion in bleedout fights nobody");
+        }
+        {   // what stays the player's alone: his closeness to death, the regroup on him, a heal's focus
+            const auto with = [&](std::uint32_t who, float hp, float loss) {
+                Snapshot s = party(who); s.regroupRoad = true;
+                auto& a = allyOf(s, who); a.hp = hp; a.lossPerSec = loss;
+                return Generate(s, g, t);
+            };
+            const auto ttlOf = [](const Generated& gen) { for (const auto& c : gen.actions) if (c.family == Family::Taunt) return c.f.playerTtl; return -1.0f; };
+            const float dying = ttlOf(with(kPc, 20.0f, 10.0f)), mate = ttlOf(with(kLydia, 20.0f, 10.0f));
+            Check(dying > 0.0f && dying < 5.0f && !std::isfinite(mate), "the player's seconds to live are still watched (a companion's are not the player's)");
+            const auto regroupOf = [](const Generated& gen) { for (const auto& c : gen.actions) if (c.family == Family::Regroup && c.target == 0x14) return c; return Candidate{}; };
+            const Candidate r = regroupOf(with(kPc, 20.0f, 10.0f)), rOk = regroupOf(with(kPc, 100.0f, 0.0f));
+            Check(r.f.recipientIsPlayer && ScoreOne(r, Mind{}, Profile{}, t, 3, 0.0f, nullptr) > ScoreOne(rOk, Mind{}, Profile{}, t, 3, 0.0f, nullptr),
+                  "regrouping on a dying player still beats regrouping on a healthy one");
+            const auto healAt = [](const Generated& gen, std::uint32_t at) { for (const auto& c : gen.actions) if (c.family == Family::CastHeal && c.target == at) return c; return Candidate{}; };
+            const auto focused = [&](const Candidate& c) { return ScoreOne(c, Mind{}, Profile{}, t, 3, 0.0f, nullptr) > ScoreOne(c, Mind{}, Profile{}, t, 1, 0.0f, nullptr); };
+            const Candidate hp = healAt(with(kPc, 40.0f, 0.0f), kPc), hl = healAt(with(kLydia, 40.0f, 0.0f), kLydia);
+            Check(hp.target == kPc && hl.target == kLydia && focused(hp) && !focused(hl), "a heal for the player keeps the focus multiplier");
+        }
+        Check(ConsToken("on_ally") == "on_companion" && ConsToken("Player_Target") == "companion_target" && ConsToken("on_player") == "on_player_retired" &&
+              ConsToken("threat") == "threat", "a tuning file's old consideration tokens still name their slots");
+    }
 
     void Generation() {
         std::printf("\n=== 8. Candidate generation from a hand-built snapshot (card I4, pure layer) ===\n");
@@ -1001,9 +1079,9 @@ namespace {
               Prune::RoleOf(Prune::Nature::Offense, -1) == RoleTag::OtherDamage, "element -> role tag");
         Check(Prune::SafeRatio(1.0f, 0.0f, 0.5f) == 0.5f && Prune::SafeRatio(NAN, 2.0f, 0.5f) == 0.5f, "SafeRatio guards 0 and NaN");
         std::vector<Prune::FoeIn> fs(3);
-        fs[0].id = 3; fs[0].dist = 100; fs[1].id = 2; fs[1].dist = 3000; fs[1].onPlayer = true; fs[2].id = 1; fs[2].dist = 100;
+        fs[0].id = 3; fs[0].dist = 100; fs[1].id = 2; fs[1].dist = 3000; fs[1].onCompanion = true; fs[2].id = 1; fs[2].dist = 100;
         const auto top = Prune::TopFoes(fs, 2);
-        Check(top.size() == 2 && top[0] == 1 && top[1] == 2, "relevance: a foe on the player outranks a near one; ties go to the lower id");
+        Check(top.size() == 2 && top[0] == 1 && top[1] == 2, "relevance: a foe on a companion outranks a near one; ties go to the lower id");
     }
 
     // ── Ruling Q68: the swing reach is LEARNED per weapon from hits and misses (iaus/Reach.h) ───────────────────────
@@ -2353,7 +2431,7 @@ namespace {
         Check(PerkSpellEdge(p, -1) < 0.0f && PerkSpellEdge(p, 5) < 0.0f, "spell perks: no school / out of range is not known");
 
         // The scorer: not applicable = bit-identical; the shipped PLACEHOLDER curve is x1.00 at 0, x1.15 at 0.5 and after.
-        const Foe foe{ "Bandit", 0x0003DF30, 600.0f, 1.0f, 1.0f, false, false, false, false, true, false, false, 0.0f, 0.0f, 0.0f };
+        const Foe foe{ "Bandit", 0x0003DF30, 600.0f, 1.0f, 1.0f, false, false, false, true, false, false, 0.0f, 0.0f, 0.0f };
         Candidate c = Offense("Spell", 0x00012FCD, RoleTag::Fire, 30, 3000, foe, 0.0f, 100.0f, 100.0f);
         const Mind m{};
         const Profile none;
@@ -2395,7 +2473,8 @@ namespace {
     // ── hand lost (ClickUp 1dfcuabd22x, field 11-12 Auri): a concentration buff holds the left hand, a bow is put away for the channel ──
     // S4: THE UNCHANGED-CANDIDATES PIN. The candidates and the scores of these snapshots, as one number, with every light input at its default (what the DLL fills:
     // nothing). The constant was computed by MAIN at 3066af5f with this same function: Generate.cpp is shipped code, and a light change that moves a shipped decision fails here.
-    // A deliberate change of a shipped rule or curve rewrites it.
+    // A deliberate change of a shipped rule or curve rewrites it (marth 2026-12-23, the player is one companion: with no foe on the player this
+    // function gave 5a7914200807b545 before and after).
     std::uint64_t CandidateDigest() {
         const Tuning& t = DefaultTuning();
         std::uint64_t h = 1469598103934665603ull;
@@ -2432,7 +2511,7 @@ namespace {
         std::printf("\n=== light (S4): the veto, the need, whom, the cap, the decast ===\n");
         const std::uint64_t dig = CandidateDigest();
         std::printf("   candidate digest %016llx\n", static_cast<unsigned long long>(dig));
-        Check(dig == 0xfbf8ec48124dd622ull, "the unchanged-candidates pin: every snapshot's candidates and decision are main's (3066af5f)");
+        Check(dig == 0xa23f5f52c03caf11ull, "the unchanged-candidates pin: every snapshot's candidates and decision are unchanged since the player became one companion");
         const Tuning& t = DefaultTuning();
         ClassGate mage; mage.resolved = true; mage.spellsOnClass = true;
         const auto room = [] {   // a mage with one light, the player and Lydia in reach, all in a dark place the player sees
@@ -2738,7 +2817,7 @@ namespace {
         std::printf("\n=== field 11-17b: tie-break by effect, heal rate, self dying, line of fire, heal safety, approach keyed on the pinned foe ===\n");
         const Tuning& t = DefaultTuning();
         const ClassGate g{};
-        const Foe foe{ "Draugr", 0x3B500, 100.0f, 1.0f, 1.0f, false, false, false, false, true, false, false, 0.0f, 0.0f, 0.0f };
+        const Foe foe{ "Draugr", 0x3B500, 100.0f, 1.0f, 1.0f, false, false, false, true, false, false, 0.0f, 0.0f, 0.0f };
         // 1. The tie-break: higher effect per second first; equal effect: the lower cost PER CAST (a concentration cost is per second, counted over its channel).
         {
             Candidate a = Offense("Frostbite", 0x2B96B, RoleTag::Frost, 20, 2000, foe, 0.0f, 100.0f, 200.0f);
@@ -3294,7 +3373,7 @@ namespace {
         namespace CC = MFO::Iaus::ClassCurves;
         std::printf("\n=== school affinity ===\n");
         const Tuning& t = DefaultTuning();
-        const Foe foe{ "Bandit", 0x0003DF30, 600.0f, 1.0f, 1.0f, false, false, false, false, true, false, false, 0.0f, 0.0f, 0.0f };
+        const Foe foe{ "Bandit", 0x0003DF30, 600.0f, 1.0f, 1.0f, false, false, false, true, false, false, 0.0f, 0.0f, 0.0f };
         auto spell = [&](int a_school) {
             Candidate c = Offense("Spell", 0x00012FCD0u + static_cast<std::uint32_t>(a_school), RoleTag::Fire, 30, 3000, foe, 0.0f, 100.0f, 100.0f);
             c.school = static_cast<std::int8_t>(a_school);
@@ -5386,6 +5465,7 @@ int main() {
     Budget();
     BigBoard();
     Generation();
+    PartyRows();
     SharedTauntPowerRules();
     ReachLearning();
     ReachSequences();

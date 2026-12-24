@@ -81,7 +81,10 @@ namespace MFO::Iaus {
     // APPEND ONLY (Tuning::curve is indexed by it; [iaus-why] prints its name).
     enum class Cons : std::uint8_t {
         // shared (3.1)
-        RangeMelee = 0, RangeSpell, Los, FoeThreat, FoeOnMe, FoeOnPlayer, FoeOnAlly, PlayerTarget, CurrentTarget,
+        RangeMelee = 0, RangeSpell, Los, FoeThreat, FoeOnMe,
+        OnPlayerRetired,    // was "the foe is on the player": nobody is on the player apart from the party now (marth 2026-12-23). The input reads
+                            // false for every foe, which is what a foe on an ally always read in the sets that carry it; the slot keeps the index
+        FoeOnCompanion, CompanionTarget, CurrentTarget,
         FoeFinish, Affordable, MpReserve, CooldownHard, CooldownSoft, Variety, WillWork, TargetCond, AlreadyActive,
         HandFree, SplashSafe, Exploit, ClassFit,
         // per action (3.2)
@@ -243,9 +246,8 @@ namespace MFO::Iaus {
         float foeHpPct = 1.0f;
         bool  foeCaster = false;
         bool  foeOnMe = false;
-        bool  foeOnPlayer = false;
-        bool  foeOnAlly = false;
-        bool  playerTarget = false;       // the foe is the player's combat target
+        bool  foeOnCompanion = false;     // the foe's target is a companion, the player one of them (Kernel::FoeOnCompanion)
+        bool  companionTarget = false;    // some companion fights this foe (Kernel::IsCompanionTarget)
         bool  currentTarget = false;      // the foe is Targeting::Current
         bool  foeBlocking = false;
         bool  foeStronger = false;
