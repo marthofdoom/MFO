@@ -148,7 +148,6 @@ namespace MFO::SelfTest {
             row.cond = Vocab::kCondFoeAny;
             row.act  = Vocab::kActAttack;
             q.rows.push_back(row);
-            g_owner.store(c.id);
             spdlog::info("[magicka] {:08X} spells: fire-and-forget {:08X} '{}', concentration {:08X} '{}'", c.id, ff, FormName(ff), conc, FormName(conc));
         }
 
@@ -173,6 +172,8 @@ namespace MFO::SelfTest {
         }
 
         Step StepMagicka(Ctx& c) {
+            // Claimed here, not in the fixtures: the runner may still drop a start after asking for them, and then no teardown would free it.
+            if (RE::FormID none = 0; !g_owner.compare_exchange_strong(none, c.id) && none != c.id) return Step::Retry("another follower is measuring");
             auto&       s = *c.s;
             const int   i = static_cast<int>(s.n[0]);
             if (i >= kCount) return Conclude(c);
