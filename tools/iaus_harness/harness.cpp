@@ -5323,6 +5323,7 @@ static void FoeWatchRows() {
         F::Facts f;
         f.humanoid = true;
         F::Add(f.gear, sword);
+        row(!F::Fits(F::Kind::Shield, f) && F::Fits(F::Kind::Melee, f), "fits: a sword alone is no shield foe");
         F::Add(f.gear, shield);
         row(F::Fits(F::Kind::Shield, f) && F::Fits(F::Kind::Melee, f) && !F::Fits(F::Kind::TwoHand, f) && !F::Fits(F::Kind::Draugr, f), "fits: sword and shield");
         F::Add(f.gear, F::GearSet{ 0, F::kTwoHand });

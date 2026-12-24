@@ -6,6 +6,7 @@
 // and spells give, race, confidence. A group nothing fits is SKIPPED, said once. TO ADD ONE: FoeWatchCalc.h.
 #include "selftest/FoeWatch.h"
 #include "selftest/FoeWatchCalc.h"
+#include "selftest/MeasureStats.h"
 #include "selftest/Repeat.h"
 
 #include <array>
