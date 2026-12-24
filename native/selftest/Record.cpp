@@ -99,7 +99,7 @@ namespace MFO::SelfTest {
             ok = a_intfc->WriteRecordData(f.follower) &&
                  WriteStr(a_intfc, f.kind == FixtureKind::Item ? "item" : f.kind == FixtureKind::Spell ? "spell"
                                                                  : f.kind == FixtureKind::Spawn ? "spawn" : f.kind == FixtureKind::Lend ? "lend"
-                                                                 : f.kind == FixtureKind::LendP ? "lendp" : "hurt", kMaxStr) &&
+                                                                 : f.kind == FixtureKind::LendP ? "lendp" : f.kind == FixtureKind::NoRegen ? "norate" : "hurt", kMaxStr) &&
                  a_intfc->WriteRecordData(f.form) && a_intfc->WriteRecordData(f.added) &&
                  a_intfc->WriteRecordData(f.before) && WriteStr(a_intfc, f.testId, kMaxStr);
         }
@@ -188,7 +188,7 @@ namespace MFO::SelfTest {
             const bool kindOk = kind == "item" || kind == "spell" || kind == "spawn" || kind == "hurt" || kind == "lend" || kind == "lendp";
             // a spawn's form is a runtime ref id (raw); a hurt and a lend have no form
             const bool formOk = kind == "spawn" ? (form = rawForm, true)
-                              : (kind == "hurt" || kind == "lend" || kind == "lendp") ? true : a_intfc->ResolveFormID(rawForm, form);
+                              : (kind == "hurt" || kind == "lend" || kind == "lendp" || kind == "norate") ? true : a_intfc->ResolveFormID(rawForm, form);
             if (!kindOk || !a_intfc->ResolveFormID(rawFol, fol) || !formOk || added <= 0 || added > 100000 || before < 0) {
                 spdlog::error("[selftest] MFST fixture follower {:08X} kind '{}' form {:08X} x{} (test '{}') cannot "
                               "be mapped -- DROPPED, it will NOT be removed (its follower or form left the load "
@@ -200,7 +200,7 @@ namespace MFO::SelfTest {
             ledger.push_back({ 0u, std::move(testId), fol,
                                kind == "item" ? FixtureKind::Item : kind == "spell" ? FixtureKind::Spell
                                : kind == "spawn" ? FixtureKind::Spawn : kind == "lend" ? FixtureKind::Lend
-                               : kind == "lendp" ? FixtureKind::LendP : FixtureKind::Hurt,
+                               : kind == "lendp" ? FixtureKind::LendP : kind == "norate" ? FixtureKind::NoRegen : FixtureKind::Hurt,
                                form, added, before });
         }
         if (a_version >= 2) {

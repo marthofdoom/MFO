@@ -256,6 +256,7 @@ if(MFO_DEV_SELFTEST)
         selftest/TestsEquip.cpp
         selftest/TestsFoeWatch.cpp
         selftest/FoeWatch.cpp
+        selftest/TestsMagickaDirect.cpp
         selftest/Setup.cpp
         apmf/DevCarrier.cpp
         apmf/DevHold.cpp

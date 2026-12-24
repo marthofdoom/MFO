@@ -5377,3 +5377,4 @@ CODE DONE on `feat/foe-watch` (2026-12-24), field pending: the line of `foe.watc
 
 ### MFO-B1174 SEV-3 (docs check of 2026-12-24) does a direct cast cost magicka once, twice or not at all? BEFORE the next Deck test build
 ENGINE_NOTES 0.9 says `CastSpellImmediate` deducts, 0.22 measured package casts as free, and MFO's direct roads deduct by hand (`native/cast/Direct.cpp`, which flags the question). If the engine deducts too, a follower pays twice. Dev self-test: hand deduct off, regeneration frozen, known pool; one fire-and-forget spell and one concentration stream of N seconds, magicka before, during and after. Belongs to the ruling "no cast without the full price" (B1135). (B1165 to B1173 are taken on unmerged branches.)
+CODE DONE on `feat/foe-watch` (2026-12-24), field pending: the test `magicka.direct` (`selftest/TestsMagickaDirect.cpp`, Docs/SELFTEST.md section 15).

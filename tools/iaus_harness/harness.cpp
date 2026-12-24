@@ -4864,6 +4864,9 @@ static void SelfTestJudgeRows() {
         "stand: a leg ending mid own lunge is no failure; attacking far off for long still is one");
     row(!J::LeftForGood(800.0f, false, 9.0f, 120.0f) && J::LeftForGood(800.0f, false, 9.0f, 10.0f) && J::LeftForGood(800.0f, false, 9.0f, -200.0f),
         "stand: on his way back is no failure; standing or going away is");
+    row(J::EnginePays(30.0f, 0.0f, 30.0f) && !J::EnginePays(0.0f, 0.0f, 30.0f) && !J::EnginePays(7.0f, 0.0f, 30.0f) &&
+            J::EnginePays(60.0f, 30.0f, 30.0f) && !J::EnginePays(31.0f, 30.0f, 30.0f),
+        "magicka: the engine pays when the drop is well beyond MFO's own charge");
     // run.* (field 2026-12-23 run.step: point 421u off, ran 179u, stopped because a foe detected him)
     {
         J::RunFacts f;
@@ -5496,6 +5499,7 @@ static void MeasureStatsRows() {
         const int foe0 = C::PickRank("foe.watch_shield", 0), foe9 = C::PickRank("foe.watch_draugr", C::kRepeatTuning.rounds);
         const int census = C::PickRank("dev.ray_census", 0), hide = C::PickRank("run.hide", 0), goto0 = C::PickRank("strict.goto", 0),
                   goto9 = C::PickRank("strict.goto", C::kRepeatTuning.rounds), rest = C::PickRank("run.bash", 0);
+        row(census < C::PickRank("magicka.direct", 0) && C::PickRank("magicka.direct", 0) < foe0, "pick order: magicka.direct right before foe.watch");
         row(census < foe0 && foe0 < foe9 && foe9 < hide && hide < goto0, "pick order: census, foe.watch, the hiding tests, then the repeats");
         row(C::PickRank("run.hide_order", 0) == hide && C::PickRank("run.step", 0) == hide, "pick order: all three hiding tests are early");
         row(goto0 < goto9 && goto9 < rest, "pick order: the rest of the registry after the last round of repeats");

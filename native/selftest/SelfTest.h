@@ -45,6 +45,10 @@ namespace MFO::SelfTest {
     bool HasRunRows(RE::FormID a_follower);
     bool IsRunRow(RE::FormID a_follower, std::uint32_t a_uid);
 
+    // magicka.direct (TestsMagickaDirect.cpp): the follower whose direct road deducts no magicka by hand for a trial; 0 = nobody.
+    // Read by CostParity::Cost.
+    inline std::atomic<RE::FormID> g_devNoDeduct{ 0 };
+
     // EXCLUSIVE MODE (marth 2026-12-07: "When tests are running only test actions run"). True while a run that inserted temp
     // rows is active on this follower (exactly: the run-row registry holds a row for him). While it is true every autonomous action
     // source must do nothing for him except the test's own temp rows: IAUS off (CombatScan), his own gambit rows skipped

@@ -274,6 +274,9 @@ namespace MFO::SelfTest {
     // TestsFoeWatch.cpp: foe.watch_* (called from RegisterAll, after RegisterEquip); its session caches (ClearTestState). The sampler: FoeWatch.h.
     void                         RegisterFoeWatch();
     void                         ClearFoeWatchState();
+    // TestsMagickaDirect.cpp: magicka.direct (called from RegisterAll, before RegisterFoeWatch); its session state (ClearTestState).
+    void                         RegisterMagickaDirect();
+    void                         ClearMagickaDirectState();
     // NavWalk.cpp, MAIN THREAD: navmesh points he can walk to (around obstacles), nearest walk first. a_why = the counts / why none.
     using NavWalk::NavPoint;
     using NavWalk::WalkPoints;
@@ -385,11 +388,12 @@ namespace MFO::SelfTest {
         bool        info = false;
     };
 
-    enum class FixtureKind : std::uint8_t { Item, Spell, Spawn, Hurt, Lend, LendP };
+    enum class FixtureKind : std::uint8_t { Item, Spell, Spawn, Hurt, Lend, LendP, NoRegen };
     // A magicka lend (M-C0): "lendp" = a PERMANENT modifier, "lend" = a TEMPORARY one (the 'MFST' kind strings feat/anim-test-carrier2
     // uses, same meaning). `added` = the magicka the lend raised that modifier by, x10; `before` = that modifier BEFORE the lend, x10,
     // plus this bias (the ledger's `before` must stay >= 0). An orphan's take-back never lowers the modifier below that value.
     inline constexpr std::int32_t kLendBeforeBias = 500000;
+    // "norate" (magicka.direct): MagickaRate held off by a TEMPORARY modifier; `added` = the rate taken off, x100, `form` 0.
     struct Fixture {
         std::uint32_t token = 0;      // the run that added it; 0 = loaded from a save (an orphan)
         std::string   testId;

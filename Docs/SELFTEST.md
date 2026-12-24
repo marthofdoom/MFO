@@ -368,7 +368,7 @@ a single blow from above 40% can still kill).
 **On screen.** A message at the start, at each further tenth of the session, when the repeated tests are through, and, repeated once a minute, when
 he can quit: "everything is complete" (repeats through and no run for 3 min) or "nothing more is running (N% done)" (no run at all for 10 min).
 
-**Order of play.** `dev.ray_census` once (out of combat), then the nine `foe.watch_*` tests (section 14, under about 40 min), then `run.hide`,
+**Order of play.** `dev.ray_census` once (out of combat), then `magicka.direct` (section 15, under 2 min), then the nine `foe.watch_*` tests (section 14, under about 40 min), then `run.hide`,
 `run.hide_order` and `run.step` (they make the hiding searches, so a session stopped early has `[hide-ray]` lines), then the ten strict movement tests again and again until each has 20 counted legs, then the rest of the registry. `selftest/Repeat.cpp` holds the plan's state, `MeasureStats.h` the plan: `kRepeat` (test, legs a run, its own target if not 20), `kRepeatTuning` (
 rounds of 10%, a test closes after `MaxRuns` runs, 4 runs in a row with no leg, or 30 min of runs; everything closes at 180 min of runs). The test
 furthest behind goes first; followers take turns. Counts are per load (a load starts them again). TO ADD a repeated test: a row of `kRepeat` and a
@@ -394,7 +394,7 @@ and bounded by 8,000 lines a game session and 1,000 lines once.
 
 ## 14. foe.watch: natural fights for the simulator's enemy rules (dev builds only)
 
-What real enemies do, so that the enemy rules read from the game can be checked. Nine groups, first in the session (section 13), round by round, so a
+What real enemies do, so that the enemy rules read from the game can be checked. Nine groups, early in the session (section 13), round by round, so a
 session stopped early has data for every group. A run: foes of ONE base form (allies of each other) are placed 420 to 1050 u away on walkable ground, the fight
 is started ONCE, then they are only watched for 30 s from the first blow, shot or cast (from 10 s after the start at the latest), or until none is left. No foe is
 steered, no fight is restarted, nobody is spawned again. The follower under test runs the test's attack row alone (exclusive mode); the other followers fight
@@ -476,3 +476,39 @@ FORMAT, their numbers are made up (no Deck session has run yet).
 runtime only (`exact=1`); elsewhere the values are `-1`. A crowd count over 64 refuses itself for the load.
 
 **Not logged.** The engine's own chance numbers (they need calls by address), the other members' strength values one by one, Harbinger's list of foreign hooks (its own log).
+
+## 15. magicka.direct: what a direct cast costs (dev builds only; MFO-B1174)
+
+Does `CastSpellImmediate` charge the follower itself, so that MFO's hand deduction on the direct road charges him twice? The test casts a self heal
+through that road (`Actuation::CastSelfDirect`) and reads his magicka. It measures and judges nothing: PASS = every sample is there.
+
+**Needs.** An essential or protected follower, out of combat, on foot. He is exclusive (one temp attack row, which never fires out of combat) and is himself the
+harmless target. Picked right before `foe.watch_*`; about 70 s.
+
+**Set-up.** Spells: Fast Healing (fire and forget) and Healing (concentration) of Skyrim.esm when they still are self heals of that kind in this game, else one of his
+own; lent if he does not know them. His magicka is lent up to the price (`magickaLendCover`) and filled before each trial, regeneration is held off (a
+temporary MagickaRate modifier, ledger kind `norate`, given back at the end and after a load), and his health is taken down to 20% so that the heal
+stream does not end at full health. `SelfTest::g_devNoDeduct` (dev builds only; read by `CostParity::Cost`) switches the hand deduction off for him.
+
+| Part | Spell | MFO's deduction |
+|---|---|---|
+| `a-ff` | fire and forget | off |
+| `b-conc` | concentration, held 4 s | off |
+| `c-ff`, `c-conc` | both again | on |
+
+Each twice. Samples: `before`, `right-after` (posted right behind the apply), `hold` and `release-wait` (every 0.5 s), `end` (2 s after the cast, for
+a concentration 2 s after the stream's release). `drop` = before - end - any cost-parity top-up. MFO's own charge = the parity price (fire and forget),
+or that price per second from the cast to the release. `engine-pays=yes` = the drop is more than a quarter of the price (2 points at least) over MFO's charge.
+
+The examples show the FORMAT, their numbers are made up (no Deck session has run yet).
+
+```
+[magicka] 000A2C94 spells: fire-and-forget 0002F3B8 'Fast Healing', concentration 00012FCC 'Healing'
+[magicka] 000A2C94 regeneration held off: MagickaRate 3.00 -> 0.00
+[magicka] 000A2C94 trial=1 part=a-ff spell=0002F3B8 'Fast Healing' mfo-deduct=off price engine=61.00 parity=73.00 pool=219 (permanent 219)
+[magicka] 000A2C94 sample trial=1 part=a-ff at=before t=1.5 magicka=219.00 rate=0.00 health=20%
+[magicka] 000A2C94 trial=1 part=a-ff mfo-deduct=off before=219.00 right-after=219.00 end=219.00 drop=0.00 seconds=0.0 mfo-charge=0.00 top-up=0.00 hold-samples=0 engine-pays=no
+[magicka] 000A2C94 VERDICT part=a-ff mfo-deduct=off engine-pays=no (drop 0.00 and 0.00; MFO's own charge 0.00 and 0.00; price engine 61.00 parity 73.00)
+```
+
+The `[cast]` lines of the direct road name the same casts (`cost 0` while the deduction is off).

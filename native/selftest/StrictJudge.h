@@ -121,6 +121,14 @@ namespace MFO::SelfTest::Judge {
         return a_closing < kBackSpeed;
     }
 
+    // magicka.direct (MFO-B1174): did the ENGINE take magicka for the cast? a_drop = what left his pool, a_mfo = what MFO's own road was
+    // due to take (0 = its hand deduction was off), a_price = the spell's price (one cast, or one second). Over a quarter of the price (2
+    // points at least) beyond MFO's charge = yes.
+    inline constexpr float kPaidU = 2.0f, kPaidShare = 0.25f;
+    [[nodiscard]] constexpr bool EnginePays(float a_drop, float a_mfo, float a_price) {
+        return a_drop - a_mfo > (std::max)(kPaidU, kPaidShare * a_price);
+    }
+
     // The fight or the place ended, not the drive: such an end is never held against it.
     [[nodiscard]] constexpr bool EndSaysNothing(std::string_view w) {
         return w == "combat ended" || w == "he left the point's cell space" || w == "actor gone";

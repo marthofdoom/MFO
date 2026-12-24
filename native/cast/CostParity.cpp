@@ -6,6 +6,9 @@
 #include "Runtime.h"
 #include "State.h"
 #include "Vocabulary.h"
+#ifdef MFO_DEV_SELFTEST
+#include "selftest/SelfTest.h"   // g_devNoDeduct
+#endif
 #include <cmath>
 #include <chrono>
 #include <mutex>
@@ -264,6 +267,9 @@ namespace MFO::CostParity {
 
     float Cost(RE::Actor* a_caster, RE::SpellItem* a_spell) {
         if (!a_caster || !a_spell) return 0.0f;
+#ifdef MFO_DEV_SELFTEST
+        if (a_caster->GetFormID() == SelfTest::g_devNoDeduct.load()) return 0.0f;   // magicka.direct: no hand deduction on this trial
+#endif
         const float engine = a_spell->CalculateMagickaCost(a_caster);
         if (!Active() || !Followers::IsTrackedFast(a_caster->GetFormID())) return engine;
         Parity p;

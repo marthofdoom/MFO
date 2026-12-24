@@ -157,13 +157,14 @@ namespace MFO::SelfTest::Calc {
         ++a_t.counted;
         ++(a_pass ? a_t.passed : a_t.failed);
     }
-    // THE PICK ORDER (lower first): the ray census, then foe.watch round by round (short, and the simulator waits for it), then the tests that make hiding searches (they end by their own attempt budget,
+    // THE PICK ORDER (lower first): the ray census, then magicka.direct (under two minutes), then foe.watch round by round (short, and the simulator waits for it), then the tests that make hiding searches (they end by their own attempt budget,
     // and a session stopped early still has [hide-ray] lines), then the repeats round by round, then the rest of the registry.
     inline constexpr std::string_view kEarly[] = { "run.hide", "run.hide_order", "run.step" };
     [[nodiscard]] constexpr int PickRank(std::string_view a_id, int a_round) {
-        constexpr int kEarlyRank = kRepeatTuning.rounds + 2;   // after every round of foe.watch
+        constexpr int kEarlyRank = kRepeatTuning.rounds + 3;   // after every round of foe.watch
         if (a_id == "dev.ray_census") return 0;
-        if (IsFoeWatch(a_id)) return 1 + a_round;
+        if (a_id == "magicka.direct") return 1;
+        if (IsFoeWatch(a_id)) return 2 + a_round;
         for (const auto e : kEarly)
             if (a_id == e) return kEarlyRank;
         return RepeatOf(a_id) ? kEarlyRank + 1 + a_round : kEarlyRank + 2 + kRepeatTuning.rounds;

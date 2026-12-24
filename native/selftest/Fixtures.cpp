@@ -555,6 +555,21 @@ namespace MFO::SelfTest {
                         spdlog::info("[selftest] fixture removed ({}): {:08X} magicka lend ({}) of {:.1f} taken back (modifier {:.1f} -> {:.1f})",
                                      why, f.follower, which, take, cur, after);
                     doneIdx.push_back(i);
+                } else if (f.kind == FixtureKind::NoRegen) {
+                    // Give the rate back. An orphan loaded from a save only up to what the temporary modifier still takes off.
+                    const float held = f.added / 100.0f;
+                    const float cur  = actor->GetActorValueModifier(RE::ACTOR_VALUE_MODIFIER::kTemporary, RE::ActorValue::kMagickaRate);
+                    const float give = f.token != 0 ? held : std::clamp(-cur, 0.0f, held);
+                    if (auto* avo = actor->AsActorValueOwner(); avo && give > 0.0f)
+                        avo->RestoreActorValue(RE::ACTOR_VALUE_MODIFIER::kTemporary, RE::ActorValue::kMagickaRate, give);
+                    const float after = actor->GetActorValueModifier(RE::ACTOR_VALUE_MODIFIER::kTemporary, RE::ActorValue::kMagickaRate);
+                    if (std::abs((after - cur) - give) > 0.05f)
+                        spdlog::error("[selftest] fixture cleanup ({}): {:08X} MagickaRate not given back: {:.2f} of {:.2f} asked, modifier {:.2f} -> {:.2f}",
+                                      why, f.follower, give, held, cur, after);
+                    else
+                        spdlog::info("[selftest] fixture removed ({}): {:08X} MagickaRate {:.2f} of {:.2f} given back (modifier {:.2f} -> {:.2f})", why,
+                                     f.follower, give, held, cur, after);
+                    doneIdx.push_back(i);
                 } else if (f.kind == FixtureKind::Hurt) {
                     auto* avo = actor->AsActorValueOwner();
                     const float want = f.added / 10.0f;
