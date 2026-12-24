@@ -352,7 +352,6 @@ namespace MFO::Iaus {
                 f.partyCount = partyCount;
                 f.emergency = out.emergency;
                 f.selfTtl = selfTtl;
-                f.playerTtl = playerTtl;
                 f.mortal = s.mortal;
                 f.selfSneaking = s.selfSneaking;
                 f.unseen = unseen;
@@ -368,6 +367,8 @@ namespace MFO::Iaus {
                 f.foeOnMe = a_foe.targetId != 0 && a_foe.targetId == s.self.id;
                 f.foeOnCompanion = Kernel::FoeOnCompanion(a_foe);
                 f.companionTarget = Kernel::IsCompanionTarget(s, a_foe.id);
+                // The player's closeness to death belongs to the foe that is on him: only there (a taunt) does it say which foe to pull.
+                f.playerTtl = a_foe.targetId != 0 && a_foe.targetId == s.playerId ? playerTtl : kInf;
                 f.currentTarget = s.currentTargetId != 0 && a_foe.id == s.currentTargetId;
                 f.foeBlocking = a_foe.blocking;
                 f.foeStronger = a_foe.level > s.self.level;

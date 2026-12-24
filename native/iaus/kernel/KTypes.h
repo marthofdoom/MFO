@@ -332,7 +332,7 @@ namespace MFO::Iaus {
         float recipientMissing = 0.0f;    // health the recipient is missing, absolute
         float selfTtl = kInf;             // seconds he lives at the present incoming damage
         float tauntTtl = kInf;            // ... with this foe on him as well (taunt)
-        float playerTtl = kInf;           // the player's
+        float playerTtl = kInf;           // the player's, on a candidate whose foe is on him; else inf
         float recipientTtl = kInf;        // the heal recipient's
         float recipientHitsToDown = kInf; // 11-17g: his health / the largest burst (one lap) he took lately (Estimate::HitsToDown); +inf = no hit seen
         float chase = 0.0f;               // melee attack: how far he may chase (Snapshot::chaseCap); 0 = not a chase

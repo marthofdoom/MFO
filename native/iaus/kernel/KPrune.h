@@ -50,14 +50,15 @@ namespace MFO::Iaus::Prune {
     };
     // Higher is more relevant. Distance is the base (0..1 over 4096 units, near = high); who the foe is on, the
     // follower's own target and a companion's target each add more than the whole distance span, so an engaged
-    // foe always outranks a merely near one; a nearly dead foe gets a small finish bonus.
+    // foe always outranks a merely near one; a nearly dead foe gets a small finish bonus. A companion's duel (the foe
+    // on a companion, that companion fighting it) counts ONCE, with the larger of the two, never the sum.
     [[nodiscard]] MFO_HD inline float FoeRelevance(const FoeIn& a_f) {
         const float d = ClampStd(Finite(a_f.dist, 4096.0f), 0.0f, 4096.0f);
         float s = 1.0f - d / 4096.0f;
         if (a_f.current) s += 3.0f;
         if (a_f.companionTarget) s += 2.0f;
         if (a_f.onMe) s += 2.0f;
-        if (a_f.onCompanion) s += 1.5f;
+        if (a_f.onCompanion && !a_f.companionTarget) s += 1.5f;
         s += 0.5f * (1.0f - ClampStd(Finite(a_f.hpPct, 1.0f), 0.0f, 1.0f));
         return s;
     }
@@ -83,6 +84,21 @@ namespace MFO::Iaus::Prune {
             for (int j = (n < cap ? n : cap - 1); j > at; --j) a_out[j] = a_out[j - 1];
             a_out[at] = i;
             if (n < cap) ++n;
+        }
+        // A foe on the follower himself keeps a place: a companion's duel counts what his own attacker counts, so distance alone would crowd
+        // that foe out with five duels around him. The best one takes the row of the least relevant duel that is not his own target.
+        bool mine = false;
+        for (int j = 0; j < n; ++j) mine = mine || a_foes[a_out[j]].onMe;
+        if (!mine && n == cap) {
+            int best = -1;
+            for (int i = 0; i < a_foes.size(); ++i)
+                if (a_foes[i].onMe && (best < 0 || before(i, best))) best = i;
+            for (int j = best < 0 ? -1 : n - 1; j >= 0; --j) {
+                if (!a_foes[a_out[j]].companionTarget || a_foes[a_out[j]].current) continue;
+                for (int k = j; k + 1 < n; ++k) a_out[k] = a_out[k + 1];
+                a_out[n - 1] = best;
+                break;
+            }
         }
         return n;
     }

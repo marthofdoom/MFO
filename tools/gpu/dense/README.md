@@ -4,6 +4,10 @@ A second form of the followers' decision (Generate, score, pick, posture, ask li
 for a host thread. **The rules are `native/iaus/kernel/` (`KGenerate.h`, `KScore.h`, `KDecide.h`, `KPick.h`, `KAreaCensus.h`). This text defines nothing.** It is
 only allowed to exist while `check` says it answers like them. Nothing here is part of the DLL or of the sim.
 
+**NEEDS A PORT BEFORE THE NEXT USE (2026-12-23, MFO-B1164).** The kernel renamed what these replicas read when the player became one companion
+(`targetIsAlly`, `playerTargetId`, `foeOnPlayer`, `playerTarget`, `onAlly`) and changed the focus, the top-five cut and the taunt's `playerTtl`.
+Nothing here, or in `tools/gpu/w1` and `tools/gpu/dllequiv`, answers like the kernel until it is ported.
+
 | File | What |
 |---|---|
 | `Tables.h` | the rows the decision reads: `Kit` (his book as columns), `ProfT` (his class's curves), potions, food, `BoardD`, `ActorD`, row words, and `Work` (its working memory), `Out` (its answer) |

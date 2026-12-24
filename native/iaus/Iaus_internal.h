@@ -41,8 +41,7 @@ namespace MFO::Iaus::detail {
 
     // DependsOnHeal (Retreat, DrinkHealth: scored in a second pass): kernel/KDecide.h (GPU slice G6n).
 
-    // Player focus relevance (section 5.2): heals or buffs the player, protects the player, or attacks the
-    // player's target. Capped at one application. kernel/KScore.h.
+    // Player focus relevance (section 5.2): heals or buffs the player. Capped at one application. kernel/KScore.h.
     using Kernel::FocusRelevant;
     using Kernel::RankRow;
 

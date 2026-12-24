@@ -179,11 +179,11 @@ namespace {
                                  Profile{}, Tick(1), false);
         Check(!d1.ranked.empty() && c[d1.ranked[0].idx].form == 0x0012FCD0 && c[d1.ranked[0].idx].target == wraith.id,
               "full magicka, rank I: Firebolt on the fire-weak Ice Wraith ranks first");
-        const Decision d3 = Show("1c. Same at rank III: player focus x1.2 on the Bandit attacking the player", c,
+        const Decision d3 = Show("1c. Same at rank III: no focus on the Bandit a companion fights", c,
                                  Mind{}, Profile{}, Tick(3), false);
         const auto bestOn = [&](const Decision& d, std::uint32_t id) { for (const auto& r : d.ranked) if (c[r.idx].target == id) return r.score; return 0.0f; };
-        Check(!d3.ranked.empty() && c[d3.ranked[0].idx].target == wraith.id && bestOn(d3, bandit.id) > bestOn(d1, bandit.id) * 1.19f && bestOn(d3, wraith.id) == bestOn(d1, wraith.id),
-              "rank III: the focus x1.2 lifts the Bandit a companion fights, but attacking the player no longer outweighs the weakness");
+        Check(!d3.ranked.empty() && c[d3.ranked[0].idx].target == wraith.id && bestOn(d3, bandit.id) == bestOn(d1, bandit.id) && bestOn(d3, wraith.id) == bestOn(d1, wraith.id),
+              "rank III: a companion's target gets no focus, the weak foe attacking him stays first");
     }
 
     void MeleeLowHpHeal() {
@@ -797,6 +797,48 @@ namespace {
             const auto focused = [&](const Candidate& c) { return ScoreOne(c, Mind{}, Profile{}, t, 3, 0.0f, nullptr) > ScoreOne(c, Mind{}, Profile{}, t, 1, 0.0f, nullptr); };
             const Candidate hp = healAt(with(kPc, 40.0f, 0.0f), kPc), hl = healAt(with(kLydia, 40.0f, 0.0f), kLydia);
             Check(hp.target == kPc && hl.target == kLydia && focused(hp) && !focused(hl), "a heal for the player keeps the focus multiplier");
+        }
+        {   // a companion's target gets no focus: at every rank his own attacker and the companion's foe score what they score at rank I
+            Snapshot s = base();
+            s.self.targetId = kOn; s.currentTargetId = kOn;
+            foeOf(s, kOn).targetId = s.self.id;
+            foeOf(s, kFought).targetId = kLydia; foeOf(s, kFought).targetIsCompanion = true;
+            allyOf(s, kLydia).targetId = kFought;
+            bool flat = true, onMine = false, onTheirs = false;
+            for (const auto& c : Generate(s, g, t).actions) {
+                if (c.target != kOn && c.target != kFought) continue;
+                const float one = ScoreOne(c, Mind{}, Profile{}, t, 1, 0.0f, nullptr);
+                flat = flat && ScoreOne(c, Mind{}, Profile{}, t, 3, 0.0f, nullptr) == one && ScoreOne(c, Mind{}, Profile{}, t, 5, 0.0f, nullptr) == one;
+                onMine = onMine || (c.target == kOn && one > 0.0f);
+                onTheirs = onTheirs || (c.target == kFought && one > 0.0f);
+            }
+            Check(flat && onMine && onTheirs, "no focus on a companion's target: no rank lifts it over his own attacker");
+        }
+        {   // a companion's duel counts once, and his own attacker keeps a place with five duels around him
+            const auto rel = [](std::uint32_t id, float dist) { Prune::FoeIn f; f.id = id; f.dist = dist; return f; };
+            Prune::FoeIn once = rel(1, 100.0f); once.companionTarget = true;
+            Prune::FoeIn both = once; both.onCompanion = true;
+            Check(Prune::FoeRelevance(both) == Prune::FoeRelevance(once), "relevance: a foe on a companion that the companion fights counts once");
+            std::vector<Prune::FoeIn> fs;
+            for (std::uint32_t i = 0; i < 5; ++i) { Prune::FoeIn f = rel(10 + i, 100.0f * static_cast<float>(i + 1)); f.onCompanion = true; f.companionTarget = true; fs.push_back(f); }
+            Prune::FoeIn me = rel(20, 900.0f); me.onMe = true; fs.push_back(me);   // farther than every duel
+            const auto top = Prune::TopFoes(fs);
+            Check(top == std::vector<std::size_t>{ 0, 1, 2, 3, 5 }, "relevance: the foe on the follower keeps a place with five companions' duels around him, the farthest duel gives it up");
+        }
+        {   // the player dying: the taunt goes to the foe that is on HIM. Two foes alike in all but whom they attack
+            const auto tauntOn = [&](float hpFrac, float loss, std::uint32_t at) {
+                Snapshot s = party(kPc);
+                Combatant twin = foeOf(s, kOn); twin.id = kFought; twin.targetId = kLydia;
+                foeOf(s, kFought) = twin;
+                allyOf(s, kPc).targetId = 0; allyOf(s, kLydia).targetId = 0;
+                auto& pl = allyOf(s, kPc); pl.hp = pl.hpMax * hpFrac; pl.lossPerSec = loss;
+                for (const auto& c : Generate(s, g, t).actions)
+                    if (c.family == Family::Taunt && c.target == at) return ScoreOne(c, Mind{}, Profile{}, t, 3, 0.0f, nullptr);
+                return 0.0f;
+            };
+            const float onPc = tauntOn(0.2f, 10.0f, kOn), onMate = tauntOn(0.2f, 10.0f, kFought), well = tauntOn(1.0f, 0.0f, kFought);
+            Check(onMate > 0.0f && onPc > onMate && onMate == well,
+                  "with the player dying, taunting his attacker beats taunting a companion's, which his death does not lift");
         }
         Check(ConsToken("on_ally") == "on_companion" && ConsToken("Player_Target") == "companion_target" && ConsToken("on_player") == "on_player_retired" &&
               ConsToken("threat") == "threat", "a tuning file's old consideration tokens still name their slots");

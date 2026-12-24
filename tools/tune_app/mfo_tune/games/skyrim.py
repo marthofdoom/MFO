@@ -172,8 +172,8 @@ class Skyrim:
             "block": "blocks", "bash": "bashes", "disengage": "breaks off a fight", "back_off": "backs away", "step": "steps aside",
             "drink_buff": "drinks a strengthening potion", "decast": "stops a spell early"}
     reasons = {"range": "how far away the foe is", "los": "whether he can see the foe", "threat": "how dangerous the foe is",
-               "on_me": "whether he is being attacked", "on_player": "whether you are being attacked", "on_ally": "whether a friend is being attacked",
-               "player_target": "who you are fighting", "current_target": "who he is already fighting", "finish": "a foe he can finish off",
+               "on_me": "whether he is being attacked", "on_player_retired": "an old setting that looks at nobody", "on_companion": "whether a companion is being attacked",
+               "companion_target": "who a companion is fighting", "current_target": "who he is already fighting", "finish": "a foe he can finish off",
                "affordable": "whether he has enough magicka or stamina", "mp_reserve": "keeping magicka in reserve", "cooldown": "how recently he did it",
                "variety": "not repeating himself", "self_hp": "his own health", "stamina": "his stamina", "stock": "how many potions he has left",
                "foe_count": "how many foes there are", "foes": "how many foes there are", "recipient_hp": "the health of the one to heal",

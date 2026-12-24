@@ -93,7 +93,8 @@ def main():
         check("rejects %s: %s" % (fn, line), V(fn, line + "\n"))
     for ln in ("mage:8.35.b=0.27", "8.35.b=0.27", "equip.ranged_dist.b=0.2", "equip.trade.w=2", "mage : equip.crossover = 0.3", "family.attack=+2", "scalar.schoolPeak=3",
                "attack.range.px5=0.5", "attack.0.zeroAbove=1", "--curve mage:8.35.floor=0.1", "--curve 'mage:8.35.floor=0.1'", "ATTACK.RANGE.a=1  # c", "mage:family.power_attack=2",
-               "spot.high_ground=1.2", "cast_offense.spot_sight.w=2"):
+               "spot.high_ground=1.2", "cast_offense.spot_sight.w=2",
+               "attack.companion_target.w=2", "attack.player_target.w=2", "taunt.on_ally.w=2", "taunt.on_player.w=2", "taunt.ON_COMPANION.w=2"):
         good("mage.txt", ln)
     for ln in ("healer:8.35.b=0.27", "mage:8.35.px6=1", "mage:8.35.p=1", "mage:scalar.nope=1", "mage:family.nope=1", "mage:family.attack=0", "mage:8.35.w=0", "spot.nope=1", "spot.firing=0",
                "mage:8.%d.a=1" % len(names.CONS),

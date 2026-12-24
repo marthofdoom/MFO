@@ -67,7 +67,7 @@ def sentence(profile, names, spec, old=None):
         return profile.acts.get(f, f.replace("_", " "))
 
     def reason(i):
-        c = names.CONS[int(i)] if i.isdigit() else i
+        c = names.CONS[int(i)] if i.isdigit() else names.cons_token(i)
         return profile.reasons.get(c, c.replace("_", " "))
 
     nums = "" if was is None else " (%g to %g)" % (was, new)

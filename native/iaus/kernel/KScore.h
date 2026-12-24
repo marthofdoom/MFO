@@ -109,13 +109,13 @@ namespace MFO::Iaus::Kernel {
                !K::IsNan(f.recipientTtl) && !K::IsNan(f.recipientHitsToDown) && !K::IsNan(f.meleeThreatDist) && !K::IsNan(f.threatTtl);
     }
 
-    // Focus relevance (section 5.2): heals or buffs the player (his death ends the game), or acts on a companion's
-    // target. Capped at one application.
+    // Focus relevance (section 5.2): heals or buffs the player (his death ends the game). Nothing against a foe: a companion's
+    // target gets none, or he would leave whoever is hitting him (marth 2026-12-23, the player is one companion).
     MFO_HD inline bool FocusRelevant(const CandidateCore& c) {
         const bool support = c.family == Family::CastHeal || c.family == Family::CastBuff ||
                              (c.family == Family::Scroll &&
                               (c.scrollOf == Family::CastHeal || c.scrollOf == Family::CastBuff));
-        return (support && c.f.recipientIsPlayer) || c.f.companionTarget;
+        return support && c.f.recipientIsPlayer;
     }
 
     MFO_HD inline std::size_t RankRow(std::uint8_t a_rank) {
