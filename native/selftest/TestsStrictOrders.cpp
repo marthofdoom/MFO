@@ -426,9 +426,10 @@ namespace MFO::SelfTest {
         }
 
         // THE OWNER'S PASS RULE for a movement leg (2026-12-23, MeasureStats.h RoughlyThere): the older arrival marks are data.
-        Judge::Leg Movement(const ORun& r, Judge::Leg a_marks, std::string& a_numbers) {
+        Judge::Leg Movement(const ORun& r, Judge::Leg a_marks, bool a_arrived, std::string& a_numbers) {
             if (a_marks == Judge::Leg::Invalid) return a_marks;
-            const bool setOff = r.walked > kT.stepMoved;
+            // kite counts its Travelling ticks in travelTicks, the other rows in phases[] (LegClock)
+            const bool setOff = Judge::Attempted(r.walked > kT.stepMoved, r.phases[APMF_API::kMovePhase_Travelling] > 0 || r.travelTicks > 0, a_arrived);
             const auto ruled  = Judge::Ruled(a_marks, setOff, r.startD, r.bestD);
             a_numbers = std::format("nearest {:.0f}u{}{}; ", r.bestD, setOff ? "" : " (no attempt)",
                                     a_marks == Judge::Leg::Fail ? " [marks missed]" : "") + a_numbers;
@@ -484,7 +485,7 @@ namespace MFO::SelfTest {
                 if (r.firstStep >= 0.0f) Residue("startDelay", r.firstStep, 1);
                 Residue("arriveError", stop / MO::kDefaultArriveR, 1);
                 auto text = nums(stop);
-                const auto ruled = Movement(r, verdict, text);
+                const auto ruled = Movement(r, verdict, true, text);
                 Part(a_id, r, name, ruled, text);
                 if (r.part == 3) {
                     r.clauses.push_back({ "4b RE-POINT IN FLIGHT", r.mark, std::format("[move] 0x{:08X} RE-POINT IN FLIGHT", a_id), {} });
@@ -495,7 +496,7 @@ namespace MFO::SelfTest {
             if (r.clock > limit) {
                 if (!cur) return Skip(a_id, r, "the order was not live at its time limit: " + nums(v.dist));
                 auto text = "not arrived inside the limit: " + nums(v.dist);
-                const auto ruled = Movement(r, Judge::Leg::Fail, text);
+                const auto ruled = Movement(r, Judge::Leg::Fail, false, text);
                 Part(a_id, r, name, ruled, text);
                 return NextAfterGo(a, r);
             }
@@ -687,7 +688,7 @@ namespace MFO::SelfTest {
                                                         r.walked, r.startD);
                 if (verdict == Judge::Leg::Invalid) return Skip(a_id, r, "there without the travel: " + nums);
                 auto text = nums;
-                const auto ruled = Movement(r, verdict, text);
+                const auto ruled = Movement(r, verdict, true, text);
                 Part(a_id, r, back ? "given back" : "run", ruled, text);
                 r.clauses.push_back({ back ? "back took over" : "run took over", r.mark, TookOver(a_id, r.gen), {} });
                 ++r.orders;
@@ -707,7 +708,7 @@ namespace MFO::SelfTest {
             if (r.clock <= limit) return;
             if (!cur) return Skip(a_id, r, "the order was not live at its time limit: " + nums);
             auto text = "not there inside the limit: " + nums;
-            const auto ruled = Movement(r, Judge::Leg::Fail, text);
+            const auto ruled = Movement(r, Judge::Leg::Fail, false, text);
             Part(a_id, r, back ? "given back" : "run", ruled, text);
             Close(a_id, r, {});
         }
@@ -782,7 +783,7 @@ namespace MFO::SelfTest {
                                                                                                  : "");
             }
             auto       text  = nums + rate;
-            const auto ruled = Movement(r, verdict, text);
+            const auto ruled = Movement(r, verdict, arrived, text);
             Part(a_id, r, "kite", ruled, text);
             if (!rate.empty()) r.summary += rate;   // Part keeps only the head of the numbers
             ++r.orders;

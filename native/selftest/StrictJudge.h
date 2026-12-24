@@ -8,7 +8,9 @@
 #include <cmath>
 #include <cstdint>
 #include <initializer_list>
+#include <map>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace MFO::SelfTest::Judge {
@@ -36,7 +38,8 @@ namespace MFO::SelfTest::Judge {
 
     // strict.free (field 2026-12-23): the fight after the order against the one before, in LANDED HITS POOLED over the session's runs
     // (the swing count misses combos: it said 7 to 3 where the hits were 13 to 19; one 15 s window alone swings widely, 5 to 2 hits).
-    // Unjudged = no baseline (under a_minPerMin before), or too low but resting on fewer than kFreeMinRuns runs: one run alone never fails.
+    // One pool per follower AND weapon kind (review F3): another's hits never hide one who stopped hitting.
+    // Unjudged = fewer than kFreeMinRuns runs (one run alone never passes or fails), or no baseline (under a_minPerMin before).
     inline constexpr int kFreeMinRuns = 2;
     struct FreePool { int runs = 0, before = 0, after = 0; float beforeSec = 0.0f, afterSec = 0.0f; };
     constexpr void AddFreeRun(FreePool& a_p, int a_before, float a_beforeSec, int a_after, float a_afterSec) {
@@ -48,9 +51,34 @@ namespace MFO::SelfTest::Judge {
     }
     [[nodiscard]] constexpr Rate FreeFight(const FreePool& a_p, float a_minPerMin, float a_share) {
         const float before = PerMinute(a_p.before, a_p.beforeSec);
-        if (before < a_minPerMin) return Rate::Unjudged;
-        if (PerMinute(a_p.after, a_p.afterSec) >= a_share * before) return Rate::Pass;
-        return a_p.runs < kFreeMinRuns ? Rate::Unjudged : Rate::Fail;
+        if (a_p.runs < kFreeMinRuns || before < a_minPerMin) return Rate::Unjudged;
+        return PerMinute(a_p.after, a_p.afterSec) >= a_share * before ? Rate::Pass : Rate::Fail;
+    }
+    using FreePools = std::map<std::pair<std::uint32_t, bool>, FreePool>;   // (follower, bow)
+    [[nodiscard]] inline FreePool& PoolOf(FreePools& a_pools, std::uint32_t a_follower, bool a_bow) { return a_pools[{ a_follower, a_bow }]; }
+    // The hit counter delivered nothing for this pool, before or after: the loud "not judged" line.
+    [[nodiscard]] constexpr bool NoHits(const FreePool& a_p) { return a_p.before == 0 && a_p.after == 0; }
+    // A first run that did deliver a baseline: not judged yet, and not an empty run either (once per pool; MeasureStats.h Priming).
+    [[nodiscard]] constexpr bool FirstOfPool(const FreePool& a_p) { return a_p.runs == 1 && a_p.before > 0; }
+
+    // The session's tally takes JUDGED legs only (review F5): a measured-but-unjudged leg is neither a pass nor a fail.
+    [[nodiscard]] constexpr bool CountsLeg(bool a_invalid, bool a_askFree, bool a_ownPoint, bool a_judged, bool a_failed) {
+        return !a_invalid && !a_askFree && a_ownPoint && (a_judged || a_failed);
+    }
+    // A strict row's run from its legs. a_unjudged: the row's own question (strict.free's fight after the order) got no verdict: never a PASS.
+    enum class RowEnd { Fail, Retry, Info, Pass };
+    [[nodiscard]] constexpr RowEnd EndOfRow(int a_failed, int a_passed, int a_unrun, int a_skipped, bool a_unjudged) {
+        if (a_failed) return RowEnd::Fail;
+        if (a_passed == 0) return RowEnd::Retry;
+        return a_unrun > 0 || a_skipped || a_unjudged ? RowEnd::Info : RowEnd::Pass;
+    }
+
+    // THE ATTEMPT of an ordered leg (review F2): he moved, AND the order was seen carrying him (a Travelling tick) or he arrived under it.
+    // 10 u of drift in a fight is not an order that started.
+    [[nodiscard]] constexpr bool Attempted(bool a_moved, bool a_travelled, bool a_arrived) { return a_moved && (a_travelled || a_arrived); }
+    // The order's own faults: the near rule never forgives these.
+    [[nodiscard]] constexpr bool OrderFault(bool a_dropped, std::string_view a_endWhy, bool a_replaced) {
+        return a_dropped || a_replaced || a_endWhy.starts_with("Harbinger ended") || a_endWhy.starts_with("the order never");
     }
 
     // strict.release: he moves or attacks within this long of the release (field 2026-12-23: 19 of 20 took 0.25 to 1.08 s, one 1.60 s with

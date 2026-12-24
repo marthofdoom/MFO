@@ -4801,6 +4801,48 @@ static void SelfTestJudgeRows() {
         J::FreePool one;
         J::AddFreeRun(one, 5, 15.0f, 2, 15.0f);
         row(J::FreeFight(one, 3.0f, 0.5f) == J::Rate::Unjudged, "free: one run alone (5 hits, then 2) never fails");
+        J::FreePool good;
+        J::AddFreeRun(good, 13, 15.0f, 19, 15.0f);
+        row(J::FreeFight(good, 3.0f, 0.5f) == J::Rate::Unjudged, "free: one run alone never passes either");
+        // review F3: two followers, one lands nothing after every order; his pool is his own
+        J::FreePools pools;
+        for (int i = 0; i < 3; ++i) {
+            J::AddFreeRun(J::PoolOf(pools, 1, false), 11, 15.0f, 11, 15.0f);
+            J::AddFreeRun(J::PoolOf(pools, 2, false), 11, 15.0f, 0, 15.0f);
+        }
+        row(J::FreeFight(J::PoolOf(pools, 1, false), 3.0f, 0.5f) == J::Rate::Pass && J::FreeFight(J::PoolOf(pools, 2, false), 3.0f, 0.5f) == J::Rate::Fail,
+            "free: one follower's hits do not hide another who stopped hitting");
+        row(J::PoolOf(pools, 1, true).runs == 0, "free: a bow has its own pool");
+        // review F5: a dead hit counter is never a pass
+        J::FreePool dead;
+        J::AddFreeRun(dead, 0, 15.0f, 0, 15.0f);
+        row(J::NoHits(dead) && !J::NoHits(good) && !J::FirstOfPool(dead) && J::FirstOfPool(good) && !J::FirstOfPool(pools[{ 1, false }]),
+            "free: no hit at all is the loud not-judged; only a first run with a baseline primes");
+        row(!J::CountsLeg(false, false, true, false, false) && J::CountsLeg(false, false, true, true, false) && J::CountsLeg(false, false, true, false, true) &&
+                !J::CountsLeg(true, false, true, true, false) && !J::CountsLeg(false, true, true, true, false) && !J::CountsLeg(false, false, false, true, false),
+            "tally: judged or failed legs only, never an unjudged one");
+        row(J::EndOfRow(0, 1, 0, 0, true) == J::RowEnd::Info && J::EndOfRow(0, 1, 0, 0, false) == J::RowEnd::Pass &&
+                J::EndOfRow(1, 1, 0, 0, true) == J::RowEnd::Fail && J::EndOfRow(0, 0, 0, 0, true) == J::RowEnd::Retry,
+            "free: a run whose fight after the order was not judged is never a PASS");
+        {
+            namespace C = MFO::SelfTest::Calc;
+            const auto& fr = *C::RepeatOf("strict.free");
+            C::Tally dry, primed;
+            for (int i = 0; i < C::kRepeatTuning.emptyRow; ++i) {
+                C::RunStarted(dry); C::RunEnded(dry, 1.0f);
+                C::RunStarted(primed); C::Priming(primed); C::RunEnded(primed, 1.0f);
+            }
+            row(C::Over(dry, fr) && !C::Over(primed, fr), "tally: unjudged runs close after emptyRow; a priming run does not count toward it");
+            for (int i = 0; i < 100; ++i) { C::RunStarted(primed); C::Priming(primed); C::RunEnded(primed, 1.0f); }
+            row(C::Over(primed, fr) != nullptr, "tally: priming is still bounded by the run limit");
+        }
+        // review F2: drift is not an attempt, and an order that never answered is the order's fault
+        row(!J::Attempted(true, false, false) && J::Attempted(true, true, false) && J::Attempted(true, false, true) && !J::Attempted(false, true, false),
+            "attempt: moved AND (a Travelling tick or an arrival)");
+        row(J::OrderFault(false, "the order never answered (ch.24 Held, phase Pending)", false) && J::OrderFault(true, "", false) &&
+                J::OrderFault(false, "Harbinger ended it", false) && J::OrderFault(false, "", true) && !J::OrderFault(false, "leg time up", false) &&
+                !J::OrderFault(false, "never arrived in time", false),
+            "order faults: never answered, dropped, ended, replaced; not a late arrival");
         J::FreePool all;
         J::AddFreeRun(all, 16, 15.0f, 13, 15.0f);
         J::AddFreeRun(all, 13, 15.0f, 19, 15.0f);
@@ -4880,8 +4922,9 @@ static void SelfTestJudgeRows() {
     {
         namespace B = MFO::BoundKeep;
         constexpr int R = 3;
-        const auto held = [](B::Served& a_s, std::uint32_t a_form, bool a_own, bool a_standing) {   // a force-hold, or none and a new rule
-            return B::Keeps(a_s, a_form, a_own, R, a_standing ? R : B::kNone, B::kNone);
+        constexpr B::Ask melee{ R, false }, ranged{ R, true }, none{};
+        const auto held = [&](B::Served& a_s, std::uint32_t a_form, bool a_own, bool a_standing) {   // a force-hold, or none and a new rule
+            return B::Keeps(a_s, a_form, a_own, melee, a_standing ? melee : none, none);
         };
         B::Served s;
         row(held(s, 1, false, true) && held(s, 1, false, true), "bound: the melee rule that already stood when he conjured the bow does not take it");
@@ -4892,15 +4935,28 @@ static void SelfTestJudgeRows() {
         row(!held(n, 1, false, false), "bound: a melee rule that has newly come true takes it at once");
         // Run A of 2026-12-23: sword in hand, the melee rule satisfied (no hold filed), the bow conjured, the same rule asks again.
         B::Served a;
-        row(B::Keeps(a, 1, false, R, B::kNone, R) && B::Keeps(a, 1, false, R, B::kNone, R) && a.priorRule == R,
+        row(B::Keeps(a, 1, false, melee, none, melee) && B::Keeps(a, 1, false, melee, none, melee) && a.prior == melee,
             "bound: a melee rule the sword already satisfied keeps the conjured bow (no hold)");
-        row(B::Keeps(a, 1, true, R, B::kNone, R) && !B::Keeps(a, 1, false, R, B::kNone, R), "bound: ... until the bow has served its own kind");
+        row(B::Keeps(a, 1, true, ranged, none, melee) && !B::Keeps(a, 1, false, melee, none, ranged), "bound: ... until the bow has served its own kind");
         B::Served o;   // its opposite: nothing asked before, or another rule did: the rule is new after the conjure
-        row(!B::Keeps(o, 1, false, R, B::kNone, B::kNone), "bound: no asking before the conjure = a new rule takes the bow");
+        row(!B::Keeps(o, 1, false, melee, none, none), "bound: no asking before the conjure = a new rule takes the bow");
         o = {};
-        row(!B::Keeps(o, 1, false, R, B::kNone, R + 1) && !B::Keeps(o, 1, false, R, B::kNone, R),
+        row(!B::Keeps(o, 1, false, melee, none, { R + 1, false }) && !B::Keeps(o, 1, false, melee, none, melee),
             "bound: another rule asked before the conjure = this one is new, on its later askings too");
-        row(!B::Stood(B::Served{}, B::kNone, B::kNone), "bound: no rule never counts as standing");
+        // review F4: the IAUS postures share one rank, so ranged then melee is a NEW want, by the last asking and by the hold alike
+        o = {};
+        row(!B::Keeps(o, 1, false, melee, none, ranged), "bound: the ranged posture asked before the conjure, melee asks after it = new");
+        o = {};
+        row(!B::Keeps(o, 1, false, melee, ranged, none), "bound: a ranged weapon's hold does not make the melee posture standing");
+        row(!B::Stood(B::Served{}, none, none), "bound: no rule never counts as standing");
+        // review F1: the reset takes the bound weapon's memory with it, so false-then-true is a new want
+        std::unordered_map<std::uint32_t, B::Ask> last{ { 7u, melee } };
+        std::unordered_map<std::uint32_t, B::Served> served;
+        row(B::Keeps(served[7u], 1, false, melee, none, melee), "bound: sword in hand, the rule stands: the bow is kept");
+        B::Forget(last, served, 7u);
+        row(!last.contains(7u) && !B::Keeps(served[7u], 1, false, melee, none, none), "bound: the rule turned false and true again = he lets the bow go");
+        B::Forget(last, served, 8u);
+        row(!served.contains(8u), "bound: forgetting a follower with no bound weapon makes no entry");
     }
     // strict.deny_staff / strict.bow_quiver (selftest/EquipJudge.h) on lines of the 12-22 Deck APMF.log (the Harbinger without S1 / S2).
     namespace E = MFO::SelfTest::EquipJudge;

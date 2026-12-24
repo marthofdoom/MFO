@@ -93,7 +93,7 @@ namespace MFO::SelfTest {
                 { "strict.stand_melee", "(any follower, any place) a one-hander is lent; stands on a point with a melee foe in contact, R 64 and R 32", Who::Melee, kMelee,
                   { { "free fight", Kind::Free, 0, 15 }, { "stand", Kind::Stand, 64, 20, false, true, 0.0f, false, true },
                     { "stand", Kind::Stand, 32, 20, false, true, 0.0f, true, true } } },   // R 32 in melee is a measurement
-                { "strict.keep", "(any follower, any place) one Stand order left alone for 30 s: FAIL past 500 (a Knight: under 90%)", Who::AsHeld, kMelee,
+                { "strict.keep", "(any follower, any place) one Stand order left alone for 30 s: he comes near the point (how far he strays is data)", Who::AsHeld, kMelee,
                   { { "kept", Kind::Stand, 64, 30, false, true, 0.90f, false, true } } },
                 { "strict.release", "(any follower, any place) a Stand order released with the foe at a distance: he fights again within 2.5 s", Who::Melee, kArcher,
                   { { "released", Kind::Release, 64, 6, false, true, 0.0f, false, true }, { "released", Kind::Release, 64, 6, false, true, 0.0f, false, true } } },
@@ -167,9 +167,10 @@ namespace MFO::SelfTest {
             float baseAtk = -1, baseDrift = -1;   // the first Free leg, per minute / units per second
             int   baseHits = 0;                   // the same leg's landed hits and the seconds they are counted over (strict.free)
             float baseSec = 0.0f;
+            bool  unjudged = false;               // the fight after the order got no verdict: the run is never a PASS
         };
         std::unordered_map<RE::FormID, SRun> g_sruns;
-        Judge::FreePool g_freePool;   // WORKER, this load: strict.free's landed hits over every judged run of the session
+        Judge::FreePools g_freePools;   // WORKER, this load: strict.free's landed hits, per follower and weapon, over its judged runs
 
         // A leg that needs the foe on him: a judged melee Free or Stand leg (never Release, never a bow).
         bool Contact(const SRun& r, const Leg& l) { return !r.bow && l.kind != Kind::Release && l.judge; }
@@ -485,7 +486,8 @@ namespace MFO::SelfTest {
                 r.endWhy = std::format("INVALID: {} shot(s) in the free fight, a baseline rate needs {}", s.shots, kT.baseShots);
             const bool invalid = r.endWhy.starts_with("INVALID") || r.combatEnd || r.endWhy.starts_with("the foe died");
             // THE OWNER'S PASS RULE for a movement leg (2026-12-23, MeasureStats.h RoughlyThere)
-            const bool there = order && Calc::RoughlyThere(s.fromStart > kT.stepMoved, std::hypot(s.startPos.x - r.pt.x, s.startPos.y - r.pt.y), s.bestD);
+            const bool tried = Judge::Attempted(s.fromStart > kT.stepMoved, s.phaseT[APMF_API::kMovePhase_Travelling] > 0.0f, s.arriveAt >= 0.0f);
+            const bool there = order && Calc::RoughlyThere(tried, std::hypot(s.startPos.x - r.pt.x, s.startPos.y - r.pt.y), s.bestD);
             if (order) LegResidue(r);
             if (invalid && r.redo < 2) {   // it measured the wrong thing: again (bounded)
                 ++r.redo;
@@ -508,6 +510,7 @@ namespace MFO::SelfTest {
                 note += std::format(" [a foe in reach only {:.1f}s: data]", s.reachT);
             const auto  no = [&](std::string x) { fail += (fail.empty() ? "" : "; ") + std::move(x); };
             bool judged = leg.judge;
+            bool primed = false;
             if (leg.kind == Kind::Free) {
                 if (r.leg == 0) {
                     if (!invalid) { r.baseAtk = rate; r.baseDrift = drift; r.baseHits = s.landed; r.baseSec = over; }
@@ -516,12 +519,16 @@ namespace MFO::SelfTest {
                     if (r.baseAtk < 0) { judged = false; note += " [NO BASELINE: the free fight before was not judged]"; }
                     if (r.baseDrift > 20.0f && drift < kT.freeShare * r.baseDrift) note += std::format(" [moves {:.0f} u/s, {:.0f} before the order: data]", drift, r.baseDrift);
                     if (!invalid && r.baseAtk >= 0) {   // landed hits, pooled over the session's runs (StrictJudge.h FreeFight)
-                        Judge::AddFreeRun(g_freePool, r.baseHits, r.baseSec, s.landed, over);
-                        const auto pooled = Judge::FreeFight(g_freePool, kT.minRate, kT.freeShare);
-                        const auto said   = std::format("landed hits pooled over {} run(s): {} in {:.0f}s ({:.1f}/min) after, {} in {:.0f}s ({:.1f}/min) before",
-                                                        g_freePool.runs, g_freePool.after, g_freePool.afterSec,
-                                                        Judge::PerMinute(g_freePool.after, g_freePool.afterSec), g_freePool.before, g_freePool.beforeSec,
-                                                        Judge::PerMinute(g_freePool.before, g_freePool.beforeSec));
+                        auto& pool = Judge::PoolOf(g_freePools, a_id, r.bow);
+                        Judge::AddFreeRun(pool, r.baseHits, r.baseSec, s.landed, over);
+                        const auto pooled = Judge::FreeFight(pool, kT.minRate, kT.freeShare);
+                        const auto said   = std::format("his landed hits pooled over {} run(s): {} in {:.0f}s ({:.1f}/min) after, {} in {:.0f}s ({:.1f}/min) before",
+                                                        pool.runs, pool.after, pool.afterSec, Judge::PerMinute(pool.after, pool.afterSec), pool.before,
+                                                        pool.beforeSec, Judge::PerMinute(pool.before, pool.beforeSec));
+                        if (Judge::NoHits(pool))
+                            spdlog::warn("[strict] {:08X} {} NOT JUDGED: no landed hit was counted before or after the order over {} run(s): the hit counter delivers "
+                                         "nothing", a_id, t.id, pool.runs);
+                        primed = Judge::FirstOfPool(pool);
                         if (pooled == Judge::Rate::Fail) no(said);
                         else {
                             if (pooled == Judge::Rate::Unjudged) judged = false;
@@ -575,11 +582,11 @@ namespace MFO::SelfTest {
                 if (leg.info) judged = false;
                 // THE VERDICT IS THE OWNER'S RULE: the older marks (inside share, max, rate, arrival time) are data. A release leg's own
                 // question (does he fight again, is the order gone) and the order's own faults stay as they were.
-                const bool faults = s.dropped || r.endWhy.starts_with("Harbinger ended") || s.genChanges > static_cast<std::uint32_t>(s.repointsN);
+                const bool faults = Judge::OrderFault(s.dropped, r.endWhy, s.genChanges > static_cast<std::uint32_t>(s.repointsN));
                 if (leg.kind == Kind::Stand && !faults) {
                     if (!fail.empty()) note += " [marks missed: " + fail + "]";
                     fail = there ? std::string{}
-                                 : std::format("{} (nearest {:.0f}u, moved {:.0f}u)", s.fromStart > kT.stepMoved ? "he never came near" : "no attempt",
+                                 : std::format("{} (nearest {:.0f}u, moved {:.0f}u)", tried ? "he never came near" : "no attempt",
                                                s.bestD, s.fromStart);
                     judged = true;
                 } else if ((!leg.judge || leg.info) && !s.dropped && !fail.empty()) {
@@ -597,8 +604,10 @@ namespace MFO::SelfTest {
             else if (!fail.empty()) ++r.failed;
             else if (judged) ++r.passed;
             else ++r.measured;
-            // the session's counted legs: a movement leg with its own point, and strict.free's fight after the order
-            if (!invalid && !leg.askFree && (order ? !r.ownSpot : r.leg > 0)) Repeat::Leg(t.id, fail.empty());
+            // the session's counted legs, JUDGED ones only: a movement leg with its own point, and strict.free's fight after the order
+            if (Judge::CountsLeg(invalid, leg.askFree, order ? !r.ownSpot : r.leg > 0, judged, !fail.empty())) Repeat::Leg(t.id, fail.empty());
+            else if (primed) Repeat::Priming(t.id);
+            if (!order && r.leg > 0 && !invalid && !judged && fail.empty()) r.unjudged = true;
             spdlog::info("[strict] RESULT {} leg {}/{} '{}' R={:.0f}: {}{}{} | {:08X} {} {} | {} | {} | end: {}", t.id, r.leg + 1, t.legs.size(), leg.what, leg.radius, v,
                          fail.empty() ? std::string{} : " (" + fail + ")", note, a_id, r.bow ? "bow" : "melee", r.hands, FoeLine(s, order ? "the spot" : "him", a_id),
                          extra, r.endWhy);
@@ -629,12 +638,14 @@ namespace MFO::SelfTest {
         Step VerdictOf(SRun& r) {
             auto text = r.hands + " | " + r.summary;
             if (text.size() > 900) text.resize(900);   // 'MFST' evidence is bounded
-            if (r.failed) return Step::Fail(std::move(text));
-            if (r.passed == 0) return Step::Retry("no leg could be judged: " + text);
-            if (const int unrun = static_cast<int>(Tests()[r.test].legs.size()) - r.leg; unrun > 0)
-                return Step::Info(std::format("{} passed, {} skipped, {} legs not run: ", r.passed, r.skipped, unrun) + text);
+            const int  unrun = static_cast<int>(Tests()[r.test].legs.size()) - r.leg;
+            const auto end   = Judge::EndOfRow(r.failed, r.passed, unrun, r.skipped, r.unjudged);
+            if (end == Judge::RowEnd::Fail) return Step::Fail(std::move(text));
+            if (end == Judge::RowEnd::Retry) return Step::Retry("no leg could be judged: " + text);
+            if (end == Judge::RowEnd::Pass) return Step::Pass(std::move(text));
+            if (unrun > 0) return Step::Info(std::format("{} passed, {} skipped, {} legs not run: ", r.passed, r.skipped, unrun) + text);
             if (r.skipped) return Step::Info(std::format("{} passed, {} skipped: ", r.passed, r.skipped) + text);
-            return Step::Pass(std::move(text));
+            return Step::Info("NOT JUDGED: the fight after the order got no verdict: " + text);
         }
 
         Step StepStrict(Ctx& c, int a_test) {

@@ -143,6 +143,9 @@ namespace MFO::SelfTest::Calc {
         a_t.sec += a_sec;
         a_t.empty = a_t.counted == a_t.atStart ? a_t.empty + 1 : 0;
     }
+    // A run that gave data toward a later verdict (strict.free's first run of a pool): no counted leg, yet not an empty run. MaxRuns and
+    // testSec still bound it.
+    constexpr void Priming(Tally& a_t) { a_t.atStart = -1; }
     constexpr void Leg(Tally& a_t, bool a_pass) {
         ++a_t.counted;
         ++(a_pass ? a_t.passed : a_t.failed);

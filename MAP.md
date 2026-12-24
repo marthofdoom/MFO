@@ -2244,12 +2244,13 @@ Cast{Self,Player,Target}→`CastOn` / Equip{Ranged,Melee} / Flee→`Packages::Re
   `cast/Equip.cpp BoundWeaponInHand` (over `Logistics::LiveBoundWeapons`). `EquipWeapon` reads it first: a bound weapon of the
   rule's kind satisfies it; of the other kind only a rule that already stood, and only until the bound weapon has served its own
   kind once (`cast/BoundKeep.h`, host-tested). **What counts as a rule that already stood: `BoundKeep::Stood`, one function** --
-  the force-hold's rule (`g_forcedWeapon` rule index) OR the rule that asked last before the bound weapon was first seen
-  (`Served::priorRule`, field 2026-12-23: a satisfied rule files no hold, so the bow was thrown away 194 ms after the spell). The
-  asking is recorded by `EquipWeapon` on every road in `g_lastEquipAsk` (worker-serial, no lock) and dropped by
-  `ReleaseForcedWeapon` (dismissal, combat end), `UnrankForcedHold`, `ReconcileForcedWeapon` (the equip rule known false, no hold
-  needed) and `ClearForcedWeapons` (load / revert). **What breaks:** a road that ends an equip rule without dropping it makes a
-  later rule of that index read as old; `act.equip_silver` does not record an asking. Any other want LETS IT GO (`letBoundGo`): a
+  the force-hold's rule OR the rule that asked last before the bound weapon was first seen, each as `BoundKeep::Ask` = rule index
+  AND weapon kind (the IAUS postures share one rank; the hold's kind is its right weapon's, else its left's)
+  (`Served::prior`, field 2026-12-23: a satisfied rule files no hold, so the bow was thrown away 194 ms after the spell). The
+  asking is recorded by `EquipWeapon` on every road in `g_lastEquipAsk` (worker-serial, no lock) and reset, together with
+  `Served::prior`, by the ONE helper `ForgetEquipAsk` (`BoundKeep::Forget`), called from `ReleaseForcedWeapon` (dismissal, combat end), `UnrankForcedHold`, `ReconcileForcedWeapon` (the equip rule known false, no hold
+  needed); `ClearForcedWeapons` (load / revert) clears both maps. **What breaks:** a road that ends an equip rule without calling `ForgetEquipAsk` makes
+  it read as old when it comes back; a table row moved to that index with the same kind also reads as the same rule; `act.equip_silver` does not record an asking. Any other want LETS IT GO (`letBoundGo`): a
   posted unequip, which ends the effect in the engine (BoundItemEffect's ActorInventoryEvent sink), and `Logistics::NoteBoundLetGo`,
   so `LiveBoundWeapons` (every reader, rule 1b included) leaves it out until the effect is over. The B41
   re-send skips the hand it took, and `ReconcileForcedWeapon` releases the ch.15 claim of the displaced weapon instead of
@@ -9615,10 +9616,10 @@ and removes only what it added, and logs which tests are still pending. User doc
 closure that posts itself every frame (`Frame`; started by `Measure::Tick` from `Runner.cpp`, again after a `MainThread::Clear`), plus a passive
 `TESHitEvent` sink. Tags `[hit] [own-guard] [push] [weapon-out] [no-start] [foe-cover] [measure]`; numbers in its `kM` table. `MeasureStats.h` = the
 pure parts (spread, line budget, movement pass rule, pick order `PickRank`, refusal budget, repeat plan, on-screen message and end rules, cover
-heights, sampler faults, player top-up mark, `[no-start]` minimum wait; harness `MeasureStatsRows`). The sink also counts each follower's LANDED hits (`Measure::LandedHits`, any thread): `strict.free`'s rate, pooled over the session in `TestsStrict.cpp g_freePool` (`Judge::FreeFight`). The judges' limits live beside their pure rules (`StrictJudge.h` `kReleaseInSec`, `kFreeMinRuns`, `OutOfTime`; `MeasureStats.h` `kNearU` / `kTowardU`); to retune one edit it there. `Repeat.{h,cpp}` = the session's repeats of the strict
+heights, sampler faults, player top-up mark, `[no-start]` minimum wait; harness `MeasureStatsRows`). The sink also counts each follower's LANDED hits (`Measure::LandedHits`, any thread): `strict.free`'s rate, pooled per follower and weapon over the session in `TestsStrict.cpp g_freePools` (`Judge::PoolOf` / `FreeFight`). Only JUDGED or failed legs feed `Repeat::Leg` (`Judge::CountsLeg`); a first run of a pool with a baseline is `Repeat::Priming` (not an empty run). The judges' limits live beside their pure rules (`StrictJudge.h` `kReleaseInSec`, `kFreeMinRuns`, `OutOfTime`; `MeasureStats.h` `kNearU` / `kTowardU`); to retune one edit it there. `Repeat.{h,cpp}` = the session's repeats of the strict
 movement tests (worker only). `MeasureRays.cpp` = `dev.ray_census`. TO ADD A MEASURE: a member of `Watch`, filled in `Frame`, written with `Emit`.
 **What breaks:** `HitData` is read on the hit's own thread and on 1.6.1170 only (`process->middleHigh->lastHitData`, verified in the executable);
-`strict.free` reads the hit sink's count, which covers only actors the sampler watches (`g_wanted`); `RunNote`'s Started must pass the drive's point (`Concealment.cpp`) or a run is never "near"; a strict leg's counted verdict feeds `Repeat::Leg` (a new verdict path must call it or the test never closes by count, only by runs);
+`strict.free` reads the hit sink's count, which covers only actors the sampler watches (`g_wanted`); `RunNote`'s Started must pass the drive's point (`Concealment.cpp`) or a run is never "near"; a strict leg's counted verdict feeds `Repeat::Leg` (a new verdict path must call it or the test never closes by count, only by runs); a change to a non-repeated test's judging needs a one-shot retest marker in `Runner.cpp` (newest `_retest.1223`);
 `Runner.cpp` orders picks by `Repeat::Rank`. `Frame` is the MAIN thread: it must never call into worker-only state (`cast/`'s `g_castLock` is one);
 read it in `Measure::Tick` (worker) and publish it (`g_casting`). The one write is `TopUpPlayer` (after `Measure::SessionOn`). No decision, no
 movement and no save reads any of it. Open backlog: MFO-B1150, B1151.
