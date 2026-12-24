@@ -573,7 +573,10 @@ namespace Sim {
         [[nodiscard]] virtual std::uint64_t Pending() const { return 0; }   // what the policy itself still holds back and will do later (Digest.h): 0 = nothing
     };
 
-    inline void (*&ProfileHook())(Profile&) { static void (*h)(Profile&) = nullptr; return h; }   // weight overrides for every follower (Tune.h)
+    inline void (*&ProfileHook())(Profile&) { static void (*h)(Profile&) = nullptr; return h; }   // weight overrides for every follower (Tune.h); under g_matesBase for the subject alone
+    inline void (*&MateProfileHook())(Profile&) { static void (*h)(Profile&) = nullptr; return h; }   // ... and the base arm's weights for everybody else
+    // whose table decides for controller ci, asked by a policy that plays `run`: the subject (ctl 0) plays it, under g_matesBase everybody else the base arm's
+    [[nodiscard]] inline const Tuning& TableFor(int ci, const Tuning& run) { return g_matesBase && ci != 0 ? *BaseTuning() : run; }
 
     struct IausPolicy : Policy {
         const Tuning* T = ActiveTuning();
@@ -581,6 +584,7 @@ namespace Sim {
         // Decide for the served follower and act on it. `forced` (oracle): fire this candidate instead of the decision's.
         void Serve(Fight& F, int ci) override { Served sv; ServeWith(F, ci, sv); }
         void ServeWith(Fight& F, int ci, Served& sv) {
+            const Tuning* const T = &TableFor(ci, *this->T);
             Ctl& c = F.ctl[static_cast<std::size_t>(ci)]; Body& x = F.b[static_cast<std::size_t>(c.body)]; Tally& t = F.t; const bool subj = ci == 0;
             if (ServiceRun(F, ci)) return;   // card G3: while a hide run or its hold stands his scan is skipped (Concealment::Service); a run ends when he goes down
             if (!Fight::Up(x)) return;
@@ -673,8 +677,8 @@ namespace Sim {
         }
     };
 
-    // THE PLAYER'S BRAIN (g_playerFollower): the follower's own, on the table the game ships, WHATEVER is served beside him: a table under search, the gambit rows, the oracle.
-    // So two arms differ by the followers alone. TO GIVE HIM ANOTHER TABLE: here (and World.h TableOf).
+    // THE PLAYER'S BRAIN (g_playerFollower): the follower's own, WHATEVER is served beside him: a table under search, the gambit rows, the oracle. Its table is a mate's, the base arm's
+    // (g_matesBase, TableFor above), so two arms differ by the subject alone; without that switch the compiled one, as set here.
     [[nodiscard]] inline IausPolicy& PlayerBrain() { thread_local IausPolicy p; p.T = &DefaultTuning(); return p; }
     // THE ROUND ROBIN, the one place: one follower a tick of the pump. The player takes no tick of theirs (the game's scheduler does not serve him, so a follower waits for no longer than in
     // the game). His own turn comes as often as a follower's in a party with one more in it: every n + 1 ticks beside n followers (World.h LapTicks).

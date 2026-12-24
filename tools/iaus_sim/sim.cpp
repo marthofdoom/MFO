@@ -890,7 +890,7 @@ static int RealMain(int argc, char** argv) {
     int disengageReport = 0, stealLab = 0;
     Loot::Opts lootOpts; std::string lootList;   // SIM V4 batch L
     std::string envFile, envSet, envClass; bool envTest = false, spotTest = false, modeCover = false, modeTest = false, digestTest = false; ModeOpts modeOpts; int modeRun = 0; GenRun gen; bool envList = false, pathGate = false; int pathReport = 0, pathOracle = 0, soloWalk = 0;   // SIM V4
-    std::vector<std::string> curveSpecs;
+    std::vector<std::string> curveSpecs, baseCurves; std::string baseSets, baseRows; bool matesSame = false;
     int potCalibN = 0; std::string potWorthPath, postureDefault, gearFile, gearReport, gearList, gearFlip;
     const char* listPath = nullptr; const char* cmp = nullptr; const char* outBase = nullptr; std::uint64_t seed = 1; int fights = 8, threads = 8; bool optPrefix = false; bool tauntVisible = true, engineCasts = true, estimates = true, scrollRoad = false, g10Sticky = false, legacy = false, mech = false, printClasses = false, printChoosable = false, oracle = false; std::string only, scenario; OracleCfg oc; int trace = -1; std::string jsonPath, label, sets, opt, rowsText, printRows, sneakProfile; bool noJson = false, listParams = false, listUses = false, optRows = false; bool utilGiven = false, kitsGiven = false, protGiven = false, utilTest = false, costTest = false, shipTest = false, gearTest = false; bool fightsGiven = false; bool noClassRulings = false; int optFights = 0, optPasses = 2, rowCap = 5, rowEvals = 500, headlineOracle = 0, classOracle = -1, gapScen = 2, gapLuck = 1, ratingN = -1; bool ratingOnly = false, gapDump = false, spellRegret = false, gapIausOnly = false; std::vector<std::string> altSets; int logiN = 0, logiK = 8; std::string logiPolicy = "baseline"; std::string logiUses; bool logiScore = false; int declineN = 0, damageN = 0;
     bool printShipped = false; for (int i = 1; i < argc; ++i) printShipped |= !std::strcmp(argv[i], "--print-shipped");
@@ -1106,6 +1106,10 @@ static int RealMain(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--no-json")) noJson = true;
         else if (!std::strcmp(argv[i], "--curve") && i + 1 < argc) curveSpecs.push_back(argv[++i]);   // per-class curves: <class>:<family>.<cons>.<param>=<v> | <class>:scalar.<name>=<v>
         else if (!std::strcmp(argv[i], "--set") && i + 1 < argc) { if (!sets.empty()) sets += ","; sets += argv[++i]; }
+        // THE BASE ARM'S TABLE (Data.h g_matesBase, iaus-sim-v4.md 39.3): every --set, --curve and --rows before --base-ends; what follows is the candidate, on top of it. The last marker stands. No marker = the
+        // compiled table. --mates same: the whole party plays the candidate (a report's question, tune_driver.py).
+        else if (!std::strcmp(argv[i], "--base-ends")) { baseSets = sets; baseCurves = curveSpecs; baseRows = rowsText; }
+        else if (!std::strcmp(argv[i], "--mates") && i + 1 < argc) { const std::string v = argv[++i]; if (v != "base" && v != "same") { std::fprintf(stderr, "--mates base|same\n"); return 2; } matesSame = v == "same"; }
         else if (!std::strcmp(argv[i], "--opt") && i + 1 < argc) opt = argv[++i];
         else if (!std::strcmp(argv[i], "--opt-passes") && i + 1 < argc) optPasses = std::atoi(argv[++i]);
         else if (!std::strcmp(argv[i], "--opt-class") && i + 1 < argc) g_optClass = argv[++i];
@@ -1163,6 +1167,9 @@ static int RealMain(int argc, char** argv) {
         return 0; }
     ActiveTuning() = &Tune().t; ProfileHook() = &ApplyWeights; PackageHook() = &ApplyPackage;
     if (utilGiven && g_utilMode == UtilMode::V1) { if (!kitsGiven) g_kitsAny = false; if (!protGiven) g_protectorFights = false; Tune().t.worth.buffTypeRule = 0.0f; }   // --utility v1 = today's J: main's kits, Drink and natural fights too, and IAUS without the per-type buff rule (iaus/ConsumableWorth.h WorthTable "BUFF TYPES"; a --set worth.buffTypeRule below still names it)
+    if (matesSame) { baseSets = sets; baseCurves = curveSpecs; baseRows = rowsText; }
+    if (!baseSets.empty() && !ParseSets(baseSets.c_str())) return 2;
+    BaseTune() = Tune(); BaseTuning() = &BaseTune().t; MateProfileHook() = &ApplyBaseWeights;   // the whole list below starts with the same tokens, so the run's own table is what it always was
     if (!sets.empty() && !ParseSets(sets.c_str())) return 2;
     if (g_utilMode == UtilMode::Team && !UtilityOrderOk(g_util)) { std::fprintf(stderr, "REFUSED: a --set util.* table out of marth's order (Oracle.h UtilityOrderOk: winFlat > playerHp + selfUp + allyUp + partyHp + res, deadCap > 0, deadCap < winFlat, deadCap <= removed, selfUp > allyUp, all >= 0)\n"); return 2; }
     if (!KitDrawsOk(g_kitDraws)) { std::fprintf(stderr, "REFUSED: a --set kit.* table out of range (Setup.h KitDrawsOk: 0 <= share <= 1, 1 <= countLo <= countHi, 0 <= resists <= 5)\n"); return 2; }
@@ -1195,13 +1202,18 @@ static int RealMain(int argc, char** argv) {
     if (!Detect::ApplyProfile(Dm, sneakProfile)) { std::fprintf(stderr, "unknown --sneak-profile '%s' (vanilla | steep | lorerim-like | list)\n", sneakProfile.c_str()); return 2; }
     const Data& D = Dm;
     std::vector<SimClass> allClasses = legacy ? LegacyClasses() : RealClasses(mech);
-    if (!rowsText.empty()) { const auto eq = rowsText.find('='); bool ok = eq != std::string::npos; std::vector<GRow> rows;
-        if (ok) ok = ParseRows(rowsText.substr(eq + 1), rows); bool found = false;
-        if (ok) for (SimClass& c : allClasses) if (c.name == rowsText.substr(0, eq)) { c.rows = rows; c.defaults = "lab"; found = true; }
-        if (!ok || !found) { std::fprintf(stderr, "bad --rows (use <class>=<cond>|<act>|<param>|<role>|<cooldown>;...)\n"); return 2; } }
+    const auto giveRows = [](const std::string& text, std::vector<SimClass>& cells) { if (text.empty()) return true; const auto eq = text.find('='); bool ok = eq != std::string::npos; std::vector<GRow> rows;
+        if (ok) ok = ParseRows(text.substr(eq + 1), rows); bool found = false;
+        if (ok) for (SimClass& c : cells) if (c.name == text.substr(0, eq)) { c.rows = rows; c.defaults = "lab"; found = true; }
+        return ok && found; };
+    {   if (!giveRows(rowsText, allClasses)) { std::fprintf(stderr, "bad --rows (use <class>=<cond>|<act>|<param>|<role>|<cooldown>;...)\n"); return 2; } }
     if (!printRows.empty()) { for (const SimClass& c : allClasses) if (c.name == printRows) { std::vector<GRow> cur; bool any = false; for (const GRow& r : c.rows) any |= r.applied; for (const GRow& r : c.rows) if ((r.applied || !any) && (g_taunt || r.act != "act.taunt")) cur.push_back(r); std::printf("%s\n", RowsText(cur).c_str()); } return 0; }
     const std::vector<SimClass> t1(allClasses.begin(), allClasses.begin() + 3);
-    if (!legacy) { const auto live = g_curveTable; g_curveTable = MFO::Iaus::ClassCurves::Defaults(); g_playerCells = RealClasses(mech); g_playerCells.resize(3); g_curveTable = live; }   // the player's cells: no --curve and no --rows reaches them
+    if (!legacy) { const auto live = g_curveTable; g_curveTable = MFO::Iaus::ClassCurves::Defaults(); g_playerCells = RealClasses(mech); g_playerCells.resize(3); g_curveTable = live; }   // the player's cells without g_matesBase: no --curve and no --rows reaches them
+    {   // the base arm's class table (Setup.h g_baseCells): the same builder on the base's curves, copied from the base's shared curves, and its rows
+        const auto live = g_curveTable; const auto edited = g_curveConsEdited; std::string err; g_curveTable = MFO::Iaus::ClassCurves::Defaults();
+        if (!baseCurves.empty() && !ApplyCurveSpecs(baseCurves, BaseTune().t, err)) { std::fprintf(stderr, "%s\n", err.c_str()); return 2; }
+        g_baseCells = legacy ? LegacyClasses() : RealClasses(mech); g_curveTable = live; g_curveConsEdited = edited; if (!giveRows(baseRows, g_baseCells)) { std::fprintf(stderr, "bad --rows before --base-ends\n"); return 2; } }
     if (printClasses) { PrintClassTable(allClasses); return 0; }
     if (printChoosable) { std::string l; for (const SimClass& c : allClasses) if (c.choosable) l += (l.empty() ? "" : ",") + c.name; std::printf("%s\n", l.c_str()); return 0; }
     if (costTest) return RunCostTest(D, allClasses);   // CostTest.h

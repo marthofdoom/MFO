@@ -5,6 +5,7 @@
 //   fills     each fill hides its own facts and no other's; casting is told on its own switch
 //   guard     what a hit behind the guard costs on the three rule sets and what costs nothing; the empty meter; whose posture meter a world plays
 //   player    the player as one more follower: how he is built, who counts him, whose table he plays, what stays his (iaus-sim-v4.md 39)
+//   base      only the subject plays the candidate: values, weights, class rows, an oracle beside him (g_matesBase; the player rows above are played without it)
 //   leash     the radius from his confidence against numbers worked out by hand from Confidence.h; every number of the game reaches its reader
 // The switches are set and put back here, so the answer does not depend on --ship. TO ADD A SWITCH OR A NUMBER: a row that turns it and sees its reader move.
 #include "iaus_sim/ModeAccept.h"
@@ -17,6 +18,7 @@ namespace Sim {
         const auto near = [](double a, double b, double e) { return std::fabs(a - b) <= e; };
         const auto keep = std::make_tuple(g_sneakInCombat, g_hideRoad, g_stealthG1, g_fillArmor, g_fillHit, g_fillLoss, g_fillSpells, g_fillCasting, g_leashModel, g_chaseMin, g_chaseMax, g_leashMin, g_leashMax, g_classLeash);
         const auto keep2 = std::make_tuple(g_aversionConjurer, g_aversionHealer, g_aimArcher, g_aimScout, g_aimWitchhunter, g_aimRanger, g_aimJaqspur, g_blockHold, g_tauntDuration, g_suppressWindow, g_v3, g_t2);
+        const bool mates0 = g_matesBase; g_matesBase = false;
         const auto keep3 = std::make_tuple(g_blockStamina, g_blockStaggerTerm, g_guardBreak, g_posture, g_ownGuard, g_ownGuardHold, g_ownGuardAsk);
         g_fillArmor = g_fillHit = g_fillLoss = g_fillSpells = g_fillCasting = true; g_chaseMin = 600; g_chaseMax = 3000; g_leashMin = 512; g_leashMax = 4000; g_classLeash = 0.5f; g_leashModel = 1; g_v3.chase = true; g_t2.c8 = g_t2.range = g_t2.block = true; g_suppressWindow = 1.5f; SetStealthLevel(3);
         const std::vector<SimClass> t1(classes.begin(), classes.begin() + 3);
@@ -210,6 +212,34 @@ namespace Sim {
             {   FightSpec fs; fs.cls = &kn; fs.seed = 5; fs.foes = { { 0, { 0, 0 } } }; fs.playerPotions = 1; g_playerFollower = true; const Fight F = BuildFight(D, fs, t1); row("a scenario that names his bag names his health potions", F.ctl.back().book.kit.potionsHealth == 1); }
             g_playerFollower = pf; g_ownGuard = own; g_followerDeath = death; g_mortalKnown = mortal; g_costCurve = curve; g_v3.chase = chase; }
 
+        // ── what the engine and the kit give him, each at its reader (MFO-B1156, the gaps of the review's F2) ──
+        const bool pf0 = g_playerFollower; g_playerFollower = true; const SimClass& kn2 = cls("knight");
+        const auto party = [&](std::uint64_t s) { for (;; ++s) { Fight F = fight(kn2, s); if (F.Followers().size() >= 2) return F; } };   // the subject, a mate and the player
+        {   const bool cons = g_consumables; g_consumables = true; bool gold = true; int his = 0, mates = 0; for (std::uint64_t s = 1; s <= 30; ++s) { const Fight F = party(s * 100); const auto kit = [&](const Ctl& c) { gold = gold && c.book.kit.gold >= 50.0f; int k = 0; for (const auto& p : c.book.kit.buff) k += p.count > 0; return k; }; his += kit(F.ctl.back()); mates += kit(F.ctl[1]); } g_consumables = cons;
+            row("his kit is filled like a mate's: gold, buff potions", gold && his > 0 && 2 * his > mates); }
+        {   Data Q = D; Q.poise.on = true; Q.poise.immuneNpc = 0; Q.poise.immunePc = 3; const auto again = [&](bool him, double wait) { Fight F = party(3); F.D = &Q; Body& x = him ? F.b[0] : F.b[static_cast<std::size_t>(F.ctl[1].body)]; F.Stagger(x, 0.5f, nullptr); F.now += wait; F.Stagger(x, 0.5f, nullptr); return x.staggerUntil > F.now; };
+            row("the posture mod's own immunity for the player is his: no new stagger for that long, a mate's figure is another", !again(true, 1.0) && again(true, 4.0) && again(false, 1.0)); }
+        {   Data Q = D; Q.poise.on = false; Q.rules.diffToPC = 1; Q.rules.diffByPC = 1; Data Q2 = Q; Q2.rules.diffToPC = 2; Q2.rules.diffByPC = 0.5f; const SimSpell* bolt = nullptr; for (const SimSpell& s : D.foeSpells) if (!bolt && s.dmg > 0 && !s.ctrl) bolt = &s;
+            const auto loss = [&](const Data& d, bool him, bool hit, bool spell) { Fight F = party(3); F.D = &d; Body& x = him ? F.b[0] : F.b[static_cast<std::size_t>(F.ctl[1].body)]; Body& o = foeOf(F); for (Body* z : { &x, &o }) z->c.hp = z->c.hpMax = 1e6f; Body& a = hit ? o : x; Body& v = hit ? x : o; if (spell) F.SpellHit(a, *bolt, v, false); else (void)F.Physical(a, v, 40, false, false, false); return 1e6 - static_cast<double>(v.c.hp); };
+            bool ok = bolt != nullptr; for (const bool spell : { false, true }) if (ok) { const double in = loss(Q, true, true, spell), out = loss(Q, true, false, spell); ok = in > 0 && out > 0 && near(loss(Q2, true, true, spell), 2 * in, 0.2) && near(loss(Q2, true, false, spell), 0.5 * out, 0.2) && loss(Q2, false, true, spell) == loss(Q, false, true, spell) && loss(Q2, false, false, spell) == loss(Q, false, false, spell); }
+            row("the difficulty multipliers are his: a blow and a spell on him, a blow and a spell of his, none of a mate's", ok); }
+        {   const auto hook = PackageHook(); PackageHook() = +[](Ctl& c) { c.powerShare = 0.77f; }; const Fight F = party(3); PackageHook() = hook; bool others = true; for (std::size_t i = 1; i < F.ctl.size(); ++i) others = others && F.ctl[i].powerShare != 0.77f; row("a class package under search reaches the subject and nobody else, the player neither", F.ctl[0].powerShare == 0.77f && others); }
+        {   Fight F = party(3); F.SetArena(); OraclePolicy O; Fight G = O.Stream(F, 5, 0); IausPolicy P; OraclePolicy::RunFor(G, P, G.now + 5.0); row("in an oracle's rollout he decides for himself as in the fight", G.split && G.ctl.back().mind.decidedAt > F.ctl.back().mind.decidedAt); }
+
+        // ── the base arm's table: only the subject plays the candidate (Data.h g_matesBase) ──
+        {   g_matesBase = true; const Tuning *const live = ActiveTuning(), *const base = BaseTuning(); const auto hook = ProfileHook(), mhook = MateProfileHook(); const auto cells = g_baseCells, his = g_playerCells; g_baseCells = classes; g_playerCells = t1;
+            static Tuning cand; cand = *live; for (float& w : cand.actionWeight) w *= 0.5f;
+            const auto scores = [&]() { std::array<std::vector<float>, 3> o; Fight F = party(5); const int ci[3] = { 0, 1, static_cast<int>(F.ctl.size()) - 1 }; for (int i = 0; i < 3; ++i) { Served sv; IausPolicy P; (i == 2 ? PlayerBrain() : P).ServeWith(F, ci[i], sv); for (const Scored& q : sv.d.ranked) o[static_cast<std::size_t>(i)].push_back(q.score); } return o; };
+            const auto r0 = scores(); ActiveTuning() = &cand; const auto r1 = scores(); { const Fight F = party(5); row("the candidate's values: the subject decides by them, a mate and the player do not", !r0[0].empty() && !r0[1].empty() && !r0[2].empty() && r1[0] != r0[0] && r1[1] == r0[1] && r1[2] == r0[2] && &TableOf(F.b[static_cast<std::size_t>(F.ctl[0].body)]) == &cand && &TableOf(F.b[static_cast<std::size_t>(F.ctl[1].body)]) == base && &TableOf(F.b[0]) == base); }
+            {   const auto after = [&](const Tuning* t) { Fight F = party(5); OraclePolicy O; O.cfg.allFollowers = false; O.iaus.T = t; O.Serve(F, 1); Digest::HashV v; Digest::Walk(v, F.ctl[1]); return v.s; }; row("... beside an oracle on the candidate a mate decides as beside one on the live table", after(&cand) == after(live)); }
+            ActiveTuning() = live; BaseTuning() = &cand; const auto r2 = scores(); BaseTuning() = base; if (std::getenv("SHIP_TEST_WHY")) for (const auto* r : { &r0, &r1, &r2 }) { for (const auto& v : *r) std::printf(" [%zu: %.4f %.4f]", v.size(), v.empty() ? 0.0 : double(v[0]), v.size() < 2 ? 0.0 : double(v[1])); std::printf("\n"); } row("the base arm's values reach a mate and the player, not the subject", r2[0] == r0[0] && r2[1] != r0[1] && r2[2] != r0[2]);
+            ProfileHook() = +[](Profile& p) { p.spot[0] = 0.125f; }; MateProfileHook() = +[](Profile& p) { p.spot[0] = 0.25f; }; { const Fight F = party(5); row("weights: the subject the candidate's, a mate and the player the base arm's", F.ctl[0].profile.spot[0] == 0.125f && F.ctl[1].profile.spot[0] == 0.25f && F.ctl.back().profile.spot[0] == 0.25f); } ProfileHook() = hook; MateProfileHook() = mhook;
+            {   SimClass k = kn2; k.profile.spot[0] = 0.375f; k.rows.clear(); std::vector<SimClass> t2 = t1; for (SimClass& c : t2) { c.profile.spot[0] = 0.375f; c.rows.clear(); } for (SimClass& c : g_baseCells) c.profile.spot[0] = 0.5f; bool mine = true, others = true; int mates = 0; std::size_t rows = 0;
+                for (std::uint64_t s = 1; s <= 30; ++s) { Rng R; R.g.seed(s); const Fight F = RandomFight(D, k, 3, kBrackets[0], R, t2); mine = mine && F.ctl[0].profile.spot[0] == 0.375f && F.ctl[0].rows.empty(); for (std::size_t i = 1; i < F.ctl.size(); ++i) { others = others && F.ctl[i].profile.spot[0] == 0.5f; rows += F.ctl[i].rows.size(); mates += i + 1 < F.ctl.size(); } }
+                row("class rows (curves, T1 gambit rows): the subject the candidate's, every mate and the player the base arm's", mine && others && mates > 5 && rows > 0); }
+            g_baseCells = cells; g_playerCells = his; g_matesBase = false; }
+        g_playerFollower = pf0;
+
         // ── the hide road with sneak OFF ──
         g_sneakInCombat = false; g_hideRoad = true; g_stealthG1 = false;
         const SimClass* fleer = nullptr; for (const SimClass& c : classes) if (!fleer && c.gate.disengage && !c.gate.sneakClass && !c.planned) fleer = &c;
@@ -237,6 +267,7 @@ namespace Sim {
         std::tie(g_sneakInCombat, g_hideRoad, g_stealthG1, g_fillArmor, g_fillHit, g_fillLoss, g_fillSpells, g_fillCasting, g_leashModel, g_chaseMin, g_chaseMax, g_leashMin, g_leashMax, g_classLeash) = keep;
         std::tie(g_blockStamina, g_blockStaggerTerm, g_guardBreak, g_posture, g_ownGuard, g_ownGuardHold, g_ownGuardAsk) = keep3;
         std::tie(g_aversionConjurer, g_aversionHealer, g_aimArcher, g_aimScout, g_aimWitchhunter, g_aimRanger, g_aimJaqspur, g_blockHold, g_tauntDuration, g_suppressWindow, g_v3, g_t2) = keep2;
+        g_matesBase = mates0;
         std::printf("SHIP-TEST %d rows, failed %d\n", n, bad); return bad != 0;
     }
 

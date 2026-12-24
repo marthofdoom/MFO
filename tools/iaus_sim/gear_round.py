@@ -57,7 +57,7 @@ NOT_SHIPPED = ("gear.txt is written beside this summary and NOT into the live tu
 
 # ── the table's road into a command ──────────────────────────────────────────────────────────────────────────────────────────────────────
 RUN_SWITCHES = {"facts": lambda v: ["--gear-facts"], "levels": lambda v: ["--levels", v], "k": lambda v: ["--gear-k", v], "join": lambda v: ["--gear-join", v],
-                "party": lambda v: ["--gear-party", v], "refusal": lambda v: ["--no-guard-refusal"]}
+                "party": lambda v: ["--gear-party", v], "mates": lambda v: ["--mates", v], "refusal": lambda v: ["--no-guard-refusal"]}
 
 
 def sets_args(sets):

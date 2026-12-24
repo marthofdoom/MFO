@@ -178,7 +178,7 @@ namespace Sim {
     [[nodiscard]] inline Key FamilyKey(Family f) { Candidate k; k.family = f; return KeyOf(k); }
     [[nodiscard]] inline bool Cooled(const Fight& F, const Ctl& c, Family f, float sec) {
         const auto it = c.firedAt.find(CooldownId(FamilyKey(f))); return it == c.firedAt.end() || F.now - it->second >= static_cast<double>(sec); }
-    [[nodiscard]] inline float BlockCooldown(const Ctl& c) { return c.gate.blockCooldownSec > 0.0f ? c.gate.blockCooldownSec : std::max(0.0f, ActiveTuning()->blockCooldownSec); }   // Generate.cpp: the row's, else the tuning's
+    [[nodiscard]] inline float BlockCooldown(const Ctl& c, const Body& x) { return c.gate.blockCooldownSec > 0.0f ? c.gate.blockCooldownSec : std::max(0.0f, TableOf(x).blockCooldownSec); }   // Generate.cpp: the row's, else the tuning's
 
     // What the extended set offers this follower right now. EVERY target an action can take is offered (review F5 of 11-17: no
     // "nearest foe only", no "strongest foe only", no "first healer only"). What remains here is physics, never a choice made for him:
@@ -205,8 +205,8 @@ namespace Sim {
         // SIM V3 (lof): a friend stands in his line to the target and his hands are on spells: a short side step to a clear line (the catalogue has no family for it: design note N4)
         if (g_v3.lof && tg && Fight::Up(*tg) && F.Sees(x, *tg) && c.gate.spellsOnClass && (c.drawn == PostureKind::None || c.drawn == PostureKind::Staff) && F.LofBlocker(x, *tg, 0.0f)) out.push_back({ nullptr, Ext::ClearLine, -1, tg->c.id });
         const bool blade = c.drawn == PostureKind::Melee || c.drawn == PostureKind::Silver;
-        if (blade && F.now >= c.blockRestUntil && Cooled(F, c, Family::Block, BlockCooldown(c))) out.push_back({ nullptr, Ext::Block, -1, 0 });   // the guard has no target
-        if (blade && x.c.sp >= F.BashCost() && Cooled(F, c, Family::Bash, std::max(0.0f, ActiveTuning()->bashCooldownSec)))
+        if (blade && F.now >= c.blockRestUntil && Cooled(F, c, Family::Block, BlockCooldown(c, x))) out.push_back({ nullptr, Ext::Block, -1, 0 });   // the guard has no target
+        if (blade && x.c.sp >= F.BashCost() && Cooled(F, c, Family::Bash, std::max(0.0f, TableOf(x).bashCooldownSec)))
             for (const Body& o : F.b) if (o.role == Role::Foe && Fight::Up(o) && Fight::Dist(x, o) <= F.Reach(x) * 1.1f) out.push_back({ nullptr, Ext::Bash, -1, o.c.id });
         if (c.gate.scrollUser) for (std::size_t i = 0; i < c.book.entries.size(); ++i) {   // a scroll: on every foe it can work on, every hurt friend, or himself
             const SpellEntry& e = c.book.entries[i]; if (e.source != SpellSource::Scroll || e.count <= 0) continue;
@@ -537,10 +537,10 @@ namespace Sim {
             case Ext::Hide: case Ext::Flee: { const bool fl = o.ext == Ext::Flee; float gx = 0, gy = 0; if (c.runPhase != 0 || !G.ConcealPick(x, c, fl, gx, gy)) return false;
                 c.pick.valid = true; c.pick.flee = fl; c.pick.kind = fl ? 1 : 0; c.pick.x = gx; c.pick.y = gy; if (!BeginRun(G, ci, fl, true)) return false; c.commitUntil = G.now + (fl ? 2.0 : 0.3); return true; }
             case Ext::Block: {   // the class's own guard, raised when HE wants it (the generator offers it only against a coming swing or on the guard line). Fire is the game's hold: its length, its rest (Policy.h Family::Block)
-                if (held || !Cooled(G, c, Family::Block, BlockCooldown(c))) return false;
+                if (held || !Cooled(G, c, Family::Block, BlockCooldown(c, x))) return false;
                 Candidate bk; bk.family = Family::Block; if (Fire(G, ci, bk) != Fired::Yes) return false;
                 c.firedAt[CooldownId(KeyOf(bk))] = G.now; c.commitUntil = x.actEnd; return true; }
-            case Ext::Bash: { Body* tg = G.Find(o.target); if (held || !tg || !Fight::Up(*tg) || x.c.sp < G.BashCost() || Fight::Dist(x, *tg) > G.Reach(x) * 1.1f || !Cooled(G, c, Family::Bash, std::max(0.0f, ActiveTuning()->bashCooldownSec))) return false;
+            case Ext::Bash: { Body* tg = G.Find(o.target); if (held || !tg || !Fight::Up(*tg) || x.c.sp < G.BashCost() || Fight::Dist(x, *tg) > G.Reach(x) * 1.1f || !Cooled(G, c, Family::Bash, std::max(0.0f, TableOf(x).bashCooldownSec))) return false;
                 G.StartSwing(x, *tg, Act::Bash, true); c.firedAt[CooldownId(FamilyKey(Family::Bash))] = G.now; c.commitUntil = x.actEnd; return true; }
             case Ext::Scroll: { if (held || o.idx < 0 || c.book.entries[static_cast<std::size_t>(o.idx)].count <= 0) return false;
                 G.StartCast(x, o.idx, c.build->spells[static_cast<std::size_t>(o.idx)], o.target, 0.0f, true); c.commitUntil = x.actEnd; return true; }
@@ -674,7 +674,7 @@ namespace Sim {
         void Window(Fight& F) override { for (int ci = 0; ci < static_cast<int>(F.Followers().size()); ++ci) if ((cfg.allFollowers || ci == 0) && Asked(F, ci)) { if (cfg.label <= 0) { Order(F, ci); continue; } const Fight S = F; Order(F, ci); LabelCall(S, F, -1, kLabOrder); } }
         void Order(Fight& F, int ci) {
             using MFO::Iaus::SpotKind; MoveState& S = *F.move.s; MoveClaim& q = S.claim[static_cast<std::size_t>(ci)]; Ctl& c = F.ctl[static_cast<std::size_t>(ci)]; const Body& x = F.b[static_cast<std::size_t>(c.body)]; const bool subj = ci == 0;
-            const Tuning& T = *iaus.T; std::size_t mi = 0; while (S.pic.party[mi].id != x.c.id) ++mi; const MV::Member& m = S.pic.party[mi];
+            const Tuning& T = TableFor(ci, *iaus.T); std::size_t mi = 0; while (S.pic.party[mi].id != x.c.id) ++mi; const MV::Member& m = S.pic.party[mi];
             // CUT: his own place, unmarked, and nothing the race was about has changed (the pool, what each action was offered, his three actions): it stands again
             std::uint64_t sig = 0; if (cut(kCutSkip)) { const auto mix = [&](std::uint64_t z) { sig = Fight::Mix64(sig ^ z); }; for (const MV::Spot& sp : S.pic.pool) { mix(sp.key); mix(sp.kinds); } for (std::uint8_t a = 0; a < m.nTop; ++a) { mix(static_cast<std::uint64_t>(m.top[a].family)); mix(m.top[a].form); mix(m.top[a].target); } mix(m.seen);
                 if (keptSig.size() < F.ctl.size()) keptSig.resize(F.ctl.size(), 0); auto& was = keptSig[static_cast<std::size_t>(ci)];
@@ -684,7 +684,7 @@ namespace Sim {
             MV::Assignment mine; for (const MV::Assignment& a : as) if (a.who == m.id) mine = a;
             const MV::MoveMode iausMode = probe.party[mi].order.mode;
             // his actions: the three the pass pairs. One that is refused, cooling or only a wish from afar (moveOnly) has no candidate: the order then goes with whatever IAUS does
-            Served sv; MakeSnapshot(F, ci, sv.sn); sv.g = SimGenerate(sv.sn, c.gate, T); FillCooldowns(c, sv.g.actions, F.now, T);
+            Served sv; MakeSnapshot(F, ci, sv.sn, T); sv.g = SimGenerate(sv.sn, c.gate, T); FillCooldowns(c, sv.g.actions, F.now, T);
             std::array<const Candidate*, 3> act{}; std::array<char, 3> use{}; int nUse = 0;
             for (std::uint8_t a = 0; a < m.nTop; ++a) { const auto& r = m.top[a]; bool bad = false;
                 if (!r.moveOnly) for (const Candidate& k : sv.g.actions) if (k.family == r.family && k.form == r.form && k.target == r.target) { if (k.f.hardCooldownSec > 0.0f && k.f.hardCooldownLeft > 0.0f) bad = true; else { Opt o; o.k = &k; if (Ok(F, c, o)) act[a] = &k; else bad = true; } break; }
@@ -808,14 +808,15 @@ namespace Sim {
             if (ServiceRun(F, ci)) return;   // card G3: a hide run or its hold stands
             if (!Fight::Up(x)) return;
             const bool held = OracleHeld(F, c, x);
-            Served sv; MakeSnapshot(F, ci, sv.sn); sv.g = SimGenerate(sv.sn, c.gate, *iaus.T);
-            FillCooldowns(c, sv.g.actions, F.now, *iaus.T); FillCooldowns(c, sv.g.postures, F.now, *iaus.T);
+            const Tuning& T = TableFor(ci, *iaus.T);   // a mate the whole-party oracle plans for (no --oracle-subject-only) starts from his own table
+            Served sv; MakeSnapshot(F, ci, sv.sn, T); sv.g = SimGenerate(sv.sn, c.gate, T);
+            FillCooldowns(c, sv.g.actions, F.now, T); FillCooldowns(c, sv.g.postures, F.now, T);
             TickIn in; in.now = F.now; in.rapportRank = 5; in.seed = c.seed; in.commitWindowSec = c.window;
             const bool wantAlt = subj && reg && !Alts().empty(); Mind mind0; if (wantAlt) mind0 = c.mind;   // the mind as it stood before the base table decided
             const bool claims = F.move && g_oracleOrders != OracleOrders::Off;   // S5-C: he holds a claim like anybody
             if (claims && F.move->claim[static_cast<std::size_t>(ci)].on) { const auto& a = F.move->claim[static_cast<std::size_t>(ci)].act; in.hasSpotAction = true; in.spotAction = Key{ a.family, PostureKind::None, a.form, a.target }; }
-            sv.d = Decide(c.mind, sv.g.actions, c.profile, *iaus.T, in);
-            if (claims) { MoveClaim& q = F.move->claim[static_cast<std::size_t>(ci)]; FillCooldowns(c, sv.g.moveOnly, F.now, *iaus.T); MoveNoteRanked(F, ci, sv.d, sv.g, *iaus.T);
+            sv.d = Decide(c.mind, sv.g.actions, c.profile, T, in);
+            if (claims) { MoveClaim& q = F.move->claim[static_cast<std::size_t>(ci)]; FillCooldowns(c, sv.g.moveOnly, F.now, T); MoveNoteRanked(F, ci, sv.d, sv.g, T);
                 if (c.hasLastKey) for (const Candidate& k : sv.g.actions) if (KeyOf(k) == c.lastKey) { MoveNoteFront(q, RankedOf(k, sv.d, sv.g)); break; } }   // the action he is on
             if (subj) IausPolicy::Account(F, c, x, sv);
             if (held || F.now - last[static_cast<std::size_t>(ci)] < cfg.every) return;

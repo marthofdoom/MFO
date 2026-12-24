@@ -192,7 +192,7 @@ namespace Sim {
     // reach). The two are fitted to the Deck (2026-12-22): 5 to 9% of the melee blows on a classless two-handed follower meet a guard.
     inline int   g_ownGuard = 0;
     // THE PLAYER IS ONE MORE FOLLOWER (iaus-sim-v4.md 39; the owner, 2026-12-23). false = the lab's script of before: weapons only, 80 arrows, four potions at 35 % of his health, no brain.
-    // true: built, dressed, given spells, guarded and controlled as a classless follower mate is, by the same code (Setup.h MakeFollower), on the shipped table in every arm (Policy.h PlayerBrain).
+    // true: built, dressed, given spells, guarded and controlled as a classless follower mate is, by the same code (Setup.h MakeFollower), and on a mate's table (g_matesBase; without it the compiled one).
     // WHAT STAYS HIS, facts of the game only. TO ADD ONE: a line here and in section 39.
     //   the difficulty multipliers      a hit on him and a hit of his (World.h Physical, the spell twin, Poise)     the engine applies them to the player reference
     //   the resistance cap              World.h ResistOf          fPlayerMaxResistance reads a player target only
@@ -203,6 +203,11 @@ namespace Sim {
     //   he is not one of the followers  Fight::Followers          Dynamic Follower Scaling, a lap of the pump and every number of the report count the followers
     //   some hazards hurt only him      World.h HazardStep        the record's own flag
     inline bool  g_playerFollower = false;
+    // ONLY THE MEASURED FOLLOWER PLAYS THE CANDIDATE (iaus-sim-v4.md 39.3, MFO-B1156; the owner, 2026-12-23). true: F.ctl[0] is on the run's table, every other controller (mates and player) on the BASE ARM's: its
+    // --set values, weights, curves and T1 rows, i.e. whatever stood before --base-ends on the command (sim.cpp), the compiled table without one. false = the lab before: the mates play the run's table, the player the compiled one.
+    // THE READERS: Policy.h TableFor (a decision), World.h TableOf (a body's own times), Setup.h MakeFollower (class row, weights, rows). A class package was the subject's alone before (PackageHook).
+    // NOT per man, so a candidate must not hold one: util.* and kit.* (the world), const.* (one global each), loot.* (the loot world has one table), the three sampling windows (World.h SampleBursts), the movement pass (one order table a party).
+    inline bool  g_matesBase = false;
     inline float g_ownGuardHold = 2.5f, g_ownGuardAsk = 0.75f;
     // THE GAME'S NUMBERS a fight reads (native/Config.h, one INI key each; the row in shipped/ship_rows.py names it, `ship_table.py --check` fails when one moves).
     // The start values are the game's of today, so they are the same in every mode. TO ADD ONE: a line here, its reader, its row, its line in Ship.h kSwitches.

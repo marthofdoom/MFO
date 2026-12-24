@@ -81,6 +81,7 @@ namespace Sim::Ship {
         SHIP_NUM("ownGuardHold", g_ownGuardHold, 0.25, 10),
         SHIP_NUM("ownGuardAsk", g_ownGuardAsk, 0.25, 10),
         SHIP_BOOL("playerFollower", g_playerFollower),   // the player is one more follower (Data.h)
+        SHIP_BOOL("matesBase", g_matesBase),             // everybody but the subject plays the base arm's table (Data.h)
         { "posture", false, 0, 2, [] { return static_cast<double>(g_posture); }, [](double v) { g_posture = static_cast<int>(v); }, kPostureWords },
         SHIP_NUM("tauntDuration", g_tauntDuration, 5, 60),
         SHIP_NUM("suppressWindow", g_suppressWindow, 0, 60),

@@ -109,6 +109,7 @@ import json
 import math
 import os
 import re
+import shlex
 import subprocess
 import sys
 import threading
@@ -356,7 +357,39 @@ def ident(world, binary=None, loot=False, cfg=None):
         out.append("loot:" + sha(loot_table(places)))
     if posture_args():
         out.append("posture:" + sha(posture_args()[1]))
+    if mates_base():
+        out.append("base:" + base_ident(binary or A.bin))
     return "|".join(out)
+
+
+BASE_ENDS = "--base-ends"   # sim.cpp: what stands before it (--set, --curve, --rows) is the BASE ARM's table, played by every follower but the subject and by the player (Data.h g_matesBase, iaus-sim-v4.md 39.3)
+
+
+def mates_base():
+    """Does this run tell the base arm's table apart? Every ship mode but legacy, whose commands and keys stay byte for byte what they were."""
+    return shipcfg.STATE["mode"] != "legacy"
+
+
+def base_ident(binary):
+    """The sha of the BASE ARM's table as the wrapper `binary` hands it to the simulator: read off the command itself, so the key and what is played cannot part. bin: covers it too, but a row may be
+    served across bin: (Reuser), and never across base:, which swap_bin leaves alone. A binary with no wrapper, or a wrapper with no value before the marker, plays the compiled table."""
+    st = os.stat(binary)
+    k = ("base", binary, st.st_size, st.st_mtime_ns)
+    if k not in _HASH:
+        _HASH[k] = base_of(binary)
+    return _HASH[k]
+
+
+def base_of(binary):
+    """base_ident without its memory."""
+    with open(binary, "rb") as f:
+        if f.read(2) != b"#!":
+            return "compiled"
+    line = [shlex.split(x) for x in open(binary, encoding="utf-8").read().splitlines() if x.startswith("exec ")][-1:]
+    args = line[0] if line else []
+    args = args[:len(args) - args[::-1].index(BASE_ENDS)] if BASE_ENDS in args else []
+    table = [[a, args[i + 1]] for i, a in enumerate(args) if a in ("--set", "--curve", "--rows")]
+    return hashlib.sha256(json.dumps(table).encode()).hexdigest()[:16] if table else "compiled"
 
 
 def loot_table(places):
@@ -590,8 +623,8 @@ def loot_world_args(heldout=False):
 
 def live_loot_args():
     """CA-1: the live table's loot-side values as their own --set, put BEFORE a command's own --set (the simulator concatenates --set in order and
-    the last value of a knob stands, so a candidate given later overrides it). [] without --live or with no loot-side row."""
-    return ["--set", LIVE_LOOT] if LIVE_LOOT else []
+    the last value of a knob stands, so a candidate given later overrides it). They are base values: the marker comes after them (BASE_ENDS). [] without --live or with no loot-side row."""
+    return ["--set", LIVE_LOOT] + ([BASE_ENDS] if mates_base() else []) if LIVE_LOOT else []
 
 
 def sim_cmd(world, classes, cfg, curves, sets, binary):
@@ -2344,6 +2377,9 @@ def stage_joint():
         if gear_sets() and fsets and not revalidating():   # EQ-4: a report, never a gate
             both = ",".join(spell_sets() + gear_sets() + worth_sets())
             st["with_gear"] = dict(held_out_check([], curves, cells(), None, both), sets=both, note="a REPORT, never a gate: the round's shared values on followers dressed by its gear table, which does not ship")
+        if mates_base():   # MFO-B1156: every gate moves the measured follower alone; in the game every follower gets the values. A report, never a gate
+            whole = ",".join(x for x in (fsets, "gearrun.mates=same") if x)
+            st["whole_party"] = dict(held_out_check([], curves, cells(), None, whole), sets=whole, note="a REPORT, never a gate: the whole party on the final values")
         if getattr(A, "oracle_gate", False):   # CA-1, marth 12-15 "every round is always against oracles": the class oracle on the whole table
             og = oracle_gate_check([], curves, cells(), None, fsets)
             st["oracle"] = og
@@ -4542,6 +4578,9 @@ def render_md():
         if j["pooled"]:
             L += ["Mean over the %d cells: " % len({k.split("/")[0] for k in j.get("cells", {})}) + ", ".join("%s %+.2f (se %.2f)" % (g, v[0], v[1]) for g, v in j["pooled"].items()), ""]
             L += ["- without `%s`: the table with it is %s" % (r["spec"], ", ".join("%s %+.2f (se %.2f)" % (g, v[0], v[1]) for g, v in r["contribution"].items())) for r in j["leave_one_out"]] + [""]
+        if j.get("whole_party"):
+            wp = j["whole_party"]
+            L += ["Every gate above moved one follower. A report, never a gate: the whole party, player included, on the same values, held out: %+.2f (se %.2f)%s." % (wp["pooled"][0], wp["pooled"][1], "" if wp["ok"] else ", " + wp["why"]), ""]
         if j.get("with_gear"):
             wg = j["with_gear"]
             L += ["Every gate above played what ships. A report, never a gate: the same values on followers dressed by the round's gear table, held out: %+.2f (se %.2f)%s." % (wg["pooled"][0], wg["pooled"][1], "" if wg["ok"] else ", " + wg["why"]), ""]
@@ -4895,11 +4934,12 @@ def live_wrapper_args():
 def wrapper_texts(binary, flags, world):
     """The two wrapper scripts' text (the sim's --sim-flags wrapper and the held-out one). Their sha is ident()'s "bin:", so EVERY combat key moves
     with them. CA-1: the live combat values come AFTER the round's switches and BEFORE every command's own (the last value of a knob stands:
-    checked on the real binary for --curve and --set); without --live, or with an empty table, the text is byte for byte what it was."""
+    checked on the real binary for --curve and --set). THE ONE PLACE THE BASE ARM'S TABLE ENTERS: BASE_ENDS closes the wrapper's own switches (mates_base), so what a command adds after them is the candidate."""
     flags = list(flags) + live_wrapper_args()
     cfgs = shipcfg.configs_hash()   # a configuration edited in Python is another wrapper, so its behaviour ids are measured again
-    body = "#!/bin/sh\n# tune_driver --sim-flags wrapper: configs %s, binary sha256 %s\nexec %s %s \"$@\"\n" % (cfgs, sha(binary), binary, " ".join(flags))
-    hbody = "#!/bin/sh\n# tune_driver held-out wrapper: configs %s, binary sha256 %s\nexec %s %s \"$@\"\n" % (cfgs, sha(binary), binary, " ".join(flags + (HOLD_FLAGS if world == "v4" else HOLD_FLAGS[2:])))
+    end = [BASE_ENDS] if mates_base() else []
+    body = "#!/bin/sh\n# tune_driver --sim-flags wrapper: configs %s, binary sha256 %s\nexec %s %s \"$@\"\n" % (cfgs, sha(binary), binary, " ".join(flags + end))
+    hbody = "#!/bin/sh\n# tune_driver held-out wrapper: configs %s, binary sha256 %s\nexec %s %s \"$@\"\n" % (cfgs, sha(binary), binary, " ".join(flags + (HOLD_FLAGS if world == "v4" else HOLD_FLAGS[2:]) + end))
     return body, hbody
 
 
