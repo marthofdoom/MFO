@@ -25,6 +25,8 @@ namespace MFO::SelfTest::Foe {
         const char* text;
     };
     inline constexpr float kLong = 12000.0f, kShort = 1000.0f;
+    // Flight: a second cycle of the levels lends more, so brave foes start above their threshold and cross it (review F2).
+    inline constexpr float kShortAgain = 4000.0f;
     // In the order of use: what is still open first (the blow cycle of a sword, the crowd), then the rest.
     inline constexpr Group kGroups[] = {
         { "foe.watch_shield", Kind::Shield, 3, false, kLong, "humanoids with a shield and a one-handed weapon" },
@@ -50,6 +52,17 @@ namespace MFO::SelfTest::Foe {
             if (a_id == g.id) return &g;
         return nullptr;
     }
+    // The health lent to each foe of a run; a_cycle: how often the group's levels have all had their run (Flee; else 0 or more, no matter).
+    [[nodiscard]] constexpr float LendOf(const Group& a_g, int a_cycle) { return a_g.kind == Kind::Flee && a_cycle > 0 ? kShortAgain : a_g.lend; }
+    // Does a finished run count? A flight run needs contact too: every foe's FIRST ratio reading is one by itself (review F1).
+    [[nodiscard]] constexpr bool Counts(Kind a_k, int a_events, int a_ratios, float a_contactAt) {
+        if (a_k != Kind::Flee) return a_events >= kPlan.minEvents;
+        return a_contactAt >= 0.0f && a_ratios + a_events >= kPlan.minEvents;
+    }
+    // A foe found dead this soon after the sampler's first frame, and never hit, was spawned a corpse (review F6): the base is one. A foe not
+    // yet loaded is waited for kLoadMs before he counts as gone.
+    inline constexpr double kStillbornMs = 3000.0, kLoadMs = 3000.0;
+    [[nodiscard]] constexpr bool Stillborn(double a_sinceStartMs, bool a_everHit) { return !a_everHit && a_sinceStartMs < kStillbornMs; }
     // Which of a_n candidates (sorted by form id) run number a_run takes: spread over the whole list, another one each run.
     [[nodiscard]] constexpr std::size_t PickIndex(int a_run, int a_runs, std::size_t a_n) {
         if (a_n == 0) return 0;
@@ -136,6 +149,7 @@ namespace MFO::SelfTest::Foe {
         bool   in0 = false, inHit = false;   // target in reach at the start / at the hit
         double why[kWhys]{};     // ms of the gap
         double combo = 0.0;      // ms of the gap spent in NextAttack (4 / 13)
+        float  gapMin = -1.0f, gapMax = -1.0f;   // the target's distance in the gap, smallest and largest; -1 = no target in it
     };
     inline constexpr double kGapMs = 6000.0, kMaxFrameMs = 250.0;
     class Cycle {
@@ -147,6 +161,10 @@ namespace MFO::SelfTest::Foe {
             const bool   anew = is && (!was || (IsStart(f.attack) && (IsHit(prev_.attack) || IsAfter(prev_.attack))));
             if (open_ && blow_.end >= 0.0) {   // in the gap: the time since the last frame goes to what he was then
                 blow_.why[WhyIdle(prev_)] += dt;
+                if (prev_.haveTarget) {
+                    blow_.gapMin = blow_.gapMin < 0.0f ? prev_.dist : std::min(blow_.gapMin, prev_.dist);
+                    blow_.gapMax = std::max(blow_.gapMax, prev_.dist);
+                }
                 if (prev_.attack == 4 || prev_.attack == 13) blow_.combo += dt;
             }
             if (open_ && was && (!is || anew)) {

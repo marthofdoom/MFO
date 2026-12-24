@@ -128,6 +128,8 @@ namespace MFO::SelfTest {
             float bestD = 1.0e9f, fromStart = 0, tailT = 0;   // the owner's pass rule; a stagger's / recoil's tail
             int   hitTicks = 0;
             float lastD = -1.0f;                   // the last held sample (after the arrival); -1 = never held
+            float farSec = 0.0f, closing = 0.0f;   // at that sample: time on end beyond kNearU, speed toward the point
+            bool  lastAttacking = false;
             // The foe: distance to the spot (a free leg: to him), the time in reach and the swings begun then, whom it targets.
             std::vector<float> foeDist;
             std::map<RE::FormID, float> foeOn;
@@ -412,6 +414,9 @@ namespace MFO::SelfTest {
             }
             s.dist.push_back(d);
             s.maxD = std::max(s.maxD, d);
+            s.closing       = s.lastD >= 0.0f && dt > 0.0f ? (s.lastD - d) / dt : 0.0f;
+            s.farSec        = d > Calc::kNearU ? s.farSec + dt : 0.0f;
+            s.lastAttacking = attacking;
             s.lastD = d;
             if (d <= leg.radius) s.insideT += dt;
             if (!s.out && d > leg.radius) { s.out = true; s.outT = 0; s.outMaxAt = 0; s.outMax = d; ++s.excursions; s.outInAttack = attacking; if (attacking) ++s.inAttack; }
@@ -589,7 +594,7 @@ namespace MFO::SelfTest {
                     if (!fail.empty()) note += " [marks missed: " + fail + "]";
                     fail = !there ? std::format("{} (nearest {:.0f}u, moved {:.0f}u)", tried ? "he never came near" : "no attempt",
                                                 s.bestD, s.fromStart)
-                           : Judge::LeftForGood(s.lastD) ? std::format("he left the point and did not come back (last {:.0f}u off)", s.lastD)
+                           : Judge::LeftForGood(s.lastD, s.lastAttacking, s.farSec, s.closing) ? std::format("he left the point and did not come back (last {:.0f}u off)", s.lastD)
                                                          : std::string{};
                     judged = true;
                 } else if ((!leg.judge || leg.info) && !s.dropped && !fail.empty()) {

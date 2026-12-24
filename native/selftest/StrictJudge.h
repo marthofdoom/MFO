@@ -111,9 +111,15 @@ namespace MFO::SelfTest::Judge {
     [[nodiscard]] constexpr bool Carried(float a_startD, float a_bestD) {
         return a_startD - a_bestD >= (std::min)(kCarriedU, kCarriedShare * a_startD);
     }
-    // A Stand leg he arrived on and left for good (MFO-B1160): its LAST held sample is over kNearU. A lunge he walks back from is not.
-    // a_lastHeldD < 0 = never held: the nearest distance decides that leg.
-    [[nodiscard]] constexpr bool LeftForGood(float a_lastHeldD) { return a_lastHeldD > Calc::kNearU; }
+    // A Stand leg he arrived on and left for good (MFO-B1160): its LAST held sample is over kNearU. No failure when the leg ended in the
+    // middle of an own attack lunge (in an attack, and beyond kNearU no longer than kLungeSec) or while he was on his way back (closing on
+    // the point at kBackSpeed or more): the owner, "anything remotely close counts". a_lastHeldD < 0 = never held: the nearest decides.
+    inline constexpr float kLungeSec = 4.0f, kBackSpeed = 50.0f;   // seconds; units a second
+    [[nodiscard]] constexpr bool LeftForGood(float a_lastHeldD, bool a_attacking = false, float a_farSec = 0.0f, float a_closing = 0.0f) {
+        if (!(a_lastHeldD > Calc::kNearU)) return false;
+        if (a_attacking && a_farSec <= kLungeSec) return false;
+        return a_closing < kBackSpeed;
+    }
 
     // The fight or the place ended, not the drive: such an end is never held against it.
     [[nodiscard]] constexpr bool EndSaysNothing(std::string_view w) {

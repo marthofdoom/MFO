@@ -4860,6 +4860,10 @@ static void SelfTestJudgeRows() {
         row(J::FreeFight(none, 3.0f, 0.5f) == J::Rate::Unjudged, "free: no baseline is never judged");
     }
     row(!J::LeftForGood(-1.0f) && !J::LeftForGood(500.0f) && J::LeftForGood(501.0f), "stand: the last held sample over 500u = he left for good");
+    row(!J::LeftForGood(518.0f, true, 1.5f, 0.0f) && J::LeftForGood(900.0f, true, 9.0f, 0.0f),
+        "stand: a leg ending mid own lunge is no failure; attacking far off for long still is one");
+    row(!J::LeftForGood(800.0f, false, 9.0f, 120.0f) && J::LeftForGood(800.0f, false, 9.0f, 10.0f) && J::LeftForGood(800.0f, false, 9.0f, -200.0f),
+        "stand: on his way back is no failure; standing or going away is");
     // run.* (field 2026-12-23 run.step: point 421u off, ran 179u, stopped because a foe detected him)
     {
         J::RunFacts f;
@@ -5308,6 +5312,16 @@ static void FoeWatchRows() {
     }
     row(!F::RunOver(35.0f, 6.0f, 3) && F::RunOver(36.0f, 6.0f, 3) && F::RunOver(1.0f, -1.0f, 0) && !F::RunOver(39.0f, -1.0f, 2) && F::RunOver(40.0f, 25.0f, 2),
         "foe run: 30 s from the first blow (counted from 10 s at the latest), or no foe left");
+    row(!F::Counts(F::Kind::Flee, 0, 4, -1.0f) && F::Counts(F::Kind::Flee, 0, 4, 3.0f) && !F::Counts(F::Kind::Flee, 0, 2, 3.0f) &&
+            F::Counts(F::Kind::Melee, 3, 0, -1.0f) && !F::Counts(F::Kind::Melee, 2, 9, 3.0f),
+        "foe count: a flight run needs contact beside its readings");
+    {
+        const auto* flee = F::GroupOf("foe.watch_flee");
+        const auto* axe  = F::GroupOf("foe.watch_twohand");
+        row(flee && axe && F::LendOf(*flee, 0) == 1000.0f && F::LendOf(*flee, 1) == 4000.0f && F::LendOf(*axe, 1) == 12000.0f,
+            "foe lend: flight 1,000 in the first cycle and 4,000 after it, the others unchanged");
+    }
+    row(F::Stillborn(200.0, false) && !F::Stillborn(200.0, true) && !F::Stillborn(3500.0, false), "foe corpse: dead at once and never hit");
     {
         std::set<std::size_t> seen;
         for (int i = 0; i < 5; ++i) seen.insert(F::PickIndex(i, 5, 31));
@@ -5370,6 +5384,7 @@ static void FoeWatchRows() {
             row(sum == b.next - b.end, "blow: the gap's parts add up to the gap");
             row(b.why[F::kStaggered] == 100 && b.why[F::kWalking] == 200 && b.why[F::kGuarding] == 100 && b.why[F::kWaiting] == 300,
                 "blow: thrown, walking, guarding and waiting are told apart");
+            row(b.gapMin == 130.0f && b.gapMax == 200.0f, "blow: the gap's smallest and largest distance");
         }
         got.clear();
         feed(1800, 1820, 3, 130);

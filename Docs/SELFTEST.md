@@ -171,7 +171,8 @@ the point's cell space" or "actor gone" is never a run failure (`Judge::EndSaysN
 **The pass rule of a movement leg (marth 2026-12-23; `MeasureStats.h` `RoughlyThere`).** PASS = he set off, came at least 10 u closer to the
 point (`kTowardU`) and came within 500 u of it (`kNearU`; no halving is asked of a short order), even if a swing or a stagger throws him off after.
 A point within 24 u needs no walk. FAIL = no attempt, he never came near, or (Stand legs) his last held sample is over 500 u off: he left and did not come
-back (`Judge::LeftForGood`; a lunge he walks back from passes). In the strict rows "set off" is `Judge::Attempted`: he moved AND
+back (`Judge::LeftForGood`; a lunge he walks back from passes, and so does a leg that ends in the middle of one, in an attack and beyond
+500 u for 4 s at most, or while he is closing on the point at 50 u/s or more). In the strict rows "set off" is `Judge::Attempted`: he moved AND
 the order was seen Travelling or he arrived under it (drift in a fight is not an attempt), and an order that never answered is a FAIL
 (`Judge::OrderFault`). It also decides the `run.*` runs that have a point (back-off, flee,
 hide, step): a run that ends near its point passes even when another reason stopped it or it only ran out of time (`Judge::OutOfTime`) after coming 100 u or a quarter of the way closer (`Judge::Carried`); any other
@@ -406,7 +407,7 @@ the lines, `MeasureStats.h` the counts (`kRepeat`).
 | `foe.watch_twohand` | 3 with a two-handed weapon | 5 |
 | `foe.watch_crowd_player` | 4 melee foes placed around and started on the player | 5 |
 | `foe.watch_crowd_follower` | 4 melee foes started on the follower | 5 |
-| `foe.watch_flee` | 4 melee foes that die (1,000 health lent, not 12,000), in turn Brave (3), Foolhardy (4), Cautious or Cowardly (1, 2) | 6 |
+| `foe.watch_flee` | 4 melee foes that die (1,000 health lent in the first cycle, 4,000 after it, not 12,000), in turn Brave (3), Foolhardy (4), Cautious or Cowardly (1, 2). Counts only with contact (a blow, shot or cast) | 6 |
 | `foe.watch_archer` | 2 archers | 5 |
 | `foe.watch_mage_bolt` | 2 mages with fire-and-forget attack spells only | 4 |
 | `foe.watch_mage_stream` | 2 mages with stream attack spells only | 4 |
@@ -418,7 +419,8 @@ of the spawn gate (a town, a person near by) wait 120 s each and come on top.
 
 **Who.** Base forms of Skyrim.esm as the running game holds them, found by trait: respawning, not unique / essential / protected / ghost / summonable, level 1 to 20 and
 no player-levelled, aggression 1 or more, no crime faction, no levelled template; the gear is what outfit and container give on EVERY roll. `[foe-scan]` says how many
-fit each group. A group nobody fits: `[foe-scan] SKIPPED <test>: ...`, and the test closes.
+fit each group. A group nobody fits: `[foe-scan] SKIPPED <test>: ...`, and the test closes. A base whose foes are dead as spawned (a corpse's: dead within 3 s of the
+first frame and never hit, `stillborn=1`) voids the run (RETRY) and is not taken again this load; a foe still loading is waited for 3 s.
 
 **Which runs count.** `[foe-run] end ... | counted`. Any other end (`void: ...` for an intruder or a runner's end, `not counted: ...`) is a run whose lines a script must
 throw away. Join on `run=`. `[hit]`, `[own-guard]` and `[push]` (section 13) cover every foe of the run too and carry the same clock `t` (ms) but no `run=`: join them by
@@ -436,14 +438,14 @@ FORMAT, their numbers are made up (no Deck session has run yet).
 [foe-attacks] race=00013746 attackStart:chance=1,flags=0x0,cone=35,angle=0,stam=0 attackPowerStartForward:chance=0.3,flags=0x4,...
 [foe-run] begin run=41 test=foe.watch_shield foes=3 aim=follower follower=000A2C94 playerDist=210 lent=12000 natural=1
 [foe-spawn] run=41 foe=FF000D12 'Bandit' base=0003DE68 from=0003DEE5 race=00013746 level=1 style=0003BE1B conf=4 aggr=2 weapon=00012EB7 type=1 wspeed=1.00 wreach=1.00 shield=1 reach=189 radius=24 size=1.00 hp=12035 lent=12000 sp=60 mp=50
-[foe-blow] run=41 foe=FF000D12 n=7 ev=attackStart kind=melee power=0 target=000A2C94 t=512340 hit=420 end=1310 next=1640 cut=0 d=131 dhit=118 reach=213 in=1 inhit=1 sp=60 crowd=0 att=2 landed=1 blocked=0 other=0 mark=437 gap[wait=250 walk=80 guard=0 stag=0 notarget=0 combo=0]
+[foe-blow] run=41 foe=FF000D12 n=7 ev=attackStart kind=melee power=0 target=000A2C94 t=512340 hit=420 end=1310 next=1640 cut=0 d=131 dhit=118 reach=213 in=1 inhit=1 sp=60 crowd=0 att=2 landed=1 blocked=0 other=0 mark=437 gap[wait=250 walk=80 guard=0 stag=0 notarget=0 combo=0 dmin=118 dmax=150]
 [foe-cast] run=77 foe=FF000D40 hand=R spell=0001C789 'Firebolt' stream=0 target=000A2C94 t=733100 ready=610 cast=940 end=1010 states=2>3>5>6 d=702 dend=690 mp=130>105
-[foe-switch] foe=FF000D12 old=000A2C94 new=00000014 after=5210 kept=0 run=41 t=515900 | old d=420 see=1 cone=1 seenAge=0.0 melee=1 hitAge=1.2 dead=0 | new d=150 see=1 cone=1 seenAge=0.0 melee=1 hitAge=-1.0 dead=0
-[foe-switch] foe=FF000D12 old=000A2C94 new=000A2C8E after=9800 kept=1 run=41 t=520400 dThen=130/610 | old d=128 see=1 cone=1 seenAge=0.0 melee=1 hitAge=0.4 dead=0 | new d=590 see=1 cone=0 seenAge=0.3 melee=0 hitAge=4.5 dead=0
-[foe-flee] run=52 foe=FF000D20 ev=start t=600120 ratio=0.412 conf=3 mod=0.10 fleeing=1 hp=210 share=20 alive=2 running=1 members=2 targets=4 groupFlee=1 d=190
+[foe-switch] foe=FF000D12 old=000A2C94 new=00000014 after=5210 kept=0 run=41 t=515900 | old d=420 see=1 recAge=0.3 cone=1 seenAge=0.0 melee=1 hitAge=1.2 dead=0 | new d=150 see=1 recAge=0.1 cone=1 seenAge=0.0 melee=1 hitAge=-1.0 dead=0
+[foe-switch] foe=FF000D12 old=000A2C94 new=000A2C8E after=9800 kept=1 run=41 t=520400 dThen=130/610 | old d=128 see=1 recAge=0.2 cone=1 seenAge=0.0 melee=1 hitAge=0.4 dead=0 | new d=590 see=1 recAge=1.4 cone=0 seenAge=0.3 melee=0 hitAge=4.5 dead=0
+[foe-flee] run=52 foe=FF000D20 ev=start t=600120 ratio=0.412 conf=3 mod=0.10 fleeing=1 hp=210 share=20 alive=2 running=1 members=2 targets=4 groupFlee=1 d=190 own=512.0 self=180.0 member=180.0 enemy=1240.0
 [foe-move] run=41 foe=FF000D12 way=back t=518000 ms=700 d=120>240 arc=12 target=000A2C94 targetSwing=1 facing=8 guard=1
 [foe-crowd] run=48 t=560010 count=3 onPlayer=3 inReach=2
-[foe-dead] run=52 foe=FF000D20 t=604000 fleeing=1
+[foe-dead] run=52 foe=FF000D20 t=604000 fleeing=1 stillborn=0
 [foe-sum] run=41 foe=FF000D12 sec=34.8 blows=14 shots=0 bash=1 power=1 landed=9 casts=0 switches=1 kept=2 share%[inreach=71 attack=52 guard=14 stag=6 still=40 toward=30 aside=18 back=12] n/min/med/p90[hit=14/390/420/610 end=14/1200/1310/1900 gap=13/16/330/900 wait=13/0/250/500] dead=0
 [foe-run] end run=41 test=foe.watch_shield t=541000 sec=36.1 contact=5.9 foes=3 dead=0 gone=0 fled=0 crowdMax=1 frame=16.9 frameMax=41 lines=160 dropped=0 | counted
 ```
@@ -452,22 +454,25 @@ FORMAT, their numbers are made up (no Deck session has run yet).
   state (a bow: the release); `hit=420~` = that state fell between two frames, the first follow-through frame stands in. `end` = first frame with the attack state
   gone or at NextAttack, where the engine's attack leaf lets go. `gap[]` adds up to `next - end`: `stag` thrown (stagger, recoil, knock-down) before `guard` (blocking) before
   `notarget` before `walk` (target out of `reach`), and `wait` = none of these, in reach. `combo` = the part spent in NextAttack. `cut=1` = thrown out of the attack before its hit. `in` / `inhit`
-  = target in reach at the start / at the hit. `power` and `ev` come from the attack the game has in hand. A `kind=bash` blow has no hit state (`hit=-1`): use `mark`, the
+  = target in reach at the start / at the hit. `dmin` / `dmax` = the target's smallest and largest distance in the gap (-1 = no target). `power` and `ev` come from the attack the game has in hand. A `kind=bash` blow has no hit state (`hit=-1`): use `mark`, the
   engine's own stamp of his last hit frame or launch. `landed` / `blocked` / `other` = hit events on his target / of these blocked / on somebody else. `crowd` = the engine's count of
   attackers on the PLAYER (player+0xAC8), `att` = the group's count of attackers on this target. Timing is one frame fine (`frame=` in the run's end line).
 - `reach` is nominal: weapon reach x `fCombatDistance` x size (bare hands: the race's) + both radii (half the wider side of the base form's bounds). The engine
   adds the travel until the hit frame, and 0.9 x reach on the move. In `[foe-spawn]` it is without the target's radius.
 - The clock runs on while the game is paused or hangs: throw away a blow or cast that spans a jump when `frameMax` is over 250.
 - `[foe-switch]` (MFO-B1164): each change of target, at most one line a second and foe. `after` = ms since his last change. `see`, `cone`, `seenAge` (s) = what he knows of that actor;
-  `seenAge` counts from the newest detection stamp seen, so it can be short by about a second. `melee` = weapon class in the right hand. `hitAge` = s since that actor last hit HIM (weapon or spell).
+  `seenAge` counts from the newest detection stamp seen, so it can be short by about a second. `recAge` (s) = the age of the sight record `see` and `cone`
+  come from, on the same clock (the engine's scorer ignores one over 2 s old). `melee` = weapon class in the right hand. `hitAge` = s since that actor last hit HIM (weapon or spell).
   `kept=1`: `new` hit him 4.5 s ago and his target is still `old`; `dThen` = both distances at that hit.
-- `[foe-flee]`: `ev=ratio` each time the engine works his side's strength ratio out anew (about every 5 s: the non-flee samples), `start` / `end` when fleeing turns on or off. The lent health is part of his strength.
+- `[foe-flee]`: `ev=ratio` each time the engine works his side's strength ratio out anew (about every 5 s: the non-flee samples), `start` / `end` when fleeing turns on or off. The lent health is part of his strength. `enemy` = the other side's strength
+  (`CombatGroup` +0xD0), `self` = his own (`CombatState` +0x74), `member` = the group's value for him (`CombatMember` +0x08), `own` = the engine's sum: `self` plus the
+  `member` value of every group member who is not fleeing. `ratio` is `own / enemy` as of the engine's last work-out, the four as of this line.
 - `[foe-move]`: `aside` and `back` episodes of 0.4 s or more. `arc` = degrees around the target, `facing` = degrees between his nose and the target at the end, `targetSwing` = the target was attacking at the start.
 - Guard: `[own-guard] <foe> start|end foe t= held= ... targetSwing=`.
 
 **Cost.** At most 25 of these lines a second (100 burst), `dropped=` in the run's end line; `[foe-sum]`, `[foe-run]` and the once-a-load lines are outside it.
 
-**Fields without a name in CommonLib** (`CombatState` +0x00 and +0x24, `DetectionState` +0x14 / +0x15 / +0x18 / +0x38, player +0xAC8) were read in the 1.6.1170 executable and are read on that
+**Fields without a name in CommonLib** (`CombatState` +0x00 and +0x24, `CombatGroup` +0xD0, `DetectionState` +0x14 / +0x15 / +0x18 / +0x38, player +0xAC8) were read in the 1.6.1170 executable and are read on that
 runtime only (`exact=1`); elsewhere the values are `-1`. A crowd count over 64 refuses itself for the load.
 
-**Not logged.** The engine's own chance numbers and each member's strength value (they need calls or fields by address), Harbinger's list of foreign hooks (its own log).
+**Not logged.** The engine's own chance numbers (they need calls by address), the other members' strength values one by one, Harbinger's list of foreign hooks (its own log).

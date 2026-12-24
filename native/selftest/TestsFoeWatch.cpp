@@ -129,7 +129,15 @@ namespace MFO::SelfTest {
             return *g_found;
         }
 
-        // ── the test ── (Scratch: n[0] = the group's index, b[0] = foes were asked)
+        // A base form that spawned dead (a corpse's: told by what the spawned actor IS, not by its name) leaves every list for this load,
+        // so a later run takes another candidate (review F6).
+        void DropBase(RE::FormID a_local) {
+            if (!g_found) return;
+            for (auto& level : g_found->by)
+                for (auto& v : level) std::erase(v, a_local);
+        }
+
+        // ── the test ── (Scratch: b[0] = foes were asked, n[1] = their base form's local id, n[2] = the health lent to each)
         std::size_t IndexOf(const Group& a_g) { return static_cast<std::size_t>(&a_g - kGroups); }
 
         const char* PreFoe(Ctx& c) {
@@ -162,14 +170,16 @@ namespace MFO::SelfTest {
             q.spawn.respawns        = 0;
             q.spawn.count           = g.count;
             q.spawn.onPlayer        = g.onPlayer;
-            q.spawn.holdAliveHealth = g.lend;
+            q.spawn.holdAliveHealth = LendOf(g, run / levels);
             q.spawn.baseLocal       = (*from)[PickIndex(run / levels, std::max(1, runs / levels), from->size())];
+            c.s->n[1]               = static_cast<double>(q.spawn.baseLocal);
+            c.s->n[2]               = q.spawn.holdAliveHealth;
         }
         // The fight is over (its time, or no foe left): does it count?
         Step EndOf(Ctx& c, const Group& g, const FoeWatch::Progress& p) {
-            const bool  ok   = g.kind == Kind::Flee ? p.ratios + p.events >= kPlan.minEvents : p.events >= kPlan.minEvents;
-            const auto  text = std::format("{}: {} foes, {} left, {} blows / shots / casts, {} flee readings in {:.0f} s (first at {:.1f} s)", g.text, p.foes, p.alive,
-                                           p.events, p.ratios, p.t, p.contactAt);
+            const bool  ok   = Counts(g.kind, p.events, p.ratios, p.contactAt);
+            const auto  text = std::format("{}: {} foes (health lent {:.0f}), {} left, {} blows / shots / casts, {} flee readings in {:.0f} s (first at {:.1f} s)", g.text,
+                                           p.foes, c.s->n[2], p.alive, p.events, p.ratios, p.t, p.contactAt);
             c.s->note = ok ? "counted" : "not counted: hardly anything happened";
             if (!ok) return Step::Retry("hardly anything happened, the run does not count | " + text);
             Repeat::Leg(g.id, true);
@@ -186,6 +196,13 @@ namespace MFO::SelfTest {
             }
             const auto p = FoeWatch::Read();
             if (p.token != c.token) return Step::Continue();   // the sampler's first frame is still to come
+            if (p.stillborn > 0) {                             // before the run's end is judged: with every foe a corpse it is over at once
+                const auto local = static_cast<RE::FormID>(c.s->n[1]);
+                DropBase(local);
+                c.s->note = "void: a corpse base";
+                return Step::Retry(std::format("{} of {} foes were dead as spawned (Skyrim.esm base {:06X}): the base is a corpse's and is not taken again", p.stillborn,
+                                               p.foes, local));
+            }
             StrictKit::PostHeal(c.id);                         // the follower must outlive it, as in the strict tests
             return RunOver(p.t, p.contactAt, p.alive) ? EndOf(c, g, p) : Step::Continue();
         }

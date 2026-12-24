@@ -20,7 +20,7 @@ namespace MFO::SelfTest::FoeWatch {
     struct Progress {
         std::uint32_t token = 0;
         float         t = 0.0f, contactAt = -1.0f;   // seconds since the first sample
-        int           foes = 0, alive = 0, events = 0, ratios = 0;
+        int           foes = 0, alive = 0, events = 0, ratios = 0, stillborn = 0;   // stillborn: foes spawned dead (FoeWatchCalc.h Stillborn)
     };
     Progress Read();
 }

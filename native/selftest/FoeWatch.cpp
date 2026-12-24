@@ -4,6 +4,8 @@
 // PASSIVE: member reads and log lines. No hook, no engine write, no address: the fields CommonLib has no name for (CombatState +0x00 the flee
 // ratio, +0x24 the stamp of his last hit frame or launch, DetectionState +0x14 / +0x15 / +0x18 / +0x38, player +0xAC8 the crowd count)
 // were read in the 1.6.1170 executable (foe-ai-reads.md, foe-target-reread.md) and are read on that runtime only; elsewhere the lines carry -1.
+// The strengths (1.6.1170, the ratio's own function 0x841C90 and its sum 0x80A950): ratio = own / enemy; own = CombatState::threatValue for
+// himself plus CombatMember::threatValue of every member who is not fleeing (0x559490), enemy = CombatGroup::unkD0.
 // THREADS: all state here is MAIN THREAD, but g_progress (g_pmx, leaf) and g_on.
 // TO ADD A LINE: Emit() in Sample or a helper of it, and its format in Docs/SELFTEST.md section 14.
 #include "selftest/FoeWatch.h"
@@ -66,6 +68,8 @@ namespace MFO::SelfTest::FoeWatch {
         static_assert(offsetof(RE::CombatState, unk00) == 0x00 && offsetof(RE::CombatState, unk24) == 0x24);
         static_assert(offsetof(RE::DetectionState, unk14) == 0x14 && offsetof(RE::DetectionState, unk15) == 0x15 &&
                       offsetof(RE::DetectionState, unk18) == 0x18 && offsetof(RE::DetectionState, unk38) == 0x38);
+        static_assert(offsetof(RE::CombatState, threatValue) == 0x74 && offsetof(RE::CombatMember, threatValue) == 0x08 &&
+                      offsetof(RE::CombatGroup, unkD0) == 0xD0);
         // The player's attacker count: a u32 the engine reads at player +0xAC8 on 1.6.1170 (0x8DC00F). CommonLib declares it (PLAYER_RUNTIME_DATA unkAC0)
         // only for a single-runtime build; ours is for all runtimes, where that struct is empty, so the verified offset is used.
         constexpr std::ptrdiff_t kPlayerCrowdOff = 0xAC8;
@@ -124,7 +128,7 @@ namespace MFO::SelfTest::FoeWatch {
 
         // ── what he knows of a target ──
         float g_aiNow = 0.0f;   // the AI clock, seconds: the newest detection stamp seen (it has no declared accessor)
-        struct Knows { int see = -1, cone = -1; float seenAge = -1.0f; };
+        struct Knows { int see = -1, cone = -1; float seenAge = -1.0f, recAge = -1.0f; };   // recAge: the record itself (the scorer drops one over 2 s old)
         Knows KnowsOf(RE::Actor* a_foe, RE::FormID a_target) {
             Knows k;
             auto* proc = Exact() ? a_foe->GetActorRuntimeData().currentProcess : nullptr;
@@ -144,6 +148,7 @@ namespace MFO::SelfTest::FoeWatch {
             k.see     = ds->unk15 ? 1 : 0;
             k.cone    = ds->unk14 ? 1 : 0;
             k.seenAge = ds->unk18 > 0.0f ? std::max(0.0f, g_aiNow - ds->unk18) : -1.0f;
+            k.recAge  = ds->unk38 > 0.0f ? std::max(0.0f, g_aiNow - ds->unk38) : -1.0f;
             return k;
         }
         // How many of his group's members attack that target (CombatTarget::attackerCount).
@@ -156,6 +161,35 @@ namespace MFO::SelfTest::FoeWatch {
             for (const auto& t : g->targets)
                 if (t.targetHandle.native_handle() == h) return t.attackerCount;
             return -1;
+        }
+        // The ratio's two sides as the engine sums them (the header above); -1 = not read.
+        struct Strength { float own = -1.0f, self = -1.0f, member = -1.0f, enemy = -1.0f; };
+        Strength StrengthOf(RE::Actor* a_foe) {
+            Strength s;
+            auto* cc = Exact() ? a_foe->GetActorRuntimeData().combatController : nullptr;
+            auto* g  = cc ? cc->combatGroup : nullptr;
+            auto* cs = cc ? cc->state : nullptr;
+            if (!g || !cs) return s;
+            std::vector<std::pair<RE::ActorHandle, float>> members;   // copied: no handle is resolved under the group's lock
+            {
+                RE::BSReadLockGuard lk(g->lock);
+                s.enemy = g->unkD0;
+                for (const auto& m : g->members) members.emplace_back(m.memberHandle, m.threatValue);
+            }
+            s.self = cs->threatValue;
+            s.own  = 0.0f;
+            for (const auto& [h, v] : members) {
+                const auto a = h.get();
+                if (!a) continue;
+                auto* mc = a->GetActorRuntimeData().combatController;
+                if (a.get() == a_foe) {
+                    s.member = v;
+                    if (s.self > 0.0f) s.own += s.self;
+                } else if (!(mc && mc->state && mc->state->isFleeing) && v > 0.0f) {
+                    s.own += v;
+                }
+            }
+            return s;
         }
 
         // ── one foe ──
@@ -178,7 +212,7 @@ namespace MFO::SelfTest::FoeWatch {
         };
         struct Watched {
             RE::FormID  id = 0;
-            bool        dead = false, gone = false, said = false, fleeing = false;
+            bool        dead = false, gone = false, said = false, fleeing = false, loaded = false, stillborn = false;
             Cycle       cycle;
             Extra       extra;
             Cast        cast[3];
@@ -312,10 +346,10 @@ namespace MFO::SelfTest::FoeWatch {
             }
             Emit("[foe-blow] run={} foe={:08X} n={} ev={} kind={} power={} target={:08X} t={:.0f} hit={:.0f}{} end={:.0f} next={:.0f} cut={} d={:.0f} dhit={:.0f} "
                  "reach={:.0f} in={} inhit={} sp={:.0f} crowd={} att={} landed={} blocked={} other={} mark={:.0f} gap[wait={:.0f} walk={:.0f} guard={:.0f} "
-                 "stag={:.0f} notarget={:.0f} combo={:.0f}]",
+                 "stag={:.0f} notarget={:.0f} combo={:.0f} dmin={:.0f} dmax={:.0f}]",
                  g_run->token, f.id, f.blows + f.shots, x.ev.empty() ? "?" : x.ev.c_str(), b.bow ? "bow" : b.bash ? "bash" : "melee", power ? 1 : 0, x.target, b.t0,
                  rel(b.hit), b.late ? "~" : "", rel(b.end), rel(b.next), b.cut ? 1 : 0, b.d0, b.dHit, b.reach, b.in0 ? 1 : 0, b.inHit ? 1 : 0, x.sp, x.crowd, x.att,
-                 x.landed, x.blocked, x.other, rel(x.mark), b.why[kWaiting], b.why[kWalking], b.why[kGuarding], b.why[kStaggered], b.why[kNobody], b.combo);
+                 x.landed, x.blocked, x.other, rel(x.mark), b.why[kWaiting], b.why[kWalking], b.why[kGuarding], b.why[kStaggered], b.why[kNobody], b.combo, b.gapMin, b.gapMax);
         }
 
         // ── [foe-switch] (MFO-B1164) ──
@@ -324,7 +358,7 @@ namespace MFO::SelfTest::FoeWatch {
             const auto  k = KnowsOf(a_foe, a_id);
             const auto  h = f.hits.find(a_id);
             const float d = t ? a_foe->GetPosition().GetDistance(t->GetPosition()) : -1.0f;
-            return std::format("d={:.0f} see={} cone={} seenAge={:.1f} melee={} hitAge={:.1f} dead={}", d, k.see, k.cone, k.seenAge,
+            return std::format("d={:.0f} see={} recAge={:.1f} cone={} seenAge={:.1f} melee={} hitAge={:.1f} dead={}", d, k.see, k.recAge, k.cone, k.seenAge,
                                t ? (StrictKit::HeldKind(t) == 0 ? 1 : 0) : -1, h == f.hits.end() ? -1.0 : (g_now - h->second) / 1000.0,
                                !t || t->IsDead() ? 1 : 0);
         }
@@ -410,10 +444,12 @@ namespace MFO::SelfTest::FoeWatch {
                 targets   = static_cast<int>(g->targets.size());
                 groupFled = static_cast<int>(g->fleeCount);
             }
+            const auto str = StrengthOf(a);
             Emit("[foe-flee] run={} foe={:08X} ev={} t={:.0f} ratio={:.3f} conf={:.0f} mod={:.2f} fleeing={} hp={:.0f} share={:.0f} alive={} running={} members={} "
-                 "targets={} groupFlee={} d={:.0f}",
+                 "targets={} groupFlee={} d={:.0f} own={:.1f} self={:.1f} member={:.1f} enemy={:.1f}",
                  g_run->token, f.id, turned ? (fl ? "start" : "end") : "ratio", g_now, ratio, Av(a, RE::ActorValue::kConfidence), cs->confidenceModifier, fl ? 1 : 0,
-                 Av(a, RE::ActorValue::kHealth), HealthShare(a), alive, away, members, targets, groupFled, a_dist);
+                 Av(a, RE::ActorValue::kHealth), HealthShare(a), alive, away, members, targets, groupFled, a_dist,
+                 str.own, str.self, str.member, str.enemy);
         }
 
         // ── [foe-move] ── aside and back episodes (circling, falling back, backing off)
@@ -459,14 +495,17 @@ namespace MFO::SelfTest::FoeWatch {
             auto* a = ActorOf(f.id);
             if (f.dead || f.gone) return;
             if (!a || !a->Is3DLoaded() || a->IsDisabled()) {
+                if (a && !a->IsDisabled() && !f.loaded && g_now - g_run->t0 < kLoadMs) return;   // just spawned, still loading
                 f.gone = true;
                 if (const auto b = f.cycle.Flush()) BlowLine(f, *b);
                 return;
             }
+            f.loaded = true;
             if (a->IsDead()) {
-                f.dead = true;
+                f.dead      = true;
+                f.stillborn = Stillborn(g_now - g_run->t0, !f.hits.empty());
                 if (const auto b = f.cycle.Flush()) BlowLine(f, *b);
-                Emit("[foe-dead] run={} foe={:08X} t={:.0f} fleeing={}", g_run->token, f.id, g_now, f.fleeing ? 1 : 0);
+                Emit("[foe-dead] run={} foe={:08X} t={:.0f} fleeing={} stillborn={}", g_run->token, f.id, g_now, f.fleeing ? 1 : 0, f.stillborn ? 1 : 0);
                 return;
             }
             const auto* as = a->AsActorState();
@@ -475,6 +514,7 @@ namespace MFO::SelfTest::FoeWatch {
             if (!f.said && a->IsInCombat() && a->GetActorRuntimeData().combatController) SayFoe(a, f);
             const float d = t ? a->GetPosition().GetDistance(t->GetPosition()) : -1.0f;
             Target(a, f, t ? t->GetFormID() : 0u);
+            (void)KnowsOf(a, f.target);   // each frame: the AI clock behind recAge moves with the current target's record (review F4)
 
             Frame fr;
             fr.t          = g_now;
@@ -537,6 +577,7 @@ namespace MFO::SelfTest::FoeWatch {
             p.ratios    = g_run->ratios;
             for (const auto& f : g_run->foes) {
                 p.alive += f.dead || f.gone ? 0 : 1;
+                p.stillborn += f.stillborn ? 1 : 0;
                 p.events += f.blows + f.shots + f.casts;
             }
             std::lock_guard lk(g_pmx);
