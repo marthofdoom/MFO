@@ -146,6 +146,8 @@ class Round:
         self.finished = not self.alive and state in ("done", "refused") and not smoke and "--revalidate" not in args
         self.state_done = not self.alive and state in ("done", "refused")   # it ran to its end, a quick trial too
         self.ended = self.rs.get("updated") or ""
+        root = os.path.abspath(s["runs_root"])
+        self.trial = not self.app and not self.dir.startswith(root + os.sep)   # somebody's test run in another folder: never a line's state
         self.started = self.rj.get("started") or ""   # the simulator is built then: a rule change after it was not in the fights
         self.refused = state == "refused"
 
@@ -240,7 +242,7 @@ class Board:
                 if changed:
                     row.note = "The fighting rules may have changed since"
             for r in rounds:            # oldest first: the newest wins
-                if f.id not in r.ids:
+                if f.id not in r.ids or r.trial:
                     continue
                 if r.alive:
                     row.state, row.paused = "running", bool(r.rs.get("paused_by"))
@@ -268,7 +270,7 @@ class Board:
         """The round to show on the running view: the alive one, else the newest one that failed or was interrupted and still waits."""
         alive = [r for r in self.rounds if r.alive]
         if alive:
-            return alive[-1]
+            return ([r for r in alive if not r.trial] or alive)[-1]   # a real round before a test run, paused or not
         waiting = [row.problem for row in self.rows if row.problem]
         return max(waiting, key=lambda r: r.ended or r.name) if waiting else None
 
@@ -284,6 +286,9 @@ class Board:
         text = "%d of %d tuned" % (n("tuned"), len(usable))
         if n("running"):
             text += ", %d running" % n("running")
+        r = self.running()
+        if r and r.alive and not r.ids:
+            text += ", %s is %s" % (self.names(r.ids), "paused" if self.paused_why(r) in ("hand", "all", "game") else "running")
         if waiting:
             text += ", %d new result%s waiting" % (waiting, "s" if waiting > 1 else "")
         return text

@@ -380,6 +380,23 @@ def _run(check, shots, top, units, board, games, names, prio, results, settings)
     shutil.rmtree(no)
     open_rounds(P, False)
 
+    # a check of the values and somebody's paused test run in another folder, both alive: the check is the one shown, whichever was touched last
+    chk, tri = os.path.join(root, "rounds", "revalidate-x"), os.path.join(top, "elsewhere", "worth")
+    dump(os.path.join(chk, "round.json"), {"driver_args": ["--revalidate", "--stages", "prep,joint,summary"]})
+    dump(os.path.join(chk, "round-status.json"), {"state": "running", "updated": "2026-12-24 10:00:00"})
+    dump(os.path.join(tri, "round.json"), {"driver_args": ["--stages", "gear,worth"]})
+    dump(os.path.join(tri, "round-status.json"), {"state": "running", "paused_by": "hand", "updated": "2026-12-24 11:00:00"})
+    locks = [lock(chk), lock(tri)]
+    b3 = board.Board(P, get, clock=Clock(), scan=lambda: [{"kind": "driver", "out": tri, "cmd": "", "pid": 0}])
+    b3.refresh()
+    check("a running check is shown before a test run in another folder", b3.running().dir == os.path.abspath(chk), b3.running().dir)
+    check("a test run in another folder is no line's state", b3.row("potions").state != "running", b3.row("potions").state)
+    check("the line on top names the running check", "a check of the tuned values is running" in b3.summary_line(), b3.summary_line())
+    for f in locks:
+        f.close()
+    shutil.rmtree(chk)
+    shutil.rmtree(os.path.dirname(tri))
+
     rules_clock(check, board, top)
     time_left(check)
     gear_card(check, board, games, results, lt, P, s, top)
