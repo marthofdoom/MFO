@@ -391,7 +391,7 @@ namespace MFO::Iaus::Kernel {
         case Cons::MagickaBuys:
             if (c.family != Family::DrinkMagicka || f.castsWanted < 0.0f) return In::Off();
             return Clamp(f.castsWanted / 3.0f, 0.0f, 1.0f);
-        case Cons::BoostPlayerDying:    return B(K::IsFinite(f.playerTtl) && f.playerTtl < 5.0f);
+        case Cons::BoostPlayerDying:    return B(K::IsFinite(f.playerTtl) && f.playerTtl < kDyingSec);
         case Cons::BoostRecipientDying:
             // seconds to live under 5, or (11-17b, Jesper died from full health in one burst with no hit rate known) his OWN health under Tuning::dyingSelfHp
             // 11-17g: or the next hit of the size he has been taking downs him (burst), or an ALLY's health under Tuning::dyingAllyHp (was his own only)

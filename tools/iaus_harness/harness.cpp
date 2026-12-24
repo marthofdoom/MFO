@@ -840,6 +840,63 @@ namespace {
             Check(onMate > 0.0f && onPc > onMate && onMate == well,
                   "with the player dying, taunting his attacker beats taunting a companion's, which his death does not lift");
         }
+        {   // the player's death ends the game: while he is dying the foe on him never drops out of the top five
+            // the foes a board offers, in the order first offered (most relevant first). `dist` / `who`: one entry per foe, 0 = it attacks nobody
+            struct At { float dist; std::uint32_t who; };
+            const auto world = [&](std::vector<At> at, int companions, float hp, float loss) {
+                Snapshot s = base();
+                const Combatant foe = s.foes[0], mate = allyOf(s, kLydia);
+                Combatant pl = allyOf(s, kPc); pl.hp = pl.hpMax * hp; pl.lossPerSec = loss;
+                s.allies = { pl };
+                for (int i = 0; i < companions; ++i) { Combatant a = mate; a.id = 0xB000u + static_cast<std::uint32_t>(i); s.allies.push_back(a); }
+                s.foes.clear(); s.currentTargetId = 0;
+                for (std::size_t i = 0; i < at.size(); ++i) {
+                    Combatant f = foe; f.id = 0x3B500u + static_cast<std::uint32_t>(i); f.dist = at[i].dist; f.x = at[i].dist; f.targetId = at[i].who;
+                    if (at[i].who >= 0xB000u && at[i].who < 0xB100u) { f.targetIsCompanion = true; s.allies[1 + at[i].who - 0xB000u].targetId = f.id; }
+                    if (at[i].who == kPc) f.targetIsCompanion = true;
+                    s.foes.push_back(f);
+                }
+                return s;
+            };
+            const auto listed = [&](const Snapshot& s) {
+                std::vector<std::uint32_t> ids;
+                for (const auto& c : Generate(s, g, t).actions)
+                    if (c.family == Family::CastOffense && std::find(ids.begin(), ids.end(), c.target) == ids.end()) ids.push_back(c.target);
+                return ids;
+            };
+            const auto has = [](const std::vector<std::uint32_t>& v, std::uint32_t id) { return std::find(v.begin(), v.end(), id) != v.end(); };
+            const std::uint32_t me = base().self.id;
+            // 1. he does not fight back: one foe on him, three on the follower, two companions' duels, all at one distance
+            const std::vector<At> one = { { 500, me }, { 500, me }, { 500, me }, { 500, 0xB000 }, { 500, 0xB001 }, { 500, kPc } };
+            const auto unfought = listed(world(one, 2, 0.2f, 10.0f));
+            Check(unfought.size() == 5 && unfought.front() == 0x3B505, "a dying player who does not fight back: the foe on him leads the list");
+            // 2. he fights it, five duels closer by, one foe on the follower (farthest), the follower's current target the farthest duel
+            const std::vector<At> two = { { 200, 0xB000 }, { 250, 0xB001 }, { 300, 0xB002 }, { 350, 0xB003 }, { 400, 0xB004 }, { 450, kPc }, { 900, me } };
+            const auto crowd = [&](float hp, float loss) {
+                Snapshot s = world(two, 5, hp, loss);
+                allyOf(s, kPc).targetId = 0x3B505; s.currentTargetId = 0x3B504;
+                return listed(s);
+            };
+            const auto dying = crowd(0.2f, 10.0f);
+            Check(dying.size() == 5 && has(dying, 0x3B505) && has(dying, 0x3B506) && has(dying, 0x3B504),
+                  "a dying player with five duels closer by: his attacker, the follower's own attacker and his current target are all listed");
+            // more foes on the dying player than places: the follower's current target and his own attacker keep theirs
+            Snapshot swarm = world({ { 200, kPc }, { 250, kPc }, { 300, kPc }, { 350, kPc }, { 400, kPc }, { 900, 0 }, { 1000, me } }, 0, 0.2f, 10.0f);
+            swarm.currentTargetId = 0x3B505;
+            Check(listed(swarm) == std::vector<std::uint32_t>{ 0x3B500, 0x3B501, 0x3B502, 0x3B505, 0x3B506 },
+                  "more foes on the dying player than places: the current target and the follower's own attacker keep theirs");
+            {   // one place: it is the foe on the dying player's, even against a current target that ranks above it
+                Prune::FoeIn cur; cur.id = 1; cur.dist = 100.0f; cur.current = true; cur.companionTarget = true; cur.onMe = true;
+                Prune::FoeIn pcs; pcs.id = 2; pcs.dist = 100.0f; pcs.onCompanion = true; pcs.onDyingPlayer = true;
+                Check(Prune::TopFoes({ cur, pcs }, 1) == std::vector<std::size_t>{ 1 }, "one place left: it goes to the foe on the dying player");
+            }
+            // 3. the same two worlds with the player well: the lists of 576e9e70, the same foes in the same order
+            const auto wellOne = listed(world(one, 2, 1.0f, 0.0f)), wellTwo = crowd(1.0f, 0.0f);
+            Check(wellOne == std::vector<std::uint32_t>{ 0x3B500, 0x3B501, 0x3B502, 0x3B503, 0x3B504 },
+                  "the player well: the foe on him gets nothing extra (the list as before)");
+            Check(wellTwo == std::vector<std::uint32_t>{ 0x3B504, 0x3B500, 0x3B501, 0x3B502, 0x3B506 },
+                  "the player well, five duels closer by: the list as before");
+        }
         Check(ConsToken("on_ally") == "on_companion" && ConsToken("Player_Target") == "companion_target" && ConsToken("on_player") == "on_player_retired" &&
               ConsToken("threat") == "threat", "a tuning file's old consideration tokens still name their slots");
     }

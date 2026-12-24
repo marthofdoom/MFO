@@ -5370,10 +5370,18 @@ The code is right (probed); five planted faults pass the suites: the oracle's su
 `stage_consts` (`tune_driver.py`): `const.*` are process globals, so the companions would play the candidate; no manifest runs it, refuse or note it when it comes back. `ShipTest.h:238` leftover debug `SHIP_TEST_WHY`. `proof.sh` with PROOF_CPUS=0-7 fails one `live/test_live` test (a paused round compares cores 6-7 with 14-15): run it with 0-15 or let the test read its affinity.
 
 ### MFO-B1165 SEV-3 (review-player-counts.md F5, against 04558c26) the GPU replicas are behind the kernel. BEFORE their next use
-`tools/gpu/dense`, `tools/gpu/w1`, `tools/gpu/dllequiv` (`plant.sh` still plants `in.onAlly`) read the old names and the old rules (focus, top-five cut with the own attacker's place, the taunt's `playerTtl`). Port them, then run `check`.
+`tools/gpu/dense`, `tools/gpu/w1`, `tools/gpu/dllequiv` (`plant.sh:255` still plants `in.onAlly`, `plant.sh:39` `a_f.onAlly`; `fuzz.cpp:660` sets `f.onPlayer`, `f.onAlly`, `f.playerTarget`) read the old names and the old rules (focus, top-five cut with the own attacker's place, the taunt's `playerTtl`, the dying player's relevance and places: `FoeIn::onDyingPlayer`). Port them, then run `check`.
 
 ### MFO-B1166 SEV-4 (review-player-counts.md "Tables", against 04558c26) `knight:0.7.a=1.0` changed its meaning
 Reviewer: "only knight:0.7.a=1.0 changes meaning (0.7 floor off = indifferent to every companion's target)." It was searched when slot 7 was the player's target. Search it again in a later round.
 
 ### MFO-B1167 SEV-4 (the coordinator's question from the review round, 2026-12-23) should casters weigh foes on companions?
 The offense, exploit and scroll sets carry no `engaged` (`Cons::FoeEngaged`), so a caster gives a foe on a companion no extra weight; before the player became one companion a foe on the player did count there. `FoeEngaged` also covers a foe on himself, so adding it changes both. A tuning question for the simulator, not a code fix.
+
+### MFO-B1168 SEV-4 (review-player-counts-2.md N3 and Q4, against 576e9e70) a companion's foe can rank just ahead of his own attacker. A number for the training round
+Reviewer: "the 0.810 / 0.795 is in no backlog entry. [...] With the shipped tables it is wider for some: warrior and mercenary carry 0.8.a=1.0 (no current-target floor on the plain attack), so about 0.434 against 0.397 (+9%) where base had 0.382 against 0.397. Estimated from the tables, not run." And: "A person finishes whoever is hitting him unless a friend is in trouble. But the gap is 2%, the running action has x1.25 momentum plus the window's margin, so he is not pulled off mid-attack; it decides fresh picks only. All three numbers are tunable (0.7, 0.56, 0.8). Not a code defect: a number for the round".
+
+### MFO-B1169 SEV-3 (review-player-counts-2.md N2, against 576e9e70) the merge needs new reference values. AT THE MERGE, on the merged tree
+The legacy numbers move on this branch. CI does not run these checks, so they would stay red in silence. New reference values are needed for `tools/iaus_sim/baseline_builtin.txt`, `baseline_v3_builtin.txt`, `baseline_v4_builtin.txt` and for the J pins at `tools/iaus_sim/run.sh:131`, `:132`, `:134`. Run each comparison against main's binary first (whether they are green on main today was not checked):
+`tools/iaus_sim/run.sh --ship legacy --utility v1 --world v2 --classes beta1 --compare tools/iaus_sim/baseline_builtin.txt`
+(the same with `--world v3` / `baseline_v3_builtin.txt` and `--world v4` / `baseline_v4_builtin.txt`), then `--baseline <file>` to rewrite; then `SIM_CLITEST=1 tools/iaus_sim/run.sh` for the pins.

@@ -1442,6 +1442,7 @@ namespace MFO::Iaus::GenK {
             in.onCompanion = Kernel::FoeOnCompanion(f);
             in.current = a_s.currentTargetId != 0 && f.id == a_s.currentTargetId;
             in.companionTarget = Kernel::IsCompanionTarget(a_s, f.id);
+            in.onDyingPlayer = f.targetId != 0 && f.targetId == a_s.playerId && x.playerTtl < kDyingSec;
             rel.push_back(in);
         }
         x.foeCount = static_cast<int>(foes.size());   // klint-allow(list-size): a GenList (std::size_t on the host's vector and on the kernel's lists), not a contracted member

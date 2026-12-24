@@ -47,11 +47,13 @@ namespace MFO::Iaus::Prune {
         bool  onCompanion = false;       // its target is a companion, the player one of them (Kernel::FoeOnCompanion)
         bool  current = false;        // Targeting::Current (or the engine's current combat target)
         bool  companionTarget = false;   // some companion fights it (Kernel::IsCompanionTarget)
+        bool  onDyingPlayer = false;     // its target is the player and he has under kDyingSec to live (his death ends the game)
     };
     // Higher is more relevant. Distance is the base (0..1 over 4096 units, near = high); who the foe is on, the
     // follower's own target and a companion's target each add more than the whole distance span, so an engaged
     // foe always outranks a merely near one; a nearly dead foe gets a small finish bonus. A companion's duel (the foe
-    // on a companion, that companion fighting it) counts ONCE, with the larger of the two, never the sum.
+    // on a companion, that companion fighting it) counts ONCE, with the larger of the two, never the sum. A foe on the dying
+    // player adds more than a duel or the follower's own attacker: only his current target can still rank above it.
     [[nodiscard]] MFO_HD inline float FoeRelevance(const FoeIn& a_f) {
         const float d = ClampStd(Finite(a_f.dist, 4096.0f), 0.0f, 4096.0f);
         float s = 1.0f - d / 4096.0f;
@@ -59,6 +61,7 @@ namespace MFO::Iaus::Prune {
         if (a_f.companionTarget) s += 2.0f;
         if (a_f.onMe) s += 2.0f;
         if (a_f.onCompanion && !a_f.companionTarget) s += 1.5f;
+        if (a_f.onDyingPlayer) s += 4.0f;
         s += 0.5f * (1.0f - ClampStd(Finite(a_f.hpPct, 1.0f), 0.0f, 1.0f));
         return s;
     }
@@ -87,9 +90,43 @@ namespace MFO::Iaus::Prune {
         }
         // A foe on the follower himself keeps a place: a companion's duel counts what his own attacker counts, so distance alone would crowd
         // that foe out with five duels around him. The best one takes the row of the least relevant duel that is not his own target.
+        // WHILE A FOE IS ON THE DYING PLAYER three places are owed instead, in this order: the most relevant foe on the dying player (never
+        // given away), the follower's current target, the most relevant foe on the follower. Each one missing takes the row of the least
+        // relevant foe that holds none of those places (with more foes on the dying player than places, one of the others on him); the rest
+        // of the places go by relevance.
+        bool dying = false;
+        for (int i = 0; i < a_foes.size(); ++i) dying = dying || a_foes[i].onDyingPlayer;
         bool mine = false;
         for (int j = 0; j < n; ++j) mine = mine || a_foes[a_out[j]].onMe;
-        if (!mine && n == cap) {
+        if (dying && n == cap) {
+            const auto held = [&](int j) {
+                const FoeIn& f = a_foes[a_out[j]];
+                bool killer = f.onDyingPlayer, onMine = f.onMe;
+                for (int k = 0; k < j; ++k) {
+                    killer = killer && !a_foes[a_out[k]].onDyingPlayer;
+                    onMine = onMine && !a_foes[a_out[k]].onMe;
+                }
+                return killer || f.current || onMine;
+            };
+            const auto owe = [&](bool FoeIn::* a_is, bool a_holds) {   // a_holds: the places above it stay held
+                for (int j = 0; j < n; ++j)
+                    if (a_foes[a_out[j]].*a_is) return;
+                int best = -1;
+                for (int i = 0; i < a_foes.size(); ++i)
+                    if (a_foes[i].*a_is && (best < 0 || before(i, best))) best = i;
+                if (best < 0) return;
+                int gone = n - 1;
+                while (a_holds && gone >= 0 && held(gone)) --gone;
+                if (gone < 0) return;
+                for (int k = gone; k + 1 < n; ++k) a_out[k] = a_out[k + 1];
+                int at = n - 1;
+                for (; at > 0 && before(best, a_out[at - 1]); --at) a_out[at] = a_out[at - 1];
+                a_out[at] = best;
+            };
+            owe(&FoeIn::onDyingPlayer, false);
+            owe(&FoeIn::current, true);
+            owe(&FoeIn::onMe, true);
+        } else if (!mine && n == cap) {
             int best = -1;
             for (int i = 0; i < a_foes.size(); ++i)
                 if (a_foes[i].onMe && (best < 0 || before(i, best))) best = i;
