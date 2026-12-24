@@ -400,6 +400,9 @@ namespace MFO::Actuation {
         // The bound weapon in his hand and whether it has served a rule of its OWN kind (cast/BoundKeep.h). Worker-serial; an entry goes
         // on the first lap with none in hand (ReconcileForcedWeapon).
         std::unordered_map<RE::FormID, BoundKeep::Served> g_boundServed;
+        // The rule of the last equip asking, on every road, the satisfied one included: what Served::priorRule is taken from.
+        // Worker-serial; dropped when the rule is known false, its hold is released or unranked, and with the ledger.
+        std::unordered_map<RE::FormID, int> g_lastEquipAsk;
 
         // The live BOUND weapon in either of his hands, or null. The bound test is
         // the one shared reader, Logistics::LiveBoundWeapons (the set rule 1b
@@ -498,6 +501,9 @@ namespace MFO::Actuation {
             // v1.1: actor-keyed g_followers find + combatClassOverride read == the
             // general GetBaseClass primitive (byte-identical; same serial-worker path).
             const std::uint8_t baseClass = Followers::GetBaseClass(a_follower);
+            // Read the asking before this one and record this one, ahead of every return below.
+            const auto ask = g_lastEquipAsk.try_emplace(a_follower->GetFormID(), BoundKeep::kNone).first;
+            const int lastRule = std::exchange(ask->second, g_firingRule);
             const bool daggerMelee = !a_ranged && baseClass == 3 && Config::g_mageDaggersOnly.load();
             const auto holdsCategory = [a_ranged, daggerMelee](RE::TESForm* a_held) {
                 auto* w = a_held ? a_held->As<RE::TESObjectWEAP>() : nullptr;
@@ -585,14 +591,13 @@ namespace MFO::Actuation {
             // it picks below and letBoundGo takes the bound weapon off first.
             auto* const bw = BoundWeaponInHand(a_follower);
             if (bw) {
-                bool standing = false;
+                int holdRule = kNoRule;
                 {
                     std::scoped_lock lk(g_forcedMx);
-                    auto h = g_forcedWeapon.find(a_follower->GetFormID());
-                    standing = h != g_forcedWeapon.end() && h->second.rule == g_firingRule;
+                    if (auto h = g_forcedWeapon.find(a_follower->GetFormID()); h != g_forcedWeapon.end()) holdRule = h->second.rule;
                 }
                 if (BoundKeep::Keeps(g_boundServed[a_follower->GetFormID()], bw->GetFormID(),
-                                     (bw->IsBow() || bw->IsCrossbow()) == a_ranged, standing))
+                                     (bw->IsBow() || bw->IsCrossbow()) == a_ranged, g_firingRule, holdRule, lastRule))
                     return { Result::NoOp, "a bound weapon is in hand", true };
             }
             // LETTING IT GO (review F2 of 14b638f4). While its effect lives the bound weapon is the declared one (rule 1b) and nothing
@@ -1020,6 +1025,7 @@ namespace MFO::Actuation {
     void ReleaseForcedWeapon(RE::Actor* a_follower, bool a_standDown, bool a_leaving) {
         if (!a_follower) return;
         const auto id = a_follower->GetFormID();
+        g_lastEquipAsk.erase(id);   // released (dismissal, combat end, rule false): that rule no longer stands
         ForcedHold hold;
         bool hadHold = false;
         {
@@ -1290,6 +1296,7 @@ namespace MFO::Actuation {
     // ── GAMBIT ORDER ON THE LEFT HAND (review round 2; contract in
     // Actuation_internal.h beside the declarations) ──────────────────────────────
     void UnrankForcedHold(RE::FormID a_follower) {
+        g_lastEquipAsk.erase(a_follower);   // the old source's rank, as the hold's below (worker)
         std::scoped_lock lk(g_forcedMx);
         if (const auto it = g_forcedWeapon.find(a_follower); it != g_forcedWeapon.end()) it->second.rule = kNoRule;
         if (const auto s = g_shieldRank.find(a_follower); s != g_shieldRank.end()) s->second.rule = kNoRule;
@@ -1359,6 +1366,8 @@ namespace MFO::Actuation {
         if (!a_follower) return;
         if (g_boundServed.contains(a_follower->GetFormID()) && !BoundWeaponInHand(a_follower))
             g_boundServed.erase(a_follower->GetFormID());   // it left his hand: the next conjured one starts unserved
+        // No equip rule stands this lap and that is KNOWN: a later asking is a new want (with or without a hold).
+        if (a_condKnownFalse && a_wantStance == 0) g_lastEquipAsk.erase(a_follower->GetFormID());
         // BOUND WEAPONS under the APMF equip authority (round 4): this runs every
         // in-combat lap for every serviced follower, hold or no hold -- the one
         // per-lap seat Actuation owns -- so it is where a Bound Sword/Bow the
@@ -1491,6 +1500,7 @@ namespace MFO::Actuation {
         g_lastLedgerDeclared.clear();   // round 4: the declaration road's ledger mirror + bound set
         g_boundSeen.clear();
         g_boundServed.clear();
+        g_lastEquipAsk.clear();
         g_lastB41At.clear();
         ClearSilverEpisodes();      // the silver gambit's episodes (cast/EquipSilver.cpp), session-scoped like the ledger
         ClearWeighing();            // W1: the one-shot placements + the escalation watch (cast/EquipWeigh.cpp)

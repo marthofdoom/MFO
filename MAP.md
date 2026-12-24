@@ -2242,8 +2242,14 @@ Cast{Self,Player,Target}→`CastOn` / Equip{Ranged,Melee} / Flee→`Packages::Re
   bEquipObserveOnly=1`; the claim line prints `mode=observe-only|ENFORCE` from APMF's v8
   `IsEquipAuthorityEnforced`). **A LIVE BOUND WEAPON IN HAND IS KEPT WHILE ITS KIND IS WANTED (field 1222b, `fix/deck-1222b`):** one helper,
   `cast/Equip.cpp BoundWeaponInHand` (over `Logistics::LiveBoundWeapons`). `EquipWeapon` reads it first: a bound weapon of the
-  rule's kind satisfies it; of the other kind only a rule already holding the hands (`g_forcedWeapon` rule index), and only until
-  the bound weapon has served its own kind once (`cast/BoundKeep.h`, host-tested). Any other want LETS IT GO (`letBoundGo`): a
+  rule's kind satisfies it; of the other kind only a rule that already stood, and only until the bound weapon has served its own
+  kind once (`cast/BoundKeep.h`, host-tested). **What counts as a rule that already stood: `BoundKeep::Stood`, one function** --
+  the force-hold's rule (`g_forcedWeapon` rule index) OR the rule that asked last before the bound weapon was first seen
+  (`Served::priorRule`, field 2026-12-23: a satisfied rule files no hold, so the bow was thrown away 194 ms after the spell). The
+  asking is recorded by `EquipWeapon` on every road in `g_lastEquipAsk` (worker-serial, no lock) and dropped by
+  `ReleaseForcedWeapon` (dismissal, combat end), `UnrankForcedHold`, `ReconcileForcedWeapon` (the equip rule known false, no hold
+  needed) and `ClearForcedWeapons` (load / revert). **What breaks:** a road that ends an equip rule without dropping it makes a
+  later rule of that index read as old; `act.equip_silver` does not record an asking. Any other want LETS IT GO (`letBoundGo`): a
   posted unequip, which ends the effect in the engine (BoundItemEffect's ActorInventoryEvent sink), and `Logistics::NoteBoundLetGo`,
   so `LiveBoundWeapons` (every reader, rule 1b included) leaves it out until the effect is over. The B41
   re-send skips the hand it took, and `ReconcileForcedWeapon` releases the ch.15 claim of the displaced weapon instead of

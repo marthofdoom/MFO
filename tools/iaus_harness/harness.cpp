@@ -4831,13 +4831,28 @@ static void SelfTestJudgeRows() {
     // The conjured weapon (cast/BoundKeep.h, review F1 of 14b638f4). The rule index is "standing" throughout, as for IAUS postures (one rank).
     {
         namespace B = MFO::BoundKeep;
+        constexpr int R = 3;
+        const auto held = [](B::Served& a_s, std::uint32_t a_form, bool a_own, bool a_standing) {   // a force-hold, or none and a new rule
+            return B::Keeps(a_s, a_form, a_own, R, a_standing ? R : B::kNone, B::kNone);
+        };
         B::Served s;
-        row(B::Keeps(s, 1, false, true) && B::Keeps(s, 1, false, true), "bound: the melee rule that already stood when he conjured the bow does not take it");
-        row(B::Keeps(s, 1, true, true) && B::Keeps(s, 1, true, false), "bound: a ranged rule is served by the bow");
-        row(!B::Keeps(s, 1, false, true), "bound: the posture flips to melee after the bow has served = he lets it go, standing hold or not");
-        row(B::Keeps(s, 2, false, true), "bound: a newly conjured weapon starts unserved");
+        row(held(s, 1, false, true) && held(s, 1, false, true), "bound: the melee rule that already stood when he conjured the bow does not take it");
+        row(held(s, 1, true, true) && held(s, 1, true, false), "bound: a ranged rule is served by the bow");
+        row(!held(s, 1, false, true), "bound: the posture flips to melee after the bow has served = he lets it go, standing hold or not");
+        row(held(s, 2, false, true), "bound: a newly conjured weapon starts unserved");
         B::Served n;
-        row(!B::Keeps(n, 1, false, false), "bound: a melee rule that has newly come true takes it at once");
+        row(!held(n, 1, false, false), "bound: a melee rule that has newly come true takes it at once");
+        // Run A of 2026-12-23: sword in hand, the melee rule satisfied (no hold filed), the bow conjured, the same rule asks again.
+        B::Served a;
+        row(B::Keeps(a, 1, false, R, B::kNone, R) && B::Keeps(a, 1, false, R, B::kNone, R) && a.priorRule == R,
+            "bound: a melee rule the sword already satisfied keeps the conjured bow (no hold)");
+        row(B::Keeps(a, 1, true, R, B::kNone, R) && !B::Keeps(a, 1, false, R, B::kNone, R), "bound: ... until the bow has served its own kind");
+        B::Served o;   // its opposite: nothing asked before, or another rule did: the rule is new after the conjure
+        row(!B::Keeps(o, 1, false, R, B::kNone, B::kNone), "bound: no asking before the conjure = a new rule takes the bow");
+        o = {};
+        row(!B::Keeps(o, 1, false, R, B::kNone, R + 1) && !B::Keeps(o, 1, false, R, B::kNone, R),
+            "bound: another rule asked before the conjure = this one is new, on its later askings too");
+        row(!B::Stood(B::Served{}, B::kNone, B::kNone), "bound: no rule never counts as standing");
     }
     // strict.deny_staff / strict.bow_quiver (selftest/EquipJudge.h) on lines of the 12-22 Deck APMF.log (the Harbinger without S1 / S2).
     namespace E = MFO::SelfTest::EquipJudge;
