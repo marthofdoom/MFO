@@ -121,6 +121,9 @@ namespace MFO::SelfTest::Calc {
         { "foe.watch_shield", 1, 5 }, { "foe.watch_twohand", 1, 5 }, { "foe.watch_crowd_player", 1, 5 }, { "foe.watch_crowd_follower", 1, 5 },
         { "foe.watch_flee", 1, 6 },   { "foe.watch_archer", 1, 5 },  { "foe.watch_mage_bolt", 1, 4 },    { "foe.watch_mage_stream", 1, 4 },
         { "foe.watch_draugr", 1, 4 },
+        // foe.probe (FoeProbeCalc.h kProbes, same ids and order): one counted run each
+        { "foe.probe_guard_shield", 1, 1 }, { "foe.probe_guard_twohand", 1, 1 }, { "foe.probe_power", 1, 1 }, { "foe.probe_pin_guard", 1, 1 },
+        { "foe.probe_range_archer", 1, 1 }, { "foe.probe_range_mage", 1, 1 },
     };
     [[nodiscard]] constexpr bool IsFoeWatch(std::string_view a_id) { return a_id.starts_with("foe.watch_"); }
     struct RepeatTuning {
@@ -165,6 +168,7 @@ namespace MFO::SelfTest::Calc {
         if (a_id == "dev.ray_census") return 0;
         if (a_id == "magicka.direct") return 1;
         if (IsFoeWatch(a_id)) return 2 + a_round;
+        if (a_id.starts_with("foe.probe_")) return kEarlyRank - 1;   // the steered fights: after the natural ones
         for (const auto e : kEarly)
             if (a_id == e) return kEarlyRank;
         return RepeatOf(a_id) ? kEarlyRank + 1 + a_round : kEarlyRank + 2 + kRepeatTuning.rounds;

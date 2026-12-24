@@ -78,6 +78,9 @@ namespace MFO::SelfTest {
         // restart, no respawn) and the test sets holdAliveHealth itself; onPlayer = placed around and started on the player.
         int         count = 1;
         bool        natural = false, onPlayer = false;
+        // foe.probe (TestsFoeProbe.cpp), set together with natural: the one foe is steered through Harbinger (FoeProbe.cpp), so foe.watch's
+        // sampler never sees him.
+        bool        steered = false;
         int         respawns = 3;             // re-spawned when the hostile dies while the test still runs
         float       holdAliveHealth = 0.0f;   // Q2 (12-07): temporary Health modifier lent to the spawned foe so the party cannot end the fight before the verdict; 0 = none. SET BY THE RUNNER (HoldAliveHealthFor) for a run with temp rows, never by a test. The foe is deleted at teardown, so nothing is taken back.
     };
@@ -274,6 +277,9 @@ namespace MFO::SelfTest {
     // TestsFoeWatch.cpp: foe.watch_* (called from RegisterAll, after RegisterEquip); its session caches (ClearTestState). The sampler: FoeWatch.h.
     void                         RegisterFoeWatch();
     void                         ClearFoeWatchState();
+    // TestsFoeProbe.cpp: foe.probe_* (called from RegisterAll, after RegisterFoeWatch); its session state (ClearTestState). The sampler: FoeProbe.h.
+    void                         RegisterFoeProbe();
+    void                         ClearFoeProbeState();
     // TestsMagickaDirect.cpp: magicka.direct (called from RegisterAll, before RegisterFoeWatch); its session state (ClearTestState).
     void                         RegisterMagickaDirect();
     void                         ClearMagickaDirectState();

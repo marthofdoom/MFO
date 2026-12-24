@@ -27,6 +27,7 @@
 // follower 0 (the verdict stands). A result id this build has no test for is KEPT, so a later dev build
 // that knows it again still sees it complete.
 
+#include "selftest/FoeProbe.h"
 #include "selftest/SelfTest_internal.h"
 #include "Serialization.h"
 #include "Followers.h"
@@ -59,6 +60,7 @@ namespace MFO::SelfTest {
     }
 
     void CoSave(SKSE::SerializationInterface* a_intfc) {
+        FoeProbe::OnSave();   // foe.probe: no claim of a test stands over a save; the run ends (RETRY)
         // Copy under the leaf lock, write from the copy (no SKSE call under g_mx).
         std::uint32_t                gen;
         std::map<std::string, Result> results;

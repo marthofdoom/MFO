@@ -23,4 +23,9 @@ namespace MFO::SelfTest::FoeWatch {
         int           foes = 0, alive = 0, events = 0, ratios = 0, stillborn = 0;   // stillborn: foes spawned dead (FoeWatchCalc.h Stillborn)
     };
     Progress Read();
+
+    // The base forms (Skyrim.esm local ids, sorted) that fit a foe.watch group, from TestsFoeWatch.cpp's scan; a base that spawns corpses leaves it.
+    // WORKER. foe.probe takes its foes from the same lists.
+    std::vector<RE::FormID> BasesFor(std::string_view a_groupId);
+    void                    DropBase(RE::FormID a_local);
 }

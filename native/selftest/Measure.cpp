@@ -12,6 +12,7 @@
 // TO ADD A MEASURE: a member of Watch (per actor) or of the frame's state, filled in Frame, written with Emit().
 #include "selftest/Measure.h"
 #include "selftest/FoeWatch.h"
+#include "selftest/FoeProbe.h"
 #include "selftest/MeasureStats.h"
 #include "selftest/StrictJudge.h"   // AngleOff
 #include "APMF_API.h"               // MoveNotCarriedWhy's names
@@ -61,7 +62,7 @@ namespace MFO::SelfTest::Measure {
         void Emit(std::format_string<A...> a_fmt, A&&... a_args) {
             if (!g_budget.Take(NowMs() / 1000.0)) return;
             ++g_lines;
-            spdlog::info("{}", std::format(a_fmt, std::forward<A>(a_args)...));
+            spdlog::info("{}{}", std::format(a_fmt, std::forward<A>(a_args)...), FoeProbe::Tag());   // " steered=1" on every line of a foe.probe fight
         }
 
         // ── own casts in flight (worker -> frame) ──
@@ -433,6 +434,7 @@ namespace MFO::SelfTest::Measure {
             }
             for (const auto& r : raw) {
                 FoeWatch::OnHit(r.cause, r.target, r.t, r.weapon || r.bash, r.blocked);
+                FoeProbe::OnHit({ r.cause, r.target, r.t, r.weapon, r.melee, r.blocked, r.power, r.bash });
                 if (!r.weapon && !r.bash) continue;   // a spell hit: no [hit] line
                 const auto it = g_watch.find(r.target);
                 if (it == g_watch.end()) continue;
@@ -661,6 +663,7 @@ namespace MFO::SelfTest::Measure {
                     if (const auto t = a->GetActorRuntimeData().currentCombatTarget.get(); t && !a->IsDead()) touch(t->GetFormID(), false);
             const auto foes = FoeWatch::Foes();   // foe.watch: every foe of the run, fought or not
             for (const RE::FormID id : foes) touch(id, false);
+            for (const RE::FormID id : FoeProbe::Foes()) touch(id, false);   // foe.probe: the steered foe
             for (auto& [id, w] : g_watch) {
                 auto* a = RE::TESForm::LookupByID<RE::Actor>(id);
                 if (!a || !a->Is3DLoaded() || a->IsDead() || now - w.wantedAt > kM.targetKeepMs) continue;
@@ -674,6 +677,7 @@ namespace MFO::SelfTest::Measure {
             }
             TakeHits();
             FoeWatch::Sample(now);
+            FoeProbe::Sample(now);
             WriteHits(now);
             {
                 std::lock_guard lk(g_sinkMx);

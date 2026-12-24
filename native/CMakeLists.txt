@@ -256,10 +256,13 @@ if(MFO_DEV_SELFTEST)
         selftest/TestsEquip.cpp
         selftest/TestsFoeWatch.cpp
         selftest/FoeWatch.cpp
+        selftest/TestsFoeProbe.cpp
+        selftest/FoeProbe.cpp
         selftest/TestsMagickaDirect.cpp
         selftest/Setup.cpp
         apmf/DevCarrier.cpp
         apmf/DevHold.cpp
+        apmf/DevFoe.cpp
     )
     # The commit the [residue] lines name. Read at configure time; "unknown" outside a git checkout.
     execute_process(COMMAND git rev-parse --short=12 HEAD WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}

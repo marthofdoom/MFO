@@ -21,6 +21,7 @@
 
 #include "selftest/SelfTest_internal.h"
 #include "selftest/FoeWatch.h"
+#include "selftest/FoeProbe.h"
 #include "MainThread.h"
 #include "Runtime.h"
 #include "cast/Actuation.h"   // SummonLimitNow (86e3e89w7 S1: the summon run's limit lift)
@@ -172,6 +173,10 @@ namespace MFO::SelfTest {
                 const bool  ok = SpawnOne(a_follower, a_spec, a_token, a_testId, note, i, used, ids);
                 a_note += (a_note.empty() ? "" : " / ") + note;
                 if (!ok) return false;
+            }
+            if (a_spec.steered) {   // foe.probe: never one of foe.watch's natural fights
+                FoeProbe::Begin(a_token, a_testId, a_follower->GetFormID(), ids.front());
+                return true;
             }
             if (a_spec.natural) FoeWatch::Begin(a_token, a_testId, a_follower->GetFormID(), std::move(ids), a_spec.holdAliveHealth, a_spec.onPlayer);
             return true;

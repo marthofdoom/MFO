@@ -226,6 +226,12 @@ namespace MFO::SelfTest {
         void RegisterEach(std::index_sequence<I...>) { (RegisterOne<I>(), ...); }
     }
 
+    std::vector<RE::FormID> FoeWatch::BasesFor(std::string_view a_groupId) {
+        const auto* g = GroupOf(a_groupId);
+        return g ? Scan().by[0][IndexOf(*g)] : std::vector<RE::FormID>{};
+    }
+    void FoeWatch::DropBase(RE::FormID a_local) { SelfTest::DropBase(a_local); }
+
     void RegisterFoeWatch() { RegisterEach(std::make_index_sequence<std::size(kGroups)>{}); }
 
     void ClearFoeWatchState() {

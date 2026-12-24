@@ -32,6 +32,7 @@
 #include "selftest/StrictJudge.h" // the movement self-tests' pure judging rules (strict.* melee legs, run.*)
 #include "selftest/EquipJudge.h"
 #include "selftest/FoeWatchCalc.h"  // foe.watch's pure parts
+#include "selftest/FoeProbeCalc.h"  // foe.probe's pure parts
 #include "selftest/MeasureStats.h" // the Deck measuring build's pure parts (spread, line budget, pass rule, repeat plan)
 #include "../gpu/dllequiv/ViewOf.h"  // MFO-B1002: the kernel views' defaults against the host structs' (the one comparison, shared with the dllequiv fuzz)
 
@@ -5281,6 +5282,161 @@ namespace {
     }
 }   // namespace
 
+// foe.probe (native/selftest/FoeProbeCalc.h): the plan and its ten minutes, the claims on every way out, the cue clock, the reaction reader.
+static void FoeProbeRows() {
+    const auto row = [](bool a_ok, const char* a_what) {
+        std::printf("  %s %s\n", a_ok ? "ok  " : "FAIL", a_what);
+        if (!a_ok) ++g_failed;
+    };
+    namespace P = MFO::SelfTest::Steer;
+    namespace F = MFO::SelfTest::Foe;
+    namespace C = MFO::SelfTest::Calc;
+    {
+        bool  same = true;
+        int   last = -1, rows = 0;
+        float spent = 0.0f;
+        bool  all   = true;
+        for (const auto& r : P::kProbes) {
+            const auto* rep = C::RepeatOf(r.id);
+            same = same && rep && rep->target == 1 && rep->legs == 1 && P::IsProbe(r.id) && F::GroupOf(r.group) && static_cast<int>(rep - C::kRepeat) > last;
+            if (rep) last = static_cast<int>(rep - C::kRepeat);
+            all = all && P::MayStart(spent, r.timeoutSec);
+            spent += r.timeoutSec + P::kTune.gapSec;
+        }
+        for (const auto& r : C::kRepeat) rows += P::IsProbe(r.id) ? 1 : 0;
+        row(same && rows == static_cast<int>(std::size(P::kProbes)), "probe plan: each probe has its repeat row and its foe.watch group, in order");
+        row(all && spent < 600.0f, "probe plan: all six at their full timeout, pauses included, fit under ten minutes");
+        row(!P::MayStart(spent, 70.0f) && !P::MayStart(600.0f - 70.0f - P::kTune.gapSec + 1.0f, 70.0f) && P::MayStart(600.0f - 70.0f - P::kTune.gapSec, 70.0f),
+            "probe plan: no run starts that could end after ten minutes");
+        const auto& t = P::kTune;
+        const float a = t.contactSec + static_cast<float>(t.guards) * t.guardSec + static_cast<float>(t.guards - 1) * t.restSec,
+                    b = t.contactSec + static_cast<float>(t.powers - 1) * t.powerEverySec + 4.0f,
+                    c = t.contactSec + static_cast<float>(t.shields) * t.shieldSec + static_cast<float>(t.shields - 1) * t.freeSec,
+                    d = static_cast<float>(std::size(P::kRanges)) * t.rangeSec;
+        row(a < P::kProbes[0].timeoutSec - 4.0f && b <= P::kProbes[2].timeoutSec - 0.5f && c < P::kProbes[3].timeoutSec - 4.0f && d < P::kProbes[4].timeoutSec - 4.0f,
+            "probe plan: each script fits its run's timeout");
+        const int probe = C::PickRank("foe.probe_power", 0);
+        row(C::PickRank("foe.watch_draugr", C::kRepeatTuning.rounds - 1) < probe && probe < C::PickRank("run.hide", 0), "pick order: foe.probe after foe.watch, before the hiding tests");
+    }
+    {
+        struct Api {   // Harbinger's side: what stands
+            std::vector<std::uint32_t> claims, guards;
+            void Release(std::uint32_t h) { std::erase(claims, h); }
+            void Lower(std::uint32_t a) { std::erase(guards, a); }
+        };
+        constexpr std::uint32_t kFoe = 0xFF000D12u, kFol = 0xA2C94u;
+        bool every = true, late = true;
+        for (int e = 1; e < static_cast<int>(P::Exit::kCount); ++e) {   // every way out, by the fact that raises it
+            P::Now n;
+            n.timeout = 70.0f;
+            n.t       = 30.0f;
+            const auto x = static_cast<P::Exit>(e);
+            n.scriptDone = x == P::Exit::End;           n.foeDead      = x == P::Exit::FoeDead;      n.foeGone      = x == P::Exit::FoeGone;
+            n.followerDead = x == P::Exit::FollowerDead; n.followerGone = x == P::Exit::FollowerGone; n.spaceChanged = x == P::Exit::CellChange;
+            n.saved = x == P::Exit::Saved;              n.loaded       = x == P::Exit::Loaded;       n.stopped      = x == P::Exit::Stopped;
+            if (x == P::Exit::Timeout) n.t = 70.0f;
+            Api       api{ { 11, 12, 13 }, { kFoe, kFol } };
+            P::Claims c;
+            c.Open();
+            (void)c.Add({ P::Verb::Pin, kFoe, 11 });
+            (void)c.Add({ P::Verb::Stand, kFoe, 12 });
+            (void)c.Add({ P::Verb::Stand, kFol, 13 });
+            (void)c.Add({ P::Verb::Guard, kFoe, 21 });
+            (void)c.Add({ P::Verb::Guard, kFol, 22 });
+            const auto got = P::ExitOf(n);
+            if (got != P::Exit::None) (void)P::ReleaseAll(c, api);
+            const bool ok = got == x && api.claims.empty() && api.guards.empty() && c.Size() == 0;
+            if (!ok) std::printf("       way out '%s' left %zu claim(s), %zu guard(s)\n", P::kExitName[e], api.claims.size(), api.guards.size());
+            every = every && ok;
+            late  = late && !c.Add({ P::Verb::Pin, kFoe, 14 });
+        }
+        row(every, "probe claims: every way out ends the run and leaves no claim and no guard");
+        row(late, "probe claims: nothing is filed behind a way out");
+        P::Now run;
+        run.t = 69.9f;
+        run.timeout = 70.0f;
+        row(P::ExitOf(run) == P::Exit::None, "probe claims: a running probe goes on");
+        P::Claims c;
+        c.Open();
+        row(c.Add({ P::Verb::Guard, kFoe, 21 }) && c.Add({ P::Verb::Guard, kFoe, 22 }) && c.Size() == 1 && c.Find(P::Verb::Guard, kFoe) == 22 &&
+                c.Find(P::Verb::Guard, kFol) == 0 && !c.Add({ P::Verb::Pin, kFoe, 0 }),
+            "probe claims: a newer guard takes the older one's slot, a refused ask takes none");
+    }
+    {
+        const P::CueTiming t{ .restMs = 3500.0, .longestMs = 12000.0 };
+        P::Cues c(3, t);
+        int     asks = 0, began = 0, ended = 0;
+        double  liveTill = -1.0, now = 0.0, last = 0.0;
+        for (; now < 200000.0 && !c.Done(); now += 16.0) {
+            const auto act = c.Feed(now, now < liveTill ? P::Seen::Live : liveTill > 0.0 ? P::Seen::Over : P::Seen::Nothing, true);
+            if (act == P::Act::Ask) { ++asks; liveTill = now + 10000.0; }
+            began += act == P::Act::Began;
+            if (act == P::Act::Ended) { ++ended; liveTill = -1.0; last = now; }
+        }
+        row(asks == 3 && began == 3 && ended == 3 && last > 36900.0 && last < 37300.0, "probe cues: three guards of 10 s with 3.5 s between them");
+        P::Cues dead(3, t);
+        asks = 0;
+        int gave = 0;
+        for (now = 0.0; now < 200000.0 && !dead.Done(); now += 16.0) {
+            const auto act = dead.Feed(now, asks > 0 ? P::Seen::Refused : P::Seen::Nothing, true);
+            asks += act == P::Act::Ask;
+            gave += act == P::Act::GiveUp;
+        }
+        row(dead.Done() && gave == 3 && dead.Began() == 0 && dead.Lost() == 3 && asks > 20 && asks < 60 && now < 20000.0, "probe cues: a refused move is tried again for 4 s, then given up");
+        P::Cues mute(2, t);
+        for (now = 0.0; now < 200000.0 && !mute.Done(); now += 16.0) (void)mute.Feed(now, P::Seen::Nothing, true);
+        row(mute.Done() && now < 20000.0, "probe cues: no answer at all does not hang the run");
+        P::Cues stuck(1, t);
+        for (now = 0.0; now < 200000.0 && !stuck.Done(); now += 16.0) (void)stuck.Feed(now, P::Seen::Live, true);
+        row(stuck.Done() && now < 13000.0, "probe cues: a move that never ends is cut at its longest");
+        P::Cues beat(3, { .everyMs = 6000.0, .restMs = 500.0, .longestMs = 4000.0 });
+        std::vector<double> at;
+        double till = -1.0;
+        for (now = 0.0; now < 60000.0 && !beat.Done(); now += 10.0) {
+            const auto act = beat.Feed(now, now < till ? P::Seen::Live : till > 0.0 ? P::Seen::Over : P::Seen::Nothing, true);
+            if (act == P::Act::Ask) { at.push_back(now); till = now + 1500.0; }
+            if (act == P::Act::Ended) till = -1.0;
+        }
+        row(at.size() == 3 && at[1] - at[0] == 6000.0 && at[2] - at[1] == 6000.0, "probe cues: power attacks every 6 s from ask to ask");
+    }
+    {
+        const auto body = [](double t, int attack, bool guard, float dist) { P::Body b; b.t = t; b.attack = attack; b.guard = guard; b.dist = dist; return b; };
+        P::Reaction r;
+        r.Open(body(0.0, 0, false, 150.0f));
+        r.Feed(body(100.0, 0, false, 140.0f));
+        auto first = body(300.0, 1, false, 140.0f);   // the attack data still says nothing on the first frame
+        r.Feed(first);
+        auto next = body(316.0, 2, false, 140.0f);
+        next.power = true;
+        r.Feed(next);
+        next.t = 500.0;
+        r.Feed(next);
+        r.Feed(body(900.0, 0, true, 140.0f));
+        r.Feed(body(1000.0, 0, true, 201.0f));
+        r.Close();
+        row(r.first == P::kPower && r.delay == 300.0 && r.n[P::kPower] == 1 && r.n[P::kSwing] == 0 && r.n[P::kRaise] == 1 && r.n[P::kAway] == 1,
+            "probe reaction: the kind is read after the first frame, the delay from it; the guard and the step away are counted");
+        P::Reaction was;
+        was.Open(body(0.0, 0, true, 150.0f));
+        was.Feed(body(400.0, 0, true, 209.0f));
+        was.Close();
+        row(was.began == P::kRaise && was.first == P::kNothing && was.delay < 0.0 && was.n[P::kAway] == 0, "probe reaction: a guard that was up already is no reaction");
+        P::Reaction cut;
+        cut.Open(body(0.0, 0, false, 150.0f));
+        cut.Feed(body(50.0, 6, false, 150.0f));
+        cut.Close();
+        row(cut.first == P::kBash && cut.delay == 50.0, "probe reaction: an attack running at the end still counts");
+    }
+    row(P::HeldOf(true, 0) == P::kGuarding && P::HeldOf(true, 2) == P::kSwinging && P::HeldOf(false, 4) == P::kNeither, "probe pin: guarding, swinging, neither");
+    {
+        const auto s = P::SpotsFor({ 500.0f, 560.0f, 610.0f, 700.0f }, 600.0f);
+        row(s.size() == 2 && s[0] == 2 && s[1] == 1 && P::SpotsFor({ 500.0f }, 150.0f).empty(), "probe range: the spot nearest to the asked distance, none outside 15%");
+    }
+    row(P::Counts(P::What::Guard, 2, 0.0f, 0) && !P::Counts(P::What::Guard, 1, 99.0f, 9) && !P::Counts(P::What::Power, 2, 0.0f, 0) && P::Counts(P::What::Pinned, 0, 10.0f, 0) &&
+            !P::Counts(P::What::Range, 9, 9.0f, 1),
+        "probe count: what makes each run count");
+}
+
 // The Deck measuring build's pure parts (native/selftest/MeasureStats.h).
 // foe.watch (native/selftest/FoeWatchCalc.h): the plan, the gear rule, the blow cycle, the movement episodes, the kept-target rule.
 static void FoeWatchRows() {
@@ -5525,6 +5681,7 @@ static void MeasureStatsRows() {
         row(t.runs == 0 && t.empty == 0, "refusals: a refused start uses no run of a repeat");
     }
     FoeWatchRows();
+    FoeProbeRows();
     row(C::BehindCover(C::kHidTorso) && C::BehindCover(7u), "cover: torso hidden counts as behind cover");
     row(!C::BehindCover(C::kHidFeet) && !C::BehindCover(C::kHidFeet | C::kHidHead) && !C::BehindCover(0u), "cover: feet or head without the torso do not");
     row(std::string_view(C::HeightNames(C::kHidFeet | C::kHidTorso)) == "feet+torso" && std::string_view(C::HeightNames(0u)) == "none", "cover: heights named");
