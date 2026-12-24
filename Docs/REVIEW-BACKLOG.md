@@ -5346,6 +5346,8 @@ Ship switch `playerFollower`, `iaus-sim-v4.md` 39. The entry itself is on main. 
 ### MFO-B1156 SEV-3 (review-player-as-follower.md F1, F2, F3, against afd07137) the companions change between the arms of a comparison. BEFORE round 1
 `tools/iaus_sim/Policy.h:684`, `Setup.h:245 :411 :494`: every other follower is served by the policy under test (shared `--set` values, weights, T1 curves), the player by the compiled table (`Policy.h:679`). Owner's ruling: only the measured follower changes. All companions, the player among them, play the base arm's table in both arms. With it: one test row each for his kit, spell price after dressing, stagger, difficulty, package, and his decisions inside an oracle rollout.
 
+DONE on `feat/mates-base-table` (2026-12-23), waits for its review: ship switch `matesBase`, the base arm's table before `--base-ends`, `base:` in every key, the six rows and five more for the table, one report `whole_party` at the joint. `iaus-sim-v4.md` 39.3 says what each check does now. Left as they are, shared by the whole party: `const.*`, `loot.*`, the burst windows (B1158), the movement pass.
+
 ### MFO-B1157 SEV-4 (review-player-as-follower.md F4) `beingHealed` has no writer in the game
 `tools/iaus_sim/Policy.h:194` fills it, `native/` declares and reads it but never writes it, so the game never sees a heal on its way. A native writer, or drop it in the simulator. Before round 2.
 

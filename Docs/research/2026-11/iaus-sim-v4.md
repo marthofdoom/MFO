@@ -3196,7 +3196,7 @@ Harbinger's hold asks for no stamina at the raise (`CombatMoveBlock.cpp` `Cannot
 
 ## 37. What the fighters wear, and where a follower's attribute points go (slice EQ-3, branch `feat/gear-dressing`, 2026-12-23)
 
-Plan: `Docs/research/2026-12/equipment-round-plan.md` 2.2 to 2.4. Code: `tools/iaus_sim/Dress.h` (everything), `GearReport.h` (what it says), `GearTest.h` (`--gear-test`, 36 rows). Three ship switches, off in legacy. Ship hash `d08dec46d8c27ac1`. (With section 39's switch: `eca249ab6ab67f62`.)
+Plan: `Docs/research/2026-12/equipment-round-plan.md` 2.2 to 2.4. Code: `tools/iaus_sim/Dress.h` (everything), `GearReport.h` (what it says), `GearTest.h` (`--gear-test`, 36 rows). Three ship switches, off in legacy. Ship hash `d08dec46d8c27ac1`. (With section 39's two switches: `68d9e8b29cc91841`.)
 
 | switch | `--ship game` | what it does |
 |---|---|---|
@@ -3262,7 +3262,7 @@ Stage `gear` of `tune_driver.py`, code `tools/iaus_sim/gear_round.py`, first sea
 
 "Default" (the tuner's shared line) is no cell of the simulator. It is the mean of the three followers, and there is ONE table for everybody.
 
-The table under test dresses the measured follower alone. His companions, the player among them, wear the shipped judge's pick in every arm (owner, 2026-12-23, MFO-B1144).
+The table under test dresses the measured follower alone. His companions, the player among them, wear the shipped judge's pick in every arm (owner, 2026-12-23, MFO-B1144). The same holds for the values they decide by: companions play the base arm's table (39.3, MFO-B1156).
 
 ### 38.2 What is not fitted
 
@@ -3306,7 +3306,7 @@ Printed by the driver at the start, or alone with `--estimate`. From timed runs 
 
 The owner, 2026-12-23: the player should not be treated "any differently to another follower for all purposes, they learn to fight together the same way they learn to fight with the player." Before, he was a script: weapons only, 80 arrows, four potions at 35% of his health, a guard rule of the lab's own, and foes who liked him 1.25 times better.
 
-One ship switch, `playerFollower`: on under `--ship game` (MODEL), off in legacy, which is unchanged byte for byte. With it off, `--ship game` is the game mode of before. Ship hash `eca249ab6ab67f62`.
+One ship switch, `playerFollower`: on under `--ship game` (MODEL), off in legacy, which is unchanged byte for byte. With it off, `--ship game` is the game mode of before. A second switch, `matesBase` (39.3), says whose table the companions play. Ship hash with both `68d9e8b29cc91841`.
 
 ### 39.1 What he is now
 
@@ -3338,10 +3338,34 @@ In his own picture nobody is "the player": his mates are allies, like any others
 ### 39.3 The subject stays the subject
 
 - J and its parts, downs, spent potions and gold, guard meters and the DAMAGE report count `Followers()`. He enters J where he did before: his death loses the fight.
-- He plays the shipped table in every arm, whatever is searched: `--set`, `--curve`, `--rows`, weights, a fitted gear table, the gambit rows. The other followers do play a searched `--set` table, as before this slice; he is stricter than they are. Two things are shared by the whole party and still read the searched table: the moments of a party burst and the movement pass (off in the rounds' J runs). "Shipped" is the table compiled into the program (`DefaultTuning()`), so after a round he follows only when its values are in the code.
+- Only the subject plays the table under test. Everybody beside him, the player and the other followers alike, plays the BASE ARM's table in both arms (below).
 - The oracle never controls him, by its turns or by its orders. He plays on with his brain inside its rollouts.
 - Followers, foes and places of a seed are the same with the switch on or off (his extra draws have a stream of their own), so before and after are paired.
 - His spells count in the party's strength as a mate's do, so a fight drawn to a strength ratio meets foes to match.
+
+**The base arm's table** (backlog B1156, branch `feat/mates-base-table`, ship switch `matesBase`, on under `--ship game`, off in legacy). The base is what the round compares against: the live table as the round plays it, never the compiled defaults.
+
+- *What it holds.* The shared `--set` values, the weights, the class curves and the T1 rows. A class package under search was the subject's alone before and still is; a mate has his class's own.
+- *How it travels.* `--base-ends` on the simulator's command: what stands before it is the base, what follows is the candidate on top of it. The driver writes it in one place, at the end of the round's wrapper (`tune_driver.py` `wrapper_texts`), behind the live values. No command carries a second one. Without the marker the base is the compiled table.
+- *In the simulator.* `sim.cpp` fills `BaseTuning()`, `g_baseCells` and the base weights. Three readers: `Policy.h` `TableFor` (a decision, also inside an oracle's rollout), `World.h` `TableOf` (a body's own times), `Setup.h` `MakeFollower` (class row, weights, rows).
+- *In the key.* Every key holds `base:<hash>`, read off the wrapper's own command, so the key and what is played cannot part. It stands beside `bin:`, and verified reuse between two binaries never crosses it.
+- *What is not per man*, so no candidate may hold one: `util.*` and `kit.*` (the world), `const.*` (one number a program), `loot.*` (the loot world has one table), the three windows of a party burst (B1158) and the movement pass (off in the rounds).
+- With the same table in both places nothing moves. Measured on two worlds against the program of before: on the compiled table every number is the same to the bit; on the live table too, with the scripted player. The one difference is the player, who left the compiled table for the live one.
+
+What each check of a round now compares:
+
+| Check | One follower on the candidate, all others on the base |
+|---|---|
+| search, holdout, gates | A class value can move only its own class's cells, so a melee, ranged or mage row is gated on its own cell (`moved_cells`), not on all fifteen. Legacy keeps all |
+| the oracle and its rollouts | The oracle plans for the subject, on top of the subject's table. Mates and player decide by the base table inside a rollout as in the fight |
+| oracle gate | The oracle runs on each of the two tables; his companions are the same in both |
+| class cards | Read the subject alone, start table against final table, same companions |
+| shape gate | Read from the oracle gate's own runs, so the same rule. `ORACLE-OUT` now means the subject's table moved the oracle, not his mates' |
+| the joint's cells and leave-one-out | The cells as above. Each T1 value is left out on the cell it can move. On all fifteen its effect would be divided by fifteen before it meets the bar's floor of 0.05 J |
+| held-out checks | The same rule, on the held-out wrapper, which ends with the same base |
+| `revalidate` | The live table is the candidate there, so the base is the compiled table: the subject plays the live values beside companions on the compiled ones |
+
+**One report, never a gate:** `stages.joint.whole_party`. In the game every follower gets the values, so the final table is played once more on the held-out places with the whole party on it (`--mates same`). It is compared with the base arm, and no verdict reads it.
 
 Staged scenes (`--spot-test`) keep the scripted player: there he is a prop on a mark. `--mode-*` fights use the switch; their "passive" player still hits for almost nothing.
 
@@ -3363,7 +3387,9 @@ For the round's estimate of 13.5 hours: about 82 of its 162 CPU hours are J runs
 
 ### 39.5 Tests
 
-`--ship-test` has 26 rows for him (94 in all), checked by 30 planted faults, one a rule, each in its own copy of the tools: every one turns its own row red.
+`--ship-test` has 26 rows for him, checked by 30 planted faults, one a rule, each in its own copy of the tools: every one turns its own row red.
+
+B1156 added ten rows there and one in `--gear-test`: his kit, the price of his spells once he is dressed, his stagger immunity, the difficulty multipliers, no class package on him, his decisions inside an oracle's rollout, and five for the base arm's table. `test_ship.py` checks the marker on the real program, `test_tune_driver.py` the one place, the key, the report and the leave-one-out. PLANTS_HERE
 
 ### 39.6 Before and after
 
