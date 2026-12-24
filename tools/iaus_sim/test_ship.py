@@ -451,7 +451,7 @@ class GuardSettings(unittest.TestCase):
             os.remove(f)
             del b["gmst"]["fCombatSelectTargetSwitchUpdateTime"]
             json.dump(b, open(f, "w"))
-            run = lambda v: subprocess.run([SIM_BIN, "--ship", "game", "--ship-set", "foeTarget=" + v, "--list", f, "--potion-worth", "legacy", "--classes", "knight", "--seeds", "1", "--fights", "1", "--no-json"], capture_output=True, text=True)
+            run = lambda v: subprocess.run([SIM_BIN, "--ship", "legacy", "--ship-set", "foeTarget=" + v, "--list", f, "--potion-worth", "legacy", "--classes", "knight", "--seeds", "1", "--fights", "1", "--no-json"], capture_output=True, text=True)
             r = run("engine")
             self.assertEqual((r.returncode, "does not hold fCombatSelectTargetSwitchUpdateTime" in r.stderr), (2, True), r.stderr[-300:])
             r = run("lab")
