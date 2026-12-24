@@ -208,7 +208,7 @@ namespace Sim {
         double reDrawUntil = 0;                                      // hands: his two-handed weapon / bow is being drawn again until then
         double staggerEnd = 0;                                       // when his last REAL stagger ends (staggerUntil is also a recoil's): what Break Stagger's bar counts from
         std::uint32_t ownAsks = 0; bool ownGuarded = false; float ownBlow = 0;   // OwnGuard: how often his own AI has asked for a guard (the draw's event number) / it guarded since his last blow, so the blow comes now / how long that blow took
-        std::uint32_t foePick = 0, foeWas = 0; double sawTargetAt = -1e9;   // FoeAi.h: his selector's cached pick (retargetAt = when it is asked again) / the meter's last target / when he last saw his current target
+        std::uint32_t foePick = 0, foeWas = 0; double sawTargetAt = -1e9; bool stanceSet = false;   // FoeAi.h: his selector's cached pick (retargetAt = when it is asked again) / the meter's last target / when he last saw his current target / Brain has set his stance once
         Nav    nav;                                                  // SIM V4: his triangle and his route (Env.h). Untouched without an environment
         [[nodiscard]] bool Party() const { return role != Role::Foe; }
     };
@@ -1868,7 +1868,7 @@ namespace Sim {
             const bool hasMelee = !c || c->drawn == PostureKind::Melee || c->drawn == PostureKind::Silver || c->drawn == PostureKind::None;
             x.casterMode = canCast && st.wMagic >= 0.9f;
             x.rangedMode = !x.casterMode && hasRanged && (c ? true : (st.wRanged > st.wMelee || d > 700.0f || tg->c.outOfMeleeReach || !x.spec->melee.Has()));
-            x.c.caster = x.casterMode;
+            x.c.caster = x.casterMode; x.stanceSet = true;
             if (c && c->drawn == PostureKind::Staff && now >= x.think) {   // a drawn staff is fired by the engine AI while it has a charge
                 for (std::size_t i = 0; i < c->book.entries.size(); ++i) { const SpellEntry& e = c->book.entries[i];
                     if (e.source != SpellSource::Staff || !e.charged) continue;

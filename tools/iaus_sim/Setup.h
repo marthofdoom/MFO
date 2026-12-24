@@ -369,6 +369,13 @@ namespace Sim {
         food(0, 0xFC000001u, 15.0f, 10.0f, "FoodCheeseWheel01A");
         food(1, 0xFC000002u, 15.0f, 8.0f, "FoodVenisonStew");
     }
+    // A SCENARIO THAT OPENS WITH THE FOES ON THE PLAYER, under the game's own selector (g_foeTarget): "he starts on him" holds only until his first ask, so what the scenario says is laid out instead.
+    // The foe stands at the player, on the side away from the measured one, and the rule itself keeps him there (the nearest, and his current target). MODEL: 90 units off, 50 degrees from the next.
+    // One on a ledge stays where he is. No draw: the fight of a seed is the same one but for these places.
+    [[nodiscard]] inline bool OpensOnPlayer(const FightSpec& fs, const Body& x) { return g_foeTarget != 0 && fs.foesOnPlayer && x.role == Role::Foe && x.c.targetId == 2 && !x.perch; }
+    inline void PlaceAtPlayer(Fight& F, const FightSpec& fs) {
+        const Body& p = F.b[0]; const Body& s0 = F.b[static_cast<std::size_t>(F.ctl[0].body)]; const float away = std::atan2(p.c.y - s0.c.y, p.c.x - s0.c.x); int k = 0;
+        for (Body& x : F.b) if (OpensOnPlayer(fs, x)) { const float a = away + static_cast<float>((k + 1) / 2 * (k % 2 ? 1 : -1)) * 0.8727f; x.c.x = p.c.x + 90.0f * std::cos(a); x.c.y = p.c.y + 90.0f * std::sin(a); Fight::Face(x, p.c.x, p.c.y); ++k; } }
     // SIM V4: put a fight that was laid out on the plane into a place (iaus-sim-v4.md 1.4). The party stands at an entry (a load door) of the
     // largest walk component, else at a drawn triangle of it. The foes' centre is an actor spawn point at about foeDist of PATH from there when
     // the place has one, else a triangle at that path distance (the farthest when the place is smaller). BOTH SIDES ARE IN ONE WALK COMPONENT.
@@ -396,7 +403,7 @@ namespace Sim {
         const float th = std::atan2(uy, ux) - ang, ct = std::cos(th), st = std::sin(th); const EQ::Walker anyone;
         auto put = [&](float px, float py, bool withFoes, EQ::Vec3& out) { const EnvPoint& base = withFoes ? foe : anchor; const float ox = withFoes ? px - cx : px, oy = withFoes ? py - cy : py;
             const EQ::Walk w = EQ::WalkLine(v, base.tri, base.p, { base.p.x + ox * ct - oy * st, base.p.y + ox * st + oy * ct, base.p.z }, anyone); out = w.end; return w.tri; };
-        for (Body& x : F.b) { EQ::Vec3 p; const std::int32_t t = put(x.c.x, x.c.y, x.role == Role::Foe && !(fs.ring > 0.0f), p); x.c.x = p.x; x.c.y = p.y; x.c.z = p.z; x.nav = Nav{}; x.nav.tri = t; x.perch = false; x.rec.lx = p.x; x.rec.ly = p.y; }
+        for (Body& x : F.b) { EQ::Vec3 p; const std::int32_t t = put(x.c.x, x.c.y, x.role == Role::Foe && !(fs.ring > 0.0f) && !OpensOnPlayer(fs, x), p); x.c.x = p.x; x.c.y = p.y; x.c.z = p.z; x.nav = Nav{}; x.nav.tri = t; x.perch = false; x.rec.lx = p.x; x.rec.ly = p.y; }
         for (Body& x : F.b) if (x.role == Role::Foe) { const Body* ft = F.Find(x.c.targetId); Fight::Face(x, ft ? ft->c.x : F.b[0].c.x, ft ? ft->c.y : F.b[0].c.y); }
         for (Spawn& s : F.late) { EQ::Vec3 p; put(s.x, s.y, true, p); s.x = p.x; s.y = p.y; }
     }
@@ -434,6 +441,7 @@ namespace Sim {
             if (fs.ring > 0.0f) { const Body& s0 = F.b[static_cast<std::size_t>(F.ctl[0].body)]; const float a = ang + 6.2831853f * static_cast<float>(ci) / static_cast<float>(fs.customFoes.size());
                 nf.c.x = s0.c.x + fs.ring * std::cos(a); nf.c.y = s0.c.y + fs.ring * std::sin(a); const Body* ft = F.Find(nf.c.targetId); Fight::Face(nf, ft ? ft->c.x : s0.c.x, ft ? ft->c.y : s0.c.y); }
             if (static_cast<int>(ci) == fs.perch && g_v3.height) { nf.perch = true; nf.perchPath = fs.perchPath; nf.c.z = fs.perchZ; } }   // dy FIRST: the order the old call's arguments were drawn in (g++ evaluates them right to left), now fixed in the source so every compiler builds the same fights
+        PlaceAtPlayer(F, fs);
         for (std::size_t i = 0; i < fs.late.size(); ++i) { const float lx = G.U(-200, 200), ly = G.U(-200, 200); F.late.push_back({ fs.late[i].first, fs.late[i].second, cx + lx, cy + ly, i < fs.lateTags.size() ? fs.lateTags[i] : std::string() }); }
         if (fs.targetRatio > 0) {   // late foes count toward the strength as if present
             float ratio = 0.0f;
