@@ -208,7 +208,7 @@ namespace Sim {
         double reDrawUntil = 0;                                      // hands: his two-handed weapon / bow is being drawn again until then
         double staggerEnd = 0;                                       // when his last REAL stagger ends (staggerUntil is also a recoil's): what Break Stagger's bar counts from
         std::uint32_t ownAsks = 0; bool ownGuarded = false; float ownBlow = 0;   // OwnGuard: how often his own AI has asked for a guard (the draw's event number) / it guarded since his last blow, so the blow comes now / how long that blow took
-        std::uint32_t foePick = 0, foeWas = 0; double sawTargetAt = -1e9; bool stanceSet = false;   // FoeAi.h: his selector's cached pick (retargetAt = when it is asked again) / the meter's last target / when he last saw his current target / Brain has set his stance once
+        std::uint32_t foePick = 0, foeWas = 0; double sawTargetAt = -1e9; bool stanceSet = false; double hitFrameAt = -1e9, nextBash = 0; std::uint32_t foeAsks = 0; std::vector<std::pair<int, double>> cool;   // FoeAi.h: his selector's cached pick (retargetAt = when it is asked again) / the meter's last target / when he last saw his current target / Brain has set his stance once / his own last hit frame / when he may ask for a bash again / his rolls so far / attacks in their own cooldown (index, until)
         Nav    nav;                                                  // SIM V4: his triangle and his route (Env.h). Untouched without an environment
         [[nodiscard]] bool Party() const { return role != Role::Foe; }
     };
@@ -279,7 +279,7 @@ namespace Sim {
         // T2 batch S tallies of the subject (section 31)
         long   dodgeTries = 0, dodges = 0, aimCorrected = 0, blockRenewals = 0, powRefused = 0, backOffs = 0, backOffArrived = 0, steps = 0, stepArrived = 0, stepRevealed = 0;
         long   averted = 0, avertKept = 0, raises = 0, mixPowerDenied = 0, mixNormalDenied = 0, mixFloorLifted = 0, leashTurns = 0, engPower = 0, dndRuns = 0;
-        long   foeSw = 0; double foeOn[4] = {};    // FoeAi.h FoeMeter: how often a foe changed whom he fights; seconds on the player / the subject / another follower / a summon
+        long   foeSw = 0; double foeOn[4] = {}, foeNear = 0; long foeBlow[3] = {};    // FoeAi.h FoeMeter: how often a foe changed whom he fights; seconds on the player / the subject / another follower / a summon; seconds with him in reach, blade in hand; his blows started: plain, power, bash
         double guardSec = 0, feetSec = 0;
         // card G3's usefulness (section 31.9): per run of the subject, the damage he took on it and how long until no foe stood within 400 units of him
         long   runsBegun = 0, runsSafe = 0; double runDmg = 0, runSafeSec = 0, runLenSec = 0, runDmgAfter5 = 0;
@@ -1337,12 +1337,14 @@ namespace Sim {
             if (up < 2 || !prio) return;
             ++t.prioActs; if (PrioTag(tg.tag)) ++t.prioOnPrio;
         }
-        void StartSwing(Body& x, Body& tg, Act kind, bool fromIaus) {
+        void StartSwing(Body& x, Body& tg, Act kind, bool fromIaus, const AttackRow* row = nullptr) {   // row: a foe's own attack (FoeAi.h foeAttack), whose animation says how long it takes
             const Weapon& w = x.spec->melee; const bool power = kind == Act::Power; x.ownGuarded = false;
             float base = !w.Has() ? TM::swingCreature : w.TwoH() ? TM::swing2H : TM::swing1H;
             float dur = base / std::max(0.3f, w.Has() ? w.speed : 1.0f), hf = TM::hitFrac;
             if (power) { dur *= TM::powerMult; hf = TM::powerHitFrac; x.c.sp = std::max(0.0f, x.c.sp - PowerStamina(D->rules, w)); x.regenAt[2] = now + D->rules.delaySp + dur; if (x.ctl == 0) { ++t.powerAttacks; if (fromIaus) ++t.powIaus; } }
             if (kind == Act::Bash) { dur = TM::bash; hf = TM::bashHitFrac; x.c.sp = std::max(0.0f, x.c.sp - BashCost()); }
+            if (row && g_foeAttack && row->end > 0.0f) { const float own = row->end / std::max(0.3f, w.Has() ? w.speed : 1.0f); if (power) x.regenAt[2] += own - dur; dur = own; hf = row->hit / row->end; }
+            if (x.role == Role::Foe) ++t.foeBlow[kind == Act::Bash ? 2 : power ? 1 : 0];
             x.act = kind; x.actTarget = tg.c.id; x.hitAt = now + dur * hf; x.actEnd = now + dur; x.ownBlow = dur; x.actIaus = fromIaus; x.swingDist = Dist(x, tg);
             if (x.ctl == 0 && kind != Act::Bash) { ++t.atkStarted; NotePrio(x, tg); }   // sim batch T2: powShare% and prio% count STARTED attacks
             if (x.ctl >= 0 && kind != Act::Bash) { Ctl& c = ctl[static_cast<std::size_t>(x.ctl)]; c.atkWin[c.atkAt] = power ? 1 : 0; c.atkAt = (c.atkAt + 1) % 8; c.atkN = std::min(8, c.atkN + 1); }   // ch.18: one STARTED attack
@@ -1358,7 +1360,7 @@ namespace Sim {
         void Resolve(Body& x) {
             const Act kind = x.act; x.hitAt = -1;
             if (kind == Act::Swing || kind == Act::Power || kind == Act::Bash || kind == Act::Shoot) EndInvis(x);
-            Body* tg = Find(x.actTarget);
+            Body* tg = Find(x.actTarget); if (kind != Act::Cast && kind != Act::Drink && kind != Act::Taunt) x.hitFrameAt = now;
             if (kind == Act::Swing || kind == Act::Power || kind == Act::Bash) {
                 const bool whiff = tg && Up(*tg) && (Dist(x, *tg) > Reach(x) * 1.2f || tg->c.outOfMeleeReach || (env && !EnvMeleeClear(*this, x, *tg)));   // SIM V4: no blow lands through a wall or a closed door
                 if (tg && Up(*tg) && x.ctl >= 0 && kind != Act::Bash && g_learnReach) ctl[static_cast<std::size_t>(x.ctl)].reach.Observe(x.c.id, kReachWeapon, kReachSeedEdge, 1u, std::max(0.0f, x.swingDist - (tg->c.bodyRadius > 0.0f ? tg->c.bodyRadius : MFO::Iaus::ReachBook::kRefRadius)), !whiff);   // Fills.cpp LearnReach: one outcome, a chain of one swing, the EDGE distance at its start
@@ -1861,7 +1863,7 @@ namespace Sim {
             if (!tg) return;
             if (x.c.targetId != tg->c.id) { x.c.targetId = tg->c.id; if (x.ctl == 0) ++t.tgtSwitches; }
             Face(x, tg->c.x, tg->c.y);   // a fighter faces his combat target (the view cone of Detect.h)
-            const float d = Dist(x, *tg); const bool los = Sees(x, *tg); if (los && g_foeTarget) x.sawTargetAt = now;
+            const float d = Dist(x, *tg); const bool los = Sees(x, *tg); if (los && (g_foeTarget || g_foeGroup)) x.sawTargetAt = now;
             // mode: what the combat style and the kit favour at this distance
             const bool canCast = (x.ctl < 0 || engineCasts) && (x.ctl >= 0 ? !ctl[static_cast<std::size_t>(x.ctl)].build->spells.empty() && c->drawn != PostureKind::Melee && c->drawn != PostureKind::Bow && c->drawn != PostureKind::Silver : !x.spec->spells.empty());
             const bool hasRanged = x.spec->ranged.Has() && x.arrows > 0 && (!c || c->drawn == PostureKind::Bow);
@@ -1926,22 +1928,27 @@ namespace Sim {
                 x.c.z = std::min(tg->c.z, x.c.z + x.spec->run * TM::dt / 3.0f); x.climbAt = now; x.movedAt = now; if (x.c.z < tg->c.z) return; }
             else if (c && !env && x.c.z > 0.0f && tg->perch && c->steer == tg->c.id) x.climbAt = now;   // on the ledge with him: he stays up
             float slotX = tg->c.x, slotY = tg->c.y; if (g_v3.stance) SlotPoint(x, *tg, reach * 0.8f, slotX, slotY);   // SIM V3: attackers spread around their target
-            if (d > reach * 0.9f || tg->c.outOfMeleeReach || (env && !EnvMeleeClear(*this, x, *tg))) { if (!tg->c.outOfMeleeReach) Move(x, slotX, slotY, x.spec->run, false, tg); else if (d > 400) Move(x, tg->c.x, tg->c.y, x.spec->run * 0.5f, false, tg); return; }
+            const bool foe = g_foeAttack && OwnAi(x);   // FoeAi.h: the game's own rhythm in place of the pause
+            if (d > reach * 0.9f || tg->c.outOfMeleeReach || (env && !EnvMeleeClear(*this, x, *tg))) { if (foe && now >= x.think) x.think = now + kFoeAskSec; if (!tg->c.outOfMeleeReach) Move(x, slotX, slotY, x.spec->run, false, tg); else if (d > 400) Move(x, tg->c.x, tg->c.y, x.spec->run * 0.5f, false, tg); return; }
+            if (g_foeBash && OwnAi(x) && FoeBash(*this, x, *tg, false)) return;
             if (now < x.think) { if ((slotX != tg->c.x || slotY != tg->c.y) && std::hypot(slotX - x.c.x, slotY - x.c.y) > 60.0f) Move(x, slotX, slotY, x.spec->run * 0.55f, false, tg); return; }
             const bool tgBlocking = now < tg->blockUntil, tgStag = now < tg->staggerUntil, tgCasting = tg->act == Act::Cast && tg->hitAt >= 0;
-            if (OwnGuard(x, *tg)) return;
+            if (foe && !FoeAttackAsk(*this, x, *tg, false)) { x.think = now + kFoeAskSec; return; }
+            if (!foe && OwnGuard(x, *tg)) return;
             const Weapon& w = x.spec->melee;
-            Act kind = Act::Swing;
+            Act kind = Act::Swing; const AttackRow* row = nullptr;
             // Before batch S the lab let only a class with a power row or share power attack on its own. Card C8 as built (apmf/AttackMix.cpp):
             // a class with NO ch.18 rule files nothing, so the engine draws its own power attacks; a rule only denies (MixGate).
             const bool mix = c && g_t2.c8;
             const bool engPower = mix || !c || c->gate.powerAttack || !c->gate.resolved;
-            if (x.spec->shield && (tgCasting || tgBlocking) && RP(x, 32, std::clamp(0.18f * st.bash, 0.0f, 0.6f)) && x.c.sp >= BashCost()) kind = Act::Bash;
-            else if (engPower && x.c.sp >= PowerStamina(r, w) && RP(x, 33, std::clamp(0.12f * st.off * (c ? c->powerShare : 1.0f) * (tgBlocking ? 1.5f * st.powBlocking : 1.0f) * (tgStag ? 1.3f * st.powStaggered : 1.0f), 0.0f, 0.6f))) kind = Act::Power;
+            if (!(g_foeBash && OwnAi(x)) && x.spec->shield && (tgCasting || tgBlocking) && RP(x, 32, std::clamp(0.18f * st.bash, 0.0f, 0.6f)) && x.c.sp >= BashCost()) kind = Act::Bash;
+            else if (!(g_foeAttackPick && OwnAi(x)) && engPower && x.c.sp >= PowerStamina(r, w) && RP(x, 33, std::clamp(0.12f * st.off * (c ? c->powerShare : 1.0f) * (tgBlocking ? 1.5f * st.powBlocking : 1.0f) * (tgStag ? 1.3f * st.powStaggered : 1.0f), 0.0f, 0.6f))) kind = Act::Power;
             if (mix && kind != Act::Bash) kind = MixGate(x, *c, kind, w);
             if (x.ctl == 0 && kind == Act::Power) ++t.engPower;
-            StartSwing(x, *tg, kind, false);
-            x.think = x.actEnd + RU(x, 34, TM::thinkMin, TM::thinkMax) / std::max(0.25f, st.off);
+            if (kind != Act::Bash && (foe || g_foeAttackPick) && OwnAi(x) && !FoeBlow(*this, x, *tg, kind, row)) return;
+            if (foe && OwnGuard(x, *tg)) { x.think = now + kFoeAskSec; return; }   // asked once a blow, as in the lab: he guards first, and may strike out of it (FoeFromGuard)
+            StartSwing(x, *tg, kind, false, row);
+            x.think = foe ? x.actEnd : x.actEnd + RU(x, 34, TM::thinkMin, TM::thinkMax) / std::max(0.25f, st.off);
             if (move && g_road == Road::Strict && x.ctl >= 0) if (const double k = StrictThinkX(*this, x); k > 1.0) x.think = now + (x.think - now) * k;
             // --foe-styles (Part C, MODEL mapping of a record value): after the blow a foe backpedals with chance = its combat style's close-range
             // Fallback Mult (CSCR[1], read from the world extract: Load.h Style::fallback), for U(0.5, 1.5) s; an aggressive style (low fallback,
@@ -2152,6 +2159,7 @@ namespace Sim {
                         else if (ctl[static_cast<std::size_t>(x.ctl)].runPhase) RunMove(x, ctl[static_cast<std::size_t>(x.ctl)]);   // --feet-stop: only a G3 run did (section 30.2)
                     }
                     if (x.ctl == 0 && x.act == Act::Block && x.actIaus) t.guardSec += TM::dt;
+                    if ((g_foeAttack || g_foeBash) && x.act == Act::Block && !x.actIaus && now < x.blockUntil && OwnAi(x)) FoeFromGuard(*this, b[i]);
                     continue; }
                 if (x.act != Act::None) { x.act = Act::None; x.c.blocking = false; } Brain(b[i]); }
             if (move && g_road == Road::Strict) for (const Ctl& sc : ctl) { Body& sb = b[static_cast<std::size_t>(sc.body)]; if (Up(sb)) StrictFeet(*this, sb); }
@@ -2178,7 +2186,7 @@ namespace Sim {
                 if (pressed && c0.pressureSince < 0) c0.pressureSince = now; if (!pressed) c0.pressureSince = -1;
                 t.mpSum += s0.c.mpMax > 0 ? s0.c.mp / s0.c.mpMax : 1; t.hpSum += s0.c.hp / std::max(1.0f, s0.c.hpMax); t.spSum += s0.c.spMax > 0 ? s0.c.sp / s0.c.spMax : 1; ++t.resN;
                 if (c0.gate.spellsOnClass && Up(s0)) { float cheapest = 1e9f; for (const auto& e : c0.book.entries) if (e.source == SpellSource::Spell && e.cost > 0 && e.drop == Prune::Drop::Keep) cheapest = std::min(cheapest, e.cost); if (cheapest < 1e8f && s0.c.mp < cheapest) t.mpDrySec += TM::dt; } }
-            if (!lean && (g_foeTarget || g_foeMeter)) FoeMeter(*this, TM::dt);
+            if (!lean && (g_foeTarget || g_foeAttack || g_foeAttackPick || g_foeBash || g_foeMeter)) FoeMeter(*this, TM::dt);
             now += TM::dt;
             if (!anyFoe && late.empty()) { over = true; t.won = true; }
             else if (!pl.alive || !anyParty) { over = true; t.lost = true; }

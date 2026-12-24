@@ -4,12 +4,30 @@
 // TO ADD A RULE: a block here.
 #include "iaus_sim/Oracle.h"
 
+#include <functional>
+
 namespace Sim {
+
+    // --foe-golden <foe_golden.json>: every case the engine's own bytes were run on (slice F0, an emulator over the 1.6.1170 image) through the functions of FoeAi.h. The file is not in the repository. 0 = all equal.
+    inline int FoeGolden(const char* path) {
+        std::ifstream f(path); if (!f) { std::fprintf(stderr, "--foe-golden: cannot open %s\n", path); return 2; }
+        std::stringstream ss; ss << f.rdbuf(); const std::string txt = ss.str(); JP jp{ txt }; const J root = jp.val(); const Rules r; int all = 0, bad = 0; using Fn = std::function<float(const std::function<float(const char*, float)>&)>;
+        const std::vector<std::pair<const char*, Fn>> fns = {
+            { "offMult", [&](auto& g) { return OffMult(r, g("off", 0.5f), g("group", 1), g("vsPlayer", 0) != 0, static_cast<int>(g("n", 0))); } },
+            { "attackChance", [&](auto& g) { const int sw = static_cast<int>(g("swing", 0)); AttackFacts q; q.off = OffMult(r, g("off", 0.5f), g("group", 1), g("vsPlayer", 0) != 0, static_cast<int>(g("n", 0))); q.def = g("def", 0.5f); q.atkStag = g("stAtk", 1); q.powStag = g("stPow", 1);
+                q.staggered = g("stagger", 0) != 0 || g("recoil", 0) == 2; q.guards = g("guard", 0) != 0; q.tgSwings = sw == 1 || sw == 2; q.tgMagic = g("hostile", 0) != 0; q.sinceHit = g("sinceAttack", 0); return AttackChance(r, q); } },
+            { "attackWeight", [&](auto& g) { Style s; s.atkStaggered = g("stAtk", 1); s.powStaggered = g("stPow", 1); s.powBlocking = g("blkPow", 1); return AttackWeight(g("chance", 1), g("power", 0) != 0, g("stagger", 0) != 0 || g("recoil", 0) == 2, g("blocking", 0) != 0 && g("inCone", 0) != 0, s); } },
+            { "bashMult", [&](auto& g) { Style s; s.bash = g("bash", 1); s.bashRecoil = g("bashRecoil", 1); s.bashAtk = g("bashAtk", 1); s.bashPow = g("bashPow", 1); return BashMult(r, s, g("recoil", 0) != 0, g("powerSwing", 0) != 0, g("inSwing", 0) != 0, g("blocking", 0) != 0 && g("inCone", 0) != 0); } },
+            { "bashChance", [&](auto& g) { return BashChance(r, g("def", 0.5f), g("bash", 1)); } }, { "offBashChance", [&](auto& g) { return OffBashChance(r, g("off", 0.5f), g("bash", 1)); } } };
+        for (const auto& [name, fn] : fns) { int n = 0, b = 0; for (const J& c : root["cases"][name].a) { const J& in = c["in"]; const float want = static_cast<float>(c["out"][0].num()), got = fn([&](const char* k, float d) { return in[k].has() ? static_cast<float>(in[k].num()) : d; }); ++n;
+                if (!(std::fabs(got - want) <= 1e-6f * std::max(1.0f, std::fabs(want)))) { if (!b++) std::printf("%s case %d: engine %.7g, here %.7g\n", name, n, static_cast<double>(want), static_cast<double>(got)); } }
+            std::printf("GOLDEN %-14s %d cases, %d differ\n", name, n, b); all += n; bad += b + (n == 0); }
+        std::printf("FOE-GOLDEN %d cases, failed %d\n", all, bad); return bad ? 1 : 0; }
 
     template <class Row> void FoeRows(const Data& D, const SimClass& cell, const std::vector<SimClass>& t1, const Row& row) {
         const auto near = [](double a, double b) { return std::fabs(a - b) <= 0.01; };
-        const auto keep = std::make_tuple(g_foeTarget, g_t2.dnd, g_t2.aversion, g_playerFollower, g_taunt);
-        g_foeTarget = 1; g_taunt = false; g_t2.dnd = g_t2.aversion = false; g_playerFollower = true;
+        const auto keep = std::make_tuple(g_foeAttack, g_foeAttackPick, g_foeGroup, g_foeBash, g_foeTarget, g_t2.dnd, g_t2.aversion, g_playerFollower, g_taunt);
+        g_foeTarget = 1; g_foeAttack = g_foeAttackPick = g_foeGroup = g_foeBash = 0; g_taunt = false; g_t2.dnd = g_t2.aversion = false; g_playerFollower = true;
 
         // ── the score ──
         {   using Q = TargetFacts; const auto s = [](const Q& q) { return static_cast<double>(TargetScore(q)); };
@@ -91,6 +109,60 @@ namespace Sim {
         {   bool names = true; for (const FoeRule& r : kFoeRules) { bool sw = false, terms = false; for (const Ship::Switch& s : Ship::kSwitches) sw |= !std::strcmp(s.name, r.name); for (const FoeTerm& t : kFoeTerms) terms |= !std::strcmp(t.rule, r.name); names = names && sw && terms && std::strstr(r.engine, "0x"); }
             const std::string gone = FoeMissing([](const std::string& k) { return k != "fCombatSelectTargetSwitchUpdateTime"; }); const bool said = FoeLine() == "foeTarget:engine(unfitted)"; g_foeTarget = 0; const bool quiet = FoeLine().empty() && FoeMissing([](const std::string&) { return false; }).empty();
             row("each rule has its switch, its terms and its address; one in force names a setting the list lacks and says itself in the mode line", names && gone == "fCombatSelectTargetSwitchUpdateTime" && said && quiet); }
-        std::tie(g_foeTarget, g_t2.dnd, g_t2.aversion, g_playerFollower, g_taunt) = keep;
+
+        // ── the attack rules: hand cases of the formulas (the engine's own numbers: --foe-golden) ──
+        g_foeTarget = 0;
+        {   const Rules v; const auto at = [&](float off, double since) { return static_cast<double>(AttackChance(v, { .off = off, .def = 0.5f, .sinceHit = since })); };
+            row("foe attack: the chance is 0.05 to 1 by his offense, half as much again over 5 s without a blow landing time (off 0.5: 0.525, 0.65625 at 2.5 s, 0.7875 from 5 s on; off 0.2: 0.24)", near(at(0.5f, 0), 0.525) && std::fabs(at(0.5f, 2.5) - 0.65625) < 1e-5 && std::fabs(at(0.5f, 5) - 0.7875) < 1e-5 && at(0.5f, 60) == at(0.5f, 5) && std::fabs(at(0.2f, 0) - 0.24) < 1e-5);
+            row("... not clamped: a style's offense of 2 gives 1.95", std::fabs(at(2.0f, 0) - 1.95) < 1e-5);
+            const auto g = [&](float def, bool stag, bool sw, bool magic) { return static_cast<double>(AttackChance(v, { .off = 1, .def = def, .atkStag = 1.5f, .powStag = 2, .staggered = stag, .guards = true, .tgSwings = sw, .tgMagic = magic })); };
+            row("... behind his guard: 0.67 down to 0.2 by his defense, 0 against a swing, whole against a hostile spell, and the larger stagger mult against a staggered one", std::fabs(g(0, false, false, false) - 0.67) < 1e-5 && std::fabs(g(0.5f, false, false, false) - 0.435) < 1e-5 && std::fabs(g(1, false, false, false) - 0.2) < 1e-5 && g(0.5f, false, true, true) == 0.0 && g(0.5f, false, false, true) == 1.0 && g(0.5f, true, true, false) == 2.0);
+            const auto n = [&](bool pc, int k) { return static_cast<double>(OffMult(v, 1, 0.5f, pc, k)); }; row("foe group: 1, 2, 3 and 6 on the player at a group mult of 0.5 attack at x 1, 0.5, 0.25, 0.1; on a follower at x 1", n(true, 1) == 1 && n(true, 2) == 0.5 && n(true, 3) == 0.25 && near(n(true, 6), 0.1) && n(true, 6) > 0.09 && n(false, 6) == 1 && OffMult(v, 0.7f, 1.2f, true, 4) == 0.7f);
+            Style s; s.bash = 0.5f; s.bashRecoil = 2; s.bashPow = 3; s.bashAtk = 1.5f; const auto m = [&](bool a, bool b, bool c, bool d) { return static_cast<double>(BashMult(v, s, a, b, c, d)); };
+            row("foe bash: the first of recoil, power swing, swing, guard (0) counts, else the style's bash alone; 0.1125 from a guard at defense 0.5, 0.025 in the open at offense 0.5", m(true, true, true, true) == 1 && m(false, true, true, true) == 1.5 && m(false, false, true, true) == 0.75 && m(false, false, false, true) == 0 && m(false, false, false, false) == 0.5 && std::fabs(BashChance(v, 0.5f, 1) - 0.1125) < 1e-5 && std::fabs(OffBashChance(v, 0.5f, 1) - 0.025) < 1e-5); }
+        // ── ... in a fight ──
+        const auto style = [](Scene& w, auto&& set, std::vector<AttackRow>* rows = nullptr) { auto s = std::make_shared<ActorSpec>(*w.f().spec); s->hasStyle = true; s->st = Style{}; s->shield = false; s->melee = Weapon{}; s->melee.dmg = 10; s->melee.anim = 1; s->mass = 1; s->conf = 4; s->attacks = rows; set(*s); w.f().spec = s; w.f().c.sp = w.f().c.spMax = 1e6f; };
+        // his picks over n asks: plain, power, bash, none. Nothing passes in between.
+        const auto picks = [&](Scene& w, int n, BlowKind k) { std::array<double, 4> o{}; for (int i = 0; i < n; ++i) { w.f().cool.clear(); const AttackRow* a = FoePick(w.F, w.f(), w.m(), k); o[!a ? 3 : a->bash ? 2 : a->power ? 1 : 0] += 1.0 / n; } return o; };
+        const auto by = [](double a, double b, double e) { return std::fabs(a - b) < e; };
+        {   std::vector<AttackRow> T{ { false, false, 1.0f }, { true, false, 0.3f }, { false, true, 1.0f } }, U{ { false, false, 0.5f }, { true, false, 0.3f } }; Scene w = scene(900, 100); style(w, [](ActorSpec&) {}, &T); const auto a = picks(w, 40000, BlowKind::Blow);
+            style(w, [](ActorSpec&) {}, &U); const auto b = picks(w, 40000, BlowKind::Blow); std::printf("      (plain 1, power 0.3: %.4f / %.4f / none %.4f, by hand 0.9308 / 0.0692 / 0; plain 0.5, power 0.3: %.4f / %.4f / none %.4f, by hand 0.4438 / 0.2063 / 0.35)\n", a[0], a[1], a[3], b[0], b[1], b[3]);
+            row("foe pick: draw, roll the same chance again, take a failure out and draw once more: the shares worked out by hand", by(a[1], 0.0692, 0.006) && by(a[0], 0.9308, 0.006) && a[3] == 0 && a[2] == 0 && by(b[0], 0.44375, 0.012) && by(b[1], 0.20625, 0.01) && by(b[3], 0.35, 0.012));
+            style(w, [](ActorSpec&) {}, &T); w.f().c.sp = 0; const auto c = picks(w, 4000, BlowKind::Blow); row("... without stamina no power attack", c[1] == 0 && c[3] == 0);
+            style(w, [](ActorSpec& s) { s.st.powBlocking = 0; s.st.powStaggered = 4; }, &T); w.m().blockUntil = w.F.now + 9; w.m().hx = -1; w.m().hy = 0; const auto d = picks(w, 4000, BlowKind::Blow); w.m().hx = 1; const auto e = picks(w, 4000, BlowKind::Blow); w.m().staggerUntil = w.m().staggerEnd = w.F.now + 9; const auto f = picks(w, 4000, BlowKind::Blow); w.m().blockUntil = w.m().staggerUntil = w.m().staggerEnd = 0;
+            row("... a power attack's weight takes the style's mult on one who guards and faces him, and the stagger's on a staggered one", d[1] == 0 && e[1] > 0.05 && f[1] > 0.4);
+            std::vector<AttackRow> R{ { false, false, 1.0f }, { true, false, 1.0f } }; R[1].cooldown = 2; style(w, [](ActorSpec&) {}, &R); w.f().cool.clear(); bool pow = false, again = false, later = false; for (int i = 0; i < 200; ++i) { const AttackRow* q = FoePick(w.F, w.f(), w.m(), BlowKind::Blow); if (pow && q->power) again = true; pow = pow || q->power; } w.F.now += 2.01; for (int i = 0; i < 200; ++i) later |= FoePick(w.F, w.f(), w.m(), BlowKind::Blow)->power;
+            row("... an attack with a recovery of its own is out until that is over", pow && !again && later); std::vector<AttackRow> none; style(w, [](ActorSpec&) {}, &none); row("... with nothing in the list there is no blow", !FoePick(w.F, w.f(), w.m(), BlowKind::Blow)); }
+        // his blows on a man who stands there and does nothing: the times they start, the hit frame of the first, how many of each kind
+        struct Beat { std::vector<double> at; double hit = -1; int kind[3] = {}; };
+        const auto beat = [&](Scene& w, double sec) { Beat o; Body& x = w.f(); x.think = w.F.now; double end = 0; g_v3.stance = false; const bool styles = g_foeStyles; g_foeStyles = false; for (const double t0 = w.F.now; w.F.now < t0 + sec; w.F.now += TM::dt) {
+                if (x.hitAt >= 0 && w.F.now >= x.hitAt) { if (o.hit < 0) o.hit = w.F.now - o.at[0]; w.F.Resolve(x); } w.m().staggerUntil = w.m().staggerEnd = 0; w.m().act = Act::None;
+                if (w.F.Busy(x)) { if (x.act == Act::Block) FoeFromGuard(w.F, x); } else { x.act = Act::None; w.F.Brain(x); }
+                if ((x.act == Act::Swing || x.act == Act::Power || x.act == Act::Bash) && x.actEnd > w.F.now && x.actEnd != end) { end = x.actEnd; o.at.push_back(w.F.now); ++o.kind[x.act == Act::Bash ? 2 : x.act == Act::Power ? 1 : 0]; } } g_foeStyles = styles; return o; };
+        const auto gap = [](const Beat& b) { return b.at.size() < 2 ? 0.0 : (b.at.back() - b.at.front()) / static_cast<double>(b.at.size() - 1); };
+        const V3 v3 = g_v3; const int og = g_ownGuard; g_ownGuard = 0; g_foeAttack = 1;
+        std::vector<AttackRow> A{ { false, false, 1.0f } }; A[0].hit = 0.5f; A[0].end = 2.0f;
+        {   Scene w = scene(900, 100); style(w, [](ActorSpec& s) { s.st.off = 1; s.melee.speed = 1; }, &A); const double t0 = w.F.now; const Beat b = beat(w, 60); Scene q = scene(900, 100); style(q, [](ActorSpec& s) { s.st.off = 1; s.melee.speed = 2; }, &A); const Beat c = beat(q, 60);
+            std::printf("      (offense 1, a blow of 2 s: one every %.3f s, its hit frame at %.3f s; with a weapon twice as fast %.3f s; the first after %.3f s, %d in a minute)\n", gap(b), b.hit, gap(c), b.at.empty() ? -1.0 : b.at[0] - t0, static_cast<int>(b.at.size())); row("foe attack: at chance 1 he strikes at his first ask and again when the blow is over: no pause beside it, the animation's own length and hit frame over the weapon's speed", b.at.size() > 25 && b.at[0] <= t0 + 1e-9 && gap(b) < 2.05 && gap(b) > 1.999 && b.hit > 0.499 && b.hit < 0.54 && gap(c) < 1.05 && gap(c) > 0.999); }
+        {   Data W = D; W.gmst["fCombatAttackChanceLastAttackBonus"] = 1; ApplyRules(W); Scene w = scene(900, 100); w.F.D = &W; style(w, [](ActorSpec& s) { s.st.off = 0; }, &A); const Beat b = beat(w, 40000); const double wait = gap(b) - 2.0, by20 = 20 * (0.25 + TM::dt * 0.5); std::printf("      (chance 0.05: %.2f s between two blows beside the blow itself, 19 misses of 0.25 to 0.28 s make %.2f to %.2f)\n", wait, 19 * 0.25, by20);
+            row("... at chance 0.05 he waits 19 misses of a quarter second on average", wait > 0.93 * 19 * 0.25 && wait < 1.07 * by20); }
+        {   Scene w = scene(900, 100); style(w, [](ActorSpec& s) { s.st.off = 1; s.st.def = 0.5f; }, &A); Body& x = w.f(); Body& t = w.m(); x.c.targetId = t.c.id; x.hitFrameAt = w.F.now; t.act = Act::Swing; t.actEnd = t.hitAt = w.F.now + 1e6; int swung = 0, free = 0;
+            const auto raise = [&] { x.act = Act::Block; x.actIaus = false; x.c.blocking = true; x.blockUntil = x.actEnd = w.F.now + 60; x.hitAt = -1; }; for (int i = 0; i < 300; ++i) { raise(); x.hitFrameAt = w.F.now; x.think = 0; FoeFromGuard(w.F, x); swung += x.act != Act::Block; }
+            t.act = Act::None; t.hitAt = -1; t.actEnd = 0; bool down = true; for (int i = 0; i < 3000; ++i) { raise(); x.hitFrameAt = w.F.now; x.think = 0; FoeFromGuard(w.F, x); if (x.act != Act::Block) { ++free; down = down && !x.c.blocking && !(w.F.now < x.blockUntil); } }
+            std::printf("      (behind his guard he strikes on %.3f of his asks, by hand 0.435; against a swing %d of 300)\n", free / 3000.0, swung); row("... behind his guard: never into the target's swing, else less often, and the blow takes the guard down", swung == 0 && by(free / 3000.0, 0.435, 0.03) && down);
+            x.c.targetId = t.c.id; raise(); x.think = 0; const double t0 = w.F.now; FoeFromGuard(w.F, x); row("... asked there too once in 0.25 s", x.act == Act::Swing || x.think >= t0 + 0.25); }
+        {   g_foeGroup = 1; Scene w = scene(100, 900); style(w, [](ActorSpec& s) { s.st.off = 1; s.st.groupOff = 0.5f; }, &A); std::vector<Body*> f; for (Body& x : w.F.b) if (x.role == Role::Foe && f.size() < 3) { x.alive = true; x.c.downed = false; x.c.hp = 100; x.spec = w.f().spec; x.rangedMode = x.casterMode = false; x.c.x = 0; x.c.y = 0; x.c.z = 0; x.c.targetId = w.p().c.id; x.sawTargetAt = w.F.now; f.push_back(&x); }
+            const bool three = f.size() == 3; const auto off = [&](Body& t) { return static_cast<double>(FoeOff(w.F, w.f(), t)); }; const bool pc = three && Crowd(w.F) == 3 && off(w.p()) == 0.25, fol = off(w.m()) == 1; if (three) f[2]->sawTargetAt = w.F.now - 5.1; const bool blind = off(w.p()) == 0.5; if (three) { f[2]->sawTargetAt = w.F.now; f[2]->c.x = -2000; } const bool far = off(w.p()) == 0.5; if (three) { f[2]->c.x = 0; f[2]->c.targetId = w.m().c.id; } const bool other = off(w.p()) == 0.5; g_foeGroup = 0; const bool lab = off(w.p()) == 1;
+            row("foe group: three on the player hold back to a quarter; one who has not seen him for 5 s, is far off or is on somebody else does not count; on a follower nobody does", pc && fol && blind && far && other && lab); }
+        {   g_foeAttack = 0; g_foeBash = 1; std::vector<AttackRow> B{ { false, true, 0.5f } }; Scene w = scene(900, 100); style(w, [](ActorSpec& s) { s.st.off = 1; s.st.def = 1; s.st.bash = 4; }, &B); Body& x = w.f(); Body& t = w.m(); x.c.targetId = t.c.id; t.hx = -1; t.hy = 0;
+            const auto share = [&](bool guards) { int n = 0; for (int i = 0; i < 20000; ++i) { x.act = Act::None; x.actEnd = 0; x.nextBash = 0; n += FoeBash(w.F, x, t, guards); } return n / 20000.0; }; const double open = share(false), shut = share(true); t.act = Act::Cast; t.hitAt = t.actEnd = w.F.now + 50; const double cast = share(false); t.act = Act::None; t.hitAt = -1; t.actEnd = 0; t.blockUntil = w.F.now + 50; const double met = share(true); t.hx = 1; const double back = share(true); t.blockUntil = 0; t.c.x = 400; const double far = share(true); t.c.x = 100; x.c.sp = 0; const double spent = share(true);
+            std::printf("      (bash, a style of 4, second roll 0.5: in the open %.3f, by hand 0.1; from the guard %.3f, by hand 0.4; at a caster %.3f)\n", open, shut, cast);
+            row("foe bash: in the open by his offense, from his guard by his defense, each times the record's second roll; a cast draws none", by(open, 0.1, 0.01) && by(shut, 0.4, 0.02) && by(cast, open, 0.01)); row("... none at one who guards and faces him, out of reach, or without stamina", met == 0 && back > 0.3 && far == 0 && spent == 0);
+            x.c.sp = 1e6f; x.nextBash = 0; (void)FoeBash(w.F, x, t, true); const bool wait = x.nextBash == w.F.now + 0.25; g_foeBash = 0; row("... asked every 0.25 s", wait); }
+        // ── who has them, and what they draw ──
+        {   g_foeAttack = g_foeAttackPick = g_foeGroup = g_foeBash = 1; Scene w = scene(900, 100); style(w, [](ActorSpec&) {}); const auto r0 = w.F.R.g, v0 = w.F.V.g; int hit = 0; for (int i = 0; i < 500; ++i) { w.f().act = Act::None; w.f().actEnd = 0; w.f().nextBash = 0; w.f().cool.clear(); hit += FoeAttackAsk(w.F, w.f(), w.m(), i % 2) && FoePick(w.F, w.f(), w.m(), BlowKind::Blow); hit += FoeBash(w.F, w.f(), w.m(), i % 2); w.F.now += TM::dt; } row("the attack rules take nothing from the fight's streams", hit > 100 && r0 == w.F.R.g && v0 == w.F.V.g);
+            Scene q = scene(900, 100); Body& m = q.m(); m.c.targetId = q.f().c.id; m.think = 0; q.f().c.x = 200; for (int i = 0; i < 90 && !m.foeAsks; ++i) { m.act = Act::None; m.actEnd = 0; q.F.Brain(m); q.F.now += TM::dt; } row("... and a follower's own blows stay the lab's", m.foeAsks == 0 && !Fight::OwnAi(m) && Fight::OwnAi(q.f())); g_foeAttack = g_foeAttackPick = g_foeGroup = g_foeBash = 0; }
+        g_v3 = v3; g_ownGuard = og;
+        std::tie(g_foeAttack, g_foeAttackPick, g_foeGroup, g_foeBash, g_foeTarget, g_t2.dnd, g_t2.aversion, g_playerFollower, g_taunt) = keep;
     }
 }

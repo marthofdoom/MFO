@@ -457,9 +457,22 @@ class GuardSettings(unittest.TestCase):
             r = run("lab")
             self.assertEqual((r.returncode, "foes=" in r.stderr), (0, False), r.stderr[-300:])
 
+    def test_a_list_without_its_attacks_is_refused_while_the_foes_strike_by_them(self):
+        """Load.h AttackBook: <list>.attacks.json (extract_attacks.py) says which blows a race has and how long they take. A made-up default is never played in silence."""
+        with tempfile.TemporaryDirectory() as d:
+            f = os.path.join(list_cache(d), "Vanilla.sim.json"); side = os.path.join(os.path.dirname(f), "Vanilla.attacks.json")
+            if os.path.lexists(side): os.remove(side)
+            run = lambda sw: subprocess.run([SIM_BIN, "--ship", "legacy", "--ship-set", sw, "--list", f, "--potion-worth", "legacy", "--classes", "knight", "--seeds", "1", "--fights", "1", "--no-json"], capture_output=True, text=True)
+            for sw in ("foeAttack=engine", "foeAttackPick=engine", "foeBash=engine"):
+                r = run(sw)
+                self.assertEqual((r.returncode, "Vanilla.attacks.json is missing" in r.stderr), (2, True), r.stderr[-300:])
+            for sw in ("foeAttack=lab", "foeGroup=engine"): self.assertEqual(run(sw).returncode, 0, sw)
+            json.dump({"attacksSchema": 1, "races": {}}, open(side, "w"))
+            self.assertEqual(run("foeAttack=engine").returncode, 0)
+
     def test_the_mode_line_names_the_foe_rules_in_force(self):
-        r = subprocess.run([SIM_BIN, "--ship-set", "foeTarget=engine", "--classes", "knight", "--seeds", "1", "--fights", "1", "--no-json"], capture_output=True, text=True)
-        self.assertIn(" foes=foeTarget:engine(unfitted)", r.stderr)
+        r = subprocess.run([SIM_BIN, "--ship-set", "foeTarget=engine,foeAttack=engine,foeAttackPick=engine,foeGroup=engine,foeBash=engine", "--classes", "knight", "--seeds", "1", "--fights", "1", "--no-json"], capture_output=True, text=True)
+        self.assertIn(" foes=" + ",".join(n + ":engine(unfitted)" for n in ("foeTarget", "foeAttack", "foeAttackPick", "foeGroup", "foeBash")), r.stderr)
 
 
 @unittest.skipUnless(SIM_BIN, "MFO_SIM_BIN names no simulator")

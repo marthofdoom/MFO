@@ -87,7 +87,7 @@ namespace Sim::Digest {
         groundUntil, armorBuff, calmed, poise, poiseMax, dmgScale, tag, stealthy, sneaking, lit, darkAt, rec, pairLvl, movedAt, cloakUntil, cloakReady,
         holdUntil, standUntil, noiseUntil, invisUntil, noise, ranLast, dndUntil, corpseUsed, hx, hy, perchPath, climbAt, airborne, perch, fcx, fcy, fr0,
         frFar, fAlt, fTh0, fDir, fZ0, fT0, fT, claimAt, claimUntil, ctrlLive, lofWaited, castStarted, strafeUntil, sgx, sgy, swFoe, swWalk, backing, swSince,
-        stream, reDrawUntil, staggerEnd, ownAsks, ownGuarded, ownBlow, foePick, foeWas, sawTargetAt, stanceSet, nav);
+        stream, reDrawUntil, staggerEnd, ownAsks, ownGuarded, ownBlow, foePick, foeWas, sawTargetAt, stanceSet, hitFrameAt, nextBash, foeAsks, cool, nav);
     SIM_DIG(MI::Combatant, id, liveFx, name, hp, hpMax, mp, mpMax, sp, spMax, x, y, z, dist, bodyRadius, bodyHeight, level, targetId, targetIsAlly, isPlayer,
         downed, paralysed, fleeing, blocking, caster, rangedWeapon, swinging, casting, healer, undead, unholy, taunted, tauntedByMe, outOfMeleeReach,
         chaseWaived, noApproach, detectsMe, hit, hitsPerSec, hitIsMagic, incomingAv, weaponLeftShare, armor, magicResist, lossPerSec, grossPerSec, maxHit,
@@ -97,7 +97,7 @@ namespace Sim::Digest {
     SIM_DIG(MI::LiveLight, spell, caster, fromItem);
     SIM_DIG(Sim::ActorSpec, name, race, level, hp, mp, sp, hpR, mpR, spR, skill, melee, ranged, staff, shield, ammoDmg, unarmed, unarmedReach, atkDmgMult,
         ar, pieces, rFire, rFrost, rShock, rMagic, rPoison, spells, spellPerk, st, hasStyle, conf, aggr, run, mass, undead, dragon, daedra, animal, creature, immunePar,
-        atkMult, powMult, rangedAtkMult, rateMult, strHp, strDps);
+        atkMult, powMult, rangedAtkMult, rateMult, attacks, strHp, strDps);
     SIM_DIG(Sim::Weapon, name, dmg, speed, reach, stagger, crit, weight, anim, skill, silver);
     SIM_DIG(Sim::Style, off, def, groupOff, wMelee, wMagic, wRanged, wShout, wUnarmed, wStaff, avoidThreat, atkStaggered, powStaggered, powBlocking, bash,
         bashRecoil, bashAtk, bashPow, special, circle, fallback, flankDist, stalk, strafe, dueling, flanking, dualWield);

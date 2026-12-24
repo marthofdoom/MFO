@@ -79,6 +79,10 @@ namespace Sim::Ship {
         { "guardBreak", false, 0, 1, [] { return static_cast<double>(g_guardBreak); }, [](double v) { g_guardBreak = static_cast<int>(v); }, kBreakWords },
         { "ownGuard", false, 0, 1, [] { return static_cast<double>(g_ownGuard); }, [](double v) { g_ownGuard = static_cast<int>(v); }, kOwnWords },
         { "foeTarget", false, 0, 1, [] { return static_cast<double>(g_foeTarget); }, [](double v) { g_foeTarget = static_cast<int>(v); }, kOwnWords },   // FoeAi.h
+        { "foeAttack", false, 0, 1, [] { return static_cast<double>(g_foeAttack); }, [](double v) { g_foeAttack = static_cast<int>(v); }, kOwnWords },
+        { "foeAttackPick", false, 0, 1, [] { return static_cast<double>(g_foeAttackPick); }, [](double v) { g_foeAttackPick = static_cast<int>(v); }, kOwnWords },
+        { "foeGroup", false, 0, 1, [] { return static_cast<double>(g_foeGroup); }, [](double v) { g_foeGroup = static_cast<int>(v); }, kBlockWords },
+        { "foeBash", false, 0, 1, [] { return static_cast<double>(g_foeBash); }, [](double v) { g_foeBash = static_cast<int>(v); }, kOwnWords },
         SHIP_NUM("ownGuardHold", g_ownGuardHold, 0.25, 10),
         SHIP_NUM("ownGuardAsk", g_ownGuardAsk, 0.25, 10),
         SHIP_BOOL("playerFollower", g_playerFollower),   // the player is one more follower (Data.h)
