@@ -473,7 +473,8 @@ namespace Sim {
     // ASSUMPTION inside it: the target's maximum health is the largest health the session's hit lines show for him (no line prints it).
     inline constexpr float kOneHitLine = 0.35f;
 
-    [[nodiscard]] inline const Tuning& TableOf(const Body& x) { return x.role == Role::Player ? MFO::Iaus::DefaultTuning() : *ActiveTuning(); }   // whose table acts for this body: the player keeps the shipped one in every arm (Policy.h PlayerBrain)
+    [[nodiscard]] inline const Tuning*& BaseTuning() { static const Tuning* t = &MFO::Iaus::DefaultTuning(); return t; }   // the base arm's table (g_matesBase; sim.cpp fills it from what stands before --base-ends)
+    [[nodiscard]] inline const Tuning& TableOf(const Body& x) { return g_matesBase && x.ctl > 0 ? *BaseTuning() : x.role == Role::Player ? MFO::Iaus::DefaultTuning() : *ActiveTuning(); }   // whose table acts for this body
 
     struct Fight {
         const Data* D = nullptr;

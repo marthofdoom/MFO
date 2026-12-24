@@ -173,13 +173,43 @@ class ChoiceBatch(unittest.TestCase):   # sim v4 batch C (iaus-sim-v4.md 15): th
         self.assertEqual((jo["verdict"], sh["needs_joint_rerun"], sh["sets"]), ("PASS", "", ["worth.ratioCap=3"]))
         self.assertEqual((asked["cells"], asked["card"], asked["oracle"]), ({"worth.ratioCap=3"}, {"worth.ratioCap=3"}, ["worth.ratioCap=3"]))   # every gate on exactly what ships
         both = "gear.unitHealth=2,gear.swapMargin=0.05,worth.ratioCap=3"
-        self.assertEqual(asked["held out"], ["worth.ratioCap=3", both])
+        whole = "worth.ratioCap=3,gearrun.mates=same"                  # MFO-B1156: the last question, a report: the whole party on what ships
+        self.assertEqual(asked["held out"], ["worth.ratioCap=3", both, whole])
         self.assertEqual((jo["sets"], jo["with_gear"]["sets"], jo["with_gear"]["ok"]), ("worth.ratioCap=3", both, False))                           # the report says it, nothing else reads it
         self.assertEqual((sh["gear"]["values"], sh["gear"]["in_live_files"]), (["gear.unitHealth=2", "gear.swapMargin=0.05"], False))
         jo, sh, asked = self.joint_with_gear(no, no, gear=())
-        self.assertEqual((jo["verdict"], asked["held out"], "with_gear" in jo), ("PASS", ["worth.ratioCap=3"], False))
+        self.assertEqual((jo["verdict"], asked["held out"], "with_gear" in jo), ("PASS", ["worth.ratioCap=3", whole], False))
         jo, sh, asked = self.joint_with_gear(no, no, worth=())       # a gear table alone: nothing would ship, so nothing is gated and nothing is spent
         self.assertEqual((jo["verdict"], asked["oracle"], sh["sets"]), ("no accepted value: nothing to gate", [], []))
+
+    def test_the_whole_party_on_the_final_values_is_a_report_and_never_a_gate(self):   # MFO-B1156
+        same = lambda s: "gearrun.mates=same" in s
+        jo, sh, asked = self.joint_with_gear(same, same, same, same, gear=())
+        self.assertEqual((jo["verdict"], sh["sets"], jo["whole_party"]["ok"], jo["whole_party"]["why"]), ("PASS", ["worth.ratioCap=3"], False, "held"))   # it reads worse, and nothing hangs on it
+        self.assertFalse(any(same(s) for k in ("cells", "card", "oracle") for s in asked[k]))
+        self.assertEqual(T.gear_round.sets_args(jo["whole_party"]["sets"]), ["--set", "worth.ratioCap=3", "--mates", "same"])
+        self.assertEqual(T.gear_round.sets_args("gearrun.mates=same"), ["--mates", "same"])   # class values alone
+
+    def test_leave_one_out_plays_the_cells_the_value_can_move(self):   # MFO-B1156: a companion is on the base arm's table, so a T1 value moves its own class
+        names, was = ("jmany", "held_out_check", "cells", "final_curves", "final_sets", "card_potion_gate"), T.shipcfg.STATE["mode"]
+        saved, sp = {k: getattr(T, k) for k in names}, ["melee:0.9.w=2", "mage:0.9.w=2", "knight:0.9.w=2"]
+        try:
+            T.cells, T.final_curves, T.final_sets = lambda: ["knight", "melee"], lambda: list(sp), lambda: None
+            T.held_out_check = lambda *a, **k: {"ok": True, "why": "", "pooled": [0.0, 0.1], "cells": {}, "seeds": [1, 2]}
+            T.card_potion_gate = lambda *a, **k: {"fails": []}
+            for mode, cells, spec in (("game", {"melee"}, ["melee:0.9.w=2"]), ("legacy", {"knight", "melee"}, ["melee:0.9.w=2", "mage:0.9.w=2"])):
+                T.shipcfg.STATE["mode"], reqs = mode, []
+                T.jmany = lambda rs: (reqs.extend(rs), [[(70.0 - 9 * (r[1] == "melee" and len(r[3]) == 3), 0, 0.0)] * len(r[6]) for r in rs])[1]
+                T.stage_joint()
+                jo = T.SUMMARY["stages"]["joint"]
+                self.assertEqual({r[1] for r in reqs if len(r[3]) == 2}, cells, mode)
+                self.assertEqual([x["spec"] for x in jo["leave_one_out"]], spec, mode)
+                self.assertIn("T1 value melee:0.9.w=2 makes the final table worse", jo["verdict"], mode)
+                self.assertEqual("whole_party" in jo, mode == "game")
+        finally:
+            T.shipcfg.STATE["mode"] = was
+            for k, v in saved.items():
+                setattr(T, k, v)
 
     def test_follow_drops_a_set_that_is_worse_held_out(self):
         self.plant({"evoker:9.1.a=2.0": 1.5})
@@ -3022,6 +3052,48 @@ class LiveDriver(unittest.TestCase):   # CA-1: --live in the driver (the wrapper
         self.assertNotEqual(T.key_of("builtin", "epi:melee", "g3", [], "loot.gold=0.75", self.bin), k0)
         self.assertEqual(T.key_of("builtin", "melee", "g3", [], None, self.bin), json.dumps(["builtin", "melee", "g3", [], "", T.ident("builtin", self.bin)], separators=(",", ":")))
         self.assertNotIn("loot.gold", T.sim_cmd("builtin", "melee", "g3", [], None, self.bin))   # a fight's command never takes them
+
+    def test_the_base_arms_table_enters_in_one_place_and_is_in_every_key(self):   # MFO-B1156
+        def wrapped(rows, **kw):   # as main() does: the wrapper's text in a file, the driver's binary
+            texts = self.live(rows, **kw)
+            T.A.world, T.A.builtin_worth, T.A.bin, T.A.bin_hold = "v3", None, os.path.join(T.A.out, "w.sh"), os.path.join(T.A.out, "h.sh")
+            for p, t in zip((T.A.bin, T.A.bin_hold), texts):
+                open(p, "w").write(t)
+            return texts
+        base = lambda key: re.search(r"\|base:([0-9a-z]+)", key).group(1)
+        key = lambda curves=(), sets=None, b=None: T.key_of("builtin", "melee", T.TR(), list(curves), sets, b)
+        st = dict(T.shipcfg.STATE)
+        try:
+            T.shipcfg.STATE["mode"] = "game"
+            seen = {}
+            for name, rows in (("a", ["worth.ratioCap=4.0", "melee:0.9.w=0.35"]), ("b", ["worth.ratioCap=3.0", "melee:0.9.w=0.35"]), ("c", ["worth.ratioCap=4.0", "melee:0.9.w=0.4"]), ("none", [])):
+                for t in wrapped(rows + ["loot.gold=0.5"]):
+                    self.assertTrue(t.endswith(' --base-ends "$@"\n') and t.count(T.BASE_ENDS) == 1, t)   # the base closes the wrapper, what a command adds is the candidate
+                seen[name] = base(key())
+                self.assertEqual({base(key(["melee:0.9.w=9"])), base(key((), "worth.ratioCap=9")), base(key(b=T.A.bin_hold)), base(T.ident("builtin", T.A.bin))}, {seen[name]})   # a candidate is no base
+                for cmd in (T.sim_cmd("builtin", "epi:melee", T.TR(), [], "loot.gold=0.75", None), T.sim_cmd("builtin", "melee", T.TR(), ["melee:0.9.w=9"], "worth.ratioCap=9", None), T.gap_cmd("builtin", "melee", ["melee:0.9.w=9"], 1)):
+                    self.assertNotIn(T.BASE_ENDS, cmd)                                              # one place
+            self.assertEqual(len(set(seen.values())), 4, seen)                                      # two bases, two keys ...
+            self.assertEqual(seen["none"], "compiled")
+            wrapped(["worth.ratioCap=4.0"], revalidate=True)
+            self.assertEqual(base(key()), "compiled")                                               # --revalidate: the live table is the candidate, the compiled one the base
+            # ... even where two binaries play a cell the same, so that one may read the other's rows (Reuser)
+            stale, rows = T.storemod.Store(os.path.join(self.d, "s.sqlite")), {}
+            for rc in ("4.0", "3.0"):
+                wrapped(["worth.ratioCap=" + rc])
+                rows[rc] = (key(), T.A.bin)
+                stale.put_bid(T.sha(T.A.bin), *T.storemod.tag_of_key(rows[rc][0])[1:], "same")
+            stale.put_rows(rows["4.0"][0], {1: (50.0, 0.0, 0.0)}, T.storemod.tag_of_key(rows["4.0"][0]))
+            self.assertEqual(T.Reuser(stale).rows(rows["3.0"][0], [1], rows["3.0"][1]), ({}, []))
+            twin = rows["4.0"][0].replace(T.sha(rows["4.0"][1]), "f" * 16)                          # the same base under another binary: served
+            stale.put_bid("f" * 16, *T.storemod.tag_of_key(twin)[1:], "same")
+            self.assertEqual(sorted(T.Reuser(stale).rows(twin, [1], rows["4.0"][1])[0]), [1])
+            T.shipcfg.STATE["mode"] = "legacy"
+            self.assertNotIn(T.BASE_ENDS, "".join(wrapped(["worth.ratioCap=4.0"])))
+            self.assertNotIn("|base:", key())
+        finally:
+            T.shipcfg.STATE.clear()
+            T.shipcfg.STATE.update(st)
 
     def test_a_candidate_equal_to_the_live_value_is_never_raced_and_the_compiled_default_is_offered(self):
         self.none()

@@ -3196,7 +3196,7 @@ Harbinger's hold asks for no stamina at the raise (`CombatMoveBlock.cpp` `Cannot
 
 ## 37. What the fighters wear, and where a follower's attribute points go (slice EQ-3, branch `feat/gear-dressing`, 2026-12-23)
 
-Plan: `Docs/research/2026-12/equipment-round-plan.md` 2.2 to 2.4. Code: `tools/iaus_sim/Dress.h` (everything), `GearReport.h` (what it says), `GearTest.h` (`--gear-test`, 36 rows). Three ship switches, off in legacy. Ship hash `d08dec46d8c27ac1`. (With section 39's switch: `eca249ab6ab67f62`.)
+Plan: `Docs/research/2026-12/equipment-round-plan.md` 2.2 to 2.4. Code: `tools/iaus_sim/Dress.h` (everything), `GearReport.h` (what it says), `GearTest.h` (`--gear-test`, 36 rows). Three ship switches, off in legacy. Ship hash `d08dec46d8c27ac1`. (With section 39's two switches: `68d9e8b29cc91841`.)
 
 | switch | `--ship game` | what it does |
 |---|---|---|
@@ -3262,7 +3262,7 @@ Stage `gear` of `tune_driver.py`, code `tools/iaus_sim/gear_round.py`, first sea
 
 "Default" (the tuner's shared line) is no cell of the simulator. It is the mean of the three followers, and there is ONE table for everybody.
 
-The table under test dresses the measured follower alone. His companions, the player among them, wear the shipped judge's pick in every arm (owner, 2026-12-23, MFO-B1144).
+The table under test dresses the measured follower alone. His companions, the player among them, wear the shipped judge's pick in every arm (owner, 2026-12-23, MFO-B1144). The same holds for the values they decide by: companions play the base arm's table (39.3, MFO-B1156).
 
 ### 38.2 What is not fitted
 
@@ -3300,13 +3300,13 @@ Blocking: armorWeight keeps sign and order under all three other models (+0.0028
 
 ### 38.5 Cost
 
-Printed by the driver at the start, or alone with `--estimate`. From timed runs of 2026-12-23. CPU hours: prep 18, gear 38.6 (marginal 7.3 a pass, blocking 14.6, regret 1.1 a pass, reports 3.1, gate 4.2), worth 25, joint 80 (its oracle gate, casters above all), recalib about 0. In all about 13.5 h on 12 cores and 23 h on 7. When no potion value is kept the joint costs nothing: about 7 h and 12 h.
+Printed by the driver at the start, or alone with `--estimate`. From timed runs of 2026-12-23. CPU hours: prep 18, gear 38.6 (marginal 7.3 a pass, blocking 14.6, regret 1.1 a pass, reports 3.1, gate 4.2), worth 25, joint 80 (its oracle gate, casters above all), recalib about 0. In all about 13.5 h on 12 cores and 23 h on 7. When no potion value is kept the joint costs nothing: about 7 h and 12 h. These are the figures of before section 39, where the player is a script; 39.4 has the present ones.
 
 ## 39. The player is one more follower (backlog B1148, branch `feat/player-as-follower`, 2026-12-23)
 
 The owner, 2026-12-23: the player should not be treated "any differently to another follower for all purposes, they learn to fight together the same way they learn to fight with the player." Before, he was a script: weapons only, 80 arrows, four potions at 35% of his health, a guard rule of the lab's own, and foes who liked him 1.25 times better.
 
-One ship switch, `playerFollower`: on under `--ship game` (MODEL), off in legacy, which is unchanged byte for byte. With it off, `--ship game` is the game mode of before. Ship hash `eca249ab6ab67f62`.
+One ship switch, `playerFollower`: on under `--ship game` (MODEL), off in legacy, which is unchanged byte for byte. With it off, `--ship game` is the game mode of before. A second switch, `matesBase` (39.3), says whose table the companions play. Ship hash with both `68d9e8b29cc91841`.
 
 ### 39.1 What he is now
 
@@ -3338,10 +3338,34 @@ In his own picture nobody is "the player": his mates are allies, like any others
 ### 39.3 The subject stays the subject
 
 - J and its parts, downs, spent potions and gold, guard meters and the DAMAGE report count `Followers()`. He enters J where he did before: his death loses the fight.
-- He plays the shipped table in every arm, whatever is searched: `--set`, `--curve`, `--rows`, weights, a fitted gear table, the gambit rows. The other followers do play a searched `--set` table, as before this slice; he is stricter than they are. Two things are shared by the whole party and still read the searched table: the moments of a party burst and the movement pass (off in the rounds' J runs). "Shipped" is the table compiled into the program (`DefaultTuning()`), so after a round he follows only when its values are in the code.
+- Only the subject plays the table under test. Everybody beside him, the player and the other followers alike, plays the BASE ARM's table in both arms (below).
 - The oracle never controls him, by its turns or by its orders. He plays on with his brain inside its rollouts.
 - Followers, foes and places of a seed are the same with the switch on or off (his extra draws have a stream of their own), so before and after are paired.
 - His spells count in the party's strength as a mate's do, so a fight drawn to a strength ratio meets foes to match.
+
+**The base arm's table** (backlog B1156, branch `feat/mates-base-table`, ship switch `matesBase`, on under `--ship game`, off in legacy). The base is what the round compares against: the live table as the round plays it, never the compiled defaults.
+
+- *What it holds.* The shared `--set` values, the weights, the class curves and the T1 rows. A class package under search was the subject's alone before and still is; a mate has his class's own.
+- *How it travels.* `--base-ends` on the simulator's command: what stands before it is the base, what follows is the candidate on top of it. The driver writes it in one place, at the end of the round's wrapper (`tune_driver.py` `wrapper_texts`), behind the live values. No command carries a second one. Without the marker the base is the compiled table.
+- *In the simulator.* `sim.cpp` fills `BaseTuning()`, `g_baseCells` and the base weights. Three readers: `Policy.h` `TableFor` (a decision, also inside an oracle's rollout), `World.h` `TableOf` (a body's own times), `Setup.h` `MakeFollower` (class row, weights, rows).
+- *In the key.* Every key holds `base:<hash>`, read off the wrapper's own command, so the key and what is played cannot part. It stands beside `bin:`, and verified reuse between two binaries never crosses it.
+- *What is not per man*, so no candidate may hold one: `util.*` and `kit.*` (the world), `const.*` (one number a program), `loot.*` (the loot world has one table), the three windows of a party burst (B1158) and the movement pass (off in the rounds).
+- With the same table in both places nothing moves. Measured on two worlds against the program of before: on the compiled table every number is the same to the bit; on the live table too, with the scripted player. The one difference is the player, who left the compiled table for the live one.
+
+What each check of a round now compares:
+
+| Check | One follower on the candidate, all others on the base |
+|---|---|
+| search, holdout, gates | A class value can move only its own class's cells, so a melee, ranged or mage row is gated on its own cell (`moved_cells`), not on all fifteen. Legacy keeps all |
+| the oracle and its rollouts | The oracle plans for the subject, on top of the subject's table. Mates and player decide by the base table inside a rollout as in the fight |
+| oracle gate | The oracle runs on each of the two tables; his companions are the same in both |
+| class cards | Read the subject alone, start table against final table, same companions |
+| shape gate | Read from the oracle gate's own runs, so the same rule. `ORACLE-OUT` now means the subject's table moved the oracle, not his mates' |
+| the joint's cells and leave-one-out | The cells as above. Each T1 value is left out on the cell it can move. On all fifteen its effect would be divided by fifteen before it meets the bar's floor of 0.05 J |
+| held-out checks | The same rule, on the held-out wrapper, which ends with the same base |
+| `revalidate` | The live table is the candidate there, so the base is the compiled table: the subject plays the live values beside companions on the compiled ones |
+
+**One report, never a gate:** `stages.joint.whole_party`. In the game every follower gets the values, so the final table is played once more on the held-out places with the whole party on it (`--mates same`). It is compared with the base arm, and no verdict reads it.
 
 Staged scenes (`--spot-test`) keep the scripted player: there he is a prop on a mark. `--mode-*` fights use the switch; their "passive" player still hits for almost nothing.
 
@@ -3361,9 +3385,34 @@ Turning each lap instead of each n + 1 ticks cost 1.27 on the J runs and about 2
 
 For the round's estimate of 13.5 hours: about 82 of its 162 CPU hours are J runs and 80 the joint stage with its oracle gate. At 1.17 and 1.5 that is a factor of about 1.3, so about 18 hours; between 1.2 and 1.5 with the range above.
 
+**With the base arm's table (39.3)**, the program and the commands of before against those of after, side by side:
+
+| What | Factor |
+|---|---|
+| the switch alone: oracle runs with the same fights on both sides, 1024 s and 1023 s | 1.00 |
+| J runs, 15 cells on four worlds, 119 pairs of 8 seeds | 1.00 (0.99 to 1.00) |
+| oracle runs of one natural fight, 39 pairs on 39 different cell and seed draws, CPU a rollout | 0.96 (se 0.03) |
+| the same runs, whole run, log mean | 0.90 (90% range 0.79 to 1.02) |
+
+So it costs nothing. What changes the time of a single run is the player's other table, which plays other fights. Five full gap runs on one seed read 1.6, which was that seed.
+
+Hours on 12 cores, as a range, because the joint's oracle gate (720 runs) decides them and its cost is not well known:
+
+| Round | Low end | High end |
+|---|---|---|
+| `worth` (gear) with a kept potion value | 17 | 22 |
+| `worth` without one (no joint) | 8 | 8 |
+| `revalidate` | 11 | 16 |
+
+The low end is 38.5's timed figures times section 39's measured factors, J 1.17 and oracle 1.39 (28 pairs, no caster among them). The high end rests on a tiny `revalidate` stopped at 58 of its 60 oracle runs: all 15 cells, two lists, one seed, 16,582 CPU seconds, so about 270 a run of two fights. A run of the real gate plays five, about 3.2 times as much on the cells measured both ways: 170 CPU hours for the gate instead of 111. Two single runs had passed 1,900 CPU seconds each, so a stage can wait long for its last run.
+
+`revalidate` leaves its eleven T1 values out on one cell each: less than half a CPU hour, against about 21 on all fifteen. The report with the whole party is 360 runs without the oracle in either round, a matter of minutes.
+
 ### 39.5 Tests
 
-`--ship-test` has 26 rows for him (94 in all), checked by 30 planted faults, one a rule, each in its own copy of the tools: every one turns its own row red.
+`--ship-test` has 26 rows for him, checked by 30 planted faults, one a rule, each in its own copy of the tools: every one turns its own row red.
+
+B1156 added ten rows there and one in `--gear-test`: his kit, the price of his spells once he is dressed, his stagger immunity, the difficulty multipliers, no class package on him, his decisions inside an oracle's rollout, and five for the base arm's table. `test_ship.py` checks the marker on the real program, `test_tune_driver.py` the one place, the key, the report and the leave-one-out. 24 more planted faults, each caught by its own row: seven for the player's facts, eight for who reads which table, six for the marker, and one each for the key, the report and the leave-one-out.
 
 ### 39.6 Before and after
 

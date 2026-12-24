@@ -5346,6 +5346,8 @@ Ship switch `playerFollower`, `iaus-sim-v4.md` 39. The entry itself is on main. 
 ### MFO-B1156 SEV-3 (review-player-as-follower.md F1, F2, F3, against afd07137) the companions change between the arms of a comparison. BEFORE round 1
 `tools/iaus_sim/Policy.h:684`, `Setup.h:245 :411 :494`: every other follower is served by the policy under test (shared `--set` values, weights, T1 curves), the player by the compiled table (`Policy.h:679`). Owner's ruling: only the measured follower changes. All companions, the player among them, play the base arm's table in both arms. With it: one test row each for his kit, spell price after dressing, stagger, difficulty, package, and his decisions inside an oracle rollout.
 
+DONE on `feat/mates-base-table` (2026-12-23), waits for its review: ship switch `matesBase`, the base arm's table before `--base-ends`, `base:` in every key, the six rows and five more for the table, one report `whole_party` at the joint. `iaus-sim-v4.md` 39.3 says what each check does now. Left as they are, shared by the whole party: `const.*`, `loot.*`, the burst windows (B1158), the movement pass.
+
 ### MFO-B1157 SEV-4 (review-player-as-follower.md F4) `beingHealed` has no writer in the game
 `tools/iaus_sim/Policy.h:194` fills it, `native/` declares and reads it but never writes it, so the game never sees a heal on its way. A native writer, or drop it in the simulator. Before round 2.
 
@@ -5357,3 +5359,12 @@ Ship switch `playerFollower`, `iaus-sim-v4.md` 39. The entry itself is on main. 
 
 ### MFO-B1160 SEV-3 (review-bow-judges.md R2, against b60cfd88; dev self-test only) he leaves his post for good and still passes. BEFORE the next Deck test build
 `native/selftest/TestsStrict.cpp:573-590`: maxD is only reported and bestD stays near, so a follower who arrives and then leaves for good passes. The largest distance is rightly no limit (518 u after his own attack, he walked back); the end is not covered. Smallest fix: a Stand leg whose LAST held sample is over kNearU = FAIL "he left the point and did not come back".
+
+### MFO-B1161 SEV-3 (review-mates-base-table.md, against 9e69ccc0) the base-table tests do not look inside the oracle. BEFORE round 2
+The code is right (probed); five planted faults pass the suites: the oracle's subject on the base (`Oracle.h:811`), the subject on the base or the mates on the candidate in a rollout (`Policy.h:587`), the order pass on the run's table (`Oracle.h:677`, only with --position-road), and the base losing its `worth.*` values (`sim.cpp:1172`). Fix: in `ShipTest.h` beside the oracle row take `O.Stream(F, 5, 0)`, run ServeWith for ctl 0, 1 and last with ActiveTuning = cand and compare the scores; one Oracle Serve of ctl 0 on table `none` that must do nothing; one `worth.*` value in `test_ship.py:501`'s marker test, on a cell where it shows.
+
+### MFO-B1162 SEV-4 (review-mates-base-table.md, against 9e69ccc0) the base table's switch and marker are quiet
+`tune_driver.py` mates_base(): with `--ship-set matesBase=off` it stays True, so a T1 value is gated on its own cell only and whole_party compares a thing with itself (such a round ships nothing). Fix: `and shipcfg.is_on("matesBase")`. `sim.cpp:1106`: a command without `--base-ends` plays the compiled base without a word (hand runs, potion_worth.py, edge_search.py). Fix: say the base in the SHIP line on stderr.
+
+### MFO-B1163 SEV-5 (review-mates-base-table.md, against 9e69ccc0) small ones
+`stage_consts` (`tune_driver.py`): `const.*` are process globals, so the companions would play the candidate; no manifest runs it, refuse or note it when it comes back. `ShipTest.h:238` leftover debug `SHIP_TEST_WHY`. `proof.sh` with PROOF_CPUS=0-7 fails one `live/test_live` test (a paused round compares cores 6-7 with 14-15): run it with 0-15 or let the test read its affinity.

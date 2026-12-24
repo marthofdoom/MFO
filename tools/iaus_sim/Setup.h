@@ -203,8 +203,9 @@ namespace Sim {
     [[nodiscard]] inline int CombatSlotsForRank(int rank) { static constexpr int k[6] = { 0, 3, 5, 7, 9, 12 }; return k[std::clamp(rank, 1, 5)]; }
     // ONE MEMBER OF THE PARTY: his body into the fight, his controller back. Every follower is built here, and so is the player under g_playerFollower (player = true: he is F.b[0],
     // never the subject). S: the draws after his build (how worn he is, his seed, his window). TO CHANGE WHAT A FOLLOWER IS: here, and the player changes with him.
-    [[nodiscard]] inline Ctl MakeFollower(Fight& F, const Data& D, const SimClass& sc, int level, int rank, float x, float y, Rng& R, Rng& S, float worn, const std::vector<std::string>* ensure = nullptr, bool player = false) {
-        const bool subject = F.ctl.empty() && !player; const int who = player ? 0 : static_cast<int>(F.ctl.size()) + 1;
+    [[nodiscard]] inline const SimClass& MateCell(const SimClass& sc);   // below
+    [[nodiscard]] inline Ctl MakeFollower(Fight& F, const Data& D, const SimClass& given, int level, int rank, float x, float y, Rng& R, Rng& S, float worn, const std::vector<std::string>* ensure = nullptr, bool player = false) {
+        const bool subject = F.ctl.empty() && !player; const SimClass& sc = subject ? given : MateCell(given); const int who = player ? 0 : static_cast<int>(F.ctl.size()) + 1;
         std::vector<std::string> taught;   // --teach: the subject only, a casting class only
         if (subject && !g_teach.empty() && sc.gate.spellsOnClass) { if (ensure) taught = *ensure; for (const std::string& t : g_teach) taught.push_back(t); ensure = &taught; }
         auto fb = std::make_shared<FollowerBuild>(BuildFollower(D, sc.fam, sc.kit, sc.gate, level, R, true, ensure, player));
@@ -228,7 +229,7 @@ namespace Sim {
         auto spec = std::make_shared<ActorSpec>(fb->spec); spec->name = player ? "Player" : subject ? "Follower" : "Follower" + std::to_string(F.ctl.size() + 1);
         Body& b = F.Add(player ? Role::Player : Role::Follower, spec, x, y); b.ctl = static_cast<int>(F.ctl.size()); b.arrows = fb->book.kit.arrows + fb->book.kit.bolts;
         if (worn > 0) { b.c.hp *= S.U(1.0f - worn, 1.0f); b.c.mp *= S.U(1.0f - worn, 1.0f); }
-        Ctl c; c.body = static_cast<int>(F.b.size()) - 1; c.fam = sc.fam; c.gate = sc.gate; c.profile = sc.profile; if (ProfileHook() && !player) ProfileHook()(c.profile);
+        Ctl c; c.body = static_cast<int>(F.b.size()) - 1; c.fam = sc.fam; c.gate = sc.gate; c.profile = sc.profile; if (const auto weigh = subject || !g_matesBase ? (player ? nullptr : ProfileHook()) : MateProfileHook()) weigh(c.profile);
         c.forbid = sc.forbid; c.sneakClass = sc.sneakAlways; c.flank = sc.flank; c.cloak = sc.cloak; c.nearPlayer = sc.nearPlayer; c.entryOdds = sc.entryOdds; c.goIn = sc.goIn; c.partyPct = sc.partyPct; c.sneakAtkClass = sc.sneakAtkClass; c.noiseClass = sc.noiseClass;
         if (StealthModel() && sc.sneakAlways) { b.stealthy = true; b.sneaking = g_sneakInCombat; b.rec.sp = F.dg.spMax; }   // G1: the sneak classes hold the stance for the whole fight
         c.armorWeight = static_cast<float>(fb->spec.pieces) * (sc.kit.heavy ? 9.0f : 3.0f);   // MODEL (Detect.h In::weight)
@@ -257,6 +258,10 @@ namespace Sim {
     }
     // THE PLAYER'S THREE CELLS (melee, ranged, mage): the class table's first three as the game ships them, whatever row --curve or --rows searches (sim.cpp fills it). Empty = the run's own.
     inline std::vector<SimClass> g_playerCells;
+    // THE BASE ARM'S CLASS TABLE (g_matesBase): every row, with the base's curves and T1 rows (sim.cpp fills it). A mate and the player are built from the row of their name here, whoever names them (a random
+    // fight, a scenario, the rating). Empty, or no such row (a test's own class) = the row they were given.
+    inline std::vector<SimClass> g_baseCells;
+    inline const SimClass& MateCell(const SimClass& sc) { if (g_matesBase) for (const SimClass& c : g_baseCells) if (c.name == sc.name) return c; return sc; }
 
     inline void TagFoe(const Data& D, Body& f) {
         bool healer = false, caster = false;
@@ -398,7 +403,7 @@ namespace Sim {
 
     inline Fight BuildFight(const Data& D, const FightSpec& fs, const std::vector<SimClass>& t1) {
         Fight F; F.D = &D; F.dg = Detect::Load(D); F.R.g.seed(fs.seed); F.V.g.seed(fs.seed * 0xA24BAED4963EE407ULL + 0x9FB21C651E98DF25ULL); Rng& R = F.R; F.avSeed = fs.seed * 0xD6E8FEB86659FD93ULL + 0x2545F4914F6CDD1DULL; F.raceSeed = Fight::Mix64(fs.seed ^ 0x94D049BB133111EBULL);
-        // THE PLAYER, b[0]. g_playerFollower: a classless follower mate on the shipped table (Data.h lists what stays his). His controller joins F.ctl LAST, after the followers' (Fight::Followers),
+        // THE PLAYER, b[0]. g_playerFollower: a classless follower mate on a mate's table (Data.h lists what stays his). His controller joins F.ctl LAST, after the followers' (Fight::Followers),
         // so ctl[0] is the subject in every fight. His draws after the build come from a stream of their own: the followers and the foes of a seed are the same with the switch on or off.
         // Off: the script of before, a T1 kit of his own run by the engine-AI model (no IAUS).
         const SimClass& pc = t1[static_cast<std::size_t>(fs.playerFam)]; std::vector<Ctl> led;

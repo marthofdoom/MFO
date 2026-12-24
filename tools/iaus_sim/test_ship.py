@@ -497,6 +497,31 @@ class ShipBinary(unittest.TestCase):
         self.assertEqual(body("--ship-set", "gear=on"), body())
         self.assertNotEqual(body("--ship-set", "hmsSplit=on"), body())
 
+    def test_the_base_arms_table_is_what_stands_before_the_marker(self):
+        """MFO-B1156, the command line: --set, --curve and --rows before --base-ends are everybody's, what follows is the subject's alone. The knight's mates and the player are T1 cells."""
+        a = ("--no-json", "--ship", "game", "--classes", "knight", "--fights", "12", "--seeds", "1,2")
+        body = lambda *x: [l for l in self.sim(*(a + x)).stdout.splitlines() if l.startswith("SEED")]
+        rows = ("--rows", "melee=" + self.sim("--print-rows", "melee").stdout.strip().split(";")[0])
+        plain, S, C2 = body(), ("--set", "aw.0=0.3,w.0.3=3"), ("--curve", "melee:family.0=0.3", "--curve", "ranged:family.0=0.3", "--curve", "mage:family.4=0.3")
+        self.assertEqual(body("--base-ends"), plain)                                             # both arms the same: nothing moves
+        self.assertEqual(body("--ship-set", "matesBase=off"), plain)                             # and on the compiled table it is the game of before
+        for v in (S, C2):
+            alone, everybody = body(*v), body(*v, "--base-ends")
+            self.assertEqual(body("--base-ends", *v), alone)                                     # no marker = the compiled base
+            self.assertEqual(body(*v, "--mates", "same"), everybody)
+            self.assertEqual(body("--base-ends", *v, "--base-ends"), everybody)                  # the last marker stands
+            self.assertNotEqual(everybody, alone)
+        self.assertNotEqual(body(*S), plain)                                                     # the subject reads a shared value ...
+        self.assertEqual(body(*C2), plain)                                                       # ... and no row of another class, whoever stands beside him
+        self.assertEqual(body(*rows), plain)
+        two = ("--ship-set", "playerFollower=off") + S + ("--base-ends",)                         # both arms on one table: without the player's change the game of before
+        self.assertEqual(body(*two), body(*two, "--ship-set", "matesBase=off"))
+        self.assertNotEqual(body(*S, "--base-ends"), body(*S, "--base-ends", "--ship-set", "matesBase=off"))   # the player left the compiled table
+        t = ("--mode", "table") + rows                                                           # the gambit rows of a mate
+        self.assertNotEqual(body(*t, "--base-ends"), body(*t))
+        self.assertEqual(body(*t), body("--mode", "table"))
+        self.sim("--mates", "nope", rc=2)
+
     def test_two_switches_say_what_one_stealth_level_said(self):
         a = ("--no-json", "--classes", "thief", "--fights", "6", "--seeds", "1,2", "--world", "v3")
         out = lambda *x: storemod.norm_output(self.sim(*(a + x)).stdout)

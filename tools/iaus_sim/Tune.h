@@ -32,6 +32,7 @@ namespace Sim {
         MFO::Iaus::LootTuning loot{};       // loot.<field>: the IAUS loot scorer's table (iaus/LootNeed.h), read by the logistics world's IAUS arm
     };
     inline TuneState& Tune() { static TuneState s; return s; }
+    inline TuneState& BaseTune() { static TuneState s; return s; }   // the base arm's (Data.h g_matesBase): Tune() as it stood at --base-ends
     // Every scalar of iaus/Core.h Tuning a search may move, by name (sim batch: the edge-number search reaches the cooldowns, holds and
     // heal lines too, not only the ten the first tuning rounds used). One table, so --set, --opt and --list-params cannot disagree.
     struct TuneScalar { const char* name; float Tuning::* m; };
@@ -100,7 +101,9 @@ namespace Sim {
         { "loot.fortifyTarget", &LT::fortifyTarget }, { "loot.regenTarget", &LT::regenTarget }, { "loot.invisTarget", &LT::invisTarget },
         { "loot.lockpickTarget", &LT::lockpickTarget }, { "loot.poisonTarget", &LT::poisonTarget },
     };
-    inline void ApplyWeights(Profile& p) { for (const auto& o : Tune().weights) SetWeight(p, o.family, o.cons, o.w); for (std::size_t k = 0; k < MFO::Iaus::kSpotKindCount; ++k) if (Tune().spot[k] >= 0.0f) p.spot[k] = Tune().spot[k]; for (std::size_t k = 0; k < MFO::Iaus::kHoldCons; ++k) if (Tune().hold[k] >= 0.0f) p.hold[k] = Tune().hold[k]; }
+    inline void ApplyWeights(Profile& p, const TuneState& s) { for (const auto& o : s.weights) SetWeight(p, o.family, o.cons, o.w); for (std::size_t k = 0; k < MFO::Iaus::kSpotKindCount; ++k) if (s.spot[k] >= 0.0f) p.spot[k] = s.spot[k]; for (std::size_t k = 0; k < MFO::Iaus::kHoldCons; ++k) if (s.hold[k] >= 0.0f) p.hold[k] = s.hold[k]; }
+    inline void ApplyWeights(Profile& p) { ApplyWeights(p, Tune()); }
+    inline void ApplyBaseWeights(Profile& p) { ApplyWeights(p, BaseTune()); }
     [[nodiscard]] inline std::size_t HoldIndex(std::string_view name) { for (std::size_t k = 0; k < MFO::Iaus::kHoldCons; ++k) if (name == Name(static_cast<Cons>(MFO::Iaus::kHoldFirst + k))) return k; return MFO::Iaus::kHoldCons; }   // spot.hold.<cons>
 
     // The default weight of (family, cons) is not reachable from outside Catalogue.cpp; the search starts a weight at 1 unless told.
