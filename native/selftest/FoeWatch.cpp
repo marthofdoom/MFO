@@ -66,12 +66,14 @@ namespace MFO::SelfTest::FoeWatch {
         static_assert(offsetof(RE::CombatState, unk00) == 0x00 && offsetof(RE::CombatState, unk24) == 0x24);
         static_assert(offsetof(RE::DetectionState, unk14) == 0x14 && offsetof(RE::DetectionState, unk15) == 0x15 &&
                       offsetof(RE::DetectionState, unk18) == 0x18 && offsetof(RE::DetectionState, unk38) == 0x38);
-        static_assert(offsetof(RE::PlayerCharacter::PLAYER_RUNTIME_DATA, unkAC0) == 0xAC8 - 0x3E0);   // player +0xAC8 on 1.6.1170
+        // The player's attacker count: a u32 the engine reads at player +0xAC8 on 1.6.1170 (0x8DC00F). CommonLib declares it (PLAYER_RUNTIME_DATA unkAC0)
+        // only for a single-runtime build; ours is for all runtimes, where that struct is empty, so the verified offset is used.
+        constexpr std::ptrdiff_t kPlayerCrowdOff = 0xAC8;
         bool g_crowdBad = false;   // a count no fight can have: the field is not what was read, said once and never used again this load
         int  PlayerCrowd() {
             auto* pc = Exact() && !g_crowdBad ? RE::PlayerCharacter::GetSingleton() : nullptr;
             if (!pc) return -1;
-            const auto n = pc->GetPlayerRuntimeData().unkAC0;
+            const auto n = REL::RelocateMember<std::uint32_t>(pc, kPlayerCrowdOff);
             if (n <= 64u) return static_cast<int>(n);
             g_crowdBad = true;
             spdlog::error("[foe-crowd] REFUSED: player+0xAC8 reads {}, not a count of attackers; crowd=-1 from here on", n);
@@ -229,8 +231,9 @@ namespace MFO::SelfTest::FoeWatch {
             {
                 std::map<std::string, std::string> all;   // sorted: two logs can be compared line by line
                 if (auto* gsc = RE::GameSettingCollection::GetSingleton())
-                    for (const auto& [name, s] : gsc->settings) {
-                        const std::string_view n = name ? name : "";
+                    for (const auto& item : gsc->settings) {
+                        const auto*            s = item.second;
+                        const std::string_view n = item.first ? item.first : "";
                         if (!s || (!n.starts_with("fCombat") && !n.starts_with("iCombat"))) continue;
                         const auto has = [&](std::string_view w) { return n.find(w) != std::string_view::npos; };
                         if (has("Dialogue") || has("AcquireWeapon") || has("Cover") || has("DiveBomb") || has("Orbit") || has("Hover")) continue;
