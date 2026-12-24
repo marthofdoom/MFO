@@ -800,7 +800,7 @@ namespace MFO::Concealment {
             r.foes      = std::move(foes);
         }
 #ifdef MFO_DEV_SELFTEST
-        SelfTest::RunNote(id, SelfTest::RunEv::Started, KindName(kind));
+        SelfTest::RunNote(id, SelfTest::RunEv::Started, KindName(kind), {}, false, 0, &pt);
 #endif
         a_desc = fmt::format("{} to a {} point {:.0f}u away ({:.0f},{:.0f},{:.0f})",
                              kind == Kind::BackOff ? "backing off" : kind == Kind::Step ? "stepping hidden" : flee ? "fleeing" : "disengaging",

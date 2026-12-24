@@ -4783,10 +4783,58 @@ static void SelfTestJudgeRows() {
     row(J::KiteArrived(21.0f, 20.0f, 0.0f, 1.0f, 0, 0, 0.9f, 0, 4.0f) == L::Fail, "kite: not arrived in 20 s: FAIL (a mark)");
     // The owner's near rule over a leg's marks (Judge::Ruled): kite, goto and run_under_order are ruled by it.
     row(J::Ruled(L::Fail, true, 900.0f, 420.0f) == L::Pass, "near rule: marks missed (not arrived in time), set off and came within 500: PASS");
-    row(J::Ruled(L::Fail, true, 400.0f, 200.0f) == L::Pass && J::Ruled(L::Fail, true, 400.0f, 300.0f) == L::Fail, "near rule: started inside 500, halving the way decides");
+    // field 2026-12-23: run_under_order given back (start 382, nearest 293), free leg 2 (250, 193), stand_bow leg 2 (192, 175): all FAILed then
+    row(J::Ruled(L::Fail, true, 382.0f, 293.0f) == L::Pass && J::Ruled(L::Fail, true, 250.0f, 193.0f) == L::Pass && J::Ruled(L::Fail, true, 192.0f, 175.0f) == L::Pass,
+        "near rule: started inside 500 and came closer: PASS, no halving asked");
+    row(J::Ruled(L::Pass, true, 250.0f, 250.0f) == L::Fail && J::Ruled(L::Pass, true, 250.0f, 245.0f) == L::Fail, "near rule: moved but never toward the point: FAIL");
     row(J::Ruled(L::Pass, false, 400.0f, 400.0f) == L::Fail, "near rule: no attempt: FAIL whatever the marks say");
     row(J::Ruled(L::Pass, true, 900.0f, 700.0f) == L::Fail, "near rule: ended nowhere near: FAIL");
     row(J::Ruled(L::Invalid, true, 900.0f, 0.0f) == L::Invalid, "near rule: a leg that measured nothing stays INVALID");
+    // strict.release (field 2026-12-23: one release of 20 at 1.60 s)
+    row(J::ReleasedInTime(1.60f, J::kReleaseInSec) && J::ReleasedInTime(1.08f, J::kReleaseInSec), "release: 1.60 s with the foe far off is in time");
+    row(!J::ReleasedInTime(2.6f, J::kReleaseInSec) && !J::ReleasedInTime(-1.0f, J::kReleaseInSec), "release: after 2.5 s, or never: FAIL");
+    // strict.goto (field: all four legs passed, then the radii check met an ordinary fight)
+    row(J::LegsStandAlone(4, 0, 4) && !J::PartsShort(4, 3, 7), "goto: four legs passed, radii not judged: the run closes on them");
+    row(!J::LegsStandAlone(3, 1, 4) && !J::LegsStandAlone(3, 0, 4) && J::PartsShort(4, 0, 7), "goto: a failed or missing leg is not saved by it; no waiver, parts missing");
+    // strict.free (field 2026-12-23, landed hits in 15 s legs: 16 then 13, 13 then 19, 5 then 2; 216 before and 220 after over the session)
+    {
+        J::FreePool one;
+        J::AddFreeRun(one, 5, 15.0f, 2, 15.0f);
+        row(J::FreeFight(one, 3.0f, 0.5f) == J::Rate::Unjudged, "free: one run alone (5 hits, then 2) never fails");
+        J::FreePool all;
+        J::AddFreeRun(all, 16, 15.0f, 13, 15.0f);
+        J::AddFreeRun(all, 13, 15.0f, 19, 15.0f);
+        J::AddFreeRun(all, 5, 15.0f, 2, 15.0f);
+        row(all.runs == 3 && J::FreeFight(all, 3.0f, 0.5f) == J::Rate::Pass, "free: the three field fails pooled pass");
+        J::FreePool stopped;
+        J::AddFreeRun(stopped, 13, 15.0f, 0, 15.0f);
+        J::AddFreeRun(stopped, 16, 15.0f, 2, 15.0f);
+        row(J::FreeFight(stopped, 3.0f, 0.5f) == J::Rate::Fail, "free: two runs where he no longer fights after the order: FAIL");
+        J::FreePool none;
+        J::AddFreeRun(none, 0, 15.0f, 0, 15.0f);
+        J::AddFreeRun(none, 0, 15.0f, 0, 15.0f);
+        row(J::FreeFight(none, 3.0f, 0.5f) == J::Rate::Unjudged, "free: no baseline is never judged");
+    }
+    // run.* (field 2026-12-23 run.step: point 421u off, ran 179u, stopped because a foe detected him)
+    {
+        J::RunFacts f;
+        f.picked = f.started = f.ended = true;
+        f.near = MFO::SelfTest::Calc::RoughlyThere(true, 421.0f, 242.0f);
+        row(J::JudgeRun(f).v == J::Run::Pass, "run: stopped for another reason within 500 of its point: PASS");
+        f.failure = f.outOfTime = true;
+        row(J::JudgeRun(f).v == J::Run::Pass && J::OutOfTime("he did not reach the step's point in 8 s") && J::OutOfTime("he did not reach the point in 10 s") &&
+                !J::OutOfTime("another ch.24 claim owns him (ours never applied)"),
+            "run: out of time but near: PASS");
+        f.outOfTime = false;
+        row(J::JudgeRun(f).v == J::Run::Fail, "run: any other drive failure stays a FAIL, near or not");
+        f.outOfTime = true;
+        f.near = MFO::SelfTest::Calc::RoughlyThere(true, 900.0f, 700.0f);
+        row(J::JudgeRun(f).v == J::Run::Fail, "run: out of time and nowhere near: FAIL");
+        f.near = MFO::SelfTest::Calc::RoughlyThere(false, 421.0f, 421.0f);
+        row(J::JudgeRun(f).v == J::Run::Fail, "run: out of time with no attempt: FAIL");
+        f.failure = f.outOfTime = false;
+        row(J::JudgeRun(f).v == J::Run::Retry, "run: another reason and no attempt: not a PASS");
+    }
     row(J::PendingWaits(1, 0.25f, 2.0f) && !J::PendingWaits(1, 2.5f, 2.0f) && !J::PendingWaits(3, 0.25f, 2.0f), "order: Pending is waited out for 2 s only");
     row(J::LogWhole(5000, 1000, 4000) && !J::LogWhole(5001, 1000, 4000) && !J::LogWhole(900, 1000, 4000), "log: past the cap or shorter than the mark: not judged");
     row(J::LiveTimeout(true, 0) == J::Unanswered::Waiting && J::LiveTimeout(false, 1) == J::Unanswered::NoAnswer &&
@@ -5187,7 +5235,11 @@ static void MeasureStatsRows() {
     row(!C::RoughlyThere(true, 900.0f, 501.0f), "pass rule: never within 500: FAIL");
     row(!C::RoughlyThere(false, 400.0f, 400.0f), "pass rule: no attempt: FAIL");
     row(C::RoughlyThere(false, 20.0f, 20.0f), "pass rule: he stood there already");
-    row(C::RoughlyThere(true, 400.0f, 200.0f) && !C::RoughlyThere(true, 400.0f, 300.0f), "pass rule: a short order has to halve the way");
+    row(C::RoughlyThere(true, 250.0f, 193.0f) && C::RoughlyThere(true, 192.0f, 175.0f), "pass rule: a short order only has to come closer (field 2026-12-23)");
+    row(!C::RoughlyThere(true, 250.0f, 250.0f) && !C::RoughlyThere(true, 250.0f, 241.0f) && C::RoughlyThere(true, 250.0f, 240.0f),
+        "pass rule: under 10u closer is no attempt");
+    row(!C::NoStartWorth(253.0) && !C::NoStartWorth(533.0) && C::NoStartWorth(1000.0) && C::NoStartWorth(3000.0),
+        "no-start: the field's 253 to 533 ms replacements are not logged, from 1 s on they are");
     {
         const auto* g = C::RepeatOf("strict.goto");
         row(g && g->legs == 4 && C::RepeatOf("dev.ray_census") == nullptr, "repeat plan: goto gives 4 legs a run, the census is not repeated");

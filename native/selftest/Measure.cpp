@@ -38,6 +38,7 @@ namespace MFO::SelfTest::Measure {
             double fightEndMs = 3000.0;     // out of combat this long = the fight is over
             double orderEveryMs = 250.0;
             double noStartMs = 3000.0;      // an order not under way this long after filing gets its line
+            double hitSameMs = 100.0;       // hit events of one follower on one target this close are one landed hit (one blow raises several)
             double stillOutMs = 10000.0;    // a weapon out this long gets its line without waiting for it to come back
             double coverEveryMs = 500.0;
             double beatMs = 60000.0;
@@ -137,6 +138,8 @@ namespace MFO::SelfTest::Measure {
         };
         std::mutex                     g_sinkMx;    // LEAF
         std::vector<RawHit>            g_raw;       // g_sinkMx
+        struct Landed { std::uint32_t n = 0; RE::FormID on = 0; double at = -1.0e9; };
+        std::unordered_map<RE::FormID, Landed> g_landed;   // g_sinkMx: by follower (LandedHits)
         std::unordered_set<RE::FormID> g_wanted;    // g_sinkMx: who the frame watches
         std::vector<Hit>               g_hits;      // main thread: waiting for their settle time
 
@@ -186,7 +189,14 @@ namespace MFO::SelfTest::Measure {
                 h.weapon     = weap != nullptr;
                 h.melee      = h.bash || (weap && !weap->IsBow() && !weap->IsCrossbow() && !weap->IsStaff());
                 ReadHitData(a_e->target.get(), a_e->cause.get(), h);
+                const bool landed = Followers::IsTrackedFast(h.cause) && !Followers::IsTrackedFast(h.target);
                 std::lock_guard lk(g_sinkMx);
+                if (landed) {
+                    auto& l = g_landed[h.cause];
+                    if (h.target != l.on || h.t - l.at >= kM.hitSameMs) ++l.n;
+                    l.on = h.target;
+                    l.at = h.t;
+                }
                 if (g_raw.size() < 128) g_raw.push_back(h);
                 return RE::BSEventNotifyControl::kContinue;
             }
@@ -376,7 +386,7 @@ namespace MFO::SelfTest::Measure {
                 const auto v = APMFBridge::MoveOrderRead(id);
                 auto&      o = g_orderWatch[id];
                 if (o.handle && (!v.live || v.handle != o.handle)) {   // that claim is gone
-                    if (!o.started && !o.said) NoStartLine(id, o, a_now, v.ended ? v.ended : "replaced");
+                    if (!o.started && !o.said && Calc::NoStartWorth(a_now - o.t0)) NoStartLine(id, o, a_now, v.ended ? v.ended : "replaced");
                     o = Order{};
                 }
                 if (!v.live || !v.handle) continue;
@@ -730,6 +740,13 @@ namespace MFO::SelfTest::Measure {
         std::lock_guard lk(g_sinkMx);
         g_raw.clear();
         g_wanted.clear();
+        g_landed.clear();
+    }
+
+    std::uint32_t LandedHits(RE::FormID a_follower) {
+        std::lock_guard lk(g_sinkMx);
+        const auto it = g_landed.find(a_follower);
+        return it == g_landed.end() ? 0u : it->second.n;
     }
 
     void RegisterSink() {

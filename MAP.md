@@ -9615,10 +9615,10 @@ and removes only what it added, and logs which tests are still pending. User doc
 closure that posts itself every frame (`Frame`; started by `Measure::Tick` from `Runner.cpp`, again after a `MainThread::Clear`), plus a passive
 `TESHitEvent` sink. Tags `[hit] [own-guard] [push] [weapon-out] [no-start] [foe-cover] [measure]`; numbers in its `kM` table. `MeasureStats.h` = the
 pure parts (spread, line budget, movement pass rule, pick order `PickRank`, refusal budget, repeat plan, on-screen message and end rules, cover
-heights, sampler faults, player top-up mark; harness `MeasureStatsRows`). `Repeat.{h,cpp}` = the session's repeats of the strict
+heights, sampler faults, player top-up mark, `[no-start]` minimum wait; harness `MeasureStatsRows`). The sink also counts each follower's LANDED hits (`Measure::LandedHits`, any thread): `strict.free`'s rate, pooled over the session in `TestsStrict.cpp g_freePool` (`Judge::FreeFight`). The judges' limits live beside their pure rules (`StrictJudge.h` `kReleaseInSec`, `kFreeMinRuns`, `OutOfTime`; `MeasureStats.h` `kNearU` / `kTowardU`); to retune one edit it there. `Repeat.{h,cpp}` = the session's repeats of the strict
 movement tests (worker only). `MeasureRays.cpp` = `dev.ray_census`. TO ADD A MEASURE: a member of `Watch`, filled in `Frame`, written with `Emit`.
 **What breaks:** `HitData` is read on the hit's own thread and on 1.6.1170 only (`process->middleHigh->lastHitData`, verified in the executable);
-a strict leg's counted verdict feeds `Repeat::Leg` (a new verdict path must call it or the test never closes by count, only by runs);
+`strict.free` reads the hit sink's count, which covers only actors the sampler watches (`g_wanted`); `RunNote`'s Started must pass the drive's point (`Concealment.cpp`) or a run is never "near"; a strict leg's counted verdict feeds `Repeat::Leg` (a new verdict path must call it or the test never closes by count, only by runs);
 `Runner.cpp` orders picks by `Repeat::Rank`. `Frame` is the MAIN thread: it must never call into worker-only state (`cast/`'s `g_castLock` is one);
 read it in `Measure::Tick` (worker) and publish it (`g_casting`). The one write is `TopUpPlayer` (after `Measure::SessionOn`). No decision, no
 movement and no save reads any of it. Open backlog: MFO-B1150, B1151.

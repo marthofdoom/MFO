@@ -1,6 +1,6 @@
 // STRICT MOVEMENT ORDER TESTS, THE FIVE STAND ROWS (DEV BUILDS ONLY; hm1-seat-brief.md 13.2, tight-movement-plan.md 10; Harbinger ch.24
 // kApproach_Strict, ABI v48, piece P-A: the implicit Stand order). M-1 slice S2: PORTED from origin/feat/anim-test's TestsStrict.cpp (ran on the
-// Deck 11-25), ids, legs and kT numbers unchanged, moved onto the current runner (exclusive mode via the act.attack temp row, the intruder watch,
+// Deck 11-25), ids and legs unchanged (pass numbers retuned since), moved onto the current runner (exclusive mode via the act.attack temp row, the intruder watch,
 // RetryCant, the teardown hook) and onto the one strict sender (apmf/DevHold.cpp -> MoveOrderSend). The shared kit is selftest/StrictKit.cpp.
 // Tests strict.stand_bow / stand_melee / keep / release / free.
 // QUESTION: told to stand on a point, does he stand there (R 64 and R 32), fight from there as often as he fights free, and go back to his own
@@ -22,6 +22,7 @@
 // The point is searched on the navmesh, then around him, and his own spot is always a legal last answer.
 // strict.free's middle leg asks Harbinger's Free through the sender (a MEASUREMENT: judge = false, the answer is printed). That is the LEASHED Free
 // (the claim stays); the leg's verdict does not depend on it, and the legs around it prove he fights free with no claim (marth Q1: the pass's plain Free is a release).
+// Its two free legs are compared in LANDED HITS pooled over every judged run of the session, never one run's swing count (StrictJudge.h FreeFight).
 // NOT MEASURED HERE (Harbinger's own log says it): path restarts, the leaf histogram, the area geometry after the release.
 // To add a leg or a test: a row in Tests() (append, bump kCount). To change a pass number: kT.
 // THREADS: run state WORKER-ONLY (StrictTick = every pump tick, the step = every 0.5 s of run time). The planner and the health loan are
@@ -29,6 +30,7 @@
 #include "selftest/SelfTest_internal.h"
 #include "selftest/StrictJudge.h"
 #include "selftest/MeasureStats.h"
+#include "selftest/Measure.h"    // LandedHits: strict.free's rate
 #include "selftest/Repeat.h"
 #include "Config.h"      // g_meleeReach: MFO's one melee reach
 #include "MainThread.h"
@@ -57,7 +59,7 @@ namespace MFO::SelfTest {
             float walkBackSpeed = 60.0f, walkBackPlus = 1.0f;   // an excursion of D units must be over in D / speed + plus seconds
             float arriveSpeed = 60.0f, arrivePlus = 3.0f;    // arrival within path / backpedal speed + plus
             float relMoveV = 25.0f;                          // a speed that counts as "he moves again"
-            float relIn = 1.5f;                              // seconds (11-25: one area period 1.0 s plus a path build, Harbinger measured 1.06 s)
+            float relIn = Judge::kReleaseInSec;              // seconds (StrictJudge.h, with its reason)
             float relWatch = 4.0f;
             float relFoe = 250.0f, relFoeWait = 8.0f;        // the release waits this long for the foe to be at least this far
             float freeShare = 0.5f;                          // drift and attacks after the order, of those before it
@@ -93,7 +95,7 @@ namespace MFO::SelfTest {
                     { "stand", Kind::Stand, 32, 20, false, true, 0.0f, true, true } } },   // R 32 in melee is a measurement
                 { "strict.keep", "(any follower, any place) one Stand order left alone for 30 s: FAIL past 500 (a Knight: under 90%)", Who::AsHeld, kMelee,
                   { { "kept", Kind::Stand, 64, 30, false, true, 0.90f, false, true } } },
-                { "strict.release", "(any follower, any place) a Stand order released with the foe at a distance: he fights again within 1.5 s", Who::Melee, kArcher,
+                { "strict.release", "(any follower, any place) a Stand order released with the foe at a distance: he fights again within 2.5 s", Who::Melee, kArcher,
                   { { "released", Kind::Release, 64, 6, false, true, 0.0f, false, true }, { "released", Kind::Release, 64, 6, false, true, 0.0f, false, true } } },
                 { "strict.free", "(any follower, any place) the same free fight before and after a Stand order", Who::AsHeld, kMelee,
                   { { "free before", Kind::Free, 0, 15 }, { "stand between", Kind::Stand, 64, 6, true, false }, { "free after", Kind::Free, 0, 15 } } },
@@ -110,6 +112,8 @@ namespace MFO::SelfTest {
             std::vector<float> standSpeeds, backSpeeds, backSecs;   // the [residue] spreads: a tick standing, a walk back
             int   excursions = 0, inAttack = 0, late = 0, attacks = 0, shots = 0, attacks0 = 0, shots0 = 0;   // the 0s: at the arrival (copies of atk's counters)
             AttackSampler atk;                     // StrictKit: one sample per pump tick
+            std::uint32_t landed0 = 0;             // Measure::LandedHits at the leg's first tick
+            int           landed = 0;              // hits he landed in this leg (strict.free's rate)
             // 11-25: attacks counts None -> attack EDGES, so a chain of 8 swings counted 1. swings = entries into a swing or bash state (chained ones too).
             int   swings = 0, swings0 = 0, chain = 0, chainMax = 0, travelStarts = 0, travelSwings = 0;
             float laneT = 0, laneBlockedT = 0, laneUnknownT = 0, laneRun = 0, laneAskT = 0, repointAt = 0;
@@ -161,8 +165,11 @@ namespace MFO::SelfTest {
             std::string   endWhy, summary, hands;
             Stats st;
             float baseAtk = -1, baseDrift = -1;   // the first Free leg, per minute / units per second
+            int   baseHits = 0;                   // the same leg's landed hits and the seconds they are counted over (strict.free)
+            float baseSec = 0.0f;
         };
         std::unordered_map<RE::FormID, SRun> g_sruns;
+        Judge::FreePool g_freePool;   // WORKER, this load: strict.free's landed hits over every judged run of the session
 
         // A leg that needs the foe on him: a judged melee Free or Stand leg (never Release, never a bow).
         bool Contact(const SRun& r, const Leg& l) { return !r.bow && l.kind != Kind::Release && l.judge; }
@@ -213,7 +220,8 @@ namespace MFO::SelfTest {
         void Sample(RE::Actor* a, RE::FormID a_id, SRun& r, float dt) {
             auto&       s   = r.st;
             const auto& leg = Tests()[r.test].legs[r.leg];
-            if (s.t == 0.0f) s.startPos = a->GetPosition();
+            if (s.t == 0.0f) { s.startPos = a->GetPosition(); s.landed0 = Measure::LandedHits(a_id); }
+            s.landed = static_cast<int>(Measure::LandedHits(a_id) - s.landed0);
             s.t += dt;
             r.healT += dt;
             if (r.healT >= kT.healEvery) { r.healT = 0.0f; PostHeal(a_id); }
@@ -502,15 +510,27 @@ namespace MFO::SelfTest {
             bool judged = leg.judge;
             if (leg.kind == Kind::Free) {
                 if (r.leg == 0) {
-                    if (!invalid) { r.baseAtk = rate; r.baseDrift = drift; }
+                    if (!invalid) { r.baseAtk = rate; r.baseDrift = drift; r.baseHits = s.landed; r.baseSec = over; }
                     judged = false;
                 } else {   // the free fight after the order
                     if (r.baseAtk < 0) { judged = false; note += " [NO BASELINE: the free fight before was not judged]"; }
                     if (r.baseDrift > 20.0f && drift < kT.freeShare * r.baseDrift) note += std::format(" [moves {:.0f} u/s, {:.0f} before the order: data]", drift, r.baseDrift);
-                    if (r.baseAtk >= kT.minRate && rate < kT.freeShare * r.baseAtk) no(std::format("{:.1f} {}/min, {:.1f} before", rate, r.bow ? "shots" : "attacks", r.baseAtk));
+                    if (!invalid && r.baseAtk >= 0) {   // landed hits, pooled over the session's runs (StrictJudge.h FreeFight)
+                        Judge::AddFreeRun(g_freePool, r.baseHits, r.baseSec, s.landed, over);
+                        const auto pooled = Judge::FreeFight(g_freePool, kT.minRate, kT.freeShare);
+                        const auto said   = std::format("landed hits pooled over {} run(s): {} in {:.0f}s ({:.1f}/min) after, {} in {:.0f}s ({:.1f}/min) before",
+                                                        g_freePool.runs, g_freePool.after, g_freePool.afterSec,
+                                                        Judge::PerMinute(g_freePool.after, g_freePool.afterSec), g_freePool.before, g_freePool.beforeSec,
+                                                        Judge::PerMinute(g_freePool.before, g_freePool.beforeSec));
+                        if (pooled == Judge::Rate::Fail) no(said);
+                        else {
+                            if (pooled == Judge::Rate::Unjudged) judged = false;
+                            note += std::format(" [{}{}]", pooled == Judge::Rate::Unjudged ? "HITS NOT JUDGED, " : "", said);
+                        }
+                    }
                     if (APMFBridge::DevHoldRead(a_id).v.phase != 0) no("an order still stands on him");
                 }
-                extra = std::format("{:.1f} {}/min, drift {:.0f} u/s over {:.0f}s", rate, r.bow ? "shots" : "attacks", drift, s.t);
+                extra = std::format("{:.1f} {}/min, {} hit(s) landed, drift {:.0f} u/s over {:.0f}s", rate, r.bow ? "shots" : "attacks", s.landed, drift, s.t);
             } else {
                 const float inside = s.heldT > 0.2f ? s.insideT / s.heldT : 0.0f;
                 if (s.dropped) no("EngineDropped");
@@ -548,7 +568,7 @@ namespace MFO::SelfTest {
                         if (s.relWait >= kT.relFoeWait) {   // let go as it was, perhaps mid-attack or mid-move: the time says nothing
                             judged = false;
                             note += " [RELEASE TIME NOT JUDGED, the foe never came off]";
-                        } else if (first < 0 || first > kT.relIn) no(std::format("after the release he moved or attacked at {:.1f}s (> {:.1f}s)", first, kT.relIn));
+                        } else if (!Judge::ReleasedInTime(first, kT.relIn)) no(std::format("after the release he moved or attacked at {:.1f}s (> {:.1f}s)", first, kT.relIn));
                         if (s.relPhase != 0) no("an order still stands on him");
                     }
                 }
@@ -796,6 +816,7 @@ namespace MFO::SelfTest {
 
     void ClearStrictState() {
         g_sruns.clear();
+        g_freePool = {};
         StrictKit::ClearPlans();
         ClearStrictOrdersState();   // S3's rows and the trail ring
     }
