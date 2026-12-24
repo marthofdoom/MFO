@@ -3449,10 +3449,10 @@ A foe scores everybody his group knows, about once a second, 3 s after a change.
 | Not in sight now, but his current target and seen under 2 s ago | +1000 | READ |
 | In his view cone | +100 | READ |
 | His current target | +100 | READ |
-| Both hold a melee weapon or nothing, or neither does | +100 | READ |
+| Both hold a melee weapon or nothing, or neither does: by the stance, before the first one by what they carry | +100 | READ |
 | Nearness, nothing from 2048 units on | up to +1000 | READ |
 | Others already attack him | a number nothing writes | INFERRED 0 |
-| No way into reach, for one without a bow or spell | -2000 | value READ, the test INFERRED |
+| Outside his combat area, a sphere, for one without a bow or spell | -2000 | READ, NOT PLAYED: the simulator has no combat area |
 | Fleeing | -500 | READ |
 
 **Who hit him is not in it.** The record behind the first +1000 (`0x68F7A0`) was first taken for a hit record, and the plan was built on that. Two independent readings say otherwise. It is the detection state of the pair: `0x7B1AF0` (42760) fills it from the outputs of `CalculateDetection` (+0x15 line of sight, +0x14 view cone, +0x18 last in sight, +0x38 last pass), called by the detection job (`0x7B0DD3`), by `ForceDetect` (`0x68FB12`) and by `0x80CF30`. So in an open place, where he sees everybody, a foe goes for the nearest and leaves him only for one more than 205 units nearer. A blow draws nobody.
@@ -3461,11 +3461,13 @@ Not seen running. A Deck log of target changes with distance and age of the last
 
 ### 40.2 What stands in front of it
 
-A taunt or an order names the target; the selector runs on underneath, so its own pick is back when the pin ends. Aversion works where Harbinger does it: when an ask lands on the claimant, the scorer's next best is taken. `--disengage-dnd` makes the foe ask at once. A scenario that opens with the foes on one man gives them a current target, no longer 6 to 8 s on him.
+A taunt or an order names the target; the selector runs on underneath, so its own pick is back when the pin ends. Aversion works where Harbinger does it: when an ask lands on the claimant, the scorer's next best is taken, unless that one flees or cannot be reached. Then the claimant stays. `--disengage-dnd` makes the foe ask at once. A scenario that opens with the foes on the player puts them beside him, 90 units off, as they would be in the game with him for their current target. The rule itself then keeps them there. Under `lab` they open where they did.
 
 ### 40.3 Stand-ins
 
-The group's list order is the fight's. A foe whose group has lost everybody has no target, as before: how he searches is unread. The encounter zone test is not modelled. The path test is: off the ground, or on a floor no link joins to his.
+The group's list order is the fight's. A foe whose group has lost everybody has no target, as before: how he searches is unread. The encounter zone test is not modelled.
+
+Two gaps. The rule's clocks stop while he is busy, in a blow or a stagger, where the engine's run on. And a current target he has not seen for 2 s is dropped like anybody else, where the engine keeps looking for him.
 
 ### 40.4 Before and after
 
@@ -3473,46 +3475,48 @@ The group's list order is the fight's. A foe whose group has lost everybody has 
 
 | List | Cell | J lab | J engine | difference, 128 seeds | the first 16 | player deaths, points | other followers down a fight |
 |---|---|---|---|---|---|---|---|
-| LoreRim | default | 87.8 | 85.3 | -2.6 (0.4) | -3.3 (0.9) | +1.7 (0.3) | -0.02 (0.01) |
-| | melee | 96.0 | 95.0 | -1.0 (0.6) | -0.6 (2.0) | +0.7 (0.4) | +0.01 (0.01) |
-| | ranged | 86.4 | 82.8 | -3.6 (0.7) | -4.4 (1.7) | +2.3 (0.5) | -0.03 (0.01) |
-| | mage | 81.1 | 78.0 | -3.1 (0.8) | -4.9 (1.5) | +2.1 (0.5) | -0.03 (0.01) |
-| | knight | 48.4 | 49.2 | +0.8 (0.4) | +1.5 (1.1) | -1.3 (0.2) | +0.03 (0.00) |
-| Tuxborn | default | 110.5 | 106.8 | -3.6 (0.5) | -3.3 (1.3) | +2.5 (0.3) | +0.00 (0.00) |
-| | melee | 115.4 | 114.5 | -0.9 (0.7) | +0.6 (1.6) | +0.7 (0.5) | +0.00 (0.00) |
-| | ranged | 106.2 | 100.6 | -5.6 (0.8) | -5.1 (2.1) | +3.8 (0.5) | +0.00 (0.01) |
-| | mage | 109.8 | 105.4 | -4.4 (0.9) | -5.5 (3.1) | +2.9 (0.6) | -0.00 (0.01) |
-| | knight | 61.3 | 74.1 | +12.8 (0.4) | +12.8 (1.0) | -15.0 (0.3) | -0.02 (0.00) |
-| Vanilla | default | 127.6 | 126.2 | -1.4 (0.3) | -2.8 (0.9) | +0.9 (0.2) | +0.00 (0.00) |
-| | melee | 130.1 | 129.6 | -0.5 (0.4) | -2.3 (1.4) | +0.4 (0.3) | -0.00 (0.00) |
-| | ranged | 124.3 | 122.1 | -2.1 (0.5) | -3.4 (1.2) | +1.3 (0.4) | +0.01 (0.00) |
-| | mage | 128.4 | 126.9 | -1.6 (0.5) | -2.5 (1.4) | +1.0 (0.4) | +0.00 (0.00) |
-| | knight | 79.4 | 104.0 | +24.6 (0.4) | +24.1 (1.0) | -30.6 (0.4) | +0.02 (0.00) |
+| LoreRim | default | 87.8 | 84.8 | -3.0 (0.4) | -4.0 (1.1) | +2.0 (0.3) | -0.03 (0.01) |
+| | melee | 96.0 | 93.7 | -2.2 (0.7) | -2.4 (2.1) | +1.5 (0.5) | +0.01 (0.01) |
+| | ranged | 86.4 | 82.6 | -3.8 (0.7) | -4.6 (1.9) | +2.5 (0.5) | -0.05 (0.01) |
+| | mage | 81.1 | 77.9 | -3.2 (0.8) | -5.0 (1.7) | +2.1 (0.5) | -0.05 (0.01) |
+| | knight | 48.4 | 43.9 | -4.5 (0.4) | -4.2 (1.1) | +4.1 (0.2) | +0.00 (0.00) |
+| Tuxborn | default | 110.5 | 106.2 | -4.2 (0.5) | -3.7 (1.3) | +2.8 (0.3) | -0.00 (0.00) |
+| | melee | 115.4 | 112.6 | -2.8 (0.7) | -0.4 (1.9) | +1.9 (0.5) | +0.01 (0.01) |
+| | ranged | 106.2 | 100.6 | -5.6 (0.8) | -5.5 (2.0) | +3.8 (0.6) | -0.00 (0.01) |
+| | mage | 109.8 | 105.5 | -4.3 (0.9) | -5.3 (3.0) | +2.8 (0.6) | -0.01 (0.00) |
+| | knight | 61.3 | 60.7 | -0.6 (0.4) | -1.1 (1.0) | -0.1 (0.3) | -0.07 (0.00) |
+| Vanilla | default | 127.6 | 126.0 | -1.6 (0.3) | -2.2 (0.9) | +1.0 (0.2) | +0.00 (0.00) |
+| | melee | 130.1 | 129.1 | -1.0 (0.4) | -1.8 (1.6) | +0.6 (0.3) | -0.00 (0.00) |
+| | ranged | 124.3 | 122.4 | -1.9 (0.6) | -2.6 (1.4) | +1.1 (0.4) | +0.00 (0.00) |
+| | mage | 128.4 | 126.5 | -1.9 (0.5) | -2.1 (1.7) | +1.2 (0.4) | +0.01 (0.00) |
+| | knight | 79.4 | 79.4 | -0.0 (0.4) | -0.3 (1.3) | -0.8 (0.4) | -0.03 (0.00) |
 
 Whom the foes were on (`--foe-meter`, natural fights, the first 16 seeds, 40 fights each), lab to engine:
 
 | List | Cell | target switches a minute | on the player, % | on the measured one, % | on another follower, % | on a summon, % | measured one down a fight |
 |---|---|---|---|---|---|---|---|
-| LoreRim | melee | 5.5 to 4.5 | 23 to 25 | 48 to 51 | 21 to 19 | 8 to 6 | 0.17 to 0.21 |
-|  | ranged | 6.0 to 4.5 | 39 to 49 | 20 to 13 | 29 to 29 | 12 to 10 | 0.13 to 0.06 |
-|  | mage | 5.7 to 4.0 | 43 to 55 | 17 to 7 | 31 to 30 | 9 to 8 | 0.25 to 0.09 |
-|  | knight | 4.7 to 3.5 | 23 to 20 | 39 to 52 | 36 to 26 | 2 to 2 | 0.17 to 0.31 |
-| Tuxborn | melee | 4.2 to 2.9 | 25 to 20 | 52 to 55 | 18 to 20 | 5 to 4 | 0.08 to 0.10 |
-|  | ranged | 4.2 to 3.0 | 40 to 53 | 26 to 12 | 30 to 29 | 5 to 6 | 0.06 to 0.03 |
-|  | mage | 4.2 to 3.1 | 42 to 55 | 21 to 7 | 29 to 31 | 8 to 8 | 0.08 to 0.04 |
-|  | knight | 3.6 to 2.0 | 21 to 14 | 40 to 61 | 37 to 23 | 2 to 2 | 0.02 to 0.07 |
-| Vanilla | melee | 3.6 to 2.7 | 23 to 20 | 55 to 59 | 18 to 18 | 5 to 3 | 0.03 to 0.04 |
-|  | ranged | 3.9 to 2.6 | 41 to 53 | 26 to 15 | 27 to 27 | 6 to 5 | 0.03 to 0.01 |
-|  | mage | 4.1 to 2.8 | 42 to 55 | 17 to 9 | 30 to 27 | 11 to 9 | 0.04 to 0.02 |
-|  | knight | 3.7 to 1.8 | 18 to 12 | 41 to 62 | 38 to 24 | 3 to 2 | 0.02 to 0.02 |
+| LoreRim | melee | 5.5 to 4.4 | 23 to 27 | 48 to 47 | 21 to 20 | 8 to 6 | 0.17 to 0.17 |
+|  | ranged | 6.0 to 4.7 | 39 to 48 | 20 to 14 | 29 to 28 | 12 to 10 | 0.13 to 0.07 |
+|  | mage | 5.7 to 4.6 | 43 to 54 | 17 to 9 | 31 to 27 | 9 to 9 | 0.25 to 0.12 |
+|  | knight | 4.7 to 3.6 | 23 to 21 | 39 to 50 | 36 to 28 | 2 to 2 | 0.17 to 0.22 |
+| Tuxborn | melee | 4.2 to 2.7 | 25 to 24 | 52 to 53 | 18 to 19 | 5 to 4 | 0.08 to 0.09 |
+|  | ranged | 4.2 to 3.3 | 40 to 53 | 26 to 13 | 30 to 29 | 5 to 6 | 0.06 to 0.04 |
+|  | mage | 4.2 to 3.4 | 42 to 53 | 21 to 8 | 29 to 30 | 8 to 8 | 0.08 to 0.05 |
+|  | knight | 3.6 to 2.3 | 21 to 16 | 40 to 57 | 37 to 25 | 2 to 1 | 0.02 to 0.06 |
+| Vanilla | melee | 3.6 to 2.8 | 23 to 25 | 55 to 54 | 18 to 19 | 5 to 3 | 0.03 to 0.04 |
+|  | ranged | 3.9 to 2.9 | 41 to 53 | 26 to 15 | 27 to 26 | 6 to 5 | 0.03 to 0.02 |
+|  | mage | 4.1 to 3.0 | 42 to 56 | 17 to 9 | 30 to 27 | 11 to 8 | 0.04 to 0.02 |
+|  | knight | 3.7 to 2.3 | 18 to 16 | 41 to 55 | 38 to 26 | 3 to 2 | 0.02 to 0.03 |
 
-- **Beside an archer or a mage** the foes stay on whoever is nearest, the player most of all. The measured follower has peace, the player dies more often, J falls by 1.6 to 5.6.
-- **Beside a knight** it is the reverse. The scenarios that start with the foes on a weak player no longer hold them there for six seconds, and a blade between him and them draws them, being nearer and armed as they are. All of the gain is there, U lab to engine: LoreRim -6 to -3, Tuxborn 0 to 26, Vanilla 26 to 76 (one seed of it: hurt-knight 45 to 111, peel 63 to 101, knight-boss 4 to 31). His natural fights do not gain: 102.5 to 101.1, 122.3 to 122.6, 132.6 to 131.8.
-- One foe changes his target about a quarter to a half less often.
+- **Beside an archer or a mage** the foes stay on whoever is nearest, the player most of all. The measured follower has peace, the player dies more often, J falls by 1.9 to 5.6. Beside a man with a blade it falls by 1.0 to 2.8.
+- **Beside a knight** nothing is gained: -4.5 on LoreRim, -0.6 and 0.0 on the other two. A first version of this table said +0.8, +12.8 and +24.6. That was the test, not the rule: the scenarios that start with the foes on a weak player started them far from him, so the rule sent them to the knight at their first choice. Now they start beside the player and stay there.
+- One foe changes his target a fifth to two fifths less often.
 
 Not to be read as "foes got easier": nothing was tuned against this, and a J from before the flip is not comparable with one after it.
 
 ### 40.5 Cost
+
+Measured before the scenarios with the foes on the player were moved (40.2), so the knight's and the mercenary's longer fights are partly theirs.
 
 The J shape, 15 cells, 8 seeds, one thread, start-up taken off:
 
@@ -3527,6 +3531,6 @@ With the switch at `lab` against the simulator before this slice (`38ffdf55`), L
 
 ### 40.6 Tests
 
-`--ship-test` holds 27 rows for the rule (`FoeTest.h`), `test_ship.py` two, `run.sh` one. 16 planted faults, each in its own copy of the tools, every one turns a row red: a grudge for a hit, the two timers swapped, no reach term, no sight term, anybody seen lately counts, no stickiness, fleeing free, a bonus on the player, a draw from the fight's stream, the switch ignored, `--disengage-dnd` waiting its turn, a taunt stopping the selector, aversion ignored, "same arms" only for blades, all floors joined, a scenario's opening held.
+`--ship-test` holds 33 rows for the rule (`FoeTest.h`), `test_ship.py` two, `run.sh` one. 22 planted faults, each in its own copy of the tools, every one turns a row red: a grudge for a hit, the two timers swapped, no reach term, no sight term, anybody seen lately counts, no stickiness, fleeing free, a bonus on the player, a draw from the fight's stream, the switch ignored, `--disengage-dnd` waiting its turn, a taunt stopping the selector, aversion ignored, "same arms" only for blades, all floors joined, a scenario's opening held, aversion that takes a fleeing second, no view cone, a follower's order that does not pin, no sight clock, everybody a blade before his first stance, a scenario that opens far off.
 
 `proof.sh --base 38ffdf55`: `--ship legacy` plays every one of its 74 jobs as before, at 1 and at 8 threads, 0 differences.
