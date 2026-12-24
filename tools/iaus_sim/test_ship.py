@@ -468,6 +468,8 @@ class GuardSettings(unittest.TestCase):
                 self.assertEqual((r.returncode, "Vanilla.attacks.json is missing" in r.stderr), (2, True), r.stderr[-300:])
             for sw in ("foeAttack=lab", "foeGroup=engine"): self.assertEqual(run(sw).returncode, 0, sw)
             json.dump({"attacksSchema": 1, "races": {}}, open(side, "w"))
+            self.assertEqual(run("foeAttack=engine").returncode, 2)   # written before the attack angle and the actors' own records
+            json.dump({"attacksSchema": 2, "races": {}, "actors": {}, "tables": []}, open(side, "w"))
             self.assertEqual(run("foeAttack=engine").returncode, 0)
 
     def test_the_mode_line_names_the_foe_rules_in_force(self):

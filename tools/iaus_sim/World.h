@@ -939,6 +939,8 @@ namespace Sim {
             if (x.c.downed && x.c.hp > 0.1f * x.c.hpMax) { x.c.downed = false; x.downUntil = 0; }
             if (fromIaus && by && by->ctl == 0) { t.healTotal += amt; t.overheal += amt - used; t.healDone += used; }
         }
+        // Something has ended what a foe was doing: he asks again when his body is free, not when the blow would have been over (the engine's trees run with the body). Only under the rule whose clock that is.
+        void CutShort(Body& x, double free) { if (g_foeAttack && OwnAi(x) && !x.rangedMode && !x.casterMode) x.think = std::min(x.think, free); }
         // recoil: his blow was thrown back by a shield. Another event than a stagger in the engine, so Break Stagger's bar neither refuses it nor starts after it.
         void Stagger(Body& x, float sec, Body* by, bool recoil = false) {
             if (!Up(x) || (!D->poise.on && x.spec->mass >= 6.0f)) return;   // dragons and the like do not stagger (MODEL); under a poise mod the race's meter decides
@@ -946,7 +948,7 @@ namespace Sim {
             if (x.act == Act::Cast && x.hitAt >= 0) { if (x.role == Role::Foe) { ++t.foeCastsInterrupted; if (by && by->role == Role::Follower) ++t.interruptsByFollowers; } }
             if (x.act == Act::Cast && x.ctl == 0 && x.actIaus && (x.hitAt >= 0 || now < x.actEnd) && g_v3.delivery) ++t.castLost;
             if (x.stream.live) EndStream(x, true);
-            x.act = Act::None; x.hitAt = -1; x.staggerUntil = now + sec; x.actEnd = now + sec; x.blockUntil = 0; if (!recoil) x.staggerEnd = now + sec;
+            x.act = Act::None; x.hitAt = -1; x.staggerUntil = now + sec; x.actEnd = now + sec; x.blockUntil = 0; if (!recoil) x.staggerEnd = now + sec; CutShort(x, x.actEnd);
             if (move && x.ctl >= 0 && g_road == Road::Strict) StrictPushed(*this, x, by, false);
         }
         // Chocolate Poise, HitEventHandler::RecalculateStagger: the poise damage of one weapon hit. A weapon: lerp(type base, weapon
@@ -1137,8 +1139,8 @@ namespace Sim {
                 if (works) { const double until = now + std::clamp<double>(s.ctrlDur, 1.0, 60.0);
                     if (g_v4.interrupt && d.act == Act::Cast && d.hitAt >= 0) { if (d.role == Role::Foe) ++t.foeCastInterrupted; else if (d.ctl == 0 && d.actIaus) ++t.castInterrupted;   // SIM V4: a control effect ends a charge in flight (5.3). Counted
                         if (!s.ctrlPar && !s.ctrlCalm) { d.act = Act::None; d.hitAt = -1; d.actEnd = now; } }   // ... and a fear ends it too (it ran on to its release before)
-                    if (s.ctrlPar) { d.ctrlUntil = until; d.c.paralysed = true; d.act = Act::None; d.hitAt = -1; if (move && d.ctl >= 0 && g_road == Road::Strict) StrictPushed(*this, d, &a, true); }
-                    else if (s.ctrlCalm) { d.ctrlUntil = until; d.calmed = true; d.act = Act::None; d.hitAt = -1; }
+                    if (s.ctrlPar) { d.ctrlUntil = until; d.c.paralysed = true; d.act = Act::None; d.hitAt = -1; CutShort(d, now); if (move && d.ctl >= 0 && g_road == Road::Strict) StrictPushed(*this, d, &a, true); }
+                    else if (s.ctrlCalm) { d.ctrlUntil = until; d.calmed = true; d.act = Act::None; d.hitAt = -1; CutShort(d, now); }
                     else if (s.ctrlFrenzy) d.frenzyUntil = until;
                     else { d.fleeUntil = d.fearUntil = until; d.c.fleeing = true; } }
             }
@@ -1312,7 +1314,7 @@ namespace Sim {
             float dgx = ux * 90.0f, dgy = uy * 90.0f; if (move && g_road == Road::Strict) StrictClampDodge(*this, *d, dgx, dgy);
             if (env) { EnvShove(*this, *d, dgx, dgy); d->movedAt = now; d->ranLast = true; }
             else if (Standable(d->c.x + ux * 90.0f, d->c.y + uy * 90.0f)) { d->c.x += ux * 90.0f; d->c.y += uy * 90.0f; IntoRoom(*d, arenaR); d->movedAt = now; d->ranLast = true; }
-            d->act = Act::None; d->hitAt = -1; d->actEnd = now + 0.4;
+            d->act = Act::None; d->hitAt = -1; d->actEnd = now + 0.4; CutShort(*d, d->actEnd);
             if (trace) std::fprintf(trace, "%7.2f  DODGE %s side steps a projectile (avoid threat %.2f)\n", now, d->c.name.c_str(), p);
         }
         // CARD G7 (Vocabulary.h cond.corpse_within; Harbinger ABI v42 kCastFlag_CorpseTarget): the corpse a Reanimate spell is cast at.
@@ -1338,7 +1340,7 @@ namespace Sim {
             ++t.prioActs; if (PrioTag(tg.tag)) ++t.prioOnPrio;
         }
         void StartSwing(Body& x, Body& tg, Act kind, bool fromIaus, const AttackRow* row = nullptr) {   // row: a foe's own attack (FoeAi.h foeAttack), whose animation says how long it takes
-            const Weapon& w = x.spec->melee; const bool power = kind == Act::Power; x.ownGuarded = false;
+            const Weapon& w = x.spec->melee; const bool power = kind == Act::Power; x.ownGuarded = false; if (row) FoeBook(*this, x, *row);
             float base = !w.Has() ? TM::swingCreature : w.TwoH() ? TM::swing2H : TM::swing1H;
             float dur = base / std::max(0.3f, w.Has() ? w.speed : 1.0f), hf = TM::hitFrac;
             if (power) { dur *= TM::powerMult; hf = TM::powerHitFrac; x.c.sp = std::max(0.0f, x.c.sp - PowerStamina(D->rules, w)); x.regenAt[2] = now + D->rules.delaySp + dur; if (x.ctl == 0) { ++t.powerAttacks; if (fromIaus) ++t.powIaus; } }

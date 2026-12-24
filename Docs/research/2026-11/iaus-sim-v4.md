@@ -3461,7 +3461,7 @@ Not seen running. A Deck log of target changes with distance and age of the last
 
 ### 40.2 What stands in front of it
 
-A taunt or an order names the target; the selector runs on underneath, so its own pick is back when the pin ends. Aversion works where Harbinger does it: when an ask lands on the claimant, the scorer's next best is taken, unless that one flees or cannot be reached. Then the claimant stays. `--disengage-dnd` makes the foe ask at once. A scenario that opens with the foes on the player puts them beside him, 90 units off, as they would be in the game with him for their current target. The rule itself then keeps them there. Under `lab` they open where they did.
+A taunt or an order names the target; the selector runs on underneath, so its own pick is back when the pin ends. Aversion works where Harbinger does it: when an ask lands on the claimant, the scorer's next best is taken, unless that one flees or cannot be reached. Then the claimant stays. `--disengage-dnd` makes the foe ask at once. A scenario that opens with the foes on the player puts them beside him, 90 units off, as they would be in the game with him for their current target. That moves every foe of such a scenario, archers, a dragon and the two dark interiors that open at 1100 units too, not blades only. The rule itself then keeps them there. Under `lab` they open where they did.
 
 ### 40.3 Stand-ins
 
@@ -3545,7 +3545,7 @@ Four switches beside `foeTarget`, each `lab` (`foeGroup`: `off`) in every mode u
 |---|---|---|
 | `foeAttack` | He asks every 0.25 s, and at once when a blow is over. The chance is 0.05 to 1 by his style's offense, not clamped. A staggered target raises it by the style's larger stagger mult. Up to half as much again over the 5 s since his last hit frame. Behind his own guard: 0 against one who swings, else 0.67 to 0.2 by his defense, uncut against one with a hostile spell in hand | READ. That the blow takes his guard down is INFERRED |
 | | A blow lasts as long as its animation says (41.2). The lab's pause is gone with the lab's length, never one without the other | READ, the mean over an attack's clips is MODEL |
-| `foeAttackPick` | He draws one attack by its weight, then rolls that same weight again. On a failure that attack is out and he draws once more. A power attack weighs more on a staggered target and by the style's mult on one who guards and faces him. None without stamina. An attack with a recovery of its own waits for it | READ |
+| `foeAttackPick` | He draws one attack by its weight, then rolls that same weight again. On a failure that attack is out and he draws once more. An attack made for a target at his side is out on one in front of him: his heading and the record's attack angle must meet the target within its strike angle x 0.67. A power attack weighs more on a staggered target and by the style's mult on one who guards and faces him. None without stamina. An attack with a recovery of its own waits for it | READ |
 | `foeGroup` | Several foes on the PLAYER: each one's offense times the style's group mult to the power of (n - 1), at least 0.1. On a follower never, that is the engine's rule | READ |
 | `foeBash` | Asked every 0.25 s. In the open by his offense (0 to 0.05), from behind his guard by his defense (0.025 to 0.2), times the style's bash. The first of these counts: the target recoils, is in a power swing, in a swing, guards and faces him (0). Then the draw of `foeAttackPick` over the race's bashes. A casting target draws none, unlike the lab's | READ |
 
@@ -3555,15 +3555,19 @@ The numbers above are the engine's defaults. Every one comes from the list's set
 
 ### 41.2 Where the attacks come from
 
-`tools/list_balance/extract_attacks.py` writes `<list>.attacks.json` beside the `.sim.json`: per race and per pair of hands the attack records whose event the animation set has, with the hit frame and the moment the next attack may start (`AttackWinStart`, else `attackStop`, else the length). The program reads it only while one of the first two or the bash plays, and refuses a list without it. The built-in world has three made-up attacks, labelled so.
+`tools/list_balance/extract_attacks.py` writes `<list>.attacks.json` beside the `.sim.json`: per race and per pair of hands the attack records whose event the animation set has, with the attack angle, the hit frame and the moment the next attack may start (`AttackWinStart`, else `attackStop`, else the length). The program reads it only while one of the first two or the bash plays, and refuses a list without it. The built-in world has three made-up attacks, labelled so.
 
-A race without a melee attack strikes no melee blow, as in the game: flame and storm atronachs, seekers, dragon priests, a ballista. That is 41 of 5790 actors on Vanilla, 152 of 8570 on Tuxborn, 109 of 7330 on LoreRim. A blow lasts, median (tenth to ninetieth percent of the actors), 1.26 s (0.88 to 2.49) on Vanilla, 1.44 (0.88 to 2.81) on Tuxborn, 1.15 (0.85 to 2.18) on LoreRim.
+**Whose records** (READ, `0x1CC4D0` (14098), `0x442F20` (27405), `0x3BAD70` (24720)). His template's where he uses its attack data and it has some that are not its race's. Else his own: with an attack race that race's, his own record in place of the one with the same event, without one his own alone. Else his race's. 117 of 5790 actors on Vanilla then have another table than their race, 357 of 8570 on Tuxborn, 127 of 7330 on LoreRim. A template that is a leveled list counts by its first actor, and only for a placement built on that actor's race; the others keep their race's table (MODEL).
+
+**The left hand** (READ, `0x8A25B0` (49167), `0x8A3960` (49176), `0x812720` (44889)). The list is the left hand's attacks when what he strikes with sits in the left hand's slot, and bare hands have the slot their race names (`RACE UNES`). So the atronachs of flame and storm and the ash guardian do strike, with their left-hand attacks. The first version said they had none. The second blade of a man with two is not played: the world data does not say who holds one.
+
+An actor without any melee attack strikes no melee blow, as in the game: seekers, dragon priests, a ballista. That is 31 actors on Vanilla, 85 on Tuxborn, 76 on LoreRim. A blow lasts, median (tenth to ninetieth percent of the actors), 1.26 s (0.88 to 2.49) on Vanilla, 1.44 (0.88 to 2.81) on Tuxborn, 1.15 (0.85 to 2.18) on LoreRim.
 
 Not seen by the extractor: a mod that swaps the animation files themselves, or puts attack events inside them. On such a list the times are the old ones.
 
 ### 41.3 Not played
 
-The travel of an attack and its prediction, the strike cone at the hit frame, a blow with several hits, the record's damage mult, a power bash as its own kind, the target's recoil state 2 as a stagger, the state of the group itself. The lab's reach gate stands for the first two. He still raises his guard and steps back by the lab's rules, asked once a blow: that is slice F3.
+The travel of an attack and its prediction, the end of the window in which the next blow may start (`AttackWinEnd`: a greatsword's is 0.43 to 0.80 s of a clip that stops at 1.67, INFERRED), a blow with several hits, the record's damage mult, a power bash as its own kind, the target's recoil state 2 as a stagger, the state of the group itself. The lab's reach gate stands for the first. He still raises his guard and steps back by the lab's rules, asked once a blow: that is slice F3.
 
 ### 41.4 Before and after
 
@@ -3612,11 +3616,20 @@ Beside the Deck (`spreads-1223.txt`: skeletons on Tuxborn, the sessions of 12-22
 
 | | Deck | Simulator, F1+F2 |
 |---|---|---|
-| Blow start to next, sword / war axe / mace | 3.15 / 3.17 / 3.41 s | the rule and the animations alone, nobody in the way, Tuxborn's skeletons: 2.0 / 2.2 / 2.5 s. In fights, all foes: 2.0 s of time in reach |
+| Blow start to next, sword / war axe / mace, runs without a stagger, a recoil or a knockdown in them | 2.70 / 2.49 / 2.85 s | the rule and the animations alone, nobody in the way, Tuxborn's skeletons: 2.0 / 2.2 / 2.5 s. In fights, all foes: 2.0 s of time in reach |
 | Length of a blow, median | 2.04 s, a chain may count as one | 1.7 / 1.9 / 2.1 s by weapon |
 | Power attacks among the blows that hit a follower | about a third (250 of 735) | 29 to 34% of the blows started |
 
-So the share of power attacks fits and the rhythm is still too fast by about a second. The Deck's figure has pushes, staggers and walking in it, and the simulator's has not all of them, so how much of the second is missing in the rule is open. It is not patched with a pause: that would be the lab's number again.
+The same log, all weapons, by what is inside a cycle:
+
+| | all | with a stagger, recoil or knockdown | clean |
+|---|---|---|---|
+| cycles | 609 | 243 | 366 |
+| median, s | 3.21 | 3.95 | 2.75 |
+
+A first version of this section set 3.15 / 3.17 / 3.41 s beside the rule and called it a second too fast. Those cycles had staggers in them, and the rule alone has none. Against the clean ones 0.3 to 0.7 s are left. About 0.3 s of that is the attack state outlasting the clip, for every weapon. The pause between two blows fits (0.14 s median). Two blows without a gap count as one in the log (31 of 350 runs hold two or more hits), which makes the Deck's figure too long. So foes strike some 13 to 35% too often in reach. No factor is put in for it. The next Deck test measures it: one passive line a blow with the event, the start of the attack state and of the clip, the hit frame, the stop and the next start.
+
+**The tables of this section were made before the attack angle, the actors' own records and the reset after a stagger came in** (review of 74a4eddb). Without the sideways attacks some animals strike more power attacks (a brown bear 68% of its draws, before 29), and a staggered foe is back sooner. They are to be played again before the flip.
 
 ### 41.5 Cost
 
@@ -3624,12 +3637,13 @@ So the share of power attacks fits and the rhythm is still too fast by about a s
 
 ### 41.6 Tests
 
-`--ship-test` holds 20 rows for these rules, `test_ship.py` one and the mode line's, `run.sh` one. `--foe-golden <file>` runs the six formulas over 535 cases whose answers the engine's own code gave (an emulator over the 1.6.1170 image, slice F0): 0 differ. The file is not in the repository. 44 planted faults, the 22 of section 40 and 22 of these rules, each in its own copy of the tools: every one turns a row red.
+`--ship-test` holds 23 rows for these rules, `test_ship.py` one and the mode line's, `run.sh` one. `--foe-golden <file>` runs the six formulas over 535 cases whose answers the engine's own code gave (an emulator over the 1.6.1170 image, slice F0): 0 differ. The file is not in the repository. 44 planted faults, the 22 of section 40 and 22 of these rules, each in its own copy of the tools: every one turns a row red.
 
 **Open, stopped for a training check on 2026-12-24:** `proof.sh` in `--ship legacy` against `2f42d224` (3 of its 148 plays of the new program done, nothing compared), the command-line suite, `test_mode_accept.py`, the harness, the cost of 41.5. So that `lab` and `legacy` play as before is what the code is built for and NOT yet proven.
 
 ### 41.7 At the flip
 
-- Put `<list>.attacks.json` into the shared list cache and into `tune_driver.py`'s cache keys and its check of the lists, beside `.combatmods.json`.
+- Put `<list>.attacks.json` (attacksSchema 2) into the shared list cache. `tune_driver.py` has it in its cache keys and in its check of the lists while a rule that reads it is on: a missing or old file stops before the round, a changed one makes the old results another key. The condition stands in the switch's row in `ship_rows.py` too.
+- Play the tables of 41.4 again.
 - `tools/gpu` refuses any foe rule under `engine` already (`StepRec.h`, `FoeLine`).
 

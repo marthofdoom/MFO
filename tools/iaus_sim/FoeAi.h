@@ -45,7 +45,7 @@ namespace Sim {
         { "foeTarget", [] { return g_foeTarget != 0; }, "scorer 0x84D280 (47195), cache 0x84CFE0 (47191); 1.5.97 0x7B5FF0 (45922), 0x7B5E50 (45918)", "fCombatSelectTargetUpdateTime fCombatSelectTargetSwitchUpdateTime", FoeMark::Read, false },
         { "foeAttack", [] { return g_foeAttack != 0; }, "chance 0x8DCC20 (50674), tree 0x8A46D0 (49182), leaf 0x8A4080 / 0x8A5850 (49178 / 49213); 1.5.97 0x845A10 (49747), tree 0x80DF60 (48151), leaf 0x80D8C0 / 0x80DE30 (48147 / 48150)",
           "fCombatAttackChanceMin fCombatAttackChanceMax fCombatAttackChanceBlockingSwingMult fCombatAttackChanceBlockingMultMax fCombatAttackChanceBlockingMultMin fCombatAttackChanceLastAttackBonus fCombatAttackChanceLastAttackBonusTime", FoeMark::Read, false },
-        { "foeAttackPick", [] { return g_foeAttackPick != 0; }, "loop 0x8A28B0 (49170), weight 0x8DCD30 (50675), list 0x8A3960 (49176), hit times 0x8A3D30 (49177); 1.5.97 0x80C020 (48139), 0x845B30 (49748), list not read, 0x80D560 (48146)", "", FoeMark::Read, false },
+        { "foeAttackPick", [] { return g_foeAttackPick != 0; }, "loop 0x8A28B0 (49170), weight 0x8DCD30 (50675), list 0x8A3960 (49176), hit times 0x8A3D30 (49177); 1.5.97 0x80C020 (48139), 0x845B30 (49748), list not read, 0x80D560 (48146); cone 0x852C30 (47297)", "fCombatAttackStrikeAngleMult", FoeMark::Read, false },
         { "foeGroup", [] { return g_foeGroup != 0; }, "0x8DBFD0 (50637), the count 0x763C60 (41238); 1.5.97 0x844C70 (49710), 0x6CF960 (40235)", "fCombatGroupOffensiveMultMin fCombatActiveCombatantLastSeenTime fCombatActiveCombatantAttackRangeDistance", FoeMark::Read, false },
         { "foeBash", [] { return g_foeBash != 0; }, "0x8DD020 / 0x8DD080 (50682 / 50683), mult 0x8DD0E0 (50684), tree 0x86B780 (47843), leaf 0x86C3B0 (47860); 1.5.97 0x845E20 / 0x845E80 (49755 / 49756), 0x845EE0 (49757), tree 0x7D4620 (46640)",
           "fCombatBashChanceMin fCombatBashChanceMax fCombatOffensiveBashChanceMin fCombatOffensiveBashChanceMax fCombatBashTargetBlockingMult fCombatBashReach", FoeMark::Read, false },
@@ -68,16 +68,20 @@ namespace Sim {
         { "foeTarget", "equal scores: the first in the group's list", FoeMark::Read, "the first in the fight's list (MODEL: the order)" },
         { "foeAttack", "chance = min + (max - min) x offensive mult, not clamped; x the style's larger stagger mult on a staggered target; while he guards x 0 against a swing, x (0.67 to 0.2 by his defense) else; up to x 1.5 over 5 s since his last hit frame", FoeMark::Read, "AttackChance, term by term; held against the engine's own numbers (--foe-golden)" },
         { "foeAttack", "asked 0.25 s after a miss, at once after a blow", FoeMark::Read, "Body::think: 0.25 s, a step of the simulator more on average. The lab's pause is not played beside it" },
-        { "foeAttack", "a blow lasts until the next may start (attack state 4 or 0)", FoeMark::Read, "the animation's AttackWinStart, else its attackStop, else its whole length, mean over the clips of the attack (MODEL: the mean), over the weapon's speed" },
+        { "foeAttack", "a blow lasts until the next may start (attack state 4 or 0)", FoeMark::Read, "INFERRED: that the event AttackWinStart is what sets state 4. The animation's AttackWinStart, else its attackStop, else its whole length, mean over the clips of the attack (MODEL: the mean), over the weapon's speed" },
+        { "foeAttack", "after the window (AttackWinEnd) the state is no longer 4: one who has not struck by then waits for attackStop", FoeMark::Inferred, "NOT PLAYED: he goes on asking every 0.25 s. A greatsword's window is 0.43 to 0.80 s of a clip that stops at 1.67" },
+        { "foeAttack", "what ends a blow frees him: the tree asks again with his body", FoeMark::Inferred, "Fight::CutShort: a stagger, a paralysis, a calm, a side step. The Deck: 0.37 s median after a stagger" },
         { "foeAttack", "no blow against one swinging while he guards, a blow else ends the guard", FoeMark::Inferred, "FoeFromGuard: the cut is READ, that the blow takes the guard down is INFERRED" },
         { "foeAttack", "no cut while guarding against one who holds a hostile spell", FoeMark::Read, "HoldsMagic (MODEL: the stance, not the spell in hand)" },
         { "foeAttack", "out of reach is a miss like any other", FoeMark::Read, "the lab's own reach gate; no travel of the attack, no prediction of where the two will be (MODEL)" },
         { "foeAttack", "the target's recoil state 2 counts as staggered", FoeMark::Read, "NOT PLAYED: the simulator has one recoil, off a shield, and which state that is was not read. It counts for the bash only" },
         { "foeAttackPick", "draw by weight, then roll that weight again; on a failure that attack is out and the draw repeats", FoeMark::Read, "FoePick" },
-        { "foeAttackPick", "his attacks: his race's, whose event the animation set of his weapon has, no bash, no left hand; not in their own cooldown; without stamina only the free ones", FoeMark::Read, "<list>.attacks.json (extract_attacks.py). Free: all but the power attacks (MODEL, as the lab charges)" },
+        { "foeAttackPick", "his attacks: his own records or his template's, with an attack race that race's behind them, else his race's (0x1CC4D0 (14098), 0x442F20 (27405), 0x3BAD70 (24720)); those whose event the animation set of his weapon has, no bash; not in their own cooldown; without stamina only the free ones", FoeMark::Read, "<list>.attacks.json (extract_attacks.py). A leveled template: its first actor, and only for a placement of that race (MODEL). The cooldown runs from the start of the blow (MODEL). Free: all but the power attacks (MODEL, as the lab charges)" },
         { "foeAttackPick", "weight = the record's chance; on a staggered target x the style's mult for a plain or a power attack; else a power attack at one who guards and faces him x the style's", FoeMark::Read, "AttackWeight" },
-        { "foeAttackPick", "strike cone and reach at the hit frame", FoeMark::Read, "NOT PLAYED: he faces his target, and the lab's reach gate has let him through (MODEL)" },
-        { "foeAttackPick", "nothing in the list: no blow", FoeMark::Read, "so: an atronach of flame or storm, a dragon priest, a seeker strikes no melee blow" },
+        { "foeAttackPick", "strike cone: his heading + the record's attack angle within its strike angle x 0.67 of the target (0x852C30 (47297))", FoeMark::Read, "InStrikeCone: an attack to the side is out on a target in front" },
+        { "foeAttackPick", "reach at the hit frame", FoeMark::Read, "NOT PLAYED: the lab's reach gate has let him through (MODEL)" },
+        { "foeAttackPick", "the left hand's attacks and no others when the slot of what he strikes with is the left hand (context 0x8A25B0 (49167), list 0x8A3960 (49176)); bare hands have the slot of RACE UNES (0x812720 (44889))", FoeMark::Read, "AttackBook::For: the atronachs of flame and storm, the ash guardian. A second weapon in the left hand: NOT PLAYED, the world data does not say who holds one" },
+        { "foeAttackPick", "nothing in the list: no blow", FoeMark::Read, "so: a dragon priest, a seeker, a ballista strikes no melee blow" },
         { "foeAttackPick", "the record's damage mult, an attack with several hits", FoeMark::Model, "NOT PLAYED: a power attack hits as in the lab, a blow hits once" },
         { "foeGroup", "offensive mult x max(group mult ^ (n - 1), 0.1) for one whose target is the PLAYER while n > 1 are on him", FoeMark::Read, "OffMult. On a follower never, as the engine has it" },
         { "foeGroup", "n: foes whose target is the player, who saw him under 5 s ago, within their weapon's range + 512", FoeMark::Read, "Crowd (MODEL: a bow's and a spell's range is fCombatRangedDistance; the group's own state is not asked)" },
@@ -195,19 +199,24 @@ namespace Sim {
     // 0x8DCD30 (50675).
     [[nodiscard]] inline float AttackWeight(float chance, bool power, bool staggered, bool tgGuards, const Style& st) { return staggered ? chance * (power ? st.powStaggered : st.atkStaggered) : power && tgGuards ? chance * st.powBlocking : chance; }
     [[nodiscard]] inline const std::vector<AttackRow>& AttacksOf(const ActorSpec& a) { return a.attacks ? *a.attacks : kAttackDefault; }
+    // 0x852C30 (47297). dev: where the target stands, degrees off his front, to his left (the simulator's bearings turn left, the record's angle right).
+    [[nodiscard]] inline bool InStrikeCone(const Rules& r, const AttackRow& a, float dev) { return std::fabs(std::remainder(a.angle + dev, 360.0f)) <= a.strike * r.atkCone + 0.01f; }
+    template <class B> [[nodiscard]] float BearingOff(const B& x, const B& o) { const float dx = o.c.x - x.c.x, dy = o.c.y - x.c.y; return std::hypot(dx, dy) < 1.0f ? 0.0f : std::atan2(x.hx * dy - x.hy * dx, x.hx * dx + x.hy * dy) * 57.29578f; }
+    // The blow has begun: an attack with a recovery of its own is out until that is over.
+    template <class F, class B> void FoeBook(const F& f, B& x, const AttackRow& a) {
+        if (!(a.cooldown > 0.0f)) return; const int k = static_cast<int>(&a - AttacksOf(*x.spec).data());
+        std::erase_if(x.cool, [&](const auto& c) { return c.first == k || f.now >= c.second; }); x.cool.push_back({ k, f.now + static_cast<double>(a.cooldown) }); }
     enum class BlowKind { Plain, Power, Bash, Blow };   // Blow = plain or power
     [[nodiscard]] inline bool IsKind(const AttackRow& a, BlowKind k) { return k == BlowKind::Bash ? a.bash : !a.bash && (k == BlowKind::Blow || a.power == (k == BlowKind::Power)); }
-    // 0x8A28B0 (49170): draw by weight, roll the weight, on a failure take it out and draw again. nullptr: none, a miss. `sure`: without the second roll (the lab has already said what kind of blow it is, this only says how long it takes).
+    // 0x8A28B0 (49170): draw by weight, roll the weight, on a failure take it out and draw again (what fails the cone behind that roll is left out from the start: the same shares). nullptr: none, a miss. `sure`: without the second roll (the lab has already said what kind of blow it is, this only says how long it takes).
     template <class F, class B> [[nodiscard]] const AttackRow* FoePick(const F& f, B& x, const B& tg, BlowKind kind, bool sure = false) {
-        const std::vector<AttackRow>& all = AttacksOf(*x.spec); const Style& st = f.StyleOf(x); const bool stag = FoeStaggered(f, tg), guard = FoeGuards(f, tg, x);
+        const std::vector<AttackRow>& all = AttacksOf(*x.spec); const Style& st = f.StyleOf(x); const bool stag = FoeStaggered(f, tg), guard = FoeGuards(f, tg, x); const float dev = BearingOff(x, tg);
         std::array<std::pair<float, const AttackRow*>, 32> in; std::size_t n = 0; float sum = 0.0f;
-        for (const AttackRow& a : all) { if (n == in.size() || !IsKind(a, kind) || ((a.power || a.bash) && a.stamina > 0.0f && !(x.c.sp > 0.0f))) continue;
+        for (const AttackRow& a : all) { if (n == in.size() || !IsKind(a, kind) || !InStrikeCone(f.D->rules, a, dev) || ((a.power || a.bash) && a.stamina > 0.0f && !(x.c.sp > 0.0f))) continue;
             if (a.cooldown > 0.0f && !sure) { bool cool = false; for (const auto& c : x.cool) cool |= c.first == static_cast<int>(&a - all.data()) && f.now < c.second; if (cool) continue; }
             if (const float w = AttackWeight(a.chance, a.power, stag, guard, st); w > 0.0f) { in[n++] = { w, &a }; sum += w; } }
         while (n) { float u = f.EventUnit(x, kDrawPickOne, x.foeAsks) * sum; std::size_t i = 0; while (i + 1 < n && u >= in[i].first) u -= in[i++].first;
-            const auto [w, a] = in[i]; if (sure || f.EventUnit(x, kDrawPickRoll, x.foeAsks++) <= w) { if (sure) ++x.foeAsks;
-                if (a->cooldown > 0.0f) { const int k = static_cast<int>(a - all.data()); std::erase_if(x.cool, [&](const auto& c) { return c.first == k || f.now >= c.second; }); x.cool.push_back({ k, f.now + static_cast<double>(a->cooldown) }); }
-                return a; }
+            const auto [w, a] = in[i]; if (sure || f.EventUnit(x, kDrawPickRoll, x.foeAsks++) <= w) { if (sure) ++x.foeAsks; return a; }
             sum -= w; in[i] = in[--n]; }
         return nullptr; }
 

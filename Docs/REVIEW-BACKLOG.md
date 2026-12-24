@@ -5368,3 +5368,13 @@ The code is right (probed); five planted faults pass the suites: the oracle's su
 
 ### MFO-B1163 SEV-5 (review-mates-base-table.md, against 9e69ccc0) small ones
 `stage_consts` (`tune_driver.py`): `const.*` are process globals, so the companions would play the candidate; no manifest runs it, refuse or note it when it comes back. `ShipTest.h:238` leftover debug `SHIP_TEST_WHY`. `proof.sh` with PROOF_CPUS=0-7 fails one `live/test_live` test (a paused round compares cores 6-7 with 14-15): run it with 0-15 or let the test read its affinity.
+
+### MFO-B1171 SEV-3 (review-foe-attack-f2.md 7, against 74a4eddb) the end of the attack window is not played. BEFORE the flip of foeAttack
+"FoeAi.h "a blow lasts until the next may start", READ with AttackWinStart: after AttackWinEnd the state is no longer NextAttack (INFERRED), so a miss in the window waits for attackStop. The simulator goes on asking every 0.25 s. Human greatsword: window 0.43 to 0.80 s, stop 1.67 s. One-handed: 0.87 to 1.27, stop 1.29, harmless. Skeletons and draugr have no window. Fix: name it, or carry the window's end. Which event sets state 4 was not read by anybody here: mark INFERRED."
+Named and marked since (`FoeAi.h` kFoeTerms, `iaus-sim-v4.md` 41.3). Open: carry the end in `extract_attacks.py` read_clips and read which event sets state 4.
+
+### MFO-B1172 SEV-4 (review-foe-attack-f2.md question 6, against 74a4eddb) strength is rated by the lab's swing times
+"Setup.h:111 still rates strength by the lab's swing times." Under `foeAttack=engine` the strength bands of the scenarios then rate a foe by blows he does not strike.
+
+### MFO-B1173 SEV-4 (review-foe-attack-f2.md question 4, against 74a4eddb) two sources for one list's animations, printed, not warned about
+"LoreRim takes the sets from the Nemesis output and the clips from TK Dodge SE: two sources, printed, not warned about."
