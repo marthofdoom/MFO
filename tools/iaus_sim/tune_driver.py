@@ -72,8 +72,8 @@ RULE (fixed before any result of this driver was read; a number is ACCEPTED only
   gates        marth, Q-gate-rule "Gate on many seeds": judged on the train + holdout seeds, never on a six-seed set. With stealth
                off and as shipped, no class may get WORSE, and a drop counts only beyond noise: worse = d < -2 se and d < -0.05 J
                (when every cell is judged at once, -2.5 se); and never more than 0.5 J down (Thief, Mercenary 0.25) when
-               that drop is itself outside one se. A T1 row (melee / ranged / mage) is also the companion in other classes' fights, so its value is gated
-               on every cell at all three configs; any other row moves its own class only.
+               that drop is itself outside one se. A class value moves its own class only: the companions play the base arm's table (BASE_ENDS). Under --ship
+               legacy a T1 row (melee / ranged / mage) is also the companion in other classes' fights, so its value is gated on every cell there (moved_cells).
   cross-world  fresh seeds 4001.. on every world: the equal-weight mean of the worlds' d is > 2 se, no world is worse (d < -2 se),
                and as shipped the mean over the worlds is not worse and inside the band. A list's actors are test input: a value
                that is best on one list only is never accepted.
@@ -199,7 +199,7 @@ NEW_CELLS = ("great-knight,champion,blademaster,ranger,master-thief,wizard,necro
              "arch-mage,living-legend,nightingale,listener,ebony-warrior,grand-battlemage,jaqspur,saint,dragonborn").split(",")
 CELLS15 = list(CELLS)
 POOLED = {}   # {"beta1": "<comma list>"} under --cells all: the sim's `beta1` pool is the 15 cells only, so the pooled runs name the cells of --cells all explicitly
-T1 = {"melee", "ranged", "mage"}                 # also the companions in every other class's fights
+T1 = {"melee", "ranged", "mage"}                 # also the companions in every other class's fights (on the base arm's table, but under --ship legacy: moved_cells)
 KNIGHTS = ["knight", "great-knight", "ebony-warrior"]
 TIGHT = {"thief", "mercenary", "master-thief", "nightingale", "nightblade", "listener"}   # marth 11-19: the thief line T3+ classes are held as strict as Thief ("Strict of course.")
 CACHE_DIR = os.path.join(os.environ.get("MFO_LIST_CACHE") or os.path.expanduser("~/.cache/mfo-list-balance"), "")   # MFO_LIST_CACHE: another folder of compiled lists (a look at new extracts, a test)
@@ -368,6 +368,11 @@ BASE_ENDS = "--base-ends"   # sim.cpp: what stands before it (--set, --curve, --
 def mates_base():
     """Does this run tell the base arm's table apart? Every ship mode but legacy, whose commands and keys stay byte for byte what they were."""
     return shipcfg.STATE["mode"] != "legacy"
+
+
+def moved_cells(cls):
+    """THE ONE ANSWER to "which cells can a class value move?": his own. In the lab's mode, where the mates play the run's table, a T1 row (melee, ranged, mage) moves every cell he is a companion of."""
+    return cells() if cls == "beta1" or cls in T1 and not mates_base() else [cls]
 
 
 def base_ident(binary):
@@ -623,8 +628,9 @@ def loot_world_args(heldout=False):
 
 def live_loot_args():
     """CA-1: the live table's loot-side values as their own --set, put BEFORE a command's own --set (the simulator concatenates --set in order and
-    the last value of a knob stands, so a candidate given later overrides it). They are base values: the marker comes after them (BASE_ENDS). [] without --live or with no loot-side row."""
-    return ["--set", LIVE_LOOT] + ([BASE_ENDS] if mates_base() else []) if LIVE_LOOT else []
+    the last value of a knob stands, so a candidate given later overrides it). They are no part of the base arm's table (BASE_ENDS): no fight reads a loot-side knob, and the loot world has
+    one table for everybody. [] without --live or with no loot-side row."""
+    return ["--set", LIVE_LOOT] if LIVE_LOOT else []
 
 
 def sim_cmd(world, classes, cfg, curves, sets, binary):
@@ -1833,7 +1839,7 @@ def judge(cls, kept, spec, train_d=None, forced=False, fresh0=4001, sets=None, b
         return row
     # gates, on the train + holdout seeds (Q-gate-rule: many seeds)
     seeds = list(range(1, CFG["train"] + 1)) + list(hold)
-    gated = cells() if cls in T1 or cls == "beta1" else [cls]   # a T1 value moves every class it is a companion of, a new class too
+    gated = moved_cells(cls)
     cfgs = shipcfg.names() if len(gated) > 1 else shipcfg.gates()
     reqs = [req(TW(), c, g, kept if x == 0 else cur, seeds, base_sets if x == 0 else sets) for c in gated for g in cfgs for x in (0, 1)]
     res = jmany(reqs)
@@ -2324,9 +2330,11 @@ def ship_state():
 
 def stage_joint():
     """THE WHOLE FINAL TABLE against the shipped one, once more, on every cell: the values were accepted one at a time, each in the
-    table that existed when it was searched, and the companions' rows (T1) move everyone's fights. On the 128 train + holdout seeds, at
+    table that existed when it was searched. On the 128 train + holdout seeds, at
     the default roads, with stealth off and as shipped: no cell may be worse (the all-cells-at-once bar), no pooled mean may be worse. And
-    each T1 value is left out in turn: the table without it must not be better than the table with it.
+    each T1 value is left out in turn, on the cells it can move (moved_cells): the table without it must not be better than the table with it.
+    IN EVERY CHECK HERE THE MEASURED FOLLOWER ALONE PLAYS THE FINAL TABLE; his companions, the player among them, play the base arm's (BASE_ENDS). whole_party is the one report that
+    gives the final table to all of them.
     EVERY GATE HERE PLAYS EXACTLY WHAT SHIPS (final_sets()). A gear table the round kept does not ship (gear_round.py NOT_SHIPPED), so it is in no gate: it could hide a potion value
     that fails without it, or refuse a good one by itself. The potions on followers dressed by it are played once more as a report (with_gear)."""
     curves, fsets = final_curves(), final_sets()   # THE WHOLE SHIPPED TABLE (choice review R2): the class rows AND the accepted shared values (spells, worth) are graded together
@@ -2335,10 +2343,11 @@ def stage_joint():
         seeds = list(range(1, CFG["train"] + 1)) + list(range(1001, 1001 + CFG["hold"]))
         fails = []
 
-        def table_vs(a, b, a_sets=fsets):   # per cell and config, and pooled over the cells: b - a. b is always played with the accepted shared values
-            res = jmany([req(TW(), c, g, x, seeds, sets=xs) for c in cells() for g in CONFIGS for x, xs in ((a, a_sets), (b, fsets))])
+        def table_vs(a, b, a_sets=fsets, who=None):   # per cell and config, and pooled over the cells (who, default all): b - a. b is always played with the accepted shared values
+            who = who or cells()
+            res = jmany([req(TW(), c, g, x, seeds, sets=xs) for c in who for g in CONFIGS for x, xs in ((a, a_sets), (b, fsets))])
             per, pooled, i = {}, {}, 0
-            for c in cells():
+            for c in who:
                 for g in CONFIGS:
                     per["%s/%s" % (c, g)] = paired(res[i], res[i + 1])
                     pooled.setdefault(g, []).append([y[0] - x[0] for x, y in zip(res[i], res[i + 1])])
@@ -2359,11 +2368,14 @@ def stage_joint():
             if worse(d, se):
                 fails.append("the %d-cell mean is worse at %s (%+.2f, se %.2f)" % (len(cells()), g, d, se))
         for spec in [c for c in curves if c.split(":")[0] in T1]:
-            _, lo = table_vs([c for c in curves if c != spec], curves)
-            st["leave_one_out"].append({"spec": spec, "contribution": {g: [round(d, 3), round(se, 3)] for g, (d, se) in lo.items()}})
+            who = [c for c in moved_cells(spec.split(":")[0]) if c in cells()]
+            if not who:   # no cell of this run plays the class
+                continue
+            _, lo = table_vs([c for c in curves if c != spec], curves, who=who)
+            st["leave_one_out"].append({"spec": spec, "cells": who, "contribution": {g: [round(d, 3), round(se, 3)] for g, (d, se) in lo.items()}})
             for g, (d, se) in lo.items():
                 if worse(d, se):
-                    fails.append("T1 value %s makes the final table worse at %s (%+.2f, se %.2f over the %d cells)" % (spec, g, d, se, len(cells())))
+                    fails.append("T1 value %s makes the final table worse at %s (%+.2f, se %.2f over the %d cells)" % (spec, g, d, se, len(who)))
         if A.decisions == "auto":   # CLASS IDENTITY + POTIONS of every cell in the final table, against the shipped one
             st["card_potion"] = {}
             for c in cells():
@@ -3452,7 +3464,7 @@ def follow_class(cls, knobs, st):
         save_summary()
     cell["verdict"] = "%d value(s) accepted" % len(kept)
     if kept:   # THE SET, start against final, held out (choice review R3): each value only had to be "not worse" there, and up to follow_knobs of them add up
-        ho = held_out_check(base0, base, cells() if cls in T1 else [cls])   # a T1 row is every cell's companion; another class's values are read by his own fights only (table_slice)
+        ho = held_out_check(base0, base, moved_cells(cls))
         cell["held_out_set"] = ho
         log("follow %s: the accepted set held out, start against final: %+.2f (se %.2f) %s" % (cls, ho["pooled"][0], ho["pooled"][1], "holds" if ho["ok"] else "WORSE: the set is dropped"))
         if not ho["ok"]:
