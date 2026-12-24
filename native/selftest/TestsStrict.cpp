@@ -827,7 +827,7 @@ namespace MFO::SelfTest {
 
     void ClearStrictState() {
         g_sruns.clear();
-        g_freePool = {};
+        g_freePools.clear();
         StrictKit::ClearPlans();
         ClearStrictOrdersState();   // S3's rows and the trail ring
     }
