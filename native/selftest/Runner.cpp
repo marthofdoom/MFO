@@ -1167,6 +1167,7 @@ namespace MFO::SelfTest {
         }
 
         DevClassEquipTick(dt);   // card C5c
+        LightTick(dt);           // F5-R1: [light-follow], one line per follower, place and three hours of the day
         StrictTick(dt);          // M-1 S2: the strict rows' per-tick sampler (an attack edge lasts well under the 0.5 s step), before the followers are served
         StrictOrdersTick(dt);    // M-1 S3: the order rows, the same way
         RunsTick(dt);

@@ -109,6 +109,7 @@ Pick order is the order below. **Setup** is what the runner puts in place and re
 | `run.backoff_order` / `run.flee_order` / `run.hide_order` | deck 12-22 F | as the row without `_order` | the same run with `bIausRunOrderRoad` open for him alone too (the INI switch is never written; the shipped default stays off) | as that row; a pass during which no strict order ever stood = RETRY; BLOCKED when move orders are not served |
 | `strict.deny_staff` | deck 12-22 S2 | any follower; a Staff of Firebolt and an iron sword lent; a melee foe; exclusive; needs Harbinger ABI 33 and an enforced ch.17 (else INFO; INFO too if he already carries that staff) | leg A 30 s: sword declared, staff on the deny list. Leg B 30 s: staff declared, denied at second 10. Lines read from APMF.log (`selftest/EquipJudge.h`) | FAIL: 2+ CombatNode refusals, a LOOP line, the staff in hand (leg B: still there 3 s after the deny), the seat ABSENT line, under 5 attack starts with the foe in reach. RETRY (2 redos): no 0x0F NO line, under 15 s of combat |
 | `strict.bow_quiver` | deck 12-22 S1 | any follower; hunting bow + 40 iron arrows lent; an archer foe; exclusive; same Harbinger needs | arrows left undeclared 2 s, then declared: leg 40 s; leg 2 (only when he had no iron arrows of his own) takes them down to 1 and gives 20 while worn | FAIL: the equip line has no count or count=1, or 20 s of clear lane with under 4 releases or a gap over 12 s. RETRY: clear lane under 80%, foe dead or closer than 250 half the leg, no equip line |
+| `light.point` | F5-R1 (iaus-five plan) | none but two light spells lent (out of combat, **peaceful**); any place | section 16: 95 of 100 comparisons of our light sum with the game's own value for the player within 2 points or 5% | FAIL: under 95 even if another line test is assumed. INFO: only the line test differs, no lamp in reach, or REFUSED on this game version |
 | `prog.perk_entries_unique` | 1dfcuabcrqq | none | no entry-point entry live more than once on two reads 2 s apart | FAIL: a duplicate, naming the worst perk |
 | `census.shape_ran` | bbf90fd | none | the shape census reached its totals line at load (`DevShapeCensus`: castable total > 0, buckets > 0) | INFO when `bSpellShapeCensus = 0`; FAIL if it is on and never finished |
 | `census.hidden_perk_ran` | 92604e0 | none | **INFO** with the counts (summaries, treePerksHeld of tree size, held-in-no-tree) once the census summary is logged: BRING THE LIST TO MARTH before card C2 | FAIL when `treePerksHeld = 0` (an invalid census); RETRY when no summary in 90 s |
@@ -388,3 +389,44 @@ A throw inside the sampler is logged (`[measure] the sampler threw`) and measuri
 **Cost.** Measure lines are capped at 40 a second (160 burst; dropped ones are counted). `[hide-ray]` / `[hide-sum]` and `[census]` are outside that cap
 and bounded by 8,000 lines a game session and 1,000 lines once.
 
+## 16. The iaus-five probes (dev builds only)
+
+Three passive measurements before followers are taught to use light, to respect lasting spell areas and to pick up a weapon
+(slices F5-R1 to R3). Each test runs once, ends by itself in under three minutes, and is picked before everything that repeats (`ProbeList.h`,
+`Repeat::Rank`), so one short session has them all. Pure rules in `LightCalc.h`, `AreaCalc.h`, `ArmCalc.h`; their rows and planted faults in
+`tools/iaus_harness/probe_rows.cpp` (run by `run.sh`). The numbers in the examples are made up; no Deck session has run yet.
+
+### 16.1 `light.point`, `[light-why]`, `[light-follow]` (`TestsLight.cpp`), up to 2 min 20
+
+**Can the light at a point be read? Yes, by our own sum; the game's function is not called.** READ in the disassembly of both executables:
+
+| What | 1.6.1170 | 1.5.97 |
+|---|---|---|
+| one light's share: `float (BSLight* rcx, const NiPoint3* rdx, const NiLight* skip r8)`, no hidden argument. **Writes** `BSLight+0x10`, which the renderer shares: that is why it is not called | id 108292, `0x1509E30` | id 101303, `0x131D3D0` |
+| the scene's sum: `(ShadowSceneNode*, point*, int* count, float* ambient, float* direct, NiLight* skip, u32 shadowMask)` over `activeLights` (+0x130) and the shadow lights (+0x148; the mask says which reach the point) | id 106362, `0x14A3A60` | id 99725, `0x12BC190` |
+| the writer of an actor's level: `100 x (sum + ambient + sunlightScale x direct)` | id 39946, `0x713710` | id 38900, `0x67FE60` |
+| the scene object | id 390951, `0x2033060` | id 513211, `0x1E0DED0` |
+
+One light: `(r+g+b) x fade x (1 - min(1, distance/radius)^2) / 3`, no falloff when it is no point light. The level sits in the high process at +0x3A8, the
+time of its last refresh at +0x3B0 (the fork names that field `pCapVoiceFailsafeTimer`; the light writer sets it, id 39946). The player is refreshed
+twice a second inside `PlayerCharacter::Update` (main thread; the lists are read there without a lock, and so do we), everybody else every 2 s, and
+OUTDOORS only after something asked for his level (process +0x328). Everybody but the player: no line test, and the sun always counts, without its fade.
+**Self-check:** exactly 1.6.1170 or 1.5.97, the first 16 bytes of the three functions, and the scene object the writer loads. Otherwise one
+`[light] REFUSED` error line and nothing is read. It lives in the test and not in `VerifiedAddresses.h`, because a release DLL must not change.
+
+- `[light-cmp]`: at each refresh of the player's level, 100 times (90 s at most). Tolerance: 2 points or 5%, whichever is more. `frame=before`: the sum of
+  our frame before the refresh was the nearer one. `otherLineTest=1`: some other answer to "which shadow lights and does the sun reach him" gives the
+  game's value, so only our line test (solid world geometry, from the lamp to the point) differs from the game's.
+- `[light-grid]`: the light at 9 x 9 points, 150 units apart, half a body above the ground; `-` = no ground there.
+- `[light-follow]`: each follower's own level beside our sum, at the test and once per kind of place and three hours of the day through the session
+  (looked at every 30 s, 96 lines a load). `age` = seconds since his level was refreshed (against the player's): a large one outdoors is a stale level.
+- `[light-why]`: per light spell and recipient, which cause stops it: D1 a Self spell reaches others only through a road that needs a fight, D2 the
+  book does not mark it as a light, D3 one answer (the player's) is used for every ally, D4 an aimed light has no road; `other` = refused in a fight
+  for another reason. Out of combat from `light.point`, in a fight from `area.live`. `oocRoad=1`: the out-of-combat road would take it.
+
+```
+[light-cmp] i=12 game=61.40 ours=60.92 agree=1 otherLineTest=0 lamps=4(48.1) shadow=1/2 ambient=12.8 sun=0.0 counted=1 frame=this
+[light-grid] y=-150 step=150 | 31 34 40 52 61 - - 18 15
+[light-follow] 000A2C94 where=indoors hour=21.4 game=33.0 age=0.8 npcSum=33.4 playerSum=30.1 agree=1 lamps=4 shadow=2 sneak=0
+[light-why] 000A2C94 spell=00043324 'Candlelight' to=00000014 player fight=0 delivery=self inBook=1 drop=0 road=0 oocRoad=0 stops=D1+D2
+```

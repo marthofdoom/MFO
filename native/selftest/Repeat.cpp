@@ -2,6 +2,7 @@
 // this file is its state and its lines.
 #include "selftest/Repeat.h"
 #include "selftest/MeasureStats.h"
+#include "selftest/ProbeList.h"
 #include "selftest/SelfTest_internal.h"   // StrictKit::Toast
 
 #include <format>
@@ -73,6 +74,7 @@ namespace MFO::SelfTest::Repeat {
         return r && Why(*r) != nullptr;
     }
     int Rank(const char* a_id) {
+        if (ProbeCalc::IsProbe(a_id)) return 0;   // the iaus-five probes: once each, short, before everything that repeats
         const auto* r = RepeatOf(a_id);
         return PickRank(a_id, r ? Round(g_tally[std::string(r->id)]) : 0);
     }

@@ -251,6 +251,11 @@ namespace MFO::SelfTest {
 
     // ── M-1 S2: the strict dev rows (TestsStrict.cpp, StrictKit.cpp, ../NavWalk.cpp; plan 2026-12 m1-move-order-adoption-plan.md section 4) ──
     void                         RegisterRayCensus();  // MeasureRays.cpp: dev.ray_census
+    // ── the probes of the iaus-five plan (F5-R1 to R3; Docs/SELFTEST.md section 16) ──
+    void                         RegisterLight();          // TestsLight.cpp: light.point
+    void                         LightWhy(RE::Actor* a_follower);   // WORKER: the [light-why] lines of one follower, now
+    void                         LightTick(float a_dt);    // WORKER, every unpaused pump tick: [light-follow] through the session
+    void                         ClearLightState();        // ClearTestState
     void                         RegisterStrict();     // TestsStrict.cpp: strict.stand_bow / stand_melee / keep / release / free (called from RegisterAll, after RegisterCarrier)
     void                         StrictTick(float a_dt);   // TestsStrict.cpp, WORKER, every unpaused pump tick (Runner.cpp Tick): the per-tick sampler of a running strict leg
     void                         ClearStrictState();   // TestsStrict.cpp + StrictKit.cpp: every strict run and plan ticket (ClearTestState)

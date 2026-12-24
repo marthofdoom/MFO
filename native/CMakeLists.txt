@@ -248,6 +248,7 @@ if(MFO_DEV_SELFTEST)
         selftest/Intruder.cpp
         selftest/Measure.cpp
         selftest/MeasureRays.cpp
+        selftest/TestsLight.cpp
         selftest/Repeat.cpp
         selftest/StrictKit.cpp
         selftest/TestsStrict.cpp
