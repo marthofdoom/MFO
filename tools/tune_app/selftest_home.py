@@ -391,9 +391,16 @@ def _run(check, shots, top, units, board, games, names, prio, results, settings)
     b3.refresh()
     check("a running check is shown before a test run in another folder", b3.running().dir == os.path.abspath(chk), b3.running().dir)
     check("a test run in another folder is no line's state", b3.row("potions").state != "running", b3.row("potions").state)
-    check("the line on top names the running check", "a check of the tuned values is running" in b3.summary_line(), b3.summary_line())
+    check("the line on top names the running check", "Gear value can start): running" in b3.summary_line(), b3.summary_line())
     for f in locks:
         f.close()
+    b3 = board.Board(P, get, clock=Clock(), scan=lambda: [])
+    b3.refresh()
+    check("a stopped check can be continued from the app", b3.running() and b3.running().dir == os.path.abspath(chk) and "stopped, can be continued" in b3.summary_line(),
+          b3.summary_line())
+    b3.set_aside(b3.running())
+    b3.refresh()
+    check("a check that was set aside is gone from the window", b3.running() is None, b3.summary_line())
     shutil.rmtree(chk)
     shutil.rmtree(os.path.dirname(tri))
 

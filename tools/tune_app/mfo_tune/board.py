@@ -164,6 +164,7 @@ class Row:
         self.paused = False
 
 
+CHECK_NAME = "Value check (must pass before Gear value can start)"
 LABEL = {"tuned": "Tuned", "retune": "Needs a retune", "running": "Running", "not": "Not tuned", "notready": "Not ready"}
 
 
@@ -272,12 +273,14 @@ class Board:
         if alive:
             return ([r for r in alive if not r.trial] or alive)[-1]   # a real round before a test run, paused or not
         waiting = [row.problem for row in self.rows if row.problem]
+        # a check of the values has no line of its own: a stopped one is offered here, or nobody could continue it
+        waiting += [r for r in self.rounds if not r.ids and not r.trial and (r.failed or r.interrupted) and "--revalidate" in r.args]
         return max(waiting, key=lambda r: r.ended or r.name) if waiting else None
 
     def names(self, ids):
         by = {r.id: r.name for r in self.rows}
         got = [by.get(i, i) for i in ids]
-        return ", ".join(got) if got else "a check of the tuned values"
+        return ", ".join(got) if got else CHECK_NAME
 
     def summary_line(self):
         usable = [r for r in self.rows if r.state != "notready"]
@@ -287,8 +290,9 @@ class Board:
         if n("running"):
             text += ", %d running" % n("running")
         r = self.running()
-        if r and r.alive and not r.ids:
-            text += ", %s is %s" % (self.names(r.ids), "paused" if self.paused_why(r) in ("hand", "all", "game") else "running")
+        if r and not r.ids:
+            text += ". %s: %s" % (CHECK_NAME, "stopped, can be continued" if not r.alive
+                                  else "paused" if self.paused_why(r) in ("hand", "all", "game") else "running")
         if waiting:
             text += ", %d new result%s waiting" % (waiting, "s" if waiting > 1 else "")
         return text
