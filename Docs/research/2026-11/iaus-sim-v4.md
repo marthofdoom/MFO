@@ -3528,3 +3528,5 @@ With the switch at `lab` against the simulator before this slice (`38ffdf55`), L
 ### 40.6 Tests
 
 `--ship-test` holds 27 rows for the rule (`FoeTest.h`), `test_ship.py` two, `run.sh` one. 16 planted faults, each in its own copy of the tools, every one turns a row red: a grudge for a hit, the two timers swapped, no reach term, no sight term, anybody seen lately counts, no stickiness, fleeing free, a bonus on the player, a draw from the fight's stream, the switch ignored, `--disengage-dnd` waiting its turn, a taunt stopping the selector, aversion ignored, "same arms" only for blades, all floors joined, a scenario's opening held.
+
+`proof.sh --base 38ffdf55`: `--ship legacy` plays every one of its 74 jobs as before, at 1 and at 8 threads, 0 differences.
