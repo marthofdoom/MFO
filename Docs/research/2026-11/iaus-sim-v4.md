@@ -3396,7 +3396,17 @@ For the round's estimate of 13.5 hours: about 82 of its 162 CPU hours are J runs
 
 So it costs nothing. What changes the time of a single run is the player's other table, which plays other fights. Five full gap runs on one seed read 1.6, which was that seed.
 
-`worth` stays at about 17 to 18 hours on 12 cores (section 39's own oracle factor is 1.39 over 28 pairs, not the 1.5 of the table above). `revalidate` is prep and the joint: about 130 CPU hours, 11 hours on 12 cores. Its eleven T1 values are left out on one cell each, which takes less than half a CPU hour; on all fifteen cells it was about 21. The report with the whole party is 360 short runs in either round, a matter of minutes.
+Hours on 12 cores, as a range, because the joint's oracle gate (720 runs) decides them and its cost is not well known:
+
+| Round | Low end | High end |
+|---|---|---|
+| `worth` (gear) with a kept potion value | 17 | 22 |
+| `worth` without one (no joint) | 8 | 8 |
+| `revalidate` | 11 | 16 |
+
+The low end is 38.5's timed figures times section 39's measured factors, J 1.17 and oracle 1.39 (28 pairs, no caster among them). The high end rests on a tiny `revalidate` stopped at 58 of its 60 oracle runs: all 15 cells, two lists, one seed, 16,582 CPU seconds, so about 270 a run of two fights. A run of the real gate plays five, about 3.2 times as much on the cells measured both ways: 170 CPU hours for the gate instead of 111. Two single runs had passed 1,900 CPU seconds each, so a stage can wait long for its last run.
+
+`revalidate` leaves its eleven T1 values out on one cell each: less than half a CPU hour, against about 21 on all fifteen. The report with the whole party is 360 runs without the oracle in either round, a matter of minutes.
 
 ### 39.5 Tests
 
