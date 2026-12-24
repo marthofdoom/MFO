@@ -5351,3 +5351,9 @@ Ship switch `playerFollower`, `iaus-sim-v4.md` 39. The entry itself is on main. 
 
 ### MFO-B1158 SEV-5 (review-player-as-follower.md F5, F6) small ones
 `World.h:890` the player's burst windows read the searched table (1 of 48 fights at one extreme value); `World.h:1216` stale comment "not decoded" (TAUNT-DESIGN 1.3); `Policy.h:543` the double-heal tally leaves out his heals.
+
+### MFO-B1159 SEV-3 (review-bow-judges.md R1, against b60cfd88; dev self-test only) a back-off that never carried him can pass. BEFORE the next Deck test build
+`native/selftest/TestsRuns.cpp:225` (rule `StrictJudge.h` JudgeRun): "set off" is 10 u from the start in any direction and near is 10 u closer, so a back-off whose drive was filed but never carried him (melee drift from 300 to 288 u, 5 s cap) reads PASS. Same shape for step, hide and flee when the point starts under about 510 u off. Smallest fix: forgive OutOfTime only if `startD - bestD >= min(100, 0.25 x startD)`.
+
+### MFO-B1160 SEV-3 (review-bow-judges.md R2, against b60cfd88; dev self-test only) he leaves his post for good and still passes. BEFORE the next Deck test build
+`native/selftest/TestsStrict.cpp:573-590`: maxD is only reported and bestD stays near, so a follower who arrives and then leaves for good passes. The largest distance is rightly no limit (518 u after his own attack, he walked back); the end is not covered. Smallest fix: a Stand leg whose LAST held sample is over kNearU = FAIL "he left the point and did not come back".

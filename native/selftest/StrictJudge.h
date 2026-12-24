@@ -8,7 +8,9 @@
 #include <cmath>
 #include <cstdint>
 #include <initializer_list>
+#include <map>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace MFO::SelfTest::Judge {
@@ -34,6 +36,61 @@ namespace MFO::SelfTest::Judge {
         return a_contact && !a_stand && ShortReach(a_reachSec, a_minReachSec);
     }
 
+    // strict.free (field 2026-12-23): the fight after the order against the one before, in LANDED HITS POOLED over the session's runs
+    // (the swing count misses combos: it said 7 to 3 where the hits were 13 to 19; one 15 s window alone swings widely, 5 to 2 hits).
+    // One pool per follower AND weapon kind (review F3): another's hits never hide one who stopped hitting.
+    // Unjudged = fewer than kFreeMinRuns runs (one run alone never passes or fails), or no baseline (under a_minPerMin before).
+    inline constexpr int kFreeMinRuns = 2;
+    struct FreePool { int runs = 0, before = 0, after = 0; float beforeSec = 0.0f, afterSec = 0.0f; };
+    constexpr void AddFreeRun(FreePool& a_p, int a_before, float a_beforeSec, int a_after, float a_afterSec) {
+        ++a_p.runs;
+        a_p.before += a_before;
+        a_p.beforeSec += a_beforeSec;
+        a_p.after += a_after;
+        a_p.afterSec += a_afterSec;
+    }
+    [[nodiscard]] constexpr Rate FreeFight(const FreePool& a_p, float a_minPerMin, float a_share) {
+        const float before = PerMinute(a_p.before, a_p.beforeSec);
+        if (a_p.runs < kFreeMinRuns || before < a_minPerMin) return Rate::Unjudged;
+        return PerMinute(a_p.after, a_p.afterSec) >= a_share * before ? Rate::Pass : Rate::Fail;
+    }
+    using FreePools = std::map<std::pair<std::uint32_t, bool>, FreePool>;   // (follower, bow)
+    [[nodiscard]] inline FreePool& PoolOf(FreePools& a_pools, std::uint32_t a_follower, bool a_bow) { return a_pools[{ a_follower, a_bow }]; }
+    // The hit counter delivered nothing for this pool, before or after: the loud "not judged" line.
+    [[nodiscard]] constexpr bool NoHits(const FreePool& a_p) { return a_p.before == 0 && a_p.after == 0; }
+    // A first run that did deliver a baseline: not judged yet, and not an empty run either (once per pool; MeasureStats.h Priming).
+    [[nodiscard]] constexpr bool FirstOfPool(const FreePool& a_p) { return a_p.runs == 1 && a_p.before > 0; }
+
+    // The session's tally takes JUDGED legs only (review F5): a measured-but-unjudged leg is neither a pass nor a fail.
+    [[nodiscard]] constexpr bool CountsLeg(bool a_invalid, bool a_askFree, bool a_ownPoint, bool a_judged, bool a_failed) {
+        return !a_invalid && !a_askFree && a_ownPoint && (a_judged || a_failed);
+    }
+    // A strict row's run from its legs. a_unjudged: the row's own question (strict.free's fight after the order) got no verdict: never a PASS.
+    enum class RowEnd { Fail, Retry, Info, Pass };
+    [[nodiscard]] constexpr RowEnd EndOfRow(int a_failed, int a_passed, int a_unrun, int a_skipped, bool a_unjudged) {
+        if (a_failed) return RowEnd::Fail;
+        if (a_passed == 0) return RowEnd::Retry;
+        return a_unrun > 0 || a_skipped || a_unjudged ? RowEnd::Info : RowEnd::Pass;
+    }
+
+    // THE ATTEMPT of an ordered leg (review F2): he moved, AND the order was seen carrying him (a Travelling tick) or he arrived under it.
+    // 10 u of drift in a fight is not an order that started.
+    [[nodiscard]] constexpr bool Attempted(bool a_moved, bool a_travelled, bool a_arrived) { return a_moved && (a_travelled || a_arrived); }
+    // The order's own faults: the near rule never forgives these.
+    [[nodiscard]] constexpr bool OrderFault(bool a_dropped, std::string_view a_endWhy, bool a_replaced) {
+        return a_dropped || a_replaced || a_endWhy.starts_with("Harbinger ended") || a_endWhy.starts_with("the order never");
+    }
+
+    // strict.release: he moves or attacks within this long of the release (field 2026-12-23: 19 of 20 took 0.25 to 1.08 s, one 1.60 s with
+    // the foe far off). a_first < 0 = he never did.
+    inline constexpr float kReleaseInSec = 2.5f;
+    [[nodiscard]] constexpr bool ReleasedInTime(float a_first, float a_limit) { return a_first >= 0.0f && a_first <= a_limit; }
+
+    // strict.goto: every GoTo leg passed, so a radii check that cannot be judged (an ordinary fight: knocked down, or his own attack
+    // carried him past the leash) does not throw the run away: it closes on the legs, the parts after them "not judged".
+    [[nodiscard]] constexpr bool LegsStandAlone(int a_passed, int a_failed, int a_legs) { return a_failed == 0 && a_passed == a_legs; }
+    [[nodiscard]] constexpr bool PartsShort(int a_passed, int a_waived, int a_parts) { return a_passed + a_waived != a_parts; }
+
     // The GENERAL-USE holding mark (marth 2026-12-22: "close enough for general use"; holding one spot firmly in melee is the guarding knight
     // line's strength): drift of up to a_maxAllowed from the point is fine. No inside share and no walk-back clock.
     [[nodiscard]] constexpr bool HeldLoosely(float a_max, float a_maxAllowed) { return a_max <= a_maxAllowed; }
@@ -44,6 +101,9 @@ namespace MFO::SelfTest::Judge {
     inline constexpr std::string_view kEndStepArrived   = "arrived";
     inline constexpr std::string_view kEndStepTimeUp    = "the step's time is up";
     inline constexpr std::string_view kEndPointTimeUp   = "he did not reach the point in";   // Concealment.cpp; the seconds follow
+    inline constexpr std::string_view kEndStepTimeOut   = "he did not reach the step's point in";   // Concealment.cpp; the seconds follow
+    // A drive that only ran out of time short of its point: the one production failure the owner's near rule forgives.
+    [[nodiscard]] constexpr bool OutOfTime(std::string_view w) { return w.starts_with(kEndPointTimeUp) || w.starts_with(kEndStepTimeOut); }
 
     // The fight or the place ended, not the drive: such an end is never held against it.
     [[nodiscard]] constexpr bool EndSaysNothing(std::string_view w) {
@@ -79,6 +139,9 @@ namespace MFO::SelfTest::Judge {
         bool denyExpected = false, denyFiled = false, denyLive = false, denyReleased = false;
         int  attacksUnderDeny = 0;
         bool onlyPassingRefusals = false;   // run.bash: no bash and too few real refusals to judge the road (BashUnjudged)
+        // The owner's near rule (MeasureStats.h RoughlyThere) for a run with a point: near = he set off and came roughly to it,
+        // outOfTime = the failure is only that the drive ran out of time short of it (OutOfTime).
+        bool near = false, outOfTime = false;
     };
     // A bash not asked, for a reason that passes by itself (cast/Fire.cpp's two texts).
     [[nodiscard]] constexpr bool BashAskPasses(std::string_view a_why) {
@@ -105,14 +168,14 @@ namespace MFO::SelfTest::Judge {
                             : RunVerdict{ Run::Retry, "the IAUS never picked the move (need or point never true)" };
         if (!a.ended && a.onlyPassingRefusals) return { Run::Retry, "no bash started, and too few real refusals to judge the road" };
         if (!a.ended) return { Run::Fail, "the run never ended" };
-        if (a.failure) return { Run::Fail, "the run failed" };
+        if (a.failure && !(a.near && a.outOfTime)) return { Run::Fail, "the run failed" };
         if (a.denyExpected) {
             if (!a.denyFiled) return { Run::Fail, "the ch.7 deny of the leg was not filed" };
             if (!a.denyLive) return { Run::Fail, "the ch.7 deny was filed and Harbinger never showed it live" };
             if (!a.denyReleased) return { Run::Fail, "the ch.7 deny was not released after the run" };
             if (a.attacksUnderDeny >= kDeniedAttacksFail) return { Run::Fail, "attacks began under the ch.7 deny" };
         }
-        if (!a.arrived) return { Run::Retry, "the run ended for another reason before he arrived" };
+        if (!a.arrived && !a.near) return { Run::Retry, "the run ended for another reason before he arrived" };
         return { Run::Pass, "" };
     }
 

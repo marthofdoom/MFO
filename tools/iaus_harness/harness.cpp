@@ -4783,10 +4783,100 @@ static void SelfTestJudgeRows() {
     row(J::KiteArrived(21.0f, 20.0f, 0.0f, 1.0f, 0, 0, 0.9f, 0, 4.0f) == L::Fail, "kite: not arrived in 20 s: FAIL (a mark)");
     // The owner's near rule over a leg's marks (Judge::Ruled): kite, goto and run_under_order are ruled by it.
     row(J::Ruled(L::Fail, true, 900.0f, 420.0f) == L::Pass, "near rule: marks missed (not arrived in time), set off and came within 500: PASS");
-    row(J::Ruled(L::Fail, true, 400.0f, 200.0f) == L::Pass && J::Ruled(L::Fail, true, 400.0f, 300.0f) == L::Fail, "near rule: started inside 500, halving the way decides");
+    // field 2026-12-23: run_under_order given back (start 382, nearest 293), free leg 2 (250, 193), stand_bow leg 2 (192, 175): all FAILed then
+    row(J::Ruled(L::Fail, true, 382.0f, 293.0f) == L::Pass && J::Ruled(L::Fail, true, 250.0f, 193.0f) == L::Pass && J::Ruled(L::Fail, true, 192.0f, 175.0f) == L::Pass,
+        "near rule: started inside 500 and came closer: PASS, no halving asked");
+    row(J::Ruled(L::Pass, true, 250.0f, 250.0f) == L::Fail && J::Ruled(L::Pass, true, 250.0f, 245.0f) == L::Fail, "near rule: moved but never toward the point: FAIL");
     row(J::Ruled(L::Pass, false, 400.0f, 400.0f) == L::Fail, "near rule: no attempt: FAIL whatever the marks say");
     row(J::Ruled(L::Pass, true, 900.0f, 700.0f) == L::Fail, "near rule: ended nowhere near: FAIL");
     row(J::Ruled(L::Invalid, true, 900.0f, 0.0f) == L::Invalid, "near rule: a leg that measured nothing stays INVALID");
+    // strict.release (field 2026-12-23: one release of 20 at 1.60 s)
+    row(J::ReleasedInTime(1.60f, J::kReleaseInSec) && J::ReleasedInTime(1.08f, J::kReleaseInSec), "release: 1.60 s with the foe far off is in time");
+    row(!J::ReleasedInTime(2.6f, J::kReleaseInSec) && !J::ReleasedInTime(-1.0f, J::kReleaseInSec), "release: after 2.5 s, or never: FAIL");
+    // strict.goto (field: all four legs passed, then the radii check met an ordinary fight)
+    row(J::LegsStandAlone(4, 0, 4) && !J::PartsShort(4, 3, 7), "goto: four legs passed, radii not judged: the run closes on them");
+    row(!J::LegsStandAlone(3, 1, 4) && !J::LegsStandAlone(3, 0, 4) && J::PartsShort(4, 0, 7), "goto: a failed or missing leg is not saved by it; no waiver, parts missing");
+    // strict.free (field 2026-12-23, landed hits in 15 s legs: 16 then 13, 13 then 19, 5 then 2; 216 before and 220 after over the session)
+    {
+        J::FreePool one;
+        J::AddFreeRun(one, 5, 15.0f, 2, 15.0f);
+        row(J::FreeFight(one, 3.0f, 0.5f) == J::Rate::Unjudged, "free: one run alone (5 hits, then 2) never fails");
+        J::FreePool good;
+        J::AddFreeRun(good, 13, 15.0f, 19, 15.0f);
+        row(J::FreeFight(good, 3.0f, 0.5f) == J::Rate::Unjudged, "free: one run alone never passes either");
+        // review F3: two followers, one lands nothing after every order; his pool is his own
+        J::FreePools pools;
+        for (int i = 0; i < 3; ++i) {
+            J::AddFreeRun(J::PoolOf(pools, 1, false), 11, 15.0f, 11, 15.0f);
+            J::AddFreeRun(J::PoolOf(pools, 2, false), 11, 15.0f, 0, 15.0f);
+        }
+        row(J::FreeFight(J::PoolOf(pools, 1, false), 3.0f, 0.5f) == J::Rate::Pass && J::FreeFight(J::PoolOf(pools, 2, false), 3.0f, 0.5f) == J::Rate::Fail,
+            "free: one follower's hits do not hide another who stopped hitting");
+        row(J::PoolOf(pools, 1, true).runs == 0, "free: a bow has its own pool");
+        // review F5: a dead hit counter is never a pass
+        J::FreePool dead;
+        J::AddFreeRun(dead, 0, 15.0f, 0, 15.0f);
+        row(J::NoHits(dead) && !J::NoHits(good) && !J::FirstOfPool(dead) && J::FirstOfPool(good) && !J::FirstOfPool(pools[{ 1, false }]),
+            "free: no hit at all is the loud not-judged; only a first run with a baseline primes");
+        row(!J::CountsLeg(false, false, true, false, false) && J::CountsLeg(false, false, true, true, false) && J::CountsLeg(false, false, true, false, true) &&
+                !J::CountsLeg(true, false, true, true, false) && !J::CountsLeg(false, true, true, true, false) && !J::CountsLeg(false, false, false, true, false),
+            "tally: judged or failed legs only, never an unjudged one");
+        row(J::EndOfRow(0, 1, 0, 0, true) == J::RowEnd::Info && J::EndOfRow(0, 1, 0, 0, false) == J::RowEnd::Pass &&
+                J::EndOfRow(1, 1, 0, 0, true) == J::RowEnd::Fail && J::EndOfRow(0, 0, 0, 0, true) == J::RowEnd::Retry,
+            "free: a run whose fight after the order was not judged is never a PASS");
+        {
+            namespace C = MFO::SelfTest::Calc;
+            const auto& fr = *C::RepeatOf("strict.free");
+            C::Tally dry, primed;
+            for (int i = 0; i < C::kRepeatTuning.emptyRow; ++i) {
+                C::RunStarted(dry); C::RunEnded(dry, 1.0f);
+                C::RunStarted(primed); C::Priming(primed); C::RunEnded(primed, 1.0f);
+            }
+            row(C::Over(dry, fr) && !C::Over(primed, fr), "tally: unjudged runs close after emptyRow; a priming run does not count toward it");
+            for (int i = 0; i < 100; ++i) { C::RunStarted(primed); C::Priming(primed); C::RunEnded(primed, 1.0f); }
+            row(C::Over(primed, fr) != nullptr, "tally: priming is still bounded by the run limit");
+        }
+        // review F2: drift is not an attempt, and an order that never answered is the order's fault
+        row(!J::Attempted(true, false, false) && J::Attempted(true, true, false) && J::Attempted(true, false, true) && !J::Attempted(false, true, false),
+            "attempt: moved AND (a Travelling tick or an arrival)");
+        row(J::OrderFault(false, "the order never answered (ch.24 Held, phase Pending)", false) && J::OrderFault(true, "", false) &&
+                J::OrderFault(false, "Harbinger ended it", false) && J::OrderFault(false, "", true) && !J::OrderFault(false, "leg time up", false) &&
+                !J::OrderFault(false, "never arrived in time", false),
+            "order faults: never answered, dropped, ended, replaced; not a late arrival");
+        J::FreePool all;
+        J::AddFreeRun(all, 16, 15.0f, 13, 15.0f);
+        J::AddFreeRun(all, 13, 15.0f, 19, 15.0f);
+        J::AddFreeRun(all, 5, 15.0f, 2, 15.0f);
+        row(all.runs == 3 && J::FreeFight(all, 3.0f, 0.5f) == J::Rate::Pass, "free: the three field fails pooled pass");
+        J::FreePool stopped;
+        J::AddFreeRun(stopped, 13, 15.0f, 0, 15.0f);
+        J::AddFreeRun(stopped, 16, 15.0f, 2, 15.0f);
+        row(J::FreeFight(stopped, 3.0f, 0.5f) == J::Rate::Fail, "free: two runs where he no longer fights after the order: FAIL");
+        J::FreePool none;
+        J::AddFreeRun(none, 0, 15.0f, 0, 15.0f);
+        J::AddFreeRun(none, 0, 15.0f, 0, 15.0f);
+        row(J::FreeFight(none, 3.0f, 0.5f) == J::Rate::Unjudged, "free: no baseline is never judged");
+    }
+    // run.* (field 2026-12-23 run.step: point 421u off, ran 179u, stopped because a foe detected him)
+    {
+        J::RunFacts f;
+        f.picked = f.started = f.ended = true;
+        f.near = MFO::SelfTest::Calc::RoughlyThere(true, 421.0f, 242.0f);
+        row(J::JudgeRun(f).v == J::Run::Pass, "run: stopped for another reason within 500 of its point: PASS");
+        f.failure = f.outOfTime = true;
+        row(J::JudgeRun(f).v == J::Run::Pass && J::OutOfTime("he did not reach the step's point in 8 s") && J::OutOfTime("he did not reach the point in 10 s") &&
+                !J::OutOfTime("another ch.24 claim owns him (ours never applied)"),
+            "run: out of time but near: PASS");
+        f.outOfTime = false;
+        row(J::JudgeRun(f).v == J::Run::Fail, "run: any other drive failure stays a FAIL, near or not");
+        f.outOfTime = true;
+        f.near = MFO::SelfTest::Calc::RoughlyThere(true, 900.0f, 700.0f);
+        row(J::JudgeRun(f).v == J::Run::Fail, "run: out of time and nowhere near: FAIL");
+        f.near = MFO::SelfTest::Calc::RoughlyThere(false, 421.0f, 421.0f);
+        row(J::JudgeRun(f).v == J::Run::Fail, "run: out of time with no attempt: FAIL");
+        f.failure = f.outOfTime = false;
+        row(J::JudgeRun(f).v == J::Run::Retry, "run: another reason and no attempt: not a PASS");
+    }
     row(J::PendingWaits(1, 0.25f, 2.0f) && !J::PendingWaits(1, 2.5f, 2.0f) && !J::PendingWaits(3, 0.25f, 2.0f), "order: Pending is waited out for 2 s only");
     row(J::LogWhole(5000, 1000, 4000) && !J::LogWhole(5001, 1000, 4000) && !J::LogWhole(900, 1000, 4000), "log: past the cap or shorter than the mark: not judged");
     row(J::LiveTimeout(true, 0) == J::Unanswered::Waiting && J::LiveTimeout(false, 1) == J::Unanswered::NoAnswer &&
@@ -4831,13 +4921,42 @@ static void SelfTestJudgeRows() {
     // The conjured weapon (cast/BoundKeep.h, review F1 of 14b638f4). The rule index is "standing" throughout, as for IAUS postures (one rank).
     {
         namespace B = MFO::BoundKeep;
+        constexpr int R = 3;
+        constexpr B::Ask melee{ R, false }, ranged{ R, true }, none{};
+        const auto held = [&](B::Served& a_s, std::uint32_t a_form, bool a_own, bool a_standing) {   // a force-hold, or none and a new rule
+            return B::Keeps(a_s, a_form, a_own, melee, a_standing ? melee : none, none);
+        };
         B::Served s;
-        row(B::Keeps(s, 1, false, true) && B::Keeps(s, 1, false, true), "bound: the melee rule that already stood when he conjured the bow does not take it");
-        row(B::Keeps(s, 1, true, true) && B::Keeps(s, 1, true, false), "bound: a ranged rule is served by the bow");
-        row(!B::Keeps(s, 1, false, true), "bound: the posture flips to melee after the bow has served = he lets it go, standing hold or not");
-        row(B::Keeps(s, 2, false, true), "bound: a newly conjured weapon starts unserved");
+        row(held(s, 1, false, true) && held(s, 1, false, true), "bound: the melee rule that already stood when he conjured the bow does not take it");
+        row(held(s, 1, true, true) && held(s, 1, true, false), "bound: a ranged rule is served by the bow");
+        row(!held(s, 1, false, true), "bound: the posture flips to melee after the bow has served = he lets it go, standing hold or not");
+        row(held(s, 2, false, true), "bound: a newly conjured weapon starts unserved");
         B::Served n;
-        row(!B::Keeps(n, 1, false, false), "bound: a melee rule that has newly come true takes it at once");
+        row(!held(n, 1, false, false), "bound: a melee rule that has newly come true takes it at once");
+        // Run A of 2026-12-23: sword in hand, the melee rule satisfied (no hold filed), the bow conjured, the same rule asks again.
+        B::Served a;
+        row(B::Keeps(a, 1, false, melee, none, melee) && B::Keeps(a, 1, false, melee, none, melee) && a.prior == melee,
+            "bound: a melee rule the sword already satisfied keeps the conjured bow (no hold)");
+        row(B::Keeps(a, 1, true, ranged, none, melee) && !B::Keeps(a, 1, false, melee, none, ranged), "bound: ... until the bow has served its own kind");
+        B::Served o;   // its opposite: nothing asked before, or another rule did: the rule is new after the conjure
+        row(!B::Keeps(o, 1, false, melee, none, none), "bound: no asking before the conjure = a new rule takes the bow");
+        o = {};
+        row(!B::Keeps(o, 1, false, melee, none, { R + 1, false }) && !B::Keeps(o, 1, false, melee, none, melee),
+            "bound: another rule asked before the conjure = this one is new, on its later askings too");
+        // review F4: the IAUS postures share one rank, so ranged then melee is a NEW want, by the last asking and by the hold alike
+        o = {};
+        row(!B::Keeps(o, 1, false, melee, none, ranged), "bound: the ranged posture asked before the conjure, melee asks after it = new");
+        o = {};
+        row(!B::Keeps(o, 1, false, melee, ranged, none), "bound: a ranged weapon's hold does not make the melee posture standing");
+        row(!B::Stood(B::Served{}, none, none), "bound: no rule never counts as standing");
+        // review F1: the reset takes the bound weapon's memory with it, so false-then-true is a new want
+        std::unordered_map<std::uint32_t, B::Ask> last{ { 7u, melee } };
+        std::unordered_map<std::uint32_t, B::Served> served;
+        row(B::Keeps(served[7u], 1, false, melee, none, melee), "bound: sword in hand, the rule stands: the bow is kept");
+        B::Forget(last, served, 7u);
+        row(!last.contains(7u) && !B::Keeps(served[7u], 1, false, melee, none, none), "bound: the rule turned false and true again = he lets the bow go");
+        B::Forget(last, served, 8u);
+        row(!served.contains(8u), "bound: forgetting a follower with no bound weapon makes no entry");
     }
     // strict.deny_staff / strict.bow_quiver (selftest/EquipJudge.h) on lines of the 12-22 Deck APMF.log (the Harbinger without S1 / S2).
     namespace E = MFO::SelfTest::EquipJudge;
@@ -5172,7 +5291,11 @@ static void MeasureStatsRows() {
     row(!C::RoughlyThere(true, 900.0f, 501.0f), "pass rule: never within 500: FAIL");
     row(!C::RoughlyThere(false, 400.0f, 400.0f), "pass rule: no attempt: FAIL");
     row(C::RoughlyThere(false, 20.0f, 20.0f), "pass rule: he stood there already");
-    row(C::RoughlyThere(true, 400.0f, 200.0f) && !C::RoughlyThere(true, 400.0f, 300.0f), "pass rule: a short order has to halve the way");
+    row(C::RoughlyThere(true, 250.0f, 193.0f) && C::RoughlyThere(true, 192.0f, 175.0f), "pass rule: a short order only has to come closer (field 2026-12-23)");
+    row(!C::RoughlyThere(true, 250.0f, 250.0f) && !C::RoughlyThere(true, 250.0f, 241.0f) && C::RoughlyThere(true, 250.0f, 240.0f),
+        "pass rule: under 10u closer is no attempt");
+    row(!C::NoStartWorth(253.0) && !C::NoStartWorth(533.0) && C::NoStartWorth(1000.0) && C::NoStartWorth(3000.0),
+        "no-start: the field's 253 to 533 ms replacements are not logged, from 1 s on they are");
     {
         const auto* g = C::RepeatOf("strict.goto");
         row(g && g->legs == 4 && C::RepeatOf("dev.ray_census") == nullptr, "repeat plan: goto gives 4 legs a run, the census is not repeated");

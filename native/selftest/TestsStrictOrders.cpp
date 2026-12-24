@@ -78,6 +78,7 @@ namespace MFO::SelfTest {
 
         enum class Row : std::uint8_t { GoTo, Kite, Blocked, RunUnder, Reorder };
         struct RowInfo { Row row; const char* id; const char* needs; Who who; int parts; float timeout; };
+        constexpr int kGoToLegs = 4;   // strict.goto's movement legs (goto1..3, 4b); the parts after them are radii, Free, refusals
         constexpr RowInfo kRows[] = {
             { Row::GoTo, "strict.goto", "(any follower, any place) GoTo orders to places he or the player just stood, a re-point, radii, Free, refusals", Who::AsHeld, 7, 240.0f },
             { Row::Kite, "strict.kite", "(any follower, any place) a bow is lent; Kite orders away from a melee foe: faces it and shoots", Who::Bow, 3, 240.0f },
@@ -104,6 +105,7 @@ namespace MFO::SelfTest {
             At            at = At::Start;
             float         atT = 0.0f, healT = 0.0f, lostT = 0.0f, leashT = 0.0f, waitT = 0.0f, activeT = 0.0f;
             int           part = 0, passed = 0, failed = 0, notJudged = 0, redo = 0;
+            int           waived = 0;                    // goto: parts left "not judged" after every leg passed (LegsStandAlone)
             std::string   summary, hands, skip;
             // the order under judgement
             std::uint32_t seqBefore = 0, gen = 0, implicitGen = 0;
@@ -183,7 +185,7 @@ namespace MFO::SelfTest {
             if (a_v == Judge::Leg::Pass) ++r.passed;
             else if (a_v == Judge::Leg::Fail) ++r.failed;
             // the session's counted legs: a verdict of a leg (goto's radii / Free / refusal parts are not movement)
-            if (a_v != Judge::Leg::Invalid && (kRows[r.row].row != Row::GoTo || r.part < 4)) Repeat::Leg(kRows[r.row].id, a_v == Judge::Leg::Pass);
+            if (a_v != Judge::Leg::Invalid && (kRows[r.row].row != Row::GoTo || r.part < kGoToLegs)) Repeat::Leg(kRows[r.row].id, a_v == Judge::Leg::Pass);
             r.summary += std::format("{}{} {}: {}", r.summary.empty() ? "" : "; ", a_name, v, a_numbers.substr(0, 110));
         }
 
@@ -210,7 +212,7 @@ namespace MFO::SelfTest {
             if (r.orders > 0) Residue("blockedShare", static_cast<float>(r.blockedOrders) / static_cast<float>(r.orders), r.orders, nullptr, &r.blockedEach);
             if (r.failed) return Finish(a_id, r, Step::Fail(Summary(r)));
             if (!a_skip.empty()) return Finish(a_id, r, Step::Retry(a_skip + " | " + Summary(r)));
-            if (r.passed != kRows[r.row].parts)
+            if (Judge::PartsShort(r.passed, r.waived, kRows[r.row].parts))
                 return Finish(a_id, r, Step::Retry(std::format("{} of {} parts judged | ", r.passed, kRows[r.row].parts) + Summary(r)));
             Finish(a_id, r, Step::Pass(Summary(r)));
         }
@@ -221,6 +223,16 @@ namespace MFO::SelfTest {
         }
         void FailNow(RE::FormID a_id, ORun& r, const std::string& a_why) {
             Part(a_id, r, "order", Judge::Leg::Fail, a_why);
+            Close(a_id, r, {});
+        }
+
+        // strict.goto's radii check cannot be judged (an ordinary fight): with every leg passed the run closes on them, the radii and the
+        // parts after them "not judged" (field 2026-12-23: five runs thrown away with all four legs passed). Else a Skip, as before.
+        void SkipRadii(RE::FormID a_id, ORun& r, const std::string& a_why) {
+            if (!Judge::LegsStandAlone(r.passed, r.failed, kGoToLegs)) return Skip(a_id, r, a_why);
+            r.waived = kRows[r.row].parts - r.passed;
+            spdlog::info("[strict] RESULT {} radii, Free, refusals NOT JUDGED: {} | {:08X} {}", kRows[r.row].id, a_why, a_id, r.hands);
+            r.summary += std::format("; radii, Free, refusals not judged: {}", a_why);
             Close(a_id, r, {});
         }
 
@@ -414,9 +426,10 @@ namespace MFO::SelfTest {
         }
 
         // THE OWNER'S PASS RULE for a movement leg (2026-12-23, MeasureStats.h RoughlyThere): the older arrival marks are data.
-        Judge::Leg Movement(const ORun& r, Judge::Leg a_marks, std::string& a_numbers) {
+        Judge::Leg Movement(const ORun& r, Judge::Leg a_marks, bool a_arrived, std::string& a_numbers) {
             if (a_marks == Judge::Leg::Invalid) return a_marks;
-            const bool setOff = r.walked > kT.stepMoved;
+            // kite counts its Travelling ticks in travelTicks, the other rows in phases[] (LegClock)
+            const bool setOff = Judge::Attempted(r.walked > kT.stepMoved, r.phases[APMF_API::kMovePhase_Travelling] > 0 || r.travelTicks > 0, a_arrived);
             const auto ruled  = Judge::Ruled(a_marks, setOff, r.startD, r.bestD);
             a_numbers = std::format("nearest {:.0f}u{}{}; ", r.bestD, setOff ? "" : " (no attempt)",
                                     a_marks == Judge::Leg::Fail ? " [marks missed]" : "") + a_numbers;
@@ -472,7 +485,7 @@ namespace MFO::SelfTest {
                 if (r.firstStep >= 0.0f) Residue("startDelay", r.firstStep, 1);
                 Residue("arriveError", stop / MO::kDefaultArriveR, 1);
                 auto text = nums(stop);
-                const auto ruled = Movement(r, verdict, text);
+                const auto ruled = Movement(r, verdict, true, text);
                 Part(a_id, r, name, ruled, text);
                 if (r.part == 3) {
                     r.clauses.push_back({ "4b RE-POINT IN FLIGHT", r.mark, std::format("[move] 0x{:08X} RE-POINT IN FLIGHT", a_id), {} });
@@ -483,7 +496,7 @@ namespace MFO::SelfTest {
             if (r.clock > limit) {
                 if (!cur) return Skip(a_id, r, "the order was not live at its time limit: " + nums(v.dist));
                 auto text = "not arrived inside the limit: " + nums(v.dist);
-                const auto ruled = Movement(r, Judge::Leg::Fail, text);
+                const auto ruled = Movement(r, Judge::Leg::Fail, false, text);
                 Part(a_id, r, name, ruled, text);
                 return NextAfterGo(a, r);
             }
@@ -494,7 +507,7 @@ namespace MFO::SelfTest {
             r.blockedOrders += r.blockedOrder ? 1 : 0;
             r.blockedEach.push_back(r.blockedOrder ? 1.0f : 0.0f);
             ++r.part;
-            if (r.part < 4) return PickLeg(a, r);
+            if (r.part < kGoToLegs) return PickLeg(a, r);
             r.heldT = 0.0f;
             Enter(r, At::Radii);
         }
@@ -513,11 +526,11 @@ namespace MFO::SelfTest {
             }
             if (!OrderLive(a_id, r, v, dt)) return;
             if (!r.gen || v.ackGenPending || v.gen != r.gen) return;
-            if (body.down) return Skip(a_id, r, "he was knocked about during the radii check");
+            if (body.down) return SkipRadii(a_id, r, "he was knocked about during the radii check");
             if (ph == APMF_API::kMovePhase_Pending) r.pendT += dt;
             if (Judge::PendingWaits(ph, r.pendT, kT.pendWait)) return;   // published, not yet picked up by his combat thread
             if (ph != APMF_API::kMovePhase_Standing) {
-                if (ph == APMF_API::kMovePhase_Returning && v.displacedCount) return Skip(a_id, r, "his own attack carried him past the leash during the radii check");
+                if (ph == APMF_API::kMovePhase_Returning && v.displacedCount) return SkipRadii(a_id, r, "his own attack carried him past the leash during the radii check");
                 Part(a_id, r, "radii", Judge::Leg::Fail, std::format("phase {} {:.2f}s after the radii-only order (gen {}, dist {:.0f})",
                                                                       APMFBridge::DevPhaseName(ph), r.atT, r.gen, v.dist));
             } else {
@@ -675,7 +688,7 @@ namespace MFO::SelfTest {
                                                         r.walked, r.startD);
                 if (verdict == Judge::Leg::Invalid) return Skip(a_id, r, "there without the travel: " + nums);
                 auto text = nums;
-                const auto ruled = Movement(r, verdict, text);
+                const auto ruled = Movement(r, verdict, true, text);
                 Part(a_id, r, back ? "given back" : "run", ruled, text);
                 r.clauses.push_back({ back ? "back took over" : "run took over", r.mark, TookOver(a_id, r.gen), {} });
                 ++r.orders;
@@ -695,7 +708,7 @@ namespace MFO::SelfTest {
             if (r.clock <= limit) return;
             if (!cur) return Skip(a_id, r, "the order was not live at its time limit: " + nums);
             auto text = "not there inside the limit: " + nums;
-            const auto ruled = Movement(r, Judge::Leg::Fail, text);
+            const auto ruled = Movement(r, Judge::Leg::Fail, false, text);
             Part(a_id, r, back ? "given back" : "run", ruled, text);
             Close(a_id, r, {});
         }
@@ -770,7 +783,7 @@ namespace MFO::SelfTest {
                                                                                                  : "");
             }
             auto       text  = nums + rate;
-            const auto ruled = Movement(r, verdict, text);
+            const auto ruled = Movement(r, verdict, arrived, text);
             Part(a_id, r, "kite", ruled, text);
             if (!rate.empty()) r.summary += rate;   // Part keeps only the head of the numbers
             ++r.orders;

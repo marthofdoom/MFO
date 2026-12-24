@@ -15,6 +15,7 @@ namespace MFO::SelfTest::Repeat {
     void Refused(const char* a_id);                         // the spawn gate refused the run that Started counted
     void Ended(const char* a_id, float a_sec);
     void Leg(const char* a_id, bool a_pass);                // one counted leg (TestsStrict.cpp / TestsStrictOrders.cpp)
+    void Priming(const char* a_id);                         // a run with data but no verdict yet: not an empty run
     void Give(const char* a_id, const std::string& a_why);  // it cannot run here (not served, BLOCKED, the gate's refusal cap)
     void Tick(float a_dt, bool a_running);                  // the progress lines and on-screen messages; a_running = a test run is active
     std::string Progress();                                 // "session N% (legs a/b, c of d tests closed)"

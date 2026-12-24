@@ -90,6 +90,9 @@ namespace MFO::SelfTest::Repeat {
     void Leg(const char* a_id, bool a_pass) {
         if (Is(a_id)) Calc::Leg(g_tally[a_id], a_pass);
     }
+    void Priming(const char* a_id) {
+        if (Is(a_id)) Calc::Priming(g_tally[a_id]);
+    }
     void Give(const char* a_id, const std::string& a_why) {
         if (!Is(a_id) || g_tally[a_id].given) return;
         g_tally[a_id].given = true;

@@ -44,15 +44,19 @@ namespace MFO::SelfTest::Calc {
         }
     };
 
-    // ── THE OWNER'S MOVEMENT PASS RULE (2026-12-23): he set off and came roughly near, even if a swing or a stagger throws him
-    // off after. FAIL = no attempt, or he never came near. A short order (start inside the near mark) also has to halve the way.
+    // ── THE OWNER'S MOVEMENT PASS RULE (2026-12-23: "anything remotely close counts"; about 500 u off is not a lot). He set off and
+    // came roughly near = PASS, even if a swing or a stagger throws him off after. FAIL = no attempt, or he never came near.
     inline constexpr float kNearU = 500.0f, kThereU = 24.0f;   // kThereU: he was there already (the default arrive radius)
+    inline constexpr float kTowardU = 10.0f;                   // an attempt comes at least this much closer (a first real step)
     [[nodiscard]] constexpr bool RoughlyThere(bool a_setOff, float a_startD, float a_bestD) {
         if (a_bestD > kNearU) return false;
         if (a_startD <= kThereU) return true;
-        if (!a_setOff) return false;
-        return a_startD > kNearU || a_bestD <= 0.5f * a_startD + kThereU;
+        return a_setOff && a_startD - a_bestD >= kTowardU;
     }
+    // A move order that ended without ever being under way gets its [no-start] line only after this long (field 2026-12-23: 16 of 17
+    // lines were claims replaced after 253 to 533 ms, nearly all by strict.reorder, which replaces orders on purpose).
+    inline constexpr double kNoStartLogMs = 1000.0;
+    [[nodiscard]] constexpr bool NoStartWorth(double a_waitedMs) { return a_waitedMs >= kNoStartLogMs; }
     inline constexpr float kHitTailSec = 0.5f;   // a stagger's or block recoil's time, and this long after it, is not hold time
 
     // ── SPAWN-GATE REFUSALS of one test. A refusal is about WHERE the follower stands (a passer-by), so the count that closes a test
@@ -139,6 +143,9 @@ namespace MFO::SelfTest::Calc {
         a_t.sec += a_sec;
         a_t.empty = a_t.counted == a_t.atStart ? a_t.empty + 1 : 0;
     }
+    // A run that gave data toward a later verdict (strict.free's first run of a pool): no counted leg, yet not an empty run. MaxRuns and
+    // testSec still bound it.
+    constexpr void Priming(Tally& a_t) { a_t.atStart = -1; }
     constexpr void Leg(Tally& a_t, bool a_pass) {
         ++a_t.counted;
         ++(a_pass ? a_t.passed : a_t.failed);

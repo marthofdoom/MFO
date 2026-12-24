@@ -670,6 +670,22 @@ namespace MFO::SelfTest {
                          kRetestMarker1221, cleared, std::size(kRetestIds1221));
         }
 
+        // CODE RETEST (12-23 bow fix + judge change, review-bow-judges): the stored bound_bow FAILs predate the fix that keeps a conjured bow,
+        // and run.* is now judged by the owner's near rule. strict.* are repeated tests and run every load anyway. Same shape as the markers above.
+        constexpr const char*      kRetestMarker1223 = "_retest.1223";
+        constexpr std::string_view kRetestIds1223[]  = {
+            "bound_bow.held_hand", "bound_bow.fires", "run.backoff", "run.backoff_order", "run.bash", "run.flee", "run.flee_order", "run.ground",
+            "run.hide", "run.hide_order", "run.step" };
+        void ApplyCodeRetest1223() {
+            std::lock_guard lk(g_mx);
+            if (g_results.contains(kRetestMarker1223)) return;
+            std::size_t cleared = 0;
+            for (const auto id : kRetestIds1223) cleared += g_results.erase(std::string(id));
+            g_results[kRetestMarker1223] = { true, 0, "the bound_bow and run.* results were cleared once (conjured bow fix, near-rule judging)", true };
+            spdlog::info("[selftest] code retest {}: cleared {} stale result(s) of {} listed test(s); they run again on this load",
+                         kRetestMarker1223, cleared, std::size(kRetestIds1223));
+        }
+
         // RETIRE a test for this load (the attempt budget, Step::Blocked, or a test the runner can see cannot work here). One WARN line,
         // distinct word, the last reason in it; nothing persisted (the next load tries it again). WORKER-ONLY.
         void Retire(const TestDef* a_def, RE::FormID a_id, const char* a_word, const std::string& a_why) {
@@ -1132,6 +1148,7 @@ namespace MFO::SelfTest {
             ApplyCodeRetest1214c();
             ApplyCodeRetest1214c2();
             ApplyCodeRetest1221();
+            ApplyCodeRetest1223();
             ApplyCodeRetest1207c();   // to add another one-shot retest: a marker + id list like these two, called here
             LogPending("after load", true);
         }

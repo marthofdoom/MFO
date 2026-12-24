@@ -115,6 +115,9 @@ namespace MFO::SelfTest {
             bool  have = false, denyLive = false;
             bool  orderSeen = false;   // an _order test: a strict order stood on him during the run
             RE::NiPoint3 startPos{}, endPos{}, arrivePos{}, prev{};
+            bool         havePoint = false;   // the drive's point (back-off, flee, hide, step) and how near he came to it (2D)
+            RE::NiPoint3 point{};
+            float        startD = 0.0f, bestD = 0.0f;
             bool         haveFoeAt = false;
             RE::NiPoint3 foeAt{};   // where the foe stood when the drive started
             struct Gait { float sec = 0.0f, dist = 0.0f; };
@@ -137,7 +140,8 @@ namespace MFO::SelfTest {
         };
         std::unordered_map<RE::FormID, RunState> g_rstate;
 
-        void Note(Watch& w, RunEv ev, std::string_view road, std::string_view text, bool flag, std::uint32_t handle) {
+        void Note(Watch& w, RunEv ev, std::string_view road, std::string_view text, bool flag, std::uint32_t handle,
+                  const RE::NiPoint3* point) {
             // run.step needs him sneaking first, which only a hide run gives: until one starts, the hide's searches are its own.
             const bool mine = road == w.test->road || (w.test->which == Which::Step && ev == RunEv::Pick && road == "hide" && !w.anyStarted);
             const bool drive = road == "drive";
@@ -170,6 +174,7 @@ namespace MFO::SelfTest {
             case RunEv::Started:
                 if (w.ended) break;   // the first run is the judged one
                 w.started = true;
+                if (point && !w.havePoint) { w.havePoint = true; w.point = *point; }
                 if (w.startAt < 0.0f) w.startAt = w.t;
                 if (w.test->deny && w.pendingDeny) { w.denyFiled = true; w.deny = w.pendingDeny; w.denyAt = w.t; }
                 w.pendingDeny = 0;
@@ -217,6 +222,8 @@ namespace MFO::SelfTest {
                 break;
             }
             }
+            f.near      = w.havePoint && w.have && Calc::RoughlyThere(w.firstStep >= 0.0f, w.startD, w.bestD);
+            f.outOfTime = Judge::OutOfTime(w.endWhy);
             f.onlyPassingRefusals = w.test->which == Which::Bash && Judge::BashUnjudged(w.passing, w.bashFails, w.picked, kR.bashRefusals);
             f.denyExpected     = w.test->deny;
             f.denyFiled        = w.denyFiled;
@@ -256,7 +263,9 @@ namespace MFO::SelfTest {
                                                                   w.denyLive ? "seen" : "NEVER seen", w.denyReleased ? "yes" : "NO"),
                 w.test->deny ? std::format(", attacks begun under it {}", w.attacksDeny) : std::string{}, rs.hands);
             const auto more = w.test->which == Which::Ground ? std::format("; gained {:.0f}u from where the foe stood", Gain(w))
-                              : w.test->which == Which::Bash ? std::format("; passing refusals {}, others {}", w.passing, w.bashFails) : std::string{};
+                              : w.test->which == Which::Bash ? std::format("; passing refusals {}, others {}", w.passing, w.bashFails)
+                              : w.havePoint && w.have ? std::format("; its point {:.0f}u from where he set off, nearest {:.0f}u (near = {:.0f}u)", w.startD, w.bestD, Calc::kNearU)
+                                                      : std::string{};
             if (w.started) {
                 if (w.firstStep >= 0.0f) Residue("startDelay", w.firstStep, 1);
                 if (w.arrivedEv) {
@@ -513,11 +522,12 @@ namespace MFO::SelfTest {
         return it == g_watch.end() ? 0 : it->second.test->families | Bit(Family::Posture);
     }
 
-    void RunNote(RE::FormID a_follower, RunEv a_ev, const char* a_road, std::string_view a_text, bool a_flag, std::uint32_t a_handle) {
+    void RunNote(RE::FormID a_follower, RunEv a_ev, const char* a_road, std::string_view a_text, bool a_flag, std::uint32_t a_handle,
+                 const RE::NiPoint3* a_point) {
         if (g_watches.load(std::memory_order_relaxed) == 0) return;
         std::lock_guard lk(g_wmx);
         const auto it = g_watch.find(a_follower);
-        if (it != g_watch.end()) Note(it->second, a_ev, a_road, a_text, a_flag, a_handle);
+        if (it != g_watch.end()) Note(it->second, a_ev, a_road, a_text, a_flag, a_handle, a_point);
     }
 
     void RegisterRuns() { RegisterEach(std::make_integer_sequence<int, static_cast<int>(kTests.size())>{}); }
@@ -553,10 +563,12 @@ namespace MFO::SelfTest {
                 w.have = true;
                 w.startPos = w.endPos = w.prev = p;
                 if (foe) { w.haveFoeAt = true; w.foeAt = foe->GetPosition(); }
+                if (w.havePoint) w.startD = w.bestD = std::hypot(p.x - w.point.x, p.y - w.point.y);
             }
             if (w.denyFiled && !w.denyReleased && w.t - w.denyAt > 0.5f && e.attackStart) ++w.attacksDeny;
             if (w.ended) continue;
             w.endPos = p;
+            if (w.havePoint) w.bestD = std::min(w.bestD, std::hypot(p.x - w.point.x, p.y - w.point.y));
             if (w.arrivedEv && w.arrivePos == RE::NiPoint3{}) w.arrivePos = p;
             if (e.attackStart) ++w.attacksRun;
             w.shotsRun += w.atk.shots - shots0;
