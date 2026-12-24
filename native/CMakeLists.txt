@@ -249,6 +249,7 @@ if(MFO_DEV_SELFTEST)
         selftest/Measure.cpp
         selftest/MeasureRays.cpp
         selftest/TestsLight.cpp
+        selftest/TestsArea.cpp
         selftest/Repeat.cpp
         selftest/StrictKit.cpp
         selftest/TestsStrict.cpp

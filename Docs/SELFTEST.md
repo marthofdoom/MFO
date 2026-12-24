@@ -110,6 +110,8 @@ Pick order is the order below. **Setup** is what the runner puts in place and re
 | `strict.deny_staff` | deck 12-22 S2 | any follower; a Staff of Firebolt and an iron sword lent; a melee foe; exclusive; needs Harbinger ABI 33 and an enforced ch.17 (else INFO; INFO too if he already carries that staff) | leg A 30 s: sword declared, staff on the deny list. Leg B 30 s: staff declared, denied at second 10. Lines read from APMF.log (`selftest/EquipJudge.h`) | FAIL: 2+ CombatNode refusals, a LOOP line, the staff in hand (leg B: still there 3 s after the deny), the seat ABSENT line, under 5 attack starts with the foe in reach. RETRY (2 redos): no 0x0F NO line, under 15 s of combat |
 | `strict.bow_quiver` | deck 12-22 S1 | any follower; hunting bow + 40 iron arrows lent; an archer foe; exclusive; same Harbinger needs | arrows left undeclared 2 s, then declared: leg 40 s; leg 2 (only when he had no iron arrows of his own) takes them down to 1 and gives 20 while worn | FAIL: the equip line has no count or count=1, or 20 s of clear lane with under 4 releases or a gap over 12 s. RETRY: clear lane under 80%, foe dead or closer than 250 half the leg, no equip line |
 | `light.point` | F5-R1 (iaus-five plan) | none but two light spells lent (out of combat, **peaceful**); any place | section 16: 95 of 100 comparisons of our light sum with the game's own value for the player within 2 points or 5% | FAIL: under 95 even if another line test is assumed. INFO: only the line test differs, no lamp in reach, or REFUSED on this game version |
+| `area.census` | F5-R2 (iaus-five plan) | none (out of combat, **peaceful**) | **INFO**: section 16.2, counts per kind | no spell record read = RETRY |
+| `area.live` | F5-R2 | a one-hander lent and equipped, two light spells lent, a mudcrab; exclusive | a circle cast on him stays where it was cast while he walks 200 units | FAIL: it moved with him; not seen, or he did not walk = RETRY; both circles changed by this load order = BLOCKED |
 | `prog.perk_entries_unique` | 1dfcuabcrqq | none | no entry-point entry live more than once on two reads 2 s apart | FAIL: a duplicate, naming the worst perk |
 | `census.shape_ran` | bbf90fd | none | the shape census reached its totals line at load (`DevShapeCensus`: castable total > 0, buckets > 0) | INFO when `bSpellShapeCensus = 0`; FAIL if it is on and never finished |
 | `census.hidden_perk_ran` | 92604e0 | none | **INFO** with the counts (summaries, treePerksHeld of tree size, held-in-no-tree) once the census summary is logged: BRING THE LIST TO MARTH before card C2 | FAIL when `treePerksHeld = 0` (an invalid census); RETRY when no summary in 90 s |
@@ -429,4 +431,28 @@ OUTDOORS only after something asked for his level (process +0x328). Everybody bu
 [light-grid] y=-150 step=150 | 31 34 40 52 61 - - 18 15
 [light-follow] 000A2C94 where=indoors hour=21.4 game=33.0 age=0.8 npcSum=33.4 playerSum=30.1 agree=1 lamps=4 shadow=2 sneak=0
 [light-why] 000A2C94 spell=00043324 'Candlelight' to=00000014 player fight=0 delivery=self inBook=1 drop=0 road=0 oocRoad=0 stops=D1+D2
+```
+
+### 16.2 `area.census`, `[use-kinds]`, `area.live` (`TestsArea.cpp`), about 20 s and up to 1 min
+
+`area.census` reads the records of every spell somebody casts (spells, powers, shouts; not the parts of other spells, items and abilities), 100 a frame,
+out of combat. `kind=`: **follows** (a cloak, or a stream round himself), **fixed** (a spawned hazard, a wall, a hazard where the shot lands, a rune),
+**instant** (a burst that is over at once), **unknown** with its reason in `why=` (`a-script-decides`, `cloak-without-a-radius`,
+`hazard-without-a-radius`, `spawned-hazard-record-missing`, `wall-without-a-ground-hazard`, `rune-without-a-radius`, `both-follows-and-fixed`). `radius` in
+units; for a cloak without an area it is the magnitude taken as feet (INFERRED). `lasts` in seconds, 0 = no lasting time in the records. All spells are
+counted (`count` lines), at most 40 / 60 / 15 / 40 are listed.
+`[use-kinds]`: every Alteration effect of those spells by what it is for; what fits no need is `rest:archetype=<number>`. At most 6 spells a line.
+
+`area.live`: Guardian Circle, else Circle of Protection, is cast on the follower (it helps, it harms nobody living), a mudcrab is placed so that he
+walks away, and the circle's own reference is watched until he is 200 units off. PASS: it did what its records say. **No cloak is cast**: the ones of the base
+game hurt what stands near; the census counts cloaks that harm nobody, so a later test could take one. The circle ends by its own time. The fight also
+gives the `fight=1` lines of `[light-why]`.
+
+```
+[area-census] spell=0005DD5D 'Flame Cloak' kind=follows why=cloak radius=213 lasts=60 shape=Cloak hostile=1
+[area-census] count fixed:spawned-hazard=9
+[use-kinds] kind=armor spells=6 effects=6 harms=0 lasts=30-120 spell=0005AD5C,0005AD5D
+[area-live] 000A2C94 cast=000E0CCF said=fixed why=spawned-hazard radius=320 lasts=60
+[area-live] 000A2C94 area=FF00123A seen=0.3 lasts=60 radius=15 fromCaster=4
+[area-live] 000A2C94 end said=fixed casterMoved=412 areaMoved=0 age=8.2 seen=1 verdict=confirmed
 ```

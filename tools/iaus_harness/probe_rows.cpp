@@ -1,5 +1,6 @@
 // The rows of the iaus-five measuring slices (native/selftest/*Calc.h). Built and run by run.sh. Every group holds the
 // planted fault the slice was asked for: the row must FAIL on it.
+#include "selftest/AreaCalc.h"
 #include "selftest/LightCalc.h"
 
 #include <cstdio>
@@ -85,10 +86,60 @@ namespace {
         me.selfDelivery = true;
         Check(Why(me) == kD2, "why: at himself only the book's mark is missing");
     }
+
+    void Area() {
+        using namespace MFO::SelfTest::AreaCalc;
+        const auto of = [](const SpellIn& a_s, const Fx& a_f) { return OfSpell(a_s, std::span<const Fx>(&a_f, 1)); };
+        Fx cloak;
+        cloak.cloak = true;
+        cloak.cloakReach = 213.0f;
+        cloak.duration = 60.0f;
+        const Answer c = of({ true, false, false }, cloak);
+        Check(c.kind == Kind::Follows && Near(c.radius, 213.0f) && Near(c.duration, 60.0f), "area: a cloak follows its caster");
+        // THE PLANTED FAULT: a cloak marked fixed. Its area goes where he goes, so the live check contradicts it.
+        const Trace withHim{ true, 400.0f, 390.0f }, stayed{ true, 400.0f, 0.0f };
+        Check(JudgeLive(c.kind, withHim) == Live::Confirmed, "area: the live check confirms a cloak that goes with him");
+        Check(JudgeLive(Kind::Fixed, withHim) == Live::Contradicted, "area, planted: a cloak marked fixed is contradicted");
+        Check(JudgeLive(Kind::Fixed, stayed) == Live::Confirmed && JudgeLive(Kind::Follows, stayed) == Live::Contradicted, "area: a circle that stayed");
+        Check(JudgeLive(Kind::Fixed, { true, 100.0f, 0.0f }) == Live::NotTested && JudgeLive(Kind::Fixed, {}) == Live::NotSeen, "area: no walk, no area = no verdict");
+        Fx noRadius;
+        noRadius.cloak = true;
+        Check(of({ true, false, false }, noRadius).kind == Kind::Unknown, "area: a cloak with no radius is a named unknown");
+        Fx circle;
+        circle.spawnsHazard = circle.hazardRead = true;
+        circle.hazardRadius = 320.0f;
+        circle.duration = 60.0f;
+        circle.hazardLife = 15.0f;
+        Check(of({ true, false, false }, circle).kind == Kind::Fixed && Near(of({}, circle).duration, 15.0f), "area: a spawned hazard is fixed, with its own life");
+        circle.hazardInherits = true;
+        Check(Near(of({}, circle).duration, 60.0f), "area: or the effect's");
+        Fx lost = circle;
+        lost.hazardRead = false;
+        Check(of({}, lost).kind == Kind::Unknown, "area: a hazard whose record is missing is unknown");
+        Fx blast;
+        blast.area = 320.0f;
+        Check(of({}, blast).kind == Kind::Instant && of({ false, false, true }, blast).kind == Kind::Fixed && of({ true, true, false }, blast).kind == Kind::Follows,
+              "area: a burst, a rune and a stream round himself");
+        Fx fire = blast;
+        fire.groundHazard = true;
+        fire.hazardRadius = 64.0f;
+        const Fx both[] = { blast, fire };
+        Check(OfSpell({}, both).kind == Kind::Fixed, "area: a blast that leaves a fire is fixed");
+        const Fx mixed[] = { cloak, circle };
+        Check(OfSpell({ true, false, false }, mixed).kind == Kind::Unknown, "area: follows and stays in one spell is unknown");
+        Fx script = blast;
+        script.script = true;
+        Check(of({}, script).kind == Kind::Unknown && of({}, Fx{}).kind == Kind::None, "area: a script is unknown; no area is none");
+        Check(UseOf(34, 39, false) == Use::Armor && UseOf(34, 39, true) == Use::Rest && UseOf(0, 41, false) == Use::Resist && UseOf(0, 57, false) == Use::Water &&
+                  UseOf(12, -1, false) == Use::Light && UseOf(37, -1, false) == Use::Slow && UseOf(0, 30, true) == Use::Slow && UseOf(0, 30, false) == Use::Rest &&
+                  UseOf(19, -1, false) == Use::Detect && UseOf(21, -1, true) == Use::Paralyse && UseOf(1, 39, false) == Use::Rest,
+              "use: every kind of Alteration effect");
+    }
 }
 
 int main() {
     Light();
+    Area();
     std::printf("probe rows: %d checks, %d failed\n", g_n, g_bad);
     return g_bad ? 1 : 0;
 }

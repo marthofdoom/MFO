@@ -9623,6 +9623,8 @@ movement tests (worker only). `MeasureRays.cpp` = `dev.ray_census`. TO ADD A MEA
 `TestsLight.cpp` = `light.point`: the light at a point, OUR sum over the scene's light lists (the game's function writes a shared light field and is not
 called), its self-check `CheckScene` (exact 1.6.1170 / 1.5.97, bytes, scene object), `LightWhy` (worker) and the session's `[light-follow]` (`LightTick`,
 called from `Runner.cpp`). What breaks: a change to `Actuation::BuffServedAtAlly`, `BuffAimedLightWhy` or the book's `light` flag changes the `[light-why]` answers, not the test.
+`TestsArea.cpp` = `area.census` + `[use-kinds]` (records only; the impact sets come from `Actuation::ClassifyArchetype`) and `area.live` (one helping circle, its hazard
+reference watched). TO ADD a use of an Alteration effect: `AreaCalc.h` `Use` + `UseOf`; an area shape: `Fx` + `OfEffect`.
 **What breaks:** `HitData` is read on the hit's own thread and on 1.6.1170 only (`process->middleHigh->lastHitData`, verified in the executable);
 `strict.free` reads the hit sink's count, which covers only actors the sampler watches (`g_wanted`); `RunNote`'s Started must pass the drive's point (`Concealment.cpp`) or a run is never "near"; a strict leg's counted verdict feeds `Repeat::Leg` (a new verdict path must call it or the test never closes by count, only by runs); a change to a non-repeated test's judging needs a one-shot retest marker in `Runner.cpp` (newest `_retest.1223`);
 `Runner.cpp` orders picks by `Repeat::Rank`. `Frame` is the MAIN thread: it must never call into worker-only state (`cast/`'s `g_castLock` is one);
