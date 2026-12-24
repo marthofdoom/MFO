@@ -5,6 +5,7 @@
 
 #include "selftest/MeasureStats.h"   // RoughlyThere (pure too)
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <initializer_list>
@@ -104,6 +105,15 @@ namespace MFO::SelfTest::Judge {
     inline constexpr std::string_view kEndStepTimeOut   = "he did not reach the step's point in";   // Concealment.cpp; the seconds follow
     // A drive that only ran out of time short of its point: the one production failure the owner's near rule forgives.
     [[nodiscard]] constexpr bool OutOfTime(std::string_view w) { return w.starts_with(kEndPointTimeUp) || w.starts_with(kEndStepTimeOut); }
+
+    // The near rule forgives OutOfTime only for a drive that really carried him (MFO-B1159): melee drift of 12 u is not a back-off.
+    inline constexpr float kCarriedU = 100.0f, kCarriedShare = 0.25f;
+    [[nodiscard]] constexpr bool Carried(float a_startD, float a_bestD) {
+        return a_startD - a_bestD >= (std::min)(kCarriedU, kCarriedShare * a_startD);
+    }
+    // A Stand leg he arrived on and left for good (MFO-B1160): its LAST held sample is over kNearU. A lunge he walks back from is not.
+    // a_lastHeldD < 0 = never held: the nearest distance decides that leg.
+    [[nodiscard]] constexpr bool LeftForGood(float a_lastHeldD) { return a_lastHeldD > Calc::kNearU; }
 
     // The fight or the place ended, not the drive: such an end is never held against it.
     [[nodiscard]] constexpr bool EndSaysNothing(std::string_view w) {

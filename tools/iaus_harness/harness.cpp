@@ -4857,6 +4857,7 @@ static void SelfTestJudgeRows() {
         J::AddFreeRun(none, 0, 15.0f, 0, 15.0f);
         row(J::FreeFight(none, 3.0f, 0.5f) == J::Rate::Unjudged, "free: no baseline is never judged");
     }
+    row(!J::LeftForGood(-1.0f) && !J::LeftForGood(500.0f) && J::LeftForGood(501.0f), "stand: the last held sample over 500u = he left for good");
     // run.* (field 2026-12-23 run.step: point 421u off, ran 179u, stopped because a foe detected him)
     {
         J::RunFacts f;
@@ -4876,6 +4877,13 @@ static void SelfTestJudgeRows() {
         row(J::JudgeRun(f).v == J::Run::Fail, "run: out of time with no attempt: FAIL");
         f.failure = f.outOfTime = false;
         row(J::JudgeRun(f).v == J::Run::Retry, "run: another reason and no attempt: not a PASS");
+        // MFO-B1159: a filed back-off that never carried him (300 -> 288 u) is near by RoughlyThere and still a FAIL
+        f.near = MFO::SelfTest::Calc::RoughlyThere(true, 300.0f, 288.0f);
+        f.failure = true;
+        f.outOfTime = J::OutOfTime("he did not reach the point in 5 s") && J::Carried(300.0f, 288.0f);
+        row(f.near && J::JudgeRun(f).v == J::Run::Fail, "run: out of time and only drifted 12u: FAIL");
+        row(J::Carried(421.0f, 242.0f) && J::Carried(300.0f, 225.0f) && !J::Carried(300.0f, 226.0f) && J::Carried(900.0f, 800.0f) && !J::Carried(900.0f, 801.0f),
+            "run: carried = a quarter of the way or 100u");
     }
     row(J::PendingWaits(1, 0.25f, 2.0f) && !J::PendingWaits(1, 2.5f, 2.0f) && !J::PendingWaits(3, 0.25f, 2.0f), "order: Pending is waited out for 2 s only");
     row(J::LogWhole(5000, 1000, 4000) && !J::LogWhole(5001, 1000, 4000) && !J::LogWhole(900, 1000, 4000), "log: past the cap or shorter than the mark: not judged");

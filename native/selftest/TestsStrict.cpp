@@ -127,6 +127,7 @@ namespace MFO::SelfTest {
             float maxStopError = 0;
             float bestD = 1.0e9f, fromStart = 0, tailT = 0;   // the owner's pass rule; a stagger's / recoil's tail
             int   hitTicks = 0;
+            float lastD = -1.0f;                   // the last held sample (after the arrival); -1 = never held
             // The foe: distance to the spot (a free leg: to him), the time in reach and the swings begun then, whom it targets.
             std::vector<float> foeDist;
             std::map<RE::FormID, float> foeOn;
@@ -411,6 +412,7 @@ namespace MFO::SelfTest {
             }
             s.dist.push_back(d);
             s.maxD = std::max(s.maxD, d);
+            s.lastD = d;
             if (d <= leg.radius) s.insideT += dt;
             if (!s.out && d > leg.radius) { s.out = true; s.outT = 0; s.outMaxAt = 0; s.outMax = d; ++s.excursions; s.outInAttack = attacking; if (attacking) ++s.inAttack; }
             if (s.out) {
@@ -585,9 +587,10 @@ namespace MFO::SelfTest {
                 const bool faults = Judge::OrderFault(s.dropped, r.endWhy, s.genChanges > static_cast<std::uint32_t>(s.repointsN));
                 if (leg.kind == Kind::Stand && !faults) {
                     if (!fail.empty()) note += " [marks missed: " + fail + "]";
-                    fail = there ? std::string{}
-                                 : std::format("{} (nearest {:.0f}u, moved {:.0f}u)", tried ? "he never came near" : "no attempt",
-                                               s.bestD, s.fromStart);
+                    fail = !there ? std::format("{} (nearest {:.0f}u, moved {:.0f}u)", tried ? "he never came near" : "no attempt",
+                                                s.bestD, s.fromStart)
+                           : Judge::LeftForGood(s.lastD) ? std::format("he left the point and did not come back (last {:.0f}u off)", s.lastD)
+                                                         : std::string{};
                     judged = true;
                 } else if ((!leg.judge || leg.info) && !s.dropped && !fail.empty()) {
                     r.summary += (r.summary.empty() ? "(" : "; (") + fail + ") ";
