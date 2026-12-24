@@ -643,8 +643,10 @@ namespace MFO::Config {
     // complete, so there is nothing to do. Degrades to prior behavior on ANY I/O
     // error -- never worse than today.
     //
-    // KEEP kMcmDefaults IN SYNC with out/MCM/Settings/MFO.ini -- it is the sixth
-    // place a new toggle is wired (atomic, parse+reset, both inis, config.json).
+    // KEEP kMcmDefaults IN SYNC with out/MCM/Settings/MFO.ini. A new toggle is wired
+    // in SEVEN places, the list in tools/audit_mcm.py: config.json, settings.ini,
+    // MFO.ini, this table, the ReadFile parse line, the ResetToDefaults line and the
+    // atomic in Config.h. The gate checks the first five.
     void EnsureMcmDefaults() {
         static constexpr std::pair<const char*, const char*> kMcmDefaults[] = {
             { "fRapportRate", "2.000000" },   { "fRapportKill", "1.000000" },

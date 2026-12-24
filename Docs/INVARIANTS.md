@@ -74,9 +74,14 @@ next touch that line.
 
 ## A. Threading and concurrency
 
-**#1 — All engine mutation goes through `SKSE::GetTaskInterface()->AddTask`.**
-Sinks, the frame clock, and board actions only *queue*; the render thread
-only *reads* mutex-guarded snapshots.
+**#1 — All engine mutation happens on the main thread, never in an `AddTask`
+body.** `AddTask` drains on a job worker, not on main (ENGINE_NOTES 0.30, 0.37).
+The road to main is `MainThread::Post` / `RunOrPost` or `EngineOps`; the rules,
+the list of what may still run on the worker and the VR / unverified-build
+exception are #83, and the worker's reads are #84. Sinks, the frame clock and
+board actions only *queue*; the render thread only *reads* mutex-guarded
+snapshots.
+*CORRECTION (2026-12-24):* this rule used to name `AddTask` as the road.
 `INHERITED` (MEO §7, MAO §6).
 
 **#2 — Never mutate a container or `BSSimpleList` while iterating it.**
