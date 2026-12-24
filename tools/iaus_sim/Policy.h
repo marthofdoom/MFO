@@ -143,7 +143,8 @@ namespace Sim {
         if (F.estimates && g_v3.hands && g_mirror && !self.casterMode && sn.self.hit > 0.0f && F.TwoHandWeapon(self)) sn.self.weaponLeftShare = 1.0f;
         std::vector<int> elems;
         for (const auto& e : c.book.entries) if (e.resistAv >= 0 && std::find(elems.begin(), elems.end(), e.resistAv) == elems.end()) elems.push_back(e.resistAv);
-        const Body& pl = F.b[0];
+        const Body& pl = F.b[0]; const bool his = &self == &pl;   // the player's own brain (g_playerFollower): in his party nobody is `the player`, his mates are allies like any other
+        if (his) sn.self.isPlayer = false;
         // G2 Layer 1 (iaus/Candidates.cpp): each foe's GROUP record of him. One foe group in the lab, so every foe carries the same
         // answer, as every member of one group does in the game. Stealth off: not read (Unknown), as before the stealth model.
         const Tri detects = StealthModel() ? (F.GroupDetects(self) ? Tri::Yes : Tri::No) : Tri::Unknown;
@@ -190,7 +191,7 @@ namespace Sim {
             } else if (o.role == Role::Player || o.role == Role::Follower) {
                 Combatant k = o.c; k.dist = Fight::Dist(self, o); k.sight = F.Sees(self, o) ? Sight::Visible : Sight::Occluded; k.sightEngine = k.sight;
                 if (F.estimates) TellEstimate(F, o, k);
-                if (F.estimates) for (const Body& h : F.b) if (&h != &self && h.role == Role::Follower && h.act == Act::Cast && h.hitAt >= 0 && h.actTarget == o.c.id) { const SimSpell* hs = F.SpellOf(h, h.actSpell); if (hs && hs->e.nature == Prune::Nature::Heal) k.beingHealed = true; }
+                if (F.estimates) for (const Body& h : F.b) if (&h != &self && h.ctl >= 0 && h.act == Act::Cast && h.hitAt >= 0 && h.actTarget == o.c.id) { const SimSpell* hs = F.SpellOf(h, h.actSpell); if (hs && hs->e.nature == Prune::Nature::Heal) k.beingHealed = true; }
                 if (o.ctl >= 0) { const Ctl& oc = F.ctl[static_cast<std::size_t>(o.ctl)]; if (oc.gate.spellsOnClass) for (const SimSpell& hs : oc.build->spells) k.healer |= hs.healOther; }
                 sn.allies.push_back(std::move(k));
             }
@@ -206,7 +207,7 @@ namespace Sim {
             fill(sn.self, self); for (Combatant& a : sn.allies) if (const Body* o = F.Find(a.id)) fill(a, *o);
             sn.decastRoad = g_decastRoad; }
         sn.moveAsk = F.move && !g_moveFault->noMoveHeal;   // the movement pass pairs his ranking with places
-        sn.playerId = pl.c.id; sn.currentTargetId = sn.self.targetId; sn.playerTargetId = pl.alive ? pl.c.targetId : 0;
+        sn.playerId = his ? 0u : pl.c.id; sn.currentTargetId = sn.self.targetId; sn.playerTargetId = pl.alive && !his ? pl.c.targetId : 0;
         sn.hasBook = true; sn.book = c.book; sn.buffRoles = SimBuffRoles(c);
         for (std::size_t i = 0; i < sn.book.entries.size(); ++i) {
             SpellEntry& e = sn.book.entries[i]; e.activeOn.clear(); e.cost = Fight::PickCost(c, self, i);
@@ -234,7 +235,7 @@ namespace Sim {
         // another weapon is drawn (the readers then answer fMeleeReach). weaponEdge = one blow (the height line, StrikeReady); comboEdge = the sequence he
         // would start (the attack's range test, the swing gate of PowerAttack / Bash). marth 2026-11-17 supersedes rulings Q68 / Q70 here.
         if (g_learnReach && sn.meleeInRightHand && self.spec->melee.Has()) { sn.weaponEdge = c.reach.BlowEdge(self.c.id, kReachWeapon); sn.comboEdge = c.reach.ComboEdge(self.c.id, kReachWeapon); }
-        sn.mortal = g_followerDeath && g_mortalKnown; sn.regroupRoad = g_regroupRoad; sn.groundRoad = g_groundRoad; sn.bashRoad = g_bashRoad;
+        sn.mortal = (g_followerDeath || his) && g_mortalKnown; sn.regroupRoad = g_regroupRoad; sn.groundRoad = g_groundRoad; sn.bashRoad = g_bashRoad;
         // The held guard (iaus/Candidates.cpp): Harbinger serves ch.31 Block and his hands can block now (MODEL: a melee weapon is drawn).
         // guardHeld = a request of his is out or the guard is up (APMFBridge::BlockHoldLive). --roads block keeps the older lab switch.
         sn.blockRoad = g_blockRoad || (g_t2.block && sn.meleeInRightHand && self.spec->melee.Has());
@@ -438,7 +439,7 @@ namespace Sim {
                 const Body& pl = F.b[0]; if (tg->c.targetId == pl.c.id && pl.c.hp < 0.4f * pl.c.hpMax) ++t.tauntSaves; }
             return Fired::Yes; }
         case Family::Retreat: x.retreatUntil = F.now + TM::retreatSec; return Fired::Yes;
-        case Family::Sneak: x.holdUntil = F.now + TM::pump * static_cast<double>(F.ctl.size()) + 0.05; c.steer = 0; return Fired::Yes;   // the hold row: still and quiet until his next lap
+        case Family::Sneak: x.holdUntil = F.now + TM::pump * static_cast<double>(F.LapTicks(x)) + 0.05; c.steer = 0; return Fired::Yes;   // the hold row: still and quiet until his next lap
         case Family::Disengage: return BeginRun(F, ci, k.f.disengageFlee) ? Fired::Yes : Fired::Declined;
         case Family::GiveGround: { if (!tg || !Fight::Up(*tg)) return Fired::Invalid; if (bodyHeld) return Fired::Declined;
             const float dx = x.c.x - tg->c.x, dy = x.c.y - tg->c.y, l = std::max(1.0f, std::hypot(dx, dy));
@@ -460,7 +461,7 @@ namespace Sim {
             if (subj) ++t.blocks; return Fired::Yes; }
         case Family::Decast: {   // S4: the light is ended at once (MODEL of the G6 call), hands free
             Body* r = F.Find(k.target); if (!r) return Fired::Invalid;
-            const auto n = std::erase_if(r->lit, [&](const Body::Lit& q) { return q.spell == k.form && q.caster != F.b[0].c.id; }); if (!n) return Fired::Invalid;
+            const auto n = std::erase_if(r->lit, [&](const Body::Lit& q) { return q.spell == k.form && (q.caster != F.b[0].c.id || &x == &F.b[0]); }); if (!n) return Fired::Invalid;
             for (Ctl& o : F.ctl) for (std::size_t i = 0; i < o.book.entries.size() && i < o.active.size(); ++i) if (o.book.entries[i].form == k.form) std::erase_if(o.active[i], [&](const auto& a) { return a.first == r->c.id; });
             if (F.trace) std::fprintf(F.trace, "%7.2f  DECAST %s ends the light on %s\n", F.now, x.c.name.c_str(), r->c.name.c_str());
             return Fired::Yes; }
@@ -525,7 +526,7 @@ namespace Sim {
             }
             const std::uint32_t target = hostile ? tg->c.id : (k.target ? k.target : x.c.id);
             // cast/CastOn.cpp:744: past Tuning::occludedClaimReleaseSec of his OWN ray reading the foe occluded the pair is held off while it still reads so, "so the next lap picks another foe, a buff or a reposition"
-            if (g_v4.caststart && hostile) { const auto oi = c.occSince.find(tg->c.id); const float lim = ActiveTuning()->occludedClaimReleaseSec;
+            if (g_v4.caststart && hostile) { const auto oi = c.occSince.find(tg->c.id); const float lim = TableOf(x).occludedClaimReleaseSec;
                 if (lim > 0.0f && oi != c.occSince.end() && F.now - oi->second >= static_cast<double>(lim)) { if (subj) ++t.castOccRelease; return Fired::Declined; } }
             if (g_v4.caststart && hostile && c.CastHeld(k.form, tg->c.id)) { if (subj) ++t.castHeldTurns; return Fired::Declined; }   // SIM V4: held off this fight (cast/CastOn.cpp:470 "offense claim never started this fight: held off"). The picker still ranks it and the refusal COSTS THE TURN, as in the game (review F4)
             if (hostile) {   // cast/Fire.cpp:430: a spell that can never affect this target is passed over, transparently, once the mirror has a verdict
@@ -639,7 +640,7 @@ namespace Sim {
                     if (k.family == Family::Attack) { c.steerNoApproach = false; for (const Combatant& f : sv.sn.foes) if (f.id == k.target) { c.steerNoApproach = f.noApproach; break; } }   // World.h Brain: a foe kept past the cap is shot at, not walked to
                     if (F.trace && (k.family != Family::Attack || d.newDecision)) std::fprintf(F.trace, "%7.2f  IAUS %s: %s%s%s -> %u  score %.3f  (%s, try %zu)\n", F.now, x.c.name.c_str(), std::string(Name(k.family)).c_str(), k.formName.empty() ? "" : " ", std::string(k.formName).c_str(), k.target, s < d.ranked.size() ? d.ranked[0].score : 0.0f, d.verdict == Verdict::Hold ? "hold" : "act", s);
                     if (subj) { ++t.fired; ++t.hist[static_cast<std::size_t>(k.family)]; if (d.newDecision && s == 0) ++t.switches;
-                        t.actSec[static_cast<std::size_t>(k.family)] += k.family == Family::Attack ? TM::pump * static_cast<double>(F.ctl.size()) : k.family == Family::Retreat ? TM::retreatSec : k.family == Family::Sneak ? TM::pump * static_cast<double>(F.ctl.size()) : k.family == Family::Disengage ? 2.0 : std::max(0.0, x.actEnd - F.now);
+                        t.actSec[static_cast<std::size_t>(k.family)] += k.family == Family::Attack ? TM::pump * static_cast<double>(F.Followers().size()) : k.family == Family::Retreat ? TM::retreatSec : k.family == Family::Sneak ? TM::pump * static_cast<double>(F.Followers().size()) : k.family == Family::Disengage ? 2.0 : std::max(0.0, x.actEnd - F.now);
                         if ((k.family == Family::DrinkHealth || k.family == Family::CastHeal) && c.lowSince >= 0 && !c.lowHealed && c.lowHadCand) { c.lowHealed = true; ++t.lowHealed; t.lowHealSecSum += F.now - c.lowSince; } }
                 }
             }
@@ -672,11 +673,22 @@ namespace Sim {
         }
     };
 
+    // THE PLAYER'S BRAIN (g_playerFollower): the follower's own, on the table the game ships, WHATEVER is served beside him: a table under search, the gambit rows, the oracle.
+    // So two arms differ by the followers alone. TO GIVE HIM ANOTHER TABLE: here (and World.h TableOf).
+    [[nodiscard]] inline IausPolicy& PlayerBrain() { thread_local IausPolicy p; p.T = &DefaultTuning(); return p; }
+    // THE ROUND ROBIN, the one place: one follower a tick of the pump. The player takes no tick of theirs (the game's scheduler does not serve him, so a follower waits for no longer than in
+    // the game). His own turn comes as often as a follower's in a party with one more in it: every n + 1 ticks beside n followers (World.h LapTicks).
+    inline void NextFollower(Fight& F) { const int n = static_cast<int>(F.Followers().size()); F.rr = n > 0 ? (F.rr + 1) % n : 0; if (F.PlayerLed() && std::llround(F.nextPump / TM::pump) % F.LapTicks(F.b[0]) == 0) PlayerBrain().Serve(F, F.b[0].ctl); }
+    inline int Pump(Fight& F, Policy& P) {   // -> the follower served, < 0 = it was not time
+        if (!(F.now >= F.nextPump) || F.ctl.empty()) return -1;
+        F.nextPump += TM::pump; const int ci = F.rr; if (static_cast<std::size_t>(ci) < F.Followers().size()) P.Serve(F, ci);
+        NextFollower(F); return ci; }
+
     // Run a fight to its end: the world at 30 Hz, one follower served per pump tick, round-robin.
     inline void RunFight(Fight& F, Policy& P) {
         F.SetArena();   // review F1: the room stands before the first decision
         while (!F.over) {
-            if (F.now >= F.nextPump && !F.ctl.empty()) { F.nextPump += TM::pump; P.Serve(F, F.rr); F.rr = (F.rr + 1) % static_cast<int>(F.ctl.size()); }
+            Pump(F, P);
             P.Window(F);
             F.StepWorld();
         }

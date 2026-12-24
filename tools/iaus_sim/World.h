@@ -19,6 +19,7 @@
 #include "iaus/Reach.h"
 #include "iaus/Estimate.h"    // SIM V3 `burst`: LapGross / BurstReads, the game's own pure lap maths
 #include "iaus/Reposition.h"   // batch I: the spell range, the back-off need, the hidden step (the game's own pure functions)
+#include <span>
 #include <unordered_map>
 #include "iaus_sim/Playstyles.h"
 #include "iaus_sim/Prof.h"      // S1b: the profile switch (SIM_PROF); nothing when off
@@ -472,6 +473,8 @@ namespace Sim {
     // ASSUMPTION inside it: the target's maximum health is the largest health the session's hit lines show for him (no line prints it).
     inline constexpr float kOneHitLine = 0.35f;
 
+    [[nodiscard]] inline const Tuning& TableOf(const Body& x) { return x.role == Role::Player ? MFO::Iaus::DefaultTuning() : *ActiveTuning(); }   // whose table acts for this body: the player keeps the shipped one in every arm (Policy.h PlayerBrain)
+
     struct Fight {
         const Data* D = nullptr;
         Rng R;
@@ -541,6 +544,11 @@ namespace Sim {
         [[nodiscard]] const Body* Find(std::uint32_t id) const { for (auto& x : b) if (x.c.id == id) return &x; return nullptr; }
         [[nodiscard]] static bool Up(const Body& x) { return x.alive && !x.c.downed; }
         [[nodiscard]] Body& Player() { return b[0]; }
+        // THE FOLLOWERS, the subject first. Under g_playerFollower the player's controller is the last of `ctl` and is not among them: what the followers did, had left or cost, and how long their
+        // lap is, reads this. A loop over `ctl` itself is for what every brain needs. b[0].ctl is his controller, < 0 = the script.
+        [[nodiscard]] bool PlayerLed() const { return !b.empty() && b[0].role == Role::Player && b[0].ctl >= 0; }
+        [[nodiscard]] std::span<const Ctl> Followers() const { return { ctl.data(), ctl.size() - (PlayerLed() ? 1u : 0u) }; }
+        [[nodiscard]] long long LapTicks(const Body& x) const { return static_cast<long long>(Followers().size()) + (x.role == Role::Player ? 1 : 0); }   // ticks of the pump between two turns of his (Policy.h NextFollower)
         // SIM V3 (height): 3D between the two origins whenever either stands off the ground (the game's GetPosition().GetDistance,
         // iaus/Candidates.cpp:344). With every z at 0 (v2, or a fight with nobody in the air) it is the 2D value of v2, bit for bit.
         [[nodiscard]] static float Dist(const Body& a, const Body& o) { return a.c.z == 0.0f && o.c.z == 0.0f ? std::hypot(a.c.x - o.c.x, a.c.y - o.c.y) : std::hypot(a.c.x - o.c.x, a.c.y - o.c.y, a.c.z - o.c.z); }
@@ -998,7 +1006,7 @@ namespace Sim {
         [[nodiscard]] float OwnHold(const Body& x) const { const float* m = D->rules.ownTime; const float t = 2.0f * StyleOf(x).def - 1.0f; return std::min(t > 0.0f ? m[1] + (m[2] - m[1]) * t : m[0] + (m[1] - m[0]) * (t + 1.0f), g_ownGuardHold); }
         // Has he something to block with? A shield or a weapon in his hand. A cast or a stream on his left hand takes the block item away, as in the game; so do hands on spells and a drawn bow.
         [[nodiscard]] bool OwnBlocks(const Body& x) const {
-            if (!g_ownGuard || x.role == Role::Player || !x.spec->hasStyle || !(x.spec->shield || x.spec->melee.Has()) || LeftHeld(x)) return false;
+            if (!g_ownGuard || (x.role == Role::Player && x.ctl < 0) || !x.spec->hasStyle || !(x.spec->shield || x.spec->melee.Has()) || LeftHeld(x)) return false;
             if (x.ctl < 0) return true;
             const PostureKind h = ctl[static_cast<std::size_t>(x.ctl)].drawn; return h == PostureKind::Melee || h == PostureKind::Silver;
         }
@@ -1018,7 +1026,7 @@ namespace Sim {
         void OwnGuardStep(Body& x) {
             if (!(now < x.blockUntil)) return;
             if (x.act != Act::Block) { x.blockUntil = now; return; }
-            if (x.actIaus || x.role == Role::Player) return;
+            if (x.actIaus || (x.role == Role::Player && x.ctl < 0)) return;
             const Ctl* c = x.ctl >= 0 ? &ctl[static_cast<std::size_t>(x.ctl)] : nullptr; const Body* tg = Find(c && c->steer ? c->steer : x.c.targetId); const float* m = D->rules.ownStop;
             if (!tg || !Up(*tg) || Dist(x, *tg) > m[0] + (m[1] - m[0]) * StyleOf(x).def + Reach(*tg)) x.blockUntil = x.actEnd = now;
         }
@@ -1070,7 +1078,7 @@ namespace Sim {
             // SIM V3 (blockdir): the guard covers an arc in front of him (InArc). Every melee blow a foe lands on the subject is tallied by what it met.
             const bool guardUp = now < d.blockUntil && !ranged, inArc = !g_v3.blockdir || InArc(d, a);
             if (d.ctl == 0 && !ranged && a.role == Role::Foe) { ++t.inc; if (guardUp && inArc) ++t.incGuard; else if (guardUp) ++t.incArc; else ++t.incDown; }
-            if (g_ownGuard && !ranged && (d.ctl >= 0 || d.role == Role::Foe) && (d.spec->shield || d.spec->melee.Has())) {   // how often a blow finds a guard, by what he holds
+            if (g_ownGuard && !ranged && ((d.ctl >= 0 && d.role != Role::Player) || d.role == Role::Foe) && (d.spec->shield || d.spec->melee.Has())) {   // how often a blow finds a guard, by what he holds
                 const std::size_t k = (d.ctl >= 0 ? 0u : 3u) + (d.spec->shield ? 0u : d.spec->melee.TwoH() ? 1u : 2u); ++t.metN[k]; if (guardUp && inArc) ++t.metG[k]; }
             if (guardUp && inArc) {
                 const bool shieldUp = ShieldUp(d); blockedFrac = BlockShare(d, power); blocked = true;
@@ -1220,8 +1228,8 @@ namespace Sim {
                 if (x.role == Role::Foe && !GroupHas(o)) continue;   // the target selector admits only a target its group knows and has not lost
                 float s = 1000.0f / (Dist(x, o) + 300.0f);
                 if (o.c.id == x.lastAttacker) s *= 1.8f;
-                if (x.role == Role::Foe && o.role == Role::Player) s *= 1.25f;
-                if (x.role == Role::Player) s *= 1.0f + (1.0f - o.c.hp / std::max(1.0f, o.c.hpMax));   // the player model finishes what it started
+                if (x.role == Role::Foe && o.role == Role::Player && o.ctl < 0) s *= 1.25f;   // no source: a player who is one more follower is picked like one
+                if (x.role == Role::Player && x.ctl < 0) s *= 1.0f + (1.0f - o.c.hp / std::max(1.0f, o.c.hpMax));   // the player model finishes what it started
                 if (o.c.outOfMeleeReach && !x.spec->ranged.Has() && x.spec->spells.empty()) s *= 0.1f;
                 s *= RU(x, 10, 0.85f, 1.15f);
                 if (s > bs) { second = best; bs2 = bs; bs = s; best = &o; } else if (s > bs2) { bs2 = s; second = &o; }
@@ -1337,8 +1345,8 @@ namespace Sim {
             if (x.ctl >= 0 && kind != Act::Bash) { Ctl& c = ctl[static_cast<std::size_t>(x.ctl)]; c.atkWin[c.atkAt] = power ? 1 : 0; c.atkAt = (c.atkAt + 1) % 8; c.atkN = std::min(8, c.atkN + 1); }   // ch.18: one STARTED attack
             Action(x, w.anim == 2 ? dg.soundSilent : dg.soundNormal);   // MODEL: a dagger's detection sound level is Silent, any other swing Normal
             if (move && x.ctl >= 0 && g_road == Road::Strict) StrictLunge(*this, x, tg, power);
-            // the defender may read the swing and block it (MODEL: 0.20 x defensive mult, + 0.25 with a shield). Under g_ownGuard the player model only: everyone else's AI asks for itself (OwnGuard)
-            if (kind != Act::Bash && (!g_ownGuard || tg.role == Role::Player) && Up(tg) && !Busy(tg) && tg.spec->hasStyle && (tg.spec->shield || tg.spec->melee.Has()) && !tg.rangedMode && !tg.casterMode && tg.c.targetId == x.c.id) {
+            // the defender may read the swing and block it (MODEL: 0.20 x defensive mult, + 0.25 with a shield). Under g_ownGuard the scripted player only: everyone else's AI asks for itself (OwnGuard)
+            if (kind != Act::Bash && (!g_ownGuard || (tg.role == Role::Player && tg.ctl < 0)) && Up(tg) && !Busy(tg) && tg.spec->hasStyle && (tg.spec->shield || tg.spec->melee.Has()) && !tg.rangedMode && !tg.casterMode && tg.c.targetId == x.c.id) {
                 const float p = std::clamp(0.20f * StyleOf(tg).def + (tg.spec->shield && !LeftHeld(tg) ? 0.25f : 0.0f), 0.0f, 0.75f);
                 if (RP(tg, 13, p) && CanGuard(tg, &x)) { tg.act = Act::Block; tg.blockUntil = x.hitAt + 0.15; tg.actEnd = tg.blockUntil; tg.c.blocking = true; }
             }
@@ -1428,7 +1436,7 @@ namespace Sim {
         [[nodiscard]] float CostOf(const Body& x, const SimSpell& s, std::size_t i) const {   // i = its place in his spec's list: his own cost perks (they are in the engine's price of an NPC's cast)
             if (g_costCurve != 1) return s.e.cost;
             const float perk = x.spec->PerkOf(i), sk = x.spec->Skill(s.EngSchool());
-            return x.role == Role::Player ? std::max(0.0f, s.EngBase() * CurveOf(PlayerCurve(D->rules), s.EngSchool(), sk) * perk) : EngineCost(D->rules, s, sk, perk); }
+            return x.role == Role::Player ? PlayerCost(D->rules, s, sk, perk) : EngineCost(D->rules, s, sk, perk); }
         static void RepriceBook(Ctl& c, const Body& x) { if (!LabCosts()) for (std::size_t i = 0; i < c.book.entries.size(); ++i) c.book.entries[i].cost = PickCost(c, x, i); }
         // The gates refuse a cast that would end below the reserve floor (cast/DirectTarget.cpp:51 and its siblings).
         [[nodiscard]] static bool UnderReserve(const Body& x, float cost) { return g_reserve > 0.0f && x.c.mp - cost < g_reserve * x.c.mpMax; }
@@ -1803,7 +1811,7 @@ namespace Sim {
                 else if (!inAir && now >= x.groundUntil) { if (g_v3.height) TakeOff(x); else { x.c.outOfMeleeReach = true; x.airUntil = now + 12; } }
             }
             Ctl* c = x.ctl >= 0 ? &ctl[static_cast<std::size_t>(x.ctl)] : nullptr;
-            if (x.role == Role::Player && x.potions > 0 && x.c.hp < 0.35f * x.c.hpMax) {   // the player model drinks (MODEL: 40% of his health, 1 s)
+            if (x.role == Role::Player && !c && x.potions > 0 && x.c.hp < 0.35f * x.c.hpMax) {   // the player model drinks (MODEL: 40% of his health, 1 s)
                 --x.potions; Heal(x, 0.4f * x.c.hpMax, nullptr, false); x.act = Act::Drink; x.actEnd = now + 1.0; x.hitAt = -1; return; }
             // flee (a fear effect, or low health for the unconfident)
             Body* threat = nullptr; { float bd = 1e9f; for (auto& o : b) if (Up(o) && o.Party() != x.Party()) { const float d = Dist(x, o); if (d < bd) { bd = d; threat = &o; } } }
@@ -2110,7 +2118,7 @@ namespace Sim {
                 // SIM V4 `caststart` (cast/CastOn.cpp:748, Tuning::occludedClaimReleaseSec `t.occClaimRelease`): an offense claim whose target his own ray
                 // has read occluded for that long is RELEASED so the hand can serve a target he sees. The age is the picker's own (Ctl::occSince, his laps).
                 if (g_v4.caststart && x.ctl >= 0 && x.act == Act::Cast && x.actIaus && x.hitAt >= 0 && !x.castStarted && x.actTarget != x.c.id) { const Ctl& oc = ctl[static_cast<std::size_t>(x.ctl)];
-                    const SimSpell* os = SpellOf(x, x.actSpell); const auto it = oc.occSince.find(x.actTarget); const float lim = ActiveTuning()->occludedClaimReleaseSec;
+                    const SimSpell* os = SpellOf(x, x.actSpell); const auto it = oc.occSince.find(x.actTarget); const float lim = TableOf(x).occludedClaimReleaseSec;
                     if (os && lim > 0.0f && (os->e.nature == Prune::Nature::Offense || os->e.nature == Prune::Nature::Control) && it != oc.occSince.end() && now - it->second >= static_cast<double>(lim)) {
                         x.hitAt = -1; x.actEnd = now; if (x.ctl == 0) ++t.castOccRelease;
                         if (trace) std::fprintf(trace, "%7.2f  OCCLUDED RELEASE %s: %s on a target out of his sight for %.1f s\n", now, x.c.name.c_str(), os->e.name.c_str(), now - it->second); } }

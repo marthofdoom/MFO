@@ -100,8 +100,8 @@ namespace Sim {
         m.c.kind = static_cast<int>(k);
         std::vector<float> run; for (const Body* o : foes) run.push_back(o->spec->run); std::sort(run.begin(), run.end()); m.ratio = run[run.size() / 2] / std::max(1.0f, s.spec->run); m.c.speed = m.ratio < 0.92f ? 0 : m.ratio > 1.1f ? 2 : 1;
         const std::size_t n = foes.size() + 0; m.c.count = n == 1 ? 0 : n <= 3 ? 1 : 2;
-        bool tank = false, heal = false, bow = false; for (std::size_t i = 1; i < F.ctl.size(); ++i) { const Ctl& c = F.ctl[i]; if (c.drawn == PostureKind::Bow) bow = true; else if (c.gate.spellsOnClass) heal = true; else tank = true; }
-        m.c.party = F.ctl.size() == 1 ? 0 : tank ? 1 : heal ? 2 : 3; (void)bow;
+        bool tank = false, heal = false, bow = false; for (std::size_t i = 1; i < F.Followers().size(); ++i) { const Ctl& c = F.ctl[i]; if (c.drawn == PostureKind::Bow) bow = true; else if (c.gate.spellsOnClass) heal = true; else tank = true; }
+        m.c.party = F.Followers().size() == 1 ? 0 : tank ? 1 : heal ? 2 : 3; (void)bow;
         const float pd = Fight::Dist(s, F.b[0]); m.c.player = F.now < F.b[0].retreatUntil ? 2 : pd > 500.0f ? 1 : 0;
         // the ground between them, from the mesh
         const EQ::View v = EnvViewOf(F); const EQ::Vec3 from{ s.c.x, s.c.y, s.c.z }, to{ foes[0]->c.x, foes[0]->c.y, foes[0]->c.z }; const std::int32_t t0 = s.nav.tri; EQ::Vec3 on;
@@ -235,7 +235,7 @@ namespace Sim {
             // ONE SCENARIO IS ONE FIGHT (builds, foes, places, who is on whom); fight f is the same one with other luck, the same for every arm
             { const std::uint64_t luck = Fight::Mix64(fseed ^ (0x9E3779B97F4A7C15ull * static_cast<std::uint64_t>(f + 1)) ^ (o.null ? 0xC2B2AE3D27D4EB4Full * (a + 1) : 0ull)); F.R.g.seed(luck); F.V.g.seed(Fight::Mix64(luck + 1)); F.avSeed = Fight::Mix64(luck + 2); }
             IausPolicy P; P.T = ActiveTuning(); OraclePolicy OP; OP.cfg = oc; OP.iaus.T = ActiveTuning(); Policy& pol = o.oracle ? static_cast<Policy&>(OP) : static_cast<Policy&>(P);
-            while (!F.over) { if (F.now >= F.nextPump && !F.ctl.empty()) { F.nextPump += TM::pump; pol.Serve(F, F.rr); F.rr = (F.rr + 1) % static_cast<int>(F.ctl.size()); } pol.Window(F); F.StepWorld(); }
+            while (!F.over) { Pump(F, pol); pol.Window(F); F.StepWorld(); }
             used = o.null ? 1.0 : F.t.upSec > 0 ? F.t.strictSec / F.t.upSec : 0.0; ns += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count(); ++played; return Utility(F); };
         auto work = [&]() { for (;;) { const int j = next.fetch_add(1); if (j >= jobs) return; const int s = j / static_cast<int>(C); const std::size_t ci = static_cast<std::size_t>(j) % C; if (!o.cls.empty() && o.cls != kModeClasses[ci]) continue;
             const Cell cell = cellOf(s); const SimEnv* place = s >= o.n ? g_envPool.draw[static_cast<std::size_t>((s - o.n) / kMK) % places] : nullptr; ModeResult& r = res[static_cast<std::size_t>(j)]; std::array<std::vector<double>, A> u; for (std::size_t a = 0; a < A; ++a) r.up[a] = o.null || ModeServed(kModeArms[a]);

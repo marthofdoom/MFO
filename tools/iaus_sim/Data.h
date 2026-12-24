@@ -183,7 +183,7 @@ namespace Sim {
     inline int   g_blockStamina = 0, g_posture = 1, g_guardBreak = 0;
     inline bool  g_guardRefuse = true;   // guardBreak without its refusal: his own AI raises a guard it cannot pay for, the rest stands. The gear round's third blocking model (MFO-B1122), --no-guard-refusal
     inline float g_blockStaggerTerm = 0.0f;
-    // A FIGHTER'S OWN GUARD (iaus-sim-v4.md 36.7), followers and foes alike; the player model is a person, his is the lab's. 0 = lab: a roll of the lab's own when a foe's swing starts at an idle
+    // A FIGHTER'S OWN GUARD (iaus-sim-v4.md 36.7), followers and foes alike; the scripted player keeps the lab's (g_playerFollower off). 0 = lab: a roll of the lab's own when a foe's swing starts at an idle
     // man, up until that blow. 1 = engine: before he chooses his own blow his AI may raise his guard first (World.h OwnGuard, one place). PROVEN by reading 1.6.1170, not seen running:
     //   the chance (0x1408dce60) = lerp(fCombatBlockChanceMin, Max, the style's defence) x (a shield in hand ? 1 : fCombatBlockChanceWeaponMult); the start test (0x14086ae30): the target
     //   fights hand to hand, faces him, is not blocking and not backing off; the time (0x1408dcfe0) = fCombatBlockTimeMin / Mid / Max by the same defence; it ends early past the stop distance (0x1408dcf50).
@@ -191,6 +191,18 @@ namespace Sim {
     // g_ownGuardAsk seconds his last blow took (at least once), before the next one. g_ownGuardHold caps the time (8 s at defence 0.5 on Vanilla and Tuxborn is a ceiling nobody was seen to
     // reach). The two are fitted to the Deck (2026-12-22): 5 to 9% of the melee blows on a classless two-handed follower meet a guard.
     inline int   g_ownGuard = 0;
+    // THE PLAYER IS ONE MORE FOLLOWER (iaus-sim-v4.md 39; the owner, 2026-12-23). false = the lab's script of before: weapons only, 80 arrows, four potions at 35 % of his health, no brain.
+    // true: built, dressed, given spells, guarded and controlled as a classless follower mate is, by the same code (Setup.h MakeFollower), on the shipped table in every arm (Policy.h PlayerBrain).
+    // WHAT STAYS HIS, facts of the game only. TO ADD ONE: a line here and in section 39.
+    //   the difficulty multipliers      a hit on him and a hit of his (World.h Physical, the spell twin, Poise)     the engine applies them to the player reference
+    //   the resistance cap              World.h ResistOf          fPlayerMaxResistance reads a player target only
+    //   the stagger immunity            World.h Stagger           the posture mod's own figure for the player (PoiseRules::immunePc)
+    //   his spell price curve           PlayerCost, SpellPrices   the engine prices his casts on the player's skill curve, so nothing is topped up afterwards
+    //   his death ends the fight        World.h Down              a player has no downed state; his brain knows it (Policy.h MakeSnapshot sn.mortal)
+    //   nobody leads him                Setup.h MakeFollower      the pursuit leash is measured from the player: he has none
+    //   he is not one of the followers  Fight::Followers          Dynamic Follower Scaling, a lap of the pump and every number of the report count the followers
+    //   some hazards hurt only him      World.h HazardStep        the record's own flag
+    inline bool  g_playerFollower = false;
     inline float g_ownGuardHold = 2.5f, g_ownGuardAsk = 0.75f;
     // THE GAME'S NUMBERS a fight reads (native/Config.h, one INI key each; the row in shipped/ship_rows.py names it, `ship_table.py --check` fails when one moves).
     // The start values are the game's of today, so they are the same in every mode. TO ADD ONE: a line here, its reader, its row, its line in Ship.h kSwitches.
@@ -504,9 +516,12 @@ namespace Sim {
     // (the extract does not hold them; 0 / 3 / 5 auto-calc spells of Vanilla / Tuxborn / LoreRim have one beside a number that would count).
     [[nodiscard]] inline double EffectCost(double base, double mag, double dur, bool conc) { return std::max(0.0, base) * std::pow((conc || dur < 1.0 ? 1.0 : dur * 0.1) * std::max(1.0, mag), 1.1); }
 
+    // The same for a cast of the PLAYER's: his curve, whoever asks (World.h CostOf, SpellPrices).
+    [[nodiscard]] inline float PlayerCost(const Rules& r, const SimSpell& s, float skill, float perk = 1.0f) { return std::max(0.0f, s.EngBase() * CurveOf(PlayerCurve(r), s.EngSchool(), skill) * perk); }
     // A follower's two numbers. labCost = the lab's own (Load.h costOf). The conditions for the player's price are Compute's, one by one.
     struct Prices { float engine = 0, charge = 0; };
-    [[nodiscard]] inline Prices SpellPrices(const Rules& r, const SimSpell& s, float skill, float perk, float labCost) {
+    [[nodiscard]] inline Prices SpellPrices(const Rules& r, const SimSpell& s, float skill, float perk, float labCost, bool player = false) {
+        if (player && g_costCurve == 1) { const float c = PlayerCost(r, s, skill, perk); return { c, c }; }   // the engine takes the player's price at once: there is nothing to top up
         Prices p; p.engine = g_costCurve == 1 ? EngineCost(r, s, skill, perk) : labCost; p.charge = p.engine;
         const int sc = g_costCurve == 1 ? s.EngSchool() : s.school;
         if (!g_costParity || !CurveReads(sc)) return p;

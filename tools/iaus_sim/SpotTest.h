@@ -428,7 +428,7 @@ namespace Sim {
     inline int RunSpotTests(const Data& D, const std::vector<SimClass>& classes, std::uint64_t seed, int threads) {
         const std::vector<SimClass> t1(classes.begin(), classes.begin() + 3); const std::vector<Scenario> all = AllScenarios(true, true, true); const int N = g_spotFights; int fails = 0, checks = 0;
         const Tuning* base = ActiveTuning(); const char* traced = std::getenv("SIM_SPOTTRACE");   // <case name>:<arm 0|1>:<fight>: one event trace (--threads 1)
-        const std::vector<SpotCase> cases = SpotCases();
+        const std::vector<SpotCase> cases = SpotCases(); const bool led = g_playerFollower; g_playerFollower = false;   // a scene puts the player on his mark and holds him there (AllStatues, stage: who has a controller is a follower): a prop, not a fighter
         const char* only = std::getenv("SIM_SPOTCASE");   // a scenario name's beginning: that one alone (diagnostics)
         for (const SpotCase& c : cases) { if (only && std::strncmp(c.name, only, std::strlen(only))) continue;
             const Scenario* sc = nullptr; for (const Scenario& s : all) if (!std::strcmp(s.name, c.scenario)) sc = &s; if (!sc) { std::printf("SPOT-TEST %s: no scenario %s\n", c.name, c.scenario); return 2; }
@@ -440,7 +440,7 @@ namespace Sim {
                     Fight F = BuildFight(D, fs, t1); F.SetArena(); if (c.setup) c.setup(F); if (traced && std::string(traced) == std::string(c.name) + ":" + char('0' + arm) + ":" + std::to_string(f)) F.trace = stdout;
                     IausPolicy P; P.T = &t; SpotProbe& p = res[static_cast<std::size_t>(f)];
                     while (!F.over && F.now < c.sec) {
-                        if (F.now >= F.nextPump && !F.ctl.empty()) { F.nextPump += TM::pump; P.Serve(F, F.rr); F.rr = (F.rr + 1) % static_cast<int>(F.ctl.size()); }
+                        Pump(F, P);
                         if (c.script) c.script(F);
                         F.StepWorld(); if (F.move && c.watch) c.watch(F, p); } } };
                 { std::vector<std::thread> th; for (int i = 0; i < std::max(1, threads); ++i) th.emplace_back(work); for (auto& x : th) x.join(); }
@@ -448,7 +448,7 @@ namespace Sim {
                 std::printf("SPOT-TEST %-28s %-18s %s  %s%s\n", c.name, arm ? (c.off ? std::string(c.fault) + " zeroed" : std::string("fault ") + c.fault).c_str() : "the pass", ok ? (arm ? "FAILS AS IT MUST" : "HOLDS") : (arm ? "*** STILL HOLDS" : "*** DOES NOT HOLD"), o.c_str(), c.scripted && !arm ? "  [scripted ranking]" : "");
             }
             g_v4.light = light0; g_decastRoad = decast0; g_residue = residue0; g_moveCaps = caps0; ActiveTuning() = base; }
-        g_road = Road::Off; g_moveFault = &kMoveFaults[0];
+        g_road = Road::Off; g_moveFault = &kMoveFaults[0]; g_playerFollower = led;
         std::printf("SPOT-TESTS %s: %zu scenarios, %d checks, %d failed\n", fails ? "FAIL" : "PASS", cases.size(), checks, fails);
         return fails ? 1 : 0;
     }

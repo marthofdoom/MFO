@@ -124,7 +124,7 @@ namespace Sim {
                 const Pick p = Cond(F, c, x, r); if (!p.ok) continue;
                 Candidate k; Family fam = Family::kCount; bool fired = false;
                 auto fire = [&]() { const Fired fr = Fire(F, ci, k); if (fr == Fired::Yes) { fired = true; if (subj) { ++t.fired; ++t.hist[static_cast<std::size_t>(k.family)];
-                            t.actSec[static_cast<std::size_t>(k.family)] += k.family == Family::Attack ? TM::pump * static_cast<double>(F.ctl.size()) : std::max(0.0, x.actEnd - F.now); } } };
+                            t.actSec[static_cast<std::size_t>(k.family)] += k.family == Family::Attack ? TM::pump * static_cast<double>(F.Followers().size()) : std::max(0.0, x.actEnd - F.now); } } };
                 if (r.act == "act.attack") { if (!p.foe || c.steer == p.foe->c.id) continue; k.family = Family::Attack; k.target = p.foe->c.id; fire(); }
                 else if (r.act == "act.power_attack") { if (!p.foe) continue; k.family = Family::PowerAttack; k.target = p.foe->c.id; fire(); }
                 else if (r.act == "act.taunt") { if (!g_taunt || !p.foe || F.now < p.foe->tauntUntil || !(c.drawn == PostureKind::Melee || c.drawn == PostureKind::Silver)) continue;

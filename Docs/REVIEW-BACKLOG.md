@@ -5339,3 +5339,15 @@ F14 SEV-5 Times count menu pauses (steady clock) in [push] ms and [no-start] wai
 
 ### MFO-B1155 SEV-4/5 (review-tuner-gear.md findings 9 to 13, against f9814448) leftovers of the Gear value card
 (9) a round whose stages come in another order, or without a gear stage, shows the wrong part as working. (10) the percent dips for a moment after Continue. (11) "can go into your game" also shows where there is no button for it. (12) the trial run is not named and its scale is not explained. (13) the expert tab warns about a held round but does not refuse it. From the fix round (8953806c): the last checks log nothing until they end, so a round continued there shows no time left for hours; of two bonuses that could not be separated only one is marked.
+
+### MFO-B1148 done on `feat/player-as-follower` (2026-12-23): the simulator's player is one more follower
+Ship switch `playerFollower`, `iaus-sim-v4.md` 39. The entry itself is on main. B1144's note holds: he wears the shipped table's pick in every arm.
+
+### MFO-B1156 SEV-3 (review-player-as-follower.md F1, F2, F3, against afd07137) the companions change between the arms of a comparison. BEFORE round 1
+`tools/iaus_sim/Policy.h:684`, `Setup.h:245 :411 :494`: every other follower is served by the policy under test (shared `--set` values, weights, T1 curves), the player by the compiled table (`Policy.h:679`). Owner's ruling: only the measured follower changes. All companions, the player among them, play the base arm's table in both arms. With it: one test row each for his kit, spell price after dressing, stagger, difficulty, package, and his decisions inside an oracle rollout.
+
+### MFO-B1157 SEV-4 (review-player-as-follower.md F4) `beingHealed` has no writer in the game
+`tools/iaus_sim/Policy.h:194` fills it, `native/` declares and reads it but never writes it, so the game never sees a heal on its way. A native writer, or drop it in the simulator. Before round 2.
+
+### MFO-B1158 SEV-5 (review-player-as-follower.md F5, F6) small ones
+`World.h:890` the player's burst windows read the searched table (1 of 48 fights at one extreme value); `World.h:1216` stale comment "not decoded" (TAUNT-DESIGN 1.3); `Policy.h:543` the double-heal tally leaves out his heals.
