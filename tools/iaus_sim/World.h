@@ -2178,7 +2178,7 @@ namespace Sim {
                 if (pressed && c0.pressureSince < 0) c0.pressureSince = now; if (!pressed) c0.pressureSince = -1;
                 t.mpSum += s0.c.mpMax > 0 ? s0.c.mp / s0.c.mpMax : 1; t.hpSum += s0.c.hp / std::max(1.0f, s0.c.hpMax); t.spSum += s0.c.spMax > 0 ? s0.c.sp / s0.c.spMax : 1; ++t.resN;
                 if (c0.gate.spellsOnClass && Up(s0)) { float cheapest = 1e9f; for (const auto& e : c0.book.entries) if (e.source == SpellSource::Spell && e.cost > 0 && e.drop == Prune::Drop::Keep) cheapest = std::min(cheapest, e.cost); if (cheapest < 1e8f && s0.c.mp < cheapest) t.mpDrySec += TM::dt; } }
-            if (!lean) FoeMeter(*this, TM::dt);
+            if (!lean && (g_foeTarget || g_foeMeter)) FoeMeter(*this, TM::dt);
             now += TM::dt;
             if (!anyFoe && late.empty()) { over = true; t.won = true; }
             else if (!pl.alive || !anyParty) { over = true; t.lost = true; }
