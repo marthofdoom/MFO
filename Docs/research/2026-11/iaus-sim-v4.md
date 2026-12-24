@@ -3434,3 +3434,35 @@ The switch off against on, `--ship game`, the shipped live table, 128 paired see
 | | mage | 127.3 | 128.1 | +0.8 (0.6) | +0.1 (0.4) | 0.0 (0.4) |
 
 He is a better companion where fights are hard, most of all beside a melee follower. Other followers go down more often (LoreRim 0.08 to 0.20 a fight, Tuxborn 0.02 to 0.05): foes no longer prefer him. Nothing was tuned against this. A J from before this switch is not comparable with one after it.
+
+## 40. A foe chooses his target as the game does (slice F1, branch `feat/foe-target`, 2026-12-23)
+
+Switch `foeTarget`, `lab` or `engine`, `lab` in every mode. One later commit flips all foe rules together. The table, the addresses and the marks: `tools/iaus_sim/FoeAi.h`, printed by `--foe-rules`.
+
+### 40.1 The rule, read on 1.6.1170 and 1.5.97
+
+A foe scores everybody his group knows, about once a second, 3 s after a change. The best score wins.
+
+| Term | Value | Mark |
+|---|---|---|
+| He sees him: line of sight on the last detection pass, under 2 s old | +1000 | READ |
+| Not in sight now, but his current target and seen under 2 s ago | +1000 | READ |
+| In his view cone | +100 | READ |
+| His current target | +100 | READ |
+| Both hold a melee weapon or nothing, or neither does | +100 | READ |
+| Nearness, nothing from 2048 units on | up to +1000 | READ |
+| Others already attack him | a number nothing writes | INFERRED 0 |
+| No way into reach, for one without a bow or spell | -2000 | value READ, the test INFERRED |
+| Fleeing | -500 | READ |
+
+**Who hit him is not in it.** `TAUNT-DESIGN.md` 1.3 INFERRED that the record behind the first +1000 (`0x68F7A0`) is a hit record, and the plan was built on that. It is the detection state of the pair: `0x7B1AF0` (42760) fills it from the outputs of `CalculateDetection` (+0x15 line of sight, +0x14 view cone, +0x18 last in sight, +0x38 last pass), called by the detection job (`0x7B0DD3`), by `ForceDetect` (`0x68FB12`) and by `0x80CF30`. So in an open place, where he sees everybody, a foe goes for the nearest and leaves him only for one more than 205 units nearer. A blow draws nobody.
+
+Not seen running. A Deck log of target changes with distance and age of the last hit settles it.
+
+### 40.2 What stands in front of it
+
+A taunt or an order names the target; the selector runs on underneath, so its own pick is back when the pin ends. Aversion works where Harbinger does it: when an ask lands on the claimant, the scorer's next best is taken. `--disengage-dnd` makes the foe ask at once. A scenario that opens with the foes on one man gives them a current target, no longer 6 to 8 s on him.
+
+### 40.3 Stand-ins
+
+The group's list order is the fight's. A foe whose group has lost everybody has no target, as before: how he searches is unread. The encounter zone test is not modelled. The path test is: off the ground, or on a floor no link joins to his.

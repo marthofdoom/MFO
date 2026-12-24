@@ -4,7 +4,7 @@
 // One table (kFoeRules), one switch and one function per rule. Each function is the transcription of ONE engine function, whose 1.6.1170 address and Address Library id stand in its row.
 // Marks:  READ = disassembled, a path that exists and not one that was seen running.  INFERRED = a reading of what a read part means.  MODEL = the simulator's own stand-in.
 //
-// TO ADD A RULE: a row in kFoeRules (and its terms in kFoeTerms), its function below, its switch in Data.h, its line in Ship.h kSwitches and in shipped/ship_rows.py MODEL, a block in ShipTest.h.
+// TO ADD A RULE: a row in kFoeRules (and its terms in kFoeTerms), its function below, its switch in Data.h, its line in Ship.h kSwitches and in shipped/ship_rows.py MODEL, a block in FoeTest.h.
 // The settings a rule reads are named in its row: Load.h refuses a list that lacks one while the rule plays, so a default is never played in silence.
 //
 // Who: everybody whose choice is his own AI's. Foes, summons, and a follower (the player among them) where no order names a foe: in the game that is one selector for all. Only the lab's scripted player keeps the lab's roll.

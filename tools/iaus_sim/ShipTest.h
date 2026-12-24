@@ -6,10 +6,12 @@
 //   guard     what a hit behind the guard costs on the three rule sets and what costs nothing; the empty meter; whose posture meter a world plays
 //   player    the player as one more follower: how he is built, who counts him, whose table he plays, what stays his (iaus-sim-v4.md 39)
 //   base      only the subject plays the candidate: values, weights, class rows, an oracle beside him (g_matesBase; the player rows above are played without it)
+//   foes      whom a foe fights by the game's own selector (FoeTest.h)
 //   leash     the radius from his confidence against numbers worked out by hand from Confidence.h; every number of the game reaches its reader
 // The switches are set and put back here, so the answer does not depend on --ship. TO ADD A SWITCH OR A NUMBER: a row that turns it and sees its reader move.
 #include "iaus_sim/ModeAccept.h"
 #include "iaus_sim/Oracle.h"
+#include "iaus_sim/FoeTest.h"
 
 namespace Sim {
 
@@ -20,6 +22,7 @@ namespace Sim {
         const auto keep2 = std::make_tuple(g_aversionConjurer, g_aversionHealer, g_aimArcher, g_aimScout, g_aimWitchhunter, g_aimRanger, g_aimJaqspur, g_blockHold, g_tauntDuration, g_suppressWindow, g_v3, g_t2);
         const bool mates0 = g_matesBase; g_matesBase = false;
         const auto keep3 = std::make_tuple(g_blockStamina, g_blockStaggerTerm, g_guardBreak, g_posture, g_ownGuard, g_ownGuardHold, g_ownGuardAsk);
+        const int foe0 = g_foeTarget; g_foeTarget = 0;
         g_fillArmor = g_fillHit = g_fillLoss = g_fillSpells = g_fillCasting = true; g_chaseMin = 600; g_chaseMax = 3000; g_leashMin = 512; g_leashMax = 4000; g_classLeash = 0.5f; g_leashModel = 1; g_v3.chase = true; g_t2.c8 = g_t2.range = g_t2.block = true; g_suppressWindow = 1.5f; SetStealthLevel(3);
         const std::vector<SimClass> t1(classes.begin(), classes.begin() + 3);
         const auto cls = [&](const char* name) -> const SimClass& { for (const SimClass& c : classes) if (c.name == name) return c; std::printf("FAIL  no class %s in the table\n", name); std::exit(1); };
@@ -267,10 +270,11 @@ namespace Sim {
             { auto [F, ok] = hidden(); me(F).rec.lost = false; me(F).rec.level = 50; row("... a foe who sees him before the swing ends it", ok && !lap(F, 0.2)); }
             { g_sneakInCombat = true; auto [F, ok] = hidden(); row("with sneak ON the claim ends at the pick, as before SG-4 (the fight-long stance is what stands)", ok && !F.ctl[0].stanceHeld && F.ctl[0].blow == 0 && F.InStance(me(F))); g_sneakInCombat = false; } }
 
+        FoeRows(D, cls("knight"), t1, row);
         std::tie(g_sneakInCombat, g_hideRoad, g_stealthG1, g_fillArmor, g_fillHit, g_fillLoss, g_fillSpells, g_fillCasting, g_leashModel, g_chaseMin, g_chaseMax, g_leashMin, g_leashMax, g_classLeash) = keep;
         std::tie(g_blockStamina, g_blockStaggerTerm, g_guardBreak, g_posture, g_ownGuard, g_ownGuardHold, g_ownGuardAsk) = keep3;
         std::tie(g_aversionConjurer, g_aversionHealer, g_aimArcher, g_aimScout, g_aimWitchhunter, g_aimRanger, g_aimJaqspur, g_blockHold, g_tauntDuration, g_suppressWindow, g_v3, g_t2) = keep2;
-        g_matesBase = mates0;
+        g_matesBase = mates0; g_foeTarget = foe0;
         std::printf("SHIP-TEST %d rows, failed %d\n", n, bad); return bad != 0;
     }
 

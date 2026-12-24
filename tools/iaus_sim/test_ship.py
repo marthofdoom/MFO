@@ -443,6 +443,24 @@ class GuardSettings(unittest.TestCase):
             self.assertEqual((r.returncode, "does not hold fCombatBlockChanceMax" in r.stderr), (2, True), r.stderr[-300:])
             self.assertEqual(run("legacy").returncode, 0)
 
+    def test_a_list_without_the_selector_settings_is_refused_while_the_foes_choose_by_them(self):
+        """FoeAi.h FoeMissing: a rule of the foes in force names the settings it reads; the lab's needs none."""
+        with tempfile.TemporaryDirectory() as d:
+            f = os.path.join(list_cache(d), "Vanilla.sim.json")
+            b = json.load(open(f))
+            os.remove(f)
+            del b["gmst"]["fCombatSelectTargetSwitchUpdateTime"]
+            json.dump(b, open(f, "w"))
+            run = lambda v: subprocess.run([SIM_BIN, "--ship", "game", "--ship-set", "foeTarget=" + v, "--list", f, "--potion-worth", "legacy", "--classes", "knight", "--seeds", "1", "--fights", "1", "--no-json"], capture_output=True, text=True)
+            r = run("engine")
+            self.assertEqual((r.returncode, "does not hold fCombatSelectTargetSwitchUpdateTime" in r.stderr), (2, True), r.stderr[-300:])
+            r = run("lab")
+            self.assertEqual((r.returncode, "foes=" in r.stderr), (0, False), r.stderr[-300:])
+
+    def test_the_mode_line_names_the_foe_rules_in_force(self):
+        r = subprocess.run([SIM_BIN, "--ship-set", "foeTarget=engine", "--classes", "knight", "--seeds", "1", "--fights", "1", "--no-json"], capture_output=True, text=True)
+        self.assertIn(" foes=foeTarget:engine(unfitted)", r.stderr)
+
 
 @unittest.skipUnless(SIM_BIN, "MFO_SIM_BIN names no simulator")
 class ShipBinary(unittest.TestCase):
