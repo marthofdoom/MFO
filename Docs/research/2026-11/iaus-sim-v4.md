@@ -3509,7 +3509,7 @@ Whom the foes were on (`--foe-meter`, natural fights, the first 16 seeds, 40 fig
 |  | knight | 3.7 to 2.3 | 18 to 16 | 41 to 55 | 38 to 26 | 3 to 2 | 0.02 to 0.03 |
 
 - **Beside an archer or a mage** the foes stay on whoever is nearest, the player most of all. The measured follower has peace, the player dies more often, J falls by 1.9 to 5.6. Beside a man with a blade it falls by 1.0 to 2.8.
-- **Beside a knight** nothing is gained: -4.5 on LoreRim, -0.6 and 0.0 on the other two. A first version of this table said +0.8, +12.8 and +24.6. That was the test, not the rule: the scenarios that start with the foes on a weak player started them far from him, so the rule sent them to the knight at their first choice. Now they start beside the player and stay there.
+- **Beside a knight** nothing is gained: -4.5 on LoreRim, -0.6 and 0.0 on the other two. A first version of this table said +0.8, +12.8 and +24.6. That was the test, not the rule: the scenarios that start with the foes on a weak player started them far from him, so the rule sent them to the knight at their first choice. Now they start beside the player and stay there. What is left shows in one scenario (one seed): a far stronger foe on the player no longer drifts off him, and the player dies in 100, 94 and 98% of those fights (LoreRim, Tuxborn, Vanilla), before in 83, 88 and 69%.
 - One foe changes his target a fifth to two fifths less often.
 
 Not to be read as "foes got easier": nothing was tuned against this, and a J from before the flip is not comparable with one after it.
@@ -3534,3 +3534,102 @@ With the switch at `lab` against the simulator before this slice (`38ffdf55`), L
 `--ship-test` holds 33 rows for the rule (`FoeTest.h`), `test_ship.py` two, `run.sh` one. 22 planted faults, each in its own copy of the tools, every one turns a row red: a grudge for a hit, the two timers swapped, no reach term, no sight term, anybody seen lately counts, no stickiness, fleeing free, a bonus on the player, a draw from the fight's stream, the switch ignored, `--disengage-dnd` waiting its turn, a taunt stopping the selector, aversion ignored, "same arms" only for blades, all floors joined, a scenario's opening held, aversion that takes a fleeing second, no view cone, a follower's order that does not pin, no sight clock, everybody a blade before his first stance, a scenario that opens far off.
 
 `proof.sh --base 38ffdf55`: `--ship legacy` plays every one of its 74 jobs as before, at 1 and at 8 threads, 0 differences.
+
+## 41. When a foe strikes, with what, and when he bashes, as the game does (slice F2, branch `feat/foe-attack`, 2026-12-24)
+
+Four switches beside `foeTarget`, each `lab` (`foeGroup`: `off`) in every mode until the one flip commit: `foeAttack`, `foeAttackPick`, `foeGroup`, `foeBash`. They act on those who fight by an actor's own style, foes and summons (`Fight::OwnAi`). A follower's own blows stay the lab's. Read on 1.6.1170, the four chances and the pick loop on 1.5.97 too. The block tree's order and the attack list builder were read on 1.6.1170 only. None of it was seen running.
+
+### 41.1 The rules
+
+| Switch | What it does | Mark |
+|---|---|---|
+| `foeAttack` | He asks every 0.25 s, and at once when a blow is over. The chance is 0.05 to 1 by his style's offense, not clamped. A staggered target raises it by the style's larger stagger mult. Up to half as much again over the 5 s since his last hit frame. Behind his own guard: 0 against one who swings, else 0.67 to 0.2 by his defense, uncut against one with a hostile spell in hand | READ. That the blow takes his guard down is INFERRED |
+| | A blow lasts as long as its animation says (41.2). The lab's pause is gone with the lab's length, never one without the other | READ, the mean over an attack's clips is MODEL |
+| `foeAttackPick` | He draws one attack by its weight, then rolls that same weight again. On a failure that attack is out and he draws once more. A power attack weighs more on a staggered target and by the style's mult on one who guards and faces him. None without stamina. An attack with a recovery of its own waits for it | READ |
+| `foeGroup` | Several foes on the PLAYER: each one's offense times the style's group mult to the power of (n - 1), at least 0.1. On a follower never, that is the engine's rule | READ |
+| `foeBash` | Asked every 0.25 s. In the open by his offense (0 to 0.05), from behind his guard by his defense (0.025 to 0.2), times the style's bash. The first of these counts: the target recoils, is in a power swing, in a swing, guards and faces him (0). Then the draw of `foeAttackPick` over the race's bashes. A casting target draws none, unlike the lab's | READ |
+
+The numbers above are the engine's defaults. Every one comes from the list's settings and styles.
+
+**The rolls** are `Fight::EventUnit` by a count of his own, so no stream moves.
+
+### 41.2 Where the attacks come from
+
+`tools/list_balance/extract_attacks.py` writes `<list>.attacks.json` beside the `.sim.json`: per race and per pair of hands the attack records whose event the animation set has, with the hit frame and the moment the next attack may start (`AttackWinStart`, else `attackStop`, else the length). The program reads it only while one of the first two or the bash plays, and refuses a list without it. The built-in world has three made-up attacks, labelled so.
+
+A race without a melee attack strikes no melee blow, as in the game: flame and storm atronachs, seekers, dragon priests, a ballista. That is 41 of 5790 actors on Vanilla, 152 of 8570 on Tuxborn, 109 of 7330 on LoreRim. A blow lasts, median (tenth to ninetieth percent of the actors), 1.26 s (0.88 to 2.49) on Vanilla, 1.44 (0.88 to 2.81) on Tuxborn, 1.15 (0.85 to 2.18) on LoreRim.
+
+Not seen by the extractor: a mod that swaps the animation files themselves, or puts attack events inside them. On such a list the times are the old ones.
+
+### 41.3 Not played
+
+The travel of an attack and its prediction, the strike cone at the hit frame, a blow with several hits, the record's damage mult, a power bash as its own kind, the target's recoil state 2 as a stagger, the state of the group itself. The lab's reach gate stands for the first two. He still raises his guard and steps back by the lab's rules, asked once a blow: that is slice F3.
+
+### 41.4 Before and after
+
+`lab` against F1 (`foeTarget` alone) against F1+F2 (all five switches), `--ship game`, the live table, seeds 9201 to 9328, paired, the difference with its standard error. "Default" is the mean of the three classless cells of a seed. Nothing was tuned against it.
+
+| List | Cell | J lab | J F1 | J F1+F2 | F1+F2 less F1 | the first 16 seeds | F1+F2 less lab | player deaths, % |
+|---|---|---|---|---|---|---|---|---|
+| LoreRim | default | 87.8 | 84.8 | 83.0 | -1.8 (0.4) | -2.2 (1.0) | -4.9 (0.5) | 31 / 33 / 34 |
+| | melee | 96.0 | 93.7 | 91.2 | -2.5 (0.6) | -4.8 (1.7) | -4.7 (0.8) | 25 / 27 / 29 |
+| | ranged | 86.4 | 82.6 | 81.1 | -1.6 (0.6) | -3.5 (1.8) | -5.3 (0.8) | 31 / 34 / 35 |
+| | mage | 81.1 | 77.9 | 76.6 | -1.3 (0.7) | +1.6 (2.1) | -4.5 (0.8) | 35 / 37 / 38 |
+| | knight | 48.4 | 43.9 | 41.8 | -2.0 (0.3) | -2.2 (0.9) | -6.6 (0.4) | 82 / 86 / 87 |
+| Tuxborn | default | 110.5 | 106.2 | 104.6 | -1.6 (0.4) | -1.0 (0.9) | -5.8 (0.4) | 16 / 19 / 20 |
+| | melee | 115.4 | 112.6 | 110.8 | -1.7 (0.5) | -2.3 (1.9) | -4.5 (0.7) | 13 / 15 / 16 |
+| | ranged | 106.2 | 100.6 | 99.7 | -0.9 (0.6) | +0.0 (1.6) | -6.5 (0.8) | 19 / 23 / 23 |
+| | mage | 109.8 | 105.5 | 103.3 | -2.2 (0.7) | -0.9 (2.2) | -6.5 (0.9) | 17 / 20 / 21 |
+| | knight | 61.3 | 60.7 | 57.2 | -3.5 (0.3) | -4.0 (0.8) | -4.1 (0.4) | 76 / 76 / 80 |
+| Vanilla | default | 127.6 | 126.0 | 125.7 | -0.3 (0.3) | -1.3 (0.4) | -1.9 (0.3) | 6 / 7 / 7 |
+| | melee | 130.1 | 129.1 | 128.5 | -0.6 (0.3) | -1.9 (0.9) | -1.6 (0.4) | 4 / 5 / 5 |
+| | ranged | 124.3 | 122.4 | 122.4 | -0.0 (0.5) | -1.6 (1.0) | -1.9 (0.6) | 8 / 9 / 9 |
+| | mage | 128.4 | 126.5 | 126.3 | -0.2 (0.5) | -0.3 (0.9) | -2.1 (0.6) | 5 / 7 / 7 |
+| | knight | 79.4 | 79.4 | 72.5 | -6.9 (0.3) | -7.3 (0.9) | -7.0 (0.4) | 61 / 60 / 68 |
+
+The foes' blows (natural fights, 16 seeds of 40 fights), lab / F1 / F1+F2:
+
+| List | Cell | blows a foe-minute | the same, a minute in reach | power, % | bash, % | measured one down a fight | fight, s |
+|---|---|---|---|---|---|---|---|
+| LoreRim | melee | 15 / 16 / 18 | 32 / 32 / 35 | 17 / 18 / 30 | 2.7 / 2.5 / 6.9 | 0.17 / 0.17 / 0.18 | 16.6 / 15.8 / 15.1 |
+| | ranged | 15 / 16 / 16 | 34 / 33 / 35 | 19 / 19 / 32 | 2.3 / 2.2 / 5.3 | 0.13 / 0.07 / 0.10 | 15.6 / 14.5 / 13.9 |
+| | mage | 15 / 15 / 16 | 34 / 33 / 35 | 19 / 19 / 31 | 2.1 / 2.1 / 5.0 | 0.25 / 0.12 / 0.13 | 15.8 / 14.8 / 14.9 |
+| | knight | 15 / 16 / 18 | 32 / 32 / 35 | 22 / 21 / 34 | 2.8 / 2.8 / 5.2 | 0.17 / 0.22 / 0.26 | 15.1 / 15.1 / 14.7 |
+| Tuxborn | melee | 13 / 14 / 14 | 31 / 30 / 29 | 12 / 12 / 29 | 0.7 / 0.5 / 3.4 | 0.08 / 0.09 / 0.09 | 12.9 / 13.1 / 12.8 |
+| | ranged | 14 / 14 / 13 | 33 / 32 / 30 | 11 / 11 / 29 | 0.3 / 0.6 / 3.1 | 0.06 / 0.04 / 0.04 | 13.2 / 12.0 / 12.0 |
+| | mage | 13 / 13 / 13 | 34 / 33 / 31 | 12 / 13 / 31 | 0.5 / 0.4 / 3.8 | 0.08 / 0.05 / 0.04 | 12.2 / 11.4 / 11.3 |
+| | knight | 14 / 16 / 15 | 31 / 30 / 29 | 14 / 14 / 33 | 0.6 / 0.7 / 3.7 | 0.02 / 0.06 / 0.07 | 12.5 / 13.2 / 13.0 |
+| Vanilla | melee | 12 / 12 / 11 | 32 / 32 / 29 | 8 / 8 / 28 | 0.8 / 1.0 / 2.4 | 0.03 / 0.04 / 0.03 | 12.0 / 11.5 / 11.9 |
+| | ranged | 12 / 13 / 11 | 34 / 33 / 29 | 8 / 9 / 27 | 0.7 / 0.9 / 2.3 | 0.03 / 0.02 / 0.02 | 12.3 / 11.9 / 11.8 |
+| | mage | 12 / 12 / 11 | 34 / 33 / 28 | 7 / 7 / 28 | 0.8 / 0.7 / 2.0 | 0.04 / 0.02 / 0.03 | 13.5 / 13.6 / 13.1 |
+| | knight | 13 / 14 / 13 | 31 / 31 / 30 | 9 / 11 / 29 | 1.3 / 1.1 / 2.5 | 0.02 / 0.03 / 0.03 | 11.9 / 12.2 / 11.9 |
+
+- **How often they strike hardly changes, what they strike with does.** A third of the blows are now power attacks, where the lab had 7 to 22%, and bashes go from one in a hundred to two to seven. That, not the rhythm, is what costs the party.
+- **The knight pays most**, 2.0 to 6.9 points against F1, the classless cells 0.3 to 1.8.
+- **The party is not staggered twice as often**, though more power attacks land. Staggers by foes a foe-minute, lab / F1 / F1+F2: LoreRim 1.32 / 1.10 / 1.14 for the knight and 1.24 / 1.16 / 1.37 for the melee cell, Vanilla's knight 2.47 / 2.23 / 2.38 (a counting copy of the program, 16 seeds).
+
+Beside the Deck (`spreads-1223.txt`: skeletons on Tuxborn, the sessions of 12-22 and 12-23, foes that never guard):
+
+| | Deck | Simulator, F1+F2 |
+|---|---|---|
+| Blow start to next, sword / war axe / mace | 3.15 / 3.17 / 3.41 s | the rule and the animations alone, nobody in the way, Tuxborn's skeletons: 2.0 / 2.2 / 2.5 s. In fights, all foes: 2.0 s of time in reach |
+| Length of a blow, median | 2.04 s, a chain may count as one | 1.7 / 1.9 / 2.1 s by weapon |
+| Power attacks among the blows that hit a follower | about a third (250 of 735) | 29 to 34% of the blows started |
+
+So the share of power attacks fits and the rhythm is still too fast by about a second. The Deck's figure has pushes, staggers and walking in it, and the simulator's has not all of them, so how much of the second is missing in the rule is open. It is not patched with a pause: that would be the lab's number again.
+
+### 41.5 Cost
+
+**Open: the gate, under 5% a step, was not measured.** A rough figure from the runs of 41.4, processor time with start-up in it, on a machine that did other work: F1+F2 against F1 over the 12 cells together +1%, single cells between -15 and +17%. The fights are about as long as before (41.4, last column), so little of it hides there.
+
+### 41.6 Tests
+
+`--ship-test` holds 20 rows for these rules, `test_ship.py` one and the mode line's, `run.sh` one. `--foe-golden <file>` runs the six formulas over 535 cases whose answers the engine's own code gave (an emulator over the 1.6.1170 image, slice F0): 0 differ. The file is not in the repository. 44 planted faults, the 22 of section 40 and 22 of these rules, each in its own copy of the tools: every one turns a row red.
+
+**Open, stopped for a training check on 2026-12-24:** `proof.sh` in `--ship legacy` against `2f42d224` (3 of its 148 plays of the new program done, nothing compared), the command-line suite, `test_mode_accept.py`, the harness, the cost of 41.5. So that `lab` and `legacy` play as before is what the code is built for and NOT yet proven.
+
+### 41.7 At the flip
+
+- Put `<list>.attacks.json` into the shared list cache and into `tune_driver.py`'s cache keys and its check of the lists, beside `.combatmods.json`.
+- `tools/gpu` refuses any foe rule under `engine` already (`StepRec.h`, `FoeLine`).
+

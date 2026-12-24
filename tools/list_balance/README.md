@@ -6,6 +6,7 @@ Nothing in `native/` reads these files, and they are never committed. How each f
 | File | Written by | What it holds | To extend |
 |---|---|---|---|
 | `<World>.gear.json` | `compile_world.py`, from the `gear` rows of `extract_world.py` | per gear slot (0 head, 1 body, 2 hands, 3 feet, 4 ring, 5 amulet, 6 shield) the pieces a leveled list reaches, each with the level it opens at (`level`) and the leveled lists' own (`listLevel`), rating, type, weight, value, biped slots, gem host and effects (`fx`); and what the pieces of the foes do; pieces another beats or equals on every field are left out | a field: `extract_world.py` (`gear.append`), then `gear_table` AND `gear_beats` in `compile_world.py`. A slot: `GEAR_SLOTS`. An effect kind: `AV_KIND` (or `fortifies`) |
+| `<World>.attacks.json` | `extract_attacks.py` (the plugins and the two animation text files) | per race and pair of hands: each attack's event, flags, chance, damage mult, stagger, strike angle, recovery, stamina mult, hit time, time until the next | a field: the row in `extract_attacks.py` AND `AttackBook::For` in `tools/iaus_sim/Load.h` |
 
 Notes on `gear.json`:
 - `listLevel` is the lowest entry level on any way into the piece. Chance none, list globals and "highest level only" are not read.
