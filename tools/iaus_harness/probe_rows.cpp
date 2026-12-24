@@ -1,6 +1,7 @@
 // The rows of the iaus-five measuring slices (native/selftest/*Calc.h). Built and run by run.sh. Every group holds the
 // planted fault the slice was asked for: the row must FAIL on it.
 #include "selftest/AreaCalc.h"
+#include "selftest/ArmCalc.h"
 #include "selftest/LightCalc.h"
 
 #include <cstdio>
@@ -135,11 +136,42 @@ namespace {
                   UseOf(19, -1, false) == Use::Detect && UseOf(21, -1, true) == Use::Paralyse && UseOf(1, 39, false) == Use::Rest,
               "use: every kind of Alteration effect");
     }
+
+    void Arm() {
+        using namespace MFO::SelfTest::ArmCalc;
+        std::vector<Look> goes, never, turns;
+        for (int i = 0; i <= 40; ++i) {
+            const float t = 0.1f * static_cast<float>(i);
+            goes.push_back({ t, i < 10 ? 300.0f : std::max(20.0f, 300.0f - 30.0f * static_cast<float>(i - 9)) });
+            never.push_back({ t, 300.0f + (i % 2 ? 20.0f : 0.0f) });
+            turns.push_back({ t, i < 20 ? 300.0f - 8.0f * static_cast<float>(i) : 148.0f + 10.0f * static_cast<float>(i - 19) });
+        }
+        const auto a = ApproachOf(goes);
+        Check(Near(a.start, 0.9f) && Near(a.from, 300.0f) && Near(a.nearest, 20.0f), "arm: he sets off at the last look he stood at");
+        Check(ApproachOf(never).start < 0.0f && ApproachOf({}).start < 0.0f, "arm: shifting about is no approach");
+        const auto b = ApproachOf(turns);
+        Check(b.start < 0.0f && b.turnedBack == 1, "arm: an approach he gave up is counted, not kept");
+        Facts f;
+        f.way = a;
+        Check(OutOf(f) == Out::WentNotTaken, "arm: he came to it and did not take it");
+        f.took = true;
+        Check(OutOf(f) == Out::TookIt, "arm: he took it");
+        f.took = false;
+        f.other = true;
+        Check(OutOf(f) == Out::SomeoneElse, "arm: someone else took it");
+        f.valid = false;
+        Check(OutOf(f) == Out::Void, "arm: a trial out of the fight does not count");
+        f = {};
+        f.way = ApproachOf(never);
+        Check(OutOf(f) == Out::NeverWent, "arm: he never went");
+        Check(IsNoise("FootLeft") && IsNoise("SoundPlay.x") && IsNoise("") && !IsNoise("PickUp"), "arm: footsteps and sounds are no animation of taking");
+    }
 }
 
 int main() {
     Light();
     Area();
+    Arm();
     std::printf("probe rows: %d checks, %d failed\n", g_n, g_bad);
     return g_bad ? 1 : 0;
 }

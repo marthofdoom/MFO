@@ -258,6 +258,8 @@ namespace MFO::SelfTest {
     void                         ClearLightState();        // ClearTestState
     void                         RegisterArea();           // TestsArea.cpp: area.census, area.live
     void                         ClearAreaState();         // ClearTestState
+    void                         RegisterArmSearch();      // TestsArmSearch.cpp: arm.search
+    void                         ClearArmState();          // ClearTestState
     void                         RegisterStrict();     // TestsStrict.cpp: strict.stand_bow / stand_melee / keep / release / free (called from RegisterAll, after RegisterCarrier)
     void                         StrictTick(float a_dt);   // TestsStrict.cpp, WORKER, every unpaused pump tick (Runner.cpp Tick): the per-tick sampler of a running strict leg
     void                         ClearStrictState();   // TestsStrict.cpp + StrictKit.cpp: every strict run and plan ticket (ClearTestState)

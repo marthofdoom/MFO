@@ -9612,12 +9612,6 @@ situation comes up, logs PASS / FAIL with evidence, never re-runs a complete tes
 and removes only what it added, and logs which tests are still pending. User doc + how to add a test:
 `Docs/SELFTEST.md`.
 
-**The Deck measuring part (`feat/deck-measure`, 2026-12-23; NOT field-run; Docs/SELFTEST.md section 13).** `selftest/Measure.cpp` = one main-thread
-closure that posts itself every frame (`Frame`; started by `Measure::Tick` from `Runner.cpp`, again after a `MainThread::Clear`), plus a passive
-`TESHitEvent` sink. Tags `[hit] [own-guard] [push] [weapon-out] [no-start] [foe-cover] [measure]`; numbers in its `kM` table. `MeasureStats.h` = the
-pure parts (spread, line budget, movement pass rule, pick order `PickRank`, refusal budget, repeat plan, on-screen message and end rules, cover
-heights, sampler faults, player top-up mark, `[no-start]` minimum wait; harness `MeasureStatsRows`). The sink also counts each follower's LANDED hits (`Measure::LandedHits`, any thread): `strict.free`'s rate, pooled per follower and weapon over the session in `TestsStrict.cpp g_freePools` (`Judge::PoolOf` / `FreeFight`). Only JUDGED or failed legs feed `Repeat::Leg` (`Judge::CountsLeg`); a first run of a pool with a baseline is `Repeat::Priming` (not an empty run). The judges' limits live beside their pure rules (`StrictJudge.h` `kReleaseInSec`, `kFreeMinRuns`, `OutOfTime`; `MeasureStats.h` `kNearU` / `kTowardU`); to retune one edit it there. `Repeat.{h,cpp}` = the session's repeats of the strict
-movement tests (worker only). `MeasureRays.cpp` = `dev.ray_census`. TO ADD A MEASURE: a member of `Watch`, filled in `Frame`, written with `Emit`.
 **The iaus-five probes (2026-12-24; NOT field-run; Docs/SELFTEST.md section 16).** One-time measuring tests, picked first (`ProbeList.h kProbes`, read by
 `Repeat::Rank`); pure halves `*Calc.h`, rows and planted faults `tools/iaus_harness/probe_rows.cpp`.
 `TestsLight.cpp` = `light.point`: the light at a point, OUR sum over the scene's light lists (the game's function writes a shared light field and is not
@@ -9625,6 +9619,15 @@ called), its self-check `CheckScene` (exact 1.6.1170 / 1.5.97, bytes, scene obje
 called from `Runner.cpp`). What breaks: a change to `Actuation::BuffServedAtAlly`, `BuffAimedLightWhy` or the book's `light` flag changes the `[light-why]` answers, not the test.
 `TestsArea.cpp` = `area.census` + `[use-kinds]` (records only; the impact sets come from `Actuation::ClassifyArchetype`) and `area.live` (one helping circle, its hazard
 reference watched). TO ADD a use of an Alteration effect: `AreaCalc.h` `Use` + `UseOf`; an area shape: `Fx` + `OfEffect`.
+`TestsArmSearch.cpp` = `arm.search`: a bandit without a weapon and one sword on the ground, watched through the game's own activate / container / equip events and his
+animation events (sinks only, no hook; they do nothing while nobody is watched). The engine side: `Docs/research/2026-12/weapon-search-re.md`.
+
+**The Deck measuring part (`feat/deck-measure`, 2026-12-23; NOT field-run; Docs/SELFTEST.md section 13).** `selftest/Measure.cpp` = one main-thread
+closure that posts itself every frame (`Frame`; started by `Measure::Tick` from `Runner.cpp`, again after a `MainThread::Clear`), plus a passive
+`TESHitEvent` sink. Tags `[hit] [own-guard] [push] [weapon-out] [no-start] [foe-cover] [measure]`; numbers in its `kM` table. `MeasureStats.h` = the
+pure parts (spread, line budget, movement pass rule, pick order `PickRank`, refusal budget, repeat plan, on-screen message and end rules, cover
+heights, sampler faults, player top-up mark, `[no-start]` minimum wait; harness `MeasureStatsRows`). The sink also counts each follower's LANDED hits (`Measure::LandedHits`, any thread): `strict.free`'s rate, pooled per follower and weapon over the session in `TestsStrict.cpp g_freePools` (`Judge::PoolOf` / `FreeFight`). Only JUDGED or failed legs feed `Repeat::Leg` (`Judge::CountsLeg`); a first run of a pool with a baseline is `Repeat::Priming` (not an empty run). The judges' limits live beside their pure rules (`StrictJudge.h` `kReleaseInSec`, `kFreeMinRuns`, `OutOfTime`; `MeasureStats.h` `kNearU` / `kTowardU`); to retune one edit it there. `Repeat.{h,cpp}` = the session's repeats of the strict
+movement tests (worker only). `MeasureRays.cpp` = `dev.ray_census`. TO ADD A MEASURE: a member of `Watch`, filled in `Frame`, written with `Emit`.
 **What breaks:** `HitData` is read on the hit's own thread and on 1.6.1170 only (`process->middleHigh->lastHitData`, verified in the executable);
 `strict.free` reads the hit sink's count, which covers only actors the sampler watches (`g_wanted`); `RunNote`'s Started must pass the drive's point (`Concealment.cpp`) or a run is never "near"; a strict leg's counted verdict feeds `Repeat::Leg` (a new verdict path must call it or the test never closes by count, only by runs); a change to a non-repeated test's judging needs a one-shot retest marker in `Runner.cpp` (newest `_retest.1223`);
 `Runner.cpp` orders picks by `Repeat::Rank`. `Frame` is the MAIN thread: it must never call into worker-only state (`cast/`'s `g_castLock` is one);

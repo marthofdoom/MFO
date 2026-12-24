@@ -112,6 +112,7 @@ Pick order is the order below. **Setup** is what the runner puts in place and re
 | `light.point` | F5-R1 (iaus-five plan) | none but two light spells lent (out of combat, **peaceful**); any place | section 16: 95 of 100 comparisons of our light sum with the game's own value for the player within 2 points or 5% | FAIL: under 95 even if another line test is assumed. INFO: only the line test differs, no lamp in reach, or REFUSED on this game version |
 | `area.census` | F5-R2 (iaus-five plan) | none (out of combat, **peaceful**) | **INFO**: section 16.2, counts per kind | no spell record read = RETRY |
 | `area.live` | F5-R2 | a one-hander lent and equipped, two light spells lent, a mudcrab; exclusive | a circle cast on him stays where it was cast while he walks 200 units | FAIL: it moved with him; not seen, or he did not walk = RETRY; both circles changed by this load order = BLOCKED |
+| `arm.search` | F5-R3 (iaus-five plan) | what he holds (+ an iron sword or bow lent), a bandit whose weapons are taken off, one iron sword on the ground; exclusive | **INFO**: section 16.3, up to three trials | no trial counted = RETRY |
 | `prog.perk_entries_unique` | 1dfcuabcrqq | none | no entry-point entry live more than once on two reads 2 s apart | FAIL: a duplicate, naming the worst perk |
 | `census.shape_ran` | bbf90fd | none | the shape census reached its totals line at load (`DevShapeCensus`: castable total > 0, buckets > 0) | INFO when `bSpellShapeCensus = 0`; FAIL if it is on and never finished |
 | `census.hidden_perk_ran` | 92604e0 | none | **INFO** with the counts (summaries, treePerksHeld of tree size, held-in-no-tree) once the census summary is logged: BRING THE LIST TO MARTH before card C2 | FAIL when `treePerksHeld = 0` (an invalid census); RETRY when no summary in 90 s |
@@ -358,39 +359,6 @@ The same dev DLL can put a follower into a class by hand: `[Debug] sDevClassEqui
 * It unlocks with `SetUnlocked`, equips through `Classes::EquipClass` (card C12, the road the board card C10 will use, so the class's default or remembered gambit tables are laid down too and `[classes] ... -> <class> -- combat table ...` lines follow), and levels with `ApplyLevel`. Several entries for ONE follower apply in order in the same tick, which walks a class switch (for example `Lydia|...:knight:1,Lydia|...:warrior:1,Lydia|...:knight:1`). Log lines (all WARN): `[classes] DEV equip ...`.
 * A release DLL has no `sDevClassEquip`, no `DevClassEquipTick` and no `[classes] DEV equip` string.
 
-## 13. The Deck measuring session (dev builds only)
-
-Load the save and leave it running. The measuring is passive: main-thread reads and log lines, no hook, nothing saved. The one write: once a
-follower holds the self-test rule, a player under 40% health is filled up (`[session] player topped up #n`; damage restored, no god mode, no setting;
-a single blow from above 40% can still kill).
-
-**On screen.** A message at the start, at each further tenth of the session, when the repeated tests are through, and, repeated once a minute, when
-he can quit: "everything is complete" (repeats through and no run for 3 min) or "nothing more is running (N% done)" (no run at all for 10 min).
-
-**Order of play.** `dev.ray_census` once (out of combat), then `run.hide`, `run.hide_order` and `run.step` (they make the hiding searches, so a session
-stopped early has `[hide-ray]` lines), then the ten strict movement tests again and again until each has 20 counted legs, then the rest of the registry. `selftest/Repeat.cpp` holds the plan's state, `MeasureStats.h` the plan: `kRepeat` (test, legs a run), `kRepeatTuning` (target 20,
-rounds of 10%, a test closes after `MaxRuns` runs, 4 runs in a row with no leg, or 30 min of runs; everything closes at 180 min of runs). The test
-furthest behind goes first; followers take turns. Counts are per load (a load starts them again). TO ADD a repeated test: a row of `kRepeat` and a
-`Repeat::Leg` call where its leg is judged. Lines: `[session] START`, one after every run, one with every test's count every 5 min, and last
-`[session] COMPLETE`. Stored results of earlier sessions are counted apart (`this load:` in the totals).
-
-| Tag | One line per | Fields to know |
-|---|---|---|
-| `[hit]` | weapon hit on a follower or on a follower's current target | 300 ms later: `sp` / `hp` = the last sample before > first after (`gap` ms apart), `stag` / `recoil` then and `after`, `guard` still up, `hd[...]` = HitData (1.6.1170 only; `none` = it did not name this pair) |
-| `[own-guard]` | change of blocking state; one summary a fight | `owner=MFO` while a Block hold stands |
-| `[push]` | stagger, recoil, knockdown, own attack | `moved`, `dir` (degrees off his heading at the start, + right), `peak`, gap to his target before > after, `also` = other push kinds that ran at the same time (their lines cover the same travel: do not add them up) |
-| `[weapon-out]` | weapon leaving a drawn hand | `cause` disarmed / bound-ended / spell-in-hand / other-item-in-hand / hand-empty / swapped, `by` mfo-cast / mfo-block / foe / unknown; `inferred=1`: both are read off the hand's state, not observed |
-| `[no-start]` | move order not under way after 3 s, or gone before it was (from 1 s of waiting, `kNoStartLogMs`) | `cause` = Harbinger's `notCarriedWhy` name (`none` = it gave none) |
-| `[foe-cover]` | episode of a foe behind something solid; one summary a fight | 3 heights of his standing body (feet, torso, head) from the follower's eye, about twice a second; behind cover needs the torso hidden; `hidden` / `always` = heights hidden at any / every sample; the summary counts samples per height, `low` = hidden without the torso; `by` foe / follower / both / pushed / unknown |
-| `[hide-ray]`, `[hide-sum]` | tested hiding place and foe; hiding search | each height: `L<layer>@<fraction> ref base n=<passes>` or `clear`; first 8,000 per game session |
-| `[census]` | point pair of `dev.ray_census` | the same three heights |
-| `[measure]` | minute | lines written, lines dropped by the budget |
-
-A throw inside the sampler is logged (`[measure] the sampler threw`) and measuring goes on; 10 frames in a row stop it for the load.
-
-**Cost.** Measure lines are capped at 40 a second (160 burst; dropped ones are counted). `[hide-ray]` / `[hide-sum]` and `[census]` are outside that cap
-and bounded by 8,000 lines a game session and 1,000 lines once.
-
 ## 16. The iaus-five probes (dev builds only)
 
 Three passive measurements before followers are taught to use light, to respect lasting spell areas and to pick up a weapon
@@ -456,3 +424,58 @@ gives the `fight=1` lines of `[light-why]`.
 [area-live] 000A2C94 area=FF00123A seen=0.3 lasts=60 radius=15 fromCaster=4
 [area-live] 000A2C94 end said=fixed casterMoved=412 areaMoved=0 age=8.2 seen=1 verdict=confirmed
 ```
+
+### 16.3 `arm.search` (`TestsArmSearch.cpp`), up to 2 min 45
+
+What a fighter without a weapon does when one lies near. The game's search and where it keeps its choice: `Docs/research/2026-12/weapon-search-re.md`. The
+choice itself sits on the behaviour thread's stack and cannot be read without a new hook, so **there is no line for it**; what is seen is what he does.
+
+The scene: one bandit (Skyrim.esm `0x0003DE72`), set on the follower by the runner, loses his weapons; one iron sword is laid 220 to 480 units of walk from him,
+owned by his own base so that no follower takes it. Up to three times, 40 s each. Nothing steers him. The sword is taken away after each trial, wherever it
+is (a member of the party who took it loses it again). A save made during the test keeps the sword lying there: one iron sword.
+
+`[arm]` = one trial, times in seconds from the moment the sword lay there, `-1` = did not happen. `out=`: `took-it`, `went-but-did-not-take-it` (came
+within 160 units), `never-went`, `someone-else-took-it`, `void` (dead, or out of the fight half the time). `setOff` is INFERRED from his feet: the start of the
+approach that he did not break off (`turnedBack` counts those he did). `reach` within 120 units, `used` the game's activate event, `took` its container
+event, `worn` its equip event, `swing` his first blow after it, `fists` blows before it. `animEvents` = events of his animation graph between reaching it and
+having it, without footsteps and sounds; the `events=` line names them: that is how a pick-up animation shows. `[arm-way]` = twice a second.
+
+```
+[arm] 000A2C94 foe=FF001240 trial=1 out=took-it way=310 gap=296 foeGap=420 setOff=0.8 (inferred) reach=2.6 used=3.1 took=3.1 worn=3.2 swing=4.9 fists=0 turnedBack=0 nearest=38 animEvents=2 note=-
+[arm] 000A2C94 foe=FF001240 trial=1 events=PickUpStart@2.71,PickUpItem@3.08
+[arm-way] FF001240 trial=1 t=1.5 gap=214 foeGap=380 speed=310 attack=0 fight=1 armed=0
+```
+
+## 13. The Deck measuring session (dev builds only)
+
+Load the save and leave it running. The measuring is passive: main-thread reads and log lines, no hook, nothing saved. The one write: once a
+follower holds the self-test rule, a player under 40% health is filled up (`[session] player topped up #n`; damage restored, no god mode, no setting;
+a single blow from above 40% can still kill).
+
+**On screen.** A message at the start, at each further tenth of the session, when the repeated tests are through, and, repeated once a minute, when
+he can quit: "everything is complete" (repeats through and no run for 3 min) or "nothing more is running (N% done)" (no run at all for 10 min).
+
+**Order of play.** `dev.ray_census` once (out of combat), then `run.hide`, `run.hide_order` and `run.step` (they make the hiding searches, so a session
+stopped early has `[hide-ray]` lines), then the ten strict movement tests again and again until each has 20 counted legs, then the rest of the registry. `selftest/Repeat.cpp` holds the plan's state, `MeasureStats.h` the plan: `kRepeat` (test, legs a run), `kRepeatTuning` (target 20,
+rounds of 10%, a test closes after `MaxRuns` runs, 4 runs in a row with no leg, or 30 min of runs; everything closes at 180 min of runs). The test
+furthest behind goes first; followers take turns. Counts are per load (a load starts them again). TO ADD a repeated test: a row of `kRepeat` and a
+`Repeat::Leg` call where its leg is judged. Lines: `[session] START`, one after every run, one with every test's count every 5 min, and last
+`[session] COMPLETE`. Stored results of earlier sessions are counted apart (`this load:` in the totals).
+
+| Tag | One line per | Fields to know |
+|---|---|---|
+| `[hit]` | weapon hit on a follower or on a follower's current target | 300 ms later: `sp` / `hp` = the last sample before > first after (`gap` ms apart), `stag` / `recoil` then and `after`, `guard` still up, `hd[...]` = HitData (1.6.1170 only; `none` = it did not name this pair) |
+| `[own-guard]` | change of blocking state; one summary a fight | `owner=MFO` while a Block hold stands |
+| `[push]` | stagger, recoil, knockdown, own attack | `moved`, `dir` (degrees off his heading at the start, + right), `peak`, gap to his target before > after, `also` = other push kinds that ran at the same time (their lines cover the same travel: do not add them up) |
+| `[weapon-out]` | weapon leaving a drawn hand | `cause` disarmed / bound-ended / spell-in-hand / other-item-in-hand / hand-empty / swapped, `by` mfo-cast / mfo-block / foe / unknown; `inferred=1`: both are read off the hand's state, not observed |
+| `[no-start]` | move order not under way after 3 s, or gone before it was (from 1 s of waiting, `kNoStartLogMs`) | `cause` = Harbinger's `notCarriedWhy` name (`none` = it gave none) |
+| `[foe-cover]` | episode of a foe behind something solid; one summary a fight | 3 heights of his standing body (feet, torso, head) from the follower's eye, about twice a second; behind cover needs the torso hidden; `hidden` / `always` = heights hidden at any / every sample; the summary counts samples per height, `low` = hidden without the torso; `by` foe / follower / both / pushed / unknown |
+| `[hide-ray]`, `[hide-sum]` | tested hiding place and foe; hiding search | each height: `L<layer>@<fraction> ref base n=<passes>` or `clear`; first 8,000 per game session |
+| `[census]` | point pair of `dev.ray_census` | the same three heights |
+| `[measure]` | minute | lines written, lines dropped by the budget |
+
+A throw inside the sampler is logged (`[measure] the sampler threw`) and measuring goes on; 10 frames in a row stop it for the load.
+
+**Cost.** Measure lines are capped at 40 a second (160 burst; dropped ones are counted). `[hide-ray]` / `[hide-sum]` and `[census]` are outside that cap
+and bounded by 8,000 lines a game session and 1,000 lines once.
+

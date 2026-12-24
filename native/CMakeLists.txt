@@ -250,6 +250,7 @@ if(MFO_DEV_SELFTEST)
         selftest/MeasureRays.cpp
         selftest/TestsLight.cpp
         selftest/TestsArea.cpp
+        selftest/TestsArmSearch.cpp
         selftest/Repeat.cpp
         selftest/StrictKit.cpp
         selftest/TestsStrict.cpp
