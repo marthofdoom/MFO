@@ -1851,7 +1851,7 @@ namespace Sim {
             const bool taunted = now < x.tauntUntil;
             if (taunted) { Body* tb = Find(x.tauntBy); if (tb && Up(*tb)) tg = tb; else x.tauntUntil = 0; }
             else if (c && c->steer) { Body* s = Find(c->steer); if (s && Up(*s) && !s->Party()) tg = s; else c->steer = 0; }
-            if (FoeTargetOn(*this, x)) tg = FoeTarget(*this, x, taunted && now < x.tauntUntil ? tg : c && c->steer ? tg : nullptr);   // the game's own selector
+            if (FoeTargetOn(*this, x)) tg = FoeTarget(*this, x, (taunted ? now < x.tauntUntil : c && c->steer) ? tg : nullptr);   // the game's own selector
             else {
             if (tg && x.role == Role::Foe && !taunted && !GroupHas(*tg)) tg = nullptr;   // its group lost him
             if (tg && x.role == Role::Foe && !taunted && g_t2.dnd && now < tg->dndUntil) x.retargetAt = now;   // --disengage-dnd: he is no valid target now, the foe selects again (PickTarget keeps him only when nobody else stands)

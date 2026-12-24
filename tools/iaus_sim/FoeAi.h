@@ -49,6 +49,7 @@ namespace Sim {
         { "foeTarget", "-2000 no way into reach, unless his own reach is fCombatRangedDistance or more", FoeMark::Inferred, "NoWay: off the ground, or on a floor no link joins to his (MODEL); ranged = he has a bow with arrows or a spell (MODEL)" },
         { "foeTarget", "-500 fleeing", FoeMark::Read, "Combatant::fleeing" },
         { "foeTarget", "-500 dead", FoeMark::Read, "cannot act: a dead or downed body is no candidate (MODEL for the downed)" },
+        { "foeTarget", "scored are only those his group detects and has not lost, or his current target while the group knows him", FoeMark::Read, "Fight::GroupHas for a foe; the party knows every foe (MODEL), as in the lab" },
         { "foeTarget", "no candidate at all: the one he knew of last", FoeMark::Read, "NOT PLAYED: he has no target, as in the lab (how a foe searches is unread)" },
         { "foeTarget", "asked again after 1 s, 3 s after a change; at once when the cached one is gone", FoeMark::Read, "the two settings; at once also when his group has lost him (MODEL)" },
         { "foeTarget", "equal scores: the first in the group's list", FoeMark::Read, "the first in the fight's list (MODEL: the order)" },

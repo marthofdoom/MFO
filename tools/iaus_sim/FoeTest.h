@@ -52,6 +52,8 @@ namespace Sim {
             Scene w = scene(1900, 200); w.F.env = e; w.f().nav.tri = w.p().nav.tri = a; w.m().nav.tri = b; const bool cut = e && NoWay(w.F, w.f(), w.m()) && !NoWay(w.F, w.f(), w.p()); w.F.env = nullptr; row("a floor that no link joins to his is out of his reach", cut); }
         { Scene w = scene(400, 500); w.p().c.fleeing = true; row("one who flees is worth 500 less", ask(w) == &w.m()); }
         { Scene a = scene(500, 450); for (Ctl& c : a.F.ctl) c.drawn = c.body == 0 ? PostureKind::Melee : PostureKind::Bow; Scene b = scene(450, 500); b.f().rangedMode = true; for (Ctl& c : b.F.ctl) c.drawn = c.body == 0 ? PostureKind::Melee : PostureKind::Bow; row("a blade leans to a blade (100), a bow to one without", ask(a) == &a.p() && ask(b) == &b.m()); }
+        {   const auto open = [&](float other) { Scene w = scene(other, 700); w.f().c.targetId = w.m().c.id; w.f().retargetAt = w.F.now + 8; return ask(w) == &w.m(); };   // Setup.h: a scenario that starts with him on the follower
+            row("a scenario that opens with him on one man gives that man the current target's 100 and no hold", open(600) && !open(400)); }
         { Scene a = scene(400, 420), b = scene(420, 400); row("the player is one more man of the party", ask(a) == &a.p() && ask(b) == &b.m()); }
 
         // ── what stands in front of the selector ──
