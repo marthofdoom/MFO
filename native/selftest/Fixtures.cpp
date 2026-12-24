@@ -20,6 +20,7 @@
 //     save, whose ledger matches its world.
 
 #include "selftest/SelfTest_internal.h"
+#include "selftest/FoeWatch.h"
 #include "MainThread.h"
 #include "Runtime.h"
 #include "cast/Actuation.h"   // SummonLimitNow (86e3e89w7 S1: the summon run's limit lift)
@@ -49,6 +50,7 @@ namespace MFO::SelfTest {
         constexpr float kConcLendSeconds = 8.0f;   // magickaLendCover for a CONCENTRATION spell: seconds of channel the lend covers (its cost is per second)
         constexpr int kTeardownDeleteLag = 30;   // passes (~frames) between IsDisabled() first seen and SetDelete: the queued disable task sets the flag mid-way (12-06 crash diag), so leave it time to finish
         std::unordered_map<RE::FormID, FoeTeardown> g_foeTeardown;
+        constexpr float kSpawnApart = 110.0f;   // between two foes of one run
         constexpr int kTeardownMaxPasses = 120;   // ~2 s of frames at 60 fps; then ERROR and leave the foe disabled-pending, undeleted
 
         // The same relocation row Probe.cpp uses (Probe.StartCombat, ids 38561 / 37608); the project's seat self-check refuses a
@@ -83,8 +85,11 @@ namespace MFO::SelfTest {
 
         // MAIN THREAD. Places one hostile in front of the follower at ~700 units, records it in the ledger (same closure) and sets it on
         // him. Returns false + a_note on failure; whatever landed is in the ledger.
-        bool SpawnHostile(RE::Actor* a_follower, const SpawnSpec& a_spec, std::uint32_t a_token,
-                          const std::string& a_testId, std::string& a_note) {
+        // a_index > 0: a further foe of a run with SpawnSpec::count > 1; a_used: the points taken, a_ids: the foes placed.
+        bool SpawnOne(RE::Actor* a_follower, const SpawnSpec& a_spec, std::uint32_t a_token, const std::string& a_testId, std::string& a_note,
+                      int a_index, std::vector<RE::NiPoint3>& a_used, std::vector<RE::FormID>& a_ids) {
+            RE::Actor* aim = a_spec.onPlayer ? RE::PlayerCharacter::GetSingleton() : a_follower;   // whom he is placed near and started on
+            if (!aim) { a_note = "no player"; return false; }
             const RE::FormID baseId = VanillaForm(a_spec.baseLocal);
             auto*            base   = baseId ? RE::TESForm::LookupByID<RE::TESBoundObject>(baseId) : nullptr;
             if (!base) { a_note = std::format("Skyrim.esm base {:06X} does not resolve", a_spec.baseLocal); return false; }
@@ -95,22 +100,25 @@ namespace MFO::SelfTest {
                 std::lock_guard lk(g_mx);   // ledger first: a failure below still gets the actor deleted
                 g_ledger.push_back({ a_token, a_testId, a_follower->GetFormID(), FixtureKind::Spawn, foe->GetFormID(), 1,
                                      static_cast<std::int32_t>(baseId) });   // `before` = the BASE form id: cleanup only deletes an actor that still has it
-                g_spawnRef[a_token] = foe->GetFormID();
+                if (a_index == 0) g_spawnRef[a_token] = foe->GetFormID();
+                else g_spawnMore[a_token].push_back(foe->GetFormID());
             }
+            a_ids.push_back(foe->GetFormID());
             // REACHABLE PLACEMENT (1214b: the foe stood 258-402 units ABOVE the follower, SetPosition does no ground / navmesh snap, so a straight-ahead
             // point inside a slope put him on a ledge he could not walk off; his controller dropped after ~12 s and the fight never began). The point is
             // taken from the follower's own walkable navmesh (NavWalk.cpp WalkPoints: ledges are not crossed), as close as possible to the old
             // straight-ahead point, with a walk between 0.6 and 1.5 x kSpawnAhead. No navmesh read = the old point, said in the note (never masked).
-            const RE::NiPoint3 ideal = SpawnPointFor(a_follower);
+            const RE::NiPoint3 ideal = SpawnPointFor(aim);
             RE::NiPoint3       at    = ideal;
             std::string        placeNote;
             {
                 std::string why;
-                const auto  pts  = WalkPoints(a_follower, nullptr, kSpawnAhead * 1.5f, why);
+                const auto  pts  = WalkPoints(aim, nullptr, kSpawnAhead * 1.5f, why);
                 const auto* best = static_cast<const NavPoint*>(nullptr);
                 float       bestD = 0.0f;
                 for (const auto& n : pts) {
                     if (n.walk < kSpawnAhead * 0.6f) continue;
+                    if (std::any_of(a_used.begin(), a_used.end(), [&](const RE::NiPoint3& u) { return u.GetDistance(n.p) < kSpawnApart; })) continue;
                     const float dx = n.p.x - ideal.x, dy = n.p.y - ideal.y;
                     const float d  = dx * dx + dy * dy;
                     if (!best || d < bestD) { best = &n; bestD = d; }
@@ -118,12 +126,14 @@ namespace MFO::SelfTest {
                 if (best) {
                     at        = best->p;
                     placeNote = std::format("placed on his walkable navmesh (walk {:.0f} u, {:.0f} u from the straight-ahead point, dz {:.0f})", best->walk,
-                                            std::sqrt(bestD), best->p.z - a_follower->GetPosition().z);
+                                            std::sqrt(bestD), best->p.z - aim->GetPosition().z);
                 } else {
+                    at.x += kSpawnApart * static_cast<float>(a_index);   // never two on one spot
                     placeNote = std::format("NO walkable navmesh point {:.0f}-{:.0f} u away ({}): the straight-ahead point, which may be unreachable",
                                             kSpawnAhead * 0.6f, kSpawnAhead * 1.5f, why);
                 }
             }
+            a_used.push_back(at);
             foe->SetPosition(at, true);
             if (a_spec.holdAliveHealth > 0.0f) {   // Q2: keep him alive until the verdict (the party killed the 12-07 foes in ~5 s); deleted at teardown, no take-back
                 if (auto* avo = foe->AsActorValueOwner()) {
@@ -142,14 +152,28 @@ namespace MFO::SelfTest {
             // out-of-combat engage-on-sight (scheduler/CombatScan.cpp), and a follower does not start a fight on his own, so with only the foe's
             // side he fought only if the foe reached and hit him. Being in a fight with the run's own foe is the fixture every spawn test asks
             // for; the runner's "fight never started" check (Runner.cpp) says so loudly when even this does not hold.
-            const bool engaged    = StartCombatOn(foe, a_follower);
-            const bool folEngaged = StartCombatOn(a_follower, foe);
+            const bool engaged    = StartCombatOn(foe, aim);
+            const bool folEngaged = a_index == 0 && StartCombatOn(a_follower, foe);   // one foe is enough to bring him into the fight
             a_note = std::format("spawned {:08X} '{}' (Skyrim.esm base {:06X}) ~{:.0f} units from the follower, {}; StartCombat {}, follower on the foe {}",
                                  foe->GetFormID(), foe->GetName() ? foe->GetName() : "?", a_spec.baseLocal,
                                  at.GetDistance(a_follower->GetPosition()), placeNote,
                                  engaged ? "issued" : "NOT issued (runtime/seat refused: it fights only if it aggroes on its own)",
-                                 folEngaged ? "issued" : "NOT issued");
+                                 folEngaged ? "issued" : a_index ? "not asked (a further foe)" : "NOT issued");
             PostPlacementCheck(foe->GetFormID(), a_follower->GetFormID(), a_testId);
+            return true;
+        }
+        // MAIN THREAD. Every foe of the run (SpawnSpec::count). false = one did not land; those that did are in the ledger.
+        bool SpawnHostile(RE::Actor* a_follower, const SpawnSpec& a_spec, std::uint32_t a_token,
+                          const std::string& a_testId, std::string& a_note) {
+            std::vector<RE::NiPoint3> used;
+            std::vector<RE::FormID>   ids;
+            for (int i = 0; i < std::max(1, a_spec.count); ++i) {
+                std::string note;
+                const bool  ok = SpawnOne(a_follower, a_spec, a_token, a_testId, note, i, used, ids);
+                a_note += (a_note.empty() ? "" : " / ") + note;
+                if (!ok) return false;
+            }
+            if (a_spec.natural) FoeWatch::Begin(a_token, a_testId, a_follower->GetFormID(), std::move(ids), a_spec.holdAliveHealth, a_spec.onPlayer);
             return true;
         }
 

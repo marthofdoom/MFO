@@ -762,6 +762,7 @@ namespace MFO::SelfTest {
                 if (done) g_thisLoad.insert(d->id);
                 g_acks.erase(a_run.token);
                 g_spawnRef.erase(a_run.token);
+                g_spawnMore.erase(a_run.token);
             }
             PostFixtureCleanup(a_run.token, d->id);
             if (a_step.v == Verdict::Info && a_step.evidence.starts_with("SKIP: NOT SERVED")) Repeat::Give(d->id, a_step.evidence);
@@ -867,7 +868,7 @@ namespace MFO::SelfTest {
                                "ask for a spawned fight, which puts the whole party in combat; nothing was applied. Drop one of the two");
                         continue;
                     }
-                    req.spawn.holdAliveHealth = HoldAliveHealthFor(!req.rows.empty(), d.timeoutSec);   // finite lend, only in exclusive mode
+                    if (!req.spawn.natural) req.spawn.holdAliveHealth = HoldAliveHealthFor(!req.rows.empty(), d.timeoutSec);   // finite lend, only in exclusive mode
                     if (req.spawn.on) {   // ONE spawn-using run at a time, globally: a second waits (this test is tried again next pass)
                         bool other = false;
                         for (const auto& [fid, rr] : g_runs) other = other || rr.spawnRun || (rr.def && NeedsPeace(*rr.def, rr.req));   // nor beside a peaceful run (1214c)
@@ -991,7 +992,7 @@ namespace MFO::SelfTest {
                 // THE FIGHT FIXTURE KEPT ALIVE (kReengage*, above; field 1214c). After the fight began and outside any grace: out of combat
                 // with the foe alive is held as "still in the fight" for kReengageAfterSec (so no step reads a flap as an end), then the fight is
                 // started again (main thread, both ways) with a short grace. After kReengageMax restarts the end stands and the test judges it.
-                if (r.everInCombat && hostile && r.setupApplied && r.elapsed >= r.graceUntil) {
+                if (r.everInCombat && hostile && r.setupApplied && r.elapsed >= r.graceUntil && !r.req.spawn.natural) {
                     if (inCombat) {
                         r.outSince = -1.0f;
                     } else if (r.reengages < kReengageMax) {
@@ -1255,6 +1256,7 @@ namespace MFO::SelfTest {
         g_runRows.clear();
         g_gatedNoted.clear();
         g_spawnRef.clear();
+        g_spawnMore.clear();
         g_classOrphans.store(false);
         g_acks.clear();
         g_resetGeneration       = 0;

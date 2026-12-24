@@ -74,6 +74,10 @@ namespace MFO::SelfTest {
         bool        on = false;
         RE::FormID  baseLocal = 0x000E4010;   // Skyrim.esm NPC_ EncMudcrabMedium (verified in the master, 2026-11-10)
         float       hurtPct = 0.0f;
+        // foe.watch (TestsFoeWatch.cpp): count foes of that one base; natural = the runner starts the fight ONCE and never touches it again (no
+        // restart, no respawn) and the test sets holdAliveHealth itself; onPlayer = placed around and started on the player.
+        int         count = 1;
+        bool        natural = false, onPlayer = false;
         int         respawns = 3;             // re-spawned when the hostile dies while the test still runs
         float       holdAliveHealth = 0.0f;   // Q2 (12-07): temporary Health modifier lent to the spawned foe so the party cannot end the fight before the verdict; 0 = none. SET BY THE RUNNER (HoldAliveHealthFor) for a run with temp rows, never by a test. The foe is deleted at teardown, so nothing is taken back.
     };
@@ -267,6 +271,9 @@ namespace MFO::SelfTest {
     void                         RegisterEquip();
     void                         EquipTick(float a_dt);
     void                         ClearEquipState();
+    // TestsFoeWatch.cpp: foe.watch_* (called from RegisterAll, after RegisterEquip); its session caches (ClearTestState). The sampler: FoeWatch.h.
+    void                         RegisterFoeWatch();
+    void                         ClearFoeWatchState();
     // NavWalk.cpp, MAIN THREAD: navmesh points he can walk to (around obstacles), nearest walk first. a_why = the counts / why none.
     using NavWalk::NavPoint;
     using NavWalk::WalkPoints;
@@ -413,6 +420,7 @@ namespace MFO::SelfTest {
     struct FixtureAck { bool ok = false; std::string note; bool refuse = false; };   // refuse: a SAFETY refusal (RETRY, info level)
     inline std::vector<ClassSnap>         g_classSnaps;    // g_mx
     inline std::unordered_map<std::uint32_t, RE::FormID> g_spawnRef;   // run token -> the live spawned ref (g_mx)
+    inline std::unordered_map<std::uint32_t, std::vector<RE::FormID>> g_spawnMore;   // run token -> the further foes of a run with SpawnSpec::count > 1 (g_mx)
     inline std::atomic<bool>              g_classOrphans{ false };
     inline std::unordered_map<std::uint32_t, FixtureAck> g_acks;
     inline bool                           g_orphanCleanupInFlight = false;
