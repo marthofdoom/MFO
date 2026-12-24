@@ -82,7 +82,9 @@ see `ANTI_PATTERNS.md` (ported digest) and `INVARIANTS.md`.
   encrypted — **static byte reads return garbage**; verify against
   `/proc/<pid>/mem` of the running game (`verify_hook_site_live.py`), and
   validate the Address Library `.bin` against crash-log ground truth first.
-- **All engine mutation goes through `SKSE::GetTaskInterface()->AddTask`.**
+- **All engine mutation happens on the main thread (`MainThread::Post` /
+  `EngineOps`), never in an `AddTask` body** (CORRECTION 2026-12-24: `AddTask`
+  drains on a job worker. INVARIANTS #1, #83).
   Sinks, timers, and menu actions only queue; the render thread reads
   mutex-guarded snapshots.
 - **Never mutate a container or `BSSimpleList` while iterating it** —

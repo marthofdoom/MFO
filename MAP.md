@@ -122,7 +122,7 @@ independent co-save records. `State.h` defines the authoritative in-memory
 state (`g_followers`, `Gambit`, `FollowerState`).
 
 **Seven records (`Serialization.h`), each with its own version + reader** (the list below grew record by record; MCLS is the seventh):
-- **`'FLWR'` / `kSchemaVersion=6`** (`Serialization.h:309`) — per-follower
+- **`'FLWR'` / `kSchemaVersion=6`** (`Serialization.h:334`) — per-follower
   `{rapport, rank, combatClassOverride(v4), mfoEnabled(v5), tables[Combat,Logistics][], overrides[]}`; each table row is the
   `GambitWire` row (v6 appends the per-rule `cooldownTenths`, card G9).
   Written `SaveCallback` `Serialization.cpp:86`; read by `LoadCallback` `:569`
@@ -161,7 +161,7 @@ state (`g_followers`, `Gambit`, `FollowerState`).
 - **`'MSTK'` / `kStockVersion=1`** (`Serialization.h:13`) — Logistics'
   per-follower stock-gear sets; second independent record, never touches FLWR.
   Write `Serialization.cpp:223-254`, read `ReadStockRecord` `:286-346`. Owner: `logistics/Upkeep.cpp` (the accessors).
-- **`'PRGN'` / `kProgVersion=6`** (`Serialization.h:96`) — GENERAL per-follower
+- **`'PRGN'` / `kProgVersion=8`** (`Serialization.h:134`) — GENERAL per-follower
   **follower-allocation-state slot** (host machinery, v1.1 Phase 8 reframe): all
   fields are general allocation-engine state (enrolled flag, an OPAQUE plugin-
   qualified class-def reference, allocated perks/skills, HMS pools, battle
