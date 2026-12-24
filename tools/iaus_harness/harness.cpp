@@ -319,9 +319,9 @@ namespace {
         line("t=12.0 same, momentum OFF, window over", d);
         Check(d.verdict == Verdict::Act && d.newDecision && S0(d).idx == 1, "after the window the better one is picked");
 
-        c[1].f.foeHpPct = 0.02f; c[1].f.foeOnCompanion = true; c[1].f.companionTarget = true;   // a big, urgent gain
+        c[1].f.foeHpPct = 0.02f; c[1].f.foeOnCompanion = true; c[1].f.companionTarget = true; c[1].f.foeCaster = true;   // a big, urgent gain (without the caster it is under the margin: a companion's target gets no focus)
         d = Decide(m, c, Profile{}, t, Tick(5, 10.6));
-        line("t=10.6 Chief nearly dead and on the player", d);
+        line("t=10.6 Chief nearly dead, a caster, a companion's", d);
         Check(d.newDecision && S0(d).idx == 1, "in the window a gain above momentum x margin preempts");
         Check(S0(d).rank < runRank, "the new decision outranks the running one (lower Choice.rank)");
         OnFired(m, c[1], S0(d), 10.6);
