@@ -3300,7 +3300,7 @@ Blocking: armorWeight keeps sign and order under all three other models (+0.0028
 
 ### 38.5 Cost
 
-Printed by the driver at the start, or alone with `--estimate`. From timed runs of 2026-12-23. CPU hours: prep 18, gear 38.6 (marginal 7.3 a pass, blocking 14.6, regret 1.1 a pass, reports 3.1, gate 4.2), worth 25, joint 80 (its oracle gate, casters above all), recalib about 0. In all about 13.5 h on 12 cores and 23 h on 7. When no potion value is kept the joint costs nothing: about 7 h and 12 h.
+Printed by the driver at the start, or alone with `--estimate`. From timed runs of 2026-12-23. CPU hours: prep 18, gear 38.6 (marginal 7.3 a pass, blocking 14.6, regret 1.1 a pass, reports 3.1, gate 4.2), worth 25, joint 80 (its oracle gate, casters above all), recalib about 0. In all about 13.5 h on 12 cores and 23 h on 7. When no potion value is kept the joint costs nothing: about 7 h and 12 h. These are the figures of before section 39, where the player is a script; 39.4 has the present ones.
 
 ## 39. The player is one more follower (backlog B1148, branch `feat/player-as-follower`, 2026-12-23)
 
@@ -3385,11 +3385,24 @@ Turning each lap instead of each n + 1 ticks cost 1.27 on the J runs and about 2
 
 For the round's estimate of 13.5 hours: about 82 of its 162 CPU hours are J runs and 80 the joint stage with its oracle gate. At 1.17 and 1.5 that is a factor of about 1.3, so about 18 hours; between 1.2 and 1.5 with the range above.
 
+**With the base arm's table (39.3)**, the program and the commands of before against those of after, side by side:
+
+| What | Factor |
+|---|---|
+| the switch alone: oracle runs with the same fights on both sides, 1024 s and 1023 s | 1.00 |
+| J runs, 15 cells on four worlds, 119 pairs of 8 seeds | 1.00 (0.99 to 1.00) |
+| oracle runs of one natural fight, 39 pairs on 39 different cell and seed draws, CPU a rollout | 0.96 (se 0.03) |
+| the same runs, whole run, log mean | 0.90 (90% range 0.79 to 1.02) |
+
+So it costs nothing. What changes the time of a single run is the player's other table, which plays other fights. Five full gap runs on one seed read 1.6, which was that seed.
+
+`worth` stays at about 17 to 18 hours on 12 cores (section 39's own oracle factor is 1.39 over 28 pairs, not the 1.5 of the table above). `revalidate` is prep and the joint: about 130 CPU hours, 11 hours on 12 cores. Its eleven T1 values are left out on one cell each, which takes less than half a CPU hour; on all fifteen cells it was about 21. The report with the whole party is 360 short runs in either round, a matter of minutes.
+
 ### 39.5 Tests
 
 `--ship-test` has 26 rows for him, checked by 30 planted faults, one a rule, each in its own copy of the tools: every one turns its own row red.
 
-B1156 added ten rows there and one in `--gear-test`: his kit, the price of his spells once he is dressed, his stagger immunity, the difficulty multipliers, no class package on him, his decisions inside an oracle's rollout, and five for the base arm's table. `test_ship.py` checks the marker on the real program, `test_tune_driver.py` the one place, the key, the report and the leave-one-out. PLANTS_HERE
+B1156 added ten rows there and one in `--gear-test`: his kit, the price of his spells once he is dressed, his stagger immunity, the difficulty multipliers, no class package on him, his decisions inside an oracle's rollout, and five for the base arm's table. `test_ship.py` checks the marker on the real program, `test_tune_driver.py` the one place, the key, the report and the leave-one-out. 24 more planted faults, each caught by its own row: seven for the player's facts, eight for who reads which table, six for the marker, and one each for the key, the report and the leave-one-out.
 
 ### 39.6 Before and after
 
