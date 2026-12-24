@@ -368,7 +368,7 @@ a single blow from above 40% can still kill).
 **On screen.** A message at the start, at each further tenth of the session, when the repeated tests are through, and, repeated once a minute, when
 he can quit: "everything is complete" (repeats through and no run for 3 min) or "nothing more is running (N% done)" (no run at all for 10 min).
 
-**Order of play.** `dev.ray_census` once (out of combat), then `magicka.direct` (section 15, under 2 min), then the nine `foe.watch_*` tests (section 14, under about 40 min), then `run.hide`,
+**Order of play.** `dev.ray_census` once (out of combat), then `magicka.direct` (section 15, under 2 min), then the nine `foe.watch_*` tests (section 14, under about 40 min), then the six `foe.probe_*` tests (section 16, under 10 min), then `run.hide`,
 `run.hide_order` and `run.step` (they make the hiding searches, so a session stopped early has `[hide-ray]` lines), then the ten strict movement tests again and again until each has 20 counted legs, then the rest of the registry. `selftest/Repeat.cpp` holds the plan's state, `MeasureStats.h` the plan: `kRepeat` (test, legs a run, its own target if not 20), `kRepeatTuning` (
 rounds of 10%, a test closes after `MaxRuns` runs, 4 runs in a row with no leg, or 30 min of runs; everything closes at 180 min of runs). The test
 furthest behind goes first; followers take turns. Counts are per load (a load starts them again). TO ADD a repeated test: a row of `kRepeat` and a
@@ -512,3 +512,65 @@ The examples show the FORMAT, their numbers are made up (no Deck session has run
 ```
 
 The `[cast]` lines of the direct road name the same casts (`cost 0` while the deduction is off).
+
+## 16. foe.probe: a steered foe (dev builds only)
+
+What foes seldom do by themselves, so foe.watch (section 14) cannot show it: a held guard, a power attack that comes for certain, a foe who stays on
+one guarding follower, a shooter at a set distance. ONE foe is spawned by the test and steered through Harbinger claims (`apmf/DevFoe.cpp`); no other
+actor is steered, but for the follower under test in the pinned and the range probe. **Steered data never mixes with natural data:** every line
+here has its own `[probe-*]` tag and ends in `steered=1`, the measuring lines of section 13 (`[hit]`, `[own-guard]`, `[push]`, ...) get
+` steered=1` at their end from the first frame of a probe to 6 s after it, and foe.watch's sampler never sees this foe. A script for natural fights drops every line with
+`steered=1`.
+
+| Test | The foe | The follower | Measured |
+|---|---|---|---|
+| `foe.probe_guard_shield`, `_guard_twohand` | pinned to him, guards 10 s, three times, 3.5 s between; his stamina is filled up before each guard | FREE: his own gear, IAUS on for the run | what he does first and after how long, what each hit on the guard costs both |
+| `foe.probe_power` | two-handed, pinned, a power attack asked every 6 s, eight times (within 230 u) | FREE, IAUS on | what he does between the attack's start and its hit frame, blocked against unblocked |
+| `foe.probe_pin_guard` | shield, pinned, otherwise by himself | runs the test's attack row alone; guards 8 s, four times, 4 s of fighting between | how often the foe attacks, power attacks and bashes while he guards / swings / does neither |
+| `foe.probe_range_archer`, `_range_mage` | pinned, sent to a spot 600, 150, 1200, 2000 u from him, 20 s each with the walk | stands under a strict order | shots and casts per distance, the gaps between them, the draw time |
+
+A free run has no temp row (so no exclusive mode); `SetIausCombatOverride` switches his IAUS on and is taken back at the end. A follower with a melee weapon goes first; if
+none has shown up for 45 s, anyone is taken (`folType=` says what he holds).
+
+**What he decided and why** is in MFO's own lines, by his id and the time between `[probe-run] begin` and `end`: `[iaus]` (the choice), `[power-attack]` and `[combat-move]`
+(power attack, bash: asked, started, refused, hit), `[block]` (his guard), `[disengage]` and `[order]` (his steps away). These lines carry no `steered=1`. With `bIausBashRoad=0` and `bIausGroundRoad=0` (both the default) his IAUS cannot
+choose a bash or a step back at all: read a missing one that way.
+
+**How long.** Timeouts 70, 70, 65, 65, 95, 95 s and about 13 s between two runs: 9 min at most. `MayStart`: no run starts that could end after 10 min of wall clock, so a
+run that did not count is repeated only while there is room. An intruder's hold (section 8) comes on top. One counted run each.
+
+**Refused.** Harbinger refuses for good (not installed, too old, outranked, wrong hands): the test closes as `SKIP: NOT SERVED: SKIPPED, <verb>: <reason>`. Refused for now (`Busy`,
+`NotAttackReady`, `NotReady`): asked again every 0.3 s for 4 s, then that cue is given up. Nothing is done by a direct engine write instead.
+
+**Every claim ends** with the run, whatever ends it: `exit=` end, timeout, foe-dead, foe-gone, follower-dead, follower-gone, cell-change, saved, loaded, stopped (the runner: an
+intruder, the follower dismissed). `Claims` (`FoeProbeCalc.h`) holds what stands and refuses every ask after the release. A save during a probe releases first and voids the run.
+
+**Which runs count.** The lines of a run whose test line says `MEASURED`. Join on `run=`. Times in ms on the clock of `[hit]`, distances centre to centre, `-1` = did not happen. The examples show the FORMAT, their
+numbers are made up (no Deck session has run yet).
+
+```
+[probe-run] begin run=88 test=foe.probe_guard_shield foe=FF000E10 follower=000A2C94 natural=0 steered=1
+[probe-foe] run=88 foe=FF000E10 'Bandit' base=0003DE68 level=5 style=0003BE1B off=0.5 def=0.5 powBlock=1 bash=1 bashAttack=1 weapon=00012EB7 type=1 shield=1 sp=90 mp=50 follower=000A2C94 folWeapon=00013989 folType=1 folShield=1 folSp=160 folIaus=1 steered=1
+[probe-hit] run=88 t=812300 by=follower melee=1 blocked=1 power=0 bash=0 guard=1>1 d=118 tgt[sp=90>78 spMin=78 hp=12140>12136 stag=0 recoil=0] att[sp=160>160 spMin=160 stag=0 recoil=1] steered=1
+[probe-guard] run=88 n=1 holder=foe t=811000 ms=10016 end=HoldExpired sp=90>31 spMin=31 folSp=160>120 hits=5 blocked=5 byOthers=2 | had=swing first=power after=840 n[swing=3 power=2 bash=0 guard=0 away=0 cast=0 shoot=0] steered=1
+[probe-blow] run=90 n=4 cue=2 t=870200 kind=power hit=690 end=1500 d=122 folWas=neither folFacing=9 landed=1 blocked=0 | had=none first=away after=310 n[swing=0 power=0 bash=0 guard=0 away=1 cast=0 shoot=0] steered=1
+[probe-pin] run=91 follower=guard sec=31.8 inReach=29.4 foeAttacks=6 power=0 bash=1 facing=7 steered=1
+[probe-shot] run=92 want=1200 t=951200 kind=shot d=1188 draw=1450 gap=2900 walking=0 steered=1
+[probe-range] run=92 want=1200 d=1190 there=1 walk=3900 sec=16.1 state=Holding weapon=0003B562 type=7 bow%=100 shots=5 casts=0 melee=0 first=900 gap[n=4 min=2500 med=2900 p90=3300] draw[n=5 min=1300 med=1450 p90=1600] mp=50 end=time steered=1
+[probe-range] run=92 want=2000 SKIPPED no spot: 0 at that distance, 0 without a clear line (navmesh: ...) steered=1
+[probe-claim] run=90 t=865000 verb=power-attack refused='Busy' forGood=0 steered=1
+[probe-claims] steered=1 released=2 why=end
+[probe-run] end run=88 test=foe.probe_guard_shield t=850000 sec=48.9 exit=end contact=5.1 cues=3 lost=0 blows=2 stood=0 released=1 skip='' | sampler steered=1
+```
+
+- `had` = what he was doing already when the cue came, `first` / `after` = the first thing he began after it and how many ms later, `n[...]` = how often what until the guard ended (`[probe-guard]`) or the
+  hit frame came (`[probe-blow]`). `away` = 60 u farther than his nearest since the cue. An attack that ran on is `had`, not `first`.
+- `[probe-hit]`: weapon hits between the two only (the rest of the party: `[hit]`, and `byOthers=`). `tgt[]` = who was hit, `att[]` = who hit: `sp=` before > on the first frame after (`att`: 0.4 s after), `spMin`
+  = the least in those 0.4 s, `stag` / `recoil` = seen in them. `guard=` before > 0.4 s after.
+- `[probe-guard] end=`: `HoldExpired` = he held it out, `HoldBroken` = stamina ran out, sheathed, or died. Harbinger raises a guard a stagger knocked down again inside the 10 s.
+- `[probe-blow]`: EVERY attack of the foe, not only the asked ones; `cue=0` = his own idea. `folWas` = the follower at its start, `folFacing` = degrees between the follower's nose and the foe.
+- `[probe-pin]`: three lines at the end. `inReach` = seconds within 230 u; rate = `foeAttacks` / `inReach`. The rule read from the game expects `bash=0` for `follower=guard` with a small `facing`.
+- `[probe-range]`: `sec`, `shots`, `gap`, `first` count from his arrival (`there=1`) or from 8 s after the start (`there=0`: use `d`, not `want`). The game's own chance
+  numbers are not read: rhythm and share are what shows.
+
+**What Harbinger cannot do today** and is therefore missing: a plain attack on cue, a foe's facing, a distance kept from a MOVING target (the follower stands instead).

@@ -541,11 +541,9 @@ namespace MFO::SelfTest::FoeProbe {
         r.folLook        = LookAt(fol, foe);
         Hits(r);
         const bool fights = foe->IsInCombat() && foe->GetActorRuntimeData().combatController;
-        if (fights) {
-            if (!r.said) SayFoe(r, foe, fol);
-            Pin(r);
-        }
+        if (fights) Pin(r);
         if (r.contactAt < 0.0 && fights && (r.foeLook.b.dist <= kTune.contactDist || n.t >= kTune.contactSec)) r.contactAt = a_nowMs;
+        if (!r.said && fights && (r.contactAt >= 0.0 || r.row->what == What::Range)) SayFoe(r, foe, fol);   // both are armed by now, and the IAUS override stands
         Blows(r);
         {
             const auto  h     = HeldOf(r.folLook.b.guard, r.folLook.b.attack);
