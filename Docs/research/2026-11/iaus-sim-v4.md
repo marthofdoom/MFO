@@ -3523,6 +3523,8 @@ The J shape, 15 cells, 8 seeds, one thread, start-up taken off:
 
 The rule's own share, timed inside a copy of the program over six cells on two lists: 1.1 to 2.1% of a run. The rest is longer fights. The knight's take 2.1 times the steps on Vanilla and 1.5 on LoreRim, the mercenary's 1.4 and 1.8: the player lives longer. Rounds on those two classes get dearer by that much after the flip.
 
+With the switch at `lab` against the simulator before this slice (`38ffdf55`), LoreRim, four runs each: +4.0% over the 15 cells, 0.5 to 3% on most of them, the evoker (half of the total) +7% with runs of one arm 13% apart.
+
 ### 40.6 Tests
 
 `--ship-test` holds 27 rows for the rule (`FoeTest.h`), `test_ship.py` two, `run.sh` one. 16 planted faults, each in its own copy of the tools, every one turns a row red: a grudge for a hit, the two timers swapped, no reach term, no sight term, anybody seen lately counts, no stickiness, fleeing free, a bonus on the player, a draw from the fight's stream, the switch ignored, `--disengage-dnd` waiting its turn, a taunt stopping the selector, aversion ignored, "same arms" only for blades, all floors joined, a scenario's opening held.
