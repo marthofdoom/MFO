@@ -21,22 +21,23 @@ namespace MFO::SelfTest::Repeat {
         float g_endT  = 0.0f;    // since the last end message
         End   g_end   = End::None;
 
-        float Spent() {
+        float Spent(bool a_foeWatchOnly = false) {
             float s = 0.0f;
-            for (const auto& [id, t] : g_tally) s += t.sec;
+            for (const auto& [id, t] : g_tally) s += !a_foeWatchOnly || IsFoeWatch(id) ? t.sec : 0.0f;
             return s;
         }
         const char* Why(const RepeatRow& a_r) {
             const Tally& t = g_tally[std::string(a_r.id)];
             if (const char* why = Over(t, a_r)) return why;
+            if (IsFoeWatch(a_r.id) && Spent(true) >= kRepeatTuning.foeSec) return "the time limit of the foe.watch tests is used up";
             return Spent() >= kRepeatTuning.sessionSec ? "the session's time limit is used up" : nullptr;
         }
         int Percent() {
             int all = 0, share = 0;
             for (const auto& r : kRepeat) {
                 const Tally& t = g_tally[std::string(r.id)];
-                share += Why(r) ? kRepeatTuning.target : std::min(t.counted, kRepeatTuning.target);
-                all += kRepeatTuning.target;
+                share += Why(r) ? r.target : std::min(t.counted, r.target);
+                all += r.target;
             }
             return 100 * share / all;
         }
@@ -61,7 +62,7 @@ namespace MFO::SelfTest::Repeat {
             for (const auto& r : kRepeat) {
                 const Tally& t = g_tally[std::string(r.id)];
                 const char*  w = Why(r);
-                out += std::format("{}{} {}/{} (pass {}, fail {}, runs {}{})", out.empty() ? "" : "; ", r.id, t.counted, kRepeatTuning.target, t.passed,
+                out += std::format("{}{} {}/{} (pass {}, fail {}, runs {}{})", out.empty() ? "" : "; ", r.id, t.counted, r.target, t.passed,
                                    t.failed, t.runs, w ? std::string(", closed: ") + w : std::string{});
             }
             return out;
@@ -76,7 +77,7 @@ namespace MFO::SelfTest::Repeat {
     int Rank(const char* a_id) {
         if (ProbeCalc::IsProbe(a_id)) return 0;   // the iaus-five probes: once each, short, before everything that repeats
         const auto* r = RepeatOf(a_id);
-        return PickRank(a_id, r ? Round(g_tally[std::string(r->id)]) : 0);
+        return PickRank(a_id, r ? Round(g_tally[std::string(r->id)], r->target) : 0);
     }
     void Started(const char* a_id) {
         if (Is(a_id)) RunStarted(g_tally[a_id]);
@@ -87,7 +88,7 @@ namespace MFO::SelfTest::Repeat {
     void Ended(const char* a_id, float a_sec) {
         if (!Is(a_id)) return;
         RunEnded(g_tally[a_id], a_sec);
-        spdlog::info("[session] {} run over: {}/{} counted legs | {}", a_id, g_tally[a_id].counted, kRepeatTuning.target, Progress());
+        spdlog::info("[session] {} run over: {}/{} counted legs | {}", a_id, g_tally[a_id].counted, RepeatOf(a_id)->target, Progress());
     }
     void Leg(const char* a_id, bool a_pass) {
         if (Is(a_id)) Calc::Leg(g_tally[a_id], a_pass);
@@ -95,29 +96,34 @@ namespace MFO::SelfTest::Repeat {
     void Priming(const char* a_id) {
         if (Is(a_id)) Calc::Priming(g_tally[a_id]);
     }
+    int Runs(const char* a_id) {
+        const auto it = g_tally.find(std::string_view(a_id));
+        return it == g_tally.end() ? 0 : it->second.runs;
+    }
     void Give(const char* a_id, const std::string& a_why) {
         if (!Is(a_id) || g_tally[a_id].given) return;
         g_tally[a_id].given = true;
         spdlog::info("[session] {} closed: it cannot run here ({})", a_id, a_why.substr(0, 200));
     }
     std::string Progress() {
-        int legs = 0, closed = 0, all = 0;
+        int legs = 0, asked = 0, closed = 0, all = 0;
         for (const auto& r : kRepeat) {
             const Tally& t = g_tally[std::string(r.id)];
-            legs += std::min(t.counted, kRepeatTuning.target);
+            legs += std::min(t.counted, r.target);
+            asked += r.target;
             closed += Why(r) ? 1 : 0;
             ++all;
         }
         return std::format("session {}% (counted legs {}/{}, {} of {} repeated tests closed, {:.0f} min of test runs)",
-                           Percent(), legs, all * kRepeatTuning.target, closed, all, Spent() / 60.0f);
+                           Percent(), legs, asked, closed, all, Spent() / 60.0f);
     }
     void Tick(float a_dt, bool a_running) {
         SayEnd(a_dt, a_running);
         if (!g_first) {
             g_first = true;
-            spdlog::info("[session] START: {} strict movement tests, {} counted legs each, in rounds; a test closes at {} min of runs, all close at "
+            spdlog::info("[session] START: {} repeated tests (foe.watch first, then the strict movement tests), in rounds; a test closes at {} min of runs, all close at "
                          "{} min | {}",
-                         std::size(kRepeat), kRepeatTuning.target, static_cast<int>(kRepeatTuning.testSec / 60),
+                         std::size(kRepeat), static_cast<int>(kRepeatTuning.testSec / 60),
                          static_cast<int>(kRepeatTuning.sessionSec / 60), Progress());
             StrictKit::Toast("MFO measuring started. Leave the game running; a message says when you can quit.");
         }

@@ -11,6 +11,7 @@
 // one follower's foe-cover rays (5 rays) a frame. LINES: at most kBudget a second (dropped ones are counted and said).
 // TO ADD A MEASURE: a member of Watch (per actor) or of the frame's state, filled in Frame, written with Emit().
 #include "selftest/Measure.h"
+#include "selftest/FoeWatch.h"
 #include "selftest/MeasureStats.h"
 #include "selftest/StrictJudge.h"   // AngleOff
 #include "APMF_API.h"               // MoveNotCarriedWhy's names
@@ -38,6 +39,7 @@ namespace MFO::SelfTest::Measure {
             double fightEndMs = 3000.0;     // out of combat this long = the fight is over
             double orderEveryMs = 250.0;
             double noStartMs = 3000.0;      // an order not under way this long after filing gets its line
+            double magicHitMs = 250.0;      // spell hits of one pair taken for foe.watch at most this often
             double hitSameMs = 100.0;       // hit events of one follower on one target this close are one landed hit (one blow raises several)
             double stillOutMs = 10000.0;    // a weapon out this long gets its line without waiting for it to come back
             double coverEveryMs = 500.0;
@@ -140,6 +142,7 @@ namespace MFO::SelfTest::Measure {
         std::vector<RawHit>            g_raw;       // g_sinkMx
         struct Landed { std::uint32_t n = 0; RE::FormID on = 0; double at = -1.0e9; };
         std::unordered_map<RE::FormID, Landed> g_landed;   // g_sinkMx: by follower (LandedHits)
+        std::unordered_map<std::uint64_t, double> g_magicAt;   // g_sinkMx: (cause, target) -> the last spell hit taken (foe.watch only)
         std::unordered_set<RE::FormID> g_wanted;    // g_sinkMx: who the frame watches
         std::vector<Hit>               g_hits;      // main thread: waiting for their settle time
 
@@ -180,8 +183,16 @@ namespace MFO::SelfTest::Measure {
                 auto*      src  = a_e->source ? RE::TESForm::LookupByID(a_e->source) : nullptr;
                 auto*      weap = src ? src->As<RE::TESObjectWEAP>() : nullptr;
                 h.bash   = a_e->flags.any(RE::TESHitEvent::Flag::kBashAttack);
-                if (!weap && !h.bash) return RE::BSEventNotifyControl::kContinue;   // a spell or an effect, not a weapon hit
                 h.t          = NowMs();
+                if (!weap && !h.bash) {   // a spell or an effect, not a weapon hit: only foe.watch wants it, 4 a second per pair (a stream raises many)
+                    if (!FoeWatch::On()) return RE::BSEventNotifyControl::kContinue;
+                    std::lock_guard lk(g_sinkMx);
+                    auto& last = g_magicAt[(static_cast<std::uint64_t>(h.cause) << 32) | h.target];
+                    if (last > 0.0 && h.t - last < kM.magicHitMs) return RE::BSEventNotifyControl::kContinue;
+                    last = h.t;
+                    if (g_raw.size() < 128) g_raw.push_back(h);
+                    return RE::BSEventNotifyControl::kContinue;
+                }
                 h.source     = a_e->source;
                 h.projectile = a_e->projectile;
                 h.blocked    = a_e->flags.any(RE::TESHitEvent::Flag::kHitBlocked);
@@ -421,6 +432,8 @@ namespace MFO::SelfTest::Measure {
                 raw.swap(g_raw);
             }
             for (const auto& r : raw) {
+                FoeWatch::OnHit(r.cause, r.target, r.t, r.weapon || r.bash, r.blocked);
+                if (!r.weapon && !r.bash) continue;   // a spell hit: no [hit] line
                 const auto it = g_watch.find(r.target);
                 if (it == g_watch.end()) continue;
                 Watch& w = it->second;
@@ -646,6 +659,8 @@ namespace MFO::SelfTest::Measure {
             for (const RE::FormID id : party)
                 if (auto* a = touch(id, true))
                     if (const auto t = a->GetActorRuntimeData().currentCombatTarget.get(); t && !a->IsDead()) touch(t->GetFormID(), false);
+            const auto foes = FoeWatch::Foes();   // foe.watch: every foe of the run, fought or not
+            for (const RE::FormID id : foes) touch(id, false);
             for (auto& [id, w] : g_watch) {
                 auto* a = RE::TESForm::LookupByID<RE::Actor>(id);
                 if (!a || !a->Is3DLoaded() || a->IsDead() || now - w.wantedAt > kM.targetKeepMs) continue;
@@ -658,11 +673,14 @@ namespace MFO::SelfTest::Measure {
                 if (w.follower) Weapons(a, id, w);
             }
             TakeHits();
+            FoeWatch::Sample(now);
             WriteHits(now);
             {
                 std::lock_guard lk(g_sinkMx);
                 g_wanted.clear();
                 for (const auto& [id, w] : g_watch) g_wanted.insert(id);
+                if (!foes.empty()) g_wanted.insert(0x14);   // the player as a target: foe.watch counts who was struck
+                else g_magicAt.clear();
             }
             if (now >= g_orderAt) {
                 g_orderAt = now + kM.orderEveryMs;
@@ -741,6 +759,7 @@ namespace MFO::SelfTest::Measure {
         g_raw.clear();
         g_wanted.clear();
         g_landed.clear();
+        g_magicAt.clear();
     }
 
     std::uint32_t LandedHits(RE::FormID a_follower) {

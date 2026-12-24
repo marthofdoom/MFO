@@ -31,6 +31,7 @@
 #include "iaus/SkillGrant.h"  // progression auto skill points + auto perk order (fix/progression-auto-skill, marth 11-30)
 #include "selftest/StrictJudge.h" // the movement self-tests' pure judging rules (strict.* melee legs, run.*)
 #include "selftest/EquipJudge.h"
+#include "selftest/FoeWatchCalc.h"  // foe.watch's pure parts
 #include "selftest/MeasureStats.h" // the Deck measuring build's pure parts (spread, line budget, pass rule, repeat plan)
 #include "../gpu/dllequiv/ViewOf.h"  // MFO-B1002: the kernel views' defaults against the host structs' (the one comparison, shared with the dllequiv fuzz)
 
@@ -40,6 +41,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -4857,6 +4859,14 @@ static void SelfTestJudgeRows() {
         J::AddFreeRun(none, 0, 15.0f, 0, 15.0f);
         row(J::FreeFight(none, 3.0f, 0.5f) == J::Rate::Unjudged, "free: no baseline is never judged");
     }
+    row(!J::LeftForGood(-1.0f) && !J::LeftForGood(500.0f) && J::LeftForGood(501.0f), "stand: the last held sample over 500u = he left for good");
+    row(!J::LeftForGood(518.0f, true, 1.5f, 0.0f) && J::LeftForGood(900.0f, true, 9.0f, 0.0f),
+        "stand: a leg ending mid own lunge is no failure; attacking far off for long still is one");
+    row(!J::LeftForGood(800.0f, false, 9.0f, 120.0f) && J::LeftForGood(800.0f, false, 9.0f, 10.0f) && J::LeftForGood(800.0f, false, 9.0f, -200.0f),
+        "stand: on his way back is no failure; standing or going away is");
+    row(J::EnginePays(30.0f, 0.0f, 30.0f) && !J::EnginePays(0.0f, 0.0f, 30.0f) && !J::EnginePays(7.0f, 0.0f, 30.0f) &&
+            J::EnginePays(60.0f, 30.0f, 30.0f) && !J::EnginePays(31.0f, 30.0f, 30.0f),
+        "magicka: the engine pays when the drop is well beyond MFO's own charge");
     // run.* (field 2026-12-23 run.step: point 421u off, ran 179u, stopped because a foe detected him)
     {
         J::RunFacts f;
@@ -4876,6 +4886,13 @@ static void SelfTestJudgeRows() {
         row(J::JudgeRun(f).v == J::Run::Fail, "run: out of time with no attempt: FAIL");
         f.failure = f.outOfTime = false;
         row(J::JudgeRun(f).v == J::Run::Retry, "run: another reason and no attempt: not a PASS");
+        // MFO-B1159: a filed back-off that never carried him (300 -> 288 u) is near by RoughlyThere and still a FAIL
+        f.near = MFO::SelfTest::Calc::RoughlyThere(true, 300.0f, 288.0f);
+        f.failure = true;
+        f.outOfTime = J::OutOfTime("he did not reach the point in 5 s") && J::Carried(300.0f, 288.0f);
+        row(f.near && J::JudgeRun(f).v == J::Run::Fail, "run: out of time and only drifted 12u: FAIL");
+        row(J::Carried(421.0f, 242.0f) && J::Carried(300.0f, 225.0f) && !J::Carried(300.0f, 226.0f) && J::Carried(900.0f, 800.0f) && !J::Carried(900.0f, 801.0f),
+            "run: carried = a quarter of the way or 100u");
     }
     row(J::PendingWaits(1, 0.25f, 2.0f) && !J::PendingWaits(1, 2.5f, 2.0f) && !J::PendingWaits(3, 0.25f, 2.0f), "order: Pending is waited out for 2 s only");
     row(J::LogWhole(5000, 1000, 4000) && !J::LogWhole(5001, 1000, 4000) && !J::LogWhole(900, 1000, 4000), "log: past the cap or shorter than the mark: not judged");
@@ -5265,6 +5282,158 @@ namespace {
 }   // namespace
 
 // The Deck measuring build's pure parts (native/selftest/MeasureStats.h).
+// foe.watch (native/selftest/FoeWatchCalc.h): the plan, the gear rule, the blow cycle, the movement episodes, the kept-target rule.
+static void FoeWatchRows() {
+    const auto row = [](bool a_ok, const char* a_what) {
+        std::printf("  %s %s\n", a_ok ? "ok  " : "FAIL", a_what);
+        if (!a_ok) ++g_failed;
+    };
+    namespace F = MFO::SelfTest::Foe;
+    namespace C = MFO::SelfTest::Calc;
+    {
+        bool same = true, order = true;
+        int  legs = 0, last = -1;
+        for (const auto& g : F::kGroups) {
+            const auto* r = C::RepeatOf(g.id);
+            same  = same && r && C::IsFoeWatch(g.id) && r->legs == 1;
+            if (!r) continue;
+            const int at = static_cast<int>(r - C::kRepeat);
+            order = order && at > last;
+            last  = at;
+            legs += r->target;
+        }
+        int rows = 0;
+        for (const auto& r : C::kRepeat) rows += C::IsFoeWatch(r.id) ? 1 : 0;
+        row(same && order && rows == static_cast<int>(std::size(F::kGroups)), "foe plan: each group has its repeat row, in the same order");
+        const float busy = static_cast<float>(legs) * (F::kPlan.fightSec + 5.0f);
+        row(legs == 43 && busy < C::kRepeatTuning.foeSec && C::kRepeatTuning.foeSec + static_cast<float>(legs) * 13.0f < 2400.0f,
+            "foe plan: 43 fights fit their run-time limit, and that limit with 13 s between fights is under 40 min");
+        C::Tally t;
+        for (int i = 0; i < 5; ++i) C::Leg(t, true);
+        row(C::Over(t, *C::RepeatOf("foe.watch_shield")) && !C::Over(t, *C::RepeatOf("strict.goto")), "foe plan: a row's own target closes it, the strict rows keep 20");
+        row(C::Round(t, 5) == C::kRepeatTuning.rounds && C::Round(t) == 2, "foe plan: rounds go by the row's target");
+    }
+    row(!F::RunOver(35.0f, 6.0f, 3) && F::RunOver(36.0f, 6.0f, 3) && F::RunOver(1.0f, -1.0f, 0) && !F::RunOver(39.0f, -1.0f, 2) && F::RunOver(40.0f, 25.0f, 2),
+        "foe run: 30 s from the first blow (counted from 10 s at the latest), or no foe left");
+    row(!F::Counts(F::Kind::Flee, 0, 4, -1.0f) && F::Counts(F::Kind::Flee, 0, 4, 3.0f) && !F::Counts(F::Kind::Flee, 0, 2, 3.0f) &&
+            F::Counts(F::Kind::Melee, 3, 0, -1.0f) && !F::Counts(F::Kind::Melee, 2, 9, 3.0f),
+        "foe count: a flight run needs contact beside its readings");
+    {
+        const auto* flee = F::GroupOf("foe.watch_flee");
+        const auto* axe  = F::GroupOf("foe.watch_twohand");
+        row(flee && axe && F::LendOf(*flee, 0) == 1000.0f && F::LendOf(*flee, 1) == 4000.0f && F::LendOf(*axe, 1) == 12000.0f,
+            "foe lend: flight 1,000 in the first cycle and 4,000 after it, the others unchanged");
+    }
+    row(F::Stillborn(200.0, false) && !F::Stillborn(200.0, true) && !F::Stillborn(3500.0, false), "foe corpse: dead at once and never hit");
+    {
+        std::set<std::size_t> seen;
+        for (int i = 0; i < 5; ++i) seen.insert(F::PickIndex(i, 5, 31));
+        row(seen.size() == 5 && *seen.rbegin() < 31 && F::PickIndex(3, 5, 1) == 0 && F::PickIndex(9, 5, 0) == 0, "foe pick: another base form each run, inside the list");
+    }
+    {
+        const F::GearSet sword{ F::kOneHand, F::kOneHand }, shield{ F::kShield, F::kShield }, axe{ F::kTwoHand, F::kTwoHand }, none{};
+        const auto one = F::ListGear({ sword, axe }, false, false), all = F::ListGear({ sword, shield }, true, false), maybe = F::ListGear({ sword, sword }, false, true);
+        row(one.always == 0 && one.ever == (F::kOneHand | F::kTwoHand), "gear: one of several = no sure thing, both possible");
+        row(all.always == (F::kOneHand | F::kShield) && maybe.always == 0 && maybe.ever == F::kOneHand && F::ListGear({}, false, false).always == 0,
+            "gear: use-all gives both, a chance of none gives nothing for sure, an empty list nothing");
+        (void)none;
+        F::Facts f;
+        f.humanoid = true;
+        F::Add(f.gear, sword);
+        row(!F::Fits(F::Kind::Shield, f) && F::Fits(F::Kind::Melee, f), "fits: a sword alone is no shield foe");
+        F::Add(f.gear, shield);
+        row(F::Fits(F::Kind::Shield, f) && F::Fits(F::Kind::Melee, f) && !F::Fits(F::Kind::TwoHand, f) && !F::Fits(F::Kind::Draugr, f), "fits: sword and shield");
+        F::Add(f.gear, F::GearSet{ 0, F::kTwoHand });
+        row(!F::Fits(F::Kind::Shield, f) && F::Fits(F::Kind::Melee, f), "fits: a two-hander on some rolls is no sure shield foe");
+        F::Add(f.gear, F::GearSet{ F::kBow, F::kBow });
+        row(F::Fits(F::Kind::Archer, f) && !F::Fits(F::Kind::Melee, f), "fits: a sure bow is an archer and no melee foe");
+        F::Facts m;
+        m.humanoid = m.anySpell = m.bolt = true;
+        m.gear = sword;
+        row(F::Fits(F::Kind::Bolt, m) && !F::Fits(F::Kind::Stream, m) && !F::Fits(F::Kind::Melee, m), "fits: a bolt mage");
+        m.stream = true;
+        row(!F::Fits(F::Kind::Bolt, m) && !F::Fits(F::Kind::Stream, m), "fits: a mage with both kinds is neither group");
+        F::Facts c;
+        c.humanoid = true;
+        c.gear = sword;
+        bool ok = true;
+        const int level[5] = { -1, 2, 2, 0, 1 };   // by confidence 0..4
+        for (c.confidence = 0; c.confidence < 5; ++c.confidence)
+            for (int lv = 0; lv < 3; ++lv) ok = ok && F::Fits(F::Kind::Flee, c, lv) == (level[c.confidence] == lv);
+        row(ok, "fits: the three confidence levels of the flee group");
+    }
+    {   // a sword cycle at 50 fps: 300 ms draw and swing, a hit frame, follow-through to 900, 100 ms thrown, 200 walking, 300 waiting, the next blow
+        F::Cycle c;
+        std::vector<F::Blow> got;
+        const auto feed = [&](double from, double to, int state, float dist, bool thrown = false, bool guard = false) {
+            for (double t = from; t < to; t += 20.0)
+                if (const auto b = c.Feed({ t, state, thrown, guard, true, dist, 150.0f })) got.push_back(*b);
+        };
+        feed(0, 100, 0, 400);
+        feed(100, 200, 1, 140);
+        feed(200, 400, 2, 140);
+        feed(400, 420, 3, 130);
+        feed(420, 1000, 5, 130);
+        feed(1000, 1100, 0, 130, true);
+        feed(1100, 1300, 0, 200);
+        feed(1300, 1400, 0, 130, false, true);
+        feed(1400, 1700, 0, 130);
+        feed(1700, 1800, 2, 130);
+        row(got.size() == 1, "blow: one cycle out when the next blow starts");
+        if (!got.empty()) {
+            const auto& b = got[0];
+            row(b.t0 == 100 && b.hit == 400 && b.end == 1000 && b.next == 1700 && !b.late && !b.cut && b.in0 && b.inHit, "blow: start, hit frame, end and next start");
+            const double sum = b.why[F::kWaiting] + b.why[F::kWalking] + b.why[F::kGuarding] + b.why[F::kStaggered] + b.why[F::kNobody];
+            row(sum == b.next - b.end, "blow: the gap's parts add up to the gap");
+            row(b.why[F::kStaggered] == 100 && b.why[F::kWalking] == 200 && b.why[F::kGuarding] == 100 && b.why[F::kWaiting] == 300,
+                "blow: thrown, walking, guarding and waiting are told apart");
+            row(b.gapMin == 130.0f && b.gapMax == 200.0f, "blow: the gap's smallest and largest distance");
+        }
+        got.clear();
+        feed(1800, 1820, 3, 130);
+        feed(1820, 1840, 2, 130);   // a combo step straight from the hit frame
+        row(got.size() == 1 && got[0].end == 1820 && got[0].next == 1820, "blow: a combo step is a blow of its own with no gap");
+        got.clear();
+        feed(1840, 1900, 5, 130);   // the hit frame fell between two samples
+        feed(1900, 1960, 4, 130);
+        feed(1960, 2000, 1, 130);
+        row(got.size() == 1 && got[0].late && got[0].hit == 1840 && got[0].end == 1900 && got[0].combo == 60, "blow: a missed hit frame is marked late, NextAttack is counted");
+        got.clear();
+        feed(2000, 2040, 0, 130, true);
+        feed(2040, 8200, 0, 130);
+        row(got.size() == 1 && got[0].cut && got[0].hit < 0 && got[0].next < 0, "blow: thrown out before the hit = cut; none in 6 s = no next");
+        row(!c.Flush(), "blow: nothing left open");
+        feed(8200, 8300, 8, 900);
+        feed(8300, 8320, 11, 900);
+        const auto b = c.Flush();
+        row(b && b->bow && b->hit == 8300 && b->end < 0 && !b->in0, "blow: a bow shot is hit at the release, an open one comes out on Flush");
+    }
+    {
+        F::Mover m;
+        std::vector<F::Episode> got;
+        const auto feed = [&](double from, double to, F::Way w) {
+            for (double t = from; t < to; t += 100.0)
+                if (const auto e = m.Feed(t, w)) got.push_back(*e);
+        };
+        feed(0, 1000, F::WayOf(300.0f, 10.0f));
+        feed(1000, 1800, F::WayOf(150.0f, 170.0f));
+        feed(1800, 1900, F::WayOf(150.0f, 90.0f));   // one flicker
+        feed(1900, 2500, F::WayOf(150.0f, 170.0f));
+        feed(2500, 3000, F::WayOf(0.0f, 0.0f));
+        row(got.size() == 2 && got[1].way == F::Way::Away && got[1].t0 == 1000 && got[1].ms == 1500, "move: one back episode, a flicker does not split it");
+    }
+    {
+        F::Kept k;
+        row(!k.Hit(7, 7, 0.0) && !k.Hit(7, 0, 0.0) && k.Hit(7, 5, 0.0) && !k.Hit(8, 5, 100.0), "kept: only a hit by somebody else than the target, one at a time");
+        row(!k.Due(5, 4400.0) && k.Due(5, 4500.0), "kept: the same target 4.5 s later");
+        k.Close();
+        (void)k.Hit(7, 5, 5000.0);
+        row(!k.Due(7, 6000.0) && !k.Due(5, 9900.0), "kept: a change of target drops it");
+        F::Gate g;
+        row(g.Take(0.0, 1000.0) && !g.Take(900.0, 1000.0) && g.Take(1000.0, 1000.0) && g.held == 1, "gate: one line a second");
+    }
+}
+
 static void MeasureStatsRows() {
     namespace C = MFO::SelfTest::Calc;
     std::printf("\nDeck measuring (selftest/MeasureStats.h)\n");
@@ -5327,9 +5496,11 @@ static void MeasureStatsRows() {
         row(C::Round(b) < C::Round(a), "repeat plan: the test furthest behind goes first");
     }
     {
+        const int foe0 = C::PickRank("foe.watch_shield", 0), foe9 = C::PickRank("foe.watch_draugr", C::kRepeatTuning.rounds);
         const int census = C::PickRank("dev.ray_census", 0), hide = C::PickRank("run.hide", 0), goto0 = C::PickRank("strict.goto", 0),
                   goto9 = C::PickRank("strict.goto", C::kRepeatTuning.rounds), rest = C::PickRank("run.bash", 0);
-        row(census < hide && hide < goto0, "pick order: census, then the hiding tests, then the repeats");
+        row(census < C::PickRank("magicka.direct", 0) && C::PickRank("magicka.direct", 0) < foe0, "pick order: magicka.direct right before foe.watch");
+        row(census < foe0 && foe0 < foe9 && foe9 < hide && hide < goto0, "pick order: census, foe.watch, the hiding tests, then the repeats");
         row(C::PickRank("run.hide_order", 0) == hide && C::PickRank("run.step", 0) == hide, "pick order: all three hiding tests are early");
         row(goto0 < goto9 && goto9 < rest, "pick order: the rest of the registry after the last round of repeats");
     }
@@ -5353,6 +5524,7 @@ static void MeasureStatsRows() {
         C::RunRefused(t);
         row(t.runs == 0 && t.empty == 0, "refusals: a refused start uses no run of a repeat");
     }
+    FoeWatchRows();
     row(C::BehindCover(C::kHidTorso) && C::BehindCover(7u), "cover: torso hidden counts as behind cover");
     row(!C::BehindCover(C::kHidFeet) && !C::BehindCover(C::kHidFeet | C::kHidHead) && !C::BehindCover(0u), "cover: feet or head without the torso do not");
     row(std::string_view(C::HeightNames(C::kHidFeet | C::kHidTorso)) == "feet+torso" && std::string_view(C::HeightNames(0u)) == "none", "cover: heights named");

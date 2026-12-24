@@ -109,20 +109,27 @@ namespace MFO::SelfTest::Calc {
         return a_quietSec >= kQuietStuckSec ? End::Stuck : End::None;
     }
 
-    // ── THE REPEAT PLAN (the strict movement tests, about kRepeatTuning.target counted legs each in one session) ──
-    struct RepeatRow { std::string_view id; int legs; };   // legs: the counted legs one whole run gives
+    // ── THE REPEAT PLAN (the strict movement tests, about kLegTarget counted legs each in one session) ──
+    // legs: the counted legs one whole run gives; target: the counted legs asked (kLegTarget unless the row says another).
+    inline constexpr int kLegTarget = 20;
+    struct RepeatRow { std::string_view id; int legs; int target = kLegTarget; };
     inline constexpr RepeatRow kRepeat[] = {
         { "strict.stand_bow", 2 }, { "strict.stand_melee", 2 }, { "strict.keep", 1 }, { "strict.release", 2 }, { "strict.free", 1 },
         { "strict.goto", 4 },      { "strict.kite", 3 },        { "strict.blocked", 1 }, { "strict.run_under_order", 2 },
         { "strict.reorder", 5 },
+        // foe.watch (FoeWatchCalc.h kGroups, same ids and order): a counted leg is one natural fight of about 30 s
+        { "foe.watch_shield", 1, 5 }, { "foe.watch_twohand", 1, 5 }, { "foe.watch_crowd_player", 1, 5 }, { "foe.watch_crowd_follower", 1, 5 },
+        { "foe.watch_flee", 1, 6 },   { "foe.watch_archer", 1, 5 },  { "foe.watch_mage_bolt", 1, 4 },    { "foe.watch_mage_stream", 1, 4 },
+        { "foe.watch_draugr", 1, 4 },
     };
+    [[nodiscard]] constexpr bool IsFoeWatch(std::string_view a_id) { return a_id.starts_with("foe.watch_"); }
     struct RepeatTuning {
-        int   target = 20;        // counted legs
         int   rounds = 10;        // progress is compared in tenths of the target
         int   spareRuns = 4;      // runs allowed past twice what the target needs
         int   emptyRow = 4;       // runs in a row with no counted leg: the test is given up
         float testSec = 1800.0f;  // run time of one test, all followers
         float sessionSec = 10800.0f;   // run time of all repeated tests: no new run after it
+        float foeSec = 1800.0f;        // run time of all foe.watch tests together: with the pauses between runs they stay under about 40 minutes
     };
     inline constexpr RepeatTuning kRepeatTuning{};
 
@@ -136,7 +143,7 @@ namespace MFO::SelfTest::Calc {
         float sec = 0.0f;
         bool  given = false;   // closed by the runner (not served, blocked)
     };
-    [[nodiscard]] constexpr int  MaxRuns(const RepeatRow& a_r) { return 2 * ((kRepeatTuning.target + a_r.legs - 1) / a_r.legs) + kRepeatTuning.spareRuns; }
+    [[nodiscard]] constexpr int  MaxRuns(const RepeatRow& a_r) { return 2 * ((a_r.target + a_r.legs - 1) / a_r.legs) + kRepeatTuning.spareRuns; }
     constexpr void RunStarted(Tally& a_t) { ++a_t.runs; a_t.atStart = a_t.counted; }
     constexpr void RunRefused(Tally& a_t) { if (a_t.runs > 0) --a_t.runs; }   // the spawn gate refused it: no run happened
     constexpr void RunEnded(Tally& a_t, float a_sec) {
@@ -150,18 +157,21 @@ namespace MFO::SelfTest::Calc {
         ++a_t.counted;
         ++(a_pass ? a_t.passed : a_t.failed);
     }
-    // THE PICK ORDER (lower first): the ray census, then the tests that make hiding searches (they end by their own attempt budget,
+    // THE PICK ORDER (lower first): the ray census, then magicka.direct (under two minutes), then foe.watch round by round (short, and the simulator waits for it), then the tests that make hiding searches (they end by their own attempt budget,
     // and a session stopped early still has [hide-ray] lines), then the repeats round by round, then the rest of the registry.
     inline constexpr std::string_view kEarly[] = { "run.hide", "run.hide_order", "run.step" };
     [[nodiscard]] constexpr int PickRank(std::string_view a_id, int a_round) {
+        constexpr int kEarlyRank = kRepeatTuning.rounds + 3;   // after every round of foe.watch
         if (a_id == "dev.ray_census") return 0;
+        if (a_id == "magicka.direct") return 1;
+        if (IsFoeWatch(a_id)) return 2 + a_round;
         for (const auto e : kEarly)
-            if (a_id == e) return 1;
-        return RepeatOf(a_id) ? 2 + a_round : 3 + kRepeatTuning.rounds;
+            if (a_id == e) return kEarlyRank;
+        return RepeatOf(a_id) ? kEarlyRank + 1 + a_round : kEarlyRank + 2 + kRepeatTuning.rounds;
     }
     // Why no further run starts; nullptr = it may. Every direction is bounded: legs, runs, empty runs in a row, seconds.
     [[nodiscard]] constexpr const char* Over(const Tally& a_t, const RepeatRow& a_r) {
-        if (a_t.counted >= kRepeatTuning.target) return "the target of counted legs is reached";
+        if (a_t.counted >= a_r.target) return "the target of counted legs is reached";
         if (a_t.given) return "it cannot run here";
         if (a_t.runs >= MaxRuns(a_r)) return "its limit of runs is used up";
         if (a_t.empty >= kRepeatTuning.emptyRow) return "too many runs in a row with no counted leg";
@@ -169,7 +179,7 @@ namespace MFO::SelfTest::Calc {
         return nullptr;
     }
     // Rounds: the test furthest behind goes first, so a session that ends early has numbers for every test.
-    [[nodiscard]] constexpr int Round(const Tally& a_t) {
-        return std::min(a_t.counted, kRepeatTuning.target) * kRepeatTuning.rounds / kRepeatTuning.target;
+    [[nodiscard]] constexpr int Round(const Tally& a_t, int a_target = kLegTarget) {
+        return std::min(a_t.counted, a_target) * kRepeatTuning.rounds / a_target;
     }
 }

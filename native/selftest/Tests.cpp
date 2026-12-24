@@ -751,6 +751,8 @@ namespace MFO::SelfTest {
         ClearStrictState();   // M-1 S2: TestsStrict.cpp / StrictKit.cpp
         ClearRunsState();     // TestsRuns.cpp
         ClearEquipState();    // TestsEquip.cpp
+        ClearFoeWatchState(); // TestsFoeWatch.cpp + FoeWatch.cpp
+        ClearMagickaDirectState();   // TestsMagickaDirect.cpp
         {
             std::lock_guard lk(g_coldMx);
             g_cold.clear();
@@ -826,6 +828,8 @@ namespace MFO::SelfTest {
         RegisterStrictOrders(); // TestsStrictOrders.cpp: M-1 S3, strict.goto / kite / blocked
         RegisterRuns();         // TestsRuns.cpp: run.backoff / flee / hide / step / ground / bash (movement-plan 2026-12 slice F2)
         RegisterEquip();        // TestsEquip.cpp: strict.deny_staff / strict.bow_quiver
+        RegisterMagickaDirect();   // TestsMagickaDirect.cpp: magicka.direct (MFO-B1174), picked right before foe.watch
+        RegisterFoeWatch();     // TestsFoeWatch.cpp: foe.watch_* (natural fights, measured for the simulator's enemies)
         RegisterSweep();        // TestsSweep.cpp: the 1208 sweep (fortify health, dual-wield gate, IAUS per-follower toggle)
         RegisterSummon();       // TestsSummon.cpp: summon.count_* (86e3e89w7 S1, the per-gambit summon count on the one-shot road)
         RegisterRayCensus();    // MeasureRays.cpp: dev.ray_census (RC-G1)

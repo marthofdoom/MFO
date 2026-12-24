@@ -5356,9 +5356,11 @@ DONE on `feat/mates-base-table` (2026-12-23), waits for its review: ship switch 
 
 ### MFO-B1159 SEV-3 (review-bow-judges.md R1, against b60cfd88; dev self-test only) a back-off that never carried him can pass. BEFORE the next Deck test build
 `native/selftest/TestsRuns.cpp:225` (rule `StrictJudge.h` JudgeRun): "set off" is 10 u from the start in any direction and near is 10 u closer, so a back-off whose drive was filed but never carried him (melee drift from 300 to 288 u, 5 s cap) reads PASS. Same shape for step, hide and flee when the point starts under about 510 u off. Smallest fix: forgive OutOfTime only if `startD - bestD >= min(100, 0.25 x startD)`.
+CLOSED on `feat/foe-watch` (2026-12-24): `Judge::Carried` with exactly that rule, in `TestsRuns.cpp`; harness rows with the 300 to 288 u case.
 
 ### MFO-B1160 SEV-3 (review-bow-judges.md R2, against b60cfd88; dev self-test only) he leaves his post for good and still passes. BEFORE the next Deck test build
 `native/selftest/TestsStrict.cpp:573-590`: maxD is only reported and bestD stays near, so a follower who arrives and then leaves for good passes. The largest distance is rightly no limit (518 u after his own attack, he walked back); the end is not covered. Smallest fix: a Stand leg whose LAST held sample is over kNearU = FAIL "he left the point and did not come back".
+CLOSED on `feat/foe-watch` (2026-12-24): `Stats::lastD` and `Judge::LeftForGood`, in `TestsStrict.cpp`; harness row.
 
 ### MFO-B1161 SEV-3 (review-mates-base-table.md, against 9e69ccc0) the base-table tests do not look inside the oracle. BEFORE round 2
 The code is right (probed); five planted faults pass the suites: the oracle's subject on the base (`Oracle.h:811`), the subject on the base or the mates on the candidate in a rollout (`Policy.h:587`), the order pass on the run's table (`Oracle.h:677`, only with --position-road), and the base losing its `worth.*` values (`sim.cpp:1172`). Fix: in `ShipTest.h` beside the oracle row take `O.Stream(F, 5, 0)`, run ServeWith for ctl 0, 1 and last with ActiveTuning = cand and compare the scores; one Oracle Serve of ctl 0 on table `none` that must do nothing; one `worth.*` value in `test_ship.py:501`'s marker test, on a cell where it shows.
@@ -5371,6 +5373,8 @@ The code is right (probed); five planted faults pass the suites: the oracle's su
 
 ### MFO-B1164 SEV-4 (target scorer re-read, 2026-12-23) a passive `[foe-switch]` line for the next Deck test build
 Two readings of the binary say that a hit adds no score to a foe's choice of target (TAUNT-DESIGN 1.3); the Deck logs can't decide it, because hits and distance go together. Dev build only, for each change of a foe's target: old and new target, seconds since the last change, and for both distance, in sight, in view cone, age of sight, weapon class, age of the last hit; plus the same line with `kept=1` when somebody else hits the foe and its target is unchanged 4.5 s later. Every switch should be explained by distance, sight, cone or class, none by the hit alone.
+CODE DONE on `feat/foe-watch` (2026-12-24), field pending: the line of `foe.watch_*` (`selftest/FoeWatch.cpp`, Docs/SELFTEST.md section 14).
 
 ### MFO-B1174 SEV-3 (docs check of 2026-12-24) does a direct cast cost magicka once, twice or not at all? BEFORE the next Deck test build
 ENGINE_NOTES 0.9 says `CastSpellImmediate` deducts, 0.22 measured package casts as free, and MFO's direct roads deduct by hand (`native/cast/Direct.cpp`, which flags the question). If the engine deducts too, a follower pays twice. Dev self-test: hand deduct off, regeneration frozen, known pool; one fire-and-forget spell and one concentration stream of N seconds, magicka before, during and after. Belongs to the ruling "no cast without the full price" (B1135). (B1165 to B1173 are taken on unmerged branches.)
+CODE DONE on `feat/foe-watch` (2026-12-24), field pending: the test `magicka.direct` (`selftest/TestsMagickaDirect.cpp`, Docs/SELFTEST.md section 15).

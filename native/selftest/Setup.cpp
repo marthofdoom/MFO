@@ -110,6 +110,8 @@ namespace MFO::SelfTest {
     bool IsRunSpawn(RE::FormID a_ref) {
         std::lock_guard lk(g_mx);
         for (const auto& [tok, ref] : g_spawnRef) if (ref == a_ref) return true;
+        for (const auto& [tok, refs] : g_spawnMore)
+            if (std::find(refs.begin(), refs.end(), a_ref) != refs.end()) return true;
         return false;
     }
     bool IsRunRow(RE::FormID a_follower, std::uint32_t a_uid) {
