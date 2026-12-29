@@ -15,6 +15,7 @@
 #include "iaus/SpellWorth.h"  // S11b: the spell-worth reader
 #include "iaus/AreaCensus.h"
 #include "iaus/Generate.h"   // card I4: the pure candidate generator + the Snapshot it reads
+#include "iaus/ExploitPick.h" // act.exploit: the chooser a gambit row uses
 #include "iaus/Disengage.h"  // card G3: the pure questions the disengage gate asks
 #include "iaus/Reposition.h" // batch I: spell range, back-off, hidden step
 #include "iaus/ClassCurves.h" // per-class curve rows (ruling Q-class-curves)
@@ -5711,6 +5712,100 @@ static void MeasureStatsRows() {
     }
 }
 
+    // ── act.exploit, "use what this enemy is weak to" (iaus/ExploitPick.h) ──────────────────────────────────
+    Snapshot ExploitFight(float a_fireResist, float a_frostResist, bool a_measured) {
+        Snapshot s;
+        s.self = Actor("Mage", 0x14F00, 200, 200, 0, 0);
+        s.self.mp = 200; s.self.mpMax = 200;
+        s.playerId = 0x14;
+        Combatant f = Actor("Foe", 0x3B500u, 80, 100, 600.0f, 0);
+        f.resists = { { Prune::kAvResistFire, a_fireResist }, { Prune::kAvResistFrost, a_frostResist } };
+        s.foes = { f };
+        s.currentTargetId = f.id;
+        s.hasBook = true;
+        // Equal cost, damage and reach: only the element differs. The frost spell has the LOWER id, so a tie would take frost.
+        for (const auto& [name, id, av] : { std::tuple{ "Firebolt", 0x900u, Prune::kAvResistFire }, std::tuple{ "Ice Spike", 0x800u, Prune::kAvResistFrost } }) {
+            SpellEntry e = Spell(name, id, Prune::Nature::Offense, 40, 2000, av);
+            e.measured = a_measured;
+            if (a_measured) e.damage = 25.0f;
+            s.book.entries.push_back(e);
+        }
+        return s;
+    }
+
+    void ExploitRows() {
+        std::printf("\n=== act.exploit: the chosen foe's weakness (iaus/ExploitPick.h) ===\n");
+        const Tuning& t = DefaultTuning();
+        ClassGate mage; mage.resolved = true; mage.spellsOnClass = true;
+        const auto rank = [&](const Snapshot& s, const ClassGate& g) { return Exploit::Rank(s, g, 0x3B500u, Profile{}, t, 3); };
+        const auto show = [](const char* what, const Exploit::Result& r) {
+            std::printf("   %s: scored %d, best %.3f%s%s\n", what, r.scored, r.best, r.why ? ", " : "", r.why ? r.why : "");
+            for (const auto& p : r.picks) std::printf("      %-10s %.3f resist %.0f\n", p.name.c_str(), p.score, p.resist);
+        };
+        for (const bool measured : { true, false }) {
+            const auto fireWeak = rank(ExploitFight(-50.0f, 0.0f, measured), mage);
+            show(measured ? "fire-weak (measured)" : "fire-weak (unmeasured)", fireWeak);
+            Check(!fireWeak.picks.empty() && fireWeak.picks[0].form == 0x900u, "exploit: a fire-weak foe gets the fire spell");
+            const auto frostWeak = rank(ExploitFight(0.0f, -50.0f, measured), mage);
+            Check(!frostWeak.picks.empty() && frostWeak.picks[0].form == 0x800u, "exploit: a frost-weak foe gets the frost spell");
+            const auto neutral = rank(ExploitFight(0.0f, 0.0f, measured), mage);
+            Check(!neutral.picks.empty() && neutral.why == nullptr, "exploit: a foe with no weakness still gets a spell");
+            const auto immune = rank(ExploitFight(100.0f, 100.0f, measured), mage);
+            show("immune to everything", immune);
+            Check(immune.picks.empty() && immune.why != nullptr, "exploit: a foe immune to everything leaves the row empty, with a reason");
+        }
+        // The weakness must outscore a stronger spell of the other element, not merely win a tie on damage.
+        Snapshot strongFrost = ExploitFight(-50.0f, 0.0f, true); strongFrost.book.entries[1].damage = 60.0f;
+        const auto outscored = rank(strongFrost, mage);
+        show("fire-weak, the frost spell hits harder", outscored);
+        Check(outscored.picks.size() == 2 && outscored.picks[0].form == 0x900u && outscored.picks[0].score > outscored.picks[1].score + t.tieEps,
+              "exploit: the weakness outscores a stronger spell the foe is only neutral to");
+        Snapshot poor = ExploitFight(-50.0f, 0.0f, true); poor.self.mp = 10;
+        const auto broke = rank(poor, mage);
+        Check(broke.picks.empty() && broke.why != nullptr, "exploit: no magicka for any spell leaves the row empty");
+        Snapshot blast = ExploitFight(-50.0f, 0.0f, true); blast.book.entries[0].selfDelivery = true;
+        const auto noBlast = rank(blast, mage);
+        Check(!noBlast.picks.empty() && noBlast.picks[0].form == 0x800u && noBlast.picks.size() == 1, "exploit: a self-centred blast is never picked");
+
+        // A foe outside the generator's top-foes cut is still judged when the row names it.
+        Snapshot crowd = ExploitFight(-50.0f, 0.0f, true);
+        Combatant far = crowd.foes[0];
+        crowd.foes.clear();
+        for (std::uint32_t i = 0; i < 6; ++i) {
+            Combatant n = Actor("Near", 0x3B600u + i, 80, 100, 200.0f + 10.0f * static_cast<float>(i), 0);
+            crowd.foes.push_back(n);
+        }
+        far.x = 1900.0f; far.dist = 1900.0f;
+        crowd.foes.push_back(far);
+        crowd.currentTargetId = 0x3B600u;
+        const auto cut = rank(crowd, mage);
+        Check(!cut.picks.empty() && cut.picks[0].form == 0x900u, "exploit: the row's own foe is judged even when the top-foes cut drops it");
+
+        // Silver competes on the Unholy, by score.
+        ClassGate any;
+        const auto silverFight = [](float a_fireResist, float a_frostResist, float a_dist) {
+            Snapshot s = ExploitFight(a_fireResist, a_frostResist, true);
+            s.foes[0].unholy = true; s.foes[0].x = a_dist; s.foes[0].dist = a_dist;
+            s.book.kit.melee = true; s.book.kit.silver = true;
+            s.drawn = PostureKind::None;
+            return s;
+        };
+        const auto hasSilver = [](const Exploit::Result& r) {
+            return std::any_of(r.picks.begin(), r.picks.end(), [](const Exploit::Pick& p) { return p.silver; });
+        };
+        // Both clear the floor in both rows below: the score alone decides.
+        const auto wins = rank(silverFight(0.0f, 0.0f, 200.0f), any);
+        show("Unholy in reach, no weakness", wins);
+        Check(wins.picks.size() == 3 && wins.picks[0].silver, "exploit: silver wins by score against an Unholy foe in reach");
+        const auto loses = rank(silverFight(-50.0f, 0.0f, 600.0f), any);
+        show("Unholy at 600 u, fire-weak", loses);
+        Check(hasSilver(loses) && loses.picks[0].form == 0x900u, "exploit: the weakness spell beats silver by score against an Unholy foe out of reach");
+        Snapshot notUnholy = silverFight(75.0f, 75.0f, 100.0f); notUnholy.foes[0].unholy = false;
+        const auto plain = rank(notUnholy, any);
+        Check(std::none_of(plain.picks.begin(), plain.picks.end(), [](const Exploit::Pick& p) { return p.silver; }),
+              "exploit: silver is not offered against a foe it does nothing extra to");
+    }
+
 int main() {
     std::printf("IAUS core harness (card I2). Curves and weights = DefaultTuning() (native/iaus/Catalogue.cpp).\n");
     MageLowMagickaFireWeak();
@@ -5731,6 +5826,7 @@ int main() {
     SpellWorthReader();
     OcclusionHoldBound();
     HideHold();
+    ExploitRows();
     DisengageRules();
     BatchI();
     ClassCurveRows();

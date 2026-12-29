@@ -839,6 +839,7 @@ namespace MFO::SelfTest {
         RegisterArea();         // TestsArea.cpp: area.census, area.live (F5-R2)
         RegisterArmSearch();    // TestsArmSearch.cpp: arm.search (F5-R3)
         RegisterTown();         // TestsTown.cpp: town.needs_from_stock, town.plan_switch_parity, town.plan_reads_table, town.table_hot_values (town redo T1, through the Town::DevNeeds / DevPlanTown seams; no walk)
+        RegisterExploit();      // TestsExploit.cpp: exploit.weak (act.exploit, "use what this enemy is weak to")
     }
 
 }

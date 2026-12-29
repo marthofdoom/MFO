@@ -263,6 +263,7 @@ if(MFO_DEV_SELFTEST)
         selftest/TestsFoeProbe.cpp
         selftest/FoeProbe.cpp
         selftest/TestsMagickaDirect.cpp
+        selftest/TestsExploit.cpp
         selftest/Setup.cpp
         apmf/DevCarrier.cpp
         apmf/DevHold.cpp

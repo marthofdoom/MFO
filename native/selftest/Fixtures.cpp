@@ -136,6 +136,18 @@ namespace MFO::SelfTest {
             }
             a_used.push_back(at);
             foe->SetPosition(at, true);
+            if (a_spec.setElements) {
+                if (auto* avo = foe->AsActorValueOwner()) {
+                    const std::pair<RE::ActorValue, float> want[] = { { RE::ActorValue::kResistFire, a_spec.resistFire },
+                                                                      { RE::ActorValue::kResistFrost, a_spec.resistFrost } };
+                    for (const auto& [av, value] : want) {
+                        const float before = avo->GetActorValue(av);
+                        avo->RestoreActorValue(RE::ACTOR_VALUE_MODIFIER::kTemporary, av, value - before);
+                        spdlog::info("[selftest] spawn {:08X}: actor value {} set {:.0f} -> {:.0f} (wanted {:.0f})", foe->GetFormID(), static_cast<int>(av),
+                                     before, avo->GetActorValue(av), value);
+                    }
+                }
+            }
             if (a_spec.holdAliveHealth > 0.0f) {   // Q2: keep him alive until the verdict (the party killed the 12-07 foes in ~5 s); deleted at teardown, no take-back
                 if (auto* avo = foe->AsActorValueOwner()) {
                     const float before = foe->GetActorValueModifier(RE::ACTOR_VALUE_MODIFIER::kTemporary, RE::ActorValue::kHealth);
