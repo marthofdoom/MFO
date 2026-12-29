@@ -5386,3 +5386,16 @@ Fix: AttrPre returns a wait ("waiting for his buffs to end") when g_pools.native
 ### MFO-B1176 SEV-4 (review-deckfix-1228.md F3, F6, against bc55abfc) a healing circle that comes back with a save is not waited for
 TestsArea.cpp:382: "a circle that comes back with a save is not waited for (g_circleUntil = 0 after a load). magicka.direct can then start inside it for what is left of its life. Smallest fix: look once for a PlacedHazard of the
 two records near him after a load; or do not judge part c of a run started within 60 s of a load." SEV-5 beside it: "the watch ends when the cell is detached; walking back in to a circle with life left is not seen. Rare."
+
+### MFO-B1177 SEV-5 (review-foe-probe-1228.md F5, F6, against feat/foe-probe) foe.probe: a passing refusal ends a test, a short stay counts as stood
+"F5 SEV-5 native/selftest/FoeProbe.cpp:297: every ask that returns no handle is taken as "for good". A transient one (Harbinger's move records full) before the first cue closes the test as SKIPPED for that load. Loud in the log."
+"F6 SEV-5 native/selftest/FoeProbe.cpp:344: a distance counts as "stood" once reached, however short the stay. sec= on the line shows it; the reader should filter on it."
+
+### MFO-B1178 SEV-4 (review-storage-meo-3.md, against 92735335) a save right after a roster removal, and a rejoin, leave pieces in the storage chest
+"SEV-4 :1088: a save made in the roughly 1 s after a removal, then loaded, leaves the pieces recorded in the unreachable chest until he is recruited again. Later fix: after a load, queue returns for STOR followers without an FLWR record."
+"SEV-4 :1099: rejoining cancels the return. Pieces then come back only by the normal retrieve rule, or on a second removal."
+"SEV-5 :1048: removal during a retrieval of an enchanted piece can keep a stale record and log a false "NOT returned"."
+"SEV-5 MAP.md:5419-5426: three line numbers drifted (now 311, 318, 374)." (all lines: native/logistics/Storage.cpp)
+
+### MFO-B1179 not graded (review-storage-meo-2.md Q6) weapons the player gave have no protection on the off-class storage and sale road
+"Player-given weapons have no protection on this road (older)." To check first: what PlayerGiven covers today, then a ruling by the owner.
