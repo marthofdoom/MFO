@@ -36,7 +36,8 @@ namespace MFO { class CoSaveBuffer; }   // Serialization.h (the round-trip self-
 // THREADING. Every entry point runs on the AddTask job worker (the service tick and the sale loop it drives) EXCEPT CoSave /
 // CoLoad (the SKSE save / load callbacks, pump paused / stopped) and ClearRecord / ClearTransientState (revert, pump drained).
 // The tables sit under ONE leaf mutex that is never held across an engine, Papyrus or WriteRecordData call. The chest's
-// inventory is never read: every move is confirmed from the FOLLOWER's own count (the chest is shared by every follower).
+// inventory is never read to confirm a move: every move is confirmed from the FOLLOWER's own count (the chest is shared by every
+// follower). Its one read is beside MEO, to find a stored piece MEO converted there (StorageRules.h).
 namespace MFO::Logistics::Storage {
 
     using Clock = std::chrono::steady_clock;
@@ -126,7 +127,8 @@ namespace MFO::Logistics::Storage {
     bool Enabled();
 
     // Economy.cpp sell loop: how many copies of this sell candidate are held back from the sale (0 = sell as today, 1 = it
-    // is going to storage). Records the piece on his want list; Tick moves it.
+    // is going to storage, or worth storing but MEO would convert it in the chest, so he carries it). Beside MEO it can be every
+    // copy (copies that differ, or the chest not read yet). Records a piece that goes to storage on his want list; Tick moves it.
     std::int32_t HoldFromSale(RE::Actor* a_follower, const FollowerState& a_state, RE::TESBoundObject* a_obj,
                               const InvSnap::Entry* a_entry, std::int32_t a_count, std::int32_t a_value);
 
@@ -138,8 +140,16 @@ namespace MFO::Logistics::Storage {
     bool IsStored(RE::FormID a_follower, RE::FormID a_base);
     std::vector<Item> StoredOf(RE::FormID a_follower);
 
-    // Roster removal (Followers::DrainRosterRemovals, beside PlayerGiven::Forget): his entries go, the items stay in the chest.
+    // Roster removal (Followers::DrainRosterRemovals, beside PlayerGiven::Forget): his pieces are sent back from the chest and his
+    // entries go. Beside MEO, an entry whose piece cannot be told apart or checked is kept, and nothing is moved for it; while the
+    // chest is not read yet such an entry waits (SettleRemovals).
     void Forget(RE::FormID a_follower);
+    // Followers::DrainRosterRemovals, every sweep: settle the removals waiting for the chest (bounded; dropped on revert / load).
+    void SettleRemovals();
+
+    // Beside MEO only: ask for the chest's snapshot when one of his entries could have been converted there, so a later sale
+    // scan can read it (logistics/Service.cpp, before the errand tick that ends the service before Tick).
+    void KeepChestRead(RE::FormID a_follower);
 
     // ── the 'STOR' co-save record (Serialization.h has the layout) ────────────────────────────────────────────────────
     void CoSave(SKSE::SerializationInterface* a_intfc);                          // 'STOR' v1, written only when non-empty
