@@ -834,7 +834,8 @@ namespace MFO::Actuation {
         Outcome EquipWeapon(RE::Actor* a_follower, bool a_ranged);                  // cast/Equip.cpp
         // SILVER (ClickUp 86e3p2gp9): act.equip_silver, and the hooks the force-hold ledger's
         // lifecycle calls (cast/EquipSilver.cpp).
-        Outcome EquipSilver(RE::Actor* a_follower);                                 // cast/EquipSilver.cpp
+        // cast/EquipSilver.cpp. a_displaces: Choice::displaces, the claim an act.exploit row gives up once silver has passed every gate (0 = none).
+        Outcome EquipSilver(RE::Actor* a_follower, RE::FormID a_displaces = 0);
         // ReleaseForcedWeapon closes the follower's silver episode (if any) with the hold it just
         // erased; returns the MAIN weapon to re-arm when that hold's right hand was the silver
         // gambit's weapon, else 0. Also called with a null hold (no ledger entry) to close it.

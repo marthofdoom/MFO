@@ -139,9 +139,10 @@ namespace MFO::Scheduler {
 
             void Reject(const Eval::Choice& a_choice, std::string_view a_why) override {
                 if (!m_picks.empty()) {
-                    const bool out = ExploitRow::Stands(m_self, m_id, m_picks.front());   // one row, one spell: it is claimed or going, though the lap passed
+                    // One row, one spell: it is claimed or going, though the lap passed; or silver won and is in his hand, as an equip row is met.
+                    const bool met = ExploitRow::Met(m_self, m_id, m_picks.front(), a_why);
                     m_picks.erase(m_picks.begin());
-                    if (out || a_why == "satisfied") m_picks.clear();   // satisfied: silver won and is already in his hand, the row is met, as an equip row is
+                    if (met) m_picks.clear();
                     if (!m_picks.empty()) return;
                 }
                 m_start = Rank::NextTableRow(a_choice.rank);

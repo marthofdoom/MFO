@@ -5818,40 +5818,109 @@ static void MeasureStatsRows() {
 
         // One row, one spell: Firebolt and Ice Spike were offered; while one is out the row answers with it alone.
         const std::vector<std::uint32_t> offered = { 0x900u, 0x800u };
-        const auto none = [](std::uint32_t) { return false; };
-        const auto spikeOut = [](std::uint32_t f) { return f == 0x800u; };
+        using Exploit::Out;
+        // One of the row's spells is doing a_out, the others nothing.
+        const auto only = [](std::uint32_t a_form, Out a_out, bool a_here = true) {
+            return [=](std::uint32_t f) { return f == a_form ? Exploit::Standing{ a_out, a_here } : Exploit::Standing{}; };
+        };
+        const auto none = only(0, Out::No);
         const auto fresh = [&]() { return rank(ExploitFight(-50.0f, 0.0f, true), mage); };
         const auto ranked = [&](std::uint32_t a_present) { return rank(ExploitFight(-50.0f, 0.0f, true), mage, a_present); };
         constexpr float kSlightWeakness = -3.0f;
-        const auto here = Exploit::Answer(offered, spikeOut, none, none, ranked);
+        const auto here = Exploit::Answer(offered, only(0x800u, Out::Going), ranked);
         Check(here.held && here.picks.size() == 1 && here.picks[0].form == 0x800u, "exploit: a spell out at this foe is the row's only answer");
-        const auto moved = Exploit::Answer(offered, none, spikeOut, none, ranked);
+        const auto moved = Exploit::Answer(offered, only(0x800u, Out::Going, false), ranked);
         Check(!moved.held && moved.picks.size() == 1 && moved.picks[0].form == 0x800u, "exploit: a spell out at another foe is the only one offered");
-        const auto wait = Exploit::Answer(offered, none, spikeOut, none, [&](std::uint32_t) {
+        const auto wait = Exploit::Answer(offered, only(0x800u, Out::Going, false), [&](std::uint32_t) {
             Exploit::Result r = fresh();
             std::erase_if(r.picks, [](const Exploit::Pick& p) { return p.form == 0x800u; });
             return r;
         });
         Check(wait.picks.empty() && wait.why != nullptr, "exploit: and none at all if it no longer fits");
-        Check(Exploit::Answer(offered, none, none, none, ranked).picks.size() == 2, "exploit: nothing out, the fresh ranking stands");
+        Check(!moved.judged && !wait.judged, "exploit: a spell going elsewhere keeps its next fire unspent");
+        Check(Exploit::Answer(offered, none, ranked).picks.size() == 2, "exploit: nothing out, the fresh ranking stands");
 
-        // THE HOLD ENDS WITH THE CAST. Ice Spike is claimed on rank 2's hand; the foe is fire-weak.
-        using Exploit::Out;
-        const auto spikeIn = [&](Out a_out) {
-            return Exploit::Answer(offered, [a_out](std::uint32_t f) { return f == 0x800u && a_out == Out::Going; }, none,
-                                   [a_out](std::uint32_t f) { return f == 0x800u && a_out == Out::Fired; }, ranked);
+        // JUDGED PER FIRE. Ice Spike is claimed on rank 2's hand; the foe is fire-weak. Times in ms: how long ago the claim fired and the row last ranked.
+        constexpr std::int64_t kSettle = 250;
+        const auto spikeIn = [&](Out a_out) { return Exploit::Answer(offered, only(0x800u, a_out), ranked); };
+        const auto idle = Exploit::HandState({ 2, true, false, false, 300 }, 2, 2000, kSettle);
+        const auto done = spikeIn(idle);
+        Check(!done.held && done.judged && done.picks.size() == 2 && done.picks[0].form == 0x900u && done.displaces == 0x800u,
+              "exploit: fired and idle, the row ranks again and the better pick takes the present one's place");
+        const auto recharging = Exploit::HandState({ 2, true, /*casting*/ true, false, 300 }, 2, 2000, kSettle);
+        Check(recharging == Out::Fired && spikeIn(recharging).picks[0].form == 0x900u, "exploit: fired and already charging again, the row still ranks again");
+        Check(Exploit::HandState({ 2, true, true, false, 433 }, 2, /*ranked at that fire*/ 133, kSettle) == Out::Going, "exploit: one fire is ranked once");
+        Check(Exploit::HandState({ 2, true, true, false, 300 }, 2, 1500, kSettle) == Out::Fired, "exploit: the next fire is ranked again");
+        const auto fresh100 = Exploit::HandState({ 2, true, true, false, 100 }, 2, 2000, kSettle);
+        Check(fresh100 == Out::Going && spikeIn(fresh100).held, "exploit: nothing changes hands in the first moment after a fire");
+        Check(spikeIn(Exploit::HandState({ 2, true, false, false, -1 }, 2, Exploit::kNeverRankedMs, kSettle)).held, "exploit: claimed and not yet fired is held");
+        Check(Exploit::HandState({ 2, true, true, true, 900 }, 2, 2000, kSettle) == Out::Going && Exploit::HandState({ 2, true, false, true, 900 }, 2, 133, kSettle) == Out::Fired,
+              "exploit: a running stream is not cut, an ended one is ranked again");
+        const auto others = spikeIn(Exploit::HandState({ 3, true, true, false, -1 }, 2, 2000, kSettle));
+        Check(!others.held && others.displaces == 0 && others.picks.size() == 2 && others.picks[0].form == 0x900u,
+              "exploit: another row's claim holds nothing and is not displaced");
+        const auto same = Exploit::Answer(offered, only(0x900u, Out::Fired), ranked);
+        Check(!same.picks.empty() && same.picks[0].form == 0x900u && same.judged, "exploit: the same spell wins again and its fire is spent");
+        const auto unread = Exploit::Answer(offered, only(0x800u, Out::Fired), [](std::uint32_t) { return Exploit::Result{}; });
+        Check(unread.held && !unread.judged && unread.picks[0].form == 0x800u, "exploit: a lap that cannot score the foe keeps the present spell and its fire");
+        const auto gone = Exploit::Answer(offered, only(0x800u, Out::Fired), [&](std::uint32_t p) { return rank(ExploitFight(0.0f, 100.0f, true), mage, p); });
+        Check(!gone.judged && gone.displaces == 0x800u && gone.picks.size() == 1 && gone.picks[0].form == 0x900u,
+              "exploit: a present spell the foe is now immune to is replaced, never held again");
+
+        // A BETTER PICK THAT WAS REFUSED leaves the present claim standing, whether it fired and idles or charges again.
+        const auto behind = [&](std::uint32_t a_refused) {
+            return Exploit::Answer(offered, only(0x800u, Out::Fired), [&](std::uint32_t p) {
+                return Exploit::Rank(ExploitFight(-50.0f, 0.0f, true), mage, 0x3B500u, Profile{}, t, 3, p, [&](const Exploit::Pick& c) { return c.form != a_refused; });
+            });
         };
-        const auto done = spikeIn(Exploit::HandState(2, 2, /*claim*/ true, /*casting*/ false, /*fired*/ true));
-        Check(!done.held && !done.picks.empty() && done.picks[0].form == 0x900u && done.release == std::vector<std::uint32_t>{ 0x800u },
-              "exploit: fired and idle, the row ranks again and releases the beaten claim");
-        const auto charging = spikeIn(Exploit::HandState(2, 2, true, /*casting*/ true, true));
-        Check(charging.held && charging.release.empty() && charging.picks[0].form == 0x800u, "exploit: still charging, the row does not rank again");
-        Check(spikeIn(Exploit::HandState(2, 2, true, false, /*fired*/ false)).held, "exploit: claimed and not yet fired is held");
-        const auto others = spikeIn(Exploit::HandState(3, 2, true, true, false));
-        Check(!others.held && others.release.empty() && others.picks.size() == 2 && others.picks[0].form == 0x900u,
-              "exploit: another row's claim holds nothing and is not released");
-        const auto same = Exploit::Answer(offered, none, none, [](std::uint32_t f) { return f == 0x900u; }, ranked);
-        Check(!same.picks.empty() && same.picks[0].form == 0x900u && same.release.empty(), "exploit: the same spell wins again and its claim is kept");
+        const auto refused = behind(0x900u);
+        Check(refused.picks.size() == 2 && refused.picks[0].form == 0x800u && refused.judged, "exploit: a refused better pick does not displace the present spell");
+        Check(behind(0u).picks[0].form == 0x900u, "exploit: and does again once it is not refused any more");
+        // Five spells clear the floor, the present one ranks last: it is still offered, behind two better ones (never cut).
+        const auto last = Exploit::Answer({ 0x800u }, only(0x800u, Out::Fired), [&](std::uint32_t p) { return rank(book, mage, p); });
+        show("five fitting spells, the worst one is present", last);
+        Check(last.picks.size() == 3 && last.picks[2].form == 0x800u && last.judged, "exploit: the present spell is never cut, he can always go back to it");
+
+        // NEVER TWO SPELLS OF ONE ROW: the row's own laps, a claim that recharges in the lap it fires. The foe turns fire-weak after the second cast.
+        // A pick acts as Fire does it: refused before anything is given up, or the displaced claim goes first.
+        struct Sim { std::vector<std::uint32_t> claims; std::int64_t fired = -1, rankedAt = -1000000; int rankings = 0, casts = 0, two = 0; };
+        const auto run = [&](std::uint32_t a_gateRefuses, bool a_silverRefused) {
+            Sim m;
+            std::vector<std::uint32_t> known;
+            std::int64_t claimedAt = 0;
+            for (std::int64_t now = 0; now < 12000; now += 133) {
+                if (!m.claims.empty() && now - claimedAt >= 900) { m.fired = now; claimedAt = now; ++m.casts; }   // fires, and charges again at once
+                const float fire = m.casts >= 2 ? -50.0f : 90.0f;
+                const auto ans = Exploit::Answer(known, [&](std::uint32_t f) {
+                    const bool mine = std::find(m.claims.begin(), m.claims.end(), f) != m.claims.end();
+                    return Exploit::Standing{ mine ? Exploit::HandState({ 2, true, true, false, m.fired < 0 ? -1 : now - m.fired }, 2, now - m.rankedAt, kSettle) : Out::No, true };
+                }, [&](std::uint32_t p) {
+                    ++m.rankings;
+                    Snapshot s = silverFight(fire, 0.0f, 200.0f);
+                    if (!a_silverRefused) s.foes[0].unholy = false;
+                    return rank(s, any, p);
+                });
+                if (ans.judged && !ans.held) m.rankedAt = now;
+                if (!ans.held) { known.clear(); for (const auto& p : ans.picks) if (!p.silver) known.push_back(p.form); }
+                for (const auto& p : ans.picks) {
+                    if (p.silver || p.form == a_gateRefuses) continue;   // refused while the present spell still stands
+                    if (std::find(m.claims.begin(), m.claims.end(), p.form) != m.claims.end()) break;
+                    if (ans.displaces != 0) std::erase(m.claims, ans.displaces);
+                    m.claims.push_back(p.form); m.fired = -1; claimedAt = now;
+                    break;
+                }
+                if (m.claims.size() > 1) ++m.two;
+            }
+            return m;
+        };
+        const auto swaps = run(0u, false);
+        std::printf("   laps, back-to-back recharge: %d casts, %d rankings, two at once %d, ends with %08X\n", swaps.casts, swaps.rankings, swaps.two, swaps.claims[0]);
+        Check(swaps.two == 0 && swaps.claims == std::vector<std::uint32_t>{ 0x900u } && swaps.rankings >= swaps.casts && swaps.rankings <= swaps.casts + 1,
+              "exploit: recharging back to back he changes to the better spell, ranks once per cast and never has two out");
+        const auto kept = run(0x900u, true);
+        std::printf("   laps, fire and silver refused: %d casts, %d rankings, two at once %d, ends with %08X\n", kept.casts, kept.rankings, kept.two, kept.claims[0]);
+        Check(kept.two == 0 && kept.claims == std::vector<std::uint32_t>{ 0x800u } && kept.casts >= 12 && kept.rankings <= kept.casts + 1,
+              "exploit: with every better pick refused all fight, the present spell never misses a cast");
 
         // The margin: Firebolt is a little better, inside kSwitchMargin, so the fired Ice Spike stays.
         const auto slight = [&](std::uint32_t a_present) { return rank(ExploitFight(kSlightWeakness, 0.0f, true), mage, a_present); };
@@ -5861,8 +5930,8 @@ static void MeasureStatsRows() {
         std::printf("  barely fire-weak: score gap %.4f\n", gap);
         Check(plainSlight.picks.size() == 2 && plainSlight.picks[0].form == 0x900u && gap >= t.tieEps && gap < Exploit::kSwitchMargin,
               "exploit: the margin case is a real gap inside the margin");
-        const auto stays = Exploit::Answer(offered, none, none, [](std::uint32_t f) { return f == 0x800u; }, slight);
-        Check(!stays.picks.empty() && stays.picks[0].form == 0x800u && stays.release.empty(), "exploit: no switch inside the margin");
+        const auto stays = Exploit::Answer(offered, only(0x800u, Out::Fired), slight);
+        Check(!stays.picks.empty() && stays.picks[0].form == 0x800u, "exploit: no switch inside the margin");
     }
 
 int main() {

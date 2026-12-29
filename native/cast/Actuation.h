@@ -104,12 +104,16 @@ namespace MFO::Actuation {
         RE::FormID target = 0;        // the lock's recipient (the follower for a self cast)
         bool       claim = false;     // Harbinger's claim behind that lock stands (CastClaimStandingOnHand)
         bool       casting = false;   // his caster is in a live cast state with it (CastInFlightOnHand, the proxy included)
-        bool       fired = false;     // observed firing since the lock claimed it
+        std::int64_t firedMs = -1;    // ms since the claim last fired (observed, newer than the lock's claim stamp); -1 = not yet
     };
     [[nodiscard]] CastOut CastOutOnHand(RE::Actor* a_follower, std::size_t a_hand, RE::FormID a_spell);
     // Release what rank a_rule holds with a_spell: the hand's offense claim, its [cfc] watch and its cast lock (the road the in-flight refresh's own
     // releases take in cast/CastOn.cpp). Both hands of a dual claim. A lock another rank owns is not touched. Worker-serial.
+    // Called only for a choice that carries Eval::Choice::displaces (act.exploit), at the last moment before that choice acts.
     void ReleaseRuleCast(RE::FormID a_follower, RE::FormID a_spell, int a_rule);
+    // ASK BEFORE DISPLACING, for the same callers: why a_spell would be refused at a_target although it cannot take the place of a_displaces yet
+    // (CastOn's never-started hold; Harbinger's dry run on the hand rank a_rule holds). nullptr = nothing known against it. Read only.
+    [[nodiscard]] const char* DisplaceRefusal(RE::Actor* a_follower, RE::SpellItem* a_spell, RE::Actor* a_target, RE::FormID a_displaces, int a_rule);
 
     // Drop the LEFT cast lock IF it names `a_spell` (MFO-B179): the twin of
     // ReleaseOwnHealClaim's own lock clear for a caller that has already ended the

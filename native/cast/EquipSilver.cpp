@@ -282,7 +282,7 @@ namespace MFO::Actuation {
         }
     }
 
-    Outcome EquipSilver(RE::Actor* a_follower) {
+    Outcome EquipSilver(RE::Actor* a_follower, RE::FormID a_displaces) {
         if (!a_follower) return { Result::FailedOther, "no follower", true };
         const auto id = a_follower->GetFormID();
         RE::TESForm* const heldRight = a_follower->GetEquippedObject(false);
@@ -323,6 +323,7 @@ namespace MFO::Actuation {
         // EquipWeapon's "already holding" (the Scheduler reads it as the melee hand claim), and
         // the rank stamp when the ledger holds it.
         if (rightW && Logistics::IsSilverMeleeWeapon(rightW)) {
+            if (a_displaces != 0) ReleaseRuleCast(id, a_displaces, g_firingRule);   // act.exploit: silver it is, its last spell ends
             std::scoped_lock lk(g_forcedMx);
             if (auto h = g_forcedWeapon.find(id); h != g_forcedWeapon.end() && h->second.right == rightW)
                 h->second.rule = g_firingRule;
@@ -356,6 +357,9 @@ namespace MFO::Actuation {
         const bool authority = styleControl && APMFBridge::EquipAuthoritySupported();
         if (authority && !APMFBridge::ClaimEquipAuthority(id))
             return { Result::NoOp, "equip authority refused (MFO leaves the hands to the engine)", true };
+
+        // Every gate is passed: only now does an act.exploit row's last spell end (refused above, he keeps casting it).
+        if (a_displaces != 0) ReleaseRuleCast(id, a_displaces, g_firingRule);
 
         // THE EPISODE: remember the main weapon on the first switch only.
         RE::TESBoundObject* oldForced = nullptr;

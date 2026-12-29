@@ -5411,3 +5411,9 @@ two records near him after a load; or do not judge part c of a run started withi
 
 ### MFO-B1183 SEV-4 (review-act-exploit-2.md G4, against 023f6dd1) act.exploit: same spell on both hands at two foes reads the first hand
 "G4 ExploitRow.cpp:44: StandsAt returns the first hand's target. Same spell on both hands at two foes (two exploit rows, or a foe change): the claim at the wanted foe reads \"elsewhere\". One spell only, so mostly harmless. Fix: prefer the hand whose target is the wanted foe." (Two rows no longer reach it: only the row's own rank counts now.)
+
+### MFO-B1184 SEV-4 (review-act-exploit-3.md H3 / question 4, against 84f35a36) act.exploit: rows moved mid-fight
+"Memory and lock are both by rank. After a move the old claim reads \"not mine\": the row ranks afresh every lap (no margin), so a changed pick can go to the other hand mid-charge while the old claim lapses (~2.45 s): two spells for that long. If the pick is the same spell and foe, HandFree refreshes it and the lock keeps the OLD rank until that claim ends. Deleting a row above does the same. No crash, nothing permanent. ReleaseRuleCast could once release an ordinary row's claim of the same spell that inherited the rank. Fix later: key by the gambit's uid."
+
+### MFO-B1185 SEV-4 (review-act-exploit-3.md H5, against 84f35a36) act.exploit: dual casts without fire events
+"H5 dual cast by a follower whose graph never sent a SpellFire event: NoteObservedCast (ComposedCast.cpp, both-hands branch) marks neither hand, so `fired` stays false and the hold never ends. Saved Deck logs: 28 of 276 claimed fires came from such a follower, none of them dual. Fix: both locks same spell and rank -> count UndecidedFire." (`fired` is `CastOut::firedMs` now.)

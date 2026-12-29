@@ -48,7 +48,7 @@ namespace MFO::Actuation {
         o.target  = lk.target == 0 ? id : lk.target;
         o.casting = CastInFlightOnHand(a_follower, a_hand, a_spell, CastProxyOnHand(id, a_hand));
         const auto age = ComposedCast::ObservedAgeMs(id, a_hand == kHandLeft ? APMFBridge::kApmfHandLeft : APMFBridge::kApmfHandRight, a_spell);
-        o.fired = age >= 0 && std::chrono::milliseconds(age) < std::chrono::steady_clock::now() - lk.lastSeen;
+        if (age >= 0 && std::chrono::milliseconds(age) < std::chrono::steady_clock::now() - lk.lastSeen) o.firedMs = age;
         return o;
     }
 
@@ -205,6 +205,26 @@ namespace MFO::Actuation {
                                                 "the left hand", /*a_twoHandToo=*/true, a_left, a_right);
         }
 
+    }
+
+    const char* DisplaceRefusal(RE::Actor* a_follower, RE::SpellItem* a_spell, RE::Actor* a_target, RE::FormID a_displaces, int a_rule) {
+        if (!a_follower || !a_spell || !a_target) return nullptr;
+        const auto id = a_follower->GetFormID();
+        if (const auto nf = g_scriptOffenseNeverFired.find(id); nf != g_scriptOffenseNeverFired.end() &&
+            (nf->second.count(OffenseKey(a_spell->GetFormID(), 0)) || nf->second.count(OffenseKey(a_spell->GetFormID(), a_target->GetFormID()))))
+            return "offense claim never started this fight: held off";
+        // A concentration claim is filed with its own stream bound (ConcentrationCast): not asked here.
+        const auto it = g_castLock.find(id);
+        if (it == g_castLock.end() || a_spell->GetCastingType() == RE::MagicSystem::CastingType::kConcentration) return nullptr;
+        for (const std::size_t h : { kHandRight, kHandLeft }) {
+            const auto& lk = it->second.hand[h];
+            if (lk.spell != a_displaces || lk.owningRule != a_rule) continue;
+            return HarbingerWouldRefuse(id, "offense-cast", a_spell->GetFormID(), a_target->GetFormID(),
+                                        h == kHandLeft ? APMFBridge::kApmfHandLeft : APMFBridge::kApmfHandRight, /*conc=*/false, /*stopPct=*/0,
+                                        /*heal=*/false, /*healDual=*/false, h == kHandLeft ? "left" : "right")
+                       ? "Harbinger would refuse the cast claim (the present spell is kept)" : nullptr;
+        }
+        return nullptr;
     }
 
         // a_rangeGate (#68): true only for an OBVIOUS target (ladder rungs
