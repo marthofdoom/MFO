@@ -5402,3 +5402,12 @@ two records near him after a load; or do not judge part c of a run started withi
 
 ### MFO-B1180 SEV-4 (review-act-exploit.md F4, against c5705606) act.exploit: no per-lap cache of the snapshot
 "F4 ExploitRow.cpp:68: Gather + Generate per matched row, no per-lap cache (Generate twice when the foe fell to the top-foes cut). One follower per 133 ms tick. Fix: cache the snapshot per lap."
+
+### MFO-B1181 SEV-4 (review-act-exploit-2.md G6, against 023f6dd1) act.exploit without Harbinger: two casters share one package
+"No Harbinger: AI grace is an opaque NoOp and ends the scan; cooldown debounce is per follower, so pick 2 is refused too. The leak is ForceCast \"cast package busy\" (Roads.cpp:85), transparent. Packages.cpp:1090: ONE package for all followers, so with two casters it is regular, not rare. Then pick 2's Prepare (Grip::Caster) equips it over pick 1 in the left hand and restarts consent. Player sees a hand spell swap and a late cast, no double cast. Degrade road only." (lines: native/)
+
+### MFO-B1182 SEV-4 (review-act-exploit-2.md G5, against 023f6dd1) act.exploit: the fourth pick is never tried
+"G5 ExploitPick.h:19 cap: a lasting refusal of all three (WillWork, never-started hold) passes the row for that foe; the fourth is never tried. Lower rows run. Fix: refill from `cut` when a pick is refused \"will not work\"."
+
+### MFO-B1183 SEV-4 (review-act-exploit-2.md G4, against 023f6dd1) act.exploit: same spell on both hands at two foes reads the first hand
+"G4 ExploitRow.cpp:44: StandsAt returns the first hand's target. Same spell on both hands at two foes (two exploit rows, or a foe change): the claim at the wanted foe reads \"elsewhere\". One spell only, so mostly harmless. Fix: prefer the hand whose target is the wanted foe." (Two rows no longer reach it: only the row's own rank counts now.)

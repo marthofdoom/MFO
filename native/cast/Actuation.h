@@ -98,6 +98,19 @@ namespace MFO::Actuation {
     std::chrono::steady_clock::time_point CastLockClaimStamp(RE::FormID a_follower, std::size_t a_hand,
                                                              RE::FormID a_spell);
 
+    // What one hand has out of a_spell, for a caller that owns a gambit rank (scheduler/ExploitRow.cpp). cast/CastOn.cpp. Worker-serial.
+    struct CastOut {
+        int        rule = -1;         // the rank that owns the hand's cast lock naming a_spell; -1 = no lock names it
+        RE::FormID target = 0;        // the lock's recipient (the follower for a self cast)
+        bool       claim = false;     // Harbinger's claim behind that lock stands (CastClaimStandingOnHand)
+        bool       casting = false;   // his caster is in a live cast state with it (CastInFlightOnHand, the proxy included)
+        bool       fired = false;     // observed firing since the lock claimed it
+    };
+    [[nodiscard]] CastOut CastOutOnHand(RE::Actor* a_follower, std::size_t a_hand, RE::FormID a_spell);
+    // Release what rank a_rule holds with a_spell: the hand's offense claim, its [cfc] watch and its cast lock (the road the in-flight refresh's own
+    // releases take in cast/CastOn.cpp). Both hands of a dual claim. A lock another rank owns is not touched. Worker-serial.
+    void ReleaseRuleCast(RE::FormID a_follower, RE::FormID a_spell, int a_rule);
+
     // Drop the LEFT cast lock IF it names `a_spell` (MFO-B179): the twin of
     // ReleaseOwnHealClaim's own lock clear for a caller that has already ended the
     // claim through ComposedCast::End and cannot reach the ledger. Idempotent. The

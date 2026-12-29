@@ -44,7 +44,8 @@
 //     rule, a follower who actually uses a bow/crossbow (the ammo-kind test the ammo ladder uses)
 //     and no silver ammo of his kind owned -> the loot judge takes up to kSilverAmmoStock rounds
 //     (TakeSilverAmmoFrom) and the buy planner buys up to that many (NeedCat::kAmmoSilver), both only
-//     under bEconomy + bEconomyBuyGear. A ranged-ONLY follower (no melee role) no longer restocks a
+//     under bEconomy + bEconomyBuyGear. An act.exploit row never restocks ammo, and restocks the melee weapon only for one who
+//     fights with weapons (UsesMageClothing false); it keeps carried silver as a silver row does. A ranged-ONLY follower (no melee role) no longer restocks a
 //     melee silver weapon.
 //   * THE TRACKED SLOT: deterministic, so NOTHING IS SAVED -- the follower's best owned silver
 //     melee weapon (WeaponScore, the loot judge's own ranking), plus his best one-handed one
@@ -325,10 +326,11 @@ namespace MFO::Logistics {
             return IsSilverWeapon(a_w);
         }
 
-        bool HasSilverRule(const FollowerState& a_state, bool a_enabledOnly) {
+        bool HasSilverRule(const FollowerState& a_state, bool a_enabledOnly, bool a_countExploit) {
             for (const auto& g : a_state.combat())
-                // act.exploit picks silver against the Unholy, so that row keeps and restocks it as a silver row does.
-                if ((g.actionOpcode == Vocab::kActEquipSilver || g.actionOpcode == Vocab::kActExploit) && (g.enabled || !a_enabledOnly)) return true;
+                // act.exploit picks silver against the Unholy, so that row keeps it as a silver row does; a_countExploit says whether it restocks.
+                if ((g.actionOpcode == Vocab::kActEquipSilver || (a_countExploit && g.actionOpcode == Vocab::kActExploit)) &&
+                    (g.enabled || !a_enabledOnly)) return true;
             return false;
         }
 
@@ -378,7 +380,7 @@ namespace MFO::Logistics {
     }
 
     std::pair<RE::TESBoundObject*, RE::TESBoundObject*> TrackedSilver(RE::Actor* a_follower, const FollowerState& a_state) {
-        if (!a_follower || !HasSilverRule(a_state, /*a_enabledOnly*/ false)) return { nullptr, nullptr };
+        if (!a_follower || !HasSilverRule(a_state, /*a_enabledOnly*/ false, /*a_countExploit*/ true)) return { nullptr, nullptr };
         return { BestSilverWeapon(a_follower, &a_state, false), BestSilverWeapon(a_follower, &a_state, true) };
     }
 
@@ -387,7 +389,8 @@ namespace MFO::Logistics {
     }
 
     bool WantsSilverWeapon(RE::Actor* a_follower, const FollowerState& a_state) {
-        if (!a_follower || !HasSilverRule(a_state, /*a_enabledOnly*/ true)) return false;
+        // An act.exploit row alone restocks silver only for one who fights with weapons (not in mage clothing mode: class, else habit).
+        if (!a_follower || !HasSilverRule(a_state, /*a_enabledOnly*/ true, !UsesMageClothing(a_state, a_follower))) return false;
         // A ranged-ONLY follower (a launcher role, no melee role) uses silver AMMO, never a melee silver
         // weapon (marth 2026-10-12): WantsSilverAmmo restocks him instead.
         {
@@ -437,7 +440,8 @@ namespace MFO::Logistics {
     }
 
     bool WantsSilverAmmo(RE::Actor* a_follower, const FollowerState& a_state, bool& a_outBolt) {
-        if (!a_follower || !HasSilverRule(a_state, /*a_enabledOnly*/ true)) return false;
+        // An act.exploit row never restocks ammo: it offers silver only as a melee weapon.
+        if (!a_follower || !HasSilverRule(a_state, /*a_enabledOnly*/ true, /*a_countExploit*/ false)) return false;
         const WeaponRoles roles = ComputeWeaponRoles(a_follower, a_state);
         if (!UsesLauncher(a_follower, a_state, roles, a_outBolt)) return false;
         return BestSilverAmmo(a_follower, a_outBolt) == nullptr;   // owns none of his kind
