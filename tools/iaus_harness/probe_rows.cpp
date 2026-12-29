@@ -164,6 +164,17 @@ namespace {
         Fx script = blast;
         script.script = true;
         Check(of({}, script).kind == Kind::Unknown && of({}, Fx{}).kind == Kind::None, "area: a script is unknown; no area is none");
+        Check(EndOf({ true, false, true, 8.0f, 60.0f, 8.0 }) == End::Standing && EndOf({ true, true, true, 8.0f, 60.0f, 9.0 }) == End::Gone &&
+                  EndOf({ false, false, false, 59.0f, 60.0f, 60.0 }) == End::Gone && EndOf({ true, false, true, 90.0f, 0.0f, 90.0 }) == End::Never,
+              "area: a circle stands, ends, or stays to the end of the watch");
+        Check(EndOf({ false, false, false, 8.0f, 60.0f, 20.0 }) == End::Lost && EndOf({ true, false, false, 8.0f, 60.0f, 20.0 }) == End::Lost &&
+                  EndOf({ false, false, false, 0.0f, 0.0f, 20.0 }) == End::Lost,
+              "area: a circle lost from sight is not called gone");
+        // THE PLANTED FAULT: a second cast is not counted (a watch that keeps only the first circle).
+        Circles cs;
+        Check(cs.Further() == 0 && cs.Add(1) && !cs.Add(1) && cs.Further() == 0 && cs.Add(2) && cs.Further() == 1 && cs.Add(3) && cs.Further() == 2,
+              "area, planted: a second and a third circle of his are counted");
+        Check(Casts(0, 1) == 1 && Casts(2, 1) == 2 && Casts(2, 2) == 2 && Casts(0, 0) == 0, "area, planted: a second cast is not lost by either count");
         Check(UseOf(34, 39, false) == Use::Armor && UseOf(34, 39, true) == Use::Rest && UseOf(0, 41, false) == Use::Resist && UseOf(0, 57, false) == Use::Water &&
                   UseOf(12, -1, false) == Use::Light && UseOf(37, -1, false) == Use::Slow && UseOf(0, 30, true) == Use::Slow && UseOf(0, 30, false) == Use::Rest &&
                   UseOf(19, -1, false) == Use::Detect && UseOf(21, -1, true) == Use::Paralyse && UseOf(1, 39, false) == Use::Rest,
@@ -198,6 +209,35 @@ namespace {
         f.way = ApproachOf(never);
         Check(OutOf(f) == Out::NeverWent, "arm: he never went");
         Check(IsNoise("FootLeft") && IsNoise("SoundPlay.x") && IsNoise("") && !IsNoise("PickUp"), "arm: footsteps and sounds are no animation of taking");
+
+        // THE PLANTED FAULT: an owned take reported as unowned. Every single sign of the owned sword must say owned.
+        const Sign none{}, used{ true }, moved{ false, true }, stamp{ false, false, true }, gone{ false, false, false, true };
+        for (const Sign& s : { used, moved, stamp, gone }) {
+            Check(TakeOf(true, s, none) == Take::Owned && OwnedTaken(TakeOf(true, s, none)) == 1, "arm, planted: an owned take is not reported as unowned");
+        }
+        Check(TakeOf(true, stamp, gone) == Take::Both && OwnedTaken(Take::Both) == 1, "arm, planted: an owner on the sword in his pack counts as an owned take");
+        Check(TakeOf(true, none, moved) == Take::Unowned && TakeOf(true, none, gone) == Take::Unowned && OwnedTaken(Take::Unowned) == 0, "arm: the unowned one");
+        Check(TakeOf(true, none, none) == Take::Unknown && OwnedTaken(Take::Unknown) == -1, "arm: a sword nothing names is unknown, never unowned");
+        Check(TakeOf(false, gone, gone) == Take::None && TakeOf(false, none, none) == Take::None, "arm: a sword somebody else carried off is not his");
+
+        // THE PLANTED FAULT: a short watch reported as "took=none".
+        Check(CutShort(Take::None, 15.0, 40.0) && FolEndOf(false, CutShort(Take::None, 15.0, 40.0)) == FolEnd::Retry, "arm, planted: a short watch with nothing taken is asked again");
+        Check(!CutShort(Take::None, 40.0, 40.0) && !CutShort(Take::Unowned, 5.0, 40.0) && !CutShort(Take::Unknown, 5.0, 40.0),
+              "arm: a whole watch with nothing, or a short one with a take, is an answer");
+
+        // THE PLANTED FAULT: the stand-in deleted while the flag still reads true.
+        for (const bool seen : { false, true })
+            for (const bool bound : { false, true })
+                Check(StandInGoneOf(true, true, seen, bound) != Gone::Delete, "arm, planted: no deletion before the flag reads false");
+        Check(StandInGoneOf(true, false, true, false) == Gone::Delete && StandInGoneOf(false, false, true, false) == Gone::Wait, "arm: dismissed and disabled long enough");
+        Check(StandInGoneOf(true, false, false, false) == Gone::Wait && StandInGoneOf(true, false, false, true) == Gone::Delete,
+              "arm: a flag never seen true is waited for until the bound");
+        Check(StandInGoneOf(true, true, true, true) == Gone::Leave && StandInGoneOf(false, false, true, true) == Gone::Leave, "arm: at the bound he is left, not deleted");
+
+        // THE PLANTED FAULT: a bounty rise that does not fail the run.
+        Check(BountyRose(0, 25) && !BountyRose(40, 40) && !BountyRose(40, 0) && !BountyRose(-1, 100), "arm: only a read rise counts");
+        Check(FolEndOf(BountyRose(0, 25), false) == FolEnd::Fail && FolEndOf(BountyRose(0, 25), true) == FolEnd::Fail, "arm, planted: a bounty rise fails");
+        Check(FolEndOf(false, true) == FolEnd::Retry && FolEndOf(false, false) == FolEnd::Info, "arm: without a rise the run is as it ended");
     }
 
     void Ledger() {
