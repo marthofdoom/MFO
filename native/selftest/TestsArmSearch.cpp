@@ -18,6 +18,7 @@
 #include "MainThread.h"
 #include "NavWalk.h"
 #include "Runtime.h"
+#include "Vocabulary.h"
 #include "apmf/APMFBridge.h"
 
 #include <array>
