@@ -775,6 +775,11 @@ namespace MFO::Actuation {
             return { Result::FailedSkill, "no such item carried, nothing beneficial in it, or still inside its own duration", true };
         }
 
+        // act.exploit reaches here only UNRESOLVED (scheduler/ExploitRow.cpp turns a row that has something to use into a cast_target / equip_silver
+        // choice before the scan sees it). TRANSPARENT: the rows below are tried, with the reason.
+        if (op == Vocab::kActExploit)
+            return { Result::FailedSkill, a_choice.note.empty() ? "exploit: nothing to use" : a_choice.note, true };
+
         // Unknown action opcode: fail closed and say so. Likely a rule from a
         // newer vocabulary; it must never fall through to SOMETHING ELSE for
         // this rule -- but the scan may fall PAST it, exactly as the logistics

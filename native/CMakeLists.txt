@@ -92,6 +92,7 @@ add_commonlibsse_plugin(${PROJECT_NAME} SOURCES
     Scheduler.cpp
     scheduler/CombatScan.cpp
     scheduler/IausSource.cpp
+    scheduler/ExploitRow.cpp
     Cooldowns.cpp
     iaus/Curves.cpp
     iaus/Catalogue.cpp

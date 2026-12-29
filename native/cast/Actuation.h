@@ -786,6 +786,8 @@ namespace MFO::Actuation {
     // The silver AMMO the open silver-ammo episode of a_follower has nocked (0 = no ammo episode). Read by the
     // equip-authority declaration (logistics/EquipAuthority.cpp, rule 2) on the worker; the episode map has its own lock.
     RE::FormID SilverAmmoEpisode(RE::FormID a_follower);
+    // A silver switch (weapon or ammo) is open for a_follower: it is switched back by ReconcileSilver. act.exploit reads it (CombatScan.cpp).
+    bool SilverEpisodeOpen(RE::FormID a_follower);
 
     // The ledger as it stands NOW for a_follower: {right, left} hold FormIDs, 0 =
     // no hold in that hand (ABI v9, Fable F1 on 7857446). Read under g_forcedMx,

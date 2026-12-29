@@ -1,5 +1,6 @@
 #include "PCH.h"
 #include "Scheduler.h"
+#include "scheduler/ExploitRow.h"
 #include "scheduler/Scheduler_internal.h"   // the state shared with scheduler/CombatScan.cpp (IAUS card I0)
 #include "Evaluator.h"
 #include "cast/Actuation.h"
@@ -472,6 +473,7 @@ namespace MFO::Scheduler {
     void ClearTransientState() {
         g_retreatNotes.clear();
         g_retreatHealLog.clear();
+        ExploitRow::Clear();   // act.exploit: the last picks
         EngageOnSight::ClearTransientState();   // its per-follower notes + the probe mirror
         g_serviceClock   = 0.0;
         g_serviceClockAt = {};

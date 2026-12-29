@@ -558,6 +558,11 @@ namespace MFO::Actuation {
         return (it != g_silver.end() && it->second.ammo) ? it->second.silver : 0;
     }
 
+    bool SilverEpisodeOpen(RE::FormID a_follower) {
+        std::scoped_lock lk(g_silverMx);
+        return g_silver.find(a_follower) != g_silver.end();
+    }
+
     void ClearSilverEpisodes() {
         std::scoped_lock lk(g_silverMx);
         g_silver.clear();
