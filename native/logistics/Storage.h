@@ -127,8 +127,8 @@ namespace MFO::Logistics::Storage {
     bool Enabled();
 
     // Economy.cpp sell loop: how many copies of this sell candidate are held back from the sale (0 = sell as today, 1 = it
-    // is going to storage, or worth storing but MEO would convert it in the chest, so he carries it). Records a piece that goes to
-    // storage on his want list; Tick moves it.
+    // is going to storage, or worth storing but MEO would convert it in the chest, so he carries it). Beside MEO it can be every
+    // copy (copies that differ, or the chest not read yet). Records a piece that goes to storage on his want list; Tick moves it.
     std::int32_t HoldFromSale(RE::Actor* a_follower, const FollowerState& a_state, RE::TESBoundObject* a_obj,
                               const InvSnap::Entry* a_entry, std::int32_t a_count, std::int32_t a_value);
 
@@ -140,7 +140,8 @@ namespace MFO::Logistics::Storage {
     bool IsStored(RE::FormID a_follower, RE::FormID a_base);
     std::vector<Item> StoredOf(RE::FormID a_follower);
 
-    // Roster removal (Followers::DrainRosterRemovals, beside PlayerGiven::Forget): his entries go, the items stay in the chest.
+    // Roster removal (Followers::DrainRosterRemovals, beside PlayerGiven::Forget): his pieces are sent back from the chest and his
+    // entries go. Beside MEO, an entry whose piece cannot be told apart or checked is kept, and nothing is moved for it.
     void Forget(RE::FormID a_follower);
 
     // ── the 'STOR' co-save record (Serialization.h has the layout) ────────────────────────────────────────────────────

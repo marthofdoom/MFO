@@ -20,6 +20,35 @@ namespace MFO::Logistics::Storage::Rules {
         return !a_meoLoaded || !a_baseEnchanted || a_staffEnchantment;
     }
 
+    // Beside MEO a refused piece is never moved, so a second copy cannot confuse a confirm: it is judged like a single one.
+    constexpr bool SingleEnough(std::int32_t a_count, bool a_mayEnter) { return a_count == 1 || !a_mayEnter; }
+
+    // How many copies of a refused piece worth keeping are held back from the sale. The sale removes by base form and cannot
+    // choose the copy, so the spares sell only when no copy has data of its own (temper, instance enchantment, player's name).
+    constexpr std::int32_t HeldOfRefused(std::int32_t a_count, bool a_copyHasOwnData) { return a_copyHasOwnData ? a_count : 1; }
+
+    // Is a recorded piece really in the chest? A base MEO cannot convert is taken at its record. Else the chest decides.
+    enum class Standing : std::uint8_t { Stored, Gone, Unknown };
+    constexpr Standing EntryStanding(bool a_mayEnter, bool a_chestRead, std::int32_t a_inChest) {
+        if (a_mayEnter) return Standing::Stored;
+        if (!a_chestRead) return Standing::Unknown;
+        return a_inChest > 0 ? Standing::Stored : Standing::Gone;
+    }
+
+    // He carries a copy of a base he has a record of: sell it (the record's piece is there), hold every copy (cannot tell yet),
+    // or judge it as if there were no record (the recorded piece is gone).
+    enum class SameBase : std::uint8_t { Sell, HoldAll, Judge };
+    constexpr SameBase SameBaseRecorded(Standing a_s) {
+        if (a_s == Standing::Stored) return SameBase::Sell;
+        return a_s == Standing::Unknown ? SameBase::HoldAll : SameBase::Judge;
+    }
+
+    // MEO's mark on a piece it converted: it builds the instance enchantment at runtime (an FF form) and always sets the cost
+    // override flag (MEO plugin.cpp IsMEOBuiltEnchant; a player-crafted enchantment has no such flag, by MEO's account).
+    constexpr bool MeoBuiltEnchant(std::uint32_t a_enchFormID, bool a_costOverride) {
+        return a_enchFormID >= 0xFF000000u && a_costOverride;
+    }
+
     // The name half of "the same item without its enchantment": "<plain name> of <suffix>" (MEO's installer pairs untemplated
     // generics with their base by exactly this shape). The template root is the other half (Storage.cpp).
     constexpr bool NamedFrom(std::string_view a_enchanted, std::string_view a_plain) {
@@ -32,12 +61,13 @@ namespace MFO::Logistics::Storage::Rules {
     struct Candidate {
         std::uint32_t base = 0;
         std::int32_t  count = 0;            // how many lie in the chest
+        bool          marked = false;       // that copy carries MEO's mark of a converted piece
         bool          tracked = false;      // some follower's entry IS this base
         bool          otherClaim = false;   // another lost entry (any follower) could have become this base too
     };
     enum class Pick : std::uint8_t { Take, None, Ambiguous };
-    // Take only when exactly one base qualifies, exactly one copy of it lies there and nobody else can claim it: never another
-    // follower's piece.
+    // Take only when exactly one base qualifies, exactly one copy of it lies there (the move takes any copy of a base), that
+    // copy is MEO's and nobody else can claim it: never another follower's piece.
     constexpr Pick PickConverted(std::span<const Candidate> a_cands, std::uint32_t& a_base) {
         const Candidate* one = nullptr;
         for (const auto& c : a_cands) {
@@ -46,9 +76,20 @@ namespace MFO::Logistics::Storage::Rules {
             one = &c;
         }
         if (!one) return Pick::None;
-        if (one->count != 1 || one->tracked || one->otherClaim) return Pick::Ambiguous;
+        if (one->count != 1 || !one->marked || one->tracked || one->otherClaim) return Pick::Ambiguous;
         a_base = one->base;
         return Pick::Take;
+    }
+
+    // The converted piece may be asked for only while he carries none of that base: a retrieval is confirmed (after a load too)
+    // by his count of it, and a copy he already has would pass for the arrival.
+    constexpr bool MayRepoint(std::int32_t a_carried) { return a_carried == 0; }
+
+    // Roster removal, one recorded piece: send it back by its own base, send back what MEO made of it, or keep the record.
+    enum class Return : std::uint8_t { AsRecorded, Converted, KeepRecord };
+    constexpr Return DecideReturn(Standing a_s, Pick a_pick) {
+        if (a_s == Standing::Stored) return Return::AsRecorded;
+        return a_s == Standing::Gone && a_pick == Pick::Take ? Return::Converted : Return::KeepRecord;
     }
 
 }

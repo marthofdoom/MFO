@@ -5414,17 +5414,23 @@ anywhere (no trip, no errand stop, no ERND change); retrieval on a class change 
   sell loop's own gates, review F2). A retrieval dispatch failure is a miss with the 5 min backoff (review F1). All moves:
   `Papyrus::DispatchMoveItem` (VM RemoveItem with akOtherContainer; the scriptless chest receiver is bound through
   `PackHandle` first).
-- `Forget` <- `Followers.cpp:636` (roster removal: dispatches each stored piece from the chest back to him if he resolves, else to the player; one log line per piece; no confirm tracking). A better piece of a bucket marks the older one SUPERSEDED (`g_evict`, in memory, `ReleaseSameBucket`): Tick retrieves it to him unconditionally through the normal dispatch/confirm, the entry stays until that confirms; `ClearTransientState:850` <- `Upkeep.cpp:802`; `ClearRecord` (above).
+- `Forget` <- `Followers.cpp:636` (roster removal: dispatches each stored piece from the chest back to him if he resolves, else to the player; one log line per piece; no confirm tracking; beside MEO see below). A better piece of a bucket marks the older one SUPERSEDED (`g_evict`, in memory, `ReleaseSameBucket`): Tick retrieves it to him unconditionally through the normal dispatch/confirm, the entry stays until that confirms; `ClearTransientState:850` <- `Upkeep.cpp:802`; `ClearRecord` (above).
 - **Beside MEO** (`fix/storage-meo`; MEO converts enchanted generics the moment one lands in a container, living followers
-  exempt): `MayGoIntoChest:301` is the ONE reader of "may this piece go into the chest" (rule `Rules::MayEnterChest`, pure
+  exempt): `MayGoIntoChest:302` is the ONE reader of "may this piece go into the chest" (rule `Rules::MayEnterChest`, pure
   `logistics/StorageRules.h`: MEO loaded + the base record carries an enchantment that is not a staff's = no; MEO_API cannot
-  say more). Asked by `HoldFromSale` (a piece worth storing but refused is HELD from the sale, no want, one line a session) and by
-  `DispatchIntoChest:308`, the only road in (store dispatch + the DEV round trip). A new road in MUST use it.
+  say more). Asked by `HoldFromSale` (a piece worth storing but refused is HELD from the sale, no want, one line a session; a second
+  copy does not change that: `Rules::SingleEnough`, and `Rules::HeldOfRefused` sells spares only when no copy has its own temper,
+  instance enchantment or player-set name, because the sale removes by base) and by
+  `DispatchIntoChest:309`, the only road in (store dispatch + the DEV round trip). A new road in MUST use it.
   An entry stored by an older version whose base is gone: before a retrieval (MEO loaded, enchanted base only) Tick reads the
-  chest snapshot; `ConvertedTo:335` picks the plain piece (template root or "<name> of ..." = `CouldBecome`; `Rules::PickConverted`
-  takes only ONE base, ONE copy, no other entry's and no second claimant) and the entry is RE-POINTED at it (same 'STOR' layout),
-  else one WARN and the entry stays, nothing handed out. To change either rule edit `StorageRules.h`; host test
-  `tools/storage_rules_test/run.sh` (plants a fault per rule). NOT covered: entries an older version already dropped, and `Forget`.
+  chest snapshot; `ConvertedTo:362` picks the plain piece (template root or "<name> of ..." = `CouldBecome`; `Rules::PickConverted`
+  takes only ONE base, ONE copy carrying MEO's mark = `Rules::MeoBuiltEnchant`, no other entry's and no second claimant). Only
+  while he carries none of that base (`Rules::MayRepoint`) is it asked for, and the entry is RE-POINTED at it once dispatched (same
+  'STOR' layout), else one WARN and the entry stays, nothing handed out. An entry whose piece is gone does not count as stored in
+  `HoldFromSale` (`StandingOf`, `Rules::EntryStanding`; chest not read yet = that scan sells nothing of the kind; Tick keeps the
+  chest's snapshot asked for). `Forget` uses the same lookup (`Rules::DecideReturn`) and KEEPS a record it cannot settle. To change
+  a rule edit `StorageRules.h`; host test `tools/storage_rules_test/run.sh` (plants a fault per rule). NOT covered: entries an older
+  version already dropped, and MEO removed mid-save.
 - Uses `ClassWeaponBit` / `ClassSet` (`EquipAuthority.cpp`, out of the anonymous namespace, declared
   `Logistics_internal.h:829-830`); `SaleKeepGates` (`Logistics_internal.h:1073`).
 
