@@ -464,11 +464,12 @@ a single blow from above 40% can still kill).
 **On screen.** A message at the start, at each further tenth of the session, when the repeated tests are through, and, repeated once a minute, when
 he can quit: "everything is complete" (repeats through and no run for 3 min) or "nothing more is running (N% done)" (no run at all for 10 min).
 
-**Order of play.** `dev.ray_census` once (out of combat), then `magicka.direct` (section 15, under 2 min), then the nine `foe.watch_*` tests (section 14, under about 40 min), then the six `foe.probe_*` tests (section 16, under 10 min), then `run.hide`,
+**Order of play.** `dev.ray_census` once (out of combat), then the four iaus-five probes `light.point`, `area.census`, `area.live`, `arm.search` (section 16, about 6 min), then `magicka.direct` (section 15, under 2 min), then the nine `foe.watch_*` tests (section 14, under about 40 min), then the six `foe.probe_*` tests (section 17, under 10 min), then `run.hide`,
 `run.hide_order` and `run.step` (they make the hiding searches, so a session stopped early has `[hide-ray]` lines), then the ten strict movement tests again and again until each has 20 counted legs, then the rest of the registry. `selftest/Repeat.cpp` holds the plan's state, `MeasureStats.h` the plan: `kRepeat` (test, legs a run, its own target if not 20), `kRepeatTuning` (
 rounds of 10%, a test closes after `MaxRuns` runs, 4 runs in a row with no leg, or 30 min of runs; everything closes at 180 min of runs). The test
 furthest behind goes first; followers take turns. Counts are per load (a load starts them again). TO ADD a repeated test: a row of `kRepeat` and a
-`Repeat::Leg` call where its leg is judged. Lines: `[session] START`, one after every run, one with every test's count every 5 min, and last
+`Repeat::Leg` call where its leg is judged. **How long:** everything up to and with `foe.probe` is through after about 50 min (under an hour if no intruder holds a test), so
+that much of a session already has every one-time measurement; the hiding and movement tests fill the rest up to the 180 min of runs (the pauses of 10 to 15 s between runs come on top). Lines: `[session] START`, one after every run, one with every test's count every 5 min, and last
 `[session] COMPLETE`. Stored results of earlier sessions are counted apart (`this load:` in the totals).
 
 | Tag | One line per | Fields to know |
@@ -609,11 +610,11 @@ The examples show the FORMAT, their numbers are made up (no Deck session has run
 
 The `[cast]` lines of the direct road name the same casts (`cost 0` while the deduction is off).
 
-## 16. foe.probe: a steered foe (dev builds only)
+## 17. foe.probe: a steered foe (dev builds only)
 
 What foes seldom do by themselves, so foe.watch (section 14) cannot show it: a held guard, a power attack that comes for certain, a foe who stays on
-one guarding follower, a shooter at a set distance. ONE foe is spawned by the test and steered through Harbinger claims (`apmf/DevFoe.cpp`); no other
-actor is steered, but for the follower under test in the pinned and the range probe. **Steered data never mixes with natural data:** every line
+one guarding follower, a shooter at a set distance. ONE foe is spawned by the test and steered through Harbinger claims (`apmf/DevFoe.cpp`); its calls
+take no actor, they file on that one spawn and ask at each filing whether he still is one. The follower's part goes MFO's own roads: his Block row, his strict stand (`DevHoldFile`). **Steered data never mixes with natural data:** every line
 here has its own `[probe-*]` tag and ends in `steered=1`, the measuring lines of section 13 (`[hit]`, `[own-guard]`, `[push]`, ...) get
 ` steered=1` at their end from the first frame of a probe to 6 s after it, and foe.watch's sampler never sees this foe. A script for natural fights drops every line with
 `steered=1`.
@@ -622,8 +623,8 @@ here has its own `[probe-*]` tag and ends in `steered=1`, the measuring lines of
 |---|---|---|---|
 | `foe.probe_guard_shield`, `_guard_twohand` | pinned to him, guards 10 s, three times, 3.5 s between; his stamina is filled up before each guard | FREE: his own gear, IAUS on for the run | what he does first and after how long, what each hit on the guard costs both |
 | `foe.probe_power` | two-handed, pinned, a power attack asked every 6 s, eight times (within 230 u) | FREE, IAUS on | what he does between the attack's start and its hit frame, blocked against unblocked |
-| `foe.probe_pin_guard` | shield, pinned, otherwise by himself | runs the test's attack row alone; guards 8 s, four times, 4 s of fighting between | how often the foe attacks, power attacks and bashes while he guards / swings / does neither |
-| `foe.probe_range_archer`, `_range_mage` | pinned, sent to a spot 600, 150, 1200, 2000 u from him, 20 s each with the walk | stands under a strict order | shots and casts per distance, the gaps between them, the draw time |
+| `foe.probe_pin_guard` | shield, pinned, otherwise by himself | runs two rows of the test: Block above attack. One guard is up to two windows of `fBlockHoldSeconds` (2.5 s each), then 1.5 s or more of fighting; 45 s from the contact | how often the foe attacks, power attacks and bashes while he guards / swings / does neither |
+| `foe.probe_range_archer`, `_range_mage` | pinned, sent to a spot 600, 150, 1200, 2000 u from him, 20 s each with the walk | stands where the fight found him, under his own strict order | shots and casts per distance, the gaps between them, the draw time |
 
 A free run has no temp row (so no exclusive mode); `SetIausCombatOverride` switches his IAUS on and is taken back at the end. A follower with a melee weapon goes first; if
 none has shown up for 45 s, anyone is taken (`folType=` says what he holds).
@@ -633,13 +634,15 @@ none has shown up for 45 s, anyone is taken (`folType=` says what he holds).
 choose a bash or a step back at all: read a missing one that way.
 
 **How long.** Timeouts 70, 70, 65, 65, 95, 95 s and about 13 s between two runs: 9 min at most. `MayStart`: no run starts that could end after 10 min of wall clock, so a
-run that did not count is repeated only while there is room. An intruder's hold (section 8) comes on top. One counted run each.
+run that did not count is repeated only while there is room. An intruder's hold (section 8) counts toward them; the run it hits can end late by at most its own timeout. One counted run each.
 
-**Refused.** Harbinger refuses for good (not installed, too old, outranked, wrong hands): the test closes as `SKIP: NOT SERVED: SKIPPED, <verb>: <reason>`. Refused for now (`Busy`,
-`NotAttackReady`, `NotReady`): asked again every 0.3 s for 4 s, then that cue is given up. Nothing is done by a direct engine write instead.
+**Refused.** Harbinger refuses for good (not installed, too old, outranked): the test closes as `SKIP: NOT SERVED: SKIPPED, <verb>: <reason>`. Refused for now (`Busy`,
+`NotAttackReady`, `NotReady`): asked again every 0.3 s for 4 s, then that cue is given up. Wrong hands or no power attack in his race (`NoBlockItem`, `NoAttackData`) are this one foe's: the run does not count and the next one takes another base form. Nothing is done by a direct engine write instead.
 
-**Every claim ends** with the run, whatever ends it: `exit=` end, timeout, foe-dead, foe-gone, follower-dead, follower-gone, cell-change, saved, loaded, stopped (the runner: an
-intruder, the follower dismissed). `Claims` (`FoeProbeCalc.h`) holds what stands and refuses every ask after the release. A save during a probe releases first and voids the run.
+**Every claim ends** with the run, whatever ends it: `exit=` end, timeout, foe-dead, foe-gone, follower-dead, follower-gone, cell-change, combat-over (no fight 15 s after the spawn, or none
+for 6 s), saved, loaded, stopped (the runner: an intruder, the follower dismissed). A run ended by `end`, `timeout` or `combat-over` counts if it has enough; the others never do. `Claims` (`FoeProbeCalc.h`) holds what stands and refuses every ask after the release. A save during a probe releases in the co-save
+callback, which is after the actor records are written, and voids the run; Harbinger's own pre-save restore covers what it holds, and a saved foe is removed at the load by the fixture ledger. The
+follower's stand and guard end in the test's teardown, at the next step (0.5 s).
 
 **Which runs count.** The lines of a run whose test line says `MEASURED`. Join on `run=`. Times in ms on the clock of `[hit]`, distances centre to centre, `-1` = did not happen. The examples show the FORMAT, their
 numbers are made up (no Deck session has run yet).
@@ -652,7 +655,7 @@ numbers are made up (no Deck session has run yet).
 [probe-blow] run=90 n=4 cue=2 t=870200 kind=power hit=690 end=1500 d=122 folWas=neither folFacing=9 landed=1 blocked=0 | had=none first=away after=310 n[swing=0 power=0 bash=0 guard=0 away=1 cast=0 shoot=0] steered=1
 [probe-pin] run=91 follower=guard sec=31.8 inReach=29.4 foeAttacks=6 power=0 bash=1 facing=7 steered=1
 [probe-shot] run=92 want=1200 t=951200 kind=shot d=1188 draw=1450 gap=2900 walking=0 steered=1
-[probe-range] run=92 want=1200 d=1190 there=1 walk=3900 sec=16.1 state=Holding weapon=0003B562 type=7 bow%=100 shots=5 casts=0 melee=0 first=900 gap[n=4 min=2500 med=2900 p90=3300] draw[n=5 min=1300 med=1450 p90=1600] mp=50 end=time steered=1
+[probe-range] run=92 want=1200 d=1190 there=1 walk=3900 sec=16.1 state=Holding folStands=1 weapon=0003B562 type=7 bow%=100 shots=5 casts=0 melee=0 first=900 gap[n=4 min=2500 med=2900 p90=3300] draw[n=5 min=1300 med=1450 p90=1600] mp=50 end=time steered=1
 [probe-range] run=92 want=2000 SKIPPED no spot: 0 at that distance, 0 without a clear line (navmesh: ...) steered=1
 [probe-claim] run=90 t=865000 verb=power-attack refused='Busy' forGood=0 steered=1
 [probe-claims] steered=1 released=2 why=end
@@ -663,10 +666,10 @@ numbers are made up (no Deck session has run yet).
   hit frame came (`[probe-blow]`). `away` = 60 u farther than his nearest since the cue. An attack that ran on is `had`, not `first`.
 - `[probe-hit]`: weapon hits between the two only (the rest of the party: `[hit]`, and `byOthers=`). `tgt[]` = who was hit, `att[]` = who hit: `sp=` before > on the first frame after (`att`: 0.4 s after), `spMin`
   = the least in those 0.4 s, `stag` / `recoil` = seen in them. `guard=` before > 0.4 s after.
-- `[probe-guard] end=`: `HoldExpired` = he held it out, `HoldBroken` = stamina ran out, sheathed, or died. Harbinger raises a guard a stagger knocked down again inside the 10 s.
+- `[probe-guard] end=`: `HoldExpired` = he held it out, `HoldBroken` = stamina ran out, sheathed, or died; `lowered` = the follower's own guard came down. Harbinger raises a guard a stagger knocked down again inside the 10 s.
 - `[probe-blow]`: EVERY attack of the foe, not only the asked ones; `cue=0` = his own idea. `folWas` = the follower at its start, `folFacing` = degrees between the follower's nose and the foe.
 - `[probe-pin]`: three lines at the end. `inReach` = seconds within 230 u; rate = `foeAttacks` / `inReach`. The rule read from the game expects `bash=0` for `follower=guard` with a small `facing`.
 - `[probe-range]`: `sec`, `shots`, `gap`, `first` count from his arrival (`there=1`) or from 8 s after the start (`there=0`: use `d`, not `want`). The game's own chance
-  numbers are not read: rhythm and share are what shows.
+  numbers are not read: rhythm and share are what shows. `folStands=0`: his order did not stand all the time, use `d`.
 
 **What Harbinger cannot do today** and is therefore missing: a plain attack on cue, a foe's facing, a distance kept from a MOVING target (the follower stands instead).
