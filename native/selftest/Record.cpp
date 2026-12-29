@@ -99,9 +99,7 @@ namespace MFO::SelfTest {
         for (const auto& f : ledger) {
             if (!ok) break;
             ok = a_intfc->WriteRecordData(f.follower) &&
-                 WriteStr(a_intfc, f.kind == FixtureKind::Item ? "item" : f.kind == FixtureKind::Spell ? "spell"
-                                                                 : f.kind == FixtureKind::Spawn ? "spawn" : f.kind == FixtureKind::Lend ? "lend"
-                                                                 : f.kind == FixtureKind::LendP ? "lendp" : f.kind == FixtureKind::NoRegen ? "norate" : "hurt", kMaxStr) &&
+                 WriteStr(a_intfc, FixtureKindName(f.kind), kMaxStr) &&
                  a_intfc->WriteRecordData(f.form) && a_intfc->WriteRecordData(f.added) &&
                  a_intfc->WriteRecordData(f.before) && WriteStr(a_intfc, f.testId, kMaxStr);
         }
@@ -187,11 +185,11 @@ namespace MFO::SelfTest {
                 return;
             }
             RE::FormID fol = 0, form = 0;
-            const bool kindOk = kind == "item" || kind == "spell" || kind == "spawn" || kind == "hurt" || kind == "lend" || kind == "lendp";
-            // a spawn's form is a runtime ref id (raw); a hurt and a lend have no form
-            const bool formOk = kind == "spawn" ? (form = rawForm, true)
-                              : (kind == "hurt" || kind == "lend" || kind == "lendp" || kind == "norate") ? true : a_intfc->ResolveFormID(rawForm, form);
-            if (!kindOk || !a_intfc->ResolveFormID(rawFol, fol) || !formOk || added <= 0 || added > 100000 || before < 0) {
+            const auto k = FixtureKindOf(kind);
+            // a spawn's form is a runtime ref id (raw); only an item and a spell have a form to resolve
+            const bool formOk = k == FixtureKind::Spawn ? (form = rawForm, true)
+                              : (k == FixtureKind::Item || k == FixtureKind::Spell) ? a_intfc->ResolveFormID(rawForm, form) : true;
+            if (!k || !a_intfc->ResolveFormID(rawFol, fol) || !formOk || added <= 0 || added > 100000 || before < 0) {
                 spdlog::error("[selftest] MFST fixture follower {:08X} kind '{}' form {:08X} x{} (test '{}') cannot "
                               "be mapped -- DROPPED, it will NOT be removed (its follower or form left the load "
                               "order, or the entry is corrupt)",
@@ -199,11 +197,7 @@ namespace MFO::SelfTest {
                 ++droppedFix;
                 continue;
             }
-            ledger.push_back({ 0u, std::move(testId), fol,
-                               kind == "item" ? FixtureKind::Item : kind == "spell" ? FixtureKind::Spell
-                               : kind == "spawn" ? FixtureKind::Spawn : kind == "lend" ? FixtureKind::Lend
-                               : kind == "lendp" ? FixtureKind::LendP : kind == "norate" ? FixtureKind::NoRegen : FixtureKind::Hurt,
-                               form, added, before });
+            ledger.push_back({ 0u, std::move(testId), fol, *k, form, added, before });
         }
         if (a_version >= 2) {
             std::uint32_t nSnap = 0;

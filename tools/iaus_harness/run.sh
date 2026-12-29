@@ -18,4 +18,7 @@ OUT="${TMPDIR:-/tmp}/iaus_harness"
     "$ROOT/native/iaus/EnvQuery.cpp" "$ROOT/native/iaus/PathSearch.cpp" "$ROOT/native/iaus/EnvTrust.cpp" "$ROOT/native/iaus/Spots.cpp" "$ROOT/native/iaus/MovePass.cpp" \
     -DMOVE_GOLDEN="\"$ROOT/tools/iaus_harness/golden_move.txt\"" "$ROOT/tools/iaus_harness/move_rows.cpp" "$ROOT/tools/iaus_harness/gear_rows.cpp" \
     "$ROOT/tools/iaus_harness/harness.cpp" -o "$OUT"
+# The iaus-five probes' own rows (native/selftest/*Calc.h; no kernel in them)
+"${CXX:-g++}" -std=c++23 -O2 -Wall -Wextra -Wpedantic -Wconversion -Wno-sign-conversion -I "$ROOT/native" "$ROOT/tools/iaus_harness/probe_rows.cpp" -o "${OUT}_probe"
+"${OUT}_probe"
 exec "$OUT"

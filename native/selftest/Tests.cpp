@@ -745,6 +745,9 @@ namespace MFO::SelfTest {
         ClearDrivenState();
         ClearT2State();
         ClearCarrierState();
+        ClearLightState();    // TestsLight.cpp
+        ClearAreaState();     // TestsArea.cpp
+        ClearArmState();      // TestsArmSearch.cpp
         ClearStrictState();   // M-1 S2: TestsStrict.cpp / StrictKit.cpp
         ClearRunsState();     // TestsRuns.cpp
         ClearEquipState();    // TestsEquip.cpp
@@ -832,6 +835,9 @@ namespace MFO::SelfTest {
         RegisterSweep();        // TestsSweep.cpp: the 1208 sweep (fortify health, dual-wield gate, IAUS per-follower toggle)
         RegisterSummon();       // TestsSummon.cpp: summon.count_* (86e3e89w7 S1, the per-gambit summon count on the one-shot road)
         RegisterRayCensus();    // MeasureRays.cpp: dev.ray_census (RC-G1)
+        RegisterLight();        // TestsLight.cpp: light.point (F5-R1)
+        RegisterArea();         // TestsArea.cpp: area.census, area.live (F5-R2)
+        RegisterArmSearch();    // TestsArmSearch.cpp: arm.search (F5-R3)
         RegisterTown();         // TestsTown.cpp: town.needs_from_stock, town.plan_switch_parity, town.plan_reads_table, town.table_hot_values (town redo T1, through the Town::DevNeeds / DevPlanTown seams; no walk)
     }
 

@@ -109,6 +109,10 @@ Pick order is the order below. **Setup** is what the runner puts in place and re
 | `run.backoff_order` / `run.flee_order` / `run.hide_order` | deck 12-22 F | as the row without `_order` | the same run with `bIausRunOrderRoad` open for him alone too (the INI switch is never written; the shipped default stays off) | as that row; a pass during which no strict order ever stood = RETRY; BLOCKED when move orders are not served |
 | `strict.deny_staff` | deck 12-22 S2 | any follower; a Staff of Firebolt and an iron sword lent; a melee foe; exclusive; needs Harbinger ABI 33 and an enforced ch.17 (else INFO; INFO too if he already carries that staff) | leg A 30 s: sword declared, staff on the deny list. Leg B 30 s: staff declared, denied at second 10. Lines read from APMF.log (`selftest/EquipJudge.h`) | FAIL: 2+ CombatNode refusals, a LOOP line, the staff in hand (leg B: still there 3 s after the deny), the seat ABSENT line, under 5 attack starts with the foe in reach. RETRY (2 redos): no 0x0F NO line, under 15 s of combat |
 | `strict.bow_quiver` | deck 12-22 S1 | any follower; hunting bow + 40 iron arrows lent; an archer foe; exclusive; same Harbinger needs | arrows left undeclared 2 s, then declared: leg 40 s; leg 2 (only when he had no iron arrows of his own) takes them down to 1 and gives 20 while worn | FAIL: the equip line has no count or count=1, or 20 s of clear lane with under 4 releases or a gap over 12 s. RETRY: clear lane under 80%, foe dead or closer than 250 half the leg, no equip line |
+| `light.point` | F5-R1 (iaus-five plan) | none but two light spells lent (out of combat, **peaceful**); any place | section 16: 95 of 100 comparisons of our light sum with the game's own value for the player within 2 points or 5% | FAIL: under 95 even if another line test is assumed. INFO: only the line test differs, undecided (chance matches), not enough light here, or REFUSED on this game version |
+| `area.census` | F5-R2 (iaus-five plan) | none (out of combat, **peaceful**) | **INFO**: section 16.2, counts per kind | no spell record read = RETRY |
+| `area.live` | F5-R2 | a one-hander lent and equipped, two light spells lent, a mudcrab; exclusive | a circle cast on him stays where it was cast while he walks 200 units | FAIL: it moved with him; not seen, or he did not walk = RETRY; both circles changed by this load order = BLOCKED |
+| `arm.search` | F5-R3 (iaus-five plan) | what he holds (+ an iron sword or bow lent), a bandit whose weapons are taken off, one iron sword on the ground; exclusive | **INFO**: section 16.3, up to three trials | no trial counted = RETRY |
 | `prog.perk_entries_unique` | 1dfcuabcrqq | none | no entry-point entry live more than once on two reads 2 s apart | FAIL: a duplicate, naming the worst perk |
 | `census.shape_ran` | bbf90fd | none | the shape census reached its totals line at load (`DevShapeCensus`: castable total > 0, buckets > 0) | INFO when `bSpellShapeCensus = 0`; FAIL if it is on and never finished |
 | `census.hidden_perk_ran` | 92604e0 | none | **INFO** with the counts (summaries, treePerksHeld of tree size, held-in-no-tree) once the census summary is logged: BRING THE LIST TO MARTH before card C2 | FAIL when `treePerksHeld = 0` (an invalid census); RETRY when no summary in 90 s |
@@ -172,7 +176,7 @@ the point's cell space" or "actor gone" is never a run failure (`Judge::EndSaysN
 point (`kTowardU`) and came within 500 u of it (`kNearU`; no halving is asked of a short order), even if a swing or a stagger throws him off after.
 A point within 24 u needs no walk. FAIL = no attempt, he never came near, or (Stand legs) his last held sample is over 500 u off: he left and did not come
 back (`Judge::LeftForGood`; a lunge he walks back from passes, and so does a leg that ends in the middle of one, in an attack and beyond
-500 u for 4 s at most, or while he is closing on the point at 50 u/s or more). In the strict rows "set off" is `Judge::Attempted`: he moved AND
+500 u for 4 s at most, or while he is closing on the point at 50 u/s or more and has been beyond 500 u for 10 s at most). In the strict rows "set off" is `Judge::Attempted`: he moved AND
 the order was seen Travelling or he arrived under it (drift in a fight is not an attempt), and an order that never answered is a FAIL
 (`Judge::OrderFault`). It also decides the `run.*` runs that have a point (back-off, flee,
 hide, step): a run that ends near its point passes even when another reason stopped it or it only ran out of time (`Judge::OutOfTime`) after coming 100 u or a quarter of the way closer (`Judge::Carried`); any other
@@ -359,6 +363,98 @@ The same dev DLL can put a follower into a class by hand: `[Debug] sDevClassEqui
 * It unlocks with `SetUnlocked`, equips through `Classes::EquipClass` (card C12, the road the board card C10 will use, so the class's default or remembered gambit tables are laid down too and `[classes] ... -> <class> -- combat table ...` lines follow), and levels with `ApplyLevel`. Several entries for ONE follower apply in order in the same tick, which walks a class switch (for example `Lydia|...:knight:1,Lydia|...:warrior:1,Lydia|...:knight:1`). Log lines (all WARN): `[classes] DEV equip ...`.
 * A release DLL has no `sDevClassEquip`, no `DevClassEquipTick` and no `[classes] DEV equip` string.
 
+## 16. The iaus-five probes (dev builds only)
+
+Three passive measurements before followers are taught to use light, to respect lasting spell areas and to pick up a weapon
+(slices F5-R1 to R3). Each test runs once, ends by itself in under three minutes, and is picked before everything that repeats (`ProbeList.h`,
+`Repeat::Rank`), so one short session has them all. Pure rules in `LightCalc.h`, `AreaCalc.h`, `ArmCalc.h`; their rows and planted faults in
+`tools/iaus_harness/probe_rows.cpp` (run by `run.sh`). The numbers in the examples are made up; no Deck session has run yet.
+
+### 16.1 `light.point`, `[light-why]`, `[light-follow]` (`TestsLight.cpp`), up to 2 min 20
+
+**Can the light at a point be read? Yes, by our own sum; the game's function is not called.** READ in the disassembly of both executables:
+
+| What | 1.6.1170 | 1.5.97 |
+|---|---|---|
+| one light's share: `float (BSLight* rcx, const NiPoint3* rdx, const NiLight* skip r8)`, no hidden argument. **Writes** `BSLight+0x10`, which the renderer shares: that is why it is not called | id 108292, `0x1509E30` | id 101303, `0x131D3D0` |
+| the scene's sum: `(ShadowSceneNode*, point*, int* count, float* ambient, float* direct, NiLight* skip, u32 shadowMask)` over `activeLights` (+0x130) and the shadow lights (+0x148; the mask says which reach the point) | id 106362, `0x14A3A60` | id 99725, `0x12BC190` |
+| the writer of an actor's level: `100 x (sum + ambient + sunlightScale x direct)` | id 39946, `0x713710` | id 38900, `0x67FE60` |
+| the scene object | id 390951, `0x2033060` | id 513211, `0x1E0DED0` |
+
+One light: `(r+g+b) x fade x (1 - min(1, distance/radius)^2) / 3`, no falloff when it is no point light. The level sits in the high process at +0x3A8, the
+time of its last refresh at +0x3B0 (the fork names that field `pCapVoiceFailsafeTimer`; the light writer sets it, id 39946). The player is refreshed
+twice a second inside `PlayerCharacter::Update` (main thread; the lists are read there without a lock, and so do we), everybody else every 2 s, and
+OUTDOORS only after something asked for his level (process +0x328). Everybody but the player: no line test, and the sun always counts, without its fade.
+**Self-check:** exactly 1.6.1170 or 1.5.97, the first 16 bytes of the three functions, and the scene object the writer loads. Otherwise one
+`[light] REFUSED` error line and nothing is read. It lives in the test and not in `VerifiedAddresses.h`, because a release DLL must not change.
+
+- `[light-cmp]`: at each refresh of the player's level, 100 times (90 s at most). Tolerance: 2 points or 5%, whichever is more. `frame=before`: the sum of
+  our frame before the refresh was the nearer one. `otherLineTest=1`: some other answer to "which shadow lights and does the sun reach him" gives the
+  game's value, so only our line test (solid world geometry, from the lamp to the point) differs from the game's. It says 1 only when such a match is
+  unlikely by chance: the tolerance bands of all those answers cover a third at most of the range from 0 to the brightest of them. Otherwise (and
+  with more than 8 shadow lights in reach) `otherLineTest=chance`: the sample is **undecided**. `active` / `shadowLamps`: lamps and points of the
+  two light arrays (shadow lamps: the points that reach); `shares`: each shadow lamp as `points:reaches`.
+  A sample is **telling** when the lamps give at least twice the tolerance (and 5 points). Under 20 telling samples of the run: `not enough light here`
+  (INFO). PASS needs 95% of all samples AND of the telling ones.
+- `[light-grid]`: the light at 9 x 9 points, 150 units apart, half a body above the ground; `-` = no ground there.
+- `[light-follow]`: each follower's own level beside our sum, at the test and once per kind of place and three hours of the day through the session
+  (looked at every 30 s, 96 lines a load). `age` = seconds since his level was refreshed (against the player's): a large one outdoors is a stale level.
+- `[light-why]`: per light spell and recipient, which cause stops it: D1 a Self spell reaches others only through a road that needs a fight, D2 the
+  book does not mark it as a light, D3 one answer (the player's) is used for every ally, D4 an aimed light has no road; `other` = refused in a fight
+  for another reason. Out of combat from `light.point`, in a fight from `area.live`. `oocRoad=1`: the out-of-combat road would take it.
+
+```
+[light-cmp] i=12 game=61.40 ours=60.92 agree=1 otherLineTest=0 active=2(30.0) shadowLamps=2(18.1) shadow=1/2 shares=18.1:1,9.4:0 ambient=12.8 sun=0.0 counted=1 frame=this
+[light-grid] y=-150 step=150 | 31 34 40 52 61 - - 18 15
+[light-follow] 000A2C94 where=indoors hour=21.4 game=33.0 age=0.8 npcSum=33.4 playerSum=30.1 agree=1 lamps=4 shadow=2 sneak=0
+[light-why] 000A2C94 spell=00043324 'Candlelight' to=00000014 player fight=0 delivery=self inBook=1 drop=0 road=0 oocRoad=0 stops=D1+D2
+```
+
+### 16.2 `area.census`, `[use-kinds]`, `area.live` (`TestsArea.cpp`), about 20 s and up to 1 min
+
+`area.census` reads the records of every spell somebody casts (spells, powers, shouts; not the parts of other spells, items and abilities), 100 a frame,
+out of combat. `kind=`: **follows** (a cloak, or a stream round himself), **fixed** (a spawned hazard, a wall, a hazard where the shot lands, a rune),
+**instant** (a burst that is over at once), **unknown** with its reason in `why=` (`a-script-decides`, `cloak-without-a-radius`,
+`hazard-without-a-radius`, `spawned-hazard-record-missing`, `wall-without-a-ground-hazard`, `rune-without-a-radius`, `both-follows-and-fixed`). `radius` in
+units; for a cloak it is the magnitude as feet, the engine's reach (1.6.1170), and the area only without a magnitude. `lasts` in seconds, 0 = no lasting time in the records. All spells are
+counted (`count` lines), at most 40 / 60 / 15 / 40 are listed.
+`[use-kinds]`: every Alteration effect of those spells by what it is for; what fits no need is `rest:archetype=<number>`. At most 6 spells a line.
+
+`area.live`: Guardian Circle, else Circle of Protection, is cast on the follower (it helps, it harms nobody living), a mudcrab is placed so that he
+walks away, and the circle's own reference is watched until he is 200 units off. PASS: it did what its records say. **No cloak is cast**: the ones of the base
+game hurt what stands near; the census counts cloaks that harm nobody, so a later test could take one. The circle ends by its own time; `magicka.direct` waits until it is gone. Every radius in these lines is in units. The fight also
+gives the `fight=1` lines of `[light-why]`.
+
+```
+[area-census] spell=0005DD5D 'Flame Cloak' kind=follows why=cloak radius=213 lasts=60 shape=Cloak hostile=1
+[area-census] count fixed:spawned-hazard=9
+[use-kinds] kind=armor spells=6 effects=6 harms=0 lasts=30-120 spell=0005AD5C,0005AD5D
+[area-live] 000A2C94 cast=000E0CCF said=fixed why=spawned-hazard radius=320 lasts=60
+[area-live] 000A2C94 area=FF00123A seen=0.3 lasts=60 radius=320 fromCaster=4
+[area-live] 000A2C94 end said=fixed casterMoved=412 areaMoved=0 age=8.2 seen=1 verdict=confirmed
+```
+
+### 16.3 `arm.search` (`TestsArmSearch.cpp`), up to 2 min 45
+
+What a fighter without a weapon does when one lies near. The game's search and where it keeps its choice: `Docs/research/2026-12/weapon-search-re.md`. The
+choice itself sits on the behaviour thread's stack and cannot be read without a new hook, so **there is no line for it**; what is seen is what he does.
+
+The scene: one bandit (Skyrim.esm `0x0003DE72`), set on the follower by the runner, loses his weapons; one iron sword is laid 220 to 480 units of walk from him,
+owned by his own base so that no follower takes it. Up to three times, 40 s each. Nothing steers him. The sword is taken away after each trial, wherever it
+is (a member of the party who took it loses it again). A save made during the test keeps the sword lying there: one iron sword.
+
+`[arm]` = one trial, times in seconds from the moment the sword lay there, `-1` = did not happen. `out=`: `took-it`, `went-but-did-not-take-it` (came
+within 160 units), `never-went`, `someone-else-took-it`, `void` (dead, or out of the fight half the time). `setOff` is INFERRED from his feet: the start of the
+approach that he did not break off (`turnedBack` counts those he did). `reach` within 120 units, `used` the game's activate event, `took` its container
+event, `worn` its equip event, `swing` his first blow after it, `fists` blows before it. `animEvents` = events of his animation graph between reaching it and
+having it, without footsteps and sounds; the `events=` line names them: that is how a pick-up animation shows. `[arm-way]` = twice a second.
+
+```
+[arm] 000A2C94 foe=FF001240 trial=1 out=took-it way=310 gap=296 foeGap=420 setOff=0.8 (inferred) reach=2.6 used=3.1 took=3.1 worn=3.2 swing=4.9 fists=0 turnedBack=0 nearest=38 animEvents=2 note=-
+[arm] 000A2C94 foe=FF001240 trial=1 events=PickUpStart@2.71,PickUpItem@3.08
+[arm-way] FF001240 trial=1 t=1.5 gap=214 foeGap=380 speed=310 attack=0 fight=1 armed=0
+```
+
 ## 13. The Deck measuring session (dev builds only)
 
 Load the save and leave it running. The measuring is passive: main-thread reads and log lines, no hook, nothing saved. The one write: once a
@@ -483,7 +579,7 @@ Does `CastSpellImmediate` charge the follower itself, so that MFO's hand deducti
 through that road (`Actuation::CastSelfDirect`) and reads his magicka. It measures and judges nothing: PASS = every sample is there.
 
 **Needs.** An essential or protected follower, out of combat, on foot. He is exclusive (one temp attack row, which never fires out of combat) and is himself the
-harmless target. Picked right before `foe.watch_*`; about 70 s.
+harmless target. Picked right before `foe.watch_*`; about 70 s. It waits while `area.live`'s helping circle may still stand (it would heal him and bill the cast).
 
 **Set-up.** Spells: Fast Healing (fire and forget) and Healing (concentration) of Skyrim.esm when they still are self heals of that kind in this game, else one of his
 own; lent if he does not know them. His magicka is lent up to the price (`magickaLendCover`) and filled before each trial, regeneration is held off (a

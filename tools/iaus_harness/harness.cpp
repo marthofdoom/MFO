@@ -4865,6 +4865,8 @@ static void SelfTestJudgeRows() {
         "stand: a leg ending mid own lunge is no failure; attacking far off for long still is one");
     row(!J::LeftForGood(800.0f, false, 9.0f, 120.0f) && J::LeftForGood(800.0f, false, 9.0f, 10.0f) && J::LeftForGood(800.0f, false, 9.0f, -200.0f),
         "stand: on his way back is no failure; standing or going away is");
+    row(!J::LeftForGood(800.0f, false, 10.0f, 120.0f) && J::LeftForGood(800.0f, false, 10.1f, 120.0f) && J::LeftForGood(3000.0f, false, 60.0f, 200.0f),
+        "stand: far off for long, one inward step excuses nothing");
     row(J::EnginePays(30.0f, 0.0f, 30.0f) && !J::EnginePays(0.0f, 0.0f, 30.0f) && !J::EnginePays(7.0f, 0.0f, 30.0f) &&
             J::EnginePays(60.0f, 30.0f, 30.0f) && !J::EnginePays(31.0f, 30.0f, 30.0f),
         "magicka: the engine pays when the drop is well beyond MFO's own charge");
