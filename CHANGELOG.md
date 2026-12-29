@@ -5,6 +5,15 @@ reaches the game.
 
 Newest first. Header form is `## vX.Y.Z -- Title`.
 
+## v2.11.11 -- Enchanted gear and Marth's Enchanting Overhaul
+
+This is a small release on top of 2.11.10 with one fix. It matters if you also use Marth's Enchanting Overhaul (MEO). Without MEO nothing changes. The Harbinger you need is the same as for 2.11.10. The saves are unchanged.
+
+- **Followers no longer lose enchanted gear in their storage chest when MEO is installed.** A follower puts gear his class can't use into MFO's hidden chest. MEO turns some enchanted pieces in a chest into the plain piece and a gem, and then MFO could not find the piece again. Followers now carry their enchanted pieces instead, and MFO does not sell a piece because it can't be stored.
+- **Spare copies.** With MEO, a follower sells a spare copy of such a piece only if none of the copies has anything special about it. Otherwise he keeps them all.
+- **Pieces that are already stuck.** If MFO still has a record of the piece and can tell which one is his, he gets it back when he needs it, or when you remove him from the roster. The old enchantment and any tempering are gone from it. If MFO can't tell, it moves nothing and says so in the log. Pieces that an older version had already given up on can't be found again.
+- **How this was checked.** I found this by reading the code of both mods and tested the rules outside the game. It has not been seen in the game yet.
+
 ## v2.11.10 -- Skyrim 1.6.1179 (GOG) support
 
 This is a small release on top of 2.11.9. On GOG it needs Harbinger v0.20.6, which adds the same support on its side. On the other versions v0.20.5 still works. The saves are unchanged.
