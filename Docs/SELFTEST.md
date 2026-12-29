@@ -454,7 +454,7 @@ choice itself sits on the behaviour thread's stack and cannot be read without a 
 
 The scene: one bandit (Skyrim.esm `0x0003DE72`), set on the follower by the runner, loses his weapons; one iron sword is laid 220 to 480 units of walk from him,
 owned by his own base so that no follower takes it. Up to three times, 40 s each. Nothing steers him. The sword is taken away after each trial, wherever it
-is (a member of the party who took it loses it again). A save made during the test keeps the sword lying there: one iron sword.
+is (a member of the party who took it loses that very sword again: it carries the name `MFO test sword`, so his own iron sword is never touched). A save made during the test keeps the sword lying there: one iron sword.
 
 `[arm]` = one trial, times in seconds from the moment the sword lay there, `-1` = did not happen. `out=`: `took-it`, `went-but-did-not-take-it` (came
 within 160 units), `never-went`, `someone-else-took-it`, `void` (dead, or out of the fight half the time). `setOff` is INFERRED from his feet: the start of the

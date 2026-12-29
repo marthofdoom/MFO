@@ -122,6 +122,25 @@ namespace MFO::SelfTest {
         }
 
         // ── the sword ──
+        // Every test sword carries a name of its own. Whoever holds one loses THAT item, by its extra data list, never "one iron sword" by base
+        // form: a follower's own may be tempered or enchanted.
+        constexpr const char* kMark = "MFO test sword";
+        bool Marked(RE::ExtraDataList& a_x) {
+            const auto* t = a_x.GetByType<RE::ExtraTextDisplayData>();
+            return t && std::string_view(t->displayName.c_str()) == kMark;
+        }
+        // Takes the test's own swords out of a pack: the named ones, by their own extra data list, never by base form.
+        void TakeBack(RE::Actor* a, RE::TESBoundObject* a_sword, const char* a_why) {
+            std::vector<std::pair<RE::ExtraDataList*, int>> hits;
+            for (const auto& [obj, entry] : a->GetInventory([a_sword](RE::TESBoundObject& o) { return &o == a_sword; }))
+                if (entry.first > 0 && entry.second && entry.second->extraLists)
+                    for (auto* x : *entry.second->extraLists)
+                        if (x && Marked(*x)) hits.emplace_back(x, std::max(1, static_cast<int>(x->GetCount())));
+            for (const auto& [x, n] : hits) {
+                a->RemoveItem(a_sword, n, RE::ITEM_REMOVE_REASON::kRemove, x, nullptr);
+                spdlog::info("[arm] ({}) a test sword taken out of the pack of {:08X}", a_why, a->GetFormID());
+            }
+        }
         // Phased like the runner's foes: Disable only QUEUES a task, so the delete waits until the disabling has been seen for a while.
         void Remove(RE::ObjectRefHandle a_ref, int a_frame = 0, int a_seenAt = -1) {
             const auto r = a_ref.get();
@@ -146,6 +165,7 @@ namespace MFO::SelfTest {
             MainThread::NoteEngineWrite("arm.search sword");
             const auto ref = a_foe->PlaceObjectAtMe(a_sword, false);
             if (!ref) { a_why = "the sword could not be placed"; return {}; }
+            ref->SetDisplayName(kMark, true);
             ref->extraList.SetOwner(a_foe->GetActorBase());   // his own: no follower takes it, he may
             ref->SetPosition({ best->p.x, best->p.y, best->p.z + 12.0f });
             a_walk = best->walk;
@@ -192,8 +212,8 @@ namespace MFO::SelfTest {
             Listen(foe, false);
             if (by && by != j.foe)
                 if (auto* a = RE::TESForm::LookupByID<RE::Actor>(by); a && sword) {
-                    if (auto* o = RE::TESForm::LookupByID<RE::TESBoundObject>(sword)) a->RemoveItem(o, 1, RE::ITEM_REMOVE_REASON::kRemove, nullptr, nullptr);
-                    spdlog::warn("[arm] {:08X} took the test's sword: it is taken back", by);
+                    spdlog::warn("[arm] {:08X} took the test's sword", by);
+                    if (auto* o = RE::TESForm::LookupByID<RE::TESBoundObject>(sword)) TakeBack(a, o, "arm.search");
                 }
             if (!by) Remove(j.sword);
             j.sword = {};
@@ -366,10 +386,9 @@ namespace MFO::SelfTest {
         // or the other tests makes a teammate, so this is the one). He is told "dismissed" first (WaitingForPlayer -1), which is what keeps MFO's roster
         // off a teammate (Followers.cpp IsEligibleFollower), so no road of MFO adopts him. No weapon of a real follower is touched.
         // EVERYTHING HE BRINGS IS IN THE FIXTURE LEDGER as "spawn" rows: the stand-in and the two swords. So the runner's cleanup takes them away on every
-        // end of the run, and after a load of a save made during it. The swords carry a name of their own: only an item with that name is ever removed
-        // from anybody.
+        // end of the run, and after a load of a save made during it. The swords carry a name of their own (kMark, above): only an item with that name is
+        // ever removed from a pack.
         constexpr RE::FormID  kStandIn = 0x000510C2;   // Skyrim.esm NPC_ CWMission08CowHand: no faction, no item, no script, no package (the master read 2026-12-28)
-        constexpr const char* kMark    = "MFO test sword";
         constexpr double kFolTrialSec = 40.0, kFolJoinSec = 10.0, kFolReadySec = 8.0;
         constexpr float  kFolWalkMin = 150.0f, kFolWalkMax = 450.0f, kSwordsApart = 200.0f, kStandWalkMax = 300.0f;
         constexpr float  kStandHealth = 3000.0f, kFoeHealth = 5000.0f;   // lent so that neither dies in the run; both are deleted after it
@@ -485,22 +504,6 @@ namespace MFO::SelfTest {
             std::unique_ptr<RE::BSScript::IFunctionArguments> args{ RE::MakeFunctionArguments(static_cast<bool>(a_on), false) };
             RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> callback;
             return vm->DispatchMethodCall2(handle, "Actor", "SetPlayerTeammate", args.get(), callback);
-        }
-        bool Marked(RE::ExtraDataList& a_x) {
-            const auto* t = a_x.GetByType<RE::ExtraTextDisplayData>();
-            return t && std::string_view(t->displayName.c_str()) == kMark;
-        }
-        // Takes the test's own swords out of a pack: the named ones, by their own extra data list, never by base form.
-        void TakeBack(RE::Actor* a, RE::TESBoundObject* a_sword, const char* a_why) {
-            std::vector<std::pair<RE::ExtraDataList*, int>> hits;
-            for (const auto& [obj, entry] : a->GetInventory([a_sword](RE::TESBoundObject& o) { return &o == a_sword; }))
-                if (entry.first > 0 && entry.second && entry.second->extraLists)
-                    for (auto* x : *entry.second->extraLists)
-                        if (x && Marked(*x)) hits.emplace_back(x, std::max(1, static_cast<int>(x->GetCount())));
-            for (const auto& [x, n] : hits) {
-                a->RemoveItem(a_sword, n, RE::ITEM_REMOVE_REASON::kRemove, x, nullptr);
-                spdlog::info("[arm-f] ({}) a test sword taken out of the pack of {:08X}", a_why, a->GetFormID());
-            }
         }
         void LendHealth(RE::Actor* a, float a_amount, const char* a_whom) {
             auto* avo = a->AsActorValueOwner();
