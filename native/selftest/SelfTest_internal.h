@@ -83,6 +83,10 @@ namespace MFO::SelfTest {
         // sampler never sees him.
         bool        steered = false;
         int         respawns = 3;             // re-spawned when the hostile dies while the test still runs
+        // exploit.weak (TestsExploit.cpp): the spawned foe's fire / frost resistance is SET to these (a temporary modifier, so the test does not lean on
+        // any list's creature records). The foe is deleted at teardown.
+        bool        setElements = false;
+        float       resistFire = 0.0f, resistFrost = 0.0f;
         float       holdAliveHealth = 0.0f;   // Q2 (12-07): temporary Health modifier lent to the spawned foe so the party cannot end the fight before the verdict; 0 = none. SET BY THE RUNNER (HoldAliveHealthFor) for a run with temp rows, never by a test. The foe is deleted at teardown, so nothing is taken back.
     };
     // THE SUMMON RUN (86e3e89w7 S1, the summon.count_* tests). ONE at a time, globally (the GMST lift is process wide): the fixture
@@ -236,6 +240,7 @@ namespace MFO::SelfTest {
     void                         RegisterStorage();    // TestsStorage.cpp: the off-class storage tests (feat/offclass-storage; called from RegisterAll, after RegisterBuffPotion)
     void                         RegisterPerkEffects();// TestsPerkEffects.cpp: the perk-effect table test (1dfcuabd2pk; called from RegisterAll, after RegisterStorage)
     void                         RegisterSummon();     // TestsSummon.cpp: the summon.count_* tests (86e3e89w7 S1; called from RegisterAll, after RegisterPerkEffects)
+    void                         RegisterExploit();    // TestsExploit.cpp: exploit.weak (act.exploit; called from RegisterAll, after RegisterTown)
     void                         RegisterTown();       // TestsTown.cpp: the town.* decision tests (town redo T1, 1dfcuabd3m2; called from RegisterAll, after RegisterSummon)
     void                         RegisterSweep();      // TestsSweep.cpp: the 1208 sweep (fix.fortify_health_buff, csty.dual_wield_gate, iaus.follower_toggle); called from RegisterAll, last
     const std::vector<ManualItem>& SweepManualItems();   // TestsSweep.cpp: soulgem.charge, apmf.weapon_admission, runtime.1_7_104 (appended to ManualItems())

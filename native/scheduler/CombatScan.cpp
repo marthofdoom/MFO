@@ -11,6 +11,7 @@
 #include "scheduler/Scheduler_internal.h"
 #include "scheduler/ChoiceSource.h"   // IAUS card I1: the combat scan reads its choices through the seam
 #include "scheduler/IausSource.h"     // IAUS card I6: the second source, for a follower whose FLWR bit 3 is set
+#include "scheduler/ExploitRow.h"     // act.exploit: a matched row becomes concrete cast / silver choices
 #include "iaus/SpellBook.h"      // caster stand-down: the class gate
 #include "iaus/TuningFile.h"           // MFO_Tuning/*.txt: the live tuning swap, at the top of Tick (between laps)
 #include "Evaluator.h"
@@ -118,18 +119,34 @@ namespace MFO::Scheduler {
         // index for a table choice (Rank::OfTableRow). Docs/research/2026-11/iaus-i1-seam.md lists every read.
         class TableSource final : public ChoiceSource {
         public:
-            TableSource(RE::Actor* a_self, RE::FormID a_id) : m_self(a_self), m_id(a_id) {}
+            // a_exploitRank: the rapport rank an act.exploit row is scored with; 0 = such a row is not resolved (the retreat walk).
+            TableSource(RE::Actor* a_self, RE::FormID a_id, std::uint8_t a_exploitRank = 0) : m_self(a_self), m_id(a_id), m_exploitRank(a_exploitRank) {}
 
             [[nodiscard]] Eval::Source Kind() const override { return Eval::Source::Table; }
 
             bool Next(Eval::Choice& a_out) override {
+                if (!m_picks.empty()) { a_out = m_picks.front(); return true; }
                 const auto rec = g_followers.find(m_id);
                 if (rec == g_followers.end()) return false;
                 a_out = Eval::Evaluate(m_self, rec->second, Table::Combat, m_start);
+                // act.exploit: the row becomes its concrete choices, best first (all carry the row's rank). None = the row itself, with a note.
+                if (m_exploitRank != 0 && Rank::IsChoice(a_out.rank) && a_out.actionOpcode == Vocab::kActExploit) {
+                    ExploitRow::Resolve(m_self, m_id, m_exploitRank, a_out, m_picks);
+                    if (!m_picks.empty()) a_out = m_picks.front();
+                }
                 return true;
             }
 
-            void Reject(const Eval::Choice& a_choice, std::string_view) override { m_start = Rank::NextTableRow(a_choice.rank); }
+            void Reject(const Eval::Choice& a_choice, std::string_view a_why) override {
+                if (!m_picks.empty()) {
+                    // One row, one spell: it is claimed or going, though the lap passed; or silver won and is in his hand, as an equip row is met.
+                    const bool met = ExploitRow::Met(m_self, m_id, m_picks.front(), a_why);
+                    m_picks.erase(m_picks.begin());
+                    if (met) m_picks.clear();
+                    if (!m_picks.empty()) return;
+                }
+                m_start = Rank::NextTableRow(a_choice.rank);
+            }
 
             // #11: re-anchor the positional suppression window to the fired rule's IDENTITY. Suppression is
             // positional (INVARIANTS #26), but the anchor is the rule that FIRED, not a frozen index -- a board
@@ -222,7 +239,7 @@ namespace MFO::Scheduler {
                     const auto& rules = r2->second.combat();
                     const int stopIdx = Rank::TableStop(a_stop.rank, static_cast<int>(rules.size()));
                     for (int i = 0; i < static_cast<int>(rules.size()) && i < stopIdx; ++i)
-                        if (rules[i].actionOpcode == Vocab::kActEquipSilver) return true;
+                        if (rules[i].actionOpcode == Vocab::kActEquipSilver || IsExploitSilver(rules[i])) return true;
                 }
                 return false;
             }
@@ -232,8 +249,8 @@ namespace MFO::Scheduler {
                     const auto& rules = r4->second.combat();
                     const int stopIdx = Rank::TableStop(a_stop.rank, static_cast<int>(rules.size()));
                     for (int i = 0; i < static_cast<int>(rules.size()) && i < stopIdx; ++i)
-                        if (rules[i].actionOpcode == Vocab::kActEquipSilver &&
-                            rules[i].conditionOpcode == Vocab::kCondFoeIsUnholy) return true;
+                        if ((rules[i].actionOpcode == Vocab::kActEquipSilver &&
+                             rules[i].conditionOpcode == Vocab::kCondFoeIsUnholy) || IsExploitSilver(rules[i])) return true;
                 }
                 return false;
             }
@@ -248,6 +265,11 @@ namespace MFO::Scheduler {
             }
 
         private:
+            // An act.exploit row counts as a silver rule only while a silver switch is open (it may have made it).
+            [[nodiscard]] bool IsExploitSilver(const Gambit& a_rule) const {
+                return a_rule.actionOpcode == Vocab::kActExploit && Actuation::SilverEpisodeOpen(m_id);
+            }
+
             // The row a table choice names, or nullptr (no choice, record gone, or the row no longer exists).
             [[nodiscard]] Gambit* Row(const Eval::Choice& a_choice) const {
                 if (!Rank::IsChoice(a_choice.rank)) return nullptr;
@@ -259,6 +281,8 @@ namespace MFO::Scheduler {
             RE::Actor* m_self;
             RE::FormID m_id;
             int        m_start = 0;   // Evaluate's a_startIndex: the walk resumes past a rejected row
+            std::uint8_t              m_exploitRank = 0;
+            std::vector<Eval::Choice> m_picks;   // an act.exploit row's choices not yet tried
         };
 
         // ONE LAP'S WALK of the combat scan (card I1 gave it its own function). Its outputs, read by the
@@ -465,8 +489,9 @@ namespace MFO::Scheduler {
                     chain += std::format("{}{}({})", chain.empty() ? "" : ",",
                                          choice.rank, passWhy);
                     // G10: a skipped rule's "will not work" reason reaches the board (lastFailReason is otherwise written for the stopping rule only).
-                    // G9's "cooling down (Ns)" takes the same road.
-                    if (outcome.reason.starts_with("will not work:") || outcome.reason.starts_with(Cooldowns::kCoolingPrefix))
+                    // G9's "cooling down (Ns)" takes the same road, and an act.exploit row's "nothing to use" (only that row carries a note).
+                    if (outcome.reason.starts_with("will not work:") || outcome.reason.starts_with(Cooldowns::kCoolingPrefix) ||
+                        (op == Vocab::kActExploit && !choice.note.empty()))
                         a_src.NoteSkipReason(choice, outcome.reason);
                     a_src.Reject(choice, passWhy);
                     continue;
@@ -1092,6 +1117,7 @@ namespace MFO::Scheduler {
                     if ((op == Vocab::kActCastSelf || op == Vocab::kActCastTarget ||
                          op == Vocab::kActCastPlayer) && g.actionParamForm != 0)
                         gambits.push_back(g.actionParamForm);
+                    if (op == Vocab::kActExploit) ExploitRow::AppendPicked(id, gambits);
                 }
 #ifdef MFO_DEV_SELFTEST
                 // ACCEPTED GAP (marth 2026-12-07, MAP section 10 EXCLUSIVE MODE): a run whose rows name no spell leaves the list empty, which
@@ -1418,7 +1444,7 @@ namespace MFO::Scheduler {
             g_lastTickMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
             return;
         }
-        TableSource table(f, id);
+        TableSource table(f, id, iausRapport);
         std::optional<IausSource> iaus;
         if (iausOn) iaus.emplace(f, id, iausRapport);
         ChoiceSource& src = iaus ? static_cast<ChoiceSource&>(*iaus) : static_cast<ChoiceSource&>(table);
@@ -1521,6 +1547,8 @@ namespace MFO::Scheduler {
             if (unholyRuleEvaluated && (iaus || (!Eval::CurrentTargetIfTrackable(f) && CombatSense::FoeCount(f) > 0)))
                 silverKnownFalse = false;
         }
+        // act.exploit: a spell of that row still out at an Unholy foe keeps the silver in his hand until the cast ends.
+        if (silverKnownFalse && ExploitRow::CastingAtUnholy(f, id)) silverKnownFalse = false;
         // MFO-B55 FIX: a "known false" that came from a target-relative equip
         // rule reading a NULL / dead / non-hostile currentCombatTarget while the
         // follower's own group still has foes is NOT known -- demote it to

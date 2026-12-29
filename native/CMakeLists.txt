@@ -92,6 +92,7 @@ add_commonlibsse_plugin(${PROJECT_NAME} SOURCES
     Scheduler.cpp
     scheduler/CombatScan.cpp
     scheduler/IausSource.cpp
+    scheduler/ExploitRow.cpp
     Cooldowns.cpp
     iaus/Curves.cpp
     iaus/Catalogue.cpp
@@ -262,6 +263,7 @@ if(MFO_DEV_SELFTEST)
         selftest/TestsFoeProbe.cpp
         selftest/FoeProbe.cpp
         selftest/TestsMagickaDirect.cpp
+        selftest/TestsExploit.cpp
         selftest/Setup.cpp
         apmf/DevCarrier.cpp
         apmf/DevHold.cpp

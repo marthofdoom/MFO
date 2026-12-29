@@ -5399,3 +5399,57 @@ two records near him after a load; or do not judge part c of a run started withi
 
 ### MFO-B1179 not graded (review-storage-meo-2.md Q6) weapons the player gave have no protection on the off-class storage and sale road
 "Player-given weapons have no protection on this road (older)." To check first: what PlayerGiven covers today, then a ruling by the owner.
+
+### MFO-B1180 SEV-4 (review-act-exploit.md F4, against c5705606) act.exploit: no per-lap cache of the snapshot
+"F4 ExploitRow.cpp:68: Gather + Generate per matched row, no per-lap cache (Generate twice when the foe fell to the top-foes cut). One follower per 133 ms tick. Fix: cache the snapshot per lap."
+
+### MFO-B1181 SEV-4 (review-act-exploit-2.md G6, against 023f6dd1) act.exploit without Harbinger: two casters share one package
+"No Harbinger: AI grace is an opaque NoOp and ends the scan; cooldown debounce is per follower, so pick 2 is refused too. The leak is ForceCast \"cast package busy\" (Roads.cpp:85), transparent. Packages.cpp:1090: ONE package for all followers, so with two casters it is regular, not rare. Then pick 2's Prepare (Grip::Caster) equips it over pick 1 in the left hand and restarts consent. Player sees a hand spell swap and a late cast, no double cast. Degrade road only." (lines: native/)
+
+### MFO-B1182 SEV-4 (review-act-exploit-2.md G5, against 023f6dd1) act.exploit: the fourth pick is never tried
+"G5 ExploitPick.h:19 cap: a lasting refusal of all three (WillWork, never-started hold) passes the row for that foe; the fourth is never tried. Lower rows run. Fix: refill from `cut` when a pick is refused \"will not work\"."
+
+### MFO-B1183 SEV-4 (review-act-exploit-2.md G4, against 023f6dd1) act.exploit: same spell on both hands at two foes reads the first hand
+"G4 ExploitRow.cpp:44: StandsAt returns the first hand's target. Same spell on both hands at two foes (two exploit rows, or a foe change): the claim at the wanted foe reads \"elsewhere\". One spell only, so mostly harmless. Fix: prefer the hand whose target is the wanted foe." (Two rows no longer reach it: only the row's own rank counts now.)
+
+### MFO-B1184 SEV-4 (review-act-exploit-3.md H3 / question 4, against 84f35a36) act.exploit: rows moved mid-fight
+"Memory and lock are both by rank. After a move the old claim reads \"not mine\": the row ranks afresh every lap (no margin), so a changed pick can go to the other hand mid-charge while the old claim lapses (~2.45 s): two spells for that long. If the pick is the same spell and foe, HandFree refreshes it and the lock keeps the OLD rank until that claim ends. Deleting a row above does the same. No crash, nothing permanent. ReleaseRuleCast could once release an ordinary row's claim of the same spell that inherited the rank. Fix later: key by the gambit's uid."
+
+### MFO-B1185 SEV-4 (review-act-exploit-3.md H5, against 84f35a36) act.exploit: dual casts without fire events
+"H5 dual cast by a follower whose graph never sent a SpellFire event: NoteObservedCast (ComposedCast.cpp, both-hands branch) marks neither hand, so `fired` stays false and the hold never ends. Saved Deck logs: 28 of 276 claimed fires came from such a follower, none of them dual. Fix: both locks same spell and rank -> count UndecidedFire." (`fired` is `CastOut::firedMs` now.)
+
+### MFO-B1186 SEV-3 (review-act-exploit-4.md J1, against b3c96370) act.exploit: a recharge broken off by a switch can cost up to one spell price
+"J1: "a broken-off recharge costs no magicka" is wrong for the spells this row mostly picks
+Evidence, 1.6.1170 disassembly (my reading):
+- ActorMagicCaster::SpellCast 0x5B1290 pays only when 0x5C68D0 says yes: fire-and-forget AND GetChargeTime() (slot 0x64) == 0. The author read the pay call (0x5B1439) but not this gate (0x5B13B5).
+- With a charge time, 0x5C67C0 says yes and ActorMagicCaster::Update takes cost * dt / chargeTime every frame of state 2 (Charging): 0x5B111B to 0x5B11C9, paid at 0x5B0F9C, running sum in caster+0xF0.
+- InterruptCastImpl 0x5B0B70 gives that sum back only when its argument is true (0x5B0B7E). Most callers of InterruptCast 0x5BBFA0 pass false (Harbinger's CastSeats.cpp note also says InterruptCast(false)): then it is lost.
+- 1.5.97 has the same +0xF0 accumulation and refund sites (0x5421E3 to 0x54222B, 0x541DBA to 0x541DF1; writes found, not walked). 1.7.104 not looked at.
+- Deck logs: Ice Spike 0002B96C and Incinerate 0010F7ED both "charge=0.50s"; Ice Spike is Charged about 600 ms after the previous fire.
+Effect a: a switch 250 to 800 ms after a fire costs from a fraction up to the full price of one spell. Once per real switch, never per lap.
+Effect b: the ranking reads the pool with the running charge already partly paid (iaus/Candidates.cpp:191, kernel/KGenerate.h:1178). With less than about two casts left the present spell reads
+  "not affordable", drops out of the picks (ExploitPick.h:163, `ahead` false), so the 0.05 margin and the refused list do not apply and any cheaper spell displaces it: a cast he has partly or wholly paid for is thrown away.
+  Not graded higher: CastOn.cpp:373 already refuses every ordinary cast row in the same state on every lap (and calls ReleaseSpell), so the row is no worse than a normal cast row there.
+Smallest fix: now, correct MAP.md section 8 ("no magicka is taken") and do NOT put the author's line into Linux-Native-Tools. Later, in Answer: present fired, still charging and not among the picks -> hold it."
+
+### MFO-B1187 SEV-3 (review-act-exploit-4.md J2, against b3c96370) act.exploit: a claim that fired once and then stalls is never ranked again
+"J2: a claim that fired once and then stalls is never ranked again
+ExploitPick.h:51 with ExploitRow.cpp:164. After the ranking that spent the last fire the hand reads Going until the next observed fire. If none comes (caster idle or holding a charge, fire event lost), the spell is
+the row's whole answer and is refreshed as long as the row holds; the never-fired bound (CastOn.cpp:743 on) does not apply because it did fire. Exits: occluded foe bound, WillWork No, no magicka, row's condition false.
+The version before ranked an idle caster every lap, so this is new; an ordinary cast row behaves the same. The author names it as a known remainder. No harness test.
+Smallest fix: idle (not casting) and the last fire older than kHealCastTtlMs (6 s) counts as Fired."
+
+### MFO-B1188 SEV-4 (review-act-exploit-4.md J3, against b3c96370) act.exploit: a pending heal refuses the new pick after the release
+"J3 CastOn.cpp:531 (a higher-ranked heal claim is pending) refuses AFTER the release (Fire.cpp:493) and for a passing reason: the present spell's claim is gone and the better spell is put behind for 30 s
+   (ExploitRow.cpp:235). The present spell is refused by the same line that lap. Fix: ask HealPendingHoldsOffense in DisplaceRefusal."
+
+### MFO-B1189 SEV-4 (review-act-exploit-4.md J4, against b3c96370) act.exploit: the ranking can fall on a charged or releasing cast
+"J4 HandState does not look at the caster's state: with 4 or more followers (lap 532 ms and up) the ranking can fall 600 to 800 ms after the fire, when the next cast is Charged or releasing.
+   Fix: state Charged or later -> Going. Also Fire.cpp:494 logs "its claim is released" again for the second pick when nothing was left to release."
+
+### MFO-B1190 SEV-4 (review-act-exploit-4.md J5, against b3c96370) act.exploit: a silver pick held off still sets a melee stance wish for one lap
+"J5 A silver pick held off (heal has the hand, authority refused) sets handClaim / wantStance / silverHeld (CombatScan.cpp:481) although the row then goes on with its spell: one lap per fire with a melee stance wish,
+   and a ranged equip row below reads "hand claimed" that lap."
+
+### MFO-B1191 SEV-4 (review-act-exploit-4.md J6, against b3c96370) act.exploit: the 30 s hold has no host test
+"J6 The 30 s hold (ExploitRow.cpp:221 Met) has no host test (the harness models the refused list, not Met)."

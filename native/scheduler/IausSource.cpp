@@ -492,7 +492,8 @@ namespace MFO::Scheduler {
         case Family::CastHeal:
         case Family::CastBuff:
         case Family::CastSummon:
-        case Family::CastWard: {
+        case Family::CastWard:
+        case Family::Exploit: {   // the offense scorer's Exploit set (iaus/ExploitPick.h): a hostile cast
             c.actionParam = cand.form;
             bool selfDelivery = false;
             for (const auto& e : m_set.snap.book.entries)
@@ -510,7 +511,8 @@ namespace MFO::Scheduler {
                 // The handle above IS the target (Fire's ladder takes a set handle first). The subject only says
                 // where a handle that dies between here and the fire would fall: a HOSTILE spell falls to AUTO
                 // (hostile nature -> enemies, never the player or an ally), a beneficial one to the player.
-                const bool hostile = cand.family == Family::CastOffense || cand.family == Family::CastControl;
+                const bool hostile = cand.family == Family::CastOffense || cand.family == Family::CastControl ||
+                                     cand.family == Family::Exploit;
                 c.subject = static_cast<std::uint8_t>(hostile ? Vocab::Subject::Self : Vocab::Subject::Player);
             }
             break;
@@ -520,7 +522,6 @@ namespace MFO::Scheduler {
         case Family::Sneak:        c.actionOpcode = Vocab::kActWait; break;
         case Family::Posture:
         case Family::Scroll:
-        case Family::Exploit:
         case Family::Regroup:      // the road family with no executor yet: generated only behind Snapshot::regroupRoad,
                                    // which no engine code sets (a regroup client)
         case Family::Decast:       // S4: generated only behind Snapshot::decastRoad, which no engine code sets (G6)
