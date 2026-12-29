@@ -136,7 +136,8 @@ namespace MFO::SelfTest {
             if (a_s.b[2])   // his stand, if it is still the test's own (a stale handle at a load is a no-op, as in TestsStrict.cpp)
                 if (const auto v = APMFBridge::DevHoldRead(a_id); v.stands && v.v.client == APMFBridge::OrderClient::Dev) APMFBridge::DevHoldRelease(a_id);
             if (!WorldReplacing()) APMFBridge::ReleaseBlock(a_id, "the probe is over");   // no request of his out = nothing is sent
-            if (!WorldReplacing()) FoeProbe::End(a_id, a_s.note.empty() ? "void: the runner ended it" : a_s.note);
+            // b[0]: a run that asked for no foe (no base form) is no spawn run and may stand beside another follower's probe, whose claims are not its own.
+            if (!WorldReplacing() && a_s.b[0]) FoeProbe::End(a_id, a_s.note.empty() ? "void: the runner ended it" : a_s.note);
             if (a_s.n[2] > 0.0) g_probeSpent += static_cast<float>(Secs() - a_s.n[2]) + (a_s.b[1] ? kTune.gapSec : 0.0f);   // also an intruder's hold before the first step
         }
 
