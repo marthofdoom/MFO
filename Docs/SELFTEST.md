@@ -480,8 +480,8 @@ beside the follower it was picked on, and no item of a real follower is moved, s
 The stand-in is told "dismissed" first (`WaitingForPlayer` -1, `Followers.cpp` `IsEligibleFollower`), and only when that reads back he is made a teammate of
 the player with `Actor.SetPlayerTeammate` (nothing in MFO or the other tests makes a teammate). So MFO's roster, classes, storage, loot, equip and outfit
 roads do not take him (`roadsOff=1`; if the roster ever does, the run ends). He is made brave and lent health, and the mudcrab is set on him.
-The follower it was picked on gets one temp row (foe any: attack), so the run is in exclusive mode: his own rows and potions rest, he only attacks. He
-still shoots his own arrows if he fights with a bow. The row is taken back on every end. For such a run the runner lends the mudcrab 36000 health, so
+The follower it was picked on gets one temp row (foe any: attack), so the run is in exclusive mode: his own rows and potions rest, he only attacks. A
+follower with a bow in his hand is not picked, his own arrows would be used up. The row is taken back on every end. For such a run the runner lends the mudcrab 36000 health, so
 that the party does not kill it before the 40 s are over.
 Then two iron swords are laid 150 to 450 units of walk from him, 200 apart: the nearer one is **owned by a stranger's base** (Skyrim.esm `0x0002D1FC`,
 nobody of it is there, no crime faction), the farther one by nobody. Both carry the name `MFO test sword`. 40 s. Nothing steers him.

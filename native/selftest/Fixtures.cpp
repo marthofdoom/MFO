@@ -483,7 +483,8 @@ namespace MFO::SelfTest {
                         // movement controller from formID 0. So: pass 0 StopCombat + Disable, then SetDelete only on a pass AFTER the one that saw
                         // IsDisabled() true. The row stays in the ledger (and the cleanup reposts itself) until then.
                         const std::string nm = foe->GetName() ? foe->GetName() : "?";
-                        const bool        standIn = f.testId == "arm.follower";   // its sword rows were handled above
+                        // by his base: the run's own foe has a row with the same test id (review S2-1); the sword rows were handled above
+                        const bool        standIn = f.testId == "arm.follower" && ArmIsStandIn(static_cast<RE::FormID>(f.before));
                         auto              it = g_foeTeardown.find(f.form);
                         // A state left by a chain that a load cut off is not this one: start again.
                         if (it != g_foeTeardown.end() && standIn && (it->second.token != f.token || (it->second.disabledSeenPass != 0 && !foe->IsDisabled()))) {

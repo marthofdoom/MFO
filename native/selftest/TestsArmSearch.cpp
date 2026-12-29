@@ -465,11 +465,14 @@ namespace MFO::SelfTest {
         std::shared_ptr<FolJob> g_fol;   // WORKER
 
         // MAIN THREAD. What the stand-in came with (base -> count), noted when he has been disarmed. Anything more that he carries at the end is not
-        // the test's and is put down before he goes (ArmStandInDrop). Not noted (a loaded save): everything but the named swords is put down.
-        RE::FormID                                   g_ownerOfOwn = 0;
+        // the test's and is put down before he goes (ArmStandInDrop; weapons and ammo only: the game's weapon search takes nothing else, and his
+        // clothes are his own). Spawned but not disarmed yet: nothing is put down. A loaded save (owner 0): every weapon but the named swords.
+        RE::FormID                                   g_ownerOfOwn = 0;   // this session's stand-in
+        bool                                         g_ownNoted   = false;
         std::vector<std::pair<RE::FormID, std::int32_t>> g_own;
         void NoteOwn(RE::Actor* a_stand) {
             g_ownerOfOwn = a_stand->GetFormID();
+            g_ownNoted   = true;
             g_own.clear();
             for (const auto& [obj, entry] : a_stand->GetInventory())
                 if (obj && entry.first > 0) g_own.emplace_back(obj->GetFormID(), entry.first);
@@ -542,6 +545,9 @@ namespace MFO::SelfTest {
             auto*      s   = ref ? ref->As<RE::Actor>() : nullptr;
             if (!s) { j.why = "the stand-in could not be placed"; return false; }
             LedgerAdd(j, s->GetFormID(), baseId);
+            g_ownerOfOwn = s->GetFormID();
+            g_ownNoted   = false;
+            g_own.clear();
             j.standIn = s->GetFormID();
             s->SetPosition(at, true);
             auto* avo = s->AsActorValueOwner();
@@ -760,6 +766,7 @@ namespace MFO::SelfTest {
 
         const char* PreFol(Ctx& c) {
             if (const char* why = PreArm(c)) return why;
+            if (StrictKit::HeldKind(c.follower) == 1) return "a follower without a bow in hand (his own arrows would be used up)";
             const auto base = VanillaForm(kStandIn);
             if (!base || !RE::TESForm::LookupByID<RE::TESNPC>(base)) return "the stand-in's base resolvable";
             return nullptr;
@@ -821,14 +828,15 @@ namespace MFO::SelfTest {
         if (a_actor && !SetTeammate(a_actor, false))
             spdlog::error("[arm-f] the dismiss call for the stand-in {:08X} was not dispatched", a_actor->GetFormID());
     }
+    bool ArmIsStandIn(RE::FormID a_base) { return a_base != 0 && a_base == VanillaForm(kStandIn); }
     // MAIN THREAD. A weapon of the world that turned up later and that he picked up would be deleted with him: whatever he carries that is neither a
     // named test sword nor what he came with is put down where he stands.
     void ArmStandInDrop(RE::Actor* a_actor) {
-        if (!a_actor) return;
+        if (!a_actor || (g_ownerOfOwn == a_actor->GetFormID() && !g_ownNoted)) return;
         struct Put { RE::TESBoundObject* obj; RE::ExtraDataList* x; std::int32_t n; };
         std::vector<Put> puts;
         for (const auto& [obj, entry] : a_actor->GetInventory()) {
-            if (!obj || entry.first <= 0) continue;
+            if (!obj || entry.first <= 0 || !(obj->IsWeapon() || obj->IsAmmo())) continue;
             std::int32_t own = 0, marked = 0;
             if (g_ownerOfOwn == a_actor->GetFormID())
                 for (const auto& [base, n] : g_own)
@@ -864,6 +872,7 @@ namespace MFO::SelfTest {
         g_fol   = nullptr;
         g_f.fol = 0;
         g_ownerOfOwn = 0;
+        g_ownNoted   = false;
         g_own.clear();
     }
 
