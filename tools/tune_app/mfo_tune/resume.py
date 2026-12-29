@@ -120,7 +120,9 @@ def resume_argv(settings, out):
     outs = [kept[j + 1] for j, a in enumerate(kept[:-1]) if a == "--out"]
     if not outs or os.path.abspath(os.path.join(resume_cwd(settings, out), outs[0])) != out:
         return None, "the recorded runner arguments name another --out than this round"
-    return ["python3", prio.run_round_path(settings)] + kept + ["--"] + list(drv), ""
+    # the code the round began with, while that folder is there: another checkout may build another simulator, and that resume is refused
+    own_code = os.path.join(resume_cwd(settings, out), "tools", "iaus_sim", "live", "run_round.py")
+    return ["python3", own_code if os.path.isfile(own_code) else prio.run_round_path(settings)] + kept + ["--"] + list(drv), ""
 
 
 def bin_of(argv):

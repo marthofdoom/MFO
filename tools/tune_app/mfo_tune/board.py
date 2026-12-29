@@ -146,6 +146,8 @@ class Round:
         self.finished = not self.alive and state in ("done", "refused") and not smoke and "--revalidate" not in args
         self.state_done = not self.alive and state in ("done", "refused")   # it ran to its end, a quick trial too
         self.ended = self.rs.get("updated") or ""
+        root = os.path.realpath(s["runs_root"])
+        self.trial = not self.app and not os.path.realpath(self.dir).startswith(root + os.sep)   # somebody's test run in another folder: never a line's state
         self.started = self.rj.get("started") or ""   # the simulator is built then: a rule change after it was not in the fights
         self.refused = state == "refused"
 
@@ -162,6 +164,7 @@ class Row:
         self.paused = False
 
 
+CHECK_NAME = "Value check (must pass before Gear value can start)"
 LABEL = {"tuned": "Tuned", "retune": "Needs a retune", "running": "Running", "not": "Not tuned", "notready": "Not ready"}
 
 
@@ -240,7 +243,7 @@ class Board:
                 if changed:
                     row.note = "The fighting rules may have changed since"
             for r in rounds:            # oldest first: the newest wins
-                if f.id not in r.ids:
+                if f.id not in r.ids or r.trial:
                     continue
                 if r.alive:
                     row.state, row.paused = "running", bool(r.rs.get("paused_by"))
@@ -268,14 +271,16 @@ class Board:
         """The round to show on the running view: the alive one, else the newest one that failed or was interrupted and still waits."""
         alive = [r for r in self.rounds if r.alive]
         if alive:
-            return alive[-1]
+            return ([r for r in alive if not r.trial] or alive)[-1]   # a real round before a test run, paused or not
         waiting = [row.problem for row in self.rows if row.problem]
+        # a check of the values has no line of its own: a stopped one is offered here, or nobody could continue it
+        waiting += [r for r in self.rounds if not r.ids and not r.trial and (r.failed or r.interrupted) and "--revalidate" in r.args]
         return max(waiting, key=lambda r: r.ended or r.name) if waiting else None
 
     def names(self, ids):
         by = {r.id: r.name for r in self.rows}
         got = [by.get(i, i) for i in ids]
-        return ", ".join(got) if got else "a check of the tuned values"
+        return ", ".join(got) if got else CHECK_NAME
 
     def summary_line(self):
         usable = [r for r in self.rows if r.state != "notready"]
@@ -284,6 +289,10 @@ class Board:
         text = "%d of %d tuned" % (n("tuned"), len(usable))
         if n("running"):
             text += ", %d running" % n("running")
+        r = self.running()
+        if r and not r.ids:
+            text += ". %s: %s" % (CHECK_NAME, "stopped, can be continued" if not r.alive
+                                  else "paused" if self.paused_why(r) in ("hand", "all", "game") else "running")
         if waiting:
             text += ", %d new result%s waiting" % (waiting, "s" if waiting > 1 else "")
         return text
@@ -491,8 +500,9 @@ class Board:
             pm.resume(r.dir)
 
     def stop(self, r):
-        """The user's Stop: finished work is kept."""
-        write_text(os.path.join(r.dir, "stopped_by_user"), "stopped from the tune app\n")
+        """The user's Stop: finished work is kept. A check has no line with a Start button, so it stays offered for Continue (Set aside ends that)."""
+        if r.ids:
+            write_text(os.path.join(r.dir, "stopped_by_user"), "stopped from the tune app\n")
         try:
             os.remove(os.path.join(r.dir, "hand_pause"))
         except FileNotFoundError:
@@ -546,7 +556,7 @@ class Board:
 
     def hold_use(self):
         """Why no result may be used (or a use undone) now, or ''."""
-        busy = any(r.alive or (r.interrupted and self.on_table(r.dir, missing=False)) for r in self.rounds)
+        busy = any(r.alive or (r.interrupted and not r.trial and self.on_table(r.dir, missing=False)) for r in self.rounds)
         return HOLD_USE if busy else ""
 
     def failure_text(self, r):

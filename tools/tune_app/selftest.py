@@ -509,6 +509,12 @@ def main():
     r6, why = resume.resume_argv({"repo": "/repo"}, u6)
     check("F1: a --round round without --bin resumes (no --bin demanded)", r6 == ["python3", "/repo/tools/iaus_sim/live/run_round.py", "--round", "revalidate", "--table",
           "/t/table.json", "--out", s_out, "--", "--classes", "melee,ranged"], (r6, why))
+    own = os.path.join(uroot, "tools", "iaus_sim", "live", "run_round.py")
+    os.makedirs(os.path.dirname(own))
+    open(own, "w").close()
+    r6b, why = resume.resume_argv({"repo": "/repo"}, u6)
+    check("a round continues with the code folder it began in, while that is there", r6b and r6b[1] == own and r6b[2:] == r6[2:], (r6b, why))
+    shutil.rmtree(os.path.join(uroot, "tools"))
     b6, given6 = resume.binary_of({"repo": "/repo"}, u6, r6)
     check("F1: no --bin -> the binary is <out>/bin/sim, not demanded", b6 == os.path.join(s_out, "bin", "sim") and not given6, (b6, given6))
     check("F1: resume_conflicts on the --round round, with `--`: no conflict", resume.conflicts({"repo": "/repo"}, u6, r6, b6) == ("", ""), resume.conflicts({"repo": "/repo"}, u6, r6, b6))
