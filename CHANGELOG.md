@@ -5,6 +5,10 @@ reaches the game.
 
 Newest first. Header form is `## vX.Y.Z -- Title`.
 
+## Unreleased
+
+- **With Marth's Enchanting Overhaul installed, followers now keep enchanted gear in their packs instead of losing it in their storage chest.**
+
 ## v2.11.10 -- Skyrim 1.6.1179 (GOG) support
 
 This is a small release on top of 2.11.9. On GOG it needs Harbinger v0.20.6, which adds the same support on its side. On the other versions v0.20.5 still works. The saves are unchanged.

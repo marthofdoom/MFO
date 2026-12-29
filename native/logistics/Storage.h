@@ -36,7 +36,8 @@ namespace MFO { class CoSaveBuffer; }   // Serialization.h (the round-trip self-
 // THREADING. Every entry point runs on the AddTask job worker (the service tick and the sale loop it drives) EXCEPT CoSave /
 // CoLoad (the SKSE save / load callbacks, pump paused / stopped) and ClearRecord / ClearTransientState (revert, pump drained).
 // The tables sit under ONE leaf mutex that is never held across an engine, Papyrus or WriteRecordData call. The chest's
-// inventory is never read: every move is confirmed from the FOLLOWER's own count (the chest is shared by every follower).
+// inventory is never read to confirm a move: every move is confirmed from the FOLLOWER's own count (the chest is shared by every
+// follower). Its one read is beside MEO, to find a stored piece MEO converted there (StorageRules.h).
 namespace MFO::Logistics::Storage {
 
     using Clock = std::chrono::steady_clock;
@@ -126,7 +127,8 @@ namespace MFO::Logistics::Storage {
     bool Enabled();
 
     // Economy.cpp sell loop: how many copies of this sell candidate are held back from the sale (0 = sell as today, 1 = it
-    // is going to storage). Records the piece on his want list; Tick moves it.
+    // is going to storage, or worth storing but MEO would convert it in the chest, so he carries it). Records a piece that goes to
+    // storage on his want list; Tick moves it.
     std::int32_t HoldFromSale(RE::Actor* a_follower, const FollowerState& a_state, RE::TESBoundObject* a_obj,
                               const InvSnap::Entry* a_entry, std::int32_t a_count, std::int32_t a_value);
 

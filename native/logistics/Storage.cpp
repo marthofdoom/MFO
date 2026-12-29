@@ -13,12 +13,17 @@
 //   * never mask a failure: every move is confirmed from the follower's own count; a move that did not land is a WARN and the
 //     entry is dropped or retried by rule, never assumed.
 //
+// BESIDE MEO (StorageRules.h): a container is where MEO converts enchanted generics, so a base it would convert never goes into the
+// chest (MayGoIntoChest, asked on every road in), and an entry an older version stored is re-pointed at the converted piece when
+// that can be told apart (ConvertedTo). Without MEO neither does anything.
+//
 // THE CHEST IS SHARED by every follower. Two followers may each store a copy of one base: each tracks his own entry and each
 // move is confirmed by HIS count, never by the chest's. A retrieval takes "one copy of the base" out of the chest, which is any
 // copy of that base in it: with identical base forms that is the same item, but instance data (a temper level, a gem) can
 // differ between two followers' copies of one base. That is the documented limit (design doc 0a).
 #include "PCH.h"
 #include "Storage.h"
+#include "StorageRules.h"         // may a piece go into the chest beside MEO, and which piece in it is a converted one
 
 #include "Logistics_internal.h"   // ClassWeaponBit / ClassSet, ComputeWeaponRoles, WeaponScore, ArmorScore, the keep set + its gates
 #include "Pricing.h"
@@ -85,6 +90,7 @@ namespace MFO::Logistics::Storage {
         std::unordered_map<RE::FormID, std::uint8_t>                           g_lastClass;
         std::unordered_set<RE::FormID>                                         g_settled;  // followers whose load flags became ops
         std::unordered_map<std::uint64_t, Clock::time_point>                   g_logNext;  // (follower, base) decision lines
+        std::unordered_set<std::uint64_t>                                      g_keptSaid, g_goneSaid;   // (follower, base) once-a-session lines
         bool g_marginOffLogged = false;
         bool g_chestMissingLogged = false;
 
@@ -284,6 +290,73 @@ namespace MFO::Logistics::Storage {
             return true;
         }
 
+        // ── beside MEO ────────────────────────────────────────────────────────────────────────────────────────────
+        RE::EnchantmentItem* BaseEnchantment(RE::TESBoundObject* a_obj) {
+            if (auto* w = a_obj ? a_obj->As<RE::TESObjectWEAP>() : nullptr) return w->formEnchanting;
+            if (auto* ar = a_obj ? a_obj->As<RE::TESObjectARMO>() : nullptr) return ar->formEnchanting;
+            return nullptr;
+        }
+
+        // THE ONE READER of "may this piece go into the chest" (StorageRules.h): the hold in the sale loop and every move in ask it.
+        bool MayGoIntoChest(RE::TESBoundObject* a_obj) {
+            const auto* e = BaseEnchantment(a_obj);
+            return Rules::MayEnterChest(MEOBridge::Available(), e != nullptr,
+                                        e && e->data.spellType == RE::MagicSystem::SpellType::kStaffEnchantment);
+        }
+
+        // The ONLY road into the chest (him -> chest). False = refused (beside MEO) or not dispatched.
+        bool DispatchIntoChest(RE::Actor* a_follower, RE::TESBoundObject* a_obj, RE::TESObjectREFR* a_chest) {
+            return MayGoIntoChest(a_obj) && Papyrus::DispatchMoveItem(a_follower, a_obj, 1, a_chest);
+        }
+
+        // The root of a piece's record template chain (MEO's converted base of a templated generic), or null.
+        RE::TESBoundObject* TemplateRoot(RE::TESBoundObject* a_obj) {
+            RE::TESBoundObject* root = a_obj;
+            for (int i = 0; i < 10 && root; ++i) {   // MEO's installer bounds the same walk
+                RE::TESBoundObject* next = nullptr;
+                if (auto* w = root->As<RE::TESObjectWEAP>()) next = w->templateWeapon;
+                else if (auto* ar = root->As<RE::TESObjectARMO>()) next = ar->templateArmor;
+                if (!next) break;
+                root = next;
+            }
+            return root != a_obj ? root : nullptr;
+        }
+
+        // Could a_plain be a_lost without its enchantment?
+        bool CouldBecome(RE::TESBoundObject* a_lost, RE::TESBoundObject* a_plain) {
+            if (!a_lost || !a_plain || a_lost == a_plain || !BaseEnchantment(a_lost) || BaseEnchantment(a_plain)) return false;
+            if (a_lost->GetFormType() != a_plain->GetFormType()) return false;
+            if (Classify(a_lost).bucket != Classify(a_plain).bucket) return false;
+            return a_plain == TemplateRoot(a_lost) || Rules::NamedFrom(NameOf(a_lost), NameOf(a_plain));
+        }
+
+        // a_lost (a_fid's entry) is not in the chest: the plain piece in the chest that is his, if that can be told apart from every
+        // other follower's (Rules::PickConverted). a_held = the chest's snapshot. Takes g_mx only to copy the table.
+        Rules::Pick ConvertedTo(RE::FormID a_fid, RE::TESBoundObject* a_lost, const InvSnap::View& a_held, RE::TESBoundObject*& a_out) {
+            Table table;
+            {
+                std::scoped_lock lk(g_mx);
+                table = g_table;
+            }
+            std::vector<Rules::Candidate> cands;
+            for (const auto& [obj, data] : a_held) {
+                if (data.first <= 0 || !CouldBecome(a_lost, obj)) continue;
+                Rules::Candidate c{ obj->GetFormID(), data.first };
+                for (const auto& [f, items] : table.stored)
+                    for (const auto& i : items) {
+                        if (i.base == c.base) c.tracked = true;
+                        if (f == a_fid && i.base == a_lost->GetFormID()) continue;   // the entry being looked for
+                        auto* o = RE::TESForm::LookupByID<RE::TESBoundObject>(i.base);
+                        if (o && a_held.Count(o) <= 0 && CouldBecome(o, obj)) c.otherClaim = true;
+                    }
+                cands.push_back(c);
+            }
+            std::uint32_t base = 0;
+            const auto pick = Rules::PickConverted(cands, base);
+            a_out = pick == Rules::Pick::Take ? RE::TESForm::LookupByID<RE::TESBoundObject>(base) : nullptr;
+            return pick;
+        }
+
 #ifdef MFO_DEV_SELFTEST
         struct DevRT {
             RE::FormID        base = 0;
@@ -316,7 +389,7 @@ namespace MFO::Logistics::Storage {
             else if (rt.phase == 0) {
                 if (rt.deadline.time_since_epoch().count() == 0) rt.deadline = a_now + std::chrono::seconds(20);
                 if (c >= 1) {
-                    if (Papyrus::DispatchMoveItem(a_follower, obj, 1, chest)) { rt.phase = 1; rt.before = c; rt.deadline = a_now + kConfirmWindow; }
+                    if (DispatchIntoChest(a_follower, obj, chest)) { rt.phase = 1; rt.before = c; rt.deadline = a_now + kConfirmWindow; }
                     else finish(false, "the store hop (him -> MFO chest) could not be dispatched");
                 } else if (a_now > rt.deadline) finish(false, "the fixture copy never reached his pack");
             } else if (rt.phase == 1) {
@@ -519,6 +592,19 @@ namespace MFO::Logistics::Storage {
         }
         const StoreOutput out = DecideStore(in);
         const bool logIt = DecisionLogDue(fid, base, now);
+        if (out.verdict == Verdict::Store && !MayGoIntoChest(a_obj)) {
+            // Worth keeping, but the chest would ruin it: he carries it. Held from this sale, no want entry, so no move is tried.
+            bool first = false;
+            {
+                std::scoped_lock lk(g_mx);
+                if (auto it = g_wants.find(fid); it != g_wants.end()) it->second.erase(base);
+                first = g_keptSaid.insert(Key(fid, base)).second;
+            }
+            if (first)
+                spdlog::info("[storage] {:08X} '{}': '{}' ({}) stays in his pack, not sold -- MEO would convert this enchanted base in the "
+                             "MFO chest", fid, NameOf(a_follower), NameOf(a_obj), BucketName(pc.bucket));
+            return 1;
+        }
         if (out.verdict == Verdict::Store) {
             {
                 std::scoped_lock lk(g_mx);
@@ -702,7 +788,7 @@ namespace MFO::Logistics::Storage {
                 spdlog::info("[storage] {:08X}: '{}' not stored -- {}", fid, NameOf(obj), drop);
                 continue;
             }
-            if (Papyrus::DispatchMoveItem(a_follower, obj, 1, chest)) {
+            if (DispatchIntoChest(a_follower, obj, chest)) {
                 keepOps.push_back(Op{ OpKind::Store, b, c, a_now + kConfirmWindow });
             } else {
                 std::scoped_lock lk(g_mx);
@@ -765,14 +851,53 @@ namespace MFO::Logistics::Storage {
                     r.saleKeeps = SaleKeepsUnworn(ks, gates, obj);
                     if (!DecideRetrieve(r, &why)) continue;
                 }
+                // Beside MEO only: an entry stored before this version may name a base MEO has since converted in the chest. Look in
+                // the chest before asking for it (the one read of its inventory; "not yet" = next pass).
+                RE::FormID   entry = i.base;
+                std::int32_t before = 0;
+                if (MEOBridge::Available() && BaseEnchantment(obj)) {
+                    const auto held = InvSnap::Items(chest);
+                    if (!held) break;
+                    if (held.Count(obj) <= 0) {
+                        bool storing = false;   // a store in flight: the chest's content is still changing
+                        {
+                            std::scoped_lock lk(g_mx);
+                            for (const auto& [f, v] : g_ops)
+                                for (const auto& op : v) storing = storing || op.kind == OpKind::Store;
+                        }
+                        if (storing) break;
+                        RE::TESBoundObject* plain = nullptr;
+                        const auto pick = ConvertedTo(fid, obj, held, plain);
+                        if (!plain) {
+                            std::scoped_lock lk(g_mx);
+                            if (g_goneSaid.insert(Key(fid, i.base)).second)
+                                spdlog::warn("[storage] {:08X} '{}': the stored '{}' is not in the MFO chest any more (MEO converts enchanted "
+                                             "bases there) and {} -- left recorded, nothing handed out", fid, NameOf(a_follower), NameOf(obj),
+                                             pick == Rules::Pick::None ? "no plain form of it lies there"
+                                                                       : "which plain piece there is his cannot be told");
+                            continue;
+                        }
+                        // His entry now names what really lies there (same record layout); the ordinary move and confirm follow.
+                        entry  = plain->GetFormID();
+                        before = CountOf(a_follower, plain);
+                        std::scoped_lock lk(g_mx);
+                        if (auto st = g_table.stored.find(fid); st != g_table.stored.end())
+                            for (auto& e : st->second)
+                                if (e.base == i.base) e.base = entry;
+                        if (auto e = g_evict.find(fid); e != g_evict.end() && e->second.erase(i.base)) e->second.insert(entry);
+                        spdlog::info("[storage] {:08X} '{}': the stored '{}' is not in the MFO chest; MEO turned it into '{}' there, which "
+                                     "is his now", fid, NameOf(a_follower), NameOf(obj), NameOf(plain));
+                        obj = plain;
+                    }
+                }
                 if (Papyrus::DispatchMoveItem(chest, obj, 1, a_follower)) {
-                    keepOps.push_back(Op{ OpKind::Retrieve, i.base, 0, a_now + kConfirmWindow });
+                    keepOps.push_back(Op{ OpKind::Retrieve, entry, before, a_now + kConfirmWindow });
                     spdlog::info("[storage] {:08X} '{}': RETRIEVE '{}' from the MFO chest -- {}", fid, NameOf(a_follower), NameOf(obj), why);
                 } else {
                     // Review F1: a dispatch failure is a miss with the same backoff (never a WARN every 5 s), counted toward nothing:
                     // the piece is still in the chest, so the entry stays.
                     std::scoped_lock lk(g_mx);
-                    g_miss[Key(fid, i.base)].retryAt = a_now + kRetrieveBackoff;
+                    g_miss[Key(fid, entry)].retryAt = a_now + kRetrieveBackoff;
                     spdlog::warn("[storage] {:08X}: the retrieval of '{}' from the MFO chest could not be dispatched (VM / handle / binding) -- "
                                  "retry in 5 min", fid, NameOf(obj));
                 }
@@ -918,6 +1043,8 @@ namespace MFO::Logistics::Storage {
         g_lastClass.clear();
         g_settled.clear();
         g_logNext.clear();
+        g_keptSaid.clear();
+        g_goneSaid.clear();
         g_marginOffLogged = false;
 #ifdef MFO_DEV_SELFTEST
         g_devRT.clear();
