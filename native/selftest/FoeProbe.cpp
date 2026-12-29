@@ -276,7 +276,7 @@ namespace MFO::SelfTest::FoeProbe {
         }
 
         // ── the scripts ──
-        // One cue clock for the guard, the power attack and the follower's guard. a_ask files it and returns Harbinger's reason ("" = taken).
+        // One cue clock for the guard and the power attack. a_ask files it and returns Harbinger's reason ("" = taken).
         template <class Ask>
         Act Cue(Run& r, const char* a_verb, bool a_may, bool a_until, Ask&& a_ask) {
             Seen seen = Seen::Nothing;
