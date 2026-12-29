@@ -5419,8 +5419,8 @@ anywhere (no trip, no errand stop, no ERND change); retrieval on a class change 
   exempt): `MayGoIntoChest:302` is the ONE reader of "may this piece go into the chest" (rule `Rules::MayEnterChest`, pure
   `logistics/StorageRules.h`: MEO loaded + the base record carries an enchantment that is not a staff's = no; MEO_API cannot
   say more). Asked by `HoldFromSale` (a piece worth storing but refused is HELD from the sale, no want, one line a session; a second
-  copy does not change that: `Rules::SingleEnough`, and `Rules::HeldOfRefused` sells spares only when no copy has its own temper,
-  instance enchantment or player-set name, because the sale removes by base) and by
+  copy does not change that: `Rules::SingleEnough`, and `Rules::HeldOfRefused` sells spares only when no copy has ANY extra data list
+  (`Rules::CopiesMayDiffer`: poison and favourite are not in the snapshot), because the sale removes by base) and by
   `DispatchIntoChest:309`, the only road in (store dispatch + the DEV round trip). A new road in MUST use it.
   An entry stored by an older version whose base is gone: before a retrieval (MEO loaded, enchanted base only) Tick reads the
   chest snapshot; `ConvertedTo:362` picks the plain piece (template root or "<name> of ..." = `CouldBecome`; `Rules::PickConverted`
@@ -5428,7 +5428,11 @@ anywhere (no trip, no errand stop, no ERND change); retrieval on a class change 
   while he carries none of that base (`Rules::MayRepoint`) is it asked for, and the entry is RE-POINTED at it once dispatched (same
   'STOR' layout), else one WARN and the entry stays, nothing handed out. An entry whose piece is gone does not count as stored in
   `HoldFromSale` (`StandingOf`, `Rules::EntryStanding`; chest not read yet = that scan sells nothing of the kind; Tick keeps the
-  chest's snapshot asked for). `Forget` uses the same lookup (`Rules::DecideReturn`) and KEEPS a record it cannot settle. To change
+  chest's snapshot asked for). `Forget` uses the same lookup (`Rules::DecideReturn`) and KEEPS a record it cannot settle; an entry it cannot judge because the
+  chest is not read yet waits in `g_returns` (`Rules::RemovalStep` / `MayQueueReturn`, `kReturnWindow` 60 s of play, 16 followers),
+  settled by `SettleRemovals` <- `DrainRosterRemovals`; a rejoin cancels it, revert / load drops it, the entries stay recorded.
+  `KeepChestRead` <- `Service.cpp` before `Errand::Tick` (a trip skips `Tick`; keep it above that return). A store op past its
+  window blocks no retrieval (`Rules::StoreStillMoving`) but its base stays claimed in `ConvertedTo`. To change
   a rule edit `StorageRules.h`; host test `tools/storage_rules_test/run.sh` (plants a fault per rule). NOT covered: entries an older
   version already dropped, and MEO removed mid-save.
 - Uses `ClassWeaponBit` / `ClassSet` (`EquipAuthority.cpp`, out of the anonymous namespace, declared

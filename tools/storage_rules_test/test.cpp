@@ -84,6 +84,30 @@ int main() {
     Check(DecideReturn(Standing::Gone, Pick::Ambiguous) == Return::KeepRecord, "cannot be told: keep the record");
     Check(DecideReturn(Standing::Unknown, Pick::None) == Return::KeepRecord, "chest not read: keep the record");
 
+    // do the copies possibly differ (N4): poison / favourite are not in the snapshot, but each lives in an extra list
+    Check(!CopiesMayDiffer(true, 0), "bare copies are alike");
+    Check(CopiesMayDiffer(true, 1), "one copy with any extra data keeps all");
+    Check(CopiesMayDiffer(false, 0), "no entry to look at: keep all");
+    Check(HeldOfRefused(2, CopiesMayDiffer(true, 1)) == 2, "a charged / quest / cannot-wear / poisoned copy keeps both");
+
+    // a store past its window (N3)
+    Check(StoreStillMoving(true, false), "a fresh store is on its way");
+    Check(!StoreStillMoving(true, true), "an expired store holds nothing back");
+    Check(!StoreStillMoving(false, false), "another kind of move is no store");
+
+    // a removal while the chest is not read (N1)
+    Check(RemovalStep(false, Standing::Unknown, false) == Removal::Wait, "not read yet: wait");
+    Check(RemovalStep(false, EntryStanding(false, true, 1), false) == Removal::Settle &&
+              DecideReturn(EntryStanding(false, true, 1), Pick::None) == Return::AsRecorded,
+          "once read, the unchanged piece goes back as recorded");
+    Check(RemovalStep(false, Standing::Unknown, true) == Removal::GiveUp &&
+              DecideReturn(Standing::Unknown, Pick::None) == Return::KeepRecord,
+          "at the bound the record stays and nothing moves");
+    Check(RemovalStep(false, Standing::Stored, true) == Removal::Settle, "a readable piece is settled even at the bound");
+    Check(RemovalStep(true, Standing::Stored, false) == Removal::Cancel, "he is back: nothing moves");
+    Check(MayQueueReturn(0) && MayQueueReturn(kMaxPendingReturns - 1), "there is room to wait");
+    Check(!MayQueueReturn(kMaxPendingReturns), "the list is bounded");
+
     std::printf("storage_rules_test: %d check(s), %d failed\n", g_checks, g_failed);
     return g_failed;
 }

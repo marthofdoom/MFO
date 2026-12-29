@@ -7,7 +7,7 @@ Newest first. Header form is `## vX.Y.Z -- Title`.
 
 ## Unreleased
 
-- **With Marth's Enchanting Overhaul installed, followers now keep enchanted gear in their packs instead of losing it in their storage chest.** A spare copy sells only when the copies are alike.
+- **With Marth's Enchanting Overhaul installed, followers now keep enchanted gear in their packs instead of losing it in their storage chest.** A spare copy sells only when neither copy carries anything of its own. Removing a follower from the roster still returns his stored pieces; one that cannot be told apart or checked stays recorded.
 
 ## v2.11.10 -- Skyrim 1.6.1179 (GOG) support
 

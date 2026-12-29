@@ -6,6 +6,7 @@
 // WHY. MEO turns a "generic" enchanted base into the plain base plus a gem (and, with its uncovered-generics toggle off, strips
 // others to the plain base) as soon as one lands in a container; living followers are exempt, containers are not. So a piece
 // stored in the MFO chest would lose its base form there: it could never be asked back, and its tempering is gone.
+#include <cstddef>
 #include <cstdint>
 #include <span>
 #include <string_view>
@@ -24,8 +25,17 @@ namespace MFO::Logistics::Storage::Rules {
     constexpr bool SingleEnough(std::int32_t a_count, bool a_mayEnter) { return a_count == 1 || !a_mayEnter; }
 
     // How many copies of a refused piece worth keeping are held back from the sale. The sale removes by base form and cannot
-    // choose the copy, so the spares sell only when no copy has data of its own (temper, instance enchantment, player's name).
+    // choose the copy, so the spares sell only when no copy may have data of its own (CopiesMayDiffer below).
     constexpr std::int32_t HeldOfRefused(std::int32_t a_count, bool a_copyHasOwnData) { return a_copyHasOwnData ? a_count : 1; }
+
+    // Do the copies of a piece possibly differ? The sale removes by base and cannot choose the copy. The inventory snapshot carries
+    // temper, enchantment, name, charge, quest alias and cannot-wear; it does NOT carry poison or a favourite mark. All of those
+    // live in an extra data list, so ANY list on any copy (or no entry to look at) keeps every copy.
+    constexpr bool CopiesMayDiffer(bool a_entryKnown, std::size_t a_extraLists) { return !a_entryKnown || a_extraLists != 0; }
+
+    // Is a move into the chest still on its way? One past its confirm window is not: its owner may be dismissed or unloaded and
+    // never settle it, and it must not hold other retrievals back.
+    constexpr bool StoreStillMoving(bool a_isStore, bool a_pastDeadline) { return a_isStore && !a_pastDeadline; }
 
     // Is a recorded piece really in the chest? A base MEO cannot convert is taken at its record. Else the chest decides.
     enum class Standing : std::uint8_t { Stored, Gone, Unknown };
@@ -90,6 +100,18 @@ namespace MFO::Logistics::Storage::Rules {
     constexpr Return DecideReturn(Standing a_s, Pick a_pick) {
         if (a_s == Standing::Stored) return Return::AsRecorded;
         return a_s == Standing::Gone && a_pick == Pick::Take ? Return::Converted : Return::KeepRecord;
+    }
+
+    // A removal's piece that cannot be judged yet waits for the chest to be read, within bounds: the followers waiting at once,
+    // and the time each waits (Storage.cpp kReturnWindow). Past a bound DecideReturn's answer for it stands (the record is kept).
+    // A follower who is back in the party before then keeps his pieces stored.
+    inline constexpr std::size_t kMaxPendingReturns = 16;
+    constexpr bool MayQueueReturn(std::size_t a_waiting) { return a_waiting < kMaxPendingReturns; }
+    enum class Removal : std::uint8_t { Settle, Wait, GiveUp, Cancel };
+    constexpr Removal RemovalStep(bool a_rejoined, Standing a_s, bool a_pastBound) {
+        if (a_rejoined) return Removal::Cancel;
+        if (a_s != Standing::Unknown) return Removal::Settle;
+        return a_pastBound ? Removal::GiveUp : Removal::Wait;
     }
 
 }

@@ -61,6 +61,9 @@ namespace MFO::Logistics::Storage {
         constexpr auto kRetrieveBackoff  = std::chrono::minutes(5);
         constexpr int  kMaxRetrieveMisses = 3;
         constexpr auto kDecisionLogEvery = std::chrono::seconds(60);
+        // How long a roster removal waits for the MFO chest to be read (its snapshot is normally built within a second). The
+        // window does not run out under a pause or an inventory menu (kMenuHold, as a confirm window).
+        constexpr auto kReturnWindow     = std::chrono::seconds(60);
 
         // An in-flight move (session-only; saved as an entry flag when a save lands in its window, and re-created from that flag
         // after the load with a FRESH window, review F4).
@@ -77,6 +80,11 @@ namespace MFO::Logistics::Storage {
             Clock::time_point deadline{};       // 0 = not started (a settle op waits for his first loaded tick)
         };
         struct Miss { int misses = 0; Clock::time_point retryAt{}; };
+        // A roster removal waiting for the chest (session-only): the bases already sent back stay claimed until it ends.
+        struct PendingReturn {
+            Clock::time_point              deadline{};
+            std::unordered_set<RE::FormID> sent;
+        };
 
         // LEAF mutex: never held across an engine, Papyrus or WriteRecordData call.
         std::mutex g_mx;
@@ -92,6 +100,7 @@ namespace MFO::Logistics::Storage {
         std::unordered_set<RE::FormID>                                         g_settled;  // followers whose load flags became ops
         std::unordered_map<std::uint64_t, Clock::time_point>                   g_logNext;  // (follower, base) decision lines
         std::unordered_set<std::uint64_t>                                      g_keptSaid, g_goneSaid;   // (follower, base) once-a-session lines
+        std::unordered_map<RE::FormID, PendingReturn>                          g_returns;  // removed followers still to be settled
         bool g_marginOffLogged = false;
         bool g_chestMissingLogged = false;
 
@@ -344,10 +353,11 @@ namespace MFO::Logistics::Storage {
         }
 
         bool StoreInFlight() {   // the chest's content is still changing
+            const auto now = Clock::now();
             std::scoped_lock lk(g_mx);
             for (const auto& [f, v] : g_ops)
                 for (const auto& op : v)
-                    if (op.kind == OpKind::Store) return true;
+                    if (Rules::StoreStillMoving(op.kind == OpKind::Store, now > op.deadline)) return true;
             return false;
         }
 
@@ -358,18 +368,26 @@ namespace MFO::Logistics::Storage {
         }
 
         // a_lost (a_fid's entry) is not in the chest: the plain piece in the chest that is his, if that can be told apart from every
-        // other follower's (Rules::PickConverted). a_held = the chest's snapshot. Takes g_mx only to copy the table.
-        Rules::Pick ConvertedTo(RE::FormID a_fid, RE::TESBoundObject* a_lost, const InvSnap::View& a_held, RE::TESBoundObject*& a_out) {
+        // other follower's (Rules::PickConverted). a_held = the chest's snapshot. a_sent = bases a removal has already sent back.
+        // A base some store op names (settled or not: it may have landed with no entry yet) counts as tracked.
+        // Takes g_mx only to copy the table and those bases.
+        Rules::Pick ConvertedTo(RE::FormID a_fid, RE::TESBoundObject* a_lost, const InvSnap::View& a_held, RE::TESBoundObject*& a_out,
+                                const std::unordered_set<RE::FormID>* a_sent = nullptr) {
             Table table;
+            std::unordered_set<RE::FormID> storing;
             {
                 std::scoped_lock lk(g_mx);
                 table = g_table;
+                for (const auto& [f, v] : g_ops)
+                    for (const auto& op : v)
+                        if (op.kind == OpKind::Store) storing.insert(op.base);
             }
             std::vector<Rules::Candidate> cands;
             for (const auto& [obj, data] : a_held) {
                 if (data.first <= 0 || !CouldBecome(a_lost, obj)) continue;
                 Rules::Candidate c{ obj->GetFormID(), data.first,
                                     std::any_of(data.second->copies.begin(), data.second->copies.end(), IsMeoMarked) };
+                c.tracked = storing.count(c.base) != 0 || (a_sent && a_sent->count(c.base) != 0);
                 for (const auto& [f, items] : table.stored)
                     for (const auto& i : items) {
                         if (i.base == c.base) c.tracked = true;
@@ -383,6 +401,53 @@ namespace MFO::Logistics::Storage {
             const auto pick = Rules::PickConverted(cands, base);
             a_out = pick == Rules::Pick::Take ? RE::TESForm::LookupByID<RE::TESBoundObject>(base) : nullptr;
             return pick;
+        }
+
+        // One pass over a removed follower's pieces. Each is sent back from the chest (to him, else to the player), or kept recorded
+        // when it cannot be settled (nothing is moved on a guess), or left for a later pass while the chest is not readable and
+        // a_pastBound is false. What was sent (or can never be) leaves the table at the END of the pass, so every entry is still a
+        // claim while the others are judged. True = something waits.
+        bool ReturnPieces(RE::FormID a_follower, const std::vector<Item>& a_items, bool a_pastBound, std::unordered_set<RE::FormID>& a_sent) {
+            const bool storing = StoreInFlight();
+            auto* chest = Chest();
+            const InvSnap::View held = chest ? ChestIfAtRisk(a_items) : InvSnap::View{};
+            auto* who   = RE::TESForm::LookupByID<RE::Actor>(a_follower);
+            RE::TESObjectREFR* dest = who ? static_cast<RE::TESObjectREFR*>(who) : static_cast<RE::TESObjectREFR*>(RE::PlayerCharacter::GetSingleton());
+            std::vector<RE::FormID> gone;
+            bool waiting = false;
+            for (const auto& i : a_items) {
+                auto* obj = RE::TESForm::LookupByID<RE::TESBoundObject>(i.base);
+                if (!chest || !dest || !obj) {
+                    spdlog::warn("[storage] {:08X}: roster removal -- piece {:08X} NOT returned ({}); it stays in the MFO chest untracked", a_follower,
+                                 i.base, !chest ? "no chest" : !dest ? "no destination" : "its form no longer resolves");
+                    gone.push_back(i.base);
+                    continue;
+                }
+                Rules::Standing st = StandingOf(obj, held);
+                const bool moving = st == Rules::Standing::Gone && storing;
+                if (moving) st = Rules::Standing::Unknown;
+                if (Rules::RemovalStep(false, st, a_pastBound) == Rules::Removal::Wait) { waiting = true; continue; }
+                RE::TESBoundObject* plain = nullptr;
+                const auto pick = st == Rules::Standing::Gone ? ConvertedTo(a_follower, obj, held, plain, &a_sent) : Rules::Pick::None;
+                const auto how = Rules::DecideReturn(st, pick);
+                if (how == Rules::Return::KeepRecord) {
+                    spdlog::warn("[storage] {:08X}: roster removal -- '{}' NOT returned: {}. Nothing was moved; the record is kept", a_follower,
+                                 NameOf(obj), moving                            ? "a store into the MFO chest was still in flight"
+                                              : st == Rules::Standing::Unknown  ? "the MFO chest could not be read"
+                                              : pick == Rules::Pick::None       ? "it is not in the MFO chest and no plain form of it lies there"
+                                                                                : "which plain piece in the MFO chest is his cannot be told");
+                    continue;
+                }
+                if (how == Rules::Return::Converted) obj = plain;
+                const bool ok = Papyrus::DispatchMoveItem(chest, obj, 1, dest);
+                spdlog::info("[storage] {:08X}: roster removal -- '{}' from the MFO chest to {} ({})", a_follower, NameOf(obj), who ? "him" : "the player",
+                             ok ? "dispatched" : "dispatch FAILED (VM / handle / binding); it stays in the chest untracked");
+                gone.push_back(i.base);
+                a_sent.insert(obj->GetFormID());
+            }
+            std::scoped_lock lk(g_mx);
+            for (const RE::FormID b : gone) DropEntry(a_follower, b);
+            return waiting;
         }
 
 #ifdef MFO_DEV_SELFTEST
@@ -645,10 +710,8 @@ namespace MFO::Logistics::Storage {
         const bool logIt = DecisionLogDue(fid, base, now);
         if (out.verdict == Verdict::Store && !MayGoIntoChest(a_obj)) {
             // Worth keeping, but the chest would ruin it: he carries it. Held from this sale, no want entry, so no move is tried.
-            const bool ownData = !a_entry || std::any_of(a_entry->copies.begin(), a_entry->copies.end(), [](const InvSnap::Copy& c) {
-                return c.hasEnch || (c.hasHealth && c.health != 1.0f) || c.playerSetName;
-            });
-            const std::int32_t keep = Rules::HeldOfRefused(a_count, ownData);
+            const std::int32_t keep =
+                Rules::HeldOfRefused(a_count, Rules::CopiesMayDiffer(a_entry != nullptr, a_entry ? a_entry->copies.size() : 0));
             bool first = false;
             {
                 std::scoped_lock lk(g_mx);
@@ -916,7 +979,7 @@ namespace MFO::Logistics::Storage {
                     const Rules::Standing st = StandingOf(obj, held);
                     if (st == Rules::Standing::Unknown) break;
                     if (st == Rules::Standing::Gone) {
-                        if (StoreInFlight()) break;
+                        if (StoreInFlight()) continue;   // this one waits; the entries behind it are still looked at
                         RE::TESBoundObject* plain = nullptr;
                         const auto pick = ConvertedTo(fid, obj, held, plain);
                         if (!plain) {
@@ -999,47 +1062,61 @@ namespace MFO::Logistics::Storage {
             g_blocked.erase(a_follower);
             g_lastClass.erase(a_follower);
             g_settled.erase(a_follower);   // a kept entry saved mid-move is settled if he rejoins
+            g_returns.erase(a_follower);
         }
         if (items.empty()) { std::scoped_lock lk(g_mx); g_ops.erase(a_follower); return; }
-        // Beside MEO a recorded piece may have been converted in the chest. Looked up while his entries are still in the table
-        // (they are claims too). A record that cannot be settled is KEPT: nothing is moved on a guess.
-        std::vector<Item> kept;
-        const bool storing = StoreInFlight();
         // His pieces must not stay in the chest untracked (the player cannot reach it): send each back to him if he still resolves,
-        // else to the player. No confirm tracking after this (the entry is gone); the dispatch result is logged.
-        auto* chest = Chest();
-        const InvSnap::View held = chest ? ChestIfAtRisk(items) : InvSnap::View{};
-        auto* who   = RE::TESForm::LookupByID<RE::Actor>(a_follower);
-        RE::TESObjectREFR* dest = who ? static_cast<RE::TESObjectREFR*>(who) : static_cast<RE::TESObjectREFR*>(RE::PlayerCharacter::GetSingleton());
-        for (const auto& i : items) {
-            auto* obj = RE::TESForm::LookupByID<RE::TESBoundObject>(i.base);
-            if (!chest || !dest || !obj) {
-                spdlog::warn("[storage] {:08X}: roster removal -- piece {:08X} NOT returned ({}); it stays in the MFO chest untracked", a_follower,
-                             i.base, !chest ? "no chest" : !dest ? "no destination" : "its form no longer resolves");
-                continue;
-            }
-            Rules::Standing st = StandingOf(obj, held);
-            if (st == Rules::Standing::Gone && storing) st = Rules::Standing::Unknown;
-            RE::TESBoundObject* plain = nullptr;
-            const auto pick = st == Rules::Standing::Gone ? ConvertedTo(a_follower, obj, held, plain) : Rules::Pick::None;
-            const auto how = Rules::DecideReturn(st, pick);
-            if (how == Rules::Return::KeepRecord) {
-                kept.push_back(i);
-                spdlog::warn("[storage] {:08X}: roster removal -- '{}' NOT returned: {}. Nothing was moved; the record is kept", a_follower,
-                             NameOf(obj), st == Rules::Standing::Unknown ? "the MFO chest could not be read just now"
-                                          : pick == Rules::Pick::None    ? "it is not in the MFO chest and no plain form of it lies there"
-                                                                         : "which plain piece in the MFO chest is his cannot be told");
-                continue;
-            }
-            if (how == Rules::Return::Converted) obj = plain;
-            const bool ok = Papyrus::DispatchMoveItem(chest, obj, 1, dest);
-            spdlog::info("[storage] {:08X}: roster removal -- '{}' from the MFO chest to {} ({})", a_follower, NameOf(obj), who ? "him" : "the player",
-                         ok ? "dispatched" : "dispatch FAILED (VM / handle / binding); it stays in the chest untracked");
+        // else to the player. No confirm tracking after this (the entry is gone); the dispatch result is logged. Beside MEO a
+        // recorded piece may have been converted in the chest, so the chest has to be read first: that piece waits (SettleRemovals).
+        bool mayQueue = false;
+        {
+            std::scoped_lock lk(g_mx);
+            mayQueue = Rules::MayQueueReturn(g_returns.size());
         }
+        std::unordered_set<RE::FormID> sent;
+        const bool waiting = ReturnPieces(a_follower, items, !mayQueue, sent);
         std::scoped_lock lk(g_mx);
         g_ops.erase(a_follower);
-        if (kept.empty()) g_table.stored.erase(a_follower);
-        else              g_table.stored[a_follower] = std::move(kept);
+        if (waiting) {
+            g_returns[a_follower] = PendingReturn{ Clock::now() + kReturnWindow, std::move(sent) };
+            spdlog::info("[storage] {:08X}: roster removal -- stored piece(s) wait for the MFO chest to be read (up to {} s of play); a save "
+                         "made now keeps them recorded, and they stay his stored pieces", a_follower,
+                         std::chrono::duration_cast<std::chrono::seconds>(kReturnWindow).count());
+        }
+    }
+
+    void SettleRemovals() {
+        std::vector<RE::FormID> pending;
+        {
+            std::scoped_lock lk(g_mx);
+            for (const auto& [f, r] : g_returns) pending.push_back(f);
+        }
+        if (pending.empty()) return;
+        const auto now    = Clock::now();
+        const bool onHold = InvSnap::Now().paused || InventoryMenuOpen();
+        for (const RE::FormID fid : pending) {
+            if (Rules::RemovalStep(Followers::IsTracked(fid), Rules::Standing::Unknown, false) == Rules::Removal::Cancel) {
+                std::scoped_lock lk(g_mx);
+                g_returns.erase(fid);
+                spdlog::info("[storage] {:08X}: back in the party before his stored pieces were returned -- nothing moved, they stay his "
+                             "stored pieces", fid);
+                continue;
+            }
+            PendingReturn r;
+            {
+                std::scoped_lock lk(g_mx);
+                r = g_returns[fid];
+            }
+            if (onHold) r.deadline = std::max(r.deadline, now + kMenuHold);
+            const bool waiting = ReturnPieces(fid, StoredOf(fid), now > r.deadline, r.sent);
+            std::scoped_lock lk(g_mx);
+            if (waiting) g_returns[fid] = std::move(r);
+            else         g_returns.erase(fid);
+        }
+    }
+
+    void KeepChestRead(RE::FormID a_follower) {
+        (void)ChestIfAtRisk(StoredOf(a_follower));
     }
 
     // ── the 'STOR' record ────────────────────────────────────────────────────────────────────────────────────────────
@@ -1127,6 +1204,7 @@ namespace MFO::Logistics::Storage {
         g_logNext.clear();
         g_keptSaid.clear();
         g_goneSaid.clear();
+        g_returns.clear();   // a pending removal is session-only: its entries stay recorded
         g_marginOffLogged = false;
 #ifdef MFO_DEV_SELFTEST
         g_devRT.clear();

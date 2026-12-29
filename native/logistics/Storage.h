@@ -141,8 +141,15 @@ namespace MFO::Logistics::Storage {
     std::vector<Item> StoredOf(RE::FormID a_follower);
 
     // Roster removal (Followers::DrainRosterRemovals, beside PlayerGiven::Forget): his pieces are sent back from the chest and his
-    // entries go. Beside MEO, an entry whose piece cannot be told apart or checked is kept, and nothing is moved for it.
+    // entries go. Beside MEO, an entry whose piece cannot be told apart or checked is kept, and nothing is moved for it; while the
+    // chest is not read yet such an entry waits (SettleRemovals).
     void Forget(RE::FormID a_follower);
+    // Followers::DrainRosterRemovals, every sweep: settle the removals waiting for the chest (bounded; dropped on revert / load).
+    void SettleRemovals();
+
+    // Beside MEO only: ask for the chest's snapshot when one of his entries could have been converted there, so a later sale
+    // scan can read it (logistics/Service.cpp, before the errand tick that ends the service before Tick).
+    void KeepChestRead(RE::FormID a_follower);
 
     // ── the 'STOR' co-save record (Serialization.h has the layout) ────────────────────────────────────────────────────
     void CoSave(SKSE::SerializationInterface* a_intfc);                          // 'STOR' v1, written only when non-empty
