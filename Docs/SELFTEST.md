@@ -394,7 +394,7 @@ OUTDOORS only after something asked for his level (process +0x328). Everybody bu
   unlikely by chance: the tolerance bands of all those answers cover a third at most of the range from 0 to the brightest of them. Otherwise (and
   with more than 8 shadow lights in reach) `otherLineTest=chance`: the sample is **undecided**. `active` / `shadowLamps`: lamps and points of the
   two light arrays (shadow lamps: the points that reach); `shares`: each shadow lamp as `points:reaches`.
-  A sample is **telling** when the lamps give at least twice the tolerance (and 5 points). Under 20 telling samples of the run: `not enough light here`
+  A sample is **telling** when the lamps give at least twice the tolerance (and 5 points). Under 95 of 100 samples that agree or may agree: FAIL, also in the dark. Else under 20 telling samples of the run: `not enough light here`
   (INFO). PASS needs 95% of all samples AND of the telling ones.
 - `[light-grid]`: the light at 9 x 9 points, 150 units apart, half a body above the ground; `-` = no ground there.
 - `[light-follow]`: each follower's own level beside our sum, at the test and once per kind of place and three hours of the day through the session

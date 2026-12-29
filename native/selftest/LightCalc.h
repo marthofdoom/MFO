@@ -56,7 +56,7 @@ namespace MFO::SelfTest::LightCalc {
 
     // When they do not agree: is there ANY choice of "this shadow light reaches him" / "the sun reaches him" that gives the game's value? Then the
     // formula may hold and only our line test differ from the game's. But with many choices nearly ANY value is matched, so a match counts (Rare)
-    // only when the choices' tolerance bands cover at most kChance (a third: one shadow lamp and the sun stay under it) of the range from dark to the
+    // only when the choices' tolerance bands cover at most kChance (a third: one shadow lamp and the sun mostly stay under it) of the range from dark to the
     // brightest choice; else it says nothing (Chance).
     // More than kMaxChoice shadow lights in reach are not searched (Chance).
     inline constexpr std::size_t kMaxChoice = 8;
@@ -117,6 +117,8 @@ namespace MFO::SelfTest::LightCalc {
     enum class End : std::uint8_t { Few, Dim, Holds, LineTest, Undecided, Wrong };
     [[nodiscard]] inline End Judge(const Tally& a_t) {
         if (a_t.n < kFewest) return End::Few;
+        // Before Dim: "telling" is counted from OUR lamps, so a read that misses them would call a wrong sum a dim place.
+        if (static_cast<float>(a_t.agree + a_t.lineOnly + a_t.undecided) < kNeed * static_cast<float>(a_t.n)) return End::Wrong;
         if (a_t.telling < kTellingFewest) return End::Dim;
         const auto meets = [&](int a_all, int a_telling) {   // of all samples AND of the telling ones
             return static_cast<float>(a_all) >= kNeed * static_cast<float>(a_t.n) && static_cast<float>(a_telling) >= kNeed * static_cast<float>(a_t.telling);

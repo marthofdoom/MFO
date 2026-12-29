@@ -15,6 +15,7 @@ namespace MFO::SelfTest {
             "the player out of combat", "the player near the follower", "waiting for", "held:", "the follower in the party for",
             "the self-test hit sink", "the main-thread", "no other summon run", "no summoned", "a middle-high",
             "his active effects", "a readable list", "a Progression record (reading", "a captured HMS record (reading",
+            "a CAPTURED HMS record (not adopted yet",
             "no fight going on", "no other follower measuring", "a player HMS sample",
         };
         return std::any_of(std::begin(kWaits), std::end(kWaits), [&](std::string_view w) { return a_why.starts_with(w); });
