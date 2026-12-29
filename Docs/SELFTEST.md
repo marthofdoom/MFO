@@ -436,6 +436,9 @@ spell-cast event, or a circle that replaced one before it was seen, is missed. `
 `gone=`: seconds from the test's cast until the first circle was deleted or disabled (or no longer resolved at the end of its life); `never(watched N)` =
 still there after 90 s; `lost@N` = no longer to be seen before its life was over (its cell left, or he went away): **not** a measured end; `not-seen`.
 A further cast may itself remove the first circle: read `gone=` with `casts=`.
+His row can cast up to the moment it is taken back, so circles of his are looked for **6 s longer after the run**. One that lands then is followed like
+the others (`another circle of his` line; the `end` line is already printed and does not count it) and `magicka.direct` waits for it: up to 6 s more
+before that test can start, and longer while such a circle stands.
 
 ```
 [area-census] spell=0005DD5D 'Flame Cloak' kind=follows why=cloak radius=213 lasts=60 shape=Cloak hostile=1
@@ -476,9 +479,25 @@ beside the follower it was picked on, and no item of a real follower is moved, s
 
 The stand-in is told "dismissed" first (`WaitingForPlayer` -1, `Followers.cpp` `IsEligibleFollower`), and only when that reads back he is made a teammate of
 the player with `Actor.SetPlayerTeammate` (nothing in MFO or the other tests makes a teammate). So MFO's roster, classes, storage, loot, equip and outfit
-roads do not take him (`roadsOff=1`; if the roster ever does, the run ends). He is made brave, he and the mudcrab are lent health, the mudcrab is set on him.
+roads do not take him (`roadsOff=1`; if the roster ever does, the run ends). He is made brave and lent health, and the mudcrab is set on him.
+The follower it was picked on gets one temp row (foe any: attack), so the run is in exclusive mode: his own rows and potions rest, he only attacks. He
+still shoots his own arrows if he fights with a bow. The row is taken back on every end. For such a run the runner lends the mudcrab 36000 health, so
+that the party does not kill it before the 40 s are over.
 Then two iron swords are laid 150 to 450 units of walk from him, 200 apart: the nearer one is **owned by a stranger's base** (Skyrim.esm `0x0002D1FC`,
 nobody of it is there, no crime faction), the farther one by nobody. Both carry the name `MFO test sword`. 40 s. Nothing steers him.
+
+**A short watch is no answer.** With nothing taken, a watch that ended before its 40 s (someone died, the cell changed) is a RETRY with the reason and
+`valid=0`, never a stored `took=none`. So a run in which he takes nothing now lasts the whole 40 s (before, the mudcrab could die after about 15 s).
+**Time added** to the session: about 25 s a try with nothing taken (three tries at most), 6 s after `area.live`, and about 30 s of cleanup in the rare case below.
+
+**His end.** At each cleanup he is told "no teammate" (`SetPlayerTeammate` false), whether or not the flag reads true yet. He is deleted only once the
+flag reads false and his disabling has been seen. A flag seen true and then false: deleted after about half a second, as before. A flag never seen true
+(the run ended while the "teammate" call was still queued): waited for 1800 cleanup passes, about 30 s at 60 frames a second, then deleted if it still
+reads false. **At that bound with the flag still true (or him not disabled) he is not deleted**: an `ERROR` line says so, his row stays in the ledger, and
+the next load of a save that holds him tries again (while it fails, no test starts). Do not keep playing on such a save.
+Before he goes, whatever he carries that is neither a named test sword nor what he came with (a loose weapon that turned up later and that he picked up)
+is put down where he stands (`[arm-f] ... put down where he stands`). After a load of a mid-run save what he came with is not known any more: all of it
+but the test swords is put down.
 
 **Gone on every end** (verdict, timeout, abort, stand-in or follower gone, cell change, and after a load of a save made during the run): the stand-in, both
 swords and the mudcrab are `spawn` rows of the fixture ledger. A sword is removed from a pack only by its name, never by its base form: your own iron

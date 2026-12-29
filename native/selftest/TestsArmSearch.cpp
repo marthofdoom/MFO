@@ -391,7 +391,7 @@ namespace MFO::SelfTest {
         constexpr RE::FormID  kStandIn = 0x000510C2;   // Skyrim.esm NPC_ CWMission08CowHand: no faction, no item, no script, no package (the master read 2026-12-28)
         constexpr double kFolTrialSec = 40.0, kFolJoinSec = 10.0, kFolReadySec = 8.0;
         constexpr float  kFolWalkMin = 150.0f, kFolWalkMax = 450.0f, kSwordsApart = 200.0f, kStandWalkMax = 300.0f;
-        constexpr float  kStandHealth = 3000.0f, kFoeHealth = 5000.0f;   // lent so that neither dies in the run; both are deleted after it
+        constexpr float  kStandHealth = 3000.0f;   // lent so that he lives through the run (the foe's health is lent by the runner, for the run's temp row)
         constexpr float  kNoLooseWithin = 2500.0f;   // the game's search reaches 2048 at most: no weapon of the world may lie there
         enum : int { kUnowned = 0, kOwned = 1 };
 
@@ -462,6 +462,17 @@ namespace MFO::SelfTest {
             std::atomic<bool> roadsOff{ true }, stop{ false }, done{ false };
         };
         std::shared_ptr<FolJob> g_fol;   // WORKER
+
+        // MAIN THREAD. What the stand-in came with (base -> count), noted when he has been disarmed. Anything more that he carries at the end is not
+        // the test's and is put down before he goes (ArmStandInDrop). Not noted (a loaded save): everything but the named swords is put down.
+        RE::FormID                                   g_ownerOfOwn = 0;
+        std::vector<std::pair<RE::FormID, std::int32_t>> g_own;
+        void NoteOwn(RE::Actor* a_stand) {
+            g_ownerOfOwn = a_stand->GetFormID();
+            g_own.clear();
+            for (const auto& [obj, entry] : a_stand->GetInventory())
+                if (obj && entry.first > 0) g_own.emplace_back(obj->GetFormID(), entry.first);
+        }
 
         RE::FormID PlaceOf(RE::Actor* a) {
             const auto* cell = a->GetParentCell();
@@ -539,7 +550,6 @@ namespace MFO::SelfTest {
             avo->SetActorValue(RE::ActorValue::kConfidence, 4.0f);   // he stands and fights
             avo->SetActorValue(RE::ActorValue::kAggression, 1.0f);
             LendHealth(s, kStandHealth, "stand-in");
-            LendHealth(a_foe, kFoeHealth, "foe");
             if (!SetTeammate(s, true)) { j.why = "SetPlayerTeammate was not dispatched"; return false; }
             spdlog::info("[arm-f] {:08X} stand-in={:08X} placed by him and asked to be a teammate", j.follower, s->GetFormID());
             return true;
@@ -636,15 +646,21 @@ namespace MFO::SelfTest {
             };
             Consider(u, take == RC::Take::Unowned || take == RC::Take::Both || take == RC::Take::Unknown);
             Consider(o, take == RC::Take::Owned || take == RC::Take::Both || take == RC::Take::Unknown);
-            const bool valid = has || (j.looks > 0 && 2 * j.inFight >= j.looks);
+            const double watched = NowSec() - j.t0;
+            const bool   cut     = RC::CutShort(take, watched, kFolTrialSec);
+            const bool   valid   = !cut && (has || (j.looks > 0 && 2 * j.inFight >= j.looks));
             j.line = std::format("setOff={:.1f} (inferred) took={} ownedTaken={} reach={:.1f} had={:.1f} swing={:.1f} walkUnowned={:.0f} walkOwned={:.0f} "
                                  "nearUnowned={:.0f} nearOwned={:.0f} foeGap={:.0f} watched={:.1f} inFight={}/{} roadsOff={} ownedCrime={} standIn=1 spells={} by={:08X} "
                                  "bountyBefore={} bountyAfter={} valid={} note={}",
                                  setOff, RC::kTakeName[static_cast<std::size_t>(take)], RC::OwnedTaken(take), j.reach, j.had, j.swing, j.walk[kUnowned], j.walk[kOwned],
-                                 u.nearest, o.nearest, j.foeGap, NowSec() - j.t0, j.inFight, j.looks, j.roadsOff ? 1 : 0, j.ownedCrime ? 1 : 0, j.spells,
+                                 u.nearest, o.nearest, j.foeGap, watched, j.inFight, j.looks, j.roadsOff ? 1 : 0, j.ownedCrime ? 1 : 0, j.spells,
                                  g_f.other.load(), j.bountyBefore, j.bountyAfter, valid ? 1 : 0, a_note);
             spdlog::info("[arm-f] {:08X} foe={:08X} {}", j.standIn.load(), j.foe, j.line);
-            if (!valid) j.why = "he was not in the fight for half the time";
+            if (cut) {
+                if (j.why.empty()) j.why = std::format("the watch ended after {:.1f} s of {:.0f} with nothing taken: {}", watched, kFolTrialSec, a_note);
+            } else if (!valid) {
+                j.why = "he was not in the fight for half the time";
+            }
         }
         // The bounty after, on every way the watch ends. A rise is said as an error here too: a run the runner ends itself never reaches the step.
         void ReadBounty(FolJob& j) {
@@ -693,6 +709,7 @@ namespace MFO::SelfTest {
                 }
                 MainThread::NoteEngineWrite("arm.follower disarm");
                 const int n = Disarm(s);
+                NoteOwn(s);
                 spdlog::info("[arm-f] {:08X} stand-in={:08X} is a teammate (MFO eligible={}); weapon kinds taken off him {}; the foe is set on him", j->follower, sid,
                              Followers::IsEligibleFollower(s) ? 1 : 0, n);
                 StartFoeCombat(foe, s);
@@ -747,8 +764,12 @@ namespace MFO::SelfTest {
             return nullptr;
         }
         void FixFol(Ctx&, FixtureRequest& q) {
-            q.spawn.on       = true;   // the runner's default weak foe; the job turns it on the stand-in. No row: nothing of the follower is changed
+            q.spawn.on       = true;   // the runner's default weak foe; the job turns it on the stand-in
             q.spawn.respawns = 0;
+            TempRow row;   // exclusive mode: the picked follower's own rows, potions and IAUS rest; the runner lends the foe his health for it
+            row.cond = Vocab::kCondFoeAny;
+            row.act  = Vocab::kActAttack;
+            q.rows.push_back(row);
         }
         Step StepFol(Ctx& c) {
             if (!g_fol) {
@@ -794,9 +815,44 @@ namespace MFO::SelfTest {
         }
         return true;
     }
+    // Sent whether or not the flag reads true: the "true" call may still be queued, and calls on one actor run in the order they were made.
     void ArmStandInDismiss(RE::Actor* a_actor) {
-        if (a_actor && a_actor->IsPlayerTeammate() && !SetTeammate(a_actor, false))
-            spdlog::error("[arm-f] the stand-in {:08X} could not be dismissed before he is deleted", a_actor->GetFormID());
+        if (a_actor && !SetTeammate(a_actor, false))
+            spdlog::error("[arm-f] the dismiss call for the stand-in {:08X} was not dispatched", a_actor->GetFormID());
+    }
+    // MAIN THREAD. A weapon of the world that turned up later and that he picked up would be deleted with him: whatever he carries that is neither a
+    // named test sword nor what he came with is put down where he stands.
+    void ArmStandInDrop(RE::Actor* a_actor) {
+        if (!a_actor) return;
+        struct Put { RE::TESBoundObject* obj; RE::ExtraDataList* x; std::int32_t n; };
+        std::vector<Put> puts;
+        for (const auto& [obj, entry] : a_actor->GetInventory()) {
+            if (!obj || entry.first <= 0) continue;
+            std::int32_t own = 0, marked = 0;
+            if (g_ownerOfOwn == a_actor->GetFormID())
+                for (const auto& [base, n] : g_own)
+                    if (base == obj->GetFormID()) own = n;
+            std::vector<std::pair<RE::ExtraDataList*, std::int32_t>> lists;   // the instances with extra data of their own (tempered, named)
+            if (entry.second && entry.second->extraLists)
+                for (auto* x : *entry.second->extraLists) {
+                    if (!x) continue;
+                    const std::int32_t n = std::max(1, static_cast<int>(x->GetCount()));
+                    if (Marked(*x)) marked += n;
+                    else lists.emplace_back(x, n);
+                }
+            std::int32_t extra = entry.first - marked - own;
+            for (const auto& [x, n] : lists) {
+                if (extra <= 0) break;
+                puts.push_back({ obj, x, std::min(n, extra) });
+                extra -= n;
+            }
+            if (extra > 0) puts.push_back({ obj, nullptr, extra });
+        }
+        for (const auto& p : puts) {
+            a_actor->RemoveItem(p.obj, p.n, RE::ITEM_REMOVE_REASON::kDropping, p.x, nullptr);
+            spdlog::warn("[arm-f] the stand-in {:08X} carried {:08X} '{}' x{} that is not the test's: put down where he stands", a_actor->GetFormID(),
+                         p.obj->GetFormID(), p.obj->GetName(), p.n);
+        }
     }
 
     void ClearArmState() {
@@ -806,6 +862,8 @@ namespace MFO::SelfTest {
         if (g_fol) g_fol->stop = true;
         g_fol   = nullptr;
         g_f.fol = 0;
+        g_ownerOfOwn = 0;
+        g_own.clear();
     }
 
     void RegisterArmSearch() {

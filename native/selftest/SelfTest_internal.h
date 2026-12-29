@@ -270,7 +270,8 @@ namespace MFO::SelfTest {
     void                         RegisterArmSearch();      // TestsArmSearch.cpp: arm.search, arm.follower
     // arm.follower's part of the fixture cleanup (MAIN THREAD). ArmSwordAway: true = this "spawn" row was one of its swords and is now gone.
     bool                         ArmSwordAway(RE::FormID a_ref, RE::FormID a_base, const char* a_why);
-    void                         ArmStandInDismiss(RE::Actor* a_actor);
+    void                         ArmStandInDismiss(RE::Actor* a_actor);   // "no teammate" for the stand-in
+    void                         ArmStandInDrop(RE::Actor* a_actor);      // puts down what he carries that is not the test's
     void                         ClearArmState();          // ClearTestState
     void                         RegisterStrict();     // TestsStrict.cpp: strict.stand_bow / stand_melee / keep / release / free (called from RegisterAll, after RegisterCarrier)
     void                         StrictTick(float a_dt);   // TestsStrict.cpp, WORKER, every unpaused pump tick (Runner.cpp Tick): the per-tick sampler of a running strict leg

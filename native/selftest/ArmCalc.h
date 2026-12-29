@@ -76,6 +76,18 @@ namespace MFO::SelfTest::ArmCalc {
     }
     [[nodiscard]] constexpr int OwnedTaken(Take a_t) { return a_t == Take::Owned || a_t == Take::Both ? 1 : a_t == Take::Unknown ? -1 : 0; }
 
+    // A watch that ended early with nothing taken says nothing about him: it is asked again, never stored as "none".
+    [[nodiscard]] constexpr bool CutShort(Take a_t, double a_watched, double a_whole) { return a_t == Take::None && a_watched < a_whole; }
+
+    // ── THE STAND-IN'S END (Fixtures.cpp, one call per cleanup pass). He is a teammate; deleted with the flag on, the player's teammate count stays one too
+    // high until the next load. So: delete only when his disabling has been seen long enough AND the flag reads false. A flag that was seen true went
+    // false by our "dismiss" call. One never seen true proves nothing (the "true" call may still be queued): it is waited for until the bound.
+    enum class Gone : std::uint8_t { Wait, Delete, Leave };
+    [[nodiscard]] constexpr Gone StandInGoneOf(bool a_disabledLong, bool a_teammate, bool a_seenTeammate, bool a_atBound) {
+        if (a_disabledLong && !a_teammate && (a_seenTeammate || a_atBound)) return Gone::Delete;
+        return a_atBound ? Gone::Leave : Gone::Wait;   // Leave = not deleted, said loudly
+    }
+
     // ── THE VERDICT of arm.follower. A teammate's theft is charged to the PLAYER, so a rise of his bounty fails the run however else it ended. ──
     // Bounty = crime gold over all factions; -1 = not read (never taken for a rise).
     [[nodiscard]] constexpr bool BountyRose(std::int64_t a_before, std::int64_t a_after) { return a_before >= 0 && a_after > a_before; }

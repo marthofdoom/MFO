@@ -220,6 +220,20 @@ namespace {
         Check(TakeOf(true, none, none) == Take::Unknown && OwnedTaken(Take::Unknown) == -1, "arm: a sword nothing names is unknown, never unowned");
         Check(TakeOf(false, gone, gone) == Take::None && TakeOf(false, none, none) == Take::None, "arm: a sword somebody else carried off is not his");
 
+        // THE PLANTED FAULT: a short watch reported as "took=none".
+        Check(CutShort(Take::None, 15.0, 40.0) && FolEndOf(false, CutShort(Take::None, 15.0, 40.0)) == FolEnd::Retry, "arm, planted: a short watch with nothing taken is asked again");
+        Check(!CutShort(Take::None, 40.0, 40.0) && !CutShort(Take::Unowned, 5.0, 40.0) && !CutShort(Take::Unknown, 5.0, 40.0),
+              "arm: a whole watch with nothing, or a short one with a take, is an answer");
+
+        // THE PLANTED FAULT: the stand-in deleted while the flag still reads true.
+        for (const bool seen : { false, true })
+            for (const bool bound : { false, true })
+                Check(StandInGoneOf(true, true, seen, bound) != Gone::Delete, "arm, planted: no deletion before the flag reads false");
+        Check(StandInGoneOf(true, false, true, false) == Gone::Delete && StandInGoneOf(false, false, true, false) == Gone::Wait, "arm: dismissed and disabled long enough");
+        Check(StandInGoneOf(true, false, false, false) == Gone::Wait && StandInGoneOf(true, false, false, true) == Gone::Delete,
+              "arm: a flag never seen true is waited for until the bound");
+        Check(StandInGoneOf(true, true, true, true) == Gone::Leave && StandInGoneOf(false, false, true, true) == Gone::Leave, "arm: at the bound he is left, not deleted");
+
         // THE PLANTED FAULT: a bounty rise that does not fail the run.
         Check(BountyRose(0, 25) && !BountyRose(40, 40) && !BountyRose(40, 0) && !BountyRose(-1, 100), "arm: only a read rise counts");
         Check(FolEndOf(BountyRose(0, 25), false) == FolEnd::Fail && FolEndOf(BountyRose(0, 25), true) == FolEnd::Fail, "arm, planted: a bounty rise fails");

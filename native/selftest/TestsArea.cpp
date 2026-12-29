@@ -240,6 +240,9 @@ namespace MFO::SelfTest {
         std::atomic<double>        g_circleUntil{ 0.0 };   // NowSec() up to which it may stand
         std::atomic<std::uint32_t> g_circleGen{ 0 };       // bumped by ClearAreaState: an older watch stops
         constexpr double           kCircleSlack = 1.0;
+        std::atomic<double>        g_tailUntil{ 0.0 };     // NowSec() up to which a late circle of area.live's row is still looked for
+        std::atomic<std::uint32_t> g_areaEpoch{ 0 };       // bumped by ClearAreaState: the look after a run stops
+        constexpr double           kTailSec = 6.0;         // a cast under way when the row is taken back lands within this
         using Handles = std::shared_ptr<std::vector<RE::ObjectRefHandle>>;
         void WatchCircle(Handles a_areas, float a_recordSec, std::uint32_t a_gen) {   // MAIN THREAD, once a frame until every one is gone
             if (a_gen != g_circleGen) return;
@@ -284,6 +287,18 @@ namespace MFO::SelfTest {
                 j.up->push_back(r->GetHandle());
                 WatchCircle(j.up, j.said.duration, ++g_circleGen);
             }
+        }
+
+        // MAIN THREAD. His row can cast up to the moment it is taken back, so his circles are looked for a while after the run: one that lands then is
+        // followed like the others, and magicka.direct waits for it.
+        void TailLook(std::shared_ptr<LiveJob> j, double a_until, std::uint32_t a_epoch) {
+            if (a_epoch != g_areaEpoch) return;
+            const double now = NowSec();
+            if (now >= j->nextT) {
+                j->nextT = now + 0.25;
+                if (auto* a = RE::TESForm::LookupByID<RE::Actor>(j->caster); a && a->Is3DLoaded() && j->record) FindCircles(*j, a, now);
+            }
+            if (now < a_until) MainThread::Post([j, a_until, a_epoch]() { TailLook(j, a_until, a_epoch); });
         }
 
         void LiveStep(std::shared_ptr<LiveJob> j) {
@@ -434,16 +449,23 @@ namespace MFO::SelfTest {
             }
         }
         void TeardownLive(RE::FormID, Scratch&) {
-            if (g_live) g_live->stop = true;
+            if (g_live) {
+                g_live->stop = true;
+                const double until = NowSec() + kTailSec;
+                g_tailUntil        = until;
+                MainThread::Post([j = g_live, until, epoch = g_areaEpoch.load()]() { TailLook(j, until, epoch); });
+            }
             g_live = nullptr;
         }
     }
 
-    bool AreaCircleUp() { return NowSec() < g_circleUntil; }
+    bool AreaCircleUp() { return NowSec() < g_circleUntil || NowSec() < g_tailUntil; }
 
     void ClearAreaState() {
         ++g_circleGen;
+        ++g_areaEpoch;
         g_circleUntil = 0.0;
+        g_tailUntil   = 0.0;
         if (g_census) g_census->stop = true;
         if (g_live) g_live->stop = true;
         g_census = nullptr;
