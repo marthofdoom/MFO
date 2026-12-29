@@ -30,7 +30,7 @@ namespace MFO::APMFBridge {
         const char* why = "";
     };
     DevMove     DevFoeMove(std::uint32_t a_handle);
-    bool        DevFoePinLive(std::uint32_t& a_endReason);   // false + reason (ClaimEndReason) = it ended
+    bool        DevFoePinLive(std::uint32_t& a_endReason);   // false + reason (ClaimEndReason) = it ended; false + 0 = gone, or not engaged yet (a frame)
     const char* DevFoeStandState(bool& a_there);             // the ch.24 state by name
 
     // EVERY way out calls this. Returns how many claims stood.

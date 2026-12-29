@@ -11,6 +11,7 @@
 #include "selftest/Repeat.h"
 #include "apmf/APMFBridge.h"
 #include "APMF_API.h"
+#include "Config.h"
 #include "Followers.h"
 #include "Vocabulary.h"   // HealthPct
 
@@ -91,6 +92,7 @@ namespace MFO::SelfTest {
         const char* FollowerUnserved(Ctx& c, What a_w) {
             if (a_w == What::Pinned) return APMFBridge::CombatMoveUnservedReason(c.id, APMF_API::kCombatMove_Block);
             if (a_w == What::Range) return APMFBridge::MoveOrderUnservedWhy();
+            if (!Config::g_iausAvailable.load()) return "the IAUS available (bIausAvailable): his own decisions are what is measured";
             return nullptr;
         }
         Step StepProbe(Ctx& c, const Row& r) {
@@ -121,7 +123,10 @@ namespace MFO::SelfTest {
                     return Step::Retry(std::string("the follower's stand order was not taken: ") + no);
                 }
             }
-            if (Vocab::HealthPct(c.follower) < 0.5f) StrictKit::PostHeal(c.id);   // he must outlive it; above that his own hits stay readable
+            if (const float hp = Vocab::HealthPct(c.follower); hp < 0.5f) {   // he must outlive it; above that his own hits stay readable
+                spdlog::info("[probe-claim] run={} sec={:.1f} verb=heal follower from={:.0f}% steered=1", c.token, p.t, 100.0f * hp);
+                StrictKit::PostHeal(c.id);
+            }
             return Step::Continue();
         }
         Step TimeoutProbe(Ctx& c, const Row& r) {

@@ -197,7 +197,7 @@ namespace MFO::APMFBridge {
         if (!api || !h) return false;
         if (api->IsClaimLive(h)) return true;
         a_endReason = api->GetClaimEndReason(h);
-        return a_endReason == APMF_API::kClaimEnd_None;   // not engaged yet: the claim is enqueued and live a frame later
+        return false;
     }
 
     const char* DevFoeStandState(bool& a_there) {

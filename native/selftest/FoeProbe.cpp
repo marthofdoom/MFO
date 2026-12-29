@@ -69,6 +69,7 @@ namespace MFO::SelfTest::FoeProbe {
             float        heading = 0.0f, hp = -1.0f, sp = -1.0f, mp = -1.0f;
             bool         stag = false;
             int          recoil = 0, casts = 0;   // casts: hands in the engine's Casting state
+            RE::FormID   on = 0;                  // whom he fights now
         };
         Look LookAt(RE::Actor* a, RE::Actor* a_other) {
             using S = RE::MagicCaster::State;
@@ -80,6 +81,7 @@ namespace MFO::SelfTest::FoeProbe {
             l.sp      = Av(a, RE::ActorValue::kStamina);
             l.mp      = Av(a, RE::ActorValue::kMagicka);
             l.b.guard = a->IsBlocking();
+            if (const auto tp = a->GetActorRuntimeData().currentCombatTarget.get()) l.on = tp->GetFormID();
             l.b.dist  = a_other ? l.pos.GetDistance(a_other->GetPosition()) : -1.0f;
             if (const auto* as = a->AsActorState()) {
                 l.b.attack = static_cast<int>(as->GetAttackState());
@@ -106,14 +108,14 @@ namespace MFO::SelfTest::FoeProbe {
         // ── the run ──
         struct PendingHit { HitIn h; Look att0, tgt0, tgt1; bool have1 = false, foeAttacks = false, attStag = false, tgtStag = false; int attRecoil = 0, tgtRecoil = 0; float tgtSpMin = 0.0f, attSpMin = 0.0f; };
         struct BlowNow {   // the foe's running blow, until 400 ms after it
-            bool     on = false, busy = false, power = false, bash = false;
+            bool     on = false, busy = false, power = false, bash = false, onHim = false;   // onHim: at the follower, not at somebody else
             double   t0 = 0.0, hit = -1.0, end = -1.0;
             int      cue = 0, held = kNeither, landed = 0, blocked = 0;
             float    d0 = 0.0f, face = 0.0f;
             Reaction react;
         };
-        struct GuardNow { bool on = false; double t0 = 0.0; float sp0 = 0.0f, folSp0 = 0.0f, spMin = 0.0f; int hits = 0, blocked = 0, others = 0; Reaction react; };
-        struct HeldSum { double ms = 0.0, reach = 0.0, face = 0.0; int starts = 0, power = 0, bash = 0; };
+        struct GuardNow { bool on = false, onHim = false; double t0 = 0.0; float sp0 = 0.0f, folSp0 = 0.0f, spMin = 0.0f; int hits = 0, blocked = 0, others = 0; Reaction react; };
+        struct HeldSum { double ms = 0.0, onHim = 0.0, reach = 0.0, face = 0.0; int starts = 0, power = 0, bash = 0; };
         struct Spell { int shots = 0, casts = 0, melee = 0; std::vector<float> gaps, holds; double lastAt = -1.0, first = -1.0, bowMs = 0.0, ms = 0.0, d = 0.0; };
         struct RangeNow {
             int                   at = -1;   // index in kRanges
@@ -132,7 +134,7 @@ namespace MFO::SelfTest::FoeProbe {
             std::uint32_t token = 0;
             const Row*    row = nullptr;
             RE::FormID    foe = 0, follower = 0, space = 0;
-            double        t0 = -1.0, contactAt = -1.0, lastT = 0.0, foughtAt = -1.0;
+            double        t0 = -1.0, contactAt = -1.0, lastT = 0.0, foughtAt = -1.0, pinAt = -1.0;
             bool          said = false, loaded = false, held = false, done = false;
             int           pins = 0, stood = 0;
             std::string   skip;
@@ -206,11 +208,13 @@ namespace MFO::SelfTest::FoeProbe {
             if (!b.on) return;
             b.react.Close();
             ++r.blows;
-            auto& h = r.heldBy[b.held];   // C: once a blow, when its kind is known
-            ++h.starts;
-            h.power += b.power && !b.bash ? 1 : 0;
-            h.bash += b.bash ? 1 : 0;
-            Emit("[probe-blow] run={} n={} cue={} t={:.0f} kind={} hit={:.0f} end={:.0f} d={:.0f} folWas={} folFacing={:.0f} landed={} blocked={} | {}", r.token, r.blows, b.cue, b.t0,
+            if (b.onHim) {   // C: once a blow, when its kind is known; one at somebody else says nothing about him
+                auto& h = r.heldBy[b.held];
+                ++h.starts;
+                h.power += b.power && !b.bash ? 1 : 0;
+                h.bash += b.bash ? 1 : 0;
+            }
+            Emit("[probe-blow] run={} n={} cue={} onHim={} t={:.0f} kind={} hit={:.0f} end={:.0f} d={:.0f} folWas={} folFacing={:.0f} landed={} blocked={} | {}", r.token, r.blows, b.cue, b.onHim ? 1 : 0, b.t0,
                  b.bash ? "bash" : b.power ? "power" : "melee", b.hit < 0.0 ? -1.0 : b.hit - b.t0, b.end < 0.0 ? -1.0 : b.end - b.t0, b.d0, kHeldName[b.held], b.face,
                  b.landed, b.blocked, Did(b.react));
             b = BlowNow{};
@@ -225,6 +229,7 @@ namespace MFO::SelfTest::FoeProbe {
                 BlowLine(r);
                 b.on    = b.busy = true;
                 b.t0    = g_now;
+                b.onHim = r.foeLook.on == r.follower;
                 b.d0    = r.foeLook.b.dist;
                 b.held  = HeldOf(r.folLook.b.guard, r.folLook.b.attack);
                 b.face  = Facing(r.folLook, r.foeLook);
@@ -255,6 +260,7 @@ namespace MFO::SelfTest::FoeProbe {
             g        = GuardNow{};
             g.on     = true;
             g.t0     = g_now;
+            g.onHim  = r.foeLook.on == r.follower;
             g.sp0    = g.spMin = a_holder.sp;
             g.folSp0 = r.folLook.sp;
             g.react.Open(r.folLook.b);
@@ -263,8 +269,8 @@ namespace MFO::SelfTest::FoeProbe {
             auto& g = r.guard;
             if (!g.on) return;
             g.react.Close();
-            Emit("[probe-guard] run={} n={} holder={} t={:.0f} ms={:.0f} end={} sp={:.0f}>{:.0f} spMin={:.0f} folSp={:.0f}>{:.0f} hits={} blocked={} byOthers={} | {}", r.token, r.cueN,
-                 a_foes ? "foe" : "follower", g.t0, g_now - g.t0, a_why, g.sp0, a_foes ? r.foeLook.sp : r.folLook.sp, g.spMin, g.folSp0, r.folLook.sp, g.hits, g.blocked,
+            Emit("[probe-guard] run={} n={} holder={} onHim={} t={:.0f} ms={:.0f} end={} sp={:.0f}>{:.0f} spMin={:.0f} folSp={:.0f}>{:.0f} hits={} blocked={} byOthers={} | {}", r.token, r.cueN,
+                 a_foes ? "foe" : "follower", g.onHim ? 1 : 0, g.t0, g_now - g.t0, a_why, g.sp0, a_foes ? r.foeLook.sp : r.folLook.sp, g.spMin, g.folSp0, r.folLook.sp, g.hits, g.blocked,
                  g.others, a_foes ? Did(g.react) : std::string("-"));
             g.on = false;
         }
@@ -304,8 +310,10 @@ namespace MFO::SelfTest::FoeProbe {
         void DriveGuard(Run& r, RE::Actor* a_foe) {
             const Act act = Cue(r, "guard", r.foeLook.b.attack == 0, true, [&](std::uint32_t& a_h) {
                 auto* avo = a_foe->AsActorValueOwner();   // each guard starts with full stamina
-                if (const float lost = -a_foe->GetActorValueModifier(RE::ACTOR_VALUE_MODIFIER::kDamage, RE::ActorValue::kStamina); avo && lost > 0.0f)
+                if (const float lost = -a_foe->GetActorValueModifier(RE::ACTOR_VALUE_MODIFIER::kDamage, RE::ActorValue::kStamina); avo && lost > 0.0f) {
                     avo->RestoreActorValue(RE::ACTOR_VALUE_MODIFIER::kDamage, RE::ActorValue::kStamina, lost);
+                    Emit("[probe-claim] run={} t={:.0f} verb=refill sp+={:.0f}", r.token, g_now, lost);
+                }
                 return Br::DevFoeGuard(kTune.guardSec, a_h);
             });
             if (act == Act::Began) GuardOn(r, r.foeLook);
@@ -428,9 +436,11 @@ namespace MFO::SelfTest::FoeProbe {
         void Pin(Run& r) {
             std::uint32_t end = 0;
             if (r.pins > 0 && Br::DevFoePinLive(end)) return;
+            if (r.pins > 0 && end == 0 && g_now - r.pinAt < 1000.0) return;   // just asked: live a frame later
             if (r.pins > kTune.pins) return;
             if (r.pins > 0) Emit("[probe-claim] run={} t={:.0f} verb=pin ended={} again={}", r.token, g_now, end, r.pins < kTune.pins ? 1 : 0);
             if (r.pins++ >= kTune.pins) return;
+            r.pinAt = g_now;
             if (const auto no = Br::DevFoePin(r.follower); !no.empty()) Refused(r, "pin", no, true);
         }
 
@@ -461,7 +471,7 @@ namespace MFO::SelfTest::FoeProbe {
             if (r.row->what == What::Pinned)
                 for (int i = 0; i < kHelds; ++i) {
                     const auto& h = r.heldBy[i];
-                    Emit("[probe-pin] run={} follower={} sec={:.1f} inReach={:.1f} foeAttacks={} power={} bash={} facing={:.0f}", r.token, kHeldName[i], h.ms / 1000.0, h.reach / 1000.0,
+                    Emit("[probe-pin] run={} follower={} sec={:.1f} onHim={:.1f} inReach={:.1f} foeAttacks={} power={} bash={} facing={:.0f}", r.token, kHeldName[i], h.ms / 1000.0, h.onHim / 1000.0, h.reach / 1000.0,
                          h.starts, h.power, h.bash, h.reach > 0.0 ? h.face / h.reach : -1.0);
                 }
             Publish(r, a_exit);
@@ -566,6 +576,7 @@ namespace MFO::SelfTest::FoeProbe {
             const auto  h     = HeldOf(r.folLook.b.guard, r.folLook.b.attack);
             const float reach = kTune.powerDist;   // C: near enough to be attacked
             r.heldBy[h].ms += dt;
+            if (r.foeLook.on == r.follower) r.heldBy[h].onHim += dt;
             if (r.foeLook.b.dist <= reach) {
                 r.heldBy[h].reach += dt;
                 r.heldBy[h].face += Facing(r.folLook, r.foeLook) * dt;

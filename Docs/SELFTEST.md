@@ -651,9 +651,9 @@ numbers are made up (no Deck session has run yet).
 [probe-run] begin run=88 test=foe.probe_guard_shield foe=FF000E10 follower=000A2C94 natural=0 steered=1
 [probe-foe] run=88 foe=FF000E10 'Bandit' base=0003DE68 level=5 style=0003BE1B off=0.5 def=0.5 powBlock=1 bash=1 bashAttack=1 weapon=00012EB7 type=1 shield=1 sp=90 mp=50 follower=000A2C94 folWeapon=00013989 folType=1 folShield=1 folSp=160 folIaus=1 steered=1
 [probe-hit] run=88 t=812300 by=follower melee=1 blocked=1 power=0 bash=0 guard=1>1 d=118 tgt[sp=90>78 spMin=78 hp=12140>12136 stag=0 recoil=0] att[sp=160>160 spMin=160 stag=0 recoil=1] steered=1
-[probe-guard] run=88 n=1 holder=foe t=811000 ms=10016 end=HoldExpired sp=90>31 spMin=31 folSp=160>120 hits=5 blocked=5 byOthers=2 | had=swing first=power after=840 n[swing=3 power=2 bash=0 guard=0 away=0 cast=0 shoot=0] steered=1
-[probe-blow] run=90 n=4 cue=2 t=870200 kind=power hit=690 end=1500 d=122 folWas=neither folFacing=9 landed=1 blocked=0 | had=none first=away after=310 n[swing=0 power=0 bash=0 guard=0 away=1 cast=0 shoot=0] steered=1
-[probe-pin] run=91 follower=guard sec=31.8 inReach=29.4 foeAttacks=6 power=0 bash=1 facing=7 steered=1
+[probe-guard] run=88 n=1 holder=foe onHim=1 t=811000 ms=10016 end=HoldExpired sp=90>31 spMin=31 folSp=160>120 hits=5 blocked=5 byOthers=2 | had=swing first=power after=840 n[swing=3 power=2 bash=0 guard=0 away=0 cast=0 shoot=0] steered=1
+[probe-blow] run=90 n=4 cue=2 onHim=1 t=870200 kind=power hit=690 end=1500 d=122 folWas=neither folFacing=9 landed=1 blocked=0 | had=none first=away after=310 n[swing=0 power=0 bash=0 guard=0 away=1 cast=0 shoot=0] steered=1
+[probe-pin] run=91 follower=guard sec=31.8 onHim=30.2 inReach=29.4 foeAttacks=6 power=0 bash=1 facing=7 steered=1
 [probe-shot] run=92 want=1200 t=951200 kind=shot d=1188 draw=1450 gap=2900 walking=0 steered=1
 [probe-range] run=92 want=1200 d=1190 there=1 walk=3900 sec=16.1 state=Holding folStands=1 weapon=0003B562 type=7 bow%=100 shots=5 casts=0 melee=0 first=900 gap[n=4 min=2500 med=2900 p90=3300] draw[n=5 min=1300 med=1450 p90=1600] mp=50 end=time steered=1
 [probe-range] run=92 want=2000 SKIPPED no spot: 0 at that distance, 0 without a clear line (navmesh: ...) steered=1
@@ -667,6 +667,8 @@ numbers are made up (no Deck session has run yet).
 - `[probe-hit]`: weapon hits between the two only (the rest of the party: `[hit]`, and `byOthers=`). `tgt[]` = who was hit, `att[]` = who hit: `sp=` before > on the first frame after (`att`: 0.4 s after), `spMin`
   = the least in those 0.4 s, `stag` / `recoil` = seen in them. `guard=` before > 0.4 s after.
 - `[probe-guard] end=`: `HoldExpired` = he held it out, `HoldBroken` = stamina ran out, sheathed, or died; `lowered` = the follower's own guard came down. Harbinger raises a guard a stagger knocked down again inside the 10 s.
+- `onHim`: 1 = the foe was fighting the follower when the guard or the blow began (`[probe-pin]`: seconds of it). A line with 0 says nothing about the follower; `[probe-pin] foeAttacks` leaves those out.
+- `[probe-claim] verb=refill`: the foe's stamina was filled before a guard; `verb=heal`: the follower was healed (below half). Values that rise there are the test's doing.
 - `[probe-blow]`: EVERY attack of the foe, not only the asked ones; `cue=0` = his own idea. `folWas` = the follower at its start, `folFacing` = degrees between the follower's nose and the foe.
 - `[probe-pin]`: three lines at the end. `inReach` = seconds within 230 u; rate = `foeAttacks` / `inReach`. The rule read from the game expects `bash=0` for `follower=guard` with a small `facing`.
 - `[probe-range]`: `sec`, `shots`, `gap`, `first` count from his arrival (`there=1`) or from 8 s after the start (`there=0`: use `d`, not `want`). The game's own chance
