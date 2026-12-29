@@ -146,8 +146,8 @@ class Round:
         self.finished = not self.alive and state in ("done", "refused") and not smoke and "--revalidate" not in args
         self.state_done = not self.alive and state in ("done", "refused")   # it ran to its end, a quick trial too
         self.ended = self.rs.get("updated") or ""
-        root = os.path.abspath(s["runs_root"])
-        self.trial = not self.app and not self.dir.startswith(root + os.sep)   # somebody's test run in another folder: never a line's state
+        root = os.path.realpath(s["runs_root"])
+        self.trial = not self.app and not os.path.realpath(self.dir).startswith(root + os.sep)   # somebody's test run in another folder: never a line's state
         self.started = self.rj.get("started") or ""   # the simulator is built then: a rule change after it was not in the fights
         self.refused = state == "refused"
 
@@ -500,8 +500,9 @@ class Board:
             pm.resume(r.dir)
 
     def stop(self, r):
-        """The user's Stop: finished work is kept."""
-        write_text(os.path.join(r.dir, "stopped_by_user"), "stopped from the tune app\n")
+        """The user's Stop: finished work is kept. A check has no line with a Start button, so it stays offered for Continue (Set aside ends that)."""
+        if r.ids:
+            write_text(os.path.join(r.dir, "stopped_by_user"), "stopped from the tune app\n")
         try:
             os.remove(os.path.join(r.dir, "hand_pause"))
         except FileNotFoundError:
@@ -555,7 +556,7 @@ class Board:
 
     def hold_use(self):
         """Why no result may be used (or a use undone) now, or ''."""
-        busy = any(r.alive or (r.interrupted and self.on_table(r.dir, missing=False)) for r in self.rounds)
+        busy = any(r.alive or (r.interrupted and not r.trial and self.on_table(r.dir, missing=False)) for r in self.rounds)
         return HOLD_USE if busy else ""
 
     def failure_text(self, r):

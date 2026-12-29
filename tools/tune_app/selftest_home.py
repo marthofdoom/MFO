@@ -398,9 +398,24 @@ def _run(check, shots, top, units, board, games, names, prio, results, settings)
     b3.refresh()
     check("a stopped check can be continued from the app", b3.running() and b3.running().dir == os.path.abspath(chk) and "stopped, can be continued" in b3.summary_line(),
           b3.summary_line())
+    b3.stop(b3.running())
+    b3.refresh()
+    check("a check stopped with the app's own Stop can still be continued", b3.running() and b3.running().dir == os.path.abspath(chk), b3.summary_line())
     b3.set_aside(b3.running())
     b3.refresh()
     check("a check that was set aside is gone from the window", b3.running() is None, b3.summary_line())
+    shutil.copy(P.live_table(s), os.path.join(tri, "live-base.json"))
+    b3.refresh()
+    dead = [x for x in b3.rounds if x.dir == os.path.abspath(tri)]
+    if not dead:        # nothing runs in it any more: it is only found through the extra folders
+        dead = [board.Round(P, s, tri, [])]
+        b3.rounds.append(dead[0])
+    check("a dead test run from another folder does not hold back a result", dead[0].interrupted and b3.on_table(tri, missing=False) and not b3.hold_use(),
+          (dead[0].interrupted, b3.on_table(tri, missing=False), b3.hold_use()))
+    ln = os.path.join(top, "linked-rounds")
+    os.symlink(os.path.join(root, "rounds"), ln)
+    check("a round is no test run because its folder is reached through a link", not board.Round(P, dict(s, runs_root=ln), chk, []).trial)
+    os.remove(ln)
     shutil.rmtree(chk)
     shutil.rmtree(os.path.dirname(tri))
 
