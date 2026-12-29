@@ -5378,3 +5378,11 @@ CODE DONE on `feat/foe-watch` (2026-12-24), field pending: the line of `foe.watc
 ### MFO-B1174 SEV-3 (docs check of 2026-12-24) does a direct cast cost magicka once, twice or not at all? BEFORE the next Deck test build
 ENGINE_NOTES 0.9 says `CastSpellImmediate` deducts, 0.22 measured package casts as free, and MFO's direct roads deduct by hand (`native/cast/Direct.cpp`, which flags the question). If the engine deducts too, a follower pays twice. Dev self-test: hand deduct off, regeneration frozen, known pool; one fire-and-forget spell and one concentration stream of N seconds, magicka before, during and after. Belongs to the ruling "no cast without the full price" (B1135). (B1165 to B1173 are taken on unmerged branches.)
 CODE DONE on `feat/foe-watch` (2026-12-24), field pending: the test `magicka.direct` (`selftest/TestsMagickaDirect.cpp`, Docs/SELFTEST.md section 15).
+
+### MFO-B1175 SEV-4 (review-deckfix-1228.md F2, against bc55abfc) carrier.attribution closes for good while his buffs are up
+TestsCarrier.cpp:947: "PickPre:426 returns nullptr on an empty pool, the test starts and Skip (:398) ends it as INFO "SKIP", stored: carrier.attribution is closed for good although the buff on him would have run out.
+Fix: AttrPre returns a wait ("waiting for his buffs to end") when g_pools.native is not empty but every entry is up." Deferred: the wait needs a bound first, a permanent effect would hold back ALL RUNNABLE DONE.
+
+### MFO-B1176 SEV-4 (review-deckfix-1228.md F3, F6, against bc55abfc) a healing circle that comes back with a save is not waited for
+TestsArea.cpp:382: "a circle that comes back with a save is not waited for (g_circleUntil = 0 after a load). magicka.direct can then start inside it for what is left of its life. Smallest fix: look once for a PlacedHazard of the
+two records near him after a load; or do not judge part c of a run started within 60 s of a load." SEV-5 beside it: "the watch ends when the cell is detached; walking back in to a circle with life left is not seen. Rare."

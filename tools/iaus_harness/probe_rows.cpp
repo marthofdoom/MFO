@@ -91,7 +91,8 @@ namespace {
             Count(enough, true, Other::None, i < kTellingFewest);
             Count(unseen, i >= 4, Other::None, i < kTellingFewest);   // 96 of 100 agree, but 4 of the 20 telling ones do not
         }
-        Check(Judge(dim) == End::Dim && Judge(dimWrong) == End::Dim && Judge(enough) == End::Holds, "light: under 20 telling samples is neither PASS nor FAIL");
+        Check(Judge(dim) == End::Dim && Judge(enough) == End::Holds, "light: under 20 telling samples that agree is no PASS");
+        Check(Judge(dimWrong) == End::Wrong, "light, planted: lamps our read misses are a FAIL, not a dim place");
         Check(Judge(unseen) == End::Wrong, "light: the telling samples must hold too");
 
         WhyIn w;
@@ -219,7 +220,7 @@ namespace {
         using MFO::SelfTest::Waits;
         Check(Waits("no fight going on") && Waits("no other follower measuring") && Waits("a player HMS sample (taken at a level-up or the first poll)"),
               "idle: a fight, another follower's measurement and the first HMS sample pass by themselves");
-        Check(Waits("out of combat") && Waits("5 s in the party") && Waits("waiting for area.live's circle to end"), "idle: the older waits");
+        Check(Waits("out of combat") && Waits("a CAPTURED HMS record (not adopted yet)") && Waits("5 s in the party") && Waits("waiting for area.live's circle to end"), "idle: the older waits");
         Check(!Waits("the Skyrim.esm Courage resolvable") && !Waits("no native-row self buff in this load order") && !Waits("no one-hander"),
               "idle: a missing input blocks");
     }
