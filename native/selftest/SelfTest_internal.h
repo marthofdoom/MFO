@@ -8,6 +8,7 @@
 #include "PCH.h"
 #include "State.h"
 #include "selftest/SelfTest.h"
+#include "selftest/FixtureKinds.h"
 #include "NavWalk.h"
 
 #include <map>
@@ -74,6 +75,13 @@ namespace MFO::SelfTest {
         bool        on = false;
         RE::FormID  baseLocal = 0x000E4010;   // Skyrim.esm NPC_ EncMudcrabMedium (verified in the master, 2026-11-10)
         float       hurtPct = 0.0f;
+        // foe.watch (TestsFoeWatch.cpp): count foes of that one base; natural = the runner starts the fight ONCE and never touches it again (no
+        // restart, no respawn) and the test sets holdAliveHealth itself; onPlayer = placed around and started on the player.
+        int         count = 1;
+        bool        natural = false, onPlayer = false;
+        // foe.probe (TestsFoeProbe.cpp), set together with natural: the one foe is steered through Harbinger (FoeProbe.cpp), so foe.watch's
+        // sampler never sees him.
+        bool        steered = false;
         int         respawns = 3;             // re-spawned when the hostile dies while the test still runs
         float       holdAliveHealth = 0.0f;   // Q2 (12-07): temporary Health modifier lent to the spawned foe so the party cannot end the fight before the verdict; 0 = none. SET BY THE RUNNER (HoldAliveHealthFor) for a run with temp rows, never by a test. The foe is deleted at teardown, so nothing is taken back.
     };
@@ -251,6 +259,16 @@ namespace MFO::SelfTest {
 
     // ── M-1 S2: the strict dev rows (TestsStrict.cpp, StrictKit.cpp, ../NavWalk.cpp; plan 2026-12 m1-move-order-adoption-plan.md section 4) ──
     void                         RegisterRayCensus();  // MeasureRays.cpp: dev.ray_census
+    // ── the probes of the iaus-five plan (F5-R1 to R3; Docs/SELFTEST.md section 16) ──
+    void                         RegisterLight();          // TestsLight.cpp: light.point
+    void                         LightWhy(RE::Actor* a_follower);   // WORKER: the [light-why] lines of one follower, now
+    void                         LightTick(float a_dt);    // WORKER, every unpaused pump tick: [light-follow] through the session
+    void                         ClearLightState();        // ClearTestState
+    void                         RegisterArea();           // TestsArea.cpp: area.census, area.live
+    void                         ClearAreaState();         // ClearTestState
+    [[nodiscard]] bool           AreaCircleUp();           // area.live's helping circle may still stand (TestsArea.cpp)
+    void                         RegisterArmSearch();      // TestsArmSearch.cpp: arm.search
+    void                         ClearArmState();          // ClearTestState
     void                         RegisterStrict();     // TestsStrict.cpp: strict.stand_bow / stand_melee / keep / release / free (called from RegisterAll, after RegisterCarrier)
     void                         StrictTick(float a_dt);   // TestsStrict.cpp, WORKER, every unpaused pump tick (Runner.cpp Tick): the per-tick sampler of a running strict leg
     void                         ClearStrictState();   // TestsStrict.cpp + StrictKit.cpp: every strict run and plan ticket (ClearTestState)
@@ -267,6 +285,15 @@ namespace MFO::SelfTest {
     void                         RegisterEquip();
     void                         EquipTick(float a_dt);
     void                         ClearEquipState();
+    // TestsFoeWatch.cpp: foe.watch_* (called from RegisterAll, after RegisterEquip); its session caches (ClearTestState). The sampler: FoeWatch.h.
+    void                         RegisterFoeWatch();
+    void                         ClearFoeWatchState();
+    // TestsFoeProbe.cpp: foe.probe_* (called from RegisterAll, after RegisterFoeWatch); its session state (ClearTestState). The sampler: FoeProbe.h.
+    void                         RegisterFoeProbe();
+    void                         ClearFoeProbeState();
+    // TestsMagickaDirect.cpp: magicka.direct (called from RegisterAll, before RegisterFoeWatch); its session state (ClearTestState).
+    void                         RegisterMagickaDirect();
+    void                         ClearMagickaDirectState();
     // NavWalk.cpp, MAIN THREAD: navmesh points he can walk to (around obstacles), nearest walk first. a_why = the counts / why none.
     using NavWalk::NavPoint;
     using NavWalk::WalkPoints;
@@ -378,11 +405,11 @@ namespace MFO::SelfTest {
         bool        info = false;
     };
 
-    enum class FixtureKind : std::uint8_t { Item, Spell, Spawn, Hurt, Lend, LendP };
     // A magicka lend (M-C0): "lendp" = a PERMANENT modifier, "lend" = a TEMPORARY one (the 'MFST' kind strings feat/anim-test-carrier2
     // uses, same meaning). `added` = the magicka the lend raised that modifier by, x10; `before` = that modifier BEFORE the lend, x10,
     // plus this bias (the ledger's `before` must stay >= 0). An orphan's take-back never lowers the modifier below that value.
     inline constexpr std::int32_t kLendBeforeBias = 500000;
+    // "norate" (magicka.direct): MagickaRate held off by a TEMPORARY modifier; `added` = the rate taken off, x100, `form` 0.
     struct Fixture {
         std::uint32_t token = 0;      // the run that added it; 0 = loaded from a save (an orphan)
         std::string   testId;
@@ -413,6 +440,7 @@ namespace MFO::SelfTest {
     struct FixtureAck { bool ok = false; std::string note; bool refuse = false; };   // refuse: a SAFETY refusal (RETRY, info level)
     inline std::vector<ClassSnap>         g_classSnaps;    // g_mx
     inline std::unordered_map<std::uint32_t, RE::FormID> g_spawnRef;   // run token -> the live spawned ref (g_mx)
+    inline std::unordered_map<std::uint32_t, std::vector<RE::FormID>> g_spawnMore;   // run token -> the further foes of a run with SpawnSpec::count > 1 (g_mx)
     inline std::atomic<bool>              g_classOrphans{ false };
     inline std::unordered_map<std::uint32_t, FixtureAck> g_acks;
     inline bool                           g_orphanCleanupInFlight = false;

@@ -33,6 +33,7 @@
 // callback pauses the pump, ResetAllState / LoadCallback run with it stopped). The shared state (results,
 // ledger, acks) is under the LEAF lock g_mx, never held across an engine call.
 
+#include "selftest/RunnerCalc.h"
 #include "selftest/SelfTest_internal.h"
 #include "selftest/Measure.h"
 #include "selftest/MeasureStats.h"   // Refusals
@@ -235,18 +236,6 @@ namespace MFO::SelfTest {
                              manual.empty() ? "none" : manual,
                              g_retired.empty() ? std::string{} : std::format(" | RETIRED {} (they run again after the next load): {}", g_retired.size(), retired));
             }
-        }
-
-        // A precondition answer that passes by itself or with ordinary play: the test WAITS. Any other answer names something
-        // the runner cannot get (a spell, a record, a switch): the test is BLOCKED. A new transient answer is a row here.
-        bool Waits(std::string_view a_why) {
-            static constexpr std::string_view kWaits[] = {
-                "5 s in the party", "the follower loaded", "the follower on foot", "out of combat", "the follower out of combat",
-                "the player out of combat", "the player near the follower", "waiting for", "held:", "the follower in the party for",
-                "the self-test hit sink", "the main-thread", "no other summon run", "no summoned", "a middle-high",
-                "his active effects", "a readable list", "a Progression record (reading", "a captured HMS record (reading",
-            };
-            return std::any_of(std::begin(kWaits), std::end(kWaits), [&](std::string_view w) { return a_why.starts_with(w); });
         }
 
         // The runner found nothing to start on a_id and no run is active. Says WHY, once per change of the reasons: WAITING
@@ -762,6 +751,7 @@ namespace MFO::SelfTest {
                 if (done) g_thisLoad.insert(d->id);
                 g_acks.erase(a_run.token);
                 g_spawnRef.erase(a_run.token);
+                g_spawnMore.erase(a_run.token);
             }
             PostFixtureCleanup(a_run.token, d->id);
             if (a_step.v == Verdict::Info && a_step.evidence.starts_with("SKIP: NOT SERVED")) Repeat::Give(d->id, a_step.evidence);
@@ -867,7 +857,7 @@ namespace MFO::SelfTest {
                                "ask for a spawned fight, which puts the whole party in combat; nothing was applied. Drop one of the two");
                         continue;
                     }
-                    req.spawn.holdAliveHealth = HoldAliveHealthFor(!req.rows.empty(), d.timeoutSec);   // finite lend, only in exclusive mode
+                    if (!req.spawn.natural) req.spawn.holdAliveHealth = HoldAliveHealthFor(!req.rows.empty(), d.timeoutSec);   // finite lend, only in exclusive mode
                     if (req.spawn.on) {   // ONE spawn-using run at a time, globally: a second waits (this test is tried again next pass)
                         bool other = false;
                         for (const auto& [fid, rr] : g_runs) other = other || rr.spawnRun || (rr.def && NeedsPeace(*rr.def, rr.req));   // nor beside a peaceful run (1214c)
@@ -991,7 +981,7 @@ namespace MFO::SelfTest {
                 // THE FIGHT FIXTURE KEPT ALIVE (kReengage*, above; field 1214c). After the fight began and outside any grace: out of combat
                 // with the foe alive is held as "still in the fight" for kReengageAfterSec (so no step reads a flap as an end), then the fight is
                 // started again (main thread, both ways) with a short grace. After kReengageMax restarts the end stands and the test judges it.
-                if (r.everInCombat && hostile && r.setupApplied && r.elapsed >= r.graceUntil) {
+                if (r.everInCombat && hostile && r.setupApplied && r.elapsed >= r.graceUntil && !r.req.spawn.natural) {
                     if (inCombat) {
                         r.outSince = -1.0f;
                     } else if (r.reengages < kReengageMax) {
@@ -1167,6 +1157,7 @@ namespace MFO::SelfTest {
         }
 
         DevClassEquipTick(dt);   // card C5c
+        LightTick(dt);           // F5-R1: [light-follow], one line per follower, place and three hours of the day
         StrictTick(dt);          // M-1 S2: the strict rows' per-tick sampler (an attack edge lasts well under the 0.5 s step), before the followers are served
         StrictOrdersTick(dt);    // M-1 S3: the order rows, the same way
         RunsTick(dt);
@@ -1255,6 +1246,7 @@ namespace MFO::SelfTest {
         g_runRows.clear();
         g_gatedNoted.clear();
         g_spawnRef.clear();
+        g_spawnMore.clear();
         g_classOrphans.store(false);
         g_acks.clear();
         g_resetGeneration       = 0;

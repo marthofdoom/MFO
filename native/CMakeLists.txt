@@ -248,15 +248,24 @@ if(MFO_DEV_SELFTEST)
         selftest/Intruder.cpp
         selftest/Measure.cpp
         selftest/MeasureRays.cpp
+        selftest/TestsLight.cpp
+        selftest/TestsArea.cpp
+        selftest/TestsArmSearch.cpp
         selftest/Repeat.cpp
         selftest/StrictKit.cpp
         selftest/TestsStrict.cpp
         selftest/TestsStrictOrders.cpp
         selftest/TestsRuns.cpp
         selftest/TestsEquip.cpp
+        selftest/TestsFoeWatch.cpp
+        selftest/FoeWatch.cpp
+        selftest/TestsFoeProbe.cpp
+        selftest/FoeProbe.cpp
+        selftest/TestsMagickaDirect.cpp
         selftest/Setup.cpp
         apmf/DevCarrier.cpp
         apmf/DevHold.cpp
+        apmf/DevFoe.cpp
     )
     # The commit the [residue] lines name. Read at configure time; "unknown" outside a git checkout.
     execute_process(COMMAND git rev-parse --short=12 HEAD WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
