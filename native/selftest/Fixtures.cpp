@@ -15,9 +15,6 @@
 //     and those roads own their release. The one equip state the runner can leave behind is a taught
 //     spell still selected in a hand, which the cleanup deselects (Actor::DeselectSpell, the call
 //     Papyrus UnequipSpell makes; Loadout.cpp uses it for the same reason).
-//   * "stow" (arm.follower): HIS OWN weapons, put into the followers' MFO chest for the run by Papyrus RemoveItem (the chest's one road,
-//     logistics/Storage.cpp). The row is written before the move; the cleanup moves them back and keeps the row until HIS count is
-//     what it was (ArmCalc::JudgeStow). The test refuses to start them out when the chest already holds one of them.
 //   * The ledger is in the 'MFST' co-save, so a save taken mid-test carries it; the first tick after
 //     the load removes those orphans (Runner.cpp). A crash never saved anything newer than the last
 //     save, whose ledger matches its world.
@@ -25,10 +22,7 @@
 #include "selftest/SelfTest_internal.h"
 #include "selftest/FoeWatch.h"
 #include "selftest/FoeProbe.h"
-#include "selftest/ArmCalc.h"
 #include "MainThread.h"
-#include "Papyrus.h"
-#include "Forms.h"   // g_storageChest (the "stow" kind)
 #include "Runtime.h"
 #include "cast/Actuation.h"   // SummonLimitNow (86e3e89w7 S1: the summon run's limit lift)
 #include "cast/CostParity.h"   // Price: magickaLendCover sizes the lend by what he is really charged (field 1214c)
@@ -43,12 +37,6 @@
 
 namespace MFO::SelfTest {
 
-    int StowCount(RE::TESObjectREFR* a_ref, RE::TESBoundObject* a_obj) {   // MAIN THREAD, live
-        const auto counts = a_ref->GetInventoryCounts([a_obj](RE::TESBoundObject& o) { return &o == a_obj; }, a_ref == Forms::g_storageChest);
-        const auto it     = counts.find(a_obj);
-        return it == counts.end() ? 0 : std::max(0, it->second);
-    }
-
     RE::NiPoint3 SpawnPointFor(RE::Actor* a_follower) {
         auto pos = a_follower->GetPosition();
         const float base = a_follower->GetAngleZ();
@@ -58,10 +46,6 @@ namespace MFO::SelfTest {
     }
 
     namespace {
-        // A "stow" row's way back (MAIN THREAD only). Seconds on the steady clock; a row not looked at for 5 s starts again (a new try).
-        struct StowBack { double first = 0.0, seen = 0.0, sent = -1.0; bool gaveUp = false; };
-        std::map<std::pair<RE::FormID, RE::FormID>, StowBack> g_stowBack;   // {follower, weapon}
-
         // Spawned-hostile teardown state, per spawned ref (main thread only: PostFixtureCleanup's closure). See PostFixtureCleanup.
         struct FoeTeardown { int pass = 0; int disabledSeenPass = 0; };
         constexpr float kConcLendSeconds = 8.0f;   // magickaLendCover for a CONCENTRATION spell: seconds of channel the lend covers (its cost is per second)
@@ -480,6 +464,10 @@ namespace MFO::SelfTest {
             for (std::size_t i = 0; i < mine.size(); ++i) {
                 const auto& f     = mine[i];
                 if (f.kind == FixtureKind::Spawn) {   // needs no follower; handled FIRST. A raw runtime id can be reused after a load: check the base.
+                    if (f.testId == "arm.follower" && ArmSwordAway(f.form, static_cast<RE::FormID>(f.before), why.c_str())) {   // a sword, not an actor
+                        doneIdx.push_back(i);
+                        continue;
+                    }
                     auto* foe = RE::TESForm::LookupByID<RE::Actor>(f.form);
                     auto* bo  = foe ? foe->GetBaseObject() : nullptr;
                     if (!foe || !bo || bo->GetFormID() != static_cast<RE::FormID>(f.before)) {
@@ -494,6 +482,7 @@ namespace MFO::SelfTest {
                         const std::string nm = foe->GetName() ? foe->GetName() : "?";
                         auto              it = g_foeTeardown.find(f.form);
                         if (it == g_foeTeardown.end()) {
+                            if (f.testId == "arm.follower") ArmStandInDismiss(foe);
                             foe->StopCombat();
                             foe->Disable();
                             g_foeTeardown[f.form] = {};
@@ -591,40 +580,6 @@ namespace MFO::SelfTest {
                         spdlog::info("[selftest] fixture removed ({}): {:08X} MagickaRate {:.2f} of {:.2f} given back (modifier {:.2f} -> {:.2f})", why,
                                      f.follower, give, held, cur, after);
                     doneIdx.push_back(i);
-                } else if (f.kind == FixtureKind::Stow) {
-                    auto* obj = RE::TESForm::LookupByID<RE::TESBoundObject>(f.form);
-                    if (!obj) {
-                        spdlog::error("[selftest] fixture cleanup ({}): stowed weapon {:08X} no longer resolves -- dropped from the ledger", why, f.form);
-                        doneIdx.push_back(i);
-                        continue;
-                    }
-                    const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
-                    auto&        st  = g_stowBack[{ f.follower, f.form }];
-                    if (st.first <= 0.0 || now - st.seen > 5.0) st = { now, now, -1.0, false };
-                    st.seen = now;
-                    auto*      chest = Forms::g_storageChest;
-                    const int  cur   = StowCount(actor, obj);
-                    const auto step  = ArmCalc::JudgeStow({ f.before, cur, chest ? StowCount(chest, obj) : 0, now - st.first, st.sent < 0.0 ? -1.0 : now - st.sent });
-                    if (step.s == ArmCalc::Stow::Done) {
-                        spdlog::info("[selftest] fixture removed ({}): {:08X} has '{}' back from the MFO chest (count {}, before the test {})", why, f.follower,
-                                     FormName(f.form), cur, f.before);
-                        g_stowBack.erase({ f.follower, f.form });
-                        doneIdx.push_back(i);
-                    } else if (step.s == ArmCalc::Stow::GiveUp) {
-                        if (!st.gaveUp)
-                            spdlog::error("[selftest] fixture cleanup ({}): '{}' of {:08X} NOT back after {:.0f} s (his count {}, before {}, in the MFO chest {}): kept "
-                                          "in the ledger, asked again after a load", why, FormName(f.form), f.follower, now - st.first, cur, f.before,
-                                          chest ? StowCount(chest, obj) : -1);
-                        st.gaveUp = true;
-                    } else {
-                        if (step.s == ArmCalc::Stow::Send) {
-                            const bool sent = Papyrus::DispatchMoveItem(chest, obj, step.n, actor);
-                            spdlog::info("[selftest] fixture teardown ({}): {:08X} '{}' x{} asked back from the MFO chest{}", why, f.follower, FormName(f.form),
-                                         step.n, sent ? "" : " -- the call was NOT dispatched");
-                            st.sent = now;
-                        }
-                        pending = true;
-                    }
                 } else if (f.kind == FixtureKind::Hurt) {
                     auto* avo = actor->AsActorValueOwner();
                     const float want = f.added / 10.0f;

@@ -220,15 +220,10 @@ namespace {
         Check(TakeOf(true, none, none) == Take::Unknown && OwnedTaken(Take::Unknown) == -1, "arm: a sword nothing names is unknown, never unowned");
         Check(TakeOf(false, gone, gone) == Take::None && TakeOf(false, none, none) == Take::None, "arm: a sword somebody else carried off is not his");
 
-        const auto back = [](int a_before, int a_now, int a_in, double a_waited, double a_since) {
-            return JudgeStow({ a_before, a_now, a_in, a_waited, a_since });
-        };
-        Check(back(2, 2, 0, 0.5, -1.0).s == Stow::Wait, "stow: nothing is settled before the move out can have landed");
-        Check(back(2, 0, 2, 3.0, -1.0).s == Stow::Send && back(2, 0, 2, 3.0, -1.0).n == 2 && back(3, 1, 5, 3.0, -1.0).n == 2, "stow: what he misses is asked back, no more");
-        Check(back(2, 0, 2, 4.0, 1.0).s == Stow::Wait && back(2, 0, 2, 8.0, 4.0).s == Stow::Send, "stow: asked again only after a while");
-        Check(back(2, 2, 0, 3.0, 1.0).s == Stow::Done, "stow: back");
-        Check(back(1, 0, 0, 3.0, -1.0).s == Stow::Wait && back(1, 0, 0, 20.0, -1.0).s == Stow::GiveUp && back(1, 0, 1, 25.0, 9.0).s == Stow::GiveUp,
-              "stow, planted: a weapon that is not back is never called settled");
+        // THE PLANTED FAULT: a bounty rise that does not fail the run.
+        Check(BountyRose(0, 25) && !BountyRose(40, 40) && !BountyRose(40, 0) && !BountyRose(-1, 100), "arm: only a read rise counts");
+        Check(FolEndOf(BountyRose(0, 25), false) == FolEnd::Fail && FolEndOf(BountyRose(0, 25), true) == FolEnd::Fail, "arm, planted: a bounty rise fails");
+        Check(FolEndOf(false, true) == FolEnd::Retry && FolEndOf(false, false) == FolEnd::Info, "arm: without a rise the run is as it ended");
     }
 
     void Ledger() {
@@ -242,7 +237,7 @@ namespace {
         // The names dev saves already hold.
         Check(FixtureKindOf("item") == FixtureKind::Item && FixtureKindOf("spell") == FixtureKind::Spell && FixtureKindOf("spawn") == FixtureKind::Spawn &&
                   FixtureKindOf("hurt") == FixtureKind::Hurt && FixtureKindOf("lend") == FixtureKind::Lend && FixtureKindOf("lendp") == FixtureKind::LendP &&
-                  FixtureKindOf("norate") == FixtureKind::NoRegen && FixtureKindOf("stow") == FixtureKind::Stow,
+                  FixtureKindOf("norate") == FixtureKind::NoRegen,
               "ledger: the names on disk");
         Check(!FixtureKindOf("") && !FixtureKindOf("len") && !FixtureKindOf("lendpx"), "ledger: an unknown name is no kind");
     }

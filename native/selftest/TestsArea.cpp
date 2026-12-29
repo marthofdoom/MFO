@@ -226,6 +226,7 @@ namespace MFO::SelfTest {
             double              t0 = 0.0, nextT = 0.0;
             float               life = 0.0f, radius = 0.0f, lastAge = 0.0f, endAge = 0.0f;
             bool                measured = false;   // the place check is over; the circle is still followed
+            bool                asked = false;      // a foe he fought was inside the circle row's range at some look: the row's condition held
             AC::End             end = AC::End::Standing;
             double              endAt = 0.0;        // seconds after the cast
             AC::Circles         circles;            // every circle of his, the test's own first
@@ -301,6 +302,8 @@ namespace MFO::SelfTest {
             j->nextT = now + 0.25;
             const auto pos = a->GetPosition();
             if (!j->measured) j->trace.casterMoved = std::max(j->trace.casterMoved, pos.GetDistance(j->castAt));
+            if (a->IsInCombat())
+                if (const auto foe = a->GetActorRuntimeData().currentCombatTarget.get(); foe && foe->GetPosition().GetDistance(pos) <= kCastAtFoe) j->asked = true;
             FindCircles(*j, a, now);
             if (!j->trace.seen) {
                 if (now - j->t0 > kFindSec) { j->why = "no hazard of his was found in 5 s"; j->done = true; return; }
@@ -385,7 +388,8 @@ namespace MFO::SelfTest {
                 q.spells.push_back(circle);
                 q.magickaLendCover.push_back(circle);
                 q.fillMagicka = true;
-                q.rows.push_back({ Table::Combat, Vocab::kCondFoeWithinRange, Vocab::kActCastSelf, kCastAtFoe, circle, 0 });
+                // AHEAD of the attack row: an active Attack is opaque (cast/Fire.cpp), so a row below it is never read.
+                q.rows.insert(q.rows.begin(), { Table::Combat, Vocab::kCondFoeWithinRange, Vocab::kActCastSelf, kCastAtFoe, circle, 0 });
             }
         }
         Step StepLive(Ctx& c) {
@@ -416,10 +420,13 @@ namespace MFO::SelfTest {
                               : j.end == AC::End::Gone ? std::format("{:.1f}", j.endAt)
                               : j.end == AC::End::Never ? std::format("never(watched {:.0f})", j.endAt)
                               : std::format("lost@{:.1f}", j.endAt);
+            const int   casts  = AC::Casts(events, j.circles.Further());
+            // Never "0 casts" from a row that never held. A count is a LOWER LIMIT: a cast without an engine event, or a circle that replaced one, is missed.
+            const auto  castsText = casts == 0 && !j.asked ? std::string("not-asked") : std::format(">={}", casts);
             spdlog::info("[area-live] {:08X} end said={} casterMoved={:.0f} areaMoved={:.0f} age={:.1f} seen={} verdict={} gone={} casts={} events={} newCircles={}", c.id,
                          AC::kKindName[static_cast<std::size_t>(j.said.kind)], j.trace.casterMoved, j.trace.areaMoved, j.endAge, j.trace.seen ? 1 : 0,
                          v == AC::Live::Confirmed ? "confirmed" : v == AC::Live::Contradicted ? "contradicted" : v == AC::Live::NotSeen ? "not-seen" : "not-tested",
-                         gone, AC::Casts(events, j.circles.Further()), events, j.circles.Further());
+                         gone, castsText, events, j.circles.Further());
             switch (v) {
             case AC::Live::Confirmed: return Step::Pass(text);
             case AC::Live::Contradicted: return Step::Fail(text);

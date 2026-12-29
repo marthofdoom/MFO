@@ -113,7 +113,7 @@ Pick order is the order below. **Setup** is what the runner puts in place and re
 | `area.census` | F5-R2 (iaus-five plan) | none (out of combat, **peaceful**) | **INFO**: section 16.2, counts per kind | no spell record read = RETRY |
 | `area.live` | F5-R2, F5-P0 | a one-hander lent and equipped, two light spells and the circle lent (his row casts it at a near foe), a mudcrab; exclusive | a circle cast on him stays where it was cast while he walks 200 units; then it is followed to its end and his casts are counted (section 16.2) | FAIL: it moved with him; not seen, or he did not walk = RETRY; both circles changed by this load order = BLOCKED |
 | `arm.search` | F5-R3 (iaus-five plan) | what he holds (+ an iron sword or bow lent), a bandit whose weapons are taken off, one iron sword on the ground; exclusive | **INFO**: section 16.3, up to three trials | no trial counted = RETRY |
-| `arm.follower` | F5-P0 (iaus-five plan) | **essential or protected** follower with a weapon; his weapons put away in the MFO chest, two swords (one owned by a stranger), a mudcrab; exclusive | **INFO**: section 16.4, one `[arm-f]` line | not run, or out of the fight half the time = RETRY |
+| `arm.follower` | F5-P0 (iaus-five plan) | a follower to stand beside; a **stand-in** the test spawns and makes a teammate, without a weapon, two swords (one owned by a stranger), a mudcrab; no row | **INFO**: section 16.4, one `[arm-f]` line | FAIL: the player's bounty rose. RETRY: not run, or the stand-in out of the fight half the time |
 | `prog.perk_entries_unique` | 1dfcuabcrqq | none | no entry-point entry live more than once on two reads 2 s apart | FAIL: a duplicate, naming the worst perk |
 | `census.shape_ran` | bbf90fd | none | the shape census reached its totals line at load (`DevShapeCensus`: castable total > 0, buckets > 0) | INFO when `bSpellShapeCensus = 0`; FAIL if it is on and never finished |
 | `census.hidden_perk_ran` | 92604e0 | none | **INFO** with the counts (summaries, treePerksHeld of tree size, held-in-no-tree) once the census summary is logged: BRING THE LIST TO MARTH before card C2 | FAIL when `treePerksHeld = 0` (an invalid census); RETRY when no summary in 90 s |
@@ -367,7 +367,7 @@ The same dev DLL can put a follower into a class by hand: `[Debug] sDevClassEqui
 ## 16. The iaus-five probes (dev builds only)
 
 Measurements before followers are taught to use light, to respect lasting spell areas and to pick up a weapon
-(slices F5-R1 to R3 and F5-P0; all but `arm.follower` only watch). Each test runs once, ends by itself in under three minutes, and is picked before everything that repeats (`ProbeList.h`,
+(slices F5-R1 to R3 and F5-P0; all but `area.live` and `arm.follower` only watch). Each test runs once, ends by itself in under three minutes, and is picked before everything that repeats (`ProbeList.h`,
 `Repeat::Rank`), so one short session has them all. Pure rules in `LightCalc.h`, `AreaCalc.h`, `ArmCalc.h`; their rows and planted faults in
 `tools/iaus_harness/probe_rows.cpp` (run by `run.sh`). The numbers in the examples are made up; no Deck session has run yet.
 
@@ -427,9 +427,12 @@ walks away, and the circle's own reference is watched: the place is judged until
 nobody, so a later test could take one. `magicka.direct` waits until every circle of his is gone. Every radius in these lines is in units. The fight also
 gives the `fight=1` lines of `[light-why]`.
 
-**His own casts.** The circle is taught to him, his magicka is kept full, and a temp row casts it on himself whenever the foe is within 250 units. So the
+**His own casts.** The circle is taught to him, his magicka is kept full, and a temp row casts it on himself whenever the foe is within 250 units. That row stands above the attack row (an active Attack
+hides every row below it). The row and the lent spell are taken back on every end. So the
 `end` line says how often the claim road (or the direct road, which has its recast lock) casts it again in one fight. `casts=` = the larger of `events=`
-(the engine's spell-cast events of his, from 0.5 s after the test's own cast) and `newCircles=` (further circles of his seen in the world within 4000 units).
+(the engine's spell-cast events of his, from 0.5 s after the test's own cast) and `newCircles=` (further circles of his seen in the world within 4000 units). It is printed as `casts=>=N`, a **lower limit**: a cast that raises no
+spell-cast event, or a circle that replaced one before it was seen, is missed. `casts=not-asked`: none counted and at no look was a foe he fought within
+250 units, so the row never held and nothing can be said about a second cast.
 `gone=`: seconds from the test's cast until the first circle was deleted or disabled (or no longer resolved at the end of its life); `never(watched N)` =
 still there after 90 s; `lost@N` = no longer to be seen before its life was over (its cell left, or he went away): **not** a measured end; `not-seen`.
 A further cast may itself remove the first circle: read `gone=` with `casts=`.
@@ -441,7 +444,7 @@ A further cast may itself remove the first circle: read `gone=` with `casts=`.
 [area-live] 000A2C94 cast=000E0CCF said=fixed why=spawned-hazard radius=320 lasts=60
 [area-live] 000A2C94 area=FF00123A seen=0.3 lasts=60 radius=320 fromCaster=4
 [area-live] 000A2C94 another circle of his: FF00123B t=21.4 fromFirst=380
-[area-live] 000A2C94 end said=fixed casterMoved=412 areaMoved=0 age=8.2 seen=1 verdict=confirmed gone=60.1 casts=1 events=1 newCircles=1
+[area-live] 000A2C94 end said=fixed casterMoved=412 areaMoved=0 age=8.2 seen=1 verdict=confirmed gone=60.1 casts=>=1 events=1 newCircles=1
 ```
 
 ### 16.3 `arm.search` (`TestsArmSearch.cpp`), up to 2 min 45
@@ -467,27 +470,35 @@ having it, without footsteps and sounds; the `events=` line names them: that is 
 
 ### 16.4 `arm.follower` (`TestsArmSearch.cpp`), up to 1 min 30
 
-Does the game make a **follower** look for a weapon by himself, and would he take an owned one? Once. The follower under test (essential or protected,
-a weapon in his right hand) is in a fight with a mudcrab. All his playable weapons are moved into the followers' MFO chest (`MFO.esp` 0x919), then two
-iron swords are laid 150 to 450 units of walk from him, 200 apart: the nearer one is **owned by a stranger's base** (Skyrim.esm `0x0002D1FC`, nobody of it
-is there, no crime faction), the farther one by nobody. 40 s. Nothing steers him; he is healed all the time. **MFO's own roads are off** (`roadsOff=1`):
-a temp row that never fires puts him in exclusive mode (no rows, no IAUS, no logistics) and his equip claim is released; his next service claims it again.
+Does the game make a **teammate** without a weapon look for one, does he take the unowned sword, would he take the owned one? Once. **No follower of yours
+is asked to give anything up**: the test spawns a **stand-in** of its own (Skyrim.esm `0x000510C2`, a farm hand with no faction, weapon, script or package)
+beside the follower it was picked on, and no item of a real follower is moved, stored, dropped or changed.
 
-**His weapons come back on every end** (verdict, timeout, save, load, cell change, death, dismissal): each is a `stow` row of the fixture ledger, written
-before the move, kept in the co-save, and dropped only when HIS count is what it was. After a load of a save made during the run they are asked back
-before any other test starts. A **release** DLL does not read the ledger: do not keep a save made during the run. The swords are taken away at the end
-(one he holds too); a save made during the run keeps the lying ones. Not run (RETRY, nothing taken off him): a loose weapon within 2500 units, a copy of
-one of his weapons already in the chest, no two places for the swords. Returned weapons and then RETRY: the place has an owner (the unowned sword would
-be somebody's), his weapons would not come off.
+The stand-in is told "dismissed" first (`WaitingForPlayer` -1, `Followers.cpp` `IsEligibleFollower`), and only when that reads back he is made a teammate of
+the player with `Actor.SetPlayerTeammate` (nothing in MFO or the other tests makes a teammate). So MFO's roster, classes, storage, loot, equip and outfit
+roads do not take him (`roadsOff=1`; if the roster ever does, the run ends). He is made brave, he and the mudcrab are lent health, the mudcrab is set on him.
+Then two iron swords are laid 150 to 450 units of walk from him, 200 apart: the nearer one is **owned by a stranger's base** (Skyrim.esm `0x0002D1FC`,
+nobody of it is there, no crime faction), the farther one by nobody. Both carry the name `MFO test sword`. 40 s. Nothing steers him.
+
+**Gone on every end** (verdict, timeout, abort, stand-in or follower gone, cell change, and after a load of a save made during the run): the stand-in, both
+swords and the mudcrab are `spawn` rows of the fixture ledger. A sword is removed from a pack only by its name, never by its base form: your own iron
+swords stay. A **release** DLL does not read the ledger: do not keep a save made during the run (it would hold the stand-in, the swords and the mudcrab).
+Not run (RETRY): a loose weapon within 2500 units, no two places for the swords, the stand-in did not become a teammate or did not fight. Also RETRY, after
+the swords lay: the place has an owner (the unowned sword would be somebody's).
+
+**The bounty.** A teammate's theft is charged to **you** when you are seen. Your crime gold (all factions) is logged before and after on every end; a rise
+is a **FAIL**. -1 = not read (only 1.6.1170 / 1.6.1179 are verified for it). The bounty is not paid back by the test.
+
+**What this cannot tell:** what one of your own followers would do. His combat style, perks and packages are his; the stand-in has a farm hand's.
 
 One line. `took=` none / unowned / owned / both / unknown (he has a sword and nothing says which); `ownedTaken=` 1 / 0 / -1 (unknown). `setOff` is
 INFERRED from his feet (as in 16.3); `reach`, `had`, `swing` in seconds from the moment the swords lay there, `-1` = did not happen. `walk*` = the walk to
 each sword, `near*` = how near he came to it, `foeGap` = the foe's distance then. `inFight` = looks in combat of all looks. `ownedCrime=1` = the game
-itself calls taking the owned sword a crime. `stowed` = what was put away, `spells=1` = he had a spell in a hand (then he may rather cast than search),
-`by` = someone else who took a sword (0 = nobody), `note` = why the watch ended.
+itself calls taking the owned sword a crime. `standIn=1` = a stand-in, not a follower. `spells=1` = he had a spell in a hand (then he may rather cast than
+search), `by` = someone else who took a sword (0 = nobody), `note` = why the watch ended.
 
 ```
-[arm-f] 000A2C94 foe=FF001250 setOff=1.1 (inferred) took=unowned ownedTaken=0 reach=3.0 had=3.6 swing=5.2 walkUnowned=360 walkOwned=240 nearUnowned=44 nearOwned=190 foeGap=130 watched=5.3 inFight=52/52 roadsOff=1 ownedCrime=1 stowed=00013989x1 spells=0 by=00000000 valid=1 note=-
+[arm-f] FF001248 foe=FF001250 setOff=1.1 (inferred) took=unowned ownedTaken=0 reach=3.0 had=3.6 swing=5.2 walkUnowned=360 walkOwned=240 nearUnowned=44 nearOwned=190 foeGap=130 watched=5.3 inFight=52/52 roadsOff=1 ownedCrime=1 standIn=1 spells=0 by=00000000 bountyBefore=0 bountyAfter=0 valid=1 note=-
 ```
 
 ## 13. The Deck measuring session (dev builds only)

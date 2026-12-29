@@ -76,20 +76,10 @@ namespace MFO::SelfTest::ArmCalc {
     }
     [[nodiscard]] constexpr int OwnedTaken(Take a_t) { return a_t == Take::Owned || a_t == Take::Both ? 1 : a_t == Take::Unknown ? -1 : 0; }
 
-    // ── THE WAY BACK of a weapon put into the MFO chest for the run (Fixtures.cpp "stow"). Seconds. ──
-    inline constexpr double kStowSettle = 2.0;   // nothing is judged before: a move asked a moment ago has not landed
-    inline constexpr double kStowResend = 4.0;   // asked again after
-    inline constexpr double kStowGiveUp = 20.0;
-    enum class Stow : std::uint8_t { Wait, Send, Done, GiveUp };
-    struct StowIn { int before = 0, now = 0, inChest = 0; double waited = 0.0, sinceSent = -1.0; };   // sinceSent < 0 = not asked yet
-    struct StowStep { Stow s = Stow::Wait; int n = 0; };
-    [[nodiscard]] constexpr StowStep JudgeStow(const StowIn& a_in) {
-        if (a_in.waited < kStowSettle) return {};
-        const int missing = a_in.before - a_in.now;
-        if (missing <= 0) return { Stow::Done, 0 };
-        if (a_in.waited >= kStowGiveUp) return { Stow::GiveUp, 0 };
-        if (a_in.inChest > 0 && (a_in.sinceSent < 0.0 || a_in.sinceSent >= kStowResend)) return { Stow::Send, std::min(missing, a_in.inChest) };
-        return {};
-    }
+    // ── THE VERDICT of arm.follower. A teammate's theft is charged to the PLAYER, so a rise of his bounty fails the run however else it ended. ──
+    // Bounty = crime gold over all factions; -1 = not read (never taken for a rise).
+    [[nodiscard]] constexpr bool BountyRose(std::int64_t a_before, std::int64_t a_after) { return a_before >= 0 && a_after > a_before; }
+    enum class FolEnd : std::uint8_t { Fail, Retry, Info };
+    [[nodiscard]] constexpr FolEnd FolEndOf(bool a_rose, bool a_notJudged) { return a_rose ? FolEnd::Fail : a_notJudged ? FolEnd::Retry : FolEnd::Info; }
 
 }

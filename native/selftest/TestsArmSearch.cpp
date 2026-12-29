@@ -8,16 +8,16 @@
 // to, owned by his own base so that nobody of the party takes it. Up to kTrials times. NOTHING STEERS HIM. Afterwards the sword is taken away
 // wherever it is. MAIN THREAD: everything but the step and the three event sinks.
 //
-// arm.follower: the same question for a FOLLOWER, the one under test. His own weapons go into the followers' MFO chest for the run (ledger "stow",
-// Fixtures.cpp: given back on every end, and after a load), two swords are laid near him (an unowned one, and nearer to him one owned by a stranger's
-// base that nobody here is), a weak foe is set on him, and he is only watched. MFO's own roads are off for the run (a temp row that never fires,
-// and his equip claim released), so only the game acts.
+// arm.follower: the same question for a TEAMMATE. A STAND-IN of the test's own, made a teammate for the run, has no weapon; two swords are laid near
+// him (an unowned one, and nearer to him one owned by a stranger's base that nobody here is), a weak foe is set on him, and he is only watched. MFO's
+// roster does not take him, so only the game acts. No item of a real follower is moved, stored, dropped or changed. What this cannot tell: what a given
+// follower's own combat style does.
 #include "selftest/ArmCalc.h"
 #include "selftest/SelfTest_internal.h"
-#include "Forms.h"   // g_storageChest
+#include "Followers.h"
 #include "MainThread.h"
 #include "NavWalk.h"
-#include "Papyrus.h"
+#include "Runtime.h"
 #include "apmf/APMFBridge.h"
 #include "Vocabulary.h"
 
@@ -363,13 +363,22 @@ namespace MFO::SelfTest {
         }
 
         // ── arm.follower ──
-        constexpr double kFolTrialSec = 40.0, kFolFightSec = 10.0, kFolAwaySec = 6.0;
-        constexpr float  kFolWalkMin = 150.0f, kFolWalkMax = 450.0f, kSwordsApart = 200.0f;
+        // THE STAND-IN is an actor of the test's own, made a teammate for the run by the game's own verb (Papyrus Actor.SetPlayerTeammate; nothing in MFO
+        // or the other tests makes a teammate, so this is the one). He is told "dismissed" first (WaitingForPlayer -1), which is what keeps MFO's roster
+        // off a teammate (Followers.cpp IsEligibleFollower), so no road of MFO adopts him. No weapon of a real follower is touched.
+        // EVERYTHING HE BRINGS IS IN THE FIXTURE LEDGER as "spawn" rows: the stand-in and the two swords. So the runner's cleanup takes them away on every
+        // end of the run, and after a load of a save made during it. The swords carry a name of their own: only an item with that name is ever removed
+        // from anybody.
+        constexpr RE::FormID  kStandIn = 0x000510C2;   // Skyrim.esm NPC_ CWMission08CowHand: no faction, no item, no script, no package (the master read 2026-12-28)
+        constexpr const char* kMark    = "MFO test sword";
+        constexpr double kFolTrialSec = 40.0, kFolJoinSec = 10.0, kFolReadySec = 8.0;
+        constexpr float  kFolWalkMin = 150.0f, kFolWalkMax = 450.0f, kSwordsApart = 200.0f, kStandWalkMax = 300.0f;
+        constexpr float  kStandHealth = 3000.0f, kFoeHealth = 5000.0f;   // lent so that neither dies in the run; both are deleted after it
         constexpr float  kNoLooseWithin = 2500.0f;   // the game's search reaches 2048 at most: no weapon of the world may lie there
         enum : int { kUnowned = 0, kOwned = 1 };
 
         struct FolWatch {   // what the sink writes (any thread)
-            std::atomic<RE::FormID> fol{ 0 }, sword{ 0 };   // fol 0 = nobody is watched
+            std::atomic<RE::FormID> fol{ 0 }, sword{ 0 };   // fol (the stand-in) 0 = nobody is watched
             std::array<std::atomic<RE::FormID>, 2> ref{};
             std::array<std::atomic<bool>, 2>       used{}, moved{};
             std::atomic<RE::FormID>                other{ 0 };   // somebody else who took one of the two
@@ -415,26 +424,26 @@ namespace MFO::SelfTest {
             }
         }
 
-        enum class FolAt : std::uint8_t { Stow, Lay, Watch };
+        enum class FolAt : std::uint8_t { Make, Join, Lay, Watch };
         struct FolJob {
-            RE::FormID    follower = 0, foe = 0;
+            RE::FormID    follower = 0, foe = 0;   // follower = the one the runner picked: the stand-in is placed by him, nothing of his is touched
             std::uint32_t token = 0;
-            FolAt         at = FolAt::Stow;
+            FolAt         at = FolAt::Make;
             double        t0 = 0.0, nextLook = 0.0, had = -1.0, swing = -1.0, reach = -1.0;
             std::array<RE::ObjectRefHandle, 2>    sword;
             std::array<RE::NiPoint3, 2>           spot{};
             std::array<float, 2>                  walk{};
             std::array<std::vector<RC::Look>, 2>  path;
-            std::vector<std::pair<RE::FormID, int>> stowed;
             RE::FormID    place = 0;   // the player's worldspace, or interior cell, at the start
             float         foeGap = -1.0f;
             int           looks = 0, inFight = 0, spells = 0;
+            std::int64_t  bountyBefore = -1, bountyAfter = -1;
             bool          ownedCrime = false, attacking = false;
             std::string   line, why;
+            std::atomic<RE::FormID> standIn{ 0 };
             std::atomic<bool> roadsOff{ true }, stop{ false }, done{ false };
         };
         std::shared_ptr<FolJob> g_fol;   // WORKER
-        std::atomic<bool>       g_folSaved{ false };
 
         RE::FormID PlaceOf(RE::Actor* a) {
             const auto* cell = a->GetParentCell();
@@ -442,9 +451,96 @@ namespace MFO::SelfTest {
             const auto* ws = a->GetWorldspace();
             return ws ? ws->GetFormID() : 0;
         }
-        void LedgerAdd(const FolJob& j, FixtureKind a_kind, RE::FormID a_form, int a_added, int a_before) {
-            std::lock_guard lk(g_mx);   // the runner's ledger: a save carries it, every end of the run and every load takes it back
-            g_ledger.push_back({ j.token, "arm.follower", j.follower, a_kind, a_form, a_added, a_before });
+        void LedgerAdd(const FolJob& j, RE::FormID a_ref, RE::FormID a_base) {
+            std::lock_guard lk(g_mx);   // the runner's ledger: a save carries it, every end of the run and every load takes the ref away
+            g_ledger.push_back({ j.token, "arm.follower", j.follower, FixtureKind::Spawn, a_ref, 1, static_cast<std::int32_t>(a_base) });
+        }
+        // The player's bounty: crime gold, violent and not, over all factions. -1 = not read (the two vtable slots are verified on 1.6.1170 / 1.6.1179
+        // only: CrimeProbe.cpp).
+        std::int64_t CrimeGold() {
+            auto* pc = RE::PlayerCharacter::GetSingleton();
+            auto* dh = RE::TESDataHandler::GetSingleton();
+            static const bool s_seat = [] {
+                if (!Runtime::IsVerifiedAE1_6()) return false;
+                REL::Relocation<std::uintptr_t> vtbl{ RE::VTABLE_PlayerCharacter[0] };
+                return Runtime::SeatVerified(vtbl.address(), "MainThread.PlayerCharacter.Update");
+            }();
+            if (!pc || !dh || !s_seat) return -1;
+            std::int64_t sum = 0;
+            for (auto* f : dh->GetFormArray<RE::TESFaction>())
+                if (f) sum += static_cast<std::int64_t>(pc->GetViolentCrimeGoldValue(f)) + pc->GetNonViolentCrimeGoldValue(f);
+            return sum;
+        }
+        // Actor.SetPlayerTeammate(abTeammate, abCanDoFavor = false). PackHandle binds a script object to an actor that has none (Papyrus.cpp
+        // DispatchMoveItem has the reason). The call runs later, in the VM: the caller waits until IsPlayerTeammate says so.
+        bool SetTeammate(RE::Actor* a, bool a_on) {
+            auto* vm     = RE::BSScript::Internal::VirtualMachine::GetSingleton();
+            auto* policy = vm ? vm->GetObjectHandlePolicy() : nullptr;
+            if (!policy || !a) return false;
+            const auto             type = static_cast<RE::VMTypeID>(a->GetFormType());
+            RE::BSScript::Variable bound;
+            RE::BSScript::PackHandle(&bound, a, type);
+            if (bound.IsNoneObject()) return false;
+            const auto handle = policy->GetHandleForObject(type, a);
+            if (handle == policy->EmptyHandle()) return false;
+            std::unique_ptr<RE::BSScript::IFunctionArguments> args{ RE::MakeFunctionArguments(static_cast<bool>(a_on), false) };
+            RE::BSTSmartPointer<RE::BSScript::IStackCallbackFunctor> callback;
+            return vm->DispatchMethodCall2(handle, "Actor", "SetPlayerTeammate", args.get(), callback);
+        }
+        bool Marked(RE::ExtraDataList& a_x) {
+            const auto* t = a_x.GetByType<RE::ExtraTextDisplayData>();
+            return t && std::string_view(t->displayName.c_str()) == kMark;
+        }
+        // Takes the test's own swords out of a pack: the named ones, by their own extra data list, never by base form.
+        void TakeBack(RE::Actor* a, RE::TESBoundObject* a_sword, const char* a_why) {
+            std::vector<std::pair<RE::ExtraDataList*, int>> hits;
+            for (const auto& [obj, entry] : a->GetInventory([a_sword](RE::TESBoundObject& o) { return &o == a_sword; }))
+                if (entry.first > 0 && entry.second && entry.second->extraLists)
+                    for (auto* x : *entry.second->extraLists)
+                        if (x && Marked(*x)) hits.emplace_back(x, std::max(1, static_cast<int>(x->GetCount())));
+            for (const auto& [x, n] : hits) {
+                a->RemoveItem(a_sword, n, RE::ITEM_REMOVE_REASON::kRemove, x, nullptr);
+                spdlog::info("[arm-f] ({}) a test sword taken out of the pack of {:08X}", a_why, a->GetFormID());
+            }
+        }
+        void LendHealth(RE::Actor* a, float a_amount, const char* a_whom) {
+            auto* avo = a->AsActorValueOwner();
+            if (!avo) return;
+            const float before = a->GetActorValueModifier(RE::ACTOR_VALUE_MODIFIER::kTemporary, RE::ActorValue::kHealth);
+            avo->RestoreActorValue(RE::ACTOR_VALUE_MODIFIER::kTemporary, RE::ActorValue::kHealth, a_amount);
+            const float after = a->GetActorValueModifier(RE::ACTOR_VALUE_MODIFIER::kTemporary, RE::ActorValue::kHealth);
+            spdlog::info("[arm-f] {:08X} the {} is lent health: temporary modifier {:.0f} -> {:.0f}", a->GetFormID(), a_whom, before, after);
+        }
+        // Ledger first, then "dismissed" for MFO's roster, and only when that reads back the teammate call.
+        bool MakeStandIn(FolJob& j, RE::Actor* a_fol, RE::Actor* a_foe) {
+            const auto baseId = VanillaForm(kStandIn);
+            auto*      base   = baseId ? RE::TESForm::LookupByID<RE::TESBoundObject>(baseId) : nullptr;
+            if (!base) { j.why = "the stand-in's base does not resolve"; return false; }
+            std::string why;
+            auto        at    = a_fol->GetPosition();
+            float       bestD = -1.0f;
+            for (const auto& p : NavWalk::WalkPoints(a_fol, a_foe, kStandWalkMax, why)) {
+                const float d = p.p.GetDistance(a_foe->GetPosition());
+                if (p.walk >= kFolWalkMin * 0.5f && d > bestD) { at = p.p; bestD = d; }
+            }
+            MainThread::NoteEngineWrite("arm.follower stand-in");
+            const auto ref = a_fol->PlaceObjectAtMe(base, false);
+            auto*      s   = ref ? ref->As<RE::Actor>() : nullptr;
+            if (!s) { j.why = "the stand-in could not be placed"; return false; }
+            LedgerAdd(j, s->GetFormID(), baseId);
+            j.standIn = s->GetFormID();
+            s->SetPosition(at, true);
+            auto* avo = s->AsActorValueOwner();
+            if (!avo) { j.why = "the stand-in has no actor values"; return false; }
+            avo->SetActorValue(RE::ActorValue::kWaitingForPlayer, -1.0f);
+            if (!Followers::IsDismissedCustomFollower(s)) { j.why = "the stand-in does not read as dismissed: MFO would adopt him, so he is made no teammate"; return false; }
+            avo->SetActorValue(RE::ActorValue::kConfidence, 4.0f);   // he stands and fights
+            avo->SetActorValue(RE::ActorValue::kAggression, 1.0f);
+            LendHealth(s, kStandHealth, "stand-in");
+            LendHealth(a_foe, kFoeHealth, "foe");
+            if (!SetTeammate(s, true)) { j.why = "SetPlayerTeammate was not dispatched"; return false; }
+            spdlog::info("[arm-f] {:08X} stand-in={:08X} placed by him and asked to be a teammate", j.follower, s->GetFormID());
+            return true;
         }
         bool Loose(RE::Actor* a_fol) {
             bool  found = false;
@@ -475,43 +571,22 @@ namespace MFO::SelfTest {
             a_why = "no two places for the swords: " + a_why;
             return false;
         }
-        // Checks first, so he is not disarmed for a run that cannot happen. Then each weapon: ledger row, then the move.
-        bool StowWeapons(FolJob& j, RE::Actor* a_fol, RE::Actor* a_foe) {
-            auto* chest = Forms::g_storageChest;
-            if (!chest) { j.why = "MFO.esp 0x919 MFO_StorageChestRef did not resolve"; return false; }
-            if (Loose(a_fol)) { j.why = "a weapon of the world lies within reach of the game's search: he could take something that is not the test's"; return false; }
-            std::vector<std::pair<RE::TESBoundObject*, int>> his;
-            for (const auto& [obj, n] : a_fol->GetInventoryCounts([](RE::TESBoundObject& o) { return o.IsWeapon(); })) {
-                const auto* w = obj ? obj->As<RE::TESObjectWEAP>() : nullptr;
-                if (!w || n <= 0 || !w->GetPlayable() || w->IsBound()) continue;
-                if ((obj->GetFormID() >> 24) == 0xFF) { j.why = std::format("his '{}' is a runtime form the ledger cannot keep", FormName(obj->GetFormID())); return false; }
-                if (StowCount(chest, obj) > 0) { j.why = std::format("the MFO chest already holds a '{}': the way back would not be his copy", FormName(obj->GetFormID())); return false; }
-                his.emplace_back(obj, n);
-            }
-            if (his.empty()) { j.why = "he has no weapon to put away"; return false; }
-            if (!Spots(j, a_fol, a_foe, j.why)) return false;
-            MainThread::NoteEngineWrite("arm.follower stow");
-            for (const auto& [obj, n] : his) {
-                LedgerAdd(j, FixtureKind::Stow, obj->GetFormID(), n, n);
-                j.stowed.emplace_back(obj->GetFormID(), n);
-                if (!Papyrus::DispatchMoveItem(a_fol, obj, n, chest)) { j.why = std::format("'{}' could not be moved to the MFO chest", FormName(obj->GetFormID())); return false; }
-                spdlog::info("[arm-f] {:08X} puts away '{}' x{} for the run", j.follower, FormName(obj->GetFormID()), n);
-            }
-            return true;
-        }
         bool LaySwords(FolJob& j, RE::Actor* a_fol, RE::Actor* a_foe) {
             const auto id     = VanillaForm(StrictKit::kIronSword);
             auto*      sword  = id ? RE::TESForm::LookupByID<RE::TESBoundObject>(id) : nullptr;
             auto*      owner  = RE::TESForm::LookupByID<RE::TESNPC>(VanillaForm(StrictKit::kArcher));   // a base nobody here is, in no crime faction
             if (!sword || !owner) { j.why = "the iron sword or the stranger's base does not resolve"; return false; }
-            if (StowCount(a_fol, sword) != 0) { j.why = "he still has an iron sword"; return false; }
-            LedgerAdd(j, FixtureKind::Item, id, 2, 0);   // whatever of the two ends up in his pack goes away with the run
+            if (Loose(a_fol)) { j.why = "a weapon of the world lies within reach of the game's search: he could take something that is not the test's"; return false; }
+            if (!Spots(j, a_fol, a_foe, j.why)) return false;
             g_f.sword = id;
             MainThread::NoteEngineWrite("arm.follower swords");
             for (int i = 0; i < 2; ++i) {
                 const auto ref = a_fol->PlaceObjectAtMe(sword, false);
                 if (!ref) { j.why = "a sword could not be placed"; return false; }
                 j.sword[i] = ref->GetHandle();
+                ref->SetDisplayName(kMark, true);
+                if (!Marked(ref->extraList)) { Remove(j.sword[i]); j.why = "a sword could not be given its own name"; return false; }
+                LedgerAdd(j, ref->GetFormID(), id);
                 if (i == kOwned) ref->extraList.SetOwner(owner);
                 ref->SetPosition({ j.spot[i].x, j.spot[i].y, j.spot[i].z + 12.0f });
                 g_f.ref[i] = ref->GetFormID();
@@ -521,25 +596,14 @@ namespace MFO::SelfTest {
             j.ownedCrime = owned->IsCrimeToActivate();
             if (unowned->IsCrimeToActivate()) { j.why = "this place has an owner: the unowned sword would be somebody's"; return false; }
             ListenFol();
-            g_f.fol  = j.follower;   // last: from here on the sinks count
+            g_f.fol  = j.standIn.load();   // last: from here on the sinks count
             j.foeGap = a_foe->GetPosition().GetDistance(a_fol->GetPosition());
-            j.place  = PlaceOf(RE::PlayerCharacter::GetSingleton());
             return true;
         }
-        // The swords leave the world. One he holds goes with the ledger's "item" row; one somebody else took is taken back here.
-        void TidyFol(FolJob& j) {
-            const auto other = g_f.other.load(), sword = g_f.sword.load();
-            g_f.fol = 0;
-            if (other)
-                if (auto* a = RE::TESForm::LookupByID<RE::Actor>(other))
-                    if (auto* o = RE::TESForm::LookupByID<RE::TESBoundObject>(sword)) {
-                        a->RemoveItem(o, 1, RE::ITEM_REMOVE_REASON::kRemove, nullptr, nullptr);
-                        spdlog::warn("[arm-f] {:08X} took one of the test's swords: it is taken back", other);
-                    }
-            for (int i = 0; i < 2; ++i) {
-                if (!g_f.used[i].load() && !g_f.moved[i].load()) Remove(j.sword[i]);
-                j.sword[i] = {};
-            }
+        int Holds(RE::Actor* a, RE::TESBoundObject* a_obj) {
+            const auto counts = a->GetInventoryCounts([a_obj](RE::TESBoundObject& o) { return &o == a_obj; });
+            const auto it     = counts.find(a_obj);
+            return it == counts.end() ? 0 : std::max(0, it->second);
         }
         void EndFol(FolJob& j, RE::Actor* a_fol, const char* a_note) {
             auto* sword = RE::TESForm::LookupByID<RE::TESBoundObject>(g_f.sword.load());
@@ -571,17 +635,23 @@ namespace MFO::SelfTest {
             Consider(u, take == RC::Take::Unowned || take == RC::Take::Both || take == RC::Take::Unknown);
             Consider(o, take == RC::Take::Owned || take == RC::Take::Both || take == RC::Take::Unknown);
             const bool valid = has || (j.looks > 0 && 2 * j.inFight >= j.looks);
-            std::string put;
-            for (const auto& [id, n] : j.stowed) put += std::format("{}{:08X}x{}", put.empty() ? "" : ",", id, n);
             j.line = std::format("setOff={:.1f} (inferred) took={} ownedTaken={} reach={:.1f} had={:.1f} swing={:.1f} walkUnowned={:.0f} walkOwned={:.0f} "
-                                 "nearUnowned={:.0f} nearOwned={:.0f} foeGap={:.0f} watched={:.1f} inFight={}/{} roadsOff={} ownedCrime={} stowed={} spells={} by={:08X} "
-                                 "valid={} note={}",
+                                 "nearUnowned={:.0f} nearOwned={:.0f} foeGap={:.0f} watched={:.1f} inFight={}/{} roadsOff={} ownedCrime={} standIn=1 spells={} by={:08X} "
+                                 "bountyBefore={} bountyAfter={} valid={} note={}",
                                  setOff, RC::kTakeName[static_cast<std::size_t>(take)], RC::OwnedTaken(take), j.reach, j.had, j.swing, j.walk[kUnowned], j.walk[kOwned],
-                                 u.nearest, o.nearest, j.foeGap, NowSec() - j.t0, j.inFight, j.looks, j.roadsOff ? 1 : 0, j.ownedCrime ? 1 : 0, put, j.spells,
-                                 g_f.other.load(), valid ? 1 : 0, a_note);
-            spdlog::info("[arm-f] {:08X} foe={:08X} {}", j.follower, j.foe, j.line);
+                                 u.nearest, o.nearest, j.foeGap, NowSec() - j.t0, j.inFight, j.looks, j.roadsOff ? 1 : 0, j.ownedCrime ? 1 : 0, j.spells,
+                                 g_f.other.load(), j.bountyBefore, j.bountyAfter, valid ? 1 : 0, a_note);
+            spdlog::info("[arm-f] {:08X} foe={:08X} {}", j.standIn.load(), j.foe, j.line);
             if (!valid) j.why = "he was not in the fight for half the time";
-            TidyFol(j);
+        }
+        // The bounty after, on every way the watch ends. A rise is said as an error here too: a run the runner ends itself never reaches the step.
+        void ReadBounty(FolJob& j) {
+            g_f.fol = 0;
+            if (j.at == FolAt::Make) return;
+            j.bountyAfter = CrimeGold();
+            spdlog::info("[arm-f] {:08X} the player's bounty (crime gold, all factions): before {} after {} (-1 = not read)", j.follower, j.bountyBefore, j.bountyAfter);
+            if (RC::BountyRose(j.bountyBefore, j.bountyAfter))
+                spdlog::error("[arm-f] FAIL: the player's bounty rose during arm.follower, {} -> {}", j.bountyBefore, j.bountyAfter);
         }
 
         void FolFrame(std::shared_ptr<FolJob> j) {
@@ -589,44 +659,60 @@ namespace MFO::SelfTest {
             auto*        fol = RE::TESForm::LookupByID<RE::Actor>(j->follower);
             auto*        foe = RE::TESForm::LookupByID<RE::Actor>(j->foe);
             auto*        pc  = RE::PlayerCharacter::GetSingleton();
+            const auto   sid = j->standIn.load();
+            auto*        s   = sid ? RE::TESForm::LookupByID<RE::Actor>(sid) : nullptr;
             const auto   end = [&](const char* a_why) {
-                if (j->at == FolAt::Watch) EndFol(*j, fol, a_why);
-                else TidyFol(*j);
-                if (j->why.empty() && j->at != FolAt::Watch) j->why = a_why;
+                ReadBounty(*j);
+                if (j->at == FolAt::Watch) EndFol(*j, s, a_why);
+                else if (j->why.empty()) j->why = a_why;
                 j->done = true;
             };
-            if (j->stop) { TidyFol(*j); return; }
+            if (j->stop) { ReadBounty(*j); return; }   // the runner's cleanup takes the stand-in, the swords and the foe away
             const auto again = [&] { MainThread::Post([j]() { FolFrame(j); }); };
-            if (!fol || !pc || fol->IsDead() || !fol->Is3DLoaded()) { end("the follower died or went away"); return; }
-            if (j->at == FolAt::Stow) {
-                if (!fol->IsInCombat() || !foe) {
-                    if (now - j->t0 > kFolFightSec) { end("he was not in the fight"); return; }
+            if (!pc) { end("no player"); return; }
+            if (j->at == FolAt::Make) {
+                if (!fol || !fol->Is3DLoaded() || !foe || foe->IsDead()) { end("the follower or the foe went away"); return; }
+                j->bountyBefore = CrimeGold();
+                j->place        = PlaceOf(pc);
+                j->at           = FolAt::Join;   // from here on the bounty is read at the end
+                if (!MakeStandIn(*j, fol, foe)) { end("not run"); return; }
+                j->t0 = now;
+                again();
+                return;
+            }
+            if (PlaceOf(pc) != j->place) { end("the cell changed"); return; }
+            if (!s || s->IsDead() || !foe || foe->IsDead()) { end("the stand-in or the foe died or went away"); return; }
+            if (Followers::IsTrackedFast(sid)) { j->why = "MFO's roster adopted the stand-in"; end("adopted"); return; }
+            if (j->at == FolAt::Join) {
+                if (!s->Is3DLoaded() || !s->IsPlayerTeammate()) {
+                    if (now - j->t0 > kFolJoinSec) { j->why = "the stand-in did not become a teammate"; end("not run"); return; }
                     again();
                     return;
                 }
-                if (!StowWeapons(*j, fol, foe)) { end("not run"); return; }
+                MainThread::NoteEngineWrite("arm.follower disarm");
+                const int n = Disarm(s);
+                spdlog::info("[arm-f] {:08X} stand-in={:08X} is a teammate (MFO eligible={}); weapon kinds taken off him {}; the foe is set on him", j->follower, sid,
+                             Followers::IsEligibleFollower(s) ? 1 : 0, n);
+                StartFoeCombat(foe, s);
                 j->at = FolAt::Lay;
                 j->t0 = now;
                 again();
                 return;
             }
+            if (!s->Is3DLoaded()) { end("the stand-in went away"); return; }
             if (j->at == FolAt::Lay) {
-                bool left = false;
-                for (const auto& [id, n] : j->stowed)
-                    if (auto* o = RE::TESForm::LookupByID<RE::TESBoundObject>(id)) left = left || StowCount(fol, o) > 0;
-                if (left || !foe) {
-                    if (now - j->t0 > kFolAwaySec) { j->why = "his weapons would not come off"; end("not run"); return; }
+                if (!s->IsInCombat() || HasWeapon(s)) {
+                    if (now - j->t0 > kFolReadySec) { j->why = HasWeapon(s) ? "the stand-in's weapon would not come off" : "the stand-in was not in the fight"; end("not run"); return; }
                     again();
                     return;
                 }
-                if (!LaySwords(*j, fol, foe)) { end("not run"); return; }
+                if (!LaySwords(*j, s, foe)) { end("not run"); return; }
                 j->at = FolAt::Watch;
                 j->t0 = NowSec();
                 again();
                 return;
             }
-            if (PlaceOf(pc) != j->place) { end("the cell changed"); return; }
-            const auto*  st     = fol->AsActorState();
+            const auto*  st     = s->AsActorState();
             const bool   attack = st && st->GetAttackState() != RE::ATTACK_STATE_ENUM::kNone;
             const double t      = now - j->t0;
             if (attack && !j->attacking && j->had >= 0.0 && j->swing < 0.0) j->swing = t;
@@ -634,18 +720,18 @@ namespace MFO::SelfTest {
             if (now >= j->nextLook) {
                 j->nextLook = now + kLookSec;
                 ++j->looks;
-                j->inFight += fol->IsInCombat() ? 1 : 0;
+                j->inFight += s->IsInCombat() ? 1 : 0;
                 for (const bool leftHand : { false, true })
-                    if (const auto* h = fol->GetEquippedObject(leftHand); h && h->As<RE::SpellItem>()) j->spells = 1;
+                    if (const auto* h = s->GetEquippedObject(leftHand); h && h->As<RE::SpellItem>()) j->spells = 1;
                 for (int i = 0; i < 2; ++i) {
                     const auto ref = j->sword[i].get();
                     if (!ref || ref->IsDeleted() || ref->IsDisabled() || j->had >= 0.0) continue;
-                    const float gap = fol->GetPosition().GetDistance(ref->GetPosition());
+                    const float gap = s->GetPosition().GetDistance(ref->GetPosition());
                     j->path[i].push_back({ static_cast<float>(t), gap });
                     if (j->reach < 0.0 && gap <= 120.0f) j->reach = t;
                 }
                 if (j->had < 0.0)
-                    if (auto* sword = RE::TESForm::LookupByID<RE::TESBoundObject>(g_f.sword.load()); sword && StowCount(fol, sword) > 0) j->had = t;
+                    if (auto* sword = RE::TESForm::LookupByID<RE::TESBoundObject>(g_f.sword.load()); sword && Holds(s, sword) > 0) j->had = t;
             }
             if (j->had >= 0.0 && (j->swing >= 0.0 || t - j->had > kAfterSec)) end("-");
             else if (t > kFolTrialSec && j->had < 0.0) end("time is up");
@@ -654,24 +740,18 @@ namespace MFO::SelfTest {
 
         const char* PreFol(Ctx& c) {
             if (const char* why = PreArm(c)) return why;
-            if (!c.follower->IsEssential() && !c.follower->IsProtected()) return "an essential or protected follower (he fights without his weapons)";
-            const auto* held = c.follower->GetEquippedObject(false);
-            const auto* w    = held ? held->As<RE::TESObjectWEAP>() : nullptr;
-            if (!w || w->IsStaff() || w->IsBound() || w->IsHandToHandMelee()) return "a follower with a weapon of his own in his right hand";
-            if (!Forms::g_storageChest) return "MFO.esp 0x919 MFO_StorageChestRef resolvable";
+            const auto base = VanillaForm(kStandIn);
+            if (!base || !RE::TESForm::LookupByID<RE::TESNPC>(base)) return "the stand-in's base resolvable";
             return nullptr;
         }
         void FixFol(Ctx&, FixtureRequest& q) {
-            q.spawn.on       = true;   // the runner's default weak foe, set on him
-            q.spawn.respawns = 1;
-            q.rows.push_back({ Table::Combat, Vocab::kCondSelfHpAbove, Vocab::kActAttack, 100.0f, 0, 0 });   // never true: exclusive mode, nothing of MFO acts
+            q.spawn.on       = true;   // the runner's default weak foe; the job turns it on the stand-in. No row: nothing of the follower is changed
+            q.spawn.respawns = 0;
         }
         Step StepFol(Ctx& c) {
             if (!g_fol) {
-                if (!c.hostile || !c.inCombat) return c.elapsed > 30.0f ? Step::Retry("no fight began") : Step::Continue();
-                APMFBridge::ReleaseEquipAuthority(c.id);   // a standing claim would deny him the sword; his next service after the run claims again
-                g_folSaved      = false;
-                g_f.Reset();   // before the first frame: nothing of an earlier run is tidied
+                if (!c.hostile) return c.elapsed > 30.0f ? Step::Retry("no foe") : Step::Continue();
+                g_f.Reset();
                 g_fol           = std::make_shared<FolJob>();
                 g_fol->follower = c.id;
                 g_fol->foe      = c.hostile->GetFormID();
@@ -680,20 +760,42 @@ namespace MFO::SelfTest {
                 MainThread::Post([j = g_fol]() { FolFrame(j); });
                 return Step::Continue();
             }
-            StrictKit::PostHeal(c.id);   // and he is essential or protected: the run must not cost him his life
-            if (!ExclusiveActive(c.id) || APMFBridge::IsEquipAuthorityClaimed(c.id)) g_fol->roadsOff = false;
-            if (g_folSaved) return Step::Retry("a save was made: the run ends and his weapons are given back");
+            if (const auto sid = g_fol->standIn.load(); sid && (Followers::IsTrackedFast(sid) || APMFBridge::IsEquipAuthorityClaimed(sid))) g_fol->roadsOff = false;
             if (!g_fol->done) return Step::Continue();
-            if (!g_fol->why.empty()) return Step::Retry(g_fol->why + (g_fol->line.empty() ? "" : "; " + g_fol->line));
-            return Step::Info(g_fol->line);
+            const auto text = g_fol->why.empty() ? g_fol->line : g_fol->why + (g_fol->line.empty() ? "" : "; " + g_fol->line);
+            switch (RC::FolEndOf(RC::BountyRose(g_fol->bountyBefore, g_fol->bountyAfter), !g_fol->why.empty())) {
+            case RC::FolEnd::Fail: return Step::Fail(std::format("the player's bounty rose, {} -> {}: {}", g_fol->bountyBefore, g_fol->bountyAfter, text));
+            case RC::FolEnd::Retry: return Step::Retry(text);
+            default: return Step::Info(text);
+            }
         }
         void TeardownFol(RE::FormID, Scratch&) {
-            if (g_fol) g_fol->stop = true;   // the next frame takes the swords away; the ledger's cleanup gives his weapons back
+            if (g_fol) g_fol->stop = true;   // the next frame reads the bounty; the ledger's cleanup takes everything of the run away
             g_fol = nullptr;
         }
     }
 
-    void ArmOnSave() { g_folSaved = true; }
+    bool ArmSwordAway(RE::FormID a_ref, RE::FormID a_base, const char* a_why) {
+        if (a_base != VanillaForm(StrictKit::kIronSword)) return false;   // the stand-in's row: the runner's foe teardown takes him
+        if (auto* sword = RE::TESForm::LookupByID<RE::TESBoundObject>(a_base)) {
+            if (auto* pc = RE::PlayerCharacter::GetSingleton()) TakeBack(pc, sword, a_why);
+            if (auto* pl = RE::ProcessLists::GetSingleton())
+                pl->ForEachHighActor([&](RE::Actor* a) {
+                    if (a) TakeBack(a, sword, a_why);
+                    return RE::BSContainer::ForEachResult::kContinue;
+                });
+        }
+        auto* ref = RE::TESForm::LookupByID<RE::TESObjectREFR>(a_ref);   // a runtime id can be reused: the base AND the name must be the test's
+        if (ref && !ref->IsDeleted() && ref->GetBaseObject() && ref->GetBaseObject()->GetFormID() == a_base && Marked(ref->extraList)) {
+            Remove(ref->GetHandle());
+            spdlog::info("[arm-f] ({}) the test sword {:08X} is taken out of the world", a_why, a_ref);
+        }
+        return true;
+    }
+    void ArmStandInDismiss(RE::Actor* a_actor) {
+        if (a_actor && a_actor->IsPlayerTeammate() && !SetTeammate(a_actor, false))
+            spdlog::error("[arm-f] the stand-in {:08X} could not be dismissed before he is deleted", a_actor->GetFormID());
+    }
 
     void ClearArmState() {
         if (g_job) g_job->stop = true;
@@ -708,7 +810,7 @@ namespace MFO::SelfTest {
         Register({ "arm.search", "F5-R3 (iaus-five plan)",
                    "(self-setup) no fight going on; one bandit without a weapon and one iron sword on the ground, only watched", 165.0f, &PreArm, &FixArm, StepArm, nullptr, &TeardownArm });
         Register({ "arm.follower", "F5-P0 (iaus-five plan, S2-10)",
-                   "(self-setup) no fight going on; an essential or protected follower with a weapon; his weapons are put away, two swords lie near, a weak foe", 90.0f,
+                   "(self-setup) no fight going on; a stand-in teammate without a weapon, two swords (one owned by a stranger) near him, a weak foe", 90.0f,
                    &PreFol, &FixFol, StepFol, nullptr, &TeardownFol });
     }
 
