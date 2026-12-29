@@ -19,7 +19,6 @@
 #include "NavWalk.h"
 #include "Runtime.h"
 #include "apmf/APMFBridge.h"
-#include "Vocabulary.h"
 
 #include <array>
 #include <cmath>
