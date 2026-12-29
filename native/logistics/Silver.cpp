@@ -327,7 +327,8 @@ namespace MFO::Logistics {
 
         bool HasSilverRule(const FollowerState& a_state, bool a_enabledOnly) {
             for (const auto& g : a_state.combat())
-                if (g.actionOpcode == Vocab::kActEquipSilver && (g.enabled || !a_enabledOnly)) return true;
+                // act.exploit picks silver against the Unholy, so that row keeps and restocks it as a silver row does.
+                if ((g.actionOpcode == Vocab::kActEquipSilver || g.actionOpcode == Vocab::kActExploit) && (g.enabled || !a_enabledOnly)) return true;
             return false;
         }
 

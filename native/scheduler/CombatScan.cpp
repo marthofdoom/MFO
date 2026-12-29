@@ -139,8 +139,9 @@ namespace MFO::Scheduler {
 
             void Reject(const Eval::Choice& a_choice, std::string_view a_why) override {
                 if (!m_picks.empty()) {
+                    const bool out = ExploitRow::Stands(m_self, m_id, m_picks.front());   // one row, one spell: it is claimed or going, though the lap passed
                     m_picks.erase(m_picks.begin());
-                    if (a_why == "satisfied") m_picks.clear();   // silver won and is already in his hand: the row is met, as an equip row is
+                    if (out || a_why == "satisfied") m_picks.clear();   // satisfied: silver won and is already in his hand, the row is met, as an equip row is
                     if (!m_picks.empty()) return;
                 }
                 m_start = Rank::NextTableRow(a_choice.rank);
@@ -487,8 +488,9 @@ namespace MFO::Scheduler {
                     chain += std::format("{}{}({})", chain.empty() ? "" : ",",
                                          choice.rank, passWhy);
                     // G10: a skipped rule's "will not work" reason reaches the board (lastFailReason is otherwise written for the stopping rule only).
-                    // G9's "cooling down (Ns)" takes the same road.
-                    if (outcome.reason.starts_with("will not work:") || outcome.reason.starts_with(Cooldowns::kCoolingPrefix))
+                    // G9's "cooling down (Ns)" takes the same road, and an act.exploit row's "nothing to use" (only that row carries a note).
+                    if (outcome.reason.starts_with("will not work:") || outcome.reason.starts_with(Cooldowns::kCoolingPrefix) ||
+                        (op == Vocab::kActExploit && !choice.note.empty()))
                         a_src.NoteSkipReason(choice, outcome.reason);
                     a_src.Reject(choice, passWhy);
                     continue;
@@ -1544,6 +1546,8 @@ namespace MFO::Scheduler {
             if (unholyRuleEvaluated && (iaus || (!Eval::CurrentTargetIfTrackable(f) && CombatSense::FoeCount(f) > 0)))
                 silverKnownFalse = false;
         }
+        // act.exploit: a spell of that row still out at an Unholy foe keeps the silver in his hand until the cast ends.
+        if (silverKnownFalse && ExploitRow::CastingAtUnholy(f, id)) silverKnownFalse = false;
         // MFO-B55 FIX: a "known false" that came from a target-relative equip
         // rule reading a NULL / dead / non-hostile currentCombatTarget while the
         // follower's own group still has foes is NOT known -- demote it to

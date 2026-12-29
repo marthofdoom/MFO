@@ -5804,6 +5804,34 @@ static void MeasureStatsRows() {
         const auto plain = rank(notUnholy, any);
         Check(std::none_of(plain.picks.begin(), plain.picks.end(), [](const Exploit::Pick& p) { return p.silver; }),
               "exploit: silver is not offered against a foe it does nothing extra to");
+
+        // The allow-list: five spells clear the floor, three are offered.
+        Snapshot book = ExploitFight(-50.0f, 0.0f, true);
+        for (std::uint32_t i = 0; i < 3; ++i) {
+            SpellEntry e = book.book.entries[0];
+            e.form = 0xA00u + i;
+            book.book.entries.push_back(e);
+        }
+        const auto many = rank(book, mage);
+        show("five fitting spells", many);
+        Check(many.scored == 5 && many.picks.size() == 3 && many.cut.size() == 2, "exploit: only three spells are offered, so no fourth reaches the allow-list");
+
+        // One row, one spell: Firebolt and Ice Spike were offered; while one is out the row answers with it alone.
+        const std::vector<std::uint32_t> offered = { 0x900u, 0x800u };
+        const auto none = [](std::uint32_t) { return false; };
+        const auto spikeOut = [](std::uint32_t f) { return f == 0x800u; };
+        const auto fresh = [&]() { return rank(ExploitFight(-50.0f, 0.0f, true), mage); };
+        const auto here = Exploit::Answer(offered, spikeOut, none, fresh);
+        Check(here.held && here.picks.size() == 1 && here.picks[0].form == 0x800u, "exploit: a spell out at this foe is the row's only answer");
+        const auto moved = Exploit::Answer(offered, none, spikeOut, fresh);
+        Check(!moved.held && moved.picks.size() == 1 && moved.picks[0].form == 0x800u, "exploit: a spell out at another foe is the only one offered");
+        const auto wait = Exploit::Answer(offered, none, spikeOut, [&]() {
+            Exploit::Result r = fresh();
+            std::erase_if(r.picks, [](const Exploit::Pick& p) { return p.form == 0x800u; });
+            return r;
+        });
+        Check(wait.picks.empty() && wait.why != nullptr, "exploit: and none at all if it no longer fits");
+        Check(Exploit::Answer(offered, none, none, fresh).picks.size() == 2, "exploit: nothing out, the fresh ranking stands");
     }
 
 int main() {

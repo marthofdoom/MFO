@@ -5399,3 +5399,6 @@ two records near him after a load; or do not judge part c of a run started withi
 
 ### MFO-B1179 not graded (review-storage-meo-2.md Q6) weapons the player gave have no protection on the off-class storage and sale road
 "Player-given weapons have no protection on this road (older)." To check first: what PlayerGiven covers today, then a ruling by the owner.
+
+### MFO-B1180 SEV-4 (review-act-exploit.md F4, against c5705606) act.exploit: no per-lap cache of the snapshot
+"F4 ExploitRow.cpp:68: Gather + Generate per matched row, no per-lap cache (Generate twice when the foe fell to the top-foes cut). One follower per 133 ms tick. Fix: cache the snapshot per lap."
