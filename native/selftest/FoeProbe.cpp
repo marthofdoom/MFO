@@ -1,16 +1,17 @@
 // foe.probe's script and sampler (dev builds only; FoeProbe.h). A run: ONE spawned foe, one follower. The script asks Harbinger for the foe's
 // guard, power attack, pin or standing spot; the sampler writes what each of the two then does and what every hit costs.
 //
-// STEERING: only through apmf/DevFoe.cpp (Harbinger claims), only the run's own spawn (and in the pinned-guard and range probes the follower
-// under test). The one engine write here is the foe's stamina, filled up before each of his guards, so that every guard starts alike.
+// STEERING: only through apmf/DevFoe.cpp (Harbinger claims), only the run's own spawn. The follower's guard (pinned probe) is his own gambit
+// row, his stand (range probes) his own strict order: both from the test on the worker (TestsFoeProbe.cpp). The one engine write here is the foe's stamina, filled up before each of his guards, so that every guard starts alike.
 // CLAIMS: Leave() / End() / OnSave() / Clear() are the ways out and each releases everything (DevFoeReleaseAll) before anything else.
-// THREADS: all state here is MAIN THREAD, but g_progress (g_pmx, leaf) and the atomics.
-// TO ADD A PROBE: FoeProbeCalc.h kProbes, then a Drive* here. TO ADD A LINE: Emit(), and its format in Docs/SELFTEST.md section 16.
+// THREADS: all state here is MAIN THREAD, but g_progress and g_stands (g_pmx, leaf) and the atomics.
+// TO ADD A PROBE: FoeProbeCalc.h kProbes, then a Drive* here. TO ADD A LINE: Emit(), and its format in Docs/SELFTEST.md section 17.
 #include "selftest/FoeProbe.h"
 #include "selftest/FoeProbeCalc.h"
 #include "selftest/FoeWatch.h"
 #include "selftest/MeasureStats.h"
 #include "selftest/StrictJudge.h"   // AngleOff
+#include "apmf/APMFBridge.h"        // MoveOrderStands
 #include "apmf/DevFoe.h"
 #include "CombatSense.h"            // BodyRadius
 #include "MainThread.h"
@@ -122,13 +123,16 @@ namespace MFO::SelfTest::FoeProbe {
             RE::NiPoint3          spot{};
             double                t0 = 0.0, there = -1.0, drawAt = -1.0;
             std::string           nav, state;
+            RE::FormID            weapon = 0;         // the foe's, as of the last frame: the line is also written when he is gone or a load is on
+            int                   type = -1;
+            bool                  folStands = true;   // the follower's order stood in every frame that counts
             Spell                 s;
         };
         struct Run {
             std::uint32_t token = 0;
             const Row*    row = nullptr;
             RE::FormID    foe = 0, follower = 0, space = 0;
-            double        t0 = -1.0, contactAt = -1.0, lastT = 0.0;
+            double        t0 = -1.0, contactAt = -1.0, lastT = 0.0, foughtAt = -1.0;
             bool          said = false, loaded = false, held = false, done = false;
             int           pins = 0, stood = 0;
             std::string   skip;
@@ -150,6 +154,7 @@ namespace MFO::SelfTest::FoeProbe {
         std::atomic<bool>  g_saved{ false }, g_on{ false };
         std::mutex         g_pmx;   // LEAF
         Progress           g_progress;
+        std::uint32_t      g_stands = 0;   // the run whose follower stands under his order
 
         std::string Did(const Reaction& r) {
             return std::format("had={} first={} after={:.0f} n[swing={} power={} bash={} guard={} away={} cast={} shoot={}]", kDoName[r.began], kDoName[r.first], r.delay,
@@ -301,16 +306,16 @@ namespace MFO::SelfTest::FoeProbe {
                 auto* avo = a_foe->AsActorValueOwner();   // each guard starts with full stamina
                 if (const float lost = -a_foe->GetActorValueModifier(RE::ACTOR_VALUE_MODIFIER::kDamage, RE::ActorValue::kStamina); avo && lost > 0.0f)
                     avo->RestoreActorValue(RE::ACTOR_VALUE_MODIFIER::kDamage, RE::ActorValue::kStamina, lost);
-                return Br::DevFoeGuard(r.foe, kTune.guardSec, a_h);
+                return Br::DevFoeGuard(kTune.guardSec, a_h);
             });
             if (act == Act::Began) GuardOn(r, r.foeLook);
-            if (act == Act::Ended) { GuardOff(r, true, r.refusal); Br::DevFoeLower(r.foe); }
+            if (act == Act::Ended) { GuardOff(r, true, r.refusal); Br::DevFoeLower(); }
             r.done = r.cues.Done();
         }
         void DrivePower(Run& r) {
             const bool close = r.foeLook.b.dist <= kTune.powerDist;
             const Act  act   = Cue(r, "power-attack", close && r.foeLook.b.attack == 0, Foe::Busy(r.foeLook.b.attack),
-                                  [&](std::uint32_t& a_h) { return Br::DevFoePower(r.foe, r.follower, a_h); });
+                                  [&](std::uint32_t& a_h) { return Br::DevFoePower(r.follower, a_h); });
             if (act == Act::Began) {
                 if (r.blow.on && r.blow.busy && g_now - r.blow.t0 < 300.0) r.blow.cue = r.cueN;
                 else { r.cueWait = r.cueN; r.cueWaitAt = g_now; }
@@ -318,23 +323,23 @@ namespace MFO::SelfTest::FoeProbe {
             r.done = r.cues.Done() && !r.blow.on;
         }
         void DrivePinned(Run& r) {
-            const Act act = Cue(r, "follower-guard", r.folLook.b.attack == 0, true, [&](std::uint32_t& a_h) { return Br::DevFoeGuard(r.follower, kTune.shieldSec, a_h); });
-            if (act == Act::Began) GuardOn(r, r.folLook);
-            if (act == Act::Ended) { GuardOff(r, false, r.refusal); Br::DevFoeLower(r.follower); }
-            r.done = r.cues.Done();
+            // His guard is his own Block row's (TestsFoeProbe.cpp FixProbe); here it is only read.
+            const bool up = r.folLook.b.guard;
+            if (up && !r.guard.on) { ++r.cueN; GuardOn(r, r.folLook); }
+            if (!up && r.guard.on) GuardOff(r, false, "lowered");
+            r.done = g_now - r.contactAt >= kTune.pinnedSec * 1000.0;
         }
 
         // ── D: [probe-range], [probe-shot] ──
-        void RangeLine(Run& r, RE::Actor* a_foe, const char* a_end) {
+        void RangeLine(Run& r, const char* a_end) {   // reads no actor: a load ends runs too
             auto&       g    = r.range;
             auto&       s    = g.s;
             const auto  gap  = Calc::SpreadOf(s.gaps), hold = Calc::SpreadOf(s.holds);
             const float want = kRanges[g.at];
-            auto*       w    = WeaponOf(a_foe);
-            Emit("[probe-range] run={} want={:.0f} d={:.0f} there={} walk={:.0f} sec={:.1f} state={} weapon={:08X} type={} bow%={:.0f} shots={} casts={} melee={} first={:.0f} "
+            Emit("[probe-range] run={} want={:.0f} d={:.0f} there={} walk={:.0f} sec={:.1f} state={} folStands={} weapon={:08X} type={} bow%={:.0f} shots={} casts={} melee={} first={:.0f} "
                  "gap[n={} min={:.0f} med={:.0f} p90={:.0f}] draw[n={} min={:.0f} med={:.0f} p90={:.0f}] mp={:.0f} end={}",
                  r.token, want, s.ms > 0.0 ? s.d / s.ms : -1.0, g.there >= 0.0 ? 1 : 0, g.there < 0.0 ? -1.0 : g.there - g.t0, s.ms / 1000.0, g.state,
-                 w ? w->GetFormID() : 0u, w ? static_cast<int>(w->GetWeaponType()) : -1, s.ms > 0.0 ? 100.0 * s.bowMs / s.ms : 0.0, s.shots, s.casts, s.melee, s.first,
+                 g.folStands ? 1 : 0, g.weapon, g.type, s.ms > 0.0 ? 100.0 * s.bowMs / s.ms : 0.0, s.shots, s.casts, s.melee, s.first,
                  gap.n, gap.min, gap.med, gap.p90, hold.n, hold.min, hold.med, hold.p90, r.foeLook.mp, a_end);
             if (g.there >= 0.0) ++r.stood;
             g.on = false;
@@ -355,10 +360,12 @@ namespace MFO::SelfTest::FoeProbe {
         }
         void DriveRange(Run& r, RE::Actor* a_foe, RE::Actor* a_fol, double a_dt) {
             auto& g = r.range;
-            if (!r.held) {   // the follower stands still first: the distance is from him
-                r.held = true;
-                if (const auto no = Br::DevFoeStand(r.follower, r.folLook.pos, kTune.leash); !no.empty()) { Refused(r, "follower-stand", no, true); return; }
-                NextRange(r, a_foe, a_fol);
+            if (!r.held) {   // the follower stands still first: the distance is from him. The test's step sends his order (worker).
+                {
+                    std::lock_guard lk(g_pmx);
+                    r.held = g_stands == r.token;
+                }
+                if (r.held) NextRange(r, a_foe, a_fol);
                 return;
             }
             if (g.searching) {   // the nearest to the asked distance the follower has a clear line to; a few rays a frame
@@ -375,23 +382,25 @@ namespace MFO::SelfTest::FoeProbe {
                     g.on = g.walking = true;
                     g.spot = p;
                     g.t0   = g_now;
-                    if (const auto no = Br::DevFoeStand(r.foe, p, kTune.leash); !no.empty()) { Refused(r, "stand", no, true); NextRange(r, a_foe, a_fol); }
+                    if (const auto no = Br::DevFoeStand(p, kTune.leash); !no.empty()) { Refused(r, "stand", no, true); NextRange(r, a_foe, a_fol); }
                 }
                 return;
             }
             if (!g.on) return;
             bool holding = false;
-            g.state = Br::DevFoeStandState(r.foe, holding);
+            g.state = Br::DevFoeStandState(holding);
+            if (auto* w = WeaponOf(a_foe)) { g.weapon = w->GetFormID(); g.type = static_cast<int>(w->GetWeaponType()); }
             if (g.there < 0.0 && r.foeLook.pos.GetDistance(g.spot) <= kTune.thereDist) g.there = g_now;
             if (g.walking && (g.there >= 0.0 || g_now - g.t0 >= kTune.walkSec * 1000.0)) g.walking = false;
             if (!g.walking) {
                 auto& s = g.s;
                 s.ms += a_dt;
                 s.d += r.foeLook.b.dist * a_dt;
+                g.folStands = g.folStands && Br::MoveOrderStands(r.follower);
                 if (StrictKit::HeldKind(a_foe) == 1) s.bowMs += a_dt;
             }
             if (g_now - g.t0 >= kTune.rangeSec * 1000.0) {
-                RangeLine(r, a_foe, "time");
+                RangeLine(r, "time");
                 NextRange(r, a_foe, a_fol);
             }
         }
@@ -418,11 +427,11 @@ namespace MFO::SelfTest::FoeProbe {
         // ── the pin ── asked once he fights; an ended one is asked again (kTune.pins times at most)
         void Pin(Run& r) {
             std::uint32_t end = 0;
-            if (r.pins > 0 && Br::DevFoePinLive(r.foe, end)) return;
+            if (r.pins > 0 && Br::DevFoePinLive(end)) return;
             if (r.pins > kTune.pins) return;
             if (r.pins > 0) Emit("[probe-claim] run={} t={:.0f} verb=pin ended={} again={}", r.token, g_now, end, r.pins < kTune.pins ? 1 : 0);
             if (r.pins++ >= kTune.pins) return;
-            if (const auto no = Br::DevFoePin(r.foe, r.follower); !no.empty()) Refused(r, "pin", no, true);
+            if (const auto no = Br::DevFoePin(r.follower); !no.empty()) Refused(r, "pin", no, true);
         }
 
         void Publish(const Run& r, Exit a_exit) {
@@ -431,8 +440,9 @@ namespace MFO::SelfTest::FoeProbe {
             p.token   = r.token;
             p.t       = r.t0 < 0.0 ? 0.0f : static_cast<float>((g_now - r.t0) / 1000.0);
             p.over    = a_exit != Exit::None;
+            p.fights  = r.foughtAt >= 0.0 && g_now - r.foughtAt < 1000.0;
             p.skip    = r.skip;
-            p.counted = r.skip.empty() && (a_exit == Exit::End || a_exit == Exit::Timeout) && Counts(r.row->what, r.cues.Began(), static_cast<float>(guarded), r.stood);
+            p.counted = r.skip.empty() && Whole(a_exit) && Counts(r.row->what, r.cues.Began(), static_cast<float>(guarded), r.stood);
             p.stillborn = a_exit == Exit::FoeDead && Foe::Stillborn(g_now - r.t0, r.guardHits > 0 || r.contactAt >= 0.0);
             p.text    = std::format("{}: way out {}, {:.0f} s, {} cue(s) began, {} given up, {} blow(s) of the foe, {:.0f} s in his reach under a guard, {} distance(s) stood", r.row->text,
                                     kExitName[static_cast<std::size_t>(a_exit)], p.t, r.cues.Began(), r.cues.Lost(), r.blows, guarded, r.stood);
@@ -446,7 +456,7 @@ namespace MFO::SelfTest::FoeProbe {
             if (!g_run) return;
             Run& r = *g_run;
             GuardOff(r, r.row->what == What::Guard, kExitName[static_cast<std::size_t>(a_exit)]);
-            if (auto* foe = ActorOf(r.foe); foe && r.range.on) RangeLine(r, foe, kExitName[static_cast<std::size_t>(a_exit)]);
+            if (r.range.on) RangeLine(r, kExitName[static_cast<std::size_t>(a_exit)]);
             BlowLine(r);
             if (r.row->what == What::Pinned)
                 for (int i = 0; i < kHelds; ++i) {
@@ -481,10 +491,10 @@ namespace MFO::SelfTest::FoeProbe {
         switch (row->what) {
         case What::Guard:  r.cues = Cues(kTune.guards, { .restMs = ms(kTune.restSec), .longestMs = ms(kTune.guardSec) + 2000.0 }); break;
         case What::Power:  r.cues = Cues(kTune.powers, { .everyMs = ms(kTune.powerEverySec), .restMs = 500.0, .longestMs = 4000.0 }); break;
-        case What::Pinned: r.cues = Cues(kTune.shields, { .restMs = ms(kTune.freeSec), .longestMs = ms(kTune.shieldSec) + 2000.0 }); break;
+        case What::Pinned:
         case What::Range:  break;
         }
-        r.skip = Br::DevFoeOpen(a_foe, a_follower);
+        r.skip = Br::DevFoeOpen(a_foe);
         spdlog::info("[probe-run] begin run={} test={} foe={:08X} follower={:08X} natural=0 steered=1", a_token, a_testId, a_foe, a_follower);
     }
 
@@ -501,11 +511,16 @@ namespace MFO::SelfTest::FoeProbe {
         g_saved.store(true);   // first: the sampler asks nothing more
         (void)Br::DevFoeReleaseAll("saved");
     }
+    void FollowerStands(std::uint32_t a_token) {
+        std::lock_guard lk(g_pmx);
+        g_stands = a_token;
+    }
     void Clear() {
         Leave(Exit::Loaded, "load / revert");
         g_saved.store(false);
         g_lastOn = -1.0e9;
         std::lock_guard lk(g_pmx);
+        g_stands   = 0;
         g_progress = {};
     }
 
@@ -527,6 +542,9 @@ namespace MFO::SelfTest::FoeProbe {
         n.spaceChanged = (fol && SpaceOf(fol) != r.space) || (foeUp && SpaceOf(foe) != r.space);
         n.scriptDone   = r.done || !r.skip.empty();
         n.t            = static_cast<float>((a_nowMs - r.t0) / 1000.0);
+        const bool fights = foeUp && foe->IsInCombat() && foe->GetActorRuntimeData().combatController;
+        if (fights) r.foughtAt = a_nowMs;
+        n.combatOver   = FightOver(n.t, r.foughtAt < 0.0 ? -1.0f : static_cast<float>((r.foughtAt - r.t0) / 1000.0));
         n.timeout      = r.row->timeoutSec - 2.0f;   // before the runner's own bound: its onTimeout finds the run closed
         if (const Exit e = ExitOf(n); e != Exit::None) {
             Leave(e, r.skip.empty() ? "sampler" : "SKIPPED: " + r.skip);
@@ -540,7 +558,6 @@ namespace MFO::SelfTest::FoeProbe {
         r.foeLook        = LookAt(foe, fol);
         r.folLook        = LookAt(fol, foe);
         Hits(r);
-        const bool fights = foe->IsInCombat() && foe->GetActorRuntimeData().combatController;
         if (fights) Pin(r);
         if (r.contactAt < 0.0 && fights && (r.foeLook.b.dist <= kTune.contactDist || n.t >= kTune.contactSec)) r.contactAt = a_nowMs;
         if (!r.said && fights && (r.contactAt >= 0.0 || r.row->what == What::Range)) SayFoe(r, foe, fol);   // both are armed by now, and the IAUS override stands

@@ -1,6 +1,6 @@
 #pragma once
 // selftest/FoeProbeCalc.h -- the PURE part of foe.probe (dev builds only; TestsFoeProbe.cpp, FoeProbe.cpp, apmf/DevFoe.cpp; line formats in
-// Docs/SELFTEST.md section 16): the plan, the ten-minute bound, the claims' ledger, every way out of a run, the cue clock, the
+// Docs/SELFTEST.md section 17): the plan, the ten-minute bound, the claims' ledger, every way out of a run, the cue clock, the
 // reaction reader. No engine type: tools/iaus_harness/harness.cpp includes it and tables it.
 //
 // TO ADD A PROBE: a row in kProbes, its row in kRepeat (MeasureStats.h, target 1), and its script in FoeProbe.cpp Drive. TO RETUNE: kTune.
@@ -43,8 +43,7 @@ namespace MFO::SelfTest::Steer {
         float guardSec = 10.0f, restSec = 3.5f;   // Harbinger's longest hold is 10 s
         int   powers = 8;                // B: the cues, one every powerEverySec
         float powerEverySec = 6.0f;
-        int   shields = 4;               // C: the follower's guards
-        float shieldSec = 8.0f, freeSec = 4.0f;
+        float pinnedSec = 45.0f;         // C: the fight, from the contact on
         float rangeSec = 20.0f;          // D: one distance, the walk to it included
         float walkSec = 8.0f;            // D: ... which counts as arrived until then
         float leash = 64.0f, thereDist = 90.0f;   // D: the stand's radius; near enough to count as there
@@ -52,6 +51,9 @@ namespace MFO::SelfTest::Steer {
         float hitTailMs = 400.0f;        // a hit's cost is read this long after it
         float awayDist = 60.0f;          // he "steps away": this much farther than the nearest since the cue
         int   pins = 6;                  // the pin is asked again at most this often
+        float noFightSec = 15.0f;        // the fight has not begun this long after the spawn, or
+        float fightLostSec = 6.0f;       // ... he has not been in one for so long: over
+        float standWaitSec = 10.0f;      // D: the follower's own stand order must be taken by then (from his fight on)
     };
     inline constexpr Tune kTune{};
     inline constexpr float kRanges[] = { 600.0f, 150.0f, 1200.0f, 2000.0f };   // in this order: a short way first
@@ -61,6 +63,9 @@ namespace MFO::SelfTest::Steer {
         return nullptr;
     }
     [[nodiscard]] constexpr bool IsProbe(std::string_view a_id) { return a_id.starts_with("foe.probe_"); }
+    // What the precondition answers beside the runner's usual reasons (RunnerCalc.h Waits: the first passes by itself, the second never does).
+    inline constexpr const char* kWaitMelee = "waiting for a follower with a melee weapon (he goes first)";
+    inline constexpr const char* kSpentAll  = "the ten minutes of the foe.probe tests are used up";
     // May a run of at most a_timeout seconds start, a_spent seconds (wall clock, pauses between runs included) being used up already.
     [[nodiscard]] constexpr bool MayStart(float a_spent, float a_timeout) { return a_spent + kTune.gapSec + a_timeout <= kTune.maxSec; }
 
@@ -109,15 +114,22 @@ namespace MFO::SelfTest::Steer {
     }
 
     // ── THE WAYS OUT ── read each frame; the first that holds ends the run and releases every claim
-    enum class Exit : std::uint8_t { None, End, Timeout, FoeDead, FoeGone, FollowerDead, FollowerGone, CellChange, Saved, Loaded, Stopped, kCount };
-    inline constexpr const char* kExitName[] = { "none", "end", "timeout", "foe-dead", "foe-gone", "follower-dead", "follower-gone", "cell-change",
+    enum class Exit : std::uint8_t { None, End, Timeout, FoeDead, FoeGone, FollowerDead, FollowerGone, CellChange, CombatOver, Saved, Loaded, Stopped, kCount };
+    inline constexpr const char* kExitName[] = { "none", "end", "timeout", "foe-dead", "foe-gone", "follower-dead", "follower-gone", "cell-change", "combat-over",
                                                  "saved", "loaded", "stopped" };
     static_assert(std::size(kExitName) == static_cast<std::size_t>(Exit::kCount));
     struct Now {
         bool  scriptDone = false, foeDead = false, foeGone = false, followerDead = false, followerGone = false, spaceChanged = false, saved = false;
+        bool  combatOver = false;   // FightOver below
         bool  loaded = false, stopped = false;   // stopped: the runner ended the run (any verdict, an intruder, the follower dismissed)
         float t = 0.0f, timeout = 0.0f;
     };
+    // a_t: seconds since the run began; a_lastFight: when he was last seen in combat, on the same clock (< 0 = never yet).
+    [[nodiscard]] constexpr bool FightOver(float a_t, float a_lastFight) {
+        return a_lastFight < 0.0f ? a_t >= kTune.noFightSec : a_t - a_lastFight >= kTune.fightLostSec;
+    }
+    // The ways out whose data is whole up to there: Counts decides over them. After the others the run never counts.
+    [[nodiscard]] constexpr bool Whole(Exit a_e) { return a_e == Exit::End || a_e == Exit::Timeout || a_e == Exit::CombatOver; }
     [[nodiscard]] constexpr Exit ExitOf(const Now& n) {
         if (n.loaded) return Exit::Loaded;
         if (n.saved) return Exit::Saved;
@@ -128,6 +140,7 @@ namespace MFO::SelfTest::Steer {
         if (n.followerGone) return Exit::FollowerGone;
         if (n.spaceChanged) return Exit::CellChange;
         if (n.scriptDone) return Exit::End;
+        if (n.combatOver) return Exit::CombatOver;
         if (n.t >= n.timeout) return Exit::Timeout;
         return Exit::None;
     }

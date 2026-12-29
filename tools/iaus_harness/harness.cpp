@@ -33,6 +33,7 @@
 #include "selftest/EquipJudge.h"
 #include "selftest/FoeWatchCalc.h"  // foe.watch's pure parts
 #include "selftest/FoeProbeCalc.h"  // foe.probe's pure parts
+#include "selftest/RunnerCalc.h"    // Waits: foe.probe's own wait reasons
 #include "selftest/MeasureStats.h" // the Deck measuring build's pure parts (spread, line budget, pass rule, repeat plan)
 #include "../gpu/dllequiv/ViewOf.h"  // MFO-B1002: the kernel views' defaults against the host structs' (the one comparison, shared with the dllequiv fuzz)
 
@@ -5313,12 +5314,13 @@ static void FoeProbeRows() {
         const auto& t = P::kTune;
         const float a = t.contactSec + static_cast<float>(t.guards) * t.guardSec + static_cast<float>(t.guards - 1) * t.restSec,
                     b = t.contactSec + static_cast<float>(t.powers - 1) * t.powerEverySec + 4.0f,
-                    c = t.contactSec + static_cast<float>(t.shields) * t.shieldSec + static_cast<float>(t.shields - 1) * t.freeSec,
-                    d = static_cast<float>(std::size(P::kRanges)) * t.rangeSec;
-        row(a < P::kProbes[0].timeoutSec - 4.0f && b <= P::kProbes[2].timeoutSec - 0.5f && c < P::kProbes[3].timeoutSec - 4.0f && d < P::kProbes[4].timeoutSec - 4.0f,
+                    c = t.contactSec + t.pinnedSec,
+                    d = t.standWaitSec + static_cast<float>(std::size(P::kRanges)) * t.rangeSec;
+        row(a < P::kProbes[0].timeoutSec - 4.0f && b <= P::kProbes[2].timeoutSec - 0.5f && c < P::kProbes[3].timeoutSec - 4.0f && d <= P::kProbes[4].timeoutSec - 4.0f,
             "probe plan: each script fits its run's timeout");
         const int probe = C::PickRank("foe.probe_power", 0);
         row(C::PickRank("foe.watch_draugr", C::kRepeatTuning.rounds - 1) < probe && probe < C::PickRank("run.hide", 0), "pick order: foe.probe after foe.watch, before the hiding tests");
+        row(MFO::SelfTest::Waits(P::kWaitMelee) && !MFO::SelfTest::Waits(P::kSpentAll), "probe plan: waiting for a melee follower is a wait, the used-up ten minutes are not");
     }
     {
         struct Api {   // Harbinger's side: what stands
@@ -5336,15 +5338,14 @@ static void FoeProbeRows() {
             n.scriptDone = x == P::Exit::End;           n.foeDead      = x == P::Exit::FoeDead;      n.foeGone      = x == P::Exit::FoeGone;
             n.followerDead = x == P::Exit::FollowerDead; n.followerGone = x == P::Exit::FollowerGone; n.spaceChanged = x == P::Exit::CellChange;
             n.saved = x == P::Exit::Saved;              n.loaded       = x == P::Exit::Loaded;       n.stopped      = x == P::Exit::Stopped;
+            n.combatOver = x == P::Exit::CombatOver;
             if (x == P::Exit::Timeout) n.t = 70.0f;
-            Api       api{ { 11, 12, 13 }, { kFoe, kFol } };
+            Api       api{ { 11, 12 }, { kFoe } };
             P::Claims c;
             c.Open();
             (void)c.Add({ P::Verb::Pin, kFoe, 11 });
             (void)c.Add({ P::Verb::Stand, kFoe, 12 });
-            (void)c.Add({ P::Verb::Stand, kFol, 13 });
             (void)c.Add({ P::Verb::Guard, kFoe, 21 });
-            (void)c.Add({ P::Verb::Guard, kFol, 22 });
             const auto got = P::ExitOf(n);
             if (got != P::Exit::None) (void)P::ReleaseAll(c, api);
             const bool ok = got == x && api.claims.empty() && api.guards.empty() && c.Size() == 0;
@@ -5358,6 +5359,11 @@ static void FoeProbeRows() {
         run.t = 69.9f;
         run.timeout = 70.0f;
         row(P::ExitOf(run) == P::Exit::None, "probe claims: a running probe goes on");
+        row(!P::FightOver(14.9f, -1.0f) && P::FightOver(15.0f, -1.0f) && !P::FightOver(40.0f, 34.1f) && P::FightOver(40.0f, 34.0f),
+            "probe claims: a fight that never begins ends the run after 15 s, one that is lost after 6 s");
+        row(P::Whole(P::Exit::End) && P::Whole(P::Exit::Timeout) && P::Whole(P::Exit::CombatOver) && !P::Whole(P::Exit::Saved) && !P::Whole(P::Exit::Stopped) &&
+                !P::Whole(P::Exit::FoeDead) && !P::Whole(P::Exit::CellChange) && !P::Whole(P::Exit::Loaded),
+            "probe count: a run cut by a save, a load, the runner, a death or a cell change never counts");
         P::Claims c;
         c.Open();
         row(c.Add({ P::Verb::Guard, kFoe, 21 }) && c.Add({ P::Verb::Guard, kFoe, 22 }) && c.Size() == 1 && c.Find(P::Verb::Guard, kFoe) == 22 &&
