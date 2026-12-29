@@ -109,7 +109,7 @@ Pick order is the order below. **Setup** is what the runner puts in place and re
 | `run.backoff_order` / `run.flee_order` / `run.hide_order` | deck 12-22 F | as the row without `_order` | the same run with `bIausRunOrderRoad` open for him alone too (the INI switch is never written; the shipped default stays off) | as that row; a pass during which no strict order ever stood = RETRY; BLOCKED when move orders are not served |
 | `strict.deny_staff` | deck 12-22 S2 | any follower; a Staff of Firebolt and an iron sword lent; a melee foe; exclusive; needs Harbinger ABI 33 and an enforced ch.17 (else INFO; INFO too if he already carries that staff) | leg A 30 s: sword declared, staff on the deny list. Leg B 30 s: staff declared, denied at second 10. Lines read from APMF.log (`selftest/EquipJudge.h`) | FAIL: 2+ CombatNode refusals, a LOOP line, the staff in hand (leg B: still there 3 s after the deny), the seat ABSENT line, under 5 attack starts with the foe in reach. RETRY (2 redos): no 0x0F NO line, under 15 s of combat |
 | `strict.bow_quiver` | deck 12-22 S1 | any follower; hunting bow + 40 iron arrows lent; an archer foe; exclusive; same Harbinger needs | arrows left undeclared 2 s, then declared: leg 40 s; leg 2 (only when he had no iron arrows of his own) takes them down to 1 and gives 20 while worn | FAIL: the equip line has no count or count=1, or 20 s of clear lane with under 4 releases or a gap over 12 s. RETRY: clear lane under 80%, foe dead or closer than 250 half the leg, no equip line |
-| `light.point` | F5-R1 (iaus-five plan) | none but two light spells lent (out of combat, **peaceful**); any place | section 16: 95 of 100 comparisons of our light sum with the game's own value for the player within 2 points or 5% | FAIL: under 95 even if another line test is assumed. INFO: only the line test differs, no lamp in reach, or REFUSED on this game version |
+| `light.point` | F5-R1 (iaus-five plan) | none but two light spells lent (out of combat, **peaceful**); any place | section 16: 95 of 100 comparisons of our light sum with the game's own value for the player within 2 points or 5% | FAIL: under 95 even if another line test is assumed. INFO: only the line test differs, undecided (chance matches), not enough light here, or REFUSED on this game version |
 | `area.census` | F5-R2 (iaus-five plan) | none (out of combat, **peaceful**) | **INFO**: section 16.2, counts per kind | no spell record read = RETRY |
 | `area.live` | F5-R2 | a one-hander lent and equipped, two light spells lent, a mudcrab; exclusive | a circle cast on him stays where it was cast while he walks 200 units | FAIL: it moved with him; not seen, or he did not walk = RETRY; both circles changed by this load order = BLOCKED |
 | `arm.search` | F5-R3 (iaus-five plan) | what he holds (+ an iron sword or bow lent), a bandit whose weapons are taken off, one iron sword on the ground; exclusive | **INFO**: section 16.3, up to three trials | no trial counted = RETRY |
@@ -390,7 +390,12 @@ OUTDOORS only after something asked for his level (process +0x328). Everybody bu
 
 - `[light-cmp]`: at each refresh of the player's level, 100 times (90 s at most). Tolerance: 2 points or 5%, whichever is more. `frame=before`: the sum of
   our frame before the refresh was the nearer one. `otherLineTest=1`: some other answer to "which shadow lights and does the sun reach him" gives the
-  game's value, so only our line test (solid world geometry, from the lamp to the point) differs from the game's.
+  game's value, so only our line test (solid world geometry, from the lamp to the point) differs from the game's. It says 1 only when such a match is
+  unlikely by chance: the tolerance bands of all those answers cover a third at most of the range from 0 to the brightest of them. Otherwise (and
+  with more than 8 shadow lights in reach) `otherLineTest=chance`: the sample is **undecided**. `active` / `shadowLamps`: lamps and points of the
+  two light arrays (shadow lamps: the points that reach); `shares`: each shadow lamp as `points:reaches`.
+  A sample is **telling** when the lamps give at least twice the tolerance (and 5 points). Under 20 telling samples of the run: `not enough light here`
+  (INFO). PASS needs 95% of all samples AND of the telling ones.
 - `[light-grid]`: the light at 9 x 9 points, 150 units apart, half a body above the ground; `-` = no ground there.
 - `[light-follow]`: each follower's own level beside our sum, at the test and once per kind of place and three hours of the day through the session
   (looked at every 30 s, 96 lines a load). `age` = seconds since his level was refreshed (against the player's): a large one outdoors is a stale level.
@@ -399,7 +404,7 @@ OUTDOORS only after something asked for his level (process +0x328). Everybody bu
   for another reason. Out of combat from `light.point`, in a fight from `area.live`. `oocRoad=1`: the out-of-combat road would take it.
 
 ```
-[light-cmp] i=12 game=61.40 ours=60.92 agree=1 otherLineTest=0 lamps=4(48.1) shadow=1/2 ambient=12.8 sun=0.0 counted=1 frame=this
+[light-cmp] i=12 game=61.40 ours=60.92 agree=1 otherLineTest=0 active=2(30.0) shadowLamps=2(18.1) shadow=1/2 shares=18.1:1,9.4:0 ambient=12.8 sun=0.0 counted=1 frame=this
 [light-grid] y=-150 step=150 | 31 34 40 52 61 - - 18 15
 [light-follow] 000A2C94 where=indoors hour=21.4 game=33.0 age=0.8 npcSum=33.4 playerSum=30.1 agree=1 lamps=4 shadow=2 sneak=0
 [light-why] 000A2C94 spell=00043324 'Candlelight' to=00000014 player fight=0 delivery=self inBook=1 drop=0 road=0 oocRoad=0 stops=D1+D2
@@ -411,13 +416,13 @@ OUTDOORS only after something asked for his level (process +0x328). Everybody bu
 out of combat. `kind=`: **follows** (a cloak, or a stream round himself), **fixed** (a spawned hazard, a wall, a hazard where the shot lands, a rune),
 **instant** (a burst that is over at once), **unknown** with its reason in `why=` (`a-script-decides`, `cloak-without-a-radius`,
 `hazard-without-a-radius`, `spawned-hazard-record-missing`, `wall-without-a-ground-hazard`, `rune-without-a-radius`, `both-follows-and-fixed`). `radius` in
-units; for a cloak without an area it is the magnitude taken as feet (INFERRED). `lasts` in seconds, 0 = no lasting time in the records. All spells are
+units; for a cloak it is the magnitude as feet, the engine's reach (1.6.1170), and the area only without a magnitude. `lasts` in seconds, 0 = no lasting time in the records. All spells are
 counted (`count` lines), at most 40 / 60 / 15 / 40 are listed.
 `[use-kinds]`: every Alteration effect of those spells by what it is for; what fits no need is `rest:archetype=<number>`. At most 6 spells a line.
 
 `area.live`: Guardian Circle, else Circle of Protection, is cast on the follower (it helps, it harms nobody living), a mudcrab is placed so that he
 walks away, and the circle's own reference is watched until he is 200 units off. PASS: it did what its records say. **No cloak is cast**: the ones of the base
-game hurt what stands near; the census counts cloaks that harm nobody, so a later test could take one. The circle ends by its own time. The fight also
+game hurt what stands near; the census counts cloaks that harm nobody, so a later test could take one. The circle ends by its own time; `magicka.direct` waits until it is gone. Every radius in these lines is in units. The fight also
 gives the `fight=1` lines of `[light-why]`.
 
 ```
@@ -425,7 +430,7 @@ gives the `fight=1` lines of `[light-why]`.
 [area-census] count fixed:spawned-hazard=9
 [use-kinds] kind=armor spells=6 effects=6 harms=0 lasts=30-120 spell=0005AD5C,0005AD5D
 [area-live] 000A2C94 cast=000E0CCF said=fixed why=spawned-hazard radius=320 lasts=60
-[area-live] 000A2C94 area=FF00123A seen=0.3 lasts=60 radius=15 fromCaster=4
+[area-live] 000A2C94 area=FF00123A seen=0.3 lasts=60 radius=320 fromCaster=4
 [area-live] 000A2C94 end said=fixed casterMoved=412 areaMoved=0 age=8.2 seen=1 verdict=confirmed
 ```
 
@@ -574,7 +579,7 @@ Does `CastSpellImmediate` charge the follower itself, so that MFO's hand deducti
 through that road (`Actuation::CastSelfDirect`) and reads his magicka. It measures and judges nothing: PASS = every sample is there.
 
 **Needs.** An essential or protected follower, out of combat, on foot. He is exclusive (one temp attack row, which never fires out of combat) and is himself the
-harmless target. Picked right before `foe.watch_*`; about 70 s.
+harmless target. Picked right before `foe.watch_*`; about 70 s. It waits while `area.live`'s helping circle may still stand (it would heal him and bill the cast).
 
 **Set-up.** Spells: Fast Healing (fire and forget) and Healing (concentration) of Skyrim.esm when they still are self heals of that kind in this game, else one of his
 own; lent if he does not know them. His magicka is lent up to the price (`magickaLendCover`) and filled before each trial, regeneration is held off (a

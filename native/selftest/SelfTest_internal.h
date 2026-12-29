@@ -263,6 +263,7 @@ namespace MFO::SelfTest {
     void                         ClearLightState();        // ClearTestState
     void                         RegisterArea();           // TestsArea.cpp: area.census, area.live
     void                         ClearAreaState();         // ClearTestState
+    [[nodiscard]] bool           AreaCircleUp();           // area.live's helping circle may still stand (TestsArea.cpp)
     void                         RegisterArmSearch();      // TestsArmSearch.cpp: arm.search
     void                         ClearArmState();          // ClearTestState
     void                         RegisterStrict();     // TestsStrict.cpp: strict.stand_bow / stand_melee / keep / release / free (called from RegisterAll, after RegisterCarrier)

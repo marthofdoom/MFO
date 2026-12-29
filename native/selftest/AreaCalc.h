@@ -23,7 +23,7 @@ namespace MFO::SelfTest::AreaCalc {
         bool  groundHazard = false;   // an impact hazard that drops to the ground, or a hazard its explosion places
         bool  explosion = false;      // an explosion that carries damage or an enchantment
         float area = 0.0f;            // the effect's own area
-        float cloakReach = 0.0f;      // a cloak's magnitude taken as feet (INFERRED: the record's area is mostly 0)
+        float cloakReach = 0.0f;      // a cloak's magnitude as feet: the engine's reach (READ 1.6.1170, CloakEffect update 0x5B5670: magnitude x 21.33)
         float hazardRadius = 0.0f, explosionRadius = 0.0f;
         float duration = 0.0f;        // seconds
         float hazardLife = 0.0f;      // seconds, 0 = none of its own
@@ -42,7 +42,7 @@ namespace MFO::SelfTest::AreaCalc {
 
     [[nodiscard]] inline Answer OfEffect(const SpellIn& a_s, const Fx& a_f) {
         if (a_f.cloak) {
-            const float r = a_f.area > 0.0f ? a_f.area : a_f.cloakReach;
+            const float r = a_f.cloakReach > 0.0f ? a_f.cloakReach : a_f.area;   // the engine reaches by the magnitude, not by the area
             return r > 0.0f ? Answer{ Kind::Follows, "cloak", r, a_f.duration } : Answer{ Kind::Unknown, "cloak-without-a-radius", 0.0f, a_f.duration };
         }
         const float life = a_f.hazardInherits || !(a_f.hazardLife > 0.0f) ? a_f.duration : a_f.hazardLife;
@@ -93,6 +93,11 @@ namespace MFO::SelfTest::AreaCalc {
         if (a_said == Kind::Fixed) return stayed ? Live::Confirmed : Live::Contradicted;
         if (a_said == Kind::Follows) return went ? Live::Confirmed : Live::Contradicted;
         return Live::NotTested;
+    }
+
+    // Seconds a placed area has left: its own lifetime, else the records' duration, less its age. 0 = over.
+    [[nodiscard]] inline float SecondsLeft(float a_lifetime, float a_recordSec, float a_age) {
+        return std::max(0.0f, (a_lifetime > 0.0f ? a_lifetime : a_recordSec) - a_age);
     }
 
     // ── [use-kinds]: what an Alteration effect is for ──

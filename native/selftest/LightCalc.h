@@ -49,51 +49,82 @@ namespace MFO::SelfTest::LightCalc {
 
     // TOLERANCE: 2 points of light or 5% of the game's value, whichever is more (a flickering flame moves between two frames).
     inline constexpr float kAbsTol = 2.0f, kRelTol = 0.05f;
+    [[nodiscard]] inline float Tolerance(float a_game) { return std::max(kAbsTol, kRelTol * std::fabs(a_game)); }
     [[nodiscard]] inline bool Agree(float a_ours, float a_game) {
-        return std::isfinite(a_ours) && std::isfinite(a_game) && std::fabs(a_ours - a_game) <= std::max(kAbsTol, kRelTol * std::fabs(a_game));
+        return std::isfinite(a_ours) && std::isfinite(a_game) && std::fabs(a_ours - a_game) <= Tolerance(a_game);
     }
 
     // When they do not agree: is there ANY choice of "this shadow light reaches him" / "the sun reaches him" that gives the game's value? Then the
-    // formula holds and only our line test differs from the game's. More than kMaxChoice shadow lights in reach are not searched (false).
+    // formula may hold and only our line test differ from the game's. But with many choices nearly ANY value is matched, so a match counts (Rare)
+    // only when the choices' tolerance bands cover at most kChance (a third: one shadow lamp and the sun stay under it) of the range from dark to the
+    // brightest choice; else it says nothing (Chance).
+    // More than kMaxChoice shadow lights in reach are not searched (Chance).
     inline constexpr std::size_t kMaxChoice = 8;
-    [[nodiscard]] inline bool SomeLineTestAgrees(std::span<const Lamp> a_lamps, const Sun& a_sun, float a_game) {
+    inline constexpr float       kChance = 1.0f / 3.0f;
+    enum class Other : std::uint8_t { None, Rare, Chance };
+    [[nodiscard]] inline Other OtherLineTest(std::span<const Lamp> a_lamps, const Sun& a_sun, float a_game) {
         float       rest = 0.0f, opt[kMaxChoice + 1] = {};
         std::size_t n = 0;
         for (const Lamp& l : a_lamps) {
             const float v = 100.0f * Share(l);
             if (l.array == Array::Active) { rest += v; continue; }
             if (!(v > 0.0f)) continue;
-            if (n >= kMaxChoice) return false;
+            if (n >= kMaxChoice) return Other::Chance;
             opt[n++] = v;
         }
         rest += 100.0f * a_sun.ambient / 3.0f;
         opt[n++] = 100.0f * a_sun.scale * a_sun.direct / 3.0f;
-        for (std::uint32_t mask = 0; mask < (1u << n); ++mask) {
+        float             value[1u << (kMaxChoice + 1)];
+        const std::size_t all = std::size_t{ 1 } << n;
+        bool              agrees = false;
+        for (std::size_t mask = 0; mask < all; ++mask) {
             float v = rest;
             for (std::size_t i = 0; i < n; ++i)
-                if (mask & (1u << i)) v += opt[i];
-            if (Agree(v, a_game)) return true;
+                if (mask & (std::size_t{ 1 } << i)) v += opt[i];
+            value[mask] = v;
+            agrees = agrees || Agree(v, a_game);
         }
-        return false;
+        if (!agrees) return Other::None;
+        std::sort(value, value + all);
+        const float tol = Tolerance(a_game), top = value[all - 1] + tol;
+        float       covered = 0.0f, upTo = 0.0f;
+        for (std::size_t i = 0; i < all; ++i) {
+            const float lo = std::max(upTo, value[i] - tol), hi = value[i] + tol;
+            if (hi > lo) covered += hi - lo;
+            upTo = std::max(upTo, hi);
+        }
+        return covered <= kChance * top ? Other::Rare : Other::Chance;
     }
 
-    // THE VERDICT over the samples. A sample is TELLING when a lamp gives at least 5 points: a place with none only tests the sun's part.
-    inline constexpr int   kSamples = 100, kFewest = 60;
+    // THE VERDICT over the samples. A sample is TELLING when the lamps give at least twice the tolerance (and kTelling points): with less, a
+    // skipped lamp array would still agree. Fewer than kTellingFewest of them: there is not enough light here to say anything (Dim). A sample
+    // only a CHANCE match explains is undecided: it neither holds the sum nor refutes it.
+    inline constexpr int   kSamples = 100, kFewest = 60, kTellingFewest = 20;
     inline constexpr float kTelling = 5.0f, kNeed = 0.95f;
-    struct Tally { int n = 0, agree = 0, lineOnly = 0, telling = 0, tellingAgree = 0; };
-    inline void Count(Tally& a_t, bool a_agree, bool a_lineOnly, bool a_telling) {
+    [[nodiscard]] inline bool Telling(float a_lamps, float a_game) { return a_lamps >= std::max(kTelling, 2.0f * Tolerance(a_game)); }
+    struct Tally { int n = 0, agree = 0, lineOnly = 0, undecided = 0, telling = 0, tellingAgree = 0, tellingLine = 0, tellingUndecided = 0; };
+    inline void Count(Tally& a_t, bool a_agree, Other a_other, bool a_telling) {
+        const bool line = !a_agree && a_other == Other::Rare, open = !a_agree && a_other == Other::Chance;
         ++a_t.n;
         a_t.agree += a_agree ? 1 : 0;
-        a_t.lineOnly += !a_agree && a_lineOnly ? 1 : 0;
+        a_t.lineOnly += line ? 1 : 0;
+        a_t.undecided += open ? 1 : 0;
         a_t.telling += a_telling ? 1 : 0;
         a_t.tellingAgree += a_telling && a_agree ? 1 : 0;
+        a_t.tellingLine += a_telling && line ? 1 : 0;
+        a_t.tellingUndecided += a_telling && open ? 1 : 0;
     }
-    enum class End : std::uint8_t { Few, Holds, LineTest, Wrong };
+    enum class End : std::uint8_t { Few, Dim, Holds, LineTest, Undecided, Wrong };
     [[nodiscard]] inline End Judge(const Tally& a_t) {
         if (a_t.n < kFewest) return End::Few;
-        const float n = static_cast<float>(a_t.n);
-        if (static_cast<float>(a_t.agree) >= kNeed * n) return End::Holds;
-        if (static_cast<float>(a_t.agree + a_t.lineOnly) >= kNeed * n) return End::LineTest;
+        if (a_t.telling < kTellingFewest) return End::Dim;
+        const auto meets = [&](int a_all, int a_telling) {   // of all samples AND of the telling ones
+            return static_cast<float>(a_all) >= kNeed * static_cast<float>(a_t.n) && static_cast<float>(a_telling) >= kNeed * static_cast<float>(a_t.telling);
+        };
+        if (meets(a_t.agree, a_t.tellingAgree)) return End::Holds;
+        const int line = a_t.agree + a_t.lineOnly, tline = a_t.tellingAgree + a_t.tellingLine;
+        if (meets(line, tline)) return End::LineTest;
+        if (meets(line + a_t.undecided, tline + a_t.tellingUndecided)) return End::Undecided;
         return End::Wrong;
     }
 

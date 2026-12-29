@@ -39,7 +39,7 @@ namespace {
             for (int i = 0; i < kSamples; ++i) {
                 const std::vector<Lamp> skipped{ active };
                 const float             v = Level(skipped, sun);
-                Count(t, Agree(v, game), SomeLineTestAgrees(skipped, sun, game), true);
+                Count(t, Agree(v, game), OtherLineTest(skipped, sun, game), true);
             }
             Check(Judge(t) == End::Wrong, "light, planted: a run with one array skipped is judged Wrong");
         }
@@ -47,8 +47,16 @@ namespace {
         hidden.reaches = false;
         const std::vector<Lamp> ours{ active, hidden };
         Check(Near(Level(ours, sun), 95.0f), "light: a shadow lamp with no line to him gives nothing");
-        Check(SomeLineTestAgrees(ours, sun, game), "light: another line test would explain it");
-        Check(!SomeLineTestAgrees(ours, sun, 200.0f), "light: no line test explains 200");
+        Check(OtherLineTest(ours, sun, game) == Other::Rare, "light: another line test would explain it");
+        Check(OtherLineTest(ours, sun, 200.0f) == Other::None, "light: no line test explains 200");
+        {
+            // Eight shadow lamps of 7.5 to 60 points: their choices lie so close that any value is matched. Said to be chance, not a match.
+            std::vector<Lamp> many;
+            for (int i = 1; i <= 8; ++i) many.push_back({ 1.5f, 0.2f * static_cast<float>(i), 100.0f, 50.0f, true, Array::Shadow, false });
+            Check(OtherLineTest(many, sun, 150.0f) == Other::Chance, "light: with many shadow lamps a match is chance");
+            many.push_back(many.front());
+            Check(OtherLineTest(many, sun, 1000.0f) == Other::Chance, "light: more shadow lamps than are searched is undecided, not wrong");
+        }
         Lamp blockedActive = active;
         blockedActive.reaches = false;
         Check(Near(Level(std::vector<Lamp>{ blockedActive }, Sun{}), 75.0f), "light: an active lamp needs no line");
@@ -66,11 +74,25 @@ namespace {
         Check(Near(Level({}, dark), 10.0f), "light: the sun behind a wall leaves the ambient part");
         Check(Agree(101.9f, 100.0f) == true && !Agree(105.1f, 100.0f) && Agree(1.9f, 0.0f) && !Agree(2.1f, 0.0f), "light: the tolerance's edges");
         Tally few;
-        for (int i = 0; i < kFewest - 1; ++i) Count(few, true, false, true);
+        for (int i = 0; i < kFewest - 1; ++i) Count(few, true, Other::None, true);
         Check(Judge(few) == End::Few, "light: too few samples are not judged");
         Tally good, line;
-        for (int i = 0; i < 100; ++i) { Count(good, i >= 5, false, true); Count(line, i >= 40, i < 40, true); }
+        for (int i = 0; i < 100; ++i) { Count(good, i >= 5, Other::None, true); Count(line, i >= 40, Other::Rare, true); }
         Check(Judge(good) == End::Holds && Judge(line) == End::LineTest, "light: 95 of 100 hold; 40 explained by the line test are said so");
+        Tally open, wrong;
+        for (int i = 0; i < 100; ++i) { Count(open, i >= 40, Other::Chance, true); Count(wrong, i >= 40, Other::None, true); }
+        Check(Judge(open) == End::Undecided && Judge(wrong) == End::Wrong, "light: chance matches neither hold the sum nor refute it");
+        // Telling: the lamps give at least twice the tolerance (5% of 200 = 10, so 20 points).
+        Check(Telling(20.0f, 200.0f) && !Telling(19.0f, 200.0f) && Telling(5.0f, 20.0f) && !Telling(4.9f, 20.0f), "light: telling needs twice the tolerance");
+        Tally dim, dimWrong, enough, unseen;
+        for (int i = 0; i < 100; ++i) {
+            Count(dim, true, Other::None, i < kTellingFewest - 1);
+            Count(dimWrong, false, Other::None, i < kTellingFewest - 1);
+            Count(enough, true, Other::None, i < kTellingFewest);
+            Count(unseen, i >= 4, Other::None, i < kTellingFewest);   // 96 of 100 agree, but 4 of the 20 telling ones do not
+        }
+        Check(Judge(dim) == End::Dim && Judge(dimWrong) == End::Dim && Judge(enough) == End::Holds, "light: under 20 telling samples is neither PASS nor FAIL");
+        Check(Judge(unseen) == End::Wrong, "light: the telling samples must hold too");
 
         WhyIn w;
         w.selfDelivery = true;
@@ -100,6 +122,13 @@ namespace {
         cloak.duration = 60.0f;
         const Answer c = of({ true, false, false }, cloak);
         Check(c.kind == Kind::Follows && Near(c.radius, 213.0f) && Near(c.duration, 60.0f), "area: a cloak follows its caster");
+        Fx modded = cloak;   // a mod's cloak with an area: the engine still reaches by the magnitude
+        modded.area = 640.0f;
+        Fx bare = modded;
+        bare.cloakReach = 0.0f;
+        Check(Near(of({}, modded).radius, 213.0f) && Near(of({}, bare).radius, 640.0f), "area: a cloak's magnitude comes before its area");
+        Check(Near(SecondsLeft(15.0f, 60.0f, 4.0f), 11.0f) && Near(SecondsLeft(0.0f, 60.0f, 4.0f), 56.0f) && Near(SecondsLeft(15.0f, 60.0f, 20.0f), 0.0f),
+              "area: what a circle has left");
         // THE PLANTED FAULT: a cloak marked fixed. Its area goes where he goes, so the live check contradicts it.
         const Trace withHim{ true, 400.0f, 390.0f }, stayed{ true, 400.0f, 0.0f };
         Check(JudgeLive(c.kind, withHim) == Live::Confirmed, "area: the live check confirms a cloak that goes with him");

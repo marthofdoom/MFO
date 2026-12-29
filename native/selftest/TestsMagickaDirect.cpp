@@ -127,6 +127,7 @@ namespace MFO::SelfTest {
         // set[0] = { fire-and-forget spell, concentration spell }, 0 = none)
         const char* PreMagicka(Ctx& c) {
             if (const auto o = g_owner.load(); o && o != c.id) return "no other follower measuring";
+            if (AreaCircleUp()) return "waiting for area.live's circle to end";
             if (c.seenFor < 5.0f) return "5 s in the party";
             if (!c.follower->Is3DLoaded()) return "the follower loaded";
             if (c.inCombat || c.follower->IsInCombat()) return "out of combat";

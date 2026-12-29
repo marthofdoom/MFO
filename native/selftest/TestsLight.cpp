@@ -234,15 +234,26 @@ namespace MFO::SelfTest {
                 const Spot&  s    = prev ? j.prev : cur;
                 const float  ours = s.Level();
                 const bool   ok   = LC::Agree(ours, c.level);
-                const bool   line = !ok && LC::SomeLineTestAgrees(s.lamps, s.sun, c.level);
-                float        lamps = 0.0f;
-                for (const auto& l : s.lamps)
-                    if (l.array == LC::Array::Active || l.reaches) lamps += 100.0f * LC::Share(l);
-                LC::Count(j.tally, ok, line, lamps >= LC::kTelling);
+                const auto   other = ok ? LC::Other::None : LC::OtherLineTest(s.lamps, s.sun, c.level);
+                float        active = 0.0f, shadow = 0.0f;   // points each light array gives
+                std::size_t  nActive = 0;
+                std::string  shares;                          // every shadow light's share, ":0" = our line test says it does not reach
+                for (const auto& l : s.lamps) {
+                    const float v = 100.0f * LC::Share(l);
+                    if (l.array == LC::Array::Active) {
+                        ++nActive;
+                        active += v;
+                        continue;
+                    }
+                    shares += std::format("{}{:.1f}:{}", shares.empty() ? "" : ",", v, l.reaches ? 1 : 0);
+                    if (l.reaches) shadow += v;
+                }
+                LC::Count(j.tally, ok, other, LC::Telling(active + shadow, c.level));
                 j.worst = std::max(j.worst, std::fabs(ours - c.level));
-                spdlog::info("[light-cmp] i={} game={:.2f} ours={:.2f} agree={} otherLineTest={} lamps={}({:.1f}) shadow={}/{} ambient={:.1f} sun={:.1f} "
-                             "counted={} frame={}",
-                             j.tally.n, c.level, ours, ok ? 1 : 0, line ? 1 : 0, s.lamps.size(), lamps, s.reached, s.shadow, 100.0f * s.sun.ambient / 3.0f,
+                spdlog::info("[light-cmp] i={} game={:.2f} ours={:.2f} agree={} otherLineTest={} active={}({:.1f}) shadowLamps={}({:.1f}) shadow={}/{} shares={} "
+                             "ambient={:.1f} sun={:.1f} counted={} frame={}",
+                             j.tally.n, c.level, ours, ok ? 1 : 0, other == LC::Other::Rare ? "1" : other == LC::Other::Chance ? "chance" : "0", nActive,
+                             active, s.lamps.size() - nActive, shadow, s.reached, s.shadow, shares.empty() ? "-" : shares, 100.0f * s.sun.ambient / 3.0f,
                              100.0f * s.sun.scale * s.sun.direct / 3.0f, s.sun.counted ? 1 : 0, prev ? "before" : "this");
             }
             j.have   = true;
@@ -327,13 +338,15 @@ namespace MFO::SelfTest {
             if (!g_job || !g_job->done) return Step::Continue();
             const auto& j = *g_job;
             const auto& t = j.tally;
-            const auto  text = std::format("{} samples, {} within {:.0f} points or {:.0f}%, {} more if another line test is assumed, worst {:.1f} off; {} with a "
-                                           "lamp in reach, {} of them within; grid {} points {:.0f} to {:.0f}{}{}",
-                                           t.n, t.agree, LC::kAbsTol, 100.0f * LC::kRelTol, t.lineOnly, j.worst, t.telling, t.tellingAgree, j.gridPoints, j.gridMin,
-                                           j.gridMax, t.telling ? "" : " (NO LAMP HERE: only the sun's part was tested)", j.why.empty() ? "" : "; " + j.why);
+            const auto  text = std::format("{} samples, {} within {:.0f} points or {:.0f}%, {} more if another line test is assumed, {} undecided, worst {:.1f} off; "
+                                           "{} telling (lamps of twice the tolerance), {} of them within; grid {} points {:.0f} to {:.0f}{}",
+                                           t.n, t.agree, LC::kAbsTol, 100.0f * LC::kRelTol, t.lineOnly, t.undecided, j.worst, t.telling, t.tellingAgree,
+                                           j.gridPoints, j.gridMin, j.gridMax, j.why.empty() ? "" : "; " + j.why);
             switch (LC::Judge(t)) {
-            case LC::End::Holds: return t.telling ? Step::Pass(text) : Step::Info(text);
-            case LC::End::LineTest: return Step::Info("the sum holds, our line test differs from the game's: " + text);
+            case LC::End::Dim: return Step::Info("not enough light here: " + text);
+            case LC::End::Holds: return Step::Pass(text);
+            case LC::End::LineTest: return Step::Info("the sum may hold, our line test differs from the game's: " + text);
+            case LC::End::Undecided: return Step::Info("undecided, with these shadow lights a match can be chance: " + text);
             case LC::End::Wrong: return Step::Fail("our sum is not the game's: " + text);
             default: return Step::Retry("too few samples: " + text);
             }

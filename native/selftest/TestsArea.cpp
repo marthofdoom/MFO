@@ -226,6 +226,23 @@ namespace MFO::SelfTest {
         };
         std::shared_ptr<LiveJob> g_live;   // WORKER
 
+        // THE CIRCLE IN THE WORLD outlives the run that cast it (30 to 60 s): magicka.direct waits for it (it heals him and bills the cast).
+        std::atomic<double>        g_circleUntil{ 0.0 };   // NowSec() up to which it may stand
+        std::atomic<std::uint32_t> g_circleGen{ 0 };       // bumped by ClearAreaState: an older watch stops
+        constexpr double           kCircleSlack = 1.0;
+        void WatchCircle(RE::ObjectRefHandle a_area, float a_recordSec, std::uint32_t a_gen) {   // MAIN THREAD, once a frame until it is gone
+            if (a_gen != g_circleGen) return;
+            const auto  ref  = a_area.get();
+            const auto* cell = ref ? ref->GetParentCell() : nullptr;
+            float       left = 0.0f;
+            if (cell && cell->IsAttached() && !ref->IsDeleted() && !ref->IsDisabled()) {   // in an unattached cell it reaches nobody
+                const auto& h = static_cast<RE::Hazard*>(ref.get())->GetHazardRuntimeData();
+                left          = AC::SecondsLeft(h.lifetime, a_recordSec, h.age);
+            }
+            g_circleUntil = left > 0.0f ? NowSec() + left + kCircleSlack : 0.0;
+            if (left > 0.0f) MainThread::Post([a_area, a_recordSec, a_gen]() { WatchCircle(a_area, a_recordSec, a_gen); });
+        }
+
         void LiveStep(std::shared_ptr<LiveJob> j) {
             if (j->stop) return;
             const auto   again = [&] { MainThread::Post([j]() { LiveStep(j); }); };
@@ -256,9 +273,10 @@ namespace MFO::SelfTest {
                 j->area         = found->GetHandle();
                 j->firstAt      = found->GetPosition();
                 j->life         = h.lifetime;
-                j->radius       = h.radius;
+                j->radius       = Prune::AreaUnits(h.radius);   // the game holds it in feet; every radius here is in units
                 spdlog::info("[area-live] {:08X} area={:08X} seen={:.1f} lasts={:.0f} radius={:.0f} fromCaster={:.0f}", j->caster, found->GetFormID(), now - j->t0,
-                             h.lifetime, h.radius, j->firstAt.GetDistance(j->castAt));
+                             h.lifetime, j->radius, j->firstAt.GetDistance(j->castAt));
+                WatchCircle(j->area, j->said.duration, g_circleGen);
                 again();
                 return;
             }
@@ -300,6 +318,7 @@ namespace MFO::SelfTest {
             j->castAt = a->GetPosition();
             j->t0     = NowSec();
             caster->CastSpellImmediate(sp, false, a, 1.0f, false, 0.0f, a);
+            g_circleUntil = j->t0 + j->said.duration + kCircleSlack;   // until the watch finds it (or for good, if it is never found)
             spdlog::info("[area-live] {:08X} cast={:08X} said={} why={} radius={:.0f} lasts={:.0f}", j->caster, j->spell, AC::kKindName[static_cast<std::size_t>(j->said.kind)],
                          j->said.why, j->said.radius, j->said.duration);
             LiveStep(j);
@@ -338,7 +357,7 @@ namespace MFO::SelfTest {
             if (!j.spell) return Step::Blocked(j.why);   // this load order changed both circles
             const auto  v = AC::JudgeLive(j.said.kind, j.trace);
             const auto  text = std::format("spell {:08X}: its records say {} ({}); he went {:.0f} units, the area moved {:.0f}; the game gives it {:.0f} s and radius {:.0f}, "
-                                           "the records {:.0f} s and {:.0f}{}",
+                                           "the records {:.0f} s and {:.0f} (both radii in units){}",
                                            j.spell, AC::kKindName[static_cast<std::size_t>(j.said.kind)], j.said.why, j.trace.casterMoved, j.trace.areaMoved, j.life, j.radius,
                                            j.said.duration, j.said.radius, j.why.empty() ? "" : "; " + j.why);
             spdlog::info("[area-live] {:08X} end said={} casterMoved={:.0f} areaMoved={:.0f} age={:.1f} seen={} verdict={}", c.id,
@@ -356,7 +375,11 @@ namespace MFO::SelfTest {
         }
     }
 
+    bool AreaCircleUp() { return NowSec() < g_circleUntil; }
+
     void ClearAreaState() {
+        ++g_circleGen;
+        g_circleUntil = 0.0;
         if (g_census) g_census->stop = true;
         if (g_live) g_live->stop = true;
         g_census = nullptr;
