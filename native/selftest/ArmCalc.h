@@ -57,4 +57,39 @@ namespace MFO::SelfTest::ArmCalc {
         return a_tag.empty() || starts("Foot") || starts("foot") || starts("Sound") || starts("sound") || starts("SoundPlay");
     }
 
+    // ── arm.follower: WHICH of the two swords did he take? ──
+    struct Sign {                  // what says that he took THIS sword
+        bool used = false;         // he activated it
+        bool moved = false;        // the container event named it, to him
+        bool stamp = false;        // the sword in his pack carries its owner
+        bool gone = false;         // it lies there no more (says nothing about who)
+    };
+    enum class Take : std::uint8_t { None, Unowned, Owned, Both, Unknown };
+    inline constexpr const char* kTakeName[] = { "none", "unowned", "owned", "both", "unknown" };
+    // a_has = he holds one of the two. A sword he has and nothing names is UNKNOWN, never "unowned".
+    [[nodiscard]] constexpr Take TakeOf(bool a_has, const Sign& a_owned, const Sign& a_unowned) {
+        const bool o = a_owned.used || a_owned.moved || a_owned.stamp || (a_has && a_owned.gone);
+        const bool u = a_unowned.used || a_unowned.moved || (a_has && a_unowned.gone);
+        if (o) return u ? Take::Both : Take::Owned;
+        if (u) return Take::Unowned;
+        return a_has ? Take::Unknown : Take::None;
+    }
+    [[nodiscard]] constexpr int OwnedTaken(Take a_t) { return a_t == Take::Owned || a_t == Take::Both ? 1 : a_t == Take::Unknown ? -1 : 0; }
+
+    // ── THE WAY BACK of a weapon put into the MFO chest for the run (Fixtures.cpp "stow"). Seconds. ──
+    inline constexpr double kStowSettle = 2.0;   // nothing is judged before: a move asked a moment ago has not landed
+    inline constexpr double kStowResend = 4.0;   // asked again after
+    inline constexpr double kStowGiveUp = 20.0;
+    enum class Stow : std::uint8_t { Wait, Send, Done, GiveUp };
+    struct StowIn { int before = 0, now = 0, inChest = 0; double waited = 0.0, sinceSent = -1.0; };   // sinceSent < 0 = not asked yet
+    struct StowStep { Stow s = Stow::Wait; int n = 0; };
+    [[nodiscard]] constexpr StowStep JudgeStow(const StowIn& a_in) {
+        if (a_in.waited < kStowSettle) return {};
+        const int missing = a_in.before - a_in.now;
+        if (missing <= 0) return { Stow::Done, 0 };
+        if (a_in.waited >= kStowGiveUp) return { Stow::GiveUp, 0 };
+        if (a_in.inChest > 0 && (a_in.sinceSent < 0.0 || a_in.sinceSent >= kStowResend)) return { Stow::Send, std::min(missing, a_in.inChest) };
+        return {};
+    }
+
 }

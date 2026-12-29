@@ -164,6 +164,17 @@ namespace {
         Fx script = blast;
         script.script = true;
         Check(of({}, script).kind == Kind::Unknown && of({}, Fx{}).kind == Kind::None, "area: a script is unknown; no area is none");
+        Check(EndOf({ true, false, true, 8.0f, 60.0f, 8.0 }) == End::Standing && EndOf({ true, true, true, 8.0f, 60.0f, 9.0 }) == End::Gone &&
+                  EndOf({ false, false, false, 59.0f, 60.0f, 60.0 }) == End::Gone && EndOf({ true, false, true, 90.0f, 0.0f, 90.0 }) == End::Never,
+              "area: a circle stands, ends, or stays to the end of the watch");
+        Check(EndOf({ false, false, false, 8.0f, 60.0f, 20.0 }) == End::Lost && EndOf({ true, false, false, 8.0f, 60.0f, 20.0 }) == End::Lost &&
+                  EndOf({ false, false, false, 0.0f, 0.0f, 20.0 }) == End::Lost,
+              "area: a circle lost from sight is not called gone");
+        // THE PLANTED FAULT: a second cast is not counted (a watch that keeps only the first circle).
+        Circles cs;
+        Check(cs.Further() == 0 && cs.Add(1) && !cs.Add(1) && cs.Further() == 0 && cs.Add(2) && cs.Further() == 1 && cs.Add(3) && cs.Further() == 2,
+              "area, planted: a second and a third circle of his are counted");
+        Check(Casts(0, 1) == 1 && Casts(2, 1) == 2 && Casts(2, 2) == 2 && Casts(0, 0) == 0, "area, planted: a second cast is not lost by either count");
         Check(UseOf(34, 39, false) == Use::Armor && UseOf(34, 39, true) == Use::Rest && UseOf(0, 41, false) == Use::Resist && UseOf(0, 57, false) == Use::Water &&
                   UseOf(12, -1, false) == Use::Light && UseOf(37, -1, false) == Use::Slow && UseOf(0, 30, true) == Use::Slow && UseOf(0, 30, false) == Use::Rest &&
                   UseOf(19, -1, false) == Use::Detect && UseOf(21, -1, true) == Use::Paralyse && UseOf(1, 39, false) == Use::Rest,
@@ -198,6 +209,26 @@ namespace {
         f.way = ApproachOf(never);
         Check(OutOf(f) == Out::NeverWent, "arm: he never went");
         Check(IsNoise("FootLeft") && IsNoise("SoundPlay.x") && IsNoise("") && !IsNoise("PickUp"), "arm: footsteps and sounds are no animation of taking");
+
+        // THE PLANTED FAULT: an owned take reported as unowned. Every single sign of the owned sword must say owned.
+        const Sign none{}, used{ true }, moved{ false, true }, stamp{ false, false, true }, gone{ false, false, false, true };
+        for (const Sign& s : { used, moved, stamp, gone }) {
+            Check(TakeOf(true, s, none) == Take::Owned && OwnedTaken(TakeOf(true, s, none)) == 1, "arm, planted: an owned take is not reported as unowned");
+        }
+        Check(TakeOf(true, stamp, gone) == Take::Both && OwnedTaken(Take::Both) == 1, "arm, planted: an owner on the sword in his pack counts as an owned take");
+        Check(TakeOf(true, none, moved) == Take::Unowned && TakeOf(true, none, gone) == Take::Unowned && OwnedTaken(Take::Unowned) == 0, "arm: the unowned one");
+        Check(TakeOf(true, none, none) == Take::Unknown && OwnedTaken(Take::Unknown) == -1, "arm: a sword nothing names is unknown, never unowned");
+        Check(TakeOf(false, gone, gone) == Take::None && TakeOf(false, none, none) == Take::None, "arm: a sword somebody else carried off is not his");
+
+        const auto back = [](int a_before, int a_now, int a_in, double a_waited, double a_since) {
+            return JudgeStow({ a_before, a_now, a_in, a_waited, a_since });
+        };
+        Check(back(2, 2, 0, 0.5, -1.0).s == Stow::Wait, "stow: nothing is settled before the move out can have landed");
+        Check(back(2, 0, 2, 3.0, -1.0).s == Stow::Send && back(2, 0, 2, 3.0, -1.0).n == 2 && back(3, 1, 5, 3.0, -1.0).n == 2, "stow: what he misses is asked back, no more");
+        Check(back(2, 0, 2, 4.0, 1.0).s == Stow::Wait && back(2, 0, 2, 8.0, 4.0).s == Stow::Send, "stow: asked again only after a while");
+        Check(back(2, 2, 0, 3.0, 1.0).s == Stow::Done, "stow: back");
+        Check(back(1, 0, 0, 3.0, -1.0).s == Stow::Wait && back(1, 0, 0, 20.0, -1.0).s == Stow::GiveUp && back(1, 0, 1, 25.0, 9.0).s == Stow::GiveUp,
+              "stow, planted: a weapon that is not back is never called settled");
     }
 
     void Ledger() {
@@ -211,7 +242,7 @@ namespace {
         // The names dev saves already hold.
         Check(FixtureKindOf("item") == FixtureKind::Item && FixtureKindOf("spell") == FixtureKind::Spell && FixtureKindOf("spawn") == FixtureKind::Spawn &&
                   FixtureKindOf("hurt") == FixtureKind::Hurt && FixtureKindOf("lend") == FixtureKind::Lend && FixtureKindOf("lendp") == FixtureKind::LendP &&
-                  FixtureKindOf("norate") == FixtureKind::NoRegen,
+                  FixtureKindOf("norate") == FixtureKind::NoRegen && FixtureKindOf("stow") == FixtureKind::Stow,
               "ledger: the names on disk");
         Check(!FixtureKindOf("") && !FixtureKindOf("len") && !FixtureKindOf("lendpx"), "ledger: an unknown name is no kind");
     }

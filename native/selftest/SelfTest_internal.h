@@ -267,7 +267,8 @@ namespace MFO::SelfTest {
     void                         RegisterArea();           // TestsArea.cpp: area.census, area.live
     void                         ClearAreaState();         // ClearTestState
     [[nodiscard]] bool           AreaCircleUp();           // area.live's helping circle may still stand (TestsArea.cpp)
-    void                         RegisterArmSearch();      // TestsArmSearch.cpp: arm.search
+    void                         RegisterArmSearch();      // TestsArmSearch.cpp: arm.search, arm.follower
+    void                         ArmOnSave();              // Record.cpp CoSave: arm.follower ends, so his weapons come back
     void                         ClearArmState();          // ClearTestState
     void                         RegisterStrict();     // TestsStrict.cpp: strict.stand_bow / stand_melee / keep / release / free (called from RegisterAll, after RegisterCarrier)
     void                         StrictTick(float a_dt);   // TestsStrict.cpp, WORKER, every unpaused pump tick (Runner.cpp Tick): the per-tick sampler of a running strict leg
@@ -458,6 +459,7 @@ namespace MFO::SelfTest {
     void PostRespawn(std::uint32_t a_token, const std::string& a_testId, RE::FormID a_follower, const SpawnSpec& a_spec);
     // 86e3e89w7 S1: restore the follower's Magicka damage (a summon run's manaKeepFull, posted every step). Main-thread closure.
     void PostManaTopUp(RE::FormID a_follower);
+    int  StowCount(RE::TESObjectREFR* a_ref, RE::TESBoundObject* a_obj);   // MAIN THREAD: live count (Fixtures.cpp; the MFO chest is not initialised by the read)
     // class.conjurer_summons: dispel every effect of a_spell on the follower (his summon, the run's own cast; the same dispel the summon runs'
     // cleanup uses, UndoSummonSlot). Main-thread closure; logged. Not a ledger fixture: the creature is a product result, not a fixture.
     void PostDispelSummons(RE::FormID a_follower, RE::FormID a_spell, const char* a_why);

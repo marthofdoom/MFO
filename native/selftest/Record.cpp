@@ -61,6 +61,7 @@ namespace MFO::SelfTest {
 
     void CoSave(SKSE::SerializationInterface* a_intfc) {
         FoeProbe::OnSave();   // foe.probe: no claim of a test stands over a save; the run ends (RETRY)
+        ArmOnSave();         // arm.follower: the run ends and his weapons are given back (the ledger below carries them until then)
         // Copy under the leaf lock, write from the copy (no SKSE call under g_mx).
         std::uint32_t                gen;
         std::map<std::string, Result> results;
@@ -186,9 +187,9 @@ namespace MFO::SelfTest {
             }
             RE::FormID fol = 0, form = 0;
             const auto k = FixtureKindOf(kind);
-            // a spawn's form is a runtime ref id (raw); only an item and a spell have a form to resolve
+            // a spawn's form is a runtime ref id (raw); only an item, a spell and a stowed weapon have a form to resolve
             const bool formOk = k == FixtureKind::Spawn ? (form = rawForm, true)
-                              : (k == FixtureKind::Item || k == FixtureKind::Spell) ? a_intfc->ResolveFormID(rawForm, form) : true;
+                              : (k == FixtureKind::Item || k == FixtureKind::Spell || k == FixtureKind::Stow) ? a_intfc->ResolveFormID(rawForm, form) : true;
             if (!k || !a_intfc->ResolveFormID(rawFol, fol) || !formOk || added <= 0 || added > 100000 || before < 0) {
                 spdlog::error("[selftest] MFST fixture follower {:08X} kind '{}' form {:08X} x{} (test '{}') cannot "
                               "be mapped -- DROPPED, it will NOT be removed (its follower or form left the load "

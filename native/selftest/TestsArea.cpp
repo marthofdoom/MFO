@@ -3,9 +3,11 @@
 // area.census reads the RECORDS of every castable spell of this load order (main thread, kPerFrame a frame) and says whether its area moves with the
 // caster, stays, or is over at once (AreaCalc.h). Nothing is cast and nothing is written but log lines.
 // area.live is the one check in the world: the follower gets a helping circle (it heals and turns undead, it harms nobody), walks away in a small
-// fight, and the circle's own reference is watched. A cloak is not cast: every cloak of the base game hurts what stands near.
+// fight, and the circle's own reference is watched until it is gone. He is taught that circle and a temp row casts it on himself at a near foe, so
+// that the circles he casts in the fight are counted. A cloak is not cast: every cloak of the base game hurts what stands near.
 #include "selftest/AreaCalc.h"
 #include "selftest/SelfTest_internal.h"
+#include "Vocabulary.h"
 #include "MainThread.h"
 #include "apmf/APMFBridge.h"
 #include "cast/Actuation.h"
@@ -210,6 +212,8 @@ namespace MFO::SelfTest {
         // Skyrim.esm SPEL GuardianCircle and CircleOfProtection (esp_inspect.py on the master, 2026-12-24): Self, a spawned hazard.
         constexpr RE::FormID kCircles[] = { 0x000E0CCF, 0x0005312D };
         constexpr double     kFindSec = 5.0, kWatchSec = 40.0, kLeastSec = 8.0;
+        constexpr float      kCastAtFoe = 250.0f;   // his row casts the circle when the foe is this near
+        constexpr float      kCircleLook = 4000.0f; // further circles of his are looked for this far round him
         double NowSec() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
         struct LiveJob {   // main thread but for the atomics
@@ -220,7 +224,12 @@ namespace MFO::SelfTest {
             RE::NiPoint3        castAt{}, firstAt{};
             AC::Trace           trace;
             double              t0 = 0.0, nextT = 0.0;
-            float               life = 0.0f, radius = 0.0f, lastAge = 0.0f;
+            float               life = 0.0f, radius = 0.0f, lastAge = 0.0f, endAge = 0.0f;
+            bool                measured = false;   // the place check is over; the circle is still followed
+            AC::End             end = AC::End::Standing;
+            double              endAt = 0.0;        // seconds after the cast
+            AC::Circles         circles;            // every circle of his, the test's own first
+            std::shared_ptr<std::vector<RE::ObjectRefHandle>> up = std::make_shared<std::vector<RE::ObjectRefHandle>>();
             std::string         why;
             std::atomic<bool>   stop{ false }, done{ false };
         };
@@ -230,17 +239,50 @@ namespace MFO::SelfTest {
         std::atomic<double>        g_circleUntil{ 0.0 };   // NowSec() up to which it may stand
         std::atomic<std::uint32_t> g_circleGen{ 0 };       // bumped by ClearAreaState: an older watch stops
         constexpr double           kCircleSlack = 1.0;
-        void WatchCircle(RE::ObjectRefHandle a_area, float a_recordSec, std::uint32_t a_gen) {   // MAIN THREAD, once a frame until it is gone
+        using Handles = std::shared_ptr<std::vector<RE::ObjectRefHandle>>;
+        void WatchCircle(Handles a_areas, float a_recordSec, std::uint32_t a_gen) {   // MAIN THREAD, once a frame until every one is gone
             if (a_gen != g_circleGen) return;
-            const auto  ref  = a_area.get();
-            const auto* cell = ref ? ref->GetParentCell() : nullptr;
-            float       left = 0.0f;
-            if (cell && cell->IsAttached() && !ref->IsDeleted() && !ref->IsDisabled()) {   // in an unattached cell it reaches nobody
+            float left = 0.0f;
+            for (const auto& a : *a_areas) {
+                const auto  ref  = a.get();
+                const auto* cell = ref ? ref->GetParentCell() : nullptr;
+                if (!cell || !cell->IsAttached() || ref->IsDeleted() || ref->IsDisabled()) continue;   // in an unattached cell it reaches nobody
                 const auto& h = static_cast<RE::Hazard*>(ref.get())->GetHazardRuntimeData();
-                left          = AC::SecondsLeft(h.lifetime, a_recordSec, h.age);
+                left          = std::max(left, AC::SecondsLeft(h.lifetime, a_recordSec, h.age));
             }
             g_circleUntil = left > 0.0f ? NowSec() + left + kCircleSlack : 0.0;
-            if (left > 0.0f) MainThread::Post([a_area, a_recordSec, a_gen]() { WatchCircle(a_area, a_recordSec, a_gen); });
+            if (left > 0.0f) MainThread::Post([a_areas, a_recordSec, a_gen]() { WatchCircle(a_areas, a_recordSec, a_gen); });
+        }
+        // His circles within reach that are not known yet. The first one ever is the area the test follows.
+        void FindCircles(LiveJob& j, RE::Actor* a, double a_now) {
+            auto* tes = RE::TES::GetSingleton();
+            if (!tes) return;
+            std::vector<RE::TESObjectREFR*> found;
+            tes->ForEachReferenceInRange(a, kCircleLook, [&](RE::TESObjectREFR* r) {
+                if (r && r->GetFormType() == RE::FormType::PlacedHazard && r->GetBaseObject() == j.record && !r->IsDisabled() && !r->IsDeleted()) {
+                    const auto owner = static_cast<RE::Hazard*>(r)->GetHazardRuntimeData().ownerActor.get();
+                    if (owner && owner->GetFormID() == j.caster) found.push_back(r);
+                }
+                return RE::BSContainer::ForEachResult::kContinue;
+            });
+            for (auto* r : found) {
+                if (!j.circles.Add(r->GetFormID())) continue;
+                const auto& h = static_cast<RE::Hazard*>(r)->GetHazardRuntimeData();
+                if (!j.trace.seen) {
+                    j.trace.seen = true;
+                    j.area       = r->GetHandle();
+                    j.firstAt    = r->GetPosition();
+                    j.life       = h.lifetime;
+                    j.radius     = Prune::AreaUnits(h.radius);   // the game holds it in feet; every radius here is in units
+                    spdlog::info("[area-live] {:08X} area={:08X} seen={:.1f} lasts={:.0f} radius={:.0f} fromCaster={:.0f}", j.caster, r->GetFormID(), a_now - j.t0,
+                                 h.lifetime, j.radius, j.firstAt.GetDistance(j.castAt));
+                } else {
+                    spdlog::info("[area-live] {:08X} another circle of his: {:08X} t={:.1f} fromFirst={:.0f}", j.caster, r->GetFormID(), a_now - j.t0,
+                                 r->GetPosition().GetDistance(j.firstAt));
+                }
+                j.up->push_back(r->GetHandle());
+                WatchCircle(j.up, j.said.duration, ++g_circleGen);
+            }
         }
 
         void LiveStep(std::shared_ptr<LiveJob> j) {
@@ -248,51 +290,47 @@ namespace MFO::SelfTest {
             const auto   again = [&] { MainThread::Post([j]() { LiveStep(j); }); };
             auto*        a     = RE::TESForm::LookupByID<RE::Actor>(j->caster);
             const double now   = NowSec();
-            if (!a || a->IsDead() || !a->Is3DLoaded()) { j->why = "the caster went away"; j->done = true; return; }
+            if (!a || a->IsDead() || !a->Is3DLoaded()) {
+                j->why   = "the caster went away";
+                j->end   = AC::End::Lost;
+                j->endAt = now - j->t0;
+                j->done  = true;
+                return;
+            }
             if (now < j->nextT) { again(); return; }
             j->nextT = now + 0.25;
             const auto pos = a->GetPosition();
-            j->trace.casterMoved = std::max(j->trace.casterMoved, pos.GetDistance(j->castAt));
+            if (!j->measured) j->trace.casterMoved = std::max(j->trace.casterMoved, pos.GetDistance(j->castAt));
+            FindCircles(*j, a, now);
             if (!j->trace.seen) {
-                RE::TESObjectREFR* found = nullptr;
-                if (auto* tes = RE::TES::GetSingleton())
-                    tes->ForEachReferenceInRange(a, 1500.0f, [&](RE::TESObjectREFR* r) {
-                        if (r && r->GetFormType() == RE::FormType::PlacedHazard && r->GetBaseObject() == j->record) {
-                            const auto owner = static_cast<RE::Hazard*>(r)->GetHazardRuntimeData().ownerActor.get();
-                            if (owner && owner->GetFormID() == j->caster) found = r;
-                        }
-                        return found ? RE::BSContainer::ForEachResult::kStop : RE::BSContainer::ForEachResult::kContinue;
-                    });
-                if (!found) {
-                    if (now - j->t0 > kFindSec) { j->why = "no hazard of his was found within 1500 units in 5 s"; j->done = true; return; }
-                    again();
-                    return;
-                }
-                const auto& h   = static_cast<RE::Hazard*>(found)->GetHazardRuntimeData();
-                j->trace.seen   = true;
-                j->area         = found->GetHandle();
-                j->firstAt      = found->GetPosition();
-                j->life         = h.lifetime;
-                j->radius       = Prune::AreaUnits(h.radius);   // the game holds it in feet; every radius here is in units
-                spdlog::info("[area-live] {:08X} area={:08X} seen={:.1f} lasts={:.0f} radius={:.0f} fromCaster={:.0f}", j->caster, found->GetFormID(), now - j->t0,
-                             h.lifetime, j->radius, j->firstAt.GetDistance(j->castAt));
-                WatchCircle(j->area, j->said.duration, g_circleGen);
+                if (now - j->t0 > kFindSec) { j->why = "no hazard of his was found in 5 s"; j->done = true; return; }
                 again();
                 return;
             }
-            const auto ref = j->area.get();
-            if (!ref || ref->IsDeleted() || ref->IsDisabled()) {
-                j->why = std::format("the area ended after {:.1f} s", now - j->t0);
-                j->done = true;
-                return;
+            const auto  ref  = j->area.get();
+            const auto* cell = ref ? ref->GetParentCell() : nullptr;
+            AC::Sight   s;
+            s.resolves = static_cast<bool>(ref);
+            s.off      = ref && (ref->IsDeleted() || ref->IsDisabled());
+            s.attached = cell && cell->IsAttached();
+            if (ref && !s.off) j->lastAge = static_cast<RE::Hazard*>(ref.get())->GetHazardRuntimeData().age;
+            s.lastAge = j->lastAge;
+            s.life    = j->life > 0.0f ? j->life : j->said.duration;
+            s.watched = now - j->t0;
+            const auto end = AC::EndOf(s);
+            if (!j->measured) {
+                if (end == AC::End::Standing) j->trace.areaMoved = std::max(j->trace.areaMoved, ref->GetPosition().GetDistance(j->firstAt));
+                j->endAge = j->lastAge;
+                j->measured = (j->trace.casterMoved >= AC::kWalked && now - j->t0 >= kLeastSec) || now - j->t0 >= kWatchSec;
             }
-            j->lastAge = static_cast<RE::Hazard*>(ref.get())->GetHazardRuntimeData().age;
-            j->trace.areaMoved = std::max(j->trace.areaMoved, ref->GetPosition().GetDistance(j->firstAt));
-            if ((j->trace.casterMoved >= AC::kWalked && now - j->t0 >= kLeastSec) || now - j->t0 >= kWatchSec) { j->done = true; return; }
-            again();
+            if (end == AC::End::Standing) { again(); return; }
+            j->end   = end;
+            j->endAt = now - j->t0;
+            if (!j->measured && end != AC::End::Never) j->why = std::format("the area {} after {:.1f} s", end == AC::End::Gone ? "ended" : "was lost from sight", j->endAt);
+            j->done = true;
         }
-        void CastCircle(std::shared_ptr<LiveJob> j) {   // MAIN THREAD
-            auto* a = RE::TESForm::LookupByID<RE::Actor>(j->caster);
+        struct Circle { RE::FormID spell = 0; AC::Answer said; RE::BGSHazard* record = nullptr; };
+        Circle FindCircleSpell() {   // the first helping circle of this load order that is still a spawned hazard (record reads only)
             for (const auto local : kCircles) {
                 auto* sp = RE::TESForm::LookupByID<RE::SpellItem>(VanillaForm(local));
                 if (!sp) continue;
@@ -302,11 +340,16 @@ namespace MFO::SelfTest {
                     if (e && e->baseEffect && e->baseEffect->data.archetype == Arch::kSpawnHazard && e->baseEffect->data.associatedForm)
                         rec = e->baseEffect->data.associatedForm->As<RE::BGSHazard>();
                 if (said.kind != AC::Kind::Fixed || !rec) continue;
-                j->spell  = sp->GetFormID();
-                j->said   = said;
-                j->record = rec;
-                break;
+                return { sp->GetFormID(), said, rec };
             }
+            return {};
+        }
+        void CastCircle(std::shared_ptr<LiveJob> j) {   // MAIN THREAD
+            auto* a = RE::TESForm::LookupByID<RE::Actor>(j->caster);
+            const auto c = FindCircleSpell();
+            j->spell     = c.spell;
+            j->said      = c.said;
+            j->record    = c.record;
             auto* sp     = j->spell ? RE::TESForm::LookupByID<RE::SpellItem>(j->spell) : nullptr;
             auto* caster = a ? a->GetMagicCaster(RE::MagicSystem::CastingSource::kInstant) : nullptr;
             if (!sp || !caster || a->IsDead()) {
@@ -338,6 +381,12 @@ namespace MFO::SelfTest {
             q.spawn.on = true;
             for (const RE::FormID id : { 0x00043324u, 0x00043323u })   // Candlelight, Magelight: for the [light-why] lines of a fight
                 if (const auto f = VanillaForm(id)) q.spells.push_back(f);
+            if (const auto circle = FindCircleSpell().spell) {   // taught, paid for and cast by his own row at a near foe: casts= counts them
+                q.spells.push_back(circle);
+                q.magickaLendCover.push_back(circle);
+                q.fillMagicka = true;
+                q.rows.push_back({ Table::Combat, Vocab::kCondFoeWithinRange, Vocab::kActCastSelf, kCastAtFoe, circle, 0 });
+            }
         }
         Step StepLive(Ctx& c) {
             if (!c.s->b[0]) {
@@ -348,6 +397,7 @@ namespace MFO::SelfTest {
                 MainThread::Post([j = g_live]() { CastCircle(j); });
                 return Step::Continue();
             }
+            PostManaTopUp(c.id);   // magicka never decides how often he casts it
             if (!c.s->b[1] && c.inCombat && c.elapsed >= 6.0f) {
                 c.s->b[1] = true;
                 LightWhy(c.follower);
@@ -360,9 +410,16 @@ namespace MFO::SelfTest {
                                            "the records {:.0f} s and {:.0f} (both radii in units){}",
                                            j.spell, AC::kKindName[static_cast<std::size_t>(j.said.kind)], j.said.why, j.trace.casterMoved, j.trace.areaMoved, j.life, j.radius,
                                            j.said.duration, j.said.radius, j.why.empty() ? "" : "; " + j.why);
-            spdlog::info("[area-live] {:08X} end said={} casterMoved={:.0f} areaMoved={:.0f} age={:.1f} seen={} verdict={}", c.id,
-                         AC::kKindName[static_cast<std::size_t>(j.said.kind)], j.trace.casterMoved, j.trace.areaMoved, j.lastAge, j.trace.seen ? 1 : 0,
-                         v == AC::Live::Confirmed ? "confirmed" : v == AC::Live::Contradicted ? "contradicted" : v == AC::Live::NotSeen ? "not-seen" : "not-tested");
+            // 500 ms after the test's own cast: its event is not his (his row needs a charge far longer than that).
+            const int events = static_cast<int>(CastsSinceOrCopy(c.id, j.spell, j.t0 * 1000.0 + 500.0));
+            const auto gone = !j.trace.seen ? std::string("not-seen")
+                              : j.end == AC::End::Gone ? std::format("{:.1f}", j.endAt)
+                              : j.end == AC::End::Never ? std::format("never(watched {:.0f})", j.endAt)
+                              : std::format("lost@{:.1f}", j.endAt);
+            spdlog::info("[area-live] {:08X} end said={} casterMoved={:.0f} areaMoved={:.0f} age={:.1f} seen={} verdict={} gone={} casts={} events={} newCircles={}", c.id,
+                         AC::kKindName[static_cast<std::size_t>(j.said.kind)], j.trace.casterMoved, j.trace.areaMoved, j.endAge, j.trace.seen ? 1 : 0,
+                         v == AC::Live::Confirmed ? "confirmed" : v == AC::Live::Contradicted ? "contradicted" : v == AC::Live::NotSeen ? "not-seen" : "not-tested",
+                         gone, AC::Casts(events, j.circles.Further()), events, j.circles.Further());
             switch (v) {
             case AC::Live::Confirmed: return Step::Pass(text);
             case AC::Live::Contradicted: return Step::Fail(text);
@@ -389,7 +446,7 @@ namespace MFO::SelfTest {
     void RegisterArea() {
         Register(Peaceful({ "area.census", "F5-R2 (iaus-five plan)", "(any place) out of combat; reads the records of every castable spell, once", 90.0f, &PreCensus, nullptr,
                             StepAreaCensus, nullptr, &TeardownCensus }));
-        Register({ "area.live", "F5-R2 (iaus-five plan)", "(self-setup) no fight going on; a helping circle is cast on him and a weak foe is placed so that he walks away", 60.0f,
+        Register({ "area.live", "F5-R2 (iaus-five plan)", "(self-setup) no fight going on; a helping circle is cast on him and a weak foe is placed so that he walks away", 130.0f,
                    &PreLive, &FixLive, StepLive, nullptr, &TeardownLive });
     }
 

@@ -10,8 +10,8 @@
 
 namespace MFO::SelfTest {
 
-    enum class FixtureKind : std::uint8_t { Item, Spell, Spawn, Hurt, Lend, LendP, NoRegen, Count };
-    inline constexpr const char* kFixtureKindNames[] = { "item", "spell", "spawn", "hurt", "lend", "lendp", "norate" };
+    enum class FixtureKind : std::uint8_t { Item, Spell, Spawn, Hurt, Lend, LendP, NoRegen, Stow, Count };
+    inline constexpr const char* kFixtureKindNames[] = { "item", "spell", "spawn", "hurt", "lend", "lendp", "norate", "stow" };
     static_assert(std::size(kFixtureKindNames) == static_cast<std::size_t>(FixtureKind::Count));
 
     [[nodiscard]] constexpr const char* FixtureKindName(FixtureKind a_kind) { return kFixtureKindNames[static_cast<std::size_t>(a_kind)]; }
