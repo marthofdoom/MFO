@@ -19,6 +19,7 @@
 //     the load removes those orphans (Runner.cpp). A crash never saved anything newer than the last
 //     save, whose ledger matches its world.
 
+#include "selftest/ArmCalc.h"
 #include "selftest/SelfTest_internal.h"
 #include "selftest/FoeWatch.h"
 #include "selftest/FoeProbe.h"
@@ -47,12 +48,14 @@ namespace MFO::SelfTest {
 
     namespace {
         // Spawned-hostile teardown state, per spawned ref (main thread only: PostFixtureCleanup's closure). See PostFixtureCleanup.
-        struct FoeTeardown { int pass = 0; int disabledSeenPass = 0; };
+        struct FoeTeardown { int pass = 0; int disabledSeenPass = 0; std::uint32_t token = 0; bool seenTeammate = false; };
         constexpr float kConcLendSeconds = 8.0f;   // magickaLendCover for a CONCENTRATION spell: seconds of channel the lend covers (its cost is per second)
         constexpr int kTeardownDeleteLag = 30;   // passes (~frames) between IsDisabled() first seen and SetDelete: the queued disable task sets the flag mid-way (12-06 crash diag), so leave it time to finish
         std::unordered_map<RE::FormID, FoeTeardown> g_foeTeardown;
         constexpr float kSpawnApart = 110.0f;   // between two foes of one run
         constexpr int kTeardownMaxPasses = 120;   // ~2 s of frames at 60 fps; then ERROR and leave the foe disabled-pending, undeleted
+        constexpr int kStandInMaxPasses = 1800;   // arm.follower's stand-in waits for a Papyrus call: ~30 s of frames at 60 fps
+        constexpr int kDismissEvery = 60;         // passes between two "dismiss" calls while he still reads as a teammate
 
         // The same relocation row Probe.cpp uses (Probe.StartCombat, ids 38561 / 37608); the project's seat self-check refuses a
         // build that does not match. a_foe starts a fight with a_target. MAIN THREAD.
@@ -476,6 +479,10 @@ namespace MFO::SelfTest {
             for (std::size_t i = 0; i < mine.size(); ++i) {
                 const auto& f     = mine[i];
                 if (f.kind == FixtureKind::Spawn) {   // needs no follower; handled FIRST. A raw runtime id can be reused after a load: check the base.
+                    if (f.testId == "arm.follower" && ArmSwordAway(f.form, static_cast<RE::FormID>(f.before), why.c_str())) {   // a sword, not an actor
+                        doneIdx.push_back(i);
+                        continue;
+                    }
                     auto* foe = RE::TESForm::LookupByID<RE::Actor>(f.form);
                     auto* bo  = foe ? foe->GetBaseObject() : nullptr;
                     if (!foe || !bo || bo->GetFormID() != static_cast<RE::FormID>(f.before)) {
@@ -488,11 +495,23 @@ namespace MFO::SelfTest {
                         // movement controller from formID 0. So: pass 0 StopCombat + Disable, then SetDelete only on a pass AFTER the one that saw
                         // IsDisabled() true. The row stays in the ledger (and the cleanup reposts itself) until then.
                         const std::string nm = foe->GetName() ? foe->GetName() : "?";
+                        // by his base: the run's own foe has a row with the same test id (review S2-1); the sword rows were handled above
+                        const bool        standIn = f.testId == "arm.follower" && ArmIsStandIn(static_cast<RE::FormID>(f.before));
                         auto              it = g_foeTeardown.find(f.form);
+                        // A state left by a chain that a load cut off is not this one: start again.
+                        if (it != g_foeTeardown.end() && standIn && (it->second.token != f.token || (it->second.disabledSeenPass != 0 && !foe->IsDisabled()))) {
+                            g_foeTeardown.erase(it);
+                            it = g_foeTeardown.end();
+                        }
                         if (it == g_foeTeardown.end()) {
+                            const bool teammate = standIn && foe->IsPlayerTeammate();
+                            if (standIn) {
+                                ArmStandInDismiss(foe);
+                                ArmStandInDrop(foe);
+                            }
                             foe->StopCombat();
                             foe->Disable();
-                            g_foeTeardown[f.form] = {};
+                            g_foeTeardown[f.form] = { 0, 0, f.token, teammate };
                             spdlog::info("[selftest] fixture teardown ({}): spawned hostile {:08X} '{}' (it is {}) stopped, disable QUEUED (pass 0); "
                                          "it is deleted on a later pass, once IsDisabled() has been seen true on an earlier one",
                                          why, f.form, nm, foe->IsDead() ? "dead" : "alive");
@@ -501,6 +520,32 @@ namespace MFO::SelfTest {
                         }
                         auto& st = it->second;
                         ++st.pass;
+                        if (standIn) {
+                            if (st.disabledSeenPass == 0 && foe->IsDisabled()) st.disabledSeenPass = st.pass;
+                            const bool teammate = foe->IsPlayerTeammate();
+                            st.seenTeammate = st.seenTeammate || teammate;
+                            const bool ready = st.disabledSeenPass != 0 && st.pass >= st.disabledSeenPass + kTeardownDeleteLag;
+                            switch (ArmCalc::StandInGoneOf(ready, teammate, st.seenTeammate, st.pass >= kStandInMaxPasses)) {
+                            case ArmCalc::Gone::Delete:
+                                foe->SetDelete(true);
+                                spdlog::info("[selftest] fixture removed ({}): the stand-in {:08X} '{}' reads as no teammate, marked for deletion on pass {}{}", why,
+                                             f.form, nm, st.pass, st.seenTeammate ? "" : " (never seen as a teammate: waited to the bound)");
+                                g_foeTeardown.erase(it);
+                                doneIdx.push_back(i);
+                                break;
+                            case ArmCalc::Gone::Leave:
+                                spdlog::error("[selftest] fixture teardown ({}): the stand-in {:08X} '{}' is NOT DELETED after {} passes (teammate={} disabled={}): "
+                                              "his row stays in the ledger, the next load of a save that holds it tries again. Do not keep playing on this save",
+                                              why, f.form, nm, st.pass, teammate ? 1 : 0, foe->IsDisabled() ? 1 : 0);
+                                g_foeTeardown.erase(it);
+                                break;
+                            default:
+                                if (teammate && st.pass % kDismissEvery == 0) ArmStandInDismiss(foe);
+                                pending = true;
+                                break;
+                            }
+                            continue;
+                        }
                         if (st.disabledSeenPass != 0 && st.pass >= st.disabledSeenPass + kTeardownDeleteLag) {
                             foe->SetDelete(true);
                             spdlog::info("[selftest] fixture removed ({}): spawned hostile {:08X} '{}' marked for deletion on pass {} (IsDisabled seen true on pass {})",

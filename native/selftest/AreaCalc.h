@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <vector>
 
 namespace MFO::SelfTest::AreaCalc {
 
@@ -99,6 +100,35 @@ namespace MFO::SelfTest::AreaCalc {
     [[nodiscard]] inline float SecondsLeft(float a_lifetime, float a_recordSec, float a_age) {
         return std::max(0.0f, (a_lifetime > 0.0f ? a_lifetime : a_recordSec) - a_age);
     }
+
+    // ── FOLLOWING THE CIRCLE TO ITS END. Never guessed: an area that is lost from sight is not "gone". ──
+    inline constexpr double kFollowSec = 90.0;     // watched this long, it is said to have stayed
+    inline constexpr float  kExpirySlack = 1.5f;   // a reference that no longer resolves was over when its age had reached its life less this
+    enum class End : std::uint8_t { Standing, Gone, Lost, Never };
+    struct Sight {
+        bool   resolves = false, off = false, attached = false;   // off = deleted or disabled; attached = its cell is
+        float  lastAge = 0.0f, life = 0.0f;                       // the age last read; its lifetime
+        double watched = 0.0;
+    };
+    [[nodiscard]] constexpr End EndOf(const Sight& a_s) {
+        if (!a_s.resolves) return a_s.life > 0.0f && a_s.lastAge >= a_s.life - kExpirySlack ? End::Gone : End::Lost;
+        if (a_s.off) return End::Gone;
+        if (!a_s.attached) return End::Lost;
+        return a_s.watched >= kFollowSec ? End::Never : End::Standing;
+    }
+
+    // HOW OFTEN DID HE CAST IT? Every new circle of his is kept (the first is the test's own cast); the engine's cast events are a second
+    // count, and either alone can miss one.
+    struct Circles {
+        std::vector<std::uint32_t> ids;
+        bool Add(std::uint32_t a_id) {   // true = not seen before
+            if (std::find(ids.begin(), ids.end(), a_id) != ids.end()) return false;
+            ids.push_back(a_id);
+            return true;
+        }
+        [[nodiscard]] int Further() const { return ids.empty() ? 0 : static_cast<int>(ids.size()) - 1; }
+    };
+    [[nodiscard]] constexpr int Casts(int a_events, int a_furtherCircles) { return std::max(a_events, a_furtherCircles); }
 
     // ── [use-kinds]: what an Alteration effect is for ──
     // The ordinals are the game's (TestsArea.cpp asserts each against the CommonLib enumerations).

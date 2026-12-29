@@ -5,7 +5,7 @@
 
 namespace MFO::SelfTest::ProbeCalc {
 
-    inline constexpr std::string_view kProbes[] = { "light.point", "area.census", "area.live", "arm.search" };
+    inline constexpr std::string_view kProbes[] = { "light.point", "area.census", "area.live", "arm.search", "arm.follower" };
     [[nodiscard]] constexpr bool IsProbe(std::string_view a_id) {
         for (const auto p : kProbes)
             if (p == a_id) return true;

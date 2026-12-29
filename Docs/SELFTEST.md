@@ -111,8 +111,9 @@ Pick order is the order below. **Setup** is what the runner puts in place and re
 | `strict.bow_quiver` | deck 12-22 S1 | any follower; hunting bow + 40 iron arrows lent; an archer foe; exclusive; same Harbinger needs | arrows left undeclared 2 s, then declared: leg 40 s; leg 2 (only when he had no iron arrows of his own) takes them down to 1 and gives 20 while worn | FAIL: the equip line has no count or count=1, or 20 s of clear lane with under 4 releases or a gap over 12 s. RETRY: clear lane under 80%, foe dead or closer than 250 half the leg, no equip line |
 | `light.point` | F5-R1 (iaus-five plan) | none but two light spells lent (out of combat, **peaceful**); any place | section 16: 95 of 100 comparisons of our light sum with the game's own value for the player within 2 points or 5% | FAIL: under 95 even if another line test is assumed. INFO: only the line test differs, undecided (chance matches), not enough light here, or REFUSED on this game version |
 | `area.census` | F5-R2 (iaus-five plan) | none (out of combat, **peaceful**) | **INFO**: section 16.2, counts per kind | no spell record read = RETRY |
-| `area.live` | F5-R2 | a one-hander lent and equipped, two light spells lent, a mudcrab; exclusive | a circle cast on him stays where it was cast while he walks 200 units | FAIL: it moved with him; not seen, or he did not walk = RETRY; both circles changed by this load order = BLOCKED |
+| `area.live` | F5-R2, F5-P0 | a one-hander lent and equipped, two light spells and the circle lent (his row casts it at a near foe), a mudcrab; exclusive | a circle cast on him stays where it was cast while he walks 200 units; then it is followed to its end and his casts are counted (section 16.2) | FAIL: it moved with him; not seen, or he did not walk = RETRY; both circles changed by this load order = BLOCKED |
 | `arm.search` | F5-R3 (iaus-five plan) | what he holds (+ an iron sword or bow lent), a bandit whose weapons are taken off, one iron sword on the ground; exclusive | **INFO**: section 16.3, up to three trials | no trial counted = RETRY |
+| `arm.follower` | F5-P0 (iaus-five plan) | a follower to stand beside; a **stand-in** the test spawns and makes a teammate, without a weapon, two swords (one owned by a stranger), a mudcrab; no row | **INFO**: section 16.4, one `[arm-f]` line | FAIL: the player's bounty rose. RETRY: not run, or the stand-in out of the fight half the time |
 | `prog.perk_entries_unique` | 1dfcuabcrqq | none | no entry-point entry live more than once on two reads 2 s apart | FAIL: a duplicate, naming the worst perk |
 | `census.shape_ran` | bbf90fd | none | the shape census reached its totals line at load (`DevShapeCensus`: castable total > 0, buckets > 0) | INFO when `bSpellShapeCensus = 0`; FAIL if it is on and never finished |
 | `census.hidden_perk_ran` | 92604e0 | none | **INFO** with the counts (summaries, treePerksHeld of tree size, held-in-no-tree) once the census summary is logged: BRING THE LIST TO MARTH before card C2 | FAIL when `treePerksHeld = 0` (an invalid census); RETRY when no summary in 90 s |
@@ -366,8 +367,8 @@ The same dev DLL can put a follower into a class by hand: `[Debug] sDevClassEqui
 
 ## 16. The iaus-five probes (dev builds only)
 
-Three passive measurements before followers are taught to use light, to respect lasting spell areas and to pick up a weapon
-(slices F5-R1 to R3). Each test runs once, ends by itself in under three minutes, and is picked before everything that repeats (`ProbeList.h`,
+Measurements before followers are taught to use light, to respect lasting spell areas and to pick up a weapon
+(slices F5-R1 to R3 and F5-P0; all but `area.live` and `arm.follower` only watch). Each test runs once, ends by itself in under three minutes, and is picked before everything that repeats (`ProbeList.h`,
 `Repeat::Rank`), so one short session has them all. Pure rules in `LightCalc.h`, `AreaCalc.h`, `ArmCalc.h`; their rows and planted faults in
 `tools/iaus_harness/probe_rows.cpp` (run by `run.sh`). The numbers in the examples are made up; no Deck session has run yet.
 
@@ -411,7 +412,7 @@ OUTDOORS only after something asked for his level (process +0x328). Everybody bu
 [light-why] 000A2C94 spell=00043324 'Candlelight' to=00000014 player fight=0 delivery=self inBook=1 drop=0 road=0 oocRoad=0 stops=D1+D2
 ```
 
-### 16.2 `area.census`, `[use-kinds]`, `area.live` (`TestsArea.cpp`), about 20 s and up to 1 min
+### 16.2 `area.census`, `[use-kinds]`, `area.live` (`TestsArea.cpp`), about 20 s and up to 1 min 40
 
 `area.census` reads the records of every spell somebody casts (spells, powers, shouts; not the parts of other spells, items and abilities), 100 a frame,
 out of combat. `kind=`: **follows** (a cloak, or a stream round himself), **fixed** (a spawned hazard, a wall, a hazard where the shot lands, a rune),
@@ -422,9 +423,23 @@ counted (`count` lines), at most 40 / 60 / 15 / 40 are listed.
 `[use-kinds]`: every Alteration effect of those spells by what it is for; what fits no need is `rest:archetype=<number>`. At most 6 spells a line.
 
 `area.live`: Guardian Circle, else Circle of Protection, is cast on the follower (it helps, it harms nobody living), a mudcrab is placed so that he
-walks away, and the circle's own reference is watched until he is 200 units off. PASS: it did what its records say. **No cloak is cast**: the ones of the base
-game hurt what stands near; the census counts cloaks that harm nobody, so a later test could take one. The circle ends by its own time; `magicka.direct` waits until it is gone. Every radius in these lines is in units. The fight also
+walks away, and the circle's own reference is watched: the place is judged until he is 200 units off (PASS: it did what its records say), and it is then
+**followed until it is gone, at most 90 s**. **No cloak is cast**: the ones of the base game hurt what stands near; the census counts cloaks that harm
+nobody, so a later test could take one. `magicka.direct` waits until every circle of his is gone. Every radius in these lines is in units. The fight also
 gives the `fight=1` lines of `[light-why]`.
+
+**His own casts.** The circle is taught to him, his magicka is kept full, and a temp row casts it on himself whenever the foe is within 250 units. That row stands above the attack row (an active Attack
+hides every row below it). The row and the lent spell are taken back on every end. So the
+`end` line says how often the claim road (or the direct road, which has its recast lock) casts it again in one fight. `casts=` = the larger of `events=`
+(the engine's spell-cast events of his, from 0.5 s after the test's own cast) and `newCircles=` (further circles of his seen in the world within 4000 units). It is printed as `casts=>=N`, a **lower limit**: a cast that raises no
+spell-cast event, or a circle that replaced one before it was seen, is missed. `casts=not-asked`: none counted and at no look was a foe he fought within
+250 units, so the row never held and nothing can be said about a second cast.
+`gone=`: seconds from the test's cast until the first circle was deleted or disabled (or no longer resolved at the end of its life); `never(watched N)` =
+still there after 90 s; `lost@N` = no longer to be seen before its life was over (its cell left, or he went away): **not** a measured end; `not-seen`.
+A further cast may itself remove the first circle: read `gone=` with `casts=`.
+His row can cast up to the moment it is taken back, so circles of his are looked for **6 s longer after the run**. One that lands then is followed like
+the others (`another circle of his` line; the `end` line is already printed and does not count it) and `magicka.direct` waits for it: up to 6 s more
+before that test can start, and longer while such a circle stands.
 
 ```
 [area-census] spell=0005DD5D 'Flame Cloak' kind=follows why=cloak radius=213 lasts=60 shape=Cloak hostile=1
@@ -432,7 +447,8 @@ gives the `fight=1` lines of `[light-why]`.
 [use-kinds] kind=armor spells=6 effects=6 harms=0 lasts=30-120 spell=0005AD5C,0005AD5D
 [area-live] 000A2C94 cast=000E0CCF said=fixed why=spawned-hazard radius=320 lasts=60
 [area-live] 000A2C94 area=FF00123A seen=0.3 lasts=60 radius=320 fromCaster=4
-[area-live] 000A2C94 end said=fixed casterMoved=412 areaMoved=0 age=8.2 seen=1 verdict=confirmed
+[area-live] 000A2C94 another circle of his: FF00123B t=21.4 fromFirst=380
+[area-live] 000A2C94 end said=fixed casterMoved=412 areaMoved=0 age=8.2 seen=1 verdict=confirmed gone=60.1 casts=>=1 events=1 newCircles=1
 ```
 
 ### 16.3 `arm.search` (`TestsArmSearch.cpp`), up to 2 min 45
@@ -442,7 +458,7 @@ choice itself sits on the behaviour thread's stack and cannot be read without a 
 
 The scene: one bandit (Skyrim.esm `0x0003DE72`), set on the follower by the runner, loses his weapons; one iron sword is laid 220 to 480 units of walk from him,
 owned by his own base so that no follower takes it. Up to three times, 40 s each. Nothing steers him. The sword is taken away after each trial, wherever it
-is (a member of the party who took it loses it again). A save made during the test keeps the sword lying there: one iron sword.
+is (a member of the party who took it loses that very sword again: it carries the name `MFO test sword`, so his own iron sword is never touched). A save made during the test keeps the sword lying there: one iron sword.
 
 `[arm]` = one trial, times in seconds from the moment the sword lay there, `-1` = did not happen. `out=`: `took-it`, `went-but-did-not-take-it` (came
 within 160 units), `never-went`, `someone-else-took-it`, `void` (dead, or out of the fight half the time). `setOff` is INFERRED from his feet: the start of the
@@ -456,6 +472,55 @@ having it, without footsteps and sounds; the `events=` line names them: that is 
 [arm-way] FF001240 trial=1 t=1.5 gap=214 foeGap=380 speed=310 attack=0 fight=1 armed=0
 ```
 
+### 16.4 `arm.follower` (`TestsArmSearch.cpp`), up to 1 min 30
+
+Does the game make a **teammate** without a weapon look for one, does he take the unowned sword, would he take the owned one? Once. **No follower of yours
+is asked to give anything up**: the test spawns a **stand-in** of its own (Skyrim.esm `0x000510C2`, a farm hand with no faction, weapon, script or package)
+beside the follower it was picked on, and no item of a real follower is moved, stored, dropped or changed.
+
+The stand-in is told "dismissed" first (`WaitingForPlayer` -1, `Followers.cpp` `IsEligibleFollower`), and only when that reads back he is made a teammate of
+the player with `Actor.SetPlayerTeammate` (nothing in MFO or the other tests makes a teammate). So MFO's roster, classes, storage, loot, equip and outfit
+roads do not take him (`roadsOff=1`; if the roster ever does, the run ends). He is made brave and lent health, and the mudcrab is set on him.
+The follower it was picked on gets one temp row (foe any: attack), so the run is in exclusive mode: his own rows and potions rest, he only attacks. A
+follower with a bow in his hand is not picked, his own arrows would be used up. The row is taken back on every end. For such a run the runner lends the mudcrab 36000 health, so
+that the party does not kill it before the 40 s are over.
+Then two iron swords are laid 150 to 450 units of walk from him, 200 apart: the nearer one is **owned by a stranger's base** (Skyrim.esm `0x0002D1FC`,
+nobody of it is there, no crime faction), the farther one by nobody. Both carry the name `MFO test sword`. 40 s. Nothing steers him.
+
+**A short watch is no answer.** With nothing taken, a watch that ended before its 40 s (someone died, the cell changed) is a RETRY with the reason and
+`valid=0`, never a stored `took=none`. So a run in which he takes nothing now lasts the whole 40 s (before, the mudcrab could die after about 15 s).
+**Time added** to the session: about 25 s a try with nothing taken (three tries at most), 6 s after `area.live`, and about 30 s of cleanup in the rare case below.
+
+**His end.** At each cleanup he is told "no teammate" (`SetPlayerTeammate` false), whether or not the flag reads true yet. He is deleted only once the
+flag reads false and his disabling has been seen. A flag seen true and then false: deleted after about half a second, as before. A flag never seen true
+(the run ended while the "teammate" call was still queued): waited for 1800 cleanup passes, about 30 s at 60 frames a second, then deleted if it still
+reads false. **At that bound with the flag still true (or him not disabled) he is not deleted**: an `ERROR` line says so, his row stays in the ledger, and
+the next load of a save that holds him tries again (while it fails, no test starts). Do not keep playing on such a save.
+Before he goes, whatever he carries that is neither a named test sword nor what he came with (a loose weapon that turned up later and that he picked up)
+is put down where he stands (`[arm-f] ... put down where he stands`). After a load of a mid-run save what he came with is not known any more: all of it
+but the test swords is put down.
+
+**Gone on every end** (verdict, timeout, abort, stand-in or follower gone, cell change, and after a load of a save made during the run): the stand-in, both
+swords and the mudcrab are `spawn` rows of the fixture ledger. A sword is removed from a pack only by its name, never by its base form: your own iron
+swords stay. A **release** DLL does not read the ledger: do not keep a save made during the run (it would hold the stand-in, the swords and the mudcrab).
+Not run (RETRY): a loose weapon within 2500 units, no two places for the swords, the stand-in did not become a teammate or did not fight. Also RETRY, after
+the swords lay: the place has an owner (the unowned sword would be somebody's).
+
+**The bounty.** A teammate's theft is charged to **you** when you are seen. Your crime gold (all factions) is logged before and after on every end; a rise
+is a **FAIL**. -1 = not read (only 1.6.1170 / 1.6.1179 are verified for it). The bounty is not paid back by the test.
+
+**What this cannot tell:** what one of your own followers would do. His combat style, perks and packages are his; the stand-in has a farm hand's.
+
+One line. `took=` none / unowned / owned / both / unknown (he has a sword and nothing says which); `ownedTaken=` 1 / 0 / -1 (unknown). `setOff` is
+INFERRED from his feet (as in 16.3); `reach`, `had`, `swing` in seconds from the moment the swords lay there, `-1` = did not happen. `walk*` = the walk to
+each sword, `near*` = how near he came to it, `foeGap` = the foe's distance then. `inFight` = looks in combat of all looks. `ownedCrime=1` = the game
+itself calls taking the owned sword a crime. `standIn=1` = a stand-in, not a follower. `spells=1` = he had a spell in a hand (then he may rather cast than
+search), `by` = someone else who took a sword (0 = nobody), `note` = why the watch ended.
+
+```
+[arm-f] FF001248 foe=FF001250 setOff=1.1 (inferred) took=unowned ownedTaken=0 reach=3.0 had=3.6 swing=5.2 walkUnowned=360 walkOwned=240 nearUnowned=44 nearOwned=190 foeGap=130 watched=5.3 inFight=52/52 roadsOff=1 ownedCrime=1 standIn=1 spells=0 by=00000000 bountyBefore=0 bountyAfter=0 valid=1 note=-
+```
+
 ## 13. The Deck measuring session (dev builds only)
 
 Load the save and leave it running. The measuring is passive: main-thread reads and log lines, no hook, nothing saved. The one write: once a
@@ -465,11 +530,11 @@ a single blow from above 40% can still kill).
 **On screen.** A message at the start, at each further tenth of the session, when the repeated tests are through, and, repeated once a minute, when
 he can quit: "everything is complete" (repeats through and no run for 3 min) or "nothing more is running (N% done)" (no run at all for 10 min).
 
-**Order of play.** `dev.ray_census` once (out of combat), then the four iaus-five probes `light.point`, `area.census`, `area.live`, `arm.search` (section 16, about 6 min), then `magicka.direct` (section 15, under 2 min), then the nine `foe.watch_*` tests (section 14, under about 40 min), then the six `foe.probe_*` tests (section 17, under 10 min), then `run.hide`,
+**Order of play.** `dev.ray_census` once (out of combat), then the five iaus-five probes `light.point`, `area.census`, `area.live`, `arm.search`, `arm.follower` (section 16, about 8 min), then `magicka.direct` (section 15, under 2 min), then the nine `foe.watch_*` tests (section 14, under about 40 min), then the six `foe.probe_*` tests (section 17, under 10 min), then `run.hide`,
 `run.hide_order` and `run.step` (they make the hiding searches, so a session stopped early has `[hide-ray]` lines), then the ten strict movement tests again and again until each has 20 counted legs, then the rest of the registry. `selftest/Repeat.cpp` holds the plan's state, `MeasureStats.h` the plan: `kRepeat` (test, legs a run, its own target if not 20), `kRepeatTuning` (
 rounds of 10%, a test closes after `MaxRuns` runs, 4 runs in a row with no leg, or 30 min of runs; everything closes at 180 min of runs). The test
 furthest behind goes first; followers take turns. Counts are per load (a load starts them again). TO ADD a repeated test: a row of `kRepeat` and a
-`Repeat::Leg` call where its leg is judged. **How long:** everything up to and with `foe.probe` is through after about 50 min (under an hour if no intruder holds a test), so
+`Repeat::Leg` call where its leg is judged. **How long:** everything up to and with `foe.probe` is through after about 52 min (under an hour if no intruder holds a test), so
 that much of a session already has every one-time measurement; the hiding and movement tests fill the rest up to the 180 min of runs (the pauses of 10 to 15 s between runs come on top). Lines: `[session] START`, one after every run, one with every test's count every 5 min, and last
 `[session] COMPLETE`. Stored results of earlier sessions are counted apart (`this load:` in the totals).
 
