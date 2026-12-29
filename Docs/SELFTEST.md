@@ -176,7 +176,7 @@ the point's cell space" or "actor gone" is never a run failure (`Judge::EndSaysN
 point (`kTowardU`) and came within 500 u of it (`kNearU`; no halving is asked of a short order), even if a swing or a stagger throws him off after.
 A point within 24 u needs no walk. FAIL = no attempt, he never came near, or (Stand legs) his last held sample is over 500 u off: he left and did not come
 back (`Judge::LeftForGood`; a lunge he walks back from passes, and so does a leg that ends in the middle of one, in an attack and beyond
-500 u for 4 s at most, or while he is closing on the point at 50 u/s or more). In the strict rows "set off" is `Judge::Attempted`: he moved AND
+500 u for 4 s at most, or while he is closing on the point at 50 u/s or more and has been beyond 500 u for 10 s at most). In the strict rows "set off" is `Judge::Attempted`: he moved AND
 the order was seen Travelling or he arrived under it (drift in a fight is not an attempt), and an order that never answered is a FAIL
 (`Judge::OrderFault`). It also decides the `run.*` runs that have a point (back-off, flee,
 hide, step): a run that ends near its point passes even when another reason stopped it or it only ran out of time (`Judge::OutOfTime`) after coming 100 u or a quarter of the way closer (`Judge::Carried`); any other

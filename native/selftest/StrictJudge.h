@@ -113,12 +113,13 @@ namespace MFO::SelfTest::Judge {
     }
     // A Stand leg he arrived on and left for good (MFO-B1160): its LAST held sample is over kNearU. No failure when the leg ended in the
     // middle of an own attack lunge (in an attack, and beyond kNearU no longer than kLungeSec) or while he was on his way back (closing on
-    // the point at kBackSpeed or more): the owner, "anything remotely close counts". a_lastHeldD < 0 = never held: the nearest decides.
-    inline constexpr float kLungeSec = 4.0f, kBackSpeed = 50.0f;   // seconds; units a second
+    // the point at kBackSpeed or more, and beyond kNearU no longer than kBackSec: closing is one tick's speed, so a man circling far off
+    // would pass on an inward step): the owner, "anything remotely close counts". a_lastHeldD < 0 = never held: the nearest decides.
+    inline constexpr float kLungeSec = 4.0f, kBackSpeed = 50.0f, kBackSec = 10.0f;   // seconds; units a second; seconds
     [[nodiscard]] constexpr bool LeftForGood(float a_lastHeldD, bool a_attacking = false, float a_farSec = 0.0f, float a_closing = 0.0f) {
         if (!(a_lastHeldD > Calc::kNearU)) return false;
         if (a_attacking && a_farSec <= kLungeSec) return false;
-        return a_closing < kBackSpeed;
+        return a_closing < kBackSpeed || a_farSec > kBackSec;
     }
 
     // magicka.direct (MFO-B1174): did the ENGINE take magicka for the cast? a_drop = what left his pool, a_mfo = what MFO's own road was

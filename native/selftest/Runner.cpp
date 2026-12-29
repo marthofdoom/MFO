@@ -33,6 +33,7 @@
 // callback pauses the pump, ResetAllState / LoadCallback run with it stopped). The shared state (results,
 // ledger, acks) is under the LEAF lock g_mx, never held across an engine call.
 
+#include "selftest/RunnerCalc.h"
 #include "selftest/SelfTest_internal.h"
 #include "selftest/Measure.h"
 #include "selftest/MeasureStats.h"   // Refusals
@@ -235,18 +236,6 @@ namespace MFO::SelfTest {
                              manual.empty() ? "none" : manual,
                              g_retired.empty() ? std::string{} : std::format(" | RETIRED {} (they run again after the next load): {}", g_retired.size(), retired));
             }
-        }
-
-        // A precondition answer that passes by itself or with ordinary play: the test WAITS. Any other answer names something
-        // the runner cannot get (a spell, a record, a switch): the test is BLOCKED. A new transient answer is a row here.
-        bool Waits(std::string_view a_why) {
-            static constexpr std::string_view kWaits[] = {
-                "5 s in the party", "the follower loaded", "the follower on foot", "out of combat", "the follower out of combat",
-                "the player out of combat", "the player near the follower", "waiting for", "held:", "the follower in the party for",
-                "the self-test hit sink", "the main-thread", "no other summon run", "no summoned", "a middle-high",
-                "his active effects", "a readable list", "a Progression record (reading", "a captured HMS record (reading",
-            };
-            return std::any_of(std::begin(kWaits), std::end(kWaits), [&](std::string_view w) { return a_why.starts_with(w); });
         }
 
         // The runner found nothing to start on a_id and no run is active. Says WHY, once per change of the reasons: WAITING

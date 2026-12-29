@@ -2,9 +2,12 @@
 // planted fault the slice was asked for: the row must FAIL on it.
 #include "selftest/AreaCalc.h"
 #include "selftest/ArmCalc.h"
+#include "selftest/FixtureKinds.h"
 #include "selftest/LightCalc.h"
+#include "selftest/RunnerCalc.h"
 
 #include <cstdio>
+#include <string>
 #include <vector>
 
 namespace {
@@ -166,12 +169,39 @@ namespace {
         Check(OutOf(f) == Out::NeverWent, "arm: he never went");
         Check(IsNoise("FootLeft") && IsNoise("SoundPlay.x") && IsNoise("") && !IsNoise("PickUp"), "arm: footsteps and sounds are no animation of taking");
     }
+
+    void Ledger() {
+        using namespace MFO::SelfTest;
+        // Every kind goes to its name (what Record.cpp writes) and comes back from it (what it accepts and reads).
+        for (std::size_t i = 0; i < static_cast<std::size_t>(FixtureKind::Count); ++i) {
+            const auto        k = static_cast<FixtureKind>(i);
+            const std::string written = FixtureKindName(k);
+            Check(FixtureKindOf(written) == k, ("ledger: kind " + written + " survives writing and reading").c_str());
+        }
+        // The names dev saves already hold.
+        Check(FixtureKindOf("item") == FixtureKind::Item && FixtureKindOf("spell") == FixtureKind::Spell && FixtureKindOf("spawn") == FixtureKind::Spawn &&
+                  FixtureKindOf("hurt") == FixtureKind::Hurt && FixtureKindOf("lend") == FixtureKind::Lend && FixtureKindOf("lendp") == FixtureKind::LendP &&
+                  FixtureKindOf("norate") == FixtureKind::NoRegen,
+              "ledger: the names on disk");
+        Check(!FixtureKindOf("") && !FixtureKindOf("len") && !FixtureKindOf("lendpx"), "ledger: an unknown name is no kind");
+    }
+
+    void Idle() {
+        using MFO::SelfTest::Waits;
+        Check(Waits("no fight going on") && Waits("no other follower measuring") && Waits("a player HMS sample (taken at a level-up or the first poll)"),
+              "idle: a fight, another follower's measurement and the first HMS sample pass by themselves");
+        Check(Waits("out of combat") && Waits("5 s in the party") && Waits("waiting for area.live's circle to end"), "idle: the older waits");
+        Check(!Waits("the Skyrim.esm Courage resolvable") && !Waits("no native-row self buff in this load order") && !Waits("no one-hander"),
+              "idle: a missing input blocks");
+    }
 }
 
 int main() {
     Light();
     Area();
     Arm();
+    Ledger();
+    Idle();
     std::printf("probe rows: %d checks, %d failed\n", g_n, g_bad);
     return g_bad ? 1 : 0;
 }

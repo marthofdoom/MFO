@@ -8,6 +8,7 @@
 #include "PCH.h"
 #include "State.h"
 #include "selftest/SelfTest.h"
+#include "selftest/FixtureKinds.h"
 #include "NavWalk.h"
 
 #include <map>
@@ -397,7 +398,6 @@ namespace MFO::SelfTest {
         bool        info = false;
     };
 
-    enum class FixtureKind : std::uint8_t { Item, Spell, Spawn, Hurt, Lend, LendP, NoRegen };
     // A magicka lend (M-C0): "lendp" = a PERMANENT modifier, "lend" = a TEMPORARY one (the 'MFST' kind strings feat/anim-test-carrier2
     // uses, same meaning). `added` = the magicka the lend raised that modifier by, x10; `before` = that modifier BEFORE the lend, x10,
     // plus this bias (the ledger's `before` must stay >= 0). An orphan's take-back never lowers the modifier below that value.
