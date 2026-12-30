@@ -32,6 +32,8 @@ namespace MFO::Iaus::Env {
     inline constexpr float kSolidPad = 0.5f;       // units a row's box is grown by. Larger than the rounding of a corner 260,000 units out (1/64) and of t on it
     inline constexpr float kSolidFloorUp = 0.5f;   // a row whose normal points up or down by this share or more (60 degrees at most from level) is a floor or a ceiling. ASSUMPTION
 
+    inline constexpr float kSolidFirst = 1e-4f, kSolidLast = 1.0f - 1e-4f;   // SegTri takes hits between these alone: a box outside holds none (a ray 1e30 long would else open every box)
+
     struct SolidHit { float t = 1.0f; std::int32_t row = -1; };
 
 }
@@ -54,11 +56,11 @@ namespace MFO::Iaus::Env::q {
             const auto inv = [](float d) { return K::Abs(d) > 1e-30f ? 1.0f / d : 1e30f; };   // never infinite: 0 * inf has no answer
             r.ix = inv(r.dx); r.iy = inv(r.dy); r.iz = inv(r.dz); return r;
         }
-        // Where the ray's line is inside the box: from tn to tf. false = nowhere between 0 and tMax.
+        // Where the ray's line is inside the box: from tn to tf. false = nowhere a hit can be, up to tMax.
         [[nodiscard]] MFO_HD inline bool Slab(const SolidRay& r, const float (&lo)[3], const float (&hi)[3], float tMax, float& tn, float& tf) {
             const float x0 = (lo[0] - r.a.x) * r.ix, x1 = (hi[0] - r.a.x) * r.ix, y0 = (lo[1] - r.a.y) * r.iy, y1 = (hi[1] - r.a.y) * r.iy, z0 = (lo[2] - r.a.z) * r.iz, z1 = (hi[2] - r.a.z) * r.iz;
             tn = Higher(Higher(Lower(x0, x1), Lower(y0, y1)), Lower(z0, z1)); tf = Lower(Lower(Higher(x0, x1), Higher(y0, y1)), Higher(z0, z1));
-            return tn <= tf && tn <= tMax && tf >= 0.0f;
+            return tn <= tf && tn <= tMax && tf > kSolidFirst && tn < kSolidLast;
         }
         [[nodiscard]] MFO_HD inline bool HitsRow(const SolidRay& r, const SolidRow& w, float& t) {
             float at; if (!SegTri(r.a, r.b, w.a, w.b, w.c, at)) return false;
