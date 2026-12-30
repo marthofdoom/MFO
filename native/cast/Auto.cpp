@@ -114,12 +114,13 @@ namespace MFO::Actuation {
         // the "is this target worth a cast?" gate for BOTH allies and enemies, so
         // this must NOT re-apply the old blanket already-active skip here: that
         // would defeat the hostile DoT burst-vs-tail recast the worker approved.
-        // a_engineShare: TRUE for the first target this fan fires at. One instant
-        // caster, so ONE engine channel: only that target's charge is less by it.
+        // a_share: one per fan, shared by its posts. One instant caster, so ONE engine
+        // channel: only the first target that reaches its deduct is charged less by it.
         // a_hostile only tunes the log label. (Sole caller: CastAuto's fan-out. A summon never comes here: CastSummonOnce casts it itself on the main thread.)
         void ApplyEffectFromTo(RE::FormID a_casterID, RE::FormID a_targetID,
-                               RE::FormID a_spellID, bool a_hostile, float a_chargeSec, bool a_engineShare) {
-            MainThread::Post([a_casterID, a_targetID, a_spellID, a_hostile, a_chargeSec, a_engineShare] {
+                               RE::FormID a_spellID, bool a_hostile, float a_chargeSec,
+                               const std::shared_ptr<CostParity::FanShare>& a_share) {
+            MainThread::Post([a_casterID, a_targetID, a_spellID, a_hostile, a_chargeSec, a_share] {
                 auto* caster = RE::TESForm::LookupByID<RE::Actor>(a_casterID);
                 auto* target = RE::TESForm::LookupByID<RE::Actor>(a_targetID);
                 auto* sp     = RE::TESForm::LookupByID<RE::SpellItem>(a_spellID);
@@ -191,7 +192,8 @@ namespace MFO::Actuation {
                     return;
                 }
                 CostParity::DirectRate rate;   // AUTO never casts a proxy, so no proxy id
-                const float owed  = CostParity::DirectOwed(caster, sp, 0, a_engineShare, &rate);
+                const float owed  = CostParity::DirectOwed(caster, sp, 0, a_share->Offer(), &rate);
+                a_share->Charged(rate.engine);
                 // M2: a concentration fan bills a_chargeSec x the per-second rate (1 for
                 // everything else). #6: clamp to the current pool so a deduct never drives
                 // magicka negative (AUTO validates N casts against ONE worker snapshot).
@@ -1062,6 +1064,7 @@ namespace MFO::Actuation {
             }
 
             int fired = 0, skipped = 0;
+            const auto share = std::make_shared<CostParity::FanShare>();   // read and written on MAIN only
             for (const auto tgtID : targets) {
                 if (hostile && Sightline::Check(id, tgtID, Sightline::Basis::Own) == Sightline::Verdict::Occluded) {
                     ++skipped; continue;                    // no line of sight -- fail-open on Unknown
@@ -1073,7 +1076,7 @@ namespace MFO::Actuation {
                                            ? kConcHealCap : kConcUtilityHold, interval, now)
                     : 1.0f;
                 if (!affordable(chargeSec)) { ++skipped; break; }   // insufficient magicka -> stop the fan-out
-                ApplyEffectFromTo(id, tgtID, a_spellID, hostile, chargeSec, /*a_engineShare=*/fired == 0);
+                ApplyEffectFromTo(id, tgtID, a_spellID, hostile, chargeSec, share);
                 budget -= cost * chargeSec;
                 ++fired;
             }

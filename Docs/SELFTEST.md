@@ -647,7 +647,8 @@ casting (E a second), and MFO deducts the rest (`CostParity::DirectOwed`: price 
 (`Actuation::CastSelfDirect` / `CastTargetDirect`), reads his magicka and **judges** it (`Judge::JudgePaid`, `selftest/StrictJudge.h`).
 
 **Needs.** An essential or protected follower, out of combat, on foot. He is exclusive (one temp attack row, which never fires out of combat). The two target
-trials need a SECOND essential or protected follower in reach, not in combat; without one they are skipped. Picked right before `foe.watch_*`; about 100 s. It
+trials need a SECOND essential or protected follower in reach, not in combat; without one they are skipped. He is exclusive too from the first of those trials
+until his health is given back, so nothing of MFO's drinks his potion for the damage; the test is a quiet window (no other test runs). Picked right before `foe.watch_*`; about 100 s. It
 waits while `area.live`'s helping circle may still stand (it would heal him and bill the cast).
 
 **Set-up.** Spells: Fast Healing when it is still a fire-and-forget self heal (else one of his own), with Candlelight and Oakflesh of Skyrim.esm standing in (a

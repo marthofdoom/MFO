@@ -1,5 +1,6 @@
 #pragma once
 #include <cmath>
+#include <cstdint>
 
 // THE PURE ARITHMETIC (no engine, no PCH): tools/iaus_harness and tools/iaus_sim include this header with MFO_COSTPARITY_PURE_ONLY.
 namespace MFO::CostParity {
@@ -37,6 +38,21 @@ namespace MFO::CostParity {
         if (!a_engineChannel) return a_price;
         return a_price > a_engine ? a_price - a_engine : 0.0f;
     }
+
+    // ONE ENGINE CHANNEL, ONE STREAM. a_current = the form on the instant caster; a stream owns that channel only when it is the
+    // form the stream really casts: its delivery proxy when it has one (a_proxy != 0), else the spell itself. A self stream and a
+    // proxy stream of the same spell never both take the engine's share.
+    [[nodiscard]] constexpr bool ChannelIs(std::uint32_t a_current, std::uint32_t a_spell, std::uint32_t a_proxy) {
+        return a_current == (a_proxy ? a_proxy : a_spell);
+    }
+
+    // THE AUTO FAN'S ONE SHARE (main thread, one per fan). Offered to each target as it reaches its deduct, so a target the main
+    // thread refuses never holds it; gone once a charge really found the channel.
+    struct FanShare {
+        bool taken = false;
+        [[nodiscard]] constexpr bool Offer() const { return !taken; }
+        constexpr void Charged(float a_engineTaken) { if (a_engineTaken > 0.0f) taken = true; }
+    };
 }
 
 #ifndef MFO_COSTPARITY_PURE_ONLY
@@ -86,8 +102,9 @@ namespace MFO::CostParity {
     };
 
     // MAIN THREAD. The rate a direct deduct site takes: OwedRate over Cost() (so it stamps the direct bill like Cost). The
-    // engine channel = a_engineShare, and the follower's instant caster is casting a concentration spell that is a_spell or
-    // a_proxy (the delivery-flipped copy of a_spell; 0 = none); E is the cost of that channelled form.
+    // engine channel = a_engineShare, and the follower's instant caster is casting a concentration spell that is the form this
+    // stream casts (ChannelIs: a_proxy, the delivery-flipped copy of a_spell, when the stream has one; 0 = a_spell itself); E is
+    // the cost of that channelled form.
     float DirectOwed(RE::Actor* a_caster, RE::SpellItem* a_spell, RE::FormID a_proxy, bool a_engineShare, DirectRate* a_out = nullptr);
 
     // MAIN THREAD ONLY (Compute runs the perk entry point). What Cost() would charge, with no side effect: no direct-bill

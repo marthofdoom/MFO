@@ -5307,6 +5307,20 @@ namespace {
               "owed: the difference on a live channel, the full price without one");
         Check(OwedRate(5.0f, 5.0f, true) == 0.0f && OwedRate(4.0f, 5.0f, true) == 0.0f && OwedRate(5.0f, 5.0f, false) == 5.0f,
               "owed: nothing on a live channel when the engine takes the price or more");
+        // one channel, one stream (review F3): spell 1, its delivery proxy 2
+        Check(ChannelIs(1, 1, 0) && ChannelIs(2, 1, 2) && !ChannelIs(3, 1, 0), "channel: the form the stream casts is its own");
+        Check(!ChannelIs(1, 1, 2) && !ChannelIs(2, 1, 0), "channel: a proxy stream and a self stream of one spell do not share it");
+        // the AUTO fan's one share (review F4)
+        {
+            FanShare s;   // the first target posted is refused on main: it never offers
+            const bool second = s.Offer();
+            s.Charged(5.0f);
+            Check(second && !s.Offer(), "fan: the first target that reaches its deduct takes the share, once");
+            FanShare none;
+            (void)none.Offer();
+            none.Charged(0.0f);
+            Check(none.Offer(), "fan: a charge that found no channel leaves the share for the next");
+        }
     }
 }   // namespace
 

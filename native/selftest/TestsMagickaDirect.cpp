@@ -7,6 +7,7 @@
 // The follower is the harmless target. His health is taken down to kHurtTo before each trial so that a heal stream is not ended at full
 // health (hence essential or protected only, the runner's own rule for hurting him). The two target-stream trials heal ANOTHER follower
 // (essential or protected, taken down to kPartnerTo and given back); without one they are skipped. Lines: Docs/SELFTEST.md section 15.
+// While he is hurt the other follower is exclusive (MagickaDirectHolds), so nothing of MFO's drinks his potion for it.
 #include "selftest/SelfTest_internal.h"
 #include "selftest/StrictJudge.h"
 #include "CasterConsent.h"
@@ -57,6 +58,7 @@ namespace MFO::SelfTest {
         std::mutex                 g_magMx;   // LEAF
         std::array<Got, kCount>    g_got{};
         std::atomic<RE::FormID>    g_owner{ 0 };   // one follower measures at a time (the deduction flag is one)
+        std::atomic<RE::FormID>    g_partnerHeld{ 0 };   // the other follower, from before he is first hurt until teardown (MagickaDirectHolds)
 
         double SteadyMs() { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
@@ -295,6 +297,7 @@ namespace MFO::SelfTest {
             switch (static_cast<int>(s.n[1])) {
             case 0:   // prepare (the flag stays as set until the next trial: the release's settle charge is read under it too)
                 g_devNoDeduct.store(t.deduct ? 0 : c.id);
+                if (other) g_partnerHeld.store(other);   // before the post that hurts him: no tick of his may drink for it
                 PostPrepare(c.token, c.id, spell, other, i);
                 s.n[5] = 0;
                 next(1);
@@ -366,18 +369,32 @@ namespace MFO::SelfTest {
         void DownMagicka(RE::FormID a_id, Scratch&) {
             if (g_owner.load() != a_id) return;
             g_devNoDeduct.store(0);
+            g_partnerHeld.store(0);   // the ledger's hurt entry still holds him until his health is back
             g_owner.store(0);
         }
     }
 
+    // ANY THREAD (Setup.cpp ExclusiveActive). A follower this test hurt is exclusive: no row, IAUS or logistics of his may drink HIS
+    // potion for it. The ledger entry outlives teardown until the health is given back, and it comes back with a mid-run save.
+    bool MagickaDirectHolds(RE::FormID a_follower) {
+        if (a_follower && g_partnerHeld.load() == a_follower) return true;
+        std::lock_guard lk(g_mx);
+        for (const auto& f : g_ledger)
+            if (f.follower == a_follower && f.kind == FixtureKind::Hurt && f.testId == "magicka.direct") return true;
+        return false;
+    }
+
     void RegisterMagickaDirect() {
-        Register(Peaceful({ "magicka.direct", "MFO-B1192",
-                            "(self-setup) an essential or protected follower out of combat: casts through the direct road, the magicka taken judged", 180.0f, &PreMagicka,
-                            &FixMagicka, &StepMagicka, nullptr, &DownMagicka }));
+        auto def = Peaceful({ "magicka.direct", "MFO-B1192",
+                              "(self-setup) an essential or protected follower out of combat: casts through the direct road, the magicka taken judged", 180.0f, &PreMagicka,
+                              &FixMagicka, &StepMagicka, nullptr, &DownMagicka });
+        def.quiet = true;   // the other follower takes part: he starts no test of his own mid-trial
+        Register(def);
     }
 
     void ClearMagickaDirectState() {
         g_devNoDeduct.store(0);
+        g_partnerHeld.store(0);
         g_owner.store(0);
         std::lock_guard lk(g_magMx);
         g_got = {};

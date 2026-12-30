@@ -448,9 +448,9 @@ namespace MFO::Actuation {
         // the live pool (#6). a_reason / a_road are string literals (static
         // storage), safe to carry across the post.
         void PostSettle(RE::FormID a_casterID, RE::FormID a_spellID, float a_sec,
-                        const char* a_road, const char* a_reason) {
+                        const char* a_road, const char* a_reason, bool a_targetStream) {
             if (a_sec <= 0.0f) return;
-            MainThread::Post([a_casterID, a_spellID, a_sec, a_road, a_reason] {
+            MainThread::Post([a_casterID, a_spellID, a_sec, a_road, a_reason, a_targetStream] {
                 auto* caster = RE::TESForm::LookupByID<RE::Actor>(a_casterID);
                 auto* sp     = RE::TESForm::LookupByID<RE::SpellItem>(a_spellID);
                 if (!caster || !sp) return;
@@ -459,7 +459,8 @@ namespace MFO::Actuation {
                 const float before = avo->GetActorValue(RE::ActorValue::kMagicka);
                 // MFO-B1192: less what the channel (not yet interrupted: the settle is posted before the release) takes itself
                 CostParity::DirectRate rate;
-                const float owed   = CostParity::DirectOwed(caster, sp, ConcProxy::FormForOwner(a_casterID, a_spellID), true, &rate);
+                const RE::FormID proxy = a_targetStream ? ConcProxy::FormForOwner(a_casterID, a_spellID) : 0;   // a self stream casts sp
+                const float owed   = CostParity::DirectOwed(caster, sp, proxy, true, &rate);
                 const float spend  = std::clamp(owed * a_sec, 0.0f, std::max(0.0f, before));
                 if (spend > 0.0f)
                     avo->RestoreActorValue(RE::ACTOR_VALUE_MODIFIER::kDamage,
@@ -570,7 +571,7 @@ namespace MFO::Actuation {
                     return;
                 }
                 CostParity::DirectRate rate;
-                const float owed  = CostParity::DirectOwed(a, sp, ConcProxy::FormForOwner(a_id, a_spellID), true, &rate);
+                const float owed  = CostParity::DirectOwed(a, sp, 0, true, &rate);
                 // #6: clamp to the current pool so a deduct never drives magicka
                 // negative (AUTO/self validate cost against ONE worker snapshot).
                 // CHARGE FOR TIME: a_chargeSec seconds of the per-second rate.
@@ -776,11 +777,12 @@ namespace MFO::Actuation {
                 // ── CONCENTRATION: THE ENGINE PAYS E OF IT (MFO-B1192, measured 2026-12-29) ─────
                 // A channel this cast leaves casting on the instant caster drains E a second by itself
                 // (magicka.direct: with no hand deduction, 37.7 over 6.7 s, E = 5.81/s). So MFO takes P - E
-                // while that channel is live and P when it is not: the total is P either way.
+                // while that channel is live and P when it is not. The total is P while the channel a slice is judged against is the
+                // one that ran through it; broken or replaced between two beats leaves that slice off by up to E a second.
                 // CHARGE FOR TIME: a_chargeSec seconds of that rate (BeatChargeSec, worker-side); #6:
                 // clamped, never negative.
                 CostParity::DirectRate rate;
-                const float owed  = CostParity::DirectOwed(caster, sp, ConcProxy::FormForOwner(a_casterID, a_spellID), true, &rate);
+                const float owed  = CostParity::DirectOwed(caster, sp, castForm != sp ? castForm->GetFormID() : 0, true, &rate);
                 const float spend = avo ? std::clamp(owed * a_chargeSec, 0.0f, std::max(0.0f, before)) : 0.0f;
                 if (avo && spend > 0.0f)
                     avo->RestoreActorValue(RE::ACTOR_VALUE_MODIFIER::kDamage,
@@ -949,7 +951,7 @@ namespace MFO::Actuation {
                 PostSettle(a_follower, it->second.spell,
                            SettleSec(it->second.timed, it->second.paidThrough, it->second.lastApply,
                                      it->second.window, now),
-                           "self-stream", "road-switch");
+                           "self-stream", "road-switch", false);
                 SelfCastEndActor(a_follower, it->second.spell);
                 g_selfCast.erase(it);
             }
@@ -961,7 +963,7 @@ namespace MFO::Actuation {
             PostSettle(a_follower, it->second.spell,
                        SettleSec(it->second.timed, it->second.paidThrough, it->second.lastApply,
                                  it->second.window, now),
-                       "stream", "road-switch");
+                       "stream", "road-switch", true);
             TargetCastEndActor(it->second.target, it->second.spell, a_follower);
             g_targetCast.erase(it);
         }

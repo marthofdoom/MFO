@@ -312,7 +312,7 @@ namespace MFO::CostParity {
             auto* cur = mc ? mc->currentSpell : nullptr;
             if (cur && mc->state.get() == RE::MagicCaster::State::kCasting &&
                 cur->GetCastingType() == RE::MagicSystem::CastingType::kConcentration &&
-                (cur->GetFormID() == a_spell->GetFormID() || (a_proxy && cur->GetFormID() == a_proxy))) {
+                ChannelIs(cur->GetFormID(), a_spell->GetFormID(), a_proxy)) {
                 channel  = true;
                 r.engine = cur->CalculateMagickaCost(a_caster);
             }
