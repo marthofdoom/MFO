@@ -3650,7 +3650,7 @@ A round plays a fixed number of fights, so its CPU follows the per-fight column.
 
 **Ran 2026-12-30, merged with main `6fdfe511`:** `proof.sh` in `--ship legacy` against that main (74 jobs at 1 and at 8 threads, 0 differences, so `lab` plays as main does); 1 against 8 threads with all eight rules on, Tuxborn and LoreRim (knight): the metric sheets are equal; `test_mode_accept.py`, `test_gear_round.py`, `live/test_live.py` (1 skip), the harness; 44 of 44 planted faults of sections 40 and 41 red.
 
-**Open (2026-12-30): three suites are red from one cause, 2 rows of `--ship-test`** (section 42.4). The command-line suite (its SG-4 check), `test_ship.py` and `test_tune_driver.py` each run `--ship-test`.
+**The three suites that were red** (the command-line suite at its SG-4 check, `test_ship.py`, `test_tune_driver.py`: each runs `--ship-test`, and 2 rows of section 42 failed there) **are green since the fix of 42.4** (2026-12-30). The sections' 44 faults were not planted again after it.
 
 ### 41.7 At the flip
 
@@ -3685,6 +3685,8 @@ Named because `--ship legacy` must stay as it was. Each is the old expression wh
 ### 42.4 Tests
 
 - **Ran:** `--foe-golden`: 882 cases over 17 formulas whose answers the engine's own code gave, 0 differ, and 11 rows of the pure formulas behind them. `ship_table.py --check --bin`.
-- **Ran 2026-12-30** (41.6 and 41.5 hold the shared gates and the cost). `--ship-test`: 188 rows, 2 failed in both modes, the same 2 on the branch before the merge: "takes nothing from the fight's streams" of the bow and of the caster. Cause, seen in a scratch copy and NOT applied here: the two rows' `loose()` runs with `foeTarget=lab`, whose retarget draws from the fight's streams (`World.h PickTarget`). With `g_foeTarget = 1` inside `loose()`: 188 rows, 0 failed, and `shot-stream` and `cast-spell-stream` each turn their row red.
-- **Planted faults of this slice: 27 of 31 red**, the 2 failing rows not counted. Not red: `shot-stream`, `cast-spell-stream`, `flee-health-left-in`, `flee-followers`.
-- **Open:** the 2 rows; the 4 faults; the tables of 41.4 once more with these three beside them; `tools/gpu` (not built).
+- **Ran 2026-12-30** (41.6 and 41.5 hold the shared gates and the cost). `--ship-test`: 190 rows, 0 failed, in lab and in game mode. The command-line suite, `test_ship.py`, `test_tune_driver.py`, `test_mode_accept.py`, `test_gear_round.py`, `live/test_live.py` (1 skip) and the harness pass.
+- **Planted faults of this slice: 31 of 31 red**, no row left out of the count.
+- **The 2 rows that failed after the merge with main were a fault of the test.** `loose()` ran under `foeTarget=lab`, whose retarget draws from the fight's streams: the +-15% draw of `PickTarget` and the time to the next pick (`Brain`). It runs under the game's selector now. Under `foeRanged=0` the archer's row still sees the streams move, by the lab's own hold and pause.
+- **Two faults had no row** and have one each: the lab's health threshold left in beside `FoeFlees`, and a follower judged by `FoeFlees`.
+- **Open:** the tables of 41.4 once more with these three beside them (script `f4_tables.sh`, smoked and not run; results go to `_tuning/foe-tables-1230/`); `tools/gpu` (not built).
