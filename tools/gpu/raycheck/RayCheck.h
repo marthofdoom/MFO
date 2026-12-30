@@ -52,7 +52,7 @@ namespace RayCheck {
     MFO_HD inline Row Answer(const Env::ViewK& v, int kind, const Query& q, const float* avoid, Env::ScratchK& s, Env::PathK& path) {
         Row r;
         // The table is a LOCAL on purpose: on the card kSightTuning is a global the compiler does not fold, so `solids` stayed a question asked at run time and its stack stayed in this
-        // kernel (208 bytes of private memory for 72): rare route launches of 60 to 260 ms, where main has none over 49
+        // kernel (208 bytes of private memory for 72). It is NOT what makes the rare long route launches: MFO-B1219
         if (kind == kRay) { Env::Sight o; r.w[13] = !Env::q::TryCastRay(v, q.a, q.b, s, o, Env::SightTuning{}, q.value); PutSight(r, o); }
         else if (kind == kPoint) { Vec3 on; const std::int32_t at = Env::q::TriAt(v, q.a), near = Env::q::NearestTri(v, q.a, q.value, on); PutPoint(r, at, near, on); }
         else if (kind == kSeg) PutWalk(r, Env::q::WalkLine(v, q.tri, q.a, q.b, q.who));
