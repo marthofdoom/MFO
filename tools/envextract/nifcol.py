@@ -2,7 +2,8 @@
 Own reader for NIF 20.2.0.7, BS stream 83 (LE) and 100 (SE); no third party NIF code.
 
     m = nifcol.read(bsa.Source.for_set('Tuxborn').open_model(path))
-    m.verts (N,3) f4   m.tris (M,3) i4   m.layers (M,) u1
+    m.verts (N,3) f4   m.tris (M,3) i4   m.layers (M,) u1   m.flags (M,) u1 (TRI_ANIMATED)
+    m.flyers (triangles left out: a body the file itself carries away for ever)   m.bounds_err
     m.failed {block type: n}   m.unknown {type: n}   m.skipped_layers {layer: triangles}   m.notes {oddity: n}
     m.phantoms   m.bodies   m.stream   m.error   m.bounds()
 
@@ -31,6 +32,14 @@ HAVOK_SCALE = 1.0 / 0.0142875
 SOLID_LAYERS = {1: 'Static', 2: 'AnimStatic', 9: 'Trees', 10: 'Props', 13: 'Terrain', 17: 'Ground'}
 
 NIF_VERSION, USER_VERSION, STREAMS = 0x14020007, 12, (83, 100)
+
+# an animated body: a mover, not a fixed wall.  The motion type is the rigid body block's byte 224 (hkpMotion::MotionType 4 = keyframed).
+MOTION_OFFSET, MOTION_KEYFRAMED, LAYER_ANIMSTATIC = 224, 4, 2
+TRI_ANIMATED = 1          # Model.flags bit
+# NiTimeController flags: bit 3 active, bits 1-2 cycle type (0 = loop)
+CTRL_ACTIVE, CTRL_CYCLE_MASK = 0x8, 0x6
+KEY_BYTES = {1: (8, 16), 2: (16, 40), 3: (20, 28)}    # NiKeyframeData interpolation type -> (float key, vector key) bytes
+BOUNDS_TOL = 4.0          # game units a compressed mesh may differ from its own stored bounds before it is noted
 
 # NiNode and the subclasses of it: type -> the bytes after NiNode's own fields, as a decoder name
 NODES = {'NiNode': '', 'BSFadeNode': '', 'BSLeafAnimNode': '', 'RootCollisionNode': '', 'AvoidNode': '', 'NiBSAnimationNode': '',
@@ -63,6 +72,8 @@ class Model:
         self.failed = collections.Counter(); self.unknown = collections.Counter(); self.skipped_layers = collections.Counter()
         self.notes = collections.Counter()      # decoded, but the data was odd
         self.phantoms = 0; self.bodies = 0; self.stream = 0; self.error = None
+        self.flags = np.zeros(0, np.uint8); self.flyers = 0
+        self.bounds_err = -1.0                  # worst difference (game units) between a compressed mesh and its own stored bounds; -1: none
 
     def bounds(self):
         """-> (min3, max3) of the solid triangles, or None"""
@@ -188,7 +199,9 @@ class _Reader:
     def __init__(self, data):
         self.d = data; self.m = Model()
         self.m.stream, self.blocks, self.roots = header(data)
-        self.out = []                      # (verts game units, tris, layer)
+        self.out = []                      # (verts game units, tris, layer, flags)
+        self.body_flags = 0                # of the body whose shapes are being read
+        self.carried = False               # a looping controller on the way down moves the current node from place to place
         self.seen = set()                  # the nodes on the way down
         self.open_shapes = set()           # the shapes on the way down
 
@@ -226,10 +239,54 @@ class _Reader:
         elif t.endswith('Node'):
             self.m.unknown['node ' + t] += 1
         world = parent if root else parent @ affine(rot, trans, scale)
-        if coll != -1: self.guard(coll, self.collision, world)
+        was = self.carried
+        self.carried = was or self.carries(i)
+        if coll != -1:
+            if np.abs(np.linalg.norm(world[:3, :3], axis=0) - 1.0).max() > 1e-3: self.m.notes['scaled node over a body'] += 1
+            self.guard(coll, self.collision, world)
         for k in kids:
             if k != -1: self.guard(k, self.av, world, depth + 1)
+        self.carried = was
         self.seen.discard(i)
+
+    def carries(self, i):
+        """Does the file itself move node i from place to place for ever: an active, looping NiTransformController with translation keys that
+        are not all one point.  (A NiControllerManager's sequences are played by the game's state and do not count.)"""
+        try:
+            head = self.cur(i); head.i32(); head.refs(); ci = head.i32()
+            seen = set()
+            while ci != -1 and ci not in seen:
+                seen.add(ci)
+                c = self.cur(ci); nxt = c.i32(); flags = c.u16()
+                if self.blocks[ci][0] == 'NiTransformController' and flags & CTRL_ACTIVE and not flags & CTRL_CYCLE_MASK:
+                    c.raw(16 + 4)                                   # frequency, phase, start, stop, target
+                    if self.translates(c.i32()): return True
+                ci = nxt
+        except (Bad, struct.error, ValueError, KeyError):
+            self.m.notes['controller not read'] += 1
+        return False
+
+    def translates(self, i):
+        if i == -1: return False
+        c = self.cur(i)
+        if self.blocks[i][0] != 'NiTransformInterpolator': return False
+        c.raw(32); data = c.i32()                                   # the pose: translation, rotation, scale
+        if data == -1: return False
+        d = self.cur(data, ('NiTransformData',))
+        n = d.u32()
+        if n:
+            kind = d.u32()
+            if kind == 4:                                           # one float key group per euler angle
+                for _ in range(3):
+                    k = d.u32()
+                    if k: d.raw(k * KEY_BYTES[d.u32()][0])
+            else: d.raw(n * (32 if kind == 3 else 20))              # time and quaternion, with tension / bias / continuity
+        k = d.u32()
+        if not k: return False
+        size = KEY_BYTES[d.u32()][1]
+        keys = np.frombuffer(d.raw(k * size), np.dtype([('t', '<f4'), ('v', '<f4', 3), ('rest', 'V%d' % (size - 16))]) if size > 16
+                             else np.dtype([('t', '<f4'), ('v', '<f4', 3)]))['v']
+        return bool(np.ptp(keys, axis=0).max() > 1.0)
 
     def node_tail(self, c, tail):
         """The bytes a node type has after NiNode's.  -> the index of the child shown, for a switch node, else None"""
@@ -266,11 +323,14 @@ class _Reader:
         c.raw(20 + 4)                                               # world object info, entity info
         c.raw(20)                                                   # the 2010 info's own head: unused, filter, unused, response
         tr = c.get('4f'); q = c.get('4f')
-        c.raw(244 - c.p + self.blocks[i][1])                        # velocities, inertia, mass, friction, motion: not needed
+        c.raw(MOTION_OFFSET - c.p + self.blocks[i][1])              # velocities, inertia, mass, friction: not needed
+        motion = c.u8()
+        c.raw(244 - c.p + self.blocks[i][1])
         c.raw(4 * c.u32())                                          # constraints
         c.u16()                                                     # body flags
         c.done()
         self.m.bodies += 1
+        self.body_flags = TRI_ANIMATED if motion == MOTION_KEYFRAMED or layer == LAYER_ANIMSTATIC else 0
         m = affine(quat_matrix(*q), tr[:3]) if t == 'bhkRigidBodyT' else np.eye(4)     # only the T body's own transform applies
         if shape != -1: self.guard(shape, self.shape, m, world, layer, 0)
 
@@ -282,7 +342,7 @@ class _Reader:
         v = (np.asarray(verts, np.float64) @ m[:3, :3].T + m[:3, 3]) * HAVOK_SCALE
         v = v @ world[:3, :3].T + world[:3, 3]
         if not np.isfinite(v).all(): raise Bad('vertex not finite')
-        self.out.append((v.astype(np.float32), tris, layer))
+        self.out.append((v.astype(np.float32), tris, layer, self.body_flags, self.carried))
 
     def shape(self, i, m, world, layer, depth):
         if depth > MAX_DEPTH or i in self.open_shapes: raise Bad('shape cycle')
@@ -341,7 +401,8 @@ class _Reader:
 
     def compressed_data(self, i, m, world, layer):
         c = self.cur(i, ('bhkCompressedMeshShapeData',))
-        c.raw(16); error = c.f32(); c.raw(32); c.u8(); c.u8()       # index bit layout, quantum, bounds, welding and material type
+        c.raw(16); error = c.f32()                                  # index bit layout, quantum
+        lo = np.array(c.get('4f')[:3]); hi = np.array(c.get('4f')[:3]); c.u8(); c.u8()    # bounds, welding and material type
         for _ in range(3): c.raw(4 * c.u32())                       # 32, 16, 8 bit material arrays
         c.raw(8 * c.u32())                                          # chunk materials (material, filter)
         c.u32()                                                     # named materials: a count only
@@ -372,6 +433,12 @@ class _Reader:
             tris += [tuple(idx[k:k + 3]) for k in range(at, len(idx) - 2, 3)]
             if ti >= len(xforms): raise Bad('chunk transform index')
             out.append((off + v * error, tris, xforms[ti]))
+        if out:                                                     # against the file's own bounds, before the chunk transforms
+            every = np.vstack([v for v, _t, _x in out])
+            if len(every):
+                off_by = float(max(np.abs(every.min(axis=0) - lo).max(), np.abs(every.max(axis=0) - hi).max())) * HAVOK_SCALE
+                self.m.bounds_err = max(self.m.bounds_err, off_by)
+                if not off_by <= BOUNDS_TOL: self.m.notes['compressed mesh outside its stored bounds'] += 1
         for v, tris, local in out: self.emit(v, tris, m @ local, world, layer)
 
     def s_packed(self, i, c, m, world, layer, depth):
@@ -412,11 +479,17 @@ class _Reader:
     def run(self):
         for r in self.roots:
             if r != -1 and not (0 <= r < len(self.blocks) and self.blocks[r][0].endswith(NOT_A_ROOT)): self.guard(r, self.av, np.eye(4), 0, True)
-        m = self.m; verts = []; tris = []; layers = []; base = 0
-        for v, t, layer in self.out:
+        m = self.m; verts = []; tris = []; layers = []; flags = []; base = 0
+        solid = [o for o in self.out if o[2] in SOLID_LAYERS]
+        # a flying body (a circling bird): the file carries every solid of the model about for ever and all of it is above the model's own
+        # origin.  It has no place where it is a wall.  Anything that stands on or reaches under the origin stays (marked as it is).
+        flying = bool(solid) and all(o[4] for o in solid) and min(float(o[0][:, 2].min()) for o in solid) > 0.0
+        for v, t, layer, fl, _carried in self.out:
             if layer not in SOLID_LAYERS: m.skipped_layers[layer] += len(t); continue
-            verts.append(v); tris.append(t + base); layers.append(np.full(len(t), layer, np.uint8)); base += len(v)
-        if tris: m.verts = np.vstack(verts); m.tris = np.vstack(tris); m.layers = np.concatenate(layers)
+            if flying: m.flyers += len(t); continue
+            verts.append(v); tris.append(t + base); layers.append(np.full(len(t), layer, np.uint8))
+            flags.append(np.full(len(t), fl, np.uint8)); base += len(v)
+        if tris: m.verts = np.vstack(verts); m.tris = np.vstack(tris); m.layers = np.concatenate(layers); m.flags = np.concatenate(flags)
         return m
 
 

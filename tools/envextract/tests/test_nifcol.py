@@ -201,4 +201,22 @@ class NoScipy(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0); self.assertIn('nifcol needs numpy and scipy', r.stderr)
 
 
+class Marks(unittest.TestCase):
+    """the notes and marks RC-S2 added (the animated mark itself: test_solids)"""
+
+    def test_scaled_node_over_a_body_is_noted(self):
+        data = S.nif([('BSFadeNode', S.node(kids=[1])), ('NiNode', S.node(coll=2, s=2.0)), ('bhkCollisionObject', S.collision(3)),
+                      ('bhkRigidBody', S.body(4)), ('bhkBoxShape', S.box((1, 1, 1)))])
+        self.assertEqual(dict(nifcol.read(data).notes), {'scaled node over a body': 1})
+
+    def test_compressed_mesh_against_its_own_bounds(self):
+        def mesh(bounds=None):
+            return S.simple([('bhkCompressedMeshShape', S.cmesh(4)),
+                             ('bhkCompressedMeshShapeData', S.cmesh_data(big=[(0, 0, 0), (1, 0, 0), (0, 1, 0)], bigtris=[(0, 1, 2)], bounds=bounds))])
+        m = nifcol.read(mesh()); self.assertEqual((dict(m.notes), round(m.bounds_err, 3)), ({}, 0.0))
+        m = nifcol.read(mesh(((0, 0, 0), (2, 1, 0)))); self.assertEqual(dict(m.notes), {'compressed mesh outside its stored bounds': 1})
+        self.assertAlmostEqual(m.bounds_err, 1 / 0.0142875, 2)
+        self.assertEqual(len(m.tris), 1)                                    # noted, the triangles stay
+
+
 if __name__ == '__main__': unittest.main()

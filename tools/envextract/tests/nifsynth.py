@@ -18,18 +18,27 @@ def nif(blocks, roots=(0,), stream=100):
     return out + b''.join(b for _, b in blocks) + refs(list(roots))
 
 
-def av(coll=-1, t=(0, 0, 0), r=I9, s=1.0):
-    return p('iIiI', 0, 0, -1, 14) + p('3f', *t) + p('9f', *r) + p('f', s) + p('i', coll)
+def av(coll=-1, t=(0, 0, 0), r=I9, s=1.0, ctl=-1):
+    return p('iIiI', 0, 0, ctl, 14) + p('3f', *t) + p('9f', *r) + p('f', s) + p('i', coll)
 
 
 def node(kids=(), **kw): return av(**kw) + refs(list(kids)) + refs([])
+def controller(interp, flags=0x48): return p('iHffffi', -1, flags, 1.0, 0.0, 0.0, 10.0, 0) + p('i', interp)
+def interpolator(data): return p('3f4ffi', 0, 0, 0, 1, 0, 0, 0, 1.0, data)
+def transform_data(points, kind=1):
+    """no rotation keys, translation keys at the points"""
+    out = p('I', 0) + p('II', len(points), kind)
+    for i, v in enumerate(points): out += p('f3f', float(i), *v) + bytes({1: 0, 2: 24, 3: 12}[kind])
+    return out + p('I', 0)
+
+
 def collision(body, target=0): return p('iHi', target, 1, body)
 
 
-def body(shape, layer=1, t=(0, 0, 0), q=(0, 0, 0, 1), constraints=()):
+def body(shape, layer=1, t=(0, 0, 0), q=(0, 0, 0, 1), constraints=(), motion=5):
     head = p('iI', shape, layer | 0x0700 << 8) + bytes(20 + 4 + 20)
     head += p('4f', *t, 0) + p('4f', *q)
-    return head + bytes(244 - len(head)) + refs(list(constraints)) + p('H', 0)
+    return head + bytes(224 - len(head)) + p('B', motion) + bytes(19) + refs(list(constraints)) + p('H', 0)
 
 
 def box(half, radius=0.05): return p('If8x3ff', 0, radius, *half, 0)
@@ -55,9 +64,13 @@ def mopp(kid, code=b'\x01\x02\x03'): return p('i12xfI4fB', kid, 1.0, len(code), 
 def cmesh(data): return p('iIff4ff4fi', 0, 0, 0.005, 0.0, 1, 1, 1, 0, 0.005, 1, 1, 1, 0, data)
 
 
-def cmesh_data(chunks=(), big=(), bigtris=(), transforms=((0, 0, 0, 0, 0, 0, 1),), materials=1):
+def cmesh_data(chunks=(), big=(), bigtris=(), transforms=((0, 0, 0, 0, 0, 0, 1),), materials=1, bounds=None):
     """chunks: dict(offset, verts [(x,y,z) in thousandths], idx, strips, ti, ref)"""
-    out = p('IIIIf', 17, 18, 0x3FFFF, 0x1FFFF, 0.001) + p('8f', 0, 0, 0, 0, 0, 0, 0, 0) + p('BB', 0, 1) + p('III', 0, 0, 0)
+    if bounds is None:                                                  # the mesh's own stored bounds: of its vertices, before the chunk transforms
+        pts = [tuple(v) for v in big] + [tuple(o + x * 0.001 for o, x in zip(c.get('offset', (0, 0, 0)), v)) for c in chunks for v in c.get('verts', ())]
+        pts = pts or [(0, 0, 0)]
+        bounds = (tuple(map(min, zip(*pts))), tuple(map(max, zip(*pts))))
+    out = p('IIIIf', 17, 18, 0x3FFFF, 0x1FFFF, 0.001) + p('8f', *bounds[0], 0, *bounds[1], 0) + p('BB', 0, 1) + p('III', 0, 0, 0)
     out += p('I', materials) + p('II', 0, 1) * materials + p('I', 0)
     out += p('I', len(transforms)) + b''.join(p('4f4f', x[0], x[1], x[2], 0, *x[3:]) for x in transforms)
     out += p('I', len(big)) + b''.join(p('4f', *v, 0) for v in big)

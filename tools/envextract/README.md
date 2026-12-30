@@ -260,8 +260,8 @@ water is walkable (followers wade); treat flagged triangles as a movement cost /
 
 ## What plugins alone cannot give
 
-* Real collision meshes (line of sight, projectile blocking, wall thickness): they are `.nif` files in BSAs / loose meshes.
-  REFS carry `modelOff` and the base bounds so a later step can fetch them. Until then occlusion is the OBND box.
+* The engine's own answer to a ray: the collision shapes are in the file now (see "Solid collision"), the comparison with the game is a
+  later step.
 * Terrain height of a child world that uses its parent's land data (its LAND rows are ignored, see LAND), and of a force-hidden quad.
 * What scripts decide: which disabled refs get enabled, which doors are locked after a quest.
 * Actor stats: use the world json (list_balance) joined by `(plugin, local)` base ids.
@@ -301,19 +301,72 @@ swapped-edge neighbours, cut flags, door ref ids, bounds, component table); with
 (39) include the C++ reader under ASAN/UBSAN, the split, the cut edges, the door join and the raster graph.
 
 
-## Solid collision from the model files (`bsa.py`, `nifcol.py`; real-cover plan, slice RC-S1)
+## Solid collision from the model files (`bsa.py`, `nifcol.py`, `solids.py`; real-cover plan, slices RC-S1 and RC-S2)
 
-Not wired into the export yet. `bsa.Source.for_set(NAME).open_model(MODL)` gives the model file the game would load
+`bsa.Source.for_set(NAME).open_model(MODL)` gives the model file the game would load
 (loose files by MO2 priority beat the archives; the ini's archives, then `<plugin>.bsa` and `<plugin> - Textures.bsa`
 in load order, later wins; BSA v104 and v105). `nifcol.read(bytes)` gives its solid collision as triangles in model
 space (game units), one layer number per triangle, the layers MFO's cover rays stop on (`native/Sightline.cpp` kCover).
 Both modules need what is named here: `nifcol` numpy and scipy, `bsa` lz4 for SE archives. Without them their tests
 are skipped.
 
+`nifcol` also marks each triangle of an ANIMATED body (keyframed, motion type 4 at byte 224 of the body block, or layer AnimStatic): gates,
+bridges, lids come out where the file has them and a consumer can set rays at them apart. It LEAVES OUT a flying body (counted `m.flyers`):
+every solid of the model is carried by an active, looping `NiTransformController` with translation keys, and all of it is above the model's
+origin (the circling hawks; in one list also its animated silt striders and one statue effect). Orbits made by turning a parent node (the small
+circling seagulls) are not caught: they stay, marked animated.
+
 What the reader leaves out, on purpose: phantoms; the root block's transform (the ref's placement replaces it); the
 convex radius of convex shapes (their hull is up to about 4 units small); the collision filter a mesh chunk or a sub
-shape carries of its own (the body's layer counts). Animated parts are where the file has them. A shape without a
-decoder is counted in `unknown`, a block that does not decode to its declared size in `failed`; check both.
+shape carries of its own (the body's layer counts). A shape without a decoder is counted in `unknown`, a block that does not decode to its
+declared size in `failed`; check both. Notes: `scaled node over a body` (the reader scales the shape with the node; what the game does is not
+proven), `compressed mesh outside its stored bounds` (more than 4 units), `loose indices left over`, `controller not read`.
+
+### Commands
+
+    envextract.py solids     --set NAME --out DIR [FILE.mfoenv ...]  # the places of index.json (or the files) + solid sections, as NEW files
+    envextract.py solidcheck --set NAME                              # the proof against the installed files: every model a placed solid shows
+
+`library` and `sample` write the solid sections into every file (`--min-solid`, default `solids.MIN_SOLID` = 24). `solids` never writes into
+the cache: it copies each file to DIR with every other section byte for byte, META plus three keys, and `DIR/index.json` = the index plus a
+`solids` key per row. It refuses a file whose REFS disagree with the scan in more than 1 percent (the list changed: rescan). `solidcheck` prints
+failed / unknown / notes, the fit inside the OBND boxes, the compressed meshes against their own stored bounds and the flying bodies; it
+exits 1 when a block failed, a shape is unknown or a file cannot be read.
+
+### What is in a place
+
+Every ref that starts enabled, whose base is a STAT, MSTT, SCOL, FURN, CONT, ACTI, TREE or FLOR (never a door: the door rows are the
+authority; never an actor or an item) and whose placed solid is at least `minSolid` high and `minSolid` long in one horizontal direction.
+Interior: the refs of the cell. Exterior: the place's window of cells (and the navmesh bounds) grown by 4096 units, every ref whose placed box
+reaches into that rectangle. Cells of the rectangle that have no navmesh in or beside them have no refs in the scan (`solids.unscannedCells`).
+A SCOL is read from its merged model; one without a model counts in `noModel` (none is placed in the sets measured).
+
+### Sections
+
+| tag | recSize | content |
+|-----|---------|---------|
+| SOLM | 32 | per model: `u32 modelOff` (into SOLS), `vertBase, vertCount, triBase, triCount, flags`, two 0. flags 1 = a shape had no decoder, 2 = a block or the file failed, 4 = has animated triangles |
+| SOLV | 12 | model space vertices, `f32 x,y,z`, game units |
+| SOLT | 16 | `u32 v[3]` (LOCAL to the model), `u8 layer` (COL_LAYER), `u8 part` (0; 1 is for the terrain a loader makes from LAND), `u16 flags` (1 = animated body) |
+| SOLI | 64 | per instance: `u32 refId, baseId, model; f32 pos[3], rot[3], scale, min[3], max[3]` (the world box) |
+| SOLS | 1 | string pool of the solid sections (offset 0 = empty) |
+| SOLP | 4 | `u32 nameOff` (into SOLS) per plugin of the ids in SOLI: PLUG's names in PLUG's order, then plugins that only solids come from |
+
+The six come together or not at all; a file without them reports 0 rows. SOLS and SOLP exist so that STRS and PLUG keep their bytes. LAND
+triangles are not stored. Models tile SOLV and SOLT in order; they are stored once per file.
+
+ROTATION. World = `pos + M * (scale * v)`, `M = Rx(-rot[0]) * Ry(-rot[1]) * Rz(-rot[2])` with the usual counterclockwise matrices: the angles
+turn CLOCKWISE, about Z first, then Y, then X (`refs.ref_matrix`, `mfoenv::solidMatrix`). Example: a ref at (1000, 1000, 0) turned by
+rot z = +90 degrees puts the model point (200, 0, 0) at (1000, 800, 0). This is the TRANSPOSE of `refs.euler_matrix`, which REFS
+`boundsMin/Max` still use: those boxes are wrong for turned refs that are not symmetric. Measured: of 19052 navmesh vertices of 11 vanilla
+places, 14696 lie within 16 units of a placed triangle with this matrix, 9301 with `euler_matrix`, no other of the 12 orders and signs more
+than 13343.
+
+META gains `solidsVersion` (1), `minSolid` and `solids`: `models, verts, tris, instances, animatedTris, animatedInstances, tooSmall, noSolid,
+noModel, missingModels, missingRefs, errorFiles, phantoms, flyerModels, flyerRefs, unscannedCells, sourceErrors, unloadedArchives`, and the
+maps `failed, unknown, notes, skippedLayerTris`. `sourceErrors` and `unloadedArchives` count for the whole set.
+
+What the sections cannot know: refs a script enables, moved or knocked-over props, the ref's collision layer override (XTRI is not scanned).
 
 ## Open items
 
