@@ -133,6 +133,7 @@ namespace MFO::SelfTest::Calc {
         float testSec = 1800.0f;  // run time of one test, all followers
         float sessionSec = 10800.0f;   // run time of all repeated tests: no new run after it
         float foeSec = 1800.0f;        // run time of all foe.watch tests together: with the pauses between runs they stay under about 40 minutes
+        bool  movement = false;        // schedule the strict.* tests: off, measured twice for hours and marth ruled the results final
     };
     inline constexpr RepeatTuning kRepeatTuning{};
 
@@ -140,6 +141,10 @@ namespace MFO::SelfTest::Calc {
         for (const auto& r : kRepeat)
             if (r.id == a_id) return &r;
         return nullptr;
+    }
+    // A row no run of which is ever started (closed from the start); nullptr = it is scheduled.
+    [[nodiscard]] constexpr const char* Unscheduled(const RepeatRow& a_r) {
+        return !kRepeatTuning.movement && a_r.id.starts_with("strict.") ? "not scheduled, its results are final" : nullptr;
     }
     struct Tally {
         int   counted = 0, passed = 0, failed = 0, runs = 0, empty = 0, atStart = 0;
