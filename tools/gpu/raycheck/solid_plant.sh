@@ -35,7 +35,7 @@ PLANTS=(
     "$K|s/kSolidFloorUp = 0\.5f;/kSolidFloorUp = -1.0f;/|wall-at-the-target-blocks"
     "$N|s/== kSolidLand \? Blocker::Terrain : Blocker::Solid/== kSolidLand ? Blocker::Solid : Blocker::Terrain/|terrain-and-solid-swapped"
     "$N|s/a_t\.solids \? SolidsOf\(a_v\) : nullptr;/SolidsOf(a_v);/|the-switch-ignored"
-    "$N|s/a_t\.solids \? SolidsOf\(a_v\) : nullptr;/a_t.solids \&\& a_v.grid.nx < -1 ? SolidsOf(a_v) : nullptr;/|the-switch-dead"
+    "$N|s/a_t\.solids \? SolidsOf\(a_v\) : nullptr;/a_t.solids \&\& a_t.wallH < -1.0f ? SolidsOf(a_v) : nullptr;/|the-switch-dead"
     "$Q|s/n\.lo\[k\] = std::min\(n\.lo\[k\], lo\[k\]\); n\.hi\[k\] = std::max\(n\.hi\[k\], hi\[k\]\);/n.lo[k] = lo[k]; n.hi[k] = hi[k];/|node-box-of-its-last-child"
 )
 build() { local d="$1"; CPU=(taskset -c "${CPUS:-0-5}" nice -n 19); local F=(g++ -std=c++23 -O2 -ffp-contract=off -pthread -w -I "$d/native" -I "$ROOT/native" -I "$ROOT/tools" -I "$ROOT/tools/gpu/raycheck")
