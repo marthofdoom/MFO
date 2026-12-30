@@ -5377,6 +5377,7 @@ CODE DONE on `feat/foe-watch` (2026-12-24), field pending: the line of `foe.watc
 
 ### MFO-B1165 SEV-3 (review-player-counts.md F5, against 04558c26) the GPU replicas are behind the kernel. BEFORE their next use
 `tools/gpu/dense`, `tools/gpu/w1`, `tools/gpu/dllequiv` (`plant.sh:255` still plants `in.onAlly`, `plant.sh:39` `a_f.onAlly`; `fuzz.cpp:660` sets `f.onPlayer`, `f.onAlly`, `f.playerTarget`) read the old names and the old rules (focus, top-five cut with the own attacker's place, the taunt's `playerTtl`, the dying player's relevance and places: `FoeIn::onDyingPlayer`). Port them, then run `check`.
+PARTLY DONE (RC-S3, 2026-12-30): `dllequiv` builds again (the FoeIn names in `fuzz.cpp` and the two plants). Its FoeIn draws of the new members, `dense` and `w1` are open as before.
 
 ### MFO-B1166 SEV-4 (review-player-counts.md "Tables", against 04558c26) `knight:0.7.a=1.0` changed its meaning
 Reviewer: "only knight:0.7.a=1.0 changes meaning (0.7 floor off = indifferent to every companion's target)." It was searched when slot 7 was the player's target. Search it again in a later round.
@@ -5593,6 +5594,7 @@ Fix: remember where the flight began. After the flee distance (2048 inside, 4096
 
 ### MFO-B1215 SEV-3 terrain of worlds that use their parent's land (Riften x3, Solitude). RC-S3 / S4, in code
 "their LAND rows must be ignored (README says so), and the parent's terrain is not in the file. A ray under the city reads clear. RC-S3 needs the rule in code; none exists in tools/ today."
+DONE for the kernel (RC-S3, 2026-12-30): `SolidLandCell::parentLand`, `Env::BuildSolids` leaves such a cell out; harness row and plant. The loader of RC-S4 must fill the flag (pattern: `tools/gpu/raycheck/SolidPlace.h`). The parent's terrain is still not in the file: a ray under the city reads clear.
 
 ### MFO-B1216 SEV-4 collision marker boxes and scaled nodes. RC-P1 DECIDES
 "F7 CollisionMarker boxes (STAT 0x21, XPRM + XTRI, no model): counted as noModel. The game's cover ray stops on those with a listed layer. RC-P1 must name them; if the census shows them, scan XTRI + XPRM." "F9 scaled nodes: 98 instances in the library carry the note 'scaled node over a body' (Tuxborn 87, LoreRim 11)."

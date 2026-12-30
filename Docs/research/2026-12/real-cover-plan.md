@@ -102,6 +102,11 @@ min-solid limit and the count of skipped shapes. Game data: never in git, tests 
   (`RayMemo.h`, 61% to 92% repeats today), whose key must take the solids' identity and the new table bit, early exit for "any hit" callers
   (a `clear` only question stops at the first hit inside `tEnd`), and partial-cover grades asked only for pairs that interact (section 2).
 
+- AS BUILT (RC-S3, 2026-12-30), where it differs from the lines above: the builder cuts by SURFACE AREA (16 slices an axis), not at the median (the median
+  tree gives the same answers and costs about twice as much a ray); a node is 32 B (`lo, at, hi, count`), a row 40 B with its instance; a hit must lie in its row's
+  own box grown by 0.5 u, which makes the tree equal a loop over all rows bit for bit; past the target's margin only a floor met from below counts
+  (`CastRay`'s old rule, kept); animated shapes stop a look (AnimStatic is in the game's own list). Numbers: `MAP.md` "THE RAY AGAINST THE REAL SHAPES".
+
 ### 1.5 Navmesh walls, `gapExteriorU`, terrain
 New switch `SightTuning::solids` (`KEnv.h:88`, default false). With `solids` on AND a view that has solids:
 - doors: unchanged. Navmesh walls: OFF for sight. Navmesh-as-terrain: OFF. `gapU`, `gapExteriorU`, `wallH`: not read. The real shapes and LAND
