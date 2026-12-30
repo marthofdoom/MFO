@@ -42,6 +42,12 @@ namespace RayCheck {
         out[i] = Answer(v, kind, q[i], avoid, s, p); if (c.overflow) out[i].w[13] = 1;
     }
 
+    __global__ void KShapes(Env::ViewK v, int kind, const Query* q, int n, const float*, unsigned char* mem, std::size_t lane, Row* out) {   // kSolid, kFlat (RayCheck.h AnswerShapes)
+        const int i = static_cast<int>(blockIdx.x * blockDim.x + threadIdx.x); if (i >= n) return;
+        MFO::Kern::Carver c{ mem + lane * static_cast<std::size_t>(i), lane }; Env::ScratchK s = Env::CarveScratch(c, Env::EnvCapsFor(0, v.crossCap));
+        out[i] = AnswerShapes(v, kind, q[i], s); if (c.overflow) out[i].w[13] = 1;
+    }
+
     int DevInfo(char* name, int cap) { hipDeviceProp_t p; CK(hipGetDeviceProperties(&p, 0)); std::strncpy(name, p.name, static_cast<std::size_t>(cap) - 1); name[cap - 1] = 0; return 0; }
     int DevLanes() { return g_lanes; }
 
@@ -69,7 +75,7 @@ namespace RayCheck {
         if (lane * static_cast<std::size_t>(n) > g_memSize) { CK(hipFree(g_mem)); g_memSize = lane * static_cast<std::size_t>(n); CK(hipMalloc(&g_mem, g_memSize)); g_lanes = static_cast<int>(std::min<std::size_t>(8192, g_memSize / g_lane)); }
         if (n > g_qCap) { if (g_q) { CK(hipFree(g_q)); CK(hipFree(g_r)); } CK(hipMalloc(&g_q, static_cast<std::size_t>(n) * sizeof(Query))); CK(hipMalloc(&g_r, static_cast<std::size_t>(n) * sizeof(Row))); g_qCap = n; }
         CK(hipMemcpy(g_q, q, static_cast<std::size_t>(n) * sizeof(Query), hipMemcpyHostToDevice));
-        const int block = 64; if (const int e = Timed(&KAnswer, (n + block - 1) / block, block, ms, g_view, kind, g_q, n, g_avoid, g_mem, lane, g_r)) return e;
+        const int block = 64; if (const int e = Timed(kind == kSolid || kind == kFlat ? &KShapes : &KAnswer, (n + block - 1) / block, block, ms, g_view, kind, g_q, n, g_avoid, g_mem, lane, g_r)) return e;
         CK(hipMemcpy(out, g_r, static_cast<std::size_t>(n) * sizeof(Row), hipMemcpyDeviceToHost)); return 0;
     }
 }

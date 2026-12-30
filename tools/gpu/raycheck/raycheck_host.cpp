@@ -113,7 +113,7 @@ int main(int argc, char** argv) {
                 if (sr) { std::vector<Row> st(n); if (std::fread(st.data(), sizeof(Row), n, sr) != n) { std::fprintf(f, "verdict FAIL the std rows file is short\n"); return 1; } for (std::size_t i = 0; i < n; ++i) t.std += std::memcmp(&one[i], &st[i], sizeof(Row)) != 0; }
                 t.viewS += Par(n, [&](std::size_t b, std::size_t e) { MFO::Kern::Carver need{}; const Env::EnvCaps caps = Env::EnvCapsFor(nt, vk.crossCap); (void)Env::CarveScratch(need, caps); (void)Env::CarvePath(need, caps);
                     std::vector<double> mem((need.used + 32) / 8, -7.5); MFO::Kern::Carver c{ reinterpret_cast<unsigned char*>((reinterpret_cast<std::uintptr_t>(mem.data()) + 15) / 16 * 16), need.used }; Env::ScratchK s = Env::CarveScratch(c, caps); Env::PathK p = Env::CarvePath(c, caps);
-                    for (std::size_t i = b; i < e; ++i) two[i] = Answer(vk, kind, q[i], avoid.data(), s, p); });
+                    for (std::size_t i = b; i < e; ++i) two[i] = kind == kSolid || kind == kFlat ? AnswerShapes(vk, kind, q[i], s) : Answer(vk, kind, q[i], avoid.data(), s, p); });
                 if (gpu) {
                     // A long route cannot be split over launches. The host's own answer says how many triangles it closes, so the long ones are known BEFORE any
                     // launch: each runs alone (kSoloExpand), judged against kSoloMs. Every launch of more than one query is judged against kLaunchMs (MFO-B1018).

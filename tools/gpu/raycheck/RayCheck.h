@@ -39,12 +39,19 @@ namespace RayCheck {
     MFO_HD inline void PutHit(Row& r, bool hit, const Env::SolidHit& h) { r.w[3] = hit; r.w[4] = static_cast<std::uint32_t>(h.row); r.w[5] = Word(h.t); }
 
     // Sides 2 and 3: the kernel view. w[13] = 1 when a list refused (never, at EnvCapsFor).
+    // The looks at the real shapes, apart from the other kinds: on the card a kernel of their own. Their stacks are private memory, and in one
+    // kernel with the route search a look cost 89 ns, alone 35 (the mesh's look 41, the same rays): a time taken in a joint kernel says nothing about a look.
+    MFO_HD inline Row AnswerShapes(const Env::ViewK& v, int kind, const Query& q, Env::ScratchK& s) {
+        Row r;
+        if (kind == kSolid) { Env::Sight o; r.w[13] = !Env::q::TryCastRay(v, q.a, q.b, s, o, Solids(), q.value); PutSight(r, o); Env::SolidStack st; Env::SolidHit h; const bool hit = Env::NearestSolid(v.solids, q.a, q.b, 1.0f, st, h); PutHit(r, hit, h); r.w[6] = Env::AnySolid(v.solids, q.a, q.b, 1.0f, st); }
+        else {   // the replicas' looks. No shut door: their door rows need the whole place tables, which step.cpp and win.cpp build
+            B3::PlaceD d; d.v = v; d.solid = 1; W0::PlaceK p; p.v = v; p.solid = 1; bool whole = true; float ct[B3::kRayMem]; r.w[0] = B3::RayFlat(d, q.a, q.b, ct, whole); r.w[1] = W0::SeesFlat(p, q.a, q.b.x, q.b.y, q.b.z); r.w[13] = !whole; }
+        return r;
+    }
+
     MFO_HD inline Row Answer(const Env::ViewK& v, int kind, const Query& q, const float* avoid, Env::ScratchK& s, Env::PathK& path) {
         Row r;
         if (kind == kRay) { Env::Sight o; r.w[13] = !Env::q::TryCastRay(v, q.a, q.b, s, o, Env::kSightTuning, q.value); PutSight(r, o); }
-        else if (kind == kSolid) { Env::Sight o; r.w[13] = !Env::q::TryCastRay(v, q.a, q.b, s, o, Solids(), q.value); PutSight(r, o); Env::SolidStack st; Env::SolidHit h; const bool hit = Env::NearestSolid(v.solids, q.a, q.b, 1.0f, st, h); PutHit(r, hit, h); r.w[6] = Env::AnySolid(v.solids, q.a, q.b, 1.0f, st); }
-        else if (kind == kFlat) {   // the replicas' looks. No shut door: their door rows need the whole place tables, which step.cpp and win.cpp build
-            B3::PlaceD d; d.v = v; d.solid = 1; W0::PlaceK p; p.v = v; p.solid = 1; bool whole = true; float ct[B3::kRayMem]; r.w[0] = B3::RayFlat(d, q.a, q.b, ct, whole); r.w[1] = W0::SeesFlat(p, q.a, q.b.x, q.b.y, q.b.z); r.w[13] = !whole; }
         else if (kind == kPoint) { Vec3 on; const std::int32_t at = Env::q::TriAt(v, q.a), near = Env::q::NearestTri(v, q.a, q.value, on); PutPoint(r, at, near, on); }
         else if (kind == kSeg) PutWalk(r, Env::q::WalkLine(v, q.tri, q.a, q.b, q.who));
         else { Env::PathQueryK p; p.from = q.a; p.to = q.b; p.fromTri = q.tri; p.toTri = q.toTri; p.who = q.who; const int n = MFO::Kern::Len(v.tris);
