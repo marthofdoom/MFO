@@ -5513,8 +5513,15 @@ B SEV-4 `TestsMagickaDirect.cpp:98`: a partner on an errand loses it after 8 s; 
 follower the stored INFO leaves the proxy road unproven. D SEV-5 `:98`: a runtime (0xFF) partner stays hurt after a mid-run load; require `IsPersistableID`. E SEV-5: MAP.md still names
 `_retest.1223` as the newest marker.
 
-### MFO-B1200 SEV-3 (merge preparation, 2026-12-30, against e66f5dbd) OPEN, before the merge: three SIM_CLITEST behaviour checks fail on this branch and pass on main
+### MFO-B1200 SEV-3 (merge preparation, 2026-12-30, against e66f5dbd) DONE: three SIM_CLITEST behaviour checks fail on this branch and pass on main
 `tools/iaus_sim/run.sh`. Not caused by MFO-B1170 (the same with it undone) or by the merge of main (no simulator input changed there): the player counting as one companion. Not diagnosed further.
 1. "move S2 to S4" (`--spot-test --seed 1` and `4`, 2 of 138): `tower-stairs (archer)` the pass DOES NOT HOLD, the archer is on the tower top in 37 of 48 fights (seed 4: 34), main 0; `ridge-self-occlusion` fault `terrain` STILL HOLDS, so that scenario no longer catches its planted fault.
 2. Also in those runs, not failing: `lost-sight-firing-spot` fault `blind` hits in 37 of 48 (main 10), `strict-pass-holds` reaches its place in 30 of 48 (main 46), seed 1.
 3. "batch C ... list world with field-size books" (Tuxborn list, seeds 1 to 6): mage `sp.unmTop%` under the old spell rules is 19.86, the check wants over 20 (main 25.05).
+DONE (2026-12-30): with the player's score term gone, past the 4 s occlusion hold the Attack on the only foe scored .185 (Los x .34) under `actFloor` .20, so nothing was ranked and the movement pass had no action; the floor now asks what the shot is worth in sight, rank and score stay low (`kernel/KDecide.h`). Point 3 was the check: control spells now take first place from offense ones, so it reads unmeasured spells as a share of offense tops (`sp.unmOff%`). References, J pins and persona values written again. Diagnosis: `_agentlogs/mfo/diag-player-b1200.md` (F1, F2).
+
+### MFO-B1201 SEV-3 (diag-player-b1200.md F3, against c75028f4) the weights were fitted while the player's bonus existed. NEXT TRAINING ROUND, no code now
+Class U -0.51 (se .13) on v3 and -0.34 (se .10) on v4 over 10 seeds; on v3 it is knight, melee, mercenary and warrior. The player's score terms alone put back gives main's value (+0.03); pruning and the waiver contribute nothing. loss% 17.0 -> 18.1. Fitted under the bonus: `aw.cast_offense` against `cast_control` / `cast_buff`, attack against the rest, taunt. The bonus does not come back (marth's ruling).
+
+### MFO-B1202 SEV-4 (diag-player-b1200.md, against c75028f4) the dense GPU replica has its own act floor. AT THE NEXT GPU USE, together with MFO-B1165
+`tools/gpu/dense/Prep.h:32` (`o.floor` from `dt.actFloor`) needs the rule of MFO-B1200: an Attack on an occluded foe clears the floor by its worth in sight.
