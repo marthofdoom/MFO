@@ -362,6 +362,13 @@ class NavCheck(Base):
         m = solidnav.Place(p).measure(); self.assertEqual(m['cut'], (1, 1))
         code, text = self.nav(p); self.assertEqual(code, 1, text); self.assertIn('walk lines cut', text)
 
+    def test_a_gate_and_the_terrain_cut_no_line(self):
+        import solidnav
+        p = self.place([dict(base='slab', pos=(100, 100, -8)), dict(base='gate', pos=(100, 100, 0), rot=(0, 0, math.pi * 0.75))])
+        self.assertEqual(solidnav.Place(p).measure()['cut'], (0, 1))
+        ridge = [(0, 0) + tuple(-500.0 if x == 0 else 500.0 for _y in range(33) for x in range(33))]   # a slope that crosses the line's height
+        self.assertEqual(solidnav.Place(self.place([], land=ridge)).measure()['cut'], (0, 1))
+
     def test_headroom(self):
         import solidnav
         m = solidnav.Place(self.place([dict(base='slab', pos=(100, 100, -8)), dict(base='slab', pos=(100, 100, 80))])).measure()
@@ -377,11 +384,12 @@ class NavCheck(Base):
         import solidnav
         big = box_nif((0, -150, -8), (300, 150, 0))
         with open(os.path.join(self.tmp.name, 'meshes', 'odd.nif'), 'wb') as f: f.write(big)
-        p = self.place([dict(base=210, pos=(100, 250, 0), rot=(0, 0, math.pi / 2))])
-        with mock.patch.dict(solidnav.LIMITS, control_turned=1):
-            code, text = self.nav(p); self.assertEqual(code, 0, text); self.assertIn('clearly worse', text)
-            with mock.patch.object(solidnav.Place, 'measure', lambda self, transposed=False: dict(floor=(2, 2), head=(0, 2), cut=(0, 1))):
-                code, text = self.nav(p); self.assertEqual(code, 1, text); self.assertIn('not clearly worse', text)
+        ref = dict(base=210, pos=(100, 250, 0), rot=(0, 0, math.pi / 2))
+        code, text = self.nav(self.place([ref] * 99)); self.assertIn('control not judged: 99 turned', text)
+        p = self.place([ref] * 100)
+        code, text = self.nav(p); self.assertEqual(code, 0, text); self.assertIn('clearly worse', text)
+        with mock.patch.object(solidnav.Place, 'measure', lambda self, transposed=False: dict(floor=(2, 2), head=(0, 2), cut=(0, 1))):
+            code, text = self.nav(p); self.assertEqual(code, 1, text); self.assertIn('not clearly worse', text)
 
     def test_a_file_without_solids_fails(self):
         p = os.path.join(self.tmp.name, 'n.mfoenv')
