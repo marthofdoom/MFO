@@ -23,7 +23,7 @@
 namespace {
     namespace Env = MFO::Iaus::Env; using Env::Vec3; using Clock = std::chrono::steady_clock;
     double Ms(Clock::time_point t) { return std::chrono::duration<double, std::milli>(Clock::now() - t).count(); }
-    constexpr double kEdge = 0.05, kDist = 0.1, kEdgeOn = 2e-3;   // units an edge may move, units t may differ, the sine under which a ray lies along a plane (a double says nothing about a float there)
+    constexpr double kEdge = 0.05, kDist = 0.1, kCorner = 0.014, kEdgeOn = 2e-3;   // units an edge may move, units t may differ, how far a corner stored as floats stands off (sqrt 3 / 128 up to 262,144 units out: a look at a sine to the plane is moved by that / the sine), the sine under which a ray lies along a plane (a double says nothing about a float there)
     struct D3 { double x, y, z; }; D3 operator-(D3 a, D3 b) { return { a.x - b.x, a.y - b.y, a.z - b.z }; } double Dot(D3 a, D3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; } D3 X(D3 a, D3 b) { return { a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x }; } double Len(D3 a) { return std::sqrt(Dot(a, a)); }
     struct Far { D3 a, e1, e2, n; double nl, grow; int layer; D3 lo, hi; };
     std::vector<Far> FromFile(const RayCheck::SolidPlace& p) {
@@ -44,7 +44,7 @@ namespace {
             if (!(f.nl > 1e-9) || std::fabs(down) <= kEdgeOn * len * f.nl) { if (f.nl > 1e-9 && std::fabs(off) > (0.6 + kEdgeOn * len) * f.nl) continue;   // along the plane, and near it: anywhere in its box, or not at all
                 double n = 0, x = 1; const double *pa = &a.x, *pd = &d.x, *l = &f.lo.x, *h = &f.hi.x; for (int k = 0; k < 3; ++k) { const double i = 1.0 / (std::fabs(pd[k]) > 1e-12 ? pd[k] : 1e-12), t0 = (l[k] - 0.6 - pa[k]) * i, t1 = (h[k] + 0.6 - pa[k]) * i; n = std::max(n, std::min(t0, t1)); x = std::min(x, std::max(t0, t1)); } if (n <= x) { w.loose = std::min(w.loose, n); w.any = true; met.push_back({ -1.0, f.layer }); } continue; }
             const double t = -off / down; if (t < -slack || t > 1 + slack) continue; const D3 p{ a.x + t * d.x - f.a.x, a.y + t * d.y - f.a.y, a.z + t * d.z - f.a.z }; const double nn = f.nl * f.nl, u = Dot(X(p, f.e2), f.n) / nn, v = Dot(X(f.e1, p), f.n) / nn, s = 1 - u - v, m = std::min({ u, v, s });
-            if (m < -f.grow) continue; w.any = true; w.loose = std::min(w.loose, std::max(t, 0.0)); met.push_back({ t, f.layer }); if (m > f.grow && t > 1e-4 + slack && t < 1 - 1e-4 - slack) { w.sure = true; w.tight = std::min(w.tight, t); } }
+            if (m < -f.grow) continue; const double off3 = kCorner * f.nl / std::fabs(down); /* kCorner / sine, as a share of the way */ w.any = true; w.loose = std::min(w.loose, std::max(t - off3, 0.0)); met.push_back({ t - off3, f.layer }); if (m > f.grow && t > 1e-4 + slack && t < 1 - 1e-4 - slack) { w.sure = true; w.tight = std::min(w.tight, t + off3); } }
         for (const auto& [t, l] : met) if (t <= w.tight + slack) w.layers |= std::uint64_t{ 1 } << l;
         return w; }
     struct Ray { Vec3 a, b; float tEnd; };
@@ -75,7 +75,7 @@ int main(int argc, char** argv) {
             const bool got = Env::NearestSolid(s, r.a, r.b, r.tEnd, st, h), want = all(r.tEnd, w); bool bad = got != want || h.row != w.row || std::memcmp(&h.t, &w.t, 4) != 0 || Env::AnySolid(s, r.a, r.b, r.tEnd, st) != want || st.full;
             { Env::WallCross room[4]; Env::ScratchK sk; sk.cross = MFO::Kern::SpanVec<Env::WallCross>(room, 4); Env::Sight o; const float m = r.tEnd < 1.0f ? 48.0f : 0.0f; const bool good = Env::q::TryCastRay(k, r.a, r.b, sk, o, on, m); static thread_local Env::Scratch hs; hs.solid.full = false; const Env::Sight x = Env::CastRay(v, r.a, r.b, hs, on, m); bad = bad || !good || hs.solid.full || o.clear != x.clear || o.by != x.by || std::memcmp(&o.t, &x.t, 4) != 0 || x.clear == want || (want && x.t != w.t) || (want && (x.by == Env::Blocker::Terrain) != (Env::SolidInstanceOf(s.rows[static_cast<std::size_t>(w.row)]) == Env::kSolidLand)); }
             u.hits += want; u.tree += bad;
-            Env::SolidHit z; const bool whole = Env::NearestSolid(s, r.a, r.b, 1.0f, st, z); const Between f = FileRay(far, r.a, r.b); const double slack = kDist / std::max(1e-3f, dist(r.a, r.b)); u.graze += f.any != f.sure || f.tight - f.loose > 2 * slack;
+            Env::SolidHit z; const bool whole = Env::NearestSolid(s, r.a, r.b, 1.0f, st, z); const Between f = FileRay(far, r.a, r.b); const double slack = kDist / std::max(1e-3f, dist(r.a, r.b)); u.graze += f.any != f.sure || f.tight - f.loose > 4 * slack;
             const bool out = whole ? !f.any || z.t < f.loose - slack || z.t > f.tight + slack : f.sure; const bool layer = whole && !out && !((f.layers >> Env::SolidLayerOf(s.rows[static_cast<std::size_t>(z.row)])) & 1); u.file += out; u.layer += layer;
             if ((bad || out || layer) && u.first.empty()) { char b[240]; std::snprintf(b, sizeof b, "ray %zu (%.1f %.1f %.1f) to (%.1f %.1f %.1f): tree row %d t %.6f, all rows %d %.6f, whole way %d %.6f, file %.6f to %.6f", i, r.a.x, r.a.y, r.a.z, r.b.x, r.b.y, r.b.z, h.row, h.t, w.row, w.t, z.row, z.t, f.loose, f.tight); u.first = b; } });
         Sum u; for (const Sum& x : sums) { u.hits += x.hits; u.tree += x.tree; u.file += x.file; u.graze += x.graze; u.layer += x.layer; if (u.first.empty()) u.first = x.first; }

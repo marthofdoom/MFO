@@ -80,6 +80,7 @@ int main(int argc, char** argv) {
         else if (a == "--paths") count[kPath] = std::atoi(next().c_str()); else if (a == "--gpu") gpu = next() != "off"; else if (a == "--std") stdIn = next(); else if (a == "--std-write") stdOut = next();
         else if (a == "--expect-diff") expect = true; else if (out.empty()) out = a; else places.push_back(a); }
     if (out.empty() || places.empty()) { std::fprintf(stderr, "usage: raycheck <out> [options] <place.mfoenv>...\n"); return 2; }
+    if (out.ends_with(".mfoenv")) { std::fprintf(stderr, "raycheck: the first argument is the file to WRITE, and %s is a place\n", out.c_str()); return 2; }
     std::FILE* f = std::fopen(out.c_str(), "w"); if (!f) { std::fprintf(stderr, "cannot write %s\n", out.c_str()); return 2; }
 #if defined(MFO_K_STD)
     if (stdOut.empty()) { std::fprintf(stderr, "this is the MFO_K_STD build: --std-write only\n"); return 2; }
