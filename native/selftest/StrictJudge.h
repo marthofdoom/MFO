@@ -144,6 +144,12 @@ namespace MFO::SelfTest::Judge {
         return off <= (a_conc ? kPaidBand * want : kPaidExactU) ? Paid::Pass : Paid::Fail;
     }
 
+    // magicka.direct: a heal stream asked for on a full recipient is refused and costs nothing.
+    inline constexpr float kNoCastU = 0.5f;
+    [[nodiscard]] constexpr Paid JudgeNoCast(bool a_declined, float a_drop) {
+        return a_declined && a_drop < kNoCastU ? Paid::Pass : Paid::Fail;
+    }
+
     // The fight or the place ended, not the drive: such an end is never held against it.
     [[nodiscard]] constexpr bool EndSaysNothing(std::string_view w) {
         return w == "combat ended" || w == "he left the point's cell space" || w == "actor gone";

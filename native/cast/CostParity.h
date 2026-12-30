@@ -39,6 +39,12 @@ namespace MFO::CostParity {
         return a_price > a_engine ? a_price - a_engine : 0.0f;
     }
 
+    // WHAT A STREAM'S END TAKES: the rate still owed x the seconds run past the last paid beat, plus a_share (what that beat
+    // left to the engine) x the part of the prepaid first second that never ran. The first second then still totals P.
+    [[nodiscard]] constexpr float SettleTake(float a_owed, float a_sec, float a_share, float a_unusedSec) {
+        return a_owed * a_sec + a_share * a_unusedSec;
+    }
+
     // ONE ENGINE CHANNEL, ONE STREAM. a_current = the form on the instant caster; a stream owns that channel only when it is the
     // form the stream really casts: its delivery proxy when it has one (a_proxy != 0), else the spell itself. A self stream and a
     // proxy stream of the same spell never both take the engine's share.
@@ -107,6 +113,11 @@ namespace MFO::CostParity {
     // the cost of that channelled form.
     float DirectOwed(RE::Actor* a_caster, RE::SpellItem* a_spell, RE::FormID a_proxy, bool a_engineShare, DirectRate* a_out = nullptr);
 
+    // MAIN THREAD. The share a direct stream's last beat left to the engine (P less what MFO owed; 0 = no live channel), one entry
+    // per caster, for the settle that ends the stream. TakeShare reads and drops it; another spell's entry reads 0 and stays.
+    void  NoteShare(RE::FormID a_caster, RE::FormID a_spell, float a_share);
+    float TakeShare(RE::FormID a_caster, RE::FormID a_spell);
+
     // MAIN THREAD ONLY (Compute runs the perk entry point). What Cost() would charge, with no side effect: no direct-bill
     // stamp (a pick must never swallow an animated top-up), no log line. Parity off / not applying = the engine cost.
     float Price(RE::Actor* a_caster, RE::SpellItem* a_spell);
@@ -143,10 +154,12 @@ namespace MFO::CostParity {
         DevRoad       road = DevRoad::Direct;
         bool          applies = false;  // parity applied (P > E); false = the engine cost stood, nothing was added
         float         parity = 0.0f, engine = 0.0f, spent = 0.0f, sec = 0.0f;
+        const char*   release = nullptr;   // a settle's release reason (a string literal); null = a beat
     };
     std::vector<DevEvent> DevEvents();
     // Writes what a direct deduct site REALLY took, and the seconds it billed, into that charge's Direct event.
-    void DevNoteSpent(RE::FormID a_caster, RE::FormID a_spell, const DirectRate& a_rate, float a_spent, float a_sec);
+    void DevNoteSpent(RE::FormID a_caster, RE::FormID a_spell, const DirectRate& a_rate, float a_spent, float a_sec,
+                      const char* a_release = nullptr);
 #endif
 }
 #endif   // MFO_COSTPARITY_PURE_ONLY

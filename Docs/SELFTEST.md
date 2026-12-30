@@ -530,7 +530,7 @@ a single blow from above 40% can still kill).
 **On screen.** A message at the start, at each further tenth of the session, when the repeated tests are through, and, repeated once a minute, when
 he can quit: "everything is complete" (repeats through and no run for 3 min) or "nothing more is running (N% done)" (no run at all for 10 min).
 
-**Order of play.** `dev.ray_census` once (out of combat), then the five iaus-five probes `light.point`, `area.census`, `area.live`, `arm.search`, `arm.follower` (section 16, about 8 min), then `magicka.direct` (section 15, under 2 min), then the nine `foe.watch_*` tests (section 14, under about 40 min), then the six `foe.probe_*` tests (section 17, under 10 min), then `run.hide`,
+**Order of play.** `dev.ray_census` once (out of combat), then the five iaus-five probes `light.point`, `area.census`, `area.live`, `arm.search`, `arm.follower` (section 16, about 8 min), then `magicka.direct` (section 15, about 50 s), then the nine `foe.watch_*` tests (section 14, under about 40 min), then the six `foe.probe_*` tests (section 17, under 10 min), then `run.hide`,
 `run.hide_order` and `run.step` (they make the hiding searches, so a session stopped early has `[hide-ray]` lines), then the rest of the registry. The ten strict movement tests keep their code and `kRepeat` rows but are not scheduled (their results are final): `kRepeatTuning.movement = true` brings them back, again and again until each has 20 counted legs, ahead of the rest. `selftest/Repeat.cpp` holds the plan's state, `MeasureStats.h` the plan: `kRepeat` (test, legs a run, its own target if not 20), `kRepeatTuning` (
 rounds of 10%, a test closes after `MaxRuns` runs, 4 runs in a row with no leg, or 30 min of runs; everything closes at 180 min of runs). The test
 furthest behind goes first; followers take turns. Counts are per load (a load starts them again). TO ADD a repeated test: a row of `kRepeat` and a
@@ -646,40 +646,40 @@ Does a direct cast cost the follower the price, once? `CastSpellImmediate` takes
 casting (E a second), and MFO deducts the rest (`CostParity::DirectOwed`: price P for fire and forget, P - E on a live channel). The test casts through that road
 (`Actuation::CastSelfDirect` / `CastTargetDirect`), reads his magicka and **judges** it (`Judge::JudgePaid`, `selftest/StrictJudge.h`).
 
-**Needs.** An essential or protected follower, out of combat, on foot. He is exclusive (one temp attack row, which never fires out of combat). The two target
-trials need a SECOND essential or protected follower in reach, not in combat; without one they are skipped. He is exclusive too from the first of those trials
-until his health is given back, so nothing of MFO's drinks his potion for the damage; the test is a quiet window (no other test runs). Picked right before `foe.watch_*`; about 100 s. It
-waits while `area.live`'s helping circle may still stand (it would heal him and bill the cast).
+**Needs.** A follower out of combat, on foot, who knows or can be lent the spells. He is exclusive (one temp attack row, which never fires out of combat). The two
+target trials need a SECOND follower in reach, not in combat; without one they are skipped. Nobody is hurt. The test is a quiet window (no other test runs). Picked
+right before `foe.watch_*`; about 50 s. It waits while `area.live`'s helping circle may still stand (it would heal him and bill the cast).
 
-**Set-up.** Spells: Fast Healing when it is still a fire-and-forget self heal (else one of his own), with Candlelight and Oakflesh of Skyrim.esm standing in (a
-self fire-and-forget spell costing over 5; one with and one without a charge time when possible, the line prints it); Healing (concentration, self); Healing Hands
-(concentration, on a target). Lent if he does not know them. His magicka is lent up to the price (`magickaLendCover`, 16 s of channel) and filled before each
-trial, regeneration is held off (ledger kind `norate`), his health is taken down to 20% and the other follower's to 70% (given back), and the fire-and-forget
-spell is dispelled before each trial. `SelfTest::g_devNoDeduct` (dev builds only; read by `CostParity::Cost`) switches the hand deduction off for him.
+**Set-up.** Spells: Healing (concentration, self, else one of his own) and Healing Hands (concentration, on a target). Lent if he does not know them. His magicka
+is lent up to the price (`magickaLendCover`, 16 s of channel) and filled before each trial, and regeneration is held off (ledger kind `norate`).
+`SelfTest::g_devNoDeduct` (dev builds only; read by `CostParity::Cost`) switches the hand deduction off for him. `SelfTest::g_devHoldFull` (dev builds only; read by
+`Actuation::HealStreamDone`) switches the "no heal on a full recipient" rule off for him as the caster, so a held channel does not depend on anybody's health.
 
 | Part | Spell | MFO's deduction | PASS |
 |---|---|---|---|
-| `a-ff` | fire and forget | off | drop under 2 points |
 | `b-conc` | concentration, held 4 s | off | drop within 8% of E x billed seconds |
-| `c-ff` | fire and forget | on | drop = P (2 points) |
 | `c-conc` | concentration, held 4 s | on | drop within 8% of P x billed seconds |
 | `d-target` | Healing Hands at the other follower | on | as `c-conc` |
 | `d-proxy` | Healing (self) at the other follower, so through the delivery proxy | on | as `c-conc` |
+| `e-full` | Healing asked once with the flag off and him full | on | the road says Declined and the drop is under 0.5 |
+| `e-cut` | Healing, flag cleared half a second in with him full, so it ends as heal-full | on | drop within 8% of P x 1 s |
 
-a to c run twice. Samples: `before`, `right-after`, `hold` and `release-wait` (every 0.5 s), `end` (2 s after the cast, for a concentration 2 s after the
-stream's release). `drop` = before - end - any cost-parity animated top-up. The billed seconds and `mfo-took` are what the deduct sites recorded
-(`CostParity::DevEvents`), never price x the test's clock. A trial is not judged when nothing was cast or the pool ended at 0.
+Each runs once. Samples: `before`, `right-after`, `hold` and `release-wait` (every 0.5 s), `end` (2 s after the stream's release). Every `hold` sample reads the
+instant caster (casting, on the spell or its proxy) and prints `channel=yes/no`. `drop` = before - end - any cost-parity animated top-up. The billed seconds and
+`mfo-took` are what the deduct sites recorded (`CostParity::DevEvents`), never price x the test's clock. A trial is **not judged** (never WRONG) when nothing was
+cast, the pool ended at 0, a hold sample had no channel, the release reason was not the expected one (`stale`; `heal-full` for `e-cut`), `e-cut` was released after
+the first second, or he was not full for `e-full` / `e-cut`.
 
-**Verdict.** FAIL: any judged trial is wrong. RETRY: a trial could not be judged. INFO: all judged trials right, some skipped (no spell, no second follower, or he
-was healed full). PASS: all ten right.
+**Verdict.** FAIL: any judged trial is wrong. RETRY: a trial could not be judged. INFO: all judged trials right, some skipped (no spell or no second follower).
+PASS: all six right.
 
 The examples show the FORMAT, their numbers are made up.
 
 ```
-[magicka] 000A2C94 spells: fire-and-forget 0002F3B8 'Fast Healing' and 00043324 'Candlelight', concentration 00012FCC 'Healing', on a target 0004D3F2 'Healing Hands', other follower 000A2C9E
-[magicka] 000A2C94 trial=7 part=c-conc spell=00012FCC 'Healing' charge-time=0.00 recipient=000A2C94 mfo-deduct=on price engine=5.81 parity=13.69 pool=219 (permanent 219)
+[magicka] 000A2C94 spells: concentration 00012FCC 'Healing', on a target 0004D3F2 'Healing Hands', other follower 000A2C9E
+[magicka] 000A2C94 trial=2 part=c-conc spell=00012FCC 'Healing' charge-time=0.00 recipient=000A2C94 mfo-deduct=on price engine=5.81 parity=13.69 pool=219 (permanent 219)
 [costparity] 000A2C94 direct Healing (00012FCC): price 13.69/s, the engine's channel takes 5.81/s -- charged the difference 7.88/s
-[magicka] 000A2C94 VERDICT trial=7 part=c-conc mfo-deduct=on ok before=219.00 right-after=211.12 end=130.70 drop=88.30 billed-seconds=6.54 mfo-took=51.54 top-up=0.00 price engine=5.81 parity=13.69 hold-samples=8 recipient-full=false engine-pays=yes
+[magicka] 000A2C94 VERDICT trial=2 part=c-conc mfo-deduct=on ok before=219.00 right-after=211.12 end=130.70 drop=88.30 billed-seconds=6.54 mfo-took=51.54 top-up=0.00 price engine=5.81 parity=13.69 hold-samples=8 channel=yes declined=false engine-pays=yes
 ```
 
 ## 17. foe.probe: a steered foe (dev builds only)

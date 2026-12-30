@@ -272,6 +272,7 @@ namespace MFO::Actuation {
         // is held, never streamed unanimated. Declined is the transparent no-cast.
         if (HoldOwnControllerOnlyGap(a_follower, a_spell, a_target, "target-stream")) return SelfCast::Declined;
         NoteUnanimatedRoadWhy(a_follower, "target-stream", a_spell, a_target);
+        if (HealStreamDone(id, a_spell, a_target)) return SelfCast::Declined;   // nothing to heal: no stream, no charge
 
         const auto now = SelfClock::now();
         auto it = g_targetCast.find(id);
@@ -287,6 +288,7 @@ namespace MFO::Actuation {
             PostSettle(id, it->second.spell,
                        SettleSec(it->second.timed, it->second.paidThrough, it->second.lastApply,
                                  it->second.window, now),
+                       UnusedPrepaidSec(it->second.timed, it->second.paidThrough, now),
                        "stream", "switch", true);
             TargetCastEndActor(it->second.target, it->second.spell, id);
             g_targetCast.erase(it);
@@ -364,8 +366,8 @@ namespace MFO::Actuation {
             const bool capped = std::chrono::duration<float>(now - tc.started).count() >= tc.cap;
             // HEAL also ends EARLY at ~full recipient HP (marth: "heal always to
             // 100%") -- a true END-of-stream, dispel + stop.
-            const bool healedFull = tc.kind == CasterConsent::SpellKind::Heal && t &&
-                                    Vocab::HealthPct(t) >= kHealFullPct;
+            const bool healedFull = tc.kind == CasterConsent::SpellKind::Heal &&
+                                    HealStreamDone(id, RE::TESForm::LookupByID<RE::SpellItem>(tc.spell), t);
             // CASTER DOWN (fix/mfo-can-act): a caster who cannot act owns no live
             // stream (CannotActReason) -- a true end: dispel, interrupt, free the slot.
             // A knock that is only QUEUED does not end it (review C3).
@@ -411,6 +413,7 @@ namespace MFO::Actuation {
                 if (f)
                     PostSettle(id, tc.spell,
                                SettleSec(tc.timed, tc.paidThrough, tc.lastApply, tc.window, now),
+                               UnusedPrepaidSec(tc.timed, tc.paidThrough, now),
                                "stream", reason, true);
                 TargetCastEndActor(tc.target, tc.spell, id);   // dispel + interrupt + free slot
                 done.push_back(id);

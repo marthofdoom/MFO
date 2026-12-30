@@ -48,6 +48,9 @@ namespace MFO::SelfTest {
     // magicka.direct (TestsMagickaDirect.cpp): the follower whose direct road deducts no magicka by hand for a trial; 0 = nobody.
     // Read by CostParity::Cost.
     inline std::atomic<RE::FormID> g_devNoDeduct{ 0 };
+    // magicka.direct: the CASTER whose heal streams are not ended (nor refused) at a full recipient, for a held trial; 0 = nobody.
+    // Read by cast/Actuation_internal.h HealStreamDone.
+    inline std::atomic<RE::FormID> g_devHoldFull{ 0 };
 
     // EXCLUSIVE MODE (marth 2026-12-07: "When tests are running only test actions run"). True while a run that inserted temp
     // rows is active on this follower (exactly: the run-row registry holds a row for him). While it is true every autonomous action

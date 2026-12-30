@@ -5500,6 +5500,8 @@ SEEN: Adelinda's Bound Bow charge broke at 0.86 of 1.00 s with a mudcrab's power
 The already-active early returns of ApplySelfEffect and ApplyTargetEffect bill nothing for the beat, so a long hold is undercharged. Bill the beat's seconds through B1192's helper.
 
 ### MFO-B1192 CODE DONE (05e3ab97, 2026-12-30), field pending: `magicka.direct` judges it on the next Deck session
+2026-12-30 field: its FAIL was a test with no channel (heal streams released as heal-full in the tick that made them; `_agentlogs/mfo/magicka-diagnosis-1230.md`). The two leaks it
+showed (start on a full recipient, stream cut inside the prepaid second) are fixed on `fix/magicka-streams` and the test rebuilt; still field pending.
 
 ### MFO-B1197 SEV-4 (review-magicka-share-2.md A, against 05e3ab97) AUTO plus a stream of the same form undercharges by E a second
 `cast/Auto.cpp:195`: while an AUTO fan and a stream of the same concentration spell both run, both leave out the engine's share. Needs two active rows with that spell. Fix: record
@@ -5624,3 +5626,17 @@ Fix: remember where the flight began. After the flee distance (2048 inside, 4096
 
 ### MFO-B1222 SEV-5 three small points of the foe rules. WITH B1219
 "F4 iaus-sim-v4.md 42.6 bold line "no wrong input" stands beside "One input was wrong"; the ablation is one seed of 60 fights, without errors. Call it the likely cause." "F5 FoeAi.h:249 FoeBlowSec leaves out the second roll of foeAttackPick and the closed window. Name it in the comment." "F6 World.h:1396 stamps hitFrameAt for followers' casts too, and nothing ever reads it for them: two rollouts that differ only in when somebody last cast no longer count as merged. No fight changes. Fix: stamp only for OwnAi."
+
+## Held spells cost their full price (raised against 4e72148f, Opus review 2026-12-30, `_agentlogs/mfo/review-magicka-streams.md`; F1 fixed before the merge)
+
+### MFO-B1223 SEV-4 short restarts of a heal stream each cost a whole first second (DirectTarget.cpp:284-300 and the heal-full releases). DECIDE FROM A LOG
+"Two starts in one second cost 2P (27.4, before about 21.6). This follows the settled one-second minimum. How often it happens is PLAUSIBLE only; the full threshold has no hysteresis." Count heal-full releases followed by a start on the same recipient in the next field log.
+
+### MFO-B1224 SEV-4 commitPreempt() runs before the full-recipient refusal (CastOn.cpp self fork, :1153, :1194). WITH THE NEXT CHANGE OF CastOn.cpp
+"In combat without a claim road, "always heal" on a full recipient drops the lower rule's hand every lap. The base did this too, and also paid." Against the rule at CastOn.cpp:978-983.
+
+### MFO-B1225 SEV-4 the TARGET refusal has no test (DirectTarget.cpp:275), UnusedPrepaidSec no harness row. WITH THE NEXT CHANGE OF magicka.direct
+"e-full is self only. Removing that line passes everything. Add an e-full at the partner, or a note." UnusedPrepaidSec is compiled only; e-cut covers it in the game.
+
+### MFO-B1226 SEV-5 two small points of the direct road. WITH B1224
+"F5 NoteUnanimatedRoadWhy / NoteOocDirectHeal print "UNANIMATED road" / "INSTANT road" for a cast then refused. Throttled (30 s per caster+spell+road), so misleading, not spam. Move the refusal one line up." "F6 "Skipped when the caster is gone" (release comments) is true only for an unresolvable form: an unloaded or dead caster still settles, now with the unused rest too. Harmless, older."

@@ -39,6 +39,9 @@
 
 #include <optional>      // ForceCast's tri-state return -- not in the PCH
 #include <random>        // fix #3/#6: jittered beneficial-recast window (worker-serial RNG)
+#ifdef MFO_DEV_SELFTEST
+#include "selftest/SelfTest.h"   // g_devHoldFull
+#endif
 
 namespace MFO::Actuation {
 
@@ -56,6 +59,16 @@ namespace MFO::Actuation {
         // so the stream stop and the heal re-dispatch agree -- a topped-off target
         // both stops re-triggering AND has its live stream cut.
         inline constexpr float kHealFullPct = Vocab::kHealFull;
+        // THE ONE TEST of "this heal stream has nobody left to heal", read by the two stream STARTS and the two releases so
+        // they cannot differ: a stream started on a full recipient is released in the same tick, before the engine's channel
+        // runs a frame, and MFO has already taken its first second. a_casterID only serves magicka.direct (dev builds).
+        inline bool HealStreamDone([[maybe_unused]] RE::FormID a_casterID, RE::SpellItem* a_spell, RE::Actor* a_recipient) {
+#ifdef MFO_DEV_SELFTEST
+            if (a_casterID == SelfTest::g_devHoldFull.load()) return false;
+#endif
+            return a_spell && a_recipient && CasterConsent::ClassifySpell(a_spell) == CasterConsent::SpellKind::Heal &&
+                   Vocab::HealthPct(a_recipient) >= kHealFullPct;
+        }
 
         // THE CADENCE CONTRACT (critical -- "heals feel broken" regression).
         // A concentration spell's cost is authored PER SECOND, and the ENGINE
