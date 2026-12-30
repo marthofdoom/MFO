@@ -5572,3 +5572,13 @@ Fix: remember where the flight began. After the flee distance (2048 inside, 4096
 - C5 SEV-5 FoeAi.h FoeStreamOn: after a stream cut short, the spell's rest starts when he is next free to cast, not at the cut. Not named in kFoeTerms.
 - C6 SEV-5 World.h:1367: a cast does not move `hitFrameAt`. The reads say "projectile launch (0x7E46C0)"; whether a spell's projectile passes there is not said. Matters only for a foe with bow and spells.
 - C7 SEV-5 kShipHash changed (8 new rows): ship_config.py `same_game` refuses to resume a non-legacy round begun with the old binary. Intended, but don't swap the binary under an unfinished round."
+
+## The collision reader (feat/solid-reader, RC-S1), review of a2c4b49d..b5adaa08, 2026-12-30 (`_agentlogs/mfo/review-rc-s1.md`). F1 to F5 go into slice RC-S2
+
+### MFO-B1211 SEV-4 convex radius left out. RC-P1 DECIDES
+"hulls and boxes up to ~3.5 u small per side. RAN: 735 of 3194 Vanilla solid files contain a convex shape. Always errs toward "clear"; inside the 32 u mark. Whether the game's ray counts the radius: INFERRED yes (planes lie a radius outside the vertices), not read."
+
+### MFO-B1212 SEV-5 three small points. WITH THE NEXT CHANGE OF nifcol.py
+"F6 nifcol.py:365 a chunk that refers to a chunk which is itself a reference yields no triangles and no count. RAN: no file in the three sets has ANY chunk reference, so the whole branch is proven only synthetically. Fix: raise Bad if the target is a reference or has no indices."
+"F7 nifcol.py:204-237 (av) hidden nodes are walked, and BSDamageStage shows all stages (one model, stockadebarricade01)."
+"F8 "- Textures.bsa" and v104 paths work in tests, but all 1222 loaded archives are v105: v104 is unproven on real files."

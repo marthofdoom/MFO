@@ -301,6 +301,20 @@ swapped-edge neighbours, cut flags, door ref ids, bounds, component table); with
 (39) include the C++ reader under ASAN/UBSAN, the split, the cut edges, the door join and the raster graph.
 
 
+## Solid collision from the model files (`bsa.py`, `nifcol.py`; real-cover plan, slice RC-S1)
+
+Not wired into the export yet. `bsa.Source.for_set(NAME).open_model(MODL)` gives the model file the game would load
+(loose files by MO2 priority beat the archives; the ini's archives, then `<plugin>.bsa` and `<plugin> - Textures.bsa`
+in load order, later wins; BSA v104 and v105). `nifcol.read(bytes)` gives its solid collision as triangles in model
+space (game units), one layer number per triangle, the layers MFO's cover rays stop on (`native/Sightline.cpp` kCover).
+Both modules need what is named here: `nifcol` numpy and scipy, `bsa` lz4 for SE archives. Without them their tests
+are skipped.
+
+What the reader leaves out, on purpose: phantoms; the root block's transform (the ref's placement replaces it); the
+convex radius of convex shapes (their hull is up to about 4 units small); the collision filter a mesh chunk or a sub
+shape carries of its own (the body's layer counts). Animated parts are where the file has them. A shape without a
+decoder is counted in `unknown`, a block that does not decode to its declared size in `failed`; check both.
+
 ## Open items
 
 * DREF `openDefault` reads XACT bit 0x8 (community docs; one data point: 29 vanilla doors carry XACT 0x0D). Not observed in game.
