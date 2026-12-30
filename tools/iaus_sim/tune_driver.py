@@ -336,7 +336,7 @@ def sha(path):
 
 def ident(world, binary=None, loot=False, cfg=None):
     """EVERYTHING a result of this world depends on besides its arguments: the simulator binary (PotionWorth.h and every curve are
-    compiled into it), the world's .sim.json, .combatmods.json and .gear.json, and its potion-worth table. Part of every cache key, so a result
+    compiled into it), the world's .sim.json, .combatmods.json, .gear.json and (under the foe rules that read it) .attacks.json, and its potion-worth table. Part of every cache key, so a result
     measured on another binary, another list extract or another potion table is never replayed as this one's. loot: a run of the loot
     world (`epi:` / `lootrep:`): with --loot-places it also depends on <set>.loot.json and, in every --world, on the library of places."""
     # The ship mode, the hash of the game's switches and the configuration's expanded switches (sim-matches-game-plan.md 3.7, trap T2): a key holds only the
@@ -352,7 +352,7 @@ def ident(world, binary=None, loot=False, cfg=None):
     elif world is not None:
         check_world(world)
         out += ["sim:" + sha(CACHE_DIR + world + ".sim.json"), "mods:" + sha(CACHE_DIR + world + ".combatmods.json"), "worth:" + sha(worth_path(world))]
-        out += gear_ident(world)
+        out += gear_ident(world) + attacks_ident(world, cfg)
     if places:
         out.append("loot:" + sha(loot_table(places)))
     if posture_args():
@@ -439,6 +439,36 @@ def gear_file(world):
     return None if shipcfg.STATE["mode"] == "legacy" else CACHE_DIR + world + ".gear.json"
 
 
+def attacks_file(world):
+    """<list>.attacks.json, which the simulator reads beside the .sim.json while a foe rule that strikes by it is on (Load.h AttackBook)."""
+    return CACHE_DIR + world + ".attacks.json"
+
+
+def attacks_ident(world, cfg=None):
+    """Its key: a result measured on another attack file is another result. [] while no such rule plays, so no key of today moves."""
+    if not shipcfg.reads_attacks(cfg):
+        return []
+    need_attacks(world)
+    return ["attacks:" + sha(attacks_file(world))]
+
+
+def need_attacks(world):
+    if stale_attacks(attacks_file(world)):
+        raise SystemExit("%s is missing or older than attacksSchema 2: which blows a foe of %s has, and how long they take, is not known. Run tools/list_balance/extract_attacks.py for this list" % (attacks_file(world), world))
+
+
+_ATTACKS = {}
+
+
+def stale_attacks(path):
+    if not os.path.exists(path):
+        return True
+    k = (path, os.stat(path).st_mtime_ns)
+    if k not in _ATTACKS:
+        _ATTACKS[k] = json.load(open(path)).get("attacksSchema", 0) < 2
+    return _ATTACKS[k]
+
+
 def gear_ident(world):
     return ["gear:" + sha(gear_file(world))] if gear_file(world) else []
 
@@ -475,6 +505,8 @@ def check_world(world, need_worth=True):
     gear = gear_file(world)
     if gear and stale_gear(gear):
         raise SystemExit("%s is missing or older than schema 2: what the fighters of %s wear is not known. Run compile_world.py for this list again" % (gear, world))
+    if shipcfg.reads_attacks():
+        need_attacks(world)
     if stale_spawns(CACHE_DIR + world + ".sim.json"):
         raise SystemExit("%s was compiled before sim bundle A: no Summon effect names its actor, every summon would silently be the generic creature. Run extract.py, extract_world.py and compile_world.py again" % (CACHE_DIR + world + ".sim.json"))
     if stale_placed(CACHE_DIR + world + ".sim.json"):
@@ -1906,9 +1938,9 @@ def judge(cls, kept, spec, train_d=None, forced=False, fresh0=4001, sets=None, b
 
 def measure_worth(tab, world, seeds, curves=()):
     """A potion-worth table, measured once and reused ONLY while everything it was measured from is the same (the binary, the world's
-    .sim.json, .combatmods.json and .gear.json, the posture default it was given, the seeds and fights, the curves): the stamp beside it says what that was."""
+    .sim.json, .combatmods.json, .gear.json and (under the foe rules) .attacks.json, the posture default it was given, the seeds and fights, the curves): the stamp beside it says what that was."""
     src = None if world == "builtin" else CACHE_DIR + world + ".sim.json"
-    stamp = json.dumps(["bin:" + sha(A.bin)] + ([] if src is None else ["sim:" + sha(src), "mods:" + sha(CACHE_DIR + world + ".combatmods.json")] + gear_ident(world)) + (["posture:" + sha(posture_args()[1])] if posture_args() else [])
+    stamp = json.dumps(["bin:" + sha(A.bin)] + ([] if src is None else ["sim:" + sha(src), "mods:" + sha(CACHE_DIR + world + ".combatmods.json")] + gear_ident(world) + attacks_ident(world)) + (["posture:" + sha(posture_args()[1])] if posture_args() else [])
                        + [seeds, CFG["calib_fights"], sorted(curves)])
     if os.path.exists(tab) and os.path.exists(tab + ".inputs") and open(tab + ".inputs").read() == stamp:
         return

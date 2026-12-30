@@ -31,7 +31,7 @@ SHIPPED = {"shipped": ["--ship", "game"], "target": ["--ship", "target"]}
 # so every command that names no configuration (the gap, card, rating and floor runs) plays it.
 ROLES = {"legacy": ("g3", ("off", "shipped"), "shipped"), "game": ("shipped", ("target",), "target"), "target": ("target", ("shipped",), "shipped")}
 
-STATE = {"mode": "legacy", "set": "", "hash": "-", "off": [], "one": False}   # what this process plays; set once by use() / start(). off: the switches the simulator says are off. one: its game and its target are the same switches
+STATE = {"mode": "legacy", "set": "", "hash": "-", "off": [], "values": {}, "one": False}   # what this process plays; set once by use() / start(). off: the switches the simulator says are off. values: every switch as it says it. one: its game and its target are the same switches
 
 # WEIGHTS THAT ONLY ONE ROAD OF THE GAME READS (plan 3.1, trap T10): with that switch off a search over them would fit noise. They are left out of every search, keep
 # the value of the table the round starts from, and are listed as "not trained this round". A knob matches by its whole name or its dotted beginning.
@@ -39,15 +39,25 @@ STATE = {"mode": "legacy", "set": "", "hash": "-", "off": [], "one": False}   # 
 FROZEN = (("taunt", "taunt off", ("taunt", "family.taunt", "t.tauntCd", "block.guard_line", "guardLine.boost")),)   # the Taunt family with all it reads (survive, mortal, taunt_chance, taunted, self_hp, range), and BoostGuardLine
 
 
-def use(mode="legacy", sets="", ship_hash="-", off=(), one=False):
+def use(mode="legacy", sets="", ship_hash="-", off=(), one=False, values=None):
     if mode not in MODES:
         raise SystemExit("--ship %s: %s" % (mode, " | ".join(MODES)))
-    STATE.update(mode=mode, set=sets or "", hash=ship_hash, off=list(off), one=bool(one))
+    STATE.update(mode=mode, set=sets or "", hash=ship_hash, off=list(off), one=bool(one), values=dict(values or {}))
 
 
 def is_on(switch):
     """Does the game this process plays have that switch on (as the simulator itself says, --print-shipped)?"""
     return switch not in STATE["off"]
+
+
+# The foes' rules that read <list>.attacks.json (tools/iaus_sim/Load.h AttackBook::Open). TO ADD ONE: its switch here and there.
+ATTACK_RULES = ("foeAttack", "foeAttackPick", "foeBash")
+
+
+def reads_attacks(cfg=None):
+    """Does the game this process plays (or the arm `cfg`, `shipped+foeAttack=engine`) read a list's attack file?"""
+    v = dict(STATE["values"], **dict(x.split("=", 1) for x in (cfg or "").partition("+")[2].split(",") if "=" in x))
+    return any(v.get(r) == "engine" for r in ATTACK_RULES)
 
 
 def frozen(knob):
@@ -176,7 +186,7 @@ def start(binary, mode, sets, accept=None, say=print, root=ship_table.ROOT):
         if dead:
             raise SystemExit("the gate configuration `%s`: the simulator cannot play %s yet; refused before any work" % (pair()[1], ", ".join(dead)))
         one = other == got["values"]
-    use(mode, sets, got["hash"], [s for s, v in got["values"].items() if v == "off"], one)
+    use(mode, sets, got["hash"], [s for s, v in got["values"].items() if v == "off"], one, got["values"])
     try:
         t = ship_table.Table(root)
         un = [{"key": x.key, "game": t.values.get(x.key), "note": x.note, "since": x.since} for x in t.unmodelled]

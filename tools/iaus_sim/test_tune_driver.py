@@ -493,6 +493,31 @@ class CheckWorld(unittest.TestCase):   # review F8
         open(gear, "w").write('{"schema": 2}')
         T.check_world("L")
 
+    def test_the_attack_file_is_keyed_and_checked_while_a_foe_rule_reads_it(self):   # review of F2, finding 5
+        d = tempfile.mkdtemp(); T.CACHE_DIR = d + "/"; T.A = types.SimpleNamespace(out=d, bin=os.path.join(d, "bin"), loot_places="", world="", followup=False)
+        for f, text in (("bin", "b"), ("L.sim.json", "{}"), ("L.combatmods.json", json.dumps({"modsSchema": 2})), ("potworth-L.txt", "x")):
+            open(os.path.join(d, f), "w").write(text)
+        was = dict(T.shipcfg.STATE); self.addCleanup(lambda: T.shipcfg.STATE.update(was)); C = T.shipcfg
+        C.STATE.update(mode="legacy", values={"foeAttack": "lab", "foeAttackPick": "lab", "foeBash": "lab", "foeTarget": "engine"})
+        file = os.path.join(d, "L.attacks.json"); plain = T.ident("L"); self.assertNotIn("attacks:", plain)   # no rule reads it: no check, no new key
+        with self.assertRaises(SystemExit):
+            T.attacks_ident("L", "g3+foeAttack=engine")   # an arm that turns one on
+        for rule in C.ATTACK_RULES:
+            C.STATE["values"] = {rule: "engine"}
+            for text in (None, '{"attacksSchema": 1}'):
+                if text:
+                    open(file, "w").write(text)
+                elif os.path.exists(file):
+                    os.remove(file)
+                for ask in (T.check_world, T.ident):
+                    with self.assertRaises(SystemExit) as e:
+                        ask("L")
+                    self.assertIn("attacks.json", str(e.exception))
+        open(file, "w").write('{"attacksSchema": 2}'); one = T.ident("L"); T.check_world("L")
+        open(file, "w").write('{"attacksSchema": 2, "races": {}}'); two = T.ident("L")
+        self.assertIn("attacks:", one); self.assertNotEqual(one, two)
+        self.assertEqual(plain, "|".join(p for p in one.split("|") if not p.startswith("attacks:")))
+
 
 class Gap(unittest.TestCase):
     def test_classify(self):

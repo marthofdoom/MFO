@@ -23,3 +23,6 @@ binaries/
 
 # Partial binary-diff harness (Steamless + unpacked exes) — deferred 1.7.104 work, keep local
 tools/binary-diff/
+
+# what tools/list_balance/extract_attacks.py reads out of an installed list
+*.attacks.json

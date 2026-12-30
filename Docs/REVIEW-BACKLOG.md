@@ -5534,3 +5534,41 @@ Class U -0.51 (se .13) on v3 and -0.34 (se .10) on v4 over 10 seeds; on v3 it is
 
 ### MFO-B1205 SEV-5 (same review) ranged belongs in MFO-B1201; one cell to watch. NEXT TRAINING ROUND
 v4, fix minus main, ranged -0.84 (se .34). Watch v4 ranged mixed-boss, -2.40 (se 1.10), fix minus none.
+
+### MFO-B1171 SEV-3 (review-foe-attack-f2.md 7, against 74a4eddb) the end of the attack window is not played. BEFORE the flip of foeAttack
+"FoeAi.h "a blow lasts until the next may start", READ with AttackWinStart: after AttackWinEnd the state is no longer NextAttack (INFERRED), so a miss in the window waits for attackStop. The simulator goes on asking every 0.25 s. Human greatsword: window 0.43 to 0.80 s, stop 1.67 s. One-handed: 0.87 to 1.27, stop 1.29, harmless. Skeletons and draugr have no window. Fix: name it, or carry the window's end. Which event sets state 4 was not read by anybody here: mark INFERRED."
+Named and marked since (`FoeAi.h` kFoeTerms, `iaus-sim-v4.md` 41.3). Open: carry the end in `extract_attacks.py` read_clips and read which event sets state 4.
+
+### MFO-B1172 SEV-4 (review-foe-attack-f2.md question 6, against 74a4eddb) strength is rated by the lab's swing times
+"Setup.h:111 still rates strength by the lab's swing times." Under `foeAttack=engine` the strength bands of the scenarios then rate a foe by blows he does not strike.
+
+### MFO-B1173 SEV-4 (review-foe-attack-f2.md question 4, against 74a4eddb) two sources for one list's animations, printed, not warned about
+"LoreRim takes the sets from the Nemesis output and the clips from TK Dodge SE: two sources, printed, not warned about."
+
+## Foes' shots, casts and flight (feat/foe-ranged), review of 74a4eddb..6da53001, 2026-12-30 (`_agentlogs/mfo/review-foe-ranged-f4.md`). The rules are merged switched off (`lab`)
+
+### MFO-B1206 SEV-3 a flight has no end of its own (FoeAi.h:336 `path`, World.h:1831-1835, World.h:2127). BEFORE the flip of foeFlee
+"Engine (disassembled): 0x841C90 keeps the old ratio while state+4 (he flees) is set AND 0x693E10 is true. 0x693E10 asks `IMovementQueryPathingState` (name string registered for 0x32A73D8), slot 0x58: read as "he is pathing" (the slot's meaning is INFERRED). So the author's reading of the condition holds. But an engine path ends at its destination (the author's own term: 4096 outside, 2048 inside), and then the next 5 s ask compares again.
+Simulator: `path` = he moved in the last 0.5 s and is not on the arena's rim. EnvMove / Move pick a new point for ever, so while he moves the ratio stays frozen, whatever becomes of either side. It ends only at a wall or dead end, when his target falls, or by ESCAPED (> 4096 from the player).
+ - A foe in a place where 4096 from the player can't be reached runs on until he is held up.
+ - A SUMMON (OwnAi, so the rule is his too) can never take the ESCAPED way: World.h:2127 is Role::Foe only. In the open he runs until his time is up.
+Seen: no large effect. Of 46 cells one had more timeouts with the rule (LoreRim v3 conjurer natural, 0 -> 5%), cause not traced. The summon case is read, not seen.
+Fix: remember where the flight began. After the flee distance (2048 inside, 4096 outside) `path` is false for one ask. Give the summon an end too, or keep the rule off summons and say so. A row for each."
+
+### MFO-B1207 SEV-4 a cornered foe never strikes back (World.h:1832-1836). BEFORE the flip of foeFlee
+"At a wall he is asked again every 5 s, the ratio is as low as before, `foeFled` stays true and Brain returns after a Move that goes nowhere. He stands and is killed. The lab does nearly the same (its health test repeats), so this is no regression. What the engine does when the flee tree finds no path was not read, and no term says so. Fix: a term in kFoeTerms ("no way: he stands, engine unread") and a backlog entry; read the flee tree 0x88BE10 before the flip."
+
+### MFO-B1208 SEV-4 foeGroup prefers the player: the engine's own, but against the training ruling (FoeAi.h:93-94, 197-206). AT the flip of foeGroup: marth's choice
+"Several foes on the PLAYER hold back, on a follower never (0x8DBFD0, player+0xAC8). READ in the engine, honestly marked, off, and from slice F2. The ruling says the player is one more follower in training. That is the owner's choice at the flip: engine as it is, `foeGroup` off, or the same rule for every companion. Nothing in foeRanged / foeCast / foeFlee reads who the player is, but the first two take foeGroup's part through FoeOff."
+
+### MFO-B1209 SEV-4 the path test is marked READ (FoeAi.h:121). with B1206
+"foe-ai-reads.md:68 calls 0x693E10's meaning INFERRED; the term says READ and names only the stand-in as MODEL. Fix: mark INFERRED, name IMovementQueryPathingState slot 0x58."
+
+### MFO-B1210 SEV-5 seven small points. one batch before the flip
+"- C1 SEV-5 FoeAi.h ShotChance (and AttackChance, F2): divides by the bonus time; a list with that setting at 0 gives 0/0 = NaN, and he never shoots. Guard it or refuse the list.
+- C2 SEV-5 FoeTest.h, two half-empty checks: in "the caster takes nothing from the fight's streams" the `h` half compares a value with itself (nothing runs between); in "the comparison takes nothing ... and a follower does not make it" the follower has no target, so FoeFlees would return before `ratioAt`: that half can't fail. The new follower row covers it.
+- C3 SEV-5 World.h:2129: a foe who was running and is then calmed or paralysed keeps `c.fleeing` for all that time (`foeFled` is only cleared in FoeFlees). Under the lab it lapses.
+- C4 SEV-5 FoeFlees when his target falls: `foeFled` = false for one ask, the low ratio stays, so he may start one blow and then runs on.
+- C5 SEV-5 FoeAi.h FoeStreamOn: after a stream cut short, the spell's rest starts when he is next free to cast, not at the cut. Not named in kFoeTerms.
+- C6 SEV-5 World.h:1367: a cast does not move `hitFrameAt`. The reads say "projectile launch (0x7E46C0)"; whether a spell's projectile passes there is not said. Matters only for a foe with bow and spells.
+- C7 SEV-5 kShipHash changed (8 new rows): ship_config.py `same_game` refuses to resume a non-legacy round begun with the old binary. Intended, but don't swap the binary under an unfinished round."

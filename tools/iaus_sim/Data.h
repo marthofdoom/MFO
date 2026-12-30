@@ -209,6 +209,16 @@ namespace Sim {
     // NOT per man, so a candidate must not hold one: util.* and kit.* (the world), const.* (one global each), loot.* (the loot world has one table), the three sampling windows (World.h SampleBursts), the movement pass (one order table a party).
     inline bool  g_matesBase = false;
     inline float g_ownGuardHold = 2.5f, g_ownGuardAsk = 0.75f;
+    // THE FOES' OWN RULES (FoeAi.h: the table, the addresses, what is read and what is a stand-in). One switch per rule. 0 = lab: the simulator's guess; 1 = engine.
+    inline int   g_foeTarget = 0;         // whom he fights: the lab's PickTarget (World.h) or the game's selector
+    inline int   g_foeAttack = 0;         // when he starts a blow and how long it takes, TOGETHER: the lab's swing and pause (TM), or the game's chance every 0.25 s and his own animation's times
+    inline int   g_foeAttackPick = 0;     // which blow: the lab's power roll, or the game's draw among his race's attacks
+    inline int   g_foeGroup = 0;          // off: a crowd attacks as one alone does; engine: each of several on the PLAYER holds back (read by foeAttack and foeBash)
+    inline int   g_foeBash = 0;           // when he bashes: the lab's roll at a guarding or casting target, or the game's two chances
+    inline int   g_foeRanged = 0;         // when an archer looses and how long he holds the draw: the lab's draw and pause, or the game's chance and hold
+    inline int   g_foeCast = 0;           // when a caster casts, how long he holds a charge and keeps up a stream: the lab's pause and 2 s streams, or the game's
+    inline int   g_foeFlee = 0;           // when he runs: the lab's health thresholds, or the game's comparison of his side's strength with the other's
+    inline bool  g_foeMeter = false;      // --foe-meter: print whom the foes were on, whichever rule chose
     // THE GAME'S NUMBERS a fight reads (native/Config.h, one INI key each; the row in shipped/ship_rows.py names it, `ship_table.py --check` fails when one moves).
     // The start values are the game's of today, so they are the same in every mode. TO ADD ONE: a line here, its reader, its row, its line in Ship.h kSwitches.
     inline float g_chaseMin = 600.0f, g_chaseMax = 3000.0f;        // fChaseMin / fChaseMax: Confidence.h ChaseRadius (World.h ChaseCap)
@@ -338,6 +348,11 @@ namespace Sim {
         bool  dueling = false, flanking = false, dualWield = false;
     };
 
+    // One attack of a race as one weapon plays it (RACE ATKD joined with the animation's times: tools/list_balance/extract_attacks.py). end = 0: the times are the simulator's own (World.h TM).
+    struct AttackRow { bool power = false, bash = false; float chance = 1, stagger = 0, strike = 35, cooldown = 0, stamina = 1, hit = 0, end = 0, angle = 0; };   // angle: where its target must stand, degrees off his front
+    // MODEL, for the built-in world and an actor made up in code: one plain attack, one power attack, one bash, with the chances of a common human record, in the simulator's own times.
+    inline const std::vector<AttackRow> kAttackDefault = { { false, false, 1.0f }, { true, false, 0.5f }, { false, true, 0.5f } };
+
     struct ActorSpec {
         std::string name, race;
         int   level = 1;
@@ -358,6 +373,7 @@ namespace Sim {
         float atkMult = 1, powMult = 1;  // perk multipliers (ModAttackDamage / ModPowerAttackDamage)
         float rangedAtkMult = -1;        // ModAttackDamage at the BOW's skill (a follower build only; -1 = not computed): --ranged-perks
         std::array<float, 3> rateMult{ 1, 1, 1 };   // the engine's HealRateMult / MagickaRateMult / StaminaRateMult, from what he wears (Dress.h). World.h Regen
+        const std::vector<AttackRow>* attacks = nullptr;   // his race's attacks with what he holds (Load.h; the tables are Data::attackSets'). nullptr = kAttackDefault. Read under a foe rule only (FoeAi.h)
         double strHp = 1, strDps = 1;    // what the strength bands divide out (Setup.h PowerOf): his bare self over his dressed one. 1 = as he stands
         [[nodiscard]] float Skill(int av) const { return av >= 6 && av < 24 ? skill[static_cast<std::size_t>(av - 6)] : 15.0f; }
         [[nodiscard]] float Resist(int av) const {
@@ -394,6 +410,15 @@ namespace Sim {
         float staBash = 35;                                                   // fStaminaBashBase (g_blockStamina; the lab before typed 20)
         float ownMin = 0, ownMax = 1, ownWeap = 0.25f;                        // fCombatBlockChanceMin / Max / WeaponMult (g_ownGuard)
         float ownTime[3] = { 4, 8, 10000 }, ownStop[2] = { 128, 384 };        // fCombatBlockTimeMin / Mid / Max, fCombatBlockStopDistanceMin / Max (g_ownGuard)
+        float selSame = 1, selSwitch = 3;                                     // fCombatSelectTargetUpdateTime, fCombatSelectTargetSwitchUpdateTime (g_foeTarget)
+        float atkMin = 0.05f, atkMax = 1, atkSwing = 0, atkBlockMax = 0.67f, atkBlockMin = 0.2f, atkBonus = 1.5f, atkBonusSec = 5;   // fCombatAttackChance Min / Max / BlockingSwingMult / BlockingMultMax / BlockingMultMin / LastAttackBonus / LastAttackBonusTime (g_foeAttack)
+        float atkCone = 0.67f;                                                // fCombatAttackStrikeAngleMult (g_foeAttackPick)
+        float grpMin = 0.1f, crowdSeen = 5, crowdRange = 512;                 // fCombatGroupOffensiveMultMin, fCombatActiveCombatantLastSeenTime / AttackRangeDistance (g_foeGroup)
+        float bashMin = 0.025f, bashMax = 0.2f, offBashMin = 0, offBashMax = 0.05f, bashBlocking = 0, bashReach = 141;   // fCombatBashChanceMin / Max, fCombatOffensiveBashChanceMin / Max, fCombatBashTargetBlockingMult, fCombatBashReach (g_foeBash)
+        float bowMin = 0.05f, bowMax = 1, bowBonus = 0.5f, bowBonusSec = 10, bowHoldMax = 1.5f, bowHoldMin = 0.25f;   // fCombatRangedAttackChance Min / Max / LastAttackBonus / LastAttackBonusTime, fCombatRangedAttackHoldTime Max / Min; with holdMinDist, holdAbsMin (g_foeRanged)
+        float ffMin = 0.05f, ffMax = 0.75f, ffHoldMax = 1.5f, ffHoldMin = 0.5f, ffHoldAbs = 0.1f, ffHoldDist = 256;   // fCombatCastImmediateOffensiveMagic Chance Min / Max, HoldTime Max / Min / AbsoluteMin / MinDistance (g_foeCast)
+        float conMin = 0.25f, conMax = 1, conCastMin = 4, conCastMax = 10, conWaitMin = 0.5f, conWaitMax = 2.5f;       // fCombatCastConcentrationOffensiveMagic Chance / CastTime / WaitTime, Min / Max (g_foeCast)
+        float confT[5] = { 1000, 0.375f, 0.15f, 0.0375f, 0 }, confModMin = -0.25f, confModMax = 1, ratioSec = 5, dpsMelee = 1, dpsBow = 0.2f;   // fConfidence Cowardly / Cautious / Average / Brave / Foolhardy, fCombatConfidenceModifier Min / Max, fCombatThreatRatioUpdateTime, fCombatDPS Melee / Bow SpeedMult (g_foeFlee)
     };
 
     // Chocolate Poise as the list configures it (tools/list_balance/extract_combat_mods.py; formula = the mod's own source,
@@ -427,6 +452,7 @@ namespace Sim {
         PoiseRules poise; FollowerScaling dfs;
         std::map<std::string, double> gmst;
         Rules rules;
+        std::vector<std::shared_ptr<const std::vector<AttackRow>>> attackSets;   // <list>.attacks.json, one per race and kind of weapon some spec holds (Load.h AttackBook). ActorSpec::attacks points in here
         std::vector<ActorSpec> specs;
         std::vector<ActorSpec> summonSpecs;                                  // the actors the list's summon spells summon (their own table: the foes' role picks never read them)
         std::vector<std::array<float, 3>> summonLimitRows;                   // ModCommandedActorLimit perks: Conjuration threshold, value, function (1 set, 2 add, 3 multiply)
@@ -757,6 +783,16 @@ namespace Sim {
         r.staBlockBase = g("fStaminaBlockBase", v.staBlockBase); r.staBlockDmg = g("fStaminaBlockDmgMult", v.staBlockDmg); r.staBlockStagger = g("fStaminaBlockStaggerMult", v.staBlockStagger); r.staBash = g("fStaminaBashBase", v.staBash);
         r.ownMin = g("fCombatBlockChanceMin", v.ownMin); r.ownMax = g("fCombatBlockChanceMax", v.ownMax); r.ownWeap = g("fCombatBlockChanceWeaponMult", v.ownWeap);
         r.ownTime[0] = g("fCombatBlockTimeMin", v.ownTime[0]); r.ownTime[1] = g("fCombatBlockTimeMid", v.ownTime[1]); r.ownTime[2] = g("fCombatBlockTimeMax", v.ownTime[2]);
+        r.selSame = g("fCombatSelectTargetUpdateTime", v.selSame); r.selSwitch = g("fCombatSelectTargetSwitchUpdateTime", v.selSwitch);
+        r.atkCone = g("fCombatAttackStrikeAngleMult", v.atkCone); r.atkMin = g("fCombatAttackChanceMin", v.atkMin); r.atkMax = g("fCombatAttackChanceMax", v.atkMax); r.atkSwing = g("fCombatAttackChanceBlockingSwingMult", v.atkSwing); r.atkBlockMax = g("fCombatAttackChanceBlockingMultMax", v.atkBlockMax);
+        r.atkBlockMin = g("fCombatAttackChanceBlockingMultMin", v.atkBlockMin); r.atkBonus = g("fCombatAttackChanceLastAttackBonus", v.atkBonus); r.atkBonusSec = g("fCombatAttackChanceLastAttackBonusTime", v.atkBonusSec);
+        r.grpMin = g("fCombatGroupOffensiveMultMin", v.grpMin); r.crowdSeen = g("fCombatActiveCombatantLastSeenTime", v.crowdSeen); r.crowdRange = g("fCombatActiveCombatantAttackRangeDistance", v.crowdRange);
+        r.bashMin = g("fCombatBashChanceMin", v.bashMin); r.bashMax = g("fCombatBashChanceMax", v.bashMax); r.offBashMin = g("fCombatOffensiveBashChanceMin", v.offBashMin); r.offBashMax = g("fCombatOffensiveBashChanceMax", v.offBashMax);
+        r.bashBlocking = g("fCombatBashTargetBlockingMult", v.bashBlocking); r.bashReach = g("fCombatBashReach", v.bashReach);
+        r.bowMin = g("fCombatRangedAttackChanceMin", v.bowMin); r.bowMax = g("fCombatRangedAttackChanceMax", v.bowMax); r.bowBonus = g("fCombatRangedAttackChanceLastAttackBonus", v.bowBonus); r.bowBonusSec = g("fCombatRangedAttackChanceLastAttackBonusTime", v.bowBonusSec); r.bowHoldMax = g("fCombatRangedAttackHoldTimeMax", v.bowHoldMax); r.bowHoldMin = g("fCombatRangedAttackHoldTimeMin", v.bowHoldMin);
+        r.ffMin = g("fCombatCastImmediateOffensiveMagicChanceMin", v.ffMin); r.ffMax = g("fCombatCastImmediateOffensiveMagicChanceMax", v.ffMax); r.ffHoldMax = g("fCombatCastImmediateOffensiveMagicHoldTimeMax", v.ffHoldMax); r.ffHoldMin = g("fCombatCastImmediateOffensiveMagicHoldTimeMin", v.ffHoldMin); r.ffHoldAbs = g("fCombatCastImmediateOffensiveMagicHoldTimeAbsoluteMin", v.ffHoldAbs); r.ffHoldDist = g("fCombatCastImmediateOffensiveMagicHoldTimeMinDistance", v.ffHoldDist);
+        r.conMin = g("fCombatCastConcentrationOffensiveMagicChanceMin", v.conMin); r.conMax = g("fCombatCastConcentrationOffensiveMagicChanceMax", v.conMax); r.conCastMin = g("fCombatCastConcentrationOffensiveMagicCastTimeMin", v.conCastMin); r.conCastMax = g("fCombatCastConcentrationOffensiveMagicCastTimeMax", v.conCastMax); r.conWaitMin = g("fCombatCastConcentrationOffensiveMagicWaitTimeMin", v.conWaitMin); r.conWaitMax = g("fCombatCastConcentrationOffensiveMagicWaitTimeMax", v.conWaitMax);
+        r.confModMin = g("fCombatConfidenceModifierMin", v.confModMin); r.confModMax = g("fCombatConfidenceModifierMax", v.confModMax); r.ratioSec = g("fCombatThreatRatioUpdateTime", v.ratioSec); r.dpsMelee = g("fCombatDPSMeleeSpeedMult", v.dpsMelee); r.dpsBow = g("fCombatDPSBowSpeedMult", v.dpsBow); r.confT[0] = g("fConfidenceCowardly", v.confT[0]); r.confT[1] = g("fConfidenceCautious", v.confT[1]); r.confT[2] = g("fConfidenceAverage", v.confT[2]); r.confT[3] = g("fConfidenceBrave", v.confT[3]); r.confT[4] = g("fConfidenceFoolhardy", v.confT[4]);
         r.ownStop[0] = g("fCombatBlockStopDistanceMin", v.ownStop[0]); r.ownStop[1] = g("fCombatBlockStopDistanceMax", v.ownStop[1]);
     }
 
