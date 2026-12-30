@@ -834,7 +834,8 @@ namespace MFO::Actuation {
         Outcome EquipWeapon(RE::Actor* a_follower, bool a_ranged);                  // cast/Equip.cpp
         // SILVER (ClickUp 86e3p2gp9): act.equip_silver, and the hooks the force-hold ledger's
         // lifecycle calls (cast/EquipSilver.cpp).
-        Outcome EquipSilver(RE::Actor* a_follower);                                 // cast/EquipSilver.cpp
+        // cast/EquipSilver.cpp. a_displaces: Choice::displaces, the claim an act.exploit row gives up once silver has passed every gate (0 = none).
+        Outcome EquipSilver(RE::Actor* a_follower, RE::FormID a_displaces = 0);
         // ReleaseForcedWeapon closes the follower's silver episode (if any) with the hold it just
         // erased; returns the MAIN weapon to re-arm when that hold's right hand was the silver
         // gambit's weapon, else 0. Also called with a null hold (no ledger entry) to close it.
@@ -996,6 +997,13 @@ namespace MFO::Actuation {
         enum class ReadbackWarn : std::uint8_t { NotLanded, NotAttached };
         bool ReadbackWarnDue(RE::FormID a_caster, RE::FormID a_spell, ReadbackWarn a_kind,
                              std::uint32_t& a_suppressed);
+        // What a NOT LANDED line says about the money: MFO deducts nothing, but a concentration channel the cast
+        // left casting is still paid by the engine (MFO-B1192). Form data only.
+        inline const char* NotLandedCharge(const RE::SpellItem* a_sp) {
+            return a_sp && a_sp->GetCastingType() == RE::MagicSystem::CastingType::kConcentration
+                       ? "MFO charged nothing (a live channel may still drain the engine cost)"
+                       : "no magicka spent";
+        }
         // The [heal-obs] follow-up sweep (cast/HealObs.cpp). WORKER, called from
         // TargetCastReconcile every pump tick.
         void HealObsSweep();

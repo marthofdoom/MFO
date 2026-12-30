@@ -352,7 +352,6 @@ namespace MFO::Iaus {
                 f.partyCount = partyCount;
                 f.emergency = out.emergency;
                 f.selfTtl = selfTtl;
-                f.playerTtl = playerTtl;
                 f.mortal = s.mortal;
                 f.selfSneaking = s.selfSneaking;
                 f.unseen = unseen;
@@ -366,9 +365,10 @@ namespace MFO::Iaus {
                 f.foeHpPct = Pct(a_foe.hp, a_foe.hpMax);
                 f.foeCaster = a_foe.caster;
                 f.foeOnMe = a_foe.targetId != 0 && a_foe.targetId == s.self.id;
-                f.foeOnPlayer = a_foe.targetId != 0 && a_foe.targetId == s.playerId;
-                f.foeOnAlly = a_foe.targetIsAlly;
-                f.playerTarget = s.playerTargetId != 0 && a_foe.id == s.playerTargetId;
+                f.foeOnCompanion = Kernel::FoeOnCompanion(a_foe);
+                f.companionTarget = Kernel::IsCompanionTarget(s, a_foe.id);
+                // The player's closeness to death belongs to the foe that is on him: only there (a taunt) does it say which foe to pull.
+                f.playerTtl = a_foe.targetId != 0 && a_foe.targetId == s.playerId ? playerTtl : kInf;
                 f.currentTarget = s.currentTargetId != 0 && a_foe.id == s.currentTargetId;
                 f.foeBlocking = a_foe.blocking;
                 f.foeStronger = a_foe.level > s.self.level;
@@ -432,7 +432,7 @@ namespace MFO::Iaus {
                     c.f.hardCooldownSec = rowCd > 0.0f ? rowCd : (std::max)(0.0f, Finite(x.t.rowlessPowerCooldownSec, 0.0f));
                     x.Push(c);
                 }
-                const bool onParty = foe->targetIsAlly || (foe->targetId != 0 && foe->targetId == s.playerId);
+                const bool onParty = Kernel::FoeOnCompanion(*foe);
                 // Card I6 (sim finding R1): no candidate while his own taunt is in flight or still holds a foe (the
                 // executor refuses then), the FoeTaunted gate reads Combatant::taunted (filled from the Taunt
                 // module's own pins), and the taunt carries a HARD cooldown: the class row's, else the tuning floor.
@@ -1439,18 +1439,19 @@ namespace MFO::Iaus::GenK {
             in.dist = f.dist;
             in.hpPct = Pct(f.hp, f.hpMax);
             in.onMe = f.targetId != 0 && f.targetId == a_s.self.id;
-            in.onPlayer = f.targetId != 0 && f.targetId == a_s.playerId;
-            in.onAlly = f.targetIsAlly;
+            in.onCompanion = Kernel::FoeOnCompanion(f);
             in.current = a_s.currentTargetId != 0 && f.id == a_s.currentTargetId;
-            in.playerTarget = a_s.playerTargetId != 0 && f.id == a_s.playerTargetId;
+            in.companionTarget = Kernel::IsCompanionTarget(a_s, f.id);
+            in.onDyingPlayer = f.targetId != 0 && f.targetId == a_s.playerId && x.playerTtl < kDyingSec;
             rel.push_back(in);
         }
         x.foeCount = static_cast<int>(foes.size());   // klint-allow(list-size): a GenList (std::size_t on the host's vector and on the kernel's lists), not a contracted member
         {   // 11-17: foes kept past the chase cap (noApproach: threat / detection reads, a bow's shots) rank AFTER every eligible foe, so a far foe
-            // that targets him (onMe) cannot crowd a near one out of the top five.
+            // that targets him (onMe) cannot crowd a near one out of the top five. Not the foe on a dying player: he ranks with the near ones
+            // (MFO-B1170, an archer's shot at him) and stays noApproach, so no walk and no cast.
             Rels relNear = ScratchList<Rels, Kernel::GenSlot::RelNear>(out), relFar = ScratchList<Rels, Kernel::GenSlot::RelFar>(out);
             Idxs idxNear = ScratchList<Idxs, Kernel::GenSlot::IdxNear>(out), idxFar = ScratchList<Idxs, Kernel::GenSlot::IdxFar>(out);
-            for (std::size_t i = 0; i < foes.size(); ++i) (foes[i]->noApproach ? relFar : relNear).push_back(rel[i]), (foes[i]->noApproach ? idxFar : idxNear).push_back(i);   // klint-allow(list-size): a GenList (std::size_t on the host's vector and on the kernel's lists), not a contracted member
+            for (std::size_t i = 0; i < foes.size(); ++i) { const bool far = foes[i]->noApproach && !rel[i].onDyingPlayer; (far ? relFar : relNear).push_back(rel[i]), (far ? idxFar : idxNear).push_back(i); }   // klint-allow(list-size): a GenList (std::size_t on the host's vector and on the kernel's lists), not a contracted member
             for (const std::size_t i : Kernel::TopFoesOf(relNear)) x.top.push_back(foes[idxNear[i]]);
             if (x.top.size() < Prune::kTopFoes)   // klint-allow(list-size): a GenList (std::size_t on the host's vector and on the kernel's lists), not a contracted member
                 for (const std::size_t i : Kernel::TopFoesOf(relFar, Prune::kTopFoes - x.top.size())) x.top.push_back(foes[idxFar[i]]);   // klint-allow(list-size): a GenList (std::size_t on the host's vector and on the kernel's lists), not a contracted member

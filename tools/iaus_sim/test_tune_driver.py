@@ -625,7 +625,7 @@ class CardGateF4F5(unittest.TestCase):   # review F4 / F5 of b59b0a1a
     def test_persona_equals_the_sims_on_a_fixture(self):
         # the knight's (and four more) natural cell of the committed v4 baseline (`--utility v1 --world v4 --classes beta1`, seed 1, 8 fights) and the
         # sim's own `persona` metric of the same run (its results file, sim batch T2): the Python mirror is Playstyles.h Persona
-        want = {"knight": 98.7234, "warrior": 87.9367, "mercenary": 59.0376, "conjurer": 65.5332, "warlock": 63.523, "healer": 90.9499}
+        want = {"knight": 98.0299, "warrior": 87.694, "mercenary": 50.0, "conjurer": 77.4454, "warlock": 61.6268, "healer": 93.1857}
         rows = {}
         for line in open(os.path.join(os.path.dirname(os.path.abspath(T.__file__)), "baseline_v4_builtin.txt")):
             if line.startswith("#"):

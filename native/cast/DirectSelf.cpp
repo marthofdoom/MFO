@@ -243,7 +243,7 @@ namespace MFO::Actuation {
             PostSettle(id, it->second.spell,
                        SettleSec(it->second.timed, it->second.paidThrough, it->second.lastApply,
                                  it->second.window, now),
-                       "self-stream", "switch");
+                       "self-stream", "switch", false);
             carriedApply = it->second.lastApply;
             // A fire-and-forget buff still inside its authored life is left to live it (item 4: the switch used to dispel
             // Candlelight at once, so the already-active read saw it gone and it was cast again).
@@ -421,7 +421,7 @@ namespace MFO::Actuation {
                 if (a)
                     PostSettle(id, sc.spell,
                                SettleSec(sc.timed, sc.paidThrough, sc.lastApply, sc.window, now),
-                               "self-stream", reason);
+                               "self-stream", reason, false);
                 if (a && (kind == CasterConsent::SpellKind::Buff || stale || healedFull || magickaDry ||
                           casterDown))
                     SelfCastEndActor(id, sc.spell,

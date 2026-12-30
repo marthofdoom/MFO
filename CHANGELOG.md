@@ -5,6 +5,12 @@ reaches the game.
 
 Newest first. Header form is `## vX.Y.Z -- Title`.
 
+## Unreleased
+
+- **Off-class storage now really stores.** Since 2.11.1 the game refused MFO's call to move a piece into the storage chest, so nothing was ever stored and the piece was sold after all. The call is fixed.
+- **A smith visit that happens off screen now takes the materials first.** Before, the upgrade was given even when no materials were taken.
+- **With Marth's Enchanting Overhaul installed, enchanted pieces that would go into the storage chest stay in the follower's pack.** In a chest that mod turns some of them into the plain piece and a gem. A spare copy sells only when none of the copies carries anything of its own. Removing a follower from the roster still returns his stored pieces. One that can't be told apart or checked stays recorded.
+
 ## v2.11.10 -- Skyrim 1.6.1179 (GOG) support
 
 This is a small release on top of 2.11.9. On GOG it needs Harbinger v0.20.6, which adds the same support on its side. On the other versions v0.20.5 still works. The saves are unchanged.

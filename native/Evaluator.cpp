@@ -961,7 +961,7 @@ namespace MFO::Eval {
                                  // Own ray: a spell-cast rule, or a swing while a bow/crossbow (right hand) or a
                                  // staff (either hand; a staff cast is a spell) is equipped. A melee swing stays Engine.
                                  g.actionOpcode == Vocab::kActCastTarget || g.actionOpcode == Vocab::kActCastSelf ||
-                                     g.actionOpcode == Vocab::kActCastPlayer ||
+                                     g.actionOpcode == Vocab::kActCastPlayer || g.actionOpcode == Vocab::kActExploit ||
                                      (swing && HoldsBowOrStaff(a_follower)),
                                  // Touch delivery (marth: the mage standoff does not apply to a touch spell).
                                  (g.actionOpcode == Vocab::kActCastTarget || g.actionOpcode == Vocab::kActCastSelf ||
@@ -993,7 +993,7 @@ namespace MFO::Eval {
                 // kCondPlayerHpBelow gate below closes for CastTarget. Refuse it:
                 // treat as no-match so the rule falls through to the next one.
                 if (g.actionOpcode == Vocab::kActAttack ||
-                    g.actionOpcode == Vocab::kActPowerAttack)
+                    g.actionOpcode == Vocab::kActPowerAttack || g.actionOpcode == Vocab::kActExploit)
                     continue;
             } else if (g.conditionOpcode == Vocab::kCondCorpseWithin) {
                 // CARD G7, the CORPSE SELECTOR (cast/Corpse.cpp PickCorpse): true exactly when a corpse is found.

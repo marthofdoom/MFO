@@ -275,7 +275,7 @@ namespace Sim {
         // sim v4 batch C: the field's spell-choice failure, counted without an oracle (Policy.h Account). spTop = laps whose first-ranked candidate is an offense
         // or control spell of his book; spTie = of them, an offense spell that is UNMEASURED and scores the same as another offense spell on the list (the field's
         // "Ice Spike = Elemental Flare = Firebolt"); spUnmTop = an unmeasured offense spell on top; spCapTop = a control spell on top whose level cap bars its target.
-        long   spTop = 0, spTie = 0, spUnmTop = 0, spCapTop = 0;
+        long   spTop = 0, spTie = 0, spUnmTop = 0, spCapTop = 0, spOffTop = 0;
         long   wastedCasts = 0, hitsWhileCtl = 0, escaped = 0, wwDeclined = 0;   // wwDeclined: a walk try spent on a cast Fire refuses (will not work)
         double playerMinHp = 1, mpAtLate = -1;     // the player's lowest health fraction; the subject's magicka fraction when a late foe arrived                           // released at a dead / out-of-sight target
         // T2 batch S tallies of the subject (section 31)

@@ -95,7 +95,7 @@ namespace MFO::Iaus::TuningFile {
             return -1;
         }
         long FamilyOf(std::string_view t) { return IndexOf(t, kFamilies, [](std::size_t i) { return std::string(Name(static_cast<Family>(i))); }); }
-        long ConsOf(std::string_view t) { return IndexOf(t, kCons, [](std::size_t i) { return std::string(Name(static_cast<Cons>(i))); }); }
+        long ConsOf(std::string_view t) { return IndexOf(ConsToken(t), kCons, [](std::size_t i) { return std::string(Name(static_cast<Cons>(i))); }); }
 
         std::uint64_t Fnv1a(const std::string& s) {
             std::uint64_t h = 1469598103934665603ull;

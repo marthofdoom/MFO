@@ -35,6 +35,36 @@ namespace MFO::Actuation {
         return true;
     }
 
+    CastOut CastOutOnHand(RE::Actor* a_follower, std::size_t a_hand, RE::FormID a_spell) {
+        CastOut o;
+        if (!a_follower || a_hand >= kHandCount || a_spell == 0) return o;
+        const auto id = a_follower->GetFormID();
+        const auto it = g_castLock.find(id);
+        if (it == g_castLock.end()) return o;
+        const auto& lk = it->second.hand[a_hand];
+        if (lk.spell != a_spell) return o;
+        o.rule    = lk.owningRule;
+        o.claim   = CastClaimStandingOnHand(id, a_hand, a_spell, o.target);
+        o.target  = lk.target == 0 ? id : lk.target;
+        o.casting = CastInFlightOnHand(a_follower, a_hand, a_spell, CastProxyOnHand(id, a_hand));
+        const auto age = ComposedCast::ObservedAgeMs(id, a_hand == kHandLeft ? APMFBridge::kApmfHandLeft : APMFBridge::kApmfHandRight, a_spell);
+        if (age >= 0 && std::chrono::milliseconds(age) < std::chrono::steady_clock::now() - lk.lastSeen) o.firedMs = age;
+        return o;
+    }
+
+    void ReleaseRuleCast(RE::FormID a_follower, RE::FormID a_spell, int a_rule) {
+        for (const std::size_t h : { kHandLeft, kHandRight }) {
+            const auto it = g_castLock.find(a_follower);
+            if (it == g_castLock.end()) return;
+            const auto& lk = it->second.hand[h];
+            if (lk.spell != a_spell || lk.owningRule != a_rule) continue;
+            const std::int32_t apmfHand = h == kHandLeft ? APMFBridge::kApmfHandLeft : APMFBridge::kApmfHandRight;
+            APMFBridge::ReleaseCastClaimOnHand(a_follower, apmfHand);   // a dual claim is one handle
+            ComposedCast::ClearWatchHand(a_follower, apmfHand);
+            ClearCastLockHand(a_follower, h);
+        }
+    }
+
     namespace {
         // THE ONE READER of how a never-started offense claim is bounded (Opus review 2026-11-19 F2 / F3). A row Harbinger seats no caster
         // for (HarbingerSeatsRow false) or serves as Script / NoRow can never "start slowly": its claim is released after the short
@@ -175,6 +205,26 @@ namespace MFO::Actuation {
                                                 "the left hand", /*a_twoHandToo=*/true, a_left, a_right);
         }
 
+    }
+
+    const char* DisplaceRefusal(RE::Actor* a_follower, RE::SpellItem* a_spell, RE::Actor* a_target, RE::FormID a_displaces, int a_rule) {
+        if (!a_follower || !a_spell || !a_target) return nullptr;
+        const auto id = a_follower->GetFormID();
+        if (const auto nf = g_scriptOffenseNeverFired.find(id); nf != g_scriptOffenseNeverFired.end() &&
+            (nf->second.count(OffenseKey(a_spell->GetFormID(), 0)) || nf->second.count(OffenseKey(a_spell->GetFormID(), a_target->GetFormID()))))
+            return "offense claim never started this fight: held off";
+        // A concentration claim is filed with its own stream bound (ConcentrationCast): not asked here.
+        const auto it = g_castLock.find(id);
+        if (it == g_castLock.end() || a_spell->GetCastingType() == RE::MagicSystem::CastingType::kConcentration) return nullptr;
+        for (const std::size_t h : { kHandRight, kHandLeft }) {
+            const auto& lk = it->second.hand[h];
+            if (lk.spell != a_displaces || lk.owningRule != a_rule) continue;
+            return HarbingerWouldRefuse(id, "offense-cast", a_spell->GetFormID(), a_target->GetFormID(),
+                                        h == kHandLeft ? APMFBridge::kApmfHandLeft : APMFBridge::kApmfHandRight, /*conc=*/false, /*stopPct=*/0,
+                                        /*heal=*/false, /*healDual=*/false, h == kHandLeft ? "left" : "right")
+                       ? "Harbinger would refuse the cast claim (the present spell is kept)" : nullptr;
+        }
+        return nullptr;
     }
 
         // a_rangeGate (#68): true only for an OBVIOUS target (ladder rungs

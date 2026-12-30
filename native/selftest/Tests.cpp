@@ -745,9 +745,15 @@ namespace MFO::SelfTest {
         ClearDrivenState();
         ClearT2State();
         ClearCarrierState();
+        ClearLightState();    // TestsLight.cpp
+        ClearAreaState();     // TestsArea.cpp
+        ClearArmState();      // TestsArmSearch.cpp
         ClearStrictState();   // M-1 S2: TestsStrict.cpp / StrictKit.cpp
         ClearRunsState();     // TestsRuns.cpp
         ClearEquipState();    // TestsEquip.cpp
+        ClearFoeWatchState(); // TestsFoeWatch.cpp + FoeWatch.cpp
+        ClearFoeProbeState(); // TestsFoeProbe.cpp + FoeProbe.cpp: releases what a probe still holds
+        ClearMagickaDirectState();   // TestsMagickaDirect.cpp
         {
             std::lock_guard lk(g_coldMx);
             g_cold.clear();
@@ -823,10 +829,17 @@ namespace MFO::SelfTest {
         RegisterStrictOrders(); // TestsStrictOrders.cpp: M-1 S3, strict.goto / kite / blocked
         RegisterRuns();         // TestsRuns.cpp: run.backoff / flee / hide / step / ground / bash (movement-plan 2026-12 slice F2)
         RegisterEquip();        // TestsEquip.cpp: strict.deny_staff / strict.bow_quiver
+        RegisterMagickaDirect();   // TestsMagickaDirect.cpp: magicka.direct (MFO-B1174), picked right before foe.watch
+        RegisterFoeWatch();     // TestsFoeWatch.cpp: foe.watch_* (natural fights, measured for the simulator's enemies)
+        RegisterFoeProbe();     // TestsFoeProbe.cpp: foe.probe_* (one foe steered through Harbinger), picked right after foe.watch
         RegisterSweep();        // TestsSweep.cpp: the 1208 sweep (fortify health, dual-wield gate, IAUS per-follower toggle)
         RegisterSummon();       // TestsSummon.cpp: summon.count_* (86e3e89w7 S1, the per-gambit summon count on the one-shot road)
         RegisterRayCensus();    // MeasureRays.cpp: dev.ray_census (RC-G1)
+        RegisterLight();        // TestsLight.cpp: light.point (F5-R1)
+        RegisterArea();         // TestsArea.cpp: area.census, area.live (F5-R2)
+        RegisterArmSearch();    // TestsArmSearch.cpp: arm.search (F5-R3)
         RegisterTown();         // TestsTown.cpp: town.needs_from_stock, town.plan_switch_parity, town.plan_reads_table, town.table_hot_values (town redo T1, through the Town::DevNeeds / DevPlanTown seams; no walk)
+        RegisterExploit();      // TestsExploit.cpp: exploit.weak (act.exploit, "use what this enemy is weak to")
     }
 
 }

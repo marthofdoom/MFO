@@ -351,6 +351,10 @@ namespace {
             // plugin before ANY kDataLoaded, so the new key is in the store when MCM
             // Helper reads it -> the control binds on the FIRST load, no reload. Pure
             // file I/O, safe this early. (marth: iMinPotionMag showed/set -1.)
+            // OPEN (2026-12-24): tools/audit_mcm.py says MCM Helper registers from
+            // Config/MFO/settings.ini at plugin load, not from this store at its
+            // kDataLoaded. Not settled; MFO does both fixes. To settle it, on a first
+            // load see which binds: a key only in settings.ini, or only in the store.
             spdlog::info("[startup] kInputLoaded -- MCM self-heal");
             MFO::Config::EnsureMcmDefaults();
             break;
@@ -367,8 +371,8 @@ namespace {
                          MFO::Config::g_weighWeapons.load() ? "ON" : "OFF",
                          MFO::Config::g_weighWeapons.load() ? 1 : 0,
                          MFO::Config::g_weighWeapons.load() ? "through Harbinger when ABI >= 22" : "directly");
-            MFO::Str::Reload("kDataLoaded");   // display text table (MAIN THREAD, published once;
-                                               // the render thread only ever reads the immutable result)
+            MFO::Str::Reload("kDataLoaded");   // display text table (InitTESThread, not main: #84 rule 8; published
+                                               // once; the render thread only ever reads the immutable result)
             spdlog::info("[wstyle] bCstyReassert={} -- Numpad 7 (DIK {:#04x}) flips it live for the "
                          "A/B combat-style-reassert proof (Docs/SPEC-COMBATSTYLE-SOURCEGATE.md)",
                          MFO::Config::g_cstyReassert.load() ? "ON" : "OFF",

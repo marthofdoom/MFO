@@ -6,14 +6,21 @@ save") was, at root, a MISSING DEFAULTS FILE: MCM Helper REGISTERS every
 ModSetting from MCM/Config/<mod>/settings.ini at plugin-load, and MFO shipped
 only the mutable user store MCM/Settings/MFO.ini (which MO2 shadows with a stale
 overwrite). The fix ships the defaults file; THIS gate makes sure it -- and every
-other place a toggle is wired -- can never drift out of sync again.
+other checked place a toggle is wired -- can never drift out of sync again.
 
-A MCM ModSetting is wired in FIVE places; all must agree or the control is dead:
+OPEN (2026-12-24): native/plugin.cpp (kInputLoaded) says MCM Helper registers from
+the USER store at its own kDataLoaded, not from settings.ini at plugin load as said
+above. Not settled; MFO does both fixes. To settle it, on a first load see which
+binds: a key only in settings.ini, or only in the user store.
+
+A MCM ModSetting is wired in SEVEN places. This gate checks the first five:
   C  out/MCM/Config/MFO/config.json   -- the control (id="key:Section", sourceType)
   D  out/MCM/Config/MFO/settings.ini  -- DEFAULTS (what MCM Helper registers from)
   U  out/MCM/Settings/MFO.ini         -- seed USER store (fresh-install values)
   H  native/Config.cpp kMcmDefaults[] -- the self-heal table
   P  native/Config.cpp ReadFile switch-- a_key=="key" + the setB/setI/setF setter
+  R  native/Config.cpp ResetToDefaults-- the reset line (NOT checked here)
+  A  native/Config.h                  -- the g_ atomic (the compiler checks it)
 
 Exit non-zero with one line per violation. No args: audits the repo's out/ tree.
 """

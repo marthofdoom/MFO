@@ -8,6 +8,7 @@
 #include "iaus/kernel/KDecide.h"   // Kernel::KeyOf (G6n)
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <limits>
 
@@ -66,7 +67,7 @@ namespace MFO::Iaus {
 
     std::string_view Name(Cons c) {
         static constexpr std::string_view kNames[] = {
-            "range", "range", "los", "threat", "on_me", "on_player", "on_ally", "player_target", "current_target",
+            "range", "range", "los", "threat", "on_me", "on_player_retired", "on_companion", "companion_target", "current_target",
             "finish", "affordable", "mp_reserve", "cooldown", "recast", "variety", "will_work", "target_cond",
             "already_active", "hand_free", "splash_safe", "exploit", "class_fit",
             "foe_blocking", "stamina", "foe_stronger", "taunted", "self_hp", "unseen", "fight_start", "self_hp",
@@ -91,6 +92,17 @@ namespace MFO::Iaus {
         static_assert(std::size(kNames) == kCons, "Cons names out of step with the enum");
         const auto i = static_cast<std::size_t>(c);
         return i < kCons ? kNames[i] : "?";
+    }
+
+    // Tuning files written before marth 2026-12-23 name the three party considerations by their old tokens: they still load.
+    std::string_view ConsToken(std::string_view a_token) {
+        static constexpr std::pair<std::string_view, std::string_view> kOld[] = {
+            { "on_player", "on_player_retired" }, { "on_ally", "on_companion" }, { "player_target", "companion_target" } };
+        for (const auto& [was, is] : kOld)
+            if (a_token.size() == was.size() && std::equal(was.begin(), was.end(), a_token.begin(),
+                    [](char a, char b) { return a == static_cast<char>(std::tolower(static_cast<unsigned char>(b))); }))
+                return is;
+        return a_token;
     }
 
     Key KeyOf(const Candidate& c) { return Kernel::KeyOf(c); }   // kernel/KDecide.h (GPU slice G6n)
@@ -144,9 +156,9 @@ namespace MFO::Iaus {
             // level). A threat term never vetoes: the weakest foe still scores 0.3.
             at(Cons::FoeThreat) = Lin(0.5f, 0.3f);
             at(Cons::FoeOnMe) = Bin(0.6f, 1.0f);          // doc
-            at(Cons::FoeOnPlayer) = Bin(0.6f, 1.0f);      // doc (player focus multiplies on top)
-            at(Cons::FoeOnAlly) = Bin(0.7f, 1.0f);        // doc
-            at(Cons::PlayerTarget) = Bin(0.7f, 1.0f);     // doc
+            at(Cons::OnPlayerRetired) = Bin(0.6f, 1.0f);  // retired (KTypes.h): the input is always 0, so this is the factor the sets carrying it always gave a foe on an ally
+            at(Cons::FoeOnCompanion) = Bin(0.7f, 1.0f);   // doc (the ally's number; the player is one companion, marth 2026-12-23)
+            at(Cons::CompanionTarget) = Bin(0.7f, 1.0f);  // doc
             at(Cons::CurrentTarget) = Bin(0.85f, 1.0f);   // doc: a target change costs a "sizing up" tick
             at(Cons::FoeFinish) = Inv(0.5f, 0.4f);        // doc: x = foe HP pct; 1 - sqrt(hp), floor 0.4
             // affordable: x = (magicka - cost) / max. doc: Step 0 when cost > pool (x < 0), else Lin(0.4, 0.6).
@@ -235,12 +247,12 @@ namespace MFO::Iaus {
             // magicka, which would veto every scroll for a full mage, so a scroll could never open a fight.
             at(Cons::ScrollMpLow) = Inv(1.0f, 0.3f);
             // engaged (Attack, Power attack): CHOSEN, replacing the doc's three separate on_me / on_player /
-            // on_ally Bins in those two sets. A foe targets exactly ONE actor, so three Bins always shade every
+            // on_ally Bins in those two sets (on_player / on_ally are one now, on_companion, at the ally's level). A foe targets exactly ONE actor, so three Bins always shade every
             // foe by the two relations it cannot have at once (0.6 x 0.7 even for the foe hitting me): a constant
             // ~0.7 tax after compensation that carries no information and pushed a plain melee attack (0.18) under
             // the 0.20 act floor in the harness. One term keeps the doc's RELATIVE values exactly (its Bins give
             // player 0.42 : me 0.42 : ally 0.36 : none 0.25 -> 1.0 / 1.0 / 0.86 / 0.6) without the tax. Taunt keeps
-            // the separate Bins at w 2 (it asks a different question: is an ally or the player under attack).
+            // the separate Bins at w 2 (it asks a different question: is a companion under attack).
             {
                 static constexpr std::array<std::array<float, 2>, 4> p{ {
                     { 0.0f, 0.6f }, { 1.0f / 3.0f, 0.857f }, { 2.0f / 3.0f, 1.0f }, { 1.0f, 1.0f } } };

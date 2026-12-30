@@ -127,6 +127,20 @@ one. **But test the cheap explanation first: §0.10.** This probe used
 and make both alternatives unnecessary.
 
 ### 0.9 `CastSpellImmediate` DOES deduct magicka — PROVEN 2026-07-21
+
+**SETTLED for MFO's direct casts (2026-12-29, game 1.6.1170; MFO-B1192).**
+The two readings are both right, for different casting types:
+- **Fire and forget: the call takes nothing** (seen running: in the field
+  `[cast]` lines the pool drop equals MFO's own deduct; read in the
+  disassembly of 1.6.1170, 1.5.97 and 1.7.104: `CastSpellImmediate` sets state
+  6 and never calls `SpellCast`, the only fire-and-forget pay path).
+- **Concentration: the channel it leaves casting is paid by the engine** every
+  frame at the engine cost E (seen running, `magicka.direct`: with MFO's deduct
+  off and regeneration off, 37.7 magicka over 6.7 s, 97 % of E = 5.81/s).
+
+So MFO's direct road deducts the full price for fire and forget, and price
+minus E for a concentration while the channel is live
+(`CostParity::DirectOwed`).
 **marth's report:** firing a probe cast removed magicka from the caster.
 
 This **refutes** the assumption carried into the M5 review. The reasoning there
@@ -939,6 +953,10 @@ gets both right, which is why this shape is safe today and was not then.
 input names an alias, and **always immediately before `PKCU`**.
 
 #### PACKAGE CASTS DO NOT COST MAGICKA — measured
+
+This measured package casts only. MFO's direct `CastSpellImmediate` casts were
+settled 2026-12-29 (note at §0.9): fire and forget takes nothing, a live
+concentration channel is paid by the engine.
 
 Thunderbolt costs **343**. With regen frozen and the pool forced to 1000,
 Cosnach cast it and the pool read **1000 afterwards**.
@@ -2234,6 +2252,14 @@ MFO's `onTravelPkg=true` on the first WALK line with no `TRAVEL PKG NOT ENGAGED`
 
 ### 0.45 An APMF cast claim hard-expires at its TTL with no notice to the client — MFO's is 6 s and is NOT renewed (2026-09-06)
 
+**CORRECTION (2026-12-24): MFO renews the claim now.** Since `505bcb8d`
+(2026-09-08) `EnsureCastClaimLocked` sends a `Repoint` heartbeat on an unchanged,
+live claim once `CastHeartbeatInterval()` has passed (ABI >= 6; both in
+`native/apmf/Bridge.cpp`, the old `native/APMFBridge.cpp`; `kHealCastTtlMs` is in
+`native/apmf/APMFBridge.h`). APMF's renewal is in its tags from `v0.9.3`. The
+TTL still expires a claim whose rule stops winning. The text below, "NOT renewed"
+and "the 6 s gap is still open" included, is the 2026-09-06/07 state.
+
 **Status: PROVEN (MFO).** Deck session 2026-09-06;
 `Docs/DIAG-2026-09-06-deny-heal-failures.md` RC2.
 
@@ -2974,6 +3000,10 @@ exactly), `PO3.CanActorDetect` / `CanActorBeDetected` / `IsDetectedByAnyone`
 **Status: PROVEN (sibling)** except where noted. Register on
 `RE::ScriptEventSourceHolder`; **defer all mutation to `AddTask`.**
 
+**CORRECTION (2026-12-24):** `AddTask` drains on a job worker, not the main
+thread (§0.30, §0.37). A sink only queues; an engine write goes to the main
+thread through `MainThread::Post` / `EngineOps` (INVARIANTS #1, #83).
+
 | Event | Shape | Gotcha |
 |---|---|---|
 | `TESDeathEvent` | `{actorDying, actorKiller, dead}` | **Fires twice — act only on `dead == true`** |
@@ -3054,6 +3084,9 @@ mechanisms:
 - **Every stored FormID through `SerializationInterface::ResolveFormID`.**
   Applies to dynamic FF ids too — an unresolvable one means the object is
   gone; recreate, never reuse.
+  **CORRECTION (2026-12-24):** wrong for FF ids. `ResolveFormID` passes `0xFF`
+  ids through as resolved, so check the `0xFF` prefix yourself, on the way in
+  (`ANTI_PATTERNS.md` "Persistence"; INVARIANTS #9).
 - **SKSE does NOT round-trip unread records** — a downgraded DLL destroys
   newer ones on its next save.
 - Store **stable string identities**, never enumeration indexes.

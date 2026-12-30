@@ -5,6 +5,7 @@
 
 #include "selftest/MeasureStats.h"   // RoughlyThere (pure too)
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <initializer_list>
@@ -104,6 +105,44 @@ namespace MFO::SelfTest::Judge {
     inline constexpr std::string_view kEndStepTimeOut   = "he did not reach the step's point in";   // Concealment.cpp; the seconds follow
     // A drive that only ran out of time short of its point: the one production failure the owner's near rule forgives.
     [[nodiscard]] constexpr bool OutOfTime(std::string_view w) { return w.starts_with(kEndPointTimeUp) || w.starts_with(kEndStepTimeOut); }
+
+    // The near rule forgives OutOfTime only for a drive that really carried him (MFO-B1159): melee drift of 12 u is not a back-off.
+    inline constexpr float kCarriedU = 100.0f, kCarriedShare = 0.25f;
+    [[nodiscard]] constexpr bool Carried(float a_startD, float a_bestD) {
+        return a_startD - a_bestD >= (std::min)(kCarriedU, kCarriedShare * a_startD);
+    }
+    // A Stand leg he arrived on and left for good (MFO-B1160): its LAST held sample is over kNearU. No failure when the leg ended in the
+    // middle of an own attack lunge (in an attack, and beyond kNearU no longer than kLungeSec) or while he was on his way back (closing on
+    // the point at kBackSpeed or more, and beyond kNearU no longer than kBackSec: closing is one tick's speed, so a man circling far off
+    // would pass on an inward step): the owner, "anything remotely close counts". a_lastHeldD < 0 = never held: the nearest decides.
+    inline constexpr float kLungeSec = 4.0f, kBackSpeed = 50.0f, kBackSec = 10.0f;   // seconds; units a second; seconds
+    [[nodiscard]] constexpr bool LeftForGood(float a_lastHeldD, bool a_attacking = false, float a_farSec = 0.0f, float a_closing = 0.0f) {
+        if (!(a_lastHeldD > Calc::kNearU)) return false;
+        if (a_attacking && a_farSec <= kLungeSec) return false;
+        return a_closing < kBackSpeed || a_farSec > kBackSec;
+    }
+
+    // magicka.direct (MFO-B1174): did the ENGINE take magicka for the cast? a_drop = what left his pool, a_mfo = what MFO's own road was
+    // due to take (0 = its hand deduction was off), a_price = the spell's price (one cast, or one second). Over a quarter of the price (2
+    // points at least) beyond MFO's charge = yes.
+    inline constexpr float kPaidU = 2.0f, kPaidShare = 0.25f;
+    [[nodiscard]] constexpr bool EnginePays(float a_drop, float a_mfo, float a_price) {
+        return a_drop - a_mfo > (std::max)(kPaidU, kPaidShare * a_price);
+    }
+
+    // magicka.direct (MFO-B1192): was the TOTAL the price? a_drop = what left his pool (cost parity's animated top-up taken off),
+    // a_sec = the seconds MFO's deduct sites billed (0 = nothing was cast), a_price / a_engine = P and E (one cast, or one second),
+    // a_end = the pool at the end (0 = the drop is only a floor). A concentration with MFO's deduction on owes P x seconds in total
+    // (engine + MFO), with it off the engine alone takes E x seconds; a fire and forget takes P, with it off nothing.
+    enum class Paid { Retry, Fail, Pass };
+    inline constexpr float kPaidBand = 0.08f, kPaidExactU = 2.0f;   // concentration: share of the expected drop; fire and forget: points
+    [[nodiscard]] constexpr Paid JudgePaid(bool a_conc, bool a_deduct, float a_drop, float a_sec, float a_price, float a_engine, float a_end) {
+        if (!(a_sec > 0.0f) || !(a_end > 0.0f)) return Paid::Retry;
+        if (!a_conc && !a_deduct) return a_drop < kPaidExactU ? Paid::Pass : Paid::Fail;
+        const float want = a_conc ? (a_deduct ? a_price : a_engine) * a_sec : a_price;
+        const float off  = a_drop > want ? a_drop - want : want - a_drop;
+        return off <= (a_conc ? kPaidBand * want : kPaidExactU) ? Paid::Pass : Paid::Fail;
+    }
 
     // The fight or the place ended, not the drive: such an end is never held against it.
     [[nodiscard]] constexpr bool EndSaysNothing(std::string_view w) {

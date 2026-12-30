@@ -322,6 +322,12 @@ namespace MFO::Actuation {
                 for (auto& s : g_slot) if (s.owner == a_owner && s.form) return s.form->GetFormID();
                 return 0;
             }
+            // The proxy FormID only while it stands for a_source (the direct deducts: the channel of a proxy of ANOTHER
+            // spell is not this spell's channel).
+            RE::FormID FormForOwner(RE::FormID a_owner, RE::FormID a_source) {
+                for (auto& s : g_slot) if (s.owner == a_owner && s.form && s.source == a_source) return s.form->GetFormID();
+                return 0;
+            }
             // Release the owner's slot (channel ended). The form is KEPT for reuse; only
             // the owner/source markers clear, so a future Acquire may Configure it fresh.
             void Free(RE::FormID a_owner) {
@@ -438,35 +444,42 @@ namespace MFO::Actuation {
         }
 
         // Post the release-time SETTLE deduct (main thread, like every other
-        // deduct on this road): a_sec x the caster's per-second cost, clamped to
+        // deduct on this road): a_sec x the rate MFO still owes a second, clamped to
         // the live pool (#6). a_reason / a_road are string literals (static
         // storage), safe to carry across the post.
         void PostSettle(RE::FormID a_casterID, RE::FormID a_spellID, float a_sec,
-                        const char* a_road, const char* a_reason) {
+                        const char* a_road, const char* a_reason, bool a_targetStream) {
             if (a_sec <= 0.0f) return;
-            MainThread::Post([a_casterID, a_spellID, a_sec, a_road, a_reason] {
+            MainThread::Post([a_casterID, a_spellID, a_sec, a_road, a_reason, a_targetStream] {
                 auto* caster = RE::TESForm::LookupByID<RE::Actor>(a_casterID);
                 auto* sp     = RE::TESForm::LookupByID<RE::SpellItem>(a_spellID);
                 if (!caster || !sp) return;
                 auto* avo = caster->AsActorValueOwner();
                 if (!avo) return;
                 const float before = avo->GetActorValue(RE::ActorValue::kMagicka);
-                const float cost   = CostParity::Cost(caster, sp);   // parity: the player-curve cost (CostParity.h)
-                const float spend  = std::clamp(cost * a_sec, 0.0f, std::max(0.0f, before));
+                // MFO-B1192: less what the channel (not yet interrupted: the settle is posted before the release) takes itself
+                CostParity::DirectRate rate;
+                const RE::FormID proxy = a_targetStream ? ConcProxy::FormForOwner(a_casterID, a_spellID) : 0;   // a self stream casts sp
+                const float owed   = CostParity::DirectOwed(caster, sp, proxy, true, &rate);
+                const float spend  = std::clamp(owed * a_sec, 0.0f, std::max(0.0f, before));
                 if (spend > 0.0f)
                     avo->RestoreActorValue(RE::ACTOR_VALUE_MODIFIER::kDamage,
                                            RE::ActorValue::kMagicka, -spend);
+#ifdef MFO_DEV_SELFTEST
+                CostParity::DevNoteSpent(a_casterID, a_spellID, rate, spend, a_sec);
+#endif
                 const float after = avo->GetActorValue(RE::ActorValue::kMagicka);
-                spdlog::info("[cast] {:08X} {} SETTLE ({}) spell {:08X} -- {:.2f}s x {:.1f}/s, "
-                             "magicka {:.0f}->{:.0f} (spent {:.1f})",
-                             a_casterID, a_road, a_reason, a_spellID, a_sec, cost, before, after, spend);
+                spdlog::info("[cast] {:08X} {} SETTLE ({}) spell {:08X} -- price {:.1f}/s, engine takes {:.1f}/s, MFO owes "
+                             "{:.1f}/s x {:.2f}s, magicka {:.0f}->{:.0f} (spent {:.1f})",
+                             a_casterID, a_road, a_reason, a_spellID, rate.price, rate.engine, rate.owed, a_sec, before, after, spend);
             });
         }
 
-        // Apply the effect + spend magicka for ONE fire (main thread). §5.3:
-        // CastSpellImmediate spends nothing (§0.22), so deduct the real cost:
-        // a_chargeSec x CalculateMagickaCost (the seconds BeatChargeSec billed
-        // for a timed concentration stream; 1 = one cast's / one second's cost).
+        // Apply the effect + spend magicka for ONE fire (main thread). §5.3, ENGINE_NOTES 0.9 / 0.22:
+        // CastSpellImmediate takes nothing inside the call, and a fire-and-forget spell is never paid by the
+        // engine, so MFO deducts its price. A concentration channel it leaves casting IS paid by the engine
+        // every frame, so MFO deducts only the difference (CostParity::DirectOwed). a_chargeSec x that rate
+        // (the seconds BeatChargeSec billed for a timed concentration stream; 1 = one cast's / one second's).
         void ApplySelfEffect(RE::FormID a_id, RE::FormID a_spellID, float a_chargeSec) {
             MainThread::Post([a_id, a_spellID, a_chargeSec] {
                 auto* a  = RE::TESForm::LookupByID<RE::Actor>(a_id);
@@ -551,26 +564,30 @@ namespace MFO::Actuation {
                     CasterConsent::ClassifySpell(sp) != CasterConsent::SpellKind::Offense) {
                     if (std::uint32_t held = 0; ReadbackWarnDue(a_id, a_spellID, ReadbackWarn::NotLanded, held))
                         spdlog::warn("[cast] {:08X} {} SELF-CAST {} ({:08X}) -- NOT LANDED: no effect of it on "
-                                     "him after the cast; no magicka spent (+{} held in 5s)", a_id,
+                                     "him after the cast; {} (+{} held in 5s)", a_id,
                                      a->GetName() ? a->GetName() : "?",
-                                     sp->GetName() ? sp->GetName() : "?", a_spellID, held);
+                                     sp->GetName() ? sp->GetName() : "?", a_spellID, NotLandedCharge(sp), held);
                     if (heal) HealObsNote(a, a, sp, sp, "direct self", hpBefore, attach);
                     return;
                 }
-                const float cost  = CostParity::Cost(a, sp);   // parity: the player-curve cost (CostParity.h)
+                CostParity::DirectRate rate;
+                const float owed  = CostParity::DirectOwed(a, sp, 0, true, &rate);
                 // #6: clamp to the current pool so a deduct never drives magicka
                 // negative (AUTO/self validate cost against ONE worker snapshot).
-                // CHARGE FOR TIME: a_chargeSec seconds of the per-second cost.
-                const float spend = avo ? std::clamp(cost * a_chargeSec, 0.0f, std::max(0.0f, before)) : 0.0f;
+                // CHARGE FOR TIME: a_chargeSec seconds of the per-second rate.
+                const float spend = avo ? std::clamp(owed * a_chargeSec, 0.0f, std::max(0.0f, before)) : 0.0f;
                 if (avo && spend > 0.0f)
                     avo->RestoreActorValue(RE::ACTOR_VALUE_MODIFIER::kDamage,
                                            RE::ActorValue::kMagicka, -spend);
+#ifdef MFO_DEV_SELFTEST
+                CostParity::DevNoteSpent(a_id, a_spellID, rate, spend, a_chargeSec);
+#endif
                 const float after = avo ? avo->GetActorValue(RE::ActorValue::kMagicka) : 0.0f;
-                spdlog::info("[cast] {:08X} {} SELF-CAST {} ({:08X}) -- effect applied, "
-                             "magicka {:.0f}->{:.0f} (cost {:.0f} x {:.2f}s = {:.1f})",
+                spdlog::info("[cast] {:08X} {} SELF-CAST {} ({:08X}) -- effect applied, magicka {:.0f}->{:.0f} "
+                             "(price {:.1f}, engine takes {:.1f}, MFO owes {:.1f} x {:.2f}s = {:.1f})",
                              a_id, a->GetName() ? a->GetName() : "?",
-                             sp->GetName() ? sp->GetName() : "?", a_spellID, before, after, cost,
-                             a_chargeSec, spend);
+                             sp->GetName() ? sp->GetName() : "?", a_spellID, before, after, rate.price,
+                             rate.engine, rate.owed, a_chargeSec, spend);
                 // fix/mage-buff-loop item 1: a landed fire-and-forget Buff is locked against a recast for its authored life.
                 // The lock stands in for the up-read ONLY where the effect cannot be read: a buff whose post-cast read found its
                 // effect on him (HealAttach::Present: Candlelight) is already covered by the book's activeOn and the
@@ -750,46 +767,35 @@ namespace MFO::Actuation {
                     if (std::uint32_t held = 0; ReadbackWarnDue(a_casterID, castForm->GetFormID(),
                                                                 ReadbackWarn::NotLanded, held))
                         spdlog::warn("[cast] {:08X} {} FORCE-CAST {} ({:08X}) at {:08X} -- NOT LANDED: no effect of "
-                                     "{:08X} on the recipient after the cast; no magicka spent (+{} held in 5s)",
+                                     "{:08X} on the recipient after the cast; {} (+{} held in 5s)",
                                      a_casterID, caster->GetName() ? caster->GetName() : "?",
                                      sp->GetName() ? sp->GetName() : "?", a_spellID, a_targetID,
-                                     castForm->GetFormID(), held);
+                                     castForm->GetFormID(), NotLandedCharge(sp), held);
                     if (heal) HealObsNote(caster, tgt, sp, castForm, StreamRoadLabel(caster), hpBefore, attach);
                     return;
                 }
-                // ── CONCENTRATION DOUBLE-CHARGE: OPEN, deliberately UNCHANGED ─────
-                // Concurrency-wave verdict (representative of all three Apply* paths):
-                // a possible double-charge exists on CONCENTRATION streams -- the manual
-                // per-beat deduct below AND, per TargetCastEndActor's field note, a REAL
-                // engine channel this cast starts that "drains him per-second INDEPENDENT
-                // of MFO's per-beat apply" (the runaway that InterruptCast exists to stop).
-                // But the code+docs evidence is CONTRADICTORY and cannot settle it:
-                //   * ENGINE_NOTES 0.22/0.23(b) MEASURED these casts as FREE (Thunderbolt
-                //     343, pool 1000 -> 1000 after) -- which is the whole REASON MFO
-                //     deducts manually; if that holds for concentration too there is NO
-                //     double-charge and this deduct is the SOLE charge (correct).
-                //   * ENGINE_NOTES 0.9 MEASURED CastSpellImmediate as DEDUCTING and warns
-                //     #16 double-spend -- the opposite.
-                //   * The self-drain claim is a field observation of a runaway AFTER a
-                //     stream ends, not an isolated measurement of a per-beat double-deduct
-                //     DURING one; concentration magicka was never A/B measured either way.
-                // Deciding needs runtime instrumentation (deduct disabled -> does a live
-                // concentration stream still drain?), which code review cannot do. Per the
-                // brief's rule -- never guess a magicka path; breaking the economy is worse
-                // than the flag -- this is left EXACTLY as-is and flagged for a field A/B.
-                // CHARGE FOR TIME: a_chargeSec seconds of the per-second cost
-                // (BeatChargeSec, worker-side); #6: clamped, never negative.
-                const float cost  = CostParity::Cost(caster, sp);   // parity: the player-curve cost (CostParity.h)
-                const float spend = avo ? std::clamp(cost * a_chargeSec, 0.0f, std::max(0.0f, before)) : 0.0f;
+                // ── CONCENTRATION: THE ENGINE PAYS E OF IT (MFO-B1192, measured 2026-12-29) ─────
+                // A channel this cast leaves casting on the instant caster drains E a second by itself
+                // (magicka.direct: with no hand deduction, 37.7 over 6.7 s, E = 5.81/s). So MFO takes P - E
+                // while that channel is live and P when it is not. The total is P while the channel a slice is judged against is the
+                // one that ran through it; broken or replaced between two beats leaves that slice off by up to E a second.
+                // CHARGE FOR TIME: a_chargeSec seconds of that rate (BeatChargeSec, worker-side); #6:
+                // clamped, never negative.
+                CostParity::DirectRate rate;
+                const float owed  = CostParity::DirectOwed(caster, sp, castForm != sp ? castForm->GetFormID() : 0, true, &rate);
+                const float spend = avo ? std::clamp(owed * a_chargeSec, 0.0f, std::max(0.0f, before)) : 0.0f;
                 if (avo && spend > 0.0f)
                     avo->RestoreActorValue(RE::ACTOR_VALUE_MODIFIER::kDamage,
                                            RE::ActorValue::kMagicka, -spend);
+#ifdef MFO_DEV_SELFTEST
+                CostParity::DevNoteSpent(a_casterID, a_spellID, rate, spend, a_chargeSec);
+#endif
                 const float after = avo ? avo->GetActorValue(RE::ActorValue::kMagicka) : 0.0f;
-                spdlog::info("[cast] {:08X} {} FORCE-CAST {} ({:08X}) at {:08X} -- effect applied, "
-                             "magicka {:.0f}->{:.0f} (cost {:.0f} x {:.2f}s = {:.1f})",
+                spdlog::info("[cast] {:08X} {} FORCE-CAST {} ({:08X}) at {:08X} -- effect applied, magicka {:.0f}->{:.0f} "
+                             "(price {:.1f}, engine takes {:.1f}, MFO owes {:.1f} x {:.2f}s = {:.1f})",
                              a_casterID, caster->GetName() ? caster->GetName() : "?",
                              sp->GetName() ? sp->GetName() : "?", a_spellID, a_targetID,
-                             before, after, cost, a_chargeSec, spend);
+                             before, after, rate.price, rate.engine, rate.owed, a_chargeSec, spend);
                 if (heal) {
                     NoteHealLanded(a_targetID, a_casterID, a_spellID);   // [bleed]
                     HealObsNote(caster, tgt, sp, castForm, StreamRoadLabel(caster), hpBefore, attach);
@@ -945,7 +951,7 @@ namespace MFO::Actuation {
                 PostSettle(a_follower, it->second.spell,
                            SettleSec(it->second.timed, it->second.paidThrough, it->second.lastApply,
                                      it->second.window, now),
-                           "self-stream", "road-switch");
+                           "self-stream", "road-switch", false);
                 SelfCastEndActor(a_follower, it->second.spell);
                 g_selfCast.erase(it);
             }
@@ -957,7 +963,7 @@ namespace MFO::Actuation {
             PostSettle(a_follower, it->second.spell,
                        SettleSec(it->second.timed, it->second.paidThrough, it->second.lastApply,
                                  it->second.window, now),
-                       "stream", "road-switch");
+                       "stream", "road-switch", true);
             TargetCastEndActor(it->second.target, it->second.spell, a_follower);
             g_targetCast.erase(it);
         }

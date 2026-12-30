@@ -485,6 +485,15 @@ namespace MFO::Actuation {
                     const WillWorkResult ww = WillWork(a_follower, sp, target);
                     if (ww.verdict == WillWorkVerdict::No)
                         return { Result::FailedSkill, "will not work: " + ww.reason, true };
+                    // act.exploit changes its spell (Choice::displaces; 0 for every other choice, so nothing here runs for one): what can be asked is
+                    // asked while the present spell still stands, then its claim goes, so two of one row never do.
+                    if (a_choice.displaces != 0) {
+                        if (const char* why = DisplaceRefusal(a_follower, sp, target, a_choice.displaces, a_choice.rank))
+                            return { Result::FailedOther, why, true };
+                        ReleaseRuleCast(a_follower->GetFormID(), a_choice.displaces, a_choice.rank);
+                        spdlog::info("[exploit] {:08X}: spell {:08X} has fired and {:08X} is better now -- its claim is released (rule {})",
+                                     a_follower->GetFormID(), a_choice.displaces, a_choice.actionParam, a_choice.rank);
+                    }
                 }
             // Target "Self" (Subject::Caster) resolved to the follower: CastOn(follower, spell, follower)
             // takes the same road act.cast_self does above (the self road, the hand lock, the bounds); the one
@@ -495,7 +504,7 @@ namespace MFO::Actuation {
 
         if (op == Vocab::kActEquipRanged) return EquipWeapon(a_follower, true);
         if (op == Vocab::kActEquipMelee)  return EquipWeapon(a_follower, false);
-        if (op == Vocab::kActEquipSilver) return EquipSilver(a_follower);   // cast/EquipSilver.cpp (86e3p2gp9)
+        if (op == Vocab::kActEquipSilver) return EquipSilver(a_follower, a_choice.displaces);   // cast/EquipSilver.cpp (86e3p2gp9)
         if (op == Vocab::kActTaunt) return Taunt::Fire(a_follower, a_choice);   // Taunt.cpp (taunt S2, 86e3g6duw)
         // SNEAK (card G1, apmf/SneakClaims.cpp): hold the ch.3 stance claim while this rule stands. TRANSPARENT either
         // way: the scan goes on to the rows below, so "Always -> Sneak" can sit on top of a table. NoOp = held,
@@ -774,6 +783,11 @@ namespace MFO::Actuation {
                 return { Result::Fired, "use issued (potion, food or drink; the consume is confirmed on the next pass)" };
             return { Result::FailedSkill, "no such item carried, nothing beneficial in it, or still inside its own duration", true };
         }
+
+        // act.exploit reaches here only UNRESOLVED (scheduler/ExploitRow.cpp turns a row that has something to use into a cast_target / equip_silver
+        // choice before the scan sees it). TRANSPARENT: the rows below are tried, with the reason.
+        if (op == Vocab::kActExploit)
+            return { Result::FailedSkill, a_choice.note.empty() ? "exploit: nothing to use" : a_choice.note, true };
 
         // Unknown action opcode: fail closed and say so. Likely a rule from a
         // newer vocabulary; it must never fall through to SOMETHING ELSE for

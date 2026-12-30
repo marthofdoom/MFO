@@ -98,6 +98,23 @@ namespace MFO::Actuation {
     std::chrono::steady_clock::time_point CastLockClaimStamp(RE::FormID a_follower, std::size_t a_hand,
                                                              RE::FormID a_spell);
 
+    // What one hand has out of a_spell, for a caller that owns a gambit rank (scheduler/ExploitRow.cpp). cast/CastOn.cpp. Worker-serial.
+    struct CastOut {
+        int        rule = -1;         // the rank that owns the hand's cast lock naming a_spell; -1 = no lock names it
+        RE::FormID target = 0;        // the lock's recipient (the follower for a self cast)
+        bool       claim = false;     // Harbinger's claim behind that lock stands (CastClaimStandingOnHand)
+        bool       casting = false;   // his caster is in a live cast state with it (CastInFlightOnHand, the proxy included)
+        std::int64_t firedMs = -1;    // ms since the claim last fired (observed, newer than the lock's claim stamp); -1 = not yet
+    };
+    [[nodiscard]] CastOut CastOutOnHand(RE::Actor* a_follower, std::size_t a_hand, RE::FormID a_spell);
+    // Release what rank a_rule holds with a_spell: the hand's offense claim, its [cfc] watch and its cast lock (the road the in-flight refresh's own
+    // releases take in cast/CastOn.cpp). Both hands of a dual claim. A lock another rank owns is not touched. Worker-serial.
+    // Called only for a choice that carries Eval::Choice::displaces (act.exploit), at the last moment before that choice acts.
+    void ReleaseRuleCast(RE::FormID a_follower, RE::FormID a_spell, int a_rule);
+    // ASK BEFORE DISPLACING, for the same callers: why a_spell would be refused at a_target although it cannot take the place of a_displaces yet
+    // (CastOn's never-started hold; Harbinger's dry run on the hand rank a_rule holds). nullptr = nothing known against it. Read only.
+    [[nodiscard]] const char* DisplaceRefusal(RE::Actor* a_follower, RE::SpellItem* a_spell, RE::Actor* a_target, RE::FormID a_displaces, int a_rule);
+
     // Drop the LEFT cast lock IF it names `a_spell` (MFO-B179): the twin of
     // ReleaseOwnHealClaim's own lock clear for a caller that has already ended the
     // claim through ComposedCast::End and cannot reach the ledger. Idempotent. The
@@ -786,6 +803,8 @@ namespace MFO::Actuation {
     // The silver AMMO the open silver-ammo episode of a_follower has nocked (0 = no ammo episode). Read by the
     // equip-authority declaration (logistics/EquipAuthority.cpp, rule 2) on the worker; the episode map has its own lock.
     RE::FormID SilverAmmoEpisode(RE::FormID a_follower);
+    // A silver switch (weapon or ammo) is open for a_follower: it is switched back by ReconcileSilver. act.exploit reads it (CombatScan.cpp).
+    bool SilverEpisodeOpen(RE::FormID a_follower);
 
     // The ledger as it stands NOW for a_follower: {right, left} hold FormIDs, 0 =
     // no hold in that hand (ABI v9, Fable F1 on 7857446). Read under g_forcedMx,

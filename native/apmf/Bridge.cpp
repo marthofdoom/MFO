@@ -43,9 +43,9 @@ extern "C" __declspec(dllimport) void* __stdcall GetProcAddress(void* a_module, 
 namespace MFO::APMFBridge {
 
         // The APMF interface (v2+, so RequestEx is present; Repoint needs v3 -- gated
-        // per call on api->abiVersion). Written ONCE at kDataLoaded (main) before any
-        // worker tick runs; read on the worker. Atomic (relaxed) enforces the
-        // publish/consume contract cheaply.
+        // per call on api->abiVersion). Written ONCE at kDataLoaded (InitTESThread, not
+        // main: INVARIANTS #84 rule 8) before any worker tick runs; read on the worker.
+        // Atomic (relaxed) enforces the publish/consume contract cheaply.
         std::atomic<const APMF_API::APMF_API_v2*> g_apmf{ nullptr };
 
         // The idle-hand floor's Harbinger gates (ReconcileHandFloorLocked's WEAPONS note).

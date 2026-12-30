@@ -93,7 +93,8 @@ def main():
         check("rejects %s: %s" % (fn, line), V(fn, line + "\n"))
     for ln in ("mage:8.35.b=0.27", "8.35.b=0.27", "equip.ranged_dist.b=0.2", "equip.trade.w=2", "mage : equip.crossover = 0.3", "family.attack=+2", "scalar.schoolPeak=3",
                "attack.range.px5=0.5", "attack.0.zeroAbove=1", "--curve mage:8.35.floor=0.1", "--curve 'mage:8.35.floor=0.1'", "ATTACK.RANGE.a=1  # c", "mage:family.power_attack=2",
-               "spot.high_ground=1.2", "cast_offense.spot_sight.w=2"):
+               "spot.high_ground=1.2", "cast_offense.spot_sight.w=2",
+               "attack.companion_target.w=2", "attack.player_target.w=2", "taunt.on_ally.w=2", "taunt.on_player.w=2", "taunt.ON_COMPANION.w=2"):
         good("mage.txt", ln)
     for ln in ("healer:8.35.b=0.27", "mage:8.35.px6=1", "mage:8.35.p=1", "mage:scalar.nope=1", "mage:family.nope=1", "mage:family.attack=0", "mage:8.35.w=0", "spot.nope=1", "spot.firing=0",
                "mage:8.%d.a=1" % len(names.CONS),
@@ -509,6 +510,12 @@ def main():
     r6, why = resume.resume_argv({"repo": "/repo"}, u6)
     check("F1: a --round round without --bin resumes (no --bin demanded)", r6 == ["python3", "/repo/tools/iaus_sim/live/run_round.py", "--round", "revalidate", "--table",
           "/t/table.json", "--out", s_out, "--", "--classes", "melee,ranged"], (r6, why))
+    own = os.path.join(uroot, "tools", "iaus_sim", "live", "run_round.py")
+    os.makedirs(os.path.dirname(own))
+    open(own, "w").close()
+    r6b, why = resume.resume_argv({"repo": "/repo"}, u6)
+    check("a round continues with the code folder it began in, while that is there", r6b and r6b[1] == own and r6b[2:] == r6[2:], (r6b, why))
+    shutil.rmtree(os.path.join(uroot, "tools"))
     b6, given6 = resume.binary_of({"repo": "/repo"}, u6, r6)
     check("F1: no --bin -> the binary is <out>/bin/sim, not demanded", b6 == os.path.join(s_out, "bin", "sim") and not given6, (b6, given6))
     check("F1: resume_conflicts on the --round round, with `--`: no conflict", resume.conflicts({"repo": "/repo"}, u6, r6, b6) == ("", ""), resume.conflicts({"repo": "/repo"}, u6, r6, b6))

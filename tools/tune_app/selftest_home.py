@@ -380,6 +380,45 @@ def _run(check, shots, top, units, board, games, names, prio, results, settings)
     shutil.rmtree(no)
     open_rounds(P, False)
 
+    # a check of the values and somebody's paused test run in another folder, both alive: the check is the one shown, whichever was touched last
+    chk, tri = os.path.join(root, "rounds", "revalidate-x"), os.path.join(top, "elsewhere", "worth")
+    dump(os.path.join(chk, "round.json"), {"driver_args": ["--revalidate", "--stages", "prep,joint,summary"]})
+    dump(os.path.join(chk, "round-status.json"), {"state": "running", "updated": "2026-12-24 10:00:00"})
+    dump(os.path.join(tri, "round.json"), {"driver_args": ["--stages", "gear,worth"]})
+    dump(os.path.join(tri, "round-status.json"), {"state": "running", "paused_by": "hand", "updated": "2026-12-24 11:00:00"})
+    locks = [lock(chk), lock(tri)]
+    b3 = board.Board(P, get, clock=Clock(), scan=lambda: [{"kind": "driver", "out": tri, "cmd": "", "pid": 0}])
+    b3.refresh()
+    check("a running check is shown before a test run in another folder", b3.running().dir == os.path.abspath(chk), b3.running().dir)
+    check("a test run in another folder is no line's state", b3.row("potions").state != "running", b3.row("potions").state)
+    check("the line on top names the running check", "Gear value can start): running" in b3.summary_line(), b3.summary_line())
+    for f in locks:
+        f.close()
+    b3 = board.Board(P, get, clock=Clock(), scan=lambda: [])
+    b3.refresh()
+    check("a stopped check can be continued from the app", b3.running() and b3.running().dir == os.path.abspath(chk) and "stopped, can be continued" in b3.summary_line(),
+          b3.summary_line())
+    b3.stop(b3.running())
+    b3.refresh()
+    check("a check stopped with the app's own Stop can still be continued", b3.running() and b3.running().dir == os.path.abspath(chk), b3.summary_line())
+    b3.set_aside(b3.running())
+    b3.refresh()
+    check("a check that was set aside is gone from the window", b3.running() is None, b3.summary_line())
+    shutil.copy(P.live_table(s), os.path.join(tri, "live-base.json"))
+    b3.refresh()
+    dead = [x for x in b3.rounds if x.dir == os.path.abspath(tri)]
+    if not dead:        # nothing runs in it any more: it is only found through the extra folders
+        dead = [board.Round(P, s, tri, [])]
+        b3.rounds.append(dead[0])
+    check("a dead test run from another folder does not hold back a result", dead[0].interrupted and b3.on_table(tri, missing=False) and not b3.hold_use(),
+          (dead[0].interrupted, b3.on_table(tri, missing=False), b3.hold_use()))
+    ln = os.path.join(top, "linked-rounds")
+    os.symlink(os.path.join(root, "rounds"), ln)
+    check("a round is no test run because its folder is reached through a link", not board.Round(P, dict(s, runs_root=ln), chk, []).trial)
+    os.remove(ln)
+    shutil.rmtree(chk)
+    shutil.rmtree(os.path.dirname(tri))
+
     rules_clock(check, board, top)
     time_left(check)
     gear_card(check, board, games, results, lt, P, s, top)

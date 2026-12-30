@@ -338,6 +338,7 @@ MFO_STR(Act_Wait, "Wait", 0)
 MFO_STR(Act_CastSelf, "Cast on self", 0)
 MFO_STR(Act_CastTarget, "Cast on target", 0)
 MFO_STR(Act_Attack, "Attack", 0)
+MFO_STR(Act_Exploit, "Use its weakness", 0)   // the follower picks the spell of his (or his silver) that the chosen foe is weakest to. Needs a Foe condition; skipped when nothing fits
 MFO_STR(Act_DrinkHealthPotion, "Drink health potion", 0)
 MFO_STR(Act_DrinkStaminaPotion, "Drink stamina potion", 0)
 MFO_STR(Act_DrinkMagickaPotion, "Drink magicka potion", 0)

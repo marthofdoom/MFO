@@ -287,7 +287,7 @@ namespace MFO::Actuation {
             PostSettle(id, it->second.spell,
                        SettleSec(it->second.timed, it->second.paidThrough, it->second.lastApply,
                                  it->second.window, now),
-                       "stream", "switch");
+                       "stream", "switch", true);
             TargetCastEndActor(it->second.target, it->second.spell, id);
             g_targetCast.erase(it);
             it = g_targetCast.end();
@@ -411,7 +411,7 @@ namespace MFO::Actuation {
                 if (f)
                     PostSettle(id, tc.spell,
                                SettleSec(tc.timed, tc.paidThrough, tc.lastApply, tc.window, now),
-                               "stream", reason);
+                               "stream", reason, true);
                 TargetCastEndActor(tc.target, tc.spell, id);   // dispel + interrupt + free slot
                 done.push_back(id);
             }
