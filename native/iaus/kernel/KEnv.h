@@ -125,7 +125,7 @@ namespace MFO::Iaus::Env {
     struct SolidRow { Vec3 a, b, c; std::uint32_t what; };
     static_assert(sizeof(SolidNode) == 32 && sizeof(SolidRow) == 40, "the solid rows' layout");
     inline constexpr std::uint32_t kSolidLand = 0xFFFFFF;
-    inline constexpr int kSolidStack = 48;   // nodes put off at once: one a level at most, and the builder's median split gives some 20 levels for a million rows (Env::Invalid checks it)
+    inline constexpr int kSolidStack = 48;   // nodes put off at once: one a level at most, and the builder keeps every tree inside it: 36 levels at most in the 86 places of 12-30 (Env::Invalid checks)
     // A walk's own memory. full: a tree deeper than the stack was cut short, the answer is void (ScratchK::Overflowed; on the host, Scratch::solid.full).
     struct SolidStack { std::uint32_t at[kSolidStack]; int n = 0; bool full = false; };
 

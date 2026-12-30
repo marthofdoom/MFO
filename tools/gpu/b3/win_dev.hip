@@ -20,13 +20,13 @@ namespace B3 {
     KERNEL(KReach, const ReachIn* in, ReachO* out, unsigned char* lanes, MV::PathFact* facts) { ITEM; const ReachIn q = in[id]; const WinK& w = W[q.w]; Reach(w, PL[w.place], q, *reinterpret_cast<LaneK*>(lanes + static_cast<std::size_t>(b) * LaneRoom()), facts[b], out[id], plant && id % 97 == 0); }
     KERNEL(KGen, const GenIn* in, GenO* out) { __shared__ GenS s; UNIT; const GenIn q = in[id]; const WinK& w = W[q.w]; Gen(p, w, PL[w.place], q, s, out[id], plant && id % 97 == 0); }
     KERNEL(KPool, PoolO* out) { __shared__ PoolS s; UNIT; const WinK& w = W[id]; Pool(p, w, PL[w.place], s, out[id], plant && id % 97 == 0); }
-    KERNEL(KOffer, const OfferIn* in, u32* out) { __shared__ float ct[32][kC]; ITEM; const OfferIn q = in[id]; const WinK& w = W[q.w]; out[id] = Offer(w, PL[w.place], q, ct[threadIdx.x], plant && id % 97 == 0); }
-    KERNEL(KRoute, const RouteIn* in, RouteO* out, unsigned char* lanes) { __shared__ float ct[32][kC]; ITEM; const RouteIn q = in[id]; const WinK& w = W[q.w]; Route(w, PL[w.place], q, *reinterpret_cast<LaneK*>(lanes + static_cast<std::size_t>(b) * LaneRoom()), ct[threadIdx.x], out[id], plant && id % 97 == 0); }
+    KERNEL(KOffer, const OfferIn* in, u32* out) { __shared__ float ct[32][kRayMem]; ITEM; const OfferIn q = in[id]; const WinK& w = W[q.w]; out[id] = Offer(w, PL[w.place], q, ct[threadIdx.x], plant && id % 97 == 0); }
+    KERNEL(KRoute, const RouteIn* in, RouteO* out, unsigned char* lanes) { __shared__ float ct[32][kRayMem]; ITEM; const RouteIn q = in[id]; const WinK& w = W[q.w]; Route(w, PL[w.place], q, *reinterpret_cast<LaneK*>(lanes + static_cast<std::size_t>(b) * LaneRoom()), ct[threadIdx.x], out[id], plant && id % 97 == 0); }
     __global__ __launch_bounds__(32) void KLanes(unsigned char* lanes, u32 n) { const u32 b = blockIdx.x * 32u + threadIdx.x; if (b < n) LaneInit(lanes + static_cast<std::size_t>(b) * LaneRoom()); }
     static unsigned char* g_lanes; static MV::PathFact* g_facts;
     bool CardLanes() { g_lanes = static_cast<unsigned char*>(CardAlloc(static_cast<std::size_t>(kLanes) * LaneRoom())); g_facts = static_cast<MV::PathFact*>(CardAlloc(static_cast<std::size_t>(kLanes) * sizeof(MV::PathFact))); if (!g_lanes || !g_facts) return false; CK(hipMemset(g_lanes, 0, static_cast<std::size_t>(kLanes) * LaneRoom())); KLanes<<<(kLanes + 31) / 32, 32>>>(g_lanes, kLanes); CK(hipGetLastError()); CK(hipDeviceSynchronize()); return true; }
     KERNEL(KAsks, AskO* out) { __shared__ AskS s; UNIT; Asks(p, W[id], s, out[id], plant && id % 97 == 0); }
-    KERNEL(KLook, const LookIn* in, u8* out) { __shared__ float ct[32][kC]; ITEM; const LookIn q = in[id]; const WinK& w = W[q.w]; const u8 r = Look(PL[w.place], w.asks[q.a], ct[threadIdx.x]); out[id] = plant && id % 97 == 0 ? static_cast<u8>(r ^ 1u) : r; }
+    KERNEL(KLook, const LookIn* in, u8* out) { __shared__ float ct[32][kRayMem]; ITEM; const LookIn q = in[id]; const WinK& w = W[q.w]; const u8 r = Look(PL[w.place], w.asks[q.a], ct[threadIdx.x]); out[id] = plant && id % 97 == 0 ? static_cast<u8>(r ^ 1u) : r; }
     KERNEL(KAnswer, AnswerO* out) { __shared__ AnswerS s; UNIT; Answer(p, W[id], s, out[id], plant && id % 97 == 0); }
     KERNEL(KClose, Trip* room, CloseO* out) { __shared__ CloseS s; UNIT; Close(p, W[id], s, room + static_cast<std::size_t>(b) * kTrip, out[id], plant && id % 97 == 0); }
 

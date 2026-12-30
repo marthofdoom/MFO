@@ -95,11 +95,15 @@ namespace MFO::Iaus::Env::q {
             }
         }
 
+}
+
+namespace MFO::Iaus::Env {
+
     // a_tEnd: the share of the way where the target's own margin begins (1 = none). k.full after a call = void: check it, or the scratch's Overflowed.
     template <SolidsContract S>
-    [[nodiscard]] MFO_HD inline bool NearestSolid(const S& a_s, const Vec3& a_from, const Vec3& a_to, float a_tEnd, SolidStack& a_k, SolidHit& a_hit) { return WalkSolids(a_s, SolidRayOf(a_from, a_to, a_tEnd), false, a_k, a_hit); }
+    [[nodiscard]] MFO_HD inline bool NearestSolid(const S& a_s, const Vec3& a_from, const Vec3& a_to, float a_tEnd, SolidStack& a_k, SolidHit& a_hit) { return q::WalkSolids(a_s, q::SolidRayOf(a_from, a_to, a_tEnd), false, a_k, a_hit); }
     template <SolidsContract S>
-    [[nodiscard]] MFO_HD inline bool AnySolid(const S& a_s, const Vec3& a_from, const Vec3& a_to, float a_tEnd, SolidStack& a_k) { SolidHit h; return WalkSolids(a_s, SolidRayOf(a_from, a_to, a_tEnd), true, a_k, h); }
+    [[nodiscard]] MFO_HD inline bool AnySolid(const S& a_s, const Vec3& a_from, const Vec3& a_to, float a_tEnd, SolidStack& a_k) { SolidHit h; return q::WalkSolids(a_s, q::SolidRayOf(a_from, a_to, a_tEnd), true, a_k, h); }
 
 }
 

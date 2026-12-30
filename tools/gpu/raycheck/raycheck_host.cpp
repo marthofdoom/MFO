@@ -10,8 +10,11 @@
 // A launch at or over its limit (kLaunchMs; kSoloMs for ONE long route) is run three times more and judged by the middle time (the desktop's work can
 // land inside a launch: measured, when the two events still stood around it, one launch 87 ms and then 11.8 / 12.1 / 11.7). The repeats' answers must be the first launch's, more than
 // kMaxRepeated repeated launches fail the run, and raw_max_ms / repeated (what was seen first) are in the verdict line.
+// A place file with solid sections (RC-S3) is asked the same rays against its real shapes too: CastRay with SightTuning::solids, the nearest row, any row, and the card's own
+// looks over its flat rows (B3::RayFlat, W0::SeesFlat). gpu_ns of CastRay and of CastRay_solids are of the same rays. solidcheck.cpp holds the shapes against the file.
 // The generator uses no K:: function (both math builds must ask the same questions): a point is a random spot of a random triangle.
 #include "RayCheck.h"
+#include "SolidPlace.h"
 #include "iaus/EnvQuery.h"
 #include "iaus_sim/Env.h"
 
@@ -58,6 +61,9 @@ namespace {
     Row HostAnswer(const Env::View& v, int kind, const Query& q, const float* avoid, Env::Scratch& s, Env::Path& path) {   // side 1
         Row r;
         if (kind == kRay) PutSight(r, Env::CastRay(v, q.a, q.b, s, Env::kSightTuning, q.value));
+        else if (kind == kSolid) { PutSight(r, Env::CastRay(v, q.a, q.b, s, Solids(), q.value)); Env::SolidHit h; const bool hit = Env::NearestSolid(*v.solids, q.a, q.b, 1.0f, s.solid, h); PutHit(r, hit, h); r.w[6] = hit; }
+        else if (kind == kFlat) {   // what the two looks must give, by CastRay: one ray with the margin, and the three rays to a man's feet, middle and head
+            r.w[0] = Env::CastRay(v, q.a, q.b, s, Solids(), 48.0f).clear; for (const float h : { 16.0f, 66.0f, 108.0f }) { const Vec3 to{ q.b.x, q.b.y, q.b.z + h }; const float dx = to.x - q.a.x, dy = to.y - q.a.y, dz = to.z - q.a.z; r.w[1] |= K::Sqrt(dx * dx + dy * dy + dz * dz) <= 48.0f || Env::CastRay(v, q.a, to, s, Solids(), 48.0f).clear; } }
         else if (kind == kPoint) { Vec3 on; const std::int32_t at = Env::TriAt(v, q.a), near = Env::NearestTri(v, q.a, q.value, on); PutPoint(r, at, near, on); }
         else if (kind == kSeg) PutWalk(r, Env::WalkLine(v, q.tri, q.a, q.b, q.who));
         else { Env::PathQuery p; p.from = q.a; p.to = q.b; p.fromTri = q.tri; p.toTri = q.toTri; p.who = q.who; if (q.avoid >= 0) p.avoid = { avoid + static_cast<std::size_t>(q.avoid) * v.tris.size(), v.tris.size() };
@@ -68,7 +74,7 @@ namespace {
 }
 
 int main(int argc, char** argv) {
-    int count[kKinds] = { 200000, 100000, 100000, 20000 }; bool gpu = true, expect = false; std::string out, stdIn, stdOut; std::vector<std::string> places;
+    int count[kKinds] = { 200000, 100000, 100000, 20000, 0, 0 }; bool gpu = true, expect = false; std::string out, stdIn, stdOut; std::vector<std::string> places;
     for (int i = 1; i < argc; ++i) { const std::string a = argv[i]; const auto next = [&] { return std::string(i + 1 < argc ? argv[++i] : ""); };
         if (a == "--rays") count[kRay] = std::atoi(next().c_str()); else if (a == "--points") count[kPoint] = std::atoi(next().c_str()); else if (a == "--segs") count[kSeg] = std::atoi(next().c_str());
         else if (a == "--paths") count[kPath] = std::atoi(next().c_str()); else if (a == "--gpu") gpu = next() != "off"; else if (a == "--std") stdIn = next(); else if (a == "--std-write") stdOut = next();
@@ -85,19 +91,22 @@ int main(int argc, char** argv) {
     if ((!stdOut.empty() && !sw) || (!stdIn.empty() && !sr)) { std::fprintf(stderr, "cannot open the std rows file\n"); return 2; }
     const auto Hip = [&](const char* what) { std::fprintf(f, "hip_error %s: %s\nverdict FAIL a HIP error\n", what, DevError()); std::fclose(f); std::exit(2); };
     if (gpu) { char name[128]; if (DevInfo(name, 128)) Hip("device"); std::fprintf(f, "device %s\n", name); }
-    Tally T[kKinds]; int loaded = 0, skipped = 0, maxTris = 0, maxCross = 0; std::size_t minLanes = ~std::size_t{};
+    Tally T[kKinds]; int loaded = 0, skipped = 0, withSolids = 0, maxTris = 0, maxCross = 0; std::size_t minLanes = ~std::size_t{};
     for (const std::string& path : places) {
         std::string err; const auto E = Sim::LoadEnv(path, &err); if (!E || Sim::EnvUnusable(*E)) { std::fprintf(f, "unusable %s: %s\n", path.c_str(), E ? Sim::EnvUnusable(*E) : err.c_str()); ++skipped; continue; }
-        ++loaded;
+        ++loaded; Env::Solids solids; { SolidPlace sp; std::string none; if (sp.Load(path, none) && !Env::BuildSolids(solids, sp.Scene())) { std::fprintf(f, "invalid %s: its solids\n", path.c_str()); ++skipped; continue; } } withSolids += !solids.nodes.empty();
         for (int pass = 0; pass < 2; ++pass) {
             Rng g{ 0x5A0Full + static_cast<std::uint64_t>(pass) }; for (const char c : path.substr(path.rfind('/') + 1)) g.s = g.s * 131 + static_cast<unsigned char>(c);
             std::vector<Env::Door> doors = E->doors0; if (pass == 1) for (Env::Door& d : doors) d.state = static_cast<Env::DoorState>(g.I(3));
-            const Env::View v = E->View(doors, 0, pass == 1); if (const char* why = Env::Invalid(v)) { std::fprintf(f, "invalid %s: %s\n", path.c_str(), why); ++skipped; continue; }
-            const Env::ViewK vk = Env::KernelViewOf(v); const int nt = static_cast<int>(v.tris.size()); maxTris = std::max(maxTris, nt); maxCross = std::max(maxCross, vk.crossCap);
+            Env::View v0 = E->View(doors, 0, pass == 1); if (!solids.nodes.empty()) v0.solids = &solids; if (const char* why = Env::Invalid(v0)) { std::fprintf(f, "invalid %s: %s\n", path.c_str(), why); ++skipped; continue; }
+            const Env::ViewK vk = Env::KernelViewOf(v0); const int nt = static_cast<int>(v0.tris.size()); maxTris = std::max(maxTris, nt); maxCross = std::max(maxCross, vk.crossCap);
             std::vector<float> avoid(static_cast<std::size_t>(nt) * kAvoidLists); for (float& a : avoid) a = g.I(3) == 0 ? 1.0f + g.U() * 6.0f : 1.0f;
             if (gpu) { if (DevPlace(vk, avoid.data())) Hip("place"); minLanes = std::min(minLanes, static_cast<std::size_t>(DevLanes())); }
+            std::vector<Env::Door> open = doors; for (Env::Door& d : open) d.state = Env::DoorState::Open; std::vector<Query> rays;
             for (int kind = 0; kind < kKinds; ++kind) {
-                Tally& t = T[kind]; const std::vector<Query> q = Make(v, kind, count[kind], Rng{ g.Next() }); const std::size_t n = q.size(); std::vector<Row> one(n), two(n), three(n); t.n += static_cast<long long>(n);
+                if (kind >= kSolid && solids.nodes.empty()) continue;
+                Env::View v = v0; if (kind == kFlat) v.doors = open;
+                Tally& t = T[kind]; const std::vector<Query> q = kind >= kSolid ? rays : Make(v, kind, count[kind], Rng{ g.Next() }); if (kind == kRay) rays = q; const std::size_t n = q.size(); std::vector<Row> one(n), two(n), three(n); t.n += static_cast<long long>(n);
                 t.hostS += Par(n, [&](std::size_t b, std::size_t e) { Env::Scratch s; Env::Path p; for (std::size_t i = b; i < e; ++i) one[i] = HostAnswer(v, kind, q[i], avoid.data(), s, p); });
                 if (sw) { std::fwrite(one.data(), sizeof(Row), n, sw); continue; }
                 if (sr) { std::vector<Row> st(n); if (std::fread(st.data(), sizeof(Row), n, sr) != n) { std::fprintf(f, "verdict FAIL the std rows file is short\n"); return 1; } for (std::size_t i = 0; i < n; ++i) t.std += std::memcmp(&one[i], &st[i], sizeof(Row)) != 0; }
@@ -124,15 +133,15 @@ int main(int argc, char** argv) {
                         if (m > 1) { if (ms < 3.0f) batch = std::min(batch * 2, 1 << 17); else if (ms > 8.0f) batch = std::max(batch / 2, 64); } }
                     for (std::size_t i = 0; i < n; ++i) three[at0[i]] = dr[i]; }
                 for (std::size_t i = 0; i < n; ++i) { const bool a = std::memcmp(&one[i], &two[i], sizeof(Row)) != 0, b = gpu && std::memcmp(&two[i], &three[i], sizeof(Row)) != 0; t.view += a; t.gpu += b; t.refused += two[i].w[13] || (gpu && three[i].w[13]);
-                    t.interesting += kind == kRay ? !one[i].w[0] : kind == kPoint ? static_cast<std::int32_t>(one[i].w[1]) >= 0 : kind == kSeg ? !one[i].w[4] : one[i].w[2];
+                    t.interesting += kind == kRay || kind >= kSolid ? !one[i].w[0] : kind == kPoint ? static_cast<std::int32_t>(one[i].w[1]) >= 0 : kind == kSeg ? !one[i].w[4] : one[i].w[2];
                     if ((a || b) && t.first.empty()) { char w[256]; int k = 0; while (k < kWords - 1 && one[i].w[k] == two[i].w[k] && (!gpu || two[i].w[k] == three[i].w[k])) ++k;
                         std::snprintf(w, sizeof w, "%s pass %d query %zu word %d: %08x %08x %08x", path.substr(path.rfind('/') + 1).c_str(), pass, i, k, one[i].w[k], two[i].w[k], three[i].w[k]); t.first = w; } }
             }
         }
     }
     if (sw) { std::fclose(sw); std::fprintf(f, "verdict PASS std rows written\n"); std::fclose(f); return 0; }
-    std::fprintf(f, "places %d unusable %d max_triangles %d max_crossCap %d min_path_lanes %zu\n", loaded, skipped, maxTris, maxCross, gpu ? minLanes : std::size_t{ 0 });
-    static const char* const what[kKinds] = { "blocked", "near", "stopped", "reached" }; long long view = 0, dev = 0, refused = 0, solo = 0; double worst = 0, raw = 0, alone = 0, aloneRaw = 0; int again = 0, againDiffs = 0;
+    std::fprintf(f, "places %d (with solids %d) unusable %d max_triangles %d max_crossCap %d min_path_lanes %zu\n", loaded, withSolids, skipped, maxTris, maxCross, gpu ? minLanes : std::size_t{ 0 });
+    static const char* const what[kKinds] = { "blocked", "near", "stopped", "reached", "blocked", "blocked" }; long long view = 0, dev = 0, refused = 0, solo = 0; double worst = 0, raw = 0, alone = 0, aloneRaw = 0; int again = 0, againDiffs = 0;
     for (int k = 0; k < kKinds; ++k) { const Tally& t = T[k]; view += t.view; dev += t.gpu; refused += t.refused; worst = std::max(worst, t.maxMs); raw = std::max(raw, t.rawMs); alone = std::max(alone, t.soloMs); aloneRaw = std::max(aloneRaw, t.soloRawMs); solo += t.solo; again += t.spikes; againDiffs += t.repeatDiffs; const double n = static_cast<double>(std::max(1LL, t.n));
         std::fprintf(f, "%s queries %lld %s %lld host_vs_view_diffs %lld view_vs_gpu_diffs %lld refused %lld portable_vs_std_diffs %s host_ns %.0f view_ns %.0f gpu_ns %.0f gpu_max_launch_ms %.2f raw_max_ms %.2f repeated %d\n", kKindNames[k], t.n, what[k], t.interesting, t.view, t.gpu, t.refused,
                      sr ? std::to_string(t.std).c_str() : "not_read", t.hostS * 1e9 / n, t.viewS * 1e9 / n, t.gpuMs * 1e6 / n, t.maxMs, t.rawMs, t.spikes);

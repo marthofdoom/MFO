@@ -49,7 +49,7 @@ namespace RayCheck {
         if (g_place) { CK(hipFree(g_place)); CK(hipFree(g_avoid)); CK(hipFree(g_mem)); g_place = nullptr; }
         g_view = h; std::size_t size = 0;
         const auto walk = [&](auto&& each) { each(g_view.verts); each(g_view.tris); each(g_view.doors); each(g_view.walls); each(g_view.weak); each(g_view.walk);
-                                             each(g_view.grid.triStart); each(g_view.grid.triItems); each(g_view.grid.wallStart); each(g_view.grid.wallItems); };
+                                             each(g_view.grid.triStart); each(g_view.grid.triItems); each(g_view.grid.wallStart); each(g_view.grid.wallItems); each(g_view.solids.nodes); each(g_view.solids.rows); };
         walk([&](auto& s) { size += (static_cast<std::size_t>(s.count) * sizeof(*s.data) + 15) / 16 * 16; });
         CK(hipMalloc(&g_place, size + 16)); std::size_t at = 0; hipError_t bad = hipSuccess;
         walk([&](auto& s) { const std::size_t n = static_cast<std::size_t>(s.count) * sizeof(*s.data); if (n) { const hipError_t e = hipMemcpy(g_place + at, s.data, n, hipMemcpyHostToDevice); if (e != hipSuccess) bad = e; }
