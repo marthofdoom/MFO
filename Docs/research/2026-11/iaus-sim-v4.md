@@ -3465,7 +3465,7 @@ A taunt or an order names the target; the selector runs on underneath, so its ow
 
 ### 40.3 Stand-ins
 
-The group's list order is the fight's. A foe whose group has lost everybody has no target, as before: how he searches is unread. The encounter zone test is not modelled.
+Between two equal scores the engine keeps the first in its group's list, which grows at its end (READ, 0x803A10 (44704)): whom they noticed first. Here that is the nearer one (MODEL). Until 2026-12-30 it was the first in the fight, the player, for everybody past 2048 units (42.5). A foe whose group has lost everybody has no target, as before: how he searches is unread. The encounter zone test is not modelled.
 
 Two gaps. The rule's clocks stop while he is busy, in a blow or a stagger, where the engine's run on. And a current target he has not seen for 2 s is dropped like anybody else, where the engine keeps looking for him.
 
@@ -3531,7 +3531,7 @@ With the switch at `lab` against the simulator before this slice (`38ffdf55`), L
 
 ### 40.6 Tests
 
-`--ship-test` holds 33 rows for the rule (`FoeTest.h`), `test_ship.py` two, `run.sh` one. 22 planted faults, each in its own copy of the tools, every one turns a row red: a grudge for a hit, the two timers swapped, no reach term, no sight term, anybody seen lately counts, no stickiness, fleeing free, a bonus on the player, a draw from the fight's stream, the switch ignored, `--disengage-dnd` waiting its turn, a taunt stopping the selector, aversion ignored, "same arms" only for blades, all floors joined, a scenario's opening held, aversion that takes a fleeing second, no view cone, a follower's order that does not pin, no sight clock, everybody a blade before his first stance, a scenario that opens far off.
+`--ship-test` holds 34 rows for the rule (`FoeTest.h`), `test_ship.py` two, `run.sh` one. 22 planted faults, each in its own copy of the tools, every one turns a row red: a grudge for a hit, the two timers swapped, no reach term, no sight term, anybody seen lately counts, no stickiness, fleeing free, a bonus on the player, a draw from the fight's stream, the switch ignored, `--disengage-dnd` waiting its turn, a taunt stopping the selector, aversion ignored, "same arms" only for blades, all floors joined, a scenario's opening held, aversion that takes a fleeing second, no view cone, a follower's order that does not pin, no sight clock, everybody a blade before his first stance, a scenario that opens far off.
 
 `proof.sh --base 38ffdf55`: `--ship legacy` plays every one of its 74 jobs as before, at 1 and at 8 threads, 0 differences.
 
@@ -3545,6 +3545,7 @@ Four switches beside `foeTarget`, each `lab` (`foeGroup`: `off`) in every mode u
 |---|---|---|
 | `foeAttack` | He asks every 0.25 s, and at once when a blow is over. The chance is 0.05 to 1 by his style's offense, not clamped. A staggered target raises it by the style's larger stagger mult. Up to half as much again over the 5 s since his last hit frame. Behind his own guard: 0 against one who swings, else 0.67 to 0.2 by his defense, uncut against one with a hostile spell in hand | READ. That the blow takes his guard down is INFERRED |
 | | A blow lasts as long as its animation says (41.2). The lab's pause is gone with the lab's length, never one without the other | READ, the mean over an attack's clips is MODEL |
+| | From the end of its window (`AttackWinEnd`) to its stop no blow and no bash starts. That is 1.23 to 1.67 s for the plain blow of a greatsword, on all three lists, and hardly anything else | READ, 2026-12-30: the three events' handlers and the test in front of a blow |
 | `foeAttackPick` | He draws one attack by its weight, then rolls that same weight again. On a failure that attack is out and he draws once more. An attack made for a target at his side is out on one in front of him: his heading and the record's attack angle must meet the target within its strike angle x 0.67. A power attack weighs more on a staggered target and by the style's mult on one who guards and faces him. None without stamina. An attack with a recovery of its own waits for it | READ |
 | `foeGroup` | Several foes on the PLAYER: each one's offense times the style's group mult to the power of (n - 1), at least 0.1. On a follower never, that is the engine's rule | READ |
 | `foeBash` | Asked every 0.25 s. In the open by his offense (0 to 0.05), from behind his guard by his defense (0.025 to 0.2), times the style's bash. The first of these counts: the target recoils, is in a power swing, in a swing, guards and faces him (0). Then the draw of `foeAttackPick` over the race's bashes. A casting target draws none, unlike the lab's | READ |
@@ -3555,7 +3556,7 @@ The numbers above are the engine's defaults. Every one comes from the list's set
 
 ### 41.2 Where the attacks come from
 
-`tools/list_balance/extract_attacks.py` writes `<list>.attacks.json` beside the `.sim.json`: per race and per pair of hands the attack records whose event the animation set has, with the attack angle, the hit frame and the moment the next attack may start (`AttackWinStart`, else `attackStop`, else the length). The program reads it only while one of the first two or the bash plays, and refuses a list without it. The built-in world has three made-up attacks, labelled so.
+`tools/list_balance/extract_attacks.py` writes `<list>.attacks.json` beside the `.sim.json`: per race and per pair of hands the attack records whose event the animation set has, with the attack angle, the hit frame and the moment the next attack may start (`AttackWinStart`, else `attackStop`, else the length), and since schema 3 the end of that window (`AttackWinEnd`) and the stop. The program reads it only while one of the first two or the bash plays, and refuses a list without it. The built-in world has three made-up attacks, labelled so.
 
 **Whose records** (READ, `0x1CC4D0` (14098), `0x442F20` (27405), `0x3BAD70` (24720)). His template's where he uses its attack data and it has some that are not its race's. Else his own: with an attack race that race's, his own record in place of the one with the same event, without one his own alone. Else his race's. 117 of 5790 actors on Vanilla then have another table than their race, 357 of 8570 on Tuxborn, 127 of 7330 on LoreRim. A template that is a leveled list counts by its first actor, and only for a placement built on that actor's race; the others keep their race's table (MODEL).
 
@@ -3567,7 +3568,7 @@ Not seen by the extractor: a mod that swaps the animation files themselves, or p
 
 ### 41.3 Not played
 
-The travel of an attack and its prediction, the end of the window in which the next blow may start (`AttackWinEnd`: a greatsword's is 0.43 to 0.80 s of a clip that stops at 1.67, INFERRED), a blow with several hits, the record's damage mult, a power bash as its own kind, the target's recoil state 2 as a stagger, the state of the group itself. The lab's reach gate stands for the first. He still raises his guard and steps back by the lab's rules, asked once a blow: that is slice F3.
+The travel of an attack and its prediction, a blow with several hits, the record's damage mult, a power bash as its own kind, the target's recoil state 2 as a stagger, the state of the group itself. The lab's reach gate stands for the first. He still raises his guard and steps back by the lab's rules, asked once a blow: that is slice F3.
 
 ### 41.4 Before and after
 
@@ -3629,7 +3630,7 @@ The same log, all weapons, by what is inside a cycle:
 
 A first version of this section set 3.15 / 3.17 / 3.41 s beside the rule and called it a second too fast. Those cycles had staggers in them, and the rule alone has none. Against the clean ones 0.3 to 0.7 s are left. About 0.3 s of that is the attack state outlasting the clip, for every weapon. The pause between two blows fits (0.14 s median). Two blows without a gap count as one in the log (31 of 350 runs hold two or more hits), which makes the Deck's figure too long. So foes strike some 13 to 35% too often in reach. No factor is put in for it. The next Deck test measures it: one passive line a blow with the event, the start of the attack state and of the clip, the hit frame, the stop and the next start.
 
-**The tables of this section were made before the attack angle, the actors' own records and the reset after a stagger came in** (review of 74a4eddb). Without the sideways attacks some animals strike more power attacks (a brown bear 68% of its draws, before 29), and a staggered foe is back sooner. They are to be played again before the flip.
+**The tables of this section were made before the attack angle, the actors' own records and the reset after a stagger came in** (review of 74a4eddb). Without the sideways attacks some animals strike more power attacks (a brown bear 68% of its draws, before 29), and a staggered foe is back sooner. Played again since: 42.5.
 
 ### 41.5 Cost
 
@@ -3650,17 +3651,17 @@ A round plays a fixed number of fights, so its CPU follows the per-fight column.
 
 **Ran 2026-12-30, merged with main `6fdfe511`:** `proof.sh` in `--ship legacy` against that main (74 jobs at 1 and at 8 threads, 0 differences, so `lab` plays as main does); 1 against 8 threads with all eight rules on, Tuxborn and LoreRim (knight): the metric sheets are equal; `test_mode_accept.py`, `test_gear_round.py`, `live/test_live.py` (1 skip), the harness; 44 of 44 planted faults of sections 40 and 41 red.
 
-**The three suites that were red** (the command-line suite at its SG-4 check, `test_ship.py`, `test_tune_driver.py`: each runs `--ship-test`, and 2 rows of section 42 failed there) **are green since the fix of 42.4** (2026-12-30). The sections' 44 faults were not planted again after it.
+**The three suites that were red** (the command-line suite at its SG-4 check, `test_ship.py`, `test_tune_driver.py`: each runs `--ship-test`, and 2 rows of section 42 failed there) **are green since the fix of 42.4** (2026-12-30). The sections' 44 faults were planted again on `fix/foe-before-flip`: all red (42.4).
 
 ### 41.7 At the flip
 
-- Put `<list>.attacks.json` (attacksSchema 2) into the shared list cache. `tune_driver.py` has it in its cache keys and in its check of the lists while a rule that reads it is on: a missing or old file stops before the round, a changed one makes the old results another key. The condition stands in the switch's row in `ship_rows.py` too.
-- Play the tables of 41.4 again.
+- Put `<list>.attacks.json` (attacksSchema 3) into the shared list cache. `tune_driver.py` has it in its cache keys and in its check of the lists while a rule that reads it is on: a missing or old file stops before the round, a changed one makes the old results another key. The condition stands in the switch's row in `ship_rows.py` too.
+- The tables of 41.4 were played again: 42.5.
 - `tools/gpu` refuses any foe rule under `engine` already (`StepRec.h`, `FoeLine`).
 
 ## 42. When a foe shoots, casts and runs, as the game does (slice F4, branch `feat/foe-ranged`, 2026-12-24)
 
-Three more switches of `FoeAi.h`, `lab` in every mode: `foeRanged`, `foeCast`, `foeFlee`. For foes and summons (`Fight::OwnAi`), never for a follower. **Played by the gates of 2026-12-30** (42.4); its before-and-after tables are still to be played. `--foe-rules` prints every term with its mark.
+Three more switches of `FoeAi.h`, `lab` in every mode: `foeRanged`, `foeCast`, `foeFlee`. For foes and summons (`Fight::OwnAi`), never for a follower. **Played by the gates of 2026-12-30** (42.4); before and after: 42.5. `--foe-rules` prints every term with its mark.
 
 ### 42.1 The rules
 
@@ -3668,7 +3669,8 @@ Three more switches of `FoeAi.h`, `lab` in every mode: `foeRanged`, `foeCast`, `
 |---|---|---|
 | `foeRanged` | He asks at the end of a shot and 0.25 s after each miss. The chance is 0.05 to 1 by his style's offense (with `foeGroup`'s part), up to half as much again over the 10 s since his last shot left. He holds the drawn bow 0.1 s up to 1.5 (offense 0) or 0.25 (offense 1), nearer than 256 and both radii never over 0.25. The lab's pause and hold are gone with it | READ. That a crossbow is held too is INFERRED. Nock and draw are the lab's, MODEL |
 | `foeCast` | A bolt: chance 0.05 to 0.75 by his offense, held 0.1 s up to 1.5 or 0.5. A stream: chance 0.25 to 1, 4 s up to 4 or 10, then that spell rests 0.5 s up to 2.5 or 0.5. No bonus for the time since his last cast. Heals are not rolled, their casters answer 1 | READ. A stream in whole parts of 2 s and its end when the target is out of sight or reach: MODEL. Which spell he takes stays the lab's (slice F5) |
-| `foeFlee` | He runs while T(confidence + nerve) is over the ratio of his side's strength to the other's. T is 1000 / 0.375 / 0.15 / 0.0375 / 0 for coward to foolhardy, straight lines between. Nerve is one draw a fight, -0.25 to 1, none for the two ends. Strength is the damage a second of what he holds, a bow's x 0.2, times his health of the moment, over 1 less his armor. The ratio is asked every 5 s, and not again while he runs and has a way. It stays 100 for aggression 3 and for one whom nobody has hurt for 120 s | READ. "Hurt" is INFERRED from the only other reader of that time. A side as one group, fresh strengths, his best spell for the one in his hand, "has a way" as "still moves": MODEL |
+| `foeFlee` | He runs while T(confidence + nerve) is over the ratio of his side's strength to the other's. T is 1000 / 0.375 / 0.15 / 0.0375 / 0 for coward to foolhardy, straight lines between. Nerve is one draw a fight, -0.25 to 1, none for the two ends. Strength is the damage a second of what he holds, a bow's x 0.2, times his health of the moment, over 1 less his armor. The ratio is asked every 5 s, and not again while he runs. It stays 100 for aggression 3 and for one whom nobody has hurt for 120 s | READ. "Hurt" is INFERRED from the only other reader of that time. A side as one group, fresh strengths, his best spell for the one in his hand: MODEL |
+| | **Where it ends.** He runs until he is d + 4096 outside, d + 2048 inside, from where his target stood, d their distance when he set off. There he hides: he looks round after 1 s, then every 0.5 s. His target within 384 units in sight, within 128 out of sight, or a blow finds him. With no way left, or found, he is one step braver for the rest of the fight, and runs again only if he still wants to. So a cornered one turns and fights, a coward never. A summon's flight is the same | READ on 1.6.1170 (`0x88B4A0`, `0x88BAA0`, `0x841B80`). "In sight" is INFERRED. Which way he runs, what counts as no way (held up 0.5 s, or as much ground covered as a straight way takes), hiding on the spot: MODEL |
 
 The settings above are the lists' own, Vanilla's too. The image's built-in defaults differ for the three middle confidences (2 / 1 / 0.5), the nerve (-0.5 to 0.5) and the armor (0.15). The golden cases use those.
 
@@ -3676,11 +3678,11 @@ The settings above are the lists' own, Vanilla's too. The image's built-in defau
 
 ### 42.2 Not played
 
-The 0.25 s wait for a free line with the bow drawn and its 10 s end. The strafe between shots. A dual cast. Bleeding out and children (a foe here dies at 0). The distances and places he runs to: he runs from the nearest one as in the lab and is out of the fight past 4096 units.
+The 0.25 s wait for a free line with the bow drawn and its 10 s end. The strafe between shots. A dual cast. Bleeding out and children (a foe here dies at 0). Where he runs: the game first tries an ally, a door and cover, then a path round everybody; here he runs from the nearest one as in the lab, and a foe is out of the fight past 4096 units from the player.
 
 ### 42.3 What runs in every mode
 
-Named because `--ship legacy` must stay as it was. Each is the old expression while the switches are 0: `CutShort` (asks the switch of what he holds), its two new callers (a spoiled draw, a cast broken off by a control spell), `Hurt` (writes `hurtAt` only under `foeFlee`), `BrainCast`, the flee and bow blocks of `Brain`, and the reset of `c.fleeing` in `StepWorld` (`|| x.foeFled`, never true without the rule). `kDrawSites` is 37 as before. New rolls are `EventUnit`, quantities 7 to 14.
+Named because `--ship legacy` must stay as it was. Each is the old expression while the switches are 0: `CutShort` (asks the switch of what he holds, ends his window and his stream, both never set without a rule), its two new callers (a spoiled draw, a cast broken off by a control spell), `Hurt` (writes `hurtAt` only under `foeFlee`), `BrainCast`, the flee and bow blocks of `Brain`, and the reset of `c.fleeing` in `StepWorld` (`|| x.foeFled`, never true without the rule; a calm or a paralysis clears it). A cast that is not on himself writes `hitFrameAt`, which only the rules read. `kDrawSites` is 37 as before. New rolls are `EventUnit`, quantities 7 to 14.
 
 ### 42.4 Tests
 
@@ -3689,4 +3691,67 @@ Named because `--ship legacy` must stay as it was. Each is the old expression wh
 - **Planted faults of this slice: 31 of 31 red**, no row left out of the count.
 - **The 2 rows that failed after the merge with main were a fault of the test.** `loose()` ran under `foeTarget=lab`, whose retarget draws from the fight's streams: the +-15% draw of `PickTarget` and the time to the next pick (`Brain`). It runs under the game's selector now. Under `foeRanged=0` the archer's row still sees the streams move, by the lab's own hold and pause.
 - **Two faults had no row** and have one each: the lab's health threshold left in beside `FoeFlees`, and a follower judged by `FoeFlees`.
-- **Open:** the tables of 41.4 once more with these three beside them (script `f4_tables.sh`, smoked and not run; results go to `_tuning/foe-tables-1230/`); `tools/gpu` (not built).
+- **`fix/foe-before-flip`, 2026-12-30** (flight, attack window, bands, the seven small points, the tie): `--ship-test` 202 rows and 0 failed in both modes, `--foe-golden` 882 cases and 0 differ, `proof.sh` against main `a2c4b49d` 74 jobs at 1 and 8 threads and 0 differences, `lab` in `--ship game` equal to main file by file (204 result files of 42.5), 1 against 8 threads with all eight rules, the suites and the harness. Planted faults 104 of 104 red: 44 of sections 40 and 41, 31 of this one, 29 new.
+- **Open:** `tools/gpu` (not built).
+
+### 42.5 Before and after, all rules
+
+| List | Cell | Rules | J | party wins, % | player dead, % | fight, s | power attacks, % | on the player, % |
+|---|---|---|---|---|---|---|---|---|
+| LoreRim | default | lab | 88.2 (0.7) | 69.4 (0.5) | 30.3 (0.5) | 16.0 (0.4) | 18.4 (0.4) | 35.4 (1.3) |
+| LoreRim | default | all, before | 82.7, -5.5 (0.4) | 65.8, -3.6 (0.3) | 33.9, +3.6 (0.3) | 13.9, -2.0 (0.3) | 31.5, +13.2 (1.1) | 43.1, +7.7 (1.0) |
+| LoreRim | default | all, after | 82.5, -5.7 (0.4) | 65.7, -3.8 (0.3) | 34.0, +3.8 (0.3) | 14.0, -2.0 (0.3) | 31.6, +13.3 (1.1) | 42.6, +7.2 (0.9) |
+| LoreRim | knight | lab | 47.4 (0.5) | 17.9 (0.2) | 82.0 (0.2) | 15.6 (0.7) | 20.0 (0.5) | 23.4 (0.8) |
+| LoreRim | knight | all, before | 41.4, -6.0 (0.4) | 12.9, -5.0 (0.2) | 86.8, +4.8 (0.2) | 13.9, -1.7 (0.6) | 34.7, +14.7 (1.6) | 22.8, -0.6 (0.9) |
+| LoreRim | knight | all, after | 41.5, -5.9 (0.4) | 13.0, -4.9 (0.2) | 86.8, +4.8 (0.2) | 13.8, -1.8 (0.6) | 34.8, +14.8 (1.5) | 23.6, +0.2 (0.9) |
+| Tuxborn | default | lab | 109.4 (0.6) | 82.8 (0.4) | 17.0 (0.4) | 12.5 (0.3) | 11.6 (0.3) | 36.6 (1.5) |
+| Tuxborn | default | all, before | 105.0, -4.4 (0.4) | 79.9, -2.8 (0.3) | 19.9, +2.9 (0.3) | 12.0, -0.5 (0.2) | 29.6, +18.0 (0.8) | 44.2, +7.6 (1.1) |
+| Tuxborn | default | all, after | 104.8, -4.6 (0.4) | 79.8, -2.9 (0.3) | 20.0, +3.0 (0.3) | 12.0, -0.5 (0.2) | 29.6, +18.0 (0.8) | 44.0, +7.3 (1.1) |
+| Tuxborn | knight | lab | 60.9 (0.4) | 23.5 (0.2) | 76.4 (0.2) | 12.1 (0.5) | 13.8 (0.6) | 22.0 (0.9) |
+| Tuxborn | knight | all, before | 55.9, -5.0 (0.4) | 18.9, -4.6 (0.2) | 80.9, +4.5 (0.2) | 12.7, +0.7 (0.5) | 33.0, +19.3 (1.1) | 16.7, -5.3 (1.3) |
+| Tuxborn | knight | all, after | 56.7, -4.3 (0.4) | 19.7, -3.8 (0.2) | 80.1, +3.7 (0.3) | 12.7, +0.6 (0.5) | 33.0, +19.2 (1.1) | 16.6, -5.4 (1.3) |
+| Vanilla | default | lab | 127.4 (0.4) | 94.2 (0.2) | 5.8 (0.2) | 12.5 (0.3) | 7.3 (0.3) | 34.8 (1.3) |
+| Vanilla | default | all, before | 126.2, -1.2 (0.3) | 93.4, -0.8 (0.2) | 6.6, +0.8 (0.2) | 12.7, +0.1 (0.3) | 27.8, +20.5 (0.8) | 44.9, +10.1 (1.2) |
+| Vanilla | default | all, after | 126.3, -1.0 (0.3) | 93.5, -0.7 (0.2) | 6.5, +0.7 (0.2) | 12.6, +0.1 (0.4) | 27.7, +20.4 (0.8) | 44.6, +9.8 (1.1) |
+| Vanilla | knight | lab | 78.6 (0.3) | 38.0 (0.3) | 61.4 (0.3) | 12.1 (0.5) | 9.1 (0.5) | 18.4 (1.4) |
+| Vanilla | knight | all, before | 71.1, -7.6 (0.4) | 30.1, -7.8 (0.4) | 69.5, +8.1 (0.4) | 12.2, +0.1 (0.3) | 30.1, +21.0 (1.4) | 15.3, -3.1 (1.2) |
+| Vanilla | knight | all, after | 72.1, -6.5 (0.4) | 31.2, -6.8 (0.4) | 68.4, +7.0 (0.4) | 12.0, -0.1 (0.3) | 30.2, +21.1 (1.4) | 15.8, -2.6 (1.4) |
+
+`lab` against all eight rules, `--ship game`, the live table, 128 seeds of 48 fights for J, wins and deaths, 16 seeds of 40 natural fights for the rest. "Before" is main `a2c4b49d`, "after" is `fix/foe-before-flip`, both 2026-12-30 with the same seeds. The figure, then the paired difference from `lab`, each with its standard error. "Default" is the mean of the three classless cells. Nothing was tuned against it.
+
+- **The rules cost the party 1 to 6.5 points of J**, by the player's death. A third of the blows are power attacks.
+- **The three rules of this section alone change almost nothing:** J by 0.0 to -1.2 for them alone against `lab`.
+- **The fixes change little, and most of that is the strength bands** (MFO-B1172), which pick other foes for the knight's scenarios. With the lab's bands put back the knight's J is 0.1, 0.6 and 0.8 lower (LoreRim, Tuxborn, Vanilla), of 0.1, 0.8 and 1.0 in all. The classless cells have no band and move by 0.2 at most.
+
+### 42.6 Why the foes are on the player more, and what `foeGroup` costs
+
+**With `foeTarget=engine` the foes spend 7 to 10 points more of their time on the player beside a classless follower. It is the engine's own nearness, no wrong input.** The lab weighs distance too, but blurs every pick by 15% either way, and that spreads the foes. Share on the player in %, 60 fights a cell (one seed), a counting copy of the program:
+
+| List | Cell | lab | lab without the blur | lab without x1.8 for the last attacker | `foeTarget=engine` | engine without +100 for the current target | engine without +100 for the same arms |
+|---|---|---|---|---|---|---|---|
+| LoreRim | ranged | 37.6 | 49.4 | 38.8 | 48.0 | 44.3 | 52.4 |
+| | mage | 44.7 | 54.2 | 46.3 | 54.2 | 50.3 | 58.0 |
+| | knight | 25.5 | 22.5 | 24.8 | 19.4 | 24.4 | 16.2 |
+| Tuxborn | ranged | 43.3 | 52.6 | 42.5 | 51.2 | 46.1 | 51.8 |
+| | mage | 43.5 | 53.0 | 44.3 | 51.4 | 48.8 | 53.3 |
+| Vanilla | ranged | 41.8 | 50.8 | | 52.1 | 46.9 | |
+| | mage | 44.4 | 56.6 | | 56.5 | 52.4 | |
+| | knight | 19.8 | 16.4 | | 17.4 | 19.5 | |
+
+- **Beside an archer or a mage the player is the nearest**, 41 to 48% of the time on LoreRim: they stand behind him. The engine takes him then in 75 to 79% of the time, the lab in 65 to 68%. A man with a blade stands in front, and there the share hardly moves.
+- **The knight** is the nearest himself, and the +100 for the current target keeps them on him.
+- **One input was wrong, and it was not the cause.** Past 2048 units all score alike, and the tie went to the first in the fight's list, the player. It goes to the nearer one now (40.3). That moves the share by half a point at most.
+- **What it rests on:** where the player stands is the simulator's own model.
+
+**`foeGroup`, the owner's choice (MFO-B1208).** The engine lowers a foe's offense by the number of others on his target for the player only. J with all other rules on, and the paired difference from `engine`:
+
+| List | Cell | `engine` | `off` | the same for every companion |
+|---|---|---|---|---|
+| LoreRim | default | 82.5 | -0.2 (0.1) | -0.0 (0.1) |
+| | knight | 41.5 | -0.1 (0.1) | +0.0 (0.1) |
+| Tuxborn | default | 104.8 | -1.0 (0.2) | +0.8 (0.2) |
+| | knight | 56.7 | -0.1 (0.1) | -0.1 (0.1) |
+| Vanilla | default | 126.3 | -1.3 (0.2) | +0.4 (0.2) |
+| | knight | 72.1 | -0.1 (0.1) | +0.3 (0.2) |
+
+`off` and `engine` are the switch's two words. The third is built (`g_foeGroup` 2) and has a row in `--ship-test`, but no word of the switch reaches it yet.
