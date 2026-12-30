@@ -374,7 +374,8 @@ namespace MFO::SelfTest {
                         const float cost = CostParity::Price(actor, sp);
                         const bool conc = sp->GetCastingType() == RE::MagicSystem::CastingType::kConcentration;
                         // a concentration spell's cost is PER SECOND: size the lend in seconds of channel, not casts
-                        want = std::max(want, conc ? cost * kConcLendSeconds : std::max(cost * 3.0f, cost + std::max(30.0f, cost * 0.10f)));
+                        const float concSec = req.concLendSec > 0.0f ? req.concLendSec : kConcLendSeconds;
+                        want = std::max(want, conc ? cost * concSec : std::max(cost * 3.0f, cost + std::max(30.0f, cost * 0.10f)));
                     }
                 auto* avo = actor->AsActorValueOwner();
                 coverLend = std::max(0.0f, std::ceil(want - (avo ? avo->GetPermanentActorValue(RE::ActorValue::kMagicka) : 0.0f)));

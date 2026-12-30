@@ -1,5 +1,6 @@
 #pragma once
 #include <cmath>
+#include <cstdint>
 
 // THE PURE ARITHMETIC (no engine, no PCH): tools/iaus_harness and tools/iaus_sim include this header with MFO_COSTPARITY_PURE_ONLY.
 namespace MFO::CostParity {
@@ -29,6 +30,29 @@ namespace MFO::CostParity {
         if (!(a_price > cap)) return a_price;
         return a_engine > cap ? a_engine : cap;
     }
+
+    // THE DIRECT ROAD'S SHARE (MFO-B1192; marth: no cast without the full price, so the TOTAL is P). A concentration channel the
+    // direct cast left on the follower's instant caster takes the engine cost E a second by itself: MFO owes only the difference.
+    // No live channel (fire and forget, broken, another spell) = the engine takes nothing: MFO owes P in full.
+    [[nodiscard]] constexpr float OwedRate(float a_price, float a_engine, bool a_engineChannel) {
+        if (!a_engineChannel) return a_price;
+        return a_price > a_engine ? a_price - a_engine : 0.0f;
+    }
+
+    // ONE ENGINE CHANNEL, ONE STREAM. a_current = the form on the instant caster; a stream owns that channel only when it is the
+    // form the stream really casts: its delivery proxy when it has one (a_proxy != 0), else the spell itself. A self stream and a
+    // proxy stream of the same spell never both take the engine's share.
+    [[nodiscard]] constexpr bool ChannelIs(std::uint32_t a_current, std::uint32_t a_spell, std::uint32_t a_proxy) {
+        return a_current == (a_proxy ? a_proxy : a_spell);
+    }
+
+    // THE AUTO FAN'S ONE SHARE (main thread, one per fan). Offered to each target as it reaches its deduct, so a target the main
+    // thread refuses never holds it; gone once a charge really found the channel.
+    struct FanShare {
+        bool taken = false;
+        [[nodiscard]] constexpr bool Offer() const { return !taken; }
+        constexpr void Charged(float a_engineTaken) { if (a_engineTaken > 0.0f) taken = true; }
+    };
 }
 
 #ifndef MFO_COSTPARITY_PURE_ONLY
@@ -47,7 +71,9 @@ namespace MFO::CostParity {
 //     P = a * (x * pf / nf) + b   with   x = (E - b) / a      (x = the NPC-curved, pre-perk cost).
 // PICKS AND GATES judge the same P, never the engine cost: Price() on the main thread, GateCost() anywhere else; the gates and
 // the IAUS book cap it at his full pool (CappedCost). The charge itself is never capped here (the deducts clamp to the pool).
-// DIRECT road: the deduct sites charge Cost() = P instead of the engine cost. ANIMATED road: the engine has already charged E;
+// DIRECT road: the deduct sites charge DirectOwed() = P, less what a live engine concentration channel already takes; the
+// fire-and-forget-only sites (cast/Summon, cast/CastOn legacy-force, logistics/Service) charge Cost() = P.
+// ANIMATED road: the engine has already charged E;
 // OnObservedCast tops up P - E (a concentration spell per second, Tick). Never below 0 magicka. Only for a follower MFO manages.
 // THREADING: Cost() runs on whatever thread its (main-thread posted) deduct site runs on. OnObservedCast and Tick do worker bookkeeping
 // only; their Compute (CalculateMagickaCost + HandleEntryPoint) and magicka write are MainThread::Post'ed.
@@ -65,6 +91,21 @@ namespace MFO::CostParity {
     // this follower and spell, else exactly the engine cost. Records that MFO billed this (caster, spell) itself, so the
     // animated top-up does not bill the same cast again.
     float Cost(RE::Actor* a_caster, RE::SpellItem* a_spell);
+
+    // What one DirectOwed found, for the caller's log line: the price P, the E the engine's live channel takes (0 = no channel)
+    // and what MFO owes, all per second (per cast for fire and forget).
+    struct DirectRate {
+        float price = 0.0f, engine = 0.0f, owed = 0.0f;
+#ifdef MFO_DEV_SELFTEST
+        std::uint32_t devMark = 0;   // the last DevEvent before this charge (DevNoteSpent)
+#endif
+    };
+
+    // MAIN THREAD. The rate a direct deduct site takes: OwedRate over Cost() (so it stamps the direct bill like Cost). The
+    // engine channel = a_engineShare, and the follower's instant caster is casting a concentration spell that is the form this
+    // stream casts (ChannelIs: a_proxy, the delivery-flipped copy of a_spell, when the stream has one; 0 = a_spell itself); E is
+    // the cost of that channelled form.
+    float DirectOwed(RE::Actor* a_caster, RE::SpellItem* a_spell, RE::FormID a_proxy, bool a_engineShare, DirectRate* a_out = nullptr);
 
     // MAIN THREAD ONLY (Compute runs the perk entry point). What Cost() would charge, with no side effect: no direct-bill
     // stamp (a pick must never swallow an animated top-up), no log line. Parity off / not applying = the engine cost.
@@ -104,6 +145,8 @@ namespace MFO::CostParity {
         float         parity = 0.0f, engine = 0.0f, spent = 0.0f, sec = 0.0f;
     };
     std::vector<DevEvent> DevEvents();
+    // Writes what a direct deduct site REALLY took, and the seconds it billed, into that charge's Direct event.
+    void DevNoteSpent(RE::FormID a_caster, RE::FormID a_spell, const DirectRate& a_rate, float a_spent, float a_sec);
 #endif
 }
 #endif   // MFO_COSTPARITY_PURE_ONLY

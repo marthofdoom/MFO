@@ -158,6 +158,7 @@ namespace MFO::SelfTest {
         // (CalculateMagickaCost(him)) and lends permanent magicka up to three casts or cost + max(30, 10%) (the carrier tests' margin),
         // whichever is more, minus what he has; taken back like any lend. For tests that cast a spell he can never afford on his own pool.
         std::vector<RE::FormID> magickaLendCover;
+        float                   concLendSec = 0.0f;   // seconds of channel magickaLendCover covers; 0 = the runner's default
     };
 
     // Everything a test reads. Built by the runner on the WORKER each call (re-found, #2). Pure reads
@@ -304,6 +305,7 @@ namespace MFO::SelfTest {
     // TestsMagickaDirect.cpp: magicka.direct (called from RegisterAll, before RegisterFoeWatch); its session state (ClearTestState).
     void                         RegisterMagickaDirect();
     void                         ClearMagickaDirectState();
+    bool                         MagickaDirectHolds(RE::FormID a_follower);   // ANY THREAD: hurt (or about to be) by magicka.direct
     // NavWalk.cpp, MAIN THREAD: navmesh points he can walk to (around obstacles), nearest walk first. a_why = the counts / why none.
     using NavWalk::NavPoint;
     using NavWalk::WalkPoints;

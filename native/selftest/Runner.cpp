@@ -675,6 +675,20 @@ namespace MFO::SelfTest {
                          kRetestMarker1223, cleared, std::size(kRetestIds1223));
         }
 
+        // CODE RETEST (12-29, MFO-B1192, review-magicka-share F1): magicka.direct's stored INFO ("MEASURED ... SKIPPED") is from before it judged
+        // the total. Same shape as the markers above.
+        constexpr const char*      kRetestMarker1229 = "_retest.1229";
+        constexpr std::string_view kRetestIds1229[]  = { "magicka.direct" };
+        void ApplyCodeRetest1229() {
+            std::lock_guard lk(g_mx);
+            if (g_results.contains(kRetestMarker1229)) return;
+            std::size_t cleared = 0;
+            for (const auto id : kRetestIds1229) cleared += g_results.erase(std::string(id));
+            g_results[kRetestMarker1229] = { true, 0, "the magicka.direct result was cleared once (it now judges the total paid)", true };
+            spdlog::info("[selftest] code retest {}: cleared {} stale result(s) of {} listed test(s); they run again on this load",
+                         kRetestMarker1229, cleared, std::size(kRetestIds1229));
+        }
+
         // RETIRE a test for this load (the attempt budget, Step::Blocked, or a test the runner can see cannot work here). One WARN line,
         // distinct word, the last reason in it; nothing persisted (the next load tries it again). WORKER-ONLY.
         void Retire(const TestDef* a_def, RE::FormID a_id, const char* a_word, const std::string& a_why) {
@@ -1139,6 +1153,7 @@ namespace MFO::SelfTest {
             ApplyCodeRetest1214c2();
             ApplyCodeRetest1221();
             ApplyCodeRetest1223();
+            ApplyCodeRetest1229();
             ApplyCodeRetest1207c();   // to add another one-shot retest: a marker + id list like these two, called here
             LogPending("after load", true);
         }

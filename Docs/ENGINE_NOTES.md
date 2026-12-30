@@ -128,14 +128,19 @@ and make both alternatives unnecessary.
 
 ### 0.9 `CastSpellImmediate` DOES deduct magicka — PROVEN 2026-07-21
 
-**OPEN (2026-12-24): not settled for MFO's direct casts.** This section says
-`CastSpellImmediate` deducts. §0.22 says casts are free, but its probes were
-PACKAGE casts, and MFO's direct roads deduct by hand on the free reading
-(`native/cast/Direct.cpp`, which also flags the question). A concentration
-`CastSpellImmediate` stream was never measured. To settle it: a dev build with
-the hand deduct off, regeneration frozen and a known pool; cast one
-fire-and-forget spell and hold one concentration stream N seconds with
-`CastSpellImmediate`, and read magicka before, during and after.
+**SETTLED for MFO's direct casts (2026-12-29, game 1.6.1170; MFO-B1192).**
+The two readings are both right, for different casting types:
+- **Fire and forget: the call takes nothing** (seen running: in the field
+  `[cast]` lines the pool drop equals MFO's own deduct; read in the
+  disassembly of 1.6.1170, 1.5.97 and 1.7.104: `CastSpellImmediate` sets state
+  6 and never calls `SpellCast`, the only fire-and-forget pay path).
+- **Concentration: the channel it leaves casting is paid by the engine** every
+  frame at the engine cost E (seen running, `magicka.direct`: with MFO's deduct
+  off and regeneration off, 37.7 magicka over 6.7 s, 97 % of E = 5.81/s).
+
+So MFO's direct road deducts the full price for fire and forget, and price
+minus E for a concentration while the channel is live
+(`CostParity::DirectOwed`).
 **marth's report:** firing a probe cast removed magicka from the caster.
 
 This **refutes** the assumption carried into the M5 review. The reasoning there
@@ -949,8 +954,9 @@ input names an alias, and **always immediately before `PKCU`**.
 
 #### PACKAGE CASTS DO NOT COST MAGICKA — measured
 
-**OPEN (2026-12-24):** this measured package casts only. Whether MFO's direct
-`CastSpellImmediate` casts deduct is not settled: see the note at §0.9.
+This measured package casts only. MFO's direct `CastSpellImmediate` casts were
+settled 2026-12-29 (note at §0.9): fire and forget takes nothing, a live
+concentration channel is paid by the engine.
 
 Thunderbolt costs **343**. With regen frozen and the pool forced to 1000,
 Cosnach cast it and the pool read **1000 afterwards**.

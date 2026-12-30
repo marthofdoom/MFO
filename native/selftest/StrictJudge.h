@@ -130,6 +130,20 @@ namespace MFO::SelfTest::Judge {
         return a_drop - a_mfo > (std::max)(kPaidU, kPaidShare * a_price);
     }
 
+    // magicka.direct (MFO-B1192): was the TOTAL the price? a_drop = what left his pool (cost parity's animated top-up taken off),
+    // a_sec = the seconds MFO's deduct sites billed (0 = nothing was cast), a_price / a_engine = P and E (one cast, or one second),
+    // a_end = the pool at the end (0 = the drop is only a floor). A concentration with MFO's deduction on owes P x seconds in total
+    // (engine + MFO), with it off the engine alone takes E x seconds; a fire and forget takes P, with it off nothing.
+    enum class Paid { Retry, Fail, Pass };
+    inline constexpr float kPaidBand = 0.08f, kPaidExactU = 2.0f;   // concentration: share of the expected drop; fire and forget: points
+    [[nodiscard]] constexpr Paid JudgePaid(bool a_conc, bool a_deduct, float a_drop, float a_sec, float a_price, float a_engine, float a_end) {
+        if (!(a_sec > 0.0f) || !(a_end > 0.0f)) return Paid::Retry;
+        if (!a_conc && !a_deduct) return a_drop < kPaidExactU ? Paid::Pass : Paid::Fail;
+        const float want = a_conc ? (a_deduct ? a_price : a_engine) * a_sec : a_price;
+        const float off  = a_drop > want ? a_drop - want : want - a_drop;
+        return off <= (a_conc ? kPaidBand * want : kPaidExactU) ? Paid::Pass : Paid::Fail;
+    }
+
     // The fight or the place ended, not the drive: such an end is never held against it.
     [[nodiscard]] constexpr bool EndSaysNothing(std::string_view w) {
         return w == "combat ended" || w == "he left the point's cell space" || w == "actor gone";
