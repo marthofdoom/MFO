@@ -3633,7 +3633,16 @@ A first version of this section set 3.15 / 3.17 / 3.41 s beside the rule and cal
 
 ### 41.5 Cost
 
-**Measured 2026-12-30, after the merge with main `6fdfe511`** (the knight, the evoker and the three "off" cells of LoreRim and Vanilla, 24 fights, one thread, best of 3, per fight second). Every rule at `lab` against main's simulator: -0.7% on LoreRim, +1.3% on Vanilla (cells -6 to +6%). `foeTarget=engine` against `lab`: +8.8% and +3.8%. All eight rules of sections 40 to 42 at `engine` against `lab`: **+19.7% on LoreRim** (cells +16 to +26%), -0.5% on Vanilla. The rule arms also carry the foes' meter. **The gate, under 5% a step, is NOT met on LoreRim with the rules on.**
+**Measured 2026-12-30, after the merge with main `6fdfe511`** (the knight, the evoker and the three "off" cells of LoreRim and Vanilla, 24 fights, one thread, best of 3, per fight second). Every rule at `lab` against main's simulator: -0.7% on LoreRim, +1.3% on Vanilla (cells -6 to +6%). `foeTarget=engine` against `lab`: +8.8% and +3.8%. All eight rules of sections 40 to 42 at `engine` against `lab`: **+19.7% on LoreRim** (cells +16 to +26%), -0.5% on Vanilla. The rule arms also carry the foes' meter.
+
+**Per whole fight it is the other way round on LoreRim.** With all eight rules the fights end sooner there (the knight 21.31 s -> 16.71 s), so a second of fight costs more while a fight costs less. Summed over the five cells, lab -> all eight:
+
+| List | CPU for the cells' fights, s | fight seconds, the five cells | per fight | per fight second |
+|---|---|---|---|---|
+| LoreRim | 45.9 -> 44.5 | 95.55 -> 77.25 | -3.2% | +19.7% |
+| Vanilla | 34.6 -> 35.6 | 101.54 -> 104.85 | +2.8% | -0.5% |
+
+A round plays a fixed number of fights, so its CPU follows the per-fight column. **The gate, under 5% a step, is a gate per fight second: it is NOT met on LoreRim with the rules on.**
 
 ### 41.6 Tests
 
