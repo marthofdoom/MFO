@@ -9,11 +9,13 @@
 // sqrt / hypot / fabs -> K::; std::clamp -> Prune::ClampStd (float) or q::ClampInt; std::min -> K::Min; std::sort -> Kern::Sort (ties only between identical rows);
 // a.size() -> Kern::Count(a); a float cell number -> int through K::ToInt (x86's answer for a point no cell holds, on every side).
 // THE KERNEL ENTRY of a query that fills a list: TryCastRay (false = the crossing list refused a row: the answer is void, fail the job).
+// With SightTuning::solids the ray asks the place's real shapes instead of the mesh (kernel/KSolids.h).
 // TO CHANGE a sight rule: SightTuning (kernel/KEnv.h). A NEW QUERY: its body here, its host wrapper in iaus/EnvQuery.cpp, a dllequiv probe row.
 #include "iaus/kernel/KCore.h"
 #include "iaus/kernel/KEnv.h"
 #include "iaus/kernel/KList.h"
 #include "iaus/kernel/KPrune.h"   // Prune::ClampStd
+#include "iaus/kernel/KSolids.h"  // the ray against the real shapes (SightTuning::solids)
 
 #include <algorithm>   // std::max: constexpr, so host and device
 #include <cstddef>
@@ -223,8 +225,8 @@ namespace MFO::Iaus::Env::q {
     template <EnvContract V, ScratchContract S>
     [[nodiscard]] MFO_HD inline Sight CastRay(const V& a_v, Vec3 a_from, Vec3 a_to, S& a_s, const SightTuning& a_t, float a_endMargin) {
         Sight out;
-        const auto* const G = GridOf(a_v); if (!G || G->nx <= 0) return out;
-        const auto& g = *G;
+        const auto* const SO = a_t.solids ? SolidsOf(a_v) : nullptr;   // the real shapes, when the switch is on and the view has them
+        const auto* const G = GridOf(a_v); if (!SO && (!G || G->nx <= 0)) return out;
         const float dx = a_to.x - a_from.x, dy = a_to.y - a_from.y, dz = a_to.z - a_from.z, len2d = K::Hypot(dx, dy);
         const float len3 = K::Sqrt(dx * dx + dy * dy + dz * dz), tEnd = len3 > 1e-3f ? 1.0f - a_endMargin / len3 : 1.0f;   // past tEnd the ray is inside the target's own margin
         auto block = [&](Blocker by, float t) { if (out.clear || t < out.t) { out.clear = false; out.by = by; out.t = t; } };
@@ -241,6 +243,11 @@ namespace MFO::Iaus::Env::q {
                 const float ez = p[k]->z + u * (p[k + 1]->z - p[k]->z), rz = a_from.z + t * dz;
                 if (rz >= ez - a_t.wallBelow && rz <= ez + a_t.wallH) { block(Blocker::Door, t); break; } } }
         if (!out.clear) return out;
+        if (SO) {   // the whole truth beside the doors: no wall raised on the mesh, no floor of the mesh, no gap rule
+            SolidHit h; if (NearestSolid(*SO, a_from, a_to, tEnd, a_s.solid, h)) block(SolidInstanceOf(SO->rows[static_cast<std::size_t>(h.row)]) == kSolidLand ? Blocker::Terrain : Blocker::Solid, h.t);
+            return out;
+        }
+        const auto& g = *G;
         if (a_t.walls && len2d > 1e-3f && !a_v.walls.empty()) {
             a_s.cross.clear(); bool face = false; float faceT = 1.0f;
             WalkCells(g, a_from.x, a_from.y, a_to.x, a_to.y, [&](int c) {
@@ -281,7 +288,8 @@ namespace MFO::Iaus::Env::q {
     }
 
     // ── the kernel entry ──
-    // false = the crossing list refused a row (its capacity is ViewK::crossCap: a view that did not come from KernelViewOf). a_out is then no answer.
+    // false = the crossing list refused a row (its capacity is ViewK::crossCap: a view that did not come from KernelViewOf) or the solids' tree is deeper than its
+    // stack (a tree Env::Invalid did not see). a_out is then no answer.
     template <EnvContract V>
     [[nodiscard]] MFO_HD inline bool TryCastRay(const V& a_v, Vec3 a_from, Vec3 a_to, ScratchK& a_s, Sight& a_out, const SightTuning& a_t, float a_endMargin) {
         a_s.DropFlags();

@@ -15,6 +15,7 @@
 //                 lean on the rays"). This ray only chooses which engine rays are worth asking. In the simulator it stands
 //                 in for the engine's.
 //   BuildGrid / BuildWalls / LabelComponents   the derived tables, built once per snapshot.
+//   BuildSolids   the real shapes of a place as one tree. With SightTuning::solids (default OFF) CastRay asks it instead of the mesh.
 //
 // ONE TEXT FOR THE GPU TOO (GPU slice G5a): the plain types are kernel/KEnv.h (included here, same names), the queries' bodies are kernel/KEnvQuery.h
 // and KPath.h, templated over the view. EnvQuery.cpp and PathSearch.cpp hold the builders and one call each with the types below.
@@ -46,6 +47,9 @@ namespace MFO::Iaus::Env {
         [[nodiscard]] int CellOf(float a_x, float a_y) const;                  // -1 = outside
     };
 
+    // The solid shapes of a place, in world space, as the tree BuildSolids makes of a SolidScene (real-cover plan 1.4). Immutable once built.
+    struct Solids { std::vector<SolidNode> nodes; std::vector<SolidRow> rows; };
+
     struct View {
         std::span<const Vec3> verts;
         std::span<const Tri>  tris;
@@ -57,9 +61,11 @@ namespace MFO::Iaus::Env {
         bool          interior = true;
         bool          portalsOpen = false;     // something enabled the enable / disable portals
         std::uint64_t stamp = 0;               // changes when a door or a triangle changes: every cache keys on it
+        const Solids* solids = nullptr;        // the real shapes of the place (BuildSolids), read only with SightTuning::solids
     };
 
     [[nodiscard]] inline const Grid* GridOf(const View& a_v) { return a_v.grid; }   // the view's grid, as the templates ask for it
+    [[nodiscard]] inline const Solids* SolidsOf(const View& a_v) { return a_v.solids && !a_v.solids->nodes.empty() ? a_v.solids : nullptr; }
 
     struct Path {
         std::vector<PathPoint> pts;        // the corners after the start, the last one is the goal (or where the path ends)
@@ -88,6 +94,7 @@ namespace MFO::Iaus::Env {
         std::vector<Portal> portals;
         using Cross = WallCross;
         std::vector<Cross> cross;
+        SolidStack solid;                  // solid.full after a CastRay: that answer is void (never for a view Invalid accepted). Sticky: the reader clears it
     };
 
     // ── point location ──
@@ -126,6 +133,22 @@ namespace MFO::Iaus::Env {
     void BuildGrid(Grid& a_g, std::span<const Vec3> a_verts, std::span<const Tri> a_tris);
     void BuildWalls(std::vector<Wall>& a_out, const View& a_v, const SightTuning& a_t = kSightTuning);   // needs a_v.grid with its triangles
     void IndexWalls(Grid& a_g, std::span<const Wall> a_walls);
+    // WHAT A PLACE'S SOLIDS ARE MADE OF (tools/envextract README "Solid collision" and LAND). Plain rows: the builder knows no file format.
+    //   shape   one model's triangles in its own space, a layer each. Which layers stop a ray: kernel/KSolids.h kSightLayers, asked here.
+    //   placed  one instance of it. world = pos + Rx(-rot.x) Ry(-rot.y) Rz(-rot.z) * scale * v (SolidMatrix, proven in the engine: Load3D, 1.6.1170).
+    //   land    one exterior cell's 33 x 33 heights, h[y * 33 + x], 128 units apart, from (gridX, gridY) * 4096. quadHide: bit 0 SW, 1 SE, 2 NW, 3 NE is not drawn.
+    //           parentLand: the world takes its terrain from its parent, so its own rows are not what stands there: LEFT OUT (MFO-B1215).
+    // Animated triangles (a gate, a bridge) stop a ray where the file has them, as AnimStatic does in the game: the caller hands them in or leaves them out.
+    struct SolidTri { std::uint32_t v[3] = { 0, 0, 0 }; std::uint32_t layer = 0; };
+    struct SolidShape { std::span<const Vec3> verts; std::span<const SolidTri> tris; };
+    struct SolidPlaced { std::uint32_t shape = 0; Vec3 pos, rot; float scale = 1.0f; };
+    struct SolidLandCell { int gridX = 0, gridY = 0; std::span<const float> h; std::uint8_t quadHide = 0; bool parentLand = false; };
+    struct SolidScene { std::span<const SolidShape> shapes; std::span<const SolidPlaced> placed; std::span<const SolidLandCell> land; };
+    void SolidMatrix(const Vec3& a_rot, double (&a_m)[9]);   // row major
+    // The tree over every triangle that stops a ray, of the placed shapes (a row's instance = its index in a_s.placed) and of the terrain. Same scene, same tree.
+    // false = a row of the scene names something past its table, a height list is not 33 x 33 or a value is not finite: a_out is empty then, never half a place.
+    [[nodiscard]] bool BuildSolids(Solids& a_out, const SolidScene& a_s);
+
     // walk: joined by Walk edges only (doors count as open). weak: joined by any link. Id 0 is the largest by triangle count.
     void LabelComponents(std::span<const Tri> a_tris, std::vector<std::uint32_t>& a_walk, std::vector<std::uint32_t>& a_weak);
 

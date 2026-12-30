@@ -104,6 +104,16 @@ namespace MFO::Iaus::Env {
                 for (std::size_t c = 0; c < cells; ++c) if (g.triStart[c] > g.triStart[c + 1] || g.wallStart[c] > g.wallStart[c + 1]) return "the grid's rows are not in order";
                 for (std::uint32_t i : g.triItems) if (i >= nt) return "the grid names a triangle past the table";
                 for (std::uint32_t i : g.wallItems) if (i >= a_v.walls.size()) return "the grid names a wall past the table"; } }
+        if (const Solids* const s = SolidsOf(a_v)) {   // children after their parent (no circle), every row in one leaf's range, no deeper than the walk's stack
+            const std::size_t n = s->nodes.size(), nr = s->rows.size(); std::vector<std::uint8_t> level(n, 0);
+            for (std::size_t i = 0; i < n; ++i) { const SolidNode& o = s->nodes[i];
+                for (int k = 0; k < 3; ++k) if (!std::isfinite(o.lo[k]) || !std::isfinite(o.hi[k])) return "a solid node's box is not finite";
+                if (o.count) { if (o.at >= nr || o.count > nr - o.at) return "a solid node names a row past the table"; continue; }
+                if (o.at <= i || n < 2 || o.at > n - 2) return "a solid node names a child that is not after it";
+                if (level[i] >= kSolidStack) return "the solids' tree is deeper than its stack";
+                for (std::size_t c = o.at; c < std::size_t{ o.at } + 2; ++c) level[c] = std::max<std::uint8_t>(level[c], static_cast<std::uint8_t>(level[i] + 1)); }
+            for (const SolidRow& r : s->rows) for (const Vec3* p : { &r.a, &r.b, &r.c }) if (!std::isfinite(p->x) || !std::isfinite(p->y) || !std::isfinite(p->z)) return "a solid row is not finite";
+        }
         return nullptr;
     }
 
@@ -137,6 +147,71 @@ namespace MFO::Iaus::Env {
         }
     }
 
+    void SolidMatrix(const Vec3& a_rot, double (&m)[9]) {
+        const double cx = std::cos(static_cast<double>(a_rot.x)), sx = std::sin(static_cast<double>(a_rot.x)), cy = std::cos(static_cast<double>(a_rot.y)), sy = std::sin(static_cast<double>(a_rot.y)), cz = std::cos(static_cast<double>(a_rot.z)), sz = std::sin(static_cast<double>(a_rot.z));
+        m[0] = cz * cy;                m[1] = sz * cy;                m[2] = -sy;
+        m[3] = cz * sy * sx - sz * cx; m[4] = sz * sy * sx + cz * cx; m[5] = cy * sx;
+        m[6] = cz * sy * cx + sz * sx; m[7] = sz * sy * cx - cz * sx; m[8] = cy * cx;
+    }
+
+    bool BuildSolids(Solids& a_out, const SolidScene& a_s) {
+        a_out = Solids{};
+        const auto finite = [](const Vec3& p) { return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z); };
+        std::vector<SolidRow> rows; std::vector<Vec3> world;
+        // 1. the placed shapes, in world space
+        if (a_s.placed.size() >= kSolidLand) return false;
+        for (std::size_t i = 0; i < a_s.placed.size(); ++i) {
+            const SolidPlaced& in = a_s.placed[i]; if (in.shape >= a_s.shapes.size() || !finite(in.pos) || !finite(in.rot) || !std::isfinite(in.scale)) return false;
+            const SolidShape& sh = a_s.shapes[in.shape]; double m[9]; SolidMatrix(in.rot, m); world.clear();
+            for (const Vec3& v : sh.verts) { const double x = static_cast<double>(v.x) * in.scale, y = static_cast<double>(v.y) * in.scale, z = static_cast<double>(v.z) * in.scale;
+                world.push_back({ static_cast<float>(in.pos.x + m[0] * x + m[1] * y + m[2] * z), static_cast<float>(in.pos.y + m[3] * x + m[4] * y + m[5] * z), static_cast<float>(in.pos.z + m[6] * x + m[7] * y + m[8] * z) });
+                if (!finite(world.back())) return false; }
+            for (const SolidTri& t : sh.tris) {
+                if (t.v[0] >= world.size() || t.v[1] >= world.size() || t.v[2] >= world.size()) return false;
+                if (StopsSight(t.layer)) rows.push_back({ world[t.v[0]], world[t.v[1]], world[t.v[2]], t.layer | static_cast<std::uint32_t>(i) << 8 });
+            }
+        }
+        // 2. the terrain: two triangles a quad, split from its south west corner to its north east one
+        for (const SolidLandCell& l : a_s.land) {
+            if (l.parentLand) continue;
+            if (l.h.size() != 33 * 33) return false;
+            for (const float h : l.h) if (!std::isfinite(h)) return false;
+            const auto at = [&](int x, int y) { return Vec3{ static_cast<float>(l.gridX * 4096 + x * 128), static_cast<float>(l.gridY * 4096 + y * 128), l.h[static_cast<std::size_t>(y * 33 + x)] }; };
+            for (int y = 0; y < 32; ++y) for (int x = 0; x < 32; ++x) {
+                if ((l.quadHide >> ((y >= 16 ? 2 : 0) + (x >= 16 ? 1 : 0))) & 1) continue;
+                const Vec3 a = at(x, y), b = at(x + 1, y), c = at(x + 1, y + 1), d = at(x, y + 1); const std::uint32_t what = kLandLayer | kSolidLand << 8;
+                rows.push_back({ a, b, c, what }); rows.push_back({ a, c, d, what });
+            }
+        }
+        if (rows.empty()) return true;
+        if (rows.size() > 0x7FFFFFFFu) return false;   // a hit names its row in 31 bits
+        // 3. the tree: halves at the median of the longest axis of the rows' middles, until a leaf holds four. The order is total (middle, then row number), so the halves
+        //    are the same sets with any library's nth_element, and a leaf keeps its rows in their own order: same scene, same tree.
+        std::vector<Vec3> mid(rows.size()); for (std::size_t i = 0; i < rows.size(); ++i) { const SolidRow& r = rows[i]; mid[i] = { (r.a.x + r.b.x + r.c.x) / 3.0f, (r.a.y + r.b.y + r.c.y) / 3.0f, (r.a.z + r.b.z + r.c.z) / 3.0f }; }
+        std::vector<std::uint32_t> order(rows.size()); std::iota(order.begin(), order.end(), 0u);
+        struct Job { std::uint32_t node, from, to; };
+        std::vector<Job> jobs{ { 0, 0, static_cast<std::uint32_t>(rows.size()) } }; a_out.nodes.reserve(rows.size()); a_out.nodes.emplace_back();
+        while (!jobs.empty()) {
+            const Job j = jobs.back(); jobs.pop_back(); const auto first = order.begin() + j.from, last = order.begin() + j.to; SolidNode n{};
+            if (j.to - j.from <= 4) { std::sort(first, last); n.at = j.from; n.count = j.to - j.from; a_out.nodes[j.node] = n; continue; }
+            Vec3 lo = mid[*first], hi = lo; for (auto i = first; i != last; ++i) { const Vec3& c = mid[*i]; lo = { std::min(lo.x, c.x), std::min(lo.y, c.y), std::min(lo.z, c.z) }; hi = { std::max(hi.x, c.x), std::max(hi.y, c.y), std::max(hi.z, c.z) }; }
+            const float ex = hi.x - lo.x, ey = hi.y - lo.y, ez = hi.z - lo.z; float Vec3::* const axis = ex >= ey && ex >= ez ? &Vec3::x : ey >= ez ? &Vec3::y : &Vec3::z;
+            const std::uint32_t half = j.from + (j.to - j.from) / 2;
+            std::nth_element(first, order.begin() + half, last, [&](std::uint32_t a, std::uint32_t b) { const float u = mid[a].*axis, v = mid[b].*axis; return u < v || (u == v && a < b); });
+            n.at = static_cast<std::uint32_t>(a_out.nodes.size()); n.count = 0; a_out.nodes[j.node] = n; a_out.nodes.emplace_back(); a_out.nodes.emplace_back();
+            jobs.push_back({ n.at + 1, half, j.to }); jobs.push_back({ n.at, j.from, half });
+        }
+        a_out.rows.reserve(rows.size()); for (const std::uint32_t i : order) a_out.rows.push_back(rows[i]);
+        // 4. the boxes, from the leaves up (a child stands after its parent)
+        for (std::size_t i = a_out.nodes.size(); i-- > 0;) { SolidNode& n = a_out.nodes[i];
+            for (int k = 0; k < 3; ++k) { n.lo[k] = 1e30f; n.hi[k] = -1e30f; }
+            const auto grow = [&](const float (&lo)[3], const float (&hi)[3]) { for (int k = 0; k < 3; ++k) { n.lo[k] = std::min(n.lo[k], lo[k]); n.hi[k] = std::max(n.hi[k], hi[k]); } };
+            if (n.count) for (std::uint32_t r = n.at; r < n.at + n.count; ++r) { float lo[3], hi[3]; q::SolidBox(a_out.rows[r], lo, hi); grow(lo, hi); }
+            else for (std::uint32_t c = n.at; c < n.at + 2; ++c) grow(a_out.nodes[c].lo, a_out.nodes[c].hi); }
+        a_out.nodes.shrink_to_fit();
+        return true;
+    }
+
     void LabelComponents(std::span<const Tri> a_tris, std::vector<std::uint32_t>& a_walk, std::vector<std::uint32_t>& a_weak) {
         const std::size_t n = a_tris.size();
         auto label = [&](bool weak, std::vector<std::uint32_t>& out) {
@@ -159,6 +234,7 @@ namespace MFO::Iaus::Env {
         ViewK k;
         k.verts = span(a_v.verts); k.tris = span(a_v.tris); k.doors = span(a_v.doors); k.walls = span(a_v.walls); k.weak = span(a_v.weak); k.walk = span(a_v.walk);
         k.interior = a_v.interior; k.portalsOpen = a_v.portalsOpen; k.stamp = a_v.stamp;
+        if (const Solids* const s = SolidsOf(a_v)) { k.solids.nodes = span(s->nodes); k.solids.rows = span(s->rows); }
         if (!a_v.grid || a_v.grid->nx <= 0) return k;
         const Grid& g = *a_v.grid;
         k.grid.x0 = g.x0; k.grid.y0 = g.y0; k.grid.cell = g.cell; k.grid.nx = g.nx; k.grid.ny = g.ny;

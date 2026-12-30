@@ -95,6 +95,8 @@ namespace MFO::Iaus::Env {
         float cliffMaxH    = 4000.0f;  // a higher floor farther up than this is not this edge's cliff
         bool  terrain      = true;     // rays are also tested against the mesh's own triangles (a ridge, a floor above)
         bool  walls        = true;
+        bool  solids       = false;    // THE REAL SHAPES (real-cover plan 1.5): on a view that has them (SolidsOf) they and the terrain are the whole truth. The mesh's
+                                       // walls and floors, gapU, gapExteriorU, terrain and walls are then not read, wallH and wallBelow only for a closed door
     };
     inline constexpr SightTuning kSightTuning{};
 
@@ -106,7 +108,7 @@ namespace MFO::Iaus::Env {
     struct Walk { Vec3 end; std::int32_t tri = -1; bool reached = false; Edge hit = Edge::Wall; std::int32_t hitTri = -1; std::int8_t hitEdge = -1; std::int32_t door = -1; float zMiss = 0.0f;
                   [[nodiscard]] MFO_HD bool At(float a_tol = 16.0f) const { return reached && zMiss <= a_tol && zMiss >= -a_tol; } };
 
-    enum class Blocker : std::uint8_t { None = 0, Wall, Face, Terrain, Door };
+    enum class Blocker : std::uint8_t { None = 0, Wall, Face, Terrain, Door, Solid };   // Solid: a placed object's own shape. With SightTuning::solids Terrain is the LAND
     struct Sight { bool clear = true; Blocker by = Blocker::None; float t = 1.0f; };
 
     // The search memory's rows (Scratch::Node, Step, Portal and Cross on the host).
@@ -114,6 +116,18 @@ namespace MFO::Iaus::Env {
     struct CorridorStep { std::int32_t tri; std::int8_t edge; };   // edge = the edge of the PREVIOUS triangle he came through
     struct FunnelPortal { Vec3 l, r; std::int32_t tri; };
     struct WallCross { float t; bool leaving; };
+
+    // THE SOLID SHAPES OF A PLACE (real-cover plan 1.4): world space triangles in the leaves of one bounding volume tree. Built by Env::BuildSolids (iaus/EnvQuery.cpp),
+    // walked only by kernel/KSolids.h, which also holds the list of the layers that stop a ray.
+    //   node: its box holds every row below it (each grown by kSolidPad). count 0: two children, at `at` and `at` + 1. Else a leaf: the rows `at` .. `at` + count - 1.
+    //   row:  the three corners, and what: the collision layer (low 8 bits) and the placed instance's number (the 24 above; kSolidLand = terrain).
+    struct SolidNode { float lo[3]; std::uint32_t at; float hi[3]; std::uint32_t count; };
+    struct SolidRow { Vec3 a, b, c; std::uint32_t what; };
+    static_assert(sizeof(SolidNode) == 32 && sizeof(SolidRow) == 40, "the solid rows' layout");
+    inline constexpr std::uint32_t kSolidLand = 0xFFFFFF;
+    inline constexpr int kSolidStack = 48;   // nodes put off at once: one a level at most, and the builder's median split gives some 20 levels for a million rows (Env::Invalid checks it)
+    // A walk's own memory. full: a tree deeper than the stack was cut short, the answer is void (ScratchK::Overflowed; on the host, Scratch::solid.full).
+    struct SolidStack { std::uint32_t at[kSolidStack]; int n = 0; bool full = false; };
 
 }
 
@@ -124,6 +138,8 @@ namespace MFO::Iaus::Env {
         float x0 = 0.0f, y0 = 0.0f, cell = 256.0f; int nx = 0, ny = 0;
         Kern::KSpan<const std::uint32_t> triStart, triItems, wallStart, wallItems;   // Grid's rows: start has nx * ny + 1 entries
     };
+
+    struct SolidsK { Kern::KSpan<const SolidNode> nodes; Kern::KSpan<const SolidRow> rows; };
 
     struct ViewK {
         Kern::KSpan<const Vec3> verts;
@@ -140,8 +156,10 @@ namespace MFO::Iaus::Env {
         Kern::KSpan<const Vec3> cen;           // G5b: a triangle's centre, its edge lengths in and out, the vertices on a wall
         Kern::KSpan<const float[3]> in, out;
         Kern::KSpan<const std::uint8_t> wallVert;
+        SolidsK       solids;                  // no nodes = the view has none (View::solids null). WHO COPIES A VIEW'S ROWS ELSEWHERE copies these too
     };
     [[nodiscard]] MFO_HD inline const GridK* GridOf(const ViewK& a_v) { return a_v.grid.nx > 0 ? &a_v.grid : nullptr; }
+    [[nodiscard]] MFO_HD inline const SolidsK* SolidsOf(const ViewK& a_v) { return a_v.solids.nodes.empty() ? nullptr : &a_v.solids; }
 
     struct PathQueryK { Vec3 from, to; std::int32_t fromTri = -1, toTri = -1; Walker who; Kern::KSpan<const float> avoid{}; };
 
@@ -167,11 +185,12 @@ namespace MFO::Iaus::Env {
         Kern::SpanVec<CorridorStep> corridor;
         Kern::SpanVec<FunnelPortal> portals;
         Kern::SpanVec<WallCross> cross;
+        SolidStack solid;
         [[nodiscard]] MFO_HD bool Overflowed() const {
-            return g.overflow || parent.overflow || state.overflow || mark.overflow || entry.overflow || heap.overflow || corridor.overflow || portals.overflow || cross.overflow;
+            return g.overflow || parent.overflow || state.overflow || mark.overflow || entry.overflow || heap.overflow || corridor.overflow || portals.overflow || cross.overflow || solid.full;
         }
         MFO_HD void DropFlags() {   // a new query's answer is its own
-            g.overflow = parent.overflow = state.overflow = mark.overflow = entry.overflow = heap.overflow = corridor.overflow = portals.overflow = cross.overflow = false;
+            g.overflow = parent.overflow = state.overflow = mark.overflow = entry.overflow = heap.overflow = corridor.overflow = portals.overflow = cross.overflow = solid.full = false;
         }
     };
 
@@ -194,13 +213,16 @@ namespace MFO::Iaus::Env {
         requires EnvListOf<decltype(g.triStart), std::uint32_t> && EnvListOf<decltype(g.triItems), std::uint32_t>;
         requires EnvListOf<decltype(g.wallStart), std::uint32_t> && EnvListOf<decltype(g.wallItems), std::uint32_t>;
     };
-    // View / ViewK. GridOf(v): a pointer to its grid, null when it has none.
+    template <class S>
+    concept SolidsContract = requires(const S& s) { requires EnvListOf<decltype(s.nodes), SolidNode> && EnvListOf<decltype(s.rows), SolidRow>; };
+    // View / ViewK. GridOf(v): a pointer to its grid, null when it has none. SolidsOf(v): the same for its solid shapes.
     template <class V>
     concept EnvContract = requires(const V& v) {
         requires EnvListOf<decltype(v.verts), Vec3> && EnvListOf<decltype(v.tris), Tri> && EnvListOf<decltype(v.doors), Door> && EnvListOf<decltype(v.walls), Wall>;
         requires EnvListOf<decltype(v.weak), std::uint32_t> && EnvListOf<decltype(v.walk), std::uint32_t>;
         { v.interior } -> std::convertible_to<bool>; { v.portalsOpen } -> std::convertible_to<bool>; { v.stamp } -> std::convertible_to<std::uint64_t>;
         requires GridContract<std::remove_cvref_t<decltype(*GridOf(v))>>;
+        requires SolidsContract<std::remove_cvref_t<decltype(*SolidsOf(v))>>;
     };
     template <class Q>
     concept PathQueryContract = requires(const Q& q) {
@@ -219,6 +241,7 @@ namespace MFO::Iaus::Env {
         requires EnvGrowsBy<decltype(s.heap), SearchNode> && EnvGrowsBy<decltype(s.corridor), CorridorStep> && EnvGrowsBy<decltype(s.portals), FunnelPortal>;
         requires EnvGrowsBy<decltype(s.cross), WallCross>;
         { s.gen } -> std::same_as<std::uint32_t&>;
+        { s.solid } -> std::same_as<SolidStack&>;
     };
     template <class P>
     concept PathContract = requires(P& p) {
