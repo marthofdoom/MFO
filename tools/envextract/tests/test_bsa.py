@@ -81,4 +81,20 @@ class Order(unittest.TestCase):
             self.assertEqual(len(s.errors), 1); self.assertIsNone(s.open_model('a.nif'))
 
 
+@unittest.skipIf(lz4 is None, 'lz4 not installed')
+class Reported(unittest.TestCase):
+    def test_a_folder_that_cannot_be_listed_is_reported(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            put(os.path.join(tmp, 'file'), b'x')
+            s = bsa.Source([os.path.join(tmp, 'overwrite'), os.path.join(tmp, 'gone mod'), os.path.join(tmp, 'file')], [])
+            self.assertEqual([os.path.basename(p) for p, _m in s.errors], ['gone mod', 'file'])      # MO2 makes overwrite only on demand
+
+    def test_an_ini_without_archive_lists_is_reported(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            Order.build(self, tmp)
+            put(os.path.join(tmp, 'profiles', 'P', 'skyrim.ini'), '[General]\n')
+            s = bsa.Source.for_list(tmp, 'P')
+            self.assertEqual(len(s.errors), 1); self.assertIn('Archive', s.errors[0][1])
+
+
 if __name__ == '__main__': unittest.main()

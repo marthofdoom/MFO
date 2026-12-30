@@ -23,6 +23,7 @@ def box_nif(lo, hi, layer=1, motion=5):
 
 MODELS = {
     'wall.nif': box_nif((0, -10, 0), (200, 10, 300)),      # reaches +x only: the rotation shows
+    'odd.nif': box_nif((5, 10, 20), (200, 90, 300)),       # symmetric in no axis: a transposed matrix moves its box
     'rock.nif': box_nif((-50, -50, 0), (50, 50, 100)),
     'pebble.nif': box_nif((-10, -10, 0), (10, 10, 20)),     # 20 u: under the limit
     'step.nif': box_nif((-15, -15, 0), (15, 15, 30)),       # 30 u: over it
@@ -171,7 +172,7 @@ def mover(z, points=((0, 0, 0), (300, 0, 0)), flags=0x48, kind=1, static_too=Fal
               ('bhkCollisionObject', N.collision(3)), ('bhkRigidBody', N.body(7, 2, motion=4)),
               ('NiTransformController', N.controller(5, flags)), ('NiTransformInterpolator', N.interpolator(6)),
               ('NiTransformData', N.transform_data(points, kind)), ('bhkBoxShape', N.box((half, half, half)))]
-    if static_too: blocks += [('NiNode', N.node(coll=9)), ('bhkCollisionObject', N.collision(10)), ('bhkRigidBody', N.body(7, 1))]
+    if static_too: blocks += [('NiNode', N.node(coll=9, t=(0, 0, z))), ('bhkCollisionObject', N.collision(10)), ('bhkRigidBody', N.body(7, 1))]
     return N.nif(blocks)
 
 
@@ -203,7 +204,7 @@ class Files(Base):
         sc = scan.scan_set(order, {n: os.path.join(d, n) for n in order}, procs=1, log=lambda *a: None)
         unit = ('i', next(iter(sc['cells']))); by = library.ref_features(sc, {unit: {}}, 256.0)
         sc['bases'][200] = ('STAT', 'rock', None, 'rock.nif'); put(sc, 0x2000, 200, cell=unit[1], pos=(50, 50, 0))
-        sc['bases'][201] = ('STAT', 'wall', None, 'wall.nif'); put(sc, (1 << 24) | 0x2001, 201, cell=unit[1], rot=(0.1, 0.2, 0.3))
+        sc['bases'][201] = ('STAT', 'odd', None, 'odd.nif'); put(sc, (1 << 24) | 0x2001, 201, cell=unit[1], rot=(0.1, 0.2, 0.3))
         groups = {unit: list(sc['navm'])}
         plain = os.path.join(self.tmp.name, 'plain.mfoenv'); full = os.path.join(self.tmp.name, 'full.mfoenv')
         export.export(sc, unit, groups, by, 'interior_small', {}, plain, 'T')

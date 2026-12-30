@@ -254,6 +254,7 @@ class _Reader:
         are not all one point.  (A NiControllerManager's sequences are played by the game's state and do not count.)"""
         try:
             head = self.cur(i); head.i32(); head.refs(); ci = head.i32()
+            if not 0 <= ci < len(self.blocks): return False        # none, or a child that is no scene object at all
             seen = set()
             while ci != -1 and ci not in seen:
                 seen.add(ci)
