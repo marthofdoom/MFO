@@ -895,6 +895,20 @@ namespace {
                 Prune::FoeIn pcs; pcs.id = 2; pcs.dist = 100.0f; pcs.onCompanion = true; pcs.onDyingPlayer = true;
                 Check(Prune::TopFoes({ cur, pcs }, 1) == std::vector<std::size_t>{ 1 }, "one place left: it goes to the foe on the dying player");
             }
+            // past the chase cap (noApproach): the archer on a dying player ranks with the near foes, so a drawn bow can shoot him (MFO-B1170)
+            const auto archer = [&](float hp, float loss) {
+                Snapshot s = world({ { 100, me }, { 200, me }, { 300, me }, { 400, me }, { 500, me }, { 2000, kPc } }, 0, hp, loss);
+                s.drawn = PostureKind::Bow; s.meleeInRightHand = false; s.foes[5].noApproach = true;
+                std::pair<bool, bool> named{ false, false };   // shot at, cast at
+                for (const auto& c : Generate(s, g, t).actions) {
+                    if (c.target != 0x3B505) continue;
+                    named.first = named.first || c.family == Family::Attack;
+                    named.second = named.second || c.family == Family::CastOffense;
+                }
+                return named;
+            };
+            Check(archer(0.2f, 10.0f) == std::pair{ true, false } && !archer(1.0f, 0.0f).first,
+                  "past the chase cap on a dying player: five near foes do not cut him, the bow can shoot him, no spell goes there; player well, he is cut");
             // 3. the same two worlds with the player well: the lists of 576e9e70, the same foes in the same order
             const auto wellOne = listed(world(one, 2, 1.0f, 0.0f)), wellTwo = crowd(1.0f, 0.0f);
             Check(wellOne == std::vector<std::uint32_t>{ 0x3B500, 0x3B501, 0x3B502, 0x3B503, 0x3B504 },

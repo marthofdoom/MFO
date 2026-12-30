@@ -1447,10 +1447,11 @@ namespace MFO::Iaus::GenK {
         }
         x.foeCount = static_cast<int>(foes.size());   // klint-allow(list-size): a GenList (std::size_t on the host's vector and on the kernel's lists), not a contracted member
         {   // 11-17: foes kept past the chase cap (noApproach: threat / detection reads, a bow's shots) rank AFTER every eligible foe, so a far foe
-            // that targets him (onMe) cannot crowd a near one out of the top five.
+            // that targets him (onMe) cannot crowd a near one out of the top five. Not the foe on a dying player: he ranks with the near ones
+            // (MFO-B1170, an archer's shot at him) and stays noApproach, so no walk and no cast.
             Rels relNear = ScratchList<Rels, Kernel::GenSlot::RelNear>(out), relFar = ScratchList<Rels, Kernel::GenSlot::RelFar>(out);
             Idxs idxNear = ScratchList<Idxs, Kernel::GenSlot::IdxNear>(out), idxFar = ScratchList<Idxs, Kernel::GenSlot::IdxFar>(out);
-            for (std::size_t i = 0; i < foes.size(); ++i) (foes[i]->noApproach ? relFar : relNear).push_back(rel[i]), (foes[i]->noApproach ? idxFar : idxNear).push_back(i);   // klint-allow(list-size): a GenList (std::size_t on the host's vector and on the kernel's lists), not a contracted member
+            for (std::size_t i = 0; i < foes.size(); ++i) { const bool far = foes[i]->noApproach && !rel[i].onDyingPlayer; (far ? relFar : relNear).push_back(rel[i]), (far ? idxFar : idxNear).push_back(i); }   // klint-allow(list-size): a GenList (std::size_t on the host's vector and on the kernel's lists), not a contracted member
             for (const std::size_t i : Kernel::TopFoesOf(relNear)) x.top.push_back(foes[idxNear[i]]);
             if (x.top.size() < Prune::kTopFoes)   // klint-allow(list-size): a GenList (std::size_t on the host's vector and on the kernel's lists), not a contracted member
                 for (const std::size_t i : Kernel::TopFoesOf(relFar, Prune::kTopFoes - x.top.size())) x.top.push_back(foes[idxFar[i]]);   // klint-allow(list-size): a GenList (std::size_t on the host's vector and on the kernel's lists), not a contracted member
