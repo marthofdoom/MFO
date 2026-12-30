@@ -5500,6 +5500,8 @@ SEEN: Adelinda's Bound Bow charge broke at 0.86 of 1.00 s with a mudcrab's power
 The already-active early returns of ApplySelfEffect and ApplyTargetEffect bill nothing for the beat, so a long hold is undercharged. Bill the beat's seconds through B1192's helper.
 
 ### MFO-B1192 CODE DONE (05e3ab97, 2026-12-30), field pending: `magicka.direct` judges it on the next Deck session
+2026-12-30 field: its FAIL was a test with no channel (heal streams released as heal-full in the tick that made them; `_agentlogs/mfo/magicka-diagnosis-1230.md`). The two leaks it
+showed (start on a full recipient, stream cut inside the prepaid second) are fixed on `fix/magicka-streams` and the test rebuilt; still field pending.
 
 ### MFO-B1197 SEV-4 (review-magicka-share-2.md A, against 05e3ab97) AUTO plus a stream of the same form undercharges by E a second
 `cast/Auto.cpp:195`: while an AUTO fan and a stream of the same concentration spell both run, both leave out the engine's share. Needs two active rows with that spell. Fix: record

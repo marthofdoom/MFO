@@ -5090,6 +5090,15 @@ static void SelfTestJudgeRows() {
         row(J::JudgePaid(true, false, 0.97f * E * T, T, P, E, 100.0f) == J::Paid::Pass &&
                 J::JudgePaid(true, false, 0.0f, T, P, E, 100.0f) == J::Paid::Fail,
             "magicka: concentration with no hand deduction drains E a second");
+        const auto cut = [&](float a_unused) {   // e-cut: released at 0.5 s with him full
+            return J::JudgePaid(true, true, OwedRate(P, E, true) + E * 0.5f + MFO::CostParity::SettleTake(0.0f, 0.0f, E, a_unused),
+                                1.0f, P, E, 100.0f);
+        };
+        row(cut(0.5f) == J::Paid::Pass, "magicka: a stream cut inside its first second, with the unused rest: PASS");
+        row(cut(0.0f) == J::Paid::Fail, "magicka PLANTED no unused rest on a cut stream: FAIL");
+        row(J::JudgeNoCast(true, 0.0f) == J::Paid::Pass, "magicka: a full recipient, no cast and nothing taken: PASS");
+        row(J::JudgeNoCast(false, OwedRate(P, E, true)) == J::Paid::Fail && J::JudgeNoCast(true, OwedRate(P, E, true)) == J::Paid::Fail,
+            "magicka PLANTED a stream started on a full recipient takes P - E: FAIL");
         row(J::JudgePaid(true, true, P * T, 0.0f, P, E, 100.0f) == J::Paid::Retry &&
                 J::JudgePaid(true, true, P * T, T, P, E, 0.0f) == J::Paid::Retry,
             "magicka: nothing cast, or the pool ran out: RETRY");
@@ -5507,6 +5516,15 @@ namespace {
               "the ratio is never applied below 1");
         Check(OwedRate(13.0f, 5.0f, true) == 8.0f && OwedRate(13.0f, 5.0f, false) == 13.0f,
               "owed: the difference on a live channel, the full price without one");
+        {   // a stream that ends inside its prepaid first second still costs P for it; after that P x the seconds
+            constexpr float P = 13.69f, E = 5.81f;
+            const auto near = [](float a_a, float a_b) { return std::fabs(a_a - a_b) < 1e-3f; };
+            const float first = OwedRate(P, E, true);
+            for (const float T : { 0.0f, 0.25f, 1.0f })   // MFO's beat + the engine's E x T + the settle
+                Check(near(first + E * T + SettleTake(first, 0.0f, E, 1.0f - T), P), "settle: released inside the first second, the total is P");
+            Check(near(first + E * 3.0f + SettleTake(first, 2.0f, E, 0.0f), 3.0f * P), "settle: at 3 s the total is P x 3");
+            Check(SettleTake(P, 0.0f, 0.0f, 0.75f) == 0.0f, "settle: no channel (the beat took P) adds nothing");
+        }
         Check(OwedRate(5.0f, 5.0f, true) == 0.0f && OwedRate(4.0f, 5.0f, true) == 0.0f && OwedRate(5.0f, 5.0f, false) == 5.0f,
               "owed: nothing on a live channel when the engine takes the price or more");
         // one channel, one stream (review F3): spell 1, its delivery proxy 2

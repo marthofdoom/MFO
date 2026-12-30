@@ -443,14 +443,25 @@ namespace MFO::Actuation {
             return std::max(0.0f, std::chrono::duration<float>(ranTo - a_paidThrough).count());
         }
 
+        // Seconds of the prepaid first second a stream released at a_now never ran
+        // (only the first beat leaves paidThrough ahead of now). 0 when untimed or
+        // never applied.
+        float UnusedPrepaidSec(bool a_timed, SelfClock::time_point a_paidThrough, SelfClock::time_point a_now) {
+            if (!a_timed || a_paidThrough == SelfClock::time_point{}) return 0.0f;
+            return std::max(0.0f, std::chrono::duration<float>(a_paidThrough - a_now).count());
+        }
+
         // Post the release-time SETTLE deduct (main thread, like every other
-        // deduct on this road): a_sec x the rate MFO still owes a second, clamped to
-        // the live pool (#6). a_reason / a_road are string literals (static
+        // deduct on this road): a_sec x the rate MFO still owes a second, plus
+        // a_unusedSec x the engine's share the stream's last beat left out (that
+        // part of the prepaid second never ran, so the engine never took it), one
+        // clamp to the live pool (#6). a_reason / a_road are string literals (static
         // storage), safe to carry across the post.
-        void PostSettle(RE::FormID a_casterID, RE::FormID a_spellID, float a_sec,
+        void PostSettle(RE::FormID a_casterID, RE::FormID a_spellID, float a_sec, float a_unusedSec,
                         const char* a_road, const char* a_reason, bool a_targetStream) {
-            if (a_sec <= 0.0f) return;
-            MainThread::Post([a_casterID, a_spellID, a_sec, a_road, a_reason, a_targetStream] {
+            if (a_sec <= 0.0f && a_unusedSec <= 0.0f) return;
+            MainThread::Post([a_casterID, a_spellID, a_sec, a_unusedSec, a_road, a_reason, a_targetStream] {
+                const float share = CostParity::TakeShare(a_casterID, a_spellID);
                 auto* caster = RE::TESForm::LookupByID<RE::Actor>(a_casterID);
                 auto* sp     = RE::TESForm::LookupByID<RE::SpellItem>(a_spellID);
                 if (!caster || !sp) return;
@@ -461,17 +472,18 @@ namespace MFO::Actuation {
                 CostParity::DirectRate rate;
                 const RE::FormID proxy = a_targetStream ? ConcProxy::FormForOwner(a_casterID, a_spellID) : 0;   // a self stream casts sp
                 const float owed   = CostParity::DirectOwed(caster, sp, proxy, true, &rate);
-                const float spend  = std::clamp(owed * a_sec, 0.0f, std::max(0.0f, before));
+                const float spend  = std::clamp(CostParity::SettleTake(owed, a_sec, share, a_unusedSec), 0.0f, std::max(0.0f, before));
                 if (spend > 0.0f)
                     avo->RestoreActorValue(RE::ACTOR_VALUE_MODIFIER::kDamage,
                                            RE::ActorValue::kMagicka, -spend);
 #ifdef MFO_DEV_SELFTEST
-                CostParity::DevNoteSpent(a_casterID, a_spellID, rate, spend, a_sec);
+                CostParity::DevNoteSpent(a_casterID, a_spellID, rate, spend, a_sec, a_reason);
 #endif
                 const float after = avo->GetActorValue(RE::ActorValue::kMagicka);
                 spdlog::info("[cast] {:08X} {} SETTLE ({}) spell {:08X} -- price {:.1f}/s, engine takes {:.1f}/s, MFO owes "
-                             "{:.1f}/s x {:.2f}s, magicka {:.0f}->{:.0f} (spent {:.1f})",
-                             a_casterID, a_road, a_reason, a_spellID, rate.price, rate.engine, rate.owed, a_sec, before, after, spend);
+                             "{:.1f}/s x {:.2f}s, unused prepaid {:.2f}s x {:.1f} = {:.1f}, magicka {:.0f}->{:.0f} (spent {:.1f})",
+                             a_casterID, a_road, a_reason, a_spellID, rate.price, rate.engine, rate.owed, a_sec, a_unusedSec, share,
+                             share * a_unusedSec, before, after, spend);
             });
         }
 
@@ -485,6 +497,7 @@ namespace MFO::Actuation {
                 auto* a  = RE::TESForm::LookupByID<RE::Actor>(a_id);
                 auto* sp = RE::TESForm::LookupByID<RE::SpellItem>(a_spellID);
                 if (!a || !sp) return;
+                CostParity::TakeShare(a_id, a_spellID);   // a beat refused or NOT LANDED below leaves no share for the settle
                 // CAN HE ACT (fix/mfo-can-act)? Re-checked HERE, right before the
                 // apply: the worker decided a frame or more ago and he may have gone
                 // down since. Refused = no cast, no magicka, logged once.
@@ -572,6 +585,7 @@ namespace MFO::Actuation {
                 }
                 CostParity::DirectRate rate;
                 const float owed  = CostParity::DirectOwed(a, sp, 0, true, &rate);
+                CostParity::NoteShare(a_id, a_spellID, rate.price - rate.owed);
                 // #6: clamp to the current pool so a deduct never drives magicka
                 // negative (AUTO/self validate cost against ONE worker snapshot).
                 // CHARGE FOR TIME: a_chargeSec seconds of the per-second rate.
@@ -657,6 +671,7 @@ namespace MFO::Actuation {
                 auto* tgt    = RE::TESForm::LookupByID<RE::Actor>(a_targetID);
                 auto* sp     = RE::TESForm::LookupByID<RE::SpellItem>(a_spellID);
                 if (!caster || !tgt || !sp) return;
+                CostParity::TakeShare(a_casterID, a_spellID);   // a beat refused or NOT LANDED below leaves no share for the settle
                 // fix/mfo-can-act: re-check the CASTER (he may have gone down since the
                 // worker decided) and, for a heal, its normal reach + a synchronous LoS
                 // measure. Either refusal = no cast, no magicka.
@@ -783,6 +798,7 @@ namespace MFO::Actuation {
                 // clamped, never negative.
                 CostParity::DirectRate rate;
                 const float owed  = CostParity::DirectOwed(caster, sp, castForm != sp ? castForm->GetFormID() : 0, true, &rate);
+                CostParity::NoteShare(a_casterID, a_spellID, rate.price - rate.owed);
                 const float spend = avo ? std::clamp(owed * a_chargeSec, 0.0f, std::max(0.0f, before)) : 0.0f;
                 if (avo && spend > 0.0f)
                     avo->RestoreActorValue(RE::ACTOR_VALUE_MODIFIER::kDamage,
@@ -951,6 +967,7 @@ namespace MFO::Actuation {
                 PostSettle(a_follower, it->second.spell,
                            SettleSec(it->second.timed, it->second.paidThrough, it->second.lastApply,
                                      it->second.window, now),
+                           UnusedPrepaidSec(it->second.timed, it->second.paidThrough, now),
                            "self-stream", "road-switch", false);
                 SelfCastEndActor(a_follower, it->second.spell);
                 g_selfCast.erase(it);
@@ -963,6 +980,7 @@ namespace MFO::Actuation {
             PostSettle(a_follower, it->second.spell,
                        SettleSec(it->second.timed, it->second.paidThrough, it->second.lastApply,
                                  it->second.window, now),
+                       UnusedPrepaidSec(it->second.timed, it->second.paidThrough, now),
                        "stream", "road-switch", true);
             TargetCastEndActor(it->second.target, it->second.spell, a_follower);
             g_targetCast.erase(it);
