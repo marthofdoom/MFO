@@ -44,6 +44,12 @@ namespace MFO::Eval {
         // the list allows). Read only by the summon roads (CastSummonOnce's a_want, Fire's g_firingSummonWant). 1 = one per
         // spell, the behaviour before the count. An IAUS choice leaves it 1 (marth 2026-12-08, Q4). Runtime-only.
         std::uint8_t summonWant = 1;
+
+        // act.exploit: why the row found nothing to use (scheduler/ExploitRow.cpp); Fire passes the row over with it. Runtime-only.
+        std::string note;
+        // act.exploit: the spell of the SAME row whose claim this choice takes the place of. Set only by scheduler/ExploitRow.cpp, read only by Fire
+        // (act.cast_target, act.equip_silver), which releases it at the last moment before the choice acts. 0 = nothing (every other choice). Runtime-only.
+        RE::FormID  displaces = 0;
     };
 
     // Scan ONE of a_follower's tables top-down; first true condition wins.

@@ -81,7 +81,7 @@ namespace MFO::SelfTest {
         const auto it = g_runRows.find(a_follower);
         return it != g_runRows.end() && !it->second.empty();
     }
-    bool ExclusiveActive(RE::FormID a_follower) { return HasRunRows(a_follower); }
+    bool ExclusiveActive(RE::FormID a_follower) { return HasRunRows(a_follower) || MagickaDirectHolds(a_follower); }
     void NoteGated(RE::FormID a_follower, const char* a_source) {
         // F6: one line per (follower, source) per episode. The common repeat call must be cheap, so the key is built and inserted under
         // the leaf lock only (no per-call formatting of a log line).
@@ -110,6 +110,8 @@ namespace MFO::SelfTest {
     bool IsRunSpawn(RE::FormID a_ref) {
         std::lock_guard lk(g_mx);
         for (const auto& [tok, ref] : g_spawnRef) if (ref == a_ref) return true;
+        for (const auto& [tok, refs] : g_spawnMore)
+            if (std::find(refs.begin(), refs.end(), a_ref) != refs.end()) return true;
         return false;
     }
     bool IsRunRow(RE::FormID a_follower, std::uint32_t a_uid) {

@@ -133,21 +133,23 @@ apply it to any future channel MFO consumes from APMF.
 | concentration | **Self** | **self** (target == follower) | baseline `CastSelfDirect`/`ApplySelfEffect` | the follower (correct) |
 | concentration | **Self** | **player / ally / foe** (≠ follower) | **`ConcProxy` delivery-flipped copy** → concentration-on-others path | **the recipient** |
 
-**SUMMON RULE (fix/mfo-summon-oneshot, 2026-09-24).** A spell with a Summon Creature effect is a
-ONE-SHOT CONJURE on every target setting (self / player / foe / AUTO) and on both gambit tables: the
-combat `Fire` dispatch and the Logistics OOC block both call `Actuation::CastSummonOnce` before any
-other road. The decision and the cast run in ONE main-thread closure: skip while THIS spell's creature
+**SUMMON RULE (fix/mfo-summon-oneshot, 2026-09-24; roads corrected 2026-12-24).** A spell with a Summon Creature effect
+has one road on every target setting (self / player / foe / AUTO). In combat (`Fire`, `CastAuto`) it is the
+animated SELF CLAIM when `ChooseBuffRoad` answers Claim and `bCastSelf` is on ("BUFF / SUMMON / ROWLESS CLAIM
+ROAD" below; it takes the hand lock and counts as a cast channel). Otherwise a gambit rule takes the ONE-SHOT
+CONJURE `Actuation::CastSummonOnce`, and an IAUS pick is deferred unless Harbinger is absent / too old or the
+claim road is off (`Prune::SummonRoadFor`). The Logistics OOC block calls `CastSummonOnce` before any
+other road (its substrate road is S3 row R14 below). The one-shot's decision and cast run in ONE main-thread closure: skip while THIS spell's creature
 is alive (per spell) or still appearing (engine effect younger than `fMagicSummonMaxAppearTime`), skip
 while the caster's listed commanded actors (the raw count the engine compares) + other summons still
 appearing reach his summon limit (the list's `iMaxSummonedCreatures` + `kModCommandedActorLimit`
 perks, rounded half-up, as the engine computes it; not applied when the engine's own skip-cap flag
 is set, read only behind its self-check rows), else cast ONCE by the caster: kInstant `CastSpellImmediate` on the caster, magicka
-deducted by hand. It is never a self/target stream and takes no hand lock (and ignores the cast-gambit
+deducted by hand. The one-shot is never a self/target stream and takes no hand lock (and ignores the cast-gambit
 lock, accepted: nothing to re-point), so no reconcile, combat-end or cleanup path ends it: it lasts
 its duration or until killed. A killed summon recasts on the next eval after the main thread's 1 s
-verdict expires. The worker result is always transparent, and a summon rule does not count as a cast
+verdict expires. The one-shot's worker result is always transparent, and it does not count as a cast
 rule for the Scheduler's H3 loan. Bound weapons and Reanimate are not summons here (MFO-B84).
-Harbinger routing + animation for summons is ClickUp 86e3dvkwm, not this rule.
 
 **THE KEY FACT — why FF works but concentration collapses (and why the proxy exists):**
 For **fire-and-forget**, `CastSpellImmediate` applies the one-shot effect to the passed

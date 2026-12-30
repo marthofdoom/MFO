@@ -223,7 +223,7 @@ namespace MFO::SelfTest {
             }
             }
             f.near      = w.havePoint && w.have && Calc::RoughlyThere(w.firstStep >= 0.0f, w.startD, w.bestD);
-            f.outOfTime = Judge::OutOfTime(w.endWhy);
+            f.outOfTime = Judge::OutOfTime(w.endWhy) && Judge::Carried(w.startD, w.bestD);
             f.onlyPassingRefusals = w.test->which == Which::Bash && Judge::BashUnjudged(w.passing, w.bashFails, w.picked, kR.bashRefusals);
             f.denyExpected     = w.test->deny;
             f.denyFiled        = w.denyFiled;

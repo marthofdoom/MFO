@@ -2,7 +2,7 @@
 // entities are in combat. if anyone else joins the combat is forcefully ended until the unintended entity has moved 2500 units away".
 // It replaces the neutral-creature distance gate of the spawn refusal (Tuxborn: fSneakMaxDistance 2500, x2.1 outdoors, refused every spawn).
 //
-// While a run with a SPAWNED foe is active, the INTENDED set is: the test follower, the run's foe(s), the player's party (IsPartyAligned:
+// While a run with a SPAWNED foe is active, the INTENDED set is: the test follower, the run's foe(s) (IsRunSpawn), the player's party (IsPartyAligned:
 // player, followers, teammates, their summons and mounts) and the summons of the foe. Every kIntruderScanSec, on the MAIN THREAD, any other
 // live actor within kIntruderClearUnits of the follower or the foe whose combat target is an intended actor (or that an intended actor
 // targets) is an INTRUDER: combat is stopped (Actor::StopCombat, the road Rapport.cpp's quash uses, on the main thread) on the follower, the
@@ -87,12 +87,11 @@ namespace MFO::SelfTest {
             if (!fol || !Live(fol)) { release(0, {}, false, false); return; }
 
             auto isCommandedByFoe = [&](RE::Actor* x) {
-                if (!foe) return false;
                 auto cmd = x->GetCommandingActor();
-                return cmd && cmd.get() == foe;
+                return cmd && (cmd.get() == foe || IsRunSpawn(cmd->GetFormID()));
             };
             // review F1: Harbinger's substrate anchor is never an intruder (our own OOC cast target)
-            auto intended = [&](RE::Actor* x) { return x == fol || (x && APMFBridge::IsSubstrateAnchor(x->GetFormID())) || x == foe || IsPartyAligned(fol, x) || isCommandedByFoe(x); };
+            auto intended = [&](RE::Actor* x) { return x == fol || (x && APMFBridge::IsSubstrateAnchor(x->GetFormID())) || x == foe || (x && IsRunSpawn(x->GetFormID())) || IsPartyAligned(fol, x) || isCommandedByFoe(x); };
 
             std::vector<RE::Actor*> all;
             if (auto* pl = RE::ProcessLists::GetSingleton()) {
@@ -131,6 +130,8 @@ namespace MFO::SelfTest {
                 auto* player = RE::PlayerCharacter::GetSingleton();
                 stop(fol);
                 stop(foe);
+                for (auto* x : all)
+                    if (x != foe && IsRunSpawn(x->GetFormID())) stop(x);   // the further foes of a foe.watch run
                 for (auto* i : intruders) {
                     stop(i);
                     for (auto* x : all) {

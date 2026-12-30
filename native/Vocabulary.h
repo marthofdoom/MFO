@@ -219,6 +219,10 @@ namespace MFO::Vocab {
     inline constexpr const char* kActCastTarget= "act.cast_target";  // param = SpellItem, subject = target
     inline constexpr const char* kActCastPlayer= "act.cast_player";  // param = SpellItem, effect applied to the PLAYER
     inline constexpr const char* kActAttack    = "act.attack";       // target = the chosen foe
+    // "Use what this enemy is weak to" (ClickUp 1dfcuabcr8k). No param: the row's foe selector names the foe, and the IAUS offense scorer picks
+    // the best of his known offense spells (or his silver) for that one foe (scheduler/ExploitRow.cpp). Transparent when nothing clears the floor.
+    // APPENDED; an older DLL reads it as an unknown action and passes the row over.
+    inline constexpr const char* kActExploit   = "act.exploit";
     // Tier-A equip actions: equip best-in-category from the follower's OWN
     // inventory (ActorEquipManager, §4.5 Tier A). Idempotent -- no-op if already
     // holding that category.

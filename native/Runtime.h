@@ -26,10 +26,11 @@
 // "supported". Every runtime-dependent gate in MFO now asks the predicates
 // below, which are EXACT: 1.6.1170.0 or 1.5.97.0, all four version fields, via
 // the fork's REL::Module::IsExactly (Relocation.h, mit-3.7 F1) and
-// SKSE::RUNTIME_SSE_1_6_1170 / RUNTIME_SSE_1_5_97 (SKSE/Version.h). That is the
+// SKSE::RUNTIME_SSE_1_6_1170 / RUNTIME_SSE_1_5_97 (SKSE/Version.h; 1.6.1179 and
+// 1.7.104 were added later, see below and Known()). That is the
 // same match the F1 self-check uses to pick its table, so `Known()` is true on
 // exactly the builds VerifiedAddresses.h covers. Anything else (VR, any other
-// 1.5.x / 1.6.x, and 1.7.104 until F2 adds its own verified arm) is REFUSED:
+// 1.5.x / 1.6.x / 1.7.x) is REFUSED:
 // the seat or path stays off and says so. Never fall through to the 1.6 path.
 // REL::Module::IsAE()/IsSE()/IsVR() survive in MFO only as log labels.
 // (Board.cpp:1729's own pair ignores the build field; its seat is also behind

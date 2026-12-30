@@ -29,7 +29,7 @@ class Skyrim:
 
     # WHICH ROUNDS MAY BE STARTED, one setting for each kind of round (held()). The gear value round is opened after a trial run by setting
     # gear_ready True; nothing else has to change.
-    gear_ready = False
+    gear_ready = True
     gear_not_ready = "Not ready yet: one short trial run of this round has to go well first."
     loot_ready = False
     loot_not_ready = "Not ready yet: looting in the practice worlds is still being matched to the game."

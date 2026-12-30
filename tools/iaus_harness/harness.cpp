@@ -15,6 +15,7 @@
 #include "iaus/SpellWorth.h"  // S11b: the spell-worth reader
 #include "iaus/AreaCensus.h"
 #include "iaus/Generate.h"   // card I4: the pure candidate generator + the Snapshot it reads
+#include "iaus/ExploitPick.h" // act.exploit: the chooser a gambit row uses
 #include "iaus/Disengage.h"  // card G3: the pure questions the disengage gate asks
 #include "iaus/Reposition.h" // batch I: spell range, back-off, hidden step
 #include "iaus/ClassCurves.h" // per-class curve rows (ruling Q-class-curves)
@@ -31,6 +32,9 @@
 #include "iaus/SkillGrant.h"  // progression auto skill points + auto perk order (fix/progression-auto-skill, marth 11-30)
 #include "selftest/StrictJudge.h" // the movement self-tests' pure judging rules (strict.* melee legs, run.*)
 #include "selftest/EquipJudge.h"
+#include "selftest/FoeWatchCalc.h"  // foe.watch's pure parts
+#include "selftest/FoeProbeCalc.h"  // foe.probe's pure parts
+#include "selftest/RunnerCalc.h"    // Waits: foe.probe's own wait reasons
 #include "selftest/MeasureStats.h" // the Deck measuring build's pure parts (spread, line budget, pass rule, repeat plan)
 #include "../gpu/dllequiv/ViewOf.h"  // MFO-B1002: the kernel views' defaults against the host structs' (the one comparison, shared with the dllequiv fuzz)
 
@@ -40,6 +44,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -5035,6 +5040,36 @@ static void SelfTestJudgeRows() {
         J::AddFreeRun(none, 0, 15.0f, 0, 15.0f);
         row(J::FreeFight(none, 3.0f, 0.5f) == J::Rate::Unjudged, "free: no baseline is never judged");
     }
+    row(!J::LeftForGood(-1.0f) && !J::LeftForGood(500.0f) && J::LeftForGood(501.0f), "stand: the last held sample over 500u = he left for good");
+    row(!J::LeftForGood(518.0f, true, 1.5f, 0.0f) && J::LeftForGood(900.0f, true, 9.0f, 0.0f),
+        "stand: a leg ending mid own lunge is no failure; attacking far off for long still is one");
+    row(!J::LeftForGood(800.0f, false, 9.0f, 120.0f) && J::LeftForGood(800.0f, false, 9.0f, 10.0f) && J::LeftForGood(800.0f, false, 9.0f, -200.0f),
+        "stand: on his way back is no failure; standing or going away is");
+    row(!J::LeftForGood(800.0f, false, 10.0f, 120.0f) && J::LeftForGood(800.0f, false, 10.1f, 120.0f) && J::LeftForGood(3000.0f, false, 60.0f, 200.0f),
+        "stand: far off for long, one inward step excuses nothing");
+    row(J::EnginePays(30.0f, 0.0f, 30.0f) && !J::EnginePays(0.0f, 0.0f, 30.0f) && !J::EnginePays(7.0f, 0.0f, 30.0f) &&
+            J::EnginePays(60.0f, 30.0f, 30.0f) && !J::EnginePays(31.0f, 30.0f, 30.0f),
+        "magicka: the engine pays when the drop is well beyond MFO's own charge");
+    {   // MFO-B1192: the total is the price. Each drop is what the named road would really take (P 13.69/s, E 5.81/s, 6.54 s billed).
+        using MFO::CostParity::OwedRate;
+        constexpr float P = 13.69f, E = 5.81f, T = 6.54f;
+        const auto conc = [&](float a_mfoRate) { return J::JudgePaid(true, true, (a_mfoRate + E) * T, T, P, E, 100.0f); };
+        row(conc(OwedRate(P, E, true)) == J::Paid::Pass, "magicka: concentration, MFO takes the difference: PASS");
+        row(conc(P) == J::Paid::Fail, "magicka PLANTED owed = P on a live channel (142%): FAIL");
+        row(conc(0.0f) == J::Paid::Fail, "magicka PLANTED MFO charges nothing, the engine alone (under the price): FAIL");
+        const auto ff = [&](float a_charge) { return J::JudgePaid(false, true, a_charge, 1.0f, 30.0f, 12.0f, 100.0f); };
+        row(ff(OwedRate(30.0f, 12.0f, false)) == J::Paid::Pass, "magicka: fire and forget takes the full price: PASS");
+        row(ff(30.0f - 12.0f) == J::Paid::Fail, "magicka PLANTED fire and forget owed = P - E: FAIL");
+        row(J::JudgePaid(false, false, 0.0f, 1.0f, 30.0f, 12.0f, 100.0f) == J::Paid::Pass &&
+                J::JudgePaid(false, false, 12.0f, 1.0f, 30.0f, 12.0f, 100.0f) == J::Paid::Fail,
+            "magicka: fire and forget with no hand deduction takes nothing");
+        row(J::JudgePaid(true, false, 0.97f * E * T, T, P, E, 100.0f) == J::Paid::Pass &&
+                J::JudgePaid(true, false, 0.0f, T, P, E, 100.0f) == J::Paid::Fail,
+            "magicka: concentration with no hand deduction drains E a second");
+        row(J::JudgePaid(true, true, P * T, 0.0f, P, E, 100.0f) == J::Paid::Retry &&
+                J::JudgePaid(true, true, P * T, T, P, E, 0.0f) == J::Paid::Retry,
+            "magicka: nothing cast, or the pool ran out: RETRY");
+    }
     // run.* (field 2026-12-23 run.step: point 421u off, ran 179u, stopped because a foe detected him)
     {
         J::RunFacts f;
@@ -5054,6 +5089,13 @@ static void SelfTestJudgeRows() {
         row(J::JudgeRun(f).v == J::Run::Fail, "run: out of time with no attempt: FAIL");
         f.failure = f.outOfTime = false;
         row(J::JudgeRun(f).v == J::Run::Retry, "run: another reason and no attempt: not a PASS");
+        // MFO-B1159: a filed back-off that never carried him (300 -> 288 u) is near by RoughlyThere and still a FAIL
+        f.near = MFO::SelfTest::Calc::RoughlyThere(true, 300.0f, 288.0f);
+        f.failure = true;
+        f.outOfTime = J::OutOfTime("he did not reach the point in 5 s") && J::Carried(300.0f, 288.0f);
+        row(f.near && J::JudgeRun(f).v == J::Run::Fail, "run: out of time and only drifted 12u: FAIL");
+        row(J::Carried(421.0f, 242.0f) && J::Carried(300.0f, 225.0f) && !J::Carried(300.0f, 226.0f) && J::Carried(900.0f, 800.0f) && !J::Carried(900.0f, 801.0f),
+            "run: carried = a quarter of the way or 100u");
     }
     row(J::PendingWaits(1, 0.25f, 2.0f) && !J::PendingWaits(1, 2.5f, 2.0f) && !J::PendingWaits(3, 0.25f, 2.0f), "order: Pending is waited out for 2 s only");
     row(J::LogWhole(5000, 1000, 4000) && !J::LogWhole(5001, 1000, 4000) && !J::LogWhole(900, 1000, 4000), "log: past the cap or shorter than the mark: not judged");
@@ -5439,10 +5481,340 @@ namespace {
               "a reserve of 25%: castable at full exactly where the engine cost leaves the reserve");
         Check(RatioPrice(40.0f, 1.0f) == 40.0f && RatioPrice(40.0f, 0.5f) == 40.0f && RatioPrice(40.0f, 2.5f) == 100.0f,
               "the ratio is never applied below 1");
+        Check(OwedRate(13.0f, 5.0f, true) == 8.0f && OwedRate(13.0f, 5.0f, false) == 13.0f,
+              "owed: the difference on a live channel, the full price without one");
+        Check(OwedRate(5.0f, 5.0f, true) == 0.0f && OwedRate(4.0f, 5.0f, true) == 0.0f && OwedRate(5.0f, 5.0f, false) == 5.0f,
+              "owed: nothing on a live channel when the engine takes the price or more");
+        // one channel, one stream (review F3): spell 1, its delivery proxy 2
+        Check(ChannelIs(1, 1, 0) && ChannelIs(2, 1, 2) && !ChannelIs(3, 1, 0), "channel: the form the stream casts is its own");
+        Check(!ChannelIs(1, 1, 2) && !ChannelIs(2, 1, 0), "channel: a proxy stream and a self stream of one spell do not share it");
+        // the AUTO fan's one share (review F4)
+        {
+            FanShare s;   // the first target posted is refused on main: it never offers
+            const bool second = s.Offer();
+            s.Charged(5.0f);
+            Check(second && !s.Offer(), "fan: the first target that reaches its deduct takes the share, once");
+            FanShare none;
+            (void)none.Offer();
+            none.Charged(0.0f);
+            Check(none.Offer(), "fan: a charge that found no channel leaves the share for the next");
+        }
     }
 }   // namespace
 
+// foe.probe (native/selftest/FoeProbeCalc.h): the plan and its ten minutes, the claims on every way out, the cue clock, the reaction reader.
+static void FoeProbeRows() {
+    const auto row = [](bool a_ok, const char* a_what) {
+        std::printf("  %s %s\n", a_ok ? "ok  " : "FAIL", a_what);
+        if (!a_ok) ++g_failed;
+    };
+    namespace P = MFO::SelfTest::Steer;
+    namespace F = MFO::SelfTest::Foe;
+    namespace C = MFO::SelfTest::Calc;
+    {
+        bool  same = true;
+        int   last = -1, rows = 0;
+        float spent = 0.0f;
+        bool  all   = true;
+        for (const auto& r : P::kProbes) {
+            const auto* rep = C::RepeatOf(r.id);
+            same = same && rep && rep->target == 1 && rep->legs == 1 && P::IsProbe(r.id) && F::GroupOf(r.group) && static_cast<int>(rep - C::kRepeat) > last;
+            if (rep) last = static_cast<int>(rep - C::kRepeat);
+            all = all && P::MayStart(spent, r.timeoutSec);
+            spent += r.timeoutSec + P::kTune.gapSec;
+        }
+        for (const auto& r : C::kRepeat) rows += P::IsProbe(r.id) ? 1 : 0;
+        row(same && rows == static_cast<int>(std::size(P::kProbes)), "probe plan: each probe has its repeat row and its foe.watch group, in order");
+        row(all && spent < 600.0f, "probe plan: all six at their full timeout, pauses included, fit under ten minutes");
+        row(!P::MayStart(spent, 70.0f) && !P::MayStart(600.0f - 70.0f - P::kTune.gapSec + 1.0f, 70.0f) && P::MayStart(600.0f - 70.0f - P::kTune.gapSec, 70.0f),
+            "probe plan: no run starts that could end after ten minutes");
+        const auto& t = P::kTune;
+        const float a = t.contactSec + static_cast<float>(t.guards) * t.guardSec + static_cast<float>(t.guards - 1) * t.restSec,
+                    b = t.contactSec + static_cast<float>(t.powers - 1) * t.powerEverySec + 4.0f,
+                    c = t.contactSec + t.pinnedSec,
+                    d = t.standWaitSec + static_cast<float>(std::size(P::kRanges)) * t.rangeSec;
+        row(a < P::kProbes[0].timeoutSec - 4.0f && b <= P::kProbes[2].timeoutSec - 0.5f && c < P::kProbes[3].timeoutSec - 4.0f && d <= P::kProbes[4].timeoutSec - 4.0f,
+            "probe plan: each script fits its run's timeout");
+        const int probe = C::PickRank("foe.probe_power", 0);
+        row(C::PickRank("foe.watch_draugr", C::kRepeatTuning.rounds - 1) < probe && probe < C::PickRank("run.hide", 0), "pick order: foe.probe after foe.watch, before the hiding tests");
+        row(MFO::SelfTest::Waits(P::kWaitMelee) && !MFO::SelfTest::Waits(P::kSpentAll), "probe plan: waiting for a melee follower is a wait, the used-up ten minutes are not");
+    }
+    {
+        struct Api {   // Harbinger's side: what stands
+            std::vector<std::uint32_t> claims, guards;
+            void Release(std::uint32_t h) { std::erase(claims, h); }
+            void Lower(std::uint32_t a) { std::erase(guards, a); }
+        };
+        constexpr std::uint32_t kFoe = 0xFF000D12u, kFol = 0xA2C94u;
+        bool every = true, late = true;
+        for (int e = 1; e < static_cast<int>(P::Exit::kCount); ++e) {   // every way out, by the fact that raises it
+            P::Now n;
+            n.timeout = 70.0f;
+            n.t       = 30.0f;
+            const auto x = static_cast<P::Exit>(e);
+            n.scriptDone = x == P::Exit::End;           n.foeDead      = x == P::Exit::FoeDead;      n.foeGone      = x == P::Exit::FoeGone;
+            n.followerDead = x == P::Exit::FollowerDead; n.followerGone = x == P::Exit::FollowerGone; n.spaceChanged = x == P::Exit::CellChange;
+            n.saved = x == P::Exit::Saved;              n.loaded       = x == P::Exit::Loaded;       n.stopped      = x == P::Exit::Stopped;
+            n.combatOver = x == P::Exit::CombatOver;
+            if (x == P::Exit::Timeout) n.t = 70.0f;
+            Api       api{ { 11, 12 }, { kFoe } };
+            P::Claims c;
+            c.Open();
+            (void)c.Add({ P::Verb::Pin, kFoe, 11 });
+            (void)c.Add({ P::Verb::Stand, kFoe, 12 });
+            (void)c.Add({ P::Verb::Guard, kFoe, 21 });
+            const auto got = P::ExitOf(n);
+            if (got != P::Exit::None) (void)P::ReleaseAll(c, api);
+            const bool ok = got == x && api.claims.empty() && api.guards.empty() && c.Size() == 0;
+            if (!ok) std::printf("       way out '%s' left %zu claim(s), %zu guard(s)\n", P::kExitName[e], api.claims.size(), api.guards.size());
+            every = every && ok;
+            late  = late && !c.Add({ P::Verb::Pin, kFoe, 14 });
+        }
+        row(every, "probe claims: every way out ends the run and leaves no claim and no guard");
+        row(late, "probe claims: nothing is filed behind a way out");
+        P::Now run;
+        run.t = 69.9f;
+        run.timeout = 70.0f;
+        row(P::ExitOf(run) == P::Exit::None, "probe claims: a running probe goes on");
+        row(!P::FightOver(14.9f, -1.0f) && P::FightOver(15.0f, -1.0f) && !P::FightOver(40.0f, 34.1f) && P::FightOver(40.0f, 34.0f),
+            "probe claims: a fight that never begins ends the run after 15 s, one that is lost after 6 s");
+        row(P::Whole(P::Exit::End) && P::Whole(P::Exit::Timeout) && P::Whole(P::Exit::CombatOver) && !P::Whole(P::Exit::Saved) && !P::Whole(P::Exit::Stopped) &&
+                !P::Whole(P::Exit::FoeDead) && !P::Whole(P::Exit::CellChange) && !P::Whole(P::Exit::Loaded),
+            "probe count: a run cut by a save, a load, the runner, a death or a cell change never counts");
+        P::Claims c;
+        c.Open();
+        row(c.Add({ P::Verb::Guard, kFoe, 21 }) && c.Add({ P::Verb::Guard, kFoe, 22 }) && c.Size() == 1 && c.Find(P::Verb::Guard, kFoe) == 22 &&
+                c.Find(P::Verb::Guard, kFol) == 0 && !c.Add({ P::Verb::Pin, kFoe, 0 }),
+            "probe claims: a newer guard takes the older one's slot, a refused ask takes none");
+    }
+    {
+        const P::CueTiming t{ .restMs = 3500.0, .longestMs = 12000.0 };
+        P::Cues c(3, t);
+        int     asks = 0, began = 0, ended = 0;
+        double  liveTill = -1.0, now = 0.0, last = 0.0;
+        for (; now < 200000.0 && !c.Done(); now += 16.0) {
+            const auto act = c.Feed(now, now < liveTill ? P::Seen::Live : liveTill > 0.0 ? P::Seen::Over : P::Seen::Nothing, true);
+            if (act == P::Act::Ask) { ++asks; liveTill = now + 10000.0; }
+            began += act == P::Act::Began;
+            if (act == P::Act::Ended) { ++ended; liveTill = -1.0; last = now; }
+        }
+        row(asks == 3 && began == 3 && ended == 3 && last > 36900.0 && last < 37300.0, "probe cues: three guards of 10 s with 3.5 s between them");
+        P::Cues dead(3, t);
+        asks = 0;
+        int gave = 0;
+        for (now = 0.0; now < 200000.0 && !dead.Done(); now += 16.0) {
+            const auto act = dead.Feed(now, asks > 0 ? P::Seen::Refused : P::Seen::Nothing, true);
+            asks += act == P::Act::Ask;
+            gave += act == P::Act::GiveUp;
+        }
+        row(dead.Done() && gave == 3 && dead.Began() == 0 && dead.Lost() == 3 && asks > 20 && asks < 60 && now < 20000.0, "probe cues: a refused move is tried again for 4 s, then given up");
+        P::Cues mute(2, t);
+        for (now = 0.0; now < 200000.0 && !mute.Done(); now += 16.0) (void)mute.Feed(now, P::Seen::Nothing, true);
+        row(mute.Done() && now < 20000.0, "probe cues: no answer at all does not hang the run");
+        P::Cues stuck(1, t);
+        for (now = 0.0; now < 200000.0 && !stuck.Done(); now += 16.0) (void)stuck.Feed(now, P::Seen::Live, true);
+        row(stuck.Done() && now < 13000.0, "probe cues: a move that never ends is cut at its longest");
+        P::Cues beat(3, { .everyMs = 6000.0, .restMs = 500.0, .longestMs = 4000.0 });
+        std::vector<double> at;
+        double till = -1.0;
+        for (now = 0.0; now < 60000.0 && !beat.Done(); now += 10.0) {
+            const auto act = beat.Feed(now, now < till ? P::Seen::Live : till > 0.0 ? P::Seen::Over : P::Seen::Nothing, true);
+            if (act == P::Act::Ask) { at.push_back(now); till = now + 1500.0; }
+            if (act == P::Act::Ended) till = -1.0;
+        }
+        row(at.size() == 3 && at[1] - at[0] == 6000.0 && at[2] - at[1] == 6000.0, "probe cues: power attacks every 6 s from ask to ask");
+    }
+    {
+        const auto body = [](double t, int attack, bool guard, float dist) { P::Body b; b.t = t; b.attack = attack; b.guard = guard; b.dist = dist; return b; };
+        P::Reaction r;
+        r.Open(body(0.0, 0, false, 150.0f));
+        r.Feed(body(100.0, 0, false, 140.0f));
+        auto first = body(300.0, 1, false, 140.0f);   // the attack data still says nothing on the first frame
+        r.Feed(first);
+        auto next = body(316.0, 2, false, 140.0f);
+        next.power = true;
+        r.Feed(next);
+        next.t = 500.0;
+        r.Feed(next);
+        r.Feed(body(900.0, 0, true, 140.0f));
+        r.Feed(body(1000.0, 0, true, 201.0f));
+        r.Close();
+        row(r.first == P::kPower && r.delay == 300.0 && r.n[P::kPower] == 1 && r.n[P::kSwing] == 0 && r.n[P::kRaise] == 1 && r.n[P::kAway] == 1,
+            "probe reaction: the kind is read after the first frame, the delay from it; the guard and the step away are counted");
+        P::Reaction was;
+        was.Open(body(0.0, 0, true, 150.0f));
+        was.Feed(body(400.0, 0, true, 209.0f));
+        was.Close();
+        row(was.began == P::kRaise && was.first == P::kNothing && was.delay < 0.0 && was.n[P::kAway] == 0, "probe reaction: a guard that was up already is no reaction");
+        P::Reaction cut;
+        cut.Open(body(0.0, 0, false, 150.0f));
+        cut.Feed(body(50.0, 6, false, 150.0f));
+        cut.Close();
+        row(cut.first == P::kBash && cut.delay == 50.0, "probe reaction: an attack running at the end still counts");
+    }
+    row(P::HeldOf(true, 0) == P::kGuarding && P::HeldOf(true, 2) == P::kSwinging && P::HeldOf(false, 4) == P::kNeither, "probe pin: guarding, swinging, neither");
+    {
+        const auto s = P::SpotsFor({ 500.0f, 560.0f, 610.0f, 700.0f }, 600.0f);
+        row(s.size() == 2 && s[0] == 2 && s[1] == 1 && P::SpotsFor({ 500.0f }, 150.0f).empty(), "probe range: the spot nearest to the asked distance, none outside 15%");
+    }
+    row(P::Counts(P::What::Guard, 2, 0.0f, 0) && !P::Counts(P::What::Guard, 1, 99.0f, 9) && !P::Counts(P::What::Power, 2, 0.0f, 0) && P::Counts(P::What::Pinned, 0, 10.0f, 0) &&
+            !P::Counts(P::What::Range, 9, 9.0f, 1),
+        "probe count: what makes each run count");
+}
+
 // The Deck measuring build's pure parts (native/selftest/MeasureStats.h).
+// foe.watch (native/selftest/FoeWatchCalc.h): the plan, the gear rule, the blow cycle, the movement episodes, the kept-target rule.
+static void FoeWatchRows() {
+    const auto row = [](bool a_ok, const char* a_what) {
+        std::printf("  %s %s\n", a_ok ? "ok  " : "FAIL", a_what);
+        if (!a_ok) ++g_failed;
+    };
+    namespace F = MFO::SelfTest::Foe;
+    namespace C = MFO::SelfTest::Calc;
+    {
+        bool same = true, order = true;
+        int  legs = 0, last = -1;
+        for (const auto& g : F::kGroups) {
+            const auto* r = C::RepeatOf(g.id);
+            same  = same && r && C::IsFoeWatch(g.id) && r->legs == 1;
+            if (!r) continue;
+            const int at = static_cast<int>(r - C::kRepeat);
+            order = order && at > last;
+            last  = at;
+            legs += r->target;
+        }
+        int rows = 0;
+        for (const auto& r : C::kRepeat) rows += C::IsFoeWatch(r.id) ? 1 : 0;
+        row(same && order && rows == static_cast<int>(std::size(F::kGroups)), "foe plan: each group has its repeat row, in the same order");
+        const float busy = static_cast<float>(legs) * (F::kPlan.fightSec + 5.0f);
+        row(legs == 43 && busy < C::kRepeatTuning.foeSec && C::kRepeatTuning.foeSec + static_cast<float>(legs) * 13.0f < 2400.0f,
+            "foe plan: 43 fights fit their run-time limit, and that limit with 13 s between fights is under 40 min");
+        C::Tally t;
+        for (int i = 0; i < 5; ++i) C::Leg(t, true);
+        row(C::Over(t, *C::RepeatOf("foe.watch_shield")) && !C::Over(t, *C::RepeatOf("strict.goto")), "foe plan: a row's own target closes it, the strict rows keep 20");
+        row(C::Round(t, 5) == C::kRepeatTuning.rounds && C::Round(t) == 2, "foe plan: rounds go by the row's target");
+    }
+    row(!F::RunOver(35.0f, 6.0f, 3) && F::RunOver(36.0f, 6.0f, 3) && F::RunOver(1.0f, -1.0f, 0) && !F::RunOver(39.0f, -1.0f, 2) && F::RunOver(40.0f, 25.0f, 2),
+        "foe run: 30 s from the first blow (counted from 10 s at the latest), or no foe left");
+    row(!F::Counts(F::Kind::Flee, 0, 4, -1.0f) && F::Counts(F::Kind::Flee, 0, 4, 3.0f) && !F::Counts(F::Kind::Flee, 0, 2, 3.0f) &&
+            F::Counts(F::Kind::Melee, 3, 0, -1.0f) && !F::Counts(F::Kind::Melee, 2, 9, 3.0f),
+        "foe count: a flight run needs contact beside its readings");
+    {
+        const auto* flee = F::GroupOf("foe.watch_flee");
+        const auto* axe  = F::GroupOf("foe.watch_twohand");
+        row(flee && axe && F::LendOf(*flee, 0) == 1000.0f && F::LendOf(*flee, 1) == 4000.0f && F::LendOf(*axe, 1) == 12000.0f,
+            "foe lend: flight 1,000 in the first cycle and 4,000 after it, the others unchanged");
+    }
+    row(F::Stillborn(200.0, false) && !F::Stillborn(200.0, true) && !F::Stillborn(3500.0, false), "foe corpse: dead at once and never hit");
+    {
+        std::set<std::size_t> seen;
+        for (int i = 0; i < 5; ++i) seen.insert(F::PickIndex(i, 5, 31));
+        row(seen.size() == 5 && *seen.rbegin() < 31 && F::PickIndex(3, 5, 1) == 0 && F::PickIndex(9, 5, 0) == 0, "foe pick: another base form each run, inside the list");
+    }
+    {
+        const F::GearSet sword{ F::kOneHand, F::kOneHand }, shield{ F::kShield, F::kShield }, axe{ F::kTwoHand, F::kTwoHand }, none{};
+        const auto one = F::ListGear({ sword, axe }, false, false), all = F::ListGear({ sword, shield }, true, false), maybe = F::ListGear({ sword, sword }, false, true);
+        row(one.always == 0 && one.ever == (F::kOneHand | F::kTwoHand), "gear: one of several = no sure thing, both possible");
+        row(all.always == (F::kOneHand | F::kShield) && maybe.always == 0 && maybe.ever == F::kOneHand && F::ListGear({}, false, false).always == 0,
+            "gear: use-all gives both, a chance of none gives nothing for sure, an empty list nothing");
+        (void)none;
+        F::Facts f;
+        f.humanoid = true;
+        F::Add(f.gear, sword);
+        row(!F::Fits(F::Kind::Shield, f) && F::Fits(F::Kind::Melee, f), "fits: a sword alone is no shield foe");
+        F::Add(f.gear, shield);
+        row(F::Fits(F::Kind::Shield, f) && F::Fits(F::Kind::Melee, f) && !F::Fits(F::Kind::TwoHand, f) && !F::Fits(F::Kind::Draugr, f), "fits: sword and shield");
+        F::Add(f.gear, F::GearSet{ 0, F::kTwoHand });
+        row(!F::Fits(F::Kind::Shield, f) && F::Fits(F::Kind::Melee, f), "fits: a two-hander on some rolls is no sure shield foe");
+        F::Add(f.gear, F::GearSet{ F::kBow, F::kBow });
+        row(F::Fits(F::Kind::Archer, f) && !F::Fits(F::Kind::Melee, f), "fits: a sure bow is an archer and no melee foe");
+        F::Facts m;
+        m.humanoid = m.anySpell = m.bolt = true;
+        m.gear = sword;
+        row(F::Fits(F::Kind::Bolt, m) && !F::Fits(F::Kind::Stream, m) && !F::Fits(F::Kind::Melee, m), "fits: a bolt mage");
+        m.stream = true;
+        row(!F::Fits(F::Kind::Bolt, m) && !F::Fits(F::Kind::Stream, m), "fits: a mage with both kinds is neither group");
+        F::Facts c;
+        c.humanoid = true;
+        c.gear = sword;
+        bool ok = true;
+        const int level[5] = { -1, 2, 2, 0, 1 };   // by confidence 0..4
+        for (c.confidence = 0; c.confidence < 5; ++c.confidence)
+            for (int lv = 0; lv < 3; ++lv) ok = ok && F::Fits(F::Kind::Flee, c, lv) == (level[c.confidence] == lv);
+        row(ok, "fits: the three confidence levels of the flee group");
+    }
+    {   // a sword cycle at 50 fps: 300 ms draw and swing, a hit frame, follow-through to 900, 100 ms thrown, 200 walking, 300 waiting, the next blow
+        F::Cycle c;
+        std::vector<F::Blow> got;
+        const auto feed = [&](double from, double to, int state, float dist, bool thrown = false, bool guard = false) {
+            for (double t = from; t < to; t += 20.0)
+                if (const auto b = c.Feed({ t, state, thrown, guard, true, dist, 150.0f })) got.push_back(*b);
+        };
+        feed(0, 100, 0, 400);
+        feed(100, 200, 1, 140);
+        feed(200, 400, 2, 140);
+        feed(400, 420, 3, 130);
+        feed(420, 1000, 5, 130);
+        feed(1000, 1100, 0, 130, true);
+        feed(1100, 1300, 0, 200);
+        feed(1300, 1400, 0, 130, false, true);
+        feed(1400, 1700, 0, 130);
+        feed(1700, 1800, 2, 130);
+        row(got.size() == 1, "blow: one cycle out when the next blow starts");
+        if (!got.empty()) {
+            const auto& b = got[0];
+            row(b.t0 == 100 && b.hit == 400 && b.end == 1000 && b.next == 1700 && !b.late && !b.cut && b.in0 && b.inHit, "blow: start, hit frame, end and next start");
+            const double sum = b.why[F::kWaiting] + b.why[F::kWalking] + b.why[F::kGuarding] + b.why[F::kStaggered] + b.why[F::kNobody];
+            row(sum == b.next - b.end, "blow: the gap's parts add up to the gap");
+            row(b.why[F::kStaggered] == 100 && b.why[F::kWalking] == 200 && b.why[F::kGuarding] == 100 && b.why[F::kWaiting] == 300,
+                "blow: thrown, walking, guarding and waiting are told apart");
+            row(b.gapMin == 130.0f && b.gapMax == 200.0f, "blow: the gap's smallest and largest distance");
+        }
+        got.clear();
+        feed(1800, 1820, 3, 130);
+        feed(1820, 1840, 2, 130);   // a combo step straight from the hit frame
+        row(got.size() == 1 && got[0].end == 1820 && got[0].next == 1820, "blow: a combo step is a blow of its own with no gap");
+        got.clear();
+        feed(1840, 1900, 5, 130);   // the hit frame fell between two samples
+        feed(1900, 1960, 4, 130);
+        feed(1960, 2000, 1, 130);
+        row(got.size() == 1 && got[0].late && got[0].hit == 1840 && got[0].end == 1900 && got[0].combo == 60, "blow: a missed hit frame is marked late, NextAttack is counted");
+        got.clear();
+        feed(2000, 2040, 0, 130, true);
+        feed(2040, 8200, 0, 130);
+        row(got.size() == 1 && got[0].cut && got[0].hit < 0 && got[0].next < 0, "blow: thrown out before the hit = cut; none in 6 s = no next");
+        row(!c.Flush(), "blow: nothing left open");
+        feed(8200, 8300, 8, 900);
+        feed(8300, 8320, 11, 900);
+        const auto b = c.Flush();
+        row(b && b->bow && b->hit == 8300 && b->end < 0 && !b->in0, "blow: a bow shot is hit at the release, an open one comes out on Flush");
+    }
+    {
+        F::Mover m;
+        std::vector<F::Episode> got;
+        const auto feed = [&](double from, double to, F::Way w) {
+            for (double t = from; t < to; t += 100.0)
+                if (const auto e = m.Feed(t, w)) got.push_back(*e);
+        };
+        feed(0, 1000, F::WayOf(300.0f, 10.0f));
+        feed(1000, 1800, F::WayOf(150.0f, 170.0f));
+        feed(1800, 1900, F::WayOf(150.0f, 90.0f));   // one flicker
+        feed(1900, 2500, F::WayOf(150.0f, 170.0f));
+        feed(2500, 3000, F::WayOf(0.0f, 0.0f));
+        row(got.size() == 2 && got[1].way == F::Way::Away && got[1].t0 == 1000 && got[1].ms == 1500, "move: one back episode, a flicker does not split it");
+    }
+    {
+        F::Kept k;
+        row(!k.Hit(7, 7, 0.0) && !k.Hit(7, 0, 0.0) && k.Hit(7, 5, 0.0) && !k.Hit(8, 5, 100.0), "kept: only a hit by somebody else than the target, one at a time");
+        row(!k.Due(5, 4400.0) && k.Due(5, 4500.0), "kept: the same target 4.5 s later");
+        k.Close();
+        (void)k.Hit(7, 5, 5000.0);
+        row(!k.Due(7, 6000.0) && !k.Due(5, 9900.0), "kept: a change of target drops it");
+        F::Gate g;
+        row(g.Take(0.0, 1000.0) && !g.Take(900.0, 1000.0) && g.Take(1000.0, 1000.0) && g.held == 1, "gate: one line a second");
+    }
+}
+
 static void MeasureStatsRows() {
     namespace C = MFO::SelfTest::Calc;
     std::printf("\nDeck measuring (selftest/MeasureStats.h)\n");
@@ -5475,6 +5847,14 @@ static void MeasureStatsRows() {
     row(!C::NoStartWorth(253.0) && !C::NoStartWorth(533.0) && C::NoStartWorth(1000.0) && C::NoStartWorth(3000.0),
         "no-start: the field's 253 to 533 ms replacements are not logged, from 1 s on they are");
     {
+        bool ok = true;
+        for (const auto& r : C::kRepeat) {
+            const bool strict = r.id.starts_with("strict."), closed = C::Unscheduled(r) != nullptr;
+            ok = ok && closed == strict && (!r.id.starts_with("foe.") || (!closed && !C::Over(C::Tally{}, r)));
+        }
+        row(ok, "repeat plan: strict.* are closed from the start, foe.* are open");
+    }
+    {
         const auto* g = C::RepeatOf("strict.goto");
         row(g && g->legs == 4 && C::RepeatOf("dev.ray_census") == nullptr, "repeat plan: goto gives 4 legs a run, the census is not repeated");
         C::Tally t;
@@ -5505,9 +5885,11 @@ static void MeasureStatsRows() {
         row(C::Round(b) < C::Round(a), "repeat plan: the test furthest behind goes first");
     }
     {
+        const int foe0 = C::PickRank("foe.watch_shield", 0), foe9 = C::PickRank("foe.watch_draugr", C::kRepeatTuning.rounds);
         const int census = C::PickRank("dev.ray_census", 0), hide = C::PickRank("run.hide", 0), goto0 = C::PickRank("strict.goto", 0),
                   goto9 = C::PickRank("strict.goto", C::kRepeatTuning.rounds), rest = C::PickRank("run.bash", 0);
-        row(census < hide && hide < goto0, "pick order: census, then the hiding tests, then the repeats");
+        row(census < C::PickRank("magicka.direct", 0) && C::PickRank("magicka.direct", 0) < foe0, "pick order: magicka.direct right before foe.watch");
+        row(census < foe0 && foe0 < foe9 && foe9 < hide && hide < goto0, "pick order: census, foe.watch, the hiding tests, then the repeats");
         row(C::PickRank("run.hide_order", 0) == hide && C::PickRank("run.step", 0) == hide, "pick order: all three hiding tests are early");
         row(goto0 < goto9 && goto9 < rest, "pick order: the rest of the registry after the last round of repeats");
     }
@@ -5531,6 +5913,8 @@ static void MeasureStatsRows() {
         C::RunRefused(t);
         row(t.runs == 0 && t.empty == 0, "refusals: a refused start uses no run of a repeat");
     }
+    FoeWatchRows();
+    FoeProbeRows();
     row(C::BehindCover(C::kHidTorso) && C::BehindCover(7u), "cover: torso hidden counts as behind cover");
     row(!C::BehindCover(C::kHidFeet) && !C::BehindCover(C::kHidFeet | C::kHidHead) && !C::BehindCover(0u), "cover: feet or head without the torso do not");
     row(std::string_view(C::HeightNames(C::kHidFeet | C::kHidTorso)) == "feet+torso" && std::string_view(C::HeightNames(0u)) == "none", "cover: heights named");
@@ -5551,6 +5935,228 @@ static void MeasureStatsRows() {
         row(!stop && C::Faulted(f) && C::Stopped(f), "sampler faults: 10 in a row stop it");
     }
 }
+
+    // ── act.exploit, "use what this enemy is weak to" (iaus/ExploitPick.h) ──────────────────────────────────
+    Snapshot ExploitFight(float a_fireResist, float a_frostResist, bool a_measured) {
+        Snapshot s;
+        s.self = Actor("Mage", 0x14F00, 200, 200, 0, 0);
+        s.self.mp = 200; s.self.mpMax = 200;
+        s.playerId = 0x14;
+        Combatant f = Actor("Foe", 0x3B500u, 80, 100, 600.0f, 0);
+        f.resists = { { Prune::kAvResistFire, a_fireResist }, { Prune::kAvResistFrost, a_frostResist } };
+        s.foes = { f };
+        s.currentTargetId = f.id;
+        s.hasBook = true;
+        // Equal cost, damage and reach: only the element differs. The frost spell has the LOWER id, so a tie would take frost.
+        for (const auto& [name, id, av] : { std::tuple{ "Firebolt", 0x900u, Prune::kAvResistFire }, std::tuple{ "Ice Spike", 0x800u, Prune::kAvResistFrost } }) {
+            SpellEntry e = Spell(name, id, Prune::Nature::Offense, 40, 2000, av);
+            e.measured = a_measured;
+            if (a_measured) e.damage = 25.0f;
+            s.book.entries.push_back(e);
+        }
+        return s;
+    }
+
+    void ExploitRows() {
+        std::printf("\n=== act.exploit: the chosen foe's weakness (iaus/ExploitPick.h) ===\n");
+        const Tuning& t = DefaultTuning();
+        ClassGate mage; mage.resolved = true; mage.spellsOnClass = true;
+        const auto rank = [&](const Snapshot& s, const ClassGate& g, std::uint32_t a_present = 0) { return Exploit::Rank(s, g, 0x3B500u, Profile{}, t, 3, a_present); };
+        const auto show = [](const char* what, const Exploit::Result& r) {
+            std::printf("   %s: scored %d, best %.3f%s%s\n", what, r.scored, r.best, r.why ? ", " : "", r.why ? r.why : "");
+            for (const auto& p : r.picks) std::printf("      %-10s %.3f resist %.0f\n", p.name.c_str(), p.score, p.resist);
+        };
+        for (const bool measured : { true, false }) {
+            const auto fireWeak = rank(ExploitFight(-50.0f, 0.0f, measured), mage);
+            show(measured ? "fire-weak (measured)" : "fire-weak (unmeasured)", fireWeak);
+            Check(!fireWeak.picks.empty() && fireWeak.picks[0].form == 0x900u, "exploit: a fire-weak foe gets the fire spell");
+            const auto frostWeak = rank(ExploitFight(0.0f, -50.0f, measured), mage);
+            Check(!frostWeak.picks.empty() && frostWeak.picks[0].form == 0x800u, "exploit: a frost-weak foe gets the frost spell");
+            const auto neutral = rank(ExploitFight(0.0f, 0.0f, measured), mage);
+            Check(!neutral.picks.empty() && neutral.why == nullptr, "exploit: a foe with no weakness still gets a spell");
+            const auto immune = rank(ExploitFight(100.0f, 100.0f, measured), mage);
+            show("immune to everything", immune);
+            Check(immune.picks.empty() && immune.why != nullptr, "exploit: a foe immune to everything leaves the row empty, with a reason");
+        }
+        // The weakness must outscore a stronger spell of the other element, not merely win a tie on damage.
+        Snapshot strongFrost = ExploitFight(-50.0f, 0.0f, true); strongFrost.book.entries[1].damage = 60.0f;
+        const auto outscored = rank(strongFrost, mage);
+        show("fire-weak, the frost spell hits harder", outscored);
+        Check(outscored.picks.size() == 2 && outscored.picks[0].form == 0x900u && outscored.picks[0].score > outscored.picks[1].score + t.tieEps,
+              "exploit: the weakness outscores a stronger spell the foe is only neutral to");
+        Snapshot poor = ExploitFight(-50.0f, 0.0f, true); poor.self.mp = 10;
+        const auto broke = rank(poor, mage);
+        Check(broke.picks.empty() && broke.why != nullptr, "exploit: no magicka for any spell leaves the row empty");
+        Snapshot blast = ExploitFight(-50.0f, 0.0f, true); blast.book.entries[0].selfDelivery = true;
+        const auto noBlast = rank(blast, mage);
+        Check(!noBlast.picks.empty() && noBlast.picks[0].form == 0x800u && noBlast.picks.size() == 1, "exploit: a self-centred blast is never picked");
+
+        // A foe outside the generator's top-foes cut is still judged when the row names it.
+        Snapshot crowd = ExploitFight(-50.0f, 0.0f, true);
+        Combatant far = crowd.foes[0];
+        crowd.foes.clear();
+        for (std::uint32_t i = 0; i < 6; ++i) {
+            Combatant n = Actor("Near", 0x3B600u + i, 80, 100, 200.0f + 10.0f * static_cast<float>(i), 0);
+            crowd.foes.push_back(n);
+        }
+        far.x = 1900.0f; far.dist = 1900.0f;
+        crowd.foes.push_back(far);
+        crowd.currentTargetId = 0x3B600u;
+        const auto cut = rank(crowd, mage);
+        Check(!cut.picks.empty() && cut.picks[0].form == 0x900u, "exploit: the row's own foe is judged even when the top-foes cut drops it");
+
+        // Silver competes on the Unholy, by score.
+        ClassGate any;
+        const auto silverFight = [](float a_fireResist, float a_frostResist, float a_dist) {
+            Snapshot s = ExploitFight(a_fireResist, a_frostResist, true);
+            s.foes[0].unholy = true; s.foes[0].x = a_dist; s.foes[0].dist = a_dist;
+            s.book.kit.melee = true; s.book.kit.silver = true;
+            s.drawn = PostureKind::None;
+            return s;
+        };
+        const auto hasSilver = [](const Exploit::Result& r) {
+            return std::any_of(r.picks.begin(), r.picks.end(), [](const Exploit::Pick& p) { return p.silver; });
+        };
+        // Both clear the floor in both rows below: the score alone decides.
+        const auto wins = rank(silverFight(0.0f, 0.0f, 200.0f), any);
+        show("Unholy in reach, no weakness", wins);
+        Check(wins.picks.size() == 3 && wins.picks[0].silver, "exploit: silver wins by score against an Unholy foe in reach");
+        const auto loses = rank(silverFight(-50.0f, 0.0f, 600.0f), any);
+        show("Unholy at 600 u, fire-weak", loses);
+        Check(hasSilver(loses) && loses.picks[0].form == 0x900u, "exploit: the weakness spell beats silver by score against an Unholy foe out of reach");
+        Snapshot notUnholy = silverFight(75.0f, 75.0f, 100.0f); notUnholy.foes[0].unholy = false;
+        const auto plain = rank(notUnholy, any);
+        Check(std::none_of(plain.picks.begin(), plain.picks.end(), [](const Exploit::Pick& p) { return p.silver; }),
+              "exploit: silver is not offered against a foe it does nothing extra to");
+
+        // The allow-list: five spells clear the floor, three are offered.
+        Snapshot book = ExploitFight(-50.0f, 0.0f, true);
+        for (std::uint32_t i = 0; i < 3; ++i) {
+            SpellEntry e = book.book.entries[0];
+            e.form = 0xA00u + i;
+            book.book.entries.push_back(e);
+        }
+        const auto many = rank(book, mage);
+        show("five fitting spells", many);
+        Check(many.scored == 5 && many.picks.size() == 3 && many.cut.size() == 2, "exploit: only three spells are offered, so no fourth reaches the allow-list");
+
+        // One row, one spell: Firebolt and Ice Spike were offered; while one is out the row answers with it alone.
+        const std::vector<std::uint32_t> offered = { 0x900u, 0x800u };
+        using Exploit::Out;
+        // One of the row's spells is doing a_out, the others nothing.
+        const auto only = [](std::uint32_t a_form, Out a_out, bool a_here = true) {
+            return [=](std::uint32_t f) { return f == a_form ? Exploit::Standing{ a_out, a_here } : Exploit::Standing{}; };
+        };
+        const auto none = only(0, Out::No);
+        const auto fresh = [&]() { return rank(ExploitFight(-50.0f, 0.0f, true), mage); };
+        const auto ranked = [&](std::uint32_t a_present) { return rank(ExploitFight(-50.0f, 0.0f, true), mage, a_present); };
+        constexpr float kSlightWeakness = -3.0f;
+        const auto here = Exploit::Answer(offered, only(0x800u, Out::Going), ranked);
+        Check(here.held && here.picks.size() == 1 && here.picks[0].form == 0x800u, "exploit: a spell out at this foe is the row's only answer");
+        const auto moved = Exploit::Answer(offered, only(0x800u, Out::Going, false), ranked);
+        Check(!moved.held && moved.picks.size() == 1 && moved.picks[0].form == 0x800u, "exploit: a spell out at another foe is the only one offered");
+        const auto wait = Exploit::Answer(offered, only(0x800u, Out::Going, false), [&](std::uint32_t) {
+            Exploit::Result r = fresh();
+            std::erase_if(r.picks, [](const Exploit::Pick& p) { return p.form == 0x800u; });
+            return r;
+        });
+        Check(wait.picks.empty() && wait.why != nullptr, "exploit: and none at all if it no longer fits");
+        Check(!moved.judged && !wait.judged, "exploit: a spell going elsewhere keeps its next fire unspent");
+        Check(Exploit::Answer(offered, none, ranked).picks.size() == 2, "exploit: nothing out, the fresh ranking stands");
+
+        // JUDGED PER FIRE. Ice Spike is claimed on rank 2's hand; the foe is fire-weak. Times in ms: how long ago the claim fired and the row last ranked.
+        constexpr std::int64_t kSettle = 250;
+        const auto spikeIn = [&](Out a_out) { return Exploit::Answer(offered, only(0x800u, a_out), ranked); };
+        const auto idle = Exploit::HandState({ 2, true, false, false, 300 }, 2, 2000, kSettle);
+        const auto done = spikeIn(idle);
+        Check(!done.held && done.judged && done.picks.size() == 2 && done.picks[0].form == 0x900u && done.displaces == 0x800u,
+              "exploit: fired and idle, the row ranks again and the better pick takes the present one's place");
+        const auto recharging = Exploit::HandState({ 2, true, /*casting*/ true, false, 300 }, 2, 2000, kSettle);
+        Check(recharging == Out::Fired && spikeIn(recharging).picks[0].form == 0x900u, "exploit: fired and already charging again, the row still ranks again");
+        Check(Exploit::HandState({ 2, true, true, false, 433 }, 2, /*ranked at that fire*/ 133, kSettle) == Out::Going, "exploit: one fire is ranked once");
+        Check(Exploit::HandState({ 2, true, true, false, 300 }, 2, 1500, kSettle) == Out::Fired, "exploit: the next fire is ranked again");
+        const auto fresh100 = Exploit::HandState({ 2, true, true, false, 100 }, 2, 2000, kSettle);
+        Check(fresh100 == Out::Going && spikeIn(fresh100).held, "exploit: nothing changes hands in the first moment after a fire");
+        Check(spikeIn(Exploit::HandState({ 2, true, false, false, -1 }, 2, Exploit::kNeverRankedMs, kSettle)).held, "exploit: claimed and not yet fired is held");
+        Check(Exploit::HandState({ 2, true, true, true, 900 }, 2, 2000, kSettle) == Out::Going && Exploit::HandState({ 2, true, false, true, 900 }, 2, 133, kSettle) == Out::Fired,
+              "exploit: a running stream is not cut, an ended one is ranked again");
+        const auto others = spikeIn(Exploit::HandState({ 3, true, true, false, -1 }, 2, 2000, kSettle));
+        Check(!others.held && others.displaces == 0 && others.picks.size() == 2 && others.picks[0].form == 0x900u,
+              "exploit: another row's claim holds nothing and is not displaced");
+        const auto same = Exploit::Answer(offered, only(0x900u, Out::Fired), ranked);
+        Check(!same.picks.empty() && same.picks[0].form == 0x900u && same.judged, "exploit: the same spell wins again and its fire is spent");
+        const auto unread = Exploit::Answer(offered, only(0x800u, Out::Fired), [](std::uint32_t) { return Exploit::Result{}; });
+        Check(unread.held && !unread.judged && unread.picks[0].form == 0x800u, "exploit: a lap that cannot score the foe keeps the present spell and its fire");
+        const auto gone = Exploit::Answer(offered, only(0x800u, Out::Fired), [&](std::uint32_t p) { return rank(ExploitFight(0.0f, 100.0f, true), mage, p); });
+        Check(!gone.judged && gone.displaces == 0x800u && gone.picks.size() == 1 && gone.picks[0].form == 0x900u,
+              "exploit: a present spell the foe is now immune to is replaced, never held again");
+
+        // A BETTER PICK THAT WAS REFUSED leaves the present claim standing, whether it fired and idles or charges again.
+        const auto behind = [&](std::uint32_t a_refused) {
+            return Exploit::Answer(offered, only(0x800u, Out::Fired), [&](std::uint32_t p) {
+                return Exploit::Rank(ExploitFight(-50.0f, 0.0f, true), mage, 0x3B500u, Profile{}, t, 3, p, [&](const Exploit::Pick& c) { return c.form != a_refused; });
+            });
+        };
+        const auto refused = behind(0x900u);
+        Check(refused.picks.size() == 2 && refused.picks[0].form == 0x800u && refused.judged, "exploit: a refused better pick does not displace the present spell");
+        Check(behind(0u).picks[0].form == 0x900u, "exploit: and does again once it is not refused any more");
+        // Five spells clear the floor, the present one ranks last: it is still offered, behind two better ones (never cut).
+        const auto last = Exploit::Answer({ 0x800u }, only(0x800u, Out::Fired), [&](std::uint32_t p) { return rank(book, mage, p); });
+        show("five fitting spells, the worst one is present", last);
+        Check(last.picks.size() == 3 && last.picks[2].form == 0x800u && last.judged, "exploit: the present spell is never cut, he can always go back to it");
+
+        // NEVER TWO SPELLS OF ONE ROW: the row's own laps, a claim that recharges in the lap it fires. The foe turns fire-weak after the second cast.
+        // A pick acts as Fire does it: refused before anything is given up, or the displaced claim goes first.
+        struct Sim { std::vector<std::uint32_t> claims; std::int64_t fired = -1, rankedAt = -1000000; int rankings = 0, casts = 0, two = 0; };
+        const auto run = [&](std::uint32_t a_gateRefuses, bool a_silverRefused) {
+            Sim m;
+            std::vector<std::uint32_t> known;
+            std::int64_t claimedAt = 0;
+            for (std::int64_t now = 0; now < 12000; now += 133) {
+                if (!m.claims.empty() && now - claimedAt >= 900) { m.fired = now; claimedAt = now; ++m.casts; }   // fires, and charges again at once
+                const float fire = m.casts >= 2 ? -50.0f : 90.0f;
+                const auto ans = Exploit::Answer(known, [&](std::uint32_t f) {
+                    const bool mine = std::find(m.claims.begin(), m.claims.end(), f) != m.claims.end();
+                    return Exploit::Standing{ mine ? Exploit::HandState({ 2, true, true, false, m.fired < 0 ? -1 : now - m.fired }, 2, now - m.rankedAt, kSettle) : Out::No, true };
+                }, [&](std::uint32_t p) {
+                    ++m.rankings;
+                    Snapshot s = silverFight(fire, 0.0f, 200.0f);
+                    if (!a_silverRefused) s.foes[0].unholy = false;
+                    return rank(s, any, p);
+                });
+                if (ans.judged && !ans.held) m.rankedAt = now;
+                if (!ans.held) { known.clear(); for (const auto& p : ans.picks) if (!p.silver) known.push_back(p.form); }
+                for (const auto& p : ans.picks) {
+                    if (p.silver || p.form == a_gateRefuses) continue;   // refused while the present spell still stands
+                    if (std::find(m.claims.begin(), m.claims.end(), p.form) != m.claims.end()) break;
+                    if (ans.displaces != 0) std::erase(m.claims, ans.displaces);
+                    m.claims.push_back(p.form); m.fired = -1; claimedAt = now;
+                    break;
+                }
+                if (m.claims.size() > 1) ++m.two;
+            }
+            return m;
+        };
+        const auto swaps = run(0u, false);
+        std::printf("   laps, back-to-back recharge: %d casts, %d rankings, two at once %d, ends with %08X\n", swaps.casts, swaps.rankings, swaps.two, swaps.claims[0]);
+        Check(swaps.two == 0 && swaps.claims == std::vector<std::uint32_t>{ 0x900u } && swaps.rankings >= swaps.casts && swaps.rankings <= swaps.casts + 1,
+              "exploit: recharging back to back he changes to the better spell, ranks once per cast and never has two out");
+        const auto kept = run(0x900u, true);
+        std::printf("   laps, fire and silver refused: %d casts, %d rankings, two at once %d, ends with %08X\n", kept.casts, kept.rankings, kept.two, kept.claims[0]);
+        Check(kept.two == 0 && kept.claims == std::vector<std::uint32_t>{ 0x800u } && kept.casts >= 12 && kept.rankings <= kept.casts + 1,
+              "exploit: with every better pick refused all fight, the present spell never misses a cast");
+
+        // The margin: Firebolt is a little better, inside kSwitchMargin, so the fired Ice Spike stays.
+        const auto slight = [&](std::uint32_t a_present) { return rank(ExploitFight(kSlightWeakness, 0.0f, true), mage, a_present); };
+        const auto plainSlight = slight(0);
+        show("barely fire-weak", plainSlight);
+        const float gap = plainSlight.picks.size() == 2 ? plainSlight.picks[0].score - plainSlight.picks[1].score : 0.0f;
+        std::printf("  barely fire-weak: score gap %.4f\n", gap);
+        Check(plainSlight.picks.size() == 2 && plainSlight.picks[0].form == 0x900u && gap >= t.tieEps && gap < Exploit::kSwitchMargin,
+              "exploit: the margin case is a real gap inside the margin");
+        const auto stays = Exploit::Answer(offered, only(0x800u, Out::Fired), slight);
+        Check(!stays.picks.empty() && stays.picks[0].form == 0x800u, "exploit: no switch inside the margin");
+    }
 
 int main() {
     std::printf("IAUS core harness (card I2). Curves and weights = DefaultTuning() (native/iaus/Catalogue.cpp).\n");
@@ -5573,6 +6179,7 @@ int main() {
     SpellWorthReader();
     OcclusionHoldBound();
     HideHold();
+    ExploitRows();
     DisengageRules();
     BatchI();
     ClassCurveRows();

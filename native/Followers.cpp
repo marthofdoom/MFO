@@ -629,6 +629,7 @@ namespace MFO::Followers {
     }
 
     void DrainRosterRemovals() {
+        Logistics::Storage::SettleRemovals();   // earlier removals whose stored pieces still wait for the MFO chest to be read
         std::vector<RosterVerdict> done;
         {
             std::scoped_lock lk(g_rosterMx);

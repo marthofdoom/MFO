@@ -19,7 +19,10 @@
 //     the load removes those orphans (Runner.cpp). A crash never saved anything newer than the last
 //     save, whose ledger matches its world.
 
+#include "selftest/ArmCalc.h"
 #include "selftest/SelfTest_internal.h"
+#include "selftest/FoeWatch.h"
+#include "selftest/FoeProbe.h"
 #include "MainThread.h"
 #include "Runtime.h"
 #include "cast/Actuation.h"   // SummonLimitNow (86e3e89w7 S1: the summon run's limit lift)
@@ -45,11 +48,14 @@ namespace MFO::SelfTest {
 
     namespace {
         // Spawned-hostile teardown state, per spawned ref (main thread only: PostFixtureCleanup's closure). See PostFixtureCleanup.
-        struct FoeTeardown { int pass = 0; int disabledSeenPass = 0; };
+        struct FoeTeardown { int pass = 0; int disabledSeenPass = 0; std::uint32_t token = 0; bool seenTeammate = false; };
         constexpr float kConcLendSeconds = 8.0f;   // magickaLendCover for a CONCENTRATION spell: seconds of channel the lend covers (its cost is per second)
         constexpr int kTeardownDeleteLag = 30;   // passes (~frames) between IsDisabled() first seen and SetDelete: the queued disable task sets the flag mid-way (12-06 crash diag), so leave it time to finish
         std::unordered_map<RE::FormID, FoeTeardown> g_foeTeardown;
+        constexpr float kSpawnApart = 110.0f;   // between two foes of one run
         constexpr int kTeardownMaxPasses = 120;   // ~2 s of frames at 60 fps; then ERROR and leave the foe disabled-pending, undeleted
+        constexpr int kStandInMaxPasses = 1800;   // arm.follower's stand-in waits for a Papyrus call: ~30 s of frames at 60 fps
+        constexpr int kDismissEvery = 60;         // passes between two "dismiss" calls while he still reads as a teammate
 
         // The same relocation row Probe.cpp uses (Probe.StartCombat, ids 38561 / 37608); the project's seat self-check refuses a
         // build that does not match. a_foe starts a fight with a_target. MAIN THREAD.
@@ -83,8 +89,11 @@ namespace MFO::SelfTest {
 
         // MAIN THREAD. Places one hostile in front of the follower at ~700 units, records it in the ledger (same closure) and sets it on
         // him. Returns false + a_note on failure; whatever landed is in the ledger.
-        bool SpawnHostile(RE::Actor* a_follower, const SpawnSpec& a_spec, std::uint32_t a_token,
-                          const std::string& a_testId, std::string& a_note) {
+        // a_index > 0: a further foe of a run with SpawnSpec::count > 1; a_used: the points taken, a_ids: the foes placed.
+        bool SpawnOne(RE::Actor* a_follower, const SpawnSpec& a_spec, std::uint32_t a_token, const std::string& a_testId, std::string& a_note,
+                      int a_index, std::vector<RE::NiPoint3>& a_used, std::vector<RE::FormID>& a_ids) {
+            RE::Actor* aim = a_spec.onPlayer ? RE::PlayerCharacter::GetSingleton() : a_follower;   // whom he is placed near and started on
+            if (!aim) { a_note = "no player"; return false; }
             const RE::FormID baseId = VanillaForm(a_spec.baseLocal);
             auto*            base   = baseId ? RE::TESForm::LookupByID<RE::TESBoundObject>(baseId) : nullptr;
             if (!base) { a_note = std::format("Skyrim.esm base {:06X} does not resolve", a_spec.baseLocal); return false; }
@@ -95,22 +104,25 @@ namespace MFO::SelfTest {
                 std::lock_guard lk(g_mx);   // ledger first: a failure below still gets the actor deleted
                 g_ledger.push_back({ a_token, a_testId, a_follower->GetFormID(), FixtureKind::Spawn, foe->GetFormID(), 1,
                                      static_cast<std::int32_t>(baseId) });   // `before` = the BASE form id: cleanup only deletes an actor that still has it
-                g_spawnRef[a_token] = foe->GetFormID();
+                if (a_index == 0) g_spawnRef[a_token] = foe->GetFormID();
+                else g_spawnMore[a_token].push_back(foe->GetFormID());
             }
+            a_ids.push_back(foe->GetFormID());
             // REACHABLE PLACEMENT (1214b: the foe stood 258-402 units ABOVE the follower, SetPosition does no ground / navmesh snap, so a straight-ahead
             // point inside a slope put him on a ledge he could not walk off; his controller dropped after ~12 s and the fight never began). The point is
             // taken from the follower's own walkable navmesh (NavWalk.cpp WalkPoints: ledges are not crossed), as close as possible to the old
             // straight-ahead point, with a walk between 0.6 and 1.5 x kSpawnAhead. No navmesh read = the old point, said in the note (never masked).
-            const RE::NiPoint3 ideal = SpawnPointFor(a_follower);
+            const RE::NiPoint3 ideal = SpawnPointFor(aim);
             RE::NiPoint3       at    = ideal;
             std::string        placeNote;
             {
                 std::string why;
-                const auto  pts  = WalkPoints(a_follower, nullptr, kSpawnAhead * 1.5f, why);
+                const auto  pts  = WalkPoints(aim, nullptr, kSpawnAhead * 1.5f, why);
                 const auto* best = static_cast<const NavPoint*>(nullptr);
                 float       bestD = 0.0f;
                 for (const auto& n : pts) {
                     if (n.walk < kSpawnAhead * 0.6f) continue;
+                    if (std::any_of(a_used.begin(), a_used.end(), [&](const RE::NiPoint3& u) { return u.GetDistance(n.p) < kSpawnApart; })) continue;
                     const float dx = n.p.x - ideal.x, dy = n.p.y - ideal.y;
                     const float d  = dx * dx + dy * dy;
                     if (!best || d < bestD) { best = &n; bestD = d; }
@@ -118,13 +130,27 @@ namespace MFO::SelfTest {
                 if (best) {
                     at        = best->p;
                     placeNote = std::format("placed on his walkable navmesh (walk {:.0f} u, {:.0f} u from the straight-ahead point, dz {:.0f})", best->walk,
-                                            std::sqrt(bestD), best->p.z - a_follower->GetPosition().z);
+                                            std::sqrt(bestD), best->p.z - aim->GetPosition().z);
                 } else {
+                    at.x += kSpawnApart * static_cast<float>(a_index);   // never two on one spot
                     placeNote = std::format("NO walkable navmesh point {:.0f}-{:.0f} u away ({}): the straight-ahead point, which may be unreachable",
                                             kSpawnAhead * 0.6f, kSpawnAhead * 1.5f, why);
                 }
             }
+            a_used.push_back(at);
             foe->SetPosition(at, true);
+            if (a_spec.setElements) {
+                if (auto* avo = foe->AsActorValueOwner()) {
+                    const std::pair<RE::ActorValue, float> want[] = { { RE::ActorValue::kResistFire, a_spec.resistFire },
+                                                                      { RE::ActorValue::kResistFrost, a_spec.resistFrost } };
+                    for (const auto& [av, value] : want) {
+                        const float before = avo->GetActorValue(av);
+                        avo->RestoreActorValue(RE::ACTOR_VALUE_MODIFIER::kTemporary, av, value - before);
+                        spdlog::info("[selftest] spawn {:08X}: actor value {} set {:.0f} -> {:.0f} (wanted {:.0f})", foe->GetFormID(), static_cast<int>(av),
+                                     before, avo->GetActorValue(av), value);
+                    }
+                }
+            }
             if (a_spec.holdAliveHealth > 0.0f) {   // Q2: keep him alive until the verdict (the party killed the 12-07 foes in ~5 s); deleted at teardown, no take-back
                 if (auto* avo = foe->AsActorValueOwner()) {
                     const float before = foe->GetActorValueModifier(RE::ACTOR_VALUE_MODIFIER::kTemporary, RE::ActorValue::kHealth);
@@ -142,14 +168,32 @@ namespace MFO::SelfTest {
             // out-of-combat engage-on-sight (scheduler/CombatScan.cpp), and a follower does not start a fight on his own, so with only the foe's
             // side he fought only if the foe reached and hit him. Being in a fight with the run's own foe is the fixture every spawn test asks
             // for; the runner's "fight never started" check (Runner.cpp) says so loudly when even this does not hold.
-            const bool engaged    = StartCombatOn(foe, a_follower);
-            const bool folEngaged = StartCombatOn(a_follower, foe);
+            const bool engaged    = StartCombatOn(foe, aim);
+            const bool folEngaged = a_index == 0 && StartCombatOn(a_follower, foe);   // one foe is enough to bring him into the fight
             a_note = std::format("spawned {:08X} '{}' (Skyrim.esm base {:06X}) ~{:.0f} units from the follower, {}; StartCombat {}, follower on the foe {}",
                                  foe->GetFormID(), foe->GetName() ? foe->GetName() : "?", a_spec.baseLocal,
                                  at.GetDistance(a_follower->GetPosition()), placeNote,
                                  engaged ? "issued" : "NOT issued (runtime/seat refused: it fights only if it aggroes on its own)",
-                                 folEngaged ? "issued" : "NOT issued");
+                                 folEngaged ? "issued" : a_index ? "not asked (a further foe)" : "NOT issued");
             PostPlacementCheck(foe->GetFormID(), a_follower->GetFormID(), a_testId);
+            return true;
+        }
+        // MAIN THREAD. Every foe of the run (SpawnSpec::count). false = one did not land; those that did are in the ledger.
+        bool SpawnHostile(RE::Actor* a_follower, const SpawnSpec& a_spec, std::uint32_t a_token,
+                          const std::string& a_testId, std::string& a_note) {
+            std::vector<RE::NiPoint3> used;
+            std::vector<RE::FormID>   ids;
+            for (int i = 0; i < std::max(1, a_spec.count); ++i) {
+                std::string note;
+                const bool  ok = SpawnOne(a_follower, a_spec, a_token, a_testId, note, i, used, ids);
+                a_note += (a_note.empty() ? "" : " / ") + note;
+                if (!ok) return false;
+            }
+            if (a_spec.steered) {   // foe.probe: never one of foe.watch's natural fights
+                FoeProbe::Begin(a_token, a_testId, a_follower->GetFormID(), ids.front());
+                return true;
+            }
+            if (a_spec.natural) FoeWatch::Begin(a_token, a_testId, a_follower->GetFormID(), std::move(ids), a_spec.holdAliveHealth, a_spec.onPlayer);
             return true;
         }
 
@@ -330,7 +374,8 @@ namespace MFO::SelfTest {
                         const float cost = CostParity::Price(actor, sp);
                         const bool conc = sp->GetCastingType() == RE::MagicSystem::CastingType::kConcentration;
                         // a concentration spell's cost is PER SECOND: size the lend in seconds of channel, not casts
-                        want = std::max(want, conc ? cost * kConcLendSeconds : std::max(cost * 3.0f, cost + std::max(30.0f, cost * 0.10f)));
+                        const float concSec = req.concLendSec > 0.0f ? req.concLendSec : kConcLendSeconds;
+                        want = std::max(want, conc ? cost * concSec : std::max(cost * 3.0f, cost + std::max(30.0f, cost * 0.10f)));
                     }
                 auto* avo = actor->AsActorValueOwner();
                 coverLend = std::max(0.0f, std::ceil(want - (avo ? avo->GetPermanentActorValue(RE::ActorValue::kMagicka) : 0.0f)));
@@ -435,6 +480,10 @@ namespace MFO::SelfTest {
             for (std::size_t i = 0; i < mine.size(); ++i) {
                 const auto& f     = mine[i];
                 if (f.kind == FixtureKind::Spawn) {   // needs no follower; handled FIRST. A raw runtime id can be reused after a load: check the base.
+                    if (f.testId == "arm.follower" && ArmSwordAway(f.form, static_cast<RE::FormID>(f.before), why.c_str())) {   // a sword, not an actor
+                        doneIdx.push_back(i);
+                        continue;
+                    }
                     auto* foe = RE::TESForm::LookupByID<RE::Actor>(f.form);
                     auto* bo  = foe ? foe->GetBaseObject() : nullptr;
                     if (!foe || !bo || bo->GetFormID() != static_cast<RE::FormID>(f.before)) {
@@ -447,11 +496,23 @@ namespace MFO::SelfTest {
                         // movement controller from formID 0. So: pass 0 StopCombat + Disable, then SetDelete only on a pass AFTER the one that saw
                         // IsDisabled() true. The row stays in the ledger (and the cleanup reposts itself) until then.
                         const std::string nm = foe->GetName() ? foe->GetName() : "?";
+                        // by his base: the run's own foe has a row with the same test id (review S2-1); the sword rows were handled above
+                        const bool        standIn = f.testId == "arm.follower" && ArmIsStandIn(static_cast<RE::FormID>(f.before));
                         auto              it = g_foeTeardown.find(f.form);
+                        // A state left by a chain that a load cut off is not this one: start again.
+                        if (it != g_foeTeardown.end() && standIn && (it->second.token != f.token || (it->second.disabledSeenPass != 0 && !foe->IsDisabled()))) {
+                            g_foeTeardown.erase(it);
+                            it = g_foeTeardown.end();
+                        }
                         if (it == g_foeTeardown.end()) {
+                            const bool teammate = standIn && foe->IsPlayerTeammate();
+                            if (standIn) {
+                                ArmStandInDismiss(foe);
+                                ArmStandInDrop(foe);
+                            }
                             foe->StopCombat();
                             foe->Disable();
-                            g_foeTeardown[f.form] = {};
+                            g_foeTeardown[f.form] = { 0, 0, f.token, teammate };
                             spdlog::info("[selftest] fixture teardown ({}): spawned hostile {:08X} '{}' (it is {}) stopped, disable QUEUED (pass 0); "
                                          "it is deleted on a later pass, once IsDisabled() has been seen true on an earlier one",
                                          why, f.form, nm, foe->IsDead() ? "dead" : "alive");
@@ -460,6 +521,32 @@ namespace MFO::SelfTest {
                         }
                         auto& st = it->second;
                         ++st.pass;
+                        if (standIn) {
+                            if (st.disabledSeenPass == 0 && foe->IsDisabled()) st.disabledSeenPass = st.pass;
+                            const bool teammate = foe->IsPlayerTeammate();
+                            st.seenTeammate = st.seenTeammate || teammate;
+                            const bool ready = st.disabledSeenPass != 0 && st.pass >= st.disabledSeenPass + kTeardownDeleteLag;
+                            switch (ArmCalc::StandInGoneOf(ready, teammate, st.seenTeammate, st.pass >= kStandInMaxPasses)) {
+                            case ArmCalc::Gone::Delete:
+                                foe->SetDelete(true);
+                                spdlog::info("[selftest] fixture removed ({}): the stand-in {:08X} '{}' reads as no teammate, marked for deletion on pass {}{}", why,
+                                             f.form, nm, st.pass, st.seenTeammate ? "" : " (never seen as a teammate: waited to the bound)");
+                                g_foeTeardown.erase(it);
+                                doneIdx.push_back(i);
+                                break;
+                            case ArmCalc::Gone::Leave:
+                                spdlog::error("[selftest] fixture teardown ({}): the stand-in {:08X} '{}' is NOT DELETED after {} passes (teammate={} disabled={}): "
+                                              "his row stays in the ledger, the next load of a save that holds it tries again. Do not keep playing on this save",
+                                              why, f.form, nm, st.pass, teammate ? 1 : 0, foe->IsDisabled() ? 1 : 0);
+                                g_foeTeardown.erase(it);
+                                break;
+                            default:
+                                if (teammate && st.pass % kDismissEvery == 0) ArmStandInDismiss(foe);
+                                pending = true;
+                                break;
+                            }
+                            continue;
+                        }
                         if (st.disabledSeenPass != 0 && st.pass >= st.disabledSeenPass + kTeardownDeleteLag) {
                             foe->SetDelete(true);
                             spdlog::info("[selftest] fixture removed ({}): spawned hostile {:08X} '{}' marked for deletion on pass {} (IsDisabled seen true on pass {})",
@@ -530,6 +617,21 @@ namespace MFO::SelfTest {
                     else
                         spdlog::info("[selftest] fixture removed ({}): {:08X} magicka lend ({}) of {:.1f} taken back (modifier {:.1f} -> {:.1f})",
                                      why, f.follower, which, take, cur, after);
+                    doneIdx.push_back(i);
+                } else if (f.kind == FixtureKind::NoRegen) {
+                    // Give the rate back. An orphan loaded from a save only up to what the temporary modifier still takes off.
+                    const float held = f.added / 100.0f;
+                    const float cur  = actor->GetActorValueModifier(RE::ACTOR_VALUE_MODIFIER::kTemporary, RE::ActorValue::kMagickaRate);
+                    const float give = f.token != 0 ? held : std::clamp(-cur, 0.0f, held);
+                    if (auto* avo = actor->AsActorValueOwner(); avo && give > 0.0f)
+                        avo->RestoreActorValue(RE::ACTOR_VALUE_MODIFIER::kTemporary, RE::ActorValue::kMagickaRate, give);
+                    const float after = actor->GetActorValueModifier(RE::ACTOR_VALUE_MODIFIER::kTemporary, RE::ActorValue::kMagickaRate);
+                    if (std::abs((after - cur) - give) > 0.05f)
+                        spdlog::error("[selftest] fixture cleanup ({}): {:08X} MagickaRate not given back: {:.2f} of {:.2f} asked, modifier {:.2f} -> {:.2f}",
+                                      why, f.follower, give, held, cur, after);
+                    else
+                        spdlog::info("[selftest] fixture removed ({}): {:08X} MagickaRate {:.2f} of {:.2f} given back (modifier {:.2f} -> {:.2f})", why,
+                                     f.follower, give, held, cur, after);
                     doneIdx.push_back(i);
                 } else if (f.kind == FixtureKind::Hurt) {
                     auto* avo = actor->AsActorValueOwner();

@@ -272,6 +272,7 @@ namespace MFO::Board {
         // path delivers a self-delivery buff to the follower, not the player
         // (Fable, 2026-08-06). Combat player-casts are a follow-up.
         { Vocab::kActAttack, Str::K::Act_Attack },
+        { Vocab::kActExploit, Str::K::Act_Exploit },   // use what the row's foe is weak to (scheduler/ExploitRow.cpp)
         { Vocab::kActDrinkHealthPotion, Str::K::Act_DrinkHealthPotion },
         { Vocab::kActDrinkStaminaPotion, Str::K::Act_DrinkStaminaPotion },
         { Vocab::kActDrinkMagickaPotion, Str::K::Act_DrinkMagickaPotion },

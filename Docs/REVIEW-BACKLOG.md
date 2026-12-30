@@ -5356,9 +5356,11 @@ DONE on `feat/mates-base-table` (2026-12-23), waits for its review: ship switch 
 
 ### MFO-B1159 SEV-3 (review-bow-judges.md R1, against b60cfd88; dev self-test only) a back-off that never carried him can pass. BEFORE the next Deck test build
 `native/selftest/TestsRuns.cpp:225` (rule `StrictJudge.h` JudgeRun): "set off" is 10 u from the start in any direction and near is 10 u closer, so a back-off whose drive was filed but never carried him (melee drift from 300 to 288 u, 5 s cap) reads PASS. Same shape for step, hide and flee when the point starts under about 510 u off. Smallest fix: forgive OutOfTime only if `startD - bestD >= min(100, 0.25 x startD)`.
+CLOSED on `feat/foe-watch` (2026-12-24): `Judge::Carried` with exactly that rule, in `TestsRuns.cpp`; harness rows with the 300 to 288 u case.
 
 ### MFO-B1160 SEV-3 (review-bow-judges.md R2, against b60cfd88; dev self-test only) he leaves his post for good and still passes. BEFORE the next Deck test build
 `native/selftest/TestsStrict.cpp:573-590`: maxD is only reported and bestD stays near, so a follower who arrives and then leaves for good passes. The largest distance is rightly no limit (518 u after his own attack, he walked back); the end is not covered. Smallest fix: a Stand leg whose LAST held sample is over kNearU = FAIL "he left the point and did not come back".
+CLOSED on `feat/foe-watch` (2026-12-24): `Stats::lastD` and `Judge::LeftForGood`, in `TestsStrict.cpp`; harness row.
 
 ### MFO-B1161 SEV-3 (review-mates-base-table.md, against 9e69ccc0) the base-table tests do not look inside the oracle. BEFORE round 2
 The code is right (probed); five planted faults pass the suites: the oracle's subject on the base (`Oracle.h:811`), the subject on the base or the mates on the candidate in a rollout (`Policy.h:587`), the order pass on the run's table (`Oracle.h:677`, only with --position-road), and the base losing its `worth.*` values (`sim.cpp:1172`). Fix: in `ShipTest.h` beside the oracle row take `O.Stream(F, 5, 0)`, run ServeWith for ctl 0, 1 and last with ActiveTuning = cand and compare the scores; one Oracle Serve of ctl 0 on table `none` that must do nothing; one `worth.*` value in `test_ship.py:501`'s marker test, on a cell where it shows.
@@ -5368,6 +5370,10 @@ The code is right (probed); five planted faults pass the suites: the oracle's su
 
 ### MFO-B1163 SEV-5 (review-mates-base-table.md, against 9e69ccc0) small ones
 `stage_consts` (`tune_driver.py`): `const.*` are process globals, so the companions would play the candidate; no manifest runs it, refuse or note it when it comes back. `ShipTest.h:238` leftover debug `SHIP_TEST_WHY`. `proof.sh` with PROOF_CPUS=0-7 fails one `live/test_live` test (a paused round compares cores 6-7 with 14-15): run it with 0-15 or let the test read its affinity.
+
+### MFO-B1164 SEV-4 (target scorer re-read, 2026-12-23) a passive `[foe-switch]` line for the next Deck test build
+Two readings of the binary say that a hit adds no score to a foe's choice of target (TAUNT-DESIGN 1.3); the Deck logs can't decide it, because hits and distance go together. Dev build only, for each change of a foe's target: old and new target, seconds since the last change, and for both distance, in sight, in view cone, age of sight, weapon class, age of the last hit; plus the same line with `kept=1` when somebody else hits the foe and its target is unchanged 4.5 s later. Every switch should be explained by distance, sight, cone or class, none by the hit alone.
+CODE DONE on `feat/foe-watch` (2026-12-24), field pending: the line of `foe.watch_*` (`selftest/FoeWatch.cpp`, Docs/SELFTEST.md section 14).
 
 ### MFO-B1165 SEV-3 (review-player-counts.md F5, against 04558c26) the GPU replicas are behind the kernel. BEFORE their next use
 `tools/gpu/dense`, `tools/gpu/w1`, `tools/gpu/dllequiv` (`plant.sh:255` still plants `in.onAlly`, `plant.sh:39` `a_f.onAlly`; `fuzz.cpp:660` sets `f.onPlayer`, `f.onAlly`, `f.playerTarget`) read the old names and the old rules (focus, top-five cut with the own attacker's place, the taunt's `playerTtl`, the dying player's relevance and places: `FoeIn::onDyingPlayer`). Port them, then run `check`.
@@ -5389,3 +5395,118 @@ The legacy numbers move on this branch. CI does not run these checks, so they wo
 ### MFO-B1170 SEV-3 (closing review of 3240e593, 2026-12-24; BEFORE round 2, together with the merge) the far attacker of a dying player can miss the top five
 native/iaus/kernel/KGenerate.h:1453: "an attacker of the dying player past the chase cap is cut behind five near foes. An unwaived foe on the player is kept there only for a drawn bow within 3000 units, so the archer could shoot it. The cap (600-3000) shrinks as foes crowd him. Fix: in both ternaries use `foes[i]->noApproach && !rel[i].onDyingPlayer`, plus one harness row. He still never walks or casts there." Older than that diff, so it did not block it.
 Same review, SEV-5, goes with B1165: no hipcc compile of KPrune.h found; run `tools/gpu/kcheck.sh <out> hip`.
+
+### MFO-B1174 SEV-3 (docs check of 2026-12-24) does a direct cast cost magicka once, twice or not at all? BEFORE the next Deck test build
+ENGINE_NOTES 0.9 says `CastSpellImmediate` deducts, 0.22 measured package casts as free, and MFO's direct roads deduct by hand (`native/cast/Direct.cpp`, which flags the question). If the engine deducts too, a follower pays twice. Dev self-test: hand deduct off, regeneration frozen, known pool; one fire-and-forget spell and one concentration stream of N seconds, magicka before, during and after. Belongs to the ruling "no cast without the full price" (B1135). (B1165 to B1173 are taken on unmerged branches.)
+CODE DONE on `feat/foe-watch` (2026-12-24), field pending: the test `magicka.direct` (`selftest/TestsMagickaDirect.cpp`, Docs/SELFTEST.md section 15).
+
+### MFO-B1175 SEV-4 (review-deckfix-1228.md F2, against bc55abfc) carrier.attribution closes for good while his buffs are up
+TestsCarrier.cpp:947: "PickPre:426 returns nullptr on an empty pool, the test starts and Skip (:398) ends it as INFO "SKIP", stored: carrier.attribution is closed for good although the buff on him would have run out.
+Fix: AttrPre returns a wait ("waiting for his buffs to end") when g_pools.native is not empty but every entry is up." Deferred: the wait needs a bound first, a permanent effect would hold back ALL RUNNABLE DONE.
+
+### MFO-B1176 SEV-4 (review-deckfix-1228.md F3, F6, against bc55abfc) a healing circle that comes back with a save is not waited for
+TestsArea.cpp:382: "a circle that comes back with a save is not waited for (g_circleUntil = 0 after a load). magicka.direct can then start inside it for what is left of its life. Smallest fix: look once for a PlacedHazard of the
+two records near him after a load; or do not judge part c of a run started within 60 s of a load." SEV-5 beside it: "the watch ends when the cell is detached; walking back in to a circle with life left is not seen. Rare."
+
+### MFO-B1177 SEV-5 (review-foe-probe-1228.md F5, F6, against feat/foe-probe) foe.probe: a passing refusal ends a test, a short stay counts as stood
+"F5 SEV-5 native/selftest/FoeProbe.cpp:297: every ask that returns no handle is taken as "for good". A transient one (Harbinger's move records full) before the first cue closes the test as SKIPPED for that load. Loud in the log."
+"F6 SEV-5 native/selftest/FoeProbe.cpp:344: a distance counts as "stood" once reached, however short the stay. sec= on the line shows it; the reader should filter on it."
+
+### MFO-B1178 SEV-4 (review-storage-meo-3.md, against 92735335) a save right after a roster removal, and a rejoin, leave pieces in the storage chest
+"SEV-4 :1088: a save made in the roughly 1 s after a removal, then loaded, leaves the pieces recorded in the unreachable chest until he is recruited again. Later fix: after a load, queue returns for STOR followers without an FLWR record."
+"SEV-4 :1099: rejoining cancels the return. Pieces then come back only by the normal retrieve rule, or on a second removal."
+"SEV-5 :1048: removal during a retrieval of an enchanted piece can keep a stale record and log a false "NOT returned"."
+"SEV-5 MAP.md:5419-5426: three line numbers drifted (now 311, 318, 374)." (all lines: native/logistics/Storage.cpp)
+
+### MFO-B1179 not graded (review-storage-meo-2.md Q6) weapons the player gave have no protection on the off-class storage and sale road
+"Player-given weapons have no protection on this road (older)." To check first: what PlayerGiven covers today, then a ruling by the owner.
+
+### MFO-B1180 SEV-4 (review-act-exploit.md F4, against c5705606) act.exploit: no per-lap cache of the snapshot
+"F4 ExploitRow.cpp:68: Gather + Generate per matched row, no per-lap cache (Generate twice when the foe fell to the top-foes cut). One follower per 133 ms tick. Fix: cache the snapshot per lap."
+
+### MFO-B1181 SEV-4 (review-act-exploit-2.md G6, against 023f6dd1) act.exploit without Harbinger: two casters share one package
+"No Harbinger: AI grace is an opaque NoOp and ends the scan; cooldown debounce is per follower, so pick 2 is refused too. The leak is ForceCast \"cast package busy\" (Roads.cpp:85), transparent. Packages.cpp:1090: ONE package for all followers, so with two casters it is regular, not rare. Then pick 2's Prepare (Grip::Caster) equips it over pick 1 in the left hand and restarts consent. Player sees a hand spell swap and a late cast, no double cast. Degrade road only." (lines: native/)
+
+### MFO-B1182 SEV-4 (review-act-exploit-2.md G5, against 023f6dd1) act.exploit: the fourth pick is never tried
+"G5 ExploitPick.h:19 cap: a lasting refusal of all three (WillWork, never-started hold) passes the row for that foe; the fourth is never tried. Lower rows run. Fix: refill from `cut` when a pick is refused \"will not work\"."
+
+### MFO-B1183 SEV-4 (review-act-exploit-2.md G4, against 023f6dd1) act.exploit: same spell on both hands at two foes reads the first hand
+"G4 ExploitRow.cpp:44: StandsAt returns the first hand's target. Same spell on both hands at two foes (two exploit rows, or a foe change): the claim at the wanted foe reads \"elsewhere\". One spell only, so mostly harmless. Fix: prefer the hand whose target is the wanted foe." (Two rows no longer reach it: only the row's own rank counts now.)
+
+### MFO-B1184 SEV-4 (review-act-exploit-3.md H3 / question 4, against 84f35a36) act.exploit: rows moved mid-fight
+"Memory and lock are both by rank. After a move the old claim reads \"not mine\": the row ranks afresh every lap (no margin), so a changed pick can go to the other hand mid-charge while the old claim lapses (~2.45 s): two spells for that long. If the pick is the same spell and foe, HandFree refreshes it and the lock keeps the OLD rank until that claim ends. Deleting a row above does the same. No crash, nothing permanent. ReleaseRuleCast could once release an ordinary row's claim of the same spell that inherited the rank. Fix later: key by the gambit's uid."
+
+### MFO-B1185 SEV-4 (review-act-exploit-3.md H5, against 84f35a36) act.exploit: dual casts without fire events
+"H5 dual cast by a follower whose graph never sent a SpellFire event: NoteObservedCast (ComposedCast.cpp, both-hands branch) marks neither hand, so `fired` stays false and the hold never ends. Saved Deck logs: 28 of 276 claimed fires came from such a follower, none of them dual. Fix: both locks same spell and rank -> count UndecidedFire." (`fired` is `CastOut::firedMs` now.)
+
+### MFO-B1186 SEV-3 (review-act-exploit-4.md J1, against b3c96370) act.exploit: a recharge broken off by a switch can cost up to one spell price
+"J1: "a broken-off recharge costs no magicka" is wrong for the spells this row mostly picks
+Evidence, 1.6.1170 disassembly (my reading):
+- ActorMagicCaster::SpellCast 0x5B1290 pays only when 0x5C68D0 says yes: fire-and-forget AND GetChargeTime() (slot 0x64) == 0. The author read the pay call (0x5B1439) but not this gate (0x5B13B5).
+- With a charge time, 0x5C67C0 says yes and ActorMagicCaster::Update takes cost * dt / chargeTime every frame of state 2 (Charging): 0x5B111B to 0x5B11C9, paid at 0x5B0F9C, running sum in caster+0xF0.
+- InterruptCastImpl 0x5B0B70 gives that sum back only when its argument is true (0x5B0B7E). Most callers of InterruptCast 0x5BBFA0 pass false (Harbinger's CastSeats.cpp note also says InterruptCast(false)): then it is lost.
+- 1.5.97 has the same +0xF0 accumulation and refund sites (0x5421E3 to 0x54222B, 0x541DBA to 0x541DF1; writes found, not walked). 1.7.104 not looked at.
+- Deck logs: Ice Spike 0002B96C and Incinerate 0010F7ED both "charge=0.50s"; Ice Spike is Charged about 600 ms after the previous fire.
+Effect a: a switch 250 to 800 ms after a fire costs from a fraction up to the full price of one spell. Once per real switch, never per lap.
+Effect b: the ranking reads the pool with the running charge already partly paid (iaus/Candidates.cpp:191, kernel/KGenerate.h:1178). With less than about two casts left the present spell reads
+  "not affordable", drops out of the picks (ExploitPick.h:163, `ahead` false), so the 0.05 margin and the refused list do not apply and any cheaper spell displaces it: a cast he has partly or wholly paid for is thrown away.
+  Not graded higher: CastOn.cpp:373 already refuses every ordinary cast row in the same state on every lap (and calls ReleaseSpell), so the row is no worse than a normal cast row there.
+Smallest fix: now, correct MAP.md section 8 ("no magicka is taken") and do NOT put the author's line into Linux-Native-Tools. Later, in Answer: present fired, still charging and not among the picks -> hold it."
+
+### MFO-B1187 SEV-3 (review-act-exploit-4.md J2, against b3c96370) act.exploit: a claim that fired once and then stalls is never ranked again
+"J2: a claim that fired once and then stalls is never ranked again
+ExploitPick.h:51 with ExploitRow.cpp:164. After the ranking that spent the last fire the hand reads Going until the next observed fire. If none comes (caster idle or holding a charge, fire event lost), the spell is
+the row's whole answer and is refreshed as long as the row holds; the never-fired bound (CastOn.cpp:743 on) does not apply because it did fire. Exits: occluded foe bound, WillWork No, no magicka, row's condition false.
+The version before ranked an idle caster every lap, so this is new; an ordinary cast row behaves the same. The author names it as a known remainder. No harness test.
+Smallest fix: idle (not casting) and the last fire older than kHealCastTtlMs (6 s) counts as Fired."
+
+### MFO-B1188 SEV-4 (review-act-exploit-4.md J3, against b3c96370) act.exploit: a pending heal refuses the new pick after the release
+"J3 CastOn.cpp:531 (a higher-ranked heal claim is pending) refuses AFTER the release (Fire.cpp:493) and for a passing reason: the present spell's claim is gone and the better spell is put behind for 30 s
+   (ExploitRow.cpp:235). The present spell is refused by the same line that lap. Fix: ask HealPendingHoldsOffense in DisplaceRefusal."
+
+### MFO-B1189 SEV-4 (review-act-exploit-4.md J4, against b3c96370) act.exploit: the ranking can fall on a charged or releasing cast
+"J4 HandState does not look at the caster's state: with 4 or more followers (lap 532 ms and up) the ranking can fall 600 to 800 ms after the fire, when the next cast is Charged or releasing.
+   Fix: state Charged or later -> Going. Also Fire.cpp:494 logs "its claim is released" again for the second pick when nothing was left to release."
+
+### MFO-B1190 SEV-4 (review-act-exploit-4.md J5, against b3c96370) act.exploit: a silver pick held off still sets a melee stance wish for one lap
+"J5 A silver pick held off (heal has the hand, authority refused) sets handClaim / wantStance / silverHeld (CombatScan.cpp:481) although the row then goes on with its spell: one lap per fire with a melee stance wish,
+   and a ranged equip row below reads "hand claimed" that lap."
+
+### MFO-B1191 SEV-4 (review-act-exploit-4.md J6, against b3c96370) act.exploit: the 30 s hold has no host test
+"J6 The 30 s hold (ExploitRow.cpp:221 Met) has no host test (the harness models the refused list, not Met)."
+
+### MFO-B1192 SEV-2 (Deck session 2026-12-29, build a9961a57) a direct concentration cast costs the engine's price ON TOP of the full price
+Answers MFO-B1174. SEEN on the self stream (`magicka.direct`, Healing on Adelinda): the engine's channel takes 5.66/s (E = 5.81) and MFO adds its full 13.69/s (P, the
+player's price), together 42% too much; the logged 96.70 is the test's estimate, really taken 73.2 before the pool was empty. Target stream and AUTO fan: read only.
+Fire and forget is NOT double-paid (`CastSpellImmediate` never reaches the engine's pay code, read on all three runtimes): MFO's full charge stays. Fix: on a live
+concentration channel MFO charges P minus E, one helper in `cast/CostParity`. Spec and evidence: `_agentlogs/mfo/diag-magicka-1229.md` 1d. The simulator already charges P.
+
+### MFO-B1193 SEV-4/5 (review-selftest-walk.md, against 51e4bb08) leftovers
+SEV-4 `tools/iaus_harness/run.sh:18-23`: the TES walk check misses TES references (`auto& t = *TES::GetSingleton()`) and brace-initialised pointers. SEV-5 it
+would flag a string literal with the call in it, or a cell pointer that shares a TES pointer's name in one file. SEV-5 `strict.attack_predicate`,
+`strict.deny_staff`, `strict.bow_quiver` can still be scheduled (no movement tests, stored PASS). SEV-5 "everything is complete" can show while tests wait on a
+precondition. SEV-5 stale comments: `Repeat.h:2`, `Repeat.cpp:1`, `MeasureStats.h:112`, `Runner.cpp:663`.
+
+### MFO-B1194 SEV-3 (diag-magicka-1229.md, read, not seen) the AUTO concentration fan never interrupts its channel
+`cast/Auto.cpp` has no InterruptCast: the engine's channel may keep draining magicka after the rule ends. First see it in a log.
+
+### MFO-B1195 SEV-3 (Deck session 2026-12-29, bound_bow.fires FAIL) a charge knocked out by a stagger counts as "never fired"
+SEEN: Adelinda's Bound Bow charge broke at 0.86 of 1.00 s with a mudcrab's power attack; 0.3 s after the stagger `NEVER FIRED ... rule held off`, no second try. Cicero had the bow in
+3.1 s. Cause (read): `BuffRoad.cpp` NEVER FIRED block counts wall time since the claim. Fix: restart the clock when a charge was seen and broke, do not count staggered time, bound it at 3.
+
+### MFO-B1196 SEV-3 (diag-magicka-1229.md 1d step 4, read, not seen) a held concentration ward pays only the engine's price
+The already-active early returns of ApplySelfEffect and ApplyTargetEffect bill nothing for the beat, so a long hold is undercharged. Bill the beat's seconds through B1192's helper.
+
+### MFO-B1192 CODE DONE (05e3ab97, 2026-12-30), field pending: `magicka.direct` judges it on the next Deck session
+
+### MFO-B1197 SEV-4 (review-magicka-share-2.md A, against 05e3ab97) AUTO plus a stream of the same form undercharges by E a second
+`cast/Auto.cpp:195`: while an AUTO fan and a stream of the same concentration spell both run, both leave out the engine's share. Needs two active rows with that spell. Fix: record
+the channel's owner per caster.
+
+### MFO-B1198 SEV-4 (review-magicka-share.md F5, against 10faf569) a channel broken or replaced between two beats
+Broken: over by E x the slice (up to about 3.3 s). Replaced during the prepaid second: short by up to 1 s of E.
+
+### MFO-B1199 SEV-4/5 (review-magicka-share-2.md B to E, against 05e3ab97) magicka.direct leftovers (dev builds only)
+B SEV-4 `TestsMagickaDirect.cpp:98`: a partner on an errand loses it after 8 s; skip if `Errand::Active`. C SEV-5 `:350`: a partner healed full still prints "WRONG"; without a second
+follower the stored INFO leaves the proxy road unproven. D SEV-5 `:98`: a runtime (0xFF) partner stays hurt after a mid-run load; require `IsPersistableID`. E SEV-5: MAP.md still names
+`_retest.1223` as the newest marker.
