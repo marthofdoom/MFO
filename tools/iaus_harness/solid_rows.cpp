@@ -48,6 +48,7 @@ namespace {
           Row(At(Ray(p.v, { 0, 0, 108 }, { 0, 0, 368 }), Blocker::Solid, 144.0f / 260.0f), "storeys: a look from the ground floor to a man upstairs ends at the slab's underside, t 0.5538");
           Row(At(Ray(p.v, { 300, 0, 368 }, { -300, 0, 66 }), Blocker::Solid, 108.0f / 302.0f), "storeys: and from upstairs down at its top, t 0.3576");
           Row(At(Ray(p.v, { 0, 0, 108 }, { 0, 0, 276 }, 48.0f), Blocker::Solid, 144.0f / 168.0f), "storeys: aimed at his feet the slab stands inside the end margin and still blocks (met from below)");
+          { Scene u; u.Put(Box({ -500, -500, -6 }, { 500, 500, 6 }), { 0, 0, 258 }, { kHalfTurn, 0, 0 }); Place o(u); Row(!Ray(o.v, { 0, 3, 108 }, { 0, 3, 276 }, 48.0f).clear, "storeys: the same slab turned upside down (its triangles face down) still blocks inside the end margin"); }
           Row(Ray(p.v, { 100, 0, 368 }, { 0, 0, 262 }, 48.0f).clear, "storeys: two men on one floor see each other, down to the feet");
           Row(Ray(p.v, { 0, 0, 368 }, { 0, 0, 250 }, 48.0f).clear, "margin: a floor met from ABOVE inside the end margin is the target's own");
           Row(Ray(p.v, { -500, 0, 108 }, { 500, 0, 66 }).clear, "storeys: along one floor under the slab nothing stands in the way"); }
@@ -104,6 +105,10 @@ namespace {
     void Tree() {
         { Scene a; for (const float x : { 700.0f, 300.0f, 500.0f }) a.Put(Box({ x, -100, 0 }, { x + 20, 100, 200 })); Place p(a); Row(At(Ray(p.v, { 0, 0, 50 }, { 1000, 0, 50 }), Blocker::Solid, 0.3f) && At(Ray(p.v, { 1000, 0, 50 }, { 0, 0, 50 }), Blocker::Solid, 0.28f), "nearest: of three walls the first on the way answers, from either side"); }
         { Scene a; for (int i = 0; i < 40; ++i) a.Put(Box({ 100, -100, 0 }, { 120, 100, 200 })); Place p(a); SolidStack k; SolidHit h, w; const bool hit = NearestSolid(p.s, Vec3{ 0, 3, 50 }, Vec3{ 400, 3, 50 }, 1.0f, k, h); (void)Brute(p.s, { 0, 3, 50 }, { 400, 3, 50 }, 1.0f, w); Row(hit && h.row == w.row, "nearest: forty walls in one place: the lowest row answers"); }
+        {   // 64 floors through one point, their middles 32 units apart, the later half on a slope: every look crosses all of them at t = 0.5, and the walk comes to the slopes' larger boxes, the higher rows, first
+            Scene a; Model m; for (int i = 0; i < 64; ++i) { const float x = static_cast<float>(i * 32 - 3072); const float up = i < 32 ? 0.0f : 0.25f; const std::uint32_t n = static_cast<std::uint32_t>(m.v.size()); m.v.push_back({ x, -2048, -2048 * up }); m.v.push_back({ x + 8192.0f, -2048, -2048 * up }); m.v.push_back({ x, 6144, 6144 * up }); SolidTri t; for (std::uint32_t k = 0; k < 3; ++k) t.v[k] = n + k; t.layer = 1; m.t.push_back(t); }
+            a.Put(m); Place p(a); int wrong = 0, half = 0; for (const float x : { -512.0f, -64.0f, 64.0f, 512.0f }) for (const float y : { -64.0f, 0.0f, 64.0f }) for (const float z : { -64.0f, 64.0f }) { SolidStack k; SolidHit h, w; const Vec3 from{ x, y, z }, to{ -x, -y, -z }; const bool got = NearestSolid(p.s, from, to, 1.0f, k, h), want = Brute(p.s, from, to, 1.0f, w); half += want && w.t == 0.5f; wrong += got != want || h.row != w.row || h.t != w.t; }
+            Row(half == 24 && wrong == 0, "nearest: of rows at the same t the lowest answers, whichever the walk meets first"); }
         long rays = 0, hits = 0, wrong = 0, any = 0, ends = 0; bool same = true, sound = true;
         for (int c = 0; c < 60; ++c) {
             Model m; const int n = c < 12 ? c + 1 : 20 + static_cast<int>(U() * 700.0f); const float size = U() < 0.5f ? 60.0f : 900.0f, off = c % 3 == 0 ? 200000.0f : 0.0f;
