@@ -5391,10 +5391,12 @@ Reviewer: "the 0.810 / 0.795 is in no backlog entry. [...] With the shipped tabl
 The legacy numbers move on this branch. CI does not run these checks, so they would stay red in silence. New reference values are needed for `tools/iaus_sim/baseline_builtin.txt`, `baseline_v3_builtin.txt`, `baseline_v4_builtin.txt` and for the J pins at `tools/iaus_sim/run.sh:131`, `:132`, `:134`. Run each comparison against main's binary first (whether they are green on main today was not checked):
 `tools/iaus_sim/run.sh --ship legacy --utility v1 --world v2 --classes beta1 --compare tools/iaus_sim/baseline_builtin.txt`
 (the same with `--world v3` / `baseline_v3_builtin.txt` and `--world v4` / `baseline_v4_builtin.txt`), then `--baseline <file>` to rewrite; then `SIM_CLITEST=1 tools/iaus_sim/run.sh` for the pins.
+DONE (e66f5dbd, 2026-12-30): the three reference files, the three J pins and the persona values of `test_tune_driver.py`, from the merged tree; main (dca029a2) was green on the comparisons and pins first. `SIM_CLITEST=1` is still red on this branch: MFO-B1200.
 
 ### MFO-B1170 SEV-3 (closing review of 3240e593, 2026-12-24; BEFORE round 2, together with the merge) the far attacker of a dying player can miss the top five
 native/iaus/kernel/KGenerate.h:1453: "an attacker of the dying player past the chase cap is cut behind five near foes. An unwaived foe on the player is kept there only for a drawn bow within 3000 units, so the archer could shoot it. The cap (600-3000) shrinks as foes crowd him. Fix: in both ternaries use `foes[i]->noApproach && !rel[i].onDyingPlayer`, plus one harness row. He still never walks or casts there." Older than that diff, so it did not block it.
 Same review, SEV-5, goes with B1165: no hipcc compile of KPrune.h found; run `tools/gpu/kcheck.sh <out> hip`.
+DONE (190cfb77, 2026-12-30): the fix as written, one harness row. It changes nothing in the three reference runs.
 
 ### MFO-B1174 SEV-3 (docs check of 2026-12-24) does a direct cast cost magicka once, twice or not at all? BEFORE the next Deck test build
 ENGINE_NOTES 0.9 says `CastSpellImmediate` deducts, 0.22 measured package casts as free, and MFO's direct roads deduct by hand (`native/cast/Direct.cpp`, which flags the question). If the engine deducts too, a follower pays twice. Dev self-test: hand deduct off, regeneration frozen, known pool; one fire-and-forget spell and one concentration stream of N seconds, magicka before, during and after. Belongs to the ruling "no cast without the full price" (B1135). (B1165 to B1173 are taken on unmerged branches.)
@@ -5510,3 +5512,9 @@ Broken: over by E x the slice (up to about 3.3 s). Replaced during the prepaid s
 B SEV-4 `TestsMagickaDirect.cpp:98`: a partner on an errand loses it after 8 s; skip if `Errand::Active`. C SEV-5 `:350`: a partner healed full still prints "WRONG"; without a second
 follower the stored INFO leaves the proxy road unproven. D SEV-5 `:98`: a runtime (0xFF) partner stays hurt after a mid-run load; require `IsPersistableID`. E SEV-5: MAP.md still names
 `_retest.1223` as the newest marker.
+
+### MFO-B1200 SEV-3 (merge preparation, 2026-12-30, against e66f5dbd) OPEN, before the merge: three SIM_CLITEST behaviour checks fail on this branch and pass on main
+`tools/iaus_sim/run.sh`. Not caused by MFO-B1170 (the same with it undone) or by the merge of main (no simulator input changed there): the player counting as one companion. Not diagnosed further.
+1. "move S2 to S4" (`--spot-test --seed 1` and `4`, 2 of 138): `tower-stairs (archer)` the pass DOES NOT HOLD, the archer is on the tower top in 37 of 48 fights (seed 4: 34), main 0; `ridge-self-occlusion` fault `terrain` STILL HOLDS, so that scenario no longer catches its planted fault.
+2. Also in those runs, not failing: `lost-sight-firing-spot` fault `blind` hits in 37 of 48 (main 10), `strict-pass-holds` reaches its place in 30 of 48 (main 46), seed 1.
+3. "batch C ... list world with field-size books" (Tuxborn list, seeds 1 to 6): mage `sp.unmTop%` under the old spell rules is 19.86, the check wants over 20 (main 25.05).
