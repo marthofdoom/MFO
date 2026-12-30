@@ -8,7 +8,7 @@
 // WHY THE TREE CANNOT MISS A ROW: a node's box holds the grown boxes of its rows, and Slab's float arithmetic is monotone in the box (one subtraction, one product,
 // min and max). So a t inside a row's box is inside every box above it, bit for bit, and a box is left out only when it starts AFTER the best t so far.
 // The tree and a loop over all rows give the same row and the same t: tools/iaus_harness/solid_rows.cpp and tools/gpu/raycheck/solidcheck.cpp compare them.
-// NO heap, no recursion: an explicit stack of kSolidStack nodes in the scratch. A deeper tree sets SolidStack::full, and the answer is void.
+// NO heap, no recursion: an explicit stack of kSolidStack nodes, the caller's own (a local where the walk is, never a member of the scratch: KEnv.h solidDeep). A deeper tree sets SolidStack::full, and the answer is void.
 // TO CHANGE WHAT STOPS A RAY: kSightLayers below. The exporter's own list is tools/envextract/nifcol.py SOLID_LAYERS: change both.
 #include "iaus/kernel/KCore.h"
 #include "iaus/kernel/KEnv.h"
@@ -101,7 +101,7 @@ namespace MFO::Iaus::Env::q {
 
 namespace MFO::Iaus::Env {
 
-    // a_tEnd: the share of the way where the target's own margin begins (1 = none). k.full after a call = void: check it, or the scratch's Overflowed.
+    // a_tEnd: the share of the way where the target's own margin begins (1 = none). k.full after a call = void: check it.
     template <SolidsContract S>
     [[nodiscard]] MFO_HD inline bool NearestSolid(const S& a_s, const Vec3& a_from, const Vec3& a_to, float a_tEnd, SolidStack& a_k, SolidHit& a_hit) { return q::WalkSolids(a_s, q::SolidRayOf(a_from, a_to, a_tEnd), false, a_k, a_hit); }
     template <SolidsContract S>

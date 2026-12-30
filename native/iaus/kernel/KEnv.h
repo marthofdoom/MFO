@@ -126,7 +126,7 @@ namespace MFO::Iaus::Env {
     static_assert(sizeof(SolidNode) == 32 && sizeof(SolidRow) == 40, "the solid rows' layout");
     inline constexpr std::uint32_t kSolidLand = 0xFFFFFF;
     inline constexpr int kSolidStack = 48;   // nodes put off at once: one a level at most, and the builder keeps every tree inside it: 36 levels at most in the 86 places of 12-30 (Env::Invalid checks)
-    // A walk's own memory. full: a tree deeper than the stack was cut short, the answer is void (ScratchK::Overflowed; on the host, Scratch::solid.full).
+    // A walk's own memory. full: a tree deeper than the stack was cut short, the answer is void (CastRay keeps the word in its scratch: solidDeep).
     struct SolidStack { std::uint32_t at[kSolidStack]; int n = 0; bool full = false; };
 
 }
@@ -185,12 +185,12 @@ namespace MFO::Iaus::Env {
         Kern::SpanVec<CorridorStep> corridor;
         Kern::SpanVec<FunnelPortal> portals;
         Kern::SpanVec<WallCross> cross;
-        SolidStack solid;
+        bool solidDeep = false;   // a look's walk over the solids was cut short. The flag alone: with the stack itself here the whole scratch lay in a card kernel's private memory, and a look cost twice as much with the solids OFF
         [[nodiscard]] MFO_HD bool Overflowed() const {
-            return g.overflow || parent.overflow || state.overflow || mark.overflow || entry.overflow || heap.overflow || corridor.overflow || portals.overflow || cross.overflow || solid.full;
+            return g.overflow || parent.overflow || state.overflow || mark.overflow || entry.overflow || heap.overflow || corridor.overflow || portals.overflow || cross.overflow || solidDeep;
         }
         MFO_HD void DropFlags() {   // a new query's answer is its own
-            g.overflow = parent.overflow = state.overflow = mark.overflow = entry.overflow = heap.overflow = corridor.overflow = portals.overflow = cross.overflow = solid.full = false;
+            g.overflow = parent.overflow = state.overflow = mark.overflow = entry.overflow = heap.overflow = corridor.overflow = portals.overflow = cross.overflow = solidDeep = false;
         }
     };
 
@@ -241,7 +241,7 @@ namespace MFO::Iaus::Env {
         requires EnvGrowsBy<decltype(s.heap), SearchNode> && EnvGrowsBy<decltype(s.corridor), CorridorStep> && EnvGrowsBy<decltype(s.portals), FunnelPortal>;
         requires EnvGrowsBy<decltype(s.cross), WallCross>;
         { s.gen } -> std::same_as<std::uint32_t&>;
-        { s.solid } -> std::same_as<SolidStack&>;
+        { s.solidDeep } -> std::same_as<bool&>;
     };
     template <class P>
     concept PathContract = requires(P& p) {

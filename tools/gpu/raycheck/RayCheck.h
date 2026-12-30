@@ -42,7 +42,7 @@ namespace RayCheck {
     MFO_HD inline Row Answer(const Env::ViewK& v, int kind, const Query& q, const float* avoid, Env::ScratchK& s, Env::PathK& path) {
         Row r;
         if (kind == kRay) { Env::Sight o; r.w[13] = !Env::q::TryCastRay(v, q.a, q.b, s, o, Env::kSightTuning, q.value); PutSight(r, o); }
-        else if (kind == kSolid) { Env::Sight o; r.w[13] = !Env::q::TryCastRay(v, q.a, q.b, s, o, Solids(), q.value); PutSight(r, o); Env::SolidHit h; const bool hit = Env::NearestSolid(v.solids, q.a, q.b, 1.0f, s.solid, h); PutHit(r, hit, h); r.w[6] = Env::AnySolid(v.solids, q.a, q.b, 1.0f, s.solid); }
+        else if (kind == kSolid) { Env::Sight o; r.w[13] = !Env::q::TryCastRay(v, q.a, q.b, s, o, Solids(), q.value); PutSight(r, o); Env::SolidStack st; Env::SolidHit h; const bool hit = Env::NearestSolid(v.solids, q.a, q.b, 1.0f, st, h); PutHit(r, hit, h); r.w[6] = Env::AnySolid(v.solids, q.a, q.b, 1.0f, st); }
         else if (kind == kFlat) {   // the replicas' looks. No shut door: their door rows need the whole place tables, which step.cpp and win.cpp build
             B3::PlaceD d; d.v = v; d.solid = 1; W0::PlaceK p; p.v = v; p.solid = 1; bool whole = true; float ct[B3::kRayMem]; r.w[0] = B3::RayFlat(d, q.a, q.b, ct, whole); r.w[1] = W0::SeesFlat(p, q.a, q.b.x, q.b.y, q.b.z); r.w[13] = !whole; }
         else if (kind == kPoint) { Vec3 on; const std::int32_t at = Env::q::TriAt(v, q.a), near = Env::q::NearestTri(v, q.a, q.value, on); PutPoint(r, at, near, on); }

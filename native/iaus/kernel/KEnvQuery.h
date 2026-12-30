@@ -244,7 +244,7 @@ namespace MFO::Iaus::Env::q {
                 if (rz >= ez - a_t.wallBelow && rz <= ez + a_t.wallH) { block(Blocker::Door, t); break; } } }
         if (!out.clear) return out;
         if (SO) {   // the whole truth beside the doors: no wall raised on the mesh, no floor of the mesh, no gap rule
-            SolidHit h; if (NearestSolid(*SO, a_from, a_to, tEnd, a_s.solid, h)) block(SolidInstanceOf(SO->rows[static_cast<std::size_t>(h.row)]) == kSolidLand ? Blocker::Terrain : Blocker::Solid, h.t);
+            SolidStack k; SolidHit h; const bool hit = NearestSolid(*SO, a_from, a_to, tEnd, k, h); if (k.full) a_s.solidDeep = true; if (hit) block(SolidInstanceOf(SO->rows[static_cast<std::size_t>(h.row)]) == kSolidLand ? Blocker::Terrain : Blocker::Solid, h.t);
             return out;
         }
         const auto& g = *G;

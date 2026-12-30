@@ -94,7 +94,7 @@ namespace MFO::Iaus::Env {
         std::vector<Portal> portals;
         using Cross = WallCross;
         std::vector<Cross> cross;
-        SolidStack solid;                  // solid.full after a CastRay: that answer is void (never for a view Invalid accepted). Sticky: the reader clears it
+        bool solidDeep = false;            // true after a CastRay: that answer is void (never for a view Invalid accepted). Sticky: the reader clears it
     };
 
     // ── point location ──

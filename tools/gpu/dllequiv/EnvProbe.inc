@@ -140,9 +140,9 @@ void SolidCase(const Env::View& v, float w, float h) {
     static Env::Scratch scratch; const Env::ViewK k = Env::KernelViewOf(o); Env::SightTuning t; t.solids = true;
     for (int i = 0; i < 12; ++i) {
         const auto pt = [&] { return Env::Vec3{ U01() * w * 1.4f - 0.2f * w, U01() * h * 1.4f - 0.2f * h, U01() * 400.0f - 60.0f }; }; Env::Vec3 a = pt(), b = pt(); if (Ri(9) == 0) b.z = a.z; if (Ri(9) == 0) b.x = a.x; if (Ri(60) == 0) a = verts[0]; if (Ri(60) == 0) b.y = std::numeric_limits<float>::quiet_NaN(); const float margin = Ri(2) ? 48.0f : 0.0f;
-        scratch.solid.full = false; const Env::Sight x = Env::CastRay(o, a, b, scratch, t, margin); static std::vector<Env::WallCross> room; room.resize(static_cast<std::size_t>(k.crossCap) + 1); Env::ScratchK sk; sk.cross = MFO::Kern::SpanVec<Env::WallCross>(room.data(), k.crossCap); Env::Sight y; const bool good = Env::q::TryCastRay(k, a, b, sk, y, t, margin);
+        scratch.solidDeep = false; const Env::Sight x = Env::CastRay(o, a, b, scratch, t, margin); static std::vector<Env::WallCross> room; room.resize(static_cast<std::size_t>(k.crossCap) + 1); Env::ScratchK sk; sk.cross = MFO::Kern::SpanVec<Env::WallCross>(room.data(), k.crossCap); Env::Sight y; const bool good = Env::q::TryCastRay(k, a, b, sk, y, t, margin);
         ++g_env.solidRays; g_env.solidHits += !x.clear; word(static_cast<std::uint32_t>(x.by)); word(K::Bits(x.t));
-        if (!good || scratch.solid.full || x.clear != y.clear || x.by != y.by || K::Bits(x.t) != K::Bits(y.t)) ++g_env.solidWrong;
+        if (!good || scratch.solidDeep || x.clear != y.clear || x.by != y.by || K::Bits(x.t) != K::Bits(y.t)) ++g_env.solidWrong;
         // every row in turn, at the margin's own place on the ray (CastRay's formula)
         const float dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z, len = K::Sqrt(dx * dx + dy * dy + dz * dz), tEnd = margin > 0.0f && len > 1e-3f ? 1.0f - margin / len : 1.0f; if (!K::IsFinite(len)) continue;
         Env::SolidHit h1, h2; const Env::q::SolidRay r = Env::q::SolidRayOf(a, b, tEnd); for (std::size_t j = 0; j < s.rows.size(); ++j) { float at; if (Env::q::HitsRow(r, s.rows[j], at) && (h2.row < 0 || at < h2.t)) { h2.t = at; h2.row = static_cast<std::int32_t>(j); } }

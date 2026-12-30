@@ -349,7 +349,7 @@ PLANTS=(
     "native/iaus/EnvQuery.cpp|s/k\.interior = a_v\.interior;/k.interior = true;/|env-kernelview-interior"
     "native/iaus/kernel/KEnv.h|s/return \{ a_tris, 3 \* a_tris \+ 1, a_tris, a_tris, 2 \* a_tris \+ 2, a_crossCap \};/return { a_tris, a_tris \/ 2, a_tris, a_tris, 2 * a_tris + 2, a_crossCap };/|env-caps-heap"
     "native/iaus/kernel/KEnv.h|s/return \{ a_tris, 3 \* a_tris \+ 1, a_tris, a_tris, 2 \* a_tris \+ 2, a_crossCap \};/return { a_tris, 3 * a_tris + 1, a_tris, a_tris, a_tris \/ 8, a_crossCap };/|env-caps-path"
-    "native/iaus/kernel/KEnv.h|s/portals\.overflow .. cross\.overflow .. solid\.full;/portals.overflow || solid.full;/|env-scratch-overflow"
+    "native/iaus/kernel/KEnv.h|s/portals\.overflow .. cross\.overflow .. solidDeep;/portals.overflow || solidDeep;/|env-scratch-overflow"
     # RC-S3: the real shapes (kernel/KSolids.h, Env::BuildSolids). They show on the solids line, stderr
     "native/iaus/EnvQuery.cpp|s/m\[1\] = sz \* cy; /m[1] = -sz * cy; /|solid-rotation"
     "native/iaus/EnvQuery.cpp|s/y = static_cast<double>\(v\.y\) \* in\.scale,/y = static_cast<double>(v.y),/|solid-scale"

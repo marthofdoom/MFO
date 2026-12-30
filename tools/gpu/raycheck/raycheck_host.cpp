@@ -61,7 +61,7 @@ namespace {
     Row HostAnswer(const Env::View& v, int kind, const Query& q, const float* avoid, Env::Scratch& s, Env::Path& path) {   // side 1
         Row r;
         if (kind == kRay) PutSight(r, Env::CastRay(v, q.a, q.b, s, Env::kSightTuning, q.value));
-        else if (kind == kSolid) { PutSight(r, Env::CastRay(v, q.a, q.b, s, Solids(), q.value)); Env::SolidHit h; const bool hit = Env::NearestSolid(*v.solids, q.a, q.b, 1.0f, s.solid, h); PutHit(r, hit, h); r.w[6] = hit; }
+        else if (kind == kSolid) { PutSight(r, Env::CastRay(v, q.a, q.b, s, Solids(), q.value)); Env::SolidStack st; Env::SolidHit h; const bool hit = Env::NearestSolid(*v.solids, q.a, q.b, 1.0f, st, h); PutHit(r, hit, h); r.w[6] = hit; }
         else if (kind == kFlat) {   // what the two looks must give, by CastRay: one ray with the margin, and the three rays to a man's feet, middle and head
             r.w[0] = Env::CastRay(v, q.a, q.b, s, Solids(), 48.0f).clear; for (const float h : { 16.0f, 66.0f, 108.0f }) { const Vec3 to{ q.b.x, q.b.y, q.b.z + h }; const float dx = to.x - q.a.x, dy = to.y - q.a.y, dz = to.z - q.a.z; r.w[1] |= K::Sqrt(dx * dx + dy * dy + dz * dz) <= 48.0f || Env::CastRay(v, q.a, to, s, Solids(), 48.0f).clear; } }
         else if (kind == kPoint) { Vec3 on; const std::int32_t at = Env::TriAt(v, q.a), near = Env::NearestTri(v, q.a, q.value, on); PutPoint(r, at, near, on); }
