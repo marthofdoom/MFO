@@ -218,6 +218,7 @@ namespace Sim {
     inline int   g_foeRanged = 0;         // when an archer looses and how long he holds the draw: the lab's draw and pause, or the game's chance and hold
     inline int   g_foeCast = 0;           // when a caster casts, how long he holds a charge and keeps up a stream: the lab's pause and 2 s streams, or the game's
     inline int   g_foeFlee = 0;           // when he runs: the lab's health thresholds, or the game's comparison of his side's strength with the other's
+    inline bool  g_foeMix = false;        // each fight draws how its foes behave (FoeMix.h); needs foeTarget, foeAttack and foeGroup at engine
     inline bool  g_foeMeter = false;      // --foe-meter: print whom the foes were on, whichever rule chose
     // THE GAME'S NUMBERS a fight reads (native/Config.h, one INI key each; the row in shipped/ship_rows.py names it, `ship_table.py --check` fails when one moves).
     // The start values are the game's of today, so they are the same in every mode. TO ADD ONE: a line here, its reader, its row, its line in Ship.h kSwitches.

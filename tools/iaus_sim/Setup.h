@@ -409,8 +409,12 @@ namespace Sim {
         for (Spawn& s : F.late) { EQ::Vec3 p; put(s.x, s.y, true, p); s.x = p.x; s.y = p.y; }
     }
 
+    // foeMix: how the foes of the fight with this seed behave (FoeMix.h), the same in both arms of a comparison.
+    [[nodiscard]] inline FoeWay FoeWayOfFight(std::uint64_t avSeed) { return DrawFoeWay([&](int axis) { return static_cast<float>(Fight::Mix64(avSeed ^ Fight::Mix64(static_cast<std::uint64_t>(axis) << 32 | kDrawWay)) >> 40) * (1.0f / 16777216.0f); }); }
+
     inline Fight BuildFight(const Data& D, const FightSpec& fs, const std::vector<SimClass>& t1) {
         Fight F; F.D = &D; F.dg = Detect::Load(D); F.R.g.seed(fs.seed); F.V.g.seed(fs.seed * 0xA24BAED4963EE407ULL + 0x9FB21C651E98DF25ULL); Rng& R = F.R; F.avSeed = fs.seed * 0xD6E8FEB86659FD93ULL + 0x2545F4914F6CDD1DULL; F.raceSeed = Fight::Mix64(fs.seed ^ 0x94D049BB133111EBULL);
+        F.foeWay = FoeWayOfFight(F.avSeed);
         // THE PLAYER, b[0]. g_playerFollower: a classless follower mate on a mate's table (Data.h lists what stays his). His controller joins F.ctl LAST, after the followers' (Fight::Followers),
         // so ctl[0] is the subject in every fight. His draws after the build come from a stream of their own: the followers and the foes of a seed are the same with the switch on or off.
         // Off: the script of before, a T1 kit of his own run by the engine-AI model (no IAUS).

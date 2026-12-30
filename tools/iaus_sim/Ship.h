@@ -86,6 +86,7 @@ namespace Sim::Ship {
         { "foeRanged", false, 0, 1, [] { return static_cast<double>(g_foeRanged); }, [](double v) { g_foeRanged = static_cast<int>(v); }, kOwnWords },
         { "foeCast", false, 0, 1, [] { return static_cast<double>(g_foeCast); }, [](double v) { g_foeCast = static_cast<int>(v); }, kOwnWords },
         { "foeFlee", false, 0, 1, [] { return static_cast<double>(g_foeFlee); }, [](double v) { g_foeFlee = static_cast<int>(v); }, kOwnWords },
+        SHIP_BOOL("foeMix", g_foeMix),                   // FoeMix.h: each fight draws how its foes behave
         SHIP_NUM("ownGuardHold", g_ownGuardHold, 0.25, 10),
         SHIP_NUM("ownGuardAsk", g_ownGuardAsk, 0.25, 10),
         SHIP_BOOL("playerFollower", g_playerFollower),   // the player is one more follower (Data.h)
@@ -155,7 +156,7 @@ namespace Sim::Ship {
     // For a label or an identity: "" in legacy without a set (every text of today), else what makes this run another world.
     [[nodiscard]] inline std::string Tag() {
         if (g_ship.mode == Mode::Legacy && g_ship.said.empty()) return "";   // no posture default either: only posture=all gives one
-        return std::string("+ship=") + kModeName[static_cast<int>(g_ship.mode)] + (g_ship.said.empty() ? "" : "[" + g_ship.said + "]") + (g_ship.world.empty() ? "" : "+" + g_ship.world); }
+        return std::string("+ship=") + kModeName[static_cast<int>(g_ship.mode)] + (g_ship.said.empty() ? "" : "[" + g_ship.said + "]") + (g_ship.world.empty() ? "" : "+" + g_ship.world) + (g_foeForce.on ? "+foe-way=" + g_foeForce.said : ""); }
     inline void Print() {
         std::printf("%s\n", Line().c_str());
         for (const Switch& s : kSwitches) {
