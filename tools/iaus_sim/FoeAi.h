@@ -72,7 +72,7 @@ namespace Sim {
         { "foeTarget", "scored are only those his group detects and has not lost, or his current target while the group knows him", FoeMark::Read, "Fight::GroupHas for a foe; the party knows every foe (MODEL), as in the lab" },
         { "foeTarget", "no candidate at all: the one he knew of last", FoeMark::Read, "NOT PLAYED: he has no target, as in the lab (how a foe searches is unread)" },
         { "foeTarget", "asked again after 1 s, 3 s after a change; at once when the cached one is gone", FoeMark::Read, "the two settings; at once also when his group has lost him; not while he is busy (MODEL: the two known gaps above)" },
-        { "foeTarget", "equal scores: the first in the group's list", FoeMark::Read, "the first in the fight's list (MODEL: the order)" },
+        { "foeTarget", "equal scores: the first in the group's list, which grows at its end (0x803A10 (44704)): whom they noticed first", FoeMark::Read, "the nearer one (MODEL: they notice the nearest first). It decides who is chosen when everybody is past 2048 units" },
         { "foeAttack", "chance = min + (max - min) x offensive mult, not clamped; x the style's larger stagger mult on a staggered target; while he guards x 0 against a swing, x (0.67 to 0.2 by his defense) else; up to x 1.5 over 5 s since his last hit frame", FoeMark::Read, "AttackChance, term by term; held against the engine's own numbers (--foe-golden)" },
         { "foeAttack", "asked 0.25 s after a miss, at once after a blow", FoeMark::Read, "Body::think: 0.25 s, a step of the simulator more on average. The lab's pause is not played beside it" },
         { "foeAttack", "a blow lasts until the next may start (attack state 4 or 0: 0x6B9030 (38597)); AttackWinStart is what sets 4 (0x7B7AC0 (42812))", FoeMark::Read, "the animation's AttackWinStart, else its attackStop, else its whole length, mean over the clips of the attack (MODEL: the mean), over the weapon's speed" },
@@ -188,7 +188,7 @@ namespace Sim {
     template <class F, class B> [[nodiscard]] B* FoeAsk(F& f, B& x) {
         B* best = nullptr; B* next = nullptr; float bs = -FLT_MAX, ns = -FLT_MAX;
         for (B& o : f.b) { if (!MayTarget(f, x, o)) continue; const float s = TargetScore(FactsOf(f, x, o));
-            if (s > bs) { next = best; ns = bs; best = &o; bs = s; } else if (s > ns) { next = &o; ns = s; } }
+            if (s > bs || (s == bs && best && F::Dist(x, o) < F::Dist(x, *best))) { next = best; ns = bs; best = &o; bs = s; } else if (s > ns) { next = &o; ns = s; } }   // equal: whom his group noticed first, so the nearer (kFoeTerms)
         if (!x.Party() && best && f.AvertedNow(x, *best)) { const bool ok = next && !next->c.fleeing && !NoWay(f, x, *next); if (best->ctl == 0) ++(ok ? f.t.averted : f.t.avertKept); if (ok) return next; }
         return best; }
     // 0x84CFE0 (47191): the cached pick, asked again on its timer. `pinned`: who a taunt or an order names (Harbinger ch.20 answers after the selector, which runs on underneath, so its pick is there when the pin ends).

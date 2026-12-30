@@ -77,6 +77,7 @@ namespace Sim {
             w.f().c.x = 0; w.p().c.x = px; w.m().c.x = mx; w.p().c.y = 40; w.m().c.y = -40; w.f().hx = 1; w.f().hy = 0; return w; };
         const auto ask = [](Scene& w) { Body* t = FoeTarget(w.F, w.f(), static_cast<Body*>(nullptr)); if (t) { w.f().c.targetId = t->c.id; if (w.F.Sees(w.f(), *t)) w.f().sawTargetAt = w.F.now; } return t; };
         const auto on = [&](Scene& w, Body& who) { w.f().foePick = w.f().c.targetId = who.c.id; w.f().retargetAt = -1; w.f().sawTargetAt = w.F.now; };   // he has been on him, and it is time to ask
+        { Scene a = scene(3000, 2600), b = scene(2600, 3000); row("foe target: everybody past 2048 units and alike: the nearer one, not the first in the fight's list", ask(a) == &a.m() && ask(b) == &b.p()); }
         const Occluder wall{ 250, -40, 40 };   // between him and a follower at 400, not between him and a player beyond
 
         { Scene a = scene(400, 700), b = scene(700, 400); row("of two he sees he goes for the nearer", ask(a) == &a.p() && ask(b) == &b.m()); }
