@@ -444,7 +444,7 @@ namespace MFO::Actuation {
         }
 
         // Post the release-time SETTLE deduct (main thread, like every other
-        // deduct on this road): a_sec x the caster's per-second cost, clamped to
+        // deduct on this road): a_sec x the rate MFO still owes a second, clamped to
         // the live pool (#6). a_reason / a_road are string literals (static
         // storage), safe to carry across the post.
         void PostSettle(RE::FormID a_casterID, RE::FormID a_spellID, float a_sec,
