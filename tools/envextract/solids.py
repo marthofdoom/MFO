@@ -207,8 +207,8 @@ class Solids:
 
 
 def newer_plugins(where, order, scan_time):
-    """the plugins of a list written after its scan: what they changed is not in it.  where: name -> path (lists.resolve)"""
-    return [n for n in order if os.path.getmtime(where[n]) > scan_time]
+    """the plugins of a list written after its scan: what they changed is not in it.  where: lower name -> path (lists.resolve)"""
+    return [n for n in order if os.path.getmtime(where[n.lower()]) > scan_time]
 
 
 def check(sc, setname, log=print):

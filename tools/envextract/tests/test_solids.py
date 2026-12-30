@@ -259,9 +259,9 @@ class Files(Base):
 
     def test_newer_plugins(self):
         where = {}
-        for name, t in (('old.esm', 1000), ('new.esp', 3000)):
-            where[name] = os.path.join(self.tmp.name, name); open(where[name], 'w').close(); os.utime(where[name], (t, t))
-        self.assertEqual(solids.newer_plugins(where, ['old.esm', 'new.esp'], 2000), ['new.esp'])
+        for name, t in (('Old.esm', 1000), ('New.esp', 3000)):
+            path = where[name.lower()] = os.path.join(self.tmp.name, name); open(path, 'w').close(); os.utime(path, (t, t))
+        self.assertEqual(solids.newer_plugins(where, ['Old.esm', 'New.esp'], 2000), ['New.esp'])
 
     def test_cpp_reader(self):
         if not shutil.which('g++'): self.skipTest('no g++')
