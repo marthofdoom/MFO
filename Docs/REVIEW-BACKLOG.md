@@ -5525,3 +5525,12 @@ Class U -0.51 (se .13) on v3 and -0.34 (se .10) on v4 over 10 seeds; on v3 it is
 
 ### MFO-B1202 SEV-4 (diag-player-b1200.md, against c75028f4) the dense GPU replica has its own act floor. AT THE NEXT GPU USE, together with MFO-B1165
 `tools/gpu/dense/Prep.h:32` (`o.floor` from `dt.actFloor`) needs the rule of MFO-B1200: an Attack on an occluded foe clears the floor by its worth in sight.
+
+### MFO-B1203 SEV-4 (review-player-b1200.md, against 3b97e451) the blind attack does not always stay last. AT THE NEXT REFERENCE WRITE
+`native/iaus/kernel/KDecide.h:265-267`, `KPick.h:92` (ran a kernel probe): a visible foe scoring .160 is dropped while an occluded one at .112 is picked; the rapport roll picks a blind .147 over a visible .212 in 36% of rolls at ranks I-II. Rare in the sim (v4, seed 2): 48 of 930,309 acts for each case. Fix: a sub-floor row takes no pool place while another row clears the floor; a better-scoring visible attack is admitted too.
+
+### MFO-B1204 SEV-4 (same review) two checks are looser than the rule they guard. WITH MFO-B1203
+`tools/iaus_harness/harness.cpp:1540`: a mutant where every occluded attack clears the floor still gives 0 failed (ran); add an occluded foe not worth it in sight and expect Idle. `tools/iaus_sim/run.sh:247`: today's rules are still judged on the diluted `sp.unmTop%` (evoker's `sp.unmOff%` today is 6.1%); suggested: today `unmOff` < 15, old `offTop` > 15.
+
+### MFO-B1205 SEV-5 (same review) ranged belongs in MFO-B1201; one cell to watch. NEXT TRAINING ROUND
+v4, fix minus main, ranged -0.84 (se .34). Watch v4 ranged mixed-boss, -2.40 (se 1.10), fix minus none.

@@ -9881,6 +9881,7 @@ the scan integration is I6 (LANDED 2026-11-10: `scheduler/IausSource.cpp`, secti
 - `iaus/Curves.cpp` (curve library), `iaus/Score.cpp` (`detail::Score` `:26`: bad-fact veto, gates, boosts, compensation, P5 early-out),
   `iaus/Decide.cpp` (host signatures; the bodies are `kernel/KDecide.h` since G6n: `DecideInto` = two passes, prune, ties, window/pick (`kernel/KPick.h` `InWindow` / `Eligible` / `PickRow`), `DecidePostureOf` (fold `Kernel::PostureBest`), `OnFired`), `iaus/Explain.cpp`
   (`[iaus]` / `[iaus-why]` text, log pacing, readout). `iaus/Iaus_internal.h` is shared by these only.
+  THE ACT FLOOR HAS ONE EXCEPTION (MFO-B1200): an Attack on an Occluded foe clears it by its worth in sight and keeps its low score, else he idles on the one foe there is. Open: B1203, B1204; the dense GPU replica lacks it (B1202).
   **THE CANDIDATE CAP (`fix/iaus-candidate-cap`, 2026-12-21, closes MFO-B1053):** `kMaxCandidates` = 2048 (`kernel/KTypes.h`, beside `kRankBase`), the ONE number: the default of `Tuning::maxCandidates` (`Core.h`)
   and of `DecideTuningView` (`KDecide.h` `MFO_K_DECIDE_SCALARS`). It is a SAFETY STOP: `DecideInto` reads the first `maxCandidates` in PUSH order (`Generate`: swings, guards, drinks, then the book's casts in book
   order), so a cap that bites can drop the best action. `Engine.cpp Decide` logs one WARN a follower a session when it does. The design's name `iIausMaxCandidates` has no INI reader and no `MFO_Tuning` row. Measured on 155,201
