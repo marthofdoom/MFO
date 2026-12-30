@@ -5538,12 +5538,15 @@ v4, fix minus main, ranged -0.84 (se .34). Watch v4 ranged mixed-boss, -2.40 (se
 ### MFO-B1171 SEV-3 (review-foe-attack-f2.md 7, against 74a4eddb) the end of the attack window is not played. BEFORE the flip of foeAttack
 "FoeAi.h "a blow lasts until the next may start", READ with AttackWinStart: after AttackWinEnd the state is no longer NextAttack (INFERRED), so a miss in the window waits for attackStop. The simulator goes on asking every 0.25 s. Human greatsword: window 0.43 to 0.80 s, stop 1.67 s. One-handed: 0.87 to 1.27, stop 1.29, harmless. Skeletons and draugr have no window. Fix: name it, or carry the window's end. Which event sets state 4 was not read by anybody here: mark INFERRED."
 Named and marked since (`FoeAi.h` kFoeTerms, `iaus-sim-v4.md` 41.3). Open: carry the end in `extract_attacks.py` read_clips and read which event sets state 4.
+**CLOSED fix/foe-before-flip, 2026-12-30.** Read: `AttackWinStart` sets attack state 4 (0x7B7AC0 (42812)), `AttackWinEnd` 5 (0x7B7B00 (42813)), `attackStop` 0 (0x7B7B40 (42814)), and a blow or a bash starts in 0 or 4 only (0x6B9030 (38597)). `attacksSchema` 3 carries the window's end and the stop; the simulator (`FoeShut`) and `tune_driver.py` refuse older files. It touches a greatsword's plain blow (0.44 s closed) and hardly anything else on the three lists.
 
 ### MFO-B1172 SEV-4 (review-foe-attack-f2.md question 6, against 74a4eddb) strength is rated by the lab's swing times
 "Setup.h:111 still rates strength by the lab's swing times." Under `foeAttack=engine` the strength bands of the scenarios then rate a foe by blows he does not strike.
+**CLOSED fix/foe-before-flip, 2026-12-30.** `Setup.h PowerOf` takes a foe's own blows (`FoeAi.h FoeBlowSec`: their mean length and the misses between) while `foeAttack=engine`; a follower's and everybody's under `lab` as before. The bands' fights change with the flip (iaus-sim-v4.md 42.5).
 
 ### MFO-B1173 SEV-4 (review-foe-attack-f2.md question 4, against 74a4eddb) two sources for one list's animations, printed, not warned about
 "LoreRim takes the sets from the Nemesis output and the clips from TK Dodge SE: two sources, printed, not warned about."
+**DECIDED fix/foe-before-flip, 2026-12-30: no warning.** The game loads each of the two text files from the enabled mod with the highest priority, one by one, so two sources are what it plays with. A real mismatch (an event whose clip has no hit time) is counted by the extractor (`noHit`) and is no larger on LoreRim (263 of 97,000 pairs) than on Tuxborn, where both files come from one mod (385 of 143,000).
 
 ## Foes' shots, casts and flight (feat/foe-ranged), review of 74a4eddb..6da53001, 2026-12-30 (`_agentlogs/mfo/review-foe-ranged-f4.md`). The rules are merged switched off (`lab`)
 
@@ -5554,15 +5557,19 @@ Simulator: `path` = he moved in the last 0.5 s and is not on the arena's rim. En
  - A SUMMON (OwnAi, so the rule is his too) can never take the ESCAPED way: World.h:2127 is Role::Foe only. In the open he runs until his time is up.
 Seen: no large effect. Of 46 cells one had more timeouts with the rule (LoreRim v3 conjurer natural, 0 -> 5%), cause not traced. The summon case is read, not seen.
 Fix: remember where the flight began. After the flee distance (2048 inside, 4096 outside) `path` is false for one ask. Give the summon an end too, or keep the rule off summons and say so. A row for each."
+**CLOSED fix/foe-before-flip, 2026-12-30.** `FoeFlight`: the path ends at d + 4096 (2048 inside) from where his target stood (0x88B4A0 (48555)), then he hides there and the ratio is asked again. A summon's flight is the same one. A row for each, and planted faults.
 
 ### MFO-B1207 SEV-4 a cornered foe never strikes back (World.h:1832-1836). BEFORE the flip of foeFlee
 "At a wall he is asked again every 5 s, the ratio is as low as before, `foeFled` stays true and Brain returns after a Move that goes nowhere. He stands and is killed. The lab does nearly the same (its health test repeats), so this is no regression. What the engine does when the flee tree finds no path was not read, and no term says so. Fix: a term in kFoeTerms ("no way: he stands, engine unread") and a backlog entry; read the flee tree 0x88BE10 before the flip."
+**CLOSED fix/foe-before-flip, 2026-12-30.** Read: when no way is found the tree runs Boost Confidence (0x841B80 (46954)), one step braver for the rest of the fight, never a coward. Played (`FoeBraver`): the cornered one turns and fights.
 
 ### MFO-B1208 SEV-4 foeGroup prefers the player: the engine's own, but against the training ruling (FoeAi.h:93-94, 197-206). AT the flip of foeGroup: marth's choice
 "Several foes on the PLAYER hold back, on a follower never (0x8DBFD0, player+0xAC8). READ in the engine, honestly marked, off, and from slice F2. The ruling says the player is one more follower in training. That is the owner's choice at the flip: engine as it is, `foeGroup` off, or the same rule for every companion. Nothing in foeRanged / foeCast / foeFlee reads who the player is, but the first two take foeGroup's part through FoeOff."
+**Still the owner's choice** (fix/foe-before-flip, 2026-12-30). What each costs: `off` and `engine` are the switch's two words, nothing to build. The same rule for every companion is `g_foeGroup` 2 in `FoeAi.h FoeOff`, built and with a row; the switch needs a third word (`Ship.h` row, `ship_rows.py`, `ShippedGame.h`), which moves `kShipHash`. The three measured beside each other: iaus-sim-v4.md 42.6.
 
 ### MFO-B1209 SEV-4 the path test is marked READ (FoeAi.h:121). with B1206
 "foe-ai-reads.md:68 calls 0x693E10's meaning INFERRED; the term says READ and names only the stand-in as MODEL. Fix: mark INFERRED, name IMovementQueryPathingState slot 0x58."
+**CLOSED fix/foe-before-flip, 2026-12-30:** INFERRED, with the interface and the slot.
 
 ### MFO-B1210 SEV-5 seven small points. one batch before the flip
 "- C1 SEV-5 FoeAi.h ShotChance (and AttackChance, F2): divides by the bonus time; a list with that setting at 0 gives 0/0 = NaN, and he never shoots. Guard it or refuse the list.
@@ -5572,3 +5579,4 @@ Fix: remember where the flight began. After the flee distance (2048 inside, 4096
 - C5 SEV-5 FoeAi.h FoeStreamOn: after a stream cut short, the spell's rest starts when he is next free to cast, not at the cut. Not named in kFoeTerms.
 - C6 SEV-5 World.h:1367: a cast does not move `hitFrameAt`. The reads say "projectile launch (0x7E46C0)"; whether a spell's projectile passes there is not said. Matters only for a foe with bow and spells.
 - C7 SEV-5 kShipHash changed (8 new rows): ship_config.py `same_game` refuses to resume a non-legacy round begun with the old binary. Intended, but don't swap the binary under an unfinished round."
+**CLOSED fix/foe-before-flip, 2026-12-30.** C1 a bonus time of 0 gives the whole bonus at once. C2 both rows rewritten so that each half can fail. C3 a calm or a paralysis ends the flight. C4 he takes the next target and compares before anything else. C5 the rest counts from the cut. C6 read: 0x7E46C0 stamps whoever launches, and the caster's launch (0x5BFD60 (34452)) hands him over, so a cast moves `hitFrameAt`. C7 stays a note: don't swap the binary under an unfinished round.
