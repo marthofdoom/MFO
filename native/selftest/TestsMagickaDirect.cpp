@@ -69,7 +69,8 @@ namespace MFO::SelfTest {
             if (t.kind == Kind::Full) return nullptr;
             if (g.noChannel) return "no live channel";
             if (g.otherRelease) return g.otherRelease;
-            if (!g.released) return "no release recorded";
+            // e-cut: the settle that records the release is posted only for the unused rest itself, so its absence IS the fault: judge the drop.
+            if (!g.released && t.kind != Kind::Cut) return "no release recorded";
             if (t.kind == Kind::Cut && g.sec > kCutBilledSec) return "released after the first second";
             return nullptr;
         }
