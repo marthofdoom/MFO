@@ -103,8 +103,9 @@ namespace MFO::Actuation {
         }
 
         // Apply a_spell's effect FROM a caster TO an arbitrary target, hands-free
-        // (CastSpellImmediate, kInstant), and deduct the caster's REAL magicka
-        // cost (§56: CastSpellImmediate spends nothing, so we deduct). This is
+        // (CastSpellImmediate, kInstant), and deduct what the caster still owes
+        // (§56: the call itself takes nothing; a concentration channel it leaves
+        // casting is paid by the engine, CostParity::DirectOwed). This is
         // ApplySelfEffect generalised to a non-self target so AUTO can heal an
         // ally / damage a foe with the SAME proven mechanism -- effect + magicka
         // only, NO equip and NO channel (animation deferred, ENGINE_NOTES §0.13).
@@ -113,10 +114,12 @@ namespace MFO::Actuation {
         // the "is this target worth a cast?" gate for BOTH allies and enemies, so
         // this must NOT re-apply the old blanket already-active skip here: that
         // would defeat the hostile DoT burst-vs-tail recast the worker approved.
+        // a_engineShare: TRUE for the first target this fan fires at. One instant
+        // caster, so ONE engine channel: only that target's charge is less by it.
         // a_hostile only tunes the log label. (Sole caller: CastAuto's fan-out. A summon never comes here: CastSummonOnce casts it itself on the main thread.)
         void ApplyEffectFromTo(RE::FormID a_casterID, RE::FormID a_targetID,
-                               RE::FormID a_spellID, bool a_hostile, float a_chargeSec) {
-            MainThread::Post([a_casterID, a_targetID, a_spellID, a_hostile, a_chargeSec] {
+                               RE::FormID a_spellID, bool a_hostile, float a_chargeSec, bool a_engineShare) {
+            MainThread::Post([a_casterID, a_targetID, a_spellID, a_hostile, a_chargeSec, a_engineShare] {
                 auto* caster = RE::TESForm::LookupByID<RE::Actor>(a_casterID);
                 auto* target = RE::TESForm::LookupByID<RE::Actor>(a_targetID);
                 auto* sp     = RE::TESForm::LookupByID<RE::SpellItem>(a_spellID);
@@ -181,27 +184,31 @@ namespace MFO::Actuation {
                 if (attach == HealAttach::Absent && !a_hostile) {
                     if (std::uint32_t held = 0; ReadbackWarnDue(a_casterID, a_spellID, ReadbackWarn::NotLanded, held))
                         spdlog::warn("[cast] {:08X} {} AUTO BENEFICIAL {} ({:08X}) -> {:08X} -- NOT LANDED: no "
-                                     "effect of it on the recipient after the cast; no magicka spent (+{} held in 5s)",
+                                     "effect of it on the recipient after the cast; {} (+{} held in 5s)",
                                      a_casterID, caster->GetName() ? caster->GetName() : "?",
-                                     sp->GetName() ? sp->GetName() : "?", a_spellID, a_targetID, held);
+                                     sp->GetName() ? sp->GetName() : "?", a_spellID, a_targetID, NotLandedCharge(sp), held);
                     if (heal) HealObsNote(caster, target, sp, sp, "AUTO", hpBefore, attach);
                     return;
                 }
-                const float cost  = CostParity::Cost(caster, sp);   // parity: the player-curve cost (CostParity.h)
-                // M2: a concentration fan bills a_chargeSec x the per-second cost (1 for
+                CostParity::DirectRate rate;   // AUTO never casts a proxy, so no proxy id
+                const float owed  = CostParity::DirectOwed(caster, sp, 0, a_engineShare, &rate);
+                // M2: a concentration fan bills a_chargeSec x the per-second rate (1 for
                 // everything else). #6: clamp to the current pool so a deduct never drives
                 // magicka negative (AUTO validates N casts against ONE worker snapshot).
-                const float spend = avo ? std::min(cost * a_chargeSec, before) : 0.0f;
+                const float spend = avo ? std::min(owed * a_chargeSec, before) : 0.0f;
                 if (avo && spend > 0.0f)
                     avo->RestoreActorValue(RE::ACTOR_VALUE_MODIFIER::kDamage,
                                            RE::ActorValue::kMagicka, -spend);
+#ifdef MFO_DEV_SELFTEST
+                CostParity::DevNoteSpent(a_casterID, a_spellID, rate, spend, a_chargeSec);
+#endif
                 const float after = avo ? avo->GetActorValue(RE::ActorValue::kMagicka) : 0.0f;
                 spdlog::info("[cast] {:08X} {} AUTO {} {} ({:08X}) -> {:08X} -- effect applied, "
-                             "magicka {:.0f}->{:.0f} (cost {:.0f} x {:.1f} s = {:.0f})",
+                             "magicka {:.0f}->{:.0f} (price {:.1f}, engine takes {:.1f}, MFO owes {:.1f} x {:.1f} s = {:.1f})",
                              a_casterID, caster->GetName() ? caster->GetName() : "?",
                              a_hostile ? "HOSTILE" : "BENEFICIAL",
                              sp->GetName() ? sp->GetName() : "?", a_spellID, a_targetID,
-                             before, after, cost, a_chargeSec, cost * a_chargeSec);
+                             before, after, rate.price, rate.engine, rate.owed, a_chargeSec, spend);
                 if (heal) {
                     NoteHealLanded(a_targetID, a_casterID, a_spellID);   // [bleed]
                     HealObsNote(caster, target, sp, sp, "AUTO", hpBefore, attach);
@@ -1066,7 +1073,7 @@ namespace MFO::Actuation {
                                            ? kConcHealCap : kConcUtilityHold, interval, now)
                     : 1.0f;
                 if (!affordable(chargeSec)) { ++skipped; break; }   // insufficient magicka -> stop the fan-out
-                ApplyEffectFromTo(id, tgtID, a_spellID, hostile, chargeSec);
+                ApplyEffectFromTo(id, tgtID, a_spellID, hostile, chargeSec, /*a_engineShare=*/fired == 0);
                 budget -= cost * chargeSec;
                 ++fired;
             }

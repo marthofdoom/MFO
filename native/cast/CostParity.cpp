@@ -287,12 +287,44 @@ namespace MFO::CostParity {
 #else
         if (!Evaluate(a_caster, a_spell, p)) return engine;
 #endif
-        if (LogDue(key))
+        // a concentration charge is logged by DirectOwed, which knows what the engine's channel takes of it
+        if (a_spell->GetCastingType() != RE::MagicSystem::CastingType::kConcentration && LogDue(key))
             spdlog::info("[costparity] {:08X} direct {} ({:08X}): skill {:.0f} in {}, player cost {:.2f}, engine cost {:.2f}, "
                          "delta {:.2f} -- charged the player cost", a_caster->GetFormID(),
                          a_spell->GetName() ? a_spell->GetName() : "?", a_spell->GetFormID(), p.skill,
                          static_cast<int>(p.school), p.parity, p.engine, p.parity - p.engine);
         return p.parity;
+    }
+
+    float DirectOwed(RE::Actor* a_caster, RE::SpellItem* a_spell, RE::FormID a_proxy, bool a_engineShare, DirectRate* a_out) {
+        if (!a_caster || !a_spell) return 0.0f;
+        DirectRate r;
+#ifdef MFO_DEV_SELFTEST
+        {
+            std::scoped_lock lk(g_mx);
+            r.devMark = g_devSeq;
+        }
+#endif
+        r.price = Cost(a_caster, a_spell);
+        bool channel = false;
+        if (a_engineShare) {
+            auto* mc  = a_caster->GetMagicCaster(RE::MagicSystem::CastingSource::kInstant);
+            auto* cur = mc ? mc->currentSpell : nullptr;
+            if (cur && mc->state.get() == RE::MagicCaster::State::kCasting &&
+                cur->GetCastingType() == RE::MagicSystem::CastingType::kConcentration &&
+                (cur->GetFormID() == a_spell->GetFormID() || (a_proxy && cur->GetFormID() == a_proxy))) {
+                channel  = true;
+                r.engine = cur->CalculateMagickaCost(a_caster);
+            }
+        }
+        r.owed = OwedRate(r.price, r.engine, channel);
+        if (a_spell->GetCastingType() == RE::MagicSystem::CastingType::kConcentration &&
+            LogDue(Key(a_caster->GetFormID(), a_spell->GetFormID()) ^ 0x4000000000000000ull))
+            spdlog::info("[costparity] {:08X} direct {} ({:08X}): price {:.2f}/s, {} {:.2f}/s -- charged the difference {:.2f}/s",
+                         a_caster->GetFormID(), a_spell->GetName() ? a_spell->GetName() : "?", a_spell->GetFormID(), r.price,
+                         channel ? "the engine's channel takes" : "no live engine channel, it takes", r.engine, r.owed);
+        if (a_out) *a_out = r;
+        return r.owed;
     }
 
     float Price(RE::Actor* a_caster, RE::SpellItem* a_spell) {
@@ -413,6 +445,20 @@ namespace MFO::CostParity {
     std::vector<DevEvent> DevEvents() {
         std::scoped_lock lk(g_mx);
         return g_devEvents;
+    }
+
+    void DevNoteSpent(RE::FormID a_caster, RE::FormID a_spell, const DirectRate& a_rate, float a_spent, float a_sec) {
+        {
+            std::scoped_lock lk(g_mx);
+            for (auto it = g_devEvents.rbegin(); it != g_devEvents.rend() && it->seq > a_rate.devMark; ++it)
+                if (it->road == DevRoad::Direct && it->caster == a_caster && it->spell == a_spell) {
+                    it->spent = a_spent;
+                    it->sec   = a_sec;
+                    return;
+                }
+        }
+        // Cost() wrote none (parity off, or the hand deduction switched off for a trial): the billed seconds still count
+        DevNote(a_caster, a_spell, DevRoad::Direct, false, a_rate.price, a_rate.engine, a_spent, a_sec);
     }
 #endif
 }

@@ -4872,6 +4872,26 @@ static void SelfTestJudgeRows() {
     row(J::EnginePays(30.0f, 0.0f, 30.0f) && !J::EnginePays(0.0f, 0.0f, 30.0f) && !J::EnginePays(7.0f, 0.0f, 30.0f) &&
             J::EnginePays(60.0f, 30.0f, 30.0f) && !J::EnginePays(31.0f, 30.0f, 30.0f),
         "magicka: the engine pays when the drop is well beyond MFO's own charge");
+    {   // MFO-B1192: the total is the price. Each drop is what the named road would really take (P 13.69/s, E 5.81/s, 6.54 s billed).
+        using MFO::CostParity::OwedRate;
+        constexpr float P = 13.69f, E = 5.81f, T = 6.54f;
+        const auto conc = [&](float a_mfoRate) { return J::JudgePaid(true, true, (a_mfoRate + E) * T, T, P, E, 100.0f); };
+        row(conc(OwedRate(P, E, true)) == J::Paid::Pass, "magicka: concentration, MFO takes the difference: PASS");
+        row(conc(P) == J::Paid::Fail, "magicka PLANTED owed = P on a live channel (142%): FAIL");
+        row(conc(0.0f) == J::Paid::Fail, "magicka PLANTED MFO charges nothing, the engine alone (under the price): FAIL");
+        const auto ff = [&](float a_charge) { return J::JudgePaid(false, true, a_charge, 1.0f, 30.0f, 12.0f, 100.0f); };
+        row(ff(OwedRate(30.0f, 12.0f, false)) == J::Paid::Pass, "magicka: fire and forget takes the full price: PASS");
+        row(ff(30.0f - 12.0f) == J::Paid::Fail, "magicka PLANTED fire and forget owed = P - E: FAIL");
+        row(J::JudgePaid(false, false, 0.0f, 1.0f, 30.0f, 12.0f, 100.0f) == J::Paid::Pass &&
+                J::JudgePaid(false, false, 12.0f, 1.0f, 30.0f, 12.0f, 100.0f) == J::Paid::Fail,
+            "magicka: fire and forget with no hand deduction takes nothing");
+        row(J::JudgePaid(true, false, 0.97f * E * T, T, P, E, 100.0f) == J::Paid::Pass &&
+                J::JudgePaid(true, false, 0.0f, T, P, E, 100.0f) == J::Paid::Fail,
+            "magicka: concentration with no hand deduction drains E a second");
+        row(J::JudgePaid(true, true, P * T, 0.0f, P, E, 100.0f) == J::Paid::Retry &&
+                J::JudgePaid(true, true, P * T, T, P, E, 0.0f) == J::Paid::Retry,
+            "magicka: nothing cast, or the pool ran out: RETRY");
+    }
     // run.* (field 2026-12-23 run.step: point 421u off, ran 179u, stopped because a foe detected him)
     {
         J::RunFacts f;
@@ -5283,6 +5303,10 @@ namespace {
               "a reserve of 25%: castable at full exactly where the engine cost leaves the reserve");
         Check(RatioPrice(40.0f, 1.0f) == 40.0f && RatioPrice(40.0f, 0.5f) == 40.0f && RatioPrice(40.0f, 2.5f) == 100.0f,
               "the ratio is never applied below 1");
+        Check(OwedRate(13.0f, 5.0f, true) == 8.0f && OwedRate(13.0f, 5.0f, false) == 13.0f,
+              "owed: the difference on a live channel, the full price without one");
+        Check(OwedRate(5.0f, 5.0f, true) == 0.0f && OwedRate(4.0f, 5.0f, true) == 0.0f && OwedRate(5.0f, 5.0f, false) == 5.0f,
+              "owed: nothing on a live channel when the engine takes the price or more");
     }
 }   // namespace
 

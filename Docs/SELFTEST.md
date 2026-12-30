@@ -640,41 +640,46 @@ runtime only (`exact=1`); elsewhere the values are `-1`. A crowd count over 64 r
 
 **Not logged.** The engine's own chance numbers (they need calls by address), the other members' strength values one by one, Harbinger's list of foreign hooks (its own log).
 
-## 15. magicka.direct: what a direct cast costs (dev builds only; MFO-B1174)
+## 15. magicka.direct: what a direct cast costs (dev builds only; MFO-B1174, MFO-B1192)
 
-Does `CastSpellImmediate` charge the follower itself, so that MFO's hand deduction on the direct road charges him twice? The test casts a self heal
-through that road (`Actuation::CastSelfDirect`) and reads his magicka. It measures and judges nothing: PASS = every sample is there.
+Does a direct cast cost the follower the price, once? `CastSpellImmediate` takes nothing inside the call, the engine pays a concentration channel it leaves
+casting (E a second), and MFO deducts the rest (`CostParity::DirectOwed`: price P for fire and forget, P - E on a live channel). The test casts through that road
+(`Actuation::CastSelfDirect` / `CastTargetDirect`), reads his magicka and **judges** it (`Judge::JudgePaid`, `selftest/StrictJudge.h`).
 
-**Needs.** An essential or protected follower, out of combat, on foot. He is exclusive (one temp attack row, which never fires out of combat) and is himself the
-harmless target. Picked right before `foe.watch_*`; about 70 s. It waits while `area.live`'s helping circle may still stand (it would heal him and bill the cast).
+**Needs.** An essential or protected follower, out of combat, on foot. He is exclusive (one temp attack row, which never fires out of combat). The two target
+trials need a SECOND essential or protected follower in reach, not in combat; without one they are skipped. Picked right before `foe.watch_*`; about 100 s. It
+waits while `area.live`'s helping circle may still stand (it would heal him and bill the cast).
 
-**Set-up.** Spells: Fast Healing (fire and forget) and Healing (concentration) of Skyrim.esm when they still are self heals of that kind in this game, else one of his
-own; lent if he does not know them. His magicka is lent up to the price (`magickaLendCover`) and filled before each trial, regeneration is held off (a
-temporary MagickaRate modifier, ledger kind `norate`, given back at the end and after a load), and his health is taken down to 20% so that the heal
-stream does not end at full health. `SelfTest::g_devNoDeduct` (dev builds only; read by `CostParity::Cost`) switches the hand deduction off for him.
+**Set-up.** Spells: Fast Healing when it is still a fire-and-forget self heal (else one of his own), with Candlelight and Oakflesh of Skyrim.esm standing in (a
+self fire-and-forget spell costing over 5; one with and one without a charge time when possible, the line prints it); Healing (concentration, self); Healing Hands
+(concentration, on a target). Lent if he does not know them. His magicka is lent up to the price (`magickaLendCover`, 16 s of channel) and filled before each
+trial, regeneration is held off (ledger kind `norate`), his health is taken down to 20% and the other follower's to 70% (given back), and the fire-and-forget
+spell is dispelled before each trial. `SelfTest::g_devNoDeduct` (dev builds only; read by `CostParity::Cost`) switches the hand deduction off for him.
 
-| Part | Spell | MFO's deduction |
-|---|---|---|
-| `a-ff` | fire and forget | off |
-| `b-conc` | concentration, held 4 s | off |
-| `c-ff`, `c-conc` | both again | on |
+| Part | Spell | MFO's deduction | PASS |
+|---|---|---|---|
+| `a-ff` | fire and forget | off | drop under 2 points |
+| `b-conc` | concentration, held 4 s | off | drop within 8% of E x billed seconds |
+| `c-ff` | fire and forget | on | drop = P (2 points) |
+| `c-conc` | concentration, held 4 s | on | drop within 8% of P x billed seconds |
+| `d-target` | Healing Hands at the other follower | on | as `c-conc` |
+| `d-proxy` | Healing (self) at the other follower, so through the delivery proxy | on | as `c-conc` |
 
-Each twice. Samples: `before`, `right-after` (posted right behind the apply), `hold` and `release-wait` (every 0.5 s), `end` (2 s after the cast, for
-a concentration 2 s after the stream's release). `drop` = before - end - any cost-parity top-up. MFO's own charge = the parity price (fire and forget),
-or that price per second from the cast to the release. `engine-pays=yes` = the drop is more than a quarter of the price (2 points at least) over MFO's charge.
+a to c run twice. Samples: `before`, `right-after`, `hold` and `release-wait` (every 0.5 s), `end` (2 s after the cast, for a concentration 2 s after the
+stream's release). `drop` = before - end - any cost-parity animated top-up. The billed seconds and `mfo-took` are what the deduct sites recorded
+(`CostParity::DevEvents`), never price x the test's clock. A trial is not judged when nothing was cast or the pool ended at 0.
 
-The examples show the FORMAT, their numbers are made up (no Deck session has run yet).
+**Verdict.** FAIL: any judged trial is wrong. RETRY: a trial could not be judged. INFO: all judged trials right, some skipped (no spell, no second follower, or he
+was healed full). PASS: all ten right.
+
+The examples show the FORMAT, their numbers are made up.
 
 ```
-[magicka] 000A2C94 spells: fire-and-forget 0002F3B8 'Fast Healing', concentration 00012FCC 'Healing'
-[magicka] 000A2C94 regeneration held off: MagickaRate 3.00 -> 0.00
-[magicka] 000A2C94 trial=1 part=a-ff spell=0002F3B8 'Fast Healing' mfo-deduct=off price engine=61.00 parity=73.00 pool=219 (permanent 219)
-[magicka] 000A2C94 sample trial=1 part=a-ff at=before t=1.5 magicka=219.00 rate=0.00 health=20%
-[magicka] 000A2C94 trial=1 part=a-ff mfo-deduct=off before=219.00 right-after=219.00 end=219.00 drop=0.00 seconds=0.0 mfo-charge=0.00 top-up=0.00 hold-samples=0 engine-pays=no
-[magicka] 000A2C94 VERDICT part=a-ff mfo-deduct=off engine-pays=no (drop 0.00 and 0.00; MFO's own charge 0.00 and 0.00; price engine 61.00 parity 73.00)
+[magicka] 000A2C94 spells: fire-and-forget 0002F3B8 'Fast Healing' and 00043324 'Candlelight', concentration 00012FCC 'Healing', on a target 0004D3F2 'Healing Hands', other follower 000A2C9E
+[magicka] 000A2C94 trial=7 part=c-conc spell=00012FCC 'Healing' charge-time=0.00 recipient=000A2C94 mfo-deduct=on price engine=5.81 parity=13.69 pool=219 (permanent 219)
+[costparity] 000A2C94 direct Healing (00012FCC): price 13.69/s, the engine's channel takes 5.81/s -- charged the difference 7.88/s
+[magicka] 000A2C94 VERDICT trial=7 part=c-conc mfo-deduct=on ok before=219.00 right-after=211.12 end=130.70 drop=88.30 billed-seconds=6.54 mfo-took=51.54 top-up=0.00 price engine=5.81 parity=13.69 hold-samples=8 recipient-full=false engine-pays=yes
 ```
-
-The `[cast]` lines of the direct road name the same casts (`cost 0` while the deduction is off).
 
 ## 17. foe.probe: a steered foe (dev builds only)
 

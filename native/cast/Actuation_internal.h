@@ -997,6 +997,13 @@ namespace MFO::Actuation {
         enum class ReadbackWarn : std::uint8_t { NotLanded, NotAttached };
         bool ReadbackWarnDue(RE::FormID a_caster, RE::FormID a_spell, ReadbackWarn a_kind,
                              std::uint32_t& a_suppressed);
+        // What a NOT LANDED line says about the money: MFO deducts nothing, but a concentration channel the cast
+        // left casting is still paid by the engine (MFO-B1192). Form data only.
+        inline const char* NotLandedCharge(const RE::SpellItem* a_sp) {
+            return a_sp && a_sp->GetCastingType() == RE::MagicSystem::CastingType::kConcentration
+                       ? "MFO charged nothing (a live channel may still drain the engine cost)"
+                       : "no magicka spent";
+        }
         // The [heal-obs] follow-up sweep (cast/HealObs.cpp). WORKER, called from
         // TargetCastReconcile every pump tick.
         void HealObsSweep();
