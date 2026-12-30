@@ -93,7 +93,7 @@ namespace {
             // S2 (the movement pass)
             S(spotFiled); S(spotChanges); S(spotArrived); S(spotBlocked); S(spotDropped); S(spotReleased); S(trustMarks); for (std::size_t k = 0; k < 6; ++k) S(strictOrders[k]); S(strictBlocks); S(strictUnreach); S(strictDisplaced); S(strictLunges); S(strictSec); S(strictStandSec); S(strictOutSec); S(strictTravelSec); S(strictTravelU); for (std::size_t k = 0; k < MFO::Iaus::kSpotKindCount; ++k) S(spotKind[k]); S(spotPathLen); S(spotClaimSec); S(spotWalkSec); S(threatSec); S(coverSec); S(exposedSec);
             S(moveWindows); S(moveUnfinished); S(movePathShort); S(moveAskShort); S(moveSpotShort); S(moveTripleShort); S(movePaths); S(moveRays);
-            S(deathsWithHeal); S(retreatSec); S(kiteDmgTaken); S(wastedCasts); S(hitsWhileCtl); S(wwDeclined); S(spTop); S(spTie); S(spUnmTop); S(spCapTop); S(scrollsUsed); S(extActions); S(moveOrderSec);
+            S(deathsWithHeal); S(retreatSec); S(kiteDmgTaken); S(wastedCasts); S(hitsWhileCtl); S(wwDeclined); S(spTop); S(spTie); S(spUnmTop); S(spCapTop); S(spOffTop); S(scrollsUsed); S(extActions); S(moveOrderSec);
 #undef S
             // kill order: a priority foe (healer / caster / archer) that dies before every grunt is "good"
             bool gruntDead = false; for (const std::string& k : t.killOrder) { if (k == "grunt" || k == "boss") gruntDead = true; else (gruntDead ? s.killOrderBad : s.killOrderGood)++; }
@@ -139,7 +139,7 @@ namespace {
         m["down%"] = 100.0 * double(a.fightsWithDown) / n; m["takenPerFoe"] = a.foes ? s.dmgTaken / double(a.foes) : -1;
         m["U"] = a.uSum / n; m["pMinHp%"] = 100.0 * a.pMinSum / n; m["mpAtLate%"] = a.mpLateN ? 100.0 * a.mpLateSum / double(a.mpLateN) : -1; m["splashHits/f"] = double(s.splashAllyHits) / n;
         m["ctlFocus%"] = pct(double(s.hitsOnControlled), double(s.hitsWhileCtl)); m["retreat%"] = 100.0 * s.retreatSec / secs;
-        m["wwDecl/min"] = double(s.wwDeclined) / mins; m["sp.tie%"] = s.spTop ? 100.0 * double(s.spTie) / double(s.spTop) : -1.0; m["sp.unmTop%"] = s.spTop ? 100.0 * double(s.spUnmTop) / double(s.spTop) : -1.0; m["sp.capTop%"] = s.spTop ? 100.0 * double(s.spCapTop) / double(s.spTop) : -1.0; m["ext/f"] = double(s.extActions) / n; m["scroll/f"] = double(s.scrollsUsed) / n; m["move%"] = 100.0 * s.moveOrderSec / secs;
+        m["wwDecl/min"] = double(s.wwDeclined) / mins; m["sp.tie%"] = s.spTop ? 100.0 * double(s.spTie) / double(s.spTop) : -1.0; m["sp.unmTop%"] = s.spTop ? 100.0 * double(s.spUnmTop) / double(s.spTop) : -1.0; m["sp.unmOff%"] = s.spOffTop ? 100.0 * double(s.spUnmTop) / double(s.spOffTop) : -1.0; m["sp.offTop%"] = s.spTop ? 100.0 * double(s.spOffTop) / double(s.spTop) : -1.0; m["sp.capTop%"] = s.spTop ? 100.0 * double(s.spCapTop) / double(s.spTop) : -1.0; m["ext/f"] = double(s.extActions) / n; m["scroll/f"] = double(s.scrollsUsed) / n; m["move%"] = 100.0 * s.moveOrderSec / secs;
         // the class playstyle lab: stealth, position, the class rules (iaus-classes.md "Metrics")
         { const double up = std::max(1e-9, s.upSec);
           m["sneak%"] = 100.0 * s.sneakSec / up; m["hidden%"] = 100.0 * s.hiddenSec / up; m["sneakAtk%"] = pct(double(s.sneakHits), double(s.wpnHits)); m["sneakDmg%"] = pct(s.sneakDmg, s.dmgDone);

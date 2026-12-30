@@ -232,7 +232,10 @@ namespace MFO::Iaus::Kernel {
             // RUNNING candidate is never pruned: the commitment window and momentum need its exact score, and a
             // pruned running decision made the verdict depend on candidate order (review round 1, finding 1).
             const bool prune = allowPrune && !running && !spotAct && !c.f.lightBuff;   // S4: a light is never pruned, the tiers below read every one
-            const float cutoff = prune ? (std::max)(t.actFloor, top.Kth() - t.tieEps) : 0.0f;
+            // AN ATTACK ON A FOE HE ONLY CANNOT SEE clears the floor by what it is worth in sight (MFO-B1200): it stays last in the order at its own low
+            // score, so the movement pass has the shot to find a place for and he does not go idle on the one foe there is.
+            const bool blind = c.family == Family::Attack && c.f.sight == Sight::Occluded;
+            const float cutoff = prune && !blind ? (std::max)(t.actFloor, top.Kth() - t.tieEps) : 0.0f;
             const detail::ScoreOut o = Kernel::Score(c, recent, pv, tv, SetOf(a_sets, c.family, c.scrollOf), in.rapportRank, bestHeal, mom, cutoff, nullptr);
             if (o.vetoed) {
                 ++d.vetoed;
@@ -253,7 +256,13 @@ namespace MFO::Iaus::Kernel {
                 const float aw = fi < kFamilies ? tv.actionWeight[fi] : 0.0f;
                 if (aw > 0.0f) d.bestHeal = (std::max)(d.bestHeal, o.score / mom / aw);
             }
-            if (o.score < t.actFloor && !(c.f.lightBuff && o.score > 0.0f)) return;   // S4: a light under the floor is dropped after the tiers are read
+            float worth = o.score;
+            if (blind && worth < t.actFloor) {
+                CandidateCore seen = c;
+                seen.f.sight = Sight::Visible;
+                worth = Kernel::Score(seen, recent, pv, tv, SetOf(a_sets, c.family, c.scrollOf), in.rapportRank, bestHeal, mom, 0.0f, nullptr).score;
+            }
+            if (worth < t.actFloor && !(c.f.lightBuff && o.score > 0.0f)) return;   // S4: a light under the floor is dropped after the tiers are read
             if (!c.f.lightBuff) top.Add(o.score);   // S4: a light may be capped below, so it never prunes another
             d.ranked.push_back(Scored{ static_cast<std::uint16_t>(i), o.score, o.score / mom, o.focus, running });
         };

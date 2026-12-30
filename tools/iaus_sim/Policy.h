@@ -659,7 +659,7 @@ namespace Sim {
             if (!d.ranked.empty() && d.ranked.front().idx < acts.size()) {   // batch C: the field's spell-choice failure (World.h Tally spTop)
                 const Candidate& top = acts[d.ranked.front().idx]; int bi = -1; for (std::size_t i = 0; i < sv.sn.book.entries.size(); ++i) if (sv.sn.book.entries[i].form == top.form) bi = static_cast<int>(i);
                 if (top.form && bi >= 0 && (top.family == Family::CastOffense || top.family == Family::CastControl) && sv.sn.book.entries[static_cast<std::size_t>(bi)].source == SpellSource::Spell) {
-                    const SpellEntry& e = sv.sn.book.entries[static_cast<std::size_t>(bi)]; ++t.spTop;
+                    const SpellEntry& e = sv.sn.book.entries[static_cast<std::size_t>(bi)]; ++t.spTop; if (top.family == Family::CastOffense) ++t.spOffTop;
                     if (top.family == Family::CastOffense && !e.measured) { ++t.spUnmTop;
                         for (std::size_t r = 1; r < d.ranked.size(); ++r) { const Candidate& o = acts[d.ranked[r].idx]; if (o.family == Family::CastOffense && o.form != top.form && std::fabs(d.ranked[r].score - d.ranked.front().score) < 1e-5f) { ++t.spTie; break; } } }
                     if (top.family == Family::CastControl && static_cast<std::size_t>(bi) < c.build->spells.size()) { const SimSpell& ss = c.build->spells[static_cast<std::size_t>(bi)]; const Body* tg = F.Find(top.target);

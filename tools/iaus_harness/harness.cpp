@@ -1528,6 +1528,16 @@ namespace {
             Check(untrack == expired, fam == Family::Attack ? "Q93: an untracked age (0) takes no hold for the attack"
                                                             : "Q93: an untracked age (0) takes no hold for the power attack");
         }
+        // MFO-B1200: past the hold, with a companion on the only foe there is, the shot stays on the list at its own low score; a foe in sight outranks it
+        Snapshot b = s; b.drawn = PostureKind::Bow; b.meleeInRightHand = false; b.foes[0].dist = 1200.0f; b.foes[0].x = 1200.0f; b.foes[0].level = 8; b.self.level = 10;
+        b.foes[0].sight = b.foes[0].sightEngine = Sight::Occluded; b.foes[0].occludedSec = b.foes[0].occludedSecEngine = t.occlusionHoldSec + 1.0f;
+        b.foes[0].targetIsCompanion = true; b.foes[0].targetId = 0x14;
+        const auto first = [&](const Snapshot& q) {
+            const Generated g = Generate(q, warrior, t); TickIn in; in.now = 10.0; in.rapportRank = 2; const Decision d = Decide(Mind{}, g.actions, Profile{}, t, in);
+            return d.ranked.empty() ? std::pair{ 0u, -1.0f } : std::pair{ g.actions[d.ranked[0].idx].family == Family::Attack ? g.actions[d.ranked[0].idx].target : 1u, d.ranked[0].score }; };
+        const auto only = first(b); Snapshot two = b; two.foes.push_back(b.foes[0]); two.foes[1].id = 0x3B611; two.foes[1].sight = two.foes[1].sightEngine = Sight::Visible; two.foes[1].occludedSec = two.foes[1].occludedSecEngine = 0.0f;
+        std::printf("  blind shot: target %X score %.3f (floor %.2f)\n", only.first, only.second, t.actFloor);
+        Check(only.first == 0x3B610 && only.second < t.actFloor && first(two).first == 0x3B611, "B1200: the only foe out of sight stays his attack under the floor; a foe in sight comes first");
     }
 
     // MFO-B684 (the engine-fill card): the best-damage denominator applies the candidate's own filters, and an
