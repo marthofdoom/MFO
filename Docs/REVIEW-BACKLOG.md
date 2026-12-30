@@ -5475,3 +5475,17 @@ SEEN: Adelinda's Bound Bow charge broke at 0.86 of 1.00 s with a mudcrab's power
 
 ### MFO-B1196 SEV-3 (diag-magicka-1229.md 1d step 4, read, not seen) a held concentration ward pays only the engine's price
 The already-active early returns of ApplySelfEffect and ApplyTargetEffect bill nothing for the beat, so a long hold is undercharged. Bill the beat's seconds through B1192's helper.
+
+### MFO-B1192 CODE DONE (05e3ab97, 2026-12-30), field pending: `magicka.direct` judges it on the next Deck session
+
+### MFO-B1197 SEV-4 (review-magicka-share-2.md A, against 05e3ab97) AUTO plus a stream of the same form undercharges by E a second
+`cast/Auto.cpp:195`: while an AUTO fan and a stream of the same concentration spell both run, both leave out the engine's share. Needs two active rows with that spell. Fix: record
+the channel's owner per caster.
+
+### MFO-B1198 SEV-4 (review-magicka-share.md F5, against 10faf569) a channel broken or replaced between two beats
+Broken: over by E x the slice (up to about 3.3 s). Replaced during the prepaid second: short by up to 1 s of E.
+
+### MFO-B1199 SEV-4/5 (review-magicka-share-2.md B to E, against 05e3ab97) magicka.direct leftovers (dev builds only)
+B SEV-4 `TestsMagickaDirect.cpp:98`: a partner on an errand loses it after 8 s; skip if `Errand::Active`. C SEV-5 `:350`: a partner healed full still prints "WRONG"; without a second
+follower the stored INFO leaves the proxy road unproven. D SEV-5 `:98`: a runtime (0xFF) partner stays hurt after a mid-run load; require `IsPersistableID`. E SEV-5: MAP.md still names
+`_retest.1223` as the newest marker.
