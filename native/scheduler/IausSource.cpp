@@ -78,7 +78,7 @@ namespace MFO::Scheduler {
         }
 
         // PASSIVE PROBE (design fact 8, principle 5): the player's currentCombatTarget has never been shown to be
-        // POPULATED in a fight. IAUS reads it (player_target, the player-focus relevance), so count what the
+        // POPULATED in a fight. IAUS reads it (companion_target and the focus relevance, the player's part), so count what the
         // gather saw and say so every 10 s while any IAUS follower is being served. Worker-only counters; a
         // count that straddles a load is one mixed line, nothing else reads them.
         struct PlayerTargetProbe {
@@ -91,13 +91,15 @@ namespace MFO::Scheduler {
         void ProbePlayerTarget(const Iaus::Snapshot& a_snap, double a_now) {
             // Count only a target that is one of the snapshot's foes: the field showed the player's target set to an
             // ALLY (a teammate), which is not input to player_target.
+            std::uint32_t target = 0;
+            for (const auto& a : a_snap.allies) if (a.isPlayer) { target = a.targetId; break; }
             bool isFoe = false;
-            if (a_snap.playerTargetId != 0)
-                for (const auto& f : a_snap.foes) if (f.id == a_snap.playerTargetId) { isFoe = true; break; }
-            if (isFoe) { ++g_ptProbe.set; g_ptProbe.lastTarget = a_snap.playerTargetId; }
+            if (target != 0)
+                for (const auto& f : a_snap.foes) if (f.id == target) { isFoe = true; break; }
+            if (isFoe) { ++g_ptProbe.set; g_ptProbe.lastTarget = target; }
             else {
                 ++g_ptProbe.unset;
-                if (a_snap.playerTargetId != 0) g_ptProbe.lastNonFoe = a_snap.playerTargetId;
+                if (target != 0) g_ptProbe.lastNonFoe = target;
             }
             if (a_now - g_ptProbe.lastLog < 10.0) return;
             g_ptProbe.lastLog = a_now;
@@ -112,8 +114,8 @@ namespace MFO::Scheduler {
                                   t && (t->IsPlayerTeammate() || t->IsPlayerRef()) ? " (ally)" : "");
             }
             spdlog::info("[iaus-probe] player currentCombatTarget: set on {} of {} IAUS laps since the last line (last "
-                         "seen: {}); player IsInCombat={}. If it stays 0 in a real fight the player_target "
-                         "consideration and that half of the player focus have no input.",
+                         "seen: {}); player IsInCombat={}. If it stays 0 in a real fight the companion_target "
+                         "consideration and the focus have no input from the player.",
                          g_ptProbe.set, g_ptProbe.set + g_ptProbe.unset, who, pc && pc->IsInCombat() ? 1 : 0);
             g_ptProbe.set = g_ptProbe.unset = 0;
             g_ptProbe.lastTarget = 0;

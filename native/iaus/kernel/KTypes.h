@@ -19,6 +19,7 @@ namespace MFO::Iaus {
     inline constexpr std::uint8_t kGuardLineFoes = 2;   // Q-S-5: taunted foes on the Knight line from which the guard outranks his blows
     inline constexpr float kDrinkHealthLine = 0.34f;     // Cons::DrinkNeed's midpoint (Catalogue.cpp Logi(-11, 0.34)): below it a health potion is a real option
                                                          // (MOVED from iaus/Core.h, GPU G4b: ClassGate's default reads it)
+    inline constexpr float kDyingSec = 5.0f;             // the player with less than this to live is dying (Cons::BoostPlayerDying, FoeIn::onDyingPlayer)
 
     // ── Identity ─────────────────────────────────────────────────────────────────────────────────────────
     // Action families (design section 2). APPEND ONLY: the value is in log lines I9 parses and in the
@@ -81,7 +82,10 @@ namespace MFO::Iaus {
     // APPEND ONLY (Tuning::curve is indexed by it; [iaus-why] prints its name).
     enum class Cons : std::uint8_t {
         // shared (3.1)
-        RangeMelee = 0, RangeSpell, Los, FoeThreat, FoeOnMe, FoeOnPlayer, FoeOnAlly, PlayerTarget, CurrentTarget,
+        RangeMelee = 0, RangeSpell, Los, FoeThreat, FoeOnMe,
+        OnPlayerRetired,    // was "the foe is on the player": nobody is on the player apart from the party now (marth 2026-12-23). The input reads
+                            // false for every foe, which is what a foe on an ally always read in the sets that carry it; the slot keeps the index
+        FoeOnCompanion, CompanionTarget, CurrentTarget,
         FoeFinish, Affordable, MpReserve, CooldownHard, CooldownSoft, Variety, WillWork, TargetCond, AlreadyActive,
         HandFree, SplashSafe, Exploit, ClassFit,
         // per action (3.2)
@@ -243,9 +247,8 @@ namespace MFO::Iaus {
         float foeHpPct = 1.0f;
         bool  foeCaster = false;
         bool  foeOnMe = false;
-        bool  foeOnPlayer = false;
-        bool  foeOnAlly = false;
-        bool  playerTarget = false;       // the foe is the player's combat target
+        bool  foeOnCompanion = false;     // the foe's target is a companion, the player one of them (Kernel::FoeOnCompanion)
+        bool  companionTarget = false;    // some companion fights this foe (Kernel::IsCompanionTarget)
         bool  currentTarget = false;      // the foe is Targeting::Current
         bool  foeBlocking = false;
         bool  foeStronger = false;
@@ -330,7 +333,7 @@ namespace MFO::Iaus {
         float recipientMissing = 0.0f;    // health the recipient is missing, absolute
         float selfTtl = kInf;             // seconds he lives at the present incoming damage
         float tauntTtl = kInf;            // ... with this foe on him as well (taunt)
-        float playerTtl = kInf;           // the player's
+        float playerTtl = kInf;           // the player's, on a candidate whose foe is on him; else inf
         float recipientTtl = kInf;        // the heal recipient's
         float recipientHitsToDown = kInf; // 11-17g: his health / the largest burst (one lap) he took lately (Estimate::HitsToDown); +inf = no hit seen
         float chase = 0.0f;               // melee attack: how far he may chase (Snapshot::chaseCap); 0 = not a chase

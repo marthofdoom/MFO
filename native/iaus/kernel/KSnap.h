@@ -156,7 +156,7 @@ namespace MFO::Iaus {
     X(float, bodyHeight, 0.0f) \
     X(int, level, 1) \
     X(std::uint32_t, targetId, 0) \
-    X(bool, targetIsAlly, false) \
+    X(bool, targetIsCompanion, false) \
     X(bool, isPlayer, false) \
     X(bool, downed, false) \
     X(bool, paralysed, false) \
@@ -254,7 +254,6 @@ namespace MFO::Iaus {
     X(bool, selfSneaking, false) \
     X(bool, hideRoad, false) \
     X(std::uint32_t, currentTargetId, 0) \
-    X(std::uint32_t, playerTargetId, 0) \
     X(bool, hasBook, false) \
     X(PostureKind, drawn, PostureKind::None) \
     X(bool, meleeInRightHand, false) \
@@ -408,6 +407,18 @@ namespace MFO::Iaus::Kernel {
         for (const auto& r : a_rows)
             if (r.first == a_av) return r.second;
         return 0.0f;
+    }
+    // ── THE TWO RELATIONS OF A FOE TO THE DECIDING ACTOR'S PARTY (marth 2026-12-23: the player is one more companion). A companion is any party
+    // member that is not the decider himself, the player one of them. These two are the ONLY readers: no consumer asks "is it the player".
+    // The foe's combat target is a companion (the builder's answer, Combatant::targetIsCompanion: a commanded summon of the party counts too).
+    template <class C>
+    [[nodiscard]] MFO_HD inline bool FoeOnCompanion(const C& a_foe) { return a_foe.targetIsCompanion; }
+    // Some companion's combat target is this foe: the allies' own targetId. A companion in bleedout fights nobody.
+    template <class S>
+    [[nodiscard]] MFO_HD inline bool IsCompanionTarget(const S& a_s, std::uint32_t a_foe) {
+        for (const auto& a : a_s.allies)
+            if (!a.downed && a.id != a_s.self.id && a.targetId != 0 && a.targetId == a_foe) return true;
+        return false;
     }
     // SpellEntry::FoeUnits: the radius foes are counted in (a self blast's own foe radius when it has one).
     [[nodiscard]] MFO_HD inline float FoeUnitsOf(bool a_selfDelivery, float a_blastFoeUnits, float a_areaUnits) {

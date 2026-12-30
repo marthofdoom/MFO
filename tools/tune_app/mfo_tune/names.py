@@ -7,7 +7,7 @@ FAMILIES = (
     "give_ground", "block", "bash", "disengage", "back_off", "step", "drink_buff", "decast",
 )
 CONS = (
-    "range", "range", "los", "threat", "on_me", "on_player", "on_ally", "player_target", "current_target", "finish",
+    "range", "range", "los", "threat", "on_me", "on_player_retired", "on_companion", "companion_target", "current_target", "finish",
     "affordable", "mp_reserve", "cooldown", "recast", "variety", "will_work", "target_cond", "already_active", "hand_free",
     "splash_safe", "exploit", "class_fit", "foe_blocking", "stamina", "foe_stronger", "taunted", "self_hp", "unseen",
     "fight_start", "self_hp", "no_heal", "disengage", "need", "stock", "no_heal", "ranged_dist", "melee_dist", "ammo",
@@ -23,6 +23,15 @@ CONS = (
     "light_veto", "light_need", "light_rank", "self_light", "light_on_stealth", "spot_path_light",
     "hold_foes_on", "hold_contact_sec", "hold_foe_speed", "hold_foe_ranged", "hold_sight", "hold_cover", "hold_narrow", "hold_ally_front", "hold_player", "hold_kept",
 )
+# tokens saved before marth 2026-12-23 (the player is one more companion) still load (native/iaus/Catalogue.cpp ConsToken)
+OLD_CONS = {"on_player": "on_player_retired", "on_ally": "on_companion", "player_target": "companion_target"}
+
+
+def cons_token(tok):
+    """A consideration token as CONS spells it now."""
+    return OLD_CONS.get(tok.lower(), tok)
+
+
 # the hold considerations (class files: spot.hold.<cons>=<v>, v >= 0): a run of CONS
 HOLD_CONS = tuple(c for c in CONS if c.startswith("hold_"))
 # native/iaus/Spots.h kSpotKinds, in order (class files: spot.<kind>=<v>)

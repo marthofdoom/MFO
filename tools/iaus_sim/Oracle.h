@@ -311,7 +311,7 @@ namespace Sim {
 
     struct Disagreement {      // one cluster: IAUS picked a, the oracle picked b
         long n = 0; double dU = 0;
-        double iFoeHp = 0, oFoeHp = 0, iOnPlayer = 0, oOnPlayer = 0, iCaster = 0, oCaster = 0, iResist = 0, oResist = 0, iRecHp = 0, oRecHp = 0, selfHp = 0, selfMp = 0, foes = 0, sameTarget = 0, iDist = 0, oDist = 0, playerHp = 0, nearDist = 0;
+        double iFoeHp = 0, oFoeHp = 0, iOnCompanion = 0, oOnCompanion = 0, iCaster = 0, oCaster = 0, iResist = 0, oResist = 0, iRecHp = 0, oRecHp = 0, selfHp = 0, selfMp = 0, foes = 0, sameTarget = 0, iDist = 0, oDist = 0, playerHp = 0, nearDist = 0;
     };
 
     // THE GAP STAGE'S DUMP (tune_driver.py stage gap, iaus-sim-v2.md 34). g_oracleSubjectOnly (--oracle-subject-only): the oracle plans for
@@ -957,8 +957,8 @@ namespace Sim {
                     ++disagreed; dUSum += dU;
                     const Candidate* a = opt[ii].k; const Candidate* b = opt[best].k;
                     Disagreement& g = (*log)[opt[ii].Label() + " -> " + opt[best].Label()]; ++g.n; g.dU += dU;
-                    auto fill = [](const Candidate* k, double& hp, double& onP, double& cas, double& res, double& rec, double& dist) { if (!k) return; hp += k->f.foeHpPct; onP += k->f.foeOnPlayer; cas += k->f.foeCaster; res += k->f.resist; rec += k->f.recipientHp; dist += k->f.dist; };
-                    fill(a, g.iFoeHp, g.iOnPlayer, g.iCaster, g.iResist, g.iRecHp, g.iDist); fill(b, g.oFoeHp, g.oOnPlayer, g.oCaster, g.oResist, g.oRecHp, g.oDist);
+                    auto fill = [](const Candidate* k, double& hp, double& onP, double& cas, double& res, double& rec, double& dist) { if (!k) return; hp += k->f.foeHpPct; onP += k->f.foeOnCompanion; cas += k->f.foeCaster; res += k->f.resist; rec += k->f.recipientHp; dist += k->f.dist; };
+                    fill(a, g.iFoeHp, g.iOnCompanion, g.iCaster, g.iResist, g.iRecHp, g.iDist); fill(b, g.oFoeHp, g.oOnCompanion, g.oCaster, g.oResist, g.oRecHp, g.oDist);
                     float nd = 1e9f; for (const auto& f : sv.sn.foes) nd = std::min(nd, f.dist);
                     g.selfHp += x.c.hp / std::max(1.0f, x.c.hpMax); g.selfMp += x.c.mpMax > 0 ? x.c.mp / x.c.mpMax : 1; g.foes += double(sv.sn.foes.size()); g.sameTarget += a && b && a->target == b->target;
                     g.playerHp += F.b[0].c.hp / std::max(1.0f, F.b[0].c.hpMax); g.nearDist += nd < 1e8f ? nd : 0;

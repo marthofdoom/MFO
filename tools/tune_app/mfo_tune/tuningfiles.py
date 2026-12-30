@@ -151,7 +151,7 @@ def _class_spec(path, v):
     d2 = path.find(".", d1 + 1) if d1 >= 0 else -1
     if d2 < 0:
         return "bad path (<family>.<cons>.<param> | scalar.<name> | family.<family> | equip.crossover | spot.<kind> | spot.hold.<cons>)"
-    if _index_of(path[:d1], names.FAMILIES) < 0 or _index_of(path[d1 + 1:d2], names.CONS) < 0:
+    if _index_of(path[:d1], names.FAMILIES) < 0 or _index_of(names.cons_token(path[d1 + 1:d2]), names.CONS) < 0:
         return "unknown family or consideration"
     param = path[d2 + 1:]
     if param == "w":

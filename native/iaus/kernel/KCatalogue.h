@@ -16,18 +16,18 @@ namespace MFO::Iaus::Kernel {
         constexpr U kAttack[] = {
             { Cons::RangeChase, 1 }, { Cons::RangeSpell, 1 }, { Cons::Los, 1 }, { Cons::FoeThreat, 1 },
             { Cons::BoostCaster, 1 }, { Cons::FoeEngaged, 1 },
-            { Cons::PlayerTarget, 1 }, { Cons::CurrentTarget, 1.5f }, { Cons::FoeFinish, 0.7f },
+            { Cons::CompanionTarget, 1 }, { Cons::CurrentTarget, 1.5f }, { Cons::FoeFinish, 0.7f },
             { Cons::CooldownHard, 1 }, { Cons::ClassFit, 1 }, { Cons::BoostControlled, 1 }, { Cons::BoostStrike, 1 },
         };
         constexpr U kPowerAttack[] = {
             { Cons::RangeMelee, 1 }, { Cons::RangeSpell, 1 }, { Cons::Los, 1 }, { Cons::FoeThreat, 1 },
             { Cons::BoostCaster, 1 }, { Cons::FoeEngaged, 1 },
-            { Cons::PlayerTarget, 1 }, { Cons::CurrentTarget, 1.5f }, { Cons::FoeFinish, 0.7f },
+            { Cons::CompanionTarget, 1 }, { Cons::CurrentTarget, 1.5f }, { Cons::FoeFinish, 0.7f },
             { Cons::CooldownHard, 1 }, { Cons::ClassFit, 1 },
             { Cons::FoeBlocking, 1 }, { Cons::SelfStamina, 1 }, { Cons::FoeStronger, 1 }, { Cons::BoostControlled, 1 }, { Cons::BoostStrike, 1 },
         };
         constexpr U kTaunt[] = {
-            { Cons::RangeTaunt, 1 }, { Cons::Los, 1 }, { Cons::FoeOnAlly, 2 }, { Cons::FoeOnPlayer, 2 },
+            { Cons::RangeTaunt, 1 }, { Cons::Los, 1 }, { Cons::FoeOnCompanion, 2 }, { Cons::OnPlayerRetired, 2 },
             { Cons::TauntSelfHp, 1 }, { Cons::FoeTaunted, 1 }, { Cons::CooldownHard, 1 }, { Cons::ClassFit, 1 },
             { Cons::TauntSurvive, 1.995f },   /* set A2 */ { Cons::BoostPlayerDying, 1 }, { Cons::TauntChance, 1 }, { Cons::MortalTaunt, 1 },
         };
@@ -64,8 +64,8 @@ namespace MFO::Iaus::Kernel {
         };
         constexpr U kOffense[] = {
             { Cons::RangeSpell, 1 }, { Cons::Los, 1 }, { Cons::HandFree, 1 }, { Cons::CooldownHard, 1 },
-            { Cons::CooldownSoft, 1 }, { Cons::FoeThreat, 1 }, { Cons::BoostCaster, 1 }, { Cons::FoeOnPlayer, 1 },
-            { Cons::PlayerTarget, 1 }, { Cons::CurrentTarget, 1 }, { Cons::Exploit, 1.3f },
+            { Cons::CooldownSoft, 1 }, { Cons::FoeThreat, 1 }, { Cons::BoostCaster, 1 }, { Cons::OnPlayerRetired, 1 },
+            { Cons::CompanionTarget, 1 }, { Cons::CurrentTarget, 1 }, { Cons::Exploit, 1.3f },
             { Cons::Affordable, 1 }, { Cons::MpReserve, 0.5f }, { Cons::SplashSafe, 1 }, { Cons::AreaValue, 1 },
             { Cons::Variety, 0.5f }, { Cons::WillWork, 1 }, { Cons::TargetCond, 1 }, { Cons::ClassFit, 1 },
             { Cons::DamageValue, 0.9975f }, { Cons::Overkill, 0.931f },   // set A2
@@ -73,8 +73,8 @@ namespace MFO::Iaus::Kernel {
         };
         constexpr U kExploit[] = {
             { Cons::RangeSpell, 1 }, { Cons::Los, 1 }, { Cons::HandFree, 1 }, { Cons::CooldownHard, 1 },
-            { Cons::CooldownSoft, 1 }, { Cons::FoeThreat, 1 }, { Cons::BoostCaster, 1 }, { Cons::FoeOnPlayer, 1 },
-            { Cons::PlayerTarget, 1 }, { Cons::CurrentTarget, 1 }, { Cons::Exploit, 2.0f },
+            { Cons::CooldownSoft, 1 }, { Cons::FoeThreat, 1 }, { Cons::BoostCaster, 1 }, { Cons::OnPlayerRetired, 1 },
+            { Cons::CompanionTarget, 1 }, { Cons::CurrentTarget, 1 }, { Cons::Exploit, 2.0f },
             { Cons::Affordable, 1 }, { Cons::MpReserve, 0.5f }, { Cons::SplashSafe, 1 }, { Cons::AreaValue, 1 },
             { Cons::Variety, 0.5f }, { Cons::WillWork, 1 }, { Cons::TargetCond, 1 }, { Cons::ClassFit, 1 },
             { Cons::BoostSpellPerks, 1 },
@@ -113,8 +113,8 @@ namespace MFO::Iaus::Kernel {
         // gate, scroll_stock and mp_low (section 3.2).
         constexpr U kScrollOffense[] = {
             { Cons::RangeSpell, 1 }, { Cons::Los, 1 }, { Cons::HandFree, 1 }, { Cons::CooldownHard, 1 },
-            { Cons::CooldownSoft, 1 }, { Cons::FoeThreat, 1 }, { Cons::BoostCaster, 1 }, { Cons::FoeOnPlayer, 1 },
-            { Cons::PlayerTarget, 1 }, { Cons::CurrentTarget, 1 }, { Cons::Exploit, 1.3f },
+            { Cons::CooldownSoft, 1 }, { Cons::FoeThreat, 1 }, { Cons::BoostCaster, 1 }, { Cons::OnPlayerRetired, 1 },
+            { Cons::CompanionTarget, 1 }, { Cons::CurrentTarget, 1 }, { Cons::Exploit, 1.3f },
             { Cons::SplashSafe, 1 }, { Cons::AreaValue, 1 }, { Cons::Variety, 0.5f }, { Cons::WillWork, 1 },
             { Cons::TargetCond, 1 }, { Cons::ClassFit, 1 },
             { Cons::Stock, 1 }, { Cons::ScrollStock, 1 }, { Cons::ScrollMpLow, 1 },
