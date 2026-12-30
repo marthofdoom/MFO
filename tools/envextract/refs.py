@@ -20,6 +20,13 @@ def euler_matrix(rx, ry, rz):
             (-sy, cy * sx, cy * cx))
 
 
+def ref_matrix(rx, ry, rz):
+    """The rotation the game applies to a placed model: the TRANSPOSE of euler_matrix (angles turn clockwise, Z first, then Y, then X).
+    Measured: navmesh vertices lie on the placed floors with this one, not with euler_matrix (README "Solid collision").  REFS boundsMin/Max
+    still use euler_matrix."""
+    return tuple(zip(*euler_matrix(rx, ry, rz)))
+
+
 def world_bounds(obnd, pos, rot, scale):
     """AABB (min3, max3) of the OBND box (6 x i16) placed with scale and rotation at pos."""
     if obnd is None: return (0.0,) * 3, (0.0,) * 3

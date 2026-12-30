@@ -13,7 +13,15 @@ LAND = struct.Struct('<hh1089f')        # LAND heights of one exterior cell (33x
 DOOR = struct.Struct('<IHHIIi')
 REF = struct.Struct('<IIIBBH3f3ff3f3fIBBHI3f3fIIIIII')
 PLUG = struct.Struct('<I')
-for _s, _n in ((DREF, 24), (SEAM, 32), (LAND, 4360), (TCMP, 4), (MESH, 72), (VERT, 12), (TRI, 16), (LINK, 24), (DOOR, 20), (REF, 128)): assert _s.size == _n, (_s.format, _s.size)
+# solid collision (appended sections, solids.py)
+SOLM = struct.Struct('<8I')             # model: modelOff (SOLS), vertBase, vertCount, triBase, triCount, flags, 2 x 0
+SOLV = struct.Struct('<3f')             # model space vertex
+SOLT = struct.Struct('<3IBBH')          # v (model local), layer, part (0 body; 1 is for terrain the loader makes from LAND), flags
+SOLI = struct.Struct('<III3f3ff3f3f')   # instance: ref id, base id, model row, pos, rot, scale, world box min, max
+SOLP = struct.Struct('<I')              # plugin name (SOLS offset) of the ids in SOLI
+SOLID_TAGS = (b'SOLM', b'SOLV', b'SOLT', b'SOLI', b'SOLS', b'SOLP')
+for _s, _n in ((DREF, 24), (SEAM, 32), (LAND, 4360), (TCMP, 4), (MESH, 72), (VERT, 12), (TRI, 16), (LINK, 24), (DOOR, 20), (REF, 128),
+              (SOLM, 32), (SOLV, 12), (SOLT, 16), (SOLI, 64), (SOLP, 4)): assert _s.size == _n, (_s.format, _s.size)
 NOGRID = 0x7FFF
 
 
@@ -25,9 +33,15 @@ class Strings:
         return self.at[s]
 
 
-def write(path, meta, plugins, strings, meshes, verts, tris, links, doors, refs, tcmp=None, dref=(), seam=(), land=()):
-    """meshes/verts/tris/links/doors/refs: lists of tuples matching the structs; plugins: list of str offsets (u32)."""
-    secs = [(b'META', json.dumps(meta, separators=(',', ':')).encode('utf-8'), 1, len(json.dumps(meta, separators=(',', ':')).encode('utf-8'))),
+def _meta_section(meta):
+    b = json.dumps(meta, separators=(',', ':')).encode('utf-8')
+    return (b'META', b, 1, len(b))
+
+
+def write(path, meta, plugins, strings, meshes, verts, tris, links, doors, refs, tcmp=None, dref=(), seam=(), land=(), extra=()):
+    """meshes/verts/tris/links/doors/refs: lists of tuples matching the structs; plugins: list of str offsets (u32).
+    extra: further appended sections as (tag, bytes, recSize, count)."""
+    secs = [_meta_section(meta),
             (b'STRS', bytes(strings.buf), 1, len(strings.buf)),
             (b'PLUG', b''.join(PLUG.pack(o) for o in plugins), 4, len(plugins)),
             (b'MESH', b''.join(MESH.pack(*r) for r in meshes), 72, len(meshes)),
@@ -40,6 +54,35 @@ def write(path, meta, plugins, strings, meshes, verts, tris, links, doors, refs,
             (b'DREF', b''.join(DREF.pack(*r) for r in dref), 24, len(dref)),
             (b'SEAM', b''.join(SEAM.pack(*r) for r in seam), 32, len(seam)),
             (b'LAND', b''.join(LAND.pack(*r) for r in land), 4360, len(land))]
+    _pack(path, secs + list(extra))
+
+
+def sections(d):
+    """bytes of a v2 file -> [(tag, bytes, recSize, count)] in table order"""
+    if d[:8] != MAGIC: raise ValueError('bad magic')
+    ver, n = struct.unpack_from('<II', d, 8)
+    if ver != VERSION: raise ValueError('unsupported version %d' % ver)
+    out = []
+    for i in range(n):
+        tag, off, cnt, rec = struct.unpack_from('<4sIII', d, 16 + 16 * i)
+        out.append((tag, d[off:off + cnt * rec], rec, cnt))
+    return out
+
+
+def append_solids(src, dst, meta_add, extra):
+    """Copy src to dst with the solid sections replaced by extra: every other section keeps its bytes, META gains the keys of meta_add."""
+    with open(src, 'rb') as fh: secs = sections(fh.read())
+    out = []
+    for tag, data, rec, cnt in secs:
+        if tag in SOLID_TAGS: continue
+        if tag == b'META':
+            meta = json.loads(data.decode('utf-8')); meta.update(meta_add)
+            out.append(_meta_section(meta))
+        else: out.append((tag, data, rec, cnt))
+    _pack(dst, out + list(extra))
+
+
+def _pack(path, secs):
     hdr = 16 + 16 * len(secs); off = (hdr + 3) & ~3; table = []; body = bytearray()
     for tag, data, rec, cnt in secs:
         table.append(struct.pack('<4sIII', tag, off + len(body), cnt, rec)); body += data; body += b'\0' * (-len(body) % 4)
@@ -66,4 +109,10 @@ def read(path):
     out['dref'] = rows(b'DREF', DREF) if b'DREF' in sec else []      # appended sections: older v2 files do not have them
     out['seam'] = rows(b'SEAM', SEAM) if b'SEAM' in sec else []
     out['land'] = rows(b'LAND', LAND) if b'LAND' in sec else []
+    for tag, st in ((b'SOLM', SOLM), (b'SOLV', SOLV), (b'SOLT', SOLT), (b'SOLI', SOLI)):
+        out[tag.decode().lower()] = rows(tag, st) if tag in sec else []
+    if b'SOLS' in sec:
+        off, cnt, _ = sec[b'SOLS']; pool = d[off:off + cnt]
+        def ss(o): return pool[o:pool.index(b'\0', o)].decode('utf-8', 'replace')
+        out['sstr'] = ss; out['solp'] = [ss(r[0]) for r in rows(b'SOLP', SOLP)]
     return out

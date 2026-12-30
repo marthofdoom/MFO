@@ -92,9 +92,13 @@ class Source:
     def __init__(self, dirs, plugins, ini_names=(), suffix='.nif'):
         self.loose = {}            # key -> real path
         bsas = {}                  # lower file name -> real path (first = highest priority)
+        unlisted = []              # folders that could not be listed: reported in errors
         for d in dirs:
             try: entries = list(os.scandir(d))
-            except OSError: continue
+            except OSError as e:
+                if not (isinstance(e, FileNotFoundError) and os.path.basename(d) == 'overwrite'):   # MO2 makes overwrite on demand
+                    unlisted.append((d, str(e)))
+                continue
             for e in entries:
                 low = e.name.lower()
                 if low == 'meshes' and e.is_dir():
@@ -108,7 +112,7 @@ class Source:
         for p in plugins:
             stem = os.path.splitext(p)[0].lower()
             order += [stem + '.bsa', stem + ' - textures.bsa']
-        self.archives = []; self.index = {}; self.errors = []; seen = set()
+        self.archives = []; self.index = {}; self.errors = unlisted; seen = set()
         for nm in order:
             if nm in seen or nm not in bsas: continue
             seen.add(nm)
@@ -136,7 +140,10 @@ class Source:
             inis = [os.path.join(prof, 'skyrim.ini'), os.path.join(prof, 'skyrimcustom.ini')]
         else:
             inis = [os.path.join(info['gamePath'], 'Skyrim_Default.ini')]
-        return cls(dirs + [info['data']], order, ini_archives(inis))
+        names = ini_archives(inis)
+        src = cls(dirs + [info['data']], order, names)
+        if not names: src.errors.append((', '.join(inis), 'no [Archive] resource list: the base archives are not loaded'))
+        return src
 
     def where(self, path):
         """-> the loose file or archive path that wins, or None"""

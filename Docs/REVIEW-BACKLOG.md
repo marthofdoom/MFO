@@ -5582,3 +5582,23 @@ Fix: remember where the flight began. After the flee distance (2048 inside, 4096
 "F6 nifcol.py:365 a chunk that refers to a chunk which is itself a reference yields no triangles and no count. RAN: no file in the three sets has ANY chunk reference, so the whole branch is proven only synthetically. Fix: raise Bad if the target is a reference or has no indices."
 "F7 nifcol.py:204-237 (av) hidden nodes are walked, and BSDamageStage shows all stages (one model, stockadebarricade01)."
 "F8 "- Textures.bsa" and v104 paths work in tests, but all 1222 loaded archives are v105: v104 is unproven on real files."
+
+## RC-S2: the solid collision in the place files (raised against 40b2b15c, Opus review 2026-12-30; F1, F4, F5, F8, F14 and the navcheck command fixed in 259e5939)
+
+### MFO-B1213 SEV-2 doors of the simulator's places stand beside their doorways (tools/iaus_sim/Env.h:255-260). BEFORE ROUND 2, with RC-S4
+"In-cell doors are built from REFS boundsMin/Max, which use the wrong matrix. A door's origin is its hinge, so a door turned by 90 degrees lands on the other side of its hinge. RAN: 348 plain doors in the 126 places; 74 of them, in 30 places, sit more than 32 u wrong, median 101 u: about one door width beside the doorway. They start CLOSED, so they block sight and way at the wrong spot and leave the doorway open. Fix without touching REFS bytes: in Env.h turn the offset (box middle - ref position) by -2 * rot[2], clockwise back; the box size does not change for an upright door. Bind it to the `--ship game` side so that legacy baselines stay."
+
+### MFO-B1214 SEV-3 six Vanilla places whose navmesh does not lie on the world. BEFORE the solids are switched on (RC-S4)
+"Harmless while the navmesh was its own terrain. With solids + LAND the fighters stand in the air or under the ground, and every ray there is nonsense. Fix: RC-S3/S4 replace the five, or the loader refuses a place with under ~80 % floor." `envextract.py navcheck` names them (limit 85 %). Proposed replacements: 00003C_-23_-19 -> Dawnguard-001408_1_5; 00003C_-42_-10 -> 00003C_10_-7; 00003C_45_-33 -> 00003C_41_6; 000BB5_-6_-5 -> Dragonborn-000800_14_14; held out: 00003C_32_-33 -> 00003C_-47_7; 094B35_1_-2 -> 00003C_46_20.
+
+### MFO-B1215 SEV-3 terrain of worlds that use their parent's land (Riften x3, Solitude). RC-S3 / S4, in code
+"their LAND rows must be ignored (README says so), and the parent's terrain is not in the file. A ray under the city reads clear. RC-S3 needs the rule in code; none exists in tools/ today."
+
+### MFO-B1216 SEV-4 collision marker boxes and scaled nodes. RC-P1 DECIDES
+"F7 CollisionMarker boxes (STAT 0x21, XPRM + XTRI, no model): counted as noModel. The game's cover ray stops on those with a listed layer. RC-P1 must name them; if the census shows them, scan XTRI + XPRM." "F9 scaled nodes: 98 instances in the library carry the note 'scaled node over a body' (Tuxborn 87, LoreRim 11)."
+
+### MFO-B1217 SEV-4 unscanned cells: large pieces rooted there that reach in are missing. WITH THE NEXT SCAN
+"over the navmesh bounds itself only 9 pieces in 7 places. LoreRim Riften lacks 126, all outside the navmesh bounds. A ray there reads clear silently. Fix in the next scan: want = navmesh cells + 2 rings, for solid refs only."
+
+### MFO-B1218 SEV-5 the old labelled set (Greymoor pairs) turns tilted refs in the wrong order. RELABEL WITH RC-S4
+"_tuning/places/greymoor/pairs.py:7 turns tilted refs in the wrong order (X first). Upright refs are right. Relabel from the solids, as the plan says."

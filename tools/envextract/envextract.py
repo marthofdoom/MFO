@@ -43,8 +43,23 @@ def _cands(a, sc):
     return cands, cls
 
 
-def _export(a, sc, units, cands, cls, outdir, tagsets=None):
+def _solids(a, sc):
+    import solids
+    _warn_newer(a.set)
+    return solids.Solids(sc, a.set, a.min_solid)
+
+
+def _warn_newer(setname):
+    import lists, solids
+    if setname not in lists.SETS: return
+    order, where, _info = lists.resolve_set(setname)
+    newer = solids.newer_plugins(where, order, os.path.getmtime(SCAN(setname)))
+    if newer: print('WARNING: %d plugins of %s are newer than its scan (rescan): %s' % (len(newer), setname, ', '.join(newer[:12])))
+
+
+def _export(a, sc, units, cands, cls, outdir, tagsets=None, solids=None):
     import library, export
+    solids = solids or _solids(a, sc)
     groups = library.make_groups(sc)
     by = library.ref_features(sc, {u: dict(cands[u]) for u in units}, a.min_static)
     os.makedirs(outdir, exist_ok=True); rows = []
@@ -53,7 +68,7 @@ def _export(a, sc, units, cands, cls, outdir, tagsets=None):
     for u in units:
         path = os.path.join(outdir, '%s.%s.%s.mfoenv' % (a.set, cls[u], unit_id(u)))
         feat = {k: (round(v, 4) if isinstance(v, float) else v) for k, v in cands[u].items()}
-        meta = export.export(sc, u, groups, by, cls[u], feat, path, a.set, library.WIN, name=unit_id(u))
+        meta = export.export(sc, u, groups, by, cls[u], feat, path, a.set, library.WIN, name=unit_id(u), solids=solids)
         rows.append(dict(file=os.path.relpath(path, CACHE), **{'class': cls[u]}, id=unit_id(u), interior=u[0] == 'i',
                          tags=sorted(tagsets[u]) if tagsets and u in tagsets else [], bytes=os.path.getsize(path), cells=[c['edid'] or c['id'] for c in meta['cells']][:9], features=feat, counts=meta['counts']))
     return rows
@@ -152,8 +167,9 @@ def cmd_library(a):
     for k, v in sorted(unmet_h.items(), key=lambda kv: str(kv[0]))[:40]: print('   held-out needs %d more of %s' % (v, k[1]))
     out = os.path.join(CACHE, a.set)
     cls2 = dict(cls)
-    rows = _export(a, sc, main, both, cls2, out, tagsets)
-    hrows = _export(a, sc, held, both, cls2, os.path.join(out, 'heldout'), tagsets)
+    sol = _solids(a, sc)
+    rows = _export(a, sc, main, both, cls2, out, tagsets, sol)
+    hrows = _export(a, sc, held, both, cls2, os.path.join(out, 'heldout'), tagsets, sol)
     _index_update(a, sc, rows, dict(heldout=hrows, rejects=dict(first=first, any=total, candidates=len(cands), clean=len(clean)),
                                     biasByTagAndClass=[dict(kind=k, name=n, places=c, rejectedBefore=ob, rejectedAfter=na) for k, n, c, ob, na in bias],
                                     coverage=[dict(tag=t, pool=p, library=m, heldout=h, status=st) for t, p, m, h, st in table],
@@ -208,6 +224,53 @@ def cmd_sample(a):
     for r in rows: print(os.path.join(CACHE, r['file']))
 
 
+def cmd_solids(a):
+    """append the solid sections to the places of a set (index.json: library, held-out, samples; or the files named) as NEW files under --out"""
+    import scan
+    out = os.path.realpath(a.out)
+    idx = json.load(open(os.path.join(CACHE, 'index.json')))
+    s = idx['sets'].get(a.set, {})
+    rows = [r for part in ('envs', 'heldout', 'samples') for r in s.get(part, [])]
+    todo = [(os.path.abspath(f), os.path.join(out, os.path.basename(f)), None) for f in a.files] or \
+           [(os.path.join(CACHE, r['file']), os.path.join(out, r['file']), r) for r in rows]
+    if not todo: raise SystemExit('no places of set %s' % a.set)
+    for src, dst, _r in todo:
+        if os.path.realpath(dst) == os.path.realpath(src) or out.startswith(os.path.realpath(CACHE)):
+            raise SystemExit('--out must be a new folder outside %s: existing files are never overwritten' % CACHE)
+    sc = scan.load(SCAN(a.set)); sol = _solids(a, sc); bad = 0
+    for p, msg in sol.source.errors: print('source error: %s: %s' % (p, msg))
+    if sol.source.unloaded: print('archives not loaded: %s' % ', '.join(sol.source.unloaded))
+    for src, dst, r in todo:
+        t0 = time.time(); os.makedirs(os.path.dirname(dst), exist_ok=True)
+        try: add = sol.append(src, dst)
+        except (ValueError, OSError) as e:
+            print('FAILED %s: %s' % (src, e)); bad += 1; continue
+        c = add['solids']
+        if r is not None: r['solids'] = dict(c, bytes=os.path.getsize(dst))
+        print('%-90s %6.1fs %10d B  models %4d instances %6d tris %8d  missing %d failed %d unknown %d unscanned cells %d stale refs %d' % (
+            os.path.basename(dst), time.time() - t0, os.path.getsize(dst), c['models'], c['instances'], c['tris'], c['missingModels'],
+            sum(c['failed'].values()), sum(c['unknown'].values()), c['unscannedCells'], c['staleRefs']), flush=True)
+    if not a.files:          # the index beside the new files: the old one plus a 'solids' key per row (other sets' rows kept from an earlier run)
+        p = os.path.join(out, 'index.json')
+        if os.path.exists(p):
+            prev = json.load(open(p))
+            idx = prev; idx['sets'][a.set] = s
+        json.dump(idx, open(p, 'w'), indent=1)
+    if bad: sys.exit('%d places failed' % bad)
+
+
+def cmd_solidcheck(a):
+    import scan, solids
+    _warn_newer(a.set)
+    r = solids.check(scan.load(SCAN(a.set)), a.set)
+    sys.exit(1 if r['failed'] or r['unknown'] or r['errorFiles'] else 0)
+
+
+def cmd_navcheck(a):
+    import solidnav
+    sys.exit(solidnav.run(a.paths, a.procs))
+
+
 def cmd_svg(a):
     import svg
     out = a.out or os.path.splitext(a.file)[0] + '.svg'
@@ -224,14 +287,20 @@ def main():
     def common(p):
         p.add_argument('--set', default='Vanilla'); p.add_argument('--procs', type=int, default=6)
         p.add_argument('--min-static', type=float, default=256.0); p.add_argument('--rebuild', action='store_true')
+    def min_solid(p): p.add_argument('--min-solid', type=float, default=None, help='smallest solid kept (both limits of solids.SIZE)')
     p = sub.add_parser('scan'); common(p); p.add_argument('--list'); p.add_argument('--profile'); p.set_defaults(fn=cmd_scan)
     p = sub.add_parser('library'); common(p); p.add_argument('--count', type=int, default=40); p.add_argument('--seed', type=int, default=1)
     p.add_argument('--max-tris', type=int, default=60000); p.add_argument('--changed-only', action='store_true'); p.set_defaults(fn=cmd_library, mode='library')
     p.add_argument('--coverage-n', type=int, default=2, help='each feature and each common feature pair at least N times'); p.add_argument('--heldout-count', type=int, default=None)
-    p.add_argument('--pool', type=int, default=1200); p.add_argument('--pair-share', type=float, default=0.03)
+    p.add_argument('--pool', type=int, default=1200); p.add_argument('--pair-share', type=float, default=0.03); min_solid(p)
     p = sub.add_parser('coverage'); p.add_argument('--coverage-n', type=int, default=2); p.add_argument('--pair-share', type=float, default=0.03); p.set_defaults(fn=cmd_coverage)
     p = sub.add_parser('sample'); common(p); p.add_argument('--class', dest='cls', required=True); p.add_argument('--seed', type=int, required=True)
-    p.add_argument('--count', type=int, default=5); p.add_argument('--max-tris', type=int, default=60000); p.set_defaults(fn=cmd_sample, mode='sample')
+    p.add_argument('--count', type=int, default=5); p.add_argument('--max-tris', type=int, default=60000); p.set_defaults(fn=cmd_sample, mode='sample'); min_solid(p)
+    p = sub.add_parser('solids'); p.add_argument('--set', default='Vanilla'); p.add_argument('--out', required=True)
+    p.add_argument('files', nargs='*'); p.set_defaults(fn=cmd_solids); min_solid(p)
+    p = sub.add_parser('solidcheck'); p.add_argument('--set', default='Vanilla'); p.set_defaults(fn=cmd_solidcheck)
+    p = sub.add_parser('navcheck'); p.add_argument('paths', nargs='+', help='.mfoenv files with solid sections, or folders of them')
+    p.add_argument('--procs', type=int, default=6); p.set_defaults(fn=cmd_navcheck)
     p = sub.add_parser('svg'); p.add_argument('file'); p.add_argument('out', nargs='?'); p.set_defaults(fn=cmd_svg)
     p = sub.add_parser('validate'); p.add_argument('files', nargs='*'); p.add_argument('--set'); p.add_argument('--procs', type=int, default=6)
     p.add_argument('--all-masters', action='store_true'); p.set_defaults(fn=cmd_validate)

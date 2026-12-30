@@ -163,7 +163,8 @@ def unit_cells(unit, win):
     return [('x', unit[1], unit[2] + dx, unit[3] + dy) for dx in range(-win, win + 1) for dy in range(-win, win + 1)]
 
 
-def export(sc, unit, groups, by, cls, feat, path, setname, win=1, name=None):
+def export(sc, unit, groups, by, cls, feat, path, setname, win=1, name=None, solids=None):
+    """solids: a solids.Solids of this set; None writes a file without the solid sections."""
     env = dict(plug={}); eid = _ids(sc, env); S = fmt.Strings()
     units = unit_cells(unit, win)
     mkeys = sorted(k for u in units for k in groups.get(u, ()))
@@ -284,5 +285,10 @@ def export(sc, unit, groups, by, cls, feat, path, setname, win=1, name=None):
                 counts=dict(landCells=len(land_rows), doorRefs=len(dref), seams=len(seam), meshes=len(meshes), verts=len(verts), tris=len(tris), links=len(links), doors=len(doors), refs=len(refrows),
                             refsStartDisabled=nstart_off, edgesCut=ncut, displacedMeshesDropped=ndisp, components=len(set(walk)), weakComponents=len(set(weak))),
                 walkComponents=comp_meta)
-    fmt.write(path, meta, plugs, S, meshes, verts, tris, links, doors, refrows, tcmp, dref, seam, land_rows)
+    extra = ()
+    if solids is not None:
+        va = [[min(c) for c in zip(*verts)], [max(c) for c in zip(*verts)]] if verts else [None, None]
+        extra, add = solids.build(unit, win, [n for n, _ in order], *va)
+        meta.update(add)
+    fmt.write(path, meta, plugs, S, meshes, verts, tris, links, doors, refrows, tcmp, dref, seam, land_rows, extra=extra)
     return meta

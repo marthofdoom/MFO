@@ -2,6 +2,7 @@
 // Loads the file, then truncates it at every section boundary (+-1) and at every 61st byte, then corrupts random bytes
 // (seeded); load() must reject or accept, and an accepted buffer is fully traversed (ASAN/UBSAN catch any bad index).
 #include "../envfile.h"
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <random>
@@ -20,13 +21,39 @@ static unsigned long traverse(const mfoenv::Env& e) {
     for (uint32_t i = 0; i < e.seamCount(); ++i) h += e.links(e.mesh(e.link(e.seam(i).linkIdx).meshIdx)) != nullptr;
     for (uint32_t i = 0; i < e.landCount(); ++i) h += e.land(i).h[1088] > 0.0f;
     for (uint32_t i = 0; i < e.refCount(); ++i) { const auto& r = e.ref(i); h += std::strlen(e.str(r.baseNameOff)) + std::strlen(e.str(r.modelOff)) + std::strlen(e.pluginName(r.id)); }
+    for (uint32_t i = 0; i < e.solidModelCount(); ++i) {
+        const auto& m = e.solidModel(i); const auto* t = e.solidTris(m); const auto* v = e.solidVerts(m);
+        for (uint32_t k = 0; k < m.triCount; ++k) for (int j = 0; j < 3; ++j) h += v[t[k].v[j]].x > 0.0f;
+        h += std::strlen(e.solidStr(m.modelOff));
+    }
+    for (uint32_t i = 0; i < e.solidInstanceCount(); ++i) {
+        const auto& in = e.solidInstance(i);
+        h += e.solidModel(in.model).flags + std::strlen(e.solidPluginName(in.refId)) + std::strlen(e.solidPluginName(in.baseId));
+    }
     return h + e.metaJson().size();
+}
+// every instance's model, placed by envfile.h's own rotation, must give the box the writer stored: catches a wrong convention or model row
+static unsigned boxMisses(const mfoenv::Env& e) {
+    unsigned bad = 0;
+    for (uint32_t i = 0; i < e.solidInstanceCount(); ++i) {
+        const auto& in = e.solidInstance(i); const auto& m = e.solidModel(in.model); const auto* v = e.solidVerts(m);
+        float r[9]; mfoenv::solidMatrix(in.rot, r);
+        float mn[3] = {1e30f, 1e30f, 1e30f}, mx[3] = {-1e30f, -1e30f, -1e30f}, p[3];
+        for (uint32_t k = 0; k < m.vertCount; ++k) { mfoenv::solidPoint(in, r, v[k], p); for (int a = 0; a < 3; ++a) { if (p[a] < mn[a]) mn[a] = p[a]; if (p[a] > mx[a]) mx[a] = p[a]; } }
+        for (int a = 0; a < 3; ++a) if (std::fabs(mn[a] - in.min[a]) > 0.5f || std::fabs(mx[a] - in.max[a]) > 0.5f) { ++bad; break; }
+    }
+    return bad;
 }
 int main(int argc, char** argv) {
     if (argc < 2) return 1;
     mfoenv::Env e; std::string err;
+    const auto t0 = std::chrono::steady_clock::now();
     if (!e.load(argv[1], &err)) { std::printf("load failed: %s\n", err.c_str()); return 1; }
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     traverse(e);
+    const unsigned miss = boxMisses(e);
+    std::printf("loaded in %.1f ms: solid models %u, instances %u, box misses %u\n", ms, e.solidModelCount(), e.solidInstanceCount(), miss);
+    if (miss) return 1;
     FILE* f = std::fopen(argv[1], "rb"); std::vector<uint8_t> raw; int c; while ((c = std::fgetc(f)) != EOF) raw.push_back((uint8_t)c); std::fclose(f);
     std::vector<size_t> cuts; uint32_t ns; std::memcpy(&ns, &raw[12], 4);
     for (uint32_t i = 0; i < ns; ++i) { uint32_t off, cnt, rec; std::memcpy(&off, &raw[16 + 16 * i + 4], 4); std::memcpy(&cnt, &raw[16 + 16 * i + 8], 4); std::memcpy(&rec, &raw[16 + 16 * i + 12], 4);

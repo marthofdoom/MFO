@@ -31,9 +31,30 @@ struct Ref {    // 128
     uint32_t key; uint8_t lockLevel, lockFlags; uint16_t count;
     uint32_t teleportRef; float tpPos[3], tpRot[3]; uint32_t tpFlags, tpCellId, enableParent, baseNameOff, modelOff, reserved;
 };
+// ---- solid collision (README "Solid collision"): one triangle soup per model in model space, one row per placed instance ----
+struct SolidModel { uint32_t modelOff, vertBase, vertCount, triBase, triCount, flags, pad[2]; };   // 32, SOLM; modelOff into SOLS
+struct SolidTri { uint32_t v[3]; uint8_t layer, part; uint16_t flags; };                           // 16, SOLT; v are LOCAL to the model
+struct SolidInst { uint32_t refId, baseId, model; float pos[3], rot[3], scale, min[3], max[3]; };  // 64, SOLI; min/max = world box
 #pragma pack(pop)
 static_assert(sizeof(Mesh) == 72 && sizeof(Vert) == 12 && sizeof(Tri) == 16 && sizeof(Link) == 24 && sizeof(Door) == 20 &&
-              sizeof(Comp) == 4 && sizeof(Ref) == 128 && sizeof(DoorRef) == 24 && sizeof(Seam) == 32 && sizeof(Land) == 4360, "layout");
+              sizeof(Comp) == 4 && sizeof(Ref) == 128 && sizeof(DoorRef) == 24 && sizeof(Seam) == 32 && sizeof(Land) == 4360 &&
+              sizeof(SolidModel) == 32 && sizeof(SolidTri) == 16 && sizeof(SolidInst) == 64, "layout");
+
+enum SolidModelFlag : uint32_t { kSolidUnknownShape = 1, kSolidFailedBlock = 2, kSolidHasAnimated = 4 };
+enum SolidTriFlag : uint16_t { kSolidAnimated = 1 };    // of a keyframed or AnimStatic body (gate, bridge): where the file has it
+
+// The game's rotation of a placed model, row major: world = pos + m * (scale * v).  Angles turn clockwise, about Z first, then Y,
+// then X: m = Rx(-rot[0]) * Ry(-rot[1]) * Rz(-rot[2]) with Rx, Ry, Rz the usual counterclockwise matrices.
+inline void solidMatrix(const float rot[3], float m[9]) {
+    const float cx = std::cos(rot[0]), sx = std::sin(rot[0]), cy = std::cos(rot[1]), sy = std::sin(rot[1]), cz = std::cos(rot[2]), sz = std::sin(rot[2]);
+    m[0] = cz * cy;                  m[1] = sz * cy;                  m[2] = -sy;
+    m[3] = cz * sy * sx - sz * cx;   m[4] = sz * sy * sx + cz * cx;   m[5] = cy * sx;
+    m[6] = cz * sy * cx + sz * sx;   m[7] = sz * sy * cx - cz * sx;   m[8] = cy * cx;
+}
+inline void solidPoint(const SolidInst& in, const float m[9], const Vert& v, float out[3]) {
+    const float x = v.x * in.scale, y = v.y * in.scale, z = v.z * in.scale;
+    for (int a = 0; a < 3; ++a) out[a] = in.pos[a] + m[3 * a] * x + m[3 * a + 1] * y + m[3 * a + 2] * z;
+}
 
 enum TriFlag : uint16_t { kEdge0Ext = 1, kEdge1Ext = 2, kEdge2Ext = 4, kDeleted = 8, kNoLarge = 0x10, kOverlap = 0x20, kPreferred = 0x40, kWater = 0x200, kDoor = 0x400,
                          kCutEdge0 = 0x1000, kCutEdge1 = 0x2000, kCutEdge2 = 0x4000 };   // kCutEdge<k>: internal edge k was one-way / not the swapped edge in the game data, nb[k] was set to -1
@@ -78,13 +99,15 @@ public:
         if (ns == 0 || ns > 64) return fail(err, "bad section count");
         const uint64_t tableEnd = 16 + 16ull * ns;
         if (tableEnd > n) return fail(err, "section table outside file");
-        struct Sec { uint32_t off = 0, cnt = 0, rec = 0; bool have = false; } S[13];
-        static const char* tags[13] = {"META", "STRS", "PLUG", "MESH", "VERT", "TRIS", "LINK", "DOOR", "REFS", "TCMP", "DREF", "SEAM", "LAND"};
-        static const uint32_t recs[13] = {1, 1, 4, sizeof(Mesh), sizeof(Vert), sizeof(Tri), sizeof(Link), sizeof(Door), sizeof(Ref), sizeof(Comp), sizeof(DoorRef), sizeof(Seam), sizeof(Land)};
+        struct Sec { uint32_t off = 0, cnt = 0, rec = 0; bool have = false; } S[19];
+        static const char* tags[19] = {"META", "STRS", "PLUG", "MESH", "VERT", "TRIS", "LINK", "DOOR", "REFS", "TCMP", "DREF", "SEAM", "LAND",
+                                       "SOLM", "SOLV", "SOLT", "SOLI", "SOLS", "SOLP"};
+        static const uint32_t recs[19] = {1, 1, 4, sizeof(Mesh), sizeof(Vert), sizeof(Tri), sizeof(Link), sizeof(Door), sizeof(Ref), sizeof(Comp), sizeof(DoorRef), sizeof(Seam), sizeof(Land),
+                                          sizeof(SolidModel), sizeof(Vert), sizeof(SolidTri), sizeof(SolidInst), 1, 4};
         for (uint32_t i = 0; i < ns; ++i) {
             const uint8_t* p = &buf_[16 + 16 * (size_t)i]; uint32_t off, cnt, rec;
             std::memcpy(&off, p + 4, 4); std::memcpy(&cnt, p + 8, 4); std::memcpy(&rec, p + 12, 4);
-            for (int t = 0; t < 13; ++t) {
+            for (int t = 0; t < 19; ++t) {
                 if (std::memcmp(p, tags[t], 4) != 0) continue;   // unknown tags are ignored on purpose (append-only evolution)
                 if (S[t].have) return fail(err, "duplicate section");
                 if (rec != recs[t]) return fail(err, "section record size mismatch");
@@ -168,6 +191,42 @@ public:
         }
         for (uint32_t i = 0; i < landN_; ++i)
             for (int j = 0; j < 1089; ++j) if (!std::isfinite(land_[i].h[j])) return fail(err, "land height not finite");
+        int solids = 0;
+        for (int t = 13; t < 19; ++t) solids += S[t].have ? 1 : 0;   // the six solid sections come together or not at all
+        if (solids == 0) return true;
+        if (solids != 6) return fail(err, "solid sections incomplete");
+        smod_ = (const SolidModel*)(base + S[13].off); smodN_ = S[13].cnt;
+        svert_ = (const Vert*)(base + S[14].off); const uint32_t svertN = S[14].cnt;
+        stri_ = (const SolidTri*)(base + S[15].off); const uint32_t striN = S[15].cnt;
+        sinst_ = (const SolidInst*)(base + S[16].off); sinstN_ = S[16].cnt;
+        sstrs_ = base + S[17].off; sstrsN_ = S[17].cnt;
+        splug_ = (const uint32_t*)(base + S[18].off); splugN_ = S[18].cnt;
+        if (sstrsN_ == 0 || sstrs_[0] != 0 || sstrs_[sstrsN_ - 1] != 0) return fail(err, "solid string pool not terminated");
+        for (uint32_t i = 0; i < splugN_; ++i) if (splug_[i] >= sstrsN_) return fail(err, "solid plugin name offset");
+        for (uint32_t i = 0; i < svertN; ++i) if (!std::isfinite(svert_[i].x) || !std::isfinite(svert_[i].y) || !std::isfinite(svert_[i].z)) return fail(err, "solid vertex not finite");
+        uint64_t sv = 0, st = 0;   // models must tile their tables in order
+        for (uint32_t i = 0; i < smodN_; ++i) {
+            const SolidModel& m = smod_[i];
+            if (m.modelOff >= sstrsN_) return fail(err, "solid model path offset");
+            if (m.vertBase != sv || m.triBase != st) return fail(err, "solid model ranges not contiguous");
+            sv += m.vertCount; st += m.triCount;
+            if (sv > svertN || st > striN) return fail(err, "solid model range outside table");
+            for (uint32_t k = 0; k < m.triCount; ++k) {
+                const SolidTri& t = stri_[m.triBase + k];
+                for (int j = 0; j < 3; ++j) if (t.v[j] >= m.vertCount) return fail(err, "solid triangle vertex index");
+                if (t.layer >= 64 || t.part > 1) return fail(err, "solid triangle layer or part");   // consumers index tables by them
+            }
+        }
+        if (sv != svertN || st != striN) return fail(err, "solid model ranges do not cover tables");
+        auto sidOk = [&](uint32_t id) { return id == 0 || (id >> 24) < splugN_; };
+        for (uint32_t i = 0; i < sinstN_; ++i) {
+            const SolidInst& in = sinst_[i];
+            if (in.model >= smodN_) return fail(err, "solid instance model index");
+            if (!sidOk(in.refId) || !sidOk(in.baseId)) return fail(err, "solid instance id plugin index");
+            bool ok = std::isfinite(in.scale);
+            for (int j = 0; j < 3; ++j) ok = ok && std::isfinite(in.pos[j]) && std::isfinite(in.rot[j]) && std::isfinite(in.min[j]) && std::isfinite(in.max[j]) && in.min[j] <= in.max[j];
+            if (!ok) return fail(err, "solid instance values");
+        }
         return true;
     }
 
@@ -187,12 +246,23 @@ public:
     uint32_t doorRefCount() const { return drefN_; }    const DoorRef& doorRef(uint32_t i) const { return dref_[i]; }
     uint32_t seamCount() const { return seamN_; }       const Seam& seam(uint32_t i) const { return seam_[i]; }
     uint32_t landCount() const { return landN_; }       const Land& land(uint32_t i) const { return land_[i]; }
+    // solid collision; a file without the sections reports 0 rows.  SOLI ids index solidPluginName, NOT pluginName: that table starts
+    // with PLUG's names in the same order and goes on with the plugins only solids come from.
+    bool hasSolids() const { return splugN_ != 0 || sstrsN_ != 0; }
+    uint32_t solidModelCount() const { return smodN_; } const SolidModel& solidModel(uint32_t i) const { return smod_[i]; }
+    const Vert* solidVerts(const SolidModel& m) const { return svert_ + m.vertBase; }
+    const SolidTri* solidTris(const SolidModel& m) const { return stri_ + m.triBase; }
+    uint32_t solidInstanceCount() const { return sinstN_; } const SolidInst& solidInstance(uint32_t i) const { return sinst_[i]; }
+    const char* solidStr(uint32_t off) const { return (off < sstrsN_) ? (const char*)sstrs_ + off : ""; }
+    const char* solidPluginName(uint32_t id) const { uint32_t i = id >> 24; return i < splugN_ ? solidStr(splug_[i]) : ""; }
 private:
     static bool fail(std::string* err, const char* m) { if (err) *err = m; return false; }
     std::vector<uint8_t> buf_; std::string meta_;
     const uint8_t* strs_ = nullptr; uint32_t strsN_ = 0; const uint32_t* plug_ = nullptr; uint32_t plugN_ = 0;
     const Mesh* mesh_ = nullptr; uint32_t meshN_ = 0; const Vert* vert_ = nullptr; uint32_t vertN_ = 0; const Tri* tri_ = nullptr; uint32_t triN_ = 0;
     const Link* link_ = nullptr; uint32_t linkN_ = 0; const Door* door_ = nullptr; uint32_t doorN_ = 0; const Ref* ref_ = nullptr; uint32_t refN_ = 0;
+    const SolidModel* smod_ = nullptr; uint32_t smodN_ = 0; const Vert* svert_ = nullptr; const SolidTri* stri_ = nullptr;
+    const SolidInst* sinst_ = nullptr; uint32_t sinstN_ = 0; const uint8_t* sstrs_ = nullptr; uint32_t sstrsN_ = 0; const uint32_t* splug_ = nullptr; uint32_t splugN_ = 0;
     const Comp* comp_ = nullptr; const DoorRef* dref_ = nullptr; uint32_t drefN_ = 0; const Seam* seam_ = nullptr; uint32_t seamN_ = 0; const Land* land_ = nullptr; uint32_t landN_ = 0;
 };
 }  // namespace mfoenv
