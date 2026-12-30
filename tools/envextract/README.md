@@ -326,17 +326,39 @@ proven), `compressed mesh outside its stored bounds` (more than 4 units), `loose
 
     envextract.py solids     --set NAME --out DIR [FILE.mfoenv ...]  # the places of index.json (or the files) + solid sections, as NEW files
     envextract.py solidcheck --set NAME                              # the proof against the installed files: every model a placed solid shows
+    envextract.py navcheck   PATH ...                                # the navmesh against the solids of place files or folders of them
 
-`library` and `sample` write the solid sections into every file (`--min-solid`, default `solids.MIN_SOLID` = 24). `solids` never writes into
-the cache: it copies each file to DIR with every other section byte for byte, META plus three keys, and `DIR/index.json` = the index plus a
-`solids` key per row. It refuses a file whose REFS disagree with the scan in more than 1 percent (the list changed: rescan). `solidcheck` prints
-failed / unknown / notes, the fit inside the OBND boxes, the compressed meshes against their own stored bounds and the flying bodies; it
-exits 1 when a block failed, a shape is unknown or a file cannot be read.
+`library` and `sample` write the solid sections into every file (`--min-solid` sets both limits of `solids.SIZE`, default 24 each). `solids` never writes into
+the cache: it copies each file to DIR with every other section byte for byte, META plus four keys, and `DIR/index.json` = the index plus a
+`solids` key per row. A REFS row disagrees with the scan when the ref is gone, or its base, position, rotation, scale or enabled state differ;
+the count is `solids.staleRefs`, and a file with more than 1 percent is refused (the list changed: rescan). Refs ADDED since the file was
+written are not seen. `solids`, `library`, `sample` and `solidcheck` warn when a plugin of the list is newer than the scan. `solidcheck` prints
+failed / unknown / notes, each model with a failure, the fit inside the OBND boxes, the compressed meshes against their own stored bounds and
+the flying bodies; it exits 1 when a block failed, a shape is unknown or a file cannot be read. A collision link that leads to no collision
+object (a node, or a block number outside the file) is not a failure: it is noted, like an empty shape reference in a list.
+
+### The test against the navmesh (`navcheck`, `solidnav.py`)
+
+No game is needed: actors walk where the navmesh is. Per place it measures, over the solid triangles and the LAND terrain (no terrain in a
+world with `useParentLand`):
+
+* floor: the share of dry navmesh triangles with a surface within 48 units above or below their middle;
+* nohead (reported, no limit): the share with a solid 56 to 106 units above the middle;
+* cut: the share of walk lines (72 units up, middle over the shared edge to the neighbour's middle) a solid crosses. Animated triangles and
+  terrain do not cut;
+* control: the same with every rotation transposed, which must be clearly worse over all the places given.
+
+The limits are `solidnav.LIMITS`: a place fails with floor under 85 percent or more than 8 percent of its walk lines cut; the control needs 5
+floor points fewer and twice the cut share, and is judged only from 100 turned instances. Exit 1 when a place fails, the control is not clearly
+worse, or a file has no solid sections. A place whose navmesh does not lie on the world (seen in vanilla border cells) fails whatever the
+extraction does.
 
 ### What is in a place
 
 Every ref that starts enabled, whose base is a STAT, MSTT, SCOL, FURN, CONT, ACTI, TREE or FLOR (never a door: the door rows are the
-authority; never an actor or an item) and whose placed solid is at least `minSolid` high and `minSolid` long in one horizontal direction.
+authority; never an actor or an item) and whose placed solid's world box passes the size rule: at least `minSolid` high and `minSolid` long in
+one horizontal direction, or at least `minFlat` wide in BOTH horizontal directions (floors, ceilings and roofs are large and thin). A solid goes
+only when it is small in two directions.
 Interior: the refs of the cell. Exterior: the place's window of cells (and the navmesh bounds) grown by 4096 units, every ref whose placed box
 reaches into that rectangle. Cells of the rectangle that have no navmesh in or beside them have no refs in the scan (`solids.unscannedCells`).
 A SCOL is read from its merged model; one without a model counts in `noModel` (none is placed in the sets measured).
@@ -358,15 +380,20 @@ triangles are not stored. Models tile SOLV and SOLT in order; they are stored on
 ROTATION. World = `pos + M * (scale * v)`, `M = Rx(-rot[0]) * Ry(-rot[1]) * Rz(-rot[2])` with the usual counterclockwise matrices: the angles
 turn CLOCKWISE, about Z first, then Y, then X (`refs.ref_matrix`, `mfoenv::solidMatrix`). Example: a ref at (1000, 1000, 0) turned by
 rot z = +90 degrees puts the model point (200, 0, 0) at (1000, 800, 0). This is the TRANSPOSE of `refs.euler_matrix`, which REFS
-`boundsMin/Max` still use: those boxes are wrong for turned refs that are not symmetric. Measured: of 19052 navmesh vertices of 11 vanilla
-places, 14696 lie within 16 units of a placed triangle with this matrix, 9301 with `euler_matrix`, no other of the 12 orders and signs more
-than 13343.
+`boundsMin/Max` still use: those boxes are wrong for turned refs that are not symmetric. Proven in the engine (1.6.1170, disassembly):
+`TESObjectREFR` vtable 0x17AE180 slot 0x6A `Load3D` = 0x2E3970 passes the ref's angles (+0x48, +0x4C, +0x50) to 0xD198C0 at 0x2E3E25..0x2E3E45
+and stores the 9 floats as the root node's local rotation; 0xD198C0 builds X * (Y * Z) with clockwise turns, which is this matrix. 1.5.97 and
+1.7 were not checked. `navcheck`'s control repeats the difference on the data.
 
-META gains `solidsVersion` (1), `minSolid` and `solids`: `models, verts, tris, instances, animatedTris, animatedInstances, tooSmall, noSolid,
-noModel, missingModels, missingRefs, errorFiles, phantoms, flyerModels, flyerRefs, unscannedCells, sourceErrors, unloadedArchives`, and the
+META gains `solidsVersion` (1), `minSolid`, `minFlat` and `solids`: `models, verts, tris, instances, animatedTris, animatedInstances, tooSmall, noSolid,
+noModel, missingModels, missingRefs, errorFiles, phantoms, flyerModels, flyerRefs, unscannedCells, sourceErrors, unloadedArchives, staleRefs`, and the
 maps `failed, unknown, notes, skippedLayerTris`. `sourceErrors` and `unloadedArchives` count for the whole set.
 
 What the sections cannot know: refs a script enables, moved or knocked-over props, the ref's collision layer override (XTRI is not scanned).
+
+Limits of the reader: the flying-body rule has no size or height condition, so a large statue effect or a silt strider that the file moves for
+ever above its origin is left out with the birds; old mod files number the motion types differently (6 and 7: keyframed and fixed), so a
+keyframed body numbered 6 is not marked animated.
 
 ## Open items
 

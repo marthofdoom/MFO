@@ -58,8 +58,9 @@ ICO_TRIS = np.array([(0, 11, 5), (0, 5, 1), (0, 1, 7), (0, 7, 10), (0, 10, 11), 
                      (3, 9, 4), (3, 4, 2), (3, 2, 6), (3, 6, 8), (3, 8, 9), (4, 9, 5), (2, 4, 11), (6, 2, 10), (8, 6, 7), (9, 8, 1)], np.int32)
 PRISM_SIDES = 8
 MAX_DEPTH = 64
-# a footer may name property and data blocks as roots too (effect stubs, some shrubs): they are no scene objects, they carry no collision
-NOT_A_ROOT = ('Property', 'Flags', 'ExtraData')
+# a footer may name property, data and controller blocks as roots too (effect stubs, some shrubs): they are no scene objects, they carry
+# no collision
+NOT_A_ROOT = ('Property', 'Flags', 'Data', 'Controller')
 
 
 class Bad(Exception):
@@ -306,7 +307,10 @@ class _Reader:
 
     # ---- collision object -> rigid body -> shapes ----
     def collision(self, i, world):
+        # a link that does not lead to a collision object is no collision: noted, nothing was left undecoded
+        if not 0 <= i < len(self.blocks): self.m.notes['collision link outside the file'] += 1; return
         t = self.blocks[i][0]
+        if t.endswith('Node'): self.m.notes['collision link to a node'] += 1; return
         if t in PHANTOMS: self.m.phantoms += 1; return
         if t not in COLLISION_EXTRA: self.m.unknown['collision ' + t] += 1; return
         c = self.cur(i)
@@ -357,6 +361,7 @@ class _Reader:
         finally: self.open_shapes.discard(i)
 
     def child(self, ref, m, world, layer, depth):
+        if ref == -1: self.m.notes['empty shape reference'] += 1; return      # the null reference: a list may hold some
         self.guard(ref, self.shape, m, world, layer, depth + 1)
 
     def s_box(self, i, c, m, world, layer, depth):

@@ -45,7 +45,16 @@ def _cands(a, sc):
 
 def _solids(a, sc):
     import solids
+    _warn_newer(a.set)
     return solids.Solids(sc, a.set, a.min_solid)
+
+
+def _warn_newer(setname):
+    import lists, solids
+    if setname not in lists.SETS: return
+    order, where, _info = lists.resolve_set(setname)
+    newer = solids.newer_plugins(where, order, os.path.getmtime(SCAN(setname)))
+    if newer: print('WARNING: %d plugins of %s are newer than its scan (rescan): %s' % (len(newer), setname, ', '.join(newer[:12])))
 
 
 def _export(a, sc, units, cands, cls, outdir, tagsets=None, solids=None):
@@ -238,9 +247,9 @@ def cmd_solids(a):
             print('FAILED %s: %s' % (src, e)); bad += 1; continue
         c = add['solids']
         if r is not None: r['solids'] = dict(c, bytes=os.path.getsize(dst))
-        print('%-90s %6.1fs %10d B  models %4d instances %6d tris %8d  missing %d failed %d unknown %d unscanned cells %d' % (
+        print('%-90s %6.1fs %10d B  models %4d instances %6d tris %8d  missing %d failed %d unknown %d unscanned cells %d stale refs %d' % (
             os.path.basename(dst), time.time() - t0, os.path.getsize(dst), c['models'], c['instances'], c['tris'], c['missingModels'],
-            sum(c['failed'].values()), sum(c['unknown'].values()), c['unscannedCells']), flush=True)
+            sum(c['failed'].values()), sum(c['unknown'].values()), c['unscannedCells'], c['staleRefs']), flush=True)
     if not a.files:          # the index beside the new files: the old one plus a 'solids' key per row (other sets' rows kept from an earlier run)
         p = os.path.join(out, 'index.json')
         if os.path.exists(p):
@@ -252,8 +261,14 @@ def cmd_solids(a):
 
 def cmd_solidcheck(a):
     import scan, solids
+    _warn_newer(a.set)
     r = solids.check(scan.load(SCAN(a.set)), a.set)
     sys.exit(1 if r['failed'] or r['unknown'] or r['errorFiles'] else 0)
+
+
+def cmd_navcheck(a):
+    import solidnav
+    sys.exit(solidnav.run(a.paths, a.procs))
 
 
 def cmd_svg(a):
@@ -272,7 +287,7 @@ def main():
     def common(p):
         p.add_argument('--set', default='Vanilla'); p.add_argument('--procs', type=int, default=6)
         p.add_argument('--min-static', type=float, default=256.0); p.add_argument('--rebuild', action='store_true')
-    def min_solid(p): p.add_argument('--min-solid', type=float, default=None, help='smallest solid kept (solids.MIN_SOLID)')
+    def min_solid(p): p.add_argument('--min-solid', type=float, default=None, help='smallest solid kept (both limits of solids.SIZE)')
     p = sub.add_parser('scan'); common(p); p.add_argument('--list'); p.add_argument('--profile'); p.set_defaults(fn=cmd_scan)
     p = sub.add_parser('library'); common(p); p.add_argument('--count', type=int, default=40); p.add_argument('--seed', type=int, default=1)
     p.add_argument('--max-tris', type=int, default=60000); p.add_argument('--changed-only', action='store_true'); p.set_defaults(fn=cmd_library, mode='library')
@@ -284,6 +299,8 @@ def main():
     p = sub.add_parser('solids'); p.add_argument('--set', default='Vanilla'); p.add_argument('--out', required=True)
     p.add_argument('files', nargs='*'); p.set_defaults(fn=cmd_solids); min_solid(p)
     p = sub.add_parser('solidcheck'); p.add_argument('--set', default='Vanilla'); p.set_defaults(fn=cmd_solidcheck)
+    p = sub.add_parser('navcheck'); p.add_argument('paths', nargs='+', help='.mfoenv files with solid sections, or folders of them')
+    p.add_argument('--procs', type=int, default=6); p.set_defaults(fn=cmd_navcheck)
     p = sub.add_parser('svg'); p.add_argument('file'); p.add_argument('out', nargs='?'); p.set_defaults(fn=cmd_svg)
     p = sub.add_parser('validate'); p.add_argument('files', nargs='*'); p.add_argument('--set'); p.add_argument('--procs', type=int, default=6)
     p.add_argument('--all-masters', action='store_true'); p.set_defaults(fn=cmd_validate)

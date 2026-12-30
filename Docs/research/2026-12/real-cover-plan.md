@@ -72,7 +72,8 @@ Parser: none at hand. [V] No NIF or BSA code in `tools/`, `pyffi` and `pynifly` 
 - Refs taken: every enabled ref of the place's cells and of a ring around them wide enough for a 4000 u ray (the place's bounds + 4096 u, at
   least the 8 neighbour cells), by the existing `start_disabled` rule.
 - Size limit: a solid is kept if its collision's world box is at least 24 u high and 24 u in one horizontal extent (a crouched man's lowest
-  sample is 16 u up, `Sightline.cpp:395`). `--min-solid`, default 24, ONE named constant. `DEFAULT_MIN_STATIC = 256` is NOT changed: REFS stays
+  sample is 16 u up, `Sightline.cpp:395`), OR at least 24 u in BOTH horizontal extents (floors and ceilings are 4 to 12 u thick). `--min-solid`,
+  default 24, sets both; ONE named table (`solids.SIZE`). `DEFAULT_MIN_STATIC = 256` is NOT changed: REFS stays
   byte for byte, so loot, features and the library's selection do not move.
 
 ### 1.3 Storage: four appended sections (format stays version 2)

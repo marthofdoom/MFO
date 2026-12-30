@@ -214,6 +214,7 @@ public:
             for (uint32_t k = 0; k < m.triCount; ++k) {
                 const SolidTri& t = stri_[m.triBase + k];
                 for (int j = 0; j < 3; ++j) if (t.v[j] >= m.vertCount) return fail(err, "solid triangle vertex index");
+                if (t.layer >= 64 || t.part > 1) return fail(err, "solid triangle layer or part");   // consumers index tables by them
             }
         }
         if (sv != svertN || st != striN) return fail(err, "solid model ranges do not cover tables");

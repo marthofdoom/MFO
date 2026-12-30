@@ -3,17 +3,22 @@ collision").  A model's triangles are stored once per file, in model space; ever
 
 One Solids object per SET: it holds the decoded models, and two lists resolve one path to different files.  Needs numpy, scipy, lz4.
 """
-import collections, math
+import collections, math, os
 import numpy as np
 import bsa, fmt, nifcol, refs as R
 
 SOLIDS_VERSION = 1
-MIN_SOLID = 24.0      # units: a placed solid is kept when its world box is at least this high AND this long in one horizontal direction
+# units: the size of a placed solid's world box that keeps it.  It goes only when it is small in TWO directions: floors, ceilings and roofs
+# are large and 4 to 12 u thick.
+SIZE = dict(stand=24.0,    # at least this high AND this long in one horizontal direction: a wall, a post, a rock
+            flat=24.0)     # or at least this wide in BOTH horizontal directions, however thin: a floor slab
 RING = 4096.0         # units of surroundings around an exterior place's bounds (a ray is that long)
 # base record types that can be a solid.  Never DOOR (the door rows with their state are the one authority), never an actor or an item.
+REF_STARTS_DISABLED = 64                          # REFS flags bit (README)
 SOLID_SIGS = ('STAT', 'MSTT', 'SCOL', 'FURN', 'CONT', 'ACTI', 'TREE', 'FLOR')
 MF_UNKNOWN, MF_FAILED, MF_ANIMATED = 1, 2, 4      # SOLM.flags: a shape had no decoder; a block did not decode; has animated triangles
 STALE_SHARE = 0.01    # an existing file whose REFS disagree with the scan in more than this share is refused: the list has changed
+STALE_TOL = dict(pos=0.5, rot=1e-4, scale=1e-4)    # units, radians, factor: what a REFS row may differ from the scan and still agree
 
 
 class Entry:
@@ -39,7 +44,9 @@ def placed(verts, pos, rot, scale):
 
 class Solids:
     def __init__(self, sc, setname, min_solid=None, source=None):
-        self.sc = sc; self.setname = setname; self.min_solid = float(MIN_SOLID if min_solid is None else min_solid)
+        """min_solid: one value for both limits of SIZE (the command line's --min-solid)"""
+        self.sc = sc; self.setname = setname
+        self.min_solid, self.min_flat = (float(SIZE[k] if min_solid is None else min_solid) for k in ('stand', 'flat'))
         self.source = source if source is not None else bsa.Source.for_set(setname)
         self.models = {}                      # bsa.norm(MODL) -> Entry
         self._places = None; self._index = {}; self._ext = None
@@ -85,9 +92,14 @@ class Solids:
                 if ck is not None and ck not in self.sc.get('want', ()): n += 1
         return n
 
-    def build(self, unit, win, plugins, lo=None, hi=None):
+    def keeps(self, mn, mx):
+        """the size rule (SIZE) on a placed world box"""
+        x, y, z = mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2]
+        return (z >= self.min_solid and max(x, y) >= self.min_solid) or min(x, y) >= self.min_flat
+
+    def build(self, unit, win, plugins, lo=None, hi=None, stale=0):
         """unit: ('i', cell key) or ('x', world key, gx, gy) with a (2*win+1)^2 window; plugins: the file's PLUG names in order; lo / hi: the
-        navmesh's bounds.  -> (extra sections for fmt, the META keys)"""
+        navmesh's bounds; stale: REFS rows of an existing file that disagree with the scan.  -> (extra sections for fmt, the META keys)"""
         sc = self.sc; rect = None; unscanned = 0
         if unit[0] == 'i':
             keys, models, x, y, rad = self._candidates(unit)
@@ -123,7 +135,7 @@ class Solids:
             w = placed(e.verts, pos, rot, scale)
             mn = w.min(axis=0); mx = w.max(axis=0)
             if rect is not None and (mx[0] < rect[0] or mn[0] > rect[2] or mx[1] < rect[1] or mn[1] > rect[3]): continue
-            if mx[2] - mn[2] < self.min_solid or max(mx[0] - mn[0], mx[1] - mn[1]) < self.min_solid: c['tooSmall'] += 1; continue
+            if not self.keeps(mn, mx): c['tooSmall'] += 1; continue
             row = rows.get(e.path)
             if row is None:
                 row = rows[e.path] = len(solm)
@@ -145,12 +157,12 @@ class Solids:
             failed.update(e.failed); unknown.update(e.unknown); notes.update(e.notes); skipped.update(e.skipped)
             c['phantoms'] += e.phantoms; c['errorFiles'] += 1 if e.error else 0; c['missingModels'] += 1 if e.missing else 0
         counts = dict(models=len(solm), verts=nvert, tris=ntri, instances=len(soli), flyerModels=len(flyer_models), unscannedCells=unscanned,
-                      sourceErrors=len(self.source.errors), unloadedArchives=len(self.source.unloaded))
+                      sourceErrors=len(self.source.errors), unloadedArchives=len(self.source.unloaded), staleRefs=stale)
         for k in ('animatedTris', 'animatedInstances', 'tooSmall', 'noSolid', 'noModel', 'missingModels', 'missingRefs', 'errorFiles',
                   'phantoms', 'flyerRefs'): counts[k] = c[k]
         for k, v in (('failed', failed), ('unknown', unknown), ('notes', notes), ('skippedLayerTris', skipped)):
             counts[k] = {str(n): v[n] for n in sorted(v)}
-        return extra, dict(solidsVersion=SOLIDS_VERSION, minSolid=self.min_solid, solids=counts)
+        return extra, dict(solidsVersion=SOLIDS_VERSION, minSolid=self.min_solid, minFlat=self.min_flat, solids=counts)
 
     # ---- an existing file: which place it is, and whether the scan still agrees with it ----
     def of_file(self, path):
@@ -175,17 +187,28 @@ class Solids:
             win = max(max(abs(gx - unit[2]), abs(gy - unit[3])) for gx, gy in cells)
         stale = 0
         for r in e['refs']:
-            old = self.sc['refs'].get(key(r[0]))
-            if old is None or any(abs(a - b) > 0.5 for a, b in zip(old[4], r[6:9])): stale += 1
+            if self.disagrees(key(r[0]), key(r[1]), r[6:9], r[9:12], r[12], bool(r[5] & REF_STARTS_DISABLED)): stale += 1
         return unit, win, names, lo, hi, stale, len(e['refs'])
+
+    def disagrees(self, rk, base, pos, rot, scale, off):
+        """a REFS row against the scan: is the ref gone, another base, moved, turned, scaled, or enabled the other way"""
+        old = self.sc['refs'].get(rk)
+        if old is None or old[3] != base or R.start_disabled(self.sc, rk) != off: return True
+        far = lambda a, b, tol: any(abs(x - y) > tol for x, y in zip(a, b))
+        return far(old[4], pos, STALE_TOL['pos']) or far(old[5], rot, STALE_TOL['rot']) or abs(old[6] - scale) > STALE_TOL['scale']
 
     def append(self, src, dst):
         """Write dst = src plus this place's solids (every other section byte for byte).  -> the META keys added"""
         unit, win, names, lo, hi, stale, nref = self.of_file(src)
         if stale > STALE_SHARE * nref: raise ValueError('%s: %d of %d refs differ from the scan: rescan, or re-export the library' % (src, stale, nref))
-        extra, add = self.build(unit, win, names, lo, hi)
+        extra, add = self.build(unit, win, names, lo, hi, stale)
         fmt.append_solids(src, dst, add, extra)
         return add
+
+
+def newer_plugins(where, order, scan_time):
+    """the plugins of a list written after its scan: what they changed is not in it.  where: name -> path (lists.resolve)"""
+    return [n for n in order if os.path.getmtime(where[n]) > scan_time]
 
 
 def check(sc, setname, log=print):
@@ -198,13 +221,14 @@ def check(sc, setname, log=print):
         k = bsa.norm(b[3]); use[k] += 1
         if b[2] is not None and any(b[2]): obnd[k] = b[2]
     n = collections.Counter(); failed = collections.Counter(); unknown = collections.Counter(); notes = collections.Counter()
-    fit = {8: 0, 16: 0, 64: 0}; nfit = 0; bounds = collections.Counter(); flyers = []
+    fit = {8: 0, 16: 0, 64: 0}; nfit = 0; bounds = collections.Counter(); flyers = []; broken = []
     for k in sorted(use):
         e = s.model(k)
         if e.missing: n['missing'] += 1; continue
         n['read'] += 1; n['errorFiles'] += 1 if e.error else 0; n['withBody'] += 1 if e.bodies else 0; n['withSolid'] += 1 if len(e.tris) else 0
         n['animated'] += 1 if e.mflags & MF_ANIMATED else 0
         failed.update(e.failed); unknown.update(e.unknown); notes.update(e.notes)
+        if e.failed or e.unknown or e.error: broken.append((k, e, use[k]))
         if e.flyers: flyers.append((k, e.flyers, use[k]))
         if e.bounds_err >= 0: bounds['within 0.5' if e.bounds_err <= 0.5 else 'within %g' % nifcol.BOUNDS_TOL if e.bounds_err <= nifcol.BOUNDS_TOL else 'outside'] += 1
         if len(e.tris) and k in obnd:
@@ -213,6 +237,8 @@ def check(sc, setname, log=print):
             for t in fit: fit[t] += 1 if over <= t else 0
     log('%s: %d distinct models on placed refs; %s' % (setname, len(use), ' '.join('%s %d' % (k, n[k]) for k in ('read', 'missing', 'errorFiles', 'withBody', 'withSolid', 'animated'))))
     log('  failed %s' % (dict(failed) or 'none')); log('  unknown %s' % (dict(unknown) or 'none')); log('  notes %s' % (dict(notes) or 'none'))
+    for k, e, u in broken:
+        log('    %s  refs %d: failed %s unknown %s%s' % (k, u, dict(e.failed) or 'none', dict(e.unknown) or 'none', ', ' + e.error if e.error else ''))
     if nfit: log('  collision inside the OBND box (+ tolerance), %d models: %s' % (nfit, ', '.join('%du %.1f%%' % (t, 100.0 * v / nfit) for t, v in fit.items())))
     log('  compressed meshes against their own stored bounds, files: %s' % (dict(bounds) or 'none'))
     log('  archive / folder errors %d, archives not loaded %d' % (len(src.errors), len(src.unloaded)))
