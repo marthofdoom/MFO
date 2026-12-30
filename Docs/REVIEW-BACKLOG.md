@@ -5453,3 +5453,14 @@ Smallest fix: idle (not casting) and the last fire older than kHealCastTtlMs (6 
 
 ### MFO-B1191 SEV-4 (review-act-exploit-4.md J6, against b3c96370) act.exploit: the 30 s hold has no host test
 "J6 The 30 s hold (ExploitRow.cpp:221 Met) has no host test (the harness models the refused list, not Met)."
+
+### MFO-B1192 SEV-2 (Deck session 2026-12-29, build a9961a57) direct concentration casts are paid twice
+Answers MFO-B1174 for concentration spells. Seen running, `magicka.direct` on Adelinda with Healing (engine price 5.81, parity 13.69, pool 110): with MFO's
+deduct off the pool drops 37.72 and 37.74, so the engine pays; with it on the pool drops the whole 110, MFO's own charge being 96.70 and 96.89. The deduct is in
+release builds. Fire-and-forget spells were not measured in this session. Fix: MFO charges nothing where the engine already pays; look at how 96.7 comes about first.
+
+### MFO-B1193 SEV-4/5 (review-selftest-walk.md, against 51e4bb08) leftovers
+SEV-4 `tools/iaus_harness/run.sh:18-23`: the TES walk check misses TES references (`auto& t = *TES::GetSingleton()`) and brace-initialised pointers. SEV-5 it
+would flag a string literal with the call in it, or a cell pointer that shares a TES pointer's name in one file. SEV-5 `strict.attack_predicate`,
+`strict.deny_staff`, `strict.bow_quiver` can still be scheduled (no movement tests, stored PASS). SEV-5 "everything is complete" can show while tests wait on a
+precondition. SEV-5 stale comments: `Repeat.h:2`, `Repeat.cpp:1`, `MeasureStats.h:112`, `Runner.cpp:663`.
