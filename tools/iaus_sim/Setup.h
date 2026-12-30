@@ -104,12 +104,13 @@ namespace Sim {
 
     // ── strength estimate (for the brackets only): effective health and damage per second of one actor ──
     // The costs in here are the LAB's under every `costCurve`: which fights a band draws must not move with a cost fix.
+    // The one exception is a foe's blow: under foeAttack=engine it takes what it takes in the fight (FoeAi.h FoeBlowSec), so that a band is not rated by blows he does not strike.
     struct Power { float hpEff = 1, dps = 1; };
     inline Power PowerOf(const Data& D, const ActorSpec& a, const std::vector<SimSpell>* own = nullptr) {
         Power p; const Rules& r = D.rules;
         p.hpEff = a.hp / std::max(0.15f, 1.0f - ArmorMitigation(r, a.ar, a.pieces));
-        const float sw = (!a.melee.Has() ? TM::swingCreature : a.melee.TwoH() ? TM::swing2H : TM::swing1H) / std::max(0.3f, a.melee.Has() ? a.melee.speed : 1.0f) + 0.5f;
-        float dps = WeaponDamage(r, a, a.melee, false) / sw;
+        const float sw = g_foeAttack && a.attacks ? FoeBlowSec(r, a) : (!a.melee.Has() ? TM::swingCreature : a.melee.TwoH() ? TM::swing2H : TM::swing1H) / std::max(0.3f, a.melee.Has() ? a.melee.speed : 1.0f) + 0.5f;
+        float dps = sw > 0.0f ? WeaponDamage(r, a, a.melee, false) / sw : 0.0f;
         if (a.ranged.Has()) dps = std::max(dps, WeaponDamage(r, a, a.ranged, false) / 2.6f);
         auto sp = [&](const SimSpell& s, float cost) { if (s.e.nature == Prune::Nature::Offense && cost <= a.mp) dps = std::max(dps, (s.dmg + s.dot * s.dotDur) / (s.castSec + TM::castRecover + 0.5f + s.recovery)); };
         for (int si : a.spells) sp(D.foeSpells[static_cast<std::size_t>(si)], D.foeSpells[static_cast<std::size_t>(si)].e.cost);

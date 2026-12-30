@@ -454,7 +454,7 @@ def attacks_ident(world, cfg=None):
 
 def need_attacks(world):
     if stale_attacks(attacks_file(world)):
-        raise SystemExit("%s is missing or older than attacksSchema 2: which blows a foe of %s has, and how long they take, is not known. Run tools/list_balance/extract_attacks.py for this list" % (attacks_file(world), world))
+        raise SystemExit("%s is missing or older than attacksSchema 3: which blows a foe of %s has, and how long they take, is not known. Run tools/list_balance/extract_attacks.py for this list" % (attacks_file(world), world))
 
 
 _ATTACKS = {}
@@ -465,7 +465,7 @@ def stale_attacks(path):
         return True
     k = (path, os.stat(path).st_mtime_ns)
     if k not in _ATTACKS:
-        _ATTACKS[k] = json.load(open(path)).get("attacksSchema", 0) < 2
+        _ATTACKS[k] = json.load(open(path)).get("attacksSchema", 0) < 3
     return _ATTACKS[k]
 
 

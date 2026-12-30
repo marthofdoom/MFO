@@ -210,6 +210,7 @@ namespace Sim {
         std::uint32_t ownAsks = 0; bool ownGuarded = false; float ownBlow = 0;   // OwnGuard: how often his own AI has asked for a guard (the draw's event number) / it guarded since his last blow, so the blow comes now / how long that blow took
         std::uint32_t foePick = 0, foeWas = 0; double sawTargetAt = -1e9; bool stanceSet = false; double hitFrameAt = -1e9, nextBash = 0; std::uint32_t foeAsks = 0; std::vector<std::pair<int, double>> cool;
         float foeRatio = 100.0f; double ratioAt = -1e9, hurtAt = -1e9; bool foeFled = false; int castSpell = -1; double castUntil = 0, castBeat = 0;   // FoeAi.h foeFlee: his side's strength over the other's, when it is asked again, when he was last hurt, he runs by that rule / foeCast: his stream's spell, how long he means to keep it up, when its present part ends
+        double winShut = 0, winFree = 0; float fleeX = 0, fleeY = 0, fleeGo = 0, fleeLeft = 0, fleeHeld = 0; double hideAt = -1, hideAsk = 0; int braver = 0;   // foeAttack: from when to when the blow behind him lets him start none / foeFlee: where his target stood when he ran (fleeGo 0: no flight), how far from there it ends, how much way he has left, how long he has been held up, since when he hides (-1: not), when he looks round again, how many steps braver this fight has made him
         // The line before those, FoeAi.h: his selector's cached pick (retargetAt = when it is asked again) / the meter's last target / when he last saw his current target / Brain has set his stance once / his own last hit frame / when he may ask for a bash again / his rolls so far / attacks in their own cooldown (index, until)
         Nav    nav;                                                  // SIM V4: his triangle and his route (Env.h). Untouched without an environment
         [[nodiscard]] bool Party() const { return role != Role::Foe; }
@@ -942,7 +943,8 @@ namespace Sim {
             if (fromIaus && by && by->ctl == 0) { t.healTotal += amt; t.overheal += amt - used; t.healDone += used; }
         }
         // Something has ended what a foe was doing: he asks again when his body is free, not when the blow would have been over (the engine's trees run with the body). Only under the rule whose clock that is.
-        void CutShort(Body& x, double free) { if ((x.casterMode ? g_foeCast : x.rangedMode ? g_foeRanged : g_foeAttack) && OwnAi(x)) x.think = std::min(x.think, free); }
+        // A blow's closed window (FoeAi.h FoeShut) and a stream end with it.
+        void CutShort(Body& x, double free) { x.winShut = x.winFree = 0; if (x.castSpell >= 0) FoeStreamEnd(*this, x, Find(x.c.targetId)); if ((x.casterMode ? g_foeCast : x.rangedMode ? g_foeRanged : g_foeAttack) && OwnAi(x)) x.think = std::min(x.think, free); }
         // recoil: his blow was thrown back by a shield. Another event than a stagger in the engine, so Break Stagger's bar neither refuses it nor starts after it.
         void Stagger(Body& x, float sec, Body* by, bool recoil = false) {
             if (!Up(x) || (!D->poise.on && x.spec->mass >= 6.0f)) return;   // dragons and the like do not stagger (MODEL); under a poise mod the race's meter decides
@@ -1348,6 +1350,7 @@ namespace Sim {
             if (power) { dur *= TM::powerMult; hf = TM::powerHitFrac; x.c.sp = std::max(0.0f, x.c.sp - PowerStamina(D->rules, w)); x.regenAt[2] = now + D->rules.delaySp + dur; if (x.ctl == 0) { ++t.powerAttacks; if (fromIaus) ++t.powIaus; } }
             if (kind == Act::Bash) { dur = TM::bash; hf = TM::bashHitFrac; x.c.sp = std::max(0.0f, x.c.sp - BashCost()); }
             if (row && g_foeAttack && row->end > 0.0f) { const float own = row->end / std::max(0.3f, w.Has() ? w.speed : 1.0f); if (power) x.regenAt[2] += own - dur; dur = own; hf = row->hit / row->end; }
+            x.winShut = x.winFree = 0; if (row && g_foeAttack && row->stop > row->shut && row->shut > 0.0f) { const double k = 1.0 / static_cast<double>(std::max(0.3f, w.Has() ? w.speed : 1.0f)); x.winShut = now + static_cast<double>(row->shut) * k; x.winFree = now + static_cast<double>(row->stop) * k; }
             if (x.role == Role::Foe) ++t.foeBlow[kind == Act::Bash ? 2 : power ? 1 : 0];
             x.act = kind; x.actTarget = tg.c.id; x.hitAt = now + dur * hf; x.actEnd = now + dur; x.ownBlow = dur; x.actIaus = fromIaus; x.swingDist = Dist(x, tg);
             if (x.ctl == 0 && kind != Act::Bash) { ++t.atkStarted; NotePrio(x, tg); }   // sim batch T2: powShare% and prio% count STARTED attacks
@@ -1390,6 +1393,7 @@ namespace Sim {
                 shots.push_back(sh);
             } else if (kind == Act::Cast) {
                 if (HoldCast(x, tg)) return;   // SIM V3 (lof): held, or given up
+                if (const SimSpell* sp = SpellOf(x, x.actSpell); sp && !sp->e.selfDelivery) x.hitFrameAt = now;   // his own rolls count from here too (FoeAi.h ShotChance): Projectile::Launch 0x7E46C0 (44108) stamps it for whoever launches, a caster too (0x5BFD60 (34452))
                 ReleaseCast(x, tg);
             } else if (kind == Act::Drink && x.ctl >= 0 && x.actSpell >= 10) {   // --consumables: a buff potion (10 + kind) or a restore food (kFoodAct + family)
                 Ctl& c = ctl[static_cast<std::size_t>(x.ctl)];
@@ -1831,6 +1835,7 @@ namespace Sim {
             const bool rule = g_foeFlee && OwnAi(x);   // FoeAi.h: strength against strength, no health threshold
             if ((!barred && (now < x.fleeUntil || (rule ? FoeFlees(*this, x) : x.c.hp < FleeBelow(x) * x.c.hpMax && now >= x.think))) || now < x.retreatUntil) {
                 if (now >= x.fleeUntil && now >= x.retreatUntil) { x.fleeUntil = rule ? now + kFoeAskSec : now + RU(x, 26, 4, 7); x.c.fleeing = true; }
+                if (rule && now >= x.fearUntil) { FoeFlight(*this, x, *threat, TM::dt); return; }   // by the rule: it has an end (FoeAi.h). A fear effect's flight stays the lab's
                 Move(x, x.c.x + (x.c.x - threat->c.x), x.c.y + (x.c.y - threat->c.y), x.spec->run, true); Face(x, x.c.x + (x.c.x - threat->c.x), x.c.y + (x.c.y - threat->c.y));
                 if (now < x.retreatUntil && x.ctl == 0) t.retreatSec += TM::dt;
                 return;
@@ -1867,8 +1872,9 @@ namespace Sim {
             if (!tg || !Up(*tg) || (tg->Party() == x.Party() && now >= x.frenzyUntil) || (!taunted && !(c && c->steer) && now >= x.retargetAt)) {
                 tg = PickTarget(x); x.retargetAt = now + RU(x, 27, 3, 7);
             } }
-            if (!tg) return;
+            if (!tg) { x.foeFled = false; return; }
             if (x.c.targetId != tg->c.id) { x.c.targetId = tg->c.id; if (x.ctl == 0) ++t.tgtSwitches; }
+            if (rule && x.foeFled) return;   // whom he ran from has fallen: he compares with the next before he does anything else (FoeFlees)
             Face(x, tg->c.x, tg->c.y);   // a fighter faces his combat target (the view cone of Detect.h)
             const float d = Dist(x, *tg); const bool los = Sees(x, *tg); if (los && (g_foeTarget || g_foeGroup)) x.sawTargetAt = now;
             // mode: what the combat style and the kit favour at this distance
@@ -2126,6 +2132,7 @@ namespace Sim {
                     if (x.lastAttacker) x.ctrlLive = true; else for (const Body& o : b) if (o.role == Role::Foe && Up(o) && Dist(x, o) < 2000.0f && Sees(x, o)) { x.ctrlLive = true; break; } }
                 if (x.role == Role::Foe && now < x.fleeUntil && Dist(x, b[0]) > 4096.0f) { x.alive = false; ++t.escaped; if (trace) std::fprintf(trace, "%7.2f  ESCAPED %s (%u)\n", now, x.c.name.c_str(), x.c.id); continue; }   // a routed foe past the chase cap has left the fight
                 if (now >= x.ctrlUntil) x.c.paralysed = false;
+                if (now < x.ctrlUntil) x.foeFled = false;   // MODEL: a calm or a paralysis ends the flight; free again he asks anew
                 if (now >= x.fleeUntil) x.c.fleeing = now < x.retreatUntil || x.foeFled;   // foeFled: only under FoeAi.h's rule, he runs on until it says otherwise
                 if (g_ownGuard) OwnGuardStep(x);
                 if (now >= x.blockUntil) x.c.blocking = false;
