@@ -5631,6 +5631,14 @@ static void MeasureStatsRows() {
     row(!C::NoStartWorth(253.0) && !C::NoStartWorth(533.0) && C::NoStartWorth(1000.0) && C::NoStartWorth(3000.0),
         "no-start: the field's 253 to 533 ms replacements are not logged, from 1 s on they are");
     {
+        bool ok = true;
+        for (const auto& r : C::kRepeat) {
+            const bool strict = r.id.starts_with("strict."), closed = C::Unscheduled(r) != nullptr;
+            ok = ok && closed == strict && (!r.id.starts_with("foe.") || (!closed && !C::Over(C::Tally{}, r)));
+        }
+        row(ok, "repeat plan: strict.* are closed from the start, foe.* are open");
+    }
+    {
         const auto* g = C::RepeatOf("strict.goto");
         row(g && g->legs == 4 && C::RepeatOf("dev.ray_census") == nullptr, "repeat plan: goto gives 4 legs a run, the census is not repeated");
         C::Tally t;

@@ -531,11 +531,11 @@ a single blow from above 40% can still kill).
 he can quit: "everything is complete" (repeats through and no run for 3 min) or "nothing more is running (N% done)" (no run at all for 10 min).
 
 **Order of play.** `dev.ray_census` once (out of combat), then the five iaus-five probes `light.point`, `area.census`, `area.live`, `arm.search`, `arm.follower` (section 16, about 8 min), then `magicka.direct` (section 15, under 2 min), then the nine `foe.watch_*` tests (section 14, under about 40 min), then the six `foe.probe_*` tests (section 17, under 10 min), then `run.hide`,
-`run.hide_order` and `run.step` (they make the hiding searches, so a session stopped early has `[hide-ray]` lines), then the ten strict movement tests again and again until each has 20 counted legs, then the rest of the registry. `selftest/Repeat.cpp` holds the plan's state, `MeasureStats.h` the plan: `kRepeat` (test, legs a run, its own target if not 20), `kRepeatTuning` (
+`run.hide_order` and `run.step` (they make the hiding searches, so a session stopped early has `[hide-ray]` lines), then the rest of the registry. The ten strict movement tests keep their code and `kRepeat` rows but are not scheduled (their results are final): `kRepeatTuning.movement = true` brings them back, again and again until each has 20 counted legs, ahead of the rest. `selftest/Repeat.cpp` holds the plan's state, `MeasureStats.h` the plan: `kRepeat` (test, legs a run, its own target if not 20), `kRepeatTuning` (
 rounds of 10%, a test closes after `MaxRuns` runs, 4 runs in a row with no leg, or 30 min of runs; everything closes at 180 min of runs). The test
 furthest behind goes first; followers take turns. Counts are per load (a load starts them again). TO ADD a repeated test: a row of `kRepeat` and a
 `Repeat::Leg` call where its leg is judged. **How long:** everything up to and with `foe.probe` is through after about 52 min (under an hour if no intruder holds a test), so
-that much of a session already has every one-time measurement; the hiding and movement tests fill the rest up to the 180 min of runs (the pauses of 10 to 15 s between runs come on top). Lines: `[session] START`, one after every run, one with every test's count every 5 min, and last
+that much of a session already has every one-time measurement; the hiding tests and the rest of the registry follow (the pauses of 10 to 15 s between runs come on top). Lines: `[session] START`, one after every run, one with every test's count every 5 min, and last
 `[session] COMPLETE`. Stored results of earlier sessions are counted apart (`this load:` in the totals).
 
 | Tag | One line per | Fields to know |

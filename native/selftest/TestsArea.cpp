@@ -12,6 +12,7 @@
 #include "apmf/APMFBridge.h"
 #include "cast/Actuation.h"
 #include "iaus/Prune.h"
+#include "logistics/Logistics.h"   // ForEachLoadedRefInRange
 
 #include <array>
 #include <cmath>
@@ -259,10 +260,8 @@ namespace MFO::SelfTest {
         }
         // His circles within reach that are not known yet. The first one ever is the area the test follows.
         void FindCircles(LiveJob& j, RE::Actor* a, double a_now) {
-            auto* tes = RE::TES::GetSingleton();
-            if (!tes) return;
             std::vector<RE::TESObjectREFR*> found;
-            tes->ForEachReferenceInRange(a, kCircleLook, [&](RE::TESObjectREFR* r) {
+            Logistics::ForEachLoadedRefInRange(a->GetPosition(), kCircleLook, [&](RE::TESObjectREFR* r) {   // never the TES walk (Logistics.h)
                 if (r && r->GetFormType() == RE::FormType::PlacedHazard && r->GetBaseObject() == j.record && !r->IsDisabled() && !r->IsDeleted()) {
                     const auto owner = static_cast<RE::Hazard*>(r)->GetHazardRuntimeData().ownerActor.get();
                     if (owner && owner->GetFormID() == j.caster) found.push_back(r);

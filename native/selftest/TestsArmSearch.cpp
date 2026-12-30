@@ -20,6 +20,7 @@
 #include "Runtime.h"
 #include "Vocabulary.h"
 #include "apmf/APMFBridge.h"
+#include "logistics/Logistics.h"   // ForEachLoadedRefInRange
 
 #include <array>
 #include <cmath>
@@ -562,15 +563,14 @@ namespace MFO::SelfTest {
             return true;
         }
         bool Loose(RE::Actor* a_fol) {
-            bool  found = false;
-            auto* tes = RE::TES::GetSingleton();
-            if (tes)
-                tes->ForEachReferenceInRange(a_fol, kNoLooseWithin, [&](RE::TESObjectREFR* r) {
-                    const auto* base = r ? r->GetBaseObject() : nullptr;
-                    found = base && base->IsWeapon() && !r->IsDisabled() && !r->IsDeleted();
-                    return found ? RE::BSContainer::ForEachResult::kStop : RE::BSContainer::ForEachResult::kContinue;
-                });
-            return found || !tes;
+            if (!RE::TES::GetSingleton()) return true;
+            bool found = false;
+            Logistics::ForEachLoadedRefInRange(a_fol->GetPosition(), kNoLooseWithin, [&](RE::TESObjectREFR* r) {   // never the TES walk (Logistics.h)
+                const auto* base = r ? r->GetBaseObject() : nullptr;
+                found = found || (base && base->IsWeapon() && !r->IsDisabled() && !r->IsDeleted());   // kStop ends one cell, not the walk
+                return found ? RE::BSContainer::ForEachResult::kStop : RE::BSContainer::ForEachResult::kContinue;
+            });
+            return found;
         }
         // Two spots he can walk to, away from the foe, apart from each other; the nearer one is the OWNED sword's: passing it over says something.
         bool Spots(FolJob& j, RE::Actor* a_fol, RE::Actor* a_foe, std::string& a_why) {

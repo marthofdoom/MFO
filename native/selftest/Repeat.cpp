@@ -27,6 +27,7 @@ namespace MFO::SelfTest::Repeat {
             return s;
         }
         const char* Why(const RepeatRow& a_r) {
+            if (const char* why = Unscheduled(a_r)) return why;
             const Tally& t = g_tally[std::string(a_r.id)];
             if (const char* why = Over(t, a_r)) return why;
             if (IsFoeWatch(a_r.id) && Spent(true) >= kRepeatTuning.foeSec) return "the time limit of the foe.watch tests is used up";
@@ -35,6 +36,7 @@ namespace MFO::SelfTest::Repeat {
         int Percent() {
             int all = 0, share = 0;
             for (const auto& r : kRepeat) {
+                if (Unscheduled(r)) continue;   // no part of this session
                 const Tally& t = g_tally[std::string(r.id)];
                 share += Why(r) ? r.target : std::min(t.counted, r.target);
                 all += r.target;
@@ -108,6 +110,7 @@ namespace MFO::SelfTest::Repeat {
     std::string Progress() {
         int legs = 0, asked = 0, closed = 0, all = 0;
         for (const auto& r : kRepeat) {
+            if (Unscheduled(r)) continue;
             const Tally& t = g_tally[std::string(r.id)];
             legs += std::min(t.counted, r.target);
             asked += r.target;
@@ -121,9 +124,12 @@ namespace MFO::SelfTest::Repeat {
         SayEnd(a_dt, a_running);
         if (!g_first) {
             g_first = true;
-            spdlog::info("[session] START: {} repeated tests (foe.watch first, then the strict movement tests), in rounds; a test closes at {} min of runs, all close at "
+            int scheduled = 0;
+            for (const auto& r : kRepeat) scheduled += Unscheduled(r) ? 0 : 1;
+            spdlog::info("[session] START: {} repeated tests (foe.watch first{}), in rounds; a test closes at {} min of runs, all close at "
                          "{} min | {}",
-                         std::size(kRepeat), static_cast<int>(kRepeatTuning.testSec / 60),
+                         scheduled, kRepeatTuning.movement ? ", then the strict movement tests" : "; the strict movement tests are not scheduled",
+                         static_cast<int>(kRepeatTuning.testSec / 60),
                          static_cast<int>(kRepeatTuning.sessionSec / 60), Progress());
             StrictKit::Toast("MFO measuring started. Leave the game running; a message says when you can quit.");
         }
