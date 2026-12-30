@@ -3633,13 +3633,15 @@ A first version of this section set 3.15 / 3.17 / 3.41 s beside the rule and cal
 
 ### 41.5 Cost
 
-**Open: the gate, under 5% a step, was not measured.** A rough figure from the runs of 41.4, processor time with start-up in it, on a machine that did other work: F1+F2 against F1 over the 12 cells together +1%, single cells between -15 and +17%. The fights are about as long as before (41.4, last column), so little of it hides there.
+**Measured 2026-12-30, after the merge with main `6fdfe511`** (the knight, the evoker and the three "off" cells of LoreRim and Vanilla, 24 fights, one thread, best of 3, per fight second). Every rule at `lab` against main's simulator: -0.7% on LoreRim, +1.3% on Vanilla (cells -6 to +6%). `foeTarget=engine` against `lab`: +8.8% and +3.8%. All eight rules of sections 40 to 42 at `engine` against `lab`: **+19.7% on LoreRim** (cells +16 to +26%), -0.5% on Vanilla. The rule arms also carry the foes' meter. **The gate, under 5% a step, is NOT met on LoreRim with the rules on.**
 
 ### 41.6 Tests
 
 `--ship-test` holds 23 rows for these rules, `test_ship.py` one and the mode line's, `run.sh` one. `--foe-golden <file>` runs the six formulas over 535 cases whose answers the engine's own code gave (an emulator over the 1.6.1170 image, slice F0): 0 differ. The file is not in the repository. 44 planted faults, the 22 of section 40 and 22 of these rules, each in its own copy of the tools: every one turns a row red.
 
-**Open, stopped for a training check on 2026-12-24:** `proof.sh` in `--ship legacy` against `2f42d224` (3 of its 148 plays of the new program done, nothing compared), the command-line suite, `test_mode_accept.py`, the harness, the cost of 41.5. So that `lab` and `legacy` play as before is what the code is built for and NOT yet proven.
+**Ran 2026-12-30, merged with main `6fdfe511`:** `proof.sh` in `--ship legacy` against that main (74 jobs at 1 and at 8 threads, 0 differences, so `lab` plays as main does); 1 against 8 threads with all eight rules on, Tuxborn and LoreRim (knight): the metric sheets are equal; `test_mode_accept.py`, `test_gear_round.py`, `live/test_live.py` (1 skip), the harness; 44 of 44 planted faults of sections 40 and 41 red.
+
+**Open (2026-12-30): three suites are red from one cause, 2 rows of `--ship-test`** (section 42.4). The command-line suite (its SG-4 check), `test_ship.py` and `test_tune_driver.py` each run `--ship-test`.
 
 ### 41.7 At the flip
 
@@ -3649,7 +3651,7 @@ A first version of this section set 3.15 / 3.17 / 3.41 s beside the rule and cal
 
 ## 42. When a foe shoots, casts and runs, as the game does (slice F4, branch `feat/foe-ranged`, 2026-12-24)
 
-Three more switches of `FoeAi.h`, `lab` in every mode: `foeRanged`, `foeCast`, `foeFlee`. For foes and summons (`Fight::OwnAi`), never for a follower. **Written and compiled, no fight played yet** (a training check ran). `--foe-rules` prints every term with its mark.
+Three more switches of `FoeAi.h`, `lab` in every mode: `foeRanged`, `foeCast`, `foeFlee`. For foes and summons (`Fight::OwnAi`), never for a follower. **Played by the gates of 2026-12-30** (42.4); its before-and-after tables are still to be played. `--foe-rules` prints every term with its mark.
 
 ### 42.1 The rules
 
@@ -3674,4 +3676,6 @@ Named because `--ship legacy` must stay as it was. Each is the old expression wh
 ### 42.4 Tests
 
 - **Ran:** `--foe-golden`: 882 cases over 17 formulas whose answers the engine's own code gave, 0 differ, and 11 rows of the pure formulas behind them. `ship_table.py --check --bin`.
-- **Open, they play:** the rows of `--ship-test` (`FoeTest.h`: the bow, the spell, the flight), `proof.sh` in `--ship legacy`, 1 against 8 threads with all eight rules on, the suites, the cost, 44 + 31 planted faults, the tables of 41.4 once more with these three beside them.
+- **Ran 2026-12-30** (41.6 and 41.5 hold the shared gates and the cost). `--ship-test`: 188 rows, 2 failed in both modes, the same 2 on the branch before the merge: "takes nothing from the fight's streams" of the bow and of the caster. Cause, seen in a scratch copy and NOT applied here: the two rows' `loose()` runs with `foeTarget=lab`, whose retarget draws from the fight's streams (`World.h PickTarget`). With `g_foeTarget = 1` inside `loose()`: 188 rows, 0 failed, and `shot-stream` and `cast-spell-stream` each turn their row red.
+- **Planted faults of this slice: 27 of 31 red**, the 2 failing rows not counted. Not red: `shot-stream`, `cast-spell-stream`, `flee-health-left-in`, `flee-followers`.
+- **Open:** the 2 rows; the 4 faults; the tables of 41.4 once more with these three beside them; `tools/gpu` (not built).
