@@ -5379,7 +5379,7 @@ CODE DONE on `feat/foe-watch` (2026-12-24), field pending: the line of `foe.watc
 `tools/gpu/dense`, `tools/gpu/w1`, `tools/gpu/dllequiv` (`plant.sh:255` still plants `in.onAlly`, `plant.sh:39` `a_f.onAlly`; `fuzz.cpp:660` sets `f.onPlayer`, `f.onAlly`, `f.playerTarget`) read the old names and the old rules (focus, top-five cut with the own attacker's place, the taunt's `playerTtl`, the dying player's relevance and places: `FoeIn::onDyingPlayer`). Port them, then run `check`.
 PARTLY DONE (RC-S3, 2026-12-30): `dllequiv` builds again (the FoeIn names in `fuzz.cpp` and the two plants). Its FoeIn draws of the new members, `dense` and `w1` are open as before.
 K1 (2026-12-30, the sidestep) did NOT port `dense` (the owner: processor first, card later). `tools/gpu/dense/host.sh check` does not compile, at K1's base 996876ee as after it: 11 errors, all names removed on 12-23: `Dense.h:100` `FoeOnPlayer`; `:101` `PlayerTarget`; `:102` `FoeOnPlayer`, `PlayerTarget`; `:134` `PlayerTarget`; `:139` `PlayerTarget`; `:145` `FoeOnAlly`, `FoeOnPlayer`; `Prep.h:93` `targetIsAlly`; `:102` `playerTargetId`; `Plants.h:32` `FoeOnPlayer`. Beside them the rule gap of MFO-B1202 (the act floor).
-What K1 adds to the port: a phase for `Family::Sidestep` (one candidate, after back-off, `kernel/KSidestep.h Open` + `FoeOnHim` + `HarmOf` + `Fill`; beside a run only when that run cools, so guards = K + 5); its set (`KCatalogue.h kSidestep`, 9 considerations + the hard cooldown); the foe columns `closeSpeed`, `handReach`, `faceX`, `faceY`, `sidestepMissed`, `aimSec` and the snapshot's `sidestepRoad`, `sidestepPoint`, `sidestepRoom`, `concealReady`; the family left out of the pass's rows (`KDecide.h ForPass`); the terms where a fact that was not read is neutral. The boards that must reach it: the list of `k1` rules in `tools/gpu/dllequiv/SidestepProbe.inc` (each hand, each foe state, each unread fact, a step refused by a standing and by a wanted run).
+What K1 adds to the port: a phase for `Family::Sidestep` (one candidate, after back-off, `kernel/KSidestep.h Open` + `FoeOnHim` + `HarmOf` + `Fill`; beside a run only when that run cools, so guards = K + 5); its set (`KCatalogue.h kSidestep`, 10 considerations + the hard cooldown); the foe columns `closeSpeed`, `handReach`, `faceX`, `faceY`, `sidestepMissed`, `shotHitSec`, `followDeg` and the snapshot's `sidestepRoad`, `sidestepPoint`, `sidestepRoom`, `concealReady`; the family left out of the pass's rows (`KDecide.h ForPass`); the terms where a fact that was not read is neutral. The boards that must reach it: the list of `k1` rules in `tools/gpu/dllequiv/SidestepProbe.inc` (each hand, each foe state, each unread fact, a step refused by a standing and by a wanted run).
 
 ### MFO-B1166 SEV-4 (review-player-counts.md "Tables", against 04558c26) `knight:0.7.a=1.0` changed its meaning
 Reviewer: "only knight:0.7.a=1.0 changes meaning (0.7 floor off = indifferent to every companion's target)." It was searched when slot 7 was the player's target. Search it again in a later round.
@@ -5867,11 +5867,21 @@ Raised by slice K1's author (2026-12-30, `_agentlogs/mfo/k1.md`; every road is o
 ### MFO-B1261 SEV-4 what the hosts of the sidestep must bring. WITH K2 AND M3
 Two hosts, one list. K1's fix round froze the contract, so everything here is filling and stamping, never a new kernel fact.
 
-FACTS PER FOE (`Combatant`; not read = its default, and an unread one is neutral):
-- `closeSpeed` (toward him, units a second), `handReach`, `faceX`/`faceY`: one reader for `Combatant` and the pass's `Foe` row, or the two disagree about one blade.
-- `aimSec`: seconds until its arrow, bolt or spell leaves for HIM; 0 = now, or in the air; below 0 = read, it aims at nobody or at somebody else; +inf = not read.
-  Game sources, names verified in the fork, meaning in the game NOT yet seen running: `RE/A/ActorState.h` attack states kBowDraw 8 to kBowReleased 12; `RE/M/MagicCaster.h` `castingTimer`.
-  Simulator: a foe in `Act::Shoot` or `Act::Cast` aimed at him has `hitAt - now`; else below 0. Without it a shooter counts only while `casting`, and an archer never does.
+FACTS PER FOE (`Combatant`; not read = its default, and an unread one is neutral; the contract's words are in `native/iaus/Snapshot.h`). Fork names verified in the headers, their meaning in the game NOT yet seen running:
+- `closeSpeed`: the foe's OWN velocity toward him, units a second; his own motion is not in it, so it is never the change of `dist` between two laps.
+  Game: `RE/T/TESObjectREFR.h` `GetLinearVelocity`, along the unit vector from the foe to him. Simulator: the foe's own displacement of the lap / the lap, along the same vector.
+- `handReach`: its weapon or unarmed reach x its scale + BOTH body radii, centre to centre. No slack, NOT the lunge. One reader for `Combatant` and the pass's `Foe` row, or the two disagree about one blade.
+  Game: the engine's own hit test (`Docs/research/2026-12/melee-hit-and-aim.md` 2.2, 2.3). Simulator: `Reach(x)` without the factor 1.2 that today's hit test puts on it (`World.h:1373`); K2 decides whether that factor goes or is called the lunge.
+- `faceX`/`faceY`: where it faces, the same reader for both.
+- `shotHitSec`: seconds until its shot HITS him: what is left until it leaves + its flight; in the air: what is left of the flight; a stream or breath: until it first reaches him, then 0 while it plays on him; a blast: does not count;
+  the soonest of several. < 0 = read, none coming. +inf = not read.
+  Game: before the release `RE/A/ActorState.h` attack states kBowDraw 8 to kBowReleased 12 and `RE/M/MagicCaster.h` `castingTimer`, + distance / `RE/B/BGSProjectile.h` `speed`; in the air `RE/P/Projectile.h` `desiredTarget` and `linearVelocity`.
+  Simulator: `Fight::shots` with `tgt` = him: `Shot::at - now` (`World.h:146`); `Act::Shoot` or `Act::Cast` at him: `hitAt - now + distance / speed` (`TM::arrowSpeed`, `TM::spellSpeed`; a stream or touch: no flight); a spell with an area, a heal, a ward: < 0.
+- `followDeg`: degrees off its front at which its BLOW can still find him = what it can still turn until that blow lands (0 once committed) + the half angle the blow covers. No blow in the air: the next one, over the whole of that blow, not from now.
+  Game: turn rate (`RE/M/Movement.h` `kRotations`; `RE/T/TESRace.h` `angleAccelerate`) x the time to the commit (`bAnimationDriven` 1 and `bAllowRotation` 0, `RE/I/IAnimationGraphManagerHolder.h` `GetGraphVariableBool`) + `RE/B/BGSAttackData.h` `strikeAngle`
+  (a half angle), over the race's attacks by `attackChance` when none is in the air. The time from the start of a clip to its commit and to its hit is only to be had from the Deck (F3).
+  Simulator: `swingTurnDegSec` x the part of the blow before its commit (`commitShare`, by foe kind; both are K2's) + `AttackRow::strike` (`Data.h:353`), the rows weighted by `chance` when none is in the air.
+  Why not the turn alone: vanilla blows cover 35 to 65 degrees to each side, a giant's stomp 180, and a step of 150 units at a reach of 140 is 47 degrees: "committed" does not mean "it misses him".
 - `casting` (game: any caster in a live state, a heal and a ward too, only with `bIausFillCasting`), `swinging` (melee), `sight` (his ray to the foe), `rangedWeapon`, `caster`, `hitIsMagic`, `hit`: read today.
 - `sidestepMissed`: did the last step from this foe make it miss (a small memory per fight; Unknown until he has stepped once).
 
@@ -5882,6 +5892,8 @@ FACTS OF THE BOARD (`Snapshot`):
   then a wanted flee keeps him from a step for its whole cooldown.
 
 DUTIES: the point is square to the line of the foe that `FoeOnHim` chooses (the candidate's `target`), not to the nearest foe; stamp the cooldown at the fire; end the run at `t.sidestepMaxSec`;
+the step must not cost him his place (MFO-B1299): `MoveWorld.h MoveBodyTaken` is true for any `runPhase` and then drops the place and the commit, and `KSpots.h HoldPoint` keeps a hold only within 2 x `orderLeash` = 128 units while a step is 150;
+leave `sidestepRoad` shut in the game until `shotHitSec` is filled, or a heal or a ward counts as a shot (MFO-B1301);
 the order he had comes back after it; do not put the step in the pass's rows: `tools/iaus_sim/MoveWorld.h MoveNoteFront` puts the chosen action in front, so K2 must leave the family out there
 (the kernel's own tables already do, `KDecide.h ForPass`). While a step is the running decision his shot loses its momentum and may trade places in the pass's rows: K2 looks whether that moves a held spot.
 K2 also brings the ship switch or the finished model before any round (B1291).
@@ -5898,7 +5910,7 @@ Harness and fuzz pin the fault as wanted ("an archer's hand says nothing about i
 Fix, before the freeze: for a foe that shoots, read whether it is about to: `Combatant::casting` exists and is filled in both hosts for casters; a drawn bow has no
 fact (`swinging` is melee only, Fills.cpp:507), so one new "it aims at him" fact, unread = neutral. And no step from a shooter whose sight line to him is known Occluded
 (`Combatant::sight`). Give the shooter's case its own consideration, so the search can weigh it apart from the blade's.
-**CLOSED feat/k1-sidestep fix round, 2026-12-31:** he steps from what is coming (`KSidestep.h HarmOf`). New fact `Combatant::aimSec`; not read and not casting = no candidate; a line known Occluded = no reason; own consideration `sidestep_aim`. The rows that pinned the fault are turned round. Bounds: `sight` is his ray to the foe, not the foe's to him, and an unread aim falls back to `casting`, which in the game is true for a heal or ward too (Fills.cpp:510): M3 should fill `aimSec`.
+**CLOSED feat/k1-sidestep fix round, 2026-12-31:** he steps from what is coming (`KSidestep.h HarmOf`). New fact `Combatant::aimSec` (now `shotHitSec`, MFO-B1294); not read and not casting = no candidate; a line known Occluded = no reason; own consideration `sidestep_aim`. The rows that pinned the fault are turned round. Bounds: `sight` is his ray to the foe, not the foe's to him, and an unread aim falls back to `casting`, which in the game is true for a heal or ward too (Fills.cpp:510): M3 should fill it.
 
 ### MFO-B1285 SEV-2 The movement pass pairs the sidestep with Stay, unpenalised, and so releases his order (KSpots.h:87 IsMove, KMovePass.h:248 and :894). RUN
 Raised by the Opus review of feat/k1-sidestep 625e4caf, verbatim:
@@ -5951,7 +5963,7 @@ turns a Move::MoveOrder into an OrderSpec and handles the bit; otherwise the opp
 Raised by the Opus review of feat/k1-sidestep 625e4caf, verbatim:
 --list-uses prints the family whatever the road, so about two dozen sidestep knobs a class are probed. The liveness screen drops them (nothing is searched over them, contrary to
 B1261's wording), so the cost is probe fights and noise in the "dead" list. A FROZEN row needs a ship switch for the road; do it with K1's fix or run no round before K2.
-**RULE, 2026-12-31 (text only, stays OPEN until K2):** NO TRAINING ROUND may run on a tree that holds K1 and not K2. K2 brings either the finished model, or a ship switch for the sidestep road with a FROZEN row in `tools/iaus_sim/ship_config.py` that takes the family, its nine `sidestep_*` considerations and the `t.sidestep*` scalars.
+**RULE, 2026-12-31 (text only, stays OPEN until K2):** NO TRAINING ROUND may run on a tree that holds K1 and not K2. K2 brings either the finished model, or a ship switch for the sidestep road with a FROZEN row in `tools/iaus_sim/ship_config.py` that takes the family, its ten `sidestep_*` considerations and the `t.sidestep*` scalars.
 
 ### MFO-B1292 SEV-4 What the base-against-new fuzz cannot see (fuzz.cpp OldMember). RUN
 Raised by the Opus review of feat/k1-sidestep 625e4caf, verbatim:
@@ -5965,3 +5977,62 @@ Raised by the Opus review of feat/k1-sidestep 625e4caf, verbatim:
 KSidestep.h:11-13 says a missing fact gives "no bonus"; an unread FACING lets the 1.3 swing bonus stand. The rule is right, the sentence is not. plants.log on disk holds only the
 rerun of one row, so the "61 of 62" has no record. Docs/REVIEW-BACKLOG.md conflicts with main. main moved in tools/iaus_sim headers and sim.cpp too, not only Python: build the simulator once after the merge.
 **CLOSED feat/k1-sidestep fix round, 2026-12-31:** the sentence at the head of `KSidestep.h` is corrected; the plant counts are in files that stay (`_tuning/gpu-plan/k1-fix/`).
+
+### MFO-B1294 SEV-2 BEFORE. The shooter's time is the time to the RELEASE, not to the HIT (Snapshot.h aimSec, KSidestep.h:83 AimSec, KScore.h SidestepAim). RUN
+Raised by the second Opus review of feat/k1-sidestep c28a5e5f (its R1), verbatim:
+"0 = it may leave now or is in the air" makes one number of: a drawn bow that still follows him, an arrow 0.04 s from him, an arrow with a second to go. Score 0.780 at 150, 300, 1000, 2000, 3600 u
+(flight 0.04 to 1.00 s at the simulator's 3600 u/s). No consideration of the family reads the distance, so no table can tell "too late" from "just right"; the weight is all the search has.
+That is what decides whether a step pays: plan 3.4 pays "from his sideways speed and the flight time", World.h:1313 refuses a dodge under 0.2 s of flight (Data.h:142), plan 3.3 puts the start of a step at 0.2 to 0.75 s.
+Two hosts, two answers: B1261 tells the simulator "hitAt - now, else below 0" (an arrow in the air = none), the contract says in the air = 0.
+FIX: define it as seconds until the shot would HIT him (what is left to the release + flight; an arrow in the air: what is left of its flight), like strikeSec for a blade. Body text stays; comment, name if wanted, B1261's
+two recipes (sim: Shot::at - now, and hitAt - now + dist / speed). Say in it what a shout or breath, a stream and a blast are (a 150 u step leaves no blast: World.h:1308 "not stepped out of").
+**CLOSED feat/k1-sidestep fix round 2, 2026-12-31:** `Combatant::shotHitSec` (was `aimSec`): seconds until the shot HITS him, both hosts' recipes in B1261. The default curve has a too late (0.2 at 0) and a too early (0 at 4 s), and the search reaches both. A cast whose shot nobody read is a shot at a time nobody knows (`KSidestep.h kUnreadSec`), no longer "now". Among several harms one past stepping from (`t.sidestepLateSec`, placeholder 0.2) goes behind the others; alone it is judged by its curve, never refused. For the blade 0 stays the moment to go (plan 3.3).
+
+### MFO-B1295 SEV-3 BEFORE. A blade whose facts were READ and which is swinging at him counts as "never" (KSidestep.h:75, :107 HarmOf). RUN
+Raised by the second Opus review of feat/k1-sidestep c28a5e5f (its R2), verbatim:
+Reach 140, swing in the air, facing him, feet planted (closing 0): from 139 u 1.014; from 141, 150, 170, 300 u strikeSec 10 = veto. The same foe at 141 with the pace not read 0.760, with the reach not read 0.988. So filling
+the facts takes the step away at the moment it is for (the wind-up of a lunge or power attack). In the simulator the blow still lands to 1.2 x Reach (World.h:1373). A curve cannot help: x is 10.
+FIX: while its swing is in the air, facing him, inside Estimate::StrikeDistance, a momentary pace is no answer: StrikeSec "not known" there, HarmOf then takes kUnreadSec. Say whether handReach holds the lunge.
+**CLOSED feat/k1-sidestep fix round 2, 2026-12-31:** as asked (`KSidestep.h StrikeSec`); `handReach` holds both bodies and no lunge.
+
+### MFO-B1296 SEV-3 BEFORE. sidestepFoes counts everybody who has him as target (KSidestep.h:158). RUN
+Raised by the second Opus review of feat/k1-sidestep c28a5e5f (its R3), verbatim:
+A blade 0.64 s off alone 0.765; with 1 / 2 idle archers 3000 u off behind a wall 0.574 / 0.383. The reason for the curve ("a step from one is a step into the other") holds for blades near him. The curve sees a number, so no
+table separates the two. FIX: count foes whose HarmOf().sec is >= 0 and under kStrikeFarSec.
+**CLOSED feat/k1-sidestep fix round 2, 2026-12-31:** as asked (`KSidestep.h Coming`).
+
+### MFO-B1297 SEV-3 BEFORE (a fact missing). Whether the foe can still turn with him (Snapshot.h). RUN (scores) / READ (plan)
+Raised by the second Opus review of feat/k1-sidestep c28a5e5f (its R4), verbatim:
+Plan 3.1: right against a charge, a slow or heavy weapon, a large creature that turns slowly; wrong against "a fast light weapon that tracks him". Plan 3.4: K2 pays exactly by swingTurnDegSec and commitShare by foe kind.
+The kernel sees neither: 0.3, 0.6 and 1.6 blows a second all 0.765. The table then learns the average foe. sidestepMissed only says it afterwards, and only per foe. FIX: one fact, not read = Off (how far it turns while its
+blow is under way), with its consideration. Plan 3.2 left it out of K1's list, so it is the owner's / planner's call, but after the freeze it cannot come.
+**CLOSED feat/k1-sidestep fix round 2, 2026-12-31:** the coordinator decided to include it. `Combatant::followDeg` and `sidestep_follow` (last), scored as its share of the angle of one step seen from the nearer of its reach and its distance (`KSidestep.h FollowShare`). Not the turn alone: B1261 says why. The size of the turn in the game is still not measured (F3).
+
+### MFO-B1298 SEV-3 BEFORE (wording). closeSpeed: is HIS motion in it? (Snapshot.h). READ
+Raised by the second Opus review of feat/k1-sidestep c28a5e5f (its R5), verbatim:
+"units a second it comes nearer to him". The change of the distance between two laps holds his own backing away (60 to 193 u/s); the foe's velocity along the line does not. 250 against 60 to 190 u/s = strike time up to 4 times apart,
+and it differs exactly while he moves. FIX: one sentence, the foe's own velocity toward him (he stands to shoot again), used by both hosts.
+**CLOSED feat/k1-sidestep fix round 2, 2026-12-31:** the contract says the foe's own movement; B1261 has both recipes.
+
+### MFO-B1299 SEV-4 WITH K2. The place and the hold survive in the ranking, not in the host. RUN (hold) / READ (host)
+Raised by the second Opus review of feat/k1-sidestep c28a5e5f (its R6), verbatim:
+MoveWorld.h:28 MoveBodyTaken is true for any runPhase != 0: decides = false, commit cleared, order Free. A step carried as a run like back-off gives up the place each time. And HoldPoint (KSpots.h:398) keeps a hold within
+2 x orderLeash = 128 u, a step is 150: moved 120 the hold stays, 130 or 150 a new hold is filed where he landed (exp3.txt). Add both to B1261; step <= 2 x leash or the host puts him back first.
+**OPEN, WITH K2:** both are in B1261's duties.
+
+### MFO-B1300 SEV-4 WITH K2. One roll per running decision. RUN
+Raised by the second Opus review of feat/k1-sidestep c28a5e5f (its R7), verbatim:
+Rank III, step 0.585 first, his running shot 0.496: the roll (KDecide.h PickRow, seeded by the epoch) takes the shot, and takes it again every lap until something else fires (exp2). General rule of the kernel, not K1's; for a
+reaction it means "never in this decision". K2 should measure it before the numbers are believed.
+**OPEN, WITH K2.**
+
+### MFO-B1301 SEV-4 MAY WAIT. Aim not read and `casting`: a heal or ward is a shot now. RUN
+Raised by the second Opus review of feat/k1-sidestep c28a5e5f (its R8), verbatim:
+Spellsword 0.64 s off who raises a ward: judged as a shot at 0 s, not as a blade. Gone when aimSec is filled; M3 must not open the road without it.
+**OPEN, WITH M3:** in B1261's duties. Since MFO-B1294 such a cast no longer counts as a shot now: it is a harm at a time nobody knows, so a blade that is sooner goes before it.
+
+### MFO-B1302 SEV-5 Tests. RUN
+Raised by the second Opus review of feat/k1-sidestep c28a5e5f (its R9), verbatim:
+15 plants of mine: 11 caught. Not caught: the player does not count as the friend near (no row, no second text: worth a row); equal foes, last one wins (harmless);
+aimSec left out of FactsFinite and the leash flag on a member with no spot (neither can happen).
+**CLOSED feat/k1-sidestep fix round 2, 2026-12-31:** a row for the player as the friend near (`sidestep_rows.cpp`), a second text in the fuzz and the plant `step-friend-player`.

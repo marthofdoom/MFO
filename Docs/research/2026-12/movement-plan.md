@@ -343,6 +343,16 @@ case (an exhaustive switch). `tools/gpu/dense` was not ported: it did not compil
 - **A run on its cooldown no longer keeps him from a step**: `Snapshot::concealReady` (default true = as before). Then a run and a step can stand on one lap: guards = K + 5.
 - More foes on him make a step less attractive (placeholder 1 -> 1.0, 3 -> 0.5). A foe's swing is judged by its own reach when that was read.
 
+**As built (K1 fix round 2, 2026-12-31, after the second review: MFO-B1294 to B1302).** This replaces the round above where they differ.
+
+- **`aimSec` is now `shotHitSec`: until the shot HITS him, not until it leaves.** Its curve has a too late and a too early. For a blade 0 stays the moment to go: 3.3 starts the step 0.2 to
+  0.75 s ahead, and a foe that reaches him where he stands has not struck yet.
+- **A shot he can no longer step from does not hide the blade he can** (`t.sidestepLateSec`, a placeholder): an order among harms, never a refusal.
+- **A swing in the air from just past its reach has no known time**: the blow carries it, not the pace of that moment. `handReach` does not hold the lunge.
+- **`followDeg`, a new fact with its own consideration** (`sidestep_follow`): 3.1's "a slow or heavy weapon, a large creature" against "a fast light weapon that tracks him". It is what the foe can
+  still turn before the blow lands plus the half angle the blow covers, because real blows cover 35 to 65 degrees to each side and one step takes him 47 round a blade's reach.
+- **`sidestep_foes` counts who is about to hurt him**, not who targets him. `closeSpeed` is the foe's own movement.
+
 **Frozen from here** (kernel text and snapshot contract). K2 and M3 fill what MFO-B1261 lists.
 
 What the later slices touch in `native/iaus`: K2 nothing (host world only). M3 `Candidates.cpp` (the fill), nothing in the kernel. G3a `Candidates.cpp` and
