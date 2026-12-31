@@ -862,7 +862,7 @@ PLANTS=(
     "native/iaus/kernel/KSidestep.h|s/if \(OnHim\(f, a_s\.self\)\) \+\+a_f\.sidestepFoes;/++a_f.sidestepFoes;/|step-fact-foes"
     "native/iaus/kernel/KSidestep.h|s/a_f\.sidestepFriend = FriendNear\(a_s, a_foe\);//|step-fact-friend"
     "native/iaus/kernel/KSidestep.h|s/a_f\.sidestepMissed = a_foe\.sidestepMissed;//|step-fact-missed"
-    "native/iaus/kernel/KSidestep.h|s/a_f\.hardCooldownSec = /a_f.cooldownSec = /|step-fact-cooldown"
+    "native/iaus/kernel/KSidestep.h|s/a_f\.hardCooldownSec = /a_f.hardCooldownSec = 1.0f + /|step-fact-cooldown"
     "native/iaus/kernel/KGenerate.h|s/c\.form = Sidestep::kForm;/c.form = 2;/|step-call-form"
     "native/iaus/kernel/KGenerate.h|s/runWanted = true;//|step-call-run"
     "native/iaus/kernel/KScore.h|s/return f\.sidestepStrikeSec >= 0\.0f \? In\(f\.sidestepStrikeSec\) : In::Off\(\);/return In(f.sidestepStrikeSec);/|step-unread-strike"
