@@ -5779,6 +5779,7 @@ RUN (ship_round on a made-up summary, manifest worth): ship.joint "FAIL: knight/
 Not found to be on purpose: no ruling or document says a failed round counts as done. The plan (class-agnostic-rounds-plan.md 4.1) says only "refuses when a `needs` round is not in the table's history"; README says a failed revalidation records nothing; the tune app's keep() records a round only when it PASSED. "then knows it ran" (results.py:259) speaks of a passed round without a change. So runner and app disagree, and after this diff a behaviour-check failure is refused while a joint failure is not.
 Why not SEV-2: the verdict text in the history is truthful, no value ships, the next round still measures against the unchanged live table.
 FIX: round_delta raises Refused when ship.joint starts with "FAIL", as for a later check; or, if the record is wanted, the `needs` test ignores entries whose verdict is a failure. "no accepted value: nothing to gate" and "not run" (the loot round) must stay recorded.
+**CLOSED fix/failed-round-record, 2026-12-31:** round_delta refuses a failed joint; the `needs` tests (run_round.py, the app's board.py and keep()) read `table.ran_rounds`, which leaves out an entry recorded with a failed joint.
 
 ### MFO-B1272 SEV-3 (predates the diff) a loot table REJECTED by its own final checks is shown as "No clear change", passed, and is recorded.
 Raised by the Opus review of fix/refused-round 8861ff84, verbatim:
@@ -5786,10 +5787,12 @@ tools/tune_app/mfo_tune/results.py:178 (`if not mine`), run_round.py:242 and :25
 RUN (made-up summary, loot.kept [], loot_world.rejected "crime"): the app says "No clear change. The new version and the old one do about equally well", passed True, and keep() writes history ('loot', 'no change, kept'); ship_round writes ('loot', 'joint: not run') with exit code 0. READ: the "Looting" line then counts as tuned.
 Limited: no manifest needs "loot", no value ships.
 FIX: round_delta raises Refused with the text when loot_world.rejected is set and no combat value ships; read() shows it.
+**CLOSED fix/failed-round-record, 2026-12-31:** round_delta refuses a rejected loot table when no combat value ships; with combat values they ship without it (no fight reads the table). The app shows the looting line as "Did not pass the checks" either way.
 
 ### MFO-B1273 SEV-5 foe_look: --out is compared as typed.
 Raised by the Opus review of fix/refused-round 8861ff84, verbatim:
 tools/iaus_sim/tune_driver.py:4565. RUN: "r/a", "r/a/", "/x/r/a" count as three looks. Only when tune_driver.py is started by hand: run_round.py makes it absolute (:440; a symlink still differs). Too high by one, a report only. FIX: os.path.realpath in rec["out"] and in the comparison.
+**CLOSED fix/failed-round-record, 2026-12-31:** foe_look takes the realpath of --out, in the record and in the comparison.
 
 ### MFO-B1274 SEV-5 (predates the diff) foe_look: a malformed record stops the round at its last stage.
 Raised by the Opus review of fix/refused-round 8861ff84, verbatim:

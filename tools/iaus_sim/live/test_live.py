@@ -676,7 +676,7 @@ class LiveRound(unittest.TestCase):   # CA-1: run_round.py --round <manifest>: t
         self.assertEqual(R.round_delta(self.S(), self.man, self.lt), (["worth.ratioCap=3.0"], "joint: PASS"))
         loot = R.load_manifest("loot")
         self.assertEqual(R.round_delta(self.S(sets=(), loot=(["loot.gold=0.5"], None)), loot, self.lt)[0], ["loot.gold=0.5"])
-        self.assertEqual(R.round_delta(self.S(sets=(), loot=(["loot.gold=0.5"], "gold fence")), loot, self.lt)[0], [])   # a rejected loot table never ships
+        self.assertEqual(R.round_delta(self.S(loot=(["loot.gold=0.5"], "gold fence")), self.man, self.lt)[0], ["worth.ratioCap=3.0"])   # a rejected loot table never ships; the combat value does
         self.assertEqual(R.round_delta(self.S(), self.man, self.lt), R.round_delta(self.S(), self.man, self.lt))   # deterministic
 
     def test_what_may_not_ship_is_refused(self):
@@ -785,6 +785,47 @@ class LiveRound(unittest.TestCase):   # CA-1: run_round.py --round <manifest>: t
         self.assertEqual(open(table, "rb").read(), was)
         self.assertEqual(json.load(open(os.path.join(out, "round-status.json")))["state"], "refused")
 
+    def blank_table(self):
+        d = tempfile.mkdtemp(dir=BASE.name)
+        table = os.path.join(d, "live", "table.json")
+        os.makedirs(os.path.dirname(table))
+        self.lt._write(table, self.lt.empty())
+        return table
+
+    def ran(self, out_cmd_env, *extra):
+        out, cmd, env = out_cmd_env
+        r = subprocess.run(cmd + list(extra), env=env, capture_output=True, text=True)
+        return r, json.load(open(os.path.join(out, "round-status.json")))["state"] if os.path.exists(os.path.join(out, "round-status.json")) else ""
+
+    def test_a_failed_joint_and_a_rejected_loot_table_are_not_recorded(self):   # MFO-B1271, MFO-B1272
+        for kw, why in ((dict(joint="FAIL: knight/shipped worse"), "the joint gate failed (FAIL: knight/shipped worse)"),
+                        (dict(joint="not run", loot="crime", name="loot"), "the looting table was rejected by its final checks (crime)")):
+            table = self.blank_table()
+            was = open(table, "rb").read()
+            r, state = self.ran(self.fake(table, [], **kw), "--ignore-needs")
+            self.assertEqual((r.returncode, state), (2, "refused"), r.stdout + r.stderr)
+            self.assertIn("NOTHING SHIPPED: " + why, r.stdout)
+            self.assertEqual(open(table, "rb").read(), was)
+
+    def test_an_empty_round_and_a_looting_round_without_a_joint_are_recorded(self):
+        for kw, name in ((dict(joint="no accepted value: nothing to gate", need="joint gate: no accepted value: nothing to gate"), "worth"),
+                         (dict(joint="not run", need="joint gate: not run", name="loot"), "loot")):
+            table = self.blank_table()
+            r, state = self.ran(self.fake(table, [], **kw), "--ignore-needs")
+            self.assertEqual((r.returncode, state), (0, "done"), r.stdout + r.stderr)
+            self.assertEqual(self.lt.ran_rounds(self.lt.load(table)), {name})
+
+    def test_a_history_entry_of_a_failed_round_does_not_meet_needs(self):   # MFO-B1271: a table from before
+        table = self.blank_table()
+        sha = self.lt.sha(self.lt.load(table))
+        self.lt.apply(table, "revalidate", "revalidate@old", [], sha, {"verdict": "joint: FAIL: knight/shipped worse"})
+        r, _ = self.ran(self.fake(table, []))
+        self.assertIn("needs revalidate", r.stderr)
+        self.assertNotEqual(r.returncode, 0)
+        self.lt.apply(table, "revalidate", "revalidate@new", [], sha, {"verdict": "revalidate PASS"})
+        r, state = self.ran(self.fake(table, []))
+        self.assertEqual((r.returncode, state), (0, "done"), r.stdout + r.stderr)
+
     def test_a_revalidation_with_no_named_cell_says_pick_no_rows(self):   # MFO-B1270
         S = self.S(sets=(), revalidate="behaviour check: not run")
         S["ship"]["revalidate"]["failing_cells"] = []
@@ -854,7 +895,11 @@ class LiveRound(unittest.TestCase):   # CA-1: run_round.py --round <manifest>: t
                 T.SUMMARY["config"] = {"ship": {"mode": T.shipcfg.STATE["mode"]}}
                 S = json.loads(json.dumps(T.SUMMARY))                    # the summary.json shape
                 self.assertEqual(S["live"]["identity"], self.lt.sha(self.lt.load(table)) + ":oracle-gate")
-                delta, verdict = R.round_delta(S, self.man, self.lt)
+                if not ships:   # MFO-B1271: the failed joint is refused, so its oracle line is read off the summary only
+                    with self.assertRaises(R.Refused) as e:
+                        R.round_delta(S, self.man, self.lt)
+                    self.assertIn("the joint gate failed (FAIL: oracle gate", str(e.exception))
+                delta, verdict = R.round_delta(S, self.man, self.lt) if ships else ([], None)
                 rec = R.round_record(S, delta)
                 if ships:
                     self.assertEqual((delta, verdict), (["worth.ratioCap=3.0"], "joint: PASS"))
@@ -876,7 +921,7 @@ class LiveRound(unittest.TestCase):   # CA-1: run_round.py --round <manifest>: t
             T.SUMMARY.clear()
             T.SUMMARY.update(ksum)
 
-    def fake(self, table, sets, ship=None, need=""):
+    def fake(self, table, sets, ship=None, need="", joint="PASS", loot="", name="worth"):
         """A round directory and a stand-in driver that writes the summary a --live worth round would: its live sha read from the table it was given."""
         out = tempfile.mkdtemp(dir=BASE.name)
         binary = os.path.join(out, "fake-sim")
@@ -890,12 +935,14 @@ out, live = a[a.index("--out") + 1], a[a.index("--live") + 1]
 if not os.path.exists(os.path.join(out, "live-base.json")):
     t._write(os.path.join(out, "live-base.json"), t.load(live))
 S = {"config": {"smoke": False, "bin_sha": "b" * 16, "ship": %r}, "stages": {}, "live": {"sha": t.sha(t.load(live)), "oracle_gate": "--oracle-gate" in a, "revalidate": "--revalidate" in a},
-     "ship": {"table": [], "sets": %r, "joint": "PASS", "needs_joint_rerun": %r}}
-S["stages"]["joint"] = {"verdict": "PASS", "oracle": {"ok": "--oracle-gate" in a}}
+     "ship": {"table": [], "sets": %r, "joint": %r, "needs_joint_rerun": %r}}
+S["stages"]["joint"] = {"verdict": %r, "oracle": {"ok": "--oracle-gate" in a}}
+if %r:
+    S["stages"]["loot_world"] = {"rejected": %r}
 json.dump(S, open(os.path.join(out, "summary.json"), "w"))
-""" % (os.path.join(HERE, "table.py"), ship or {"mode": "game"}, list(sets), need))
+""" % (os.path.join(HERE, "table.py"), ship or {"mode": "game"}, list(sets), joint, need, joint, loot, loot))
         env = dict(os.environ, MFO_LIVE_TEST_DRIVER=drv)
-        return out, [sys.executable, os.path.join(HERE, "run_round.py"), "--out", out, "--bin", binary, "--round", "worth", "--table", table], env
+        return out, [sys.executable, os.path.join(HERE, "run_round.py"), "--out", out, "--bin", binary, "--round", name, "--table", table], env
 
     def test_a_round_ships_onto_its_base_and_a_stale_one_is_refused(self):
         d = tempfile.mkdtemp(dir=BASE.name)
