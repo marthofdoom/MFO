@@ -13,13 +13,13 @@
 // known to stand between them. Without one there is no candidate. That is a rule and not a curve on purpose: a shooter whose aim nobody read would otherwise score
 // like one that shoots now, for the whole fight and from any distance (MFO-B1284), and a curve's veto can be searched away.
 //
-// WHEN IT IS TOO LATE. A shot has a time at which it hits, so its curve (sidestep_aim) runs from "too late" over "now" to "too early". A blade that reaches him where he
-// stands has not struck yet: its 0 is the moment to go, and what its blow can still do about his step is Combatant::followDeg. No rule here refuses a step as too late, the curves say what it is worth: only the choice among several harms looks past a shot
-// that is (Order).
+// WHEN IT IS TOO LATE. A shot has a time at which it hits and a blow in the air one at which it lands, so their curves (sidestep_aim, sidestep_swing) run from "too late" to
+// "in time". A blade that reaches him where he stands and has not begun its blow is neither: its 0 (sidestep_strike) is the moment to go. What the blow can still do about
+// his step is Combatant::followDeg. No rule here refuses a step as too late, the curves say what it is worth: only the choice among several harms looks past one that is (Order).
 //
 // NOT READ. Every other fact but the distance may be missing, and a missing one is never taken for a measured 0: its number here is below 0 (Tri: Unknown), the
 // consideration then does not apply (kernel/KScore.h Input: Off) and the score is the one he would have without that consideration. One fact missing INSIDE a
-// consideration that applies counts for him: a swing in reach is taken as one at him while its facing was not read (SwingAtHim).
+// consideration that applies counts for him: a blow in the air is taken as one at him while its foe's facing was not read (BlowAtHim).
 //
 // TO ADD a fact: Combatant / Snapshot with its X row (kernel/KSnap.h), Facts (KTypes.h), a line in Fill, a Cons (KTypes.h, KScore.h RoleOf + Input + FactsFinite,
 // KCatalogue.h kSidestep, Catalogue.cpp name + curve). TO CHANGE who may: Open; from which foe: HarmOf and FoeOnHim. Every number that is searched is a t.sidestep* scalar (KTuning.h)
@@ -36,7 +36,7 @@ namespace MFO::Iaus::Sidestep {
     inline constexpr float kStrikeFarSec = 10.0f;   // "not soon": a foe that does not come nearer, or needs longer than this
     // The next two are for the choice among harms ALONE, never a fact
     inline constexpr float kUnreadSec = 1.0f;       // a harm that is coming and whose time was not read: a blade in striking distance (Estimate::StrikeDistance: "about one second of closing"), a cast
-    inline constexpr float kLateSec = 9.0f;         // a shot past stepping from (t.sidestepLateSec): behind every harm that is soon, before those that are far
+    inline constexpr float kLateSec = 9.0f;         // a shot or a blow past stepping from (t.sidestepLateSec): behind every harm that is soon, before those that are far
     inline constexpr float kShotsMany = 100.0f;
     inline constexpr float kFollowMany = 4.0f;
     inline constexpr float kDegPerRad = 57.295780f;
@@ -65,10 +65,14 @@ namespace MFO::Iaus::Sidestep {
                K::IsFinite(a_foe.hpMax) && a_foe.hpMax > 0.0f && K::IsFinite(a_foe.dist);
     }
 
-    // It can hit him by hand: a blade, claws, fists. A caster with a weapon beside its spell too, once its hit or its swing says that it has one.
+    // A blow of its is in the air. Combatant::blowHitSec, once read, goes before `swinging`, which says only that there is one (as shotHitSec goes before `casting`).
+    template <Kernel::CombatantContract C>
+    [[nodiscard]] MFO_HD inline bool BlowInAir(const C& a_foe) { return K::IsFinite(a_foe.blowHitSec) ? a_foe.blowHitSec >= 0.0f : a_foe.swinging; }
+
+    // It can hit him by hand: a blade, claws, fists. A caster with a weapon beside its spell too, once its hit or a blow in the air says that it has one.
     template <Kernel::CombatantContract C>
     [[nodiscard]] MFO_HD inline bool ByHand(const C& a_foe) {
-        return !a_foe.rangedWeapon && !a_foe.hitIsMagic && (!a_foe.caster || a_foe.swinging || Estimate::Pos(a_foe.hit) > 0.0f);
+        return !a_foe.rangedWeapon && !a_foe.hitIsMagic && (!a_foe.caster || BlowInAir(a_foe) || Estimate::Pos(a_foe.hit) > 0.0f);
     }
 
     [[nodiscard]] MFO_HD inline bool ReachRead(float a_reach) { return K::IsFinite(a_reach) && a_reach >= 0.0f; }
@@ -80,17 +84,39 @@ namespace MFO::Iaus::Sidestep {
         return !(ahead < 0.0f);
     }
 
+    // From how far off a foe counts as striking at him: his own strike distance, or the one its reach makes when that is the larger (a giant's or a dragon's reach alone is
+    // past his: MFO-B1305).
+    template <Kernel::SnapContract S, Kernel::CombatantContract C>
+    [[nodiscard]] MFO_HD inline float StrikeBand(const S& a_s, const C& a_foe) {
+        const float his = Estimate::StrikeDistance(a_s);
+        return ReachRead(a_foe.handReach) ? (std::max)(his, Estimate::StrikeDistance(a_foe.handReach)) : his;
+    }
+
+    // Its blow is in the air and can land where he stands: in front of it, inside the band. From past its reach the blow has to carry it to him (a lunge), so not while it is
+    // read as going away (MFO-B1308). A blow that cannot land is no harm, however soon it is over (MFO-B1303).
+    template <Kernel::SnapContract S, Kernel::CombatantContract C>
+    [[nodiscard]] MFO_HD inline bool BlowAtHim(const S& a_s, const C& a_foe) {
+        const bool leaves = ReachRead(a_foe.handReach) && a_foe.dist > a_foe.handReach && a_foe.closeSpeed < 0.0f;
+        return BlowInAir(a_foe) && a_foe.dist <= StrikeBand(a_s, a_foe) && !leaves && Faces(a_s, a_foe);
+    }
+
     // Seconds until its blow can reach him, 0 = it can where he stands. < 0 = not known: its reach or its pace was not read, or it does not strike by hand at all (its
-    // hand reach says nothing about its arrow: ShotHitSec), or it is swinging at him from just past its reach: the blow itself carries it now (a lunge), and the pace of
+    // hand reach says nothing about its arrow: ShotHitSec), or a blow at him is in the air from just past its reach: the blow itself carries it now, and the pace of
     // this moment, often none, says nothing about where it lands (MFO-B1295).
     template <Kernel::SnapContract S, Kernel::CombatantContract C>
     [[nodiscard]] MFO_HD inline float StrikeSec(const S& a_s, const C& a_foe) {
         if (!ByHand(a_foe) || !ReachRead(a_foe.handReach)) return -1.0f;
         const float gap = a_foe.dist - a_foe.handReach;
         if (gap <= 0.0f) return 0.0f;                            // it reaches him where he stands, whatever its pace
-        if (a_foe.swinging && a_foe.dist <= Estimate::StrikeDistance(a_s) && Faces(a_s, a_foe)) return -1.0f;
+        if (BlowAtHim(a_s, a_foe)) return -1.0f;
         if (!K::IsFinite(a_foe.closeSpeed)) return -1.0f;
         return gap < kStrikeFarSec * a_foe.closeSpeed ? gap / a_foe.closeSpeed : kStrikeFarSec;   // (a speed of 0 or less: never)
+    }
+
+    // Seconds until its blow in the air lands on him (Combatant::blowHitSec). < 0 = none that can is in the air, or nobody read when it lands.
+    template <Kernel::SnapContract S, Kernel::CombatantContract C>
+    [[nodiscard]] MFO_HD inline float BlowHitSec(const S& a_s, const C& a_foe) {
+        return ByHand(a_foe) && BlowAtHim(a_s, a_foe) && K::IsFinite(a_foe.blowHitSec) ? K::Min(a_foe.blowHitSec, kStrikeFarSec) : -1.0f;
     }
 
     // Nothing known stands between its shot and him.
@@ -110,44 +136,45 @@ namespace MFO::Iaus::Sidestep {
     template <Kernel::CombatantContract C>
     [[nodiscard]] MFO_HD inline bool ShotUnread(const C& a_foe) { return LineOpen(a_foe) && !K::IsFinite(a_foe.shotHitSec) && a_foe.casting; }
 
-    // Its swing is in the air and he is where it lands: inside its own reach (not read: the strike distance) and in front of it.
-    template <Kernel::SnapContract S, Kernel::CombatantContract C>
-    [[nodiscard]] MFO_HD inline bool SwingAtHim(const S& a_s, const C& a_foe) {
-        return a_foe.swinging && a_foe.dist <= (ReachRead(a_foe.handReach) ? a_foe.handReach : Estimate::StrikeDistance(a_s)) && Faces(a_s, a_foe);
-    }
+    // What this foe is about to do to him: the blow or the shot, whichever comes first (a tie: the blow). The facts of the one that decided are what the scorer reads (the
+    // blade's are strikeSec and blowSec, the shooter's shotHitSec), the other's stay "not read", so each case is weighed by its own considerations. sec = how soon: when it
+    // can strike him (0: it reaches him where he stands, its blow begun or not, for beginning it makes no foe less urgent), else when its blow in the air lands. < 0 = no
+    // reason to step.
+    struct Harm { float sec = -1.0f, strikeSec = -1.0f, blowSec = -1.0f, shotHitSec = -1.0f; bool byShot = false; };
 
-    // What this foe is about to do to him: the blow or the shot, whichever comes first (a tie: the blow). One of strikeSec and shotHitSec is the fact the scorer reads,
-    // the other stays "not read", so the blade's case and the shooter's are weighed by their own considerations. sec = how soon, < 0 = no reason to step.
-    struct Harm { float sec = -1.0f, strikeSec = -1.0f, shotHitSec = -1.0f; bool byShot = false; };
-
-    // What the harms are ordered by: the soonest first, and a shot that is past stepping from behind the rest: an arrow a hand's breadth away must not hide the blade
-    // he can still step from (MFO-B1294).
+    // What the harms are ordered by: the soonest first, and one that is past stepping from behind the rest: an arrow a hand's breadth away, or a blow about to land, must
+    // not hide the blade he can still step from (MFO-B1294, MFO-B1303).
     template <class T>
-    [[nodiscard]] MFO_HD inline float Order(const Harm& a_h, const T& a_t) { return a_h.shotHitSec >= 0.0f && a_h.shotHitSec < a_t.sidestepLateSec ? kLateSec : a_h.sec; }
+    [[nodiscard]] MFO_HD inline float Order(const Harm& a_h, const T& a_t) {
+        const float lands = a_h.byShot ? a_h.shotHitSec : a_h.blowSec;
+        return lands >= 0.0f && lands < a_t.sidestepLateSec ? kLateSec : a_h.sec;
+    }
 
     template <Kernel::SnapContract S, Kernel::CombatantContract C, class T>
     [[nodiscard]] MFO_HD inline Harm HarmOf(const S& a_s, const C& a_foe, const T& a_t) {
-        const float strike = StrikeSec(a_s, a_foe), hit = ShotHitSec(a_foe);
-        Harm hand{ strike, strike, -1.0f, false };
-        if (strike < 0.0f && ByHand(a_foe) && a_foe.dist <= Estimate::StrikeDistance(a_s)) hand.sec = SwingAtHim(a_s, a_foe) ? 0.0f : kUnreadSec;
-        const Harm shot{ ShotUnread(a_foe) ? kUnreadSec : hit, -1.0f, hit, true };
+        const float strike = StrikeSec(a_s, a_foe), blow = BlowHitSec(a_s, a_foe), hit = ShotHitSec(a_foe);
+        Harm hand{ strike, strike, blow, -1.0f, false };
+        if (strike < 0.0f && blow >= 0.0f) hand.sec = blow;
+        else if (strike < 0.0f && ByHand(a_foe) && a_foe.dist <= StrikeBand(a_s, a_foe)) hand.sec = !ReachRead(a_foe.handReach) && BlowAtHim(a_s, a_foe) ? 0.0f : kUnreadSec;
+        const Harm shot{ ShotUnread(a_foe) ? kUnreadSec : hit, -1.0f, -1.0f, hit, true };
         return shot.sec >= 0.0f && (hand.sec < 0.0f || Order(shot, a_t) < Order(hand, a_t)) ? shot : hand;
     }
 
     // It is one of those a step may be a step into: its harm is coming, and soon enough to be one at all (MFO-B1296: an idle archer far off is no second foe).
     [[nodiscard]] MFO_HD inline bool Coming(const Harm& a_h) { return a_h.sec >= 0.0f && a_h.sec < kStrikeFarSec; }
 
-    // The foe he steps away from: the one on him that can hurt him soonest (Order), at a tie the nearest. nullptr = nothing is coming at him.
+    // The foe he steps away from: the one on him that can hurt him soonest (Order); at a tie one whose blow is in the air, the sooner it lands the better, before one that has
+    // not begun (all who reach him tie at 0), then the nearest. nullptr = nothing is coming at him.
     template <Kernel::SnapContract S, class T>
     [[nodiscard]] MFO_HD inline const Kernel::ActorOf<S>* FoeOnHim(const S& a_s, const T& a_t) {
         const Kernel::ActorOf<S>* best = nullptr;
-        float bestAt = 0.0f;
+        float bestAt = 0.0f, bestLands = 0.0f;
         for (const auto& f : a_s.foes) {
             if (!OnHim(f, a_s.self)) continue;
             const Harm harm = HarmOf(a_s, f, a_t);
             if (harm.sec < 0.0f) continue;
-            const float at = Order(harm, a_t);
-            if (!best || at < bestAt || (at == bestAt && f.dist < best->dist)) { best = &f; bestAt = at; }
+            const float at = Order(harm, a_t), lands = harm.blowSec >= 0.0f ? harm.blowSec : kStrikeFarSec;
+            if (!best || at < bestAt || (at == bestAt && (lands < bestLands || (lands == bestLands && f.dist < best->dist)))) { best = &f; bestAt = at; bestLands = lands; }
         }
         return best;
     }
@@ -189,9 +216,9 @@ namespace MFO::Iaus::Sidestep {
     template <Kernel::SnapContract S, Kernel::CombatantContract C, class T>
     MFO_HD inline void Fill(Facts& a_f, const S& a_s, const C& a_foe, const T& a_t) {
         a_f.dist = (std::max)(0.0f, a_foe.dist);
-        a_f.foeSwinging = SwingAtHim(a_s, a_foe);
         const Harm harm = HarmOf(a_s, a_foe, a_t);
         a_f.sidestepStrikeSec = harm.strikeSec;
+        a_f.sidestepBlowSec = harm.blowSec;
         a_f.sidestepShotHitSec = harm.shotHitSec;
         if (!harm.byShot) a_f.sidestepFollow = FollowShare(a_foe, a_t.sidestepStep);
         a_f.sidestepRoom = RoomShare(a_s.sidestepRoom, a_t.sidestepStep);

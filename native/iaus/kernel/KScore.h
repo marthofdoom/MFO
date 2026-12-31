@@ -103,7 +103,7 @@ namespace MFO::Iaus::Kernel {
                             f.expDamage, f.bestDamage, f.expRate, f.foeHealth, f.expHeal, f.recipientMissing, f.chase, f.tauntChance,
                             f.controlSec, f.castsWanted, f.backOffNeed, f.buffThreat, f.buffRegenPct, f.consumableWorth, f.spellPerkEdge, f.handLost,
                             f.healRate, f.bestHealRate, f.effectRate, f.recipientLight, f.lightRank, f.selfLight,
-                            f.sidestepStrikeSec, f.sidestepRoom, f.sidestepShots, f.sidestepShotHitSec, f.sidestepFollow };
+                            f.sidestepStrikeSec, f.sidestepRoom, f.sidestepShots, f.sidestepShotHitSec, f.sidestepFollow, f.sidestepBlowSec };
         for (const float x : v)
             if (!K::IsFinite(x)) return false;
         // +inf is the documented "not recently" / "nothing is hitting" (the estimates' unknown)
@@ -413,7 +413,7 @@ namespace MFO::Iaus::Kernel {
         case Cons::SidestepRoom:   return f.sidestepRoom >= 0.0f ? In(f.sidestepRoom) : In::Off();
         case Cons::SidestepHp:     return Clamp(f.selfHp, 0.0f, 1.0f);
         case Cons::SidestepShot:   return f.sidestepShots >= 0.0f ? In(f.sidestepShots) : In::Off();
-        case Cons::SidestepSwing:  return f.foeSwinging ? In(1.0f) : In::Off();   // no swing, or none that was read: the same
+        case Cons::SidestepSwing:  return f.sidestepBlowSec >= 0.0f ? In(f.sidestepBlowSec) : In::Off();   // no blow in the air, or none whose time was read: the same
         case Cons::SidestepFoes:   return f.sidestepFoes > 0 ? In(static_cast<float>(f.sidestepFoes)) : In::Off();
         case Cons::SidestepFriend: return B(f.sidestepFriend);
         case Cons::SidestepMissed: return f.sidestepMissed == Tri::Unknown ? In::Off() : In(B(f.sidestepMissed == Tri::Yes));

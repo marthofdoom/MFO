@@ -291,15 +291,24 @@ struct SpellEntry {
                                             // No slack on top, and NOT the lunge: how far a blow carries it is in its clip, which nobody reads before. < 0 = not read
         float faceX = 0.0f, faceY = 0.0f;   // where it faces (unit). 0, 0 = not read
         Tri   sidestepMissed = Tri::Unknown;   // his last sidestep from this foe made it miss (Yes) or not (No), this fight. Unknown = none yet, or not read
-        float shotHitSec = kInf;            // seconds until its next shot would HIT HIM: what is left until it leaves + its flight; one in the air: what is left of its flight.
+        float shotHitSec = kInf;            // seconds until its next shot CAN HIT HIM: what is left until it can leave (the rest of the draw, the reload or the charge, then 0)
+                                            // + its flight; one in the air: what is left of its flight. How long the foe goes on HOLDING a drawn bow or a charged spell is not
+                                            // in it, nobody can read that: a bow held at him = its flight alone.
                                             //   an arrow, a bolt, a staff's or a hand's spell, a shout that flies: as said. The soonest one, if there are several
-                                            //   a stream or a breath: until it first reaches him, then 0 for as long as it plays on him
+                                            //   a stream or a breath: until it first reaches him, then 0 for as long as it plays on him, however many parts it is played in
                                             //   a blast (any area of effect): it does not count, one step does not leave it
-                                            // < 0 = read, and none is coming (a bow not drawn, a heal, a ward, a blast, somebody else in its line). +inf = not read: then `casting`
-                                            // alone says that one comes, and nobody knows when
-        float followDeg = -1.0f;            // degrees off its front at which its BLOW can still find him: what it can still turn until that blow lands (0 once it is committed: the
-                                            // clip moves it and it may not rotate) + the half angle the blow covers. No blow in the air: the one it would strike next, over the whole
-                                            // of that blow, NOT from now (how soon it can strike is another fact). < 0 = not read
+                                            // < 0 = read, and none is coming (a bow not drawn, a heal, a ward, a blast, somebody else in its line). +inf = not read: then
+                                            // `casting` alone says that one comes, and nobody knows when
+        float followDeg = -1.0f;            // degrees to either side of the MIDDLE of its BLOW at which that blow can still find him: what the foe can still turn until it lands
+                                            // (0 once it is committed: the clip moves it and it may not rotate) + the half angle the blow covers. The middle is its front turned
+                                            // by the attack's own angle (a tail or a wing strikes behind or beside it); he is taken to stand there, for a foe picks its attack
+                                            // by where he stands, so that angle is NOT added. No blow in the air: the average over the blows it may strike next where he stands,
+                                            // weighted by their chance, each over the whole of that blow, NOT from now (how soon it can strike is another fact). < 0 = not read
+        float blowHitSec = kInf;            // seconds until its BLOW now in the air lands on him: what is left until its hit frame, of several the soonest. The clock alone:
+                                            // whether the blow can reach him where he stands is the kernel's question (KSidestep.h BlowAtHim), so a host fills it for every blow
+                                            // begun at him, from however far.
+                                            // < 0 = read, and none is coming (no blow in the air, its hit frame is past, begun at somebody else). +inf = not read: then
+                                            // `swinging` alone says whether one is in the air, and nobody knows when it lands
         std::vector<std::pair<int, float>> resists;   // (resist actor value, its value) for the book's elements
         [[nodiscard]] float Resist(int a_av) const { return Kernel::ResistOf(resists, a_av); }   // the one text: kernel/KSnap.h (MFO-B1003)
     };

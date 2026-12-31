@@ -5379,7 +5379,7 @@ CODE DONE on `feat/foe-watch` (2026-12-24), field pending: the line of `foe.watc
 `tools/gpu/dense`, `tools/gpu/w1`, `tools/gpu/dllequiv` (`plant.sh:255` still plants `in.onAlly`, `plant.sh:39` `a_f.onAlly`; `fuzz.cpp:660` sets `f.onPlayer`, `f.onAlly`, `f.playerTarget`) read the old names and the old rules (focus, top-five cut with the own attacker's place, the taunt's `playerTtl`, the dying player's relevance and places: `FoeIn::onDyingPlayer`). Port them, then run `check`.
 PARTLY DONE (RC-S3, 2026-12-30): `dllequiv` builds again (the FoeIn names in `fuzz.cpp` and the two plants). Its FoeIn draws of the new members, `dense` and `w1` are open as before.
 K1 (2026-12-30, the sidestep) did NOT port `dense` (the owner: processor first, card later). `tools/gpu/dense/host.sh check` does not compile, at K1's base 996876ee as after it: 11 errors, all names removed on 12-23: `Dense.h:100` `FoeOnPlayer`; `:101` `PlayerTarget`; `:102` `FoeOnPlayer`, `PlayerTarget`; `:134` `PlayerTarget`; `:139` `PlayerTarget`; `:145` `FoeOnAlly`, `FoeOnPlayer`; `Prep.h:93` `targetIsAlly`; `:102` `playerTargetId`; `Plants.h:32` `FoeOnPlayer`. Beside them the rule gap of MFO-B1202 (the act floor).
-What K1 adds to the port: a phase for `Family::Sidestep` (one candidate, after back-off, `kernel/KSidestep.h Open` + `FoeOnHim` + `HarmOf` + `Fill`; beside a run only when that run cools, so guards = K + 5); its set (`KCatalogue.h kSidestep`, 10 considerations + the hard cooldown); the foe columns `closeSpeed`, `handReach`, `faceX`, `faceY`, `sidestepMissed`, `shotHitSec`, `followDeg` and the snapshot's `sidestepRoad`, `sidestepPoint`, `sidestepRoom`, `concealReady`; the family left out of the pass's rows (`KDecide.h ForPass`); the terms where a fact that was not read is neutral. The boards that must reach it: the list of `k1` rules in `tools/gpu/dllequiv/SidestepProbe.inc` (each hand, each foe state, each unread fact, a step refused by a standing and by a wanted run).
+What K1 adds to the port: a phase for `Family::Sidestep` (one candidate, after back-off, `kernel/KSidestep.h Open` + `FoeOnHim` + `HarmOf` + `Fill`; beside a run only when that run cools, so guards = K + 5); its set (`KCatalogue.h kSidestep`, 10 considerations + the hard cooldown); the foe columns `closeSpeed`, `handReach`, `faceX`, `faceY`, `sidestepMissed`, `shotHitSec`, `followDeg`, `blowHitSec` and the snapshot's `sidestepRoad`, `sidestepPoint`, `sidestepRoom`, `concealReady`; the family left out of the pass's rows (`KDecide.h ForPass`); the terms where a fact that was not read is neutral. The boards that must reach it: the list of `k1` rules in `tools/gpu/dllequiv/SidestepProbe.inc` (each hand, each foe state, each unread fact, a step refused by a standing and by a wanted run).
 
 ### MFO-B1166 SEV-4 (review-player-counts.md "Tables", against 04558c26) `knight:0.7.a=1.0` changed its meaning
 Reviewer: "only knight:0.7.a=1.0 changes meaning (0.7 floor off = indifferent to every companion's target)." It was searched when slot 7 was the player's target. Search it again in a later round.
@@ -5873,14 +5873,22 @@ FACTS PER FOE (`Combatant`; not read = its default, and an unread one is neutral
 - `handReach`: its weapon or unarmed reach x its scale + BOTH body radii, centre to centre. No slack, NOT the lunge. One reader for `Combatant` and the pass's `Foe` row, or the two disagree about one blade.
   Game: the engine's own hit test (`Docs/research/2026-12/melee-hit-and-aim.md` 2.2, 2.3). Simulator: `Reach(x)` without the factor 1.2 that today's hit test puts on it (`World.h:1373`); K2 decides whether that factor goes or is called the lunge.
 - `faceX`/`faceY`: where it faces, the same reader for both.
-- `shotHitSec`: seconds until its shot HITS him: what is left until it leaves + its flight; in the air: what is left of the flight; a stream or breath: until it first reaches him, then 0 while it plays on him; a blast: does not count;
-  the soonest of several. < 0 = read, none coming. +inf = not read.
-  Game: before the release `RE/A/ActorState.h` attack states kBowDraw 8 to kBowReleased 12 and `RE/M/MagicCaster.h` `castingTimer`, + distance / `RE/B/BGSProjectile.h` `speed`; in the air `RE/P/Projectile.h` `desiredTarget` and `linearVelocity`.
-  Simulator: `Fight::shots` with `tgt` = him: `Shot::at - now` (`World.h:146`); `Act::Shoot` or `Act::Cast` at him: `hitAt - now + distance / speed` (`TM::arrowSpeed`, `TM::spellSpeed`; a stream or touch: no flight); a spell with an area, a heal, a ward: < 0.
-- `followDeg`: degrees off its front at which its BLOW can still find him = what it can still turn until that blow lands (0 once committed) + the half angle the blow covers. No blow in the air: the next one, over the whole of that blow, not from now.
+- `shotHitSec`: seconds until its shot CAN HIT him: what is left until it can leave (the rest of the draw, the reload or the charge, then 0) + its flight; in the air: what is left of the flight; a stream or breath: until it first
+  reaches him, then 0 while it plays on him, however many parts; a blast: does not count; the soonest of several. The time the foe goes on HOLDING a drawn bow or a charged spell is NOT in it (MFO-B1306). < 0 = read, none coming. +inf = not read.
+  Game: before the release `RE/A/ActorState.h` attack states kBowDraw 8 to kBowReleased 12 (from the state in which the bow is drawn on: 0; how long the draw still takes is only to be had from the Deck, F3) and `RE/M/MagicCaster.h` `castingTimer`, + distance / `RE/B/BGSProjectile.h` `speed`; in the air `RE/P/Projectile.h` `desiredTarget` and `linearVelocity`.
+  Simulator: `Fight::shots` with `tgt` = him: `Shot::at - now` (`World.h:146`); `Act::Shoot` or `Act::Cast` at him: max(0, `hitAt` - the hold - now) + distance / speed (`TM::arrowSpeed`, `TM::spellSpeed`; a stream or touch: no flight);
+  a spell with an area, a heal, a ward: < 0. THE HOLD is inside `hitAt` today and in no field: K2 keeps it beside `hitAt` where the shot is begun (bow: `World.h` "x.act = Act::Shoot", its `draw` = nock + draw + `FoeBowHold`, or the lab's `bowHoldMin/Max` x 0.5, or
+  `holdAbsMin` x 0.5; bolt: `FoeAi.h FoeCastTimes`, `x.hitAt += hold`). A STREAM is played in parts of a second, each a new cast: the first part `hitAt - now`; a part that FOLLOWS a part (`FoeAi.h FoeStreamOn` returned true) = 0 (MFO-B1307). K2 notes that there, for `castBeat` is written over.
+- `blowHitSec`: seconds until its BLOW now in the air lands on him: what is left until its hit frame, the soonest of several; the clock alone, for a blow begun at him from however far (whether it can land where he stands is the kernel's
+  `BlowAtHim`). < 0 = read, none coming (no blow in the air, its hit frame is past, begun at somebody else). +inf = not read, then `swinging` says whether there is one. Once read it goes before `swinging`, so fill both from one place.
+  Game: NOT READ (+inf) until F3: the time from the start of a clip to its hit frame is only to be had from the Deck. Until then `sidestep_swing` does not apply there.
+  Simulator: `hitAt - now` while `act` is `Act::Swing` or `Act::Power`, `hitAt >= 0` and `actTarget` = him; else < 0.
+- `followDeg`: degrees to either side of the MIDDLE of its BLOW at which that blow can still find him = what it can still turn until it lands (0 once committed) + the half angle the blow covers. The middle is its front turned by the attack's own
+  angle (`BGSAttackData.h` `attackAngle`; simulator `AttackRow::angle`: a tail 180, a wing to the side), and he is taken to stand there, for a foe picks its attack by where he stands: that angle says WHICH blow, it is never added to the number.
+  No blow in the air: the average over the blows it may strike next where he stands, weighted by their chance, each over the whole of that blow, not from now.
   Game: turn rate (`RE/M/Movement.h` `kRotations`; `RE/T/TESRace.h` `angleAccelerate`) x the time to the commit (`bAnimationDriven` 1 and `bAllowRotation` 0, `RE/I/IAnimationGraphManagerHolder.h` `GetGraphVariableBool`) + `RE/B/BGSAttackData.h` `strikeAngle`
-  (a half angle), over the race's attacks by `attackChance` when none is in the air. The time from the start of a clip to its commit and to its hit is only to be had from the Deck (F3).
-  Simulator: `swingTurnDegSec` x the part of the blow before its commit (`commitShare`, by foe kind; both are K2's) + `AttackRow::strike` (`Data.h:353`), the rows weighted by `chance` when none is in the air.
+  (a half angle; 0 there = `fCombatHitConeAngle`, `melee-hit-and-aim.md` 2.4), averaged by `attackChance` over the race's attacks whose `attackAngle` fits where he stands when none is in the air. The time from the start of a clip to its commit and to its hit is only to be had from the Deck (F3).
+  Simulator: `swingTurnDegSec` x the part of the blow before its commit (`commitShare`, by foe kind; both are K2's) + `AttackRow::strike` (`Data.h:353`); none in the air: the average over the rows whose `angle` fits where he stands (`FoeAi.h InStrikeCone`), weighted by `chance`.
   Why not the turn alone: vanilla blows cover 35 to 65 degrees to each side, a giant's stomp 180, and a step of 150 units at a reach of 140 is 47 degrees: "committed" does not mean "it misses him".
 - `casting` (game: any caster in a live state, a heal and a ward too, only with `bIausFillCasting`), `swinging` (melee), `sight` (his ray to the foe), `rangedWeapon`, `caster`, `hitIsMagic`, `hit`: read today.
 - `sidestepMissed`: did the last step from this foe make it miss (a small memory per fight; Unknown until he has stepped once).
@@ -6036,3 +6044,54 @@ Raised by the second Opus review of feat/k1-sidestep c28a5e5f (its R9), verbatim
 15 plants of mine: 11 caught. Not caught: the player does not count as the friend near (no row, no second text: worth a row); equal foes, last one wins (harmless);
 aimSec left out of FactsFinite and the leash flag on a member with no spot (neither can happen).
 **CLOSED feat/k1-sidestep fix round 2, 2026-12-31:** a row for the player as the friend near (`sidestep_rows.cpp`), a second text in the fuzz and the plant `step-friend-player`.
+
+### MFO-B1303 SEV-3 BEFORE. No fact says when a blow in the air lands (KSidestep.h Fill / HarmOf, KScore.h SidestepSwing, Catalogue.cpp). RAN
+Raised by the third Opus review of feat/k1-sidestep 0383b1a0 (its F1), verbatim:
+SEV-3 BEFORE. No fact says when a blow in the air lands, and followDeg makes the score RISE as it gets too late. KSidestep.h Fill/HarmOf, KScore.h SidestepSwing, Catalogue.cpp SidestepSwing. RAN
+ One blow at 120 u, 180 deg/s to its commit, half angle 35. 0.45 s blow: 0.482 (0.45 s left) .. 0.803 (0.30) .. 0.982 (0.15, 0.08, 0.00). 1.19 s blow: 0.482 with 1.0 s left, 0.982 with 0.20 left.
+ Committed with 0.54 s left and committed with 0.01 s left are the same facts: no table can part them. Plan 3.3: the step starts 0.2 to 0.75 s after the decision; the simulator's 1H blow lands 0.45 s after its start (World.h:56-60).
+ A blow about to land (sec 0) also hides a blade 0.64 s off (section 6): B1294's fault for blades.
+ Fix, prototyped and run (prototype.diff, about 12 lines, no new Cons): Combatant::blowHitSec = seconds until its blow now in the air lands, +inf = not read or none. It becomes sidestep_swing's x (Off when unread), Piece 0:0.2 0.4:1.0 0.9:1.3;
+ HarmOf's sec takes it when read; Order puts it behind the rest under sidestepLateSec. After: short blow 0.382/0.494/0.378/0.151, long 0.482/0.760/0.751/0.451, the late blow gives way to the second blade. Sections 2 to 5 unchanged.
+ Simulator: hitAt - now while Act::Swing / Power. Game: unread (neutral) until F3.
+**CLOSED feat/k1-sidestep fix round 3, 2026-12-31:** `Combatant::blowHitSec` (+inf = not read, below 0 = read and none is coming, as `shotHitSec`; once read it goes before `swinging`). It is `sidestep_swing`'s number (Off when not read), it is how soon that harm comes when the blow is struck from past its reach or its reach was not read (`HarmOf`), and `Order` puts it behind the rest under `t.sidestepLateSec` as it does a shot. The prototype took the time of ANY swing: one 3000 units off or with its back to him, read at 0.30 s, was picked before a blade 0.64 s off and its step scored 0 (run on the prototype). So only a blow that can land where he stands counts: `BlowAtHim`. A second fault of the prototype, also run: a foe that reaches him and only stands there is at 0 s, so it was picked before one whose blow lands in 0.3 or 0.6 s. So a foe that reaches him where he stands stays at 0 once its blow has begun, and at a tie the blow that lands sooner goes first (`FoeOnHim`), then the nearer foe. The candidate's `foeSwinging` is no longer filled for a sidestep, for nothing reads it there.
+
+### MFO-B1304 SEV-3 BEFORE. The search cannot take a swing's worth under 1 (tune_driver.py Bin, Catalogue.cpp SidestepSwing). RAN
+Raised by the third Opus review of feat/k1-sidestep 0383b1a0 (its F2), verbatim:
+(5b) SEV-3 BEFORE, closed by F1's fix. tune_driver.py:1789-1796: a Bin level of exactly 1.0 gets no knob; one over 1 is floored at 1.0 (values and KNOB_META, so the edge stage too). RAN knobs.py on the real function: only .hi 1.0 1.15 1.45 1.75.
+ As a Piece all its points go to 0.02. sidestep_friend (Bin 1.0,1.1) has the same bound; harmless, its sign is not in doubt in plan 3.2.
+**CLOSED feat/k1-sidestep fix round 3, 2026-12-31:** with it: `sidestep_swing` is a Piece (placeholder 0:0.2, 0.4:1.0, 0.9:1.3), every level of which the search can take to 0.02. `sidestep_friend` stays a Bin.
+
+### MFO-B1305 SEV-3 BEFORE. The band of a lunge is his strike distance, not the foe's (KSidestep.h StrikeSec, HarmOf). RAN
+Raised by the third Opus review of feat/k1-sidestep 0383b1a0 (its F3), verbatim:
+SEV-3 BEFORE. The "swing from just past its reach" band is HIS strike distance (400 at the shipped fMeleeReach 200), not the foe's. KSidestep.h StrikeSec, HarmOf. RAN
+ handReach 390 from 410, 400 from 401, 430 from 431, feet planted: strikeSec 10 = veto (0.000). 140 from 141: 0.760. So B1295 is still open for foes whose reach is near or over 400: giant and seeker 512 unarmed + radii, lurker 300 + 130, dragon 256 + 130 (eq3 Vanilla.sim.json): plan 3.1's "large creature".
+ Fix: one helper for both places, max(StrikeDistance(a_s), StrikeDistance(a_foe.handReach)) (the float overload exists, KEstimate.h:39).
+**CLOSED feat/k1-sidestep fix round 3, 2026-12-31:** one helper, `KSidestep.h StrikeBand`: the larger of his strike distance and the one the foe's reach makes; read by `BlowAtHim` (so by `StrikeSec`) and by `HarmOf`.
+
+### MFO-B1306 SEV-3 BEFORE. shotHitSec does not say what a held bow is (Snapshot.h, B1261). READ / RAN (scores)
+Raised by the third Opus review of feat/k1-sidestep 0383b1a0 (its F4), verbatim:
+SEV-3 BEFORE (one sentence of contract). shotHitSec does not say what a drawn bow / charged bolt HELD at him is. READ (hosts), RAN (scores)
+ Simulator hitAt has the foe's future hold in it (World.h:1926, FoeAi.h:347; bow 0.25 to 1.5 s, Data.h:419), the game's recipe (attack states 8 to 12) has no seconds. Unread + a bow = no candidate at all (casting false); 0 + flight 0.562; mean hold 0.707.
+ Fix: "until it CAN leave (what is left of the draw or charge, then 0); the time the foe goes on holding it is not in it, nobody can read it", and B1261's simulator recipe takes the hold out.
+**CLOSED feat/k1-sidestep fix round 3, 2026-12-31:** as asked, in the contract and in both recipes of MFO-B1261: until it CAN leave, then 0, + flight; the hold is not in it.
+
+### MFO-B1307 SEV-4 WITH K2. A stream played in parts saws (B1261). READ / RAN (scores)
+Raised by the third Opus review of feat/k1-sidestep 0383b1a0 (its F5), verbatim:
+SEV-4 WITH K2 (B1261 text). A foe's stream is played in parts of a second, each a new cast (FoeAi.h:342,356): "hitAt - now" saws 1 to 0 every second (0.777 .. 0.250), the contract says 0 while it plays. READ + RAN scores. Recipe: a part that follows a part = 0.
+**CLOSED feat/k1-sidestep fix round 3, 2026-12-31:** (text only, the filling is K2's) the contract says "however many parts it is played in", MFO-B1261 has the recipe.
+
+### MFO-B1308 SEV-4. A foe going away while it swings (KSidestep.h HarmOf). RAN
+Raised by the third Opus review of feat/k1-sidestep 0383b1a0 (its F6), verbatim:
+SEV-4 with F3's line. A foe going AWAY (closeSpeed < 0) while it swings, 399 u off with reach 140: 0.760, was a veto. RAN. Fix: ask !(closeSpeed < 0) beside the band.
+**CLOSED feat/k1-sidestep fix round 3, 2026-12-31:** `KSidestep.h BlowAtHim`: from past its reach a blow of a foe that is read as going away is not one at him; its time is then by its pace, which is "never".
+
+### MFO-B1309 SEV-4 WITH K2. sidestep_follow is flat from 1.5 on (Catalogue.cpp). READ
+Raised by the third Opus review of feat/k1-sidestep 0383b1a0 (its F7), verbatim:
+SEV-4 WITH K2. sidestep_follow is flat from 1.5 on and the search moves no end point's x (tune_driver.py Piece: interior only): 80 deg at 47 deg a step is 1.7. K2 sets the last x when it knows its turn rates (the cap is 4).
+**CLOSED feat/k1-sidestep fix round 3, 2026-12-31:** a fourth point, 3:0.15 (placeholder). Between 3 and the cap 4 it is flat still; K2 may move the last point when it knows its turn rates.
+
+### MFO-B1310 SEV-5 WITH K2. followDeg: the attack's own angle, and the average (B1261, Snapshot.h). READ
+Raised by the third Opus review of feat/k1-sidestep 0383b1a0 (its F8), verbatim:
+SEV-5 WITH K2. B1261's followDeg leaves out attackAngle (AttackRow::angle): tail and wing blows are centred 90 to 180 deg off the front (hit note 2.4). "An average over its attacks" stands in B1261 only, the contract says "the one it would strike next".
+**CLOSED feat/k1-sidestep fix round 3, 2026-12-31:** the contract and MFO-B1261 now say the same: the angle is measured from the MIDDLE of the blow (its front turned by `attackAngle`), so `attackAngle` chooses that middle and is not added to the number; with no blow in the air it is the average over the blows the foe may strike next, by their chance. NOT SOLVED, a fact would be missing: the kernel's `Faces` knows the foe's front only, so a tail blow begun at him behind the foe is not taken as a blow at him (`BlowAtHim`): its time is not read and he stays "in its reach", 0 s.

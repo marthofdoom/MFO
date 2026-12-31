@@ -472,13 +472,16 @@ namespace MFO::Iaus {
                 // his shots until the foe is down: one = shoot, do not step
                 static constexpr std::array<std::array<float, 2>, 2> shots{ { { 1.0f, 0.4f }, { 3.0f, 1.0f } } };
                 at(Cons::SidestepShot) = Piece(shots);
-                at(Cons::SidestepSwing) = Bin(1.0f, 1.3f);
+                // seconds until its blow in the air lands: too late (0.2 at 0, never a veto), then in time, then better than a blow that has not begun (it is bound to come). Every
+                // point is one the search can move to either side of 1
+                static constexpr std::array<std::array<float, 2>, 3> blow{ { { 0.0f, 0.2f }, { 0.4f, 1.0f }, { 0.9f, 1.3f } } };
+                at(Cons::SidestepSwing) = Piece(blow);
                 static constexpr std::array<std::array<float, 2>, 2> onHim{ { { 1.0f, 1.0f }, { 3.0f, 0.5f } } };   // each more on him: a step from one is a step into another (movement-plan.md 3.1)
                 at(Cons::SidestepFoes) = Piece(onHim);
                 at(Cons::SidestepFriend) = Bin(1.0f, 1.1f);
                 at(Cons::SidestepMissed) = Bin(0.9f, 1.1f);   // the last one did not help = a little less eager
                 // how far its blow can follow him, 1 = as far as his step takes him round it: the less it can, the better the step. Never 0: another blow of it may be a shorter one
-                static constexpr std::array<std::array<float, 2>, 3> follow{ { { 0.5f, 1.0f }, { 1.0f, 0.6f }, { 1.5f, 0.3f } } };
+                static constexpr std::array<std::array<float, 2>, 4> follow{ { { 0.5f, 1.0f }, { 1.0f, 0.6f }, { 1.5f, 0.3f }, { 3.0f, 0.15f } } };
                 at(Cons::SidestepFollow) = Piece(follow);
             }
             at(Cons::BashNeed) = VetoBelow(Lin(1.0f, 0.0f), 0.05f);

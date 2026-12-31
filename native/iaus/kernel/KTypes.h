@@ -194,7 +194,7 @@ namespace MFO::Iaus {
         SidestepRoom,       // the clear share of the step on the chosen side
         SidestepHp,         // his own health
         SidestepShot,       // his shots the foe still needs to go down
-        SidestepSwing,      // its swing at him is in the air
+        SidestepSwing,      // the blade's case: seconds until its blow in the air lands on him (no blow in the air: does not apply)
         SidestepFoes,       // how many foes have a harm coming at him
         SidestepFriend,     // a friend stands near enough to take the foe
         SidestepMissed,     // his last sidestep from this foe made it miss
@@ -378,7 +378,8 @@ namespace MFO::Iaus {
         bool  lightOnStealth = false;     // decast
         // K1 (kernel/KSidestep.h): each "not read" at its default, and the consideration that reads it then does not apply
         float sidestepStrikeSec = -1.0f;  // seconds until the foe can strike him by hand, 0 = it can now, at most Sidestep::kStrikeFarSec
-        float sidestepShotHitSec = -1.0f; // seconds until the foe's shot hits him, the same cap. Never both of the two
+        float sidestepBlowSec = -1.0f;    // seconds until its blow in the air lands on him, the same cap. Only one that can land where he stands
+        float sidestepShotHitSec = -1.0f; // seconds until the foe's shot hits him, the same cap. Never beside one of the two above
         float sidestepRoom = -1.0f;       // the clear share of the step on the chosen side, 0..1
         float sidestepShots = -1.0f;      // his shots until the foe is down
         int   sidestepFoes = 0;           // foes on him with a harm coming soon (Sidestep::Coming)

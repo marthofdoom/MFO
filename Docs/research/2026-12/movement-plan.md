@@ -353,6 +353,16 @@ case (an exhaustive switch). `tools/gpu/dense` was not ported: it did not compil
   still turn before the blow lands plus the half angle the blow covers, because real blows cover 35 to 65 degrees to each side and one step takes him 47 round a blade's reach.
 - **`sidestep_foes` counts who is about to hurt him**, not who targets him. `closeSpeed` is the foe's own movement.
 
+**As built (K1 fix round 3, 2026-12-31, after the third review: MFO-B1303 to B1310).** This replaces the rounds above where they differ.
+
+- **`blowHitSec`, a new fact: when the blow in the air lands.** Without it a blow about to land looked like the best moment to step, and `followDeg` made it worse. `sidestep_swing` is now its
+  curve (too late, in time), not a yes or no, and it orders the harms as a shot's time does: a blow he can no longer step from does not hide the blade he can. Of two
+  foes that both reach him, the one whose blow is in the air goes first.
+- **Only a blow that can land where he stands counts** (`BlowAtHim`): he is in front of the foe and inside the band, which is the larger of his strike distance and the foe's own (a giant's), and the
+  foe is not walking away from past its reach.
+- **`shotHitSec` is until the shot CAN hit him**: the time a foe holds a drawn bow or a charged spell is not in it.
+- **`followDeg` is measured from the middle of the blow** (the attack's own angle says where that is), and with no blow in the air it is the average over the blows that may come next.
+
 **Frozen from here** (kernel text and snapshot contract). K2 and M3 fill what MFO-B1261 lists.
 
 What the later slices touch in `native/iaus`: K2 nothing (host world only). M3 `Candidates.cpp` (the fill), nothing in the kernel. G3a `Candidates.cpp` and
