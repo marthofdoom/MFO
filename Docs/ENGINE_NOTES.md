@@ -140,7 +140,10 @@ The two readings are both right, for different casting types:
 
 So MFO's direct road deducts the full price for fire and forget, and price
 minus E for a concentration while the channel is live
-(`CostParity::DirectOwed`).
+(`CostParity::DirectOwed`). A channel released inside MFO's prepaid first second
+takes only the time it ran, so the settle takes the rest of E too
+(`CostParity::SettleTake`); a heal is not started on a full recipient, whose
+same-tick release leaves the engine no frame to take anything.
 **marth's report:** firing a probe cast removed magicka from the caster.
 
 This **refutes** the assumption carried into the M5 review. The reasoning there

@@ -5377,6 +5377,7 @@ CODE DONE on `feat/foe-watch` (2026-12-24), field pending: the line of `foe.watc
 
 ### MFO-B1165 SEV-3 (review-player-counts.md F5, against 04558c26) the GPU replicas are behind the kernel. BEFORE their next use
 `tools/gpu/dense`, `tools/gpu/w1`, `tools/gpu/dllequiv` (`plant.sh:255` still plants `in.onAlly`, `plant.sh:39` `a_f.onAlly`; `fuzz.cpp:660` sets `f.onPlayer`, `f.onAlly`, `f.playerTarget`) read the old names and the old rules (focus, top-five cut with the own attacker's place, the taunt's `playerTtl`, the dying player's relevance and places: `FoeIn::onDyingPlayer`). Port them, then run `check`.
+PARTLY DONE (RC-S3, 2026-12-30): `dllequiv` builds again (the FoeIn names in `fuzz.cpp` and the two plants). Its FoeIn draws of the new members, `dense` and `w1` are open as before.
 
 ### MFO-B1166 SEV-4 (review-player-counts.md "Tables", against 04558c26) `knight:0.7.a=1.0` changed its meaning
 Reviewer: "only knight:0.7.a=1.0 changes meaning (0.7 floor off = indifferent to every companion's target)." It was searched when slot 7 was the player's target. Search it again in a later round.
@@ -5500,6 +5501,8 @@ SEEN: Adelinda's Bound Bow charge broke at 0.86 of 1.00 s with a mudcrab's power
 The already-active early returns of ApplySelfEffect and ApplyTargetEffect bill nothing for the beat, so a long hold is undercharged. Bill the beat's seconds through B1192's helper.
 
 ### MFO-B1192 CODE DONE (05e3ab97, 2026-12-30), field pending: `magicka.direct` judges it on the next Deck session
+2026-12-30 field: its FAIL was a test with no channel (heal streams released as heal-full in the tick that made them; `_agentlogs/mfo/magicka-diagnosis-1230.md`). The two leaks it
+showed (start on a full recipient, stream cut inside the prepaid second) are fixed on `fix/magicka-streams` and the test rebuilt; still field pending.
 
 ### MFO-B1197 SEV-4 (review-magicka-share-2.md A, against 05e3ab97) AUTO plus a stream of the same form undercharges by E a second
 `cast/Auto.cpp:195`: while an AUTO fan and a stream of the same concentration spell both run, both leave out the engine's share. Needs two active rows with that spell. Fix: record
@@ -5593,14 +5596,19 @@ Fix: remember where the flight began. After the flee distance (2048 inside, 4096
 
 ## RC-S2: the solid collision in the place files (raised against 40b2b15c, Opus review 2026-12-30; F1, F4, F5, F8, F14 and the navcheck command fixed in 259e5939)
 
+### MFO-B1227 SEV-4 (RC-S3's own finding, 2026-12-30, against eb4d8e56) raycheck: rare long launches of a single route. BEFORE the card's next route work
+Over the 14 solids places `tools/gpu/raycheck` gives 0 differences in every run, but its verdict is often FAIL for the 60 ms limit of one route alone: a few of 61,500 such launches take 60 to 450 ms. Main's build on the same places, runs alternating: longest 48 and 49 ms, no repeat (2 of 2 runs pass). This branch: 1 of 2 passes in its last form, 3 and 4 repeats. The route search's text is not changed and its mean time is the same within 1 %. RULED OUT: the kernel's private memory (72 bytes, as on main, and the spikes stay), the solids kinds in the same kernel (they have their own now). NOT CHECKED: the solids' rows on the card (up to 55 MB a place), the larger ViewK among the kernel's arguments, the pause while the host builds the tree. The next cheap check: this build on places WITHOUT solid sections. The route kernels of `b3` keep their private memory and are not known to be touched.
+
 ### MFO-B1213 SEV-2 doors of the simulator's places stand beside their doorways (tools/iaus_sim/Env.h:255-260). BEFORE ROUND 2, with RC-S4
 "In-cell doors are built from REFS boundsMin/Max, which use the wrong matrix. A door's origin is its hinge, so a door turned by 90 degrees lands on the other side of its hinge. RAN: 348 plain doors in the 126 places; 74 of them, in 30 places, sit more than 32 u wrong, median 101 u: about one door width beside the doorway. They start CLOSED, so they block sight and way at the wrong spot and leave the doorway open. Fix without touching REFS bytes: in Env.h turn the offset (box middle - ref position) by -2 * rot[2], clockwise back; the box size does not change for an upright door. Bind it to the `--ship game` side so that legacy baselines stay."
+CHECKED (RC-S3, 2026-12-30): 102 plain doors of 14 places, a look through each opening against the real shapes: 9 blocked as the boxes stand, 6 with the box turned back by -2 * rot[2]; those six are one kind, the hatches of Riften's market stalls (the look meets the counter). The fix's direction is right.
 
 ### MFO-B1214 SEV-3 six Vanilla places whose navmesh does not lie on the world. BEFORE the solids are switched on (RC-S4)
 "Harmless while the navmesh was its own terrain. With solids + LAND the fighters stand in the air or under the ground, and every ray there is nonsense. Fix: RC-S3/S4 replace the five, or the loader refuses a place with under ~80 % floor." `envextract.py navcheck` names them (limit 85 %). Proposed replacements: 00003C_-23_-19 -> Dawnguard-001408_1_5; 00003C_-42_-10 -> 00003C_10_-7; 00003C_45_-33 -> 00003C_41_6; 000BB5_-6_-5 -> Dragonborn-000800_14_14; held out: 00003C_32_-33 -> 00003C_-47_7; 094B35_1_-2 -> 00003C_46_20.
 
 ### MFO-B1215 SEV-3 terrain of worlds that use their parent's land (Riften x3, Solitude). RC-S3 / S4, in code
 "their LAND rows must be ignored (README says so), and the parent's terrain is not in the file. A ray under the city reads clear. RC-S3 needs the rule in code; none exists in tools/ today."
+DONE for the kernel (RC-S3, 2026-12-30): `SolidLandCell::parentLand`, `Env::BuildSolids` leaves such a cell out; harness row and plant. The loader of RC-S4 must fill the flag (pattern: `tools/gpu/raycheck/SolidPlace.h`). The parent's terrain is still not in the file: a ray under the city reads clear.
 
 ### MFO-B1216 SEV-4 collision marker boxes and scaled nodes. RC-P1 DECIDES
 "F7 CollisionMarker boxes (STAT 0x21, XPRM + XTRI, no model): counted as noModel. The game's cover ray stops on those with a listed layer. RC-P1 must name them; if the census shows them, scan XTRI + XPRM." "F9 scaled nodes: 98 instances in the library carry the note 'scaled node over a body' (Tuxborn 87, LoreRim 11)."
@@ -5627,12 +5635,56 @@ Fix: remember where the flight began. After the flee distance (2048 inside, 4096
 
 ### MFO-B1222 SEV-5 three small points of the foe rules. WITH B1219
 "F4 iaus-sim-v4.md 42.6 bold line "no wrong input" stands beside "One input was wrong"; the ablation is one seed of 60 fights, without errors. Call it the likely cause." "F5 FoeAi.h:249 FoeBlowSec leaves out the second roll of foeAttackPick and the closed window. Name it in the comment." "F6 World.h:1396 stamps hitFrameAt for followers' casts too, and nothing ever reads it for them: two rollouts that differ only in when somebody last cast no longer count as merged. No fight changes. Fix: stamp only for OwnAi."
+
+## Held spells cost their full price (raised against 4e72148f, Opus review 2026-12-30, `_agentlogs/mfo/review-magicka-streams.md`; F1 fixed before the merge)
+
+### MFO-B1223 SEV-4 short restarts of a heal stream each cost a whole first second (DirectTarget.cpp:284-300 and the heal-full releases). DECIDE FROM A LOG
+"Two starts in one second cost 2P (27.4, before about 21.6). This follows the settled one-second minimum. How often it happens is PLAUSIBLE only; the full threshold has no hysteresis." Count heal-full releases followed by a start on the same recipient in the next field log.
+
+### MFO-B1224 SEV-4 commitPreempt() runs before the full-recipient refusal (CastOn.cpp self fork, :1153, :1194). WITH THE NEXT CHANGE OF CastOn.cpp
+"In combat without a claim road, "always heal" on a full recipient drops the lower rule's hand every lap. The base did this too, and also paid." Against the rule at CastOn.cpp:978-983.
+
+### MFO-B1225 SEV-4 the TARGET refusal has no test (DirectTarget.cpp:275), UnusedPrepaidSec no harness row. WITH THE NEXT CHANGE OF magicka.direct
+"e-full is self only. Removing that line passes everything. Add an e-full at the partner, or a note." UnusedPrepaidSec is compiled only; e-cut covers it in the game.
+
+### MFO-B1226 SEV-5 two small points of the direct road. WITH B1224
+"F5 NoteUnanimatedRoadWhy / NoteOocDirectHeal print "UNANIMATED road" / "INSTANT road" for a cast then refused. Throttled (30 s per caster+spell+road), so misleading, not spam. Move the refusal one line up." "F6 "Skipped when the caster is gone" (release comments) is true only for an unresolvable form: an unloaded or dead caster still settles, now with the unused rest too. Harmless, older."
+
+## RC-S3, the ray against the real shapes (raised against a38d9945, Opus review 2026-12-30, `_agentlogs/mfo/review-rc-s3.md`; merged with the switch off, F1 and F2 fixed before the merge; its own card finding is MFO-B1227 above)
+
+### MFO-B1228 SEV-3 the 48 u end margin ignores walls close to the target (KSolids.h HitsRow; Env.h:70 targetMargin, MoveWorld.h:142, EnvWorld.h:70 / :106, KSpots.h:234). BEFORE the solids are switched on (RC-S4)
+"A wall or low cover within 48 u of the man is ignored, so a man pressed against thin cover is seen, shot at and burnt through it. The game's hide search PointSeenNow and the census have NO margin. RAN, same 3000 census rays: margin 0 -> 3 game-blocked rays read clear; margin 48 (what the sim asks) -> 23. Random hidden spots, cover <= 60 u in front of him: 1.5 to 6.9 % read as seen (4 places). The margin's reason (the target's own capsule, EnvQuery.h:121) does not exist against static shapes." DECIDED (coordinator, 2026-12-30): margin 0 for the solids, the mesh keeps its own.
+
+### MFO-B1229 SEV-4 looks slip through hairlines (KSolids.h HitsRow). BEFORE the solids are switched on (RC-S4)
+"(a) q::SegTri has no edge tolerance: rays aimed EXACTLY at shared edges / corners of closed bodies leak 0.1 to 17 %. (b) Kit pieces stand 0.005 to 0.02 u apart in the file: 46 of 272,314 looks from one storey to the next in Vanilla 016BD8 pass between two floor pieces. solidcheck cannot see it: kEdge 0.05 counts both answers as right. FIX: an edge tolerance of about 0.02 to 0.05 u in HitsRow (own copy of the test, SegTri is the mesh's golden), with one row on a shared edge and one on a 0.01 u gap."
+
+### MFO-B1230 SEV-5 small points of the solids. WITH RC-S4
+"F5 EnvQuery.cpp:203-209 BuildSolids: corners beyond about 1e38 make a centre infinite: crash (ASAN) instead of the promised refusal. Not reachable with game data. FIX: refuse |coordinate| > 1e7." "F6 EnvQuery.cpp:108 "every row in one leaf's range" is not checked by Invalid. w0/World.h:81-82 SeesSolid drops `k.full` (a cut walk reads as "seen", silently; B3::RayFlat reports it): not reachable with the builder's trees. MAP and plan say wallH is not read: a closed non-leaf door still reads it (KEnv.h says it right). solidcheck prints open storeys / shut doorways without a gate."
+
 **CLOSED feat/foe-mix, 2026-12-30:** F4 the bold line says likely cause, one seed, no errors. F5 the comment names both. F6 `Resolve` stamps for `OwnAi` only, blows, shots and casts alike, with a row.
 
 ## The mix of enemy behaviours (feat/foe-mix, 2026-12-30, raised by its author; everything off)
 
-### MFO-B1227 SEV-4 a round does not read the results by behaviour. BEFORE foeMix IS SWITCHED ON IN A ROUND
+### MFO-B1240 SEV-4 a round does not read the results by behaviour. BEFORE foeMix IS SWITCHED ON IN A ROUND
 `tune_driver.py` takes SEED, SWITCH, PARTY and GEARX lines and leaves the `WAY` lines and `foe_ways` alone, so a table that wins on the mean and loses against one behaviour is not seen. The round's judge has to read them. Compare behaviours by forced runs on the same seeds: inside one drawn run the rows are different fights and far noisier (iaus-sim-v4.md 43.5).
 
-### MFO-B1228 SEV-4 every share and value of foeMix is a placeholder. AT the switch-on: marth's choice
+### MFO-B1241 SEV-4 every share and value of foeMix is a placeholder. AT the switch-on: marth's choice
 `FoeMix.h kFoeWays`: engine 50 % on each axis, spread 15 %, eagerness x0.75 and x1.25, the held out one. Chosen, not measured. The mix makes fights a little easier than the engine's rules (LoreRim +2.3 J, 0.8), nearly all of it from `pick-spread`.
+
+Raised by the Opus review of 6f98de27 (2026-12-30, `_agentlogs/mfo/review-foe-mix.md`; merged with the switch off). MFO-B1242 to B1244 BEFORE foeMix IS SWITCHED ON IN A ROUND.
+
+### MFO-B1242 SEV-3 on LoreRim eager-high is no other enemy for blows, and hold-* hardly one (FoeMix.h:41-43, FoeAi.h:253)
+The list's fCombatAttackChanceMin is 0.85 (Max 1), ranged min 0.75; the chance is compared with [0,1), so everything >= 1 is the same. Computed (blow taken as 1.3 s, target not guarding): 54 % of LoreRim's melee foes are at chance >= 1 already. Blow rate, median: eager-high x1.000 LoreRim, x1.029 Tuxborn, x1.060 Vanilla; eager-low x0.958 / x0.935 / x0.915. Eager-low scales the unclamped chance, so above 1.33 it does nothing. Holding back: offense x 0.1 on LoreRim still gives 0.865. The FoeTest row uses offense 0.4 and asks for chance < 0.75, so it cannot see it. Fix: make eagerness a factor on the wait between blows (or clamp first and take wider values), show the blow rate per behaviour on the lists.
+
+### MFO-B1243 SEV-4 the shares and values of kFoeWays are in no identity (Ship.h:159, sim.cpp:1258)
+Not in kShipHash, not in Ship::Tag ("foeMix=on"), so not in GenIdentOf either. Case: the owner changes the shares (MFO-B1241); a calibration table made before is accepted after, two results files carry the same label for two mixes. The round cache is safe (the binary's sha in the wrapper). Fix: a short hash of kFoeWays in the tag when g_foeMix.
+
+### MFO-B1244 SEV-4, latent: --foe-way passes tune_driver --sim-flags (tune_driver.py ~5170)
+The check compares ship values only, and --foe-way moves none. Today harmless (foeMix needs --ship-set, such a round ships nothing). Once foeMix is on in ship_rows, a round forced on the held out one could train and ship. Fix: refuse --foe-way there.
+
+### MFO-B1245 SEV-5 a half without fights prints a number (FoeMix.h PrintWaySeed)
+A half without a fight prints U 0.0000 (its count 0 stands beside it); foe_ways j is then the other half alone, unmarked, and has no scenario / natural counts. Fix: "-" / the two counts.
+
+### MFO-B1246 SEV-5 a false braver step (FoeAi.h FoeFlight)
+Gain is measured from the target's place, he runs from the NEAREST foe. Target an archer far off, a blade behind him on the other side: he runs towards the archer, 3 s, a step braver. Not seen in play (19 and 13 flights, none ended by the no-gain rule).
+

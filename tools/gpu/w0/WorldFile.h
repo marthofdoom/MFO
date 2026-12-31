@@ -23,7 +23,8 @@ namespace W0 {
                     float staBlockBase = 0, staBlockDmg = 0, staBlockStagger = 0, staBash = 20, immuneNpc = 0, immunePc = 0; std::int32_t guardBreak = 0; };   // what a blocked hit and a bash cost, the bar on a new stagger: recorded, W0 does not play them yet (MFO-B1111)
     struct BodyR { std::int32_t spec = 0; float x = 0, y = 0, z = 0; std::int32_t tri = -1; float dmgScale = 1; std::int32_t potions = 0; };
     struct FightR { std::int32_t place = 0, body0 = 0, bodies = 0; };
-    // The place's rows follow it in the file: verts, tris, doors, walls, weak, walk, triStart, triItems, wallStart, wallItems (kernel/KEnv.h's own types).
-    struct PlaceR { std::int32_t n[10] = {}; float x0 = 0, y0 = 0, cell = 0; std::int32_t nx = 0, ny = 0, interior = 0, crossCap = 0; };
-    struct WorldHead { char magic[8] = { 'W', '0', 'W', 'O', 'R', 'L', 'D', '3' }; std::int32_t specs = 0, spells = 0, bodies = 0, fights = 0, places = 0; RulesR rules; };
+    // The place's rows follow it in the file: verts, tris, doors, walls, weak, walk, triStart, triItems, wallStart, wallItems, solids.nodes, solids.rows (kernel/KEnv.h's own types).
+    // The last two are there only when the recorded run had the real shapes and looked at them (SightTuning::solids): then the card looks at them too.
+    struct PlaceR { std::int32_t n[12] = {}; float x0 = 0, y0 = 0, cell = 0; std::int32_t nx = 0, ny = 0, interior = 0, crossCap = 0; };
+    struct WorldHead { char magic[8] = { 'W', '0', 'W', 'O', 'R', 'L', 'D', '4' }; std::int32_t specs = 0, spells = 0, bodies = 0, fights = 0, places = 0; RulesR rules; };
 }

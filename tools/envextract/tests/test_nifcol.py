@@ -188,10 +188,11 @@ class Layers(Base):
         self.assertEqual(kept, [1, 2, 9, 10, 13, 17])     # Static AnimStatic Trees Props Terrain Ground
 
     def test_same_list_as_the_game(self):
-        src = os.path.join(HERE, '..', '..', '..', 'native', 'Sightline.cpp')
+        # the DLL's list, the kernel's and this one are one: native/Sightline.cpp holds kSightLayers to the engine's names with a static_assert
+        src = os.path.join(HERE, '..', '..', '..', 'native', 'iaus', 'kernel', 'KSolids.h')
         if not os.path.isfile(src): self.skipTest('no native sources beside this tool')
-        with open(src, encoding='utf-8') as f: block = re.search(r'kCover\s*=(.*?);', f.read(), re.S).group(1)
-        self.assertEqual(set(re.findall(r'COL_LAYER::k(\w+)', block)), set(nifcol.SOLID_LAYERS.values()))
+        with open(src, encoding='utf-8') as f: block = re.search(r'kSightLayers\[\]\s*=\s*\{(.*?)\}', f.read(), re.S).group(1)
+        self.assertEqual([int(x) for x in block.split(',')], sorted(nifcol.SOLID_LAYERS))
 
 
 class NoScipy(unittest.TestCase):

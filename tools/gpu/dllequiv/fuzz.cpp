@@ -657,7 +657,7 @@ int main(int argc, char** argv) {
                 f.dist = dk == 0 ? std::numeric_limits<float>::quiet_NaN() : dk == 1 ? std::numeric_limits<float>::infinity() : dk == 2 ? -U01() * 100.0f
                        : dk == 3 ? 5000.0f : dk == 4 ? 512.0f : U01() * 4096.0f;
                 f.hpPct = Ri(6) == 0 ? std::numeric_limits<float>::quiet_NaN() : Ri(4) == 0 ? 1.0f : U01() * 1.2f;
-                f.onMe = Ri(3) == 0; f.onPlayer = Ri(3) == 0; f.onAlly = Ri(3) == 0; f.current = Ri(4) == 0; f.playerTarget = Ri(4) == 0;
+                f.onMe = Ri(3) == 0; f.onCompanion = Ri(3) == 0; f.companionTarget = Ri(3) == 0; f.current = Ri(4) == 0; f.onDyingPlayer = Ri(4) == 0;
                 if (Ri(3) == 0 && &f != fs.data()) f = fs[0];   // a full tie
                 HF(Prune::FoeRelevance(f));
             }
@@ -893,6 +893,9 @@ int main(int argc, char** argv) {
                  gen5a[0], gen5a[1], gen5a[2], gen5a[3], g_gen5a.scratch, gen5a[4]);
     std::fprintf(stderr, "terms5a wrong %ld, boards that fill a term: swings %ld holds %ld regroups %ld guards %ld decasts %ld drinks %ld buffs %ld casts %ld\n", g_gen5a.termWrong, g_gen5a.full[0],
                  g_gen5a.full[1], g_gen5a.full[2], g_gen5a.full[3], g_gen5a.full[4], g_gen5a.full[5], g_gen5a.full[6], g_gen5a.full[7]);
+#if defined(DLLEQ_SOLIDS)
+    std::fprintf(stderr, "solids rays %ld blocked %ld wrong %ld hash %016llx\n", g_env.solidRays, g_env.solidHits, g_env.solidWrong, static_cast<unsigned long long>(g_env.solidHash));
+#endif
     std::fprintf(stderr, "list5a cases %ld wrong %ld\n", g_env.lists, g_env.listWrong);
 #endif
 #if defined(DLLEQ_DECIDE6N)

@@ -5,8 +5,10 @@
 // In a G5a tree the same queries run on Env::KernelViewOf's view with lists carved at EnvCapsFor (stderr: view5a ... mismatches 0 refused 0), again
 // with lists too small, where a query may only refuse or give the same answer (stderr: overflow5a ... wrong 0), and kernel/KList.h's functions
 // run against the standard ones (stderr: list5a ... wrong 0).
+// RC-S3 (a tree with kernel/KSolids.h): random shapes placed over the mesh, the DLL's builder over them, and rays with SightTuning::solids on Env::View, on
+// ViewK and against every row in turn (stderr: solids ... wrong 0, and a hash that both compilers must share). Drawn apart: the base tree's stream does not shift.
 struct EnvCounts { long cases = 0, invalid = 0, rays = 0, blocked = 0, paths = 0, found = 0, walks = 0, stopped = 0, drops = 0, crossings = 0,
-                   viewed = 0, mismatch = 0, refused = 0, tight = 0, tightRefused = 0, tightWrong = 0, lists = 0, listWrong = 0; } g_env;
+                   viewed = 0, mismatch = 0, refused = 0, tight = 0, tightRefused = 0, tightWrong = 0, lists = 0, listWrong = 0, solidRays = 0, solidHits = 0, solidWrong = 0; std::uint64_t solidHash = 1469598103934665603ull; } g_env;
 
 std::uint64_t g_s5k = 0x510E527FADE682D1ull;   // the draws only a G5a tree makes: the base tree's stream must not shift
 int Rk(int n) { std::swap(g_s, g_s5k); const int r = Ri(n); std::swap(g_s, g_s5k); return r; }
@@ -122,6 +124,32 @@ void ListProbe() {   // kernel/KList.h against the standard algorithms, over row
     }
     if (!ok) ++g_env.listWrong;
 }
+#if __has_include("iaus/kernel/KSolids.h")
+#define DLLEQ_SOLIDS 1
+std::uint64_t g_sSolid = 0x1F83D9ABFB41BD6Bull;   // its own draws
+void SolidCase(const Env::View& v, float w, float h) {
+    std::swap(g_s, g_sSolid); struct Back { ~Back() { std::swap(g_s, g_sSolid); } } back;
+    std::vector<Env::Vec3> verts; std::vector<Env::SolidTri> tris; const int n = 1 + Ri(40);
+    for (int i = 0; i < n; ++i) { Env::SolidTri t; const bool flat = Ri(3) == 0; const float z = U01() * 200.0f; for (std::uint32_t k = 0; k < 3; ++k) { t.v[k] = static_cast<std::uint32_t>(verts.size()); verts.push_back({ (U01() - 0.5f) * 300.0f, (U01() - 0.5f) * 300.0f, flat ? z : U01() * 200.0f }); } t.layer = Ri(3) ? 1u : static_cast<std::uint32_t>(Ri(64)); tris.push_back(t); }
+    if (Ri(6) == 0) tris[0].v[2] = tris[0].v[1];   // degenerate
+    const Env::SolidShape shape{ verts, tris }; std::vector<Env::SolidPlaced> placed(static_cast<std::size_t>(1 + Ri(6)));
+    for (Env::SolidPlaced& p : placed) { p.pos = { U01() * w, U01() * h, U01() * 200.0f }; if (Ri(3)) p.rot = { (U01() - 0.5f) * 6.0f, (U01() - 0.5f) * 6.0f, (U01() - 0.5f) * 6.0f }; p.scale = Ri(2) ? 1.0f : 0.3f + U01() * 2.0f; }
+    std::vector<float> land; Env::SolidLandCell cell; if (Ri(3) == 0) { for (int i = 0; i < 33 * 33; ++i) land.push_back(U01() * 60.0f - 30.0f); cell.h = land; cell.quadHide = static_cast<std::uint8_t>(Ri(16)); cell.parentLand = Ri(5) == 0; }
+    Env::Solids s; const bool built = Env::BuildSolids(s, { { &shape, 1 }, placed, { &cell, land.empty() ? 0u : 1u } }); Env::View o = v; o.solids = &s; if (!built || Env::Invalid(o)) { ++g_env.solidWrong; return; }
+    const auto word = [](std::uint32_t x) { g_env.solidHash = (g_env.solidHash ^ x) * 1099511628211ull; }; for (const Env::SolidRow& r : s.rows) { word(K::Bits(r.a.x)); word(K::Bits(r.b.y)); word(K::Bits(r.c.z)); word(r.what); } for (const Env::SolidNode& r : s.nodes) { word(r.at); word(r.count); word(K::Bits(r.lo[0])); word(K::Bits(r.hi[2])); }
+    static Env::Scratch scratch; const Env::ViewK k = Env::KernelViewOf(o); Env::SightTuning t; t.solids = true;
+    for (int i = 0; i < 12; ++i) {
+        const auto pt = [&] { return Env::Vec3{ U01() * w * 1.4f - 0.2f * w, U01() * h * 1.4f - 0.2f * h, U01() * 400.0f - 60.0f }; }; Env::Vec3 a = pt(), b = pt(); if (Ri(9) == 0) b.z = a.z; if (Ri(9) == 0) b.x = a.x; if (Ri(60) == 0) a = verts[0]; if (Ri(60) == 0) b.y = std::numeric_limits<float>::quiet_NaN(); const float margin = Ri(2) ? 48.0f : 0.0f;
+        scratch.solidDeep = false; const Env::Sight x = Env::CastRay(o, a, b, scratch, t, margin); static std::vector<Env::WallCross> room; room.resize(static_cast<std::size_t>(k.crossCap) + 1); Env::ScratchK sk; sk.cross = MFO::Kern::SpanVec<Env::WallCross>(room.data(), k.crossCap); Env::Sight y; const bool good = Env::q::TryCastRay(k, a, b, sk, y, t, margin);
+        ++g_env.solidRays; g_env.solidHits += !x.clear; word(static_cast<std::uint32_t>(x.by)); word(K::Bits(x.t));
+        if (!good || scratch.solidDeep || x.clear != y.clear || x.by != y.by || K::Bits(x.t) != K::Bits(y.t)) ++g_env.solidWrong;
+        // every row in turn, at the margin's own place on the ray (CastRay's formula)
+        const float dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z, len = K::Sqrt(dx * dx + dy * dy + dz * dz), tEnd = margin > 0.0f && len > 1e-3f ? 1.0f - margin / len : 1.0f; if (!K::IsFinite(len)) continue;
+        Env::SolidHit h1, h2; const Env::q::SolidRay r = Env::q::SolidRayOf(a, b, tEnd); for (std::size_t j = 0; j < s.rows.size(); ++j) { float at; if (Env::q::HitsRow(r, s.rows[j], at) && (h2.row < 0 || at < h2.t)) { h2.t = at; h2.row = static_cast<std::int32_t>(j); } }
+        Env::SolidStack st; const bool near = Env::NearestSolid(k.solids, a, b, tEnd, st, h1); if (near != (h2.row >= 0) || h1.row != h2.row || K::Bits(h1.t) != K::Bits(h2.t) || Env::AnySolid(k.solids, a, b, tEnd, st) != near || st.full) ++g_env.solidWrong;
+    }
+}
+#endif
 struct Mem { std::vector<Env::Vec3> bytes; unsigned char* At() { const auto p = reinterpret_cast<std::uintptr_t>(bytes.data()); return reinterpret_cast<unsigned char*>((p + 15) / 16 * 16); } };
 // caps -> scratch and path over m
 void Carve(Mem& m, const Env::EnvCaps& caps, Env::ScratchK& s, Env::PathK& p) {
@@ -142,6 +170,9 @@ void EnvCase() {
     if (Ri(20) == 0) scratch.gen = 0xFFFFFFFFu;   // the generation wraps: every mark is cleared
 #if defined(DLLEQ_ENV5A)
     ListProbe();
+#if defined(DLLEQ_SOLIDS)
+    SolidCase(v, m.w, m.h);
+#endif
     const Env::ViewK vk = Env::KernelViewOf(v); const Env::EnvCaps caps = Env::EnvCapsFor(static_cast<int>(m.tris.size()), vk.crossCap);
     Mem mem, small; Env::ScratchK sk; Env::PathK pk; Carve(mem, caps, sk, pk); const Env::ViewK& kv = vk;
     const auto same = [](const Rec& a, const Rec& b) { ++g_env.viewed; if (a != b) ++g_env.mismatch; };

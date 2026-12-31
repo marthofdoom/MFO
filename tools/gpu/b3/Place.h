@@ -21,7 +21,7 @@ namespace B3 {
         const float* rad = nullptr;                                       // centre to its farthest corner
         const WallF* wf = nullptr; const TriF* tf = nullptr; const MeshF* mf = nullptr; i32 n = 0;
     };
-    struct PlaceD { Tables T; EQ::ViewK v; i32 shut = 0; };              // shut: a door that is not open stands here
+    struct PlaceD { Tables T; EQ::ViewK v; i32 shut = 0, solid = 0; };   // shut: a door that is not open stands here. solid: a look asks the real shapes (v.solids)
 
     MFO_HD inline float D3(const V3& a, const V3& b) { return spots::Dist(a, b); }
     MFO_HD inline V3 MidOf(const MeshF& m, int k) { return spots::Mid(k == 0 ? m.p[0] : k == 1 ? m.p[1] : m.p[2], k == 0 ? m.p[1] : k == 1 ? m.p[2] : m.p[0]); }
@@ -39,17 +39,20 @@ namespace B3 {
     MFO_HD inline float WalkToP(const PlaceD& p, const Src& s, const V3& own, i32 tri, const V3& to, float radius) {   // MovePass WalkTo: < 0 = beyond his gather
         if (tri == s.tri) return D3(own, to); const float d = WalkFrom(p, s, tri); return d <= radius ? d + D3(p.v.cen[static_cast<std::size_t>(tri)], to) : -1.0f; }
 
-    // THE RAY: Env::CastRay's answer (doors, walls, faces, the mesh itself) over the flat rows. ct: kC numbers of the caller's (shared memory on the card), a wall
+    // THE RAY: Env::CastRay's answer (doors, walls, faces, the mesh itself) over the flat rows. ct: kRayMem numbers of the caller's (shared memory on the card), a wall
     // crossing each, negative = he leaves the mesh there. false in `whole` = more crossings than that
     inline constexpr int kC = 24;
+    inline constexpr int kRayMem = static_cast<int>(sizeof(EQ::SolidStack) / sizeof(float));   // what a look needs of ct: kC crossings, or the walk over the real shapes (p.solid)
+    static_assert(kRayMem >= kC && sizeof(EQ::SolidStack) % sizeof(float) == 0 && alignof(EQ::SolidStack) <= alignof(float));
     MFO_HD inline bool RayFlat(const PlaceD& p, const V3& a, const V3& b, float* ct, bool& whole) {
-        using EQ::q::Cross2; const EQ::SightTuning& S = EQ::kSightTuning; const auto& g = p.v.grid; if (g.nx <= 0) return true;
+        using EQ::q::Cross2; const EQ::SightTuning& S = EQ::kSightTuning; const auto& g = p.v.grid; if (g.nx <= 0 && !p.solid) return true;
         const float dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z, len2d = K::Hypot(dx, dy), len3 = K::Sqrt(dx * dx + dy * dy + dz * dz), tEnd = len3 > 1e-3f ? 1.0f - 48.0f / len3 : 1.0f;
         if (p.shut) for (const EQ::Door& d : p.v.doors) { if (d.state == EQ::DoorState::Open || d.tri < 0) continue;
             if (d.leaf) { const float ex = d.bx - d.ax, ey = d.by - d.ay, den = Cross2(dx, dy, ex, ey); if (K::Abs(den) < 1e-9f) continue; const float t = Cross2(d.ax - a.x, d.ay - a.y, ex, ey) / den, u = Cross2(d.ax - a.x, d.ay - a.y, dx, dy) / den;
                 if (t > 0.0f && t < tEnd && u >= 0.0f && u <= 1.0f) { const float rz = a.z + t * dz; if (rz >= d.z0 - S.wallBelow && rz <= d.z1) return false; } continue; }
             const MeshF& M = p.T.mf[d.tri]; bool hit = false; const auto edge = [&](const V3& q, const V3& r) { const float ex = r.x - q.x, ey = r.y - q.y, den = Cross2(dx, dy, ex, ey); if (K::Abs(den) < 1e-9f) return; const float t = Cross2(q.x - a.x, q.y - a.y, ex, ey) / den, u = Cross2(q.x - a.x, q.y - a.y, dx, dy) / den;
                 if (t <= 0.0f || t >= tEnd || u < 0.0f || u > 1.0f) return; const float ez = q.z + u * (r.z - q.z), rz = a.z + t * dz; hit = hit || (rz >= ez - S.wallBelow && rz <= ez + S.wallH); }; edge(M.p[0], M.p[1]); edge(M.p[1], M.p[2]); edge(M.p[2], M.p[0]); if (hit) return false; }
+        if (p.solid) { EQ::SolidStack& k = *reinterpret_cast<EQ::SolidStack*>(ct); k.full = false; const bool hit = EQ::AnySolid(p.v.solids, a, b, tEnd, k); if (k.full) whole = false; return !hit; }
         if (len2d > 1e-3f && !p.v.walls.empty()) { int n = 0; bool face = false, leaves = false;
             EQ::q::WalkCells(g, a.x, a.y, b.x, b.y, [&](int c) { const u32 e = g.wallStart[static_cast<std::size_t>(c) + 1]; for (u32 i = g.wallStart[static_cast<std::size_t>(c)]; i < e; ++i) { const WallF& w = p.T.wf[i]; const float den = Cross2(dx, dy, w.ex, w.ey); if (K::Abs(den) < 1e-9f) continue; const float t = Cross2(w.ax - a.x, w.ay - a.y, w.ex, w.ey) / den; if (t <= 0.0f || t >= tEnd) continue; const float u = Cross2(w.ax - a.x, w.ay - a.y, dx, dy) / den; if (u < 0.0f || u > 1.0f) continue;
                     const float ez = w.az + u * w.dz, rz = a.z + t * dz; if (rz < ez + w.lo || rz > ez + w.hi) continue; if (w.face) { face = true; return true; } const bool out = Cross2(w.ex, w.ey, dx, dy) < 0.0f; leaves = leaves || out; if (n < kC) ct[n++] = out ? -t : t; else whole = false; } return false; });
