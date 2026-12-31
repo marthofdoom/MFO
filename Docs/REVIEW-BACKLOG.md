@@ -5628,3 +5628,11 @@ Fix: remember where the flight began. After the flee distance (2048 inside, 4096
 ### MFO-B1222 SEV-5 three small points of the foe rules. WITH B1219
 "F4 iaus-sim-v4.md 42.6 bold line "no wrong input" stands beside "One input was wrong"; the ablation is one seed of 60 fights, without errors. Call it the likely cause." "F5 FoeAi.h:249 FoeBlowSec leaves out the second roll of foeAttackPick and the closed window. Name it in the comment." "F6 World.h:1396 stamps hitFrameAt for followers' casts too, and nothing ever reads it for them: two rollouts that differ only in when somebody last cast no longer count as merged. No fight changes. Fix: stamp only for OwnAi."
 **CLOSED feat/foe-mix, 2026-12-30:** F4 the bold line says likely cause, one seed, no errors. F5 the comment names both. F6 `Resolve` stamps for `OwnAi` only, blows, shots and casts alike, with a row.
+
+## The mix of enemy behaviours (feat/foe-mix, 2026-12-30, raised by its author; everything off)
+
+### MFO-B1227 SEV-4 a round does not read the results by behaviour. BEFORE foeMix IS SWITCHED ON IN A ROUND
+`tune_driver.py` takes SEED, SWITCH, PARTY and GEARX lines and leaves the `WAY` lines and `foe_ways` alone, so a table that wins on the mean and loses against one behaviour is not seen. The round's judge has to read them. Compare behaviours by forced runs on the same seeds: inside one drawn run the rows are different fights and far noisier (iaus-sim-v4.md 43.5).
+
+### MFO-B1228 SEV-4 every share and value of foeMix is a placeholder. AT the switch-on: marth's choice
+`FoeMix.h kFoeWays`: engine 50 % on each axis, spread 15 %, eagerness x0.75 and x1.25, the held out one. Chosen, not measured. The mix makes fights a little easier than the engine's rules (LoreRim +2.3 J, 0.8), nearly all of it from `pick-spread`.

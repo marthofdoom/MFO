@@ -3804,3 +3804,32 @@ One table, `FoeMix.h kFoeWays`; `--foe-rules` prints it. Three axes, drawn apart
 ### 43.4 The results by behaviour
 
 A run with `foeMix=on` prints behind its headline `HOW THE FOES FOUGHT`: per behaviour the fights, J, party wins and player dead, each with its standard error over the fights. `--seeds` adds one `WAY` line a seed and behaviour, so two arms can be paired. The results file has `foe_ways`, only then. Every fight counts once in each axis, so the rows of two axes are the same fights cut twice. The rows of one axis are different fights: the difference between two of them is noisier than between two forced runs on the same seeds.
+
+### 43.5 A small look
+
+Played, 16 seeds (9401 to 9416) of 60 fights a list: natural fights with the three classless cells, all eight rules on `engine`, the command line of 41.4. Each arm forces one behaviour on every fight, `off` is the engine without `foeMix`, `drawn` is the mix. In brackets the difference from `off`, seed by seed, and its standard error.
+
+| Arm | LoreRim: J | party wins % | Tuxborn: J | party wins % | Vanilla: J | party wins % |
+|---|---|---|---|---|---|---|
+| off | 80.1 | 64.1 | 106.2 | 80.5 | 125.1 | 92.8 |
+| drawn | 82.4 [+2.3 (0.8)] | 65.5 [+1.5 (0.6)] | 108.6 [+2.4 (1.4)] | 82.2 [+1.7 (1.0)] | 126.4 [+1.3 (0.7)] | 93.5 [+0.7 (0.5)] |
+| hold-none | 79.9 [-0.2 (0.3)] | 64.0 [-0.1 (0.2)] | 106.0 [-0.2 (0.4)] | 80.4 [-0.1 (0.3)] | 122.6 [-2.5 (0.8)] | 91.0 [-1.8 (0.5)] |
+| hold-all | 80.4 [+0.3 (0.2)] | 64.3 [+0.2 (0.1)] | 107.0 [+0.8 (0.4)] | 81.0 [+0.5 (0.3)] | 126.1 [+1.0 (0.5)] | 93.4 [+0.6 (0.4)] |
+| pick-spread | 85.6 [+5.5 (1.1)] | 67.8 [+3.8 (0.8)] | 109.9 [+3.7 (1.8)] | 83.1 [+2.6 (1.2)] | 126.7 [+1.6 (0.9)] | 93.7 [+0.9 (0.6)] |
+| eager-low | 80.2 [+0.1 (0.6)] | 64.1 [-0.0 (0.5)] | 110.1 [+3.9 (1.1)] | 83.3 [+2.8 (0.7)] | 125.2 [+0.1 (0.6)] | 92.8 [-0.0 (0.5)] |
+| eager-high | 80.4 [+0.3 (0.5)] | 64.2 [+0.1 (0.4)] | 106.2 [-0.0 (0.8)] | 80.6 [+0.1 (0.6)] | 124.6 [-0.5 (0.6)] | 92.5 [-0.3 (0.4)] |
+| pick-weakest (held out) | 82.6 [+2.5 (1.0)] | 65.9 [+1.9 (0.8)] | 103.0 [-3.2 (1.6)] | 78.5 [-2.0 (1.1)] | 125.3 [+0.2 (1.1)] | 92.9 [+0.1 (0.8)] |
+
+- **The spread target choice makes fights easier for the party** on LoreRim by five standard errors, on the other two by about two. The mix as a whole is a little easier than the engine's rules, on LoreRim by three.
+- **Holding back and eagerness move little.** Two of twelve differences in J are past three standard errors: `hold-none` on Vanilla, `eager-low` on Tuxborn. Neither shows on the other lists.
+- **The table inside one drawn run is far noisier than this one.** On LoreRim it puts `hold-all` 11 points over `hold-engine`; forced on the same seeds the difference is 0.3. Its rows are different fights. To compare two behaviours, force them.
+- Not looked at: the classes, other seeds, what a tuned table would do.
+
+### 43.6 Tests
+
+- **Ran on the last code:** `--ship-test` 219 rows, 0 failed, in lab and in game mode (17 new). `--foe-golden` 0 differ. `proof.sh` against main `2ae3d3cc`: 74 jobs at 1 and 8 threads, 0 differences (every rule `lab`, `foeMix` off). It and the suites below ran one commit earlier, before a change of one test row.
+- **Ran, `foeMix` on:** 1 against 8 threads on LoreRim and Tuxborn, the metric sheet, the seeds and the `WAY` lines equal. `--foe-way engine` equals the engine's rules without `foeMix` on all three lists, 5591 to 5607 metric lines.
+- **Ran:** the command-line suite, `test_ship.py`, `test_tune_driver.py`, `test_mode_accept.py`, `test_gear_round.py`, `live/test_live.py` (1 skip), the harness.
+- **Planted faults: 36 of 36 of this slice red, 29 of 29 of 42.4's flight, window and band faults still red.** The first run of the 36 showed three green ones and one that did not build: three plants were at fault (planted anew), and one row could not see a blow, because the next man stood out of reach (he stands beside him now).
+- **`test_ship.py`: 5 more plants, 4 red.** The green one is `hold-engine` played as `hold-none`: the built-in fights of that test never show who holds back. The row in `--ship-test` asks for it.
+- **Not built:** `tools/gpu`. Its refusal is read, not run.
