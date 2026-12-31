@@ -17,7 +17,7 @@
 
 namespace MFO::Iaus::MoveDump {
 
-    inline constexpr int kVersion = 6;
+    inline constexpr int kVersion = 7;
 
     struct Mesh {   // a View that owns its arrays
         std::vector<Env::Vec3> verts; std::vector<Env::Tri> tris; std::vector<Env::Door> doors; std::vector<Env::Wall> walls; std::vector<std::uint32_t> walk, weak; Env::Grid grid;

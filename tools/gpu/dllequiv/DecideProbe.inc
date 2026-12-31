@@ -17,7 +17,7 @@ void RecDecision(const D& d, std::vector<std::uint32_t>& out) {
     const auto F = [&](float v) { std::uint32_t u; std::memcpy(&u, &v, 4); out.push_back(u); };
     const auto V = [&](std::size_t v) { out.push_back(static_cast<std::uint32_t>(v)); };
     V(static_cast<std::size_t>(d.verdict)); V(d.newDecision); V(d.rolled); F(d.roll); V(d.proposedEpoch); V(d.generated); V(d.evaluated); V(d.vetoed); V(d.pruned); V(d.overCap);
-    V(d.buffCapped); for (std::size_t i = 0; i < kCons; ++i) V(d.vetoByCons[i]);
+    V(d.buffCapped); for (int i = 0; i < g_cons; ++i) V(d.vetoByCons[i]);
     V(d.badFacts); V(static_cast<std::size_t>(d.firstBadFact)); F(d.bestHeal); V(d.rapportRank);
     V(static_cast<std::size_t>(d.ranked.size())); for (const Scored& s : d.ranked) { V(s.idx); F(s.score); F(s.base); F(s.focus); V(s.running); }
     V(static_cast<std::size_t>(d.order.size())); for (const Step& s : d.order) { V(s.idx); V(static_cast<std::size_t>(s.rank)); V(s.epoch); V(s.running); }
@@ -122,7 +122,7 @@ void CheckDecide(const Mind& m, const std::vector<Candidate>& cands, const Profi
 void DecideCase(const Tuning& a_base) {
     Tuning t = a_base; const bool twins = Ri(8) == 0;
     for (auto& sh : t.sharp) if (Ri(2) == 0) { sh.k = Ri(8); sh.floor = 0.5f + U01() * 0.5f; sh.tau = Ri(3) == 0 ? 0.0f : U01() * 0.2f; }
-    for (std::size_t i = 0; i < kFamilies; ++i) if (Ri(3) == 0) t.actionWeight[i] = Ri(12) == 0 ? 0.0f : U01() * 2.5f;
+    for (int i = 0; i < g_fam; ++i) if (Ri(3) == 0) t.actionWeight[i] = Ri(12) == 0 ? 0.0f : U01() * 2.5f;
     if (Ri(2) == 0) t.tieEps = Ri(5) == 0 ? 0.0f : U01() * 0.05f;   // 0: no cluster, the rank order's own key decides
     if (Ri(2) == 0) t.actFloor = U01() * 0.3f;
     if (Ri(2) == 0) t.momentum = 1.0f + U01();
@@ -134,14 +134,14 @@ void DecideCase(const Tuning& a_base) {
     if (Ri(2) == 0) t.spotActionMomentum = 0.5f + U01() * 1.5f;
     if (Ri(6) == 0) t.maxCandidates = Ri(60) - 5;
     Profile p;
-    for (auto& v : p.family) if (Ri(3) == 0) v = 0.5f + U01();
-    if (Ri(2) == 0) p.weights.push_back({ static_cast<Family>(Ri(static_cast<int>(kFamilies))), static_cast<Cons>(Ri(static_cast<int>(kCons))), U01() * 3.0f });
+    for (int i = 0; i < g_fam; ++i) if (Ri(3) == 0) p.family[i] = 0.5f + U01();
+    if (Ri(2) == 0) p.weights.push_back({ RandFam(), RandCons(), U01() * 3.0f });
     const int n = Ri(6) == 0 ? Ri(4) : 1 + Ri(Ri(6) == 0 ? 150 : 50);
     const bool lit = Ri(2) == 0, plain = Ri(3) != 0, wild = Ri(8) == 0;   // lights on the board; facts that mostly pass; a light that may be a heal or a ward (MFO-B993)
     std::vector<Candidate> cands(static_cast<std::size_t>(n));
     int at = 0;
     for (Candidate& c : cands) {
-        c.family = static_cast<Family>(Ri(static_cast<int>(kFamilies)));
+        c.family = RandFam();
         const Family so[] = { Family::CastOffense, Family::CastHeal, Family::CastBuff, Family::CastWard };
         c.scrollOf = so[Ri(4)];
         c.school = static_cast<std::int8_t>(Ri(7) - 1);

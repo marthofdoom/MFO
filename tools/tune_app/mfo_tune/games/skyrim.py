@@ -170,7 +170,8 @@ class Skyrim:
             "cast_heal": "heals", "cast_buff": "casts a strengthening spell", "cast_summon": "summons", "cast_ward": "raises a ward",
             "use_scroll": "uses a scroll", "exploit": "goes after a weak point", "regroup": "goes back to the group", "give_ground": "gives ground",
             "block": "blocks", "bash": "bashes", "disengage": "breaks off a fight", "back_off": "backs away", "step": "steps aside",
-            "drink_buff": "drinks a strengthening potion", "decast": "stops a spell early"}
+            "drink_buff": "drinks a strengthening potion", "decast": "stops a spell early",
+            "sidestep": "steps out of a foe's way and keeps shooting"}
     reasons = {"range": "how far away the foe is", "los": "whether he can see the foe", "threat": "how dangerous the foe is",
                "on_me": "whether he is being attacked", "on_player_retired": "an old setting that looks at nobody", "on_companion": "whether a companion is being attacked",
                "companion_target": "who a companion is fighting", "current_target": "who he is already fighting", "finish": "a foe he can finish off",
@@ -180,7 +181,10 @@ class Skyrim:
                "in_melee": "being in close combat", "ranged_dist": "distance, with a bow", "melee_dist": "distance, with a blade",
                "ammo": "arrows left", "need": "how much it is needed", "danger": "how much danger he is in", "damage": "the damage it does",
                "mortal_danger": "a risk of dying", "outnumbered": "being outnumbered", "foe_stronger": "a stronger foe",
-               "foe_blocking": "a foe that is blocking", "player_dying": "you being near death"}
+               "foe_blocking": "a foe that is blocking", "player_dying": "you being near death",
+               "sidestep_strike": "how soon the foe can hit him", "sidestep_room": "how much room there is beside him", "sidestep_hp": "his own health",
+               "sidestep_shot": "how many shots the foe still needs", "sidestep_swing": "a blow already coming at him", "sidestep_foes": "how many foes are on him",
+               "sidestep_friend": "a friend near the foe", "sidestep_missed": "whether his last side step helped"}
 
     # one line for each potion rule a round searches (native/iaus/kernel/KWorth.h WorthTable; the driver's WORTH_KNOBS); results.sentence reads it
     potion_rules = {"ratioCap": "How much stronger than him a foe must be to count in full", "pressureFull": "How much opposition makes a hard fight",

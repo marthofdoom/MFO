@@ -47,6 +47,8 @@ namespace MoveTwin {
         else if constexpr (sizeof(T) == 8) { const std::uint64_t b = static_cast<std::uint64_t>(x); s.Word(static_cast<std::uint32_t>(b)); s.Word(static_cast<std::uint32_t>(b >> 32)); }
         else s.Word(static_cast<std::uint32_t>(x));
     }
+    // a family's kCount is 0xFE: its number is not the same in two trees (K1)
+    template <class S> MFO_HD inline void W(S& s, Family f) { s.Word(f == Family::kCount ? 0xFEu : static_cast<std::uint32_t>(f)); }
     template <class S, class A, class... R> MFO_HD inline void Ws(S& s, const A& a, const R&... r) { W(s, a); (W(s, r), ...); }
     template <class S> MFO_HD inline void W(S& s, const Env::Vec3& p) { Ws(s, p.x, p.y, p.z); }
     template <class S, class T, std::size_t N> MFO_HD inline void W(S& s, const std::array<T, N>& a) { for (const T& x : a) W(s, x); }
@@ -59,7 +61,7 @@ namespace MoveTwin {
     template <class S> MFO_HD inline void W(S& s, const MV::PathFact& f) { Ws(s, f.reachable, f.length, f.climb, f.drop, f.from, f.at, f.nAt, f.portals, f.nPortals, f.via, f.nVia, f.narrow); }
     template <class S> MFO_HD inline void W(S& s, const MV::PathKey& k) { Ws(s, k.who, k.fromTri, k.to, k.toTri, k.actor); }
     template <class S> MFO_HD inline void W(S& s, const MV::RayAsk& a) { Ws(s, a.spot, a.p, a.viewer, a.t, a.viewerAt, a.viewerTri); }
-    template <class S> MFO_HD inline void W(S& s, const MV::MoveOrder& o) { Ws(s, o.mode, o.p, o.tri, o.leashR, o.arriveR, o.flags, o.target, o.gen); }
+    template <class S> MFO_HD inline void W(S& s, const MV::MoveOrder& o) { Ws(s, o.mode, o.p, o.tri, o.leashR, o.arriveR, o.flags & 0x7FFFFFFFu, o.target, o.gen); }   // K1: without kOrderLeashFree, which a base tree does not set (SidestepProbe.inc checks it)
     template <class S> MFO_HD inline void W(S& s, const MV::Commit& c) { Ws(s, c.on, c.key, c.p, c.tri, c.kinds, c.act, c.held, c.at); }
     template <class S> MFO_HD inline void W(S& s, const MV::Member& m) {
         Ws(s, m.id, m.p, m.tri, m.ageSec, m.decides, m.top, m.nTop, m.classId, m.kinds, m.who, m.speed, m.anchor, m.leash, m.anchorVel, m.anchorMoves, m.wantsDark, m.sneakSkill, m.invisible);

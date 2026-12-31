@@ -11,7 +11,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 MSVC_BIN="${MSVC_BIN:-/mnt/gaming/modlists/Projects/_toolchains/msvc/bin/x64}"
 mkdir -p "$OUT"; OUT="$(cd "$OUT" && pwd)"
 python3 -I "$HERE/gen_fill.py" "$TREE/native" "$OUT/fill.inc" > "$OUT/fill.sig"
-cp "$HERE/fuzz.cpp" "$HERE/ViewOf.h" "$HERE/EnvProbe.inc" "$HERE/GenProbe.inc" "$HERE/DecideProbe.inc" "$HERE/SpotProbe.inc" "$HERE/LearnProbe.inc" "$HERE/MoveProbe.inc" "$HERE/MoveTwin.h" "$OUT/"   # G4b: ViewOf.h (used only where the tree has kernel/KSnap.h)
+cp "$HERE/fuzz.cpp" "$HERE/ViewOf.h" "$HERE/EnvProbe.inc" "$HERE/GenProbe.inc" "$HERE/DecideProbe.inc" "$HERE/SpotProbe.inc" "$HERE/LearnProbe.inc" "$HERE/MoveProbe.inc" "$HERE/MoveTwin.h" "$HERE/SidestepProbe.inc" "$OUT/"   # G4b: ViewOf.h (used only where the tree has kernel/KSnap.h)
 SRCS=()
 for f in Curves Catalogue Score Decide Explain SpellWorth Generate EnvQuery PathSearch EnvTrust Spots MovePass; do SRCS+=("$TREE/native/iaus/$f.cpp"); done   # G4c2: + Generate, G5a: + EnvQuery, PathSearch, G5b: + EnvTrust, Spots, G5c: + MovePass
 CPU=(taskset -c "${CPUS:-0-7}" nice -n 19)
@@ -24,4 +24,4 @@ case "$CC" in
         "${CPU[@]}" g++ -std=c++23 -O2 -DMFO_K_STD=1 -DMFO_SORT_CHECK=1 -I "$TREE/native" -I "$OUT" "${SRCS[@]}" "$OUT/fuzz.cpp" -o "$OUT/fuzz" > "$OUT/build.log" 2>&1 || { tail -20 "$OUT/build.log"; exit 1; } ;;
     *) echo "build.sh: msvc or gxx" >&2; exit 2 ;;
 esac
-cat "$OUT/fill.sig"
+cat "$OUT/fill.sig" "$OUT/fill_new.sig"

@@ -18,8 +18,9 @@ void CheckGen5a(const MFO::Iaus::Kernel::SnapView& v, const ClassGate& g, const 
     static std::vector<double> mem;
     {   // every generator inside its own term (CapsFor's sum could hide a short one behind another's slack)
         const KN::GenTerms m = KN::GenTermsOf(KN::GenShapeOf(v)); const auto n = [&](std::initializer_list<Family> l) { int k = 0; for (const Family f : l) k += real.perFamily[static_cast<std::size_t>(f)]; return k; };
+        int newer = 0; for (std::size_t f = kFam0; f < kFamilies; ++f) newer += real.perFamily[f];   // K1: the sidestep, in the guards' term
         using enum Family; int casts = static_cast<int>(real.actions.size());
-        const int got[7] = { n({ Attack, PowerAttack, Taunt, Retreat }), n({ Sneak, Step }), n({ Regroup }), n({ GiveGround, Disengage, BackOff, Block, Bash }), n({ Decast }),
+        const int got[7] = { n({ Attack, PowerAttack, Taunt, Retreat }), n({ Sneak, Step }), n({ Regroup }), n({ GiveGround, Disengage, BackOff, Block, Bash }) + newer, n({ Decast }),
                              n({ DrinkHealth, DrinkStamina, DrinkMagicka }), n({ DrinkBuff }) }, room[7] = { m.swings, m.holds, m.regroups, m.guards, m.decasts, m.drinks, m.buffs };
         for (int i = 0; i < 7; ++i) { casts -= got[i]; if (got[i] > room[i]) ++g_gen5a.termWrong; if (got[i] == room[i] && room[i] > 0) ++g_gen5a.full[i]; }
         if (casts > m.casts) ++g_gen5a.termWrong; if (casts == m.casts && casts > 0) ++g_gen5a.full[7];

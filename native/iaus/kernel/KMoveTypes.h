@@ -186,11 +186,14 @@ namespace MFO::Iaus::Move {
     };
 
     // ── orders (iaus/MoveOrder.h) ──
-    struct OrderRow { SpotKind kind; MoveMode mode; bool pin; };   // pin: held at t.orderLeashPin instead of t.orderLeash
+    // MoveOrder::flags: go to the point, then fight FREE around it inside a leash (marth 12-13 Q1). For MFO's own executor (M4, K2): NOT a Harbinger flag
+    // (APMF_API.h MoveFlags count up from bit 0 and an unknown one is refused), so a sender takes it off. Orders sets it, and only under the strict cap.
+    inline constexpr std::uint32_t kOrderLeashFree = 1u << 31;
+    struct OrderRow { SpotKind kind; MoveMode mode; bool pin; bool leashFree = false; };   // pin: held at t.orderLeashPin instead of t.orderLeash. leashFree: kOrderLeashFree
     inline constexpr OrderRow kOrderRows[] = {
         { SpotKind::RetreatExit,  MoveMode::Disengage, false },
         { SpotKind::Kite,         MoveMode::Kite,      false },
-        { SpotKind::Regroup,      MoveMode::GoTo,      false },
+        { SpotKind::Regroup,      MoveMode::GoTo,      false, true },
         { SpotKind::Flank,        MoveMode::GoTo,      true  },
         { SpotKind::Cover,        MoveMode::Stand,     true  },
         { SpotKind::Chokepoint,   MoveMode::Stand,     true  },

@@ -283,6 +283,12 @@ struct SpellEntry {
         Sight sightEngine = Sight::Unknown; // the engine basis (a melee swing)
         float occludedSec = 0.0f;           // seconds the OWN ray has been Occluded without a break (0 = not; Tuning::occlusionHoldSec)
         float occludedSecEngine = 0.0f;     // the same for the ENGINE ray (sightEngine): what a melee swing's los reads
+        // K1, the sidestep (kernel/KSidestep.h). A FOE's; every default is "not read" and nothing in the DLL fills these yet (M3). An unread fact never scores: it
+        // is not a measured 0. handReach, faceX and faceY mean what they mean in Move::Foe (kernel/KMoveTypes.h): ONE reader fills both.
+        float closeSpeed = kInf;            // units a second it comes nearer to him, < 0 = it goes away. +inf = not read
+        float handReach = -1.0f;            // its blow, centre to centre, both bodies in it. < 0 = not read
+        float faceX = 0.0f, faceY = 0.0f;   // where it faces (unit). 0, 0 = not read
+        Tri   sidestepMissed = Tri::Unknown;   // his last sidestep from this foe made it miss (Yes) or not (No), this fight. Unknown = none yet, or not read
         std::vector<std::pair<int, float>> resists;   // (resist actor value, its value) for the book's elements
         [[nodiscard]] float Resist(int a_av) const { return Kernel::ResistOf(resists, a_av); }   // the one text: kernel/KSnap.h (MFO-B1003)
     };
@@ -363,6 +369,9 @@ struct SpellEntry {
         bool  moveAsk = false;            // a movement pass will read this lap's ranking (TopRanked): heals past their reach or round a corner are then kept apart as
                                           // MOVE-ONLY candidates (Generated::moveOnly), and a heal says its reach. false (the DLL until G2): not one is made
         bool  decastRoad = false;         // S4: a light of ours can be ended (the G6 Harbinger call). false (today): no Decast candidate is made
+        bool  sidestepRoad = false, sidestepPoint = false;   // K1: he can be sent one step aside, and a fresh point is known. The host keeps the point SHUT while he holds a place the
+                                          // pass marked as held (movement-plan.md 3.2: the kernel has no word for it). false (today): no Sidestep candidate is made
+        float sidestepRoom = -1.0f;       // units clear on the side of that point, < 0 = not read
 
         std::vector<SpellTargetNote> willWork;      // G10 answers for the pairs asked last lap (Unknown passes)
         std::vector<SpellTargetNote> liveStreams;   // (spell, recipient) with a live direct stream: answer = Yes

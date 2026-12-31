@@ -49,6 +49,7 @@ namespace MFO::Iaus {
         case Family::Step:         return "step";
         case Family::DrinkBuff:    return "drink_buff";
         case Family::Decast:       return "decast";
+        case Family::Sidestep:     return "sidestep";
         case Family::kCount:       break;
         }
         return "?";
@@ -88,6 +89,7 @@ namespace MFO::Iaus {
             "spot_portal_busy", "spot_serves", "spot_cover", "spot_region_trust", "spot_path_trust",
             "light_veto", "light_need", "light_rank", "self_light", "light_on_stealth", "spot_path_light",
             "hold_foes_on", "hold_contact_sec", "hold_foe_speed", "hold_foe_ranged", "hold_sight", "hold_cover", "hold_narrow", "hold_ally_front", "hold_player", "hold_kept",
+            "sidestep_strike", "sidestep_room", "sidestep_hp", "sidestep_shot", "sidestep_swing", "sidestep_foes", "sidestep_friend", "sidestep_missed",
         };
         static_assert(std::size(kNames) == kCons, "Cons names out of step with the enum");
         const auto i = static_cast<std::size_t>(c);
@@ -452,6 +454,25 @@ namespace MFO::Iaus {
                 at(Cons::HoldPlayer) = Piece(away);
                 at(Cons::HoldKept) = Lin(1.0f, 0.0f);   // x IS the factor (t.orderHoldMomentum)
             }
+            // SIDESTEP (K1). EVERY NUMBER IS A PLACEHOLDER: no measurement and no search stands behind one (K2's rounds set them, the Deck's F3 session their inputs).
+            // Each is the plainest shape that says the right thing. The family is generated behind Snapshot::sidestepRoad only, which nothing sets.
+            {
+                // seconds until the foe can strike: now or in a moment = step, far off = no reason to (veto from 4 s on)
+                static constexpr std::array<std::array<float, 2>, 4> strike{ { { 0.0f, 1.0f }, { 1.0f, 0.9f }, { 2.0f, 0.4f }, { 4.0f, 0.0f } } };
+                at(Cons::SidestepStrike) = Piece(strike);
+                // the clear share of the step: none = nowhere to go (veto)
+                static constexpr std::array<std::array<float, 2>, 3> room{ { { 0.0f, 0.0f }, { 0.5f, 0.5f }, { 1.0f, 1.0f } } };
+                at(Cons::SidestepRoom) = Piece(room);
+                at(Cons::SidestepHp) = Lin(-0.4f, 1.0f);   // unhurt 0.6, nearly down 1
+                // his shots until the foe is down: one = shoot, do not step
+                static constexpr std::array<std::array<float, 2>, 2> shots{ { { 1.0f, 0.4f }, { 3.0f, 1.0f } } };
+                at(Cons::SidestepShot) = Piece(shots);
+                at(Cons::SidestepSwing) = Bin(1.0f, 1.3f);
+                static constexpr std::array<std::array<float, 2>, 2> onHim{ { { 1.0f, 1.0f }, { 3.0f, 1.1f } } };
+                at(Cons::SidestepFoes) = Piece(onHim);
+                at(Cons::SidestepFriend) = Bin(1.0f, 1.1f);
+                at(Cons::SidestepMissed) = Bin(0.9f, 1.1f);   // the last one did not help = a little less eager
+            }
             at(Cons::BashNeed) = VetoBelow(Lin(1.0f, 0.0f), 0.05f);
             // regroup need: the largest of three reasons, see Input. Under 0.05 there is no reason: veto.
             at(Cons::RegroupNeed) = VetoBelow(Lin(1.0f, 0.0f), 0.05f);
@@ -496,6 +517,7 @@ namespace MFO::Iaus {
             aw(Family::BackOff, 1.0f);     // batch I, chosen: like the other moves, it has to be clearly worth it (the need's own veto and the hard cooldown pace it)
             aw(Family::Step, 1.197f);      // batch I item 5, chosen 0.9; tuning round 2026-11-12 (iaus-sim-v2 31.11 gates) 1.197: above the hold row it replaces (Sneak 0.6) and below a blow (a blow from stealth is generated at once when ready)
             aw(Family::Decast, 1.5f);      // PLACEHOLDER (S4): it is instant and free, and while it waits he is seen
+            aw(Family::Sidestep, 1.0f);    // PLACEHOLDER (K1): as the back-off, a move has to be clearly worth it
             aw(Family::DrinkBuff, 0.5f);   // PLACEHOLDER (feat/buff-potions): NOT from the sim, not hand-tuned. MEASURED (harness, lap one, Knight melee): a fortify
                                            // or resist candidate scores 0.500 against an Attack's 0.42 (weight 0.8), so on the first lap a buff potion CAN outrank a
                                            // blow; Generate.cpp gates fortify on the worth-the-gold rule (WorthTable::floor, feat/consumables; it replaced the old kBuffFortifyFoeRatio level rule). The sim / oracle search sets the real number.
@@ -531,6 +553,7 @@ namespace MFO::Iaus {
             { "t.noHealDrink", &Tuning::noHealDrink }, { "t.noHealRetreat", &Tuning::noHealRetreat }, { "t.emergencyHpHigh", &Tuning::emergencyHpHigh }, { "t.emergencyHpLow", &Tuning::emergencyHpLow },
             { "t.offClassBase", &Tuning::offClassBase }, { "t.groundCd", &Tuning::groundCooldownSec }, { "t.blockCd", &Tuning::blockCooldownSec }, { "t.bashCd", &Tuning::bashCooldownSec },
             { "t.backOffCd", &Tuning::backOffCooldownSec }, { "t.stepCd", &Tuning::stepCooldownSec }, { "t.regroupCd", &Tuning::regroupCooldownSec },
+            { "t.sidestepCd", &Tuning::sidestepCooldownSec }, { "t.sidestepStep", &Tuning::sidestepStep }, { "t.sidestepMaxSec", &Tuning::sidestepMaxSec },   // K1: PLACEHOLDERS
             { "t.concChannelSec", &Tuning::concChannelSec }, { "t.handRedrawSec", &Tuning::handRedrawSec },
             { "t.spellCastSec", &Tuning::spellCastSec }, { "t.dyingSelfHp", &Tuning::dyingSelfHp }, { "t.dyingAllyHp", &Tuning::dyingAllyHp }, { "t.dyingHitsToDown", &Tuning::dyingHitsToDown }, { "t.urgencyHitsDiv", &Tuning::urgencyHitsDiv }, { "t.grossWindowSec", &Tuning::grossWindowSec }, { "t.maxHitWindowSec", &Tuning::maxHitWindowSec }, { "t.burstWindowSec", &Tuning::burstWindowSec },   // 11-17g: game only until the sim mirror
              { "t.fireLineKeepSec", &Tuning::fireLineKeepSec },   // 11-17b: game only until the sim mirror   // 1dfcuabd22x: game only until the sim mirror (Fable sim batch)

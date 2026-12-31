@@ -166,7 +166,7 @@ MV::Member RandMember(const Mesh& m, std::uint32_t id, int foes, const Tuning& t
 }
 RankedAction RandAct(const std::vector<std::uint32_t>& ids) {
     RankedAction a; const Family some[] = { Family::Attack, Family::PowerAttack, Family::CastOffense, Family::CastHeal, Family::CastBuff, Family::CastControl, Family::Taunt, Family::Retreat, Family::GiveGround, Family::Scroll, Family::Block };
-    a.family = Ri(4) == 0 ? static_cast<Family>(Ri(static_cast<int>(kFamilies) + 1)) : some[Ri(11)]; const Family so[] = { Family::CastOffense, Family::CastHeal, Family::CastBuff, Family::CastWard }; a.scrollOf = so[Ri(4)];
+    a.family = Ri(4) == 0 ? FamAt(Ri(kFam0 + 1)) : some[Ri(11)]; const Family so[] = { Family::CastOffense, Family::CastHeal, Family::CastBuff, Family::CastWard }; a.scrollOf = so[Ri(4)];
     a.target = Ri(8) == 0 ? 0u : ids[static_cast<std::size_t>(Ri(static_cast<int>(ids.size())))]; a.reach = Ri(8) == 0 ? 0.0f : 80.0f + U01() * 1200.0f; a.melee = Ri(2) == 0; a.moveOnly = Ri(6) == 0; return a;
 }
 
@@ -175,7 +175,7 @@ void SpotCase(const Tuning& base) {
     Tuning t = base; ++g_spot.cases;
     if (Ri(2)) { t.spotExitU = 120.0f + U01() * 600.0f; t.spotPortalU = 80.0f + U01() * 300.0f; t.spotSplitArea = U01() * 40000.0f; t.spotPeelU = 100.0f + U01() * 400.0f; t.spotHighU = U01() * 200.0f; t.spotEyeU = 40.0f + U01() * 120.0f; t.spotPortalStandU = U01() * 200.0f; t.spotArriveU = U01() * 300.0f; }
     if (Ri(2)) { t.spotPinKinds = static_cast<float>(Ri(2)); t.orderHoldMomentum = 0.5f + U01() * 2.0f; t.orderLeashPin = U01() * 90.0f; t.lightNearU = 60.0f + U01() * 500.0f; t.lightStoreyU = U01() * 200.0f; t.lightMaxAgeSec = 2.0f + U01() * 30.0f; t.lightMinConf = U01() * 0.6f; }
-    for (std::size_t i = 0; i < kCons; ++i) if (Ri(8) == 0) t.curve[i] = RandomCurve();
+    for (std::size_t i = 0; i < kCons0; ++i) if (Ri(8) == 0) t.curve[i] = RandomCurve();
     const bool large = Ri(12) == 0, even = Ri(6) == 0;   // a large mesh fills the short walks' triangle budgets, an even one has equal walks
     if (large) t.spotExitU = Ri(3) == 0 ? t.spotExitU : 600.0f + U01() * 600.0f;
     TrustCase(); LightCase(t);
@@ -186,7 +186,7 @@ void SpotCase(const Tuning& base) {
     { Rec r; for (const auto& k : MV::kSpotKinds) { Put(r, k.kind); H(k.name, std::strlen(k.name)); Put(r, k.gen != nullptr); Put(r, k.check == nullptr ? 0 : k.check == &MV::CheckSight ? 1 : k.check == &MV::CheckCover ? 2 : 3); Put64(r, k.families); Put(r, k.needs); }
       const std::uint32_t kinds = static_cast<std::uint32_t>(Next()) & static_cast<std::uint32_t>(Next()) & 0x3FFFu; const auto& o = MV::OrderRowOf(kinds); Put(r, o.kind); Put(r, o.mode); Put(r, o.pin);
       ClassGate g; RandGate4c2(g); g.resolved = Ri(5) != 0; g.casterLine = Ri(2) == 0; g.weaponMelee = Ri(3) != 0; g.weaponBow = Ri(2) == 0; g.weaponCrossbow = Ri(3) == 0; g.weaponStaff = Ri(3) == 0; g.spellsOnClass = Ri(3) == 0; g.disengage = Ri(2) == 0; g.sneakClass = Ri(3) == 0; g.backOffPressed = Ri(3) == 0;
-      Put(r, MV::SpotKindsFor(g)); for (int f = 0; f <= static_cast<int>(kFamilies); ++f) Put(r, MV::IsMove(static_cast<Family>(f)));
+      Put(r, MV::SpotKindsFor(g)); for (int f = 0; f <= kFam0; ++f) Put(r, MV::IsMove(FamAt(f)));
       HashRec(r); }
     // the small plain rows' own functions: a list of offers, one order against another, the keys
     { MV::Work w; for (int i = Ri(9); i > 0; --i) w.offers.push_back({ Ri(3), static_cast<std::uint32_t>(Ri(3)), static_cast<std::uint8_t>(Ri(3)), static_cast<std::uint32_t>(1 + Ri(99)) });
@@ -200,8 +200,8 @@ void SpotCase(const Tuning& base) {
         SpotFacts f; f.pathSec = Fact5b(12); f.pathExposedSec = Fact5b(6); f.climb = Fact5b(400); f.drop = Fact5b(400); f.sees = Tri5b(); f.fireLineClear = Tri5b(); f.inHostileArea = Tri5b(); f.foeReachable = Tri5b(); f.laneCrossed = Tri5b(); f.portalBusy = Tri5b(); f.serves = Tri5b();
         f.exposure = Fact5b(2); f.rangeX = Fact5b(1.3f); f.exits = Fact5b(8); f.allyDist = Fact5b(600); f.leashX = Fact5b(1.5f); f.detected = Fact5b(2); f.light = Fact5b(160); f.pathLitSec = Fact5b(6); f.spotRegionTrust = Fact5b(2); f.pathRegionTrust = Fact5b(2); f.coversAlly = Ri(3) == 0;
         f.hold = Ri(2) == 0; f.holdKept = Ri(2) == 0; f.holdFoesOn = Fact5b(4); f.holdContactSec = Fact5b(6); f.holdFoeSpeed = Fact5b(2); f.holdFoeRanged = Fact5b(1); f.holdCover = Fact5b(1); f.holdNarrowU = Fact5b(200); f.holdPlayer = Fact5b(2); f.holdSight = Tri5b(); f.holdAllyFront = Tri5b();
-        const Family fam = static_cast<Family>(Ri(static_cast<int>(kFamilies))); Profile p; for (auto& v : p.spot) if (Ri(2)) v = U01() * 2.0f; for (auto& v : p.hold) if (Ri(2)) v = Ri(4) == 0 ? 0.0f : U01() * 2.0f;
-        for (int i = Ri(4); i > 0; --i) p.weights.push_back({ fam, static_cast<Cons>(Ri(static_cast<int>(kCons))), U01() * 3.0f }); for (int i = Ri(3); i > 0; --i) p.curves.push_back({ fam, static_cast<Cons>(Ri(static_cast<int>(kCons))), RandomCurve() });
+        const Family fam = RandFam(); Profile p; for (auto& v : p.spot) if (Ri(2)) v = U01() * 2.0f; for (auto& v : p.hold) if (Ri(2)) v = Ri(4) == 0 ? 0.0f : U01() * 2.0f;
+        for (int i = Ri(4); i > 0; --i) p.weights.push_back({ fam, RandCons(), U01() * 3.0f }); for (int i = Ri(3); i > 0; --i) p.curves.push_back({ fam, RandCons(), RandomCurve() });
         for (Cons c = Cons::SpotPath; Ri(3) == 0;) { p.weights.push_back({ fam, static_cast<Cons>(static_cast<int>(c) + Ri(20)), U01() * 3.0f }); break; }
         std::vector<Term> ts; const float s = MV::ScoreSpot(f, fam, p, t, &ts); ++g_spot.scores; if (!(s > 0.0f)) ++g_spot.vetoed; Rec r; Put(r, s); const auto put = [](Rec& o, const Term& e) { static_assert(sizeof(Term) == 24); std::uint32_t w[6]{}; std::memcpy(w, &e, 24); o.push_back(static_cast<std::uint32_t>(e.cons)); for (int i = 1; i < 6; ++i) o.push_back(w[i]); }; for (const Term& e : ts) put(r, e);
         Put(r, MV::ScoreSpot(f, fam, p, t)); HashRec(r);
