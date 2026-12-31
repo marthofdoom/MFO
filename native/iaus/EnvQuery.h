@@ -121,6 +121,7 @@ namespace MFO::Iaus::Env {
     // a_endMargin: the ray is aimed AT a body, whose own capsule must not be the thing called a wall (native Sightline.cpp ends its rays 48 short).
     // A wall, a door or a floor met from ABOVE within that margin of the end is ignored. A floor met from BELOW always blocks: cutting the ray short
     // instead would let a look straight up end under the floor the target stands on and read as clear.
+    // With SightTuning::solids the margin is the closed doors' alone: the shapes of a place hold nobody's body, so whatever stands before the end blocks (KSolids.h).
     [[nodiscard]] Sight CastRay(const View& a_v, Vec3 a_from, Vec3 a_to, Scratch& a_s, const SightTuning& a_t = kSightTuning, float a_endMargin = 0.0f);
 
     // Does the walk a -> b cross this door's leaf (x, y)? a_t = where, as a share of a -> b. False for a row with no leaf.

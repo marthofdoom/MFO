@@ -13,6 +13,7 @@
 #include "iaus_sim/PotionWorth.h"
 #include "iaus_sim/Logistics.h"
 #include "iaus_sim/EnvTest.h"     // SIM V4: --env-test
+#include "iaus_sim/RayReplay.h"   // RC-S4: --ray-replay, the game's own rays asked again
 #include "iaus_sim/ModeAccept.h"  // --mode-cover, --mode-test, --mode-gen, --mode-calib, --mode-accept
 #include "iaus_sim/DigestTest.h"   // --digest-test
 #include "iaus_sim/SpotTest.h"    // S2: --spot-test
@@ -894,7 +895,7 @@ int main(int argc, char** argv) {
 static int RealMain(int argc, char** argv) {
     int disengageReport = 0, stealLab = 0;
     Loot::Opts lootOpts; std::string lootList;   // SIM V4 batch L
-    std::string envFile, envSet, envClass; bool envTest = false, spotTest = false, modeCover = false, modeTest = false, digestTest = false; ModeOpts modeOpts; int modeRun = 0; GenRun gen; bool envList = false, pathGate = false; int pathReport = 0, pathOracle = 0, soloWalk = 0;   // SIM V4
+    std::string envFile, envSet, envClass, rayReplay; bool envTest = false, spotTest = false, modeCover = false, modeTest = false, digestTest = false; ModeOpts modeOpts; int modeRun = 0; GenRun gen; bool envList = false, pathGate = false; int pathReport = 0, pathOracle = 0, soloWalk = 0;   // SIM V4
     std::vector<std::string> curveSpecs, baseCurves; std::string baseSets, baseRows; bool matesSame = false;
     int potCalibN = 0; std::string potWorthPath, postureDefault, gearFile, gearReport, gearList, gearFlip;
     const char* listPath = nullptr; const char* cmp = nullptr; const char* outBase = nullptr; std::uint64_t seed = 1; int fights = 8, threads = 8; bool optPrefix = false; bool tauntVisible = true, engineCasts = true, estimates = true, scrollRoad = false, g10Sticky = false, legacy = false, mech = false, printClasses = false, printChoosable = false, oracle = false; std::string only, scenario; OracleCfg oc; int trace = -1; std::string jsonPath, label, sets, opt, rowsText, printRows, sneakProfile; bool noJson = false, listParams = false, listUses = false, optRows = false; bool utilGiven = false, kitsGiven = false, protGiven = false, utilTest = false, costTest = false, shipTest = false, gearTest = false; bool fightsGiven = false; bool noClassRulings = false; int optFights = 0, optPasses = 2, rowCap = 5, rowEvals = 500, headlineOracle = 0, classOracle = -1, gapScen = 2, gapLuck = 1, ratingN = -1; bool ratingOnly = false, gapDump = false, spellRegret = false, gapIausOnly = false; std::vector<std::string> altSets; int logiN = 0, logiK = 8; std::string logiPolicy = "baseline"; std::string logiUses; bool logiScore = false; int declineN = 0, damageN = 0;
@@ -998,6 +999,7 @@ static int RealMain(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--loot-rule") && i + 1 < argc) { const std::string kv = argv[++i]; const auto eq = kv.find('='); const std::string k = kv.substr(0, eq), v = eq == std::string::npos ? "" : kv.substr(eq + 1);
             if (eq == std::string::npos || !Loot::SetRule(Loot::g_rules, k, v == "old1117" ? 1.0f : v == "today" ? 0.0f : static_cast<float>(std::atof(v.c_str())))) { std::fprintf(stderr, "--loot-rule %s: unknown rule (Loot.h Rules; gate=old1117|today)\n", kv.c_str()); return 2; } }
         else if (!std::strcmp(argv[i], "--env-list")) envList = true;
+        else if (!std::strcmp(argv[i], "--ray-replay") && i + 1 < argc) rayReplay = argv[++i];   // with --env <the place the log was recorded at>
         else if (!std::strcmp(argv[i], "--solo-walk") && i + 1 < argc) soloWalk = std::max(1, std::atoi(argv[++i]));
         else if (!std::strcmp(argv[i], "--path-report") && i + 1 < argc) pathReport = std::max(1, std::atoi(argv[++i]));
         else if (!std::strcmp(argv[i], "--path-oracle") && i + 1 < argc) pathOracle = std::max(0, std::atoi(argv[++i]));
@@ -1242,16 +1244,17 @@ static int RealMain(int argc, char** argv) {
     if (spotTest || modeCover || modeTest || modeRun || digestTest) { g_v3 = V3{}; g_v4.Defaults(); Ship::Again(); }
     if ((g_road != Road::Off || g_spotsReplace || g_moveFault != &kMoveFaults[0] || g_spotMeter) && !(g_v4.env && g_v4.path)) { std::fprintf(stderr, "--position-road, --spots-replace and --move-fault need an environment: --world v4\n"); return 2; }
     if ((g_spotsReplace || g_moveFault != &kMoveFaults[0]) && g_road == Road::Off) { std::fprintf(stderr, "--spots-replace and --move-fault need --position-road point|pinned|strict\n"); return 2; }
-    if (g_v4.env || envTest || spotTest || modeCover || modeTest || modeRun || digestTest || envList || pathReport || soloWalk) {
+    if (g_v4.env || envTest || spotTest || modeCover || modeTest || modeRun || digestTest || envList || pathReport || soloWalk || !rayReplay.empty()) {
         if (!LoadFixtures(g_envPool)) { std::fprintf(stderr, "cannot load the fixture environments from %s:", g_envDir.c_str()); for (const EnvSkip& k : g_envPool.skipped) std::fprintf(stderr, " %s (%s)", k.file.c_str(), k.why.c_str()); std::fprintf(stderr, "\n(python3 tools/iaus_sim/envs/make_fixtures.py writes them; SIM_ENV_DIR at build time or MFO_SIM_ENV_DIR at run time points elsewhere)\n"); return 2; }
         if (!envFile.empty() || !envSet.empty()) { g_envPool.draw.clear(); const std::size_t sk0 = g_envPool.skipped.size();
-            if (!envFile.empty()) { if (!g_envPool.Add(envFile, true)) { std::fprintf(stderr, "--env %s: %s\n", envFile.c_str(), g_envPool.skipped.back().why.c_str()); return 2; } if (g_envPool.draw.empty()) g_envPool.draw.push_back(g_envPool.all.back().get()); g_envLabel = g_envPool.all.back()->name; }
-            else { const int n = LoadSet(g_envPool, envSet, envClass); if (n <= 0) { std::fprintf(stderr, "--env-set %s%s%s: no environment loaded (the library is ~/.cache/mfo-env, built by tools/envextract; MFO_ENV_CACHE points elsewhere)\n", envSet.c_str(), envClass.empty() ? "" : " --env-class ", envClass.c_str()); return 2; }
+            if (!envFile.empty()) { if (!g_envPool.Add(envFile, true)) { if (g_envPool.Refused()) return 2; std::fprintf(stderr, "--env %s: %s\n", envFile.c_str(), g_envPool.skipped.back().why.c_str()); return 2; } if (g_envPool.draw.empty()) g_envPool.draw.push_back(g_envPool.all.back().get()); g_envLabel = g_envPool.all.back()->name; }
+            else { const int n = LoadSet(g_envPool, envSet, envClass); if (g_envPool.Refused()) return 2; if (n <= 0) { std::fprintf(stderr, "--env-set %s%s%s: no environment loaded (the library is ~/.cache/mfo-env, built by tools/envextract; MFO_ENV_CACHE points elsewhere)\n", envSet.c_str(), envClass.empty() ? "" : " --env-class ", envClass.c_str()); return 2; }
                 g_envLabel = envSet + (envClass.empty() ? "" : ":" + envClass); }
             if (g_envPool.skipped.size() > sk0) { std::fprintf(stderr, "ENV SKIPPED %zu anomalous place(s):", g_envPool.skipped.size() - sk0); for (std::size_t k = sk0; k < g_envPool.skipped.size(); ++k) std::fprintf(stderr, " %s (%s)", g_envPool.skipped[k].file.c_str(), g_envPool.skipped[k].why.c_str()); std::fprintf(stderr, "\n"); } }
         if (envList) { for (const auto& e : g_envPool.all) { std::size_t solid = 0, face = 0; for (const EQ::Wall& w : e->walls) (w.kind == EQ::WallKind::Solid ? solid : face)++; std::uint32_t comps = 0; for (std::uint32_t c : e->walk) comps = std::max(comps, c + 1);
                 std::printf("ENV %-44s %-28s %s tris %6zu comps %4u comp0 %5.1f%% doors %3zu entries %3zu spawns %3zu walls %6zu faces %5zu%s%s\n", e->name.c_str(), e->cls.c_str(), e->interior ? "int" : "ext", e->tris.size(), comps, 100.0 * double(e->tris0) / double(e->tris.size()), e->doors0.size(), e->entries.size(), e->spawns.size(), solid, face, e->defects ? " DEFECTS" : "", e->pool ? "" : " scenario-only"); }
             return 0; }
+        if (!rayReplay.empty()) { if (envFile.empty()) { std::fprintf(stderr, "--ray-replay needs --env <the place the log was recorded at>\n"); return 2; } return RayReplay::Run(rayReplay, *g_envPool.all.back()); }
         if (envTest) return RunEnvTests(D, allClasses);
         if (spotTest) return RunSpotTests(D, allClasses, seed, threads);
         modeOpts.real = !envSet.empty() || !envFile.empty();

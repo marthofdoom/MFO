@@ -106,7 +106,7 @@ min-solid limit and the count of skipped shapes. Game data: never in git, tests 
   tree gives the same answers and costs about twice as much a ray); a node is 32 B (`lo, at, hi, count`), a row 40 B with its instance; a hit must lie in its row's
   own box grown by 0.5 u, which makes the tree equal a loop over all rows bit for bit; past the target's margin only a floor met from below counts
   (`CastRay`'s old rule, kept); animated shapes stop a look (AnimStatic is in the game's own list). MEASURED on 14 places (one thread, -O2,
-  quiet machine): nearest 0.7 to 3.6 microseconds a ray (about 1.6 times today's mesh ray), any hit 0.5 to 2.4 (about 1.2 times); card 35 against 41 ns
+  quiet machine): nearest 0.7 to 3.6 microseconds a ray (about 1.6 times today's mesh ray), any hit 0.5 to 2.4 (about 1.2 times) (RC-S4 took that old rule out again: no end margin against the shapes, MFO-B1228); card 35 against 41 ns
   (`tools/gpu/raycheck`, the shapes' looks in a kernel of their own; the card's world with the solids ON is not measured). The
   largest place: 906,000 rows, 55.5 MB, built in 0.7 s; deepest tree 36 levels of 48. FORECAST for a whole run, not measured: rays are 13 to 17 % of it, so
   about +10 % with the nearest hit; RC-S4 measures. FIRST LOOK, no verdict (RC-P1's): 2994 of the game's own 3000 census rays at Fort Greymoor agree (one exterior place, end margin 0; 1930 of the 3000 are clear, so "always clear" scores 64.3 % and the mesh alone 82.2 %; of the 1070 the game blocks, the shapes find 1067, the mesh 845; with the simulator's 48 u margin 2975: MFO-B1228).
@@ -276,6 +276,20 @@ Planted defects, each must turn a pass into a fail (run in the slice, results pa
 5. `--min-solid 256`. 6. the layer list widened by one layer the game does not count (and narrowed by Props).
 7. world scale off by 10%. 8. game side: thinning moved back before the ray (RC-P2 must fail against the reference).
 9. game side: "first hidden wins" restored (the 15% score mark must fail).
+
+- AS BUILT (RC-S4, 2026-12-30). THE REPLAY (`--ray-replay`, the game's own 3000 rays at Fort Greymoor, through the fights' look, margin and memo): 2994 agree (99.80 %);
+  of the 1070 the game blocks 1067 (99.72 %), of the 1930 it lets by 1927 (99.84 %); of the 1067 both block, 1063 end within 32 u of the same spot, 1062 on the same layer, 1059
+  on the same object. Beside it: "always clear" 64.33 % (0 % of the blocked), the mesh alone 82.90 % (82.34 % of the blocked). Five of the six misses flip when an end
+  moves by the log's own rounding; the stubborn one is pair 574 h1, ref 00051719 (base 000349A8, static). One exterior place: no interior has been replayed.
+  DEFECTS (`ray_plant.py`, faults made in the place's file): 1, 2, 5 and 7 fail the mark (82.90 %, 93.83 % of the blocked, 95.05 % of the blocked, 76.30 %); 3 and 4 are refused before the
+  replay by the floor share (MFO-B1214). 6 stays GREEN at Greymoor in both directions, since no ray there meets such a shape: `solid_plant.sh` layer-too-many and
+  layer-missing-props catch it on other places. 8 and 9 are the game side's. Closed doors keep the old 48 u margin; the shapes have none (MFO-B1228).
+  A look of a fight reads `clear` alone, so it ends at the first shape it meets (`SightTuning::anyHit`; the DLL's default is off).
+  COST of a run, switch on against off, the load of the places included (CPU seconds, turn about in one slot, classless cells, a busy machine): Tuxborn +5 to +10 % (4 pairs), LoreRim
+  +4 to +5 % (2 pairs); the limit was +25 %. With the nearest hit asked instead of any hit the one pair measured was +36 % (not a clean pair).
+  A SMALL LOOK, no verdict (16 seeds x 40 fights, off -> on): J Tuxborn 108.6 -> 111.4 (+2.7, se 0.9), LoreRim 87.1 -> 88.8 (+1.7, se 0.8), Vanilla 126.3 -> 125.9 (-0.4, se 0.8);
+  party wins within 0.6 points in every cell (200 fights a cell, one seed). NOBODY HIDES in these cells, off or on: it is not offered there (hideRoad=0, and the hide asks for a sneak class; MFO-B1233). Spells that find no line of sight get a little RARER (1.1 to 6.8 of 100 become
+  0.7 to 6.0), arrows hit 1.8 to 2.7 points more: the navmesh's borders stopped more looks than the real shapes do.
 
 ## 5. Slices
 

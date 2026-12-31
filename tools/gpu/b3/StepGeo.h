@@ -7,7 +7,7 @@
 namespace B3S {
     using B3::PlaceD; using B3::V3; namespace EQ = MFO::Iaus::Env;
     MFO_HD inline bool SeesPoint(const PlaceD& pl, const V3& eye, const Row& o, float* ct) {   // EnvSeesPoint: his feet, his middle, his head
-        bool whole = true; for (int h = 0; h < 3; ++h) { const V3 to{ o.x, o.y, o.z + (h == 0 ? 16.0f : h == 1 ? 66.0f : 108.0f) }; if (B3::D3(eye, to) <= 48.0f || B3::RayFlat(pl, eye, to, ct, whole)) return true; } return false; }
+        bool whole = true; for (int h = 0; h < 3; ++h) { const V3 to{ o.x, o.y, o.z + (h == 0 ? 16.0f : h == 1 ? 66.0f : 108.0f) }; if ((!pl.solid && B3::D3(eye, to) <= 48.0f) || B3::RayFlat(pl, eye, to, ct, whole)) return true; } return false; }
     MFO_HD inline void Away(const AwayIn& q, const PlaceD& pl, float* ct, AwayOut& o, bool plant) {
         EQ::Walker who; who.radius = 30.0f; if (q.bits & 1u) { who.large = true; who.radius = 60.0f; } const V3 pos{ q.x, q.y, q.z }; const float base = K::Atan2(q.y - q.fromY, q.x - q.fromX), now0 = K::Hypot(q.x - q.fromX, q.y - q.fromY); float best = now0 + 40.0f; bool have = false, haveSeen = false; Row k; k.x = q.kx; k.y = q.ky; k.z = q.kz; o.have = 0;
         for (int i = plant ? 1 : 0; i < 9; ++i) { const float a = base + static_cast<float>(((i + 1) / 2) * ((i & 1) ? 1 : -1)) * 0.3927f; const EQ::Walk w = EQ::q::WalkLine(pl.v, q.tri, pos, V3{ pos.x + K::Cos(a) * 320.0f, pos.y + K::Sin(a) * 320.0f, pos.z }, who);

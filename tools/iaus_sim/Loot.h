@@ -308,7 +308,7 @@ namespace Sim::Loot {
         // ── sight (a guard, a witness): the place's own geometry, eye to torso (EnvQuery CastRay) ──
         [[nodiscard]] bool Sees(const EQ::Vec3& from, const EQ::Vec3& to) const {
             static thread_local EQ::Scratch sc; const EnvTuning& E = g_envT;
-            return EQ::CastRay(View(), { from.x, from.y, from.z + E.eyeFrac * E.bodyH }, { to.x, to.y, to.z + E.torsoFrac * E.bodyH }, sc, g_sightT, E.targetMargin).clear;
+            const bool clear = EQ::CastRay(View(), { from.x, from.y, from.z + E.eyeFrac * E.bodyH }, { to.x, to.y, to.z + E.torsoFrac * E.bodyH }, sc, g_sightT, E.targetMargin).clear; GeomMemo::Sound(sc); return clear;
         }
         [[nodiscard]] bool GuardSeesTruth(int fi, int si, bool guardsOnly = true) const {
             const EQ::Vec3 fp = P(BodyOf(fi));
