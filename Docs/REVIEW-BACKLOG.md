@@ -5893,14 +5893,11 @@ FACTS PER FOE (`Combatant`; not read = its default, and an unread one is neutral
   (a half angle, else `fCombatHitConeAngle`: `melee-hit-and-aim.md` A and 2.4), averaged by `attackChance` over the race's attacks whose `attackAngle` fits where he stands when none is in the air. The time from the start of a clip to its commit and to its hit is only to be had from the Deck (F3).
   Simulator: `swingTurnDegSec` x the part of the blow before its commit (`commitShare`, by foe kind; both are K2's) + `AttackRow::strike` (`Data.h:353`); none in the air: the average over the rows whose `angle` fits where he stands (`FoeAi.h InStrikeCone`), weighted by `chance`.
   Why not the turn alone: vanilla blows cover 35 to 65 degrees to each side, a giant's stomp 180, and a step of 150 units at a reach of 140 is 47 degrees: "committed" does not mean "it misses him".
-- `noticed`: does HE notice this foe's coming blow or shot in time to answer it (MFO-B1319). No = he notices none of its harms. Unknown = not read, as if he did. Two things, both must hold; BOTH HOSTS CALL ONE SHARED FUNCTION for them (it comes with K2):
-  (1) he can perceive it, OR he is one who need not: Blademaster and Living Legend (MFO-B1320; the list lives in the shared function). To perceive: the foe is inside his view cone, measured from where HE faces (`fDetectionViewCone`, half to either side:
-  `Docs/research/2026-11/calculate-detection-re.md`), or he hears it (a foe close behind; an arrow from behind is not heard). Nothing more on invisible or sneaking foes than "he does not perceive it";
-  (2) a roll on his experience and his rapport, made ONCE for each blow or shot and kept until that one is over, never once a lap, or he would try until he succeeds. So the host keeps the answer beside the blow or the shot it was made for. A shot is under way from the
-  start of its draw or charge. A blade in reach that has not begun its next blow is rolled for that blow as soon as the last one is over (MFO-B1321).
+- `noticed`: does HE notice this foe's coming blow or shot in time to answer it (MFO-B1319). No = he notices none of its harms. Unknown = not read, as if he did. BOTH HOSTS CALL ONE SHARED FUNCTION for it (it comes with K2):
+  he can perceive it, OR he is one who need not: Blademaster and Living Legend (MFO-B1320; the list lives in the shared function). To perceive: the foe is inside his view cone, measured from where HE faces (`fDetectionViewCone`, half to either side:
+  `Docs/research/2026-11/calculate-detection-re.md`), or he hears it (a foe close behind; an arrow from behind is not heard). Nothing more on invisible or sneaking foes than "he does not perceive it".
+  NO CHANCE, NO ROLL. The owner, 2026-12-31: "moving out of the way with regular movement is not a dodge". This step is regular movement: open to every class and armor, limited by what he notices and by the time he has.
   A foe with a blow AND a shot coming, of which he notices one: Yes, and the other is given as none coming (`blowHitSec` or `shotHitSec` below 0, MFO-B1322).
-  THE CHANCES, the owner's, 2026-12-31, of a shot he notices with enough time, novice / experienced / master by LEVEL first: everybody 5 / 15 / 30 %, Living Legend 25 / 50 / 85 %; PLACEHOLDERS between: Mercenary 10 / 30 / 50 %, Blademaster 15 / 40 / 65 %. They hold
-  at high rapport, about a third less at the lowest; a blow he sees about 20 points more. The Knight line and whoever wears a heavy cuirass: 0 (2026-11-12). One threat, one roll, whatever does the dodging (MFO-B1326, MFO-B1327).
 - `casting` (game: any caster in a live state, a heal and a ward too, only with `bIausFillCasting`), `swinging` (melee), `sight` (his ray to the foe), `rangedWeapon`, `caster`, `hitIsMagic`, `hit`: read today.
 - `sidestepMissed`: did the last step from this foe make it miss (a small memory per fight; Unknown until he has stepped once).
 
@@ -6157,7 +6154,7 @@ SEV-5. :39. RAN. Late blow (0.390 alone) gives way to a blade 4.3 s off whose st
 ### MFO-B1319 SEV-3 WITH K2 AND M3. Does he notice it in time (Combatant::noticed). The owner's question, 2026-12-31
 The owner asked whether the follower would see the arrow or the blow with his own eyes, and whether he is experienced enough to react. `sight` is a clear line only, in every direction, and a novice reacted as well as a master.
 **KERNEL: CLOSED feat/k1-sidestep fix round 4, 2026-12-31:** `Combatant::noticed` (Tri, Unknown = not read, as before). No: `KSidestep.h HarmOf` gives no reason, so that foe is neither chosen nor counted, and it hides no other harm. No curve, no consideration.
-**HOSTS: OPEN, WITH K2 AND M3:** one shared function, called by both, answers it (his view cone or his ears; one roll on experience and rapport for each blow or shot): the words are in `native/iaus/Snapshot.h`, the duties in MFO-B1261. The owner sets the chances.
+**HOSTS: OPEN, WITH K2 AND M3:** one shared function, called by both, answers it (his view cone or his ears; no roll, see MFO-B1261): the words are in `native/iaus/Snapshot.h`, the duties in MFO-B1261. The owner's chances belong to real dodges (MFO-B1326).
 
 ### MFO-B1320 SEV-3. The contract says he must perceive the threat; two classes need not. READ
 Raised by the fifth Opus review of feat/k1-sidestep 00cc3fb9 (its K1), verbatim:
@@ -6170,7 +6167,7 @@ SEV-3 words / owner's question. Snapshot.h:319 "No blow and no shot under way: .
    blow 0.45 s: chance 5 % -> 1243 idle steps + 13 from a blow; 100 % -> 1047 + 247. Blow 1.19 s: 1142 + 18 against 779 + 520. The total hardly moves (1256 / 1294; 1160 / 1299).
    Model limits: he does not move, the foe never loses him, no other action but his shot at 0.496. It shows the gate, not a fight.
    If a step from an idle blade is meant to be free of the chance (giving ground, not dodging), say so. If not, the host rolls for the NEXT blow as soon as the last is over: no kernel change. Also say that a shot is under way from the start of its draw or charge (shotHitSec >= 0), not from its release.
-**CLOSED feat/k1-sidestep, 2026-12-31, coordinator, text only:** the host rolls for the next blow as soon as the last one is over, so the owner's chances mean something against blades too. The rolling itself: OPEN, with K2 and M3.
+**CLOSED feat/k1-sidestep, 2026-12-31, coordinator, text only:** the reviewer's question was the owner's, who answered it: "moving out of the way with regular movement is not a dodge". A step from an idle blade he sees is free of any chance, and so is every other step of this family. No roll anywhere.
 
 ### MFO-B1322 SEV-4 WITH K2 AND M3. One answer for a foe with a blow and a shot. RAN
 Raised by the fifth Opus review of feat/k1-sidestep 00cc3fb9 (its K3), verbatim:
@@ -6196,8 +6193,9 @@ SEV-5. KSidestep.h:154. RAN (p.txt B). A foe 50 off with reach unread is 2.25, o
 ### MFO-B1326 SEV-3 WITH THE MERCENARY'S CLASS ROUND. The Mercenary line may use every dodge there is
 The owner, 2026-12-31: "I do think mercenary are allowed to use any valid dodge technique. It is thier whoel gimmick".
 Today `KSidestep.h Open` asks for a bow, a crossbow, a staff or a ranged spell in his hands (`HoldsRanged`), so a Mercenary with a blade is offered no sidestep.
-**OPEN:** one new fact (he may step whatever he holds; default no = as today) read by `Open`, filled by the class; the considerations about his next shot looked at for a blade; with it his level's chance for the engine's own side step (its Avoid Threat is one number per class today) and for a dodge mod's (Ultimate NPC Dodging reads the same number). Not needed for the classless round.
+**OPEN, the dodges:** the engine's own side step (its Avoid Threat is one number per class today) and a dodge mod's (Ultimate NPC Dodging reads the same number) get the owner's chance of 2026-12-31 for a shot he notices with enough time, novice / experienced / master by LEVEL first, rapport second (about a third less at the lowest): everybody 5 / 15 / 30 %, Living Legend 25 / 50 / 85 %; PLACEHOLDERS between: Mercenary 10 / 30 / 50 %, Blademaster 15 / 40 / 65 %; a blow he sees about 20 points more. Knight line and a heavy cuirass: 0 (2026-11-12). Blademaster and Living Legend need not see the threat.
+**OPEN, the step:** one new fact (he may step whatever he holds; default no = as today) read by `Open`, and the considerations about his next shot looked at for a blade. Not needed for the classless round.
 
-### MFO-B1327 SEV-3 WITH M3, BEFORE THE ROAD OPENS IN THE GAME. Two dodges against one arrow
-A follower with a bow or a staff has the engine's own side step (Avoid Threat 0.20 of the human styles) AND this one: two chances for one arrow, more than the owner's 5 / 15 / 30 %. The simulator has the same pair for a class (`World.h TryDodge`).
-**OPEN:** one threat, one chance: while the sidestep's road is open one of the two stays out. Found by the coordinator, READ.
+### MFO-B1327 SEV-4 WITH M3. The engine's own side step while he takes ours
+A follower with a bow or a staff has the engine's own side step (Avoid Threat 0.20 of the human styles) and this step. The owner, 2026-12-31: regular movement is not a dodge, so both may exist and nothing is counted twice.
+**OPEN:** only that the two do not fight over his body: what the engine's side step does to a step of ours that is under way. Found by the coordinator, READ.
