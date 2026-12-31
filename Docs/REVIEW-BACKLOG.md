@@ -5378,6 +5378,8 @@ CODE DONE on `feat/foe-watch` (2026-12-24), field pending: the line of `foe.watc
 ### MFO-B1165 SEV-3 (review-player-counts.md F5, against 04558c26) the GPU replicas are behind the kernel. BEFORE their next use
 `tools/gpu/dense`, `tools/gpu/w1`, `tools/gpu/dllequiv` (`plant.sh:255` still plants `in.onAlly`, `plant.sh:39` `a_f.onAlly`; `fuzz.cpp:660` sets `f.onPlayer`, `f.onAlly`, `f.playerTarget`) read the old names and the old rules (focus, top-five cut with the own attacker's place, the taunt's `playerTtl`, the dying player's relevance and places: `FoeIn::onDyingPlayer`). Port them, then run `check`.
 PARTLY DONE (RC-S3, 2026-12-30): `dllequiv` builds again (the FoeIn names in `fuzz.cpp` and the two plants). Its FoeIn draws of the new members, `dense` and `w1` are open as before.
+K1 (2026-12-30, the sidestep) did NOT port `dense` (the owner: processor first, card later). `tools/gpu/dense/host.sh check` does not compile, at K1's base 996876ee as after it: 11 errors, all names removed on 12-23: `Dense.h:100` `FoeOnPlayer`; `:101` `PlayerTarget`; `:102` `FoeOnPlayer`, `PlayerTarget`; `:134` `PlayerTarget`; `:139` `PlayerTarget`; `:145` `FoeOnAlly`, `FoeOnPlayer`; `Prep.h:93` `targetIsAlly`; `:102` `playerTargetId`; `Plants.h:32` `FoeOnPlayer`. Beside them the rule gap of MFO-B1202 (the act floor).
+What K1 adds to the port: a phase for `Family::Sidestep` (one candidate, after back-off, `kernel/KSidestep.h Open` + `FoeOnHim` + `Fill`; never together with a run); its set (`KCatalogue.h kSidestep`, 8 considerations + the hard cooldown); the foe columns `closeSpeed`, `handReach`, `faceX`, `faceY`, `sidestepMissed` and the snapshot's `sidestepRoad`, `sidestepPoint`, `sidestepRoom`; the terms where a fact that was not read is neutral. The boards that must reach it: the list of `k1` rules in `tools/gpu/dllequiv/SidestepProbe.inc` (each hand, each foe state, each unread fact, a step refused by a standing and by a wanted run).
 
 ### MFO-B1166 SEV-4 (review-player-counts.md "Tables", against 04558c26) `knight:0.7.a=1.0` changed its meaning
 Reviewer: "only knight:0.7.a=1.0 changes meaning (0.7 floor off = indifferent to every companion's target)." It was searched when slot 7 was the player's target. Search it again in a later round.
@@ -5720,3 +5722,11 @@ A half without a fight prints U 0.0000 (its count 0 stands beside it); foe_ways 
 
 ### MFO-B1246 SEV-5 a false braver step (FoeAi.h FoeFlight)
 Gain is measured from the target's place, he runs from the NEAREST foe. Target an archer far off, a blade behind him on the other side: he runs towards the archer, 3 s, a step braver. Not seen in play (19 and 13 flights, none ended by the no-gain rule).
+
+Raised by slice K1's author (2026-12-30, `_agentlogs/mfo/k1.md`; every road is off, so none of it acts yet).
+
+### MFO-B1260 SEV-4 a run on its cooldown still keeps him from a step (KGenerate.h Guards `runWanted`). WITH K2
+"A run is wanted" is read as: the Disengage candidate was offered this lap. It is offered, and scored 0, while its cooldown runs (the generator does not see the host's cooldown stamps). So a man who wants to flee and may not yet, does not step either. K2 measures how often; the fix is a fact from the host, not a second cooldown in the kernel.
+
+### MFO-B1261 SEV-4 what the hosts of the sidestep must bring. WITH K2 AND M3
+K2: `ship_config.py` FROZEN takes the road and the `t.sidestep*` scalars until the model exists, or a round spends its search on knobs that move nothing. M3: `sidestepPoint` stays false while he holds a pinned place and while a hide run stands (the kernel sees only `self.hideRun`); the cooldown is stamped at the fire; the run ends at `t.sidestepMaxSec`; the pass's `Foe` and `Combatant` get reach, pace and facing from one reader.
