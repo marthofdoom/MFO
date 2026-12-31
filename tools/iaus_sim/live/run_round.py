@@ -200,7 +200,8 @@ def round_delta(S, man, lt):
     where there is one), a value in a file the manifest does not ship, a revalidation that did not pass or holds no passing oracle line
     (review F7), a summary with OPEN DECISIONS (review F3: under --decisions ask the gold fence, the held-out loss and worth's edge check
     become open decisions; the runner never takes them), a round whose fights did not play the shipped game (MFO-B1103): another --ship, a switch
-    moved by --ship-set, or a tree that had moved from the simulator's game (--ship-accept)."""
+    moved by --ship-set, or a tree that had moved from the simulator's game (--ship-accept), and a round whose joint PASSED while a later check
+    refused it (ship.needs_joint_rerun, MFO-B1255: an empty delta of such a round must not be recorded as passed)."""
     live = S.get("live")
     if not live or not live.get("sha"):
         raise Refused("the round ran without --live: its base is not the live table, so nothing it found may be applied onto it")
@@ -219,14 +220,19 @@ def round_delta(S, man, lt):
     if S.get("open_decisions"):
         raise Refused("the round has %d OPEN DECISION(S) (%s): a gate the runner does not take, so nothing ships; run it with --decisions auto"
                       % (len(S["open_decisions"]), "; ".join(str(d.get("what")) for d in S["open_decisions"][:3])))
+    need = ship.get("needs_joint_rerun")
+    if need and ship.get("joint") == "PASS" and not (live.get("revalidate") and (ship.get("revalidate") or {}).get("verdict") != "PASS"):   # MFO-B1255 (a failed revalidation says it below)
+        raise Refused("the joint gate passed but the round did not pass its checks (%s): nothing ships and nothing is recorded" % need)
     if live.get("revalidate"):
         rv = ship.get("revalidate") or {}
         if rv.get("whole_table"):   # MFO-B1252
             raise Refused("REVALIDATION FAILED (%s). The WHOLE live table is refused: a held-out behaviour, or only a comparison of all classes together, lost. Pick NO rows to take out by this result: "
-                          "a held-out behaviour that chooses rows is held out no longer. Nothing is recorded" % (rv.get("verdict") or "no verdict"))
+                          "no class is named by a comparison of all classes together, and a held-out behaviour that chooses rows is held out no longer. Nothing is recorded" % (rv.get("verdict") or "no verdict"))
+        if rv.get("verdict") != "PASS" and not rv.get("failing_cells"):   # no cell to act on ("not run", "interrupted", no cell plays the table)
+            raise Refused("REVALIDATION FAILED (%s). No cell is named: pick NO rows to take out by this result. Fix what it says and run it again in a NEW --out" % (rv.get("verdict") or "no verdict"))
         if rv.get("verdict") != "PASS":
             raise Refused("REVALIDATION FAILED (%s). Failing cells: %s. Take their rows out (table.py remove --file <cells> --base %s --why revalidate) and run it again in a NEW --out"
-                          % (rv.get("verdict") or "no verdict", ", ".join(rv.get("failing_cells") or []) or "none named", live["sha"]))
+                          % (rv.get("verdict") or "no verdict", ", ".join(rv["failing_cells"]), live["sha"]))
         if not live.get("oracle_gate") or not ((st.get("joint") or {}).get("oracle") or {}).get("ok"):
             raise Refused("a revalidation PASS without a passing oracle line (stages.joint.oracle, --oracle-gate): not recorded (marth 12-15)")
         return [], "revalidate PASS"

@@ -5741,6 +5741,7 @@ Raised by the Opus review of feat/round-judge 10680fc6, verbatim:
 live/run_round.py:247 `return delta, "joint: %s"`; tools/tune_app/mfo_tune/results.py read() / keep(). In a normal round nobody but ship_state reads the foeways verdict. RUN: joint PASS, planted loss of 1 J against `engine`: ship.table is empty, needs_joint_rerun "behaviour check: FAIL ...", and round_delta returns ([], "joint: PASS").
  READ: ship_round then applies the empty delta, so the live table's history says "joint: PASS" and nothing of the refusal; the tune app finds no delta and says "No clear change. The new version and the old one do about equally well" with passed=True, and keep() records the round, so a later round that `needs` it may start. No bad value ships.
  FIX: round_delta raises Refused, or returns ship.needs_joint_rerun as the verdict text, when the joint passed and needs_joint_rerun is set; the app then shows "Did not pass the checks".
+**CLOSED fix/refused-round, 2026-12-31:** `round_delta` raises Refused when the joint passed and `ship.needs_joint_rerun` is set (behaviour check, posture check, a joint that graded another table or other shared values): nothing is applied or recorded, and the app says "Did not pass the checks" with the reason.
 
 ### MFO-B1256 SEV-4 the documented rate of refusing an equal table leaves out the held-out look.
 Raised by the Opus review of feat/round-judge 10680fc6, verbatim:
@@ -5751,18 +5752,22 @@ Docs iaus-sim-v4.md 43 (line 3883), test_tune_driver.py made_up(). 13.4 % (8.7 %
 ### MFO-B1257 SEV-4 two texts still tell the operator to take rows out after any failed revalidation.
 Raised by the Opus review of feat/round-judge 10680fc6, verbatim:
 live/README.md:164 ("A FAIL records nothing, names the failing cells ... table.py remove --file <cells>") and rounds/revalidate.json "gate". They contradict run_round.py:224 for a held-out refusal; the refusal's own text still holds the class ("mage against pick-weakest -1.50"), so the reader has a name to act on. FIX: one sentence in both: a refusal of the WHOLE table names no rows, take none out.
+**CLOSED fix/refused-round, 2026-12-31:** one sentence in live/README.md and in rounds/revalidate.json "gate".
 
 ### MFO-B1258 SEV-4 the count of held-out looks can be too low or too high (tune_driver.py:4556 foe_look, :4628).
 Raised by the Opus review of feat/round-judge 10680fc6, verbatim:
 Too low: (a) looks are matched on the hash of ALL behaviours; RUN: another value of a PLAYED behaviour gives another hash and "earlier: 0", though the held-out behaviour is the same. (b) the store is <parent of --out>/store or $MFO_TUNE_STORE; the app's scratch option uses its own (tools/tune_app/mfo_tune/board.py:420). (c) "table" hashes the round's delta, not the live base under it, so the same delta on another base counts as the same table.
  Too high: a finished round started again counts again (RUN: 0, 1, 2), also under --store-only (READ); it then counts as the same table, so other_tables stays right. A pause BEFORE the stage ends records nothing.
  It is a report only and blocks nothing. FIX: match on the held-out rows (names and values), put the live base's sha in the record, count distinct (table, base, out).
+**CLOSED fix/refused-round, 2026-12-31:** `foe_look` matches on the held-out rows (axis, name, value), records the live base, and counts distinct (table, base, out) less the look itself; an old record counts when its hash of all behaviours is the same.
 
 ### MFO-B1259 SEV-5 the 0.12 ceiling of test_the_reviews_made_up_rounds holds by its seed (test_tune_driver.py, "an equal table").
 Raised by the Opus review of feat/round-judge 10680fc6, verbatim:
 Deterministic (random.Random(7)). RUN: correct code gives 0.100 at seed 7, but 0.145, 0.145, 0.105, 0.135, 0.125 at seeds 8 to 12, so any harmless change in the order of the draws turns it red. FIX: ceiling 0.20, or say in the comment that a red may be the seed.
+**CLOSED fix/refused-round, 2026-12-31:** the ceiling is 0.20, the comment says why.
 
 ### MFO-B1270 SEV-5 wording: the smallest visible loss, and the refusal of a played comparison.
 Raised by the Opus review of feat/round-judge 10680fc6, verbatim:
 foe_sees gives one figure from the MIDDLE standard error; on the noisiest list or class a larger loss goes unseen, and it does not say "against one behaviour". The held-out look has fewer comparisons (1 / classes / lists), so at equal noise it sees smaller losses than stated: the text errs on the safe side there.
 run_round.py:225 gives the held-out reason also when only a PLAYED behaviour lost with all classes together, where nothing is held out. Not picking rows is still right, because no class is known. "FAIL: no cell of this run plays the table", "interrupted" and "not run" have no whole_table and still say "none named. Take their rows out".
+**CLOSED fix/refused-round, 2026-12-31:** `foe_sees` says "against one behaviour" and that a larger loss can go unseen on the noisiest class or list; the whole-table refusal no longer gives only the held-out reason; a refusal that names no cell says to pick no rows.

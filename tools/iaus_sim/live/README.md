@@ -163,6 +163,7 @@ main keeps editing `town.txt`, so a held copy would silently revert it): `seed` 
 - `revalidate` re-measures the seed's tweaks against what they tweaked (the compiled table), in one round, under today's binary and U,
   oracle gate on. A PASS (it needs the oracle line too) is recorded in the history (with an empty delta). A FAIL records nothing, names the
   failing cells and exits 4: `table.py remove --file <cells>` and run it again in a NEW `--out` (most of it is served from the store).
+  A refusal of the WHOLE table (or one that names no cell) names no rows: take none out.
 - After the driver ends with 0: `round_delta` (ship.table + ship.sets, plus a loot table the final checks kept; every value must be in a
   file the manifest ships), `gen_class_files.plan()` when class rows are in it (its refusals stand), `table.apply` under a lock, REFUSED
   when the table is no longer the base the round measured on, and under the same lock every game file written from the table to
