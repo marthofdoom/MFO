@@ -22,6 +22,7 @@ PLANTS=(
     "$K|s/k\.full = true; return false;/return false;/|stack-overflow-swallowed"
     "$K|s/if \(k\.n >= kSolidStack\) \{ k\.full = true; return false; \} k\.at\[k\.n\+\+\] = /if (k.n < 12) k.at[k.n++] = /|stack-of-twelve"
     "$K|s/if \(a_any\) return true; \}/return true; }/|first-not-nearest"
+    "$K|s/if \(a_any\) return true; \}/if (a_any) return false; }/|any-hit-says-clear"
     "$K|s/i < n\.at \+ n\.count; \+\+i/i + 1 < n.at + n.count; ++i/|leaf-bound-one-short"
     "$K|s/for \(std::uint32_t i = n\.at; i/for (std::uint32_t i = n.at + (n.count > 1); i/|leaf-bound-one-late"
     "$K|s/cur = bFirst \? n\.at \+ 1 : n\.at; down = true; \}/cur = n.at; down = true; }/|a-child-twice"

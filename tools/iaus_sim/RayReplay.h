@@ -4,7 +4,8 @@
 //
 // The dev self-test dev.ray_census (native/selftest/MeasureRays.cpp) casts 1000 pairs of points, three rays each, with the ray its cover search uses and writes one [census]
 // line a pair. Here every ray is asked again through EnvLook (Env.h), the ONE call a fight's looks go through: its memo, its end margin, its switches as this command line set
-// them, the place's doors as a fight finds them. Not a second road to the kernel: what this prints is what the fighters see.
+// them, the place's doors as a fight finds them. Not a second road to the kernel: what this prints is what the fighters see. (The verdict is the fights' own; where the ray
+// stopped is asked once more without SightTuning::anyHit, and the two must agree.)
 //
 // THE MARK (kMark): the same verdict on 97 % of all rays AND on 97 % of those the game says are blocked (64 % of the Greymoor rays are clear, so "nothing is ever in the way"
 // scores 64 % and must not come near a pass), 95 % in every class (what stopped the game's ray) of 50 rays and more, and on 90 % of those both sides stop, the same spot
@@ -55,10 +56,10 @@ namespace Sim {
             if (Share(here, static_cast<long>(rays.size())) < kMark.here) { std::fprintf(stderr, "--ray-replay: %ld of %zu rays begin on the mesh of %s: the log was not recorded here\n", here, rays.size(), E.name.c_str()); return 2; }
             mfoenv::Env f; if (!f.load(E.file.c_str(), &err)) { std::fprintf(stderr, "--ray-replay: %s\n", err.c_str()); return 2; }
             const auto look = [&](const Ray& r, const EQ::SightTuning& t) { return EnvLook(geom, v, r.eye, r.to, Len(r.eye, r.to), s, t); };
-            const bool solids = g_sightT.solids && EQ::SolidsOf(v); EQ::SightTuning mesh = g_sightT; mesh.solids = false; std::printf("RAY-REPLAY %s against %s, looks by %s\n", log.c_str(), E.name.c_str(), solids ? "the real shapes" : "the NAVMESH'S BORDERS (the switch solids is off)");
+            const bool solids = g_sightT.solids && EQ::SolidsOf(v); EQ::SightTuning mesh = g_sightT, near = g_sightT; mesh.solids = near.anyHit = false; std::printf("RAY-REPLAY %s against %s, looks by %s\n", log.c_str(), E.name.c_str(), solids ? "the real shapes" : "the NAVMESH'S BORDERS (the switch solids is off)");
             struct Sum { long all = 0, same = 0; }; Sum clear, blocked, meshClear, meshBlocked; std::map<int, Sum> cls; long both = 0, spot = 0, layer = 0, ref = 0, byDoor = 0, rounding = 0; struct Miss { Ray r; EQ::Sight o; bool stubborn = true; std::string ours; }; std::vector<Miss> miss;
             for (const Ray& r : rays) {
-                const EQ::Sight o = look(r, g_sightT), m = look(r, mesh); Sum& a = r.blocked ? blocked : clear; Sum& b = r.blocked ? meshBlocked : meshClear; ++a.all; ++b.all; a.same += o.clear != r.blocked; b.same += m.clear != r.blocked; Sum& c = cls[r.layer]; ++c.all; c.same += o.clear != r.blocked; byDoor += o.by == EQ::Blocker::Door;
+                const bool seen = look(r, g_sightT).clear; const EQ::Sight o = look(r, near), m = look(r, mesh); if (o.clear != seen) { std::fprintf(stderr, "--ray-replay: pair %d h%d: the fights' look (anyHit) and the nearest hit disagree\n", r.pair, r.up); return 1; } Sum& a = r.blocked ? blocked : clear; Sum& b = r.blocked ? meshBlocked : meshClear; ++a.all; ++b.all; a.same += o.clear != r.blocked; b.same += m.clear != r.blocked; Sum& c = cls[r.layer]; ++c.all; c.same += o.clear != r.blocked; byDoor += o.by == EQ::Blocker::Door;
                 // what our look hit: the row behind the same answer
                 std::string ours = o.clear ? "clear" : o.by == EQ::Blocker::Door ? "a closed door" : "the mesh"; int ol = 0; std::uint32_t oref = 0;
                 if (!o.clear && (o.by == EQ::Blocker::Solid || (solids && o.by == EQ::Blocker::Terrain))) { EQ::SolidStack k; EQ::SolidHit h; const bool hit = EQ::NearestSolid(E.solids, r.eye, r.to, k, h); if (!hit || h.t != o.t) { std::fprintf(stderr, "--ray-replay: the row behind a hit is not the hit's (pair %d)\n", r.pair); return 1; }

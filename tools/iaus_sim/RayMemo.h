@@ -48,7 +48,7 @@ namespace Sim::GeomMemo {
         k.w[7] = geom; k.w[8] = static_cast<std::uint32_t>(v.doors.size());
         for (std::size_t i = 0; i < v.doors.size(); ++i) if (v.doors[i].state == EQ::DoorState::Open) k.w[9 + i / 32] |= 1u << (i % 32);
         k.w[13] = Bits(t.gapU); k.w[14] = Bits(t.gapExteriorU); k.w[15] = Bits(t.wallH); k.w[16] = Bits(t.wallBelow); k.w[17] = Bits(t.stepH); k.w[18] = Bits(t.probeU); k.w[19] = Bits(t.cliffMaxH);
-        k.w[20] = (t.terrain ? 1u : 0u) | (t.walls ? 2u : 0u) | (v.interior ? 4u : 0u) | (t.solids ? 8u : 0u);
+        k.w[20] = (t.terrain ? 1u : 0u) | (t.walls ? 2u : 0u) | (v.interior ? 4u : 0u) | (t.solids ? t.anyHit ? 24u : 8u : 0u);
         return true;
     }
 

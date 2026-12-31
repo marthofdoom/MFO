@@ -167,7 +167,7 @@ namespace Sim::Digest {
         lightMoveMult, lightRunMult, lightMod, lightMax, largeSizeMult, lostTime, lostNoticedDist, barSneak, bar, spMax, spRegenLostWait, updateMin,
         soundSilent, soundNormal, actionTimer);
     SIM_DIG(MI::Move::RoadCaps, point, hold, pin, facing, gait, strict, kite, disengage);
-    SIM_DIG(MI::Env::SightTuning, gapU, gapExteriorU, wallH, wallBelow, stepH, probeU, cliffMaxH, terrain, walls, solids);
+    SIM_DIG(MI::Env::SightTuning, gapU, gapExteriorU, wallH, wallBelow, stepH, probeU, cliffMaxH, terrain, walls, solids, anyHit);
     SIM_DIG(MI::Trust::Table, rules, marks, refused, trail, said, log, gen);
     SIM_DIG(MI::Trust::Rules, regionU, regionZ, repeat, repeatSec, eventSec, aheadU, clearU, clearAheadU, clearCos, routeU, levelU, trailU, trailSec,
         trailStepU, lengthFloorU, refusedSec, doubtMult, distrustMult, marks, trail, refused);

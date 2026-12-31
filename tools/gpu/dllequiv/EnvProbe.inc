@@ -143,6 +143,7 @@ void SolidCase(const Env::View& v, float w, float h) {
         scratch.solidDeep = false; const Env::Sight x = Env::CastRay(o, a, b, scratch, t, margin); static std::vector<Env::WallCross> room; room.resize(static_cast<std::size_t>(k.crossCap) + 1); Env::ScratchK sk; sk.cross = MFO::Kern::SpanVec<Env::WallCross>(room.data(), k.crossCap); Env::Sight y; const bool good = Env::q::TryCastRay(k, a, b, sk, y, t, margin);
         ++g_env.solidRays; g_env.solidHits += !x.clear; word(static_cast<std::uint32_t>(x.by)); word(K::Bits(x.t));
         if (!good || scratch.solidDeep || x.clear != y.clear || x.by != y.by || K::Bits(x.t) != K::Bits(y.t)) ++g_env.solidWrong;
+        Env::SightTuning any = t; any.anyHit = true; const Env::Sight x1 = Env::CastRay(o, a, b, scratch, any, margin); Env::Sight y1; if (!Env::q::TryCastRay(k, a, b, sk, y1, any, margin) || x1.clear != x.clear || y1.clear != x.clear || y1.by != x1.by || K::Bits(y1.t) != K::Bits(x1.t)) ++g_env.solidWrong;   // the first hit found: the same verdict
         // every row in turn
         const float dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z; if (!K::IsFinite(K::Sqrt(dx * dx + dy * dy + dz * dz))) continue;
         Env::SolidHit h1, h2; const Env::q::SolidRay r = Env::q::SolidRayOf(a, b); for (std::size_t j = 0; j < s.rows.size(); ++j) { float at; if (Env::q::HitsRow(r, s.rows[j], at) && (h2.row < 0 || at < h2.t)) { h2.t = at; h2.row = static_cast<std::int32_t>(j); } }

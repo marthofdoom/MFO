@@ -130,7 +130,7 @@ namespace {
             Scene a; Model m; for (int i = 0; i < 64; ++i) { const float x = static_cast<float>(i * 32 - 3072); const float up = i < 32 ? 0.0f : 0.25f; const std::uint32_t n = static_cast<std::uint32_t>(m.v.size()); m.v.push_back({ x, -2048, -2048 * up }); m.v.push_back({ x + 8192.0f, -2048, -2048 * up }); m.v.push_back({ x, 6144, 6144 * up }); SolidTri t; for (std::uint32_t k = 0; k < 3; ++k) t.v[k] = n + k; t.layer = 1; m.t.push_back(t); }
             a.Put(m); Place p(a); int wrong = 0, half = 0; for (const float x : { -512.0f, -64.0f, 64.0f, 512.0f }) for (const float y : { -64.0f, 0.0f, 64.0f }) for (const float z : { -64.0f, 64.0f }) { SolidStack k; SolidHit h, w; const Vec3 from{ x, y, z }, to{ -x, -y, -z }; const bool got = NearestSolid(p.s, from, to, k, h), want = Brute(p.s, from, to, w); half += want && w.t == 0.5f; wrong += got != want || h.row != w.row || h.t != w.t; }
             Row(half == 24 && wrong == 0, "nearest: of rows at the same t the lowest answers, whichever the walk meets first"); }
-        long rays = 0, hits = 0, wrong = 0, any = 0; bool same = true, sound = true;
+        long rays = 0, hits = 0, wrong = 0, any = 0, look = 0; bool same = true, sound = true;
         for (int c = 0; c < 60; ++c) {
             Model m; const int n = c < 12 ? c + 1 : 20 + static_cast<int>(U() * 700.0f); const float size = U() < 0.5f ? 60.0f : 900.0f, off = c % 3 == 0 ? 200000.0f : 0.0f;
             for (int i = 0; i < n; ++i) { const Vec3 o{ off + U() * 3000.0f, off + U() * 3000.0f, U() * 600.0f }; for (int k = 0; k < 3; ++k) { const bool flat = i % 3 == 0; m.v.push_back({ o.x + (U() - 0.5f) * size, o.y + (U() - 0.5f) * size, flat ? o.z : o.z + (U() - 0.5f) * size }); } SolidTri t; for (std::uint32_t k = 0; k < 3; ++k) t.v[k] = static_cast<std::uint32_t>(3 * i) + k; t.layer = 1; m.t.push_back(t); }
@@ -139,9 +139,9 @@ namespace {
             for (int i = 0; i < 1500; ++i) { const auto pt = [&] { return Vec3{ off + U() * 3000.0f, off + U() * 3000.0f, U() * 600.0f }; }; Vec3 x = pt(), y = pt(); if (i % 7 == 0) y.z = x.z; if (i % 11 == 0) y.x = x.x; if (i % 13 == 0) { y.x = x.x; y.y = x.y; } if (i % 101 == 0) (i % 3 ? x : y).x = i % 2 ? 1e30f : -7e9f; if (i % 17 == 0) x = p.s.rows[static_cast<std::size_t>(i) % p.s.rows.size()].a;
                 if (i % 5 == 0) { const SolidRow& w = p.s.rows[static_cast<std::size_t>(i) % p.s.rows.size()]; y = { (w.a.x + w.b.x + w.c.x) / 3.0f, (w.a.y + w.b.y + w.c.y) / 3.0f, (w.a.z + w.b.z + w.c.z) / 3.0f + 15.0f }; x.z = y.z - 300.0f; }   // from below at a man's feet on a row
                 SolidHit h, w; const bool got = NearestSolid(p.s, x, y, k, h), want = Brute(p.s, x, y, w);
-                ++rays; hits += want; wrong += got != want || h.row != w.row || std::memcmp(&h.t, &w.t, 4) != 0; any += AnySolid(p.s, x, y, k) != want || k.full; } }
+                ++rays; hits += want; wrong += got != want || h.row != w.row || std::memcmp(&h.t, &w.t, 4) != 0; any += AnySolid(p.s, x, y, k) != want || k.full; SightTuning one = On(); one.anyHit = true; look += Ray(p.v, x, y, 0.0f, one).clear != Ray(p.v, x, y).clear; } }
         char b[200]; std::snprintf(b, sizeof b, "the tree against every row in turn: %ld rays, %ld hits, %ld with another row or t", rays, hits, wrong); Row(wrong == 0 && hits > 20000 && rays - hits > 10000, b);
-        std::snprintf(b, sizeof b, "the any-hit form gives the same verdict: %ld otherwise", any); Row(any == 0, b); Row(same, "the same scene makes the same tree, byte for byte"); Row(sound, "every tree passes Env::Invalid and holds every row");
+        std::snprintf(b, sizeof b, "the any-hit form gives the same verdict: %ld otherwise", any); Row(any == 0, b); std::snprintf(b, sizeof b, "SightTuning::anyHit changes no look's verdict: %ld otherwise", look); Row(look == 0 && !kSightTuning.anyHit, b); Row(same, "the same scene makes the same tree, byte for byte"); Row(sound, "every tree passes Env::Invalid and holds every row");
     }
 
     void Refusals() {

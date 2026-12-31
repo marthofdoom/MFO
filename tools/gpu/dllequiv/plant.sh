@@ -360,6 +360,7 @@ PLANTS=(
     "native/iaus/kernel/KSolids.h|s/kSightLayers\[\] = \{ 1, 2, 9, 10, 13, 17 \}/kSightLayers[] = { 1, 2, 9, 10, 13 }/|solid-layer-missing"
     "native/iaus/kernel/KSolids.h|s/i < n\.at \+ n\.count; \+\+i/i + 1 < n.at + n.count; ++i/|solid-leaf-bound"
     "native/iaus/kernel/KSolids.h|s/if \(a_any\) return true; \}/return true; }/|solid-first-not-nearest"
+    "native/iaus/kernel/KSolids.h|s/if \(a_any\) return true; \}/if (a_any) return false; }/|solid-any-hit-says-clear"
     "native/iaus/kernel/KSolids.h|s/cur = bFirst \? n\.at \+ 1 : n\.at; down = true; \}/cur = n.at; down = true; }/|solid-child-twice"
     "native/iaus/kernel/KSolids.h|s/kSolidEdge = 0\.05f;/kSolidEdge = 5.0f;/|solid-edge-wide"
     "native/iaus/kernel/KSolids.h|s/ \|\| !\(at >= tn && at <= tf\)\) return false;/ || at <= tn) return false;/|solid-own-box"

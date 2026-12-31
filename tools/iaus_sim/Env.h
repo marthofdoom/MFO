@@ -117,7 +117,8 @@ namespace Sim {
     inline bool g_seatsOld = false;   // --seats old: the game before Harbinger ABI 46 (Stagger, Disarm, TargetEffect, Paralyze, Reanimate never start). Default: every row seated
 
     // g_sightT.solids: the switch `solids`. It must stand BEFORE the places are loaded (sim.cpp: every argument is read first; g_envPool.Refused() asks again after)
-    inline EQ::SightTuning g_sightT;   // --sight walls=off|terrain=off|gap=<u>: one layer at a time, so each layer's error can be read alone (2.4)
+    // Every look of a fight asks `clear` and nothing else (EnvLook, Loot.h, the spot search through PartyPicture::sight), so against the shapes the first hit ends it (anyHit).
+    inline EQ::SightTuning g_sightT = [] { EQ::SightTuning t; t.anyHit = true; return t; }();   // --sight walls=off|terrain=off|gap=<u>: one layer at a time, so each layer's error can be read alone (2.4)
 
     // THE LOOK OF A FIGHT, the one way it asks the geometry (EnvWorld.h EnvSeesPoint, EnvInBlast; MoveWorld.h MoveRays; the game's own rays in RayReplay.h): through the memo, with the
     // end margin of native Sightline.cpp. len: from eye to target. A look inside that margin is clear unasked, unless the real shapes answer: they know no margin
