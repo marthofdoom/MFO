@@ -447,7 +447,7 @@ namespace KCheckG5a {
         *out = (ray ? 1 : 0) | (ok ? 2 : 0) | (found ? 4 : 0) | (w.At() ? 8 : 0) | (c.overflow ? 16 : 0) | (sight.clear ? 32 : 0);
         // RC-S3: the same ray against the real shapes, and both forms of the walk
         Env::SightTuning st; st.solids = true; Env::Sight solid; Env::SolidHit hit; Env::SolidStack k; const bool so = Env::q::TryCastRay(*v, q->from, q->to, s, solid, st, 48.0f);
-        const bool near = Env::NearestSolid(v->solids, q->from, q->to, 1.0f, k, hit), any = Env::AnySolid(v->solids, q->from, q->to, 1.0f, k);
+        const bool near = Env::NearestSolid(v->solids, q->from, q->to, k, hit), any = Env::AnySolid(v->solids, q->from, q->to, k);
         float acc = path.length + sight.t + static_cast<float>(t) + w.zMiss + solid.t + hit.t + static_cast<float>(so + near + any + (near ? static_cast<int>(Env::SolidLayerOf(v->solids.rows[static_cast<std::size_t>(hit.row)])) : 0));
         for (const Env::PathPoint& p : path.pts) acc += p.p.x;
         return acc;

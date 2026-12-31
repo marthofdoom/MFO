@@ -43,7 +43,7 @@ namespace RayCheck {
     // kernel with the route search a look cost 89 ns, alone 35 (the mesh's look 41, the same rays): a time taken in a joint kernel says nothing about a look.
     MFO_HD inline Row AnswerShapes(const Env::ViewK& v, int kind, const Query& q, Env::ScratchK& s) {
         Row r;
-        if (kind == kSolid) { Env::Sight o; r.w[13] = !Env::q::TryCastRay(v, q.a, q.b, s, o, Solids(), q.value); PutSight(r, o); Env::SolidStack st; Env::SolidHit h; const bool hit = Env::NearestSolid(v.solids, q.a, q.b, 1.0f, st, h); PutHit(r, hit, h); r.w[6] = Env::AnySolid(v.solids, q.a, q.b, 1.0f, st); }
+        if (kind == kSolid) { Env::Sight o; r.w[13] = !Env::q::TryCastRay(v, q.a, q.b, s, o, Solids(), q.value); PutSight(r, o); Env::SolidStack st; Env::SolidHit h; const bool hit = Env::NearestSolid(v.solids, q.a, q.b, st, h); PutHit(r, hit, h); r.w[6] = Env::AnySolid(v.solids, q.a, q.b, st); }
         else {   // the replicas' looks. No shut door: their door rows need the whole place tables, which step.cpp and win.cpp build
             B3::PlaceD d; d.v = v; d.solid = 1; W0::PlaceK p; p.v = v; p.solid = 1; bool whole = true; float ct[B3::kRayMem]; r.w[0] = B3::RayFlat(d, q.a, q.b, ct, whole); r.w[1] = W0::SeesFlat(p, q.a, q.b.x, q.b.y, q.b.z); r.w[13] = !whole; }
         return r;

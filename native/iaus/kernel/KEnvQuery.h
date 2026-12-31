@@ -243,8 +243,8 @@ namespace MFO::Iaus::Env::q {
                 const float ez = p[k]->z + u * (p[k + 1]->z - p[k]->z), rz = a_from.z + t * dz;
                 if (rz >= ez - a_t.wallBelow && rz <= ez + a_t.wallH) { block(Blocker::Door, t); break; } } }
         if (!out.clear) return out;
-        if (SO) {   // the whole truth beside the doors: no wall raised on the mesh, no floor of the mesh, no gap rule
-            SolidStack k; SolidHit h; const bool hit = NearestSolid(*SO, a_from, a_to, tEnd, k, h); if (k.full) a_s.solidDeep = true; if (hit) block(SolidInstanceOf(SO->rows[static_cast<std::size_t>(h.row)]) == kSolidLand ? Blocker::Terrain : Blocker::Solid, h.t);
+        if (SO) {   // the whole truth beside the doors: no wall raised on the mesh, no floor of the mesh, no gap rule. And no end margin: that is the mesh's and the doors' (KSolids.h)
+            SolidStack k; SolidHit h; const bool hit = q::WalkSolids(*SO, q::SolidRayOf(a_from, a_to), a_t.anyHit, k, h); if (k.full) a_s.solidDeep = true; if (hit) block(SolidInstanceOf(SO->rows[static_cast<std::size_t>(h.row)]) == kSolidLand ? Blocker::Terrain : Blocker::Solid, h.t);
             return out;
         }
         const auto& g = *G;

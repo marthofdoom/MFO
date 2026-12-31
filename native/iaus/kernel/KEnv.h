@@ -97,6 +97,7 @@ namespace MFO::Iaus::Env {
         bool  walls        = true;
         bool  solids       = false;    // THE REAL SHAPES (real-cover plan 1.5): on a view that has them (SolidsOf) they and the terrain are the whole truth. The mesh's
                                        // walls and floors, gapU, gapExteriorU, terrain and walls are then not read, wallH and wallBelow only for a closed door
+        bool  anyHit       = false;    // with solids: the caller reads nothing but `clear`, so the first shape met ends the look; Sight::by and t are then SOME hit's, not the nearest one's
     };
     inline constexpr SightTuning kSightTuning{};
 

@@ -65,9 +65,8 @@ namespace Sim {
     inline bool EnvSeesPoint(const Fight& F, const EQ::Vec3& eye, const Body& o) {
         const EnvTuning& T = g_envT; const EQ::View v = EnvViewOf(F);
         for (const float h : { T.feetU, T.torsoFrac * T.bodyH, T.eyeFrac * T.bodyH }) {
-            EQ::Vec3 to{ o.c.x, o.c.y, o.c.z + h }; const float dx = to.x - eye.x, dy = to.y - eye.y, dz = to.z - eye.z, len = std::sqrt(dx * dx + dy * dy + dz * dz);
-            if (len <= T.targetMargin) return true;
-            if (GeomMemo::CastRay(MemoGeom(F), v, eye, to, tl_envScratch, g_sightT, T.targetMargin).clear) return true;
+            const EQ::Vec3 to{ o.c.x, o.c.y, o.c.z + h }; const float dx = to.x - eye.x, dy = to.y - eye.y, dz = to.z - eye.z;
+            if (EnvLook(MemoGeom(F), v, eye, to, std::sqrt(dx * dx + dy * dy + dz * dz), tl_envScratch).clear) return true;
         }
         return false;
     }
@@ -102,8 +101,7 @@ namespace Sim {
         if (std::hypot(o.c.x - cx, o.c.y - cy, o.c.z - cz) > r) return false;
         if (!g_v4.los) return true;
         const float h = g_envT.torsoFrac * g_envT.bodyH; const EQ::Vec3 a{ cx, cy, cz + h }, b{ o.c.x, o.c.y, o.c.z + h };
-        if (std::hypot(b.x - a.x, b.y - a.y, b.z - a.z) <= g_envT.targetMargin) return true;
-        return GeomMemo::CastRay(MemoGeom(F), EnvViewOf(F), a, b, tl_envScratch, g_sightT, g_envT.targetMargin).clear;
+        return EnvLook(MemoGeom(F), EnvViewOf(F), a, b, std::hypot(b.x - a.x, b.y - a.y, b.z - a.z), tl_envScratch).clear;
     }
 
     // Does he hold the offense approach claim when he walks at a foe: a follower who walks in for SIGHT (a caster, a bow in his hands). A blade

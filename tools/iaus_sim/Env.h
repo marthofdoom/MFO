@@ -18,11 +18,20 @@
 //   marks edges the TRUTH does not have while the planner's mesh still does (iaus-sim-v4.md 8.9).
 //   Components are labelled here (LabelComponents), over the resolved global links, and the file's TCMP is not read.
 //
+// THE REAL SHAPES (real-cover plan RC-S4, switch `solids` of Ship.h = g_sightT.solids, on under --ship game). With it on when a place is LOADED:
+//   solid sections + LAND -> one tree of triangles (EnvSolids below, Env::BuildSolids), shared read-only by every fight and thread. View() carries it, so every
+//   ray of a fight asks the shapes and the closed doors, never the mesh's borders. The mesh stays what a body walks on.
+//   A plain door's box is turned back into its doorway (MFO-B1213). Off: the box stands where the file's REFS row has it, as in every baseline.
+//   A REAL PLACE WITHOUT THEM IS REFUSED, by name (EnvPool::Refused, sim.cpp ends the run): no solid sections, or a navmesh that does not lie on the shapes
+//   (kFloorShareMin). A hand-made fixture has none by design: its mesh is its geometry, and its rays stay the mesh's.
+//
 // ANOMALOUS PLACES ARE SKIPPED, with a count (marth 11-23): a file that fails the reader, has no triangle, or whose largest
 // walk component is too small to hold a fight. The sim does not study broken places.
 #include "iaus/EnvQuery.h"
+#include "iaus/kernel/KSolids.h"   // the real shapes: AnySolid for the floor share
 #include "envextract/envfile.h"
 #include "iaus_sim/Json.h"
+#include "iaus_sim/RayMemo.h"   // EnvLook asks through it
 
 #include <algorithm>
 #include <array>
@@ -107,7 +116,17 @@ namespace Sim {
     inline bool g_seatImmunitySeen = false;
     inline bool g_seatsOld = false;   // --seats old: the game before Harbinger ABI 46 (Stagger, Disarm, TargetEffect, Paralyze, Reanimate never start). Default: every row seated
 
-    inline EQ::SightTuning g_sightT;   // --sight walls=off|terrain=off|gap=<u>: one layer at a time, so each layer's error can be read alone (2.4)
+    // g_sightT.solids: the switch `solids`. It must stand BEFORE the places are loaded (sim.cpp: every argument is read first; g_envPool.Refused() asks again after)
+    // Every look of a fight asks `clear` and nothing else (EnvLook, Loot.h, the spot search through PartyPicture::sight), so against the shapes the first hit ends it (anyHit).
+    inline EQ::SightTuning g_sightT = [] { EQ::SightTuning t; t.anyHit = true; return t; }();   // --sight walls=off|terrain=off|gap=<u>: one layer at a time, so each layer's error can be read alone (2.4)
+
+    // THE LOOK OF A FIGHT, the one way it asks the geometry (EnvWorld.h EnvSeesPoint, EnvInBlast; MoveWorld.h MoveRays; the game's own rays in RayReplay.h): through the memo, with the
+    // end margin of native Sightline.cpp. len: from eye to target. A look inside that margin is clear unasked, unless the real shapes answer: they know no margin
+    // (MFO-B1228), so against them every look is cast. geom: MemoGeom.
+    [[nodiscard]] inline EQ::Sight EnvLook(std::uint32_t geom, const EQ::View& v, const EQ::Vec3& eye, const EQ::Vec3& to, float len, EQ::Scratch& s, const EQ::SightTuning& t = g_sightT) {
+        if (len <= g_envT.targetMargin && !(t.solids && EQ::SolidsOf(v))) return {};
+        return GeomMemo::CastRay(geom, v, eye, to, s, t, g_envT.targetMargin);
+    }
 
     // A body's place on the mesh and the route he is on (World.h Body::nav). Plain values: a Fight copy copies it.
     struct Nav {
@@ -141,6 +160,7 @@ namespace Sim {
         std::vector<EQ::Tri>  planTris;    // what a planner reads, when the file carries defects (else empty = the truth)
         std::vector<EQ::Door> doors0;      // the doors as the place starts
         std::vector<EQ::Wall> walls; EQ::Grid grid;
+        EQ::Solids solids; std::string solidsWhy; float floorShare = 1.0f;   // the real shapes (EnvSolids). solidsWhy: why a real place cannot be played with them ("" = it can, or it needs none)
         std::vector<std::uint32_t> walk, weak;
         std::vector<EnvPoint> entries, spawns, refs;   // load doors on the mesh / actor spawn points / containers and loose items (batch L)
         bool dupMesh = false;   // two meshes with identical bounds (review of batch L: Vanilla x_Skyrim-104217_1_-2). The extractor should reject such a place; until it does the loader does, by this property and with a counted reason
@@ -152,7 +172,7 @@ namespace Sim {
 
         [[nodiscard]] EQ::View View(const std::vector<EQ::Door>& doors, std::uint64_t stamp, bool plan = false) const {
             EQ::View v; v.verts = verts; v.tris = plan && !planTris.empty() ? std::span<const EQ::Tri>(planTris) : std::span<const EQ::Tri>(tris); v.doors = doors; v.walls = walls;
-            v.weak = weak; v.walk = walk; v.grid = &grid; v.interior = interior; v.stamp = stamp; return v;
+            v.weak = weak; v.walk = walk; v.grid = &grid; v.interior = interior; v.stamp = stamp; if (!solids.nodes.empty()) v.solids = &solids; return v;
         }
 
         // ── the route cache (iaus-sim-v4.md 2.7). A route is asked CENTROID TO CENTROID, so its value depends on the key alone: a miss on
@@ -204,17 +224,44 @@ namespace Sim {
         }
     };
 
-    // Why a place was not taken into the pool.
-    struct EnvSkip { std::string file, why; };
+    // Why a place was not taken into the pool. refused: it could be fought in, but not with the switch `solids` on: the run must not go on without it
+    struct EnvSkip { std::string file, why; bool refused = false; };
+
+    // A place's real shapes: the file's solid sections and terrain as Env::BuildSolids' scene. What META says of the terrain is read here: a cell's hidden quarters
+    // (cells[].quadHide), and a world on its parent's land (worlds[].useParentLand, MFO-B1215: its own LAND rows are not what stands there).
+    inline constexpr float kFloorShareMin = 0.85f, kFloorReach = 48.0f;   // the share of dry mesh triangles with a surface within kFloorReach of their middle: tools/envextract/solidnav.py LIMITS / SIGHT (`envextract.py navcheck`)
+    inline void EnvSolids(SimEnv& E, const mfoenv::Env& f, const J& meta) {
+        if (!f.hasSolids()) { E.solidsWhy = "it has no solid sections (`envextract.py solids` writes them): with the switch `solids` a real place is never fought against its navmesh's borders"; return; }
+        std::vector<std::vector<EQ::SolidTri>> tris(f.solidModelCount()); std::vector<EQ::SolidShape> shapes; std::vector<EQ::SolidPlaced> placed; std::vector<EQ::SolidLandCell> land; static_assert(sizeof(mfoenv::Vert) == sizeof(EQ::Vec3));
+        for (std::uint32_t m = 0; m < f.solidModelCount(); ++m) { const auto& M = f.solidModel(m); const auto* T = f.solidTris(M); tris[m].resize(M.triCount);
+            for (std::uint32_t t = 0; t < M.triCount; ++t) { for (int k = 0; k < 3; ++k) tris[m][t].v[k] = T[t].v[k]; tris[m][t].layer = T[t].layer; }
+            shapes.push_back({ { reinterpret_cast<const EQ::Vec3*>(f.solidVerts(M)), M.vertCount }, tris[m] }); }
+        for (std::uint32_t i = 0; i < f.solidInstanceCount(); ++i) { const auto& I = f.solidInstance(i); placed.push_back({ I.model, { I.pos[0], I.pos[1], I.pos[2] }, { I.rot[0], I.rot[1], I.rot[2] }, I.scale }); }
+        bool parentLand = false; for (const J& w : meta["worlds"].a) parentLand = parentLand || w["useParentLand"].yes();
+        for (std::uint32_t i = 0; i < f.landCount(); ++i) { const auto& L = f.land(i); EQ::SolidLandCell c; c.gridX = L.gridX; c.gridY = L.gridY; c.h = { L.h, 33 * 33 }; c.parentLand = parentLand;
+            for (const J& o : meta["cells"].a) if (o["gridX"].has() && o["gridX"].num() == L.gridX && o["gridY"].num() == L.gridY) c.quadHide = static_cast<std::uint8_t>(o["quadHide"].num());
+            land.push_back(c); }
+        if (!EQ::BuildSolids(E.solids, { shapes, placed, land })) { E.solids = {}; E.solidsWhy = "its solid sections cannot be trusted (Env::BuildSolids refused them)"; return; }
+        if (E.solids.nodes.empty()) { E.solidsWhy = "its solid sections hold nothing that stops a look"; return; }
+        // does the mesh lie on them? Dry triangles of the file, a look straight down through each one's middle
+        long dry = 0, on = 0; EQ::SolidStack k; for (std::uint32_t mi = 0; mi < f.meshCount(); ++mi) { const mfoenv::Mesh& M = f.mesh(mi); const mfoenv::Tri* t = f.tris(M);
+            for (std::uint32_t i = 0; i < M.triCount; ++i) { if (t[i].flags & (mfoenv::kWater | mfoenv::kDeleted)) continue; const EQ::Tri& T = E.tris[M.triBase + i]; const EQ::Vec3 &a = E.verts[T.v[0]], &b = E.verts[T.v[1]], &c = E.verts[T.v[2]];
+                const EQ::Vec3 at{ (a.x + b.x + c.x) / 3.0f, (a.y + b.y + c.y) / 3.0f, (a.z + b.z + c.z) / 3.0f }; ++dry; on += EQ::AnySolid(E.solids, EQ::Vec3{ at.x, at.y, at.z + kFloorReach }, EQ::Vec3{ at.x, at.y, at.z - kFloorReach }, k); } }
+        E.floorShare = dry ? static_cast<float>(on) / static_cast<float>(dry) : 0.0f;
+        if (k.full) E.solidsWhy = "its tree of shapes is deeper than a look's stack";
+        else if (E.floorShare < kFloorShareMin) { char w[160]; std::snprintf(w, sizeof w, "its navmesh does not lie on the world: %.1f %% of the dry triangles have a floor, %.0f %% is the least (MFO-B1214)", static_cast<double>(100.0f * E.floorShare), static_cast<double>(100.0f * kFloorShareMin)); E.solidsWhy = w; }
+    }
 
     inline std::shared_ptr<SimEnv> LoadEnv(const std::string& path, std::string* err = nullptr) {
         mfoenv::Env f; std::string e;
         if (!f.load(path.c_str(), &e)) { if (err) *err = e; return nullptr; }
         auto E = std::make_shared<SimEnv>(); E->file = path;
         { std::ifstream hin(path, std::ios::binary); std::uint64_t h = 1469598103934665603ULL; char buf[65536]; while (hin) { hin.read(buf, sizeof buf); for (std::streamsize i = 0; i < hin.gcount(); ++i) { h ^= static_cast<unsigned char>(buf[i]); h *= 1099511628211ULL; } } E->hash = h; }
+        bool shapes = false; J meta;   // shapes: a real place under the switch `solids`
         { const std::string& m = f.metaJson(); JP jp{ m }; J j; if (!m.empty() && m[0] == '{') j = jp.val();
           E->name = j["name"].s; E->cls = j["class"].s; E->set = j["set"].s; E->interior = j["interior"].has() ? j["interior"].yes() : true; E->pool = j["pool"].has() ? j["pool"].yes() : true;
-          if (E->name.empty()) { const std::size_t s = path.find_last_of('/'); E->name = path.substr(s == std::string::npos ? 0 : s + 1); } }
+          if (E->name.empty()) { const std::size_t s = path.find_last_of('/'); E->name = path.substr(s == std::string::npos ? 0 : s + 1); }
+          shapes = g_sightT.solids && E->set != "Fixture"; if (shapes) meta = std::move(j); }
         for (std::uint32_t mi = 0; mi < f.meshCount() && !E->dupMesh; ++mi) for (std::uint32_t mj = mi + 1; mj < f.meshCount(); ++mj) { const mfoenv::Mesh& A = f.mesh(mi); const mfoenv::Mesh& B = f.mesh(mj);
             if (A.triCount > 0 && !std::memcmp(A.min, B.min, sizeof A.min) && !std::memcmp(A.max, B.max, sizeof A.max)) { E->dupMesh = true; break; } }
         std::size_t nv = 0, nt = 0; for (std::uint32_t mi = 0; mi < f.meshCount(); ++mi) { nv += f.mesh(mi).vertCount; nt += f.mesh(mi).triCount; }
@@ -253,7 +300,10 @@ namespace Sim {
           for (std::uint32_t i = 0; i < f.refCount(); ++i) { const mfoenv::Ref& r = f.ref(i);
             if (r.kind != mfoenv::kDoorRef || (r.flags & (mfoenv::kTeleport | mfoenv::kStartsDisabled)) || std::find(have.begin(), have.end(), r.id) != have.end()) continue;
             const float bx = r.boundsMax[0] - r.boundsMin[0], by = r.boundsMax[1] - r.boundsMin[1]; if (!(bx > 1.0f) || !(by > 1.0f)) continue;
-            const float cxm = 0.5f * (r.boundsMin[0] + r.boundsMax[0]), cym = 0.5f * (r.boundsMin[1] + r.boundsMax[1]);
+            float cxm = 0.5f * (r.boundsMin[0] + r.boundsMax[0]), cym = 0.5f * (r.boundsMin[1] + r.boundsMax[1]);
+            // The file turned the box's middle about the ref's origin (a door's hinge) counterclockwise, the game turns it clockwise (tools/envextract/README.md ROTATION): a quarter
+            // turned door stood one door width beside its doorway (MFO-B1213). Back by twice the angle. An upright door's box has the same width and length either way.
+            if (shapes) { const float c2 = std::cos(2.0f * r.rot[2]), s2 = std::sin(2.0f * r.rot[2]), ox = cxm - r.pos[0], oy = cym - r.pos[1]; cxm = r.pos[0] + c2 * ox + s2 * oy; cym = r.pos[1] - s2 * ox + c2 * oy; }
             float ux = std::cos(r.rot[2]), uy = -std::sin(r.rot[2]); if ((bx >= by) != (std::fabs(ux) >= std::fabs(uy))) { const float t = ux; ux = -uy; uy = t; }   // the leaf lies along the box's long side
             const float h = std::min(std::fabs(ux) > 1e-3f ? 0.5f * bx / std::fabs(ux) : 1e9f, std::fabs(uy) > 1e-3f ? 0.5f * by / std::fabs(uy) : 1e9f);
             EQ::Door nd; nd.state = (r.flags & mfoenv::kLocked) ? EQ::DoorState::Locked : EQ::DoorState::Closed; nd.key = r.key; nd.id = r.id; nd.leaf = true;
@@ -275,8 +325,9 @@ namespace Sim {
         E->triArea.resize(nt);
         for (std::size_t i = 0; i < nt; ++i) { const EQ::Tri& T = E->tris[i]; const EQ::Vec3& a = E->verts[T.v[0]]; const EQ::Vec3& b = E->verts[T.v[1]]; const EQ::Vec3& c = E->verts[T.v[2]];
             E->triArea[i] = 0.5f * std::fabs((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)); if (E->walk[i] == 0) { E->area0 += E->triArea[i]; ++E->tris0; } }
+        if (shapes) EnvSolids(*E, f, meta);
         const EQ::View v = E->View(E->doors0, 0);
-        if (const char* bad = EQ::Invalid(v)) { if (err) *err = bad; return nullptr; }   // the queries index without bounds checks: a view is checked once, here
+        if (const char* bad = EQ::Invalid(v)) { if (shapes) { E->solidsWhy = bad; return E; } if (err) *err = bad; return nullptr; }   // the queries index without bounds checks: a view is checked once, here
         for (std::uint32_t i = 0; i < f.refCount(); ++i) { const mfoenv::Ref& r = f.ref(i); if (r.flags & mfoenv::kStartsDisabled) continue;
             const bool entry = r.kind == mfoenv::kDoorRef && (r.flags & mfoenv::kTeleport), actor = r.kind == mfoenv::kActor, loot = r.kind == mfoenv::kContainer || r.kind == mfoenv::kItem;
             if (!entry && !actor && !loot) continue;
@@ -317,8 +368,18 @@ namespace Sim {
         [[nodiscard]] std::uint64_t Hash() const { std::vector<std::pair<std::string, std::uint64_t>> v; for (const SimEnv* e : draw) v.push_back({ e->name, e->hash }); std::sort(v.begin(), v.end());
             std::uint64_t h = 0x9E3779B97F4A7C15ULL; for (const auto& kv : v) h = SimEnv::Mix(h ^ kv.second); return h; }
         [[nodiscard]] const SimEnv* ByName(const std::string& n) const { for (const auto& e : all) if (e->name == n) return e.get(); return nullptr; }
-        bool Add(const std::string& path, bool toDraw) { std::string err; auto E = LoadEnv(path, &err); if (!E) { skipped.push_back({ path, err }); return false; }
+        // Said on stderr, true: the run asked for the real shapes (switch `solids`) and a place cannot give them. The caller ends the run: neither the mesh's borders nor a smaller
+        // set of places is a stand-in. Also a place that came into the pool before the switch went on
+        [[nodiscard]] bool Refused() const {
+            if (!g_sightT.solids) return false; std::vector<std::pair<std::string, std::string>> bad; for (const EnvSkip& s : skipped) if (s.refused) bad.push_back({ s.file, s.why });
+            for (const auto& e : all) if (!e->fixture && e->solids.nodes.empty()) bad.push_back({ e->file, "it was loaded before the switch `solids` was on" });
+            for (const auto& [file, why] : bad) std::fprintf(stderr, "PLACE REFUSED %s: %s\n", file.c_str(), why.c_str());
+            if (!bad.empty()) std::fprintf(stderr, "%zu place(s) refused under the switch `solids` (--ship game): MFO_ENV_CACHE names a library with solid sections, --ship-set solids=off plays the navmesh's borders\n", bad.size());
+            return !bad.empty(); }
+        bool Add(const std::string& path, bool toDraw) { std::string err; auto E = LoadEnv(path, &err); if (!E) { skipped.push_back({ path, err, g_sightT.solids }); return false; }   // under the switch a file that cannot be read is a refusal too: its shapes may be what is wrong
+           
             if (const char* why = EnvUnusable(*E)) { skipped.push_back({ path, why }); return false; }
+            if (!E->solidsWhy.empty()) { skipped.push_back({ path, E->solidsWhy, true }); return false; }
             E->memoId = ++g_envMemoIds; all.push_back(E); if (toDraw && E->pool) draw.push_back(E.get()); return true; }
     };
     inline EnvPool g_envPool;

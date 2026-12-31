@@ -823,5 +823,124 @@ class TauntBinary(unittest.TestCase):
         self.assertEqual(n("tauntReach=0", "taunt/min"), 0.0)
 
 
+@unittest.skipUnless(SIM_BIN, "MFO_SIM_BIN=<a built simulator>")
+class RealShapes(unittest.TestCase):
+    """The switch `solids` (real-cover plan RC-S4) on a small place written here: a floor, a wall with a doorway, a quarter turned door in it, a hill of terrain. What the game
+    would say is written as a [census] log, and --ray-replay asks every ray through the fights' own look (Env.h EnvLook): a miss of one ray fails the mark."""
+    @classmethod
+    def setUpClass(cls):
+        sys.path.insert(0, os.path.join(ROOT, "tools", "envextract"))
+        import fmt
+        import refs
+        cls.fmt, cls.refs = fmt, refs
+        cls.tmp = tempfile.TemporaryDirectory()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def place(self, name="p", solids=True, mesh_z=0.0, hill=False, meta=None, bad=None):
+        """1000 x 1000 u, the wall at y 490 to 510 from side to side, open from x 400 to 500, where the door hangs on its hinge at (400, 500)"""
+        fmt, n, cell = self.fmt, 4, 250.0
+        verts = [(x * cell, y * cell, mesh_z) for y in range(n + 1) for x in range(n + 1)]
+        at = lambda x, y: y * (n + 1) + x  # noqa: E731
+        corners = [t for y in range(n) for x in range(n) for t in ((at(x, y), at(x + 1, y), at(x + 1, y + 1)), (at(x, y), at(x + 1, y + 1), at(x, y + 1)))]
+        side = {}
+        for i, t in enumerate(corners):
+            for k in range(3):
+                side.setdefault(frozenset((t[k], t[(k + 1) % 3])), []).append(i)
+        nb = [[next((j for j in side[frozenset((t[k], t[(k + 1) % 3]))] if j != i), -1) for k in range(3)] for i, t in enumerate(corners)]
+        tris = [(*t, *nb[i], 0, 0) for i, t in enumerate(corners)]
+        st, extra, land = fmt.Strings(), [], []
+        turn = 3.14159265 / 2.0    # the leaf runs along the model's +y: turned a quarter clockwise, as the game does, it closes x 400 to 500
+        lo, hi = self.refs.world_bounds((-5, 0, 0, 5, 100, 200), (400.0, 500.0, 0.0), (0.0, 0.0, turn), 1.0)   # what the exporter writes: turned the other way, x 300 to 400
+        door = (0x99, 0x100, 1, 0, 1, 0, 400.0, 500.0, 0.0, 0.0, 0.0, turn, 1.0, *lo, *hi, 0, 0, 0, 0, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0, 0, 0, st.add("Door"), 0, 0)
+        if solids:
+            def box(a, b):
+                c = [(x, y, z) for z in (a[2], b[2]) for y in (a[1], b[1]) for x in (a[0], b[0])]
+                return c, [(0, 1, 3), (0, 3, 2), (4, 5, 7), (4, 7, 6), (0, 1, 5), (0, 5, 4), (2, 3, 7), (2, 7, 6), (0, 2, 6), (0, 6, 4), (1, 3, 7), (1, 7, 5)]
+            pool, sv, sm, stri, si = fmt.Strings(), [], [], [], []
+            for m, (a, b) in enumerate((((0, 0, -10), (1000, 1000, 0)), ((0, 490, 0), (400, 510, 300)), ((500, 490, 0), (1000, 510, 300)))):
+                v, t = box(a, b)
+                sm.append(fmt.SOLM.pack(pool.add("box%d.nif" % m), len(sv), len(v), len(stri), len(t), 0, 0, 0))
+                sv += [fmt.SOLV.pack(*(float(q) if bad is None else bad for q in p)) for p in v]
+                stri += [fmt.SOLT.pack(*q, 1, 0, 0) for q in t]
+                si.append(fmt.SOLI.pack(0x10 + m, 0x20 + m, m, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, *map(float, a), *map(float, b)))
+            name_at = pool.add("skyrim.esm")
+            extra = [(b"SOLM", b"".join(sm), 32, len(sm)), (b"SOLV", b"".join(sv), 12, len(sv)), (b"SOLT", b"".join(stri), 16, len(stri)), (b"SOLI", b"".join(si), 64, len(si)),
+                     (b"SOLS", bytes(pool.buf), 1, len(pool.buf)), (b"SOLP", fmt.SOLP.pack(name_at), 4, 1)]
+        if hill:   # x 640 to 896, y 128 to 384: 250 u over the floor, the rest far below it
+            land = [(0, 0, *(250.0 if 5 <= x <= 7 and 1 <= y <= 3 else -500.0 for y in range(33) for x in range(33)))]
+        path = os.path.join(self.tmp.name, name + ".mfoenv")
+        z = mesh_z
+        fmt.write(path, dict(dict(name=name, set="T", interior=False, pool=True, **{"class": "exterior_other"}), **(meta or {})), [st.add("skyrim.esm")], st,
+                  [(1, 1, 1, 0, 0, 0, len(verts), 0, len(tris), 0, 0, 0, 0, 0.0, 0.0, z, 1000.0, 1000.0, z)], verts, tris, [], [], [door], land=land, extra=extra)
+        return path
+
+    def log(self, *pairs):
+        """pairs: (from, to, where): where = the share of the way at which the game's ray stops, None = clear"""
+        path = os.path.join(self.tmp.name, "MFO.log")
+        with open(path, "w") as f:
+            f.write("[00:00:00.000] [info] [census] START cell=1 worldspace=1 grid=0,0 scale=0.0142875 build=test points=9 pairs=%d\n" % len(pairs))
+            for i, (a, b, t) in enumerate(pairs):
+                hit = "clear n=1" if t is None else "L1@%.2f ref=00000099 base=00000100 n=1" % t
+                f.write("[00:00:00.000] [info] [census] i=%d from=%d,%d,0 to=%d,%d,0 d=1%s\n" % (i, *a, *b, "".join(" h%d[%s]" % (h, hit) for h in range(3))))
+        return path
+
+    def replay(self, place, pairs, *more, rc=0):
+        r = subprocess.run([SIM_BIN, "--ship", "game", *more, "--env", place, "--ray-replay", self.log(*pairs)], capture_output=True, text=True)
+        self.assertEqual(r.returncode, rc, r.stdout[-3000:] + r.stderr[-600:])
+        return r.stdout + r.stderr
+
+    WALL = ((200, 300), (200, 700), 0.475)
+    DOOR = ((450, 300), (450, 700), 0.5)
+    ROOM = ((100, 100), (900, 400), None)
+    NEAR = ((200, 482), (200, 518), 0.22)       # the look at the chest is 47 u long: shorter than the end margin of the mesh's rays (48 u), and a wall stands in it
+    HILL = ((600, 250), (950, 250), 0.11)
+
+    def test_the_wall_the_doorway_and_a_look_at_arms_length(self):
+        s = self.replay(self.place(), [self.WALL, self.DOOR, self.ROOM, self.NEAR])
+        self.assertIn("RAY-REPLAY PASS", s)
+        self.assertIn("looks by the real shapes", s)
+        self.assertIn("stopped by a closed door of ours 3\n", s)                      # MFO-B1213: the leaf stands in its doorway, not one width beside it
+        self.assertRegex(s, r"the mesh alone 50.00 % \(blocked rays 33.33 %, clear")    # the same rays, asked by the mesh one after the other: the memo keeps the two apart
+
+    def test_the_switch_off_is_the_meshs_borders_and_fails_the_mark(self):
+        s = self.replay(self.place(), [self.WALL, self.DOOR, self.ROOM], "--ship-set", "solids=off", rc=1)
+        self.assertIn("NAVMESH'S BORDERS", s)
+
+    def test_terrain_its_parents_land_and_a_hidden_quarter(self):
+        cells = lambda q: [dict(gridX=0, gridY=0, quadHide=q)]  # noqa: E731
+        clear = (*self.HILL[:2], None)
+        self.replay(self.place(hill=True), [self.HILL, self.WALL])
+        self.replay(self.place(hill=True, meta=dict(cells=cells(14))), [self.HILL, self.WALL])           # the other three quarters are hidden
+        self.replay(self.place(hill=True, meta=dict(cells=cells(1))), [clear, self.WALL])
+        self.replay(self.place(hill=True, meta=dict(worlds=[dict(useParentLand=True)])), [clear, self.WALL])   # MFO-B1215
+        self.replay(self.place(hill=True, meta=dict(worlds=[dict(useParentLand=False)])), [self.HILL, self.WALL])
+
+    def test_a_real_place_without_its_shapes_is_refused_by_name(self):
+        for kw, why in ((dict(solids=False), "it has no solid sections"), (dict(mesh_z=200.0), "its navmesh does not lie on the world: 0.0 %"), (dict(bad=2.0e7), "cannot be trusted"), (dict(bad=float("nan")), "not finite")):
+            p = self.place(name="refused", **kw)
+            s = self.replay(p, [self.ROOM], rc=2)
+            self.assertIn(p, s)
+            self.assertIn(why, s)
+            d = os.path.join(self.tmp.name, "lib")                                       # and a set of places does not go on without the one it cannot play
+            shutil.rmtree(d, ignore_errors=True)
+            os.makedirs(os.path.join(d, "T"))
+            shutil.copy(self.place(name="good"), os.path.join(d, "T"))
+            shutil.copy(p, os.path.join(d, "T"))
+            a = [SIM_BIN, "--no-json", "--world", "v4", "--env-set", "T", "--classes", "melee-off", "--fights", "1", "--seeds", "1", "--rating", "0"]
+            with open(os.path.join(d, "index.json"), "w") as f:
+                json.dump({"sets": {"T": {"envs": [dict(file="T/%s.mfoenv" % n, **{"class": "exterior_other"}) for n in ("good", "refused")]}}}, f)
+            r = subprocess.run(a + ["--ship", "game"], capture_output=True, text=True, env=dict(os.environ, MFO_ENV_CACHE=d))
+            self.assertEqual(r.returncode, 2, r.stderr[-600:])
+            self.assertIn("refused.mfoenv: ", r.stderr)
+            self.assertNotIn("HEADLINE", r.stdout)
+
+    def test_a_log_from_elsewhere_is_no_measurement(self):
+        r = self.replay(self.place(), [((5000, 5000), (5100, 5000), None)], rc=2)
+        self.assertIn("not recorded here", r)
+
+
 if __name__ == "__main__":
     unittest.main()

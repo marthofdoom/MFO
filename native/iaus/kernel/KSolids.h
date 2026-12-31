@@ -3,8 +3,11 @@
 // The tree and its rows are kernel/KEnv.h's SolidNode / SolidRow, built by Env::BuildSolids (iaus/EnvQuery.cpp). One text for the DLL, the simulator and the card.
 //   NearestSolid   the first thing the ray meets (the smallest t; of two rows at the same t the lower one). q::CastRay's answer with SightTuning::solids.
 //   AnySolid       is anything in the way? Stops at the first row it finds. The same verdict as NearestSolid, never the same row.
-// WHAT COUNTS AS A HIT (HitsRow, the one test, for every row and every caller): SegTri's hit, at a t inside the row's own box grown by kSolidPad, and either before
-// tEnd or on a floor met from below (EnvQuery.h CastRay's rule on the end margin: a wall or a floor from above beside the target is his own cover, a floor between is not).
+// WHAT COUNTS AS A HIT (HitsRow, the one test, for every row and every caller): the ray meets the row's plane inside the triangle or at most kSolidEdge beside one of its
+// edges, at a t inside the row's own box grown by kSolidPad, anywhere between the ray's two ends. NO END MARGIN (MFO-B1228): the mesh's margin leaves out the target's own
+// body, and no row here is a body. A wall one step in front of him is his cover: the game's own rays (Sightline.cpp PointSeenNow, the census) have no margin either.
+// WHY AN EDGE TOLERANCE (MFO-B1229): two rows that share an edge round it each their own way, and the pieces of a kit stand 0.005 to 0.02 units apart in the game's files.
+// A look aimed at such a line went through. The mesh's own test (KEnvQuery.h SegTri) keeps none: its answers are recorded.
 // WHY THE TREE CANNOT MISS A ROW: a node's box holds the grown boxes of its rows, and Slab's float arithmetic is monotone in the box (one subtraction, one product,
 // min and max). So a t inside a row's box is inside every box above it, bit for bit, and a box is left out only when it starts AFTER the best t so far.
 // The tree and a loop over all rows give the same row and the same t: tools/iaus_harness/solid_rows.cpp and tools/gpu/raycheck/solidcheck.cpp compare them.
@@ -30,7 +33,7 @@ namespace MFO::Iaus::Env {
     [[nodiscard]] MFO_HD constexpr std::uint32_t SolidInstanceOf(const SolidRow& a_r) { return a_r.what >> 8; }   // BuildSolids' own number, kSolidLand = terrain
 
     inline constexpr float kSolidPad = 0.5f;       // units a row's box is grown by. Larger than the rounding of a corner 260,000 units out (1/64) and of t on it
-    inline constexpr float kSolidFloorUp = 0.5f;   // a row whose normal points up or down by this share or more (60 degrees at most from level) is a floor or a ceiling. ASSUMPTION
+    inline constexpr float kSolidEdge = 0.05f;     // units past an edge that still hit: more than half the widest hairline between two kit pieces (0.02) and the rounding of a corner 260,000 units out. Below kSolidPad, or the box test cuts it off
 
     inline constexpr float kSolidFirst = 1e-4f, kSolidLast = 1.0f - 1e-4f;   // SegTri takes hits between these alone: a box outside holds none (a ray 1e30 long would else open every box)
 
@@ -40,8 +43,6 @@ namespace MFO::Iaus::Env {
 
 namespace MFO::Iaus::Env::q {
 
-        [[nodiscard]] MFO_HD inline bool SegTri(const Vec3& a, const Vec3& b, const Vec3& p0, const Vec3& p1, const Vec3& p2, float& tOut);   // kernel/KEnvQuery.h (included below)
-
         [[nodiscard]] MFO_HD constexpr float Lower(float a, float b) { return b < a ? b : a; }
         [[nodiscard]] MFO_HD constexpr float Higher(float a, float b) { return b > a ? b : a; }
         // A row's own box: the builder's node boxes are the lowest and the highest of these.
@@ -50,9 +51,9 @@ namespace MFO::Iaus::Env::q {
             hi[0] = Higher(r.a.x, Higher(r.b.x, r.c.x)) + kSolidPad; hi[1] = Higher(r.a.y, Higher(r.b.y, r.c.y)) + kSolidPad; hi[2] = Higher(r.a.z, Higher(r.b.z, r.c.z)) + kSolidPad;
         }
 
-        struct SolidRay { Vec3 a, b; float dx, dy, dz, ix, iy, iz, tEnd; };
-        [[nodiscard]] MFO_HD inline SolidRay SolidRayOf(const Vec3& a, const Vec3& b, float tEnd) {
-            SolidRay r; r.a = a; r.b = b; r.dx = b.x - a.x; r.dy = b.y - a.y; r.dz = b.z - a.z; r.tEnd = tEnd;
+        struct SolidRay { Vec3 a, b; float dx, dy, dz, ix, iy, iz; };
+        [[nodiscard]] MFO_HD inline SolidRay SolidRayOf(const Vec3& a, const Vec3& b) {
+            SolidRay r; r.a = a; r.b = b; r.dx = b.x - a.x; r.dy = b.y - a.y; r.dz = b.z - a.z;
             const auto inv = [](float d) { return K::Abs(d) > 1e-30f ? 1.0f / d : 1e30f; };   // never infinite: 0 * inf has no answer
             r.ix = inv(r.dx); r.iy = inv(r.dy); r.iz = inv(r.dz); return r;
         }
@@ -62,14 +63,29 @@ namespace MFO::Iaus::Env::q {
             tn = Higher(Higher(Lower(x0, x1), Lower(y0, y1)), Lower(z0, z1)); tf = Lower(Lower(Higher(x0, x1), Higher(y0, y1)), Higher(z0, z1));
             return tn <= tf && tn <= tMax && tf > kSolidFirst && tn < kSolidLast;
         }
-        [[nodiscard]] MFO_HD inline bool HitsRow(const SolidRay& r, const SolidRow& w, float& t) {
-            float at; if (!SegTri(r.a, r.b, w.a, w.b, w.c, at)) return false;
-            float lo[3], hi[3], tn, tf; SolidBox(w, lo, hi); if (!Slab(r, lo, hi, 1.0f, tn, tf) || !(at >= tn && at <= tf)) return false;   // a ray along the row's plane: rounding can put its t anywhere
-            if (!(at < r.tEnd)) {   // in the target's margin: only a floor met from below
-                const float ux = w.b.x - w.a.x, uy = w.b.y - w.a.y, uz = w.b.z - w.a.z, vx = w.c.x - w.a.x, vy = w.c.y - w.a.y, vz = w.c.z - w.a.z;
-                float nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; if (nz < 0.0f) { nx = -nx; ny = -ny; nz = -nz; }
-                if (nz < kSolidFloorUp * K::Sqrt(nx * nx + ny * ny + nz * nz) || !(r.dx * nx + r.dy * ny + r.dz * nz > 0.0f)) return false;
+        // KEnvQuery.h SegTri's arithmetic, with kSolidEdge units of tolerance at each of the three edges: how far the point in the row's plane lies outside an edge is its
+        // share of the height over that edge, |share| * |normal| / |edge|, compared squared so that no root is taken.
+        [[nodiscard]] MFO_HD inline bool SegRow(const SolidRay& r, const SolidRow& w, float& tOut) {
+            const float e1x = w.b.x - w.a.x, e1y = w.b.y - w.a.y, e1z = w.b.z - w.a.z, e2x = w.c.x - w.a.x, e2y = w.c.y - w.a.y, e2z = w.c.z - w.a.z;
+            const float px = r.dy * e2z - r.dz * e2y, py = r.dz * e2x - r.dx * e2z, pz = r.dx * e2y - r.dy * e2x;
+            const float det = e1x * px + e1y * py + e1z * pz;
+            if (K::Abs(det) < 1e-7f) return false;
+            const float inv = 1.0f / det, tx = r.a.x - w.a.x, ty = r.a.y - w.a.y, tz = r.a.z - w.a.z;
+            const float u = (tx * px + ty * py + tz * pz) * inv, qx = ty * e1z - tz * e1y, qy = tz * e1x - tx * e1z, qz = tx * e1y - ty * e1x;
+            const float v = (r.dx * qx + r.dy * qy + r.dz * qz) * inv, s = 1.0f - u - v;
+            const float t = (e2x * qx + e2y * qy + e2z * qz) * inv;
+            if (t <= kSolidFirst || t >= kSolidLast) return false;
+            if (u < 0.0f || v < 0.0f || s < 0.0f) {   // outside an edge: near enough?
+                const float nx = e1y * e2z - e1z * e2y, ny = e1z * e2x - e1x * e2z, nz = e1x * e2y - e1y * e2x, nn = nx * nx + ny * ny + nz * nz, near = kSolidEdge * kSolidEdge;
+                if (u < 0.0f && u * u * nn > near * (e2x * e2x + e2y * e2y + e2z * e2z)) return false;
+                if (v < 0.0f && v * v * nn > near * (e1x * e1x + e1y * e1y + e1z * e1z)) return false;
+                if (s < 0.0f) { const float ex = w.c.x - w.b.x, ey = w.c.y - w.b.y, ez = w.c.z - w.b.z; if (s * s * nn > near * (ex * ex + ey * ey + ez * ez)) return false; }
             }
+            tOut = t; return true;
+        }
+        [[nodiscard]] MFO_HD inline bool HitsRow(const SolidRay& r, const SolidRow& w, float& t) {
+            float at; if (!SegRow(r, w, at)) return false;
+            float lo[3], hi[3], tn, tf; SolidBox(w, lo, hi); if (!Slab(r, lo, hi, 1.0f, tn, tf) || !(at >= tn && at <= tf)) return false;   // a ray along the row's plane: rounding can put its t anywhere. And the tip of a needle: the tolerance ends with its box
             t = at; return true;
         }
 
@@ -101,12 +117,11 @@ namespace MFO::Iaus::Env::q {
 
 namespace MFO::Iaus::Env {
 
-    // a_tEnd: the share of the way where the target's own margin begins (1 = none). k.full after a call = void: check it.
+    // k.full after a call = void: check it.
     template <SolidsContract S>
-    [[nodiscard]] MFO_HD inline bool NearestSolid(const S& a_s, const Vec3& a_from, const Vec3& a_to, float a_tEnd, SolidStack& a_k, SolidHit& a_hit) { return q::WalkSolids(a_s, q::SolidRayOf(a_from, a_to, a_tEnd), false, a_k, a_hit); }
+    [[nodiscard]] MFO_HD inline bool NearestSolid(const S& a_s, const Vec3& a_from, const Vec3& a_to, SolidStack& a_k, SolidHit& a_hit) { return q::WalkSolids(a_s, q::SolidRayOf(a_from, a_to), false, a_k, a_hit); }
     template <SolidsContract S>
-    [[nodiscard]] MFO_HD inline bool AnySolid(const S& a_s, const Vec3& a_from, const Vec3& a_to, float a_tEnd, SolidStack& a_k) { SolidHit h; return q::WalkSolids(a_s, q::SolidRayOf(a_from, a_to, a_tEnd), true, a_k, h); }
+    [[nodiscard]] MFO_HD inline bool AnySolid(const S& a_s, const Vec3& a_from, const Vec3& a_to, SolidStack& a_k) { SolidHit h; return q::WalkSolids(a_s, q::SolidRayOf(a_from, a_to), true, a_k, h); }
 
 }
 
-#include "iaus/kernel/KEnvQuery.h"   // SegTri's body. Last on purpose: that header needs the names above
