@@ -5664,3 +5664,11 @@ LEFT AS IT IS (RC-S4, 2026-12-30): nothing in the repo reads that set, and `--ra
 ### MFO-B1230 SEV-5 small points of the solids. WITH RC-S4
 "F5 EnvQuery.cpp:203-209 BuildSolids: corners beyond about 1e38 make a centre infinite: crash (ASAN) instead of the promised refusal. Not reachable with game data. FIX: refuse |coordinate| > 1e7." "F6 EnvQuery.cpp:108 "every row in one leaf's range" is not checked by Invalid. w0/World.h:81-82 SeesSolid drops `k.full` (a cut walk reads as "seen", silently; B3::RayFlat reports it): not reachable with the builder's trees. MAP and plan say wallH is not read: a closed non-leaf door still reads it (KEnv.h says it right). solidcheck prints open storeys / shut doorways without a gate."
 **CLOSED feat/solids-sim (RC-S4), 2026-12-30.** All five points; `solidcheck`'s storeys and doorways have gates over all places together.
+
+### MFO-B1231 SEV-5 the shapes cost start time and memory in every simulator process (RC-S4's own finding, 2026-12-30). WITH THE NEXT WORK ON A ROUND'S SPEED
+Loading the train places of all three lists with their shapes takes 8.7 s of CPU and 634 MB a process (0.5 s and 54 MB without), Tuxborn's 15 places 2.8 s and 210 MB: `BuildSolids` runs again in each. A tune that starts one
+short process a piece pays it every time. Ways out: fewer and longer processes, or the built tree in a file beside the place (the reader must then prove that it belongs to the place).
+
+### MFO-B1232 SEV-5 stairs without a shape in Dawnguard-00285A (RC-S4's own finding, 2026-12-30). WITH THE NEXT RE-EXPORT
+`solidcheck` counts storeys there that see each other: the mesh runs over stairs the exported shapes do not have. Not looked into whether the game's file lacks the collision too or the reader drops it. The storey gate runs over all places
+together (312 of 23,081 open), so one place cannot turn it red.

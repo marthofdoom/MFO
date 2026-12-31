@@ -277,6 +277,15 @@ Planted defects, each must turn a pass into a fail (run in the slice, results pa
 7. world scale off by 10%. 8. game side: thinning moved back before the ray (RC-P2 must fail against the reference).
 9. game side: "first hidden wins" restored (the 15% score mark must fail).
 
+- AS BUILT (RC-S4, 2026-12-30). THE REPLAY (`--ray-replay`, the game's own 3000 rays at Fort Greymoor, through the fights' look, margin and memo): 2994 agree (99.80 %);
+  of the 1070 the game blocks 1067 (99.72 %), of the 1930 it lets by 1927 (99.84 %); of the 1067 both block, 1063 end within 32 u of the same spot, 1062 on the same layer, 1059
+  on the same object. Beside it: "always clear" 64.33 % (0 % of the blocked), the mesh alone 82.90 % (82.34 % of the blocked). Five of the six misses flip when an end
+  moves by the log's own rounding; the stubborn one is pair 574 h1, ref 00051719 (base 000349A8, static). One exterior place: no interior has been replayed.
+  DEFECTS (`ray_plant.py`, faults made in the place's file): 1, 2, 5 and 7 fail the mark (82.90 %, 93.83 % of the blocked, 95.05 % of the blocked, 76.30 %); 3 and 4 are refused before the
+  replay by the floor share (MFO-B1214). 6 stays GREEN at Greymoor in both directions, since no ray there meets such a shape: `solid_plant.sh` layer-too-many and
+  layer-missing-props catch it on other places. 8 and 9 are the game side's. Closed doors keep the old 48 u margin; the shapes have none (MFO-B1228).
+  A look of a fight reads `clear` alone, so it ends at the first shape it meets (`SightTuning::anyHit`; the DLL's default is off).
+
 ## 5. Slices
 
 | slice | what | files | tier | size | needs |
