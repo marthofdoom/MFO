@@ -368,7 +368,7 @@ case (an exhaustive switch). `tools/gpu/dense` was not ported: it did not compil
 - **Every harm is ordered by when it is expected to land** (`KSidestep.h Order`). Before, a shot counted by its landing and a blade by when it could strike, so a foe that only stood in reach went before every
   arrow. A blow not begun now lands one blow (`t.sidestepBlowSec`, a placeholder) after it can strike. The curves are the same.
 - **`noticed`, a new fact: does he notice the blow or the shot in time.** `sight` is only a clear line. What he does not notice is no harm to him: no step from it, and it is not counted. The host answers it from
-  his view cone (or his ears, for a foe close behind) and one roll on his experience and rapport for each blow or shot; the chances are the owner's and come with K2 (MFO-B1319).
+  his view cone (or his ears, for a foe close behind; Blademaster and Living Legend need neither) and one roll on his level and rapport for each blow or shot; the owner's chances are in MFO-B1261 (MFO-B1319).
 
 **Frozen from here** (kernel text and snapshot contract). K2 and M3 fill what MFO-B1261 lists.
 

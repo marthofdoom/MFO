@@ -311,12 +311,16 @@ struct SpellEntry {
                                             // begun at him, from however far.
                                             // < 0 = read, and none is coming (no blow in the air, its hit frame is past, begun at somebody else). +inf = not read: then
                                             // `swinging` alone says whether one is in the air, and nobody knows when it lands
-        Tri   noticed = Tri::Unknown;       // does HE notice this foe's coming blow or shot in time to answer it. No = to him it does not exist: no reason to step, not counted, and it hides
-                                            // no other harm (KSidestep.h HarmOf). Yes and Unknown = it counts. Unknown = not read. A host answers it from two things, both must hold:
-                                            //   he can perceive it: the foe is inside his view cone, measured from where HE faces (the engine's own, fDetectionViewCone, half of it to
-                                            //   either side), or he hears it: a foe close behind him, never an arrow from behind. A sneaking or an invisible foe that he does not perceive: No
+        Tri   noticed = Tri::Unknown;       // does HE notice this foe's coming blow or shot in time to answer it. No = he notices none of its harms: no reason to step, not counted, and it
+                                            // hides no other foe's harm (KSidestep.h HarmOf). Yes and Unknown = it counts. Unknown = not read. One answer for the foe: when it has a blow and a
+                                            // shot coming and he notices one of them, the answer is Yes and the host gives the other as none coming (blowHitSec or shotHitSec < 0).
+                                            // A host answers it from two things, both must hold:
+                                            //   he can perceive it, or he is one who need not (the owner's list, in the shared function: Blademaster and Living Legend). To perceive: the foe is
+                                            //   inside his view cone, measured from where HE faces (the engine's own, fDetectionViewCone, half of it to either side), or he hears it: a foe close
+                                            //   behind him, never an arrow from behind. A sneaking or an invisible foe that he does not perceive: No
                                             //   a roll on his experience and his rapport, made ONCE for each blow or shot and kept until that one is over. Rolled again every lap he would
-                                            //   try until he succeeds. No blow and no shot under way: nothing to roll on, the first alone answers
+                                            //   try until he succeeds. A shot is under way from the start of its draw or charge. A foe with a blade in reach that has not begun its next blow is
+                                            //   rolled for that blow already, as soon as the last one is over: else he would step between the blows whatever his chance is
                                             // The chances are the host's, not the kernel's: ONE function for both hosts (MFO-B1319). `sight` is a clear line and says nothing of where he looks
         std::vector<std::pair<int, float>> resists;   // (resist actor value, its value) for the book's elements
         [[nodiscard]] float Resist(int a_av) const { return Kernel::ResistOf(resists, a_av); }   // the one text: kernel/KSnap.h (MFO-B1003)
