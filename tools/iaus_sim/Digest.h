@@ -88,7 +88,7 @@ namespace Sim::Digest {
         holdUntil, standUntil, noiseUntil, invisUntil, noise, ranLast, dndUntil, corpseUsed, hx, hy, perchPath, climbAt, airborne, perch, fcx, fcy, fr0,
         frFar, fAlt, fTh0, fDir, fZ0, fT0, fT, claimAt, claimUntil, ctrlLive, lofWaited, castStarted, strafeUntil, sgx, sgy, swFoe, swWalk, backing, swSince,
         stream, reDrawUntil, staggerEnd, ownAsks, ownGuarded, ownBlow, foePick, foeWas, sawTargetAt, stanceSet, hitFrameAt, nextBash, foeAsks, cool, foeRatio, ratioAt, hurtAt, foeFled, castSpell, castUntil, castBeat,
-        winShut, winFree, fleeX, fleeY, fleeGo, fleeLeft, fleeHeld, hideAt, hideAsk, braver, nav);
+        winShut, winFree, fleeX, fleeY, fleeGo, fleeFar, fleeHeld, fleeGainAt, hideAt, hideAsk, braver, nav);
     SIM_DIG(MI::Combatant, id, liveFx, name, hp, hpMax, mp, mpMax, sp, spMax, x, y, z, dist, bodyRadius, bodyHeight, level, targetId, targetIsCompanion, isPlayer,
         downed, paralysed, fleeing, blocking, caster, rangedWeapon, swinging, casting, healer, undead, unholy, taunted, tauntedByMe, outOfMeleeReach,
         chaseWaived, noApproach, detectsMe, hit, hitsPerSec, hitIsMagic, incomingAv, weaponLeftShare, armor, magicResist, lossPerSec, grossPerSec, maxHit,
@@ -230,10 +230,10 @@ namespace Sim::Digest {
     template <class V> void WalkLuck(V& v, const Fight& F) { const std::size_t n = Drawn(F.xs); v.In("xs"); v.Size(n); for (std::size_t i = 0; i < n; ++i) v.Leaf(F.xs[i]); v.Out(); }
     template <class V> void WalkState(V& v, const Fight& F) {
         const auto& [D, R, b, ctl, occ, posHist, posHistBodies, posHistAt, posHistN, posHistLast, lean, meshEdit, engineTrue, env, doors, doorStamp, sanityAt, move, shots, hazards, hazardHits, commanded, areas, V_, split, splitSeed, xs, late, foeHpTotal, now, nextPump, maxSec, burstAt,
-            decCrossAt, decDowned, rr, tauntVisible, engineCasts, g10Sticky, over, entryRoad, scrollRoad, arenaX, arenaY, arenaR, arenaSet, light, interior, nextDetect, dg, raceSeed, avHold, avHoldWin, avSeed, estimates, t, nextId, trace, lastTauntBy0] = F;
+            decCrossAt, decDowned, rr, tauntVisible, engineCasts, g10Sticky, over, entryRoad, scrollRoad, arenaX, arenaY, arenaR, arenaSet, light, interior, nextDetect, dg, raceSeed, avHold, avHoldWin, avSeed, foeWay, estimates, t, nextId, trace, lastTauntBy0] = F;
         (void)xs; (void)trace;
         Each<"D, R, b, ctl, occ, posHist, posHistBodies, posHistAt, posHistN, posHistLast, lean, meshEdit, engineTrue, env, doors, doorStamp, sanityAt, move, shots, hazards, hazardHits, commanded, areas, V, split, splitSeed, late, foeHpTotal, now, nextPump, maxSec, burstAt, decCrossAt, decDowned, rr", "posHist, posHistBodies, posHistAt, posHistN, posHistLast, decCrossAt, decDowned, sanityAt">(v, D, R, b, ctl, occ, posHist, posHistBodies, posHistAt, posHistN, posHistLast, lean, meshEdit.get(), engineTrue, env, doors, doorStamp, sanityAt, move, shots, hazards, hazardHits, commanded, areas, V_, split, splitSeed, late, foeHpTotal, now, nextPump, maxSec, burstAt, decCrossAt, decDowned, rr);
-        Each<"tauntVisible, engineCasts, g10Sticky, over, entryRoad, scrollRoad, arenaX, arenaY, arenaR, arenaSet, light, interior, nextDetect, dg, raceSeed, avHold, avHoldWin, avSeed, estimates, nextId, lastTauntBy0", "lastTauntBy0">(v, tauntVisible, engineCasts, g10Sticky, over, entryRoad, scrollRoad, arenaX, arenaY, arenaR, arenaSet, light, interior, nextDetect, dg, raceSeed, avHold, avHoldWin, avSeed, estimates, nextId, lastTauntBy0);
+        Each<"tauntVisible, engineCasts, g10Sticky, over, entryRoad, scrollRoad, arenaX, arenaY, arenaR, arenaSet, light, interior, nextDetect, dg, raceSeed, avHold, avHoldWin, avSeed, foeWay, estimates, nextId, lastTauntBy0", "lastTauntBy0">(v, tauntVisible, engineCasts, g10Sticky, over, entryRoad, scrollRoad, arenaX, arenaY, arenaR, arenaSet, light, interior, nextDetect, dg, raceSeed, avHold, avHoldWin, avSeed, foeWay, estimates, nextId, lastTauntBy0);
         v.In("t"); WalkTally(v, t); v.Out(); }
 
     struct Mark { Sum state, luck, report; [[nodiscard]] bool Same(const Mark& o) const { return state == o.state && luck == o.luck; } };   // Same: the fights go on alike

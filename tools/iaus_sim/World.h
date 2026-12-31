@@ -210,7 +210,7 @@ namespace Sim {
         std::uint32_t ownAsks = 0; bool ownGuarded = false; float ownBlow = 0;   // OwnGuard: how often his own AI has asked for a guard (the draw's event number) / it guarded since his last blow, so the blow comes now / how long that blow took
         std::uint32_t foePick = 0, foeWas = 0; double sawTargetAt = -1e9; bool stanceSet = false; double hitFrameAt = -1e9, nextBash = 0; std::uint32_t foeAsks = 0; std::vector<std::pair<int, double>> cool;
         float foeRatio = 100.0f; double ratioAt = -1e9, hurtAt = -1e9; bool foeFled = false; int castSpell = -1; double castUntil = 0, castBeat = 0;   // FoeAi.h foeFlee: his side's strength over the other's, when it is asked again, when he was last hurt, he runs by that rule / foeCast: his stream's spell, how long he means to keep it up, when its present part ends
-        double winShut = 0, winFree = 0; float fleeX = 0, fleeY = 0, fleeGo = 0, fleeLeft = 0, fleeHeld = 0; double hideAt = -1, hideAsk = 0; int braver = 0;   // foeAttack: from when to when the blow behind him lets him start none / foeFlee: where his target stood when he ran (fleeGo 0: no flight), how far from there it ends, how much way he has left, how long he has been held up, since when he hides (-1: not), when he looks round again, how many steps braver this fight has made him
+        double winShut = 0, winFree = 0; float fleeX = 0, fleeY = 0, fleeGo = 0, fleeFar = 0, fleeHeld = 0; double fleeGainAt = 0, hideAt = -1, hideAsk = 0; int braver = 0;   // foeAttack: from when to when the blow behind him lets him start none / foeFlee: where his target stood when he ran (fleeGo 0: no flight), how far from there it ends, the farthest he has got, how long he has been held up, when he last got farther, since when he hides (-1: not), when he looks round again, how many steps braver this fight has made him
         // The line before those, FoeAi.h: his selector's cached pick (retargetAt = when it is asked again) / the meter's last target / when he last saw his current target / Brain has set his stance once / his own last hit frame / when he may ask for a bash again / his rolls so far / attacks in their own cooldown (index, until)
         Nav    nav;                                                  // SIM V4: his triangle and his route (Env.h). Untouched without an environment
         [[nodiscard]] bool Party() const { return role != Role::Foe; }
@@ -539,6 +539,7 @@ namespace Sim {
         std::uint64_t avHold = 0; std::int64_t avHoldWin = -1;   // an oracle stream: the 6 s window whose draws stay the fight's own
         [[nodiscard]] static std::int64_t AvWindow(double t) { return static_cast<std::int64_t>(t / 6.0); }
         std::uint64_t avSeed = 0;                  // ch.32: the per (foe, follower, 6 s window) draws come from a hash of this, never from R
+        FoeWay foeWay = kEngineWay;                // foeMix: how this fight's foes behave (FoeMix.h), drawn once in Setup.h BuildFight
         bool estimates = true;              // fill the Snapshot's estimate inputs (iaus/Estimate.h) as the game's gather will   // card I6: the game fills Combatant::taunted
         Tally t;
         std::uint32_t nextId = 1;
@@ -1367,7 +1368,7 @@ namespace Sim {
         void Resolve(Body& x) {
             const Act kind = x.act; x.hitAt = -1;
             if (kind == Act::Swing || kind == Act::Power || kind == Act::Bash || kind == Act::Shoot) EndInvis(x);
-            Body* tg = Find(x.actTarget); if (kind != Act::Cast && kind != Act::Drink && kind != Act::Taunt) x.hitFrameAt = now;
+            Body* tg = Find(x.actTarget); if (kind != Act::Cast && kind != Act::Drink && kind != Act::Taunt && OwnAi(x)) x.hitFrameAt = now;
             if (kind == Act::Swing || kind == Act::Power || kind == Act::Bash) {
                 const bool whiff = tg && Up(*tg) && (Dist(x, *tg) > Reach(x) * 1.2f || tg->c.outOfMeleeReach || (env && !EnvMeleeClear(*this, x, *tg)));   // SIM V4: no blow lands through a wall or a closed door
                 if (tg && Up(*tg) && x.ctl >= 0 && kind != Act::Bash && g_learnReach) ctl[static_cast<std::size_t>(x.ctl)].reach.Observe(x.c.id, kReachWeapon, kReachSeedEdge, 1u, std::max(0.0f, x.swingDist - (tg->c.bodyRadius > 0.0f ? tg->c.bodyRadius : MFO::Iaus::ReachBook::kRefRadius)), !whiff);   // Fills.cpp LearnReach: one outcome, a chain of one swing, the EDGE distance at its start
@@ -1393,7 +1394,7 @@ namespace Sim {
                 shots.push_back(sh);
             } else if (kind == Act::Cast) {
                 if (HoldCast(x, tg)) return;   // SIM V3 (lof): held, or given up
-                if (const SimSpell* sp = SpellOf(x, x.actSpell); sp && !sp->e.selfDelivery) x.hitFrameAt = now;   // his own rolls count from here too (FoeAi.h ShotChance): Projectile::Launch 0x7E46C0 (44108) stamps it for whoever launches, a caster too (0x5BFD60 (34452))
+                if (const SimSpell* sp = SpellOf(x, x.actSpell); sp && !sp->e.selfDelivery && OwnAi(x)) x.hitFrameAt = now;   // his own rolls count from here too (FoeAi.h ShotChance): Projectile::Launch 0x7E46C0 (44108) stamps it for whoever launches, a caster too (0x5BFD60 (34452))
                 ReleaseCast(x, tg);
             } else if (kind == Act::Drink && x.ctl >= 0 && x.actSpell >= 10) {   // --consumables: a buff potion (10 + kind) or a restore food (kFoodAct + family)
                 Ctl& c = ctl[static_cast<std::size_t>(x.ctl)];
@@ -1874,7 +1875,7 @@ namespace Sim {
             } }
             if (!tg) { x.foeFled = false; return; }
             if (x.c.targetId != tg->c.id) { x.c.targetId = tg->c.id; if (x.ctl == 0) ++t.tgtSwitches; }
-            if (rule && x.foeFled) return;   // whom he ran from has fallen: he compares with the next before he does anything else (FoeFlees)
+            if (rule && x.foeFled) return;   // whom he ran from has fallen: he runs on from the next step (FoeFlees)
             Face(x, tg->c.x, tg->c.y);   // a fighter faces his combat target (the view cone of Detect.h)
             const float d = Dist(x, *tg); const bool los = Sees(x, *tg); if (los && (g_foeTarget || g_foeGroup)) x.sawTargetAt = now;
             // mode: what the combat style and the kit favour at this distance

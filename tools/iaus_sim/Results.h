@@ -11,6 +11,7 @@
 #include <string>
 #include <vector>
 
+#include "iaus_sim/FoeMix.h"   // WayResult
 #include "iaus_sim/Playstyles.h"
 
 namespace Sim {
@@ -203,6 +204,7 @@ namespace Sim {
         std::string mode = "iaus"; bool hasJ = false; double jVal = 0, jScen = 0, jNat = 0; int jFights = 0; std::string jCovers;   // the headline's scope (B712): which classes the objective covered and the fights per scenario
         bool hasOracleJ = false; double oracleJ = 0, oracleJScen = 0, oracleJNat = 0; int oracleFights = 0; std::string oracleOver, oracleCovers;   // B756: the oracle headline's own scope
         std::vector<RatingRow> ratings; int ratingFights = 0, ratingCells = 0;      // schema 2: the rating battery (fights per cell)
+        std::vector<WayResult> ways;                               // foeMix only (FoeMix.h): the headline's fights by the foes' behaviour, all fights first. A run without foeMix writes no "foe_ways"
         std::vector<ClassGapRow> classGaps;                        // schema 2: the gap pass
         std::map<std::string, std::vector<std::string>> groups;    // schema 2: a gap ledger group name ("knight line", "casters" ...) -> the slugs of this run it covers
         std::string stealth = "off", sneakProfile = "list";   // the stealth / disengage roads modelled (World.h StealthModel) and the sneak data profile (Detect.h)   // the headline: J = half scenario + half natural-bracket utility, in this run's mode
@@ -258,6 +260,10 @@ namespace Sim {
                 j += std::string(i ? ",\n" : "\n") + "{\"class\":" + JsonOut::Str(g.cls) + ",\"gap\":" + JsonOut::Num(g.gap) + ",\"se\":" + JsonOut::Num(g.se) + ",\"fights\":" + std::to_string(g.fights)
                    + ",\"natural_gap\":" + (g.natFights ? JsonOut::Num(g.natGap) : "null") + ",\"natural_fights\":" + std::to_string(g.natFights) + ",\"scenario_gap\":" + (g.scenFights ? JsonOut::Num(g.scenGap) : "null") + ",\"scenario_fights\":" + std::to_string(g.scenFights)
                    + ",\"pers_o\":" + JsonOut::Num(g.persO) + ",\"shape_i\":" + JsonOut::Num(g.shapeI) + ",\"shape_verdict\":" + JsonOut::Str(g.shapeVerdict) + "}"; }
+            if (!ways.empty()) { j += "],\n\"foe_ways\":[";
+                for (std::size_t i = 0; i < ways.size(); ++i) { const WayResult& w = ways[i];
+                    j += std::string(i ? ",\n" : "\n") + "{\"axis\":" + JsonOut::Str(w.axis) + ",\"name\":" + JsonOut::Str(w.name) + ",\"share\":" + JsonOut::Num(w.share) + ",\"fights\":" + std::to_string(w.n) + ",\"j\":" + JsonOut::Num(w.j) + ",\"j_se\":" + JsonOut::Num(w.jse)
+                       + ",\"team_win\":" + JsonOut::Num(w.won.m) + ",\"team_win_se\":" + JsonOut::Num(w.won.se) + ",\"player_dead\":" + JsonOut::Num(w.dead.m) + ",\"player_dead_se\":" + JsonOut::Num(w.dead.se) + "}"; } }
             j += "],\n\"metric_info\":{";
             for (std::size_t i = 0; i < MetricInfos().size(); ++i) { const MetricInfo& mi = MetricInfos()[i]; j += std::string(i ? "," : "") + JsonOut::Str(mi.name) + ":{\"better\":" + JsonOut::Str(mi.better) + ",\"unit\":" + JsonOut::Str(mi.unit) + "}"; }
             j += "}}\n";

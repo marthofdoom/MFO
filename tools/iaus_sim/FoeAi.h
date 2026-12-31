@@ -10,6 +10,7 @@
 // Who, foeTarget: everybody whose choice is his own AI's. Foes, summons, and a follower (the player among them) where no order names a foe: in the game that is one selector for all. Only the lab's scripted player keeps the lab's roll.
 // Who, the other rules (foeAttack, foeAttackPick, foeGroup, foeBash, foeRanged, foeCast, foeFlee): those who fight by an actor's own style, Fight::OwnAi: foes and summons. A follower's own blows stay the lab's.
 // No rule here reads who is the player but where the engine does: the group rule and the crowd it counts (foeGroup), nothing else.
+// Under foeMix a fight draws how its foes depart from three of these rules (FoeMix.h); a row there marked engine is the rule as it stands here.
 // KNOWN GAPS of foeTarget: (1) his clocks stand still while he is busy: the selector is asked from Brain, which a body in the middle of a blow, a cast or a stagger does not run, so a
 // due ask waits for its end (the game asks from the combat update, whatever the body does), and "in sight under 2 s ago" ages meanwhile. (2) A target his group has lost is dropped at once and
 // the ask runs without him: the game keeps scoring his current target as long as the group knows him, and with no candidate at all goes for the one he knew of last.
@@ -17,6 +18,7 @@
 //
 // Read by Load.h before World.h knows a Fight, so what needs one is a template.
 #include "iaus_sim/Data.h"
+#include "iaus_sim/FoeMix.h"
 
 #include <array>
 #include <cfloat>
@@ -29,7 +31,8 @@ namespace Sim {
 
     // The `quantity` of Fight::EventUnit, one per kind of roll, never used twice. The guard is the first (World.h OwnGuard).
     enum FoeDraw : std::uint64_t { kDrawOwnGuard = 1, kDrawAttack = 2, kDrawPickOne = 3, kDrawPickRoll = 4, kDrawBash = 5, kDrawOffBash = 6,
-                                   kDrawShot = 7, kDrawBowHold = 8, kDrawSpell = 9, kDrawCast = 10, kDrawCastHold = 11, kDrawStream = 12, kDrawStreamWait = 13, kDrawNerve = 14 };
+                                   kDrawShot = 7, kDrawBowHold = 8, kDrawSpell = 9, kDrawCast = 10, kDrawCastHold = 11, kDrawStream = 12, kDrawStreamWait = 13, kDrawNerve = 14,
+                                   kDrawWay = 15, kDrawSpread = 16 };   // foeMix: which behaviour (no body: the axis) / the spread of a score (| the candidate's id << 32)
 
     enum class FoeMark { Read, Inferred, Model };
     inline constexpr const char* kFoeMarkName[] = { "READ", "INFERRED", "MODEL" };
@@ -76,7 +79,7 @@ namespace Sim {
         { "foeAttack", "chance = min + (max - min) x offensive mult, not clamped; x the style's larger stagger mult on a staggered target; while he guards x 0 against a swing, x (0.67 to 0.2 by his defense) else; up to x 1.5 over 5 s since his last hit frame", FoeMark::Read, "AttackChance, term by term; held against the engine's own numbers (--foe-golden)" },
         { "foeAttack", "asked 0.25 s after a miss, at once after a blow", FoeMark::Read, "Body::think: 0.25 s, a step of the simulator more on average. The lab's pause is not played beside it" },
         { "foeAttack", "a blow lasts until the next may start (attack state 4 or 0: 0x6B9030 (38597)); AttackWinStart is what sets 4 (0x7B7AC0 (42812))", FoeMark::Read, "the animation's AttackWinStart, else its attackStop, else its whole length, mean over the clips of the attack (MODEL: the mean), over the weapon's speed" },
-        { "foeAttack", "AttackWinEnd sets state 5 (0x7B7B00 (42813)): one who has not struck by then starts no blow and no bash until attackStop sets 0 (0x7B7B40 (42814))", FoeMark::Read, "FoeShut: such an ask is a miss. On all three lists the plain blow of a greatsword (1.23 to 1.67 s, may strike from 1.05), hardly any other" },
+        { "foeAttack", "AttackWinEnd sets state 5 (0x7B7B00 (42813)): one who has not struck by then starts no blow and no bash until attackStop sets 0 (0x7B7B40 (42814))", FoeMark::Read, "FoeShut: such an ask is a miss. On all three lists the plain blow of a greatsword (1.23 to 1.67 s, may strike from 1.05), the forward power attack of every one-handed weapon (1.33 to 1.5 s, may strike from 1.17: the second ask falls into it), a greatsword's power attack on the spot and the club's; most others leave no ask in it" },
         { "foeAttack", "a list whose bonus time is 0 s: the engine divides by it", FoeMark::Read, "the whole bonus at once (MODEL), here and for the bow" },
         { "foeAttack", "what ends a blow frees him: the tree asks again with his body, no closed window left behind", FoeMark::Inferred, "Fight::CutShort: a stagger, a paralysis, a calm, a side step. The Deck: 0.37 s median after a stagger" },
         { "foeAttack", "no blow against one swinging while he guards, a blow else ends the guard", FoeMark::Inferred, "FoeFromGuard: the cut is READ, that the blow takes the guard down is INFERRED" },
@@ -119,19 +122,21 @@ namespace Sim {
         { "foeFlee", "damage a second: weapon damage x speed x 1, a bow x 0.2; a spell the sum of its effects, a bolt over charge time + 1", FoeMark::Read, "HeldDps. Damage and damage over time count, the best spell he has stands for the one in his hand (MODEL)" },
         { "foeFlee", "the ratio stays 100 while state+0x28 is 120 s old or more; it starts at minus infinity", FoeMark::Inferred, "the time he was last hurt (Body::hurtAt): the only other reader found compares it with fCombatAdvanceLastDamagedThreshold. So one whom nobody has hurt runs only as a coward" },
         { "foeFlee", "aggression 3: the ratio stays 100", FoeMark::Read, "ActorSpec::aggr" },
-        { "foeFlee", "no target: no. Bleeding out or a child: yes", FoeMark::Read, "the target he has; when it falls he takes the next and compares before anything else (MODEL). Bleeding out, a child: NOT PLAYED (a foe here dies at 0)" },
+        { "foeFlee", "no target: no. Bleeding out or a child: yes", FoeMark::Read, "the target he has. Bleeding out, a child: NOT PLAYED (a foe here dies at 0)" },
+        { "foeFlee", "his target falls and he gets another: the selector writes the next one over it (0x559930 (33236)), so the flee context stays on (0x8921A0 (48735) alone clears state+4, when the tree leaves it), the change resets neither the ratio nor its 5 s (0x8415D0 (46949)), and his path keeps the old target's place", FoeMark::Read, "he runs his way to its end on the ratio he has, then compares. The step he takes the new one in he does nothing else (MODEL). With no other target the flight is over" },
         { "foeFlee", "while he flees and is on a path the ratio is not asked again", FoeMark::Inferred, "the test is 0x693E10 (37828), slot 0x58 of IMovementQueryPathingState: that it means 'he is on a path' is a reading. So: while he runs, not while he hides" },
         { "foeFlee", "his path ends when he is d + 4096 (outside) or d + 2048 (inside) from where his target stood, d their distance at the start; past twice that he does not run at all (0x88B4A0 (48555))", FoeMark::Read, "FoeFlight, a summon's like a foe's. Outside a foe is out of the fight past 4096 from the player (MODEL: the lab's)" },
         { "foeFlee", "which way: a path round everybody his group has for a target (their radius + 256), then the same without a ban", FoeMark::Read, "away from the nearest foe, step by step, as in the lab (MODEL)" },
         { "foeFlee", "before that the tree tries to reach an ally, then a door, then cover (0x88BE10 (48563))", FoeMark::Read, "NOT PLAYED: where to hide is the slices' of real cover" },
-        { "foeFlee", "no path: Boost Confidence (0x841B80 (46954)), one step braver for the rest of the fight; never the coward (threshold 100 or more) nor the foolhardy. So a cornered one turns and fights", FoeMark::Read, "FoeBraver. No path = held up for 0.5 s, or he has run as far as a straight way would need (MODEL)" },
+        { "foeFlee", "no path: Boost Confidence (0x841B80 (46954)), one step braver for the rest of the fight; never the coward (threshold 100 or more) nor the foolhardy. So a cornered one turns and fights", FoeMark::Read, "FoeBraver. No path = held up for 0.5 s, or 3 s without getting any farther from where his target stood (MODEL)" },
         { "foeFlee", "at the end of the path he hides: looks round after 1 s, then every 0.5 s (0x88BAA0 (48560))", FoeMark::Read, "he stands there (MODEL: no crouch, no cover)" },
         { "foeFlee", "found: his target nearer than 384 + radii with a flag, 128 + radii without, or he was hurt since he hides. Then a step braver, and all of it once more while he still wants to flee", FoeMark::Read, "that the flag means 'in sight' is INFERRED; the engine takes the distance half a second ahead, here it is the present one (MODEL)" },
         { "foeFlee", "a calm or a paralysis on the run", FoeMark::Model, "it ends the flight, he asks anew when he is free" },
     };
 
     // The rules in force, for the line every run says ("" = none): foeTarget:engine(unfitted).
-    [[nodiscard]] inline std::string FoeLine() { std::string o; for (const FoeRule& r : kFoeRules) if (r.on()) o += (o.empty() ? "" : ",") + std::string(r.name) + ":engine" + (r.fitted ? "" : "(unfitted)"); return o; }
+    [[nodiscard]] inline std::string FoeLine() { std::string o; for (const FoeRule& r : kFoeRules) if (r.on()) o += (o.empty() ? "" : ",") + std::string(r.name) + ":engine" + (r.fitted ? "" : "(unfitted)");
+        if (const std::string m = FoeMixWord(); !m.empty()) o += (o.empty() ? "" : ",") + m; return o; }
     // The first setting a rule in force reads that `has` does not know ("" = none).
     template <class Has> [[nodiscard]] std::string FoeMissing(const Has& has) {
         for (const FoeRule& r : kFoeRules) if (r.on()) { const std::string s = r.settings; for (std::size_t p = 0; p < s.size();) { std::size_t q = s.find(' ', p); if (q == std::string::npos) q = s.size(); if (const std::string k = s.substr(p, q - p); !has(k)) return k; p = q + 1; } }
@@ -139,7 +144,8 @@ namespace Sim {
     // --foe-rules
     inline void PrintFoeRules() {
         for (const FoeRule& r : kFoeRules) { std::printf("%s  %s%s  %s\n    settings: %s\n", r.name, kFoeMarkName[static_cast<int>(r.mark)], r.fitted ? "" : " (unfitted: no Deck count yet)", r.engine, r.settings);
-            for (const FoeTerm& t : kFoeTerms) if (std::string(t.rule) == r.name) std::printf("    %-8s  %s  |  %s\n", kFoeMarkName[static_cast<int>(t.mark)], t.what, t.stand); } }
+            for (const FoeTerm& t : kFoeTerms) if (std::string(t.rule) == r.name) std::printf("    %-8s  %s  |  %s\n", kFoeMarkName[static_cast<int>(t.mark)], t.what, t.stand); }
+        PrintFoeWays(); }
 
     // ── foeTarget ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────
     // THE SCORE of one candidate, 0x84D280 (47195) line by line. What it does NOT hold: who hit him, how hard, how often. The record behind the first terms (0x68F7A0) is his DETECTION
@@ -184,10 +190,17 @@ namespace Sim {
     // Who may be scored: the selector takes only a target his group knows and has not lost.
     template <class F, class B> [[nodiscard]] bool MayTarget(const F& f, const B& x, const B& o) {
         return &o != &x && F::Up(o) && (o.Party() != x.Party() || f.now < x.frenzyUntil) && (x.Party() || f.GroupHas(o)); }
+    // foeMix, the axis `pick`: the engine's score, a spread one, or the weakest he can reach before everybody else. k: his roll's number, one for the whole ask.
+    inline constexpr float kWeakReach = 2048.0f;   // where the engine's own nearness ends
+    template <class F, class B> [[nodiscard]] float FoePickScore(const F& f, const B& x, const B& o, std::uint32_t k) {
+        const TargetFacts q = FactsOf(f, x, o); const float s = TargetScore(q); if (x.Party()) return s; const FoeWayRow& w = WayRow(f, FoeAxis::Pick);
+        if (w.weakest) { if (q.dist > kWeakReach || NoWay(f, x, o) || (RangedArmed(f, x) && !q.sees && !(q.current && q.sawLately))) return s;
+            const float hp = Strength(f.D->rules, 1.0f, std::max(0.0f, o.c.hp), o.spec->ar + o.armorBuff, static_cast<float>(o.spec->pieces) * f.D->rules.armorBasePiece); return 1e4f * (1.0f + 100.0f / (100.0f + hp)); }   // above every score of the engine's (2300 at most), less health = more
+        return w.v > 0.0f ? s * (1.0f + w.v * (2.0f * f.EventUnit(x, kDrawSpread | static_cast<std::uint64_t>(o.c.id) << 32, k) - 1.0f)) : s; }
     // The ask: the best, or, when it is averted from him (Harbinger ch.32: the scorer runs again without him, and that answer counts when it is one he may go for: not fleeing, not out of his reach), the next.
     template <class F, class B> [[nodiscard]] B* FoeAsk(F& f, B& x) {
-        B* best = nullptr; B* next = nullptr; float bs = -FLT_MAX, ns = -FLT_MAX;
-        for (B& o : f.b) { if (!MayTarget(f, x, o)) continue; const float s = TargetScore(FactsOf(f, x, o));
+        B* best = nullptr; B* next = nullptr; float bs = -FLT_MAX, ns = -FLT_MAX; const std::uint32_t k = !x.Party() && WayRow(f, FoeAxis::Pick).v > 0.0f ? x.foeAsks++ : 0u;
+        for (B& o : f.b) { if (!MayTarget(f, x, o)) continue; const float s = FoePickScore(f, x, o, k);
             if (s > bs || (s == bs && best && F::Dist(x, o) < F::Dist(x, *best))) { next = best; ns = bs; best = &o; bs = s; } else if (s > ns) { next = &o; ns = s; } }   // equal: whom his group noticed first, so the nearer (kFoeTerms)
         if (!x.Party() && best && f.AvertedNow(x, *best)) { const bool ok = next && !next->c.fleeing && !NoWay(f, x, *next); if (best->ctl == 0) ++(ok ? f.t.averted : f.t.avertKept); if (ok) return next; }
         return best; }
@@ -204,14 +217,14 @@ namespace Sim {
     [[nodiscard]] inline float FoeLerp(float t, float a, float b) { return a + (b - a) * t; }   // the engine's (0x8DC050): not clamped, LoreRim's styles go past 1
     // 0x8DBFD0 (50637). n = player + 0xAC8.
     [[nodiscard]] inline float OffMult(const Rules& r, float off, float group, bool vsPlayer, int n) { return group >= 1.0f || !vsPlayer || n <= 1 ? off : off * std::max(std::pow(group, static_cast<float>(n - 1)), r.grpMin); }
-    // 0x763C60 (41238): how many are on the player (p: whoever is asked about, g_foeGroup 2).
+    // 0x763C60 (41238): how many are on the player (p: whoever is asked about, FoeHold 2).
     template <class F, class B> [[nodiscard]] int Crowd(const F& f, const B& p) {
         const Rules& r = f.D->rules; int n = 0;
         for (const auto& o : f.b) if (!o.Party() && F::Up(o) && o.c.targetId == p.c.id && f.now - o.sawTargetAt < static_cast<double>(r.crowdSeen) && F::Dist(o, p) <= std::max(f.Reach(o), RangedArmed(f, o) ? r.rangedDist : 0.0f) + r.crowdRange) ++n;
         return n; }
     template <class F, class B> [[nodiscard]] float FoeOff(const F& f, const B& x, const B& tg) {
-        const Style& st = f.StyleOf(x); if (!g_foeGroup) return st.off;
-        const bool pc = &tg == &f.b[0] || (g_foeGroup == 2 && tg.Party()); return OffMult(f.D->rules, st.off, st.groupOff, pc, pc && st.groupOff < 1.0f ? Crowd(f, tg) : 0); }   // 2 = the same for every companion, not the engine's: no word of Ship.h's switch reaches it yet (MFO-B1208, the owner's choice)
+        const Style& st = f.StyleOf(x); const int hold = FoeHold(f); if (!hold) return st.off;
+        const bool pc = &tg == &f.b[0] || (hold == 2 && tg.Party()); return OffMult(f.D->rules, st.off, st.groupOff, pc, pc && st.groupOff < 1.0f ? Crowd(f, tg) : 0); }   // 2 = the same for every companion, not the engine's: foeMix draws it (FoeMix.h hold-all), no word of Ship.h's switch
 
     // ── foeAttack ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────
     inline constexpr double kFoeAskSec = 0.25;   // the trees' idle leaf, 0x85BF80 (47442)
@@ -237,7 +250,7 @@ namespace Sim {
         if (FoeShut(f, x)) return false;
         const Style& st = f.StyleOf(x); AttackFacts q; q.off = FoeOff(f, x, tg); q.def = st.def; q.atkStag = st.atkStaggered; q.powStag = st.powStaggered; q.staggered = FoeStaggered(f, tg); q.guards = guards;
         using A = decltype(tg.act); q.tgSwings = (tg.act == A::Swing || tg.act == A::Power) && tg.hitAt >= 0; q.tgMagic = HoldsMagic(f, tg); q.sinceHit = f.now - x.hitFrameAt;
-        return AttackChance(f.D->rules, q) >= f.EventUnit(x, kDrawAttack, x.foeAsks++); }
+        return AttackChance(f.D->rules, q) * FoeEager(f, x) >= f.EventUnit(x, kDrawAttack, x.foeAsks++); }
 
     // ── foeAttackPick ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
     // 0x8DCD30 (50675).
@@ -245,7 +258,7 @@ namespace Sim {
     [[nodiscard]] inline const std::vector<AttackRow>& AttacksOf(const ActorSpec& a) { return a.attacks ? *a.attacks : kAttackDefault; }
     // 0x852C30 (47297). dev: where the target stands, degrees off his front, to his left (the simulator's bearings turn left, the record's angle right).
     [[nodiscard]] inline bool InStrikeCone(const Rules& r, const AttackRow& a, float dev) { return std::fabs(std::remainder(a.angle + dev, 360.0f)) <= a.strike * r.atkCone + 0.01f; }
-    // Seconds from one plain or power blow of his to the next, at chance (no guard, no stagger, no bonus): how long they take on average, and the misses between. 0: he strikes none. For the strength bands (Setup.h PowerOf).
+    // Seconds from one plain or power blow of his to the next, at chance (no guard, no stagger, no bonus): how long they take on average, and the misses between. 0: he strikes none. For the strength bands (Setup.h PowerOf). Left out: the second roll of foeAttackPick (a pick that fails is a miss too) and the asks lost in a closed window, so with those rules the true time is a little longer.
     [[nodiscard]] inline float FoeBlowSec(const Rules& r, const ActorSpec& a) {
         float sum = 0.0f, len = 0.0f; for (const AttackRow& q : AttacksOf(a)) if (!q.bash && q.end > 0.0f && InStrikeCone(r, q, 0.0f)) { sum += q.chance; len += q.chance * q.end; }
         return sum > 0.0f ? len / sum / std::max(0.3f, a.melee.Has() ? a.melee.speed : 1.0f) + static_cast<float>(kFoeAskSec) * (1.0f / std::clamp(FoeLerp(a.st.off, r.atkMin, r.atkMax), 0.01f, 1.0f) - 1.0f) : 0.0f; }
@@ -311,11 +324,11 @@ namespace Sim {
     [[nodiscard]] inline float StreamTime(const Rules& r, float off, float charge, float u) { return FoeLerp(u, r.conCastMin, FoeLerp(off, r.conCastMin, r.conCastMax)) + charge; }                             // 0x8DCAD0 (50670)
     [[nodiscard]] inline float StreamWait(const Rules& r, float off, float charge, float u) { return std::max(r.conWaitMin, FoeLerp(u, r.conWaitMin, FoeLerp(off, r.conWaitMax, r.conWaitMin)) - charge); }      // 0x8DCB30 (50671)
     template <class F, class B> [[nodiscard]] float FoeRadii(const F& f, const B& x) { return f.Reach(x) - (x.spec->melee.Has() ? f.D->rules.combatDistance * x.spec->melee.reach : std::max(96.0f, x.spec->unarmedReach)); }   // the two bodies' radii inside Fight::Reach
-    template <class F, class B> [[nodiscard]] bool FoeShotAsk(const F& f, B& x, const B& tg) { return ShotChance(f.D->rules, FoeOff(f, x, tg), f.now - x.hitFrameAt) >= f.EventUnit(x, kDrawShot, x.foeAsks++); }
+    template <class F, class B> [[nodiscard]] bool FoeShotAsk(const F& f, B& x, const B& tg) { return ShotChance(f.D->rules, FoeOff(f, x, tg), f.now - x.hitFrameAt) * FoeEager(f, x) >= f.EventUnit(x, kDrawShot, x.foeAsks++); }
     template <class F, class B> [[nodiscard]] float FoeBowHold(const F& f, B& x, const B& tg) { return BowHold(f.D->rules, FoeOff(f, x, tg), F::Dist(x, tg), FoeRadii(f, x), f.EventUnit(x, kDrawBowHold, x.foeAsks++)); }
     // The spell he has taken: does he start it now? Only a hostile one is rolled.
     template <class F, class B, class S> [[nodiscard]] bool FoeCastAsk(const F& f, B& x, const B* tg, const S& s) {
-        return s.e.nature != Prune::Nature::Offense || !tg || CastChance(f.D->rules, FoeOff(f, x, *tg), s.e.concentration) >= f.EventUnit(x, kDrawCast, x.foeAsks++); }
+        return s.e.nature != Prune::Nature::Offense || !tg || CastChance(f.D->rules, FoeOff(f, x, *tg), s.e.concentration) * FoeEager(f, x) >= f.EventUnit(x, kDrawCast, x.foeAsks++); }
     // This part of the stream is one of several: the next begins the moment it ends.
     template <class B> void FoeStreamPart(B& x) { x.castBeat = x.hitAt; if (x.hitAt < x.castUntil - 1.0) x.actEnd = x.hitAt; }
     // He has begun it: the hold of a bolt, the length of a stream.
@@ -355,28 +368,29 @@ namespace Sim {
     template <class F, class B> [[nodiscard]] float StrengthOf(const F& f, const B& x) { return Strength(f.D->rules, HeldDps(f, x), std::max(0.0f, x.c.hp), x.spec->ar + x.armorBuff, static_cast<float>(x.spec->pieces) * f.D->rules.armorBasePiece); }
     // Asked when he is free to act; between two asks the answer stands for kFoeAskSec (World.h Brain, fleeUntil).
     template <class F, class B> [[nodiscard]] bool FoeFlees(const F& f, B& x) {
-        const B* tg = f.Find(x.c.targetId); if (!tg || !F::Up(*tg)) { x.fleeGo = 0.0f; return false; }   // he ran, and his target has fallen: Brain gives him another and asks again (foeFled stays until then)
+        const B* tg = f.Find(x.c.targetId); if (!tg || !F::Up(*tg)) return false;   // he ran, and his target has fallen: Brain gives him another. The flight and its ratio stand (kFoeTerms)
         if (!x.foeFled) x.fleeGo = 0.0f;   // no flight goes on from an older one
         if (f.now > x.ratioAt) { x.ratioAt = f.now + static_cast<double>(f.D->rules.ratioSec);
             const bool path = x.fleeGo > 0.0f && x.hideAt < 0.0; float own = 0.0f, other = 0.0f; const auto runs = [](const B& o) { return o.c.fleeing || o.foeFled; };
             for (const B& o : f.b) { if (!F::Up(o)) continue; if (o.Party() == x.Party()) { if (&o == &x || !runs(o)) own += StrengthOf(f, o); } else if (!runs(o) && (x.Party() || f.GroupHas(o))) other += StrengthOf(f, o); }
             x.foeRatio = FleeRatio(x.foeRatio, x.foeFled && path, f.now - x.hurtAt, x.spec->aggr, own, other); }
         x.foeFled = WantsFlee(f.D->rules, Confidence(x), Nerve(f, x), x.foeRatio); return x.foeFled; }
+    inline constexpr double kFleeNoGain = 3.0;   // MODEL of a path that cannot be found: so many seconds without getting any farther from where his target stood. Not the ground he covers: a way round a corner is long and still one
     inline constexpr double kHideFirst = 1.0, kHideLook = 0.5;   // 0x88BAA0 (48560): he looks round after the first second, then twice a second
     // One step of a flight he wants (World.h Brain), the flee tree 0x88BE10 (48563): he runs until he is far enough from where his target stood, then he hides there. No way, or found where he
     // hides: a step braver, and from the top while he still wants to flee. So a cornered one turns and fights, a coward never does.
     template <class F, class B> void FoeFlight(F& f, B& x, const B& threat, float dt) {
         const B* tg = f.Find(x.c.targetId); if (!tg) return;
         const Rules& r = f.D->rules; const auto hide = [&] { x.hideAt = f.now; x.hideAsk = f.now + kHideFirst; };
-        if (!(x.fleeGo > 0.0f)) {   // 0x88B4A0 (48555). A straight way to that distance is never longer than far + 2 d, so one who has run that has none (MODEL)
-            const float d = F::Dist(x, *tg), far = f.interior ? r.fleeIn : r.fleeOut; x.fleeX = tg->c.x; x.fleeY = tg->c.y; x.fleeGo = d + far; x.fleeLeft = far + 2.0f * d; x.fleeHeld = 0.0f; x.hideAt = -1.0; if (d > 2.0f * far) hide(); }
+        if (!(x.fleeGo > 0.0f)) {   // 0x88B4A0 (48555)
+            const float d = F::Dist(x, *tg), far = f.interior ? r.fleeIn : r.fleeOut; x.fleeX = tg->c.x; x.fleeY = tg->c.y; x.fleeGo = d + far; x.fleeFar = d; x.fleeGainAt = f.now; x.fleeHeld = 0.0f; x.hideAt = -1.0; if (d > 2.0f * far) hide(); }
         if (x.hideAt < 0.0 && std::hypot(x.c.x - x.fleeX, x.c.y - x.fleeY) >= x.fleeGo) hide();
         if (x.hideAt >= 0.0) { f.Face(x, tg->c.x, tg->c.y); if (f.now < x.hideAsk) return; x.hideAsk = f.now + kHideLook;
             if (x.hurtAt > x.hideAt || F::Dist(x, *tg) - FoeRadii(f, x) < (f.Sees(x, *tg) ? r.hideSeen : r.hideBlind)) { (void)FoeBraver(f, x); x.fleeGo = 0.0f; }
             return; }
         const float x0 = x.c.x, y0 = x.c.y, ax = 2.0f * x0 - threat.c.x, ay = 2.0f * y0 - threat.c.y; f.Move(x, ax, ay, x.spec->run, true); f.Face(x, ax, ay);
-        x.fleeHeld = std::hypot(x.c.x - x0, x.c.y - y0) > 1.0f ? 0.0f : x.fleeHeld + dt; x.fleeLeft -= x.spec->run * dt;
-        if (x.fleeHeld >= 0.5f || !(x.fleeLeft > 0.0f)) { if (FoeBraver(f, x)) hide(); else x.fleeGo = 0.0f; } }
+        x.fleeHeld = std::hypot(x.c.x - x0, x.c.y - y0) > 1.0f ? 0.0f : x.fleeHeld + dt; if (const float away = std::hypot(x.c.x - x.fleeX, x.c.y - x.fleeY); away > x.fleeFar + 1.0f) { x.fleeFar = away; x.fleeGainAt = f.now; }
+        if (x.fleeHeld >= 0.5f || f.now - x.fleeGainAt >= kFleeNoGain) { if (FoeBraver(f, x)) hide(); else x.fleeGo = 0.0f; } }
 
     // What the report counts of the foes' choices, whichever rule makes them (Tally::foeSw, foeOn).
     template <class F> void FoeMeter(F& f, double dt) {

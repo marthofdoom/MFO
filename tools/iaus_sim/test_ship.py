@@ -479,6 +479,77 @@ class GuardSettings(unittest.TestCase):
 
 
 @unittest.skipUnless(SIM_BIN, "MFO_SIM_BIN names no simulator")
+class FoeMix(unittest.TestCase):
+    """FoeMix.h: how the foes of a fight behave. The draw, the readers and the sums are rows of --ship-test; here is what a run says and refuses."""
+    RULES = "foeTarget=engine,foeAttack=engine,foeAttackPick=engine,foeGroup=engine,foeBash=engine,foeRanged=engine,foeCast=engine,foeFlee=engine"
+
+    def play(self, ship, *a):
+        return subprocess.run([SIM_BIN, "--ship-set", ship, "--classes", "knight", "--fights", "2", "--threads", "4"] + list(a), capture_output=True, text=True)
+
+    @staticmethod
+    def ways(out):
+        """[[seed, behaviour, scenario fights, their U, natural fights, their U, party wins, player dead]]"""
+        return [ln.split()[1:] for ln in out.splitlines() if ln.startswith("WAY ")]
+
+    def test_it_is_refused_without_the_rules_it_varies(self):
+        for drop, word in (("foeTarget", "lab"), ("foeAttack", "lab"), ("foeGroup", "off")):
+            r = self.play(self.RULES.replace(drop + "=engine", drop + "=" + word) + ",foeMix=on", "--seeds", "1", "--no-json")
+            self.assertEqual((r.returncode, "REFUSED: foeMix" in r.stderr, "HEADLINE" in r.stdout), (2, True, False), r.stderr[-300:])
+        r = self.play(self.RULES, "--seeds", "1", "--no-json", "--foe-way", "hold-none")   # named, but the switch is off
+        self.assertEqual((r.returncode, "REFUSED: " in r.stderr), (2, True), r.stderr[-300:])
+        r = self.play(self.RULES + ",foeMix=on", "--seeds", "1", "--no-json", "--foe-way", "hold-some")
+        self.assertEqual((r.returncode, "hold-some" in r.stderr), (2, True), r.stderr[-300:])
+
+    def test_a_run_says_what_it_drew_and_how_each_went(self):
+        r = self.play(self.RULES + ",foeMix=on", "--seeds", "1,2", "--no-json")
+        self.assertEqual(r.returncode, 0, r.stderr[-300:])
+        self.assertIn("foeMix:drawn", r.stderr)
+        w = self.ways(r.stdout)
+        self.assertEqual({x[0] for x in w}, {"1", "2"})
+        self.assertNotIn("pick-weakest", r.stdout)
+        for seed in ("1", "2"):
+            n = {x[1]: int(x[2]) + int(x[4]) for x in w if x[0] == seed}
+            self.assertGreater(n["all"], 0)
+            for axis in ("hold-", "pick-", "eager-"): self.assertEqual(sum(v for k, v in n.items() if k.startswith(axis)), n["all"], axis)
+        self.assertIn("HOW THE FOES FOUGHT (foeMix:drawn", r.stdout)
+        # every fight of the headline is in the table: its J is the headline's
+        head = [float(ln.split("J=")[1].split()[0]) for ln in r.stdout.splitlines() if ln.startswith("SEED ")]
+        mine = [0.5 * float(x[3]) + 0.5 * float(x[5]) for x in w if x[1] == "all"]
+        self.assertEqual(len(head), 2)
+        self.assertTrue(all(abs(a - b) < 0.011 for a, b in zip(head, mine)), (head, mine))
+
+    def test_the_held_out_one_comes_only_by_its_name(self):
+        r = self.play(self.RULES + ",foeMix=on", "--seeds", "1", "--no-json", "--foe-way", "pick-weakest")
+        self.assertEqual(r.returncode, 0, r.stderr[-300:])
+        self.assertIn("foeMix:pick-weakest", r.stderr)
+        self.assertEqual({x[1] for x in self.ways(r.stdout)}, {"all", "hold-engine", "pick-weakest", "eager-engine"})
+        self.assertIn("+foe-way=pick-weakest", r.stdout)
+
+    def test_the_engines_behaviour_by_name_is_the_engines_rules(self):
+        """Fight for fight: the metrics of both runs."""
+        with tempfile.TemporaryDirectory() as d:
+            a, b = os.path.join(d, "a"), os.path.join(d, "b")
+            self.assertEqual(self.play(self.RULES, "--seed", "3", "--no-json", "--baseline", a).returncode, 0)
+            r = self.play(self.RULES + ",foeMix=on", "--seed", "3", "--no-json", "--foe-way", "engine", "--baseline", b)
+            self.assertEqual(r.returncode, 0, r.stderr[-300:])
+            va, vb = ([ln for ln in open(f).read().splitlines() if not ln.startswith("#meta")] for f in (a, b))   # the first line names the run
+            self.assertGreater(len(va), 1000)
+            self.assertEqual(va, vb)
+
+    def test_the_results_file_carries_them_only_when_drawn(self):
+        with tempfile.TemporaryDirectory() as d:
+            for on in (False, True):
+                f = os.path.join(d, "r%d.json" % on)
+                r = self.play(self.RULES + (",foeMix=on" if on else ""), "--seed", "1", "--json", f)
+                self.assertEqual(r.returncode, 0, r.stderr[-300:])
+                j = json.load(open(f))
+                self.assertEqual("foe_ways" in j, on)
+            w = {x["name"]: x for x in j["foe_ways"]}
+            self.assertEqual(sum(w[n]["fights"] for n in w if n.startswith("pick-")), w["all"]["fights"])
+            self.assertTrue(all(set(x) == {"axis", "name", "share", "fights", "j", "j_se", "team_win", "team_win_se", "player_dead", "player_dead_se"} for x in w.values()))
+
+
+@unittest.skipUnless(SIM_BIN, "MFO_SIM_BIN names no simulator")
 class ShipBinary(unittest.TestCase):
     """On the built simulator."""
     def sim(self, *a, rc=0):

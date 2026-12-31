@@ -3545,7 +3545,7 @@ Four switches beside `foeTarget`, each `lab` (`foeGroup`: `off`) in every mode u
 |---|---|---|
 | `foeAttack` | He asks every 0.25 s, and at once when a blow is over. The chance is 0.05 to 1 by his style's offense, not clamped. A staggered target raises it by the style's larger stagger mult. Up to half as much again over the 5 s since his last hit frame. Behind his own guard: 0 against one who swings, else 0.67 to 0.2 by his defense, uncut against one with a hostile spell in hand | READ. That the blow takes his guard down is INFERRED |
 | | A blow lasts as long as its animation says (41.2). The lab's pause is gone with the lab's length, never one without the other | READ, the mean over an attack's clips is MODEL |
-| | From the end of its window (`AttackWinEnd`) to its stop no blow and no bash starts. That is 1.23 to 1.67 s for the plain blow of a greatsword, on all three lists, and hardly anything else | READ, 2026-12-30: the three events' handlers and the test in front of a blow |
+| | From the end of its window (`AttackWinEnd`) to its stop no blow and no bash starts. On all three lists that is 1.23 to 1.67 s for the plain blow of a greatsword and 1.33 to 1.5 s for the forward power attack of every one-handed weapon, where the second ask falls. A greatsword's power attack on the spot and the club's have one too. For most others no ask falls into it | READ, 2026-12-30: the three events' handlers and the test in front of a blow |
 | `foeAttackPick` | He draws one attack by its weight, then rolls that same weight again. On a failure that attack is out and he draws once more. An attack made for a target at his side is out on one in front of him: his heading and the record's attack angle must meet the target within its strike angle x 0.67. A power attack weighs more on a staggered target and by the style's mult on one who guards and faces him. None without stamina. An attack with a recovery of its own waits for it | READ |
 | `foeGroup` | Several foes on the PLAYER: each one's offense times the style's group mult to the power of (n - 1), at least 0.1. On a follower never, that is the engine's rule | READ |
 | `foeBash` | Asked every 0.25 s. In the open by his offense (0 to 0.05), from behind his guard by his defense (0.025 to 0.2), times the style's bash. The first of these counts: the target recoils, is in a power swing, in a swing, guards and faces him (0). Then the draw of `foeAttackPick` over the race's bashes. A casting target draws none, unlike the lab's | READ |
@@ -3670,7 +3670,8 @@ Three more switches of `FoeAi.h`, `lab` in every mode: `foeRanged`, `foeCast`, `
 | `foeRanged` | He asks at the end of a shot and 0.25 s after each miss. The chance is 0.05 to 1 by his style's offense (with `foeGroup`'s part), up to half as much again over the 10 s since his last shot left. He holds the drawn bow 0.1 s up to 1.5 (offense 0) or 0.25 (offense 1), nearer than 256 and both radii never over 0.25. The lab's pause and hold are gone with it | READ. That a crossbow is held too is INFERRED. Nock and draw are the lab's, MODEL |
 | `foeCast` | A bolt: chance 0.05 to 0.75 by his offense, held 0.1 s up to 1.5 or 0.5. A stream: chance 0.25 to 1, 4 s up to 4 or 10, then that spell rests 0.5 s up to 2.5 or 0.5. No bonus for the time since his last cast. Heals are not rolled, their casters answer 1 | READ. A stream in whole parts of 2 s and its end when the target is out of sight or reach: MODEL. Which spell he takes stays the lab's (slice F5) |
 | `foeFlee` | He runs while T(confidence + nerve) is over the ratio of his side's strength to the other's. T is 1000 / 0.375 / 0.15 / 0.0375 / 0 for coward to foolhardy, straight lines between. Nerve is one draw a fight, -0.25 to 1, none for the two ends. Strength is the damage a second of what he holds, a bow's x 0.2, times his health of the moment, over 1 less his armor. The ratio is asked every 5 s, and not again while he runs. It stays 100 for aggression 3 and for one whom nobody has hurt for 120 s | READ. "Hurt" is INFERRED from the only other reader of that time. A side as one group, fresh strengths, his best spell for the one in his hand: MODEL |
-| | **Where it ends.** He runs until he is d + 4096 outside, d + 2048 inside, from where his target stood, d their distance when he set off. There he hides: he looks round after 1 s, then every 0.5 s. His target within 384 units in sight, within 128 out of sight, or a blow finds him. With no way left, or found, he is one step braver for the rest of the fight, and runs again only if he still wants to. So a cornered one turns and fights, a coward never. A summon's flight is the same | READ on 1.6.1170 (`0x88B4A0`, `0x88BAA0`, `0x841B80`). "In sight" is INFERRED. Which way he runs, what counts as no way (held up 0.5 s, or as much ground covered as a straight way takes), hiding on the spot: MODEL |
+| | **Where it ends.** He runs until he is d + 4096 outside, d + 2048 inside, from where his target stood, d their distance when he set off. There he hides: he looks round after 1 s, then every 0.5 s. His target within 384 units in sight, within 128 out of sight, or a blow finds him. With no way left, or found, he is one step braver for the rest of the fight, and runs again only if he still wants to. So a cornered one turns and fights, a coward never. A summon's flight is the same | READ on 1.6.1170 (`0x88B4A0`, `0x88BAA0`, `0x841B80`). "In sight" is INFERRED. Which way he runs, what counts as no way (held up 0.5 s, or 3 s without getting any farther from where his target stood), hiding on the spot: MODEL |
+| | **When his target falls** he gets the next one and runs on: the old way to its end, on the old ratio, then he compares with the new one | READ on 1.6.1170 (43.1) |
 
 The settings above are the lists' own, Vanilla's too. The image's built-in defaults differ for the three middle confidences (2 / 1 / 0.5), the nerve (-0.5 to 0.5) and the armor (0.15). The golden cases use those.
 
@@ -3725,7 +3726,7 @@ Named because `--ship legacy` must stay as it was. Each is the old expression wh
 
 ### 42.6 Why the foes are on the player more, and what `foeGroup` costs
 
-**With `foeTarget=engine` the foes spend 7 to 10 points more of their time on the player beside a classless follower. It is the engine's own nearness, no wrong input.** The lab weighs distance too, but blurs every pick by 15% either way, and that spreads the foes. Share on the player in %, 60 fights a cell (one seed), a counting copy of the program:
+**With `foeTarget=engine` the foes spend 7 to 10 points more of their time on the player beside a classless follower. The likely cause is the engine's own nearness: one seed of 60 fights a cell, no errors.** The lab weighs distance too, but blurs every pick by 15% either way, and that spreads the foes. Share on the player in %, 60 fights a cell (one seed), a counting copy of the program:
 
 | List | Cell | lab | lab without the blur | lab without x1.8 for the last attacker | `foeTarget=engine` | engine without +100 for the current target | engine without +100 for the same arms |
 |---|---|---|---|---|---|---|---|
@@ -3755,3 +3756,80 @@ Named because `--ship legacy` must stay as it was. Each is the old expression wh
 | | knight | 72.1 | -0.1 (0.1) | +0.3 (0.2) |
 
 `off` and `engine` are the switch's two words. The third is built (`g_foeGroup` 2) and has a row in `--ship-test`, but no word of the switch reaches it yet.
+
+## 43. The foes' flight put right, and a mix of behaviours (branch `feat/foe-mix`, 2026-12-30)
+
+No table covers every mod that changes the combat AI, so training fights should not all meet the same enemy. `foeMix` draws once a fight how its foes behave. It is off, as every rule of the foes is.
+
+### 43.1 His target falls: he runs on, and compares at the end (MFO-B1220)
+
+Read on 1.6.1170 by disassembly, none of it seen running:
+
+- The flee context sets `CombatState`+4 when it begins (`0x891C20` (48723)) and clears it when the tree leaves it (`0x8921A0` (48735)). It leaves when `0x841DE0` (46957) says no, or when the controller has no target.
+- The selector (`0x559930` (33236)) writes the next target over the fallen one through `0x559630` (33235). There is no moment without a target between the two, so the context stays on.
+- The handler of a target change (`0x8415D0` (46949)) resets neither the ratio nor its 5 s, nor +4. While +4 is set and he has a way, the timer keeps the old ratio (`0x840D70` (46941)).
+- The way he runs was made from the old target's place (`0x893C90` (48796) looks at the path only).
+
+So the ratio is not reset. He runs his old way to its end on the old ratio, however weak the next man is, and compares there. The simulator used to begin a new flight from the new target; that is gone.
+
+### 43.2 No way out is no gain in distance (MFO-B1219)
+
+He has no way left when he is held up for 0.5 s, or when for 3 s (`kFleeNoGain`, MODEL) he gets no farther from where his target stood. Before, the ground he covered counted, so a corridor with a corner made him a step braver. In the fixture `corridor-l`, his target behind him, he covers 2780 units to get 2206 away and is no braver.
+
+### 43.3 The behaviours
+
+One table, `FoeMix.h kFoeWays`; `--foe-rules` prints it. Three axes, drawn apart from each other. **Every share, and every value but the engine's, is a placeholder chosen for this slice, not measured and not the owner's.**
+
+| Axis | Behaviour | Share | What it does |
+|---|---|---|---|
+| hold | `hold-engine` | 50 % | Several on the player hold back, on a follower nobody does |
+| | `hold-none` | 25 % | Nobody holds back |
+| | `hold-all` | 25 % | Several on anybody of the party hold back (`foeGroup` value 2) |
+| pick | `pick-engine` | 50 % | The engine's score |
+| | `pick-spread` | 50 % | Each score times 0.85 to 1.15, a new roll per candidate and ask: the lab's spread |
+| | `pick-weakest` | held out | The one he can reach within 2048 units with the least health behind his armor, before everybody else. Nobody there: the engine's score |
+| eager | `eager-engine` | 50 % | The engine's chance of a blow, an arrow, a hostile spell |
+| | `eager-low` | 25 % | Three quarters of it |
+| | `eager-high` | 25 % | Five quarters of it |
+
+- **Foes only.** A summon of the party keeps the engine's behaviour, and followers have their own AI.
+- **Drawn from the fight's own seed by a hash**, no number of any stream (`Setup.h FoeWayOfFight`). Both arms of a comparison meet the same foes. The draw is kept in `Fight::foeWay`: an oracle's stream gives the fight other luck, not other foes. The digest names it.
+- **`--foe-way <name>[,<name>]`** gives every foe of a run one behaviour, an axis not named plays the engine's, `engine` means all three. It is the only road to the held out one.
+- **Refused loudly:** `foeMix=on` without `foeTarget`, `foeAttack` and `foeGroup` on `engine`; `--foe-way` without `foeMix=on`; an unknown name, or two of one axis.
+- **The words:** the mode line says `foeMix:drawn` or `foeMix:<name>`, the label carries `foeMix=on` and `+foe-way=<name>`.
+- `tools/gpu` refuses it by the check it has: it stops at any foe rule on `engine`, and `foeMix` needs three of them.
+
+**To add a behaviour, add a row to `kFoeWays`.** A new kind of one needs its reader too (`FoeHold`, `FoeEager` in `FoeMix.h`, `FoePickScore` in `FoeAi.h`).
+
+### 43.4 The results by behaviour
+
+A run with `foeMix=on` prints behind its headline `HOW THE FOES FOUGHT`: per behaviour the fights, J, party wins and player dead, each with its standard error over the fights. `--seeds` adds one `WAY` line a seed and behaviour, so two arms can be paired. The results file has `foe_ways`, only then. Every fight counts once in each axis, so the rows of two axes are the same fights cut twice. The rows of one axis are different fights: the difference between two of them is noisier than between two forced runs on the same seeds.
+
+### 43.5 A small look
+
+Played, 16 seeds (9401 to 9416) of 60 fights a list: natural fights with the three classless cells, all eight rules on `engine`, the command line of 41.4. Each arm forces one behaviour on every fight, `off` is the engine without `foeMix`, `drawn` is the mix. In brackets the difference from `off`, seed by seed, and its standard error.
+
+| Arm | LoreRim: J | party wins % | Tuxborn: J | party wins % | Vanilla: J | party wins % |
+|---|---|---|---|---|---|---|
+| off | 80.1 | 64.1 | 106.2 | 80.5 | 125.1 | 92.8 |
+| drawn | 82.4 [+2.3 (0.8)] | 65.5 [+1.5 (0.6)] | 108.6 [+2.4 (1.4)] | 82.2 [+1.7 (1.0)] | 126.4 [+1.3 (0.7)] | 93.5 [+0.7 (0.5)] |
+| hold-none | 79.9 [-0.2 (0.3)] | 64.0 [-0.1 (0.2)] | 106.0 [-0.2 (0.4)] | 80.4 [-0.1 (0.3)] | 122.6 [-2.5 (0.8)] | 91.0 [-1.8 (0.5)] |
+| hold-all | 80.4 [+0.3 (0.2)] | 64.3 [+0.2 (0.1)] | 107.0 [+0.8 (0.4)] | 81.0 [+0.5 (0.3)] | 126.1 [+1.0 (0.5)] | 93.4 [+0.6 (0.4)] |
+| pick-spread | 85.6 [+5.5 (1.1)] | 67.8 [+3.8 (0.8)] | 109.9 [+3.7 (1.8)] | 83.1 [+2.6 (1.2)] | 126.7 [+1.6 (0.9)] | 93.7 [+0.9 (0.6)] |
+| eager-low | 80.2 [+0.1 (0.6)] | 64.1 [-0.0 (0.5)] | 110.1 [+3.9 (1.1)] | 83.3 [+2.8 (0.7)] | 125.2 [+0.1 (0.6)] | 92.8 [-0.0 (0.5)] |
+| eager-high | 80.4 [+0.3 (0.5)] | 64.2 [+0.1 (0.4)] | 106.2 [-0.0 (0.8)] | 80.6 [+0.1 (0.6)] | 124.6 [-0.5 (0.6)] | 92.5 [-0.3 (0.4)] |
+| pick-weakest (held out) | 82.6 [+2.5 (1.0)] | 65.9 [+1.9 (0.8)] | 103.0 [-3.2 (1.6)] | 78.5 [-2.0 (1.1)] | 125.3 [+0.2 (1.1)] | 92.9 [+0.1 (0.8)] |
+
+- **The spread target choice makes fights easier for the party** on LoreRim by five standard errors, on the other two by about two. The mix as a whole is a little easier than the engine's rules, on LoreRim by three.
+- **Holding back and eagerness move little.** Two of twelve differences in J are past three standard errors: `hold-none` on Vanilla, `eager-low` on Tuxborn. Neither shows on the other lists.
+- **The table inside one drawn run is far noisier than this one.** On LoreRim it puts `hold-all` 11 points over `hold-engine`; forced on the same seeds the difference is 0.3. Its rows are different fights. To compare two behaviours, force them.
+- Not looked at: the classes, other seeds, what a tuned table would do.
+
+### 43.6 Tests
+
+- **Ran on the last code:** `--ship-test` 219 rows, 0 failed, in lab and in game mode (17 new). `--foe-golden` 0 differ. `proof.sh` against main `2ae3d3cc`: 74 jobs at 1 and 8 threads, 0 differences (every rule `lab`, `foeMix` off). It and the suites below ran one commit earlier, before a change of one test row.
+- **Ran, `foeMix` on:** 1 against 8 threads on LoreRim and Tuxborn, the metric sheet, the seeds and the `WAY` lines equal. `--foe-way engine` equals the engine's rules without `foeMix` on all three lists, 5591 to 5607 metric lines.
+- **Ran:** the command-line suite, `test_ship.py`, `test_tune_driver.py`, `test_mode_accept.py`, `test_gear_round.py`, `live/test_live.py` (1 skip), the harness.
+- **Planted faults: 36 of 36 of this slice red, 29 of 29 of 42.4's flight, window and band faults still red.** The first run of the 36 showed three green ones and one that did not build: three plants were at fault (planted anew), and one row could not see a blow, because the next man stood out of reach (he stands beside him now).
+- **`test_ship.py`: 5 more plants, 4 red.** The green one is `hold-engine` played as `hold-none`: the built-in fights of that test never show who holds back. The row in `--ship-test` asks for it.
+- **Not built:** `tools/gpu`. Its refusal is read, not run.
