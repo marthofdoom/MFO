@@ -5602,13 +5602,16 @@ Over the 14 solids places `tools/gpu/raycheck` gives 0 differences in every run,
 ### MFO-B1213 SEV-2 doors of the simulator's places stand beside their doorways (tools/iaus_sim/Env.h:255-260). BEFORE ROUND 2, with RC-S4
 "In-cell doors are built from REFS boundsMin/Max, which use the wrong matrix. A door's origin is its hinge, so a door turned by 90 degrees lands on the other side of its hinge. RAN: 348 plain doors in the 126 places; 74 of them, in 30 places, sit more than 32 u wrong, median 101 u: about one door width beside the doorway. They start CLOSED, so they block sight and way at the wrong spot and leave the doorway open. Fix without touching REFS bytes: in Env.h turn the offset (box middle - ref position) by -2 * rot[2], clockwise back; the box size does not change for an upright door. Bind it to the `--ship game` side so that legacy baselines stay."
 CHECKED (RC-S3, 2026-12-30): 102 plain doors of 14 places, a look through each opening against the real shapes: 9 blocked as the boxes stand, 6 with the box turned back by -2 * rot[2]; those six are one kind, the hatches of Riften's market stalls (the look meets the counter). The fix's direction is right.
+**CLOSED feat/solids-sim (RC-S4), 2026-12-30.** `Env.h LoadEnv` turns the middle of a plain door's box by -2 * rot[2] about its ref under the switch `solids`; off, the doors stand as before. Row `test_ship.py RealShapes` (red with the turn taken out). Over the 126 places: 252 plain doors, 10 openings blocked, 16 where the file has the boxes.
 
 ### MFO-B1214 SEV-3 six Vanilla places whose navmesh does not lie on the world. BEFORE the solids are switched on (RC-S4)
 "Harmless while the navmesh was its own terrain. With solids + LAND the fighters stand in the air or under the ground, and every ray there is nonsense. Fix: RC-S3/S4 replace the five, or the loader refuses a place with under ~80 % floor." `envextract.py navcheck` names them (limit 85 %). Proposed replacements: 00003C_-23_-19 -> Dawnguard-001408_1_5; 00003C_-42_-10 -> 00003C_10_-7; 00003C_45_-33 -> 00003C_41_6; 000BB5_-6_-5 -> Dragonborn-000800_14_14; held out: 00003C_32_-33 -> 00003C_-47_7; 094B35_1_-2 -> 00003C_46_20.
+**CLOSED feat/solids-sim (RC-S4), 2026-12-30.** The six are replaced in a NEW library with solids (126 places, `navcheck` 0 fail; made by `_agentlogs/mfo/rc-s4-scripts/replace.py`, each replacement from the pool of its own side), and a place with under 85 % is refused by name (`Env.h kFloorShareMin`). `~/.cache/mfo-env` keeps the old six and has no solids: `--ship legacy` only.
 
 ### MFO-B1215 SEV-3 terrain of worlds that use their parent's land (Riften x3, Solitude). RC-S3 / S4, in code
 "their LAND rows must be ignored (README says so), and the parent's terrain is not in the file. A ray under the city reads clear. RC-S3 needs the rule in code; none exists in tools/ today."
 DONE for the kernel (RC-S3, 2026-12-30): `SolidLandCell::parentLand`, `Env::BuildSolids` leaves such a cell out; harness row and plant. The loader of RC-S4 must fill the flag (pattern: `tools/gpu/raycheck/SolidPlace.h`). The parent's terrain is still not in the file: a ray under the city reads clear.
+**CLOSED feat/solids-sim (RC-S4), 2026-12-30.** The simulator's loader fills the flag from META `worlds[].useParentLand` (`Env.h EnvSolids`; row `RealShapes`).
 
 ### MFO-B1216 SEV-4 collision marker boxes and scaled nodes. RC-P1 DECIDES
 "F7 CollisionMarker boxes (STAT 0x21, XPRM + XTRI, no model): counted as noModel. The game's cover ray stops on those with a listed layer. RC-P1 must name them; if the census shows them, scan XTRI + XPRM." "F9 scaled nodes: 98 instances in the library carry the note 'scaled node over a body' (Tuxborn 87, LoreRim 11)."
@@ -5618,6 +5621,7 @@ DONE for the kernel (RC-S3, 2026-12-30): `SolidLandCell::parentLand`, `Env::Buil
 
 ### MFO-B1218 SEV-5 the old labelled set (Greymoor pairs) turns tilted refs in the wrong order. RELABEL WITH RC-S4
 "_tuning/places/greymoor/pairs.py:7 turns tilted refs in the wrong order (X first). Upright refs are right. Relabel from the solids, as the plan says."
+LEFT AS IT IS (RC-S4, 2026-12-30): nothing in the repo reads that set, and `--ray-replay` judges against the game's own 3000 rays at the same place. Drop the entry with RC-P1, or relabel then.
 
 ## Foe rules before the flip (raised against 8ebf734e, Opus review 2026-12-30, `_agentlogs/mfo/review-foe-flip.md`; merged with every foe rule off)
 
@@ -5651,9 +5655,12 @@ DONE for the kernel (RC-S3, 2026-12-30): `SolidLandCell::parentLand`, `Env::Buil
 
 ### MFO-B1228 SEV-3 the 48 u end margin ignores walls close to the target (KSolids.h HitsRow; Env.h:70 targetMargin, MoveWorld.h:142, EnvWorld.h:70 / :106, KSpots.h:234). BEFORE the solids are switched on (RC-S4)
 "A wall or low cover within 48 u of the man is ignored, so a man pressed against thin cover is seen, shot at and burnt through it. The game's hide search PointSeenNow and the census have NO margin. RAN, same 3000 census rays: margin 0 -> 3 game-blocked rays read clear; margin 48 (what the sim asks) -> 23. Random hidden spots, cover <= 60 u in front of him: 1.5 to 6.9 % read as seen (4 places). The margin's reason (the target's own capsule, EnvQuery.h:121) does not exist against static shapes." DECIDED (coordinator, 2026-12-30): margin 0 for the solids, the mesh keeps its own.
+**CLOSED feat/solids-sim (RC-S4), 2026-12-30.** `KSolids.h` has no margin any more; doors keep theirs (a closed door within 48 u of the man is still looked past, as in the mesh). The callers' shortcut "under 48 u = seen" is gone where the shapes answer (`Env.h EnvLook`, `w0/World.h`, `b3`).
 
 ### MFO-B1229 SEV-4 looks slip through hairlines (KSolids.h HitsRow). BEFORE the solids are switched on (RC-S4)
 "(a) q::SegTri has no edge tolerance: rays aimed EXACTLY at shared edges / corners of closed bodies leak 0.1 to 17 %. (b) Kit pieces stand 0.005 to 0.02 u apart in the file: 46 of 272,314 looks from one storey to the next in Vanilla 016BD8 pass between two floor pieces. solidcheck cannot see it: kEdge 0.05 counts both answers as right. FIX: an edge tolerance of about 0.02 to 0.05 u in HitsRow (own copy of the test, SegTri is the mesh's golden), with one row on a shared edge and one on a 0.01 u gap."
+**CLOSED feat/solids-sim (RC-S4), 2026-12-30.** `q::SegRow`, `kSolidEdge` = 0.05 u. Rows on shared edges, a 0.01 u gap, box edges and corners; `solidcheck` aims every fifth ray at an edge and is red with the tolerance taken out. New stops on ordinary looks: 13 of 75,600 over the library, none of them at a seam; the census keeps 2994 of 3000.
 
 ### MFO-B1230 SEV-5 small points of the solids. WITH RC-S4
 "F5 EnvQuery.cpp:203-209 BuildSolids: corners beyond about 1e38 make a centre infinite: crash (ASAN) instead of the promised refusal. Not reachable with game data. FIX: refuse |coordinate| > 1e7." "F6 EnvQuery.cpp:108 "every row in one leaf's range" is not checked by Invalid. w0/World.h:81-82 SeesSolid drops `k.full` (a cut walk reads as "seen", silently; B3::RayFlat reports it): not reachable with the builder's trees. MAP and plan say wallH is not read: a closed non-leaf door still reads it (KEnv.h says it right). solidcheck prints open storeys / shut doorways without a gate."
+**CLOSED feat/solids-sim (RC-S4), 2026-12-30.** All five points; `solidcheck`'s storeys and doorways have gates over all places together.

@@ -117,7 +117,8 @@ namespace {
           Row(open == 0, "seams: " + std::to_string(into) + " looks into 40 turned boxes, aimed at a point of an edge or a corner: " + std::to_string(open) + " go in"); Row(shut == 0, "seams: " + std::to_string(past) + " looks past the same edges, 0.35 units outside them: " + std::to_string(shut) + " are stopped"); }
         // how far past an edge a row reaches, at a long thin row's needle too: one flat triangle, looks straight down beside it
         { Model m; m.v = { { 0, 0, 0 }, { 400, 0, 0 }, { 400, 6, 0 } }; SolidTri t; t.v[1] = 1; t.v[2] = 2; t.layer = 1; m.t = { t }; Scene a; a.Put(m); a.Put(Box({ 900, 900, 0 }, { 910, 910, 10 })); Place p(a); const auto down = [&](float x, float y) { return !Ray(p.v, { x, y, 100 }, { x, y, -100 }).clear; };
-          Row(down(200, -0.04f) && !down(200, -0.06f) && down(400.04f, 3) && !down(400.06f, 3) && down(200, 3.04f) && !down(200, 3.06f), "seams: a row reaches 0.05 units past each of its three edges and no further"); Row(!down(-0.6f, 0) && !down(-3, 0), "seams: and at its needle's tip no more than its own box does (0.5)"); }
+          Row(down(200, -0.04f) && !down(200, -0.06f) && down(400.04f, 3) && !down(400.06f, 3) && down(200, 3.04f) && !down(200, 3.06f), "seams: a row reaches 0.05 units past each of its three edges and no further"); const SolidRow tip{ { 0, 0, 0 }, { 400, 0, 0 }, { 400, 6, 0 }, 0 }; const auto on = [&](float x) { float h; return q::HitsRow(q::SolidRayOf({ x, 0, 100 }, { x, 0, -100 }), tip, h); };   // the row alone, no leaf's box round it
+          Row(on(-0.4f) && !on(-0.6f) && !on(-3) && !down(-3, 0), "seams: and at its needle's tip no more than its own box does (0.5)"); }
     }
 
     // every row in turn: what the tree must answer

@@ -34,7 +34,7 @@ PLANTS=(
     "$K|s/kSolidEdge = 0\.05f;/kSolidEdge = 2.0f;/|edge-tolerance-wide"
     "$K|s/if \(v < 0\.0f && v \* v \* nn > near \* .*\) return false;/if (v < -1.0f) return false;/|edge-v-unmeasured"
     "$K|s/s \* s \* nn > near \* \(ex \* ex \+ ey \* ey \+ ez \* ez\)/s * s * nn > near/|edge-third-unscaled"
-    "$K|s/ \|\| !\(at >= tn && at <= tf\)\) return false;/) return false;/|own-box-forgotten"
+    "$K|s/if \(!Slab\(r, lo, hi, 1\.0f, tn, tf\) .* return false;/(void)tn; (void)tf;/|own-box-forgotten"
     "$N|s/if \(hit\) block\(SolidInstanceOf/if (hit \&\& h.t < tEnd) block(SolidInstanceOf/|the-meshs-margin-again"
     "$Q|s/if \(std::find\(held\.begin\(\), held\.end\(\), std::uint8_t\{ 0 \}\) != held\.end\(\)\) return .*;/;/|a-row-in-no-leaf-let-by"
     "$Q|s/if \(!inside\(o, lo, hi\)\) return .a solid row stands out of its leaf's box.;//|a-row-out-of-its-box-let-by"
