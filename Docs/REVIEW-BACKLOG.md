@@ -5801,3 +5801,57 @@ tune_driver.py:4562. RUN: not JSON, "null", "[]" or a list as "table" raise. REA
 ### MFO-B1275 SEV-5 a PASSED revalidation refused by the posture check exits 2, not 4, and does not say REVALIDATION FAILED.
 Raised by the Opus review of fix/refused-round 8861ff84, verbatim:
 run_round.py:225, ship_round's exit code reads that text. READ. Needs `-- --stages ...posturecheck...` on the revalidate round (its manifest has no such stage). Refusing is right, only code and wording differ.
+
+### MFO-B1276 SEV-4 a mixed round whose combat search found nothing loses that honest result when its loot table is rejected
+Raised by the Opus review of fix/failed-round-record 28c98bdb, verbatim:
+tools/iaus_sim/live/run_round.py:254, tools/tune_app/mfo_tune/results.py:163-166.
+RUN: joint "no accepted value: nothing to gate" + loot_world.rejected "crimes", ships scout + looting -> round_delta refuses; the app shows SCOUT
+"Did not pass the checks. The looting table did not pass ...", passed False. Before, scout was "No clear change", passed True. So the scout line stays
+"Not tuned" after "keep", and the round is not in the history. The same round with one combat value goes on. selftest_home.py asserts it
+("else not other.passed"), so it is the author's choice, but the reason shown belongs to another line.
+Limited: no manifest in rounds/ and none that skyrim.py manifest() makes mixes loot with combat; only a manifest or --stages by hand.
+FIX: refuse only when the loot stage is all the round searched (man["ships"] == ["looting"]); read() keeps the looting branch for fid "looting" only.
+
+### MFO-B1277 SEV-4 a mixed round refused for ANOTHER reason blames the looting table on every line
+Raised by the Opus review of fix/failed-round-record 28c98bdb, verbatim:
+tools/tune_app/mfo_tune/results.py:163 (`refused or fid == "looting"`).
+RUN: scout value, joint PASS without a passing oracle line, loot rejected -> round_delta refuses for the oracle line; scout shows "The looting table did
+not pass its final checks ... The reason: crimes". Nothing is wrongly used or recorded; only the reason is wrong. Same reach as F1.
+FIX: as F1, or show the Refused text.
+
+### MFO-B1278 SEV-4 (predates the diff) a COMBAT round whose joint never ran is recorded and meets `needs`; the app shows it as passed
+Raised by the Opus review of fix/failed-round-record 28c98bdb, verbatim:
+run_round.py:265 (verdict "joint: not run"), table.py:305.
+RUN: joint "not run", needs_joint_rerun "joint gate: not run", one withheld scout value -> round_delta ([], "joint: not run"); ran_rounds counts such an
+entry; the app says "No clear change", passed True. READ: `--round worth -- --stages prep,gear,worth,summary` gives it (arguments after -- stand last);
+base-off and loot then start. Same harm as B1271, but only with --stages by hand. "not run" is right for the looting round only.
+FIX: round_delta refuses "not run" when the manifest's own --stages holds joint.
+
+### MFO-B1279 SEV-4 a history entry of an OLD refused round has another shape and still counts as run
+Raised by the Opus review of fix/failed-round-record 28c98bdb, verbatim:
+table.py:305. Every version of the runner wrote only "revalidate PASS" or "joint: " + ship.joint, and ship.joint is only "PASS", "FAIL: ...",
+"no accepted value: nothing to gate" or "not run" (git log --all on both files); the app writes "used from the tune app" and "no change, kept".
+So the prefix catches every failed JOINT. Not caught: before 8861ff84 (MFO-B1255) a round whose joint passed and a later check refused was recorded as
+"joint: PASS" with an EMPTY "replaced". RUN: ran_rounds counts it. Whether the real table holds one was not looked at.
+CHECK: table.py show, then the history for "joint: PASS" with replaced []. FIX if there is one: leave that shape out too (a passed joint always has a value).
+Coordinator, 2026-12-31: the live table was read: its history holds seed, remove and revalidate only, no such entry.
+
+### MFO-B1280 SEV-5 joint FAIL + rejected loot table: the looting line says "No clear change"
+Raised by the Opus review of fix/failed-round-record 28c98bdb, verbatim:
+results.py:163 skips a failed joint, :168-170 then finds no loot value (loot_reject empties kept). RUN. passed False, nothing recorded.
+FIX: drop the FAIL condition for fid == "looting".
+
+### MFO-B1281 SEV-5 a mixed round with a failed joint no longer ships a loot table that passed its own checks
+Raised by the Opus review of fix/failed-round-record 28c98bdb, verbatim:
+run_round.py:247 stands before the loot values are added. RUN: refused; READ: the old code shipped loot.kept under "joint: FAIL". The app always refused
+it, so runner and app now agree. The docstring's reason for the opposite case ("no fight reads the loot table") would allow it. Say in the docstring it is meant.
+
+### MFO-B1282 SEV-5 exit code texts
+Raised by the Opus review of fix/failed-round-record 28c98bdb, verbatim:
+run_round.py:53 "2 the generator refused", :148 "EXIT_GATE = 4 the round's own gate did not pass" and ship_round's docstring: a failed joint IS the
+round's own gate and gives 2. README is right. FIX: "4 = a failed revalidation, 2 = every other refusal".
+
+### MFO-B1283 SEV-5 after "use" of a grouped mixed round the rejected looting line is never shown
+Raised by the Opus review of fix/failed-round-record 28c98bdb, verbatim:
+results.py:178 leaves looting out of lines, board.py:255 clears pending for every line on "app@<round>#all". READ. Not counted as tuned, which is right
+(before, it was marked "use"). Only the news of the rejection is lost.
