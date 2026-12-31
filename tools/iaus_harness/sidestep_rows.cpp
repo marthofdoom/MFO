@@ -91,6 +91,8 @@ namespace {
         Row(pal([](Combatant&) {}), "a friend with a blade 200 from the foe can take it"); Row(!pal([](Combatant& a) { a.x = 900.0f; }), "... not from 600"); Row(!pal([](Combatant& a) { a.downed = true; }) && !pal([](Combatant& a) { a.paralysed = true; }), "... not lying down or paralysed");
         Row(!pal([](Combatant& a) { a.rangedWeapon = true; }), "... not with a bow"); Row(!pal([](Combatant& a) { a.hpMax = 0.0f; }), "... not one nobody can read"); Row(!at([](Snapshot&) {}).sidestepFriend, "... alone: nobody");
         Row(at([](Snapshot&) {}).sidestepMissed == Tri::Yes, "what the last step did is passed on");
+        Row(at([](Snapshot&) {}).dist == 300.0f, "how far it is"); Row(at([](Snapshot& s) { s.foes[0].hp = 0.0f; }).sidestepShots == -1.0f, "a foe with no health left needs no shot: not known");
+        const auto beside = [&](float y) { return at([&](Snapshot& s) { Combatant& f = s.foes[0]; f.x = 0.0f; f.y = f.dist = 200.0f; f.faceX = 0.0f; f.faceY = y; }).foeSwinging; }; Row(beside(-1.0f) && !beside(1.0f), "the swing is judged across too, not only along");
     }
 
     // A FACT NOBODY READ IS NEUTRAL. For each consideration: with its fact unread no curve and no weight of it can change the score (so it gives no bonus and no veto), and the
