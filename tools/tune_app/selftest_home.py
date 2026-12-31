@@ -334,6 +334,24 @@ def _run(check, shots, top, units, board, games, names, prio, results, settings)
         check("B1255: keeping the old one records no passed round (%d values)" % len(specs), open(table).read() == before
               and prio.read_json(rd, "decided.json")[fid]["passed"] is False, prio.read_json(rd, "decided.json"))
         shutil.rmtree(rd)
+    # MFO-B1272: a loot table its own checks rejected, with and without a combat value beside it
+    for name, specs in (("app-loot-alone", []), ("app-loot-mixed", ["scout:family.0=1.1"])):
+        rd = finished_round(root, lt, table, name, ["scout"], specs)
+        S = prio.read_json(rd, "summary.json")
+        S["stages"]["loot_world"] = {"rejected": "train places: crimes 0.000 -> 1.000"}
+        dump(os.path.join(rd, "summary.json"), S)
+        dump(os.path.join(rd, "manifest.json"), {"name": name, "driver_args": [], "needs": [], "ships": ["scout", "looting"], "gate": "t"})
+        before = open(table).read()
+        res = results.read(P, s, rd, "looting", names)
+        check("B1272: a rejected loot table did not pass the checks, with its reason (%d values beside it)" % len(specs), res.headline == "Did not pass the checks"
+              and "crimes 0.000 -> 1.000" in res.why and not res.passed and not res.can_use, (res.headline, res.why))
+        results.keep(P, s, rd, "looting", names)
+        check("B1272: keeping the old looting records no passed round (%d values beside it)" % len(specs), open(table).read() == before
+              and prio.read_json(rd, "decided.json")["looting"]["passed"] is False, prio.read_json(rd, "decided.json"))
+        other = results.read(P, s, rd, "scout", names)
+        check("B1272: the other line of the round (%d values)" % len(specs), (other.can_use and "looting" not in other.lines) if specs else not other.passed,
+              (other.headline, other.lines))
+        shutil.rmtree(rd)
     shutil.rmtree(os.path.join(root, "rounds", "app-bad"))
     same = finished_round(root, lt, table, "app-same", ["scout"], [])
     res = results.read(P, s, same, "scout", names)
@@ -366,6 +384,12 @@ def _run(check, shots, top, units, board, games, names, prio, results, settings)
     gear = finished_round(root, lt, table, "app-gear", ["potions"], [])
     dump(os.path.join(gear, "manifest.json"), {"name": "worth", "driver_args": [], "needs": [], "ships": ["potions"], "gate": "t"})
     keep = lt.sha(lt.load(table))
+    lt.apply(table, "worth", "worth@old", [], keep, {"verdict": "joint: FAIL: knight/shipped worse"})   # MFO-B1271: a table from before
+    try:
+        b.start_command(["looting"])
+        check("B1271: a failed round in the history does not meet the need", False)
+    except ValueError as e:
+        check("B1271: a failed round in the history does not meet the need", "Gear value has to be tuned first" in str(e), e)
     results.keep(P, s, gear, "potions", names)
     st()
     check("F15: keeping a passed round with no change records it", lt.load(table)["history"][-1]["round"] == "worth" and lt.sha(lt.load(table)) == keep

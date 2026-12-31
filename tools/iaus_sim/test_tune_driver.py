@@ -1346,6 +1346,13 @@ class FoeWays(unittest.TestCase):   # MFO-B1240: the final table against each wa
         finally:
             T.LIVE = keep
 
+    def test_one_folder_however_it_is_typed_is_one_look(self):   # MFO-B1273
+        seen = []
+        for out in ("round-r/a", "round-r/a/", os.path.abspath("round-r/a")):
+            T.A.out = out
+            seen.append(self.look())
+        self.assertEqual(seen, [(0, 0)] * 3)
+
     def test_a_look_record_in_the_old_form_is_read(self):   # MFO-B1258: no held-out rows, no base
         T.A.out = "round-new"
         for i, (ways, table) in enumerate((("1a2b3c4d", "aaaa"), ("1a2b3c4d", "aaaa"), ("77777777", "bbbb"))):

@@ -299,6 +299,12 @@ def check_copy(path, copy):
                       "NEW --out (what the two share is served from the store)" % (copy, c, path, t))
 
 
+def ran_rounds(t):
+    """THE ONE READER of which rounds a manifest's `needs` may count as run: every history entry's round, but not one recorded with a failed
+    joint (MFO-B1271: a table from before round_delta refused it may hold such an entry)."""
+    return {h.get("round") for h in t.get("history", []) if not str((h.get("evidence") or {}).get("verdict") or "").startswith("joint: FAIL")}
+
+
 def apply(path, round_name, round_id, delta, base_sha, evidence, oracle_gap=None, dest=None, headers=None):
     """Apply a round's DELTA (a list of '<knob>=<value>' specs) onto the live table, under the lock. REFUSED, with nothing written, when:
     the table's sha is not base_sha (another round shipped meanwhile: the delta was gated on a base that no longer exists; re-gate it), the

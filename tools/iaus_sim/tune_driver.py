@@ -4560,11 +4560,12 @@ def foe_look(table, ways, verdict):
     no new look (MFO-B1258). A record from before that names neither rows nor base: it counts when its hash of all behaviours is this one's, and its base matches any.
     -> the record, with how many such looks the store held before it, and how many of them at another table or base."""
     seen = [json.loads(STORE.text(k)) for k in STORE.text_keys() if k.startswith(FOE_LOOK)]
+    real = lambda p: os.path.realpath(p) if p else ""   # MFO-B1273: one folder however it was typed; a record without one stays without
     seen = [x for x in seen if (x["heldout"] == ways["heldrows"] if "heldout" in x else x.get("behaviours") == ways["hash"])]
     rec = {"date": time.strftime("%Y-%m-%d %H:%M:%S"), "table": table, "base": livetab.sha(LIVE) if LIVE is not None else "", "behaviours": ways["hash"], "heldout": ways["heldrows"], "verdict": verdict,
-           "out": getattr(A, "out", "")}
+           "out": real(getattr(A, "out", ""))}
     now = (rec["table"], rec["base"], rec["out"])
-    looks = {(x.get("table"), x.get("base", rec["base"]), x.get("out", "")) for x in seen} - {now}
+    looks = {(x.get("table"), x.get("base", rec["base"]), real(x.get("out", ""))) for x in seen} - {now}
     STORE.put_text("%s%s:%d" % (FOE_LOOK, ways["hash"], time.time_ns()), json.dumps(rec))
     return dict(rec, store=STORE.path, earlier=len(looks), other_tables=sum(x[:2] != now[:2] for x in looks))
 

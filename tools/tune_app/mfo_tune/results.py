@@ -160,6 +160,10 @@ def read(profile, s, round_dir, fid, names):
     if refused and need and verdict == "PASS":   # MFO-B1255: a later check refused a round whose joint passed, with or without a value of this line
         return Result(fid, "blocked", "Did not pass the checks",
                       "The round did not pass its final checks, so none of it can be used. Keep the old one. The reason: %s" % need, changes, False)
+    rejected = rr.loot_rejected(S)
+    if rejected and not verdict.upper().startswith("FAIL") and (refused or fid == "looting"):   # MFO-B1272 (also when the round's combat values ship)
+        return Result(fid, "blocked", "Did not pass the checks",
+                      "The looting table did not pass its final checks, so nothing of it can be used. Keep the old one. The reason: %s" % rejected, changes, False)
     # a failed joint ships nothing (summary ship.table is empty); a refusal of round_delta is the same news
     if refused or verdict.upper().startswith("FAIL"):
         if not specs:
@@ -170,6 +174,8 @@ def read(profile, s, round_dir, fid, names):
         return Result(fid, "blocked", "Did not pass the checks",
                       "The round as a whole failed its final checks, so none of it can be used. Keep the old one.", changes, False)
     lines = list(man.get("ships") or [fid])
+    if rejected:    # a decision on another line never counts for the looting line of a rejected table
+        lines = [x for x in lines if x != "looting"]
     mine = bundle(profile, lt, delta, fid)
     # tested together with other lines: one decision settles all of them
     grouped = len(lines) > 1 and any(lt.file_of(x.split("=", 1)[0]) in set(profile.class_round_base) | {"shared"} for x in mine)
@@ -268,7 +274,7 @@ def keep(profile, s, round_dir, fid, names):
     table = profile.live_table(s)
     try:
         t = lt.load(table)
-        if (S.get("config") or {}).get("smoke") or man["name"] in {h.get("round") for h in t["history"]} or lt.sha(t) != (S.get("live") or {}).get("sha"):
+        if (S.get("config") or {}).get("smoke") or man["name"] in lt.ran_rounds(t) or lt.sha(t) != (S.get("live") or {}).get("sha"):
             return
         lt.apply(table, man["name"], "app@%s#%s" % (os.path.basename(round_dir), fid), [], lt.sha(t), {"out": round_dir, "verdict": "no change, kept"})
     except lt.Refused as e:
