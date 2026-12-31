@@ -1257,6 +1257,7 @@ class FoeWays(unittest.TestCase):   # MFO-B1240: the final table against each wa
         self.assertEqual((T.ship_state()["needs_joint_rerun"], T.ship_state()["table"]), ("", T.final_curves()))
         T.shipcfg.STATE["values"] = {}
         self.assertFalse(T.foe_mix_on())
+        self.assertNotIn("foeways", self.saved["rule"])   # the text every round's summary carries
         T.stage_foeways()
         self.assertEqual((self.asked, T.SUMMARY["stages"]["foeways"]["verdict"][:7]), ([], "not run"))
 

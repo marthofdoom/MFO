@@ -26,6 +26,9 @@ RESUME    every simulator result is written to the RESULT STORE (store.py: one S
           has one line per finished step; <out>/summary.json and <out>/summary.md are rewritten after every stage.
 WORLDS    built-in (no list data) and the lists of ~/.cache/mfo-list-balance (test input only). Every world prices a potion with ITS
           OWN potion-worth table (potion_worth.py; the built-in one is tools/iaus_sim/PotionWorth.h).
+FOES      when this round's game draws how the foes behave (foeMix, FoeMix.h) main() puts one more stage last, `foeways`: the final table and its base against EACH way the foes can behave, in
+          every world; a table worse than its base against one of them is refused (stage_foeways). It is described here and not under STAGES, because SUMMARY["rule"] is this text from its first
+          "RULE" on and goes into every round's summary.
 STAGES    prep      the world inputs exist, each list's potion-worth table is measured.
           rejudge   values an earlier round left open, re-judged under RULE (default: the Warrior stamina-drink midpoint 0.15).
           classes   per class: every knob the class table can move (curve parameters, Piece points, consideration weights, family
@@ -52,8 +55,6 @@ STAGES    prep      the world inputs exist, each list's potion-worth table is me
           posturecheck  the round is fought with a posture meter in every world (owner, 12-22) and most lists have none: the final table and the incumbent
                     play the same paired seeds once more with --ship-set posture=off; a cell worse beyond Holm at 0.05 and by 0.15 J has its values HELD and the
                     joint runs again; a world worse over all its cells holds the table; a list with a meter of its own is left out. Also the guard table of the summary (its breaks are a MODEL). Nothing under --ship legacy.
-          foeways   only when this round's game draws how the foes behave (foeMix, FoeMix.h): then main() puts it last by itself. The final table and its base against EACH way the foes can
-                    behave, in every world; a table worse than its base against one of them is refused. Its rule is stage_foeways' docstring.
           rating    the rating battery per world with the final table, classes under their tier flagged.
           recalib   the built-in potion-worth table re-measured under the accepted values; each accepted value confirmed again with it.
           gap       the oracle gap per class and world on the shipped and the final table, the divergences classified (a) curve /
