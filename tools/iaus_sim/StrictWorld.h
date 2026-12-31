@@ -137,7 +137,7 @@ namespace Sim {
         if (F.now - q->walkAt > 2.5 * static_cast<double>(TM::dt) && q->walked > 0.0f) q->len = 0.0f;
         const EQ::Vec3 from{ x.c.x, x.c.y, x.c.z }; q->walkAt = F.now; q->walks = true;
         EnvMove(F, x, q->order.p.x, q->order.p.y, speed, false, nullptr, &pt); q->walks = false;
-        if (freeAim) Fight::Face(x, q->order.p.x, q->order.p.y);
+        if (freeAim) Fight::Look(x, q->order.p.x, q->order.p.y);
         const float went = MV::Dist(from, { x.c.x, x.c.y, x.c.z }); q->walked += went;
         if (x.ctl == 0) { F.t.strictTravelSec += TM::dt; F.t.strictTravelU += static_cast<double>(went); }
         for (std::size_t i = 0; i < q->via.size(); ++i) if (!(q->passed & (1u << i)) && MV::Dist(q->via[i], { x.c.x, x.c.y, x.c.z }) < 100.0f) q->passed |= 1u << i;
@@ -153,6 +153,7 @@ namespace Sim {
         if (u <= 1.0f) return;
         EnvShove(F, x, dx / l * u, dy / l * u); x.movedAt = F.now; if (x.ctl == 0) ++F.t.strictLunges;
     }
+    inline bool StrictLungeFree(const Fight& F, const Body& x) { return !StrictLive(F, x) || !(StrictClaim(F, x)->order.flags & 1u); }   // kMove_AttackInPlace; hitRule's lunge (HitRule.h) asks it
     // A dodge (dx, dy) under an order ends inside the leash: the engine's own clamp.
     inline void StrictClampDodge(const Fight& F, const Body& x, float& dx, float& dy) {
         if (!StrictLive(F, x) || g_moveFault->dodgeOut) return;

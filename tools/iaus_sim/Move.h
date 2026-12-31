@@ -84,6 +84,11 @@ namespace Sim {
         float fearUncarried = 1.5f;      // seconds of every fear effect his order is not carried: the engine's, with Flee and Hide denied
         float fearActs = 1.0f;           // 0: ... and he begins no attack and no hostile cast in them
         float notCarriedShare = 0.0f;    // the share of points filed that are never carried: the engine moves him as long as that order stands
+        // HitRule.h (hitRule=engine), by kind of body: a man, a beast, a large one (mass over 2). PLACEHOLDERS UNTIL F3. The turn rates are 1.25 x the rotate-in-place run speed of the movement types in Skyrim.esm
+        // (melee-hit-and-aim.md 3; NPC_1HM_MT 180, wolf 270, giant 120 degrees a second), in a blow of NPC_Attacking_MT (120): which type is current then nobody has traced. The commit shares are guesses
+        float turnMan = 225.0f, turnBeast = 300.0f, turnLarge = 150.0f;                 // degrees a second on the spot
+        float swingTurnMan = 150.0f, swingTurnBeast = 300.0f, swingTurnLarge = 150.0f;  // ... in a blow that is not committed yet
+        float commitMan = 0.5f, commitBeast = 0.5f, commitLarge = 0.5f;                 // the share of the time to the hit frame after which he turns no more
     };
     inline Residue g_residue;
     struct ResidueRow { const char* name; float Residue::*f; float lo, hi; const char* by; };
@@ -101,6 +106,11 @@ namespace Sim {
         { "displaceU", &Residue::displaceU, 0.0f, 120.0f, "stand session" },       { "displaceDownU", &Residue::displaceDownU, 0.0f, 300.0f, "stand session" },
         { "dodgeInLeash", &Residue::dodgeInLeash, 1.0f, 1.0f, "DISASM" },          { "fearUncarried", &Residue::fearUncarried, 0.0f, 3.0f, "strict.flee" },
         { "fearActs", &Residue::fearActs, 0.0f, 1.0f, "strict.flee" },              { "notCarriedShare", &Residue::notCarriedShare, 0.0f, 0.1f, "stand session" },
+        { "turnMan", &Residue::turnMan, 150.0f, 360.0f, "F3" },                     { "turnBeast", &Residue::turnBeast, 200.0f, 450.0f, "F3" },
+        { "turnLarge", &Residue::turnLarge, 45.0f, 225.0f, "F3" },                  { "swingTurnMan", &Residue::swingTurnMan, 0.0f, 225.0f, "F3" },
+        { "swingTurnBeast", &Residue::swingTurnBeast, 0.0f, 450.0f, "F3" },         { "swingTurnLarge", &Residue::swingTurnLarge, 0.0f, 225.0f, "F3" },
+        { "commitMan", &Residue::commitMan, 0.0f, 1.0f, "F3" },                     { "commitBeast", &Residue::commitBeast, 0.0f, 1.0f, "F3" },
+        { "commitLarge", &Residue::commitLarge, 0.0f, 1.0f, "F3" },
     };
     static_assert(sizeof(Residue) == std::size(kResidue) * sizeof(float), "every residue has its row");
     // --move-caps <strict,kite,disengage>: what the mover serves on the strict road. The default is strict,kite: H-M3's disengage (and the run of a GoTo) is a later delta.

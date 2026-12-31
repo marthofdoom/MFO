@@ -428,7 +428,7 @@ namespace Sim {
             if (bodyHeld) { if (subj) ++t.powRefused; return Fired::Declined; }
             if (x.c.sp < PowerStamina(F.D->rules, x.spec->melee)) { if (subj) ++t.powRefused; return Fired::Declined; }
             c.steer = tg->c.id; peel();
-            if (Fight::Dist(x, *tg) > F.Reach(x) * 0.95f || tg->c.outOfMeleeReach) return Fired::Declined;   // closes first (the steer stands)
+            if (Fight::Dist(x, *tg) > F.Reach(x, tg) * 0.95f || tg->c.outOfMeleeReach) return Fired::Declined;   // closes first (the steer stands)
             F.StartSwing(x, *tg, Act::Power, true); return Fired::Yes; }
         case Family::Taunt: {
             if (bodyHeld) return Fired::Declined;
@@ -467,7 +467,7 @@ namespace Sim {
             return Fired::Yes; }
         case Family::BackOff: return BeginShortRun(F, ci, 2) ? Fired::Yes : Fired::Declined;
         case Family::Step:    return BeginShortRun(F, ci, 3) ? Fired::Yes : Fired::Declined;
-        case Family::Bash: { if (!tg || !Fight::Up(*tg) || tg->Party()) return Fired::Invalid; if (bodyHeld || x.c.sp < F.BashCost() || Fight::Dist(x, *tg) > F.Reach(x) * 1.1f) return Fired::Declined;
+        case Family::Bash: { if (!tg || !Fight::Up(*tg) || tg->Party()) return Fired::Invalid; if (bodyHeld || x.c.sp < F.BashCost() || Fight::Dist(x, *tg) > F.Reach(x, tg, true) * (g_hitRule ? 1.0f : 1.1f)) return Fired::Declined;
             F.StartSwing(x, *tg, Act::Bash, true); if (subj) ++t.bashes; return Fired::Yes; }
         case Family::Regroup: { if (!tg || !Fight::Up(*tg) || !tg->Party()) return Fired::Invalid; if (bodyHeld) return Fired::Declined;
             c.goalX = tg->c.x - 110.0f; c.goalY = tg->c.y + (x.c.y > tg->c.y ? 100.0f : -100.0f); c.moveUntil = F.now + 4.0; c.sprint = false; c.moveFight = true; if (subj) ++t.regroups; return Fired::Yes; }

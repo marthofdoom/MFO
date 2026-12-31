@@ -85,7 +85,7 @@ namespace Sim::Digest {
         staggerUntil, ctrlUntil, tauntUntil, fleeUntil, fearUntil, downUntil, frenzyUntil, retreatUntil, backUntil, tauntBy, lastAttacker, regenAt, fx,
         spellReady, recentDmg, burst, burstHp, burstN, burstFloor, burstGross, burstMax, dmgDealt, arrows, potions, rangedMode, casterMode, airUntil,
         groundUntil, armorBuff, calmed, poise, poiseMax, dmgScale, tag, stealthy, sneaking, lit, darkAt, rec, pairLvl, movedAt, cloakUntil, cloakReady,
-        holdUntil, standUntil, noiseUntil, invisUntil, noise, ranLast, dndUntil, corpseUsed, hx, hy, perchPath, climbAt, airborne, perch, fcx, fcy, fr0,
+        holdUntil, standUntil, noiseUntil, invisUntil, noise, ranLast, dndUntil, corpseUsed, lookX, lookY, blow, hx, hy, perchPath, climbAt, airborne, perch, fcx, fcy, fr0,
         frFar, fAlt, fTh0, fDir, fZ0, fT0, fT, claimAt, claimUntil, ctrlLive, lofWaited, castStarted, strafeUntil, sgx, sgy, swFoe, swWalk, backing, swSince,
         stream, reDrawUntil, staggerEnd, ownAsks, ownGuarded, ownBlow, foePick, foeWas, sawTargetAt, stanceSet, hitFrameAt, nextBash, foeAsks, cool, foeRatio, ratioAt, hurtAt, foeFled, castSpell, castUntil, castBeat,
         winShut, winFree, fleeX, fleeY, fleeGo, fleeFar, fleeHeld, fleeGainAt, hideAt, hideAsk, braver, nav);
@@ -104,6 +104,7 @@ namespace Sim::Digest {
         bashRecoil, bashAtk, bashPow, special, circle, fallback, flankDist, stalk, strafe, dueling, flanking, dualWield);
     SIM_DIG(Sim::Effect, kind, v, av, until, src, buff);
     SIM_DIG(MI::Estimate::BurstSample, t, gross);
+    SIM_DIG(Sim::Body::Blow, commitAt, aimAt, angle, strike, aimX, aimY, lunge);
     SIM_DIG(Sim::Body::Lit, spell, caster, until);
     SIM_DIG(Sim::Body::Rec, level, sp, known, lost, lastKnown, lostAt, lx, ly);
     SIM_DIG(Sim::Body::Stream, live, spell, target, end, nextBeat, hazardAt, iaus, beats);

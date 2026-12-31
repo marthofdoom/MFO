@@ -218,6 +218,8 @@ namespace Sim {
     inline int   g_foeRanged = 0;         // when an archer looses and how long he holds the draw: the lab's draw and pause, or the game's chance and hold
     inline int   g_foeCast = 0;           // when a caster casts, how long he holds a charge and keeps up a stream: the lab's pause and 2 s streams, or the game's
     inline int   g_foeFlee = 0;           // when he runs: the lab's health thresholds, or the game's comparison of his side's strength with the other's
+    inline int   g_hitRule = 0;           // when a melee blow lands: within 1.2 x the reach whichever way he looks, or the engine's distance and angle (HitRule.h). For everybody, not a foe's rule
+    inline bool  g_hitMeter = false;      // --hit-meter: print how the melee blows ended, whichever rule judged them
     inline bool  g_foeMix = false;        // each fight draws how its foes behave (FoeMix.h); needs foeTarget, foeAttack and foeGroup at engine
     inline bool  g_foeMeter = false;      // --foe-meter: print whom the foes were on, whichever rule chose
     // THE GAME'S NUMBERS a fight reads (native/Config.h, one INI key each; the row in shipped/ship_rows.py names it, `ship_table.py --check` fails when one moves).
@@ -415,7 +417,7 @@ namespace Sim {
         float atkMin = 0.05f, atkMax = 1, atkSwing = 0, atkBlockMax = 0.67f, atkBlockMin = 0.2f, atkBonus = 1.5f, atkBonusSec = 5;   // fCombatAttackChance Min / Max / BlockingSwingMult / BlockingMultMax / BlockingMultMin / LastAttackBonus / LastAttackBonusTime (g_foeAttack)
         float atkCone = 0.67f;                                                // fCombatAttackStrikeAngleMult (g_foeAttackPick)
         float grpMin = 0.1f, crowdSeen = 5, crowdRange = 512;                 // fCombatGroupOffensiveMultMin, fCombatActiveCombatantLastSeenTime / AttackRangeDistance (g_foeGroup)
-        float bashMin = 0.025f, bashMax = 0.2f, offBashMin = 0, offBashMax = 0.05f, bashBlocking = 0, bashReach = 141;   // fCombatBashChanceMin / Max, fCombatOffensiveBashChanceMin / Max, fCombatBashTargetBlockingMult, fCombatBashReach (g_foeBash)
+        float bashMin = 0.025f, bashMax = 0.2f, offBashMin = 0, offBashMax = 0.05f, bashBlocking = 0, bashReach = 141, aimMelee = 0.25f, slopeDiff = 48, rayReach[3] = { 150, 112, 64 };   // fCombatAimMeleeUpdateTime, fAICombatSlopeDifference, fObjectHitWeaponReach / TwoHandReach / H2HReach (g_hitRule); fCombatBashChanceMin / Max, fCombatOffensiveBashChanceMin / Max, fCombatBashTargetBlockingMult, fCombatBashReach (g_foeBash)
         float bowMin = 0.05f, bowMax = 1, bowBonus = 0.5f, bowBonusSec = 10, bowHoldMax = 1.5f, bowHoldMin = 0.25f;   // fCombatRangedAttackChance Min / Max / LastAttackBonus / LastAttackBonusTime, fCombatRangedAttackHoldTime Max / Min; with holdMinDist, holdAbsMin (g_foeRanged)
         float ffMin = 0.05f, ffMax = 0.75f, ffHoldMax = 1.5f, ffHoldMin = 0.5f, ffHoldAbs = 0.1f, ffHoldDist = 256;   // fCombatCastImmediateOffensiveMagic Chance Min / Max, HoldTime Max / Min / AbsoluteMin / MinDistance (g_foeCast)
         float conMin = 0.25f, conMax = 1, conCastMin = 4, conCastMax = 10, conWaitMin = 0.5f, conWaitMax = 2.5f;       // fCombatCastConcentrationOffensiveMagic Chance / CastTime / WaitTime, Min / Max (g_foeCast)
@@ -454,6 +456,8 @@ namespace Sim {
         std::map<std::string, double> gmst;
         Rules rules;
         std::vector<std::shared_ptr<const std::vector<AttackRow>>> attackSets;   // <list>.attacks.json, one per race and kind of weapon some spec holds (Load.h AttackBook). ActorSpec::attacks points in here
+        std::map<std::string, std::array<const std::vector<AttackRow>*, 14>> partyRows;   // race -> [his right hand 0 to 6][with a shield]: what a follower strikes with (HitRule.h RowsOf), filled under hitRule=engine only
+        [[nodiscard]] const std::vector<AttackRow>& PartyRows(const ActorSpec& a) const { const auto it = partyRows.find(a.race); const int right = a.melee.Has() ? a.melee.anim : 0; const std::vector<AttackRow>* v = it == partyRows.end() || right < 0 || right > 6 ? nullptr : it->second[static_cast<std::size_t>(2 * right + (a.shield ? 1 : 0))]; return v && !v->empty() ? *v : kAttackDefault; }
         std::vector<ActorSpec> specs;
         std::vector<ActorSpec> summonSpecs;                                  // the actors the list's summon spells summon (their own table: the foes' role picks never read them)
         std::vector<std::array<float, 3>> summonLimitRows;                   // ModCommandedActorLimit perks: Conjuration threshold, value, function (1 set, 2 add, 3 multiply)
@@ -790,6 +794,7 @@ namespace Sim {
         r.grpMin = g("fCombatGroupOffensiveMultMin", v.grpMin); r.crowdSeen = g("fCombatActiveCombatantLastSeenTime", v.crowdSeen); r.crowdRange = g("fCombatActiveCombatantAttackRangeDistance", v.crowdRange);
         r.bashMin = g("fCombatBashChanceMin", v.bashMin); r.bashMax = g("fCombatBashChanceMax", v.bashMax); r.offBashMin = g("fCombatOffensiveBashChanceMin", v.offBashMin); r.offBashMax = g("fCombatOffensiveBashChanceMax", v.offBashMax);
         r.bashBlocking = g("fCombatBashTargetBlockingMult", v.bashBlocking); r.bashReach = g("fCombatBashReach", v.bashReach);
+        r.aimMelee = g("fCombatAimMeleeUpdateTime", v.aimMelee); r.slopeDiff = g("fAICombatSlopeDifference", v.slopeDiff); r.rayReach[0] = g("fObjectHitWeaponReach", v.rayReach[0]); r.rayReach[1] = g("fObjectHitTwoHandReach", v.rayReach[1]); r.rayReach[2] = g("fObjectHitH2HReach", v.rayReach[2]);
         r.bowMin = g("fCombatRangedAttackChanceMin", v.bowMin); r.bowMax = g("fCombatRangedAttackChanceMax", v.bowMax); r.bowBonus = g("fCombatRangedAttackChanceLastAttackBonus", v.bowBonus); r.bowBonusSec = g("fCombatRangedAttackChanceLastAttackBonusTime", v.bowBonusSec); r.bowHoldMax = g("fCombatRangedAttackHoldTimeMax", v.bowHoldMax); r.bowHoldMin = g("fCombatRangedAttackHoldTimeMin", v.bowHoldMin);
         r.ffMin = g("fCombatCastImmediateOffensiveMagicChanceMin", v.ffMin); r.ffMax = g("fCombatCastImmediateOffensiveMagicChanceMax", v.ffMax); r.ffHoldMax = g("fCombatCastImmediateOffensiveMagicHoldTimeMax", v.ffHoldMax); r.ffHoldMin = g("fCombatCastImmediateOffensiveMagicHoldTimeMin", v.ffHoldMin); r.ffHoldAbs = g("fCombatCastImmediateOffensiveMagicHoldTimeAbsoluteMin", v.ffHoldAbs); r.ffHoldDist = g("fCombatCastImmediateOffensiveMagicHoldTimeMinDistance", v.ffHoldDist);
         r.conMin = g("fCombatCastConcentrationOffensiveMagicChanceMin", v.conMin); r.conMax = g("fCombatCastConcentrationOffensiveMagicChanceMax", v.conMax); r.conCastMin = g("fCombatCastConcentrationOffensiveMagicCastTimeMin", v.conCastMin); r.conCastMax = g("fCombatCastConcentrationOffensiveMagicCastTimeMax", v.conCastMax); r.conWaitMin = g("fCombatCastConcentrationOffensiveMagicWaitTimeMin", v.conWaitMin); r.conWaitMax = g("fCombatCastConcentrationOffensiveMagicWaitTimeMax", v.conWaitMax);

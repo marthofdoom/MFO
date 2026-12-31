@@ -279,11 +279,11 @@ namespace Sim {
         }
         if (q.dropDue && F.now - q.since > 0.5) { MV::Member* m = MoveMember(F, x.c.id); if (m) { m->marks |= MV::kMarkPathBlocked; m->commit = MV::Commit{}; } MoveTrustLeg(F, x, TR::End::Refused, true, q.p); if (x.ctl == 0) ++F.t.spotDropped; MoveRelease(F, x.ctl, "the engine dropped it"); return false; }
         if (g_moveT.fightsOnTheWay && (c.drawn == PostureKind::Melee || c.drawn == PostureKind::Silver))   // "the actor fights the whole way": a foe in reach is swung at
-            for (const Body& o : F.b) if (o.role == Role::Foe && Fight::Up(o) && Fight::Dist(x, o) <= F.Reach(x) * 0.9f && EnvMeleeClear(F, x, o)) return false;
+            for (const Body& o : F.b) if (o.role == Role::Foe && Fight::Up(o) && Fight::Dist(x, o) <= F.Reach(x, &o) * 0.9f && EnvMeleeClear(F, x, o)) return false;
         EnvPoint pt; pt.p = q.p; pt.tri = q.tri;
         if (F.now - q.walkAt > 2.5 * static_cast<double>(TM::dt) && q.walked > 0.0f) q.len = 0.0f;   // something else moved him in between: the two lengths no longer measure one walk
         const EQ::Vec3 from{ x.c.x, x.c.y, x.c.z }; q.walkAt = F.now; q.walks = true;
-        step(q.p.x, q.p.y, g_moveT.speedX * x.spec->run, &pt); q.walks = false; Fight::Face(x, q.p.x, q.p.y);
+        step(q.p.x, q.p.y, g_moveT.speedX * x.spec->run, &pt); q.walks = false; Fight::Look(x, q.p.x, q.p.y);
         q.walked += MV::Dist(from, { x.c.x, x.c.y, x.c.z });
         for (std::size_t i = 0; i < q.via.size(); ++i) if (!(q.passed & (1u << i)) && MV::Dist(q.via[i], { x.c.x, x.c.y, x.c.z }) < 100.0f) q.passed |= 1u << i;
         if (q.on && q.len > 0.0f && TR::Seen(TR::Sign::LengthFar, q.walked / q.len)) { if (q.walked - q.len >= F.move->pic.trust.rules.lengthFloorU) { MoveTrustLeg(F, x, TR::End::Walking, true, q.p); q.len = 0.0f; } }   // once a claim

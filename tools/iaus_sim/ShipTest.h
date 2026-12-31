@@ -7,11 +7,13 @@
 //   player    the player as one more follower: how he is built, who counts him, whose table he plays, what stays his (iaus-sim-v4.md 39)
 //   base      only the subject plays the candidate: values, weights, class rows, an oracle beside him (g_matesBase; the player rows above are played without it)
 //   foes      whom a foe fights by the game's own selector (FoeTest.h)
+//   blows     when a melee blow lands (HitTest.h)
 //   leash     the radius from his confidence against numbers worked out by hand from Confidence.h; every number of the game reaches its reader
 // The switches are set and put back here, so the answer does not depend on --ship. TO ADD A SWITCH OR A NUMBER: a row that turns it and sees its reader move.
 #include "iaus_sim/ModeAccept.h"
 #include "iaus_sim/Oracle.h"
 #include "iaus_sim/FoeTest.h"
+#include "iaus_sim/HitTest.h"
 
 namespace Sim {
 
@@ -271,6 +273,7 @@ namespace Sim {
             { g_sneakInCombat = true; auto [F, ok] = hidden(); row("with sneak ON the claim ends at the pick, as before SG-4 (the fight-long stance is what stands)", ok && !F.ctl[0].stanceHeld && F.ctl[0].blow == 0 && F.InStance(me(F))); g_sneakInCombat = false; } }
 
         FoeRows(D, cls("knight"), t1, row);
+        HitRows(D, cls("knight"), t1, row);
         std::tie(g_sneakInCombat, g_hideRoad, g_stealthG1, g_fillArmor, g_fillHit, g_fillLoss, g_fillSpells, g_fillCasting, g_leashModel, g_chaseMin, g_chaseMax, g_leashMin, g_leashMax, g_classLeash) = keep;
         std::tie(g_blockStamina, g_blockStaggerTerm, g_guardBreak, g_posture, g_ownGuard, g_ownGuardHold, g_ownGuardAsk) = keep3;
         std::tie(g_aversionConjurer, g_aversionHealer, g_aimArcher, g_aimScout, g_aimWitchhunter, g_aimRanger, g_aimJaqspur, g_blockHold, g_tauntDuration, g_suppressWindow, g_v3, g_t2) = keep2;

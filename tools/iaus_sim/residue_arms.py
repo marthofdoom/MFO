@@ -29,6 +29,8 @@ alone; the verdict prints how many marks a row has, and a row with ONE mark is "
 Flips are POOLED over the classes: on one block of 120
 scenarios a class resolves 4 to 33 of them (S5-F measured), under the ~35 the plan's per-class bound needs. A corner that flips more than the sum of its rows' flips
 by more than its noise marks its largest contributors as a group.
+LEFT OUT: the rows of the hit rule (turn*, swingTurn*, commit*). They are read under --ship-set hitRule=engine only and wait for F3, not for a place stage.
+
 TO ADD A ROW: a kResidue row in Move.h (its lo / hi) and an entry in ROWS below (its arms and which end is kinder).
 """
 import hashlib
