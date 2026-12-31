@@ -5771,3 +5771,30 @@ Raised by the Opus review of feat/round-judge 10680fc6, verbatim:
 foe_sees gives one figure from the MIDDLE standard error; on the noisiest list or class a larger loss goes unseen, and it does not say "against one behaviour". The held-out look has fewer comparisons (1 / classes / lists), so at equal noise it sees smaller losses than stated: the text errs on the safe side there.
 run_round.py:225 gives the held-out reason also when only a PLAYED behaviour lost with all classes together, where nothing is held out. Not picking rows is still right, because no class is known. "FAIL: no cell of this run plays the table", "interrupted" and "not run" have no whole_table and still say "none named. Take their rows out".
 **CLOSED fix/refused-round, 2026-12-31:** `foe_sees` says "against one behaviour" and that a larger loss can go unseen on the noisiest class or list; the whole-table refusal no longer gives only the held-out reason; a refusal that names no cell says to pick no rows.
+
+### MFO-B1271 SEV-3 (predates the diff) a round whose JOINT failed is recorded in the live table's history and satisfies another round's `needs`.
+Raised by the Opus review of fix/refused-round 8861ff84, verbatim:
+tools/iaus_sim/live/run_round.py:253 (`return delta, "joint: %s"`), :428 (`have = {h.get("round") ...}`: any entry counts, its verdict is not read).
+RUN (ship_round on a made-up summary, manifest worth): ship.joint "FAIL: knight/shipped worse" -> exit code 0, "SHIPPED 0 value(s) ... (none: recorded)", history [('worth', 'joint: FAIL: knight/shipped worse')]. READ: the round's state is then "done", and `--round loot` / `--round base-off`, which need "worth", start.
+Not found to be on purpose: no ruling or document says a failed round counts as done. The plan (class-agnostic-rounds-plan.md 4.1) says only "refuses when a `needs` round is not in the table's history"; README says a failed revalidation records nothing; the tune app's keep() records a round only when it PASSED. "then knows it ran" (results.py:259) speaks of a passed round without a change. So runner and app disagree, and after this diff a behaviour-check failure is refused while a joint failure is not.
+Why not SEV-2: the verdict text in the history is truthful, no value ships, the next round still measures against the unchanged live table.
+FIX: round_delta raises Refused when ship.joint starts with "FAIL", as for a later check; or, if the record is wanted, the `needs` test ignores entries whose verdict is a failure. "no accepted value: nothing to gate" and "not run" (the loot round) must stay recorded.
+
+### MFO-B1272 SEV-3 (predates the diff) a loot table REJECTED by its own final checks is shown as "No clear change", passed, and is recorded.
+Raised by the Opus review of fix/refused-round 8861ff84, verbatim:
+tools/tune_app/mfo_tune/results.py:178 (`if not mine`), run_round.py:242 and :253. The loot round has no joint stage, so ship.joint is "not run" and the new refusal does not apply; stage_loot's reject (tune_driver.py:4221 loot_reject) empties `kept` and writes loot_world.rejected, which round_delta reads only to leave the values out.
+RUN (made-up summary, loot.kept [], loot_world.rejected "crime"): the app says "No clear change. The new version and the old one do about equally well", passed True, and keep() writes history ('loot', 'no change, kept'); ship_round writes ('loot', 'joint: not run') with exit code 0. READ: the "Looting" line then counts as tuned.
+Limited: no manifest needs "loot", no value ships.
+FIX: round_delta raises Refused with the text when loot_world.rejected is set and no combat value ships; read() shows it.
+
+### MFO-B1273 SEV-5 foe_look: --out is compared as typed.
+Raised by the Opus review of fix/refused-round 8861ff84, verbatim:
+tools/iaus_sim/tune_driver.py:4565. RUN: "r/a", "r/a/", "/x/r/a" count as three looks. Only when tune_driver.py is started by hand: run_round.py makes it absolute (:440; a symlink still differs). Too high by one, a report only. FIX: os.path.realpath in rec["out"] and in the comparison.
+
+### MFO-B1274 SEV-5 (predates the diff) foe_look: a malformed record stops the round at its last stage.
+Raised by the Opus review of fix/refused-round 8861ff84, verbatim:
+tune_driver.py:4562. RUN: not JSON, "null", "[]" or a list as "table" raise. READ: before save_summary, so the stage's verdict is not saved. Only foe_look writes these rows, inside a sqlite transaction, so no road to one was found; the old code raised too. A record without table or base is read without error.
+
+### MFO-B1275 SEV-5 a PASSED revalidation refused by the posture check exits 2, not 4, and does not say REVALIDATION FAILED.
+Raised by the Opus review of fix/refused-round 8861ff84, verbatim:
+run_round.py:225, ship_round's exit code reads that text. READ. Needs `-- --stages ...posturecheck...` on the revalidate round (its manifest has no such stage). Refusing is right, only code and wording differ.
