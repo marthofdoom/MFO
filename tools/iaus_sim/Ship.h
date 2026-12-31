@@ -157,7 +157,7 @@ namespace Sim::Ship {
     // For a label or an identity: "" in legacy without a set (every text of today), else what makes this run another world.
     [[nodiscard]] inline std::string Tag() {
         if (g_ship.mode == Mode::Legacy && g_ship.said.empty()) return "";   // no posture default either: only posture=all gives one
-        return std::string("+ship=") + kModeName[static_cast<int>(g_ship.mode)] + (g_ship.said.empty() ? "" : "[" + g_ship.said + "]") + (g_ship.world.empty() ? "" : "+" + g_ship.world) + (g_foeForce.on ? "+foe-way=" + g_foeForce.said : ""); }
+        return std::string("+ship=") + kModeName[static_cast<int>(g_ship.mode)] + (g_ship.said.empty() ? "" : "[" + g_ship.said + "]") + (g_ship.world.empty() ? "" : "+" + g_ship.world) + (g_foeMix ? "+foe-ways=" + FoeWaysHex() : "") + (g_foeForce.on ? "+foe-way=" + g_foeForce.said : ""); }
     inline void Print() {
         std::printf("%s\n", Line().c_str());
         for (const Switch& s : kSwitches) {

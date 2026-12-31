@@ -250,7 +250,16 @@ namespace Sim {
         if (FoeShut(f, x)) return false;
         const Style& st = f.StyleOf(x); AttackFacts q; q.off = FoeOff(f, x, tg); q.def = st.def; q.atkStag = st.atkStaggered; q.powStag = st.powStaggered; q.staggered = FoeStaggered(f, tg); q.guards = guards;
         using A = decltype(tg.act); q.tgSwings = (tg.act == A::Swing || tg.act == A::Power) && tg.hitAt >= 0; q.tgMagic = HoldsMagic(f, tg); q.sinceHit = f.now - x.hitFrameAt;
-        return AttackChance(f.D->rules, q) * FoeEager(f, x) >= f.EventUnit(x, kDrawAttack, x.foeAsks++); }
+        return AttackChance(f.D->rules, q) >= f.EventUnit(x, kDrawAttack, x.foeAsks++); }
+    // ── foeMix, eager (FoeMix.h): THE WAIT between two of his attacks, the engine's divided by FoeEager. ALL of it: behind the hit frame what is left of the animation, the window in which none starts, the asks that
+    // miss and the step back; before it how long he holds a drawn bow or a charged bolt; the rest behind a stream. The wind-up stays the engine's: what his target sees coming takes as long as ever. At 1 nothing moves.
+    template <class F, class B> [[nodiscard]] double FoeAskIn(const F& f, const B& x) { return kFoeAskSec / static_cast<double>(FoeEager(f, x)); }   // after an ask that missed
+    // He has begun an attack: when he asks for the next. An eager one breaks his recovery off, the other is free and holds back.
+    template <class F, class B> [[nodiscard]] double FoePace(const F& f, B& x) {
+        const double k = static_cast<double>(FoeEager(f, x)); if (k == 1.0) return x.actEnd;
+        const auto at = [&](double t) { return t > x.hitAt ? x.hitAt + (t - x.hitAt) / k : t; };
+        if (x.act == decltype(x.act)::Cast) { const auto* s = f.SpellOf(x, x.actSpell); if (!s || s->e.nature != Prune::Nature::Offense) return x.actEnd; if (const auto i = static_cast<std::size_t>(x.actSpell); x.castSpell < 0 && i < x.spellReady.size()) x.spellReady[i] = at(x.spellReady[i]); }   // a stream: its parts follow each other at once (actEnd is hitAt), behind the last one its recovery is paced here and its rest in FoeStreamEnd
+        x.winShut = at(x.winShut); x.winFree = at(x.winFree); const double next = at(x.actEnd); x.actEnd = std::min(x.actEnd, next); return next; }
 
     // ── foeAttackPick ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
     // 0x8DCD30 (50675).
@@ -301,7 +310,7 @@ namespace Sim {
     // What his blow is, once he may strike (Brain, his guard): the engine's draw, or the lab's own (`lab`) with the engine's length. false = a miss, asked again in 0.25 s.
     template <class F, class B> [[nodiscard]] bool FoeBlow(F& f, B& x, const B& tg, decltype(x.act)& kind, const AttackRow*& row) {
         using A = decltype(x.act);
-        if (g_foeAttackPick) { row = FoePick(f, x, tg, BlowKind::Blow); if (!row) { x.think = f.now + kFoeAskSec; return false; } kind = row->power ? A::Power : A::Swing; }
+        if (g_foeAttackPick) { row = FoePick(f, x, tg, BlowKind::Blow); if (!row) { x.think = f.now + FoeAskIn(f, x); return false; } kind = row->power ? A::Power : A::Swing; }
         else if (g_foeAttack) { row = FoePick(f, x, tg, kind == A::Power ? BlowKind::Power : BlowKind::Plain, true); if (!row) row = FoePick(f, x, tg, BlowKind::Blow, true); }   // a race without a blow of that kind: as long as the one it has
         return true; }
     // Behind his own guard the attack tree and the block tree go on: he may bash or strike out of it.
@@ -309,10 +318,10 @@ namespace Sim {
         B* tg = f.Find(x.c.targetId); if (!tg || !F::Up(*tg) || f.now < x.staggerUntil || f.now < x.ctrlUntil) return;
         if (g_foeBash && FoeBash(f, x, *tg, true)) return;
         if (!g_foeAttack || f.now < x.think) return;
-        x.think = f.now + kFoeAskSec; if (F::Dist(x, *tg) > f.Reach(x) * 0.9f || FoeBarred(f, x, *tg) || !FoeAttackAsk(f, x, *tg, true)) return;
+        x.think = f.now + FoeAskIn(f, x); if (F::Dist(x, *tg) > f.Reach(x) * 0.9f || FoeBarred(f, x, *tg) || !FoeAttackAsk(f, x, *tg, true)) return;
         using A = decltype(x.act); A kind = A::Swing; const AttackRow* row = nullptr;   // foeAttackPick=lab: out of his guard a plain one (MODEL: the lab's guard never struck)
         if (!FoeBlow(f, x, *tg, kind, row)) return;
-        x.act = A::None; x.c.blocking = false; x.blockUntil = f.now; f.StartSwing(x, *tg, kind, false, row); x.think = x.actEnd; }
+        x.act = A::None; x.c.blocking = false; x.blockUntil = f.now; f.StartSwing(x, *tg, kind, false, row); x.think = FoePace(f, x); }
 
     // ── foeRanged, foeCast ──────────────────────────────────────────────────────────────────────────────────────────────────────────
     [[nodiscard]] inline float ShotChance(const Rules& r, float off, double sinceShot) { return FoeLerp(off, r.bowMin, r.bowMax) * (1.0f + r.bowBonus * BonusShare(sinceShot, r.bowBonusSec)); }   // 0x8DD860 (50700)
@@ -324,22 +333,22 @@ namespace Sim {
     [[nodiscard]] inline float StreamTime(const Rules& r, float off, float charge, float u) { return FoeLerp(u, r.conCastMin, FoeLerp(off, r.conCastMin, r.conCastMax)) + charge; }                             // 0x8DCAD0 (50670)
     [[nodiscard]] inline float StreamWait(const Rules& r, float off, float charge, float u) { return std::max(r.conWaitMin, FoeLerp(u, r.conWaitMin, FoeLerp(off, r.conWaitMax, r.conWaitMin)) - charge); }      // 0x8DCB30 (50671)
     template <class F, class B> [[nodiscard]] float FoeRadii(const F& f, const B& x) { return f.Reach(x) - (x.spec->melee.Has() ? f.D->rules.combatDistance * x.spec->melee.reach : std::max(96.0f, x.spec->unarmedReach)); }   // the two bodies' radii inside Fight::Reach
-    template <class F, class B> [[nodiscard]] bool FoeShotAsk(const F& f, B& x, const B& tg) { return ShotChance(f.D->rules, FoeOff(f, x, tg), f.now - x.hitFrameAt) * FoeEager(f, x) >= f.EventUnit(x, kDrawShot, x.foeAsks++); }
-    template <class F, class B> [[nodiscard]] float FoeBowHold(const F& f, B& x, const B& tg) { return BowHold(f.D->rules, FoeOff(f, x, tg), F::Dist(x, tg), FoeRadii(f, x), f.EventUnit(x, kDrawBowHold, x.foeAsks++)); }
+    template <class F, class B> [[nodiscard]] bool FoeShotAsk(const F& f, B& x, const B& tg) { return ShotChance(f.D->rules, FoeOff(f, x, tg), f.now - x.hitFrameAt) >= f.EventUnit(x, kDrawShot, x.foeAsks++); }
+    template <class F, class B> [[nodiscard]] float FoeBowHold(const F& f, B& x, const B& tg) { return BowHold(f.D->rules, FoeOff(f, x, tg), F::Dist(x, tg), FoeRadii(f, x), f.EventUnit(x, kDrawBowHold, x.foeAsks++)) / FoeEager(f, x); }
     // The spell he has taken: does he start it now? Only a hostile one is rolled.
     template <class F, class B, class S> [[nodiscard]] bool FoeCastAsk(const F& f, B& x, const B* tg, const S& s) {
-        return s.e.nature != Prune::Nature::Offense || !tg || CastChance(f.D->rules, FoeOff(f, x, *tg), s.e.concentration) * FoeEager(f, x) >= f.EventUnit(x, kDrawCast, x.foeAsks++); }
+        return s.e.nature != Prune::Nature::Offense || !tg || CastChance(f.D->rules, FoeOff(f, x, *tg), s.e.concentration) >= f.EventUnit(x, kDrawCast, x.foeAsks++); }
     // This part of the stream is one of several: the next begins the moment it ends.
     template <class B> void FoeStreamPart(B& x) { x.castBeat = x.hitAt; if (x.hitAt < x.castUntil - 1.0) x.actEnd = x.hitAt; }
     // He has begun it: the hold of a bolt, the length of a stream.
     template <class F, class B> void FoeCastTimes(const F& f, B& x, int i, const B* tg) {
         const auto* s = f.SpellOf(x, i); x.castSpell = -1; if (!s || !tg || s->e.nature != Prune::Nature::Offense) return; const Rules& r = f.D->rules; const float off = FoeOff(f, x, *tg);
         if (s->e.concentration) { x.castSpell = i; x.castUntil = f.now + static_cast<double>(StreamTime(r, off, 0.0f, f.EventUnit(x, kDrawStream, x.foeAsks++))); FoeStreamPart(x); return; }
-        const double hold = static_cast<double>(BoltHold(r, off, F::Dist(x, *tg), FoeRadii(f, x), f.EventUnit(x, kDrawCastHold, x.foeAsks++))); x.hitAt += hold; x.actEnd += hold; }
+        const double hold = static_cast<double>(BoltHold(r, off, F::Dist(x, *tg), FoeRadii(f, x), f.EventUnit(x, kDrawCastHold, x.foeAsks++)) / FoeEager(f, x)); x.hitAt += hold; x.actEnd += hold; }
     // The stream is over, at its end or cut: its spell waits from now.
     template <class F, class B> void FoeStreamEnd(const F& f, B& x, const B* tg) {
         const auto k = static_cast<std::size_t>(x.castSpell); const auto* s = f.SpellOf(x, x.castSpell); x.castSpell = -1; const float rest = StreamWait(f.D->rules, tg ? FoeOff(f, x, *tg) : f.StyleOf(x).off, 0.0f, f.EventUnit(x, kDrawStreamWait, x.foeAsks++));
-        if (k < x.spellReady.size()) x.spellReady[k] = f.now + static_cast<double>(std::max(rest, s ? s->recovery : 0.0f)); }
+        if (k < x.spellReady.size()) x.spellReady[k] = f.now + static_cast<double>(std::max(rest, s ? s->recovery : 0.0f) / FoeEager(f, x)); }
     // He is free again behind a part of his stream. true: the next part has begun. false: the stream is over.
     template <class F, class B> bool FoeStreamOn(F& f, B& x, B* tg) {
         const int i = x.castSpell; const auto k = static_cast<std::size_t>(i); const auto* s = f.SpellOf(x, i);

@@ -5698,25 +5698,71 @@ META missingModels (5 in 3 places), missingRefs 8 and unscannedCells 63 are not 
 
 ## The mix of enemy behaviours (feat/foe-mix, 2026-12-30, raised by its author; everything off)
 
-### MFO-B1240 SEV-4 a round does not read the results by behaviour. BEFORE foeMix IS SWITCHED ON IN A ROUND
-`tune_driver.py` takes SEED, SWITCH, PARTY and GEARX lines and leaves the `WAY` lines and `foe_ways` alone, so a table that wins on the mean and loses against one behaviour is not seen. The round's judge has to read them. Compare behaviours by forced runs on the same seeds: inside one drawn run the rows are different fights and far noisier (iaus-sim-v4.md 43.5).
+**CLOSED feat/round-judge, 2026-12-30:** B1240 the driver's stage `foeways` plays the final table and its base against every behaviour and refuses one that loses to any (iaus-sim-v4.md 43.7). B1242 eagerness is a factor on the wait between two attacks (43.3, measured in 43.8); the two hold rows stay as they were and are weak on LoreRim, said there. B1243 a hash of `kFoeWays` in the label and in the driver's keys. B1244 `--foe-way` is refused in `--sim-flags`. B1245 a dash and both counts.
 
 ### MFO-B1241 SEV-4 every share and value of foeMix is a placeholder. AT the switch-on: marth's choice
 `FoeMix.h kFoeWays`: engine 50 % on each axis, spread 15 %, eagerness x0.75 and x1.25, the held out one. Chosen, not measured. The mix makes fights a little easier than the engine's rules (LoreRim +2.3 J, 0.8), nearly all of it from `pick-spread`.
 
-Raised by the Opus review of 6f98de27 (2026-12-30, `_agentlogs/mfo/review-foe-mix.md`; merged with the switch off). MFO-B1242 to B1244 BEFORE foeMix IS SWITCHED ON IN A ROUND.
+Raised by the Opus review of 6f98de27 (2026-12-30, `_agentlogs/mfo/review-foe-mix.md`; merged with the switch off).
 
-### MFO-B1242 SEV-3 on LoreRim eager-high is no other enemy for blows, and hold-* hardly one (FoeMix.h:41-43, FoeAi.h:253)
-The list's fCombatAttackChanceMin is 0.85 (Max 1), ranged min 0.75; the chance is compared with [0,1), so everything >= 1 is the same. Computed (blow taken as 1.3 s, target not guarding): 54 % of LoreRim's melee foes are at chance >= 1 already. Blow rate, median: eager-high x1.000 LoreRim, x1.029 Tuxborn, x1.060 Vanilla; eager-low x0.958 / x0.935 / x0.915. Eager-low scales the unclamped chance, so above 1.33 it does nothing. Holding back: offense x 0.1 on LoreRim still gives 0.865. The FoeTest row uses offense 0.4 and asks for chance < 0.75, so it cannot see it. Fix: make eagerness a factor on the wait between blows (or clamp first and take wider values), show the blow rate per behaviour on the lists.
-
-### MFO-B1243 SEV-4 the shares and values of kFoeWays are in no identity (Ship.h:159, sim.cpp:1258)
-Not in kShipHash, not in Ship::Tag ("foeMix=on"), so not in GenIdentOf either. Case: the owner changes the shares (MFO-B1241); a calibration table made before is accepted after, two results files carry the same label for two mixes. The round cache is safe (the binary's sha in the wrapper). Fix: a short hash of kFoeWays in the tag when g_foeMix.
-
-### MFO-B1244 SEV-4, latent: --foe-way passes tune_driver --sim-flags (tune_driver.py ~5170)
-The check compares ship values only, and --foe-way moves none. Today harmless (foeMix needs --ship-set, such a round ships nothing). Once foeMix is on in ship_rows, a round forced on the held out one could train and ship. Fix: refuse --foe-way there.
-
-### MFO-B1245 SEV-5 a half without fights prints a number (FoeMix.h PrintWaySeed)
-A half without a fight prints U 0.0000 (its count 0 stands beside it); foe_ways j is then the other half alone, unmarked, and has no scenario / natural counts. Fix: "-" / the two counts.
+### MFO-B1250 SEV-4 the behaviour check lengthens a revalidation by about a quarter (tune_driver.py stage_foeways). BEFORE foeMix IS SWITCHED ON
+Computed, not run: 107 520 forced seed runs, about 80 min on top of the 5 h of `revalidate-1223`. A training round gets 1 to 5 % longer. Not cut, because fewer seeds would see even less: at 128 it sees about 0.7 to 1.8 J of one class. If it is too long: play only the classes with a row of their own and leave the shared values to the joint gate (10 of 15 cells on the live table of today), or have a revalidation play the held-out behaviour alone.
 
 ### MFO-B1246 SEV-5 a false braver step (FoeAi.h FoeFlight)
 Gain is measured from the target's place, he runs from the NEAREST foe. Target an archer far off, a blade behind him on the other side: he runs towards the archer, 3 s, a step braver. Not seen in play (19 and 13 flights, none ended by the no-gain rule).
+
+### MFO-B1251 SEV-3 the behaviour check can pass a table that loses on one list. BEFORE foeMix IS SWITCHED ON
+Raised by the Opus review of feat/round-judge 12b2aa89, verbatim:
+tune_driver.py:4555 foe_play, :4531 foe_judge, :4633 foeways_md. A class pools its worlds, and no (list, behaviour) pair is judged. RAN foe_judge on made-up numbers (6 behaviours x 3 classes x 4 worlds, 128 seeds, se 0.7 a class and world): all classes -3 J on one list and +1 on the other three: refused in 13 % (loss against every behaviour), 0 of 60 (against one behaviour). One class -4 on one list: 65 %.
+ Other checks (READ): stage_joint table_vs plays TW() = built-in only (:2425); held_out_check and oracle_gate_check pool worlds too (:3151, :3319); posturecheck is per (world, class) but skips a list with its own meter = LoreRim (:4501); judge()'s cross-world step is per list, but per single value and under the drawn mix, so a loss against one 25 % behaviour is diluted to a quarter.
+ The report shows a column a list (classes together), but the verdict, the log and the decision say only "PASS" / "worse against none of 7" (:4601, :4606), and "What it can see ... 0.7 J of one class" does not say "on all lists at once"; on one list of four it is four times that (about 3 to 7 J).
+ FIX: judge (behaviour, world) of the classes together with Holm as a third family (24 comparisons), a failure names the list; put the smallest visible loss in the verdict / decision line and say "averaged over the N lists".
+**CLOSED feat/round-judge, 2026-12-31:** `foe_judge` has the third family (every behaviour on every list, classes together, `worse()` and Holm), played and held out; a failure names behaviour and list. The log, the decision and the report say the smallest loss each of the three comparisons sees in half the rounds (`foe_sees`). The verdict field stays the word `PASS` (programs compare it).
+
+### MFO-B1252 SEV-3 the held-out behaviour chooses rows in a revalidation. BEFORE foeMix IS SWITCHED ON
+Raised by the Opus review of feat/round-judge 12b2aa89, verbatim:
+tune_driver.py:2406 with live/run_round.py:225. The held-out behaviour chooses rows in a revalidation: classes that lose only against pick-weakest go into revalidate.failing_cells, and run_round says take their rows out and run again, against the same held-out behaviour on the same seeds (FOE0). RAN end to end (scratch live table, --revalidate, planted loss against pick-weakest only): failing_cells ['knight']. A normal round has no automatic road back (rerun_after has none; the same command gives the same stored verdict), but a new --out may look again as often as one likes and nothing counts the looks.
+ Also: when only "every class together" fails, failing_cells is empty and run_round says "none named".
+ FIX: failing_cells only from played behaviours; a held-out failure says "held-out: whole table refused, do not pick rows by it"; record the look (date, table sha) in the history.
+**CLOSED feat/round-judge, 2026-12-31:** `revalidate.failing_cells` names played behaviours only; without one the refusal is of the whole table (`whole_table`) and `run_round.py` says to pick no rows. Every held-out look is a row of the result store (`foelook:`, shared by the rounds that use that store) and is in the run's summary with the count of earlier looks. It does not block. The live table's history holds applied rounds only, so it is not there.
+
+### MFO-B1253 SEV-5 planted faults of the behaviour check that no test sees.
+Raised by the Opus review of feat/round-judge 12b2aa89, verbatim:
+test gaps: planted by me, test_tune_driver.py stays green: ident() without the foeways hash (:365, the driver half of B1243), config.foe_ways not recorded (:5367), carry_over keeping foeways (:5036), main() not adding the stage (:5322), foe_blind near 0 (:4541), the "What it can see" line gone, the per-list column all 0 (:4556). Production is fail-safe for the first four (bin: and the label in the witness output; ship_state ships nothing).
+**CLOSED feat/round-judge, 2026-12-31:** a test for each in `test_tune_driver.py FoeWays`, each seen red on the planted fault.
+
+### MFO-B1254 SEV-5 the ask of a foe out of reach is not paced.
+Raised by the Opus review of feat/round-judge 12b2aa89, verbatim:
+World.h:1949: the ask of a melee foe out of reach is kFoeAskSec, not FoeAskIn; MAP.md says every site goes through FoePace / FoeAskIn. At most 0.05 to 0.08 s. Bash is unpaced on purpose (said in 43.3).
+**CLOSED feat/round-judge, 2026-12-31:** MAP.md says it. The code is unchanged.
+
+### MFO-B1255 SEV-3 (older than this diff) a round the behaviour check refused is recorded and shown as passed. BEFORE foeMix IS SWITCHED ON
+Raised by the Opus review of feat/round-judge 10680fc6, verbatim:
+live/run_round.py:247 `return delta, "joint: %s"`; tools/tune_app/mfo_tune/results.py read() / keep(). In a normal round nobody but ship_state reads the foeways verdict. RUN: joint PASS, planted loss of 1 J against `engine`: ship.table is empty, needs_joint_rerun "behaviour check: FAIL ...", and round_delta returns ([], "joint: PASS").
+ READ: ship_round then applies the empty delta, so the live table's history says "joint: PASS" and nothing of the refusal; the tune app finds no delta and says "No clear change. The new version and the old one do about equally well" with passed=True, and keep() records the round, so a later round that `needs` it may start. No bad value ships.
+ FIX: round_delta raises Refused, or returns ship.needs_joint_rerun as the verdict text, when the joint passed and needs_joint_rerun is set; the app then shows "Did not pass the checks".
+
+### MFO-B1256 SEV-4 the documented rate of refusing an equal table leaves out the held-out look.
+Raised by the Opus review of feat/round-judge 10680fc6, verbatim:
+Docs iaus-sim-v4.md 43 (line 3883), test_tune_driver.py made_up(). 13.4 % (8.7 % before) is one foe_judge over the six PLAYED behaviours. A table that passes them is judged again against the held-out one, with three more families at 5 % each. RUN, the rule written again independently, 20000 rounds, same sizes: played only 12.3 % (8.8 % before), the WHOLE stage 20.5 % (14.2 % before). With noise correlated 0.5 between behaviours: 16.5 % (11.2 %). A table truly 0.2 J better everywhere: 4.2 %; 0.5 J better: 0.3 %.
+ FIX (text): give both figures, "about one equal table in five is refused by the whole stage".
+**CLOSED feat/round-judge, 2026-12-31:** iaus-sim-v4.md 43.9 gives both figures.
+
+### MFO-B1257 SEV-4 two texts still tell the operator to take rows out after any failed revalidation.
+Raised by the Opus review of feat/round-judge 10680fc6, verbatim:
+live/README.md:164 ("A FAIL records nothing, names the failing cells ... table.py remove --file <cells>") and rounds/revalidate.json "gate". They contradict run_round.py:224 for a held-out refusal; the refusal's own text still holds the class ("mage against pick-weakest -1.50"), so the reader has a name to act on. FIX: one sentence in both: a refusal of the WHOLE table names no rows, take none out.
+
+### MFO-B1258 SEV-4 the count of held-out looks can be too low or too high (tune_driver.py:4556 foe_look, :4628).
+Raised by the Opus review of feat/round-judge 10680fc6, verbatim:
+Too low: (a) looks are matched on the hash of ALL behaviours; RUN: another value of a PLAYED behaviour gives another hash and "earlier: 0", though the held-out behaviour is the same. (b) the store is <parent of --out>/store or $MFO_TUNE_STORE; the app's scratch option uses its own (tools/tune_app/mfo_tune/board.py:420). (c) "table" hashes the round's delta, not the live base under it, so the same delta on another base counts as the same table.
+ Too high: a finished round started again counts again (RUN: 0, 1, 2), also under --store-only (READ); it then counts as the same table, so other_tables stays right. A pause BEFORE the stage ends records nothing.
+ It is a report only and blocks nothing. FIX: match on the held-out rows (names and values), put the live base's sha in the record, count distinct (table, base, out).
+
+### MFO-B1259 SEV-5 the 0.12 ceiling of test_the_reviews_made_up_rounds holds by its seed (test_tune_driver.py, "an equal table").
+Raised by the Opus review of feat/round-judge 10680fc6, verbatim:
+Deterministic (random.Random(7)). RUN: correct code gives 0.100 at seed 7, but 0.145, 0.145, 0.105, 0.135, 0.125 at seeds 8 to 12, so any harmless change in the order of the draws turns it red. FIX: ceiling 0.20, or say in the comment that a red may be the seed.
+
+### MFO-B1270 SEV-5 wording: the smallest visible loss, and the refusal of a played comparison.
+Raised by the Opus review of feat/round-judge 10680fc6, verbatim:
+foe_sees gives one figure from the MIDDLE standard error; on the noisiest list or class a larger loss goes unseen, and it does not say "against one behaviour". The held-out look has fewer comparisons (1 / classes / lists), so at equal noise it sees smaller losses than stated: the text errs on the safe side there.
+run_round.py:225 gives the held-out reason also when only a PLAYED behaviour lost with all classes together, where nothing is held out. Not picking rows is still right, because no class is known. "FAIL: no cell of this run plays the table", "interrupted" and "not run" have no whole_table and still say "none named. Take their rows out".

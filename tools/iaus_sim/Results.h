@@ -262,7 +262,7 @@ namespace Sim {
                    + ",\"pers_o\":" + JsonOut::Num(g.persO) + ",\"shape_i\":" + JsonOut::Num(g.shapeI) + ",\"shape_verdict\":" + JsonOut::Str(g.shapeVerdict) + "}"; }
             if (!ways.empty()) { j += "],\n\"foe_ways\":[";
                 for (std::size_t i = 0; i < ways.size(); ++i) { const WayResult& w = ways[i];
-                    j += std::string(i ? ",\n" : "\n") + "{\"axis\":" + JsonOut::Str(w.axis) + ",\"name\":" + JsonOut::Str(w.name) + ",\"share\":" + JsonOut::Num(w.share) + ",\"fights\":" + std::to_string(w.n) + ",\"j\":" + JsonOut::Num(w.j) + ",\"j_se\":" + JsonOut::Num(w.jse)
+                    j += std::string(i ? ",\n" : "\n") + "{\"axis\":" + JsonOut::Str(w.axis) + ",\"name\":" + JsonOut::Str(w.name) + ",\"share\":" + JsonOut::Num(w.share) + ",\"fights\":" + std::to_string(w.n) + ",\"scenarios\":" + std::to_string(w.scen.n) + ",\"naturals\":" + std::to_string(w.nat.n) + ",\"j\":" + JsonOut::Num(w.j) + ",\"j_se\":" + JsonOut::Num(w.jse)
                        + ",\"team_win\":" + JsonOut::Num(w.won.m) + ",\"team_win_se\":" + JsonOut::Num(w.won.se) + ",\"player_dead\":" + JsonOut::Num(w.dead.m) + ",\"player_dead_se\":" + JsonOut::Num(w.dead.se) + "}"; } }
             j += "],\n\"metric_info\":{";
             for (std::size_t i = 0; i < MetricInfos().size(); ++i) { const MetricInfo& mi = MetricInfos()[i]; j += std::string(i ? "," : "") + JsonOut::Str(mi.name) + ":{\"better\":" + JsonOut::Str(mi.better) + ",\"unit\":" + JsonOut::Str(mi.unit) + "}"; }

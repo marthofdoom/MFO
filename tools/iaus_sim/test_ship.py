@@ -518,6 +518,23 @@ class FoeMix(unittest.TestCase):
         self.assertEqual(len(head), 2)
         self.assertTrue(all(abs(a - b) < 0.011 for a, b in zip(head, mine)), (head, mine))
 
+    def test_an_empty_half_is_a_dash_and_both_are_counted(self):   # MFO-B1245: it read 0.00, a value a fight can have
+        w = self.ways(self.play(self.RULES + ",foeMix=on", "--seeds", "1,2,3,4", "--no-json").stdout)   # two natural fights a seed: some behaviour meets none
+        self.assertTrue([x for x in w if x[4] == "0"], w)
+        for x in w:
+            self.assertEqual((x[3] == "-", x[5] == "-"), (x[2] == "0", x[4] == "0"), x)
+
+    def test_the_table_says_itself_and_its_hash_names_the_run(self):   # MFO-B1243, MFO-B1240: one reader (tune_driver.py foe_ways)
+        r = subprocess.run([SIM_BIN, "--print-foe-ways"], capture_output=True, text=True)
+        rows = [ln.split() for ln in r.stdout.splitlines()]
+        self.assertEqual((r.returncode, rows[0][0], len(rows[0][1])), (0, "FOEWAYS", 8))
+        self.assertTrue(all(len(x) == 6 and x[0] == "FOEWAY" and x[5] in ("engine", "varied", "heldout") for x in rows[1:]), rows)
+        self.assertEqual({x[2]: x[5] for x in rows[1:]}, {"hold-engine": "engine", "hold-none": "varied", "hold-all": "varied", "pick-engine": "engine", "pick-spread": "varied", "pick-weakest": "heldout",
+                                                          "eager-engine": "engine", "eager-low": "varied", "eager-high": "varied"})
+        mark = "+foe-ways=" + rows[0][1]
+        self.assertIn(mark, self.play(self.RULES + ",foeMix=on", "--seeds", "1", "--no-json").stdout)
+        self.assertNotIn("foe-ways", self.play(self.RULES, "--seeds", "1", "--no-json").stdout)
+
     def test_the_held_out_one_comes_only_by_its_name(self):
         r = self.play(self.RULES + ",foeMix=on", "--seeds", "1", "--no-json", "--foe-way", "pick-weakest")
         self.assertEqual(r.returncode, 0, r.stderr[-300:])
@@ -546,7 +563,8 @@ class FoeMix(unittest.TestCase):
                 self.assertEqual("foe_ways" in j, on)
             w = {x["name"]: x for x in j["foe_ways"]}
             self.assertEqual(sum(w[n]["fights"] for n in w if n.startswith("pick-")), w["all"]["fights"])
-            self.assertTrue(all(set(x) == {"axis", "name", "share", "fights", "j", "j_se", "team_win", "team_win_se", "player_dead", "player_dead_se"} for x in w.values()))
+            self.assertTrue(all(set(x) == {"axis", "name", "share", "fights", "scenarios", "naturals", "j", "j_se", "team_win", "team_win_se", "player_dead", "player_dead_se"} for x in w.values()))
+            self.assertTrue(all(x["scenarios"] + x["naturals"] == x["fights"] for x in w.values()))
 
 
 @unittest.skipUnless(SIM_BIN, "MFO_SIM_BIN names no simulator")
