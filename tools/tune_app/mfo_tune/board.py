@@ -404,7 +404,7 @@ class Board:
         if not os.path.isfile(self.profile.live_table(s)):
             raise ValueError("The table of tuned values does not exist yet. It has to be made first (expert tools).")
         man = self.profile.manifest(s, ids, o.get("world", ""), o.get("quick", False))
-        have = {h.get("round") for h in table.get("history", [])}
+        have = results._mod(self.profile, self.s, "table").ran_rounds(table)
         missing = [n for n in man.get("needs", []) if n not in have]
         if missing:
             raise ValueError(" ".join(NEEDS.get(n, "Something else has to be tuned or checked first (%s)." % n) for n in missing))

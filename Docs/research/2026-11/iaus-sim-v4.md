@@ -3788,9 +3788,9 @@ One table, `FoeMix.h kFoeWays`; `--foe-rules` prints it. Three axes, drawn apart
 | pick | `pick-engine` | 50 % | The engine's score |
 | | `pick-spread` | 50 % | Each score times 0.85 to 1.15, a new roll per candidate and ask: the lab's spread |
 | | `pick-weakest` | held out | The one he can reach within 2048 units with the least health behind his armor, before everybody else. Nobody there: the engine's score |
-| eager | `eager-engine` | 50 % | The engine's chance of a blow, an arrow, a hostile spell |
-| | `eager-low` | 25 % | Three quarters of it |
-| | `eager-high` | 25 % | Five quarters of it |
+| eager | `eager-engine` | 50 % | The engine's wait between two blows, arrows or hostile spells |
+| | `eager-low` | 25 % | That wait divided by 0.75: a third longer |
+| | `eager-high` | 25 % | That wait divided by 1.25: a fifth shorter |
 
 - **Foes only.** A summon of the party keeps the engine's behaviour, and followers have their own AI.
 - **Drawn from the fight's own seed by a hash**, no number of any stream (`Setup.h FoeWayOfFight`). Both arms of a comparison meet the same foes. The draw is kept in `Fight::foeWay`: an oracle's stream gives the fight other luck, not other foes. The digest names it.
@@ -3799,11 +3799,13 @@ One table, `FoeMix.h kFoeWays`; `--foe-rules` prints it. Three axes, drawn apart
 - **The words:** the mode line says `foeMix:drawn` or `foeMix:<name>`, the label carries `foeMix=on` and `+foe-way=<name>`.
 - `tools/gpu` refuses it by the check it has: it stops at any foe rule on `engine`, and `foeMix` needs three of them.
 
-**To add a behaviour, add a row to `kFoeWays`.** A new kind of one needs its reader too (`FoeHold`, `FoeEager` in `FoeMix.h`, `FoePickScore` in `FoeAi.h`).
+**To add a behaviour, add a row to `kFoeWays`.** A new kind of one needs its reader too (`FoeHold`, `FoeEager` in `FoeMix.h`, `FoePickScore`, `FoePace` and `FoeAskIn` in `FoeAi.h`). `--print-foe-ways` prints the table for a program, with a short hash of it; the tuning driver reads the behaviours there and nowhere else.
+
+**Eagerness is a factor on the wait, not on the chance (MFO-B1242).** On LoreRim the chance of a blow is 1 or nearly 1, so a factor on it did nothing. `FoePace` divides all that lies between his hit frame and his next start: the rest of the animation, the window in which none may start, the asks he misses, the step back, how long he holds a drawn bow or a charged bolt, the rest behind a stream. The wind-up stays the engine's, so his target sees a blow coming for as long as ever. MODEL: an eager foe breaks his recovery off, as the attack-cancel mods let him. A bash and a heal are not paced.
 
 ### 43.4 The results by behaviour
 
-A run with `foeMix=on` prints behind its headline `HOW THE FOES FOUGHT`: per behaviour the fights, J, party wins and player dead, each with its standard error over the fights. `--seeds` adds one `WAY` line a seed and behaviour, so two arms can be paired. The results file has `foe_ways`, only then. Every fight counts once in each axis, so the rows of two axes are the same fights cut twice. The rows of one axis are different fights: the difference between two of them is noisier than between two forced runs on the same seeds.
+A run with `foeMix=on` prints behind its headline `HOW THE FOES FOUGHT`: per behaviour the fights, J, party wins and player dead, each with its standard error over the fights. `--seeds` adds one `WAY` line a seed and behaviour, so two arms can be paired; a half without a fight has a dash there instead of a number. The table and the results file (`foe_ways`, only then) count scenarios and natural fights apart, because the J of an empty half is the other half's alone. The label carries `+foe-ways=<hash>`: two mixes never share a name. Every fight counts once in each axis, so the rows of two axes are the same fights cut twice. The rows of one axis are different fights: the difference between two of them is noisier than between two forced runs on the same seeds.
 
 ### 43.5 A small look
 
@@ -3824,6 +3826,7 @@ Played, 16 seeds (9401 to 9416) of 60 fights a list: natural fights with the thr
 - **Holding back and eagerness move little.** Two of twelve differences in J are past three standard errors: `hold-none` on Vanilla, `eager-low` on Tuxborn. Neither shows on the other lists.
 - **The table inside one drawn run is far noisier than this one.** On LoreRim it puts `hold-all` 11 points over `hold-engine`; forced on the same seeds the difference is 0.3. Its rows are different fights. To compare two behaviours, force them.
 - Not looked at: the classes, other seeds, what a tuned table would do.
+- **The two eager rows are from before MFO-B1242**, when eagerness was a factor on the chance. Not played again.
 
 ### 43.6 Tests
 
@@ -3833,3 +3836,52 @@ Played, 16 seeds (9401 to 9416) of 60 fights a list: natural fights with the thr
 - **Planted faults: 36 of 36 of this slice red, 29 of 29 of 42.4's flight, window and band faults still red.** The first run of the 36 showed three green ones and one that did not build: three plants were at fault (planted anew), and one row could not see a blow, because the next man stood out of reach (he stands beside him now).
 - **`test_ship.py`: 5 more plants, 4 red.** The green one is `hold-engine` played as `hold-none`: the built-in fights of that test never show who holds back. The row in `--ship-test` asks for it.
 - **Not built:** `tools/gpu`. Its refusal is read, not run.
+
+### 43.7 A round is judged on its weakest behaviour too (MFO-B1240, branch `feat/round-judge`)
+
+The search and every mean of a round meet the drawn mix. A table can win there and lose against one behaviour, so with `foeMix=on` the driver adds a last stage, `foeways`, to every round that has a joint gate.
+
+- **What plays.** The final table and its base, each against every behaviour by `--foe-way`, in every world of the run, on the same seeds (12001 and up, train + hold = 128 of them, read by nothing else). `hold-engine`, `pick-engine` and `eager-engine` are one run, `engine`. Only the classes that the table can move play; all of them when it holds a shared value.
+- **The rule** is the posture check's (`tune_driver.py posture_judge`), with three families of comparisons. A table is refused when one class (its lists pooled) loses against one behaviour by at least 0.15 J (`ACCEPT_MIN_J`) and beyond Holm at 0.05; or when all its classes and lists together lose against one behaviour by `worse()` (2 standard errors and 0.05 J) and beyond Holm; or when all its classes together lose against one behaviour on ONE list, by the same rule over every pair of behaviour and list (MFO-B1251: the first two see a loss on one list of four only in part, or not at all). The table shows each world.
+- **Several comparisons at once:** Holm runs over every pair of behaviour and class, over the behaviours for the means, and over every pair of behaviour and list. A plain 2 standard errors would refuse an equal table far too often.
+- **The held-out behaviour** plays only when the table has passed the others, under the same rule. The stage chooses nothing: it lets the whole table through or refuses it. A revalidation names no cells for it, and `run_round.py` says to pick no rows by it (MFO-B1252). Every look is kept in the result store (`foelook:` rows: date, table hash, behaviours hash, verdict) and in the summary, with the number of earlier looks at the same behaviours; a round with another `--store` does not see them.
+- **Where it counts.** `ship_state()` ships nothing without a PASS on exactly this table, these shared values and this mix (its hash). A revalidation takes the same verdict, with the classes that lose. A one-stage run that changes the table needs the stage again.
+- **The report** (`summary.md`, `summary.json stages.foeways`) has per behaviour base, final, difference and standard error, each world, the worst class and the weakest behaviour. It also says, as the log and the decision do, how small a loss each of the three comparisons sees in half the rounds. A PASS does not mean no loss.
+- **Pause, resume.** Its runs are rows of the store like all others. An interrupted stage has the verdict `interrupted`, which ships nothing, and plays only what is missing when it runs again. Another binary's forced row is never served.
+- **With `foeMix` off** nothing of it is there: no stage, no key, no line.
+
+**What it adds to a round.** Classes x worlds x 2 tables x 128 seeds, for 6 behaviours, and one more when the table passes. Timed on 384 forced seed runs over the four worlds: 23 a second at 8 jobs, so the times below are computed, no round of this size has run.
+
+| Round | Seed runs, with the held-out one | Time | Share of the round |
+|---|---|---|---|
+| Classless, 3 cells | 18 432, 21 504 | about 16 min | about 5 % of its seed runs (the search alone took about 138 000 a cell in `t1t2-1125`) |
+| All 15 cells (a table with a shared value) | 92 160, 107 520 | about 80 min | 3.6 % of the seed runs and 1.3 % of the time of `t1t2-1125` |
+| A revalidation, 15 cells | the same | about 80 min | about 27 % of `revalidate-1223` (MFO-B1250) |
+
+It is not cut for the training rounds. With the standard errors of the last joint gates (0.4 to 1.1 J a class and world) it sees a loss of about 0.7 to 1.8 J of one class and of about 0.3 J of all classes together, in half the rounds. The 0.15 J of the rule is a floor, not what 128 seeds can show; the joint and the posture check see no better.
+
+### 43.8 How often they strike (MFO-B1242)
+
+Played: forced runs, one seed (21), 60 natural fights a class with the three classless cells and every scenario, all eight rules on `engine`. Blows a minute of a standing foe with a target in reach (`--foe-meter`, `foeBlow.near/min`, bashes included), and the ratio to `engine`: the mean of 18 paired rows (class by bracket) with its standard error over the rows.
+
+| List | engine | eager-low | eager-high | hold-none | hold-all |
+|---|---|---|---|---|---|
+| LoreRim | 31.3 | x0.913 (0.011) | x1.098 (0.014) | x0.996 (0.004) | x1.000 (0.001) |
+| Tuxborn | 31.6 | x0.900 (0.006) | x1.104 (0.006) | x1.046 (0.005) | x0.939 (0.004) |
+| Vanilla | 26.5 | x0.894 (0.005) | x1.119 (0.004) | x1.143 (0.015) | x0.865 (0.013) |
+
+- **Eagerness is now as strong on LoreRim as elsewhere.** As a factor on the chance it was computed at x1.000 and x0.958 there. It is a third and a fifth of the WAIT, and the wind-up and the walk between two blows stay, so a tenth of the blows is what is left of it.
+- **Holding back does nothing on LoreRim.** The engine's own rule (offense times 0.1) leaves a chance of 0.865 there, and `hold-all` is that rule for everybody, `hold-none` its absence. All three are the same enemy on that list. They stay as they are: `hold-engine` is the game's rule.
+- **Arrows and hostile spells** are measured in `--ship-test` only (43.9), not in fights on the lists.
+
+### 43.9 Tests of 43.7 and 43.8
+
+- **`--ship-test`**, 222 rows, 0 failed, in lab and in game mode. The new rows play two blows, arrows, bolts and streams on a list where every chance is 1, and again where asks miss: the wait is the engine's divided by 0.75 and by 1.25, by hand. The first run was red for streams: the recovery behind the last part was not paced. That was a fault of the code and is put right.
+- **15 of 15 planted faults of the pace are red**, among them the old seat on the chance and a factor that does nothing. 5 of 5 in the label, the dash, the counts and the printed table; another value gives another hash.
+- **The driver:** 29 of 29 planted faults red without a simulator (`FoeWays` in `test_tune_driver.py`).
+- **End to end**, the real simulator and a scratch round of 8 seeds on the built-in world. A shim gave one knight value 3 J everywhere and took 3 J away against `pick-spread`: the search accepts it, the joint passes it, the stage refuses it by that name. Without the planted loss it passes. With the loss against `pick-weakest` only the held-out look refuses it. Stopped in the middle of the stage and started again, 16 of its 96 rows came from the store and the result was the same.
+- **The third family and the looks (2026-12-31):** made-up rounds through `foe_play` and `foe_judge` (6 behaviours, 3 classes, 4 lists, 128 seeds, standard error 0.7 J a class and list). Every class 3 J down on one list and 1 J up on the others is refused in 60 of 60 rounds when it is against every behaviour and in 60 of 60 against one; the two earlier comparisons alone refused 12 % and 2 %. An equal table is refused in 10.0 % of 200 rounds and 13.4 % of 2000 (8.7 % with the two earlier comparisons alone): each family holds its own 5 %, the three together are not held to one. These figures are the six PLAYED behaviours only: with the held-out look after them the WHOLE stage refuses about one equal table in five (20.5 % of 20000 made-up rounds; 14.2 % with the two earlier comparisons), a table truly 0.2 J better everywhere in 4.2 %, one 0.5 J better in 0.3 % (the Opus review's own simulation). The noise of the made-up rounds is independent between behaviours. 48 of 48 planted faults of the check are red without a simulator.
+- **With `foeMix` off** a scratch round of the base's driver and one of this driver, with an accepted value, joint, recalib and posture check, are equal: the keys, the rows, the texts (measured times blanked), `summary.json`, `summary.md`, the log. The first comparison found the stage's description in every round's `rule` text; it stands elsewhere now.
+- **With `foeMix` on:** 1 against 8 threads equal on LoreRim and Tuxborn; `--foe-way engine` equals the engine's rules on all three lists.
+- **`proof.sh` against the base `06c72012`:** 74 jobs at 1 and 8 threads, 0 differences (every rule `lab`, `foeMix` off). `--foe-golden` 0 failed. The command-line suite, `test_ship.py`, `test_tune_driver.py`, `test_mode_accept.py`, `test_gear_round.py`, `live/test_live.py` (1 skip) and the harness pass.
+- **Not run:** a full round with `foeMix` on. Its length above is computed.

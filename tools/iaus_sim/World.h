@@ -1804,7 +1804,7 @@ namespace Sim {
                 if (w > bw) { bw = w; best = static_cast<int>(i); btgt = tid; bcost = pay; }
             }
             if (best < 0) return false;
-            if (rule && !FoeCastAsk(*this, x, tg, *SpellOf(x, best))) { x.think = now + kFoeAskSec; return false; }
+            if (rule && !FoeCastAsk(*this, x, tg, *SpellOf(x, best))) { x.think = now + FoeAskIn(*this, x); return false; }
             StartCast(x, best, *SpellOf(x, best), btgt, bcost, false); if (rule) FoeCastTimes(*this, x, best, tg); return true;
         }
         [[nodiscard]] float FleeBelow(const Body& x) const {   // AIDT confidence: 0 cowardly .. 4 foolhardy (MODEL thresholds)
@@ -1893,7 +1893,7 @@ namespace Sim {
                     StartCast(x, static_cast<int>(i), c->build->spells[i], tg->c.id, 0.0f, false); x.think = x.actEnd + RU(x, 28, TM::thinkMin, TM::thinkMax); return; }
             }
             if (x.casterMode) {
-                if (now >= x.think && BrainCast(x, tg)) { x.think = g_foeCast && OwnAi(x) ? x.actEnd : x.actEnd + RU(x, 29, TM::thinkMin, TM::thinkMax) / std::max(0.25f, st.off); return; }
+                if (now >= x.think && BrainCast(x, tg)) { x.think = g_foeCast && OwnAi(x) ? FoePace(*this, x) : x.actEnd + RU(x, 29, TM::thinkMin, TM::thinkMax) / std::max(0.25f, st.off); return; }
                 // nothing castable now: keep the standoff, or fall back to the blade when out of magicka (a dagger)
                 bool anyAfford = false; { const std::size_t n = x.ctl >= 0 ? c->build->spells.size() : x.spec->spells.size();
                     for (std::size_t i = 0; i < n; ++i) { const SimSpell* s = SpellOf(x, static_cast<int>(i)); const float cost = x.ctl >= 0 ? EngineGate(*c, i) : (s ? CostOf(x, *s, i) : 1e9f);
@@ -1919,7 +1919,7 @@ namespace Sim {
                 if (BackOff(x, d, r.rangedMin, los) && st.fallback > 0.05f) { Move(x, x.c.x + (x.c.x - tg->c.x), x.c.y + (x.c.y - tg->c.y), x.spec->run * 0.55f, true, tg); }
                 if (now >= x.think) {
                     const bool rule = g_foeRanged && OwnAi(x);   // FoeAi.h: the game's chance, and its own hold in place of the lab's
-                    if (rule && !FoeShotAsk(*this, x, *tg)) { x.think = now + kFoeAskSec; return; }
+                    if (rule && !FoeShotAsk(*this, x, *tg)) { x.think = now + FoeAskIn(*this, x); return; }
                     const Weapon& w = x.spec->ranged; float draw = w.anim == 9 ? TM::crossbowReload : TM::bowNock + r.bowDraw / std::max(0.3f, w.speed) * 0.6f + (rule ? 0.0f : RU(x, 30, TM::bowHoldMin, TM::bowHoldMax) * 0.5f);
                     // --point-blank (GMST: the hold time has a minimum DISTANCE, 256, and an absolute minimum, 0.1 s; how the engine blends
                     // them is not decoded, so MODEL: under the distance the hold is the absolute minimum). The draw above already took its R.U.
@@ -1927,7 +1927,7 @@ namespace Sim {
                     else if (g_pointBlank && w.anim != 9 && d < r.holdMinDist) draw = TM::bowNock + r.bowDraw / std::max(0.3f, w.speed) * 0.6f + r.holdAbsMin * 0.5f;
                     x.act = Act::Shoot; x.actTarget = tg->c.id; x.hitAt = now + draw; x.actEnd = x.hitAt + TM::bowRecover; x.actIaus = false; Action(x, dg.soundSilent);   // MODEL: a bow is Silent
                     NotePrio(x, *tg);   // sim batch T2: prio% counts the shots he starts
-                    x.think = rule ? x.actEnd : x.actEnd + RU(x, 31, TM::thinkMin, TM::thinkMax) * 0.5f / std::max(0.25f, st.off);
+                    x.think = rule ? FoePace(*this, x) : x.actEnd + RU(x, 31, TM::thinkMin, TM::thinkMax) * 0.5f / std::max(0.25f, st.off);
                 }
                 return;
             }
@@ -1950,7 +1950,7 @@ namespace Sim {
             if (g_foeBash && OwnAi(x) && FoeBash(*this, x, *tg, false)) return;
             if (now < x.think) { if ((slotX != tg->c.x || slotY != tg->c.y) && std::hypot(slotX - x.c.x, slotY - x.c.y) > 60.0f) Move(x, slotX, slotY, x.spec->run * 0.55f, false, tg); return; }
             const bool tgBlocking = now < tg->blockUntil, tgStag = now < tg->staggerUntil, tgCasting = tg->act == Act::Cast && tg->hitAt >= 0;
-            if (foe && !FoeAttackAsk(*this, x, *tg, false)) { x.think = now + kFoeAskSec; return; }
+            if (foe && !FoeAttackAsk(*this, x, *tg, false)) { x.think = now + FoeAskIn(*this, x); return; }
             if (!foe && OwnGuard(x, *tg)) return;
             const Weapon& w = x.spec->melee;
             Act kind = Act::Swing; const AttackRow* row = nullptr;
@@ -1963,14 +1963,14 @@ namespace Sim {
             if (mix && kind != Act::Bash) kind = MixGate(x, *c, kind, w);
             if (x.ctl == 0 && kind == Act::Power) ++t.engPower;
             if (kind != Act::Bash && (foe || g_foeAttackPick) && OwnAi(x) && !FoeBlow(*this, x, *tg, kind, row)) return;
-            if (foe && OwnGuard(x, *tg)) { x.think = now + kFoeAskSec; return; }   // asked once a blow, as in the lab: he guards first, and may strike out of it (FoeFromGuard)
+            if (foe && OwnGuard(x, *tg)) { x.think = now + FoeAskIn(*this, x); return; }   // asked once a blow, as in the lab: he guards first, and may strike out of it (FoeFromGuard)
             StartSwing(x, *tg, kind, false, row);
-            x.think = foe ? x.actEnd : x.actEnd + RU(x, 34, TM::thinkMin, TM::thinkMax) / std::max(0.25f, st.off);
+            x.think = foe ? FoePace(*this, x) : x.actEnd + RU(x, 34, TM::thinkMin, TM::thinkMax) / std::max(0.25f, st.off);
             if (move && g_road == Road::Strict && x.ctl >= 0) if (const double k = StrictThinkX(*this, x); k > 1.0) x.think = now + (x.think - now) * k;
             // --foe-styles (Part C, MODEL mapping of a record value): after the blow a foe backpedals with chance = its combat style's close-range
             // Fallback Mult (CSCR[1], read from the world extract: Load.h Style::fallback), for U(0.5, 1.5) s; an aggressive style (low fallback,
             // high offensive mult: the think pause above) presses on. Followers keep their own package movement.
-            if ((g_foeStyles || g_v3.stance) && OwnAi(x) && RP(x, 35, std::clamp(st.fallback, 0.0f, 0.9f))) x.backUntil = x.actEnd + RU(x, 36, 0.5f, 1.5f);
+            if ((g_foeStyles || g_v3.stance) && OwnAi(x) && RP(x, 35, std::clamp(st.fallback, 0.0f, 0.9f))) x.backUntil = (foe ? x.think : x.actEnd) + RU(x, 36, 0.5f, 1.5f) / FoeEager(*this, x);
         }
         // Q-SIM-5 (marth 11-11: "why wouldnt a follower be able to move and do an action. I believe he should"): what his FEET do while
         // his hands are busy with a weapon swap, a potion or a cast. Every deliberate movement Brain() would make, and nothing else: no

@@ -192,6 +192,12 @@ def load_manifest(name):
     return m
 
 
+def loot_rejected(S):
+    """Why the loot stage's final checks rejected its table, or "" (tune_driver.py loot_reject and loot_world.rejected)."""
+    st = S.get("stages") or {}
+    return (st.get("loot_world") or {}).get("rejected") or (st.get("loot") or {}).get("rejected") or ""
+
+
 def round_delta(S, man, lt):
     """THE ONE READER of what a finished round ships (CA-1). -> (delta specs, verdict text). Raises Refused when the round may not ship at all.
     The delta is ship.table + ship.sets (non-empty only when the joint gate PASSED on exactly them; with --oracle-gate that includes the oracle
@@ -200,7 +206,10 @@ def round_delta(S, man, lt):
     where there is one), a value in a file the manifest does not ship, a revalidation that did not pass or holds no passing oracle line
     (review F7), a summary with OPEN DECISIONS (review F3: under --decisions ask the gold fence, the held-out loss and worth's edge check
     become open decisions; the runner never takes them), a round whose fights did not play the shipped game (MFO-B1103): another --ship, a switch
-    moved by --ship-set, or a tree that had moved from the simulator's game (--ship-accept)."""
+    moved by --ship-set, or a tree that had moved from the simulator's game (--ship-accept), and a round whose joint PASSED while a later check
+    refused it (ship.needs_joint_rerun, MFO-B1255: an empty delta of such a round must not be recorded as passed). The same for a round whose joint
+    FAILED (MFO-B1271), and for one whose loot table was rejected and that ships no combat value (MFO-B1272; with combat values it goes on, the
+    loot table left out: the joint gated them in fights, and no fight reads the loot table)."""
     live = S.get("live")
     if not live or not live.get("sha"):
         raise Refused("the round ran without --live: its base is not the live table, so nothing it found may be applied onto it")
@@ -219,19 +228,31 @@ def round_delta(S, man, lt):
     if S.get("open_decisions"):
         raise Refused("the round has %d OPEN DECISION(S) (%s): a gate the runner does not take, so nothing ships; run it with --decisions auto"
                       % (len(S["open_decisions"]), "; ".join(str(d.get("what")) for d in S["open_decisions"][:3])))
+    need = ship.get("needs_joint_rerun")
+    if need and ship.get("joint") == "PASS" and not (live.get("revalidate") and (ship.get("revalidate") or {}).get("verdict") != "PASS"):   # MFO-B1255 (a failed revalidation says it below)
+        raise Refused("the joint gate passed but the round did not pass its checks (%s): nothing ships and nothing is recorded" % need)
     if live.get("revalidate"):
         rv = ship.get("revalidate") or {}
+        if rv.get("whole_table"):   # MFO-B1252
+            raise Refused("REVALIDATION FAILED (%s). The WHOLE live table is refused: a held-out behaviour, or only a comparison of all classes together, lost. Pick NO rows to take out by this result: "
+                          "no class is named by a comparison of all classes together, and a held-out behaviour that chooses rows is held out no longer. Nothing is recorded" % (rv.get("verdict") or "no verdict"))
+        if rv.get("verdict") != "PASS" and not rv.get("failing_cells"):   # no cell to act on ("not run", "interrupted", no cell plays the table)
+            raise Refused("REVALIDATION FAILED (%s). No cell is named: pick NO rows to take out by this result. Fix what it says and run it again in a NEW --out" % (rv.get("verdict") or "no verdict"))
         if rv.get("verdict") != "PASS":
             raise Refused("REVALIDATION FAILED (%s). Failing cells: %s. Take their rows out (table.py remove --file <cells> --base %s --why revalidate) and run it again in a NEW --out"
-                          % (rv.get("verdict") or "no verdict", ", ".join(rv.get("failing_cells") or []) or "none named", live["sha"]))
+                          % (rv.get("verdict") or "no verdict", ", ".join(rv["failing_cells"]), live["sha"]))
         if not live.get("oracle_gate") or not ((st.get("joint") or {}).get("oracle") or {}).get("ok"):
             raise Refused("a revalidation PASS without a passing oracle line (stages.joint.oracle, --oracle-gate): not recorded (marth 12-15)")
         return [], "revalidate PASS"
+    if str(ship.get("joint") or "").startswith("FAIL"):   # MFO-B1271
+        raise Refused("the joint gate failed (%s): nothing ships and nothing is recorded" % ship["joint"])
     delta = list(ship.get("table") or []) + list(ship.get("sets") or [])
     combat = list(delta)
     L, LW = st.get("loot") or {}, st.get("loot_world")
     if L.get("kept") and L.get("complete") and isinstance(LW, dict) and not LW.get("rejected"):
         delta += list(L["kept"])
+    if loot_rejected(S) and not combat:   # MFO-B1272
+        raise Refused("the looting table was rejected by its final checks (%s): nothing ships and nothing is recorded" % loot_rejected(S))
     if combat and not live.get("oracle_gate"):
         raise Refused("combat values (%s) from a round run without --oracle-gate: never shipped (marth 12-15)" % " ".join(combat[:4]))
     if combat and not ((st.get("joint") or {}).get("oracle") or {}).get("ok"):
@@ -415,7 +436,7 @@ def main(argv):
         if any(x == "--decisions=ask" or (x == "--decisions" and i + 1 < len(drv) and drv[i + 1] == "ask") for i, x in enumerate(drv)) or "ask" in \
                 [man["driver_args"][i + 1] for i, x in enumerate(man["driver_args"][:-1]) if x == "--decisions"]:
             raise SystemExit("run_round: --round with --decisions ask: an open decision is a gate the runner does not take, so nothing could ship (review F3); use --decisions auto")
-        have = {h.get("round") for h in t["history"]}
+        have = lt.ran_rounds(t)
         missing = [n for n in man["needs"] if n not in have]
         if missing and not a.ignore_needs:
             raise SystemExit("run_round: the %s round needs %s in the live table's history (has: %s); --ignore-needs to mean it" % (man["name"], ", ".join(missing), ", ".join(sorted(have))))

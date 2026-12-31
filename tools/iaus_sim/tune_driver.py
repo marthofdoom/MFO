@@ -26,6 +26,9 @@ RESUME    every simulator result is written to the RESULT STORE (store.py: one S
           has one line per finished step; <out>/summary.json and <out>/summary.md are rewritten after every stage.
 WORLDS    built-in (no list data) and the lists of ~/.cache/mfo-list-balance (test input only). Every world prices a potion with ITS
           OWN potion-worth table (potion_worth.py; the built-in one is tools/iaus_sim/PotionWorth.h).
+FOES      when this round's game draws how the foes behave (foeMix, FoeMix.h) main() puts one more stage last, `foeways`: the final table and its base against EACH way the foes can behave, in
+          every world; a table worse than its base against one of them is refused (stage_foeways). It is described here and not under STAGES, because SUMMARY["rule"] is this text from its first
+          "RULE" on and goes into every round's summary.
 STAGES    prep      the world inputs exist, each list's potion-worth table is measured.
           rejudge   values an earlier round left open, re-judged under RULE (default: the Warrior stamina-drink midpoint 0.15).
           classes   per class: every knob the class table can move (curve parameters, Piece points, consideration weights, family
@@ -110,6 +113,7 @@ import math
 import os
 import re
 import shlex
+import statistics
 import subprocess
 import sys
 import threading
@@ -357,6 +361,8 @@ def ident(world, binary=None, loot=False, cfg=None):
         out.append("loot:" + sha(loot_table(places)))
     if posture_args():
         out.append("posture:" + sha(posture_args()[1]))
+    if foe_mix_on():   # MFO-B1243: the shares and values the foes are drawn from. bin: covers them, but a row may be served across bin: (Reuser), and never across this
+        out.append("foeways:" + foe_ways()["hash"])
     if mates_base():
         out.append("base:" + base_ident(binary or A.bin))
     return "|".join(out)
@@ -539,6 +545,42 @@ def posture_args():
     return ["--posture-default", f] if shipcfg.STATE["mode"] != "legacy" and os.path.exists(f) else []
 
 
+# HOW THE FOES BEHAVE (FoeMix.h; iaus-sim-v4.md 43, MFO-B1240). Under the switch foeMix every fight draws it. A FORCED RUN is a configuration's name + FOE_ARM + a behaviour: every foe of it behaves so.
+FOE_ARM = "@"
+FOE_WAYS = {}   # binary -> foe_ways()
+
+
+def foe_mix_on(rec=None):
+    """Does the game draw how the foes behave? rec: a summary's record of the game (config.ship), default the one this process plays."""
+    return ((shipcfg.STATE if rec is None else rec).get("values") or {}).get("foeMix") == "on"
+
+
+def foe_ways():
+    """THE ONE READER OF THE SIMULATOR'S TABLE of behaviours (FoeMix.h kFoeWays, --print-foe-ways): {"hash", "played": ["engine", every other behaviour that is drawn], "heldout": [...],
+    "heldrows": [[axis, name, value] of each held-out one]}.
+    An axis nobody names plays the engine's, so the first rows of the axes are one run, `engine`. A binary that cannot answer stops the round."""
+    if A.bin not in FOE_WAYS:
+        r = subprocess.run([A.bin, "--print-foe-ways"], capture_output=True, text=True)
+        rows = [ln.split() for ln in r.stdout.splitlines()]
+        h = [x[1] for x in rows if len(x) == 2 and x[0] == "FOEWAYS"]
+        ways = [x[1:] for x in rows if len(x) == 6 and x[0] == "FOEWAY"]
+        kind = lambda k: [w[1] for w in ways if w[4] == k]
+        if r.returncode != 0 or len(h) != 1 or len(ways) != len(rows) - 1 or not kind("engine") or len(kind("engine") + kind("varied") + kind("heldout")) != len(ways):
+            raise SystemExit("foeMix is on and `%s --print-foe-ways` does not say how the foes can behave (rc %d): %s" % (A.bin, r.returncode, (r.stderr or r.stdout).strip()[-300:]))
+        FOE_WAYS[A.bin] = {"hash": h[0], "played": ["engine"] + kind("varied"), "heldout": kind("heldout"), "heldrows": [[w[0], w[1], w[3]] for w in ways if w[4] == "heldout"]}
+    return FOE_WAYS[A.bin]
+
+
+def foe_arm(cfg, way):
+    return cfg + FOE_ARM + way
+
+
+def arm_flags(cfg):
+    """The switches of a configuration, or of a forced run of it."""
+    cfg, _, way = cfg.partition(FOE_ARM)
+    return CONFIGS[cfg] + (["--foe-way", way] if way else [])
+
+
 def pooled(classes):
     """The classes argument the simulator is given: the driver's pool name `beta1` is the cells of --cells all under it (27 today, 38 with --unfinished; the sim's own beta1 is 15)."""
     return POOLED.get(classes, classes)
@@ -546,13 +588,15 @@ def pooled(classes):
 
 def key_of(world, classes, cfg, curves, sets, binary):
     classes = pooled(classes)
+    cfg, _, way = cfg.partition(FOE_ARM)
     cfg = shipcfg.same_as(cfg)   # two names with the same switches are one run and one row (ship_config.py)
     extra = ["uses:" + sha(uses_path())] if classes.startswith("logi:") else []   # a loot run also depends on the combat world's use counts
     if classes.startswith("epi:"):
         extra = ["loot-places:" + (getattr(A, "loot_places", "") or "fixtures"), "eps:%d" % CFG["loot_eps"]]   # sim v4 batch L: an episode run depends on where it is played
     if classes.startswith(("epi:", "logi:")) and LIVE_LOOT:   # CA-1: the live loot-side values (not in the wrapper, so not in ident)
         extra.append("liveloot:" + hashlib.sha256(LIVE_LOOT.encode()).hexdigest()[:16])
-    return json.dumps([world, classes, cfg, sorted(curves), sets or "", ident(world, binary, loot=classes.startswith("epi:"), cfg=cfg)] + extra, separators=(",", ":"))
+    # a forced run (foe_arm) is keyed on its behaviour, as a list: store.py tags no such row, so another binary's is never served for it (its witness would be a battery per behaviour, world and cell)
+    return json.dumps([world, classes, [cfg, "--foe-way", way] if way else cfg, sorted(curves), sets or "", ident(world, binary, loot=classes.startswith("epi:"), cfg=cfg)] + extra, separators=(",", ":"))
 
 
 V4_TRAIN = ["--env-set", "all", "--env-hold", "train", "--books", "field"]   # the tune's world since sim v4 batch C: the library's train places, field-size books
@@ -637,6 +681,8 @@ def world_flags(world, sim_flags, env_set="all"):
         raise SystemExit("--sim-flags may not carry --world: use the driver's own --world v2|v3|v4")
     if "--ship" in flags or "--ship-set" in flags:
         raise SystemExit("--sim-flags may not carry --ship or --ship-set: use the driver's own, they are part of the round's identity")
+    if "--foe-way" in flags:   # MFO-B1244: every fight of the round against one behaviour, the held-out one too, and nothing in its numbers would say so
+        raise SystemExit("--sim-flags may not carry --foe-way: a round draws how its foes behave (foeMix), only its last check forces one; refused before any work")
     return shipcfg.ship_args() + ["--world", world] + ((["--env-set", env_set] + V4_TRAIN[2:]) if world == "v4" else []) + flags
 
 
@@ -673,7 +719,7 @@ def sim_cmd(world, classes, cfg, curves, sets, binary):
         cmd = [binary or A.bin, "--no-json", "--logistics", str(CFG["logi_eps"]), "--logi-policy", "iaus", "--logi-score", "--logi-consumables",
                "--logi-uses", uses_path(), "--classes", classes[5:]]
         return cmd + live_loot_args() + gear_round.sets_args(sets)
-    cmd = [binary or A.bin, "--no-json", "--threads", "1", "--print-switch", "--classes", pooled(classes), "--fights", "48"] + world_args(world) + CONFIGS[cfg]
+    cmd = [binary or A.bin, "--no-json", "--threads", "1", "--print-switch", "--classes", pooled(classes), "--fights", "48"] + world_args(world) + arm_flags(cfg)
     for c in curves:
         cmd += ["--curve", c]
     if sets:
@@ -1369,6 +1415,7 @@ RULES = {   # kind -> the rule that replaces asking marth (the text is also in D
     "joint": "the final table must pass the joint gate and the card + potion gates against the shipped table; a failing table is withheld (summary.json ship)",
     "withheld": "a value that loses on re-measure is withheld from the table (summary.json ship.withheld)",
     "posture": "in the worlds without a posture meter of their own, a cell whose final table loses to the incumbent under the vanilla stagger rules (posture=off) beyond Holm at 0.05 and by at least ACCEPT_MIN_J has its values held; one with no value of its own keeps the incumbent it plays already and the loss is said; a world whose cells lose together (pooled, 2 se) holds the whole table",
+    "behaviours": "under foeMix the final table and its base play forced runs against every behaviour of the foes, paired seed by seed; a table with a class that loses beyond Holm at 0.05 over all behaviours and classes and by at least ACCEPT_MIN_J, or whose classes lose together (2 se, 0.05 J, Holm over the behaviours), is refused; then the same against the held-out behaviour",
     "held-out set": "an accepted set (a class's follow values, the spells stage's values, the whole table at the joint gate) is played start against final on the held-out places and books, on seeds nothing else read; a set worse beyond HOLD_SET_SE se, or with one cell worse beyond the many-comparisons bar, is dropped whole",
     "loot gate": "a loot candidate is refused, and a kept loot table rejected whole, when it commits one more crime or guard-seen take than the shipped table, or when leftRR, goldLeftRR, roadLeft% or dibsNear is worse beyond noise, paired per seed (LOOT_ROW_SE); a kept table that loses value on the held-out places beyond HOLD_SET_SE se, paired per seed, is rejected whole; without held-out places (no --loot-places, or the stops lab) no table is kept",
     "note": "report-only: nothing is written from it; never a blocker",
@@ -2345,7 +2392,8 @@ def ship_state():
         "recalib withheld %d value(s) after the joint gate graded the larger table: re-run the joint stage on the table without them" % len(wh) if wh and set(jt.get("table", [])) == set(fin) | set(wh) else
         "the joint gate graded a different table than the final one (%d vs %d values): re-run the joint stage" % (len(jt.get("table", [])), len(fin)) if jt.get("table") != fin else
         "the joint gate graded other shared values (%s) than the accepted ones (%s): re-run the joint stage" % (jt.get("sets") or "none", fs or "none"))
-    need = wrong_mode() or need
+    foes = foeways_need(fin, fs)
+    need = wrong_mode() or need or foes
     gear = gear_sets()
     out = {"table": fin if not need else [], "withheld": wh, "joint": j or "not run", "needs_joint_rerun": need, "sets": fs.split(",") if fs and not need else [],
            "note": "ship.table and ship.sets (the shared spells / worth values) are non-empty only when the joint gate PASSED on exactly this table (the accepted values less the withheld ones) with exactly these shared values; otherwise both are empty and needs_joint_rerun says why"}
@@ -2355,6 +2403,11 @@ def ship_state():
         out["live_base"] = livetab.sha(LIVE)
     if revalidating():   # the joint graded the live table itself against the compiled one: a verdict, never a delta
         out["revalidate"] = {"verdict": j or "not run", "failing_cells": SUMMARY["stages"].get("joint", {}).get("failing_cells", [])}
+        if j == "PASS" and foes:   # the live table loses to the compiled one against one behaviour of the foes
+            fw = SUMMARY["stages"].get("foeways", {})   # MFO-B1252: a held-out behaviour never chooses rows, so only a played one names cells
+            out["revalidate"] = {"verdict": foes, "failing_cells": sorted({c for y, c in fw.get("bad", []) if not fw["behaviours"][y]["held_out"]})}
+            if not out["revalidate"]["failing_cells"] and (fw.get("bad") or fw.get("whole") or fw.get("lists")):
+                out["revalidate"]["whole_table"] = True   # refused, and there is no row anybody may pick by it (live/run_round.py round_delta)
         out["table"], out["sets"] = [], []
         out["note"] = "--revalidate ships nothing: the joint graded the live table against the compiled one in this round (revalidate.verdict)"
     return out
@@ -4476,6 +4529,154 @@ def stage_posturecheck():
     SUMMARY["stages"]["posturecheck"] = st
 
 
+FOE0 = 12001   # stage_foeways' own seeds, as many as the posture check's; every behaviour and both tables play the same ones
+FOE_LOOK = "foelook:"   # the result store's text rows of the looks at the held-out behaviours (foe_look); no result, never served or reused
+
+
+def foe_judge(cell_of, pooled_of, list_of):
+    """The verdict of stage_foeways, the posture check's rule (posture_judge) with one more dimension. cell_of: {(way, cell): (final - base J, se)}; pooled_of: {way: the same over its cells};
+    list_of: {(way, world): the same over the cells in ONE world} (MFO-B1251: a cell pools its worlds, so a loss on one list alone counts a fraction there).
+    -> ([(way, cell)] that lose, [way] whose cells lose together, [(way, world)] where they lose together). SEVERAL COMPARISONS AT ONCE: Holm at POSTURE_ALPHA over all (way, cell), and a loss
+    of at least ACCEPT_MIN_J; for the pooled means worse() (2 se and its 0.05 J) and Holm over the ways, because a truly equal table meets six of them; the same over all (way, world)."""
+    low = holm({k: p_rise(-d, se) for k, (d, se) in cell_of.items()}, POSTURE_ALPHA)
+    together = lambda of: sorted(k for k in holm({k: p_rise(-d, se) for k, (d, se) in of.items()}, POSTURE_ALPHA) if worse(*of[k]))
+    return sorted(k for k in low if cell_of[k][0] <= -ACCEPT_MIN_J), together(pooled_of), together(list_of)
+
+
+def foe_blind(ses, tests, floor):
+    """The loss that a comparison with the middle one of these standard errors flags in half the rounds: Holm's first step over so many tests, in J (never under the rule's own floor)."""
+    return round(max(floor, statistics.NormalDist().inv_cdf(1.0 - POSTURE_ALPHA / tests) * sorted(ses)[len(ses) // 2]), 2) if ses else None
+
+
+def foe_sees(blind, lists):
+    """What a PASS of stage_foeways is worth: the loss each of its three comparisons flags in half the rounds (foe_blind). The one wording of the log, the decision and the report."""
+    return ("not flagged does not mean no loss: in half the rounds the check sees a loss against one behaviour of about %.2f J of all classes and lists together, of about %.2f J of one class (averaged over the %d list(s)) and of about %.2f J "
+            "of all classes on one list, at the middle noise of its kind; a smaller one more seldom, and on the noisiest class or list a larger one can go unseen" % (blind["together"], blind["class"], lists, blind["list"]))
+
+
+def foe_look(table, ways, verdict):
+    """A LOOK AT THE HELD-OUT BEHAVIOURS, kept (MFO-B1252). The result store is shared by every round of the machine, so a new --out does not forget it (a round with another --store does not see it).
+    ways: foe_ways(). Earlier looks are those at the same HELD-OUT rows (names and values), whatever the played ones were, counted once per (table, live base, --out): a finished round started again is
+    no new look (MFO-B1258). A record from before that names neither rows nor base: it counts when its hash of all behaviours is this one's, and its base matches any.
+    -> the record, with how many such looks the store held before it, and how many of them at another table or base."""
+    seen = [json.loads(STORE.text(k)) for k in STORE.text_keys() if k.startswith(FOE_LOOK)]
+    real = lambda p: os.path.realpath(p) if p else ""   # MFO-B1273: one folder however it was typed; a record without one stays without
+    seen = [x for x in seen if (x["heldout"] == ways["heldrows"] if "heldout" in x else x.get("behaviours") == ways["hash"])]
+    rec = {"date": time.strftime("%Y-%m-%d %H:%M:%S"), "table": table, "base": livetab.sha(LIVE) if LIVE is not None else "", "behaviours": ways["hash"], "heldout": ways["heldrows"], "verdict": verdict,
+           "out": real(getattr(A, "out", ""))}
+    now = (rec["table"], rec["base"], rec["out"])
+    looks = {(x.get("table"), x.get("base", rec["base"]), real(x.get("out", ""))) for x in seen} - {now}
+    STORE.put_text("%s%s:%d" % (FOE_LOOK, ways["hash"], time.time_ns()), json.dumps(rec))
+    return dict(rec, store=STORE.path, earlier=len(looks), other_tables=sum(x[:2] != now[:2] for x in looks))
+
+
+def foe_play(ways, who, curves, fsets):
+    """Base and final table against each of `ways`, every world, the cells `who`: {way: {"base", "final" (mean J), "diff": [d, se], "cells": {cell: [d, se]}, "worlds": {world: [d, se]}}}.
+    d, se: paired seed by seed. A cell pools its worlds, a behaviour's mean is one number a seed and world: the mean over its cells."""
+    seeds = list(range(FOE0, FOE0 + CFG["train"] + CFG["hold"]))
+    keys = [(y, w, c) for y in ways for w in A.worlds for c in who]
+    res = jmany([r for y, w, c in keys for r in (req(w, c, foe_arm(TR(), y), [], seeds), req(w, c, foe_arm(TR(), y), curves, seeds, sets=fsets))])
+    got = {k: (res[2 * i], res[2 * i + 1]) for i, k in enumerate(keys)}
+    each = {k: [y[0] - x[0] for x, y in zip(*v)] for k, v in got.items()}
+    mean = lambda y, arm: sum(r[0] for w in A.worlds for c in who for r in got[(y, w, c)][arm]) / (len(A.worlds) * len(who) * len(seeds))
+    world = lambda y, w: [sum(v) / len(v) for v in zip(*(each[(y, w, c)] for c in who))]
+    return {y: {"base": mean(y, 0), "final": mean(y, 1), "diff": mse([d for w in A.worlds for d in world(y, w)]), "cells": {c: mse([d for w in A.worlds for d in each[(y, w, c)]]) for c in who},
+                "worlds": {w: mse(world(y, w)) for w in A.worlds}} for y in ways}
+
+
+def stage_foeways():
+    """THE TABLE AGAINST EACH WAY THE FOES CAN BEHAVE (MFO-B1240). The search and every mean of the round meet the drawn mix, so a table that wins there may still lose against one behaviour.
+    Before anything is kept the final table and its base play forced runs against every behaviour that can be drawn (FoeMix.h kFoeWays), in every world of the run, under the training
+    configuration, on seeds nothing else reads, and foe_judge asks of each, per class, over all classes and lists, and over all classes on each list: not worse. Only the cells the table can move play (moved_cells; all of them when it holds a shared value): on the
+    others both arms are one command. A table that passes meets the HELD-OUT behaviours once more under the same rule. They are played here and nowhere else, and this stage chooses nothing: it
+    refuses the whole table or lets it through (ship_state). Every such look is recorded (foe_look)."""
+    if not foe_mix_on():
+        SUMMARY["stages"]["foeways"] = {"verdict": "not run: this round's game does not draw how the foes behave (foeMix)"}
+        return
+    curves, fsets, ways = final_curves(), final_sets(), foe_ways()
+    st = SUMMARY["stages"]["foeways"] = {"ways": ways["hash"], "table": curves, "sets": fsets, "arm": TR(), "seeds": [FOE0, FOE0 + CFG["train"] + CFG["hold"] - 1], "worlds": list(A.worlds),
+                                         "behaviours": {}, "bad": [], "whole": [], "lists": [], "weakest": None, "verdict": "interrupted"}
+    joint = SUMMARY["stages"].get("joint", {}).get("verdict", "not run")
+    if not (curves or fsets):
+        st["verdict"] = "no accepted value: nothing to check"
+        return
+    if joint != "PASS":
+        st["verdict"] = "not run: the joint gate has refused the table already"
+        return
+    who = cells() if fsets else [c for c in cells() if any(c in moved_cells(k.split(":")[0]) for k in curves)]
+    if not who:
+        st["verdict"] = "FAIL: no cell of this run plays the table"
+        return
+    st["cells"] = who
+    for held, names in ((False, ways["played"]), (True, ways["heldout"])):
+        if not names or st["bad"] or st["whole"] or st["lists"]:   # a refused table never meets the held-out ones
+            break
+        got = foe_play(names, who, curves, fsets)
+        cell_of = {(y, c): v for y, g in got.items() for c, v in g["cells"].items()}
+        list_of = {(y, w): v for y, g in got.items() for w, v in g["worlds"].items()}
+        bad, whole, lists = foe_judge(cell_of, {y: g["diff"] for y, g in got.items()}, list_of)
+        st["bad"] += [list(k) for k in bad]
+        st["whole"] += whole
+        st["lists"] += [list(k) for k in lists]
+        rnd = lambda v: [round(x, 3) for x in v]
+        for y, g in got.items():
+            st["behaviours"][y] = {"held_out": held, "base": round(g["base"], 2), "final": round(g["final"], 2), "diff": rnd(g["diff"]), "cells": {c: rnd(v) for c, v in g["cells"].items()}, "worlds": {w: rnd(v) for w, v in g["worlds"].items()}}
+            log("foeways %s%s: base %.2f, final %.2f, %+.2f (se %.2f)" % (y, " (held out)" if held else "", g["base"], g["final"], g["diff"][0], g["diff"][1]))
+        if not held:
+            st["blind"] = {"together": foe_blind([g["diff"][1] for g in got.values()], len(got), 0.05 * U_SCALE), "class": foe_blind([v[1] for v in cell_of.values()], len(cell_of), ACCEPT_MIN_J),
+                           "list": foe_blind([v[1] for v in list_of.values()], len(list_of), 0.05 * U_SCALE)}
+    st["weakest"] = min(st["behaviours"], key=lambda y: st["behaviours"][y]["diff"][0])
+    why = ["%s against %s %+.2f (se %.2f)" % ((c, y) + tuple(st["behaviours"][y]["cells"][c])) for y, c in st["bad"]] + ["every class together against %s %+.2f (se %.2f)" % ((y,) + tuple(st["behaviours"][y]["diff"])) for y in st["whole"]] + [
+        "every class together against %s on %s %+.2f (se %.2f)" % ((y, w) + tuple(st["behaviours"][y]["worlds"][w])) for y, w in st["lists"]]
+    st["verdict"] = "PASS" if not why else "FAIL: " + "; ".join(why)
+    wk = st["behaviours"][st["weakest"]]
+    sees = foe_sees(st["blind"], len(A.worlds))
+    log("foeways: %s; weakest: %s, base %.2f, final %.2f, %+.2f (se %.2f); %s" % (st["verdict"], st["weakest"], wk["base"], wk["final"], wk["diff"][0], wk["diff"][1], sees))
+    if any(b["held_out"] for b in st["behaviours"].values()):
+        st["look"] = lk = foe_look(hashlib.sha256(json.dumps([sorted(curves), fsets or ""]).encode()).hexdigest()[:16], ways, st["verdict"])
+        log("foeways: held-out look recorded (table %s, base %s, behaviours %s); earlier looks at these held-out behaviours in %s: %d, %d of them at another table or base" % (lk["table"], lk["base"] or "none", lk["behaviours"], lk["store"], lk["earlier"], lk["other_tables"]))
+    if why:
+        on = {y: [w for x, w in st["lists"] if x == y] for y in [y for y, _ in st["bad"]] + st["whole"] + [y for y, _ in st["lists"]]}
+        names = [y + (" (on %s)" % ", ".join(on[y]) if on[y] else "") for y in sorted(on)]
+        open_decision("BEHAVIOUR CHECK FAILED: %s" % ", ".join(names), "write NO value from this run: the final table loses to its base against foes who behave so: %s; %s" % ("; ".join(why), sees), kind="behaviours", verdict="rejected")
+    else:
+        auto_decision("behaviours", "the final table against every behaviour of the foes", "accepted", "no comparison flags a loss against any of %d; weakest: %s %+.2f (se %.2f); %s" % (len(st["behaviours"]), st["weakest"], wk["diff"][0], wk["diff"][1], sees))
+
+
+def foeways_need(fin, fs):
+    """Why the behaviour check does not vouch for the table `fin` with the shared values `fs` ('' = it does, or this round's game draws no behaviours). It binds what it graded, as the joint gate does."""
+    cfg = SUMMARY.get("config")
+    if not foe_mix_on(None if cfg is None else cfg.get("ship") or {}):
+        return ""
+    st = SUMMARY["stages"].get("foeways", {})
+    if st.get("verdict") != "PASS":
+        return "behaviour check: %s" % st.get("verdict", "not run")
+    if (st.get("table"), st.get("sets")) != (fin, fs):
+        return "the behaviour check graded another table than the final one: run it again (the stage foeways)"
+    return "" if cfg is None or st.get("ways") == cfg.get("foe_ways") else "the behaviour check met other foes (%s) than this round's (%s): run it again (the stage foeways)" % (st.get("ways"), cfg.get("foe_ways"))
+
+
+def foeways_md(st):
+    """The summary's section of stage_foeways."""
+    L = ["## The table against each way the foes can behave", "", "Verdict: **%s**" % st["verdict"], ""]
+    if st.get("blind"):
+        s = foe_sees(st["blind"], len(st["worlds"]))
+        L += [s[0].upper() + s[1:] + ".", ""]
+    if st.get("look"):
+        lk = st["look"]
+        L += ["Held-out look recorded in the result store (%s): %s, table %s, base %s, behaviours %s. Earlier looks at these held-out behaviours there: %d, %d of them at another table or base." % (lk["store"], lk["date"], lk["table"], lk.get("base") or "none", lk["behaviours"], lk["earlier"], lk["other_tables"]), ""]
+    if st.get("behaviours"):
+        worlds = st["worlds"]
+        L += ["Forced runs, seeds %d to %d, the classes the table moves (%s), final against base paired seed by seed. The base is the table this round started from." % (st["seeds"][0], st["seeds"][1], ", ".join(st["cells"])), "",
+              "| Behaviour | Base J | Final J | Difference (se) | %s | Worst class |" % " | ".join(worlds), "|---|---|---|---|" + "---|" * (len(worlds) + 1)]
+        for y, b in sorted(st["behaviours"].items(), key=lambda x: x[1]["diff"][0]):
+            c = min(b["cells"], key=lambda k: b["cells"][k][0])
+            L.append("| %s%s%s | %.2f | %.2f | %+.2f (%.2f) | %s | %s %+.2f (%.2f) |" % (("`%s`" % y, ", held out" if b["held_out"] else "", " **(weakest)**" if y == st["weakest"] else "", b["base"], b["final"]) + tuple(b["diff"])
+                     + (" | ".join("%+.2f (%.2f)" % tuple(b["worlds"][w]) for w in worlds), c) + tuple(b["cells"][c])))
+        L.append("")
+    return L
+
+
 def guard_md(pc):
     """The summary's table of stage_posturecheck."""
     L = ["## The guard, and the table under the vanilla stagger rules", "", "Means over the cells with the final table. The guard breaks are a MODEL (the owner's rule; no engine source): read their share before a blocking value is believed.", "",
@@ -4648,6 +4849,8 @@ def render_md():
         L += ["| %s | %.1f | %.1f | %s |" % (k, v[shipcfg.pair()[0]], v[shipcfg.pair()[1]], ", ".join("%s %.1f" % kv for kv in v[shipcfg.pair()[1] + "_why"].items())) for k, v in s["floor"].items()] + [""]
     if "posturecheck" in s and s["posturecheck"].get("guard"):
         L += guard_md(s["posturecheck"])
+    if "foeways" in s:
+        L += foeways_md(s["foeways"])
     if "rating" in s:
         L += ["## Rating (Tx) per world", ""]
         for w, rows in s["rating"].items():
@@ -4871,10 +5074,11 @@ def carry_over(old, cells_now, bin_sha_now=None, behaviour=None, live_now=None):
     was = old.get("config", {}).get("cells", "15") + ("+unfinished" if old.get("config", {}).get("unfinished") else "")   # item C: --unfinished widens the cells of --cells all
     if was == cells_now:
         return lines
+    SUMMARY["stages"].pop("foeways", None)   # the joint's table was its table
     dropped = [k for k in ("joint", "recalib") if SUMMARY["stages"].pop(k, None) is not None]
     wh, SUMMARY["withheld"] = SUMMARY["withheld"], []
     for key in ("open_decisions", "auto_decisions"):
-        SUMMARY[key] = [d for d in SUMMARY[key] if d.get("stage") not in ("joint", "recalib")]
+        SUMMARY[key] = [d for d in SUMMARY[key] if d.get("stage") not in ("joint", "recalib", "foeways")]
     return lines + ["RESUME: the summary in --out is of a --cells %s run and this is --cells %s: its %s stage result(s) and %d withheld value(s) describe another table and are DROPPED; run joint and recalib again in this round"
             % (was, cells_now, " and ".join(dropped) or "no joint / recalib", len(wh))]
 
@@ -5039,6 +5243,14 @@ def followup_args(a, default_stages):
     a.builtin_worth = os.path.abspath(os.path.join(a.out, "potworth-builtin.txt"))
 
 
+def with_foeways(stages):
+    """The round's stages with the behaviour check behind all others, when its game draws behaviours and it has a joint gate (a round without one ships no table). Else as they are."""
+    order = stages.split(",")
+    if not foe_mix_on() or not {"joint", "foeways"} & set(order):
+        return stages
+    return ",".join([x for x in order if x not in ("foeways", "summary")] + ["foeways"] + (["summary"] if "summary" in order else []))
+
+
 def ship_same_folder(a, ship):
     """A folder's decisions belong to one game: a resume under another --ship / --ship-set (or, outside legacy, another state of the game) is refused."""
     p = os.path.join(a.out, "summary.json")
@@ -5148,6 +5360,7 @@ def main():
     A.bin = os.path.abspath(A.bin)
     ship = shipcfg.start(A.bin, A.ship, A.ship_set, A.ship_accept)   # the binary plays the game this tree ships, or nothing runs
     ship_same_folder(A, ship)
+    A.stages = with_foeways(A.stages)
     apply_cells(A)
     if A.world == "v4" and not os.path.exists(env_index()):
         raise SystemExit("--world v4 needs the library of places: %s is missing (tools/envextract builds it; MFO_ENV_CACHE points elsewhere). --world v3 is the plane." % env_index())
@@ -5191,6 +5404,8 @@ def main():
         except ValueError:
             pass   # cut off by a kill: every stage it held replays from the cache
     SUMMARY["config"] = dict(CFG, smoke=A.smoke, worlds=A.worlds, bin=A.bin, sim_flags=A.sim_flags, world=A.world, knobs=A.knobs, cells=A.cells, unfinished=A.unfinished, cell_list=list(CELLS), bin_sha=bin_sha, classes=A.classes, stages=A.stages, store=A.store, ship=ship)
+    if foe_mix_on():   # ONLY then: which foes this round met
+        SUMMARY["config"]["foe_ways"] = foe_ways()["hash"]
     if TW() != "builtin":   # ONLY when specialized: a generalized summary.json keeps its keys byte for byte
         SUMMARY["config"]["train_world"] = TW()
         SUMMARY["config"]["spec_rule"] = dict(SPEC_RULE)
@@ -5215,7 +5430,7 @@ def main():
     if TW() != "builtin":
         log("SPECIALIZED round: --train-world %s (SPEC_RULE %s); %s; logistics and loot are not specialized until slice S4"
             % (TW(), json.dumps(SPEC_RULE, sort_keys=True), "the stages are the specialized default %s" % SPEC_STAGES if spec_default else "the stages as given"))
-    stages = {"prep": stage_prep, "rejudge": stage_rejudge, "classes": stage_classes, "joint": stage_joint, "edge": stage_edge, "gear": stage_gear, "globals": stage_globals, "consts": stage_consts, "floor": stage_floor, "posturecheck": stage_posturecheck, "rating": stage_rating, "recalib": stage_recalib, "gap": stage_gap, "follow": stage_follow, "spells": stage_spells, "logistics": stage_logistics, "worth": stage_worth, "loot": stage_loot}
+    stages = {"prep": stage_prep, "rejudge": stage_rejudge, "classes": stage_classes, "joint": stage_joint, "edge": stage_edge, "gear": stage_gear, "globals": stage_globals, "consts": stage_consts, "floor": stage_floor, "posturecheck": stage_posturecheck, "foeways": stage_foeways, "rating": stage_rating, "recalib": stage_recalib, "gap": stage_gap, "follow": stage_follow, "spells": stage_spells, "logistics": stage_logistics, "worth": stage_worth, "loot": stage_loot}
     order = A.stages.split(",")
     done = []
     i = 0
