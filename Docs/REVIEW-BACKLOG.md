@@ -5665,25 +5665,15 @@ DONE for the kernel (RC-S3, 2026-12-30): `SolidLandCell::parentLand`, `Env::Buil
 
 ## The mix of enemy behaviours (feat/foe-mix, 2026-12-30, raised by its author; everything off)
 
-### MFO-B1240 SEV-4 a round does not read the results by behaviour. BEFORE foeMix IS SWITCHED ON IN A ROUND
-`tune_driver.py` takes SEED, SWITCH, PARTY and GEARX lines and leaves the `WAY` lines and `foe_ways` alone, so a table that wins on the mean and loses against one behaviour is not seen. The round's judge has to read them. Compare behaviours by forced runs on the same seeds: inside one drawn run the rows are different fights and far noisier (iaus-sim-v4.md 43.5).
+**CLOSED feat/round-judge, 2026-12-30:** B1240 the driver's stage `foeways` plays the final table and its base against every behaviour and refuses one that loses to any (iaus-sim-v4.md 43.7). B1242 eagerness is a factor on the wait between two attacks (43.3, measured in 43.8); the two hold rows stay as they were and are weak on LoreRim, said there. B1243 a hash of `kFoeWays` in the label and in the driver's keys. B1244 `--foe-way` is refused in `--sim-flags`. B1245 a dash and both counts.
 
 ### MFO-B1241 SEV-4 every share and value of foeMix is a placeholder. AT the switch-on: marth's choice
 `FoeMix.h kFoeWays`: engine 50 % on each axis, spread 15 %, eagerness x0.75 and x1.25, the held out one. Chosen, not measured. The mix makes fights a little easier than the engine's rules (LoreRim +2.3 J, 0.8), nearly all of it from `pick-spread`.
 
-Raised by the Opus review of 6f98de27 (2026-12-30, `_agentlogs/mfo/review-foe-mix.md`; merged with the switch off). MFO-B1242 to B1244 BEFORE foeMix IS SWITCHED ON IN A ROUND.
+Raised by the Opus review of 6f98de27 (2026-12-30, `_agentlogs/mfo/review-foe-mix.md`; merged with the switch off).
 
-### MFO-B1242 SEV-3 on LoreRim eager-high is no other enemy for blows, and hold-* hardly one (FoeMix.h:41-43, FoeAi.h:253)
-The list's fCombatAttackChanceMin is 0.85 (Max 1), ranged min 0.75; the chance is compared with [0,1), so everything >= 1 is the same. Computed (blow taken as 1.3 s, target not guarding): 54 % of LoreRim's melee foes are at chance >= 1 already. Blow rate, median: eager-high x1.000 LoreRim, x1.029 Tuxborn, x1.060 Vanilla; eager-low x0.958 / x0.935 / x0.915. Eager-low scales the unclamped chance, so above 1.33 it does nothing. Holding back: offense x 0.1 on LoreRim still gives 0.865. The FoeTest row uses offense 0.4 and asks for chance < 0.75, so it cannot see it. Fix: make eagerness a factor on the wait between blows (or clamp first and take wider values), show the blow rate per behaviour on the lists.
-
-### MFO-B1243 SEV-4 the shares and values of kFoeWays are in no identity (Ship.h:159, sim.cpp:1258)
-Not in kShipHash, not in Ship::Tag ("foeMix=on"), so not in GenIdentOf either. Case: the owner changes the shares (MFO-B1241); a calibration table made before is accepted after, two results files carry the same label for two mixes. The round cache is safe (the binary's sha in the wrapper). Fix: a short hash of kFoeWays in the tag when g_foeMix.
-
-### MFO-B1244 SEV-4, latent: --foe-way passes tune_driver --sim-flags (tune_driver.py ~5170)
-The check compares ship values only, and --foe-way moves none. Today harmless (foeMix needs --ship-set, such a round ships nothing). Once foeMix is on in ship_rows, a round forced on the held out one could train and ship. Fix: refuse --foe-way there.
-
-### MFO-B1245 SEV-5 a half without fights prints a number (FoeMix.h PrintWaySeed)
-A half without a fight prints U 0.0000 (its count 0 stands beside it); foe_ways j is then the other half alone, unmarked, and has no scenario / natural counts. Fix: "-" / the two counts.
+### MFO-B1250 SEV-4 the behaviour check lengthens a revalidation by about a quarter (tune_driver.py stage_foeways). BEFORE foeMix IS SWITCHED ON
+Computed, not run: 107 520 forced seed runs, about 80 min on top of the 5 h of `revalidate-1223`. A training round gets 1 to 5 % longer. Not cut, because fewer seeds would see even less: at 128 it sees about 0.7 to 1.8 J of one class. If it is too long: play only the classes with a row of their own and leave the shared values to the joint gate (10 of 15 cells on the live table of today), or have a revalidation play the held-out behaviour alone.
 
 ### MFO-B1246 SEV-5 a false braver step (FoeAi.h FoeFlight)
 Gain is measured from the target's place, he runs from the NEAREST foe. Target an archer far off, a blade behind him on the other side: he runs towards the archer, 3 s, a step braver. Not seen in play (19 and 13 flights, none ended by the no-gain rule).
