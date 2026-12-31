@@ -285,6 +285,11 @@ Planted defects, each must turn a pass into a fail (run in the slice, results pa
   replay by the floor share (MFO-B1214). 6 stays GREEN at Greymoor in both directions, since no ray there meets such a shape: `solid_plant.sh` layer-too-many and
   layer-missing-props catch it on other places. 8 and 9 are the game side's. Closed doors keep the old 48 u margin; the shapes have none (MFO-B1228).
   A look of a fight reads `clear` alone, so it ends at the first shape it meets (`SightTuning::anyHit`; the DLL's default is off).
+  COST of a run, switch on against off, the load of the places included (CPU seconds, turn about in one slot, classless cells, a busy machine): Tuxborn +5 to +10 % (4 pairs), LoreRim
+  +4 to +5 % (2 pairs); the limit was +25 %. With the nearest hit asked instead of any hit the one pair measured was +36 % (not a clean pair).
+  A SMALL LOOK, no verdict (16 seeds x 40 fights, off -> on): J Tuxborn 108.6 -> 111.4 (+2.7, se 0.9), LoreRim 87.1 -> 88.8 (+1.7, se 0.8), Vanilla 126.3 -> 125.9 (-0.4, se 0.8);
+  party wins within 0.6 points in every cell (200 fights a cell, one seed). NOBODY HIDES in these cells, off or on. Spells that find no line of sight get a little RARER (1.1 to 6.8 of 100 become
+  0.7 to 6.0), arrows hit 1.8 to 2.7 points more: the navmesh's borders stopped more looks than the real shapes do.
 
 ## 5. Slices
 
