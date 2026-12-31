@@ -16,7 +16,7 @@
 // attack angle (the row does not say which are), the 0.1 s aim copy at the player, the sweep perk, several hit frames in one clip.
 // PLACEHOLDERS until F3 has measured them: Move.h kResidue turn* / swingTurn* / commit*, by kind of body.
 //
-// WHAT READS IT OUTSIDE THE BLOW (the sidestep's facts, MFO-B1261): FrontX/Y, HandReach, BlowHitSec, FollowDeg. One reader each, nobody fills them into a Combatant yet.
+// WHAT READS IT OUTSIDE THE BLOW (the sidestep's facts, MFO-B1261): FrontOf, HandReach, BlowHitSec, FollowDeg. One reader each, nobody fills them into a Combatant yet.
 // TO ADD A REASON TO MISS: a value of BlowEnd and its name, its line in HitTest, a planted fault for its row in HitTest.h.
 #include "iaus_sim/FoeAi.h"
 #include "iaus_sim/Move.h"
