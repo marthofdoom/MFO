@@ -319,6 +319,21 @@ def _run(check, shots, top, units, board, games, names, prio, results, settings)
     res = results.read(P, s, flat, "evoker", names)
     check("F14: no clear gain is Passed, not Better", res.headline == "Passed" and "As good or a little better" in res.why, res.headline)
     results.keep(P, s, flat, "evoker", names)
+    # MFO-B1255: the joint passed and the behaviour check refused the table (ship_state empties it and says why)
+    why = "behaviour check: FAIL: knight against pick-spread -1.00 (se 0.01)"
+    for name, fid, specs in (("app-refused", "evoker", ["evoker:family.0=1.1"]), ("app-refused-none", "scout", [])):
+        rd = finished_round(root, lt, table, name, [fid], specs)
+        S = prio.read_json(rd, "summary.json")
+        S["ship"] = {"table": [], "sets": [], "joint": "PASS", "needs_joint_rerun": why}
+        dump(os.path.join(rd, "summary.json"), S)
+        before = open(table).read()
+        res = results.read(P, s, rd, fid, names)
+        check("B1255: a refused round did not pass the checks, with its reason (%d values)" % len(specs), res.headline == "Did not pass the checks"
+              and why in res.why and not res.passed and not res.can_use and len(res.changes) == len(specs), (res.headline, res.why))
+        results.keep(P, s, rd, fid, names)
+        check("B1255: keeping the old one records no passed round (%d values)" % len(specs), open(table).read() == before
+              and prio.read_json(rd, "decided.json")[fid]["passed"] is False, prio.read_json(rd, "decided.json"))
+        shutil.rmtree(rd)
     shutil.rmtree(os.path.join(root, "rounds", "app-bad"))
     same = finished_round(root, lt, table, "app-same", ["scout"], [])
     res = results.read(P, s, same, "scout", names)

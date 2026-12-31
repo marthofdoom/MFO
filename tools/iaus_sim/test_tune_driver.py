@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Unit tests of tune_driver.py's pure helpers (no simulator needed). Run: python3 -I tools/iaus_sim/test_tune_driver.py"""
+import importlib.util
 import json
 import random
 import re
@@ -1117,7 +1118,7 @@ class FoeWays(unittest.TestCase):   # MFO-B1240: the final table against each wa
         T.A = self.a
 
     def test_the_behaviours_are_the_simulators_own(self):
-        self.assertEqual(T.foe_ways(), {"hash": "1a2b3c4d", "played": ["engine", "hold-none", "pick-spread"], "heldout": ["pick-weakest"]})
+        self.assertEqual(T.foe_ways(), {"hash": "1a2b3c4d", "played": ["engine", "hold-none", "pick-spread"], "heldout": ["pick-weakest"], "heldrows": [["pick", "pick-weakest", "1"]]})
         for bad in ("", "FOEWAYS 1a2b3c4d\n", self.PRINT.replace(" varied", " sometimes", 1), self.PRINT + "a line of something else\n"):
             T.A.bin = self.binary(bad)
             self.assertRaises(SystemExit, T.foe_ways)
@@ -1211,8 +1212,8 @@ class FoeWays(unittest.TestCase):   # MFO-B1240: the final table against each wa
         T.stage_foeways()
         st = T.SUMMARY["stages"]["foeways"]
         self.assertEqual((st["verdict"], st["blind"]), ("PASS", {"together": 0.05, "class": T.ACCEPT_MIN_J, "list": 0.05}))
-        sees = ("not flagged does not mean no loss: in half the rounds the check sees a loss of about 0.05 J of all classes and lists together, of about 0.15 J of one class (averaged over the 2 list(s)) "
-                "and of about 0.05 J of all classes on one list, a smaller one more seldom")
+        sees = ("not flagged does not mean no loss: in half the rounds the check sees a loss against one behaviour of about 0.05 J of all classes and lists together, of about 0.15 J of one class (averaged over the 2 list(s)) "
+                "and of about 0.05 J of all classes on one list, at the middle noise of its kind; a smaller one more seldom, and on the noisiest class or list a larger one can go unseen")
         self.assertEqual(T.foe_sees(st["blind"], 2), sees)
         self.assertTrue(any(x.startswith("foeways: PASS;") and x.endswith(sees) for x in self.logged))
         self.assertIn(sees, T.SUMMARY["auto_decisions"][-1]["evidence"])
@@ -1246,7 +1247,8 @@ class FoeWays(unittest.TestCase):   # MFO-B1240: the final table against each wa
                 self.assertLess(old, 0.3)   # the two comparisons there were before miss it
         with self.subTest("an equal table"):
             refused, _ = self.made_up(lambda y, w: 0.0, 200, 7)
-            self.assertLessEqual(refused, 0.12)   # these 200 rounds: 0.100; 2000 rounds at another seed: 0.134 (0.087 with the two earlier comparisons alone)
+            # The ceiling has room for the seed: these 200 rounds give 0.100, seeds 8 to 12 give 0.105 to 0.145 (MFO-B1259), so any change in the order of the draws moves it. 2000 rounds: 0.134
+            self.assertLessEqual(refused, 0.20)
 
     def test_a_shared_value_plays_every_class(self):
         T.SUMMARY["stages"]["worth"] = {"kept": ["worth.floor=0.1"]}
@@ -1316,10 +1318,51 @@ class FoeWays(unittest.TestCase):   # MFO-B1240: the final table against each wa
         self.assertRegex(b["date"], r"^\d{4}-\d\d-\d\d ")
         T.stage_foeways()
         c = T.SUMMARY["stages"]["foeways"]["look"]
-        self.assertEqual((c["earlier"], c["other_tables"]), (2, 1))
+        self.assertEqual((c["earlier"], c["other_tables"]), (1, 1))   # MFO-B1258: the same table, base and --out again is no new look
         kept = [json.loads(T.STORE.text(k)) for k in T.STORE.text_keys()]
         self.assertEqual(sorted((x["table"], x["verdict"][:4]) for x in kept), sorted([(a["table"], "PASS"), (b["table"], "FAIL"), (b["table"], "FAIL")]))
-        self.assertIn("Earlier looks at these behaviours there: 2, 1 of them at another table.", "\n".join(T.foeways_md(T.SUMMARY["stages"]["foeways"])))
+        self.assertIn("Earlier looks at these held-out behaviours there: 1, 1 of them at another table or base.", "\n".join(T.foeways_md(T.SUMMARY["stages"]["foeways"])))
+
+    def look(self):
+        T.stage_foeways()
+        k = T.SUMMARY["stages"]["foeways"]["look"]
+        return k["earlier"], k["other_tables"]
+
+    def test_looks_are_matched_on_the_held_out_rows_and_counted_once_per_table_base_and_out(self):   # MFO-B1258
+        keep = T.LIVE
+        try:
+            T.LIVE, T.A.out = None, "round-a"
+            self.assertEqual([self.look(), self.look(), self.look()], [(0, 0)] * 3)   # a finished round started again
+            T.A.out = "round-b"
+            self.assertEqual(self.look(), (1, 0))                                     # another --out, the same table
+            T.LIVE = T.livetab.empty()
+            self.assertEqual(self.look(), (2, 2))                                     # the same delta on another base is another table
+            self.assertEqual(T.SUMMARY["stages"]["foeways"]["look"]["base"], T.livetab.sha(T.LIVE))
+            T.A.bin = self.binary(self.PRINT.replace("1a2b3c4d", "99999999").replace("pick-spread 0.3 0.2", "pick-spread 0.3 0.4"))
+            T.A.out = "round-c"
+            self.assertEqual(self.look(), (3, 2))                                     # another value of a PLAYED behaviour: the held-out one is the same
+            T.A.bin = self.binary(self.PRINT.replace("1a2b3c4d", "88888888").replace("pick-weakest 0 1", "pick-weakest 0 2"))
+            self.assertEqual(self.look(), (0, 0))                                     # another value of the held-out one
+        finally:
+            T.LIVE = keep
+
+    def test_a_look_record_in_the_old_form_is_read(self):   # MFO-B1258: no held-out rows, no base
+        T.A.out = "round-new"
+        for i, (ways, table) in enumerate((("1a2b3c4d", "aaaa"), ("1a2b3c4d", "aaaa"), ("77777777", "bbbb"))):
+            T.STORE.put_text("%s%s:%d" % (T.FOE_LOOK, ways, i), json.dumps({"date": "2026-12-31 01:00:00", "table": table, "behaviours": ways, "verdict": "PASS", "out": "round-old"}))
+        self.assertEqual(self.look(), (1, 1))   # the two equal records are one look; the other hash cannot be told to hold the same held-out rows
+
+    def test_the_round_it_refuses_is_refused_by_round_delta(self):   # MFO-B1255: the driver's own summary.json through the runner's reader
+        spec = importlib.util.spec_from_file_location("mfo_run_round", os.path.join(os.path.dirname(os.path.abspath(__file__)), "live", "run_round.py"))
+        R = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(R)
+        self.lose.update({"engine": 2.0, "hold-none": 2.0, "pick-spread": -1.0})
+        T.stage_foeways()
+        S = {"live": {"sha": "a" * 16, "oracle_gate": True}, "config": {"ship": {"mode": "game"}}, "stages": T.SUMMARY["stages"], "ship": T.ship_state()}
+        self.assertEqual((S["ship"]["joint"], S["ship"]["table"]), ("PASS", []))
+        with self.assertRaises(R.Refused) as e:
+            R.round_delta(S, {"name": "x", "ships": [], "driver_args": []}, T.livetab)
+        self.assertIn("behaviour check: FAIL: knight against pick-spread", str(e.exception))
 
     def test_the_keys_carry_the_behaviours_and_only_with_the_switch_on(self):   # MFO-B1253
         T.A = types.SimpleNamespace(bin=T.A.bin, builtin_worth=None, world="")

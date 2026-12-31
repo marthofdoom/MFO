@@ -556,7 +556,8 @@ def foe_mix_on(rec=None):
 
 
 def foe_ways():
-    """THE ONE READER OF THE SIMULATOR'S TABLE of behaviours (FoeMix.h kFoeWays, --print-foe-ways): {"hash", "played": ["engine", every other behaviour that is drawn], "heldout": [...]}.
+    """THE ONE READER OF THE SIMULATOR'S TABLE of behaviours (FoeMix.h kFoeWays, --print-foe-ways): {"hash", "played": ["engine", every other behaviour that is drawn], "heldout": [...],
+    "heldrows": [[axis, name, value] of each held-out one]}.
     An axis nobody names plays the engine's, so the first rows of the axes are one run, `engine`. A binary that cannot answer stops the round."""
     if A.bin not in FOE_WAYS:
         r = subprocess.run([A.bin, "--print-foe-ways"], capture_output=True, text=True)
@@ -566,7 +567,7 @@ def foe_ways():
         kind = lambda k: [w[1] for w in ways if w[4] == k]
         if r.returncode != 0 or len(h) != 1 or len(ways) != len(rows) - 1 or not kind("engine") or len(kind("engine") + kind("varied") + kind("heldout")) != len(ways):
             raise SystemExit("foeMix is on and `%s --print-foe-ways` does not say how the foes can behave (rc %d): %s" % (A.bin, r.returncode, (r.stderr or r.stdout).strip()[-300:]))
-        FOE_WAYS[A.bin] = {"hash": h[0], "played": ["engine"] + kind("varied"), "heldout": kind("heldout")}
+        FOE_WAYS[A.bin] = {"hash": h[0], "played": ["engine"] + kind("varied"), "heldout": kind("heldout"), "heldrows": [[w[0], w[1], w[3]] for w in ways if w[4] == "heldout"]}
     return FOE_WAYS[A.bin]
 
 
@@ -4549,17 +4550,23 @@ def foe_blind(ses, tests, floor):
 
 def foe_sees(blind, lists):
     """What a PASS of stage_foeways is worth: the loss each of its three comparisons flags in half the rounds (foe_blind). The one wording of the log, the decision and the report."""
-    return ("not flagged does not mean no loss: in half the rounds the check sees a loss of about %.2f J of all classes and lists together, of about %.2f J of one class (averaged over the %d list(s)) and of about %.2f J "
-            "of all classes on one list, a smaller one more seldom" % (blind["together"], blind["class"], lists, blind["list"]))
+    return ("not flagged does not mean no loss: in half the rounds the check sees a loss against one behaviour of about %.2f J of all classes and lists together, of about %.2f J of one class (averaged over the %d list(s)) and of about %.2f J "
+            "of all classes on one list, at the middle noise of its kind; a smaller one more seldom, and on the noisiest class or list a larger one can go unseen" % (blind["together"], blind["class"], lists, blind["list"]))
 
 
-def foe_look(table, ways_hash, verdict):
+def foe_look(table, ways, verdict):
     """A LOOK AT THE HELD-OUT BEHAVIOURS, kept (MFO-B1252). The result store is shared by every round of the machine, so a new --out does not forget it (a round with another --store does not see it).
-    -> the record, with how many looks at the same behaviours the store held before it."""
-    seen = [json.loads(STORE.text(k)) for k in STORE.text_keys() if k.startswith(FOE_LOOK + ways_hash + ":")]
-    rec = {"date": time.strftime("%Y-%m-%d %H:%M:%S"), "table": table, "behaviours": ways_hash, "verdict": verdict, "out": getattr(A, "out", "")}
-    STORE.put_text("%s%s:%d" % (FOE_LOOK, ways_hash, time.time_ns()), json.dumps(rec))
-    return dict(rec, store=STORE.path, earlier=len(seen), other_tables=sum(x["table"] != table for x in seen))
+    ways: foe_ways(). Earlier looks are those at the same HELD-OUT rows (names and values), whatever the played ones were, counted once per (table, live base, --out): a finished round started again is
+    no new look (MFO-B1258). A record from before that names neither rows nor base: it counts when its hash of all behaviours is this one's, and its base matches any.
+    -> the record, with how many such looks the store held before it, and how many of them at another table or base."""
+    seen = [json.loads(STORE.text(k)) for k in STORE.text_keys() if k.startswith(FOE_LOOK)]
+    seen = [x for x in seen if (x["heldout"] == ways["heldrows"] if "heldout" in x else x.get("behaviours") == ways["hash"])]
+    rec = {"date": time.strftime("%Y-%m-%d %H:%M:%S"), "table": table, "base": livetab.sha(LIVE) if LIVE is not None else "", "behaviours": ways["hash"], "heldout": ways["heldrows"], "verdict": verdict,
+           "out": getattr(A, "out", "")}
+    now = (rec["table"], rec["base"], rec["out"])
+    looks = {(x.get("table"), x.get("base", rec["base"]), x.get("out", "")) for x in seen} - {now}
+    STORE.put_text("%s%s:%d" % (FOE_LOOK, ways["hash"], time.time_ns()), json.dumps(rec))
+    return dict(rec, store=STORE.path, earlier=len(looks), other_tables=sum(x[:2] != now[:2] for x in looks))
 
 
 def foe_play(ways, who, curves, fsets):
@@ -4625,8 +4632,8 @@ def stage_foeways():
     sees = foe_sees(st["blind"], len(A.worlds))
     log("foeways: %s; weakest: %s, base %.2f, final %.2f, %+.2f (se %.2f); %s" % (st["verdict"], st["weakest"], wk["base"], wk["final"], wk["diff"][0], wk["diff"][1], sees))
     if any(b["held_out"] for b in st["behaviours"].values()):
-        st["look"] = lk = foe_look(hashlib.sha256(json.dumps([sorted(curves), fsets or ""]).encode()).hexdigest()[:16], ways["hash"], st["verdict"])
-        log("foeways: held-out look recorded (table %s, behaviours %s); earlier looks at these behaviours in %s: %d, %d of them at another table" % (lk["table"], lk["behaviours"], lk["store"], lk["earlier"], lk["other_tables"]))
+        st["look"] = lk = foe_look(hashlib.sha256(json.dumps([sorted(curves), fsets or ""]).encode()).hexdigest()[:16], ways, st["verdict"])
+        log("foeways: held-out look recorded (table %s, base %s, behaviours %s); earlier looks at these held-out behaviours in %s: %d, %d of them at another table or base" % (lk["table"], lk["base"] or "none", lk["behaviours"], lk["store"], lk["earlier"], lk["other_tables"]))
     if why:
         on = {y: [w for x, w in st["lists"] if x == y] for y in [y for y, _ in st["bad"]] + st["whole"] + [y for y, _ in st["lists"]]}
         names = [y + (" (on %s)" % ", ".join(on[y]) if on[y] else "") for y in sorted(on)]
@@ -4656,7 +4663,7 @@ def foeways_md(st):
         L += [s[0].upper() + s[1:] + ".", ""]
     if st.get("look"):
         lk = st["look"]
-        L += ["Held-out look recorded in the result store (%s): %s, table %s, behaviours %s. Earlier looks at these behaviours there: %d, %d of them at another table." % (lk["store"], lk["date"], lk["table"], lk["behaviours"], lk["earlier"], lk["other_tables"]), ""]
+        L += ["Held-out look recorded in the result store (%s): %s, table %s, base %s, behaviours %s. Earlier looks at these held-out behaviours there: %d, %d of them at another table or base." % (lk["store"], lk["date"], lk["table"], lk.get("base") or "none", lk["behaviours"], lk["earlier"], lk["other_tables"]), ""]
     if st.get("behaviours"):
         worlds = st["worlds"]
         L += ["Forced runs, seeds %d to %d, the classes the table moves (%s), final against base paired seed by seed. The base is the table this round started from." % (st["seeds"][0], st["seeds"][1], ", ".join(st["cells"])), "",

@@ -156,6 +156,10 @@ def read(profile, s, round_dir, fid, names):
         refused = False
     except rr.Refused:
         delta, refused = [], True
+    need = (S.get("ship") or {}).get("needs_joint_rerun")
+    if refused and need and verdict == "PASS":   # MFO-B1255: a later check refused a round whose joint passed, with or without a value of this line
+        return Result(fid, "blocked", "Did not pass the checks",
+                      "The round did not pass its final checks, so none of it can be used. Keep the old one. The reason: %s" % need, changes, False)
     # a failed joint ships nothing (summary ship.table is empty); a refusal of round_delta is the same news
     if refused or verdict.upper().startswith("FAIL"):
         if not specs:
