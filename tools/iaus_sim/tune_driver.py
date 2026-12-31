@@ -2403,7 +2403,10 @@ def ship_state():
     if revalidating():   # the joint graded the live table itself against the compiled one: a verdict, never a delta
         out["revalidate"] = {"verdict": j or "not run", "failing_cells": SUMMARY["stages"].get("joint", {}).get("failing_cells", [])}
         if j == "PASS" and foes:   # the live table loses to the compiled one against one behaviour of the foes
-            out["revalidate"] = {"verdict": foes, "failing_cells": sorted({c for _, c in SUMMARY["stages"].get("foeways", {}).get("bad", [])})}
+            fw = SUMMARY["stages"].get("foeways", {})   # MFO-B1252: a held-out behaviour never chooses rows, so only a played one names cells
+            out["revalidate"] = {"verdict": foes, "failing_cells": sorted({c for y, c in fw.get("bad", []) if not fw["behaviours"][y]["held_out"]})}
+            if not out["revalidate"]["failing_cells"] and (fw.get("bad") or fw.get("whole") or fw.get("lists")):
+                out["revalidate"]["whole_table"] = True   # refused, and there is no row anybody may pick by it (live/run_round.py round_delta)
         out["table"], out["sets"] = [], []
         out["note"] = "--revalidate ships nothing: the joint graded the live table against the compiled one in this round (revalidate.verdict)"
     return out
@@ -4526,20 +4529,37 @@ def stage_posturecheck():
 
 
 FOE0 = 12001   # stage_foeways' own seeds, as many as the posture check's; every behaviour and both tables play the same ones
+FOE_LOOK = "foelook:"   # the result store's text rows of the looks at the held-out behaviours (foe_look); no result, never served or reused
 
 
-def foe_judge(cell_of, pooled_of):
-    """The verdict of stage_foeways, the posture check's rule (posture_judge) with one more dimension. cell_of: {(way, cell): (final - base J, se)}; pooled_of: {way: the same over its cells}.
-    -> ([(way, cell)] that lose, [way] whose cells lose together). SEVERAL COMPARISONS AT ONCE: Holm at POSTURE_ALPHA over all (way, cell), and a loss of at least ACCEPT_MIN_J; for the
-    pooled means worse() (2 se and its 0.05 J) and Holm over the ways, because a truly equal table meets six of them."""
+def foe_judge(cell_of, pooled_of, list_of):
+    """The verdict of stage_foeways, the posture check's rule (posture_judge) with one more dimension. cell_of: {(way, cell): (final - base J, se)}; pooled_of: {way: the same over its cells};
+    list_of: {(way, world): the same over the cells in ONE world} (MFO-B1251: a cell pools its worlds, so a loss on one list alone counts a fraction there).
+    -> ([(way, cell)] that lose, [way] whose cells lose together, [(way, world)] where they lose together). SEVERAL COMPARISONS AT ONCE: Holm at POSTURE_ALPHA over all (way, cell), and a loss
+    of at least ACCEPT_MIN_J; for the pooled means worse() (2 se and its 0.05 J) and Holm over the ways, because a truly equal table meets six of them; the same over all (way, world)."""
     low = holm({k: p_rise(-d, se) for k, (d, se) in cell_of.items()}, POSTURE_ALPHA)
-    whole = holm({w: p_rise(-d, se) for w, (d, se) in pooled_of.items()}, POSTURE_ALPHA)
-    return sorted(k for k in low if cell_of[k][0] <= -ACCEPT_MIN_J), sorted(w for w in whole if worse(*pooled_of[w]))
+    together = lambda of: sorted(k for k in holm({k: p_rise(-d, se) for k, (d, se) in of.items()}, POSTURE_ALPHA) if worse(*of[k]))
+    return sorted(k for k in low if cell_of[k][0] <= -ACCEPT_MIN_J), together(pooled_of), together(list_of)
 
 
 def foe_blind(ses, tests, floor):
     """The loss that a comparison with the middle one of these standard errors flags in half the rounds: Holm's first step over so many tests, in J (never under the rule's own floor)."""
     return round(max(floor, statistics.NormalDist().inv_cdf(1.0 - POSTURE_ALPHA / tests) * sorted(ses)[len(ses) // 2]), 2) if ses else None
+
+
+def foe_sees(blind, lists):
+    """What a PASS of stage_foeways is worth: the loss each of its three comparisons flags in half the rounds (foe_blind). The one wording of the log, the decision and the report."""
+    return ("not flagged does not mean no loss: in half the rounds the check sees a loss of about %.2f J of all classes and lists together, of about %.2f J of one class (averaged over the %d list(s)) and of about %.2f J "
+            "of all classes on one list, a smaller one more seldom" % (blind["together"], blind["class"], lists, blind["list"]))
+
+
+def foe_look(table, ways_hash, verdict):
+    """A LOOK AT THE HELD-OUT BEHAVIOURS, kept (MFO-B1252). The result store is shared by every round of the machine, so a new --out does not forget it (a round with another --store does not see it).
+    -> the record, with how many looks at the same behaviours the store held before it."""
+    seen = [json.loads(STORE.text(k)) for k in STORE.text_keys() if k.startswith(FOE_LOOK + ways_hash + ":")]
+    rec = {"date": time.strftime("%Y-%m-%d %H:%M:%S"), "table": table, "behaviours": ways_hash, "verdict": verdict, "out": getattr(A, "out", "")}
+    STORE.put_text("%s%s:%d" % (FOE_LOOK, ways_hash, time.time_ns()), json.dumps(rec))
+    return dict(rec, store=STORE.path, earlier=len(seen), other_tables=sum(x["table"] != table for x in seen))
 
 
 def foe_play(ways, who, curves, fsets):
@@ -4559,15 +4579,15 @@ def foe_play(ways, who, curves, fsets):
 def stage_foeways():
     """THE TABLE AGAINST EACH WAY THE FOES CAN BEHAVE (MFO-B1240). The search and every mean of the round meet the drawn mix, so a table that wins there may still lose against one behaviour.
     Before anything is kept the final table and its base play forced runs against every behaviour that can be drawn (FoeMix.h kFoeWays), in every world of the run, under the training
-    configuration, on seeds nothing else reads, and foe_judge asks of each: not worse. Only the cells the table can move play (moved_cells; all of them when it holds a shared value): on the
+    configuration, on seeds nothing else reads, and foe_judge asks of each, per class, over all classes and lists, and over all classes on each list: not worse. Only the cells the table can move play (moved_cells; all of them when it holds a shared value): on the
     others both arms are one command. A table that passes meets the HELD-OUT behaviours once more under the same rule. They are played here and nowhere else, and this stage chooses nothing: it
-    refuses the whole table or lets it through (ship_state)."""
+    refuses the whole table or lets it through (ship_state). Every such look is recorded (foe_look)."""
     if not foe_mix_on():
         SUMMARY["stages"]["foeways"] = {"verdict": "not run: this round's game does not draw how the foes behave (foeMix)"}
         return
     curves, fsets, ways = final_curves(), final_sets(), foe_ways()
     st = SUMMARY["stages"]["foeways"] = {"ways": ways["hash"], "table": curves, "sets": fsets, "arm": TR(), "seeds": [FOE0, FOE0 + CFG["train"] + CFG["hold"] - 1], "worlds": list(A.worlds),
-                                         "behaviours": {}, "bad": [], "whole": [], "weakest": None, "verdict": "interrupted"}
+                                         "behaviours": {}, "bad": [], "whole": [], "lists": [], "weakest": None, "verdict": "interrupted"}
     joint = SUMMARY["stages"].get("joint", {}).get("verdict", "not run")
     if not (curves or fsets):
         st["verdict"] = "no accepted value: nothing to check"
@@ -4581,29 +4601,38 @@ def stage_foeways():
         return
     st["cells"] = who
     for held, names in ((False, ways["played"]), (True, ways["heldout"])):
-        if not names or st["bad"] or st["whole"]:   # a refused table never meets the held-out ones
+        if not names or st["bad"] or st["whole"] or st["lists"]:   # a refused table never meets the held-out ones
             break
         got = foe_play(names, who, curves, fsets)
         cell_of = {(y, c): v for y, g in got.items() for c, v in g["cells"].items()}
-        bad, whole = foe_judge(cell_of, {y: g["diff"] for y, g in got.items()})
+        list_of = {(y, w): v for y, g in got.items() for w, v in g["worlds"].items()}
+        bad, whole, lists = foe_judge(cell_of, {y: g["diff"] for y, g in got.items()}, list_of)
         st["bad"] += [list(k) for k in bad]
         st["whole"] += whole
+        st["lists"] += [list(k) for k in lists]
         rnd = lambda v: [round(x, 3) for x in v]
         for y, g in got.items():
             st["behaviours"][y] = {"held_out": held, "base": round(g["base"], 2), "final": round(g["final"], 2), "diff": rnd(g["diff"]), "cells": {c: rnd(v) for c, v in g["cells"].items()}, "worlds": {w: rnd(v) for w, v in g["worlds"].items()}}
             log("foeways %s%s: base %.2f, final %.2f, %+.2f (se %.2f)" % (y, " (held out)" if held else "", g["base"], g["final"], g["diff"][0], g["diff"][1]))
         if not held:
-            st["blind"] = {"together": foe_blind([g["diff"][1] for g in got.values()], len(got), 0.05 * U_SCALE), "class": foe_blind([v[1] for v in cell_of.values()], len(cell_of), ACCEPT_MIN_J)}
+            st["blind"] = {"together": foe_blind([g["diff"][1] for g in got.values()], len(got), 0.05 * U_SCALE), "class": foe_blind([v[1] for v in cell_of.values()], len(cell_of), ACCEPT_MIN_J),
+                           "list": foe_blind([v[1] for v in list_of.values()], len(list_of), 0.05 * U_SCALE)}
     st["weakest"] = min(st["behaviours"], key=lambda y: st["behaviours"][y]["diff"][0])
-    why = ["%s against %s %+.2f (se %.2f)" % ((c, y) + tuple(st["behaviours"][y]["cells"][c])) for y, c in st["bad"]] + ["every class together against %s %+.2f (se %.2f)" % ((y,) + tuple(st["behaviours"][y]["diff"])) for y in st["whole"]]
+    why = ["%s against %s %+.2f (se %.2f)" % ((c, y) + tuple(st["behaviours"][y]["cells"][c])) for y, c in st["bad"]] + ["every class together against %s %+.2f (se %.2f)" % ((y,) + tuple(st["behaviours"][y]["diff"])) for y in st["whole"]] + [
+        "every class together against %s on %s %+.2f (se %.2f)" % ((y, w) + tuple(st["behaviours"][y]["worlds"][w])) for y, w in st["lists"]]
     st["verdict"] = "PASS" if not why else "FAIL: " + "; ".join(why)
     wk = st["behaviours"][st["weakest"]]
-    log("foeways: %s; weakest: %s, base %.2f, final %.2f, %+.2f (se %.2f)" % (st["verdict"], st["weakest"], wk["base"], wk["final"], wk["diff"][0], wk["diff"][1]))
+    sees = foe_sees(st["blind"], len(A.worlds))
+    log("foeways: %s; weakest: %s, base %.2f, final %.2f, %+.2f (se %.2f); %s" % (st["verdict"], st["weakest"], wk["base"], wk["final"], wk["diff"][0], wk["diff"][1], sees))
+    if any(b["held_out"] for b in st["behaviours"].values()):
+        st["look"] = lk = foe_look(hashlib.sha256(json.dumps([sorted(curves), fsets or ""]).encode()).hexdigest()[:16], ways["hash"], st["verdict"])
+        log("foeways: held-out look recorded (table %s, behaviours %s); earlier looks at these behaviours in %s: %d, %d of them at another table" % (lk["table"], lk["behaviours"], lk["store"], lk["earlier"], lk["other_tables"]))
     if why:
-        names = sorted({y for y, _ in st["bad"]} | set(st["whole"]))
-        open_decision("BEHAVIOUR CHECK FAILED: %s" % ", ".join(names), "write NO value from this run: the final table loses to its base against foes who behave so: %s" % "; ".join(why), kind="behaviours", verdict="rejected")
+        on = {y: [w for x, w in st["lists"] if x == y] for y in [y for y, _ in st["bad"]] + st["whole"] + [y for y, _ in st["lists"]]}
+        names = [y + (" (on %s)" % ", ".join(on[y]) if on[y] else "") for y in sorted(on)]
+        open_decision("BEHAVIOUR CHECK FAILED: %s" % ", ".join(names), "write NO value from this run: the final table loses to its base against foes who behave so: %s; %s" % ("; ".join(why), sees), kind="behaviours", verdict="rejected")
     else:
-        auto_decision("behaviours", "the final table against every behaviour of the foes", "accepted", "worse against none of %d; weakest: %s %+.2f (se %.2f)" % (len(st["behaviours"]), st["weakest"], wk["diff"][0], wk["diff"][1]))
+        auto_decision("behaviours", "the final table against every behaviour of the foes", "accepted", "no comparison flags a loss against any of %d; weakest: %s %+.2f (se %.2f); %s" % (len(st["behaviours"]), st["weakest"], wk["diff"][0], wk["diff"][1], sees))
 
 
 def foeways_need(fin, fs):
@@ -4622,6 +4651,12 @@ def foeways_need(fin, fs):
 def foeways_md(st):
     """The summary's section of stage_foeways."""
     L = ["## The table against each way the foes can behave", "", "Verdict: **%s**" % st["verdict"], ""]
+    if st.get("blind"):
+        s = foe_sees(st["blind"], len(st["worlds"]))
+        L += [s[0].upper() + s[1:] + ".", ""]
+    if st.get("look"):
+        lk = st["look"]
+        L += ["Held-out look recorded in the result store (%s): %s, table %s, behaviours %s. Earlier looks at these behaviours there: %d, %d of them at another table." % (lk["store"], lk["date"], lk["table"], lk["behaviours"], lk["earlier"], lk["other_tables"]), ""]
     if st.get("behaviours"):
         worlds = st["worlds"]
         L += ["Forced runs, seeds %d to %d, the classes the table moves (%s), final against base paired seed by seed. The base is the table this round started from." % (st["seeds"][0], st["seeds"][1], ", ".join(st["cells"])), "",
@@ -4630,8 +4665,6 @@ def foeways_md(st):
             c = min(b["cells"], key=lambda k: b["cells"][k][0])
             L.append("| %s%s%s | %.2f | %.2f | %+.2f (%.2f) | %s | %s %+.2f (%.2f) |" % (("`%s`" % y, ", held out" if b["held_out"] else "", " **(weakest)**" if y == st["weakest"] else "", b["base"], b["final"]) + tuple(b["diff"])
                      + (" | ".join("%+.2f (%.2f)" % tuple(b["worlds"][w]) for w in worlds), c) + tuple(b["cells"][c])))
-        if st.get("blind"):
-            L += ["", "What it can see: a loss of about %.2f J of all classes together, of about %.2f J of one class, in half the rounds; a smaller one more seldom." % (st["blind"]["together"], st["blind"]["class"])]
         L.append("")
     return L
 

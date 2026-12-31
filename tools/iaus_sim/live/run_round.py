@@ -221,6 +221,9 @@ def round_delta(S, man, lt):
                       % (len(S["open_decisions"]), "; ".join(str(d.get("what")) for d in S["open_decisions"][:3])))
     if live.get("revalidate"):
         rv = ship.get("revalidate") or {}
+        if rv.get("whole_table"):   # MFO-B1252
+            raise Refused("REVALIDATION FAILED (%s). The WHOLE live table is refused: a held-out behaviour, or only a comparison of all classes together, lost. Pick NO rows to take out by this result: "
+                          "a held-out behaviour that chooses rows is held out no longer. Nothing is recorded" % (rv.get("verdict") or "no verdict"))
         if rv.get("verdict") != "PASS":
             raise Refused("REVALIDATION FAILED (%s). Failing cells: %s. Take their rows out (table.py remove --file <cells> --base %s --why revalidate) and run it again in a NEW --out"
                           % (rv.get("verdict") or "no verdict", ", ".join(rv.get("failing_cells") or []) or "none named", live["sha"]))

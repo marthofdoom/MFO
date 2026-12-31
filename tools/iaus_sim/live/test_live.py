@@ -742,6 +742,21 @@ class LiveRound(unittest.TestCase):   # CA-1: run_round.py --round <manifest>: t
             self.assertEqual(open(table, "rb").read() == was, rc != 0, ship)
             self.assertEqual("A REPORT ONLY" in r.stdout, bool(args) and rc == 2)
 
+    def test_a_refusal_that_no_row_may_be_picked_by_says_so(self):   # MFO-B1252
+        rv = R.load_manifest("revalidate")
+        S = self.S(sets=(), revalidate="behaviour check: FAIL: mage against pick-weakest -1.50 (se 0.01)")
+        S["ship"]["revalidate"].update(failing_cells=[], whole_table=True)
+        with self.assertRaises(R.Refused) as e:
+            R.round_delta(S, rv, self.lt)
+        why = str(e.exception)
+        self.assertTrue(why.startswith("REVALIDATION FAILED ("), why)   # ship_round's exit code reads it
+        self.assertIn("The WHOLE live table is refused", why)
+        self.assertIn("Pick NO rows", why)
+        self.assertNotIn("Take their rows out", why)
+        with self.assertRaises(R.Refused) as e:
+            R.round_delta(self.S(sets=(), revalidate="FAIL"), rv, self.lt)
+        self.assertIn("Failing cells: mage. Take their rows out", str(e.exception))
+
     def test_a_revalidation_records_only_a_pass(self):
         rv = R.load_manifest("revalidate")
         self.assertEqual(R.round_delta(self.S(sets=(), revalidate="PASS"), rv, self.lt), ([], "revalidate PASS"))

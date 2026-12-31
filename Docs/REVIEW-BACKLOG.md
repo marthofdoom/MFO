@@ -5717,17 +5717,21 @@ tune_driver.py:4555 foe_play, :4531 foe_judge, :4633 foeways_md. A class pools i
  Other checks (READ): stage_joint table_vs plays TW() = built-in only (:2425); held_out_check and oracle_gate_check pool worlds too (:3151, :3319); posturecheck is per (world, class) but skips a list with its own meter = LoreRim (:4501); judge()'s cross-world step is per list, but per single value and under the drawn mix, so a loss against one 25 % behaviour is diluted to a quarter.
  The report shows a column a list (classes together), but the verdict, the log and the decision say only "PASS" / "worse against none of 7" (:4601, :4606), and "What it can see ... 0.7 J of one class" does not say "on all lists at once"; on one list of four it is four times that (about 3 to 7 J).
  FIX: judge (behaviour, world) of the classes together with Holm as a third family (24 comparisons), a failure names the list; put the smallest visible loss in the verdict / decision line and say "averaged over the N lists".
+**CLOSED feat/round-judge, 2026-12-31:** `foe_judge` has the third family (every behaviour on every list, classes together, `worse()` and Holm), played and held out; a failure names behaviour and list. The log, the decision and the report say the smallest loss each of the three comparisons sees in half the rounds (`foe_sees`). The verdict field stays the word `PASS` (programs compare it).
 
 ### MFO-B1252 SEV-3 the held-out behaviour chooses rows in a revalidation. BEFORE foeMix IS SWITCHED ON
 Raised by the Opus review of feat/round-judge 12b2aa89, verbatim:
 tune_driver.py:2406 with live/run_round.py:225. The held-out behaviour chooses rows in a revalidation: classes that lose only against pick-weakest go into revalidate.failing_cells, and run_round says take their rows out and run again, against the same held-out behaviour on the same seeds (FOE0). RAN end to end (scratch live table, --revalidate, planted loss against pick-weakest only): failing_cells ['knight']. A normal round has no automatic road back (rerun_after has none; the same command gives the same stored verdict), but a new --out may look again as often as one likes and nothing counts the looks.
  Also: when only "every class together" fails, failing_cells is empty and run_round says "none named".
  FIX: failing_cells only from played behaviours; a held-out failure says "held-out: whole table refused, do not pick rows by it"; record the look (date, table sha) in the history.
+**CLOSED feat/round-judge, 2026-12-31:** `revalidate.failing_cells` names played behaviours only; without one the refusal is of the whole table (`whole_table`) and `run_round.py` says to pick no rows. Every held-out look is a row of the result store (`foelook:`, shared by the rounds that use that store) and is in the run's summary with the count of earlier looks. It does not block. The live table's history holds applied rounds only, so it is not there.
 
 ### MFO-B1253 SEV-5 planted faults of the behaviour check that no test sees.
 Raised by the Opus review of feat/round-judge 12b2aa89, verbatim:
 test gaps: planted by me, test_tune_driver.py stays green: ident() without the foeways hash (:365, the driver half of B1243), config.foe_ways not recorded (:5367), carry_over keeping foeways (:5036), main() not adding the stage (:5322), foe_blind near 0 (:4541), the "What it can see" line gone, the per-list column all 0 (:4556). Production is fail-safe for the first four (bin: and the label in the witness output; ship_state ships nothing).
+**CLOSED feat/round-judge, 2026-12-31:** a test for each in `test_tune_driver.py FoeWays`, each seen red on the planted fault.
 
 ### MFO-B1254 SEV-5 the ask of a foe out of reach is not paced.
 Raised by the Opus review of feat/round-judge 12b2aa89, verbatim:
 World.h:1949: the ask of a melee foe out of reach is kFoeAskSec, not FoeAskIn; MAP.md says every site goes through FoePace / FoeAskIn. At most 0.05 to 0.08 s. Bash is unpaced on purpose (said in 43.3).
+**CLOSED feat/round-judge, 2026-12-31:** MAP.md says it. The code is unchanged.
