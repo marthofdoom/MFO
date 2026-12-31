@@ -360,6 +360,8 @@ namespace {
     bool g_printConsume = false; std::atomic<long> g_conFights{ 0 }; std::array<std::atomic<long>, MFO::Iaus::kBuffKinds + 3> g_conUses{};
     // the follow-up round (--utility team, --print-switch): per objective seed, the other followers' downs and the player's deaths per fight (PARTY lines; tune_driver.py's per-cell party gate)
     std::atomic<long> g_paAlly{ 0 }, g_paDead{ 0 }, g_paWon{ 0 }, g_paFights{ 0 };
+    std::vector<WayFight> g_wayRun; double g_wayWeight = 0.5;   // foeMix: the fights of the last Objective, in the order of its jobs, and what its scenarios weigh (FoeMix.h)
+    [[nodiscard]] WayFight WayOf(const Fight& F, bool scen, double u) { return { F.foeWay, scen, u, TeamWon(F), !F.b.empty() && !F.b[0].alive }; }
     inline void NoteSwitch(const Fight& F) { if (g_printSwitch) { g_swCount += F.t.switches; g_swMs += static_cast<long>(F.now * 1000.0); g_paAlly += F.t.allyDowns + 2 * F.t.allyDeaths; g_paDead += !F.b.empty() && !F.b[0].alive; g_paWon += TeamWon(F); ++g_paFights; }
         if (g_printConsume && !F.ctl.empty()) { ++g_conFights; for (std::size_t i = 0; i < MFO::Iaus::kBuffKinds; ++i) g_conUses[i] += F.ctl[0].buffUses[i]; for (std::size_t i = 0; i < 3; ++i) g_conUses[MFO::Iaus::kBuffKinds + i] += F.ctl[0].foodUses[i]; } }
     // --potion-worth <file>: lines "<class> <kind 0|1|2> <m1> <m2> <m3> <m4>" (# comments). PotionWorth.h is the same for the built-in world.
@@ -375,12 +377,12 @@ namespace {
         const std::vector<Scenario> all = HeadlineScenarios(); const std::vector<SimClass> t1(classes.begin(), classes.begin() + 3);
         int ci = -1; for (std::size_t i = 0; i < classes.size(); ++i) if (classes[i].name == g_optClass) ci = static_cast<int>(i); if (ci < 0) return 0;
         std::vector<int> mine; { Rng R; R.g.seed(1); for (std::size_t i = 0; i < all.size(); ++i) { FightSpec fs = all[i].make(D, classes, R); if (fs.cls->name == g_optClass) mine.push_back(static_cast<int>(i)); } }
-        const int br[3] = { 0, 1, 3 }; const int nb = 3 * fights, ns = static_cast<int>(mine.size()) * fights; std::atomic<int> next{ 0 }; std::vector<double> u(static_cast<std::size_t>(ns + nb), 0.0);
+        const int br[3] = { 0, 1, 3 }; const int nb = 3 * fights, ns = static_cast<int>(mine.size()) * fights; std::atomic<int> next{ 0 }; std::vector<double> u(static_cast<std::size_t>(ns + nb), 0.0); g_wayRun.assign(g_foeMix ? u.size() : 0, {}); g_wayWeight = 0.35;
         auto work = [&]() { for (;;) { const int job = next.fetch_add(1); if (job >= ns + nb) return; Rng R;
             if (job < ns) { const int si = mine[static_cast<std::size_t>(job / fights)], f = job % fights; R.g.seed(seed * 2654435761ULL + std::uint64_t(si) * 97 + std::uint64_t(f) * 7919);
-                FightSpec fs = all[static_cast<std::size_t>(si)].make(D, classes, R); fs.seed = R.g(); fs.rank = g_forceRank ? g_forceRank : 1 + f % 5; Fight F = BuildFight(D, fs, t1); F.estimates = g_objEstimates; F.scrollRoad = g_objScrollRoad; RunMode(F); NoteSwitch(F); u[static_cast<std::size_t>(job)] = Utility(F); }
+                FightSpec fs = all[static_cast<std::size_t>(si)].make(D, classes, R); fs.seed = R.g(); fs.rank = g_forceRank ? g_forceRank : 1 + f % 5; Fight F = BuildFight(D, fs, t1); F.estimates = g_objEstimates; F.scrollRoad = g_objScrollRoad; RunMode(F); NoteSwitch(F); u[static_cast<std::size_t>(job)] = Utility(F); if (g_foeMix) g_wayRun[static_cast<std::size_t>(job)] = WayOf(F, job < ns, u[static_cast<std::size_t>(job)]); }
             else { const int k = job - ns, b = br[k / fights], f = k % fights; R.g.seed(seed * 1000003ULL + std::uint64_t(ci) * 7919 + std::uint64_t(b) * 104729 + std::uint64_t(f) * 32452843ULL);
-                Fight F = RandomFight(D, classes[static_cast<std::size_t>(ci)], g_forceRank ? g_forceRank : 1 + f % 5, kBrackets[b], R, t1); F.estimates = g_objEstimates; F.scrollRoad = g_objScrollRoad; RunMode(F); NoteSwitch(F); u[static_cast<std::size_t>(job)] = Utility(F); } } };
+                Fight F = RandomFight(D, classes[static_cast<std::size_t>(ci)], g_forceRank ? g_forceRank : 1 + f % 5, kBrackets[b], R, t1); F.estimates = g_objEstimates; F.scrollRoad = g_objScrollRoad; RunMode(F); NoteSwitch(F); u[static_cast<std::size_t>(job)] = Utility(F); if (g_foeMix) g_wayRun[static_cast<std::size_t>(job)] = WayOf(F, job < ns, u[static_cast<std::size_t>(job)]); } } };
         { std::vector<std::thread> th; for (int i = 0; i < threads; ++i) th.emplace_back(work); for (auto& x : th) x.join(); }
         double a = 0, b = 0; for (int i = 0; i < ns; ++i) a += u[static_cast<std::size_t>(i)]; for (int i = ns; i < ns + nb; ++i) b += u[static_cast<std::size_t>(i)];
         a = ns ? a / ns : 0; b /= std::max(1, nb); if (scenU) *scenU = a; if (natU) *natU = b; return ns ? 0.35 * a + 0.65 * b : b;
@@ -404,12 +406,12 @@ namespace {
         else { Rng R0; R0.g.seed(1); for (std::size_t i = 0; i < all0.size(); ++i) { FightSpec fs = all0[i].make(D, classes, R0); if (inScope(fs.cls->name)) { all.push_back(all0[i]); allIdx.push_back(static_cast<int>(i)); } }
             for (std::size_t i = 0; i < classes.size(); ++i) if (inScope(classes[i].name)) cls.push_back(static_cast<int>(i)); }
         const int ns = static_cast<int>(all.size()) * fights, nb = static_cast<int>(cls.size()) * std::max(1, fights / 2); std::atomic<int> next{ 0 };
-        std::vector<double> u(static_cast<std::size_t>(ns + nb), 0.0); if (g_gearFacts) g_gearFactRows.assign(static_cast<std::size_t>(nb), {});
+        std::vector<double> u(static_cast<std::size_t>(ns + nb), 0.0); g_wayRun.assign(g_foeMix ? u.size() : 0, {}); g_wayWeight = 0.5; if (g_gearFacts) g_gearFactRows.assign(static_cast<std::size_t>(nb), {});
         auto work = [&]() { for (;;) { const int job = next.fetch_add(1); if (job >= ns + nb) return; Rng R;
             if (job < ns) { const int si = job / fights, f = job % fights; R.g.seed(seed * 2654435761ULL + std::uint64_t(allIdx[static_cast<std::size_t>(si)]) * 97 + std::uint64_t(f) * 7919);   // the ORIGINAL scenario index, so a scoped run replays the all-class fights (B714)
-                FightSpec fs = all[static_cast<std::size_t>(si)].make(D, classes, R); fs.seed = R.g(); fs.rank = g_forceRank ? g_forceRank : 1 + f % 5; Fight F = BuildFight(D, fs, t1); F.estimates = g_objEstimates; F.scrollRoad = g_objScrollRoad; RunMode(F); NoteSwitch(F); u[static_cast<std::size_t>(job)] = Utility(F); }
+                FightSpec fs = all[static_cast<std::size_t>(si)].make(D, classes, R); fs.seed = R.g(); fs.rank = g_forceRank ? g_forceRank : 1 + f % 5; Fight F = BuildFight(D, fs, t1); F.estimates = g_objEstimates; F.scrollRoad = g_objScrollRoad; RunMode(F); NoteSwitch(F); u[static_cast<std::size_t>(job)] = Utility(F); if (g_foeMix) g_wayRun[static_cast<std::size_t>(job)] = WayOf(F, job < ns, u[static_cast<std::size_t>(job)]); }
             else { const int k = job - ns, c = cls[static_cast<std::size_t>(k / std::max(1, fights / 2))], f = k % std::max(1, fights / 2); R.g.seed(seed * 1000003ULL + std::uint64_t(c) * 7919 + std::uint64_t(f) * 32452843ULL);
-                Fight F = RandomFight(D, classes[static_cast<std::size_t>(c)], g_forceRank ? g_forceRank : 1 + f % 5, kBrackets[0], R, t1); const GearFactRow worn = g_gearFactLast; F.estimates = g_objEstimates; F.scrollRoad = g_objScrollRoad; RunMode(F); NoteSwitch(F); u[static_cast<std::size_t>(job)] = Utility(F);
+                Fight F = RandomFight(D, classes[static_cast<std::size_t>(c)], g_forceRank ? g_forceRank : 1 + f % 5, kBrackets[0], R, t1); const GearFactRow worn = g_gearFactLast; F.estimates = g_objEstimates; F.scrollRoad = g_objScrollRoad; RunMode(F); NoteSwitch(F); u[static_cast<std::size_t>(job)] = Utility(F); if (g_foeMix) g_wayRun[static_cast<std::size_t>(job)] = WayOf(F, job < ns, u[static_cast<std::size_t>(job)]);
                 if (g_gearFacts) g_gearFactRows[static_cast<std::size_t>(job - ns)] = { worn, 100.0 * F.t.mpDrySec / std::max(1e-9, F.t.dur) }; } } };
         { std::vector<std::thread> th; for (int i = 0; i < threads; ++i) th.emplace_back(work); for (auto& x : th) x.join(); }
         double a = 0, b = 0; for (int i = 0; i < ns; ++i) a += u[static_cast<std::size_t>(i)]; for (int i = ns; i < ns + nb; ++i) b += u[static_cast<std::size_t>(i)];
@@ -939,6 +941,7 @@ static int RealMain(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--levels") && i + 1 < argc) { if (!SetLevels(argv[++i])) return 2; }
         else if (!std::strcmp(argv[i], "--no-guard-refusal")) g_guardRefuse = false;
         else if (!std::strcmp(argv[i], "--foe-rules")) { PrintFoeRules(); return 0; }   // FoeAi.h: the table of the foes' own rules, with addresses and marks
+        else if (!std::strcmp(argv[i], "--foe-way") && i + 1 < argc) { if (!SetFoeForce(argv[++i])) return 2; }   // FoeMix.h: every foe of the run behaves so (needs foeMix=on), the only road to a held out one
         else if (!std::strcmp(argv[i], "--foe-golden") && i + 1 < argc) return FoeGolden(argv[++i]);   // FoeTest.h
         else if (!std::strcmp(argv[i], "--foe-meter")) g_foeMeter = true;               // ... whom the foes were on, printed whichever rule chose
         else if (!std::strcmp(argv[i], "--gear-test")) gearTest = true;   // GearTest.h (rows; exit 1 on a failed row)
@@ -1160,6 +1163,7 @@ static int RealMain(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--oracle-order-sec") && i + 1 < argc) oc.orderSec = std::max(0.5, std::atof(argv[++i]));   // S5-C: how long an order to a place stands before he is asked again (OrderPick)
         else if (!std::strcmp(argv[i], "--oracle-every") && i + 1 < argc) oc.every = std::atof(argv[++i]);   // DIAGNOSTIC: a throttle on his decisions (0 = every decision point)
         else { std::fprintf(stderr, "usage: run.sh [--list sim.json] [--curve <class>:<family>.<cons>.<param>=<v>] [--seed N] [--fights N] [--threads N] [--compare baseline] [--baseline out] [--taunt-visible] [--no-engine-casts] [--g10-sticky] [--classes legacy|real|slug,slug] [--profiles mech] [--print-classes] [--scenario all|name,name [--oracle [--oracle-k N] [--oracle-h S] [--no-ext]] [--trace N]] [--json path|--no-json] [--label text] [--class-oracle N] [--gap-scenarios N] [--rating N] [--rating-only] [--seeds a,b,c] [--opt p,q [--opt-passes N] [--opt-fights N] [--opt-class slug]]\n"); return 2; } }
+    if (const std::string no = FoeMixRefused(); !no.empty()) { std::fprintf(stderr, "REFUSED: %s\n", no.c_str()); return 2; }   // FoeMix.h
     if (printShipped) { Ship::Print(); return 0; }
     estimates = !g_noEstimates;
     const bool sayLater = (g_posture == 2 || g_gear) && !listParams && !listUses;   // the line then names the posture meter the world was given, so its data is read first
@@ -1315,21 +1319,22 @@ static int RealMain(int argc, char** argv) {
     // --fights says (that flag sizes the class cells), so two archived full runs never differ in J because of their cell size.
     const int hf = !g_seeds.empty() && fightsGiven ? fights : 24;
     if (!g_seeds.empty()) {   // J per seed, mean and standard error; no full tables
-        std::vector<double> js; for (std::uint64_t sd : g_seeds) { double a = 0, b = 0; js.push_back(Objective(D, allClasses, sd, hf, threads, &a, &b)); std::printf("SEED %llu  J=%.2f (scenarios %.2f, natural %.2f)\n", (unsigned long long)sd, js.back(), a, b); if (g_printSwitch) { std::printf("SWITCH %llu %ld %.3f\n", (unsigned long long)sd, g_swCount.exchange(0), double(g_swMs.exchange(0)) / 60000.0);
+        std::vector<WayFight> ways; std::vector<double> js; for (std::uint64_t sd : g_seeds) { double a = 0, b = 0; js.push_back(Objective(D, allClasses, sd, hf, threads, &a, &b)); std::printf("SEED %llu  J=%.2f (scenarios %.2f, natural %.2f)\n", (unsigned long long)sd, js.back(), a, b); if (g_printSwitch) { std::printf("SWITCH %llu %ld %.3f\n", (unsigned long long)sd, g_swCount.exchange(0), double(g_swMs.exchange(0)) / 60000.0);
             const long pf = g_paFights.exchange(0), pa = g_paAlly.exchange(0), pd = g_paDead.exchange(0), pw = g_paWon.exchange(0); if (g_utilMode == UtilMode::Team) std::printf("PARTY %llu %.4f %.4f %.4f %ld\n", (unsigned long long)sd, double(pa) / std::max(1L, pf), double(pd) / std::max(1L, pf), double(pw) / std::max(1L, pf), pf); }
             if (g_gearFacts) PrintGearFacts(sd);
+            if (g_foeMix) { PrintWaySeed(sd, g_wayRun, g_wayWeight); ways.insert(ways.end(), g_wayRun.begin(), g_wayRun.end()); }
             if (g_printConsume) { std::printf("CONSUSE %llu %ld", (unsigned long long)sd, g_conFights.exchange(0)); for (auto& u : g_conUses) std::printf(" %ld", u.exchange(0)); std::printf("\n"); } }
         double m = 0; for (double x : js) m += x; m /= double(js.size()); double v = 0; for (double x : js) v += (x - m) * (x - m);
         const double se = js.size() > 1 ? std::sqrt(v / double(js.size() - 1) / double(js.size())) : -1.0;   // n=1 has no spread: print n/a
         char seb[32]; if (se < 0) std::snprintf(seb, sizeof seb, "n/a"); else std::snprintf(seb, sizeof seb, "%.2f", se);
-        std::printf("HEADLINE  J mean=%.2f  se=%s  n=%zu seeds  fights=%d per scenario  covers=%s  mode=%s  stealth=%s%s  t2=%s\n", m, seb, js.size(), hf, ObjectiveCovers().c_str(), g_tableMode ? "table" : "iaus", StealthName(), WorldTag("  ").c_str(), T2Name().c_str()); return 0; }
+        std::printf("HEADLINE  J mean=%.2f  se=%s  n=%zu seeds  fights=%d per scenario  covers=%s  mode=%s  stealth=%s%s  t2=%s\n", m, seb, js.size(), hf, ObjectiveCovers().c_str(), g_tableMode ? "table" : "iaus", StealthName(), WorldTag("  ").c_str(), T2Name().c_str()); if (g_foeMix) PrintWays(ways, g_wayWeight); return 0; }
     Results R; R.list = D.name; R.seed = seed; R.fights = fights; R.mode = g_tableMode ? "table" : "iaus"; R.stealth = StealthName(); R.sneakProfile = sneakProfile;
     g_objEstimates = estimates; g_objScrollRoad = scrollRoad;
     if (!noJson && opt.empty() && headlineOracle > 0) {   // the oracle on the first fights of the same seeds
         g_oracleMode = true; g_oc = oc; R.oracleJ = Objective(D, allClasses, seed, headlineOracle, threads, &R.oracleJScen, &R.oracleJNat); g_oracleMode = false; R.hasOracleJ = true; R.oracleFights = headlineOracle; R.oracleCovers = ObjectiveCovers();
         R.oracleOver = std::string("rollout oracle (") + OracleDesc(oc) + ", " + (oc.ext ? "extended" : "catalogue") + " actions) planning over " + (g_tableMode ? "IAUS (table mode is not planned over)" : estimates ? "IAUS with estimates" : "IAUS as on main") + (sets.empty() ? "" : " + --set");
         std::printf("HEADLINE  ORACLE J=%.2f (scenarios %.2f, natural %.2f)  %d fights per scenario, %d per class natural  covers=%s  [%s]\n", R.oracleJ, R.oracleJScen, R.oracleJNat, headlineOracle, std::max(1, headlineOracle / 2), ObjectiveCovers().c_str(), R.oracleOver.c_str()); }
-    if (!noJson && opt.empty()) { R.jVal = Objective(D, allClasses, seed, hf, threads, &R.jScen, &R.jNat); R.hasJ = true; R.jFights = hf; R.jCovers = ObjectiveCovers(); std::printf("HEADLINE  J=%.2f (scenarios %.2f, natural %.2f)  fights=%d per scenario  mode=%s  covers=%s  stealth=%s\n", R.jVal, R.jScen, R.jNat, hf, R.mode.c_str(), R.jCovers.c_str(), StealthName()); } R.label = sets.empty() ? label : label + " [--set " + sets + "]";
+    if (!noJson && opt.empty()) { R.jVal = Objective(D, allClasses, seed, hf, threads, &R.jScen, &R.jNat); R.hasJ = true; R.jFights = hf; R.jCovers = ObjectiveCovers(); std::printf("HEADLINE  J=%.2f (scenarios %.2f, natural %.2f)  fights=%d per scenario  mode=%s  covers=%s  stealth=%s\n", R.jVal, R.jScen, R.jNat, hf, R.mode.c_str(), R.jCovers.c_str(), StealthName()); if (g_foeMix) { R.ways = WayResults(g_wayRun, g_wayWeight); PrintWays(g_wayRun, g_wayWeight); } } R.label = sets.empty() ? label : label + " [--set " + sets + "]";
     if (!scenario.empty()) {
         std::printf("IAUS SIM %s  list=%s  seed=%llu  scenario=%s  oracle=%d (%s)\n", g_v3.Any() ? "v3" : "v2", D.name.c_str(), (unsigned long long)seed, scenario.c_str(), int(oracle), OracleDesc(oc).c_str());
         if (oracle) { R.oracleKind = std::string(oc.ext ? "rollout over IAUS, class-bound extended action set" : "rollout over IAUS, catalogue actions") + "; " + OracleDesc(oc); R.oracleK = OracleKOf(oc); R.oracleH = oc.H; }
