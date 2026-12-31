@@ -101,7 +101,7 @@ namespace MoveCheck {
     inline void Moved(Window& w, std::ptrdiff_t d) {
         MovePtr(w.v.verts, d); MovePtr(w.v.tris, d); MovePtr(w.v.doors, d); MovePtr(w.v.walls, d); MovePtr(w.v.weak, d); MovePtr(w.v.walk, d);
         MovePtr(w.v.grid.triStart, d); MovePtr(w.v.grid.triItems, d); MovePtr(w.v.grid.wallStart, d); MovePtr(w.v.grid.wallItems, d);
-        MovePtr(w.v.cen, d); MovePtr(w.v.in, d); MovePtr(w.v.out, d); MovePtr(w.v.wallVert, d);
+        MovePtr(w.v.cen, d); MovePtr(w.v.in, d); MovePtr(w.v.out, d); MovePtr(w.v.wallVert, d); MovePtr(w.v.solids.nodes, d); MovePtr(w.v.solids.rows, d);
         w.t.curve = reinterpret_cast<const Curve*>(reinterpret_cast<std::uintptr_t>(w.t.curve) + static_cast<std::uintptr_t>(d));
         MovePtr(w.profiles.rows, d); MovePtr(w.image, d); MovePtr(w.answers, d); MovePtr(w.light, d);
     }
@@ -134,7 +134,7 @@ namespace MoveCheck {
             Window w; w.v = v; w.caps = caps; w.t = t;
             w.v.verts = Put(v.verts); w.v.tris = Put(v.tris); w.v.doors = Put(v.doors); w.v.walls = Put(v.walls); w.v.weak = Put(v.weak); w.v.walk = Put(v.walk);
             w.v.grid.triStart = Put(v.grid.triStart); w.v.grid.triItems = Put(v.grid.triItems); w.v.grid.wallStart = Put(v.grid.wallStart); w.v.grid.wallItems = Put(v.grid.wallItems);
-            w.v.cen = Put(v.cen); w.v.in = Put(v.in); w.v.out = Put(v.out); w.v.wallVert = Put(v.wallVert);
+            w.v.cen = Put(v.cen); w.v.in = Put(v.in); w.v.out = Put(v.out); w.v.wallVert = Put(v.wallVert); w.v.solids.nodes = Put(v.solids.nodes); w.v.solids.rows = Put(v.solids.rows);
             w.t.curve = reinterpret_cast<const Curve*>(Keep(t.curve, sizeof(Curve) * kCons)); w.image = Image(before); return w;
         }
         void Finish(Window w, const Kernel::ScoreProfile* of, const std::vector<MV::RayAnswer>& answers, const std::vector<MV::LightAt>& light) {

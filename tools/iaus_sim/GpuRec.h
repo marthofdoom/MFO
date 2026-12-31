@@ -90,9 +90,9 @@ namespace Sim::GpuRec {
                 W0::WorldHead h; h.specs = static_cast<int>(specs.size()); h.spells = static_cast<int>(spells.size()); h.bodies = static_cast<int>(bodies.size()); h.fights = static_cast<int>(fights.size()); h.places = static_cast<int>(placeList.size()); h.rules = rules;
                 std::fwrite(&h, sizeof h, 1, f); std::fwrite(specs.data(), sizeof specs[0], specs.size(), f); std::fwrite(spells.data(), sizeof(W0::SpellR), spells.size(), f); std::fwrite(bodies.data(), sizeof bodies[0], bodies.size(), f); std::fwrite(fights.data(), sizeof fights[0], fights.size(), f);
                 for (const SimEnv* e : placeList) { std::vector<EQ::Door> doors = e->doors0; for (EQ::Door& d : doors) if (d.state == EQ::DoorState::Closed) d.state = EQ::DoorState::Open;   // the slice opens no doors: every door that can be opened stands open
-                    const EQ::View v = e->View(doors, 1); const EQ::ViewK k = EQ::KernelViewOf(v); W0::PlaceR p; p.x0 = k.grid.x0; p.y0 = k.grid.y0; p.cell = k.grid.cell; p.nx = k.grid.nx; p.ny = k.grid.ny; p.interior = k.interior; p.crossCap = k.crossCap;
+                    EQ::View v = e->View(doors, 1); if (!g_sightT.solids) v.solids = nullptr; const EQ::ViewK k = EQ::KernelViewOf(v); W0::PlaceR p; p.x0 = k.grid.x0; p.y0 = k.grid.y0; p.cell = k.grid.cell; p.nx = k.grid.nx; p.ny = k.grid.ny; p.interior = k.interior; p.crossCap = k.crossCap;
                     int i = 0; const auto n = [&](const auto& s) { p.n[i++] = s.count; }; const auto w = [&](const auto& s) { std::fwrite(s.data, sizeof(*s.data), static_cast<std::size_t>(s.count), f); };
-                    const auto all = [&](auto&& g) { g(k.verts); g(k.tris); g(k.doors); g(k.walls); g(k.weak); g(k.walk); g(k.grid.triStart); g(k.grid.triItems); g(k.grid.wallStart); g(k.grid.wallItems); };
+                    const auto all = [&](auto&& g) { g(k.verts); g(k.tris); g(k.doors); g(k.walls); g(k.weak); g(k.walk); g(k.grid.triStart); g(k.grid.triItems); g(k.grid.wallStart); g(k.grid.wallItems); g(k.solids.nodes); g(k.solids.rows); };
                     all(n); std::fwrite(&p, sizeof p, 1, f); all(w); }
                 std::fclose(f); std::fprintf(stderr, "GPUREC fights %zu places %zu specs %zu spells %zu bodies %zu\n", fights.size(), placeList.size(), specs.size(), spells.size(), bodies.size()); }
         }

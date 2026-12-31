@@ -218,5 +218,5 @@ namespace B3S {
     struct AwayOut { float x = 0, y = 0, z = 0; i32 tri = -1, have = 0; };
     struct HideIn { i32 place, row0, n, me, tg; float leash; u32 bits; };                    // bits: 1 flee, 2 a hidden step toward tg, 4 a bow's step
     struct HideOut { float x = 0, y = 0; i32 have = 0; };
-    struct StepHead { char magic[8] = { 'B', '3', 'S', 'T', 'E', 'P', '0', '1' }; i32 rows = 0, bodies = 0, chooses = 0, spells = 0, tallies = 0, bursts = 0, samples = 0, aways = 0, hides = 0, places = 0; i64 ticks = 0; Par par{}; };
+    struct StepHead { char magic[8] = { 'B', '3', 'S', 'T', 'E', 'P', '0', '2' }; i32 rows = 0, bodies = 0, chooses = 0, spells = 0, tallies = 0, bursts = 0, samples = 0, aways = 0, hides = 0, places = 0; i64 ticks = 0; Par par{}; };
 }

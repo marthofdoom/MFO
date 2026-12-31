@@ -3,7 +3,7 @@
 #include "gpu/w0/World.h"
 #include <vector>
 namespace W0 {
-    struct HostPlace { std::vector<EQ::Vec3> verts; std::vector<EQ::Tri> tris; std::vector<EQ::Door> doors; std::vector<EQ::Wall> walls; std::vector<u32> weak, walk, triStart, triItems, wallStart, wallItems; PlaceR r; std::vector<u16> dist; std::vector<u32> sight; std::vector<float> cen, step; std::vector<i32> nb; std::vector<WallF> wf; std::vector<TriF> tf; std::vector<MeshF> mf; std::vector<u32> hop; std::vector<ExitF> exit; int shut = 0; float unit = 1; PlaceK View() const; };
+    struct HostPlace { std::vector<EQ::Vec3> verts; std::vector<EQ::Tri> tris; std::vector<EQ::Door> doors; std::vector<EQ::Wall> walls; std::vector<u32> weak, walk, triStart, triItems, wallStart, wallItems; std::vector<EQ::SolidNode> solidNodes; std::vector<EQ::SolidRow> solidRows; PlaceR r; std::vector<u16> dist; std::vector<u32> sight; std::vector<float> cen, step; std::vector<i32> nb; std::vector<WallF> wf; std::vector<TriF> tf; std::vector<MeshF> mf; std::vector<u32> hop; std::vector<ExitF> exit; int shut = 0; float unit = 1; PlaceK View() const; };
     struct RunTimes { double ms = 0, stage[gCount] = {}, wall = 0, longest = 0; long launches = 0; double seen[gCount] = {}; };   // seen: lanes that had work, a tick
     struct Pair { i32 place, a, b; float x, y, z, X, Y, Z; };                                                                    // a route or ray question
     int  DevTables(const Tables& t, int nSpecs, int nSpells, int nBodies, const std::vector<HostPlace>& places);

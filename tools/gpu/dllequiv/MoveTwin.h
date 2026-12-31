@@ -52,7 +52,7 @@ namespace MoveTwin {
     template <class S, class T, std::size_t N> MFO_HD inline void W(S& s, const std::array<T, N>& a) { for (const T& x : a) W(s, x); }
     template <class S> MFO_HD inline void W(S& s, const RankedAction& a) { Ws(s, a.family, a.scrollOf, a.form, a.target, a.score, a.reach, a.melee, a.sight, a.moveOnly); }
     template <class S> MFO_HD inline void W(S& s, const Env::Walker& w) { Ws(s, w.radius, w.opensDoors, w.unlocks, w.large, w.drops, w.maxDrop); }
-    template <class S> MFO_HD inline void W(S& s, const Env::SightTuning& t) { Ws(s, t.gapU, t.gapExteriorU, t.wallH, t.wallBelow, t.stepH, t.probeU, t.cliffMaxH, t.terrain, t.walls); }
+    template <class S, class T> requires std::is_same_v<T, Env::SightTuning> MFO_HD inline void W(S& s, const T& t) { Ws(s, t.gapU, t.gapExteriorU, t.wallH, t.wallBelow, t.stepH, t.probeU, t.cliffMaxH, t.terrain, t.walls); if constexpr (requires { t.solids; }) if (t.solids) W(s, 7); }   // the base tree of RC-S3 has no such switch: off adds no word
     template <class S> MFO_HD inline void W(S& s, const MV::RoadCaps& c) { Ws(s, c.point, c.hold, c.pin, c.facing, c.gait, c.strict, c.kite, c.disengage); }
     template <class S> MFO_HD inline void W(S& s, const MV::Spot& p) { Ws(s, p.key, p.p, p.tri, p.kinds, p.portals, p.exits); }
     template <class S> MFO_HD inline void W(S& s, const MV::PairFact& f) { Ws(s, f.sees, f.t, f.actorTri, f.actorAt, f.spotAt); }

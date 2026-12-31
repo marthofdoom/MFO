@@ -114,7 +114,7 @@ namespace B3 {
     inline constexpr int kList = 1536, kChunk = 128;
     struct GenIn { i32 w; u16 m; u8 a, k; };
     struct GenO { u32 key[3]; i32 rank[3]; u16 n, flag; u16 tested, looked; };   // flag 1: more points than the list holds, 2: a ray met more walls than a lane holds, 4: a kind left to the processor
-    struct GenS { u32 q[kList]; u32 sorted[64]; float ct[32][kC]; i32 n, sure; u32 pass, flag; };
+    struct GenS { u32 q[kList]; u32 sorted[64]; float ct[32][kRayMem]; i32 n, sure; u32 pass, flag; };
     MFO_HD inline int LowBit(u32 b) { int i = 0; while (!(b >> i & 1u)) ++i; return i; }
     MFO_HD inline u32 PackQ(i32 q, u32 key) { q = K::Min(65535 + 65535, (std::max)(q, -1000) + 1000); return static_cast<u32>(q) << 15 | key; }   // (rank, key) in one number: 17 and 15 bits
     template <class G> MFO_HD inline bool RankOf(SpotKind k, const G& g, const PlaceD& pl, const MV::Cand& c, float& r) {

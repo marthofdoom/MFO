@@ -5377,6 +5377,7 @@ CODE DONE on `feat/foe-watch` (2026-12-24), field pending: the line of `foe.watc
 
 ### MFO-B1165 SEV-3 (review-player-counts.md F5, against 04558c26) the GPU replicas are behind the kernel. BEFORE their next use
 `tools/gpu/dense`, `tools/gpu/w1`, `tools/gpu/dllequiv` (`plant.sh:255` still plants `in.onAlly`, `plant.sh:39` `a_f.onAlly`; `fuzz.cpp:660` sets `f.onPlayer`, `f.onAlly`, `f.playerTarget`) read the old names and the old rules (focus, top-five cut with the own attacker's place, the taunt's `playerTtl`, the dying player's relevance and places: `FoeIn::onDyingPlayer`). Port them, then run `check`.
+PARTLY DONE (RC-S3, 2026-12-30): `dllequiv` builds again (the FoeIn names in `fuzz.cpp` and the two plants). Its FoeIn draws of the new members, `dense` and `w1` are open as before.
 
 ### MFO-B1166 SEV-4 (review-player-counts.md "Tables", against 04558c26) `knight:0.7.a=1.0` changed its meaning
 Reviewer: "only knight:0.7.a=1.0 changes meaning (0.7 floor off = indifferent to every companion's target)." It was searched when slot 7 was the player's target. Search it again in a later round.
@@ -5595,14 +5596,19 @@ Fix: remember where the flight began. After the flee distance (2048 inside, 4096
 
 ## RC-S2: the solid collision in the place files (raised against 40b2b15c, Opus review 2026-12-30; F1, F4, F5, F8, F14 and the navcheck command fixed in 259e5939)
 
+### MFO-B1227 SEV-4 (RC-S3's own finding, 2026-12-30, against eb4d8e56) raycheck: rare long launches of a single route. BEFORE the card's next route work
+Over the 14 solids places `tools/gpu/raycheck` gives 0 differences in every run, but its verdict is often FAIL for the 60 ms limit of one route alone: a few of 61,500 such launches take 60 to 450 ms. Main's build on the same places, runs alternating: longest 48 and 49 ms, no repeat (2 of 2 runs pass). This branch: 1 of 2 passes in its last form, 3 and 4 repeats. The route search's text is not changed and its mean time is the same within 1 %. RULED OUT: the kernel's private memory (72 bytes, as on main, and the spikes stay), the solids kinds in the same kernel (they have their own now). NOT CHECKED: the solids' rows on the card (up to 55 MB a place), the larger ViewK among the kernel's arguments, the pause while the host builds the tree. The next cheap check: this build on places WITHOUT solid sections. The route kernels of `b3` keep their private memory and are not known to be touched.
+
 ### MFO-B1213 SEV-2 doors of the simulator's places stand beside their doorways (tools/iaus_sim/Env.h:255-260). BEFORE ROUND 2, with RC-S4
 "In-cell doors are built from REFS boundsMin/Max, which use the wrong matrix. A door's origin is its hinge, so a door turned by 90 degrees lands on the other side of its hinge. RAN: 348 plain doors in the 126 places; 74 of them, in 30 places, sit more than 32 u wrong, median 101 u: about one door width beside the doorway. They start CLOSED, so they block sight and way at the wrong spot and leave the doorway open. Fix without touching REFS bytes: in Env.h turn the offset (box middle - ref position) by -2 * rot[2], clockwise back; the box size does not change for an upright door. Bind it to the `--ship game` side so that legacy baselines stay."
+CHECKED (RC-S3, 2026-12-30): 102 plain doors of 14 places, a look through each opening against the real shapes: 9 blocked as the boxes stand, 6 with the box turned back by -2 * rot[2]; those six are one kind, the hatches of Riften's market stalls (the look meets the counter). The fix's direction is right.
 
 ### MFO-B1214 SEV-3 six Vanilla places whose navmesh does not lie on the world. BEFORE the solids are switched on (RC-S4)
 "Harmless while the navmesh was its own terrain. With solids + LAND the fighters stand in the air or under the ground, and every ray there is nonsense. Fix: RC-S3/S4 replace the five, or the loader refuses a place with under ~80 % floor." `envextract.py navcheck` names them (limit 85 %). Proposed replacements: 00003C_-23_-19 -> Dawnguard-001408_1_5; 00003C_-42_-10 -> 00003C_10_-7; 00003C_45_-33 -> 00003C_41_6; 000BB5_-6_-5 -> Dragonborn-000800_14_14; held out: 00003C_32_-33 -> 00003C_-47_7; 094B35_1_-2 -> 00003C_46_20.
 
 ### MFO-B1215 SEV-3 terrain of worlds that use their parent's land (Riften x3, Solitude). RC-S3 / S4, in code
 "their LAND rows must be ignored (README says so), and the parent's terrain is not in the file. A ray under the city reads clear. RC-S3 needs the rule in code; none exists in tools/ today."
+DONE for the kernel (RC-S3, 2026-12-30): `SolidLandCell::parentLand`, `Env::BuildSolids` leaves such a cell out; harness row and plant. The loader of RC-S4 must fill the flag (pattern: `tools/gpu/raycheck/SolidPlace.h`). The parent's terrain is still not in the file: a ray under the city reads clear.
 
 ### MFO-B1216 SEV-4 collision marker boxes and scaled nodes. RC-P1 DECIDES
 "F7 CollisionMarker boxes (STAT 0x21, XPRM + XTRI, no model): counted as noModel. The game's cover ray stops on those with a listed layer. RC-P1 must name them; if the census shows them, scan XTRI + XPRM." "F9 scaled nodes: 98 instances in the library carry the note 'scaled node over a body' (Tuxborn 87, LoreRim 11)."
@@ -5640,3 +5646,14 @@ Fix: remember where the flight began. After the flee distance (2048 inside, 4096
 
 ### MFO-B1226 SEV-5 two small points of the direct road. WITH B1224
 "F5 NoteUnanimatedRoadWhy / NoteOocDirectHeal print "UNANIMATED road" / "INSTANT road" for a cast then refused. Throttled (30 s per caster+spell+road), so misleading, not spam. Move the refusal one line up." "F6 "Skipped when the caster is gone" (release comments) is true only for an unresolvable form: an unloaded or dead caster still settles, now with the unused rest too. Harmless, older."
+
+## RC-S3, the ray against the real shapes (raised against a38d9945, Opus review 2026-12-30, `_agentlogs/mfo/review-rc-s3.md`; merged with the switch off, F1 and F2 fixed before the merge; its own card finding is MFO-B1227 above)
+
+### MFO-B1228 SEV-3 the 48 u end margin ignores walls close to the target (KSolids.h HitsRow; Env.h:70 targetMargin, MoveWorld.h:142, EnvWorld.h:70 / :106, KSpots.h:234). BEFORE the solids are switched on (RC-S4)
+"A wall or low cover within 48 u of the man is ignored, so a man pressed against thin cover is seen, shot at and burnt through it. The game's hide search PointSeenNow and the census have NO margin. RAN, same 3000 census rays: margin 0 -> 3 game-blocked rays read clear; margin 48 (what the sim asks) -> 23. Random hidden spots, cover <= 60 u in front of him: 1.5 to 6.9 % read as seen (4 places). The margin's reason (the target's own capsule, EnvQuery.h:121) does not exist against static shapes." DECIDED (coordinator, 2026-12-30): margin 0 for the solids, the mesh keeps its own.
+
+### MFO-B1229 SEV-4 looks slip through hairlines (KSolids.h HitsRow). BEFORE the solids are switched on (RC-S4)
+"(a) q::SegTri has no edge tolerance: rays aimed EXACTLY at shared edges / corners of closed bodies leak 0.1 to 17 %. (b) Kit pieces stand 0.005 to 0.02 u apart in the file: 46 of 272,314 looks from one storey to the next in Vanilla 016BD8 pass between two floor pieces. solidcheck cannot see it: kEdge 0.05 counts both answers as right. FIX: an edge tolerance of about 0.02 to 0.05 u in HitsRow (own copy of the test, SegTri is the mesh's golden), with one row on a shared edge and one on a 0.01 u gap."
+
+### MFO-B1230 SEV-5 small points of the solids. WITH RC-S4
+"F5 EnvQuery.cpp:203-209 BuildSolids: corners beyond about 1e38 make a centre infinite: crash (ASAN) instead of the promised refusal. Not reachable with game data. FIX: refuse |coordinate| > 1e7." "F6 EnvQuery.cpp:108 "every row in one leaf's range" is not checked by Invalid. w0/World.h:81-82 SeesSolid drops `k.full` (a cut walk reads as "seen", silently; B3::RayFlat reports it): not reachable with the builder's trees. MAP and plan say wallH is not read: a closed non-leaf door still reads it (KEnv.h says it right). solidcheck prints open storeys / shut doorways without a gate."

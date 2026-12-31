@@ -50,6 +50,7 @@
 
 int MoveRows(const char* a_golden, bool a_write);   // move_rows.cpp: the movement pass (S1)
 int GearRows();                                     // gear_rows.cpp: the gear judge (EQ-2)
+int SolidRows();                                    // solid_rows.cpp: the ray against a place's real shapes (RC-S3)
 
 using namespace MFO::Iaus;
 
@@ -6250,6 +6251,7 @@ int main() {
     CostCapRows();
     g_failed += MoveRows(MOVE_GOLDEN, false);
     g_failed += GearRows();
+    g_failed += SolidRows();
     std::printf("\n%d check(s) failed\n", g_failed);
     return g_failed;
 }

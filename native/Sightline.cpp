@@ -5,6 +5,7 @@
 #include "Runtime.h"   // G1: Runtime::Known(), the exact-build gate
 #include "Followers.h"   // TeammateInFireLine walks the maintained party list
 #include "apmf/APMFBridge.h"   // LosOf: Harbinger's own line of sight (ABI v18) answers Basis::Own
+#include "iaus/kernel/KSolids.h"   // kSightLayers: the one table of the layers that stop a look
 #include <limits>        // SegDist's +inf sentinel -- NOT in the PCH (the v1.0.8/9 CI lesson)
 
 namespace MFO::Sightline {
@@ -338,10 +339,13 @@ namespace MFO::Sightline {
     // Card G3 (Concealment.cpp). MAIN THREAD ONLY. The picks are CustomRay's: the same filter, the same world lock.
     namespace {
         // What stops MFO's own point rays (the reason for each layer: PointSeenNow's comment). One list for PointSeenNow and GroundAtNow.
-        constexpr std::uint64_t kCover =
-            (1ull << static_cast<int>(RE::COL_LAYER::kStatic)) | (1ull << static_cast<int>(RE::COL_LAYER::kAnimStatic)) |
-            (1ull << static_cast<int>(RE::COL_LAYER::kTrees)) | (1ull << static_cast<int>(RE::COL_LAYER::kProps)) |
-            (1ull << static_cast<int>(RE::COL_LAYER::kTerrain)) | (1ull << static_cast<int>(RE::COL_LAYER::kGround));
+        // The numbers stand in ONE table that the kernel's ray over a place's real shapes reads too (iaus/kernel/KSolids.h kSightLayers); here they are held to their names.
+        constexpr std::uint64_t kCover = Iaus::Env::SightLayerBits();
+        static_assert(kCover == ((1ull << static_cast<int>(RE::COL_LAYER::kStatic)) | (1ull << static_cast<int>(RE::COL_LAYER::kAnimStatic)) |
+                                 (1ull << static_cast<int>(RE::COL_LAYER::kTrees)) | (1ull << static_cast<int>(RE::COL_LAYER::kProps)) |
+                                 (1ull << static_cast<int>(RE::COL_LAYER::kTerrain)) | (1ull << static_cast<int>(RE::COL_LAYER::kGround))) &&
+                          Iaus::Env::kLandLayer == static_cast<std::uint8_t>(RE::COL_LAYER::kTerrain),
+                      "kSightLayers is not the list of layers named here");
         constexpr std::int8_t kBroadPhasePhantom = 2;   // hkpWorldObject::BroadPhaseType (Harbinger core/Sightline.cpp:276)
     }
 

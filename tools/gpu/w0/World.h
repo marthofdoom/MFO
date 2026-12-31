@@ -27,7 +27,7 @@ namespace W0 {
     struct TriF { float zlo, zhi, ax, ay, az, e1x, e1y, e1z, e2x, e2y, e2z, up; };                              // up = the sign of its normal's z
     struct MeshF { EQ::Vec3 p[3]; i32 nb[3]; };                                                                // nb: -1 no way, bit 30 = no large creature beyond
     struct ExitF { u16 dist, tri; };                                                                           // from a triangle's middle in one of 16 directions: how far (0.01 u .. 320 u), where it ends
-    struct PlaceK { const WallF* wf = nullptr; const TriF* tf = nullptr; const MeshF* mf = nullptr; const u32* hop = nullptr; const ExitF* exit = nullptr; i32 shut = 0; EQ::ViewK v; const u16* dist = nullptr; const u32* sight = nullptr; const float* cen = nullptr; const i32* nb = nullptr; const float* step = nullptr; float unit = 1; i32 n = 0; };
+    struct PlaceK { const WallF* wf = nullptr; const TriF* tf = nullptr; const MeshF* mf = nullptr; const u32* hop = nullptr; const ExitF* exit = nullptr; i32 shut = 0, solid = 0; /* solid: the place came with its real shapes, and a look asks them */ EQ::ViewK v; const u16* dist = nullptr; const u32* sight = nullptr; const float* cen = nullptr; const i32* nb = nullptr; const float* step = nullptr; float unit = 1; i32 n = 0; };
     struct Event { u8 type = 0; i8 to = -1; i8 spell = -1; u8 flags = 0; float mag = 0; };                    // type: 1 swing 2 power 3 bash 4 arrow 5 spell 6 heal; flags 1 = recoiled off a guard (the victim's answer)
     struct Fx { i32 until = 0; float v = 0; };                                                                 // the kind is the slot: 0, 1 harm over time, 2, 3 heal over time
     struct ShotS { i32 at = 0; i8 to = -1, spell = -1; u16 pad = 0; float x = 0, y = 0; };
@@ -72,14 +72,17 @@ namespace W0 {
 
     // ── geometry ──
     inline constexpr int kCross = 24;
-    MFO_HD inline bool RayClear(const EQ::ViewK& v, const EQ::Vec3& a, const EQ::Vec3& b, bool& bad) {
-        EQ::WallCross cross[kCross]; EQ::ScratchK sc; sc.cross = MFO::Kern::SpanVec<EQ::WallCross>(cross, kCross); EQ::Sight out; if (!EQ::q::TryCastRay(v, a, b, sc, out, EQ::kSightTuning, kMargin)) bad = true; return out.clear;
+    MFO_HD inline bool RayClear(const EQ::ViewK& v, const EQ::Vec3& a, const EQ::Vec3& b, bool& bad, bool solid = false) {
+        EQ::WallCross cross[kCross]; EQ::ScratchK sc; sc.cross = MFO::Kern::SpanVec<EQ::WallCross>(cross, kCross); EQ::Sight out; EQ::SightTuning t = EQ::kSightTuning; t.solids = solid; if (!EQ::q::TryCastRay(v, a, b, sc, out, t, kMargin)) bad = true; return out.clear;
     }
-    MFO_HD inline bool SeesPoint(const EQ::ViewK& v, const EQ::Vec3& eye, float x, float y, float z) {   // EnvSeesPoint: feet, torso, head
-        bool bad = false; for (int h = 0; h < 3; ++h) { const EQ::Vec3 to{ x, y, z + (h == 0 ? 16.0f : h == 1 ? 66.0f : 108.0f) }; const float dx = to.x - eye.x, dy = to.y - eye.y, dz = to.z - eye.z; if (K::Sqrt(dx * dx + dy * dy + dz * dz) <= kMargin || RayClear(v, eye, to, bad)) return true; } return false; }
+    MFO_HD inline bool SeesPoint(const EQ::ViewK& v, const EQ::Vec3& eye, float x, float y, float z, bool solid = false) {   // EnvSeesPoint: feet, torso, head
+        bool bad = false; for (int h = 0; h < 3; ++h) { const EQ::Vec3 to{ x, y, z + (h == 0 ? 16.0f : h == 1 ? 66.0f : 108.0f) }; const float dx = to.x - eye.x, dy = to.y - eye.y, dz = to.z - eye.z; if (K::Sqrt(dx * dx + dy * dy + dz * dz) <= kMargin || RayClear(v, eye, to, bad, solid)) return true; } return false; }
+    // The same against the real shapes alone (no shut door in the place): is ANYTHING in the way, not what comes first
+    MFO_HD inline bool SeesSolid(const EQ::ViewK& v, const EQ::Vec3& eye, float x, float y, float z) {
+        EQ::SolidStack k; for (int h = 0; h < 3; ++h) { const EQ::Vec3 to{ x, y, z + (h == 0 ? 16.0f : h == 1 ? 66.0f : 108.0f) }; const float dx = to.x - eye.x, dy = to.y - eye.y, dz = to.z - eye.z, l = K::Sqrt(dx * dx + dy * dy + dz * dz); if (l <= kMargin || !EQ::AnySolid(v.solids, eye, to, l > 1e-3f ? 1.0f - kMargin / l : 1.0f, k)) return true; } return false; }
     // The same three rays as ONE walk over the cells: they share their x, y line, so a wall's t and u are worked out once and only the heights differ. A bit a ray. Same answer.
     MFO_HD inline bool SeesFlat(const PlaceK& p, const EQ::Vec3& eye, float x, float y, float z) {
-        if (p.shut) return SeesPoint(p.v, eye, x, y, z); const auto& g = p.v.grid; const float dx = x - eye.x, dy = y - eye.y, len2d = K::Hypot(dx, dy); float dz[3], tEnd[3], zlo[3], zhi[3], tMax = -1e30f, lo = 1e30f, hi = -1e30f; u32 open = 7;
+        if (p.shut) return SeesPoint(p.v, eye, x, y, z, p.solid != 0); if (p.solid) return SeesSolid(p.v, eye, x, y, z); const auto& g = p.v.grid; const float dx = x - eye.x, dy = y - eye.y, len2d = K::Hypot(dx, dy); float dz[3], tEnd[3], zlo[3], zhi[3], tMax = -1e30f, lo = 1e30f, hi = -1e30f; u32 open = 7;
         for (int h = 0; h < 3; ++h) { const float tz = z + (h == 0 ? 16.0f : h == 1 ? 66.0f : 108.0f); dz[h] = tz - eye.z; const float l = K::Sqrt(dx * dx + dy * dy + dz[h] * dz[h]); if (l <= kMargin) return true; tEnd[h] = l > 1e-3f ? 1.0f - kMargin / l : 1.0f; tMax = (std::max)(tMax, tEnd[h]); zlo[h] = K::Min(eye.z, tz) - 1.0f; zhi[h] = (std::max)(eye.z, tz) + 1.0f; lo = K::Min(lo, zlo[h]); hi = (std::max)(hi, zhi[h]); }
         if (g.nx <= 0) return true; using EQ::q::Cross2;
         if (len2d > 1e-3f && !p.v.walls.empty()) {
@@ -107,7 +110,7 @@ namespace W0 {
             if (n < 0 || (who.large && (n >> 30 & 1))) { te = (std::max)(tc, bt - back); w.hitTri = cur; w.hitEdge = static_cast<std::int8_t>(bk); break; } cur = n & 0x3fffffff; tc = te = bt; seam = true; }
         w.tri = cur; w.reached = got; if (got) { w.end.x = b.x; w.end.y = b.y; } else { w.end.x = a.x + dx * te; w.end.y = a.y + dy * te; } w.end.z = EQ::q::PlaneZ(p.mf[cur].p[0], p.mf[cur].p[1], p.mf[cur].p[2], w.end.x, w.end.y); if (seam) EQ::q::OntoTri(p.v, w); return w; }
     MFO_HD inline int SightOf(const PlaceK& p, int a, int b) { const u64 at = static_cast<u64>(a) * static_cast<u64>(p.n) + static_cast<u64>(b); return static_cast<int>((p.sight[at >> 4] >> ((at & 15u) * 2u)) & 3u); }   // 0 never 1 always 2 ask
-    MFO_HD inline bool SeesFrom(const Ctx& c, const EQ::Vec3& eye, float x, float y, float z) { const PlaceK& p = PlaceOf(c); return (OptOf(c.T) & oFlatRay) ? SeesFlat(p, eye, x, y, z) : SeesPoint(p.v, eye, x, y, z); }
+    MFO_HD inline bool SeesFrom(const Ctx& c, const EQ::Vec3& eye, float x, float y, float z) { const PlaceK& p = PlaceOf(c); return (OptOf(c.T) & oFlatRay) ? SeesFlat(p, eye, x, y, z) : SeesPoint(p.v, eye, x, y, z, p.solid != 0); }
     MFO_HD inline EQ::Walk WalkOf(const Ctx& c, int tri, const EQ::Vec3& a, const EQ::Vec3& b, const EQ::Walker& who) { const PlaceK& p = PlaceOf(c); return (OptOf(c.T) & oFlatWalk) ? WalkFlat(p, tri, a, b, who) : EQ::q::WalkLine(p.v, tri, a, b, who); }
     MFO_HD inline bool SeesNow(const Ctx& c, int o) {   // the ray itself
         return SeesFrom(c, { c.s.x[c.i], c.s.y[c.i], c.s.z[c.i] + kEye }, c.s.x[o], c.s.y[o], c.s.z[o]); }
