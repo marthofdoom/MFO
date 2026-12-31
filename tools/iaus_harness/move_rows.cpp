@@ -191,6 +191,24 @@ namespace {
         Decision d; d.ranked = { { 0, 0.9f, 0.9f, 1, false }, { 2, 0.8f, 0.8f, 1, false }, { 1, 0.5f, 0.4f, 1, true }, { 3, 0.2f, 0.2f, 1, false } };
         std::array<RankedAction, 3> top; const auto n = TopRanked(d, cands, top);
         Row(n == 3 && top[0].family == Family::Attack && top[1].family == Family::CastOffense && top[2].family == Family::CastHeal && top[1].score == 0.9f, "TopRanked: the held action, then the next two of the ranking");
+        {   // K1: a sidestep is no action for a place (MFO-B1285): the pass never sees one, and it takes nobody's row
+            Candidate st; st.family = Family::Sidestep; st.target = 2; st.form = 3; std::vector<Candidate> with = cands; with.push_back(st); bool same = true, none = true, walks = false;
+            Candidate far; far.family = Family::CastHeal; far.target = 9; far.f.reach = 500.0f; far.f.recipientMissing = 0.8f; far.f.recipientHp = 0.2f; far.f.expHeal = 0.5f; const std::vector<Candidate> walk{ far }; const std::vector<MFO::Iaus::Sight> seen{ Sight::Visible }; const MFO::Iaus::Mind mind;
+            for (std::size_t at = 0; at <= d.ranked.size(); ++at) for (const bool running : { false, true }) {
+                Decision w = d, o = d; if (running) for (auto* q : { &w, &o }) for (auto& r : q->ranked) r.running = false;
+                w.ranked.insert(w.ranked.begin() + static_cast<std::ptrdiff_t>(at), { 4, 0.95f, 0.95f, 1, running });
+                for (const bool form : { false, true }) { std::array<RankedAction, 3> x, y; const auto get = [&](const Decision& q, std::array<RankedAction, 3>& out) { return form ? TopRanked(q, with, out, MFO::Iaus::MoveAsk{ walk, seen, mind, p, t }) : TopRanked(q, with, out); }; const auto nx = get(w, x), ny = get(o, y); same = same && nx == ny && nx == 3;
+                    for (std::size_t i = 0; i < nx; ++i) { same = same && x[i].family == y[i].family && x[i].target == y[i].target && x[i].score == y[i].score && x[i].moveOnly == y[i].moveOnly; none = none && x[i].family != Family::Sidestep; walks = walks || x[i].moveOnly; } } }
+            Row(same && none && walks, "TopRanked: a ranked sidestep, running or not, first or last: the rows are the ones without it (both forms)"); }
+        {   // ... and so no assignment and no order changes: an archer who holds in the open, and one behind a wall who has a firing spot
+            const auto room = Build(kRoom);
+            for (const bool wall : { false, true }) {
+                const auto run = [&](float score, bool running) { PartyPicture q; if (wall) q = RoomFight(); else { q.party = { Who(0x12, At(5, 6), {}) }; q.foes = { Bad(0x91, At(9, 6), 0x12) }; } q.caps.strict = true; for (auto& f : q.foes) { f.reach = 150.0f; f.speed = 300.0f; f.ranged = MFO::Iaus::Tri::No; }
+                    Candidate shot, side; shot.family = Family::Attack; shot.target = side.target = 0x91; shot.f.reach = 1800.0f; shot.f.sight = wall ? Sight::Occluded : Sight::Visible; side.family = Family::Sidestep; side.form = 3; const std::vector<Candidate> cs{ shot, side }; Decision e; if (score > 0.0f) e.ranked.push_back({ 1, score, score, 1, running }); e.ranked.push_back({ 0, 0.37f, 0.37f, 1, false });
+                    for (auto& m : q.party) if (m.id == 0x12) m.nTop = static_cast<std::uint8_t>(TopRanked(e, cs, m.top)); std::vector<Assignment> got; std::vector<MoveOrder> ord; for (int w = 0; w < 3; ++w) { got = Window(room, q, t).as; for (const auto& m : q.party) ord.push_back(m.order); } return std::pair{ got, ord }; };
+                const auto plain = run(0.0f, false); bool still = !plain.second.empty(), moves = false; for (const auto& o : plain.second) moves = moves || o.mode != MoveMode::Free;
+                for (const float sc : { 0.45f, 0.76f, 5.0f }) for (const bool r : { false, true }) { const auto w = run(sc, r); still = still && Same(w.first, plain.first) && w.second.size() == plain.second.size(); for (std::size_t i = 0; still && i < w.second.size(); ++i) still = w.second[i].Same(plain.second[i]) && w.second[i].gen == plain.second[i].gen; }
+                Row(still && moves, wall ? "a sidestep on top changes no assignment and no order: his firing spot stands" : "a sidestep on top changes no assignment and no order: his hold stands"); } }
     }
 
     void Behaviour() {
@@ -834,8 +852,7 @@ namespace {
             PartyPicture p; p.caps.strict = true; p.party = { Who(0x11, At(5, 6), {}) }; p.foes = { Bad(0x91, At(6, 6), 0x11) }; Member& w = p.party[0]; const auto on = [&](const RankedAction& a) { return HoldOffered(p, w, a, t); };
             const auto blade = Act(Family::Attack, 0x91, 0.8f, 150.0f, Sight::None, true), bow = Act(Family::Attack, 0x91, 0.8f, 1800.0f, Sight::Visible);
             Row(on(blade) && on(bow), "hold: offered for an action that works from here"); auto x = blade; x.reach = 100.0f; Row(!on(x), "... not out of reach"); x = bow; x.moveOnly = true; Row(!on(x), "... not for a move-only action"); x = bow; x.target = 0; Row(!on(x), "... not without a target");
-            Row(!on(Act(Family::Retreat, 0x91, 0.9f, 0.0f, Sight::None)), "... not for a movement"); bool pairs = false; for (std::size_t k = 0; k < MFO::Iaus::kSpotKindCount; ++k) pairs = pairs || (kSpotRules[k].gen && Pairs(static_cast<SpotKind>(k), Act(Family::Sidestep, 0x91, 0.9f, 0.0f, Sight::None)));
-            Row(!pairs && !on(Act(Family::Sidestep, 0x91, 0.9f, 0.0f, Sight::None)), "... nor for a sidestep, which is paired with no place the pass makes"); Row(!on(Act(Family::CastHeal, 0x11, 0.9f, 0.0f, Sight::None)), "... not for what he does to himself"); Row(!on(Act(Family::Attack, 0x99, 0.8f, 1800.0f, Sight::Visible)), "... not for a target that is not there");
+            Row(!on(Act(Family::Retreat, 0x91, 0.9f, 0.0f, Sight::None)), "... not for a movement"); Row(!on(Act(Family::CastHeal, 0x11, 0.9f, 0.0f, Sight::None)), "... not for what he does to himself"); Row(!on(Act(Family::Attack, 0x99, 0.8f, 1800.0f, Sight::Visible)), "... not for a target that is not there");
             auto sc = bow; sc.family = Family::Scroll; sc.scrollOf = Family::CastOffense; Row(on(sc), "... a scroll as the family it reads"); w.kinds &= ~KindBit(SpotKind::Hold); Row(!on(bow), "... not when his kinds leave it out"); w.kinds = 0xFFFFFFFFu; p.caps.strict = false; Row(!on(bow), "... not without the strict cap"); p.caps.strict = true;
             x = blade; x.reach = 100.0f; w.order.mode = MoveMode::Stand; w.order.p = w.p; w.order.leashR = 64.0f; Row(on(x), "... and while he holds, his leash is the play at the edge of the reach"); x.reach = 60.0f; Row(!on(x), "... no more than that");
             Row((SpotKindsFor(ClassGate{}) & KindBit(SpotKind::Hold)) && !(AllowedKinds(RoadCaps{}, t) & KindBit(SpotKind::Hold)), "every class may hold, the point road never does"); }

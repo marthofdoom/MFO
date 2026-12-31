@@ -289,6 +289,8 @@ struct SpellEntry {
         float handReach = -1.0f;            // its blow, centre to centre, both bodies in it. < 0 = not read
         float faceX = 0.0f, faceY = 0.0f;   // where it faces (unit). 0, 0 = not read
         Tri   sidestepMissed = Tri::Unknown;   // his last sidestep from this foe made it miss (Yes) or not (No), this fight. Unknown = none yet, or not read
+        float aimSec = kInf;                // seconds until its shot AT HIM leaves (bow, crossbow, staff, spell): 0 = it may leave now or is in the air, < 0 = read, and none is
+                                            // coming (a bow not drawn, a heal, a ward, somebody else in its line). +inf = not read: then `casting` alone says that one comes
         std::vector<std::pair<int, float>> resists;   // (resist actor value, its value) for the book's elements
         [[nodiscard]] float Resist(int a_av) const { return Kernel::ResistOf(resists, a_av); }   // the one text: kernel/KSnap.h (MFO-B1003)
     };
@@ -372,6 +374,8 @@ struct SpellEntry {
         bool  sidestepRoad = false, sidestepPoint = false;   // K1: he can be sent one step aside, and a fresh point is known. The host keeps the point SHUT while he holds a place the
                                           // pass marked as held (movement-plan.md 3.2: the kernel has no word for it). false (today): no Sidestep candidate is made
         float sidestepRoom = -1.0f;       // units clear on the side of that point, < 0 = not read
+        bool  concealReady = true;        // the hide run or flee that concealPoint offers may start NOW: its hard cooldown (Tuning::disengageCooldownSec, the host's store) is over.
+                                          // false = he cannot run yet, so he may step aside. true (today, no host reads it): an offered run always keeps him from a step
 
         std::vector<SpellTargetNote> willWork;      // G10 answers for the pairs asked last lap (Unknown passes)
         std::vector<SpellTargetNote> liveStreams;   // (spell, recipient) with a live direct stream: answer = Yes

@@ -89,7 +89,7 @@ namespace MFO::Iaus {
             "spot_portal_busy", "spot_serves", "spot_cover", "spot_region_trust", "spot_path_trust",
             "light_veto", "light_need", "light_rank", "self_light", "light_on_stealth", "spot_path_light",
             "hold_foes_on", "hold_contact_sec", "hold_foe_speed", "hold_foe_ranged", "hold_sight", "hold_cover", "hold_narrow", "hold_ally_front", "hold_player", "hold_kept",
-            "sidestep_strike", "sidestep_room", "sidestep_hp", "sidestep_shot", "sidestep_swing", "sidestep_foes", "sidestep_friend", "sidestep_missed",
+            "sidestep_strike", "sidestep_room", "sidestep_hp", "sidestep_shot", "sidestep_swing", "sidestep_foes", "sidestep_friend", "sidestep_missed", "sidestep_aim",
         };
         static_assert(std::size(kNames) == kCons, "Cons names out of step with the enum");
         const auto i = static_cast<std::size_t>(c);
@@ -460,6 +460,9 @@ namespace MFO::Iaus {
                 // seconds until the foe can strike: now or in a moment = step, far off = no reason to (veto from 4 s on)
                 static constexpr std::array<std::array<float, 2>, 4> strike{ { { 0.0f, 1.0f }, { 1.0f, 0.9f }, { 2.0f, 0.4f }, { 4.0f, 0.0f } } };
                 at(Cons::SidestepStrike) = Piece(strike);
+                // seconds until its shot at him leaves: the same shape, a row of its own so that the search can weigh a shooter apart from a blade
+                static constexpr std::array<std::array<float, 2>, 4> aim{ { { 0.0f, 1.0f }, { 1.0f, 0.9f }, { 2.0f, 0.4f }, { 4.0f, 0.0f } } };
+                at(Cons::SidestepAim) = Piece(aim);
                 // the clear share of the step: none = nowhere to go (veto)
                 static constexpr std::array<std::array<float, 2>, 3> room{ { { 0.0f, 0.0f }, { 0.5f, 0.5f }, { 1.0f, 1.0f } } };
                 at(Cons::SidestepRoom) = Piece(room);
@@ -468,7 +471,7 @@ namespace MFO::Iaus {
                 static constexpr std::array<std::array<float, 2>, 2> shots{ { { 1.0f, 0.4f }, { 3.0f, 1.0f } } };
                 at(Cons::SidestepShot) = Piece(shots);
                 at(Cons::SidestepSwing) = Bin(1.0f, 1.3f);
-                static constexpr std::array<std::array<float, 2>, 2> onHim{ { { 1.0f, 1.0f }, { 3.0f, 1.1f } } };
+                static constexpr std::array<std::array<float, 2>, 2> onHim{ { { 1.0f, 1.0f }, { 3.0f, 0.5f } } };   // each more on him: a step from one is a step into another (movement-plan.md 3.1)
                 at(Cons::SidestepFoes) = Piece(onHim);
                 at(Cons::SidestepFriend) = Bin(1.0f, 1.1f);
                 at(Cons::SidestepMissed) = Bin(0.9f, 1.1f);   // the last one did not help = a little less eager

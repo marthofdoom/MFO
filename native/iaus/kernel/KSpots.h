@@ -403,7 +403,6 @@ namespace MFO::Iaus::Move::spots {
     [[nodiscard]] MFO_HD inline bool HoldOffered(const P& pic, const Member& m, const RankedAction& a, const T& t) {
         if (!(spots::AllowedKinds(pic.caps, t) & m.kinds & KindBit(SpotKind::Hold))) return false;   // the strict cap, his class
         if (a.Kind() >= Family::kCount || spots::IsMove(a.Kind()) || a.moveOnly || a.target == 0 || a.target == m.id) return false;
-        if (a.Kind() == Family::Sidestep) return false;   // K1: a step off this point does not work from it. The pass pairs a sidestep with no place it makes (no row of kSpotRules with a generator has it)
         const Env::Vec3* at = nullptr;
         for (const Foe& f : pic.foes) if (f.id == a.target) at = &f.p;
         if (!at) for (const Member& o : pic.party) if (o.id == a.target) at = &o.p;

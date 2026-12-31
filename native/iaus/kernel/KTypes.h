@@ -58,7 +58,7 @@ namespace MFO::Iaus {
                       // invisibility). One candidate per kind he carries (iaus/PotionBuff.h); Candidate::form = the potion, Facts::buffKind = the kind
         Decast,       // S4 (iaus/Light.h): end a light of ours on somebody who wants the dark. form = the light spell, target = who wears it. Generated only behind
                       // Snapshot::decastRoad (never today)
-        Sidestep,     // K1 (kernel/KSidestep.h, movement-plan.md 3.2): one step across the line of a foe that is on him, shooting while he moves. Whoever holds a bow, a
+        Sidestep,     // K1 (kernel/KSidestep.h, movement-plan.md 3.2): one step across the line of a foe that is on him or aims at him, shooting while he moves. Whoever holds a bow, a
                       // crossbow, a staff or a ranged spell. Generated only behind Snapshot::sidestepRoad + a point (never today). target = the foe
         kCount
     };
@@ -190,7 +190,7 @@ namespace MFO::Iaus {
         HoldPlayer,         // the player's distance over the leash, where he will be in t.orderLeadSec
         HoldKept,           // he holds this point already: x = t.orderHoldMomentum, else 1
         // SIDESTEP (K1): Family::Sidestep's own set (kernel/KSidestep.h fills the facts). A fact nobody read leaves its row out of the score.
-        SidestepStrike,     // seconds until the foe on him can strike
+        SidestepStrike,     // seconds until the foe on him can strike by hand
         SidestepRoom,       // the clear share of the step on the chosen side
         SidestepHp,         // his own health
         SidestepShot,       // his shots the foe still needs to go down
@@ -198,6 +198,7 @@ namespace MFO::Iaus {
         SidestepFoes,       // how many foes are on him
         SidestepFriend,     // a friend stands near enough to take the foe
         SidestepMissed,     // his last sidestep from this foe made it miss
+        SidestepAim,        // the shooter's case: seconds until its shot at him leaves (then SidestepStrike does not apply, and the other way round)
         kCount
     };
     inline constexpr std::size_t kCons = static_cast<std::size_t>(Cons::kCount);
@@ -375,7 +376,8 @@ namespace MFO::Iaus {
         float selfLight = -1.0f;          // the hold row: the level where he himself stands; < 0 = unknown
         bool  lightOnStealth = false;     // decast
         // K1 (kernel/KSidestep.h): each "not read" at its default, and the consideration that reads it then does not apply
-        float sidestepStrikeSec = -1.0f;  // seconds until the foe can strike him, 0 = it can now, at most Sidestep::kStrikeFarSec
+        float sidestepStrikeSec = -1.0f;  // seconds until the foe can strike him by hand, 0 = it can now, at most Sidestep::kStrikeFarSec
+        float sidestepAimSec = -1.0f;     // seconds until the foe's shot at him leaves, 0 = now or in the air, the same cap. Never both of the two
         float sidestepRoom = -1.0f;       // the clear share of the step on the chosen side, 0..1
         float sidestepShots = -1.0f;      // his shots until the foe is down
         int   sidestepFoes = 0;           // foes on him

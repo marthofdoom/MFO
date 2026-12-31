@@ -60,6 +60,8 @@ namespace MFO::APMFBridge {
     static_assert(static_cast<std::uint32_t>(Iaus::Move::MoveMode::Stand) == APMF_API::kMove_Stand);
     static_assert(static_cast<std::uint32_t>(Iaus::Move::MoveMode::GoTo)  == APMF_API::kMove_GoTo);
     static_assert(static_cast<std::uint32_t>(Iaus::Move::MoveMode::Kite)  == APMF_API::kMove_Kite);
+    // MFO's own mark on an order (iaus/kernel/KMoveTypes.h), never on the wire: no flag of Harbinger's may take its bit
+    static_assert((Iaus::Move::kOrderLeashFree & (APMF_API::kMove_AttackInPlace | APMF_API::kMove_NoDodge | APMF_API::kMove_HoldAttacks)) == 0);
     static_assert(R::kPhaseTravelling == APMF_API::kMovePhase_Travelling && R::kPhaseReturning == APMF_API::kMovePhase_Returning);
     static_assert(R::kPhaseStanding == APMF_API::kMovePhase_Standing && R::kPhaseYielded == APMF_API::kMovePhase_Yielded &&
                   R::kPhaseNotCarried == APMF_API::kMovePhase_NotCarried);

@@ -268,7 +268,7 @@ namespace KCheckG4c1 {
         // the sidestep (K1)
         if (const CombatantView* on = Sidestep::Open(s, false) || Sidestep::HoldsRanged(s) ? Sidestep::FoeOnHim(s) : nullptr) {
             Facts f; Sidestep::Fill(f, s, *on, StepTuning{});
-            acc += f.sidestepStrikeSec + f.sidestepRoom + f.sidestepShots + static_cast<float>(f.sidestepFoes) + (Sidestep::SwingAtHim(s, *on) ? 1.0f : 0.0f);
+            acc += f.sidestepStrikeSec + f.sidestepAimSec + f.sidestepRoom + f.sidestepShots + static_cast<float>(f.sidestepFoes) + (Sidestep::SwingAtHim(s, *on) ? 1.0f : 0.0f);
         }
         const CombatantView* pinned = Reposition::PinnedFoe(s, 2000.0f);
         const CombatantView* rf = Reposition::RangeFoe(s);

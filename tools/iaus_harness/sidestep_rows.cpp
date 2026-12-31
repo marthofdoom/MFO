@@ -6,6 +6,7 @@
 #include "iaus/Core.h"
 #include "iaus/Generate.h"
 #include "iaus/Iaus_internal.h"
+#include "iaus/kernel/KGenerate.h"
 #include "iaus/kernel/KSidestep.h"
 
 #include <cmath>
@@ -26,11 +27,15 @@ namespace {
         Snapshot s; s.self = Body(kHe, 0.0f); s.playerId = 0x14; s.hasBook = true; s.combatSec = 3.0f; s.drawn = PostureKind::Bow; s.meleeReach = 200.0f;
         s.foes = { Body(kFoe, 300.0f) }; s.foes[0].targetId = kHe; s.sidestepRoad = s.sidestepPoint = true; return s;
     }
-    // ... and every fact read.
+    // ... and every fact read: a blade 0.75 s from reaching him.
     Snapshot Read() {
         Snapshot s = Bare(); s.self.hit = 40.0f; s.sidestepRoom = 120.0f; Combatant& f = s.foes[0];
-        f.closeSpeed = 200.0f; f.handReach = 150.0f; f.faceX = -1.0f; f.faceY = 0.0f; f.sidestepMissed = Tri::Yes; f.swinging = true; return s;
+        f.closeSpeed = 200.0f; f.handReach = 150.0f; f.faceX = -1.0f; f.faceY = 0.0f; f.sidestepMissed = Tri::Yes; f.sight = f.sightEngine = Sight::Visible; f.aimSec = -1.0f; return s;
     }
+    // ... a long one that reaches him where he stands, its swing in the air.
+    Snapshot Struck() { Snapshot s = Read(); s.foes[0].handReach = 310.0f; s.foes[0].swinging = true; return s; }
+    // ... an archer whose arrow leaves in half a second.
+    Snapshot Shot() { Snapshot s = Read(); Combatant& f = s.foes[0]; f.rangedWeapon = true; f.closeSpeed = 0.0f; f.x = f.dist = 1500.0f; f.aimSec = 0.5f; return s; }
     SpellEntry Spell(float reach) { SpellEntry e; e.form = kSpell; e.nature = Prune::Nature::Offense; e.reach = reach; e.name = "Spell"; return e; }
 
     int Count(const Snapshot& s, const ClassGate& g = {}) { return Generate(s, g, ShippedTuning()).perFamily[static_cast<std::size_t>(Family::Sidestep)]; }
@@ -59,19 +64,48 @@ namespace {
     void Kept() {   // what keeps him where he is
         Snapshot s = Bare(); s.guardHeld = true; Row(Count(s) == 0, "a held guard stands: none"); s = Bare(); s.self.hideRun = true; Row(Count(s) == 0, "a hide run stands: none"); s = Bare(); s.fleeRun = true; Row(Count(s) == 0, "a flee stands: none");
         ClassGate plain; plain.disengage = true; s = Bare(); s.self.hp = 20.0f; s.concealRoad = s.concealPoint = true; Row(Count(s, plain) == 0, "a flee is wanted and can start: none"); s.concealPoint = false; Row(Count(s, plain) == 1, "... wanted with nowhere to flee to: a step");
+        s.concealPoint = true; s.concealReady = false; Row(Count(s, plain) == 1 && Generate(s, plain, ShippedTuning()).perFamily[static_cast<std::size_t>(Family::Disengage)] == 1, "... wanted, and it cools: a step, and the flee is offered as before"); s.concealReady = true;
         s.concealPoint = true; s.self.hp = 90.0f; Row(Count(s, plain) == 1, "... not wanted: a step");
         ClassGate thief; thief.disengage = thief.sneakClass = true; s = Bare(); s.concealRoad = s.concealPoint = true; s.foes[0].detectsMe = Tri::Yes; Row(Count(s, thief) == 0, "a hide run is wanted: none");
+        s.concealReady = false; Row(Count(s, thief) == 1, "... it cools: a step"); s.concealReady = true; s.self.hideRun = true; s.concealReady = false; Row(Count(s, thief) == 0, "... it stands: none, whatever cools"); s.self.hideRun = false; s.concealReady = true;
         s.foes[0].detectsMe = Tri::No; Row(Count(s, thief) == 1, "... nobody has found him: a step");
+        {   // everything Guards can make, on one lap: the bound that counts it (kernel/KGenerate.h GenTermsOf)
+            Snapshot f; f.hasBook = true; f.self = Body(kHe, 0.0f, 20.0f); f.self.sp = f.self.spMax = 100.0f; f.drawn = PostureKind::Melee; f.combatSec = 5.0f; f.groundRoad = f.concealRoad = f.concealPoint = f.backOffRoad = f.backOffPoint = f.blockRoad = f.bashRoad = f.sidestepRoad = f.sidestepPoint = true; f.concealReady = false;
+            f.book.entries = { Spell(2000.0f) }; f.equippedSpellOther = kSpell; for (std::uint32_t i = 0; i < 7; ++i) { f.foes.push_back(Body(0x90 + i, 100.0f)); f.foes.back().targetId = kHe; f.foes.back().swinging = true; }
+            ClassGate g; g.disengage = g.block = g.backOffPressed = true; const Generated out = Generate(f, g, ShippedTuning()); int n = 0; for (const Family k : { Family::GiveGround, Family::Disengage, Family::BackOff, Family::Sidestep, Family::Block, Family::Bash }) n += out.perFamily[static_cast<std::size_t>(k)];
+            Kernel::GenShape b; b.foes = 7; Row(n == static_cast<int>(Prune::kTopFoes) + 5 && Kernel::GenTermsOf(b).guards == n, "a run that cools beside a step, and all the rest of the guards: the capacity counts them all"); }
     }
 
     void WhichFoe() {
         const auto one = [](const std::function<void(Combatant&)>& f) { Snapshot s = Bare(); f(s.foes[0]); return Count(s); };
         Row(one([](Combatant& f) { f.targetId = 0; }) == 0 && one([](Combatant& f) { f.targetId = 0x14; }) == 0, "a foe that is not on him is no reason"); Row(one([](Combatant& f) { f.paralysed = true; }) == 0, "... nor a paralysed one");
         Row(one([](Combatant& f) { f.fleeing = true; }) == 0, "... nor a fleeing one"); Row(one([](Combatant& f) { f.downed = true; }) == 0, "... nor one that is down"); Row(one([](Combatant& f) { f.hpMax = 0.0f; }) == 0 && one([](Combatant& f) { f.dist = kInf; }) == 0, "... nor one nobody can read");
-        Row(one([](Combatant& f) { f.rangedWeapon = true; }) == 1, "an archer on him is");
-        Snapshot s = Bare(); s.foes.push_back(Body(0x91, 200.0f)); s.foes[1].targetId = kHe; Candidate c; Row(Get(s, c) && c.target == 0x91 && c.f.sidestepFoes == 2, "two on him: the nearer one, and both are counted");
-        s.foes[1].rangedWeapon = true; Row(Get(s, c) && c.target == kFoe, "... the nearer one shoots: the one that has to come is stepped away from"); std::swap(s.foes[0], s.foes[1]); Row(Get(s, c) && c.target == kFoe, "... in any order of the list");
+        Snapshot s = Bare(); s.foes.push_back(Body(0x91, 200.0f)); s.foes[1].targetId = kHe; Candidate c; Row(Get(s, c) && c.target == 0x91 && c.f.sidestepFoes == 2, "two blades in striking distance, no time read: the nearer one, and both are counted");
+        s.foes[1].rangedWeapon = true; Row(Get(s, c) && c.target == kFoe, "... the nearer one holds a bow and does nothing: not that one"); std::swap(s.foes[0], s.foes[1]); Row(Get(s, c) && c.target == kFoe, "... in any order of the list");
         s.foes[0].rangedWeapon = false; s.foes[0].targetId = 0x14; Row(Get(s, c) && c.target == kFoe && c.f.sidestepFoes == 1, "... the nearer one is on somebody else: not that one, and one is counted");
+        s = Bare(); s.foes[0].x = s.foes[0].dist = 900.0f; Row(Count(s) == 0, "a blade 900 off, and nobody read when it can strike: no reason"); s.foes[0].handReach = 150.0f; s.foes[0].closeSpeed = 600.0f; Row(Get(s, c) && std::fabs(c.f.sidestepStrikeSec - 1.25f) < 0.001f, "... read, it is one");
+    }
+
+    // THE SHOOTER (MFO-B1284): he steps from an arrow or a spell that is coming, never from a foe that could shoot and does not.
+    void Shooter() {
+        const auto one = [](const std::function<void(Combatant&)>& f) { Snapshot s = Shot(); f(s.foes[0]); return Count(s); }; Candidate c; const Tuning& t = ShippedTuning();
+        for (const float d : { 500.0f, 1500.0f, 3000.0f, 4000.0f }) {
+            const std::string at = " " + std::to_string(static_cast<int>(d)); Row(one([&](Combatant& f) { f.x = f.dist = d; f.aimSec = -1.0f; }) == 0, "an archer on him that aims at nobody," + at + " off: no step");
+            Row(one([&](Combatant& f) { f.x = f.dist = d; f.aimSec = kInf; }) == 0 && one([&](Combatant& f) { f.x = f.dist = d; f.aimSec = std::nanf(""); }) == 0, "... whether it aims was not read," + at + " off: no step either"); }
+        Row(Get(Shot(), c) && c.target == kFoe && c.f.sidestepAimSec == 0.5f && c.f.sidestepStrikeSec == -1.0f, "it aims at him: a step, and the scorer reads its shot and no strike"); Row(one([](Combatant& f) { f.rangedWeapon = false; f.caster = true; }) == 1, "... a mage the same");
+        Row(one([](Combatant& f) { f.sight = Sight::Occluded; }) == 0, "... a wall between them: none"); Row(one([](Combatant& f) { f.sight = Sight::Unknown; }) == 1 && one([](Combatant& f) { f.sight = Sight::None; }) == 1, "... the line not read: a step"); Row(one([](Combatant& f) { f.sightEngine = Sight::Occluded; }) == 1, "... his own ray decides, as for his shots");
+        Row(one([](Combatant& f) { f.aimSec = kInf; f.casting = true; }) == 1, "its aim not read, and it casts: a step"); Row(one([](Combatant& f) { f.aimSec = -1.0f; f.casting = true; }) == 0, "... it casts, and the aim was read as none (a heal, a ward): none"); Row(one([](Combatant& f) { f.aimSec = kInf; f.casting = true; f.sight = Sight::Occluded; }) == 0, "... it casts behind a wall: none");
+        Snapshot s = Shot(); s.foes[0].aimSec = 60.0f; Row(Get(s, c) && c.f.sidestepAimSec == Sidestep::kStrikeFarSec && ScoreFor(s, t) == 0.0f, "a shot far off in time: capped, and worth nothing now"); s.foes[0].aimSec = 0.0f; const float now = ScoreFor(s, t); s.foes[0].aimSec = 1.5f; Row(now > ScoreFor(s, t) && ScoreFor(s, t) > 0.0f, "... the sooner it leaves, the more");
+        const auto flat = [&](Cons k, const Snapshot& b) { Tuning x = t; Curve q; q.a = 0.0f; q.b = 0.2f; x.curve[static_cast<std::size_t>(k)] = q; return ScoreFor(b, x) != ScoreFor(b, t); };
+        Row(flat(Cons::SidestepAim, Shot()) && !flat(Cons::SidestepStrike, Shot()) && flat(Cons::SidestepStrike, Read()) && !flat(Cons::SidestepAim, Read()), "the shot and the blade have a curve each: the search can weigh one without the other");
+        // who hurts him soonest (MFO-B1287)
+        s = Shot(); s.foes.push_back(Body(0x91, 2500.0f)); { Combatant& b = s.foes[1]; b.targetId = kHe; b.handReach = 140.0f; b.closeSpeed = 250.0f; } Row(Get(s, c) && c.target == kFoe && ScoreFor(s, t) > 0.0f, "a mage or archer about to shoot, a blade 9 s off: the shot"); std::swap(s.foes[0], s.foes[1]); Row(Get(s, c) && c.target == kFoe, "... in any order of the list"); std::swap(s.foes[0], s.foes[1]);
+        s.foes[1].x = s.foes[1].dist = 190.0f; Row(Get(s, c) && c.target == 0x91 && c.f.sidestepAimSec == -1.0f, "... the blade 0.2 s off, the shot 0.5: the blade"); s.foes[1].x = s.foes[1].dist = 340.0f; Row(Get(s, c) && c.target == kFoe, "... the blade 0.8 s off: the shot");
+        s.foes[0].aimSec = 0.0f; s.foes[1].x = s.foes[1].dist = 120.0f; Row(Get(s, c) && c.target == 0x91, "... both now: the nearer one"); s.foes[1].handReach = -1.0f; s.foes[1].x = s.foes[1].dist = 300.0f; Row(Get(s, c) && c.target == kFoe, "... a blade in striking distance with no time read: after a shot that comes now"); s.foes[0].aimSec = 3.0f; Row(Get(s, c) && c.target == 0x91 && c.f.sidestepStrikeSec == -1.0f, "... before one that takes three seconds, and its own time stays not known");
+        s.foes[0].aimSec = 0.5f; s.foes[1].swinging = true; s.foes[1].faceX = -1.0f; Row(Get(s, c) && c.target == 0x91, "... and first, when its swing at him is in the air");
+        // a spellsword: both hands of it
+        const auto both = [&](const std::function<void(Combatant&)>& f) { Snapshot b = Read(); b.foes[0].caster = true; b.foes[0].hit = 20.0f; f(b.foes[0]); return b; }; Row(Get(both([](Combatant&) {}), c) && std::fabs(c.f.sidestepStrikeSec - 0.75f) < 0.001f && c.f.sidestepAimSec == -1.0f, "a caster with a blade beside its spell: its blade counts");
+        Row(Get(both([](Combatant& f) { f.aimSec = 0.1f; }), c) && c.f.sidestepAimSec == 0.1f && c.f.sidestepStrikeSec == -1.0f, "... its spell comes first: the spell"); Row(Count(both([](Combatant& f) { f.hitIsMagic = true; })) == 0 && Count(both([](Combatant& f) { f.hit = 0.0f; })) == 0, "... it strikes with the spell, or nobody read a blade: its reach is no reason"); Row(Count(both([](Combatant& f) { f.hit = 0.0f; f.swinging = true; })) == 1, "... its swing says that it has one");
     }
 
     void TheFacts() {
@@ -80,39 +114,40 @@ namespace {
         Row(near(at([](Snapshot&) {}).sidestepStrikeSec, 0.75f), "the strike: (300 - 150) / 200 s"); Row(at([](Snapshot& s) { s.foes[0].handReach = 300.0f; }).sidestepStrikeSec == 0.0f, "... in its reach: now");
         Row(at([](Snapshot& s) { s.foes[0].handReach = 310.0f; s.foes[0].closeSpeed = kInf; }).sidestepStrikeSec == 0.0f, "... in its reach its pace does not matter"); Row(at([](Snapshot& s) { s.foes[0].closeSpeed = -50.0f; }).sidestepStrikeSec == Sidestep::kStrikeFarSec, "... going away: far");
         Row(at([](Snapshot& s) { s.foes[0].closeSpeed = 0.0f; }).sidestepStrikeSec == Sidestep::kStrikeFarSec, "... standing there: far"); Row(at([](Snapshot& s) { s.foes[0].closeSpeed = 0.01f; }).sidestepStrikeSec == Sidestep::kStrikeFarSec, "... creeping: far, never more");
-        Row(at([](Snapshot& s) { s.foes[0].rangedWeapon = true; }).sidestepStrikeSec < 0.0f, "... an archer's hand says nothing about its arrow: not known");
+        Row(at([](Snapshot& s) { s.foes[0].rangedWeapon = true; s.foes[0].aimSec = 0.0f; }).sidestepStrikeSec < 0.0f, "... an archer's hand says nothing about its arrow: not known");
         Tuning wide = ShippedTuning(); wide.sidestepStep = 240.0f; Row(near(at([](Snapshot&) {}).sidestepRoom, 0.8f) && near(at([](Snapshot&) {}, wide).sidestepRoom, 0.5f), "the room is a share of t.sidestepStep"); Row(at([](Snapshot& s) { s.sidestepRoom = 900.0f; }).sidestepRoom == 1.0f, "... never over 1");
         Row(at([](Snapshot& s) { s.sidestepRoom = 0.0f; }).sidestepRoom == 0.0f && ScoreFor([] { Snapshot s = Read(); s.sidestepRoom = 0.0f; return s; }(), ShippedTuning()) == 0.0f, "... none at all is a veto (a measured 0 is not an unread one)");
         Row(near(at([](Snapshot&) {}).sidestepShots, 2.5f), "his shots: 100 health / 40"); Row(near(at([](Snapshot& s) { s.foes[0].armor = 0.5f; }).sidestepShots, 5.0f), "... its armor halves them"); Row(near(at([](Snapshot& s) { s.foes[0].armor = 0.5f; s.self.hitIsMagic = true; }).sidestepShots, 2.5f), "... not a spell's");
         Row(at([](Snapshot& s) { s.self.hit = 0.001f; }).sidestepShots == Sidestep::kShotsMany, "... many, never more");
-        Row(at([](Snapshot&) {}).foeSwinging, "a swing in the air, he in front of it"); Row(!at([](Snapshot& s) { s.foes[0].swinging = false; }).foeSwinging, "... none"); Row(!at([](Snapshot& s) { s.foes[0].faceX = 1.0f; }).foeSwinging, "... its back to him: not at him");
-        Row(!at([](Snapshot& s) { s.foes[0].x = s.foes[0].dist = 900.0f; }).foeSwinging, "... far out of its reach: not at him"); Row(at([](Snapshot& s) { s.foes[0].faceX = 0.0f; }).foeSwinging, "... a facing nobody read rules nothing out");
+        const auto hit = [&](const std::function<void(Combatant&)>& f) { return at([&](Snapshot& s) { s = Struck(); f(s.foes[0]); }).foeSwinging; };
+        Row(hit([](Combatant&) {}), "a swing in the air, he in its reach and in front of it"); Row(!hit([](Combatant& f) { f.swinging = false; }), "... none"); Row(!hit([](Combatant& f) { f.faceX = 1.0f; }), "... its back to him: not at him");
+        Row(!hit([](Combatant& f) { f.handReach = 140.0f; f.x = f.dist = 390.0f; }), "... past its own reach: it swings at the air"); Row(hit([](Combatant& f) { f.handReach = 460.0f; f.x = f.dist = 450.0f; }), "... a dragon's or giant's reach is its own, not his"); Row(hit([](Combatant& f) { f.handReach = -1.0f; }) && !hit([](Combatant& f) { f.handReach = -1.0f; f.x = f.dist = 401.0f; f.aimSec = 0.0f; }), "... its reach not read: the strike distance"); Row(hit([](Combatant& f) { f.faceX = 0.0f; }), "... a facing nobody read rules nothing out");
         const auto pal = [&](const std::function<void(Combatant&)>& f) { return at([&](Snapshot& s) { s.allies = { Body(0x14, 500.0f) }; f(s.allies[0]); }).sidestepFriend; };
         Row(pal([](Combatant&) {}), "a friend with a blade 200 from the foe can take it"); Row(!pal([](Combatant& a) { a.x = 900.0f; }), "... not from 600"); Row(!pal([](Combatant& a) { a.downed = true; }) && !pal([](Combatant& a) { a.paralysed = true; }), "... not lying down or paralysed");
         Row(!pal([](Combatant& a) { a.rangedWeapon = true; }), "... not with a bow"); Row(!pal([](Combatant& a) { a.hpMax = 0.0f; }), "... not one nobody can read"); Row(!at([](Snapshot&) {}).sidestepFriend, "... alone: nobody");
         Row(at([](Snapshot&) {}).sidestepMissed == Tri::Yes, "what the last step did is passed on");
         Row(at([](Snapshot&) {}).dist == 300.0f, "how far it is"); Row(at([](Snapshot& s) { s.foes[0].hp = 0.0f; }).sidestepShots == -1.0f, "a foe with no health left needs no shot: not known");
-        const auto beside = [&](float y) { return at([&](Snapshot& s) { Combatant& f = s.foes[0]; f.x = 0.0f; f.y = f.dist = 200.0f; f.faceX = 0.0f; f.faceY = y; }).foeSwinging; }; Row(beside(-1.0f) && !beside(1.0f), "the swing is judged across too, not only along");
+        const auto beside = [&](float y) { return at([&](Snapshot& s) { s = Struck(); Combatant& f = s.foes[0]; f.x = 0.0f; f.y = f.dist = 200.0f; f.faceX = 0.0f; f.faceY = y; }).foeSwinging; }; Row(beside(-1.0f) && !beside(1.0f), "the swing is judged across too, not only along");
     }
 
     // A FACT NOBODY READ IS NEUTRAL. For each consideration: with its fact unread no curve and no weight of it can change the score (so it gives no bonus and no veto), and the
     // same change does move the score once the fact is read (so the row can fail).
     void Unread() {
-        struct Case { Cons cons; const char* fact; std::function<void(Snapshot&)> unread; };
+        struct Case { Cons cons; const char* fact; std::function<void(Snapshot&)> unread; Snapshot (*read)() = &Read; };
         const Case cases[] = {
             { Cons::SidestepStrike, "its closing speed", [](Snapshot& s) { s.foes[0].closeSpeed = kInf; } }, { Cons::SidestepStrike, "its reach", [](Snapshot& s) { s.foes[0].handReach = -1.0f; } },
             { Cons::SidestepRoom, "the room", [](Snapshot& s) { s.sidestepRoom = -1.0f; } }, { Cons::SidestepShot, "his own hit", [](Snapshot& s) { s.self.hit = 0.0f; } },
-            { Cons::SidestepSwing, "its swing", [](Snapshot& s) { s.foes[0].swinging = false; } }, { Cons::SidestepMissed, "the last step", [](Snapshot& s) { s.foes[0].sidestepMissed = Tri::Unknown; } },
+            { Cons::SidestepSwing, "its swing", [](Snapshot& s) { s.foes[0].swinging = false; }, &Struck }, { Cons::SidestepMissed, "the last step", [](Snapshot& s) { s.foes[0].sidestepMissed = Tri::Unknown; } },
         };
         const Tuning& t = ShippedTuning();
         for (const Case& k : cases) {
-            Snapshot off = Read(); k.unread(off); const float was = ScoreFor(off, t), full = ScoreFor(Read(), t); bool still = was > 0.0f, moves = false;
-            for (const float y : { 0.0f, 0.3f, 1.0f, 3.0f }) { Tuning x = t; Curve flat; flat.a = 0.0f; flat.b = y; x.curve[static_cast<std::size_t>(k.cons)] = flat; still = still && ScoreFor(off, x) == was; moves = moves || ScoreFor(Read(), x) != full; }
+            Snapshot off = k.read(); k.unread(off); const float was = ScoreFor(off, t), full = ScoreFor(k.read(), t); bool still = was > 0.0f, moves = false;
+            for (const float y : { 0.0f, 0.3f, 1.0f, 3.0f }) { Tuning x = t; Curve flat; flat.a = 0.0f; flat.b = y; x.curve[static_cast<std::size_t>(k.cons)] = flat; still = still && ScoreFor(off, x) == was; moves = moves || ScoreFor(k.read(), x) != full; }
             Row(still, std::string("not read, ") + k.fact + ": no curve of " + std::string(Name(k.cons)) + " changes the score"); Row(moves, "... read, it does");
             Candidate c; std::vector<Term> terms; if (Get(off, c)) { const Mind m; (void)ScoreOne(c, m, Profile{}, t, 3, 0.0f, &terms); } bool named = false; for (const Term& q : terms) named = named || q.cons == k.cons;
             Row(!terms.empty() && !named, "... and it is not among the terms");
         }
-        Row(ScoreFor(Bare(), t) > 0.0f, "nothing read but the distance: a step still has a score");
+        Row(ScoreFor(Bare(), t) > 0.0f, "a blade in striking distance and nothing read but that: a step still has a score");
         Snapshot nan = Read(); nan.foes[0].closeSpeed = std::nanf(""); nan.foes[0].handReach = std::nanf(""); nan.sidestepRoom = std::nanf(""); Candidate c; Row(Get(nan, c) && c.f.sidestepStrikeSec == -1.0f && c.f.sidestepRoom == -1.0f, "a NaN is not read either");
     }
 
@@ -120,18 +155,29 @@ namespace {
         const Tuning& t = ShippedTuning(); Profile no; no.family[static_cast<std::size_t>(Family::Sidestep)] = 0.0f; Row(ScoreFor(Read(), t, no) == 0.0f, "a class refuses it with a family weight of 0");
         const auto with = [&](const std::function<void(Snapshot&)>& f) { Snapshot s = Read(); f(s); return ScoreFor(s, t); }; const float is = with([](Snapshot&) {});
         Row(with([](Snapshot& s) { s.foes[0].closeSpeed = 100.0f; }) < is && with([](Snapshot& s) { s.foes[0].closeSpeed = 10.0f; }) == 0.0f, "less, the later it can strike, and nothing when that is far off"); Row(with([](Snapshot& s) { s.sidestepRoom = 60.0f; }) < is, "less, the narrower the way");
-        Row(with([](Snapshot& s) { s.self.hp = 50.0f; }) > is, "more, the more he is hurt"); Row(with([](Snapshot& s) { s.self.hit = 200.0f; }) < is, "less, when his next shot ends it"); Row(with([](Snapshot& s) { s.foes[0].swinging = false; }) < is, "more with its swing in the air");
+        Row(with([](Snapshot& s) { s.self.hp = 50.0f; }) > is, "more, the more he is hurt"); Row(with([](Snapshot& s) { s.self.hit = 200.0f; }) < is, "less, when his next shot ends it"); Row(with([](Snapshot& s) { s = Struck(); }) > with([](Snapshot& s) { s = Struck(); s.foes[0].swinging = false; }), "more with its swing in the air");
         Row(with([](Snapshot& s) { s.foes[0].sidestepMissed = Tri::No; }) < with([](Snapshot& s) { s.foes[0].sidestepMissed = Tri::Unknown; }), "less, when the last one did not help"); Row(with([](Snapshot& s) { s.allies = { Body(0x14, 500.0f) }; }) > is, "more with a friend beside the foe");
-        Row(with([](Snapshot& s) { for (std::uint32_t i = 0; i < 2; ++i) { s.foes.push_back(Body(0x91 + i, 700.0f)); s.foes.back().targetId = kHe; } }) > is, "more with three on him");
+        const auto more = [&](std::uint32_t n) { return with([&](Snapshot& s) { for (std::uint32_t i = 0; i < n; ++i) { s.foes.push_back(Body(0x91 + i, 700.0f)); s.foes.back().targetId = kHe; } }); }; Row(more(1) < is && more(2) < more(1) && more(2) > 0.0f, "less with a second foe on him, and less again with a third: a step from one is a step into another");
         Tuning x = t; std::string why; Row(SetTuningScalar(x, "t.sidestepCd", 4.0f, &why) && x.sidestepCooldownSec == 4.0f && SetTuningScalar(x, "t.sidestepStep", 90.0f, &why) && x.sidestepStep == 90.0f && SetTuningScalar(x, "t.sidestepMaxSec", 1.0f, &why) && x.sidestepMaxSec == 1.0f, "the three t.sidestep* rows are set by name");
-        Row(static_cast<int>(Family::Sidestep) == static_cast<int>(Family::Decast) + 1 && static_cast<int>(Cons::SidestepStrike) == static_cast<int>(Cons::HoldKept) + 1 && static_cast<std::size_t>(Cons::SidestepMissed) + 1 == kCons && Name(Family::Sidestep) == "sidestep", "the family and its considerations are APPENDED");
+        Row(static_cast<int>(Family::Sidestep) == static_cast<int>(Family::Decast) + 1 && static_cast<int>(Cons::SidestepStrike) == static_cast<int>(Cons::HoldKept) + 1 && static_cast<std::size_t>(Cons::SidestepAim) + 1 == kCons && Name(Family::Sidestep) == "sidestep", "the family and its considerations are APPENDED");
         for (std::size_t i = static_cast<std::size_t>(Cons::SidestepStrike); i < kCons; ++i) for (std::size_t f = 0; f < kFamilies; ++f) for (const auto& u : detail::SetFor(static_cast<Family>(f), static_cast<Family>(f))) if (u.cons == static_cast<Cons>(i) && f != static_cast<std::size_t>(Family::Sidestep)) Row(false, "a sidestep row in another family's set");
+    }
+
+    // THE ROAD SHUT (MFO-B1292): the hosts fill the new facts before anybody opens the road. No candidate and no score may move.
+    void Shut() {
+        const auto said = [](const Snapshot& s, const ClassGate& g) { std::string r; const Generated gen = Generate(s, g, ShippedTuning()); const Mind m; for (const auto* l : { &gen.actions, &gen.postures, &gen.moveOnly }) for (const Candidate& c : *l) { char b[96]; std::snprintf(b, sizeof b, "%d/%x/%x/%a ", static_cast<int>(c.family), c.form, c.target, static_cast<double>(ScoreOne(c, m, Profile{}, ShippedTuning(), 3, 0.0f, nullptr))); r += b; } return r; };
+        bool same = true, some = false; for (int board = 0; board < 6; ++board) for (int hand = 0; hand < 3; ++hand) {
+            Snapshot a = Struck(); a.sidestepRoad = (board & 1) != 0; a.sidestepPoint = !a.sidestepRoad; a.sidestepRoom = -1.0f; a.drawn = hand == 0 ? PostureKind::Bow : hand == 1 ? PostureKind::Melee : PostureKind::None; a.book.entries = { Spell(2000.0f) }; a.self.hp = board < 3 ? 20.0f : 90.0f; a.self.sp = a.self.spMax = a.self.mp = a.self.mpMax = 100.0f;
+            a.concealRoad = a.concealPoint = a.groundRoad = a.bashRoad = a.blockRoad = true; Combatant& f = a.foes[0]; f.hit = 20.0f; f.hitsPerSec = 1.0f; f.rangedWeapon = board % 3 == 2; a.allies = { Body(0x14, 500.0f, 30.0f) }; f.closeSpeed = kInf; f.handReach = -1.0f; f.faceX = f.faceY = 0.0f; f.sidestepMissed = Tri::Unknown; f.aimSec = kInf;
+            Snapshot b = a; b.sidestepRoom = 10.0f; b.concealReady = false; for (Combatant* q : { &b.foes[0], &b.allies[0], &b.self }) { q->closeSpeed = 400.0f; q->handReach = 90.0f; q->faceX = 1.0f; q->sidestepMissed = Tri::No; q->aimSec = 0.0f; }
+            ClassGate g; g.disengage = g.block = true; const std::string x = said(a, g); same = same && x == said(b, g); some = some || !x.empty(); }
+        Row(same && some, "the road shut: the new facts, filled or not, change no candidate and no score");
     }
 }
 
 int SidestepRows() {
     std::printf("\n== the sidestep (kernel/KSidestep.h) ==\n");
-    Offered(); Kept(); WhichFoe(); TheFacts(); Unread(); Scores(); return g_bad;
+    Offered(); Kept(); WhichFoe(); Shooter(); TheFacts(); Unread(); Scores(); Shut(); return g_bad;
 }
 
 #if defined(SIDESTEP_STANDALONE)

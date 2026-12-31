@@ -86,7 +86,7 @@ namespace {
     Family Plain(Family f) { return f == Family::kCount ? static_cast<Family>(0xFE) : f; }
     Cons Plain(Cons c) { return c == Cons::kCount ? static_cast<Cons>(0xFE) : c; }
     constexpr bool OldMember(std::string_view n) {   // a contracted member the base trees have (kernel/KSnap.h X-lists); a newer one keeps its default on every older board
-        for (const std::string_view x : { "closeSpeed", "handReach", "faceX", "faceY", "sidestepMissed", "sidestepRoad", "sidestepPoint", "sidestepRoom" }) if (n == x) return false;
+        for (const std::string_view x : { "closeSpeed", "handReach", "faceX", "faceY", "sidestepMissed", "sidestepRoad", "sidestepPoint", "sidestepRoom", "aimSec", "concealReady" }) if (n == x) return false;
         return true;
     }
     std::uint64_t g_s = 0;

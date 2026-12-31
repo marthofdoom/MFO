@@ -433,12 +433,16 @@ namespace MFO::Iaus::Kernel {
     // ── 4. the export for the movement pass ──
     // Row is iaus RankedAction (a template, so this file does not say where that type lives). The running decision when it is ranked, then the best of the
     // rest, at most a_cap. Returns the count.
+    // K1: THE ONE PLACE that keeps an action from the pass. A sidestep is a man's reaction of a second, from wherever he stands: it goes with no place, and a row of it would
+    // free the place or the hold he has (MFO-B1285). Both forms skip it as if it were not ranked, so it takes no other action's row either.
+    MFO_HD inline bool ForPass(const CandidateCore& a_c) { return a_c.family != Family::Sidestep; }
     template <DecisionContract D, class L, class Row>
     MFO_HD inline std::size_t TopRankedInto(const D& d, const L& cands, Row* a_out, std::size_t a_cap) {
         std::size_t n = 0;
         const auto put = [&](const Scored& s) {
             if (n >= a_cap || s.idx >= Kern::Count(cands)) return;
             const auto& c = cands[s.idx];
+            if (!ForPass(c)) return;
             a_out[n++] = Row{ c.family, c.scrollOf, c.form, c.target, s.score, c.f.reach, c.f.meleeRange, c.f.sight };
         };
         for (const Scored& s : d.ranked) if (s.running) { put(s); break; }
@@ -499,9 +503,9 @@ namespace MFO::Iaus::Kernel {
         auto& farRows = w.farRows;
         const auto row = [&](const Scored& s, float score) { const auto& c = cands[s.idx]; return Row{ c.family, c.scrollOf, c.form, c.target, score, c.f.reach, c.f.meleeRange, c.f.sight }; };
         std::size_t held = 0;
-        for (const Scored& s : d.ranked) if (s.idx < Kern::Count(cands) && s.running && !cands[s.idx].f.lightBuff) { rows.push_back(row(s, s.score)); held = 1; break; }
+        for (const Scored& s : d.ranked) if (s.idx < Kern::Count(cands) && s.running && !cands[s.idx].f.lightBuff && ForPass(cands[s.idx])) { rows.push_back(row(s, s.score)); held = 1; break; }
         for (const Scored& s : d.ranked) {
-            if (s.idx >= Kern::Count(cands)) continue;
+            if (s.idx >= Kern::Count(cands) || !ForPass(cands[s.idx])) continue;
             if (cands[s.idx].f.lightBuff) lights.push_back(row(s, (std::max)(0.0f, K::Min(s.score, far[0].score - 2.0f * t.tieEps))));
             else if (!s.running) rows.push_back(row(s, s.score));
         }
