@@ -118,6 +118,7 @@ namespace Sim {
             while (!SP::Phase1(S.pic, v, tl_envScratch, &MoveProfile, t, S.asks, 0.0f)) { if (g_moveFault->reachBlind) for (auto& r : S.pic.work.reach) r.second = Tri::Yes; }
             if (g_moveFault->noPortals) { for (MV::Spot& s : S.pic.pool) s.portals = {}; for (auto& p : S.pic.work.pairs) p.path.nPortals = 0; for (MV::Member& m : S.pic.party) m.portals = {}; }
         } else while (!SP::Phase1(S.pic, v, tl_envScratch, &MoveProfile, t, S.asks, MFO::Iaus::kInf)) {}
+        GeomMemo::Sound(tl_envScratch);
         MFO_G0_SPOTS(S.pic.pool.size(), S.pic.party.size(), S.asks.size())
         if (g_v4.light && g_lightT.sampler && std::any_of(S.pic.party.begin(), S.pic.party.end(), [](const MV::Member& m) { return m.wantsDark; }))   // S4: the point sampler (probe L1), so many spots a window
             for (std::size_t i = 0; i < S.pic.pool.size() && S.pic.light.size() < static_cast<std::size_t>(g_lightT.samples); ++i) { const MV::Spot& s = S.pic.pool[i]; S.pic.light.push_back({ s.key, g_lightScale * F.LightOn(s.p, s.tri) }); }
@@ -128,7 +129,7 @@ namespace Sim {
     }
 
     // The rays of the window, as many as its elapsed share owes (native: the main thread's batch spread over the frames). The TRUE geometry answers,
-    // three rays a fact as Sightline::PointSeenNow casts them (viewer's eye to the point's feet, torso and head).
+    // three rays a fact as Sightline::PointSeenNow casts them (viewer's eye to the point's feet, torso and head), without an end margin against the real shapes as there.
     inline void MoveRays(Fight& F) {
         MoveState& S = *F.move.s; if (!S.open || S.asked >= S.asks.size()) return;
         const double share = std::clamp((F.now + static_cast<double>(TM::dt) - S.winStart) / std::max(1e-6, S.winEnd - S.winStart), 0.0, 1.0);
@@ -139,7 +140,7 @@ namespace Sim {
         for (; S.asked < due; ++S.asked) { const MV::RayAsk& a = S.asks[S.asked]; const Body* o = F.Find(a.viewer); if (!o || !Fight::Up(*o)) continue;
             const EQ::Vec3 eye{ o->c.x, o->c.y, o->c.z + T.eyeFrac * T.bodyH }; bool sees = !g_v4.los;
             for (const float h : { T.feetU, T.torsoFrac * T.bodyH, T.eyeFrac * T.bodyH }) { if (sees) break; const EQ::Vec3 to{ a.p.x, a.p.y, a.p.z + h };
-                sees = MV::Dist(eye, to) <= T.targetMargin || GeomMemo::CastRay(MemoGeom(F), v, eye, to, tl_envScratch, st, T.targetMargin).clear; }
+                sees = EnvLook(MemoGeom(F), v, eye, to, MV::Dist(eye, to), tl_envScratch, st).clear; }
             out.push_back({ a.spot, a.viewer, sees ? Tri::Yes : Tri::No, F.now, { o->c.x, o->c.y, o->c.z } }); }
         F.t.moveRays += static_cast<long>(out.size()); g_moveRays += static_cast<long long>(out.size());
         SP::Answer(S.pic, out, *ActiveTuning());

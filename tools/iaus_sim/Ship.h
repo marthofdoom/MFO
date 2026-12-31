@@ -93,6 +93,7 @@ namespace Sim::Ship {
         { "posture", false, 0, 2, [] { return static_cast<double>(g_posture); }, [](double v) { g_posture = static_cast<int>(v); }, kPostureWords },
         SHIP_NUM("tauntDuration", g_tauntDuration, 5, 60),
         SHIP_NUM("suppressWindow", g_suppressWindow, 0, 60),
+        SHIP_BOOL("solids", g_sightT.solids),            // the real shapes answer every look (Env.h). Read when a place is loaded: every argument stands before that
         SHIP_BOOL("spellRange", g_t2.range),
         SHIP_BOOL("taunt", g_taunt),
         { "tauntMaxFoes", false, 0, 6, [] { return static_cast<double>(g_tauntMaxFoes); }, [](double v) { g_tauntMaxFoes = static_cast<int>(v); } },   // 0 = no cap (the lab before)

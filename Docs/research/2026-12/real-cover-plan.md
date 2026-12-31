@@ -106,7 +106,7 @@ min-solid limit and the count of skipped shapes. Game data: never in git, tests 
   tree gives the same answers and costs about twice as much a ray); a node is 32 B (`lo, at, hi, count`), a row 40 B with its instance; a hit must lie in its row's
   own box grown by 0.5 u, which makes the tree equal a loop over all rows bit for bit; past the target's margin only a floor met from below counts
   (`CastRay`'s old rule, kept); animated shapes stop a look (AnimStatic is in the game's own list). MEASURED on 14 places (one thread, -O2,
-  quiet machine): nearest 0.7 to 3.6 microseconds a ray (about 1.6 times today's mesh ray), any hit 0.5 to 2.4 (about 1.2 times); card 35 against 41 ns
+  quiet machine): nearest 0.7 to 3.6 microseconds a ray (about 1.6 times today's mesh ray), any hit 0.5 to 2.4 (about 1.2 times) (RC-S4 took that old rule out again: no end margin against the shapes, MFO-B1228); card 35 against 41 ns
   (`tools/gpu/raycheck`, the shapes' looks in a kernel of their own; the card's world with the solids ON is not measured). The
   largest place: 906,000 rows, 55.5 MB, built in 0.7 s; deepest tree 36 levels of 48. FORECAST for a whole run, not measured: rays are 13 to 17 % of it, so
   about +10 % with the nearest hit; RC-S4 measures. FIRST LOOK, no verdict (RC-P1's): 2994 of the game's own 3000 census rays at Fort Greymoor agree (one exterior place, end margin 0; 1930 of the 3000 are clear, so "always clear" scores 64.3 % and the mesh alone 82.2 %; of the 1070 the game blocks, the shapes find 1067, the mesh 845; with the simulator's 48 u margin 2975: MFO-B1228).

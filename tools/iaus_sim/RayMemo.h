@@ -7,7 +7,7 @@
 //
 // WHAT "EXACT" MEANS HERE: a hit returns the value the query returned for the SAME BITS of EVERY input it reads, so a run with the memo
 // is the run without it, at any thread count (the tables are per thread, and a miss computes the very answer a hit would return).
-//   CastRay reads   the vertices, triangles, walls, grid and interior flag of the geometry, every door's row (only `state == Open`
+//   CastRay reads   with SightTuning::solids and a view that has them the place's shapes and the doors, else the vertices, triangles, walls, grid and interior flag of the geometry, every door's row (only `state == Open`
 //                   changes inside a fight: a door's place and leaf are its place's doors0), from, to, the end margin, the sight table.
 //   NearestTri reads the grid, the triangles and the vertices (never a door), the point and the reach.
 // The geometry is named by SimEnv::memoId: a place loaded into g_envPool lives for the whole process and is never edited, so its id
@@ -48,15 +48,19 @@ namespace Sim::GeomMemo {
         k.w[7] = geom; k.w[8] = static_cast<std::uint32_t>(v.doors.size());
         for (std::size_t i = 0; i < v.doors.size(); ++i) if (v.doors[i].state == EQ::DoorState::Open) k.w[9 + i / 32] |= 1u << (i % 32);
         k.w[13] = Bits(t.gapU); k.w[14] = Bits(t.gapExteriorU); k.w[15] = Bits(t.wallH); k.w[16] = Bits(t.wallBelow); k.w[17] = Bits(t.stepH); k.w[18] = Bits(t.probeU); k.w[19] = Bits(t.cliffMaxH);
-        k.w[20] = (t.terrain ? 1u : 0u) | (t.walls ? 2u : 0u) | (v.interior ? 4u : 0u);
+        k.w[20] = (t.terrain ? 1u : 0u) | (t.walls ? 2u : 0u) | (v.interior ? 4u : 0u) | (t.solids ? 8u : 0u);
         return true;
     }
 
     [[noreturn]] inline void Mismatch(const char* what) { std::fprintf(stderr, "SIM_VERIFY_GEOM: the %s memo returned an answer the query does not give: abort\n", what); std::abort(); }
 
+    // A look whose walk over the shapes was cut short (Env::Scratch::solidDeep, sticky) is no answer, and the fight that used it no fight. Every place's tree passed
+    // Env::Invalid, so this cannot be: if it is, the program is wrong, and it ends here.
+    inline void Sound(const EQ::Scratch& s) { if (s.solidDeep) { std::fprintf(stderr, "a look's walk over the real shapes was cut short (a tree deeper than kSolidStack that Env::Invalid let by): its answer is void, abort\n"); std::abort(); } }
+
     // CastRay through the memo. geom = the fight's geometry id (0 = no memo).
     [[nodiscard]] inline EQ::Sight CastRay(std::uint32_t geom, const EQ::View& v, EQ::Vec3 a, EQ::Vec3 b, EQ::Scratch& s, const EQ::SightTuning& t, float m) {
-        RayKey k; if (!RayKeyOf(geom, v, a, b, t, m, k)) return EQ::CastRay(v, a, b, s, t, m);
+        RayKey k; if (!RayKeyOf(geom, v, a, b, t, m, k)) { const EQ::Sight o = EQ::CastRay(v, a, b, s, t, m); Sound(s); return o; }
         static thread_local std::unique_ptr<RayRow[]> tab = std::make_unique<RayRow[]>(kRaySlots);
         RayRow& r = tab[Hash(k.w, 21) & (kRaySlots - 1)];
         if (r.used && std::memcmp(&r.k, &k, sizeof k) == 0) {
@@ -65,7 +69,7 @@ namespace Sim::GeomMemo {
 #endif
             return r.s;
         }
-        r.s = EQ::CastRay(v, a, b, s, t, m); r.k = k; r.used = true; return r.s;
+        r.s = EQ::CastRay(v, a, b, s, t, m); Sound(s); r.k = k; r.used = true; return r.s;
     }
 
     // ── NearestTri ──

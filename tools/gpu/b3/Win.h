@@ -202,7 +202,7 @@ namespace B3 {
         p.Each(slots, [&](int i) { const u8 u = s.use[i]; if (u < 2 || u > 4) return; int r = 0; for (int k = 0; k < slots; ++k) r += s.use[k] >= 2 && (s.use[k] < u || (s.use[k] == u && k < i)); if (r >= 32) return; MV::RayAsk a; a.viewer = s.viewer[i]; a.t = pic.t; if (s.spot[i] >= 0) { a.spot = pic.pool.items[s.spot[i]].key; a.p = pic.pool.items[s.spot[i]].p; } else { const MV::Member& m = pic.party.items[-1 - s.spot[i]]; a.spot = MV::KeyOfStay(m.id); a.p = m.p; } (void)pass::ActorAt(pic, a.viewer, a.viewerAt, a.viewerTri); out.a[r] = a; }); }
 
     // ── Look: the sim's answer to an ask (MoveWorld MoveRays): three rays, from the viewer's eye to the place's feet, middle and head ──
-    MFO_HD inline u8 Look(const PlaceD& pl, const MV::RayAsk& a, float* ct) { bool whole = true; const V3 eye{ a.viewerAt.x, a.viewerAt.y, a.viewerAt.z + W0::kEye }; for (int h = 0; h < 3; ++h) { const V3 to{ a.p.x, a.p.y, a.p.z + (h == 0 ? 16.0f : h == 1 ? 66.0f : 108.0f) }; if (D3(eye, to) <= W0::kMargin || RayFlat(pl, eye, to, ct, whole)) return 1; } return whole ? 0 : 2; }
+    MFO_HD inline u8 Look(const PlaceD& pl, const MV::RayAsk& a, float* ct) { bool whole = true; const V3 eye{ a.viewerAt.x, a.viewerAt.y, a.viewerAt.z + W0::kEye }; for (int h = 0; h < 3; ++h) { const V3 to{ a.p.x, a.p.y, a.p.z + (h == 0 ? 16.0f : h == 1 ? 66.0f : 108.0f) }; if ((!pl.solid && D3(eye, to) <= W0::kMargin) || RayFlat(pl, eye, to, ct, whole)) return 1; } return whole ? 0 : 2; }
 
     // ── Answer: the answers become facts, the facts one sorted list again ──
     inline constexpr int kFacts = 160;

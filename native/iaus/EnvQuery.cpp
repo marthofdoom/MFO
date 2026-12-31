@@ -105,15 +105,18 @@ namespace MFO::Iaus::Env {
                 for (std::size_t c = 0; c < cells; ++c) if (g.triStart[c] > g.triStart[c + 1] || g.wallStart[c] > g.wallStart[c + 1]) return "the grid's rows are not in order";
                 for (std::uint32_t i : g.triItems) if (i >= nt) return "the grid names a triangle past the table";
                 for (std::uint32_t i : g.wallItems) if (i >= a_v.walls.size()) return "the grid names a wall past the table"; } }
-        if (const Solids* const s = SolidsOf(a_v)) {   // children after their parent (no circle), every row in one leaf's range, no deeper than the walk's stack
-            const std::size_t n = s->nodes.size(), nr = s->rows.size(); std::vector<std::uint8_t> level(n, 0);
+        if (const Solids* const s = SolidsOf(a_v)) {   // children after their parent (no circle), no deeper than the walk's stack, every row in a leaf, every box round all that hangs below it
+            const std::size_t n = s->nodes.size(), nr = s->rows.size(); std::vector<std::uint8_t> level(n, 0), held(nr, 0);
+            const auto inside = [](const SolidNode& o, const float (&lo)[3], const float (&hi)[3]) { for (int k = 0; k < 3; ++k) if (!(lo[k] >= o.lo[k] && hi[k] <= o.hi[k])) return false; return true; };
+            for (const SolidRow& r : s->rows) for (const Vec3* p : { &r.a, &r.b, &r.c }) if (!std::isfinite(p->x) || !std::isfinite(p->y) || !std::isfinite(p->z)) return "a solid row is not finite";
             for (std::size_t i = 0; i < n; ++i) { const SolidNode& o = s->nodes[i];
                 for (int k = 0; k < 3; ++k) if (!std::isfinite(o.lo[k]) || !std::isfinite(o.hi[k])) return "a solid node's box is not finite";
-                if (o.count) { if (o.at >= nr || o.count > nr - o.at) return "a solid node names a row past the table"; continue; }
+                if (o.count) { if (o.at >= nr || o.count > nr - o.at) return "a solid node names a row past the table";
+                    for (std::size_t r = o.at; r < std::size_t{ o.at } + o.count; ++r) { float lo[3], hi[3]; q::SolidBox(s->rows[r], lo, hi); if (!inside(o, lo, hi)) return "a solid row stands out of its leaf's box"; held[r] = 1; } continue; }
                 if (o.at <= i || n < 2 || o.at > n - 2) return "a solid node names a child that is not after it";
                 if (level[i] >= kSolidStack) return "the solids' tree is deeper than its stack";
-                for (std::size_t c = o.at; c < std::size_t{ o.at } + 2; ++c) level[c] = std::max<std::uint8_t>(level[c], static_cast<std::uint8_t>(level[i] + 1)); }
-            for (const SolidRow& r : s->rows) for (const Vec3* p : { &r.a, &r.b, &r.c }) if (!std::isfinite(p->x) || !std::isfinite(p->y) || !std::isfinite(p->z)) return "a solid row is not finite";
+                for (std::size_t c = o.at; c < std::size_t{ o.at } + 2; ++c) { level[c] = std::max<std::uint8_t>(level[c], static_cast<std::uint8_t>(level[i] + 1)); if (!inside(o, s->nodes[c].lo, s->nodes[c].hi)) return "a solid node's child stands out of its box"; } }
+            if (std::find(held.begin(), held.end(), std::uint8_t{ 0 }) != held.end()) return "a solid row is in no leaf";
         }
         return nullptr;
     }
@@ -157,7 +160,8 @@ namespace MFO::Iaus::Env {
 
     bool BuildSolids(Solids& a_out, const SolidScene& a_s) {
         a_out = Solids{};
-        const auto finite = [](const Vec3& p) { return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z); };
+        constexpr float kFar = 1.0e7f;   // units: no world is that large, and past it the tree's sums and the ray's products leave what a float holds. NaN fails too
+        const auto finite = [](const Vec3& p) { return std::fabs(p.x) <= kFar && std::fabs(p.y) <= kFar && std::fabs(p.z) <= kFar; };
         std::vector<SolidRow> rows; std::vector<Vec3> world;
         // 1. the placed shapes, in world space
         if (a_s.placed.size() >= kSolidLand) return false;
@@ -175,8 +179,8 @@ namespace MFO::Iaus::Env {
         // 2. the terrain: two triangles a quad, split from its south west corner to its north east one
         for (const SolidLandCell& l : a_s.land) {
             if (l.parentLand) continue;
-            if (l.h.size() != 33 * 33) return false;
-            for (const float h : l.h) if (!std::isfinite(h)) return false;
+            if (l.h.size() != 33 * 33 || std::fabs(l.gridX * 4096.0) > kFar || std::fabs(l.gridY * 4096.0) > kFar) return false;
+            for (const float h : l.h) if (!(std::fabs(h) <= kFar)) return false;
             const auto at = [&](int x, int y) { return Vec3{ static_cast<float>(l.gridX * 4096 + x * 128), static_cast<float>(l.gridY * 4096 + y * 128), l.h[static_cast<std::size_t>(y * 33 + x)] }; };
             for (int y = 0; y < 32; ++y) for (int x = 0; x < 32; ++x) {
                 if ((l.quadHide >> ((y >= 16 ? 2 : 0) + (x >= 16 ? 1 : 0))) & 1) continue;
