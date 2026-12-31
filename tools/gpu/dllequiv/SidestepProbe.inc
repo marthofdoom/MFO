@@ -23,17 +23,16 @@ void SideFoe(Combatant& f, const Combatant& self) {
     f.rangedWeapon = Ri(4) == 0; f.caster = Ri(6) == 0; f.hitIsMagic = Ri(8) == 0; f.swinging = Ri(2) == 0; f.hit = Ri(2) ? 0.0f : U01() * 60.0f; f.armor = Ri(12) == 0 ? std::numeric_limits<float>::quiet_NaN() : U01() * 1.2f;
     f.handReach = Ri(5) == 0 ? -1.0f : Ri(20) == 0 ? std::numeric_limits<float>::quiet_NaN() : U01() * (Ri(4) == 0 ? 800.0f : 400.0f); f.closeSpeed = Ri(5) == 0 ? kInf : Ri(10) == 0 ? 0.0f : Ri(20) == 0 ? std::numeric_limits<float>::quiet_NaN() : (U01() - 0.25f) * 500.0f;
     if (Ri(4) != 0) { const float a = U01() * 6.2831853f; f.faceX = std::cos(a); f.faceY = std::sin(a); }
-    f.sidestepMissed = static_cast<Tri>(Ri(3)); f.casting = Ri(3) == 0; f.sight = static_cast<Sight>(Ri(4));
+    f.sidestepMissed = static_cast<Tri>(Ri(3)); f.noticed = Ri(6) == 0 ? Tri::No : Ri(2) ? Tri::Yes : Tri::Unknown; f.casting = Ri(3) == 0; f.sight = static_cast<Sight>(Ri(4));
     const int aim = Ri(8); f.shotHitSec = aim < 2 ? kInf : aim == 2 ? std::numeric_limits<float>::quiet_NaN() : aim == 3 ? -1.0f : aim == 4 ? 0.0f : aim == 5 ? U01() * 0.4f : U01() * 12.0f;
     const int blow = Ri(8); f.blowHitSec = blow < 3 ? kInf : blow == 3 ? std::numeric_limits<float>::quiet_NaN() : blow == 4 ? -1.0f : blow == 5 ? 0.0f : blow == 6 ? U01() * 0.4f : U01() * (Ri(4) == 0 ? 14.0f : 2.0f);
     f.followDeg = Ri(5) == 0 ? -1.0f : Ri(20) == 0 ? std::numeric_limits<float>::quiet_NaN() : Ri(8) == 0 ? 0.0f : U01() * 250.0f;
 }
 bool Unread(float v) { return !(v >= 0.0f) || !(v < kInf); }
-// The rule again, in other words: the seconds until this foe can strike (hand), until its blow in the air lands (lands) and until its shot hits (shot) as the scorer reads them, -1 = not known. sec = how soon its harm comes, order = what it is
-// chosen by, follow = how far its blow can follow him against his step.
+// The rule again, in other words: the seconds until this foe can strike (hand), until its blow in the air lands (lands) and until its shot hits (shot) as the scorer reads them, -1 = not known. sec = how soon its harm comes, order = when that harm is expected
+// to land, which it is chosen by, follow = how far its blow can follow him against his step.
 struct Expect {
     bool blade = false, shoots = false, reachRead = false, paceRead = false, in = false, faces = false, leaves = false, inAir = false, atHim = false, swing = false, lunge = false, unread = false, late = false, lateBlow = false, byShot = false;
-    float hits() const { return !byShot && lands >= 0.0f ? lands : 10.0f; }   // at a tie
     float band = 0.0f, hand = -1.0f, lands = -1.0f, shot = -1.0f, sec = -1.0f, order = -1.0f, follow = -1.0f;
     Expect(const Snapshot& s, const Combatant& f, const Tuning& t) {
         const float strike = 2.0f * std::max(150.0f, s.meleeReach < kInf ? s.meleeReach : 200.0f); reachRead = !Unread(f.handReach); paceRead = std::fabs(f.closeSpeed) < kInf;
@@ -44,8 +43,9 @@ struct Expect {
         if (blade && reachRead) { if (f.dist <= f.handReach) hand = 0.0f; else if (atHim) lunge = true; else if (paceRead) { hand = f.closeSpeed > 0.0f ? (f.dist - f.handReach) / f.closeSpeed : 10.0f; if (!(hand < 10.0f)) hand = 10.0f; } }
         if (f.sight != Sight::Occluded) { if (!(std::fabs(f.shotHitSec) < kInf)) unread = f.casting; else if (f.shotHitSec >= 0.0f) shot = std::min(f.shotHitSec, 10.0f); }
         swing = atHim && !reachRead; late = shot >= 0.0f && shot < t.sidestepLateSec;
-        sec = hand; if (hand < 0.0f && blade && in) sec = swing ? 0.0f : 1.0f; if (lands >= 0.0f && hand < 0.0f) sec = lands;
-        order = lateBlow ? 9.0f : sec; const float s2 = unread ? 1.0f : shot, o2 = late ? 9.0f : s2; if (s2 >= 0.0f && (sec < 0.0f || o2 < order)) { sec = s2; order = o2; byShot = true; }
+        sec = hand; if (hand < 0.0f && blade && in) sec = 1.0f; if (lands >= 0.0f && hand < 0.0f) sec = lands;
+        order = sec < 0.0f ? -1.0f : lateBlow ? 9.0f : lands >= 0.0f ? lands : atHim ? 1.0f : t.sidestepBlowSec + (hand < 0.0f ? 1.0f : hand); const float s2 = unread ? 1.0f : shot, o2 = late ? 9.0f : s2; if (s2 >= 0.0f && (sec < 0.0f || o2 < order)) { sec = s2; order = o2; byShot = true; }
+        if (f.noticed == Tri::No) { sec = order = -1.0f; byShot = false; }   // whatever it does, to him nothing comes
         if (!byShot && !Unread(f.followDeg)) { const float turns = std::atan2(t.sidestepStep, reachRead ? std::min(f.dist, f.handReach) : f.dist) * 57.29578f; follow = turns > 0.0f ? std::min(f.followDeg / turns, 4.0f) : 4.0f; }
     }
 };
@@ -88,7 +88,7 @@ void FullGuards(const Tuning& t) {
 
 void SideBoard(const Tuning& a_base) {
     Snapshot s; RandSnap4c(s); ClassGate g; RandGate4c2(g); Tuning t = a_base; RandTuning4c2(t); if (Ri(3) == 0) g = ClassGate{};   // no class at all, one board in three
-    if (Ri(3) == 0) RandScalar(t.sidestepCooldownSec); if (Ri(3) == 0) t.sidestepStep = Ri(8) == 0 ? 0.0f : U01() * 300.0f; if (Ri(3) == 0) t.sidestepLateSec = Ri(6) == 0 ? 0.0f : U01() * 3.0f;
+    if (Ri(3) == 0) RandScalar(t.sidestepCooldownSec); if (Ri(3) == 0) t.sidestepStep = Ri(8) == 0 ? 0.0f : U01() * 300.0f; if (Ri(3) == 0) t.sidestepLateSec = Ri(6) == 0 ? 0.0f : U01() * 3.0f; if (Ri(3) == 0) t.sidestepBlowSec = Ri(6) == 0 ? 0.0f : U01() * 3.0f;
     s.sidestepRoad = Ri(12) != 0; s.sidestepPoint = Ri(12) != 0; s.sidestepRoom = Ri(5) == 0 ? -1.0f : Ri(20) == 0 ? std::numeric_limits<float>::quiet_NaN() : Ri(8) == 0 ? 0.0f : U01() * 300.0f;
     s.guardHeld = Ri(12) == 0; s.fleeRun = Ri(12) == 0; s.self.hideRun = Ri(12) == 0; s.concealRoad = Ri(2) == 0; s.concealPoint = Ri(2) == 0; s.concealReady = Ri(3) != 0;
     s.self.id = 7; s.self.x = (U01() - 0.5f) * 100.0f; s.self.y = 0.0f; s.self.hpMax = 100.0f + U01() * 300.0f; s.self.hp = s.self.hpMax * U01(); s.self.hit = Ri(5) == 0 ? 0.0f : Ri(10) == 0 ? 0.01f : U01() * 90.0f; s.self.hitIsMagic = Ri(3) == 0;
@@ -116,7 +116,7 @@ void SideBoard(const Tuning& a_base) {
     bool near = false, any = false, readable = false; const Combatant* first = nullptr;   // near: somebody is on him. any: one of them is a reason. first: the reason
     for (const Combatant& f : s.foes) {
         near = near || on(f); readable = readable || f.hpMax > 0.0f; const float sec = on(f) ? Expect(s, f, t).order : -1.0f; if (sec < 0.0f) continue; any = true;
-        const float best = first ? Expect(s, *first, t).order : 0.0f, mine = Expect(s, f, t).hits(), its = first ? Expect(s, *first, t).hits() : 0.0f; if (!first || sec < best || (sec == best && mine < its) || (sec == best && mine == its && f.dist < first->dist)) first = &f;
+        const float best = first ? Expect(s, *first, t).order : 0.0f; if (!first || sec < best || (sec == best && f.dist < first->dist)) first = &f;
     }
     const bool shoots = s.drawn == PostureKind::Bow || s.drawn == PostureKind::Staff, live = any && readable && !s.fleeRun, open = s.sidestepRoad && s.sidestepPoint && !s.guardHeld && !s.self.hideRun;
     const bool offered = real.perFamily[static_cast<std::size_t>(Family::Disengage)] > 0, run = offered && s.concealReady; bool flee = false; for (const Candidate& a : real.actions) flee = flee || (a.family == Family::Disengage && a.f.disengageFlee);
@@ -135,8 +135,11 @@ void SideBoard(const Tuning& a_base) {
     Seen("foe: down", other_([&](const Combatant& f) { return f.targetId == 7 && f.downed && !f.paralysed && !f.fleeing; })); Seen("foe: unreadable health", other_([&](const Combatant& f) { return !(f.hpMax > 0.0f); })); Seen("foe: unreadable distance", other_([&](const Combatant& f) { return !(f.dist < kInf); }));
     const Expect why(s, *foe, t); const auto sec = [&](const Combatant& f) { return on(f) ? Expect(s, f, t).order : -1.0f; }; const auto shooter = [&](const Combatant& f) { return Expect(s, f, t).byShot; };
     Seen("foe: a shot before a blade that is later", why.byShot && other_([&](const Combatant& f) { return sec(f) > why.order && !shooter(f); })); Seen("foe: a blade before a shot that is later", !why.byShot && other_([&](const Combatant& f) { return sec(f) > why.order && shooter(f); }));
-    Seen("foe: the sooner one is not the nearer one", other_([&](const Combatant& f) { return sec(f) > why.order && f.dist < foe->dist; })); Seen("foe: as soon, the nearer one", other_([&](const Combatant& f) { return &f != foe && sec(f) == why.order && Expect(s, f, t).hits() == why.hits() && f.dist > foe->dist; }));
-    Seen("foe: as soon, the one that strikes before a nearer one that only could", !why.byShot && why.lands >= 0.0f && other_([&](const Combatant& f) { return on(f) && sec(f) == why.order && !Expect(s, f, t).byShot && Expect(s, f, t).lands < 0.0f && f.dist < foe->dist; })); Seen("foe: as soon, the blow that lands first", !why.byShot && why.lands >= 0.0f && other_([&](const Combatant& f) { const Expect e(s, f, t); return on(f) && sec(f) == why.order && !e.byShot && e.lands > why.lands && f.dist < foe->dist; }));
+    Seen("foe: the sooner one is not the nearer one", other_([&](const Combatant& f) { return sec(f) > why.order && f.dist < foe->dist; })); Seen("foe: as soon, the nearer one", other_([&](const Combatant& f) { return &f != foe && sec(f) == why.order && f.dist > foe->dist; }));
+    const auto idle = [&](const Combatant& f) { const Expect e(s, f, t); return on(f) && !e.byShot && e.hand == 0.0f && !e.atHim && f.dist < foe->dist; };   // it reaches him, is nearer and has not begun
+    Seen("foe: a blow in the air before a nearer one that only could strike", !why.byShot && why.lands >= 0.0f && !why.lateBlow && other_(idle)); Seen("foe: ... its time not read", !why.byShot && why.atHim && why.lands < 0.0f && other_(idle)); Seen("foe: a shot before a nearer one that only could strike", why.byShot && why.shot >= 0.0f && !why.late && other_(idle)); Seen("foe: a cast nobody read before a nearer one that only could strike", why.byShot && why.unread && other_(idle));
+    Seen("foe: one that only could strike before a blow in the air that is later", !why.byShot && why.hand >= 0.0f && !why.atHim && other_([&](const Combatant& f) { const Expect e(s, f, t); return on(f) && !e.byShot && e.lands > why.order && !e.lateBlow; })); Seen("foe: two blows in the air, the one that lands first", !why.byShot && why.lands >= 0.0f && !why.lateBlow && other_([&](const Combatant& f) { const Expect e(s, f, t); return on(f) && !e.byShot && e.lands > why.lands && f.dist < foe->dist; }));
+    Seen("foe: one whose harm he does not notice is passed over", other_([&](const Combatant& f) { Combatant k = f; k.noticed = Tri::Yes; return on(f) && f.noticed == Tri::No && Expect(s, k, t).order >= 0.0f && Expect(s, k, t).order < why.order; })); Seen("foe: he notices it", foe->noticed == Tri::Yes); Seen("foe: nobody read whether he notices it", foe->noticed == Tri::Unknown);
     Seen("foe: a nearer shooter that aims at nobody is passed over", other_([&](const Combatant& f) { return on(f) && Expect(s, f, t).shoots && sec(f) < 0.0f && f.dist < foe->dist; })); Seen("foe: a blade out of striking distance, nothing read, is passed over", other_([&](const Combatant& f) { const Expect e(s, f, t); return on(f) && e.blade && e.hand < 0.0f && !e.in && sec(f) < 0.0f; }));
     Seen("foe: a shot behind a wall is passed over", other_([&](const Combatant& f) { return on(f) && f.sight == Sight::Occluded && f.shotHitSec == 0.0f && sec(f) < 0.0f; })); Seen("foe: a cast that is read as no shot is passed over", other_([&](const Combatant& f) { return on(f) && f.sight != Sight::Occluded && f.casting && f.shotHitSec < 0.0f && sec(f) < 0.0f; }));
     Seen("foe: a shot past stepping from, after a harm that is later", other_([&](const Combatant& f) { return on(f) && Expect(s, f, t).byShot && Expect(s, f, t).late && !why.late && Expect(s, f, t).sec < why.sec; })); Seen("foe: a shot past stepping from, and nothing else soon", why.byShot && why.late);

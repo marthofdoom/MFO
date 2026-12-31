@@ -236,7 +236,7 @@ namespace KCheckG4c1 {
     using namespace MFO::Iaus;
     using Kernel::CombatantView;
     using Kernel::SpellEntryView;
-    struct StepTuning { float sidestepStep = 150.0f, sidestepCooldownSec = 3.0f, sidestepLateSec = 0.2f; };   // Sidestep::Fill reads three members of the Tuning it is handed (K1)
+    struct StepTuning { float sidestepStep = 150.0f, sidestepCooldownSec = 3.0f, sidestepLateSec = 0.2f, sidestepBlowSec = 1.25f; };   // Sidestep::Fill reads four members of the Tuning it is handed (K1)
     struct LightTuning { float lightDarkHoldSec = 6.0f; };   // WantsDark reads one member of the Tuning it is handed
     MFO_HD inline float All(const CombatantView* foes, int nfoes, const CombatantView* allies, int nallies, const SpellEntryView* book, int nbook,
                             const AreaActor* area, int narea, const Kernel::FxKeyView* fx, int nfx, const Kernel::KitView* kit,

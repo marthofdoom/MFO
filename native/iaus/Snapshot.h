@@ -284,12 +284,14 @@ struct SpellEntry {
         float occludedSec = 0.0f;           // seconds the OWN ray has been Occluded without a break (0 = not; Tuning::occlusionHoldSec)
         float occludedSecEngine = 0.0f;     // the same for the ENGINE ray (sightEngine): what a melee swing's los reads
         // K1, the sidestep (kernel/KSidestep.h). A FOE's; every default is "not read" and nothing in the DLL fills these yet (M3). An unread fact never scores: it
-        // is not a measured 0. handReach, faceX and faceY mean what they mean in Move::Foe (kernel/KMoveTypes.h): ONE reader fills both.
+        // is not a measured 0. handReach, faceX and faceY mean what they mean in Move::Foe (kernel/KMoveTypes.h): ONE reader fills both (but see faceX).
         float closeSpeed = kInf;            // units a second of ITS OWN movement toward him, < 0 = away. HIS movement is not in it (he stands to shoot again), so it is not the
-                                            // change of `dist` between two laps. +inf = not read
+                                            // change of `dist` between two laps. A foe that stands has pace 0, exactly: its jitter of a unit or two is not a pace, and below 0 says "it goes
+                                            // away" (KSidestep.h BlowAtHim). +inf = not read
         float handReach = -1.0f;            // its blow, centre to centre: weapon or unarmed reach x its scale + BOTH body radii (the engine's own test, melee-hit-and-aim.md 2.2, 2.3).
                                             // No slack on top, and NOT the lunge: how far a blow carries it is in its clip, which nobody reads before. < 0 = not read
-        float faceX = 0.0f, faceY = 0.0f;   // where it faces (unit). 0, 0 = not read
+        float faceX = 0.0f, faceY = 0.0f;   // where it faces (unit). 0, 0 = not read. While a blow of its is in the air a host may give the MIDDLE of that blow instead (followDeg says what the
+                                            // middle is): then a tail or a wing blow at him from behind the foe counts as one at him. Move::Foe keeps the front
         Tri   sidestepMissed = Tri::Unknown;   // his last sidestep from this foe made it miss (Yes) or not (No), this fight. Unknown = none yet, or not read
         float shotHitSec = kInf;            // seconds until its next shot CAN HIT HIM: what is left until it can leave (the rest of the draw, the reload or the charge, then 0)
                                             // + its flight; one in the air: what is left of its flight. How long the foe goes on HOLDING a drawn bow or a charged spell is not
@@ -309,6 +311,13 @@ struct SpellEntry {
                                             // begun at him, from however far.
                                             // < 0 = read, and none is coming (no blow in the air, its hit frame is past, begun at somebody else). +inf = not read: then
                                             // `swinging` alone says whether one is in the air, and nobody knows when it lands
+        Tri   noticed = Tri::Unknown;       // does HE notice this foe's coming blow or shot in time to answer it. No = to him it does not exist: no reason to step, not counted, and it hides
+                                            // no other harm (KSidestep.h HarmOf). Yes and Unknown = it counts. Unknown = not read. A host answers it from two things, both must hold:
+                                            //   he can perceive it: the foe is inside his view cone, measured from where HE faces (the engine's own, fDetectionViewCone, half of it to
+                                            //   either side), or he hears it: a foe close behind him, never an arrow from behind. A sneaking or an invisible foe that he does not perceive: No
+                                            //   a roll on his experience and his rapport, made ONCE for each blow or shot and kept until that one is over. Rolled again every lap he would
+                                            //   try until he succeeds. No blow and no shot under way: nothing to roll on, the first alone answers
+                                            // The chances are the host's, not the kernel's: ONE function for both hosts (MFO-B1319). `sight` is a clear line and says nothing of where he looks
         std::vector<std::pair<int, float>> resists;   // (resist actor value, its value) for the book's elements
         [[nodiscard]] float Resist(int a_av) const { return Kernel::ResistOf(resists, a_av); }   // the one text: kernel/KSnap.h (MFO-B1003)
     };

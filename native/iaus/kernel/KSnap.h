@@ -205,6 +205,7 @@ namespace MFO::Iaus {
     X(float, shotHitSec, kInf) \
     X(float, followDeg, -1.0f) \
     X(float, blowHitSec, kInf) \
+    X(Tri, noticed, Tri::Unknown) \
     /* end */
 #define MFO_K_SPELLENTRY_SCALARS(X) \
     X(std::uint32_t, form, 0) \

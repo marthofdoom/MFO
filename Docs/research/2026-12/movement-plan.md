@@ -363,6 +363,13 @@ case (an exhaustive switch). `tools/gpu/dense` was not ported: it did not compil
 - **`shotHitSec` is until the shot CAN hit him**: the time a foe holds a drawn bow or a charged spell is not in it.
 - **`followDeg` is measured from the middle of the blow** (the attack's own angle says where that is), and with no blow in the air it is the average over the blows that may come next.
 
+**As built (K1 fix round 4, 2026-12-31, after the fourth review: MFO-B1311 to B1319).**
+
+- **Every harm is ordered by when it is expected to land** (`KSidestep.h Order`). Before, a shot counted by its landing and a blade by when it could strike, so a foe that only stood in reach went before every
+  arrow. A blow not begun now lands one blow (`t.sidestepBlowSec`, a placeholder) after it can strike. The curves are the same.
+- **`noticed`, a new fact: does he notice the blow or the shot in time.** `sight` is only a clear line. What he does not notice is no harm to him: no step from it, and it is not counted. The host answers it from
+  his view cone (or his ears, for a foe close behind) and one roll on his experience and rapport for each blow or shot; the chances are the owner's and come with K2 (MFO-B1319).
+
 **Frozen from here** (kernel text and snapshot contract). K2 and M3 fill what MFO-B1261 lists.
 
 What the later slices touch in `native/iaus`: K2 nothing (host world only). M3 `Candidates.cpp` (the fill), nothing in the kernel. G3a `Candidates.cpp` and

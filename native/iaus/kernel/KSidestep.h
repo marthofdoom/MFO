@@ -10,8 +10,9 @@
 //
 // THE REASON. He steps because a blow or a shot is coming, never because somebody has him as its target. A foe is a reason (HarmOf) when it can reach him by hand (the
 // time was read, or was not and it stands in striking distance) or when a shot of its is READ as coming (Combatant::shotHitSec, else Combatant::casting) and nothing is
-// known to stand between them. Without one there is no candidate. That is a rule and not a curve on purpose: a shooter whose aim nobody read would otherwise score
-// like one that shoots now, for the whole fight and from any distance (MFO-B1284), and a curve's veto can be searched away.
+// known to stand between them, unless it was read that he does not notice it in time (Combatant::noticed). Without one there is no candidate. That is a rule and not a
+// curve on purpose: a shooter whose aim nobody read would otherwise score like one that shoots now, for the whole fight and from any distance (MFO-B1284), and a curve's
+// veto can be searched away.
 //
 // WHEN IT IS TOO LATE. A shot has a time at which it hits and a blow in the air one at which it lands, so their curves (sidestep_aim, sidestep_swing) run from "too late" to
 // "in time". A blade that reaches him where he stands and has not begun its blow is neither: its 0 (sidestep_strike) is the moment to go. What the blow can still do about
@@ -34,9 +35,9 @@ namespace MFO::Iaus::Sidestep {
 
     inline constexpr std::uint32_t kForm = 3;       // Candidate::form: which run the host starts (KReposition.h: 1 back-off, 2 step). NOT a FormID
     inline constexpr float kStrikeFarSec = 10.0f;   // "not soon": a foe that does not come nearer, or needs longer than this
-    // The next two are for the choice among harms ALONE, never a fact
-    inline constexpr float kUnreadSec = 1.0f;       // a harm that is coming and whose time was not read: a blade in striking distance (Estimate::StrikeDistance: "about one second of closing"), a cast
-    inline constexpr float kLateSec = 9.0f;         // a shot or a blow past stepping from (t.sidestepLateSec): behind every harm that is soon, before those that are far
+    // The next two are for the choice among harms ALONE (Order), never a fact
+    inline constexpr float kUnreadSec = 1.0f;       // a time nobody read: until a cast or a blow in the air lands, and until a blade in striking distance can strike (Estimate::StrikeDistance: "about one second of closing")
+    inline constexpr float kLateSec = 9.0f;         // a shot or a blow past stepping from (t.sidestepLateSec): behind every harm that lands soon, before those that are far
     inline constexpr float kShotsMany = 100.0f;
     inline constexpr float kFollowMany = 4.0f;
     inline constexpr float kDegPerRad = 57.295780f;
@@ -136,26 +137,32 @@ namespace MFO::Iaus::Sidestep {
     template <Kernel::CombatantContract C>
     [[nodiscard]] MFO_HD inline bool ShotUnread(const C& a_foe) { return LineOpen(a_foe) && !K::IsFinite(a_foe.shotHitSec) && a_foe.casting; }
 
-    // What this foe is about to do to him: the blow or the shot, whichever comes first (a tie: the blow). The facts of the one that decided are what the scorer reads (the
-    // blade's are strikeSec and blowSec, the shooter's shotHitSec), the other's stay "not read", so each case is weighed by its own considerations. sec = how soon: when it
-    // can strike him (0: it reaches him where he stands, its blow begun or not, for beginning it makes no foe less urgent), else when its blow in the air lands. < 0 = no
-    // reason to step.
-    struct Harm { float sec = -1.0f, strikeSec = -1.0f, blowSec = -1.0f, shotHitSec = -1.0f; bool byShot = false; };
+    // What this foe is about to do to him: the blow or the shot, whichever lands first (Order; a tie: the blow). The facts of the one that decided are what the scorer reads
+    // (the blade's are strikeSec and blowSec, the shooter's shotHitSec), the other's stay "not read", so each case is weighed by its own considerations. sec = when it can
+    // strike him, else when its blow in the air or its shot lands: is it a reason (< 0 = none) and is it on its way (Coming). begun = its blow at him is in the air, its time read or not.
+    struct Harm { float sec = -1.0f, strikeSec = -1.0f, blowSec = -1.0f, shotHitSec = -1.0f; bool byShot = false, begun = false; };
 
-    // What the harms are ordered by: the soonest first, and one that is past stepping from behind the rest: an arrow a hand's breadth away, or a blow about to land, must
-    // not hide the blade he can still step from (MFO-B1294, MFO-B1303).
+    // What the harms are ordered by, ONE quantity for all of them: the seconds until it is expected to LAND, the soonest first (MFO-B1311).
+    //   its landing was read (a shot, a blow in the air)   that time; sooner than t.sidestepLateSec it is past stepping from and goes behind the rest: an arrow a hand's
+    //                                                      breadth away, or a blow about to land, must not hide the blade he can still step from (MFO-B1294, MFO-B1303)
+    //   it is on its way and nobody read when it lands     kUnreadSec: less than the shipped t.sidestepBlowSec, so a blow in the air goes before a foe in reach that has not begun one (MFO-B1312)
+    //   no blow begun                                      until it can strike, + what one blow takes (t.sidestepBlowSec). A blade in striking distance whose time to strike
+    //                                                      was not read: kUnreadSec for that part, because it stands for the same thing there, the way it still has to come
     template <class T>
     [[nodiscard]] MFO_HD inline float Order(const Harm& a_h, const T& a_t) {
         const float lands = a_h.byShot ? a_h.shotHitSec : a_h.blowSec;
-        return lands >= 0.0f && lands < a_t.sidestepLateSec ? kLateSec : a_h.sec;
+        if (lands >= 0.0f) return lands < a_t.sidestepLateSec ? kLateSec : lands;
+        if (a_h.byShot || a_h.begun) return kUnreadSec;
+        return (a_h.strikeSec >= 0.0f ? a_h.strikeSec : kUnreadSec) + a_t.sidestepBlowSec;
     }
 
     template <Kernel::SnapContract S, Kernel::CombatantContract C, class T>
     [[nodiscard]] MFO_HD inline Harm HarmOf(const S& a_s, const C& a_foe, const T& a_t) {
+        if (a_foe.noticed == Tri::No) return {};                 // he does not notice it in time: to him nothing comes from there (MFO-B1319)
         const float strike = StrikeSec(a_s, a_foe), blow = BlowHitSec(a_s, a_foe), hit = ShotHitSec(a_foe);
-        Harm hand{ strike, strike, blow, -1.0f, false };
+        Harm hand{ strike, strike, blow, -1.0f, false, BlowAtHim(a_s, a_foe) };
         if (strike < 0.0f && blow >= 0.0f) hand.sec = blow;
-        else if (strike < 0.0f && ByHand(a_foe) && a_foe.dist <= StrikeBand(a_s, a_foe)) hand.sec = !ReachRead(a_foe.handReach) && BlowAtHim(a_s, a_foe) ? 0.0f : kUnreadSec;
+        else if (strike < 0.0f && ByHand(a_foe) && a_foe.dist <= StrikeBand(a_s, a_foe)) hand.sec = kUnreadSec;
         const Harm shot{ ShotUnread(a_foe) ? kUnreadSec : hit, -1.0f, -1.0f, hit, true };
         return shot.sec >= 0.0f && (hand.sec < 0.0f || Order(shot, a_t) < Order(hand, a_t)) ? shot : hand;
     }
@@ -163,18 +170,17 @@ namespace MFO::Iaus::Sidestep {
     // It is one of those a step may be a step into: its harm is coming, and soon enough to be one at all (MFO-B1296: an idle archer far off is no second foe).
     [[nodiscard]] MFO_HD inline bool Coming(const Harm& a_h) { return a_h.sec >= 0.0f && a_h.sec < kStrikeFarSec; }
 
-    // The foe he steps away from: the one on him that can hurt him soonest (Order); at a tie one whose blow is in the air, the sooner it lands the better, before one that has
-    // not begun (all who reach him tie at 0), then the nearest. nullptr = nothing is coming at him.
+    // The foe he steps away from: the one on him whose harm lands soonest (Order), at a tie the nearest. nullptr = nothing is coming at him.
     template <Kernel::SnapContract S, class T>
     [[nodiscard]] MFO_HD inline const Kernel::ActorOf<S>* FoeOnHim(const S& a_s, const T& a_t) {
         const Kernel::ActorOf<S>* best = nullptr;
-        float bestAt = 0.0f, bestLands = 0.0f;
+        float bestAt = 0.0f;
         for (const auto& f : a_s.foes) {
             if (!OnHim(f, a_s.self)) continue;
             const Harm harm = HarmOf(a_s, f, a_t);
             if (harm.sec < 0.0f) continue;
-            const float at = Order(harm, a_t), lands = harm.blowSec >= 0.0f ? harm.blowSec : kStrikeFarSec;
-            if (!best || at < bestAt || (at == bestAt && (lands < bestLands || (lands == bestLands && f.dist < best->dist)))) { best = &f; bestAt = at; bestLands = lands; }
+            const float at = Order(harm, a_t);
+            if (!best || at < bestAt || (at == bestAt && f.dist < best->dist)) { best = &f; bestAt = at; }
         }
         return best;
     }
