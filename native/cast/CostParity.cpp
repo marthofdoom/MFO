@@ -26,6 +26,9 @@ namespace MFO::CostParity {
         std::mutex g_mx;
         // (caster << 32 | spell) -> when MFO's own direct deduct last billed it.
         std::unordered_map<std::uint64_t, Clock::time_point> g_directBill;
+        // caster -> the share his last direct stream beat left to the engine (NoteShare).
+        struct Share { RE::FormID spell = 0; float share = 0.0f; };
+        std::unordered_map<RE::FormID, Share> g_share;
         // Rate limit for the per-key log line.
         std::unordered_map<std::uint64_t, Clock::time_point> g_lastLog;
         // (caster << 32 | spell) -> P / E as the main thread last measured it (1 where parity does not apply): GateCost. A
@@ -43,11 +46,12 @@ namespace MFO::CostParity {
 #ifdef MFO_DEV_SELFTEST
         std::vector<DevEvent> g_devEvents;   // guarded by g_mx
         std::uint32_t         g_devSeq = 0;
-        void DevNote(RE::FormID a_c, RE::FormID a_s, DevRoad a_road, bool a_applies, float a_p, float a_e, float a_spent, float a_sec) {
+        void DevNote(RE::FormID a_c, RE::FormID a_s, DevRoad a_road, bool a_applies, float a_p, float a_e, float a_spent, float a_sec,
+                     const char* a_release = nullptr) {
             DevEvent e;
             e.atMs = std::chrono::duration<double, std::milli>(Clock::now().time_since_epoch()).count();
             e.caster = a_c; e.spell = a_s; e.road = a_road; e.applies = a_applies;
-            e.parity = a_p; e.engine = a_e; e.spent = a_spent; e.sec = a_sec;
+            e.parity = a_p; e.engine = a_e; e.spent = a_spent; e.sec = a_sec; e.release = a_release;
             std::scoped_lock lk(g_mx);
             e.seq = ++g_devSeq;
             g_devEvents.push_back(e);
@@ -199,6 +203,7 @@ namespace MFO::CostParity {
     void Reset() {
         std::scoped_lock lk(g_mx);
         g_directBill.clear();
+        g_share.clear();
         g_lastLog.clear();
         g_ratio.clear();
         g_channels.clear();
@@ -327,6 +332,20 @@ namespace MFO::CostParity {
         return r.owed;
     }
 
+    void NoteShare(RE::FormID a_caster, RE::FormID a_spell, float a_share) {
+        std::scoped_lock lk(g_mx);
+        g_share[a_caster] = { a_spell, a_share };
+    }
+
+    float TakeShare(RE::FormID a_caster, RE::FormID a_spell) {
+        std::scoped_lock lk(g_mx);
+        const auto it = g_share.find(a_caster);
+        if (it == g_share.end() || it->second.spell != a_spell) return 0.0f;
+        const float share = it->second.share;
+        g_share.erase(it);
+        return share;
+    }
+
     float Price(RE::Actor* a_caster, RE::SpellItem* a_spell) {
         if (!a_caster || !a_spell) return 0.0f;
         const float engine = a_spell->CalculateMagickaCost(a_caster);
@@ -447,18 +466,20 @@ namespace MFO::CostParity {
         return g_devEvents;
     }
 
-    void DevNoteSpent(RE::FormID a_caster, RE::FormID a_spell, const DirectRate& a_rate, float a_spent, float a_sec) {
+    void DevNoteSpent(RE::FormID a_caster, RE::FormID a_spell, const DirectRate& a_rate, float a_spent, float a_sec,
+                      const char* a_release) {
         {
             std::scoped_lock lk(g_mx);
             for (auto it = g_devEvents.rbegin(); it != g_devEvents.rend() && it->seq > a_rate.devMark; ++it)
                 if (it->road == DevRoad::Direct && it->caster == a_caster && it->spell == a_spell) {
                     it->spent = a_spent;
                     it->sec   = a_sec;
+                    it->release = a_release;
                     return;
                 }
         }
         // Cost() wrote none (parity off, or the hand deduction switched off for a trial): the billed seconds still count
-        DevNote(a_caster, a_spell, DevRoad::Direct, false, a_rate.price, a_rate.engine, a_spent, a_sec);
+        DevNote(a_caster, a_spell, DevRoad::Direct, false, a_rate.price, a_rate.engine, a_spent, a_sec, a_release);
     }
 #endif
 }

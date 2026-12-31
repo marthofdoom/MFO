@@ -37,7 +37,15 @@ class Row(unittest.TestCase):
         d = struct.pack('<ffIIfffIfff', 1.5, 0.25, 0, 4, -90, 35, 0.5, 0, 0, 2, 1)
         got = X.records([('ATKD', d), ('ATKE', b'ev\0')]); self.assertEqual(got[0][1]['angle'], -90)
         stats = dict(noEvent=0, noHit=0)
-        self.assertEqual(X.join(got, [([0, 99], [0, 99], {'ev': ['Clip']})], {'clip': (0.4, 1.2)}, stats)[0]['at'], [['ev', 4, 0.25, 1.5, 0.5, 35, 2, 1, 0.4, 1.2, -90]])
+        self.assertEqual(X.join(got, [([0, 99], [0, 99], {'ev': ['Clip']})], {'clip': (0.4, 1.2, 1.3, 1.6)}, stats)[0]['at'], [['ev', 4, 0.25, 1.5, 0.5, 35, 2, 1, 0.4, 1.2, -90, 1.3, 1.6]])
+
+    def test_a_clips_times(self):   # (hit, may start the next, may no longer, may again), over the clip's own speed
+        clip = lambda name, cid, speed, *ev: [name, str(cid), str(speed), '0', '0', str(len(ev)), *ev, '']
+        B = ['1', '0', '1', *clip('Win', 1, 2, 'HitFrame:0.4', 'AttackWinStart:0.6', 'AttackWinEnd:1.0', 'attackStop:1.6'), *clip('Open', 2, 1, 'HitFrame:0.4', 'AttackWinStart:0.6', 'attackStop:1.6'),
+             *clip('Stop', 3, 1, 'HitFrame:0.4', 'attackStop:1.6'), *clip('Bare', 4, 1, 'HitFrame:0.4'), *clip('Tail', 5, 1, 'HitFrame:0.4', 'AttackWinStart:0.6', 'AttackWinEnd:1.0')]
+        M = [x for i in range(1, 6) for x in (str(i), '2.5', '0', '0', '')]
+        got = X.read_clips(['1', 'P.txt', str(len(B)), *B, str(len(M)), *M])['p']
+        self.assertEqual(got, dict(win=(0.2, 0.3, 0.5, 0.8), open=(0.4, 0.6, 1.6, 1.6), stop=(0.4, 1.6, 1.6, 1.6), bare=(0.4, 2.5, 2.5, 2.5), tail=(0.4, 0.6, 1.0, 2.5)))
 
 
 if __name__ == '__main__':

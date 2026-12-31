@@ -109,7 +109,7 @@ min-solid limit and the count of skipped shapes. Game data: never in git, tests 
   quiet machine): nearest 0.7 to 3.6 microseconds a ray (about 1.6 times today's mesh ray), any hit 0.5 to 2.4 (about 1.2 times); card 35 against 41 ns
   (`tools/gpu/raycheck`, the shapes' looks in a kernel of their own; the card's world with the solids ON is not measured). The
   largest place: 906,000 rows, 55.5 MB, built in 0.7 s; deepest tree 36 levels of 48. FORECAST for a whole run, not measured: rays are 13 to 17 % of it, so
-  about +10 % with the nearest hit; RC-S4 measures. FIRST LOOK, no verdict (RC-P1's): 2994 of the game's own 3000 census rays at Fort Greymoor agree.
+  about +10 % with the nearest hit; RC-S4 measures. FIRST LOOK, no verdict (RC-P1's): 2994 of the game's own 3000 census rays at Fort Greymoor agree (one exterior place, end margin 0; 1930 of the 3000 are clear, so "always clear" scores 64.3 % and the mesh alone 82.2 %; of the 1070 the game blocks, the shapes find 1067, the mesh 845; with the simulator's 48 u margin 2975: MFO-B1228).
 
 ### 1.5 Navmesh walls, `gapExteriorU`, terrain
 New switch `SightTuning::solids` (`KEnv.h:88`, default false). With `solids` on AND a view that has solids:

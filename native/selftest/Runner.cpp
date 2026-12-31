@@ -689,6 +689,20 @@ namespace MFO::SelfTest {
                          kRetestMarker1229, cleared, std::size(kRetestIds1229));
         }
 
+        // CODE RETEST (12-30): magicka.direct's stored FAIL came from the test itself (its heal streams were released as heal-full before the
+        // engine's channel ran a frame). Same shape as the markers above.
+        constexpr const char*      kRetestMarker1230 = "_retest.1230";
+        constexpr std::string_view kRetestIds1230[]  = { "magicka.direct" };
+        void ApplyCodeRetest1230() {
+            std::lock_guard lk(g_mx);
+            if (g_results.contains(kRetestMarker1230)) return;
+            std::size_t cleared = 0;
+            for (const auto id : kRetestIds1230) cleared += g_results.erase(std::string(id));
+            g_results[kRetestMarker1230] = { true, 0, "the magicka.direct result was cleared once (the test now holds a live channel)", true };
+            spdlog::info("[selftest] code retest {}: cleared {} stale result(s) of {} listed test(s); they run again on this load",
+                         kRetestMarker1230, cleared, std::size(kRetestIds1230));
+        }
+
         // RETIRE a test for this load (the attempt budget, Step::Blocked, or a test the runner can see cannot work here). One WARN line,
         // distinct word, the last reason in it; nothing persisted (the next load tries it again). WORKER-ONLY.
         void Retire(const TestDef* a_def, RE::FormID a_id, const char* a_word, const std::string& a_why) {
@@ -1154,6 +1168,7 @@ namespace MFO::SelfTest {
             ApplyCodeRetest1221();
             ApplyCodeRetest1223();
             ApplyCodeRetest1229();
+            ApplyCodeRetest1230();
             ApplyCodeRetest1207c();   // to add another one-shot retest: a marker + id list like these two, called here
             LogPending("after load", true);
         }

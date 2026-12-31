@@ -7,17 +7,19 @@ animation set of what he holds has that EVENT, and reads its hit time from the a
   RACE, NPC_ ATKD / ATKE              damage, chance, flags (2 bash, 4 power, 8 left hand), stagger, attack angle, strike angle, recovery, stamina, the event
   RACE UNES                           the slot of his bare hands: the left hand's (DOBJ 'LHEQ') = he strikes with the left-hand attacks (0x8a25b0 (49167))
   meshes/animationsetdatasinglefile   per creature project: which events there are under which iLeftHandType / iRightHandType, and their clips
-  meshes/animationdatasinglefile      per clip: HitFrame, AttackWinStart (the next attack may start), attackStop, and the clip's length
+  meshes/animationdatasinglefile      per clip: HitFrame, AttackWinStart (the next attack may start), AttackWinEnd (from now on not until attackStop), attackStop, and the clip's length
 The two text files are the enabled mod's with the highest priority, else the ones in "Skyrim - Animations.bsa". Its own file, so that world.json and sim.json stay as
 they are. Same arguments as extract.py. READ-ONLY on the list, never committed.
 NOT SEEN: a mod that swaps an animation file (.hkx) or adds attack events inside one (the MCO family) changes times these two text files do not hold.
 WHOSE RECORDS (0x1cc4d0 (14098), 0x442f20 (27405), 0x3bb4b7 in 0x3bad70 (24720)): a template he uses the attack data of (ACBS 0x800), when it has records that are not its race's; else
 his own: with an attack race (ATKR) that race's, his own record in place of the one with the same event; without one his own alone; else his race's. A template that is a leveled list: its
 first actor (MODEL, as extract_world.py). An actor stands in the file only where that makes another table than his race's.
-  -> ~/.cache/mfo-list-balance/<name>.attacks.json  {"attacksSchema": 2, "list", "races": {EDID: {"project", "leftFists", "sets": [{"left": [lo, hi], "right": [lo, hi], "at": [row, ..]}]}},
+  -> ~/.cache/mfo-list-balance/<name>.attacks.json  {"attacksSchema": 3, "list", "races": {EDID: {"project", "leftFists", "sets": [{"left": [lo, hi], "right": [lo, hi], "at": [row, ..]}]}},
                                                      "actors": {NPC_ EDID: {"race": EDID, "table": index}}, "tables": [sets, ..]}
 Every set whose two hand types fit is active at once (a project has one with no condition beside the weapon sets), so a reader joins them.
-row = [event, flags, chance, damageMult, stagger, strikeAngle, recovery, staminaMult, hit s, end s, attack angle]; angle = where the target must stand, degrees off his front; end = until he may start the next one. Seconds at weapon speed 1.
+row = [event, flags, chance, damageMult, stagger, strikeAngle, recovery, staminaMult, hit s, end s, attack angle, shut s, stop s]; angle = where the target must stand, degrees off his front; end = until he may start the next one; shut = until when
+(AttackWinEnd); after it not before stop. Seconds at weapon speed 1. Which event does what: 1.6.1170 0x7b7ac0 / 0x7b7b00 / 0x7b7b40 (42812 / 42813 / 42814) set the attack state to 4 / 5 / 0, and a blow starts
+only in 0 or 4 (0x6b9030 (38597)). Schema 2 lacked the last two.
 """
 import argparse, json, os, re, struct, sys
 
@@ -85,7 +87,7 @@ def read_sets(L):
 
 
 def read_clips(L):
-    """-> project -> clip name lower -> (hit s or None, end s)"""
+    """-> project -> clip name lower -> (hit s or None, end s, shut s, stop s)"""
     n = int(L[0]); proj = L[1:n + 1]; i = n + 1; out = {}
     for p in proj:
         k = int(L[i]); B = L[i + 1:i + 1 + k]; i += 1 + k; j = 2 + int(B[1]); motion = int(B[j]); j += 1; raw = []
@@ -102,8 +104,10 @@ def read_clips(L):
                 cid = int(B[j]); dur[cid] = float(B[j + 1]); j += 3 + int(B[j + 2]); j += 1 + int(B[j])
         cl = {}
         for nm, cid, sp, ev in raw:
-            end = next((ev[e] for e in ('attackwinstart', 'attackstop') if e in ev), dur.get(cid))
-            if nm not in cl and end: cl[nm] = (ev['hitframe'] / sp if 'hitframe' in ev else None, end / sp)
+            stop = ev.get('attackstop', dur.get(cid)); end = ev.get('attackwinstart', stop)   # no window: he is free when the attack stops
+            if nm in cl or not end: continue
+            shut = max(end, ev['attackwinend']) if 'attackwinstart' in ev and 'attackwinend' in ev else max(end, stop or end)   # a window nobody closes lasts until the stop
+            cl[nm] = (ev['hitframe'] / sp if 'hitframe' in ev else None, end / sp, shut / sp, max(shut, stop or shut) / sp)
         out[os.path.splitext(p)[0].lower()] = cl
     return out
 
@@ -117,8 +121,8 @@ def join(attacks, sets, clips, stats):
             cs = [clips[c.lower()] for c in at.get(ev.lower(), []) if c.lower() in clips]
             if ev.lower() not in at: stats['noEvent'] += 1; continue
             if not cs or not cs[0][0]: stats['noHit'] += 1; continue
-            end = sum(c[1] for c in cs) / len(cs)   # MODEL: the mean over the event's clips (a chain goes through them)
-            rows.append([ev, d['flags'], d['chance'], d['dmg'], d['stagger'], d['strike'], d['recovery'], d['sta'], round(cs[0][0], 3), round(max(end, cs[0][0]), 3), d['angle']])
+            end, shut, stop = (max(cs[0][0], sum(c[i] for c in cs) / len(cs)) for i in (1, 2, 3))   # MODEL: the mean over the event's clips (a chain goes through them)
+            rows.append([ev, d['flags'], d['chance'], d['dmg'], d['stagger'], d['strike'], d['recovery'], d['sta'], round(cs[0][0], 3), round(end, 3), d['angle'], round(shut, 3), round(stop, 3)])
         if rows: out.append(dict(left=left, right=right, at=rows))
     return out
 
@@ -208,7 +212,7 @@ def main():
         if t not in at: at[t] = len(tables); tables.append(made[h])
         actors[npcs[k]['edid']] = dict(race=r['edid'], table=at[t])
     path = a.out or os.path.expanduser('~/.cache/mfo-list-balance/%s.attacks.json' % name)
-    json.dump(dict(attacksSchema=2, list=name, races=dict(sorted(out.items())), actors=dict(sorted(actors.items())), tables=tables), open(path, 'w'), separators=(',', ':'))
+    json.dump(dict(attacksSchema=3, list=name, races=dict(sorted(out.items())), actors=dict(sorted(actors.items())), tables=tables), open(path, 'w'), separators=(',', ':'))
     print(path, 'races', len(out), 'with attack records but none a graph plays', len(bare), bare[:12], stats); print('  sets from', sf); print('  clips from', cf)
     print('  bare hands of the left slot:', sorted(e for e, r in out.items() if r.get('leftFists'))); print('  actors with attack data of their own', own, 'of', len(npcs), 'another table than the race', len(actors), 'distinct', len(tables))
 

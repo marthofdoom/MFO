@@ -5501,6 +5501,8 @@ SEEN: Adelinda's Bound Bow charge broke at 0.86 of 1.00 s with a mudcrab's power
 The already-active early returns of ApplySelfEffect and ApplyTargetEffect bill nothing for the beat, so a long hold is undercharged. Bill the beat's seconds through B1192's helper.
 
 ### MFO-B1192 CODE DONE (05e3ab97, 2026-12-30), field pending: `magicka.direct` judges it on the next Deck session
+2026-12-30 field: its FAIL was a test with no channel (heal streams released as heal-full in the tick that made them; `_agentlogs/mfo/magicka-diagnosis-1230.md`). The two leaks it
+showed (start on a full recipient, stream cut inside the prepaid second) are fixed on `fix/magicka-streams` and the test rebuilt; still field pending.
 
 ### MFO-B1197 SEV-4 (review-magicka-share-2.md A, against 05e3ab97) AUTO plus a stream of the same form undercharges by E a second
 `cast/Auto.cpp:195`: while an AUTO fan and a stream of the same concentration spell both run, both leave out the engine's share. Needs two active rows with that spell. Fix: record
@@ -5539,12 +5541,15 @@ v4, fix minus main, ranged -0.84 (se .34). Watch v4 ranged mixed-boss, -2.40 (se
 ### MFO-B1171 SEV-3 (review-foe-attack-f2.md 7, against 74a4eddb) the end of the attack window is not played. BEFORE the flip of foeAttack
 "FoeAi.h "a blow lasts until the next may start", READ with AttackWinStart: after AttackWinEnd the state is no longer NextAttack (INFERRED), so a miss in the window waits for attackStop. The simulator goes on asking every 0.25 s. Human greatsword: window 0.43 to 0.80 s, stop 1.67 s. One-handed: 0.87 to 1.27, stop 1.29, harmless. Skeletons and draugr have no window. Fix: name it, or carry the window's end. Which event sets state 4 was not read by anybody here: mark INFERRED."
 Named and marked since (`FoeAi.h` kFoeTerms, `iaus-sim-v4.md` 41.3). Open: carry the end in `extract_attacks.py` read_clips and read which event sets state 4.
+**CLOSED fix/foe-before-flip, 2026-12-30.** Read: `AttackWinStart` sets attack state 4 (0x7B7AC0 (42812)), `AttackWinEnd` 5 (0x7B7B00 (42813)), `attackStop` 0 (0x7B7B40 (42814)), and a blow or a bash starts in 0 or 4 only (0x6B9030 (38597)). `attacksSchema` 3 carries the window's end and the stop; the simulator (`FoeShut`) and `tune_driver.py` refuse older files. It touches a greatsword's plain blow (0.44 s closed) and hardly anything else on the three lists.
 
 ### MFO-B1172 SEV-4 (review-foe-attack-f2.md question 6, against 74a4eddb) strength is rated by the lab's swing times
 "Setup.h:111 still rates strength by the lab's swing times." Under `foeAttack=engine` the strength bands of the scenarios then rate a foe by blows he does not strike.
+**CLOSED fix/foe-before-flip, 2026-12-30.** `Setup.h PowerOf` takes a foe's own blows (`FoeAi.h FoeBlowSec`: their mean length and the misses between) while `foeAttack=engine`; a follower's and everybody's under `lab` as before. The bands' fights change with the flip (iaus-sim-v4.md 42.5).
 
 ### MFO-B1173 SEV-4 (review-foe-attack-f2.md question 4, against 74a4eddb) two sources for one list's animations, printed, not warned about
 "LoreRim takes the sets from the Nemesis output and the clips from TK Dodge SE: two sources, printed, not warned about."
+**DECIDED fix/foe-before-flip, 2026-12-30: no warning.** The game loads each of the two text files from the enabled mod with the highest priority, one by one, so two sources are what it plays with. A real mismatch (an event whose clip has no hit time) is counted by the extractor (`noHit`) and is no larger on LoreRim (263 of 97,000 pairs) than on Tuxborn, where both files come from one mod (385 of 143,000).
 
 ## Foes' shots, casts and flight (feat/foe-ranged), review of 74a4eddb..6da53001, 2026-12-30 (`_agentlogs/mfo/review-foe-ranged-f4.md`). The rules are merged switched off (`lab`)
 
@@ -5555,15 +5560,19 @@ Simulator: `path` = he moved in the last 0.5 s and is not on the arena's rim. En
  - A SUMMON (OwnAi, so the rule is his too) can never take the ESCAPED way: World.h:2127 is Role::Foe only. In the open he runs until his time is up.
 Seen: no large effect. Of 46 cells one had more timeouts with the rule (LoreRim v3 conjurer natural, 0 -> 5%), cause not traced. The summon case is read, not seen.
 Fix: remember where the flight began. After the flee distance (2048 inside, 4096 outside) `path` is false for one ask. Give the summon an end too, or keep the rule off summons and say so. A row for each."
+**CLOSED fix/foe-before-flip, 2026-12-30.** `FoeFlight`: the path ends at d + 4096 (2048 inside) from where his target stood (0x88B4A0 (48555)), then he hides there and the ratio is asked again. A summon's flight is the same one. A row for each, and planted faults.
 
 ### MFO-B1207 SEV-4 a cornered foe never strikes back (World.h:1832-1836). BEFORE the flip of foeFlee
 "At a wall he is asked again every 5 s, the ratio is as low as before, `foeFled` stays true and Brain returns after a Move that goes nowhere. He stands and is killed. The lab does nearly the same (its health test repeats), so this is no regression. What the engine does when the flee tree finds no path was not read, and no term says so. Fix: a term in kFoeTerms ("no way: he stands, engine unread") and a backlog entry; read the flee tree 0x88BE10 before the flip."
+**CLOSED fix/foe-before-flip, 2026-12-30.** Read: when no way is found the tree runs Boost Confidence (0x841B80 (46954)), one step braver for the rest of the fight, never a coward. Played (`FoeBraver`): the cornered one turns and fights.
 
 ### MFO-B1208 SEV-4 foeGroup prefers the player: the engine's own, but against the training ruling (FoeAi.h:93-94, 197-206). AT the flip of foeGroup: marth's choice
 "Several foes on the PLAYER hold back, on a follower never (0x8DBFD0, player+0xAC8). READ in the engine, honestly marked, off, and from slice F2. The ruling says the player is one more follower in training. That is the owner's choice at the flip: engine as it is, `foeGroup` off, or the same rule for every companion. Nothing in foeRanged / foeCast / foeFlee reads who the player is, but the first two take foeGroup's part through FoeOff."
+**Still the owner's choice** (fix/foe-before-flip, 2026-12-30). What each costs: `off` and `engine` are the switch's two words, nothing to build. The same rule for every companion is `g_foeGroup` 2 in `FoeAi.h FoeOff`, built and with a row; the switch needs a third word (`Ship.h` row, `ship_rows.py`, `ShippedGame.h`), which moves `kShipHash`. The three measured beside each other: iaus-sim-v4.md 42.6.
 
 ### MFO-B1209 SEV-4 the path test is marked READ (FoeAi.h:121). with B1206
 "foe-ai-reads.md:68 calls 0x693E10's meaning INFERRED; the term says READ and names only the stand-in as MODEL. Fix: mark INFERRED, name IMovementQueryPathingState slot 0x58."
+**CLOSED fix/foe-before-flip, 2026-12-30:** INFERRED, with the interface and the slot.
 
 ### MFO-B1210 SEV-5 seven small points. one batch before the flip
 "- C1 SEV-5 FoeAi.h ShotChance (and AttackChance, F2): divides by the bonus time; a list with that setting at 0 gives 0/0 = NaN, and he never shoots. Guard it or refuse the list.
@@ -5573,6 +5582,7 @@ Fix: remember where the flight began. After the flee distance (2048 inside, 4096
 - C5 SEV-5 FoeAi.h FoeStreamOn: after a stream cut short, the spell's rest starts when he is next free to cast, not at the cut. Not named in kFoeTerms.
 - C6 SEV-5 World.h:1367: a cast does not move `hitFrameAt`. The reads say "projectile launch (0x7E46C0)"; whether a spell's projectile passes there is not said. Matters only for a foe with bow and spells.
 - C7 SEV-5 kShipHash changed (8 new rows): ship_config.py `same_game` refuses to resume a non-legacy round begun with the old binary. Intended, but don't swap the binary under an unfinished round."
+**CLOSED fix/foe-before-flip, 2026-12-30.** C1 a bonus time of 0 gives the whole bonus at once. C2 both rows rewritten so that each half can fail. C3 a calm or a paralysis ends the flight. C4 he takes the next target and compares before anything else. C5 the rest counts from the cut. C6 read: 0x7E46C0 stamps whoever launches, and the caster's launch (0x5BFD60 (34452)) hands him over, so a cast moves `hitFrameAt`. C7 stays a note: don't swap the binary under an unfinished round.
 
 ## The collision reader (feat/solid-reader, RC-S1), review of a2c4b49d..b5adaa08, 2026-12-30 (`_agentlogs/mfo/review-rc-s1.md`). F1 to F5 go into slice RC-S2
 
@@ -5586,7 +5596,7 @@ Fix: remember where the flight began. After the flee distance (2048 inside, 4096
 
 ## RC-S2: the solid collision in the place files (raised against 40b2b15c, Opus review 2026-12-30; F1, F4, F5, F8, F14 and the navcheck command fixed in 259e5939)
 
-### MFO-B1219 SEV-4 (RC-S3's own finding, 2026-12-30, against eb4d8e56) raycheck: rare long launches of a single route. BEFORE the card's next route work
+### MFO-B1227 SEV-4 (RC-S3's own finding, 2026-12-30, against eb4d8e56) raycheck: rare long launches of a single route. BEFORE the card's next route work
 Over the 14 solids places `tools/gpu/raycheck` gives 0 differences in every run, but its verdict is often FAIL for the 60 ms limit of one route alone: a few of 61,500 such launches take 60 to 450 ms. Main's build on the same places, runs alternating: longest 48 and 49 ms, no repeat (2 of 2 runs pass). This branch: 1 of 2 passes in its last form, 3 and 4 repeats. The route search's text is not changed and its mean time is the same within 1 %. RULED OUT: the kernel's private memory (72 bytes, as on main, and the spikes stay), the solids kinds in the same kernel (they have their own now). NOT CHECKED: the solids' rows on the card (up to 55 MB a place), the larger ViewK among the kernel's arguments, the pause while the host builds the tree. The next cheap check: this build on places WITHOUT solid sections. The route kernels of `b3` keep their private memory and are not known to be touched.
 
 ### MFO-B1213 SEV-2 doors of the simulator's places stand beside their doorways (tools/iaus_sim/Env.h:255-260). BEFORE ROUND 2, with RC-S4
@@ -5608,3 +5618,42 @@ DONE for the kernel (RC-S3, 2026-12-30): `SolidLandCell::parentLand`, `Env::Buil
 
 ### MFO-B1218 SEV-5 the old labelled set (Greymoor pairs) turns tilted refs in the wrong order. RELABEL WITH RC-S4
 "_tuning/places/greymoor/pairs.py:7 turns tilted refs in the wrong order (X first). Upright refs are right. Relabel from the solids, as the plan says."
+
+## Foe rules before the flip (raised against 8ebf734e, Opus review 2026-12-30, `_agentlogs/mfo/review-foe-flip.md`; merged with every foe rule off)
+
+### MFO-B1219 SEV-3 a flight's budget counts ground covered, its end counts straight distance (FoeAi.h:372, 378-379). BEFORE foeFlee IS SWITCHED ON
+"Case: corridor 1200 east then 1200 north: after 2348 units he is about 1660 from the start, budget spent, "no way", FoeBraver, hides, while the corridor goes on. The engine runs Boost Confidence only when the path request fails (0x893C90 status 5). Effect: undeserved bravery steps in bent places, so too few flights. Fix: no way = no net gain in distance from (fleeX, fleeY) for some seconds, or a far larger budget. Row: an L corridor that must end with braver == 0." No row or planted fault covers the budget half.
+
+### MFO-B1220 SEV-3 when his target falls he does not compare first (FoeAi.h:358-363, World.h:1877). BEFORE foeFlee IS SWITCHED ON
+"ratioAt is left alone (up to 5 s ahead), the old ratio answers, FoeFlight then sets fleeGo > 0, and when ratioAt comes path is true, so FleeRatio keeps the old value to the end of a whole new run. The row cannot see it: it never looks at foeRatio, and both targets have 1000 health. Fix: ratioAt = -1e9 in that branch, or say "asks again with the old ratio" in term, backlog and row name. The engine's own compare is timed too (5 s), so which is right needs a read of when the flee context clears state+4." Until then the CLOSED note of B1210 C4 claims too much.
+
+### MFO-B1221 SEV-4 the text on the closed attack window (FoeAi.h term, iaus-sim-v4.md 41.1, the note on B1171). WITH B1219
+"attackPowerStartForward of EVERY one-handed set (may strike 1.167, shut 1.333, stop 1.5; the heaviest power weight, 0.5) is closed when the second ask comes. Behaviour is right, the text ("hardly any other" than the greatsword) is not."
+
+### MFO-B1222 SEV-5 three small points of the foe rules. WITH B1219
+"F4 iaus-sim-v4.md 42.6 bold line "no wrong input" stands beside "One input was wrong"; the ablation is one seed of 60 fights, without errors. Call it the likely cause." "F5 FoeAi.h:249 FoeBlowSec leaves out the second roll of foeAttackPick and the closed window. Name it in the comment." "F6 World.h:1396 stamps hitFrameAt for followers' casts too, and nothing ever reads it for them: two rollouts that differ only in when somebody last cast no longer count as merged. No fight changes. Fix: stamp only for OwnAi."
+
+## Held spells cost their full price (raised against 4e72148f, Opus review 2026-12-30, `_agentlogs/mfo/review-magicka-streams.md`; F1 fixed before the merge)
+
+### MFO-B1223 SEV-4 short restarts of a heal stream each cost a whole first second (DirectTarget.cpp:284-300 and the heal-full releases). DECIDE FROM A LOG
+"Two starts in one second cost 2P (27.4, before about 21.6). This follows the settled one-second minimum. How often it happens is PLAUSIBLE only; the full threshold has no hysteresis." Count heal-full releases followed by a start on the same recipient in the next field log.
+
+### MFO-B1224 SEV-4 commitPreempt() runs before the full-recipient refusal (CastOn.cpp self fork, :1153, :1194). WITH THE NEXT CHANGE OF CastOn.cpp
+"In combat without a claim road, "always heal" on a full recipient drops the lower rule's hand every lap. The base did this too, and also paid." Against the rule at CastOn.cpp:978-983.
+
+### MFO-B1225 SEV-4 the TARGET refusal has no test (DirectTarget.cpp:275), UnusedPrepaidSec no harness row. WITH THE NEXT CHANGE OF magicka.direct
+"e-full is self only. Removing that line passes everything. Add an e-full at the partner, or a note." UnusedPrepaidSec is compiled only; e-cut covers it in the game.
+
+### MFO-B1226 SEV-5 two small points of the direct road. WITH B1224
+"F5 NoteUnanimatedRoadWhy / NoteOocDirectHeal print "UNANIMATED road" / "INSTANT road" for a cast then refused. Throttled (30 s per caster+spell+road), so misleading, not spam. Move the refusal one line up." "F6 "Skipped when the caster is gone" (release comments) is true only for an unresolvable form: an unloaded or dead caster still settles, now with the unused rest too. Harmless, older."
+
+## RC-S3, the ray against the real shapes (raised against a38d9945, Opus review 2026-12-30, `_agentlogs/mfo/review-rc-s3.md`; merged with the switch off, F1 and F2 fixed before the merge; its own card finding is MFO-B1227 above)
+
+### MFO-B1228 SEV-3 the 48 u end margin ignores walls close to the target (KSolids.h HitsRow; Env.h:70 targetMargin, MoveWorld.h:142, EnvWorld.h:70 / :106, KSpots.h:234). BEFORE the solids are switched on (RC-S4)
+"A wall or low cover within 48 u of the man is ignored, so a man pressed against thin cover is seen, shot at and burnt through it. The game's hide search PointSeenNow and the census have NO margin. RAN, same 3000 census rays: margin 0 -> 3 game-blocked rays read clear; margin 48 (what the sim asks) -> 23. Random hidden spots, cover <= 60 u in front of him: 1.5 to 6.9 % read as seen (4 places). The margin's reason (the target's own capsule, EnvQuery.h:121) does not exist against static shapes." DECIDED (coordinator, 2026-12-30): margin 0 for the solids, the mesh keeps its own.
+
+### MFO-B1229 SEV-4 looks slip through hairlines (KSolids.h HitsRow). BEFORE the solids are switched on (RC-S4)
+"(a) q::SegTri has no edge tolerance: rays aimed EXACTLY at shared edges / corners of closed bodies leak 0.1 to 17 %. (b) Kit pieces stand 0.005 to 0.02 u apart in the file: 46 of 272,314 looks from one storey to the next in Vanilla 016BD8 pass between two floor pieces. solidcheck cannot see it: kEdge 0.05 counts both answers as right. FIX: an edge tolerance of about 0.02 to 0.05 u in HitsRow (own copy of the test, SegTri is the mesh's golden), with one row on a shared edge and one on a 0.01 u gap."
+
+### MFO-B1230 SEV-5 small points of the solids. WITH RC-S4
+"F5 EnvQuery.cpp:203-209 BuildSolids: corners beyond about 1e38 make a centre infinite: crash (ASAN) instead of the promised refusal. Not reachable with game data. FIX: refuse |coordinate| > 1e7." "F6 EnvQuery.cpp:108 "every row in one leaf's range" is not checked by Invalid. w0/World.h:81-82 SeesSolid drops `k.full` (a cut walk reads as "seen", silently; B3::RayFlat reports it): not reachable with the builder's trees. MAP and plan say wallH is not read: a closed non-leaf door still reads it (KEnv.h says it right). solidcheck prints open storeys / shut doorways without a gate."

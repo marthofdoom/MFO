@@ -68,7 +68,8 @@ namespace MFO::Actuation {
                             SelfClock::time_point a_now);
         float SettleSec(bool a_timed, SelfClock::time_point a_paidThrough,
                         SelfClock::time_point a_lastApply, float a_window, SelfClock::time_point a_now);
-        void PostSettle(RE::FormID a_casterID, RE::FormID a_spellID, float a_sec,
+        float UnusedPrepaidSec(bool a_timed, SelfClock::time_point a_paidThrough, SelfClock::time_point a_now);
+        void PostSettle(RE::FormID a_casterID, RE::FormID a_spellID, float a_sec, float a_unusedSec,
                         const char* a_road, const char* a_reason, bool a_targetStream);
         void ApplySelfEffect(RE::FormID a_id, RE::FormID a_spellID, float a_chargeSec);
         void SelfCastEndActor(RE::FormID a_id, RE::FormID a_spellID, bool a_keepLiveBuff = false);

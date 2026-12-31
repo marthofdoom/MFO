@@ -225,6 +225,8 @@ namespace MFO::Actuation {
         // is the transparent no-cast. A heal is never held (D1) and falls on to the line below as before.
         if (HoldOwnControllerOnlyGap(a_follower, a_spell, nullptr, "self-stream")) return SelfCast::Declined;
         NoteUnanimatedRoadWhy(a_follower, "self-stream", a_spell, nullptr);
+        if (a_spell->GetCastingType() == RE::MagicSystem::CastingType::kConcentration && HealStreamDone(id, a_spell, a_follower))
+            return SelfCast::Declined;   // nothing to heal: no stream, no charge
 
         const auto now = SelfClock::now();
         auto it = g_selfCast.find(id);
@@ -243,6 +245,7 @@ namespace MFO::Actuation {
             PostSettle(id, it->second.spell,
                        SettleSec(it->second.timed, it->second.paidThrough, it->second.lastApply,
                                  it->second.window, now),
+                       UnusedPrepaidSec(it->second.timed, it->second.paidThrough, now),
                        "self-stream", "switch", false);
             carriedApply = it->second.lastApply;
             // A fire-and-forget buff still inside its authored life is left to live it (item 4: the switch used to dispel
@@ -381,8 +384,7 @@ namespace MFO::Actuation {
                         if (std::chrono::duration<float>(now - sc.started).count() >= sc.cap)
                             concCapped = true;
                         // Self-HEAL stops early at ~full own HP (marth: heal to 100%).
-                        if (kind == CasterConsent::SpellKind::Heal && a &&
-                            Vocab::HealthPct(a) >= kHealFullPct)
+                        if (HealStreamDone(id, sp, a))
                             healedFull = true;
                         // MAGICKA-OUT STOP: end the channel the moment the caster can't
                         // afford the next beat, instead of re-applying for free at 0.
@@ -421,6 +423,7 @@ namespace MFO::Actuation {
                 if (a)
                     PostSettle(id, sc.spell,
                                SettleSec(sc.timed, sc.paidThrough, sc.lastApply, sc.window, now),
+                               UnusedPrepaidSec(sc.timed, sc.paidThrough, now),
                                "self-stream", reason, false);
                 if (a && (kind == CasterConsent::SpellKind::Buff || stale || healedFull || magickaDry ||
                           casterDown))

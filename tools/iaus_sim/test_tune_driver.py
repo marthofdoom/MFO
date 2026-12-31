@@ -504,7 +504,7 @@ class CheckWorld(unittest.TestCase):   # review F8
             T.attacks_ident("L", "g3+foeAttack=engine")   # an arm that turns one on
         for rule in C.ATTACK_RULES:
             C.STATE["values"] = {rule: "engine"}
-            for text in (None, '{"attacksSchema": 1}'):
+            for text in (None, '{"attacksSchema": 1}', '{"attacksSchema": 2}'):
                 if text:
                     open(file, "w").write(text)
                 elif os.path.exists(file):
@@ -513,8 +513,8 @@ class CheckWorld(unittest.TestCase):   # review F8
                     with self.assertRaises(SystemExit) as e:
                         ask("L")
                     self.assertIn("attacks.json", str(e.exception))
-        open(file, "w").write('{"attacksSchema": 2}'); one = T.ident("L"); T.check_world("L")
-        open(file, "w").write('{"attacksSchema": 2, "races": {}}'); two = T.ident("L")
+        open(file, "w").write('{"attacksSchema": 3}'); one = T.ident("L"); T.check_world("L")
+        open(file, "w").write('{"attacksSchema": 3, "races": {}}'); two = T.ident("L")
         self.assertIn("attacks:", one); self.assertNotEqual(one, two)
         self.assertEqual(plain, "|".join(p for p in one.split("|") if not p.startswith("attacks:")))
 
