@@ -328,9 +328,22 @@ Proof K1 must paste: `dllequiv` base against new, bit for bit, on the fuzz with 
 unchanged. Golden move file rewritten only for the version line and the flag. With the road on: plant rows for the new header caught, coverage of every new
 branch (the R1 habit, "a rule the corpus never reached fails").
 
-**As built (K1, 2026-12-30).** Two facts more than the table: `Snapshot::sidestepRoom` and `Combatant::sidestepMissed` (3.2 asks for both considerations). `HoldOffered`
-(`KSpots.h`) refuses a sidestep: it takes every family that is not a movement, and a step off a point does not work from it. `scheduler/IausSource.cpp` got the family's
+**As built (K1, 2026-12-30).** Two facts more than the table: `Snapshot::sidestepRoom` and `Combatant::sidestepMissed` (3.2 asks for both considerations). `scheduler/IausSource.cpp` got the family's
 case (an exhaustive switch). `tools/gpu/dense` was not ported: it did not compile before K1 (MFO-B1165). The strike time is "not known" for a foe that shoots.
+
+**As built (K1 fix round, 2026-12-31, after the review: MFO-B1284 to B1293).** This replaces 3.2 where they differ.
+
+- **The reason is what is coming.** 3.2 generated the step when a foe targets him. Now that foe must also be about to hurt him: a blade whose strike time is known, or that stands
+  within striking distance when nobody read its time; a shooter that aims a shot at him (`Combatant::aimSec`, new) or, when that was not read, that is casting. No step from a
+  shooter whose line is known to be blocked. `Combatant::sight` is HIS eye to the foe, the only ray on the board; no host holds the foe's own ray.
+- **`aimSec` is a time, not a yes or no** ("seconds until its shot leaves for him"), because the foe is now chosen by who can hurt him soonest, blade or shot.
+  Not read (+inf) and not casting = no candidate. A neutral consideration would have kept the full score, and a curve's veto can be searched away.
+- **The shot has its own consideration** (`sidestep_aim`), beside the blade's (`sidestep_strike`). Only the case that decided is filled.
+- **The movement pass is never handed a sidestep** (`KDecide.h ForPass`, where the rows of `Member::top` are built). The refusal in `HoldOffered` is gone with it.
+- **A run on its cooldown no longer keeps him from a step**: `Snapshot::concealReady` (default true = as before). Then a run and a step can stand on one lap: guards = K + 5.
+- More foes on him make a step less attractive (placeholder 1 -> 1.0, 3 -> 0.5). A foe's swing is judged by its own reach when that was read.
+
+**Frozen from here** (kernel text and snapshot contract). K2 and M3 fill what MFO-B1261 lists.
 
 What the later slices touch in `native/iaus`: K2 nothing (host world only). M3 `Candidates.cpp` (the fill), nothing in the kernel. G3a `Candidates.cpp` and
 `scheduler/IausSource.cpp` (`moveAsk`, the cached ranking, `spotAction`). Those fields exist in the kernel text already [R, MAP 9835]. If F3 or R1 shows the family

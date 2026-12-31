@@ -5379,7 +5379,7 @@ CODE DONE on `feat/foe-watch` (2026-12-24), field pending: the line of `foe.watc
 `tools/gpu/dense`, `tools/gpu/w1`, `tools/gpu/dllequiv` (`plant.sh:255` still plants `in.onAlly`, `plant.sh:39` `a_f.onAlly`; `fuzz.cpp:660` sets `f.onPlayer`, `f.onAlly`, `f.playerTarget`) read the old names and the old rules (focus, top-five cut with the own attacker's place, the taunt's `playerTtl`, the dying player's relevance and places: `FoeIn::onDyingPlayer`). Port them, then run `check`.
 PARTLY DONE (RC-S3, 2026-12-30): `dllequiv` builds again (the FoeIn names in `fuzz.cpp` and the two plants). Its FoeIn draws of the new members, `dense` and `w1` are open as before.
 K1 (2026-12-30, the sidestep) did NOT port `dense` (the owner: processor first, card later). `tools/gpu/dense/host.sh check` does not compile, at K1's base 996876ee as after it: 11 errors, all names removed on 12-23: `Dense.h:100` `FoeOnPlayer`; `:101` `PlayerTarget`; `:102` `FoeOnPlayer`, `PlayerTarget`; `:134` `PlayerTarget`; `:139` `PlayerTarget`; `:145` `FoeOnAlly`, `FoeOnPlayer`; `Prep.h:93` `targetIsAlly`; `:102` `playerTargetId`; `Plants.h:32` `FoeOnPlayer`. Beside them the rule gap of MFO-B1202 (the act floor).
-What K1 adds to the port: a phase for `Family::Sidestep` (one candidate, after back-off, `kernel/KSidestep.h Open` + `FoeOnHim` + `Fill`; never together with a run); its set (`KCatalogue.h kSidestep`, 8 considerations + the hard cooldown); the foe columns `closeSpeed`, `handReach`, `faceX`, `faceY`, `sidestepMissed` and the snapshot's `sidestepRoad`, `sidestepPoint`, `sidestepRoom`; the terms where a fact that was not read is neutral. The boards that must reach it: the list of `k1` rules in `tools/gpu/dllequiv/SidestepProbe.inc` (each hand, each foe state, each unread fact, a step refused by a standing and by a wanted run).
+What K1 adds to the port: a phase for `Family::Sidestep` (one candidate, after back-off, `kernel/KSidestep.h Open` + `FoeOnHim` + `HarmOf` + `Fill`; beside a run only when that run cools, so guards = K + 5); its set (`KCatalogue.h kSidestep`, 9 considerations + the hard cooldown); the foe columns `closeSpeed`, `handReach`, `faceX`, `faceY`, `sidestepMissed`, `aimSec` and the snapshot's `sidestepRoad`, `sidestepPoint`, `sidestepRoom`, `concealReady`; the family left out of the pass's rows (`KDecide.h ForPass`); the terms where a fact that was not read is neutral. The boards that must reach it: the list of `k1` rules in `tools/gpu/dllequiv/SidestepProbe.inc` (each hand, each foe state, each unread fact, a step refused by a standing and by a wanted run).
 
 ### MFO-B1166 SEV-4 (review-player-counts.md "Tables", against 04558c26) `knight:0.7.a=1.0` changed its meaning
 Reviewer: "only knight:0.7.a=1.0 changes meaning (0.7 floor off = indifferent to every companion's target)." It was searched when slot 7 was the player's target. Search it again in a later round.
@@ -5862,9 +5862,30 @@ Raised by slice K1's author (2026-12-30, `_agentlogs/mfo/k1.md`; every road is o
 
 ### MFO-B1260 SEV-4 a run on its cooldown still keeps him from a step (KGenerate.h Guards `runWanted`). WITH K2
 "A run is wanted" is read as: the Disengage candidate was offered this lap. It is offered, and scored 0, while its cooldown runs (the generator does not see the host's cooldown stamps). So a man who wants to flee and may not yet, does not step either. K2 measures how often; the fix is a fact from the host, not a second cooldown in the kernel.
+**CLOSED feat/k1-sidestep fix round, 2026-12-31:** `Snapshot::concealReady` (default true). Open reads "a run stands, or one was offered and may start now". See B1286.
 
 ### MFO-B1261 SEV-4 what the hosts of the sidestep must bring. WITH K2 AND M3
-K2: `ship_config.py` FROZEN takes the road and the `t.sidestep*` scalars until the model exists, or a round spends its search on knobs that move nothing. M3: `sidestepPoint` stays false while he holds a pinned place and while a hide run stands (the kernel sees only `self.hideRun`); the cooldown is stamped at the fire; the run ends at `t.sidestepMaxSec`; the pass's `Foe` and `Combatant` get reach, pace and facing from one reader.
+Two hosts, one list. K1's fix round froze the contract, so everything here is filling and stamping, never a new kernel fact.
+
+FACTS PER FOE (`Combatant`; not read = its default, and an unread one is neutral):
+- `closeSpeed` (toward him, units a second), `handReach`, `faceX`/`faceY`: one reader for `Combatant` and the pass's `Foe` row, or the two disagree about one blade.
+- `aimSec`: seconds until its arrow, bolt or spell leaves for HIM; 0 = now, or in the air; below 0 = read, it aims at nobody or at somebody else; +inf = not read.
+  Game sources, names verified in the fork, meaning in the game NOT yet seen running: `RE/A/ActorState.h` attack states kBowDraw 8 to kBowReleased 12; `RE/M/MagicCaster.h` `castingTimer`.
+  Simulator: a foe in `Act::Shoot` or `Act::Cast` aimed at him has `hitAt - now`; else below 0. Without it a shooter counts only while `casting`, and an archer never does.
+- `casting` (game: any caster in a live state, a heal and a ward too, only with `bIausFillCasting`), `swinging` (melee), `sight` (his ray to the foe), `rangedWeapon`, `caster`, `hitIsMagic`, `hit`: read today.
+- `sidestepMissed`: did the last step from this foe make it miss (a small memory per fight; Unknown until he has stepped once).
+
+FACTS OF THE BOARD (`Snapshot`):
+- `sidestepRoad`; `sidestepPoint` = a point beside him is known and he may use it: FALSE while he holds a pinned place and while ANY run or order that is not the pass's hold stands
+  (the kernel sees only `self.hideRun`); `sidestepRoom` = room at the side chosen.
+- `concealReady` = a hide run or flee may start now, from the cooldown store (game: Engine.cpp `Cooldowns::Remaining`; simulator: Policy.h `FillCooldowns`). Not filled = as if it were always ready:
+  then a wanted flee keeps him from a step for its whole cooldown.
+
+DUTIES: the point is square to the line of the foe that `FoeOnHim` chooses (the candidate's `target`), not to the nearest foe; stamp the cooldown at the fire; end the run at `t.sidestepMaxSec`;
+the order he had comes back after it; do not put the step in the pass's rows: `tools/iaus_sim/MoveWorld.h MoveNoteFront` puts the chosen action in front, so K2 must leave the family out there
+(the kernel's own tables already do, `KDecide.h ForPass`). While a step is the running decision his shot loses its momentum and may trade places in the pass's rows: K2 looks whether that moves a held spot.
+K2 also brings the ship switch or the finished model before any round (B1291).
+
 
 ### MFO-B1284 SEV-2 An archer or mage that merely has him as its target is always worth a step (KSidestep.h:69, KScore.h SidestepStrike). RUN
 Raised by the Opus review of feat/k1-sidestep 625e4caf, verbatim:
@@ -5877,6 +5898,7 @@ Harness and fuzz pin the fault as wanted ("an archer's hand says nothing about i
 Fix, before the freeze: for a foe that shoots, read whether it is about to: `Combatant::casting` exists and is filled in both hosts for casters; a drawn bow has no
 fact (`swinging` is melee only, Fills.cpp:507), so one new "it aims at him" fact, unread = neutral. And no step from a shooter whose sight line to him is known Occluded
 (`Combatant::sight`). Give the shooter's case its own consideration, so the search can weigh it apart from the blade's.
+**CLOSED feat/k1-sidestep fix round, 2026-12-31:** he steps from what is coming (`KSidestep.h HarmOf`). New fact `Combatant::aimSec`; not read and not casting = no candidate; a line known Occluded = no reason; own consideration `sidestep_aim`. The rows that pinned the fault are turned round. Bounds: `sight` is his ray to the foe, not the foe's to him, and an unread aim falls back to `casting`, which in the game is true for a heal or ward too (Fills.cpp:510): M3 should fill `aimSec`.
 
 ### MFO-B1285 SEV-2 The movement pass pairs the sidestep with Stay, unpenalised, and so releases his order (KSpots.h:87 IsMove, KMovePass.h:248 and :894). RUN
 Raised by the Opus review of feat/k1-sidestep 625e4caf, verbatim:
@@ -5886,6 +5908,7 @@ which does not name Sidestep. Strict cap, archer in the open, held (order Stand)
 who may step loses his spot or his hold whenever a step ranks, and the plan's "the sidestep is faster from a held spot" and "the order he had comes back" cannot happen.
 Fix, before the freeze: leave Family::Sidestep out of the rows the pass reads (TopRankedInto / TopRankedFarInto, or skip it where the table is built), with a harness row
 "a sidestep on top changes no assignment and no order". Adding it to IsMove alone is not enough: the spot still falls to a damped Stay when the score is high.
+**CLOSED feat/k1-sidestep fix round, 2026-12-31:** `KDecide.h ForPass` keeps the family out of the rows of both `TopRanked` forms. Harness row over `TopRanked` and `Window`; the fuzz compares the rows with and without it. Left for K2: `MoveNoteFront` (B1261).
 
 ### MFO-B1286 SEV-2 "A run is wanted" blocks the step for the whole 25 s cooldown, and for sneaks nearly always (KGenerate.h:554, MFO-B1260). RUN
 Raised by the Opus review of feat/k1-sidestep 625e4caf, verbatim:
@@ -5896,41 +5919,49 @@ Raised from SEV-4. The Disengage candidate is offered on every lap a point is kn
 A man who cannot run steps aside. B1260's "fix is a fact from the host, WITH K2" is itself a contract change, so it cannot wait for K2.
 Fix: a fact "the run may start now" (default: as today) that Open reads instead of "offered"; the hosts fill it from the cooldown store. If a run and a step may then be
 made on one lap, Guards' bound must grow from K + 4 to K + 5 (KGenerate.h:32 GenTermsOf).
+**CLOSED feat/k1-sidestep fix round, 2026-12-31:** as asked (`concealReady`; guards K + 5, with a board that fills all of them).
 
 ### MFO-B1287 SEV-3 A far blade hides the mage beside him (KSidestep.h:60 FoeOnHim). RUN
 Raised by the Opus review of feat/k1-sidestep 625e4caf, verbatim:
 Every foe that has to close beats every foe that shoots, whatever the distance. A blade 2500 units off and a mage at 500, both on him: the step is judged against the blade,
 strike time 9 s and more, vetoed. No step from the mage at all. The opposite error to F1. Fix with F1: take the foe that can hurt him soonest; a closer that is "far" must not win.
+**CLOSED feat/k1-sidestep fix round, 2026-12-31:** `FoeOnHim` takes the soonest harm, blade or shot; a tie goes to the nearest.
 
 ### MFO-B1288 SEV-3 More foes on him make him step MORE; the plan says the opposite (Catalogue.cpp SidestepFoes). RUN
 Raised by the Opus review of feat/k1-sidestep 625e4caf, verbatim:
 Placeholder curve 1 -> 1.0, 3 -> 1.1. Score with 1 / 2 / 3 blades on him, on both sides: 0.748 / 0.786 / 0.823. movement-plan.md 3.1: "Wrong when: two or more on him (a step
 from one is a step into the other)". sidestep_rows.cpp pins the wrong sign ("more with three on him"). It is a number, the search can reach under 1 (`.y1`), so it does not
 hold the freeze, but turn the default and the row round.
+**CLOSED feat/k1-sidestep fix round, 2026-12-31:** curve 1 -> 1.0, 3 -> 0.5, row turned round. Still a placeholder.
 
 ### MFO-B1289 SEV-4 Its swing is judged by HIS reach, not by the foe's (KSidestep.h:79). RUN
 Raised by the Opus review of feat/k1-sidestep 625e4caf, verbatim:
 SwingAtHim asks dist <= 2 x fMeleeReach (400) although handReach is read. A foe with reach 460 at 450 units, swinging: strike time 0.00 and "no swing at him". Use handReach when
 it was read. One line, best taken with F1.
+**CLOSED feat/k1-sidestep fix round, 2026-12-31:** `SwingAtHim` uses the foe's `handReach` when it was read, else the strike distance.
 
 ### MFO-B1290 SEV-4 Bit 31 cannot reach Harbinger today, but only by accident of a type (KMoveTypes.h:190). READ
 Raised by the Opus review of feat/k1-sidestep 625e4caf, verbatim:
 No production code calls the pass; the sender's OrderSpec (APMFBridge.h:1992) has no flags member and ToWire (MoveOrder.cpp:161) sends 0. Harbinger refuses unknown bits
 (APMF_API.h MoveFlags). "Senders must strip it" is prose. For M4: a static_assert beside MoveOrder.cpp:55-62 that kOrderLeashFree meets no kMove_* bit, and one function that
 turns a Move::MoveOrder into an OrderSpec and handles the bit; otherwise the opposite happens, the flag is lost without a word.
+**PARTLY DONE feat/k1-sidestep fix round, 2026-12-31:** the static_assert stands in `native/apmf/MoveOrder.cpp`. OPEN, WITH M4: the one function that turns a `Move::MoveOrder` into an OrderSpec and handles the bit.
 
 ### MFO-B1291 SEV-4 Rounds before K2 get dead sidestep knobs (tune_driver.py all_knobs). READ
 Raised by the Opus review of feat/k1-sidestep 625e4caf, verbatim:
 --list-uses prints the family whatever the road, so about two dozen sidestep knobs a class are probed. The liveness screen drops them (nothing is searched over them, contrary to
 B1261's wording), so the cost is probe fights and noise in the "dead" list. A FROZEN row needs a ship switch for the road; do it with K1's fix or run no round before K2.
+**RULE, 2026-12-31 (text only, stays OPEN until K2):** NO TRAINING ROUND may run on a tree that holds K1 and not K2. K2 brings either the finished model, or a ship switch for the sidestep road with a FROZEN row in `tools/iaus_sim/ship_config.py` that takes the family, its nine `sidestep_*` considerations and the `t.sidestep*` scalars.
 
 ### MFO-B1292 SEV-4 What the base-against-new fuzz cannot see (fuzz.cpp OldMember). RUN
 Raised by the Opus review of feat/k1-sidestep 625e4caf, verbatim:
 Old boards never draw the eight new members. Planted: IncomingOn uses f.handReach when read (KEstimate.h): stdout SAME as base on seeds 11 and 12, only the k1 hash on stderr
 moves, and that has no base to be compared with. No such reader exists in K1 (grep: only KSidestep.h reads them), and in today's DLL the members are always unread. From M3 on
 they are filled: add a check that filling them with the road shut changes nothing (Generate twice, same bits).
+**CLOSED feat/k1-sidestep fix round, 2026-12-31:** dllequiv's `shut` count (`SidestepProbe.inc`): every board generated and scored twice with the road shut, the new facts filled and not, same bits; the reviewer's own plant is a row (`step-shut-incoming`). The same in the harness.
 
 ### MFO-B1293 SEV-5 Small things. READ
 Raised by the Opus review of feat/k1-sidestep 625e4caf, verbatim:
 KSidestep.h:11-13 says a missing fact gives "no bonus"; an unread FACING lets the 1.3 swing bonus stand. The rule is right, the sentence is not. plants.log on disk holds only the
 rerun of one row, so the "61 of 62" has no record. Docs/REVIEW-BACKLOG.md conflicts with main. main moved in tools/iaus_sim headers and sim.cpp too, not only Python: build the simulator once after the merge.
+**CLOSED feat/k1-sidestep fix round, 2026-12-31:** the sentence at the head of `KSidestep.h` is corrected; the plant counts are in files that stay (`_tuning/gpu-plan/k1-fix/`).
