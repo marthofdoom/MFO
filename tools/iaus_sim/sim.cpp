@@ -940,6 +940,7 @@ static int RealMain(int argc, char** argv) {
         else if (!std::strcmp(argv[i], "--levels") && i + 1 < argc) { if (!SetLevels(argv[++i])) return 2; }
         else if (!std::strcmp(argv[i], "--no-guard-refusal")) g_guardRefuse = false;
         else if (!std::strcmp(argv[i], "--foe-rules")) { PrintFoeRules(); return 0; }   // FoeAi.h: the table of the foes' own rules, with addresses and marks
+        else if (!std::strcmp(argv[i], "--print-foe-ways")) { PrintFoeWayTable(); return 0; }   // FoeMix.h: the table of behaviours for a program
         else if (!std::strcmp(argv[i], "--foe-way") && i + 1 < argc) { if (!SetFoeForce(argv[++i])) return 2; }   // FoeMix.h: every foe of the run behaves so (needs foeMix=on), the only road to a held out one
         else if (!std::strcmp(argv[i], "--foe-golden") && i + 1 < argc) return FoeGolden(argv[++i]);   // FoeTest.h
         else if (!std::strcmp(argv[i], "--foe-meter")) g_foeMeter = true;               // ... whom the foes were on, printed whichever rule chose

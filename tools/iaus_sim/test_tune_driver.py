@@ -57,6 +57,12 @@ class World(unittest.TestCase):   # the driver always names the world (v4 by def
         with self.assertRaises(SystemExit):
             T.world_flags("v2", "--world v3")
 
+    def test_sim_flags_may_not_force_a_behaviour_of_the_foes(self):   # MFO-B1244
+        for flags in ("--foe-way pick-weakest", "--ranged-perks --foe-way engine"):
+            with self.assertRaises(SystemExit) as e:
+                T.world_flags("v4", flags)
+            self.assertIn("--foe-way", str(e.exception))
+
     def test_v4_is_the_train_places_with_field_books_and_sim_flags_come_last(self):   # sim v4 batch C: the tune's world
         self.assertEqual(T.world_flags("v4", ""), ["--ship", "legacy", "--world", "v4", "--env-set", "all", "--env-hold", "train", "--books", "field"])
         self.assertEqual(T.world_flags("v4", "--books lab")[-2:], ["--books", "lab"])   # the simulator takes the last of a repeated switch
@@ -990,7 +996,8 @@ class PostureCheck(unittest.TestCase):   # posture-and-chaos-plan.md 1.4: the fi
         seeds = {s for r in self.asked for s in r[6]}
         self.assertEqual((min(seeds), len(seeds)), (T.POSTURE0, 16))
         src = open(T.__file__, encoding="utf-8").read()
-        self.assertEqual([x for x in re.findall(r"(?:range\(|= )(1[0-9]{4})\b", src) if x != str(T.POSTURE0)], [])
+        self.assertEqual([x for x in re.findall(r"(?:range\(|= )(1[0-9]{4})\b", src) if x not in (str(T.POSTURE0), str(T.FOE0))], [])
+        self.assertGreaterEqual(T.FOE0, T.POSTURE0 + 1000)   # stage_foeways' own, behind the posture check's
         starts = [int(x) for x in re.findall(r"(?:range\(|SEEDS0 = |FINAL0 = |GATE0 = )([1-9][0-9]{3})\b", src)]   # the other stages' ranges, each under a thousand seeds long
         self.assertTrue(starts and T.POSTURE0 > max(starts) + 1000, (T.POSTURE0, starts))
         T.A.worlds, self.asked = ["LoreRim"], []
@@ -1063,6 +1070,195 @@ class PostureCheck(unittest.TestCase):   # posture-and-chaos-plan.md 1.4: the fi
         finally:
             T.text_run, T.world_args = was
         self.assertEqual((g["guarded%"], g["blocked_hits/f"], g["stamina_at_hit%"], g["stamina_paid"], g["breaks%"], g["cells"]), (50.0, 1.0, 40.0, 6.0, 50.0, 2))
+
+
+class FoeWays(unittest.TestCase):   # MFO-B1240: the final table against each way the foes can behave (FoeMix.h)
+    PRINT = "FOEWAYS 1a2b3c4d\nFOEWAY hold hold-engine 0.5 1 engine\nFOEWAY hold hold-none 0.25 0 varied\nFOEWAY pick pick-engine 0.7 0 engine\nFOEWAY pick pick-spread 0.3 0.2 varied\nFOEWAY pick pick-weakest 0 1 heldout\n"
+
+    def setUp(self):
+        self.saved, self.was, self.st, self.a = dict(T.SUMMARY), {k: getattr(T, k) for k in ("jmany", "cells", "log", "CFG", "mates_base", "U_SCALE")}, dict(T.shipcfg.STATE), T.A
+        self.dir = tempfile.mkdtemp()
+        T.SUMMARY.clear()
+        T.SUMMARY.update({"stages": {"classes": {"knight": {"kept": ["knight:family.7=0.2"]}, "mage": {"kept": ["mage:0.7.a=0.9"]}}}, "open_decisions": [], "auto_decisions": []})
+        T.shipcfg.STATE.update(mode="game", set="", values={"foeMix": "on"})
+        T.CFG, T.U_SCALE = {"train": 8, "hold": 8}, 1.0
+        T.A = types.SimpleNamespace(worlds=["builtin", "Vanilla"], decisions="auto", stages="", bin=self.binary(self.PRINT), revalidate=False)
+        T.cells, T.log, T.mates_base = (lambda: ["knight", "mage", "ranged"]), lambda *a, **k: None, lambda: True
+        self.asked, self.lose = [], {}
+
+        def jmany(reqs):
+            self.asked += reqs
+            return [[(50.0 + ((self.lose.get(c, 0.0) + self.lose.get(cfg.partition("@")[2], 0.0) + self.lose.get((cfg.partition("@")[2], c), 0.0)) if curves else 0.0) + 0.1 * (s % 3) * (1 if curves else 0.5) - (0.05 if curves else 0.0), 0.0) for s in seeds]
+                    for w, c, cfg, curves, sets, b, seeds in reqs]
+        T.jmany = jmany
+        self.joint()
+
+    def binary(self, text, rc=0):
+        f = os.path.join(self.dir, "sim%d" % len(os.listdir(self.dir)))
+        open(f, "w").write("#!/bin/sh\nprintf '%%s' '%s'\nexit %d\n" % (text, rc))
+        os.chmod(f, 0o755)
+        return f
+
+    def joint(self):
+        T.SUMMARY["stages"]["joint"] = {"verdict": "PASS", "table": T.final_curves(), "sets": T.final_sets()}
+
+    def tearDown(self):
+        shutil.rmtree(self.dir)
+        T.SUMMARY.clear()
+        T.SUMMARY.update(self.saved)
+        for k, v in self.was.items():
+            setattr(T, k, v)
+        T.shipcfg.STATE.clear()
+        T.shipcfg.STATE.update(self.st)
+        T.A = self.a
+
+    def test_the_behaviours_are_the_simulators_own(self):
+        self.assertEqual(T.foe_ways(), {"hash": "1a2b3c4d", "played": ["engine", "hold-none", "pick-spread"], "heldout": ["pick-weakest"]})
+        for bad in ("", "FOEWAYS 1a2b3c4d\n", self.PRINT.replace(" varied", " sometimes", 1), self.PRINT + "a line of something else\n"):
+            T.A.bin = self.binary(bad)
+            self.assertRaises(SystemExit, T.foe_ways)
+        T.A.bin = self.binary(self.PRINT, rc=2)
+        self.assertRaises(SystemExit, T.foe_ways)
+
+    def test_a_table_worse_against_one_behaviour_is_refused_by_its_name(self):
+        """Good on the mean of the behaviours, bad against one of them."""
+        self.lose.update({"engine": 2.0, "hold-none": 2.0, "pick-spread": -1.0})
+        T.stage_foeways()
+        st = T.SUMMARY["stages"]["foeways"]
+        self.assertGreater(sum(b["diff"][0] for b in st["behaviours"].values()), 0)
+        self.assertTrue(st["verdict"].startswith("FAIL: knight against pick-spread -1.00"), st["verdict"])
+        self.assertEqual((st["weakest"], st["whole"], st["bad"]), ("pick-spread", ["pick-spread"], [["pick-spread", "knight"], ["pick-spread", "mage"]]))
+        d = T.SUMMARY["auto_decisions"][-1]
+        self.assertEqual((d["kind"], d["verdict"]), ("behaviours", "rejected"))
+        self.assertIn("pick-spread", d["what"])
+        self.assertNotIn("hold-none", d["what"])
+        sh = T.ship_state()
+        self.assertEqual(sh["table"], [])
+        self.assertIn("pick-spread", sh["needs_joint_rerun"])
+        self.assertNotIn("pick-weakest", {r[2].partition("@")[2] for r in self.asked})   # a refused table never meets the held-out one
+
+    def test_a_table_worse_against_none_ships_and_says_where_it_is_weakest(self):
+        self.lose.update({"engine": 2.0, "hold-none": 0.5, "pick-spread": 1.0, "pick-weakest": 1.5})
+        T.stage_foeways()
+        st = T.SUMMARY["stages"]["foeways"]
+        self.assertEqual((st["verdict"], st["weakest"], sorted(st["behaviours"])), ("PASS", "hold-none", ["engine", "hold-none", "pick-spread", "pick-weakest"]))
+        self.assertEqual((T.ship_state()["needs_joint_rerun"], T.ship_state()["table"]), ("", T.final_curves()))
+        md = "\n".join(T.foeways_md(st))
+        self.assertIn("| `hold-none` **(weakest)** | 50.05 | 50.55 | +0.50 (0.01) |", md)
+        self.assertIn("| `pick-weakest`, held out |", md)
+        # both tables, every behaviour, every world, the classes the table moves, on seeds of its own
+        self.assertEqual({r[2] for r in self.asked}, {T.TR() + "@" + y for y in ("engine", "hold-none", "pick-spread", "pick-weakest")})
+        self.assertEqual({(r[0], r[1]) for r in self.asked}, {(w, c) for w in ("builtin", "Vanilla") for c in ("knight", "mage")})
+        self.assertEqual({r[3] for r in self.asked}, {(), ("knight:family.7=0.2", "mage:0.7.a=0.9")})
+        self.assertEqual({tuple(r[6]) for r in self.asked}, {tuple(range(T.FOE0, T.FOE0 + 16))})
+        self.assertGreater(T.FOE0, T.POSTURE0 + 128)
+
+    def test_the_held_out_behaviour_gates_like_the_others(self):
+        self.lose["pick-weakest"] = -1.0
+        T.stage_foeways()
+        st = T.SUMMARY["stages"]["foeways"]
+        self.assertIn("pick-weakest", st["verdict"])
+        self.assertEqual([y for y, b in st["behaviours"].items() if b["held_out"]], ["pick-weakest"])
+        self.assertEqual(T.ship_state()["table"], [])
+
+    def test_one_class_that_loses_behind_the_others_gain_is_seen(self):
+        self.lose.update({"engine": 1.0, "hold-none": 1.0, "pick-spread": 1.0, ("hold-none", "mage"): -1.5})
+        T.stage_foeways()
+        st = T.SUMMARY["stages"]["foeways"]
+        self.assertEqual((st["bad"], st["whole"]), ([["hold-none", "mage"]], []))
+
+    def test_the_rule_is_holms_and_the_floors(self):
+        even = {("w%d" % i, "c%d" % j): (0.0, 0.3) for i in range(6) for j in range(10)}
+        j = lambda cell=None, **pool: T.foe_judge({**even, **(cell or {})}, {"w%d" % i: pool.get("w%d" % i, (0.0, 0.1)) for i in range(6)})
+        self.assertEqual(j({("w1", "c1"): (-0.66, 0.3)}), ([], []))    # 2.2 se among 60
+        self.assertEqual(j({("w1", "c1"): (-1.2, 0.3)}), ([("w1", "c1")], []))
+        self.assertEqual(j({("w1", "c1"): (-0.14, 0.01)}), ([], []))   # sure, but under ACCEPT_MIN_J
+        self.assertEqual(j(w2=(-0.22, 0.1)), ([], []))                 # 2.2 se among six
+        self.assertEqual(j(w2=(-0.3, 0.1)), ([], ["w2"]))
+        self.assertEqual(j(w2=(-0.04, 0.001)), ([], []))               # under worse()'s 0.05 J
+
+    def test_a_shared_value_plays_every_class(self):
+        T.SUMMARY["stages"]["worth"] = {"kept": ["worth.floor=0.1"]}
+        self.joint()
+        T.stage_foeways()
+        self.assertEqual({r[1] for r in self.asked}, {"knight", "mage", "ranged"})
+        self.assertEqual({r[4] for r in self.asked}, {None, "worth.floor=0.1"})
+
+    def test_the_verdict_binds_the_table_and_the_behaviours_it_met(self):
+        self.assertIn("behaviour check: not run", T.ship_state()["needs_joint_rerun"])   # the joint alone ships nothing
+        T.stage_foeways()
+        self.assertEqual(T.ship_state()["needs_joint_rerun"], "")
+        T.SUMMARY["withheld"] = ["mage:0.7.a=0.9"]
+        self.joint()
+        self.assertIn("another table", T.ship_state()["needs_joint_rerun"])
+        T.SUMMARY["withheld"] = []
+        self.joint()
+        T.SUMMARY["config"] = {"ship": {"mode": "game", "set": "", "accepted": [], "values": {"foeMix": "on"}}, "foe_ways": "1a2b3c4d"}
+        self.assertEqual(T.ship_state()["needs_joint_rerun"], "")
+        T.SUMMARY["config"]["foe_ways"] = "ffffffff"
+        self.assertIn("met other foes", T.ship_state()["needs_joint_rerun"])
+
+    def test_a_revalidation_fails_with_the_cells_that_lose(self):
+        was = T.revalidating, T.final_curves, T.final_sets
+        T.revalidating, T.final_curves, T.final_sets = lambda: True, lambda with_withheld=False: ["knight:family.7=0.2", "mage:0.7.a=0.9"], lambda: None
+        try:
+            self.lose[("hold-none", "mage")] = -1.5
+            T.stage_foeways()
+            rv = T.ship_state()["revalidate"]
+            self.assertEqual((rv["verdict"][:21], rv["failing_cells"]), ("behaviour check: FAIL", ["mage"]))
+            self.lose.clear()
+            T.stage_foeways()
+            self.assertEqual(T.ship_state()["revalidate"], {"verdict": "PASS", "failing_cells": []})
+            T.SUMMARY["stages"].pop("foeways")
+            self.assertEqual(T.ship_state()["revalidate"]["verdict"], "behaviour check: not run")
+        finally:
+            T.revalidating, T.final_curves, T.final_sets = was
+
+    def test_an_interrupted_check_passes_nothing(self):
+        T.stage_foeways()   # an older PASS on the same table
+        T.jmany = lambda reqs: (_ for _ in ()).throw(KeyboardInterrupt())
+        self.assertRaises(KeyboardInterrupt, T.stage_foeways)
+        self.assertEqual((T.SUMMARY["stages"]["foeways"]["verdict"], T.ship_state()["table"]), ("interrupted", []))
+
+    def test_a_refused_or_empty_table_costs_nothing(self):
+        T.SUMMARY["stages"]["joint"]["verdict"] = "FAIL: x"
+        T.stage_foeways()
+        T.SUMMARY["stages"]["classes"] = {}
+        T.stage_foeways()
+        self.assertEqual((self.asked, T.SUMMARY["stages"]["foeways"]["verdict"]), ([], "no accepted value: nothing to check"))
+
+    def test_it_is_the_last_stage_and_only_where_a_table_can_ship(self):
+        self.assertEqual(T.with_foeways("joint,recalib,posturecheck,summary"), "joint,recalib,posturecheck,foeways,summary")
+        self.assertEqual(T.with_foeways("foeways,joint"), "joint,foeways")
+        self.assertEqual(T.with_foeways("foeways,summary"), "foeways,summary")
+        self.assertEqual(T.with_foeways("prep,rating,summary"), "prep,rating,summary")
+
+    def test_a_forced_run_has_its_command_and_a_key_no_other_binary_is_served_for(self):
+        was = T.world_args, T.ident
+        T.world_args, T.ident, cfg = lambda w: [], lambda *a, **k: "bin:x|" + (k.get("cfg") or a[-1] or ""), T.TR()
+        try:
+            cmd = T.sim_cmd("builtin", "knight", cfg + "@hold-none", [], None, None)
+            self.assertEqual(cmd[-2:], ["--foe-way", "hold-none"])
+            self.assertEqual(cmd[:-2], T.sim_cmd("builtin", "knight", cfg, [], None, None))
+            keys = [T.key_of("builtin", "knight", c, [], None, None) for c in (cfg, cfg + "@hold-none", cfg + "@pick-spread")]
+        finally:
+            T.world_args, T.ident = was
+        self.assertEqual(len(set(keys)), 3)
+        self.assertEqual(json.loads(keys[1])[2][1:], ["--foe-way", "hold-none"])
+        self.assertEqual(json.loads(keys[0])[2], json.loads(keys[1])[2][0])
+        self.assertIsNone(T.storemod.tag_of_key(keys[1]))
+        self.assertNotIn("@", keys[1])   # the identity is the plain configuration's
+
+    def test_with_the_switch_off_nothing_of_it_is_there(self):
+        T.shipcfg.STATE["values"] = {"foeMix": "off"}
+        T.A.bin = "/no/such/binary"   # and nobody asks it
+        for s in (T.DEFAULT_STAGES, "joint,summary", "prep"):
+            self.assertEqual(T.with_foeways(s), s)
+        self.assertEqual((T.ship_state()["needs_joint_rerun"], T.ship_state()["table"]), ("", T.final_curves()))
+        T.shipcfg.STATE["values"] = {}
+        self.assertFalse(T.foe_mix_on())
+        T.stage_foeways()
+        self.assertEqual((self.asked, T.SUMMARY["stages"]["foeways"]["verdict"][:7]), ([], "not run"))
 
 
 class ShipState(unittest.TestCase):   # backlog 2026-11-19: needs_joint_rerun stayed set after a passing joint on the reduced table
