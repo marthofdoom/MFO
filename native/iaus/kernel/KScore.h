@@ -103,7 +103,7 @@ namespace MFO::Iaus::Kernel {
                             f.expDamage, f.bestDamage, f.expRate, f.foeHealth, f.expHeal, f.recipientMissing, f.chase, f.tauntChance,
                             f.controlSec, f.castsWanted, f.backOffNeed, f.buffThreat, f.buffRegenPct, f.consumableWorth, f.spellPerkEdge, f.handLost,
                             f.healRate, f.bestHealRate, f.effectRate, f.recipientLight, f.lightRank, f.selfLight,
-                            f.sidestepStrikeSec, f.sidestepRoom, f.sidestepShots, f.sidestepAimSec };
+                            f.sidestepStrikeSec, f.sidestepRoom, f.sidestepShots, f.sidestepShotHitSec, f.sidestepFollow };
         for (const float x : v)
             if (!K::IsFinite(x)) return false;
         // +inf is the documented "not recently" / "nothing is hitting" (the estimates' unknown)
@@ -408,7 +408,8 @@ namespace MFO::Iaus::Kernel {
         case Cons::LightOnStealth: return B(f.lightOnStealth);
         // SIDESTEP (K1): in no other family's set. A fact that was not read = Off: no bonus, no veto, not counted
         case Cons::SidestepStrike: return f.sidestepStrikeSec >= 0.0f ? In(f.sidestepStrikeSec) : In::Off();
-        case Cons::SidestepAim:    return f.sidestepAimSec >= 0.0f ? In(f.sidestepAimSec) : In::Off();
+        case Cons::SidestepAim:    return f.sidestepShotHitSec >= 0.0f ? In(f.sidestepShotHitSec) : In::Off();
+        case Cons::SidestepFollow: return f.sidestepFollow >= 0.0f ? In(f.sidestepFollow) : In::Off();
         case Cons::SidestepRoom:   return f.sidestepRoom >= 0.0f ? In(f.sidestepRoom) : In::Off();
         case Cons::SidestepHp:     return Clamp(f.selfHp, 0.0f, 1.0f);
         case Cons::SidestepShot:   return f.sidestepShots >= 0.0f ? In(f.sidestepShots) : In::Off();

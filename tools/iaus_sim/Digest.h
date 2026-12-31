@@ -93,7 +93,7 @@ namespace Sim::Digest {
         downed, paralysed, fleeing, blocking, caster, rangedWeapon, swinging, casting, healer, undead, unholy, taunted, tauntedByMe, outOfMeleeReach,
         chaseWaived, noApproach, detectsMe, hit, hitsPerSec, hitIsMagic, incomingAv, weaponLeftShare, armor, magicResist, lossPerSec, grossPerSec, maxHit,
         beingHealed, sneaking, hideRun, invisible, sneakClass, darkAgoSec, light, inPlayerView, lights, sight, sightEngine, occludedSec, occludedSecEngine,
-        closeSpeed, handReach, faceX, faceY, sidestepMissed, aimSec, resists);
+        closeSpeed, handReach, faceX, faceY, sidestepMissed, shotHitSec, followDeg, resists);
     SIM_DIG(MI::FxKey, mgef, dispelByKeyword, keywords);
     SIM_DIG(MI::LiveLight, spell, caster, fromItem);
     SIM_DIG(Sim::ActorSpec, name, race, level, hp, mp, sp, hpR, mpR, spR, skill, melee, ranged, staff, shield, ammoDmg, unarmed, unarmedReach, atkDmgMult,

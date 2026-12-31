@@ -285,12 +285,21 @@ struct SpellEntry {
         float occludedSecEngine = 0.0f;     // the same for the ENGINE ray (sightEngine): what a melee swing's los reads
         // K1, the sidestep (kernel/KSidestep.h). A FOE's; every default is "not read" and nothing in the DLL fills these yet (M3). An unread fact never scores: it
         // is not a measured 0. handReach, faceX and faceY mean what they mean in Move::Foe (kernel/KMoveTypes.h): ONE reader fills both.
-        float closeSpeed = kInf;            // units a second it comes nearer to him, < 0 = it goes away. +inf = not read
-        float handReach = -1.0f;            // its blow, centre to centre, both bodies in it. < 0 = not read
+        float closeSpeed = kInf;            // units a second of ITS OWN movement toward him, < 0 = away. HIS movement is not in it (he stands to shoot again), so it is not the
+                                            // change of `dist` between two laps. +inf = not read
+        float handReach = -1.0f;            // its blow, centre to centre: weapon or unarmed reach x its scale + BOTH body radii (the engine's own test, melee-hit-and-aim.md 2.2, 2.3).
+                                            // No slack on top, and NOT the lunge: how far a blow carries it is in its clip, which nobody reads before. < 0 = not read
         float faceX = 0.0f, faceY = 0.0f;   // where it faces (unit). 0, 0 = not read
         Tri   sidestepMissed = Tri::Unknown;   // his last sidestep from this foe made it miss (Yes) or not (No), this fight. Unknown = none yet, or not read
-        float aimSec = kInf;                // seconds until its shot AT HIM leaves (bow, crossbow, staff, spell): 0 = it may leave now or is in the air, < 0 = read, and none is
-                                            // coming (a bow not drawn, a heal, a ward, somebody else in its line). +inf = not read: then `casting` alone says that one comes
+        float shotHitSec = kInf;            // seconds until its next shot would HIT HIM: what is left until it leaves + its flight; one in the air: what is left of its flight.
+                                            //   an arrow, a bolt, a staff's or a hand's spell, a shout that flies: as said. The soonest one, if there are several
+                                            //   a stream or a breath: until it first reaches him, then 0 for as long as it plays on him
+                                            //   a blast (any area of effect): it does not count, one step does not leave it
+                                            // < 0 = read, and none is coming (a bow not drawn, a heal, a ward, a blast, somebody else in its line). +inf = not read: then `casting`
+                                            // alone says that one comes, and nobody knows when
+        float followDeg = -1.0f;            // degrees off its front at which its BLOW can still find him: what it can still turn until that blow lands (0 once it is committed: the
+                                            // clip moves it and it may not rotate) + the half angle the blow covers. No blow in the air: the one it would strike next, over the whole
+                                            // of that blow, NOT from now (how soon it can strike is another fact). < 0 = not read
         std::vector<std::pair<int, float>> resists;   // (resist actor value, its value) for the book's elements
         [[nodiscard]] float Resist(int a_av) const { return Kernel::ResistOf(resists, a_av); }   // the one text: kernel/KSnap.h (MFO-B1003)
     };

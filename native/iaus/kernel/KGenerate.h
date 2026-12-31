@@ -581,7 +581,7 @@ namespace MFO::Iaus {
                 }
             }
             // SIDESTEP (K1): one step across the line of a foe that is about to hurt him, shooting while he moves. The gate, the foe and the facts: kernel/KSidestep.h.
-            if (const auto* foe = Sidestep::Open(s, runNow) ? Sidestep::FoeOnHim(s) : nullptr) {
+            if (const auto* foe = Sidestep::Open(s, runNow) ? Sidestep::FoeOnHim(s, x.t) : nullptr) {
                 auto c = x.Make(Family::Sidestep, foe);
                 c.form = Sidestep::kForm;
                 Sidestep::Fill(c.f, s, *foe, x.t);

@@ -24,21 +24,25 @@ void SideFoe(Combatant& f, const Combatant& self) {
     f.handReach = Ri(5) == 0 ? -1.0f : Ri(20) == 0 ? std::numeric_limits<float>::quiet_NaN() : U01() * (Ri(4) == 0 ? 800.0f : 400.0f); f.closeSpeed = Ri(5) == 0 ? kInf : Ri(20) == 0 ? std::numeric_limits<float>::quiet_NaN() : (U01() - 0.25f) * 500.0f;
     if (Ri(4) != 0) { const float a = U01() * 6.2831853f; f.faceX = std::cos(a); f.faceY = std::sin(a); }
     f.sidestepMissed = static_cast<Tri>(Ri(3)); f.casting = Ri(3) == 0; f.sight = static_cast<Sight>(Ri(4));
-    const int aim = Ri(8); f.aimSec = aim < 2 ? kInf : aim == 2 ? std::numeric_limits<float>::quiet_NaN() : aim == 3 ? -1.0f : aim == 4 ? 0.0f : U01() * 12.0f;
+    const int aim = Ri(8); f.shotHitSec = aim < 2 ? kInf : aim == 2 ? std::numeric_limits<float>::quiet_NaN() : aim == 3 ? -1.0f : aim == 4 ? 0.0f : aim == 5 ? U01() * 0.4f : U01() * 12.0f;
+    f.followDeg = Ri(5) == 0 ? -1.0f : Ri(20) == 0 ? std::numeric_limits<float>::quiet_NaN() : Ri(8) == 0 ? 0.0f : U01() * 250.0f;
 }
 bool Unread(float v) { return !(v >= 0.0f) || !(v < kInf); }
-// The rule again, in other words: the seconds until this foe's blow (hand) and its shot (shot), -1 = none. order = what it is chosen by.
+// The rule again, in other words: the seconds until this foe's blow (hand) and its shot (shot) as the scorer reads them, -1 = not known. sec = how soon its harm comes, order = what it is
+// chosen by, follow = how far its blow can follow him against his step.
 struct Expect {
-    bool blade = false, shoots = false, reachRead = false, paceRead = false, in = false, swing = false; float hand = -1.0f, shot = -1.0f, order = -1.0f; bool byShot = false;
-    Expect(const Snapshot& s, const Combatant& f) {
+    bool blade = false, shoots = false, reachRead = false, paceRead = false, in = false, faces = false, swing = false, lunge = false, unread = false, late = false, byShot = false;
+    float hand = -1.0f, shot = -1.0f, sec = -1.0f, order = -1.0f, follow = -1.0f;
+    Expect(const Snapshot& s, const Combatant& f, const Tuning& t) {
         const float strike = 2.0f * std::max(150.0f, s.meleeReach < kInf ? s.meleeReach : 200.0f); reachRead = !Unread(f.handReach); paceRead = std::fabs(f.closeSpeed) < kInf;
         if (!f.rangedWeapon && !f.hitIsMagic) blade = !f.caster || f.swinging || f.hit > 0.0f;
-        shoots = f.rangedWeapon || f.caster || f.hitIsMagic; in = f.dist <= strike;
-        if (blade && reachRead) { if (f.dist <= f.handReach) hand = 0.0f; else if (paceRead) { hand = f.closeSpeed > 0.0f ? (f.dist - f.handReach) / f.closeSpeed : 10.0f; if (!(hand < 10.0f)) hand = 10.0f; } }
-        if (f.sight != Sight::Occluded) { if (std::fabs(f.aimSec) < kInf) { if (f.aimSec >= 0.0f) shot = std::min(f.aimSec, 10.0f); } else if (f.casting) shot = 0.0f; }
-        swing = f.swinging && f.dist <= (reachRead ? f.handReach : strike) && !(f.faceX * (s.self.x - f.x) + f.faceY * (s.self.y - f.y) < 0.0f);
-        order = hand; if (hand < 0.0f && blade && in) order = swing ? 0.0f : 1.0f;
-        if (shot >= 0.0f && (order < 0.0f || shot < order)) { order = shot; byShot = true; }
+        shoots = f.rangedWeapon || f.caster || f.hitIsMagic; in = f.dist <= strike; faces = !(f.faceX * (s.self.x - f.x) + f.faceY * (s.self.y - f.y) < 0.0f);
+        if (blade && reachRead) { if (f.dist <= f.handReach) hand = 0.0f; else if (f.swinging && in && faces) lunge = true; else if (paceRead) { hand = f.closeSpeed > 0.0f ? (f.dist - f.handReach) / f.closeSpeed : 10.0f; if (!(hand < 10.0f)) hand = 10.0f; } }
+        if (f.sight != Sight::Occluded) { if (!(std::fabs(f.shotHitSec) < kInf)) unread = f.casting; else if (f.shotHitSec >= 0.0f) shot = std::min(f.shotHitSec, 10.0f); }
+        swing = f.swinging && faces && f.dist <= (reachRead ? f.handReach : strike); late = shot >= 0.0f && shot < t.sidestepLateSec;
+        sec = hand; if (hand < 0.0f && blade && in) sec = swing ? 0.0f : 1.0f;
+        order = sec; const float s2 = unread ? 1.0f : shot, o2 = late ? 9.0f : s2; if (s2 >= 0.0f && (sec < 0.0f || o2 < order)) { sec = s2; order = o2; byShot = true; }
+        if (!byShot && !Unread(f.followDeg)) { const float turns = std::atan2(t.sidestepStep, reachRead ? std::min(f.dist, f.handReach) : f.dist) * 57.29578f; follow = turns > 0.0f ? std::min(f.followDeg / turns, 4.0f) : 4.0f; }
     }
 };
 // Every member the base trees have not, back at its default (the X-lists say which: OldMember)
@@ -80,14 +84,14 @@ void FullGuards(const Tuning& t) {
 
 void SideBoard(const Tuning& a_base) {
     Snapshot s; RandSnap4c(s); ClassGate g; RandGate4c2(g); Tuning t = a_base; RandTuning4c2(t); if (Ri(3) == 0) g = ClassGate{};   // no class at all, one board in three
-    if (Ri(3) == 0) RandScalar(t.sidestepCooldownSec); if (Ri(3) == 0) t.sidestepStep = Ri(8) == 0 ? 0.0f : U01() * 300.0f;
+    if (Ri(3) == 0) RandScalar(t.sidestepCooldownSec); if (Ri(3) == 0) t.sidestepStep = Ri(8) == 0 ? 0.0f : U01() * 300.0f; if (Ri(3) == 0) t.sidestepLateSec = Ri(6) == 0 ? 0.0f : U01() * 3.0f;
     s.sidestepRoad = Ri(12) != 0; s.sidestepPoint = Ri(12) != 0; s.sidestepRoom = Ri(5) == 0 ? -1.0f : Ri(20) == 0 ? std::numeric_limits<float>::quiet_NaN() : Ri(8) == 0 ? 0.0f : U01() * 300.0f;
     s.guardHeld = Ri(12) == 0; s.fleeRun = Ri(12) == 0; s.self.hideRun = Ri(12) == 0; s.concealRoad = Ri(2) == 0; s.concealPoint = Ri(2) == 0; s.concealReady = Ri(3) != 0;
     s.self.id = 7; s.self.x = (U01() - 0.5f) * 100.0f; s.self.y = 0.0f; s.self.hpMax = 100.0f + U01() * 300.0f; s.self.hp = s.self.hpMax * U01(); s.self.hit = Ri(5) == 0 ? 0.0f : Ri(10) == 0 ? 0.01f : U01() * 90.0f; s.self.hitIsMagic = Ri(3) == 0;
     const int hand = Ri(6); if (hand == 0) s.drawn = PostureKind::Bow; else if (hand == 1) s.drawn = PostureKind::Staff; else if (hand == 2) s.drawn = PostureKind::Melee; else if (hand == 3) s.drawn = PostureKind::None;
     if (hand >= 3 && !s.book.entries.empty()) { SpellEntry& e = s.book.entries[0]; e.form = 5; if (Ri(3)) { e.source = SpellSource::Spell; e.drop = Prune::Drop::Keep; e.nature = Prune::Nature::Offense; e.touch = Ri(6) == 0; e.selfDelivery = Ri(6) == 0; e.reach = U01() * 2500.0f; } (Ri(2) ? s.equippedSpell : s.equippedSpellOther) = 5; }
     s.foes.resize(static_cast<std::size_t>(Ri(6))); std::uint32_t id = 10; for (Combatant& f : s.foes) { SideFoe(f, s.self); f.id = id++; }
-    for (Combatant& a : s.allies) { SideFoe(a, s.self); a.id = id++; if (!s.foes.empty() && Ri(2)) { a.x = s.foes[0].x + (U01() - 0.5f) * 500.0f; a.y = s.foes[0].y; } }
+    for (Combatant& a : s.allies) { SideFoe(a, s.self); a.id = id++; a.isPlayer = Ri(2) == 0; if (!s.foes.empty() && Ri(2)) { a.x = s.foes[0].x + (U01() - 0.5f) * 500.0f; a.y = s.foes[0].y; } }
 
     const Generated real = Generate(s, g, t); std::vector<std::uint32_t> rec; Rec4c2(real, rec); HV(rec.size()); for (const std::uint32_t u : rec) HV(u);
 #if defined(DLLEQ_VIEW4C2) && defined(DLLEQ_ENV5A)
@@ -106,8 +110,8 @@ void SideBoard(const Tuning& a_base) {
     const auto closes = [](const Combatant& f) { return !f.rangedWeapon && !f.caster && !f.hitIsMagic; };
     bool near = false, any = false, readable = false; const Combatant* first = nullptr;   // near: somebody is on him. any: one of them is a reason. first: the reason
     for (const Combatant& f : s.foes) {
-        near = near || on(f); readable = readable || f.hpMax > 0.0f; const float sec = on(f) ? Expect(s, f).order : -1.0f; if (sec < 0.0f) continue; any = true;
-        const float best = first ? Expect(s, *first).order : 0.0f; if (!first || sec < best || (sec == best && f.dist < first->dist)) first = &f;
+        near = near || on(f); readable = readable || f.hpMax > 0.0f; const float sec = on(f) ? Expect(s, f, t).order : -1.0f; if (sec < 0.0f) continue; any = true;
+        const float best = first ? Expect(s, *first, t).order : 0.0f; if (!first || sec < best || (sec == best && f.dist < first->dist)) first = &f;
     }
     const bool shoots = s.drawn == PostureKind::Bow || s.drawn == PostureKind::Staff, live = any && readable && !s.fleeRun, open = s.sidestepRoad && s.sidestepPoint && !s.guardHeld && !s.self.hideRun;
     const bool offered = real.perFamily[static_cast<std::size_t>(Family::Disengage)] > 0, run = offered && s.concealReady; bool flee = false; for (const Candidate& a : real.actions) flee = flee || (a.family == Family::Disengage && a.f.disengageFlee);
@@ -120,31 +124,39 @@ void SideBoard(const Tuning& a_base) {
     Seen("gate: open, and nobody on him", open && shoots && !run && !s.fleeRun && readable && !near); Seen("gate: open, and nobody on him is a reason", open && shoots && !run && !s.fleeRun && near && !any); Seen("gate: no class, and a step", c && !g.resolved);
     if (!c) { if (any && readable && open && !s.fleeRun && !run && (shoots || right || other)) Seen("MISSING: a step that should have been made", true); return; }
     ++g_side.choice; if (!first || c->target != first->id) ++g_side.choiceWrong;
-    SidePass(real, t); ++g_side.made; const Combatant* foe = nullptr; int n = 0; for (const Combatant& f : s.foes) { if (f.id == c->target) foe = &f; n += on(f); }
+    SidePass(real, t); ++g_side.made; const Combatant* foe = nullptr; int n = 0, all = 0; for (const Combatant& f : s.foes) { if (f.id == c->target) foe = &f; const float soon = on(f) ? Expect(s, f, t).sec : -1.0f; n += soon >= 0.0f && soon < 10.0f; all += on(f); }
     const auto other_ = [&](auto a_is) { for (const Combatant& f : s.foes) if (a_is(f)) return true; return false; };
     Seen("foe: not on him", other_([&](const Combatant& f) { return f.targetId != 7; })); Seen("foe: paralysed", other_([&](const Combatant& f) { return f.targetId == 7 && f.paralysed && !f.fleeing && !f.downed; })); Seen("foe: fleeing", other_([&](const Combatant& f) { return f.targetId == 7 && f.fleeing && !f.paralysed && !f.downed; }));
     Seen("foe: down", other_([&](const Combatant& f) { return f.targetId == 7 && f.downed && !f.paralysed && !f.fleeing; })); Seen("foe: unreadable health", other_([&](const Combatant& f) { return !(f.hpMax > 0.0f); })); Seen("foe: unreadable distance", other_([&](const Combatant& f) { return !(f.dist < kInf); }));
-    const Expect why(s, *foe); const auto sec = [&](const Combatant& f) { return on(f) ? Expect(s, f).order : -1.0f; }; const auto shooter = [&](const Combatant& f) { return Expect(s, f).byShot; };
+    const Expect why(s, *foe, t); const auto sec = [&](const Combatant& f) { return on(f) ? Expect(s, f, t).order : -1.0f; }; const auto shooter = [&](const Combatant& f) { return Expect(s, f, t).byShot; };
     Seen("foe: a shot before a blade that is later", why.byShot && other_([&](const Combatant& f) { return sec(f) > why.order && !shooter(f); })); Seen("foe: a blade before a shot that is later", !why.byShot && other_([&](const Combatant& f) { return sec(f) > why.order && shooter(f); }));
     Seen("foe: the sooner one is not the nearer one", other_([&](const Combatant& f) { return sec(f) > why.order && f.dist < foe->dist; })); Seen("foe: as soon, the nearer one", other_([&](const Combatant& f) { return &f != foe && sec(f) == why.order && f.dist > foe->dist; }));
-    Seen("foe: a nearer shooter that aims at nobody is passed over", other_([&](const Combatant& f) { return on(f) && Expect(s, f).shoots && sec(f) < 0.0f && f.dist < foe->dist; })); Seen("foe: a blade out of striking distance, nothing read, is passed over", other_([&](const Combatant& f) { const Expect e(s, f); return on(f) && e.blade && e.hand < 0.0f && !e.in && sec(f) < 0.0f; }));
-    Seen("foe: a shot behind a wall is passed over", other_([&](const Combatant& f) { return on(f) && f.sight == Sight::Occluded && f.aimSec == 0.0f && sec(f) < 0.0f; })); Seen("foe: a cast that is read as no shot is passed over", other_([&](const Combatant& f) { return on(f) && f.sight != Sight::Occluded && f.casting && f.aimSec < 0.0f && sec(f) < 0.0f; }));
-    Seen("foes: one", n == 1); Seen("foes: more", n > 1);
+    Seen("foe: a nearer shooter that aims at nobody is passed over", other_([&](const Combatant& f) { return on(f) && Expect(s, f, t).shoots && sec(f) < 0.0f && f.dist < foe->dist; })); Seen("foe: a blade out of striking distance, nothing read, is passed over", other_([&](const Combatant& f) { const Expect e(s, f, t); return on(f) && e.blade && e.hand < 0.0f && !e.in && sec(f) < 0.0f; }));
+    Seen("foe: a shot behind a wall is passed over", other_([&](const Combatant& f) { return on(f) && f.sight == Sight::Occluded && f.shotHitSec == 0.0f && sec(f) < 0.0f; })); Seen("foe: a cast that is read as no shot is passed over", other_([&](const Combatant& f) { return on(f) && f.sight != Sight::Occluded && f.casting && f.shotHitSec < 0.0f && sec(f) < 0.0f; }));
+    Seen("foe: a shot past stepping from, after a harm that is later", other_([&](const Combatant& f) { return on(f) && Expect(s, f, t).byShot && Expect(s, f, t).late && !why.late && Expect(s, f, t).sec < why.sec; })); Seen("foe: a shot past stepping from, and nothing else soon", why.byShot && why.late);
+    Seen("foe: its own late shot gives way to its blade", why.late && !why.byShot && why.hand > why.shot); Seen("foes: none is soon", n == 0); Seen("foes: one", n == 1); Seen("foes: more", n > 1); Seen("foes: on him, and nothing comes from it: not counted", all > n && n > 0);
     const Facts& f = c->f; const float reach = foe->handReach, speed = foe->closeSpeed; const auto same = [](float x, float y) { return std::fabs(x - y) <= 0.0001f * std::max(1.0f, std::fabs(y)); };
-    if (!same(f.sidestepAimSec, why.byShot ? why.shot : -1.0f) || !same(f.sidestepStrikeSec, why.byShot ? -1.0f : why.hand) || f.foeSwinging != why.swing) ++g_side.choiceWrong;
+    if (!same(f.sidestepShotHitSec, why.byShot ? why.shot : -1.0f) || !same(f.sidestepStrikeSec, why.byShot ? -1.0f : why.hand) || f.foeSwinging != why.swing) ++g_side.choiceWrong;
+    if (f.sidestepFoes != n || !same(f.sidestepFollow, why.follow)) ++g_side.choiceWrong;
     const bool blade = why.blade && why.reachRead && !why.byShot, away = blade && foe->dist > reach;
-    Seen("aim: read, now", why.byShot && foe->aimSec == 0.0f); Seen("aim: read, soon", why.byShot && foe->aimSec > 0.0f && foe->aimSec < 10.0f); Seen("aim: read, late", why.byShot && foe->aimSec > 10.0f && foe->aimSec < kInf); Seen("aim: not read, it casts", why.byShot && !(std::fabs(foe->aimSec) < kInf));
+    Seen("aim: read, now", why.byShot && foe->shotHitSec == 0.0f); Seen("aim: read, soon", why.byShot && foe->shotHitSec > 0.0f && foe->shotHitSec < 10.0f); Seen("aim: read, far off", why.byShot && foe->shotHitSec > 10.0f && foe->shotHitSec < kInf); Seen("aim: not read, it casts", why.byShot && !(std::fabs(foe->shotHitSec) < kInf));
     Seen("aim: a blade that casts or throws", why.byShot && !why.shoots); Seen("strike: a caster with a blade", !why.byShot && foe->caster); Seen("strike: ... whose swing alone says so", !why.byShot && foe->caster && foe->hit == 0.0f);
     Seen("strike: reach not read, in striking distance", !why.byShot && !why.reachRead); Seen("strike: ... swinging at him", !why.byShot && !why.reachRead && why.swing);
-    Seen("strike: in reach", blade && !away); Seen("strike: in reach, pace not read", blade && !away && !why.paceRead); Seen("strike: pace not read", away && !why.paceRead); Seen("strike: not coming", away && speed <= 0.0f); Seen("strike: coming, not soon", away && speed > 0.0f && speed < kInf && f.sidestepStrikeSec == Sidestep::kStrikeFarSec);
+    Seen("strike: in reach", blade && !away); Seen("strike: in reach, pace not read", blade && !away && !why.paceRead); Seen("strike: pace not read", away && !why.lunge && !why.paceRead); Seen("strike: not coming", away && !why.lunge && speed <= 0.0f);
+    Seen("strike: swinging from past its reach, not coming by its pace", why.lunge && !why.byShot && speed <= 0.0f); Seen("strike: swinging from past its reach, coming", why.lunge && !why.byShot && speed > 0.0f && why.paceRead); Seen("strike: swinging from past its reach, its back to him: by its pace", away && foe->swinging && why.in && !why.faces && why.hand >= 0.0f);
+    Seen("strike: swinging out of the strike distance: by its pace", away && foe->swinging && !why.in && why.faces && why.hand >= 0.0f);
+    Seen("strike: coming, not soon", away && speed > 0.0f && speed < kInf && f.sidestepStrikeSec == Sidestep::kStrikeFarSec);
     Seen("strike: soon", away && f.sidestepStrikeSec > 0.0f && f.sidestepStrikeSec < Sidestep::kStrikeFarSec);
     const float strike = Estimate::StrikeDistance(s), lands = why.reachRead ? reach : strike; const bool in = foe->swinging && foe->dist <= lands, face = foe->faceX != 0.0f || foe->faceY != 0.0f;
     Seen("swing: none", !foe->swinging); Seen("swing: too far", foe->swinging && !in); Seen("swing: past its reach, inside the strike distance", foe->swinging && !in && foe->dist <= strike); Seen("swing: in its reach, past the strike distance", f.foeSwinging && foe->dist > strike);
     Seen("swing: its back to him", in && face && !f.foeSwinging); Seen("swing: facing him", in && face && f.foeSwinging); Seen("swing: facing not read", in && !face && f.foeSwinging);
+    Seen("follow: not read", !why.byShot && Unread(foe->followDeg)); Seen("follow: a shot has none", why.byShot && !Unread(foe->followDeg) && f.sidestepFollow == -1.0f); Seen("follow: not at all", f.sidestepFollow == 0.0f); Seen("follow: less than his step", f.sidestepFollow > 0.0f && f.sidestepFollow < 1.0f);
+    Seen("follow: more than his step", f.sidestepFollow > 1.0f && f.sidestepFollow < Sidestep::kFollowMany); Seen("follow: many times", f.sidestepFollow == Sidestep::kFollowMany); Seen("follow: from its reach, not from where it stands", away && f.sidestepFollow > 0.0f && f.sidestepFollow < Sidestep::kFollowMany); Seen("follow: its reach not read", !why.reachRead && f.sidestepFollow > 0.0f);
     Seen("shots: his hit not read", s.self.hit == 0.0f); Seen("shots: no health left", foe->hp == 0.0f); Seen("shots: armor", s.self.hit > 0.0f && !s.self.hitIsMagic && foe->armor > 0.0f && f.sidestepShots > 0.0f); Seen("shots: armor not read", s.self.hit > 0.0f && !s.self.hitIsMagic && !(foe->armor >= 0.0f)); Seen("shots: a spell", s.self.hitIsMagic && f.sidestepShots > 0.0f);
     Seen("shots: many", f.sidestepShots == Sidestep::kShotsMany); Seen("shots: counted", f.sidestepShots > 0.0f && f.sidestepShots < Sidestep::kShotsMany);
     const auto pal = [&](auto a_is) { for (const Combatant& a : s.allies) if (a_is(a, Estimate::Apart(a, *foe) <= strike)) return true; return false; }; const auto ok = [&](const Combatant& a) { return a.hpMax > 0.0f && !a.downed && !a.paralysed && closes(a); };
-    Seen("friend: nobody", s.allies.empty()); Seen("friend: near", f.sidestepFriend); Seen("friend: too far", pal([&](const Combatant& a, bool near) { return ok(a) && !near; })); Seen("friend: down", pal([&](const Combatant& a, bool near) { return near && a.downed && !a.paralysed; })); Seen("friend: paralysed", pal([&](const Combatant& a, bool near) { return near && a.paralysed && !a.downed; }));
+    { bool friends = false; for (const Combatant& a : s.allies) friends = friends || (ok(a) && Estimate::Apart(a, *foe) <= strike); if (friends != f.sidestepFriend) ++g_side.choiceWrong; }
+    Seen("friend: the player alone", f.sidestepFriend && !pal([&](const Combatant& a, bool near) { return near && ok(a) && !a.isPlayer; })); Seen("friend: nobody", s.allies.empty()); Seen("friend: near", f.sidestepFriend); Seen("friend: too far", pal([&](const Combatant& a, bool near) { return ok(a) && !near; })); Seen("friend: down", pal([&](const Combatant& a, bool near) { return near && a.downed && !a.paralysed; })); Seen("friend: paralysed", pal([&](const Combatant& a, bool near) { return near && a.paralysed && !a.downed; }));
     Seen("friend: shoots", pal([&](const Combatant& a, bool near) { return near && !closes(a); })); Seen("friend: unreadable", pal([&](const Combatant& a, bool near) { return near && !(a.hpMax > 0.0f); }));
     Seen("room: not read", Unread(s.sidestepRoom)); Seen("room: none", f.sidestepRoom == 0.0f); Seen("room: a share", f.sidestepRoom > 0.0f && f.sidestepRoom < 1.0f); Seen("room: all of it", f.sidestepRoom == 1.0f);
     Seen("missed: yes", f.sidestepMissed == Tri::Yes); Seen("missed: no", f.sidestepMissed == Tri::No); Seen("missed: not known", f.sidestepMissed == Tri::Unknown); Seen("cooldown: none", f.hardCooldownSec == 0.0f); Seen("cooldown: its own", f.hardCooldownSec > 0.0f);
@@ -153,8 +165,8 @@ void SideBoard(const Tuning& a_base) {
     for (int i = kCons0; i < static_cast<int>(kCons); ++i) if (Ri(3) == 0) t.curve[static_cast<std::size_t>(i)] = RandomCurve();
     Candidate one = *c; if (Ri(6) == 0) one.f.hardCooldownLeft = 1.0f; Mind m; Profile p; if (Ri(6) == 0) p.family[static_cast<std::size_t>(Family::Sidestep)] = Ri(2) ? 0.0f : U01() * 2.0f; if (Ri(3) == 0) p.weights.push_back({ Family::Sidestep, static_cast<Cons>(kCons0 + Ri(static_cast<int>(kCons) - kCons0)), U01() * 3.0f });
     std::vector<Term> terms; Cons veto = Cons::kCount; const float was = ScoreOne(one, m, p, t, 3, 0.0f, &terms, &veto); HF(was); HV(Plain(veto)); for (const Term& x : terms) { HV(x.cons); HF(x.x); HF(x.raw); HF(x.w); HF(x.s); HF(x.comp); }
-    ++g_side.scored; g_side.score0 += was == 0.0f; Seen("score: the cooldown vetoes", veto == Cons::CooldownHard); Seen("score: the time to the strike vetoes", veto == Cons::SidestepStrike); Seen("score: the time to the shot vetoes", veto == Cons::SidestepAim); Seen("score: the room vetoes", veto == Cons::SidestepRoom); Seen("score: a class refuses it", veto == Cons::kCount && was == 0.0f); Seen("score: worth a step", was > 0.0f);
-    const std::pair<Cons, bool> unread[] = { { Cons::SidestepStrike, why.byShot || why.hand < 0.0f }, { Cons::SidestepAim, !why.byShot }, { Cons::SidestepRoom, Unread(s.sidestepRoom) }, { Cons::SidestepShot, s.self.hit == 0.0f }, { Cons::SidestepSwing, !why.swing }, { Cons::SidestepMissed, foe->sidestepMissed == Tri::Unknown } };
+    ++g_side.scored; g_side.score0 += was == 0.0f; Seen("score: the cooldown vetoes", veto == Cons::CooldownHard); Seen("score: the time to the strike vetoes", veto == Cons::SidestepStrike); Seen("score: the time to the shot vetoes", veto == Cons::SidestepAim); Seen("score: the room vetoes", veto == Cons::SidestepRoom); Seen("score: a shot too late still has one", why.byShot && why.shot == 0.0f && was > 0.0f); Seen("score: a class refuses it", veto == Cons::kCount && was == 0.0f); Seen("score: worth a step", was > 0.0f);
+    const std::pair<Cons, bool> unread[] = { { Cons::SidestepStrike, why.byShot || why.hand < 0.0f }, { Cons::SidestepAim, !why.byShot || why.shot < 0.0f }, { Cons::SidestepFollow, why.follow < 0.0f }, { Cons::SidestepRoom, Unread(s.sidestepRoom) }, { Cons::SidestepShot, s.self.hit == 0.0f }, { Cons::SidestepSwing, !why.swing }, { Cons::SidestepMissed, foe->sidestepMissed == Tri::Unknown } };
     for (const auto& [k, off] : unread) if (off) { Tuning x = t; Curve& q = x.curve[static_cast<std::size_t>(k)]; q = Curve{}; q.a = 0.0f; q.b = Ri(2) ? 0.0f : 2.0f * U01(); ++g_side.neutral; const float now = ScoreOne(one, m, p, x, 3, 0.0f, nullptr); if (std::memcmp(&now, &was, 4) != 0) ++g_side.neutralWrong; }
 }
 

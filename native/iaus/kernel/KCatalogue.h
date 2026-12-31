@@ -44,7 +44,7 @@ namespace MFO::Iaus::Kernel {
         constexpr U kDecast[] = { { Cons::LightOnStealth, 1 } };   // S4
         constexpr U kSidestep[] = {   // K1 (kernel/KSidestep.h)
             { Cons::SidestepStrike, 1 }, { Cons::SidestepRoom, 1 }, { Cons::SidestepHp, 1 }, { Cons::SidestepShot, 1 }, { Cons::SidestepSwing, 1 },
-            { Cons::SidestepFoes, 1 }, { Cons::SidestepFriend, 1 }, { Cons::SidestepMissed, 1 }, { Cons::SidestepAim, 1 }, { Cons::CooldownHard, 1 },
+            { Cons::SidestepFoes, 1 }, { Cons::SidestepFriend, 1 }, { Cons::SidestepMissed, 1 }, { Cons::SidestepAim, 1 }, { Cons::SidestepFollow, 1 }, { Cons::CooldownHard, 1 },
         };
         constexpr U kRetreat[] = { { Cons::RetreatDanger, 1 }, { Cons::NoHealRetreat, 1 }, { Cons::DisengageClass, 1 }, { Cons::BoostMortalDanger, 1 } };
         constexpr U kDrinkHealth[] = {

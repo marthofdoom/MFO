@@ -22,7 +22,7 @@ CONS = (
     "spot_region_trust", "spot_path_trust",
     "light_veto", "light_need", "light_rank", "self_light", "light_on_stealth", "spot_path_light",
     "hold_foes_on", "hold_contact_sec", "hold_foe_speed", "hold_foe_ranged", "hold_sight", "hold_cover", "hold_narrow", "hold_ally_front", "hold_player", "hold_kept",
-    "sidestep_strike", "sidestep_room", "sidestep_hp", "sidestep_shot", "sidestep_swing", "sidestep_foes", "sidestep_friend", "sidestep_missed", "sidestep_aim",
+    "sidestep_strike", "sidestep_room", "sidestep_hp", "sidestep_shot", "sidestep_swing", "sidestep_foes", "sidestep_friend", "sidestep_missed", "sidestep_aim", "sidestep_follow",
 )
 # tokens saved before marth 2026-12-23 (the player is one more companion) still load (native/iaus/Catalogue.cpp ConsToken)
 OLD_CONS = {"on_player": "on_player_retired", "on_ally": "on_companion", "player_target": "companion_target"}

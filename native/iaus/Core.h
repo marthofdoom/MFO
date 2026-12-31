@@ -183,10 +183,12 @@ namespace MFO::Iaus {
                                                  // again and a mage is not run in circles; chosen, tuned in the sim)
         float stepCooldownSec = 3.0f;            // batch I item 5: one quiet step, then the hold row looks again (chosen)
         float regroupCooldownSec = 6.0f;         // a regroup is a walk of seconds: no second order inside this (no yo-yo)
-        // K1, the sidestep (kernel/KSidestep.h). PLACEHOLDERS, all three: chosen, measured nowhere (the Deck's F3 session and the simulator set them).
+        // K1, the sidestep (kernel/KSidestep.h). PLACEHOLDERS, all four: chosen, measured nowhere (the Deck's F3 session and the simulator set them).
         float sidestepCooldownSec = 3.0f;        // from the start of one step to the next
         float sidestepStep = 150.0f;             // how far one step goes. The host's point picker reads it too
         float sidestepMaxSec = 2.0f;             // a step that takes longer is ended. Read by the host that runs it, never by the kernel
+        float sidestepLateSec = 0.2f;            // a shot that hits him sooner than this is past stepping from: with ANOTHER harm coming he looks at that one first. An order among harms and
+                                                 // no veto: with nothing else coming the shot is judged by its curve (sidestep_aim)
         // feat/consumables: THE ONE TABLE of the worth-the-gold rule (iaus/ConsumableWorth.h). PLACEHOLDERS, not searched; the sim sets them later.
         // 1dfcuabd2pk THE PERK-EFFECT WEIGHTS OF THE GEAR PICKS (iaus/PerkEffects.h). PLACEHOLDERS, not searched (the combat sim has no gear pick; marth
         // tunes them in MFO_Tuning/shared.txt as `t.perkArmor` / `t.perkWeapon`). The factor a piece of gear earns is 1 + weight x (multiplier - 1), where the

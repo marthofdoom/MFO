@@ -183,9 +183,9 @@ class Skyrim:
                "mortal_danger": "a risk of dying", "outnumbered": "being outnumbered", "foe_stronger": "a stronger foe",
                "foe_blocking": "a foe that is blocking", "player_dying": "you being near death",
                "sidestep_strike": "how soon the foe's blade can hit him", "sidestep_room": "how much room there is beside him", "sidestep_hp": "his own health",
-               "sidestep_shot": "how many shots the foe still needs", "sidestep_swing": "a blow already coming at him", "sidestep_foes": "how many foes are on him",
+               "sidestep_shot": "how many shots the foe still needs", "sidestep_swing": "a blow already coming at him", "sidestep_foes": "how many foes are about to hurt him",
                "sidestep_friend": "a friend near the foe", "sidestep_missed": "whether his last side step helped",
-               "sidestep_aim": "how soon an arrow or a spell leaves for him"}
+               "sidestep_aim": "how soon an arrow or a spell hits him", "sidestep_follow": "how far the foe's blow can follow him"}
 
     # one line for each potion rule a round searches (native/iaus/kernel/KWorth.h WorthTable; the driver's WORTH_KNOBS); results.sentence reads it
     potion_rules = {"ratioCap": "How much stronger than him a foe must be to count in full", "pressureFull": "How much opposition makes a hard fight",

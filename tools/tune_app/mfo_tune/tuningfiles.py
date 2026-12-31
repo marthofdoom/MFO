@@ -27,7 +27,7 @@ CURVE_PARAMS = ("a", "b", "floor", "zeroAbove", "zeroBelow")
 # t.* scalars (Catalogue.cpp SetTuningScalar): all >= 0, the two HP lines 0..1
 T_SCALARS = ("t.momentum", "t.postureMomentum", "t.preempt", "t.actFloor", "t.softCd", "t.occHold", "t.kite", "t.blockBase", "t.tauntCd", "t.powerCd",
              "t.disengageCd", "t.noHealDrink", "t.noHealRetreat", "t.emergencyHpHigh", "t.emergencyHpLow", "t.offClassBase", "t.groundCd", "t.blockCd",
-             "t.bashCd", "t.backOffCd", "t.stepCd", "t.sidestepCd", "t.sidestepStep", "t.sidestepMaxSec", "t.regroupCd", "t.perkArmor", "t.perkWeapon", "t.unmeasuredDamage",
+             "t.bashCd", "t.backOffCd", "t.stepCd", "t.sidestepCd", "t.sidestepStep", "t.sidestepMaxSec", "t.sidestepLateSec", "t.regroupCd", "t.perkArmor", "t.perkWeapon", "t.unmeasuredDamage",
              "t.moveDecisionSec", "t.spotPinKinds", "t.spotMomentum", "t.spotPreempt", "t.spotRadius", "t.spotSplitArea", "t.spotEyeU", "t.spotHighU",
              "t.spotPortalU", "t.spotPortalStandU", "t.spotExitU", "t.spotPeelU", "t.orderLeash", "t.orderLeashPin", "t.orderArrive", "t.orderHoldMomentum",
              "t.orderLeadSec", "t.spotArriveU", "t.spotFactMoveU", "t.spotFactMaxAgeSec",

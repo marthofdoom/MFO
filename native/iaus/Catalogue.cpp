@@ -89,7 +89,7 @@ namespace MFO::Iaus {
             "spot_portal_busy", "spot_serves", "spot_cover", "spot_region_trust", "spot_path_trust",
             "light_veto", "light_need", "light_rank", "self_light", "light_on_stealth", "spot_path_light",
             "hold_foes_on", "hold_contact_sec", "hold_foe_speed", "hold_foe_ranged", "hold_sight", "hold_cover", "hold_narrow", "hold_ally_front", "hold_player", "hold_kept",
-            "sidestep_strike", "sidestep_room", "sidestep_hp", "sidestep_shot", "sidestep_swing", "sidestep_foes", "sidestep_friend", "sidestep_missed", "sidestep_aim",
+            "sidestep_strike", "sidestep_room", "sidestep_hp", "sidestep_shot", "sidestep_swing", "sidestep_foes", "sidestep_friend", "sidestep_missed", "sidestep_aim", "sidestep_follow",
         };
         static_assert(std::size(kNames) == kCons, "Cons names out of step with the enum");
         const auto i = static_cast<std::size_t>(c);
@@ -457,11 +457,13 @@ namespace MFO::Iaus {
             // SIDESTEP (K1). EVERY NUMBER IS A PLACEHOLDER: no measurement and no search stands behind one (K2's rounds set them, the Deck's F3 session their inputs).
             // Each is the plainest shape that says the right thing. The family is generated behind Snapshot::sidestepRoad only, which nothing sets.
             {
-                // seconds until the foe can strike: now or in a moment = step, far off = no reason to (veto from 4 s on)
+                // seconds until the foe can strike: now or in a moment = step, far off = no reason to (veto from 4 s on). 0 is NOT too late: it can strike him where he
+                // stands, its blow has not landed, and the step is meant for that moment (movement-plan.md 3.3: he starts as the foe comes into reach)
                 static constexpr std::array<std::array<float, 2>, 4> strike{ { { 0.0f, 1.0f }, { 1.0f, 0.9f }, { 2.0f, 0.4f }, { 4.0f, 0.0f } } };
                 at(Cons::SidestepStrike) = Piece(strike);
-                // seconds until its shot at him leaves: the same shape, a row of its own so that the search can weigh a shooter apart from a blade
-                static constexpr std::array<std::array<float, 2>, 4> aim{ { { 0.0f, 1.0f }, { 1.0f, 0.9f }, { 2.0f, 0.4f }, { 4.0f, 0.0f } } };
+                // seconds until its shot HITS him: too late (0.2 at 0: low, never a veto, so the search can move it), then the moment to go (movement-plan.md 3.3: a step begins
+                // 0.2 to 0.75 s after the decision), then too early, and no reason from 4 s on
+                static constexpr std::array<std::array<float, 2>, 5> aim{ { { 0.0f, 0.2f }, { 0.6f, 1.0f }, { 1.5f, 0.9f }, { 2.5f, 0.4f }, { 4.0f, 0.0f } } };
                 at(Cons::SidestepAim) = Piece(aim);
                 // the clear share of the step: none = nowhere to go (veto)
                 static constexpr std::array<std::array<float, 2>, 3> room{ { { 0.0f, 0.0f }, { 0.5f, 0.5f }, { 1.0f, 1.0f } } };
@@ -475,6 +477,9 @@ namespace MFO::Iaus {
                 at(Cons::SidestepFoes) = Piece(onHim);
                 at(Cons::SidestepFriend) = Bin(1.0f, 1.1f);
                 at(Cons::SidestepMissed) = Bin(0.9f, 1.1f);   // the last one did not help = a little less eager
+                // how far its blow can follow him, 1 = as far as his step takes him round it: the less it can, the better the step. Never 0: another blow of it may be a shorter one
+                static constexpr std::array<std::array<float, 2>, 3> follow{ { { 0.5f, 1.0f }, { 1.0f, 0.6f }, { 1.5f, 0.3f } } };
+                at(Cons::SidestepFollow) = Piece(follow);
             }
             at(Cons::BashNeed) = VetoBelow(Lin(1.0f, 0.0f), 0.05f);
             // regroup need: the largest of three reasons, see Input. Under 0.05 there is no reason: veto.
@@ -556,7 +561,7 @@ namespace MFO::Iaus {
             { "t.noHealDrink", &Tuning::noHealDrink }, { "t.noHealRetreat", &Tuning::noHealRetreat }, { "t.emergencyHpHigh", &Tuning::emergencyHpHigh }, { "t.emergencyHpLow", &Tuning::emergencyHpLow },
             { "t.offClassBase", &Tuning::offClassBase }, { "t.groundCd", &Tuning::groundCooldownSec }, { "t.blockCd", &Tuning::blockCooldownSec }, { "t.bashCd", &Tuning::bashCooldownSec },
             { "t.backOffCd", &Tuning::backOffCooldownSec }, { "t.stepCd", &Tuning::stepCooldownSec }, { "t.regroupCd", &Tuning::regroupCooldownSec },
-            { "t.sidestepCd", &Tuning::sidestepCooldownSec }, { "t.sidestepStep", &Tuning::sidestepStep }, { "t.sidestepMaxSec", &Tuning::sidestepMaxSec },   // K1: PLACEHOLDERS
+            { "t.sidestepCd", &Tuning::sidestepCooldownSec }, { "t.sidestepStep", &Tuning::sidestepStep }, { "t.sidestepMaxSec", &Tuning::sidestepMaxSec }, { "t.sidestepLateSec", &Tuning::sidestepLateSec },   // K1: PLACEHOLDERS
             { "t.concChannelSec", &Tuning::concChannelSec }, { "t.handRedrawSec", &Tuning::handRedrawSec },
             { "t.spellCastSec", &Tuning::spellCastSec }, { "t.dyingSelfHp", &Tuning::dyingSelfHp }, { "t.dyingAllyHp", &Tuning::dyingAllyHp }, { "t.dyingHitsToDown", &Tuning::dyingHitsToDown }, { "t.urgencyHitsDiv", &Tuning::urgencyHitsDiv }, { "t.grossWindowSec", &Tuning::grossWindowSec }, { "t.maxHitWindowSec", &Tuning::maxHitWindowSec }, { "t.burstWindowSec", &Tuning::burstWindowSec },   // 11-17g: game only until the sim mirror
              { "t.fireLineKeepSec", &Tuning::fireLineKeepSec },   // 11-17b: game only until the sim mirror   // 1dfcuabd22x: game only until the sim mirror (Fable sim batch)

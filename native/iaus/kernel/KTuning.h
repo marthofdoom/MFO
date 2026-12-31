@@ -43,6 +43,7 @@
     X(float, sidestepCooldownSec, 3.0f) \
     X(float, sidestepStep, 150.0f) \
     X(float, sidestepMaxSec, 2.0f) \
+    X(float, sidestepLateSec, 0.2f) \
     /* end */
 
 // THE SCALAR MEMBERS the movement pass reads (GPU slice G5b: kernel/KSpots.h, KLightField.h; the pass itself: G5c), the same way. spotActionMomentum is not
