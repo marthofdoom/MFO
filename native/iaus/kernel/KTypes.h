@@ -58,6 +58,8 @@ namespace MFO::Iaus {
                       // invisibility). One candidate per kind he carries (iaus/PotionBuff.h); Candidate::form = the potion, Facts::buffKind = the kind
         Decast,       // S4 (iaus/Light.h): end a light of ours on somebody who wants the dark. form = the light spell, target = who wears it. Generated only behind
                       // Snapshot::decastRoad (never today)
+        Sidestep,     // K1 (kernel/KSidestep.h, movement-plan.md 3.2): one step across the line of a foe that is on him or aims at him, shooting while he moves. Whoever holds a bow, a
+                      // crossbow, a staff or a ranged spell. Generated only behind Snapshot::sidestepRoad + a point (never today). target = the foe
         kCount
     };
     inline constexpr std::size_t kFamilies = static_cast<std::size_t>(Family::kCount);
@@ -187,6 +189,17 @@ namespace MFO::Iaus {
         HoldAllyFront,      // an ally with a foe on him stands between him and the nearest foe
         HoldPlayer,         // the player's distance over the leash, where he will be in t.orderLeadSec
         HoldKept,           // he holds this point already: x = t.orderHoldMomentum, else 1
+        // SIDESTEP (K1): Family::Sidestep's own set (kernel/KSidestep.h fills the facts). A fact nobody read leaves its row out of the score.
+        SidestepStrike,     // the blade's case: seconds until the foe on him can strike by hand
+        SidestepRoom,       // the clear share of the step on the chosen side
+        SidestepHp,         // his own health
+        SidestepShot,       // his shots the foe still needs to go down
+        SidestepSwing,      // the blade's case: seconds until its blow in the air lands on him (no blow in the air: does not apply)
+        SidestepFoes,       // how many foes have a harm coming at him
+        SidestepFriend,     // a friend stands near enough to take the foe
+        SidestepMissed,     // his last sidestep from this foe made it miss
+        SidestepAim,        // the shooter's case: seconds until its shot hits him (then SidestepStrike does not apply, and the other way round)
+        SidestepFollow,     // the blade's case: how far its blow can still follow him, against how far one step takes him round it (1 = just as far)
         kCount
     };
     inline constexpr std::size_t kCons = static_cast<std::size_t>(Cons::kCount);
@@ -363,6 +376,16 @@ namespace MFO::Iaus {
         float lightRank = -1.0f;          // Light::RecipientRank
         float selfLight = -1.0f;          // the hold row: the level where he himself stands; < 0 = unknown
         bool  lightOnStealth = false;     // decast
+        // K1 (kernel/KSidestep.h): each "not read" at its default, and the consideration that reads it then does not apply
+        float sidestepStrikeSec = -1.0f;  // seconds until the foe can strike him by hand, 0 = it can now, at most Sidestep::kStrikeFarSec
+        float sidestepBlowSec = -1.0f;    // seconds until its blow in the air lands on him, the same cap. Only one that can land where he stands
+        float sidestepShotHitSec = -1.0f; // seconds until the foe's shot hits him, the same cap. Never beside one of the two above
+        float sidestepRoom = -1.0f;       // the clear share of the step on the chosen side, 0..1
+        float sidestepShots = -1.0f;      // his shots until the foe is down
+        int   sidestepFoes = 0;           // foes on him with a harm coming soon (Sidestep::Coming)
+        bool  sidestepFriend = false;     // a friend is near enough to take the foe
+        Tri   sidestepMissed = Tri::Unknown;   // Combatant::sidestepMissed
+        float sidestepFollow = -1.0f;     // Combatant::followDeg / the angle one step makes round the foe, at most Sidestep::kFollowMany. A blow's alone
         bool  foeHelpless = false;        // BoostControlled: the foe is PARALYSED (he cannot answer a blow). Not a fleeing foe:
                                           // foeControlled also covers fleeing (the control-cast gate), and a boost on a runner
                                           // pulled followers after him (review of 303c14d, F2)

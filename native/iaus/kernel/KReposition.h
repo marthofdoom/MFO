@@ -24,7 +24,7 @@
 namespace MFO::Iaus::Reposition {
 
     // Candidate::form of the two families, so the engine side knows which H3 run to start (scheduler/IausSource.cpp passes it as the
-    // act.disengage parameter; cast/Fire.cpp -> Concealment::Begin). 0 stays the hide run / flee of Family::Disengage. NOT FormIDs.
+    // act.disengage parameter; cast/Fire.cpp -> Concealment::Begin). 0 stays the hide run / flee of Family::Disengage. NOT FormIDs. 3 is KSidestep.h's.
     inline constexpr std::uint32_t kBackOffForm = 1;
     inline constexpr std::uint32_t kStepForm = 2;
 

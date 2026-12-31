@@ -227,6 +227,7 @@ cat > "$OUT/tu/kg4c1_use.cpp" <<'EOF'
 #include "iaus/kernel/KLight.h"
 #include "iaus/kernel/KReach.h"
 #include "iaus/kernel/KReposition.h"
+#include "iaus/kernel/KSidestep.h"
 #include "iaus/kernel/KSnap.h"
 #include "iaus/kernel/KSpellWorth.h"
 #include "iaus/kernel/KWorth.h"
@@ -235,6 +236,7 @@ namespace KCheckG4c1 {
     using namespace MFO::Iaus;
     using Kernel::CombatantView;
     using Kernel::SpellEntryView;
+    struct StepTuning { float sidestepStep = 150.0f, sidestepCooldownSec = 3.0f, sidestepLateSec = 0.2f, sidestepBlowSec = 1.25f; };   // Sidestep::Fill reads four members of the Tuning it is handed (K1)
     struct LightTuning { float lightDarkHoldSec = 6.0f; };   // WantsDark reads one member of the Tuning it is handed
     MFO_HD inline float All(const CombatantView* foes, int nfoes, const CombatantView* allies, int nallies, const SpellEntryView* book, int nbook,
                             const AreaActor* area, int narea, const Kernel::FxKeyView* fx, int nfx, const Kernel::KitView* kit,
@@ -263,6 +265,11 @@ namespace KCheckG4c1 {
               | (Reposition::SpellPhase(s) ? 16 : 0) | (Reposition::InWeaponRange(s, 300.0f, 2000.0f) ? 32 : 0)
               | (Reposition::SightHeld(s, 2000.0f) ? 64 : 0) | (Reposition::OutOfVerticalReach(10.0f, 120.0f, 120.0f, 150.0f) ? 128 : 0)
               | (Reposition::RangeToHold(s, g, close) ? 256 : 0) | (Reposition::RangeToHold(s, g, close, false) ? 512 : 0);
+        // the sidestep (K1)
+        if (const CombatantView* on = Sidestep::Open(s, false) || Sidestep::HoldsRanged(s) ? Sidestep::FoeOnHim(s, StepTuning{}) : nullptr) {
+            Facts f; Sidestep::Fill(f, s, *on, StepTuning{});
+            acc += f.sidestepStrikeSec + f.sidestepBlowSec + f.sidestepShotHitSec + f.sidestepFollow + f.sidestepRoom + f.sidestepShots + static_cast<float>(f.sidestepFoes) + (Sidestep::BlowAtHim(s, *on) ? 1.0f : 0.0f);
+        }
         const CombatantView* pinned = Reposition::PinnedFoe(s, 2000.0f);
         const CombatantView* rf = Reposition::RangeFoe(s);
         const CombatantView* st = Reposition::StepTarget(s);

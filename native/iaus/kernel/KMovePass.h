@@ -988,7 +988,7 @@ namespace MFO::Iaus::MovePass::pass {
         const OrderRow& r = OrderRowOf(a.kinds & spots::AllowedKinds(pic.caps, t) & m.kinds);
         o.mode = r.mode;
         if (o.mode == MoveMode::Free) return o;
-        o.p = a.p; o.tri = a.tri; o.target = a.act.target;
+        o.p = a.p; o.tri = a.tri; o.target = a.act.target; if (r.leashFree) o.flags |= kOrderLeashFree;
         o.leashR = r.pin ? t.orderLeashPin : t.orderLeash; o.arriveR = K::Min(t.orderArrive, o.leashR);
         if (Env::Vec3 p; a.spot < 0) if (std::int32_t tri = -1; spots::HoldPoint(m, p, tri)) { o.p = p; o.tri = tri; o.leashR = m.order.leashR; o.arriveR = m.order.arriveR; }   // the point he holds already, at its own radii
         return o;

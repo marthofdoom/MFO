@@ -283,6 +283,43 @@ struct SpellEntry {
         Sight sightEngine = Sight::Unknown; // the engine basis (a melee swing)
         float occludedSec = 0.0f;           // seconds the OWN ray has been Occluded without a break (0 = not; Tuning::occlusionHoldSec)
         float occludedSecEngine = 0.0f;     // the same for the ENGINE ray (sightEngine): what a melee swing's los reads
+        // K1, the sidestep (kernel/KSidestep.h). A FOE's; every default is "not read" and nothing in the DLL fills these yet (M3). An unread fact never scores: it
+        // is not a measured 0. handReach, faceX and faceY mean what they mean in Move::Foe (kernel/KMoveTypes.h): ONE reader fills both (but see faceX).
+        float closeSpeed = kInf;            // units a second of ITS OWN movement toward him, < 0 = away. HIS movement is not in it (he stands to shoot again), so it is not the
+                                            // change of `dist` between two laps. A foe that stands has pace 0, exactly: its jitter of a unit or two is not a pace, and below 0 says "it goes
+                                            // away" (KSidestep.h BlowAtHim). +inf = not read
+        float handReach = -1.0f;            // its blow, centre to centre: weapon or unarmed reach x its scale + BOTH body radii (the engine's own test, melee-hit-and-aim.md 2.2, 2.3).
+                                            // No slack on top, and NOT the lunge: how far a blow carries it is in its clip, which nobody reads before. < 0 = not read
+        float faceX = 0.0f, faceY = 0.0f;   // where it faces (unit). 0, 0 = not read. While a blow of its is in the air a host may give the MIDDLE of that blow instead (followDeg says what the
+                                            // middle is): then a tail or a wing blow at him from behind the foe counts as one at him. Move::Foe keeps the front
+        Tri   sidestepMissed = Tri::Unknown;   // his last sidestep from this foe made it miss (Yes) or not (No), this fight. Unknown = none yet, or not read
+        float shotHitSec = kInf;            // seconds until its next shot CAN HIT HIM: what is left until it can leave (the rest of the draw, the reload or the charge, then 0)
+                                            // + its flight; one in the air: what is left of its flight. How long the foe goes on HOLDING a drawn bow or a charged spell is not
+                                            // in it, nobody can read that: a bow held at him = its flight alone.
+                                            //   an arrow, a bolt, a staff's or a hand's spell, a shout that flies: as said. The soonest one, if there are several
+                                            //   a stream or a breath: until it first reaches him, then 0 for as long as it plays on him, however many parts it is played in
+                                            //   a blast (any area of effect): it does not count, one step does not leave it
+                                            // < 0 = read, and none is coming (a bow not drawn, a heal, a ward, a blast, somebody else in its line). +inf = not read: then
+                                            // `casting` alone says that one comes, and nobody knows when
+        float followDeg = -1.0f;            // degrees to either side of the MIDDLE of its BLOW at which that blow can still find him: what the foe can still turn until it lands
+                                            // (0 once it is committed: the clip moves it and it may not rotate) + the half angle the blow covers. The middle is its front turned
+                                            // by the attack's own angle (a tail or a wing strikes behind or beside it); he is taken to stand there, for a foe picks its attack
+                                            // by where he stands, so that angle is NOT added. No blow in the air: the average over the blows it may strike next where he stands,
+                                            // weighted by their chance, each over the whole of that blow, NOT from now (how soon it can strike is another fact). < 0 = not read
+        float blowHitSec = kInf;            // seconds until its BLOW now in the air lands on him: what is left until its hit frame, of several the soonest. The clock alone:
+                                            // whether the blow can reach him where he stands is the kernel's question (KSidestep.h BlowAtHim), so a host fills it for every blow
+                                            // begun at him, from however far.
+                                            // < 0 = read, and none is coming (no blow in the air, its hit frame is past, begun at somebody else). +inf = not read: then
+                                            // `swinging` alone says whether one is in the air, and nobody knows when it lands
+        Tri   noticed = Tri::Unknown;       // does HE notice this foe's coming blow or shot in time to answer it. No = he notices none of its harms: no reason to step, not counted, and it
+                                            // hides no other foe's harm (KSidestep.h HarmOf). Yes and Unknown = it counts. Unknown = not read. One answer for the foe: when it has a blow and a
+                                            // shot coming and he notices one of them, the answer is Yes and the host gives the other as none coming (blowHitSec or shotHitSec < 0).
+                                            // A host answers it from one thing: can he perceive it, or is he one who need not (the owner's list, in the shared function: Blademaster and Living
+                                            // Legend). To perceive: the foe is inside his view cone, measured from where HE faces (the engine's own, fDetectionViewCone, half of it to either
+                                            // side), or he hears it: a foe close behind him, never an arrow from behind. A sneaking or an invisible foe that he does not perceive: No
+                                            // NO CHANCE AND NO ROLL: this step is regular movement, not a dodge (the owner, 2026-12-31). Whether there is time for it is what the curves weigh. The
+                                            // chances by level and class belong to real dodges (the engine's own side step, a dodge mod's), which are no part of this family
+                                            // ONE function for both hosts (MFO-B1319). `sight` is a clear line and says nothing of where he looks
         std::vector<std::pair<int, float>> resists;   // (resist actor value, its value) for the book's elements
         [[nodiscard]] float Resist(int a_av) const { return Kernel::ResistOf(resists, a_av); }   // the one text: kernel/KSnap.h (MFO-B1003)
     };
@@ -363,6 +400,11 @@ struct SpellEntry {
         bool  moveAsk = false;            // a movement pass will read this lap's ranking (TopRanked): heals past their reach or round a corner are then kept apart as
                                           // MOVE-ONLY candidates (Generated::moveOnly), and a heal says its reach. false (the DLL until G2): not one is made
         bool  decastRoad = false;         // S4: a light of ours can be ended (the G6 Harbinger call). false (today): no Decast candidate is made
+        bool  sidestepRoad = false, sidestepPoint = false;   // K1: he can be sent one step aside, and a fresh point is known. The host keeps the point SHUT while he holds a place the
+                                          // pass marked as held (movement-plan.md 3.2: the kernel has no word for it). false (today): no Sidestep candidate is made
+        float sidestepRoom = -1.0f;       // units clear on the side of that point, < 0 = not read
+        bool  concealReady = true;        // the hide run or flee that concealPoint offers may start NOW: its hard cooldown (Tuning::disengageCooldownSec, the host's store) is over.
+                                          // false = he cannot run yet, so he may step aside. true (today, no host reads it): an offered run always keeps him from a step
 
         std::vector<SpellTargetNote> willWork;      // G10 answers for the pairs asked last lap (Unknown passes)
         std::vector<SpellTargetNote> liveStreams;   // (spell, recipient) with a live direct stream: answer = Yes

@@ -26,6 +26,7 @@
 // G5b adds the movement pass's pure half (iaus/Spots.h, EnvTrust.h, Light.h's field and detection formula, MoveOrder.h's rows): SpotProbe.inc (stderr: view5b,
 // overflow5b, list5b).
 // G5c adds the movement pass itself, whole windows (iaus/MovePass.h): MoveProbe.inc (stderr: view5c, overflow5c, list5c).
+// K1 adds the sidestep (kernel/KSidestep.h), which no base tree has: SidestepProbe.inc, all of it on stderr (k1: its own hash, the views, the rules its boards reached).
 //   fuzz <cases> <seed>   prints one line per 1000 cases (the running FNV-1a hash) and a last "total" line
 #include "iaus/Core.h"
 #include "iaus/Iaus_internal.h"   // detail::SetFor (G4)
@@ -72,6 +73,22 @@
 using namespace MFO::Iaus;
 
 namespace {
+    // THE OLD VOCABULARY (K1): the families and considerations every tree this check compares has. All boards but SidestepProbe.inc's draw from it, so the random stream and
+    // the hash of a tree with newer ones is the base tree's. kCount itself is hashed as 0xFE: its number is not the same in two trees.
+    // TO ADD a family or a consideration: nothing here. Its own boards draw from g_fam / g_cons = the tree's full count, on their own stream and hash.
+    constexpr int kFam0 = static_cast<int>(Family::Decast) + 1, kCons0 = static_cast<int>(Cons::HoldKept) + 1;
+    int g_fam = kFam0, g_cons = kCons0;
+    bool g_newer = false;      // FillFacts draws the newer facts too
+    int Ri(int n);
+    Family FamAt(int i) { return i < g_fam ? static_cast<Family>(i) : static_cast<Family>(static_cast<int>(Family::kCount) + i - g_fam); }   // past the last: kCount, and out of range
+    Family RandFam() { return static_cast<Family>(Ri(g_fam)); }
+    Cons RandCons() { return static_cast<Cons>(Ri(g_cons)); }
+    Family Plain(Family f) { return f == Family::kCount ? static_cast<Family>(0xFE) : f; }
+    Cons Plain(Cons c) { return c == Cons::kCount ? static_cast<Cons>(0xFE) : c; }
+    constexpr bool OldMember(std::string_view n) {   // a contracted member the base trees have (kernel/KSnap.h X-lists); a newer one keeps its default on every older board
+        for (const std::string_view x : { "closeSpeed", "handReach", "faceX", "faceY", "sidestepMissed", "sidestepRoad", "sidestepPoint", "sidestepRoom", "shotHitSec", "followDeg", "blowHitSec", "noticed", "concealReady" }) if (n == x) return false;
+        return true;
+    }
     std::uint64_t g_s = 0;
     std::uint64_t g_s4b = 0;   // G4b's own stream (see the G4b block)
     std::uint64_t g_s4c = 0;   // G4c1's own stream (see the G4c1 block)
@@ -106,6 +123,8 @@ namespace {
     float RFT() { return Ri(3) == 0 ? std::numeric_limits<float>::infinity() : U01() * 15.0f; }   // a time to live, a distance
     void FillFacts(Facts& f) {
 #include "fill.inc"
+        if (!g_newer) return;
+#include "fill_new.inc"
     }
     Curve RandomCurve() {
         Curve c;
@@ -127,7 +146,7 @@ namespace {
     template <class T> void HV(const T& v) { H(&v, sizeof v); }
     void HF(float v) { std::uint32_t u; std::memcpy(&u, &v, 4); HV(u); }
     void HR(const RankedAction& r) {
-        HV(r.family); HV(r.scrollOf); HV(r.form); HV(r.target); HF(r.score); HF(r.reach); HV(r.melee); HV(r.sight); HV(r.moveOnly);
+        HV(Plain(r.family)); HV(r.scrollOf); HV(r.form); HV(r.target); HF(r.score); HF(r.reach); HV(r.melee); HV(r.sight); HV(r.moveOnly);
     }
     // ── G4b: the estimates and the flee questions over a random Snapshot ──────────────────────────────────────────────────────────────────
     // Probe asks every Estimate:: / Disengage:: question that reads an actor, a spell or the snapshot, and records each answer's bits. It is a
@@ -224,7 +243,7 @@ namespace {
         } else if constexpr (std::is_enum_v<T>) v = static_cast<T>(static_cast<std::underlying_type_t<T>>(Ri(3)));   // every contracted enum has >= 3 values
         else if constexpr (std::is_integral_v<T>) { const int k = Ri(4); if (k == 1) v = static_cast<T>(Ri(60)); else if (k != 0) v = static_cast<T>(Ri(7)); }
     }
-#define DLLEQ_RAND(T, n, d) RandScalar(o.n);
+#define DLLEQ_RAND(T, n, d) if constexpr (OldMember(#n)) RandScalar(o.n);
     void RandFx(FxKey& o) {
         MFO_K_FXKEY_SCALARS(DLLEQ_RAND)
         o.mgef = static_cast<std::uint32_t>(Ri(5));
@@ -287,7 +306,7 @@ namespace {
         for (float& v : p.armorRating) v = Ri(3) == 0 ? 1.0f : RE(2.0f);
     }
     void RandSnap4c(Snapshot& o) {
-#define DLLEQ_RAND(T, n, d) RandScalar(o.n);
+#define DLLEQ_RAND(T, n, d) if constexpr (OldMember(#n)) RandScalar(o.n);
         MFO_K_SNAPSHOT_SCALARS(DLLEQ_RAND)
 #undef DLLEQ_RAND
         RandActor4c(o.self);
@@ -366,6 +385,9 @@ namespace {
                 HV(c.family); HV(c.scrollOf); HV(c.role); HV(c.school); HF(c.schoolBump); HV(c.form); HV(c.target);
                 const Facts& f = c.f;
 #include "facts_hash.inc"
+                if (static_cast<int>(c.family) >= kFam0) {   // K1: the newer facts, on a newer family's candidate alone
+#include "facts_new_hash.inc"
+                }
             }
         };
         Cands(g.actions, a_capA); Cands(g.postures, a_capP); Cands(g.moveOnly, a_capM);
@@ -376,7 +398,7 @@ namespace {
         { const std::size_t n = g.areaBlocked.size() < a_capX ? g.areaBlocked.size() : a_capX; HV(n);
           for (std::size_t i = 0; i < n; ++i) { const auto& a = g.areaBlocked[i]; HV(a.spell); HV(a.foe); HV(a.bystander); HV(a.kind); HF(a.dist); HF(a.radius); } }
         { const std::size_t n = g.capQueued.size() < a_capX ? g.capQueued.size() : a_capX; HV(n); for (std::size_t i = 0; i < n; ++i) { HV(g.capQueued[i].spell); HV(g.capQueued[i].target); } }
-        for (std::size_t i = 0; i < kFamilies; ++i) HV(g.perFamily[i]);
+        for (int i = 0; i < kFam0; ++i) HV(g.perFamily[i]);
         HV(g.droppedCost); HV(g.droppedClass); HV(g.droppedHand); HV(g.droppedTarget);
     }
     // every Tuning scalar Generate reads (kernel/KTuning.h's list, by name: the base tree has no list), the WorthTable and the SpellWorth
@@ -405,6 +427,7 @@ namespace {
 #include "SpotProbe.inc"
 #include "MoveProbe.inc"
 #include "LearnProbe.inc"
+#include "SidestepProbe.inc"
     struct ProbeIn4c { float d[8]; std::uint32_t form[3]; bool b[3]; std::uint32_t id; float fail; float regen; };
     template <class L, class P>
     std::uint32_t IdxOf(const L& a_l, const P* a_p) {
@@ -539,8 +562,8 @@ int main(int argc, char** argv) {
     NamedBoard(base, 12, 65, 9, gen5a); NamedBoard(base, 26, 135, 9, gen5a); NamedBoard(base, 0, 5, 9, gen5a);
     for (long k = 0; k < cases; ++k) {
         Tuning t = base;
-        for (std::size_t i = 0; i < kCons; ++i) if (Ri(4) == 0) t.curve[i] = RandomCurve();
-        for (std::size_t i = 0; i < kFamilies; ++i) if (Ri(3) == 0) t.actionWeight[i] = Ri(10) == 0 ? 0.0f : U01() * 2.5f;
+        for (std::size_t i = 0; i < kCons0; ++i) if (Ri(4) == 0) t.curve[i] = RandomCurve();
+        for (std::size_t i = 0; i < kFam0; ++i) if (Ri(3) == 0) t.actionWeight[i] = Ri(10) == 0 ? 0.0f : U01() * 2.5f;
         for (auto& f : t.focus) if (Ri(3) == 0) f = 1.0f + U01();
         // floor <= 1 (a pool that admits nothing at floor > 1 sends Decide's Hold to stepFor(-1): an out-of-range read the tuning never allows)
         for (auto& sh : t.sharp) if (Ri(2) == 0) { sh.k = Ri(6); sh.floor = 0.5f + U01() * 0.5f; sh.tau = Ri(3) == 0 ? 0.0f : U01() * 0.2f; }
@@ -570,15 +593,15 @@ int main(int argc, char** argv) {
         if (Ri(2) == 0) t.dyingAllyHp = U01() * 0.6f;
         if (Ri(2) == 0) t.dyingHitsToDown = U01() * 3.0f;
         Profile p;
-        for (auto& v : p.family) if (Ri(3) == 0) v = U01() * 2.0f;
+        for (std::size_t i = 0; i < kFam0; ++i) if (Ri(3) == 0) p.family[i] = U01() * 2.0f;
         for (auto& v : p.role) if (Ri(3) == 0) v = U01() * 2.0f;
         for (auto& v : p.school) if (Ri(3) == 0) v = U01();
-        for (int i = Ri(4); i > 0; --i) p.weights.push_back({ static_cast<Family>(Ri(static_cast<int>(kFamilies))), static_cast<Cons>(Ri(static_cast<int>(kCons))), U01() * 3.0f });
-        for (int i = Ri(3); i > 0; --i) p.curves.push_back({ static_cast<Family>(Ri(static_cast<int>(kFamilies))), static_cast<Cons>(Ri(static_cast<int>(kCons))), RandomCurve() });
+        for (int i = Ri(4); i > 0; --i) p.weights.push_back({ RandFam(), RandCons(), U01() * 3.0f });
+        for (int i = Ri(3); i > 0; --i) p.curves.push_back({ RandFam(), RandCons(), RandomCurve() });
         const int n = 1 + Ri(40);
         std::vector<Candidate> cands(static_cast<std::size_t>(n));
         for (Candidate& c : cands) {
-            c.family = static_cast<Family>(Ri(static_cast<int>(kFamilies)));
+            c.family = RandFam();
             const Family so[] = { Family::CastOffense, Family::CastHeal, Family::CastBuff, Family::CastWard };
             c.scrollOf = so[Ri(4)];
             c.role = static_cast<RoleTag>(Ri(static_cast<int>(kRoleTags)));
@@ -607,7 +630,7 @@ int main(int argc, char** argv) {
 
         const Decision d = Decide(m, cands, p, t, in);
         HV(d.verdict); HV(d.newDecision); HV(d.rolled); HF(d.roll); HV(d.proposedEpoch); HV(d.generated); HV(d.evaluated); HV(d.vetoed);
-        HV(d.pruned); HV(d.overCap); HV(d.buffCapped); HV(d.vetoByCons); HV(d.badFacts); HV(d.firstBadFact); HF(d.bestHeal); HV(d.rapportRank);
+        HV(d.pruned); HV(d.overCap); HV(d.buffCapped); for (int i = 0; i < kCons0; ++i) HV(d.vetoByCons[i]); HV(d.badFacts); HV(d.firstBadFact); HF(d.bestHeal); HV(d.rapportRank);
         for (const Scored& s : d.ranked) { HV(s.idx); HF(s.score); HF(s.base); HF(s.focus); HV(s.running); }
         for (const Step& s : d.order) { HV(s.idx); HV(s.rank); HV(s.epoch); HV(s.running); }
         nCand += n; nEval += static_cast<long>(d.evaluated); nAct += d.verdict == Verdict::Act; nHold += d.verdict == Verdict::Hold; nRolled += d.rolled;
@@ -615,7 +638,7 @@ int main(int argc, char** argv) {
         std::vector<Term> terms;
         for (const Candidate& c : cands) {
             Cons vetoBy = Cons::kCount; float focus = -1.0f; terms.clear();
-            HF(ScoreOne(c, m, p, t, in.rapportRank, U01(), &terms, &vetoBy, &focus)); HV(vetoBy); HF(focus);
+            HF(ScoreOne(c, m, p, t, in.rapportRank, U01(), &terms, &vetoBy, &focus)); HV(Plain(vetoBy)); HF(focus);
             nTerms += static_cast<long>(terms.size());
             for (const Term& x : terms) { HV(x.cons); HF(x.x); HF(x.raw); HF(x.w); HF(x.s); HF(x.comp); }
         }
@@ -643,9 +666,9 @@ int main(int argc, char** argv) {
         HF(Unit(us, ue));
         // G4: the consideration sets as data (kernel/KCatalogue.h behind detail::SetFor), every (family, scrollOf) incl. kCount and an out-of-range one
         if (k == 0)
-            for (int f = 0; f <= static_cast<int>(kFamilies) + 1; ++f)
-                for (int so = 0; so <= static_cast<int>(kFamilies); ++so) {
-                    const auto set = detail::SetFor(static_cast<Family>(f), static_cast<Family>(so));
+            for (int f = 0; f <= kFam0 + 1; ++f)
+                for (int so = 0; so <= kFam0; ++so) {
+                    const auto set = detail::SetFor(FamAt(f), FamAt(so));
                     HV(set.size()); for (const detail::Use& u : set) { HV(u.cons); HF(u.w); }
                 }
         // G4: the P3 cut (kernel/KPrune.h TopFoesInto behind Prune::TopFoes): random foes with equal relevances, equal ids, NaN / inf reads
@@ -852,6 +875,7 @@ int main(int argc, char** argv) {
         std::swap(g_s, g_s5c); SpotCase(base); std::swap(g_s, g_s5c);   // G5b
         MoveCases5c(base);   // G5c
         std::swap(g_s, g_s6l); LearnCase(); std::swap(g_s, g_s6l);   // G6n: the reach book
+        SidestepCase(base);   // K1: its own stream and its own hash
         if ((k + 1) % 1000 == 0) std::printf("cases %ld hash %016llx\n", k + 1, static_cast<unsigned long long>(g_h));
     }
     std::printf("coverage candidates %ld evaluated %ld pruned %ld bad_facts %ld capped %ld verdict_act %ld verdict_hold %ld rolled %ld terms %ld\n",
@@ -923,6 +947,7 @@ int main(int argc, char** argv) {
     std::fprintf(stderr, "overflow5c cases %ld refused %ld wrong %ld\n", g_move.tight, g_move.tightRefused, g_move.tightWrong);
     std::fprintf(stderr, "list5c cases %ld wrong %ld\n", g_move.lists, g_move.listWrong);
 #endif
+    SidestepReport();   // K1
 #if defined(MFO_SORT_CHECK) && defined(DLLEQ_ENV5A)
     std::fprintf(stderr, "sorttie %ld nan %ld\n", g_sortTies, g_sortNaN);
 #endif

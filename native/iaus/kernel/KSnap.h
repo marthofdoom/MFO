@@ -197,6 +197,15 @@ namespace MFO::Iaus {
     X(Sight, sightEngine, Sight::Unknown) \
     X(float, occludedSec, 0.0f) \
     X(float, occludedSecEngine, 0.0f) \
+    X(float, closeSpeed, kInf) \
+    X(float, handReach, -1.0f) \
+    X(float, faceX, 0.0f) \
+    X(float, faceY, 0.0f) \
+    X(Tri, sidestepMissed, Tri::Unknown) \
+    X(float, shotHitSec, kInf) \
+    X(float, followDeg, -1.0f) \
+    X(float, blowHitSec, kInf) \
+    X(Tri, noticed, Tri::Unknown) \
     /* end */
 #define MFO_K_SPELLENTRY_SCALARS(X) \
     X(std::uint32_t, form, 0) \
@@ -291,6 +300,10 @@ namespace MFO::Iaus {
     X(float, combatSec, 0.0f) \
     X(bool, moveAsk, false) \
     X(bool, decastRoad, false) \
+    X(bool, sidestepRoad, false) \
+    X(bool, sidestepPoint, false) \
+    X(float, sidestepRoom, -1.0f) \
+    X(bool, concealReady, true) \
     /* end */
 // G4c1: the kit, its potion records and the perk read (iaus/Snapshot.h Kit / PerkRead, iaus/PotionBuff.h PotionBuff / BuffTypeStock). PotionBuff's
 // std::string name is left out (a kernel never reads it). An ARRAY row is X(element type, name, extent); the view declares its C array with the

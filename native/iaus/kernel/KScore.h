@@ -86,6 +86,7 @@ namespace MFO::Iaus::Kernel {
         case Cons::BoostBuffThreat: case Cons::BoostPosturePerks: case Cons::BoostSpellPerks: case Cons::BoostSpotCover:
         case Cons::HoldFoesOn: case Cons::HoldContact: case Cons::HoldFoeSpeed: case Cons::HoldFoeRanged: case Cons::HoldSight:
         case Cons::HoldCover: case Cons::HoldNarrow: case Cons::HoldAllyFront: case Cons::HoldPlayer: case Cons::HoldKept:
+        case Cons::SidestepSwing: case Cons::SidestepFoes: case Cons::SidestepFriend: case Cons::SidestepMissed:
             return Role::Boost;
         default:
             return Role::Shape;
@@ -101,7 +102,8 @@ namespace MFO::Iaus::Kernel {
                             f.selfMagicka, f.recipientHp, f.combatSec, f.emergency,
                             f.expDamage, f.bestDamage, f.expRate, f.foeHealth, f.expHeal, f.recipientMissing, f.chase, f.tauntChance,
                             f.controlSec, f.castsWanted, f.backOffNeed, f.buffThreat, f.buffRegenPct, f.consumableWorth, f.spellPerkEdge, f.handLost,
-                            f.healRate, f.bestHealRate, f.effectRate, f.recipientLight, f.lightRank, f.selfLight };
+                            f.healRate, f.bestHealRate, f.effectRate, f.recipientLight, f.lightRank, f.selfLight,
+                            f.sidestepStrikeSec, f.sidestepRoom, f.sidestepShots, f.sidestepShotHitSec, f.sidestepFollow, f.sidestepBlowSec };
         for (const float x : v)
             if (!K::IsFinite(x)) return false;
         // +inf is the documented "not recently" / "nothing is hitting" (the estimates' unknown)
@@ -404,6 +406,17 @@ namespace MFO::Iaus::Kernel {
         case Cons::LightRank:      return f.lightBuff && f.lightRank >= 0.0f ? In(f.lightRank) : In::Off();
         case Cons::SelfLight:      return c.family == Family::Sneak && f.selfLight >= 0.0f ? In(f.selfLight) : In::Off();
         case Cons::LightOnStealth: return B(f.lightOnStealth);
+        // SIDESTEP (K1): in no other family's set. A fact that was not read = Off: no bonus, no veto, not counted
+        case Cons::SidestepStrike: return f.sidestepStrikeSec >= 0.0f ? In(f.sidestepStrikeSec) : In::Off();
+        case Cons::SidestepAim:    return f.sidestepShotHitSec >= 0.0f ? In(f.sidestepShotHitSec) : In::Off();
+        case Cons::SidestepFollow: return f.sidestepFollow >= 0.0f ? In(f.sidestepFollow) : In::Off();
+        case Cons::SidestepRoom:   return f.sidestepRoom >= 0.0f ? In(f.sidestepRoom) : In::Off();
+        case Cons::SidestepHp:     return Clamp(f.selfHp, 0.0f, 1.0f);
+        case Cons::SidestepShot:   return f.sidestepShots >= 0.0f ? In(f.sidestepShots) : In::Off();
+        case Cons::SidestepSwing:  return f.sidestepBlowSec >= 0.0f ? In(f.sidestepBlowSec) : In::Off();   // no blow in the air, or none whose time was read: the same
+        case Cons::SidestepFoes:   return f.sidestepFoes > 0 ? In(static_cast<float>(f.sidestepFoes)) : In::Off();
+        case Cons::SidestepFriend: return B(f.sidestepFriend);
+        case Cons::SidestepMissed: return f.sidestepMissed == Tri::Unknown ? In::Off() : In(B(f.sidestepMissed == Tri::Yes));
         // MOVEMENT (S1): read from SpotFacts by Spots.cpp, in no action family's set
         case Cons::SpotPath: case Cons::SpotSight: case Cons::SpotExposure: case Cons::SpotFireLine: case Cons::SpotRange: case Cons::SpotPathExposed:
         case Cons::SpotExits: case Cons::SpotAllyDist: case Cons::SpotHostileArea: case Cons::SpotLeash: case Cons::SpotClimb: case Cons::SpotDrop:

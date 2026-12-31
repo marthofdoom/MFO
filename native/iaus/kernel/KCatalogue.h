@@ -42,6 +42,10 @@ namespace MFO::Iaus::Kernel {
         constexpr U kRegroup[] = { { Cons::RegroupNeed, 1 }, { Cons::RegroupFar, 1 }, { Cons::CooldownHard, 1 } };
         constexpr U kSneak[] = { { Cons::Unseen, 1 }, { Cons::HoldStill, 1 }, { Cons::ClassFit, 1 }, { Cons::SelfLight, 1 } };   // G2 Layer 1: the hold row (Generate.cpp Holds)
         constexpr U kDecast[] = { { Cons::LightOnStealth, 1 } };   // S4
+        constexpr U kSidestep[] = {   // K1 (kernel/KSidestep.h)
+            { Cons::SidestepStrike, 1 }, { Cons::SidestepRoom, 1 }, { Cons::SidestepHp, 1 }, { Cons::SidestepShot, 1 }, { Cons::SidestepSwing, 1 },
+            { Cons::SidestepFoes, 1 }, { Cons::SidestepFriend, 1 }, { Cons::SidestepMissed, 1 }, { Cons::SidestepAim, 1 }, { Cons::SidestepFollow, 1 }, { Cons::CooldownHard, 1 },
+        };
         constexpr U kRetreat[] = { { Cons::RetreatDanger, 1 }, { Cons::NoHealRetreat, 1 }, { Cons::DisengageClass, 1 }, { Cons::BoostMortalDanger, 1 } };
         constexpr U kDrinkHealth[] = {
             { Cons::DrinkNeed, 1 }, { Cons::Stock, 1 }, { Cons::NoHealDrink, 1 }, { Cons::CooldownHard, 1 },
@@ -183,6 +187,7 @@ namespace MFO::Iaus::Kernel {
             case Family::BackOff:      return Of(kBackOff);
             case Family::Step:         return Of(kStep);
             case Family::Decast:       return Of(kDecast);
+            case Family::Sidestep:     return Of(kSidestep);
             case Family::Scroll:       return Of(kScrollOffense);
             case Family::kCount:       break;
             }

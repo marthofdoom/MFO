@@ -328,6 +328,50 @@ Proof K1 must paste: `dllequiv` base against new, bit for bit, on the fuzz with 
 unchanged. Golden move file rewritten only for the version line and the flag. With the road on: plant rows for the new header caught, coverage of every new
 branch (the R1 habit, "a rule the corpus never reached fails").
 
+**As built (K1, 2026-12-30).** Two facts more than the table: `Snapshot::sidestepRoom` and `Combatant::sidestepMissed` (3.2 asks for both considerations). `scheduler/IausSource.cpp` got the family's
+case (an exhaustive switch). `tools/gpu/dense` was not ported: it did not compile before K1 (MFO-B1165). The strike time is "not known" for a foe that shoots.
+
+**As built (K1 fix round, 2026-12-31, after the review: MFO-B1284 to B1293).** This replaces 3.2 where they differ.
+
+- **The reason is what is coming.** 3.2 generated the step when a foe targets him. Now that foe must also be about to hurt him: a blade whose strike time is known, or that stands
+  within striking distance when nobody read its time; a shooter that aims a shot at him (`Combatant::aimSec`, new) or, when that was not read, that is casting. No step from a
+  shooter whose line is known to be blocked. `Combatant::sight` is HIS eye to the foe, the only ray on the board; no host holds the foe's own ray.
+- **`aimSec` is a time, not a yes or no** ("seconds until its shot leaves for him"), because the foe is now chosen by who can hurt him soonest, blade or shot.
+  Not read (+inf) and not casting = no candidate. A neutral consideration would have kept the full score, and a curve's veto can be searched away.
+- **The shot has its own consideration** (`sidestep_aim`), beside the blade's (`sidestep_strike`). Only the case that decided is filled.
+- **The movement pass is never handed a sidestep** (`KDecide.h ForPass`, where the rows of `Member::top` are built). The refusal in `HoldOffered` is gone with it.
+- **A run on its cooldown no longer keeps him from a step**: `Snapshot::concealReady` (default true = as before). Then a run and a step can stand on one lap: guards = K + 5.
+- More foes on him make a step less attractive (placeholder 1 -> 1.0, 3 -> 0.5). A foe's swing is judged by its own reach when that was read.
+
+**As built (K1 fix round 2, 2026-12-31, after the second review: MFO-B1294 to B1302).** This replaces the round above where they differ.
+
+- **`aimSec` is now `shotHitSec`: until the shot HITS him, not until it leaves.** Its curve has a too late and a too early. For a blade 0 stays the moment to go: 3.3 starts the step 0.2 to
+  0.75 s ahead, and a foe that reaches him where he stands has not struck yet.
+- **A shot he can no longer step from does not hide the blade he can** (`t.sidestepLateSec`, a placeholder): an order among harms, never a refusal.
+- **A swing in the air from just past its reach has no known time**: the blow carries it, not the pace of that moment. `handReach` does not hold the lunge.
+- **`followDeg`, a new fact with its own consideration** (`sidestep_follow`): 3.1's "a slow or heavy weapon, a large creature" against "a fast light weapon that tracks him". It is what the foe can
+  still turn before the blow lands plus the half angle the blow covers, because real blows cover 35 to 65 degrees to each side and one step takes him 47 round a blade's reach.
+- **`sidestep_foes` counts who is about to hurt him**, not who targets him. `closeSpeed` is the foe's own movement.
+
+**As built (K1 fix round 3, 2026-12-31, after the third review: MFO-B1303 to B1310).** This replaces the rounds above where they differ.
+
+- **`blowHitSec`, a new fact: when the blow in the air lands.** Without it a blow about to land looked like the best moment to step, and `followDeg` made it worse. `sidestep_swing` is now its
+  curve (too late, in time), not a yes or no, and it orders the harms as a shot's time does: a blow he can no longer step from does not hide the blade he can. Of two
+  foes that both reach him, the one whose blow is in the air goes first.
+- **Only a blow that can land where he stands counts** (`BlowAtHim`): he is in front of the foe and inside the band, which is the larger of his strike distance and the foe's own (a giant's), and the
+  foe is not walking away from past its reach.
+- **`shotHitSec` is until the shot CAN hit him**: the time a foe holds a drawn bow or a charged spell is not in it.
+- **`followDeg` is measured from the middle of the blow** (the attack's own angle says where that is), and with no blow in the air it is the average over the blows that may come next.
+
+**As built (K1 fix round 4, 2026-12-31, after the fourth review: MFO-B1311 to B1319).**
+
+- **Every harm is ordered by when it is expected to land** (`KSidestep.h Order`). Before, a shot counted by its landing and a blade by when it could strike, so a foe that only stood in reach went before every
+  arrow. A blow not begun now lands one blow (`t.sidestepBlowSec`, a placeholder) after it can strike. The curves are the same.
+- **`noticed`, a new fact: does he notice the blow or the shot in time.** `sight` is only a clear line. What he does not notice is no harm to him: no step from it, and it is not counted. The host answers it from
+  his view cone (or his ears, for a foe close behind; Blademaster and Living Legend need neither). No roll: the step is regular movement, not a dodge (the owner; MFO-B1319).
+
+**Frozen from here** (kernel text and snapshot contract). K2 and M3 fill what MFO-B1261 lists.
+
 What the later slices touch in `native/iaus`: K2 nothing (host world only). M3 `Candidates.cpp` (the fill), nothing in the kernel. G3a `Candidates.cpp` and
 `scheduler/IausSource.cpp` (`moveAsk`, the cached ranking, `spotAction`). Those fields exist in the kernel text already [R, MAP 9835]. If F3 or R1 shows the family
 needs a fact K1 did not foresee, that is ONE named follow-up to K1, taken before the base round's boards are recorded, never a trickle.

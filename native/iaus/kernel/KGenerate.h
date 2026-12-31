@@ -28,7 +28,7 @@
 //   per-kept-foe best spell (bestOn / bestRaw in Casts, indexed by them).
 // THE CAPACITIES (GenCaps, GPU slice G5a; MFO-B1011). Never a measured maximum: GenTermsOf / CapsFor count the push sites below, loop nest by loop nest, over the
 //   largest board the job can show (GenShape: GenShapeOf reads one snapshot, Merge keeps the larger of two). With K = min(foes, kTopFoes), P = allies + 1:
-//     actions     Swings 3 K + 1, Holds 2, Regroups allies, Guards K + 4, Decasts lights, Drinks 3 (a pool's potion OR its food), BuffPotions
+//     actions     Swings 3 K + 1, Holds 2, Regroups allies, Guards K + 5, Decasts lights, Drinks 3 (a pool's potion OR its food), BuffPotions
 //                 (kBuffKinds - 1) + kSkillLines, Casts: offense and control K an entry, heal and buff P an entry, every other nature 1
 //     moveOnly / moveOnlySight   heal entries x allies (himself is never out of his own reach; counted with P all the same)
 //     fireBlocked / areaBlocked / capQueued   one a (offense or control entry, kept foe) each. capQueued may hold a pair a later test drops, so it does
@@ -48,6 +48,7 @@
 #include "iaus/kernel/KPrune.h"
 #include "iaus/kernel/KReach.h"      // Reach::kGate (SwingReach)
 #include "iaus/kernel/KReposition.h"
+#include "iaus/kernel/KSidestep.h"
 #include "iaus/kernel/KSnap.h"
 #include "iaus/kernel/KSpellWorth.h"
 #include "iaus/kernel/KTuning.h"
@@ -138,7 +139,7 @@ namespace MFO::Iaus::Kernel {
         o.swings = 3 * k + 1;
         o.holds = 2;
         o.regroups = a_b.allies;
-        o.guards = k + 4;
+        o.guards = k + 5;   // GiveGround, Disengage, BackOff, Sidestep (beside a run that may not start yet), Block; Bash a kept foe
         o.decasts = a_b.lights;
         o.drinks = 3;
         o.buffs = static_cast<int>(kBuffKinds) - 1 + static_cast<int>(kSkillLines);
@@ -545,10 +546,12 @@ namespace MFO::Iaus {
             //     run ENDS the moment the engine says nobody detects him (Concealment::Service); G2's hold row takes over.
             //   * ANY OTHER class with kDisengage (class tree ON or OFF, Q63; one predicate, Disengage::FleeWanted): a FLEE to a point away from the foes
             //     when he is hurt (at or under the retreat's own health line) and a foe is on him. Healing is boosted while it runs.
+            bool runNow = false;   // a hide run or a flee is offered this lap and may start: he takes no sidestep then
             if (s.concealRoad && s.concealPoint && !s.fleeRun) {
                 const bool hide = x.g.sneakClass && x.g.disengage && Disengage::Found(s);
                 const bool flee = Disengage::FleeWanted(x.g, x.selfHp, s);
                 if (hide || flee) {
+                    runNow = s.concealReady;
                     auto c = x.Make(Family::Disengage, nullptr);
                     c.f.disengageClass = true;
                     c.f.disengageFlee = !hide;
@@ -576,6 +579,13 @@ namespace MFO::Iaus {
                     c.f.hardCooldownSec = (std::max)(0.0f, Finite(x.t.backOffCooldownSec, 0.0f));
                     x.Push(c);
                 }
+            }
+            // SIDESTEP (K1): one step across the line of a foe that is about to hurt him, shooting while he moves. The gate, the foe and the facts: kernel/KSidestep.h.
+            if (const auto* foe = Sidestep::Open(s, runNow) ? Sidestep::FoeOnHim(s, x.t) : nullptr) {
+                auto c = x.Make(Family::Sidestep, foe);
+                c.form = Sidestep::kForm;
+                Sidestep::Fill(c.f, s, *foe, x.t);
+                x.Push(c);
             }
             // Q-S-5: the guard line = two or more taunted foes on him and one of them in striking distance: the block is generated for it
             // whether or not a swing is seen in the air.
