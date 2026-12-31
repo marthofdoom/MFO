@@ -219,6 +219,7 @@ namespace Sim {
     inline int   g_foeCast = 0;           // when a caster casts, how long he holds a charge and keeps up a stream: the lab's pause and 2 s streams, or the game's
     inline int   g_foeFlee = 0;           // when he runs: the lab's health thresholds, or the game's comparison of his side's strength with the other's
     inline int   g_hitRule = 0;           // when a melee blow lands: within 1.2 x the reach whichever way he looks, or the engine's distance and angle (HitRule.h). For everybody, not a foe's rule
+    inline bool  g_runOrders = false;     // hide, flee, back-off, step and regroup are orders the strict executor carries, on every --position-road (RunOrders.h)
     inline bool  g_hitMeter = false;      // --hit-meter: print how the melee blows ended, whichever rule judged them
     inline bool  g_foeMix = false;        // each fight draws how its foes behave (FoeMix.h); needs foeTarget, foeAttack and foeGroup at engine
     inline bool  g_foeMeter = false;      // --foe-meter: print whom the foes were on, whichever rule chose

@@ -25,12 +25,13 @@ namespace Sim {
     // Somebody else has his body (the precedence above), or he cannot act.
     [[nodiscard]] inline bool MoveBodyTaken(const Fight& F, const Body& x) {
         const Ctl& c = F.ctl[static_cast<std::size_t>(x.ctl)];
-        return !Fight::Up(x) || c.runPhase != 0 || (F.now < x.fleeUntil && (g_road != Road::Strict || g_moveFault->fleeWins)) || F.now < x.retreatUntil || F.now < x.holdUntil || F.now < c.moveUntil || x.airborne || x.perch;
+        return !Fight::Up(x) || c.runPhase != 0 || Fight::RunOn(F, x) || (F.now < x.fleeUntil && (g_road != Road::Strict || g_moveFault->fleeWins)) || F.now < x.retreatUntil || F.now < x.holdUntil || F.now < c.moveUntil || x.airborne || x.perch;
     }
     [[nodiscard]] inline MV::Member* MoveMember(Fight& F, std::uint32_t id) { for (MV::Member& m : F.move->pic.party) if (m.id == id) return &m; return nullptr; }
     inline float MoveRadius() { return g_road == Road::Pinned ? g_moveT.pinRadiusU : g_moveT.radiusU; }
 
-    inline void StrictPublish(Fight& F, Body& x, MoveClaim& q, const MV::MoveOrder& o); inline bool StrictBlock(Fight& F, Body& x, MoveClaim& q); inline void StrictStep(Fight& F); [[nodiscard]] inline bool StrictLive(const Fight& F, const Body& x);   // StrictWorld.h
+    inline void StrictPublish(Fight& F, Body& x, MoveClaim& q, const MV::MoveOrder& o); inline bool StrictBlock(Fight& F, Body& x, MoveClaim& q); inline void StrictStep(Fight& F);   // StrictWorld.h
+    [[nodiscard]] inline bool LooseBounds(const Body& x, const MoveClaim& q, float tx, float ty, bool away);   // RunOrders.h
     inline void MoveRelease(Fight& F, int ci, const char* why) {
         MoveClaim& q = F.move->claim[static_cast<std::size_t>(ci)]; if (!q.on) return;
         q.on = q.arrived = false; if (ci == 0) ++F.t.spotReleased;
@@ -91,7 +92,7 @@ namespace Sim {
                 m.wantsDark = g_v4.light && (F.WantsDarkNow(x) || c.gate.darkClass); m.invisible = F.now < x.cloakUntil || F.now < x.invisUntil;
                 m.sneakSkill = g_v4.light ? x.spec->Skill(15) + StealthCombine(F.D->sneakSkillRows, *x.spec, false) : -1.0f;
                 if (m.commit.on && m.leash > 0.0f && MV::Dist(m.commit.p, m.anchor) > m.leash + kLeashStandU) m.marks |= MV::kMarkOrder;
-                if (!m.decides && m.commit.on) { m.commit = MV::Commit{}; }   // another mover has him: the place is given up, he asks again when he is free
+                if (!m.decides && m.commit.on && !Fight::RunOn(F, x)) { m.commit = MV::Commit{}; }   // another mover has him: the place is given up, he asks again when he is free
             } else m.commit = MV::Commit{};
             P.party.push_back(m);
         }
@@ -203,6 +204,7 @@ namespace Sim {
             std::vector<MV::MoveOrder> was; for (const MV::Member& m : S.pic.party) was.push_back(m.order);
             SP::Orders(S.pic, as, *ActiveTuning());
             for (MV::Member& m : S.pic.party) { Body* x = F.Find(m.id); if (!x || x->ctl < 0) continue; MoveClaim& q = S.claim[static_cast<std::size_t>(x->ctl)];
+                if (Fight::RunOn(F, *x)) { m.order = was[static_cast<std::size_t>(&m - S.pic.party.data())]; continue; }   // his place waits for him (RunOrders.h RunOver)
                 if (q.pick.on && q.pick.spot && m.commit.on && m.commit.key == q.pick.key && m.order.mode != q.pick.mode && m.order.mode != MV::MoveMode::Free) { const MV::MoveOrder& w = was[static_cast<std::size_t>(&m - S.pic.party.data())]; m.order.mode = q.pick.mode; m.order.gen = w.gen + (m.order.Same(w) ? 0u : 1u); }   // S5-C: the place, in the mode it was given
                 MV::MoveOrder o = m.order; if (S.force != Force::None && x->ctl == 0) { S.forced = o; if (S.forceRule) S.forceRule(F, S.forced); if (S.forced.mode != MV::MoveMode::Free && S.forced.mode != MV::MoveMode::kCount) ++S.forceUsed; o = S.forced; const MV::MoveOrder& stands = q.nextAt >= 0.0 ? q.next : q.order; o.gen = S.forceGen + (o.Same(stands) && (o.mode == MV::MoveMode::Free || q.phase != StrictPhase::Ended) ? 0u : 1u); S.forceGen = o.gen; }   // an order that ended is filed again when its rule fires again (F9)
                 if (S.refuse && x->ctl == 0) o = RefusedOrder(S, q, *x, o);
@@ -214,6 +216,7 @@ namespace Sim {
             Body* x = F.Find(a.who); if (!x || x->ctl < 0) continue; const int ci = x->ctl; const bool subj = ci == 0; MoveClaim& q = S.claim[static_cast<std::size_t>(ci)];
             const MV::Member* m = MoveMember(F, a.who); if (!m) continue;
             if (!m->commit.on && g_moveFault->stayHolds && m->nTop && !MoveBodyTaken(F, *x)) { if (!q.on) { q.on = q.arrived = true; q.p = { x->c.x, x->c.y, x->c.z }; q.tri = x->nav.tri; q.key = MV::KeyOfStay(a.who); } continue; }
+            if (Fight::RunOn(F, *x)) continue;   // the place he had waits; the next window after the run looks again
             if (!m->commit.on) { MoveRelease(F, ci, "the pass says: stay"); continue; }
             if (MoveBodyTaken(F, *x)) { MoveRelease(F, ci, "another mover has him"); continue; }
             if (q.on && q.key == m->commit.key) { q.act = m->commit.act; q.kinds = m->commit.kinds; continue; }
@@ -232,7 +235,7 @@ namespace Sim {
                 for (const MV::Foe& f : S.pic.foes) std::fprintf(F.trace, "           foe %u at (%.0f, %.0f, %.0f) on %u\n", f.id, f.p.x, f.p.y, f.p.z, f.target); }
         }
         // whom the pass does not decide for any more (down, or another mover has him) holds no claim
-        for (std::size_t ci = 0; ci < F.ctl.size(); ++ci) { const Body& x = F.b[static_cast<std::size_t>(F.ctl[ci].body)]; if (S.claim[ci].on && MoveBodyTaken(F, x)) MoveRelease(F, static_cast<int>(ci), "he is not free"); }
+        for (std::size_t ci = 0; ci < F.ctl.size(); ++ci) { const Body& x = F.b[static_cast<std::size_t>(F.ctl[ci].body)]; if (S.claim[ci].on && !Fight::RunOn(F, x) && MoveBodyTaken(F, x)) MoveRelease(F, static_cast<int>(ci), "he is not free"); }
         S.open = false;
     }
 
@@ -261,7 +264,7 @@ namespace Sim {
     }
 
     inline bool MoveWalk(Fight& F, Body& x) {
-        if (g_road == Road::Strict) return StrictNoAttack(F, x);   // his feet are StrictFeet's. He fights on the way, except in a disengage
+        if (g_road == Road::Strict || Fight::RunOn(F, x)) return StrictNoAttack(F, x);   // his feet are StrictFeet's. He fights on the way, except in a disengage
         MoveClaim& q = F.move->claim[static_cast<std::size_t>(x.ctl)]; if (!q.on || MoveBodyTaken(F, x)) return false;
         const Ctl& c = F.ctl[static_cast<std::size_t>(x.ctl)];
         const float d = std::hypot(q.p.x - x.c.x, q.p.y - x.c.y), dz = std::fabs(q.p.z - x.c.z); const bool near = dz < g_envT.storeyU;
@@ -290,17 +293,19 @@ namespace Sim {
         return q.on;
     }
 
-    inline bool MoveHeld(const Fight& F, const Body& x) { const MoveClaim& q = F.move->claim[static_cast<std::size_t>(x.ctl)]; if (g_road == Road::Strict) return StrictLive(F, x); return q.on && q.arrived && !MoveBodyTaken(F, x); }
+    inline bool MoveHeld(const Fight& F, const Body& x) { if (Fight::RunOn(F, x)) return StrictLive(F, x) && F.ctl[static_cast<std::size_t>(x.ctl)].run.hand.phase != StrictPhase::Loose; const MoveClaim& q = F.move->claim[static_cast<std::size_t>(x.ctl)]; if (g_road == Road::Strict) return StrictLive(F, x) && q.phase != StrictPhase::Loose; return q.on && q.arrived && !MoveBodyTaken(F, x); }
 
     inline bool MoveBounds(const Fight& F, const Body& x, float tx, float ty, bool away) {
-        if (g_road == Road::Strict) return StrictLive(F, x);   // under an order no movement is his own
-        const MoveClaim& q = F.move->claim[static_cast<std::size_t>(x.ctl)]; if (!q.on || MoveBodyTaken(F, x)) return false;
+        const MoveClaim& q = F.move->claim[static_cast<std::size_t>(x.ctl)];
+        if (g_road == Road::Strict) return StrictLive(F, x) && (q.phase != StrictPhase::Loose || LooseBounds(x, q, tx, ty, away));   // under an order no movement is his own if (!q.on || MoveBodyTaken(F, x)) return false;
         const Ctl& c = F.ctl[static_cast<std::size_t>(x.ctl)]; if (c.leash > 0.0f && std::hypot(q.p.x - F.b[0].c.x, q.p.y - F.b[0].c.y) > F.LeashOf(x, c) + kLeashStandU) return false;
         return away || g_road == Road::Pinned || std::hypot(tx - q.p.x, ty - q.p.y) > MoveRadius();
     }
 
     // A leg toward the claimed point ended (EnvLegEnd). BLOCKED and UNREACHABLE are the engine dropping the path: the claim is over. STUCK only marks him.
     inline void MoveLegEnd(Fight& F, Body& x, LegEnd how, const EQ::Vec3& toward) {
+        if (Fight::RunOn(F, x)) { MoveClaim& r = F.ctl[static_cast<std::size_t>(x.ctl)].run.hand; if (r.walks && how != LegEnd::Stuck && !g_moveFault->noBlock) StrictBlock(F, x, r); return; }   // a run's own leg: its place is not judged by it
+        if (!F.move) return;
         MoveClaim& q = F.move->claim[static_cast<std::size_t>(x.ctl)];
         if (g_road == Road::Strict && !q.on && q.walks && how != LegEnd::Stuck) { if (!g_moveFault->noBlock) StrictBlock(F, x, q); return; }   // an order on his own place
         if (g_road == Road::Strict && q.on && q.walks && how != LegEnd::Stuck && !(g_residue.blockTold > 0.0f)) { if (!g_moveFault->noBlock) StrictBlock(F, x, q); return; }   // nobody is told

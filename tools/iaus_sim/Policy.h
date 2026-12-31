@@ -311,7 +311,7 @@ namespace Sim {
         if (ci == 0) F.t.runLenSec += F.now - c.runStart;
         if (ci == 0 && how == 3) ++F.t.runDowns;
         else if (ci == 0) { Tally& t = F.t; if (flee) { (how == 0 ? t.fleeHealed : how == 1 ? t.fleeArrived : t.fleeFail)++; t.fleeHpGain += static_cast<double>((x.c.hp - c.runHp) / std::max(1.0f, x.c.hpMax)); } else if (how == 0) ++t.hideOk; else if (how == 2) ++t.hideFail; }
-        c.runPhase = 0; c.hiddenReads = 0; c.stanceHeld = keepStance; c.firedAt[CooldownId(DisengageKey())] = F.now;
+        RunOver(F, ci); c.runPhase = 0; c.hiddenReads = 0; c.stanceHeld = keepStance; c.firedAt[CooldownId(DisengageKey())] = F.now;
     }
     // fromOracle: the oracle's own flee may start above the 30% line; it then ends 15 points of health above where it began.
     inline bool BeginRun(Fight& F, int ci, bool flee, bool fromOracle = false) {
@@ -320,7 +320,7 @@ namespace Sim {
         if (ci == 0) { ++F.t.runsBegun; c.runMeasured = true; c.runSafeAt = -1; }
         if (g_t2.dnd) { x.dndUntil = F.now + 6.0; if (ci == 0) ++F.t.dndRuns; }   // --disengage-dnd: started by the disengage pick, 6 s, every foe
         c.runPhase = flee ? 3 : 1; c.runStart = F.now; c.runX = c.pick.x; c.runY = c.pick.y; c.hiddenReads = 0; c.runHp = x.c.hp; c.pick.valid = false;   // Begin consumes the pick
-        c.steer = 0; c.moveUntil = 0; x.holdUntil = 0; x.retreatUntil = 0; c.runFromOracle = fromOracle;
+        c.steer = 0; c.moveUntil = 0; x.holdUntil = 0; x.retreatUntil = 0; c.runFromOracle = fromOracle; RunFile(F, ci, flee ? RunKind::Flee : RunKind::Hide, c.runX, c.runY);
         c.fleeLine = fromOracle ? std::max(Disengage::kFleeHealthLine, x.c.hp / std::max(1.0f, x.c.hpMax) + 0.15f) : Disengage::kFleeHealthLine;
         if (ci == 0) { if (flee) ++F.t.flees; else ++F.t.hides; }
         if (F.trace) std::fprintf(F.trace, "%7.2f  G3 %s: %s run begins -> (%.0f, %.0f), %.0f units\n", F.now, x.c.name.c_str(), flee ? "flee" : "hide", c.runX, c.runY, std::hypot(c.runX - x.c.x, c.runY - x.c.y));
@@ -332,7 +332,7 @@ namespace Sim {
         Ctl& c = F.ctl[static_cast<std::size_t>(ci)]; Body& x = F.b[static_cast<std::size_t>(c.body)];
         if (c.runPhase != 0 || !c.pick.valid || c.pick.kind != kind || !Fight::Up(x)) return false;
         c.runPhase = kind == 2 ? 4 : 5; c.runStart = F.now; c.runX = c.pick.x; c.runY = c.pick.y; c.hiddenReads = 0; c.runHp = x.c.hp; c.pick.valid = false;
-        c.moveUntil = 0; x.holdUntil = 0; x.retreatUntil = 0; c.runFromOracle = false; if (kind == 3) c.steer = 0;
+        c.moveUntil = 0; x.holdUntil = 0; x.retreatUntil = 0; c.runFromOracle = false; if (kind == 3) c.steer = 0; RunFile(F, ci, kind == 2 ? RunKind::BackOff : RunKind::Step, c.runX, c.runY);
         if (ci == 0) { if (kind == 2) ++F.t.backOffs; else ++F.t.steps; }
         if (F.trace) std::fprintf(F.trace, "%7.2f  %s %s: run begins -> (%.0f, %.0f), %.0f units\n", F.now, kind == 2 ? "BACK-OFF" : "STEP", x.c.name.c_str(), c.runX, c.runY, std::hypot(c.runX - x.c.x, c.runY - x.c.y));
         return true;
@@ -340,7 +340,7 @@ namespace Sim {
     inline void EndShortRun(Fight& F, int ci, bool keepStance, const char* why) {
         Ctl& c = F.ctl[static_cast<std::size_t>(ci)];
         if (F.trace) std::fprintf(F.trace, "%7.2f  %s %s: run over (%s)\n", F.now, c.runPhase == 4 ? "BACK-OFF" : "STEP", F.b[static_cast<std::size_t>(c.body)].c.name.c_str(), why);
-        c.runPhase = 0; c.hiddenReads = 0; if (keepStance) c.stanceHeld = true;
+        RunOver(F, ci); c.runPhase = 0; c.hiddenReads = 0; if (keepStance) c.stanceHeld = true;
     }
     // Once per lap of that follower, before his decision. true = the run holds him (his scan is skipped this lap).
     inline bool ServiceRunOnce(Fight& F, int ci);
@@ -366,6 +366,7 @@ namespace Sim {
         ServiceBlow(F, c, x);
         if (c.runPhase == 0) { if (c.stanceHeld && c.blow == 0 && F.GroupDetects(x)) c.stanceHeld = false; return false; }   // a reveal ends the hide hold's claim
         if (!Fight::Up(x)) { if (c.runPhase >= 4) EndShortRun(F, ci, false, "he went down"); else EndRun(F, ci, false, 3); return false; }
+        if (RunFailed(c) && c.runPhase != 2) { if (c.runPhase >= 4) EndShortRun(F, ci, false, "the way is blocked"); else EndRun(F, ci, false, 2); return false; }
         const float d = std::hypot(c.runX - x.c.x, c.runY - x.c.y);
         if (c.runPhase == 4) {   // BACK-OFF: his scan is NOT skipped (he keeps fighting on the way). Ends on arrival or at the 5 s cap (kBackOffMaxMs)
             if (d <= 90.0f) { if (ci == 0) ++F.t.backOffArrived; EndShortRun(F, ci, false, "backed off to the point; he fights on from there"); }
@@ -405,7 +406,8 @@ namespace Sim {
         const bool hostile = fam == Family::Attack || fam == Family::PowerAttack || fam == Family::Taunt || fam == Family::CastOffense || fam == Family::CastControl || (fam == Family::Scroll && k.scrollOf == Family::CastOffense);
         if (hostile && (!tg || !Fight::Up(*tg) || tg->Party())) return Fired::Invalid;
         const bool bodyHeld = x.hitAt >= 0 || F.now < x.staggerUntil || F.now < x.ctrlUntil || (x.actIaus && F.now < x.actEnd);
-        if (F.move && g_road == Road::Strict && StrictNoAttack(F, x) && (hostile || fam == Family::Bash || fam == Family::Exploit)) return Fired::Declined;   // a disengage under way holds his attacks
+        if (F.Ordered() && StrictNoAttack(F, x) && (hostile || fam == Family::Bash || fam == Family::Exploit)) return Fired::Declined;   // a disengage under way holds his attacks
+        if (RunNoSwing(F, x) && (fam == Family::PowerAttack || fam == Family::Bash)) return Fired::Declined;
         if (F.move) if (const int r = MoveReplaces(F, ci, fam)) return r > 0 ? Fired::Yes : Fired::Declined;   // S2 --spots-replace
         auto peel = [&]() { if (subj && tg && c.pressureSince >= 0 && tg->c.targetId == F.b[0].c.id) { t.peelSum += F.now - c.pressureSince; ++t.peelN; c.pressureSince = -2; } };
         // 11-17b (cast/Hands.cpp CanPreemptHand, THREAT ON THE HEALER): a concentration heal does not keep its hand from a non-heal pick while a foe is hurting him.
@@ -470,6 +472,7 @@ namespace Sim {
         case Family::Bash: { if (!tg || !Fight::Up(*tg) || tg->Party()) return Fired::Invalid; if (bodyHeld || x.c.sp < F.BashCost() || Fight::Dist(x, *tg) > F.Reach(x, tg, true) * (g_hitRule ? 1.0f : 1.1f)) return Fired::Declined;
             F.StartSwing(x, *tg, Act::Bash, true); if (subj) ++t.bashes; return Fired::Yes; }
         case Family::Regroup: { if (!tg || !Fight::Up(*tg) || !tg->Party()) return Fired::Invalid; if (bodyHeld) return Fired::Declined;
+            if (g_runOrders) { RunRegroup(F, ci, tg->c.x - 110.0f, tg->c.y + (x.c.y > tg->c.y ? 100.0f : -100.0f)); if (subj) ++t.regroups; return Fired::Yes; }
             c.goalX = tg->c.x - 110.0f; c.goalY = tg->c.y + (x.c.y > tg->c.y ? 100.0f : -100.0f); c.moveUntil = F.now + 4.0; c.sprint = false; c.moveFight = true; if (subj) ++t.regroups; return Fired::Yes; }
         case Family::DrinkBuff: {   // --consumables: the best potion of a kind (Generate.cpp BuffPotions sets the key's form)
             Kit& kit = c.book.kit; int bk = -1; for (std::size_t i = 0; i < kit.buff.size(); ++i) if (kit.buff[i].form != 0 && kit.buff[i].form == k.form) bk = static_cast<int>(i);

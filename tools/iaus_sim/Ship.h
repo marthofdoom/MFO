@@ -87,6 +87,7 @@ namespace Sim::Ship {
         { "foeCast", false, 0, 1, [] { return static_cast<double>(g_foeCast); }, [](double v) { g_foeCast = static_cast<int>(v); }, kOwnWords },
         { "foeFlee", false, 0, 1, [] { return static_cast<double>(g_foeFlee); }, [](double v) { g_foeFlee = static_cast<int>(v); }, kOwnWords },
         { "hitRule", false, 0, 1, [] { return static_cast<double>(g_hitRule); }, [](double v) { g_hitRule = static_cast<int>(v); }, kOwnWords },   // HitRule.h: when a melee blow lands, for everybody
+        SHIP_BOOL("runOrders", g_runOrders),             // RunOrders.h: a run is an order the strict executor carries
         SHIP_BOOL("foeMix", g_foeMix),                   // FoeMix.h: each fight draws how its foes behave
         SHIP_NUM("ownGuardHold", g_ownGuardHold, 0.25, 10),
         SHIP_NUM("ownGuardAsk", g_ownGuardAsk, 0.25, 10),
