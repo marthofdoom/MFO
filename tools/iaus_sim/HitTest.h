@@ -92,6 +92,14 @@ namespace Sim {
         {   Data X = D; AttackBook k; k.d = &X; const std::string txt = R"({"races":{"R":{"sets":[{"left":[0,99],"right":[0,99],"at":[["a",0,1,1,0,35,0,1,0.5,1,0,1,1,-86.5,108],["b",4,1,1,0,35,0,1,0.5,1,0,1,1,null,null]]}]}}})"; JP jp{ txt }; k.root = jp.val(); ActorSpec a; a.race = "R"; const std::vector<AttackRow>* v = k.For(a);
             row("attack rows: the file's movement, forward and to his right, is the row's; a clip without one is read as standing", v && v->size() == 2 && near((*v)[0].forward, -86.5, 1e-3) && near((*v)[0].right, 108, 1e-3) && (*v)[1].forward == 0.0f && (*v)[1].right == 0.0f); }
 
+        // ── who has no attack (MFO-B1336) ──
+        {   Data X = D; AttackBook k; k.d = &X; const std::string txt = R"({"races":{"None":{"sets":[]},"Other":{"sets":[{"left":[0,0],"right":[2,2],"at":[["a",0,1,1,0,35,0,1,0.5,1,0,1,1,0,0]]}]}}})"; JP jp{ txt }; k.root = jp.val();
+            const auto fight = [&](const char* race) { g_hitRule = 1; ActorSpec a; a.race = race; a.melee.name = "sword"; a.melee.dmg = 1; a.melee.anim = 1; const std::vector<AttackRow>* v = k.For(a); HitScene w = scene(150, {}); auto s = std::make_shared<ActorSpec>(*w.f().spec); s->attacks = v; w.f().spec = s; X.partyRows.clear(); if (v) X.partyRows[w.m().spec->race][2] = v; else X.partyRows[w.m().spec->race] = {}; w.F.D = &X;
+                const bool his = MayStart(w.F, w.m(), w.f()); const BlowEnd e = w.Play(8); return std::make_pair(e, his); };
+            const auto none = fight("None"), other = fight("Other"), unknown = fight("Nobody");
+            row("hit rule: who has no attack for what he holds in his records strikes no blow, foe or follower", none == std::make_pair(BlowEnd::N, false) && other == std::make_pair(BlowEnd::N, false));
+            row("... a race the list's file does not know at all strikes by the documented fallback", unknown == std::make_pair(BlowEnd::Hit, true)); }
+
         // ── who strikes does not matter: the follower's own blow, his rows, the hit time ──
         {   const auto his = [&](float hit, float strike, float foeAt, bool late, Act kind, double& hitSec, double& len) { g_hitRule = 1; Data X = D; std::vector<AttackRow> mine{ blow(hit, hit * 2, strike), blow(hit, hit * 2, strike) }; mine[1].power = true; HitScene w = scene(150, { blow(1, 2) }); still(w.f()); X.partyRows[w.m().spec->race][2] = &mine; w.F.D = &X; Body& m = w.m(); m.ctrlUntil = 0; const double t0 = w.F.now; w.F.StartSwing(m, w.f(), kind, true); hitSec = m.hitAt - t0; len = m.actEnd - t0;
                 return w.Play(3, [&](HitScene& s) { if (!late || s.F.now > t0 + 0.6 * hit) { const float a = (180 + foeAt) / 57.29578f; s.f().c.x = 150 + 150 * std::cos(a); s.f().c.y = 150 * std::sin(a); } }, true); };

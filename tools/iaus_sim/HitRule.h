@@ -37,7 +37,8 @@ namespace Sim {
     // Centre to centre, on this target.
     [[nodiscard]] inline float HandReach(const Rules& r, const ActorSpec& a, const ActorSpec& tg, bool bash = false) { return ArmReach(r, a, bash) + HitRadius(a) + HitRadius(tg); }
 
-    // The blows he has with what he holds. A race the list's file does not know, and the built-in world: the documented fallback kAttackDefault (straight ahead, 35 degrees).
+    // The blows he has with what he holds. Read and none there (a seeker, a dragon priest, a lich; a skeleton with a dagger): an empty table, he strikes no blow, as in the game and as under the foe rules
+    // (iaus-sim-v4.md 41.2). The documented fallback kAttackDefault (straight ahead, 35 degrees) is for a race the list's file does not know at all and for the built-in world, nobody else.
     template <class F, class B> [[nodiscard]] const std::vector<AttackRow>& RowsOf(const F& f, const B& x) { return x.spec->attacks || !g_hitRule ? AttacksOf(*x.spec) : f.D->PartyRows(*x.spec); }
     [[nodiscard]] inline float StrikeOf(const AttackRow& a) { return a.strike > 0.0f ? a.strike : 35.0f; }   // fCombatHitConeAngle
     // May he START one now: the narrower angle of 0x8A28B0.

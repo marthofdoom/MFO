@@ -6260,7 +6260,11 @@ SEV-4 READ. A follower's power attack and bash fired by IAUS or the oracle (Poli
 Raised by the Opus review of feat/k2-model e824664a (its F5), verbatim:
 SEV-4 RAN (data). HitRule.h:40 says a race the file does not know falls back to kAttackDefault. For foes and summons it does not: AttackBook::For returns an EMPTY table, not nullptr, so RowsOf is empty and MayStart is never true. Such a foe
   closes in and never strikes under hitRule (the lab's strikes). Melee-only specs: 16 LoreRim, 15 Tuxborn, 8 Vanilla (zzzCHShellbugRace, DragonPriestRace, ...), races whose sets are [] in the data, so perhaps right; the comment is wrong and nobody is told.
-**OPEN:** it makes some foes harmless, so it goes with K2b although the grade is SEV-4.
+**CLOSED, feat/k2-lunge, no defect (coordinator's ruling 2026-12-31: iaus-sim-v4.md 41.2 stands).** An actor whose records were read and hold no melee attack for what he holds strikes no blow, under `hitRule=engine` as under the foe rules. The fallback
+`kAttackDefault` is for a race the file does not know at all (until now it got an empty table too: `AttackBook::For`) and for the built-in world; no actor of the three lists is of such a race. `Data::PartyRows` keeps to the same line, and no follower race
+lacks attacks for any pair of hands. The comment is right now, two rows in `HitTest.h`. READ, every placed actor and summon without a table: nobody lost an attack in the extraction. The records of his race hold none: seekers, dragon priests, the liches,
+wraiths and priests of the mods, `zzzCHShellbugRace`. His graph has no set for what he holds: skeletons with a dagger, Falmer with a two-hander or a shield and no weapon, `DefaultRace` bare handed, the LightningRail. His own records hold bashes only: the
+holograms on Tuxborn. `SOMRKwamaForagerRaceNEW` (LoreRim, 3 actors) has the spider's attack records on the horker's graph, which has none of those events: the mod's own mistake, by 49176 he cannot strike in the game either.
 
 ### MFO-B1337 SEV-4 text. The lunge explains most of the knight's loss, not all
 Raised by the Opus review of feat/k2-model e824664a (its F6), verbatim:

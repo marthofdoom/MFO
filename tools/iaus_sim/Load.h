@@ -49,7 +49,7 @@ namespace Sim {
             d = &b; return true; }
         // His right hand (0 empty, 1 sword, 2 dagger, 3 war axe, 4 mace, 5 greatsword, 6 battle axe or hammer: Weapon::anim) and his left (as the right for two hands, 10 a shield, 0 nothing).
         const std::vector<AttackRow>* For(const ActorSpec& a) {
-            if (!d) return nullptr;
+            if (!d || !root["races"][a.race.c_str()].has()) return nullptr;   // a race the file does not know at all: kAttackDefault. One it knows, without an attack for what he holds: an empty table, he strikes no blow, as in the game
             const int right = a.melee.Has() ? a.melee.anim : 0, left = a.melee.TwoH() ? right : a.shield ? 10 : 0; const J& race = root["races"][a.race.c_str()]; const J& own = root["actors"][a.name.c_str()];
             const bool mine = own.has() && own["race"].s == a.race;   // a leveled placement built on another race than the file's first actor: that race's table (MODEL)
             const int table = mine ? static_cast<int>(own["table"].num(-1)) : -1; const J& sets = table >= 0 ? root["tables"][static_cast<std::size_t>(table)] : race["sets"];

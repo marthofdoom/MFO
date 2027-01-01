@@ -458,7 +458,7 @@ namespace Sim {
         Rules rules;
         std::vector<std::shared_ptr<const std::vector<AttackRow>>> attackSets;   // <list>.attacks.json, one per race and kind of weapon some spec holds (Load.h AttackBook). ActorSpec::attacks points in here
         std::map<std::string, std::array<const std::vector<AttackRow>*, 14>> partyRows;   // race -> [his right hand 0 to 6][with a shield]: what a follower strikes with (HitRule.h RowsOf), filled under hitRule=engine only
-        [[nodiscard]] const std::vector<AttackRow>& PartyRows(const ActorSpec& a) const { const auto it = partyRows.find(a.race); const int right = a.melee.Has() ? a.melee.anim : 0; const std::vector<AttackRow>* v = it == partyRows.end() || right < 0 || right > 6 ? nullptr : it->second[static_cast<std::size_t>(2 * right + (a.shield ? 1 : 0))]; return v && !v->empty() ? *v : kAttackDefault; }
+        [[nodiscard]] const std::vector<AttackRow>& PartyRows(const ActorSpec& a) const { const auto it = partyRows.find(a.race); const int right = a.melee.Has() ? a.melee.anim : 0; const std::vector<AttackRow>* v = it == partyRows.end() || right < 0 || right > 6 ? nullptr : it->second[static_cast<std::size_t>(2 * right + (a.shield ? 1 : 0))]; return v ? *v : kAttackDefault; }   // an empty one is his own: his records hold no attack for these hands
         std::vector<ActorSpec> specs;
         std::vector<ActorSpec> summonSpecs;                                  // the actors the list's summon spells summon (their own table: the foes' role picks never read them)
         std::vector<std::array<float, 3>> summonLimitRows;                   // ModCommandedActorLimit perks: Conjuration threshold, value, function (1 set, 2 add, 3 multiply)
