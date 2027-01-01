@@ -14,7 +14,7 @@
 // MODEL, no engine value read: the bodies' radii (35, a large one 95: what the flat 70 and + 60 of Fight::Reach held), 120 for a body's height, the wall and the locked door that stop a blow (the
 // engine's own pick asks for no line of sight), a lunge spread evenly over the time to the hit frame. Not modelled: the reference's scale (the extract has none), a rotating attack that ignores its
 // attack angle (the row does not say which are), the 0.1 s aim copy at the player, the sweep perk, several hit frames in one clip.
-// PLACEHOLDERS until F3 has measured them: Move.h kResidue turn* / swingTurn* / commit*, by kind of body.
+// PLACEHOLDERS until F3 has measured them: Move.h kResidue turn* / swingTurn* / commit*, by kind of body, and the lunge* rows, which move the results most (MFO-B1329).
 //
 // WHAT READS IT OUTSIDE THE BLOW (the sidestep's facts, MFO-B1261): FrontOf, HandReach, BlowHitSec, FollowDeg. One reader each, nobody fills them into a Combatant yet.
 // TO ADD A REASON TO MISS: a value of BlowEnd and its name, its line in HitTest, a planted fault for its row in HitTest.h.

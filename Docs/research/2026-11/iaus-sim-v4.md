@@ -3914,7 +3914,7 @@ Hide, flee, back-off, step and regroup are carried by the strict executor on eve
 
 ### 44.3 Placeholders
 
-Until F3: `turnMan` 225, `turnBeast` 300, `turnLarge` 150, `swingTurnMan` 150, `swingTurnBeast` 300, `swingTurnLarge` 150 degrees a second, `commitMan`, `commitBeast`, `commitLarge` 0.5. Until a search: `regroupFreeU` 300, `regroupFreeSec` 4 (MFO-B1329).
+Until F3: `turnMan` 225, `turnBeast` 300, `turnLarge` 150, `swingTurnMan` 150, `swingTurnBeast` 300, `swingTurnLarge` 150 degrees a second, `commitMan`, `commitBeast`, `commitLarge` 0.5, and the older `lungeOut` 60, `lungeOutPower` 110, `lungeShare` 0.5, which now carry everybody. Until a search: `regroupFreeU` 300, `regroupFreeSec` 4 (MFO-B1329).
 
 ### 44.4 A look, on against off
 
@@ -3952,7 +3952,7 @@ Both, where the runs are on (`hideRoad=on --regroup-road` on both sides):
 - **The ray** gives half a percent back on LoreRim, a fifth elsewhere.
 - **A run costs what it costs in the game.** Classless on LoreRim: he goes down on 37 % of his runs instead of 25, a run takes 1.8 s instead of 1.4, a back-off gets there in 16 % instead of 29 (Vanilla 27 from 13, 1.7 from 1.2, 20 from 31).
 - CPU for the same fights: the hit rule 2 to 5 % more, both together 5 % less to 9 % more (fights get shorter or longer, and the machine was not idle).
-- **Where a boss or a pack is on the player it gets harder, and the lunge is why.** The headline J of the knight (two seeds, scenarios in it) falls by 9 to 14 on the three lists with `hitRule`, the archer's and the classless cells' moves by -3 to +5. Played again with 400 fights a scenario, knight: the player dies in `predictive-heal` in 66 % with the lab's rule, 79 % with the engine's, 66 % without the lunge (`--residue lungeShare=0`); `knight-boss` on Vanilla 68, 74, 65 %. Faster turning changes little. The lunge's rows are a follower's, measured on the Deck for the strict order: what a foe's own blow carries it nobody has measured (MFO-B1329).
+- **Where a boss or a pack is on the player it gets harder, and the lunge is why.** The headline J of the knight (two seeds, scenarios in it) falls by 9 to 14 on the three lists with `hitRule`, the archer's and the classless cells' moves by -3 to +5. Played again with 400 fights a scenario, knight: the player dies in `predictive-heal` in 66 % with the lab's rule, 79 % with the engine's, 66 % without the lunge (`--residue lungeShare=0`); `knight-boss` on Vanilla 68, 74, 65 %. Faster turning changes little. The lunge's rows are a guess of the strict orders' work (60 units, 110 for a power attack, every second blow), never measured on anybody (MFO-B1329).
 
 ### 44.5 Tests
 
